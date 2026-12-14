@@ -70,6 +70,18 @@ pub(super) fn grams(input: &str) -> BTreeSet<String> {
         .collect()
 }
 
+pub(super) const METADATA_RANK: u8 = 7;
+const MAX_TYPO_LENGTH: usize = 32;
+
+// Restrict approximate matching to complete names. Path fragments, identifiers
+// and short initials need literal matching, even when there are no other hits.
+pub(super) fn allows_typo(input: &str) -> bool {
+    let min = if input.is_ascii() { 5 } else { 3 };
+    input.chars().count() <= MAX_TYPO_LENGTH
+        && input.chars().filter(|c| c.is_alphabetic()).count() >= min
+        && input.chars().all(|c| c.is_alphabetic() || c == ' ')
+}
+
 impl Text {
     pub(super) fn new(title: &str, series: &str, external: &str, other: &str) -> Self {
         let title = title.to_lowercase();
@@ -97,6 +109,15 @@ impl Text {
         }
     }
 
+    pub(super) fn spellings(&self) -> impl Iterator<Item = &str> {
+        std::iter::once(self.title.as_str())
+            .chain(self.names.iter().map(String::as_str))
+            // A single insertion or deletion can change the length by one.
+            .filter(|s| {
+                (2..=MAX_TYPO_LENGTH + 1).contains(&s.chars().take(MAX_TYPO_LENGTH + 2).count())
+            })
+    }
+
     pub(super) fn tokens(&self) -> BTreeSet<String> {
         let mut terms = grams(&self.other);
         for name in self.names.iter().chain([&self.title, &self.external]) {
@@ -119,7 +140,7 @@ impl Text {
         } else if self.names.iter().any(|s| s.contains(q)) {
             Some(5)
         } else if self.other.contains(q) || self.external.contains(q) {
-            Some(6)
+            Some(METADATA_RANK)
         } else {
             None
         }
@@ -129,6 +150,28 @@ impl Text {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn limits_approximate_matching_to_names() {
+        for q in [
+            "ab cd",
+            "wtdh",
+            "星空",
+            "tt12345",
+            "show.mkv",
+            "x/y/z",
+            &"a".repeat(33),
+        ] {
+            assert!(!allows_typo(q), "{q}");
+        }
+        for q in ["planet", "星际旅行", "サクラ", "blue planet"] {
+            assert!(allows_typo(q), "{q}");
+        }
+        let text = Text::new("星际旅行", "Star Trek", "abcdef", "planet");
+        let names: Vec<_> = text.spellings().collect();
+        assert!(names.contains(&"star trek") && names.contains(&"星际旅行"));
+        assert!(!names.contains(&"abcdef") && !names.contains(&"planet"));
+    }
 
     #[test]
     fn preserves_latin_text_and_indexes_kana_readings() {

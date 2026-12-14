@@ -121,6 +121,9 @@ with psycopg.connect(url, autocommit=True) as db, tempfile.TemporaryDirectory() 
         assert ids("どらえもん") == [samples[73], samples[75]]
         assert ids("Doraemon") == [samples[73]]
         assert ids("サクラ") == ids("sakura") == [samples[74]]
+        assert ids("我推的孩了") == [target]
+        assert ids("doraeomn") == [samples[73]]
+        assert not ids("tt999999")
         first = query("孩子")
         rest = query("孩子", after=first["next"])
         assert len({row["id"] for row in first["items"] + rest["items"]}) == 61
@@ -150,7 +153,7 @@ with psycopg.connect(url, autocommit=True) as db, tempfile.TemporaryDirectory() 
                 page.get_by_text("当前仅按原文匹配", exact=False).wait_for()
                 browser.close()
         if os.getenv("MYMEDIA_SEARCH_BENCH"):
-            for term in ["孩子", "wtdhz", "龍貓", "サクラ", "doraemon", "不匹配", "天空"]:
+            for term in ["孩子", "wtdhz", "龍貓", "サクラ", "doraemon", "我推的孩了", "doraeomn", "不匹配", "天空"]:
                 times = []
                 for _ in range(50):
                     start = time.perf_counter()
@@ -184,12 +187,12 @@ with psycopg.connect(url, autocommit=True) as db, tempfile.TemporaryDirectory() 
         synced()
         assert not ids("lldq") and not ids("流浪地球")
     if size == 1100:
-        meta = next((root / "1/search-v2").glob("*/meta.json"))
+        meta = next((root / "1/search-v3").glob("*/meta.json"))
         meta.write_text("bad metadata")
         with server(root, 1) as api:
             assert len(ids("孩子")) == 50
             synced()
-            assert ids("sakura") == [samples[74]]
+            assert ids("sakura") == ids("sakuar") == [samples[74]]
             assert (
                 not ids("lldq")
                 and ids("tkzc1100")

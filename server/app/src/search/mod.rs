@@ -104,7 +104,7 @@ async fn run(system: &System, pool: &db::Db) -> Result<(), Error> {
         batch(pool, 0).await?;
         return Ok(());
     }
-    let path = db::data().join("search-v2").join(initial.origin);
+    let path = db::data().join("search-v3").join(initial.origin);
     let mut engine = tokio::task::spawn_blocking(move || Engine::open(&path)).await??;
     loop {
         POSITION.store(engine.cursor as u64, Ordering::Relaxed);

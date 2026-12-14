@@ -1,0 +1,176 @@
+"""Fixed relevance judgments for the Catalog API. Use a fresh mymedia_test database."""
+
+import os
+import tempfile
+import time
+from pathlib import Path
+from urllib.request import urlopen
+from uuid import NAMESPACE_URL, uuid5
+
+import psycopg
+from harness import server, url, wait_for
+
+# One target per query. Keep judgments independent of the index and its converters.
+CHINESE = [
+    # title, fragment, traditional, pinyin prefix, initials, typo, misspelled pinyin
+    ("千与千寻", "千寻", "千與千尋", "qianyu", "qyqx", "千与千巡", "qianyqianxun"),
+    ("风之谷", "之谷", "風之谷", "fengzh", "fzg", "风之古", "fengzhiguo"),
+    ("星际穿越", "穿越", "星際穿越", "xingji", "xjcy", "星际越穿", "xingjichuanya"),
+    ("哈尔的移动城堡", "城堡", "哈爾的移動城堡", "haerde", "hedydcb", "哈尔的移城堡", "haerdeyidongchengbo"),
+    ("萤火虫之墓", "火虫", "螢火蟲之墓", "yinghu", "yhczm", "萤火虫之幕", "yinghuochongzhim"),
+    ("侧耳倾听", "倾听", "側耳傾聽", "ceerq", "ceqt", "侧耳顷听", "ceerqinting"),
+    (
+        "穿越时空的少女",
+        "时空",
+        "穿越時空的少女",
+        "chuany",
+        "cyskdsn",
+        "穿越时空的的少女",
+        "chuanyueshikongdeshaonuq",
+    ),
+    ("夏日大作战", "作战", "夏日大作戰", "xiari", "xrdzz", "夏日大做战", "xiaridazuozahn"),
+    ("言叶之庭", "叶之", "言葉之庭", "yanyez", "yyzt", "言叶之亭", "yanyezhitign"),
+    ("天气之子", "天气", "天氣之子", "tianqi", "tqzz", "天气之仔", "tianqizihzi"),
+    ("寻梦环游记", "环游", "尋夢環遊記", "xunmen", "xmhyj", "寻梦环游纪", "xunmenghuanyuoji"),
+    ("铃芽之旅", "芽之", "鈴芽之旅", "lingya", "lyzl", "铃芽之吕", "lingyazhilvx"),
+]
+JAPANESE = [
+    ("ナルト", "なると", "naruto", "narutp"),
+    ("けいおん", "ケイオン", "keion", "kioen"),
+    ("ポケモン", "ぽけもん", "pokemon", "pokmon"),
+    ("となりのトトロ", "トナリノトトロ", "tonarinototoro", "tonarinototro"),
+    ("ハイキュー", "はいきゅー", "haikyuu", "haikyu"),
+    ("すずめ", "スズメ", "suzume", "suzuem"),
+    ("バケモノの子", "ばけものの子", "bakemono", "bakemno"),
+    ("ひぐらし", "ヒグラシ", "higurashi", "higurasi"),
+    ("モノノ怪", "ものの怪", "monono", "monno"),
+    ("あずまんが", "アズマンガ", "azumanga", "azumagna"),
+    ("カウボーイ", "かうぼーい", "kaubooi", "kauboio"),
+    ("ひまわり", "ヒマワリ", "himawari", "himawrai"),
+]
+DISTRACTORS = [
+    "千寻的夏天",
+    "风之谷外传",
+    "星际迷航",
+    "星际穿越幕后",
+    "天空之城堡",
+    "无名之谷",
+    "哈尔的日记",
+    "萤火虫之森",
+    "穿越火线",
+    "穿越时空",
+    "穿越时空的信",
+    "夏日重现",
+    "言叶之庭前传",
+    "天气预报",
+    "你的名字前传",
+    "铃芽之旅花絮",
+    "ナルト外伝",
+    "すずめの戸締まり",
+    "千与千寻续篇",
+    "侧耳倾听特辑",
+    "星际旅行",
+    "星际宝贝",
+    "星际传奇",
+    "星际探索",
+]
+
+
+def samples():
+    records = []
+    judgments = []
+
+    def add(title):
+        number = len(records) + 1
+        uid = str(uuid5(NAMESPACE_URL, title))
+        external = f"tt{8200000 + number}"
+        records.append((uid, title, external))
+        return uid, external
+
+    for title in DISTRACTORS:
+        add(title)
+    for rows, groups in [
+        (CHINESE, ["双字", "繁体", "拼音前缀", "首字母", "中文错字", "拼音错拼"]),
+        (JAPANESE, ["假名", "罗马音", "罗马音错拼"]),
+    ]:
+        for title, *terms in rows:
+            uid, external = add(title)
+            judgments.append(("外部 ID", external.upper(), uid))
+            for group, term in zip(groups, terms, strict=True):
+                judgments.append((group, term, uid))
+    return records, judgments
+
+
+def evaluate(api, library, judgments):
+    scores = {}
+    for group, term, target in judgments:
+        result = api("Catalog", {"libraryId": library, "skipStats": True, "query": term})
+        assert not result.get("literalSearch"), term
+        ids = [item["id"] for item in result.get("items", [])]
+        assert len(ids) == len(set(ids)), term
+        rank = ids.index(target) + 1 if target in ids else 0
+        if rank != 1:
+            print(group, term, "rank", rank or "miss")
+        scores.setdefault(group, []).append(rank)
+    scores["合计"] = [rank for ranks in scores.values() for rank in ranks]
+    for group, ranks in scores.items():
+        first = ranks.count(1)
+        five = sum(0 < rank <= 5 for rank in ranks)
+        print(
+            f"{group}: n={len(ranks)} Top1={first} ({first / len(ranks):.1%}) Top5={five} ({five / len(ranks):.1%})"
+        )
+    if not os.getenv("MYMEDIA_REPORT_ONLY"):
+        # Catch regressions within each group even if the overall score improves.
+        floors = {"双字": (5, 11), "拼音前缀": (5, 12), "拼音错拼": (9, 9), "罗马音错拼": (9, 9)}
+        for group, ranks in scores.items():
+            if group == "合计":
+                continue
+            first, five = floors.get(group, (len(ranks), len(ranks)))
+            assert ranks.count(1) >= first, (group, ranks)
+            assert sum(0 < rank <= 5 for rank in ranks) >= five, (group, ranks)
+
+
+def run(db, root):
+    media = root / "media/shows"
+    media.mkdir(parents=True)
+    records, judgments = samples()
+    with server(root, 1) as api:
+        api("Configure", {"serverName": "Quality", "cacheGib": 1, "apply": True})
+        library = api(
+            "CreateLibrary",
+            {"name": "样本", "kind": "series", "roots": [str(media)], "language": "zh-CN", "provider": "local"},
+        )["id"]
+        wait_for(api, "completed")
+        with db.cursor() as cur:
+            cur.executemany(
+                """INSERT INTO mymedia.catalog
+                (id,library_id,root,path,fingerprint,series,season,episode,year,
+                technical,problem,provider,external_id,fields)
+                VALUES (%s,%s,%s,%s,'fixture','','1','1','2026','','','local',%s,
+                        jsonb_build_object('title',%s::text))""",
+                [(uid, library, str(media), uid, external, title) for uid, title, external in records],
+            )
+        for _ in range(150):
+            mark = db.execute(
+                "SELECT watermark FROM mymedia.publish_state WHERE NOT EXISTS "
+                "(SELECT FROM mymedia.outbox WHERE published IS NULL)"
+            ).fetchone()
+            with urlopen(api.base + "/metrics", timeout=3) as response:
+                lines = response.read().decode().splitlines()
+            if mark and mark[0] and f"mymedia_search_position {mark[0]}" in lines:
+                break
+            time.sleep(0.1)
+        else:
+            raise AssertionError("search index not current")
+        evaluate(api, library, judgments)
+
+
+if __name__ == "__main__":
+    with psycopg.connect(url, autocommit=True) as db, tempfile.TemporaryDirectory() as tmp:
+        if (
+            not __debug__
+            or not db.info.dbname.startswith("mymedia_test")
+            or db.execute("SELECT to_regclass('mymedia.library')").fetchone()[0]
+        ):
+            raise RuntimeError("Requires a new mymedia_test database")
+        run(db, Path(tmp).resolve())
