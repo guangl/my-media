@@ -11,11 +11,13 @@ public struct ScanTask: Identifiable, Sendable, Equatable {
   public let id: String
   public let library: String
   public let status: String
+  public let reason: String
   public let files: UInt32
   init(_ row: Mymedia_V1_Task) {
     id = row.id
     library = row.library
     status = row.status
+    reason = row.reason
     files = row.files
   }
 }

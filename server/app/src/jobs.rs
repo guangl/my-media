@@ -29,6 +29,8 @@ struct LibraryRow {
 }
 #[derive(QueryableByName)]
 struct Job {
+    #[diesel(sql_type=Integer)]
+    retries: i32,
     #[diesel(sql_type=diesel::sql_types::BigInt)]
     wait_ms: i64,
     #[diesel(sql_type=Text)]
@@ -184,16 +186,16 @@ pub async fn manage(mut c: Conn, r: ManageTaskRequest) -> Result<String> {
             "INSERT INTO mymedia.scan(library_id,priority) SELECT id,1 FROM mymedia.library WHERE id=CAST($1::text AS uuid) ON CONFLICT (library_id) WHERE status IN ('queued','running','paused') DO UPDATE SET priority=1 RETURNING id::text"
         }
         "pause" => {
-            "UPDATE mymedia.scan SET status='paused',lease=NULL,updated=now() WHERE id=CAST($1::text AS uuid) AND status IN ('running','queued') RETURNING id::text"
+            "UPDATE mymedia.scan SET status='paused',lease=NULL,retry_at=NULL,reason='',updated=now() WHERE id=CAST($1::text AS uuid) AND status IN ('running','queued') RETURNING id::text"
         }
         "resume" => {
             "UPDATE mymedia.scan SET status='queued',updated=now() WHERE id=CAST($1::text AS uuid) AND status='paused' RETURNING id::text"
         }
         "retry" => {
-            "UPDATE mymedia.scan SET status='queued',attempts=0,reason='',updated=now() WHERE id=CAST($1::text AS uuid) AND status='failed' RETURNING id::text"
+            "UPDATE mymedia.scan SET status='queued',attempts=0,retries=0,retry_at=NULL,reason='',updated=now() WHERE id=CAST($1::text AS uuid) AND status='failed' RETURNING id::text"
         }
         "cancel" => {
-            "UPDATE mymedia.scan SET status='cancelled',lease=NULL,updated=now() WHERE id=CAST($1::text AS uuid) AND status IN ('queued','running','paused') RETURNING id::text"
+            "UPDATE mymedia.scan SET status='cancelled',lease=NULL,retry_at=NULL,reason='',updated=now() WHERE id=CAST($1::text AS uuid) AND status IN ('queued','running','paused') RETURNING id::text"
         }
         _ => return Err(invalid("未知任务操作")),
     };
@@ -209,13 +211,13 @@ async fn claim(mut c: Conn) -> Result<Option<Job>> {
     sql_query(
         "WITH next AS (
             SELECT id,updated FROM mymedia.scan
-            WHERE status='queued' OR (status='running' AND expires<now())
+            WHERE (status='queued' AND (retry_at IS NULL OR retry_at<=now())) OR (status='running' AND expires<now())
             ORDER BY priority DESC,created_at FOR UPDATE SKIP LOCKED LIMIT 1
         )
-        UPDATE mymedia.scan s SET status='running',lease=gen_random_uuid(),
+        UPDATE mymedia.scan s SET status='running',lease=gen_random_uuid(),retry_at=NULL,reason='',
             expires=now()+interval '15 seconds',updated=now(),attempts=s.attempts+1,files=0
         FROM next,mymedia.library l WHERE s.id=next.id AND l.id=s.library_id
-        RETURNING s.id::text,s.lease::text,l.roots,
+        RETURNING s.id::text,s.lease::text,s.retries,l.roots,
             GREATEST(0,extract(epoch FROM (now()-next.updated))*1000)::bigint AS wait_ms",
     )
     .get_result(&mut c)
@@ -280,7 +282,67 @@ fn count(roots: Vec<String>, sender: tokio::sync::watch::Sender<i32>) -> Option<
     }
     Some(n)
 }
-async fn run(pool: &db::Db, job: Job) -> Result<()> {
+pub struct RetryPolicy {
+    limit: i32,
+    base: i32,
+}
+impl RetryPolicy {
+    pub fn load() -> std::io::Result<Self> {
+        fn read(
+            name: &str,
+            default: i32,
+            bounds: std::ops::RangeInclusive<i32>,
+        ) -> std::io::Result<i32> {
+            if env::var_os(name).is_none() {
+                return Ok(default);
+            }
+            env::var(name)
+                .ok()
+                .and_then(|s| s.parse().ok())
+                .filter(|n| bounds.contains(n))
+                .ok_or_else(|| {
+                    std::io::Error::new(
+                        std::io::ErrorKind::InvalidInput,
+                        format!("{name} 应在 {bounds:?} 范围内"),
+                    )
+                })
+        }
+        Ok(Self {
+            limit: read("MYMEDIA_SCAN_RETRIES", 3, 0..=10)?,
+            base: read("MYMEDIA_SCAN_RETRY_SECONDS", 10, 1..=3600)?,
+        })
+    }
+    fn delay(&self, retries: i32) -> Option<i32> {
+        (retries < self.limit).then(|| (self.base << retries).min(3600))
+    }
+    async fn fail(&self, pool: &db::Db, job: &Job, files: i32, reason: &str) -> Result<()> {
+        let Some(delay) = self.delay(job.retries) else {
+            progress(pool, job, files, "failed", reason).await?;
+            return Ok(());
+        };
+        let mut c = db::connection(pool).await?;
+        sql_query(
+            "UPDATE mymedia.scan SET status='queued',lease=NULL,expires=NULL,
+            retries=retries+1,retry_at=now()+make_interval(secs=>$1::integer),
+            reason=$2,files=$3,updated=now()
+            WHERE id=$4::uuid AND lease=$5::uuid AND status='running' AND expires>now()",
+        )
+        .bind::<Integer, _>(delay)
+        .bind::<Text, _>(format!(
+            "{reason}，至少等待 {delay} 秒后自动重试（{}/{}）",
+            job.retries + 1,
+            self.limit
+        ))
+        .bind::<Integer, _>(files)
+        .bind::<Text, _>(&job.id)
+        .bind::<Text, _>(&job.lease)
+        .execute(&mut c)
+        .await
+        .map_err(offline)?;
+        Ok(())
+    }
+}
+async fn run(pool: &db::Db, job: Job, policy: &RetryPolicy) -> Result<()> {
     use std::sync::atomic::Ordering::Relaxed;
     metrics::CLAIMS.fetch_add(1, Relaxed);
     metrics::QUEUE_MS.fetch_add(job.wait_ms as u64, Relaxed);
@@ -296,13 +358,13 @@ async fn run(pool: &db::Db, job: Job) -> Result<()> {
                     progress(pool, &job, n, "completed", "").await?;
                 } else {
                     let n = *rx.borrow();
-                    progress(pool, &job, n, "failed", "媒体目录不可用或读取失败").await?;
+                    policy.fail(pool, &job, n, "媒体目录不可用或读取失败").await?;
                 }
                 break;
             }
             _ = &mut deadline => {
                 let n = *rx.borrow();
-                progress(pool, &job, n, "failed", "扫描超时").await?;
+                policy.fail(pool, &job, n, "扫描超时").await?;
                 break;
             }
             _ = tokio::time::sleep(Duration::from_secs(1)) => {
@@ -329,12 +391,20 @@ impl System {
                 }),
         )
     }
-    pub async fn worker(self: Arc<Self>) {
+    pub async fn worker(self: Arc<Self>, policy: RetryPolicy) {
+        let mut checked = false;
         self.wake.notify_one();
         loop {
             tokio::select! {
              _=tokio::time::sleep(Duration::from_secs(10))=>{},
              _=self.wake.notified()=>{}
+            }
+            if !checked && let Some(pool) = self.pool.get() {
+                if db::upgrade(pool).await.is_err() {
+                    tracing::warn!("database check failed, will retry");
+                    continue;
+                }
+                checked = true;
             }
             let Ok(pool) = self.ready().await else {
                 continue;
@@ -354,7 +424,7 @@ impl System {
                 tracing::warn!("outbox publication failed");
             }
             if let Ok(Some(job)) = claim_match(pool).await {
-                if run(pool, job).await.is_err() {
+                if run(pool, job, &policy).await.is_err() {
                     tracing::warn!("scan interrupted, lease recovery pending");
                 }
                 self.wake.notify_one();
@@ -385,6 +455,18 @@ async fn claim_match(pool: &db::Db) -> Result<Option<Job>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn retry_budget_is_bounded() {
+        let policy = RetryPolicy {
+            limit: 3,
+            base: 1000,
+        };
+        assert_eq!(
+            (0..4).map(|n| policy.delay(n)).collect::<Vec<_>>(),
+            [Some(1000), Some(2000), Some(3600), None]
+        );
+        assert_eq!(RetryPolicy { limit: 0, base: 10 }.delay(0), None);
+    }
     #[tokio::test]
     async fn slow_subscriber_only_retains_latest_snapshot() {
         let svc = System::new(None);

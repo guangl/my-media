@@ -67,7 +67,7 @@ impl System {
         let probe = async {
             let mut c = db::connection(pool).await?;
             match db::inspect(&mut c).await? {
-                2 => Ok::<_, ConnectError>(Some(db::settings(&mut c).await?)),
+                db::CURRENT => Ok::<_, ConnectError>(Some(db::settings(&mut c).await?)),
                 _ => Ok(None),
             }
         };
@@ -212,7 +212,8 @@ async fn main() -> std::io::Result<()> {
         },
     };
     let system = Arc::new(System::new(url));
-    tokio::spawn(system.clone().worker());
+    let policy = jobs::RetryPolicy::load()?;
+    tokio::spawn(system.clone().worker(policy));
     tokio::spawn(system.clone().broadcast());
     let events = system.events.clone();
     let rpc = connectrpc::Router::new()

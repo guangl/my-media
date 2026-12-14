@@ -28,6 +28,7 @@ struct ConnectionView: View {
           ForEach(rows) { row in
             LabeledContent(
               row.library, value: "\(labels[row.status] ?? row.status) · \(row.files) 个视频")
+            if !row.reason.isEmpty { Text(row.reason).foregroundStyle(.secondary) }
           }
         }
       }

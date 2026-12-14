@@ -9,6 +9,8 @@ services:
     environment:
       MYMEDIA_DATABASE_URL: ${MYMEDIA_DATABASE_URL:-}
       MYMEDIA_DATA_DIR: /var/lib/mymedia
+      MYMEDIA_SCAN_RETRIES: ${MYMEDIA_SCAN_RETRIES:-3}
+      MYMEDIA_SCAN_RETRY_SECONDS: ${MYMEDIA_SCAN_RETRY_SECONDS:-10}
       MYMEDIA_MEDIA_ROOT: /media
     volumes:
       - mymedia-data:/var/lib/mymedia

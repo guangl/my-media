@@ -7,6 +7,7 @@ use diesel_async::{AsyncConnection, SimpleAsyncConnection};
 use std::path::PathBuf;
 use tokio::io::AsyncWriteExt;
 
+pub const CURRENT: i32 = 3;
 pub type Db = Pool<AsyncPgConnection>;
 pub type Conn = diesel_async::pooled_connection::bb8::PooledConnection<'static, AsyncPgConnection>;
 pub type Result<T> = std::result::Result<T, ConnectError>;
@@ -66,7 +67,7 @@ pub async fn require_current(c: &mut AsyncPgConnection) -> Result<()> {
         .get_result::<Version>(c)
         .await
         .map_err(offline)?;
-    if v.version != 2 {
+    if v.version != CURRENT {
         return Err(ConnectError::failed_precondition("数据库版本不兼容"));
     }
     Ok(())
@@ -91,21 +92,28 @@ async fn version(c: &mut AsyncPgConnection) -> diesel::QueryResult<i32> {
 }
 pub async fn inspect(c: &mut AsyncPgConnection) -> Result<i32> {
     let v = version(c).await.map_err(offline)?;
-    if !(0..=2).contains(&v) {
+    if !(0..=CURRENT).contains(&v) {
         return Err(ConnectError::failed_precondition(
             "数据库版本不兼容，请检查服务版本",
         ));
     }
     Ok(v)
 }
-async fn initialize(c: &mut AsyncPgConnection, req: &ConfigureRequest) -> Result<()> {
+pub async fn upgrade(pool: &Db) -> Result<()> {
+    let mut c = connection(pool).await?;
+    if inspect(&mut c).await? == 2 {
+        initialize(&mut c, None).await?;
+    }
+    Ok(())
+}
+async fn initialize(c: &mut AsyncPgConnection, req: Option<&ConfigureRequest>) -> Result<()> {
     c.transaction::<_, diesel::result::Error, _>(async |conn| {
         conn.batch_execute("SET TRANSACTION ISOLATION LEVEL READ COMMITTED;
             SET LOCAL lock_timeout='4s'; SET LOCAL statement_timeout='6s'").await?;
         sql_query("SELECT pg_advisory_xact_lock(484917302)").execute(conn).await?;
         // Inspect the catalog only after the previous migrator commits.
         let v=version(conn).await?;
-        if !(0..=2).contains(&v) {
+        if !(0..=CURRENT).contains(&v) {
             return Err(diesel::result::Error::RollbackTransaction);
         }
         if v==0 {
@@ -116,10 +124,14 @@ async fn initialize(c: &mut AsyncPgConnection, req: &ConfigureRequest) -> Result
             conn.batch_execute("CREATE TABLE mymedia.schema_version(
                 singleton boolean PRIMARY KEY DEFAULT true CHECK(singleton),version integer NOT NULL);
                 INSERT INTO mymedia.schema_version(version) VALUES(2)").await?;
+            let req=req.ok_or(diesel::result::Error::RollbackTransaction)?;
             sql_query("INSERT INTO mymedia.settings(server_name,cache_gib) VALUES($1,$2)")
                 .bind::<Text,_>(req.server_name.trim())
                 .bind::<Integer,_>(req.cache_gib as i32)
                 .execute(conn).await?;
+        }
+        if v<3 {
+            conn.batch_execute(include_str!("../../migrations/0003_scan_retry.sql")).await?;
         }
         settings(conn).await.map_err(|_|diesel::result::Error::RollbackTransaction)?;
         Ok(())
@@ -214,7 +226,7 @@ impl System {
         {
             return Err(invalid("请检查服务器名称及缓存容量"));
         }
-        initialize(&mut c, &r).await?;
+        initialize(&mut c, Some(&r)).await?;
         if let Some(s) = persist {
             save(&s).await?;
             self.pool.set(pool).map_err(|_| invalid("数据库已配置"))?;

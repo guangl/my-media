@@ -31,6 +31,8 @@ def server(root, number):
         MYMEDIA_MEDIA_ROOT=str(root / "media"),
         MYMEDIA_DATABASE_URL=url,
         MYMEDIA_BIND=bind,
+        MYMEDIA_SCAN_RETRIES="1",
+        MYMEDIA_SCAN_RETRY_SECONDS="2",
     )
     p = subprocess.Popen([repo / "server/target/debug/mymedia"], cwd=repo, env=env)
     try:
@@ -74,11 +76,12 @@ def server(root, number):
                 p.wait()
 
 
-def wait_for(call, expected):
+def wait_for(call, expected, task_id="", *, retry=False):
     for _ in range(130):
-        tasks = call("ListTasks").get("tasks", [])
+        tasks = call("ListTasks", dict(id=task_id)).get("tasks", [])
         if tasks and tasks[0]["status"] == expected:
-            return tasks[0]
+            if not retry or tasks[0].get("reason"):
+                return tasks[0]
         time.sleep(0.1)
     raise AssertionError(tasks)
 
@@ -121,7 +124,7 @@ with psycopg.connect(url, autocommit=True) as db, tempfile.TemporaryDirectory() 
         assert first("GetStatus")["database"] == "incompatible"
         first("Configure", config, 400)
         first("ListLibraries", {}, 400)
-        db.execute("update mymedia.schema_version set version=2")
+        db.execute("update mymedia.schema_version set version=3")
         lib = dict(name="Film", kind="movie", language="zh-CN", roots=[str(a), str(b)])
         for paths in [[str(root)], [str(a), str(a)], [str(a / "link")]]:
             first("CreateLibrary", dict(lib, roots=paths), 400)
@@ -129,7 +132,10 @@ with psycopg.connect(url, autocommit=True) as db, tempfile.TemporaryDirectory() 
         assert wait_for(second, "completed")["files"] == 2
         b.rename(root / "hidden")
         task = first("ManageTask", dict(id=library, action="scan"))["id"]
-        assert wait_for(first, "failed")["id"] == task
+        queued = wait_for(first, "queued", task, retry=True)
+        assert "自动重试" in queued["reason"] and queued["attempts"] == 1
+        assert first("ManageTask", dict(id=library, action="scan"))["id"] == task
+        assert wait_for(first, "failed")["attempts"] == 2
         (root / "hidden").rename(b)
         first("ManageTask", dict(id=task, action="retry"))
         assert wait_for(first, "completed")["files"] == 2
@@ -162,6 +168,38 @@ with psycopg.connect(url, autocommit=True) as db, tempfile.TemporaryDirectory() 
         resumed = wait_for(recovered, "completed")
         assert resumed["attempts"] == 2 and resumed["id"] == task
         assert recovered("ListTasks", dict(id=task))["tasks"] == [resumed]
+    # Recreate the v2 shape and verify automatic upgrade without setup.
+    db.execute("ALTER TABLE mymedia.scan DROP COLUMN retries, DROP COLUMN retry_at")
+    db.execute("UPDATE mymedia.schema_version SET version=2")
+    with server(root, 1) as upgrading:
+        for _ in range(60):
+            if upgrading("GetStatus").get("initialized"):
+                break
+            time.sleep(0.05)
+        assert db.execute("SELECT version FROM mymedia.schema_version").fetchone() == (3,)
+        b.rename(root / "hidden")
+        task = upgrading("ManageTask", dict(id=library, action="scan"))["id"]
+        wait_for(upgrading, "queued", task, retry=True)
+    (root / "hidden").rename(b)
+    with server(root, 1) as restarted, server(root, 2) as peer:
+        done = wait_for(restarted, "completed")
+        assert done["id"] == task and done["files"] == 2 and done["attempts"] == 2
+        assert not done.get("reason")
+        b.rename(root / "hidden")
+        task = peer("ManageTask", dict(id=library, action="scan"))["id"]
+        wait_for(peer, "queued", task, retry=True)
+        healthy = root / "media/healthy"
+        healthy.mkdir()
+        (healthy / "film.mkv").touch()
+        peer("CreateLibrary", dict(lib, name="Healthy", roots=[str(healthy)]))
+        assert wait_for(peer, "completed")["library"] == "Healthy"
+        assert peer("ListTasks", dict(id=task))["tasks"][0]["attempts"] == 1
+        peer("ManageTask", dict(id=task, action="pause"))
+        assert not wait_for(restarted, "paused", task).get("reason")
+        peer("ManageTask", dict(id=task, action="cancel"))
+        (root / "hidden").rename(b)
+        time.sleep(2.1)
+        assert wait_for(restarted, "cancelled", task)["attempts"] == 1
     print(
         "M1 OK: schema lock, version guard, roots, scans, offline retry, deduplication and restart"
     )

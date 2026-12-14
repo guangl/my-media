@@ -30,6 +30,7 @@ const TaskRow = memo(
           <p>
             视频文件 {task.files} · 第 {task.attempts} 次执行
           </p>
+          {task.reason && <p className="warn">{task.reason}</p>}
         </div>
         <b className={task.status === "failed" ? "warn" : "ok"}>{labels[task.status]}</b>
       </div>
