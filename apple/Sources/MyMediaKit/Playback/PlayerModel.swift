@@ -58,7 +58,9 @@ final class PlayerModel {
 
   init(client: PlaybackClient) { self.client = client }
 
-  func open(_ clip: Clip, mode: String = "auto", preload: Bool = false) async {
+  func open(_ clip: Clip, mode: String = "auto", preload: Bool = false, fromStart: Bool = false)
+    async
+  {
     error = ""
     paused = preload
     clipID = clip.id
@@ -86,10 +88,15 @@ final class PlayerModel {
       speed = result.speed
       audio = result.audio.isEmpty ? "auto" : result.audio
       subtitle = result.subtitle.isEmpty ? "auto" : result.subtitle
-      current = max(
-        0, result.position - Double(UserDefaults.standard.integer(forKey: "resumeBack")))
+      current = Self.startPosition(
+        result.position, back: UserDefaults.standard.integer(forKey: "resumeBack"),
+        fromStart: fromStart)
       try load(result)
     } catch { self.error = error.localizedDescription }
+  }
+
+  static func startPosition(_ position: Double, back: Int, fromStart: Bool) -> Double {
+    fromStart ? 0 : max(0, position - Double(max(0, back)))
   }
 
   private func load(_ result: SessionInfo) throws {

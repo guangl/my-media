@@ -160,3 +160,26 @@ import Testing
   await task.value
   #expect(calls == 2)
 }
+
+@Test @MainActor func seasonSectionsKeepVersionsAndRestartOnlyOnRequest() {
+  var clip = Clip()
+  clip.season = "2"
+  clip.episode = "3"
+  clip.fields = [
+    .with {
+      $0.key = "episodeTitle"
+      $0.value = " 返航 "
+    }
+  ]
+  #expect(clip.episodeLabel == "第 3 集 · 返航")
+  var later = clip
+  later.season = "10"
+  var alternate = clip
+  alternate.path = "alternate"
+  let groups = EpisodeSection.group([later, clip, alternate])
+  #expect(groups.map(\.id) == ["2", "10"])
+  #expect(groups.first?.items == [clip, alternate])
+  #expect(PlayerModel.startPosition(83, back: 10, fromStart: true) == 0)
+  #expect(PlayerModel.startPosition(83, back: 10, fromStart: false) == 73)
+  #expect(PlayerModel.startPosition(3, back: 10, fromStart: false) == 0)
+}

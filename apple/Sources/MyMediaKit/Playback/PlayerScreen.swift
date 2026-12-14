@@ -6,6 +6,7 @@ struct PlayerScreen: View {
   let episodes: [Clip]
   let mode: String
   let initialMark: VideoMark?
+  @State private var restartOnce: Bool
   @State var clip: Clip
   @State var player: PlayerModel
   @State var dragging = false
@@ -33,12 +34,13 @@ struct PlayerScreen: View {
 
   init(
     client: PlaybackClient, clip: Clip, episodes: [Clip], mode: String, model: PlayerModel? = nil,
-    initialMark: VideoMark? = nil
+    initialMark: VideoMark? = nil, fromStart: Bool = false
   ) {
     self.client = client
     self.episodes = episodes
     self.mode = mode
     self.initialMark = initialMark
+    _restartOnce = State(initialValue: fromStart)
     _clip = State(initialValue: clip)
     _player = State(initialValue: model ?? PlayerModel(client: client))
   }
@@ -247,7 +249,11 @@ extension PlayerScreen {
   private func run(_ model: PlayerModel) async {
     model.limit = limit
     model.cache = cache
-    if model.info == nil { await model.open(clip, mode: mode) }
+    if model.info == nil {
+      let restart = restartOnce
+      restartOnce = false
+      await model.open(clip, mode: mode, fromStart: restart)
+    }
     applyInitialMark(model)
     model.setVolume(volume)
     interaction = Date()

@@ -5,27 +5,6 @@ func clockText(_ seconds: Double) -> String {
   return String(format: "%d:%02d:%02d", time / 3600, time / 60 % 60, time % 60)
 }
 
-extension Mymedia_V1_CatalogItem {
-  var display: String {
-    title + (episode.isEmpty ? "" : " · S" + season + " E" + episode)
-  }
-  var hasPoster: Bool { thumbnail.hasPrefix("/images/posters/") }
-
-  func artwork(width: Int) -> String {
-    guard hasPoster else { return thumbnail }
-    return thumbnail.replacingOccurrences(of: "-480-q82-v1.webp", with: "-\(width)-q82-v1.webp")
-  }
-
-  var summary: String {
-    for key in ["episodeSummary", "summary"] {
-      if let field = fields.first(where: { $0.key == key }), !field.value.isEmpty {
-        return field.value
-      }
-    }
-    return ""
-  }
-}
-
 public struct MediaHome: View {
   let client: PlaybackClient
   @State private var libraries: [Mymedia_V1_Library] = []
@@ -214,6 +193,7 @@ struct ClipDetail: View {
   @State private var resume = WatchReply()
   @State private var message = ""
   @State private var showing = false
+  @State private var fromStart = false
   @State private var history = false
   @State private var mode = "auto"
   @State private var selected: Clip?
@@ -226,7 +206,13 @@ struct ClipDetail: View {
         .rect(cornerRadius: 12))
       Section {
         Text(item.display).font(.title2.bold())
-        if !item.summary.isEmpty { Text(item.summary) }
+        if !item.detail("episodeTitle").isEmpty { Text(item.detail("episodeTitle")).bold() }
+        if !item.detail("summary").isEmpty { Text(item.detail("summary")) }
+        if !item.detail("episodeSummary").isEmpty
+          && item.detail("episodeSummary") != item.detail("summary")
+        {
+          Text(item.detail("episodeSummary"))
+        }
         Text(item.technical).foregroundStyle(.secondary)
         Text(URL(fileURLWithPath: item.path).lastPathComponent).font(.caption)
         if let entry = resume.records.first {
@@ -244,8 +230,17 @@ struct ClipDetail: View {
           Text("仅换封装").tag("remux")
           Text("仅转音轨").tag("audio")
         }
-        Button("播放", systemImage: "play.fill") { showing = true }.buttonStyle(.borderedProminent)
-          .disabled(!item.playable)
+        let canResume = resume.records.first.map { !$0.watched && $0.position > 0 } ?? false
+        Button(canResume ? "继续观看" : "播放", systemImage: "play.fill") {
+          fromStart = false
+          showing = true
+        }.buttonStyle(.borderedProminent).disabled(!item.playable)
+        if canResume {
+          Button("从头播放", systemImage: "arrow.counterclockwise") {
+            fromStart = true
+            showing = true
+          }.disabled(!item.playable)
+        }
         Menu("标记观看状态") {
           ForEach(["item", "season", "before", "series"], id: \.self) { scope in
             Menu(["item": "当前条目", "season": "本季", "before": "之前的集", "series": "整部作品"][scope] ?? "")
@@ -258,30 +253,23 @@ struct ClipDetail: View {
         Button("观看历史 · \(resume.count) 次") { history = true }
         if !message.isEmpty { Text(message).foregroundStyle(.secondary) }
       }
+      ClipInfo(item: item)
       if episodes.count > 1 {
-        Section("选集与版本") {
-          ForEach(episodes, id: \.id) { row in
-            Button {
-              selected = row
-            } label: {
-              HStack {
-                Image(systemName: item.id == row.id ? "checkmark.circle.fill" : "circle")
-                Text(URL(fileURLWithPath: row.path).lastPathComponent)
-              }
-            }.disabled(!row.playable)
-          }
-        }
+        EpisodePicker(client: client, episodes: episodes, currentID: item.id, selected: $selected)
       }
     }
     .navigationTitle("影片详情")
     .navigationDestination(isPresented: $showing) {
-      PlayerScreen(client: client, clip: item, episodes: episodes, mode: mode)
+      PlayerScreen(client: client, clip: item, episodes: episodes, mode: mode, fromStart: fromStart)
     }
     .sheet(
       isPresented: $history, onDismiss: { Task { await refresh() } },
       content: { HistoryView(client: client, item: item.id) }
     )
-    .task(id: item.id) { await refresh() }
+    .task(id: item.id) {
+      resume = WatchReply()
+      await refresh()
+    }
     .onChange(of: showing) { _, visible in if !visible { Task { await refresh() } } }
     .task {
       do {

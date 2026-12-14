@@ -227,10 +227,28 @@
     .result.get()
     #expect(missingRating.items.isEmpty)
     try await render(Thumbnail(client: client, clip: clip))
-    try await render(ClipDetail(client: client, library: query.libraryID, clip: clip))
+    try await verifyDetails(client, clip, query.libraryID)
     try await render(HistoryView(client: client))
     try await render(BookmarkLibrary(client: client))
     try await verifyPlayer(client, clip, catalog.items)
+  }
+
+  @MainActor private func verifyDetails(_ client: PlaybackClient, _ clip: Clip, _ library: String)
+    async throws
+  {
+    var detailed = clip
+    for (key, value) in [
+      ("rating", "8.5"), ("original", "Orbit"), ("actors", "Alex"),
+      ("episodeTitle", "返航"), ("summary", "作品简介"), ("episodeSummary", "分集简介"),
+    ] {
+      detailed.fields.append(
+        .with {
+          $0.key = key
+          $0.value = value
+        })
+    }
+    try await render(ClipDetail(client: client, library: library, clip: detailed))
+    try await render(LocalIndex(client: client, library: library, item: detailed, kind: "music"))
   }
 
   @MainActor private func verifyPlayer(_ client: PlaybackClient, _ clip: Clip, _ episodes: [Clip])
