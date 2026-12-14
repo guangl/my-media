@@ -55,6 +55,8 @@ with psycopg.connect(url, autocommit=True) as db, tempfile.TemporaryDirectory() 
         }
         for paths in [[str(root)], [str(a), str(a)], [str(a / "link")]]:
             first("CreateLibrary", dict(lib, roots=paths), 400)
+        for kind in ("music", "novel", "comic"):
+            first("CreateLibrary", dict(lib, kind=kind), 400)
         library = first("CreateLibrary", lib)["id"]
         assert wait_for(second, "completed")["files"] == 2
         b.rename(root / "hidden")

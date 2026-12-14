@@ -71,7 +71,7 @@ with (
     root = Path(folder).resolve()
     media = root / "media"
     video, cue = samples(media)
-    with server(root, 1) as api:
+    with server(root, 1, MYMEDIA_NON_VIDEO="1") as api:
         api("Configure", {"serverName": "Test", "cacheGib": 10, "apply": True})
 
         def scan(library_id):
@@ -188,8 +188,11 @@ with (
                     page.set_default_timeout(8000)
                     save = collect_coverage(page, "local_media")
                     page.goto(api.base + "/setup")
-                    page.get_by_label("媒体类型", exact=True).select_option("comic")
-                    page.get_by_text("仅本地索引", exact=False).wait_for()
+                    kinds = page.get_by_label("媒体类型", exact=True)
+                    kinds.wait_for()
+                    assert kinds.locator("option").all_text_contents() == [
+                        "电影", "电视剧", "番剧", "纪录片"
+                    ]
                     page.goto(api.base + "/catalog?library=" + lib)
                     page.get_by_role("button", name="修订名称").first.click()
                     page.get_by_text("91/2.png", exact=True).wait_for()

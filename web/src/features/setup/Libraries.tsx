@@ -1,4 +1,4 @@
-import { localOnly, providers } from "../catalog/options";
+import { providers } from "../catalog/options";
 import { Schedule } from "./Schedule";
 import { Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
@@ -8,10 +8,12 @@ import { useState } from "react";
 import { api } from "../../api/client";
 import { message } from "./message";
 
-const kinds = [
+const reservedKinds = [
   { value: "music", label: "音乐" },
   { value: "novel", label: "小说" },
   { value: "comic", label: "漫画" },
+];
+const kinds = [
   { value: "movie", label: "电影" },
   { value: "series", label: "电视剧" },
   { value: "anime", label: "番剧" },
@@ -26,9 +28,7 @@ export function Libraries({ root }: { root: string }) {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
-  const [local, setLocal] = useState(false);
   const form = useForm({
-    onValuesChange: (v) => setLocal(localOnly(v.kind)),
     mode: "uncontrolled",
     initialValues: { name: "", kind: "movie", provider: "local", language: "zh-CN", roots: "" },
     validate: {
@@ -60,7 +60,8 @@ export function Libraries({ root }: { root: string }) {
               <div className="line">
                 <div>
                   <p>
-                    {kinds.find((k) => k.value === l.kind)?.label} · {l.language}
+                    {[...kinds, ...reservedKinds].find((k) => k.value === l.kind)?.label} ·{" "}
+                    {l.language}
                   </p>
                   {l.roots.map((r) => (
                     <p key={r} title={r}>
@@ -94,7 +95,6 @@ export function Libraries({ root }: { root: string }) {
             try {
               await api.createLibrary({
                 ...v,
-                provider: localOnly(v.kind) ? "local" : v.provider,
                 roots: v.roots
                   .split("\n")
                   .map((x) => x.trim())
@@ -126,17 +126,13 @@ export function Libraries({ root }: { root: string }) {
                 {...form.getInputProps("language")}
               />
             </div>
-            {local ? (
-              <p>仅本地索引 · 支持无损音频与同名 CUE、TXT、EPUB 或 CBZ。按媒体类型分别建库。</p>
-            ) : (
-              <NativeSelect
-                key={form.key("provider")}
-                label="采集来源"
-                data={providers}
-                description="可在入库管理中调整来源和排除规则。"
-                {...form.getInputProps("provider")}
-              />
-            )}
+            <NativeSelect
+              key={form.key("provider")}
+              label="采集来源"
+              data={providers}
+              description="可在入库管理中调整来源和排除规则。"
+              {...form.getInputProps("provider")}
+            />
             <Textarea
               key={form.key("roots")}
               label="媒体目录"

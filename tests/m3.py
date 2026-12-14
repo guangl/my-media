@@ -358,6 +358,54 @@ with (
                     assert head.headers["Content-Type"] == "video/mp2t"
                     assert not head.read()
             state("close", session=session["session"])
+        # HEVC in TS may advance AVPlayer's clock without producing frames.
+        # Fetch the final fragment first to exercise independent seek timestamps.
+        hevc_dir = root / "media/hevc"
+        hevc_dir.mkdir()
+        media([
+            "-i", str(video), "-map", "0:v", "-map", "0:a",
+            "-c:v", "libx265", "-preset", "ultrafast", "-x265-params",
+            "pools=2:log-level=error:keyint=48:scenecut=0",
+            "-c:a", "copy", str(hevc_dir / "Test.mkv"),
+        ])
+        hevc_lib = api("CreateLibrary", {
+            "kind": "movie", "name": "HEVC", "language": "zh-CN",
+            "roots": [str(hevc_dir)],
+        })["id"]
+        wait_for(api, "completed")
+        item = api("Catalog", {"libraryId": hevc_lib})["items"][0]
+        for mode in ("remux", "audio"):
+            reply = api("Playback", {"player": "apple", "itemId": item["id"], "mode": mode})
+            endpoint = api.base + reply["url"]
+            playlist = fetch(endpoint).decode()
+            assert '#EXT-X-MAP:URI="init.mp4"' in playlist
+            base = endpoint.rsplit("/", 1)[0] + "/"
+            init = fetch(base + "init.mp4")
+            assert init[4:8] == b"ftyp" and b"hvc1" in init and b"moof" not in init
+            parts = [s for s in playlist.splitlines() if s.endswith(".m4s")]
+            assert len(parts) >= 2
+            durations = [float(s[8:-1]) for s in playlist.splitlines() if s.startswith("#EXTINF:")]
+            fragments = [fetch(base + part) for part in reversed(parts)]
+            fragments.reverse()
+            for i in (len(parts) - 1, 0):
+                fragment = fragments[i]
+                assert fragment[4:8] == b"moof"
+                frames = json.loads(subprocess.check_output([
+                    "ffprobe", "-v", "error", "-select_streams", "v:0",
+                    "-show_entries", "frame=pts_time,width", "-of", "json", "-",
+                ], input=init + fragment, timeout=15))["frames"]
+                assert frames[0]["width"] == 320
+                assert abs(float(frames[0]["pts_time"]) - 1 - sum(durations[:i])) < 0.05
+            # Across open GOP boundaries all 12 seconds must decode exactly once.
+            decoded = subprocess.run([
+                "ffprobe", "-v", "error", "-select_streams", "v:0",
+                "-show_entries", "frame=pts_time", "-of", "json", "-",
+            ], input=init + b"".join(fragments), capture_output=True, check=True, timeout=15)
+            assert not decoded.stderr, decoded.stderr
+            pts = [float(f["pts_time"]) for f in json.loads(decoded.stdout)["frames"]]
+            assert len(pts) == 12 * 24
+            assert all(abs(t - 1 - i / 24) < 0.01 for i, t in enumerate(pts))
+            state("close", session=reply["session"])
         video.touch()
         api("Playback", {"itemId": ids[video], "player": "apple"}, 400)
         fetch(route, expected=410)

@@ -44,6 +44,7 @@ struct Session {
     fp: String,
     mode: String,
     audio: usize,
+    fmp4: bool,
     points: Vec<f64>,
     preview: AtomicU64,
 }
@@ -240,6 +241,7 @@ pub async fn start(pool: &db::Db, r: PlaybackRequest) -> Result<PlaybackResponse
         fp,
         mode: mode.into(),
         audio: r.audio as usize,
+        fmp4: codec(video) == "hevc",
         points,
         preview: AtomicU64::new(0),
     };
@@ -317,8 +319,12 @@ pub async fn deliver(Path((token, resource)): Path<(String, String)>, req: Reque
     let mut reply = match resource.as_str() {
         "original" if session.mode == "direct" => original(&session, req).await?,
         "index.m3u8" if !session.points.is_empty() => playlist(&session),
-        _ if let Some(index) = resource.strip_suffix(".ts").and_then(|v| v.parse().ok()) => {
-            segment(session, index, head).await?
+        "init.mp4" if session.fmp4 => segment(session, 0, head, true).await?,
+        _ if let Some(index) = resource
+            .strip_suffix(if session.fmp4 { ".m4s" } else { ".ts" })
+            .and_then(|v| v.parse().ok()) =>
+        {
+            segment(session, index, head, false).await?
         }
         _ if let Some(time) = resource
             .strip_suffix(".jpg")
@@ -404,21 +410,48 @@ async fn original(s: &Session, req: Request) -> Http {
 }
 fn playlist(s: &Session) -> axum::response::Response {
     let mut body = String::new();
+    let (version, map, ext) = if s.fmp4 {
+        (7, "#EXT-X-MAP:URI=\"init.mp4\"\n", "m4s")
+    } else {
+        (3, "", "ts")
+    };
     let mut longest = 1;
     for (i, w) in s.points.windows(2).enumerate() {
         let length = w[1] - w[0];
         longest = longest.max(length.ceil() as u32);
-        let _ = writeln!(body, "#EXTINF:{length:.6},\n{i}.ts");
+        let _ = writeln!(body, "#EXTINF:{length:.6},\n{i}.{ext}");
     }
-    ([(header::CONTENT_TYPE,"application/vnd.apple.mpegurl")],format!("#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-PLAYLIST-TYPE:VOD\n#EXT-X-TARGETDURATION:{longest}\n{body}#EXT-X-ENDLIST\n")).into_response()
+    ([(header::CONTENT_TYPE,"application/vnd.apple.mpegurl")],format!("#EXTM3U\n#EXT-X-VERSION:{version}\n#EXT-X-PLAYLIST-TYPE:VOD\n#EXT-X-TARGETDURATION:{longest}\n{map}{body}#EXT-X-ENDLIST\n")).into_response()
 }
-async fn segment(s: Arc<Session>, index: usize, head: bool) -> Http {
+// FFmpeg emits ftyp and moov before the fragments. Read only those two boxes
+// so the initialization segment is bounded and media data can still stream.
+async fn read_init(reader: &mut (impl tokio::io::AsyncRead + Unpin)) -> std::io::Result<Vec<u8>> {
+    let mut init = Vec::new();
+    for kind in [b"ftyp", b"moov"] {
+        let mut header = [0; 8];
+        reader.read_exact(&mut header).await?;
+        let size = u32::from_be_bytes(header[..4].try_into().unwrap()) as usize;
+        if &header[4..] != kind || !(8..=1024 * 1024).contains(&size) {
+            return Err(std::io::ErrorKind::InvalidData.into());
+        }
+        init.extend_from_slice(&header);
+        let offset = init.len();
+        init.resize(offset + size - 8, 0);
+        reader.read_exact(&mut init[offset..]).await?;
+    }
+    Ok(init)
+}
+
+async fn segment(s: Arc<Session>, index: usize, head: bool, init: bool) -> Http {
     let pair = s
         .points
         .get(index..)
         .and_then(|v| v.get(..2))
         .ok_or(StatusCode::NOT_FOUND)?;
-    let headers = [(header::CONTENT_TYPE, "video/mp2t")];
+    let headers = [(
+        header::CONTENT_TYPE,
+        if s.fmp4 { "video/mp4" } else { "video/mp2t" },
+    )];
     if head {
         return Ok((headers, Body::empty()).into_response());
     }
@@ -434,6 +467,19 @@ async fn segment(s: Arc<Session>, index: usize, head: bool) -> Http {
         start - 0.00001,
         pair[1] - 0.00001
     );
+    // Keep each HEVC GOP together in decode order. Leading B-frames can
+    // precede their keyframe in presentation time but depend on that frame.
+    // frag_discont starts tfdt at the first PTS. Subtract the initial
+    // composition offset so it starts at DTS even when GOP depths differ.
+    let video_filter = if s.fmp4 {
+        format!(
+            "noise=drop='if(key,st(0,between(pts*tb,{},{})));not(ld(0))',setts=pts=PTS-STARTPTS+STARTDTS:dts=DTS-STARTPTS+STARTDTS",
+            start - 0.00001,
+            pair[1] - 0.00001
+        )
+    } else {
+        trim.clone()
+    };
     let mut cmd = process("ffmpeg");
     cmd.args(["-copyts", "-start_at_zero"]);
     cmd.args([
@@ -444,7 +490,7 @@ async fn segment(s: Arc<Session>, index: usize, head: bool) -> Http {
         "-to",
         &pair[1].to_string(),
         "-bsf:v",
-        &trim,
+        &video_filter,
         "-map",
         "0:v:0",
         "-map",
@@ -460,21 +506,38 @@ async fn segment(s: Arc<Session>, index: usize, head: bool) -> Http {
         cmd.args(["-bsf:a", &trim]);
     }
     // Preserve a common presentation clock across independently requested segments.
-    let mut child = cmd
-        .args([
-            "-muxdelay",
-            "0",
-            "-avoid_negative_ts",
-            "disabled",
-            "-output_ts_offset",
+    cmd.args(["-avoid_negative_ts", "disabled", "-output_ts_offset", "1"]);
+    if s.fmp4 {
+        // Apple HLS needs HEVC in fMP4. frag_discont with edit lists preserves
+        // absolute decode timestamps when each seek starts a new muxer.
+        cmd.args([
+            "-tag:v",
+            "hvc1",
+            "-movflags",
+            "+empty_moov+default_base_moof+frag_keyframe+frag_discont+skip_trailer",
+            "-use_editlist",
             "1",
             "-f",
-            "mpegts",
-            "pipe:1",
-        ])
+            "mp4",
+        ]);
+    } else {
+        cmd.args(["-muxdelay", "0", "-f", "mpegts"]);
+    }
+    let mut child = cmd
+        .arg("pipe:1")
         .spawn()
         .map_err(|_| StatusCode::BAD_GATEWAY)?;
-    let mut reader = ReaderStream::with_capacity(child.stdout.take().unwrap(), 65536);
+    let mut stdout = child.stdout.take().unwrap();
+    if s.fmp4 {
+        let bytes = tokio::time::timeout(Duration::from_secs(12), read_init(&mut stdout))
+            .await
+            .map_err(|_| StatusCode::GATEWAY_TIMEOUT)?
+            .map_err(|_| StatusCode::BAD_GATEWAY)?;
+        if init {
+            return Ok((headers, bytes).into_response());
+        }
+    }
+    let mut reader = ReaderStream::with_capacity(stdout, 65536);
     let first = tokio::time::timeout(Duration::from_secs(12), reader.next())
         .await
         .ok()
