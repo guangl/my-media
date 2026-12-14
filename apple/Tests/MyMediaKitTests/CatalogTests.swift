@@ -1,3 +1,4 @@
+import Foundation
 import SwiftData
 import Testing
 
@@ -71,4 +72,43 @@ import Testing
   #expect(clip.artwork(width: 960) == "/images/posters/abc-960-q82-v1.webp")
   clip.thumbnail = "/images/posters/def-480-q82-v1.webp"
   #expect(clip.artwork(width: 240) == "/images/posters/def-240-q82-v1.webp")
+}
+
+@Test func globalSearchRoutesResultsToTheirLibrary() {
+  let query = CatalogQuery(
+    library: "current", search: "花泽香菜", filter: "ready",
+    allLibraries: true, group: "person")
+  let request = query.request(after: "rank:last")
+  #expect(request.libraryID.isEmpty && request.allLibraries)
+  #expect(request.searchGroup == "person" && request.after == "rank:last")
+  var clip = Clip()
+  var field = Mymedia_V1_FieldValue()
+  field.key = "voices"
+  field.value = "花泽香菜"
+  clip.fields = [field]
+  #expect(clip.matchDetails("person") == "声优 · 花泽香菜")
+  #expect(clip.matchDetails("character").isEmpty)
+  field.key = "characters"
+  field.value = "千寻"
+  clip.fields = [field]
+  #expect(clip.matchDetails("character") == "角色 · 千寻")
+  #expect(clip.matchDetails("").isEmpty)
+}
+
+@Test func historyIsBoundedAndScopedToTheServer() throws {
+  let suite = UUID().uuidString
+  let storage = try #require(UserDefaults(suiteName: suite))
+  defer { storage.removePersistentDomain(forName: suite) }
+  let history = RecentSearches(address: "one", storage: storage)
+  let other = RecentSearches(address: "two", storage: storage)
+  for index in 0..<25 { history.remember("word\(index)") }
+  history.remember("  WORD9 ")
+  history.remember("  ")
+  #expect(history.values.count == 20)
+  #expect(history.values.first == "WORD9")
+  #expect(!history.values.contains("word9"))
+  #expect(other.values.isEmpty)
+  other.remember("星河")
+  history.clear()
+  #expect(history.values.isEmpty && other.values == ["星河"])
 }

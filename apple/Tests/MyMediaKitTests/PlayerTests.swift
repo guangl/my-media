@@ -206,6 +206,17 @@
     }
     try await render(MediaHome(address: "file:///offline"))
     try await render(MediaHome(address: address))
+    let libraries = try await StatusClient.client(address).listLibraries(request: .init())
+      .result.get().libraries
+    let source = try #require(libraries.first { $0.id == query.libraryID })
+    let search = CatalogQuery(library: source.id, search: "Orbit", filter: "", allLibraries: true)
+    let found = try await StatusClient.client(address).catalog(request: search.request(after: ""))
+      .result.get()
+    #expect(found.items.contains { $0.libraryID == source.id && $0.libraryName == source.name })
+    try await render(
+      CatalogSearch(
+        client: client, selected: source, libraries: libraries,
+        library: .constant(source.id), search: search.search))
     try await render(Thumbnail(client: client, clip: clip))
     try await render(ClipDetail(client: client, library: query.libraryID, clip: clip))
     try await render(HistoryView(client: client))

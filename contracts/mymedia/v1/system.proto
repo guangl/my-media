@@ -138,6 +138,10 @@ message ServicesResponse {
 }
 
 message CatalogRequest {
+  // Explicit opt-in. Requires a search term, no library ID, and relevance order.
+  bool all_libraries = 10;
+  // Empty, work, person, character or episode.
+  string search_group = 11;
   // Empty orders by ID. path_asc and path_desc use the unique library path as cursor.
   string sort = 9;
   // Omit library totals and pending count for browsing. Content pages still report total.
@@ -174,6 +178,9 @@ message CatalogItem {
   string season = 15;
   string episode = 16;
   string thumbnail = 17;
+  string library_id = 18;
+  string library_name = 19;
+  string library_kind = 20;
 }
 message ContentUnit {
   string title = 1;

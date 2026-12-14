@@ -20,6 +20,10 @@ mod ranking;
 mod rebuild;
 mod text;
 
+pub(crate) fn folded_query(query: &str) -> String {
+    text::fold(&query.to_lowercase())
+}
+
 pub static POSITION: AtomicU64 = AtomicU64::new(0);
 pub static QUERIES: AtomicU64 = AtomicU64::new(0);
 #[derive(Default)]

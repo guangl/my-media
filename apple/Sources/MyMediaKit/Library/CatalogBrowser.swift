@@ -4,11 +4,15 @@ struct CatalogQuery: Hashable {
   let library: String
   let search: String
   let filter: String
+  var allLibraries = false
+  var group = ""
 
   func request(after cursor: String) -> Mymedia_V1_CatalogRequest {
     var request = Mymedia_V1_CatalogRequest()
     request.skipStats = true
-    request.libraryID = library
+    request.libraryID = allLibraries ? "" : library
+    request.allLibraries = allLibraries
+    request.searchGroup = group
     request.query = search
     request.filter = filter
     request.after = cursor
@@ -89,10 +93,12 @@ struct CatalogBrowser: View {
           ) {
             ForEach(pages.items, id: \.id) { clip in
               NavigationLink {
-                if ["music", "novel", "comic"].contains(kind) {
-                  LocalIndex(client: client, library: query.library, item: clip, kind: kind)
+                let source = clip.libraryID.isEmpty ? query.library : clip.libraryID
+                let type = clip.libraryKind.isEmpty ? kind : clip.libraryKind
+                if ["music", "novel", "comic"].contains(type) {
+                  LocalIndex(client: client, library: source, item: clip, kind: type)
                 } else {
-                  ClipDetail(client: client, library: query.library, clip: clip)
+                  ClipDetail(client: client, library: source, clip: clip)
                 }
               } label: {
                 card(clip)
@@ -135,7 +141,12 @@ struct CatalogBrowser: View {
         .aspectRatio(clip.hasPoster ? 2 / 3 : 16 / 9, contentMode: .fit)
         .frame(width: grid ? nil : (clip.hasPoster ? 64 : 112)).clipShape(.rect(cornerRadius: 8))
       VStack(alignment: .leading, spacing: 4) {
-        Text(clip.display).font(.headline).lineLimit(2)
+        if query.allLibraries { Text(clip.libraryName).font(.caption).foregroundStyle(.secondary) }
+        Text(query.group == "work" && !clip.series.isEmpty ? clip.series : clip.display).font(
+          .headline
+        ).lineLimit(2)
+        let details = clip.matchDetails(query.group)
+        if !details.isEmpty { Text(details).font(.caption).lineLimit(3) }
         Text(clip.reason.isEmpty ? clip.technical : clip.reason)
           .font(.caption).foregroundStyle(.secondary).lineLimit(2)
       }

@@ -21,7 +21,7 @@ MyMedia 现阶段专注家庭局域网内的影视管理与播放，以 Emby Ser
 
 | 目录 | 设计与职责 |
 |---|---|
-| [server](server) | Rust、Tokio、Diesel 和 diesel-async。复用 Mac mini 上的 PostgreSQL，持久化任务与变更事件。使用 FFprobe 检查媒体，FFmpeg 和 libvips 生成缩略图。内嵌 Tantivy 支持库内中文与拼音搜索 |
+| [server](server) | Rust、Tokio、Diesel 和 diesel-async。复用 Mac mini 上的 PostgreSQL，持久化任务与变更事件。使用 FFprobe 检查媒体，FFmpeg 和 libvips 生成缩略图。内嵌 Tantivy 支持库内和跨库中文与拼音搜索 |
 | [contracts](contracts) | ConnectRPC 与 Protobuf 统一三端接口，任务进度使用服务端流 |
 | [web](web) | Bun、TypeScript、React、Mantine、TanStack Router 和 Query。只提供管理后台 |
 | [apple](apple) | SwiftUI 原生客户端。Mac 可用 libmpv，系统播放器使用 AVPlayer |
@@ -79,7 +79,7 @@ MYMEDIA_MEDIA_ROOT="$(cd deploy/media && pwd -P)" cargo run --locked --manifest-
 
 ## 播放与续播
 
-- 在 Apple 客户端的“连接与扫描”中检测服务地址。切到“媒体库”，选库、搜索、查看详情和选集，点“播放”。局域网设备需要能访问服务器的地址，手机上的 127.0.0.1 指向手机自身。当前服务没有用户认证，只在可信网络使用。
+- 在 Apple 客户端的“连接与扫描”中检测服务地址。切到“媒体库”，选库、[跨库搜索](apple/Sources/MyMediaKit/Library/CatalogSearch.swift)、查看详情和选集，点“播放”。局域网设备需要能访问服务器的地址，手机上的 127.0.0.1 指向手机自身。当前服务没有用户认证，只在可信网络使用。
 - macOS 优先查找 `MYMEDIA_LIBMPV` 指定的绝对路径、应用 Frameworks 和 Homebrew 的 `libmpv.2.dylib`。需要可独立加载全部依赖的 ABI 2 库。仓库不分发该二进制。未能加载时和 iPhone 一样使用 AVPlayer。系统播放器优先尝试 H.264 或 HEVC，必要时换封装或仅将音轨转为 AAC。
 - MKV 缺失或无法使用 Cues 时，扫描器读取簇头和视频关键帧信息，将索引按文件版本写入派生缓存。首次入库可能较慢。清除缓存后需重建，原文件保持不变。
 - 在“播放设置 → 播放信息”中选择音轨和内嵌字幕。AVPlayer 切换音轨时会重新取流并保持进度。ASS/SSA 由服务端 FFmpeg 的 subtitles 滤镜使用 libass 渲染，按每秒 8 帧叠加透明图层，保留定位、描边、颜色和运动。容器内置 Noto CJK 字体。本地 FFmpeg 缺少该滤镜时回退到 WebVTT 文字。其他文字字幕按 WebVTT 展示。PGS 和 DVD 位图字幕按每秒两帧叠加，画中画不含应用内字幕层。

@@ -31,7 +31,8 @@ public struct MediaHome: View {
   @State private var libraries: [Mymedia_V1_Library] = []
   @State private var library = ""
   @State private var search = ""
-  @State private var filter = ""
+  @State private var recent: [String] = []
+  private var searches: RecentSearches { RecentSearches(address: client.address) }
   @State private var refreshID = UUID()
   @State private var error = ""
   @State private var connecting = true
@@ -62,27 +63,9 @@ public struct MediaHome: View {
             refreshID = UUID()
           }
         } else if let selected = libraries.first(where: { $0.id == library }) {
-          HStack {
-            Picker("媒体库", selection: $library) {
-              ForEach(libraries, id: \.id) { lib in Text(lib.name).tag(lib.id) }
-            }
-            Spacer()
-            Picker("状态", selection: $filter) {
-              Text("全部状态").tag("")
-              if ["music", "novel", "comic"].contains(selected.kind) {
-                Text("已索引").tag("indexed")
-              } else {
-                Text("已匹配").tag("ready")
-                Text("待核对").tag("review")
-              }
-              Text("暂不可用").tag("offline")
-              Text("缺失").tag("missing")
-              Text("异常").tag("error")
-            }
-          }.pickerStyle(.menu).labelsHidden().padding(.horizontal)
-          let query = CatalogQuery(library: library, search: search, filter: filter)
-          CatalogBrowser(client: client, kind: selected.kind, query: query)
-            .id(query)
+          CatalogSearch(
+            client: client, selected: selected, libraries: libraries, library: $library,
+            search: search)
         } else {
           ContentUnavailableView(
             "暂无媒体库", systemImage: "film.stack",
@@ -100,7 +83,22 @@ public struct MediaHome: View {
         }
         .sheet(isPresented: $showBookmarks) { BookmarkLibrary(client: client) }
         .sheet(isPresented: $showHistory) { HistoryView(client: client) }
-        .onChange(of: library) { filter = "" }
+        .searchSuggestions {
+          if search.isEmpty && !recent.isEmpty {
+            ForEach(recent, id: \.self) { term in
+              Label(term, systemImage: "clock").searchCompletion(term)
+            }
+            Button("清空搜索历史") {
+              searches.clear()
+              recent = []
+            }
+          }
+        }
+        .onSubmit(of: .search) {
+          searches.remember(search)
+          recent = searches.values
+        }
+        .onAppear { recent = searches.values }
         .task(id: refreshID) { await connect() }
     }.task {
       while !Task.isCancelled {

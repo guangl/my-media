@@ -9,6 +9,7 @@ from urllib.request import urlopen
 
 import psycopg
 from harness import server, url, wait_for
+from search_global import check_global
 from search_mentions import check_quality
 
 
@@ -176,6 +177,9 @@ with psycopg.connect(url, autocommit=True) as db, tempfile.TemporaryDirectory() 
                     round(sorted(times)[47], 2),
                     round(max(times), 2),
                 )
+        if size == 1100:
+            check_global(api, db, root, synced, library, target)
+            synced()
         active = next((root / "1/search-v3").glob("*/meta.json")).parent
         active.with_suffix(".rebuild").touch()
         if size == 100000:

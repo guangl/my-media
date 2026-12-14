@@ -61,6 +61,33 @@ pub async fn list(
     search: &crate::search::Search,
     r: CatalogRequest,
 ) -> Result<CatalogResponse> {
+    let query = r.query.trim();
+    if r.all_libraries {
+        if !r.library_id.is_empty()
+            || query.is_empty()
+            || !r.contents_id.is_empty()
+            || !r.exact_series.is_empty()
+            || !r.sort.is_empty()
+        {
+            return Err(invalid(
+                "跨库搜索需要关键词，且不支持指定媒体库、系列或路径排序",
+            ));
+        }
+    } else if r.library_id.is_empty() {
+        return Err(invalid("请选择媒体库"));
+    }
+    if !r.search_group.is_empty()
+        && (query.is_empty()
+            || !r.exact_series.is_empty()
+            || !r.contents_id.is_empty()
+            || !r.sort.is_empty()
+            || !matches!(
+                r.search_group.as_str(),
+                "work" | "episode" | "person" | "character"
+            ))
+    {
+        return Err(invalid("搜索分类无效"));
+    }
     if !r.contents_id.is_empty() {
         let mut c = db::connection(pool).await?;
         let item=sql_query("SELECT jsonb_build_object('total',jsonb_array_length(contents),
@@ -74,7 +101,7 @@ pub async fn list(
         return Err(invalid("不支持的片库排序"));
     }
     let ranked_after = r.after.strip_prefix("rank:");
-    let mut candidates = if r.exact_series.is_empty()
+    let candidates = if r.exact_series.is_empty()
         && (r.after.is_empty() || ranked_after.is_some() || !r.sort.is_empty())
     {
         search.candidates(pool, &r.library_id, r.query.trim()).await
@@ -85,19 +112,19 @@ pub async fn list(
         && r.sort.is_empty()
     {
         let ids = candidates
-            .as_mut()
+            .as_ref()
             .ok_or_else(|| invalid("搜索结果已变化，请重新查询"))?;
-        let pos = ids
-            .iter()
-            .position(|id| id == last)
-            .ok_or_else(|| invalid("搜索结果已变化，请重新查询"))?;
-        ids.drain(..=pos);
+        if !ids.iter().any(|id| id == last) {
+            return Err(invalid("搜索结果已变化，请重新查询"));
+        }
     }
     let literal_search =
         candidates.is_none() && !r.query.trim().is_empty() && r.exact_series.is_empty();
     let ranked = candidates.is_some() && r.sort.is_empty();
     let mut c = db::connection(pool).await?;
-    let stats_sql = if r.skip_stats {
+    let stats_sql = if r.all_libraries {
+        "SELECT $1::text AS provider,0 AS total,0 AS pending"
+    } else if r.skip_stats {
         "SELECT provider,0 AS total,0 AS pending FROM mymedia.library WHERE id=$1::uuid"
     } else {
         "SELECT l.provider,count(c.id)::int AS total,
@@ -112,12 +139,18 @@ pub async fn list(
         .map_err(|_| invalid("请选择媒体库"))?;
     let rows = sql_query(include_str!("page.sql"))
         .bind::<Text, _>(&r.library_id)
-        .bind::<Text, _>(if ranked { "" } else { &r.after })
+        .bind::<Text, _>(if ranked {
+            ranked_after.unwrap_or("")
+        } else {
+            &r.after
+        })
         .bind::<Text, _>(r.query.trim())
         .bind::<Text, _>(r.filter)
         .bind::<Text, _>(r.exact_series)
         .bind::<Text, _>(&r.sort)
         .bind::<Nullable<Array<Text>>, _>(candidates)
+        .bind::<Text, _>(&r.search_group)
+        .bind::<Text, _>(crate::search::folded_query(query))
         .load::<Item>(&mut c)
         .await
         .map_err(offline)?;

@@ -445,6 +445,12 @@ nonisolated struct Mymedia_V1_CatalogRequest: Sendable {
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
+  /// Explicit opt-in. Requires a search term, no library ID, and relevance order.
+  var allLibraries: Bool = false
+
+  /// Empty, work, person, character or episode.
+  var searchGroup: String = String()
+
   /// Empty orders by ID. path_asc and path_desc use the unique library path as cursor.
   var sort: String = String()
 
@@ -574,6 +580,21 @@ nonisolated struct Mymedia_V1_CatalogItem: @unchecked Sendable {
   var thumbnail: String {
     get {_storage._thumbnail}
     set {_uniqueStorage()._thumbnail = newValue}
+  }
+
+  var libraryID: String {
+    get {_storage._libraryID}
+    set {_uniqueStorage()._libraryID = newValue}
+  }
+
+  var libraryName: String {
+    get {_storage._libraryName}
+    set {_uniqueStorage()._libraryName = newValue}
+  }
+
+  var libraryKind: String {
+    get {_storage._libraryKind}
+    set {_uniqueStorage()._libraryKind = newValue}
   }
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
@@ -2055,7 +2076,7 @@ nonisolated extension Mymedia_V1_ServicesResponse: SwiftProtobuf.Message, SwiftP
 
 nonisolated extension Mymedia_V1_CatalogRequest: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   static let protoMessageName: String = _protobuf_package + ".CatalogRequest"
-  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}library_id\0\u{1}after\0\u{1}filter\0\u{1}query\0\u{3}contents_id\0\u{1}offset\0\u{3}skip_stats\0\u{3}exact_series\0\u{1}sort\0")
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}library_id\0\u{1}after\0\u{1}filter\0\u{1}query\0\u{3}contents_id\0\u{1}offset\0\u{3}skip_stats\0\u{3}exact_series\0\u{1}sort\0\u{3}all_libraries\0\u{3}search_group\0")
 
   mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -2072,6 +2093,8 @@ nonisolated extension Mymedia_V1_CatalogRequest: SwiftProtobuf.Message, SwiftPro
       case 7: try { try decoder.decodeSingularBoolField(value: &self.skipStats) }()
       case 8: try { try decoder.decodeSingularStringField(value: &self.exactSeries) }()
       case 9: try { try decoder.decodeSingularStringField(value: &self.sort) }()
+      case 10: try { try decoder.decodeSingularBoolField(value: &self.allLibraries) }()
+      case 11: try { try decoder.decodeSingularStringField(value: &self.searchGroup) }()
       default: break
       }
     }
@@ -2105,10 +2128,18 @@ nonisolated extension Mymedia_V1_CatalogRequest: SwiftProtobuf.Message, SwiftPro
     if !self.sort.isEmpty {
       try visitor.visitSingularStringField(value: self.sort, fieldNumber: 9)
     }
+    if self.allLibraries != false {
+      try visitor.visitSingularBoolField(value: self.allLibraries, fieldNumber: 10)
+    }
+    if !self.searchGroup.isEmpty {
+      try visitor.visitSingularStringField(value: self.searchGroup, fieldNumber: 11)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
   static func ==(lhs: Mymedia_V1_CatalogRequest, rhs: Mymedia_V1_CatalogRequest) -> Bool {
+    if lhs.allLibraries != rhs.allLibraries {return false}
+    if lhs.searchGroup != rhs.searchGroup {return false}
     if lhs.sort != rhs.sort {return false}
     if lhs.skipStats != rhs.skipStats {return false}
     if lhs.exactSeries != rhs.exactSeries {return false}
@@ -2160,7 +2191,7 @@ nonisolated extension Mymedia_V1_FieldValue: SwiftProtobuf.Message, SwiftProtobu
 
 nonisolated extension Mymedia_V1_CatalogItem: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   static let protoMessageName: String = _protobuf_package + ".CatalogItem"
-  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}id\0\u{1}path\0\u{1}title\0\u{1}state\0\u{1}reason\0\u{1}provider\0\u{3}external_id\0\u{1}fields\0\u{1}locked\0\u{3}next_refresh\0\u{1}revision\0\u{1}playable\0\u{1}technical\0\u{1}series\0\u{1}season\0\u{1}episode\0\u{1}thumbnail\0")
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}id\0\u{1}path\0\u{1}title\0\u{1}state\0\u{1}reason\0\u{1}provider\0\u{3}external_id\0\u{1}fields\0\u{1}locked\0\u{3}next_refresh\0\u{1}revision\0\u{1}playable\0\u{1}technical\0\u{1}series\0\u{1}season\0\u{1}episode\0\u{1}thumbnail\0\u{3}library_id\0\u{3}library_name\0\u{3}library_kind\0")
 
   fileprivate class _StorageClass {
     var _id: String = String()
@@ -2180,6 +2211,9 @@ nonisolated extension Mymedia_V1_CatalogItem: SwiftProtobuf.Message, SwiftProtob
     var _season: String = String()
     var _episode: String = String()
     var _thumbnail: String = String()
+    var _libraryID: String = String()
+    var _libraryName: String = String()
+    var _libraryKind: String = String()
 
       // This property is used as the initial default value for new instances of the type.
       // The type itself is protecting the reference to its storage via CoW semantics.
@@ -2207,6 +2241,9 @@ nonisolated extension Mymedia_V1_CatalogItem: SwiftProtobuf.Message, SwiftProtob
       _season = source._season
       _episode = source._episode
       _thumbnail = source._thumbnail
+      _libraryID = source._libraryID
+      _libraryName = source._libraryName
+      _libraryKind = source._libraryKind
     }
   }
 
@@ -2242,6 +2279,9 @@ nonisolated extension Mymedia_V1_CatalogItem: SwiftProtobuf.Message, SwiftProtob
         case 15: try { try decoder.decodeSingularStringField(value: &_storage._season) }()
         case 16: try { try decoder.decodeSingularStringField(value: &_storage._episode) }()
         case 17: try { try decoder.decodeSingularStringField(value: &_storage._thumbnail) }()
+        case 18: try { try decoder.decodeSingularStringField(value: &_storage._libraryID) }()
+        case 19: try { try decoder.decodeSingularStringField(value: &_storage._libraryName) }()
+        case 20: try { try decoder.decodeSingularStringField(value: &_storage._libraryKind) }()
         default: break
         }
       }
@@ -2301,6 +2341,15 @@ nonisolated extension Mymedia_V1_CatalogItem: SwiftProtobuf.Message, SwiftProtob
       if !_storage._thumbnail.isEmpty {
         try visitor.visitSingularStringField(value: _storage._thumbnail, fieldNumber: 17)
       }
+      if !_storage._libraryID.isEmpty {
+        try visitor.visitSingularStringField(value: _storage._libraryID, fieldNumber: 18)
+      }
+      if !_storage._libraryName.isEmpty {
+        try visitor.visitSingularStringField(value: _storage._libraryName, fieldNumber: 19)
+      }
+      if !_storage._libraryKind.isEmpty {
+        try visitor.visitSingularStringField(value: _storage._libraryKind, fieldNumber: 20)
+      }
     }
     try unknownFields.traverse(visitor: &visitor)
   }
@@ -2327,6 +2376,9 @@ nonisolated extension Mymedia_V1_CatalogItem: SwiftProtobuf.Message, SwiftProtob
         if _storage._season != rhs_storage._season {return false}
         if _storage._episode != rhs_storage._episode {return false}
         if _storage._thumbnail != rhs_storage._thumbnail {return false}
+        if _storage._libraryID != rhs_storage._libraryID {return false}
+        if _storage._libraryName != rhs_storage._libraryName {return false}
+        if _storage._libraryKind != rhs_storage._libraryKind {return false}
         return true
       }
       if !storagesAreEqual {return false}

@@ -8,7 +8,7 @@ use tantivy::{
     DocAddress, DocSet, Index, IndexReader, IndexWriter, ReloadPolicy, TERMINATED, TantivyDocument,
     TantivyError, Term,
     directory::error::OpenReadError,
-    query::{BooleanQuery, EnableScoring, FuzzyTermQuery, Occur, Query, TermQuery},
+    query::{BooleanQuery, EnableScoring, FuzzyTermQuery, Query, TermQuery},
     schema::{Field, IndexRecordOption, STORED, STRING, Schema, Value},
 };
 
@@ -161,20 +161,20 @@ impl Snapshot {
         matches: Box<dyn Query>,
         limit: usize,
     ) -> Result<Option<Vec<DocAddress>>, Error> {
-        let clauses = vec![
-            (
-                Occur::Must,
+        let scoped = if library.is_empty() {
+            matches
+        } else {
+            Box::new(BooleanQuery::intersection(vec![
                 Box::new(TermQuery::new(
                     Term::from_field_text(self.fields.library, library),
                     IndexRecordOption::Basic,
-                )) as Box<dyn Query>,
-            ),
-            (Occur::Must, matches),
-        ];
+                )),
+                matches,
+            ]))
+        };
         // Scores are recomputed from full substrings below. Stop as soon as
         // the candidate bound is exceeded rather than scoring the entire library.
-        let weight = BooleanQuery::new(clauses)
-            .weight(EnableScoring::disabled_from_searcher(&self.searcher))?;
+        let weight = scoped.weight(EnableScoring::disabled_from_searcher(&self.searcher))?;
         let mut hits = Vec::new();
         for (ord, segment) in self.searcher.segment_readers().iter().enumerate() {
             let mut docs = weight.scorer(segment, 1.0)?;
