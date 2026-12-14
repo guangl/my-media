@@ -306,6 +306,10 @@ with (
         assert cards[ids[alt]] == cards[ids[video]]
         assert cards[ids[cut]] is None
         assert not any(i.get("progress") for i in api("Catalog", dict(libraryId=lib))["items"])
+        continuing = api("Shelf", {"action":"home"})["continuing"]
+        assert len(continuing) == 1
+        api("Shelf", {"action":"dismiss", "itemId":continuing[0]})
+        assert not api("Shelf", {"action":"home"}).get("continuing")
         history = state("history", itemId=ids[video])
         assert history["count"] == 2 and history["elapsed"] == 8, history
         recent, older = history["records"]
@@ -324,6 +328,10 @@ with (
         )
         assert state("resume", itemId=ids[alt])["records"][0]["watched"]
         assert progress_cards()[ids[alt]]["watched"]
+        home = api("Shelf", {"action": "home"})
+        assert ids[films / "Orbit.S02E01.mp4"] in home["nextUp"]
+        assert ids[films / "Orbit.S02E01.mp4"] in home["following"]
+        assert ids[alt] not in home["following"]
         assert not state("resume", itemId=ids[films / "Orbit.S02E01.mp4"]).get(
             "records"
         )

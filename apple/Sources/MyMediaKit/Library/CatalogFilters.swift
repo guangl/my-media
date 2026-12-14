@@ -112,6 +112,11 @@ struct CatalogFilters: View {
         Text("路径升序").tag("path_asc")
         Text("路径降序").tag("path_desc")
       }
+      Picker("作品收藏", selection: $draft["favorite"]) {
+        Text("全部").tag("")
+        Text("已收藏").tag("yes")
+        Text("未收藏").tag("no")
+      }
       Picker("观看状态", selection: $draft["watch"]) {
         Text("全部").tag("")
         Text("未观看").tag("new")

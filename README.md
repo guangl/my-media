@@ -38,6 +38,7 @@ Rust 服务从 [main.rs](server/app/src/main.rs) 启动。每个业务模块以�
 | 任务管理、订阅、领取与重试 | [jobs](server/app/src/jobs)、[jobs/worker](server/app/src/jobs/worker) |
 | 文件遍历、命名识别、探测和监听 | [scanner](server/app/src/scanner) 下的 `files.rs`、`identify/`、`probe.rs`、`monitor.rs` |
 | 资料来源、候选查询与后台刷新 | [metadata](server/app/src/metadata) 下的 `provider.rs`、`source.rs`、`refresh/` |
+| 首页、收藏与播放列表 | [服务端](server/app/src/shelf)、[Apple 界面与离线队列](apple/Sources/MyMediaKit/Shelf) |
 | 入库查询与编辑、外部服务配置 | [catalog](server/app/src/catalog)、[services](server/app/src/services) |
 | 媒体播放、观看进度与书签 | [playback](server/app/src/playback)、[viewing](server/app/src/viewing) |
 | 数据库、缓存和监控 | [db](server/app/src/db)、[cache](server/app/src/cache)、[metrics](server/app/src/metrics) |
@@ -143,7 +144,7 @@ uv run --no-project --with docker python tests/release.py
 ```sh
 export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
 swiftlint lint --strict
-xcrun swift-format lint --strict --recursive Sources/MyMedia Sources/MyMediaKit/{Downloads,Library,Playback,Status,Tasks} Tests
+xcrun swift-format lint --strict --recursive Sources/MyMedia Sources/MyMediaKit/{Downloads,Library,Playback,Shelf,Status,Tasks} Tests
 xcrun xcodebuild -project Phone/MyMedia.xcodeproj -scheme MyMediaPhone -destination 'generic/platform=iOS' -disableAutomaticPackageResolution CODE_SIGNING_ALLOWED=NO build
 ```
 

@@ -9,7 +9,7 @@ final class OfflinePlayback {
   let file: URL
   let session: SessionInfo
   private var began = 0.0
-  private var completed = false
+  private var finished = false
 
   init?(store: DownloadStore?, client: PlaybackClient, clip: Clip, native: Bool) {
     guard let store, let row = try? store.lookup(client.address, item: clip.id),
@@ -29,7 +29,7 @@ final class OfflinePlayback {
       ? "auto"
       : String(info.tracks.filter { $0.hasPrefix("subtitle") }.count - info.sidecars.count + 1)
     session = info
-    store.playing.insert(row.key)
+    store.playing[row.key, default: 0] += 1
   }
 
   func checkpoint(_ request: inout WatchRequest) {
@@ -39,13 +39,18 @@ final class OfflinePlayback {
     request.offlineStarted = began
     copy.position = request.position
     copy.watched = request.watched
-    completed = request.watched
     store.persist()
   }
 
   func finish() {
-    store.playing.remove(copy.key)
-    if completed && UserDefaults.standard.bool(forKey: "removeWatchedDownloads") {
+    guard !finished else { return }
+    finished = true
+    if let count = store.playing[copy.key], count > 1 {
+      store.playing[copy.key] = count - 1
+      return
+    }
+    store.playing[copy.key] = nil
+    if copy.watched && UserDefaults.standard.bool(forKey: "removeWatchedDownloads") {
       do { try store.remove(copy) } catch { store.message = "无法清理已看副本" }
     }
   }

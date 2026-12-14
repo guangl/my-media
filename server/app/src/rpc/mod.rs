@@ -4,9 +4,10 @@ use crate::mymedia::v1::{
     ConfigureResponse, CreateLibraryRequest, CreateLibraryResponse, GetStatusRequest,
     GetStatusResponse, ListLibrariesRequest, ListLibrariesResponse, ListTasksRequest,
     ListTasksResponse, ManageTaskRequest, ManageTaskResponse, PlaybackRequest, PlaybackResponse,
-    ScanRulesRequest, ScanRulesResponse, ServicesRequest, ServicesResponse, SystemService,
-    UpdateLibraryRequest, UpdateLibraryResponse, UpdateSettingsRequest, UpdateSettingsResponse,
-    WatchStateRequest, WatchStateResponse, WatchTasksRequest, WatchTasksResponse,
+    ScanRulesRequest, ScanRulesResponse, ServicesRequest, ServicesResponse, ShelfRequest,
+    ShelfResponse, SystemService, UpdateLibraryRequest, UpdateLibraryResponse,
+    UpdateSettingsRequest, UpdateSettingsResponse, WatchStateRequest, WatchStateResponse,
+    WatchTasksRequest, WatchTasksResponse,
 };
 use crate::{
     System, cache, catalog, db, jobs, library, metadata, metrics, playback, scanner, schedule,
@@ -19,6 +20,14 @@ use std::env;
 
 #[allow(refining_impl_trait)]
 impl SystemService for System {
+    async fn shelf(
+        &self,
+        _: RequestContext,
+        r: ServiceRequest<'_, ShelfRequest>,
+    ) -> ServiceResult<ShelfResponse> {
+        Response::ok(crate::shelf::handle(self.ready().await?, r.to_owned_message()).await?)
+    }
+
     async fn playback(
         &self,
         _: RequestContext,

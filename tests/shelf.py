@@ -1,0 +1,47 @@
+"""Exercise cross-library ordering, conflict detection, favorites and shelf reads."""
+
+from uuid import uuid4
+
+
+def check_shelf(api, movie, series):
+    ids = [series, movie]
+    page = api("Catalog", dict(itemIds=ids))
+    assert [c["id"] for c in page["items"]] == ids
+    api("Catalog", dict(itemIds=ids, query="film"), 400)
+    api("Catalog", dict(itemIds=["oops"]), 400)
+    api("Catalog", dict(itemIds=[movie] * 51), 400)
+
+    def shelf(action, **data):
+        return api("Shelf", dict(action=action, **data))
+
+    playlist = dict(id=str(uuid4()), title="跨库", items=ids, pinned=True, coverId=movie, summary="周末")
+    created = shelf("save", playlist=playlist)["playlists"][0]
+    assert created["revision"] == 1 and created["items"] == ids
+    assert shelf("save", playlist=playlist)["playlists"] == [created]
+    shelf("play", playlist=created, itemId=series)
+    assert shelf("list")["playlists"][0]["currentId"] == series
+    edit = dict(created, items=list(reversed(ids)), title="更新", pinned=False)
+    updated = shelf("save", playlist=edit)["playlists"][0]
+    assert updated["items"] == [movie, series] and updated["currentId"] == series
+    assert updated["revision"] == 2 and not updated.get("pinned")
+    api("Shelf", dict(action="save", playlist=dict(created,title="冲突")), 409)
+    api("Shelf", dict(action="delete", playlist=created), 409)
+    api("Shelf", dict(action="save", playlist=dict(updated, items=[movie, movie])), 400)
+    cleared = shelf("save", playlist=dict(updated, items=[movie]))["playlists"][0]
+    assert not cleared.get("currentId")
+    assert not shelf("delete", playlist=cleared).get("playlists")
+    api("Shelf",dict(action="save",playlist=playlist),409)
+    favorites = [dict(kind="work", itemId=series),dict(kind="person",name="花泽香菜"),
+                 dict(kind="character",name="星河")]
+    for fav in favorites:
+        shelf("favorite",favorite=fav)
+        shelf("favorite",favorite=fav)
+    home = shelf("home")
+    assert len(home["favorites"]) == 3 and home["recent"]
+    selected = api("Catalog", dict(itemIds=ids, criteria=[dict(key="favorite",value="yes")]))
+    assert len(selected["items"]) == 1 and selected["items"][0]["favorite"]
+    for fav in favorites:
+        shelf("unfavorite",favorite=fav)
+    assert not shelf("list").get("favorites")
+    api("Shelf",dict(action="favorite", favorite=dict(kind="studio",name="a")),400)
+    print("Shelf OK: cross-library order, revision, replay, removal, resume and favorites")

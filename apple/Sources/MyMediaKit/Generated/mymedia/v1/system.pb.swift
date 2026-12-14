@@ -445,6 +445,8 @@ nonisolated struct Mymedia_V1_CatalogRequest: Sendable {
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
+  var itemIds: [String] = []
+
   var includeProgress: Bool = false
 
   /// AND-combined catalog conditions, one value per key.
@@ -610,6 +612,11 @@ nonisolated struct Mymedia_V1_CatalogItem: @unchecked Sendable {
   var hasProgress: Bool {_storage._progress != nil}
   /// Clears the value of `progress`. Subsequent reads from it will return its default value.
   mutating func clearProgress() {_uniqueStorage()._progress = nil}
+
+  var favorite: Bool {
+    get {_storage._favorite}
+    set {_uniqueStorage()._favorite = newValue}
+  }
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
 
@@ -1090,6 +1097,109 @@ nonisolated struct Mymedia_V1_Viewing: Sendable {
   var audio: String = String()
 
   var subtitle: String = String()
+
+  var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  init() {}
+}
+
+nonisolated struct Mymedia_V1_Playlist: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  var id: String = String()
+
+  var title: String = String()
+
+  var summary: String = String()
+
+  var coverID: String = String()
+
+  var items: [String] = []
+
+  var pinned: Bool = false
+
+  var currentID: String = String()
+
+  var revision: UInt32 = 0
+
+  var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  init() {}
+}
+
+nonisolated struct Mymedia_V1_Favorite: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  var kind: String = String()
+
+  var name: String = String()
+
+  var itemID: String = String()
+
+  var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  init() {}
+}
+
+nonisolated struct Mymedia_V1_ShelfRequest: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  var action: String = String()
+
+  var playlist: Mymedia_V1_Playlist {
+    get {_playlist ?? Mymedia_V1_Playlist()}
+    set {_playlist = newValue}
+  }
+  /// Returns true if `playlist` has been explicitly set.
+  var hasPlaylist: Bool {self._playlist != nil}
+  /// Clears the value of `playlist`. Subsequent reads from it will return its default value.
+  mutating func clearPlaylist() {self._playlist = nil}
+
+  var favorite: Mymedia_V1_Favorite {
+    get {_favorite ?? Mymedia_V1_Favorite()}
+    set {_favorite = newValue}
+  }
+  /// Returns true if `favorite` has been explicitly set.
+  var hasFavorite: Bool {self._favorite != nil}
+  /// Clears the value of `favorite`. Subsequent reads from it will return its default value.
+  mutating func clearFavorite() {self._favorite = nil}
+
+  var itemID: String = String()
+
+  var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  init() {}
+
+  fileprivate var _playlist: Mymedia_V1_Playlist? = nil
+  fileprivate var _favorite: Mymedia_V1_Favorite? = nil
+}
+
+nonisolated struct Mymedia_V1_ShelfResponse: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  var playlists: [Mymedia_V1_Playlist] = []
+
+  var favorites: [Mymedia_V1_Favorite] = []
+
+  var continuing: [String] = []
+
+  var nextUp: [String] = []
+
+  var recent: [String] = []
+
+  var updated: [String] = []
+
+  var today: [String] = []
+
+  var following: [String] = []
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
 
@@ -2122,7 +2232,7 @@ nonisolated extension Mymedia_V1_ServicesResponse: SwiftProtobuf.Message, SwiftP
 
 nonisolated extension Mymedia_V1_CatalogRequest: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   static let protoMessageName: String = _protobuf_package + ".CatalogRequest"
-  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}library_id\0\u{1}after\0\u{1}filter\0\u{1}query\0\u{3}contents_id\0\u{1}offset\0\u{3}skip_stats\0\u{3}exact_series\0\u{1}sort\0\u{3}all_libraries\0\u{3}search_group\0\u{1}criteria\0\u{3}include_progress\0")
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}library_id\0\u{1}after\0\u{1}filter\0\u{1}query\0\u{3}contents_id\0\u{1}offset\0\u{3}skip_stats\0\u{3}exact_series\0\u{1}sort\0\u{3}all_libraries\0\u{3}search_group\0\u{1}criteria\0\u{3}include_progress\0\u{3}item_ids\0")
 
   mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -2143,6 +2253,7 @@ nonisolated extension Mymedia_V1_CatalogRequest: SwiftProtobuf.Message, SwiftPro
       case 11: try { try decoder.decodeSingularStringField(value: &self.searchGroup) }()
       case 12: try { try decoder.decodeRepeatedMessageField(value: &self.criteria) }()
       case 13: try { try decoder.decodeSingularBoolField(value: &self.includeProgress) }()
+      case 14: try { try decoder.decodeRepeatedStringField(value: &self.itemIds) }()
       default: break
       }
     }
@@ -2188,10 +2299,14 @@ nonisolated extension Mymedia_V1_CatalogRequest: SwiftProtobuf.Message, SwiftPro
     if self.includeProgress != false {
       try visitor.visitSingularBoolField(value: self.includeProgress, fieldNumber: 13)
     }
+    if !self.itemIds.isEmpty {
+      try visitor.visitRepeatedStringField(value: self.itemIds, fieldNumber: 14)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
   static func ==(lhs: Mymedia_V1_CatalogRequest, rhs: Mymedia_V1_CatalogRequest) -> Bool {
+    if lhs.itemIds != rhs.itemIds {return false}
     if lhs.includeProgress != rhs.includeProgress {return false}
     if lhs.criteria != rhs.criteria {return false}
     if lhs.allLibraries != rhs.allLibraries {return false}
@@ -2247,7 +2362,7 @@ nonisolated extension Mymedia_V1_FieldValue: SwiftProtobuf.Message, SwiftProtobu
 
 nonisolated extension Mymedia_V1_CatalogItem: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   static let protoMessageName: String = _protobuf_package + ".CatalogItem"
-  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}id\0\u{1}path\0\u{1}title\0\u{1}state\0\u{1}reason\0\u{1}provider\0\u{3}external_id\0\u{1}fields\0\u{1}locked\0\u{3}next_refresh\0\u{1}revision\0\u{1}playable\0\u{1}technical\0\u{1}series\0\u{1}season\0\u{1}episode\0\u{1}thumbnail\0\u{3}library_id\0\u{3}library_name\0\u{3}library_kind\0\u{1}progress\0")
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}id\0\u{1}path\0\u{1}title\0\u{1}state\0\u{1}reason\0\u{1}provider\0\u{3}external_id\0\u{1}fields\0\u{1}locked\0\u{3}next_refresh\0\u{1}revision\0\u{1}playable\0\u{1}technical\0\u{1}series\0\u{1}season\0\u{1}episode\0\u{1}thumbnail\0\u{3}library_id\0\u{3}library_name\0\u{3}library_kind\0\u{1}progress\0\u{1}favorite\0")
 
   fileprivate class _StorageClass {
     var _id: String = String()
@@ -2271,6 +2386,7 @@ nonisolated extension Mymedia_V1_CatalogItem: SwiftProtobuf.Message, SwiftProtob
     var _libraryName: String = String()
     var _libraryKind: String = String()
     var _progress: Mymedia_V1_Viewing? = nil
+    var _favorite: Bool = false
 
       // This property is used as the initial default value for new instances of the type.
       // The type itself is protecting the reference to its storage via CoW semantics.
@@ -2302,6 +2418,7 @@ nonisolated extension Mymedia_V1_CatalogItem: SwiftProtobuf.Message, SwiftProtob
       _libraryName = source._libraryName
       _libraryKind = source._libraryKind
       _progress = source._progress
+      _favorite = source._favorite
     }
   }
 
@@ -2341,6 +2458,7 @@ nonisolated extension Mymedia_V1_CatalogItem: SwiftProtobuf.Message, SwiftProtob
         case 19: try { try decoder.decodeSingularStringField(value: &_storage._libraryName) }()
         case 20: try { try decoder.decodeSingularStringField(value: &_storage._libraryKind) }()
         case 21: try { try decoder.decodeSingularMessageField(value: &_storage._progress) }()
+        case 22: try { try decoder.decodeSingularBoolField(value: &_storage._favorite) }()
         default: break
         }
       }
@@ -2416,6 +2534,9 @@ nonisolated extension Mymedia_V1_CatalogItem: SwiftProtobuf.Message, SwiftProtob
       try { if let v = _storage._progress {
         try visitor.visitSingularMessageField(value: v, fieldNumber: 21)
       } }()
+      if _storage._favorite != false {
+        try visitor.visitSingularBoolField(value: _storage._favorite, fieldNumber: 22)
+      }
     }
     try unknownFields.traverse(visitor: &visitor)
   }
@@ -2446,6 +2567,7 @@ nonisolated extension Mymedia_V1_CatalogItem: SwiftProtobuf.Message, SwiftProtob
         if _storage._libraryName != rhs_storage._libraryName {return false}
         if _storage._libraryKind != rhs_storage._libraryKind {return false}
         if _storage._progress != rhs_storage._progress {return false}
+        if _storage._favorite != rhs_storage._favorite {return false}
         return true
       }
       if !storagesAreEqual {return false}
@@ -3543,6 +3665,225 @@ nonisolated extension Mymedia_V1_Viewing: SwiftProtobuf.Message, SwiftProtobuf._
     if lhs.speed != rhs.speed {return false}
     if lhs.audio != rhs.audio {return false}
     if lhs.subtitle != rhs.subtitle {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Mymedia_V1_Playlist: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  static let protoMessageName: String = _protobuf_package + ".Playlist"
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}id\0\u{1}title\0\u{1}summary\0\u{3}cover_id\0\u{1}items\0\u{1}pinned\0\u{3}current_id\0\u{1}revision\0")
+
+  mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self.id) }()
+      case 2: try { try decoder.decodeSingularStringField(value: &self.title) }()
+      case 3: try { try decoder.decodeSingularStringField(value: &self.summary) }()
+      case 4: try { try decoder.decodeSingularStringField(value: &self.coverID) }()
+      case 5: try { try decoder.decodeRepeatedStringField(value: &self.items) }()
+      case 6: try { try decoder.decodeSingularBoolField(value: &self.pinned) }()
+      case 7: try { try decoder.decodeSingularStringField(value: &self.currentID) }()
+      case 8: try { try decoder.decodeSingularUInt32Field(value: &self.revision) }()
+      default: break
+      }
+    }
+  }
+
+  func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.id.isEmpty {
+      try visitor.visitSingularStringField(value: self.id, fieldNumber: 1)
+    }
+    if !self.title.isEmpty {
+      try visitor.visitSingularStringField(value: self.title, fieldNumber: 2)
+    }
+    if !self.summary.isEmpty {
+      try visitor.visitSingularStringField(value: self.summary, fieldNumber: 3)
+    }
+    if !self.coverID.isEmpty {
+      try visitor.visitSingularStringField(value: self.coverID, fieldNumber: 4)
+    }
+    if !self.items.isEmpty {
+      try visitor.visitRepeatedStringField(value: self.items, fieldNumber: 5)
+    }
+    if self.pinned != false {
+      try visitor.visitSingularBoolField(value: self.pinned, fieldNumber: 6)
+    }
+    if !self.currentID.isEmpty {
+      try visitor.visitSingularStringField(value: self.currentID, fieldNumber: 7)
+    }
+    if self.revision != 0 {
+      try visitor.visitSingularUInt32Field(value: self.revision, fieldNumber: 8)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  static func ==(lhs: Mymedia_V1_Playlist, rhs: Mymedia_V1_Playlist) -> Bool {
+    if lhs.id != rhs.id {return false}
+    if lhs.title != rhs.title {return false}
+    if lhs.summary != rhs.summary {return false}
+    if lhs.coverID != rhs.coverID {return false}
+    if lhs.items != rhs.items {return false}
+    if lhs.pinned != rhs.pinned {return false}
+    if lhs.currentID != rhs.currentID {return false}
+    if lhs.revision != rhs.revision {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Mymedia_V1_Favorite: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  static let protoMessageName: String = _protobuf_package + ".Favorite"
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}kind\0\u{1}name\0\u{3}item_id\0")
+
+  mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self.kind) }()
+      case 2: try { try decoder.decodeSingularStringField(value: &self.name) }()
+      case 3: try { try decoder.decodeSingularStringField(value: &self.itemID) }()
+      default: break
+      }
+    }
+  }
+
+  func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.kind.isEmpty {
+      try visitor.visitSingularStringField(value: self.kind, fieldNumber: 1)
+    }
+    if !self.name.isEmpty {
+      try visitor.visitSingularStringField(value: self.name, fieldNumber: 2)
+    }
+    if !self.itemID.isEmpty {
+      try visitor.visitSingularStringField(value: self.itemID, fieldNumber: 3)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  static func ==(lhs: Mymedia_V1_Favorite, rhs: Mymedia_V1_Favorite) -> Bool {
+    if lhs.kind != rhs.kind {return false}
+    if lhs.name != rhs.name {return false}
+    if lhs.itemID != rhs.itemID {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Mymedia_V1_ShelfRequest: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  static let protoMessageName: String = _protobuf_package + ".ShelfRequest"
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}action\0\u{1}playlist\0\u{1}favorite\0\u{3}item_id\0")
+
+  mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self.action) }()
+      case 2: try { try decoder.decodeSingularMessageField(value: &self._playlist) }()
+      case 3: try { try decoder.decodeSingularMessageField(value: &self._favorite) }()
+      case 4: try { try decoder.decodeSingularStringField(value: &self.itemID) }()
+      default: break
+      }
+    }
+  }
+
+  func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    // The use of inline closures is to circumvent an issue where the compiler
+    // allocates stack space for every if/case branch local when no optimizations
+    // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+    // https://github.com/apple/swift-protobuf/issues/1182
+    if !self.action.isEmpty {
+      try visitor.visitSingularStringField(value: self.action, fieldNumber: 1)
+    }
+    try { if let v = self._playlist {
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 2)
+    } }()
+    try { if let v = self._favorite {
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 3)
+    } }()
+    if !self.itemID.isEmpty {
+      try visitor.visitSingularStringField(value: self.itemID, fieldNumber: 4)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  static func ==(lhs: Mymedia_V1_ShelfRequest, rhs: Mymedia_V1_ShelfRequest) -> Bool {
+    if lhs.action != rhs.action {return false}
+    if lhs._playlist != rhs._playlist {return false}
+    if lhs._favorite != rhs._favorite {return false}
+    if lhs.itemID != rhs.itemID {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Mymedia_V1_ShelfResponse: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  static let protoMessageName: String = _protobuf_package + ".ShelfResponse"
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}playlists\0\u{1}favorites\0\u{1}continuing\0\u{3}next_up\0\u{1}recent\0\u{1}updated\0\u{1}today\0\u{1}following\0")
+
+  mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeRepeatedMessageField(value: &self.playlists) }()
+      case 2: try { try decoder.decodeRepeatedMessageField(value: &self.favorites) }()
+      case 3: try { try decoder.decodeRepeatedStringField(value: &self.continuing) }()
+      case 4: try { try decoder.decodeRepeatedStringField(value: &self.nextUp) }()
+      case 5: try { try decoder.decodeRepeatedStringField(value: &self.recent) }()
+      case 6: try { try decoder.decodeRepeatedStringField(value: &self.updated) }()
+      case 7: try { try decoder.decodeRepeatedStringField(value: &self.today) }()
+      case 8: try { try decoder.decodeRepeatedStringField(value: &self.following) }()
+      default: break
+      }
+    }
+  }
+
+  func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.playlists.isEmpty {
+      try visitor.visitRepeatedMessageField(value: self.playlists, fieldNumber: 1)
+    }
+    if !self.favorites.isEmpty {
+      try visitor.visitRepeatedMessageField(value: self.favorites, fieldNumber: 2)
+    }
+    if !self.continuing.isEmpty {
+      try visitor.visitRepeatedStringField(value: self.continuing, fieldNumber: 3)
+    }
+    if !self.nextUp.isEmpty {
+      try visitor.visitRepeatedStringField(value: self.nextUp, fieldNumber: 4)
+    }
+    if !self.recent.isEmpty {
+      try visitor.visitRepeatedStringField(value: self.recent, fieldNumber: 5)
+    }
+    if !self.updated.isEmpty {
+      try visitor.visitRepeatedStringField(value: self.updated, fieldNumber: 6)
+    }
+    if !self.today.isEmpty {
+      try visitor.visitRepeatedStringField(value: self.today, fieldNumber: 7)
+    }
+    if !self.following.isEmpty {
+      try visitor.visitRepeatedStringField(value: self.following, fieldNumber: 8)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  static func ==(lhs: Mymedia_V1_ShelfResponse, rhs: Mymedia_V1_ShelfResponse) -> Bool {
+    if lhs.playlists != rhs.playlists {return false}
+    if lhs.favorites != rhs.favorites {return false}
+    if lhs.continuing != rhs.continuing {return false}
+    if lhs.nextUp != rhs.nextUp {return false}
+    if lhs.recent != rhs.recent {return false}
+    if lhs.updated != rhs.updated {return false}
+    if lhs.today != rhs.today {return false}
+    if lhs.following != rhs.following {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

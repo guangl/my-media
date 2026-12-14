@@ -12,6 +12,9 @@ import SwiftProtobuf
 internal protocol Mymedia_V1_SystemServiceClientInterface: Sendable {
 
     @available(iOS 13, *)
+    func `shelf`(request: Mymedia_V1_ShelfRequest, headers: Connect.Headers) async -> ResponseMessage<Mymedia_V1_ShelfResponse>
+
+    @available(iOS 13, *)
     func `playback`(request: Mymedia_V1_PlaybackRequest, headers: Connect.Headers) async -> ResponseMessage<Mymedia_V1_PlaybackResponse>
 
     @available(iOS 13, *)
@@ -69,6 +72,11 @@ internal final class Mymedia_V1_SystemServiceClient: Mymedia_V1_SystemServiceCli
 
     internal init(client: Connect.ProtocolClientInterface) {
         self.client = client
+    }
+
+    @available(iOS 13, *)
+    internal func `shelf`(request: Mymedia_V1_ShelfRequest, headers: Connect.Headers = [:]) async -> ResponseMessage<Mymedia_V1_ShelfResponse> {
+        return await self.client.unary(path: "/mymedia.v1.SystemService/Shelf", idempotencyLevel: .unknown, request: request, headers: headers)
     }
 
     @available(iOS 13, *)

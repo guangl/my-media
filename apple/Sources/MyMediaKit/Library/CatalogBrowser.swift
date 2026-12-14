@@ -185,6 +185,9 @@ struct CatalogBrowser: View {
   private func caption(_ clip: Clip) -> some View {
     VStack(alignment: .leading, spacing: 4) {
       if query.allLibraries { Text(clip.libraryName).font(.caption).foregroundStyle(.secondary) }
+      if clip.favorite {
+        Label("已收藏", systemImage: "heart.fill").font(.caption).foregroundStyle(.pink)
+      }
       if layout.fields.contains(.title) {
         Text(query.group == "work" && !clip.series.isEmpty ? clip.series : clip.display)
           .font(.headline).lineLimit(2)

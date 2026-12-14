@@ -53,7 +53,7 @@ final class DownloadStore {
   let context: ModelContext
   private let chunk: Int64
   private var task: Task<Void, Never>?
-  var playing = Set<UUID>()
+  var playing = [UUID: Int]()
   var active: UUID?
   var message = ""
   var revision = 0
@@ -75,12 +75,14 @@ final class DownloadStore {
     context.autosaveEnabled = false
   }
 
-  func rows(_ server: String, search: String = "", offset: Int = 0) throws -> [OfflineCopy] {
+  func rows(_ server: String, search: String = "", offset: Int = 0, lookAhead: Bool = false) throws
+    -> [OfflineCopy]
+  {
     var request = FetchDescriptor<OfflineCopy>(
       predicate: #Predicate {
         $0.server == server && (search.isEmpty || $0.title.localizedStandardContains(search))
       }, sortBy: [SortDescriptor(\.title), SortDescriptor(\.item)])
-    request.fetchLimit = 50
+    request.fetchLimit = lookAhead ? 51 : 50
     request.fetchOffset = offset
     return try context.fetch(request)
   }
@@ -105,7 +107,7 @@ final class DownloadStore {
   }
 
   func remove(_ row: OfflineCopy) throws {
-    guard active != row.key && !playing.contains(row.key) else {
+    guard active != row.key && playing[row.key] == nil else {
       throw URLError(.resourceUnavailable)
     }
     let file = try row.file(in: directory)

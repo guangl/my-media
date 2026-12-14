@@ -2,6 +2,7 @@ syntax = "proto3";
 package mymedia.v1;
 
 service SystemService {
+  rpc Shelf(ShelfRequest) returns (ShelfResponse);
   rpc Playback(PlaybackRequest) returns (PlaybackResponse);
   rpc WatchState(WatchStateRequest) returns (WatchStateResponse);
   rpc Catalog(CatalogRequest) returns (CatalogResponse);
@@ -138,6 +139,7 @@ message ServicesResponse {
 }
 
 message CatalogRequest {
+  repeated string item_ids = 14;
   bool include_progress = 13;
   // AND-combined catalog conditions, one value per key.
   repeated FieldValue criteria = 12;
@@ -185,6 +187,7 @@ message CatalogItem {
   string library_name = 19;
   string library_kind = 20;
   Viewing progress = 21;
+  bool favorite = 22;
 }
 message ContentUnit {
   string title = 1;
@@ -340,4 +343,36 @@ message Viewing {
   double speed = 11;
   string audio = 12;
   string subtitle = 13;
+}
+
+message Playlist {
+  string id = 1;
+  string title = 2;
+  string summary = 3;
+  string cover_id = 4;
+  repeated string items = 5;
+  bool pinned = 6;
+  string current_id = 7;
+  uint32 revision = 8;
+}
+message Favorite {
+  string kind = 1;
+  string name = 2;
+  string item_id = 3;
+}
+message ShelfRequest {
+  string action = 1;
+  Playlist playlist = 2;
+  Favorite favorite = 3;
+  string item_id = 4;
+}
+message ShelfResponse {
+  repeated Playlist playlists = 1;
+  repeated Favorite favorites = 2;
+  repeated string continuing = 3;
+  repeated string next_up = 4;
+  repeated string recent = 5;
+  repeated string updated = 6;
+  repeated string today = 7;
+  repeated string following = 8;
 }

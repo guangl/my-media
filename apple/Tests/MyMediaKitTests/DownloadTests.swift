@@ -1,3 +1,4 @@
+import AVFoundation
 import Foundation
 import Testing
 
@@ -96,6 +97,27 @@ import Testing
     #expect(FileManager.default.fileExists(atPath: clip.path))
   }
 
+  @MainActor private func concurrentOfflineAccess(
+    _ store: DownloadStore, _ client: PlaybackClient, _ clip: Clip, _ row: OfflineCopy
+  ) async throws {
+    let other = try #require(
+      OfflinePlayback(store: store, client: client, clip: clip, native: true))
+    #expect(store.playing[row.key] == 2)
+    let model = PlayerModel(client: client, downloads: store)
+    model.selectLocalAudio("1")
+    model.native.replaceCurrentItem(with: AVPlayerItem(url: other.file))
+    for value in ["1", "auto"] {
+      model.selectLocalAudio(value)
+      await model.audioTask?.value
+      #expect(model.trackError.isEmpty)
+    }
+    model.close()
+    other.finish()
+    other.finish()
+    #expect(store.playing[row.key] == 1)
+    #expect(throws: URLError.self) { try store.remove(row) }
+  }
+
   @MainActor private func verifyOffline(_ store: DownloadStore, _ row: OfflineCopy, _ clip: Clip)
     async throws
   {
@@ -108,6 +130,7 @@ import Testing
     defer { player.close() }
     await player.open(clip, preload: true, fromStart: true)
     let copy = try #require(player.offline)
+    try await concurrentOfflineAccess(store, client, clip, row)
     let index = try #require(copy.externalIndex(player.subtitle))
     #expect(try copy.subtitleWindow(index).text(at: 2) == "字幕测试")
     #expect(throws: URLError.self) { try store.remove(row) }
@@ -136,5 +159,31 @@ import Testing
     let replay = try await live.watch(progress)
     #expect(replay.affected == 0)
     UserDefaults.standard.removeObject(forKey: "MyMedia.pending." + offline)
+  }
+#endif
+
+#if os(macOS)
+  @Test @MainActor func downloadPaginationAndPausedRow() async throws {
+    let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let store = try DownloadStore(directory: root)
+    let address = "file:///no-service"
+    var clip = Clip()
+    clip.path = "one.mp4"
+    clip.playable = true
+    for index in 0..<51 {
+      clip.id = String(index)
+      clip.title = String(format: "电影 %03d", index)
+      _ = try store.entry(address, clip: clip)
+    }
+    store.persist()
+    let first = try store.rows(address)
+    #expect(first.count == 50)
+    #expect(try store.rows(address, lookAhead: true).count == 51)
+    let last = try store.rows(address, offset: 50, lookAhead: true)
+    #expect(last.map(\.item) == ["50"])
+    try await render(DownloadsView(client: PlaybackClient(address: address), store: store))
+    try store.remove(try #require(last.first))
+    #expect(try store.rows(address, lookAhead: true).count == 50)
   }
 #endif

@@ -1,0 +1,178 @@
+import SwiftUI
+import UniformTypeIdentifiers
+
+public struct ShelfHome: View {
+  private let store: ShelfStore
+  private let layoutKey: String
+  @State private var rows: [HomeRow]
+  @State private var libraries: [Mymedia_V1_Library] = []
+  @State private var clips: [String: Clip] = [:]
+  @State private var settings = false
+  @State private var playlists = false
+  @State private var refresh = 0
+  @State private var loading = false
+  private var client: PlaybackClient { store.client }
+
+  public init(address: String) {
+    store = ShelfStore.shared(PlaybackClient(address: address))
+    layoutKey = "MyMedia.home." + address
+    let bytes = UserDefaults.standard.data(forKey: layoutKey) ?? Data()
+    _rows = State(
+      initialValue: HomeRow.restore(bytes))
+  }
+
+  public var body: some View {
+    NavigationStack {
+      List {
+        if loading { ProgressView() }
+        if !store.message.isEmpty { Text(store.message).foregroundStyle(.secondary) }
+        if store.conflict {
+          Section("待同步操作") {
+            if store.pending.first?.action == "save" {
+              Button("将本机修改另存为新片单") { Task { await store.resolve(duplicate: true) } }
+            }
+            Button("放弃这次操作，读取服务器版本", role: .destructive) {
+              Task { await store.resolve(duplicate: false) }
+            }
+          }
+        }
+        ForEach(rows.filter(\.enabled)) { row in
+          Section(row.title.isEmpty ? row.id.rawValue : row.title) { content(row) }
+        }
+      }.navigationTitle("首页")
+        .toolbar {
+          Button("刷新", systemImage: "arrow.clockwise") { refresh += 1 }
+          Button("播放列表", systemImage: "list.bullet.rectangle") { playlists = true }
+          Button("设置首页", systemImage: "slider.horizontal.3") { settings = true }
+        }
+        .sheet(
+          isPresented: $settings, onDismiss: { refresh += 1 },
+          content: { HomeLayout(rows: $rows, playlists: store.data.playlists) }
+        )
+        .sheet(
+          isPresented: $playlists, onDismiss: { refresh += 1 },
+          content: { PlaylistLibrary(store: store) }
+        )
+        .onChange(of: rows) {
+          UserDefaults.standard.set(try? JSONEncoder().encode(rows), forKey: layoutKey)
+        }
+        .task(id: refresh) { await reload() }
+        .refreshable { await reload() }
+    }
+  }
+
+  @ViewBuilder private func content(_ row: HomeRow) -> some View {
+    switch row.id {
+    case .pinned:
+      ForEach(store.data.playlists.filter(\.pinned).prefix(row.limit), id: \.id) { list in
+        NavigationLink(list.title) { PlaylistView(store: store, id: list.id) }
+      }
+    case .favorites:
+      favorites(row)
+    case .smart:
+      ForEach(libraries, id: \.id) { lib in
+        let lists = LibraryLists.read(LibraryLists.key(client.address, lib.id))
+        ForEach(lists.saved.keys.sorted().prefix(row.limit), id: \.self) { name in
+          if let rules = lists.saved[name] {
+            NavigationLink(lib.name + " · " + name) {
+              CatalogBrowser(
+                client: client, kind: lib.kind,
+                query: CatalogQuery(library: lib.id, search: "", filter: rules.state, rules: rules),
+                smartList: true)
+            }
+          }
+        }
+      }
+    case .libraries:
+      ForEach(libraries.prefix(row.limit), id: \.id) { lib in
+        NavigationLink(lib.name) {
+          CatalogBrowser(
+            client: client, kind: lib.kind,
+            query: CatalogQuery(library: lib.id, search: "", filter: ""))
+        }
+      }
+    default:
+      let items = row.items(store.data).compactMap { clips[$0] }
+      if !items.isEmpty { HomeCards(row: row, store: store, items: items) }
+    }
+  }
+
+  private func favorites(_ row: HomeRow) -> some View {
+    ForEach(store.data.favorites.prefix(row.limit), id: \.self) { favorite in
+      NavigationLink {
+        if favorite.kind == "work", let item = clips[favorite.itemID] {
+          ClipDetail(client: client, library: item.libraryID, clip: item)
+        } else if favorite.kind != "work" {
+          CreditProfile(store: store, person: favorite)
+        } else {
+          Text("作品不可用")
+        }
+      } label: {
+        Label(favorite.name, systemImage: favorite.kind == "work" ? "film" : "person")
+      }
+      .contextMenu {
+        Button("取消收藏") { Task { await store.change("unfavorite", favorite: favorite) } }
+      }
+    }
+  }
+
+  private func reload() async {
+    loading = true
+    defer { loading = false }
+    await store.sync(home: true)
+    if Task.isCancelled { return }
+    if let response = try? await StatusClient.client(client.address).listLibraries(request: .init())
+      .result.get()
+    {
+      libraries = response.libraries
+    }
+    let enabled = rows.filter(\.enabled)
+    var ids = Set(enabled.flatMap { $0.items(store.data) })
+    if let favorites = enabled.first(where: { $0.id == .favorites }) {
+      ids.formUnion(
+        store.data.favorites.prefix(favorites.limit).filter { $0.kind == "work" }.map(\.itemID))
+    }
+    let page = await store.available(Array(ids))
+    if !Task.isCancelled { clips = Dictionary(uniqueKeysWithValues: page.map { ($0.id, $0) }) }
+  }
+}
+
+struct PlaylistLibrary: View {
+  let store: ShelfStore
+  @State private var creating = false
+  @State private var importing = false
+  @State private var error = ""
+  @Environment(\.dismiss) private var dismiss
+
+  var body: some View {
+    NavigationStack {
+      List {
+        Button("新建播放列表") { creating = true }
+        Button("从当前服务器的 JSON 片单导入") { importing = true }
+        if !error.isEmpty { Text(error) }
+        if !store.message.isEmpty { Text(store.message) }
+        ForEach(store.data.playlists, id: \.id) { list in
+          NavigationLink(list.title + " · \(list.items.count) 项") {
+            PlaylistView(store: store, id: list.id)
+          }
+        }
+      }.navigationTitle("播放列表")
+        .toolbar { Button("完成") { dismiss() } }
+        .sheet(isPresented: $creating) { PlaylistEditor(store: store, list: .new()) }
+        .fileImporter(isPresented: $importing, allowedContentTypes: [.json]) { result in
+          do {
+            let url = try result.get()
+            let accessed = url.startAccessingSecurityScopedResource()
+            defer { if accessed { url.stopAccessingSecurityScopedResource() } }
+            guard let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize,
+              size <= 1_000_000
+            else { throw URLError(.dataLengthExceedsMaximum) }
+            let list = try PlaylistFile.decode(Data(contentsOf: url))
+            error = ""
+            Task { await store.change("save", list: list) }
+          } catch { self.error = "无法导入，请检查文件格式及条目 ID。" }
+        }
+        .task { await store.sync() }
+    }.frame(minWidth: 300, minHeight: 380)
+  }
+}

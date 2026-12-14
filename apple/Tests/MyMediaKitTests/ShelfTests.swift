@@ -1,0 +1,214 @@
+import Foundation
+import SwiftUI
+import Testing
+
+@testable import MyMediaKit
+
+@Test @MainActor func playlistIdentityAndPortableContents() throws {
+  let first = UUID().uuidString.lowercased()
+  let next = UUID().uuidString.lowercased()
+  var list = Playlist.new([first]).appending([first, next, next])
+  #expect(list.items == [first, next])
+  #expect(!list.valid)
+  list.title = "待看"
+  list.summary = "跨库"
+  list.coverID = first
+  list.revision = 42
+  list.pinned = true
+  list.currentID = next
+  let exported = PlaylistFile(list)
+  let copy = try PlaylistFile.decode(exported.playlist.jsonUTF8Data())
+  #expect(copy.id != list.id && copy.items == list.items)
+  #expect(copy.valid && !copy.pinned && copy.currentID.isEmpty && copy.revision == 0)
+  #expect(copy.coverID == first && copy.summary == list.summary)
+  #expect(throws: URLError.self) { try PlaylistFile.decode(Data(count: 1_000_001)) }
+  list.items.append(first)
+  let bytes = try list.jsonUTF8Data()
+  #expect(throws: URLError.self) { try PlaylistFile.decode(bytes) }
+  var firstClip = Clip()
+  firstClip.id = first
+  firstClip.playable = true
+  var secondClip = firstClip
+  secondClip.id = next
+  let player = PlayerScreen(
+    client: PlaybackClient(address: ""), clip: firstClip, episodes: [firstClip, secondClip],
+    mode: "auto", playlistID: copy.id)
+  #expect(player.queue.map(\.id) == [first, next])
+}
+
+@Test @MainActor func shelfQueueSurvivesRestartAndIsolatesServers() async throws {
+  let key = UUID().uuidString.lowercased()
+  let defaults = try #require(UserDefaults(suiteName: key))
+  defer { defaults.removePersistentDomain(forName: key) }
+  let client = PlaybackClient(address: "file:///offline")
+  let store = ShelfStore(client: client, storage: defaults)
+  var clip = Clip()
+  clip.title = "电影"
+  clip.id = UUID().uuidString.lowercased()
+  clip.fields = [
+    .with {
+      $0.key = "actors"
+      $0.value = "张三、李四"
+    },
+    .with {
+      $0.key = "directors"
+      $0.value = "张三"
+    },
+    .with {
+      $0.key = "characters"
+      $0.value = "小明"
+    },
+  ]
+  let people = Favorite.people(clip)
+  #expect(people.map(\.name) == ["张三", "李四", "小明"])
+  var playlist = Playlist.new([clip.id])
+  playlist.title = "离线片单"
+  await store.change("save", list: playlist)
+  await store.change("play", list: playlist, item: clip.id)
+  await store.change("favorite", favorite: .work(clip))
+  await store.change("favorite", favorite: people[0])
+  await store.change("unfavorite", favorite: people[0])
+  await store.change("dismiss", item: clip.id)
+  #expect(!store.message.isEmpty)
+  let restored = ShelfStore(client: client, storage: defaults)
+  #expect(restored.pending.count == 6)
+  #expect(restored.data.playlists.first?.currentID == clip.id)
+  #expect(restored.data.favorites == [.work(clip)])
+  #expect(ShelfStore(client: PlaybackClient(address: "another"), storage: defaults).pending.isEmpty)
+  await restored.change("delete", list: playlist)
+  #expect(restored.data.playlists.isEmpty)
+}
+
+#if os(macOS)
+  @Test(.enabled(if: ProcessInfo.processInfo.environment["MYMEDIA_PLAYBACK_URL"] != nil))
+  @MainActor func shelfSynchronizesConflictsAndCards() async throws {
+    let env = ProcessInfo.processInfo.environment
+    let client = PlaybackClient(address: try #require(env["MYMEDIA_PLAYBACK_URL"]))
+    let ids = [try #require(env["MYMEDIA_ITEM"]), try #require(env["MYMEDIA_ALT"])]
+    let clips = try await client.clips(ids)
+    #expect(clips.map(\.id) == ids)
+    let key = UUID().uuidString.lowercased()
+    let defaults = try #require(UserDefaults(suiteName: key))
+    defer { defaults.removePersistentDomain(forName: key) }
+    let store = ShelfStore(client: client, storage: defaults)
+    var list = Playlist.new(ids)
+    list.title = "跨库测试"
+    list.pinned = true
+    await store.change("save", list: list)
+    let original = try #require(store.data.playlists.first)
+    #expect(original.revision == 1 && store.pending.isEmpty)
+    var edited = original
+    edited.title = "远端"
+    await store.change("save", list: edited)
+    await store.change("save", list: original)
+    #expect(store.conflict)
+    await store.resolve(duplicate: true)
+    #expect(!store.conflict && store.data.playlists.count == 2)
+    await store.change("delete", list: original)
+    #expect(store.conflict)
+    await store.resolve(duplicate: false)
+    #expect(!store.conflict && store.pending.isEmpty)
+    await store.change("favorite", favorite: .work(clips[0]))
+    await store.sync(home: true)
+    #expect(store.data.recent.contains(ids[0]))
+    try await renderShelf(store, clips)
+    await store.change("unfavorite", favorite: .work(clips[0]))
+    for row in store.data.playlists { await store.change("delete", list: row) }
+    #expect(store.data.playlists.isEmpty)
+  }
+
+  @MainActor private func renderShelf(_ store: ShelfStore, _ clips: [Clip]) async throws {
+    let list = try #require(store.data.playlists.first)
+    try await render(ShelfHome(address: store.client.address))
+    try await render(HomeLayout(rows: .constant(HomeRow.standard)))
+    try await render(PlaylistLibrary(store: store))
+    try await render(PlaylistDestination(store: store, items: list.items))
+    try await render(PlaylistEditor(store: store, list: list))
+    try await render(PlaylistView(store: store, id: list.id))
+    var row = HomeRow(.recent)
+    row.grid = true
+    try await render(HomeCards(row: row, store: store, items: clips))
+    try await render(HomeCards(row: HomeRow(.featured), store: store, items: clips))
+  }
+#endif
+
+#if os(macOS)
+  @Test @MainActor func creditProfileSeparatesNamesRolesAndCharacters() async throws {
+    var film = Clip()
+    film.id = UUID().uuidString.lowercased()
+    film.title = "星空"
+    film.libraryName = "电影"
+    film.fields = [
+      .with {
+        $0.key = "actors"
+        $0.value = " 周明、周明远 / Ada "
+      },
+      .with {
+        $0.key = "voices"
+        $0.value = "周明；ada"
+      },
+      .with {
+        $0.key = "characters"
+        $0.value = "周明"
+      },
+    ]
+    let entries = Favorite.people(film)
+    let person = try #require(entries.first)
+    let character = try #require(entries.last)
+    #expect(person.credits(film) == ["actors", "voices"])
+    #expect(character.credits(film) == ["characters"])
+    #expect(entries[2].credits(film) == ["actors", "voices"])
+    var other = film
+    other.fields = [
+      .with {
+        $0.key = "actors"
+        $0.value = "周明远"
+      }
+    ]
+    #expect(person.credits(other).isEmpty)
+    let client = PlaybackClient(address: "file:///offline")
+    let store = ShelfStore(client: client)
+    try await render(CreditProfile(store: store, person: person))
+    try await render(CreditProfile(store: store, person: character))
+    try await render(
+      CreditRows(client: client, person: person, role: "voices", items: [film, other]))
+    try await render(CreditRows(client: client, person: person, role: "directors", items: [film]))
+    try await render(ShelfActions(client: client, item: film, episodes: [film, other]))
+  }
+#endif
+
+@Test func homeLayoutUpgradePreservesChoiceAndOrder() throws {
+  var featured = HomeRow(.featured)
+  let list = Playlist.new(["one", "two"])
+  featured.featuredList = list.id
+  featured.limit = 1
+  var recent = HomeRow(.recent)
+  recent.enabled = false
+  let saved = try JSONEncoder().encode([recent, featured])
+  let rows = HomeRow.restore(saved)
+  #expect(rows.prefix(2).elementsEqual([recent, featured]))
+  #expect(rows.count == HomeSection.allCases.count)
+  #expect(HomeRow.restore(Data()) == HomeRow.standard)
+  #expect(HomeRow.restore(try JSONEncoder().encode([recent, recent])) == HomeRow.standard)
+  var data = ShelfData()
+  data.updated = ["other"]
+  data.following = ["new"]
+  #expect(featured.items(data) == ["other"])
+  data.playlists = [list]
+  #expect(featured.items(data) == ["one"])
+  #expect(HomeRow(.following).items(data) == ["new"])
+}
+
+#if os(macOS)
+  @Test @MainActor func offlineShelfRecoveryAndMissingItems() async throws {
+    let client = PlaybackClient(address: "file:///missing-" + UUID().uuidString)
+    let key = UUID().uuidString
+    let defaults = try #require(UserDefaults(suiteName: key))
+    defer { defaults.removePersistentDomain(forName: key) }
+    let store = ShelfStore(client: client, storage: defaults)
+    let list = Playlist.new([UUID().uuidString.lowercased()])
+    #expect(await store.available(list.items).isEmpty)
+    try await render(PlaylistView(store: store, id: list.id))
+    try await render(ShelfHome(address: client.address))
+  }
+#endif

@@ -94,6 +94,7 @@ struct DownloadsView: View {
   @State private var rows: [OfflineCopy] = []
   @State private var search = ""
   @State private var offset = 0
+  @State private var more = false
   @State private var removing: OfflineCopy?
   @Environment(\.dismiss) private var dismiss
   @AppStorage("removeWatchedDownloads") private var automatic = false
@@ -149,13 +150,22 @@ struct DownloadsView: View {
           }
         }
         if offset > 0 { Button("上一页") { offset -= 50 } }
-        if rows.count == 50 { Button("下一页") { offset += 50 } }
+        if more { Button("下一页") { offset += 50 } }
       }.navigationTitle("本机下载")
         .searchable(text: $search, prompt: "搜索本机副本")
         .toolbar { Button("完成") { dismiss() } }
         .onChange(of: search) { offset = 0 }
         .task(id: [search, String(offset), String(store.revision)]) {
-          do { rows = try store.rows(client.address, search: search, offset: offset) } catch {
+          do {
+            let page = try store.rows(
+              client.address, search: search, offset: offset, lookAhead: true)
+            if page.isEmpty && offset > 0 {
+              offset -= 50
+              return
+            }
+            rows = Array(page.prefix(50))
+            more = page.count > 50
+          } catch {
             store.message = "无法读取本机下载"
           }
         }

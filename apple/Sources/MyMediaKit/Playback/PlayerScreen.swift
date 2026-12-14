@@ -5,6 +5,7 @@ struct PlayerScreen: View {
   let client: PlaybackClient
   let episodes: [Clip]
   let mode: String
+  let playlistID: String
   let initialMark: VideoMark?
   @State private var restartOnce: Bool
   @State var clip: Clip
@@ -34,11 +35,14 @@ struct PlayerScreen: View {
 
   init(
     client: PlaybackClient, clip: Clip, episodes: [Clip], mode: String, model: PlayerModel? = nil,
-    initialMark: VideoMark? = nil, fromStart: Bool = false
+    initialMark: VideoMark? = nil, fromStart: Bool = false, playlistID: String = "",
+    playMode: String = "next"
   ) {
     self.client = client
     self.episodes = episodes
     self.mode = mode
+    self.playlistID = playlistID
+    _repeatMode = State(initialValue: playMode)
     self.initialMark = initialMark
     _restartOnce = State(initialValue: fromStart)
     _clip = State(initialValue: clip)
@@ -46,6 +50,7 @@ struct PlayerScreen: View {
   }
 
   var queue: [Clip] {
+    if !playlistID.isEmpty { return episodes.filter(\.playable) }
     var seen = Set<String>()
     return episodes.filter { row in
       guard row.playable, !row.episode.isEmpty else { return false }
@@ -249,6 +254,15 @@ extension PlayerScreen {
     }
   }
 
+  private func rememberPlaylist(_ model: PlayerModel) {
+    if !playlistID.isEmpty, model.info != nil, !Task.isCancelled {
+      let item = clip.id
+      var list = Playlist()
+      list.id = playlistID
+      Task { await ShelfStore.shared(client).change("play", list: list, item: item) }
+    }
+  }
+
   private func run(_ model: PlayerModel) async {
     model.limit = limit
     model.cache = cache
@@ -257,6 +271,7 @@ extension PlayerScreen {
       restartOnce = false
       await model.open(clip, mode: mode, fromStart: restart)
     }
+    rememberPlaylist(model)
     applyInitialMark(model)
     model.setVolume(volume)
     interaction = Date()

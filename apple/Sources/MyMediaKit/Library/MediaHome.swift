@@ -93,6 +93,8 @@ public struct MediaHome: View {
       while !Task.isCancelled {
         await ProgressJournal.shared.flush(client)
         await BookmarkJournal.shared.flush(client)
+        let store = ShelfStore.shared(client)
+        if !store.pending.isEmpty { await store.sync() }
         do { try await Task.sleep(for: .seconds(10)) } catch { return }
       }
     }
@@ -252,6 +254,7 @@ struct ClipDetail: View {
             showing = true
           }.disabled(!item.playable)
         }
+        ShelfActions(client: client, item: item, episodes: episodes)
         DownloadButton(client: client, clip: item, episodes: episodes)
         Menu("标记观看状态") {
           ForEach(["item", "season", "before", "series"], id: \.self) { scope in

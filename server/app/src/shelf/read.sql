@@ -1,0 +1,45 @@
+WITH tracked AS (
+ SELECT DISTINCT c.library_id,c.series FROM mymedia.catalog c
+ JOIN (SELECT item_id FROM mymedia.resume WHERE watched OR position>0
+       UNION SELECT item_id FROM mymedia.favorite WHERE kind='work') t ON t.item_id=c.id
+ WHERE $1 AND NOT c.removed AND c.series<>''
+), new_episodes AS (
+ SELECT DISTINCT ON (c.library_id,c.series,c.season,c.episode) c.id,c.added_at
+ FROM tracked t JOIN mymedia.catalog c USING (library_id,series)
+ JOIN mymedia.library l ON l.id=c.library_id
+ WHERE NOT c.removed AND c.episode<>'' AND NOT c.held AND c.missing_since IS NULL
+ AND NOT c.root=ANY(l.unavailable) AND l.kind IN ('anime','series')
+ AND NOT EXISTS (SELECT 1 FROM mymedia.resume r WHERE r.watch_key=mymedia.watch_key(c.library_id,c.path)
+                  AND (r.watched OR r.position>0))
+ ORDER BY c.library_id,c.series,c.season,c.episode,c.added_at DESC,c.id
+), previous AS (
+ SELECT c.library_id,c.series,c.season,c.episode,r.updated
+ FROM mymedia.resume r JOIN mymedia.catalog c ON r.item_id=c.id
+ WHERE $1 AND r.watched AND NOT c.removed AND c.series<>'' AND c.episode ~ '^[0-9]{1,6}$'
+ AND c.season ~ '^[0-9]{1,6}$' ORDER BY r.updated DESC LIMIT 100
+), following AS (
+ SELECT DISTINCT ON (p.library_id,p.series) p.updated,n.id
+ FROM previous p CROSS JOIN LATERAL (
+  SELECT c.id FROM mymedia.catalog c WHERE c.library_id=p.library_id AND c.series=p.series AND NOT c.removed
+  AND CASE WHEN c.season ~ '^[0-9]{1,6}$' AND c.episode ~ '^[0-9]{1,6}$'
+      THEN (c.season::int,c.episode::int)>(p.season::int,p.episode::int) ELSE false END
+  AND NOT EXISTS (SELECT 1 FROM mymedia.resume r WHERE r.watch_key=mymedia.watch_key(c.library_id,c.path)
+                   AND (r.watched OR r.position>0))
+  ORDER BY c.season::int,c.episode::int,c.id LIMIT 1
+ ) n ORDER BY p.library_id,p.series,p.updated DESC
+)
+SELECT jsonb_build_object(
+ 'playlists',coalesce((SELECT jsonb_agg(jsonb_build_object('id',id,'title',title,'summary',summary,
+   'coverId',coalesce(cover_id::text,''),'items',items,'currentId',coalesce(current_id::text,''),
+   'revision',revision,'pinned',pinned) ORDER BY pinned DESC,updated DESC,id) FROM mymedia.playlist WHERE NOT deleted),'[]'),
+ 'favorites',coalesce((SELECT jsonb_agg(jsonb_build_object('kind',kind,'name',name,'itemId',coalesce(item_id::text,'')) ORDER BY added DESC,identity) FROM mymedia.favorite),'[]'),
+ 'continuing',ARRAY(SELECT r.item_id FROM mymedia.resume r JOIN mymedia.catalog c ON c.id=r.item_id
+   WHERE $1 AND NOT c.removed AND NOT r.watched AND r.position>0 AND (r.dismissed IS NULL OR r.dismissed<r.updated)
+   ORDER BY r.updated DESC LIMIT 50),
+ 'following',ARRAY(SELECT id FROM new_episodes ORDER BY added_at DESC,id LIMIT 50),
+ 'nextUp',ARRAY(SELECT id FROM following ORDER BY updated DESC LIMIT 50),
+ 'recent',ARRAY(SELECT id FROM mymedia.catalog WHERE $1 AND NOT removed ORDER BY added_at DESC,id LIMIT 50),
+ 'updated',ARRAY(SELECT id FROM mymedia.catalog WHERE $1 AND NOT removed ORDER BY changed_at DESC,id LIMIT 50),
+ 'today',ARRAY(SELECT id FROM mymedia.catalog WHERE $1 AND NOT removed AND episode<>'' AND
+   fields->>'date'=to_char(now() AT TIME ZONE 'Asia/Shanghai','YYYY-MM-DD') ORDER BY changed_at DESC,id LIMIT 50)
+)::text AS data

@@ -17,6 +17,7 @@ mod scanner;
 mod schedule;
 mod search;
 mod services;
+mod shelf;
 mod system;
 mod viewing;
 

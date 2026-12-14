@@ -63,6 +63,7 @@ fn criteria(r: &CatalogRequest) -> Result<String> {
         let valid = match field.key.as_str() {
             "year" => v.len() == 4 && v.bytes().all(|b| b.is_ascii_digit()),
             "decade" => v.len() == 4 && v.ends_with('0') && v.bytes().all(|b| b.is_ascii_digit()),
+            "favorite" => matches!(v, "yes" | "no"),
             "watch" => matches!(v, "watched" | "new" | "progress"),
             "status" => matches!(v, "ended" | "ongoing"),
             "minRating" | "maxRating" => v.parse::<f64>().is_ok_and(|n| (0.0..=10.0).contains(&n)),
@@ -96,7 +97,21 @@ pub async fn list(
 ) -> Result<CatalogResponse> {
     let rules = criteria(&r)?;
     let query = r.query.trim();
-    if r.all_libraries {
+    let by_ids = !r.item_ids.is_empty();
+    if by_ids {
+        if r.item_ids.len() > 50
+            || !r.library_id.is_empty()
+            || r.all_libraries
+            || !query.is_empty()
+            || !r.contents_id.is_empty()
+            || !r.sort.is_empty()
+            || !r.after.is_empty()
+            || !r.exact_series.is_empty()
+            || r.item_ids.iter().any(|id| !crate::shelf::uuid(id))
+        {
+            return Err(invalid("请按每页最多 50 个条目读取"));
+        }
+    } else if r.all_libraries {
         if !r.library_id.is_empty()
             || query.is_empty()
             || !r.contents_id.is_empty()
@@ -135,7 +150,9 @@ pub async fn list(
         return Err(invalid("不支持的片库排序"));
     }
     let ranked_after = r.after.strip_prefix("rank:");
-    let candidates = if r.exact_series.is_empty()
+    let candidates = if by_ids {
+        Some(r.item_ids.iter().map(|v| v.to_ascii_lowercase()).collect())
+    } else if r.exact_series.is_empty()
         && (r.after.is_empty() || ranked_after.is_some() || !r.sort.is_empty())
     {
         search.candidates(pool, &r.library_id, r.query.trim()).await
@@ -156,7 +173,7 @@ pub async fn list(
         candidates.is_none() && !r.query.trim().is_empty() && r.exact_series.is_empty();
     let ranked = candidates.is_some() && r.sort.is_empty();
     let mut c = db::connection(pool).await?;
-    let stats_sql = if r.all_libraries {
+    let stats_sql = if r.all_libraries || by_ids {
         "SELECT $1::text AS provider,0 AS total,0 AS pending"
     } else if r.skip_stats {
         "SELECT provider,0 AS total,0 AS pending FROM mymedia.library WHERE id=$1::uuid"

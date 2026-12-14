@@ -12,6 +12,8 @@ WITH items AS NOT MATERIALIZED (
         AND ($10::jsonb='{}' OR NOT EXISTS (
           SELECT 1 FROM jsonb_each_text($10::jsonb) f WHERE (CASE f.key
             WHEN 'watch' THEN true
+            WHEN 'favorite' THEN (f.value='yes')=EXISTS (SELECT 1 FROM mymedia.favorite fav
+              WHERE fav.kind='work' AND fav.identity=mymedia.work_key(c.library_id,c.series,c.year,c.id))
             WHEN 'year' THEN coalesce(nullif(c.year,''),left(c.fields->>'date',4))=f.value
             WHEN 'decade' THEN left(coalesce(nullif(c.year,''),c.fields->>'date'),3)=left(f.value,3)
             WHEN 'provider' THEN c.provider=f.value
@@ -47,6 +49,8 @@ WITH items AS NOT MATERIALIZED (
         'provider',provider,'externalId',external_id,'fields',COALESCE((SELECT jsonb_agg(jsonb_build_object('key',key,'value',value)) FROM jsonb_each_text(fields)),'[]'),
         'locked',locked,'nextRefresh',COALESCE(refresh_at::text,''),'revision',revision::text,
         'playable',kind NOT IN ('music','novel','comic') AND problem='' AND missing_since IS NULL AND state<>'offline','technical',technical,
+        'favorite',EXISTS(SELECT 1 FROM mymedia.favorite fav WHERE fav.kind='work'
+          AND fav.identity=mymedia.work_key(results.library_id,results.series,results.year,results.id)),
         'progress',CASE WHEN $11 THEN (
            SELECT jsonb_build_object('itemId',r.item_id,'position',r.position,'watched',r.watched,
                                      'duration',coalesce(s.duration,0))

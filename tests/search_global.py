@@ -1,6 +1,7 @@
 """Cross-library results must retain their own library even across page boundaries."""
 
 from harness import wait_for
+from shelf import check_shelf
 
 
 def check_global(api, db, root, synced, first, target):
@@ -56,6 +57,7 @@ def check_global(api, db, root, synced, first, target):
         {"allLibraries": True, "query": "孩子", "searchGroup": "invalid"},
     ):
         api("Catalog", invalid, 400)
+    check_shelf(api, hits[0]["id"], target)
     check_rules(api, db, other, rows)
     db.execute("UPDATE mymedia.catalog SET removed=true WHERE library_id=%s", (other,))
     synced()
