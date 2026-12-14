@@ -3,8 +3,12 @@
 import os
 import subprocess
 import tempfile
+import time
 import zipfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
 
 import psycopg
 from harness import collect_coverage, server, url, wait_for
@@ -56,6 +60,98 @@ def samples(media):
             for p in range(12, 0, -1):
                 z.write(page, f"{n}/{p}.png")
     return video, cue
+
+
+def check_posters(api, media):
+    # Two titles share the same artwork. A truncated image with plausible
+    # dimensions must not prevent the second extension from being tried.
+    folder = media / "posters"
+    folder.mkdir()
+    video = (media / "movie/Moved/Harbor.mkv").read_bytes()
+    png = (media / "page.png").read_bytes()
+    for name in ("North", "South", "East", "West"):
+        (folder / f"{name}.mkv").write_bytes(video)
+    (folder / "North.poster.jpg").write_bytes(png[:33])
+    (folder / "North.poster.png").write_bytes(png)
+    (folder / "South.poster.jpg").write_bytes(b"not an image")
+    (folder / "South.poster.png").write_bytes(png)
+    (folder / "East.poster.jpg").symlink_to(media / "page.png")
+    generate("-f", "lavfi", "-i", "color=size=400x40", "-frames:v", "1",
+             folder / "East.poster.png")
+    with (folder / "West.poster.png").open("wb") as f:
+        f.truncate(16 * 1024 * 1024 + 1)
+    lib = api("CreateLibrary", {
+        "kind": "movie", "name": "Artwork", "language": "zh-CN", "roots": [str(folder)],
+    })["id"]
+    wait_for(api, "completed")
+    for _ in range(150):
+        rows = api("Catalog", {"libraryId": lib}).get("items", [])
+        images = {Path(i["path"]).stem: i.get("thumbnail") for i in rows}
+        if len(images) == 4 and all(images.values()):
+            break
+        time.sleep(0.1)
+    else:
+        raise AssertionError(images)
+    assert images["North"] == images["South"]
+    assert images["North"].startswith("/images/posters/")
+    assert all(images[k].startswith("/images/catalog/") for k in ("East", "West"))
+    original = api.base + images["North"]
+
+    def fetch_width(width):
+        address = original.replace("-480-", f"-{width}-")
+        with urlopen(address, timeout=10) as response:
+            assert response.headers["Content-Type"] == "image/webp"
+            assert "immutable" in response.headers["Cache-Control"]
+            tag = response.headers["ETag"]
+            data = response.read()
+            assert data[:4] == b"RIFF" and data[8:12] == b"WEBP"
+        assert_status(Request(address, headers={"If-None-Match": tag}), 304)
+        return data
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        copies = list(pool.map(fetch_width, [240] * 4))
+    assert len(set(copies)) == 1
+    for width in (240, 480, 960):
+        data = fetch_width(width)
+        size = subprocess.check_output([
+            "ffprobe", "-v", "error", "-show_entries", "stream=width",
+            "-of", "csv=p=0", "-",
+        ], input=data, timeout=5)
+        assert int(size) == width
+    for name in ("missing", "0" * 64 + "-480-q82-v1.webp"):
+        assert_status(api.base + "/images/posters/" + name, 404)
+    print("Posters OK: fallback, reuse, concurrent variants and ETags")
+
+
+def check_tracks(api, media):
+    folder = media / "tracks"
+    folder.mkdir()
+    video = media / "movie/Moved/Harbor.mkv"
+    for name, stream in (("Silent", "0:v"), ("Audio", "0:a")):
+        generate("-i", video, "-map", stream, "-c", "copy", folder / f"{name}.mkv")
+    (folder / "Caption.mkv").write_bytes(video.read_bytes())
+    (folder / "Caption.srt").write_text("missing time range")
+    lib = api("CreateLibrary", {
+        "kind": "movie", "name": "Tracks", "language": "zh-CN", "roots": [str(folder)],
+    })["id"]
+    wait_for(api, "completed")
+    rows = api("Catalog", {"libraryId": lib})["items"]
+    items = {Path(row["path"]).stem: row for row in rows}
+    for name, reason in (("Silent", "缺少音频轨"), ("Audio", "缺少视频轨")):
+        assert items[name]["reason"] == reason, items[name]
+        assert not items[name].get("playable")
+    assert "外挂字幕异常" in items["Caption"]["technical"]
+    assert items["Caption"]["playable"]
+    print("Tracks OK: incomplete streams and damaged sidecar subtitles")
+
+
+def assert_status(request, status):
+    try:
+        with urlopen(request, timeout=10) as response:
+            raise AssertionError(response.status)
+    except HTTPError as error:
+        assert error.code == status, error
+        error.close()
 
 
 with (
@@ -257,3 +353,5 @@ with (
         print(
             "Animation OK: moved episode 6, added episode 7, locked season, two scans"
         )
+        check_posters(api, media)
+        check_tracks(api, media)

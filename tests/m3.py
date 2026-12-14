@@ -88,7 +88,7 @@ with (
     captions.write_text("1\n00:00:01,000 --> 00:00:04,000\n字幕测试\n")
     media([
         "-i", str(video), "-i", str(captions), "-map", "0:v", "-map", "0:a",
-        "-map", "1:s", "-c", "copy", str(alt),
+        "-map", "0:a:0", "-map", "1:s", "-c", "copy", str(alt),
     ])
     cut = films / "Orbit.S01E01.Director.2160p.mkv"
     media(
@@ -191,6 +191,8 @@ with (
         assert (b["mode"], c["mode"]) == ("remux", "audio")
         resources = (api.base + b["url"]).rsplit("/", 1)[0]
         assert "字幕测试" in fetch(resources + "/sub-0-0").decode()
+        with urlopen(Request(resources + "/sub-0-0", method="HEAD")) as response:
+            assert response.headers.get_content_type() == "text/vtt" and not response.read()
         for invalid in ("sub-1-0", "sub-0-99999", "sub-0--1", "sub-x-0"):
             fetch(resources + "/" + invalid, expected=404)
         for reply in [b, c]:
@@ -367,6 +369,16 @@ with (
                     assert head.headers["Content-Type"] == "video/mp2t"
                     assert not head.read()
             state("close", session=session["session"])
+        # Force MP4 through the packet indexer (no Matroska metadata).
+        remux = api("Playback", {"itemId": ids[video], "player": "apple", "mode": "remux"})
+        route_mp4 = api.base + remux["url"]
+        entries = fetch(route_mp4).decode().splitlines()
+        segments = [line for line in entries if line.endswith(".ts")]
+        assert len(segments) >= 2 and "#EXT-X-ENDLIST" in entries
+        prefix = route_mp4.rsplit("/", 1)[0]
+        assert fetch(prefix + "/" + segments[-1]).startswith(b"\x47")
+        fetch(prefix + "/99999.ts", expected=404)
+        state("close", session=remux["session"])
         # HEVC in TS may advance AVPlayer's clock without producing frames.
         # Fetch the final fragment first to exercise independent seek timestamps.
         hevc_dir = root / "media/hevc"
