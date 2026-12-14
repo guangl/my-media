@@ -73,6 +73,11 @@ with psycopg.connect(url, autocommit=True) as db, tempfile.TemporaryDirectory() 
             SELECT lpad(i::text,32,'0')::uuid,%s,%s,'episode-'||lpad(i::text,6,'0'),'fixture',
               'Series '||i,'1',i::text,'2026','','','local','tt'||lpad(i::text,6,'0'),
               CASE WHEN i=99 THEN '{"title":"我推的孩子","voices":"花泽香菜","aliases":"星野爱"}'::jsonb
+              WHEN i=71 THEN '{"title":"龙猫"}'::jsonb
+              WHEN i=72 THEN '{"title":"龍貓"}'::jsonb
+              WHEN i=73 THEN '{"title":"ドラえもん"}'::jsonb
+              WHEN i=74 THEN '{"title":"さくら"}'::jsonb
+              WHEN i=75 THEN '{"title":"魔法少女","summary":"ドラえもん"}'::jsonb
               WHEN i<=60 THEN '{"summary":"我推的孩子"}'::jsonb
               ELSE jsonb_build_object('title','天空之城'||i) END
             FROM generate_series(1,%s) i""",
@@ -107,6 +112,15 @@ with psycopg.connect(url, autocommit=True) as db, tempfile.TemporaryDirectory() 
             result = ids(term)
             assert result and result[0] == target, (term, result[:3])
         assert metric("indexed_searches_total") == before + 9
+        samples = dict(db.execute(
+            "SELECT episode::int, id::text FROM mymedia.catalog WHERE episode::int BETWEEN 71 AND 75"
+        ).fetchall())
+        assert ids("龙猫") == [samples[71], samples[72]]
+        assert ids("龍貓") == [samples[72], samples[71]]
+        assert ids("花澤香菜") == [target]
+        assert ids("どらえもん") == [samples[73], samples[75]]
+        assert ids("Doraemon") == [samples[73]]
+        assert ids("サクラ") == ids("sakura") == [samples[74]]
         first = query("孩子")
         rest = query("孩子", after=first["next"])
         assert len({row["id"] for row in first["items"] + rest["items"]}) == 61
@@ -136,7 +150,7 @@ with psycopg.connect(url, autocommit=True) as db, tempfile.TemporaryDirectory() 
                 page.get_by_text("当前仅按原文匹配", exact=False).wait_for()
                 browser.close()
         if os.getenv("MYMEDIA_SEARCH_BENCH"):
-            for term in ["孩子", "wtdhz", "不匹配", "天空"]:
+            for term in ["孩子", "wtdhz", "龍貓", "サクラ", "doraemon", "不匹配", "天空"]:
                 times = []
                 for _ in range(50):
                     start = time.perf_counter()
@@ -170,11 +184,12 @@ with psycopg.connect(url, autocommit=True) as db, tempfile.TemporaryDirectory() 
         synced()
         assert not ids("lldq") and not ids("流浪地球")
     if size == 1100:
-        meta = next((root / "1/search-v1").glob("*/meta.json"))
+        meta = next((root / "1/search-v2").glob("*/meta.json"))
         meta.write_text("bad metadata")
         with server(root, 1) as api:
             assert len(ids("孩子")) == 50
             synced()
+            assert ids("sakura") == [samples[74]]
             assert (
                 not ids("lldq")
                 and ids("tkzc1100")

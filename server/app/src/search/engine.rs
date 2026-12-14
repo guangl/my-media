@@ -1,6 +1,6 @@
 use super::{
     Change,
-    text::{Text, grams},
+    text::{Text, fold, grams},
 };
 use std::path::Path;
 use tantivy::{
@@ -145,20 +145,27 @@ impl Snapshot {
     pub fn find(&self, library: &str, q: &str) -> Result<Option<Vec<String>>, Error> {
         let f = self.fields;
         let q = q.to_lowercase();
-        let mut clauses: Vec<(Occur, Box<dyn Query>)> = Vec::new();
-        let mut require = |field, value: &str| {
-            clauses.push((
-                Occur::Must,
-                Box::new(TermQuery::new(
-                    Term::from_field_text(field, value),
-                    IndexRecordOption::Basic,
-                )),
+        let folded = fold(&q);
+        let term = |field, value: &str| -> Box<dyn Query> {
+            Box::new(TermQuery::new(
+                Term::from_field_text(field, value),
+                IndexRecordOption::Basic,
             ))
         };
-        require(f.library, library);
-        for gram in grams(&q) {
-            require(f.gram, &gram);
+        let phrase = |value: &str| -> Box<dyn Query> {
+            Box::new(BooleanQuery::intersection(
+                grams(value).iter().map(|g| term(f.gram, g)).collect(),
+            ))
+        };
+        let mut variants = vec![q.as_str()];
+        if folded != q && folded.chars().count() >= 2 {
+            variants.push(&folded);
         }
+        let matches = BooleanQuery::union(variants.iter().map(|v| phrase(v)).collect());
+        let clauses = vec![
+            (Occur::Must, term(f.library, library)),
+            (Occur::Must, Box::new(matches) as Box<dyn Query>),
+        ];
         // Scores are recomputed from full substrings below. Stop as soon as
         // the candidate bound is exceeded rather than scoring the entire library.
         let weight = BooleanQuery::new(clauses)
@@ -184,7 +191,11 @@ impl Snapshot {
                 .and_then(|v| v.as_str())
                 .ok_or("missing text")?;
             let text: Text = serde_json::from_str(raw)?;
-            if let Some(rank) = text.rank(&q) {
+            if let Some(rank) = variants
+                .iter()
+                .filter_map(|v| text.rank(v).map(|rank| rank.max(u8::from(*v != q))))
+                .min()
+            {
                 let id = doc
                     .get_first(f.id)
                     .and_then(|v| v.as_str())

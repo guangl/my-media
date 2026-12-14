@@ -1,6 +1,9 @@
+use ferrous_opencc::{OpenCC, config::BuiltinConfig};
 use pinyin::ToPinyin;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
+use std::sync::LazyLock;
+use wana_kana::{ConvertJapanese, IsJapaneseChar, Options};
 
 #[derive(Serialize, Deserialize)]
 pub(super) struct Text {
@@ -8,6 +11,38 @@ pub(super) struct Text {
     external: String,
     names: Vec<String>,
     other: String,
+}
+
+// Keep the original spelling alongside the folded form. In particular,
+// OpenCC can choose different mappings in a phrase and in isolation.
+pub(super) fn fold(input: &str) -> String {
+    static T2S: LazyLock<OpenCC> = LazyLock::new(|| {
+        OpenCC::from_config(BuiltinConfig::T2s).expect("embedded traditional Chinese dictionary")
+    });
+    if input.is_ascii() {
+        return input.to_owned();
+    }
+    let simplified = T2S.convert(input);
+    if simplified.chars().any(|ch| ch.is_kana()) {
+        simplified.as_str().to_hiragana_with_opt(Options {
+            pass_romaji: true,
+            keep_prolonged_sound_mark: true,
+            ..Options::default()
+        })
+    } else {
+        simplified
+    }
+}
+
+fn add_readings(names: &mut Vec<String>, name: &str) {
+    let folded = fold(name);
+    names.extend(readings(&folded));
+    if name.chars().any(|ch| ch.is_kana()) {
+        names.push(name.to_romaji().to_lowercase());
+    }
+    if folded != name {
+        names.push(folded);
+    }
 }
 
 fn readings(name: &str) -> [String; 2] {
@@ -39,16 +74,26 @@ impl Text {
     pub(super) fn new(title: &str, series: &str, external: &str, other: &str) -> Self {
         let title = title.to_lowercase();
         let series = series.to_lowercase();
-        let mut names = Vec::from(readings(&title));
-        if series != title {
-            names.extend(readings(&series));
+        let mut names = Vec::new();
+        add_readings(&mut names, &title);
+        if !series.is_empty() && series != title {
+            add_readings(&mut names, &series);
             names.push(series);
+        }
+        names.retain(|name| !name.is_empty() && name != &title);
+        names.sort_unstable();
+        names.dedup();
+        let mut other = other.to_lowercase();
+        let folded = fold(&other);
+        if folded != other {
+            other.push('\n');
+            other.push_str(&folded);
         }
         Self {
             title,
             external: external.to_lowercase(),
             names,
-            other: other.to_lowercase(),
+            other,
         }
     }
 
@@ -84,6 +129,18 @@ impl Text {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn preserves_latin_text_and_indexes_kana_readings() {
+        let title = Text::new("TV カード", "さくら", "", "聲優");
+        for q in ["tv カード", "tv かーど", "kaado", "sakura", "声优"] {
+            assert!(title.rank(q).is_some(), "{q}");
+            assert!(title.tokens().is_superset(&grams(q)));
+        }
+        assert_eq!(fold("abc-123 サクラ"), "abc-123 さくら");
+        assert_eq!(fold("傳說"), "传说");
+        assert_eq!(title.rank("kado"), None);
+    }
 
     #[test]
     fn chinese_titles_and_initials_outrank_mentions() {
