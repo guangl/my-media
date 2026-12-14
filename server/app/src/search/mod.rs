@@ -1,4 +1,5 @@
 mod engine;
+mod ranking;
 mod text;
 
 use crate::{System, db, playback};

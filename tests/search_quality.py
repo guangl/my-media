@@ -76,16 +76,46 @@ DISTRACTORS = [
 ]
 
 
-def samples():
+# Separately scored titles, including ambiguous prefixes and explicit extras.
+SHORT_QUERIES = [
+    # target, two-character query, pinyin prefix, competing titles
+    ("流浪地球", "地球", "liulang", ["流浪地球幕后花絮", "流浪地球2", "地球最后的夜晚"]),
+    ("大话西游", "西游", "dahua", ["大话西游之月光宝盒", "西游记", "大话西游预告片"]),
+    ("无间道", "无间", "wujian", ["无间道风云", "无间道前传", "无间双龙"]),
+    ("海上钢琴师", "钢琴", "haishang", ["海上钢琴师 特辑", "海上繁花", "钢琴之森"]),
+    ("白日梦想家", "梦想", "bairi", ["白日焰火", "梦想合伙人"]),
+    ("银河护卫队", "银河", "yinhe", ["银河护卫队花絮", "银河护卫队2", "银河系漫游指南"]),
+    ("一代宗师", "宗师", "yidai", ["一代宗师纪录片", "一代宗师加长版"]),
+    ("疯狂动物城", "动物", "fengkuang", ["疯狂的石头", "疯狂动物城外传", "动物世界"]),
+    ("红海行动", "红海", "honghai", ["红海行动特别篇", "红海潜水俱乐部"]),
+    ("长安三万里", "三万", "changan", ["长安十二时辰", "长安三万里预告"]),
+    ("海底总动员", "海底", "haidi", ["海底两万里", "海底总动员续集"]),
+    ("霸王别姬", "别姬", "bawang", ["霸王别姬修复版", "霸王别姬访谈"]),
+    ("明日边缘", "边缘", "mingri", ["明日世界", "边缘行者"]),
+    ("黑客帝国", "黑客", "heike", ["黑客帝国动画版", "黑客军团"]),
+    ("飞驰人生", "飞驰", "feichi", ["飞驰人生2", "飞驰人生热爱篇"]),
+    ("少年派的奇幻漂流", "漂流", "shaonian", ["少年时代", "漂流少年", "少年派"]),
+]
+
+
+def samples(short=False):
     records = []
     judgments = []
 
     def add(title):
-        number = len(records) + 1
+        number = len(records) + (101 if short else 1)
         uid = str(uuid5(NAMESPACE_URL, title))
         external = f"tt{8200000 + number}"
         records.append((uid, title, external))
         return uid, external
+
+    if short:
+        for title, fragment, prefix, others in SHORT_QUERIES:
+            uid, _ = add(title)
+            judgments.extend([("新双字", fragment, uid), ("新拼音前缀", prefix, uid)])
+            for other in others:
+                add(other)
+        return records, judgments
 
     for title in DISTRACTORS:
         add(title)
@@ -110,7 +140,7 @@ def evaluate(api, library, judgments):
         assert len(ids) == len(set(ids)), term
         rank = ids.index(target) + 1 if target in ids else 0
         if rank != 1:
-            print(group, term, "rank", rank or "miss")
+            print(group, term, "rank", rank or "miss", [r.get("title") for r in result.get("items", [])[:5]])
         scores.setdefault(group, []).append(rank)
     scores["合计"] = [rank for ranks in scores.values() for rank in ranks]
     for group, ranks in scores.items():
@@ -121,7 +151,14 @@ def evaluate(api, library, judgments):
         )
     if not os.getenv("MYMEDIA_REPORT_ONLY"):
         # Catch regressions within each group even if the overall score improves.
-        floors = {"双字": (5, 11), "拼音前缀": (5, 12), "拼音错拼": (9, 9), "罗马音错拼": (9, 9)}
+        floors = {
+            "双字": (9, 12),
+            "拼音前缀": (9, 12),
+            "新双字": (12, 16),
+            "新拼音前缀": (12, 15),
+            "拼音错拼": (9, 9),
+            "罗马音错拼": (9, 9),
+        }
         for group, ranks in scores.items():
             if group == "合计":
                 continue
@@ -130,15 +167,21 @@ def evaluate(api, library, judgments):
             assert sum(0 < rank <= 5 for rank in ranks) >= five, (group, ranks)
 
 
-def run(db, root):
+def run(db, root, short=False):
     media = root / "media/shows"
     media.mkdir(parents=True)
-    records, judgments = samples()
+    records, judgments = samples(short)
     with server(root, 1) as api:
         api("Configure", {"serverName": "Quality", "cacheGib": 1, "apply": True})
         library = api(
             "CreateLibrary",
-            {"name": "样本", "kind": "series", "roots": [str(media)], "language": "zh-CN", "provider": "local"},
+            {
+                "name": "短词样本" if short else "样本",
+                "kind": "series",
+                "roots": [str(media)],
+                "language": "zh-CN",
+                "provider": "local",
+            },
         )["id"]
         wait_for(api, "completed")
         with db.cursor() as cur:
@@ -174,3 +217,4 @@ if __name__ == "__main__":
         ):
             raise RuntimeError("Requires a new mymedia_test database")
         run(db, Path(tmp).resolve())
+        run(db, Path(tmp).resolve() / "short", short=True)

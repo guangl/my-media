@@ -1,6 +1,7 @@
 use super::{
     Change,
-    text::{METADATA_RANK, Text, allows_typo, fold, grams},
+    ranking::{Candidate, order},
+    text::{Rank, Text, allows_typo, fold, grams},
 };
 use std::{collections::BTreeSet, path::Path};
 use tantivy::{
@@ -216,21 +217,25 @@ impl Snapshot {
             let text: Text = serde_json::from_str(raw)?;
             if let Some(rank) = variants
                 .iter()
-                .filter_map(|v| text.rank(v).map(|rank| rank.max(u8::from(*v != q))))
+                .filter_map(|v| {
+                    text.rank(v).map(|rank| match rank {
+                        Rank::Exact if *v != q => Rank::Equivalent,
+                        _ => rank,
+                    })
+                })
                 .min()
             {
-                ranked.push((rank, self.id(&doc)?.to_owned()));
+                ranked.push(Candidate::new(rank, self.id(&doc)?.to_owned(), text, &q));
             }
         }
         // Only expand a miss (or metadata-only result). A common fuzzy term
         // must never turn a valid literal result into a database fallback.
-        if ranked.iter().all(|(rank, _)| *rank == METADATA_RANK) {
+        if ranked.iter().all(|hit| hit.rank == Rank::Metadata) {
             let ids = self.approximate_names(library, &variants, MAX_HITS - ranked.len())?;
-            ranked.retain(|(_, id)| !ids.contains(id));
-            ranked.extend(ids.into_iter().map(|id| (METADATA_RANK - 1, id)));
+            ranked.retain(|hit| !ids.contains(&hit.id));
+            ranked.extend(ids.into_iter().map(Candidate::approximate));
         }
-        ranked.sort_unstable();
-        Ok(Some(ranked.into_iter().map(|(_, id)| id).collect()))
+        Ok(Some(order(ranked)))
     }
 
     fn approximate_names(
@@ -314,6 +319,42 @@ mod tests {
         changes.extend((2..=MAX_HITS + 1).map(|id| item(id, "a", "Arrival", "")));
         let engine = Engine::open(dir.path())?.apply(changes)?;
         assert_eq!(engine.snapshot().find("a", "arirval")?.unwrap(), ["1"]);
+        Ok(())
+    }
+
+    #[test]
+    fn prioritizes_related_titles_without_overriding_literal_queries() -> Result<(), Error> {
+        let dir = tempfile::tempdir()?;
+        let changes = [
+            "星河奇遇",
+            "漫游星河：预告片",
+            "漫游星河",
+            "星河",
+            "漫游日志",
+            "manyou travel",
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(id, title)| item(id, "a", title, ""))
+        .collect();
+        let engine = Engine::open(dir.path())?.apply(changes)?;
+        let index = engine.snapshot();
+        assert_eq!(index.find("a", "星河")?.unwrap(), ["3", "2", "0", "1"]);
+        assert_eq!(index.find("a", "漫游星河：预告片")?.unwrap(), ["1"]);
+        assert_eq!(index.find("a", "manyou")?.unwrap(), ["5", "2", "4", "1"]);
+        Ok(())
+    }
+
+    #[test]
+    fn pinyin_beats_partial_initials_but_not_exact_initials() -> Result<(), Error> {
+        let dir = tempfile::tempdir()?;
+        let engine = Engine::open(dir.path())?.apply(vec![
+            item(1, "a", "山河安宁故事", ""),
+            item(2, "a", "上海滩", ""),
+            item(3, "a", "山河安宁歌", ""),
+        ])?;
+        let index = engine.snapshot();
+        assert_eq!(index.find("a", "shang")?.unwrap(), ["3", "2", "1"]);
         Ok(())
     }
 }

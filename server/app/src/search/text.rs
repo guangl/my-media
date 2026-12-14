@@ -7,7 +7,7 @@ use wana_kana::{ConvertJapanese, IsJapaneseChar, Options};
 
 #[derive(Serialize, Deserialize)]
 pub(super) struct Text {
-    title: String,
+    pub(super) title: String,
     external: String,
     names: Vec<String>,
     other: String,
@@ -70,7 +70,19 @@ pub(super) fn grams(input: &str) -> BTreeSet<String> {
         .collect()
 }
 
-pub(super) const METADATA_RANK: u8 = 7;
+// Declaration order is the default search priority.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub(super) enum Rank {
+    Exact,
+    Equivalent,
+    TitlePrefix,
+    NamePrefix,
+    TitleFragment,
+    NameFragment,
+    Approximate,
+    Metadata,
+}
+
 const MAX_TYPO_LENGTH: usize = 32;
 
 // Restrict approximate matching to complete names. Path fragments, identifiers
@@ -126,21 +138,42 @@ impl Text {
         terms
     }
 
-    pub(super) fn rank(&self, q: &str) -> Option<u8> {
+    // A series or initials match alone does not establish that the user
+    // entered the beginning of this particular title's pinyin.
+    pub(super) fn pinyin_prefix(&self, query: &str) -> bool {
+        let mut remaining = query;
+        for ch in self.title.chars() {
+            if let Some(pinyin) = ch.to_pinyin() {
+                let syllable = pinyin.plain();
+                if syllable.starts_with(remaining) {
+                    return true;
+                }
+                let Some(rest) = remaining.strip_prefix(syllable) else {
+                    return false;
+                };
+                remaining = rest;
+            } else if ch.is_alphanumeric() {
+                return false;
+            }
+        }
+        false
+    }
+
+    pub(super) fn rank(&self, q: &str) -> Option<Rank> {
         if self.title == q || self.external == q {
-            Some(0)
+            Some(Rank::Exact)
         } else if self.names.iter().any(|s| s == q) {
-            Some(1)
+            Some(Rank::Equivalent)
         } else if self.title.starts_with(q) {
-            Some(2)
+            Some(Rank::TitlePrefix)
         } else if self.names.iter().any(|s| s.starts_with(q)) {
-            Some(3)
+            Some(Rank::NamePrefix)
         } else if self.title.contains(q) {
-            Some(4)
+            Some(Rank::TitleFragment)
         } else if self.names.iter().any(|s| s.contains(q)) {
-            Some(5)
+            Some(Rank::NameFragment)
         } else if self.other.contains(q) || self.external.contains(q) {
-            Some(METADATA_RANK)
+            Some(Rank::Metadata)
         } else {
             None
         }
@@ -200,7 +233,7 @@ mod tests {
             assert!(title.rank(q).is_some(), "{q}");
             assert!(title.tokens().is_superset(&grams(q)));
         }
-        assert_eq!(title.rank("我推的孩子"), Some(0));
+        assert_eq!(title.rank("我推的孩子"), Some(Rank::Exact));
         assert!(title.rank("孩子") < title.rank("香菜"));
         assert_eq!(title.rank("推子"), None);
     }
