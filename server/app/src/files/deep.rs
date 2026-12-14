@@ -1,0 +1,194 @@
+use crate::{
+    System,
+    db::{self, Result, invalid, offline},
+    library, metrics, playback, scanner,
+    viewing::Data,
+};
+use diesel::{
+    sql_query,
+    sql_types::{BigInt, Integer, Text},
+};
+use diesel_async::RunQueryDsl;
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::{path::Path, process::Stdio, sync::Arc, time::Duration};
+use tokio::{
+    io::{AsyncBufReadExt, BufReader},
+    process::Command,
+    time::{sleep, timeout},
+};
+
+#[derive(Deserialize)]
+pub(crate) struct Request {
+    item: String,
+    revision: i64,
+    delay: i32,
+}
+
+pub(crate) async fn submit(c: &mut db::Conn, id: &str, r: Request) -> Result<Value> {
+    if !(0..=10080).contains(&r.delay) {
+        return Err(invalid("仅支持七天内的任务"));
+    }
+    let n=sql_query("INSERT INTO mymedia.deep_check(item_id,fingerprint,due)
+ SELECT id,fingerprint,now()+make_interval(mins=>$4) FROM mymedia.review_file
+ WHERE library_id=$1::uuid AND id=$2::uuid AND revision=$3
+ ON CONFLICT(item_id) DO UPDATE SET fingerprint=excluded.fingerprint,due=excluded.due,status='queued',findings='[]',updated=now()
+ WHERE mymedia.deep_check.status NOT IN ('running','queued')")
+ .bind::<Text,_>(id).bind::<Text,_>(r.item).bind::<BigInt,_>(r.revision).bind::<Integer,_>(r.delay)
+ .execute(c).await.map_err(offline)?;
+    if n != 1 {
+        return Err(invalid("文件已变化、不可读取或正在排队"));
+    }
+    Ok(json!({"queued":true}))
+}
+pub(crate) async fn list(c: &mut db::Conn, id: &str) -> Result<Value> {
+    let row=sql_query("SELECT coalesce(json_agg(r),'[]')::text data FROM (
+ SELECT c.id,c.path,d.status,d.due,d.findings,d.fingerprint<>c.fingerprint AS stale FROM mymedia.deep_check d JOIN mymedia.catalog c ON c.id=d.item_id
+ WHERE c.library_id=$1::uuid AND NOT c.removed ORDER BY d.updated DESC LIMIT 100) r")
+ .bind::<Text,_>(id).get_result::<Data>(c).await.map_err(offline)?;
+    serde_json::from_str(&row.data).map_err(offline)
+}
+#[derive(Deserialize)]
+struct Task {
+    id: String,
+    path: String,
+    root: String,
+    fingerprint: String,
+    lease: String,
+}
+
+fn valid(t: &Task) -> bool {
+    library::check_root(&t.root).is_some_and(|p| Path::new(&t.path).starts_with(p))
+        && scanner::same(&t.path, &t.fingerprint)
+}
+fn seconds(line: &str, key: &str) -> Option<f64> {
+    line.split_once(key)?
+        .1
+        .split_whitespace()
+        .next()?
+        .parse::<f64>()
+        .ok()
+        .filter(|v| v.is_finite())
+}
+async fn inspect(t: &Task) -> std::io::Result<Vec<Value>> {
+    let _guard = metrics::Counter::enter(&metrics::CHILDREN);
+    let mut cmd = Command::new("ffmpeg");
+    cmd.args([
+        "-nostdin",
+        "-hide_banner",
+        "-nostats",
+        "-loglevel",
+        "level+info",
+        "-protocol_whitelist",
+        "file",
+        "-threads",
+        "1",
+        "-filter_threads",
+        "1",
+        "-readrate",
+        "3",
+        "-i",
+        &t.path,
+        "-map",
+        "0:V:0",
+        "-map",
+        "0:a:0?",
+        "-vf",
+        "blackdetect=d=2:pix_th=0.10,freezedetect=n=-55dB:d=3",
+        "-af",
+        "silencedetect=noise=-50dB:d=3",
+        "-progress",
+        "pipe:2",
+        "-f",
+        "null",
+        "-",
+    ])
+    .stdin(Stdio::null())
+    .stdout(Stdio::null())
+    .stderr(Stdio::piped())
+    .kill_on_drop(true);
+    let mut child = cmd.spawn()?;
+    let mut lines = BufReader::new(child.stderr.take().unwrap()).lines();
+    let mut found = Vec::new();
+    let mut position = 0.;
+    while let Some(line) = lines.next_line().await? {
+        if found.len() >= 500 {
+            continue;
+        }
+        if let Some(us) = seconds(&line, "out_time_us=") {
+            position = us / 1e6
+        }
+        let issue = if line.contains("blackdetect") {
+            seconds(&line, "black_start:").map(|v| ("黑屏", v))
+        } else if line.contains("freezedetect") {
+            seconds(&line, "freeze_start:").map(|v| ("冻结", v))
+        } else if line.contains("silencedetect") {
+            seconds(&line, "silence_start:").map(|v| ("静音", v))
+        } else if line.contains("non monoton")
+            || line.contains("Non-monoton")
+            || line.contains("invalid DTS")
+        {
+            Some(("时间戳异常", position))
+        } else if line.contains("[error]") || line.contains("[fatal]") {
+            Some(("解码异常", position))
+        } else {
+            None
+        };
+        if let Some((kind, at)) = issue {
+            found.push(json!({"kind":kind,"at":at.max(0.)}));
+        }
+    }
+    if !child.wait().await?.success() {
+        return Err(std::io::Error::other("decode"));
+    }
+    Ok(found)
+}
+
+async fn tick(pool: &db::Db) -> Result<()> {
+    if playback::active() {
+        return Ok(());
+    }
+    let rows=sql_query("WITH gate AS MATERIALIZED(SELECT pg_try_advisory_xact_lock(484917305) locked), pick AS (
+ SELECT d.item_id FROM mymedia.deep_check d,gate WHERE gate.locked AND d.due<=now() AND (d.status='queued' OR (d.status='running' AND d.updated<now()-interval '1 minute'))
+ AND NOT EXISTS(SELECT FROM mymedia.deep_check WHERE status='running' AND updated>=now()-interval '1 minute') ORDER BY (d.status='running') DESC,d.due LIMIT 1 FOR UPDATE OF d SKIP LOCKED)
+ UPDATE mymedia.deep_check d SET status='running',updated=now(),lease=gen_random_uuid()
+ FROM pick,mymedia.catalog c,mymedia.library l WHERE d.item_id=pick.item_id AND c.id=d.item_id AND l.id=c.library_id
+ RETURNING json_build_object('id',c.id,'fingerprint',d.fingerprint,'path',c.path,'lease',d.lease,
+ 'root',CASE WHEN NOT c.removed AND NOT c.held AND NOT l.retired AND c.root=ANY(l.roots) AND c.fingerprint=d.fingerprint THEN c.root ELSE '' END)::text data")
+ .load::<Data>(&mut db::connection(pool).await?).await.map_err(offline)?;
+    let Some(row) = rows.into_iter().next() else {
+        return Ok(());
+    };
+    let task: Task = serde_json::from_str(&row.data).map_err(offline)?;
+    let (state, issues) = if valid(&task) {
+        let work = timeout(Duration::from_secs(43200), inspect(&task));
+        tokio::pin!(work);
+        loop {
+            tokio::select! {
+            result=&mut work =>break match result{
+            Ok(Ok(f)) if valid(&task)=>("done",json!(f)),
+            _=>("failed",json!([]))},
+            _=sleep(Duration::from_secs(3))=>{
+            if playback::active(){break ("queued",json!([]))}
+            if sql_query("UPDATE mymedia.deep_check SET updated=now() WHERE lease=$1::uuid AND status='running'").bind::<Text,_>(&task.lease).execute(&mut db::connection(pool).await?).await.map_err(offline)?==0{return Ok(())}
+            }
+            }
+        }
+    } else {
+        ("failed", json!([]))
+    };
+    sql_query("UPDATE mymedia.deep_check SET updated=now(),status=$2,findings=$3::jsonb,lease=NULL WHERE lease=$1::uuid AND item_id=$4::uuid")
+ .bind::<Text,_>(task.lease).bind::<Text,_>(state).bind::<Text,_>(issues.to_string()).bind::<Text,_>(task.id).execute(&mut db::connection(pool).await?).await.map_err(offline)?;
+    Ok(())
+}
+
+pub(crate) async fn worker(system: Arc<System>) {
+    loop {
+        sleep(Duration::from_secs(5)).await;
+        if let Ok(pool) = system.ready().await
+            && tick(pool).await.is_err()
+        {
+            tracing::warn!("deep check unavailable")
+        }
+    }
+}

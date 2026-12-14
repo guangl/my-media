@@ -5,6 +5,9 @@ use std::env;
 use std::sync::Arc;
 use tower_http::services::{ServeDir, ServeFile};
 
+mod files;
+mod manage;
+
 async fn protect(req: Request, next: Next) -> axum::response::Response {
     let h = req.headers();
     let bad_origin = h.get("origin").is_some_and(|v| {
@@ -22,7 +25,7 @@ async fn protect(req: Request, next: Next) -> axum::response::Response {
 
 pub async fn router(system: Arc<System>) -> std::io::Result<Router> {
     let rpc = connectrpc::Router::new()
-        .add_service(system)
+        .add_service(system.clone())
         .into_axum_service();
     let root = env::var("MYMEDIA_WEB_DIR").unwrap_or_else(|_| "web/dist".into());
     if let Ok(public) = tokio::fs::canonicalize(&root).await
@@ -34,6 +37,8 @@ pub async fn router(system: Arc<System>) -> std::io::Result<Router> {
     }
     let page = ServeFile::new(format!("{root}/index.html"));
     let app = Router::new()
+        .merge(files::routes(system.clone()))
+        .merge(manage::routes(system))
         .nest_service(
             "/images/catalog",
             ServeDir::new(db::data().join("images/catalog")),

@@ -40,10 +40,11 @@ async fn claim(mut c: Conn) -> Result<Option<Job>> {
         sql_query(
         "WITH active AS (SELECT count(*) AS n FROM mymedia.scan WHERE status='running' AND expires>now()),
         next AS (
-            SELECT q.id,q.updated FROM mymedia.scan q JOIN mymedia.library lib ON lib.id=q.library_id
+            SELECT q.id,q.updated FROM mymedia.scan q JOIN mymedia.library lib ON lib.id=q.library_id AND NOT lib.retired
             CROSS JOIN active CROSS JOIN mymedia.settings cfg
             WHERE ((q.status='queued' AND (q.retry_at IS NULL OR q.retry_at<=now())) OR (q.status='running' AND q.expires<=now()))
             AND (q.depends_on IS NULL OR EXISTS(SELECT FROM mymedia.scan p WHERE p.id=q.depends_on AND p.status='completed'))
+            AND NOT EXISTS(SELECT FROM mymedia.file_plan p WHERE p.library_id=q.library_id AND p.status='running')
             AND active.n<CASE WHEN $1 THEN 1 ELSE cfg.scan_limit END
             AND (q.trigger_kind<>'cron' OR NOT lib.idle_only OR active.n=0)
             ORDER BY q.priority DESC,q.created_at,q.id LIMIT 1 FOR UPDATE OF q SKIP LOCKED
@@ -166,40 +167,62 @@ async fn run(pool: &db::Db, job: Job, policy: &RetryPolicy) -> Result<()> {
         .skip(job.completed_roots as usize)
     {
         let (tx, rx) = tokio::sync::watch::channel(0);
-        let worker = scanner::scan(
-            pool,
-            scanner::Lease {
-                id: job.id.clone(),
-                token: job.lease.clone(),
-                library: job.library.clone(),
-            },
-            root,
-            tx,
-        );
-        tokio::pin!(worker);
         let speed = |n: i32| (n - base) as f64 / start.elapsed().as_secs_f64().max(0.001);
-        loop {
+        // A flush may hold the scan row while awaiting COMMIT. Keep polling it
+        // even when the heartbeat is waiting to update the same row.
+        let result = {
+            let worker = scanner::scan(
+                pool,
+                scanner::Lease {
+                    id: job.id.clone(),
+                    token: job.lease.clone(),
+                    library: job.library.clone(),
+                },
+                root,
+                tx,
+            );
+            let heartbeat = async {
+                loop {
+                    tokio::time::sleep(Duration::from_secs(1)).await;
+                    let n = job.checkpoint_files + *rx.borrow();
+                    if !progress(pool, &job, n, "running", "", speed(n), job.completed_roots)
+                        .await?
+                    {
+                        return Ok(());
+                    }
+                }
+            };
             tokio::select! {
-                result=&mut worker=>{
-                    let Ok(n)=result else {
-                        incomplete=true;
-                        break;
-                    };
-                    job.checkpoint_files+=n;
-                    // Only the contiguous successful prefix can be skipped on retry.
-                    if !incomplete {job.completed_roots+=1;}
-                    if !progress(pool,&job,job.checkpoint_files,"running","",speed(job.checkpoint_files),job.completed_roots).await? {return Ok(())}
-                    break;
-                }
-                _=&mut deadline=>{
-                    let n=job.checkpoint_files+*rx.borrow();
-                    return policy.fail(pool,&job,n,"扫描超时").await;
-                }
-                _=tokio::time::sleep(Duration::from_secs(1))=>{
-                    let n=job.checkpoint_files+*rx.borrow();
-                    if !progress(pool,&job,n,"running","",speed(n),job.completed_roots).await? {return Ok(())}
-                }
+                result=worker=>Some(result),
+                stopped=heartbeat=>return stopped,
+                _=&mut deadline=>None
             }
+        };
+        let Some(result) = result else {
+            let n = job.checkpoint_files + *rx.borrow();
+            return policy.fail(pool, &job, n, "扫描超时").await;
+        };
+        let Ok(n) = result else {
+            incomplete = true;
+            continue;
+        };
+        job.checkpoint_files += n;
+        // Only the contiguous successful prefix can be skipped on retry.
+        if !incomplete {
+            job.completed_roots += 1;
+        }
+        if !progress(
+            pool,
+            &job,
+            job.checkpoint_files,
+            "running",
+            "",
+            speed(job.checkpoint_files),
+            job.completed_roots,
+        )
+        .await?
+        {
+            return Ok(());
         }
     }
     if incomplete {

@@ -45,15 +45,30 @@ impl SystemService for System {
 
     async fn playback(
         &self,
-        _: RequestContext,
+        context: RequestContext,
         r: ServiceRequest<'_, PlaybackRequest>,
     ) -> ServiceResult<PlaybackResponse> {
-        Response::ok(playback::start(self.ready().await?, r.to_owned_message()).await?)
+        let client = context
+            .header("x-mymedia-version")
+            .or_else(|| context.header("user-agent"))
+            .and_then(|s| s.to_str().ok())
+            .unwrap_or("")
+            .chars()
+            .take(128)
+            .collect();
+        let pool = self.ready().await?;
+        let request = r.to_owned_message();
+        let id = request.item_id.clone();
+        let result = playback::start(pool, request, client).await;
+        if result.is_err() {
+            metrics::events::playback_failure(pool, &id).await
+        }
+        Response::ok(result?)
     }
 
     async fn watch_state(
         &self,
-        _: RequestContext,
+        context: RequestContext,
         r: ServiceRequest<'_, WatchStateRequest>,
     ) -> ServiceResult<WatchStateResponse> {
         let r = r.to_owned_message();
@@ -62,7 +77,12 @@ impl SystemService for System {
             return Response::ok(WatchStateResponse::default());
         }
         if r.action == "progress" {
-            playback::touch(&r.session);
+            playback::touch(
+                &r.session,
+                context
+                    .header("x-mymedia-buffer-seconds")
+                    .and_then(|s| s.to_str().ok()?.parse().ok()),
+            );
         }
         Response::ok(viewing::handle(self.ready().await?, r).await?)
     }

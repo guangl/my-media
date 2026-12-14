@@ -880,3 +880,29 @@ body .mantine-Checkbox-root:has(input:focus-visible) {
   margin: 0;
   line-height: 24px;
 }
+.inventory {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 16px;
+  margin-block: 16px;
+  background: var(--surface);
+  overflow-wrap: anywhere;
+}
+.inventory summary {
+  cursor: pointer;
+  font-weight: 600;
+  padding-block: 8px;
+}
+.inventory article,
+.inventory details {
+  padding-block: 12px;
+  border-top: 1px solid var(--line);
+}
+.inventory p {
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.6;
+}
+.inventory a {
+  color: var(--blue);
+}

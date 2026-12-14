@@ -8,6 +8,7 @@ use diesel_async::RunQueryDsl;
 use paths::validate;
 pub use paths::{check_paths, check_root};
 
+pub(crate) mod manage;
 mod paths;
 
 #[derive(QueryableByName)]
@@ -104,7 +105,7 @@ pub async fn create(db: &db::Db, r: CreateLibraryRequest) -> Result<String> {
 
 pub async fn list(mut c: Conn) -> Result<Vec<Library>> {
     let rows = sql_query(
-        "SELECT id::text,name,kind,language,roots,cron,naming,COALESCE(next_scan::text,'') AS next_scan,idle_only,unavailable FROM mymedia.library ORDER BY created_at,id",
+        "SELECT id::text,name,kind,language,roots,cron,naming,COALESCE(next_scan::text,'') AS next_scan,idle_only,unavailable FROM mymedia.library WHERE NOT retired ORDER BY created_at,id",
     )
     .load::<LibraryRow>(&mut c)
     .await

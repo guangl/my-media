@@ -12,6 +12,10 @@ WITH items AS NOT MATERIALIZED (
         AND ($10::jsonb='{}' OR NOT EXISTS (
           SELECT 1 FROM jsonb_each_text($10::jsonb) f WHERE (CASE f.key
             WHEN 'watch' THEN true
+            WHEN 'gaps' THEN (f.value='yes')=EXISTS (
+                SELECT 1 FROM mymedia.episode_inventory g WHERE g.library_id=c.library_id
+                 AND g.series=c.series AND g.year=c.year AND g.state='missing')
+            WHEN 'sidecar' THEN (f.value='yes')=coalesce(c.media_info ? 'sidecar',false)
             WHEN 'versions' THEN (f.value='yes')=EXISTS (
               SELECT 1 FROM mymedia.catalog other WHERE NOT other.removed
               AND other.library_id=c.library_id AND other.id<>c.id
@@ -20,7 +24,10 @@ WITH items AS NOT MATERIALIZED (
             WHEN 'video' THEN c.media_info->>'video'=lower(f.value)
             WHEN 'resolution' THEN c.media_info->>'resolution'=f.value
             WHEN 'hdr' THEN c.media_info->>'hdr'=f.value
-            WHEN 'chinese' THEN c.media_info->>'chinese'=f.value
+            WHEN 'chinese' THEN CASE
+                WHEN c.media_info->>'sidecar'='yes' OR c.media_info->>'chinese'='yes' THEN f.value='yes'
+                WHEN c.media_info->>'sidecar'='unknown' THEN false
+                ELSE c.media_info->>'chinese'=f.value END
             WHEN 'mandarin' THEN c.media_info->>'mandarin'=f.value
             WHEN 'favorite' THEN (f.value='yes')=EXISTS (SELECT 1 FROM mymedia.favorite fav
               WHERE fav.kind='work' AND fav.identity=mymedia.work_key(c.library_id,c.series,c.year,c.id))

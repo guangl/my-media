@@ -1,3 +1,7 @@
+import { Duplicates } from "./Duplicates";
+import { FileActions } from "./FileActions";
+import { LibrarySettings } from "./LibrarySettings";
+import { Inventory } from "../inventory/Inventory";
 import { useQuery } from "@tanstack/react-query";
 import { LayoutGrid, List, Search, RefreshCw } from "lucide-react";
 import { Drawer, Button, Group, NativeSelect, TextInput } from "@mantine/core";
@@ -128,6 +132,21 @@ export function LibraryView({ lib }: { lib: Library }) {
         <Group justify="space-between">
           <h2>库内文件 · {data.data?.total ?? 0}</h2>
           <Group gap={6}>
+            {!local && (
+              <FileActions
+                lib={lib}
+                selection={selection}
+                done={() => {
+                  reset();
+                  void data.refetch();
+                }}
+              />
+            )}
+            {!local && <Duplicates id={lib.id} />}
+            {["anime", "series", "documentary"].includes(lib.kind) && <Inventory lib={lib} />}
+            {!local && (
+              <LibrarySettings lib={lib} item={selection.length === 1 ? item : undefined} />
+            )}
             <span>待采集 {data.data?.pending ?? 0}</span>
             <Button
               aria-label="网格显示"

@@ -38,13 +38,16 @@ Rust 服务从 [main.rs](server/app/src/main.rs) 启动。每个业务模块以�
 | 任务管理、订阅、领取与重试 | [jobs](server/app/src/jobs)、[jobs/worker](server/app/src/jobs/worker) |
 | 文件遍历、命名识别、探测和监听 | [scanner](server/app/src/scanner) 下的 `files.rs`、`identify/`、`probe.rs`、`monitor.rs` |
 | 资料来源、候选查询与后台刷新 | [metadata](server/app/src/metadata) 下的 `provider.rs`、`source.rs`、`refresh/` |
+| 媒体库、集表和缺集核对 | [库管理](server/app/src/library/manage.rs)、[分集来源](server/app/src/metadata/source/guide.rs)、[核对与修正](server/app/src/catalog/inventory)、[字幕发现](server/app/src/scanner/captions.rs) |
+| 文件操作与查重 | [操作计划、校验与执行](server/app/src/files)、[查重](server/app/src/files/duplicates.rs)、[深检](server/app/src/files/deep.rs)、[HTTP 接口](server/app/src/http/files.rs)、[临时目录回归](tests/file_actions.py) |
+| 管理概览 | [管理接口](server/app/src/http/manage.rs)、[统计](server/app/src/metrics/summary.sql)、[运行日志](server/app/src/metrics/events.rs)、[会话](server/app/src/playback/live.rs)、[数据库 v11](server/migrations/0011_guide.sql) |
 | 离线片库 | [增量查询](server/app/src/catalog/changes.rs)、[SwiftData 缓存](apple/Sources/MyMediaKit/Library/LibraryMirror.swift)、[离线浏览](apple/Sources/MyMediaKit/Library/CachedLibrary.swift) |
 | 首页、收藏与播放列表 | [服务端](server/app/src/shelf)、[Apple 界面与离线队列](apple/Sources/MyMediaKit/Shelf) |
 | 入库查询与编辑、外部服务配置 | [catalog](server/app/src/catalog)、[services](server/app/src/services) |
 | 媒体播放、观看进度与书签 | [playback](server/app/src/playback)、[viewing](server/app/src/viewing) |
 | 数据库、缓存和监控 | [db](server/app/src/db)、[cache](server/app/src/cache)、[metrics](server/app/src/metrics) |
 
-Web 的 [routes](web/src/routes) 负责路由和 URL 参数，页面组件、辅助函数与测试放在 [features](web/src/features) 的 `overview/`、`setup/`、`catalog/` 和 `tasks/`。三端共用的接口定义位于 [contracts](contracts)，生成代码保持在原目录。
+Web 的 [routes](web/src/routes) 负责路由和 URL 参数，页面组件、辅助函数与测试放在 [features](web/src/features) 的 `overview/`、`setup/`、`catalog/`、`inventory/` 和 `tasks/`。三端共用的接口定义位于 [contracts](contracts)，生成代码保持在原目录。
 
 Mac 通过 [MacWelcome](apple/Sources/MyMediaKit/Status/MacWelcome.swift) 连接服务器。[MediaShell](apple/Sources/MyMediaKit/Shelf/MediaShell.swift) 管理导航，[CinemaHero](apple/Sources/MyMediaKit/Shelf/CinemaHero.swift) 绘制首页和详情页主图。
 
@@ -109,7 +112,7 @@ MYMEDIA_MEDIA_ROOT="$(cd deploy/media && pwd -P)" cargo run --locked --manifest-
 - 在媒体库的“扫描计划与命名”中设置北京时间五段 Cron。例如 `0 3 * * *` 表示每天凌晨三点，`30 8 * * MON-FRI` 表示工作日早上八点半。星期使用英文缩写或星号。清空并保存即可停用。服务停机期间错过的多次触发合并为一次。只在空闲时启动的计划会等待其他扫描结束。
 - 手动扫描可指定其他库的前置任务，前置成功后才开始。优先级从 −10 到 10，大数优先。默认同时扫描一个库，可调到四个。任务按库去重。速度按本次运行计数估算，剩余时间参考上次完整扫描，首扫没有估计值。
 - 暂停、租约过期和自动重试时复用任务 ID 和已完成目录的计数，从未完成目录开头继续。默认至少等待 10、20、40 秒再重试，实际启动还受队列影响。手动重试失败任务时从头计数。
-- 大约每 30 秒检查目录可读性。离线期间保留记录，检测到全部目录恢复后自动补扫，已暂停和取消的任务不会被自动恢复。空挂载点如果仍可读，单凭目录检查无法判定掉盘。命名模板暂不执行，扫描只读，不会整理或删除文件。
+- 大约每 30 秒检查目录可读性。离线期间保留记录，检测到全部目录恢复后自动补扫，已暂停和取消的任务不会被自动恢复。空挂载点如果仍可读，单凭目录检查无法判定掉盘。扫描只读。命名模板在管理页主动预览整理时使用。详见[文件与媒体库管理](docs/服务端管理.md)。
 
 ## 运行配置
 
@@ -125,7 +128,7 @@ MYMEDIA_MEDIA_ROOT="$(cd deploy/media && pwd -P)" cargo run --locked --manifest-
 | MYMEDIA_SCAN_RETRY_SECONDS | 首次重试等待秒数，默认 10，范围 1–3600，随后逐次翻倍，上限 3600 秒 |
 | MYMEDIA_MEDIA_ROOT | 服务端允许访问的媒体根目录，默认 /media |
 
-升级前请备份数据库。已有 v2～v6 专用库启动时自动升级到 v7，旧程序会拒绝新版本。空库和仅有发件箱的 v1 库仍需向导确认。派生缓存按文件修改时间从旧到新淘汰，修改容量时立即检查，之后约每分钟检查一次。
+升级前请备份数据库。已有 v2～v10 专用库启动时自动升级到 v11，旧程序会拒绝新版本。空库和仅有发件箱的 v1 库仍需向导确认。派生缓存按文件修改时间从旧到新淘汰，修改容量时立即检查，之后约每分钟检查一次。
 
 向导通过 HTTP 提交配置，连接 PostgreSQL 时使用明文局域网传输。服务端将连接串保存在权限 0600 的文件中。限制数据目录的访问，避免将其纳入静态资源或版本库。若需更换连接，可在重启时显式指定 MYMEDIA_DATABASE_URL。第三方凭据以明文保存在专用 PostgreSQL 库，接口只返回是否已配置。请限制数据库和局域网访问范围。
 
@@ -190,4 +193,4 @@ python3 tests/check_coverage.py
 
 ## 容器
 
-将 MYMEDIA_MEDIA_PATH 设为已有媒体目录的绝对路径，默认使用 deploy/media。执行 `docker-compose -f deploy/compose.yaml up --build`。宿主机端口默认绑定回环地址，可用 MYMEDIA_HOST_IP 指定可信局域网地址。容器中使用 /media 下的路径。媒体卷只读，应用数据使用独立命名卷。容器以 UID 65532 运行，需有目录读取权限。数据库由外部提供。CI 只验证，不发布镜像。
+将 MYMEDIA_MEDIA_PATH 设为已有媒体目录的绝对路径，默认使用 deploy/media。执行 `docker-compose -f deploy/compose.yaml up --build`。宿主机端口默认绑定回环地址，可用 MYMEDIA_HOST_IP 指定可信局域网地址。容器中使用 /media 下的路径。媒体卷默认只读，应用数据使用独立命名卷。容器以 UID 65532 运行，需有目录读取权限。数据库由外部提供。CI 只验证，不发布镜像。

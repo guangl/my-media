@@ -1,0 +1,284 @@
+"""All destructive requests here target generated data inside one temporary directory."""
+
+import json
+import time
+import subprocess
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
+
+import psycopg
+from harness import server, url, wait_for
+
+with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
+    if (
+        not __debug__
+        or not db.info.dbname.startswith("mymedia_test")
+        or db.execute("SELECT to_regclass('mymedia.library')").fetchone()[0]
+    ):
+        raise RuntimeError("Expected empty disposable mymedia_test database")
+    root = Path(tmp).resolve()
+    area = root / "media" / "films"
+    area.mkdir(parents=True)
+    with server(root, 1) as api:
+        api("Configure", dict(apply=True, serverName="文件操作", cacheGib=1))
+
+        def call(body, suffix="", expected=200):
+            req = Request(
+                endpoint + suffix,
+                json.dumps(body).encode(),
+                {"Content-Type": "application/json"},
+            )
+            try:
+                result = json.load(urlopen(req, timeout=10))
+                assert expected == 200
+                return result
+            except HTTPError as exc:
+                assert exc.code == expected, (exc, exc.read())
+
+        def run(plan, expected=200):
+            confirm = "确认永久删除" if plan["action"] == "delete" else "确认执行"
+            return call(
+                dict(token=plan["token"], confirm=confirm), "/execute", expected
+            )
+
+        for action in ("copy", "move", "link", "delete"):
+            folder = area / action
+            folder.mkdir()
+            src = folder / "Blue.S01E01.1080p.mp4"
+            src.write_bytes(b"test")
+            note = src.with_suffix(".nfo")
+            note.write_text("details")
+            sub = src.with_suffix(".zh.srt")
+            sub.write_text("subtitle")
+            unrelated = src.with_suffix(".other.title.srt")
+            unrelated.write_text("unrelated")
+            other = folder / "Blue.S01E02.mp4"
+            other.touch()
+            symlink = src.with_suffix(".en.srt")
+            symlink.symlink_to(other)
+            lib = api(
+                "CreateLibrary",
+                dict(name=action, roots=[str(folder)], kind="series", language="zh-CN"),
+            )["id"]
+            wait_for(
+                api, "completed", api("ManageTask", dict(action="scan", id=lib))["id"]
+            )
+            endpoint = api.base + "/manage/files/" + lib
+            entries = api("Catalog", dict(libraryId=lib))["items"]
+            item = next(i for i in entries if i["path"] == str(src))
+            selection = [dict(id=item["id"], revision=int(item["revision"]))]
+            intent = dict(action=action, scope="version", items=selection)
+            call(dict(intent, items=[]), expected=400)
+            call(dict(intent, scope="invalid"), expected=400)
+            call(dict(intent, items=[dict(selection[0], revision=-5)]), expected=400)
+            if action == "move":
+                db.execute(
+                    "INSERT INTO mymedia.resume(watch_key,item_id,started,position) SELECT mymedia.watch_key(library_id,path),id,now(),42 FROM mymedia.catalog WHERE id=%s",
+                    (item["id"],),
+                )
+            shared = src.with_suffix(".mkv")
+            shared.touch()
+            assert len(call(intent)["files"]) == 1
+            shared.unlink()
+            plan = call(intent)
+            assert {i["path"] for i in plan["files"]} == set(map(str, (src, note, sub)))
+            assert plan["bytes"] == 19
+            call(dict(token=plan["token"], confirm="wrong"), "/execute", 400)
+            if action == "delete":
+                assert len(call(dict(intent, scope="work"))["files"]) == 4
+                assert len(call(dict(intent, scope="episode"))["files"]) == 3
+                note.write_text("new")
+                run(plan, 400)
+                assert src.is_file() and sub.is_file()
+                plan = call(intent)
+            assert run(plan)["completed"] == 3
+            run(plan, 400)
+            history = json.load(urlopen(endpoint))
+            assert history[0]["status"] == "done" and history[0]["count"] == 3
+            assert (
+                unrelated.read_text() == "unrelated"
+                and other.is_file()
+                and symlink.is_symlink()
+            )
+            if action == "delete":
+                assert not src.exists() and not sub.exists() and not note.exists()
+                call({}, "/undo/" + plan["token"], 400)
+            else:
+                target = Path(next(f["target"] for f in plan["files"] if f["item"]))
+                assert target.is_relative_to(folder) and target.read_bytes() == b"test"
+                assert src.exists() == (action != "move")
+                if action == "move":
+                    moved = next(
+                        i
+                        for i in api("Catalog", dict(libraryId=lib))["items"]
+                        if i["id"] == item["id"]
+                    )
+                    assert moved["path"] == str(target)
+                    assert db.execute(
+                        "SELECT position FROM mymedia.resume r JOIN mymedia.catalog c ON c.id=r.item_id AND r.watch_key=mymedia.watch_key(c.library_id,c.path) WHERE c.id=%s",
+                        (item["id"],),
+                    ).fetchone() == (42,)
+                if action == "link":
+                    assert target.samefile(src)
+                if action == "copy":
+                    assert not target.samefile(src)
+                    call(intent, expected=400)
+                undo = call({}, "/undo/" + plan["token"])
+                assert run(undo)["completed"] == 3
+                assert (
+                    not target.exists()
+                    and src.read_bytes() == b"test"
+                    and sub.read_text() == "subtitle"
+                )
+                call({}, "/undo/" + plan["token"], 400)
+            print(action, "OK")
+
+        folder = area / "duplicates"
+        folder.mkdir()
+        original = folder / "Alpha.S01E01.720p.mp4"
+        original.write_bytes(b"a" * 8192)
+        link = folder / "other.mp4"
+        link.hardlink_to(original)
+        copy = folder / "copy.mp4"
+        copy.write_bytes(original.read_bytes())
+        variant = folder / "Alpha.S01E01.1080p.mp4"
+        variant.write_bytes(b"a" * 4096 + b"b" + b"a" * 4095)
+        group = api(
+            "CreateLibrary",
+            dict(name="查重", roots=[str(folder)], kind="series", language="zh-CN"),
+        )["id"]
+
+        def rescan():
+            wait_for(
+                api, "completed", api("ManageTask", dict(action="scan", id=group))["id"]
+            )
+
+        rescan()
+        endpoint = api.base + "/manage/duplicates/" + group
+
+        def report():
+            return json.load(urlopen(endpoint))
+
+        assert report()["pending"] == 4
+        for _ in range(4):
+            assert not call({})["done"]
+        assert call({})["done"]
+        result = report()
+        assert result["pending"] == 0 and result["total"] == 2, result
+        exact, related = result["groups"]
+        assert exact["kind"] == "exact" and len(exact["files"]) == 3
+        assert len({f["inode"] for f in exact["files"]}) == 2
+        assert related["kind"] == "related" and len(related["files"]) == 2
+        assert not json.load(urlopen(endpoint + "?offset=2"))["groups"]
+        copy.write_bytes(b"x" * 8192)
+        rescan()
+        assert report()["pending"] == 1
+        assert not call({})["done"]
+        assert len(report()["groups"][0]["files"]) == 2
+        print("digest OK")
+        endpoint = api.base + "/manage/events"
+
+        def logs(suffix=""):
+            return json.load(urlopen(endpoint + suffix))
+
+        rows = logs("?category=files&q=delete")["events"]
+        assert len(rows) > 1 and all("delete" in r["message"] for r in rows)
+        assert (
+            logs("?category=files&q=delete&before=" + str(rows[-1]["id"]))["events"]
+            == []
+        )
+        assert logs("?warnings=true")["events"]
+        call(dict(days=0, mib=1), expected=400)
+        db.execute(
+            "UPDATE mymedia.event_log SET created=now()-interval '10 days' WHERE category='files'"
+        )
+        db.execute(
+            "INSERT INTO mymedia.event_log(category,subject,warning,message) SELECT 'scan',gen_random_uuid(),false,repeat('test',100) FROM generate_series(1,4000)"
+        )
+        policy = Request(
+            endpoint,
+            json.dumps(dict(days=5, mib=1)).encode(),
+            {"Content-Type": "application/json"},
+        )
+        assert urlopen(policy).status == 204
+        assert not logs("?category=files")["events"] and logs()["days"] == 5
+        assert (
+            0
+            < db.execute(
+                "SELECT sum(pg_column_size(e)) FROM mymedia.event_log e"
+            ).fetchone()[0]
+            <= 1048576
+        )
+        print("retention OK")
+        clip = folder / "dark.mp4"
+        subprocess.run(
+            [
+                "ffmpeg",
+                "-v",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "color=c=black:s=160x90:r=10:d=5",
+                "-f",
+                "lavfi",
+                "-i",
+                "anullsrc=r=44100:cl=stereo:d=5",
+                "-c:v",
+                "mpeg4",
+                "-c:a",
+                "aac",
+                str(clip),
+            ],
+            check=True,
+        )
+        rescan()
+        endpoint = api.base + "/manage/deep/" + group
+
+        def check_request(path, delay=0):
+            item = next(
+                i
+                for i in api("Catalog", dict(libraryId=group))["items"]
+                if i["path"] == str(path)
+            )
+            return dict(item=item["id"], revision=int(item["revision"]), delay=delay)
+
+        call(check_request(clip, -1), expected=400)
+        call(check_request(copy, 10))
+        call(check_request(copy, 10), expected=400)
+        call(check_request(clip))
+        call(check_request(variant))
+        for _ in range(100):
+            tasks = {r["path"]: r for r in json.load(urlopen(endpoint))}
+            if (
+                tasks[str(clip)]["status"] == "done"
+                and tasks[str(variant)]["status"] == "failed"
+            ):
+                break
+            time.sleep(0.25)
+        else:
+            raise AssertionError(tasks)
+        assert tasks[str(copy)]["status"] == "queued"
+        assert {"黑屏", "静音", "冻结"} <= {
+            f["kind"] for f in tasks[str(clip)]["findings"]
+        }, tasks
+        assert clip.is_file() and variant.is_file()
+        print("deep check OK")
+
+    abandoned = db.execute(
+        "INSERT INTO mymedia.file_plan(library_id,intent,manifest,status) VALUES(%s,'{}','{}','running') RETURNING id",
+        (lib,),
+    ).fetchone()[0]
+    with server(root, 1):
+        for _ in range(350):
+            if db.execute(
+                "SELECT status FROM mymedia.file_plan WHERE id=%s", (abandoned,)
+            ).fetchone() == ("interrupted",):
+                break
+            time.sleep(0.1)
+        else:
+            raise AssertionError("abandoned plan not recovered")
+        assert other.is_file()
+        print("recovery OK")

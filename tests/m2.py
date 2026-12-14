@@ -10,7 +10,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Event, Thread
 from urllib.parse import parse_qs, urlparse
-from urllib.request import urlopen
+from urllib.request import Request, urlopen
 
 import psycopg
 from harness import collect_coverage, server, url, wait_for
@@ -59,6 +59,8 @@ class Provider(BaseHTTPRequestHandler):
             data = [
                 {"show": {"id": 5, "name": query["q"][0], "premiered": "2020-01-01"}}
             ]
+        elif path.path == "/tvmaze/shows/5/episodes":
+            data = [{"season":2,"number":3,"airdate":"2020-10-11","name":"Episode 3"}]
         elif path.path == "/tvmaze/shows/5":
             data = {
                 "name": "Maze",
@@ -92,6 +94,13 @@ class Provider(BaseHTTPRequestHandler):
             }
             if title == "Ambiguous":
                 data["results"].append({"id": 11, "name": title})
+        elif "/season/" in path.path and "/episode/" not in path.path:
+            season = int(path.path.split("/")[-1])
+            data = {"episodes": [
+                {"episode_number": n, "name": f"第{n}集", "overview": "剧情",
+                 "air_date": "2099-05-01" if n == 4 else None if n == 5 else "2020-01-01"}
+                for n in range(1, 6 if season == 2 else 2)
+            ]}
         elif "/episode/" in path.path:
             data = {
                 "name": "Episode " + path.path.split("/")[-1],
@@ -107,6 +116,7 @@ class Provider(BaseHTTPRequestHandler):
             data = {
                 "name": "Show " + lang + " " + path.path.split("/")[-1],
                 "backdrop_path": "/show.jpg",
+                "seasons": [{"season_number": n} for n in (0, 1, 2)],
                 "credits": {
                     "cast": [{"character": "Hero"}],
                     "crew": [{"job": "Director", "name": "Alex"}],
@@ -266,6 +276,34 @@ with (
         assert (info["country"], info["language"], info["votes"]) == ("中国", "zh", "391")
         assert "外挂字幕异常" in row["technical"]
         assert probes(api) == 1
+        endpoint = api.base + "/manage/episodes/" + lib
+        summary = json.load(urlopen(api.base + "/manage/summary"))
+        assert summary["runtime"]["schema"] == 11 and summary["upgrades"][0]["target"] == 11
+        assert summary["libraries"][0]["episodes"] == 1 and summary["libraries"][0]["bytes"] > 0
+
+        def report():
+            return json.load(urlopen(endpoint))[0]
+
+        def correct(season, episode, action):
+            value = dict(series=row["series"],year=report()["year"],season=season,episode=episode,action=action)
+            req = Request(endpoint, data=json.dumps(value).encode(), headers={"Content-Type":"application/json"})
+            assert urlopen(req).status == 204
+
+        assert report()["missing"] == 4 and report()["present"] == 1, report()
+        assert report()["upcoming"] == "2099-05-01"
+        assert report()["seasons"][2]["unknown"] == 1
+        assert api("Catalog",dict(libraryId=lib,criteria=[dict(key="gaps",value="yes")]))["items"][0]["id"] == row["id"]
+        correct(0, 0, "ignore")
+        assert report()["missing"] == 3
+        correct(2, 1, "present")
+        assert report()["missing"] == 2
+        correct(2, 6, "expected")
+        assert report()["missing"] == 3
+        correct(-1, 0, "ignore")
+        assert report()["missing"] == 0
+        for season, episode in [(-1,0), (0,0), (2,1), (2,6)]:
+            correct(season,episode,"reset")
+        assert report()["missing"] == 4
         previous = len(calls)
         start = time.perf_counter()
         scan()
@@ -382,6 +420,16 @@ with (
                 errors = []
                 page.on("pageerror", lambda e: errors.append(str(e)))
                 page.goto(api.base + "/catalog")
+                page.get_by_role("button", name="缺集核对").click()
+                page.get_by_label("缺失类型").select_option("all")
+                page.locator("summary").filter(has_text="特别篇").first.wait_for()
+                page.get_by_role("button",name="忽略作品").first.click()
+                page.get_by_role("button",name="恢复核对").first.click()
+                page.get_by_role("button",name="忽略作品").first.wait_for()
+                with page.expect_download() as exported:
+                    page.get_by_role("button",name="导出缺集清单").click()
+                assert json.loads(exported.value.path().read_text())
+                page.keyboard.press("Escape")
                 page.get_by_role("button", name="锁定标题").click()
                 page.get_by_text("编辑资料与锁定字段").wait_for()
                 if dest := os.getenv("MYMEDIA_SCREENSHOT_DIR"):

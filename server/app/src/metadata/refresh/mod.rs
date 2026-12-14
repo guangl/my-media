@@ -38,7 +38,13 @@ fn merge(old: &mut Value, new: &Value, locks: &[String], force: bool) {
         if v.is_empty() || locks.iter().any(|s| s == key) {
             continue;
         }
-        if force || string(&old[key]).is_empty() || matches!(*key, "rating" | "status" | "ended") {
+        if force
+            || string(&old[key]).is_empty()
+            || matches!(
+                *key,
+                "rating" | "votes" | "episodeAirDate" | "status" | "ended"
+            )
+        {
             old[key] = json!(v)
         }
     }
@@ -99,6 +105,19 @@ async fn collect(pool: &db::Db, job: &Job) -> Result<Option<(String, Value)>> {
             &string(&job.fields["groupId"]),
         )
         .await?;
+    if src
+        .guide(
+            pool,
+            &id,
+            &job.season,
+            &string(&job.fields["groupId"]),
+            &fields,
+        )
+        .await
+        .is_err()
+    {
+        tracing::warn!(provider=%src.name,"无法更新分集表，保留上次核对数据");
+    }
     Ok(Some((id, fields)))
 }
 

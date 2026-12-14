@@ -3,7 +3,7 @@ use crate::library;
 use crate::mymedia::v1::ScanRulesRequest;
 use globset::{GlobBuilder, GlobSet, GlobSetBuilder};
 use regex::{Regex, RegexSet, RegexSetBuilder};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 use std::sync::LazyLock;
@@ -192,12 +192,14 @@ pub(super) fn current(file: &File) -> bool {
 #[derive(Default)]
 pub(super) struct Walk {
     pub(super) files: Vec<File>,
+    pub(super) captions: HashMap<String, &'static str>,
     pub(super) skip: Vec<(String, String)>,
 }
 
 fn collect(root: &str, kind: &str, rules: &Rules, tx: &watch::Sender<i32>) -> Option<Walk> {
     let base = library::check_root(root)?;
     let mut walk = Walk::default();
+    let mut captions = vec![];
     let mut it = walkdir::WalkDir::new(&base)
         .follow_root_links(false)
         .max_open(8)
@@ -221,6 +223,15 @@ fn collect(root: &str, kind: &str, rules: &Rules, tx: &watch::Sender<i32>) -> Op
             if dir {
                 it.skip_current_dir()
             }
+            if reason == "类型不匹配"
+                && entry.file_type().is_file()
+                && super::captions::supported(p)
+                && entry
+                    .metadata()
+                    .is_ok_and(|m| (1..=8388608).contains(&m.len()))
+            {
+                captions.push(p.to_owned());
+            }
             if reason != "类型不匹配" {
                 walk.skip.push((p.to_str()?.into(), reason.into()))
             }
@@ -239,6 +250,9 @@ fn collect(root: &str, kind: &str, rules: &Rules, tx: &watch::Sender<i32>) -> Op
             version: file_version(p, &m),
             bytes: m.len(),
         });
+    }
+    if !captions.is_empty() {
+        walk.captions = super::captions::index(&walk.files, captions);
     }
     Some(walk)
 }

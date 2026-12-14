@@ -10,6 +10,8 @@ use serde_json::{Value, json};
 use std::sync::LazyLock;
 use std::time::Duration;
 
+mod guide;
+
 static HTTP: LazyLock<Client> = LazyLock::new(|| {
     Client::builder()
         .user_agent("MyMedia/0.1 (home media library)")
@@ -245,6 +247,7 @@ impl Source {
             "tmdb" => {
                 fields["rating"] = v["vote_average"].clone();
                 fields["votes"] = v["vote_count"].clone();
+                fields["_seasons"] = v["seasons"].clone();
                 let country = names(&v["production_countries"]);
                 fields["country"] = json!(if country.is_empty() {
                     names(&v["origin_country"])
@@ -307,6 +310,7 @@ impl Source {
             let ep = match self.name.as_str() {
                 "tmdb" if !group.is_empty() => {
                     let groups = fetch(self.get(&format!("/tv/episode_group/{group}"))).await?;
+                    fields["_groups"] = groups["groups"].clone();
                     let season = groups["groups"]
                         .as_array()
                         .and_then(|a| a.iter().find(|g| g["order"] == s))
@@ -342,6 +346,7 @@ impl Source {
                     .await?
                 }
             };
+            fields["episodeAirDate"] = json!(first(&ep, &["air_date", "airdate"]));
             fields["episodeTitle"] = json!(if self.lang.starts_with("zh") {
                 first(&ep, &["name_cn", "name"])
             } else {

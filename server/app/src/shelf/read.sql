@@ -41,5 +41,5 @@ SELECT jsonb_build_object(
  'recent',ARRAY(SELECT id FROM mymedia.catalog WHERE $1 AND NOT removed ORDER BY added_at DESC,id LIMIT 50),
  'updated',ARRAY(SELECT id FROM mymedia.catalog WHERE $1 AND NOT removed ORDER BY changed_at DESC,id LIMIT 50),
  'today',ARRAY(SELECT id FROM mymedia.catalog WHERE $1 AND NOT removed AND episode<>'' AND
-   fields->>'date'=to_char(now() AT TIME ZONE 'Asia/Shanghai','YYYY-MM-DD') ORDER BY changed_at DESC,id LIMIT 50)
+   fields->>'episodeAirDate'=to_char(now() AT TIME ZONE 'Asia/Shanghai','YYYY-MM-DD') ORDER BY changed_at DESC,id LIMIT 50)
 )::text AS data

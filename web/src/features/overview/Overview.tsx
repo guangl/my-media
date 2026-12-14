@@ -1,3 +1,4 @@
+import { Summary } from "./Summary";
 import { Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "@mantine/core";
@@ -65,7 +66,7 @@ export function Overview() {
           <div className="shelves">
             {libs.map((l) => (
               <Link key={l.id} className="cover" to="/catalog" search={{ library: l.id }}>
-                <img alt="" src={"/art/" + l.kind + ".svg"} />
+                <img alt="" src={"/manage/cover/" + l.id} />
                 <ArrowUpRight aria-hidden size={20} />
                 <span>
                   {l.name}
@@ -195,6 +196,7 @@ export function Overview() {
           </div>
         )}
       </div>
+      {enabled && <Summary />}
       {data && (
         <footer>
           <span>

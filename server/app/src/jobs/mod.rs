@@ -57,7 +57,7 @@ pub async fn list(mut c: Conn, id: &str) -> Result<Vec<Task>> {
         "SELECT s.id::text, l.name AS library, s.status,s.files,s.reason,s.attempts,s.updated::text,s.trigger_kind,COALESCE(s.depends_on::text,'') AS depends_on,
         s.priority,s.completed_roots,cardinality(l.roots) AS total_roots,s.expected,s.speed,COALESCE(s.retry_at::text,'') AS retry_at
         FROM mymedia.scan s JOIN mymedia.library l ON l.id=s.library_id
-        WHERE $1::text='' OR s.id=CAST(NULLIF($1::text,'') AS uuid)
+        WHERE NOT l.retired AND ($1::text='' OR s.id=CAST(NULLIF($1::text,'') AS uuid))
         ORDER BY s.updated DESC,s.id LIMIT 100",
     )
     .bind::<Text, _>(id)
@@ -109,7 +109,7 @@ pub async fn manage(mut c: Conn, r: ManageTaskRequest) -> Result<String> {
         for id in ids {
             let query=match r.action.as_str(){
                 "scan"=>"INSERT INTO mymedia.scan(library_id,priority,depends_on,trigger_kind)
-                  SELECT id, $2,NULLIF($3,'')::uuid,'manual' FROM mymedia.library WHERE id=$1::uuid
+                  SELECT id, $2,NULLIF($3,'')::uuid,'manual' FROM mymedia.library WHERE id=$1::uuid AND NOT retired
                   AND ($3='' OR EXISTS (SELECT FROM mymedia.scan WHERE id=NULLIF($3,'')::uuid AND library_id<>$1::uuid AND status NOT IN ('failed','cancelled')))
                   ON CONFLICT (library_id) WHERE status IN ('queued','running','paused') DO UPDATE SET priority=GREATEST(mymedia.scan.priority,excluded.priority)
                   WHERE excluded.depends_on IS NULL OR excluded.depends_on=mymedia.scan.depends_on RETURNING id::text",
@@ -133,7 +133,7 @@ async fn change(c: &mut AsyncPgConnection, id: &str, action: &str) -> diesel::Qu
             "UPDATE mymedia.scan SET status='queued',updated=now() WHERE id=CAST($1::text AS uuid) AND status='paused' RETURNING id::text"
         }
         "retry" => {
-            "UPDATE mymedia.scan SET status='queued',attempts=0,retries=0,checkpoint_files=0,completed_roots=0,files=0,retry_at=NULL,reason='',updated=now() WHERE id=CAST($1::text AS uuid) AND status='failed' RETURNING id::text"
+            "UPDATE mymedia.scan SET status='queued',attempts=0,retries=0,checkpoint_files=0,completed_roots=0,files=0,retry_at=NULL,reason='',updated=now() WHERE id=CAST($1::text AS uuid) AND status='failed' AND library_id IN (SELECT id FROM mymedia.library WHERE NOT retired) RETURNING id::text"
         }
         "cancel" => {
             "UPDATE mymedia.scan SET status='cancelled',lease=NULL,retry_at=NULL,reason='',updated=now() WHERE id=CAST($1::text AS uuid) AND status IN ('queued','running','paused') RETURNING id::text"

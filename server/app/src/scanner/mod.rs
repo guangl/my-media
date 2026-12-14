@@ -15,6 +15,7 @@ use std::path::Path;
 use std::time::Duration;
 use tokio::sync::watch;
 
+pub(crate) mod captions;
 mod contents;
 mod files;
 mod identify;
@@ -37,7 +38,7 @@ struct Config {
 }
 
 async fn config(pool: &db::Db, id: &str) -> Result<Config> {
-    sql_query("SELECT kind,provider,rules::text,rules_version,roots FROM mymedia.library WHERE id=$1::uuid")
+    sql_query("SELECT kind,provider,rules::text,rules_version,roots FROM mymedia.library WHERE id=$1::uuid AND NOT retired")
     .bind::<Text,_>(id).get_result(&mut db::connection(pool).await?).await.map_err(|_|invalid("媒体库不存在"))
 }
 
@@ -279,7 +280,7 @@ pub async fn scan(pool: &db::Db, l: Lease, root: String, tx: watch::Sender<i32>)
     let cfg = config(pool, &l.library).await?;
     let r = settings(&cfg, &l.library)?;
     let w = walk(&root, &cfg.kind, &r, tx.clone()).await?;
-    let mut known=sql_query("SELECT id::text,path,fingerprint,missing_since IS NOT NULL AS missing,held,(problem=$3 OR media_info IS NULL) AS retry_probe FROM mymedia.catalog WHERE library_id=$1::uuid AND root=$2 AND NOT removed")
+    let mut known=sql_query("SELECT id::text,path,fingerprint,missing_since IS NOT NULL AS missing,held,(problem=$3 OR media_info IS NULL) AS retry_probe FROM mymedia.catalog WHERE library_id=$1::uuid AND root=$2 AND (NOT removed OR EXISTS(SELECT FROM mymedia.hidden_work h WHERE h.identity=mymedia.work_key(catalog.library_id,series,year,id)))")
         .bind::<Text,_>(&l.library).bind::<Text,_>(&root).bind::<Text,_>(probe::TRANSIENT).load::<Known>(&mut db::connection(pool).await?).await.map_err(offline)?
         .into_iter().map(|k|(k.path.clone(),k)).collect::<HashMap<_,_>>();
     let short = if r.min_seconds > 0 {
@@ -394,6 +395,18 @@ pub async fn scan(pool: &db::Db, l: Lease, root: String, tx: watch::Sender<i32>)
     flush(pool, &l, &root, cfg.rules_version, &mut rows).await?;
     if library::check_root(&root).is_none() {
         return Err(invalid("目录已离线"));
+    }
+    if !library::local_only(&cfg.kind) {
+        sql_query("WITH active AS (SELECT 1 FROM mymedia.scan s JOIN mymedia.library l ON l.id=s.library_id
+             WHERE s.id=$1::uuid AND s.lease=$2::uuid AND s.status='running' AND s.expires>now()
+             AND l.rules_version=$6 AND s.library_id=$3::uuid FOR UPDATE OF s FOR SHARE OF l)
+           UPDATE mymedia.catalog c SET media_info=CASE WHEN $5::jsonb ? path
+              THEN media_info||jsonb_build_object('sidecar',$5::jsonb->>path) ELSE media_info-'sidecar' END
+           FROM active WHERE c.library_id=$3::uuid AND root=$4 AND NOT removed
+             AND media_info->>'sidecar' IS DISTINCT FROM $5::jsonb->>path")
+          .bind::<Text,_>(&l.id).bind::<Text,_>(&l.token).bind::<Text,_>(&l.library)
+          .bind::<Text,_>(&root).bind::<Text,_>(json!(w.captions).to_string()).bind::<BigInt,_>(cfg.rules_version)
+          .execute(&mut db::connection(pool).await?).await.map_err(offline)?;
     }
     let mut missing = vec![];
     let mut hold = false;

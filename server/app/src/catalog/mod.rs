@@ -10,6 +10,7 @@ use diesel_async::RunQueryDsl;
 use serde_json::{Value, json};
 
 pub mod changes;
+pub(crate) mod inventory;
 mod order;
 
 pub const FIELDS: &[&str] = &[
@@ -30,6 +31,7 @@ pub const FIELDS: &[&str] = &[
     "voices",
     "characters",
     "seasonTitle",
+    "episodeAirDate",
     "episodeTitle",
     "episodeSummary",
     "poster",
@@ -70,7 +72,9 @@ fn criteria(r: &CatalogRequest) -> Result<String> {
             "year" => v.len() == 4 && v.bytes().all(|b| b.is_ascii_digit()),
             "decade" => v.len() == 4 && v.ends_with('0') && v.bytes().all(|b| b.is_ascii_digit()),
             "resolution" => matches!(v, "4k" | "1080p" | "720p" | "sd"),
-            "favorite" | "versions" | "hdr" | "chinese" | "mandarin" => matches!(v, "yes" | "no"),
+            "gaps" | "sidecar" | "favorite" | "versions" | "hdr" | "chinese" | "mandarin" => {
+                matches!(v, "yes" | "no")
+            }
             "watch" => matches!(v, "watched" | "new" | "progress"),
             "status" => matches!(v, "ended" | "ongoing"),
             "minRating" | "maxRating" => v.parse::<f64>().is_ok_and(|n| (0.0..=10.0).contains(&n)),

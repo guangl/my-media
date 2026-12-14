@@ -1,0 +1,98 @@
+use crate::{
+    System, files,
+    files::{deep, duplicates},
+};
+use axum::{
+    Json, Router,
+    extract::{Path, State},
+    http::StatusCode,
+    routing::{get, post},
+};
+use serde_json::Value;
+use std::sync::Arc;
+
+pub(super) fn routes(system: Arc<System>) -> Router {
+    Router::new()
+        .route("/manage/files/{id}", get(history).post(preview))
+        .route("/manage/files/{id}/execute", post(execute))
+        .route("/manage/files/{id}/undo/{token}", post(undo))
+        .route("/manage/duplicates/{id}", get(report).post(hash_next))
+        .route("/manage/deep/{id}", get(deep_list).post(submit))
+        .with_state(system)
+}
+type Reply = Result<Json<Value>, (StatusCode, String)>;
+fn bad(e: connectrpc::ConnectError) -> (StatusCode, String) {
+    (StatusCode::BAD_REQUEST, e.to_string())
+}
+async fn history(State(s): State<Arc<System>>, Path(id): Path<String>) -> Reply {
+    let mut c = s.conn().await.map_err(bad)?;
+    files::history(&mut c, &id).await.map(Json).map_err(bad)
+}
+async fn preview(
+    State(s): State<Arc<System>>,
+    Path(id): Path<String>,
+    Json(intent): Json<files::Intent>,
+) -> Reply {
+    files::preview(s.ready().await.map_err(bad)?, &id, intent)
+        .await
+        .map(Json)
+        .map_err(bad)
+}
+async fn undo(
+    State(s): State<Arc<System>>,
+    Path((id, token)): Path<(String, String)>,
+    Json(_): Json<Value>,
+) -> Reply {
+    files::undo(s.ready().await.map_err(bad)?, &id, token)
+        .await
+        .map(Json)
+        .map_err(bad)
+}
+async fn execute(
+    State(s): State<Arc<System>>,
+    Path(id): Path<String>,
+    Json(r): Json<files::Confirm>,
+) -> Reply {
+    files::execute(s.ready().await.map_err(bad)?, id, r)
+        .await
+        .map(Json)
+        .map_err(bad)
+}
+
+async fn report(
+    State(s): State<Arc<System>>,
+    Path(id): Path<String>,
+    axum::extract::Query(page): axum::extract::Query<duplicates::Page>,
+) -> Reply {
+    duplicates::report(&mut s.conn().await.map_err(bad)?, &id, page)
+        .await
+        .map(Json)
+        .map_err(bad)
+}
+async fn hash_next(
+    State(s): State<Arc<System>>,
+    Path(id): Path<String>,
+    Json(_): Json<Value>,
+) -> Reply {
+    duplicates::next(s.ready().await.map_err(bad)?, &id)
+        .await
+        .map(Json)
+        .map_err(bad)
+}
+
+async fn deep_list(State(s): State<Arc<System>>, Path(id): Path<String>) -> Reply {
+    deep::list(&mut s.conn().await.map_err(bad)?, &id)
+        .await
+        .map(Json)
+        .map_err(bad)
+}
+async fn submit(
+    State(s): State<Arc<System>>,
+    Path(id): Path<String>,
+    Json(request): Json<deep::Request>,
+) -> Reply {
+    deep::submit(&mut s.conn().await.map_err(bad)?, &id, request)
+        .await
+        .map(Json)
+        .map_err(bad)
+}

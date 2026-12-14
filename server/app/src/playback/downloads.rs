@@ -1,4 +1,5 @@
 use super::{Http, Session};
+use crate::scanner::captions;
 use axum::{
     http::{StatusCode, header},
     response::IntoResponse,
@@ -16,32 +17,41 @@ pub(super) async fn discover(video: &str) -> Vec<PathBuf> {
     else {
         return result;
     };
-    let Ok(mut files) = fs::read_dir(parent).await else {
-        return result;
-    };
-    while let Ok(Some(entry)) = files.next_entry().await {
-        let file = entry.path();
-        let Some(suffix) = file
-            .file_name()
-            .and_then(|v| v.to_str())
-            .and_then(|v| v.strip_prefix(stem))
-            .and_then(|v| v.strip_prefix('.'))
-        else {
+    let mut dirs = vec![parent.to_owned()];
+    while let Some(dir) = dirs.pop() {
+        let Ok(mut files) = fs::read_dir(&dir).await else {
             continue;
         };
-        if !matches!(
-            suffix
-                .rsplit('.')
-                .next()
-                .unwrap_or("")
-                .to_ascii_lowercase()
-                .as_str(),
-            "srt" | "vtt" | "ass" | "ssa"
-        ) || !entry.file_type().await.is_ok_and(|kind| kind.is_file())
-        {
-            continue;
+        while let Ok(Some(entry)) = files.next_entry().await {
+            let file = entry.path();
+            let Ok(kind) = entry.file_type().await else {
+                continue;
+            };
+            if dir == parent && kind.is_dir() && captions::folder(&file) {
+                dirs.push(file);
+                continue;
+            }
+            if !kind.is_file()
+                || !captions::supported(&file)
+                || !file
+                    .file_name()
+                    .and_then(|v| v.to_str())
+                    .and_then(|name| name.strip_prefix(stem))
+                    .is_some_and(|v| v.starts_with('.'))
+            {
+                continue;
+            }
+            if entry
+                .metadata()
+                .await
+                .is_ok_and(|m| (1..=MAX_BYTES).contains(&m.len()))
+            {
+                result.push(file);
+                if result.len() == 32 {
+                    break;
+                }
+            }
         }
-        result.push(file);
         if result.len() == 32 {
             break;
         }
@@ -56,6 +66,9 @@ pub(super) async fn deliver(session: &Session, key: &str, head: bool) -> Http {
         .ok()
         .and_then(|i| session.sidecars.get(i))
         .ok_or(StatusCode::NOT_FOUND)?;
+    if !fs::canonicalize(path).await.is_ok_and(|v| v == *path) {
+        return Err(StatusCode::GONE);
+    }
     let meta = fs::symlink_metadata(path)
         .await
         .map_err(|_| StatusCode::GONE)?;

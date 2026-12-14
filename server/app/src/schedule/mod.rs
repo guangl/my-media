@@ -49,7 +49,7 @@ pub async fn update(mut c: Conn, r: UpdateLibraryRequest) -> Result<()> {
             "命名规则需包含 {title}，仅允许支持的字段和普通文件名字符",
         ));
     }
-    let n=sql_query("UPDATE mymedia.library SET cron=$2,next_scan=NULLIF($3,'')::timestamptz,naming=$4,idle_only=$5 WHERE id=$1::uuid")
+    let n=sql_query("UPDATE mymedia.library SET cron=$2,next_scan=NULLIF($3,'')::timestamptz,naming=$4,idle_only=$5 WHERE id=$1::uuid AND NOT retired")
     .bind::<Text,_>(r.id).bind::<Text,_>(cron).bind::<Text,_>(when).bind::<Text,_>(naming).bind::<Bool,_>(r.idle_only).execute(&mut c).await.map_err(offline)?;
     if n != 1 {
         return Err(invalid("媒体库不存在"));
@@ -66,6 +66,10 @@ struct Due {
 }
 
 async fn tick(pool: &db::Db, check: bool) -> Result<()> {
+    if check {
+        crate::files::recover(pool).await?;
+        crate::metrics::events::trim(&mut db::connection(pool).await?).await?;
+    }
     let due = sql_query("SELECT id::text,cron FROM mymedia.library WHERE next_scan<=now()")
         .load::<Due>(&mut db::connection(pool).await?)
         .await

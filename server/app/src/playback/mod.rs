@@ -1,4 +1,5 @@
 mod downloads;
+pub(crate) mod live;
 pub(crate) mod matroska;
 mod subtitles;
 use crate::{
@@ -88,6 +89,9 @@ impl Session {
     }
 }
 struct Entry {
+    transfer: Arc<live::Transfer>,
+    client: String,
+    buffer: Option<u32>,
     session: Arc<Session>,
     last: Instant,
 }
@@ -102,7 +106,7 @@ pub fn active() -> bool {
         .values()
         .any(|e| e.last.elapsed().as_secs() < 45)
 }
-pub fn touch(id: &str) {
+pub fn touch(id: &str, buffer: Option<u32>) {
     if let Some(entry) = SESSIONS
         .lock()
         .unwrap()
@@ -110,6 +114,7 @@ pub fn touch(id: &str) {
         .find(|e| e.session.id == id)
     {
         entry.last = Instant::now();
+        entry.buffer = buffer;
     }
 }
 pub fn close(id: &str) {
@@ -197,7 +202,7 @@ async fn boundaries(
     points.push(duration);
     Ok((points, None))
 }
-pub async fn start(pool: &db::Db, r: PlaybackRequest) -> Result<PlaybackResponse> {
+pub async fn start(pool: &db::Db, r: PlaybackRequest, client: String) -> Result<PlaybackResponse> {
     if !matches!(r.player.as_str(), "mpv" | "apple")
         || r.device.len() > 128
         || !matches!(r.mode.as_str(), "" | "auto" | "direct" | "remux" | "audio")
@@ -331,6 +336,9 @@ pub async fn start(pool: &db::Db, r: PlaybackRequest) -> Result<PlaybackResponse
         token,
         Entry {
             session: Arc::new(session),
+            client,
+            buffer: None,
+            transfer: Arc::default(),
             last: Instant::now(),
         },
     );
@@ -380,14 +388,14 @@ pub async fn start(pool: &db::Db, r: PlaybackRequest) -> Result<PlaybackResponse
 
 type Http = std::result::Result<axum::response::Response, StatusCode>;
 pub async fn deliver(Path((token, resource)): Path<(String, String)>, req: Request) -> Http {
-    let session = {
+    let (session, transfer) = {
         let mut entries = SESSIONS.lock().unwrap();
         let entry = entries.get_mut(&token).ok_or(StatusCode::NOT_FOUND)?;
         if entry.last.elapsed() > Duration::from_secs(14400) {
             return Err(StatusCode::GONE);
         }
         entry.last = Instant::now();
-        entry.session.clone()
+        (entry.session.clone(), entry.transfer.clone())
     };
     if !now_valid(&session.path, &session.fp) {
         return Err(StatusCode::GONE);
@@ -421,6 +429,9 @@ pub async fn deliver(Path((token, resource)): Path<(String, String)>, req: Reque
         header::CACHE_CONTROL,
         axum::http::HeaderValue::from_static("private, no-store"),
     );
+    if !head {
+        reply = reply.map(|body| transfer.track(body));
+    }
     Ok(reply)
 }
 

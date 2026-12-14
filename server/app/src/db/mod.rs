@@ -14,7 +14,7 @@ use std::sync::atomic::Ordering::Relaxed;
 use std::time::Duration;
 use tokio::io::AsyncWriteExt;
 
-pub const CURRENT: i32 = 10;
+pub const CURRENT: i32 = 11;
 pub type Db = Pool<AsyncPgConnection>;
 pub type Conn = diesel_async::pooled_connection::bb8::PooledConnection<'static, AsyncPgConnection>;
 pub type Result<T> = std::result::Result<T, ConnectError>;
@@ -170,6 +170,12 @@ async fn initialize(c: &mut AsyncPgConnection, req: Option<&ConfigureRequest>) -
         }
         if v<9 { conn.batch_execute(include_str!("../../../migrations/0009_shelf.sql")).await?; }
         if v<10 { conn.batch_execute(include_str!("../../../migrations/0010_media_info.sql")).await?; }
+        if v<11 { conn.batch_execute(include_str!("../../../migrations/0011_guide.sql")).await?; }
+        if v<CURRENT {
+            sql_query("INSERT INTO mymedia.upgrade_log(previous,target,build) VALUES($1,$2,$3)")
+                .bind::<Integer,_>(v).bind::<Integer,_>(CURRENT).bind::<Text,_>(env!("CARGO_PKG_VERSION"))
+                .execute(conn).await?;
+        }
         settings(conn).await.map_err(|_|diesel::result::Error::RollbackTransaction)?;
         Ok(())
     }).await.map_err(|_|ConnectError::failed_precondition("初始化失败，请检查专用库的建表权限、版本和锁等待"))

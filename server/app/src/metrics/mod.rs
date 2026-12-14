@@ -1,7 +1,14 @@
+use crate::{db, viewing::Data};
 use diesel::connection::InstrumentationEvent;
+use diesel::sql_query;
+use serde_json::{Value, json};
 use std::fmt::Write;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
+pub(crate) mod events;
+
+pub static STARTED: std::sync::LazyLock<chrono::DateTime<chrono::Utc>> =
+    std::sync::LazyLock::new(chrono::Utc::now);
 pub static PROBES: AtomicU64 = AtomicU64::new(0);
 pub static INGESTED: AtomicU64 = AtomicU64::new(0);
 pub static SQL: AtomicU64 = AtomicU64::new(0);
@@ -146,4 +153,17 @@ pub async fn check_images() -> std::io::Result<()> {
     .await;
     tokio::fs::remove_dir_all(dir).await?;
     result
+}
+
+pub(crate) async fn summary(c: &mut db::Conn) -> db::Result<Value> {
+    let data =
+        diesel_async::RunQueryDsl::get_result::<Data>(sql_query(include_str!("summary.sql")), c)
+            .await
+            .map_err(db::offline)?;
+    let mut report: Value = serde_json::from_str(&data.data).map_err(db::offline)?;
+    let (cpu, peak) = usage();
+    report["runtime"] = json!({"started":STARTED.to_rfc3339(),"uptime":(chrono::Utc::now()-*STARTED).num_seconds(),"cpuSeconds":cpu,"peakBytes":peak,"children":CHILDREN.load(Relaxed),
+ "cacheBytes":crate::cache::SIZE.load(Relaxed),"activeScans":ACTIVE.load(Relaxed),
+ "version":env!("CARGO_PKG_VERSION"),"schema":db::CURRENT});
+    Ok(report)
 }

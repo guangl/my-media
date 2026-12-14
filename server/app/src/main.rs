@@ -5,6 +5,7 @@ use system::System;
 mod cache;
 mod catalog;
 mod db;
+mod files;
 mod http;
 mod jobs;
 mod library;
@@ -38,12 +39,14 @@ async fn main() -> std::io::Result<()> {
     if env::args().nth(1).as_deref() == Some("--check-images") {
         return metrics::check_images().await;
     }
+    std::sync::LazyLock::force(&metrics::STARTED);
     prepare_storage().await?;
     let url = database_url().await?;
     let system = Arc::new(System::new(url));
     let policy = jobs::RetryPolicy::load()?;
     tokio::spawn(system.clone().worker(policy));
     tokio::spawn(system.clone().broadcast());
+    tokio::spawn(files::deep::worker(system.clone()));
     tokio::spawn(schedule::monitor(system.clone()));
     tokio::spawn(scanner::monitor(system.clone()));
     tokio::spawn(metadata::worker(system.clone()));

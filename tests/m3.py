@@ -159,6 +159,21 @@ with (
             {"action": "unknown"},
         ]:
             api("WatchState", bad, 400)
+        subs = films / "Subs"
+        subs.mkdir()
+        subtitle = subs / video.with_suffix(".zh-Hans.srt").name
+        subtitle.write_bytes(captions.read_bytes())
+        def rescan():
+            job = api("ManageTask", {"action":"scan","id":lib})["id"]
+            wait_for(api, "completed", job)
+        rescan()
+        assert matching(chinese="yes") == {video, alt}
+        assert matching(sidecar="yes") == {video}
+        assert api("Playback", dict(itemId=ids[video], player="apple", download=True, mode="direct"))["sidecars"] == [subtitle.name]
+        subtitle.unlink()
+        rescan()
+        assert matching(chinese="yes") == {alt}
+        assert not matching(sidecar="yes")
         caption = video.with_suffix(".zh.srt")
         caption.write_bytes(captions.read_bytes())
         link = video.with_suffix(".link.srt")
@@ -175,6 +190,19 @@ with (
         link.unlink()
         caption.write_bytes(captions.read_bytes())
         api("Playback", dict(itemId=ids[alt], player="apple", download=True, mode="direct"), 400)
+        failures=json.load(urlopen(api.base+"/manage/events?category=playback&warnings=true"))["events"]
+        assert any(e["subject"]==ids[alt] for e in failures)
+        test_session=start(video)
+        assert fetch(api.base+test_session["url"],"0-31",206)==video.read_bytes()[:32]
+        sessions=api.base+"/manage/playback"
+        records=json.load(urlopen(sessions))
+        active=next(r for r in records if r["id"]==test_session["session"])
+        assert active["device"]=="测试设备" and active["bytes"]==32 and active["mode"]=="direct"
+        assert test_session["url"].split("/")[2] not in json.dumps(records)
+        close=Request(sessions+"/"+active["id"]+"/stop",data=b"{}",headers={"Content-Type":"application/json"})
+        assert urlopen(close).status==204
+        fetch(api.base+test_session["url"],expected=404)
+        assert all(r["id"]!=active["id"] for r in json.load(urlopen(sessions)))
         a = start(video)
         assert a["mode"] == "direct" and len(a["chapters"]) == 2 and a["speed"] == 1, a
         data = video.read_bytes()
@@ -571,3 +599,59 @@ with (
         assert fetch(endpoint, "32-63", 206) == source.read_bytes()[32:64]
         state("close", session=reply["session"])
         print("M3 search recovery: same Range session survived index rebuild")
+
+        # Exercise management only against an isolated media root.
+        area = root / "media" / "edit"
+        area.mkdir()
+        sample = area / "Lake.S01E01.mp4"
+        shutil.copyfile(source,sample)
+        tmp_id = api("CreateLibrary",dict(name="管理",roots=[str(area)],kind="series",language="zh-CN"))["id"]
+        address = api.base + "/manage/library/" + tmp_id
+        def config():
+            return json.load(urlopen(address))
+        def modify(action, expected=204, **kw):
+            req=Request(address,data=json.dumps(dict(action=action,**kw)).encode(),headers={"Content-Type":"application/json"})
+            try:
+                assert urlopen(req).status==expected
+            except HTTPError as err:
+                assert err.code==expected, (err,err.read())
+        def scan_edit():
+            wait_for(api,"completed",api("ManageTask",dict(action="scan",id=tmp_id))["id"])
+        scan_edit()
+        edit=dict(name="新名字",language="zh-CN",roots=[str(area)],kind="series",version=config()["version"])
+        modify("edit",400,**dict(edit,roots=[str(root)]))
+        modify("edit",400,**edit,cover="ffff")
+        cover = media(["-i",str(sample),"-frames:v","1","-f","image2pipe","-vcodec","png","-"])
+        modify("edit",**edit,cover=cover.hex())
+        assert config()["hasCover"] and config()["name"]=="新名字"
+        assert urlopen(api.base+"/manage/cover/"+tmp_id).read()==cover
+        modify("edit",400,**edit)
+        def library_files():
+            return api("Catalog",dict(libraryId=tmp_id)).get("items",[])
+        for _ in range(60):
+            entry=library_files()[0]
+            if entry["state"]=="review":break
+            time.sleep(.1)
+        modify("hide",item=entry["id"],revision=int(entry["revision"]),version=config()["version"])
+        shutil.copyfile(source,area/"Lake.S01E02.mp4")
+        scan_edit()
+        assert not library_files()
+        modify("restore",identity=config()["hidden"][0]["identity"],version=config()["version"])
+        scan_edit()
+        assert len(library_files())==2
+        extra=root/"media"/"alternate"
+        extra.mkdir()
+        target=extra/"River.2024.mp4"
+        shutil.copyfile(source,target)
+        modify("edit",**dict(edit,version=config()["version"],language="en-US",kind="movie",roots=[str(extra)]),cover="")
+        changed=config()
+        assert changed["language"]=="en-US" and changed["kind"]=="movie" and not changed["hasCover"]
+        scan_edit()
+        assert [r["path"] for r in library_files()]==[str(target)]
+        assert sample.is_file() and target.is_file()
+        modify("remove",400,confirm="错误",version=config()["version"])
+        modify("remove",confirm="新名字",version=config()["version"])
+        assert tmp_id not in {v["id"] for v in api("ListLibraries")["libraries"]}
+        api("ManageTask",dict(action="scan",id=tmp_id),400)
+        assert sample.read_bytes()==source.read_bytes()
+        print("Management OK: cover, version guard, hidden series, restore, configuration removal")

@@ -69,6 +69,9 @@ async fn login(client: &Client, r: &ServicesRequest) -> Result<()> {
 
 // Only compare complete path components within the server's mount namespace.
 pub async fn downloads(pool: &db::Db) -> Result<Vec<std::path::PathBuf>> {
+    torrents(pool, "incomplete").await
+}
+pub(crate) async fn torrents(pool: &db::Db, filter: &str) -> Result<Vec<std::path::PathBuf>> {
     let Some(row) = sql_query("SELECT * FROM mymedia.services WHERE provider='qbittorrent'")
         .load::<Row>(&mut db::connection(pool).await?)
         .await
@@ -92,7 +95,7 @@ pub async fn downloads(pool: &db::Db) -> Result<Vec<std::path::PathBuf>> {
     login(&client, &r).await?;
     let mut response = client
         .get(format!("{}/api/v2/torrents/info", r.endpoint))
-        .query(&[("filter", "incomplete")])
+        .query(&[("filter", filter)])
         .send()
         .await
         .and_then(|v| v.error_for_status())

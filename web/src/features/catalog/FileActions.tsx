@@ -1,0 +1,245 @@
+import { DeepChecks } from "./DeepChecks";
+import { useState } from "react";
+import { Button, Drawer, Group, NativeSelect, TextInput } from "@mantine/core";
+import type { CatalogItem, Library } from "../../gen/mymedia/v1/system_pb";
+
+const labels = { copy: "复制", link: "建立硬链接", move: "移动", delete: "永久删除" };
+const states = { running: "执行中", done: "已完成", stopped: "已停止", interrupted: "中断" };
+type Entry = { path: string; target?: string };
+type Job = {
+  id: string;
+  updated: string;
+  status: keyof typeof states;
+  action: keyof typeof labels;
+  count: number;
+  reversible: boolean;
+  message: string;
+  files: Entry[];
+};
+type Preview = {
+  action: keyof typeof labels;
+  token: string;
+  bytes: number;
+  reclaimable: number;
+  files: (Entry & { links: number; bytes: number })[];
+};
+function paths(f: Entry) {
+  return f.path + (f.target ? " → " + f.target : "");
+}
+
+export function FileActions({
+  lib,
+  selection,
+  done,
+}: {
+  lib: Library;
+  selection: CatalogItem[];
+  done: () => void;
+}) {
+  const [opened, open] = useState(false);
+  const [busy, lock] = useState(false);
+  const [action, choose] = useState("copy");
+  const [scope, limit] = useState("version");
+  const [root, dest] = useState("0");
+  const [history, list] = useState<Job[]>([]);
+  const [plan, show] = useState<Preview>();
+  const [phrase, type] = useState("");
+  const [error, warn] = useState("");
+  const [notice, tell] = useState("");
+  const remove = plan?.action === "delete";
+  const required = remove ? "确认永久删除" : "确认执行";
+  const base = "/manage/files/" + lib.id;
+  async function request(path: string, body?: object) {
+    const response = await fetch(
+      base + path,
+      body
+        ? {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(body),
+          }
+        : {},
+    );
+    if (!response.ok) throw new Error((await response.text()) || "操作失败");
+    return response.json();
+  }
+  async function run(path: string, body?: object) {
+    lock(true);
+    warn("");
+    tell("");
+    type("");
+    show(undefined);
+    try {
+      if (body) {
+        const result = await request(path, body);
+        if (path === "/execute") {
+          done();
+          tell("已处理 " + result.completed + " 个文件，媒体库将重新扫描。");
+        } else show(result);
+      }
+    } catch (e) {
+      warn(String(e));
+    }
+    try {
+      list(await request(""));
+    } catch {
+      list([]);
+      warn((prev) => prev + " 无法读取操作记录，请刷新。");
+    } finally {
+      lock(false);
+    }
+  }
+  return (
+    <>
+      <Button
+        variant="light"
+        onClick={() => {
+          open(true);
+          choose("copy");
+          limit("version");
+          dest("0");
+          void run("");
+        }}
+      >
+        文件操作
+      </Button>
+      <Drawer
+        opened={opened}
+        onClose={() => {
+          if (!busy) open(false);
+        }}
+        title="文件操作"
+        size="lg"
+        position="right"
+      >
+        <div className="inventory">
+          {error && (
+            <p role="alert" className="warn">
+              {error}
+            </p>
+          )}
+          {notice && <p role="status">{notice}</p>}
+          {plan ? (
+            <>
+              <h3>
+                {labels[plan.action]} · {plan.files.length} 个文件
+              </h3>
+              <p>
+                总计 {plan.bytes.toLocaleString()} 字节
+                {remove && " · 预计可释放 " + plan.reclaimable.toLocaleString() + " 字节"}
+              </p>
+              {plan.files.map((f) => (
+                <article key={f.path}>
+                  <p>{paths(f)}</p>
+                  <small>
+                    {f.bytes.toLocaleString()} 字节 · {f.links} 个硬链接
+                  </small>
+                </article>
+              ))}
+              <p>
+                {remove ? "永久删除无法恢复。" : "不会覆盖已有文件。"}请逐项核对路径，预览 10
+                分钟内有效。
+              </p>
+              <TextInput
+                label={"请输入“" + required + "”"}
+                value={phrase}
+                onChange={(e) => type(e.currentTarget.value)}
+              />
+              <Group mt="md">
+                <Button variant="default" disabled={busy} onClick={() => show(undefined)}>
+                  取消预览
+                </Button>
+                <Button
+                  color={remove ? "red" : undefined}
+                  disabled={busy || phrase !== required}
+                  onClick={() => void run("/execute", { token: plan.token, confirm: phrase })}
+                >
+                  执行{labels[plan.action]}
+                </Button>
+              </Group>
+            </>
+          ) : (
+            <>
+              {selection.length ? (
+                <>
+                  <h3>已选 {selection.length} 项</h3>
+                  <NativeSelect
+                    label="操作方式"
+                    value={action}
+                    onChange={(e) => choose(e.currentTarget.value)}
+                    data={Object.entries(labels).map(([value, label]) => ({ value, label }))}
+                  />
+                  <NativeSelect
+                    label="操作范围"
+                    value={scope}
+                    onChange={(e) => limit(e.currentTarget.value)}
+                    data={[
+                      { value: "version", label: "仅所选版本" },
+                      { value: "episode", label: "本集所有版本" },
+                      { value: "work", label: "整部作品" },
+                    ]}
+                  />
+                  {action !== "delete" && (
+                    <NativeSelect
+                      label="目标目录"
+                      value={root}
+                      onChange={(e) => dest(e.currentTarget.value)}
+                      data={lib.roots.map((label, i) => ({ label, value: String(i) }))}
+                    />
+                  )}
+                  <Button
+                    mt="md"
+                    disabled={busy}
+                    onClick={() =>
+                      void run("", {
+                        action,
+                        scope,
+                        root: Number(root),
+                        items: selection.map((i) => ({ id: i.id, revision: Number(i.revision) })),
+                      })
+                    }
+                  >
+                    预览文件清单
+                  </Button>
+                </>
+              ) : (
+                <p>在库内勾选文件后可预览整理或删除清单。</p>
+              )}
+              <DeepChecks
+                library={lib.id}
+                item={selection.length === 1 ? selection[0] : undefined}
+              />
+              <Group justify="space-between">
+                <h3>近期操作</h3>
+                <Button variant="subtle" disabled={busy} onClick={() => void run("")}>
+                  刷新记录
+                </Button>
+              </Group>
+              {history.map((j) => (
+                <details key={j.id}>
+                  <summary>
+                    {labels[j.action]} · {states[j.status]} · 已处理 {j.count} 个
+                  </summary>
+                  <small>{new Date(j.updated).toLocaleString()}</small>
+                  <p>{j.message}</p>
+                  {j.files.map((f) => (
+                    <p key={f.path}>{paths(f)}</p>
+                  ))}
+                  {j.reversible && (
+                    <Button
+                      disabled={busy}
+                      variant="light"
+                      onClick={() => void run("/undo/" + j.id, {})}
+                    >
+                      预览撤销
+                    </Button>
+                  )}
+                </details>
+              ))}
+            </>
+          )}
+        </div>
+      </Drawer>
+    </>
+  );
+}
