@@ -43,6 +43,15 @@ def ids(term, **kwargs):
     return [row["id"] for row in query(term, **kwargs).get("items", [])]
 
 
+def wait_metric(name, threshold, timeout=30):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if metric(name) >= threshold:
+            return
+        time.sleep(0.05)
+    raise AssertionError((name, metric(name)))
+
+
 with psycopg.connect(url, autocommit=True) as db, tempfile.TemporaryDirectory() as tmp:
     if (
         not __debug__
@@ -167,12 +176,22 @@ with psycopg.connect(url, autocommit=True) as db, tempfile.TemporaryDirectory() 
                     round(sorted(times)[47], 2),
                     round(max(times), 2),
                 )
+        active = next((root / "1/search-v3").glob("*/meta.json")).parent
+        active.with_suffix(".rebuild").touch()
+        if size == 100000:
+            wait_metric("search_rebuild_position", 1)
+            assert ids("wtdhz") == [target]
+            assert metric("search_rebuilds_total") == 0
+            print("Old index serving during rebuild at", metric("search_rebuild_position"))
         db.execute(
             """UPDATE mymedia.catalog SET fields='{"title":"流浪地球"}',revision=revision+1 WHERE id=%s""",
             (target,),
         )
         assert ids("流浪地球") == [target]
         synced()
+        assert not ids("wtdhz") and ids("lldq") == [target]
+        wait_metric("search_rebuilds_total", 1, 300)
+        assert active.with_suffix(".active").read_text() == "b"
         assert not ids("wtdhz") and ids("lldq") == [target]
     db.execute(
         "UPDATE mymedia.catalog SET external_id='nm4321',revision=revision+1 WHERE id=%s",
@@ -181,6 +200,11 @@ with psycopg.connect(url, autocommit=True) as db, tempfile.TemporaryDirectory() 
     with server(root, 1) as api:
         synced()
         assert not ids("tt000099") and ids("nm4321") == [target]
+        if size == 1100:
+            active.with_suffix(".rebuild").touch()
+            wait_metric("search_rebuilds_total", 1)
+            assert active.with_suffix(".active").read_text() == "a"
+            assert ids("lldq") == [target]
         db.execute(
             "UPDATE mymedia.catalog SET removed=true,revision=revision+1 WHERE id=%s",
             (target,),
@@ -188,7 +212,7 @@ with psycopg.connect(url, autocommit=True) as db, tempfile.TemporaryDirectory() 
         synced()
         assert not ids("lldq") and not ids("流浪地球")
     if size == 1100:
-        meta = next((root / "1/search-v3").glob("*/meta.json"))
+        meta = active / "meta.json"
         meta.write_text("bad metadata")
         with server(root, 1) as api:
             assert len(ids("孩子")) == 50

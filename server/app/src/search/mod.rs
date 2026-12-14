@@ -1,7 +1,3 @@
-mod engine;
-mod ranking;
-mod text;
-
 use crate::{System, db, playback};
 use diesel::{
     QueryableByName, sql_query,
@@ -16,6 +12,13 @@ use std::{
     },
     time::Duration,
 };
+
+pub(crate) use rebuild::{COMPLETED, PROGRESS};
+
+mod engine;
+mod ranking;
+mod rebuild;
+mod text;
 
 pub static POSITION: AtomicU64 = AtomicU64::new(0);
 pub static QUERIES: AtomicU64 = AtomicU64::new(0);
@@ -105,18 +108,22 @@ async fn run(system: &System, pool: &db::Db) -> Result<(), Error> {
         batch(pool, 0).await?;
         return Ok(());
     }
-    let path = db::data().join("search-v3").join(initial.origin);
-    let mut engine = tokio::task::spawn_blocking(move || Engine::open(&path)).await??;
+    let (mut slots, mut engine) =
+        tokio::task::spawn_blocking(move || rebuild::Slots::open(&initial.origin)).await??;
+    let mut pending = None;
     loop {
         POSITION.store(engine.cursor as u64, Ordering::Relaxed);
         *system.search.0.write().unwrap() = Some(engine.snapshot());
         let changes = batch(pool, engine.cursor).await?;
-        if changes.is_empty() {
-            tokio::time::sleep(Duration::from_secs(1)).await;
-            continue;
+        let idle = changes.is_empty();
+        if !idle {
+            engine = tokio::task::spawn_blocking(move || engine.apply(changes)).await??;
         }
-        engine = tokio::task::spawn_blocking(move || engine.apply(changes)).await??;
-        if playback::active() {
+        if let Err(e) = slots.advance(pool, &mut engine, &mut pending).await {
+            PROGRESS.store(0, Ordering::Relaxed);
+            tracing::warn!(error=%e, "rebuild failed; keeping active search index");
+        }
+        if (idle && pending.is_none()) || playback::active() {
             tokio::time::sleep(Duration::from_secs(1)).await;
         }
     }
@@ -131,6 +138,7 @@ pub async fn worker(system: Arc<System>) {
             tracing::warn!(error=%e,"search index unavailable; using database search");
             *system.search.0.write().unwrap() = None;
             POSITION.store(0, Ordering::Relaxed);
+            PROGRESS.store(0, Ordering::Relaxed);
             tokio::time::sleep(Duration::from_secs(4)).await;
         }
     }

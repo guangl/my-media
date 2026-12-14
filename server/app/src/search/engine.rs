@@ -109,6 +109,13 @@ impl Engine {
         })
     }
 
+    pub fn reset(path: &Path) -> Result<Self, Error> {
+        let mut engine = Self::open(path)?;
+        engine.writer.delete_all_documents()?;
+        engine.cursor = 0;
+        engine.apply(Vec::new())
+    }
+
     pub fn apply(mut self, changes: Vec<Change>) -> Result<Self, Error> {
         let f = self.fields;
         for c in changes {

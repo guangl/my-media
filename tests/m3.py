@@ -453,3 +453,24 @@ with (
         print(
             "M3 OK: Range, HLS, chapters, preview, versions, replay, history, scope, file replacement"
         )
+
+    # Corrupt only this disposable index. Start an actual Range session before
+    # the search worker opens it, then read again after the snapshot is rebuilt.
+    index = next((root / "1/search-v3").glob("*/meta.json"))
+    index.write_text("invalid metadata")
+    with server(root, 1) as api:
+        source = films / "Orbit.S01E02.mp4"
+        reply = api("Playback", {"itemId": ids[source], "player": "apple", "mode": "direct"})
+        endpoint = api.base + reply["url"]
+        assert fetch(endpoint, "0-31", 206) == source.read_bytes()[:32]
+        for _ in range(150):
+            result = api("Catalog", {"libraryId": lib, "query": "Orbit", "skipStats": True})
+            if not result.get("literalSearch") and list(index.parent.parent.glob("*.damaged-*")):
+                assert ids[source] in [row["id"] for row in result["items"]]
+                break
+            time.sleep(0.1)
+        else:
+            raise AssertionError("corrupted index did not recover")
+        assert fetch(endpoint, "32-63", 206) == source.read_bytes()[32:64]
+        state("close", session=reply["session"])
+        print("M3 search recovery: same Range session survived index rebuild")

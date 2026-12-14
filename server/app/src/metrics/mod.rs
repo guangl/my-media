@@ -19,6 +19,7 @@ pub async fn render() -> String {
     let mut out = String::new();
     for (name, v) in [
         ("sql_queries", &SQL),
+        ("search_rebuilds", &crate::search::COMPLETED),
         ("indexed_searches", &crate::search::QUERIES),
         ("file_probes", &PROBES),
         ("files_ingested", &INGESTED),
@@ -43,6 +44,10 @@ pub async fn render() -> String {
         ("subprocesses", CHILDREN.load(Relaxed)),
         ("active_scans", ACTIVE.load(Relaxed)),
         ("cache_bytes", crate::cache::SIZE.load(Relaxed)),
+        (
+            "search_rebuild_position",
+            crate::search::PROGRESS.load(Relaxed),
+        ),
         ("search_position", crate::search::POSITION.load(Relaxed)),
     ] {
         let _ = writeln!(out, "# TYPE mymedia_{name} gauge\nmymedia_{name} {value}");
