@@ -38,6 +38,7 @@ pub async fn router(system: Arc<System>) -> std::io::Result<Router> {
             "/images/catalog",
             ServeDir::new(db::data().join("images/catalog")),
         )
+        .route("/images/posters/{name}", get(crate::poster::serve))
         .route("/play/{token}/{resource}", get(playback::deliver))
         .route("/metrics", get(metrics::render))
         .route("/healthz", get(|| async { "ok" }))

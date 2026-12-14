@@ -2,7 +2,10 @@ use super::Job;
 use crate::{db, metrics};
 
 pub(super) async fn frame(job: &Job) -> String {
-    if !job.thumbnail.is_empty() {
+    if let Some(url) = crate::poster::import(&job.path, &job.claim).await {
+        return url;
+    }
+    if !job.thumbnail.is_empty() && !crate::poster::is_poster(&job.thumbnail) {
         return job.thumbnail.clone();
     }
     let dir = db::data().join("images/catalog");

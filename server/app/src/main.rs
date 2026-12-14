@@ -11,6 +11,7 @@ mod library;
 mod metadata;
 mod metrics;
 mod playback;
+mod poster;
 mod rpc;
 mod scanner;
 mod schedule;
@@ -55,7 +56,7 @@ async fn main() -> std::io::Result<()> {
 }
 
 async fn prepare_storage() -> std::io::Result<()> {
-    for dir in ["cache", "metadata", "images/catalog"] {
+    for dir in ["cache", "metadata", "images/catalog", "metadata/posters"] {
         tokio::fs::create_dir_all(db::data().join(dir)).await?;
     }
     if let Ok(media) = db::media().canonicalize() {

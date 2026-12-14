@@ -158,7 +158,7 @@ async fn refresh(pool: &db::Db) -> Result<bool> {
         stale(pool, &j).await?;
         0
     };
-    if n == 0 && j.thumbnail.is_empty() && !thumbnail.is_empty() {
+    if n == 0 && thumbnail != j.thumbnail && thumbnail.starts_with("/images/catalog/") {
         let _ = tokio::fs::remove_file(db::data().join(thumbnail.trim_start_matches('/'))).await;
     }
     Ok(true)

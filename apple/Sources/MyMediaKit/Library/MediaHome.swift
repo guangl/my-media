@@ -9,6 +9,13 @@ extension Mymedia_V1_CatalogItem {
   var display: String {
     title + (episode.isEmpty ? "" : " · S" + season + " E" + episode)
   }
+  var hasPoster: Bool { thumbnail.hasPrefix("/images/posters/") }
+
+  func artwork(width: Int) -> String {
+    guard hasPoster else { return thumbnail }
+    return thumbnail.replacingOccurrences(of: "-480-q82-v1.webp", with: "-\(width)-q82-v1.webp")
+  }
+
   var summary: String {
     for key in ["episodeSummary", "summary"] {
       if let field = fields.first(where: { $0.key == key }), !field.value.isEmpty {
@@ -167,11 +174,13 @@ struct LocalIndex: View {
 struct Thumbnail: View {
   let client: PlaybackClient
   let clip: Clip
+  var width = 480
   var body: some View {
     ZStack {
       Color.indigo.opacity(0.2)
       if !clip.thumbnail.isEmpty {
-        AsyncImage(url: URL(string: client.address)?.appending(path: clip.thumbnail)) { image in
+        let url = URL(string: client.address)?.appending(path: clip.artwork(width: width))
+        AsyncImage(url: url) { image in
           image.resizable().scaledToFit()
         } placeholder: {
           Image(systemName: "film")
@@ -197,7 +206,9 @@ struct ClipDetail: View {
   private var item: Clip { selected ?? clip }
   var body: some View {
     List {
-      Thumbnail(client: client, clip: item).aspectRatio(16 / 9, contentMode: .fit).clipShape(
+      Thumbnail(client: client, clip: item, width: 960).aspectRatio(
+        item.hasPoster ? 2 / 3 : 16 / 9, contentMode: .fit
+      ).frame(maxHeight: 440).clipShape(
         .rect(cornerRadius: 12))
       Section {
         Text(item.display).font(.title2.bold())
@@ -262,6 +273,10 @@ struct ClipDetail: View {
       do {
         var req = Mymedia_V1_CatalogRequest()
         req.libraryID = library
+        guard !clip.series.isEmpty else { return }
+        req.skipStats = true
+        req.exactSeries = clip.series
+        // Keep the query scoped on servers that predate exactSeries.
         req.query = clip.series
         var rows: [Clip] = []
         repeat {

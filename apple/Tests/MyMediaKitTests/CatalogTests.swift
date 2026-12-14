@@ -51,6 +51,7 @@ import Testing
 @Test func queryScopesCursors() {
   let query = CatalogQuery(library: "movie", search: "天空", filter: "ready")
   let request = query.request(after: "cursor")
+  #expect(request.skipStats)
   #expect(request.libraryID == "movie")
   #expect(request.query == "天空")
   #expect(request.filter == "ready")
@@ -58,4 +59,16 @@ import Testing
   #expect(query != CatalogQuery(library: "tv", search: "天空", filter: "ready"))
   #expect(query != CatalogQuery(library: "movie", search: "", filter: "ready"))
   #expect(query != CatalogQuery(library: "movie", search: "天空", filter: ""))
+}
+
+@Test func posterVariantsPreserveVersionAndFallback() {
+  var clip = Clip()
+  clip.thumbnail = "/images/catalog/frame.webp"
+  #expect(clip.artwork(width: 240) == clip.thumbnail)
+  clip.thumbnail = "/images/posters/abc-480-q82-v1.webp"
+  #expect(clip.hasPoster)
+  #expect(clip.artwork(width: 240) == "/images/posters/abc-240-q82-v1.webp")
+  #expect(clip.artwork(width: 960) == "/images/posters/abc-960-q82-v1.webp")
+  clip.thumbnail = "/images/posters/def-480-q82-v1.webp"
+  #expect(clip.artwork(width: 240) == "/images/posters/def-240-q82-v1.webp")
 }

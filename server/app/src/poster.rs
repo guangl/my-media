@@ -1,0 +1,213 @@
+//! Local sidecar artwork. Only derived, content-addressed WebP files are public.
+use crate::{cache, db, metrics};
+use axum::{
+    extract::Path,
+    http::{HeaderMap, StatusCode, header},
+    response::{IntoResponse, Response},
+};
+use std::path::{Path as FilePath, PathBuf};
+use tokio::{
+    fs,
+    io::AsyncReadExt,
+    sync::{Mutex, Semaphore},
+};
+
+const MAX_BYTES: u64 = 16 * 1024 * 1024;
+const PREFIX: &str = "/images/posters/";
+static LOCKS: [Mutex<()>; 64] = [const { Mutex::const_new(()) }; 64];
+static ENCODERS: Semaphore = Semaphore::const_new(2);
+static REQUESTS: Semaphore = Semaphore::const_new(64);
+
+fn original(digest: &str) -> PathBuf {
+    db::data().join("metadata/posters").join(digest)
+}
+
+fn key(digest: &str, size: &str) -> String {
+    format!("{digest}-{size}-q82-v1.webp")
+}
+
+fn parse(name: &str) -> Option<(&str, &str)> {
+    let (digest, suffix) = name.split_once('-')?;
+    let size = suffix.strip_suffix("-q82-v1.webp")?;
+    (digest.len() == 64
+        && digest
+            .bytes()
+            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+        && matches!(size, "240" | "480" | "960"))
+    .then_some((digest, size))
+}
+
+pub async fn import(video: &str, claim: &str) -> Option<String> {
+    for extension in ["poster.jpg", "poster.png"] {
+        let path = FilePath::new(video).with_extension(extension);
+        if let Some(url) = ingest(&path, claim).await {
+            return Some(url);
+        }
+    }
+    None
+}
+
+async fn ingest(path: &FilePath, claim: &str) -> Option<String> {
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)
+        .await
+        .ok()?;
+    let meta = file.metadata().await.ok()?;
+    if !meta.is_file() || meta.len() > MAX_BYTES || fs::canonicalize(path).await.ok()? != path {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    file.take(MAX_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .await
+        .ok()?;
+    if bytes.len() > MAX_BYTES as usize
+        || !(bytes.starts_with(b"\xff\xd8\xff") || bytes.starts_with(b"\x89PNG\r\n\x1a\n"))
+    {
+        return None;
+    }
+    let dimensions = imagesize::blob_size(&bytes).ok()?;
+    let (w, h) = (dimensions.width, dimensions.height);
+    if w == 0
+        || h == 0
+        || w.checked_mul(h)? > 40_000_000
+        || h > w.saturating_mul(3)
+        || w > h.saturating_mul(3)
+    {
+        return None;
+    }
+    let digest = blake3::hash(&bytes).to_hex().to_string();
+    let dest = original(&digest);
+    if !dest.is_file() {
+        let temp = dest.with_extension(claim);
+        fs::write(&temp, bytes).await.ok()?;
+        fs::rename(temp, dest).await.ok()?;
+    }
+    render(&digest, "480").await?;
+    Some(format!("{PREFIX}{}", key(&digest, "480")))
+}
+
+pub fn is_poster(url: &str) -> bool {
+    url.starts_with(PREFIX)
+}
+
+async fn render(digest: &str, size: &str) -> Option<Vec<u8>> {
+    let output = cache::path().join(key(digest, size));
+    if let Ok(bytes) = fs::read(&output).await {
+        return Some(bytes);
+    }
+    let slot = usize::from_str_radix(&digest[..2], 16).ok()? % LOCKS.len();
+    let _lock = LOCKS[slot].lock().await;
+    if let Ok(bytes) = fs::read(&output).await {
+        return Some(bytes);
+    }
+    let input = original(digest);
+    if !input.is_file() {
+        return None;
+    }
+    let _permit = ENCODERS.acquire().await.ok()?;
+    let temp = output.with_extension("tmp.webp");
+    let _ = fs::remove_file(&temp).await;
+    let source = input.to_str()?;
+    let target = temp.to_str()?;
+    let ok = metrics::tool(
+        "vips",
+        &[
+            "thumbnail",
+            source,
+            &format!("{target}[Q=82]"),
+            size,
+            "--height",
+            "2880",
+        ],
+    )
+    .await
+        || metrics::tool(
+            "cwebp",
+            &[
+                "-quiet", "-q", "82", "-resize", size, "0", source, "-o", target,
+            ],
+        )
+        .await
+        || metrics::tool(
+            "ffmpeg",
+            &[
+                "-nostdin",
+                "-v",
+                "error",
+                "-y",
+                "-threads",
+                "1",
+                "-protocol_whitelist",
+                "file",
+                "-i",
+                source,
+                "-frames:v",
+                "1",
+                "-vf",
+                &format!("scale={size}:-2"),
+                "-quality",
+                "82",
+                "-threads",
+                "1",
+                target,
+            ],
+        )
+        .await;
+    if !ok || fs::rename(&temp, &output).await.is_err() {
+        let _ = fs::remove_file(temp).await;
+        return None;
+    }
+    fs::read(output).await.ok()
+}
+
+pub async fn serve(Path(name): Path<String>, headers: HeaderMap) -> Response {
+    let Some((digest, size)) = parse(&name) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let Ok(_request) = REQUESTS.try_acquire() else {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    };
+    let Some(bytes) = render(digest, size).await else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let tag = format!("W/\"{name}\"");
+    let mut response = if headers
+        .get(header::IF_NONE_MATCH)
+        .is_some_and(|v| v == tag.as_str())
+    {
+        StatusCode::NOT_MODIFIED.into_response()
+    } else {
+        ([(header::CONTENT_TYPE, "image/webp")], bytes).into_response()
+    };
+    response
+        .headers_mut()
+        .insert(header::ETAG, tag.parse().unwrap());
+    response.headers_mut().insert(
+        header::CACHE_CONTROL,
+        "private, max-age=31536000, immutable".parse().unwrap(),
+    );
+    response
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn only_known_variants_are_public() {
+        let id = "a".repeat(64);
+        for width in ["240", "480", "960"] {
+            assert_eq!(parse(&key(&id, width)), Some((id.as_str(), width)));
+        }
+        for bad in [
+            key("../file", "480"),
+            key(&id, "10000"),
+            key(&"g".repeat(64), "480"),
+            format!("{}.tmp", key(&id, "240")),
+        ] {
+            assert!(parse(&bad).is_none());
+        }
+    }
+}

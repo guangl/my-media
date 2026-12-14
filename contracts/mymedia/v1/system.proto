@@ -138,6 +138,10 @@ message ServicesResponse {
 }
 
 message CatalogRequest {
+  // Omit library totals and pending count for browsing. Content pages still report total.
+  bool skip_stats = 7;
+  // Restrict results to this exact series, independent of free-text search.
+  string exact_series = 8;
   // Supplying an item ID requests only its paged local content index.
   string contents_id = 5;
   uint32 offset = 6;

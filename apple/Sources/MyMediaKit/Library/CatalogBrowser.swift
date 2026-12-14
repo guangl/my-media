@@ -7,6 +7,7 @@ struct CatalogQuery: Hashable {
 
   func request(after cursor: String) -> Mymedia_V1_CatalogRequest {
     var request = Mymedia_V1_CatalogRequest()
+    request.skipStats = true
     request.libraryID = library
     request.query = search
     request.filter = filter
@@ -124,8 +125,9 @@ struct CatalogBrowser: View {
     let layout =
       grid ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout(spacing: 14))
     return layout {
-      Thumbnail(client: client, clip: clip).aspectRatio(16 / 9, contentMode: .fit)
-        .frame(width: grid ? nil : 112).clipShape(.rect(cornerRadius: 8))
+      Thumbnail(client: client, clip: clip, width: grid ? 480 : 240)
+        .aspectRatio(clip.hasPoster ? 2 / 3 : 16 / 9, contentMode: .fit)
+        .frame(width: grid ? nil : (clip.hasPoster ? 64 : 112)).clipShape(.rect(cornerRadius: 8))
       VStack(alignment: .leading, spacing: 4) {
         Text(clip.display).font(.headline).lineLimit(2)
         Text(clip.reason.isEmpty ? clip.technical : clip.reason)

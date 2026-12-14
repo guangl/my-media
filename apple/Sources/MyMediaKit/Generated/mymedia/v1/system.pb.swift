@@ -445,6 +445,12 @@ nonisolated struct Mymedia_V1_CatalogRequest: Sendable {
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
+  /// Omit library totals and pending count for browsing. Content pages still report total.
+  var skipStats: Bool = false
+
+  /// Restrict results to this exact series, independent of free-text search.
+  var exactSeries: String = String()
+
   /// Supplying an item ID requests only its paged local content index.
   var contentsID: String = String()
 
@@ -1965,7 +1971,7 @@ nonisolated extension Mymedia_V1_ServicesResponse: SwiftProtobuf.Message, SwiftP
 
 nonisolated extension Mymedia_V1_CatalogRequest: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   static let protoMessageName: String = _protobuf_package + ".CatalogRequest"
-  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}library_id\0\u{1}after\0\u{1}filter\0\u{1}query\0\u{3}contents_id\0\u{1}offset\0")
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}library_id\0\u{1}after\0\u{1}filter\0\u{1}query\0\u{3}contents_id\0\u{1}offset\0\u{3}skip_stats\0\u{3}exact_series\0")
 
   mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -1979,6 +1985,8 @@ nonisolated extension Mymedia_V1_CatalogRequest: SwiftProtobuf.Message, SwiftPro
       case 4: try { try decoder.decodeSingularStringField(value: &self.query) }()
       case 5: try { try decoder.decodeSingularStringField(value: &self.contentsID) }()
       case 6: try { try decoder.decodeSingularUInt32Field(value: &self.offset) }()
+      case 7: try { try decoder.decodeSingularBoolField(value: &self.skipStats) }()
+      case 8: try { try decoder.decodeSingularStringField(value: &self.exactSeries) }()
       default: break
       }
     }
@@ -2003,10 +2011,18 @@ nonisolated extension Mymedia_V1_CatalogRequest: SwiftProtobuf.Message, SwiftPro
     if self.offset != 0 {
       try visitor.visitSingularUInt32Field(value: self.offset, fieldNumber: 6)
     }
+    if self.skipStats != false {
+      try visitor.visitSingularBoolField(value: self.skipStats, fieldNumber: 7)
+    }
+    if !self.exactSeries.isEmpty {
+      try visitor.visitSingularStringField(value: self.exactSeries, fieldNumber: 8)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
   static func ==(lhs: Mymedia_V1_CatalogRequest, rhs: Mymedia_V1_CatalogRequest) -> Bool {
+    if lhs.skipStats != rhs.skipStats {return false}
+    if lhs.exactSeries != rhs.exactSeries {return false}
     if lhs.contentsID != rhs.contentsID {return false}
     if lhs.offset != rhs.offset {return false}
     if lhs.libraryID != rhs.libraryID {return false}

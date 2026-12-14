@@ -30,6 +30,8 @@ globset = "0.4.22"
 zip = { version = "6", default-features = false, features = ["deflate"] }
 roxmltree = "0.21"
 encoding_rs = "0.8"
+blake3 = "1"
+imagesize = {version="0.14",default-features=false,features=["jpeg","png"]}
 
 [build-dependencies]
 connectrpc-build = "0.10"

@@ -65,7 +65,7 @@ Apple 端的 [ConnectionView](apple/Sources/MyMediaKit/Status/ConnectionView.swi
 | M7 | 文件整理、完整性检查与经确认的清理 |
 | M8 | 运行诊断、版本检查、性能回归与首版验收 |
 
-详见 [58 项功能决策](docs/功能决策.md)、[技术架构](docs/技术架构.md)、[性能评审](docs/架构评审.md)、[分阶段验收清单](docs/开发里程碑.md)、[M1 验证记录](docs/M1进展.md)、[M2 验证记录](docs/M2进展.md)和 [M3 验证记录](docs/M3进展.md)。
+详见 [58 项功能决策](docs/功能决策.md)、[技术架构](docs/技术架构.md)、[性能评审](docs/架构评审.md)、[分阶段验收清单](docs/开发里程碑.md)、[M1 验证记录](docs/M1进展.md)、[M2 验证记录](docs/M2进展.md)、[M3 验证记录](docs/M3进展.md)和 [M4 分页与本地海报](docs/M4进展.md)。
 
 ## 在本机试用
 

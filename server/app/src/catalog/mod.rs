@@ -66,28 +66,28 @@ pub async fn list(pool: &db::Db, r: CatalogRequest) -> Result<CatalogResponse> {
           .get_result::<Item>(&mut c).await.map_err(|_|invalid("条目不存在"))?;
         return serde_json::from_str(&item.data).map_err(offline);
     }
-    let stats=sql_query("SELECT l.provider,count(c.id)::int AS total,count(c.id) FILTER(WHERE c.refresh_at<=now() AND c.missing_since IS NULL)::int AS pending
-        FROM mymedia.library l LEFT JOIN mymedia.catalog c ON c.library_id=l.id AND NOT c.removed WHERE l.id=$1::uuid GROUP BY l.id")
-        .bind::<Text,_>(&r.library_id).get_result::<Stats>(&mut c).await.map_err(|_|invalid("请选择媒体库"))?;
-    let rows=sql_query("WITH items AS (
-        SELECT c.*,l.kind,CASE WHEN c.root=ANY(l.unavailable) THEN 'offline'
-          WHEN c.held THEN 'held' WHEN c.missing_since IS NOT NULL THEN 'missing'
-          WHEN c.problem<>'' THEN 'error' WHEN c.claim IS NOT NULL THEN 'running'
-          WHEN c.refresh_at<=now() THEN 'queued'
-          WHEN l.kind IN ('music','novel','comic') THEN 'indexed'
-          WHEN c.external_id='' THEN 'review' ELSE 'ready' END AS state
-        FROM mymedia.catalog c JOIN mymedia.library l ON l.id=c.library_id WHERE NOT removed AND library_id=$1::uuid
-        AND ($2='' OR c.id>NULLIF($2,'')::uuid)
-        AND ($3='' OR strpos(lower(c.path||' '||c.series||' '||c.fields::text||' '||c.external_id),lower($3))>0)
-    ) SELECT jsonb_build_object('id',id,'path',path,'title',COALESCE(NULLIF(fields->>'title',''),series),
-        'state',state,'reason',CASE WHEN state='offline' THEN '文件暂不可用' WHEN held THEN '批量缺失或已被排除，请核对' WHEN problem<>'' THEN problem ELSE note END,
-        'provider',provider,'externalId',external_id,'fields',COALESCE((SELECT jsonb_agg(jsonb_build_object('key',key,'value',value)) FROM jsonb_each_text(fields)),'[]'),
-        'locked',locked,'nextRefresh',COALESCE(refresh_at::text,''),'revision',revision::text,
-        'playable',kind NOT IN ('music','novel','comic') AND problem='' AND missing_since IS NULL AND state<>'offline','technical',technical,
-        'series',series,'season',season,'episode',episode,'thumbnail',thumbnail)::text AS data FROM items
-        WHERE $4='' OR $4=state ORDER BY id LIMIT 51")
-        .bind::<Text,_>(&r.library_id).bind::<Text,_>(r.after).bind::<Text,_>(r.query.trim()).bind::<Text,_>(r.filter)
-        .load::<Item>(&mut c).await.map_err(offline)?;
+    let stats_sql = if r.skip_stats {
+        "SELECT provider,0 AS total,0 AS pending FROM mymedia.library WHERE id=$1::uuid"
+    } else {
+        "SELECT l.provider,count(c.id)::int AS total,
+          count(c.id) FILTER(WHERE c.refresh_at<=now() AND c.missing_since IS NULL)::int AS pending
+         FROM mymedia.library l LEFT JOIN mymedia.catalog c ON c.library_id=l.id AND NOT c.removed
+         WHERE l.id=$1::uuid GROUP BY l.id"
+    };
+    let stats = sql_query(stats_sql)
+        .bind::<Text, _>(&r.library_id)
+        .get_result::<Stats>(&mut c)
+        .await
+        .map_err(|_| invalid("请选择媒体库"))?;
+    let rows = sql_query(include_str!("page.sql"))
+        .bind::<Text, _>(&r.library_id)
+        .bind::<Text, _>(r.after)
+        .bind::<Text, _>(r.query.trim())
+        .bind::<Text, _>(r.filter)
+        .bind::<Text, _>(r.exact_series)
+        .load::<Item>(&mut c)
+        .await
+        .map_err(offline)?;
     let more = rows.len() > 50;
     let items = rows
         .iter()
