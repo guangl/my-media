@@ -20,24 +20,7 @@ async fn attempt(f: &File, music: bool) -> (String, String, f64, Value) {
     if f.bytes == 0 {
         return ("空文件".into(), String::new(), 0., serde_json::json!({}));
     }
-    let _permit = PROBES.acquire().await.unwrap();
-    let _child = metrics::Counter::enter(&metrics::CHILDREN);
-    metrics::PROBES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let mut cmd = tokio::process::Command::new("ffprobe");
-    cmd.args([
-        "-v",
-        "error",
-        "-protocol_whitelist",
-        "file",
-        "-show_entries",
-        "format=start_time,duration,format_name:stream=codec_type,codec_name,width,height,color_transfer:stream_tags=language,title:stream_disposition=attached_pic",
-        "-of",
-        "json",
-        "-i",
-        &f.path,
-    ])
-    .kill_on_drop(true);
-    let Ok(Ok(out)) = tokio::time::timeout(Duration::from_secs(15), cmd.output()).await else {
+    let Some(out) = inspect(&f.path).await else {
         return (TRANSIENT.into(), String::new(), 0., serde_json::json!({}));
     };
     let v: Value = serde_json::from_slice(&out.stdout).unwrap_or_default();
@@ -132,4 +115,28 @@ fn subtitles_ok(path: &Path) -> bool {
 
 pub(super) fn below(seconds: f64, min: u32) -> bool {
     seconds > 0. && seconds < f64::from(min)
+}
+
+pub(crate) async fn inspect(path: &str) -> Option<std::process::Output> {
+    let _permit = PROBES.acquire().await.unwrap();
+    let _child = metrics::Counter::enter(&metrics::CHILDREN);
+    metrics::PROBES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let mut cmd = tokio::process::Command::new("ffprobe");
+    cmd.args([
+        "-v",
+        "error",
+        "-protocol_whitelist",
+        "file",
+        "-show_entries",
+        "format=start_time,duration,format_name:stream=start_time,codec_type,codec_name,width,height,color_transfer:stream_tags=language,title:stream_disposition=attached_pic",
+        "-of",
+        "json",
+        "-i",
+        path,
+    ])
+    .kill_on_drop(true);
+    tokio::time::timeout(Duration::from_secs(15), cmd.output())
+        .await
+        .ok()?
+        .ok()
 }

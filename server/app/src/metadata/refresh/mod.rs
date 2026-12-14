@@ -33,6 +33,10 @@ fn refresh_days(fields: &Value, custom: i32, today: NaiveDate) -> i32 {
 }
 
 fn merge(old: &mut Value, new: &Value, locks: &[String], force: bool) {
+    if new.get("_setId").is_some() {
+        old["_setId"] = new["_setId"].clone();
+        old["_setMovie"] = new["_setMovie"].clone();
+    }
     for key in catalog::FIELDS {
         let v = string(&new[key]);
         if v.is_empty() || locks.iter().any(|s| s == key) {
@@ -105,6 +109,9 @@ async fn collect(pool: &db::Db, job: &Job) -> Result<Option<(String, Value)>> {
             &string(&job.fields["groupId"]),
         )
         .await?;
+    if src.collection(pool, &fields).await.is_err() {
+        tracing::warn!("合集刷新失败，保留已有资料");
+    }
     if src
         .guide(
             pool,

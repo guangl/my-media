@@ -1,6 +1,6 @@
 use crate::{
     System, files,
-    files::{deep, duplicates},
+    files::{deep, duplicates, periodic},
 };
 use axum::{
     Json, Router,
@@ -17,6 +17,10 @@ pub(super) fn routes(system: Arc<System>) -> Router {
         .route("/manage/files/{id}/execute", post(execute))
         .route("/manage/files/{id}/undo/{token}", post(undo))
         .route("/manage/duplicates/{id}", get(report).post(hash_next))
+        .route(
+            "/manage/deep/{id}/schedule",
+            get(schedule).post(save_schedule),
+        )
         .route("/manage/deep/{id}", get(deep_list).post(submit))
         .with_state(system)
 }
@@ -92,6 +96,23 @@ async fn submit(
     Json(request): Json<deep::Request>,
 ) -> Reply {
     deep::submit(&mut s.conn().await.map_err(bad)?, &id, request)
+        .await
+        .map(Json)
+        .map_err(bad)
+}
+
+async fn schedule(State(s): State<Arc<System>>, Path(id): Path<String>) -> Reply {
+    periodic::get(&mut s.conn().await.map_err(bad)?, &id)
+        .await
+        .map(Json)
+        .map_err(bad)
+}
+async fn save_schedule(
+    State(s): State<Arc<System>>,
+    Path(id): Path<String>,
+    Json(r): Json<periodic::Schedule>,
+) -> Reply {
+    periodic::save(&mut s.conn().await.map_err(bad)?, &id, r)
         .await
         .map(Json)
         .map_err(bad)

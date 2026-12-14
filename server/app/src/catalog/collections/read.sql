@@ -1,0 +1,52 @@
+WITH lib AS (
+ SELECT l.id,l.language,coalesce(s.revision,0) revision,coalesce(s.collapsed,true) collapsed,
+    coalesce(s.edits,'{}') edits
+ FROM mymedia.library l LEFT JOIN mymedia.collection_settings s ON s.library_id=l.id
+ WHERE l.id=$1::uuid AND NOT retired AND l.kind='movie'
+), films AS MATERIALIZED (
+ SELECT c.id,c.path,coalesce(nullif(c.fields->>'title',''),c.series) title,
+   c.fields->>'date' released,c.fields->>'poster' poster,
+   c.problem='' AND NOT c.held AND c.missing_since IS NULL playable,
+   CASE WHEN c.provider='tmdb' AND c.external_id<>'' THEN 'tmdb:'||c.external_id ELSE 'file:'||c.id::text END part,
+   CASE WHEN c.provider='tmdb' AND c.external_id=c.fields->>'_setMovie' THEN c.fields->>'_setId' END source
+ FROM mymedia.catalog c JOIN lib ON c.library_id=lib.id WHERE NOT c.removed
+), sources AS (
+ SELECT 'tmdb:'||s.external_id id,s.title,s.summary,s.poster,s.backdrop,s.parts
+ FROM mymedia.collection_source s JOIN lib ON s.language=lib.language
+ WHERE EXISTS(SELECT FROM films f WHERE f.source=s.external_id)
+), groups AS (
+ SELECT s.id,s.title,s.summary,s.poster,s.backdrop,s.parts,coalesce(lib.edits->s.id,'{}') edit
+ FROM lib CROSS JOIN sources s
+ UNION ALL
+ SELECT e.key,e.value->>'title','','','','[]',e.value FROM lib CROSS JOIN LATERAL jsonb_each(lib.edits) e
+ WHERE e.key LIKE 'manual:%'
+), members AS (
+ SELECT g.id,g.edit,p->>'key' part,p->>'title' title,p->>'date' released,p->>'poster' poster
+ FROM groups g CROSS JOIN LATERAL jsonb_array_elements(g.parts) p
+ WHERE NOT coalesce(g.edit->'excluded','[]') ? (p->>'key')
+ UNION ALL
+ SELECT g.id,g.edit,added.key,NULL,NULL,NULL FROM groups g
+ CROSS JOIN LATERAL jsonb_array_elements_text(g.edit->'added') added(key)
+ WHERE NOT EXISTS (SELECT FROM jsonb_array_elements(g.parts) p WHERE p->>'key'=added.key)
+), copies AS (
+ SELECT part,min(title) title,min(released) released,min(poster) poster,
+   jsonb_agg(jsonb_build_object('id',id,'path',path,'playable',playable) ORDER BY playable DESC,path) versions
+ FROM films WHERE part IN (SELECT part FROM members) GROUP BY part
+), resolved AS (
+ SELECT m.id,m.part,coalesce(c.title,m.title,'') title,
+    coalesce(nullif(m.released,''),c.released,'') released,coalesce(nullif(c.poster,''),m.poster,'') poster,
+    coalesce(c.versions,'[]') versions,
+    array_position(ARRAY(SELECT jsonb_array_elements_text(m.edit->'order')),m.part) pos
+ FROM members m LEFT JOIN copies c USING(part)
+ WHERE c.part IS NOT NULL OR m.title IS NOT NULL
+), ordered AS (
+ SELECT id, jsonb_agg(jsonb_build_object('key',part,'title',title,'date',released,'poster',poster,'versions',versions,
+   'future',released>to_char(current_date,'YYYY-MM-DD'))
+   ORDER BY pos NULLS LAST,nullif(released,'') NULLS LAST,part) items
+ FROM resolved GROUP BY id
+)
+SELECT jsonb_build_object('revision',lib.revision,'collapsed',lib.collapsed,'groups',coalesce((
+ SELECT jsonb_agg(jsonb_build_object('id',g.id,'title',coalesce(g.edit->>'title',g.title),'summary',g.summary,
+   'poster',g.poster,'backdrop',g.backdrop,'custom',g.edit ? 'order','hidden',coalesce((g.edit->>'hidden')::boolean,false),
+   'items',coalesce(o.items,'[]')) ORDER BY g.title,g.id)
+ FROM groups g LEFT JOIN ordered o USING(id)),'[]'))::text data FROM lib

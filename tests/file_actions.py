@@ -242,6 +242,8 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
                 "lavfi",
                 "-i",
                 "color=c=black:s=160x90:r=10:d=5",
+                "-itsoffset",
+                "0.6",
                 "-f",
                 "lavfi",
                 "-i",
@@ -285,7 +287,28 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
             f["kind"] for f in tasks[str(clip)]["findings"]
         }, tasks
         assert clip.is_file() and variant.is_file()
-        print("deep check OK")
+        assert any(f["kind"]=="疑似音画不同步" and 550<=f["offsetMs"]<=650
+                   for f in tasks[str(clip)]["findings"]), tasks
+        plan = json.load(urlopen(endpoint+"/schedule"))
+        assert plan["revision"]==plan["days"]==0 and plan["rate"]==3
+        req=dict(days=7,rate=2,revision=0,delay=0)
+        call(dict(req,days=2),"/schedule",400)
+        assert call(req,"/schedule")["revision"]==1
+        call(req,"/schedule",400)
+        for _ in range(80):
+            if db.execute("SELECT due>now()+interval '6 days' FROM mymedia.deep_schedule").fetchone()==(True,):
+                break
+            time.sleep(.25)
+        else:
+            raise AssertionError("schedule did not advance")
+        rows={r["path"]: r for r in json.load(urlopen(endpoint))}
+        assert rows[str(clip)]==tasks[str(clip)]
+        assert rows[str(variant)]["automatic"]
+        off=call(dict(req,days=0,revision=1),"/schedule")
+        assert off["due"] is None and off["revision"]==2
+        assert not db.execute("SELECT count(*) FROM mymedia.deep_check WHERE automatic AND status='queued'").fetchone()[0]
+        assert any(r["path"]==str(copy) and r["status"]=="queued" for r in json.load(urlopen(endpoint)))
+        print("deep check and schedule OK")
 
         endpoint = api.base + "/manage/files/" + group
         item = check_request(clip)

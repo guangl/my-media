@@ -9,13 +9,49 @@ type Result = {
   status: keyof typeof labels;
   due: string;
   stale: boolean;
-  findings: { kind: string; at: number }[];
+  findings: { kind: string; at: number; offsetMs?: number }[];
 };
 export function DeepChecks({ library, item }: { library: string; item?: CatalogItem }) {
   const [open, expand] = useState(false);
   const [delay, choose] = useState("0");
   const [notice, notify] = useState("");
   const base = "/manage/deep/" + library;
+  const plan = useQuery({
+    queryKey: ["deep-plan", library],
+    enabled: open,
+    refetchInterval: open ? 30000 : false,
+    queryFn: async ({
+      signal,
+    }): Promise<{ revision: number; rate: number; days: number; due: string | null }> => {
+      const r = await fetch(base + "/schedule", { signal });
+      if (!r.ok) throw new Error();
+      return r.json();
+    },
+  });
+  const [saving, setSaving] = useState(false);
+  async function update(form: FormData) {
+    if (!plan.data) return;
+    setSaving(true);
+    try {
+      const r = await fetch(base + "/schedule", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          revision: plan.data.revision,
+          days: Number(form.get("days")),
+          rate: Number(form.get("rate")),
+          delay: Number(form.get("delay")),
+        }),
+      });
+      notify(r.ok ? "已保存深检计划。" : "未保存，请核对最新计划。");
+      await plan.refetch();
+      await checks.refetch();
+    } catch {
+      notify("深检计划保存失败。");
+    } finally {
+      setSaving(false);
+    }
+  }
   const checks = useQuery({
     queryKey: ["deep", library],
     enabled: open,
@@ -52,6 +88,50 @@ export function DeepChecks({ library, item }: { library: string; item?: CatalogI
         逐个解码首条视频和音频，仅标记可疑片段。播放时让出资源，空闲后从头重检。最多显示近期 100
         条。
       </p>
+      {plan.isError && <p role="alert">读取深检计划失败</p>}
+      {plan.data && (
+        <form
+          key={plan.data.revision}
+          onSubmit={(e) => {
+            e.preventDefault();
+            void update(new FormData(e.currentTarget));
+          }}
+        >
+          <p>全库定时检查仅处理新增、变化和上次失败的影片。关闭计划会撤销尚未开始的自动任务。</p>
+          {plan.data.due && <p>下次检查 {new Date(plan.data.due).toLocaleString()}</p>}
+          <Group align="end">
+            <NativeSelect
+              label="全库深检周期"
+              name="days"
+              defaultValue={String(plan.data.days)}
+              data={[
+                { value: "0", label: "关闭" },
+                { value: "1", label: "每天" },
+                { value: "7", label: "每周" },
+              ]}
+            />
+            <NativeSelect
+              label="首次检查"
+              name="delay"
+              defaultValue="60"
+              data={[
+                { value: "0", label: "空闲时" },
+                { value: "60", label: "1 小时后" },
+                { value: "360", label: "6 小时后" },
+              ]}
+            />
+            <NativeSelect
+              label="全库解码速率上限"
+              name="rate"
+              defaultValue={String(plan.data.rate)}
+              data={[1, 2, 3].map((n) => ({ value: String(n), label: n + " 倍速" }))}
+            />
+            <Button type="submit" loading={saving}>
+              保存深检计划
+            </Button>
+          </Group>
+        </form>
+      )}
       {item ? (
         <>
           <p>{item.path}</p>
@@ -84,7 +164,11 @@ export function DeepChecks({ library, item }: { library: string; item?: CatalogI
           {!r.stale &&
             r.findings.map((f, i) => (
               <span key={i}>
-                {f.kind} {f.at.toFixed(1)} 秒　
+                {f.kind}{" "}
+                {f.offsetMs !== undefined
+                  ? "音轨" + (f.offsetMs > 0 ? "延后" : "提前") + Math.abs(f.offsetMs) + " 毫秒"
+                  : f.at.toFixed(1) + " 秒"}
+                　
               </span>
             ))}
           {!r.stale && r.findings.length >= 500 && <p>仅保留前 500 个时间点</p>}

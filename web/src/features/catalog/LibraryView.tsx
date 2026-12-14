@@ -1,3 +1,4 @@
+import { MovieSets } from "../collections/MovieSets";
 import { Duplicates } from "./Duplicates";
 import { FileActions } from "./FileActions";
 import { LibrarySettings } from "./LibrarySettings";
@@ -142,6 +143,7 @@ export function LibraryView({ lib }: { lib: Library }) {
                 }}
               />
             )}
+            {lib.kind === "movie" && <MovieSets library={lib.id} selection={selection} />}
             {!local && <Duplicates id={lib.id} />}
             {["anime", "series", "documentary"].includes(lib.kind) && <Inventory lib={lib} />}
             {!local && (

@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 use std::sync::LazyLock;
 use std::time::Duration;
 
+mod collection;
 mod guide;
 
 static HTTP: LazyLock<Client> = LazyLock::new(|| {
@@ -245,6 +246,10 @@ impl Source {
         let mut fields = json!({"title":c.title,"original":c.original,"date":first(&v,&["release_date","first_air_date","date","premiered"]),"summary":c.summary,"poster":c.poster,"genres":names(&v["genres"]),"status":v["status"],"ended":first(&v,&["last_air_date","ended"]),"mediaType":self.kind});
         match self.name.as_str() {
             "tmdb" => {
+                if self.kind == "movie" && v.get("belongs_to_collection").is_some() {
+                    fields["_setId"] = json!(string(&v["belongs_to_collection"]["id"]));
+                    fields["_setMovie"] = json!(id);
+                }
                 fields["rating"] = v["vote_average"].clone();
                 fields["votes"] = v["vote_count"].clone();
                 fields["_seasons"] = v["seasons"].clone();

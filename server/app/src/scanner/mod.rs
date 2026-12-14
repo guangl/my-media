@@ -20,7 +20,7 @@ mod contents;
 mod files;
 mod identify;
 mod monitor;
-mod probe;
+pub(crate) mod probe;
 mod tracks;
 
 #[derive(QueryableByName)]

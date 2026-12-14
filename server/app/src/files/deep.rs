@@ -1,3 +1,4 @@
+use super::periodic;
 use crate::{
     System,
     db::{self, Result, invalid, offline},
@@ -32,7 +33,7 @@ pub(crate) async fn submit(c: &mut db::Conn, id: &str, r: Request) -> Result<Val
     let n=sql_query("INSERT INTO mymedia.deep_check(item_id,fingerprint,due)
  SELECT id,fingerprint,now()+make_interval(mins=>$4) FROM mymedia.review_file
  WHERE library_id=$1::uuid AND id=$2::uuid AND revision=$3
- ON CONFLICT(item_id) DO UPDATE SET fingerprint=excluded.fingerprint,due=excluded.due,status='queued',findings='[]',updated=now()
+ ON CONFLICT(item_id) DO UPDATE SET fingerprint=excluded.fingerprint,due=excluded.due,status='queued',findings='[]',updated=now(),automatic=false
  WHERE mymedia.deep_check.status NOT IN ('running','queued')")
  .bind::<Text,_>(id).bind::<Text,_>(r.item).bind::<BigInt,_>(r.revision).bind::<Integer,_>(r.delay)
  .execute(c).await.map_err(offline)?;
@@ -43,7 +44,7 @@ pub(crate) async fn submit(c: &mut db::Conn, id: &str, r: Request) -> Result<Val
 }
 pub(crate) async fn list(c: &mut db::Conn, id: &str) -> Result<Value> {
     let row=sql_query("SELECT coalesce(json_agg(r),'[]')::text data FROM (
- SELECT c.id,c.path,d.status,d.due,d.findings,d.fingerprint<>c.fingerprint AS stale FROM mymedia.deep_check d JOIN mymedia.catalog c ON c.id=d.item_id
+ SELECT c.id,c.path,d.status,d.automatic,d.due,d.findings,d.fingerprint<>c.fingerprint AS stale FROM mymedia.deep_check d JOIN mymedia.catalog c ON c.id=d.item_id
  WHERE c.library_id=$1::uuid AND NOT c.removed ORDER BY d.updated DESC LIMIT 100) r")
  .bind::<Text,_>(id).get_result::<Data>(c).await.map_err(offline)?;
     serde_json::from_str(&row.data).map_err(offline)
@@ -55,6 +56,7 @@ struct Task {
     root: String,
     fingerprint: String,
     lease: String,
+    rate: i32,
 }
 
 fn valid(t: &Task) -> bool {
@@ -70,8 +72,25 @@ fn seconds(line: &str, key: &str) -> Option<f64> {
         .ok()
         .filter(|v| v.is_finite())
 }
+// Compare the same primary streams that FFmpeg decodes. Ignore ordinary codec preroll.
+pub(super) fn offset(data: &Value) -> Option<i64> {
+    let tracks = data["streams"].as_array()?;
+    let start = |kind: &str| {
+        tracks.iter().find(|v| v["codec_type"]==kind && v["disposition"]["attached_pic"]!=1)?["start_time"].as_str()?.parse::<f64>().ok()
+    };
+    let delta = start("audio")? - start("video")?;
+    (delta.is_finite() && delta.abs() >= 0.25).then(|| (delta * 1000.).round() as i64)
+}
 async fn inspect(t: &Task) -> std::io::Result<Vec<Value>> {
     let _guard = metrics::Counter::enter(&metrics::CHILDREN);
+    let mut found = Vec::new();
+    if let Some(output) = scanner::probe::inspect(&t.path).await
+        && output.status.success()
+        && let Ok(data) = serde_json::from_slice::<Value>(&output.stdout)
+        && let Some(ms) = offset(&data)
+    {
+        found.push(json!({"kind":"疑似音画不同步","at":0,"offsetMs":ms}));
+    }
     let mut cmd = Command::new("ffmpeg");
     cmd.args([
         "-nostdin",
@@ -86,7 +105,7 @@ async fn inspect(t: &Task) -> std::io::Result<Vec<Value>> {
         "-filter_threads",
         "1",
         "-readrate",
-        "3",
+        &t.rate.to_string(),
         "-i",
         &t.path,
         "-map",
@@ -109,7 +128,6 @@ async fn inspect(t: &Task) -> std::io::Result<Vec<Value>> {
     .kill_on_drop(true);
     let mut child = cmd.spawn()?;
     let mut lines = BufReader::new(child.stderr.take().unwrap()).lines();
-    let mut found = Vec::new();
     let mut position = 0.;
     while let Some(line) = lines.next_line().await? {
         if found.len() >= 500 {
@@ -148,12 +166,18 @@ async fn tick(pool: &db::Db) -> Result<()> {
     if playback::active() {
         return Ok(());
     }
+    periodic::enqueue(pool).await?;
+    // Playback can return a running auto check to the queue after its plan was disabled.
+    sql_query("DELETE FROM mymedia.deep_check d USING mymedia.catalog c, mymedia.deep_schedule s
+     WHERE d.automatic AND d.status='queued' AND d.item_id=c.id AND s.library_id=c.library_id AND s.days=0")
+     .execute(&mut db::connection(pool).await?).await.map_err(offline)?;
     let rows=sql_query("WITH gate AS MATERIALIZED(SELECT pg_try_advisory_xact_lock(484917305) locked), pick AS (
  SELECT d.item_id FROM mymedia.deep_check d,gate WHERE gate.locked AND d.due<=now() AND (d.status='queued' OR (d.status='running' AND d.updated<now()-interval '1 minute'))
  AND NOT EXISTS(SELECT FROM mymedia.deep_check WHERE status='running' AND updated>=now()-interval '1 minute') ORDER BY (d.status='running') DESC,d.due LIMIT 1 FOR UPDATE OF d SKIP LOCKED)
  UPDATE mymedia.deep_check d SET status='running',updated=now(),lease=gen_random_uuid()
  FROM pick,mymedia.catalog c,mymedia.library l WHERE d.item_id=pick.item_id AND c.id=d.item_id AND l.id=c.library_id
  RETURNING json_build_object('id',c.id,'fingerprint',d.fingerprint,'path',c.path,'lease',d.lease,
+ 'rate',coalesce((SELECT rate FROM mymedia.deep_schedule WHERE library_id=l.id),3),
  'root',CASE WHEN NOT c.removed AND NOT c.held AND NOT l.retired AND c.root=ANY(l.roots) AND c.fingerprint=d.fingerprint THEN c.root ELSE '' END)::text data")
  .load::<Data>(&mut db::connection(pool).await?).await.map_err(offline)?;
     let Some(row) = rows.into_iter().next() else {

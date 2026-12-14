@@ -15,6 +15,7 @@ use std::{path::PathBuf, sync::Arc};
 pub(crate) mod deep;
 mod disk;
 pub(crate) mod duplicates;
+pub(crate) mod periodic;
 
 #[derive(Deserialize, Serialize, Clone, Copy, PartialEq)]
 #[serde(rename_all = "lowercase")]

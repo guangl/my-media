@@ -1,7 +1,11 @@
 use crate::library::manage;
 use crate::metrics::events;
 use crate::playback::live;
-use crate::{System, catalog::inventory, metrics};
+use crate::{
+    System,
+    catalog::{collections, inventory},
+    metrics,
+};
 use axum::{
     Json, Router,
     extract::{Path, State},
@@ -14,6 +18,10 @@ use std::sync::Arc;
 
 pub(super) fn routes(system: Arc<System>) -> Router {
     Router::new()
+        .route(
+            "/manage/collections/{lib}",
+            get(collections_list).post(edit_collection),
+        )
         .route("/manage/playback", get(playing))
         .route("/manage/playback/{session}/stop", axum::routing::post(stop))
         .route("/manage/library/{library}", get(library).post(modify))
@@ -161,5 +169,33 @@ async fn retention(
     events::save(&mut c, policy)
         .await
         .map_err(|_| StatusCode::BAD_REQUEST)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn collections_list(
+    State(system): State<Arc<System>>,
+    Path(lib): Path<String>,
+) -> Result<Json<Value>, StatusCode> {
+    let mut c = system
+        .conn()
+        .await
+        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+    collections::read(&mut c, &lib)
+        .await
+        .map(Json)
+        .map_err(|_| StatusCode::BAD_REQUEST)
+}
+async fn edit_collection(
+    State(system): State<Arc<System>>,
+    Path(lib): Path<String>,
+    Json(input): Json<collections::Request>,
+) -> Result<StatusCode, (StatusCode, String)> {
+    let mut c = system
+        .conn()
+        .await
+        .map_err(|_| (StatusCode::SERVICE_UNAVAILABLE, "服务不可用".into()))?;
+    collections::change(&mut c, &lib, input)
+        .await
+        .map_err(|e| (StatusCode::BAD_REQUEST, e.to_string()))?;
     Ok(StatusCode::NO_CONTENT)
 }

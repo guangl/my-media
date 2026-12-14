@@ -1,0 +1,224 @@
+"""Movie collection integration with a loopback-only TMDB fixture."""
+
+import json
+import os
+import shutil
+import subprocess
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from threading import Thread
+from urllib.parse import parse_qs, urlparse
+from urllib.request import Request, urlopen
+from urllib.error import HTTPError
+import psycopg
+from harness import collect_coverage, server, url, wait_for
+
+
+class Catalog(BaseHTTPRequestHandler):
+    def do_GET(self):
+        req = urlparse(self.path)
+        assert parse_qs(req.query)["language"] == ["zh-CN"]
+        if req.path == "/tmdb/collection/9":
+            data = dict(
+                id=9,
+                name="航行",
+                overview="海与天空",
+                poster_path="/p.jpg",
+                backdrop_path="/b.jpg",
+                parts=[
+                    dict(id=5,title="Unknown",release_date="invalid"),
+                    dict(id=4, title="Future", release_date="2099-01-01"),
+                    dict(id=2, title="South", release_date="2020-01-01"),
+                    dict(id=1, title="North", release_date="2010-01-01"),
+                    dict(id=3, title="Lost", release_date="2015-01-01"),
+                    dict(id=3, title="重复"),
+                ],
+            )
+        elif req.path == "/tmdb/search/movie":
+            title = parse_qs(req.query)["query"][0]
+            data = dict(results=[dict(id=1 if title == "North" else 2, title=title)])
+        else:
+            n = int(req.path.split("/")[-1])
+            data = dict(
+                id=n,
+                title="North" if n == 1 else "South",
+                belongs_to_collection=dict(id=9),
+            )
+        raw = json.dumps(data).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.end_headers()
+        self.wfile.write(raw)
+
+
+with (
+    psycopg.connect(url, autocommit=True) as db,
+    TemporaryDirectory() as tmp,
+    ThreadingHTTPServer(("127.0.0.1", 0), Catalog) as mock,
+):
+    if (
+        not __debug__
+        or not db.info.dbname.startswith("mymedia_test")
+        or db.execute("SELECT to_regclass('mymedia.library')").fetchone()[0]
+    ):
+        raise RuntimeError("Expected empty temporary database")
+    Thread(target=mock.serve_forever, daemon=True).start()
+    root = Path(tmp).resolve()
+    area = root / "media" / "movies"
+    area.mkdir(parents=True)
+    origin = area / "North.mp4"
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=s=160x90:d=2",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=duration=2",
+            "-c:v",
+            "libx264",
+            "-c:a",
+            "aac",
+            str(origin),
+        ],
+        check=True,
+    )
+    (area / "second").mkdir()
+    shutil.copyfile(origin, area / "second" / "North.mp4")
+    shutil.copyfile(origin, area / "South.mp4")
+    with server(root, 1, MYMEDIA_FIXTURE_PORT=str(mock.server_port)) as api:
+        api("Configure", dict(apply=True, serverName="合集", cacheGib=1))
+        api("Services", dict(action="save", provider="tmdb", secret="test"))
+        lib = api(
+            "CreateLibrary",
+            dict(
+                name="电影",
+                kind="movie",
+                roots=[str(area)],
+                provider="tmdb",
+                language="zh-CN",
+            ),
+        )["id"]
+        wait_for(api, "completed")
+        address = "/manage/collections/" + lib
+
+        def report():
+            return json.load(urlopen(api.base + address, timeout=5))
+
+        def change(action, expected=204, **fields):
+            req = Request(
+                api.base + address,
+                json.dumps(
+                    {"action": action, "revision": report()["revision"], **fields}
+                ).encode(),
+                {"Content-Type": "application/json"},
+            )
+            try:
+                assert urlopen(req, timeout=5).status == expected
+            except HTTPError as e:
+                assert e.code == expected, (e.code, e.read())
+
+        for _ in range(80):
+            groups = report()["groups"]
+            if groups and sum(len(i["versions"]) for i in groups[0]["items"]) == 3:
+                break
+            time.sleep(0.15)
+        assert len(groups) == 1, groups
+        g = groups[0]
+        assert (
+            g["owned"] == 2
+            and g["missing"] == 1
+            and g["summary"] == "海与天空"
+            and g["poster"].endswith("/p.jpg")
+            and g["backdrop"].endswith("/b.jpg")
+        ), g
+        assert len(g["queue"]) == 2 and len(g["items"][0]["versions"]) == 2
+        assert g["items"][-2]["future"] and not g["items"][-1]["date"]
+        keys = [i["key"] for i in g["items"]]
+        assert keys == ["tmdb:1", "tmdb:3", "tmdb:2", "tmdb:4","tmdb:5"]
+        gid = g["id"]
+        change("order", 400, id=gid, keys=keys[:2])
+        change("order", id=gid, keys=keys[::-1])
+        assert report()["groups"][0]["queue"] == g["queue"][::-1]
+        change("rename", id=gid, title="远航")
+        change("display", collapsed=False)
+        change("display", 400, collapsed=True, revision=0)
+        change("remove", id=gid, key=keys[1])
+        assert report()["groups"][0]["missing"] == 0
+        change("split", id=gid)
+        assert report()["groups"][0]["hidden"] and not report()["groups"][0]["queue"]
+        change("reset", id=gid)
+        assert report()["groups"][0] == g
+        change("create", 400, title=" ", items=g["queue"])
+        change("create", 400, title="其他", items=[lib])
+        change("create", title="自选", items=g["queue"][:1])
+
+        def manual():
+            return next(m for m in report()["groups"] if m["id"].startswith("manual:"))
+
+        mid = manual()["id"]
+        change("add", id=mid, items=g["queue"])
+        assert manual()["owned"] == 2
+        change("remove", id=mid, key="tmdb:1")
+        assert manual()["owned"] == 1
+        saved = report()
+        assert not saved["collapsed"]
+    with server(root, 1, MYMEDIA_FIXTURE_PORT=str(mock.server_port)) as api:
+        assert report() == saved
+        change("split", id=mid)
+        assert report()["groups"] == [g]
+        assert len(api("Catalog", dict(libraryId=lib))["items"]) == 3
+        if os.getenv("MYMEDIA_TEST_BROWSER"):
+            from playwright.sync_api import sync_playwright
+
+            with sync_playwright() as pw:
+                browser = pw.chromium.launch(channel="chrome", headless=True)
+                page = browser.new_page(viewport={"width": 1280, "height": 900})
+                page.set_default_timeout(6000)
+                save = collect_coverage(page, "movie-sets")
+                page.route("https://image.tmdb.org/**", lambda route: route.abort())
+                page.goto(api.base + "/catalog")
+                page.locator('[aria-label^="选择 "][type=checkbox]').first.check()
+
+                def click(label, index=0):
+                    page.get_by_role("button", name=label, exact=True).nth(index).click()
+
+                click("电影合集")
+                page.get_by_text("已收录 2 部 · 缺失 1 部").wait_for()
+                click("合并展示系列")
+                click("展开各部影片")
+                page.get_by_label("North 播放版本").select_option(index=1)
+                click("下移")
+                click("按上映时间")
+                click("按当前顺序保存播放列表")
+                page.get_by_text("已保存播放列表", exact=False).wait_for()
+                playlist = api("Shelf", dict(action="list"))["playlists"][0]
+                assert playlist["items"] == [g["items"][0]["versions"][1]["id"], g["queue"][1]]
+                click("移出", 1)
+                page.get_by_text("已收录 2 部 · 缺失 0 部").wait_for()
+                page.on("dialog", lambda dialog: dialog.accept("改名") if dialog.type=="prompt" else dialog.accept())
+                click("恢复自动合集")
+                page.get_by_text("已收录 2 部 · 缺失 1 部").wait_for()
+                click("重命名")
+                page.get_by_text("改名", exact=True).wait_for()
+                click("拆分合集")
+                page.get_by_text("已拆分", exact=True).wait_for()
+                click("恢复自动合集")
+                page.get_by_text("航行", exact=True).wait_for()
+                page.get_by_label("新合集名称").fill("手选")
+                click("用所选影片创建 (1)")
+                page.get_by_text("手选", exact=True).wait_for()
+                click("加入所选影片")
+                if save:
+                    save()
+                browser.close()
+        assert origin.exists()
+    mock.shutdown()
+    print("Movie sets OK")

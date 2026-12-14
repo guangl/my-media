@@ -10,6 +10,7 @@ use diesel_async::RunQueryDsl;
 use serde_json::{Value, json};
 
 pub mod changes;
+pub(crate) mod collections;
 pub(crate) mod inventory;
 mod order;
 
