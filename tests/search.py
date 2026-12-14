@@ -9,6 +9,7 @@ from urllib.request import urlopen
 
 import psycopg
 from harness import server, url, wait_for
+from search_mentions import check_quality
 
 
 def metric(key):
@@ -199,4 +200,5 @@ with psycopg.connect(url, autocommit=True) as db, tempfile.TemporaryDirectory() 
                 and metric("indexed_searches_total") >= 2
             )
             assert list(meta.parent.parent.glob("*.damaged-*"))
+            check_quality(db, library, synced, query)
     print("Search OK")

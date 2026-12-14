@@ -2,7 +2,7 @@
 
 ## Project Structure
 
-MyMedia is a single Rust service, a React administration UI and one Apple app for video, music, novels and comics. V1 focuses on managing and using local media. Keep local search separate from external resource discovery. Subscriptions, automatic acquisition and upgrades belong to later releases. During the transition, ANI-RSS hands off completed files through the filesystem.
+MyMedia is a single Rust service, a React administration UI and one Apple app. V1 focuses on managing and playing local video. Music, novel and comic indexing remains available for development regression tests. Keep local search separate from external resource discovery. Subscriptions, automatic acquisition and upgrades belong to later releases. During the transition, ANI-RSS hands off completed files through the filesystem.
 
 ### Adding a module
 
