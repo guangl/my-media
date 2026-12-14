@@ -138,6 +138,8 @@ message ServicesResponse {
 }
 
 message CatalogRequest {
+  // AND-combined catalog conditions, one value per key.
+  repeated FieldValue criteria = 12;
   // Explicit opt-in. Requires a search term, no library ID, and relevance order.
   bool all_libraries = 10;
   // Empty, work, person, character or episode.

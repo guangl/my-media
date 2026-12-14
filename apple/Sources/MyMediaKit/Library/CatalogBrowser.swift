@@ -6,6 +6,7 @@ struct CatalogQuery: Hashable {
   let filter: String
   var allLibraries = false
   var group = ""
+  var rules = CatalogRules()
 
   func request(after cursor: String) -> Mymedia_V1_CatalogRequest {
     var request = Mymedia_V1_CatalogRequest()
@@ -13,6 +14,15 @@ struct CatalogQuery: Hashable {
     request.libraryID = allLibraries ? "" : library
     request.allLibraries = allLibraries
     request.searchGroup = group
+    if !allLibraries {
+      if group.isEmpty { request.sort = rules.order }
+      request.criteria = rules.values.keys.sorted().map { key in
+        var field = Mymedia_V1_FieldValue()
+        field.key = key
+        field.value = rules[key]
+        return field
+      }
+    }
     request.query = search
     request.filter = filter
     request.after = cursor
@@ -51,6 +61,8 @@ struct CatalogBrowser: View {
   let client: PlaybackClient
   let kind: String
   let query: CatalogQuery
+  var smartList = false
+  @Environment(\.scenePhase) private var scenePhase
   @AppStorage("catalogGrid") private var grid = true
   @State private var pages = CatalogPages()
   @State private var failed = false
@@ -108,6 +120,16 @@ struct CatalogBrowser: View {
         }.id(pages.cursor)
       }
     }
+    .task(id: smartList && scenePhase == .active && pages.number == 1 && !loading && !failed) {
+      guard smartList, scenePhase == .active, pages.number == 1, !loading, !failed else { return }
+      await refreshSmartList {
+        let request = query.request(after: "")
+        let page = try await StatusClient.client(client.address).catalog(request: request).result
+          .get()
+        try Task.checkCancellation()
+        if pages.number == 1 && !loading { pages.receive(page) }
+      }
+    }
     .task(id: [pages.number, retry]) {
       guard loading else { return }
       do {
@@ -151,5 +173,23 @@ struct CatalogBrowser: View {
           .font(.caption).foregroundStyle(.secondary).lineLimit(2)
       }
     }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+  }
+}
+
+/// Keep the last good page visible across temporary network failures.
+@MainActor
+func refreshSmartList(every interval: Duration = .seconds(30), update: () async throws -> Void)
+  async
+{
+  while !Task.isCancelled {
+    do {
+      try await Task.sleep(for: interval)
+      try Task.checkCancellation()
+      try await update()
+    } catch is CancellationError {
+      return
+    } catch {
+      continue
+    }
   }
 }

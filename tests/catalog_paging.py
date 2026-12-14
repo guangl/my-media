@@ -93,10 +93,10 @@ with (
             )
             assert not last.get("next")
         sql = (repo / "server/app/src/catalog/page.sql").read_text()
-        db.execute("PREPARE cards(text,text,text,text,text,text,text[],text,text) AS " + sql)
+        db.execute("PREPARE cards(text,text,text,text,text,text,text[],text,text,text) AS " + sql)
         for cursor, title in [("", ""), (after, ""), ("", "天空9")]:
             plan = db.execute(
-                "EXPLAIN (ANALYZE,BUFFERS) EXECUTE cards(%s,%s,%s,'',%s,'',NULL,'','')",
+                "EXPLAIN (ANALYZE,BUFFERS) EXECUTE cards(%s,%s,%s,'',%s,'',NULL,'','','{}')",
                 (library, cursor, title, title),
                 prepare=False,
             )

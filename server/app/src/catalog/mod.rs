@@ -56,11 +56,45 @@ struct Stats {
     pending: i32,
 }
 
+fn criteria(r: &CatalogRequest) -> Result<String> {
+    let mut rules = serde_json::Map::new();
+    for field in &r.criteria {
+        let v = field.value.trim();
+        let valid = match field.key.as_str() {
+            "year" => v.len() == 4 && v.bytes().all(|b| b.is_ascii_digit()),
+            "decade" => v.len() == 4 && v.ends_with('0') && v.bytes().all(|b| b.is_ascii_digit()),
+            "watch" => matches!(v, "watched" | "new" | "progress"),
+            "status" => matches!(v, "ended" | "ongoing"),
+            "minRating" | "maxRating" => v.parse::<f64>().is_ok_and(|n| (0.0..=10.0).contains(&n)),
+            "genres" | "tags" | "companies" | "actors" | "directors" | "voices" | "provider"
+            | "technical" => true,
+            _ => false,
+        };
+        if !valid
+            || v.is_empty()
+            || v.len() > 256
+            || v.contains('\0')
+            || !r.contents_id.is_empty()
+            || rules.insert(field.key.clone(), json!(v)).is_some()
+        {
+            return Err(invalid("请检查筛选条件"));
+        }
+    }
+    if let (Some(low), Some(high)) = (rules.get("minRating"), rules.get("maxRating"))
+        && low.as_str().and_then(|v| v.parse::<f64>().ok())
+            > high.as_str().and_then(|v| v.parse::<f64>().ok())
+    {
+        return Err(invalid("最低评分不能超过最高评分"));
+    }
+    Ok(Value::Object(rules).to_string())
+}
+
 pub async fn list(
     pool: &db::Db,
     search: &crate::search::Search,
     r: CatalogRequest,
 ) -> Result<CatalogResponse> {
+    let rules = criteria(&r)?;
     let query = r.query.trim();
     if r.all_libraries {
         if !r.library_id.is_empty()
@@ -151,6 +185,7 @@ pub async fn list(
         .bind::<Nullable<Array<Text>>, _>(candidates)
         .bind::<Text, _>(&r.search_group)
         .bind::<Text, _>(crate::search::folded_query(query))
+        .bind::<Text, _>(rules)
         .load::<Item>(&mut c)
         .await
         .map_err(offline)?;

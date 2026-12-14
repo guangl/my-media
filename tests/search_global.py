@@ -56,7 +56,35 @@ def check_global(api, db, root, synced, first, target):
         {"allLibraries": True, "query": "孩子", "searchGroup": "invalid"},
     ):
         api("Catalog", invalid, 400)
+    check_rules(api, db, other, rows)
     db.execute("UPDATE mymedia.catalog SET removed=true WHERE library_id=%s", (other,))
     synced()
     assert len(rows("孩子")) == 61
     print("Global search OK: scope, ranking, fields, grouping, pagination and removal")
+
+
+def check_rules(api, db, library, rows):
+    db.execute("""UPDATE mymedia.catalog SET fields=fields||jsonb_build_object(
+        'status','Ended','genres','动画,冒险','rating',CASE path
+        WHEN 'film-1' THEN 'N/A' ELSE '8.4' END) WHERE library_id=%s""", (library,))
+    request = dict(decade="2020", year="2025", genres="动画", provider="local",
+                   actors="香菜", minRating="8", maxRating="8.5", status="ended")
+
+    def criteria(**values):
+        return [dict(key=k, value=v) for k, v in values.items()]
+
+    def selected(watch):
+        return rows("孩子", criteria=criteria(**request, watch=watch))
+
+    assert len(selected("new")) == 109
+    assert not rows("孩子", criteria=criteria(minRating="9", year="2025", actors="香菜", status="ended"))
+    db.execute("""INSERT INTO mymedia.resume(watch_key,item_id,started,position,watched)
+        SELECT mymedia.watch_key(library_id,path),id,now(),42,path='film-3'
+        FROM mymedia.catalog WHERE library_id=%s AND path IN ('film-2','film-3')""", (library,))
+    assert len(selected("new")) == 107
+    assert [r["path"] for r in selected("progress")] == ["film-2"]
+    assert [r["path"] for r in selected("watched")] == ["film-3"]
+    for rules in [criteria(minRating="NaN"), criteria(year="abc"), criteria(watch="other"),
+                  criteria(minRating="8", maxRating="3"), criteria(foo="1"), criteria(year="2025") * 2]:
+        api("Catalog", dict(libraryId=library, criteria=rules), 400)
+    print("Combined filters OK")

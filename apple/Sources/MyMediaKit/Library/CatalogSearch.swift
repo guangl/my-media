@@ -29,16 +29,22 @@ struct CatalogSearch: View {
   let libraries: [Mymedia_V1_Library]
   @Binding var library: String
   let search: String
-  @State private var filter = ""
+  @State private var lists = LibraryLists()
+  @State private var globalState = ""
+  @State private var editing = false
+  @State private var refresh = UUID()
+  private var storageKey: String { LibraryLists.key(client.address, library) }
   @State private var global = true
   @State private var group = ""
 
   var body: some View {
     let term = search.trimmingCharacters(in: .whitespacesAndNewlines)
     let all = global && !term.isEmpty
+    let filter = all ? $globalState : $lists.current.state
     let query = CatalogQuery(
-      library: library, search: term, filter: filter,
-      allLibraries: all, group: term.isEmpty ? "" : group)
+      library: library, search: term, filter: filter.wrappedValue,
+      allLibraries: all, group: term.isEmpty ? "" : group,
+      rules: all ? CatalogRules() : lists.current)
     HStack {
       if !term.isEmpty {
         Picker("搜索范围", selection: $global) {
@@ -52,7 +58,16 @@ struct CatalogSearch: View {
         }
       }
       Spacer()
-      Picker("状态", selection: $filter) {
+      if !all {
+        Button(
+          "筛选与智能列表",
+          systemImage: lists.current == CatalogRules()
+            ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill"
+        ) {
+          editing = true
+        }.labelStyle(.iconOnly)
+      }
+      Picker("状态", selection: filter) {
         Text("全部状态").tag("")
         if all || ["music", "novel", "comic"].contains(selected.kind) {
           Text("已索引").tag("indexed")
@@ -66,8 +81,11 @@ struct CatalogSearch: View {
         Text("异常").tag("error")
       }
     }.pickerStyle(.menu).labelsHidden().padding(.horizontal)
-      .onChange(of: library) { filter = "" }
-      .onChange(of: all) { filter = "" }
+      .onChange(of: storageKey, initial: true) { lists = LibraryLists.read(storageKey) }
+      .onChange(of: lists) { lists.write(storageKey) }
+      .sheet(
+        isPresented: $editing, onDismiss: { refresh = UUID() },
+        content: { CatalogFilters(lists: $lists) })
     if !term.isEmpty {
       Picker("结果分类", selection: $group) {
         Text("全部").tag("")
@@ -77,8 +95,11 @@ struct CatalogSearch: View {
         Text("分集").tag("episode")
       }.pickerStyle(.segmented).padding(.horizontal)
     }
-    CatalogBrowser(client: client, kind: selected.kind, query: query)
-      .id(query)
+    CatalogBrowser(
+      client: client, kind: selected.kind, query: query,
+      smartList: term.isEmpty && !editing && lists.saved.values.contains(lists.current)
+    )
+    .id(query).id(refresh)
   }
 }
 

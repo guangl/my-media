@@ -445,6 +445,9 @@ nonisolated struct Mymedia_V1_CatalogRequest: Sendable {
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
+  /// AND-combined catalog conditions, one value per key.
+  var criteria: [Mymedia_V1_FieldValue] = []
+
   /// Explicit opt-in. Requires a search term, no library ID, and relevance order.
   var allLibraries: Bool = false
 
@@ -2076,7 +2079,7 @@ nonisolated extension Mymedia_V1_ServicesResponse: SwiftProtobuf.Message, SwiftP
 
 nonisolated extension Mymedia_V1_CatalogRequest: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   static let protoMessageName: String = _protobuf_package + ".CatalogRequest"
-  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}library_id\0\u{1}after\0\u{1}filter\0\u{1}query\0\u{3}contents_id\0\u{1}offset\0\u{3}skip_stats\0\u{3}exact_series\0\u{1}sort\0\u{3}all_libraries\0\u{3}search_group\0")
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}library_id\0\u{1}after\0\u{1}filter\0\u{1}query\0\u{3}contents_id\0\u{1}offset\0\u{3}skip_stats\0\u{3}exact_series\0\u{1}sort\0\u{3}all_libraries\0\u{3}search_group\0\u{1}criteria\0")
 
   mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -2095,6 +2098,7 @@ nonisolated extension Mymedia_V1_CatalogRequest: SwiftProtobuf.Message, SwiftPro
       case 9: try { try decoder.decodeSingularStringField(value: &self.sort) }()
       case 10: try { try decoder.decodeSingularBoolField(value: &self.allLibraries) }()
       case 11: try { try decoder.decodeSingularStringField(value: &self.searchGroup) }()
+      case 12: try { try decoder.decodeRepeatedMessageField(value: &self.criteria) }()
       default: break
       }
     }
@@ -2134,10 +2138,14 @@ nonisolated extension Mymedia_V1_CatalogRequest: SwiftProtobuf.Message, SwiftPro
     if !self.searchGroup.isEmpty {
       try visitor.visitSingularStringField(value: self.searchGroup, fieldNumber: 11)
     }
+    if !self.criteria.isEmpty {
+      try visitor.visitRepeatedMessageField(value: self.criteria, fieldNumber: 12)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
   static func ==(lhs: Mymedia_V1_CatalogRequest, rhs: Mymedia_V1_CatalogRequest) -> Bool {
+    if lhs.criteria != rhs.criteria {return false}
     if lhs.allLibraries != rhs.allLibraries {return false}
     if lhs.searchGroup != rhs.searchGroup {return false}
     if lhs.sort != rhs.sort {return false}

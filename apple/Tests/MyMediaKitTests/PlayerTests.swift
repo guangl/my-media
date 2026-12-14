@@ -217,6 +217,15 @@
       CatalogSearch(
         client: client, selected: source, libraries: libraries,
         library: .constant(source.id), search: search.search))
+    let rules = CatalogRules(values: ["watch": "new", "minRating": "8"])
+    let saved = LibraryLists(current: rules, saved: ["高分未看": rules])
+    try await render(CatalogFilters(lists: .constant(saved)))
+    let filtered = CatalogQuery(library: source.id, search: "Orbit", filter: "", rules: rules)
+    let missingRating = try await StatusClient.client(address).catalog(
+      request: filtered.request(after: "")
+    )
+    .result.get()
+    #expect(missingRating.items.isEmpty)
     try await render(Thumbnail(client: client, clip: clip))
     try await render(ClipDetail(client: client, library: query.libraryID, clip: clip))
     try await render(HistoryView(client: client))

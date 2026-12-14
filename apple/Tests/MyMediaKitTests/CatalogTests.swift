@@ -112,3 +112,51 @@ import Testing
   history.clear()
   #expect(history.values.isEmpty && other.values == ["星河"])
 }
+
+@Test func libraryRulesPersistAndStayScoped() throws {
+  let suite = UUID().uuidString
+  let store = try #require(UserDefaults(suiteName: suite))
+  defer { store.removePersistentDomain(forName: suite) }
+  let key = LibraryLists.key("server", "animation")
+  var rules = CatalogRules()
+  rules["year"] = "今年"
+  #expect(!rules.valid)
+  rules["year"] = ""
+  rules["minRating"] = "8"
+  rules["maxRating"] = "5"
+  #expect(!rules.valid)
+  rules["maxRating"] = ""
+  rules["watch"] = "new"
+  rules["status"] = "ended"
+  rules.order = "path_desc"
+  #expect(rules.valid)
+  let lists = LibraryLists(current: rules, saved: ["高分未看": rules])
+  lists.write(key, to: store)
+  #expect(LibraryLists.read(key, from: store) == lists)
+  #expect(LibraryLists.read(LibraryLists.key("server", "movie"), from: store) == LibraryLists())
+  #expect(LibraryLists.read(LibraryLists.key("other", "animation"), from: store) == LibraryLists())
+  var query = CatalogQuery(library: "animation", search: "故事", filter: "", rules: rules)
+  let page = query.request(after: "a")
+  #expect(page.criteria.map(\.key) == ["minRating", "status", "watch"])
+  #expect(page.sort == "path_desc")
+  query.group = "work"
+  #expect(query.request(after: "").sort.isEmpty)
+  query.allLibraries = true
+  #expect(query.request(after: "").criteria.isEmpty)
+}
+
+@Test @MainActor func smartListRetriesAndStopsOnCancellation() async {
+  var calls = 0
+  await refreshSmartList(every: .milliseconds(1)) {
+    calls += 1
+    if calls == 1 { throw URLError(.networkConnectionLost) }
+    throw CancellationError()
+  }
+  #expect(calls == 2)
+  let task = Task { @MainActor in
+    await refreshSmartList { calls += 1 }
+  }
+  task.cancel()
+  await task.value
+  #expect(calls == 2)
+}

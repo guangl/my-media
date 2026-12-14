@@ -6,6 +6,24 @@ WITH items AS NOT MATERIALIZED (
           WHEN l.kind IN ('music','novel','comic') THEN 'indexed'
           WHEN c.external_id='' THEN 'review' ELSE 'ready' END AS state
         FROM mymedia.catalog c JOIN mymedia.library l ON l.id=c.library_id WHERE NOT removed AND ($1='' OR library_id=NULLIF($1,'')::uuid)
+        AND (NOT ($10::jsonb ? 'watch') OR COALESCE(
+          (SELECT CASE WHEN r.watched THEN 'watched' WHEN r.position>0 THEN 'progress' ELSE 'new' END
+            FROM mymedia.resume r WHERE r.watch_key=mymedia.watch_key(c.library_id,c.path)), 'new')=$10::jsonb->>'watch')
+        AND ($10::jsonb='{}' OR NOT EXISTS (
+          SELECT 1 FROM jsonb_each_text($10::jsonb) f WHERE (CASE f.key
+            WHEN 'watch' THEN true
+            WHEN 'year' THEN coalesce(nullif(c.year,''),left(c.fields->>'date',4))=f.value
+            WHEN 'decade' THEN left(coalesce(nullif(c.year,''),c.fields->>'date'),3)=left(f.value,3)
+            WHEN 'provider' THEN c.provider=f.value
+            WHEN 'technical' THEN strpos(lower(c.technical),lower(f.value))>0
+            WHEN 'status' THEN CASE f.value
+              WHEN 'ended' THEN lower(c.fields->>'status') IN ('ended','已完结','完结','finished')
+              ELSE lower(c.fields->>'status') IN ('returning series','running','in production','连载中','播出中') END
+            WHEN 'minRating' THEN CASE WHEN c.fields->>'rating' ~ '^[0-9]{1,2}([.][0-9]{1,16})?$'
+              THEN (c.fields->>'rating')::float8 BETWEEN f.value::float8 AND 10 END
+            WHEN 'maxRating' THEN CASE WHEN c.fields->>'rating' ~ '^[0-9]{1,2}([.][0-9]{1,16})?$'
+              THEN (c.fields->>'rating')::float8<=f.value::float8 END
+            ELSE strpos(lower(c.fields->>f.key),lower(f.value))>0 END) IS NOT TRUE))
         AND ($5='' OR c.series=$5)
         AND ($7::text[] IS NULL OR c.id=ANY($7::text[]::uuid[]))
         AND ($7::text[] IS NOT NULL OR $3='' OR $3=$5 OR strpos(lower(c.path||' '||c.series||' '||c.fields::text||' '||c.external_id),lower($3))>0)
