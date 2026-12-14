@@ -39,10 +39,24 @@ import Testing
   #expect(animated.image(at: 12.125)?.width == 1)
   #expect(animated.image(at: 12.25) == nil)
   let full = Array(repeating: png, count: 128).reduce(Data(), +)
-  #expect(try SubtitleWindow.splitPNG(full, limit: 128).count == 128)
+  let mime = "application/x-mymedia-ass-png"
+  let ass = try SubtitleWindow.decode(full, mime: mime, start: 12)
+  #expect(ass.fps == 8 && ass.frames.count == 128)
+  #expect(ass.image(at: 27.99)?.width == 1)
+  #expect(ass.image(at: 28) == nil)
+  let pgs = try SubtitleWindow.decode(png, mime: "application/octet-stream", start: 0)
+  #expect(pgs.fps == 2 && pgs.frames == [png])
+  #expect(throws: URLError.self) { try SubtitleWindow.decode(png, mime: mime, start: 0) }
+  #expect(throws: URLError.self) { try SubtitleWindow.decode(png, mime: nil, start: 0) }
   #expect(throws: URLError.self) { try SubtitleWindow.splitPNG(full + png, limit: 128) }
   #expect(throws: URLError.self) { try SubtitleWindow.splitPNG(png.dropLast()) }
   #expect(throws: URLError.self) {
     try SubtitleWindow.splitPNG(Array(repeating: png, count: 33).reduce(Data(), +))
   }
+}
+
+@Test func webVTTKeepsLineBreaksButDropsTheFinalRecordTerminator() throws {
+  let data = Data("WEBVTT\r\n\r\n00:01.000 --> 00:04.000\r\n上\r\n下\r\n".utf8)
+  let window = try SubtitleWindow.decode(data, mime: "text/vtt", start: 12)
+  #expect(window.text(at: 14) == "上\n下")
 }

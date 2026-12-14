@@ -22,3 +22,66 @@ fn handles_single_media_ranges() {
         assert_eq!(range(input, 8), expected);
     }
 }
+
+#[tokio::test]
+async fn rejects_invalid_and_truncated_mp4_initialization_boxes() {
+    for bytes in [
+        &b"\0\0\0\x08moov"[..],
+        b"\0\0\0\x07ftyp",
+        b"\0\x10\0\x01ftyp",
+        b"\0\0\0\x08ftyp\0\0\0\x09moov",
+        b"\0\0\0\x08ftyp\0\0\0\x08moof",
+    ] {
+        assert!(super::read_init(&mut &bytes[..]).await.is_err());
+    }
+}
+
+#[tokio::test]
+async fn subtitle_headers_distinguish_bitmap_styled_text_and_unavailable_tracks() {
+    use axum::http::{StatusCode, header};
+    let session = super::Session {
+        id: String::new(),
+        path: String::new(),
+        fp: String::new(),
+        mode: "direct".into(),
+        audio: 0,
+        subtitles: [
+            "hdmv_pgs_subtitle",
+            "dvd_subtitle",
+            "ssa",
+            "subrip",
+            "unknown",
+        ]
+        .map(String::from)
+        .into(),
+        duration: 16.,
+        fmp4: false,
+        points: vec![],
+        clusters: None,
+        canvas: (1920, 1080),
+        preview: 0.into(),
+    };
+    for (resource, expected) in [
+        ("0-0", "application/octet-stream"),
+        ("1-0", "application/octet-stream"),
+        ("2-0", "application/x-mymedia-ass-png"),
+        ("3-15", "text/vtt; charset=utf-8"),
+    ] {
+        let response = super::subtitles::deliver(&session, resource, true)
+            .await
+            .unwrap();
+        assert_eq!(response.headers()[header::CONTENT_TYPE], expected);
+    }
+    for (resource, status) in [
+        ("4-0", StatusCode::UNSUPPORTED_MEDIA_TYPE),
+        ("3-16", StatusCode::NOT_FOUND),
+        ("0", StatusCode::NOT_FOUND),
+    ] {
+        assert_eq!(
+            super::subtitles::deliver(&session, resource, true)
+                .await
+                .unwrap_err(),
+            status
+        );
+    }
+}

@@ -28,15 +28,19 @@ struct SubtitleWindow: Sendable {
     guard (response as? HTTPURLResponse)?.statusCode == 200, data.count <= 8 * 1024 * 1024 else {
       throw URLError(.badServerResponse)
     }
-    if response.mimeType == "text/vtt" {
+    return try decode(data, mime: response.mimeType, start: start)
+  }
+
+  static func decode(_ data: Data, mime: String?, start: Int) throws -> Self {
+    if mime == "text/vtt" {
       return Self(start: start, cues: parse(String(decoding: data, as: UTF8.self)), frames: [])
     }
-    if response.mimeType == "application/x-mymedia-ass-png" {
+    if mime == "application/x-mymedia-ass-png" {
       let frames = try splitPNG(data, limit: 128)
       guard frames.count == 128 else { throw URLError(.cannotDecodeContentData) }
       return Self(start: start, cues: [], frames: frames, fps: 8)
     }
-    guard response.mimeType == "application/octet-stream" else {
+    guard mime == "application/octet-stream" else {
       throw URLError(.cannotDecodeContentData)
     }
     return Self(start: start, cues: [], frames: try splitPNG(data))
@@ -50,7 +54,7 @@ struct SubtitleWindow: Sendable {
     }
     return vtt.replacingOccurrences(of: "\r", with: "").components(separatedBy: "\n\n").compactMap {
       block in
-      let lines = block.components(separatedBy: "\n")
+      let lines = block.trimmingCharacters(in: .newlines).components(separatedBy: "\n")
       guard let index = lines.firstIndex(where: { $0.contains(" --> ") }) else { return nil }
       let times = lines[index].components(separatedBy: " --> ")
       guard times.count == 2, let from = seconds(times[0]), let to = seconds(times[1]), from < to

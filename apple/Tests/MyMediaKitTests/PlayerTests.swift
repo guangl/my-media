@@ -115,6 +115,59 @@
       screen.options, snapshot: ProcessInfo.processInfo.environment["MYMEDIA_OPTIONS_SCREENSHOT"])
   }
 
+  @Test(.enabled(if: ProcessInfo.processInfo.environment["MYMEDIA_ALT"] != nil))
+  @MainActor func switchAudioAndLoadNativeSubtitles() async throws {
+    let env = ProcessInfo.processInfo.environment
+    let client = PlaybackClient(address: try #require(env["MYMEDIA_PLAYBACK_URL"]))
+    let model = PlayerModel(client: client)
+    defer { model.close() }
+    var clip = Clip()
+    clip.id = try #require(env["MYMEDIA_ALT"])
+    await model.open(clip, preload: true)
+    let original = try #require(model.info)
+    model.track("sid", value: "1")
+    model.track("aid", value: "1")
+    #expect(model.subtitle == "1" && model.audio == "1")
+    model.mpv = nil
+    model.engine = "apple"
+    model.native.volume = 0
+    model.track("aid", value: "no")
+    #expect(model.native.isMuted)
+    model.track("aid", value: "2")
+    #expect(model.switchingAudio)
+    model.track("aid", value: "1")
+    try await waitForSwitch(model)
+    let session = try #require(model.info)
+    #expect(session.session != original.session)
+    #expect(model.audio == "2" && !model.native.isMuted && model.trackError.isEmpty)
+    let url = try client.mediaURL(session)
+    let window = try await SubtitleWindow.load(url: url, track: 0, start: 0)
+    #expect(window.text(at: 2) == "字幕测试")
+    #expect(window.text(at: 7).isEmpty)
+    await #expect(throws: URLError.self) {
+      try await SubtitleWindow.load(url: url, track: 99, start: 0)
+    }
+    model.current = 2
+    let screen = PlayerScreen(client: client, clip: clip, episodes: [], mode: "auto", model: model)
+    try await render(screen.screen)
+    model.track("aid", value: "99")
+    try await waitForSwitch(model)
+    #expect(!model.trackError.isEmpty)
+    #expect(model.info?.session == session.session && model.audio == "2")
+    model.track("aid", value: "1")
+    try await waitForSwitch(model)
+    #expect(model.audio == "1" && model.trackError.isEmpty)
+    model.track("sid", value: "no")
+    #expect(model.subtitle == "no")
+  }
+
+  @MainActor private func waitForSwitch(_ model: PlayerModel) async throws {
+    for _ in 0..<200 where model.switchingAudio {
+      try await Task.sleep(for: .milliseconds(25))
+    }
+    try #require(!model.switchingAudio)
+  }
+
   @MainActor private func render(_ view: some View, snapshot: String? = nil) async throws {
     let host = NSHostingView(rootView: view.frame(width: 960, height: 800))
     host.frame = NSRect(x: 0, y: 0, width: 960, height: 800)
