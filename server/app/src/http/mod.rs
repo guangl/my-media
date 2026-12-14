@@ -1,4 +1,4 @@
-use crate::{System, db, metrics};
+use crate::{System, db, metrics, playback};
 use axum::response::IntoResponse;
 use axum::{Router, extract::Request, http::StatusCode, middleware::Next, routing::get};
 use std::env;
@@ -38,6 +38,7 @@ pub async fn router(system: Arc<System>) -> std::io::Result<Router> {
             "/images/catalog",
             ServeDir::new(db::data().join("images/catalog")),
         )
+        .route("/play/{token}/{resource}", get(playback::deliver))
         .route("/metrics", get(metrics::render))
         .route("/healthz", get(|| async { "ok" }))
         .route_service("/mymedia.v1.SystemService/{method}", rpc)

@@ -126,7 +126,7 @@ pub(super) struct File {
     pub(super) bytes: u64,
 }
 
-fn version(m: &std::fs::Metadata) -> String {
+pub fn version(m: &std::fs::Metadata) -> String {
     format!(
         "{}:{}:{}:{}:{}:{}:{}",
         m.dev(),

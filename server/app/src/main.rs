@@ -10,11 +10,13 @@ mod jobs;
 mod library;
 mod metadata;
 mod metrics;
+mod playback;
 mod rpc;
 mod scanner;
 mod schedule;
 mod services;
 mod system;
+mod viewing;
 
 connectrpc::include_generated!();
 

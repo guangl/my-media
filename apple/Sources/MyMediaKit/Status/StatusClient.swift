@@ -2,7 +2,7 @@ import Connect
 import Foundation
 
 public enum StatusClient {
-  private static func client(_ address: String, streaming: Bool = false) throws
+  static func client(_ address: String, streaming: Bool = false) throws
     -> Mymedia_V1_SystemServiceClient
   {
     guard let base = URL(string: address),

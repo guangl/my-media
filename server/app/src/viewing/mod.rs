@@ -1,0 +1,122 @@
+use crate::{
+    db,
+    db::{Result, invalid, offline},
+    mymedia::v1::{WatchStateRequest, WatchStateResponse},
+};
+use diesel::{
+    QueryableByName, sql_query,
+    sql_types::{Array, BigInt, Bool, Double, Text},
+};
+use diesel_async::RunQueryDsl;
+
+#[derive(QueryableByName)]
+pub struct Data {
+    #[diesel(sql_type=Text)]
+    pub data: String,
+}
+
+pub async fn handle(pool: &db::Db, r: WatchStateRequest) -> Result<WatchStateResponse> {
+    let mut c = db::connection(pool).await?;
+    let mut reply = WatchStateResponse::default();
+    match r.action.as_str() {
+        "progress" => {
+            if r.sequence == 0
+                || ![r.position, r.elapsed, r.speed]
+                    .iter()
+                    .all(|x| x.is_finite() && *x >= 0.)
+                || r.elapsed > 604800.
+                || r.speed != 0. && !(0.5..=2.).contains(&r.speed)
+                || r.audio.len() + r.subtitle.len() > 128
+            {
+                return Err(invalid("无效的播放位置、时长或速度"));
+            }
+            // One cumulative snapshot per session. Delayed retries may complete
+            // older history entries but never replace a newer session's resume.
+            let out=sql_query("WITH saved AS (
+              UPDATE mymedia.play_session SET sequence=$2,position=least(duration,$3),elapsed=greatest(elapsed,$4),
+               watched=$5,speed=coalesce(nullif($6,0),1),audio=$7,subtitle=$8,updated=now()
+               WHERE id=$1::uuid AND sequence<$2 AND item_id IS NOT NULL RETURNING *
+            ), applied AS (
+              INSERT INTO mymedia.resume AS r(watch_key,item_id,session,started,position,watched,speed,audio,subtitle)
+              SELECT watch_key,item_id,id,started_at,position,watched,speed,audio,subtitle FROM saved
+              ON CONFLICT(watch_key) DO UPDATE SET item_id=excluded.item_id,session=excluded.session,
+              position=excluded.position,started=excluded.started,watched=excluded.watched,updated=now(),
+              speed=excluded.speed,audio=excluded.audio,subtitle=excluded.subtitle
+              WHERE r.started<=excluded.started
+            ) SELECT (SELECT count(*) FROM saved)::text AS data FROM mymedia.play_session WHERE id=$1::uuid")
+             .bind::<Text,_>(&r.session).bind::<BigInt,_>(i64::from(r.sequence)).bind::<Double,_>(r.position)
+             .bind::<Double,_>(r.elapsed).bind::<Bool,_>(r.watched).bind::<Double,_>(r.speed)
+             .bind::<Text,_>(&r.audio).bind::<Text,_>(&r.subtitle)
+             .load::<Data>(&mut c).await.map_err(offline)?;
+            reply.affected = out
+                .as_slice()
+                .first()
+                .ok_or_else(|| invalid("播放会话不存在"))?
+                .data
+                .parse()
+                .unwrap_or_default();
+        }
+        "mark" => {
+            if !matches!(r.scope.as_str(), "item" | "season" | "series" | "before") {
+                return Err(invalid("请选择集、季或整剧"));
+            }
+            reply.affected=sql_query("INSERT INTO mymedia.resume(watch_key,item_id,started,watched)
+              SELECT DISTINCT ON (mymedia.watch_key(c.library_id,c.path)) mymedia.watch_key(c.library_id,c.path),c.id,now(),$3
+              FROM mymedia.catalog c JOIN mymedia.catalog s ON s.library_id=c.library_id AND s.id=$1::uuid
+              WHERE NOT c.removed AND NOT s.removed AND
+              (($2='item' AND c.id=s.id) OR (c.series=s.series AND c.year=s.year AND
+              ($2='series' OR ($2='season' AND c.season=s.season) OR
+               ($2='before' AND (nullif(c.season,'')::int,nullif(c.episode,'')::int)<(nullif(s.season,'')::int,nullif(s.episode,'')::int)))))
+              ON CONFLICT(watch_key) DO UPDATE SET started=now(),updated=now(),watched=excluded.watched,position=0,session=NULL")
+             .bind::<Text,_>(&r.item_id).bind::<Text,_>(&r.scope).bind::<Bool,_>(r.watched)
+             .execute(&mut c).await.map_err(offline)? as u32;
+        }
+        "remove" => {
+            if r.sessions.is_empty() || r.sessions.len() > 100 {
+                return Err(invalid("请选择 1 到 100 条观看记录"));
+            }
+            reply.affected = sql_query(
+                "UPDATE mymedia.play_session SET hidden=true WHERE id::text=ANY($1) AND NOT hidden",
+            )
+            .bind::<Array<Text>, _>(r.sessions)
+            .execute(&mut c)
+            .await
+            .map_err(offline)? as u32;
+        }
+        "history" | "resume" => {
+            if r.action == "resume" && r.item_id.is_empty() {
+                return Err(invalid("请选择条目"));
+            }
+            let row=sql_query("WITH target AS (
+                SELECT mymedia.watch_key(library_id,path) AS key FROM mymedia.catalog WHERE id=nullif($1,'')::uuid
+              ), history AS (
+                SELECT * FROM mymedia.play_session WHERE sequence>0 AND NOT hidden
+                AND ($1='' OR watch_key=(SELECT key FROM target))
+              ), page AS (
+                SELECT id,item_id,started_at,updated,position,duration,elapsed,device,watched,speed,audio,subtitle FROM history
+                WHERE $2='history' AND ($3='' OR (started_at,id)<(SELECT started_at,id FROM mymedia.play_session WHERE id=nullif($3,'')::uuid))
+                ORDER BY started_at DESC,id DESC LIMIT 51
+              ), items AS (
+                SELECT * FROM page UNION ALL
+                SELECT r.session,r.item_id,r.started,r.updated,r.position,coalesce(s.duration,0),0,'',r.watched,r.speed,r.audio,r.subtitle
+                FROM mymedia.resume r LEFT JOIN mymedia.play_session s ON s.id=r.session
+                WHERE $2='resume' AND r.watch_key=(SELECT key FROM target)
+              ) SELECT jsonb_build_object('count',count(*),'elapsed',coalesce(sum(elapsed),0),
+                'first',coalesce(min(started_at)::text,''),'latest',coalesce(max(updated)::text,''),
+                'records',coalesce((SELECT jsonb_agg(jsonb_build_object('session',coalesce(i.id::text,''),'itemId',i.item_id,
+                  'title',coalesce(nullif(c.fields->>'title',''),c.series)||CASE WHEN c.episode<>'' THEN ' S'||c.season||'E'||c.episode ELSE '' END,
+                  'started',i.started_at::text,'updated',i.updated::text,'position',i.position,'duration',i.duration,
+                  'elapsed',i.elapsed,'device',i.device,'watched',i.watched,'speed',i.speed,'audio',i.audio,'subtitle',i.subtitle)
+                  ORDER BY i.started_at DESC,i.id DESC) FROM items i JOIN mymedia.catalog c ON c.id=i.item_id),'[]'))::text AS data FROM history")
+              .bind::<Text,_>(&r.item_id).bind::<Text,_>(&r.action).bind::<Text,_>(&r.after)
+              .get_result::<Data>(&mut c).await.map_err(offline)?;
+            reply = serde_json::from_str(&row.data).map_err(offline)?;
+            if reply.records.len() > 50 {
+                reply.records.truncate(50);
+                reply.next = reply.records[49].session.clone();
+            }
+        }
+        _ => return Err(invalid("未知观看操作")),
+    }
+    Ok(reply)
+}

@@ -3,12 +3,14 @@ use crate::mymedia::v1::{
     ChangeItemsResponse, CheckPathsRequest, CheckPathsResponse, ConfigureRequest,
     ConfigureResponse, CreateLibraryRequest, CreateLibraryResponse, GetStatusRequest,
     GetStatusResponse, ListLibrariesRequest, ListLibrariesResponse, ListTasksRequest,
-    ListTasksResponse, ManageTaskRequest, ManageTaskResponse, ScanRulesRequest, ScanRulesResponse,
-    ServicesRequest, ServicesResponse, SystemService, UpdateLibraryRequest, UpdateLibraryResponse,
-    UpdateSettingsRequest, UpdateSettingsResponse, WatchTasksRequest, WatchTasksResponse,
+    ListTasksResponse, ManageTaskRequest, ManageTaskResponse, PlaybackRequest, PlaybackResponse,
+    ScanRulesRequest, ScanRulesResponse, ServicesRequest, ServicesResponse, SystemService,
+    UpdateLibraryRequest, UpdateLibraryResponse, UpdateSettingsRequest, UpdateSettingsResponse,
+    WatchStateRequest, WatchStateResponse, WatchTasksRequest, WatchTasksResponse,
 };
 use crate::{
-    System, cache, catalog, db, jobs, library, metadata, metrics, scanner, schedule, services,
+    System, cache, catalog, db, jobs, library, metadata, metrics, playback, scanner, schedule,
+    services, viewing,
 };
 use connectrpc::{
     ConnectError, RequestContext, Response, ServiceRequest, ServiceResult, ServiceStream,
@@ -17,6 +19,30 @@ use std::env;
 
 #[allow(refining_impl_trait)]
 impl SystemService for System {
+    async fn playback(
+        &self,
+        _: RequestContext,
+        r: ServiceRequest<'_, PlaybackRequest>,
+    ) -> ServiceResult<PlaybackResponse> {
+        Response::ok(playback::start(self.ready().await?, r.to_owned_message()).await?)
+    }
+
+    async fn watch_state(
+        &self,
+        _: RequestContext,
+        r: ServiceRequest<'_, WatchStateRequest>,
+    ) -> ServiceResult<WatchStateResponse> {
+        let r = r.to_owned_message();
+        if r.action == "close" {
+            playback::close(&r.session);
+            return Response::ok(WatchStateResponse::default());
+        }
+        if r.action == "progress" {
+            playback::touch(&r.session);
+        }
+        Response::ok(viewing::handle(self.ready().await?, r).await?)
+    }
+
     async fn candidates(
         &self,
         _: RequestContext,

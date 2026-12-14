@@ -1,11 +1,11 @@
 use crate::db::{Result, invalid, offline};
 use crate::mymedia::v1::{FieldValue, ScanRulesRequest, ScanRulesResponse};
-use crate::{db, library, metadata, metrics, services};
+use crate::{db, library, metadata, metrics, playback, services};
 use diesel::sql_types::{Array, BigInt, Bool, Text};
 use diesel::{QueryableByName, sql_query};
 use diesel_async::RunQueryDsl;
-pub use files::same;
 use files::{Rules, current, walk};
+pub use files::{same, version};
 use identify::identify;
 pub use monitor::monitor;
 use probe::{below, probe};
@@ -257,6 +257,9 @@ pub async fn scan(pool: &db::Db, l: Lease, root: String, tx: watch::Sender<i32>)
     };
     let mut again = false;
     for f in changed {
+        if playback::active() {
+            tokio::time::sleep(Duration::from_millis(150)).await;
+        }
         if downloading
             .iter()
             .any(|p| Path::new(&f.path).starts_with(p))

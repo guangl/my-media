@@ -6,7 +6,7 @@
  objects = {
   A10000000000000000000001 = {isa = PBXProject; attributes = {BuildIndependentTargetsInParallel = YES;}; buildConfigurationList = A10000000000000000000002; developmentRegion = "zh-Hans"; knownRegions = ("zh-Hans",Base); mainGroup = A10000000000000000000003; packageReferences = (A10000000000000000000004,); preferredProjectObjectVersion = 77; productRefGroup = A10000000000000000000005; projectDirPath = ""; projectRoot = ""; targets = (A10000000000000000000006,); };
   A10000000000000000000002 = {isa = XCConfigurationList; buildConfigurations = (A10000000000000000000007,A10000000000000000000008,); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
-  A10000000000000000000003 = {isa = PBXGroup; children = (A10000000000000000000009,A10000000000000000000005,); sourceTree = "<group>"; };
+  A10000000000000000000003 = {isa = PBXGroup; children = (A10000000000000000000009,A10000000000000000000014,A10000000000000000000005,); sourceTree = "<group>"; };
   A10000000000000000000004 = {isa = XCLocalSwiftPackageReference; relativePath = ..; };
   A10000000000000000000005 = {isa = PBXGroup; children = (A1000000000000000000000A,); name = Products; sourceTree = "<group>"; };
   A10000000000000000000006 = {isa = PBXNativeTarget; buildConfigurationList = A1000000000000000000000B; buildPhases = (A1000000000000000000000C,A1000000000000000000000D,); buildRules = (); dependencies = (); name = MyMediaPhone; packageProductDependencies = (A1000000000000000000000E,); productName = MyMedia; productReference = A1000000000000000000000A; productType = "com.apple.product-type.application"; };
@@ -15,7 +15,7 @@
   A10000000000000000000009 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../Sources/MyMedia/MyMediaApp.swift; sourceTree = "<group>"; };
   A1000000000000000000000A = {isa = PBXFileReference; explicitFileType = wrapper.application; path = MyMedia.app; sourceTree = BUILT_PRODUCTS_DIR; };
   A1000000000000000000000B = {isa = XCConfigurationList; buildConfigurations = (A1000000000000000000000F,A10000000000000000000010,); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
-  A1000000000000000000000C = {isa = PBXSourcesBuildPhase; files = (A10000000000000000000011,); };
+  A1000000000000000000000C = {isa = PBXSourcesBuildPhase; files = (A10000000000000000000011,A10000000000000000000015,); };
   A1000000000000000000000D = {isa = PBXFrameworksBuildPhase; files = (A10000000000000000000012,); };
   A1000000000000000000000E = {isa = XCSwiftPackageProductDependency; package = A10000000000000000000004; productName = MyMediaKit; };
   A1000000000000000000000F = {isa = XCBuildConfiguration; baseConfigurationReference = A10000000000000000000013; buildSettings = {}; name = Debug; };
@@ -23,6 +23,8 @@
   A10000000000000000000011 = {isa = PBXBuildFile; fileRef = A10000000000000000000009; };
   A10000000000000000000012 = {isa = PBXBuildFile; productRef = A1000000000000000000000E; };
   A10000000000000000000013 = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = App.xcconfig; sourceTree = SOURCE_ROOT; };
+  A10000000000000000000014 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../Sources/MyMedia/Connection/ConnectionView.swift; sourceTree = "<group>"; };
+  A10000000000000000000015 = {isa = PBXBuildFile; fileRef = A10000000000000000000014; };
  };
  rootObject = A10000000000000000000001;
 }

@@ -1,0 +1,128 @@
+import Connect
+import Foundation
+import SwiftProtobuf
+
+typealias Clip = Mymedia_V1_CatalogItem
+typealias SessionInfo = Mymedia_V1_PlaybackResponse
+typealias WatchRequest = Mymedia_V1_WatchStateRequest
+typealias WatchReply = Mymedia_V1_WatchStateResponse
+
+struct PlaybackClient: Sendable {
+  let address: String
+
+  func start(_ id: String, engine: String, mode: String = "auto", audio: UInt32 = 0) async throws
+    -> SessionInfo
+  {
+    _ = try StatusClient.client(address)
+    let config = ProtocolClientConfig(
+      host: address.trimmingCharacters(in: CharacterSet(charactersIn: "/")), codec: ProtoCodec(),
+      timeout: 110)
+    let service = Mymedia_V1_SystemServiceClient(client: ProtocolClient(config: config))
+    var request = Mymedia_V1_PlaybackRequest()
+    request.itemID = id
+    request.player = engine
+    request.mode = mode
+    request.audio = audio
+    #if os(iOS)
+      request.device = "iPhone"
+    #else
+      request.device = "Mac"
+    #endif
+    return try await service.playback(request: request).result.get()
+  }
+
+  func watch(_ request: WatchRequest) async throws -> WatchReply {
+    try await StatusClient.client(address).watchState(request: request).result.get()
+  }
+
+  func records(_ action: String, item: String = "", after: String = "") async throws -> WatchReply {
+    var req = WatchRequest()
+    req.action = action
+    req.itemID = item
+    req.after = after
+    return try await watch(req)
+  }
+
+  func close(_ session: String) async {
+    var req = WatchRequest()
+    req.action = "close"
+    req.session = session
+    _ = try? await watch(req)
+  }
+
+  func mediaURL(_ info: SessionInfo) throws -> URL {
+    guard let url = URL(string: address), info.url.hasPrefix("/play/"), !info.url.contains("..")
+    else { throw URLError(.badURL) }
+    return url.appending(path: String(info.url.dropFirst()))
+  }
+}
+
+// A new sample supersedes the older cumulative snapshot for this session only.
+// Keep endpoint queues separate, including across application restarts.
+@MainActor
+final class ProgressJournal {
+  static let shared = ProgressJournal()
+  private let storage: UserDefaults
+  private var sending = Set<String>()
+  init(storage: UserDefaults = .standard) { self.storage = storage }
+  private func key(_ address: String) -> String { "MyMedia.pending." + address }
+  func pending(_ address: String) -> [String: Data] {
+    storage.dictionary(forKey: key(address)) as? [String: Data] ?? [:]
+  }
+  func record(_ req: WatchRequest, for address: String) {
+    guard let data = try? req.serializedData() else { return }
+    var pending = pending(address)
+    pending[req.session] = data
+    storage.set(pending, forKey: key(address))
+  }
+  func flush(_ client: PlaybackClient) async {
+    let address = client.address
+    guard sending.insert(address).inserted else { return }
+    defer { sending.remove(address) }
+    while let (session, bytes) = pending(address).first {
+      guard let request = try? WatchRequest(serializedBytes: bytes) else { return }
+      do {
+        _ = try await client.watch(request)
+      } catch {
+        if (error as? ConnectError)?.code != .invalidArgument { return }
+      }
+      var current = pending(address)
+      if current[session] == bytes {
+        current[session] = nil
+        storage.set(current, forKey: key(address))
+      }
+    }
+  }
+}
+
+struct BufferPolicy {
+  var limitMiB: Int
+  var speed: Double
+  var bitrate: Double
+  var throughput: Double
+  var forwardSeconds: Double {
+    let demand = max(1, bitrate * speed)
+    let budget = Double(limitMiB) * 1_048_576 * 8 * 0.8 / max(1, bitrate)
+    return min(budget, (throughput > 0 && throughput < demand * 1.3 ? 45 : 18) * speed)
+  }
+  func canPreload(remaining: Double, buffer: Double) -> Bool {
+    remaining > 1 && remaining < 30 && buffer + 0.25 >= min(remaining, 8 * speed)
+      && (buffer + 0.25 >= remaining || throughput > bitrate * speed * 1.5)
+  }
+}
+
+extension PlaybackClient {
+  func measure(_ info: SessionInfo) async -> String {
+    do {
+      var request = URLRequest(
+        url: try mediaURL(info), cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 8)
+      request.setValue("bytes=0-4194303", forHTTPHeaderField: "Range")
+      let start = Date()
+      let (data, response) = try await URLSession.shared.data(for: request)
+      guard (response as? HTTPURLResponse)?.statusCode == 206 else { return "服务器未返回分段数据" }
+      return String(
+        format: "直放实测 %.1f Mbps",
+        Double(data.count) * 8 / 1e6 / max(0.001, Date().timeIntervalSince(start)))
+    } catch { return "无法完成测速" }
+  }
+}

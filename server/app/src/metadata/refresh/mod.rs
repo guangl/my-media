@@ -1,6 +1,6 @@
 use super::{Data, Source, kind, string};
 use crate::db::{Result, offline};
-use crate::{System, catalog, db, library, scanner};
+use crate::{System, catalog, db, library, playback, scanner};
 use chrono::{NaiveDate, Utc};
 use diesel::OptionalExtension;
 use diesel::sql_query;
@@ -169,7 +169,7 @@ pub async fn worker(system: Arc<System>) {
         let delay = if let Ok(pool) = system.ready().await
             && matches!(refresh(pool).await, Ok(true))
         {
-            100
+            if playback::active() { 2000 } else { 100 }
         } else {
             1500
         };

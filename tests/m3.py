@@ -1,0 +1,321 @@
+"""End-to-end playback using a fresh database, generated local media and FFmpeg."""
+
+import json
+import os
+import shutil
+import subprocess
+import tempfile
+import time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
+
+import psycopg
+from harness import server, url, wait_for
+
+
+def media(args):
+    return subprocess.check_output(
+        ["ffmpeg", "-nostdin", "-v", "error", *args], timeout=25
+    )
+
+
+def fetch(url, byte_range=None, expected=200):
+    try:
+        with urlopen(
+            Request(
+                url, headers={"Range": "bytes=" + byte_range} if byte_range else {}
+            ),
+            timeout=10,
+        ) as resp:
+            assert resp.status == expected
+            return resp.read()
+    except HTTPError as e:
+        assert e.code == expected, e
+        return b""
+
+
+with (
+    psycopg.connect(url, autocommit=True) as db,
+    tempfile.TemporaryDirectory() as folder,
+):
+    if (
+        not __debug__
+        or not db.info.dbname.startswith("mymedia_test")
+        or db.execute("select to_regclass('mymedia.library')").fetchone()[0]
+    ):
+        raise RuntimeError("Requires new mymedia_test database")
+    root = Path(folder).resolve()
+    films = root / "media/test"
+    films.mkdir(parents=True)
+    video = films / "Orbit.S01E01.1080p.mp4"
+    chapters = root / "chapters.txt"
+    chapters.write_text(
+        ";FFMETADATA1\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=0\nEND=6000\ntitle=开场\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=6000\nEND=12000\ntitle=返回\n"
+    )
+    media(
+        [
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=s=320x180:r=24:d=12",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=duration=12",
+            "-i",
+            str(chapters),
+            "-map_metadata",
+            "2",
+            "-map_chapters",
+            "2",
+            "-c:v",
+            "libx264",
+            "-threads",
+            "2",
+            "-g",
+            "48",
+            "-c:a",
+            "aac",
+            "-movflags",
+            "+faststart",
+            str(video),
+        ]
+    )
+    alt = films / "Orbit.S01E01.720p.mkv"
+    media(["-i", str(video), "-map", "0:v", "-map", "0:a", "-c", "copy", str(alt)])
+    cut = films / "Orbit.S01E01.Director.2160p.mkv"
+    media(
+        [
+            "-i",
+            str(video),
+            "-map",
+            "0:v",
+            "-map",
+            "0:a",
+            "-c:v",
+            "copy",
+            "-c:a",
+            "flac",
+            str(cut),
+        ]
+    )
+    for episode in ("S01E02", "S02E01"):
+        shutil.copyfile(video, films / f"Orbit.{episode}.mp4")
+    with server(root, 1) as api:
+        api("Configure", {"serverName": "播放测试", "cacheGib": 1, "apply": True})
+        lib = api(
+            "CreateLibrary",
+            {
+                "kind": "series",
+                "roots": [str(films)],
+                "language": "zh-CN",
+                "name": "剧集",
+            },
+        )["id"]
+        wait_for(api, "completed")
+        ids = {
+            Path(i["path"]): i["id"]
+            for i in api("Catalog", {"libraryId": lib})["items"]
+        }
+
+        def start(file, player="apple"):
+            return api(
+                "Playback",
+                {"itemId": ids[file], "player": player, "device": "测试设备"},
+            )
+
+        def state(action, **values):
+            return api("WatchState", {"action": action, **values})
+
+        a = start(video)
+        assert a["mode"] == "direct" and len(a["chapters"]) == 2 and a["speed"] == 1, a
+        data = video.read_bytes()
+        route = api.base + a["url"]
+
+        def ranges():
+            for key, expected in [
+                ("0-99", data[:100]),
+                ("321-456", data[321:457]),
+                ("-60", data[-60:]),
+                ("800-", data[800:]),
+            ]:
+                assert fetch(route, key, 206) == expected
+
+        ranges()
+        fetch(route, str(len(data)) + "-", 416)
+        assert fetch(route.rsplit("/", 1)[0] + "/4.jpg").startswith(b"\xff\xd8")
+        assert (
+            state(
+                "progress",
+                session=a["session"],
+                sequence=2,
+                position=7,
+                elapsed=4,
+                speed=1.5,
+            )["affected"]
+            == 1
+        )
+        for seq in [2, 1]:
+            assert not state(
+                "progress", session=a["session"], sequence=seq, position=2
+            ).get("affected")
+        b = start(alt)
+        c = start(cut)
+        assert b["position"] == 7 and b["speed"] == 1.5 and not c.get("position"), (
+            b,
+            c,
+        )
+        assert (b["mode"], c["mode"]) == ("remux", "audio")
+        for reply in [b, c]:
+            endpoint = api.base + reply["url"]
+            parts = [
+                s for s in fetch(endpoint).decode().splitlines() if s.endswith(".ts")
+            ]
+            assert len(parts) >= 2, parts
+            for part in [parts[-1], parts[0], parts[1]]:
+                payload = fetch(endpoint.rsplit("/", 1)[0] + "/" + part)
+                assert payload[0] == 71
+                # A demuxer seeking to the previous GOP must not replay it.
+                timestamps = subprocess.check_output(
+                    [
+                        "ffprobe",
+                        "-v",
+                        "error",
+                        "-show_entries",
+                        "packet=pts_time",
+                        "-select_streams",
+                        "v:0",
+                        "-of",
+                        "csv=p=0",
+                        "-",
+                    ],
+                    input=payload,
+                    timeout=10,
+                )
+                pts = [
+                    float(row.split(b",")[0]) for row in timestamps.splitlines() if row
+                ]
+                assert (
+                    max(pts) - min(pts) < 4.1
+                    and abs(min(pts) - 1 - 4 * parts.index(part)) < 0.08
+                )
+            info = json.loads(
+                subprocess.check_output(
+                    [
+                        "ffprobe",
+                        "-v",
+                        "error",
+                        "-show_entries",
+                        "stream=codec_name",
+                        "-of",
+                        "json",
+                        endpoint,
+                    ],
+                    timeout=20,
+                )
+            )
+            assert [s["codec_name"] for s in info["streams"]] == ["h264", "aac"], info
+            media(["-ss", "5", "-i", endpoint, "-t", "1", "-f", "null", "-"])
+        state("progress", session=b["session"], sequence=1, position=3, elapsed=2)
+        state("progress", session=a["session"], sequence=3, position=9, elapsed=6)
+        assert state("resume", itemId=ids[video])["records"][0]["position"] == 3
+        history = state("history", itemId=ids[video])
+        assert history["count"] == 2 and history["elapsed"] == 8, history
+        assert state("remove", sessions=[a["session"]])["affected"] == 1
+        assert state("history")["count"] == 1
+        assert (
+            state("mark", scope="season", itemId=ids[video], watched=True)["affected"]
+            == 3
+        )
+        assert state("resume", itemId=ids[alt])["records"][0]["watched"]
+        assert not state("resume", itemId=ids[films / "Orbit.S02E01.mp4"]).get(
+            "records"
+        )
+        assert state("mark", scope="series", itemId=ids[video])["affected"] == 4
+        assert (
+            state(
+                "mark",
+                scope="before",
+                itemId=ids[films / "Orbit.S01E02.mp4"],
+                watched=True,
+            )["affected"]
+            == 2
+        )
+        if os.getenv("MYMEDIA_PLAYBACK_BENCH"):
+
+            def measure(offset):
+                ms = []
+                for seq in range(offset, offset + 40):
+                    t = time.perf_counter()
+                    state(
+                        "progress",
+                        session=a["session"],
+                        sequence=seq,
+                        position=4,
+                        elapsed=8,
+                    )
+                    ms.append((time.perf_counter() - t) * 1000)
+                print("WatchState P95 ms", round(sorted(ms)[37], 2))
+
+            measure(10)
+            batch = root / "media/batch"
+            batch.mkdir()
+            for index in range(32):
+                shutil.copyfile(video, batch / f"Example.{index}.mp4")
+            api(
+                "CreateLibrary",
+                {
+                    "kind": "movie",
+                    "name": "负载",
+                    "language": "zh-CN",
+                    "roots": [str(batch)],
+                },
+            )
+            with ThreadPoolExecutor(max_workers=2) as workers:
+                decoding = workers.submit(
+                    media, ["-stream_loop", "4", "-i", str(video), "-f", "null", "-"]
+                )
+                reading = workers.submit(lambda: [ranges() for _ in range(24)])
+                measure(50)
+                decoding.result()
+                reading.result()
+            wait_for(api, "completed")
+            for _ in range(200):
+                if b"mymedia_subprocesses 0" in fetch(api.base + "/metrics"):
+                    break
+                time.sleep(0.1)
+            else:
+                raise AssertionError("remaining subprocesses")
+        if os.getenv("MYMEDIA_SWIFT_PROBE"):
+            subprocess.run(
+                [
+                    "xcrun",
+                    "swift",
+                    "test",
+                    "-Xlinker",
+                    "-rpath",
+                    "-Xlinker",
+                    str(Path(os.environ["MYMEDIA_LIBMPV"]).parent),
+                    "--disable-automatic-resolution",
+                    "--filter",
+                    "livePlayback",
+                ],
+                cwd=Path(__file__).resolve().parents[1] / "apple",
+                env=dict(
+                    os.environ,
+                    MYMEDIA_PLAYBACK_URL=api.base,
+                    MYMEDIA_ITEM=ids[video],
+                    MYMEDIA_ALT=ids[alt],
+                    MYMEDIA_CUT=ids[cut],
+                ),
+                check=True,
+            )
+        state("close", session=b["session"])
+        fetch(api.base + b["url"], expected=404)
+        video.touch()
+        fetch(route, expected=410)
+        print(
+            "M3 OK: Range, HLS, chapters, preview, versions, replay, history, scope, file replacement"
+        )
