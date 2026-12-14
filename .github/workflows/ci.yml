@@ -5,6 +5,9 @@ permissions:
 jobs:
   server-web:
     runs-on: ubuntu-latest
+    outputs:
+      server: ${{ steps.measure.outputs.server }}
+      web: ${{ steps.measure.outputs.web }}
     services:
       postgres:
         image: postgres:19
@@ -33,28 +36,29 @@ jobs:
         run: |
           cargo fmt --all --check
           cargo clippy --locked --workspace --all-targets -- -D warnings
-          cargo test --locked --workspace
-          cargo build --locked -p mymedia
-      - env:
-          MYMEDIA_TEST_DATABASE_URL: postgresql://postgres:test-only@127.0.0.1/mymedia_test
-        run: |
-          python3 -m venv "$RUNNER_TEMP/pg"
-          "$RUNNER_TEMP/pg/bin/pip" install 'psycopg[binary]>=3,<4'
-          "$RUNNER_TEMP/pg/bin/python" tests/outbox.py
-          "$RUNNER_TEMP/pg/bin/python" tests/m1.py
-      - name: Test scheduling and the isolated runtime image
+          rustup component add llvm-tools-preview
+          cargo install cargo-llvm-cov --locked --version 0.8.7
+      - name: Measure server and browser coverage
+        id: measure
         env:
           TESTCONTAINERS_RYUK_DISABLED: "true"
+          MYMEDIA_TEST_DATABASE_URL: postgresql://postgres:test-only@127.0.0.1/mymedia_test
         run: |
-          sudo apt-get update && sudo apt-get install -y ffmpeg webp
+          sudo apt-get update && sudo apt-get install -y ffmpeg webp libvips-tools
+          python3 -m venv "$RUNNER_TEMP/pg"
+          source "$RUNNER_TEMP/pg/bin/activate"
+          pip install 'psycopg[binary]>=3,<4' 'testcontainers>=4,<5' redis playwright
+          bash tests/server-coverage.sh
+      - name: Test the isolated runtime image
+        run: |
           python="$RUNNER_TEMP/pg/bin/python"
-          "$python" -m pip install 'testcontainers>=4,<5' redis playwright
-          "$python" tests/containers.py --browser
           docker compose -f deploy/compose.yaml config --quiet
           docker build -t my-media:m3 -f deploy/Dockerfile .
           "$python" tests/release.py
   apple:
     runs-on: macos-latest
+    outputs:
+      apple: ${{ steps.measure.outputs.apple }}
     steps:
       - uses: actions/checkout@v7
       - working-directory: apple
@@ -62,5 +66,34 @@ jobs:
           if ! command -v swiftlint >/dev/null; then brew install swiftlint; fi
           swiftlint lint --strict
           xcrun swift-format lint --strict Sources/MyMedia/*.swift Sources/MyMediaKit/*.swift Tests/*/*.swift
-          swift test --disable-automatic-resolution
           xcodebuild -project Phone/MyMedia.xcodeproj -scheme MyMediaPhone -destination 'generic/platform=iOS' -disableAutomaticPackageResolution CODE_SIGNING_ALLOWED=NO build
+      - name: Measure Apple coverage against disposable PostgreSQL
+        id: measure
+        run: |
+          brew install postgresql@17 mpv ffmpeg
+          export PATH="$(brew --prefix postgresql@17)/bin:$PATH"
+          export MYMEDIA_LIBMPV="$(brew --prefix mpv)/lib/libmpv.2.dylib"
+          export MYMEDIA_TEST_DATABASE_URL=postgresql://postgres:test-only@127.0.0.1:55432/mymedia_test
+          pgdata="$RUNNER_TEMP/coverage-pg"
+          initdb -D "$pgdata" -U postgres -A trust
+          pg_ctl -D "$pgdata" -o "-p 55432 -h 127.0.0.1" -l "$RUNNER_TEMP/pg.log" start
+          trap 'pg_ctl -D "$pgdata" stop' EXIT
+          createdb -h 127.0.0.1 -p 55432 -U postgres mymedia_test
+          python3 -m venv "$RUNNER_TEMP/python"
+          source "$RUNNER_TEMP/python/bin/activate"
+          pip install 'psycopg[binary]>=3,<4'
+          bash tests/apple-coverage.sh
+  coverage:
+    needs: [server-web, apple]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Require 90% project line coverage
+        env:
+          SERVER: ${{ needs.server-web.outputs.server }}
+          WEB: ${{ needs.server-web.outputs.web }}
+          APPLE: ${{ needs.apple.outputs.apple }}
+        run: |
+          python3 tests/test_coverage.py
+          python3 tests/check_coverage.py "$SERVER" "$WEB" "$APPLE"

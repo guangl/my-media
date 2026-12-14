@@ -4,7 +4,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import psycopg
-from harness import server, url, wait_for
+from harness import collect_coverage, server, url, wait_for
 from playwright.sync_api import sync_playwright
 from psycopg.conninfo import conninfo_to_dict
 
@@ -25,10 +25,13 @@ with TemporaryDirectory() as tmp, sync_playwright() as playwright:
         browser = playwright.chromium.launch(channel="chrome", headless=True)
         page = browser.new_page(viewport={"width": 390, "height": 850})
         page.set_default_timeout(8000)
+        save = collect_coverage(page, "browser")
         requests = []
         errors = []
         page.on("request", lambda r: requests.append(r.url))
         page.on("pageerror", lambda e: errors.append(str(e)))
+        api("ListLibraries", {}, 400)
+        api("Configure", {"apply": True, "port": 70000}, 400)
         page.goto(api.base + "/setup")
         config = conninfo_to_dict(url)
         host = page.get_by_label("主机地址", exact=True)
@@ -76,13 +79,30 @@ with TemporaryDirectory() as tmp, sync_playwright() as playwright:
         page.get_by_text("系统设置与服务连接").click()
         page.get_by_label("服务器名称").fill("媒体中心")
         page.get_by_label("同时扫描的媒体库上限").select_option("2")
+        page.get_by_label("缓存上限（GiB）").fill("12")
         page.get_by_text("保存系统设置").click()
         page.get_by_text("设置已保存").wait_for()
         assert api("GetStatus")["scanLimit"] == 2
+        assert api("GetStatus")["cacheGib"] == 12
+        page.once("dialog", lambda dialog: dialog.accept())
+        page.get_by_text("清空缓存", exact=True).click()
+        page.get_by_text("缓存已清空").wait_for()
+        with page.expect_response("**/Services") as redis_response:
+            page.get_by_text("检查 Redis").click()
+        assert redis_response.value.ok
+        page.get_by_label("服务", exact=True).select_option("qbittorrent")
+        page.get_by_label("服务根地址").fill("http://127.0.0.1:1")
+        page.get_by_label("用户名", exact=True).fill("probe")
+        with page.expect_response("**/Services") as response:
+            page.get_by_text("测试接口").click()
+        assert not response.value.ok
         page.get_by_label("服务", exact=True).select_option("tmdb")
         page.get_by_label("访问令牌或 API Key").fill("test-only")
         page.get_by_text("保存连接", exact=True).click()
         page.get_by_text("配置已保存", exact=True).wait_for()
+        page.once("dialog", lambda dialog: dialog.accept())
+        page.get_by_text("移除配置").click()
+        page.get_by_text("配置已移除").wait_for()
         page.get_by_label("采集来源").select_option("tmdb")
         page.get_by_label("媒体库名称").fill("电影样例")
         page.get_by_label("媒体目录", exact=True).fill(str(a))
@@ -94,6 +114,7 @@ with TemporaryDirectory() as tmp, sync_playwright() as playwright:
         assert api("Catalog", {"libraryId": library})["provider"] == "tmdb"
         page.get_by_text("扫描计划与命名").click()
         page.get_by_label("Cron（北京时间）").fill("0 3 * * *")
+        page.get_by_label("定时任务仅在没有其他扫描时启动").click()
         page.get_by_text("保存计划", exact=True).click()
         page.get_by_text("计划和命名模板已保存").wait_for()
         assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
@@ -109,6 +130,12 @@ with TemporaryDirectory() as tmp, sync_playwright() as playwright:
         page.goto(api.base + "/tasks?status=bogus")
         page.get_by_role("link", name="电影样例").wait_for()
         assert page.get_by_label("任务状态").input_value() == "all"
+        page.get_by_label("任务状态").select_option("completed")
+        page.get_by_label("选择 电影样例").check()
+        page.get_by_text("批量重试").click()
+        page.get_by_role("alert").wait_for()
+        page.get_by_label("全选当前列表").uncheck()
+        assert not page.get_by_text("批量重试").is_visible()
         a.rename(root / "gone")
         library = api("ListLibraries")["libraries"][0]["id"]
         failed = api("ManageTask", {"action": "scan", "id": library})["id"]
@@ -129,7 +156,35 @@ with TemporaryDirectory() as tmp, sync_playwright() as playwright:
         page.get_by_text("电影样例 · 已完成").wait_for()
         assert len(api("ListTasks")["tasks"]) == 2
         assert all(r.startswith(api.base + "/") for r in requests)
+        page.get_by_role("link", name="概览").click()
+        page.get_by_text("我的媒体库").wait_for()
+        page.get_by_role("button", name="重新检测").click()
+        page.get_by_role("link", name="电影样例").first.click()
+        page.get_by_label("查找").wait_for()
+        page.get_by_role("button", name="重新扫描").click()
+        page.get_by_text("扫描已提交，可在任务页查看。").wait_for()
+        wait_for(api, "completed")
+        assert library in page.url
+        page.get_by_text("来源、实时监听与扫描规则").click()
+        page.get_by_label("通配符").fill("*.tmp")
+        page.get_by_label("最小大小").fill("1")
+        page.get_by_label("最小时长").fill("1")
+        page.get_by_label("资料刷新间隔").fill("7")
+        page.get_by_label("监听目录变化").click()
+        page.get_by_label("默认采集来源").select_option("local")
+        page.get_by_text("保存并核对").click()
+        page.get_by_text("已保存，系统将按新规则核对目录。").wait_for()
+        page.goto(api.base + "/setup")
+        page.get_by_text("扫描计划与命名").click()
+        page.get_by_label("优先级（-10 至 10）").fill("3")
+        page.get_by_text("按条件扫描").click()
+        page.get_by_text("任务已提交").wait_for()
+        wait_for(api, "completed")
+        page.get_by_role("button", name="扫描", exact=True).click()
+        page.get_by_text("扫描已提交，可在任务页查看进度。").wait_for()
         assert not errors, errors
+        if save:
+            save()
         browser.close()
         print(
             "Browser OK: settings, permissions, schedules, stream sharing, filters, mobile width"

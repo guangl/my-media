@@ -89,3 +89,27 @@ def wait_for(call, expected, task_id="", *, retry=False):
             return tasks[0]
         time.sleep(0.1)
     raise AssertionError(tasks)
+
+
+def collect_coverage(page, name):
+    """Keep Istanbul counters across full page loads in the same tab."""
+    directory = os.getenv("MYMEDIA_WEB_COVERAGE")
+    if not directory:
+        return
+    page.add_init_script("""
+        window.addEventListener("pagehide", () => {
+            const runs = JSON.parse(sessionStorage.getItem("runs") || "[]");
+            runs.push(window.__coverage__);
+            sessionStorage.setItem("runs", JSON.stringify(runs));
+        });
+    """)
+
+    def save():
+        runs = page.evaluate(
+            '() => [...JSON.parse(sessionStorage.getItem("runs") || "[]"), window.__coverage__]'
+        )
+        if not all(runs):
+            raise RuntimeError("Build Web with coverage.config.mjs first")
+        Path(directory, name + ".json").write_text(json.dumps(runs))
+
+    return save

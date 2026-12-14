@@ -129,6 +129,18 @@ with (
         def state(action, **values):
             return api("WatchState", {"action": action, **values})
 
+        missing = "00000000-0000-0000-0000-000000000000"
+        for bad in [{"mode": "unknown"}, {"audio": 99}, {"itemId": missing}]:
+            api("Playback", {"itemId": ids[video], "player": "apple", **bad}, 400)
+        for bad in [
+            {"action": "progress", "speed": 3, "sequence": 1},
+            {"action": "progress", "session": missing, "sequence": 1},
+            {"action": "resume"},
+            {"action": "remove"},
+            {"action": "mark"},
+            {"action": "unknown"},
+        ]:
+            api("WatchState", bad, 400)
         a = start(video)
         assert a["mode"] == "direct" and len(a["chapters"]) == 2 and a["speed"] == 1, a
         data = video.read_bytes()
@@ -144,6 +156,10 @@ with (
                 assert fetch(route, key, 206) == expected
 
         ranges()
+        assert fetch(route) == data
+        with urlopen(Request(route, method="HEAD")) as head:
+            assert int(head.headers["Content-Length"]) == len(data) and not head.read()
+        fetch(route.rsplit("/", 1)[0] + "/unknown", expected=404)
         fetch(route, str(len(data)) + "-", 416)
         assert fetch(route.rsplit("/", 1)[0] + "/4.jpg").startswith(b"\xff\xd8")
         assert (
@@ -289,6 +305,18 @@ with (
             else:
                 raise AssertionError("remaining subprocesses")
         if os.getenv("MYMEDIA_SWIFT_PROBE"):
+            coverage = os.getenv("MYMEDIA_APPLE_COVERAGE")
+            options = (
+                [
+                    "--enable-code-coverage",
+                    "-Xlinker",
+                    "-framework",
+                    "-Xlinker",
+                    "AVKit",
+                ]
+                if coverage
+                else ["--filter", "livePlayback"]
+            )
             subprocess.run(
                 [
                     "xcrun",
@@ -299,12 +327,14 @@ with (
                     "-Xlinker",
                     str(Path(os.environ["MYMEDIA_LIBMPV"]).parent),
                     "--disable-automatic-resolution",
-                    "--filter",
-                    "livePlayback",
+                    *options,
                 ],
                 cwd=Path(__file__).resolve().parents[1] / "apple",
                 env=dict(
                     os.environ,
+                    MYMEDIA_TEST_URL=api.base,
+                    MYMEDIA_TEST_TASK=api("ListTasks")["tasks"][0]["id"],
+                    MYMEDIA_LIBRARY=lib,
                     MYMEDIA_PLAYBACK_URL=api.base,
                     MYMEDIA_ITEM=ids[video],
                     MYMEDIA_ALT=ids[alt],
@@ -314,7 +344,22 @@ with (
             )
         state("close", session=b["session"])
         fetch(api.base + b["url"], expected=404)
+        for mode in ("direct", "remux", "audio"):
+            session = api(
+                "Playback", {"itemId": ids[alt], "player": "mpv", "mode": mode}
+            )
+            assert session["mode"] == mode
+            resource = api.base + session["url"]
+            if mode == "direct":
+                assert fetch(resource, "0-3", 206) == alt.read_bytes()[:4]
+            else:
+                segment = resource.rsplit("/", 1)[0] + "/0.ts"
+                with urlopen(Request(segment, method="HEAD")) as head:
+                    assert head.headers["Content-Type"] == "video/mp2t"
+                    assert not head.read()
+            state("close", session=session["session"])
         video.touch()
+        api("Playback", {"itemId": ids[video], "player": "apple"}, 400)
         fetch(route, expected=410)
         print(
             "M3 OK: Range, HLS, chapters, preview, versions, replay, history, scope, file replacement"

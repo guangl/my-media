@@ -1,0 +1,30 @@
+import { createInstrumenter } from "istanbul-lib-instrument";
+import { relative } from "node:path";
+import { defineConfig } from "vite";
+import react from "@vitejs/plugin-react";
+
+// Instrument original TS/JSX before Vite lowers it. Use the generated route
+// tree from the normal build without splitting route components into virtual files.
+export default defineConfig({
+  plugins: [
+    {
+      name: "browser-coverage",
+      enforce: "pre",
+      transform(code, id) {
+        const path = relative(process.cwd(), id);
+        if (
+          !path.startsWith("src/") ||
+          path.startsWith("src/gen/") ||
+          path.endsWith(".gen.ts") ||
+          !/\.tsx?$/.test(path)
+        )
+          return;
+        return createInstrumenter({
+          esModules: true,
+          parserPlugins: ["typescript", "jsx"],
+        }).instrumentSync(code, path);
+      },
+    },
+    react(),
+  ],
+});

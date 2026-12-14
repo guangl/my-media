@@ -680,6 +680,8 @@ mod tests {
     #[test]
     fn parse_names() {
         for (path, t, s, e) in [
+            ("/m/Show/Specials/第04话.mp4", "Show", "0", "4"),
+            ("/m/番剧/特别篇/第05话.mp4", "番剧", "0", "5"),
             ("/m/Show.S02E03.mkv", "Show", "2", "3"),
             ("/m/番剧/Season 2/第03话.mp4", "番剧", "2", "3"),
             ("/m/[组] 动画 - 01 [1080p].mkv", "动画", "1", "1"),

@@ -52,9 +52,11 @@ with psycopg.connect(url, autocommit=True) as db, tempfile.TemporaryDirectory() 
     (a / "film.mp4").touch()
     (b / "series.mkv").touch()
     with server(root, 1) as api:
+        api("Configure", {"apply": True, "cacheGib": 1}, 400)
         api("Configure", {"apply": True, "serverName": "test", "cacheGib": 1})
         assert "可读" in api("CheckPaths", {"roots": [str(a)]})["results"][0]
         api("CheckPaths", {"roots": [str(root)]}, 400)
+        api("CheckPaths", {}, 400)
         settings = {"serverName": "测试", "cacheGib": 1, "scanLimit": 2}
         api("UpdateSettings", dict(settings, scanLimit=0), 400)
         cache = root / "1/cache/mymedia-derived"
@@ -64,6 +66,8 @@ with psycopg.connect(url, autocommit=True) as db, tempfile.TemporaryDirectory() 
         api("UpdateSettings", settings)
         assert not (cache / "large").exists()
         (cache / "small").touch()
+        api("UpdateSettings", settings)
+        assert (cache / "small").exists()
         api("UpdateSettings", {"clearCache": True})
         assert not (cache / "small").exists() and (cache / "link").exists()
         assert api("GetStatus")["scanLimit"] == 2
@@ -82,7 +86,21 @@ with psycopg.connect(url, autocommit=True) as db, tempfile.TemporaryDirectory() 
             assert not api("Services", {"action": "list"}).get("services")
             mock.shutdown()
         lib = {"name": "电影", "kind": "movie", "language": "zh-CN", "roots": [str(a)]}
+        api("CreateLibrary", dict(lib, language=""), 400)
+        api("ManageTask", {"action": "scan", "priority": 11}, 400)
+        api("ManageTask", {"action": "pause", "ids": ["a"] * 101}, 400)
+        for bad in [
+            {"provider": "unknown"},
+            {"provider": "tmdb", "secret": "a\nb"},
+            {"provider": "sublarr", "endpoint": "http://example.invalid/?query=1"},
+            {"provider": "bangumi", "action": "unknown"},
+        ]:
+            api("Services", {"action": "save", **bad}, 400)
         first = api("CreateLibrary", lib)["id"]
+        api("CreateLibrary", lib, 409)
+        api("ScanRules", {"libraryId": first, "action": "unknown"}, 400)
+        for invalid in [{"refreshDays": 3651}, {"globs": "["}]:
+            api("ScanRules", {"libraryId": first, "action": "preview", **invalid}, 400)
         parent = wait_for(api, "completed")["id"]
         second = api(
             "CreateLibrary", dict(lib, name="剧集", kind="series", roots=[str(b)])

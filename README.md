@@ -129,6 +129,27 @@ xcrun xcodebuild -project Phone/MyMedia.xcodeproj -scheme MyMediaPhone -destinat
 
 设置 MYMEDIA_TEST_URL 和 MYMEDIA_TEST_TASK 为运行中的测试服务地址和真实任务 ID 后执行 swift test，可核对状态、单条任务与服务端流。GET /healthz 返回进程存活状态，GET /metrics 提供 Prometheus 文本指标。
 
+## 行覆盖率
+
+CI 的 `coverage` 作业要求项目行覆盖率至少为 **90%**。按 Rust、Web 和 Apple 三端已覆盖的行数之和除以可执行行数之和计算，直接比较整数，显示时才四舍五入。缺少任一端的结果或手写源文件没有覆盖数据时，检查失败。
+
+- Rust 使用 cargo-llvm-cov 合并工作区单元测试和 Python 启动的服务进程，统计各 crate 的 `src`，排除 `#[cfg(test)]` 测试代码。
+- Web 使用 Istanbul 统计 Playwright 在 Chrome 中执行的 TS 和 TSX 语句起始行。测试构建单独写入 `coverage/web`，发布构建和 Vitest 仍独立检查。
+- Apple 使用 Xcode 的 llvm-cov 统计 macOS 上编译的 Swift 应用、共享库和 C 播放桥。iOS 专属代码只做构建检查。各端都排除生成代码。
+
+从仓库根目录运行。先按上文安装 Web 依赖并完成常规构建。服务端需要 Docker、Chrome、FFmpeg、libvips 工具、Rust llvm-tools 和 cargo-llvm-cov。Python 环境需要 psycopg 3、testcontainers、redis 和 playwright。Apple 测试需要完整 Xcode、支持 libx264 的 FFmpeg、libmpv 2 和 psycopg 3。两次运行分别使用不同的全新测试库。
+
+```sh
+rustup component add llvm-tools-preview
+cargo install cargo-llvm-cov --locked --version 0.8.7
+MYMEDIA_TEST_DATABASE_URL="$SERVER_TEST_URL" bash tests/server-coverage.sh
+MYMEDIA_TEST_DATABASE_URL="$APPLE_TEST_URL" \
+  MYMEDIA_LIBMPV="$(brew --prefix mpv)/lib/libmpv.2.dylib" bash tests/apple-coverage.sh
+python3 tests/check_coverage.py
+```
+
+将 `SERVER_TEST_URL` 和 `APPLE_TEST_URL` 设为上文要求的隔离库地址。最后一条命令读取本次检出目录中 `coverage/` 下的报告，列出各文件和各端覆盖率。修改代码后应重新生成报告。
+
 ## 容器
 
 将 MYMEDIA_MEDIA_PATH 设为已有媒体目录的绝对路径，默认使用 deploy/media。执行 `docker-compose -f deploy/compose.yaml up --build`。宿主机端口默认绑定回环地址，可用 MYMEDIA_HOST_IP 指定可信局域网地址。容器中使用 /media 下的路径。媒体卷只读，应用数据使用独立命名卷。容器以 UID 65532 运行，需有目录读取权限。数据库由外部提供。CI 只验证，不发布镜像。

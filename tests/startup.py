@@ -1,0 +1,38 @@
+"""Check startup validation before the HTTP listener is opened."""
+
+import os
+import subprocess
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+binary = Path(__file__).resolve().parents[1] / "server/target/debug/mymedia"
+
+
+def rejected(message, **options):
+    env = {k: v for k, v in os.environ.items() if not k.startswith("MYMEDIA_")}
+    result = subprocess.run(
+        [binary],
+        check=False,
+        cwd=root,
+        timeout=5,
+        text=True,
+        capture_output=True,
+        env=dict(env, MYMEDIA_BIND="127.0.0.1:0", **options),
+    )
+    assert result.returncode and message in result.stderr, result
+
+
+with TemporaryDirectory() as tmp:
+    root = Path(tmp).resolve()
+    media = root / "media"
+    media.mkdir()
+    rejected("MYMEDIA_SCAN_RETRIES", MYMEDIA_SCAN_RETRIES="11")
+    rejected("MYMEDIA_SCAN_RETRY_SECONDS", MYMEDIA_SCAN_RETRY_SECONDS="0")
+    rejected(
+        "缓存目录不能位于媒体目录内",
+        MYMEDIA_MEDIA_ROOT=str(media),
+        MYMEDIA_CACHE_DIR=str(media),
+    )
+    rejected("应用数据目录不能位于 Web 静态目录内", MYMEDIA_WEB_DIR=str(root))
+    (root / "data/database.conf").mkdir()
+    rejected("Is a directory")

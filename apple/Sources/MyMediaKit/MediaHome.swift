@@ -149,7 +149,7 @@ struct Thumbnail: View {
   }
 }
 
-private struct ClipDetail: View {
+struct ClipDetail: View {
   let client: PlaybackClient
   let library: String
   let clip: Clip
@@ -268,7 +268,7 @@ private struct ClipDetail: View {
   }
 }
 
-private struct HistoryView: View {
+struct HistoryView: View {
   let client: PlaybackClient
   var item = ""
   @Environment(\.dismiss) private var dismiss

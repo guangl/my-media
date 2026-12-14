@@ -1,0 +1,196 @@
+#if os(macOS)
+  import AVKit
+  import SwiftUI
+  import Testing
+
+  @testable import MyMediaKit
+
+  @Test func dragThresholdAndLimits() {
+    var drag = PlaybackDrag()
+    var volume = 0.5
+    var dimming = 0.0
+    func move(_ width: CGFloat, _ height: CGFloat, from start: CGFloat = 0) {
+      drag.update(
+        .init(
+          translation: CGSize(width: width, height: height), startX: start,
+          size: CGSize(width: 100, height: 100)), current: 30, duration: 240,
+        volume: &volume, dimming: &dimming)
+    }
+    move(5, 5)
+    #expect(drag.destination == nil && dimming == 0)
+    move(50, 0)
+    #expect(drag.destination == 120)
+    move(-100, 0)
+    #expect(drag.destination == 0)
+    move(0, 80)
+    #expect(dimming == 0)
+    drag = PlaybackDrag()
+    move(0, 100)
+    #expect(dimming == 0.85)
+    move(0, 25)
+    #expect(dimming == 0.25)
+    drag = PlaybackDrag()
+    move(0, -90, from: 80)
+    #expect(volume == 1)
+    move(0, 90, from: 80)
+    #expect(volume == 0)
+  }
+
+  @Test func displayAndTime() {
+    #expect(clockText(.infinity) == "0:00:00")
+    #expect(clockText(-2) == "0:00:00")
+    #expect(clockText(3661.9) == "1:01:01")
+    var clip = Clip()
+    clip.title = "Orbit"
+    #expect(clip.display == "Orbit")
+    clip.season = "1"
+    clip.episode = "2"
+    #expect(clip.display == "Orbit · S1 E2")
+    #expect(clip.summary.isEmpty)
+    clip.fields = [
+      .with {
+        $0.key = "summary"
+        $0.value = "Series"
+      },
+      .with {
+        $0.key = "episodeSummary"
+        $0.value = "Episode"
+      },
+    ]
+    #expect(clip.summary == "Episode")
+  }
+
+  @Test @MainActor func seekAndRate() async throws {
+    let client = PlaybackClient(address: "file:///invalid")
+    let model = PlayerModel(client: client)
+    await model.open(Clip())
+    #expect(!model.error.isEmpty)
+    model.mpv = nil
+    var info = SessionInfo()
+    info.duration = 20
+    info.fps = 25
+    info.url = "/play/../config"
+    #expect(throws: URLError.self) { try client.mediaURL(info) }
+    #expect(await client.measure(info) == "无法完成测速")
+    model.info = info
+    model.setRate(0)
+    #expect(model.speed == 0.5)
+    model.setRate(1, boost: true)
+    #expect(model.actualSpeed == 2)
+    model.seek(100)
+    #expect(model.current == 20)
+    model.step(-1)
+    #expect(model.current == 19.96)
+    #expect(model.paused && model.actualSpeed == 0.5)
+    model.ended = true
+    model.pause(false)
+    #expect(model.current == 0 && !model.ended)
+    model.setVolume(0.25)
+    #expect(model.native.volume == 0.25)
+    model.track("aid", value: "2")
+    model.track("sid", value: "no")
+    #expect(model.audio == "2" && model.subtitle == "no")
+    model.close()
+  }
+
+  @MainActor private func render(_ view: some View) async throws {
+    let host = NSHostingView(rootView: view.frame(width: 960, height: 800))
+    host.frame = NSRect(x: 0, y: 0, width: 960, height: 800)
+    let window = NSWindow(
+      contentRect: host.frame, styleMask: .borderless,
+      backing: .buffered, defer: false)
+    window.contentView = host
+    defer { window.contentView = nil }
+    host.layoutSubtreeIfNeeded()
+    try await Task.sleep(for: .milliseconds(850))
+    host.layoutSubtreeIfNeeded()
+    let image = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+    host.cacheDisplay(in: host.bounds, to: image)
+    #expect(image.pixelsWide >= 960 && image.pixelsHigh >= 800)
+  }
+
+  @Test(.enabled(if: ProcessInfo.processInfo.environment["MYMEDIA_LIBRARY"] != nil))
+  @MainActor func libraryAndPlayer() async throws {
+    let env = ProcessInfo.processInfo.environment
+    let address = try #require(env["MYMEDIA_PLAYBACK_URL"])
+    let client = PlaybackClient(address: address)
+    var query = Mymedia_V1_CatalogRequest()
+    query.libraryID = try #require(env["MYMEDIA_LIBRARY"])
+    let catalog = try await StatusClient.client(address).catalog(request: query).result.get()
+    let clip = try #require(catalog.items.first { $0.season == "2" })
+    let name = UUID().uuidString
+    let defaults = try #require(UserDefaults(suiteName: name))
+    defer { defaults.removePersistentDomain(forName: name) }
+    for endpoint in ["file:///offline", address] {
+      defaults.set(endpoint, forKey: "server")
+      try await render(ConnectionView().defaultAppStorage(defaults))
+    }
+    try await render(MediaHome(address: "file:///offline"))
+    try await render(MediaHome(address: address))
+    try await render(Thumbnail(client: client, clip: clip))
+    try await render(ClipDetail(client: client, library: query.libraryID, clip: clip))
+    try await render(HistoryView(client: client))
+    try await verifyPlayer(client, clip, catalog.items)
+  }
+
+  @MainActor private func verifyPlayer(_ client: PlaybackClient, _ clip: Clip, _ episodes: [Clip])
+    async throws
+  {
+    let model = PlayerModel(client: client)
+    defer { model.close() }
+    await model.open(clip, preload: true)
+    let info = try #require(model.info)
+    #expect(model.paused && info.duration > 0)
+    #expect(await client.measure(info).contains("Mbps"))
+    let screen = PlayerScreen(
+      client: client, clip: clip, episodes: episodes, mode: "auto", model: model)
+    #expect(screen.queue.count == 3)
+    #expect(screen.transportLabel(info).contains("原画直放"))
+    model.waiting = true
+    model.paused = false
+    try await render(screen.options)
+    model.waiting = false
+    model.setRate(1.5)
+    model.pause(true)
+    model.seek(4)
+    model.draw()
+    model.tick()
+    model.reload()
+    try await verifyNative(model, clip, info)
+    try await render(screen)
+    model.waiting = true
+    try await render(screen.screen)
+    model.error = "离线"
+    try await render(screen.screen)
+  }
+
+  @MainActor private func verifyNative(_ model: PlayerModel, _ clip: Clip, _ info: SessionInfo)
+    async throws
+  {
+    model.mpv = nil
+    model.native.isMuted = true
+    model.reload()
+    model.pause(false)
+    for _ in 0..<100 {
+      if model.native.currentItem?.status == .readyToPlay { break }
+      try await Task.sleep(for: .milliseconds(50))
+    }
+    try await Task.sleep(for: .milliseconds(250))
+    model.tick()
+    #expect(model.native.currentItem?.status == .readyToPlay)
+    model.current = info.duration - 4
+    model.buffer = 6
+    model.prefetch(clip)
+    #expect(model.take("wrong") == nil)
+    model.endPreload()
+    model.waiting = true
+    model.prefetch(clip)
+    #expect(model.take(clip.id) == nil)
+    model.waiting = false
+    model.pause(true)
+    model.toggleWindow()
+    #expect(model.floating != nil)
+    model.toggleWindow()
+    #expect(model.floating == nil)
+  }
+#endif

@@ -13,7 +13,7 @@ from urllib.parse import parse_qs, urlparse
 from urllib.request import urlopen
 
 import psycopg
-from harness import server, url, wait_for
+from harness import collect_coverage, server, url, wait_for
 
 gate = Event()
 started = Event()
@@ -47,6 +47,44 @@ class Provider(BaseHTTPRequestHandler):
         elif path.path.startswith("/api/v2"):
             assert self.headers.get("Cookie") == "SID=test"
             data = downloads
+        elif path.path == "/bangumi/search/subjects":
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            assert body["keyword"] == "Show"
+            data = {"data": [{"id": 42, "name": "Show", "name_cn": "剧集"}]}
+        elif path.path == "/bangumi/subjects/42":
+            data = {"name": "Show", "name_cn": "剧集", "tags": [{"name": "科幻"}]}
+        elif path.path == "/bangumi/episodes":
+            data = {"data": [{"sort": 3, "name_cn": "第三集"}]}
+        elif path.path == "/tvmaze/search/shows":
+            data = [
+                {"show": {"id": 5, "name": query["q"][0], "premiered": "2020-01-01"}}
+            ]
+        elif path.path == "/tvmaze/shows/5":
+            data = {
+                "name": "Maze",
+                "_embedded": {"cast": [{"person": {"name": "Lee"}}]},
+            }
+        elif path.path == "/tvmaze/shows/5/episodebynumber":
+            data = {"name": "Episode " + query["number"][0]}
+        elif path.path == "/wikidata/w/api.php":
+            data = {
+                "search": [
+                    {"id": "Q7", "label": "Orbit"},
+                    {"id": "7", "label": "Invalid"},
+                ]
+            }
+        elif path.path == "/wikidata/wiki/Special:EntityData/Q7.json":
+            data = {"entities": {"Q7": {"labels": {"zh": {"value": "轨道"}}}}}
+        elif path.path == "/tmdb/tv/episode_group/group-1":
+            data = {
+                "groups": [
+                    {
+                        "order": 2,
+                        "name": "Part II",
+                        "episodes": [{"order": 2, "name": "Alternate"}],
+                    }
+                ]
+            }
         elif "/search/" in path.path:
             title = query["query"][0]
             data = {
@@ -68,6 +106,11 @@ class Provider(BaseHTTPRequestHandler):
                 gate.wait(6)
             data = {
                 "name": "Show " + lang + " " + path.path.split("/")[-1],
+                "backdrop_path": "/show.jpg",
+                "credits": {
+                    "cast": [{"character": "Hero"}],
+                    "crew": [{"job": "Director", "name": "Alex"}],
+                },
                 "overview": "Summary",
                 "vote_average": 8.3,
                 "status": "Ended",
@@ -149,6 +192,10 @@ with (
         path.parent.mkdir(exist_ok=True)
         path.touch()
     (media / "ignored/.ignore").touch()
+    original.with_suffix(".ass").write_text("[Events]\n")
+    original.with_suffix(".vtt").write_text("bad subtitles")
+    for n in range(101):
+        (media / f".notes-{n}.txt").touch()
     with server(root, 1, MYMEDIA_FIXTURE_PORT=str(http.server_port)) as api:
         api("Configure", {"serverName": "M2", "cacheGib": 1, "apply": True})
         api("Services", {"action": "save", "provider": "tmdb", "secret": "dummy"})
@@ -212,6 +259,7 @@ with (
             row["title"] == "Show zh-CN 10"
             and urlopen(api.base + row["thumbnail"]).read(4) == b"RIFF"
         )
+        assert "外挂字幕异常" in row["technical"]
         assert probes(api) == 1
         previous = len(calls)
         start = time.perf_counter()
@@ -234,9 +282,63 @@ with (
         }
         preview = api("ScanRules", rules)
         assert preview["included"] == 1 and preview["excluded"] >= 6, preview
+        assert len(preview["preview"]) == 100
+        second = api("ScanRules", dict(rules, after=preview["next"]))
+        assert second["preview"][0]["key"] > preview["next"]
+        assert not api("ScanRules", dict(rules, globs="*.mp4")).get("included")
+        assert not api("ScanRules", dict(rules, extensions="mp4")).get("included")
         api("ScanRules", dict(rules, patterns="("), 400)
         assert not api("ScanRules", dict(rules, minSeconds=60)).get("included")
-        change(row, "match", provider="tmdb", externalId="21")
+        request = {"libraryId": lib, "title": "Show", "provider": "tvmaze"}
+        api("Candidates", dict(request, year="bad"), 400)
+        api("Candidates", dict(request, provider="local"), 400)
+        assert not api("Candidates", dict(request, year="2021")).get("matches")
+        edit = {
+            "libraryId": lib,
+            "ids": [row["id"]],
+            "revisions": [row["revision"]],
+            "action": "edit",
+        }
+        for patch in [
+            {"ids": []},
+            {"scope": "series"},
+            {"unlock": ["unknown"]},
+            {"action": "match", "provider": "wikidata", "externalId": "7"},
+            {"action": "match", "provider": "invalid", "externalId": "7"},
+            {"action": "confirm"},
+        ]:
+            api("ChangeItems", {**edit, **patch}, 400)
+        for key, value in [
+            ("episode", "-1"),
+            ("title", " "),
+            ("mediaType", "bad"),
+            ("groupId", "a/b"),
+            ("unknown", "x"),
+        ]:
+            api("ChangeItems", dict(edit, fields=[{"key": key, "value": value}]), 400)
+        for provider, external, title, field, value in [
+            ("bangumi", "42", "剧集", "episodeTitle", "第三集"),
+            ("tvmaze", "5", "Maze", "actors", "Lee"),
+            ("wikidata", "Q7", "轨道", "wikidata", "Q7"),
+        ]:
+            hits = api("Candidates", dict(request, provider=provider))["matches"]
+            assert [hit["externalId"] for hit in hits] == [external]
+            change(row, "match", provider=provider, externalId=external)
+            row = until(get_ready)
+            assert row["title"] == title, row
+            assert {f["key"]: f.get("value") for f in row["fields"]}[field] == value
+        change(
+            row,
+            "match",
+            provider="tmdb",
+            externalId="10",
+            fields=[{"key": "groupId", "value": "group-1"}],
+        )
+        row = until(get_ready)
+        assert {f["key"]: f.get("value") for f in row["fields"]}[
+            "episodeTitle"
+        ] == "Alternate"
+        change(row, "match", provider="tmdb", externalId="21", unlock=["groupId"])
         assert started.wait(6)
         updated = items()[0]
         change(
@@ -266,6 +368,7 @@ with (
                 browser = pw.chromium.launch(channel="chrome", headless=True)
                 page = browser.new_page(viewport={"width": 1150, "height": 850})
                 page.set_default_timeout(8000)
+                save = collect_coverage(page, "m2")
                 errors = []
                 page.on("pageerror", lambda e: errors.append(str(e)))
                 page.goto(api.base + "/catalog")
@@ -273,6 +376,18 @@ with (
                 page.get_by_text("编辑资料与锁定字段").wait_for()
                 if dest := os.getenv("MYMEDIA_SCREENSHOT_DIR"):
                     page.screenshot(path=Path(dest) / "catalog.png", full_page=True)
+                page.get_by_text("搜索候选与纠正匹配").click()
+                source = page.get_by_label("来源", exact=True)
+                source.select_option("tvmaze")
+                source.select_option("tmdb")
+                kind = page.get_by_role("combobox", name="类型", exact=True)
+                kind.select_option("movie")
+                kind.select_option("tv")
+                page.get_by_label("中文名或原名").fill("Ambiguous")
+                page.get_by_label("年份").fill("2020")
+                page.get_by_role("button", name="搜索候选").click()
+                page.get_by_text("使用此匹配").first.wait_for()
+                page.get_by_label("直接指定来源 ID").fill("22")
                 page.keyboard.press("Escape")
                 page.get_by_role("button", name="列表显示").click()
                 page.get_by_label("选择 锁定标题").uncheck()
@@ -286,7 +401,20 @@ with (
                 page.get_by_text("来源、实时监听与扫描规则").click()
                 page.get_by_role("button", name="预览规则").click()
                 page.get_by_text("纳入 1 · 排除", exact=False).wait_for()
+                page.get_by_role("button", name="下一页", exact=True).first.click()
+                page.get_by_role("button", name="网格显示").click()
+                page.get_by_label("处理状态").select_option("ready")
+                page.get_by_label("查找").fill("锁定标题")
+                page.get_by_role("button", name="查询", exact=True).click()
+                page.get_by_role("button", name="锁定标题").click()
+                page.get_by_text("编辑资料与锁定字段").click()
+                page.get_by_label("别名", exact=True).fill("测试别名")
+                page.get_by_role("button", name="保存修改").click()
+                page.get_by_text("已更新 1 条记录。").wait_for()
+                assert "aliases" in items()[0]["locked"]
                 assert not errors, errors
+                if save:
+                    save()
                 browser.close()
         time.sleep(2.2)
         new = media / "Show.SP01.mp4"

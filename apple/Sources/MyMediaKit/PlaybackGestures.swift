@@ -9,13 +9,12 @@ struct PlaybackGestures: ViewModifier {
   @Binding var visible: Bool
   @Binding var interaction: Date
   @GestureState private var holding = false
-  @State private var original: Double?
-  @State private var destination: Double?
+  @State private var adjustment = PlaybackDrag()
 
   func body(content: Content) -> some View {
     content.overlay { Color.black.opacity(dimming).allowsHitTesting(false) }
       .overlay {
-        if let destination {
+        if let destination = adjustment.destination {
           Text(clockText(destination)).padding().background(.regularMaterial, in: .capsule)
         }
       }
@@ -77,29 +76,46 @@ struct PlaybackGestures: ViewModifier {
       }
       .onChanged { value in
         guard !locked, let info = model.info else { return }
-        let delta = value.translation
-        guard abs(delta.width) + abs(delta.height) >= 12 else { return }
-        if abs(delta.width) > abs(delta.height) {
-          destination = max(
-            0,
-            min(
-              info.duration,
-              model.current + delta.width / max(1, size.width) * min(180, info.duration)))
-        } else if destination == nil {
-          let left = value.startLocation.x < size.width / 2
-          if original == nil { original = left ? dimming : volume }
-          let amount = delta.height / max(1, size.height)
-          if left {
-            dimming = max(0, min(0.85, (original ?? 0) + amount))
-          } else {
-            volume = max(0, min(1, (original ?? 1) - amount))
-          }
-        }
+        adjustment.update(
+          .init(translation: value.translation, startX: value.startLocation.x, size: size),
+          current: model.current, duration: info.duration, volume: &volume, dimming: &dimming)
       }
       .onEnded { _ in
-        if let destination, !locked { model.seek(destination) }
-        destination = nil
-        original = nil
+        if let destination = adjustment.destination, !locked { model.seek(destination) }
+        adjustment = PlaybackDrag()
       }
+  }
+}
+
+struct PlaybackDrag {
+  private var original: Double?
+  private(set) var destination: Double?
+
+  struct Input {
+    let translation: CGSize
+    let startX: CGFloat
+    let size: CGSize
+  }
+
+  mutating func update(
+    _ input: Input, current: Double, duration: Double,
+    volume: inout Double, dimming: inout Double
+  ) {
+    let delta = input.translation
+    let size = input.size
+    guard abs(delta.width) + abs(delta.height) >= 12 else { return }
+    if abs(delta.width) > abs(delta.height) {
+      let offset = delta.width / max(1, size.width) * min(180, duration)
+      destination = max(0, min(duration, current + offset))
+    } else if destination == nil {
+      let left = input.startX < size.width / 2
+      if original == nil { original = left ? dimming : volume }
+      let amount = delta.height / max(1, size.height)
+      if left {
+        dimming = max(0, min(0.85, (original ?? 0) + amount))
+      } else {
+        volume = max(0, min(1, (original ?? 1) - amount))
+      }
+    }
   }
 }

@@ -527,6 +527,13 @@ async fn preview(s: Arc<Session>, seconds: u32) -> Http {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test]
+    async fn missing_video_cannot_produce_a_keyframe_index() {
+        let path = "/dev/null/missing.mp4";
+        assert!(inspect(path).await.is_err());
+        assert!(boundaries(path, 12., 0.).await.is_err());
+    }
+
     #[test]
     fn handles_single_media_ranges() {
         for (input, expected) in [
