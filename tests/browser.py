@@ -1,5 +1,6 @@
 """Run against a new disposable database after building the Web UI."""
 
+import subprocess
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -20,7 +21,11 @@ with TemporaryDirectory() as tmp, sync_playwright() as playwright:
     root = Path(tmp).resolve()
     a = root / "media/video"
     a.mkdir(parents=True)
-    (a / "test.mp4").write_bytes(b"fixture")
+    subprocess.run([
+        "ffmpeg","-v","error","-f","lavfi","-i","color=s=160x90:d=3",
+        "-f","lavfi","-i","sine=duration=3","-c:v","libx264","-c:a","aac",
+        str(a / "test.mp4")
+    ], check=True)
     with server(root, 1, MYMEDIA_DATABASE_URL="", MYMEDIA_SCAN_RETRIES="0") as api:
         browser = playwright.chromium.launch(channel="chrome", headless=True)
         page = browser.new_page(viewport={"width": 390, "height": 850})
@@ -158,7 +163,17 @@ with TemporaryDirectory() as tmp, sync_playwright() as playwright:
         assert all(r.startswith(api.base + "/") for r in requests)
         page.get_by_role("link", name="概览").click()
         page.get_by_text("我的媒体库").wait_for()
+        item = api("Catalog", {"libraryId": library})["items"][0]
+        sessions = [api("Playback", dict(itemId=item["id"], player="apple", device=device))
+                    for device in ("客厅", "书房")]
         page.get_by_text("运行统计与数据库升级记录").click()
+        page.once("dialog", lambda dialog: dialog.accept())
+        living = page.locator("article").filter(has_text="客厅")
+        living.get_by_role("button", name="终止播放").click()
+        living.wait_for(state="detached")
+        page.locator("article").filter(has_text="书房").get_by_role("button",name="终止播放").wait_for()
+        api("WatchState", dict(action="close",session=sessions[1]["session"]))
+        page.get_by_text("暂无播放会话").wait_for()
         page.get_by_text("数据库 v11", exact=True).wait_for()
         page.get_by_text("导出诊断摘要").wait_for()
         page.get_by_text("运行日志",exact=True).click()

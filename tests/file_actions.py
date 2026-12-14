@@ -78,6 +78,26 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
                     "INSERT INTO mymedia.resume(watch_key,item_id,started,position) SELECT mymedia.watch_key(library_id,path),id,now(),42 FROM mymedia.catalog WHERE id=%s",
                     (item["id"],),
                 )
+            if action == "copy":
+                call(dict(intent, root=999), expected=400)
+                dry = call(intent)
+                # Replace the destination directory with a link outside media.
+                target_dir = (
+                    Path(dry["files"][0]["target"]).relative_to(folder).parts[0]
+                )
+                escaped = root / "outside"
+                escaped.mkdir()
+                trap = folder / target_dir
+                trap.symlink_to(escaped, target_is_directory=True)
+                run(dry, 400)
+                assert not list(escaped.iterdir()) and src.read_bytes() == b"test"
+                trap.unlink()
+                malformed = src.parent / "Subs"
+                malformed.mkdir()
+                track = malformed / (src.stem + ".en.ass")
+                track.write_text("en")
+                assert str(track) in {f["path"] for f in call(intent)["files"]}
+                track.unlink()
             shared = src.with_suffix(".mkv")
             shared.touch()
             assert len(call(intent)["files"]) == 1
@@ -267,10 +287,26 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
         assert clip.is_file() and variant.is_file()
         print("deep check OK")
 
-    abandoned = db.execute(
-        "INSERT INTO mymedia.file_plan(library_id,intent,manifest,status) VALUES(%s,'{}','{}','running') RETURNING id",
-        (lib,),
-    ).fetchone()[0]
+        endpoint = api.base + "/manage/files/" + group
+        item = check_request(clip)
+        abandoned = call(
+            dict(
+                action="delete",
+                scope="version",
+                items=[dict(id=item["item"], revision=item["revision"])],
+            )
+        )["token"]
+
+    # Reproduce a crash after unlink and before the journal append.
+    assert (
+        db.execute(
+            "UPDATE mymedia.file_plan SET status='running' WHERE id=%s AND status='preview'",
+            (abandoned,),
+        ).rowcount
+        == 1
+    )
+    clip.unlink()
+    clip.write_bytes(b"new version")
     with server(root, 1):
         for _ in range(350):
             if db.execute(
@@ -280,5 +316,5 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
             time.sleep(0.1)
         else:
             raise AssertionError("abandoned plan not recovered")
-        assert other.is_file()
+        assert other.is_file() and clip.read_bytes() == b"new version"
         print("recovery OK")

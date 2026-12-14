@@ -20,7 +20,10 @@ def concurrent_snapshots(api, db):
         start = time.perf_counter()
         result = {}
         # Include the post-snapshot delta even if the final snapshot has no more pages.
-        for _ in range(2100):
+        # The browser asks for a metadata refresh of two synthetic paths.
+        # Their absence can trigger a reconciliation of all 100k files while
+        # a snapshot is in flight. Budget for both the walk and a full replay.
+        for _ in range(2 * (100000 // 50) + 100):
             for item in page.get("items", []):
                 result[item["id"]] = item["title"]
             for key in page.get("removed", []):
@@ -29,6 +32,7 @@ def concurrent_snapshots(api, db):
             page = api("LibraryChanges", {"cursor": cursor})
             assert not page.get("reset")
             if page["cursor"] == cursor:
+                assert cursor.endswith(":-"), "snapshot stalled before delta replay"
                 print(f"Snapshot and replay: {len(result)} items in {time.perf_counter()-start:.2f}s")
                 return result
         raise AssertionError("cursor failed to converge")
