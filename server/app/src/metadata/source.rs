@@ -244,6 +244,14 @@ impl Source {
         match self.name.as_str() {
             "tmdb" => {
                 fields["rating"] = v["vote_average"].clone();
+                fields["votes"] = v["vote_count"].clone();
+                let country = names(&v["production_countries"]);
+                fields["country"] = json!(if country.is_empty() {
+                    names(&v["origin_country"])
+                } else {
+                    country
+                });
+                fields["language"] = v["original_language"].clone();
                 fields["backdrop"] = json!(tmdb_image(&v["backdrop_path"]));
                 fields["logo"] = json!(tmdb_image(&v["images"]["logos"][0]["file_path"]));
                 fields["companies"] = json!(names(&v["production_companies"]));
@@ -273,10 +281,13 @@ impl Source {
             }
             "bangumi" => {
                 fields["rating"] = v["rating"]["score"].clone();
+                fields["votes"] = v["rating"]["total"].clone();
                 fields["tags"] = json!(names(&v["tags"]));
             }
             _ => {
                 fields["rating"] = v["rating"]["average"].clone();
+                fields["country"] = v["network"]["country"]["name"].clone();
+                fields["language"] = v["language"].clone();
                 fields["imdb"] = v["externals"]["imdb"].clone();
                 fields["actors"] = json!(
                     v["_embedded"]["cast"]

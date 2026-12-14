@@ -85,6 +85,13 @@ struct CatalogSearch: View {
       }
       Spacer()
       if !all {
+        #if os(macOS)
+          if lists.current != CatalogRules() {
+            CatalogSelection(rules: $lists.current, sortedByGroup: !query.group.isEmpty) {
+              refresh = UUID()
+            }
+          }
+        #endif
         Button(
           "筛选与智能列表",
           systemImage: lists.current == CatalogRules()
@@ -110,7 +117,7 @@ struct CatalogSearch: View {
       .onChange(of: storageKey, initial: true) { lists = LibraryLists.read(storageKey) }
       .onChange(of: lists) { lists.write(storageKey) }
       .sheet(
-        isPresented: $editing, onDismiss: { refresh = UUID() },
+        isPresented: $editing,
         content: { CatalogFilters(lists: $lists) })
     if !term.isEmpty {
       Picker("结果分类", selection: $group) {
@@ -123,7 +130,8 @@ struct CatalogSearch: View {
     }
     CatalogBrowser(
       client: client, kind: selected.kind, query: query,
-      smartList: term.isEmpty && !editing && lists.saved.values.contains(lists.current)
+      smartList: term.isEmpty && !editing
+        && lists.saved.values.contains(lists.current)
     )
     .id(query).id(refresh)
   }

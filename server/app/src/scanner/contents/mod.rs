@@ -11,14 +11,14 @@ type Index = Result<Vec<Value>, &'static str>;
 const MAX_ENTRIES: usize = 20_000;
 const MAX_XML: u64 = 4 << 20;
 
-pub(super) async fn inspect(f: &File, kind: &str) -> (String, String, f64, Vec<Value>) {
-    let (problem, technical, seconds) = if matches!(kind, "novel" | "comic") {
-        (String::new(), String::new(), 0.)
+pub(super) async fn inspect(f: &File, kind: &str) -> (String, String, f64, Vec<Value>, Value) {
+    let (problem, technical, seconds, media) = if matches!(kind, "novel" | "comic") {
+        (String::new(), String::new(), 0., serde_json::json!({}))
     } else {
         probe(f, kind == "music").await
     };
     if !problem.is_empty() || !crate::library::local_only(kind) {
-        return (problem, technical, seconds, vec![]);
+        return (problem, technical, seconds, vec![], media);
     }
     let path = f.path.clone();
     let music = kind == "music";
@@ -63,9 +63,9 @@ pub(super) async fn inspect(f: &File, kind: &str) -> (String, String, f64, Vec<V
                         .to_uppercase()
                 ),
             };
-            (String::new(), info, seconds, entries)
+            (String::new(), info, seconds, entries, media)
         }
-        Err(reason) => (reason.into(), technical, seconds, vec![]),
+        Err(reason) => (reason.into(), technical, seconds, vec![], media),
     }
 }
 

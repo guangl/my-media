@@ -4,6 +4,7 @@ enum PosterField: String, CaseIterable, Codable {
   case title = "名称"
   case original = "原名"
   case year = "年份"
+  case country = "国家或地区"
   case genres = "类型"
   case rating = "来源评分"
   case status = "播出状态"
@@ -15,6 +16,7 @@ enum PosterField: String, CaseIterable, Codable {
     case .title: return clip.display
     case .original: return clip.detail("original")
     case .year: return String(clip.detail("date").prefix(4))
+    case .country: return clip.detail("country")
     case .genres: return clip.detail("genres")
     case .status: return clip.detail("status")
     case .technical: return clip.technical

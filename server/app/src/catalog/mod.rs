@@ -10,6 +10,7 @@ use diesel_async::RunQueryDsl;
 use serde_json::{Value, json};
 
 pub mod changes;
+mod order;
 
 pub const FIELDS: &[&str] = &[
     "title",
@@ -18,6 +19,9 @@ pub const FIELDS: &[&str] = &[
     "summary",
     "date",
     "rating",
+    "votes",
+    "country",
+    "language",
     "genres",
     "tags",
     "companies",
@@ -65,12 +69,13 @@ fn criteria(r: &CatalogRequest) -> Result<String> {
         let valid = match field.key.as_str() {
             "year" => v.len() == 4 && v.bytes().all(|b| b.is_ascii_digit()),
             "decade" => v.len() == 4 && v.ends_with('0') && v.bytes().all(|b| b.is_ascii_digit()),
-            "favorite" => matches!(v, "yes" | "no"),
+            "resolution" => matches!(v, "4k" | "1080p" | "720p" | "sd"),
+            "favorite" | "versions" | "hdr" | "chinese" | "mandarin" => matches!(v, "yes" | "no"),
             "watch" => matches!(v, "watched" | "new" | "progress"),
             "status" => matches!(v, "ended" | "ongoing"),
             "minRating" | "maxRating" => v.parse::<f64>().is_ok_and(|n| (0.0..=10.0).contains(&n)),
             "genres" | "tags" | "companies" | "actors" | "directors" | "voices" | "provider"
-            | "technical" => true,
+            | "technical" | "audio" | "video" | "country" | "language" => true,
             _ => false,
         };
         if !valid
@@ -148,9 +153,7 @@ pub async fn list(
           .get_result::<Item>(&mut c).await.map_err(|_|invalid("条目不存在"))?;
         return serde_json::from_str(&item.data).map_err(offline);
     }
-    if !matches!(r.sort.as_str(), "" | "path_asc" | "path_desc") {
-        return Err(invalid("不支持的片库排序"));
-    }
+    let order = order::Order::parse(&r.sort, &r.after)?;
     let ranked_after = r.after.strip_prefix("rank:");
     let candidates = if by_ids {
         Some(r.item_ids.iter().map(|v| v.to_ascii_lowercase()).collect())
@@ -190,17 +193,17 @@ pub async fn list(
         .get_result::<Stats>(&mut c)
         .await
         .map_err(|_| invalid("请选择媒体库"))?;
-    let rows = sql_query(include_str!("page.sql"))
+    let rows = sql_query(order.sql.as_ref())
         .bind::<Text, _>(&r.library_id)
         .bind::<Text, _>(if ranked {
             ranked_after.unwrap_or("")
         } else {
-            &r.after
+            order.after
         })
         .bind::<Text, _>(r.query.trim())
         .bind::<Text, _>(r.filter)
         .bind::<Text, _>(r.exact_series)
-        .bind::<Text, _>(&r.sort)
+        .bind::<Text, _>(&order.key)
         .bind::<Nullable<Array<Text>>, _>(candidates)
         .bind::<Text, _>(&r.search_group)
         .bind::<Text, _>(crate::search::folded_query(query))
@@ -219,6 +222,8 @@ pub async fn list(
         let last = items.last().unwrap();
         if ranked {
             format!("rank:{}", last.id)
+        } else if order.custom {
+            format!("{}:{}", order.key, last.id)
         } else if r.sort.is_empty() {
             last.id.clone()
         } else {

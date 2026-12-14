@@ -14,7 +14,7 @@ use std::sync::atomic::Ordering::Relaxed;
 use std::time::Duration;
 use tokio::io::AsyncWriteExt;
 
-pub const CURRENT: i32 = 9;
+pub const CURRENT: i32 = 10;
 pub type Db = Pool<AsyncPgConnection>;
 pub type Conn = diesel_async::pooled_connection::bb8::PooledConnection<'static, AsyncPgConnection>;
 pub type Result<T> = std::result::Result<T, ConnectError>;
@@ -169,6 +169,7 @@ async fn initialize(c: &mut AsyncPgConnection, req: Option<&ConfigureRequest>) -
             conn.batch_execute(include_str!("../../../migrations/0008_bookmarks.sql")).await?;
         }
         if v<9 { conn.batch_execute(include_str!("../../../migrations/0009_shelf.sql")).await?; }
+        if v<10 { conn.batch_execute(include_str!("../../../migrations/0010_media_info.sql")).await?; }
         settings(conn).await.map_err(|_|diesel::result::Error::RollbackTransaction)?;
         Ok(())
     }).await.map_err(|_|ConnectError::failed_precondition("初始化失败，请检查专用库的建表权限、版本和锁等待"))

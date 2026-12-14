@@ -113,6 +113,9 @@ class Provider(BaseHTTPRequestHandler):
                 },
                 "overview": "Summary",
                 "vote_average": 8.3,
+                "vote_count": 391,
+                "production_countries": [{"name": "中国"}],
+                "original_language": "zh",
                 "status": "Ended",
                 "last_air_date": "2020-01-01",
             }
@@ -259,6 +262,8 @@ with (
             row["title"] == "Show zh-CN 10"
             and urlopen(api.base + row["thumbnail"]).read(4) == b"RIFF"
         )
+        info = {f["key"]: f.get("value") for f in row["fields"]}
+        assert (info["country"], info["language"], info["votes"]) == ("中国", "zh", "391")
         assert "外挂字幕异常" in row["technical"]
         assert probes(api) == 1
         previous = len(calls)
@@ -270,6 +275,11 @@ with (
             and len(calls) == previous
             and items()[0]["revision"] == row["revision"]
         )
+        db.execute("UPDATE mymedia.catalog SET media_info=NULL WHERE id=%s", (row["id"],))
+        scan()
+        assert items()[0] == row and probes(api) == 2 and len(calls) == previous
+        scan()
+        assert probes(api) == 2
         rules = {
             "libraryId": lib,
             "provider": "tmdb",

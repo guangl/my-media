@@ -236,6 +236,23 @@
     try await verifyPlayer(client, clip, catalog.items)
   }
 
+  @Test(.enabled(if: ProcessInfo.processInfo.environment["MYMEDIA_LIBRARY"] != nil))
+  @MainActor func matchVersionByTracks() async throws {
+    let env = ProcessInfo.processInfo.environment
+    let address = try #require(env["MYMEDIA_PLAYBACK_URL"])
+    let library = try #require(env["MYMEDIA_LIBRARY"])
+    let tracks = CatalogRules(
+      values: ["chinese": "yes", "mandarin": "yes", "versions": "yes"], order: "duration_desc")
+    let versions = CatalogQuery(library: library, search: "", filter: "", rules: tracks)
+    let response = try await StatusClient.client(address).catalog(
+      request: versions.request(after: "")
+    ).result.get()
+    let alternate = try #require(env["MYMEDIA_ALT"])
+    #expect(response.items.map(\.id) == [alternate])
+    try await render(CatalogSelection(rules: .constant(tracks), sortedByGroup: false) {})
+    try await render(CatalogFilters(lists: .constant(LibraryLists(current: tracks))))
+  }
+
   @MainActor private func verifyDetails(_ client: PlaybackClient, _ clip: Clip, _ library: String)
     async throws
   {

@@ -33,6 +33,16 @@ struct CatalogQuery: Hashable {
 
 struct CatalogPages {
   private var cursors = [""]
+  // Reuse the same permutation on back navigation and after playback.
+  private let shuffleStart =
+    "random-" + UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(16) + ":"
+
+  func request(_ query: CatalogQuery) -> Mymedia_V1_CatalogRequest {
+    var request = query.request(after: cursor)
+    if request.sort == "random" && cursor.isEmpty { request.after = String(shuffleStart) }
+    return request
+  }
+
   private(set) var items: [Clip] = []
   private(set) var next = ""
   private(set) var literalSearch = false
@@ -144,7 +154,7 @@ struct CatalogBrowser: View {
     .task(id: smartList && scenePhase == .active && pages.number == 1 && !loading && !failed) {
       guard smartList, scenePhase == .active, pages.number == 1, !loading, !failed else { return }
       await refreshSmartList {
-        let request = query.request(after: "")
+        let request = pages.request(query)
         let page = try await StatusClient.client(client.address).catalog(request: request).result
           .get()
         try Task.checkCancellation()
@@ -159,7 +169,7 @@ struct CatalogBrowser: View {
         if !query.search.isEmpty && pages.number == 1 {
           try await Task.sleep(for: .milliseconds(250))
         }
-        let request = query.request(after: pages.cursor)
+        let request = pages.request(query)
         let result = try await StatusClient.client(client.address).catalog(request: request).result
           .get()
         try Task.checkCancellation()

@@ -104,3 +104,39 @@ with (
             print("\n".join(row[0] for row in plan))
         if os.getenv("MYMEDIA_TEST_BROWSER"):
             check_table(api, db, 100000)
+
+        db.execute("""UPDATE mymedia.catalog SET
+          fields=fields||'{"title":"阿尔法","votes":"100","country":"中国","language":"zh","rating":"8.1"}',
+          media_info='{"audio":["aac","flac"],"video":"hevc","hdr":"yes","resolution":"4k","chinese":"yes","mandarin":"no","duration":21}',
+          fingerprint='1:2:100:4' WHERE path='episode-999'""")
+        db.execute("""UPDATE mymedia.catalog SET
+          fields=fields||'{"title":"北京","votes":"9","rating":"9.0"}',
+          media_info='{"duration":9}',fingerprint='1:2:9:4' WHERE path='episode-902'""")
+        for field in ("pinyin", "original", "release", "added", "updated", "rating",
+                      "votes", "last_watch", "plays", "size", "duration", "random"):
+            for suffix in (("",) if field == "random" else ("_asc", "_desc")):
+                request = dict(series, sort=field + suffix)
+                first = api("Catalog", request)
+                cursor = first["next"]
+                last = api("Catalog", dict(request, after=cursor))
+                assert not last.get("next")
+                paths = [row["path"] for row in first["items"] + last["items"]]
+                assert len(paths) == len(set(paths)) == 100
+                if field in ("votes", "size", "duration", "rating"):
+                    expected = ["episode-902", "episode-999"]
+                    if (suffix == "_desc") != (field == "rating"):
+                        expected.reverse()
+                    assert paths[:2] == expected, (field, suffix, paths[:2])
+                if field == "pinyin" and suffix == "_asc":
+                    assert paths[:2] == ["episode-999", "episode-902"]
+                if field == "random":
+                    start = cursor.split(":")[0] + ":"
+                    assert first == api("Catalog", dict(request, after=start))
+                    api("Catalog", dict(request, after="random-fake:"), expected=400)
+                    assert last == api("Catalog", dict(request, after=cursor))
+                    api("Catalog", dict(request, sort="rating_desc", after=cursor), expected=400)
+        rules = dict(country="中国", language="zh", resolution="4k", hdr="yes", audio="FLAC",
+                     video="HEVC", chinese="yes", mandarin="no", versions="no")
+        criteria = [{"key": key, "value": value} for key, value in rules.items()]
+        assert [r["path"] for r in api("Catalog", dict(series, criteria=criteria))["items"]] == ["episode-999"]
+        api("Catalog", dict(series, criteria=[{"key": "hdr", "value": "maybe"}]), expected=400)

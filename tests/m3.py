@@ -88,7 +88,8 @@ with (
     captions.write_text("1\n00:00:01,000 --> 00:00:04,000\n字幕测试\n")
     media([
         "-i", str(video), "-i", str(captions), "-map", "0:v", "-map", "0:a",
-        "-map", "0:a:0", "-map", "1:s", "-c", "copy", str(alt),
+        "-map", "0:a:0", "-map", "1:s", "-c", "copy", "-metadata:s:s:0", "language=zho",
+        "-metadata:s:a:1", "language=cmn", str(alt),
     ])
     cut = films / "Orbit.S01E01.Director.2160p.mkv"
     media(
@@ -124,6 +125,15 @@ with (
             Path(i["path"]): i["id"]
             for i in api("Catalog", {"libraryId": lib})["items"]
         }
+
+        def matching(**filters):
+            criteria = [{"key": k, "value": v} for k, v in filters.items()]
+            page = api("Catalog", dict(libraryId=lib, criteria=criteria))
+            return {Path(i["path"]) for i in page.get("items", [])}
+
+        assert matching(versions="yes", video="h264", audio="aac") == {video, alt}
+        assert matching(versions="no") == set(ids) - {video, alt}
+        assert matching(chinese="yes", mandarin="yes", resolution="sd") == {alt}
 
         def start(file, player="apple"):
             return api(
@@ -300,6 +310,9 @@ with (
             page = api("Catalog", dict(libraryId=lib, includeProgress=True))
             return {i["id"]: i.get("progress") for i in page["items"]}
 
+        for order in ("last_watch_desc", "plays_desc"):
+            recent = api("Catalog", dict(libraryId=lib, sort=order))["items"]
+            assert {i["id"] for i in recent[:2]} == {ids[video], ids[alt]}
         cards = progress_cards()
         assert cards[ids[video]]["position"] == 3
         assert cards[ids[video]]["duration"] > 3

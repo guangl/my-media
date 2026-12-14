@@ -225,7 +225,8 @@ import Testing
   item.provider = "tmdb"
   item.technical = "HD"
   for (key, value) in [
-    ("date", "2024-09-10"), ("rating", "8.6"), ("original", "Movie"), ("genres", "动画"),
+    ("country", "中国"), ("date", "2024-09-10"), ("rating", "8.6"), ("original", "Movie"),
+    ("genres", "动画"),
     ("status", "Ended"),
   ] {
     item.fields.append(
@@ -236,7 +237,7 @@ import Testing
   }
   #expect(
     PosterField.allCases.map { $0.text(item) } == [
-      "电影", "Movie", "2024", "动画", "TMDB 8.6", "Ended", "未看", "HD",
+      "电影", "Movie", "2024", "中国", "动画", "TMDB 8.6", "Ended", "未看", "HD",
     ])
 }
 
@@ -255,4 +256,47 @@ import Testing
   let fall = try #require(filter.bounds(calendar: calendar))
   #expect(fall.duration == 25 * 3600)
   #expect(HistoryDay.time(0, fallback: "2026-01-01 12:34:56+00") == "2026-01-01 12:34:56")
+}
+
+@Test func catalogOrderRoundTrip() throws {
+  var rules = CatalogRules()
+  rules["hdr"] = "yes"
+  rules["resolution"] = "4k"
+  for (field, _) in CatalogRules.fields {
+    rules.sortField = field
+    #expect(rules.sortField == field)
+    #expect(rules.ascending == ["pinyin", "original", "path"].contains(field))
+    for ascending in [true, false] {
+      rules.ascending = ascending
+      let data = try JSONEncoder().encode(rules)
+      let saved = try JSONDecoder().decode(CatalogRules.self, from: data)
+      let query = CatalogQuery(library: "film", search: "", filter: "", rules: saved)
+      let page = query.request(after: "cursor")
+      #expect(page.sort == field + (ascending ? "_asc" : "_desc"))
+      #expect(page.after == "cursor")
+      #expect(page.criteria.map(\.key) == ["hdr", "resolution"])
+    }
+  }
+  for field in ["random", ""] {
+    rules.sortField = field
+    rules.ascending = true
+    #expect(rules.order == field)
+  }
+}
+
+@Test func shuffleSurvivesBackNavigation() {
+  var pages = CatalogPages()
+  var query = CatalogQuery(library: "movie", search: "", filter: "")
+  query.rules.order = "random"
+  let seed = pages.request(query).after
+  #expect(seed.hasPrefix("random-") && seed.count == 24 && seed.hasSuffix(":"))
+  var page = Mymedia_V1_CatalogResponse()
+  page.next = seed + "00000000-0000-0000-0000-000000000001"
+  pages.receive(page)
+  pages.move(back: false)
+  #expect(pages.request(query).after == page.next)
+  pages.move(back: true)
+  #expect(pages.request(query).after == seed)
+  query.rules.order = ""
+  #expect(pages.request(query).after.isEmpty)
 }

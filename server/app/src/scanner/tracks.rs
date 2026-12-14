@@ -1,0 +1,91 @@
+use serde_json::{Value, json};
+
+fn language(tracks: &[Value], audio: bool) -> Value {
+    let kind = if audio { "audio" } else { "subtitle" };
+    let mut unknown = false;
+    for track in tracks.iter().filter(|s| s["codec_type"] == kind) {
+        let tags = &track["tags"];
+        let lang = tags["language"].as_str().unwrap_or("").to_ascii_lowercase();
+        let title = tags["title"].as_str().unwrap_or("").to_ascii_lowercase();
+        let chinese = matches!(
+            lang.split(['-', '_']).next(),
+            Some("zh" | "chi" | "zho" | "chs" | "cht" | "cmn" | "yue")
+        );
+        let yes = if audio {
+            matches!(lang.as_str(), "cmn" | "zh-cn" | "zh_cn")
+                || ["普通话", "普通話", "国语", "國語", "mandarin"]
+                    .iter()
+                    .any(|s| title.contains(s))
+        } else {
+            chinese
+                || ["中文", "简体", "簡體", "繁体", "繁體", "chinese"]
+                    .iter()
+                    .any(|s| title.contains(s))
+        };
+        if yes {
+            return json!("yes");
+        }
+        unknown |=
+            matches!(lang.as_str(), "" | "und" | "mul") || (audio && chinese && lang != "yue");
+    }
+    if unknown { Value::Null } else { json!("no") }
+}
+
+pub(super) fn describe(tracks: &[Value], duration: f64) -> Value {
+    if tracks.is_empty() {
+        return json!({});
+    }
+    let audio: Vec<_> = tracks
+        .iter()
+        .filter(|s| s["codec_type"] == "audio")
+        .filter_map(|s| s["codec_name"].as_str())
+        .collect();
+    let mut info =
+        json!({"audio":audio,"mandarin":language(tracks,true),"chinese":language(tracks,false)});
+    if duration.is_finite() && duration > 0. {
+        info["duration"] = json!(duration);
+    }
+    if let Some(v) = tracks
+        .iter()
+        .find(|s| s["codec_type"] == "video" && s["disposition"]["attached_pic"] != 1)
+    {
+        info["video"] = v["codec_name"].clone();
+        info["hdr"] = match v["color_transfer"].as_str() {
+            Some("smpte2084" | "arib-std-b67") => json!("yes"),
+            Some("bt709" | "bt470bg" | "smpte170m" | "iec61966-2-1") => json!("no"),
+            _ => Value::Null,
+        };
+        if let (Some(w), Some(h)) = (v["width"].as_u64(), v["height"].as_u64())
+            && w > 0
+            && h > 0
+        {
+            info["resolution"] = json!(if w >= 3840 || h >= 2160 {
+                "4k"
+            } else if w >= 1920 || h >= 1080 {
+                "1080p"
+            } else if w >= 1280 || h >= 720 {
+                "720p"
+            } else {
+                "sd"
+            });
+        }
+    }
+    info
+}
+
+#[test]
+fn track_tags() {
+    let mut streams = vec![
+        json!({"codec_type":"video","disposition":{"attached_pic":1}}),
+        json!({"codec_type":"video","width":3840,"height":1600,"color_transfer":"smpte2084","codec_name":"hevc"}),
+        json!({"codec_type":"audio","codec_name":"aac","tags":{"language":"zho"}}),
+        json!({"codec_type":"subtitle","tags":{"language":"zh-Hant"}}),
+    ];
+    let info = describe(&streams, 70.);
+    assert!(info["mandarin"].is_null());
+    assert_eq!(info["resolution"], "4k");
+    assert_eq!(info["hdr"], "yes");
+    assert_eq!(info["chinese"], "yes");
+    streams.push(json!({"codec_type":"audio","codec_name":"flac","tags":{"title":"国语"}}));
+    assert_eq!(describe(&streams, 70.)["mandarin"], "yes");
+}

@@ -35,6 +35,7 @@ struct ClipInfo: View {
   let item: Clip
   private static let labels = [
     ("original", "原名"), ("aliases", "别名"), ("date", "上映日期"), ("status", "播出状态"),
+    ("country", "国家或地区"), ("language", "原始语言"), ("votes", "评分人数"),
     ("genres", "类型"), ("tags", "标签"), ("companies", "制作公司"),
     ("directors", "导演"), ("actors", "演员"), ("voices", "声优"), ("characters", "角色"),
   ]

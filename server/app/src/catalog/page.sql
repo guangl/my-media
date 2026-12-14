@@ -12,6 +12,16 @@ WITH items AS NOT MATERIALIZED (
         AND ($10::jsonb='{}' OR NOT EXISTS (
           SELECT 1 FROM jsonb_each_text($10::jsonb) f WHERE (CASE f.key
             WHEN 'watch' THEN true
+            WHEN 'versions' THEN (f.value='yes')=EXISTS (
+              SELECT 1 FROM mymedia.catalog other WHERE NOT other.removed
+              AND other.library_id=c.library_id AND other.id<>c.id
+              AND mymedia.watch_key(other.library_id,other.path)=mymedia.watch_key(c.library_id,c.path))
+            WHEN 'audio' THEN (c.media_info->'audio') ? lower(f.value)
+            WHEN 'video' THEN c.media_info->>'video'=lower(f.value)
+            WHEN 'resolution' THEN c.media_info->>'resolution'=f.value
+            WHEN 'hdr' THEN c.media_info->>'hdr'=f.value
+            WHEN 'chinese' THEN c.media_info->>'chinese'=f.value
+            WHEN 'mandarin' THEN c.media_info->>'mandarin'=f.value
             WHEN 'favorite' THEN (f.value='yes')=EXISTS (SELECT 1 FROM mymedia.favorite fav
               WHERE fav.kind='work' AND fav.identity=mymedia.work_key(c.library_id,c.series,c.year,c.id))
             WHEN 'year' THEN coalesce(nullif(c.year,''),left(c.fields->>'date',4))=f.value
@@ -39,12 +49,12 @@ WITH items AS NOT MATERIALIZED (
             WHEN 'character' THEN strpos(lower(fields->>'characters'),lower($3))>0
               OR strpos(lower(fields->>'characters'),$9)>0
             ELSE true END
-    ), results AS (
+    ), results AS NOT MATERIALIZED (
         SELECT * FROM filtered WHERE $8<>'work' OR id IN
         (SELECT DISTINCT ON (library_id,coalesce(nullif(series,''),id::text),year) id
          FROM filtered
          ORDER BY library_id,coalesce(nullif(series,''),id::text),year,relevance,id)
-    ) SELECT jsonb_build_object('libraryId',library_id,'libraryName',library_name,'libraryKind',kind,'id',id,'path',path,'title',COALESCE(NULLIF(fields->>'title',''),series),
+    ) /* custom order */ SELECT jsonb_build_object('libraryId',library_id,'libraryName',library_name,'libraryKind',kind,'id',id,'path',path,'title',COALESCE(NULLIF(fields->>'title',''),series),
         'state',state,'reason',CASE WHEN state='offline' THEN '文件暂不可用' WHEN held THEN '批量缺失或已被排除，请核对' WHEN problem<>'' THEN problem ELSE note END,
         'provider',provider,'externalId',external_id,'fields',COALESCE((SELECT jsonb_agg(jsonb_build_object('key',key,'value',value)) FROM jsonb_each_text(fields)),'[]'),
         'locked',locked,'nextRefresh',COALESCE(refresh_at::text,''),'revision',revision::text,
@@ -57,7 +67,7 @@ WITH items AS NOT MATERIALIZED (
            FROM mymedia.resume r LEFT JOIN mymedia.play_session s ON s.id=r.session
            WHERE r.watch_key=mymedia.watch_key(results.library_id,results.path)) END,
         'series',series,'season',season,'episode',episode,'thumbnail',thumbnail)::text AS data FROM results
-        WHERE $2='' OR CASE
+        /* default cursor */ WHERE $2='' OR CASE
           WHEN $6='path_asc' THEN path > $2
           WHEN $6='path_desc' THEN path < $2
           WHEN $7::text[] IS NOT NULL THEN relevance > array_position($7,$2)

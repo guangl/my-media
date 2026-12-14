@@ -7,7 +7,7 @@ use std::time::Duration;
 
 pub(super) const TRANSIENT: &str = "探测失败或超时";
 static PROBES: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
-pub(super) async fn probe(f: &File, music: bool) -> (String, String, f64) {
+pub(super) async fn probe(f: &File, music: bool) -> (String, String, f64, Value) {
     let first = attempt(f, music).await;
     if first.0 != TRANSIENT {
         return first;
@@ -16,9 +16,9 @@ pub(super) async fn probe(f: &File, music: bool) -> (String, String, f64) {
     attempt(f, music).await
 }
 
-async fn attempt(f: &File, music: bool) -> (String, String, f64) {
+async fn attempt(f: &File, music: bool) -> (String, String, f64, Value) {
     if f.bytes == 0 {
-        return ("空文件".into(), String::new(), 0.);
+        return ("空文件".into(), String::new(), 0., serde_json::json!({}));
     }
     let _permit = PROBES.acquire().await.unwrap();
     let _child = metrics::Counter::enter(&metrics::CHILDREN);
@@ -30,7 +30,7 @@ async fn attempt(f: &File, music: bool) -> (String, String, f64) {
         "-protocol_whitelist",
         "file",
         "-show_entries",
-        "format=start_time,duration,format_name:stream=codec_type,codec_name,width,height",
+        "format=start_time,duration,format_name:stream=codec_type,codec_name,width,height,color_transfer:stream_tags=language,title:stream_disposition=attached_pic",
         "-of",
         "json",
         "-i",
@@ -38,7 +38,7 @@ async fn attempt(f: &File, music: bool) -> (String, String, f64) {
     ])
     .kill_on_drop(true);
     let Ok(Ok(out)) = tokio::time::timeout(Duration::from_secs(15), cmd.output()).await else {
-        return (TRANSIENT.into(), String::new(), 0.);
+        return (TRANSIENT.into(), String::new(), 0., serde_json::json!({}));
     };
     let v: Value = serde_json::from_slice(&out.stdout).unwrap_or_default();
     let tracks = v["streams"]
@@ -48,7 +48,7 @@ async fn attempt(f: &File, music: bool) -> (String, String, f64) {
     let codec = |kind: &str| {
         tracks
             .iter()
-            .find(|s| s["codec_type"] == kind)
+            .find(|s| s["codec_type"] == kind && s["disposition"]["attached_pic"] != 1)
             .and_then(|s| s["codec_name"].as_str())
             .unwrap_or("")
     };
@@ -97,7 +97,12 @@ async fn attempt(f: &File, music: bool) -> (String, String, f64) {
     } else if !subtitles_ok(Path::new(&f.path)) {
         info.push_str(" · 外挂字幕异常")
     }
-    (issue.into(), info, duration)
+    (
+        issue.into(),
+        info,
+        duration,
+        super::tracks::describe(tracks, duration),
+    )
 }
 
 fn subtitles_ok(path: &Path) -> bool {
