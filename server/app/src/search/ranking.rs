@@ -6,6 +6,7 @@ pub(super) struct Candidate {
     pub rank: Rank,
     pub id: String,
     title: Option<String>,
+    suffix: bool,
 }
 
 impl Candidate {
@@ -24,6 +25,7 @@ impl Candidate {
         Self {
             rank,
             id,
+            suffix: eligible && rank == Rank::TitleFragment && text.title.ends_with(query),
             title: eligible.then_some(text.title),
         }
     }
@@ -32,6 +34,7 @@ impl Candidate {
         Self {
             rank: Rank::Approximate,
             id,
+            suffix: false,
             title: None,
         }
     }
@@ -58,6 +61,12 @@ fn base_title(title: &str) -> Option<&str> {
         "修复版",
         "重制版",
     ];
+    if let Some((base, subtitle)) = title.split_once('之')
+        && base.chars().count() >= 3
+        && subtitle.chars().count() >= 2
+    {
+        return Some(base);
+    }
     let stem = SUFFIXES
         .iter()
         .find_map(|suffix| title.strip_suffix(suffix))?;
@@ -83,7 +92,17 @@ pub(super) fn order(hits: Vec<Candidate>) -> Vec<String> {
                 rank => rank,
             };
             let full_pinyin = rank == Rank::NamePrefix && title.is_some();
-            (rank, !main, hit.rank, companion, !full_pinyin, &hit.id)
+            // Prefer a complete title ending to a match buried mid-title.
+            // Prefix matches and literal titles retain their own tiers.
+            (
+                rank,
+                !main,
+                hit.rank,
+                companion,
+                !full_pinyin,
+                !hit.suffix,
+                &hit.id,
+            )
         })
         .collect();
     ranked.sort_unstable();

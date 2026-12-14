@@ -142,14 +142,33 @@ HOLDOUT = [
 ]
 
 
-def holdout_samples():
+# Frozen after the title-ending and subtitle rules. No titles from the
+# previous four datasets are reused as targets or distractors.
+UNSEEN = [
+    ("八角笼中", "笼中", "bajiaol", "困在笼中的鸟"),
+    ("唐人街探案", "探案", "tangren", "唐人街探案之谜"),
+    ("我不是药神", "药神", "wobushiy", "药神归来"),
+    ("消失的她", "消失", "xiaoshi", "消失的爱人"),
+    ("花样年华", "年华", "huayangn", "似水年华"),
+    ("让子弹飞", "子弹", "rangzid", "子弹列车"),
+    ("飞屋环游记", "飞屋", "feiwu", "飞屋历险记"),
+    ("功夫熊猫", "熊猫", "gongfu", "功夫足球"),
+    ("横空出世", "横空", "hengkong", "横空出世之谜"),
+    ("白昼焰火", "焰火", "baizhouy", "人间焰火晚会"),
+    ("天若有情", "有情", "tianruo", "天若有情之天长地久"),
+    ("阳光灿烂的日子", "日子", "yangguangc", "那些日子里"),
+]
+
+
+def holdout_samples(dataset=HOLDOUT, label="独立"):
+
     records, judgments = [], []
-    for title, term, pinyin, other in HOLDOUT:
+    for title, term, pinyin, other in dataset:
         for name in (title, other):
             uid = str(uuid5(NAMESPACE_DNS, name))
             records.append((uid, name, f"tt{9100000 + len(records)}"))
             if name == title:
-                judgments.extend([("独立双字", term, uid), ("独立拼音", pinyin, uid)])
+                judgments.extend([(label+"双字", term, uid), (label+"拼音", pinyin, uid)])
     assert len({record[0] for record in records}) == len(records)
     return records, judgments
 
@@ -217,8 +236,10 @@ def evaluate(api, library, judgments):
     if not os.getenv("MYMEDIA_REPORT_ONLY"):
         # Catch regressions within each group even if the overall score improves.
         floors = {
-            "独立双字": (3, 16),
-            "独立拼音": (12, 16),
+            "独立双字": (5, 16),
+            "独立拼音": (13, 16),
+            "盲测双字": (8, 12),
+            "盲测拼音": (10, 12),
             "多音字": (14, 14),
             "双字": (9, 12),
             "拼音前缀": (9, 12),
@@ -307,3 +328,4 @@ if __name__ == "__main__":
         run(db, root / "short", "短词样本", samples(short=True))
         run(db, root / "readings", "多音字样本", samples(readings=True))
         run(db, root / "holdout", "独立样本", holdout_samples())
+        run(db, root / "unseen", "盲测样本", holdout_samples(UNSEEN, "盲测"))
