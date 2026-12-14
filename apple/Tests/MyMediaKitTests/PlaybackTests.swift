@@ -78,13 +78,7 @@ import Testing
     player.set("speed", "1.5")
     #expect(player.number("speed") == 1.5)
     for target in [9.0, 2.0, 6.0] {
-      player.seek(target)
-      for _ in 0..<150 {
-        if let frame = player.frame() { image = frame }
-        if abs(player.number("time-pos") - target) < 0.1 { break }
-        try await Task.sleep(for: .milliseconds(15))
-      }
-      #expect(abs(player.number("time-pos") - target) < 0.1)
+      image = try await seek(player, to: target)
     }
     if let path = output {
       try await Task.sleep(for: .milliseconds(150))
@@ -96,8 +90,31 @@ import Testing
       if player.number("time-pos") > 6.02 { break }
       try await Task.sleep(for: .milliseconds(15))
     }
-    #expect(abs(player.number("time-pos") - 6 - 1 / 24.0) < 0.02)
+    let stepped = player.number("time-pos")
+    #expect(abs(stepped - 6 - 1 / 24.0) < 0.02, "Frame step ended at \(stepped)")
   }
+  @MainActor private func seek(_ player: MPV, to target: Double) async throws -> CGImage {
+    var image: CGImage?
+    player.seek(target)
+    // Wait for a rendered frame and a settled playhead before sending the next command.
+    var stable = 0
+    for _ in 0..<150 {
+      if let frame = player.frame() {
+        image = frame
+        stable = 1
+      }
+      if abs(player.number("time-pos") - target) >= 0.02 {
+        stable = 0
+      } else if stable > 0 {
+        stable += 1
+        if stable >= 5 { break }
+      }
+      try await Task.sleep(for: .milliseconds(15))
+    }
+    try #require(stable >= 5, "Seek to \(target) stopped at \(player.number("time-pos"))")
+    return try #require(image)
+  }
+
   @MainActor private func capture(
     _ client: PlaybackClient, _ info: SessionInfo, _ frame: CGImage?, _ path: String
   ) throws {

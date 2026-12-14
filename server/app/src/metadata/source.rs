@@ -1,0 +1,344 @@
+use super::{Data, string, valid_id};
+use crate::db::{self, Result, invalid, offline};
+use crate::mymedia::v1::Candidate;
+use connectrpc::ConnectError;
+use diesel::sql_query;
+use diesel::sql_types::Text;
+use diesel_async::RunQueryDsl;
+use reqwest::{Client, RequestBuilder};
+use serde_json::{Value, json};
+use std::sync::LazyLock;
+use std::time::Duration;
+
+static HTTP: LazyLock<Client> = LazyLock::new(|| {
+    Client::builder()
+        .user_agent("MyMedia/0.1 (home media library)")
+        .timeout(Duration::from_secs(8))
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .unwrap()
+});
+static NETWORK: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(3);
+pub(super) struct Source {
+    pub(super) name: String,
+    base: String,
+    key: String,
+    lang: String,
+    kind: String,
+}
+
+fn fail() -> ConnectError {
+    invalid("来源不可用，请检查服务凭据或稍后再试")
+}
+
+fn first(v: &Value, keys: &[&str]) -> String {
+    keys.iter()
+        .map(|k| string(&v[*k]))
+        .find(|s| !s.is_empty())
+        .unwrap_or_default()
+}
+
+fn names(v: &Value) -> String {
+    v.as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|i| i["name"].as_str().or_else(|| i.as_str()))
+        .take(32)
+        .collect::<Vec<_>>()
+        .join("、")
+}
+
+fn tmdb_image(value: &Value) -> String {
+    value
+        .as_str()
+        .filter(|k| k.starts_with('/'))
+        .map(|s| format!("https://image.tmdb.org/t/p/w500{s}"))
+        .unwrap_or_default()
+}
+
+async fn fetch(request: RequestBuilder) -> Result<Value> {
+    let _permit = NETWORK.acquire().await.map_err(offline)?;
+    let mut res = request
+        .send()
+        .await
+        .map_err(|_| fail())?
+        .error_for_status()
+        .map_err(|_| fail())?;
+    let mut buf = vec![];
+    while let Some(part) = res.chunk().await.map_err(|_| fail())? {
+        if buf.len() + part.len() > 8 * 1024 * 1024 {
+            return Err(fail());
+        }
+        buf.extend_from_slice(&part);
+    }
+    serde_json::from_slice(&buf).map_err(|_| fail())
+}
+
+impl Source {
+    pub(super) async fn load(pool: &db::Db, name: &str, lang: &str, kind: String) -> Result<Self> {
+        let base = match name {
+            "tmdb" => "https://api.themoviedb.org/3",
+            "bangumi" => "https://api.bgm.tv/v0",
+            "tvmaze" => "https://api.tvmaze.com",
+            "wikidata" => "https://www.wikidata.org",
+            _ => return Err(invalid("请选择在线来源")),
+        };
+        let key = sql_query(
+            "SELECT COALESCE((SELECT secret FROM mymedia.services WHERE provider=$1),'') AS data",
+        )
+        .bind::<Text, _>(name)
+        .get_result::<Data>(&mut db::connection(pool).await?)
+        .await
+        .map_err(offline)?
+        .data;
+        if name == "tmdb" && key.is_empty() {
+            return Err(invalid("请先保存 TMDB 读取令牌"));
+        }
+        // Only debug builds accept a loopback fixture, without production credentials.
+        #[cfg(debug_assertions)]
+        if let Ok(port) = std::env::var("MYMEDIA_FIXTURE_PORT")
+            && let Ok(p) = port.parse::<u16>()
+        {
+            return Ok(Self {
+                name: name.into(),
+                base: format!("http://127.0.0.1:{p}/{name}"),
+                key: String::new(),
+                lang: lang.into(),
+                kind,
+            });
+        }
+        Ok(Self {
+            name: name.into(),
+            base: base.into(),
+            key,
+            lang: lang.into(),
+            kind,
+        })
+    }
+
+    fn get(&self, path: &str) -> RequestBuilder {
+        let mut req = HTTP.get(format!("{}{path}", self.base));
+        if self.name == "tmdb" {
+            req = req.query(&[("language", &self.lang)]);
+        }
+        if !self.key.is_empty() && matches!(self.name.as_str(), "tmdb" | "bangumi") {
+            req = req.bearer_auth(&self.key)
+        }
+        req
+    }
+
+    fn candidate(&self, v: &Value) -> Candidate {
+        let mut c = Candidate {
+            external_id: string(&v["id"]),
+            media_type: self.kind.clone(),
+            title: first(v, &["title", "name", "label"]),
+            original: first(v, &["original_title", "original_name"]),
+            summary: first(v, &["overview", "summary", "description"]),
+            year: first(v, &["release_date", "first_air_date", "date", "premiered"])
+                .chars()
+                .take(4)
+                .collect(),
+            poster: tmdb_image(&v["poster_path"]),
+            ..Default::default()
+        };
+        if self.name == "bangumi" {
+            c.original = string(&v["name"]);
+            c.title = if self.lang.starts_with("zh") {
+                first(v, &["name_cn", "name"])
+            } else {
+                first(v, &["name", "name_cn"])
+            };
+            c.poster = first(&v["images"], &["common", "large"]);
+        }
+        if self.name == "tvmaze" {
+            c.poster = string(&v["image"]["medium"])
+        }
+        c
+    }
+
+    pub(super) async fn candidates(&self, title: &str, year: &str) -> Result<Vec<Candidate>> {
+        let (req, key) = match self.name.as_str() {
+            "tmdb" => {
+                let mut q = self
+                    .get(&format!("/search/{}", self.kind))
+                    .query(&[("query", title)]);
+                if !year.is_empty() {
+                    q = q.query(&[(
+                        if self.kind == "movie" {
+                            "year"
+                        } else {
+                            "first_air_date_year"
+                        },
+                        year,
+                    )])
+                }
+                (q, "results")
+            }
+            "bangumi" => {
+                let mut q = HTTP
+                    .post(format!("{}/search/subjects?limit=12", self.base))
+                    .json(&json!({"keyword":title,"filter":{"type":[2,6]}}));
+                if !self.key.is_empty() {
+                    q = q.bearer_auth(&self.key)
+                }
+                (q, "data")
+            }
+            "tvmaze" => (self.get("/search/shows").query(&[("q", title)]), ""),
+            _ => (
+                self.get("/w/api.php").query(&[
+                    ("action", "wbsearchentities"),
+                    ("format", "json"),
+                    ("language", self.lang.split('-').next().unwrap_or("zh")),
+                    ("search", title),
+                ]),
+                "search",
+            ),
+        };
+        let v = fetch(req).await?;
+        let list = if key.is_empty() { &v } else { &v[key] };
+        Ok(list
+            .as_array()
+            .ok_or_else(fail)?
+            .iter()
+            .take(20)
+            .map(|i| self.candidate(if self.name == "tvmaze" { &i["show"] } else { i }))
+            .filter(|c| {
+                valid_id(&self.name, &c.external_id)
+                    && (year.is_empty() || c.year.is_empty() || c.year == year)
+            })
+            .collect())
+    }
+
+    pub(super) async fn detail(
+        &self,
+        id: &str,
+        season: &str,
+        episode: &str,
+        group: &str,
+    ) -> Result<Value> {
+        if !valid_id(&self.name, id) {
+            return Err(fail());
+        }
+        let path = match self.name.as_str() {
+            "tmdb" => format!(
+                "/{}/{id}?append_to_response=credits,external_ids,images",
+                self.kind
+            ),
+            "bangumi" => format!("/subjects/{id}"),
+            "tvmaze" => format!("/shows/{id}?embed=cast"),
+            _ => format!("/wiki/Special:EntityData/{id}.json"),
+        };
+        let v = fetch(self.get(&path)).await?;
+        if self.name == "wikidata" {
+            let entity = &v["entities"][id];
+            let lang = self.lang.split('-').next().unwrap_or("zh");
+            return Ok(
+                json!({"title":entity["labels"][lang]["value"],"summary":entity["descriptions"][lang]["value"],"wikidata":id,"imdb":entity["claims"]["P345"][0]["mainsnak"]["datavalue"]["value"]}),
+            );
+        }
+        let c = self.candidate(&v);
+        if c.title.is_empty() {
+            return Err(fail());
+        }
+        let mut fields = json!({"title":c.title,"original":c.original,"date":first(&v,&["release_date","first_air_date","date","premiered"]),"summary":c.summary,"poster":c.poster,"genres":names(&v["genres"]),"status":v["status"],"ended":first(&v,&["last_air_date","ended"]),"mediaType":self.kind});
+        match self.name.as_str() {
+            "tmdb" => {
+                fields["rating"] = v["vote_average"].clone();
+                fields["backdrop"] = json!(tmdb_image(&v["backdrop_path"]));
+                fields["logo"] = json!(tmdb_image(&v["images"]["logos"][0]["file_path"]));
+                fields["companies"] = json!(names(&v["production_companies"]));
+                fields["actors"] = json!(names(&v["credits"]["cast"]));
+                fields["characters"] = json!(
+                    v["credits"]["cast"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|i| i["character"].as_str())
+                        .take(32)
+                        .collect::<Vec<_>>()
+                        .join("、")
+                );
+                fields["directors"] = json!(
+                    v["credits"]["crew"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter(|i| i["job"] == "Director")
+                        .filter_map(|i| i["name"].as_str())
+                        .collect::<Vec<_>>()
+                        .join("、")
+                );
+                fields["imdb"] = v["external_ids"]["imdb_id"].clone();
+                fields["wikidata"] = v["external_ids"]["wikidata_id"].clone();
+            }
+            "bangumi" => {
+                fields["rating"] = v["rating"]["score"].clone();
+                fields["tags"] = json!(names(&v["tags"]));
+            }
+            _ => {
+                fields["rating"] = v["rating"]["average"].clone();
+                fields["imdb"] = v["externals"]["imdb"].clone();
+                fields["actors"] = json!(
+                    v["_embedded"]["cast"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|i| i["person"]["name"].as_str())
+                        .take(32)
+                        .collect::<Vec<_>>()
+                        .join("、")
+                );
+            }
+        }
+        if self.kind == "tv"
+            && let (Ok(s), Ok(e)) = (season.parse::<u32>(), episode.parse::<u32>())
+        {
+            let ep = match self.name.as_str() {
+                "tmdb" if !group.is_empty() => {
+                    let groups = fetch(self.get(&format!("/tv/episode_group/{group}"))).await?;
+                    let season = groups["groups"]
+                        .as_array()
+                        .and_then(|a| a.iter().find(|g| g["order"] == s))
+                        .ok_or_else(fail)?;
+                    fields["seasonTitle"] = season["name"].clone();
+                    season["episodes"]
+                        .as_array()
+                        .and_then(|a| {
+                            a.iter()
+                                .find(|v| v["order"].as_u64() == e.checked_sub(1).map(u64::from))
+                        })
+                        .cloned()
+                        .ok_or_else(fail)?
+                }
+                "tmdb" => fetch(self.get(&format!("/tv/{id}/season/{s}/episode/{e}"))).await?,
+                "bangumi" => {
+                    let page = fetch(self.get(&format!(
+                        "/episodes?subject_id={id}&type={}&limit=100&offset={}",
+                        u8::from(s == 0),
+                        e.saturating_sub(1) / 100 * 100
+                    )))
+                    .await?;
+                    page["data"]
+                        .as_array()
+                        .and_then(|a| a.iter().find(|i| i["sort"].as_f64() == Some(f64::from(e))))
+                        .cloned()
+                        .ok_or_else(fail)?
+                }
+                _ => {
+                    fetch(self.get(&format!(
+                        "/shows/{id}/episodebynumber?season={s}&number={e}"
+                    )))
+                    .await?
+                }
+            };
+            fields["episodeTitle"] = json!(if self.lang.starts_with("zh") {
+                first(&ep, &["name_cn", "name"])
+            } else {
+                first(&ep, &["name", "name_cn"])
+            });
+            fields["episodeSummary"] = json!(first(&ep, &["overview", "desc", "summary"]));
+            fields["still"] = json!(tmdb_image(&ep["still_path"]));
+        }
+        Ok(fields)
+    }
+}

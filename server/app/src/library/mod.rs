@@ -1,0 +1,117 @@
+use crate::db::{Conn, Result, invalid, offline};
+use crate::mymedia::v1::{CreateLibraryRequest, Library};
+use crate::{db, metadata};
+use connectrpc::ConnectError;
+use diesel::sql_types::{Array, Bool, Text};
+use diesel::{QueryableByName, sql_query};
+use diesel_async::RunQueryDsl;
+use paths::validate;
+pub use paths::{check_paths, check_root};
+
+mod paths;
+
+#[derive(QueryableByName)]
+struct Id {
+    #[diesel(sql_type=Text)]
+    id: String,
+}
+
+#[derive(QueryableByName)]
+struct LibraryRow {
+    #[diesel(sql_type=Text)]
+    cron: String,
+    #[diesel(sql_type=Text)]
+    naming: String,
+    #[diesel(sql_type=Text)]
+    next_scan: String,
+    #[diesel(sql_type=Bool)]
+    idle_only: bool,
+    #[diesel(sql_type=Array<Text>)]
+    unavailable: Vec<String>,
+    #[diesel(sql_type=Text)]
+    id: String,
+    #[diesel(sql_type=Text)]
+    name: String,
+    #[diesel(sql_type=Text)]
+    kind: String,
+    #[diesel(sql_type=Text)]
+    language: String,
+    #[diesel(sql_type=Array<Text>)]
+    roots: Vec<String>,
+}
+
+pub async fn create(db: &db::Db, r: CreateLibraryRequest) -> Result<String> {
+    if r.name.trim().is_empty()
+        || r.name.len() > 160
+        || !matches!(
+            r.kind.as_str(),
+            "movie" | "series" | "anime" | "documentary"
+        )
+        || r.language.trim().is_empty()
+        || r.language.len() > 32
+    {
+        return Err(invalid("请检查媒体库名称、类型和语言"));
+    }
+    let source = if r.provider.is_empty() {
+        "local"
+    } else {
+        &r.provider
+    };
+    metadata::provider(source)?;
+    let paths = tokio::task::spawn_blocking(move || validate(r.roots))
+        .await
+        .map_err(offline)??;
+    let mut c = db::connection(db).await?;
+    let row = sql_query(
+        "WITH created AS (
+            INSERT INTO mymedia.library(name,kind,language,roots,provider)
+            VALUES($1,$2,$3,$4,$5) RETURNING id
+        ), event AS (
+            INSERT INTO mymedia.outbox(event_id,object_id,revision,operation)
+            SELECT gen_random_uuid(),id,1,'upsert' FROM created
+        ), job AS (
+            INSERT INTO mymedia.scan(library_id) SELECT id FROM created
+        )
+        SELECT id::text FROM created",
+    )
+    .bind::<Text, _>(r.name.trim())
+    .bind::<Text, _>(r.kind)
+    .bind::<Text, _>(r.language.trim())
+    .bind::<Array<Text>, _>(paths)
+    .bind::<Text, _>(source)
+    .get_result::<Id>(&mut c)
+    .await
+    .map_err(|e| match e {
+        diesel::result::Error::DatabaseError(
+            diesel::result::DatabaseErrorKind::UniqueViolation,
+            _,
+        ) => ConnectError::already_exists("媒体库名称已存在"),
+        _ => offline(e),
+    })?;
+    Ok(row.id)
+}
+
+pub async fn list(mut c: Conn) -> Result<Vec<Library>> {
+    let rows = sql_query(
+        "SELECT id::text,name,kind,language,roots,cron,naming,COALESCE(next_scan::text,'') AS next_scan,idle_only,unavailable FROM mymedia.library ORDER BY created_at,id",
+    )
+    .load::<LibraryRow>(&mut c)
+    .await
+    .map_err(offline)?;
+    Ok(rows
+        .into_iter()
+        .map(|r| Library {
+            id: r.id,
+            name: r.name,
+            kind: r.kind,
+            language: r.language,
+            roots: r.roots,
+            cron: r.cron,
+            naming: r.naming,
+            next_scan: r.next_scan,
+            idle_only: r.idle_only,
+            unavailable: r.unavailable,
+            ..Default::default()
+        })
+        .collect())
+}

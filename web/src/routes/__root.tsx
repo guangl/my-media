@@ -1,7 +1,7 @@
 import { createRootRoute, Link, Outlet } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { LayoutDashboard, LibraryBig, Clapperboard, ListChecks, Server } from "lucide-react";
-import { statusOptions } from "../api";
+import { statusOptions } from "../api/client";
 export const Route = createRootRoute({ component: Shell });
 const links = [
   ["/", "概览", LayoutDashboard],

@@ -1,0 +1,99 @@
+use super::files::File;
+use crate::metrics;
+use serde_json::Value;
+use std::io::Read;
+use std::path::Path;
+use std::time::Duration;
+
+static PROBES: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+pub(super) async fn probe(f: &File) -> (String, String, f64) {
+    if f.bytes == 0 {
+        return ("空文件".into(), String::new(), 0.);
+    }
+    let _permit = PROBES.acquire().await.unwrap();
+    let _child = metrics::Counter::enter(&metrics::CHILDREN);
+    metrics::PROBES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let mut cmd = tokio::process::Command::new("ffprobe");
+    cmd.args([
+        "-v",
+        "error",
+        "-protocol_whitelist",
+        "file",
+        "-show_entries",
+        "format=duration,format_name:stream=codec_type,codec_name,width,height",
+        "-of",
+        "json",
+        "-i",
+        &f.path,
+    ])
+    .kill_on_drop(true);
+    let Ok(Ok(out)) = tokio::time::timeout(Duration::from_secs(15), cmd.output()).await else {
+        return ("探测失败或超时".into(), String::new(), 0.);
+    };
+    let v: Value = serde_json::from_slice(&out.stdout).unwrap_or_default();
+    let tracks = v["streams"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    let codec = |kind: &str| {
+        tracks
+            .iter()
+            .find(|s| s["codec_type"] == kind)
+            .and_then(|s| s["codec_name"].as_str())
+            .unwrap_or("")
+    };
+    let duration = v["format"]["duration"]
+        .as_str()
+        .and_then(|n| n.parse::<f64>().ok())
+        .unwrap_or_default();
+    let container = v["format"]["format_name"].as_str().unwrap_or("");
+    let issue = if !out.status.success() || container.is_empty() || !out.stderr.is_empty() {
+        "容器损坏或文件不完整"
+    } else if codec("video").is_empty() {
+        "缺少视频轨"
+    } else if codec("audio").is_empty() {
+        "缺少音频轨"
+    } else if !duration.is_finite() || duration <= 0. {
+        "时长异常"
+    } else {
+        ""
+    };
+    let mut info = format!(
+        "{container} · {} / {} · {duration:.1} 秒",
+        codec("video"),
+        codec("audio")
+    );
+    if !subtitles_ok(Path::new(&f.path)) {
+        info.push_str(" · 外挂字幕异常")
+    }
+    (issue.into(), info, duration)
+}
+
+fn subtitles_ok(path: &Path) -> bool {
+    for ext in ["srt", "ass", "ssa", "vtt"] {
+        let p = path.with_extension(ext);
+        if !p.symlink_metadata().is_ok_and(|m| m.is_file()) {
+            continue;
+        }
+        let Ok(file) = std::fs::File::open(p) else {
+            return false;
+        };
+        let mut data = vec![];
+        if file.take(262144).read_to_end(&mut data).is_err() {
+            return false;
+        }
+        let s = String::from_utf8_lossy(&data);
+        if !s.contains(if matches!(ext, "ass" | "ssa") {
+            "[Events]"
+        } else {
+            "-->"
+        }) {
+            return false;
+        }
+    }
+    true
+}
+
+pub(super) fn below(seconds: f64, min: u32) -> bool {
+    seconds > 0. && seconds < f64::from(min)
+}

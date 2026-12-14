@@ -18,7 +18,7 @@ def test_lines(path):
             indent = line.split("#")[0]
         if indent is not None:
             yield number
-            if line == indent + "}":
+            if line in (indent + "}", indent + "mod tests;"):
                 indent = None
     if indent is not None:
         raise ValueError(f"Cannot determine end of test code in {path}")
@@ -95,8 +95,12 @@ def check(server, web, apple):
 def server():
     return lcov(
         "server",
-        set((ROOT / "server").glob("*/src/**/*.rs"))
-        | set((ROOT / "server/crates").glob("*/src/**/*.rs")),
+        {
+            path
+            for base in (ROOT / "server", ROOT / "server/crates")
+            for path in base.glob("*/src/**/*.rs")
+            if path.name != "tests.rs"
+        },
     )
 
 
