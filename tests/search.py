@@ -91,8 +91,22 @@ with psycopg.connect(url, autocommit=True) as db, tempfile.TemporaryDirectory() 
                 time.sleep(0.05)
             assert 1000 < position < size
             print("Stopping mid-index at", position)
+    db.execute("SELECT mymedia.publish_batch(1000)")
+    origin = db.execute(
+        "SELECT event_id::text FROM mymedia.outbox WHERE published=1"
+    ).fetchone()[0]
+    legacy = root / "1/search-v1" / origin
+    legacy.mkdir(parents=True)
+    (legacy / "meta.json").write_text("old index")
+    unrelated = legacy.parent / "00000000-0000-0000-0000-000000000001"
+    unrelated.mkdir()
     with server(root, 1) as api:
         synced(300)
+        for _ in range(50):
+            if not legacy.exists():
+                break
+            time.sleep(0.1)
+        assert not legacy.exists() and unrelated.is_dir()
         before = metric("indexed_searches_total")
         for term in [
             "孩子",
