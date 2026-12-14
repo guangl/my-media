@@ -94,6 +94,32 @@ pub(super) fn allows_typo(input: &str) -> bool {
         && input.chars().all(|c| c.is_alphabetic() || c == ' ')
 }
 
+// The v3 index stores the default reading. Search it with the equivalent
+// spelling, then verify the syllable boundary and the original character.
+// Only expand one pronunciation per query, and never a bare syllable.
+pub(super) fn alternate_prefix(query: &str) -> Option<(char, usize, String)> {
+    if !query.bytes().all(|b| b.is_ascii_lowercase()) {
+        return None;
+    }
+    [
+        ('长', "chang"),
+        ('重', "chong"),
+        ('乐', "yue"),
+        ('行', "hang"),
+        ('曾', "zeng"),
+        ('单', "shan"),
+        ('朝', "zhao"),
+        ('藏', "zang"),
+    ]
+    .into_iter()
+    .find_map(|(ch, reading)| {
+        let (head, tail) = query.split_once(reading)?;
+        let primary = ch.to_pinyin()?.plain();
+        (query.len() > reading.len() && primary != reading)
+            .then(|| (ch, head.len(), format!("{head}{primary}{tail}")))
+    })
+}
+
 impl Text {
     pub(super) fn new(title: &str, series: &str, external: &str, other: &str) -> Self {
         let title = title.to_lowercase();
@@ -141,12 +167,20 @@ impl Text {
     // A series or initials match alone does not establish that the user
     // entered the beginning of this particular title's pinyin.
     pub(super) fn pinyin_prefix(&self, query: &str) -> bool {
+        self.matches_prefix(query, None)
+    }
+
+    pub(super) fn matches_prefix(&self, query: &str, alternate: Option<(char, usize)>) -> bool {
         let mut remaining = query;
+        let mut verified = alternate.is_none();
         for ch in self.title.chars() {
             if let Some(pinyin) = ch.to_pinyin() {
                 let syllable = pinyin.plain();
+                if alternate == Some((ch, query.len() - remaining.len())) {
+                    verified = true;
+                }
                 if syllable.starts_with(remaining) {
-                    return true;
+                    return verified;
                 }
                 let Some(rest) = remaining.strip_prefix(syllable) else {
                     return false;

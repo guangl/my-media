@@ -1,7 +1,7 @@
 use super::{
     Change,
     ranking::{Candidate, order},
-    text::{Rank, Text, allows_typo, fold, grams},
+    text::{Rank, Text, allows_typo, alternate_prefix, fold, grams},
 };
 use std::{collections::BTreeSet, path::Path};
 use tantivy::{
@@ -233,6 +233,34 @@ impl Snapshot {
                 .min()
             {
                 ranked.push(Candidate::new(rank, self.id(&doc)?.to_owned(), text, &q));
+            }
+        }
+        if let Some((ch, offset, spelling)) = alternate_prefix(&q)
+            && let Some(extra) = self.hits(library, phrase(&spelling), MAX_HITS - ranked.len())?
+        {
+            for addr in extra {
+                let doc: TantivyDocument = self.searcher.doc(addr)?;
+                let text: Text = serde_json::from_str(
+                    doc.get_first(f.data)
+                        .and_then(|v| v.as_str())
+                        .ok_or("missing text")?,
+                )?;
+                if !text.matches_prefix(&spelling, Some((ch, offset))) {
+                    continue;
+                }
+                let id = self.id(&doc)?;
+                let rank = match text.rank(&spelling) {
+                    Some(Rank::Equivalent) => Rank::Equivalent,
+                    _ => Rank::NamePrefix,
+                };
+                let candidate = Candidate::new(rank, id.to_owned(), text, &spelling);
+                if let Some(existing) = ranked.iter_mut().find(|hit| hit.id == id) {
+                    if existing.rank > rank {
+                        *existing = candidate;
+                    }
+                } else {
+                    ranked.push(candidate);
+                }
             }
         }
         // Only expand a miss (or metadata-only result). A common fuzzy term

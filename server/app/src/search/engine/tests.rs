@@ -114,3 +114,28 @@ fn pinyin_beats_partial_initials_but_not_exact_initials() -> Result<(), Error> {
     assert_eq!(index.find("a", "shang")?.unwrap(), ["3", "2", "1"]);
     Ok(())
 }
+
+#[test]
+fn alternate_reading_requires_the_actual_leading_character() -> Result<(), Error> {
+    let dir = tempfile::tempdir()?;
+    let engine = Engine::open(dir.path())?.apply(vec![
+        item(1, "a", "张江故事", ""),
+        item(2, "a", "长江故事", "changjiang"),
+        item(3, "a", "长江故事特辑", ""),
+        item(4, "b", "长江之歌", ""),
+        item(5, "a", "重庆森林", ""),
+        item(6, "a", "钟情", ""),
+        item(7, "a", "Changjiang", ""),
+        item(8, "a", "大银行家", ""),
+        item(9, "a", "大银星家", ""),
+        item(10, "a", "新乐器", ""),
+    ])?;
+    let snapshot = engine.snapshot();
+    assert_eq!(snapshot.find("a", "Changjiang")?.unwrap(), ["7", "2", "3"]);
+    assert_eq!(snapshot.find("b", "changji")?.unwrap(), ["4"]);
+    assert_eq!(snapshot.find("a", "chongqing")?.unwrap(), ["5"]);
+    assert_eq!(snapshot.find("a", "dayinhang")?.unwrap(), ["8"]);
+    assert_eq!(snapshot.find("a", "xinyueqi")?.unwrap(), ["10"]);
+    assert_eq!(snapshot.find("a", "zhangjiang")?.unwrap().len(), 3);
+    Ok(())
+}

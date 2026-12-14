@@ -100,16 +100,44 @@ SHORT_QUERIES = [
 ]
 
 
-def samples(short=False):
+# Separate synthetic library, fixed before measuring alternate pronunciations.
+# Include lookalikes whose indexed reading starts with the same letters, and
+# two controls with the ambiguous syllable inside the title.
+READINGS = [
+    ("长城往事", "changcheng", "张成往事"),
+    ("长夜难明", "changye", "张野难明"),
+    ("重返花园", "chongfan", "中饭时间"),
+    ("重生之门", "chongsheng", "钟声响起"),
+    ("乐器之王", "yueqi", "乐趣之源"),
+    ("乐队夏天", "yuedui", "乐园夏天"),
+    ("行业风云", "hangye", "星夜风云"),
+    ("行家本色", "hangjia", "星甲战士"),
+    ("曾国藩传", "zengguo", "层国旧梦"),
+    ("单雄信", "shanxiong", "丹熊出没"),
+    ("朝阳初升", "zhaoyang", "超洋之旅"),
+    ("藏族歌谣", "zangzu", "仓卒之间"),
+    ("银行风暴", "yinhang", "银杏风暴"),
+    ("音乐之声", "yinyue", "音浪之声"),
+]
+
+
+def samples(short=False, readings=False):
     records = []
     judgments = []
 
     def add(title):
-        number = len(records) + (101 if short else 1)
+        number = len(records) + (201 if readings else 101 if short else 1)
         uid = str(uuid5(NAMESPACE_URL, title))
         external = f"tt{8200000 + number}"
         records.append((uid, title, external))
         return uid, external
+
+    if readings:
+        for title, query, other in READINGS:
+            uid, _ = add(title)
+            judgments.append(("多音字", query, uid))
+            add(other)
+        return records, judgments
 
     if short:
         for title, fragment, prefix, others in SHORT_QUERIES:
@@ -156,10 +184,11 @@ def evaluate(api, library, judgments):
     if not os.getenv("MYMEDIA_REPORT_ONLY"):
         # Catch regressions within each group even if the overall score improves.
         floors = {
+            "多音字": (14, 14),
             "双字": (9, 12),
             "拼音前缀": (9, 12),
             "新双字": (12, 16),
-            "新拼音前缀": (12, 15),
+            "新拼音前缀": (13, 16),
             "拼音错拼": (9, 9),
             "罗马音错拼": (9, 9),
         }
@@ -188,16 +217,16 @@ def compare_index(root, library, judgments, pages):
     print(f"Index vs Catalog: identical first five IDs on {len(pages)} queries")
 
 
-def run(db, root, short=False):
+def run(db, root, short=False, readings=False):
     media = root / "media/shows"
     media.mkdir(parents=True)
-    records, judgments = samples(short)
+    records, judgments = samples(short, readings)
     with server(root, 1) as api:
         api("Configure", {"serverName": "Quality", "cacheGib": 1, "apply": True})
         library = api(
             "CreateLibrary",
             {
-                "name": "短词样本" if short else "样本",
+                "name": "多音字样本" if readings else "短词样本" if short else "样本",
                 "kind": "series",
                 "roots": [str(media)],
                 "language": "zh-CN",
@@ -240,3 +269,4 @@ if __name__ == "__main__":
             raise RuntimeError("Requires a new mymedia_test database")
         run(db, Path(tmp).resolve())
         run(db, Path(tmp).resolve() / "short", short=True)
+        run(db, Path(tmp).resolve() / "readings", readings=True)
