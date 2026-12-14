@@ -1,0 +1,30 @@
+name: Verify Docker image
+on:
+  push:
+    branches: ['**']
+    paths: &paths
+      - server/**
+      - contracts/**
+      - web/**
+      - deploy/**
+      - .dockerignore
+      - tests/release.py
+      - .github/workflows/image.yml
+  pull_request:
+    paths: *paths
+  release:
+    types: [published]
+permissions:
+  contents: read
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: docker compose -f deploy/compose.yaml config --quiet
+      - run: docker build -t my-media:m3 -f deploy/Dockerfile .
+      - name: Test the isolated runtime image
+        run: |
+          python3 -m venv "$RUNNER_TEMP/image"
+          "$RUNNER_TEMP/image/bin/pip" install docker
+          "$RUNNER_TEMP/image/bin/python" tests/release.py

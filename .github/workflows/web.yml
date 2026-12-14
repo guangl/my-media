@@ -1,0 +1,35 @@
+name: Verify Web
+on:
+  push:
+    branches: ['**']
+    paths: &paths
+      - web/**
+      - contracts/**
+      - .github/workflows/web.yml
+  pull_request:
+    paths: *paths
+  release:
+    types: [published]
+permissions:
+  contents: read
+jobs:
+  web:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - run: bun install --frozen-lockfile
+      - run: bun run generate
+      - run: bun run build
+      - run: bun run lint
+      - run: bun run test
+      - name: Check generated files
+        run: git diff --exit-code -- ../contracts src

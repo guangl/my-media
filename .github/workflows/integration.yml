@@ -1,0 +1,45 @@
+name: Verify integration
+on:
+  push:
+    branches: ['**']
+    paths: &paths
+      - server/**
+      - contracts/**
+      - web/**
+      - tests/**
+      - '!tests/release.py'
+      - .github/workflows/integration.yml
+  pull_request:
+    paths: *paths
+  release:
+    types: [published]
+permissions:
+  contents: read
+jobs:
+  integration:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - name: Build Web
+        working-directory: web
+        run: |
+          bun install --frozen-lockfile
+          bun run build
+      - name: Build server
+        working-directory: server
+        run: cargo build --locked -p mymedia
+      - name: Test PostgreSQL, Redis and browser flows
+        env:
+          TESTCONTAINERS_RYUK_DISABLED: "true"
+        run: |
+          sudo apt-get update && sudo apt-get install -y ffmpeg webp
+          python3 -m venv "$RUNNER_TEMP/pg"
+          python="$RUNNER_TEMP/pg/bin/python"
+          "$python" -m pip install 'psycopg[binary]>=3,<4' 'testcontainers>=4,<5' redis playwright
+          "$python" tests/containers.py --browser

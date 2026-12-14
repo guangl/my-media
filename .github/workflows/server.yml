@@ -1,0 +1,48 @@
+name: Verify Server
+on:
+  push:
+    branches: ['**']
+    paths: &paths
+      - server/**
+      - contracts/**
+      - tests/harness.py
+      - tests/m1.py
+      - tests/outbox.py
+      - .github/workflows/server.yml
+  pull_request:
+    paths: *paths
+  release:
+    types: [published]
+permissions:
+  contents: read
+jobs:
+  server:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:19
+        env:
+          POSTGRES_DB: mymedia_test
+          POSTGRES_PASSWORD: test-only
+        ports: ['5432:5432']
+        options: --health-cmd "pg_isready -U postgres" --health-interval 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v7
+      - name: Check Rust formatting and lint
+        working-directory: server
+        run: |
+          cargo fmt --all --check
+          cargo clippy --locked --workspace --all-targets -- -D warnings
+      - name: Test and build server
+        working-directory: server
+        run: |
+          cargo test --locked --workspace
+          cargo build --locked -p mymedia
+      - name: Test migrations and outbox on PostgreSQL 19
+        env:
+          MYMEDIA_TEST_DATABASE_URL: postgresql://postgres:test-only@127.0.0.1/mymedia_test
+        run: |
+          python3 -m venv "$RUNNER_TEMP/pg"
+          "$RUNNER_TEMP/pg/bin/pip" install 'psycopg[binary]>=3,<4'
+          "$RUNNER_TEMP/pg/bin/python" tests/outbox.py
+          "$RUNNER_TEMP/pg/bin/python" tests/m1.py
