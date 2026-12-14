@@ -2,10 +2,33 @@
 
 ## Project Structure
 
-- `server/app/src/` contains the Rust service, database access, scan jobs, and metrics. Shared logic lives in `server/crates/core/` and PostgreSQL migrations in `server/migrations/`.
-- `web/src/` contains the React and TypeScript UI. Add pages under `routes/` and shared styles in `style.css`. The server serves built assets from `web/dist/`.
-- `apple/Sources/` holds the Swift client and shared library. `contracts/` defines the Protobuf API shared by all three targets.
-- `deploy/` contains Docker configuration. See `docs/` for architecture and milestone decisions.
+MyMedia is a single Rust service, a React administration UI and one Apple app for video, music, novels and comics. V1 focuses on managing and using local media. Keep local search separate from external resource discovery. Subscriptions, automatic acquisition and upgrades belong to later releases. During the transition, ANI-RSS hands off completed files through the filesystem.
+
+### Adding a module
+
+- Extend the directory that owns the behavior. Give each new feature its own directory on each affected platform. Create directories when implementing the feature. Keep entry points focused on startup, routing and composition.
+- Keep media-specific rules with their domain. For example, put album matching in `server/app/src/music/` and novel chapter parsing in `server/app/src/novels/`. Keep shared scanning, storage and scheduling independent of individual media formats. Model a work or chapter separately from its physical files so a replacement can preserve progress and history.
+- Reuse the existing ingestion path for new file sources. Keep provider credentials, requests and response mapping inside the owning integration. Expose a small interface for callers and avoid circular dependencies.
+- When adding or moving files, update callers, the README source map, affected build targets, CI path lists and coverage collection. Include tests with the change. Verify that the new paths are actually built, linted and measured.
+
+### Rust
+
+- Keep `server/app/src/main.rs` as the executable entry point. Put each top-level module in `server/app/src/<name>/mod.rs`. Declare it once in its parent. Use private sibling files for individual responsibilities and a nested directory with its own `mod.rs` when a submodule needs several files.
+- Follow `metadata/` for provider validation, source access and refresh work, and `scanner/` for traversal, identification, probing and monitoring. Place unit tests in the owning directory's `tests.rs` and register them with `#[cfg(test)] mod tests;`.
+- Keep HTTP routing in `http/`, ConnectRPC handlers in `rpc/` and shared runtime state in `system/`. Delegate business rules to feature modules. Use the narrowest visibility that callers need. Put reusable cross-crate logic in `server/crates/core/` and PostgreSQL migrations in `server/migrations/`.
+
+### Web and Apple
+
+- Web routes in `web/src/routes/` register pages, validate URL parameters and connect navigation to components. Put pages, components, hooks, helpers and colocated tests under `web/src/features/<name>/`, following `catalog/`, `overview/`, `setup/` and `tasks/`. Use `web/src/api/client.ts` for the shared client and `web/src/style.css` for shared styles. The server serves `web/dist/`.
+- Keep Apple app composition in `apple/Sources/MyMedia/MyMediaApp.swift`. Group views, models and service clients by feature in `apple/Sources/MyMediaKit/<Feature>/`, following `Library/`, `Playback/`, `Status/` and `Tasks/`. Keep native player bindings in `apple/Sources/PlayerBridge/`. Check SwiftPM and the iPhone target when changing source membership.
+- Shared Protobuf definitions live in `contracts/`. Deployment configuration lives in `deploy/` and architecture decisions in `docs/`.
+
+## Imports
+
+- In hand-written Rust, TypeScript and Swift, keep imports together at the top of each file after file documentation, required directives and inner attributes. Keep conditional imports in that section with their guards. Each file declares its own dependencies, including test files.
+- In Rust, put `use` and `pub use` before module declarations and implementation code. Import symbols explicitly from their defining modules or public entry points. Avoid glob imports such as `use crate::*;` and `use super::*;`, function-local imports and forwarding unrelated dependencies through the crate root.
+- In TypeScript, use named imports and `import type` for type-only dependencies. Preserve the order of side-effect imports such as CSS. In Swift, keep platform guards around the relevant framework imports.
+- During review, check import placement and explicit names even when formatters pass. Apply these rules to hand-written code and regenerate generated files from their sources.
 
 ## Build and Run Locally
 
