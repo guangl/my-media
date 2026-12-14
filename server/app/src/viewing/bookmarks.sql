@@ -1,0 +1,12 @@
+SELECT jsonb_build_object(
+    'id', b.id, 'itemId', b.item_id, 'start', b.start_seconds, 'end', b.end_seconds,
+    'name', b.name, 'note', b.note, 'revision', b.revision,
+    'title', coalesce(nullif(c.fields->>'title',''),c.series))::text AS data
+FROM mymedia.bookmark b
+JOIN mymedia.catalog c ON c.id=b.item_id AND NOT c.removed
+WHERE NOT b.removed AND ($1='' OR mymedia.watch_key(c.library_id,c.path)=(
+    SELECT mymedia.watch_key(library_id,path) FROM mymedia.catalog
+    WHERE id=nullif($1,'')::uuid AND NOT removed))
+AND ($2='' OR (b.created,b.id)<(
+    SELECT created,id FROM mymedia.bookmark WHERE id=nullif($2,'')::uuid))
+ORDER BY b.created DESC,b.id DESC LIMIT 51

@@ -36,6 +36,7 @@ public struct MediaHome: View {
   @State private var error = ""
   @State private var connecting = true
   @State private var showHistory = false
+  @State private var showBookmarks = false
   public init(address: String) { client = PlaybackClient(address: address) }
   public var body: some View {
     NavigationStack {
@@ -82,14 +83,17 @@ public struct MediaHome: View {
             connecting = true
             refreshID = UUID()
           }
+          Button("所有书签", systemImage: "bookmark") { showBookmarks = true }
           Button("观看历史", systemImage: "clock.arrow.circlepath") { showHistory = true }
         }
+        .sheet(isPresented: $showBookmarks) { BookmarkLibrary(client: client) }
         .sheet(isPresented: $showHistory) { HistoryView(client: client) }
         .onChange(of: library) { filter = "" }
         .task(id: refreshID) { await connect() }
     }.task {
       while !Task.isCancelled {
         await ProgressJournal.shared.flush(client)
+        await BookmarkJournal.shared.flush(client)
         do { try await Task.sleep(for: .seconds(10)) } catch { return }
       }
     }

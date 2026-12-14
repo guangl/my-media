@@ -33,6 +33,7 @@ extension PlayerScreen {
               }
             }
           }
+          bookmarkOptions
           Section("当前播放") {
             Text(clip.display)
             Text(clip.technical)

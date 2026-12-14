@@ -5,6 +5,7 @@ struct PlayerScreen: View {
   let client: PlaybackClient
   let episodes: [Clip]
   let mode: String
+  let initialMark: VideoMark?
   @State var clip: Clip
   @State var player: PlayerModel
   @State var dragging = false
@@ -31,11 +32,13 @@ struct PlayerScreen: View {
   @AppStorage("cacheMode") var cache = "memory"
 
   init(
-    client: PlaybackClient, clip: Clip, episodes: [Clip], mode: String, model: PlayerModel? = nil
+    client: PlaybackClient, clip: Clip, episodes: [Clip], mode: String, model: PlayerModel? = nil,
+    initialMark: VideoMark? = nil
   ) {
     self.client = client
     self.episodes = episodes
     self.mode = mode
+    self.initialMark = initialMark
     _clip = State(initialValue: clip)
     _player = State(initialValue: model ?? PlayerModel(client: client))
   }
@@ -92,6 +95,8 @@ struct PlayerScreen: View {
       }
       Button("画中画", systemImage: "pip") { player.toggleWindow() }.disabled(
         locked || player.info == nil)
+      Button("添加书签", systemImage: "bookmark") { addBookmark(player) }
+        .disabled(locked || player.info == nil || player.marks.saving)
       Button("播放设置", systemImage: "slider.horizontal.3") { settings = true }.disabled(locked)
     }
     .onChange(of: volume) { _, value in player.setVolume(value) }
@@ -99,6 +104,7 @@ struct PlayerScreen: View {
     .onChange(of: dragging) { _, _ in interaction = Date() }
     .sheet(isPresented: $settings) { options }
     .task(id: revision) { await run(player) }
+    .task(id: revision) { await player.marks.load(client, item: clip.id) }
     .onDisappear { player.close() }
     #if os(iOS)
       .onChange(of: phase) { _, value in
@@ -186,7 +192,7 @@ struct PlayerScreen: View {
           player.seek(target)
           preview = nil
         }
-      }.accessibilityLabel("播放进度")
+      }.accessibilityLabel("播放进度").overlay { markers(duration: info.duration) }
       Text(clockText(info.duration))
     }.font(.caption.monospacedDigit())
       .task(id: dragging ? Int(target) : -1) {
@@ -228,10 +234,21 @@ struct PlayerScreen: View {
 }
 
 extension PlayerScreen {
+  private func applyInitialMark(_ model: PlayerModel) {
+    if let mark = initialMark, mark.itemID == clip.id, model.info != nil {
+      if mark.end > mark.start {
+        model.loop.begin(mark.start)
+        model.loop.finish(mark.end)
+      }
+      model.seek(mark.start)
+    }
+  }
+
   private func run(_ model: PlayerModel) async {
     model.limit = limit
     model.cache = cache
     if model.info == nil { await model.open(clip, mode: mode) }
+    applyInitialMark(model)
     model.setVolume(volume)
     interaction = Date()
     var last = Date.distantPast

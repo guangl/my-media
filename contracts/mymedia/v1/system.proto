@@ -282,6 +282,7 @@ message WatchStateRequest {
   string subtitle = 11;
   repeated string sessions = 12;
   string after = 13;
+  Bookmark bookmark = 14;
 }
 message WatchStateResponse {
   repeated Viewing records = 1;
@@ -291,6 +292,17 @@ message WatchStateResponse {
   uint32 count = 5;
   string first = 6;
   string latest = 7;
+  repeated Bookmark bookmarks = 8;
+}
+message Bookmark {
+  string id = 1;
+  string item_id = 2;
+  double start = 3;
+  double end = 4;
+  string name = 5;
+  string note = 6;
+  uint32 revision = 7;
+  string title = 8;
 }
 message Viewing {
   string item_id = 1;

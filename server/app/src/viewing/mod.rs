@@ -9,6 +9,8 @@ use diesel::{
 };
 use diesel_async::RunQueryDsl;
 
+mod bookmarks;
+
 #[derive(QueryableByName)]
 pub struct Data {
     #[diesel(sql_type=Text)]
@@ -16,6 +18,12 @@ pub struct Data {
 }
 
 pub async fn handle(pool: &db::Db, r: WatchStateRequest) -> Result<WatchStateResponse> {
+    if matches!(
+        r.action.as_str(),
+        "bookmarks" | "saveBookmark" | "deleteBookmark"
+    ) {
+        return bookmarks::handle(pool, r).await;
+    }
     let mut c = db::connection(pool).await?;
     let mut reply = WatchStateResponse::default();
     match r.action.as_str() {

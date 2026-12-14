@@ -209,6 +209,7 @@
     try await render(Thumbnail(client: client, clip: clip))
     try await render(ClipDetail(client: client, library: query.libraryID, clip: clip))
     try await render(HistoryView(client: client))
+    try await render(BookmarkLibrary(client: client))
     try await verifyPlayer(client, clip, catalog.items)
   }
 
@@ -225,6 +226,18 @@
       client: client, clip: clip, episodes: episodes, mode: "auto", model: model)
     #expect(screen.queue.count == 3)
     #expect(screen.transportLabel(info).contains("原画直放"))
+    model.loop.begin(1)
+    model.loop.finish(3)
+    screen.addBookmark(model)
+    for _ in 0..<60 where model.marks.rows.isEmpty {
+      try await Task.sleep(for: .milliseconds(50))
+    }
+    let saved = try #require(model.marks.rows.first { $0.start == 1 && $0.end == 3 })
+    try await render(BookmarkLibrary(client: client))
+    try await render(NavigationStack { Form { screen.bookmarkOptions } })
+    try await render(screen.markers(duration: info.duration))
+    await model.marks.save(saved, client: client, item: clip.id, remove: true)
+    model.loop = SegmentLoop()
     model.waiting = true
     model.paused = false
     try await render(screen.options)

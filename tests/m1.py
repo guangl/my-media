@@ -46,7 +46,7 @@ with psycopg.connect(url, autocommit=True) as db, tempfile.TemporaryDirectory() 
         assert first("GetStatus")["database"] == "incompatible"
         first("Configure", config, 400)
         first("ListLibraries", {}, 400)
-        db.execute("update mymedia.schema_version set version=7")
+        db.execute("update mymedia.schema_version set version=8")
         lib = {
             "name": "Film",
             "kind": "movie",
@@ -98,7 +98,16 @@ with psycopg.connect(url, autocommit=True) as db, tempfile.TemporaryDirectory() 
         resumed = wait_for(recovered, "completed")
         assert resumed["attempts"] == 2 and resumed["id"] == task
         assert recovered("ListTasks", {"id": task})["tasks"] == [resumed]
-    db.execute("DROP TABLE mymedia.resume, mymedia.play_session; DROP INDEX mymedia.catalog_watch_key; DROP FUNCTION mymedia.watch_key(uuid,text)")
+    db.execute("DROP TABLE mymedia.bookmark; UPDATE mymedia.schema_version SET version=7")
+    with server(root, 1) as upgrading:
+        for _ in range(80):
+            if upgrading("GetStatus").get("initialized"):
+                break
+            time.sleep(0.1)
+        assert db.execute("SELECT version FROM mymedia.schema_version").fetchone() == (8,)
+        assert db.execute("SELECT count(*) FROM mymedia.bookmark").fetchone() == (0,)
+        assert any(row["id"] == library for row in upgrading("ListLibraries")["libraries"])
+    db.execute("DROP TABLE mymedia.bookmark, mymedia.resume, mymedia.play_session; DROP INDEX mymedia.catalog_watch_key; DROP FUNCTION mymedia.watch_key(uuid,text)")
     db.execute("CREATE TABLE mymedia.play_session (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), file_id uuid NOT NULL REFERENCES mymedia.media_file, started_at timestamptz NOT NULL DEFAULT now())")
     # Recreate the v2 shape and verify automatic upgrade without setup.
     db.execute(
@@ -126,7 +135,7 @@ with psycopg.connect(url, autocommit=True) as db, tempfile.TemporaryDirectory() 
                 break
             time.sleep(0.05)
         assert db.execute("SELECT version FROM mymedia.schema_version").fetchone() == (
-            7,
+            8,
         )
         b.rename(root / "hidden")
         task = upgrading("ManageTask", {"id": library, "action": "scan"})["id"]

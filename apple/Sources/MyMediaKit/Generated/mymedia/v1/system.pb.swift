@@ -855,40 +855,90 @@ nonisolated struct Mymedia_V1_Chapter: Sendable {
   init() {}
 }
 
-nonisolated struct Mymedia_V1_WatchStateRequest: Sendable {
+nonisolated struct Mymedia_V1_WatchStateRequest: @unchecked Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
-  var action: String = String()
+  var action: String {
+    get {_storage._action}
+    set {_uniqueStorage()._action = newValue}
+  }
 
-  var itemID: String = String()
+  var itemID: String {
+    get {_storage._itemID}
+    set {_uniqueStorage()._itemID = newValue}
+  }
 
-  var session: String = String()
+  var session: String {
+    get {_storage._session}
+    set {_uniqueStorage()._session = newValue}
+  }
 
-  var sequence: UInt32 = 0
+  var sequence: UInt32 {
+    get {_storage._sequence}
+    set {_uniqueStorage()._sequence = newValue}
+  }
 
-  var position: Double = 0
+  var position: Double {
+    get {_storage._position}
+    set {_uniqueStorage()._position = newValue}
+  }
 
-  var elapsed: Double = 0
+  var elapsed: Double {
+    get {_storage._elapsed}
+    set {_uniqueStorage()._elapsed = newValue}
+  }
 
-  var watched: Bool = false
+  var watched: Bool {
+    get {_storage._watched}
+    set {_uniqueStorage()._watched = newValue}
+  }
 
-  var scope: String = String()
+  var scope: String {
+    get {_storage._scope}
+    set {_uniqueStorage()._scope = newValue}
+  }
 
-  var speed: Double = 0
+  var speed: Double {
+    get {_storage._speed}
+    set {_uniqueStorage()._speed = newValue}
+  }
 
-  var audio: String = String()
+  var audio: String {
+    get {_storage._audio}
+    set {_uniqueStorage()._audio = newValue}
+  }
 
-  var subtitle: String = String()
+  var subtitle: String {
+    get {_storage._subtitle}
+    set {_uniqueStorage()._subtitle = newValue}
+  }
 
-  var sessions: [String] = []
+  var sessions: [String] {
+    get {_storage._sessions}
+    set {_uniqueStorage()._sessions = newValue}
+  }
 
-  var after: String = String()
+  var after: String {
+    get {_storage._after}
+    set {_uniqueStorage()._after = newValue}
+  }
+
+  var bookmark: Mymedia_V1_Bookmark {
+    get {_storage._bookmark ?? Mymedia_V1_Bookmark()}
+    set {_uniqueStorage()._bookmark = newValue}
+  }
+  /// Returns true if `bookmark` has been explicitly set.
+  var hasBookmark: Bool {_storage._bookmark != nil}
+  /// Clears the value of `bookmark`. Subsequent reads from it will return its default value.
+  mutating func clearBookmark() {_uniqueStorage()._bookmark = nil}
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
 
   init() {}
+
+  fileprivate var _storage = _StorageClass.defaultInstance
 }
 
 nonisolated struct Mymedia_V1_WatchStateResponse: Sendable {
@@ -909,6 +959,34 @@ nonisolated struct Mymedia_V1_WatchStateResponse: Sendable {
   var first: String = String()
 
   var latest: String = String()
+
+  var bookmarks: [Mymedia_V1_Bookmark] = []
+
+  var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  init() {}
+}
+
+nonisolated struct Mymedia_V1_Bookmark: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  var id: String = String()
+
+  var itemID: String = String()
+
+  var start: Double = 0
+
+  var end: Double = 0
+
+  var name: String = String()
+
+  var note: String = String()
+
+  var revision: UInt32 = 0
+
+  var title: String = String()
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
 
@@ -2919,89 +2997,160 @@ nonisolated extension Mymedia_V1_Chapter: SwiftProtobuf.Message, SwiftProtobuf._
 
 nonisolated extension Mymedia_V1_WatchStateRequest: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   static let protoMessageName: String = _protobuf_package + ".WatchStateRequest"
-  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}action\0\u{3}item_id\0\u{1}session\0\u{1}sequence\0\u{1}position\0\u{1}elapsed\0\u{1}watched\0\u{1}scope\0\u{1}speed\0\u{1}audio\0\u{1}subtitle\0\u{1}sessions\0\u{1}after\0")
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}action\0\u{3}item_id\0\u{1}session\0\u{1}sequence\0\u{1}position\0\u{1}elapsed\0\u{1}watched\0\u{1}scope\0\u{1}speed\0\u{1}audio\0\u{1}subtitle\0\u{1}sessions\0\u{1}after\0\u{1}bookmark\0")
+
+  fileprivate class _StorageClass {
+    var _action: String = String()
+    var _itemID: String = String()
+    var _session: String = String()
+    var _sequence: UInt32 = 0
+    var _position: Double = 0
+    var _elapsed: Double = 0
+    var _watched: Bool = false
+    var _scope: String = String()
+    var _speed: Double = 0
+    var _audio: String = String()
+    var _subtitle: String = String()
+    var _sessions: [String] = []
+    var _after: String = String()
+    var _bookmark: Mymedia_V1_Bookmark? = nil
+
+      // This property is used as the initial default value for new instances of the type.
+      // The type itself is protecting the reference to its storage via CoW semantics.
+      // This will force a copy to be made of this reference when the first mutation occurs;
+      // hence, it is safe to mark this as `nonisolated(unsafe)`.
+      static nonisolated(unsafe) let defaultInstance = _StorageClass()
+
+    private init() {}
+
+    init(copying source: _StorageClass) {
+      _action = source._action
+      _itemID = source._itemID
+      _session = source._session
+      _sequence = source._sequence
+      _position = source._position
+      _elapsed = source._elapsed
+      _watched = source._watched
+      _scope = source._scope
+      _speed = source._speed
+      _audio = source._audio
+      _subtitle = source._subtitle
+      _sessions = source._sessions
+      _after = source._after
+      _bookmark = source._bookmark
+    }
+  }
+
+  fileprivate mutating func _uniqueStorage() -> _StorageClass {
+    if !isKnownUniquelyReferenced(&_storage) {
+      _storage = _StorageClass(copying: _storage)
+    }
+    return _storage
+  }
 
   mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
-    while let fieldNumber = try decoder.nextFieldNumber() {
-      // The use of inline closures is to circumvent an issue where the compiler
-      // allocates stack space for every case branch when no optimizations are
-      // enabled. https://github.com/apple/swift-protobuf/issues/1034
-      switch fieldNumber {
-      case 1: try { try decoder.decodeSingularStringField(value: &self.action) }()
-      case 2: try { try decoder.decodeSingularStringField(value: &self.itemID) }()
-      case 3: try { try decoder.decodeSingularStringField(value: &self.session) }()
-      case 4: try { try decoder.decodeSingularUInt32Field(value: &self.sequence) }()
-      case 5: try { try decoder.decodeSingularDoubleField(value: &self.position) }()
-      case 6: try { try decoder.decodeSingularDoubleField(value: &self.elapsed) }()
-      case 7: try { try decoder.decodeSingularBoolField(value: &self.watched) }()
-      case 8: try { try decoder.decodeSingularStringField(value: &self.scope) }()
-      case 9: try { try decoder.decodeSingularDoubleField(value: &self.speed) }()
-      case 10: try { try decoder.decodeSingularStringField(value: &self.audio) }()
-      case 11: try { try decoder.decodeSingularStringField(value: &self.subtitle) }()
-      case 12: try { try decoder.decodeRepeatedStringField(value: &self.sessions) }()
-      case 13: try { try decoder.decodeSingularStringField(value: &self.after) }()
-      default: break
+    _ = _uniqueStorage()
+    try withExtendedLifetime(_storage) { (_storage: _StorageClass) in
+      while let fieldNumber = try decoder.nextFieldNumber() {
+        // The use of inline closures is to circumvent an issue where the compiler
+        // allocates stack space for every case branch when no optimizations are
+        // enabled. https://github.com/apple/swift-protobuf/issues/1034
+        switch fieldNumber {
+        case 1: try { try decoder.decodeSingularStringField(value: &_storage._action) }()
+        case 2: try { try decoder.decodeSingularStringField(value: &_storage._itemID) }()
+        case 3: try { try decoder.decodeSingularStringField(value: &_storage._session) }()
+        case 4: try { try decoder.decodeSingularUInt32Field(value: &_storage._sequence) }()
+        case 5: try { try decoder.decodeSingularDoubleField(value: &_storage._position) }()
+        case 6: try { try decoder.decodeSingularDoubleField(value: &_storage._elapsed) }()
+        case 7: try { try decoder.decodeSingularBoolField(value: &_storage._watched) }()
+        case 8: try { try decoder.decodeSingularStringField(value: &_storage._scope) }()
+        case 9: try { try decoder.decodeSingularDoubleField(value: &_storage._speed) }()
+        case 10: try { try decoder.decodeSingularStringField(value: &_storage._audio) }()
+        case 11: try { try decoder.decodeSingularStringField(value: &_storage._subtitle) }()
+        case 12: try { try decoder.decodeRepeatedStringField(value: &_storage._sessions) }()
+        case 13: try { try decoder.decodeSingularStringField(value: &_storage._after) }()
+        case 14: try { try decoder.decodeSingularMessageField(value: &_storage._bookmark) }()
+        default: break
+        }
       }
     }
   }
 
   func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
-    if !self.action.isEmpty {
-      try visitor.visitSingularStringField(value: self.action, fieldNumber: 1)
-    }
-    if !self.itemID.isEmpty {
-      try visitor.visitSingularStringField(value: self.itemID, fieldNumber: 2)
-    }
-    if !self.session.isEmpty {
-      try visitor.visitSingularStringField(value: self.session, fieldNumber: 3)
-    }
-    if self.sequence != 0 {
-      try visitor.visitSingularUInt32Field(value: self.sequence, fieldNumber: 4)
-    }
-    if self.position.bitPattern != 0 {
-      try visitor.visitSingularDoubleField(value: self.position, fieldNumber: 5)
-    }
-    if self.elapsed.bitPattern != 0 {
-      try visitor.visitSingularDoubleField(value: self.elapsed, fieldNumber: 6)
-    }
-    if self.watched != false {
-      try visitor.visitSingularBoolField(value: self.watched, fieldNumber: 7)
-    }
-    if !self.scope.isEmpty {
-      try visitor.visitSingularStringField(value: self.scope, fieldNumber: 8)
-    }
-    if self.speed.bitPattern != 0 {
-      try visitor.visitSingularDoubleField(value: self.speed, fieldNumber: 9)
-    }
-    if !self.audio.isEmpty {
-      try visitor.visitSingularStringField(value: self.audio, fieldNumber: 10)
-    }
-    if !self.subtitle.isEmpty {
-      try visitor.visitSingularStringField(value: self.subtitle, fieldNumber: 11)
-    }
-    if !self.sessions.isEmpty {
-      try visitor.visitRepeatedStringField(value: self.sessions, fieldNumber: 12)
-    }
-    if !self.after.isEmpty {
-      try visitor.visitSingularStringField(value: self.after, fieldNumber: 13)
+    try withExtendedLifetime(_storage) { (_storage: _StorageClass) in
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every if/case branch local when no optimizations
+      // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+      // https://github.com/apple/swift-protobuf/issues/1182
+      if !_storage._action.isEmpty {
+        try visitor.visitSingularStringField(value: _storage._action, fieldNumber: 1)
+      }
+      if !_storage._itemID.isEmpty {
+        try visitor.visitSingularStringField(value: _storage._itemID, fieldNumber: 2)
+      }
+      if !_storage._session.isEmpty {
+        try visitor.visitSingularStringField(value: _storage._session, fieldNumber: 3)
+      }
+      if _storage._sequence != 0 {
+        try visitor.visitSingularUInt32Field(value: _storage._sequence, fieldNumber: 4)
+      }
+      if _storage._position.bitPattern != 0 {
+        try visitor.visitSingularDoubleField(value: _storage._position, fieldNumber: 5)
+      }
+      if _storage._elapsed.bitPattern != 0 {
+        try visitor.visitSingularDoubleField(value: _storage._elapsed, fieldNumber: 6)
+      }
+      if _storage._watched != false {
+        try visitor.visitSingularBoolField(value: _storage._watched, fieldNumber: 7)
+      }
+      if !_storage._scope.isEmpty {
+        try visitor.visitSingularStringField(value: _storage._scope, fieldNumber: 8)
+      }
+      if _storage._speed.bitPattern != 0 {
+        try visitor.visitSingularDoubleField(value: _storage._speed, fieldNumber: 9)
+      }
+      if !_storage._audio.isEmpty {
+        try visitor.visitSingularStringField(value: _storage._audio, fieldNumber: 10)
+      }
+      if !_storage._subtitle.isEmpty {
+        try visitor.visitSingularStringField(value: _storage._subtitle, fieldNumber: 11)
+      }
+      if !_storage._sessions.isEmpty {
+        try visitor.visitRepeatedStringField(value: _storage._sessions, fieldNumber: 12)
+      }
+      if !_storage._after.isEmpty {
+        try visitor.visitSingularStringField(value: _storage._after, fieldNumber: 13)
+      }
+      try { if let v = _storage._bookmark {
+        try visitor.visitSingularMessageField(value: v, fieldNumber: 14)
+      } }()
     }
     try unknownFields.traverse(visitor: &visitor)
   }
 
   static func ==(lhs: Mymedia_V1_WatchStateRequest, rhs: Mymedia_V1_WatchStateRequest) -> Bool {
-    if lhs.action != rhs.action {return false}
-    if lhs.itemID != rhs.itemID {return false}
-    if lhs.session != rhs.session {return false}
-    if lhs.sequence != rhs.sequence {return false}
-    if lhs.position != rhs.position {return false}
-    if lhs.elapsed != rhs.elapsed {return false}
-    if lhs.watched != rhs.watched {return false}
-    if lhs.scope != rhs.scope {return false}
-    if lhs.speed != rhs.speed {return false}
-    if lhs.audio != rhs.audio {return false}
-    if lhs.subtitle != rhs.subtitle {return false}
-    if lhs.sessions != rhs.sessions {return false}
-    if lhs.after != rhs.after {return false}
+    if lhs._storage !== rhs._storage {
+      let storagesAreEqual: Bool = withExtendedLifetime((lhs._storage, rhs._storage)) { (_args: (_StorageClass, _StorageClass)) in
+        let _storage = _args.0
+        let rhs_storage = _args.1
+        if _storage._action != rhs_storage._action {return false}
+        if _storage._itemID != rhs_storage._itemID {return false}
+        if _storage._session != rhs_storage._session {return false}
+        if _storage._sequence != rhs_storage._sequence {return false}
+        if _storage._position != rhs_storage._position {return false}
+        if _storage._elapsed != rhs_storage._elapsed {return false}
+        if _storage._watched != rhs_storage._watched {return false}
+        if _storage._scope != rhs_storage._scope {return false}
+        if _storage._speed != rhs_storage._speed {return false}
+        if _storage._audio != rhs_storage._audio {return false}
+        if _storage._subtitle != rhs_storage._subtitle {return false}
+        if _storage._sessions != rhs_storage._sessions {return false}
+        if _storage._after != rhs_storage._after {return false}
+        if _storage._bookmark != rhs_storage._bookmark {return false}
+        return true
+      }
+      if !storagesAreEqual {return false}
+    }
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }
@@ -3009,7 +3158,7 @@ nonisolated extension Mymedia_V1_WatchStateRequest: SwiftProtobuf.Message, Swift
 
 nonisolated extension Mymedia_V1_WatchStateResponse: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   static let protoMessageName: String = _protobuf_package + ".WatchStateResponse"
-  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}records\0\u{1}next\0\u{1}affected\0\u{1}elapsed\0\u{1}count\0\u{1}first\0\u{1}latest\0")
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}records\0\u{1}next\0\u{1}affected\0\u{1}elapsed\0\u{1}count\0\u{1}first\0\u{1}latest\0\u{1}bookmarks\0")
 
   mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -3024,6 +3173,7 @@ nonisolated extension Mymedia_V1_WatchStateResponse: SwiftProtobuf.Message, Swif
       case 5: try { try decoder.decodeSingularUInt32Field(value: &self.count) }()
       case 6: try { try decoder.decodeSingularStringField(value: &self.first) }()
       case 7: try { try decoder.decodeSingularStringField(value: &self.latest) }()
+      case 8: try { try decoder.decodeRepeatedMessageField(value: &self.bookmarks) }()
       default: break
       }
     }
@@ -3051,6 +3201,9 @@ nonisolated extension Mymedia_V1_WatchStateResponse: SwiftProtobuf.Message, Swif
     if !self.latest.isEmpty {
       try visitor.visitSingularStringField(value: self.latest, fieldNumber: 7)
     }
+    if !self.bookmarks.isEmpty {
+      try visitor.visitRepeatedMessageField(value: self.bookmarks, fieldNumber: 8)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -3062,6 +3215,72 @@ nonisolated extension Mymedia_V1_WatchStateResponse: SwiftProtobuf.Message, Swif
     if lhs.count != rhs.count {return false}
     if lhs.first != rhs.first {return false}
     if lhs.latest != rhs.latest {return false}
+    if lhs.bookmarks != rhs.bookmarks {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Mymedia_V1_Bookmark: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  static let protoMessageName: String = _protobuf_package + ".Bookmark"
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}id\0\u{3}item_id\0\u{1}start\0\u{1}end\0\u{1}name\0\u{1}note\0\u{1}revision\0\u{1}title\0")
+
+  mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self.id) }()
+      case 2: try { try decoder.decodeSingularStringField(value: &self.itemID) }()
+      case 3: try { try decoder.decodeSingularDoubleField(value: &self.start) }()
+      case 4: try { try decoder.decodeSingularDoubleField(value: &self.end) }()
+      case 5: try { try decoder.decodeSingularStringField(value: &self.name) }()
+      case 6: try { try decoder.decodeSingularStringField(value: &self.note) }()
+      case 7: try { try decoder.decodeSingularUInt32Field(value: &self.revision) }()
+      case 8: try { try decoder.decodeSingularStringField(value: &self.title) }()
+      default: break
+      }
+    }
+  }
+
+  func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.id.isEmpty {
+      try visitor.visitSingularStringField(value: self.id, fieldNumber: 1)
+    }
+    if !self.itemID.isEmpty {
+      try visitor.visitSingularStringField(value: self.itemID, fieldNumber: 2)
+    }
+    if self.start.bitPattern != 0 {
+      try visitor.visitSingularDoubleField(value: self.start, fieldNumber: 3)
+    }
+    if self.end.bitPattern != 0 {
+      try visitor.visitSingularDoubleField(value: self.end, fieldNumber: 4)
+    }
+    if !self.name.isEmpty {
+      try visitor.visitSingularStringField(value: self.name, fieldNumber: 5)
+    }
+    if !self.note.isEmpty {
+      try visitor.visitSingularStringField(value: self.note, fieldNumber: 6)
+    }
+    if self.revision != 0 {
+      try visitor.visitSingularUInt32Field(value: self.revision, fieldNumber: 7)
+    }
+    if !self.title.isEmpty {
+      try visitor.visitSingularStringField(value: self.title, fieldNumber: 8)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  static func ==(lhs: Mymedia_V1_Bookmark, rhs: Mymedia_V1_Bookmark) -> Bool {
+    if lhs.id != rhs.id {return false}
+    if lhs.itemID != rhs.itemID {return false}
+    if lhs.start != rhs.start {return false}
+    if lhs.end != rhs.end {return false}
+    if lhs.name != rhs.name {return false}
+    if lhs.note != rhs.note {return false}
+    if lhs.revision != rhs.revision {return false}
+    if lhs.title != rhs.title {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

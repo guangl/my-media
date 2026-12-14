@@ -7,6 +7,8 @@ import SwiftUI
 @MainActor @Observable
 final class PlayerModel {
   let client: PlaybackClient
+  let marks = BookmarkStore()
+  var loop = SegmentLoop()
   let native = AVPlayer()
   #if os(macOS)
     var floating: NSPanel?
@@ -177,21 +179,6 @@ final class PlayerModel {
     }
   }
 
-  func step(_ direction: Int) {
-    pause(true)
-    #if os(macOS)
-      if let mpv {
-        mpv.step(direction)
-        return
-      }
-    #endif
-    if let item = native.currentItem, direction > 0 ? item.canStepForward : item.canStepBackward {
-      item.step(byCount: direction)
-    } else {
-      seek(current + Double(direction) / (info?.fps ?? 24))
-    }
-  }
-
   private func sample() {
     guard let info, ready else { return }
     sequence += 1
@@ -244,7 +231,7 @@ final class PlayerModel {
     return warm
   }
   func prefetch(_ clip: Clip?) {
-    guard !paused, let clip, let info else { return }
+    guard !paused, loop.end == nil, let clip, let info else { return }
     guard policy.canPreload(remaining: info.duration - current, buffer: buffer), !waiting else {
       if waiting || buffer < 1 && info.duration - current > 2 { endPreload() }
       return
@@ -310,6 +297,10 @@ extension PlayerModel {
       retryCount = 0
     }
     updatePosition(time, delta: delta, now: now)
+    if !paused, let start = loop.rewind(at: current, ended: done) {
+      seek(start)
+      return
+    }
     if !paused && done {
       ended = true
       pause(true)

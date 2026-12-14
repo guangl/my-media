@@ -182,6 +182,25 @@ with (
             assert not state(
                 "progress", session=a["session"], sequence=seq, position=2
             ).get("affected")
+        mark = dict(id="00000000-0000-4000-8000-000000000001", itemId=ids[video],
+                    start=1, end=3, name="开场", note="试播")
+        assert state("saveBookmark", bookmark=mark)["affected"] == 1
+        assert not state("saveBookmark", bookmark=mark).get("affected")
+        saved = state("bookmarks", itemId=ids[alt])["bookmarks"]
+        assert len(saved) == 1 and saved[0]["name"] == "开场" and saved[0]["revision"] == 1
+        assert not state("bookmarks", itemId=ids[cut]).get("bookmarks")
+        edited = dict(saved[0], name="序曲")
+        assert state("saveBookmark", bookmark=edited)["affected"] == 1
+        assert not state("saveBookmark", bookmark=edited).get("affected")
+        api("WatchState", {"action":"saveBookmark","bookmark":saved[0]}, 400)
+        api("WatchState", {"action":"saveBookmark","bookmark":dict(mark,end=0.5)}, 400)
+        api("WatchState", {"action":"saveBookmark","bookmark":dict(mark,id="invalid")}, 400)
+        latest = state("bookmarks")["bookmarks"][0]
+        assert latest["name"] == "序曲" and latest["revision"] == 2
+        assert state("deleteBookmark", bookmark=latest)["affected"] == 1
+        assert not state("deleteBookmark", bookmark=latest).get("affected")
+        api("WatchState", {"action":"saveBookmark","bookmark":mark}, 400)
+        assert not state("bookmarks").get("bookmarks")
         b = start(alt)
         c = start(cut)
         assert b["position"] == 7 and b["speed"] == 1.5 and not c.get("position"), (
