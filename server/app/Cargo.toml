@@ -4,6 +4,8 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+walkdir="2"
+tokio-stream={version="0.1",features=["sync"]}
 mymedia-core = { path = "../crates/core" }
 axum = "0.8"
 tokio = {version="1",features=["full"]}

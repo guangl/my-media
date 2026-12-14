@@ -34,7 +34,7 @@ strong {
   letter-spacing: -0.7px;
   gap: 10px;
 }
-svg {
+strong svg {
   width: 34px;
 }
 .heading {
@@ -126,5 +126,62 @@ footer {
   }
   .slots {
     gap: 10px;
+  }
+}
+a {
+  color: #86ebc0;
+  text-decoration: none;
+  white-space: nowrap;
+}
+nav {
+  display: flex;
+  gap: 22px;
+}
+nav a {
+  color: #a9b6c1;
+}
+nav a.active,
+a:hover {
+  color: #86ebc0;
+}
+.panel {
+  padding: 26px;
+  margin: 22px 0;
+}
+.pair {
+  display: grid;
+  grid-template-columns: 3fr 2fr;
+  gap: 18px;
+}
+.line > div,
+.pair > * {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.line button {
+  flex-shrink: 0;
+}
+fieldset {
+  border: 0;
+  min-width: 0;
+  padding: 0;
+  margin: 0;
+}
+header svg {
+  width: 34px;
+}
+@media (max-width: 540px) {
+  .pair {
+    grid-template-columns: 1fr;
+  }
+  nav {
+    gap: 12px;
+    font-size: 14px;
+  }
+  .panel {
+    padding: 18px;
+  }
+  strong {
+    font-size: 18px;
   }
 }

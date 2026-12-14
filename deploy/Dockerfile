@@ -15,6 +15,8 @@ RUN cargo build --locked --release -p mymedia
 
 FROM debian:bookworm-slim
 WORKDIR /app
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates libvips-tools ffmpeg && rm -rf /var/lib/apt/lists/* \
+    && install -d -m 0700 -o 65532 -g 65532 /var/lib/mymedia
 COPY --from=backend /src/server/target/release/mymedia ./mymedia
 COPY --from=ui /src/web/dist ./web/dist
 ENV MYMEDIA_BIND=0.0.0.0:8787

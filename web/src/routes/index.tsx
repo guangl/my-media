@@ -1,41 +1,21 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
-import { createClient } from "@connectrpc/connect";
-import { createConnectTransport } from "@connectrpc/connect-web";
 import { Button, Loader } from "@mantine/core";
-import { SystemService } from "../gen/mymedia/v1/system_pb";
 import { describe } from "../status";
 
-const api = createClient(
-  SystemService,
-  createConnectTransport({ baseUrl: location.origin, useBinaryFormat: true }),
-);
+import { Link } from "@tanstack/react-router";
+import { statusOptions } from "../api";
 export const Route = createFileRoute("/")({ component: Overview });
 
 function Overview() {
-  const state = useQuery({
-    queryKey: ["system", location.origin],
-    queryFn: ({ signal }) => api.getStatus({}, { signal, timeoutMs: 5000 }),
-  });
+  const state = useQuery(statusOptions);
   const data = state.isError ? undefined : state.data;
   const [db, hint] = describe(data?.database ?? "");
   return (
     <>
-      <header>
-        <div>
-          <strong>
-            <svg viewBox="0 0 40 40" aria-hidden="true">
-              <rect width="40" height="40" rx="12" fill="#86ebc0" />
-              <path fill="#101820" d="M10 10h4v20h-4zm9 0 14 10-14 10z" />
-            </svg>
-            MyMedia
-          </strong>
-          <span>管理后台</span>
-        </div>
-      </header>
       <main>
         <div className="heading">
-          <h1>系统概览</h1>
+          <h1>{data?.serverName || "系统概览"}</h1>
           <Button
             color="teal"
             variant="light"
@@ -64,6 +44,15 @@ function Overview() {
             <b className={data?.database === "connected" ? "ok" : "warn"}>{data ? db : "待检测"}</b>
           </div>
         </section>
+        {data && (
+          <div className="line">
+            <p>
+              {data.hardware}
+              {data.initialized && " · 缓存上限 " + data.cacheGib + " GiB"}
+            </p>
+            <Link to="/setup">{data.initialized ? "管理媒体库" : "开始配置"} →</Link>
+          </div>
+        )}
         <h3>请求容量</h3>
         <div className="slots">
           {[

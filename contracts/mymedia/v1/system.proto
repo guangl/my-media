@@ -2,6 +2,12 @@ syntax = "proto3";
 package mymedia.v1;
 
 service SystemService {
+  rpc Configure(ConfigureRequest) returns (ConfigureResponse);
+  rpc CreateLibrary(CreateLibraryRequest) returns (CreateLibraryResponse);
+  rpc ListLibraries(ListLibrariesRequest) returns (ListLibrariesResponse);
+  rpc ManageTask(ManageTaskRequest) returns (ManageTaskResponse);
+  rpc ListTasks(ListTasksRequest) returns (ListTasksResponse);
+  rpc WatchTasks(WatchTasksRequest) returns (stream WatchTasksResponse);
   rpc GetStatus(GetStatusRequest) returns (GetStatusResponse);
 }
 
@@ -12,4 +18,56 @@ message GetStatusResponse {
   string database = 2;
   uint32 foreground_slots = 3;
   uint32 background_slots = 4;
+  string media_root = 5;
+  string server_name = 6;
+  uint32 cache_gib = 7;
+  string hardware = 8;
+  bool initialized = 9;
+  bool managed_connection = 10;
 }
+
+message ConfigureRequest {
+  string host = 1;
+  uint32 port = 2;
+  string user = 3;
+  string password = 4;
+  string database = 5;
+  bool apply = 6;
+  string server_name = 7;
+  uint32 cache_gib = 8;
+}
+message ConfigureResponse { bool applied = 1; }
+message CreateLibraryRequest {
+  string name = 1;
+  string kind = 2;
+  string language = 3;
+  repeated string roots = 4;
+}
+message CreateLibraryResponse { string id = 1; }
+message Library {
+  string id = 1;
+  string name = 2;
+  string kind = 3;
+  string language = 4;
+  repeated string roots = 5;
+}
+message ListLibrariesRequest {}
+message ListLibrariesResponse { repeated Library libraries = 1; }
+message ManageTaskRequest {
+  string action = 1;
+  string id = 2;
+}
+message ManageTaskResponse { string id = 1; }
+message Task {
+  string id = 1;
+  string library = 2;
+  string status = 3;
+  uint32 files = 4;
+  string reason = 5;
+  uint32 attempts = 6;
+  string updated = 7;
+}
+message ListTasksRequest { string id = 1; }
+message ListTasksResponse { repeated Task tasks = 1; }
+message WatchTasksRequest {}
+message WatchTasksResponse { repeated Task tasks = 1; }

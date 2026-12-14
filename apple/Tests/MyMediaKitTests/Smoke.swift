@@ -26,3 +26,16 @@ func liveStatus() async throws {
   let status = try await StatusClient.fetch(url)
   #expect(status.database == (env["MYMEDIA_EXPECT_DATABASE"] ?? "connected"))
 }
+@Test(
+  .enabled(if: ProcessInfo.processInfo.environment["MYMEDIA_TEST_TASK"] != nil),
+  .timeLimit(.minutes(1)))
+func liveTasks() async throws {
+  let env = ProcessInfo.processInfo.environment
+  let url = try #require(env["MYMEDIA_TEST_URL"])
+  let id = try #require(env["MYMEDIA_TEST_TASK"])
+  let row = try #require(try await StatusClient.tasks(url, id: id).first)
+  #expect(row.id == id)
+  var it = try StatusClient.watch(url).makeAsyncIterator()
+  let snapshot = try await it.next()
+  #expect(snapshot?.contains(row) == true)
+}

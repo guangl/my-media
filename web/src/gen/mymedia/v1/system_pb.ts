@@ -10,7 +10,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file mymedia/v1/system.proto.
  */
 export const file_mymedia_v1_system: GenFile = /*@__PURE__*/
-  fileDesc("ChdteW1lZGlhL3YxL3N5c3RlbS5wcm90bxIKbXltZWRpYS52MSISChBHZXRTdGF0dXNSZXF1ZXN0ImoKEUdldFN0YXR1c1Jlc3BvbnNlEg8KB3ZlcnNpb24YASABKAkSEAoIZGF0YWJhc2UYAiABKAkSGAoQZm9yZWdyb3VuZF9zbG90cxgDIAEoDRIYChBiYWNrZ3JvdW5kX3Nsb3RzGAQgASgNMlkKDVN5c3RlbVNlcnZpY2USSAoJR2V0U3RhdHVzEhwubXltZWRpYS52MS5HZXRTdGF0dXNSZXF1ZXN0Gh0ubXltZWRpYS52MS5HZXRTdGF0dXNSZXNwb25zZWIGcHJvdG8z");
+  fileDesc("ChdteW1lZGlhL3YxL3N5c3RlbS5wcm90bxIKbXltZWRpYS52MSISChBHZXRTdGF0dXNSZXF1ZXN0IukBChFHZXRTdGF0dXNSZXNwb25zZRIPCgd2ZXJzaW9uGAEgASgJEhAKCGRhdGFiYXNlGAIgASgJEhgKEGZvcmVncm91bmRfc2xvdHMYAyABKA0SGAoQYmFja2dyb3VuZF9zbG90cxgEIAEoDRISCgptZWRpYV9yb290GAUgASgJEhMKC3NlcnZlcl9uYW1lGAYgASgJEhEKCWNhY2hlX2dpYhgHIAEoDRIQCghoYXJkd2FyZRgIIAEoCRITCgtpbml0aWFsaXplZBgJIAEoCBIaChJtYW5hZ2VkX2Nvbm5lY3Rpb24YCiABKAgilwEKEENvbmZpZ3VyZVJlcXVlc3QSDAoEaG9zdBgBIAEoCRIMCgRwb3J0GAIgASgNEgwKBHVzZXIYAyABKAkSEAoIcGFzc3dvcmQYBCABKAkSEAoIZGF0YWJhc2UYBSABKAkSDQoFYXBwbHkYBiABKAgSEwoLc2VydmVyX25hbWUYByABKAkSEQoJY2FjaGVfZ2liGAggASgNIiQKEUNvbmZpZ3VyZVJlc3BvbnNlEg8KB2FwcGxpZWQYASABKAgiUwoUQ3JlYXRlTGlicmFyeVJlcXVlc3QSDAoEbmFtZRgBIAEoCRIMCgRraW5kGAIgASgJEhAKCGxhbmd1YWdlGAMgASgJEg0KBXJvb3RzGAQgAygJIiMKFUNyZWF0ZUxpYnJhcnlSZXNwb25zZRIKCgJpZBgBIAEoCSJSCgdMaWJyYXJ5EgoKAmlkGAEgASgJEgwKBG5hbWUYAiABKAkSDAoEa2luZBgDIAEoCRIQCghsYW5ndWFnZRgEIAEoCRINCgVyb290cxgFIAMoCSIWChRMaXN0TGlicmFyaWVzUmVxdWVzdCI/ChVMaXN0TGlicmFyaWVzUmVzcG9uc2USJgoJbGlicmFyaWVzGAEgAygLMhMubXltZWRpYS52MS5MaWJyYXJ5Ii8KEU1hbmFnZVRhc2tSZXF1ZXN0Eg4KBmFjdGlvbhgBIAEoCRIKCgJpZBgCIAEoCSIgChJNYW5hZ2VUYXNrUmVzcG9uc2USCgoCaWQYASABKAkidQoEVGFzaxIKCgJpZBgBIAEoCRIPCgdsaWJyYXJ5GAIgASgJEg4KBnN0YXR1cxgDIAEoCRINCgVmaWxlcxgEIAEoDRIOCgZyZWFzb24YBSABKAkSEAoIYXR0ZW1wdHMYBiABKA0SDwoHdXBkYXRlZBgHIAEoCSIeChBMaXN0VGFza3NSZXF1ZXN0EgoKAmlkGAEgASgJIjQKEUxpc3RUYXNrc1Jlc3BvbnNlEh8KBXRhc2tzGAEgAygLMhAubXltZWRpYS52MS5UYXNrIhMKEVdhdGNoVGFza3NSZXF1ZXN0IjUKEldhdGNoVGFza3NSZXNwb25zZRIfCgV0YXNrcxgBIAMoCzIQLm15bWVkaWEudjEuVGFzazK1BAoNU3lzdGVtU2VydmljZRJICglDb25maWd1cmUSHC5teW1lZGlhLnYxLkNvbmZpZ3VyZVJlcXVlc3QaHS5teW1lZGlhLnYxLkNvbmZpZ3VyZVJlc3BvbnNlElQKDUNyZWF0ZUxpYnJhcnkSIC5teW1lZGlhLnYxLkNyZWF0ZUxpYnJhcnlSZXF1ZXN0GiEubXltZWRpYS52MS5DcmVhdGVMaWJyYXJ5UmVzcG9uc2USVAoNTGlzdExpYnJhcmllcxIgLm15bWVkaWEudjEuTGlzdExpYnJhcmllc1JlcXVlc3QaIS5teW1lZGlhLnYxLkxpc3RMaWJyYXJpZXNSZXNwb25zZRJLCgpNYW5hZ2VUYXNrEh0ubXltZWRpYS52MS5NYW5hZ2VUYXNrUmVxdWVzdBoeLm15bWVkaWEudjEuTWFuYWdlVGFza1Jlc3BvbnNlEkgKCUxpc3RUYXNrcxIcLm15bWVkaWEudjEuTGlzdFRhc2tzUmVxdWVzdBodLm15bWVkaWEudjEuTGlzdFRhc2tzUmVzcG9uc2USTQoKV2F0Y2hUYXNrcxIdLm15bWVkaWEudjEuV2F0Y2hUYXNrc1JlcXVlc3QaHi5teW1lZGlhLnYxLldhdGNoVGFza3NSZXNwb25zZTABEkgKCUdldFN0YXR1cxIcLm15bWVkaWEudjEuR2V0U3RhdHVzUmVxdWVzdBodLm15bWVkaWEudjEuR2V0U3RhdHVzUmVzcG9uc2ViBnByb3RvMw");
 
 /**
  * @generated from message mymedia.v1.GetStatusRequest
@@ -48,6 +48,36 @@ export type GetStatusResponse = Message<"mymedia.v1.GetStatusResponse"> & {
    * @generated from field: uint32 background_slots = 4;
    */
   backgroundSlots: number;
+
+  /**
+   * @generated from field: string media_root = 5;
+   */
+  mediaRoot: string;
+
+  /**
+   * @generated from field: string server_name = 6;
+   */
+  serverName: string;
+
+  /**
+   * @generated from field: uint32 cache_gib = 7;
+   */
+  cacheGib: number;
+
+  /**
+   * @generated from field: string hardware = 8;
+   */
+  hardware: string;
+
+  /**
+   * @generated from field: bool initialized = 9;
+   */
+  initialized: boolean;
+
+  /**
+   * @generated from field: bool managed_connection = 10;
+   */
+  managedConnection: boolean;
 };
 
 /**
@@ -58,9 +88,392 @@ export const GetStatusResponseSchema: GenMessage<GetStatusResponse> = /*@__PURE_
   messageDesc(file_mymedia_v1_system, 1);
 
 /**
+ * @generated from message mymedia.v1.ConfigureRequest
+ */
+export type ConfigureRequest = Message<"mymedia.v1.ConfigureRequest"> & {
+  /**
+   * @generated from field: string host = 1;
+   */
+  host: string;
+
+  /**
+   * @generated from field: uint32 port = 2;
+   */
+  port: number;
+
+  /**
+   * @generated from field: string user = 3;
+   */
+  user: string;
+
+  /**
+   * @generated from field: string password = 4;
+   */
+  password: string;
+
+  /**
+   * @generated from field: string database = 5;
+   */
+  database: string;
+
+  /**
+   * @generated from field: bool apply = 6;
+   */
+  apply: boolean;
+
+  /**
+   * @generated from field: string server_name = 7;
+   */
+  serverName: string;
+
+  /**
+   * @generated from field: uint32 cache_gib = 8;
+   */
+  cacheGib: number;
+};
+
+/**
+ * Describes the message mymedia.v1.ConfigureRequest.
+ * Use `create(ConfigureRequestSchema)` to create a new message.
+ */
+export const ConfigureRequestSchema: GenMessage<ConfigureRequest> = /*@__PURE__*/
+  messageDesc(file_mymedia_v1_system, 2);
+
+/**
+ * @generated from message mymedia.v1.ConfigureResponse
+ */
+export type ConfigureResponse = Message<"mymedia.v1.ConfigureResponse"> & {
+  /**
+   * @generated from field: bool applied = 1;
+   */
+  applied: boolean;
+};
+
+/**
+ * Describes the message mymedia.v1.ConfigureResponse.
+ * Use `create(ConfigureResponseSchema)` to create a new message.
+ */
+export const ConfigureResponseSchema: GenMessage<ConfigureResponse> = /*@__PURE__*/
+  messageDesc(file_mymedia_v1_system, 3);
+
+/**
+ * @generated from message mymedia.v1.CreateLibraryRequest
+ */
+export type CreateLibraryRequest = Message<"mymedia.v1.CreateLibraryRequest"> & {
+  /**
+   * @generated from field: string name = 1;
+   */
+  name: string;
+
+  /**
+   * @generated from field: string kind = 2;
+   */
+  kind: string;
+
+  /**
+   * @generated from field: string language = 3;
+   */
+  language: string;
+
+  /**
+   * @generated from field: repeated string roots = 4;
+   */
+  roots: string[];
+};
+
+/**
+ * Describes the message mymedia.v1.CreateLibraryRequest.
+ * Use `create(CreateLibraryRequestSchema)` to create a new message.
+ */
+export const CreateLibraryRequestSchema: GenMessage<CreateLibraryRequest> = /*@__PURE__*/
+  messageDesc(file_mymedia_v1_system, 4);
+
+/**
+ * @generated from message mymedia.v1.CreateLibraryResponse
+ */
+export type CreateLibraryResponse = Message<"mymedia.v1.CreateLibraryResponse"> & {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id: string;
+};
+
+/**
+ * Describes the message mymedia.v1.CreateLibraryResponse.
+ * Use `create(CreateLibraryResponseSchema)` to create a new message.
+ */
+export const CreateLibraryResponseSchema: GenMessage<CreateLibraryResponse> = /*@__PURE__*/
+  messageDesc(file_mymedia_v1_system, 5);
+
+/**
+ * @generated from message mymedia.v1.Library
+ */
+export type Library = Message<"mymedia.v1.Library"> & {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id: string;
+
+  /**
+   * @generated from field: string name = 2;
+   */
+  name: string;
+
+  /**
+   * @generated from field: string kind = 3;
+   */
+  kind: string;
+
+  /**
+   * @generated from field: string language = 4;
+   */
+  language: string;
+
+  /**
+   * @generated from field: repeated string roots = 5;
+   */
+  roots: string[];
+};
+
+/**
+ * Describes the message mymedia.v1.Library.
+ * Use `create(LibrarySchema)` to create a new message.
+ */
+export const LibrarySchema: GenMessage<Library> = /*@__PURE__*/
+  messageDesc(file_mymedia_v1_system, 6);
+
+/**
+ * @generated from message mymedia.v1.ListLibrariesRequest
+ */
+export type ListLibrariesRequest = Message<"mymedia.v1.ListLibrariesRequest"> & {
+};
+
+/**
+ * Describes the message mymedia.v1.ListLibrariesRequest.
+ * Use `create(ListLibrariesRequestSchema)` to create a new message.
+ */
+export const ListLibrariesRequestSchema: GenMessage<ListLibrariesRequest> = /*@__PURE__*/
+  messageDesc(file_mymedia_v1_system, 7);
+
+/**
+ * @generated from message mymedia.v1.ListLibrariesResponse
+ */
+export type ListLibrariesResponse = Message<"mymedia.v1.ListLibrariesResponse"> & {
+  /**
+   * @generated from field: repeated mymedia.v1.Library libraries = 1;
+   */
+  libraries: Library[];
+};
+
+/**
+ * Describes the message mymedia.v1.ListLibrariesResponse.
+ * Use `create(ListLibrariesResponseSchema)` to create a new message.
+ */
+export const ListLibrariesResponseSchema: GenMessage<ListLibrariesResponse> = /*@__PURE__*/
+  messageDesc(file_mymedia_v1_system, 8);
+
+/**
+ * @generated from message mymedia.v1.ManageTaskRequest
+ */
+export type ManageTaskRequest = Message<"mymedia.v1.ManageTaskRequest"> & {
+  /**
+   * @generated from field: string action = 1;
+   */
+  action: string;
+
+  /**
+   * @generated from field: string id = 2;
+   */
+  id: string;
+};
+
+/**
+ * Describes the message mymedia.v1.ManageTaskRequest.
+ * Use `create(ManageTaskRequestSchema)` to create a new message.
+ */
+export const ManageTaskRequestSchema: GenMessage<ManageTaskRequest> = /*@__PURE__*/
+  messageDesc(file_mymedia_v1_system, 9);
+
+/**
+ * @generated from message mymedia.v1.ManageTaskResponse
+ */
+export type ManageTaskResponse = Message<"mymedia.v1.ManageTaskResponse"> & {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id: string;
+};
+
+/**
+ * Describes the message mymedia.v1.ManageTaskResponse.
+ * Use `create(ManageTaskResponseSchema)` to create a new message.
+ */
+export const ManageTaskResponseSchema: GenMessage<ManageTaskResponse> = /*@__PURE__*/
+  messageDesc(file_mymedia_v1_system, 10);
+
+/**
+ * @generated from message mymedia.v1.Task
+ */
+export type Task = Message<"mymedia.v1.Task"> & {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id: string;
+
+  /**
+   * @generated from field: string library = 2;
+   */
+  library: string;
+
+  /**
+   * @generated from field: string status = 3;
+   */
+  status: string;
+
+  /**
+   * @generated from field: uint32 files = 4;
+   */
+  files: number;
+
+  /**
+   * @generated from field: string reason = 5;
+   */
+  reason: string;
+
+  /**
+   * @generated from field: uint32 attempts = 6;
+   */
+  attempts: number;
+
+  /**
+   * @generated from field: string updated = 7;
+   */
+  updated: string;
+};
+
+/**
+ * Describes the message mymedia.v1.Task.
+ * Use `create(TaskSchema)` to create a new message.
+ */
+export const TaskSchema: GenMessage<Task> = /*@__PURE__*/
+  messageDesc(file_mymedia_v1_system, 11);
+
+/**
+ * @generated from message mymedia.v1.ListTasksRequest
+ */
+export type ListTasksRequest = Message<"mymedia.v1.ListTasksRequest"> & {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id: string;
+};
+
+/**
+ * Describes the message mymedia.v1.ListTasksRequest.
+ * Use `create(ListTasksRequestSchema)` to create a new message.
+ */
+export const ListTasksRequestSchema: GenMessage<ListTasksRequest> = /*@__PURE__*/
+  messageDesc(file_mymedia_v1_system, 12);
+
+/**
+ * @generated from message mymedia.v1.ListTasksResponse
+ */
+export type ListTasksResponse = Message<"mymedia.v1.ListTasksResponse"> & {
+  /**
+   * @generated from field: repeated mymedia.v1.Task tasks = 1;
+   */
+  tasks: Task[];
+};
+
+/**
+ * Describes the message mymedia.v1.ListTasksResponse.
+ * Use `create(ListTasksResponseSchema)` to create a new message.
+ */
+export const ListTasksResponseSchema: GenMessage<ListTasksResponse> = /*@__PURE__*/
+  messageDesc(file_mymedia_v1_system, 13);
+
+/**
+ * @generated from message mymedia.v1.WatchTasksRequest
+ */
+export type WatchTasksRequest = Message<"mymedia.v1.WatchTasksRequest"> & {
+};
+
+/**
+ * Describes the message mymedia.v1.WatchTasksRequest.
+ * Use `create(WatchTasksRequestSchema)` to create a new message.
+ */
+export const WatchTasksRequestSchema: GenMessage<WatchTasksRequest> = /*@__PURE__*/
+  messageDesc(file_mymedia_v1_system, 14);
+
+/**
+ * @generated from message mymedia.v1.WatchTasksResponse
+ */
+export type WatchTasksResponse = Message<"mymedia.v1.WatchTasksResponse"> & {
+  /**
+   * @generated from field: repeated mymedia.v1.Task tasks = 1;
+   */
+  tasks: Task[];
+};
+
+/**
+ * Describes the message mymedia.v1.WatchTasksResponse.
+ * Use `create(WatchTasksResponseSchema)` to create a new message.
+ */
+export const WatchTasksResponseSchema: GenMessage<WatchTasksResponse> = /*@__PURE__*/
+  messageDesc(file_mymedia_v1_system, 15);
+
+/**
  * @generated from service mymedia.v1.SystemService
  */
 export const SystemService: GenService<{
+  /**
+   * @generated from rpc mymedia.v1.SystemService.Configure
+   */
+  configure: {
+    methodKind: "unary";
+    input: typeof ConfigureRequestSchema;
+    output: typeof ConfigureResponseSchema;
+  },
+  /**
+   * @generated from rpc mymedia.v1.SystemService.CreateLibrary
+   */
+  createLibrary: {
+    methodKind: "unary";
+    input: typeof CreateLibraryRequestSchema;
+    output: typeof CreateLibraryResponseSchema;
+  },
+  /**
+   * @generated from rpc mymedia.v1.SystemService.ListLibraries
+   */
+  listLibraries: {
+    methodKind: "unary";
+    input: typeof ListLibrariesRequestSchema;
+    output: typeof ListLibrariesResponseSchema;
+  },
+  /**
+   * @generated from rpc mymedia.v1.SystemService.ManageTask
+   */
+  manageTask: {
+    methodKind: "unary";
+    input: typeof ManageTaskRequestSchema;
+    output: typeof ManageTaskResponseSchema;
+  },
+  /**
+   * @generated from rpc mymedia.v1.SystemService.ListTasks
+   */
+  listTasks: {
+    methodKind: "unary";
+    input: typeof ListTasksRequestSchema;
+    output: typeof ListTasksResponseSchema;
+  },
+  /**
+   * @generated from rpc mymedia.v1.SystemService.WatchTasks
+   */
+  watchTasks: {
+    methodKind: "server_streaming";
+    input: typeof WatchTasksRequestSchema;
+    output: typeof WatchTasksResponseSchema;
+  },
   /**
    * @generated from rpc mymedia.v1.SystemService.GetStatus
    */
