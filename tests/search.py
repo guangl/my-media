@@ -9,6 +9,7 @@ from urllib.request import urlopen
 
 import psycopg
 from harness import server, url, wait_for
+from search_quality import check_quality
 
 
 def metric(key):
@@ -135,8 +136,18 @@ with psycopg.connect(url, autocommit=True) as db, tempfile.TemporaryDirectory() 
                 search.press("Enter")
                 page.get_by_text("当前仅按原文匹配", exact=False).wait_for()
                 browser.close()
+        check_quality(db, library, synced, query)
         if os.getenv("MYMEDIA_SEARCH_BENCH"):
-            for term in ["孩子", "wtdhz", "不匹配", "天空"]:
+            for term in [
+                "孩子",
+                "wtdhz",
+                "不匹配",
+                "天空",
+                "风之谷",
+                "さくら",
+                "sakura",
+                "sakrua",
+            ]:
                 times = []
                 for _ in range(50):
                     start = time.perf_counter()
@@ -170,7 +181,7 @@ with psycopg.connect(url, autocommit=True) as db, tempfile.TemporaryDirectory() 
         synced()
         assert not ids("lldq") and not ids("流浪地球")
     if size == 1100:
-        meta = next((root / "1/search-v1").glob("*/meta.json"))
+        meta = next((root / "1/search-v2").glob("*/meta.json"))
         meta.write_text("bad metadata")
         with server(root, 1) as api:
             assert len(ids("孩子")) == 50

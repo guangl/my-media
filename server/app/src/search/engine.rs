@@ -1,13 +1,13 @@
 use super::{
     Change,
-    text::{Text, grams},
+    text::{Text, grams, normalize, spelling},
 };
 use std::path::Path;
 use tantivy::{
     DocAddress, DocSet, Index, IndexReader, IndexWriter, ReloadPolicy, TERMINATED, TantivyDocument,
     TantivyError, Term,
     directory::error::OpenReadError,
-    query::{BooleanQuery, EnableScoring, Occur, Query, TermQuery},
+    query::{BooleanQuery, EnableScoring, FuzzyTermQuery, Occur, Query, TermQuery},
     schema::{Field, IndexRecordOption, STORED, STRING, Schema, Value},
 };
 
@@ -19,6 +19,7 @@ struct Fields {
     id: Field,
     library: Field,
     gram: Field,
+    spelling: Field,
     data: Field,
 }
 
@@ -28,6 +29,7 @@ impl Fields {
         let fields = Self {
             id: schema.add_text_field("id", STRING | STORED),
             library: schema.add_text_field("library", STRING),
+            spelling: schema.add_text_field("spelling", STRING),
             gram: schema.add_text_field("gram", STRING),
             data: schema.add_text_field("data", STORED),
         };
@@ -119,6 +121,9 @@ impl Engine {
             doc.add_text(f.id, c.id);
             doc.add_text(f.library, c.library);
             doc.add_text(f.data, serde_json::to_string(&text)?);
+            for name in text.spellings() {
+                doc.add_text(f.spelling, name);
+            }
             for gram in text.tokens() {
                 doc.add_text(f.gram, gram);
             }
@@ -143,8 +148,17 @@ impl Engine {
 
 impl Snapshot {
     pub fn find(&self, library: &str, q: &str) -> Result<Option<Vec<String>>, Error> {
+        let q = normalize(q);
+        let hits = self.lookup(library, &q, false)?;
+        // Only relax a verified miss. A broad query must still fall back to SQL.
+        if hits.as_ref().is_some_and(Vec::is_empty) && spelling(&q) {
+            return self.lookup(library, &q, true);
+        }
+        Ok(hits)
+    }
+
+    fn lookup(&self, library: &str, q: &str, fuzzy: bool) -> Result<Option<Vec<String>>, Error> {
         let f = self.fields;
-        let q = q.to_lowercase();
         let mut clauses: Vec<(Occur, Box<dyn Query>)> = Vec::new();
         let mut require = |field, value: &str| {
             clauses.push((
@@ -156,8 +170,19 @@ impl Snapshot {
             ))
         };
         require(f.library, library);
-        for gram in grams(&q) {
-            require(f.gram, &gram);
+        if fuzzy {
+            clauses.push((
+                Occur::Must,
+                Box::new(FuzzyTermQuery::new(
+                    Term::from_field_text(f.spelling, q),
+                    1,
+                    true,
+                )),
+            ));
+        } else {
+            for gram in grams(q) {
+                require(f.gram, &gram);
+            }
         }
         // Scores are recomputed from full substrings below. Stop as soon as
         // the candidate bound is exceeded rather than scoring the entire library.
@@ -179,12 +204,17 @@ impl Snapshot {
         let mut ranked = Vec::new();
         for addr in hits {
             let doc: TantivyDocument = self.searcher.doc(addr)?;
-            let raw = doc
-                .get_first(f.data)
-                .and_then(|v| v.as_str())
-                .ok_or("missing text")?;
-            let text: Text = serde_json::from_str(raw)?;
-            if let Some(rank) = text.rank(&q) {
+            let rank = if fuzzy {
+                Some(7)
+            } else {
+                let raw = doc
+                    .get_first(f.data)
+                    .and_then(|v| v.as_str())
+                    .ok_or("missing text")?;
+                let text: Text = serde_json::from_str(raw)?;
+                text.rank(q)
+            };
+            if let Some(rank) = rank {
                 let id = doc
                     .get_first(f.id)
                     .and_then(|v| v.as_str())

@@ -1,6 +1,7 @@
 use pinyin::ToPinyin;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
+use wana_kana::ConvertJapanese;
 
 #[derive(Serialize, Deserialize)]
 pub(super) struct Text {
@@ -8,6 +9,26 @@ pub(super) struct Text {
     external: String,
     names: Vec<String>,
     other: String,
+}
+
+// Fold the parallel full-width kana ranges without interpreting Latin text
+// (including paths and external IDs) as Japanese input.
+pub(super) fn normalize(input: &str) -> String {
+    let lower = input.to_lowercase();
+    if lower.is_ascii() {
+        return lower;
+    }
+    hanconv::t2s(lower)
+        .chars()
+        .map(|ch| match ch {
+            'ァ'..='ヶ' => char::from_u32(ch as u32 - 0x60).unwrap(),
+            _ => ch,
+        })
+        .collect()
+}
+
+pub(super) fn spelling(input: &str) -> bool {
+    (5..=48).contains(&input.len()) && input.bytes().all(|b| b.is_ascii_alphabetic())
 }
 
 fn readings(name: &str) -> [String; 2] {
@@ -37,19 +58,37 @@ pub(super) fn grams(input: &str) -> BTreeSet<String> {
 
 impl Text {
     pub(super) fn new(title: &str, series: &str, external: &str, other: &str) -> Self {
-        let title = title.to_lowercase();
-        let series = series.to_lowercase();
-        let mut names = Vec::from(readings(&title));
+        let title = normalize(title);
+        let series = normalize(series);
+        let mut names = Vec::new();
+        let mut add = |name: &str| {
+            names.extend(readings(name));
+            if name.chars().any(|ch| ('ぁ'..='ゖ').contains(&ch)) {
+                names.push(name.to_romaji());
+            }
+        };
+        add(&title);
         if series != title {
-            names.extend(readings(&series));
+            add(&series);
             names.push(series);
         }
+        names.sort_unstable();
+        names.dedup();
+        names.retain(|s| !s.is_empty() && *s != title);
         Self {
             title,
-            external: external.to_lowercase(),
+            external: normalize(external),
             names,
-            other: other.to_lowercase(),
+            other: normalize(other),
         }
+    }
+
+    pub(super) fn spellings(&self) -> impl Iterator<Item = &str> {
+        self.names
+            .iter()
+            .chain([&self.title])
+            .map(String::as_str)
+            .filter(|s| spelling(s))
     }
 
     pub(super) fn tokens(&self) -> BTreeSet<String> {
@@ -103,5 +142,26 @@ mod tests {
         assert_eq!(title.rank("我推的孩子"), Some(0));
         assert!(title.rank("孩子") < title.rank("香菜"));
         assert_eq!(title.rank("推子"), None);
+    }
+
+    #[test]
+    fn folds_scripts_without_transliterating_latin_paths() {
+        let text = Text::new("龍與星", "ツバメ", "ID-08", "Music/KANA/風聲");
+        assert_eq!(text.rank("龙与星"), Some(0));
+        assert_eq!(text.rank("つばめ"), Some(1));
+        assert_eq!(text.rank("tsubame"), Some(1));
+        assert_eq!(text.rank("music/kana/风声"), Some(6));
+        assert_eq!(text.rank("id-08"), Some(0));
+        assert!(text.tokens().is_superset(&grams("tsubame")));
+    }
+
+    #[test]
+    fn limits_typo_matching_to_bounded_alphabetic_names() {
+        let text = Text::new("Aurora", "Space 9", "uniqueid", "synopsis");
+        assert_eq!(text.spellings().collect::<Vec<_>>(), ["aurora"]);
+        assert!(spelling("abcde") && spelling(&"x".repeat(48)));
+        for excluded in ["abcd", "abcde1", "ab-cde", "あいう", &"x".repeat(49)] {
+            assert!(!spelling(excluded));
+        }
     }
 }
