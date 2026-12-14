@@ -93,7 +93,29 @@
     model.close()
   }
 
-  @MainActor private func render(_ view: some View) async throws {
+  @Test @MainActor func nativeTrackOptions() async throws {
+    let client = PlaybackClient(address: "http://127.0.0.1:8787")
+    let model = PlayerModel(client: client)
+    var info = SessionInfo()
+    info.duration = 3600
+    info.mode = "audio"
+    info.reason = "仅将音轨转换为 AAC"
+    info.tracks = [
+      "video · hevc", "audio · dts jpn", "audio · ac3 chi", "subtitle · ass chi",
+      "subtitle · hdmv_pgs_subtitle chi",
+    ]
+    model.info = info
+    model.audio = "2"
+    model.track("sid", value: "1")
+    var clip = Clip()
+    clip.title = "示例影片"
+    clip.technical = "HEVC · 3840 × 2160"
+    let screen = PlayerScreen(client: client, clip: clip, episodes: [], mode: "auto", model: model)
+    try await render(
+      screen.options, snapshot: ProcessInfo.processInfo.environment["MYMEDIA_OPTIONS_SCREENSHOT"])
+  }
+
+  @MainActor private func render(_ view: some View, snapshot: String? = nil) async throws {
     let host = NSHostingView(rootView: view.frame(width: 960, height: 800))
     host.frame = NSRect(x: 0, y: 0, width: 960, height: 800)
     let window = NSWindow(
@@ -107,6 +129,10 @@
     let image = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
     host.cacheDisplay(in: host.bounds, to: image)
     #expect(image.pixelsWide >= 960 && image.pixelsHigh >= 800)
+    if let snapshot {
+      let bytes = try #require(image.representation(using: .png, properties: [:]))
+      try bytes.write(to: URL(fileURLWithPath: snapshot))
+    }
   }
 
   @Test(.enabled(if: ProcessInfo.processInfo.environment["MYMEDIA_LIBRARY"] != nil))
@@ -192,5 +218,27 @@
     #expect(model.floating != nil)
     model.toggleWindow()
     #expect(model.floating == nil)
+  }
+
+  @Test func seekSurvivesReloadAndReleasesTargetAfterRecovery() {
+    var seek = PendingSeek()
+    func accepts(_ time: Double) -> Bool { seek.accept(time) }
+    let first = seek.begin(131)
+    seek.complete(first, succeeded: false)
+    #expect(!accepts(61))
+    #expect(seek.destination == 131)
+    let retry = seek.begin(131)
+    seek.complete(first, succeeded: true)
+    #expect(!accepts(131))
+    seek.complete(retry, succeeded: true)
+    #expect(!accepts(61))
+    #expect(accepts(131.25))
+    #expect(seek.destination == nil)
+    let old = seek.begin(70)
+    let latest = seek.begin(0)
+    seek.complete(old, succeeded: true)
+    #expect(!accepts(70))
+    seek.complete(latest, succeeded: true)
+    #expect(accepts(0))
   }
 #endif

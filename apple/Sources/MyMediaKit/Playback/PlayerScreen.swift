@@ -135,6 +135,12 @@ struct PlayerScreen: View {
           Image(decorative: image, scale: 1).resizable().scaledToFit()
         }
       #endif
+      if player.engine == "apple", let info = player.info,
+        let track = Int(player.subtitle), track > 0, let url = try? client.mediaURL(info)
+      {
+        SubtitleOverlay(url: url, track: track - 1, time: player.current)
+          .id(info.session + player.subtitle)
+      }
       if !player.error.isEmpty {
         VStack {
           Text(player.error)

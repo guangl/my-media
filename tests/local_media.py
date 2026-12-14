@@ -104,6 +104,17 @@ with (
 
             if kind == "movie":
                 assert row["playable"]
+                # A previous probe timed out. Rescanning must inspect the exact
+                # same bytes even when the file fingerprint has not changed.
+                db.execute(
+                    "UPDATE mymedia.catalog SET problem='探测失败或超时',technical='' WHERE id=%s",
+                    (key,),
+                )
+                assert not items(lib)[0].get("playable")
+                scan(lib)
+                (recovered,) = items(lib)
+                assert recovered["id"] == key and recovered["playable"]
+                assert recovered["technical"] == row["technical"]
                 session = api(
                     "Playback", {"itemId": key, "player": "apple", "device": "Mac"}
                 )["session"]

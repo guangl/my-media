@@ -1,3 +1,5 @@
+mod matroska;
+mod subtitles;
 use crate::{
     db,
     db::{Result, invalid, offline},
@@ -44,6 +46,8 @@ struct Session {
     fp: String,
     mode: String,
     audio: usize,
+    subtitles: Vec<String>,
+    duration: f64,
     fmp4: bool,
     points: Vec<f64>,
     preview: AtomicU64,
@@ -110,6 +114,12 @@ async fn inspect(path: &str) -> Result<Value> {
 // A segment begins on an actual keyframe. No assumed byte/time mapping.
 async fn boundaries(path: &str, duration: f64, origin: f64) -> Result<Vec<f64>> {
     let _guard = metrics::Counter::enter(&metrics::CHILDREN);
+    let source = path.to_owned();
+    if let Ok(Some(points)) =
+        tokio::task::spawn_blocking(move || matroska::index(&source, duration, origin)).await
+    {
+        return Ok(points);
+    }
     let bad = || invalid("无法读取关键帧索引");
     let mut child = process("ffprobe")
         .args([
@@ -200,7 +210,7 @@ pub async fn start(pool: &db::Db, r: PlaybackRequest) -> Result<PlaybackResponse
         "direct" => ("direct", "指定原文件直放"),
         _ if r.player == "mpv" => ("direct", "libmpv 在本机解码原文件"),
         _ if !compatible => ("audio", "音频编码不兼容，仅将音轨转换为 AAC"),
-        _ if !direct => ("remux", "容器不兼容，保留原始音视频流"),
+        _ if !direct || r.audio != 0 => ("remux", "容器不兼容，保留原始音视频流"),
         _ => ("direct", "设备支持原容器和编码"),
     };
     if !native && (mode != "direct" || r.player == "apple") {
@@ -241,6 +251,12 @@ pub async fn start(pool: &db::Db, r: PlaybackRequest) -> Result<PlaybackResponse
         fp,
         mode: mode.into(),
         audio: r.audio as usize,
+        duration,
+        subtitles: streams
+            .iter()
+            .filter(|s| s["codec_type"] == "subtitle")
+            .map(codec)
+            .collect(),
         fmp4: codec(video) == "hevc",
         points,
         preview: AtomicU64::new(0),
@@ -317,6 +333,9 @@ pub async fn deliver(Path((token, resource)): Path<(String, String)>, req: Reque
     }
     let head = req.method() == Method::HEAD;
     let mut reply = match resource.as_str() {
+        _ if let Some(key) = resource.strip_prefix("sub-") => {
+            subtitles::deliver(&session, key, head).await?
+        }
         "original" if session.mode == "direct" => original(&session, req).await?,
         "index.m3u8" if !session.points.is_empty() => playlist(&session),
         "init.mp4" if session.fmp4 => segment(session, 0, head, true).await?,
@@ -489,6 +508,10 @@ async fn segment(s: Arc<Session>, index: usize, head: bool, init: bool) -> Http 
         &s.path,
         "-to",
         &pair[1].to_string(),
+        // Chapter metadata is returned by the RPC. MP4 muxers otherwise
+        // synthesize an extra text track that breaks AVPlayer HLS.
+        "-map_chapters",
+        "-1",
         "-bsf:v",
         &video_filter,
         "-map",

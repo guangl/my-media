@@ -37,6 +37,11 @@ final class PlayerModel {
   }
   var pending = false
   var ended = false
+  private var clipID = ""
+  private var pendingSeek = PendingSeek()
+  private var audioTask: Task<Void, Never>?
+  var switchingAudio = false
+  var trackError = ""
   private var sequence: UInt32 = 0
   private var elapsed = 0.0
   private var lastSample = Date()
@@ -59,6 +64,7 @@ final class PlayerModel {
   func open(_ clip: Clip, mode: String = "auto", preload: Bool = false) async {
     error = ""
     paused = preload
+    clipID = clip.id
     #if os(macOS)
       mpv = MPV()
       if mpv != nil { engine = "mpv" }
@@ -66,7 +72,14 @@ final class PlayerModel {
     do {
       await ProgressJournal.shared.flush(client)
       let start = Date()
-      let result = try await client.start(clip.id, engine: engine, mode: mode)
+      var result = try await client.start(clip.id, engine: engine, mode: mode)
+      if engine == "apple", let selected = UInt32(result.audio), selected > 1,
+        selected <= result.tracks.filter({ $0.hasPrefix("audio") }).count
+      {
+        let previous = result.session
+        result = try await client.start(clip.id, engine: engine, audio: selected - 1)
+        await client.close(previous)
+      }
       if Task.isCancelled || finished {
         await client.close(result.session)
         return
@@ -110,7 +123,8 @@ final class PlayerModel {
     let item = AVPlayerItem(url: url)
     item.preferredForwardBufferDuration = policy.forwardSeconds
     native.replaceCurrentItem(with: item)
-    if current > 0 { seek(current) }
+    if let target = pendingSeek.destination { seek(target) } else if current > 0 { seek(current) }
+    native.isMuted = audio == "no" || native.isMuted
     native.rate = effectiveRate
   }
 
@@ -156,10 +170,16 @@ final class PlayerModel {
         return
       }
     #endif
+    let generation = pendingSeek.begin(current)
     native.currentItem?.cancelPendingSeeks()
     native.seek(
       to: CMTime(seconds: current, preferredTimescale: 600), toleranceBefore: .zero,
-      toleranceAfter: .zero)
+      toleranceAfter: .zero
+    ) { [weak self] completed in
+      Task { @MainActor in
+        self?.pendingSeek.complete(generation, succeeded: completed)
+      }
+    }
   }
 
   func step(_ direction: Int) {
@@ -202,6 +222,7 @@ final class PlayerModel {
   func close() {
     guard !finished else { return }
     finished = true
+    audioTask?.cancel()
     endPreload()
     pause(true)
     closeWindow()
@@ -290,6 +311,14 @@ extension PlayerModel {
         mpv.set("cache-secs", String(policy.forwardSeconds))
       }
     #endif
+    if pendingSeek.destination != nil {
+      guard ready, pendingSeek.accept(time) else {
+        checkStall(now)
+        return
+      }
+      lastMotion = now
+      retryCount = 0
+    }
     updatePosition(time, delta: delta, now: now)
     if !paused && done {
       ended = true
@@ -328,9 +357,45 @@ extension PlayerModel {
 
   func track(_ kind: String, value: String) {
     #if os(macOS)
-      if kind == "aid" { audio = value } else { subtitle = value }
-      mpv?.set(kind, value)
+      if let mpv {
+        if kind == "aid" { audio = value } else { subtitle = value }
+        mpv.set(kind, value)
+        return
+      }
     #endif
+    if kind == "sid" {
+      subtitle = value
+      return
+    }
+    guard !switchingAudio else { return }
+    trackError = ""
+    if value == "no" || clipID.isEmpty {
+      audio = value
+      native.isMuted = value == "no"
+      return
+    }
+    let selected = UInt32(value) ?? 1
+    guard selected > 0, let old = info else { return }
+    switchingAudio = true
+    audioTask = Task {
+      defer { switchingAudio = false }
+      do {
+        let next = try await client.start(clipID, engine: "apple", audio: selected - 1)
+        guard !Task.isCancelled, !finished else {
+          await client.close(next.session)
+          return
+        }
+        try load(next)
+        sequence = 0
+        elapsed = 0
+        info = next
+        audio = value
+        native.isMuted = false
+        await client.close(old.session)
+      } catch {
+        trackError = "音轨切换失败：" + error.localizedDescription
+      }
+    }
   }
 }
 
@@ -347,5 +412,30 @@ extension PlayerModel {
     #if os(macOS)
       mpv?.set("volume", String(value * 100))
     #endif
+  }
+}
+
+// A replaced item may report the old time or finish a cancelled seek. Keep the
+// target across retries, then let normal progress drive all subsequent reloads.
+struct PendingSeek {
+  private(set) var destination: Double?
+  private var generation = 0
+  private var completed = false
+
+  mutating func begin(_ time: Double) -> Int {
+    generation += 1
+    destination = time
+    completed = false
+    return generation
+  }
+
+  mutating func complete(_ id: Int, succeeded: Bool) {
+    if id == generation { completed = succeeded }
+  }
+
+  mutating func accept(_ time: Double) -> Bool {
+    guard let target = destination, completed, abs(time - target) < 2 else { return false }
+    destination = nil
+    return true
   }
 }

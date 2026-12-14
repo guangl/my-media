@@ -5,8 +5,18 @@ use std::io::Read;
 use std::path::Path;
 use std::time::Duration;
 
+pub(super) const TRANSIENT: &str = "探测失败或超时";
 static PROBES: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
 pub(super) async fn probe(f: &File, music: bool) -> (String, String, f64) {
+    let first = attempt(f, music).await;
+    if first.0 != TRANSIENT {
+        return first;
+    }
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    attempt(f, music).await
+}
+
+async fn attempt(f: &File, music: bool) -> (String, String, f64) {
     if f.bytes == 0 {
         return ("空文件".into(), String::new(), 0.);
     }
@@ -28,7 +38,7 @@ pub(super) async fn probe(f: &File, music: bool) -> (String, String, f64) {
     ])
     .kill_on_drop(true);
     let Ok(Ok(out)) = tokio::time::timeout(Duration::from_secs(15), cmd.output()).await else {
-        return ("探测失败或超时".into(), String::new(), 0.);
+        return (TRANSIENT.into(), String::new(), 0.);
     };
     let v: Value = serde_json::from_slice(&out.stdout).unwrap_or_default();
     let tracks = v["streams"]

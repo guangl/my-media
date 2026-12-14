@@ -124,8 +124,10 @@ extension PlayerScreen {
       if player.waiting {
         Text(player.throughput < info.bitrate * player.actualSpeed ? "传输速度偏低" : "正在等待解码或网络响应")
       }
-      if player.engine == "mpv" {
-        trackPicker(info, "audio", "音轨", "aid")
+      trackPicker(info, "audio", "音轨", "aid").disabled(player.switchingAudio)
+      if player.switchingAudio { ProgressView("正在切换音轨") }
+      if !player.trackError.isEmpty { Text(player.trackError).foregroundStyle(.red) }
+      if info.tracks.contains(where: { $0.hasPrefix("subtitle") }) {
         trackPicker(info, "subtitle", "字幕", "sid")
       }
       ForEach(info.tracks.indices, id: \.self) { index in Text(info.tracks[index]).font(.caption) }
@@ -141,10 +143,12 @@ extension PlayerScreen {
         get: { key == "aid" ? player.audio : player.subtitle },
         set: { player.track(key, value: $0) })
     ) {
-      Text("自动").tag("auto")
+      Text(key == "sid" && player.engine == "apple" ? "默认（关闭）" : "自动").tag("auto")
       Text("关闭").tag("no")
       ForEach(rows.indices, id: \.self) { index in
         Text("\(index+1) · " + rows[index]).tag(String(index + 1))
+          .disabled(
+            key == "sid" && player.engine == "apple" && !SubtitleWindow.supports(rows[index]))
       }
     }
   }

@@ -62,6 +62,8 @@ struct Known {
     missing: bool,
     #[diesel(sql_type=Bool)]
     held: bool,
+    #[diesel(sql_type=Bool)]
+    retry_probe: bool,
 }
 
 #[derive(QueryableByName)]
@@ -276,8 +278,8 @@ pub async fn scan(pool: &db::Db, l: Lease, root: String, tx: watch::Sender<i32>)
     let cfg = config(pool, &l.library).await?;
     let r = settings(&cfg, &l.library)?;
     let w = walk(&root, &cfg.kind, &r, tx.clone()).await?;
-    let mut known=sql_query("SELECT id::text,path,fingerprint,missing_since IS NOT NULL AS missing,held FROM mymedia.catalog WHERE library_id=$1::uuid AND root=$2 AND NOT removed")
-        .bind::<Text,_>(&l.library).bind::<Text,_>(&root).load::<Known>(&mut db::connection(pool).await?).await.map_err(offline)?
+    let mut known=sql_query("SELECT id::text,path,fingerprint,missing_since IS NOT NULL AS missing,held,problem=$3 AS retry_probe FROM mymedia.catalog WHERE library_id=$1::uuid AND root=$2 AND NOT removed")
+        .bind::<Text,_>(&l.library).bind::<Text,_>(&root).bind::<Text,_>(probe::TRANSIENT).load::<Known>(&mut db::connection(pool).await?).await.map_err(offline)?
         .into_iter().map(|k|(k.path.clone(),k)).collect::<HashMap<_,_>>();
     let short = if r.min_seconds > 0 {
         sql_query(
@@ -307,7 +309,9 @@ pub async fn scan(pool: &db::Db, l: Lease, root: String, tx: watch::Sender<i32>)
             continue;
         }
         if known.get(&f.path).is_some_and(|k| {
-            !k.missing && k.fingerprint == format!("{}:{}", f.version, r.min_seconds)
+            !k.missing
+                && !k.retry_probe
+                && k.fingerprint == format!("{}:{}", f.version, r.min_seconds)
         }) {
             known.remove(&f.path);
             count += 1;

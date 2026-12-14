@@ -84,7 +84,12 @@ with (
         ]
     )
     alt = films / "Orbit.S01E01.720p.mkv"
-    media(["-i", str(video), "-map", "0:v", "-map", "0:a", "-c", "copy", str(alt)])
+    captions = root / "sub.srt"
+    captions.write_text("1\n00:00:01,000 --> 00:00:04,000\n字幕测试\n")
+    media([
+        "-i", str(video), "-i", str(captions), "-map", "0:v", "-map", "0:a",
+        "-map", "1:s", "-c", "copy", str(alt),
+    ])
     cut = films / "Orbit.S01E01.Director.2160p.mkv"
     media(
         [
@@ -184,6 +189,10 @@ with (
             c,
         )
         assert (b["mode"], c["mode"]) == ("remux", "audio")
+        resources = (api.base + b["url"]).rsplit("/", 1)[0]
+        assert "字幕测试" in fetch(resources + "/sub-0-0").decode()
+        for invalid in ("sub-1-0", "sub-0-99999", "sub-0--1", "sub-x-0"):
+            fetch(resources + "/" + invalid, expected=404)
         for reply in [b, c]:
             endpoint = api.base + reply["url"]
             parts = [
