@@ -3,7 +3,7 @@ import { LayoutGrid, List, Search, RefreshCw } from "lucide-react";
 import { Drawer, Button, Checkbox, Group, NativeSelect, TextInput } from "@mantine/core";
 import { useState } from "react";
 import { api } from "../../api/client";
-import { states } from "./options";
+import { states, localOnly } from "./options";
 import type { CatalogItem, Library } from "../../gen/mymedia/v1/system_pb";
 import { errorText } from "./errorText";
 import { Editor } from "./Editor";
@@ -66,11 +66,13 @@ export function LibraryView({ lib }: { lib: Library }) {
       setBusy(false);
     }
   }
+  const local = localOnly(lib.kind);
   const item = selection[0];
   return (
     <>
       {rules.data?.rules && (
         <Rules
+          kind={lib.kind}
           initial={rules.data.rules}
           refresh={() => {
             void rules.refetch();
@@ -188,26 +190,40 @@ export function LibraryView({ lib }: { lib: Library }) {
                     />
                     <p>{item.path}</p>
                     <p>
-                      {item.technical} · {item.reason}
+                      {item.technical} {item.reason}
                     </p>
+                    {local && item.state === "indexed" && (
+                      <Contents key={item.id + item.revision} lib={lib} item={item} />
+                    )}
                   </>
                 )}
                 {selection.some(
                   (old) => !items.some((i) => i.id === old.id && i.revision === old.revision),
                 ) && <p className="warn">记录已更新，请重新选择后再提交。</p>}
                 <Group my="sm">
-                  <Button variant="light" onClick={() => act("refresh")}>
-                    重刮所选
-                  </Button>
-                  {selection.length === 1 && (
+                  {!local && (
                     <>
-                      <Button variant="light" onClick={() => act("refresh", { scope: "series" })}>
-                        整部重刮
+                      {" "}
+                      <Button variant="light" onClick={() => act("refresh")}>
+                        重刮所选
                       </Button>
-                      {item.season && (
-                        <Button variant="light" onClick={() => act("refresh", { scope: "season" })}>
-                          本季重刮
-                        </Button>
+                      {selection.length === 1 && (
+                        <>
+                          <Button
+                            variant="light"
+                            onClick={() => act("refresh", { scope: "series" })}
+                          >
+                            整部重刮
+                          </Button>
+                          {item.season && (
+                            <Button
+                              variant="light"
+                              onClick={() => act("refresh", { scope: "season" })}
+                            >
+                              本季重刮
+                            </Button>
+                          )}
+                        </>
                       )}
                     </>
                   )}
@@ -269,8 +285,10 @@ export function LibraryView({ lib }: { lib: Library }) {
                   <p>
                     {i.technical} {i.externalId && i.provider + " · " + i.externalId}
                   </p>
-                  <span className={i.playable ? "ok" : "warn"}>
-                    {states[i.state]} · {i.playable ? "通过快速检查" : "暂不可用"} {i.reason}
+                  <span className={i.playable || i.state === "indexed" ? "ok" : "warn"}>
+                    {states[i.state]}{" "}
+                    {i.state === "indexed" ? "" : i.playable ? "通过快速检查" : "暂不可用"}{" "}
+                    {i.reason}
                   </span>
                 </div>
               </div>
@@ -302,5 +320,50 @@ export function LibraryView({ lib }: { lib: Library }) {
         </Group>
       </section>
     </>
+  );
+}
+
+function Contents({ lib, item }: { lib: Library; item: CatalogItem }) {
+  const [offset, setOffset] = useState(0);
+  const page = useQuery({
+    queryKey: ["contents", lib.id, item.id, item.revision, offset],
+    queryFn: () => api.catalog({ libraryId: lib.id, contentsId: item.id, offset }),
+  });
+  if (page.isError) return <p className="warn">目录读取失败，请重新打开。</p>;
+  if (!page.data) return <p>正在读取目录…</p>;
+  const { contents, total } = page.data;
+  return (
+    <section>
+      <h3>
+        {{ music: "曲目", comic: "页面", novel: "章节" }[lib.kind]} · {total}
+      </h3>
+      <ol
+        start={offset + 1}
+        style={{ maxHeight: 300, overflow: "auto", overflowWrap: "anywhere" }}
+        key={offset}
+      >
+        {contents.map((unit, i) => (
+          <li key={offset + i}>
+            {unit.group && unit.group + " · "}
+            {unit.title}
+            {lib.kind === "music" && " · " + (Number(unit.startMs) / 1000).toFixed(2) + " 秒"}
+            {unit.line > 0 && " · 第 " + unit.line + " 行"}
+          </li>
+        ))}
+      </ol>
+      {total > 100 && (
+        <Group>
+          <Button disabled={!offset} onClick={() => setOffset(offset - 100)}>
+            上 100 项
+          </Button>
+          <Button
+            disabled={offset + contents.length >= total}
+            onClick={() => setOffset(offset + 100)}
+          >
+            下 100 项
+          </Button>
+        </Group>
+      )}
+    </section>
   );
 }

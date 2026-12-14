@@ -54,7 +54,7 @@ impl Rules {
         })
     }
 
-    fn skip(&self, path: &Path, dir: bool) -> Option<&'static str> {
+    fn skip(&self, path: &Path, dir: bool, kind: &str) -> Option<&'static str> {
         let name = path.file_name()?.to_string_lossy().to_lowercase();
         if name.starts_with('.')
             || matches!(
@@ -80,7 +80,7 @@ impl Rules {
         {
             return Some("下载中");
         }
-        if SAMPLE.is_match(&name) {
+        if !library::local_only(kind) && SAMPLE.is_match(&name) {
             return Some("样片或预告");
         }
         if self.globs.is_match(path) || self.patterns.is_match(&path.to_string_lossy()) {
@@ -97,24 +97,30 @@ impl Rules {
         if self.extensions.contains(&ext) {
             return Some("排除扩展名");
         }
-        if !matches!(
-            ext.as_str(),
-            "mkv"
-                | "mp4"
-                | "m4v"
-                | "mov"
-                | "avi"
-                | "webm"
-                | "ts"
-                | "m2ts"
-                | "mpg"
-                | "mpeg"
-                | "flv"
-                | "wmv"
-                | "m2v"
-                | "vob"
-        ) {
-            return Some("非视频");
+        let supported = match kind {
+            "music" => audio_extension(&ext),
+            "novel" => matches!(ext.as_str(), "txt" | "epub"),
+            "comic" => ext == "cbz",
+            _ => matches!(
+                ext.as_str(),
+                "mkv"
+                    | "mp4"
+                    | "m4v"
+                    | "mov"
+                    | "avi"
+                    | "webm"
+                    | "ts"
+                    | "m2ts"
+                    | "mpg"
+                    | "mpeg"
+                    | "flv"
+                    | "wmv"
+                    | "m2v"
+                    | "vob"
+            ),
+        };
+        if !supported {
+            return Some("类型不匹配");
         }
         None
     }
@@ -139,6 +145,32 @@ pub fn version(m: &std::fs::Metadata) -> String {
     )
 }
 
+fn audio_extension(ext: &str) -> bool {
+    matches!(
+        ext,
+        "flac" | "wav" | "ape" | "aiff" | "aif" | "m4a" | "dsf" | "dff" | "alac"
+    )
+}
+
+fn file_version(path: &Path, m: &std::fs::Metadata) -> String {
+    let mut fp = version(m);
+    if path
+        .extension()
+        .and_then(|s| s.to_str())
+        .is_some_and(|e| audio_extension(&e.to_ascii_lowercase()))
+    {
+        for ext in ["cue", "CUE"] {
+            if let Ok(meta) = path.with_extension(ext).symlink_metadata()
+                && meta.is_file()
+            {
+                fp.push_str(&format!(":{ext}:{}", version(&meta)));
+                break;
+            }
+        }
+    }
+    fp
+}
+
 pub fn same(path: &str, fp: &str) -> bool {
     let Some((version, _)) = fp.rsplit_once(':') else {
         return false;
@@ -153,7 +185,7 @@ pub fn same(path: &str, fp: &str) -> bool {
 pub(super) fn current(file: &File) -> bool {
     let p = Path::new(&file.path);
     p.symlink_metadata()
-        .is_ok_and(|m| m.is_file() && version(&m) == file.version)
+        .is_ok_and(|m| m.is_file() && file_version(p, &m) == file.version)
         && p.canonicalize().is_ok_and(|v| v == p)
 }
 
@@ -163,7 +195,7 @@ pub(super) struct Walk {
     pub(super) skip: Vec<(String, String)>,
 }
 
-fn collect(root: &str, rules: &Rules, tx: &watch::Sender<i32>) -> Option<Walk> {
+fn collect(root: &str, kind: &str, rules: &Rules, tx: &watch::Sender<i32>) -> Option<Walk> {
     let base = library::check_root(root)?;
     let mut walk = Walk::default();
     let mut it = walkdir::WalkDir::new(&base)
@@ -183,13 +215,13 @@ fn collect(root: &str, rules: &Rules, tx: &watch::Sender<i32>) -> Option<Walk> {
         } else if dir && p.join(".ignore").try_exists().ok()? {
             Some(".ignore 标记")
         } else {
-            rules.skip(rel, dir)
+            rules.skip(rel, dir, kind)
         };
         if let Some(reason) = reason {
             if dir {
                 it.skip_current_dir()
             }
-            if reason != "非视频" {
+            if reason != "类型不匹配" {
                 walk.skip.push((p.to_str()?.into(), reason.into()))
             }
             continue;
@@ -204,17 +236,23 @@ fn collect(root: &str, rules: &Rules, tx: &watch::Sender<i32>) -> Option<Walk> {
         }
         walk.files.push(File {
             path: p.to_str()?.into(),
-            version: version(&m),
+            version: file_version(p, &m),
             bytes: m.len(),
         });
     }
     Some(walk)
 }
 
-pub(super) async fn walk(root: &str, r: &ScanRulesRequest, tx: watch::Sender<i32>) -> Result<Walk> {
+pub(super) async fn walk(
+    root: &str,
+    kind: &str,
+    r: &ScanRulesRequest,
+    tx: watch::Sender<i32>,
+) -> Result<Walk> {
     let rules = Rules::parse(r)?;
     let path = root.to_owned();
-    tokio::task::spawn_blocking(move || collect(&path, &rules, &tx))
+    let kind = kind.to_owned();
+    tokio::task::spawn_blocking(move || collect(&path, &kind, &rules, &tx))
         .await
         .map_err(offline)?
         .ok_or_else(|| invalid("目录无法完整读取"))

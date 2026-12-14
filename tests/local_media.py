@@ -1,0 +1,245 @@
+"""Exercise non-video indexing, user edits and identity on a fresh test DB."""
+
+import os
+import subprocess
+import tempfile
+import zipfile
+from pathlib import Path
+
+import psycopg
+from harness import collect_coverage, server, url, wait_for
+
+
+def generate(*args):
+    subprocess.run(["ffmpeg", "-nostdin", "-v", "error", *args], check=True, timeout=20)
+
+
+def samples(media):
+    for kind in ("movie", "music", "novel", "comic"):
+        (media / kind).mkdir(parents=True)
+    video = media / "movie/Harbor.mkv"
+    generate(
+        "-f",
+        "lavfi",
+        "-i",
+        "color=blue:size=320x180:rate=10",
+        "-f",
+        "lavfi",
+        "-i",
+        "sine=frequency=440",
+        "-t",
+        "5",
+        "-c:v",
+        "libx264",
+        "-c:a",
+        "aac",
+        video,
+    )
+    (video.with_suffix(".ass")).write_text("[Events]\n")
+    generate(
+        "-f", "lavfi", "-i", "sine=frequency=330:duration=12", media / "music/Disc.flac"
+    )
+    cue = media / "music/Disc.cue"
+    cue.write_text(
+        'FILE "Disc.flac" WAVE\n'
+        + "".join(
+            f"  TRACK {i + 1:02} AUDIO\n    INDEX 01 00:{i:02}:00\n" for i in range(12)
+        )
+    )
+    (media / "novel/Book.txt").write_text(
+        "第一卷 港口\n第一章 夜雨\n他重新翻回第一章。\n第二卷 北岸\n第一章 天明\n"
+    )
+    page = media / "page.png"
+    generate("-i", video, "-frames:v", "1", page)
+    with zipfile.ZipFile(media / "comic/Vol10.cbz", "w") as z:
+        for n in range(91, 100):
+            for p in range(12, 0, -1):
+                z.write(page, f"{n}/{p}.png")
+    return video, cue
+
+
+with (
+    psycopg.connect(url, autocommit=True) as db,
+    tempfile.TemporaryDirectory() as folder,
+):
+    if (
+        not __debug__
+        or not db.info.dbname.startswith("mymedia_test")
+        or db.execute("select to_regclass('mymedia.library')").fetchone()[0]
+    ):
+        raise RuntimeError("Requires new mymedia_test database")
+    root = Path(folder).resolve()
+    media = root / "media"
+    video, cue = samples(media)
+    with server(root, 1) as api:
+        api("Configure", {"serverName": "Test", "cacheGib": 10, "apply": True})
+
+        def scan(library_id):
+            task = api("ManageTask", {"id": library_id, "action": "scan"})["id"]
+            wait_for(api, "completed", task)
+
+        def items(library_id):
+            return api("Catalog", {"libraryId": library_id})["items"]
+
+        for kind in ("movie", "music", "novel", "comic"):
+            directory = media / kind
+            req = {
+                "kind": kind,
+                "name": kind,
+                "language": "zh-CN",
+                "roots": [str(directory)],
+            }
+            if kind != "movie":
+                api("CreateLibrary", dict(req, provider="tmdb"), 400)
+            lib = api("CreateLibrary", req)["id"]
+            wait_for(api, "completed")
+
+            (row,) = items(lib)
+            key = row["id"]
+
+            def index(offset=0, lib=lib, key=key):
+                return api(
+                    "Catalog", {"libraryId": lib, "contentsId": key, "offset": offset}
+                )
+
+            if kind == "movie":
+                assert row["playable"]
+                session = api(
+                    "Playback", {"itemId": key, "player": "apple", "device": "Mac"}
+                )["session"]
+                api(
+                    "WatchState",
+                    {
+                        "action": "progress",
+                        "session": session,
+                        "sequence": 1,
+                        "position": 2,
+                        "elapsed": 2,
+                    },
+                )
+            else:
+                assert row["state"] == "indexed" and not row.get("playable"), row
+                api("Playback", {"itemId": key, "player": "apple"}, 400)
+                units = index()["contents"]
+                if kind == "music":
+                    assert len(units) == 12 and int(units[-1]["startMs"]) == 11000
+                elif kind == "novel":
+                    assert [u["line"] for u in units] == [2, 5]
+                    assert units[1]["group"] == "第二卷 北岸"
+                else:
+                    assert index()["total"] == 108 and len(units) == 100
+                    assert units[1]["title"] == "91/2.png"
+                    assert index(100)["contents"][-1]["title"] == "99/12.png"
+            (row,) = items(lib)
+            api(
+                "ChangeItems",
+                {
+                    "libraryId": lib,
+                    "ids": [key],
+                    "revisions": [row["revision"]],
+                    "action": "edit",
+                    "fields": [{"key": "title", "value": "修订名称"}],
+                },
+            )
+            dest = directory / "Moved"
+            dest.mkdir()
+            for path in directory.iterdir():
+                if path.is_file():
+                    path.rename(dest / path.name)
+            scan(lib)
+            assert len(items(lib)) == 1, items(lib)
+            (moved,) = items(lib)
+            assert moved["id"] == key and moved["title"] == "修订名称", moved
+            assert "title" in moved["locked"] and Path(moved["path"]).parent == dest
+            scan(lib)
+            assert items(lib)[0]["id"] == key
+            if kind == "movie":
+                assert (
+                    api("WatchState", {"action": "resume", "itemId": key})["records"][
+                        0
+                    ]["position"]
+                    == 2
+                )
+            elif kind == "music":
+                path = dest / cue.name
+                path.write_text(path.read_text().split("  TRACK 12")[0])
+                scan(lib)
+                assert index()["total"] == 11
+            elif kind == "novel":
+                with zipfile.ZipFile(directory / "Another.epub", "w") as z:
+                    z.writestr(
+                        "META-INF/container.xml",
+                        '<container><rootfile full-path="OPS/book.opf"/></container>',
+                    )
+                    z.writestr(
+                        "OPS/book.opf",
+                        '<package><manifest><item id="a" href="a.xhtml"/></manifest><spine><itemref idref="a"/></spine></package>',
+                    )
+                    z.writestr("OPS/a.xhtml", "<html/>")
+                scan(lib)
+                assert len(items(lib)) == 2
+                assert any("EPUB" in i["technical"] for i in items(lib))
+            if kind == "comic" and os.getenv("MYMEDIA_TEST_BROWSER"):
+                from playwright.sync_api import sync_playwright
+
+                with sync_playwright() as pw:
+                    browser = pw.chromium.launch(channel="chrome", headless=True)
+                    page = browser.new_page(viewport={"width": 390, "height": 850})
+                    page.set_default_timeout(8000)
+                    save = collect_coverage(page, "local_media")
+                    page.goto(api.base + "/setup")
+                    page.get_by_label("媒体类型", exact=True).select_option("comic")
+                    page.get_by_text("仅本地索引", exact=False).wait_for()
+                    page.goto(api.base + "/catalog?library=" + lib)
+                    page.get_by_role("button", name="修订名称").first.click()
+                    page.get_by_text("91/2.png", exact=True).wait_for()
+                    page.get_by_role("button", name="下 100 项").click()
+                    page.get_by_text("99/12.png", exact=True).wait_for()
+                    page.get_by_role("button", name="上 100 项").click()
+                    assert not page.get_by_text("搜索候选与纠正匹配").count()
+                    assert page.evaluate(
+                        "document.documentElement.scrollWidth<=innerWidth"
+                    )
+                    if save:
+                        save()
+                    browser.close()
+            print(kind, "OK", moved["technical"], flush=True)
+
+        # ANI-RSS hands off finished files only. No external source is configured.
+        shows = media / "anime"
+        shows.mkdir()
+        episode = shows / "Harbor.S02E06.mkv"
+        episode.write_bytes((media / "movie/Moved/Harbor.mkv").read_bytes())
+        lib = api(
+            "CreateLibrary",
+            {
+                "kind": "anime",
+                "name": "Animation",
+                "language": "zh-CN",
+                "roots": [str(shows)],
+            },
+        )["id"]
+        wait_for(api, "completed")
+        (original,) = items(lib)
+        api(
+            "ChangeItems",
+            {
+                "libraryId": lib,
+                "ids": [original["id"]],
+                "revisions": [original["revision"]],
+                "action": "edit",
+                "fields": [{"key": "season", "value": "1"}],
+            },
+        )
+        (shows / "Harbor.S01E07.mkv").write_bytes(episode.read_bytes())
+        episode.rename(shows / "Harbor.S01E06.mkv")
+        for _ in range(2):
+            scan(lib)
+            results = items(lib)
+            assert len(results) == 2, results
+            assert {entry["episode"] for entry in results} == {"6", "7"}
+            edited = next(entry for entry in results if entry["id"] == original["id"])
+            assert edited["season"] == "1" and "season" in edited["locked"]
+        print(
+            "Animation OK: moved episode 6, added episode 7, locked season, two scans"
+        )

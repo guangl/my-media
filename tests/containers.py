@@ -38,6 +38,7 @@ with postgres, redis:
                 conn.execute("CREATE DATABASE mymedia_test_ops")
                 conn.execute("CREATE DATABASE mymedia_test_catalog")
                 conn.execute("CREATE DATABASE mymedia_test_playback")
+                conn.execute("CREATE DATABASE mymedia_test_local_media")
                 if args.browser:
                     conn.execute("CREATE DATABASE mymedia_test_web")
             break
@@ -61,7 +62,7 @@ with postgres, redis:
     )
     assert result.output.strip() == b"OK"
     readonly = cache.replace("redis://", f"redis://probe:{password}@")
-    for name in ["operations", "m2", "m3", "outbox", "m1"] + (
+    for name in ["operations", "m2", "m3", "local_media", "outbox", "m1"] + (
         ["browser"] if args.browser else []
     ):
         env = dict(
@@ -74,6 +75,8 @@ with postgres, redis:
                 if name == "m2"
                 else "/mymedia_test_playback"
                 if name == "m3"
+                else "/mymedia_test_local_media"
+                if name == "local_media"
                 else "/mymedia_test_web"
                 if name == "browser"
                 else "/mymedia_test"
@@ -83,7 +86,7 @@ with postgres, redis:
             MYMEDIA_TEST_REDIS=cache,
             PYTHONDONTWRITEBYTECODE="1",
         )
-        if name == "m2" and args.browser:
+        if name in ("m2", "local_media") and args.browser:
             env["MYMEDIA_TEST_BROWSER"] = "1"
         env.pop("MYMEDIA_CACHE_DIR", None)
         subprocess.run([sys.executable, tests / f"{name}.py"], check=True, env=env)

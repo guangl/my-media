@@ -63,7 +63,7 @@ pub async fn handle(pool: &db::Db, r: WatchStateRequest) -> Result<WatchStateRes
             reply.affected=sql_query("INSERT INTO mymedia.resume(watch_key,item_id,started,watched)
               SELECT DISTINCT ON (mymedia.watch_key(c.library_id,c.path)) mymedia.watch_key(c.library_id,c.path),c.id,now(),$3
               FROM mymedia.catalog c JOIN mymedia.catalog s ON s.library_id=c.library_id AND s.id=$1::uuid
-              WHERE NOT c.removed AND NOT s.removed AND
+              WHERE NOT c.removed AND NOT s.removed AND c.library_id NOT IN (SELECT id FROM mymedia.library WHERE kind IN ('music','novel','comic')) AND
               (($2='item' AND c.id=s.id) OR (c.series=s.series AND c.year=s.year AND
               ($2='series' OR ($2='season' AND c.season=s.season) OR
                ($2='before' AND (nullif(c.season,'')::int,nullif(c.episode,'')::int)<(nullif(s.season,'')::int,nullif(s.episode,'')::int)))))

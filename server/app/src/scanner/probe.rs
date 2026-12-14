@@ -6,7 +6,7 @@ use std::path::Path;
 use std::time::Duration;
 
 static PROBES: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
-pub(super) async fn probe(f: &File) -> (String, String, f64) {
+pub(super) async fn probe(f: &File, music: bool) -> (String, String, f64) {
     if f.bytes == 0 {
         return ("空文件".into(), String::new(), 0.);
     }
@@ -49,10 +49,16 @@ pub(super) async fn probe(f: &File) -> (String, String, f64) {
     let container = v["format"]["format_name"].as_str().unwrap_or("");
     let issue = if !out.status.success() || container.is_empty() || !out.stderr.is_empty() {
         "容器损坏或文件不完整"
-    } else if codec("video").is_empty() {
+    } else if !music && codec("video").is_empty() {
         "缺少视频轨"
     } else if codec("audio").is_empty() {
         "缺少音频轨"
+    } else if music
+        && !matches!(codec("audio"), "flac" | "alac" | "ape")
+        && !codec("audio").starts_with("pcm_")
+        && !codec("audio").starts_with("dsd_")
+    {
+        "仅接受无损音频"
     } else if !duration.is_finite() || duration <= 0. {
         "时长异常"
     } else {
@@ -63,7 +69,9 @@ pub(super) async fn probe(f: &File) -> (String, String, f64) {
         codec("video"),
         codec("audio")
     );
-    if !subtitles_ok(Path::new(&f.path)) {
+    if music {
+        info = format!("{} · {duration:.1} 秒", codec("audio"));
+    } else if !subtitles_ok(Path::new(&f.path)) {
         info.push_str(" · 外挂字幕异常")
     }
     (issue.into(), info, duration)

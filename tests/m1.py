@@ -46,7 +46,7 @@ with psycopg.connect(url, autocommit=True) as db, tempfile.TemporaryDirectory() 
         assert first("GetStatus")["database"] == "incompatible"
         first("Configure", config, 400)
         first("ListLibraries", {}, 400)
-        db.execute("update mymedia.schema_version set version=6")
+        db.execute("update mymedia.schema_version set version=7")
         lib = {
             "name": "Film",
             "kind": "movie",
@@ -124,7 +124,7 @@ with psycopg.connect(url, autocommit=True) as db, tempfile.TemporaryDirectory() 
                 break
             time.sleep(0.05)
         assert db.execute("SELECT version FROM mymedia.schema_version").fetchone() == (
-            6,
+            7,
         )
         b.rename(root / "hidden")
         task = upgrading("ManageTask", {"id": library, "action": "scan"})["id"]

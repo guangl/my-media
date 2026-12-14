@@ -3,7 +3,7 @@ use crate::mymedia::v1::{FieldValue, ScanRulesRequest, ScanRulesResponse};
 use crate::{db, library, metadata, metrics, playback, services};
 use diesel::sql_types::{Array, BigInt, Bool, Text};
 use diesel::{QueryableByName, sql_query};
-use diesel_async::RunQueryDsl;
+use diesel_async::{AsyncConnection, RunQueryDsl};
 use files::{Rules, current, walk};
 pub use files::{same, version};
 use identify::identify;
@@ -15,6 +15,7 @@ use std::path::Path;
 use std::time::Duration;
 use tokio::sync::watch;
 
+mod contents;
 mod files;
 mod identify;
 mod monitor;
@@ -79,6 +80,9 @@ pub async fn rules(pool: &db::Db, mut r: ScanRulesRequest) -> Result<ScanRulesRe
             r = settings(&cfg, &r.library_id)?;
         }
         "save" => {
+            if library::local_only(&cfg.kind) && r.provider != "local" {
+                return Err(invalid("此媒体库仅支持本地识别"));
+            }
             Rules::parse(&r)?;
             metadata::provider(&r.provider)?;
             r.action.clear();
@@ -86,7 +90,7 @@ pub async fn rules(pool: &db::Db, mut r: ScanRulesRequest) -> Result<ScanRulesRe
             let mut c = db::connection(pool).await?;
             sql_query("WITH updated AS (UPDATE mymedia.library SET provider=$2,rules=$3::jsonb,rules_version=rules_version+1,dirty_at=now() WHERE id=$1::uuid RETURNING id)
             UPDATE mymedia.catalog SET provider=CASE WHEN external_id='' THEN $2 ELSE provider END,
-            refresh_at=CASE WHEN problem='' THEN now() END,claim=NULL,revision=revision+1
+            refresh_at=CASE WHEN problem='' AND library_id NOT IN (SELECT id FROM mymedia.library WHERE kind IN ('music','novel','comic')) THEN now() END,claim=NULL,revision=revision+1
             WHERE library_id IN (SELECT id FROM updated) AND NOT removed AND ((external_id='' AND provider<>$2) OR $4)")
                 .bind::<Text,_>(&r.library_id).bind::<Text,_>(&r.provider).bind::<Text,_>(serde_json::to_string(&r).map_err(offline)?)
                 .bind::<Bool,_>(settings(&cfg,&r.library_id)?.refresh_days!=r.refresh_days).execute(&mut c).await.map_err(offline)?;
@@ -96,7 +100,7 @@ pub async fn rules(pool: &db::Db, mut r: ScanRulesRequest) -> Result<ScanRulesRe
             let mut rows = Vec::new();
             for root in cfg.roots {
                 let (tx, _rx) = watch::channel(0);
-                let w = walk(&root, &r, tx).await?;
+                let w = walk(&root, &cfg.kind, &r, tx).await?;
                 reply.excluded += w.skip.len() as u32;
                 rows.extend(w.skip);
                 for f in w.files {
@@ -106,7 +110,10 @@ pub async fn rules(pool: &db::Db, mut r: ScanRulesRequest) -> Result<ScanRulesRe
                     {
                         reply.excluded += 1;
                         "下载中"
-                    } else if r.min_seconds > 0 && below(probe(&f).await.2, r.min_seconds) {
+                    } else if r.min_seconds > 0
+                        && !matches!(cfg.kind.as_str(), "novel" | "comic")
+                        && below(probe(&f, cfg.kind == "music").await.2, r.min_seconds)
+                    {
                         reply.excluded += 1;
                         "低于最小时长"
                     } else {
@@ -141,6 +148,45 @@ pub struct Lease {
     pub library: String,
 }
 
+// Rename changes ctime. Match only a unique (device, inode, size, mtime)
+// pair within this root. Never merge copies or infer identity from a title.
+fn physical_key(fp: &str) -> Option<&str> {
+    let (end, _) = fp.match_indices(':').nth(4)?;
+    Some(&fp[..end])
+}
+
+fn relocations(old: &HashMap<String, Known>, files: &[files::File]) -> HashMap<String, String> {
+    let mut unique = HashMap::new();
+    for k in old.values() {
+        if let Some(key) = physical_key(&k.fingerprint) {
+            unique
+                .entry(key)
+                .and_modify(|v| *v = None)
+                .or_insert(Some(&k.path));
+        }
+    }
+    let mut counts = HashMap::new();
+    for f in files {
+        if let Some(key) = physical_key(&f.version) {
+            *counts.entry(key).or_insert(0) += 1;
+        }
+    }
+    let mut moves = HashMap::new();
+    for f in files {
+        if old.contains_key(&f.path) || f.bytes == 0 {
+            continue;
+        }
+        if let Some(key) = physical_key(&f.version)
+            && counts.get(key) == Some(&1)
+            && let Some(Some(path)) = unique.get(key)
+            && matches!(Path::new(path).symlink_metadata(),Err(e) if e.kind()==std::io::ErrorKind::NotFound)
+        {
+            moves.insert(f.path.clone(), (*path).clone());
+        }
+    }
+    moves
+}
+
 async fn flush(
     pool: &db::Db,
     l: &Lease,
@@ -151,24 +197,49 @@ async fn flush(
     if rows.is_empty() {
         return Ok(());
     }
-    let n=sql_query("WITH valid AS (
-        SELECT s.id,l.provider FROM mymedia.scan s JOIN mymedia.library l ON l.id=s.library_id
-        WHERE s.id=$1::uuid AND s.lease=$2::uuid AND s.status='running' AND s.expires>now()
-        AND l.rules_version=$6 AND s.library_id=$3::uuid FOR UPDATE OF s FOR SHARE OF l
-    )
-    INSERT INTO mymedia.catalog AS c(library_id,root,path,fingerprint,series,season,episode,year,technical,problem,provider,refresh_at)
-    SELECT $3::uuid,$4,x.path,x.fp,x.title,x.season,x.episode,x.year,x.info,x.problem,v.provider,
-        CASE WHEN x.problem='' THEN now() END
-    FROM valid v CROSS JOIN jsonb_to_recordset($5::jsonb) AS x(path text,fp text,title text,season text,episode text,year text,info text,problem text)
-    ON CONFLICT(library_id,path) DO UPDATE SET fingerprint=excluded.fingerprint,technical=excluded.technical,
-        root=excluded.root,problem=excluded.problem,claim=NULL,refresh_at=excluded.refresh_at,
-        removed=false,missing_since=NULL,held=false,note='',thumbnail='',revision=c.revision+1")
-        .bind::<Text,_>(&l.id).bind::<Text,_>(&l.token).bind::<Text,_>(&l.library).bind::<Text,_>(root)
-        .bind::<Text,_>(serde_json::to_string(rows).map_err(offline)?).bind::<BigInt,_>(rules_version)
-        .execute(&mut db::connection(pool).await?).await.map_err(offline)?;
-    if n != rows.len() {
-        return Err(invalid("扫描租约或规则已变化"));
-    }
+    let mut c = db::connection(pool).await?;
+    let batch = serde_json::to_string(rows).map_err(offline)?;
+    let n = c
+        .transaction::<_, diesel::result::Error, _>(async |conn| {
+            for row in rows.iter() {
+                if let (Some(old), Some(fp), Some(new)) = (
+                    row["previous"].as_str(),
+                    row["previous_fp"].as_str(),
+                    row["path"].as_str(),
+                ) {
+                    let updated = sql_query(include_str!("relocate.sql"))
+                        .bind::<Text, _>(&l.library)
+                        .bind::<Text, _>(old)
+                        .bind::<Text, _>(new)
+                        .bind::<Text, _>(fp)
+                        .execute(conn)
+                        .await?;
+                    if updated != 1 {
+                        return Err(diesel::result::Error::RollbackTransaction);
+                    }
+                }
+            }
+            let n = sql_query(include_str!("flush.sql"))
+                .bind::<Text, _>(&l.id)
+                .bind::<Text, _>(&l.token)
+                .bind::<Text, _>(&l.library)
+                .bind::<Text, _>(root)
+                .bind::<Text, _>(batch)
+                .bind::<BigInt, _>(rules_version)
+                .execute(conn)
+                .await?;
+            if n != rows.len() {
+                return Err(diesel::result::Error::RollbackTransaction);
+            }
+            Ok(n)
+        })
+        .await
+        .map_err(|e| match e {
+            diesel::result::Error::RollbackTransaction => {
+                invalid("文件关联、扫描租约或规则已变化，请重新扫描")
+            }
+            other => offline(other),
+        })?;
     metrics::INGESTED.fetch_add(n as u64, std::sync::atomic::Ordering::Relaxed);
     rows.clear();
     Ok(())
@@ -204,7 +275,7 @@ async fn reconcile(
 pub async fn scan(pool: &db::Db, l: Lease, root: String, tx: watch::Sender<i32>) -> Result<i32> {
     let cfg = config(pool, &l.library).await?;
     let r = settings(&cfg, &l.library)?;
-    let w = walk(&root, &r, tx.clone()).await?;
+    let w = walk(&root, &cfg.kind, &r, tx.clone()).await?;
     let mut known=sql_query("SELECT id::text,path,fingerprint,missing_since IS NOT NULL AS missing,held FROM mymedia.catalog WHERE library_id=$1::uuid AND root=$2 AND NOT removed")
         .bind::<Text,_>(&l.library).bind::<Text,_>(&root).load::<Known>(&mut db::connection(pool).await?).await.map_err(offline)?
         .into_iter().map(|k|(k.path.clone(),k)).collect::<HashMap<_,_>>();
@@ -223,6 +294,7 @@ pub async fn scan(pool: &db::Db, l: Lease, root: String, tx: watch::Sender<i32>)
     } else {
         HashMap::new()
     };
+    let moves = relocations(&known, &w.files);
     let total = known.len();
     let mut count = 0;
     let mut rows = vec![];
@@ -273,7 +345,7 @@ pub async fn scan(pool: &db::Db, l: Lease, root: String, tx: watch::Sender<i32>)
             again = true;
             continue;
         }
-        let (problem, info, seconds) = probe(&f).await;
+        let (problem, info, seconds, contents) = contents::inspect(&f, &cfg.kind).await;
         if !current(&f) {
             known.remove(&f.path);
             again = true;
@@ -288,12 +360,29 @@ pub async fn scan(pool: &db::Db, l: Lease, root: String, tx: watch::Sender<i32>)
             continue;
         }
         known.remove(&f.path);
-        let (title, season, episode, year) =
-            identify(Path::new(&f.path), Path::new(&root), &cfg.kind);
-        rows.push(json!({"path":f.path,"fp":format!("{}:{}",f.version,r.min_seconds),"title":title,"season":season,"episode":episode,"year":year,"problem":problem,"info":info}));
+        let (title, season, episode, year) = if library::local_only(&cfg.kind) {
+            (
+                Path::new(&f.path)
+                    .file_stem()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .into_owned(),
+                String::new(),
+                String::new(),
+                String::new(),
+            )
+        } else {
+            identify(Path::new(&f.path), Path::new(&root), &cfg.kind)
+        };
+        let previous = moves.get(&f.path);
+        let previous_fp = previous
+            .and_then(|p| known.remove(p))
+            .map(|k| k.fingerprint);
+        let large = contents.len() > 100;
+        rows.push(json!({"previous":previous,"previous_fp":previous_fp,"path":f.path,"fp":format!("{}:{}",f.version,r.min_seconds),"title":title,"season":season,"episode":episode,"year":year,"problem":problem,"info":info,"contents":contents}));
         count += 1;
         tx.send_replace(count);
-        if rows.len() >= 64 || count == 1 {
+        if rows.len() >= 64 || count == 1 || large {
             flush(pool, &l, &root, cfg.rules_version, &mut rows).await?
         }
     }

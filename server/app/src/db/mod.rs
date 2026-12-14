@@ -14,7 +14,7 @@ use std::sync::atomic::Ordering::Relaxed;
 use std::time::Duration;
 use tokio::io::AsyncWriteExt;
 
-pub const CURRENT: i32 = 6;
+pub const CURRENT: i32 = 7;
 pub type Db = Pool<AsyncPgConnection>;
 pub type Conn = diesel_async::pooled_connection::bb8::PooledConnection<'static, AsyncPgConnection>;
 pub type Result<T> = std::result::Result<T, ConnectError>;
@@ -161,6 +161,9 @@ async fn initialize(c: &mut AsyncPgConnection, req: Option<&ConfigureRequest>) -
         }
         if v<6 {
             conn.batch_execute(include_str!("../../../migrations/0006_playback.sql")).await?;
+        }
+        if v<7 {
+            conn.batch_execute(include_str!("../../../migrations/0007_local_media.sql")).await?;
         }
         settings(conn).await.map_err(|_|diesel::result::Error::RollbackTransaction)?;
         Ok(())

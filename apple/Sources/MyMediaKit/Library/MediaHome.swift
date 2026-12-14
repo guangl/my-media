@@ -51,16 +51,23 @@ public struct MediaHome: View {
         }
         ForEach(clips, id: \.id) { clip in
           NavigationLink {
-            ClipDetail(client: client, library: library, clip: clip)
+            if let kind = libraries.first(where: { $0.id == library })?.kind,
+              ["music", "novel", "comic"].contains(kind)
+            {
+              LocalIndex(client: client, library: library, item: clip, kind: kind)
+            } else {
+              ClipDetail(client: client, library: library, clip: clip)
+            }
           } label: {
             HStack(spacing: 14) {
               Thumbnail(client: client, clip: clip).frame(width: 112, height: 64).clipShape(
                 .rect(cornerRadius: 7))
               VStack(alignment: .leading, spacing: 6) {
                 Text(clip.display).font(.headline)
-                Text(clip.playable ? clip.technical : clip.reason).font(.caption).foregroundStyle(
-                  .secondary
-                ).lineLimit(2)
+                Text(clip.reason.isEmpty ? clip.technical : clip.reason).font(.caption)
+                  .foregroundStyle(
+                    .secondary
+                  ).lineLimit(2)
               }
             }.padding(.vertical, 4)
           }
@@ -69,7 +76,7 @@ public struct MediaHome: View {
           Button("加载更多") { Task { await load(after: next) } }.disabled(loading)
         }
       }.navigationTitle("媒体库")
-        .searchable(text: $search, prompt: "片名、文件路径或来源 ID")
+        .searchable(text: $search, prompt: "名称、文件路径或来源 ID")
         .toolbar {
           Button("刷新", systemImage: "arrow.clockwise") { Task { await connect() } }
           Button("观看历史", systemImage: "clock.arrow.circlepath") { showHistory = true }
@@ -127,6 +134,64 @@ public struct MediaHome: View {
       next = response.next
       error = ""
     } catch { if !Task.isCancelled && token == generation { self.error = "读取片库失败，请重试。" } }
+  }
+}
+
+private struct LocalIndex: View {
+  let client: PlaybackClient
+  let library: String
+  let item: Clip
+  let kind: String
+  @State private var units: [Mymedia_V1_ContentUnit] = []
+  @State private var total = 0
+  @State private var loading = false
+  @State private var failed = false
+
+  var body: some View {
+    List {
+      Section {
+        Text(item.technical)
+        if !item.summary.isEmpty { Text(item.summary) }
+        if !item.reason.isEmpty { Text(item.reason).foregroundStyle(.secondary) }
+      }
+      Section(kind == "music" ? "曲目" : kind == "comic" ? "页面" : "目录") {
+        ForEach(units.indices, id: \.self) { index in
+          let unit = units[index]
+          VStack(alignment: .leading) {
+            Text(unit.group.isEmpty ? unit.title : unit.group + " · " + unit.title)
+            if kind == "music" {
+              Text(clockText(Double(unit.startMs) / 1000)).font(.caption)
+            } else if unit.line > 0 {
+              Text("第 \(unit.line) 行").font(.caption)
+            }
+          }
+        }
+        if loading {
+          ProgressView()
+        } else if failed || units.count < total {
+          Button(failed ? "读取失败，重试" : "加载更多") { Task { await load() } }
+        }
+      }
+    }
+    .navigationTitle(item.title)
+    .task { if units.isEmpty { await load() } }
+  }
+
+  private func load() async {
+    guard !loading else { return }
+    loading = true
+    defer { loading = false }
+    var request = Mymedia_V1_CatalogRequest()
+    request.libraryID = library
+    request.contentsID = item.id
+    request.offset = UInt32(units.count)
+    do {
+      let page = try await StatusClient.client(client.address).catalog(request: request).result
+        .get()
+      total = Int(page.total)
+      units.append(contentsOf: page.contents)
+      failed = false
+    } catch { failed = true }
   }
 }
 

@@ -1,3 +1,6 @@
+export function localOnly(kind: string) {
+  return ["music", "novel", "comic"].includes(kind);
+}
 export const providers = [
   { value: "local", label: "仅本地识别" },
   { value: "tmdb", label: "TMDB" },
@@ -36,6 +39,7 @@ export const fields: Record<string, string> = {
   groupId: "TMDB 分集组 ID",
 };
 export const states: Record<string, string> = {
+  indexed: "已索引",
   ready: "已匹配",
   review: "待确认",
   error: "检查异常",

@@ -159,7 +159,7 @@ pub async fn start(pool: &db::Db, r: PlaybackRequest) -> Result<PlaybackResponse
         FROM mymedia.catalog c JOIN mymedia.library l ON l.id=c.library_id
         JOIN mymedia.edition e ON e.media_id=c.id JOIN mymedia.media_file f ON f.edition_id=e.id
         LEFT JOIN mymedia.resume r ON r.watch_key=mymedia.watch_key(c.library_id,c.path)
-        WHERE c.id=$1::uuid AND NOT removed AND problem='' AND missing_since IS NULL AND NOT root=ANY(l.unavailable)")
+        WHERE c.id=$1::uuid AND l.kind NOT IN ('music','novel','comic') AND NOT removed AND problem='' AND missing_since IS NULL AND NOT root=ANY(l.unavailable)")
         .bind::<Text,_>(&r.item_id).load::<Data>(&mut db::connection(pool).await?).await.map_err(offline)?
         .pop().ok_or_else(||invalid("条目不可播放"))?;
     let v: Value = serde_json::from_str(&row.data).map_err(offline)?;

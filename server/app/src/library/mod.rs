@@ -40,13 +40,18 @@ struct LibraryRow {
     roots: Vec<String>,
 }
 
+pub fn local_only(kind: &str) -> bool {
+    matches!(kind, "music" | "novel" | "comic")
+}
+
 pub async fn create(db: &db::Db, r: CreateLibraryRequest) -> Result<String> {
     if r.name.trim().is_empty()
         || r.name.len() > 160
-        || !matches!(
-            r.kind.as_str(),
-            "movie" | "series" | "anime" | "documentary"
-        )
+        || !local_only(&r.kind)
+            && !matches!(
+                r.kind.as_str(),
+                "movie" | "series" | "anime" | "documentary"
+            )
         || r.language.trim().is_empty()
         || r.language.len() > 32
     {
@@ -57,6 +62,9 @@ pub async fn create(db: &db::Db, r: CreateLibraryRequest) -> Result<String> {
     } else {
         &r.provider
     };
+    if local_only(&r.kind) && source != "local" {
+        return Err(invalid("音乐、小说和漫画仅支持本地识别"));
+    }
     metadata::provider(source)?;
     let paths = tokio::task::spawn_blocking(move || validate(r.roots))
         .await

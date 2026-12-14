@@ -138,6 +138,9 @@ message ServicesResponse {
 }
 
 message CatalogRequest {
+  // Supplying an item ID requests only its paged local content index.
+  string contents_id = 5;
+  uint32 offset = 6;
   string library_id = 1;
   string after = 2;
   string filter = 3;
@@ -166,7 +169,14 @@ message CatalogItem {
   string episode = 16;
   string thumbnail = 17;
 }
+message ContentUnit {
+  string title = 1;
+  string group = 2;
+  uint32 line = 3;
+  uint64 start_ms = 4;
+}
 message CatalogResponse {
+  repeated ContentUnit contents = 6;
   repeated CatalogItem items = 1;
   string next = 2;
   string provider = 3;

@@ -58,14 +58,23 @@ struct Stats {
 
 pub async fn list(pool: &db::Db, r: CatalogRequest) -> Result<CatalogResponse> {
     let mut c = db::connection(pool).await?;
+    if !r.contents_id.is_empty() {
+        let item=sql_query("SELECT jsonb_build_object('total',jsonb_array_length(contents),
+          'contents',COALESCE((SELECT jsonb_agg(contents->i ORDER BY i) FROM generate_series($3,LEAST($3+99,jsonb_array_length(contents)-1)) i),'[]'))::text AS data
+          FROM mymedia.catalog WHERE id=$1::uuid AND library_id=$2::uuid AND NOT removed")
+          .bind::<Text,_>(&r.contents_id).bind::<Text,_>(&r.library_id).bind::<Integer,_>(r.offset.min(20_000) as i32)
+          .get_result::<Item>(&mut c).await.map_err(|_|invalid("条目不存在"))?;
+        return serde_json::from_str(&item.data).map_err(offline);
+    }
     let stats=sql_query("SELECT l.provider,count(c.id)::int AS total,count(c.id) FILTER(WHERE c.refresh_at<=now() AND c.missing_since IS NULL)::int AS pending
         FROM mymedia.library l LEFT JOIN mymedia.catalog c ON c.library_id=l.id AND NOT c.removed WHERE l.id=$1::uuid GROUP BY l.id")
         .bind::<Text,_>(&r.library_id).get_result::<Stats>(&mut c).await.map_err(|_|invalid("请选择媒体库"))?;
     let rows=sql_query("WITH items AS (
-        SELECT c.*,CASE WHEN c.root=ANY(l.unavailable) THEN 'offline'
+        SELECT c.*,l.kind,CASE WHEN c.root=ANY(l.unavailable) THEN 'offline'
           WHEN c.held THEN 'held' WHEN c.missing_since IS NOT NULL THEN 'missing'
           WHEN c.problem<>'' THEN 'error' WHEN c.claim IS NOT NULL THEN 'running'
           WHEN c.refresh_at<=now() THEN 'queued'
+          WHEN l.kind IN ('music','novel','comic') THEN 'indexed'
           WHEN c.external_id='' THEN 'review' ELSE 'ready' END AS state
         FROM mymedia.catalog c JOIN mymedia.library l ON l.id=c.library_id WHERE NOT removed AND library_id=$1::uuid
         AND ($2='' OR c.id>NULLIF($2,'')::uuid)
@@ -74,7 +83,7 @@ pub async fn list(pool: &db::Db, r: CatalogRequest) -> Result<CatalogResponse> {
         'state',state,'reason',CASE WHEN state='offline' THEN '文件暂不可用' WHEN held THEN '批量缺失或已被排除，请核对' WHEN problem<>'' THEN problem ELSE note END,
         'provider',provider,'externalId',external_id,'fields',COALESCE((SELECT jsonb_agg(jsonb_build_object('key',key,'value',value)) FROM jsonb_each_text(fields)),'[]'),
         'locked',locked,'nextRefresh',COALESCE(refresh_at::text,''),'revision',revision::text,
-        'playable',problem='' AND missing_since IS NULL AND state<>'offline','technical',technical,
+        'playable',kind NOT IN ('music','novel','comic') AND problem='' AND missing_since IS NULL AND state<>'offline','technical',technical,
         'series',series,'season',season,'episode',episode,'thumbnail',thumbnail)::text AS data FROM items
         WHERE $4='' OR $4=state ORDER BY id LIMIT 51")
         .bind::<Text,_>(&r.library_id).bind::<Text,_>(r.after).bind::<Text,_>(r.query.trim()).bind::<Text,_>(r.filter)
@@ -161,8 +170,8 @@ pub async fn change(pool: &db::Db, r: ChangeItemsRequest) -> Result<ChangeItemsR
     let mut c = db::connection(pool).await?;
     let n=c.transaction::<_,diesel::result::Error,_>(async |conn|{
         let n=sql_query("WITH selected AS (
-          SELECT c.* FROM mymedia.catalog c JOIN unnest($2::text[],$3::text[]) v(id,rev) ON c.id=v.id::uuid AND c.revision=v.rev::bigint
-          WHERE c.library_id=$1::uuid AND NOT c.removed ORDER BY c.id FOR UPDATE OF c
+          SELECT c.* FROM mymedia.catalog c JOIN mymedia.library lib ON lib.id=c.library_id JOIN unnest($2::text[],$3::text[]) v(id,rev) ON c.id=v.id::uuid AND c.revision=v.rev::bigint
+          WHERE c.library_id=$1::uuid AND NOT c.removed AND (lib.kind NOT IN ('music','novel','comic') OR $5 IN ('edit','confirm','recheck')) ORDER BY c.id FOR UPDATE OF c
         ), targets AS (
           SELECT c.id FROM mymedia.catalog c JOIN selected s ON
           (c.id=s.id OR ($4 IN ('series','season') AND c.series=s.series AND c.year=s.year AND ($4='series' OR c.season=s.season)))
@@ -178,7 +187,7 @@ pub async fn change(pool: &db::Db, r: ChangeItemsRequest) -> Result<ChangeItemsR
           external_id=CASE WHEN $5='match' THEN $7 ELSE external_id END,
           force_refresh=$5 IN ('match','refresh'),
           removed=$5='confirm',fingerprint=CASE WHEN $5='recheck' THEN '' ELSE fingerprint END,
-          refresh_at=CASE WHEN $5 IN ('confirm','recheck') THEN NULL WHEN problem='' THEN now() ELSE refresh_at END
+          refresh_at=CASE WHEN library_id IN (SELECT id FROM mymedia.library WHERE kind IN ('music','novel','comic')) OR $5 IN ('confirm','recheck') THEN NULL WHEN problem='' THEN now() ELSE refresh_at END
         WHERE id IN (SELECT id FROM targets)
           AND ($5<>'confirm' OR (held AND missing_since IS NOT NULL))")
         .bind::<Text,_>(&r.library_id).bind::<Array<Text>,_>(&r.ids).bind::<Array<Text>,_>(&r.revisions)

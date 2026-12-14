@@ -1,14 +1,26 @@
 # MyMedia
 
-MyMedia 的目标是在家庭局域网内替代 Emby Server 和 Infuse。NAS 负责建库、识别和同步，浏览器负责管理，Mac 和 iPhone 负责浏览与播放。典型使用流程是新番下载完成后自动入库，在 Mac 上看半集，随后在 iPhone 上从同一位置继续。
+MyMedia 面向家庭局域网中的影视、音乐、小说与漫画。NAS 负责建库、识别和同步，浏览器负责管理，Mac 和 iPhone 负责浏览与播放。典型使用流程是新番下载完成后自动入库，在 Mac 上看半集，随后在 iPhone 上从同一位置继续。
 
 **M2 已合并到本地 main，M3 已接入播放和续播。** 浏览器负责配置、扫描和纠错。在 Mac 或 iPhone 打开媒体库，选择影片和版本开始播放。Mac 已用真实播放器验证三条传输路径。iPhone Air、NAS 和 Mac mini 的跨设备验收仍待完成。
+
+## 本地音乐、小说与漫画索引
+
+在 Web 建库时分别选择音乐、小说、漫画，来源限本地。点击条目查看目录，Web 和 Apple 每次读取 100 项。新类型的“已索引”表示可以浏览目录，音乐播放和正文、图片阅读尚未接入。视频播放与观看记录不会接收这些文件。
+
+| 类型 | 文件与索引 | 限制 |
+| --- | --- | --- |
+| 音乐 | FFprobe 检查无损编码。同名 .cue 或 .CUE 提供曲序和起点，修改 CUE 会重新索引 | 单音频文件的 CUE，未转码、未写回标签 |
+| 小说 | TXT 按卷章标题定位到行，EPUB 使用 OPF 阅读顺序 | TXT 最多 64 MiB，未分章时保留全文入口。EPUB 显示内部文件名 |
+| 漫画 | CBZ 内的 JPEG、PNG、WebP、AVIF 按文件名数字顺序排列 | 不解压落盘，不代表逐页解码验证。暂不支持散图目录 |
+
+同一根目录下移动文件时，扫描器以设备、inode、大小、修改时间唯一匹配消失的旧路径，保留条目 ID 和手动修订。拷贝、跨根目录或硬链接歧义不自动归并。更新记录和单版本续播位置随同一事务提交。
 
 ## 首版范围
 
 - **单人使用**。在可信局域网内手动填写服务器地址，无账号和配对流程。首版只验收 MacBook Air（M4，24 GB）和 iPhone Air，界面使用简体中文。暂缓 iPad、Apple TV、公网访问和 iCloud。
-- **独立建库**。支持电影、电视剧、番剧和纪录片。重新扫描指定目录，不迁移 Emby 的条目、收藏和观看历史。结构化资料存入 PostgreSQL，图片集中放在应用数据目录，视频旁不新增 NFO 或海报。重新扫描无法找回个人记录。
-- **入库与追番**。将 collect-metadata 的能力重写为服务端内置模块。ANI-RSS 继续负责订阅和下载通知，qBittorrent 负责下载，Sublarr 用于字幕补全。MyMedia 判断实际入库、缺集和可播放状态。日常运行不依赖独立脚本。
+- **独立建库**。支持电影、电视剧、番剧、纪录片、音乐、小说和漫画。重新扫描指定目录，不迁移 Emby 的条目、收藏和观看历史。结构化资料存入 PostgreSQL，图片集中放在应用数据目录，视频旁不新增 NFO 或海报。重新扫描无法找回个人记录。
+- **入库与追番**。首版通过目录接收已下载的文件。外部搜索、订阅和质量升级留待后续开发。既有的影视服务连接配置仍保留，新建音乐、小说和漫画库无需接入这些服务。
 - **播放与同步**。优先原文件直放，必要时只换封装或转换音轨，服务端不转码视频。同一剪辑的不同画质共用进度，不同剪辑各自记录。离线可浏览缓存资料，只能播放已下载内容，回到局域网后由 NAS 合并记录。
 
 ## 架构与开发顺序
@@ -108,7 +120,7 @@ MYMEDIA_MEDIA_ROOT="$(cd deploy/media && pwd -P)" cargo run --locked --manifest-
 | MYMEDIA_SCAN_RETRY_SECONDS | 首次重试等待秒数，默认 10，范围 1–3600，随后逐次翻倍，上限 3600 秒 |
 | MYMEDIA_MEDIA_ROOT | 服务端允许访问的媒体根目录，默认 /media |
 
-升级前请备份数据库。已有 v2、v3、v4、v5 专用库启动时自动升级到 v6，旧程序会拒绝新版本。空库和仅有发件箱的 v1 库仍需向导确认。派生缓存按文件修改时间从旧到新淘汰，修改容量时立即检查，之后约每分钟检查一次。
+升级前请备份数据库。已有 v2～v6 专用库启动时自动升级到 v7，旧程序会拒绝新版本。空库和仅有发件箱的 v1 库仍需向导确认。派生缓存按文件修改时间从旧到新淘汰，修改容量时立即检查，之后约每分钟检查一次。
 
 向导通过 HTTP 提交配置，连接 PostgreSQL 时使用明文局域网传输。服务端将连接串保存在权限 0600 的文件中。限制数据目录的访问，避免将其纳入静态资源或版本库。若需更换连接，可在重启时显式指定 MYMEDIA_DATABASE_URL。第三方凭据以明文保存在专用 PostgreSQL 库，接口只返回是否已配置。请限制数据库和局域网访问范围。
 
@@ -146,7 +158,7 @@ xcrun xcodebuild -project Phone/MyMedia.xcodeproj -scheme MyMediaPhone -destinat
 (cd contracts && PATH="$PWD/../apple/.build/debug:$PATH" ../web/node_modules/.bin/buf generate --template buf.swift.gen.yaml)
 ```
 
-集成测试需安装 psycopg 3。将 MYMEDIA_TEST_DATABASE_URL 设为含主机、端口、用户和数据库名的完整 PostgreSQL URL，必须使用名为 mymedia_test 开头的全新隔离库。先执行 `python3 tests/outbox.py`，再执行 `python3 tests/m1.py` 验证升级。只运行后者可验证空库初始化。测试会写入数据库，每次准备新库，禁止指向正式数据。在另一个全新的测试库上执行 `python3 tests/m2.py`，会用 FFmpeg 生成视频并在回环地址模拟来源。另建空库执行 `python3 tests/m3.py` 验证播放与续播，测试需要支持 libx264 的 FFmpeg。服务运行无需 Python。
+集成测试需安装 psycopg 3。将 MYMEDIA_TEST_DATABASE_URL 设为含主机、端口、用户和数据库名的完整 PostgreSQL URL，必须使用名为 mymedia_test 开头的全新隔离库。先执行 `python3 tests/outbox.py`，再执行 `python3 tests/m1.py` 验证升级。只运行后者可验证空库初始化。测试会写入数据库，每次准备新库，禁止指向正式数据。在另一个全新的测试库上执行 `python3 tests/m2.py`，会用 FFmpeg 生成视频并在回环地址模拟来源。另建空库执行 `python3 tests/m3.py` 验证播放与续播，测试需要支持 libx264 的 FFmpeg。另建空库执行 `python3 tests/local_media.py` 验证四类本地媒体索引、分页和移动。服务运行无需 Python。
 
 设置 MYMEDIA_TEST_URL 和 MYMEDIA_TEST_TASK 为运行中的测试服务地址和真实任务 ID 后执行 swift test，可核对状态、单条任务与服务端流。GET /healthz 返回进程存活状态，GET /metrics 提供 Prometheus 文本指标。
 

@@ -104,7 +104,7 @@ async fn collect(pool: &db::Db, job: &Job) -> Result<Option<(String, Value)>> {
 
 async fn stale(pool: &db::Db, job: &Job) -> Result<()> {
     sql_query("WITH stale AS (
-        UPDATE mymedia.catalog SET claim=NULL,claimed_until=NULL,fingerprint='',problem='等待重新检查文件',refresh_at=NULL,revision=revision+1
+        UPDATE mymedia.catalog SET claim=NULL,claimed_until=NULL,fingerprint=fingerprint||':stale',problem='等待重新检查文件',refresh_at=NULL,revision=revision+1
         WHERE id=$1::uuid AND claim=$2::uuid AND revision=$3 RETURNING library_id
     ) UPDATE mymedia.library SET dirty_at=now() WHERE id IN (SELECT library_id FROM stale)")
         .bind::<Text,_>(&job.id).bind::<Text,_>(&job.claim).bind::<BigInt,_>(job.revision)

@@ -2,11 +2,19 @@ import { SlidersHorizontal } from "lucide-react";
 import { Button, Checkbox, Group, NativeSelect, Stack, Textarea, TextInput } from "@mantine/core";
 import { useState } from "react";
 import { api } from "../../api/client";
-import { providers } from "./options";
+import { localOnly, providers } from "./options";
 import type { ScanRulesRequest, ScanRulesResponse } from "../../gen/mymedia/v1/system_pb";
 import { errorText } from "./errorText";
 
-export function Rules({ initial, refresh }: { initial: ScanRulesRequest; refresh: () => void }) {
+export function Rules({
+  initial,
+  refresh,
+  kind,
+}: {
+  kind: string;
+  initial: ScanRulesRequest;
+  refresh: () => void;
+}) {
   const [r, set] = useState(initial);
   const [preview, setPreview] = useState<ScanRulesResponse>();
   const [busy, setBusy] = useState(false);
@@ -37,22 +45,24 @@ export function Rules({ initial, refresh }: { initial: ScanRulesRequest; refresh
         </summary>
         <fieldset disabled={busy}>
           <Stack mt="lg">
-            <div className="pair">
-              <NativeSelect
-                label="默认采集来源"
-                value={r.provider}
-                data={providers}
-                onChange={(e) => set({ ...r, provider: e.target.value })}
-              />
-              <TextInput
-                type="number"
-                min={0}
-                max={3650}
-                label="资料刷新间隔（天，0 为自动）"
-                value={r.refreshDays}
-                onChange={(e) => set({ ...r, refreshDays: Number(e.target.value) })}
-              />
-            </div>
+            {!localOnly(kind) && (
+              <div className="pair">
+                <NativeSelect
+                  label="默认采集来源"
+                  value={r.provider}
+                  data={providers}
+                  onChange={(e) => set({ ...r, provider: e.target.value })}
+                />
+                <TextInput
+                  type="number"
+                  min={0}
+                  max={3650}
+                  label="资料刷新间隔（天，0 为自动）"
+                  value={r.refreshDays}
+                  onChange={(e) => set({ ...r, refreshDays: Number(e.target.value) })}
+                />
+              </div>
+            )}
             <Checkbox
               label="监听目录变化"
               checked={r.watch}
@@ -80,6 +90,7 @@ export function Rules({ initial, refresh }: { initial: ScanRulesRequest; refresh
               <TextInput
                 type="number"
                 min={0}
+                disabled={kind === "novel" || kind === "comic"}
                 label="最小时长（秒）"
                 value={r.minSeconds}
                 onChange={(e) => set({ ...r, minSeconds: Number(e.target.value) })}
