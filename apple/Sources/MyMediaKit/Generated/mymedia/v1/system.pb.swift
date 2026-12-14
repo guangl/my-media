@@ -606,6 +606,9 @@ nonisolated struct Mymedia_V1_CatalogResponse: Sendable {
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
+  /// A text query was evaluated without indexed ranking or pinyin expansion.
+  var literalSearch: Bool = false
+
   var contents: [Mymedia_V1_ContentUnit] = []
 
   var items: [Mymedia_V1_CatalogItem] = []
@@ -2302,7 +2305,7 @@ nonisolated extension Mymedia_V1_ContentUnit: SwiftProtobuf.Message, SwiftProtob
 
 nonisolated extension Mymedia_V1_CatalogResponse: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   static let protoMessageName: String = _protobuf_package + ".CatalogResponse"
-  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}items\0\u{1}next\0\u{1}provider\0\u{1}pending\0\u{1}total\0\u{1}contents\0")
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}items\0\u{1}next\0\u{1}provider\0\u{1}pending\0\u{1}total\0\u{1}contents\0\u{3}literal_search\0")
 
   mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -2316,6 +2319,7 @@ nonisolated extension Mymedia_V1_CatalogResponse: SwiftProtobuf.Message, SwiftPr
       case 4: try { try decoder.decodeSingularUInt32Field(value: &self.pending) }()
       case 5: try { try decoder.decodeSingularUInt32Field(value: &self.total) }()
       case 6: try { try decoder.decodeRepeatedMessageField(value: &self.contents) }()
+      case 7: try { try decoder.decodeSingularBoolField(value: &self.literalSearch) }()
       default: break
       }
     }
@@ -2340,10 +2344,14 @@ nonisolated extension Mymedia_V1_CatalogResponse: SwiftProtobuf.Message, SwiftPr
     if !self.contents.isEmpty {
       try visitor.visitRepeatedMessageField(value: self.contents, fieldNumber: 6)
     }
+    if self.literalSearch != false {
+      try visitor.visitSingularBoolField(value: self.literalSearch, fieldNumber: 7)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
   static func ==(lhs: Mymedia_V1_CatalogResponse, rhs: Mymedia_V1_CatalogResponse) -> Bool {
+    if lhs.literalSearch != rhs.literalSearch {return false}
     if lhs.contents != rhs.contents {return false}
     if lhs.items != rhs.items {return false}
     if lhs.next != rhs.next {return false}

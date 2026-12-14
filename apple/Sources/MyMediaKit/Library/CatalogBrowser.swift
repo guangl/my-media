@@ -20,6 +20,7 @@ struct CatalogPages {
   private var cursors = [""]
   private(set) var items: [Clip] = []
   private(set) var next = ""
+  private(set) var literalSearch = false
   var number: Int { cursors.count }
   var cursor: String { cursors.last ?? "" }
 
@@ -36,6 +37,7 @@ struct CatalogPages {
   }
 
   mutating func receive(_ page: Mymedia_V1_CatalogResponse) {
+    literalSearch = page.literalSearch
     items = page.items
     next = page.next
   }
@@ -64,6 +66,10 @@ struct CatalogBrowser: View {
         ) { grid.toggle() }
         .labelStyle(.iconOnly)
       }.padding(.horizontal)
+      if !loading && !failed && pages.literalSearch {
+        Text("当前仅按原文匹配。可缩小搜索范围，或稍后再试拼音搜索。")
+          .font(.caption).foregroundStyle(.secondary)
+      }
       if loading {
         ProgressView().frame(maxHeight: .infinity)
       } else if failed {

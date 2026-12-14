@@ -15,6 +15,7 @@ mod poster;
 mod rpc;
 mod scanner;
 mod schedule;
+mod search;
 mod services;
 mod system;
 mod viewing;
@@ -23,7 +24,16 @@ connectrpc::include_generated!();
 
 #[tokio::main]
 async fn main() -> std::io::Result<()> {
-    tracing_subscriber::fmt().init();
+    use tracing_subscriber::filter::Targets;
+    use tracing_subscriber::prelude::*;
+    tracing_subscriber::registry()
+        .with(
+            Targets::new()
+                .with_default(tracing::Level::INFO)
+                .with_target("tantivy", tracing::Level::WARN),
+        )
+        .with(tracing_subscriber::fmt::layer())
+        .init();
     if env::args().nth(1).as_deref() == Some("--check-images") {
         return metrics::check_images().await;
     }
@@ -36,6 +46,7 @@ async fn main() -> std::io::Result<()> {
     tokio::spawn(schedule::monitor(system.clone()));
     tokio::spawn(scanner::monitor(system.clone()));
     tokio::spawn(metadata::worker(system.clone()));
+    tokio::spawn(search::worker(system.clone()));
     let events = system.events.clone();
     let app = http::router(system).await?;
     let address = env::var("MYMEDIA_BIND").unwrap_or_else(|_| "127.0.0.1:8787".into());

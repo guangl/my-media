@@ -182,6 +182,8 @@ message ContentUnit {
   uint64 start_ms = 4;
 }
 message CatalogResponse {
+  // A text query was evaluated without indexed ranking or pinyin expansion.
+  bool literal_search = 7;
   repeated ContentUnit contents = 6;
   repeated CatalogItem items = 1;
   string next = 2;

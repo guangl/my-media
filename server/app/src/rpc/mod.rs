@@ -72,7 +72,7 @@ impl SystemService for System {
         _: RequestContext,
         r: ServiceRequest<'_, CatalogRequest>,
     ) -> ServiceResult<CatalogResponse> {
-        Response::ok(catalog::list(self.ready().await?, r.to_owned_message()).await?)
+        Response::ok(catalog::list(self.ready().await?, &self.search, r.to_owned_message()).await?)
     }
 
     async fn update_settings(

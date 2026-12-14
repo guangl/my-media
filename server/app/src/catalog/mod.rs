@@ -3,7 +3,7 @@ use crate::mymedia::v1::{
     CatalogItem, CatalogRequest, CatalogResponse, ChangeItemsRequest, ChangeItemsResponse,
 };
 use crate::{db, metadata};
-use diesel::sql_types::{Array, Integer, Text};
+use diesel::sql_types::{Array, Integer, Nullable, Text};
 use diesel::{QueryableByName, sql_query};
 use diesel_async::AsyncConnection;
 use diesel_async::RunQueryDsl;
@@ -56,9 +56,13 @@ struct Stats {
     pending: i32,
 }
 
-pub async fn list(pool: &db::Db, r: CatalogRequest) -> Result<CatalogResponse> {
-    let mut c = db::connection(pool).await?;
+pub async fn list(
+    pool: &db::Db,
+    search: &crate::search::Search,
+    r: CatalogRequest,
+) -> Result<CatalogResponse> {
     if !r.contents_id.is_empty() {
+        let mut c = db::connection(pool).await?;
         let item=sql_query("SELECT jsonb_build_object('total',jsonb_array_length(contents),
           'contents',COALESCE((SELECT jsonb_agg(contents->i ORDER BY i) FROM generate_series($3,LEAST($3+99,jsonb_array_length(contents)-1)) i),'[]'))::text AS data
           FROM mymedia.catalog WHERE id=$1::uuid AND library_id=$2::uuid AND NOT removed")
@@ -69,6 +73,30 @@ pub async fn list(pool: &db::Db, r: CatalogRequest) -> Result<CatalogResponse> {
     if !matches!(r.sort.as_str(), "" | "path_asc" | "path_desc") {
         return Err(invalid("不支持的片库排序"));
     }
+    let ranked_after = r.after.strip_prefix("rank:");
+    let mut candidates = if r.exact_series.is_empty()
+        && (r.after.is_empty() || ranked_after.is_some() || !r.sort.is_empty())
+    {
+        search.candidates(pool, &r.library_id, r.query.trim()).await
+    } else {
+        None
+    };
+    if let Some(last) = ranked_after
+        && r.sort.is_empty()
+    {
+        let ids = candidates
+            .as_mut()
+            .ok_or_else(|| invalid("搜索结果已变化，请重新查询"))?;
+        let pos = ids
+            .iter()
+            .position(|id| id == last)
+            .ok_or_else(|| invalid("搜索结果已变化，请重新查询"))?;
+        ids.drain(..=pos);
+    }
+    let literal_search =
+        candidates.is_none() && !r.query.trim().is_empty() && r.exact_series.is_empty();
+    let ranked = candidates.is_some() && r.sort.is_empty();
+    let mut c = db::connection(pool).await?;
     let stats_sql = if r.skip_stats {
         "SELECT provider,0 AS total,0 AS pending FROM mymedia.library WHERE id=$1::uuid"
     } else {
@@ -84,11 +112,12 @@ pub async fn list(pool: &db::Db, r: CatalogRequest) -> Result<CatalogResponse> {
         .map_err(|_| invalid("请选择媒体库"))?;
     let rows = sql_query(include_str!("page.sql"))
         .bind::<Text, _>(&r.library_id)
-        .bind::<Text, _>(r.after)
+        .bind::<Text, _>(if ranked { "" } else { &r.after })
         .bind::<Text, _>(r.query.trim())
         .bind::<Text, _>(r.filter)
         .bind::<Text, _>(r.exact_series)
         .bind::<Text, _>(&r.sort)
+        .bind::<Nullable<Array<Text>>, _>(candidates)
         .load::<Item>(&mut c)
         .await
         .map_err(offline)?;
@@ -100,7 +129,9 @@ pub async fn list(pool: &db::Db, r: CatalogRequest) -> Result<CatalogResponse> {
         .collect::<Result<Vec<_>>>()?;
     let next = if more {
         let last = items.last().unwrap();
-        if r.sort.is_empty() {
+        if ranked {
+            format!("rank:{}", last.id)
+        } else if r.sort.is_empty() {
             last.id.clone()
         } else {
             last.path.clone()
@@ -109,6 +140,7 @@ pub async fn list(pool: &db::Db, r: CatalogRequest) -> Result<CatalogResponse> {
         String::new()
     };
     Ok(CatalogResponse {
+        literal_search,
         provider: stats.provider,
         total: stats.total as u32,
         pending: stats.pending as u32,

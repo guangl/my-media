@@ -160,7 +160,7 @@ export function LibraryView({ lib }: { lib: Library }) {
               aria-label="查找"
               leftSection={<Search size={16} aria-hidden />}
               value={search}
-              placeholder="名称、路径或来源 ID"
+              placeholder="名称、拼音、首字母、路径或来源 ID"
               onChange={(e) => setSearch(e.target.value)}
             />
             <NativeSelect
@@ -225,6 +225,9 @@ export function LibraryView({ lib }: { lib: Library }) {
             )}
           </Group>
         </form>
+        {data.data?.literalSearch && (
+          <p role="status">当前仅按原文匹配。可缩小搜索范围，或稍后再试拼音搜索。</p>
+        )}
         {notice && (
           <p role="status" className="warn">
             {notice}

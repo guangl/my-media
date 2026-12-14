@@ -32,6 +32,8 @@ roxmltree = "0.21"
 encoding_rs = "0.8"
 blake3 = "1"
 imagesize = {version="0.14",default-features=false,features=["jpeg","png"]}
+tantivy = { version = "0.25", default-features = false, features = ["mmap", "lz4-compression"] }
+pinyin = {version="0.11",default-features=false,features=["plain"]}
 
 [build-dependencies]
 connectrpc-build = "0.10"

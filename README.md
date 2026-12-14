@@ -27,7 +27,7 @@ MyMedia 面向家庭局域网中的影视、音乐、小说与漫画。NAS 负�
 
 | 目录 | 设计与职责 |
 |---|---|
-| [server](server) | Rust、Tokio、Diesel 和 diesel-async。复用 Mac mini 上的 PostgreSQL，持久化任务与变更事件。使用 FFprobe 检查媒体，FFmpeg 和 libvips 生成缩略图。计划使用 Tantivy 搜索 |
+| [server](server) | Rust、Tokio、Diesel 和 diesel-async。复用 Mac mini 上的 PostgreSQL，持久化任务与变更事件。使用 FFprobe 检查媒体，FFmpeg 和 libvips 生成缩略图。内嵌 Tantivy 支持库内中文与拼音搜索 |
 | [contracts](contracts) | ConnectRPC 与 Protobuf 统一三端接口，任务进度使用服务端流 |
 | [web](web) | Bun、TypeScript、React、Mantine、TanStack Router 和 Query。只提供管理后台 |
 | [apple](apple) | SwiftUI 原生客户端。Mac 可用 libmpv，系统播放器使用 AVPlayer |

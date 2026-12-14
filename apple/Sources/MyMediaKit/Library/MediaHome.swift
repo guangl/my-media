@@ -76,7 +76,7 @@ public struct MediaHome: View {
             description: Text("请先在 Web 后台建库和扫描。"))
         }
       }.navigationTitle("媒体库")
-        .searchable(text: $search, prompt: "名称、文件路径或来源 ID")
+        .searchable(text: $search, prompt: "名称、拼音、首字母、路径或来源 ID")
         .toolbar {
           Button("刷新", systemImage: "arrow.clockwise") {
             connecting = true

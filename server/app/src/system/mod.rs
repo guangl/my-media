@@ -6,6 +6,7 @@ use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 pub(crate) struct System {
+    pub(crate) search: crate::search::Search,
     pub(crate) pool: OnceLock<db::Db>,
     pub(crate) wake: tokio::sync::Notify,
     pub(crate) setup_lock: tokio::sync::Mutex<()>,
@@ -23,6 +24,7 @@ impl System {
         }
         Self {
             pool,
+            search: Default::default(),
             budget: Budget::new(2, 1),
             scans: Arc::new(tokio::sync::Semaphore::new(4)),
             diagnostics: Default::default(),
