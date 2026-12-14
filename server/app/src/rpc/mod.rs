@@ -1,0 +1,207 @@
+use crate::mymedia::v1::{
+    CandidatesRequest, CandidatesResponse, CatalogRequest, CatalogResponse, ChangeItemsRequest,
+    ChangeItemsResponse, CheckPathsRequest, CheckPathsResponse, ConfigureRequest,
+    ConfigureResponse, CreateLibraryRequest, CreateLibraryResponse, GetStatusRequest,
+    GetStatusResponse, ListLibrariesRequest, ListLibrariesResponse, ListTasksRequest,
+    ListTasksResponse, ManageTaskRequest, ManageTaskResponse, ScanRulesRequest, ScanRulesResponse,
+    ServicesRequest, ServicesResponse, SystemService, UpdateLibraryRequest, UpdateLibraryResponse,
+    UpdateSettingsRequest, UpdateSettingsResponse, WatchTasksRequest, WatchTasksResponse,
+};
+use crate::{
+    System, cache, catalog, db, jobs, library, metadata, metrics, scanner, schedule, services,
+};
+use connectrpc::{
+    ConnectError, RequestContext, Response, ServiceRequest, ServiceResult, ServiceStream,
+};
+use std::env;
+
+#[allow(refining_impl_trait)]
+impl SystemService for System {
+    async fn candidates(
+        &self,
+        _: RequestContext,
+        r: ServiceRequest<'_, CandidatesRequest>,
+    ) -> ServiceResult<CandidatesResponse> {
+        Response::ok(metadata::search(self.ready().await?, r.to_owned_message()).await?)
+    }
+
+    async fn change_items(
+        &self,
+        _: RequestContext,
+        r: ServiceRequest<'_, ChangeItemsRequest>,
+    ) -> ServiceResult<ChangeItemsResponse> {
+        Response::ok(catalog::change(self.ready().await?, r.to_owned_message()).await?)
+    }
+
+    async fn scan_rules(
+        &self,
+        _: RequestContext,
+        r: ServiceRequest<'_, ScanRulesRequest>,
+    ) -> ServiceResult<ScanRulesResponse> {
+        Response::ok(scanner::rules(self.ready().await?, r.to_owned_message()).await?)
+    }
+
+    async fn catalog(
+        &self,
+        _: RequestContext,
+        r: ServiceRequest<'_, CatalogRequest>,
+    ) -> ServiceResult<CatalogResponse> {
+        Response::ok(catalog::list(self.ready().await?, r.to_owned_message()).await?)
+    }
+
+    async fn update_settings(
+        &self,
+        _: RequestContext,
+        r: ServiceRequest<'_, UpdateSettingsRequest>,
+    ) -> ServiceResult<UpdateSettingsResponse> {
+        cache::save(self.conn().await?, r.to_owned_message()).await?;
+        self.wake.notify_one();
+        Response::ok(UpdateSettingsResponse::default())
+    }
+
+    async fn update_library(
+        &self,
+        _: RequestContext,
+        r: ServiceRequest<'_, UpdateLibraryRequest>,
+    ) -> ServiceResult<UpdateLibraryResponse> {
+        schedule::update(self.conn().await?, r.to_owned_message()).await?;
+        Response::ok(UpdateLibraryResponse::default())
+    }
+
+    async fn services(
+        &self,
+        _: RequestContext,
+        r: ServiceRequest<'_, ServicesRequest>,
+    ) -> ServiceResult<ServicesResponse> {
+        let _permit = self
+            .budget
+            .try_acquire(false)
+            .ok_or_else(|| ConnectError::resource_exhausted("服务繁忙"))?;
+        Response::ok(services::handle(self.ready().await?, r.to_owned_message()).await?)
+    }
+
+    async fn check_paths(
+        &self,
+        _: RequestContext,
+        r: ServiceRequest<'_, CheckPathsRequest>,
+    ) -> ServiceResult<CheckPathsResponse> {
+        let results = library::check_paths(r.to_owned_message().roots).await?;
+        Response::ok(CheckPathsResponse {
+            results,
+            ..Default::default()
+        })
+    }
+
+    async fn get_status(
+        &self,
+        _: RequestContext,
+        _: ServiceRequest<'_, GetStatusRequest>,
+    ) -> ServiceResult<GetStatusResponse> {
+        let (database, settings) = self.probe().await;
+        let (fg, _) = self.budget.available();
+        let limit = settings.as_ref().map_or(1, |s| s.scan_limit as usize);
+        let bg = limit.saturating_sub(4 - self.scans.available_permits());
+        Response::ok(GetStatusResponse {
+            version: env!("CARGO_PKG_VERSION").into(),
+            database: database.into(),
+            foreground_slots: fg as u32,
+            background_slots: bg as u32,
+            initialized: settings.is_some(),
+            managed_connection: self.pool.get().is_some(),
+            server_name: settings
+                .as_ref()
+                .map(|s| s.server_name.clone())
+                .unwrap_or_default(),
+            scan_limit: limit as u32,
+            diagnostics: self
+                .diagnostics
+                .get_or_init(metrics::diagnostics)
+                .await
+                .clone(),
+            cache_dir: cache::path().display().to_string(),
+            cache_mib: std::sync::atomic::AtomicU64::load(
+                &cache::SIZE,
+                std::sync::atomic::Ordering::Relaxed,
+            ) as f64
+                / 1048576.0,
+            cache_gib: settings.map(|s| s.cache_gib as u32).unwrap_or_default(),
+            media_root: db::media().display().to_string(),
+            hardware: format!(
+                "{} · {} CPUs",
+                env::consts::ARCH,
+                std::thread::available_parallelism().map_or(1, usize::from)
+            ),
+            ..Default::default()
+        })
+    }
+
+    async fn configure(
+        &self,
+        _: RequestContext,
+        r: ServiceRequest<'_, ConfigureRequest>,
+    ) -> ServiceResult<ConfigureResponse> {
+        let applied = r.apply;
+        self.setup(r.to_owned_message()).await?;
+        Response::ok(ConfigureResponse {
+            applied,
+            ..Default::default()
+        })
+    }
+
+    async fn create_library(
+        &self,
+        _: RequestContext,
+        r: ServiceRequest<'_, CreateLibraryRequest>,
+    ) -> ServiceResult<CreateLibraryResponse> {
+        let id = library::create(self.ready().await?, r.to_owned_message()).await?;
+        self.wake.notify_one();
+        Response::ok(CreateLibraryResponse {
+            id,
+            ..Default::default()
+        })
+    }
+
+    async fn list_libraries(
+        &self,
+        _: RequestContext,
+        _: ServiceRequest<'_, ListLibrariesRequest>,
+    ) -> ServiceResult<ListLibrariesResponse> {
+        Response::ok(ListLibrariesResponse {
+            libraries: library::list(self.conn().await?).await?,
+            ..Default::default()
+        })
+    }
+
+    async fn manage_task(
+        &self,
+        _: RequestContext,
+        r: ServiceRequest<'_, ManageTaskRequest>,
+    ) -> ServiceResult<ManageTaskResponse> {
+        let id = jobs::manage(self.conn().await?, r.to_owned_message()).await?;
+        self.wake.notify_one();
+        Response::ok(ManageTaskResponse {
+            id,
+            ..Default::default()
+        })
+    }
+
+    async fn list_tasks(
+        &self,
+        _: RequestContext,
+        r: ServiceRequest<'_, ListTasksRequest>,
+    ) -> ServiceResult<ListTasksResponse> {
+        Response::ok(ListTasksResponse {
+            tasks: jobs::list(self.conn().await?, r.id).await?,
+            ..Default::default()
+        })
+    }
+
+    async fn watch_tasks(
+        &self,
+        _: RequestContext,
+        _: ServiceRequest<'_, WatchTasksRequest>,
+    ) -> ServiceResult<ServiceStream<WatchTasksResponse>> {
+        let initial = jobs::list(self.conn().await?, "").await?;
+        Response::ok(self.subscribe(initial))
+    }
+}

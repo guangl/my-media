@@ -1,0 +1,142 @@
+use diesel::connection::InstrumentationEvent;
+use std::fmt::Write;
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+
+pub static PROBES: AtomicU64 = AtomicU64::new(0);
+pub static INGESTED: AtomicU64 = AtomicU64::new(0);
+pub static SQL: AtomicU64 = AtomicU64::new(0);
+pub static WAIT: AtomicU64 = AtomicU64::new(0);
+pub static CHECKOUTS: AtomicU64 = AtomicU64::new(0);
+pub static CLAIMS: AtomicU64 = AtomicU64::new(0);
+pub static QUEUE_MS: AtomicU64 = AtomicU64::new(0);
+pub fn instrument(e: InstrumentationEvent<'_>) {
+    if matches!(e, InstrumentationEvent::StartQuery { .. }) {
+        SQL.fetch_add(1, Relaxed);
+    }
+}
+
+pub async fn render() -> String {
+    let mut out = String::new();
+    for (name, v) in [
+        ("sql_queries", &SQL),
+        ("file_probes", &PROBES),
+        ("files_ingested", &INGESTED),
+        ("pool_wait_microseconds", &WAIT),
+        ("pool_checkouts", &CHECKOUTS),
+        ("scans_claimed", &CLAIMS),
+        ("queue_wait_milliseconds", &QUEUE_MS),
+    ] {
+        let _ = writeln!(
+            out,
+            "# TYPE mymedia_{name}_total counter\nmymedia_{name}_total {}",
+            v.load(Relaxed)
+        );
+    }
+    let (cpu, peak) = usage();
+    let _ = writeln!(
+        out,
+        "# TYPE mymedia_cpu_seconds_total counter\nmymedia_cpu_seconds_total {cpu}"
+    );
+    for (name, value) in [
+        ("peak_resident_bytes", peak),
+        ("subprocesses", CHILDREN.load(Relaxed)),
+        ("active_scans", ACTIVE.load(Relaxed)),
+        ("cache_bytes", crate::cache::SIZE.load(Relaxed)),
+    ] {
+        let _ = writeln!(out, "# TYPE mymedia_{name} gauge\nmymedia_{name} {value}");
+    }
+    out
+}
+
+pub static CHILDREN: AtomicU64 = AtomicU64::new(0);
+pub static ACTIVE: AtomicU64 = AtomicU64::new(0);
+pub struct Counter(pub &'static AtomicU64);
+impl Counter {
+    pub fn enter(counter: &'static AtomicU64) -> Self {
+        counter.fetch_add(1, Relaxed);
+        Self(counter)
+    }
+}
+
+impl Drop for Counter {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Relaxed);
+    }
+}
+
+fn usage() -> (f64, u64) {
+    // getrusage returns KiB on Linux and bytes on Darwin.
+    let mut value = std::mem::MaybeUninit::<libc::rusage>::uninit();
+    // SAFETY: the OS initializes the supplied structure on success.
+    let r = unsafe {
+        if libc::getrusage(libc::RUSAGE_SELF, value.as_mut_ptr()) != 0 {
+            return (0.0, 0);
+        }
+        value.assume_init()
+    };
+    let time = |t: libc::timeval| t.tv_sec as f64 + t.tv_usec as f64 / 1_000_000.;
+    (
+        time(r.ru_utime) + time(r.ru_stime),
+        r.ru_maxrss as u64 * if cfg!(target_os = "linux") { 1024 } else { 1 },
+    )
+}
+
+pub async fn tool(program: &str, args: &[&str]) -> bool {
+    let _guard = Counter::enter(&CHILDREN);
+    let mut cmd = tokio::process::Command::new(program);
+    cmd.args(args)
+        .env("VIPS_CONCURRENCY", "1")
+        .kill_on_drop(true)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    matches!(tokio::time::timeout(std::time::Duration::from_secs(10),cmd.status()).await,Ok(Ok(s)) if s.success())
+}
+
+pub async fn diagnostics() -> String {
+    let label = |ok| if ok { "可用" } else { "未检测到" };
+    let (v, f) = tokio::join!(tool("vips", &["--version"]), tool("ffmpeg", &["-version"]));
+    format!("libvips {} · FFmpeg {}", label(v), label(f))
+}
+
+/// Offline smoke test using only tools shipped in the release image.
+pub async fn check_images() -> std::io::Result<()> {
+    let dir = std::env::temp_dir().join(format!("mymedia-check-{}", std::process::id()));
+    tokio::fs::create_dir(&dir).await?;
+    let result = async {
+        for ext in ["png", "jpg"] {
+            let input = dir.join(format!("input.{ext}")).display().to_string();
+            let output = dir.join(format!("output-{ext}.webp")).display().to_string();
+            if !tool("vips", &["black", &input, "320", "180", "--bands", "3"]).await
+                || !tool(
+                    "vips",
+                    &["thumbnail", &input, &format!("{output}[Q=82]"), "160"],
+                )
+                .await
+                || !tool("vips", &["avg", &output]).await
+            {
+                return Err(std::io::Error::other("libvips 编解码失败"));
+            }
+            for (field, expected) in [("width", "160"), ("height", "90")] {
+                let _guard = Counter::enter(&CHILDREN);
+                let info = tokio::time::timeout(
+                    std::time::Duration::from_secs(5),
+                    tokio::process::Command::new("vipsheader")
+                        .args(["-f", field, &output])
+                        .kill_on_drop(true)
+                        .output(),
+                )
+                .await??;
+                if !info.status.success()
+                    || String::from_utf8_lossy(&info.stdout).trim() != expected
+                {
+                    return Err(std::io::Error::other("缩略图尺寸不符"));
+                }
+            }
+            println!("{ext} -> WebP 160x90 OK");
+        }
+        Ok(())
+    }
+    .await;
+    tokio::fs::remove_dir_all(dir).await?;
+    result
+}

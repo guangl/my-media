@@ -21,6 +21,26 @@ MyMedia 的目标是在家庭局域网内替代 Emby Server 和 Infuse。NAS 负
 | [apple](apple) | SwiftUI 原生客户端。计划使用 SwiftData 做本地缓存，libmpv 负责播放 |
 | [deploy](deploy) | NAS Docker 部署，Prometheus 与 Grafana 监控。Redis 为可选缓存，默认关闭 |
 
+### 源码导航
+
+Rust 服务从 [main.rs](server/app/src/main.rs) 启动。每个业务模块以目录下的 `mod.rs` 为入口，内部实现按职责分文件，单元测试放在同目录的 `tests.rs`。导入集中在文件顶部，显式列出用到的符号。
+
+| 修改内容 | 从这里开始 |
+|---|---|
+| HTTP 路由、RPC 和共享状态 | [http](server/app/src/http)、[rpc](server/app/src/rpc)、[system](server/app/src/system) |
+| 建库、路径校验、定时扫描 | [library](server/app/src/library)、[schedule](server/app/src/schedule) |
+| 任务管理、订阅、领取与重试 | [jobs](server/app/src/jobs)、[jobs/worker](server/app/src/jobs/worker) |
+| 文件遍历、命名识别、探测和监听 | [scanner](server/app/src/scanner) 下的 `files.rs`、`identify/`、`probe.rs`、`monitor.rs` |
+| 资料来源、候选查询与后台刷新 | [metadata](server/app/src/metadata) 下的 `provider.rs`、`source.rs`、`refresh/` |
+| 入库查询与编辑、外部服务配置 | [catalog](server/app/src/catalog)、[services](server/app/src/services) |
+| 数据库、缓存和监控 | [db](server/app/src/db)、[cache](server/app/src/cache)、[metrics](server/app/src/metrics) |
+
+Web 的 [routes](web/src/routes) 负责路由和 URL 参数，页面组件、辅助函数与测试放在 [features](web/src/features) 的 `overview/`、`setup/`、`catalog/` 和 `tasks/`。三端共用的接口定义位于 [contracts](contracts)，生成代码保持在原目录。
+
+Apple 端的 [Connection](apple/Sources/MyMedia/Connection) 负责连接界面。[MyMediaKit](apple/Sources/MyMediaKit) 中的 `Library/`、`Status/` 和 `Tasks/` 分别存放媒体库模型、服务状态与客户端、扫描任务模型。
+
+### 开发顺序
+
 | 阶段 | 验收目标 |
 |---|---|
 | M1 · 实机待验收 | 从空库完成部署、配置、建库和扫描，服务中断后能恢复任务 |

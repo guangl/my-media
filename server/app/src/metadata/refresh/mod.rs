@@ -1,0 +1,181 @@
+use super::{Data, Source, kind, string};
+use crate::db::{Result, offline};
+use crate::{System, catalog, db, library, scanner};
+use chrono::{NaiveDate, Utc};
+use diesel::OptionalExtension;
+use diesel::sql_query;
+use diesel::sql_types::{BigInt, Integer, Text};
+use diesel_async::RunQueryDsl;
+use serde_json::{Value, json};
+use std::sync::Arc;
+use std::time::Duration;
+use thumbnail::frame;
+
+mod thumbnail;
+
+fn refresh_days(fields: &Value, custom: i32, today: NaiveDate) -> i32 {
+    if custom > 0 {
+        return custom;
+    }
+    if string(&fields["title"]).is_empty() || string(&fields["summary"]).is_empty() {
+        return 1;
+    }
+    let date = match string(&fields["status"]).to_lowercase().as_str() {
+        "ended" | "canceled" | "完结" => string(&fields["ended"]),
+        "released" => string(&fields["date"]),
+        _ => return 1,
+    };
+    match NaiveDate::parse_from_str(&date, "%Y-%m-%d") {
+        Ok(d) if (today - d).num_days() >= 30 => 30,
+        Ok(d) if d <= today => 7,
+        _ => 1,
+    }
+}
+
+fn merge(old: &mut Value, new: &Value, locks: &[String], force: bool) {
+    for key in catalog::FIELDS {
+        let v = string(&new[key]);
+        if v.is_empty() || locks.iter().any(|s| s == key) {
+            continue;
+        }
+        if force || string(&old[key]).is_empty() || matches!(*key, "rating" | "status" | "ended") {
+            old[key] = json!(v)
+        }
+    }
+}
+
+#[derive(serde::Deserialize)]
+struct Job {
+    id: String,
+    claim: String,
+    revision: i64,
+    path: String,
+    root: String,
+    fingerprint: String,
+    kind: String,
+    language: String,
+    series: String,
+    year: String,
+    season: String,
+    episode: String,
+    fields: Value,
+    locked: Vec<String>,
+    provider: String,
+    external_id: String,
+    force_refresh: bool,
+    days: i32,
+    thumbnail: String,
+}
+
+async fn collect(pool: &db::Db, job: &Job) -> Result<Option<(String, Value)>> {
+    let src = Source::load(
+        pool,
+        &job.provider,
+        &job.language,
+        kind(&job.kind, &job.season, &string(&job.fields["mediaType"])),
+    )
+    .await?;
+    let mut id = job.external_id.clone();
+    if id.is_empty() {
+        let hits = src.candidates(&job.series, &job.year).await?;
+        let title = job.series.to_lowercase();
+        let mut matching = hits.iter().filter(|h| {
+            (h.title.to_lowercase() == title || h.original.to_lowercase() == title)
+                && (job.year.is_empty() || h.year == job.year)
+        });
+        let Some(hit) = matching.next() else {
+            return Ok(None);
+        };
+        if matching.next().is_some() || src.name == "wikidata" {
+            return Ok(None);
+        }
+        id = hit.external_id.clone();
+    }
+    let fields = src
+        .detail(
+            &id,
+            &job.season,
+            &job.episode,
+            &string(&job.fields["groupId"]),
+        )
+        .await?;
+    Ok(Some((id, fields)))
+}
+
+async fn stale(pool: &db::Db, job: &Job) -> Result<()> {
+    sql_query("WITH stale AS (
+        UPDATE mymedia.catalog SET claim=NULL,claimed_until=NULL,fingerprint='',problem='等待重新检查文件',refresh_at=NULL,revision=revision+1
+        WHERE id=$1::uuid AND claim=$2::uuid AND revision=$3 RETURNING library_id
+    ) UPDATE mymedia.library SET dirty_at=now() WHERE id IN (SELECT library_id FROM stale)")
+        .bind::<Text,_>(&job.id).bind::<Text,_>(&job.claim).bind::<BigInt,_>(job.revision)
+        .execute(&mut db::connection(pool).await?).await.map_err(offline)?;
+    Ok(())
+}
+
+async fn refresh(pool: &db::Db) -> Result<bool> {
+    let row=sql_query("WITH due AS (
+      SELECT c.id FROM mymedia.catalog c JOIN mymedia.library l ON l.id=c.library_id
+      WHERE NOT removed AND missing_since IS NULL AND problem='' AND NOT (root=ANY(l.unavailable))
+      AND refresh_at<=now() AND (claim IS NULL OR claimed_until<now())
+      ORDER BY refresh_at,c.id LIMIT 1 FOR UPDATE OF c SKIP LOCKED)
+      UPDATE mymedia.catalog c SET claim=gen_random_uuid(),claimed_until=now()+interval '2 minutes'
+      FROM due,mymedia.library l WHERE c.id=due.id AND l.id=c.library_id
+      RETURNING (to_jsonb(c)||jsonb_build_object('kind',l.kind,'language',l.language,'days',COALESCE((l.rules->>'refreshDays')::int,0)))::text AS data")
+      .get_result::<Data>(&mut db::connection(pool).await?).await.optional().map_err(offline)?;
+    let Some(row) = row else { return Ok(false) };
+    let mut j: Job = serde_json::from_str(&row.data).map_err(offline)?;
+    let fresh = || scanner::same(&j.path, &j.fingerprint) && library::check_root(&j.root).is_some();
+    if !fresh() {
+        stale(pool, &j).await?;
+        return Ok(true);
+    }
+    let thumbnail = frame(&j).await;
+    let (id, note, days) = if j.provider == "local" {
+        (String::new(), "等待指定来源", 0)
+    } else {
+        match collect(pool, &j).await {
+            Ok(Some((id, new))) => {
+                merge(&mut j.fields, &new, &j.locked, j.force_refresh);
+                (
+                    id,
+                    "已采集",
+                    refresh_days(&j.fields, j.days, Utc::now().date_naive()),
+                )
+            }
+            Ok(None) => (String::new(), "无唯一匹配，请确认", 1),
+            Err(_) => (j.external_id.clone(), "采集失败，稍后重试", -1),
+        }
+    };
+    let n = if fresh() {
+        sql_query("UPDATE mymedia.catalog SET external_id=$4,fields=$5::jsonb,note=$6,thumbnail=$7,
+        claim=NULL,claimed_until=NULL,revision=revision+1,force_refresh=force_refresh AND $8<0,
+        refresh_at=CASE WHEN $8=0 THEN NULL WHEN $8<0 THEN now()+interval '15 minutes' ELSE now()+make_interval(days=>$8) END
+        WHERE id=$1::uuid AND claim=$2::uuid AND revision=$3 AND claimed_until>now() AND NOT removed")
+        .bind::<Text,_>(&j.id).bind::<Text,_>(&j.claim).bind::<BigInt,_>(j.revision).bind::<Text,_>(id)
+        .bind::<Text,_>(j.fields.to_string()).bind::<Text,_>(note).bind::<Text,_>(&thumbnail).bind::<Integer,_>(days)
+        .execute(&mut db::connection(pool).await?).await.map_err(offline)?
+    } else {
+        stale(pool, &j).await?;
+        0
+    };
+    if n == 0 && j.thumbnail.is_empty() && !thumbnail.is_empty() {
+        let _ = tokio::fs::remove_file(db::data().join(thumbnail.trim_start_matches('/'))).await;
+    }
+    Ok(true)
+}
+
+pub async fn worker(system: Arc<System>) {
+    loop {
+        let delay = if let Ok(pool) = system.ready().await
+            && matches!(refresh(pool).await, Ok(true))
+        {
+            100
+        } else {
+            1500
+        };
+        tokio::time::sleep(Duration::from_millis(delay)).await;
+    }
+}
+
+#[cfg(test)]
+mod tests;
