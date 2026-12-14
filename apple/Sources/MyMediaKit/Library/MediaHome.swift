@@ -190,6 +190,7 @@ struct ClipDetail: View {
   let library: String
   let clip: Clip
   @State private var episodes: [Clip] = []
+  @State private var episodeRevision = 0
   @State private var resume = WatchReply()
   @State private var message = ""
   @State private var showing = false
@@ -270,13 +271,21 @@ struct ClipDetail: View {
       resume = WatchReply()
       await refresh()
     }
-    .onChange(of: showing) { _, visible in if !visible { Task { await refresh() } } }
-    .task {
+    .onChange(of: showing) { _, visible in
+      if !visible {
+        Task {
+          await refresh()
+          episodeRevision += 1
+        }
+      }
+    }
+    .task(id: episodeRevision) {
       do {
         var req = Mymedia_V1_CatalogRequest()
         req.libraryID = library
         guard !clip.series.isEmpty else { return }
         req.skipStats = true
+        req.includeProgress = true
         req.exactSeries = clip.series
         // Keep the query scoped on servers that predate exactSeries.
         req.query = clip.series
@@ -293,7 +302,7 @@ struct ClipDetail: View {
             Int(rhs.season) ?? 0, Int(rhs.episode) ?? 0, rhs.path
           )
         }
-      } catch { message = "选集加载失败" }
+      } catch { if !Task.isCancelled { message = "选集加载失败" } }
     }
   }
   func refresh() async {
@@ -312,6 +321,7 @@ struct ClipDetail: View {
       req.watched = watched
       do {
         let reply = try await client.watch(req)
+        episodeRevision += 1
         message = "更新了 \(reply.affected) 条观看状态"
         await refresh()
       } catch { message = "未能更新观看状态" }

@@ -186,6 +186,7 @@ pub async fn list(
         .bind::<Text, _>(&r.search_group)
         .bind::<Text, _>(crate::search::folded_query(query))
         .bind::<Text, _>(rules)
+        .bind::<diesel::sql_types::Bool, _>(r.include_progress)
         .load::<Item>(&mut c)
         .await
         .map_err(offline)?;

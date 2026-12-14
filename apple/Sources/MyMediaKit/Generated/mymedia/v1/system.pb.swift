@@ -445,6 +445,8 @@ nonisolated struct Mymedia_V1_CatalogRequest: Sendable {
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
+  var includeProgress: Bool = false
+
   /// AND-combined catalog conditions, one value per key.
   var criteria: [Mymedia_V1_FieldValue] = []
 
@@ -599,6 +601,15 @@ nonisolated struct Mymedia_V1_CatalogItem: @unchecked Sendable {
     get {_storage._libraryKind}
     set {_uniqueStorage()._libraryKind = newValue}
   }
+
+  var progress: Mymedia_V1_Viewing {
+    get {_storage._progress ?? Mymedia_V1_Viewing()}
+    set {_uniqueStorage()._progress = newValue}
+  }
+  /// Returns true if `progress` has been explicitly set.
+  var hasProgress: Bool {_storage._progress != nil}
+  /// Clears the value of `progress`. Subsequent reads from it will return its default value.
+  mutating func clearProgress() {_uniqueStorage()._progress = nil}
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
 
@@ -2079,7 +2090,7 @@ nonisolated extension Mymedia_V1_ServicesResponse: SwiftProtobuf.Message, SwiftP
 
 nonisolated extension Mymedia_V1_CatalogRequest: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   static let protoMessageName: String = _protobuf_package + ".CatalogRequest"
-  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}library_id\0\u{1}after\0\u{1}filter\0\u{1}query\0\u{3}contents_id\0\u{1}offset\0\u{3}skip_stats\0\u{3}exact_series\0\u{1}sort\0\u{3}all_libraries\0\u{3}search_group\0\u{1}criteria\0")
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}library_id\0\u{1}after\0\u{1}filter\0\u{1}query\0\u{3}contents_id\0\u{1}offset\0\u{3}skip_stats\0\u{3}exact_series\0\u{1}sort\0\u{3}all_libraries\0\u{3}search_group\0\u{1}criteria\0\u{3}include_progress\0")
 
   mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -2099,6 +2110,7 @@ nonisolated extension Mymedia_V1_CatalogRequest: SwiftProtobuf.Message, SwiftPro
       case 10: try { try decoder.decodeSingularBoolField(value: &self.allLibraries) }()
       case 11: try { try decoder.decodeSingularStringField(value: &self.searchGroup) }()
       case 12: try { try decoder.decodeRepeatedMessageField(value: &self.criteria) }()
+      case 13: try { try decoder.decodeSingularBoolField(value: &self.includeProgress) }()
       default: break
       }
     }
@@ -2141,10 +2153,14 @@ nonisolated extension Mymedia_V1_CatalogRequest: SwiftProtobuf.Message, SwiftPro
     if !self.criteria.isEmpty {
       try visitor.visitRepeatedMessageField(value: self.criteria, fieldNumber: 12)
     }
+    if self.includeProgress != false {
+      try visitor.visitSingularBoolField(value: self.includeProgress, fieldNumber: 13)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
   static func ==(lhs: Mymedia_V1_CatalogRequest, rhs: Mymedia_V1_CatalogRequest) -> Bool {
+    if lhs.includeProgress != rhs.includeProgress {return false}
     if lhs.criteria != rhs.criteria {return false}
     if lhs.allLibraries != rhs.allLibraries {return false}
     if lhs.searchGroup != rhs.searchGroup {return false}
@@ -2199,7 +2215,7 @@ nonisolated extension Mymedia_V1_FieldValue: SwiftProtobuf.Message, SwiftProtobu
 
 nonisolated extension Mymedia_V1_CatalogItem: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   static let protoMessageName: String = _protobuf_package + ".CatalogItem"
-  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}id\0\u{1}path\0\u{1}title\0\u{1}state\0\u{1}reason\0\u{1}provider\0\u{3}external_id\0\u{1}fields\0\u{1}locked\0\u{3}next_refresh\0\u{1}revision\0\u{1}playable\0\u{1}technical\0\u{1}series\0\u{1}season\0\u{1}episode\0\u{1}thumbnail\0\u{3}library_id\0\u{3}library_name\0\u{3}library_kind\0")
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}id\0\u{1}path\0\u{1}title\0\u{1}state\0\u{1}reason\0\u{1}provider\0\u{3}external_id\0\u{1}fields\0\u{1}locked\0\u{3}next_refresh\0\u{1}revision\0\u{1}playable\0\u{1}technical\0\u{1}series\0\u{1}season\0\u{1}episode\0\u{1}thumbnail\0\u{3}library_id\0\u{3}library_name\0\u{3}library_kind\0\u{1}progress\0")
 
   fileprivate class _StorageClass {
     var _id: String = String()
@@ -2222,6 +2238,7 @@ nonisolated extension Mymedia_V1_CatalogItem: SwiftProtobuf.Message, SwiftProtob
     var _libraryID: String = String()
     var _libraryName: String = String()
     var _libraryKind: String = String()
+    var _progress: Mymedia_V1_Viewing? = nil
 
       // This property is used as the initial default value for new instances of the type.
       // The type itself is protecting the reference to its storage via CoW semantics.
@@ -2252,6 +2269,7 @@ nonisolated extension Mymedia_V1_CatalogItem: SwiftProtobuf.Message, SwiftProtob
       _libraryID = source._libraryID
       _libraryName = source._libraryName
       _libraryKind = source._libraryKind
+      _progress = source._progress
     }
   }
 
@@ -2290,6 +2308,7 @@ nonisolated extension Mymedia_V1_CatalogItem: SwiftProtobuf.Message, SwiftProtob
         case 18: try { try decoder.decodeSingularStringField(value: &_storage._libraryID) }()
         case 19: try { try decoder.decodeSingularStringField(value: &_storage._libraryName) }()
         case 20: try { try decoder.decodeSingularStringField(value: &_storage._libraryKind) }()
+        case 21: try { try decoder.decodeSingularMessageField(value: &_storage._progress) }()
         default: break
         }
       }
@@ -2298,6 +2317,10 @@ nonisolated extension Mymedia_V1_CatalogItem: SwiftProtobuf.Message, SwiftProtob
 
   func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
     try withExtendedLifetime(_storage) { (_storage: _StorageClass) in
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every if/case branch local when no optimizations
+      // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+      // https://github.com/apple/swift-protobuf/issues/1182
       if !_storage._id.isEmpty {
         try visitor.visitSingularStringField(value: _storage._id, fieldNumber: 1)
       }
@@ -2358,6 +2381,9 @@ nonisolated extension Mymedia_V1_CatalogItem: SwiftProtobuf.Message, SwiftProtob
       if !_storage._libraryKind.isEmpty {
         try visitor.visitSingularStringField(value: _storage._libraryKind, fieldNumber: 20)
       }
+      try { if let v = _storage._progress {
+        try visitor.visitSingularMessageField(value: v, fieldNumber: 21)
+      } }()
     }
     try unknownFields.traverse(visitor: &visitor)
   }
@@ -2387,6 +2413,7 @@ nonisolated extension Mymedia_V1_CatalogItem: SwiftProtobuf.Message, SwiftProtob
         if _storage._libraryID != rhs_storage._libraryID {return false}
         if _storage._libraryName != rhs_storage._libraryName {return false}
         if _storage._libraryKind != rhs_storage._libraryKind {return false}
+        if _storage._progress != rhs_storage._progress {return false}
         return true
       }
       if !storagesAreEqual {return false}

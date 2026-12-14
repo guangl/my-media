@@ -236,6 +236,7 @@
   @MainActor private func verifyDetails(_ client: PlaybackClient, _ clip: Clip, _ library: String)
     async throws
   {
+    try await render(PosterSettings(layout: .constant(PosterLayout())))
     var detailed = clip
     for (key, value) in [
       ("rating", "8.5"), ("original", "Orbit"), ("actors", "Alex"),

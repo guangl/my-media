@@ -91,6 +91,7 @@ struct EpisodePicker: View {
                 if !row.episodeLabel.isEmpty { Text(row.episodeLabel).bold() }
                 Text(URL(fileURLWithPath: row.path).lastPathComponent).font(.caption)
                   .lineLimit(2)
+                ClipProgress(item: row)
                 let summary = row.detail("episodeSummary")
                 if !summary.isEmpty {
                   Text(summary).font(.caption).foregroundStyle(.secondary).lineLimit(3)
@@ -100,6 +101,28 @@ struct EpisodePicker: View {
           }.disabled(!row.playable)
         }
       }
+    }
+  }
+}
+
+struct ClipProgress: View {
+  let item: Clip
+
+  var fraction: Double? {
+    if item.progress.watched { return 1 }
+    guard item.progress.duration > 0, item.progress.position > 0 else { return nil }
+    return min(1, item.progress.position / item.progress.duration)
+  }
+
+  var label: String {
+    if item.progress.watched { return "已看" }
+    return item.progress.position > 0 ? "看到 " + clockText(item.progress.position) : "未看"
+  }
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 2) {
+      Text(label).font(.caption).foregroundStyle(.secondary)
+      if let fraction { ProgressView(value: fraction).accessibilityLabel("观看进度") }
     }
   }
 }

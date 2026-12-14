@@ -183,3 +183,59 @@ import Testing
   #expect(PlayerModel.startPosition(83, back: 10, fromStart: false) == 73)
   #expect(PlayerModel.startPosition(3, back: 10, fromStart: false) == 0)
 }
+
+@Test @MainActor func posterProgressHandlesUnknownDurationAndSharedVersions() {
+  var item = Clip()
+  #expect(ClipProgress(item: item).label == "未看")
+  item.progress.position = 15
+  #expect(ClipProgress(item: item).fraction == nil)
+  #expect(ClipProgress(item: item).label == "看到 0:00:15")
+  item.progress.duration = 30
+  #expect(ClipProgress(item: item).fraction == 0.5)
+  item.progress.duration = 12
+  #expect(ClipProgress(item: item).fraction == 1)
+  item.progress.position = 0
+  item.progress.watched = true
+  #expect(ClipProgress(item: item).label == "已看")
+  #expect(ClipProgress(item: item).fraction == 1)
+  let query = CatalogQuery(library: "a", search: "", filter: "")
+  #expect(query.request(after: "a").includeProgress)
+}
+
+@Test @MainActor func posterSettingsStayLocalToLibrary() throws {
+  let suite = UUID().uuidString
+  let storage = try #require(UserDefaults(suiteName: suite))
+  defer { storage.removePersistentDomain(forName: suite) }
+  let key = PosterLayout.key("a", library: "movie")
+  var layout = PosterLayout()
+  #expect(layout.columns(grid: true).count == 1)
+  layout.count = 3
+  layout.above = true
+  layout.set(.year, enabled: true)
+  layout.set(.title, enabled: false)
+  layout.write(key, to: storage)
+  let saved = PosterLayout.read(key, from: storage)
+  #expect(saved == layout)
+  #expect(saved.columns(grid: true).count == 3)
+  #expect(saved.columns(grid: false).count == 1)
+  let other = PosterLayout.key("a", library: "tv")
+  #expect(PosterLayout.read(other, from: storage) == PosterLayout())
+  var item = Clip()
+  item.title = "电影"
+  item.provider = "tmdb"
+  item.technical = "HD"
+  for (key, value) in [
+    ("date", "2024-09-10"), ("rating", "8.6"), ("original", "Movie"), ("genres", "动画"),
+    ("status", "Ended"),
+  ] {
+    item.fields.append(
+      .with {
+        $0.key = key
+        $0.value = value
+      })
+  }
+  #expect(
+    PosterField.allCases.map { $0.text(item) } == [
+      "电影", "Movie", "2024", "动画", "TMDB 8.6", "Ended", "未看", "HD",
+    ])
+}

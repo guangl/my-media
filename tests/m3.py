@@ -267,6 +267,16 @@ with (
         state("progress", session=b["session"], sequence=1, position=3, elapsed=2)
         state("progress", session=a["session"], sequence=3, position=9, elapsed=6)
         assert state("resume", itemId=ids[video])["records"][0]["position"] == 3
+        def progress_cards():
+            page = api("Catalog", dict(libraryId=lib, includeProgress=True))
+            return {i["id"]: i.get("progress") for i in page["items"]}
+
+        cards = progress_cards()
+        assert cards[ids[video]]["position"] == 3
+        assert cards[ids[video]]["duration"] > 3
+        assert cards[ids[alt]] == cards[ids[video]]
+        assert cards[ids[cut]] is None
+        assert not any(i.get("progress") for i in api("Catalog", dict(libraryId=lib))["items"])
         history = state("history", itemId=ids[video])
         assert history["count"] == 2 and history["elapsed"] == 8, history
         assert state("remove", sessions=[a["session"]])["affected"] == 1
@@ -276,6 +286,7 @@ with (
             == 3
         )
         assert state("resume", itemId=ids[alt])["records"][0]["watched"]
+        assert progress_cards()[ids[alt]]["watched"]
         assert not state("resume", itemId=ids[films / "Orbit.S02E01.mp4"]).get(
             "records"
         )

@@ -138,6 +138,7 @@ message ServicesResponse {
 }
 
 message CatalogRequest {
+  bool include_progress = 13;
   // AND-combined catalog conditions, one value per key.
   repeated FieldValue criteria = 12;
   // Explicit opt-in. Requires a search term, no library ID, and relevance order.
@@ -183,6 +184,7 @@ message CatalogItem {
   string library_id = 18;
   string library_name = 19;
   string library_kind = 20;
+  Viewing progress = 21;
 }
 message ContentUnit {
   string title = 1;

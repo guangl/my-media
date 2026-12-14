@@ -1,0 +1,105 @@
+import SwiftUI
+
+enum PosterField: String, CaseIterable, Codable {
+  case title = "名称"
+  case original = "原名"
+  case year = "年份"
+  case genres = "类型"
+  case rating = "来源评分"
+  case status = "播出状态"
+  case progress = "观看进度"
+  case technical = "技术信息"
+
+  @MainActor func text(_ clip: Clip) -> String {
+    switch self {
+    case .title: return clip.display
+    case .original: return clip.detail("original")
+    case .year: return String(clip.detail("date").prefix(4))
+    case .genres: return clip.detail("genres")
+    case .status: return clip.detail("status")
+    case .technical: return clip.technical
+    case .progress: return ClipProgress(item: clip).label
+    case .rating:
+      let score = clip.detail("rating")
+      return score.isEmpty
+        ? "" : [clip.provider.uppercased(), score].filter { !$0.isEmpty }.joined(separator: " ")
+    }
+  }
+}
+
+struct PosterLayout: Codable, Equatable {
+  var fields: Set<PosterField> = [.title, .progress, .technical]
+  var width = 150
+  var count = 0
+  var above = false
+
+  func columns(grid: Bool) -> [GridItem] {
+    if !grid { return [GridItem(.flexible())] }
+    if (1...8).contains(count) {
+      return Array(repeating: GridItem(.flexible(), spacing: 16), count: count)
+    }
+    return [GridItem(.adaptive(minimum: CGFloat(max(90, width))), spacing: 16)]
+  }
+
+  static func key(_ address: String, library: String) -> String {
+    "MyMedia.posters." + address + "/" + library
+  }
+
+  static func read(_ key: String, from storage: UserDefaults = .standard) -> Self {
+    guard let data = storage.data(forKey: key),
+      let layout = try? JSONDecoder().decode(Self.self, from: data)
+    else { return Self() }
+    return layout
+  }
+
+  func write(_ key: String, to storage: UserDefaults = .standard) {
+    if let data = try? JSONEncoder().encode(self) { storage.set(data, forKey: key) }
+  }
+
+  mutating func set(_ field: PosterField, enabled: Bool) {
+    if enabled { fields.insert(field) } else { fields.remove(field) }
+  }
+}
+
+struct PosterSettings: View {
+  @Binding var layout: PosterLayout
+  @Environment(\.dismiss) private var dismiss
+
+  var body: some View {
+    NavigationStack {
+      Form {
+        Section("布局") {
+          Picker("每行数量", selection: $layout.count) {
+            Text("自动").tag(0)
+            ForEach(1...8, id: \.self) { Text(String($0)).tag($0) }
+          }
+          if layout.count == 0 {
+            Picker("海报大小", selection: $layout.width) {
+              Text("小").tag(100)
+              Text("中").tag(150)
+              Text("大").tag(220)
+            }
+          }
+          Picker("网格文字位置", selection: $layout.above) {
+            Text("上方").tag(true)
+            Text("下方").tag(false)
+          }
+        }
+        Section("显示字段") {
+          ForEach(PosterField.allCases, id: \.self) { field in
+            Toggle(
+              field.rawValue,
+              isOn: Binding(
+                get: { layout.fields.contains(field) },
+                set: { layout.set(field, enabled: $0) }))
+          }
+          Button("恢复默认") { layout = PosterLayout() }
+        }
+      }.formStyle(.grouped).navigationTitle("本库海报墙")
+        .toolbar { Button("完成") { dismiss() } }
+    }
+    #if os(macOS)
+      .frame(minWidth: 400, minHeight: 500)
+    #endif
+  }
+}

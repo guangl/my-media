@@ -47,6 +47,11 @@ WITH items AS NOT MATERIALIZED (
         'provider',provider,'externalId',external_id,'fields',COALESCE((SELECT jsonb_agg(jsonb_build_object('key',key,'value',value)) FROM jsonb_each_text(fields)),'[]'),
         'locked',locked,'nextRefresh',COALESCE(refresh_at::text,''),'revision',revision::text,
         'playable',kind NOT IN ('music','novel','comic') AND problem='' AND missing_since IS NULL AND state<>'offline','technical',technical,
+        'progress',CASE WHEN $11 THEN (
+           SELECT jsonb_build_object('itemId',r.item_id,'position',r.position,'watched',r.watched,
+                                     'duration',coalesce(s.duration,0))
+           FROM mymedia.resume r LEFT JOIN mymedia.play_session s ON s.id=r.session
+           WHERE r.watch_key=mymedia.watch_key(results.library_id,results.path)) END,
         'series',series,'season',season,'episode',episode,'thumbnail',thumbnail)::text AS data FROM results
         WHERE $2='' OR CASE
           WHEN $6='path_asc' THEN path > $2

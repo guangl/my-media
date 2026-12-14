@@ -47,8 +47,13 @@ struct LibraryLists: Codable, Equatable {
 struct CatalogFilters: View {
   @Binding var lists: LibraryLists
   @Environment(\.dismiss) private var dismiss
-  @State private var draft = CatalogRules()
+  @State private var draft: CatalogRules
   @State private var name = ""
+
+  init(lists: Binding<LibraryLists>) {
+    _lists = lists
+    _draft = State(initialValue: lists.wrappedValue.current)
+  }
 
   var body: some View {
     NavigationStack {
@@ -91,10 +96,10 @@ struct CatalogFilters: View {
             }.disabled(!draft.valid || lists.saved[title] != nil)
           }
         }
-    }.onAppear { draft = lists.current }
-      #if os(macOS)
-        .frame(minWidth: 460, minHeight: 560)
-      #endif
+    }
+    #if os(macOS)
+      .frame(minWidth: 460, minHeight: 560)
+    #endif
   }
 
   private var title: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
