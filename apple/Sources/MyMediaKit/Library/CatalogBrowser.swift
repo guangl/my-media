@@ -1,0 +1,136 @@
+import SwiftUI
+
+struct CatalogQuery: Hashable {
+  let library: String
+  let search: String
+  let filter: String
+
+  func request(after cursor: String) -> Mymedia_V1_CatalogRequest {
+    var request = Mymedia_V1_CatalogRequest()
+    request.libraryID = library
+    request.query = search
+    request.filter = filter
+    request.after = cursor
+    return request
+  }
+}
+
+struct CatalogPages {
+  private var cursors = [""]
+  private(set) var items: [Clip] = []
+  private(set) var next = ""
+  var number: Int { cursors.count }
+  var cursor: String { cursors.last ?? "" }
+
+  mutating func move(back: Bool) {
+    if back {
+      guard number > 1 else { return }
+      cursors.removeLast()
+    } else {
+      guard !next.isEmpty else { return }
+      cursors.append(next)
+    }
+    items = []
+    next = ""
+  }
+
+  mutating func receive(_ page: Mymedia_V1_CatalogResponse) {
+    items = page.items
+    next = page.next
+  }
+}
+
+struct CatalogBrowser: View {
+  let client: PlaybackClient
+  let kind: String
+  let query: CatalogQuery
+  @AppStorage("catalogGrid") private var grid = true
+  @State private var pages = CatalogPages()
+  @State private var failed = false
+  @State private var loading = true
+  @State private var retry = 0
+
+  var body: some View {
+    VStack {
+      HStack {
+        Button("上一页") { move(back: true) }.disabled(loading || pages.number == 1)
+        Text("第 \(pages.number) 页").monospacedDigit()
+        Button("下一页") { move(back: false) }.disabled(pages.next.isEmpty)
+        Spacer()
+        Button(
+          grid ? "切换到列表" : "切换到网格",
+          systemImage: grid ? "list.bullet" : "square.grid.2x2"
+        ) { grid.toggle() }
+        .labelStyle(.iconOnly)
+      }.padding(.horizontal)
+      if loading {
+        ProgressView().frame(maxHeight: .infinity)
+      } else if failed {
+        Button("读取片库失败，重试") {
+          loading = true
+          retry += 1
+        }.frame(maxHeight: .infinity)
+      } else if pages.items.isEmpty {
+        ContentUnavailableView(
+          "暂无匹配条目", systemImage: "film.stack",
+          description: Text("请检查扫描结果，或更换搜索词和状态。"))
+      } else {
+        ScrollView {
+          LazyVGrid(
+            columns: [GridItem(grid ? .adaptive(minimum: 150) : .flexible(), spacing: 16)],
+            spacing: 16
+          ) {
+            ForEach(pages.items, id: \.id) { clip in
+              NavigationLink {
+                if ["music", "novel", "comic"].contains(kind) {
+                  LocalIndex(client: client, library: query.library, item: clip, kind: kind)
+                } else {
+                  ClipDetail(client: client, library: query.library, clip: clip)
+                }
+              } label: {
+                card(clip)
+              }.buttonStyle(.plain)
+            }
+          }.padding()
+        }.id(pages.cursor)
+      }
+    }
+    .task(id: [pages.number, retry]) {
+      guard loading else { return }
+      do {
+        if !query.search.isEmpty && pages.number == 1 {
+          try await Task.sleep(for: .milliseconds(250))
+        }
+        let request = query.request(after: pages.cursor)
+        let result = try await StatusClient.client(client.address).catalog(request: request).result
+          .get()
+        try Task.checkCancellation()
+        pages.receive(result)
+        failed = false
+      } catch {
+        guard !Task.isCancelled else { return }
+        failed = true
+      }
+      loading = false
+    }
+  }
+
+  private func move(back: Bool) {
+    pages.move(back: back)
+    loading = true
+  }
+
+  private func card(_ clip: Clip) -> some View {
+    let layout =
+      grid ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout(spacing: 14))
+    return layout {
+      Thumbnail(client: client, clip: clip).aspectRatio(16 / 9, contentMode: .fit)
+        .frame(width: grid ? nil : 112).clipShape(.rect(cornerRadius: 8))
+      VStack(alignment: .leading, spacing: 4) {
+        Text(clip.display).font(.headline).lineLimit(2)
+        Text(clip.reason.isEmpty ? clip.technical : clip.reason)
+          .font(.caption).foregroundStyle(.secondary).lineLimit(2)
+      }
+    }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+  }
+}

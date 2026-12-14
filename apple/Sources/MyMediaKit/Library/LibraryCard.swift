@@ -12,8 +12,10 @@ import SwiftData
   @MainActor public static func page(
     _ context: ModelContext, after cursor: String = "", limit: Int = 50
   ) throws -> [LibraryCard] {
+    // Match the cursor predicate and binary index, including IDs such as a10 and a2.
     var query = FetchDescriptor<LibraryCard>(
-      predicate: #Predicate { $0.stableID > cursor }, sortBy: [SortDescriptor(\.stableID)])
+      predicate: #Predicate { $0.stableID > cursor },
+      sortBy: [SortDescriptor(\.stableID, comparator: .lexical)])
     query.fetchLimit = min(100, max(1, limit))
     return try context.fetch(query)
   }
