@@ -853,3 +853,30 @@ body .mantine-Checkbox-root:has(input:focus-visible) {
 .mantine-Checkbox-input {
   position: relative;
 }
+
+.mediaList {
+  max-height: min(512px, 65vh);
+  overflow-y: auto;
+  overflow-anchor: none;
+  scrollbar-gutter: stable;
+}
+.mediaList .line.media {
+  position: absolute;
+  inset: 0 0 auto;
+  padding-block: 10px;
+  align-items: center;
+  border-bottom: 1px solid var(--line);
+  border-top: 0;
+}
+.mediaList .itemName,
+.mediaList .media p,
+.mediaList .media span.ok,
+.mediaList .media span.warn {
+  display: block;
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  margin: 0;
+  line-height: 24px;
+}

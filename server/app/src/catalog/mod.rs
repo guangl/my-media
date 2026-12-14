@@ -66,6 +66,9 @@ pub async fn list(pool: &db::Db, r: CatalogRequest) -> Result<CatalogResponse> {
           .get_result::<Item>(&mut c).await.map_err(|_|invalid("条目不存在"))?;
         return serde_json::from_str(&item.data).map_err(offline);
     }
+    if !matches!(r.sort.as_str(), "" | "path_asc" | "path_desc") {
+        return Err(invalid("不支持的片库排序"));
+    }
     let stats_sql = if r.skip_stats {
         "SELECT provider,0 AS total,0 AS pending FROM mymedia.library WHERE id=$1::uuid"
     } else {
@@ -85,6 +88,7 @@ pub async fn list(pool: &db::Db, r: CatalogRequest) -> Result<CatalogResponse> {
         .bind::<Text, _>(r.query.trim())
         .bind::<Text, _>(r.filter)
         .bind::<Text, _>(r.exact_series)
+        .bind::<Text, _>(&r.sort)
         .load::<Item>(&mut c)
         .await
         .map_err(offline)?;
@@ -95,7 +99,12 @@ pub async fn list(pool: &db::Db, r: CatalogRequest) -> Result<CatalogResponse> {
         .map(|row| serde_json::from_str::<CatalogItem>(&row.data).map_err(offline))
         .collect::<Result<Vec<_>>>()?;
     let next = if more {
-        items.last().unwrap().id.clone()
+        let last = items.last().unwrap();
+        if r.sort.is_empty() {
+            last.id.clone()
+        } else {
+            last.path.clone()
+        }
     } else {
         String::new()
     };

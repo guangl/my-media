@@ -1,6 +1,13 @@
 import { useQuery } from "@tanstack/react-query";
 import { LayoutGrid, List, Search, RefreshCw } from "lucide-react";
-import { Drawer, Button, Checkbox, Group, NativeSelect, TextInput } from "@mantine/core";
+import { Drawer, Button, Group, NativeSelect, TextInput } from "@mantine/core";
+import {
+  getCoreRowModel,
+  useReactTable,
+  functionalUpdate,
+  type SortingState,
+} from "@tanstack/react-table";
+import { CatalogRows } from "./CatalogRows";
 import { useState } from "react";
 import { api } from "../../api/client";
 import { states, localOnly } from "./options";
@@ -8,6 +15,9 @@ import type { CatalogItem, Library } from "../../gen/mymedia/v1/system_pb";
 import { errorText } from "./errorText";
 import { Editor } from "./Editor";
 import { Rules } from "./Rules";
+
+const columns = [{ accessorKey: "path" }];
+const emptyPage: CatalogItem[] = [];
 
 export function LibraryView({ lib }: { lib: Library }) {
   const [grid, setGrid] = useState(true);
@@ -19,17 +29,50 @@ export function LibraryView({ lib }: { lib: Library }) {
   const [selection, setSelection] = useState<CatalogItem[]>([]);
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
+  const [sorting, setSorting] = useState<SortingState>([]);
+  const sort = sorting.length ? (sorting[0].desc ? "path_desc" : "path_asc") : "";
   const after = pages.at(-1) ?? "";
   const data = useQuery({
-    queryKey: ["catalog", lib.id, after, filter, query],
-    queryFn: () => api.catalog({ libraryId: lib.id, after, filter, query }),
+    queryKey: ["catalog", lib.id, after, filter, query, sort],
+    queryFn: ({ signal }) =>
+      api.catalog({ libraryId: lib.id, after, filter, query, sort }, { signal }),
+    gcTime: 30000,
     refetchInterval: 3000,
   });
   const rules = useQuery({
     queryKey: ["rules", lib.id],
     queryFn: () => api.scanRules({ libraryId: lib.id, action: "get" }),
   });
-  const items = data.data?.items ?? [];
+  const items = data.data?.items ?? emptyPage;
+  const rowSelection = Object.fromEntries(selection.map((item) => [item.id, true]));
+  const table = useReactTable({
+    data: items,
+    columns,
+    getRowId: (item) => item.id,
+    getCoreRowModel: getCoreRowModel(),
+    manualPagination: true,
+    manualSorting: true,
+    manualFiltering: true,
+    state: { sorting, rowSelection },
+    onSortingChange: (next) => {
+      setSorting(next);
+      setPages([""]);
+      setNotice("");
+    },
+    onRowSelectionChange: (update) => {
+      const next = functionalUpdate(update, rowSelection);
+      // Preserve the revision seen when each item was selected, even across refetches.
+      const result = selection
+        .filter((item) => next[item.id])
+        .concat(items.filter((item) => next[item.id] && !rowSelection[item.id]));
+      if (result.length > 100) {
+        setNotice("一次最多选择 100 项，请先取消部分选择。");
+        return;
+      }
+      setSelection(result);
+      setNotice("");
+    },
+  });
   function reset() {
     setPages([""]);
     setSelection([]);
@@ -152,9 +195,31 @@ export function LibraryView({ lib }: { lib: Library }) {
             >
               重新扫描
             </Button>
-            <Button variant="subtle" onClick={() => setSelection(selection.length ? [] : items)}>
-              {selection.length ? "清空选择" : "选择本页"}
+            <NativeSelect
+              aria-label="排序方式"
+              value={sort}
+              data={[
+                { value: "", label: "默认排序" },
+                { value: "path_asc", label: "路径升序" },
+                { value: "path_desc", label: "路径降序" },
+              ]}
+              onChange={(e) => {
+                const value = e.currentTarget.value;
+                table.setSorting(value ? [{ id: "path", desc: value === "path_desc" }] : []);
+              }}
+            />
+            <Button
+              variant="subtle"
+              disabled={!items.length}
+              onClick={() => table.toggleAllPageRowsSelected()}
+            >
+              {table.getIsAllPageRowsSelected() ? "取消本页" : "选择本页"}
             </Button>
+            {selection.length > 0 && (
+              <Button variant="subtle" onClick={() => table.resetRowSelection(true)}>
+                清空选择
+              </Button>
+            )}
             {selection.length > 0 && (
               <Button onClick={() => open(true)}>编辑所选 ({selection.length})</Button>
             )}
@@ -197,8 +262,8 @@ export function LibraryView({ lib }: { lib: Library }) {
                     )}
                   </>
                 )}
-                {selection.some(
-                  (old) => !items.some((i) => i.id === old.id && i.revision === old.revision),
+                {selection.some((old) =>
+                  items.some((i) => i.id === old.id && i.revision !== old.revision),
                 ) && <p className="warn">记录已更新，请重新选择后再提交。</p>}
                 <Group my="sm">
                   {!local && (
@@ -252,55 +317,23 @@ export function LibraryView({ lib }: { lib: Library }) {
         ) : !items.length ? (
           <p>{data.isPending ? "正在读取…" : "没有符合条件的记录。"}</p>
         ) : (
-          <div className={grid ? "mediaGrid" : "mediaList"}>
-            {items.map((i) => (
-              <div className="line media" key={i.id}>
-                <Checkbox
-                  aria-label={"选择 " + i.title}
-                  checked={selection.some((s) => s.id === i.id)}
-                  onChange={(e) =>
-                    setSelection(
-                      e.target.checked ? [...selection, i] : selection.filter((v) => v.id !== i.id),
-                    )
-                  }
-                />
-                <img
-                  className="thumb"
-                  alt=""
-                  loading="lazy"
-                  src={i.thumbnail || "/art/" + lib.kind + ".svg"}
-                />
-                <div style={{ flex: 1 }}>
-                  <button
-                    className="itemName"
-                    onClick={() => {
-                      setSelection([i]);
-                      setNotice("");
-                      open(true);
-                    }}
-                  >
-                    {i.title} {i.season && "S" + i.season} {i.episode && "E" + i.episode}
-                  </button>
-                  <p title={i.path}>{i.path}</p>
-                  <p>
-                    {i.technical} {i.externalId && i.provider + " · " + i.externalId}
-                  </p>
-                  <span className={i.playable || i.state === "indexed" ? "ok" : "warn"}>
-                    {states[i.state]}{" "}
-                    {i.state === "indexed" ? "" : i.playable ? "通过快速检查" : "暂不可用"}{" "}
-                    {i.reason}
-                  </span>
-                </div>
-              </div>
-            ))}
-          </div>
+          <CatalogRows
+            key={JSON.stringify([sort, after, filter, query])}
+            grid={grid}
+            rows={table.getRowModel().rows}
+            kind={lib.kind}
+            edit={(i) => {
+              setSelection([i]);
+              setNotice("");
+              open(true);
+            }}
+          />
         )}
         <Group mt="md">
           <Button
             variant="light"
             disabled={pages.length === 1}
             onClick={() => {
-              setSelection([]);
               setPages(pages.slice(0, -1));
             }}
           >
@@ -311,7 +344,6 @@ export function LibraryView({ lib }: { lib: Library }) {
             variant="light"
             disabled={!data.data?.next}
             onClick={() => {
-              setSelection([]);
               setPages([...pages, data.data!.next]);
             }}
           >

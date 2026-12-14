@@ -1,5 +1,6 @@
 """Run against a dedicated, empty mymedia_test database."""
 
+import os
 import statistics
 import tempfile
 import time
@@ -45,18 +46,21 @@ with (
             },
         )["id"]
         wait_for(api, "completed")
-        db.execute(
-            """
+        fixture = """
             INSERT INTO mymedia.catalog
             (id,library_id,root,path,fingerprint,series,season,episode,year,
              technical,problem,provider,fields)
             SELECT lpad(i::text,32,'0')::uuid,%s,%s,'episode-'||i,'fixture',
               '天空'||((i-1)/100),'1',((i-1)%%100+1)::text,'2026','','','local',
               jsonb_build_object('title','天空'||((i-1)/100),'summary',repeat('简介',40))
-            FROM generate_series(1,100000) i
-        """,
-            (library, str(media)),
-        )
+            FROM generate_series(%s,%s) i
+        """
+        db.execute(fixture, (library, str(media), 1, 10000))
+        if os.getenv("MYMEDIA_TEST_BROWSER"):
+            from catalog_browser import check_table
+
+            check_table(api, db, 10000)
+        db.execute(fixture, (library, str(media), 10001, 100000))
         db.execute("ANALYZE mymedia.catalog")
         base = {"libraryId": library}
         browse = dict(base, skipStats=True)
@@ -78,12 +82,24 @@ with (
         assert not api("Catalog", dict(series, query="海洋")).get("items")
         assert len(measure("short query", dict(browse, query="天空"))["items"]) == 50
         assert not measure("absent", dict(browse, query="海洋")).get("items")
+        api("Catalog", dict(browse, sort="unknown"), expected=400)
+        for order in ("path_asc", "path_desc"):
+            request = dict(browse, sort=order, exactSeries="天空9")
+            first = api("Catalog", request)
+            last = api("Catalog", dict(request, after=first["next"]))
+            paths = [row["path"] for row in first["items"] + last["items"]]
+            assert paths == sorted(
+                [f"episode-{i}" for i in range(901, 1001)], reverse=order == "path_desc"
+            )
+            assert not last.get("next")
         sql = (repo / "server/app/src/catalog/page.sql").read_text()
-        db.execute("PREPARE cards(text,text,text,text,text) AS " + sql)
+        db.execute("PREPARE cards(text,text,text,text,text,text) AS " + sql)
         for cursor, title in [("", ""), (after, ""), ("", "天空9")]:
             plan = db.execute(
-                "EXPLAIN (ANALYZE,BUFFERS) EXECUTE cards(%s,%s,%s,'',%s)",
+                "EXPLAIN (ANALYZE,BUFFERS) EXECUTE cards(%s,%s,%s,'',%s,'')",
                 (library, cursor, title, title),
                 prepare=False,
             )
             print("\n".join(row[0] for row in plan))
+        if os.getenv("MYMEDIA_TEST_BROWSER"):
+            check_table(api, db, 100000)

@@ -138,6 +138,8 @@ message ServicesResponse {
 }
 
 message CatalogRequest {
+  // Empty orders by ID. path_asc and path_desc use the unique library path as cursor.
+  string sort = 9;
   // Omit library totals and pending count for browsing. Content pages still report total.
   bool skip_stats = 7;
   // Restrict results to this exact series, independent of free-text search.

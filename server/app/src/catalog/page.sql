@@ -6,7 +6,10 @@ WITH items AS (
           WHEN l.kind IN ('music','novel','comic') THEN 'indexed'
           WHEN c.external_id='' THEN 'review' ELSE 'ready' END AS state
         FROM mymedia.catalog c JOIN mymedia.library l ON l.id=c.library_id WHERE NOT removed AND library_id=$1::uuid
-        AND ($2='' OR c.id>NULLIF($2,'')::uuid)
+        AND ($2='' OR CASE $6
+          WHEN 'path_asc' THEN c.path > $2
+          WHEN 'path_desc' THEN c.path < $2
+          ELSE c.id > NULLIF($2,'')::uuid END)
         AND ($5='' OR c.series=$5)
         AND ($3='' OR $3=$5 OR strpos(lower(c.path||' '||c.series||' '||c.fields::text||' '||c.external_id),lower($3))>0)
     ) SELECT jsonb_build_object('id',id,'path',path,'title',COALESCE(NULLIF(fields->>'title',''),series),
@@ -15,4 +18,8 @@ WITH items AS (
         'locked',locked,'nextRefresh',COALESCE(refresh_at::text,''),'revision',revision::text,
         'playable',kind NOT IN ('music','novel','comic') AND problem='' AND missing_since IS NULL AND state<>'offline','technical',technical,
         'series',series,'season',season,'episode',episode,'thumbnail',thumbnail)::text AS data FROM items
-        WHERE $4='' OR $4=state ORDER BY id LIMIT 51
+        WHERE $4='' OR $4=state ORDER BY
+          CASE WHEN $6='path_asc' THEN path END ASC,
+          CASE WHEN $6='path_desc' THEN path END DESC,
+          CASE WHEN $6='' THEN id END ASC
+        LIMIT 51

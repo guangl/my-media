@@ -445,6 +445,9 @@ nonisolated struct Mymedia_V1_CatalogRequest: Sendable {
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
+  /// Empty orders by ID. path_asc and path_desc use the unique library path as cursor.
+  var sort: String = String()
+
   /// Omit library totals and pending count for browsing. Content pages still report total.
   var skipStats: Bool = false
 
@@ -1971,7 +1974,7 @@ nonisolated extension Mymedia_V1_ServicesResponse: SwiftProtobuf.Message, SwiftP
 
 nonisolated extension Mymedia_V1_CatalogRequest: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   static let protoMessageName: String = _protobuf_package + ".CatalogRequest"
-  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}library_id\0\u{1}after\0\u{1}filter\0\u{1}query\0\u{3}contents_id\0\u{1}offset\0\u{3}skip_stats\0\u{3}exact_series\0")
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}library_id\0\u{1}after\0\u{1}filter\0\u{1}query\0\u{3}contents_id\0\u{1}offset\0\u{3}skip_stats\0\u{3}exact_series\0\u{1}sort\0")
 
   mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -1987,6 +1990,7 @@ nonisolated extension Mymedia_V1_CatalogRequest: SwiftProtobuf.Message, SwiftPro
       case 6: try { try decoder.decodeSingularUInt32Field(value: &self.offset) }()
       case 7: try { try decoder.decodeSingularBoolField(value: &self.skipStats) }()
       case 8: try { try decoder.decodeSingularStringField(value: &self.exactSeries) }()
+      case 9: try { try decoder.decodeSingularStringField(value: &self.sort) }()
       default: break
       }
     }
@@ -2017,10 +2021,14 @@ nonisolated extension Mymedia_V1_CatalogRequest: SwiftProtobuf.Message, SwiftPro
     if !self.exactSeries.isEmpty {
       try visitor.visitSingularStringField(value: self.exactSeries, fieldNumber: 8)
     }
+    if !self.sort.isEmpty {
+      try visitor.visitSingularStringField(value: self.sort, fieldNumber: 9)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
   static func ==(lhs: Mymedia_V1_CatalogRequest, rhs: Mymedia_V1_CatalogRequest) -> Bool {
+    if lhs.sort != rhs.sort {return false}
     if lhs.skipStats != rhs.skipStats {return false}
     if lhs.exactSeries != rhs.exactSeries {return false}
     if lhs.contentsID != rhs.contentsID {return false}
