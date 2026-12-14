@@ -40,6 +40,7 @@ async fn rejects_invalid_and_truncated_mp4_initialization_boxes() {
 async fn subtitle_headers_distinguish_bitmap_styled_text_and_unavailable_tracks() {
     use axum::http::{StatusCode, header};
     let session = super::Session {
+        sidecars: Vec::new(),
         id: String::new(),
         path: String::new(),
         fp: String::new(),

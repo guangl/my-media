@@ -10,7 +10,9 @@ typealias WatchReply = Mymedia_V1_WatchStateResponse
 struct PlaybackClient: Sendable {
   let address: String
 
-  func start(_ id: String, engine: String, mode: String = "auto", audio: UInt32 = 0) async throws
+  func start(
+    _ id: String, engine: String, mode: String = "auto", audio: UInt32 = 0, download: Bool = false
+  ) async throws
     -> SessionInfo
   {
     _ = try StatusClient.client(address)
@@ -21,6 +23,7 @@ struct PlaybackClient: Sendable {
     var request = Mymedia_V1_PlaybackRequest()
     request.itemID = id
     request.player = engine
+    request.download = download
     request.mode = mode
     request.audio = audio
     #if os(iOS)

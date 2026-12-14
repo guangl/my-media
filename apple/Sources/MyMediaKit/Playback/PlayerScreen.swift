@@ -143,7 +143,10 @@ struct PlayerScreen: View {
           Image(decorative: image, scale: 1).resizable().scaledToFit()
         }
       #endif
-      if player.engine == "apple", let info = player.info,
+      if let local = player.offline, let index = local.externalIndex(player.subtitle) {
+        OfflineCaptions(local: local, index: index, time: player.current).id(
+          local.session.session + player.subtitle)
+      } else if player.engine == "apple", let info = player.info,
         let track = Int(player.subtitle), track > 0, let url = try? client.mediaURL(info)
       {
         SubtitleOverlay(url: url, track: track - 1, time: player.current, native: player.native)

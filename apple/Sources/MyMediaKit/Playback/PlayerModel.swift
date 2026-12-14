@@ -7,6 +7,8 @@ import SwiftUI
 @MainActor @Observable
 final class PlayerModel {
   let client: PlaybackClient
+  let downloads: DownloadStore?
+  var offline: OfflinePlayback?
   let marks = BookmarkStore()
   var loop = SegmentLoop()
   let native = AVPlayer()
@@ -36,7 +38,7 @@ final class PlayerModel {
   var ended = false
   private var clipID = ""
   private var pendingSeek = PendingSeek()
-  private var audioTask: Task<Void, Never>?
+  var audioTask: Task<Void, Never>?
   var switchingAudio = false
   var trackError = ""
   private var sequence: UInt32 = 0
@@ -50,13 +52,16 @@ final class PlayerModel {
   private var lastTime = 0.0
   private var finished = false
   private var ready = false
-  private var warmTask: Task<Void, Never>?
-  private var nextID = ""
-  private var warm: PlayerModel?
-  private var cap: Int { max(16, limit) }
+  var warmTask: Task<Void, Never>?
+  var nextID = ""
+  var warm: PlayerModel?
+  var cap: Int { max(16, limit) }
   private var effectiveRate: Float { paused ? 0 : Float(actualSpeed) }
 
-  init(client: PlaybackClient) { self.client = client }
+  init(client: PlaybackClient, downloads: DownloadStore? = DownloadStore.shared) {
+    self.client = client
+    self.downloads = downloads
+  }
 
   func open(_ clip: Clip, mode: String = "auto", preload: Bool = false, fromStart: Bool = false)
     async
@@ -69,8 +74,15 @@ final class PlayerModel {
       if mpv != nil { engine = "mpv" }
     #endif
     do {
-      await ProgressJournal.shared.flush(client)
       let start = Date()
+      if let local = OfflinePlayback(
+        store: downloads, client: client, clip: clip, native: engine == "apple")
+      {
+        offline = local
+        try begin(local.session, fromStart: fromStart)
+        return
+      }
+      await ProgressJournal.shared.flush(client)
       var result = try await client.start(clip.id, engine: engine, mode: mode)
       if engine == "apple", let selected = UInt32(result.audio), selected > 1,
         selected <= result.tracks.filter({ $0.hasPrefix("audio") }).count
@@ -84,23 +96,23 @@ final class PlayerModel {
         return
       }
       latency = Date().timeIntervalSince(start) * 1000
-      info = result
-      speed = result.speed
-      audio = result.audio.isEmpty ? "auto" : result.audio
-      subtitle = result.subtitle.isEmpty ? "auto" : result.subtitle
-      current = Self.startPosition(
-        result.position, back: UserDefaults.standard.integer(forKey: "resumeBack"),
-        fromStart: fromStart)
-      try load(result)
+      try begin(result, fromStart: fromStart)
     } catch { self.error = error.localizedDescription }
   }
 
-  static func startPosition(_ position: Double, back: Int, fromStart: Bool) -> Double {
-    fromStart ? 0 : max(0, position - Double(max(0, back)))
+  private func begin(_ result: SessionInfo, fromStart: Bool) throws {
+    info = result
+    speed = result.speed
+    audio = result.audio.isEmpty ? "auto" : result.audio
+    subtitle = result.subtitle.isEmpty ? "auto" : result.subtitle
+    current = Self.startPosition(
+      result.position, back: UserDefaults.standard.integer(forKey: "resumeBack"),
+      fromStart: fromStart)
+    try load(result)
   }
 
   private func load(_ result: SessionInfo) throws {
-    let url = try client.mediaURL(result)
+    let url = try offline?.file ?? client.mediaURL(result)
     lastMotion = Date()
     ready = false
     #if os(macOS)
@@ -113,7 +125,7 @@ final class PlayerModel {
         mpv.set("cache-secs", String(policy.forwardSeconds))
         mpv.set("speed", String(actualSpeed))
         mpv.set("aid", audio)
-        mpv.set("sid", subtitle)
+        mpv.set("sid", offline?.externalIndex(subtitle) == nil ? subtitle : "no")
         mpv.set("pause", paused ? "yes" : "no")
         try mpv.load(url, start: current)
         return
@@ -200,6 +212,7 @@ final class PlayerModel {
     req.subtitle = subtitle
     let percent = UserDefaults.standard.integer(forKey: "completePercent")
     req.watched = ended || current / info.duration * 100 >= Double(percent == 0 ? 95 : percent)
+    offline?.checkpoint(&req)
     ProgressJournal.shared.record(req, for: client.address)
     lastSample = Date()
     Task {
@@ -220,36 +233,13 @@ final class PlayerModel {
       mpv = nil
       image = nil
     #endif
-    if let info { Task { await client.close(info.session) } }
+    if let offline {
+      offline.finish()
+    } else if let info {
+      Task { await client.close(info.session) }
+    }
   }
 
-  func endPreload() {
-    warmTask?.cancel()
-    warmTask = nil
-    warm?.close()
-    warm = nil
-    nextID = ""
-  }
-  func take(_ id: String) -> PlayerModel? {
-    guard id == nextID, let warm, warm.error.isEmpty, warm.info != nil else { return nil }
-    self.warm = nil
-    nextID = ""
-    warm.pause(false)
-    return warm
-  }
-  func prefetch(_ clip: Clip?) {
-    guard !paused, loop.end == nil, let clip, let info else { return }
-    guard policy.canPreload(remaining: info.duration - current, buffer: buffer), !waiting else {
-      if waiting || buffer < 1 && info.duration - current > 2 { endPreload() }
-      return
-    }
-    guard warmTask == nil else { return }
-    let next = PlayerModel(client: client)
-    next.limit = min(32, cap)
-    nextID = clip.id
-    warm = next
-    warmTask = Task { await next.open(clip, preload: true) }
-  }
 }
 
 extension PlayerModel {
@@ -344,6 +334,13 @@ extension PlayerModel {
   }
 
   func track(_ kind: String, value: String) {
+    if kind == "sid", offline?.externalIndex(value) != nil {
+      subtitle = value
+      #if os(macOS)
+        mpv?.set("sid", "no")
+      #endif
+      return
+    }
     #if os(macOS)
       if let mpv {
         if kind == "aid" { audio = value } else { subtitle = value }
@@ -362,6 +359,14 @@ extension PlayerModel {
       native.isMuted = value == "no"
       return
     }
+    if offline != nil {
+      selectLocalAudio(value)
+      return
+    }
+    switchOnlineAudio(value)
+  }
+
+  private func switchOnlineAudio(_ value: String) {
     let selected = UInt32(value) ?? 1
     guard selected > 0, let old = info else { return }
     switchingAudio = true

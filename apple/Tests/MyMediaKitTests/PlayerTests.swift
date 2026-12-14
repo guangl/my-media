@@ -168,7 +168,7 @@
     try #require(!model.switchingAudio)
   }
 
-  @MainActor private func render(_ view: some View, snapshot: String? = nil) async throws {
+  @MainActor func render(_ view: some View, snapshot: String? = nil) async throws {
     let host = NSHostingView(rootView: view.frame(width: 960, height: 800))
     host.frame = NSRect(x: 0, y: 0, width: 960, height: 800)
     let window = NSWindow(

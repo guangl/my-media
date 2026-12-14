@@ -254,6 +254,7 @@ message Candidate {
 message CandidatesResponse { repeated Candidate matches = 1; }
 
 message PlaybackRequest {
+  bool download = 6;
   string item_id = 1;
   string player = 2;
   string device = 3;
@@ -261,6 +262,7 @@ message PlaybackRequest {
   uint32 audio = 5;
 }
 message PlaybackResponse {
+  repeated string sidecars = 14;
   string session = 1;
   string url = 2;
   string mode = 3;
@@ -280,6 +282,9 @@ message Chapter {
   string title = 2;
 }
 message WatchStateRequest {
+  // For offline viewing, identify the original download and actual viewing time.
+  string offline_source = 17;
+  double offline_started = 18;
   string action = 1;
   string item_id = 2;
   string session = 3;

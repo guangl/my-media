@@ -1,0 +1,140 @@
+import Foundation
+import Testing
+
+@testable import MyMediaKit
+
+@Test @MainActor func downloadVersionChoicesAndSubtitleFormats() throws {
+  var primary = Clip()
+  primary.id = "one"
+  primary.path = "first.mp4"
+  primary.season = "1"
+  primary.episode = "1"
+  primary.playable = true
+  var alternate = primary
+  alternate.id = "two"
+  var second = primary
+  second.id = "three"
+  second.episode = "2"
+  let rows = [primary, alternate, second]
+  #expect(DownloadSelection.versions(rows, preferred: alternate) == Set(["two", "three"]))
+  let ass = "Dialogue: 0,0:00:01.20,0:00:04.25,Default,,0,0,0,,{\\i1}第一行\\N第二行"
+  let parsed = try OfflinePlayback.decode(Data(ass.utf8), name: "字幕.ass")
+  #expect(parsed.text(at: 2) == "第一行\n第二行")
+  #expect(parsed.text(at: 6).isEmpty)
+  #expect(throws: URLError.self) { try OfflinePlayback.decode(Data([255]), name: "bad.vtt") }
+}
+
+@Test @MainActor func localDownloadIsolationAndPause() async throws {
+  let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: root) }
+  var clip = Clip()
+  clip.id = "abc"
+  clip.title = "电影测试"
+  clip.playable = true
+  clip.path = "abc.mp4"
+  let store = try DownloadStore(directory: root)
+  let row = try store.entry("a", clip: clip)
+  #expect(try store.entry("a", clip: clip).key == row.key)
+  #expect(try store.rows("b").isEmpty)
+  #expect(try store.rows("a", search: "电影").count == 1)
+  #expect(try store.rows("a", offset: 50).isEmpty)
+  #expect(try store.rows("a", search: "错").isEmpty)
+  store.enqueue([clip, clip], server: "a")
+  #expect(store.active == row.key)
+  #expect(throws: URLError.self) { try store.remove(row) }
+  store.pause(row)
+  for _ in 0..<40 where store.active != nil { try await Task.sleep(for: .milliseconds(10)) }
+  #expect(!row.queued && store.active == nil)
+  #expect(store.localFile(row) == nil)
+  try store.remove(row)
+  #expect(try store.rows("a").isEmpty)
+  clip.path = "invalid.txt"
+  #expect(throws: URLError.self) { try store.entry("a", clip: clip) }
+}
+
+#if os(macOS)
+  @Test(.enabled(if: ProcessInfo.processInfo.environment["MYMEDIA_PLAYBACK_URL"] != nil))
+  @MainActor func downloadResumeAndOfflinePlayback() async throws {
+    let env = ProcessInfo.processInfo.environment
+    let address = try #require(env["MYMEDIA_PLAYBACK_URL"])
+    let item = try #require(env["MYMEDIA_ITEM"])
+    let library = try #require(env["MYMEDIA_LIBRARY"])
+    let request = CatalogQuery(library: library, search: "", filter: "").request(after: "")
+    let page = try await StatusClient.client(address).catalog(request: request).result.get()
+    let clip = try #require(page.items.first { $0.id == item })
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    do {
+      let store = try DownloadStore(directory: directory, chunk: 4096)
+      let row = try store.entry(address, clip: clip)
+      try await store.transfer(row, limit: 1)
+      #expect(row.received == 4096 && !row.ready)
+      let handle = try FileHandle(forWritingTo: row.file(in: directory))
+      try handle.seekToEnd()
+      try handle.write(contentsOf: Data([1, 2, 3]))
+      try handle.close()
+    }
+    let store = try DownloadStore(directory: directory, chunk: 65536)
+    let row = try #require(try store.lookup(address, item: item))
+    #expect(row.received == 4096)
+    try await store.transfer(row, limit: 1)
+    #expect(row.received == 4096 + 65536)
+    row.tag = "old"
+    try await store.transfer(row, limit: 1)
+    #expect(row.received == 65536)
+    store.enqueue([clip], server: address)
+    for _ in 0..<300 where store.active != nil { try await Task.sleep(for: .milliseconds(50)) }
+    let file = try #require(store.localFile(row))
+    #expect(try Data(contentsOf: file) == Data(contentsOf: URL(fileURLWithPath: clip.path)))
+    #expect(row.clip?.title == clip.title)
+    let client = PlaybackClient(address: address)
+    try await render(DownloadSelection(clip: clip, episodes: page.items, submit: { _ in }))
+    try await render(DownloadsView(client: client, store: store))
+    try await verifyOffline(store, row, clip)
+    try store.remove(row)
+    #expect(!FileManager.default.fileExists(atPath: file.path))
+    #expect(FileManager.default.fileExists(atPath: clip.path))
+  }
+
+  @MainActor private func verifyOffline(_ store: DownloadStore, _ row: OfflineCopy, _ clip: Clip)
+    async throws
+  {
+    let server = row.server
+    let offline = "http://127.0.0.1:1/" + UUID().uuidString
+    row.server = offline
+    store.persist()
+    let client = PlaybackClient(address: offline)
+    let player = PlayerModel(client: client, downloads: store)
+    defer { player.close() }
+    await player.open(clip, preload: true, fromStart: true)
+    let copy = try #require(player.offline)
+    let index = try #require(copy.externalIndex(player.subtitle))
+    #expect(try copy.subtitleWindow(index).text(at: 2) == "字幕测试")
+    #expect(throws: URLError.self) { try store.remove(row) }
+    try await render(OfflineCaptions(local: copy, index: index, time: 2))
+    player.track("sid", value: player.subtitle)
+    player.setVolume(0)
+    player.pause(false)
+    for _ in 0..<120 where player.current < 0.6 {
+      player.draw()
+      player.tick()
+      try await Task.sleep(for: .milliseconds(30))
+    }
+    player.pause(true)
+    try #require(player.current > 0.4)
+    player.close()
+    let journal = ProgressJournal.shared
+    let bytes = try #require(journal.pending(offline)[copy.session.session])
+    let progress = try WatchRequest(serializedBytes: bytes)
+    #expect(progress.offlineSource == row.info?.session)
+    #expect(progress.position == row.position)
+    let live = PlaybackClient(address: server)
+    journal.record(progress, for: server)
+    await journal.flush(live)
+    let records = try await live.records("history", item: clip.id)
+    #expect(records.records.contains { $0.session == progress.session })
+    let replay = try await live.watch(progress)
+    #expect(replay.affected == 0)
+    UserDefaults.standard.removeObject(forKey: "MyMedia.pending." + offline)
+  }
+#endif

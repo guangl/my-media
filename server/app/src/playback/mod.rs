@@ -1,3 +1,4 @@
+mod downloads;
 pub(crate) mod matroska;
 mod subtitles;
 use crate::{
@@ -47,6 +48,7 @@ struct Session {
     mode: String,
     audio: usize,
     subtitles: Vec<String>,
+    sidecars: Vec<std::path::PathBuf>,
     duration: f64,
     fmp4: bool,
     points: Vec<f64>,
@@ -253,6 +255,9 @@ pub async fn start(pool: &db::Db, r: PlaybackRequest) -> Result<PlaybackResponse
         _ if !direct || r.audio != 0 => ("remux", "容器不兼容，保留原始音视频流"),
         _ => ("direct", "设备支持原容器和编码"),
     };
+    if r.download && (mode != "direct" || (r.player == "apple" && (!direct || !compatible))) {
+        return Err(invalid("此版本无法在设备上离线直放，请选择兼容版本"));
+    }
     if !native && (mode != "direct" || r.player == "apple") {
         return Err(invalid("请使用支持原始视频编码的客户端，服务端不转码视频"));
     }
@@ -285,7 +290,17 @@ pub async fn start(pool: &db::Db, r: PlaybackRequest) -> Result<PlaybackResponse
             "index.m3u8"
         }
     );
+    let sidecars = if r.download {
+        downloads::discover(&path).await
+    } else {
+        Vec::new()
+    };
+    let names = sidecars
+        .iter()
+        .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
+        .collect();
     let session = Session {
+        sidecars,
         id: id.clone(),
         path,
         fp,
@@ -326,6 +341,7 @@ pub async fn start(pool: &db::Db, r: PlaybackRequest) -> Result<PlaybackResponse
         .filter(|v| v.is_finite() && *v > 0.)
         .unwrap_or(24.);
     Ok(PlaybackResponse {
+        sidecars: names,
         session: id,
         url,
         mode: mode.into(),
@@ -378,6 +394,9 @@ pub async fn deliver(Path((token, resource)): Path<(String, String)>, req: Reque
     }
     let head = req.method() == Method::HEAD;
     let mut reply = match resource.as_str() {
+        _ if let Some(key) = resource.strip_prefix("sidecar-") => {
+            downloads::deliver(&session, key, head).await?
+        }
         _ if let Some(key) = resource.strip_prefix("sub-") => {
             subtitles::deliver(&session, key, head).await?
         }
@@ -429,6 +448,13 @@ async fn original(s: &Session, req: Request) -> Http {
         return Err(StatusCode::GONE);
     }
     let size = m.len();
+    let etag = format!("\"{}\"", blake3::hash(s.fp.as_bytes()).to_hex());
+    if let Some(expected) = req.headers().get(header::IF_MATCH)
+        && expected != "*"
+        && expected != etag.as_str()
+    {
+        return Err(StatusCode::PRECONDITION_FAILED);
+    }
     let mime = match std::path::Path::new(&s.path)
         .extension()
         .unwrap_or_default()
@@ -443,6 +469,7 @@ async fn original(s: &Session, req: Request) -> Http {
     };
     let mut builder = axum::http::Response::builder()
         .header(header::ACCEPT_RANGES, "bytes")
+        .header(header::ETAG, etag)
         .header(header::CONTENT_TYPE, mime);
     let len = if let Some(bytes) = req.headers().get(header::RANGE) {
         let Some((start, end)) = bytes.to_str().ok().and_then(|v| range(v, size)) else {

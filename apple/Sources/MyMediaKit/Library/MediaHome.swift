@@ -17,6 +17,7 @@ public struct MediaHome: View {
   @State private var connecting = true
   @State private var showHistory = false
   @State private var showBookmarks = false
+  @State private var downloads = false
   public init(address: String) { client = PlaybackClient(address: address) }
   public var body: some View {
     #if os(iOS) && DEBUG
@@ -57,8 +58,16 @@ public struct MediaHome: View {
             connecting = true
             refreshID = UUID()
           }
+          Button("本机下载", systemImage: "arrow.down.circle") { downloads = true }
           Button("所有书签", systemImage: "bookmark") { showBookmarks = true }
           Button("观看历史", systemImage: "clock.arrow.circlepath") { showHistory = true }
+        }
+        .sheet(isPresented: $downloads) {
+          if let store = DownloadStore.shared {
+            DownloadsView(client: client, store: store)
+          } else {
+            Text("无法打开下载目录")
+          }
         }
         .sheet(isPresented: $showBookmarks) { BookmarkLibrary(client: client) }
         .sheet(isPresented: $showHistory) { HistoryView(client: client) }
@@ -80,6 +89,7 @@ public struct MediaHome: View {
         .onAppear { recent = searches.values }
         .task(id: refreshID) { await connect() }
     }.task {
+      DownloadStore.shared?.resumeQueue()
       while !Task.isCancelled {
         await ProgressJournal.shared.flush(client)
         await BookmarkJournal.shared.flush(client)
@@ -242,6 +252,7 @@ struct ClipDetail: View {
             showing = true
           }.disabled(!item.playable)
         }
+        DownloadButton(client: client, clip: item, episodes: episodes)
         Menu("标记观看状态") {
           ForEach(["item", "season", "before", "series"], id: \.self) { scope in
             Menu(["item": "当前条目", "season": "本季", "before": "之前的集", "series": "整部作品"][scope] ?? "")

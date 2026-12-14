@@ -24,7 +24,7 @@ MyMedia 现阶段专注家庭局域网内的影视管理与播放，以 Emby Ser
 | [server](server) | Rust、Tokio、Diesel 和 diesel-async。复用 Mac mini 上的 PostgreSQL，持久化任务与变更事件。使用 FFprobe 检查媒体，FFmpeg 和 libvips 生成缩略图。内嵌 Tantivy 支持库内和跨库中文与拼音搜索 |
 | [contracts](contracts) | ConnectRPC 与 Protobuf 统一三端接口，任务进度使用服务端流 |
 | [web](web) | Bun、TypeScript、React、Mantine、TanStack Router 和 Query。只提供管理后台 |
-| [apple](apple) | SwiftUI 原生客户端。Mac 可用 libmpv，系统播放器使用 AVPlayer |
+| [apple](apple) | SwiftUI 原生客户端，支持[下载与本地播放](apple/Sources/MyMediaKit/Downloads)。Mac 可用 libmpv，系统播放器使用 AVPlayer |
 | [deploy](deploy) | NAS Docker 部署，Prometheus 与 Grafana 监控。Redis 为可选缓存，默认关闭 |
 
 ### 源码导航
@@ -143,7 +143,7 @@ uv run --no-project --with docker python tests/release.py
 ```sh
 export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
 swiftlint lint --strict
-xcrun swift-format lint --strict --recursive Sources/MyMedia Sources/MyMediaKit/{Library,Playback,Status,Tasks} Tests
+xcrun swift-format lint --strict --recursive Sources/MyMedia Sources/MyMediaKit/{Downloads,Library,Playback,Status,Tasks} Tests
 xcrun xcodebuild -project Phone/MyMedia.xcodeproj -scheme MyMediaPhone -destination 'generic/platform=iOS' -disableAutomaticPackageResolution CODE_SIGNING_ALLOWED=NO build
 ```
 

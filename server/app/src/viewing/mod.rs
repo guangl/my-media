@@ -46,6 +46,35 @@ pub async fn handle(pool: &db::Db, r: WatchStateRequest) -> Result<WatchStateRes
             {
                 return Err(invalid("无效的播放位置、时长或速度"));
             }
+            if !r.offline_source.is_empty() {
+                if !r.offline_started.is_finite()
+                    || r.offline_started <= 0.0
+                    || r.session == r.offline_source
+                {
+                    return Err(invalid("离线观看时间或会话无效"));
+                }
+                // Derive the file and cut from the server's original session. A replay
+                // can only update the same offline session, never an unrelated one.
+                let created = sql_query(
+                    "INSERT INTO mymedia.play_session AS p
+                    (id,file_id,item_id,device,duration,watch_key,started_at)
+                    SELECT $1::uuid,file_id,item_id,device,duration,watch_key,to_timestamp($3)
+                    FROM mymedia.play_session WHERE id=$2::uuid AND item_id=$4::uuid
+                    AND to_timestamp($3) <= now()+interval '5 minutes'
+                    ON CONFLICT(id) DO UPDATE SET id=p.id
+                    WHERE p.item_id=excluded.item_id AND p.started_at=excluded.started_at",
+                )
+                .bind::<Text, _>(&r.session)
+                .bind::<Text, _>(&r.offline_source)
+                .bind::<Double, _>(r.offline_started)
+                .bind::<Text, _>(&r.item_id)
+                .execute(&mut c)
+                .await
+                .map_err(offline)?;
+                if created == 0 {
+                    return Err(invalid("离线播放来源或会话无效"));
+                }
+            }
             // One cumulative snapshot per session. Delayed retries may complete
             // older history entries but never replace a newer session's resume.
             let out=sql_query("WITH saved AS (

@@ -149,6 +149,22 @@ with (
             {"action": "unknown"},
         ]:
             api("WatchState", bad, 400)
+        caption = video.with_suffix(".zh.srt")
+        caption.write_bytes(captions.read_bytes())
+        link = video.with_suffix(".link.srt")
+        link.symlink_to(captions)
+        bundle = api("Playback", dict(itemId=ids[video], player="apple", download=True, mode="direct"))
+        assert bundle["sidecars"] == [caption.name]
+        base_url = api.base + bundle["url"].rsplit("/", 1)[0]
+        assert fetch(base_url+"/sidecar-0") == caption.read_bytes()
+        fetch(base_url+"/sidecar-1", expected=404)
+        caption.unlink()
+        caption.symlink_to(captions)
+        fetch(base_url+"/sidecar-0", expected=410)
+        caption.unlink()
+        link.unlink()
+        caption.write_bytes(captions.read_bytes())
+        api("Playback", dict(itemId=ids[alt], player="apple", download=True, mode="direct"), 400)
         a = start(video)
         assert a["mode"] == "direct" and len(a["chapters"]) == 2 and a["speed"] == 1, a
         data = video.read_bytes()
@@ -167,6 +183,16 @@ with (
         assert fetch(route) == data
         with urlopen(Request(route, method="HEAD")) as head:
             assert int(head.headers["Content-Length"]) == len(data) and not head.read()
+            etag = head.headers["ETag"]
+        assert len(etag) == 66 and etag.startswith('"')
+        with urlopen(Request(route, headers={"If-Match": etag, "Range": "bytes=5-19"})) as chunk:
+            assert chunk.status == 206 and chunk.headers["ETag"] == etag
+            assert chunk.read() == data[5:20]
+        try:
+            urlopen(Request(route, headers={"If-Match": '"changed"', "Range": "bytes=5-19"}))
+            raise AssertionError("stale download version accepted")
+        except HTTPError as error:
+            assert error.code == 412
         fetch(route.rsplit("/", 1)[0] + "/unknown", expected=404)
         fetch(route, str(len(data)) + "-", 416)
         assert fetch(route.rsplit("/", 1)[0] + "/4.jpg").startswith(b"\xff\xd8")
@@ -311,6 +337,15 @@ with (
             )["affected"]
             == 2
         )
+        offline = dict(session="189ef167-642c-4fe5-9bdd-9945c86c09a4",
+                       itemId=ids[video], offlineSource=bundle["session"],
+                       offlineStarted=time.time()-7200, elapsed=5, position=5, sequence=1)
+        assert state("progress", **offline)["affected"] == 1
+        assert not state("progress", **offline).get("affected")
+        assert state("history", itemId=ids[video])["records"][-1]["session"] == offline["session"]
+        assert not state("resume", itemId=ids[video])["records"][0].get("position")
+        api("WatchState", dict(offline, action="progress", itemId=ids[cut]), 400)
+        api("WatchState", dict(offline, action="progress", offlineStarted=time.time()+600), 400)
         if os.getenv("MYMEDIA_PLAYBACK_BENCH"):
 
             def measure(offset):

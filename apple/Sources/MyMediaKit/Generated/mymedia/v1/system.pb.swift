@@ -825,6 +825,8 @@ nonisolated struct Mymedia_V1_PlaybackRequest: Sendable {
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
+  var download: Bool = false
+
   var itemID: String = String()
 
   var player: String = String()
@@ -844,6 +846,8 @@ nonisolated struct Mymedia_V1_PlaybackResponse: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
+
+  var sidecars: [String] = []
 
   var session: String = String()
 
@@ -894,6 +898,17 @@ nonisolated struct Mymedia_V1_WatchStateRequest: @unchecked Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
+
+  /// For offline viewing, identify the original download and actual viewing time.
+  var offlineSource: String {
+    get {_storage._offlineSource}
+    set {_uniqueStorage()._offlineSource = newValue}
+  }
+
+  var offlineStarted: Double {
+    get {_storage._offlineStarted}
+    set {_uniqueStorage()._offlineStarted = newValue}
+  }
 
   var action: String {
     get {_storage._action}
@@ -2926,7 +2941,7 @@ nonisolated extension Mymedia_V1_CandidatesResponse: SwiftProtobuf.Message, Swif
 
 nonisolated extension Mymedia_V1_PlaybackRequest: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   static let protoMessageName: String = _protobuf_package + ".PlaybackRequest"
-  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}item_id\0\u{1}player\0\u{1}device\0\u{1}mode\0\u{1}audio\0")
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}item_id\0\u{1}player\0\u{1}device\0\u{1}mode\0\u{1}audio\0\u{1}download\0")
 
   mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -2939,6 +2954,7 @@ nonisolated extension Mymedia_V1_PlaybackRequest: SwiftProtobuf.Message, SwiftPr
       case 3: try { try decoder.decodeSingularStringField(value: &self.device) }()
       case 4: try { try decoder.decodeSingularStringField(value: &self.mode) }()
       case 5: try { try decoder.decodeSingularUInt32Field(value: &self.audio) }()
+      case 6: try { try decoder.decodeSingularBoolField(value: &self.download) }()
       default: break
       }
     }
@@ -2960,10 +2976,14 @@ nonisolated extension Mymedia_V1_PlaybackRequest: SwiftProtobuf.Message, SwiftPr
     if self.audio != 0 {
       try visitor.visitSingularUInt32Field(value: self.audio, fieldNumber: 5)
     }
+    if self.download != false {
+      try visitor.visitSingularBoolField(value: self.download, fieldNumber: 6)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
   static func ==(lhs: Mymedia_V1_PlaybackRequest, rhs: Mymedia_V1_PlaybackRequest) -> Bool {
+    if lhs.download != rhs.download {return false}
     if lhs.itemID != rhs.itemID {return false}
     if lhs.player != rhs.player {return false}
     if lhs.device != rhs.device {return false}
@@ -2976,7 +2996,7 @@ nonisolated extension Mymedia_V1_PlaybackRequest: SwiftProtobuf.Message, SwiftPr
 
 nonisolated extension Mymedia_V1_PlaybackResponse: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   static let protoMessageName: String = _protobuf_package + ".PlaybackResponse"
-  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}session\0\u{1}url\0\u{1}mode\0\u{1}reason\0\u{1}duration\0\u{1}position\0\u{1}chapters\0\u{1}tracks\0\u{1}bitrate\0\u{1}fps\0\u{1}speed\0\u{1}audio\0\u{1}subtitle\0")
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}session\0\u{1}url\0\u{1}mode\0\u{1}reason\0\u{1}duration\0\u{1}position\0\u{1}chapters\0\u{1}tracks\0\u{1}bitrate\0\u{1}fps\0\u{1}speed\0\u{1}audio\0\u{1}subtitle\0\u{1}sidecars\0")
 
   mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -2997,6 +3017,7 @@ nonisolated extension Mymedia_V1_PlaybackResponse: SwiftProtobuf.Message, SwiftP
       case 11: try { try decoder.decodeSingularDoubleField(value: &self.speed) }()
       case 12: try { try decoder.decodeSingularStringField(value: &self.audio) }()
       case 13: try { try decoder.decodeSingularStringField(value: &self.subtitle) }()
+      case 14: try { try decoder.decodeRepeatedStringField(value: &self.sidecars) }()
       default: break
       }
     }
@@ -3042,10 +3063,14 @@ nonisolated extension Mymedia_V1_PlaybackResponse: SwiftProtobuf.Message, SwiftP
     if !self.subtitle.isEmpty {
       try visitor.visitSingularStringField(value: self.subtitle, fieldNumber: 13)
     }
+    if !self.sidecars.isEmpty {
+      try visitor.visitRepeatedStringField(value: self.sidecars, fieldNumber: 14)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
   static func ==(lhs: Mymedia_V1_PlaybackResponse, rhs: Mymedia_V1_PlaybackResponse) -> Bool {
+    if lhs.sidecars != rhs.sidecars {return false}
     if lhs.session != rhs.session {return false}
     if lhs.url != rhs.url {return false}
     if lhs.mode != rhs.mode {return false}
@@ -3101,9 +3126,11 @@ nonisolated extension Mymedia_V1_Chapter: SwiftProtobuf.Message, SwiftProtobuf._
 
 nonisolated extension Mymedia_V1_WatchStateRequest: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   static let protoMessageName: String = _protobuf_package + ".WatchStateRequest"
-  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}action\0\u{3}item_id\0\u{1}session\0\u{1}sequence\0\u{1}position\0\u{1}elapsed\0\u{1}watched\0\u{1}scope\0\u{1}speed\0\u{1}audio\0\u{1}subtitle\0\u{1}sessions\0\u{1}after\0\u{1}bookmark\0\u{3}history_from\0\u{3}history_until\0")
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}action\0\u{3}item_id\0\u{1}session\0\u{1}sequence\0\u{1}position\0\u{1}elapsed\0\u{1}watched\0\u{1}scope\0\u{1}speed\0\u{1}audio\0\u{1}subtitle\0\u{1}sessions\0\u{1}after\0\u{1}bookmark\0\u{3}history_from\0\u{3}history_until\0\u{3}offline_source\0\u{3}offline_started\0")
 
   fileprivate class _StorageClass {
+    var _offlineSource: String = String()
+    var _offlineStarted: Double = 0
     var _action: String = String()
     var _itemID: String = String()
     var _session: String = String()
@@ -3130,6 +3157,8 @@ nonisolated extension Mymedia_V1_WatchStateRequest: SwiftProtobuf.Message, Swift
     private init() {}
 
     init(copying source: _StorageClass) {
+      _offlineSource = source._offlineSource
+      _offlineStarted = source._offlineStarted
       _action = source._action
       _itemID = source._itemID
       _session = source._session
@@ -3180,6 +3209,8 @@ nonisolated extension Mymedia_V1_WatchStateRequest: SwiftProtobuf.Message, Swift
         case 14: try { try decoder.decodeSingularMessageField(value: &_storage._bookmark) }()
         case 15: try { try decoder.decodeSingularDoubleField(value: &_storage._historyFrom) }()
         case 16: try { try decoder.decodeSingularDoubleField(value: &_storage._historyUntil) }()
+        case 17: try { try decoder.decodeSingularStringField(value: &_storage._offlineSource) }()
+        case 18: try { try decoder.decodeSingularDoubleField(value: &_storage._offlineStarted) }()
         default: break
         }
       }
@@ -3240,6 +3271,12 @@ nonisolated extension Mymedia_V1_WatchStateRequest: SwiftProtobuf.Message, Swift
       if _storage._historyUntil.bitPattern != 0 {
         try visitor.visitSingularDoubleField(value: _storage._historyUntil, fieldNumber: 16)
       }
+      if !_storage._offlineSource.isEmpty {
+        try visitor.visitSingularStringField(value: _storage._offlineSource, fieldNumber: 17)
+      }
+      if _storage._offlineStarted.bitPattern != 0 {
+        try visitor.visitSingularDoubleField(value: _storage._offlineStarted, fieldNumber: 18)
+      }
     }
     try unknownFields.traverse(visitor: &visitor)
   }
@@ -3249,6 +3286,8 @@ nonisolated extension Mymedia_V1_WatchStateRequest: SwiftProtobuf.Message, Swift
       let storagesAreEqual: Bool = withExtendedLifetime((lhs._storage, rhs._storage)) { (_args: (_StorageClass, _StorageClass)) in
         let _storage = _args.0
         let rhs_storage = _args.1
+        if _storage._offlineSource != rhs_storage._offlineSource {return false}
+        if _storage._offlineStarted != rhs_storage._offlineStarted {return false}
         if _storage._action != rhs_storage._action {return false}
         if _storage._itemID != rhs_storage._itemID {return false}
         if _storage._session != rhs_storage._session {return false}

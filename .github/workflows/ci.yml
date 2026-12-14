@@ -70,7 +70,7 @@ jobs:
         run: |
           if ! command -v swiftlint >/dev/null; then brew install swiftlint; fi
           swiftlint lint --strict
-          xcrun swift-format lint --strict --recursive Sources/MyMedia Sources/MyMediaKit/{Library,Playback,Status,Tasks} Tests
+          xcrun swift-format lint --strict --recursive Sources/MyMedia Sources/MyMediaKit/{Downloads,Library,Playback,Status,Tasks} Tests
           xcodebuild -project Phone/MyMedia.xcodeproj -scheme MyMediaPhone -destination 'generic/platform=iOS' -disableAutomaticPackageResolution CODE_SIGNING_ALLOWED=NO build
       - name: Measure Apple coverage against disposable PostgreSQL
         id: measure

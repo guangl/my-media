@@ -1,0 +1,256 @@
+import Foundation
+import Observation
+import SwiftData
+import SwiftProtobuf
+
+@Model
+final class OfflineCopy {
+  #Index<OfflineCopy>([\.server, \.item], [\.server, \.title])
+  @Attribute(.unique) var key: UUID
+  var server: String
+  var item: String
+  var title: String
+  var suffix: String
+  var tag = ""
+  var size: Int64 = 0
+  var received: Int64 = 0
+  var queued = false
+  var problem = ""
+  var metadata = Data()
+  var playback = Data()
+  @Attribute(.externalStorage) var poster: Data?
+  var clip: Clip? { try? Clip(serializedBytes: metadata) }
+  var info: SessionInfo? { try? SessionInfo(serializedBytes: playback) }
+  var watched = false
+  var position = 0.0
+  var duration = 0.0
+  var ready: Bool { size > 0 && received == size }
+
+  init(server: String, clip: Clip) {
+    key = UUID()
+    self.server = server
+    metadata = (try? clip.serializedData()) ?? Data()
+    item = clip.id
+    title = clip.display
+    suffix = URL(fileURLWithPath: clip.path).pathExtension.lowercased()
+  }
+
+  func file(in directory: URL) throws -> URL {
+    var formats = ["mov", "mp4", "m4v"]
+    #if os(macOS)
+      formats += ["mkv", "avi", "webm", "ts", "m2ts", "mpg", "mpeg", "flv", "wmv"]
+    #endif
+    guard formats.contains(suffix) else { throw URLError(.unsupportedURL) }
+    return directory.appending(path: key.uuidString + "." + suffix)
+  }
+}
+
+@MainActor @Observable
+final class DownloadStore {
+  static let shared = try? DownloadStore(
+    directory: URL.applicationSupportDirectory.appending(path: "MyMediaDownloads"))
+  let directory: URL
+  let context: ModelContext
+  private let chunk: Int64
+  private var task: Task<Void, Never>?
+  var playing = Set<UUID>()
+  var active: UUID?
+  var message = ""
+  var revision = 0
+  var bytesPerSecond = 0.0
+
+  init(directory: URL, chunk: Int64 = 4 << 20) throws {
+    guard chunk > 0 else { throw URLError(.badURL) }
+    self.directory = directory
+    self.chunk = chunk
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    var folder = directory
+    var values = URLResourceValues()
+    values.isExcludedFromBackup = true
+    try folder.setResourceValues(values)
+    let config = ModelConfiguration(
+      url: directory.appending(path: "downloads.store"), cloudKitDatabase: .none)
+    let container = try ModelContainer(for: OfflineCopy.self, configurations: config)
+    context = ModelContext(container)
+    context.autosaveEnabled = false
+  }
+
+  func rows(_ server: String, search: String = "", offset: Int = 0) throws -> [OfflineCopy] {
+    var request = FetchDescriptor<OfflineCopy>(
+      predicate: #Predicate {
+        $0.server == server && (search.isEmpty || $0.title.localizedStandardContains(search))
+      }, sortBy: [SortDescriptor(\.title), SortDescriptor(\.item)])
+    request.fetchLimit = 50
+    request.fetchOffset = offset
+    return try context.fetch(request)
+  }
+
+  func lookup(_ server: String, item: String) throws -> OfflineCopy? {
+    var request = FetchDescriptor<OfflineCopy>(
+      predicate: #Predicate {
+        $0.server == server && $0.item == item
+      })
+    request.fetchLimit = 1
+    return try context.fetch(request).first
+  }
+
+  func entry(_ server: String, clip: Clip) throws -> OfflineCopy {
+    if let existing = try lookup(server, item: clip.id) { return existing }
+    let row = OfflineCopy(server: server, clip: clip)
+    _ = try row.file(in: directory)
+    context.insert(row)
+    try context.save()
+    revision += 1
+    return row
+  }
+
+  func remove(_ row: OfflineCopy) throws {
+    guard active != row.key && !playing.contains(row.key) else {
+      throw URLError(.resourceUnavailable)
+    }
+    let file = try row.file(in: directory)
+    if FileManager.default.fileExists(atPath: file.path) {
+      try FileManager.default.removeItem(at: file)
+    }
+    for index in 0..<32 {
+      let subtitle = sidecar(row, index: index)
+      if FileManager.default.fileExists(atPath: subtitle.path) {
+        try FileManager.default.removeItem(at: subtitle)
+      }
+    }
+    context.delete(row)
+    try context.save()
+    revision += 1
+  }
+
+  func pause(_ row: OfflineCopy) {
+    row.queued = false
+    if row.key == active { task?.cancel() }
+    persist()
+  }
+
+  func persist() {
+    do { try context.save() } catch { message = "无法保存下载状态" }
+    revision += 1
+  }
+
+  func enqueue(_ clips: [Clip], server: String) {
+    var skipped = 0
+    for clip in clips where clip.playable {
+      do {
+        let row = try entry(server, clip: clip)
+        if !row.ready || localFile(row) == nil {
+          row.problem = ""
+          row.queued = true
+        }
+      } catch { skipped += 1 }
+    }
+    message = skipped == 0 ? "" : "已跳过 \(skipped) 个不兼容版本"
+    persist()
+    resumeQueue()
+  }
+
+  func resumeQueue() {
+    guard active == nil else { return }
+    var request = FetchDescriptor<OfflineCopy>(
+      predicate: #Predicate { $0.queued == true },
+      sortBy: [SortDescriptor(\.title), SortDescriptor(\.item)])
+    request.fetchLimit = 1
+    guard let row = try? context.fetch(request).first else { return }
+    active = row.key
+    bytesPerSecond = 0
+    task = Task {
+      defer {
+        active = nil
+        task = nil
+        row.queued = false
+        persist()
+        resumeQueue()
+      }
+      do {
+        try Task.checkCancellation()
+        try await transfer(row)
+      } catch {
+        row.problem = Task.isCancelled ? "" : "下载中断，请检查连接、可用空间和版本兼容性。"
+      }
+    }
+  }
+
+  func transfer(_ row: OfflineCopy, limit: Int = .max) async throws {
+    let client = PlaybackClient(address: row.server)
+    #if os(macOS)
+      let engine = "mpv"
+    #else
+      let engine = "apple"
+    #endif
+    let info = try await client.start(row.item, engine: engine, mode: "direct", download: true)
+    defer { Task { await client.close(info.session) } }
+    let url = try client.mediaURL(info)
+    var request = URLRequest(url: url)
+    request.httpMethod = "HEAD"
+    let (_, response) = try await URLSession.shared.data(for: request)
+    guard let head = response as? HTTPURLResponse, head.statusCode == 200,
+      let tag = head.value(forHTTPHeaderField: "ETag"), tag.hasPrefix("\""), tag.hasSuffix("\""),
+      head.expectedContentLength > 0
+    else { throw URLError(.badServerResponse) }
+    let size = head.expectedContentLength
+    let file = try row.file(in: directory)
+    let disk = try? file.resourceValues(forKeys: [
+      .fileSizeKey, .isSymbolicLinkKey, .isRegularFileKey,
+    ])
+    guard disk?.isSymbolicLink != true, disk?.isRegularFile != false else {
+      throw URLError(.badURL)
+    }
+    let present = Int64(disk?.fileSize ?? 0)
+    try Task.checkCancellation()
+    if tag != row.tag || row.size != size || present < row.received || row.received > size
+      || disk == nil
+    {
+      try Data().write(to: file, options: .atomic)
+      row.received = 0
+      row.tag = tag
+      row.size = size
+      row.position = info.position
+      row.duration = info.duration
+      row.watched = false
+      try context.save()
+    }
+    if let free = available, free < size - row.received { throw URLError(.cannotWriteToFile) }
+    try await companions(row, info: info, url: url)
+    try await writeChunks(row, file: file, url: url, limit: limit)
+  }
+
+  private func writeChunks(_ row: OfflineCopy, file: URL, url: URL, limit: Int) async throws {
+    let size = row.size
+    let tag = row.tag
+    let handle = try FileHandle(forWritingTo: file)
+    defer { try? handle.close() }
+    try handle.truncate(atOffset: UInt64(row.received))
+    try handle.seekToEnd()
+    let began = Date()
+    let initial = row.received
+    var remaining = limit
+    while row.received < size && remaining > 0 {
+      try Task.checkCancellation()
+      let end = row.received + min(size - row.received, chunk) - 1
+      var part = URLRequest(url: url)
+      part.setValue(tag, forHTTPHeaderField: "If-Match")
+      part.setValue("bytes=\(row.received)-\(end)", forHTTPHeaderField: "Range")
+      let (bytes, reply) = try await URLSession.shared.data(for: part)
+      guard let http = reply as? HTTPURLResponse, http.statusCode == 206,
+        http.value(forHTTPHeaderField: "ETag") == tag,
+        http.value(forHTTPHeaderField: "Content-Range") == "bytes \(row.received)-\(end)/\(size)",
+        bytes.count == end - row.received + 1
+      else { throw URLError(.badServerResponse) }
+      try Task.checkCancellation()
+      try handle.write(contentsOf: bytes)
+      try handle.synchronize()
+      row.received = end + 1
+      try context.save()
+      bytesPerSecond = Double(row.received - initial) / max(0.001, Date().timeIntervalSince(began))
+
+      remaining -= 1
+    }
+  }
+
+}
