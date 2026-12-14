@@ -35,6 +35,12 @@ import Testing
   #expect(window.image(at: 11.9) == nil)
   #expect(window.image(at: 12.6)?.width == 1)
   #expect(window.image(at: 13) == nil)
+  let animated = SubtitleWindow(start: 12, cues: [], frames: frames, fps: 8)
+  #expect(animated.image(at: 12.125)?.width == 1)
+  #expect(animated.image(at: 12.25) == nil)
+  let full = Array(repeating: png, count: 128).reduce(Data(), +)
+  #expect(try SubtitleWindow.splitPNG(full, limit: 128).count == 128)
+  #expect(throws: URLError.self) { try SubtitleWindow.splitPNG(full + png, limit: 128) }
   #expect(throws: URLError.self) { try SubtitleWindow.splitPNG(png.dropLast()) }
   #expect(throws: URLError.self) {
     try SubtitleWindow.splitPNG(Array(repeating: png, count: 33).reduce(Data(), +))

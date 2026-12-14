@@ -1,4 +1,4 @@
-mod matroska;
+pub(crate) mod matroska;
 mod subtitles;
 use crate::{
     db,
@@ -50,7 +50,40 @@ struct Session {
     duration: f64,
     fmp4: bool,
     points: Vec<f64>,
+    clusters: Option<matroska::Clusters>,
+    canvas: (u32, u32),
     preview: AtomicU64,
+}
+impl Session {
+    fn input(
+        &self,
+        cmd: &mut Command,
+        time: f64,
+        end: f64,
+        absolute: bool,
+    ) -> Option<matroska::Slice> {
+        if let Some(c) = &self.clusters {
+            return Some(c.input(cmd, time, end, absolute));
+        }
+        if absolute {
+            cmd.args(["-copyts", "-start_at_zero"]);
+        }
+        cmd.args(["-ss", &time.to_string(), "-i", &self.path]);
+        None
+    }
+    fn feed(&self, child: &mut tokio::process::Child, slice: Option<matroska::Slice>) {
+        if let Some(slice) = slice {
+            let mut pipe = child.stdin.take().unwrap();
+            let path = self.path.clone();
+            tokio::spawn(async move {
+                let mut file = tokio::fs::File::open(path).await?;
+                tokio::io::copy(&mut (&mut file).take(slice.header), &mut pipe).await?;
+                file.seek(std::io::SeekFrom::Start(slice.offset)).await?;
+                let mut reader = BufReader::with_capacity(256 * 1024, file.take(slice.length));
+                tokio::io::copy_buf(&mut reader, &mut pipe).await
+            });
+        }
+    }
 }
 struct Entry {
     session: Arc<Session>,
@@ -94,7 +127,7 @@ fn number(v: &Value) -> f64 {
 }
 fn process(tool: &str) -> Command {
     let mut cmd = Command::new(tool);
-    cmd.args(["-v", "error", "-protocol_whitelist", "file"])
+    cmd.args(["-v", "error", "-protocol_whitelist", "file,pipe"])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -112,11 +145,18 @@ async fn inspect(path: &str) -> Result<Value> {
     Err(invalid("无法打开视频或探测超时"))
 }
 // A segment begins on an actual keyframe. No assumed byte/time mapping.
-async fn boundaries(path: &str, duration: f64, origin: f64) -> Result<Vec<f64>> {
+async fn boundaries(
+    fp: &str,
+    path: &str,
+    duration: f64,
+    origin: f64,
+) -> Result<(Vec<f64>, Option<matroska::Clusters>)> {
     let _guard = metrics::Counter::enter(&metrics::CHILDREN);
     let source = path.to_owned();
+    let version = fp.rsplit_once(':').map_or(fp, |v| v.0).to_owned();
     if let Ok(Some(points)) =
-        tokio::task::spawn_blocking(move || matroska::index(&source, duration, origin)).await
+        tokio::task::spawn_blocking(move || matroska::lookup(&source, &version, duration, origin))
+            .await
     {
         return Ok(points);
     }
@@ -153,7 +193,7 @@ async fn boundaries(path: &str, duration: f64, origin: f64) -> Result<Vec<f64>> 
         return Err(bad());
     }
     points.push(duration);
-    Ok(points)
+    Ok((points, None))
 }
 pub async fn start(pool: &db::Db, r: PlaybackRequest) -> Result<PlaybackResponse> {
     if !matches!(r.player.as_str(), "mpv" | "apple")
@@ -220,12 +260,12 @@ pub async fn start(pool: &db::Db, r: PlaybackRequest) -> Result<PlaybackResponse
     if duration <= 0. {
         return Err(invalid("无有效时长"));
     }
-    let points = if mode == "direct" {
-        vec![]
+    let (points, clusters) = if mode == "direct" {
+        (vec![], None)
     } else {
         tokio::time::timeout(
             Duration::from_secs(90),
-            boundaries(&path, duration, number(&info["format"]["start_time"])),
+            boundaries(&fp, &path, duration, number(&info["format"]["start_time"])),
         )
         .await
         .map_err(|_| invalid("建立索引超时"))??
@@ -259,6 +299,11 @@ pub async fn start(pool: &db::Db, r: PlaybackRequest) -> Result<PlaybackResponse
             .collect(),
         fmp4: codec(video) == "hevc",
         points,
+        clusters,
+        canvas: (
+            number(&video["width"]) as u32,
+            number(&video["height"]) as u32,
+        ),
         preview: AtomicU64::new(0),
     };
     let mut store = SESSIONS.lock().unwrap();
@@ -500,12 +545,8 @@ async fn segment(s: Arc<Session>, index: usize, head: bool, init: bool) -> Http 
         trim.clone()
     };
     let mut cmd = process("ffmpeg");
-    cmd.args(["-copyts", "-start_at_zero"]);
+    let slice = s.input(&mut cmd, start, pair[1], true);
     cmd.args([
-        "-ss",
-        &start.to_string(),
-        "-i",
-        &s.path,
         "-to",
         &pair[1].to_string(),
         // Chapter metadata is returned by the RPC. MP4 muxers otherwise
@@ -524,7 +565,14 @@ async fn segment(s: Arc<Session>, index: usize, head: bool, init: bool) -> Http 
         if s.mode == "audio" { "aac" } else { "copy" },
     ]);
     if s.mode == "audio" {
-        cmd.args(["-b:a", "192k", "-ac", "2"]);
+        cmd.args([
+            "-b:a",
+            "192k",
+            "-ac",
+            "2",
+            "-af",
+            &format!("atrim=start={start}"),
+        ]);
     } else {
         cmd.args(["-bsf:a", &trim]);
     }
@@ -550,6 +598,7 @@ async fn segment(s: Arc<Session>, index: usize, head: bool, init: bool) -> Http 
         .arg("pipe:1")
         .spawn()
         .map_err(|_| StatusCode::BAD_GATEWAY)?;
+    s.feed(&mut child, slice);
     let mut stdout = child.stdout.take().unwrap();
     if s.fmp4 {
         let bytes = tokio::time::timeout(Duration::from_secs(12), read_init(&mut stdout))
@@ -583,29 +632,28 @@ async fn preview(s: Arc<Session>, seconds: u32) -> Http {
         return Err(StatusCode::CONFLICT);
     }
     let _guard = metrics::Counter::enter(&metrics::CHILDREN);
-    let out = tokio::time::timeout(
-        Duration::from_secs(6),
-        process("ffmpeg")
-            .args([
-                "-threads",
-                "1",
-                "-ss",
-                &seconds.to_string(),
-                "-i",
-                &s.path,
-                "-frames:v",
-                "1",
-                "-vf",
-                "scale=320:-2",
-                "-f",
-                "image2pipe",
-                "-c:v",
-                "mjpeg",
-                "pipe:1",
-            ])
-            .output(),
-    )
-    .await;
+    let mut cmd = process("ffmpeg");
+    cmd.args(["-threads", "1"]);
+    if s.clusters.is_some() {
+        cmd.args(["-skip_frame", "nokey"]);
+    }
+    let slice = s.input(&mut cmd, seconds.into(), f64::from(seconds) + 1., false);
+    let mut child = cmd
+        .args([
+            "-frames:v",
+            "1",
+            "-vf",
+            "setpts=PTS-STARTPTS,scale=320:-2",
+            "-f",
+            "image2pipe",
+            "-c:v",
+            "mjpeg",
+            "pipe:1",
+        ])
+        .spawn()
+        .map_err(|_| StatusCode::NOT_FOUND)?;
+    s.feed(&mut child, slice);
+    let out = tokio::time::timeout(Duration::from_secs(6), child.wait_with_output()).await;
     if let Ok(Ok(v)) = out
         && v.status.success()
         && !v.stdout.is_empty()

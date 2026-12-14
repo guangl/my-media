@@ -138,7 +138,7 @@ struct PlayerScreen: View {
       if player.engine == "apple", let info = player.info,
         let track = Int(player.subtitle), track > 0, let url = try? client.mediaURL(info)
       {
-        SubtitleOverlay(url: url, track: track - 1, time: player.current)
+        SubtitleOverlay(url: url, track: track - 1, time: player.current, native: player.native)
           .id(info.session + player.subtitle)
       }
       if !player.error.isEmpty {

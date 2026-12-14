@@ -19,14 +19,17 @@ pub(super) async fn deliver(session: &Session, resource: &str, head: bool) -> Ht
         .ok()
         .filter(|&t| f64::from(t) < session.duration)
         .ok_or(StatusCode::NOT_FOUND)?;
+    let styled = matches!(codec.as_str(), "ass" | "ssa");
     let bitmap = match codec.as_str() {
         "hdmv_pgs_subtitle" | "dvd_subtitle" => true,
         "subrip" | "ass" | "ssa" | "webvtt" | "mov_text" | "text" => false,
         _ => return Err(StatusCode::UNSUPPORTED_MEDIA_TYPE),
     };
-    let headers = [(
+    let mut headers = [(
         header::CONTENT_TYPE,
-        if bitmap {
+        if styled {
+            "application/x-mymedia-ass-png"
+        } else if bitmap {
             "application/octet-stream"
         } else {
             "text/vtt; charset=utf-8"
@@ -40,9 +43,19 @@ pub(super) async fn deliver(session: &Session, resource: &str, head: bool) -> Ht
         .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
     let _child = metrics::Counter::enter(&metrics::CHILDREN);
     let mut cmd = process("ffmpeg");
-    // Seek independently from the video. Only subtitles are decoded. A window
-    // contains WebVTT or at most 32 transparent PNG frames, two per second.
-    cmd.args(["-ss", &start.to_string(), "-i", &session.path, "-t", "16"]);
+    if styled {
+        match tokio::time::timeout(Duration::from_secs(15), render(session, index, start)).await {
+            Ok(Ok(bytes)) => return Ok((headers, bytes).into_response()),
+            Err(_) => return Err(StatusCode::GATEWAY_TIMEOUT),
+            // Local FFmpeg builds without libass can still deliver readable text.
+            Ok(Err(_)) => headers[0].1 = "text/vtt; charset=utf-8",
+        }
+    }
+    let slice = session.input(&mut cmd, start.into(), f64::from(start) + 16., false);
+    if slice.is_some() && !bitmap {
+        cmd.args(["-ss", "0"]);
+    }
+    cmd.args(["-t", "16"]);
     if bitmap {
         cmd.args([
             "-filter_complex",
@@ -59,20 +72,87 @@ pub(super) async fn deliver(session: &Session, resource: &str, head: bool) -> Ht
     } else {
         cmd.args(["-map", &format!("0:s:{index}"), "-f", "webvtt"]);
     }
+    let bytes = collect(cmd, Some((session, slice)), MAX_BYTES).await?;
+    Ok((headers, bytes).into_response())
+}
+
+// Keep subtitle timing, script headers, override tags and embedded fonts.
+// Never pass a media filename to the filter parser or render the video itself.
+async fn render(session: &Session, index: usize, start: u32) -> Result<Vec<u8>, StatusCode> {
+    let mut extract = process("ffmpeg");
+    let slice = session.input(
+        &mut extract,
+        start.saturating_sub(16).into(),
+        f64::from(start) + 16.,
+        true,
+    );
+    extract.args([
+        "-to",
+        &(u64::from(start) + 16).to_string(),
+        "-map",
+        &format!("0:s:{index}"),
+        "-map",
+        "0:t?",
+        "-map_chapters",
+        "-1",
+        "-c",
+        "copy",
+        "-avoid_negative_ts",
+        "disabled",
+        "-f",
+        "matroska",
+    ]);
+    let track = collect(extract, Some((session, slice)), 32 << 20).await?;
+    let dir = tempfile::tempdir().map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    tokio::fs::write(dir.path().join("track.mkv"), track)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let (w, h) = session.canvas;
+    let ratio = (w as f64 / h.max(1) as f64).clamp(0.25, 4.);
+    let width = (960f64.min(960. * ratio) / 2.).round() as u32 * 2;
+    let height = (width as f64 / ratio / 2.).round() as u32 * 2;
+    let mut render = process("ffmpeg");
+    render.current_dir(dir.path()).args([
+        "-f",
+        "lavfi",
+        "-i",
+        &format!("color=c=black@0:s={width}x{height}:r=8,format=rgba"),
+        "-vf",
+        &format!("setpts=PTS+{start}/TB,subtitles=track.mkv:alpha=1,setpts=PTS-STARTPTS"),
+        "-frames:v",
+        "128",
+        "-c:v",
+        "png",
+        "-threads",
+        "1",
+        "-f",
+        "image2pipe",
+    ]);
+    collect(render, None, MAX_BYTES).await
+}
+
+async fn collect(
+    mut cmd: tokio::process::Command,
+    source: Option<(&Session, Option<super::matroska::Slice>)>,
+    limit: u64,
+) -> Result<Vec<u8>, StatusCode> {
     let mut child = cmd
         .arg("pipe:1")
         .spawn()
         .map_err(|_| StatusCode::BAD_GATEWAY)?;
+    if let Some((session, slice)) = source {
+        session.feed(&mut child, slice);
+    }
     let read = async {
         let mut bytes = Vec::new();
         child
             .stdout
             .take()
             .unwrap()
-            .take(MAX_BYTES + 1)
+            .take(limit + 1)
             .read_to_end(&mut bytes)
             .await?;
-        if bytes.len() as u64 > MAX_BYTES || !child.wait().await?.success() {
+        if bytes.len() as u64 > limit || !child.wait().await?.success() {
             return Err(std::io::ErrorKind::InvalidData.into());
         }
         Ok::<_, std::io::Error>(bytes)
@@ -81,5 +161,5 @@ pub(super) async fn deliver(session: &Session, resource: &str, head: bool) -> Ht
         .await
         .map_err(|_| StatusCode::GATEWAY_TIMEOUT)?
         .map_err(|_| StatusCode::BAD_GATEWAY)?;
-    Ok((headers, bytes).into_response())
+    Ok(bytes)
 }

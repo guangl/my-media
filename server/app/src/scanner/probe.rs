@@ -30,7 +30,7 @@ async fn attempt(f: &File, music: bool) -> (String, String, f64) {
         "-protocol_whitelist",
         "file",
         "-show_entries",
-        "format=duration,format_name:stream=codec_type,codec_name,width,height",
+        "format=start_time,duration,format_name:stream=codec_type,codec_name,width,height",
         "-of",
         "json",
         "-i",
@@ -74,6 +74,19 @@ async fn attempt(f: &File, music: bool) -> (String, String, f64) {
     } else {
         ""
     };
+    if issue.is_empty() && !music && container.contains("matroska") {
+        let origin = v["format"]["start_time"]
+            .as_str()
+            .and_then(|s| s.parse::<f64>().ok())
+            .filter(|v| v.is_finite())
+            .unwrap_or_default();
+        let path = f.path.clone();
+        let version = f.version.clone();
+        let _ = tokio::task::spawn_blocking(move || {
+            crate::playback::matroska::lookup(&path, &version, duration, origin)
+        })
+        .await;
+    }
     let mut info = format!(
         "{container} · {} / {} · {duration:.1} 秒",
         codec("video"),

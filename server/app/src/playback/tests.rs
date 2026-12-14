@@ -4,7 +4,7 @@ use super::{boundaries, inspect, range};
 async fn missing_video_cannot_produce_a_keyframe_index() {
     let path = "/dev/null/missing.mp4";
     assert!(inspect(path).await.is_err());
-    assert!(boundaries(path, 12., 0.).await.is_err());
+    assert!(boundaries("", path, 12., 0.).await.is_err());
 }
 
 #[test]

@@ -1,3 +1,4 @@
+import AVFoundation
 import Foundation
 import ImageIO
 import SwiftUI
@@ -10,6 +11,7 @@ struct SubtitleWindow: Sendable {
   let start: Int
   let cues: [Cue]
   let frames: [Data]
+  var fps = 2
 
   static func supports(_ row: String) -> Bool {
     let fields = row.split(separator: " ")
@@ -28,6 +30,11 @@ struct SubtitleWindow: Sendable {
     }
     if response.mimeType == "text/vtt" {
       return Self(start: start, cues: parse(String(decoding: data, as: UTF8.self)), frames: [])
+    }
+    if response.mimeType == "application/x-mymedia-ass-png" {
+      let frames = try splitPNG(data, limit: 128)
+      guard frames.count == 128 else { throw URLError(.cannotDecodeContentData) }
+      return Self(start: start, cues: [], frames: frames, fps: 8)
     }
     guard response.mimeType == "application/octet-stream" else {
       throw URLError(.cannotDecodeContentData)
@@ -57,13 +64,13 @@ struct SubtitleWindow: Sendable {
   }
 
   // PNG chunk lengths delimit frames. Never search for magic bytes inside IDAT.
-  static func splitPNG(_ data: Data) throws -> [Data] {
+  static func splitPNG(_ data: Data, limit: Int = 32) throws -> [Data] {
     var frames: [Data] = []
     var offset = 0
     let invalid = URLError(.cannotDecodeContentData)
     while offset < data.count {
       let begin = offset
-      guard frames.count < 32, data[offset...].starts(with: [137, 80, 78, 71, 13, 10, 26, 10])
+      guard frames.count < limit, data[offset...].starts(with: [137, 80, 78, 71, 13, 10, 26, 10])
       else { throw invalid }
       offset += 8
       while true {
@@ -87,7 +94,7 @@ struct SubtitleWindow: Sendable {
   func image(at time: Double) -> CGImage? {
     let relative = time - Double(start)
     guard relative >= 0, relative < 16 else { return nil }
-    let index = Int(relative * 2)
+    let index = Int(relative * Double(fps))
     guard frames.indices.contains(index),
       let source = CGImageSourceCreateWithData(frames[index] as CFData, nil)
     else { return nil }
@@ -99,6 +106,7 @@ struct SubtitleOverlay: View {
   let url: URL
   let track: Int
   let time: Double
+  let native: AVPlayer
   @State private var windows: [Int: SubtitleWindow] = [:]
   @State private var failed = false
 
@@ -108,9 +116,14 @@ struct SubtitleOverlay: View {
     let window = windows[offset] ?? windows[offset - 12]
     ZStack(alignment: .bottom) {
       Color.clear
-      if let image = window?.image(at: time) {
-        Image(decorative: image, scale: 1).resizable().scaledToFit()
-          .frame(maxWidth: .infinity, maxHeight: .infinity)
+      if let window, !window.frames.isEmpty {
+        TimelineView(.animation(minimumInterval: 1 / Double(window.fps))) { _ in
+          let seconds = native.currentTime().seconds
+          if let image = window.image(at: seconds.isFinite ? seconds : time) {
+            Image(decorative: image, scale: 1).resizable().scaledToFit()
+              .frame(maxWidth: .infinity, maxHeight: .infinity)
+          }
+        }
       } else if let text = window?.text(at: time), !text.isEmpty {
         Text(verbatim: text).multilineTextAlignment(.center).foregroundStyle(.white)
           .padding(4).background(.black.opacity(0.65)).padding(.bottom, 12)
