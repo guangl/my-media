@@ -9,6 +9,8 @@ export MYMEDIA_WEB_DIR="$PWD/coverage/web"
 cd server
 cargo llvm-cov show-env --sh > ../coverage/cargo-env.sh
 source ../coverage/cargo-env.sh
+# Cargo may reuse a binary built before the coverage wrapper was enabled.
+cargo clean --profile dev -p mymedia -p mymedia-core
 cargo llvm-cov clean --profraw-only
 cargo test --locked --workspace
 cargo build --locked -p mymedia

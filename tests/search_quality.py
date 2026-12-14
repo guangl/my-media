@@ -1,6 +1,8 @@
 """Fixed relevance judgments for the Catalog API. Use a fresh mymedia_test database."""
 
+import json
 import os
+import subprocess
 import tempfile
 import time
 from pathlib import Path
@@ -8,7 +10,7 @@ from urllib.request import urlopen
 from uuid import NAMESPACE_URL, uuid5
 
 import psycopg
-from harness import server, url, wait_for
+from harness import repo, server, url, wait_for
 
 # One target per query. Keep judgments independent of the index and its converters.
 CHINESE = [
@@ -132,11 +134,13 @@ def samples(short=False):
 
 
 def evaluate(api, library, judgments):
+    pages = []
     scores = {}
     for group, term, target in judgments:
         result = api("Catalog", {"libraryId": library, "skipStats": True, "query": term})
         assert not result.get("literalSearch"), term
         ids = [item["id"] for item in result.get("items", [])]
+        pages.append(ids)
         assert len(ids) == len(set(ids)), term
         rank = ids.index(target) + 1 if target in ids else 0
         if rank != 1:
@@ -165,6 +169,23 @@ def evaluate(api, library, judgments):
             first, five = floors.get(group, (len(ranks), len(ranks)))
             assert ranks.count(1) >= first, (group, ranks)
             assert sum(0 < rank <= 5 for rank in ranks) >= five, (group, ranks)
+
+    return pages
+
+
+def compare_index(root, library, judgments, pages):
+    terms = [term for _, term, _ in judgments]
+    (root / "queries.json").write_text(json.dumps([library, terms]))
+    subprocess.run(
+        ["cargo", "test", "--locked", "-p", "mymedia", "compare_catalog_ranking", "--", "--ignored"],
+        cwd=repo / "server",
+        env=dict(os.environ, MYMEDIA_QUALITY_FIXTURE=str(root)),
+        check=True,
+    )
+    hits = json.loads((root / "hits.json").read_text())
+    for (_, term, _), before, after in zip(judgments, hits, pages, strict=True):
+        assert before[:5] == after[:5], (term, before[:5], after[:5])
+    print(f"Index vs Catalog: identical first five IDs on {len(pages)} queries")
 
 
 def run(db, root, short=False):
@@ -205,7 +226,8 @@ def run(db, root, short=False):
             time.sleep(0.1)
         else:
             raise AssertionError("search index not current")
-        evaluate(api, library, judgments)
+        pages = evaluate(api, library, judgments)
+    compare_index(root, library, judgments, pages)
 
 
 if __name__ == "__main__":
