@@ -7,7 +7,7 @@ import tempfile
 import time
 from pathlib import Path
 from urllib.request import urlopen
-from uuid import NAMESPACE_URL, uuid5
+from uuid import NAMESPACE_DNS, NAMESPACE_URL, uuid5
 
 import psycopg
 from harness import repo, server, url, wait_for
@@ -121,6 +121,39 @@ READINGS = [
 ]
 
 
+# Held out from ranking changes. Preserve the original IDs because ties use ID order.
+HOLDOUT = [
+    ("长津湖", "津湖", "changjin", "长津湖之水门桥"),
+    ("重庆谈判", "谈判", "chongqingta", "谈判专家"),
+    ("音乐人生", "音乐", "yinyuer", "音乐之声"),
+    ("小小银行家", "银行", "xiaoxiaoyinhang", "银行大劫案"),
+    ("白蛇缘起", "白蛇", "baishe", "白蛇传说"),
+    ("红海行动", "红海", "honghai", "红海潜水俱乐部"),
+    ("宇宙探索编辑部", "宇宙", "yuzhoutan", "宇宙追缉令"),
+    ("大鱼海棠", "海棠", "dayuh", "鬓边不是海棠红"),
+    ("无名之辈", "无名", "wumingz", "无名之火"),
+    ("一直游到海水变蓝", "海水", "yizhiyou", "一半海水一半火焰"),
+    ("罗小黑战记", "小黑", "luoxiao", "小黑猫"),
+    ("你的名字", "名字", "nidem", "名字之歌"),
+    ("流浪地球", "流浪", "liulangd", "流浪地球幕后花絮"),
+    ("平原上的夏洛克", "平原", "pingyuans", "平原上的摩西"),
+    ("深海异兽", "深海", "shenhaiy", "深海浩劫"),
+    ("疯狂动物城", "动物", "fengkuangd", "动物世界"),
+]
+
+
+def holdout_samples():
+    records, judgments = [], []
+    for title, term, pinyin, other in HOLDOUT:
+        for name in (title, other):
+            uid = str(uuid5(NAMESPACE_DNS, name))
+            records.append((uid, name, f"tt{9100000 + len(records)}"))
+            if name == title:
+                judgments.extend([("独立双字", term, uid), ("独立拼音", pinyin, uid)])
+    assert len({record[0] for record in records}) == len(records)
+    return records, judgments
+
+
 def samples(short=False, readings=False):
     records = []
     judgments = []
@@ -184,6 +217,8 @@ def evaluate(api, library, judgments):
     if not os.getenv("MYMEDIA_REPORT_ONLY"):
         # Catch regressions within each group even if the overall score improves.
         floors = {
+            "独立双字": (3, 16),
+            "独立拼音": (12, 16),
             "多音字": (14, 14),
             "双字": (9, 12),
             "拼音前缀": (9, 12),
@@ -217,16 +252,16 @@ def compare_index(root, library, judgments, pages):
     print(f"Index vs Catalog: identical first five IDs on {len(pages)} queries")
 
 
-def run(db, root, short=False, readings=False):
+def run(db, root, name, dataset):
     media = root / "media/shows"
     media.mkdir(parents=True)
-    records, judgments = samples(short, readings)
+    records, judgments = dataset
     with server(root, 1) as api:
         api("Configure", {"serverName": "Quality", "cacheGib": 1, "apply": True})
         library = api(
             "CreateLibrary",
             {
-                "name": "多音字样本" if readings else "短词样本" if short else "样本",
+                "name": name,
                 "kind": "series",
                 "roots": [str(media)],
                 "language": "zh-CN",
@@ -267,6 +302,8 @@ if __name__ == "__main__":
             or db.execute("SELECT to_regclass('mymedia.library')").fetchone()[0]
         ):
             raise RuntimeError("Requires a new mymedia_test database")
-        run(db, Path(tmp).resolve())
-        run(db, Path(tmp).resolve() / "short", short=True)
-        run(db, Path(tmp).resolve() / "readings", readings=True)
+        root = Path(tmp).resolve()
+        run(db, root, "样本", samples())
+        run(db, root / "short", "短词样本", samples(short=True))
+        run(db, root / "readings", "多音字样本", samples(readings=True))
+        run(db, root / "holdout", "独立样本", holdout_samples())
