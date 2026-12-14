@@ -4,6 +4,15 @@ import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 
 type Report = {
+  release: {
+    built: string;
+    running: string;
+    state: "failed" | "available" | "current" | "disabled";
+    tag?: string;
+    notes?: string;
+    checked?: string;
+    api: number;
+  };
   runtime: {
     schema: number;
     started: string;
@@ -67,6 +76,34 @@ export function Summary() {
         <p>暂时无法获取运行统计。</p>
       ) : data.data && r ? (
         <>
+          <article>
+            <strong>
+              服务端 {data.data.release.running} · API v{data.data.release.api}
+            </strong>
+            <p>
+              构建于 {new Date(Number(data.data.release.built) * 1000).toLocaleString()} ·
+              客户端需支持 API v{data.data.release.api}
+            </p>
+            <p>
+              {
+                {
+                  disabled: "未配置更新来源",
+                  failed: "更新检查失败，局域网服务可继续使用",
+                  available: "发现新版本 " + data.data.release.tag + "，请手动更新镜像",
+                  current: "当前已是最新版本",
+                }[data.data.release.state]
+              }
+            </p>
+            {data.data.release.checked && (
+              <small>检查于 {new Date(data.data.release.checked).toLocaleString()}</small>
+            )}
+            {data.data.release.notes && (
+              <details>
+                <summary>更新日志</summary>
+                <p style={{ whiteSpace: "pre-wrap" }}>{data.data.release.notes}</p>
+              </details>
+            )}
+          </article>
           {opened && <Playing />}
           {opened && <Events />}
           <p>

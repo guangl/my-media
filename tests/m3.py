@@ -192,6 +192,14 @@ with (
         api("Playback", dict(itemId=ids[alt], player="apple", download=True, mode="direct"), 400)
         failures=json.load(urlopen(api.base+"/manage/events?category=playback&warnings=true"))["events"]
         assert any(e["subject"]==ids[alt] for e in failures)
+        incompatible=Request(api.base+"/mymedia.v1.SystemService/Playback",
+            data=json.dumps(dict(itemId=ids[video],player="apple")).encode(),
+            headers={"Content-Type":"application/json","Connect-Protocol-Version":"1","X-MyMedia-API-Major":"2"})
+        try:
+            urlopen(incompatible)
+            raise AssertionError("incompatible version accepted")
+        except HTTPError as exc:
+            assert exc.code==400 and "不兼容" in json.load(exc)["message"]
         test_session=start(video)
         assert fetch(api.base+test_session["url"],"0-31",206)==video.read_bytes()[:32]
         sessions=api.base+"/manage/playback"

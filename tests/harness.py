@@ -30,6 +30,7 @@ def server(root, number, **overrides):
         MYMEDIA_MEDIA_ROOT=str(root / "media"),
         MYMEDIA_DATABASE_URL=url,
         MYMEDIA_BIND=bind,
+        MYMEDIA_RELEASE_URL="",
         MYMEDIA_SCAN_RETRIES="1",
         MYMEDIA_SCAN_RETRY_SECONDS="2",
     )

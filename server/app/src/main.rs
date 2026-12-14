@@ -20,6 +20,7 @@ mod search;
 mod services;
 mod shelf;
 mod system;
+mod updates;
 mod viewing;
 
 connectrpc::include_generated!();
@@ -44,6 +45,7 @@ async fn main() -> std::io::Result<()> {
     let url = database_url().await?;
     let system = Arc::new(System::new(url));
     let policy = jobs::RetryPolicy::load()?;
+    tokio::spawn(updates::monitor());
     tokio::spawn(system.clone().worker(policy));
     tokio::spawn(system.clone().broadcast());
     tokio::spawn(files::deep::worker(system.clone()));

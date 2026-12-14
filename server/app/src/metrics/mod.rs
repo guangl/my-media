@@ -165,5 +165,6 @@ pub(crate) async fn summary(c: &mut db::Conn) -> db::Result<Value> {
     report["runtime"] = json!({"started":STARTED.to_rfc3339(),"uptime":(chrono::Utc::now()-*STARTED).num_seconds(),"cpuSeconds":cpu,"peakBytes":peak,"children":CHILDREN.load(Relaxed),
  "cacheBytes":crate::cache::SIZE.load(Relaxed),"activeScans":ACTIVE.load(Relaxed),
  "version":env!("CARGO_PKG_VERSION"),"schema":db::CURRENT});
+    report["release"] = crate::updates::report();
     Ok(report)
 }

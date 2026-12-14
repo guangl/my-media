@@ -7,6 +7,7 @@ services:
     ports:
       - "${MYMEDIA_HOST_IP:-127.0.0.1}:8787:8787"
     environment:
+      MYMEDIA_RELEASE_URL: ${MYMEDIA_RELEASE_URL:-}
       MYMEDIA_DATABASE_URL: ${MYMEDIA_DATABASE_URL:-}
       MYMEDIA_REDIS_URL: ${MYMEDIA_REDIS_URL:-}
       MYMEDIA_CACHE_DIR: ${MYMEDIA_CACHE_DIR:-/var/lib/mymedia/cache}

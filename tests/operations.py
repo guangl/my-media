@@ -17,6 +17,11 @@ from harness import server, url, wait_for
 
 class Probe(BaseHTTPRequestHandler):
     def do_GET(self):
+        if self.path == "/release":
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(json.dumps({"tag_name":"v99.0.0", "body":"测试版本"}).encode())
+            return
         ok = (
             self.path == "/api/v1/health"
             and self.headers.get("X-Api-Key") == "secret-value"
@@ -203,3 +208,18 @@ with psycopg.connect(url, autocommit=True) as db, tempfile.TemporaryDirectory() 
     if os.getenv("MYMEDIA_TEST_READONLY_REDIS"):
         degraded(os.environ["MYMEDIA_TEST_READONLY_REDIS"])
     print("Operations OK: cache, services, cron, dependency, batch rollback, recovery")
+    with ThreadingHTTPServer(("127.0.0.1", 0), Probe) as releases:
+        Thread(target=releases.serve_forever, daemon=True).start()
+        for route, expected in [("/release","available"),("/offline","failed")]:
+            with server(root, 1, MYMEDIA_RELEASE_URL=f"http://127.0.0.1:{releases.server_port}"+route) as api:
+                for _ in range(80):
+                    release=json.load(urlopen(api.base+"/manage/summary"))["release"]
+                    if release["state"]==expected:
+                        break
+                    time.sleep(.1)
+                assert release["state"]==expected and int(release["built"])>0 and release["api"]==1
+                assert release["running"]==api("GetStatus")["version"] and release["checked"]
+                if expected=="available":
+                    assert release["tag"]=="v99.0.0" and release["notes"]=="测试版本"
+        releases.shutdown()
+    print("Version monitor OK")

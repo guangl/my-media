@@ -1,0 +1,89 @@
+use serde_json::{Value, json};
+use std::{
+    sync::{LazyLock, RwLock},
+    time::Duration,
+};
+
+static RELEASE: LazyLock<RwLock<Value>> =
+    LazyLock::new(|| RwLock::new(json!({"state":"disabled"})));
+const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+fn version(s: &str) -> Option<[u32; 3]> {
+    let mut fields = s.strip_prefix('v').unwrap_or(s).split('.');
+    let mut numbers = [0; 3];
+    for value in &mut numbers {
+        let part = fields.next()?;
+        if part.is_empty()
+            || !part.bytes().all(|b| b.is_ascii_digit())
+            || (part.len() > 1 && part.starts_with('0'))
+        {
+            return None;
+        }
+        *value = part.parse().ok()?;
+    }
+    fields.next().is_none().then_some(numbers)
+}
+
+async fn latest(endpoint: &str) -> Option<Value> {
+    let mut reply = reqwest::Client::builder()
+        .timeout(Duration::from_secs(8))
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .ok()?
+        .get(endpoint)
+        .header("User-Agent", concat!("MyMedia/", env!("CARGO_PKG_VERSION")))
+        .send()
+        .await
+        .ok()?
+        .error_for_status()
+        .ok()?;
+    let mut body = vec![];
+    while let Some(chunk) = reply.chunk().await.ok()? {
+        if body.len() + chunk.len() > 256 * 1024 {
+            return None;
+        }
+        body.extend_from_slice(&chunk);
+    }
+    let release: Value = serde_json::from_slice(&body).ok()?;
+    if release["draft"] == true || release["prerelease"] == true {
+        return None;
+    }
+    let tag = release["tag_name"].as_str()?;
+    let newer = version(tag)? > version(VERSION)?;
+    let notes: String = release["body"]
+        .as_str()
+        .unwrap_or("")
+        .chars()
+        .take(16384)
+        .collect();
+    Some(json!({"state":if newer{"available"}else{"current"},"tag":tag,"notes":notes}))
+}
+
+pub(crate) async fn monitor() {
+    let Some(endpoint) = std::env::var("MYMEDIA_RELEASE_URL")
+        .ok()
+        .filter(|s| !s.is_empty())
+    else {
+        return;
+    };
+    loop {
+        let mut result = latest(&endpoint).await.unwrap_or_else(|| {
+            tracing::warn!("release check failed");
+            json!({"state":"failed"})
+        });
+        result["checked"] = json!(chrono::Utc::now().to_rfc3339());
+        *RELEASE.write().unwrap() = result;
+        tokio::time::sleep(Duration::from_secs(86400)).await;
+    }
+}
+
+pub(crate) fn report() -> Value {
+    let mut details = RELEASE.read().unwrap().clone();
+    details["running"] = json!(VERSION);
+    details["built"] = json!(env!("MYMEDIA_BUILD_EPOCH"));
+    details["api"] = json!(1);
+    details
+}
+
+#[cfg(test)]
+mod tests;

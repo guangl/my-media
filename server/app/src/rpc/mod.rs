@@ -48,6 +48,12 @@ impl SystemService for System {
         context: RequestContext,
         r: ServiceRequest<'_, PlaybackRequest>,
     ) -> ServiceResult<PlaybackResponse> {
+        if context
+            .header("x-mymedia-api-major")
+            .is_some_and(|v| v != "1")
+        {
+            return Err(db::invalid("客户端与服务端 API 版本不兼容，当前支持 v1"));
+        }
         let client = context
             .header("x-mymedia-version")
             .or_else(|| context.header("user-agent"))
