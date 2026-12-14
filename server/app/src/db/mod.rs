@@ -14,7 +14,7 @@ use std::sync::atomic::Ordering::Relaxed;
 use std::time::Duration;
 use tokio::io::AsyncWriteExt;
 
-pub const CURRENT: i32 = 7;
+pub const CURRENT: i32 = 1;
 pub type Db = Pool<AsyncPgConnection>;
 pub type Conn = diesel_async::pooled_connection::bb8::PooledConnection<'static, AsyncPgConnection>;
 pub type Result<T> = std::result::Result<T, ConnectError>;
@@ -90,14 +90,15 @@ pub async fn require_current(c: &mut AsyncPgConnection) -> Result<()> {
 }
 
 async fn version(c: &mut AsyncPgConnection) -> diesel::QueryResult<i32> {
+    // A pre-baseline outbox-only schema has no version table.
     let state = sql_query(
-        "SELECT COALESCE(MAX(CASE relname WHEN 'schema_version' THEN 2 ELSE 1 END),0) AS version
-         FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON c.relnamespace=n.oid
-         WHERE n.nspname='mymedia' AND relname IN ('schema_version','outbox') AND relkind='r'",
+        "SELECT CASE WHEN to_regnamespace('mymedia') IS NULL THEN 0
+                     WHEN to_regclass('mymedia.schema_version') IS NULL THEN -1
+                     ELSE 1 END AS version",
     )
     .get_result::<Version>(c)
     .await?;
-    if state.version != 2 {
+    if state.version != 1 {
         return Ok(state.version);
     }
     Ok(
@@ -118,56 +119,39 @@ pub async fn inspect(c: &mut AsyncPgConnection) -> Result<i32> {
     Ok(v)
 }
 
-pub async fn upgrade(pool: &Db) -> Result<()> {
-    let mut c = connection(pool).await?;
-    if (2..CURRENT).contains(&inspect(&mut c).await?) {
-        initialize(&mut c, None).await?;
-    }
-    Ok(())
-}
-
-async fn initialize(c: &mut AsyncPgConnection, req: Option<&ConfigureRequest>) -> Result<()> {
+async fn initialize(c: &mut AsyncPgConnection, req: &ConfigureRequest) -> Result<()> {
     c.transaction::<_, diesel::result::Error, _>(async |conn| {
-        conn.batch_execute("SET TRANSACTION ISOLATION LEVEL READ COMMITTED;
-            SET LOCAL lock_timeout='4s'; SET LOCAL statement_timeout='6s'").await?;
-        sql_query("SELECT pg_advisory_xact_lock(484917302)").execute(conn).await?;
+        conn.batch_execute(
+            "SET TRANSACTION ISOLATION LEVEL READ COMMITTED;
+            SET LOCAL lock_timeout='4s'; SET LOCAL statement_timeout='6s'",
+        )
+        .await?;
+        sql_query("SELECT pg_advisory_xact_lock(484917302)")
+            .execute(conn)
+            .await?;
         // Inspect the catalog only after the previous migrator commits.
-        let v=version(conn).await?;
+        let v = version(conn).await?;
         if !(0..=CURRENT).contains(&v) {
             return Err(diesel::result::Error::RollbackTransaction);
         }
-        if v==0 {
-            conn.batch_execute(include_str!("../../../migrations/0001_outbox.sql")).await?;
-        }
-        if v<2 {
-            conn.batch_execute(include_str!("../../../migrations/0002_library.sql")).await?;
-            conn.batch_execute("CREATE TABLE mymedia.schema_version(
-                singleton boolean PRIMARY KEY DEFAULT true CHECK(singleton),version integer NOT NULL);
-                INSERT INTO mymedia.schema_version(version) VALUES(2)").await?;
-            let req=req.ok_or(diesel::result::Error::RollbackTransaction)?;
+        if v == 0 {
+            conn.batch_execute(include_str!("../../../migrations/0001_initial.sql"))
+                .await?;
             sql_query("INSERT INTO mymedia.settings(server_name,cache_gib) VALUES($1,$2)")
-                .bind::<Text,_>(req.server_name.trim())
-                .bind::<Integer,_>(req.cache_gib as i32)
-                .execute(conn).await?;
+                .bind::<Text, _>(req.server_name.trim())
+                .bind::<Integer, _>(req.cache_gib as i32)
+                .execute(conn)
+                .await?;
         }
-        if v<3 {
-            conn.batch_execute(include_str!("../../../migrations/0003_scan_retry.sql")).await?;
-        }
-        if v<4 {
-            conn.batch_execute(include_str!("../../../migrations/0004_operations.sql")).await?;
-        }
-        if v<5 {
-            conn.batch_execute(include_str!("../../../migrations/0005_catalog.sql")).await?;
-        }
-        if v<6 {
-            conn.batch_execute(include_str!("../../../migrations/0006_playback.sql")).await?;
-        }
-        if v<7 {
-            conn.batch_execute(include_str!("../../../migrations/0007_local_media.sql")).await?;
-        }
-        settings(conn).await.map_err(|_|diesel::result::Error::RollbackTransaction)?;
+        settings(conn)
+            .await
+            .map_err(|_| diesel::result::Error::RollbackTransaction)?;
         Ok(())
-    }).await.map_err(|_|ConnectError::failed_precondition("初始化失败，请检查专用库的建表权限、版本和锁等待"))
+    })
+    .await
+    .map_err(|_| {
+        ConnectError::failed_precondition("初始化失败，请检查专用库的建表权限、版本和锁等待")
+    })
 }
 
 fn url(r: &ConfigureRequest) -> Result<String> {
@@ -261,7 +245,7 @@ impl System {
         {
             return Err(invalid("请检查服务器名称及缓存容量"));
         }
-        initialize(&mut c, Some(&r)).await?;
+        initialize(&mut c, &r).await?;
         if let Some(s) = persist {
             save(&s).await?;
             self.pool.set(pool).map_err(|_| invalid("数据库已配置"))?;

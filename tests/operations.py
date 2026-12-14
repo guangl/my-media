@@ -1,4 +1,4 @@
-"""Integration coverage for v4 scheduling, settings and credential boundaries."""
+"""Integration coverage for scheduling, settings and credential boundaries."""
 
 import json
 import os

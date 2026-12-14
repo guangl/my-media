@@ -7,7 +7,7 @@ from uuid import uuid4
 import psycopg
 
 url = os.environ["MYMEDIA_TEST_DATABASE_URL"]
-migration = Path(__file__).resolve().parents[1] / "server/migrations/0001_outbox.sql"
+migration = Path(__file__).resolve().parents[1] / "server/migrations/0001_initial.sql"
 
 
 def insert(db, event):
@@ -43,4 +43,7 @@ with psycopg.connect(url) as a, psycopg.connect(url) as b:
     assert a.execute(
         "SELECT event_id,published FROM mymedia.outbox ORDER BY published"
     ).fetchall() == [(y, 1), (x, 2)]
+# CREATE SCHEMA above succeeded in this disposable database. Leave it empty for M1.
+with psycopg.connect(url) as db:
+    db.execute("DROP SCHEMA mymedia CASCADE")
 print("Outbox OK: reversed commits, rolled back publication, retry, rolled back event")

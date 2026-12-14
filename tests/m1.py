@@ -1,4 +1,4 @@
-"""Smoke-test two server processes against a disposable empty or v1 database."""
+"""Smoke-test two server processes against a disposable empty database."""
 
 import tempfile
 import time
@@ -12,7 +12,7 @@ with psycopg.connect(url, autocommit=True) as db, tempfile.TemporaryDirectory() 
     if (
         not __debug__
         or not db.info.dbname.startswith("mymedia_test")
-        or db.execute("select to_regclass('mymedia.schema_version')").fetchone()[0]
+        or db.execute("select to_regnamespace('mymedia')").fetchone()[0]
     ):
         raise RuntimeError(
             "Requires disposable uninitialized mymedia_test database and assertions"
@@ -30,23 +30,22 @@ with psycopg.connect(url, autocommit=True) as db, tempfile.TemporaryDirectory() 
         first("Configure", config, 403, "https://example.invalid")
         first("Configure", {"apply": False})
         assert not first("GetStatus").get("initialized")
-        # Force a collision partway through migration. Earlier DDL must roll back.
-        if db.execute("select to_regclass('mymedia.outbox')").fetchone()[0]:
-            db.execute("CREATE TABLE mymedia.media(dummy int)")
-            first("Configure", config, 400)
-            assert not db.execute("select to_regclass('mymedia.settings')").fetchone()[
-                0
-            ]
-            db.execute("DROP TABLE mymedia.media")
+        # The old outbox-only schema must never be mistaken for the new v1.
+        db.execute("CREATE SCHEMA mymedia; CREATE TABLE mymedia.outbox(dummy int)")
+        assert first("GetStatus")["database"] == "incompatible"
+        first("Configure", config, 400)
+        assert not db.execute("select to_regclass('mymedia.settings')").fetchone()[0]
+        db.execute("DROP TABLE mymedia.outbox; DROP SCHEMA mymedia")
         with ThreadPoolExecutor(2) as ex:
             results = list(ex.map(lambda f: f("Configure", config), [first, second]))
         assert all(r["applied"] for r in results)
         assert db.execute("select count(*) from mymedia.settings").fetchone() == (1,)
-        db.execute("update mymedia.schema_version set version=99")
+        assert db.execute("SELECT version FROM mymedia.schema_version").fetchone() == (1,)
+        db.execute("update mymedia.schema_version set version=7")
         assert first("GetStatus")["database"] == "incompatible"
         first("Configure", config, 400)
         first("ListLibraries", {}, 400)
-        db.execute("update mymedia.schema_version set version=7")
+        db.execute("update mymedia.schema_version set version=1")
         lib = {
             "name": "Film",
             "kind": "movie",
@@ -96,39 +95,11 @@ with psycopg.connect(url, autocommit=True) as db, tempfile.TemporaryDirectory() 
         resumed = wait_for(recovered, "completed")
         assert resumed["attempts"] == 2 and resumed["id"] == task
         assert recovered("ListTasks", {"id": task})["tasks"] == [resumed]
-    db.execute("DROP TABLE mymedia.resume, mymedia.play_session; DROP INDEX mymedia.catalog_watch_key; DROP FUNCTION mymedia.watch_key(uuid,text)")
-    db.execute("CREATE TABLE mymedia.play_session (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), file_id uuid NOT NULL REFERENCES mymedia.media_file, started_at timestamptz NOT NULL DEFAULT now())")
-    # Recreate the v2 shape and verify automatic upgrade without setup.
-    db.execute(
-        "DROP TABLE mymedia.short_file, mymedia.catalog_log, mymedia.catalog; DROP FUNCTION mymedia.catalog_changed()"
-    )
-    db.execute(
-        "ALTER TABLE mymedia.library DROP COLUMN provider,DROP COLUMN rules,DROP COLUMN dirty_at,DROP COLUMN reconcile_at,DROP COLUMN rules_version"
-    )
-    db.execute(
-        "DROP INDEX mymedia.file_path; ALTER TABLE mymedia.media_file ADD UNIQUE(path)"
-    )
-    db.execute("DROP TABLE mymedia.services; DROP INDEX mymedia.scan_by_library")
-    db.execute("ALTER TABLE mymedia.settings DROP COLUMN scan_limit")
-    db.execute(
-        "ALTER TABLE mymedia.library DROP COLUMN cron, DROP COLUMN next_scan, DROP COLUMN naming, DROP COLUMN idle_only, DROP COLUMN unavailable"
-    )
-    db.execute(
-        "ALTER TABLE mymedia.scan DROP COLUMN depends_on, DROP COLUMN trigger_kind, DROP COLUMN completed_roots, DROP COLUMN checkpoint_files, DROP COLUMN speed, DROP COLUMN expected"
-    )
-    db.execute("ALTER TABLE mymedia.scan DROP COLUMN retries, DROP COLUMN retry_at")
-    db.execute("UPDATE mymedia.schema_version SET version=2")
-    with server(root, 1) as upgrading:
-        for _ in range(60):
-            if upgrading("GetStatus").get("initialized"):
-                break
-            time.sleep(0.05)
-        assert db.execute("SELECT version FROM mymedia.schema_version").fetchone() == (
-            7,
-        )
+    with server(root, 1) as reopened:
+        assert reopened("GetStatus").get("initialized")
         b.rename(root / "hidden")
-        task = upgrading("ManageTask", {"id": library, "action": "scan"})["id"]
-        wait_for(upgrading, "queued", task, retry=True)
+        task = reopened("ManageTask", {"id": library, "action": "scan"})["id"]
+        wait_for(reopened, "queued", task, retry=True)
     (root / "hidden").rename(b)
     with server(root, 1) as restarted, server(root, 2) as peer:
         done = wait_for(restarted, "completed")
