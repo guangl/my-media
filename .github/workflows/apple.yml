@@ -1,0 +1,18 @@
+name: Verify Apple release
+on:
+  release:
+    types: [published]
+permissions:
+  contents: read
+jobs:
+  apple:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - working-directory: apple
+        run: |
+          if ! command -v swiftlint >/dev/null; then brew install swiftlint; fi
+          swiftlint lint --strict
+          xcrun swift-format lint --strict Sources/MyMedia/*.swift Sources/MyMediaKit/*.swift Tests/*/*.swift
+          swift test --disable-automatic-resolution
+          xcodebuild -project Phone/MyMedia.xcodeproj -scheme MyMediaPhone -destination 'generic/platform=iOS' -disableAutomaticPackageResolution CODE_SIGNING_ALLOWED=NO build
