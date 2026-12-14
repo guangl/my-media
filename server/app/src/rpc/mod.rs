@@ -2,12 +2,12 @@ use crate::mymedia::v1::{
     CandidatesRequest, CandidatesResponse, CatalogRequest, CatalogResponse, ChangeItemsRequest,
     ChangeItemsResponse, CheckPathsRequest, CheckPathsResponse, ConfigureRequest,
     ConfigureResponse, CreateLibraryRequest, CreateLibraryResponse, GetStatusRequest,
-    GetStatusResponse, ListLibrariesRequest, ListLibrariesResponse, ListTasksRequest,
-    ListTasksResponse, ManageTaskRequest, ManageTaskResponse, PlaybackRequest, PlaybackResponse,
-    ScanRulesRequest, ScanRulesResponse, ServicesRequest, ServicesResponse, ShelfRequest,
-    ShelfResponse, SystemService, UpdateLibraryRequest, UpdateLibraryResponse,
-    UpdateSettingsRequest, UpdateSettingsResponse, WatchStateRequest, WatchStateResponse,
-    WatchTasksRequest, WatchTasksResponse,
+    GetStatusResponse, LibraryChangesRequest, LibraryChangesResponse, ListLibrariesRequest,
+    ListLibrariesResponse, ListTasksRequest, ListTasksResponse, ManageTaskRequest,
+    ManageTaskResponse, PlaybackRequest, PlaybackResponse, ScanRulesRequest, ScanRulesResponse,
+    ServicesRequest, ServicesResponse, ShelfRequest, ShelfResponse, SystemService,
+    UpdateLibraryRequest, UpdateLibraryResponse, UpdateSettingsRequest, UpdateSettingsResponse,
+    WatchStateRequest, WatchStateResponse, WatchTasksRequest, WatchTasksResponse,
 };
 use crate::{
     System, cache, catalog, db, jobs, library, metadata, metrics, playback, scanner, schedule,
@@ -20,6 +20,21 @@ use std::env;
 
 #[allow(refining_impl_trait)]
 impl SystemService for System {
+    async fn library_changes(
+        &self,
+        _: RequestContext,
+        r: ServiceRequest<'_, LibraryChangesRequest>,
+    ) -> ServiceResult<LibraryChangesResponse> {
+        Response::ok(
+            catalog::changes::read(
+                self.ready().await?,
+                &self.search,
+                &r.to_owned_message().cursor,
+            )
+            .await?,
+        )
+    }
+
     async fn shelf(
         &self,
         _: RequestContext,

@@ -11,6 +11,9 @@ public struct ShelfHome: View {
   @State private var playlists = false
   @State private var refresh = 0
   @State private var loading = false
+  @AppStorage("mirrorLimitMiB") private var capacity = 512
+  @State private var local: [Clip] = []
+  @State private var offline = false
   private var client: PlaybackClient { store.client }
 
   public init(address: String) {
@@ -25,6 +28,11 @@ public struct ShelfHome: View {
     NavigationStack {
       List {
         if loading { ProgressView() }
+        if (offline || loading) && !local.isEmpty {
+          Section("本机缓存") {
+            ForEach(local, id: \.id) { clip in CachedEntry(client: client, clip: clip) }
+          }
+        }
         if !store.message.isEmpty { Text(store.message).foregroundStyle(.secondary) }
         if store.conflict {
           Section("待同步操作") {
@@ -58,6 +66,17 @@ public struct ShelfHome: View {
         }
         .task(id: refresh) { await reload() }
         .refreshable { await reload() }
+        .task {
+          guard let mirror = LibraryMirror.shared else { return }
+          while !Task.isCancelled {
+            local = Array(
+              ((try? await mirror.page(client.address, query: "", offset: 0)) ?? []).prefix(12))
+            if !UserDefaults.standard.bool(forKey: "MyMedia.pauseMirror." + client.address) {
+              try? await mirror.sync(client.address, limit: capacity << 20)
+            }
+            do { try await Task.sleep(for: .seconds(60)) } catch { return }
+          }
+        }
     }
   }
 
@@ -125,6 +144,9 @@ public struct ShelfHome: View {
       .result.get()
     {
       libraries = response.libraries
+      offline = false
+    } else {
+      offline = true
     }
     let enabled = rows.filter(\.enabled)
     var ids = Set(enabled.flatMap { $0.items(store.data) })

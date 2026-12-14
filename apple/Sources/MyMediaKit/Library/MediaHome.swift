@@ -18,6 +18,7 @@ public struct MediaHome: View {
   @State private var showHistory = false
   @State private var showBookmarks = false
   @State private var downloads = false
+  @State private var cached = false
   public init(address: String) { client = PlaybackClient(address: address) }
   public var body: some View {
     #if os(iOS) && DEBUG
@@ -58,9 +59,17 @@ public struct MediaHome: View {
             connecting = true
             refreshID = UUID()
           }
+          Button("离线片库", systemImage: "internaldrive") { cached = true }
           Button("本机下载", systemImage: "arrow.down.circle") { downloads = true }
           Button("所有书签", systemImage: "bookmark") { showBookmarks = true }
           Button("观看历史", systemImage: "clock.arrow.circlepath") { showHistory = true }
+        }
+        .sheet(isPresented: $cached) {
+          if let mirror = LibraryMirror.shared {
+            CachedLibrary(client: client, mirror: mirror)
+          } else {
+            Text("无法打开离线片库")
+          }
         }
         .sheet(isPresented: $downloads) {
           if let store = DownloadStore.shared {

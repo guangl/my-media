@@ -2,6 +2,7 @@ syntax = "proto3";
 package mymedia.v1;
 
 service SystemService {
+  rpc LibraryChanges(LibraryChangesRequest) returns (LibraryChangesResponse);
   rpc Shelf(ShelfRequest) returns (ShelfResponse);
   rpc Playback(PlaybackRequest) returns (PlaybackResponse);
   rpc WatchState(WatchStateRequest) returns (WatchStateResponse);
@@ -138,6 +139,16 @@ message ServicesResponse {
   string result = 2;
 }
 
+message LibraryChangesRequest {
+  string cursor = 1;
+}
+message LibraryChangesResponse {
+  string cursor = 1;
+  bool more = 2;
+  bool reset = 3;
+  repeated CatalogItem items = 4;
+  repeated string removed = 5;
+}
 message CatalogRequest {
   repeated string item_ids = 14;
   bool include_progress = 13;

@@ -1,3 +1,4 @@
+pub mod changes;
 use crate::db::{Result, invalid, offline};
 use crate::mymedia::v1::{
     CatalogItem, CatalogRequest, CatalogResponse, ChangeItemsRequest, ChangeItemsResponse,

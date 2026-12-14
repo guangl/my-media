@@ -12,6 +12,9 @@ import SwiftProtobuf
 internal protocol Mymedia_V1_SystemServiceClientInterface: Sendable {
 
     @available(iOS 13, *)
+    func `libraryChanges`(request: Mymedia_V1_LibraryChangesRequest, headers: Connect.Headers) async -> ResponseMessage<Mymedia_V1_LibraryChangesResponse>
+
+    @available(iOS 13, *)
     func `shelf`(request: Mymedia_V1_ShelfRequest, headers: Connect.Headers) async -> ResponseMessage<Mymedia_V1_ShelfResponse>
 
     @available(iOS 13, *)
@@ -72,6 +75,11 @@ internal final class Mymedia_V1_SystemServiceClient: Mymedia_V1_SystemServiceCli
 
     internal init(client: Connect.ProtocolClientInterface) {
         self.client = client
+    }
+
+    @available(iOS 13, *)
+    internal func `libraryChanges`(request: Mymedia_V1_LibraryChangesRequest, headers: Connect.Headers = [:]) async -> ResponseMessage<Mymedia_V1_LibraryChangesResponse> {
+        return await self.client.unary(path: "/mymedia.v1.SystemService/LibraryChanges", idempotencyLevel: .unknown, request: request, headers: headers)
     }
 
     @available(iOS 13, *)

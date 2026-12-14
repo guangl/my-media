@@ -180,6 +180,21 @@ with psycopg.connect(url, autocommit=True) as db, tempfile.TemporaryDirectory() 
         if size == 1100:
             check_global(api, db, root, synced, library, target)
             synced()
+            api("LibraryChanges", {"cursor": "bad"}, 400)
+            api("LibraryChanges", {"cursor": "1:invalid:-"}, 400)
+            page = api("LibraryChanges", {})
+            assert page["reset"] and page["more"] and len(page["items"]) == 50
+            stale = "9999999999:00000000-0000-0000-0000-000000000000:-"
+            assert api("LibraryChanges", {"cursor": stale}) == page
+            snapshot = [row["id"] for row in page["items"]]
+            while page.get("more"):
+                page = api("LibraryChanges", {"cursor": page["cursor"]})
+                assert not page.get("reset")
+                snapshot.extend(row["id"] for row in page.get("items", []))
+            assert len(snapshot) == len(set(snapshot)) == db.execute(
+                "select count(*) from mymedia.catalog where not removed").fetchone()[0]
+            checkpoint = {"cursor": page["cursor"]}
+            assert api("LibraryChanges", checkpoint) == checkpoint
         active = next((root / "1/search-v3").glob("*/meta.json")).parent
         active.with_suffix(".rebuild").touch()
         if size == 100000:
@@ -209,12 +224,19 @@ with psycopg.connect(url, autocommit=True) as db, tempfile.TemporaryDirectory() 
             wait_metric("search_rebuilds_total", 1)
             assert active.with_suffix(".active").read_text() == "a"
             assert ids("lldq") == [target]
+            delta = api("LibraryChanges", checkpoint)
+            assert [row["id"] for row in delta["items"]] == [target]
+            assert delta == api("LibraryChanges", checkpoint)
+            checkpoint = {"cursor": delta["cursor"]}
         db.execute(
             "UPDATE mymedia.catalog SET removed=true,revision=revision+1 WHERE id=%s",
             (target,),
         )
         synced()
         assert not ids("lldq") and not ids("流浪地球")
+        if size == 1100:
+            assert api("LibraryChanges", checkpoint)["removed"] == [target]
+            print("Library sync OK: snapshot, replay, updates across restart, deletion and cursor reset")
     if size == 1100:
         meta = active / "meta.json"
         meta.write_text("bad metadata")

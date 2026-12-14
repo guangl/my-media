@@ -1,0 +1,134 @@
+import SwiftUI
+
+struct CachedLibrary: View {
+  let client: PlaybackClient
+  let mirror: LibraryMirror
+  @Environment(\.dismiss) private var dismiss
+  @AppStorage("mirrorLimitMiB") private var capacity = 512
+  @State private var status: MirrorStatus?
+  @State private var rows: [Clip] = []
+  @State private var query = ""
+  @State private var offset = 0
+  @State private var revision = 0
+  @State private var action = ""
+  @State private var confirmation = ""
+  @State private var message = ""
+  @State private var busy = false
+  var body: some View {
+    NavigationStack {
+      List {
+        Section {
+          if let status {
+            Text(
+              "已缓存 \(status.count) 项 · "
+                + ByteCountFormatter.string(fromByteCount: Int64(status.size), countStyle: .file))
+          }
+          Stepper("资料上限 \(capacity) MB", value: $capacity, in: 64...4096, step: 64)
+          if !message.isEmpty { Text(message) }
+          if busy { ProgressView() }
+          HStack {
+            Button("同步") { action = "同步" }
+            Button("重建索引") { confirmation = "重建索引" }
+            Button("清理缓存", role: .destructive) { confirmation = "清理缓存" }
+          }.disabled(busy).buttonStyle(.borderless)
+        } footer: {
+          Text("上限按每台服务器的资料与搜索文本计算。清理不会移除下载和待同步操作。")
+        }
+        if rows.isEmpty { Text("没有匹配的本机资料") }
+        ForEach(rows.prefix(50), id: \.id) { clip in
+          CachedEntry(client: client, clip: clip)
+        }
+        HStack {
+          Button("上一页") { offset -= 50 }.disabled(offset == 0)
+          Spacer()
+          Text("第 \(offset/50+1) 页")
+          Spacer()
+          Button("下一页") { offset += 50 }.disabled(rows.count <= 50)
+        }.buttonStyle(.borderless)
+      }.navigationTitle("离线片库")
+        .searchable(text: $query, prompt: "片名、演员、简介或路径")
+        .onChange(of: query) { offset = 0 }
+        .toolbar { Button("完成") { dismiss() } }
+        .confirmationDialog(
+          confirmation + "？已下载的视频和待同步操作将保留。",
+          isPresented: Binding(
+            get: { !confirmation.isEmpty }, set: { if !$0 { confirmation = "" } }),
+          titleVisibility: .visible
+        ) {
+          Button(confirmation, role: .destructive) { action = confirmation }
+        }
+        .task(id: [query, String(offset), String(revision)]) { await load() }
+        .task(id: action) { await update() }
+    }.frame(minWidth: 310, minHeight: 380)
+  }
+
+  private func load() async {
+    do {
+      let result = try await mirror.page(client.address, query: query, offset: offset)
+      try Task.checkCancellation()
+      if result.isEmpty && offset > 0 {
+        offset -= 50
+        return
+      }
+      rows = result
+      status = try await mirror.status(client.address)
+    } catch { if !Task.isCancelled { message = "无法读取本机资料" } }
+  }
+
+  private func update() async {
+    guard !action.isEmpty else { return }
+    busy = true
+    defer {
+      busy = false
+      action = ""
+      revision += 1
+    }
+    message = ""
+    do {
+      UserDefaults.standard.set(action == "清理缓存", forKey: "MyMedia.pauseMirror." + client.address)
+      if action != "同步" {
+        try await mirror.clear(client.address)
+        offset = 0
+      }
+      if action != "清理缓存" {
+        try await mirror.sync(client.address, limit: capacity << 20)
+      }
+    } catch URLError.dataLengthExceedsMaximum { message = "资料达到上限，请调高上限后继续。" } catch {
+      message = "同步中断，已保留最后成功的批次。"
+    }
+  }
+}
+
+struct CachedEntry: View {
+  let client: PlaybackClient
+  let clip: Clip
+  private var downloaded: Bool {
+    guard let store = DownloadStore.shared,
+      let copy = try? store.lookup(client.address, item: clip.id)
+    else { return false }
+    return store.localFile(copy) != nil
+  }
+  var body: some View {
+    let available = downloaded
+    NavigationLink {
+      List {
+        Text(clip.display).font(.title2)
+        if !clip.summary.isEmpty { Text(clip.summary) }
+        if available {
+          NavigationLink("播放本机副本") {
+            PlayerScreen(client: client, clip: clip, episodes: [clip], mode: "auto")
+          }
+        } else {
+          Text("仅缓存资料，未下载视频")
+        }
+        ClipInfo(item: clip)
+        ShelfActions(client: client, item: clip, episodes: [clip])
+      }.navigationTitle(clip.libraryName)
+    } label: {
+      VStack(alignment: .leading) {
+        Text(clip.display)
+        Text(clip.libraryName + (available ? " · 已下载，可离线播放" : " · 仅资料")).font(.caption)
+      }
+    }
+  }
+}
