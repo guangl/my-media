@@ -1,0 +1,23 @@
+#!/bin/bash
+# Produce a clean, local-only macOS server archive. Never include runtime data.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+dest=${1:?usage: package-local-server.sh OUTPUT_DIRECTORY}
+mkdir -p "$dest"
+dest=$(cd "$dest" && pwd -P)
+revision=$(git rev-parse HEAD)
+git diff --quiet HEAD -- server contracts deploy web
+stage=$(mktemp -d "$dest/.server-XXXXXXXX")
+trap 'rm -r "$stage"' EXIT
+bundle="$stage/MyMedia-Server"
+mkdir -p "$bundle/web" "$bundle/media/movies"
+(cd web && bun run build)
+(cd server && cargo build --locked --release -p mymedia)
+ditto web/dist "$bundle/web/dist"
+install -m 755 server/target/release/mymedia deploy/start-local-macos.command "$bundle/"
+install -m 644 deploy/local-macos.md "$bundle/README.md"
+printf '%s\n' "$revision" >"$bundle/REVISION"
+"$bundle/mymedia" --check-images
+zipfile="$dest/MyMedia-Server-macOS-$(uname -m)-${revision:0:12}.zip"
+ditto -c -k --keepParent "$bundle" "$zipfile"
+(cd "$dest" && shasum -a 256 "$(basename "$zipfile")" >"$(basename "$zipfile").sha256")

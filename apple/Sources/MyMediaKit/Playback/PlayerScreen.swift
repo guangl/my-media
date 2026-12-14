@@ -78,7 +78,7 @@ struct PlayerScreen: View {
   }
 
   var body: some View {
-    VStack(spacing: 8) {
+    ZStack {
       screen
         .overlay(alignment: .bottom) { overlay }
         .contentShape(Rectangle())
@@ -87,12 +87,33 @@ struct PlayerScreen: View {
             model: player, locked: locked, seconds: skip, volume: $volume,
             dimming: $dimming, visible: $visible, interaction: $interaction))
       if let info = player.info, !locked && (visible || player.paused || dragging) {
-        timeline(info)
-        transport
-        Text(transportLabel(info)).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+        if !dragging && player.error.isEmpty && !player.waiting {
+          transport
+        }
+        VStack {
+          Spacer()
+          VStack(spacing: 4) {
+            timeline(info).tint(Cinema.accent)
+            HStack {
+              Text(transportLabel(info)).font(.caption).foregroundStyle(.white.opacity(0.88))
+                .lineLimit(2)
+              Spacer()
+              speedMenu
+              Button("音轨和字幕", systemImage: "captions.bubble") { settings = true }
+                .labelStyle(.iconOnly).buttonStyle(.plain).frame(minWidth: 44, minHeight: 44)
+            }
+          }.padding(.horizontal, 20).padding(.top, 24)
+            .background(
+              LinearGradient(
+                colors: [.clear, .black.opacity(0.89)], startPoint: .top, endPoint: .center))
+        }
       }
     }
-    .padding(12).background(.black).preferredColorScheme(.dark)
+    .background(.black).preferredColorScheme(.dark)
+    #if os(iOS)
+      .toolbar(.hidden, for: .tabBar)
+      .navigationBarTitleDisplayMode(.inline)
+    #endif
     .navigationTitle(clip.display)
     .toolbar {
       Button(locked ? "解锁" : "锁定", systemImage: locked ? "lock.fill" : "lock.open") {
@@ -133,6 +154,9 @@ struct PlayerScreen: View {
     #endif
   }
 
+}
+
+extension PlayerScreen {
   @ViewBuilder var screen: some View {
     ZStack {
       Color.black
@@ -203,7 +227,7 @@ struct PlayerScreen: View {
           preview = nil
         }
       }.accessibilityLabel("播放进度").overlay { markers(duration: info.duration) }
-      Text(clockText(info.duration))
+      Text("−" + clockText(max(0, info.duration - (dragging ? target : player.current))))
     }.font(.caption.monospacedDigit())
       .task(id: dragging ? Int(target) : -1) {
         guard dragging, let url = try? client.mediaURL(info) else { return }
@@ -212,28 +236,55 @@ struct PlayerScreen: View {
       }
   }
 
+  var speedMenu: some View {
+    Menu {
+      ForEach([0.5, 0.75, 1, 1.25, 1.5, 1.75, 2], id: \.self) { rate in
+        Button(rate.formatted() + "×") { player.setRate(rate) }
+      }
+    } label: {
+      Text(player.actualSpeed.formatted() + "×").frame(minWidth: 54, minHeight: 44)
+    }
+  }
   var transport: some View {
-    HStack(spacing: 14) {
-      Button("上一集", systemImage: "backward.end.fill") { if let row = neighbor(-1) { select(row) } }
-        .disabled(neighbor(-1) == nil)
-      Button("后退", systemImage: "gobackward") { player.seek(player.current - Double(skip)) }
-        .keyboardShortcut(KeyEquivalent(backKey.first ?? "j"), modifiers: [])
-      Button(player.paused ? "播放" : "暂停", systemImage: player.paused ? "play.fill" : "pause.fill") {
-        player.pause(!player.paused)
+    HStack(spacing: 18) {
+      if queue.count > 1 {
+        Button("上一集", systemImage: "backward.end.fill") {
+          if let row = neighbor(-1) { select(row) }
+        }.disabled(neighbor(-1) == nil)
       }
-      .keyboardShortcut(.space, modifiers: [])
-      Button("前进", systemImage: "goforward") { player.seek(player.current + Double(skip)) }
-        .keyboardShortcut(KeyEquivalent(forwardKey.first ?? "l"), modifiers: [])
-      Button("下一集", systemImage: "forward.end.fill") { if let row = neighbor(1) { select(row) } }
-        .disabled(neighbor(1) == nil)
-      Menu {
-        ForEach([0.5, 0.75, 1, 1.25, 1.5, 1.75, 2], id: \.self) { rate in
-          Button(rate.formatted() + "×") { player.setRate(rate) }
-        }
+      Button {
+        player.seek(player.current - Double(skip))
       } label: {
-        Text(player.actualSpeed.formatted() + "×").frame(minWidth: 54, minHeight: 44)
+        seekIcon(false)
       }
-    }.buttonStyle(.borderless).labelStyle(.iconOnly).controlSize(.large)
+      .keyboardShortcut(KeyEquivalent(backKey.first ?? "j"), modifiers: [])
+      Button {
+        player.pause(!player.paused)
+      } label: {
+        Label(player.paused ? "播放" : "暂停", systemImage: player.paused ? "play.fill" : "pause.fill")
+          .font(.system(size: 29)).frame(width: 68, height: 68).background(
+            .black.opacity(0.58), in: Circle())
+      }.keyboardShortcut(.space, modifiers: [])
+      Button {
+        player.seek(player.current + Double(skip))
+      } label: {
+        seekIcon(true)
+      }
+      .keyboardShortcut(KeyEquivalent(forwardKey.first ?? "l"), modifiers: [])
+      if queue.count > 1 {
+        Button("下一集", systemImage: "forward.end.fill") { if let row = neighbor(1) { select(row) } }
+          .disabled(neighbor(1) == nil)
+      }
+    }.buttonStyle(.plain).labelStyle(.iconOnly).foregroundStyle(.white).font(.title2)
+  }
+
+  private func seekIcon(_ forward: Bool) -> some View {
+    Image(systemName: forward ? "goforward" : "gobackward")
+      .font(.system(size: 28)).overlay {
+        Text(String(skip)).font(.system(size: 10, weight: .bold)).offset(y: 2)
+      }
+      .frame(width: 50, height: 50).background(.black.opacity(0.58), in: Circle())
+      .accessibilityLabel((forward ? "前进" : "后退") + String(skip) + "秒")
   }
 
   func transportLabel(_ info: SessionInfo) -> String {

@@ -2,12 +2,14 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 public struct ShelfHome: View {
+  @Environment(\.colorScheme) private var scheme
   private let store: ShelfStore
   private let layoutKey: String
   @State private var rows: [HomeRow]
   @State private var libraries: [Mymedia_V1_Library] = []
   @State private var clips: [String: Clip] = [:]
   @State private var settings = false
+  @State private var connection = false
   @State private var playlists = false
   @State private var refresh = 0
   @State private var loading = false
@@ -26,32 +28,61 @@ public struct ShelfHome: View {
 
   public var body: some View {
     NavigationStack {
-      List {
-        if loading { ProgressView() }
-        if (offline || loading) && !local.isEmpty {
-          Section("本机缓存") {
-            ForEach(local, id: \.id) { clip in CachedEntry(client: client, clip: clip) }
-          }
-        }
-        if !store.message.isEmpty { Text(store.message).foregroundStyle(.secondary) }
-        if store.conflict {
-          Section("待同步操作") {
-            if store.pending.first?.action == "save" {
-              Button("将本机修改另存为新片单") { Task { await store.resolve(duplicate: true) } }
-            }
-            Button("放弃这次操作，读取服务器版本", role: .destructive) {
-              Task { await store.resolve(duplicate: false) }
+      ScrollView {
+        LazyVStack(alignment: .leading, spacing: 24) {
+          if loading && clips.isEmpty { ProgressView().frame(maxWidth: .infinity) }
+          if (offline || loading) && !local.isEmpty {
+            Section("本机缓存") {
+              ForEach(local, id: \.id) { clip in CachedEntry(client: client, clip: clip) }
             }
           }
-        }
-        ForEach(rows.filter(\.enabled)) { row in
-          Section(row.title.isEmpty ? row.id.rawValue : row.title) { content(row) }
-        }
-      }.navigationTitle("首页")
+          if !store.message.isEmpty { Text(store.message).foregroundStyle(.secondary) }
+          if store.conflict {
+            Section("待同步操作") {
+              if store.pending.first?.action == "save" {
+                Button("将本机修改另存为新片单") { Task { await store.resolve(duplicate: true) } }
+              }
+              Button("放弃这次操作，读取服务器版本", role: .destructive) {
+                Task { await store.resolve(duplicate: false) }
+              }
+            }
+          }
+          ForEach(rows.filter(\.enabled)) { row in
+            if hasContent(row) {
+              VStack(alignment: .leading, spacing: 14) {
+                if row.id != .featured {
+                  Text(row.title.isEmpty ? row.id.rawValue : row.title).font(.title2.bold())
+                }
+                content(row)
+              }.padding(.horizontal, row.id == .featured ? 0 : Cinema.inset)
+            }
+          }
+          if !loading && !rows.contains(where: { $0.enabled && hasContent($0) }) {
+            ContentUnavailableView(
+              "暂无首页内容", systemImage: "film.stack", description: Text("请检查媒体库和首页显示设置。"))
+          }
+        }.padding(.bottom, 36)
+      }.background(Cinema.surface(scheme).ignoresSafeArea())
         .toolbar {
-          Button("刷新", systemImage: "arrow.clockwise") { refresh += 1 }
-          Button("播放列表", systemImage: "list.bullet.rectangle") { playlists = true }
-          Button("设置首页", systemImage: "slider.horizontal.3") { settings = true }
+          #if os(iOS)
+            ToolbarItem(placement: .topBarLeading) { MediaBrand() }
+          #endif
+          ToolbarItem {
+            Menu("首页选项", systemImage: "slider.horizontal.3") {
+              Button("刷新", systemImage: "arrow.clockwise") { refresh += 1 }
+              Button("播放列表", systemImage: "list.bullet.rectangle") { playlists = true }
+              Button("设置首页", systemImage: "slider.horizontal.3") { settings = true }
+              Button("连接与扫描", systemImage: "server.rack") { connection = true }
+            }
+          }
+        }
+        .sheet(isPresented: $connection) {
+          NavigationStack {
+            ConnectionView().navigationTitle("连接与扫描").toolbar {
+              Button("完成") { connection = false }
+            }
+          }
+          .frame(minWidth: 300, minHeight: 420)
         }
         .sheet(
           isPresented: $settings, onDismiss: { refresh += 1 },
@@ -77,6 +108,19 @@ public struct ShelfHome: View {
             do { try await Task.sleep(for: .seconds(60)) } catch { return }
           }
         }
+    }
+  }
+
+  private func hasContent(_ row: HomeRow) -> Bool {
+    switch row.id {
+    case .pinned: return store.data.playlists.contains(where: { $0.pinned })
+    case .favorites: return !store.data.favorites.isEmpty
+    case .smart:
+      return libraries.contains {
+        !LibraryLists.read(LibraryLists.key(client.address, $0.id)).saved.isEmpty
+      }
+    case .libraries: return !libraries.isEmpty
+    default: return row.items(store.data).contains { clips[$0] != nil }
     }
   }
 

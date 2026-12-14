@@ -59,6 +59,7 @@ struct CatalogPages {
 }
 
 struct CatalogBrowser: View {
+  @Environment(\.colorScheme) private var scheme
   let client: PlaybackClient
   let kind: String
   let query: CatalogQuery
@@ -76,9 +77,15 @@ struct CatalogBrowser: View {
   var body: some View {
     VStack {
       HStack {
-        Button("上一页") { move(back: true) }.disabled(loading || pages.number == 1)
-        Text("第 \(pages.number) 页").monospacedDigit()
-        Button("下一页") { move(back: false) }.disabled(pages.next.isEmpty)
+        if pages.number > 1 || !pages.next.isEmpty {
+          Button("上一页", systemImage: "chevron.left") { move(back: true) }.labelStyle(.iconOnly)
+            .disabled(loading || pages.number == 1)
+          Text("第 \(pages.number) 页").monospacedDigit()
+          Button("下一页", systemImage: "chevron.right") { move(back: false) }.labelStyle(.iconOnly)
+            .disabled(pages.next.isEmpty)
+        } else if !loading && !failed {
+          Text("共 \(pages.items.count) 项").font(.subheadline).foregroundStyle(.secondary)
+        }
         Spacer()
         if !query.allLibraries {
           Button("本库海报墙", systemImage: "slider.horizontal.3") { editingLayout = true }
@@ -89,7 +96,7 @@ struct CatalogBrowser: View {
           systemImage: grid ? "list.bullet" : "square.grid.2x2"
         ) { grid.toggle() }
         .labelStyle(.iconOnly)
-      }.padding(.horizontal)
+      }.padding(.horizontal).buttonStyle(.borderless).frame(minHeight: 44)
       if !loading && !failed && pages.literalSearch {
         Text("当前仅按原文匹配。可缩小搜索范围，或稍后再试拼音搜索。")
           .font(.caption).foregroundStyle(.secondary)
@@ -128,6 +135,7 @@ struct CatalogBrowser: View {
         }.id(pages.cursor)
       }
     }
+    .background(Cinema.surface(scheme).ignoresSafeArea())
     .sheet(isPresented: $editingLayout) { PosterSettings(layout: $layout) }
     .onAppear {
       if !query.allLibraries { layout = PosterLayout.read(layoutKey) }
@@ -177,7 +185,7 @@ struct CatalogBrowser: View {
       if grid && layout.above { caption(clip) }
       Thumbnail(client: client, clip: clip, width: grid ? 480 : 240)
         .aspectRatio(clip.hasPoster ? 2 / 3 : 16 / 9, contentMode: .fit)
-        .frame(width: grid ? nil : (clip.hasPoster ? 64 : 112)).clipShape(.rect(cornerRadius: 8))
+        .frame(width: grid ? nil : (clip.hasPoster ? 64 : 112)).clipShape(.rect(cornerRadius: 11))
       if !grid || !layout.above { caption(clip) }
     }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
   }
@@ -198,8 +206,10 @@ struct CatalogBrowser: View {
         layout.fields.contains($0)
       }
       .map { $0.text(clip) }.filter { !$0.isEmpty }.joined(separator: " · ")
-      if !extras.isEmpty { Text(extras).font(.caption).lineLimit(3) }
-      if layout.fields.contains(.progress)
+      if !extras.isEmpty {
+        Text(extras).font(.subheadline).foregroundStyle(.secondary).lineLimit(3)
+      }
+      if layout.fields.contains(.progress) && (clip.progress.position > 0 || clip.progress.watched)
         && !["music", "novel", "comic"].contains(clip.libraryKind)
       {
         ClipProgress(item: clip)

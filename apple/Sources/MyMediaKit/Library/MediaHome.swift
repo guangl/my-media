@@ -19,7 +19,13 @@ public struct MediaHome: View {
   @State private var showBookmarks = false
   @State private var downloads = false
   @State private var cached = false
-  public init(address: String) { client = PlaybackClient(address: address) }
+  private let searching: Bool
+  @FocusState private var focused: Bool
+  public init(address: String, initialLibrary: String = "", searching: Bool = false) {
+    client = PlaybackClient(address: address)
+    _library = State(initialValue: initialLibrary)
+    self.searching = searching
+  }
   public var body: some View {
     #if os(iOS) && DEBUG
       if let clip = client.handsetProbe {
@@ -51,18 +57,27 @@ public struct MediaHome: View {
           ContentUnavailableView(
             "暂无媒体库", systemImage: "film.stack",
             description: Text("请先在 Web 后台建库和扫描。"))
+          #if os(macOS)
+            if let url = URL(string: client.address)?.appending(path: "setup") {
+              Link("打开媒体库管理", destination: url).padding(.bottom, 30)
+            }
+          #endif
         }
-      }.navigationTitle("媒体库")
+      }.navigationTitle(searching ? "搜索" : "媒体库")
         .searchable(text: $search, prompt: "名称、拼音、首字母、路径或来源 ID")
+        .searchFocused($focused)
+        .onAppear { if searching { focused = true } }
         .toolbar {
-          Button("刷新", systemImage: "arrow.clockwise") {
-            connecting = true
-            refreshID = UUID()
+          Menu("媒体库选项", systemImage: "ellipsis.circle") {
+            Button("刷新", systemImage: "arrow.clockwise") {
+              connecting = true
+              refreshID = UUID()
+            }
+            Button("离线片库", systemImage: "internaldrive") { cached = true }
+            Button("本机下载", systemImage: "arrow.down.circle") { downloads = true }
+            Button("所有书签", systemImage: "bookmark") { showBookmarks = true }
+            Button("观看历史", systemImage: "clock.arrow.circlepath") { showHistory = true }
           }
-          Button("离线片库", systemImage: "internaldrive") { cached = true }
-          Button("本机下载", systemImage: "arrow.down.circle") { downloads = true }
-          Button("所有书签", systemImage: "bookmark") { showBookmarks = true }
-          Button("观看历史", systemImage: "clock.arrow.circlepath") { showHistory = true }
         }
         .sheet(isPresented: $cached) {
           if let mirror = LibraryMirror.shared {
@@ -97,15 +112,6 @@ public struct MediaHome: View {
         }
         .onAppear { recent = searches.values }
         .task(id: refreshID) { await connect() }
-    }.task {
-      DownloadStore.shared?.resumeQueue()
-      while !Task.isCancelled {
-        await ProgressJournal.shared.flush(client)
-        await BookmarkJournal.shared.flush(client)
-        let store = ShelfStore.shared(client)
-        if !store.pending.isEmpty { await store.sync() }
-        do { try await Task.sleep(for: .seconds(10)) } catch { return }
-      }
     }
   }
 
@@ -189,13 +195,14 @@ struct Thumbnail: View {
   let client: PlaybackClient
   let clip: Clip
   var width = 480
+  var fill = false
   var body: some View {
     ZStack {
       Color.indigo.opacity(0.2)
       if !clip.thumbnail.isEmpty {
         let url = URL(string: client.address)?.appending(path: clip.artwork(width: width))
         AsyncImage(url: url) { image in
-          image.resizable().scaledToFit()
+          image.resizable().aspectRatio(contentMode: fill ? .fill : .fit)
         } placeholder: {
           Image(systemName: "film")
         }
@@ -207,6 +214,7 @@ struct Thumbnail: View {
 }
 
 struct ClipDetail: View {
+  @Environment(\.colorScheme) private var scheme
   let client: PlaybackClient
   let library: String
   let clip: Clip
@@ -220,113 +228,143 @@ struct ClipDetail: View {
   @State private var mode = "auto"
   @State private var selected: Clip?
   private var item: Clip { selected ?? clip }
-  var body: some View {
-    List {
-      Thumbnail(client: client, clip: item, width: 960).aspectRatio(
-        item.hasPoster ? 2 / 3 : 16 / 9, contentMode: .fit
-      ).frame(maxHeight: 440).clipShape(
-        .rect(cornerRadius: 12))
-      Section {
-        Text(item.display).font(.title2.bold())
-        if !item.detail("episodeTitle").isEmpty { Text(item.detail("episodeTitle")).bold() }
-        if !item.detail("summary").isEmpty { Text(item.detail("summary")) }
-        if !item.detail("episodeSummary").isEmpty
-          && item.detail("episodeSummary") != item.detail("summary")
-        {
-          Text(item.detail("episodeSummary"))
-        }
-        Text(item.technical).foregroundStyle(.secondary)
-        Text(URL(fileURLWithPath: item.path).lastPathComponent).font(.caption)
-        if let entry = resume.records.first {
-          Text(entry.watched ? "已看完" : "上次看到 " + clockText(entry.position)).foregroundStyle(
-            .secondary)
-        }
-        if let entry = resume.records.first, entry.itemID != item.id,
-          let previous = episodes.first(where: { $0.id == entry.itemID && $0.playable })
-        {
-          Button("切换到上次播放的版本") { selected = previous }
-        }
-        Picker("播放方式", selection: $mode) {
-          Text("自动选择").tag("auto")
-          Text("原画直放").tag("direct")
-          Text("仅换封装").tag("remux")
-          Text("仅转音轨").tag("audio")
-        }
-        let canResume = resume.records.first.map { !$0.watched && $0.position > 0 } ?? false
-        Button(canResume ? "继续观看" : "播放", systemImage: "play.fill") {
-          fromStart = false
+  private var canResume: Bool {
+    resume.records.first.map { !$0.watched && $0.position > 0 } ?? false
+  }
+  private var store: ShelfStore { ShelfStore.shared(client) }
+  private var columns: AnyLayout {
+    #if os(macOS)
+      AnyLayout(HStackLayout(alignment: .top, spacing: 48))
+    #else
+      AnyLayout(VStackLayout(alignment: .leading, spacing: 22))
+    #endif
+  }
+  private var playbackOptions: some View {
+    VStack(alignment: .leading, spacing: 14) {
+      Text("播放设置").font(.title2.bold())
+      Text(item.technical).foregroundStyle(.secondary)
+      Text(URL(fileURLWithPath: item.path).lastPathComponent).font(.caption)
+      if let entry = resume.records.first {
+        Text(entry.watched ? "已看完" : "上次看到 " + clockText(entry.position)).foregroundStyle(
+          .secondary)
+      }
+      if let entry = resume.records.first, entry.itemID != item.id,
+        let previous = episodes.first(where: { $0.id == entry.itemID && $0.playable })
+      {
+        Button("切换到上次播放的版本") { selected = previous }
+      }
+      Picker("播放方式", selection: $mode) {
+        Text("自动选择").tag("auto")
+        Text("原画直放").tag("direct")
+        Text("仅换封装").tag("remux")
+        Text("仅转音轨").tag("audio")
+      }
+      if canResume {
+        Button("从头播放", systemImage: "arrow.counterclockwise") {
+          fromStart = true
           showing = true
-        }.buttonStyle(.borderedProminent).disabled(!item.playable)
-        if canResume {
-          Button("从头播放", systemImage: "arrow.counterclockwise") {
-            fromStart = true
-            showing = true
-          }.disabled(!item.playable)
-        }
-        ShelfActions(client: client, item: item, episodes: episodes)
-        DownloadButton(client: client, clip: item, episodes: episodes)
-        Menu("标记观看状态") {
-          ForEach(["item", "season", "before", "series"], id: \.self) { scope in
-            Menu(["item": "当前条目", "season": "本季", "before": "之前的集", "series": "整部作品"][scope] ?? "")
-            {
-              Button("已看") { mark(scope, true) }
-              Button("未看") { mark(scope, false) }
-            }
+        }.disabled(!item.playable)
+      }
+      Menu("标记观看状态") {
+        ForEach(["item", "season", "before", "series"], id: \.self) { scope in
+          Menu(["item": "当前条目", "season": "本季", "before": "之前的集", "series": "整部作品"][scope] ?? "") {
+            Button("已看") { mark(scope, true) }
+            Button("未看") { mark(scope, false) }
           }
         }
-        Button("观看历史 · \(resume.count) 次") { history = true }
-        if !message.isEmpty { Text(message).foregroundStyle(.secondary) }
       }
-      ClipInfo(item: item)
-      if episodes.count > 1 {
-        EpisodePicker(client: client, episodes: episodes, currentID: item.id, selected: $selected)
+      Button("观看历史 · \(resume.count) 次") { history = true }
+      if !message.isEmpty { Text(message).foregroundStyle(.secondary) }
+    }.buttonStyle(.borderless)
+  }
+  var body: some View {
+    ScrollView {
+      VStack(alignment: .leading, spacing: 20) {
+        CinemaHero(client: client, item: item, detail: true) {
+          Button {
+            fromStart = false
+            showing = true
+          } label: {
+            PlayPill(title: canResume ? "继续观看" : "播放")
+          }
+          .disabled(!item.playable).opacity(item.playable ? 1 : 0.5)
+          ShelfActions(client: client, item: item, episodes: episodes, compact: true)
+          DownloadButton(client: client, clip: item, episodes: episodes, compact: true)
+        }
+        VStack(alignment: .leading, spacing: 24) {
+          if !store.message.isEmpty { Text(store.message).foregroundStyle(.secondary) }
+          columns {
+            VStack(alignment: .leading, spacing: 12) {
+              if !item.summary.isEmpty {
+                Text("剧情简介").font(.title2.bold())
+                Text(item.summary).lineSpacing(5).textSelection(.enabled)
+                if !item.detail("summary").isEmpty && item.summary != item.detail("summary") {
+                  DisclosureGroup("整部简介") { Text(item.detail("summary")) }
+                }
+              }
+              CreditLinks(store: store, item: item)
+              ClipInfo(item: item)
+            }.frame(maxWidth: .infinity, alignment: .leading)
+            playbackOptions.frame(maxWidth: .infinity, alignment: .leading)
+          }
+          if episodes.count > 1 {
+            EpisodePicker(
+              client: client, episodes: episodes, currentID: item.id, selected: $selected
+            )
+            .buttonStyle(.plain)
+          }
+        }.padding(.horizontal, Cinema.inset).padding(.bottom, 32)
       }
-    }
-    .navigationTitle("影片详情")
-    .navigationDestination(isPresented: $showing) {
-      PlayerScreen(client: client, clip: item, episodes: episodes, mode: mode, fromStart: fromStart)
-    }
-    .sheet(
-      isPresented: $history, onDismiss: { Task { await refresh() } },
-      content: { HistoryView(client: client, item: item.id) }
-    )
-    .task(id: item.id) {
-      resume = WatchReply()
-      await refresh()
-    }
-    .onChange(of: showing) { _, visible in
-      if !visible {
-        Task {
-          await refresh()
-          episodeRevision += 1
+    }.background(Cinema.surface(scheme).ignoresSafeArea())
+      #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar(.hidden, for: .tabBar)
+      #endif
+      .navigationDestination(isPresented: $showing) {
+        PlayerScreen(
+          client: client, clip: item, episodes: episodes, mode: mode, fromStart: fromStart)
+      }
+      .sheet(
+        isPresented: $history, onDismiss: { Task { await refresh() } },
+        content: { HistoryView(client: client, item: item.id) }
+      )
+      .task(id: item.id) {
+        resume = WatchReply()
+        await refresh()
+      }
+      .onChange(of: showing) { _, visible in
+        if !visible {
+          Task {
+            await refresh()
+            episodeRevision += 1
+          }
         }
       }
-    }
-    .task(id: episodeRevision) {
-      do {
-        var req = Mymedia_V1_CatalogRequest()
-        req.libraryID = library
-        guard !clip.series.isEmpty else { return }
-        req.skipStats = true
-        req.includeProgress = true
-        req.exactSeries = clip.series
-        // Keep the query scoped on servers that predate exactSeries.
-        req.query = clip.series
-        var rows: [Clip] = []
-        repeat {
-          try Task.checkCancellation()
-          let page = try await StatusClient.client(client.address).catalog(request: req).result
-            .get()
-          rows.append(contentsOf: page.items.filter { $0.series == clip.series })
-          req.after = page.next
-        } while !req.after.isEmpty
-        episodes = rows.sorted { lhs, rhs in
-          (Int(lhs.season) ?? 0, Int(lhs.episode) ?? 0, lhs.path) < (
-            Int(rhs.season) ?? 0, Int(rhs.episode) ?? 0, rhs.path
-          )
-        }
-      } catch { if !Task.isCancelled { message = "选集加载失败" } }
-    }
+      .task(id: episodeRevision) {
+        do {
+          var req = Mymedia_V1_CatalogRequest()
+          req.libraryID = library
+          guard !clip.series.isEmpty else { return }
+          req.skipStats = true
+          req.includeProgress = true
+          req.exactSeries = clip.series
+          // Keep the query scoped on servers that predate exactSeries.
+          req.query = clip.series
+          var rows: [Clip] = []
+          repeat {
+            try Task.checkCancellation()
+            let page = try await StatusClient.client(client.address).catalog(request: req).result
+              .get()
+            rows.append(contentsOf: page.items.filter { $0.series == clip.series })
+            req.after = page.next
+          } while !req.after.isEmpty
+          episodes = rows.sorted { lhs, rhs in
+            (Int(lhs.season) ?? 0, Int(lhs.episode) ?? 0, lhs.path) < (
+              Int(rhs.season) ?? 0, Int(rhs.episode) ?? 0, rhs.path
+            )
+          }
+        } catch { if !Task.isCancelled { message = "选集加载失败" } }
+      }
   }
   func refresh() async {
     do {

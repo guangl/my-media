@@ -17,6 +17,7 @@ struct HistoryDay: Equatable {
 struct HistoryView: View {
   let client: PlaybackClient
   var item = ""
+  var embedded = false
   @Environment(\.dismiss) private var dismiss
   @State private var result = WatchReply()
   @State private var day = HistoryDay()
@@ -67,7 +68,7 @@ struct HistoryView: View {
       }.navigationTitle("观看历史")
         .toolbar {
           Button("删除所选") { confirm = true }.disabled(chosen.isEmpty || chosen.count > 100)
-          Button("完成") { dismiss() }
+          if !embedded { Button("完成") { dismiss() } }
         }
         .confirmationDialog("删除所选观看记录？续播位置会保留。", isPresented: $confirm) {
           Button("删除", role: .destructive) {

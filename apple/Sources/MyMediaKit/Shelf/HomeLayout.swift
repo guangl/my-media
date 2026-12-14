@@ -52,11 +52,16 @@ struct HomeRow: Identifiable, Codable, Equatable {
 
 struct HomeLayout: View {
   @Binding var rows: [HomeRow]
+  @AppStorage("cinemaAppearance") private var appearance = CinemaAppearance.dark
   var playlists: [Playlist] = []
   @Environment(\.dismiss) private var dismiss
   var body: some View {
     NavigationStack {
       List {
+        Picker("外观", selection: $appearance) {
+          ForEach(CinemaAppearance.allCases, id: \.self) { value in Text(value.rawValue).tag(value)
+          }
+        }
         ForEach($rows) { $row in
           DisclosureGroup {
             Toggle("显示", isOn: $row.enabled)
@@ -91,57 +96,87 @@ struct HomeCards: View {
   let row: HomeRow
   let store: ShelfStore
   let items: [Clip]
-  @State private var current = 0
+  #if os(macOS)
+    private let landscape: CGFloat = 254
+    private let portrait: CGFloat = 162
+  #else
+    private let landscape: CGFloat = 184
+    private let portrait: CGFloat = 118
+  #endif
   var body: some View {
-    if row.id == .featured, !items.isEmpty {
-      let item = items[current % items.count]
-      VStack {
-        NavigationLink {
-          ClipDetail(client: store.client, library: item.libraryID, clip: item)
-        } label: {
-          VStack {
-            Thumbnail(client: store.client, clip: item, width: 960).frame(height: 210)
-            Text(item.display).font(.headline)
-          }
-        }.buttonStyle(.plain)
-        if items.count > 1 {
-          HStack {
-            Button("上一张", systemImage: "chevron.left") {
-              current = (current + items.count - 1) % items.count
-            }
-            Text("\(current % items.count + 1) / \(items.count)")
-            Button("下一张", systemImage: "chevron.right") { current = (current + 1) % items.count }
-          }.buttonStyle(.borderless).labelStyle(.iconOnly)
-        }
-      }.task(id: items.count) {
-        while !Task.isCancelled && items.count > 1 {
-          do { try await Task.sleep(for: .seconds(8)) } catch { return }
-          current = (current + 1) % items.count
-        }
-      }
+    if row.id == .featured {
+      FeatureBanner(store: store, items: items)
     } else if row.grid {
-      LazyVGrid(columns: [GridItem(.adaptive(minimum: 135))], spacing: 12) { cards }
+      LazyVGrid(columns: [GridItem(.adaptive(minimum: 140), spacing: 14)], spacing: 20) { cards }
     } else {
       ScrollView(.horizontal) { LazyHStack(alignment: .top, spacing: 14) { cards } }
+        .scrollIndicators(.hidden)
     }
   }
-
   private var cards: some View {
     ForEach(items, id: \.id) { clip in
+      let resume = row.id == .continuing
       NavigationLink {
-        ClipDetail(client: store.client, library: clip.libraryID, clip: clip)
+        if resume && clip.playable {
+          PlayerScreen(client: store.client, clip: clip, episodes: [clip], mode: "auto")
+        } else {
+          ClipDetail(client: store.client, library: clip.libraryID, clip: clip)
+        }
       } label: {
-        VStack(alignment: .leading) {
-          Thumbnail(client: store.client, clip: clip).frame(width: 135, height: 145)
-          Text(clip.display).lineLimit(2)
-          ClipProgress(item: clip)
-        }.frame(width: 135, alignment: .leading)
+        HomeTile(item: clip, client: store.client, resume: resume)
+          .frame(
+            width: row.grid ? nil : (resume || !clip.hasPoster ? landscape : portrait),
+            alignment: .leading)
       }.buttonStyle(.plain)
         .contextMenu {
-          if row.id == .continuing {
+          if resume {
             Button("移出继续观看，保留历史") { Task { await store.change("dismiss", item: clip.id) } }
           }
         }
     }
+  }
+}
+
+struct HomeTile: View {
+  let item: Clip
+  let client: PlaybackClient
+  let resume: Bool
+  var caption: String {
+    if resume {
+      let remaining = item.progress.duration - item.progress.position
+      if remaining > 0 && remaining.isFinite {
+        return "剩余 " + ceil(remaining / 60).formatted() + " 分钟"
+      }
+      return ClipProgress(item: item).label
+    }
+    return item.episode.isEmpty ? String(item.detail("date").prefix(4)) : item.episodeLabel
+  }
+  var body: some View {
+    VStack(alignment: .leading, spacing: 6) {
+      Rectangle().fill(.primary.opacity(0.06)).aspectRatio(
+        resume || !item.hasPoster ? 16 / 9 : 0.705, contentMode: .fit
+      )
+      .overlay {
+        if resume {
+          CinemaImage(client: client, item: item, width: 480)
+        } else {
+          Thumbnail(client: client, clip: item, width: 480, fill: item.hasPoster)
+        }
+      }
+      .overlay(alignment: .bottomLeading) {
+        if resume {
+          Image(systemName: "play.fill").font(.caption).padding(8).background(
+            .black.opacity(0.52), in: Circle()
+          ).padding(12)
+          if let fraction = ClipProgress(item: item).fraction {
+            ProgressView(value: fraction).tint(Cinema.accent).accessibilityLabel("观看进度")
+          }
+        }
+      }.clipShape(.rect(cornerRadius: 12))
+      Text(item.title.isEmpty ? item.display : item.title).font(.headline).lineLimit(2)
+      if !caption.isEmpty {
+        Text(caption).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+      }
+    }.contentShape(Rectangle())
   }
 }

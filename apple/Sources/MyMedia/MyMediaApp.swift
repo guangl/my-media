@@ -6,7 +6,11 @@ import SwiftUI
   var body: some Scene {
     WindowGroup {
       if server.isEmpty {
-        ConnectionView()
+        #if os(macOS)
+          MacWelcome()
+        #else
+          ConnectionView()
+        #endif
       } else {
         #if os(iOS) && DEBUG
           if ProcessInfo.processInfo.environment["MYMEDIA_PROBE_ITEM"] != nil {
@@ -21,10 +25,6 @@ import SwiftUI
     }
   }
   private var tabs: some View {
-    TabView {
-      Tab("首页", systemImage: "house") { ShelfHome(address: server).id(server) }
-      Tab("媒体库", systemImage: "film.stack") { MediaHome(address: server).id(server) }
-      Tab("连接与扫描", systemImage: "server.rack") { ConnectionView() }
-    }
+    MediaShell(address: server).id(server)
   }
 }

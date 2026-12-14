@@ -5,27 +5,36 @@ struct DownloadButton: View {
   let client: PlaybackClient
   let clip: Clip
   let episodes: [Clip]
+  var compact = false
   @State private var selecting = false
   @State private var managing = false
   @State private var submitted = false
   var body: some View {
     if let store = DownloadStore.shared {
-      Button("下载到本机", systemImage: "arrow.down.circle") { selecting = true }
-        .disabled(!clip.playable)
-        .sheet(
-          isPresented: $selecting,
-          onDismiss: {
-            managing = submitted
-            submitted = false
-          },
-          content: {
-            DownloadSelection(clip: clip, episodes: episodes) { selected in
-              store.enqueue(selected, server: client.address)
-              submitted = true
-            }
+      Button {
+        selecting = true
+      } label: {
+        if compact {
+          CinemaCircle(title: "下载到本机", icon: "arrow.down.to.line")
+        } else {
+          Label("下载到本机", systemImage: "arrow.down.circle")
+        }
+      }
+      .disabled(!clip.playable)
+      .sheet(
+        isPresented: $selecting,
+        onDismiss: {
+          managing = submitted
+          submitted = false
+        },
+        content: {
+          DownloadSelection(clip: clip, episodes: episodes) { selected in
+            store.enqueue(selected, server: client.address)
+            submitted = true
           }
-        )
-        .sheet(isPresented: $managing) { DownloadsView(client: client, store: store) }
+        }
+      )
+      .sheet(isPresented: $managing) { DownloadsView(client: client, store: store) }
     }
   }
 }
@@ -91,6 +100,7 @@ struct DownloadSelection: View {
 struct DownloadsView: View {
   let client: PlaybackClient
   let store: DownloadStore
+  var embedded = false
   @State private var rows: [OfflineCopy] = []
   @State private var search = ""
   @State private var offset = 0
@@ -153,7 +163,7 @@ struct DownloadsView: View {
         if more { Button("下一页") { offset += 50 } }
       }.navigationTitle("本机下载")
         .searchable(text: $search, prompt: "搜索本机副本")
-        .toolbar { Button("完成") { dismiss() } }
+        .toolbar { if !embedded { Button("完成") { dismiss() } } }
         .onChange(of: search) { offset = 0 }
         .task(id: [search, String(offset), String(store.revision)]) {
           do {

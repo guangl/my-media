@@ -27,15 +27,24 @@ struct ShelfActions: View {
   let client: PlaybackClient
   let item: Clip
   let episodes: [Clip]
+  var compact = false
   @State private var adding = false
   @State private var selected = [String]()
   @State private var workFavorite = false
   private var store: ShelfStore { ShelfStore.shared(client) }
   var body: some View {
-    Button(workFavorite ? "取消作品收藏" : "收藏作品", systemImage: workFavorite ? "heart.fill" : "heart") {
+    Button {
       let action = workFavorite ? "unfavorite" : "favorite"
       workFavorite.toggle()
       Task { await store.change(action, favorite: .work(item)) }
+    } label: {
+      let title = workFavorite ? "取消作品收藏" : "收藏作品"
+      let symbol = workFavorite ? "heart.fill" : "heart"
+      if compact {
+        CinemaCircle(title: title, icon: symbol)
+      } else {
+        Label(title, systemImage: symbol)
+      }
     }
     .task(id: item.id) {
       workFavorite = item.favorite || store.data.favorites.contains { $0.itemID == item.id }
@@ -45,30 +54,18 @@ struct ShelfActions: View {
         workFavorite = fresh.favorite
       }
     }
-    let people = Favorite.people(item)
-    if !people.isEmpty {
-      DisclosureGroup("人物与角色") {
-        ForEach(people, id: \.self) { person in
-          NavigationLink {
-            CreditProfile(store: store, person: person)
-          } label: {
-            Label(
-              person.name + " · "
-                + person.credits(item).compactMap { Favorite.labels[$0] }.joined(separator: " / "),
-              systemImage: store.data.favorites.contains(person) ? "heart.fill" : "person")
-          }
-        }
-      }
-    }
-    Menu("加入播放列表") {
+    if !compact { CreditLinks(store: store, item: item) }
+    Menu {
       Button("当前版本") { add([item]) }
       if !item.episode.isEmpty {
         Button("整季") { add(episodes.filter { $0.season == item.season }) }
       }
       if episodes.count > 1 { Button("整部作品") { add(episodes) } }
-    }
-    .sheet(isPresented: $adding) { PlaylistDestination(store: store, items: selected) }
-    if !store.message.isEmpty { Text(store.message).foregroundStyle(.secondary) }
+    } label: {
+      if compact { CinemaCircle(title: "加入播放列表", icon: "plus") } else { Text("加入播放列表") }
+    }.menuStyle(.button).menuIndicator(.hidden)
+      .sheet(isPresented: $adding) { PlaylistDestination(store: store, items: selected) }
+    if !compact && !store.message.isEmpty { Text(store.message).foregroundStyle(.secondary) }
   }
   private func add(_ rows: [Clip]) {
     let versions = DownloadSelection.versions(rows, preferred: item)
@@ -108,5 +105,27 @@ struct PlaylistDestination: View {
   private func submit(_ list: Playlist) {
     Task { await store.change("save", list: list) }
     dismiss()
+  }
+}
+
+struct CreditLinks: View {
+  let store: ShelfStore
+  let item: Clip
+  var body: some View {
+    let people = Favorite.people(item)
+    if !people.isEmpty {
+      DisclosureGroup("人物与角色") {
+        ForEach(people, id: \.self) { person in
+          NavigationLink {
+            CreditProfile(store: store, person: person)
+          } label: {
+            Label(
+              person.name + " · "
+                + person.credits(item).compactMap { Favorite.labels[$0] }.joined(separator: " / "),
+              systemImage: store.data.favorites.contains(person) ? "heart.fill" : "person")
+          }
+        }
+      }
+    }
   }
 }

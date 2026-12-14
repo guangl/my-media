@@ -46,7 +46,13 @@ Rust 服务从 [main.rs](server/app/src/main.rs) 启动。每个业务模块以�
 
 Web 的 [routes](web/src/routes) 负责路由和 URL 参数，页面组件、辅助函数与测试放在 [features](web/src/features) 的 `overview/`、`setup/`、`catalog/` 和 `tasks/`。三端共用的接口定义位于 [contracts](contracts)，生成代码保持在原目录。
 
+Mac 通过 [MacWelcome](apple/Sources/MyMediaKit/Status/MacWelcome.swift) 连接服务器。[MediaShell](apple/Sources/MyMediaKit/Shelf/MediaShell.swift) 管理导航，[CinemaHero](apple/Sources/MyMediaKit/Shelf/CinemaHero.swift) 绘制首页和详情页主图。
+
 Apple 端的 [ConnectionView](apple/Sources/MyMediaKit/Status/ConnectionView.swift) 负责连接界面。[MyMediaKit](apple/Sources/MyMediaKit) 中的 `Library/`、`Status/` 和 `Tasks/` 分别存放媒体库模型、服务状态与客户端、扫描任务模型。播放器位于 `Playback/`。从 [BookmarkLibrary](apple/Sources/MyMediaKit/Library/BookmarkLibrary.swift) 打开书签，播放时在 [Bookmarks](apple/Sources/MyMediaKit/Playback/Bookmarks.swift) 设置循环和标记。[BookmarkJournal](apple/Sources/MyMediaKit/Playback/BookmarkJournal.swift) 负责离线补交。
+
+### Mac 本地预览
+
+执行 `bash deploy/package-macos.sh /path/to/output` 生成客户端 DMG。执行 [package-local-server.sh](deploy/package-local-server.sh) 并传入同一输出目录生成本机服务端 ZIP。解压后使用 [start-local-macos.command](deploy/start-local-macos.command) 启动。环境要求和数据目录见[本机预览](deploy/local-macos.md)。
 
 ### 开发顺序
 

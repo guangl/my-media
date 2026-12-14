@@ -1,4 +1,3 @@
-pub mod changes;
 use crate::db::{Result, invalid, offline};
 use crate::mymedia::v1::{
     CatalogItem, CatalogRequest, CatalogResponse, ChangeItemsRequest, ChangeItemsResponse,
@@ -9,6 +8,8 @@ use diesel::{QueryableByName, sql_query};
 use diesel_async::AsyncConnection;
 use diesel_async::RunQueryDsl;
 use serde_json::{Value, json};
+
+pub mod changes;
 
 pub const FIELDS: &[&str] = &[
     "title",

@@ -28,8 +28,12 @@ enum PosterField: String, CaseIterable, Codable {
 }
 
 struct PosterLayout: Codable, Equatable {
-  var fields: Set<PosterField> = [.title, .progress, .technical]
-  var width = 150
+  var fields: Set<PosterField> = [.title, .year, .progress]
+  #if os(macOS)
+    var width = 158
+  #else
+    var width = 108
+  #endif
   var count = 0
   var above = false
 

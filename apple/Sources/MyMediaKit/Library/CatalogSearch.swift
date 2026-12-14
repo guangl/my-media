@@ -37,6 +37,30 @@ struct CatalogSearch: View {
   @State private var global = true
   @State private var group = ""
 
+  private var librarySelector: some View {
+    ScrollViewReader { proxy in
+      ScrollView(.horizontal) {
+        HStack(spacing: 8) {
+          ForEach(libraries, id: \.id) { lib in
+            let selected = lib.id == library
+            Button {
+              library = lib.id
+            } label: {
+              Text(lib.name).font(.body.weight(selected ? .semibold : .regular))
+                .lineLimit(1).fixedSize().padding(.horizontal, 16).padding(.vertical, 8)
+                .foregroundStyle(selected ? Color.black : Color.primary)
+                .background(selected ? Color.white : Color.primary.opacity(0.08), in: Capsule())
+                .overlay(Capsule().stroke(.secondary.opacity(0.24)))
+                .frame(minHeight: 44).contentShape(Rectangle())
+            }.buttonStyle(.plain).id(lib.id).accessibilityAddTraits(selected ? .isSelected : [])
+          }
+        }
+      }.scrollIndicators(.hidden).onChange(of: library, initial: true) {
+        proxy.scrollTo(library, anchor: .center)
+      }
+    }
+  }
+
   var body: some View {
     let term = search.trimmingCharacters(in: .whitespacesAndNewlines)
     let all = global && !term.isEmpty
@@ -52,10 +76,12 @@ struct CatalogSearch: View {
           Text("当前库").tag(false)
         }
       }
-      if !all {
+      if !all && !term.isEmpty {
         Picker("媒体库", selection: $library) {
           ForEach(libraries, id: \.id) { lib in Text(lib.name).tag(lib.id) }
         }
+      } else if term.isEmpty {
+        librarySelector
       }
       Spacer()
       if !all {
