@@ -105,16 +105,6 @@ extension PlayerScreen {
       if !store.error.isEmpty { Text(store.error).foregroundStyle(.red) }
       ForEach(store.rows, id: \.id) { mark in
         HStack {
-          if let info = model.info, let url = try? client.mediaURL(info) {
-            AsyncImage(
-              url: url.deletingLastPathComponent().appending(
-                path: "mark-\(FrameCapture.milliseconds(mark.start)).jpg")
-            ) { image in
-              image.resizable().scaledToFit()
-            } placeholder: {
-              Image(systemName: "film")
-            }.frame(width: 72, height: 46)
-          }
           Button {
             model.loop = SegmentLoop()
             if mark.end > mark.start {

@@ -8,7 +8,6 @@
  <key>CFBundlePackageType</key><string>APPL</string>
  <key>CFBundleShortVersionString</key><string>$(MARKETING_VERSION)</string>
  <key>CFBundleVersion</key><string>$(CURRENT_PROJECT_VERSION)</string>
- <key>NSPhotoLibraryAddUsageDescription</key><string>将你选择的影片截图保存到相册。</string>
  <key>NSLocalNetworkUsageDescription</key><string>连接你填写的局域网媒体服务器，读取媒体库和扫描进度。</string>
  <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
  <key>UIBackgroundModes</key><array><string>audio</string></array>

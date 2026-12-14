@@ -95,8 +95,6 @@ struct PlayerScreen: View {
       }
       Button("画中画", systemImage: "pip") { player.toggleWindow() }.disabled(
         locked || player.info == nil)
-      Button("截图", systemImage: "camera") { player.album.start(player, title: clip.display) }
-        .disabled(locked || player.info == nil || player.album.busy)
       Button("添加书签", systemImage: "bookmark") { addBookmark(player) }
         .disabled(locked || player.info == nil || player.marks.saving)
       Button("播放设置", systemImage: "slider.horizontal.3") { settings = true }.disabled(locked)

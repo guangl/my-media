@@ -34,7 +34,6 @@ extension PlayerScreen {
             }
           }
           bookmarkOptions
-          CaptureOptions(model: player, title: clip.display)
           Section("当前播放") {
             Text(clip.display)
             Text(clip.technical)

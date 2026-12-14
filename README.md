@@ -44,7 +44,7 @@ Rust 服务从 [main.rs](server/app/src/main.rs) 启动。每个业务模块以�
 
 Web 的 [routes](web/src/routes) 负责路由和 URL 参数，页面组件、辅助函数与测试放在 [features](web/src/features) 的 `overview/`、`setup/`、`catalog/` 和 `tasks/`。三端共用的接口定义位于 [contracts](contracts)，生成代码保持在原目录。
 
-Apple 端的 [ConnectionView](apple/Sources/MyMediaKit/Status/ConnectionView.swift) 负责连接界面。[MyMediaKit](apple/Sources/MyMediaKit) 中的 `Library/`、`Status/` 和 `Tasks/` 分别存放媒体库模型、服务状态与客户端、扫描任务模型。播放器位于 `Playback/`。从 [BookmarkLibrary](apple/Sources/MyMediaKit/Library/BookmarkLibrary.swift) 打开书签，播放时在 [Bookmarks](apple/Sources/MyMediaKit/Playback/Bookmarks.swift) 设置循环和标记。[BookmarkJournal](apple/Sources/MyMediaKit/Playback/BookmarkJournal.swift) 负责离线补交。截图由 [capture](server/app/src/playback/capture.rs) 取帧，[FrameCapture](apple/Sources/MyMediaKit/Playback/FrameCapture.swift) 合成并编码，[CaptureOptions](apple/Sources/MyMediaKit/Playback/CaptureOptions.swift) 管理保存。
+Apple 端的 [ConnectionView](apple/Sources/MyMediaKit/Status/ConnectionView.swift) 负责连接界面。[MyMediaKit](apple/Sources/MyMediaKit) 中的 `Library/`、`Status/` 和 `Tasks/` 分别存放媒体库模型、服务状态与客户端、扫描任务模型。播放器位于 `Playback/`。从 [BookmarkLibrary](apple/Sources/MyMediaKit/Library/BookmarkLibrary.swift) 打开书签，播放时在 [Bookmarks](apple/Sources/MyMediaKit/Playback/Bookmarks.swift) 设置循环和标记。[BookmarkJournal](apple/Sources/MyMediaKit/Playback/BookmarkJournal.swift) 负责离线补交。
 
 ### 开发顺序
 
@@ -54,7 +54,7 @@ Apple 端的 [ConnectionView](apple/Sources/MyMediaKit/Status/ConnectionView.swi
 | M2 · 实机待验收 | 自动增量入库、识别与刮削，支持人工纠错及目录离线保护 |
 | M3 · 实机待验收 | 三种播放路径、观看历史和断线补交，待两台目标设备双向续播 |
 | M4 | 海报墙、搜索、追番、缺集检查、电影合集和自定义片单 |
-| M5 | 验证高规格音画、字幕、跳过片头片尾、书签与截图 |
+| M5 | 验证高规格音画、字幕、跳过片头片尾、书签与 A-B 循环 |
 | M6 | 离线下载、缓存浏览、重连同步和冲突处理 |
 | M7 | 文件整理、完整性检查与经确认的清理 |
 | M8 | 运行诊断、版本检查、性能回归与首版验收 |

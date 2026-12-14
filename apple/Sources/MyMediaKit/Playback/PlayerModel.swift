@@ -7,7 +7,6 @@ import SwiftUI
 @MainActor @Observable
 final class PlayerModel {
   let client: PlaybackClient
-  let album = CaptureAlbum()
   let marks = BookmarkStore()
   var loop = SegmentLoop()
   let native = AVPlayer()
@@ -205,7 +204,6 @@ final class PlayerModel {
   func close() {
     guard !finished else { return }
     finished = true
-    album.stop()
     audioTask?.cancel()
     endPreload()
     pause(true)
