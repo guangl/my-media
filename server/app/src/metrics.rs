@@ -1,5 +1,7 @@
 use diesel::connection::InstrumentationEvent;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+pub static PROBES: AtomicU64 = AtomicU64::new(0);
+pub static INGESTED: AtomicU64 = AtomicU64::new(0);
 pub static SQL: AtomicU64 = AtomicU64::new(0);
 pub static WAIT: AtomicU64 = AtomicU64::new(0);
 pub static CHECKOUTS: AtomicU64 = AtomicU64::new(0);
@@ -15,6 +17,8 @@ pub async fn render() -> String {
     use std::fmt::Write;
     for (name, v) in [
         ("sql_queries", &SQL),
+        ("file_probes", &PROBES),
+        ("files_ingested", &INGESTED),
         ("pool_wait_microseconds", &WAIT),
         ("pool_checkouts", &CHECKOUTS),
         ("scans_claimed", &CLAIMS),

@@ -1,27 +1,47 @@
 import { createRootRoute, Link, Outlet } from "@tanstack/react-router";
+import { useQuery } from "@tanstack/react-query";
+import { LayoutDashboard, LibraryBig, Clapperboard, ListChecks, Server } from "lucide-react";
+import { statusOptions } from "../api";
 export const Route = createRootRoute({ component: Shell });
+const links = [
+  ["/", "概览", LayoutDashboard],
+  ["/setup", "媒体库", LibraryBig],
+  ["/catalog", "入库", Clapperboard],
+  ["/tasks", "任务", ListChecks],
+] as const;
 function Shell() {
+  const status = useQuery({ ...statusOptions, refetchInterval: 30000 });
   return (
     <>
+      <a href="#content" className="skip">
+        跳至内容
+      </a>
       <header>
-        <div>
-          <strong>
-            <svg viewBox="0 0 40 40" aria-hidden="true">
-              <rect width="40" height="40" rx="12" fill="#86ebc0" />
-              <path fill="#101820" d="M10 10h4v20h-4zm9 0 14 10-14 10z" />
-            </svg>
-            MyMedia
-          </strong>
-          <nav>
-            <Link to="/" activeOptions={{ exact: true }}>
-              概览
+        <Link className="brand" to="/">
+          <img alt="" src="/mark.svg" width="38" height="38" />
+          MyMedia
+        </Link>
+        <nav aria-label="管理">
+          {links.map(([to, label, Icon]) => (
+            <Link key={to} to={to} activeOptions={{ exact: true, includeSearch: false }}>
+              <Icon size={21} aria-hidden />
+              {label}
             </Link>
-            <Link to="/setup">媒体库</Link>
-            <Link to="/tasks">任务</Link>
-          </nav>
+          ))}
+        </nav>
+        <div className="host">
+          <Server size={20} aria-hidden />
+          <div>
+            {status.data?.serverName || "MyMedia"}
+            <small className={status.isError ? "warn" : "ok"}>
+              {status.isError ? "服务离线" : status.data ? "服务在线" : "正在连接"}
+            </small>
+          </div>
         </div>
       </header>
-      <Outlet />
+      <div id="content" tabIndex={-1}>
+        <Outlet />
+      </div>
     </>
   );
 }

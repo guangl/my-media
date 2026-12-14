@@ -1,0 +1,527 @@
+"""Exercise ingest using genuine media, isolated PostgreSQL and a local provider."""
+
+import json
+import os
+import shutil
+import subprocess
+import tempfile
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from threading import Event, Thread
+from urllib.parse import parse_qs, urlparse
+from urllib.request import urlopen
+
+import psycopg
+from harness import server, url, wait_for
+
+gate = Event()
+started = Event()
+calls = []
+downloads = []
+slow = Event()
+
+
+class Provider(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def do_POST(self):
+        if self.path.endswith("/login"):
+            self.send_response(200)
+            self.send_header("Content-Length", "3")
+            self.send_header("Set-Cookie", "SID=test; Path=/")
+            self.end_headers()
+            self.wfile.write(b"Ok.")
+            return
+        self.do_GET()
+
+    def do_GET(self):
+        path = urlparse(self.path)
+        query = parse_qs(path.query)
+        lang = query.get("language", [""])[0]
+        calls.append(self.path)
+        if path.path.endswith(("/health", "/listAni")):
+            assert self.headers["X-Api-Key"] == "dummy"
+            data = {"code": 200}
+        elif path.path.startswith("/api/v2"):
+            assert self.headers.get("Cookie") == "SID=test"
+            data = downloads
+        elif "/search/" in path.path:
+            title = query["query"][0]
+            data = {
+                "results": [{"id": 10, "name": title, "first_air_date": "2020-01-01"}]
+            }
+            if title == "Ambiguous":
+                data["results"].append({"id": 11, "name": title})
+        elif "/episode/" in path.path:
+            data = {
+                "name": "Episode " + path.path.split("/")[-1],
+                "overview": "details",
+            }
+        else:
+            if slow.is_set() and path.path.endswith("/99"):
+                time.sleep(9)
+                return
+            if path.path.endswith("/21"):
+                started.set()
+                gate.wait(6)
+            data = {
+                "name": "Show " + lang + " " + path.path.split("/")[-1],
+                "overview": "Summary",
+                "vote_average": 8.3,
+                "status": "Ended",
+                "last_air_date": "2020-01-01",
+            }
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.end_headers()
+        self.wfile.write(json.dumps(data).encode())
+
+
+def until(fn, timeout=25):
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        value = fn()
+        if value:
+            return value
+        time.sleep(0.15)
+    raise AssertionError(fn)
+
+
+def probes(api):
+    return int(
+        next(
+            l.split()[-1]
+            for l in urlopen(api.base + "/metrics").read().decode().splitlines()
+            if l.startswith("mymedia_file_probes_total ")
+        )
+    )
+
+
+with (
+    psycopg.connect(url, autocommit=True) as db,
+    tempfile.TemporaryDirectory() as tmp,
+    ThreadingHTTPServer(("127.0.0.1", 0), Provider) as http,
+):
+    if (
+        not __debug__
+        or not db.info.dbname.startswith("mymedia_test")
+        or db.execute("SELECT to_regclass('mymedia.library')").fetchone()[0]
+    ):
+        raise RuntimeError("Requires a new mymedia_test database")
+    Thread(target=http.serve_forever, daemon=True).start()
+    root = Path(tmp).resolve()
+    media = root / "media/shows"
+    media.mkdir(parents=True)
+    original = media / "Show.S02E03.mp4"
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=blue:s=160x90:d=2",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=duration=2",
+            "-c:v",
+            "mpeg4",
+            "-c:a",
+            "aac",
+            str(original),
+        ],
+        check=True,
+    )
+    for name in [
+        "Sample.mp4",
+        ".hidden.mp4",
+        "temp.mp4.!qB",
+        "@eaDir/skip.mp4",
+        "#recycle/gone.mp4",
+        "extras/trailer.mp4",
+        "ignored/other.mp4",
+    ]:
+        path = media / name
+        path.parent.mkdir(exist_ok=True)
+        path.touch()
+    (media / "ignored/.ignore").touch()
+    with server(root, 1, MYMEDIA_FIXTURE_PORT=str(http.server_port)) as api:
+        api("Configure", {"serverName": "M2", "cacheGib": 1, "apply": True})
+        api("Services", {"action": "save", "provider": "tmdb", "secret": "dummy"})
+        endpoint = f"http://127.0.0.1:{http.server_port}"
+        for provider in ("qbittorrent", "ani-rss", "sublarr"):
+            config = {
+                "provider": provider,
+                "endpoint": endpoint,
+                "secret": "dummy",
+                "username": "tester",
+            }
+            api("Services", dict(config, action="test"))
+
+        def library(name, language):
+            return api(
+                "CreateLibrary",
+                {
+                    "name": name,
+                    "kind": "series",
+                    "roots": [str(media)],
+                    "language": language,
+                    "provider": "tmdb",
+                },
+            )["id"]
+
+        start = time.perf_counter()
+        lib = library("中文", "zh-CN")
+
+        def items(library_id=lib):
+            return api("Catalog", {"libraryId": library_id}).get("items", [])
+
+        def get_ready():
+            rows = items()
+            return rows and rows[0]["state"] == "ready" and rows[0]
+
+        def scan():
+            task = api("ManageTask", {"id": lib, "action": "scan"})["id"]
+            return wait_for(api, "completed", task)
+
+        def change(item, action, **kw):
+            return api(
+                "ChangeItems",
+                {
+                    "libraryId": lib,
+                    "ids": [item["id"]],
+                    "revisions": [item["revision"]],
+                    "action": action,
+                    **kw,
+                },
+            )
+
+        assert wait_for(api, "completed")["files"] == 1
+        row = until(get_ready)
+        print(
+            "First ready incl. metadata (s)",
+            round(time.perf_counter() - start, 3),
+            flush=True,
+        )
+        assert row["episode"] == "3" and row["season"] == "2" and row["playable"]
+        assert (
+            row["title"] == "Show zh-CN 10"
+            and urlopen(api.base + row["thumbnail"]).read(4) == b"RIFF"
+        )
+        assert probes(api) == 1
+        previous = len(calls)
+        start = time.perf_counter()
+        scan()
+        print("Unchanged scan (s)", round(time.perf_counter() - start, 3))
+        assert (
+            probes(api) == 1
+            and len(calls) == previous
+            and items()[0]["revision"] == row["revision"]
+        )
+        rules = {
+            "libraryId": lib,
+            "provider": "tmdb",
+            "action": "preview",
+            "watch": True,
+            "patterns": "^bad",
+            "folders": "extras",
+            "extensions": "avi",
+            "globs": "*.bak.*",
+        }
+        preview = api("ScanRules", rules)
+        assert preview["included"] == 1 and preview["excluded"] >= 6, preview
+        api("ScanRules", dict(rules, patterns="("), 400)
+        assert not api("ScanRules", dict(rules, minSeconds=60)).get("included")
+        change(row, "match", provider="tmdb", externalId="21")
+        assert started.wait(6)
+        updated = items()[0]
+        change(
+            updated,
+            "match",
+            provider="tmdb",
+            externalId="22",
+            fields=[
+                {"key": "title", "value": "锁定标题"},
+                {"key": "episode", "value": "7"},
+            ],
+        )
+        gate.set()
+        corrected = until(get_ready)
+        assert corrected["externalId"] == "22" and corrected["title"] == "锁定标题"
+        assert corrected["episode"] == "7" and "title" in corrected["locked"]
+        change(corrected, "refresh", scope="season")
+        assert until(get_ready)["title"] == "锁定标题"
+        other = library("English", "en-US")
+        until(lambda: items(other) and items(other)[0]["state"] == "ready")
+        assert items(other)[0]["title"] == "Show en-US 10"
+        assert items()[0]["title"] == "锁定标题"
+        if os.getenv("MYMEDIA_TEST_BROWSER"):
+            from playwright.sync_api import sync_playwright
+
+            with sync_playwright() as pw:
+                browser = pw.chromium.launch(channel="chrome", headless=True)
+                page = browser.new_page(viewport={"width": 1150, "height": 850})
+                page.set_default_timeout(8000)
+                errors = []
+                page.on("pageerror", lambda e: errors.append(str(e)))
+                page.goto(api.base + "/catalog")
+                page.get_by_role("button", name="锁定标题").click()
+                page.get_by_text("编辑资料与锁定字段").wait_for()
+                if dest := os.getenv("MYMEDIA_SCREENSHOT_DIR"):
+                    page.screenshot(path=Path(dest) / "catalog.png", full_page=True)
+                page.keyboard.press("Escape")
+                page.get_by_role("button", name="列表显示").click()
+                page.get_by_label("选择 锁定标题").uncheck()
+                page.get_by_role("button", name="选择本页").click()
+                page.get_by_role("button", name="编辑所选").click()
+                page.get_by_text("编辑资料与锁定字段").click()
+                page.set_viewport_size({"width": 375, "height": 840})
+                assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
+                page.get_by_label("显示名称", exact=True).fill("更改草稿")
+                page.keyboard.press("Escape")
+                page.get_by_text("来源、实时监听与扫描规则").click()
+                page.get_by_role("button", name="预览规则").click()
+                page.get_by_text("纳入 1 · 排除", exact=False).wait_for()
+                assert not errors, errors
+                browser.close()
+        time.sleep(2.2)
+        new = media / "Show.SP01.mp4"
+        shutil.copyfile(original, new)
+        until(lambda: len(items()) == 2 and len(items(other)) == 2)
+        until(lambda: all(i["state"] == "ready" for i in items()))
+        assert any(i["season"] == "0" and i["episode"] == "1" for i in items())
+        special = next(i for i in items() if i["season"] == "0")
+        other_season = next(i for i in items() if i["season"] == "2")
+        for scope in ("season", "item"):
+            assert change(special, "refresh", scope=scope)["affected"] == 1
+            until(lambda: all(i["state"] == "ready" for i in items()))
+            special = next(i for i in items() if i["season"] == "0")
+            assert next(i for i in items() if i["season"] == "2") == other_season
+        before = probes(api)
+        scan()
+        assert probes(api) == before
+        new.unlink()
+        scan()
+        held = next(i for i in items() if i["state"] == "held")
+        assert not held.get("playable")
+        change(held, "confirm")
+        assert len(items()) == 1 and original.exists()
+        api("ScanRules", dict(rules, action="save", watch=False))
+        gate.clear()
+        started.clear()
+        change(items()[0], "match", provider="tmdb", externalId="21")
+        assert started.wait(8)
+        identity = items()[0]["id"]
+        original.touch()
+        gate.set()
+        assert until(get_ready)["id"] == identity
+        for category in ("anime", "movie", "documentary"):
+            folder = root / "media" / category
+            folder.mkdir()
+            film = folder / (
+                "Ambiguous.mp4" if category == "movie" else "Film.2020.mp4"
+            )
+            shutil.copyfile(original, film)
+            if category == "anime":
+                downloads.append({"content_path": str(film)})
+                api("Services", dict(config, provider="qbittorrent", action="save"))
+            key = api(
+                "CreateLibrary",
+                {
+                    "kind": category,
+                    "name": category,
+                    "language": "zh-CN",
+                    "provider": "tmdb",
+                    "roots": [str(folder)],
+                },
+            )["id"]
+            if downloads:
+                wait_for(
+                    api,
+                    "completed",
+                    api("ManageTask", {"id": key, "action": "scan"})["id"],
+                )
+                assert not items(key)
+                downloads.clear()
+            state = "review" if category == "movie" else "ready"
+            until(
+                lambda key=key, state=state: (
+                    items(key) and items(key)[0]["state"] == state
+                )
+            )
+            assert items(key)[0]["playable"]
+        a, b = [root / "media" / name for name in ("a", "b")]
+        a.mkdir()
+        b.mkdir()
+        shutil.copyfile(original, a / "A.mp4")
+        key = api(
+            "CreateLibrary",
+            {
+                "name": "mixed",
+                "kind": "movie",
+                "language": "zh",
+                "roots": [str(a), str(b)],
+            },
+        )["id"]
+        until(lambda: items(key))
+        a.rename(root / "offline")
+        shutil.copyfile(original, b / "B.mp4")
+        api("ManageTask", {"id": key, "action": "scan"})
+        until(lambda: len(items(key)) == 2)
+        (root / "offline").rename(a)
+        db.execute("UPDATE mymedia.library SET reconcile_at=now() WHERE id=%s", (lib,))
+        shutil.copyfile(original, media / "Show.S02E08.mp4")
+        until(lambda: len(items()) == 2)
+        until(lambda: all(i["state"] == "ready" for i in items()))
+        group = items()
+        correction = {
+            "libraryId": lib,
+            "ids": [i["id"] for i in group],
+            "revisions": [i["revision"] for i in group],
+            "action": "match",
+            "externalId": "42",
+            "provider": "tmdb",
+        }
+        assert api("ChangeItems", correction)["affected"] == 2
+        api("ChangeItems", correction, 400)
+        until(
+            lambda: all(
+                i["state"] == "ready" and i["externalId"] == "42" for i in items()
+            )
+        )
+
+        def measure(label):
+            def metrics():
+                return {
+                    k: int(v)
+                    for k, v in (
+                        line.split()
+                        for line in urlopen(api.base + "/metrics")
+                        .read()
+                        .decode()
+                        .splitlines()
+                        if line.startswith("mymedia_") and "cpu_seconds" not in line
+                    )
+                }
+
+            pre = metrics()
+            t = time.perf_counter()
+            ms = []
+            for _ in range(120):
+                begin = time.perf_counter()
+                items()
+                ms.append((time.perf_counter() - begin) * 1000)
+            ms.sort()
+            duration = time.perf_counter() - t
+            post = metrics()
+            wait = "mymedia_pool_wait_microseconds_total"
+            checkouts = "mymedia_pool_checkouts_total"
+            print(
+                label,
+                "P50/P95 ms",
+                round(ms[59], 2),
+                round(ms[113], 2),
+                "queries/s",
+                round(120 / duration),
+                "avg pool wait us",
+                round(
+                    (post[wait] - pre[wait]) / max(1, post[checkouts] - pre[checkouts]),
+                    2,
+                ),
+                "peak RSS",
+                post["mymedia_peak_resident_bytes"],
+                flush=True,
+            )
+
+        measure("Idle")
+        batch = root / "media/batch"
+        batch.mkdir()
+        for episode in range(12):
+            shutil.copyfile(original, batch / f"Batch.S01E{episode + 1:02}.mp4")
+        batch_id = api(
+            "CreateLibrary",
+            {
+                "name": "Batch",
+                "kind": "series",
+                "language": "zh-CN",
+                "provider": "tmdb",
+                "roots": [str(batch)],
+            },
+        )["id"]
+        until(lambda: items(batch_id))
+        measure("Batch")
+        until(
+            lambda: (
+                len(items(batch_id)) == 12
+                and all(i["state"] == "ready" for i in items(batch_id))
+            )
+        )
+        # Two stable observations are required even if the file already decodes.
+        writing = batch / "Batch.S02E01.mp4"
+        shutil.copyfile(original, writing)
+        task_id = api("ManageTask", {"id": batch_id, "action": "scan"})["id"]
+        for _ in range(12):
+            writing.touch()
+            time.sleep(0.25)
+        wait_for(api, "completed", task_id)
+        assert len(items(batch_id)) == 12
+        until(lambda: len(items(batch_id)) == 13)
+        # Duration-excluded clips should also be skipped on an unchanged pass.
+        clips = root / "media/clips"
+        clips.mkdir()
+        clip_id = api(
+            "CreateLibrary",
+            {"kind": "movie", "name": "Clips", "roots": [str(clips)], "language": "zh"},
+        )["id"]
+        api(
+            "ScanRules",
+            {
+                "action": "save",
+                "provider": "local",
+                "libraryId": clip_id,
+                "minSeconds": 60,
+            },
+        )
+        shutil.copyfile(original, clips / "short.mp4")
+
+        def clip_scan():
+            task = api("ManageTask", {"id": clip_id, "action": "scan"})["id"]
+            return wait_for(api, "completed", task)
+
+        clip_scan()
+        until(
+            lambda: db.execute(
+                "SELECT count(*) FROM mymedia.short_file WHERE library_id=%s",
+                (clip_id,),
+            ).fetchone()[0]
+        )
+        before = probes(api)
+        clip_scan()
+        assert probes(api) == before and not items(clip_id)
+        slow.set()
+        change(items()[0], "match", provider="tmdb", externalId="99")
+        until(
+            lambda: any(
+                "采集失败" in i.get("reason", "") and i["playable"] for i in items()
+            )
+        )
+        slow.clear()
+    db.execute("UPDATE mymedia.catalog SET refresh_at=now() WHERE external_id='99'")
+    with server(root, 1, MYMEDIA_FIXTURE_PORT=str(http.server_port)) as api:
+        until(
+            lambda: any(
+                i["state"] == "ready"
+                and i["externalId"] == "99"
+                and i.get("reason") == "已采集"
+                for i in items()
+            )
+        )
+        assert len(items()) == 2
+        print(
+            "M2 OK: inspection, metadata, refresh, provider race, locks, watch, scope and missing-file protection"
+        )
+    http.shutdown()

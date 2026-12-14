@@ -16,9 +16,12 @@ use tower_http::services::{ServeDir, ServeFile};
 connectrpc::include_generated!();
 use mymedia::v1::*;
 mod cache;
+mod catalog;
 mod db;
 mod jobs;
+mod metadata;
 mod metrics;
+mod scanner;
 mod schedule;
 mod services;
 struct System {
@@ -93,6 +96,38 @@ impl System {
 }
 #[allow(refining_impl_trait)]
 impl SystemService for System {
+    async fn candidates(
+        &self,
+        _: RequestContext,
+        r: ServiceRequest<'_, CandidatesRequest>,
+    ) -> ServiceResult<CandidatesResponse> {
+        Response::ok(metadata::search(self.ready().await?, r.to_owned_message()).await?)
+    }
+
+    async fn change_items(
+        &self,
+        _: RequestContext,
+        r: ServiceRequest<'_, ChangeItemsRequest>,
+    ) -> ServiceResult<ChangeItemsResponse> {
+        Response::ok(catalog::change(self.ready().await?, r.to_owned_message()).await?)
+    }
+
+    async fn scan_rules(
+        &self,
+        _: RequestContext,
+        r: ServiceRequest<'_, ScanRulesRequest>,
+    ) -> ServiceResult<ScanRulesResponse> {
+        Response::ok(scanner::rules(self.ready().await?, r.to_owned_message()).await?)
+    }
+
+    async fn catalog(
+        &self,
+        _: RequestContext,
+        r: ServiceRequest<'_, CatalogRequest>,
+    ) -> ServiceResult<CatalogResponse> {
+        Response::ok(catalog::list(self.ready().await?, r.to_owned_message()).await?)
+    }
+
     async fn update_settings(
         &self,
         _: RequestContext,
@@ -283,7 +318,7 @@ async fn main() -> std::io::Result<()> {
     if env::args().nth(1).as_deref() == Some("--check-images") {
         return metrics::check_images().await;
     }
-    for dir in ["cache", "metadata", "images"] {
+    for dir in ["cache", "metadata", "images/catalog"] {
         tokio::fs::create_dir_all(db::data().join(dir)).await?;
     }
     if let Ok(media) = db::media().canonicalize() {
@@ -316,6 +351,8 @@ async fn main() -> std::io::Result<()> {
     tokio::spawn(system.clone().worker(policy));
     tokio::spawn(system.clone().broadcast());
     tokio::spawn(schedule::monitor(system.clone()));
+    tokio::spawn(scanner::monitor(system.clone()));
+    tokio::spawn(metadata::worker(system.clone()));
     let events = system.events.clone();
     let rpc = connectrpc::Router::new()
         .add_service(system)
@@ -330,9 +367,14 @@ async fn main() -> std::io::Result<()> {
     }
     let page = ServeFile::new(format!("{root}/index.html"));
     let app = Router::new()
+        .nest_service(
+            "/images/catalog",
+            ServeDir::new(db::data().join("images/catalog")),
+        )
         .route("/metrics", get(metrics::render))
         .route("/healthz", get(|| async { "ok" }))
         .route_service("/mymedia.v1.SystemService/{method}", rpc)
+        .route_service("/catalog", page.clone())
         .route_service("/tasks", page.clone())
         .route_service("/setup", page)
         .fallback_service(ServeDir::new(root))

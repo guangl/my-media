@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 330">
+<defs><linearGradient id="s" x2="0" y2="1"><stop stop-color="#052b55"/><stop offset=".52" stop-color="#32aad5"/><stop offset="1" stop-color="#ffc897"/></linearGradient>
+<pattern id="w" width="19" height="30" patternUnits="userSpaceOnUse"><path fill="#a4eeff" d="M4 5h6v2H4zM11 23h5v2h-5z"/><path fill="#ffcc8a" d="M4 18h5v2H4z"/></pattern>
+<path id="c" d="M0 94h28v55h28v-34h32v147h18v-60h18V98h48v142h46v-79h18v-19h31v110h18v-32h21v-21h18V92h7V75h13V26h3v49h15v17h7v172h21V163h15v-20h28v92h21v-53h12V97l45 22v112h16v-64h41V82h42v248H0z"/></defs>
+<path fill="url(#s)" d="M0 0h600v330H0z"/><circle cx="438" cy="75" r="37" fill="#ffe4be"/>
+<path fill="#dbfcff" opacity=".25" d="M0 70l128-11 150 5zM287 108l157-16 156 2v6zM131 138l96-15 221 11z"/>
+<use href="#c" fill="#146085" transform="translate(-50 75) scale(1.2 .8)"/>
+<use href="#c" fill="#10335c"/><use href="#c" fill="url(#w)" opacity=".68"/>
+<use href="#c" transform="translate(-160 110) scale(1.4 1)" fill="#061528"/>
+<path d="M0 278L600 195M0 291L600 208" stroke="#091e35" stroke-width="6"/>
+<path d="M0 280L600 197" stroke="#ef865a" stroke-width="2"/>
+</svg>

@@ -1,0 +1,192 @@
+use crate::{
+    db::{Result, invalid, offline},
+    *,
+};
+use diesel::{
+    QueryableByName, sql_query,
+    sql_types::{Array, Integer, Text},
+};
+use diesel_async::AsyncConnection;
+use serde_json::{Value, json};
+pub const FIELDS: &[&str] = &[
+    "title",
+    "original",
+    "aliases",
+    "summary",
+    "date",
+    "rating",
+    "genres",
+    "tags",
+    "companies",
+    "actors",
+    "directors",
+    "voices",
+    "characters",
+    "seasonTitle",
+    "episodeTitle",
+    "episodeSummary",
+    "poster",
+    "backdrop",
+    "logo",
+    "still",
+    "status",
+    "ended",
+    "season",
+    "episode",
+    "series",
+    "mediaType",
+    "groupId",
+    "imdb",
+    "wikidata",
+];
+#[derive(QueryableByName)]
+struct Item {
+    #[diesel(sql_type=Text)]
+    data: String,
+}
+#[derive(QueryableByName)]
+struct Stats {
+    #[diesel(sql_type=Text)]
+    provider: String,
+    #[diesel(sql_type=Integer)]
+    total: i32,
+    #[diesel(sql_type=Integer)]
+    pending: i32,
+}
+pub async fn list(pool: &db::Db, r: CatalogRequest) -> Result<CatalogResponse> {
+    let mut c = db::connection(pool).await?;
+    let stats=sql_query("SELECT l.provider,count(c.id)::int AS total,count(c.id) FILTER(WHERE c.refresh_at<=now() AND c.missing_since IS NULL)::int AS pending
+        FROM mymedia.library l LEFT JOIN mymedia.catalog c ON c.library_id=l.id AND NOT c.removed WHERE l.id=$1::uuid GROUP BY l.id")
+        .bind::<Text,_>(&r.library_id).get_result::<Stats>(&mut c).await.map_err(|_|invalid("请选择媒体库"))?;
+    let rows=sql_query("WITH items AS (
+        SELECT c.*,CASE WHEN c.root=ANY(l.unavailable) THEN 'offline'
+          WHEN c.held THEN 'held' WHEN c.missing_since IS NOT NULL THEN 'missing'
+          WHEN c.problem<>'' THEN 'error' WHEN c.claim IS NOT NULL THEN 'running'
+          WHEN c.refresh_at<=now() THEN 'queued'
+          WHEN c.external_id='' THEN 'review' ELSE 'ready' END AS state
+        FROM mymedia.catalog c JOIN mymedia.library l ON l.id=c.library_id WHERE NOT removed AND library_id=$1::uuid
+        AND ($2='' OR c.id>NULLIF($2,'')::uuid)
+        AND ($3='' OR strpos(lower(c.path||' '||c.series||' '||c.fields::text||' '||c.external_id),lower($3))>0)
+    ) SELECT jsonb_build_object('id',id,'path',path,'title',COALESCE(NULLIF(fields->>'title',''),series),
+        'state',state,'reason',CASE WHEN state='offline' THEN '文件暂不可用' WHEN held THEN '批量缺失或已被排除，请核对' WHEN problem<>'' THEN problem ELSE note END,
+        'provider',provider,'externalId',external_id,'fields',COALESCE((SELECT jsonb_agg(jsonb_build_object('key',key,'value',value)) FROM jsonb_each_text(fields)),'[]'),
+        'locked',locked,'nextRefresh',COALESCE(refresh_at::text,''),'revision',revision::text,
+        'playable',problem='' AND missing_since IS NULL AND state<>'offline','technical',technical,
+        'series',series,'season',season,'episode',episode,'thumbnail',thumbnail)::text AS data FROM items
+        WHERE $4='' OR $4=state ORDER BY id LIMIT 51")
+        .bind::<Text,_>(&r.library_id).bind::<Text,_>(r.after).bind::<Text,_>(r.query.trim()).bind::<Text,_>(r.filter)
+        .load::<Item>(&mut c).await.map_err(offline)?;
+    let more = rows.len() > 50;
+    let items = rows
+        .iter()
+        .take(50)
+        .map(|row| serde_json::from_str::<CatalogItem>(&row.data).map_err(offline))
+        .collect::<Result<Vec<_>>>()?;
+    let next = if more {
+        items.last().unwrap().id.clone()
+    } else {
+        String::new()
+    };
+    Ok(CatalogResponse {
+        provider: stats.provider,
+        total: stats.total as u32,
+        pending: stats.pending as u32,
+        items,
+        next,
+        ..Default::default()
+    })
+}
+fn validate(r: &ChangeItemsRequest) -> Result<Value> {
+    if r.ids.is_empty()
+        || r.ids.len() > 100
+        || r.ids.len() != r.revisions.len()
+        || r.revisions.iter().any(|s| s.parse::<i64>().is_err())
+    {
+        return Err(invalid("请选择 1 到 100 个条目及对应版本"));
+    }
+    if !matches!(
+        r.action.as_str(),
+        "edit" | "match" | "refresh" | "confirm" | "recheck"
+    ) || !matches!(r.scope.as_str(), "" | "item" | "season" | "series")
+        || (matches!(r.scope.as_str(), "season" | "series")
+            && (r.ids.len() != 1 || r.action != "refresh"))
+    {
+        return Err(invalid("操作范围无效"));
+    }
+    if r.action == "match" {
+        metadata::provider(&r.provider)?;
+        if r.provider == "local" || !metadata::valid_id(&r.provider, &r.external_id) {
+            return Err(invalid("请填写有效的来源 ID"));
+        }
+    }
+    let mut v = json!({});
+    if r.fields.len() > FIELDS.len() || r.unlock.iter().any(|k| !FIELDS.contains(&k.as_str())) {
+        return Err(invalid("未知字段"));
+    }
+    for f in &r.fields {
+        let value = f.value.trim();
+        if !FIELDS.contains(&f.key.as_str())
+            || value.len() > 16384
+            || value.contains('\0')
+            || r.unlock.contains(&f.key)
+        {
+            return Err(invalid("请检查字段和锁定状态"));
+        }
+        match f.key.as_str() {
+            "season" | "episode" if !value.is_empty() && value.parse::<u16>().is_err() => {
+                return Err(invalid("季集编号应为非负整数"));
+            }
+            "series" | "title" if value.is_empty() => return Err(invalid("名称不能为空")),
+            "mediaType" if !matches!(value, "movie" | "tv") => return Err(invalid("来源类型无效")),
+            "groupId"
+                if !value
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || c == b'-') =>
+            {
+                return Err(invalid("分集组 ID 无效"));
+            }
+            _ => {}
+        }
+        v[&f.key] = json!(value);
+    }
+    Ok(v)
+}
+pub async fn change(pool: &db::Db, r: ChangeItemsRequest) -> Result<ChangeItemsResponse> {
+    let patch = validate(&r)?;
+    let mut c = db::connection(pool).await?;
+    let n=c.transaction::<_,diesel::result::Error,_>(async |conn|{
+        let n=sql_query("WITH selected AS (
+          SELECT c.* FROM mymedia.catalog c JOIN unnest($2::text[],$3::text[]) v(id,rev) ON c.id=v.id::uuid AND c.revision=v.rev::bigint
+          WHERE c.library_id=$1::uuid AND NOT c.removed ORDER BY c.id FOR UPDATE OF c
+        ), targets AS (
+          SELECT c.id FROM mymedia.catalog c JOIN selected s ON
+          (c.id=s.id OR ($4 IN ('series','season') AND c.series=s.series AND c.year=s.year AND ($4='series' OR c.season=s.season)))
+          WHERE c.library_id=$1::uuid AND NOT c.removed
+        ) UPDATE mymedia.catalog c SET
+          revision=revision+1,claim=NULL,claimed_until=NULL,note='',
+          fields=(CASE WHEN $5='match' AND (provider<>$6 OR external_id<>$7) THEN
+             COALESCE((SELECT jsonb_object_agg(key,value) FROM jsonb_each(fields) WHERE key=ANY(locked)),'{}'::jsonb)
+             ELSE fields END)||$8::jsonb,
+          locked=ARRAY(SELECT DISTINCT k FROM unnest(locked||ARRAY(SELECT jsonb_object_keys($8::jsonb))) k WHERE k<>ALL($9::text[])),
+          series=COALESCE($8::jsonb->>'series',series),season=COALESCE($8::jsonb->>'season',season),episode=COALESCE($8::jsonb->>'episode',episode),
+          provider=CASE WHEN $5='match' THEN $6 ELSE provider END,
+          external_id=CASE WHEN $5='match' THEN $7 ELSE external_id END,
+          force_refresh=$5 IN ('match','refresh'),
+          removed=$5='confirm',fingerprint=CASE WHEN $5='recheck' THEN '' ELSE fingerprint END,
+          refresh_at=CASE WHEN $5 IN ('confirm','recheck') THEN NULL WHEN problem='' THEN now() ELSE refresh_at END
+        WHERE id IN (SELECT id FROM targets)
+          AND ($5<>'confirm' OR (held AND missing_since IS NOT NULL))")
+        .bind::<Text,_>(&r.library_id).bind::<Array<Text>,_>(&r.ids).bind::<Array<Text>,_>(&r.revisions)
+        .bind::<Text,_>(&r.scope).bind::<Text,_>(&r.action).bind::<Text,_>(&r.provider).bind::<Text,_>(&r.external_id)
+        .bind::<Text,_>(patch.to_string()).bind::<Array<Text>,_>(&r.unlock).execute(conn).await?;
+        if n<r.ids.len(){return Err(diesel::result::Error::RollbackTransaction)}
+        if r.action=="recheck"{
+            sql_query("UPDATE mymedia.library SET dirty_at=now() WHERE id=$1::uuid").bind::<Text,_>(&r.library_id).execute(conn).await?;
+        }
+        Ok(n)
+    }).await.map_err(|_|invalid("条目已变化或不适用，整批未提交，请刷新后再试"))?;
+    Ok(ChangeItemsResponse {
+        affected: n as u32,
+        ..Default::default()
+    })
+}

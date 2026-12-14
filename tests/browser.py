@@ -79,12 +79,19 @@ with TemporaryDirectory() as tmp, sync_playwright() as playwright:
         page.get_by_text("保存系统设置").click()
         page.get_by_text("设置已保存").wait_for()
         assert api("GetStatus")["scanLimit"] == 2
+        page.get_by_label("服务", exact=True).select_option("tmdb")
+        page.get_by_label("访问令牌或 API Key").fill("test-only")
+        page.get_by_text("保存连接", exact=True).click()
+        page.get_by_text("配置已保存", exact=True).wait_for()
+        page.get_by_label("采集来源").select_option("tmdb")
         page.get_by_label("媒体库名称").fill("电影样例")
         page.get_by_label("媒体目录", exact=True).fill(str(a))
         page.get_by_text("检查目录权限").click()
         page.get_by_text("· 可读", exact=False).wait_for()
         page.get_by_text("创建并扫描").click()
         task = wait_for(api, "completed")
+        library = api("ListLibraries")["libraries"][0]["id"]
+        assert api("Catalog", {"libraryId": library})["provider"] == "tmdb"
         page.get_by_text("扫描计划与命名").click()
         page.get_by_label("Cron（北京时间）").fill("0 3 * * *")
         page.get_by_text("保存计划", exact=True).click()

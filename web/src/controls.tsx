@@ -63,7 +63,7 @@ export function Settings({ data, refresh }: { data: GetStatusResponse; refresh: 
           <Group>
             <Button
               disabled={busy}
-              color="teal"
+              color="cyan"
               onClick={() =>
                 run(async () => {
                   await api.updateSettings({
@@ -210,7 +210,7 @@ function Service({
           }
         />
         <Group>
-          <Button color="teal" onClick={() => submit("save")}>
+          <Button color="cyan" onClick={() => submit("save")}>
             保存连接
           </Button>
           <Button variant="light" onClick={() => submit("test")}>
@@ -267,7 +267,7 @@ export function Schedule({ library: l, refresh }: { library: Library; refresh: (
           />
           <Group>
             <Button
-              color="teal"
+              color="cyan"
               variant="light"
               disabled={busy}
               onClick={() =>
@@ -307,7 +307,7 @@ export function Schedule({ library: l, refresh }: { library: Library; refresh: (
           </div>
           <Group>
             <Button
-              color="teal"
+              color="cyan"
               disabled={busy}
               onClick={() =>
                 run(async () => {

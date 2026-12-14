@@ -9,7 +9,7 @@ import docker
 
 client = docker.from_env()
 name = "mymedia-" + secrets.token_hex(6)
-image = "my-media:m1"
+image = "my-media:m2"
 password = secrets.token_hex(20)
 
 
@@ -39,12 +39,13 @@ with ExitStack() as stack:
     )
     stack.callback(pg.remove, force=True, v=True)
     client.containers.run(
-        "postgres:17-alpine",
+        image,
         [
-            "sh",
             "-ec",
-            "mkdir /media/films && touch /media/films/sample-film.mp4 && chmod -R a+rX /media",
+            "mkdir /media/films && ffmpeg -v error -f lavfi -i testsrc2=size=160x90:duration=2 -f lavfi -i sine=duration=2 -c:v mpeg4 -c:a aac /media/films/film.mp4 && chmod -R a+rX /media",
         ],
+        user="0",
+        entrypoint="sh",
         volumes={media.name: {"bind": "/media", "mode": "rw"}},
         remove=True,
         network=net.name,
@@ -107,7 +108,7 @@ with ExitStack() as stack:
     assert 'id="root"' in call("/tasks?status=failed")
     call("Configure", {"apply": True, "serverName": "Docker", "cacheGib": 1})
     assert "只读" in call("CheckPaths", {"roots": ["/media/films"]})["results"][0]
-    call(
+    library = call(
         "CreateLibrary",
         {
             "name": "Movies",
@@ -119,6 +120,13 @@ with ExitStack() as stack:
     eventually(lambda: call("ListTasks", {})["tasks"][0]["status"], "completed")
     row = call("ListTasks", {})["tasks"][0]
     assert row["files"] == 1
+    assert 'id="root"' in call("/catalog")
+
+    def preview_ready():
+        item = call("Catalog", {"libraryId": library["id"]})["items"][0]
+        return item.get("playable") and item.get("thumbnail", "").endswith(".webp")
+
+    eventually(preview_ready, True)
     pg.stop(timeout=4)
     eventually(lambda: call("GetStatus", {})["database"], "unavailable")
     assert call("/healthz") == "ok"

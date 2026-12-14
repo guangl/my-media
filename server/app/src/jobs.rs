@@ -39,6 +39,8 @@ struct LibraryRow {
 }
 #[derive(QueryableByName)]
 struct Job {
+    #[diesel(sql_type=Text)]
+    library: String,
     #[diesel(sql_type=Integer)]
     completed_roots: i32,
     #[diesel(sql_type=Integer)]
@@ -135,14 +137,20 @@ pub async fn create(db: &db::Db, r: CreateLibraryRequest) -> Result<String> {
     {
         return Err(invalid("请检查媒体库名称、类型和语言"));
     }
+    let source = if r.provider.is_empty() {
+        "local"
+    } else {
+        &r.provider
+    };
+    metadata::provider(source)?;
     let paths = tokio::task::spawn_blocking(move || validate(r.roots))
         .await
         .map_err(offline)??;
     let mut c = db::connection(db).await?;
     let row = sql_query(
         "WITH created AS (
-            INSERT INTO mymedia.library(name,kind,language,roots)
-            VALUES($1,$2,$3,$4) RETURNING id
+            INSERT INTO mymedia.library(name,kind,language,roots,provider)
+            VALUES($1,$2,$3,$4,$5) RETURNING id
         ), event AS (
             INSERT INTO mymedia.outbox(event_id,object_id,revision,operation)
             SELECT gen_random_uuid(),id,1,'upsert' FROM created
@@ -155,6 +163,7 @@ pub async fn create(db: &db::Db, r: CreateLibraryRequest) -> Result<String> {
     .bind::<Text, _>(r.kind)
     .bind::<Text, _>(r.language.trim())
     .bind::<Array<Text>, _>(paths)
+    .bind::<Text, _>(source)
     .get_result::<Id>(&mut c)
     .await
     .map_err(|e| match e {
@@ -307,7 +316,7 @@ async fn claim(mut c: Conn) -> Result<Option<Job>> {
             expires=now()+interval '15 seconds',updated=now(),attempts=s.attempts+1,files=s.checkpoint_files,
             expected=COALESCE((SELECT files FROM mymedia.scan old WHERE old.library_id=s.library_id AND old.status='completed' ORDER BY created_at DESC LIMIT 1),0)
         FROM next,mymedia.library l WHERE s.id=next.id AND l.id=s.library_id
-        RETURNING s.id::text,s.lease::text,s.retries,l.roots,s.completed_roots,s.checkpoint_files,
+        RETURNING s.id::text,s.lease::text,s.library_id::text AS library,s.retries,l.roots,s.completed_roots,s.checkpoint_files,
             GREATEST(0,extract(epoch FROM (now()-next.updated))*1000)::bigint AS wait_ms")
         .get_result(conn).await.optional()
     }).await.map_err(offline)
@@ -338,40 +347,6 @@ async fn progress(
     .await
     .map_err(offline)?;
     Ok(n == 1)
-}
-// One bounded walk. Never follow links or modify the media directory.
-fn count(roots: Vec<String>, sender: tokio::sync::watch::Sender<i32>) -> Option<i32> {
-    let mut n = 0;
-    for root in roots {
-        let p = check_root(&root)?;
-        for entry in walkdir::WalkDir::new(p)
-            .follow_root_links(false)
-            .max_open(8)
-        {
-            if sender.is_closed() {
-                return None;
-            }
-            let entry = entry.ok()?;
-            if entry.file_type().is_file()
-                && matches!(
-                    entry
-                        .path()
-                        .extension()
-                        .and_then(|s| s.to_str())
-                        .unwrap_or("")
-                        .to_ascii_lowercase()
-                        .as_str(),
-                    "mkv" | "mp4" | "mov" | "m4v" | "avi" | "ts" | "m2ts" | "webm"
-                )
-            {
-                n += 1;
-                if n % 128 == 0 {
-                    sender.send_replace(n);
-                }
-            }
-        }
-    }
-    Some(n)
 }
 #[derive(Clone, Copy)]
 pub struct RetryPolicy {
@@ -444,22 +419,34 @@ async fn run(pool: &db::Db, job: Job, policy: &RetryPolicy) -> Result<()> {
     let base = job.checkpoint_files;
     let deadline = tokio::time::sleep(Duration::from_secs(3600));
     tokio::pin!(deadline);
+    let mut incomplete = false;
     for root in std::mem::take(&mut job.roots)
         .into_iter()
         .skip(job.completed_roots as usize)
     {
         let (tx, rx) = tokio::sync::watch::channel(0);
-        let mut worker = tokio::task::spawn_blocking(move || count(vec![root], tx));
+        let worker = scanner::scan(
+            pool,
+            scanner::Lease {
+                id: job.id.clone(),
+                token: job.lease.clone(),
+                library: job.library.clone(),
+            },
+            root,
+            tx,
+        );
+        tokio::pin!(worker);
         let speed = |n: i32| (n - base) as f64 / start.elapsed().as_secs_f64().max(0.001);
         loop {
             tokio::select! {
                 result=&mut worker=>{
-                    let Ok(Some(n))=result else {
-                        let n=job.checkpoint_files+*rx.borrow();
-                        return policy.fail(pool,&job,n,"媒体目录不可用或读取失败").await;
+                    let Ok(n)=result else {
+                        incomplete=true;
+                        break;
                     };
                     job.checkpoint_files+=n;
-                    job.completed_roots+=1;
+                    // Only the contiguous successful prefix can be skipped on retry.
+                    if !incomplete {job.completed_roots+=1;}
                     if !progress(pool,&job,job.checkpoint_files,"running","",speed(job.checkpoint_files),job.completed_roots).await? {return Ok(())}
                     break;
                 }
@@ -473,6 +460,11 @@ async fn run(pool: &db::Db, job: Job, policy: &RetryPolicy) -> Result<()> {
                 }
             }
         }
+    }
+    if incomplete {
+        return policy
+            .fail(pool, &job, job.checkpoint_files, "媒体目录不可用或读取失败")
+            .await;
     }
     progress(
         pool,

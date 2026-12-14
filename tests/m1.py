@@ -46,7 +46,7 @@ with psycopg.connect(url, autocommit=True) as db, tempfile.TemporaryDirectory() 
         assert first("GetStatus")["database"] == "incompatible"
         first("Configure", config, 400)
         first("ListLibraries", {}, 400)
-        db.execute("update mymedia.schema_version set version=4")
+        db.execute("update mymedia.schema_version set version=5")
         lib = {
             "name": "Film",
             "kind": "movie",
@@ -97,6 +97,15 @@ with psycopg.connect(url, autocommit=True) as db, tempfile.TemporaryDirectory() 
         assert resumed["attempts"] == 2 and resumed["id"] == task
         assert recovered("ListTasks", {"id": task})["tasks"] == [resumed]
     # Recreate the v2 shape and verify automatic upgrade without setup.
+    db.execute(
+        "DROP TABLE mymedia.short_file, mymedia.catalog_log, mymedia.catalog; DROP FUNCTION mymedia.catalog_changed()"
+    )
+    db.execute(
+        "ALTER TABLE mymedia.library DROP COLUMN provider,DROP COLUMN rules,DROP COLUMN dirty_at,DROP COLUMN reconcile_at,DROP COLUMN rules_version"
+    )
+    db.execute(
+        "DROP INDEX mymedia.file_path; ALTER TABLE mymedia.media_file ADD UNIQUE(path)"
+    )
     db.execute("DROP TABLE mymedia.services; DROP INDEX mymedia.scan_by_library")
     db.execute("ALTER TABLE mymedia.settings DROP COLUMN scan_limit")
     db.execute(
@@ -113,7 +122,7 @@ with psycopg.connect(url, autocommit=True) as db, tempfile.TemporaryDirectory() 
                 break
             time.sleep(0.05)
         assert db.execute("SELECT version FROM mymedia.schema_version").fetchone() == (
-            4,
+            5,
         )
         b.rename(root / "hidden")
         task = upgrading("ManageTask", {"id": library, "action": "scan"})["id"]

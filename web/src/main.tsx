@@ -9,7 +9,10 @@ import "./style.css";
 const router = createRouter({ routeTree });
 const client = new QueryClient({ defaultOptions: { queries: { staleTime: 15000, retry: false } } });
 createRoot(document.getElementById("root")!).render(
-  <MantineProvider forceColorScheme="dark">
+  <MantineProvider
+    theme={{ primaryColor: "cyan", defaultRadius: "md", fontFamily: "inherit" }}
+    forceColorScheme="dark"
+  >
     <QueryClientProvider client={client}>
       <RouterProvider router={router} />
     </QueryClientProvider>

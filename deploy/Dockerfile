@@ -1,9 +1,3 @@
-FROM rust:slim-bookworm AS backend
-WORKDIR /src/server
-COPY contracts/ /src/contracts/
-COPY server/ ./
-RUN cargo build --locked --release -p mymedia
-
 FROM debian:bookworm-slim AS runtime
 WORKDIR /app
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates libvips-tools ffmpeg && rm -rf /var/lib/apt/lists/* \
@@ -17,6 +11,12 @@ COPY web/package.json web/bun.lock ./
 RUN bun install --frozen-lockfile
 COPY web/ ./
 RUN bun run build
+
+FROM rust:slim-bookworm AS backend
+WORKDIR /src/server
+COPY contracts/ /src/contracts/
+COPY server/ ./
+RUN cargo build --locked --release -p mymedia
 
 FROM runtime
 COPY --from=backend /src/server/target/release/mymedia ./mymedia

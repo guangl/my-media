@@ -2,7 +2,7 @@
 
 MyMedia 的目标是在家庭局域网内替代 Emby Server 和 Infuse。NAS 负责建库、识别和同步，浏览器负责管理，Mac 和 iPhone 负责浏览与播放。典型使用流程是新番下载完成后自动入库，在 Mac 上看半集，随后在 iPhone 上从同一位置继续。
 
-**M1 已通过本机与隔离容器回归，仍待 NAS、Mac mini 和 iPhone Air 实机验收。** 目前可配置 PostgreSQL、创建多目录媒体库、定时扫描、订阅任务、检查外部服务并在目录恢复后重新扫描。尚未识别作品、抓取元数据或播放视频。首次可用的播放与续播安排在 M3。
+**当前进度为 M2，已支持按库识别、采集资料、人工纠错和增量扫描。** 打开控制台可查看各媒体库、服务状态和最近扫描任务。入库页的“通过快速检查”表示文件具备基本音视频轨道和可读时长。播放器和续播在 M3 实现。NAS、Mac mini 和 iPhone Air 的实机验收仍待完成。
 
 ## 首版范围
 
@@ -15,7 +15,7 @@ MyMedia 的目标是在家庭局域网内替代 Emby Server 和 Infuse。NAS 负
 
 | 目录 | 设计与职责 |
 |---|---|
-| [server](server) | Rust、Tokio、Diesel 和 diesel-async。复用 Mac mini 上的 PostgreSQL，持久化任务与变更事件。计划使用 Tantivy 搜索、libvips 处理图片 |
+| [server](server) | Rust、Tokio、Diesel 和 diesel-async。复用 Mac mini 上的 PostgreSQL，持久化任务与变更事件。使用 FFprobe 检查媒体，FFmpeg 和 libvips 生成缩略图。计划使用 Tantivy 搜索 |
 | [contracts](contracts) | ConnectRPC 与 Protobuf 统一三端接口，任务进度使用服务端流 |
 | [web](web) | Bun、TypeScript、React、Mantine、TanStack Router 和 Query。只提供管理后台 |
 | [apple](apple) | SwiftUI 原生客户端。计划使用 SwiftData 做本地缓存，libmpv 负责播放 |
@@ -24,7 +24,7 @@ MyMedia 的目标是在家庭局域网内替代 Emby Server 和 Infuse。NAS 负
 | 阶段 | 验收目标 |
 |---|---|
 | M1 · 实机待验收 | 从空库完成部署、配置、建库和扫描，服务中断后能恢复任务 |
-| M2 | 自动增量入库、识别与刮削，支持人工纠错及目录离线保护 |
+| M2 · 实机待验收 | 自动增量入库、识别与刮削，支持人工纠错及目录离线保护 |
 | M3 | 在两台目标设备上播放同一集并跨设备续播 |
 | M4 | 海报墙、搜索、追番、缺集检查、电影合集和自定义片单 |
 | M5 | 验证高规格音画、字幕、跳过片头片尾、书签与截图 |
@@ -32,11 +32,11 @@ MyMedia 的目标是在家庭局域网内替代 Emby Server 和 Infuse。NAS 负
 | M7 | 文件整理、完整性检查与经确认的清理 |
 | M8 | 运行诊断、版本检查、性能回归与首版验收 |
 
-详见 [58 项功能决策](docs/功能决策.md)、[技术架构](docs/技术架构.md)、[性能评审](docs/架构评审.md)、[分阶段验收清单](docs/开发里程碑.md)和 [M1 验证记录](docs/M1进展.md)。
+详见 [58 项功能决策](docs/功能决策.md)、[技术架构](docs/技术架构.md)、[性能评审](docs/架构评审.md)、[分阶段验收清单](docs/开发里程碑.md)、[M1 验证记录](docs/M1进展.md)和 [M2 验证记录](docs/M2进展.md)。
 
 ## 在本机试用
 
-准备 PostgreSQL 专用空库及有建表权限的角色。使用 Rust stable、Node 24+、Bun 1.4.5，在仓库根目录执行以下命令。示例仅访问新建的测试目录。
+准备 PostgreSQL 专用空库及有建表权限的角色。本地扫描需有 ffprobe 和 ffmpeg，缩略图优先使用 vips，也可使用 cwebp 或支持 WebP 的 FFmpeg。使用 Rust stable、Node 24+、Bun 1.4.5，在仓库根目录执行以下命令。示例仅访问新建的测试目录。
 
 ```sh
 mkdir -p deploy/media/movies
@@ -50,12 +50,21 @@ MYMEDIA_MEDIA_ROOT="$(cd deploy/media && pwd -P)" cargo run --locked --manifest-
 4. 展开“系统设置与服务连接”，可修改服务器名称、缓存上限、扫描并发数。TMDB、Bangumi、Sublarr、ANI-RSS 和 qBittorrent 可以分别保存或测试连接，暂时不配置也能扫描。仅在服务地址和用户名都不变时，留空才会复用已保存的密钥。
 5. 在 Mac 上用 Xcode 27.2，执行 `cd apple && DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer xcrun swift run MyMedia`。iPhone 工程位于 [apple/Phone](apple/Phone)，需在 Xcode 中选定开发团队并完成签名。客户端会记住输入的服务地址并订阅最近扫描状态。
 
+## 自动入库与纠错
+
+1. 在“媒体库”展开“系统设置与服务连接”保存凭据。TMDB 需要读取令牌。创建媒体库时选择语言和采集来源。默认“仅本地识别”不请求在线来源。
+2. 在“概览”点击媒体库封面，或打开 /catalog。展开“来源、实时监听与扫描规则”，预览纳入与排除结果后再保存。规则按库生效，每行一项。最小时长和大小默认不限。
+3. 在网格和列表间切换，按片名、文件路径、来源 ID 或状态筛选。点击条目可搜索候选、填写来源 ID、调整季集编号或编辑资料。勾选多个文件后用“编辑所选”统一纠正。单条可重刮本集、本季或整部，手改字段自动锁定。
+4. 在“待核实缺失”中核对挂载和排除规则，恢复文件后重新扫描。确认缺失只隐藏记录，源视频始终保留。
+
+启用 qBittorrent 后，下载器返回的 content_path 须与服务端看到的路径一致。下载器无法查询时暂缓新增或变更文件并按扫描任务策略重试。没有下载器时，建议下载到库外再原子移入，避免写入长暂停被当成已完成。
+
 ## 扫描与故障恢复
 
 - 在媒体库的“扫描计划与命名”中设置北京时间五段 Cron。例如 `0 3 * * *` 表示每天凌晨三点，`30 8 * * MON-FRI` 表示工作日早上八点半。星期使用英文缩写或星号。清空并保存即可停用。服务停机期间错过的多次触发合并为一次。只在空闲时启动的计划会等待其他扫描结束。
 - 手动扫描可指定其他库的前置任务，前置成功后才开始。优先级从 −10 到 10，大数优先。默认同时扫描一个库，可调到四个。任务按库去重。速度按本次运行计数估算，剩余时间参考上次完整扫描，首扫没有估计值。
 - 暂停、租约过期和自动重试时复用任务 ID 和已完成目录的计数，从未完成目录开头继续。默认至少等待 10、20、40 秒再重试，实际启动还受队列影响。手动重试失败任务时从头计数。
-- 大约每 30 秒检查目录可读性。离线期间保留记录，检测到全部目录恢复后自动补扫，已暂停和取消的任务不会被自动恢复。空挂载点如果仍可读，单凭目录检查无法判定掉盘。命名模板和服务凭据为后续入库准备，当前扫描只读，不会整理或删除文件。
+- 大约每 30 秒检查目录可读性。离线期间保留记录，检测到全部目录恢复后自动补扫，已暂停和取消的任务不会被自动恢复。空挂载点如果仍可读，单凭目录检查无法判定掉盘。命名模板暂不执行，扫描只读，不会整理或删除文件。
 
 ## 运行配置
 
@@ -71,7 +80,7 @@ MYMEDIA_MEDIA_ROOT="$(cd deploy/media && pwd -P)" cargo run --locked --manifest-
 | MYMEDIA_SCAN_RETRY_SECONDS | 首次重试等待秒数，默认 10，范围 1–3600，随后逐次翻倍，上限 3600 秒 |
 | MYMEDIA_MEDIA_ROOT | 服务端允许访问的媒体根目录，默认 /media |
 
-已有 v2、v3 专用库启动时自动升级到 v4，旧程序会拒绝新版本。空库和仅有发件箱的 v1 库仍需向导确认。派生缓存按文件修改时间从旧到新淘汰，修改容量时立即检查，之后约每分钟检查一次。
+升级前请备份数据库。已有 v2、v3、v4 专用库启动时自动升级到 v5，旧程序会拒绝新版本。空库和仅有发件箱的 v1 库仍需向导确认。派生缓存按文件修改时间从旧到新淘汰，修改容量时立即检查，之后约每分钟检查一次。
 
 向导通过 HTTP 提交配置，连接 PostgreSQL 时使用明文局域网传输。服务端将连接串保存在权限 0600 的文件中。限制数据目录的访问，避免将其纳入静态资源或版本库。若需更换连接，可在重启时显式指定 MYMEDIA_DATABASE_URL。第三方凭据以明文保存在专用 PostgreSQL 库，接口只返回是否已配置。请限制数据库和局域网访问范围。
 
@@ -88,8 +97,8 @@ docker-compose -f deploy/compose.yaml config --quiet
 
 ```sh
 uv run --no-project --with 'psycopg[binary]' --with redis --with 'testcontainers>=4,<5' --with playwright python tests/containers.py --browser
-docker build -t my-media:m1 -f deploy/Dockerfile .
-docker run --rm --network none my-media:m1 --check-images
+docker build -t my-media:m2 -f deploy/Dockerfile .
+docker run --rm --network none my-media:m2 --check-images
 uv run --no-project --with docker python tests/release.py
 ```
 
@@ -109,7 +118,7 @@ xcrun xcodebuild -project Phone/MyMedia.xcodeproj -scheme MyMediaPhone -destinat
 (cd contracts && PATH="$PWD/../apple/.build/debug:$PATH" ../web/node_modules/.bin/buf generate --template buf.swift.gen.yaml)
 ```
 
-集成测试需安装 psycopg 3。将 MYMEDIA_TEST_DATABASE_URL 设为含主机、端口、用户和数据库名的完整 PostgreSQL URL，必须使用名为 mymedia_test 开头的全新隔离库。先执行 `python3 tests/outbox.py`，再执行 `python3 tests/m1.py` 验证升级。只运行后者可验证空库初始化。测试会写入数据库，每次准备新库，禁止指向正式数据。服务运行无需 Python。
+集成测试需安装 psycopg 3。将 MYMEDIA_TEST_DATABASE_URL 设为含主机、端口、用户和数据库名的完整 PostgreSQL URL，必须使用名为 mymedia_test 开头的全新隔离库。先执行 `python3 tests/outbox.py`，再执行 `python3 tests/m1.py` 验证升级。只运行后者可验证空库初始化。测试会写入数据库，每次准备新库，禁止指向正式数据。在另一个全新的测试库上执行 `python3 tests/m2.py`，会用 FFmpeg 生成视频并在回环地址模拟来源。服务运行无需 Python。
 
 设置 MYMEDIA_TEST_URL 和 MYMEDIA_TEST_TASK 为运行中的测试服务地址和真实任务 ID 后执行 swift test，可核对状态、单条任务与服务端流。GET /healthz 返回进程存活状态，GET /metrics 提供 Prometheus 文本指标。
 

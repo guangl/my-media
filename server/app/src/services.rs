@@ -42,6 +42,74 @@ fn validate(r: &ServicesRequest) -> Result<String> {
     }
     Ok(u.as_str().trim_end_matches('/').into())
 }
+async fn login(client: &Client, r: &ServicesRequest) -> Result<()> {
+    let url = &r.endpoint;
+    let bad = || invalid("下载器登录失败");
+    if !r.username.is_empty() {
+        let response = client
+            .post(format!("{url}/api/v2/auth/login"))
+            .form(&[("username", &r.username), ("password", &r.secret)])
+            .send()
+            .await
+            .map_err(|_| bad())?;
+        if !response.status().is_success()
+            || response.content_length().is_none_or(|n| n > 64)
+            || response.text().await.map_err(|_| bad())?.trim() != "Ok."
+        {
+            return Err(bad());
+        }
+    }
+    Ok(())
+}
+
+// Only compare complete path components within the server's mount namespace.
+pub async fn downloads(pool: &db::Db) -> Result<Vec<std::path::PathBuf>> {
+    let Some(row) = sql_query("SELECT * FROM mymedia.services WHERE provider='qbittorrent'")
+        .load::<Row>(&mut db::connection(pool).await?)
+        .await
+        .map_err(offline)?
+        .pop()
+    else {
+        return Ok(vec![]);
+    };
+    let r = ServicesRequest {
+        endpoint: row.endpoint,
+        username: row.username,
+        secret: row.secret,
+        ..Default::default()
+    };
+    let client = Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .cookie_store(true)
+        .timeout(Duration::from_secs(5))
+        .build()
+        .map_err(offline)?;
+    login(&client, &r).await?;
+    let mut response = client
+        .get(format!("{}/api/v2/torrents/info", r.endpoint))
+        .query(&[("filter", "incomplete")])
+        .send()
+        .await
+        .and_then(|v| v.error_for_status())
+        .map_err(offline)?;
+    let mut body = Vec::new();
+    while let Some(part) = response.chunk().await.map_err(offline)? {
+        if body.len() + part.len() > 16 * 1024 * 1024 {
+            return Err(invalid("下载列表过大"));
+        }
+        body.extend_from_slice(&part);
+    }
+    #[derive(serde::Deserialize)]
+    struct Torrent {
+        content_path: std::path::PathBuf,
+    }
+    let list: Vec<Torrent> = serde_json::from_slice(&body).map_err(offline)?;
+    Ok(list
+        .into_iter()
+        .map(|t| t.content_path)
+        .filter(|p| p.is_absolute())
+        .collect())
+}
 async fn probe(r: &ServicesRequest) -> Result<String> {
     let bad = || invalid("服务连接失败，请检查地址、凭据或网络");
     let client = Client::builder()
@@ -61,20 +129,7 @@ async fn probe(r: &ServicesRequest) -> Result<String> {
         }
         "bangumi" => client.get(format!("{url}/v0/subjects/1")),
         "qbittorrent" => {
-            if !r.username.is_empty() {
-                let response = client
-                    .post(format!("{url}/api/v2/auth/login"))
-                    .form(&[("username", &r.username), ("password", &r.secret)])
-                    .send()
-                    .await
-                    .map_err(|_| bad())?;
-                if !response.status().is_success()
-                    || response.content_length().is_none_or(|n| n > 64)
-                    || response.text().await.map_err(|_| bad())?.trim() != "Ok."
-                {
-                    return Err(bad());
-                }
-            }
+            login(&client, r).await?;
             client.get(format!("{url}/api/v2/app/version"))
         }
         "sublarr" => client

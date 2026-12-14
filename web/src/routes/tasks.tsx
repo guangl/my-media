@@ -4,15 +4,7 @@ import { useCallback, memo, useEffect, useState } from "react";
 import { Button, Group, NativeSelect, Checkbox } from "@mantine/core";
 import { api } from "../api";
 import type { Task } from "../gen/mymedia/v1/system_pb";
-const labels: Record<string, string> = {
-  all: "全部状态",
-  queued: "等待中",
-  running: "扫描中",
-  completed: "已完成",
-  failed: "失败",
-  paused: "已暂停",
-  cancelled: "已取消",
-};
+import { labels } from "../taskLabels";
 export const Route = createFileRoute("/tasks")({
   validateSearch: (v: Record<string, unknown>) => ({
     status: typeof v.status === "string" && Object.hasOwn(labels, v.status) ? v.status : "all",
@@ -48,7 +40,9 @@ const TaskRow = memo(
           </p>
           {task.reason && <p className="warn">{task.reason}</p>}
         </div>
-        <b className={task.status === "failed" ? "warn" : "ok"}>{labels[task.status]}</b>
+        <b className={task.status === "failed" ? "warn" : task.status === "completed" ? "ok" : ""}>
+          {labels[task.status]}
+        </b>
       </div>
     );
   },
@@ -113,7 +107,7 @@ function Tasks() {
     }
   }
   return (
-    <main>
+    <main className="tasks">
       <div className="heading">
         <h1>扫描任务</h1>
         <NativeSelect
@@ -147,7 +141,7 @@ function Tasks() {
                     disabled={offline || busy}
                     key={action}
                     variant="light"
-                    color="teal"
+                    color="cyan"
                     onClick={() => void act(action)}
                   >
                     {label}
@@ -235,10 +229,14 @@ function StackDetail({ task }: { task?: Task }) {
         目录 {task.completedRoots} / {task.totalRoots} · 优先级 {task.priority} ·{" "}
         {
           (
-            { initial: "首次扫描", manual: "手动", recovery: "目录恢复", cron: "定时" } as Record<
-              string,
-              string
-            >
+            {
+              initial: "首次扫描",
+              manual: "手动",
+              recovery: "目录恢复",
+              cron: "定时",
+              event: "文件变化",
+              reconcile: "周期核对",
+            } as Record<string, string>
           )[task.trigger]
         }
       </p>

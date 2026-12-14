@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 330">
+<defs><linearGradient id="a" x2="0" y2="1"><stop stop-color="#66449c"/><stop offset=".45" stop-color="#ff8b9d"/><stop offset=".8" stop-color="#ffd397"/><stop offset="1" stop-color="#db6974"/></linearGradient></defs>
+<path fill="url(#a)" d="M0 0h600v330H0z"/><circle cx="322" cy="144" r="69" fill="#fff4cf"/>
+<path fill="#ffe7bd" opacity=".6" d="M67 129L141 110 350 125zM294 146L475 128 596 143Z"/>
+<path fill="#c76586" d="M0 210L131 189 202 205 295 175 362 190 496 157 600 188V330H0Z"/>
+<path fill="#743568" d="M0 145L147 202 239 220 336 210 432 182 600 169V330H0Z"/>
+<path fill="#321d48" d="M0 202L177 231 298 266 446 230 600 161V330H0Z"/>
+<path fill="#1d102f" d="M335 252h24l7-119h-23v-8h23v-20h-38l-13-22Q414 96 508 83l-11 22h-36v20h25v8h-25l5 119h-18l-4-119h-62l-5 119h44l179-53v131H0v-44zm47-147v20h62v-20zM407 104h12v20h-12Z"/>
+<path fill="#462047" d="M600 0H474l22 23-125 24 93-6 63-11 73 64z"/>
+<path fill="#f37d9e" d="M447 38q-25 19-42-3-16 17-33-1-40 12-40-12-35 0-28-22h201q17 32-58 38M505 50q-1-18 21-14 21-27 74-7v78q-22 4-32-23-20 6-25-14-34 6-38-20"/>
+<path fill="#ffc2cf" d="M346 45q13 2 15 11-13-2-15-11M283 70q-12 3-14 11 11 0 14-11m230 71q-5-12 10-14-1 12-10 14M176 139q15-2 14 10-12 1-14-10M402 165q-5-12 10-14-1 12-10 14"/>
+</svg>

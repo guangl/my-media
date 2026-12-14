@@ -2,6 +2,10 @@ syntax = "proto3";
 package mymedia.v1;
 
 service SystemService {
+  rpc Catalog(CatalogRequest) returns (CatalogResponse);
+  rpc ChangeItems(ChangeItemsRequest) returns (ChangeItemsResponse);
+  rpc ScanRules(ScanRulesRequest) returns (ScanRulesResponse);
+  rpc Candidates(CandidatesRequest) returns (CandidatesResponse);
   rpc UpdateSettings(UpdateSettingsRequest) returns (UpdateSettingsResponse);
   rpc UpdateLibrary(UpdateLibraryRequest) returns (UpdateLibraryResponse);
   rpc CheckPaths(CheckPathsRequest) returns (CheckPathsResponse);
@@ -50,6 +54,7 @@ message CreateLibraryRequest {
   string kind = 2;
   string language = 3;
   repeated string roots = 4;
+  string provider = 5;
 }
 message CreateLibraryResponse { string id = 1; }
 message Library {
@@ -129,3 +134,90 @@ message ServicesResponse {
   repeated ServiceConfig services = 1;
   string result = 2;
 }
+
+message CatalogRequest {
+  string library_id = 1;
+  string after = 2;
+  string filter = 3;
+  string query = 4;
+}
+message FieldValue {
+  string key = 1;
+  string value = 2;
+}
+message CatalogItem {
+  string id = 1;
+  string path = 2;
+  string title = 3;
+  string state = 4;
+  string reason = 5;
+  string provider = 6;
+  string external_id = 7;
+  repeated FieldValue fields = 8;
+  repeated string locked = 9;
+  string next_refresh = 10;
+  string revision = 11;
+  bool playable = 12;
+  string technical = 13;
+  string series = 14;
+  string season = 15;
+  string episode = 16;
+  string thumbnail = 17;
+}
+message CatalogResponse {
+  repeated CatalogItem items = 1;
+  string next = 2;
+  string provider = 3;
+  uint32 pending = 4;
+  uint32 total = 5;
+}
+message ChangeItemsRequest {
+  string library_id = 1;
+  repeated string ids = 2;
+  string action = 3;
+  repeated FieldValue fields = 4;
+  repeated string unlock = 5;
+  string provider = 6;
+  string external_id = 7;
+  string scope = 8;
+  repeated string revisions = 9;
+}
+message ChangeItemsResponse { uint32 affected = 1; }
+message ScanRulesRequest {
+  string library_id = 1;
+  string action = 2;
+  string provider = 3;
+  string folders = 4;
+  string extensions = 5;
+  string globs = 6;
+  string patterns = 7;
+  uint32 min_kib = 8;
+  uint32 min_seconds = 9;
+  uint32 refresh_days = 10;
+  bool watch = 11;
+  string after = 12;
+}
+message ScanRulesResponse {
+  ScanRulesRequest rules = 1;
+  repeated FieldValue preview = 2;
+  uint32 included = 3;
+  uint32 excluded = 4;
+  string next = 5;
+}
+message CandidatesRequest {
+  string library_id = 1;
+  string provider = 2;
+  string title = 3;
+  string year = 4;
+  string media_type = 5;
+}
+message Candidate {
+  string external_id = 1;
+  string title = 2;
+  string original = 3;
+  string year = 4;
+  string summary = 5;
+  string poster = 6;
+  string media_type = 7;
+}
+message CandidatesResponse { repeated Candidate matches = 1; }

@@ -1,3 +1,4 @@
+import { providers } from "../catalog";
 import { Settings, Schedule } from "../controls";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
@@ -29,10 +30,14 @@ function Setup() {
   const state = useQuery(statusOptions);
   const data = state.data;
   return (
-    <main>
+    <main className="setup">
       <div className="heading">
         <h1>{!data ? "检查配置" : data.initialized ? "媒体库" : "首次配置"}</h1>
-        <Link to="/tasks">查看任务 →</Link>
+        {data?.initialized ? (
+          <a href="#new-library">＋ 添加媒体库</a>
+        ) : (
+          <Link to="/">返回概览</Link>
+        )}
       </div>
       {!data ? (
         <p>{state.isError ? "服务不可用，请检查连接" : "正在检查服务…"}</p>
@@ -161,7 +166,7 @@ function Connection({ managed, refresh }: { managed: boolean; refresh: () => voi
             </p>
           )}
           <Group>
-            <Button color="teal" type="submit" loading={busy}>
+            <Button color="cyan" type="submit" loading={busy}>
               {tested ? "初始化专用库" : "测试连接"}
             </Button>
             {tested && <span className="ok">连接成功</span>}
@@ -182,7 +187,7 @@ function Libraries({ root }: { root: string }) {
   const [notice, setNotice] = useState("");
   const form = useForm({
     mode: "uncontrolled",
-    initialValues: { name: "", kind: "movie", language: "zh-CN", roots: "" },
+    initialValues: { name: "", kind: "movie", provider: "local", language: "zh-CN", roots: "" },
     validate: {
       name: (v) => (v.trim() ? null : "请输入名称"),
       roots: (v) => (v.trim() ? null : "请填写目录"),
@@ -202,17 +207,20 @@ function Libraries({ root }: { root: string }) {
     <>
       {state.isError && <p className="warn">读取媒体库失败，请检查数据库连接。</p>}
       {!!state.data?.libraries.length && (
-        <section>
+        <div className="libraryList">
           {state.data.libraries.map((l) => (
-            <div key={l.id} className="library">
+            <section key={l.id} className="library">
+              <Link to="/catalog" search={{ library: l.id }} className="cover">
+                <img src={"/art/" + l.kind + ".svg"} alt="" />
+                <span>{l.name}</span>
+              </Link>
               <div className="line">
                 <div>
-                  <h2>{l.name}</h2>
                   <p>
                     {kinds.find((k) => k.value === l.kind)?.label} · {l.language}
                   </p>
                   {l.roots.map((r) => (
-                    <p key={r}>
+                    <p key={r} title={r}>
                       {r}
                       {l.unavailable.includes(r) && (
                         <span className="warn"> · 目录不可用，等待恢复</span>
@@ -220,21 +228,21 @@ function Libraries({ root }: { root: string }) {
                     </p>
                   ))}
                 </div>
-                <Button color="teal" variant="light" onClick={() => void scan(l.id)}>
+                <Button color="cyan" variant="light" onClick={() => void scan(l.id)}>
                   扫描
                 </Button>
               </div>
               <Schedule library={l} refresh={() => void state.refetch()} />
-            </div>
+            </section>
           ))}
-        </section>
+        </div>
       )}
       {notice && (
         <p className="ok" role="status">
           {notice}
         </p>
       )}
-      <section className="panel">
+      <section className="panel" id="new-library">
         <form
           onSubmit={form.onSubmit(async (v) => {
             setBusy(true);
@@ -274,13 +282,20 @@ function Libraries({ root }: { root: string }) {
                 {...form.getInputProps("language")}
               />
             </div>
+            <NativeSelect
+              key={form.key("provider")}
+              label="采集来源"
+              data={providers}
+              description="可在入库管理中调整来源和排除规则。"
+              {...form.getInputProps("provider")}
+            />
             <Textarea
               key={form.key("roots")}
               label="媒体目录"
               autosize
               minRows={2}
               description={
-                "每行一个服务端绝对路径，限于 " + root + " 下的可读目录。扫描只统计视频文件。"
+                "每行一个服务端绝对路径，限于 " + root + " 下的可读目录。扫描只读，不会改动源文件。"
               }
               {...form.getInputProps("roots")}
             />
@@ -290,7 +305,7 @@ function Libraries({ root }: { root: string }) {
               </p>
             )}
             <Group>
-              <Button type="submit" color="teal" loading={busy}>
+              <Button type="submit" color="cyan" loading={busy}>
                 创建并扫描
               </Button>
               <Button

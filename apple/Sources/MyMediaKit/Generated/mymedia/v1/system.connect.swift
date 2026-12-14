@@ -12,6 +12,18 @@ import SwiftProtobuf
 internal protocol Mymedia_V1_SystemServiceClientInterface: Sendable {
 
     @available(iOS 13, *)
+    func `catalog`(request: Mymedia_V1_CatalogRequest, headers: Connect.Headers) async -> ResponseMessage<Mymedia_V1_CatalogResponse>
+
+    @available(iOS 13, *)
+    func `changeItems`(request: Mymedia_V1_ChangeItemsRequest, headers: Connect.Headers) async -> ResponseMessage<Mymedia_V1_ChangeItemsResponse>
+
+    @available(iOS 13, *)
+    func `scanRules`(request: Mymedia_V1_ScanRulesRequest, headers: Connect.Headers) async -> ResponseMessage<Mymedia_V1_ScanRulesResponse>
+
+    @available(iOS 13, *)
+    func `candidates`(request: Mymedia_V1_CandidatesRequest, headers: Connect.Headers) async -> ResponseMessage<Mymedia_V1_CandidatesResponse>
+
+    @available(iOS 13, *)
     func `updateSettings`(request: Mymedia_V1_UpdateSettingsRequest, headers: Connect.Headers) async -> ResponseMessage<Mymedia_V1_UpdateSettingsResponse>
 
     @available(iOS 13, *)
@@ -51,6 +63,26 @@ internal final class Mymedia_V1_SystemServiceClient: Mymedia_V1_SystemServiceCli
 
     internal init(client: Connect.ProtocolClientInterface) {
         self.client = client
+    }
+
+    @available(iOS 13, *)
+    internal func `catalog`(request: Mymedia_V1_CatalogRequest, headers: Connect.Headers = [:]) async -> ResponseMessage<Mymedia_V1_CatalogResponse> {
+        return await self.client.unary(path: "/mymedia.v1.SystemService/Catalog", idempotencyLevel: .unknown, request: request, headers: headers)
+    }
+
+    @available(iOS 13, *)
+    internal func `changeItems`(request: Mymedia_V1_ChangeItemsRequest, headers: Connect.Headers = [:]) async -> ResponseMessage<Mymedia_V1_ChangeItemsResponse> {
+        return await self.client.unary(path: "/mymedia.v1.SystemService/ChangeItems", idempotencyLevel: .unknown, request: request, headers: headers)
+    }
+
+    @available(iOS 13, *)
+    internal func `scanRules`(request: Mymedia_V1_ScanRulesRequest, headers: Connect.Headers = [:]) async -> ResponseMessage<Mymedia_V1_ScanRulesResponse> {
+        return await self.client.unary(path: "/mymedia.v1.SystemService/ScanRules", idempotencyLevel: .unknown, request: request, headers: headers)
+    }
+
+    @available(iOS 13, *)
+    internal func `candidates`(request: Mymedia_V1_CandidatesRequest, headers: Connect.Headers = [:]) async -> ResponseMessage<Mymedia_V1_CandidatesResponse> {
+        return await self.client.unary(path: "/mymedia.v1.SystemService/Candidates", idempotencyLevel: .unknown, request: request, headers: headers)
     }
 
     @available(iOS 13, *)
