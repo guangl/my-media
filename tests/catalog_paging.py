@@ -4,10 +4,57 @@ import os
 import statistics
 import tempfile
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import psycopg
 from harness import repo, server, url, wait_for
+
+
+def concurrent_snapshots(api, db):
+    def publish():
+        while db.execute("SELECT EXISTS(SELECT FROM mymedia.outbox WHERE published IS NULL)").fetchone()[0]:
+            db.execute("SELECT mymedia.publish_batch(500)")
+
+    def mirror(page):
+        start = time.perf_counter()
+        result = {}
+        # Include the post-snapshot delta even if the final snapshot has no more pages.
+        for _ in range(2100):
+            for item in page.get("items", []):
+                result[item["id"]] = item["title"]
+            for key in page.get("removed", []):
+                result.pop(key, None)
+            cursor = page["cursor"]
+            page = api("LibraryChanges", {"cursor": cursor})
+            assert not page.get("reset")
+            if page["cursor"] == cursor:
+                print(f"Snapshot and replay: {len(result)} items in {time.perf_counter()-start:.2f}s")
+                return result
+        raise AssertionError("cursor failed to converge")
+
+    publish()
+    pages = [api("LibraryChanges") for _ in range(2)]
+    assert pages[0] == pages[1] and len(pages[0]["items"]) == 50
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        clients = [pool.submit(mirror, page) for page in pages]
+        # Insert behind the first cursor, remove one cached item and edit another.
+        db.execute("""
+            INSERT INTO mymedia.catalog
+            (id,library_id,root,path,fingerprint,series,season,episode,year,technical,problem,provider,fields)
+            SELECT '00000000-0000-0000-0000-00000000000a',library_id,root,'added','fixture',
+              '新增','1','1','2026','','','local',jsonb_build_object('title','新增')
+            FROM mymedia.catalog WHERE path='episode-1'
+        """)
+        db.execute("UPDATE mymedia.catalog SET removed=true, revision=revision+1 WHERE path='episode-2'")
+        db.execute("""UPDATE mymedia.catalog SET fields=jsonb_build_object('title','修正'),
+                   revision=revision+1 WHERE path='episode-4'""")
+        publish()
+        expected = dict(db.execute("SELECT id::text,fields->>'title' FROM mymedia.catalog WHERE NOT removed"))
+        assert len(expected) == 100000
+        for client in clients:
+            assert client.result() == expected
+    print("Concurrent snapshots OK")
 
 
 def measure(name, request):
@@ -140,3 +187,4 @@ with (
         criteria = [{"key": key, "value": value} for key, value in rules.items()]
         assert [r["path"] for r in api("Catalog", dict(series, criteria=criteria))["items"]] == ["episode-999"]
         api("Catalog", dict(series, criteria=[{"key": "hdr", "value": "maybe"}]), expected=400)
+        concurrent_snapshots(api, db)
