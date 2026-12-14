@@ -39,6 +39,12 @@ struct PosterLayout: Codable, Equatable {
   var count = 0
   var above = false
 
+  @MainActor func details(_ clip: Clip) -> String {
+    [PosterField.original, .year, .country, .genres, .rating, .status]
+      .filter { fields.contains($0) }
+      .map { $0.text(clip) }.filter { !$0.isEmpty }.joined(separator: " · ")
+  }
+
   func columns(grid: Bool) -> [GridItem] {
     if !grid { return [GridItem(.flexible())] }
     if (1...8).contains(count) {

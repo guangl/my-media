@@ -212,10 +212,7 @@ struct CatalogBrowser: View {
       }
       let details = clip.matchDetails(query.group)
       if !details.isEmpty { Text(details).font(.caption).lineLimit(3) }
-      let extras = [PosterField.original, .year, .genres, .rating, .status].filter {
-        layout.fields.contains($0)
-      }
-      .map { $0.text(clip) }.filter { !$0.isEmpty }.joined(separator: " · ")
+      let extras = layout.details(clip)
       if !extras.isEmpty {
         Text(extras).font(.subheadline).foregroundStyle(.secondary).lineLimit(3)
       }

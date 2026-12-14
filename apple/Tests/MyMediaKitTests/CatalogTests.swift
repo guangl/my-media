@@ -235,6 +235,9 @@ import Testing
         $0.value = value
       })
   }
+  let region = PosterLayout(fields: [.title, .country, .year])
+  #expect(region.details(item) == "2024 · 中国")
+  #expect(region.details(Clip()).isEmpty)
   #expect(
     PosterField.allCases.map { $0.text(item) } == [
       "电影", "Movie", "2024", "中国", "动画", "TMDB 8.6", "Ended", "未看", "HD",
@@ -300,3 +303,48 @@ import Testing
   query.rules.order = ""
   #expect(pages.request(query).after.isEmpty)
 }
+
+#if os(macOS)
+  @MainActor @Test func restoreCatalogPanel() async throws {
+    let sorted = CatalogRules(order: "last_watch_desc")
+    #expect(FilterPanel(sorted) == .viewing)
+    let tags = CatalogRules(values: ["audio": "aac", "mandarin": "yes"])
+    #expect(FilterPanel(tags) == .tracks)
+    let invalid = CatalogRules(values: ["country": "中国", "year": "202", "hdr": "yes"])
+    #expect(FilterPanel(invalid) == .metadata)
+    for rules in [sorted, tags, invalid] {
+      try await render(CatalogFilters(lists: .constant(LibraryLists(current: rules))))
+    }
+    let shuffle = CatalogRules(order: "random")
+    try await render(CatalogSelection(rules: .constant(shuffle), sortedByGroup: false) {})
+  }
+
+  @Test(.enabled(if: ProcessInfo.processInfo.environment["MYMEDIA_LIBRARY"] != nil))
+  @MainActor func filteredCatalogStates() async throws {
+    let env = ProcessInfo.processInfo.environment
+    let address = try #require(env["MYMEDIA_PLAYBACK_URL"])
+    let library = try #require(env["MYMEDIA_LIBRARY"])
+    let client = PlaybackClient(address: address)
+    let key = PosterLayout.key(address, library: library)
+    let original = UserDefaults.standard.data(forKey: key)
+    defer { UserDefaults.standard.set(original, forKey: key) }
+    var layout = PosterLayout()
+    layout.fields = Set(PosterField.allCases)
+    layout.write(key)
+    var query = CatalogQuery(library: library, search: "", filter: "")
+    query.rules = CatalogRules(values: ["resolution": "sd"], order: "random")
+    let first = CatalogPages().request(query)
+    let rows = try await StatusClient.client(address).catalog(request: first).result.get().items
+    #expect(!rows.isEmpty)
+    try await render(CatalogBrowser(client: client, kind: "series", query: query, smartList: true))
+    query.rules["resolution"] = "4k"
+    let empty = try await StatusClient.client(address).catalog(
+      request: CatalogPages().request(query)
+    ).result.get().items
+    #expect(empty.isEmpty)
+    try await render(CatalogBrowser(client: client, kind: "series", query: query))
+    try await render(
+      CatalogBrowser(
+        client: PlaybackClient(address: "file:///offline"), kind: "series", query: query))
+  }
+#endif

@@ -73,18 +73,42 @@ struct LibraryLists: Codable, Equatable {
   }
 }
 
+#if os(macOS)
+  enum FilterPanel: Hashable {
+    case viewing, tracks, metadata
+
+    init(_ rules: CatalogRules) {
+      let keys = Set(rules.values.keys)
+      if !rules.valid {
+        self = .metadata
+      } else if !keys.isDisjoint(with: [
+        "resolution", "versions", "hdr", "chinese", "mandarin", "video", "audio",
+      ]) {
+        self = .tracks
+      } else if keys.isSubset(of: ["watch", "favorite", "status", "provider"]) {
+        self = .viewing
+      } else {
+        self = .metadata
+      }
+    }
+  }
+#endif
+
 struct CatalogFilters: View {
   @Binding var lists: LibraryLists
   @Environment(\.dismiss) private var dismiss
   @State private var draft: CatalogRules
   @State private var name = ""
   #if os(macOS)
-    @State private var panel = 0
+    @State private var panel: FilterPanel
   #endif
 
   init(lists: Binding<LibraryLists>) {
     _lists = lists
     _draft = State(initialValue: lists.wrappedValue.current)
+    #if os(macOS)
+      _panel = State(initialValue: FilterPanel(lists.wrappedValue.current))
+    #endif
   }
 
   var body: some View {
@@ -110,12 +134,18 @@ struct CatalogFilters: View {
         }
         #if os(macOS)
           Picker("条件分组", selection: $panel) {
-            Text("排序与观看").tag(0)
-            Text("版本与音视频").tag(1)
-            Text("作品资料").tag(2)
+            Text("排序与观看").tag(FilterPanel.viewing)
+            Text("版本与音视频").tag(FilterPanel.tracks)
+            Text("作品资料").tag(FilterPanel.metadata)
           }.pickerStyle(.segmented).labelsHidden()
-          if panel == 0 { viewing } else if panel == 1 { tracks } else { metadata }
-          if !draft.valid && panel != 2 { Text("请检查作品资料中的评分和年份，或缩短输入内容。").foregroundStyle(.red) }
+          switch panel {
+          case .viewing: viewing
+          case .tracks: tracks
+          case .metadata: metadata
+          }
+          if !draft.valid && panel != .metadata {
+            Text("请检查作品资料中的评分和年份，或缩短输入内容。").foregroundStyle(.red)
+          }
         #else
           viewing
           metadata
