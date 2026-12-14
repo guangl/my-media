@@ -969,6 +969,17 @@ nonisolated struct Mymedia_V1_WatchStateRequest: @unchecked Sendable {
   /// Clears the value of `bookmark`. Subsequent reads from it will return its default value.
   mutating func clearBookmark() {_uniqueStorage()._bookmark = nil}
 
+  /// Local calendar day as an inclusive/exclusive pair of Unix timestamps.
+  var historyFrom: Double {
+    get {_storage._historyFrom}
+    set {_uniqueStorage()._historyFrom = newValue}
+  }
+
+  var historyUntil: Double {
+    get {_storage._historyUntil}
+    set {_uniqueStorage()._historyUntil = newValue}
+  }
+
   var unknownFields = SwiftProtobuf.UnknownStorage()
 
   init() {}
@@ -996,6 +1007,10 @@ nonisolated struct Mymedia_V1_WatchStateResponse: Sendable {
   var latest: String = String()
 
   var bookmarks: [Mymedia_V1_Bookmark] = []
+
+  var firstUnix: Double = 0
+
+  var latestUnix: Double = 0
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
 
@@ -1032,6 +1047,8 @@ nonisolated struct Mymedia_V1_Viewing: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
+
+  var startedUnix: Double = 0
 
   var itemID: String = String()
 
@@ -3084,7 +3101,7 @@ nonisolated extension Mymedia_V1_Chapter: SwiftProtobuf.Message, SwiftProtobuf._
 
 nonisolated extension Mymedia_V1_WatchStateRequest: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   static let protoMessageName: String = _protobuf_package + ".WatchStateRequest"
-  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}action\0\u{3}item_id\0\u{1}session\0\u{1}sequence\0\u{1}position\0\u{1}elapsed\0\u{1}watched\0\u{1}scope\0\u{1}speed\0\u{1}audio\0\u{1}subtitle\0\u{1}sessions\0\u{1}after\0\u{1}bookmark\0")
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}action\0\u{3}item_id\0\u{1}session\0\u{1}sequence\0\u{1}position\0\u{1}elapsed\0\u{1}watched\0\u{1}scope\0\u{1}speed\0\u{1}audio\0\u{1}subtitle\0\u{1}sessions\0\u{1}after\0\u{1}bookmark\0\u{3}history_from\0\u{3}history_until\0")
 
   fileprivate class _StorageClass {
     var _action: String = String()
@@ -3101,6 +3118,8 @@ nonisolated extension Mymedia_V1_WatchStateRequest: SwiftProtobuf.Message, Swift
     var _sessions: [String] = []
     var _after: String = String()
     var _bookmark: Mymedia_V1_Bookmark? = nil
+    var _historyFrom: Double = 0
+    var _historyUntil: Double = 0
 
       // This property is used as the initial default value for new instances of the type.
       // The type itself is protecting the reference to its storage via CoW semantics.
@@ -3125,6 +3144,8 @@ nonisolated extension Mymedia_V1_WatchStateRequest: SwiftProtobuf.Message, Swift
       _sessions = source._sessions
       _after = source._after
       _bookmark = source._bookmark
+      _historyFrom = source._historyFrom
+      _historyUntil = source._historyUntil
     }
   }
 
@@ -3157,6 +3178,8 @@ nonisolated extension Mymedia_V1_WatchStateRequest: SwiftProtobuf.Message, Swift
         case 12: try { try decoder.decodeRepeatedStringField(value: &_storage._sessions) }()
         case 13: try { try decoder.decodeSingularStringField(value: &_storage._after) }()
         case 14: try { try decoder.decodeSingularMessageField(value: &_storage._bookmark) }()
+        case 15: try { try decoder.decodeSingularDoubleField(value: &_storage._historyFrom) }()
+        case 16: try { try decoder.decodeSingularDoubleField(value: &_storage._historyUntil) }()
         default: break
         }
       }
@@ -3211,6 +3234,12 @@ nonisolated extension Mymedia_V1_WatchStateRequest: SwiftProtobuf.Message, Swift
       try { if let v = _storage._bookmark {
         try visitor.visitSingularMessageField(value: v, fieldNumber: 14)
       } }()
+      if _storage._historyFrom.bitPattern != 0 {
+        try visitor.visitSingularDoubleField(value: _storage._historyFrom, fieldNumber: 15)
+      }
+      if _storage._historyUntil.bitPattern != 0 {
+        try visitor.visitSingularDoubleField(value: _storage._historyUntil, fieldNumber: 16)
+      }
     }
     try unknownFields.traverse(visitor: &visitor)
   }
@@ -3234,6 +3263,8 @@ nonisolated extension Mymedia_V1_WatchStateRequest: SwiftProtobuf.Message, Swift
         if _storage._sessions != rhs_storage._sessions {return false}
         if _storage._after != rhs_storage._after {return false}
         if _storage._bookmark != rhs_storage._bookmark {return false}
+        if _storage._historyFrom != rhs_storage._historyFrom {return false}
+        if _storage._historyUntil != rhs_storage._historyUntil {return false}
         return true
       }
       if !storagesAreEqual {return false}
@@ -3245,7 +3276,7 @@ nonisolated extension Mymedia_V1_WatchStateRequest: SwiftProtobuf.Message, Swift
 
 nonisolated extension Mymedia_V1_WatchStateResponse: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   static let protoMessageName: String = _protobuf_package + ".WatchStateResponse"
-  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}records\0\u{1}next\0\u{1}affected\0\u{1}elapsed\0\u{1}count\0\u{1}first\0\u{1}latest\0\u{1}bookmarks\0")
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}records\0\u{1}next\0\u{1}affected\0\u{1}elapsed\0\u{1}count\0\u{1}first\0\u{1}latest\0\u{1}bookmarks\0\u{3}first_unix\0\u{3}latest_unix\0")
 
   mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -3261,6 +3292,8 @@ nonisolated extension Mymedia_V1_WatchStateResponse: SwiftProtobuf.Message, Swif
       case 6: try { try decoder.decodeSingularStringField(value: &self.first) }()
       case 7: try { try decoder.decodeSingularStringField(value: &self.latest) }()
       case 8: try { try decoder.decodeRepeatedMessageField(value: &self.bookmarks) }()
+      case 9: try { try decoder.decodeSingularDoubleField(value: &self.firstUnix) }()
+      case 10: try { try decoder.decodeSingularDoubleField(value: &self.latestUnix) }()
       default: break
       }
     }
@@ -3291,6 +3324,12 @@ nonisolated extension Mymedia_V1_WatchStateResponse: SwiftProtobuf.Message, Swif
     if !self.bookmarks.isEmpty {
       try visitor.visitRepeatedMessageField(value: self.bookmarks, fieldNumber: 8)
     }
+    if self.firstUnix.bitPattern != 0 {
+      try visitor.visitSingularDoubleField(value: self.firstUnix, fieldNumber: 9)
+    }
+    if self.latestUnix.bitPattern != 0 {
+      try visitor.visitSingularDoubleField(value: self.latestUnix, fieldNumber: 10)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -3303,6 +3342,8 @@ nonisolated extension Mymedia_V1_WatchStateResponse: SwiftProtobuf.Message, Swif
     if lhs.first != rhs.first {return false}
     if lhs.latest != rhs.latest {return false}
     if lhs.bookmarks != rhs.bookmarks {return false}
+    if lhs.firstUnix != rhs.firstUnix {return false}
+    if lhs.latestUnix != rhs.latestUnix {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }
@@ -3375,7 +3416,7 @@ nonisolated extension Mymedia_V1_Bookmark: SwiftProtobuf.Message, SwiftProtobuf.
 
 nonisolated extension Mymedia_V1_Viewing: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   static let protoMessageName: String = _protobuf_package + ".Viewing"
-  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}item_id\0\u{1}session\0\u{1}title\0\u{1}device\0\u{1}started\0\u{1}updated\0\u{1}position\0\u{1}duration\0\u{1}elapsed\0\u{1}watched\0\u{1}speed\0\u{1}audio\0\u{1}subtitle\0")
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}item_id\0\u{1}session\0\u{1}title\0\u{1}device\0\u{1}started\0\u{1}updated\0\u{1}position\0\u{1}duration\0\u{1}elapsed\0\u{1}watched\0\u{1}speed\0\u{1}audio\0\u{1}subtitle\0\u{3}started_unix\0")
 
   mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -3396,6 +3437,7 @@ nonisolated extension Mymedia_V1_Viewing: SwiftProtobuf.Message, SwiftProtobuf._
       case 11: try { try decoder.decodeSingularDoubleField(value: &self.speed) }()
       case 12: try { try decoder.decodeSingularStringField(value: &self.audio) }()
       case 13: try { try decoder.decodeSingularStringField(value: &self.subtitle) }()
+      case 14: try { try decoder.decodeSingularDoubleField(value: &self.startedUnix) }()
       default: break
       }
     }
@@ -3441,10 +3483,14 @@ nonisolated extension Mymedia_V1_Viewing: SwiftProtobuf.Message, SwiftProtobuf._
     if !self.subtitle.isEmpty {
       try visitor.visitSingularStringField(value: self.subtitle, fieldNumber: 13)
     }
+    if self.startedUnix.bitPattern != 0 {
+      try visitor.visitSingularDoubleField(value: self.startedUnix, fieldNumber: 14)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
   static func ==(lhs: Mymedia_V1_Viewing, rhs: Mymedia_V1_Viewing) -> Bool {
+    if lhs.startedUnix != rhs.startedUnix {return false}
     if lhs.itemID != rhs.itemID {return false}
     if lhs.session != rhs.session {return false}
     if lhs.title != rhs.title {return false}

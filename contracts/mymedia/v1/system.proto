@@ -294,6 +294,9 @@ message WatchStateRequest {
   repeated string sessions = 12;
   string after = 13;
   Bookmark bookmark = 14;
+  // Local calendar day as an inclusive/exclusive pair of Unix timestamps.
+  double history_from = 15;
+  double history_until = 16;
 }
 message WatchStateResponse {
   repeated Viewing records = 1;
@@ -304,6 +307,8 @@ message WatchStateResponse {
   string first = 6;
   string latest = 7;
   repeated Bookmark bookmarks = 8;
+  double first_unix = 9;
+  double latest_unix = 10;
 }
 message Bookmark {
   string id = 1;
@@ -316,6 +321,7 @@ message Bookmark {
   string title = 8;
 }
 message Viewing {
+  double started_unix = 14;
   string item_id = 1;
   string session = 2;
   string title = 3;

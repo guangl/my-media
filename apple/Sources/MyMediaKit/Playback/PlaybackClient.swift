@@ -35,11 +35,17 @@ struct PlaybackClient: Sendable {
     try await StatusClient.client(address).watchState(request: request).result.get()
   }
 
-  func records(_ action: String, item: String = "", after: String = "") async throws -> WatchReply {
+  func records(
+    _ action: String, item: String = "", after: String = "", interval: DateInterval? = nil
+  ) async throws -> WatchReply {
     var req = WatchRequest()
     req.action = action
     req.itemID = item
     req.after = after
+    if let interval {
+      req.historyFrom = interval.start.timeIntervalSince1970
+      req.historyUntil = interval.end.timeIntervalSince1970
+    }
     return try await watch(req)
   }
 

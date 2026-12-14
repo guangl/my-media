@@ -141,6 +141,9 @@ with (
             {"action": "progress", "speed": 3, "sequence": 1},
             {"action": "progress", "session": missing, "sequence": 1},
             {"action": "resume"},
+            {"action": "history", "historyFrom": 20, "historyUntil": 10},
+            {"action": "history", "historyFrom": 20},
+            {"action": "resume", "historyFrom": 1, "historyUntil": 2, "itemId": ids[video]},
             {"action": "remove"},
             {"action": "mark"},
             {"action": "unknown"},
@@ -279,6 +282,14 @@ with (
         assert not any(i.get("progress") for i in api("Catalog", dict(libraryId=lib))["items"])
         history = state("history", itemId=ids[video])
         assert history["count"] == 2 and history["elapsed"] == 8, history
+        recent, older = history["records"]
+        split = recent["startedUnix"]
+        assert history["firstUnix"] == older["startedUnix"] < split <= history["latestUnix"]
+        early = state("history", historyFrom=split - 86400, historyUntil=split)
+        late = state("history", itemId=ids[video], historyFrom=split, historyUntil=split + 86400)
+        assert early["records"] == [older] and late["records"] == [recent]
+        assert early["elapsed"] + late["elapsed"] == history["elapsed"]
+        assert not state("history", historyFrom=1, historyUntil=2).get("records")
         assert state("remove", sessions=[a["session"]])["affected"] == 1
         assert state("history")["count"] == 1
         assert (

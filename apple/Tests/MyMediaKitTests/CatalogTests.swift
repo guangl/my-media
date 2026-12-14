@@ -239,3 +239,20 @@ import Testing
       "电影", "Movie", "2024", "动画", "TMDB 8.6", "Ended", "未看", "HD",
     ])
 }
+
+@Test func watchHistoryUsesLocalDaysIncludingClockChanges() throws {
+  var calendar = Calendar(identifier: .gregorian)
+  calendar.timeZone = try #require(TimeZone(identifier: "America/Los_Angeles"))
+  var filter = HistoryDay()
+  #expect(filter.bounds(calendar: calendar) == nil)
+  filter.enabled = true
+  filter.date = try #require(
+    calendar.date(from: DateComponents(year: 2026, month: 3, day: 8, hour: 13)))
+  let spring = try #require(filter.bounds(calendar: calendar))
+  #expect(spring.duration == 23 * 3600)
+  filter.date = try #require(
+    calendar.date(from: DateComponents(year: 2026, month: 11, day: 1, hour: 13)))
+  let fall = try #require(filter.bounds(calendar: calendar))
+  #expect(fall.duration == 25 * 3600)
+  #expect(HistoryDay.time(0, fallback: "2026-01-01 12:34:56+00") == "2026-01-01 12:34:56")
+}

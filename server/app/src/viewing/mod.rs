@@ -18,6 +18,14 @@ pub struct Data {
 }
 
 pub async fn handle(pool: &db::Db, r: WatchStateRequest) -> Result<WatchStateResponse> {
+    if (r.history_from != 0.0 || r.history_until != 0.0)
+        && (r.action != "history"
+            || !(0.0..=253402300799.0).contains(&r.history_from)
+            || !(0.0..=253402300799.0).contains(&r.history_until)
+            || r.history_from >= r.history_until)
+    {
+        return Err(invalid("观看日期范围无效"));
+    }
     if matches!(
         r.action.as_str(),
         "bookmarks" | "saveBookmark" | "deleteBookmark"
@@ -100,6 +108,7 @@ pub async fn handle(pool: &db::Db, r: WatchStateRequest) -> Result<WatchStateRes
               ), history AS (
                 SELECT * FROM mymedia.play_session WHERE sequence>0 AND NOT hidden
                 AND ($1='' OR watch_key=(SELECT key FROM target))
+                AND ($5::float8=0 OR (started_at >= to_timestamp($4) AND started_at < to_timestamp($5)))
               ), page AS (
                 SELECT id,item_id,started_at,updated,position,duration,elapsed,device,watched,speed,audio,subtitle FROM history
                 WHERE $2='history' AND ($3='' OR (started_at,id)<(SELECT started_at,id FROM mymedia.play_session WHERE id=nullif($3,'')::uuid))
@@ -110,13 +119,16 @@ pub async fn handle(pool: &db::Db, r: WatchStateRequest) -> Result<WatchStateRes
                 FROM mymedia.resume r LEFT JOIN mymedia.play_session s ON s.id=r.session
                 WHERE $2='resume' AND r.watch_key=(SELECT key FROM target)
               ) SELECT jsonb_build_object('count',count(*),'elapsed',coalesce(sum(elapsed),0),
+                'firstUnix',coalesce(extract(epoch FROM min(started_at)),0),
+                'latestUnix',coalesce(extract(epoch FROM max(updated)),0),
                 'first',coalesce(min(started_at)::text,''),'latest',coalesce(max(updated)::text,''),
                 'records',coalesce((SELECT jsonb_agg(jsonb_build_object('session',coalesce(i.id::text,''),'itemId',i.item_id,
                   'title',coalesce(nullif(c.fields->>'title',''),c.series)||CASE WHEN c.episode<>'' THEN ' S'||c.season||'E'||c.episode ELSE '' END,
-                  'started',i.started_at::text,'updated',i.updated::text,'position',i.position,'duration',i.duration,
+                  'startedUnix',extract(epoch FROM i.started_at),'started',i.started_at::text,'updated',i.updated::text,'position',i.position,'duration',i.duration,
                   'elapsed',i.elapsed,'device',i.device,'watched',i.watched,'speed',i.speed,'audio',i.audio,'subtitle',i.subtitle)
                   ORDER BY i.started_at DESC,i.id DESC) FROM items i JOIN mymedia.catalog c ON c.id=i.item_id),'[]'))::text AS data FROM history")
               .bind::<Text,_>(&r.item_id).bind::<Text,_>(&r.action).bind::<Text,_>(&r.after)
+              .bind::<Double,_>(r.history_from).bind::<Double,_>(r.history_until)
               .get_result::<Data>(&mut c).await.map_err(offline)?;
             reply = serde_json::from_str(&row.data).map_err(offline)?;
             if reply.records.len() > 50 {

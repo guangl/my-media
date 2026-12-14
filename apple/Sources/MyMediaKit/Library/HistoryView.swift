@@ -1,0 +1,107 @@
+import SwiftUI
+
+struct HistoryDay: Equatable {
+  var enabled = false
+  var date = Date()
+  func bounds(calendar: Calendar = .current) -> DateInterval? {
+    guard enabled else { return nil }
+    return calendar.dateInterval(of: .day, for: date)
+  }
+
+  static func time(_ unix: Double, fallback: String) -> String {
+    guard unix > 0 else { return String(fallback.prefix(19)) }
+    return Date(timeIntervalSince1970: unix).formatted(date: .numeric, time: .standard)
+  }
+}
+
+struct HistoryView: View {
+  let client: PlaybackClient
+  var item = ""
+  @Environment(\.dismiss) private var dismiss
+  @State private var result = WatchReply()
+  @State private var day = HistoryDay()
+  @State private var loading = false
+  @State private var requestID = UUID()
+  @State private var chosen = Set<String>()
+  @State private var confirm = false
+  @State private var error = ""
+  var body: some View {
+    NavigationStack {
+      List {
+        Toggle("按日期筛选", isOn: $day.enabled)
+        if day.enabled {
+          DatePicker(
+            "观看日期", selection: $day.date, in: Date(timeIntervalSince1970: 86400)...Date(),
+            displayedComponents: .date)
+        }
+        Text("\(result.count) 次观看 · 累计 " + clockText(result.elapsed))
+        if !result.first.isEmpty {
+          Text(
+            "首次 " + HistoryDay.time(result.firstUnix, fallback: result.first) + "\n最近 "
+              + HistoryDay.time(result.latestUnix, fallback: result.latest)
+          ).font(.caption)
+        }
+        if !error.isEmpty { Text(error) }
+        ForEach(result.records, id: \.session) { row in
+          Button {
+            if !chosen.insert(row.session).inserted { chosen.remove(row.session) }
+          } label: {
+            HStack {
+              Image(systemName: chosen.contains(row.session) ? "checkmark.circle.fill" : "circle")
+              VStack(alignment: .leading) {
+                Text(row.title)
+                Text(
+                  HistoryDay.time(row.startedUnix, fallback: row.started) + " · " + row.device
+                    + " · "
+                    + clockText(row.elapsed)
+                ).font(.caption)
+              }
+            }
+          }
+        }
+        if loading {
+          ProgressView()
+        } else if !result.next.isEmpty {
+          Button("加载更多") { Task { await load(result.next) } }
+        }
+      }.navigationTitle("观看历史")
+        .toolbar {
+          Button("删除所选") { confirm = true }.disabled(chosen.isEmpty || chosen.count > 100)
+          Button("完成") { dismiss() }
+        }
+        .confirmationDialog("删除所选观看记录？续播位置会保留。", isPresented: $confirm) {
+          Button("删除", role: .destructive) {
+            Task {
+              var req = WatchRequest()
+              req.action = "remove"
+              req.sessions = Array(chosen)
+              do {
+                _ = try await client.watch(req)
+                chosen = []
+                await load("")
+              } catch { self.error = "删除失败" }
+            }
+          }
+        }
+        .task(id: day) {
+          chosen = []
+          result = WatchReply()
+          await load("")
+        }
+    }.frame(minWidth: 300, minHeight: 360)
+  }
+  func load(_ after: String) async {
+    let token = UUID()
+    requestID = token
+    loading = true
+    error = ""
+    defer { if requestID == token { loading = false } }
+    do {
+      var page = try await client.records(
+        "history", item: item, after: after, interval: day.bounds())
+      guard requestID == token, !Task.isCancelled else { return }
+      if !after.isEmpty { page.records = result.records + page.records }
+      result = page
+    } catch { if requestID == token && !Task.isCancelled { self.error = "无法读取观看历史" } }
+  }
+}
