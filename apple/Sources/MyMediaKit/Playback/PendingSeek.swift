@@ -1,0 +1,24 @@
+// A replaced item may report the old time or finish a cancelled seek. Keep the
+// target across retries, then let normal progress drive all subsequent reloads.
+struct PendingSeek {
+  private(set) var destination: Double?
+  private var generation = 0
+  private var completed = false
+
+  mutating func begin(_ time: Double) -> Int {
+    generation += 1
+    destination = time
+    completed = false
+    return generation
+  }
+
+  mutating func complete(_ id: Int, succeeded: Bool) {
+    if id == generation { completed = succeeded }
+  }
+
+  mutating func accept(_ time: Double) -> Bool {
+    guard let target = destination, completed, abs(time - target) < 2 else { return false }
+    destination = nil
+    return true
+  }
+}

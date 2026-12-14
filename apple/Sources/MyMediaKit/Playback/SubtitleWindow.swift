@@ -33,7 +33,10 @@ struct SubtitleWindow: Sendable {
 
   static func decode(_ data: Data, mime: String?, start: Int) throws -> Self {
     if mime == "text/vtt" {
-      return Self(start: start, cues: parse(String(decoding: data, as: UTF8.self)), frames: [])
+      guard let text = String(data: data, encoding: .utf8) else {
+        throw URLError(.cannotDecodeContentData)
+      }
+      return Self(start: start, cues: parse(text), frames: [])
     }
     if mime == "application/x-mymedia-ass-png" {
       let frames = try splitPNG(data, limit: 128)
@@ -52,18 +55,18 @@ struct SubtitleWindow: Sendable {
       guard (2...3).contains(values.count) else { return nil }
       return values.reduce(0) { $0 * 60 + $1 }
     }
-    return vtt.replacingOccurrences(of: "\r", with: "").components(separatedBy: "\n\n").compactMap {
-      block in
+    let blocks = vtt.replacingOccurrences(of: "\r", with: "").components(separatedBy: "\n\n")
+    return blocks.compactMap { block in
       let lines = block.trimmingCharacters(in: .newlines).components(separatedBy: "\n")
       guard let index = lines.firstIndex(where: { $0.contains(" --> ") }) else { return nil }
       let times = lines[index].components(separatedBy: " --> ")
-      guard times.count == 2, let from = seconds(times[0]), let to = seconds(times[1]), from < to
+      guard times.count == 2, let from = seconds(times[0]), let end = seconds(times[1]), from < end
       else { return nil }
       let text = lines.dropFirst(index + 1).joined(separator: "\n")
         .replacingOccurrences(of: "<[^>]*>", with: "", options: .regularExpression)
         .replacingOccurrences(of: "&lt;", with: "<").replacingOccurrences(of: "&gt;", with: ">")
         .replacingOccurrences(of: "&amp;", with: "&")
-      return Cue(range: from..<to, text: text)
+      return Cue(range: from..<end, text: text)
     }
   }
 

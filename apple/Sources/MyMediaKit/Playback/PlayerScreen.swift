@@ -225,6 +225,9 @@ struct PlayerScreen: View {
     return label + " · " + info.reason + (player.pending ? " · 进度待同步" : "")
   }
 
+}
+
+extension PlayerScreen {
   private func run(_ model: PlayerModel) async {
     model.limit = limit
     model.cache = cache

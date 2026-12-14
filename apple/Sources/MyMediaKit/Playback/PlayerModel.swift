@@ -30,11 +30,6 @@ final class PlayerModel {
   var waiting = false
   var limit = 128
   var cache = "memory"
-  var actualSpeed: Double { temporary ? 2 : speed }
-  var policy: BufferPolicy {
-    BufferPolicy(
-      limitMiB: limit, speed: actualSpeed, bitrate: info?.bitrate ?? 0, throughput: throughput)
-  }
   var pending = false
   var ended = false
   private var clipID = ""
@@ -264,11 +259,6 @@ final class PlayerModel {
 }
 
 extension PlayerModel {
-  func draw() {
-    #if os(macOS)
-      if let frame = mpv?.frame() { image = frame }
-    #endif
-  }
   private func updateNative(_ item: AVPlayerItem, time: Double, now: Date) {
     if let range = item.loadedTimeRanges.first(where: {
       $0.timeRangeValue.containsTime(item.currentTime())
@@ -403,39 +393,5 @@ extension PlayerModel {
   func reload() {
     guard let info else { return }
     do { try load(info) } catch { self.error = error.localizedDescription }
-  }
-}
-
-extension PlayerModel {
-  func setVolume(_ value: Double) {
-    native.volume = Float(value)
-    #if os(macOS)
-      mpv?.set("volume", String(value * 100))
-    #endif
-  }
-}
-
-// A replaced item may report the old time or finish a cancelled seek. Keep the
-// target across retries, then let normal progress drive all subsequent reloads.
-struct PendingSeek {
-  private(set) var destination: Double?
-  private var generation = 0
-  private var completed = false
-
-  mutating func begin(_ time: Double) -> Int {
-    generation += 1
-    destination = time
-    completed = false
-    return generation
-  }
-
-  mutating func complete(_ id: Int, succeeded: Bool) {
-    if id == generation { completed = succeeded }
-  }
-
-  mutating func accept(_ time: Double) -> Bool {
-    guard let target = destination, completed, abs(time - target) < 2 else { return false }
-    destination = nil
-    return true
   }
 }
