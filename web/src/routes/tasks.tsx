@@ -1,6 +1,7 @@
+import { mergeSnapshot } from "../snapshots";
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { memo, useEffect, useState } from "react";
-import { Button, Group, NativeSelect } from "@mantine/core";
+import { useCallback, memo, useEffect, useState } from "react";
+import { Button, Group, NativeSelect, Checkbox } from "@mantine/core";
 import { api } from "../api";
 import type { Task } from "../gen/mymedia/v1/system_pb";
 const labels: Record<string, string> = {
@@ -20,15 +21,30 @@ export const Route = createFileRoute("/tasks")({
   component: Tasks,
 });
 const TaskRow = memo(
-  function TaskRow({ task, status }: { task: Task; status: string }) {
+  function TaskRow({
+    task,
+    status,
+    checked,
+    toggle,
+  }: {
+    task: Task;
+    status: string;
+    checked: boolean;
+    toggle: (id: string) => void;
+  }) {
     return (
       <div className="line">
-        <div>
+        <Checkbox
+          aria-label={"选择 " + task.library}
+          checked={checked}
+          onChange={() => toggle(task.id)}
+        />
+        <div style={{ flex: 1 }}>
           <Link to="/tasks" search={{ status, id: task.id }}>
             {task.library}
           </Link>
           <p>
-            视频文件 {task.files} · 第 {task.attempts} 次执行
+            视频文件 {task.files} · 已执行 {task.attempts} 次 · 优先级 {task.priority}
           </p>
           {task.reason && <p className="warn">{task.reason}</p>}
         </div>
@@ -36,12 +52,24 @@ const TaskRow = memo(
       </div>
     );
   },
-  (a, b) => a.task.id === b.task.id && a.task.updated === b.task.updated && a.status === b.status,
+  (a, b) =>
+    a.task.id === b.task.id &&
+    a.task.updated === b.task.updated &&
+    a.task.priority === b.task.priority &&
+    a.status === b.status &&
+    a.checked === b.checked,
 );
 function Tasks() {
   const { status, id } = Route.useSearch();
   const navigate = Route.useNavigate();
   const [tasks, setTasks] = useState<Task[]>();
+  const [chosen, setChosen] = useState<string[]>([]);
+  const [busy, setBusy] = useState(false);
+  const toggle = useCallback(
+    (id: string) =>
+      setChosen((old) => (old.includes(id) ? old.filter((v) => v !== id) : [...old, id])),
+    [],
+  );
   const [offline, setOffline] = useState(false);
   const [error, setError] = useState("");
   useEffect(() => {
@@ -52,7 +80,7 @@ function Tasks() {
       try {
         for await (const snapshot of api.watchTasks({}, { signal })) {
           if (signal.aborted) return;
-          setTasks(snapshot.tasks);
+          setTasks((old) => mergeSnapshot(old, snapshot.tasks));
           setOffline(false);
         }
       } catch {
@@ -71,12 +99,17 @@ function Tasks() {
   }, []);
   const selected = tasks?.find((t) => t.id === id);
   const filtered = tasks?.filter((t) => status === "all" || t.status === status);
-  async function act(action: string) {
+  const ids = (filtered ?? []).filter((t) => chosen.includes(t.id)).map((t) => t.id);
+  async function act(action: string, batch = false, priority = 0) {
+    setBusy(true);
     try {
       setError("");
-      await api.manageTask({ action, id });
+      await api.manageTask({ action, id, ids: batch ? ids : [], priority });
+      if (batch) setChosen([]);
     } catch {
-      setError("操作失败，请检查连接及最新任务状态。");
+      setError("操作失败，未提交更改。请检查所有选中任务的状态及连接。");
+    } finally {
+      setBusy(false);
     }
   }
   return (
@@ -111,7 +144,7 @@ function Tasks() {
                 )
                 .map(([action, label]) => (
                   <Button
-                    disabled={offline}
+                    disabled={offline || busy}
                     key={action}
                     variant="light"
                     color="teal"
@@ -121,12 +154,68 @@ function Tasks() {
                   </Button>
                 ))}
           </Group>
-          {error && <p className="warn">{error}</p>}
+          {selected && ["queued", "paused"].includes(selected.status) && (
+            <Group mt="md">
+              <Button
+                disabled={busy || offline}
+                variant="subtle"
+                onClick={() => act("priority", false, Math.min(10, selected.priority + 1))}
+              >
+                提高优先级
+              </Button>
+              <Button
+                disabled={busy || offline}
+                variant="subtle"
+                onClick={() => act("priority", false, Math.max(-10, selected.priority - 1))}
+              >
+                降低优先级
+              </Button>
+            </Group>
+          )}
         </section>
+      )}
+      {error && (
+        <p className="warn" role="alert">
+          {error}
+        </p>
+      )}
+      {!!filtered?.length && (
+        <Group mb="md">
+          <Checkbox
+            label={"全选当前列表（" + ids.length + "）"}
+            checked={ids.length === filtered.length}
+            indeterminate={ids.length > 0 && ids.length < filtered.length}
+            onChange={() =>
+              setChosen(ids.length === filtered.length ? [] : filtered.map((t) => t.id))
+            }
+          />
+          {ids.length > 0 &&
+            Object.entries({ pause: "暂停", resume: "继续", cancel: "取消", retry: "重试" }).map(
+              ([action, label]) => (
+                <Button
+                  size="xs"
+                  key={action}
+                  disabled={busy || offline}
+                  variant="light"
+                  onClick={() => act(action, true)}
+                >
+                  批量{label}
+                </Button>
+              ),
+            )}
+        </Group>
       )}
       <section>
         {filtered?.length ? (
-          filtered.map((task) => <TaskRow key={task.id} task={task} status={status} />)
+          filtered.map((task) => (
+            <TaskRow
+              key={task.id}
+              checked={chosen.includes(task.id)}
+              toggle={toggle}
+              task={task}
+              status={status}
+            />
+          ))
         ) : (
           <div className="line">{tasks ? "没有符合条件的任务" : "正在读取任务…"}</div>
         )}
@@ -142,6 +231,29 @@ function StackDetail({ task }: { task?: Task }) {
         {task.library} · {labels[task.status]}
       </h2>
       <p>已统计 {task.files} 个视频文件</p>
+      <p>
+        目录 {task.completedRoots} / {task.totalRoots} · 优先级 {task.priority} ·{" "}
+        {
+          (
+            { initial: "首次扫描", manual: "手动", recovery: "目录恢复", cron: "定时" } as Record<
+              string,
+              string
+            >
+          )[task.trigger]
+        }
+      </p>
+      {task.status === "running" && (
+        <p>
+          {task.speed.toFixed(1)} 个视频/秒 ·{" "}
+          {task.etaSeconds ? "预计剩余 " + task.etaSeconds + " 秒" : "暂无剩余时间估计"}
+        </p>
+      )}
+      {task.dependsOn && (
+        <Link to="/tasks" search={{ status: "all", id: task.dependsOn }}>
+          查看前置任务
+        </Link>
+      )}
+      {task.retryAt && <p>最早重试时间 · {new Date(task.retryAt).toLocaleString("zh-CN")}</p>}
       <p>{task.updated}</p>
       <p className="warn">{task.reason}</p>
     </>

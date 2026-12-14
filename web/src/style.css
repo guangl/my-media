@@ -185,3 +185,22 @@ header svg {
     font-size: 18px;
   }
 }
+summary {
+  cursor: pointer;
+  color: #86ebc0;
+  font-weight: 600;
+}
+.library {
+  padding-bottom: 22px;
+}
+.library + .library {
+  border-top: 1px solid #2a3441;
+}
+.panel,
+.library,
+.line p {
+  overflow-wrap: anywhere;
+}
+.line a {
+  white-space: normal;
+}

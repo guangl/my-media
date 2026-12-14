@@ -7,7 +7,7 @@ import Testing
   let config = ModelConfiguration(isStoredInMemoryOnly: true, cloudKitDatabase: .none)
   let store = try ModelContainer(for: LibraryCard.self, configurations: config)
   let context = store.mainContext
-  for n in 100...224 { context.insert(LibraryCard(id: String(n), title: "电影")) }
+  for number in 100...224 { context.insert(LibraryCard(id: String(number), title: "电影")) }
   try context.save()
   let first = try LibraryCard.page(context, limit: 500)
   #expect(first.count == 100)
@@ -35,7 +35,7 @@ func liveTasks() async throws {
   let id = try #require(env["MYMEDIA_TEST_TASK"])
   let row = try #require(try await StatusClient.tasks(url, id: id).first)
   #expect(row.id == id)
-  var it = try StatusClient.watch(url).makeAsyncIterator()
-  let snapshot = try await it.next()
+  var iterator = try StatusClient.watch(url).makeAsyncIterator()
+  let snapshot = try await iterator.next()
   #expect(snapshot?.contains(row) == true)
 }

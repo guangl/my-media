@@ -3,6 +3,7 @@
 import os
 from pathlib import Path
 from uuid import uuid4
+
 import psycopg
 
 url = os.environ["MYMEDIA_TEST_DATABASE_URL"]

@@ -7,7 +7,7 @@ use diesel_async::{AsyncConnection, SimpleAsyncConnection};
 use std::path::PathBuf;
 use tokio::io::AsyncWriteExt;
 
-pub const CURRENT: i32 = 3;
+pub const CURRENT: i32 = 4;
 pub type Db = Pool<AsyncPgConnection>;
 pub type Conn = diesel_async::pooled_connection::bb8::PooledConnection<'static, AsyncPgConnection>;
 pub type Result<T> = std::result::Result<T, ConnectError>;
@@ -55,9 +55,11 @@ pub struct Settings {
     pub server_name: String,
     #[diesel(sql_type=Integer)]
     pub cache_gib: i32,
+    #[diesel(sql_type=Integer)]
+    pub scan_limit: i32,
 }
 pub async fn settings(c: &mut AsyncPgConnection) -> Result<Settings> {
-    sql_query("SELECT server_name, cache_gib FROM mymedia.settings WHERE singleton")
+    sql_query("SELECT server_name, cache_gib, scan_limit FROM mymedia.settings WHERE singleton")
         .get_result(c)
         .await
         .map_err(offline)
@@ -101,7 +103,7 @@ pub async fn inspect(c: &mut AsyncPgConnection) -> Result<i32> {
 }
 pub async fn upgrade(pool: &Db) -> Result<()> {
     let mut c = connection(pool).await?;
-    if inspect(&mut c).await? == 2 {
+    if (2..CURRENT).contains(&inspect(&mut c).await?) {
         initialize(&mut c, None).await?;
     }
     Ok(())
@@ -132,6 +134,9 @@ async fn initialize(c: &mut AsyncPgConnection, req: Option<&ConfigureRequest>) -
         }
         if v<3 {
             conn.batch_execute(include_str!("../../migrations/0003_scan_retry.sql")).await?;
+        }
+        if v<4 {
+            conn.batch_execute(include_str!("../../migrations/0004_operations.sql")).await?;
         }
         settings(conn).await.map_err(|_|diesel::result::Error::RollbackTransaction)?;
         Ok(())

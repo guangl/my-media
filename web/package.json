@@ -34,7 +34,7 @@
     "build": "tsc --noEmit && vite build",
     "dev": "vite",
     "test": "vitest run",
-    "lint": "oxlint src && oxfmt --check src vite.config.ts",
+    "lint": "oxlint --deny-warnings src && oxfmt --check src vite.config.ts",
     "generate": "cd ../contracts && buf lint && buf build --as-file-descriptor-set -o system.bin && buf generate"
   }
 }

@@ -18,6 +18,11 @@ diesel = {version="2",default-features=false,features=["postgres_backend"]}
 diesel-async = {version="0.9",features=["postgres","bb8"]}
 tracing = "0.1"
 tracing-subscriber = "0.3"
+chrono = "0.4.46"
+cron = "0.17.0"
+libc = "0.2.191"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "cookies"] }
+redis = { version = "0.32", default-features = false, features = ["tokio-comp"] }
 
 [build-dependencies]
 connectrpc-build = "0.10"

@@ -2,7 +2,7 @@
 
 MyMedia 的目标是在家庭局域网内替代 Emby Server 和 Infuse。NAS 负责建库、识别和同步，浏览器负责管理，Mac 和 iPhone 负责浏览与播放。典型使用流程是新番下载完成后自动入库，在 Mac 上看半集，随后在 iPhone 上从同一位置继续。
 
-**当前进度为 M1。** 本机已能配置 PostgreSQL、创建多目录媒体库、只读统计视频、订阅任务和处理扫描失败。尚未识别作品、抓取元数据或播放视频。首次可用的播放与续播安排在 M3。
+**M1 已通过本机与隔离容器回归，仍待 NAS、Mac mini 和 iPhone Air 实机验收。** 目前可配置 PostgreSQL、创建多目录媒体库、定时扫描、订阅任务、检查外部服务并在目录恢复后重新扫描。尚未识别作品、抓取元数据或播放视频。首次可用的播放与续播安排在 M3。
 
 ## 首版范围
 
@@ -23,7 +23,7 @@ MyMedia 的目标是在家庭局域网内替代 Emby Server 和 Infuse。NAS 负
 
 | 阶段 | 验收目标 |
 |---|---|
-| M1 · 开发中 | 从空库完成部署、配置、建库和扫描，服务中断后能恢复任务 |
+| M1 · 实机待验收 | 从空库完成部署、配置、建库和扫描，服务中断后能恢复任务 |
 | M2 | 自动增量入库、识别与刮削，支持人工纠错及目录离线保护 |
 | M3 | 在两台目标设备上播放同一集并跨设备续播 |
 | M4 | 海报墙、搜索、追番、缺集检查、电影合集和自定义片单 |
@@ -46,22 +46,34 @@ MYMEDIA_MEDIA_ROOT="$(cd deploy/media && pwd -P)" cargo run --locked --manifest-
 
 1. 打开 http://127.0.0.1:8787/setup ，填写 PostgreSQL 连接信息。测试连接只读取版本信息。选择“初始化专用库”后才执行迁移并保存配置。已有配置由服务端管理。
 2. 选择媒体类型、名称和语言，填写服务端看到的绝对路径，例如页面所示媒体根目录下的 movies 子目录。每行一个路径，禁止越界、符号链接及同库嵌套目录。
-3. 选择“创建并扫描”。在 /tasks 查看任务，点击库名进入详情。中断后按原任务 ID 重新计数，暂停、继续、取消与失败重试都通过服务端处理。任务页展示最近 100 条。
-4. 在 Mac 上使用 Xcode 27.2，执行 `cd apple && swift run MyMedia`，输入服务地址。客户端会记住地址并订阅最近扫描状态。
+3. 选择“创建并扫描”。在 /tasks 查看任务，点击库名进入详情。勾选多条任务可以批量暂停、继续、取消或重试。操作中有一项不符合条件时整批回滚。任务页展示最近 100 条。
+4. 展开“系统设置与服务连接”，可修改服务器名称、缓存上限、扫描并发数。TMDB、Bangumi、Sublarr、ANI-RSS 和 qBittorrent 可以分别保存或测试连接，暂时不配置也能扫描。仅在服务地址和用户名都不变时，留空才会复用已保存的密钥。
+5. 在 Mac 上用 Xcode 27.2，执行 `cd apple && DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer xcrun swift run MyMedia`。iPhone 工程位于 [apple/Phone](apple/Phone)，需在 Xcode 中选定开发团队并完成签名。客户端会记住输入的服务地址并订阅最近扫描状态。
+
+## 扫描与故障恢复
+
+- 在媒体库的“扫描计划与命名”中设置北京时间五段 Cron。例如 `0 3 * * *` 表示每天凌晨三点，`30 8 * * MON-FRI` 表示工作日早上八点半。星期使用英文缩写或星号。清空并保存即可停用。服务停机期间错过的多次触发合并为一次。只在空闲时启动的计划会等待其他扫描结束。
+- 手动扫描可指定其他库的前置任务，前置成功后才开始。优先级从 −10 到 10，大数优先。默认同时扫描一个库，可调到四个。任务按库去重。速度按本次运行计数估算，剩余时间参考上次完整扫描，首扫没有估计值。
+- 暂停、租约过期和自动重试时复用任务 ID 和已完成目录的计数，从未完成目录开头继续。默认至少等待 10、20、40 秒再重试，实际启动还受队列影响。手动重试失败任务时从头计数。
+- 大约每 30 秒检查目录可读性。离线期间保留记录，检测到全部目录恢复后自动补扫，已暂停和取消的任务不会被自动恢复。空挂载点如果仍可读，单凭目录检查无法判定掉盘。命名模板和服务凭据为后续入库准备，当前扫描只读，不会整理或删除文件。
+
+## 运行配置
 
 | 环境变量 | 作用 |
 |---|---|
 | MYMEDIA_BIND | 默认 127.0.0.1:8787。无密码访问，仅在可信局域网使用 |
 | MYMEDIA_WEB_DIR | 默认 web/dist，禁止覆盖数据目录 |
 | MYMEDIA_DATA_DIR | 默认 data，保存 database.conf、cache、metadata、images |
+| MYMEDIA_CACHE_DIR | 默认数据目录下的 cache。只清理其 mymedia-derived 子目录下的普通文件。容器内需使用独立可写路径 |
+| MYMEDIA_REDIS_URL | 默认关闭。仅供手动探测带 30 秒过期时间的专用键，不参与调度或片库读写 |
 | MYMEDIA_DATABASE_URL | 可选 PostgreSQL 连接串，优先于 database.conf。建议使用专用数据库和角色 |
 | MYMEDIA_SCAN_RETRIES | 扫描读取失败或超时后的自动重试上限，默认 3，范围 0–10，0 关闭 |
 | MYMEDIA_SCAN_RETRY_SECONDS | 首次重试等待秒数，默认 10，范围 1–3600，随后逐次翻倍，上限 3600 秒 |
 | MYMEDIA_MEDIA_ROOT | 服务端允许访问的媒体根目录，默认 /media |
 
-服务连接已有 v2 专用库时会自动升级到 v3。空库和仅有发件箱的 v1 库仍需向导确认。自动重试沿用原任务 ID，默认至少等待 10、20、40 秒，实际执行还受调度轮询和其他任务影响。在等待期间可以暂停或取消，次数用尽后可手动重试。恢复时重新统计整个库。长时间离线后持续探测目录仍待实现。
+已有 v2、v3 专用库启动时自动升级到 v4，旧程序会拒绝新版本。空库和仅有发件箱的 v1 库仍需向导确认。派生缓存按文件修改时间从旧到新淘汰，修改容量时立即检查，之后约每分钟检查一次。
 
-向导通过 HTTP 提交配置，连接 PostgreSQL 时使用明文局域网传输。服务端将连接串保存在权限 0600 的文件中。限制数据目录的访问，避免将其纳入静态资源或版本库。若需更换连接，可在重启时显式指定 MYMEDIA_DATABASE_URL。缓存上限目前只保存设置。Redis 未启用。
+向导通过 HTTP 提交配置，连接 PostgreSQL 时使用明文局域网传输。服务端将连接串保存在权限 0600 的文件中。限制数据目录的访问，避免将其纳入静态资源或版本库。若需更换连接，可在重启时显式指定 MYMEDIA_DATABASE_URL。第三方凭据以明文保存在专用 PostgreSQL 库，接口只返回是否已配置。请限制数据库和局域网访问范围。
 
 ## 构建与验证
 
@@ -70,6 +82,24 @@ MYMEDIA_MEDIA_ROOT="$(cd deploy/media && pwd -P)" cargo run --locked --manifest-
 (cd server && cargo fmt --all --check && cargo clippy --locked --workspace --all-targets -- -D warnings && cargo build --locked && cargo test --locked --workspace)
 (cd apple && DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer xcrun swift test --disable-automatic-resolution)
 docker-compose -f deploy/compose.yaml config --quiet
+```
+
+使用 Docker、Chrome 和 uv 可复测并自动回收临时数据库。下列命令在仓库根目录执行，第一步需要已经构建的 Web 静态资源和 Rust 调试程序。镜像自检无需外部数据库。
+
+```sh
+uv run --no-project --with 'psycopg[binary]' --with redis --with 'testcontainers>=4,<5' --with playwright python tests/containers.py --browser
+docker build -t my-media:m1 -f deploy/Dockerfile .
+docker run --rm --network none my-media:m1 --check-images
+uv run --no-project --with docker python tests/release.py
+```
+
+检查 iPhone 应用包时，在 `apple` 下使用完整 Xcode 工具链。以下命令不申请签名，不安装到设备。
+
+```sh
+export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
+swiftlint lint --strict
+xcrun swift-format lint --strict Sources/MyMedia/*.swift Sources/MyMediaKit/*.swift Tests/*/*.swift
+xcrun xcodebuild -project Phone/MyMedia.xcodeproj -scheme MyMediaPhone -destination 'generic/platform=iOS' -disableAutomaticPackageResolution CODE_SIGNING_ALLOWED=NO build
 ```
 
 修改 contracts 下的 proto 后，除了在 web 执行 generate，还需生成 Swift 客户端。Rust 构建会读取 system.bin。三端生成结果随仓库提交。

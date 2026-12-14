@@ -15,14 +15,19 @@ use std::{
 use tower_http::services::{ServeDir, ServeFile};
 connectrpc::include_generated!();
 use mymedia::v1::*;
+mod cache;
 mod db;
 mod jobs;
 mod metrics;
+mod schedule;
+mod services;
 struct System {
     pool: OnceLock<db::Db>,
     wake: tokio::sync::Notify,
     setup_lock: tokio::sync::Mutex<()>,
     budget: Budget,
+    scans: Arc<tokio::sync::Semaphore>,
+    diagnostics: tokio::sync::OnceCell<String>,
     events: tokio::sync::watch::Sender<Option<Vec<Task>>>,
 }
 impl System {
@@ -34,6 +39,8 @@ impl System {
         Self {
             pool,
             budget: Budget::new(2, 1),
+            scans: Arc::new(tokio::sync::Semaphore::new(4)),
+            diagnostics: Default::default(),
             wake: Default::default(),
             setup_lock: Default::default(),
             events: tokio::sync::watch::channel(Some(vec![])).0,
@@ -86,13 +93,77 @@ impl System {
 }
 #[allow(refining_impl_trait)]
 impl SystemService for System {
+    async fn update_settings(
+        &self,
+        _: RequestContext,
+        r: ServiceRequest<'_, UpdateSettingsRequest>,
+    ) -> ServiceResult<UpdateSettingsResponse> {
+        cache::save(self.conn().await?, r.to_owned_message()).await?;
+        self.wake.notify_one();
+        Response::ok(UpdateSettingsResponse::default())
+    }
+    async fn update_library(
+        &self,
+        _: RequestContext,
+        r: ServiceRequest<'_, UpdateLibraryRequest>,
+    ) -> ServiceResult<UpdateLibraryResponse> {
+        schedule::update(self.conn().await?, r.to_owned_message()).await?;
+        Response::ok(UpdateLibraryResponse::default())
+    }
+    async fn services(
+        &self,
+        _: RequestContext,
+        r: ServiceRequest<'_, ServicesRequest>,
+    ) -> ServiceResult<ServicesResponse> {
+        let _permit = self
+            .budget
+            .try_acquire(false)
+            .ok_or_else(|| ConnectError::resource_exhausted("服务繁忙"))?;
+        Response::ok(services::handle(self.ready().await?, r.to_owned_message()).await?)
+    }
+    async fn check_paths(
+        &self,
+        _: RequestContext,
+        r: ServiceRequest<'_, CheckPathsRequest>,
+    ) -> ServiceResult<CheckPathsResponse> {
+        let roots = r.to_owned_message().roots;
+        let results = tokio::task::spawn_blocking(move || {
+            jobs::validate(roots).map(|paths| {
+                paths
+                    .into_iter()
+                    .map(|path| {
+                        let writable = std::ffi::CString::new(path.as_bytes()).is_ok_and(|p| {
+                            // SAFETY: p lives through access and is NUL terminated.
+                            unsafe { libc::access(p.as_ptr(), libc::W_OK) == 0 }
+                        });
+                        format!(
+                            "{path} · 可读 · {}",
+                            if writable {
+                                "具备写权限"
+                            } else {
+                                "只读"
+                            }
+                        )
+                    })
+                    .collect()
+            })
+        })
+        .await
+        .map_err(db::offline)??;
+        Response::ok(CheckPathsResponse {
+            results,
+            ..Default::default()
+        })
+    }
     async fn get_status(
         &self,
         _: RequestContext,
         _: ServiceRequest<'_, GetStatusRequest>,
     ) -> ServiceResult<GetStatusResponse> {
         let (database, settings) = self.probe().await;
-        let (fg, bg) = self.budget.available();
+        let (fg, _) = self.budget.available();
+        let limit = settings.as_ref().map_or(1, |s| s.scan_limit as usize);
+        let bg = limit.saturating_sub(4 - self.scans.available_permits());
         Response::ok(GetStatusResponse {
             version: env!("CARGO_PKG_VERSION").into(),
             database: database.into(),
@@ -104,6 +175,18 @@ impl SystemService for System {
                 .as_ref()
                 .map(|s| s.server_name.clone())
                 .unwrap_or_default(),
+            scan_limit: limit as u32,
+            diagnostics: self
+                .diagnostics
+                .get_or_init(metrics::diagnostics)
+                .await
+                .clone(),
+            cache_dir: cache::path().display().to_string(),
+            cache_mib: std::sync::atomic::AtomicU64::load(
+                &cache::SIZE,
+                std::sync::atomic::Ordering::Relaxed,
+            ) as f64
+                / 1048576.0,
             cache_gib: settings.map(|s| s.cache_gib as u32).unwrap_or_default(),
             media_root: db::media().display().to_string(),
             hardware: format!(
@@ -197,8 +280,25 @@ async fn protect(req: Request, next: Next) -> axum::response::Response {
 #[tokio::main]
 async fn main() -> std::io::Result<()> {
     tracing_subscriber::fmt().init();
+    if env::args().nth(1).as_deref() == Some("--check-images") {
+        return metrics::check_images().await;
+    }
     for dir in ["cache", "metadata", "images"] {
         tokio::fs::create_dir_all(db::data().join(dir)).await?;
+    }
+    if let Ok(media) = db::media().canonicalize() {
+        let mut candidate = cache::path();
+        while !candidate.exists() && candidate.pop() {}
+        if candidate.canonicalize().is_ok_and(|p| p.starts_with(media)) {
+            return Err(std::io::Error::other("缓存目录不能位于媒体目录内"));
+        }
+    }
+    tokio::fs::create_dir_all(cache::path()).await?;
+    let cache_path = cache::path().canonicalize()?;
+    if let Ok(media) = db::media().canonicalize()
+        && (cache_path.starts_with(&media) || media.starts_with(&cache_path))
+    {
+        return Err(std::io::Error::other("缓存与媒体目录不能重叠"));
     }
     let url = match env::var("MYMEDIA_DATABASE_URL")
         .ok()
@@ -215,6 +315,7 @@ async fn main() -> std::io::Result<()> {
     let policy = jobs::RetryPolicy::load()?;
     tokio::spawn(system.clone().worker(policy));
     tokio::spawn(system.clone().broadcast());
+    tokio::spawn(schedule::monitor(system.clone()));
     let events = system.events.clone();
     let rpc = connectrpc::Router::new()
         .add_service(system)

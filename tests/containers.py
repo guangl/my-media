@@ -1,0 +1,79 @@
+"""Run the compiled local server against disposable Testcontainers services."""
+
+import argparse
+import os
+import secrets
+import subprocess
+import sys
+from pathlib import Path
+from time import sleep
+
+import psycopg
+from testcontainers.core.container import DockerContainer
+
+parser = argparse.ArgumentParser()
+parser.add_argument("--browser", action="store_true")
+args = parser.parse_args()
+tests = Path(__file__).resolve().parent
+password = secrets.token_hex(18)
+postgres = (
+    DockerContainer("postgres:17-alpine")
+    .with_env("POSTGRES_PASSWORD", password)
+    .with_env("POSTGRES_DB", "mymedia_test")
+    .with_exposed_ports(5432)
+)
+redis = DockerContainer("redis:7-alpine").with_exposed_ports(6379)
+postgres.ports["5432"] = ("127.0.0.1", None)
+redis.ports["6379"] = ("127.0.0.1", None)
+with postgres, redis:
+    base = (
+        f"postgresql://postgres:{password}@127.0.0.1:{postgres.get_exposed_port(5432)}"
+    )
+    cache = f"redis://127.0.0.1:{redis.get_exposed_port(6379)}"
+    for _ in range(100):
+        try:
+            with psycopg.connect(
+                base + "/mymedia_test", autocommit=True, connect_timeout=2
+            ) as conn:
+                conn.execute("CREATE DATABASE mymedia_test_ops")
+                if args.browser:
+                    conn.execute("CREATE DATABASE mymedia_test_web")
+            break
+        except psycopg.OperationalError:
+            sleep(0.2)
+    else:
+        raise RuntimeError("PostgreSQL did not start")
+    result = redis.get_wrapped_container().exec_run(
+        [
+            "redis-cli",
+            "ACL",
+            "SETUSER",
+            "probe",
+            "on",
+            ">" + password,
+            "~mymedia:*",
+            "+@read",
+            "+ping",
+            "+client",
+        ]
+    )
+    assert result.output.strip() == b"OK"
+    readonly = cache.replace("redis://", f"redis://probe:{password}@")
+    for name in ["operations", "outbox", "m1"] + (["browser"] if args.browser else []):
+        env = dict(
+            os.environ,
+            MYMEDIA_TEST_DATABASE_URL=base
+            + (
+                "/mymedia_test_ops"
+                if name == "operations"
+                else "/mymedia_test_web"
+                if name == "browser"
+                else "/mymedia_test"
+            ),
+            MYMEDIA_TEST_READONLY_REDIS=readonly,
+            MYMEDIA_REDIS_URL=cache,
+            MYMEDIA_TEST_REDIS=cache,
+            PYTHONDONTWRITEBYTECODE="1",
+        )
+        env.pop("MYMEDIA_CACHE_DIR", None)
+        subprocess.run([sys.executable, tests / f"{name}.py"], check=True, env=env)

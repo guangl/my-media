@@ -1,3 +1,4 @@
+import { Settings, Schedule } from "../controls";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -36,7 +37,10 @@ function Setup() {
       {!data ? (
         <p>{state.isError ? "服务不可用，请检查连接" : "正在检查服务…"}</p>
       ) : data.initialized ? (
-        <Libraries root={data.mediaRoot} />
+        <>
+          <Settings data={data} refresh={() => void state.refetch()} />
+          <Libraries root={data.mediaRoot} />
+        </>
       ) : (
         <Connection managed={data.managedConnection} refresh={() => void state.refetch()} />
       )}
@@ -168,7 +172,11 @@ function Connection({ managed, refresh }: { managed: boolean; refresh: () => voi
   );
 }
 function Libraries({ root }: { root: string }) {
-  const state = useQuery({ queryKey: ["libraries"], queryFn: () => api.listLibraries({}) });
+  const state = useQuery({
+    queryKey: ["libraries"],
+    queryFn: () => api.listLibraries({}),
+    refetchInterval: 30000,
+  });
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
@@ -184,7 +192,7 @@ function Libraries({ root }: { root: string }) {
   async function scan(id: string) {
     try {
       setError("");
-      await api.manageTask({ action: "scan", id });
+      await api.manageTask({ action: "scan", id, priority: 1 });
       setNotice("扫描已提交，可在任务页查看进度。");
     } catch (e) {
       setError(message(e));
@@ -196,19 +204,27 @@ function Libraries({ root }: { root: string }) {
       {!!state.data?.libraries.length && (
         <section>
           {state.data.libraries.map((l) => (
-            <div key={l.id} className="line">
-              <div>
-                <h2>{l.name}</h2>
-                <p>
-                  {kinds.find((k) => k.value === l.kind)?.label} · {l.language}
-                </p>
-                {l.roots.map((r) => (
-                  <p key={r}>{r}</p>
-                ))}
+            <div key={l.id} className="library">
+              <div className="line">
+                <div>
+                  <h2>{l.name}</h2>
+                  <p>
+                    {kinds.find((k) => k.value === l.kind)?.label} · {l.language}
+                  </p>
+                  {l.roots.map((r) => (
+                    <p key={r}>
+                      {r}
+                      {l.unavailable.includes(r) && (
+                        <span className="warn"> · 目录不可用，等待恢复</span>
+                      )}
+                    </p>
+                  ))}
+                </div>
+                <Button color="teal" variant="light" onClick={() => void scan(l.id)}>
+                  扫描
+                </Button>
               </div>
-              <Button color="teal" variant="light" onClick={() => void scan(l.id)}>
-                扫描
-              </Button>
+              <Schedule library={l} refresh={() => void state.refetch()} />
             </div>
           ))}
         </section>
@@ -276,6 +292,31 @@ function Libraries({ root }: { root: string }) {
             <Group>
               <Button type="submit" color="teal" loading={busy}>
                 创建并扫描
+              </Button>
+              <Button
+                variant="light"
+                disabled={busy}
+                onClick={async () => {
+                  setBusy(true);
+                  setError("");
+                  setNotice("");
+                  try {
+                    const reply = await api.checkPaths({
+                      roots: form
+                        .getValues()
+                        .roots.split("\n")
+                        .map((x) => x.trim())
+                        .filter(Boolean),
+                    });
+                    setNotice(reply.results.join(" / "));
+                  } catch (e) {
+                    setError(message(e));
+                  } finally {
+                    setBusy(false);
+                  }
+                }}
+              >
+                检查目录权限
               </Button>
             </Group>
           </Stack>

@@ -47,7 +47,7 @@ function Overview() {
         {data && (
           <div className="line">
             <p>
-              {data.hardware}
+              {data.hardware} · {data.diagnostics}
               {data.initialized && " · 缓存上限 " + data.cacheGib + " GiB"}
             </p>
             <Link to="/setup">{data.initialized ? "管理媒体库" : "开始配置"} →</Link>
@@ -65,7 +65,7 @@ function Overview() {
             </article>
           ))}
         </div>
-        <p>前台可借用空闲的后台名额，两项数值不能相加。</p>
+        <p>后台可用数根据当前进程的扫描任务估算，跨进程上限由数据库控制。</p>
         <footer>
           <span>{data ? "MyMedia v" + data.version : "MyMedia"}</span>
           <span>

@@ -42,10 +42,24 @@ jobs:
           "$RUNNER_TEMP/pg/bin/pip" install 'psycopg[binary]>=3,<4'
           "$RUNNER_TEMP/pg/bin/python" tests/outbox.py
           "$RUNNER_TEMP/pg/bin/python" tests/m1.py
-      - run: docker compose -f deploy/compose.yaml build
+      - name: Test scheduling and the isolated runtime image
+        env:
+          TESTCONTAINERS_RYUK_DISABLED: "true"
+        run: |
+          python="$RUNNER_TEMP/pg/bin/python"
+          "$python" -m pip install 'testcontainers>=4,<5' redis playwright
+          "$python" tests/containers.py --browser
+          docker compose -f deploy/compose.yaml config --quiet
+          docker build -t my-media:m1 -f deploy/Dockerfile .
+          "$python" tests/release.py
   apple:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
-      - run: swift test
-        working-directory: apple
+      - working-directory: apple
+        run: |
+          if ! command -v swiftlint >/dev/null; then brew install swiftlint; fi
+          swiftlint lint --strict
+          xcrun swift-format lint --strict Sources/MyMedia/*.swift Sources/MyMediaKit/*.swift Tests/*/*.swift
+          swift test --disable-automatic-resolution
+          xcodebuild -project Phone/MyMedia.xcodeproj -scheme MyMediaPhone -destination 'generic/platform=iOS' -disableAutomaticPackageResolution CODE_SIGNING_ALLOWED=NO build

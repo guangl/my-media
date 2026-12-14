@@ -2,6 +2,10 @@ syntax = "proto3";
 package mymedia.v1;
 
 service SystemService {
+  rpc UpdateSettings(UpdateSettingsRequest) returns (UpdateSettingsResponse);
+  rpc UpdateLibrary(UpdateLibraryRequest) returns (UpdateLibraryResponse);
+  rpc CheckPaths(CheckPathsRequest) returns (CheckPathsResponse);
+  rpc Services(ServicesRequest) returns (ServicesResponse);
   rpc Configure(ConfigureRequest) returns (ConfigureResponse);
   rpc CreateLibrary(CreateLibraryRequest) returns (CreateLibraryResponse);
   rpc ListLibraries(ListLibrariesRequest) returns (ListLibrariesResponse);
@@ -24,6 +28,10 @@ message GetStatusResponse {
   string hardware = 8;
   bool initialized = 9;
   bool managed_connection = 10;
+  string cache_dir = 11;
+  uint32 scan_limit = 12;
+  double cache_mib = 13;
+  string diagnostics = 14;
 }
 
 message ConfigureRequest {
@@ -50,12 +58,20 @@ message Library {
   string kind = 3;
   string language = 4;
   repeated string roots = 5;
+  string cron = 6;
+  string naming = 7;
+  string next_scan = 8;
+  repeated string unavailable = 9;
+  bool idle_only = 10;
 }
 message ListLibrariesRequest {}
 message ListLibrariesResponse { repeated Library libraries = 1; }
 message ManageTaskRequest {
   string action = 1;
   string id = 2;
+  repeated string ids = 3;
+  string depends_on = 4;
+  int32 priority = 5;
 }
 message ManageTaskResponse { string id = 1; }
 message Task {
@@ -66,8 +82,50 @@ message Task {
   string reason = 5;
   uint32 attempts = 6;
   string updated = 7;
+  int32 priority = 8;
+  string depends_on = 9;
+  string trigger = 10;
+  double speed = 11;
+  uint32 eta_seconds = 12;
+  uint32 completed_roots = 13;
+  uint32 total_roots = 14;
+  string retry_at = 15;
 }
 message ListTasksRequest { string id = 1; }
 message ListTasksResponse { repeated Task tasks = 1; }
 message WatchTasksRequest {}
 message WatchTasksResponse { repeated Task tasks = 1; }
+
+message UpdateSettingsRequest {
+  string server_name = 1;
+  uint32 cache_gib = 2;
+  uint32 scan_limit = 3;
+  bool clear_cache = 4;
+}
+message UpdateSettingsResponse {}
+message UpdateLibraryRequest {
+  string id = 1;
+  string cron = 2;
+  string naming = 3;
+  bool idle_only = 4;
+}
+message UpdateLibraryResponse {}
+message CheckPathsRequest { repeated string roots = 1; }
+message CheckPathsResponse { repeated string results = 1; }
+message ServicesRequest {
+  string action = 1;
+  string provider = 2;
+  string endpoint = 3;
+  string username = 4;
+  string secret = 5;
+}
+message ServiceConfig {
+  string provider = 1;
+  string endpoint = 2;
+  string username = 3;
+  bool has_secret = 4;
+}
+message ServicesResponse {
+  repeated ServiceConfig services = 1;
+  string result = 2;
+}

@@ -55,6 +55,14 @@ nonisolated struct Mymedia_V1_GetStatusResponse: Sendable {
 
   var managedConnection: Bool = false
 
+  var cacheDir: String = String()
+
+  var scanLimit: UInt32 = 0
+
+  var cacheMib: Double = 0
+
+  var diagnostics: String = String()
+
   var unknownFields = SwiftProtobuf.UnknownStorage()
 
   init() {}
@@ -143,6 +151,16 @@ nonisolated struct Mymedia_V1_Library: Sendable {
 
   var roots: [String] = []
 
+  var cron: String = String()
+
+  var naming: String = String()
+
+  var nextScan: String = String()
+
+  var unavailable: [String] = []
+
+  var idleOnly: Bool = false
+
   var unknownFields = SwiftProtobuf.UnknownStorage()
 
   init() {}
@@ -179,6 +197,12 @@ nonisolated struct Mymedia_V1_ManageTaskRequest: Sendable {
 
   var id: String = String()
 
+  var ids: [String] = []
+
+  var dependsOn: String = String()
+
+  var priority: Int32 = 0
+
   var unknownFields = SwiftProtobuf.UnknownStorage()
 
   init() {}
@@ -214,6 +238,22 @@ nonisolated struct Mymedia_V1_Task: Sendable {
   var attempts: UInt32 = 0
 
   var updated: String = String()
+
+  var priority: Int32 = 0
+
+  var dependsOn: String = String()
+
+  var trigger: String = String()
+
+  var speed: Double = 0
+
+  var etaSeconds: UInt32 = 0
+
+  var completedRoots: UInt32 = 0
+
+  var totalRoots: UInt32 = 0
+
+  var retryAt: String = String()
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
 
@@ -266,6 +306,138 @@ nonisolated struct Mymedia_V1_WatchTasksResponse: Sendable {
   init() {}
 }
 
+nonisolated struct Mymedia_V1_UpdateSettingsRequest: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  var serverName: String = String()
+
+  var cacheGib: UInt32 = 0
+
+  var scanLimit: UInt32 = 0
+
+  var clearCache_p: Bool = false
+
+  var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  init() {}
+}
+
+nonisolated struct Mymedia_V1_UpdateSettingsResponse: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  init() {}
+}
+
+nonisolated struct Mymedia_V1_UpdateLibraryRequest: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  var id: String = String()
+
+  var cron: String = String()
+
+  var naming: String = String()
+
+  var idleOnly: Bool = false
+
+  var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  init() {}
+}
+
+nonisolated struct Mymedia_V1_UpdateLibraryResponse: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  init() {}
+}
+
+nonisolated struct Mymedia_V1_CheckPathsRequest: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  var roots: [String] = []
+
+  var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  init() {}
+}
+
+nonisolated struct Mymedia_V1_CheckPathsResponse: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  var results: [String] = []
+
+  var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  init() {}
+}
+
+nonisolated struct Mymedia_V1_ServicesRequest: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  var action: String = String()
+
+  var provider: String = String()
+
+  var endpoint: String = String()
+
+  var username: String = String()
+
+  var secret: String = String()
+
+  var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  init() {}
+}
+
+nonisolated struct Mymedia_V1_ServiceConfig: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  var provider: String = String()
+
+  var endpoint: String = String()
+
+  var username: String = String()
+
+  var hasSecret_p: Bool = false
+
+  var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  init() {}
+}
+
+nonisolated struct Mymedia_V1_ServicesResponse: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  var services: [Mymedia_V1_ServiceConfig] = []
+
+  var result: String = String()
+
+  var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  init() {}
+}
+
 // MARK: - Code below here is support for the SwiftProtobuf runtime.
 
 fileprivate nonisolated let _protobuf_package = "mymedia.v1"
@@ -291,7 +463,7 @@ nonisolated extension Mymedia_V1_GetStatusRequest: SwiftProtobuf.Message, SwiftP
 
 nonisolated extension Mymedia_V1_GetStatusResponse: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   static let protoMessageName: String = _protobuf_package + ".GetStatusResponse"
-  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}version\0\u{1}database\0\u{3}foreground_slots\0\u{3}background_slots\0\u{3}media_root\0\u{3}server_name\0\u{3}cache_gib\0\u{1}hardware\0\u{1}initialized\0\u{3}managed_connection\0")
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}version\0\u{1}database\0\u{3}foreground_slots\0\u{3}background_slots\0\u{3}media_root\0\u{3}server_name\0\u{3}cache_gib\0\u{1}hardware\0\u{1}initialized\0\u{3}managed_connection\0\u{3}cache_dir\0\u{3}scan_limit\0\u{3}cache_mib\0\u{1}diagnostics\0")
 
   mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -309,6 +481,10 @@ nonisolated extension Mymedia_V1_GetStatusResponse: SwiftProtobuf.Message, Swift
       case 8: try { try decoder.decodeSingularStringField(value: &self.hardware) }()
       case 9: try { try decoder.decodeSingularBoolField(value: &self.initialized) }()
       case 10: try { try decoder.decodeSingularBoolField(value: &self.managedConnection) }()
+      case 11: try { try decoder.decodeSingularStringField(value: &self.cacheDir) }()
+      case 12: try { try decoder.decodeSingularUInt32Field(value: &self.scanLimit) }()
+      case 13: try { try decoder.decodeSingularDoubleField(value: &self.cacheMib) }()
+      case 14: try { try decoder.decodeSingularStringField(value: &self.diagnostics) }()
       default: break
       }
     }
@@ -345,6 +521,18 @@ nonisolated extension Mymedia_V1_GetStatusResponse: SwiftProtobuf.Message, Swift
     if self.managedConnection != false {
       try visitor.visitSingularBoolField(value: self.managedConnection, fieldNumber: 10)
     }
+    if !self.cacheDir.isEmpty {
+      try visitor.visitSingularStringField(value: self.cacheDir, fieldNumber: 11)
+    }
+    if self.scanLimit != 0 {
+      try visitor.visitSingularUInt32Field(value: self.scanLimit, fieldNumber: 12)
+    }
+    if self.cacheMib.bitPattern != 0 {
+      try visitor.visitSingularDoubleField(value: self.cacheMib, fieldNumber: 13)
+    }
+    if !self.diagnostics.isEmpty {
+      try visitor.visitSingularStringField(value: self.diagnostics, fieldNumber: 14)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -359,6 +547,10 @@ nonisolated extension Mymedia_V1_GetStatusResponse: SwiftProtobuf.Message, Swift
     if lhs.hardware != rhs.hardware {return false}
     if lhs.initialized != rhs.initialized {return false}
     if lhs.managedConnection != rhs.managedConnection {return false}
+    if lhs.cacheDir != rhs.cacheDir {return false}
+    if lhs.scanLimit != rhs.scanLimit {return false}
+    if lhs.cacheMib != rhs.cacheMib {return false}
+    if lhs.diagnostics != rhs.diagnostics {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }
@@ -536,7 +728,7 @@ nonisolated extension Mymedia_V1_CreateLibraryResponse: SwiftProtobuf.Message, S
 
 nonisolated extension Mymedia_V1_Library: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   static let protoMessageName: String = _protobuf_package + ".Library"
-  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}id\0\u{1}name\0\u{1}kind\0\u{1}language\0\u{1}roots\0")
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}id\0\u{1}name\0\u{1}kind\0\u{1}language\0\u{1}roots\0\u{1}cron\0\u{1}naming\0\u{3}next_scan\0\u{1}unavailable\0\u{3}idle_only\0")
 
   mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -549,6 +741,11 @@ nonisolated extension Mymedia_V1_Library: SwiftProtobuf.Message, SwiftProtobuf._
       case 3: try { try decoder.decodeSingularStringField(value: &self.kind) }()
       case 4: try { try decoder.decodeSingularStringField(value: &self.language) }()
       case 5: try { try decoder.decodeRepeatedStringField(value: &self.roots) }()
+      case 6: try { try decoder.decodeSingularStringField(value: &self.cron) }()
+      case 7: try { try decoder.decodeSingularStringField(value: &self.naming) }()
+      case 8: try { try decoder.decodeSingularStringField(value: &self.nextScan) }()
+      case 9: try { try decoder.decodeRepeatedStringField(value: &self.unavailable) }()
+      case 10: try { try decoder.decodeSingularBoolField(value: &self.idleOnly) }()
       default: break
       }
     }
@@ -570,6 +767,21 @@ nonisolated extension Mymedia_V1_Library: SwiftProtobuf.Message, SwiftProtobuf._
     if !self.roots.isEmpty {
       try visitor.visitRepeatedStringField(value: self.roots, fieldNumber: 5)
     }
+    if !self.cron.isEmpty {
+      try visitor.visitSingularStringField(value: self.cron, fieldNumber: 6)
+    }
+    if !self.naming.isEmpty {
+      try visitor.visitSingularStringField(value: self.naming, fieldNumber: 7)
+    }
+    if !self.nextScan.isEmpty {
+      try visitor.visitSingularStringField(value: self.nextScan, fieldNumber: 8)
+    }
+    if !self.unavailable.isEmpty {
+      try visitor.visitRepeatedStringField(value: self.unavailable, fieldNumber: 9)
+    }
+    if self.idleOnly != false {
+      try visitor.visitSingularBoolField(value: self.idleOnly, fieldNumber: 10)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -579,6 +791,11 @@ nonisolated extension Mymedia_V1_Library: SwiftProtobuf.Message, SwiftProtobuf._
     if lhs.kind != rhs.kind {return false}
     if lhs.language != rhs.language {return false}
     if lhs.roots != rhs.roots {return false}
+    if lhs.cron != rhs.cron {return false}
+    if lhs.naming != rhs.naming {return false}
+    if lhs.nextScan != rhs.nextScan {return false}
+    if lhs.unavailable != rhs.unavailable {return false}
+    if lhs.idleOnly != rhs.idleOnly {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }
@@ -635,7 +852,7 @@ nonisolated extension Mymedia_V1_ListLibrariesResponse: SwiftProtobuf.Message, S
 
 nonisolated extension Mymedia_V1_ManageTaskRequest: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   static let protoMessageName: String = _protobuf_package + ".ManageTaskRequest"
-  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}action\0\u{1}id\0")
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}action\0\u{1}id\0\u{1}ids\0\u{3}depends_on\0\u{1}priority\0")
 
   mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -645,6 +862,9 @@ nonisolated extension Mymedia_V1_ManageTaskRequest: SwiftProtobuf.Message, Swift
       switch fieldNumber {
       case 1: try { try decoder.decodeSingularStringField(value: &self.action) }()
       case 2: try { try decoder.decodeSingularStringField(value: &self.id) }()
+      case 3: try { try decoder.decodeRepeatedStringField(value: &self.ids) }()
+      case 4: try { try decoder.decodeSingularStringField(value: &self.dependsOn) }()
+      case 5: try { try decoder.decodeSingularInt32Field(value: &self.priority) }()
       default: break
       }
     }
@@ -657,12 +877,24 @@ nonisolated extension Mymedia_V1_ManageTaskRequest: SwiftProtobuf.Message, Swift
     if !self.id.isEmpty {
       try visitor.visitSingularStringField(value: self.id, fieldNumber: 2)
     }
+    if !self.ids.isEmpty {
+      try visitor.visitRepeatedStringField(value: self.ids, fieldNumber: 3)
+    }
+    if !self.dependsOn.isEmpty {
+      try visitor.visitSingularStringField(value: self.dependsOn, fieldNumber: 4)
+    }
+    if self.priority != 0 {
+      try visitor.visitSingularInt32Field(value: self.priority, fieldNumber: 5)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
   static func ==(lhs: Mymedia_V1_ManageTaskRequest, rhs: Mymedia_V1_ManageTaskRequest) -> Bool {
     if lhs.action != rhs.action {return false}
     if lhs.id != rhs.id {return false}
+    if lhs.ids != rhs.ids {return false}
+    if lhs.dependsOn != rhs.dependsOn {return false}
+    if lhs.priority != rhs.priority {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }
@@ -700,7 +932,7 @@ nonisolated extension Mymedia_V1_ManageTaskResponse: SwiftProtobuf.Message, Swif
 
 nonisolated extension Mymedia_V1_Task: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   static let protoMessageName: String = _protobuf_package + ".Task"
-  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}id\0\u{1}library\0\u{1}status\0\u{1}files\0\u{1}reason\0\u{1}attempts\0\u{1}updated\0")
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}id\0\u{1}library\0\u{1}status\0\u{1}files\0\u{1}reason\0\u{1}attempts\0\u{1}updated\0\u{1}priority\0\u{3}depends_on\0\u{1}trigger\0\u{1}speed\0\u{3}eta_seconds\0\u{3}completed_roots\0\u{3}total_roots\0\u{3}retry_at\0")
 
   mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -715,6 +947,14 @@ nonisolated extension Mymedia_V1_Task: SwiftProtobuf.Message, SwiftProtobuf._Mes
       case 5: try { try decoder.decodeSingularStringField(value: &self.reason) }()
       case 6: try { try decoder.decodeSingularUInt32Field(value: &self.attempts) }()
       case 7: try { try decoder.decodeSingularStringField(value: &self.updated) }()
+      case 8: try { try decoder.decodeSingularInt32Field(value: &self.priority) }()
+      case 9: try { try decoder.decodeSingularStringField(value: &self.dependsOn) }()
+      case 10: try { try decoder.decodeSingularStringField(value: &self.trigger) }()
+      case 11: try { try decoder.decodeSingularDoubleField(value: &self.speed) }()
+      case 12: try { try decoder.decodeSingularUInt32Field(value: &self.etaSeconds) }()
+      case 13: try { try decoder.decodeSingularUInt32Field(value: &self.completedRoots) }()
+      case 14: try { try decoder.decodeSingularUInt32Field(value: &self.totalRoots) }()
+      case 15: try { try decoder.decodeSingularStringField(value: &self.retryAt) }()
       default: break
       }
     }
@@ -742,6 +982,30 @@ nonisolated extension Mymedia_V1_Task: SwiftProtobuf.Message, SwiftProtobuf._Mes
     if !self.updated.isEmpty {
       try visitor.visitSingularStringField(value: self.updated, fieldNumber: 7)
     }
+    if self.priority != 0 {
+      try visitor.visitSingularInt32Field(value: self.priority, fieldNumber: 8)
+    }
+    if !self.dependsOn.isEmpty {
+      try visitor.visitSingularStringField(value: self.dependsOn, fieldNumber: 9)
+    }
+    if !self.trigger.isEmpty {
+      try visitor.visitSingularStringField(value: self.trigger, fieldNumber: 10)
+    }
+    if self.speed.bitPattern != 0 {
+      try visitor.visitSingularDoubleField(value: self.speed, fieldNumber: 11)
+    }
+    if self.etaSeconds != 0 {
+      try visitor.visitSingularUInt32Field(value: self.etaSeconds, fieldNumber: 12)
+    }
+    if self.completedRoots != 0 {
+      try visitor.visitSingularUInt32Field(value: self.completedRoots, fieldNumber: 13)
+    }
+    if self.totalRoots != 0 {
+      try visitor.visitSingularUInt32Field(value: self.totalRoots, fieldNumber: 14)
+    }
+    if !self.retryAt.isEmpty {
+      try visitor.visitSingularStringField(value: self.retryAt, fieldNumber: 15)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -753,6 +1017,14 @@ nonisolated extension Mymedia_V1_Task: SwiftProtobuf.Message, SwiftProtobuf._Mes
     if lhs.reason != rhs.reason {return false}
     if lhs.attempts != rhs.attempts {return false}
     if lhs.updated != rhs.updated {return false}
+    if lhs.priority != rhs.priority {return false}
+    if lhs.dependsOn != rhs.dependsOn {return false}
+    if lhs.trigger != rhs.trigger {return false}
+    if lhs.speed != rhs.speed {return false}
+    if lhs.etaSeconds != rhs.etaSeconds {return false}
+    if lhs.completedRoots != rhs.completedRoots {return false}
+    if lhs.totalRoots != rhs.totalRoots {return false}
+    if lhs.retryAt != rhs.retryAt {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }
@@ -862,6 +1134,324 @@ nonisolated extension Mymedia_V1_WatchTasksResponse: SwiftProtobuf.Message, Swif
 
   static func ==(lhs: Mymedia_V1_WatchTasksResponse, rhs: Mymedia_V1_WatchTasksResponse) -> Bool {
     if lhs.tasks != rhs.tasks {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Mymedia_V1_UpdateSettingsRequest: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  static let protoMessageName: String = _protobuf_package + ".UpdateSettingsRequest"
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}server_name\0\u{3}cache_gib\0\u{3}scan_limit\0\u{3}clear_cache\0")
+
+  mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self.serverName) }()
+      case 2: try { try decoder.decodeSingularUInt32Field(value: &self.cacheGib) }()
+      case 3: try { try decoder.decodeSingularUInt32Field(value: &self.scanLimit) }()
+      case 4: try { try decoder.decodeSingularBoolField(value: &self.clearCache_p) }()
+      default: break
+      }
+    }
+  }
+
+  func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.serverName.isEmpty {
+      try visitor.visitSingularStringField(value: self.serverName, fieldNumber: 1)
+    }
+    if self.cacheGib != 0 {
+      try visitor.visitSingularUInt32Field(value: self.cacheGib, fieldNumber: 2)
+    }
+    if self.scanLimit != 0 {
+      try visitor.visitSingularUInt32Field(value: self.scanLimit, fieldNumber: 3)
+    }
+    if self.clearCache_p != false {
+      try visitor.visitSingularBoolField(value: self.clearCache_p, fieldNumber: 4)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  static func ==(lhs: Mymedia_V1_UpdateSettingsRequest, rhs: Mymedia_V1_UpdateSettingsRequest) -> Bool {
+    if lhs.serverName != rhs.serverName {return false}
+    if lhs.cacheGib != rhs.cacheGib {return false}
+    if lhs.scanLimit != rhs.scanLimit {return false}
+    if lhs.clearCache_p != rhs.clearCache_p {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Mymedia_V1_UpdateSettingsResponse: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  static let protoMessageName: String = _protobuf_package + ".UpdateSettingsResponse"
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap()
+
+  mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    // Load everything into unknown fields
+    while try decoder.nextFieldNumber() != nil {}
+  }
+
+  func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  static func ==(lhs: Mymedia_V1_UpdateSettingsResponse, rhs: Mymedia_V1_UpdateSettingsResponse) -> Bool {
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Mymedia_V1_UpdateLibraryRequest: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  static let protoMessageName: String = _protobuf_package + ".UpdateLibraryRequest"
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}id\0\u{1}cron\0\u{1}naming\0\u{3}idle_only\0")
+
+  mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self.id) }()
+      case 2: try { try decoder.decodeSingularStringField(value: &self.cron) }()
+      case 3: try { try decoder.decodeSingularStringField(value: &self.naming) }()
+      case 4: try { try decoder.decodeSingularBoolField(value: &self.idleOnly) }()
+      default: break
+      }
+    }
+  }
+
+  func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.id.isEmpty {
+      try visitor.visitSingularStringField(value: self.id, fieldNumber: 1)
+    }
+    if !self.cron.isEmpty {
+      try visitor.visitSingularStringField(value: self.cron, fieldNumber: 2)
+    }
+    if !self.naming.isEmpty {
+      try visitor.visitSingularStringField(value: self.naming, fieldNumber: 3)
+    }
+    if self.idleOnly != false {
+      try visitor.visitSingularBoolField(value: self.idleOnly, fieldNumber: 4)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  static func ==(lhs: Mymedia_V1_UpdateLibraryRequest, rhs: Mymedia_V1_UpdateLibraryRequest) -> Bool {
+    if lhs.id != rhs.id {return false}
+    if lhs.cron != rhs.cron {return false}
+    if lhs.naming != rhs.naming {return false}
+    if lhs.idleOnly != rhs.idleOnly {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Mymedia_V1_UpdateLibraryResponse: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  static let protoMessageName: String = _protobuf_package + ".UpdateLibraryResponse"
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap()
+
+  mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    // Load everything into unknown fields
+    while try decoder.nextFieldNumber() != nil {}
+  }
+
+  func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  static func ==(lhs: Mymedia_V1_UpdateLibraryResponse, rhs: Mymedia_V1_UpdateLibraryResponse) -> Bool {
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Mymedia_V1_CheckPathsRequest: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  static let protoMessageName: String = _protobuf_package + ".CheckPathsRequest"
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}roots\0")
+
+  mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeRepeatedStringField(value: &self.roots) }()
+      default: break
+      }
+    }
+  }
+
+  func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.roots.isEmpty {
+      try visitor.visitRepeatedStringField(value: self.roots, fieldNumber: 1)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  static func ==(lhs: Mymedia_V1_CheckPathsRequest, rhs: Mymedia_V1_CheckPathsRequest) -> Bool {
+    if lhs.roots != rhs.roots {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Mymedia_V1_CheckPathsResponse: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  static let protoMessageName: String = _protobuf_package + ".CheckPathsResponse"
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}results\0")
+
+  mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeRepeatedStringField(value: &self.results) }()
+      default: break
+      }
+    }
+  }
+
+  func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.results.isEmpty {
+      try visitor.visitRepeatedStringField(value: self.results, fieldNumber: 1)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  static func ==(lhs: Mymedia_V1_CheckPathsResponse, rhs: Mymedia_V1_CheckPathsResponse) -> Bool {
+    if lhs.results != rhs.results {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Mymedia_V1_ServicesRequest: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  static let protoMessageName: String = _protobuf_package + ".ServicesRequest"
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}action\0\u{1}provider\0\u{1}endpoint\0\u{1}username\0\u{1}secret\0")
+
+  mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self.action) }()
+      case 2: try { try decoder.decodeSingularStringField(value: &self.provider) }()
+      case 3: try { try decoder.decodeSingularStringField(value: &self.endpoint) }()
+      case 4: try { try decoder.decodeSingularStringField(value: &self.username) }()
+      case 5: try { try decoder.decodeSingularStringField(value: &self.secret) }()
+      default: break
+      }
+    }
+  }
+
+  func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.action.isEmpty {
+      try visitor.visitSingularStringField(value: self.action, fieldNumber: 1)
+    }
+    if !self.provider.isEmpty {
+      try visitor.visitSingularStringField(value: self.provider, fieldNumber: 2)
+    }
+    if !self.endpoint.isEmpty {
+      try visitor.visitSingularStringField(value: self.endpoint, fieldNumber: 3)
+    }
+    if !self.username.isEmpty {
+      try visitor.visitSingularStringField(value: self.username, fieldNumber: 4)
+    }
+    if !self.secret.isEmpty {
+      try visitor.visitSingularStringField(value: self.secret, fieldNumber: 5)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  static func ==(lhs: Mymedia_V1_ServicesRequest, rhs: Mymedia_V1_ServicesRequest) -> Bool {
+    if lhs.action != rhs.action {return false}
+    if lhs.provider != rhs.provider {return false}
+    if lhs.endpoint != rhs.endpoint {return false}
+    if lhs.username != rhs.username {return false}
+    if lhs.secret != rhs.secret {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Mymedia_V1_ServiceConfig: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  static let protoMessageName: String = _protobuf_package + ".ServiceConfig"
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}provider\0\u{1}endpoint\0\u{1}username\0\u{3}has_secret\0")
+
+  mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self.provider) }()
+      case 2: try { try decoder.decodeSingularStringField(value: &self.endpoint) }()
+      case 3: try { try decoder.decodeSingularStringField(value: &self.username) }()
+      case 4: try { try decoder.decodeSingularBoolField(value: &self.hasSecret_p) }()
+      default: break
+      }
+    }
+  }
+
+  func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.provider.isEmpty {
+      try visitor.visitSingularStringField(value: self.provider, fieldNumber: 1)
+    }
+    if !self.endpoint.isEmpty {
+      try visitor.visitSingularStringField(value: self.endpoint, fieldNumber: 2)
+    }
+    if !self.username.isEmpty {
+      try visitor.visitSingularStringField(value: self.username, fieldNumber: 3)
+    }
+    if self.hasSecret_p != false {
+      try visitor.visitSingularBoolField(value: self.hasSecret_p, fieldNumber: 4)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  static func ==(lhs: Mymedia_V1_ServiceConfig, rhs: Mymedia_V1_ServiceConfig) -> Bool {
+    if lhs.provider != rhs.provider {return false}
+    if lhs.endpoint != rhs.endpoint {return false}
+    if lhs.username != rhs.username {return false}
+    if lhs.hasSecret_p != rhs.hasSecret_p {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Mymedia_V1_ServicesResponse: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  static let protoMessageName: String = _protobuf_package + ".ServicesResponse"
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}services\0\u{1}result\0")
+
+  mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeRepeatedMessageField(value: &self.services) }()
+      case 2: try { try decoder.decodeSingularStringField(value: &self.result) }()
+      default: break
+      }
+    }
+  }
+
+  func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.services.isEmpty {
+      try visitor.visitRepeatedMessageField(value: self.services, fieldNumber: 1)
+    }
+    if !self.result.isEmpty {
+      try visitor.visitSingularStringField(value: self.result, fieldNumber: 2)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  static func ==(lhs: Mymedia_V1_ServicesResponse, rhs: Mymedia_V1_ServicesResponse) -> Bool {
+    if lhs.services != rhs.services {return false}
+    if lhs.result != rhs.result {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

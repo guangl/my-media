@@ -28,6 +28,11 @@ struct ConnectionView: View {
           ForEach(rows) { row in
             LabeledContent(
               row.library, value: "\(labels[row.status] ?? row.status) · \(row.files) 个视频")
+            if row.status == "running" {
+              ProgressView(value: Double(row.completedRoots), total: Double(max(1, row.totalRoots)))
+              Text("目录 \(row.completedRoots)/\(row.totalRoots) · \(Int(row.speed)) 个视频/秒")
+              if row.etaSeconds > 0 { Text("预计剩余 \(row.etaSeconds) 秒") }
+            }
             if !row.reason.isEmpty { Text(row.reason).foregroundStyle(.secondary) }
           }
         }

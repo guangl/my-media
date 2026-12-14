@@ -10,7 +10,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file mymedia/v1/system.proto.
  */
 export const file_mymedia_v1_system: GenFile = /*@__PURE__*/
-  fileDesc("ChdteW1lZGlhL3YxL3N5c3RlbS5wcm90bxIKbXltZWRpYS52MSISChBHZXRTdGF0dXNSZXF1ZXN0IukBChFHZXRTdGF0dXNSZXNwb25zZRIPCgd2ZXJzaW9uGAEgASgJEhAKCGRhdGFiYXNlGAIgASgJEhgKEGZvcmVncm91bmRfc2xvdHMYAyABKA0SGAoQYmFja2dyb3VuZF9zbG90cxgEIAEoDRISCgptZWRpYV9yb290GAUgASgJEhMKC3NlcnZlcl9uYW1lGAYgASgJEhEKCWNhY2hlX2dpYhgHIAEoDRIQCghoYXJkd2FyZRgIIAEoCRITCgtpbml0aWFsaXplZBgJIAEoCBIaChJtYW5hZ2VkX2Nvbm5lY3Rpb24YCiABKAgilwEKEENvbmZpZ3VyZVJlcXVlc3QSDAoEaG9zdBgBIAEoCRIMCgRwb3J0GAIgASgNEgwKBHVzZXIYAyABKAkSEAoIcGFzc3dvcmQYBCABKAkSEAoIZGF0YWJhc2UYBSABKAkSDQoFYXBwbHkYBiABKAgSEwoLc2VydmVyX25hbWUYByABKAkSEQoJY2FjaGVfZ2liGAggASgNIiQKEUNvbmZpZ3VyZVJlc3BvbnNlEg8KB2FwcGxpZWQYASABKAgiUwoUQ3JlYXRlTGlicmFyeVJlcXVlc3QSDAoEbmFtZRgBIAEoCRIMCgRraW5kGAIgASgJEhAKCGxhbmd1YWdlGAMgASgJEg0KBXJvb3RzGAQgAygJIiMKFUNyZWF0ZUxpYnJhcnlSZXNwb25zZRIKCgJpZBgBIAEoCSJSCgdMaWJyYXJ5EgoKAmlkGAEgASgJEgwKBG5hbWUYAiABKAkSDAoEa2luZBgDIAEoCRIQCghsYW5ndWFnZRgEIAEoCRINCgVyb290cxgFIAMoCSIWChRMaXN0TGlicmFyaWVzUmVxdWVzdCI/ChVMaXN0TGlicmFyaWVzUmVzcG9uc2USJgoJbGlicmFyaWVzGAEgAygLMhMubXltZWRpYS52MS5MaWJyYXJ5Ii8KEU1hbmFnZVRhc2tSZXF1ZXN0Eg4KBmFjdGlvbhgBIAEoCRIKCgJpZBgCIAEoCSIgChJNYW5hZ2VUYXNrUmVzcG9uc2USCgoCaWQYASABKAkidQoEVGFzaxIKCgJpZBgBIAEoCRIPCgdsaWJyYXJ5GAIgASgJEg4KBnN0YXR1cxgDIAEoCRINCgVmaWxlcxgEIAEoDRIOCgZyZWFzb24YBSABKAkSEAoIYXR0ZW1wdHMYBiABKA0SDwoHdXBkYXRlZBgHIAEoCSIeChBMaXN0VGFza3NSZXF1ZXN0EgoKAmlkGAEgASgJIjQKEUxpc3RUYXNrc1Jlc3BvbnNlEh8KBXRhc2tzGAEgAygLMhAubXltZWRpYS52MS5UYXNrIhMKEVdhdGNoVGFza3NSZXF1ZXN0IjUKEldhdGNoVGFza3NSZXNwb25zZRIfCgV0YXNrcxgBIAMoCzIQLm15bWVkaWEudjEuVGFzazK1BAoNU3lzdGVtU2VydmljZRJICglDb25maWd1cmUSHC5teW1lZGlhLnYxLkNvbmZpZ3VyZVJlcXVlc3QaHS5teW1lZGlhLnYxLkNvbmZpZ3VyZVJlc3BvbnNlElQKDUNyZWF0ZUxpYnJhcnkSIC5teW1lZGlhLnYxLkNyZWF0ZUxpYnJhcnlSZXF1ZXN0GiEubXltZWRpYS52MS5DcmVhdGVMaWJyYXJ5UmVzcG9uc2USVAoNTGlzdExpYnJhcmllcxIgLm15bWVkaWEudjEuTGlzdExpYnJhcmllc1JlcXVlc3QaIS5teW1lZGlhLnYxLkxpc3RMaWJyYXJpZXNSZXNwb25zZRJLCgpNYW5hZ2VUYXNrEh0ubXltZWRpYS52MS5NYW5hZ2VUYXNrUmVxdWVzdBoeLm15bWVkaWEudjEuTWFuYWdlVGFza1Jlc3BvbnNlEkgKCUxpc3RUYXNrcxIcLm15bWVkaWEudjEuTGlzdFRhc2tzUmVxdWVzdBodLm15bWVkaWEudjEuTGlzdFRhc2tzUmVzcG9uc2USTQoKV2F0Y2hUYXNrcxIdLm15bWVkaWEudjEuV2F0Y2hUYXNrc1JlcXVlc3QaHi5teW1lZGlhLnYxLldhdGNoVGFza3NSZXNwb25zZTABEkgKCUdldFN0YXR1cxIcLm15bWVkaWEudjEuR2V0U3RhdHVzUmVxdWVzdBodLm15bWVkaWEudjEuR2V0U3RhdHVzUmVzcG9uc2ViBnByb3RvMw");
+  fileDesc("ChdteW1lZGlhL3YxL3N5c3RlbS5wcm90bxIKbXltZWRpYS52MSISChBHZXRTdGF0dXNSZXF1ZXN0IrgCChFHZXRTdGF0dXNSZXNwb25zZRIPCgd2ZXJzaW9uGAEgASgJEhAKCGRhdGFiYXNlGAIgASgJEhgKEGZvcmVncm91bmRfc2xvdHMYAyABKA0SGAoQYmFja2dyb3VuZF9zbG90cxgEIAEoDRISCgptZWRpYV9yb290GAUgASgJEhMKC3NlcnZlcl9uYW1lGAYgASgJEhEKCWNhY2hlX2dpYhgHIAEoDRIQCghoYXJkd2FyZRgIIAEoCRITCgtpbml0aWFsaXplZBgJIAEoCBIaChJtYW5hZ2VkX2Nvbm5lY3Rpb24YCiABKAgSEQoJY2FjaGVfZGlyGAsgASgJEhIKCnNjYW5fbGltaXQYDCABKA0SEQoJY2FjaGVfbWliGA0gASgBEhMKC2RpYWdub3N0aWNzGA4gASgJIpcBChBDb25maWd1cmVSZXF1ZXN0EgwKBGhvc3QYASABKAkSDAoEcG9ydBgCIAEoDRIMCgR1c2VyGAMgASgJEhAKCHBhc3N3b3JkGAQgASgJEhAKCGRhdGFiYXNlGAUgASgJEg0KBWFwcGx5GAYgASgIEhMKC3NlcnZlcl9uYW1lGAcgASgJEhEKCWNhY2hlX2dpYhgIIAEoDSIkChFDb25maWd1cmVSZXNwb25zZRIPCgdhcHBsaWVkGAEgASgIIlMKFENyZWF0ZUxpYnJhcnlSZXF1ZXN0EgwKBG5hbWUYASABKAkSDAoEa2luZBgCIAEoCRIQCghsYW5ndWFnZRgDIAEoCRINCgVyb290cxgEIAMoCSIjChVDcmVhdGVMaWJyYXJ5UmVzcG9uc2USCgoCaWQYASABKAkiqwEKB0xpYnJhcnkSCgoCaWQYASABKAkSDAoEbmFtZRgCIAEoCRIMCgRraW5kGAMgASgJEhAKCGxhbmd1YWdlGAQgASgJEg0KBXJvb3RzGAUgAygJEgwKBGNyb24YBiABKAkSDgoGbmFtaW5nGAcgASgJEhEKCW5leHRfc2NhbhgIIAEoCRITCgt1bmF2YWlsYWJsZRgJIAMoCRIRCglpZGxlX29ubHkYCiABKAgiFgoUTGlzdExpYnJhcmllc1JlcXVlc3QiPwoVTGlzdExpYnJhcmllc1Jlc3BvbnNlEiYKCWxpYnJhcmllcxgBIAMoCzITLm15bWVkaWEudjEuTGlicmFyeSJiChFNYW5hZ2VUYXNrUmVxdWVzdBIOCgZhY3Rpb24YASABKAkSCgoCaWQYAiABKAkSCwoDaWRzGAMgAygJEhIKCmRlcGVuZHNfb24YBCABKAkSEAoIcHJpb3JpdHkYBSABKAUiIAoSTWFuYWdlVGFza1Jlc3BvbnNlEgoKAmlkGAEgASgJIpACCgRUYXNrEgoKAmlkGAEgASgJEg8KB2xpYnJhcnkYAiABKAkSDgoGc3RhdHVzGAMgASgJEg0KBWZpbGVzGAQgASgNEg4KBnJlYXNvbhgFIAEoCRIQCghhdHRlbXB0cxgGIAEoDRIPCgd1cGRhdGVkGAcgASgJEhAKCHByaW9yaXR5GAggASgFEhIKCmRlcGVuZHNfb24YCSABKAkSDwoHdHJpZ2dlchgKIAEoCRINCgVzcGVlZBgLIAEoARITCgtldGFfc2Vjb25kcxgMIAEoDRIXCg9jb21wbGV0ZWRfcm9vdHMYDSABKA0SEwoLdG90YWxfcm9vdHMYDiABKA0SEAoIcmV0cnlfYXQYDyABKAkiHgoQTGlzdFRhc2tzUmVxdWVzdBIKCgJpZBgBIAEoCSI0ChFMaXN0VGFza3NSZXNwb25zZRIfCgV0YXNrcxgBIAMoCzIQLm15bWVkaWEudjEuVGFzayITChFXYXRjaFRhc2tzUmVxdWVzdCI1ChJXYXRjaFRhc2tzUmVzcG9uc2USHwoFdGFza3MYASADKAsyEC5teW1lZGlhLnYxLlRhc2siaAoVVXBkYXRlU2V0dGluZ3NSZXF1ZXN0EhMKC3NlcnZlcl9uYW1lGAEgASgJEhEKCWNhY2hlX2dpYhgCIAEoDRISCgpzY2FuX2xpbWl0GAMgASgNEhMKC2NsZWFyX2NhY2hlGAQgASgIIhgKFlVwZGF0ZVNldHRpbmdzUmVzcG9uc2UiUwoUVXBkYXRlTGlicmFyeVJlcXVlc3QSCgoCaWQYASABKAkSDAoEY3JvbhgCIAEoCRIOCgZuYW1pbmcYAyABKAkSEQoJaWRsZV9vbmx5GAQgASgIIhcKFVVwZGF0ZUxpYnJhcnlSZXNwb25zZSIiChFDaGVja1BhdGhzUmVxdWVzdBINCgVyb290cxgBIAMoCSIlChJDaGVja1BhdGhzUmVzcG9uc2USDwoHcmVzdWx0cxgBIAMoCSJnCg9TZXJ2aWNlc1JlcXVlc3QSDgoGYWN0aW9uGAEgASgJEhAKCHByb3ZpZGVyGAIgASgJEhAKCGVuZHBvaW50GAMgASgJEhAKCHVzZXJuYW1lGAQgASgJEg4KBnNlY3JldBgFIAEoCSJZCg1TZXJ2aWNlQ29uZmlnEhAKCHByb3ZpZGVyGAEgASgJEhAKCGVuZHBvaW50GAIgASgJEhAKCHVzZXJuYW1lGAMgASgJEhIKCmhhc19zZWNyZXQYBCABKAgiTwoQU2VydmljZXNSZXNwb25zZRIrCghzZXJ2aWNlcxgBIAMoCzIZLm15bWVkaWEudjEuU2VydmljZUNvbmZpZxIOCgZyZXN1bHQYAiABKAky+AYKDVN5c3RlbVNlcnZpY2USVwoOVXBkYXRlU2V0dGluZ3MSIS5teW1lZGlhLnYxLlVwZGF0ZVNldHRpbmdzUmVxdWVzdBoiLm15bWVkaWEudjEuVXBkYXRlU2V0dGluZ3NSZXNwb25zZRJUCg1VcGRhdGVMaWJyYXJ5EiAubXltZWRpYS52MS5VcGRhdGVMaWJyYXJ5UmVxdWVzdBohLm15bWVkaWEudjEuVXBkYXRlTGlicmFyeVJlc3BvbnNlEksKCkNoZWNrUGF0aHMSHS5teW1lZGlhLnYxLkNoZWNrUGF0aHNSZXF1ZXN0Gh4ubXltZWRpYS52MS5DaGVja1BhdGhzUmVzcG9uc2USRQoIU2VydmljZXMSGy5teW1lZGlhLnYxLlNlcnZpY2VzUmVxdWVzdBocLm15bWVkaWEudjEuU2VydmljZXNSZXNwb25zZRJICglDb25maWd1cmUSHC5teW1lZGlhLnYxLkNvbmZpZ3VyZVJlcXVlc3QaHS5teW1lZGlhLnYxLkNvbmZpZ3VyZVJlc3BvbnNlElQKDUNyZWF0ZUxpYnJhcnkSIC5teW1lZGlhLnYxLkNyZWF0ZUxpYnJhcnlSZXF1ZXN0GiEubXltZWRpYS52MS5DcmVhdGVMaWJyYXJ5UmVzcG9uc2USVAoNTGlzdExpYnJhcmllcxIgLm15bWVkaWEudjEuTGlzdExpYnJhcmllc1JlcXVlc3QaIS5teW1lZGlhLnYxLkxpc3RMaWJyYXJpZXNSZXNwb25zZRJLCgpNYW5hZ2VUYXNrEh0ubXltZWRpYS52MS5NYW5hZ2VUYXNrUmVxdWVzdBoeLm15bWVkaWEudjEuTWFuYWdlVGFza1Jlc3BvbnNlEkgKCUxpc3RUYXNrcxIcLm15bWVkaWEudjEuTGlzdFRhc2tzUmVxdWVzdBodLm15bWVkaWEudjEuTGlzdFRhc2tzUmVzcG9uc2USTQoKV2F0Y2hUYXNrcxIdLm15bWVkaWEudjEuV2F0Y2hUYXNrc1JlcXVlc3QaHi5teW1lZGlhLnYxLldhdGNoVGFza3NSZXNwb25zZTABEkgKCUdldFN0YXR1cxIcLm15bWVkaWEudjEuR2V0U3RhdHVzUmVxdWVzdBodLm15bWVkaWEudjEuR2V0U3RhdHVzUmVzcG9uc2ViBnByb3RvMw");
 
 /**
  * @generated from message mymedia.v1.GetStatusRequest
@@ -78,6 +78,26 @@ export type GetStatusResponse = Message<"mymedia.v1.GetStatusResponse"> & {
    * @generated from field: bool managed_connection = 10;
    */
   managedConnection: boolean;
+
+  /**
+   * @generated from field: string cache_dir = 11;
+   */
+  cacheDir: string;
+
+  /**
+   * @generated from field: uint32 scan_limit = 12;
+   */
+  scanLimit: number;
+
+  /**
+   * @generated from field: double cache_mib = 13;
+   */
+  cacheMib: number;
+
+  /**
+   * @generated from field: string diagnostics = 14;
+   */
+  diagnostics: string;
 };
 
 /**
@@ -233,6 +253,31 @@ export type Library = Message<"mymedia.v1.Library"> & {
    * @generated from field: repeated string roots = 5;
    */
   roots: string[];
+
+  /**
+   * @generated from field: string cron = 6;
+   */
+  cron: string;
+
+  /**
+   * @generated from field: string naming = 7;
+   */
+  naming: string;
+
+  /**
+   * @generated from field: string next_scan = 8;
+   */
+  nextScan: string;
+
+  /**
+   * @generated from field: repeated string unavailable = 9;
+   */
+  unavailable: string[];
+
+  /**
+   * @generated from field: bool idle_only = 10;
+   */
+  idleOnly: boolean;
 };
 
 /**
@@ -285,6 +330,21 @@ export type ManageTaskRequest = Message<"mymedia.v1.ManageTaskRequest"> & {
    * @generated from field: string id = 2;
    */
   id: string;
+
+  /**
+   * @generated from field: repeated string ids = 3;
+   */
+  ids: string[];
+
+  /**
+   * @generated from field: string depends_on = 4;
+   */
+  dependsOn: string;
+
+  /**
+   * @generated from field: int32 priority = 5;
+   */
+  priority: number;
 };
 
 /**
@@ -349,6 +409,46 @@ export type Task = Message<"mymedia.v1.Task"> & {
    * @generated from field: string updated = 7;
    */
   updated: string;
+
+  /**
+   * @generated from field: int32 priority = 8;
+   */
+  priority: number;
+
+  /**
+   * @generated from field: string depends_on = 9;
+   */
+  dependsOn: string;
+
+  /**
+   * @generated from field: string trigger = 10;
+   */
+  trigger: string;
+
+  /**
+   * @generated from field: double speed = 11;
+   */
+  speed: number;
+
+  /**
+   * @generated from field: uint32 eta_seconds = 12;
+   */
+  etaSeconds: number;
+
+  /**
+   * @generated from field: uint32 completed_roots = 13;
+   */
+  completedRoots: number;
+
+  /**
+   * @generated from field: uint32 total_roots = 14;
+   */
+  totalRoots: number;
+
+  /**
+   * @generated from field: string retry_at = 15;
+   */
+  retryAt: string;
 };
 
 /**
@@ -423,9 +523,256 @@ export const WatchTasksResponseSchema: GenMessage<WatchTasksResponse> = /*@__PUR
   messageDesc(file_mymedia_v1_system, 15);
 
 /**
+ * @generated from message mymedia.v1.UpdateSettingsRequest
+ */
+export type UpdateSettingsRequest = Message<"mymedia.v1.UpdateSettingsRequest"> & {
+  /**
+   * @generated from field: string server_name = 1;
+   */
+  serverName: string;
+
+  /**
+   * @generated from field: uint32 cache_gib = 2;
+   */
+  cacheGib: number;
+
+  /**
+   * @generated from field: uint32 scan_limit = 3;
+   */
+  scanLimit: number;
+
+  /**
+   * @generated from field: bool clear_cache = 4;
+   */
+  clearCache: boolean;
+};
+
+/**
+ * Describes the message mymedia.v1.UpdateSettingsRequest.
+ * Use `create(UpdateSettingsRequestSchema)` to create a new message.
+ */
+export const UpdateSettingsRequestSchema: GenMessage<UpdateSettingsRequest> = /*@__PURE__*/
+  messageDesc(file_mymedia_v1_system, 16);
+
+/**
+ * @generated from message mymedia.v1.UpdateSettingsResponse
+ */
+export type UpdateSettingsResponse = Message<"mymedia.v1.UpdateSettingsResponse"> & {
+};
+
+/**
+ * Describes the message mymedia.v1.UpdateSettingsResponse.
+ * Use `create(UpdateSettingsResponseSchema)` to create a new message.
+ */
+export const UpdateSettingsResponseSchema: GenMessage<UpdateSettingsResponse> = /*@__PURE__*/
+  messageDesc(file_mymedia_v1_system, 17);
+
+/**
+ * @generated from message mymedia.v1.UpdateLibraryRequest
+ */
+export type UpdateLibraryRequest = Message<"mymedia.v1.UpdateLibraryRequest"> & {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id: string;
+
+  /**
+   * @generated from field: string cron = 2;
+   */
+  cron: string;
+
+  /**
+   * @generated from field: string naming = 3;
+   */
+  naming: string;
+
+  /**
+   * @generated from field: bool idle_only = 4;
+   */
+  idleOnly: boolean;
+};
+
+/**
+ * Describes the message mymedia.v1.UpdateLibraryRequest.
+ * Use `create(UpdateLibraryRequestSchema)` to create a new message.
+ */
+export const UpdateLibraryRequestSchema: GenMessage<UpdateLibraryRequest> = /*@__PURE__*/
+  messageDesc(file_mymedia_v1_system, 18);
+
+/**
+ * @generated from message mymedia.v1.UpdateLibraryResponse
+ */
+export type UpdateLibraryResponse = Message<"mymedia.v1.UpdateLibraryResponse"> & {
+};
+
+/**
+ * Describes the message mymedia.v1.UpdateLibraryResponse.
+ * Use `create(UpdateLibraryResponseSchema)` to create a new message.
+ */
+export const UpdateLibraryResponseSchema: GenMessage<UpdateLibraryResponse> = /*@__PURE__*/
+  messageDesc(file_mymedia_v1_system, 19);
+
+/**
+ * @generated from message mymedia.v1.CheckPathsRequest
+ */
+export type CheckPathsRequest = Message<"mymedia.v1.CheckPathsRequest"> & {
+  /**
+   * @generated from field: repeated string roots = 1;
+   */
+  roots: string[];
+};
+
+/**
+ * Describes the message mymedia.v1.CheckPathsRequest.
+ * Use `create(CheckPathsRequestSchema)` to create a new message.
+ */
+export const CheckPathsRequestSchema: GenMessage<CheckPathsRequest> = /*@__PURE__*/
+  messageDesc(file_mymedia_v1_system, 20);
+
+/**
+ * @generated from message mymedia.v1.CheckPathsResponse
+ */
+export type CheckPathsResponse = Message<"mymedia.v1.CheckPathsResponse"> & {
+  /**
+   * @generated from field: repeated string results = 1;
+   */
+  results: string[];
+};
+
+/**
+ * Describes the message mymedia.v1.CheckPathsResponse.
+ * Use `create(CheckPathsResponseSchema)` to create a new message.
+ */
+export const CheckPathsResponseSchema: GenMessage<CheckPathsResponse> = /*@__PURE__*/
+  messageDesc(file_mymedia_v1_system, 21);
+
+/**
+ * @generated from message mymedia.v1.ServicesRequest
+ */
+export type ServicesRequest = Message<"mymedia.v1.ServicesRequest"> & {
+  /**
+   * @generated from field: string action = 1;
+   */
+  action: string;
+
+  /**
+   * @generated from field: string provider = 2;
+   */
+  provider: string;
+
+  /**
+   * @generated from field: string endpoint = 3;
+   */
+  endpoint: string;
+
+  /**
+   * @generated from field: string username = 4;
+   */
+  username: string;
+
+  /**
+   * @generated from field: string secret = 5;
+   */
+  secret: string;
+};
+
+/**
+ * Describes the message mymedia.v1.ServicesRequest.
+ * Use `create(ServicesRequestSchema)` to create a new message.
+ */
+export const ServicesRequestSchema: GenMessage<ServicesRequest> = /*@__PURE__*/
+  messageDesc(file_mymedia_v1_system, 22);
+
+/**
+ * @generated from message mymedia.v1.ServiceConfig
+ */
+export type ServiceConfig = Message<"mymedia.v1.ServiceConfig"> & {
+  /**
+   * @generated from field: string provider = 1;
+   */
+  provider: string;
+
+  /**
+   * @generated from field: string endpoint = 2;
+   */
+  endpoint: string;
+
+  /**
+   * @generated from field: string username = 3;
+   */
+  username: string;
+
+  /**
+   * @generated from field: bool has_secret = 4;
+   */
+  hasSecret: boolean;
+};
+
+/**
+ * Describes the message mymedia.v1.ServiceConfig.
+ * Use `create(ServiceConfigSchema)` to create a new message.
+ */
+export const ServiceConfigSchema: GenMessage<ServiceConfig> = /*@__PURE__*/
+  messageDesc(file_mymedia_v1_system, 23);
+
+/**
+ * @generated from message mymedia.v1.ServicesResponse
+ */
+export type ServicesResponse = Message<"mymedia.v1.ServicesResponse"> & {
+  /**
+   * @generated from field: repeated mymedia.v1.ServiceConfig services = 1;
+   */
+  services: ServiceConfig[];
+
+  /**
+   * @generated from field: string result = 2;
+   */
+  result: string;
+};
+
+/**
+ * Describes the message mymedia.v1.ServicesResponse.
+ * Use `create(ServicesResponseSchema)` to create a new message.
+ */
+export const ServicesResponseSchema: GenMessage<ServicesResponse> = /*@__PURE__*/
+  messageDesc(file_mymedia_v1_system, 24);
+
+/**
  * @generated from service mymedia.v1.SystemService
  */
 export const SystemService: GenService<{
+  /**
+   * @generated from rpc mymedia.v1.SystemService.UpdateSettings
+   */
+  updateSettings: {
+    methodKind: "unary";
+    input: typeof UpdateSettingsRequestSchema;
+    output: typeof UpdateSettingsResponseSchema;
+  },
+  /**
+   * @generated from rpc mymedia.v1.SystemService.UpdateLibrary
+   */
+  updateLibrary: {
+    methodKind: "unary";
+    input: typeof UpdateLibraryRequestSchema;
+    output: typeof UpdateLibraryResponseSchema;
+  },
+  /**
+   * @generated from rpc mymedia.v1.SystemService.CheckPaths
+   */
+  checkPaths: {
+    methodKind: "unary";
+    input: typeof CheckPathsRequestSchema;
+    output: typeof CheckPathsResponseSchema;
+  },
+  /**
+   * @generated from rpc mymedia.v1.SystemService.Services
+   */
+  services: {
+    methodKind: "unary";
+    input: typeof ServicesRequestSchema;
+    output: typeof ServicesResponseSchema;
+  },
   /**
    * @generated from rpc mymedia.v1.SystemService.Configure
    */

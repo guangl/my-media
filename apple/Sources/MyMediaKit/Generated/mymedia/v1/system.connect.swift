@@ -12,6 +12,18 @@ import SwiftProtobuf
 internal protocol Mymedia_V1_SystemServiceClientInterface: Sendable {
 
     @available(iOS 13, *)
+    func `updateSettings`(request: Mymedia_V1_UpdateSettingsRequest, headers: Connect.Headers) async -> ResponseMessage<Mymedia_V1_UpdateSettingsResponse>
+
+    @available(iOS 13, *)
+    func `updateLibrary`(request: Mymedia_V1_UpdateLibraryRequest, headers: Connect.Headers) async -> ResponseMessage<Mymedia_V1_UpdateLibraryResponse>
+
+    @available(iOS 13, *)
+    func `checkPaths`(request: Mymedia_V1_CheckPathsRequest, headers: Connect.Headers) async -> ResponseMessage<Mymedia_V1_CheckPathsResponse>
+
+    @available(iOS 13, *)
+    func `services`(request: Mymedia_V1_ServicesRequest, headers: Connect.Headers) async -> ResponseMessage<Mymedia_V1_ServicesResponse>
+
+    @available(iOS 13, *)
     func `configure`(request: Mymedia_V1_ConfigureRequest, headers: Connect.Headers) async -> ResponseMessage<Mymedia_V1_ConfigureResponse>
 
     @available(iOS 13, *)
@@ -39,6 +51,26 @@ internal final class Mymedia_V1_SystemServiceClient: Mymedia_V1_SystemServiceCli
 
     internal init(client: Connect.ProtocolClientInterface) {
         self.client = client
+    }
+
+    @available(iOS 13, *)
+    internal func `updateSettings`(request: Mymedia_V1_UpdateSettingsRequest, headers: Connect.Headers = [:]) async -> ResponseMessage<Mymedia_V1_UpdateSettingsResponse> {
+        return await self.client.unary(path: "/mymedia.v1.SystemService/UpdateSettings", idempotencyLevel: .unknown, request: request, headers: headers)
+    }
+
+    @available(iOS 13, *)
+    internal func `updateLibrary`(request: Mymedia_V1_UpdateLibraryRequest, headers: Connect.Headers = [:]) async -> ResponseMessage<Mymedia_V1_UpdateLibraryResponse> {
+        return await self.client.unary(path: "/mymedia.v1.SystemService/UpdateLibrary", idempotencyLevel: .unknown, request: request, headers: headers)
+    }
+
+    @available(iOS 13, *)
+    internal func `checkPaths`(request: Mymedia_V1_CheckPathsRequest, headers: Connect.Headers = [:]) async -> ResponseMessage<Mymedia_V1_CheckPathsResponse> {
+        return await self.client.unary(path: "/mymedia.v1.SystemService/CheckPaths", idempotencyLevel: .unknown, request: request, headers: headers)
+    }
+
+    @available(iOS 13, *)
+    internal func `services`(request: Mymedia_V1_ServicesRequest, headers: Connect.Headers = [:]) async -> ResponseMessage<Mymedia_V1_ServicesResponse> {
+        return await self.client.unary(path: "/mymedia.v1.SystemService/Services", idempotencyLevel: .unknown, request: request, headers: headers)
     }
 
     @available(iOS 13, *)

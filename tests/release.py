@@ -1,0 +1,130 @@
+"""Check a locally built image in an isolated Docker network. No host media mounts."""
+
+import json
+import secrets
+import time
+from contextlib import ExitStack
+
+import docker
+
+client = docker.from_env()
+name = "mymedia-" + secrets.token_hex(6)
+image = "my-media:m1"
+password = secrets.token_hex(20)
+
+
+def eventually(query, expected):
+    for _ in range(90):
+        try:
+            value = query()
+            if value == expected:
+                return
+        except OSError:
+            pass
+        time.sleep(0.3)
+    raise AssertionError(expected)
+
+
+with ExitStack() as stack:
+    net = client.networks.create(name, internal=True)
+    stack.callback(net.remove)
+    media = client.volumes.create(name + "-media")
+    stack.callback(media.remove)
+    options = {"network": net.name, "detach": True}
+    pg = client.containers.run(
+        "postgres:17-alpine",
+        name=name + "-pg",
+        environment={"POSTGRES_PASSWORD": password, "POSTGRES_DB": "mymedia_test"},
+        **options,
+    )
+    stack.callback(pg.remove, force=True, v=True)
+    client.containers.run(
+        "postgres:17-alpine",
+        [
+            "sh",
+            "-ec",
+            "mkdir /media/films && touch /media/films/sample-film.mp4 && chmod -R a+rX /media",
+        ],
+        volumes={media.name: {"bind": "/media", "mode": "rw"}},
+        remove=True,
+        network=net.name,
+    )
+    print(
+        client.containers.run(
+            image,
+            ["--check-images"],
+            network="none",
+            read_only=True,
+            tmpfs={"/tmp": "size=64m"},
+            remove=True,
+        ).decode()
+    )
+    eventually(lambda: pg.exec_run(["pg_isready", "-U", "postgres"]).exit_code, 0)
+    app = client.containers.run(
+        image,
+        name=name + "-app",
+        read_only=True,
+        environment={
+            "MYMEDIA_DATABASE_URL": f"postgresql://postgres:{password}@{pg.name}:5432/mymedia_test"
+        },
+        volumes={media.name: {"bind": "/media", "mode": "ro"}},
+        tmpfs={
+            "/tmp": "size=64m",
+            "/var/lib/mymedia": "size=64m,uid=65532,gid=65532,mode=0700",
+        },
+        **options,
+    )
+    stack.callback(app.remove, force=True, v=True)
+    # Use a client on the internal bridge. Neither the service nor the UI can access WAN.
+    browser = client.containers.run(
+        "node:24-bookworm-slim", ["sleep", "600"], **options
+    )
+    stack.callback(browser.remove, force=True, v=True)
+
+    def call(method, payload=None):
+        script = """
+        const [base,m,p]=process.argv.slice(1)
+        const r=await fetch(base+(p?'/mymedia.v1.SystemService/'+m:m),p?{
+            method:'POST',headers:{'content-type':'application/json','connect-protocol-version':'1'},body:p
+        }:{}); if(!r.ok)throw Error(String(r.status)); console.log(await r.text())
+        """
+        code, data = browser.exec_run(
+            [
+                "node",
+                "--input-type=module",
+                "-e",
+                script,
+                "http://" + app.name + ":8787",
+                method,
+                json.dumps(payload) if payload is not None else "",
+            ]
+        )
+        if code:
+            raise OSError(data[:350])
+        return json.loads(data) if payload is not None else data.decode().strip()
+
+    eventually(lambda: call("/healthz"), "ok")
+    assert 'id="root"' in call("/tasks?status=failed")
+    call("Configure", {"apply": True, "serverName": "Docker", "cacheGib": 1})
+    assert "只读" in call("CheckPaths", {"roots": ["/media/films"]})["results"][0]
+    call(
+        "CreateLibrary",
+        {
+            "name": "Movies",
+            "language": "zh-CN",
+            "kind": "movie",
+            "roots": ["/media/films"],
+        },
+    )
+    eventually(lambda: call("ListTasks", {})["tasks"][0]["status"], "completed")
+    row = call("ListTasks", {})["tasks"][0]
+    assert row["files"] == 1
+    pg.stop(timeout=4)
+    eventually(lambda: call("GetStatus", {})["database"], "unavailable")
+    assert call("/healthz") == "ok"
+    pg.start()
+    eventually(lambda: call("GetStatus", {})["database"], "connected")
+    assert call("ListTasks", {})["tasks"] == [row]
+    print(
+        "Release OK: isolated network, read-only mount, service health, database restart"
+    )
