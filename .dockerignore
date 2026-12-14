@@ -1,0 +1,13 @@
+**
+!web/
+!web/**
+!server/
+!server/**
+!contracts/
+!contracts/**
+**/node_modules
+**/target
+**/.tanstack
+**/dist
+**/.env*
+**/.DS_Store

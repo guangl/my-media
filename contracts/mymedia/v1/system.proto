@@ -1,0 +1,15 @@
+syntax = "proto3";
+package mymedia.v1;
+
+service SystemService {
+  rpc GetStatus(GetStatusRequest) returns (GetStatusResponse);
+}
+
+message GetStatusRequest {}
+
+message GetStatusResponse {
+  string version = 1;
+  string database = 2;
+  uint32 foreground_slots = 3;
+  uint32 background_slots = 4;
+}

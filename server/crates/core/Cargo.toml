@@ -1,0 +1,7 @@
+[package]
+name = "mymedia-core"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+tokio = { version = "1", features = ["sync"] }

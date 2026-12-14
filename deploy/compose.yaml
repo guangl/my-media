@@ -1,0 +1,12 @@
+name: mymedia
+services:
+  mymedia:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    ports:
+      - "${MYMEDIA_HOST_IP:-127.0.0.1}:8787:8787"
+    environment:
+      MYMEDIA_DATABASE_URL: ${MYMEDIA_DATABASE_URL:-}
+    read_only: true
+    restart: unless-stopped
