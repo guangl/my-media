@@ -1,11 +1,12 @@
-use super::{Http, Session, metrics, process};
+use super::{Http, Session, collect, process};
+use crate::metrics;
 use axum::{
     body::Body,
     http::{StatusCode, header},
     response::IntoResponse,
 };
 use std::time::Duration;
-use tokio::{io::AsyncReadExt, sync::Semaphore};
+use tokio::sync::Semaphore;
 
 static READERS: Semaphore = Semaphore::const_new(2);
 const MAX_BYTES: u64 = 8 * 1024 * 1024;
@@ -129,37 +130,4 @@ async fn render(session: &Session, index: usize, start: u32) -> Result<Vec<u8>, 
         "image2pipe",
     ]);
     collect(render, None, MAX_BYTES).await
-}
-
-async fn collect(
-    mut cmd: tokio::process::Command,
-    source: Option<(&Session, Option<super::matroska::Slice>)>,
-    limit: u64,
-) -> Result<Vec<u8>, StatusCode> {
-    let mut child = cmd
-        .arg("pipe:1")
-        .spawn()
-        .map_err(|_| StatusCode::BAD_GATEWAY)?;
-    if let Some((session, slice)) = source {
-        session.feed(&mut child, slice);
-    }
-    let read = async {
-        let mut bytes = Vec::new();
-        child
-            .stdout
-            .take()
-            .unwrap()
-            .take(limit + 1)
-            .read_to_end(&mut bytes)
-            .await?;
-        if bytes.len() as u64 > limit || !child.wait().await?.success() {
-            return Err(std::io::ErrorKind::InvalidData.into());
-        }
-        Ok::<_, std::io::Error>(bytes)
-    };
-    let bytes = tokio::time::timeout(Duration::from_secs(15), read)
-        .await
-        .map_err(|_| StatusCode::GATEWAY_TIMEOUT)?
-        .map_err(|_| StatusCode::BAD_GATEWAY)?;
-    Ok(bytes)
 }

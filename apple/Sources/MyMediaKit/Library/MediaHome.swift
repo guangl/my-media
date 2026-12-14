@@ -39,6 +39,18 @@ public struct MediaHome: View {
   @State private var showBookmarks = false
   public init(address: String) { client = PlaybackClient(address: address) }
   public var body: some View {
+    #if os(iOS) && DEBUG
+      if let clip = client.handsetProbe {
+        NavigationStack { PlayerScreen(client: client, clip: clip, episodes: [], mode: "auto") }
+      } else {
+        libraryView
+      }
+    #else
+      libraryView
+    #endif
+  }
+
+  private var libraryView: some View {
     NavigationStack {
       VStack(spacing: 0) {
         if connecting {

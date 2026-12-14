@@ -108,7 +108,7 @@ extension PlayerScreen {
           if let info = model.info, let url = try? client.mediaURL(info) {
             AsyncImage(
               url: url.deletingLastPathComponent().appending(
-                path: "\(Int(min(31_536_000, max(0, mark.start)))).jpg")
+                path: "mark-\(FrameCapture.milliseconds(mark.start)).jpg")
             ) { image in
               image.resizable().scaledToFit()
             } placeholder: {

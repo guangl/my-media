@@ -126,3 +126,18 @@ extension PlaybackClient {
     } catch { return "无法完成测速" }
   }
 }
+
+#if os(iOS) && DEBUG
+  extension PlaybackClient {
+    var handsetProbe: Clip? {
+      let env = ProcessInfo.processInfo.environment
+      guard env["MYMEDIA_PROBE_URL"] == address,
+        let item = env["MYMEDIA_PROBE_ITEM"], UUID(uuidString: item) != nil
+      else { return nil }
+      var clip = Clip()
+      clip.id = item
+      clip.title = "播放验收"
+      return clip
+    }
+  }
+#endif

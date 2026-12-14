@@ -182,6 +182,19 @@ with (
             assert not state(
                 "progress", session=a["session"], sequence=seq, position=2
             ).get("affected")
+        base_url = route.rsplit("/", 1)[0]
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            images = list(pool.map(fetch, [base_url + path for path in
+                ("/mark-500.jpg", "/mark-1500.jpg", "/3.jpg")]))
+        assert all(image.startswith(b"\xff\xd8") for image in images)
+        assert images[0] != images[1]
+        with urlopen(Request(base_url + "/frame-500.png", method="HEAD")) as response:
+            assert response.headers.get_content_type() == "image/png" and not response.read()
+        frame = fetch(base_url + "/frame-500.png")
+        assert frame.startswith(b"\x89PNG") and frame[16:24].hex() == "00000140000000b4"
+        assert frame != fetch(base_url + "/frame-1500.png")
+        for key in ("frame-12000.png", "frame-x.png", "mark--1.jpg", "frame-1.jpg"):
+            fetch(base_url + "/" + key, expected=404)
         mark = dict(id="00000000-0000-4000-8000-000000000001", itemId=ids[video],
                     start=1, end=3, name="开场", note="试播")
         assert state("saveBookmark", bookmark=mark)["affected"] == 1

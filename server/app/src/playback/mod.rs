@@ -1,5 +1,3 @@
-pub(crate) mod matroska;
-mod subtitles;
 use crate::{
     db,
     db::{Result, invalid, offline},
@@ -40,7 +38,12 @@ use tokio::{
 use tokio_stream::StreamExt;
 use tokio_util::io::ReaderStream;
 
+mod capture;
+pub(crate) mod matroska;
+mod subtitles;
+
 struct Session {
+    hdr: bool,
     id: String,
     path: String,
     fp: String,
@@ -136,7 +139,7 @@ fn process(tool: &str) -> Command {
 }
 async fn inspect(path: &str) -> Result<Value> {
     let _guard = metrics::Counter::enter(&metrics::CHILDREN);
-    let out=tokio::time::timeout(Duration::from_secs(12),process("ffprobe").args(["-show_entries","format=start_time,duration,bit_rate:stream=codec_type,codec_name,avg_frame_rate,width,height:stream_tags=language:chapter=start_time:chapter_tags=title","-of","json","-i",path]).output()).await;
+    let out=tokio::time::timeout(Duration::from_secs(12),process("ffprobe").args(["-show_entries","format=start_time,duration,bit_rate:stream=codec_type,codec_name,avg_frame_rate,width,height,color_transfer:stream_tags=language:chapter=start_time:chapter_tags=title","-of","json","-i",path]).output()).await;
     if let Ok(Ok(v)) = out
         && v.status.success()
     {
@@ -286,6 +289,10 @@ pub async fn start(pool: &db::Db, r: PlaybackRequest) -> Result<PlaybackResponse
         }
     );
     let session = Session {
+        hdr: matches!(
+            video["color_transfer"].as_str(),
+            Some("smpte2084" | "arib-std-b67")
+        ),
         id: id.clone(),
         path,
         fp,
@@ -389,6 +396,9 @@ pub async fn deliver(Path((token, resource)): Path<(String, String)>, req: Reque
             .and_then(|v| v.parse().ok()) =>
         {
             segment(session, index, head, false).await?
+        }
+        _ if resource.starts_with("frame-") || resource.starts_with("mark-") => {
+            capture::frame(&session, &resource, head).await?
         }
         _ if let Some(time) = resource
             .strip_suffix(".jpg")
@@ -662,6 +672,39 @@ async fn preview(s: Arc<Session>, seconds: u32) -> Http {
         return Ok(([(header::CONTENT_TYPE, "image/jpeg")], v.stdout).into_response());
     }
     Err(StatusCode::NOT_FOUND)
+}
+
+async fn collect(
+    mut cmd: tokio::process::Command,
+    source: Option<(&Session, Option<matroska::Slice>)>,
+    limit: u64,
+) -> std::result::Result<Vec<u8>, StatusCode> {
+    let mut child = cmd
+        .arg("pipe:1")
+        .spawn()
+        .map_err(|_| StatusCode::BAD_GATEWAY)?;
+    if let Some((session, slice)) = source {
+        session.feed(&mut child, slice);
+    }
+    let read = async {
+        let mut bytes = Vec::new();
+        child
+            .stdout
+            .take()
+            .unwrap()
+            .take(limit + 1)
+            .read_to_end(&mut bytes)
+            .await?;
+        if bytes.len() as u64 > limit || !child.wait().await?.success() {
+            return Err(std::io::ErrorKind::InvalidData.into());
+        }
+        Ok::<_, std::io::Error>(bytes)
+    };
+    let bytes = tokio::time::timeout(Duration::from_secs(15), read)
+        .await
+        .map_err(|_| StatusCode::GATEWAY_TIMEOUT)?
+        .map_err(|_| StatusCode::BAD_GATEWAY)?;
+    Ok(bytes)
 }
 
 #[cfg(test)]

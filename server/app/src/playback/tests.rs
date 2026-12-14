@@ -1,4 +1,5 @@
 use super::{boundaries, inspect, range};
+use axum::http::{StatusCode, header};
 
 #[tokio::test]
 async fn missing_video_cannot_produce_a_keyframe_index() {
@@ -38,8 +39,8 @@ async fn rejects_invalid_and_truncated_mp4_initialization_boxes() {
 
 #[tokio::test]
 async fn subtitle_headers_distinguish_bitmap_styled_text_and_unavailable_tracks() {
-    use axum::http::{StatusCode, header};
     let session = super::Session {
+        hdr: false,
         id: String::new(),
         path: String::new(),
         fp: String::new(),
