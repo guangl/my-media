@@ -51,7 +51,7 @@ jobs:
           "$python" -m pip install 'testcontainers>=4,<5' redis playwright
           "$python" tests/containers.py --browser
           docker compose -f deploy/compose.yaml config --quiet
-          docker build -t my-media:m2 -f deploy/Dockerfile .
+          docker build -t my-media:m3 -f deploy/Dockerfile .
           "$python" tests/release.py
   apple:
     runs-on: macos-latest

@@ -308,7 +308,7 @@ async fn claim(mut c: Conn) -> Result<Option<Job>> {
             CROSS JOIN active CROSS JOIN mymedia.settings cfg
             WHERE ((q.status='queued' AND (q.retry_at IS NULL OR q.retry_at<=now())) OR (q.status='running' AND q.expires<=now()))
             AND (q.depends_on IS NULL OR EXISTS(SELECT FROM mymedia.scan p WHERE p.id=q.depends_on AND p.status='completed'))
-            AND active.n<cfg.scan_limit
+            AND active.n<CASE WHEN $1 THEN 1 ELSE cfg.scan_limit END
             AND (q.trigger_kind<>'cron' OR NOT lib.idle_only OR active.n=0)
             ORDER BY q.priority DESC,q.created_at,q.id LIMIT 1 FOR UPDATE OF q SKIP LOCKED
         )
@@ -318,7 +318,7 @@ async fn claim(mut c: Conn) -> Result<Option<Job>> {
         FROM next,mymedia.library l WHERE s.id=next.id AND l.id=s.library_id
         RETURNING s.id::text,s.lease::text,s.library_id::text AS library,s.retries,l.roots,s.completed_roots,s.checkpoint_files,
             GREATEST(0,extract(epoch FROM (now()-next.updated))*1000)::bigint AS wait_ms")
-        .get_result(conn).await.optional()
+        .bind::<diesel::sql_types::Bool,_>(playback::active()).get_result(conn).await.optional()
     }).await.map_err(offline)
 }
 async fn progress(

@@ -10,7 +10,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file mymedia/v1/system.proto.
  */
 export const file_mymedia_v1_system: GenFile = /*@__PURE__*/
-  fileDesc("ChdteW1lZGlhL3YxL3N5c3RlbS5wcm90bxIKbXltZWRpYS52MSISChBHZXRTdGF0dXNSZXF1ZXN0IrgCChFHZXRTdGF0dXNSZXNwb25zZRIPCgd2ZXJzaW9uGAEgASgJEhAKCGRhdGFiYXNlGAIgASgJEhgKEGZvcmVncm91bmRfc2xvdHMYAyABKA0SGAoQYmFja2dyb3VuZF9zbG90cxgEIAEoDRISCgptZWRpYV9yb290GAUgASgJEhMKC3NlcnZlcl9uYW1lGAYgASgJEhEKCWNhY2hlX2dpYhgHIAEoDRIQCghoYXJkd2FyZRgIIAEoCRITCgtpbml0aWFsaXplZBgJIAEoCBIaChJtYW5hZ2VkX2Nvbm5lY3Rpb24YCiABKAgSEQoJY2FjaGVfZGlyGAsgASgJEhIKCnNjYW5fbGltaXQYDCABKA0SEQoJY2FjaGVfbWliGA0gASgBEhMKC2RpYWdub3N0aWNzGA4gASgJIpcBChBDb25maWd1cmVSZXF1ZXN0EgwKBGhvc3QYASABKAkSDAoEcG9ydBgCIAEoDRIMCgR1c2VyGAMgASgJEhAKCHBhc3N3b3JkGAQgASgJEhAKCGRhdGFiYXNlGAUgASgJEg0KBWFwcGx5GAYgASgIEhMKC3NlcnZlcl9uYW1lGAcgASgJEhEKCWNhY2hlX2dpYhgIIAEoDSIkChFDb25maWd1cmVSZXNwb25zZRIPCgdhcHBsaWVkGAEgASgIImUKFENyZWF0ZUxpYnJhcnlSZXF1ZXN0EgwKBG5hbWUYASABKAkSDAoEa2luZBgCIAEoCRIQCghsYW5ndWFnZRgDIAEoCRINCgVyb290cxgEIAMoCRIQCghwcm92aWRlchgFIAEoCSIjChVDcmVhdGVMaWJyYXJ5UmVzcG9uc2USCgoCaWQYASABKAkiqwEKB0xpYnJhcnkSCgoCaWQYASABKAkSDAoEbmFtZRgCIAEoCRIMCgRraW5kGAMgASgJEhAKCGxhbmd1YWdlGAQgASgJEg0KBXJvb3RzGAUgAygJEgwKBGNyb24YBiABKAkSDgoGbmFtaW5nGAcgASgJEhEKCW5leHRfc2NhbhgIIAEoCRITCgt1bmF2YWlsYWJsZRgJIAMoCRIRCglpZGxlX29ubHkYCiABKAgiFgoUTGlzdExpYnJhcmllc1JlcXVlc3QiPwoVTGlzdExpYnJhcmllc1Jlc3BvbnNlEiYKCWxpYnJhcmllcxgBIAMoCzITLm15bWVkaWEudjEuTGlicmFyeSJiChFNYW5hZ2VUYXNrUmVxdWVzdBIOCgZhY3Rpb24YASABKAkSCgoCaWQYAiABKAkSCwoDaWRzGAMgAygJEhIKCmRlcGVuZHNfb24YBCABKAkSEAoIcHJpb3JpdHkYBSABKAUiIAoSTWFuYWdlVGFza1Jlc3BvbnNlEgoKAmlkGAEgASgJIpACCgRUYXNrEgoKAmlkGAEgASgJEg8KB2xpYnJhcnkYAiABKAkSDgoGc3RhdHVzGAMgASgJEg0KBWZpbGVzGAQgASgNEg4KBnJlYXNvbhgFIAEoCRIQCghhdHRlbXB0cxgGIAEoDRIPCgd1cGRhdGVkGAcgASgJEhAKCHByaW9yaXR5GAggASgFEhIKCmRlcGVuZHNfb24YCSABKAkSDwoHdHJpZ2dlchgKIAEoCRINCgVzcGVlZBgLIAEoARITCgtldGFfc2Vjb25kcxgMIAEoDRIXCg9jb21wbGV0ZWRfcm9vdHMYDSABKA0SEwoLdG90YWxfcm9vdHMYDiABKA0SEAoIcmV0cnlfYXQYDyABKAkiHgoQTGlzdFRhc2tzUmVxdWVzdBIKCgJpZBgBIAEoCSI0ChFMaXN0VGFza3NSZXNwb25zZRIfCgV0YXNrcxgBIAMoCzIQLm15bWVkaWEudjEuVGFzayITChFXYXRjaFRhc2tzUmVxdWVzdCI1ChJXYXRjaFRhc2tzUmVzcG9uc2USHwoFdGFza3MYASADKAsyEC5teW1lZGlhLnYxLlRhc2siaAoVVXBkYXRlU2V0dGluZ3NSZXF1ZXN0EhMKC3NlcnZlcl9uYW1lGAEgASgJEhEKCWNhY2hlX2dpYhgCIAEoDRISCgpzY2FuX2xpbWl0GAMgASgNEhMKC2NsZWFyX2NhY2hlGAQgASgIIhgKFlVwZGF0ZVNldHRpbmdzUmVzcG9uc2UiUwoUVXBkYXRlTGlicmFyeVJlcXVlc3QSCgoCaWQYASABKAkSDAoEY3JvbhgCIAEoCRIOCgZuYW1pbmcYAyABKAkSEQoJaWRsZV9vbmx5GAQgASgIIhcKFVVwZGF0ZUxpYnJhcnlSZXNwb25zZSIiChFDaGVja1BhdGhzUmVxdWVzdBINCgVyb290cxgBIAMoCSIlChJDaGVja1BhdGhzUmVzcG9uc2USDwoHcmVzdWx0cxgBIAMoCSJnCg9TZXJ2aWNlc1JlcXVlc3QSDgoGYWN0aW9uGAEgASgJEhAKCHByb3ZpZGVyGAIgASgJEhAKCGVuZHBvaW50GAMgASgJEhAKCHVzZXJuYW1lGAQgASgJEg4KBnNlY3JldBgFIAEoCSJZCg1TZXJ2aWNlQ29uZmlnEhAKCHByb3ZpZGVyGAEgASgJEhAKCGVuZHBvaW50GAIgASgJEhAKCHVzZXJuYW1lGAMgASgJEhIKCmhhc19zZWNyZXQYBCABKAgiTwoQU2VydmljZXNSZXNwb25zZRIrCghzZXJ2aWNlcxgBIAMoCzIZLm15bWVkaWEudjEuU2VydmljZUNvbmZpZxIOCgZyZXN1bHQYAiABKAkiUgoOQ2F0YWxvZ1JlcXVlc3QSEgoKbGlicmFyeV9pZBgBIAEoCRINCgVhZnRlchgCIAEoCRIOCgZmaWx0ZXIYAyABKAkSDQoFcXVlcnkYBCABKAkiKAoKRmllbGRWYWx1ZRILCgNrZXkYASABKAkSDQoFdmFsdWUYAiABKAkixQIKC0NhdGFsb2dJdGVtEgoKAmlkGAEgASgJEgwKBHBhdGgYAiABKAkSDQoFdGl0bGUYAyABKAkSDQoFc3RhdGUYBCABKAkSDgoGcmVhc29uGAUgASgJEhAKCHByb3ZpZGVyGAYgASgJEhMKC2V4dGVybmFsX2lkGAcgASgJEiYKBmZpZWxkcxgIIAMoCzIWLm15bWVkaWEudjEuRmllbGRWYWx1ZRIOCgZsb2NrZWQYCSADKAkSFAoMbmV4dF9yZWZyZXNoGAogASgJEhAKCHJldmlzaW9uGAsgASgJEhAKCHBsYXlhYmxlGAwgASgIEhEKCXRlY2huaWNhbBgNIAEoCRIOCgZzZXJpZXMYDiABKAkSDgoGc2Vhc29uGA8gASgJEg8KB2VwaXNvZGUYECABKAkSEQoJdGh1bWJuYWlsGBEgASgJInkKD0NhdGFsb2dSZXNwb25zZRImCgVpdGVtcxgBIAMoCzIXLm15bWVkaWEudjEuQ2F0YWxvZ0l0ZW0SDAoEbmV4dBgCIAEoCRIQCghwcm92aWRlchgDIAEoCRIPCgdwZW5kaW5nGAQgASgNEg0KBXRvdGFsGAUgASgNIsYBChJDaGFuZ2VJdGVtc1JlcXVlc3QSEgoKbGlicmFyeV9pZBgBIAEoCRILCgNpZHMYAiADKAkSDgoGYWN0aW9uGAMgASgJEiYKBmZpZWxkcxgEIAMoCzIWLm15bWVkaWEudjEuRmllbGRWYWx1ZRIOCgZ1bmxvY2sYBSADKAkSEAoIcHJvdmlkZXIYBiABKAkSEwoLZXh0ZXJuYWxfaWQYByABKAkSDQoFc2NvcGUYCCABKAkSEQoJcmV2aXNpb25zGAkgAygJIicKE0NoYW5nZUl0ZW1zUmVzcG9uc2USEAoIYWZmZWN0ZWQYASABKA0i6AEKEFNjYW5SdWxlc1JlcXVlc3QSEgoKbGlicmFyeV9pZBgBIAEoCRIOCgZhY3Rpb24YAiABKAkSEAoIcHJvdmlkZXIYAyABKAkSDwoHZm9sZGVycxgEIAEoCRISCgpleHRlbnNpb25zGAUgASgJEg0KBWdsb2JzGAYgASgJEhAKCHBhdHRlcm5zGAcgASgJEg8KB21pbl9raWIYCCABKA0SEwoLbWluX3NlY29uZHMYCSABKA0SFAoMcmVmcmVzaF9kYXlzGAogASgNEg0KBXdhdGNoGAsgASgIEg0KBWFmdGVyGAwgASgJIpsBChFTY2FuUnVsZXNSZXNwb25zZRIrCgVydWxlcxgBIAEoCzIcLm15bWVkaWEudjEuU2NhblJ1bGVzUmVxdWVzdBInCgdwcmV2aWV3GAIgAygLMhYubXltZWRpYS52MS5GaWVsZFZhbHVlEhAKCGluY2x1ZGVkGAMgASgNEhAKCGV4Y2x1ZGVkGAQgASgNEgwKBG5leHQYBSABKAkiagoRQ2FuZGlkYXRlc1JlcXVlc3QSEgoKbGlicmFyeV9pZBgBIAEoCRIQCghwcm92aWRlchgCIAEoCRINCgV0aXRsZRgDIAEoCRIMCgR5ZWFyGAQgASgJEhIKCm1lZGlhX3R5cGUYBSABKAkihAEKCUNhbmRpZGF0ZRITCgtleHRlcm5hbF9pZBgBIAEoCRINCgV0aXRsZRgCIAEoCRIQCghvcmlnaW5hbBgDIAEoCRIMCgR5ZWFyGAQgASgJEg8KB3N1bW1hcnkYBSABKAkSDgoGcG9zdGVyGAYgASgJEhIKCm1lZGlhX3R5cGUYByABKAkiPAoSQ2FuZGlkYXRlc1Jlc3BvbnNlEiYKB21hdGNoZXMYASADKAsyFS5teW1lZGlhLnYxLkNhbmRpZGF0ZTKjCQoNU3lzdGVtU2VydmljZRJCCgdDYXRhbG9nEhoubXltZWRpYS52MS5DYXRhbG9nUmVxdWVzdBobLm15bWVkaWEudjEuQ2F0YWxvZ1Jlc3BvbnNlEk4KC0NoYW5nZUl0ZW1zEh4ubXltZWRpYS52MS5DaGFuZ2VJdGVtc1JlcXVlc3QaHy5teW1lZGlhLnYxLkNoYW5nZUl0ZW1zUmVzcG9uc2USSAoJU2NhblJ1bGVzEhwubXltZWRpYS52MS5TY2FuUnVsZXNSZXF1ZXN0Gh0ubXltZWRpYS52MS5TY2FuUnVsZXNSZXNwb25zZRJLCgpDYW5kaWRhdGVzEh0ubXltZWRpYS52MS5DYW5kaWRhdGVzUmVxdWVzdBoeLm15bWVkaWEudjEuQ2FuZGlkYXRlc1Jlc3BvbnNlElcKDlVwZGF0ZVNldHRpbmdzEiEubXltZWRpYS52MS5VcGRhdGVTZXR0aW5nc1JlcXVlc3QaIi5teW1lZGlhLnYxLlVwZGF0ZVNldHRpbmdzUmVzcG9uc2USVAoNVXBkYXRlTGlicmFyeRIgLm15bWVkaWEudjEuVXBkYXRlTGlicmFyeVJlcXVlc3QaIS5teW1lZGlhLnYxLlVwZGF0ZUxpYnJhcnlSZXNwb25zZRJLCgpDaGVja1BhdGhzEh0ubXltZWRpYS52MS5DaGVja1BhdGhzUmVxdWVzdBoeLm15bWVkaWEudjEuQ2hlY2tQYXRoc1Jlc3BvbnNlEkUKCFNlcnZpY2VzEhsubXltZWRpYS52MS5TZXJ2aWNlc1JlcXVlc3QaHC5teW1lZGlhLnYxLlNlcnZpY2VzUmVzcG9uc2USSAoJQ29uZmlndXJlEhwubXltZWRpYS52MS5Db25maWd1cmVSZXF1ZXN0Gh0ubXltZWRpYS52MS5Db25maWd1cmVSZXNwb25zZRJUCg1DcmVhdGVMaWJyYXJ5EiAubXltZWRpYS52MS5DcmVhdGVMaWJyYXJ5UmVxdWVzdBohLm15bWVkaWEudjEuQ3JlYXRlTGlicmFyeVJlc3BvbnNlElQKDUxpc3RMaWJyYXJpZXMSIC5teW1lZGlhLnYxLkxpc3RMaWJyYXJpZXNSZXF1ZXN0GiEubXltZWRpYS52MS5MaXN0TGlicmFyaWVzUmVzcG9uc2USSwoKTWFuYWdlVGFzaxIdLm15bWVkaWEudjEuTWFuYWdlVGFza1JlcXVlc3QaHi5teW1lZGlhLnYxLk1hbmFnZVRhc2tSZXNwb25zZRJICglMaXN0VGFza3MSHC5teW1lZGlhLnYxLkxpc3RUYXNrc1JlcXVlc3QaHS5teW1lZGlhLnYxLkxpc3RUYXNrc1Jlc3BvbnNlEk0KCldhdGNoVGFza3MSHS5teW1lZGlhLnYxLldhdGNoVGFza3NSZXF1ZXN0Gh4ubXltZWRpYS52MS5XYXRjaFRhc2tzUmVzcG9uc2UwARJICglHZXRTdGF0dXMSHC5teW1lZGlhLnYxLkdldFN0YXR1c1JlcXVlc3QaHS5teW1lZGlhLnYxLkdldFN0YXR1c1Jlc3BvbnNlYgZwcm90bzM");
+  fileDesc("ChdteW1lZGlhL3YxL3N5c3RlbS5wcm90bxIKbXltZWRpYS52MSISChBHZXRTdGF0dXNSZXF1ZXN0IrgCChFHZXRTdGF0dXNSZXNwb25zZRIPCgd2ZXJzaW9uGAEgASgJEhAKCGRhdGFiYXNlGAIgASgJEhgKEGZvcmVncm91bmRfc2xvdHMYAyABKA0SGAoQYmFja2dyb3VuZF9zbG90cxgEIAEoDRISCgptZWRpYV9yb290GAUgASgJEhMKC3NlcnZlcl9uYW1lGAYgASgJEhEKCWNhY2hlX2dpYhgHIAEoDRIQCghoYXJkd2FyZRgIIAEoCRITCgtpbml0aWFsaXplZBgJIAEoCBIaChJtYW5hZ2VkX2Nvbm5lY3Rpb24YCiABKAgSEQoJY2FjaGVfZGlyGAsgASgJEhIKCnNjYW5fbGltaXQYDCABKA0SEQoJY2FjaGVfbWliGA0gASgBEhMKC2RpYWdub3N0aWNzGA4gASgJIpcBChBDb25maWd1cmVSZXF1ZXN0EgwKBGhvc3QYASABKAkSDAoEcG9ydBgCIAEoDRIMCgR1c2VyGAMgASgJEhAKCHBhc3N3b3JkGAQgASgJEhAKCGRhdGFiYXNlGAUgASgJEg0KBWFwcGx5GAYgASgIEhMKC3NlcnZlcl9uYW1lGAcgASgJEhEKCWNhY2hlX2dpYhgIIAEoDSIkChFDb25maWd1cmVSZXNwb25zZRIPCgdhcHBsaWVkGAEgASgIImUKFENyZWF0ZUxpYnJhcnlSZXF1ZXN0EgwKBG5hbWUYASABKAkSDAoEa2luZBgCIAEoCRIQCghsYW5ndWFnZRgDIAEoCRINCgVyb290cxgEIAMoCRIQCghwcm92aWRlchgFIAEoCSIjChVDcmVhdGVMaWJyYXJ5UmVzcG9uc2USCgoCaWQYASABKAkiqwEKB0xpYnJhcnkSCgoCaWQYASABKAkSDAoEbmFtZRgCIAEoCRIMCgRraW5kGAMgASgJEhAKCGxhbmd1YWdlGAQgASgJEg0KBXJvb3RzGAUgAygJEgwKBGNyb24YBiABKAkSDgoGbmFtaW5nGAcgASgJEhEKCW5leHRfc2NhbhgIIAEoCRITCgt1bmF2YWlsYWJsZRgJIAMoCRIRCglpZGxlX29ubHkYCiABKAgiFgoUTGlzdExpYnJhcmllc1JlcXVlc3QiPwoVTGlzdExpYnJhcmllc1Jlc3BvbnNlEiYKCWxpYnJhcmllcxgBIAMoCzITLm15bWVkaWEudjEuTGlicmFyeSJiChFNYW5hZ2VUYXNrUmVxdWVzdBIOCgZhY3Rpb24YASABKAkSCgoCaWQYAiABKAkSCwoDaWRzGAMgAygJEhIKCmRlcGVuZHNfb24YBCABKAkSEAoIcHJpb3JpdHkYBSABKAUiIAoSTWFuYWdlVGFza1Jlc3BvbnNlEgoKAmlkGAEgASgJIpACCgRUYXNrEgoKAmlkGAEgASgJEg8KB2xpYnJhcnkYAiABKAkSDgoGc3RhdHVzGAMgASgJEg0KBWZpbGVzGAQgASgNEg4KBnJlYXNvbhgFIAEoCRIQCghhdHRlbXB0cxgGIAEoDRIPCgd1cGRhdGVkGAcgASgJEhAKCHByaW9yaXR5GAggASgFEhIKCmRlcGVuZHNfb24YCSABKAkSDwoHdHJpZ2dlchgKIAEoCRINCgVzcGVlZBgLIAEoARITCgtldGFfc2Vjb25kcxgMIAEoDRIXCg9jb21wbGV0ZWRfcm9vdHMYDSABKA0SEwoLdG90YWxfcm9vdHMYDiABKA0SEAoIcmV0cnlfYXQYDyABKAkiHgoQTGlzdFRhc2tzUmVxdWVzdBIKCgJpZBgBIAEoCSI0ChFMaXN0VGFza3NSZXNwb25zZRIfCgV0YXNrcxgBIAMoCzIQLm15bWVkaWEudjEuVGFzayITChFXYXRjaFRhc2tzUmVxdWVzdCI1ChJXYXRjaFRhc2tzUmVzcG9uc2USHwoFdGFza3MYASADKAsyEC5teW1lZGlhLnYxLlRhc2siaAoVVXBkYXRlU2V0dGluZ3NSZXF1ZXN0EhMKC3NlcnZlcl9uYW1lGAEgASgJEhEKCWNhY2hlX2dpYhgCIAEoDRISCgpzY2FuX2xpbWl0GAMgASgNEhMKC2NsZWFyX2NhY2hlGAQgASgIIhgKFlVwZGF0ZVNldHRpbmdzUmVzcG9uc2UiUwoUVXBkYXRlTGlicmFyeVJlcXVlc3QSCgoCaWQYASABKAkSDAoEY3JvbhgCIAEoCRIOCgZuYW1pbmcYAyABKAkSEQoJaWRsZV9vbmx5GAQgASgIIhcKFVVwZGF0ZUxpYnJhcnlSZXNwb25zZSIiChFDaGVja1BhdGhzUmVxdWVzdBINCgVyb290cxgBIAMoCSIlChJDaGVja1BhdGhzUmVzcG9uc2USDwoHcmVzdWx0cxgBIAMoCSJnCg9TZXJ2aWNlc1JlcXVlc3QSDgoGYWN0aW9uGAEgASgJEhAKCHByb3ZpZGVyGAIgASgJEhAKCGVuZHBvaW50GAMgASgJEhAKCHVzZXJuYW1lGAQgASgJEg4KBnNlY3JldBgFIAEoCSJZCg1TZXJ2aWNlQ29uZmlnEhAKCHByb3ZpZGVyGAEgASgJEhAKCGVuZHBvaW50GAIgASgJEhAKCHVzZXJuYW1lGAMgASgJEhIKCmhhc19zZWNyZXQYBCABKAgiTwoQU2VydmljZXNSZXNwb25zZRIrCghzZXJ2aWNlcxgBIAMoCzIZLm15bWVkaWEudjEuU2VydmljZUNvbmZpZxIOCgZyZXN1bHQYAiABKAkiUgoOQ2F0YWxvZ1JlcXVlc3QSEgoKbGlicmFyeV9pZBgBIAEoCRINCgVhZnRlchgCIAEoCRIOCgZmaWx0ZXIYAyABKAkSDQoFcXVlcnkYBCABKAkiKAoKRmllbGRWYWx1ZRILCgNrZXkYASABKAkSDQoFdmFsdWUYAiABKAkixQIKC0NhdGFsb2dJdGVtEgoKAmlkGAEgASgJEgwKBHBhdGgYAiABKAkSDQoFdGl0bGUYAyABKAkSDQoFc3RhdGUYBCABKAkSDgoGcmVhc29uGAUgASgJEhAKCHByb3ZpZGVyGAYgASgJEhMKC2V4dGVybmFsX2lkGAcgASgJEiYKBmZpZWxkcxgIIAMoCzIWLm15bWVkaWEudjEuRmllbGRWYWx1ZRIOCgZsb2NrZWQYCSADKAkSFAoMbmV4dF9yZWZyZXNoGAogASgJEhAKCHJldmlzaW9uGAsgASgJEhAKCHBsYXlhYmxlGAwgASgIEhEKCXRlY2huaWNhbBgNIAEoCRIOCgZzZXJpZXMYDiABKAkSDgoGc2Vhc29uGA8gASgJEg8KB2VwaXNvZGUYECABKAkSEQoJdGh1bWJuYWlsGBEgASgJInkKD0NhdGFsb2dSZXNwb25zZRImCgVpdGVtcxgBIAMoCzIXLm15bWVkaWEudjEuQ2F0YWxvZ0l0ZW0SDAoEbmV4dBgCIAEoCRIQCghwcm92aWRlchgDIAEoCRIPCgdwZW5kaW5nGAQgASgNEg0KBXRvdGFsGAUgASgNIsYBChJDaGFuZ2VJdGVtc1JlcXVlc3QSEgoKbGlicmFyeV9pZBgBIAEoCRILCgNpZHMYAiADKAkSDgoGYWN0aW9uGAMgASgJEiYKBmZpZWxkcxgEIAMoCzIWLm15bWVkaWEudjEuRmllbGRWYWx1ZRIOCgZ1bmxvY2sYBSADKAkSEAoIcHJvdmlkZXIYBiABKAkSEwoLZXh0ZXJuYWxfaWQYByABKAkSDQoFc2NvcGUYCCABKAkSEQoJcmV2aXNpb25zGAkgAygJIicKE0NoYW5nZUl0ZW1zUmVzcG9uc2USEAoIYWZmZWN0ZWQYASABKA0i6AEKEFNjYW5SdWxlc1JlcXVlc3QSEgoKbGlicmFyeV9pZBgBIAEoCRIOCgZhY3Rpb24YAiABKAkSEAoIcHJvdmlkZXIYAyABKAkSDwoHZm9sZGVycxgEIAEoCRISCgpleHRlbnNpb25zGAUgASgJEg0KBWdsb2JzGAYgASgJEhAKCHBhdHRlcm5zGAcgASgJEg8KB21pbl9raWIYCCABKA0SEwoLbWluX3NlY29uZHMYCSABKA0SFAoMcmVmcmVzaF9kYXlzGAogASgNEg0KBXdhdGNoGAsgASgIEg0KBWFmdGVyGAwgASgJIpsBChFTY2FuUnVsZXNSZXNwb25zZRIrCgVydWxlcxgBIAEoCzIcLm15bWVkaWEudjEuU2NhblJ1bGVzUmVxdWVzdBInCgdwcmV2aWV3GAIgAygLMhYubXltZWRpYS52MS5GaWVsZFZhbHVlEhAKCGluY2x1ZGVkGAMgASgNEhAKCGV4Y2x1ZGVkGAQgASgNEgwKBG5leHQYBSABKAkiagoRQ2FuZGlkYXRlc1JlcXVlc3QSEgoKbGlicmFyeV9pZBgBIAEoCRIQCghwcm92aWRlchgCIAEoCRINCgV0aXRsZRgDIAEoCRIMCgR5ZWFyGAQgASgJEhIKCm1lZGlhX3R5cGUYBSABKAkihAEKCUNhbmRpZGF0ZRITCgtleHRlcm5hbF9pZBgBIAEoCRINCgV0aXRsZRgCIAEoCRIQCghvcmlnaW5hbBgDIAEoCRIMCgR5ZWFyGAQgASgJEg8KB3N1bW1hcnkYBSABKAkSDgoGcG9zdGVyGAYgASgJEhIKCm1lZGlhX3R5cGUYByABKAkiPAoSQ2FuZGlkYXRlc1Jlc3BvbnNlEiYKB21hdGNoZXMYASADKAsyFS5teW1lZGlhLnYxLkNhbmRpZGF0ZSJfCg9QbGF5YmFja1JlcXVlc3QSDwoHaXRlbV9pZBgBIAEoCRIOCgZwbGF5ZXIYAiABKAkSDgoGZGV2aWNlGAMgASgJEgwKBG1vZGUYBCABKAkSDQoFYXVkaW8YBSABKA0i9wEKEFBsYXliYWNrUmVzcG9uc2USDwoHc2Vzc2lvbhgBIAEoCRILCgN1cmwYAiABKAkSDAoEbW9kZRgDIAEoCRIOCgZyZWFzb24YBCABKAkSEAoIZHVyYXRpb24YBSABKAESEAoIcG9zaXRpb24YBiABKAESJQoIY2hhcHRlcnMYByADKAsyEy5teW1lZGlhLnYxLkNoYXB0ZXISDgoGdHJhY2tzGAggAygJEg8KB2JpdHJhdGUYCSABKAESCwoDZnBzGAogASgBEg0KBXNwZWVkGAsgASgBEg0KBWF1ZGlvGAwgASgJEhAKCHN1YnRpdGxlGA0gASgJIikKB0NoYXB0ZXISDwoHc2Vjb25kcxgBIAEoARINCgV0aXRsZRgCIAEoCSLrAQoRV2F0Y2hTdGF0ZVJlcXVlc3QSDgoGYWN0aW9uGAEgASgJEg8KB2l0ZW1faWQYAiABKAkSDwoHc2Vzc2lvbhgDIAEoCRIQCghzZXF1ZW5jZRgEIAEoDRIQCghwb3NpdGlvbhgFIAEoARIPCgdlbGFwc2VkGAYgASgBEg8KB3dhdGNoZWQYByABKAgSDQoFc2NvcGUYCCABKAkSDQoFc3BlZWQYCSABKAESDQoFYXVkaW8YCiABKAkSEAoIc3VidGl0bGUYCyABKAkSEAoIc2Vzc2lvbnMYDCADKAkSDQoFYWZ0ZXIYDSABKAkimQEKEldhdGNoU3RhdGVSZXNwb25zZRIkCgdyZWNvcmRzGAEgAygLMhMubXltZWRpYS52MS5WaWV3aW5nEgwKBG5leHQYAiABKAkSEAoIYWZmZWN0ZWQYAyABKA0SDwoHZWxhcHNlZBgEIAEoARINCgVjb3VudBgFIAEoDRINCgVmaXJzdBgGIAEoCRIOCgZsYXRlc3QYByABKAki4gEKB1ZpZXdpbmcSDwoHaXRlbV9pZBgBIAEoCRIPCgdzZXNzaW9uGAIgASgJEg0KBXRpdGxlGAMgASgJEg4KBmRldmljZRgEIAEoCRIPCgdzdGFydGVkGAUgASgJEg8KB3VwZGF0ZWQYBiABKAkSEAoIcG9zaXRpb24YByABKAESEAoIZHVyYXRpb24YCCABKAESDwoHZWxhcHNlZBgJIAEoARIPCgd3YXRjaGVkGAogASgIEg0KBXNwZWVkGAsgASgBEg0KBWF1ZGlvGAwgASgJEhAKCHN1YnRpdGxlGA0gASgJMrcKCg1TeXN0ZW1TZXJ2aWNlEkUKCFBsYXliYWNrEhsubXltZWRpYS52MS5QbGF5YmFja1JlcXVlc3QaHC5teW1lZGlhLnYxLlBsYXliYWNrUmVzcG9uc2USSwoKV2F0Y2hTdGF0ZRIdLm15bWVkaWEudjEuV2F0Y2hTdGF0ZVJlcXVlc3QaHi5teW1lZGlhLnYxLldhdGNoU3RhdGVSZXNwb25zZRJCCgdDYXRhbG9nEhoubXltZWRpYS52MS5DYXRhbG9nUmVxdWVzdBobLm15bWVkaWEudjEuQ2F0YWxvZ1Jlc3BvbnNlEk4KC0NoYW5nZUl0ZW1zEh4ubXltZWRpYS52MS5DaGFuZ2VJdGVtc1JlcXVlc3QaHy5teW1lZGlhLnYxLkNoYW5nZUl0ZW1zUmVzcG9uc2USSAoJU2NhblJ1bGVzEhwubXltZWRpYS52MS5TY2FuUnVsZXNSZXF1ZXN0Gh0ubXltZWRpYS52MS5TY2FuUnVsZXNSZXNwb25zZRJLCgpDYW5kaWRhdGVzEh0ubXltZWRpYS52MS5DYW5kaWRhdGVzUmVxdWVzdBoeLm15bWVkaWEudjEuQ2FuZGlkYXRlc1Jlc3BvbnNlElcKDlVwZGF0ZVNldHRpbmdzEiEubXltZWRpYS52MS5VcGRhdGVTZXR0aW5nc1JlcXVlc3QaIi5teW1lZGlhLnYxLlVwZGF0ZVNldHRpbmdzUmVzcG9uc2USVAoNVXBkYXRlTGlicmFyeRIgLm15bWVkaWEudjEuVXBkYXRlTGlicmFyeVJlcXVlc3QaIS5teW1lZGlhLnYxLlVwZGF0ZUxpYnJhcnlSZXNwb25zZRJLCgpDaGVja1BhdGhzEh0ubXltZWRpYS52MS5DaGVja1BhdGhzUmVxdWVzdBoeLm15bWVkaWEudjEuQ2hlY2tQYXRoc1Jlc3BvbnNlEkUKCFNlcnZpY2VzEhsubXltZWRpYS52MS5TZXJ2aWNlc1JlcXVlc3QaHC5teW1lZGlhLnYxLlNlcnZpY2VzUmVzcG9uc2USSAoJQ29uZmlndXJlEhwubXltZWRpYS52MS5Db25maWd1cmVSZXF1ZXN0Gh0ubXltZWRpYS52MS5Db25maWd1cmVSZXNwb25zZRJUCg1DcmVhdGVMaWJyYXJ5EiAubXltZWRpYS52MS5DcmVhdGVMaWJyYXJ5UmVxdWVzdBohLm15bWVkaWEudjEuQ3JlYXRlTGlicmFyeVJlc3BvbnNlElQKDUxpc3RMaWJyYXJpZXMSIC5teW1lZGlhLnYxLkxpc3RMaWJyYXJpZXNSZXF1ZXN0GiEubXltZWRpYS52MS5MaXN0TGlicmFyaWVzUmVzcG9uc2USSwoKTWFuYWdlVGFzaxIdLm15bWVkaWEudjEuTWFuYWdlVGFza1JlcXVlc3QaHi5teW1lZGlhLnYxLk1hbmFnZVRhc2tSZXNwb25zZRJICglMaXN0VGFza3MSHC5teW1lZGlhLnYxLkxpc3RUYXNrc1JlcXVlc3QaHS5teW1lZGlhLnYxLkxpc3RUYXNrc1Jlc3BvbnNlEk0KCldhdGNoVGFza3MSHS5teW1lZGlhLnYxLldhdGNoVGFza3NSZXF1ZXN0Gh4ubXltZWRpYS52MS5XYXRjaFRhc2tzUmVzcG9uc2UwARJICglHZXRTdGF0dXMSHC5teW1lZGlhLnYxLkdldFN0YXR1c1JlcXVlc3QaHS5teW1lZGlhLnYxLkdldFN0YXR1c1Jlc3BvbnNlYgZwcm90bzM");
 
 /**
  * @generated from message mymedia.v1.GetStatusRequest
@@ -1215,9 +1215,362 @@ export const CandidatesResponseSchema: GenMessage<CandidatesResponse> = /*@__PUR
   messageDesc(file_mymedia_v1_system, 35);
 
 /**
+ * @generated from message mymedia.v1.PlaybackRequest
+ */
+export type PlaybackRequest = Message<"mymedia.v1.PlaybackRequest"> & {
+  /**
+   * @generated from field: string item_id = 1;
+   */
+  itemId: string;
+
+  /**
+   * @generated from field: string player = 2;
+   */
+  player: string;
+
+  /**
+   * @generated from field: string device = 3;
+   */
+  device: string;
+
+  /**
+   * @generated from field: string mode = 4;
+   */
+  mode: string;
+
+  /**
+   * @generated from field: uint32 audio = 5;
+   */
+  audio: number;
+};
+
+/**
+ * Describes the message mymedia.v1.PlaybackRequest.
+ * Use `create(PlaybackRequestSchema)` to create a new message.
+ */
+export const PlaybackRequestSchema: GenMessage<PlaybackRequest> = /*@__PURE__*/
+  messageDesc(file_mymedia_v1_system, 36);
+
+/**
+ * @generated from message mymedia.v1.PlaybackResponse
+ */
+export type PlaybackResponse = Message<"mymedia.v1.PlaybackResponse"> & {
+  /**
+   * @generated from field: string session = 1;
+   */
+  session: string;
+
+  /**
+   * @generated from field: string url = 2;
+   */
+  url: string;
+
+  /**
+   * @generated from field: string mode = 3;
+   */
+  mode: string;
+
+  /**
+   * @generated from field: string reason = 4;
+   */
+  reason: string;
+
+  /**
+   * @generated from field: double duration = 5;
+   */
+  duration: number;
+
+  /**
+   * @generated from field: double position = 6;
+   */
+  position: number;
+
+  /**
+   * @generated from field: repeated mymedia.v1.Chapter chapters = 7;
+   */
+  chapters: Chapter[];
+
+  /**
+   * @generated from field: repeated string tracks = 8;
+   */
+  tracks: string[];
+
+  /**
+   * @generated from field: double bitrate = 9;
+   */
+  bitrate: number;
+
+  /**
+   * @generated from field: double fps = 10;
+   */
+  fps: number;
+
+  /**
+   * @generated from field: double speed = 11;
+   */
+  speed: number;
+
+  /**
+   * @generated from field: string audio = 12;
+   */
+  audio: string;
+
+  /**
+   * @generated from field: string subtitle = 13;
+   */
+  subtitle: string;
+};
+
+/**
+ * Describes the message mymedia.v1.PlaybackResponse.
+ * Use `create(PlaybackResponseSchema)` to create a new message.
+ */
+export const PlaybackResponseSchema: GenMessage<PlaybackResponse> = /*@__PURE__*/
+  messageDesc(file_mymedia_v1_system, 37);
+
+/**
+ * @generated from message mymedia.v1.Chapter
+ */
+export type Chapter = Message<"mymedia.v1.Chapter"> & {
+  /**
+   * @generated from field: double seconds = 1;
+   */
+  seconds: number;
+
+  /**
+   * @generated from field: string title = 2;
+   */
+  title: string;
+};
+
+/**
+ * Describes the message mymedia.v1.Chapter.
+ * Use `create(ChapterSchema)` to create a new message.
+ */
+export const ChapterSchema: GenMessage<Chapter> = /*@__PURE__*/
+  messageDesc(file_mymedia_v1_system, 38);
+
+/**
+ * @generated from message mymedia.v1.WatchStateRequest
+ */
+export type WatchStateRequest = Message<"mymedia.v1.WatchStateRequest"> & {
+  /**
+   * @generated from field: string action = 1;
+   */
+  action: string;
+
+  /**
+   * @generated from field: string item_id = 2;
+   */
+  itemId: string;
+
+  /**
+   * @generated from field: string session = 3;
+   */
+  session: string;
+
+  /**
+   * @generated from field: uint32 sequence = 4;
+   */
+  sequence: number;
+
+  /**
+   * @generated from field: double position = 5;
+   */
+  position: number;
+
+  /**
+   * @generated from field: double elapsed = 6;
+   */
+  elapsed: number;
+
+  /**
+   * @generated from field: bool watched = 7;
+   */
+  watched: boolean;
+
+  /**
+   * @generated from field: string scope = 8;
+   */
+  scope: string;
+
+  /**
+   * @generated from field: double speed = 9;
+   */
+  speed: number;
+
+  /**
+   * @generated from field: string audio = 10;
+   */
+  audio: string;
+
+  /**
+   * @generated from field: string subtitle = 11;
+   */
+  subtitle: string;
+
+  /**
+   * @generated from field: repeated string sessions = 12;
+   */
+  sessions: string[];
+
+  /**
+   * @generated from field: string after = 13;
+   */
+  after: string;
+};
+
+/**
+ * Describes the message mymedia.v1.WatchStateRequest.
+ * Use `create(WatchStateRequestSchema)` to create a new message.
+ */
+export const WatchStateRequestSchema: GenMessage<WatchStateRequest> = /*@__PURE__*/
+  messageDesc(file_mymedia_v1_system, 39);
+
+/**
+ * @generated from message mymedia.v1.WatchStateResponse
+ */
+export type WatchStateResponse = Message<"mymedia.v1.WatchStateResponse"> & {
+  /**
+   * @generated from field: repeated mymedia.v1.Viewing records = 1;
+   */
+  records: Viewing[];
+
+  /**
+   * @generated from field: string next = 2;
+   */
+  next: string;
+
+  /**
+   * @generated from field: uint32 affected = 3;
+   */
+  affected: number;
+
+  /**
+   * @generated from field: double elapsed = 4;
+   */
+  elapsed: number;
+
+  /**
+   * @generated from field: uint32 count = 5;
+   */
+  count: number;
+
+  /**
+   * @generated from field: string first = 6;
+   */
+  first: string;
+
+  /**
+   * @generated from field: string latest = 7;
+   */
+  latest: string;
+};
+
+/**
+ * Describes the message mymedia.v1.WatchStateResponse.
+ * Use `create(WatchStateResponseSchema)` to create a new message.
+ */
+export const WatchStateResponseSchema: GenMessage<WatchStateResponse> = /*@__PURE__*/
+  messageDesc(file_mymedia_v1_system, 40);
+
+/**
+ * @generated from message mymedia.v1.Viewing
+ */
+export type Viewing = Message<"mymedia.v1.Viewing"> & {
+  /**
+   * @generated from field: string item_id = 1;
+   */
+  itemId: string;
+
+  /**
+   * @generated from field: string session = 2;
+   */
+  session: string;
+
+  /**
+   * @generated from field: string title = 3;
+   */
+  title: string;
+
+  /**
+   * @generated from field: string device = 4;
+   */
+  device: string;
+
+  /**
+   * @generated from field: string started = 5;
+   */
+  started: string;
+
+  /**
+   * @generated from field: string updated = 6;
+   */
+  updated: string;
+
+  /**
+   * @generated from field: double position = 7;
+   */
+  position: number;
+
+  /**
+   * @generated from field: double duration = 8;
+   */
+  duration: number;
+
+  /**
+   * @generated from field: double elapsed = 9;
+   */
+  elapsed: number;
+
+  /**
+   * @generated from field: bool watched = 10;
+   */
+  watched: boolean;
+
+  /**
+   * @generated from field: double speed = 11;
+   */
+  speed: number;
+
+  /**
+   * @generated from field: string audio = 12;
+   */
+  audio: string;
+
+  /**
+   * @generated from field: string subtitle = 13;
+   */
+  subtitle: string;
+};
+
+/**
+ * Describes the message mymedia.v1.Viewing.
+ * Use `create(ViewingSchema)` to create a new message.
+ */
+export const ViewingSchema: GenMessage<Viewing> = /*@__PURE__*/
+  messageDesc(file_mymedia_v1_system, 41);
+
+/**
  * @generated from service mymedia.v1.SystemService
  */
 export const SystemService: GenService<{
+  /**
+   * @generated from rpc mymedia.v1.SystemService.Playback
+   */
+  playback: {
+    methodKind: "unary";
+    input: typeof PlaybackRequestSchema;
+    output: typeof PlaybackResponseSchema;
+  },
+  /**
+   * @generated from rpc mymedia.v1.SystemService.WatchState
+   */
+  watchState: {
+    methodKind: "unary";
+    input: typeof WatchStateRequestSchema;
+    output: typeof WatchStateResponseSchema;
+  },
   /**
    * @generated from rpc mymedia.v1.SystemService.Catalog
    */

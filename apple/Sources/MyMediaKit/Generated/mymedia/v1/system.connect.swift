@@ -12,6 +12,12 @@ import SwiftProtobuf
 internal protocol Mymedia_V1_SystemServiceClientInterface: Sendable {
 
     @available(iOS 13, *)
+    func `playback`(request: Mymedia_V1_PlaybackRequest, headers: Connect.Headers) async -> ResponseMessage<Mymedia_V1_PlaybackResponse>
+
+    @available(iOS 13, *)
+    func `watchState`(request: Mymedia_V1_WatchStateRequest, headers: Connect.Headers) async -> ResponseMessage<Mymedia_V1_WatchStateResponse>
+
+    @available(iOS 13, *)
     func `catalog`(request: Mymedia_V1_CatalogRequest, headers: Connect.Headers) async -> ResponseMessage<Mymedia_V1_CatalogResponse>
 
     @available(iOS 13, *)
@@ -63,6 +69,16 @@ internal final class Mymedia_V1_SystemServiceClient: Mymedia_V1_SystemServiceCli
 
     internal init(client: Connect.ProtocolClientInterface) {
         self.client = client
+    }
+
+    @available(iOS 13, *)
+    internal func `playback`(request: Mymedia_V1_PlaybackRequest, headers: Connect.Headers = [:]) async -> ResponseMessage<Mymedia_V1_PlaybackResponse> {
+        return await self.client.unary(path: "/mymedia.v1.SystemService/Playback", idempotencyLevel: .unknown, request: request, headers: headers)
+    }
+
+    @available(iOS 13, *)
+    internal func `watchState`(request: Mymedia_V1_WatchStateRequest, headers: Connect.Headers = [:]) async -> ResponseMessage<Mymedia_V1_WatchStateResponse> {
+        return await self.client.unary(path: "/mymedia.v1.SystemService/WatchState", idempotencyLevel: .unknown, request: request, headers: headers)
     }
 
     @available(iOS 13, *)

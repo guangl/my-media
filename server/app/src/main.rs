@@ -21,9 +21,11 @@ mod db;
 mod jobs;
 mod metadata;
 mod metrics;
+mod playback;
 mod scanner;
 mod schedule;
 mod services;
+mod viewing;
 struct System {
     pool: OnceLock<db::Db>,
     wake: tokio::sync::Notify,
@@ -96,6 +98,28 @@ impl System {
 }
 #[allow(refining_impl_trait)]
 impl SystemService for System {
+    async fn playback(
+        &self,
+        _: RequestContext,
+        r: ServiceRequest<'_, PlaybackRequest>,
+    ) -> ServiceResult<PlaybackResponse> {
+        Response::ok(playback::start(self.ready().await?, r.to_owned_message()).await?)
+    }
+    async fn watch_state(
+        &self,
+        _: RequestContext,
+        r: ServiceRequest<'_, WatchStateRequest>,
+    ) -> ServiceResult<WatchStateResponse> {
+        let r = r.to_owned_message();
+        if r.action == "close" {
+            playback::close(&r.session);
+            return Response::ok(WatchStateResponse::default());
+        }
+        if r.action == "progress" {
+            playback::touch(&r.session);
+        }
+        Response::ok(viewing::handle(self.ready().await?, r).await?)
+    }
     async fn candidates(
         &self,
         _: RequestContext,
@@ -371,6 +395,7 @@ async fn main() -> std::io::Result<()> {
             "/images/catalog",
             ServeDir::new(db::data().join("images/catalog")),
         )
+        .route("/play/{token}/{resource}", get(playback::deliver))
         .route("/metrics", get(metrics::render))
         .route("/healthz", get(|| async { "ok" }))
         .route_service("/mymedia.v1.SystemService/{method}", rpc)

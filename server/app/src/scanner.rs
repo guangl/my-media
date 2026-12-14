@@ -250,7 +250,7 @@ struct File {
     version: String,
     bytes: u64,
 }
-fn version(m: &std::fs::Metadata) -> String {
+pub fn version(m: &std::fs::Metadata) -> String {
     format!(
         "{}:{}:{}:{}:{}:{}:{}",
         m.dev(),
@@ -611,6 +611,9 @@ pub async fn scan(pool: &db::Db, l: Lease, root: String, tx: watch::Sender<i32>)
     };
     let mut again = false;
     for f in changed {
+        if playback::active() {
+            tokio::time::sleep(Duration::from_millis(150)).await;
+        }
         if downloading
             .iter()
             .any(|p| Path::new(&f.path).starts_with(p))

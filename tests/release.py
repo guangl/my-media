@@ -9,7 +9,7 @@ import docker
 
 client = docker.from_env()
 name = "mymedia-" + secrets.token_hex(6)
-image = "my-media:m2"
+image = "my-media:m3"
 password = secrets.token_hex(20)
 
 
@@ -127,12 +127,48 @@ with ExitStack() as stack:
         return item.get("playable") and item.get("thumbnail", "").endswith(".webp")
 
     eventually(preview_ready, True)
+    item = call("Catalog", {"libraryId": library["id"]})["items"][0]["id"]
+    stream = call("Playback", {"itemId": item, "player": "mpv", "device": "Docker"})
+
+    def read_range():
+        code, data = browser.exec_run(
+            [
+                "node",
+                "--input-type=module",
+                "-e",
+                """const r=await fetch(process.argv[1],{headers:{Range:'bytes=8-63'}});
+            if(r.status!==206)throw Error(String(r.status));
+            process.stdout.write(Buffer.from(await r.arrayBuffer()))""",
+                "http://" + app.name + ":8787" + stream["url"],
+            ]
+        )
+        assert code == 0 and len(data) == 56, data[:150]
+        return data
+
+    before = read_range()
     pg.stop(timeout=4)
     eventually(lambda: call("GetStatus", {})["database"], "unavailable")
     assert call("/healthz") == "ok"
+    assert read_range() == before
     pg.start()
     eventually(lambda: call("GetStatus", {})["database"], "connected")
+    snapshot = {
+        "action": "progress",
+        "session": stream["session"],
+        "sequence": 1,
+        "position": 1,
+        "elapsed": 1,
+        "speed": 1,
+    }
+    assert call("WatchState", snapshot)["affected"] == 1
+    assert not call("WatchState", snapshot).get("affected")
+    assert (
+        call("WatchState", {"action": "resume", "itemId": item})["records"][0][
+            "position"
+        ]
+        == 1
+    )
     assert call("ListTasks", {})["tasks"] == [row]
     print(
-        "Release OK: isolated network, read-only mount, service health, database restart"
+        "Release OK: isolated network, read-only mount, offline Range, database restart, progress replay"
     )

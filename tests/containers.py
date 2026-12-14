@@ -37,6 +37,7 @@ with postgres, redis:
             ) as conn:
                 conn.execute("CREATE DATABASE mymedia_test_ops")
                 conn.execute("CREATE DATABASE mymedia_test_catalog")
+                conn.execute("CREATE DATABASE mymedia_test_playback")
                 if args.browser:
                     conn.execute("CREATE DATABASE mymedia_test_web")
             break
@@ -60,7 +61,7 @@ with postgres, redis:
     )
     assert result.output.strip() == b"OK"
     readonly = cache.replace("redis://", f"redis://probe:{password}@")
-    for name in ["operations", "m2", "outbox", "m1"] + (
+    for name in ["operations", "m2", "m3", "outbox", "m1"] + (
         ["browser"] if args.browser else []
     ):
         env = dict(
@@ -71,6 +72,8 @@ with postgres, redis:
                 if name == "operations"
                 else "/mymedia_test_catalog"
                 if name == "m2"
+                else "/mymedia_test_playback"
+                if name == "m3"
                 else "/mymedia_test_web"
                 if name == "browser"
                 else "/mymedia_test"

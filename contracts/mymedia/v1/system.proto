@@ -2,6 +2,8 @@ syntax = "proto3";
 package mymedia.v1;
 
 service SystemService {
+  rpc Playback(PlaybackRequest) returns (PlaybackResponse);
+  rpc WatchState(WatchStateRequest) returns (WatchStateResponse);
   rpc Catalog(CatalogRequest) returns (CatalogResponse);
   rpc ChangeItems(ChangeItemsRequest) returns (ChangeItemsResponse);
   rpc ScanRules(ScanRulesRequest) returns (ScanRulesResponse);
@@ -221,3 +223,69 @@ message Candidate {
   string media_type = 7;
 }
 message CandidatesResponse { repeated Candidate matches = 1; }
+
+message PlaybackRequest {
+  string item_id = 1;
+  string player = 2;
+  string device = 3;
+  string mode = 4;
+  uint32 audio = 5;
+}
+message PlaybackResponse {
+  string session = 1;
+  string url = 2;
+  string mode = 3;
+  string reason = 4;
+  double duration = 5;
+  double position = 6;
+  repeated Chapter chapters = 7;
+  repeated string tracks = 8;
+  double bitrate = 9;
+  double fps = 10;
+  double speed = 11;
+  string audio = 12;
+  string subtitle = 13;
+}
+message Chapter {
+  double seconds = 1;
+  string title = 2;
+}
+message WatchStateRequest {
+  string action = 1;
+  string item_id = 2;
+  string session = 3;
+  uint32 sequence = 4;
+  double position = 5;
+  double elapsed = 6;
+  bool watched = 7;
+  string scope = 8;
+  double speed = 9;
+  string audio = 10;
+  string subtitle = 11;
+  repeated string sessions = 12;
+  string after = 13;
+}
+message WatchStateResponse {
+  repeated Viewing records = 1;
+  string next = 2;
+  uint32 affected = 3;
+  double elapsed = 4;
+  uint32 count = 5;
+  string first = 6;
+  string latest = 7;
+}
+message Viewing {
+  string item_id = 1;
+  string session = 2;
+  string title = 3;
+  string device = 4;
+  string started = 5;
+  string updated = 6;
+  double position = 7;
+  double duration = 8;
+  double elapsed = 9;
+  bool watched = 10;
+  double speed = 11;
+  string audio = 12;
+  string subtitle = 13;
+}

@@ -7,7 +7,7 @@ use diesel_async::{AsyncConnection, SimpleAsyncConnection};
 use std::path::PathBuf;
 use tokio::io::AsyncWriteExt;
 
-pub const CURRENT: i32 = 5;
+pub const CURRENT: i32 = 6;
 pub type Db = Pool<AsyncPgConnection>;
 pub type Conn = diesel_async::pooled_connection::bb8::PooledConnection<'static, AsyncPgConnection>;
 pub type Result<T> = std::result::Result<T, ConnectError>;
@@ -140,6 +140,9 @@ async fn initialize(c: &mut AsyncPgConnection, req: Option<&ConfigureRequest>) -
         }
         if v<5 {
             conn.batch_execute(include_str!("../../migrations/0005_catalog.sql")).await?;
+        }
+        if v<6 {
+            conn.batch_execute(include_str!("../../migrations/0006_playback.sql")).await?;
         }
         settings(conn).await.map_err(|_|diesel::result::Error::RollbackTransaction)?;
         Ok(())

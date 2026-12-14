@@ -597,7 +597,7 @@ pub async fn worker(system: Arc<System>) {
         let delay = if let Ok(pool) = system.ready().await
             && matches!(refresh(pool).await, Ok(true))
         {
-            100
+            if playback::active() { 2000 } else { 100 }
         } else {
             1500
         };

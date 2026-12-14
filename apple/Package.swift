@@ -10,9 +10,11 @@ let package = Package(
     .package(url: "https://github.com/apple/swift-protobuf.git", exact: "1.43.0"),
   ],
   targets: [
+    .target(name: "PlayerBridge"),
     .target(
       name: "MyMediaKit",
       dependencies: [
+        .target(name: "PlayerBridge", condition: .when(platforms: [.macOS])),
         .product(name: "Connect", package: "connect-swift"),
         .product(name: "SwiftProtobuf", package: "swift-protobuf"),
       ]),
