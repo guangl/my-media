@@ -83,7 +83,7 @@ export function Tasks({
       {offline && <p className="warn">无法获取最新状态，正在重连。请检查配置及数据库连接。</p>}
       {id && (
         <section className="panel">
-          <StackDetail task={selected} />
+          {tasks ? <StackDetail task={selected} /> : <p>正在读取任务详情…</p>}
           <Group mt="md">
             <Link to="/tasks" search={{ status, id: "" }}>
               返回列表
