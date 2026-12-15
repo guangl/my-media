@@ -34,7 +34,7 @@ struct Versions: Decodable {
     }
     var query = [
       URLQueryItem(name: "item", value: item), URLQueryItem(name: "device", value: device),
-      URLQueryItem(name: "maxMbps", value: String(rate)),
+      URLQueryItem(name: "maxMbps", value: String(max(0, rate))),
     ]
     #if os(iOS)
       query.append(URLQueryItem(name: "codecs", value: "h264,hevc,av1"))
@@ -75,7 +75,8 @@ struct VersionSelector: View {
   let library: String
   let clip: Clip
   @Binding var selected: Clip?
-  @AppStorage("versionRate") private var rate = 0
+  @AppStorage("versionRate") private var rate = -1
+  @State private var automaticLimit: Int?
   @State private var report: Versions?
   @State private var busy = false
   @State private var failed = false
@@ -85,8 +86,16 @@ struct VersionSelector: View {
     if let report, report.versions.count > 1 {
       DisclosureGroup("同剪辑版本 · \(report.versions.count)") {
         Picker("本机局域网码率上限", selection: $rate) {
+          Text("自动测速").tag(-1)
           Text("不限").tag(0)
           ForEach([10, 25, 50, 100], id: \.self) { Text("\($0) Mbps").tag($0) }
+        }
+        if rate == -1 {
+          if let limit = automaticLimit {
+            Text("按近期测速留出余量，推荐上限 \(limit) Mbps").font(.caption)
+          } else {
+            Text("暂无测速结果，按设备能力推荐").font(.caption)
+          }
         }
         ForEach(report.versions) { file in
           VStack(alignment: .leading) {
@@ -118,8 +127,21 @@ struct VersionSelector: View {
     report = nil
     let anchor = clip.id
     do {
-      let value = try await Versions.read(
+      var value = try await Versions.read(
         client.address, library: library, item: anchor, rate: rate)
+      try Task.checkCancellation()
+      automaticLimit = nil
+      if rate == -1, value.versions.filter(\.playable).count > 1,
+        let limit = await NetworkSample.shared.limit(client.address)
+      {
+        try Task.checkCancellation()
+        if let measured = try? await Versions.read(
+          client.address, library: library, item: anchor, rate: limit)
+        {
+          automaticLimit = limit
+          value = measured
+        }
+      }
       try Task.checkCancellation()
       report = value
       if selected == nil, let id = value.recommended, id != anchor { await select(id) }

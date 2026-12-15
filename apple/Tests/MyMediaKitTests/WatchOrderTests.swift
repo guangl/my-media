@@ -176,7 +176,10 @@ import Testing
     let client = PlaybackClient(address: address)
     let clip = try #require(try await client.clips([id]).first)
     let library = clip.libraryID
-    let report = try await Versions.read(address, library: library, item: id, rate: 0)
+    let speed = await NetworkSample.shared.limit(address)
+    #expect((speed ?? 0) > 0)
+    #expect(await NetworkSample.shared.limit(address) == speed)
+    let report = try await Versions.read(address, library: library, item: id, rate: -1)
     let file = try #require(report.versions.first { $0.id == id })
     try await Versions.prefer(file, at: address, library: library, rate: 0, clear: false)
     let updated = try await Versions.read(address, library: library, item: id, rate: 0)
@@ -193,3 +196,11 @@ import Testing
     } catch URLError.badServerResponse {}
   }
 #endif
+
+@Test func networkSampleReservesHeadroom() async {
+  #expect(NetworkSample.budget(seconds: 0.1) == 62)
+  #expect(NetworkSample.budget(seconds: 0.000001) == 1000)
+  #expect(NetworkSample.budget(seconds: 0) == nil)
+  #expect(NetworkSample.budget(seconds: .nan) == nil)
+  #expect(await NetworkSample.shared.limit("file:///offline") == nil)
+}

@@ -38,6 +38,7 @@ pub(super) fn routes(system: Arc<System>) -> Router {
             "/manage/collections/{lib}",
             get(collections_list).post(edit_collection),
         )
+        .route("/api/network-sample", get(network_sample))
         .route("/manage/playback", get(playing))
         .route("/manage/playback/{session}/stop", axum::routing::post(stop))
         .route("/manage/library/{library}", get(library).post(modify))
@@ -49,6 +50,20 @@ pub(super) fn routes(system: Arc<System>) -> Router {
         .route("/manage/summary", get(summary))
         .route("/manage/episodes/{library}", get(episodes).post(correct))
         .with_state(system)
+}
+
+// Measure the LAN before choosing a version, without creating a playback
+// session or reading user media. All callers share one immutable buffer.
+async fn network_sample() -> impl IntoResponse {
+    static SAMPLE: &[u8] = &[0; 1024 * 1024];
+    (
+        [
+            (header::CACHE_CONTROL, "private, no-store, no-transform"),
+            (header::CONTENT_TYPE, "application/octet-stream"),
+            (header::CONTENT_ENCODING, "identity"),
+        ],
+        SAMPLE,
+    )
 }
 
 async fn release() -> impl IntoResponse {

@@ -28,6 +28,10 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
             str(area / (label + ".mp4")),
         ], check=True)
     with server(root, 1) as api:
+        with urlopen(api.base + "/api/network-sample", timeout=3) as sample:
+            assert sample.headers["Content-Encoding"] == "identity"
+            assert "no-store" in sample.headers["Cache-Control"]
+            assert sample.read() == bytes(1 << 20)
         api("Configure", dict(apply=True, serverName="版本", cacheGib=1))
         lib = api("CreateLibrary", dict(name="电影", kind="movie", roots=[str(area)],
                                          provider="local", language="zh-CN"))["id"]
@@ -209,7 +213,8 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
         assert api("WatchState", dict(mark, offlineStarted=0, watched=False))["affected"] == 1
         assert not api("WatchState", mark).get("affected")
         if os.getenv("MYMEDIA_TEST_APPLE_ORDER"):
-            subprocess.run(["swift", "test", "--disable-automatic-resolution",
+            subprocess.run(["xcrun", "swift", "test", "--disable-automatic-resolution",
+                            *(["--enable-code-coverage", "--skip-build"] if os.getenv("MYMEDIA_APPLE_COVERAGE") else []),
                             "--filter", "watchOrderAndThemesAgainstIsolatedNASFixture"],
                            cwd="apple", check=True,
                            env=dict(os.environ, MYMEDIA_WATCH_BASE=api.base, MYMEDIA_WATCH_ID=first))
