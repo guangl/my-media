@@ -1,0 +1,327 @@
+"""Loopback direct-play test. Needs PyAV, psutil, psycopg, FFmpeg and an empty test DB."""
+
+import argparse
+import json
+import math
+import shutil
+import subprocess
+import time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from threading import Event
+from urllib.request import Request, urlopen
+
+import av
+import psutil
+import psycopg
+from harness import server, url, wait_for
+
+
+def web(address, body=None):
+    request = Request(
+        address,
+        None if body is None else json.dumps(body).encode(),
+        {"Content-Type": "application/json"},
+    )
+    with urlopen(request, timeout=20) as response:
+        return json.load(response)
+
+
+def until(condition, timeout=15):
+    start = time.monotonic()
+    while not condition():
+        if time.monotonic() - start > timeout:
+            raise TimeoutError(condition)
+        time.sleep(0.05)
+    return round(time.monotonic() - start, 3)
+
+
+def stats(values):
+    ordered = sorted(values)
+    return {
+        name: round(1000 * ordered[math.ceil(len(values) * p) - 1], 2)
+        for name, p in (("p50", 0.5), ("p95", 0.95), ("p99", 0.99))
+    }
+
+
+def run(root, samples, seconds):
+    media = root / "media"
+    films, batch = media / "films", media / "batch"
+    films.mkdir(parents=True)
+    batch.mkdir()
+    video = films / "Load.2025.mp4"
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=size=640x360:rate=24",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440",
+            "-t",
+            "45",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "ultrafast",
+            "-threads",
+            "2",
+            "-g",
+            "24",
+            "-c:a",
+            "aac",
+            "-movflags",
+            "+faststart",
+            str(video),
+        ],
+        check=True,
+    )
+    small = root / "small.mp4"
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-v",
+            "error",
+            "-i",
+            str(video),
+            "-t",
+            "1",
+            "-c",
+            "copy",
+            str(small),
+        ],
+        check=True,
+    )
+    with server(root, 1) as api:
+        (proc,) = psutil.Process().children()
+        api("Configure", {"apply": True, "serverName": "Load", "cacheGib": 1})
+
+        def library(path):
+            return api(
+                "CreateLibrary",
+                {
+                    "name": path.name,
+                    "roots": [str(path)],
+                    "kind": "movie",
+                    "language": "zh-CN",
+                },
+            )["id"]
+
+        def scan(lib):
+            task = api("ManageTask", {"action": "scan", "id": lib})["id"]
+            wait_for(api, "completed", task)
+
+        lib = library(films)
+        ingest = library(batch)
+        scan(lib)
+        (item,) = api("Catalog", {"libraryId": lib})["items"]
+        deep = api.base + "/manage/deep/" + lib
+        digest = api.base + "/manage/duplicates/" + lib
+        live = api.base + "/manage/playback"
+
+        def play(download=False):
+            return api(
+                "Playback",
+                {
+                    "itemId": item["id"],
+                    "player": "apple",
+                    "mode": "direct",
+                    "device": "Load",
+                    "download": download,
+                },
+            )
+
+        def close(session):
+            api("WatchState", {"action": "close", "session": session["session"]})
+
+        def observe(label):
+            starts, seeks, progress = [], [], []
+            start = time.monotonic()
+            for i in range(samples):
+                begin = time.monotonic()
+                session = play()
+                try:
+                    with av.open(api.base + session["url"], timeout=8) as stream:
+                        frame = next(stream.decode(video=0))
+                        assert frame.time < 0.1
+                        starts.append(time.monotonic() - begin)
+                        target = 2.5 + (i * 17) % 41
+                        begin = time.monotonic()
+                        stream.seek(int(target * av.time_base))
+                        frame = next(
+                            f for f in stream.decode(video=0) if f.time >= target
+                        )
+                        assert frame.time - target < 0.05
+                        seeks.append(time.monotonic() - begin)
+                        begin = time.monotonic()
+                        api(
+                            "WatchState",
+                            {
+                                "action": "progress",
+                                "session": session["session"],
+                                "position": target,
+                                "elapsed": 1,
+                                "sequence": 1,
+                            },
+                        )
+                        progress.append(time.monotonic() - begin)
+                finally:
+                    close(session)
+                time.sleep(
+                    max(0, start + seconds * (i + 1) / samples - time.monotonic())
+                )
+            return {
+                "phase": label,
+                "samples": samples,
+                "elapsed": round(time.monotonic() - start, 3),
+                "start_ms": stats(starts),
+                "seek_ms": stats(seeks),
+                "progress_ms": stats(progress),
+            }
+
+        def steady(stop):
+            frames = late = 0
+            worst = 0
+            session = play()
+            try:
+                while not stop.is_set():
+                    with av.open(api.base + session["url"], timeout=8) as stream:
+                        base = None
+                        for frame in stream.decode(video=0):
+                            if stop.is_set():
+                                break
+                            if base is None:
+                                base = time.monotonic() - frame.time
+                            delta = time.monotonic() - base - frame.time
+                            worst = max(worst, delta)
+                            late += delta > 0.25
+                            frames += 1
+                            stop.wait(max(0, -delta))
+            finally:
+                close(session)
+            return {
+                "frames": frames,
+                "late250ms": late,
+                "worst_ms": round(worst * 1000, 2),
+            }
+
+        def downloads(stop):
+            session = play(True)
+            size = 0
+            try:
+                while not stop.is_set():
+                    with (
+                        urlopen(api.base + session["url"], timeout=8) as reply,
+                        video.open("rb") as src,
+                    ):
+                        while not stop.is_set() and (block := reply.read(262144)):
+                            assert block == src.read(len(block))
+                            size += len(block)
+                            stop.wait(0.05)
+            finally:
+                close(session)
+            return {"download_bytes": size}
+
+        def hashes(stop):
+            count = 0
+            with psycopg.connect(url, autocommit=True) as conn:
+                while not stop.is_set():
+                    assert not web(digest, {})["done"]
+                    count += 1
+                    # Reverify only the generated test clip, bounding disk space.
+                    conn.execute(
+                        "DELETE FROM mymedia.file_digest WHERE item_id=%s",
+                        (item["id"],),
+                    )
+                    stop.wait(0.05)
+            return {"hashes": count}
+
+        def scans(stop):
+            count = 0
+            while not stop.is_set():
+                for i in range(12):
+                    shutil.copyfile(small, batch / f"Batch.{i:02}.mp4")
+                scan(ingest)
+                count += 1
+            return {"scans": count}
+
+        def status():
+            return web(deep)[0]["status"]
+
+        def helpers():
+            return [c for c in proc.children(recursive=True) if c.is_running()]
+
+        print(json.dumps({"clip_bytes": video.stat().st_size}), flush=True)
+        for pressure in (False, True):
+            if pressure:
+                (item,) = api("Catalog", {"libraryId": lib})["items"]
+                web(
+                    deep,
+                    {"item": item["id"], "revision": int(item["revision"]), "delay": 0},
+                )
+                until(
+                    lambda: (
+                        status() == "running"
+                        and any(c.name() == "ffmpeg" for c in helpers())
+                    )
+                )
+            stop = Event()
+            with ThreadPoolExecutor(6) as pool:
+                begin = time.monotonic()
+                jobs = [pool.submit(steady, stop)]
+                if pressure:
+                    jobs.extend(
+                        pool.submit(work, stop) for work in (downloads, hashes, scans)
+                    )
+                    pause = pool.submit(until, lambda: status() == "queued")
+                try:
+                    # Measure playback after the background streams have opened.
+                    until(lambda n=2 if pressure else 1: len(web(live)) >= n)
+                    result = observe("mixed" if pressure else "baseline")
+                    if pressure:
+                        result["yield_s"] = pause.result()
+                        assert status() == "queued"
+                finally:
+                    stop.set()
+                if pressure:
+                    resume = pool.submit(until, lambda: status() == "running")
+                for job in jobs:
+                    result.update(job.result())
+                assert not web(live)
+                if pressure:
+                    assert (
+                        min(result[k] for k in ("hashes", "scans", "download_bytes"))
+                        > 0
+                    )
+                    result["resume_s"] = resume.result()
+                    result["finish_s"] = until(lambda: status() == "done", 50)
+                result["cleanup_s"] = until(lambda: not helpers())
+                result["rss_mib"] = round(proc.memory_info().rss / 2**20, 1)
+                result["total_s"] = round(time.monotonic() - begin, 3)
+                print(json.dumps(result), flush=True)
+        assert not web(live) and not helpers()
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--samples", type=int, default=30)
+    parser.add_argument(
+        "--seconds", type=float, default=10, help="Minimum seconds per phase"
+    )
+    args = parser.parse_args()
+    if args.samples < 1 or not math.isfinite(args.seconds) or args.seconds < 4:
+        parser.error("Need at least one sample and four seconds per phase")
+    with psycopg.connect(url) as db, TemporaryDirectory() as tmp:
+        if (
+            not __debug__
+            or not db.info.dbname.startswith("mymedia_test")
+            or db.execute("SELECT to_regclass('mymedia.library')").fetchone()[0]
+        ):
+            raise RuntimeError("Expected empty disposable mymedia_test database")
+        run(Path(tmp).resolve(), args.samples, args.seconds)
