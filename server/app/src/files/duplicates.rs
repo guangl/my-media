@@ -11,6 +11,7 @@ use diesel_async::RunQueryDsl;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
+    collections::{BTreeSet, HashMap},
     fs::OpenOptions,
     os::unix::fs::{MetadataExt, OpenOptionsExt},
     path::Path,
@@ -30,7 +31,57 @@ pub(crate) async fn report(c: &mut db::Conn, id: &str, page: Page) -> Result<Val
         .get_result::<Data>(c)
         .await
         .map_err(offline)?;
-    serde_json::from_str(&row.data).map_err(offline)
+    let mut report: Value = serde_json::from_str(&row.data).map_err(offline)?;
+    if let Some(groups) = report["groups"].as_array_mut() {
+        for group in groups {
+            if let Some(files) = group["files"].as_array_mut() {
+                compare_tracks(files);
+            }
+        }
+    }
+    Ok(report)
+}
+
+// Group-local evidence only. A digest covers the container but not external
+// subtitles. Absence of a label never guarantees that a track is redundant.
+pub(super) fn compare_tracks(files: &mut [Value]) {
+    let inventories: Vec<_> = files
+        .iter()
+        .map(|file| {
+            let info = &file["info"];
+            let mut labels = BTreeSet::new();
+            if let Some(tracks) = info["trackLabels"].as_array() {
+                labels.extend(tracks.iter().filter_map(Value::as_str).map(str::to_owned));
+            }
+            if let Some(lang) = info["sidecar"].as_str() {
+                labels.insert(
+                    match lang {
+                        "yes" => "外挂中文字幕",
+                        "no" => "外挂非中文字幕",
+                        _ => "外挂字幕（语言未知）",
+                    }
+                    .to_owned(),
+                );
+            }
+            labels
+        })
+        .collect();
+    let mut counts = HashMap::new();
+    for label in inventories.iter().flatten() {
+        *counts.entry(label).or_insert(0usize) += 1;
+    }
+    for (file, labels) in files.iter_mut().zip(&inventories) {
+        let mut warnings = Vec::new();
+        if !file["info"]["trackLabels"].is_array() {
+            warnings.push("缺少轨道明细，请先核对原文件".to_owned());
+        }
+        for label in labels {
+            if counts[label] == 1 {
+                warnings.push(format!("本组仅此文件标有{label}"));
+            }
+        }
+        file["warnings"] = json!(warnings);
+    }
 }
 
 #[derive(Deserialize)]

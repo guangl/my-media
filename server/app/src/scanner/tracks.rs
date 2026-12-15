@@ -42,6 +42,27 @@ pub(super) fn describe(tracks: &[Value], duration: f64) -> Value {
         .collect();
     let mut info =
         json!({"audio":audio,"mandarin":language(tracks,true),"chinese":language(tracks,false)});
+    let labels: Vec<_> = tracks
+        .iter()
+        .filter_map(|track| {
+            let kind = match track["codec_type"].as_str()? {
+                "audio" => "音轨",
+                "subtitle" => "内封字幕",
+                _ => return None,
+            };
+            let codec = track["codec_name"].as_str().unwrap_or("未知编码");
+            let tags = &track["tags"];
+            let mut label = format!("{kind} {codec}");
+            for tag in ["language", "title"] {
+                if let Some(value) = tags[tag].as_str().map(str::trim).filter(|v| !v.is_empty()) {
+                    label.push(' ');
+                    label.extend(value.chars().filter(|c| !c.is_control()).take(64));
+                }
+            }
+            Some(label)
+        })
+        .collect();
+    info["trackLabels"] = json!(labels);
     if duration.is_finite() && duration > 0. {
         info["duration"] = json!(duration);
     }

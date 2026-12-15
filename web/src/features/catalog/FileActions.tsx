@@ -147,6 +147,11 @@ export function FileActions({
                 总计 {plan.bytes.toLocaleString()} 字节
                 {remove && " · 预计可释放 " + plan.reclaimable.toLocaleString() + " 字节"}
               </p>
+              {remove && (
+                <small>
+                  按单链接文件的逻辑大小估算。快照、共享块和稀疏文件可能影响实际释放空间。
+                </small>
+              )}
               {plan.files.map((f) => (
                 <article key={f.path}>
                   <p>{paths(f)}</p>
