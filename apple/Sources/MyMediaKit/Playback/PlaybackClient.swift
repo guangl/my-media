@@ -195,9 +195,10 @@ struct BufferPolicy {
   var speed: Double
   var bitrate: Double
   var throughput: Double
+  var forwardMiB: Int { limitMiB * 8 / 10 }
   var forwardSeconds: Double {
     let demand = max(1, bitrate * speed)
-    let budget = Double(limitMiB) * 1_048_576 * 8 * 0.8 / max(1, bitrate)
+    let budget = Double(forwardMiB) * 1_048_576 * 8 / max(1, bitrate)
     return min(budget, (throughput > 0 && throughput < demand * 1.3 ? 45 : 18) * speed)
   }
   func diagnosis(waiting: Bool, offline: Bool, buffer: Double, reachable: Bool?) -> String? {
@@ -216,7 +217,7 @@ struct BufferPolicy {
 
   func canPreload(remaining: Double, buffer: Double) -> Bool {
     remaining > 1 && remaining < 30 && buffer + 0.25 >= min(remaining, 8 * speed)
-      && (buffer + 0.25 >= remaining || throughput > bitrate * speed * 1.5)
+      && (buffer + 0.25 >= remaining || (bitrate > 0 && throughput > bitrate * speed * 1.5))
   }
 }
 

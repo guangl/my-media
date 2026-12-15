@@ -103,7 +103,7 @@ struct PlayerScreen: View {
           HStack {
             Spacer()
             Button(title, systemImage: "forward.end.fill") {
-              player.seek(marker.end)
+              player.skipCurrentMarker()
             }
             .buttonStyle(.borderedProminent).tint(.black.opacity(0.72))
           }
@@ -365,8 +365,8 @@ extension PlayerScreen {
           return
         }
       }
-      if Date().timeIntervalSince(last) > 1 && ["next", "loop"].contains(repeatMode) {
-        model.prefetch(neighbor(1))
+      if Date().timeIntervalSince(last) > 1 {
+        model.prefetch(["next", "loop"].contains(repeatMode) ? neighbor(1) : nil)
         last = Date()
       }
       do { try await Task.sleep(for: .milliseconds(model.paused ? 60 : 16)) } catch { return }

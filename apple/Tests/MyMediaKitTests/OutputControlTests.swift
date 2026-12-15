@@ -355,3 +355,30 @@
     await client.close(info.session)
   }
 #endif
+
+#if os(macOS)
+  @Test @MainActor func libmpvCacheRespectsByteLimitsAsThroughputChanges() throws {
+    guard let player = MPV(muted: true) else { return }
+    let model = PlayerModel(client: PlaybackClient(address: "file:///invalid"), downloads: nil)
+    var info = SessionInfo()
+    info.bitrate = 8_000_000
+    model.info = info
+    model.limit = 32
+    model.mpv = player
+    for mode in ["memory", "disk", "hybrid"] {
+      model.cache = mode
+      for (mbps, speed, target) in [(40, 1.0, 18.0), (6, 1.0, 26.2144), (40, 0.5, 9.0)] {
+        model.throughput = Double(mbps) * 1_000_000
+        model.setRate(speed)
+        model.configureMPV(player)
+        let forward = player.number("demuxer-max-bytes")
+        let back = player.number("demuxer-max-back-bytes")
+        #expect(forward == 25 * 1_048_576)
+        #expect(back == Double(mode == "disk" ? 1 : 6) * 1_048_576)
+        #expect(forward + back <= 32 * 1_048_576)
+        #expect(player.text("cache-on-disk") == (mode == "memory" ? "no" : "yes"))
+        #expect(abs(player.number("cache-secs") - target) < 0.001)
+      }
+    }
+  }
+#endif

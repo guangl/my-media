@@ -184,9 +184,9 @@ final class PlayerModel {
     updatePauseOutput()
   }
 
-  func seek(_ value: Double) {
+  func seek(_ value: Double, fromMarker: Bool = false) {
     retries = PlaybackRetries()
-    skips.userSeek(value)
+    if !fromMarker { skips.userSeek(value) }
     move(to: value)
   }
 

@@ -226,6 +226,15 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp, T
             output = (area / "Speech.mymedia.zh.srt").read_text()
             assert output.count("翻译样例") == 2 and "00:00:01,250 --> 00:00:02,500" in output
         assert "转写翻译" in jobs["Speech"]["detail"]
+        if os.getenv("MYMEDIA_TEST_MAC") == "1":
+            subprocess.run(
+                ["swift", "test", "--disable-automatic-resolution", "--filter",
+                 "playOriginalCaptionsAfterTranslationFailure"],
+                cwd=Path(__file__).resolve().parents[1] / "apple",
+                env=dict(os.environ, MYMEDIA_PLAYBACK_URL=api.base,
+                         MYMEDIA_FAILED_TRANSLATION=items()["Failure"]["id"]),
+                check=True,
+            )
         (inbox / "Failure.mp4.zh.srt").write_text(chinese)
         if os.environ.get("MYMEDIA_TEST_BROWSER"):
             from playwright.sync_api import sync_playwright

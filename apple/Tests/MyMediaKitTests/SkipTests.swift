@@ -102,3 +102,94 @@ private func skipReport() throws -> EpisodeSkips {
   row.skipSnapshot = Data([255])
   #expect(row.offlineSkips(duration: 120) == nil)
 }
+
+#if os(macOS)
+  @Test(.enabled(if: ProcessInfo.processInfo.environment["MYMEDIA_SKIP_ITEMS"] != nil))
+  @MainActor func chapterPolicyFromServerControlsMacPlayback() async throws {
+    let env = ProcessInfo.processInfo.environment
+    let client = PlaybackClient(address: try #require(env["MYMEDIA_PLAYBACK_URL"]))
+    let items = try #require(env["MYMEDIA_SKIP_ITEMS"]).split(separator: ",")
+    try #require(items.count == 2)
+    for (index, item) in items.enumerated() {
+      var clip = Clip()
+      clip.id = String(item)
+      clip.episode = String(index + 1)
+      let info = try await client.start(clip.id, engine: "mpv")
+      let report = try await client.episodeSkips(clip, duration: info.duration)
+      let plan = try #require(report)
+      let actions =
+        env["MYMEDIA_SKIP_POLICY"] == "manual"
+        ? ["manual", "off", "manual", "manual"]
+        : ["manual", index == 0 ? "off" : "auto", index == 0 ? "off" : "auto", "manual"]
+      #expect(plan.segments.map(\.action) == actions)
+      try await exerciseChapters(client, info, plan)
+      await client.close(info.session)
+    }
+  }
+
+  @MainActor private func exerciseChapters(
+    _ client: PlaybackClient, _ info: SessionInfo, _ plan: EpisodeSkips
+  ) async throws {
+    let player = try #require(MPV(muted: true))
+    let model = PlayerModel(client: client, downloads: nil)
+    model.info = info
+    model.mpv = player
+    model.skips.plan = plan
+    player.set("pause", "yes")
+    try player.load(client.mediaURL(info), start: 0)
+    try await waitForFrame(player, at: 0)
+    for marker in plan.segments {
+      let position = marker.start + 0.5
+      player.seek(position)
+      try await waitForFrame(player, at: position)
+      model.current = player.number("time-pos")
+      let automatic = model.playbackTarget(ready: true, done: false)
+      if marker.action == "off" {
+        #expect(model.skipMarker == nil && automatic == nil)
+        continue
+      }
+      if marker.action == "manual" {
+        #expect(automatic == nil)
+        let button = try #require(model.skipMarker)
+        #expect(button.title == marker.title && button.kind == marker.kind)
+        // The preview ends at EOF. Leave the player paused on its prompt.
+        if marker.kind == "preview" { continue }
+        model.skipCurrentMarker()
+      } else {
+        #expect(automatic == marker.end)
+        player.seek(try #require(automatic))
+      }
+      try await waitForFrame(player, at: marker.end)
+      if marker.kind == "ed" {
+        model.current = player.number("time-pos")
+        #expect(model.skipMarker == nil && model.current < 10)
+      }
+    }
+  }
+
+  @MainActor private func waitForFrame(_ player: MPV, at seconds: Double) async throws {
+    var rendered = false
+    for _ in 0..<250 {
+      if player.frame() != nil { rendered = true }
+      if rendered, abs(player.number("time-pos") - seconds) < 0.05 { return }
+      try await Task.sleep(for: .milliseconds(20))
+    }
+    Issue.record("Requested \(seconds), got \(player.number("time-pos"))")
+    throw URLError(.timedOut)
+  }
+#endif
+
+@Test @MainActor func manualRecapDoesNotSuppressAdjacentAutomaticOpening() throws {
+  let model = PlayerModel(client: PlaybackClient(address: "file:///invalid"), downloads: nil)
+  var info = SessionInfo()
+  info.duration = 120
+  model.info = info
+  model.skips.plan = try skipReport()
+  model.current = 5
+  model.skipCurrentMarker()
+  #expect(model.current == 10)
+  #expect(model.playbackTarget(ready: true, done: false) == 30)
+  model.current = 55
+  model.skipCurrentMarker()
+  #expect(model.current == 55)
+}

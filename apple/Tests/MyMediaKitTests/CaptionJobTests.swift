@@ -37,3 +37,29 @@ import Testing
   #expect(state.available == "在线搜索、翻译、语音转写")
   #expect(state.jobs.map(\.message) == ["已排队", "文件已替换，请重新核实"])
 }
+
+#if os(macOS)
+  @Test(.enabled(if: ProcessInfo.processInfo.environment["MYMEDIA_FAILED_TRANSLATION"] != nil))
+  @MainActor func playOriginalCaptionsAfterTranslationFailure() async throws {
+    let env = ProcessInfo.processInfo.environment
+    let client = PlaybackClient(address: try #require(env["MYMEDIA_PLAYBACK_URL"]))
+    let id = try #require(env["MYMEDIA_FAILED_TRANSLATION"])
+    let info = try await client.start(id, engine: "mpv")
+    try #require(info.sidecars == ["Failure.en.srt"])
+    let original = try await info.loadSidecar(0, client: client)
+    let player = try #require(MPV(muted: true))
+    try player.load(client.mediaURL(info), start: 1)
+    var frames = 0
+    for _ in 0..<250 {
+      if player.frame() != nil { frames += 1 }
+      let time = player.number("time-pos")
+      if frames >= 2, time >= 1.1 {
+        #expect(original.text(at: time) == "fail")
+        break
+      }
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    #expect(frames >= 2 && player.number("time-pos") >= 1.1)
+    await client.close(info.session)
+  }
+#endif

@@ -4,7 +4,7 @@ extension PlayerModel {
   var actualSpeed: Double { temporary ? 2 : speed }
   var policy: BufferPolicy {
     BufferPolicy(
-      limitMiB: limit, speed: actualSpeed, bitrate: info?.bitrate ?? 0, throughput: throughput)
+      limitMiB: cap, speed: actualSpeed, bitrate: info?.bitrate ?? 0, throughput: throughput)
   }
 
   var effectiveRate: Float { paused ? 0 : Float(actualSpeed) }
@@ -76,7 +76,7 @@ extension PlayerModel {
       mpv.set("demuxer-cache-dir", URL.cachesDirectory.path)
       mpv.set("demuxer-cache-unlink-files", "immediate")
       mpv.set("cache-on-disk", cache == "memory" ? "no" : "yes")
-      mpv.set("demuxer-max-bytes", "\(cap*8/10)MiB")
+      mpv.set("demuxer-max-bytes", "\(policy.forwardMiB)MiB")
       mpv.set("demuxer-max-back-bytes", "\(cache=="disk" ? 1 : cap/5)MiB")
       mpv.set("cache-secs", String(policy.forwardSeconds))
       mpv.set("speed", String(actualSpeed))
