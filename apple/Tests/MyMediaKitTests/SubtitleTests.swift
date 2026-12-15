@@ -224,8 +224,10 @@ func livePlaybackOnlineSidecar() async throws {
 #endif
 
 #if os(macOS)
-  @Test(.enabled(if: ProcessInfo.processInfo.environment["MYMEDIA_BLACK_CLIP"] != nil))
-  @MainActor func movingAssTextChangesSidesAndDisappears() async throws {
+  @Test(
+    .enabled(if: ProcessInfo.processInfo.environment["MYMEDIA_BLACK_CLIP"] != nil),
+    arguments: [true, false])
+  @MainActor func movingAssTextChangesSidesAndDisappears(paused: Bool) async throws {
     let path = try #require(ProcessInfo.processInfo.environment["MYMEDIA_BLACK_CLIP"])
     let player = try #require(MPV(muted: true))
     let folder = URL.temporaryDirectory.appending(path: UUID().uuidString)
@@ -249,7 +251,7 @@ func livePlaybackOnlineSidecar() async throws {
       try await Task.sleep(for: .milliseconds(20))
     }
     try player.addCaption(file, directory: folder)
-    player.set("pause", "no")
+    if !paused { player.set("pause", "no") }
     for time in [2, 8, 10] {
       player.seek(Double(time))
       var matched = false
@@ -271,6 +273,10 @@ func livePlaybackOnlineSidecar() async throws {
         if matched { break }
       }
       try #require(matched, "Missing expected text position at \(time)s")
+      if paused {
+        #expect(player.text("pause") == "yes")
+        #expect(abs(player.number("time-pos") - Double(time)) < 0.01)
+      }
     }
   }
 #endif
