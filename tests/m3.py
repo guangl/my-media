@@ -257,8 +257,12 @@ with (
         subtitle = subs / video.with_suffix(".zh-Hans.srt").name
         subtitle.write_bytes(captions.read_bytes())
         def rescan():
-            job = api("ManageTask", {"action":"scan","id":lib})["id"]
-            wait_for(api, "completed", job)
+            request = {"action": "scan", "id": lib}
+            job = api("ManageTask", request)["id"]
+            # A coalesced watcher job may have walked the directory before the
+            # fixture changed. The next scan necessarily starts after the edit.
+            if wait_for(api, "completed", job)["trigger"] != "manual":
+                wait_for(api, "completed", api("ManageTask", request)["id"])
         rescan()
         assert matching(chinese="yes") == {video, alt}
         assert matching(sidecar="yes") == {video}
