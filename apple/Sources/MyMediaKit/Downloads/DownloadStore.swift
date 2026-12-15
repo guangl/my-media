@@ -199,6 +199,9 @@ final class DownloadStore {
       }
       do {
         try Task.checkCancellation()
+        // Older checkpoints could leave a finished copy queued after a crash.
+        // Do not replace it with a newer server version on restart.
+        guard localFile(row) == nil else { return }
         try await transfer(row)
       } catch  where !Task.isCancelled && Self.transient(error) {
         retry = true
@@ -281,6 +284,8 @@ final class DownloadStore {
       try handle.write(contentsOf: bytes)
       try handle.synchronize()
       row.received = end + 1
+      // Persist the final offset and queue completion in one transaction.
+      if row.ready { row.queued = false }
       try context.save()
       bytesPerSecond = Double(row.received - initial) / max(0.001, Date().timeIntervalSince(began))
 
