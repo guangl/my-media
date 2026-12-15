@@ -1,9 +1,11 @@
+use super::live::Transfer;
 use super::{acquire_probe, boundaries, inspect, original, range};
 use crate::scanner::version;
 use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode, header};
 use std::io::Write;
-use std::time::Duration;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 use tempfile::NamedTempFile;
 use tokio::sync::Semaphore;
 
@@ -159,4 +161,17 @@ async fn resumes_only_when_if_range_matches_the_strong_media_tag() {
         );
         assert_eq!(to_bytes(reply.into_body(), 8).await.unwrap(), expected);
     }
+}
+
+#[tokio::test]
+async fn sustained_download_keeps_source_active_without_progress_reports() {
+    let transfer = Arc::<Transfer>::default();
+    let previous = Instant::now() - Duration::from_secs(60);
+    assert_eq!(transfer.latest(previous), previous);
+    let before = Instant::now();
+    let body = transfer.clone().track(Body::from("download"));
+    assert_eq!(to_bytes(body, 8).await.unwrap(), "download");
+    assert!(transfer.latest(previous) >= before);
+    let heartbeat = Instant::now();
+    assert_eq!(transfer.latest(heartbeat), heartbeat);
 }

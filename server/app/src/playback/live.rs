@@ -16,7 +16,13 @@ use tokio_stream::StreamExt;
 pub(super) struct Transfer {
     stopped: AtomicBool,
     bytes: AtomicU64,
-    recent: std::sync::Mutex<Option<(Instant, u64)>>,
+    recent: std::sync::Mutex<Option<Sample>>,
+}
+
+struct Sample {
+    start: Instant,
+    latest: Instant,
+    bytes: u64,
 }
 impl Transfer {
     pub(super) fn track(self: Arc<Self>, body: Body) -> Body {
@@ -27,22 +33,40 @@ impl Transfer {
             if let Ok(b) = chunk {
                 self.bytes.fetch_add(b.len() as u64, Relaxed);
                 let mut sample = self.recent.lock().unwrap();
-                if sample.is_none_or(|(t, _)| t.elapsed().as_secs() >= 5) {
-                    *sample = Some((Instant::now(), 0))
-                }
-                if let Some((_, n)) = sample.as_mut() {
-                    *n += b.len() as u64
+                let now = Instant::now();
+                if let Some(current) = sample.as_mut()
+                    && now.duration_since(current.start).as_secs() < 5
+                {
+                    current.latest = now;
+                    current.bytes += b.len() as u64;
+                } else {
+                    *sample = Some(Sample {
+                        start: now,
+                        latest: now,
+                        bytes: b.len() as u64,
+                    });
                 }
             }
             true
         }))
     }
+    // A single Range response may keep sending data for hours without another
+    // request or a progress RPC (for example while downloading offline media).
+    pub(super) fn latest(&self, request: Instant) -> Instant {
+        self.recent
+            .lock()
+            .unwrap()
+            .as_ref()
+            .map_or(request, |sample| request.max(sample.latest))
+    }
+
     fn speed(&self) -> u64 {
         self.recent
             .lock()
             .unwrap()
-            .filter(|(t, _)| t.elapsed().as_secs() < 5)
-            .map(|(t, n)| (n as f64 / t.elapsed().as_secs_f64().max(1.)) as u64)
+            .as_ref()
+            .filter(|s| s.start.elapsed().as_secs() < 5)
+            .map(|s| (s.bytes as f64 / s.start.elapsed().as_secs_f64().max(1.)) as u64)
             .unwrap_or_default()
     }
 }
@@ -59,8 +83,8 @@ pub(crate) fn terminate(id: &str) -> bool {
     entries.len() != count
 }
 pub(crate) async fn list(c: &mut db::Conn) -> db::Result<Value> {
-    let active:Vec<_>=SESSIONS.lock().unwrap().values().filter(|e|e.last.elapsed().as_secs()<14400).map(|e|{
-  json!({"id":e.session.id,"mode":e.session.mode,"client":e.client,"idle":e.last.elapsed().as_secs(),
+    let active:Vec<_>=SESSIONS.lock().unwrap().values().filter(|e|e.activity().elapsed().as_secs()<14400).map(|e|{
+  json!({"id":e.session.id,"mode":e.session.mode,"client":e.client,"idle":e.activity().elapsed().as_secs(),
          "bytes":e.transfer.bytes.load(Relaxed),"rate":e.transfer.speed(),"buffer":e.buffer})
  }).collect();
     let query=sql_query("SELECT coalesce(jsonb_agg(a||jsonb_build_object('title',coalesce(nullif(c.fields->>'title',''),c.series),'season',c.season,'episode',c.episode,
@@ -75,8 +99,13 @@ pub(crate) async fn list(c: &mut db::Conn) -> db::Result<Value> {
 
 pub(crate) fn in_use(path: &std::path::Path) -> bool {
     SESSIONS.lock().unwrap().values().any(|entry| {
-        entry.last.elapsed().as_secs() < 45
+        entry.activity().elapsed().as_secs() < 45
             && (std::path::Path::new(&entry.session.path) == path
+                || entry
+                    .session
+                    .companions
+                    .iter()
+                    .any(|track| std::path::Path::new(&track.path) == path)
                 || entry.session.sidecars.iter().any(|p| p == path))
     })
 }

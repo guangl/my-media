@@ -107,6 +107,12 @@ struct Entry {
     session: Arc<Session>,
     last: Instant,
 }
+impl Entry {
+    fn activity(&self) -> Instant {
+        self.transfer.latest(self.last)
+    }
+}
+
 static SESSIONS: LazyLock<Mutex<HashMap<String, Entry>>> = LazyLock::new(Default::default);
 static PROBES: Semaphore = Semaphore::const_new(2);
 static WAITING: Semaphore = Semaphore::const_new(2);
@@ -136,7 +142,7 @@ pub fn active() -> bool {
         .lock()
         .unwrap()
         .values()
-        .any(|e| e.last.elapsed().as_secs() < 45)
+        .any(|e| e.activity().elapsed().as_secs() < 45)
 }
 pub fn touch(id: &str, buffer: Option<u32>) {
     if let Some(entry) = SESSIONS
@@ -405,9 +411,14 @@ pub async fn start(pool: &db::Db, r: PlaybackRequest, client: String) -> Result<
         preview: AtomicU64::new(0),
     };
     let mut store = SESSIONS.lock().unwrap();
-    store.retain(|_, e| e.last.elapsed() < Duration::from_secs(14400));
+    store.retain(|_, e| e.activity().elapsed() < Duration::from_secs(14400));
     if store.len() >= 64 {
-        let key = store.iter().min_by_key(|(_, e)| e.last).unwrap().0.clone();
+        let key = store
+            .iter()
+            .min_by_key(|(_, e)| e.activity())
+            .unwrap()
+            .0
+            .clone();
         store.remove(&key);
     }
     store.insert(
@@ -502,7 +513,7 @@ pub async fn deliver(Path((token, resource)): Path<(String, String)>, req: Reque
     let (session, transfer) = {
         let mut entries = SESSIONS.lock().unwrap();
         let entry = entries.get_mut(&token).ok_or(StatusCode::NOT_FOUND)?;
-        if entry.last.elapsed() > Duration::from_secs(14400) {
+        if entry.activity().elapsed() > Duration::from_secs(14400) {
             return Err(StatusCode::GONE);
         }
         entry.last = Instant::now();
