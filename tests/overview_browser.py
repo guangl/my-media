@@ -8,7 +8,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from threading import Thread
+from threading import Event, Thread
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
@@ -18,8 +18,13 @@ from playwright.sync_api import sync_playwright
 
 
 class Provider(BaseHTTPRequestHandler):
+    responsive = Event()
+
     def do_GET(self):
         assert self.path.endswith("/health") and self.headers["X-Api-Key"] == "dummy"
+        if not self.responsive.is_set():
+            self.responsive.wait(12)
+            return
         self.send_response(200)
         self.end_headers()
         self.wfile.write(b'{"code":200}')
@@ -58,7 +63,11 @@ def playback(page, api, db, media, port):
     page.get_by_text("检查失败示例", exact=True).first.wait_for()
     page.get_by_role("link", name="概览", exact=True).click()
     page.get_by_text("连接与目录诊断", exact=True).click()
-    page.get_by_role("button", name="生成诊断报告").click()
+    diagnose = page.get_by_role("button", name="生成诊断报告")
+    diagnose.click()
+    page.get_by_text("sublarr · 检测超时", exact=False).wait_for(timeout=15000)
+    Provider.responsive.set()
+    diagnose.click()
     page.get_by_text("sublarr · 连接成功", exact=False).wait_for()
 
     def read(session):

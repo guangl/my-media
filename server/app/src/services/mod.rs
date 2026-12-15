@@ -1,6 +1,7 @@
 use crate::db::{Result, invalid, offline};
 use crate::mymedia::v1::{ServiceConfig, ServicesRequest, ServicesResponse};
 use crate::{cache, db};
+use connectrpc::ConnectError;
 use diesel::sql_types::Text;
 use diesel::{QueryableByName, sql_query};
 use diesel_async::RunQueryDsl;
@@ -47,6 +48,14 @@ fn validate(r: &ServicesRequest) -> Result<String> {
     Ok(u.as_str().trim_end_matches('/').into())
 }
 
+fn connection_error(error: reqwest::Error, fallback: ConnectError) -> ConnectError {
+    if error.is_timeout() {
+        ConnectError::deadline_exceeded("第三方服务响应超时")
+    } else {
+        fallback
+    }
+}
+
 async fn login(client: &Client, r: &ServicesRequest) -> Result<()> {
     let url = &r.endpoint;
     let bad = || invalid("下载器登录失败");
@@ -56,10 +65,15 @@ async fn login(client: &Client, r: &ServicesRequest) -> Result<()> {
             .form(&[("username", &r.username), ("password", &r.secret)])
             .send()
             .await
-            .map_err(|_| bad())?;
+            .map_err(|error| connection_error(error, bad()))?;
         if !response.status().is_success()
             || response.content_length().is_none_or(|n| n > 64)
-            || response.text().await.map_err(|_| bad())?.trim() != "Ok."
+            || response
+                .text()
+                .await
+                .map_err(|error| connection_error(error, bad()))?
+                .trim()
+                != "Ok."
         {
             return Err(bad());
         }
@@ -150,7 +164,10 @@ async fn probe(r: &ServicesRequest) -> Result<String> {
             .header("X-Api-Key", &r.secret),
         _ => return Err(bad()),
     };
-    let response = request.send().await.map_err(|_| bad())?;
+    let response = request
+        .send()
+        .await
+        .map_err(|error| connection_error(error, bad()))?;
     if !response.status().is_success()
         || response
             .headers()
@@ -163,7 +180,11 @@ async fn probe(r: &ServicesRequest) -> Result<String> {
     if r.provider == "ani-rss" {
         let mut response = response;
         let mut data = Vec::new();
-        while let Some(part) = response.chunk().await.map_err(|_| bad())? {
+        while let Some(part) = response
+            .chunk()
+            .await
+            .map_err(|error| connection_error(error, bad()))?
+        {
             if data.len() + part.len() > 4 * 1024 * 1024 {
                 return Err(invalid("订阅列表过大，无法核对状态"));
             }

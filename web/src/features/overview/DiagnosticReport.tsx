@@ -10,7 +10,7 @@ type Report = {
   databaseMs: number;
   clientMs: number;
   directories?: string[] | null;
-  services?: { provider: string; ok: boolean; ms: number }[] | null;
+  services?: { provider: string; ok: boolean; timedOut?: boolean; ms: number }[] | null;
   summary?: { release?: { api?: number } } | null;
   clientApi: ReturnType<typeof compatibility>;
   logs?: unknown;
@@ -112,7 +112,8 @@ export function DiagnosticReport() {
               ) : (
                 report.services.map((item) => (
                   <p key={item.provider} className={item.ok ? "ok" : "warn"}>
-                    {item.provider} · {item.ok ? "连接成功" : "连接失败"} · {item.ms} ms
+                    {item.provider} ·{" "}
+                    {item.ok ? "连接成功" : item.timedOut ? "检测超时" : "连接失败"} · {item.ms} ms
                   </p>
                 ))
               )}

@@ -10,7 +10,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from threading import Thread
+from threading import Event, Thread
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
@@ -41,6 +41,66 @@ class Probe(BaseHTTPRequestHandler):
         )
         self.send_response(200 if ok else 401)
         self.end_headers()
+
+
+def degraded_playback(api, offline, movie, path):
+    started = Event()
+    release = Event()
+
+    class SlowProbe(Probe):
+        def do_GET(self):
+            if not release.is_set():
+                started.set()
+                release.wait(12)
+            else:
+                super().do_GET()
+
+    def diagnose():
+        request = Request(api.base + "/manage/diagnostics", b"null",
+                          {"Content-Type": "application/json"})
+        return json.load(urlopen(request, timeout=12))
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), SlowProbe) as mock:
+        Thread(target=mock.serve_forever, daemon=True).start()
+        cfg = {"provider": "sublarr", "endpoint": f"http://127.0.0.1:{mock.server_port}"}
+        api("Services", dict(cfg, action="save", secret="secret-value"))
+        try:
+            with ThreadPoolExecutor(max_workers=1) as worker:
+                diagnostic = worker.submit(diagnose)
+                assert started.wait(5)
+                playing = read_movie(api, movie, path)
+                assert not diagnostic.done()
+                failed = diagnostic.result()
+            assert any(str(offline) in d and "不可读" in d for d in failed["directories"])
+            check = failed["services"][0]
+            assert check["provider"] == "sublarr" and not check["ok"] and check["timedOut"] and check["ms"] >= 4500
+            assert any(e["category"] == "network" and e["warning"] and "sublarr 检测超时" in e["message"]
+                       for e in failed["logs"]["events"])
+            release.set()
+            recovered = diagnose()["services"][0]
+            assert recovered["ok"] and not recovered["timedOut"]
+            api("Services", dict(cfg, action="save", secret="wrong"))
+            rejected = diagnose()["services"][0]
+            assert not rejected["ok"] and not rejected["timedOut"]
+            read_range(api, playing, path)
+            api("WatchState", {"action": "close", "session": playing["session"]})
+            print("Timeout during playback (ms)", check["ms"])
+        finally:
+            release.set()
+            mock.shutdown()
+            api("Services", dict(cfg, action="remove"))
+
+
+def read_range(api, playing, path):
+    request = Request(api.base + playing["url"], headers={"Range": "bytes=512-1023"})
+    with urlopen(request, timeout=4) as response:
+        assert response.status == 206 and response.read() == path.read_bytes()[512:1024]
+
+
+def read_movie(api, movie, path):
+    playing = api("Playback", {"itemId": movie, "player": "apple", "mode": "direct"})
+    read_range(api, playing, path)
+    return playing
 
 
 def task_for(db, kind):
@@ -258,6 +318,7 @@ with psycopg.connect(url, autocommit=True) as db, tempfile.TemporaryDirectory() 
             b"queue_wait",
         ]:
             assert name in metrics
+        movie = api("Catalog", {"libraryId": first})["items"][0]["id"]
     b.rename(root / "gone")
     with server(root, 1) as api, server(root, 2) as peer:
         assert peer("GetStatus")["serverName"] == "测试"
@@ -266,10 +327,13 @@ with psycopg.connect(url, autocommit=True) as db, tempfile.TemporaryDirectory() 
             "SELECT count(*) FROM mymedia.scan WHERE trigger_kind='cron'"
         ).fetchone() == (1,)
         assert api("ListLibraries")["libraries"][1]["unavailable"] == [str(b)]
+        degraded_playback(api, b, movie, a / "film.mp4")
     (root / "gone").rename(b)
     with server(root, 1) as api:
         task_for(db, "recovery")
         assert not api("ListLibraries")["libraries"][1].get("unavailable")
+        playing = read_movie(api, movie, a / "film.mp4")
+        api("WatchState", {"action": "close", "session": playing["session"]})
         active = db.execute(
             "INSERT INTO mymedia.scan(library_id,status,lease,expires) VALUES (%s,'running',gen_random_uuid(),now()+interval '1 minute') RETURNING id::text",
             (first,),
