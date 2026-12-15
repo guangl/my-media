@@ -1,23 +1,18 @@
 import { Events, names } from "./Events";
+import { ReleaseStatus } from "./Release";
+import type { Release } from "./Release";
 import { Playing } from "./Playing";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 
 type Report = {
-  release: {
-    built: string;
-    running: string;
-    state: "failed" | "available" | "current" | "disabled";
-    tag?: string;
-    notes?: string;
-    checked?: string;
-    api: number;
-  };
+  release?: Release;
   runtime: {
     schema: number;
     started: string;
     uptime: number;
     cpuSeconds: number;
+    residentBytes?: number | null;
     peakBytes: number;
     cacheBytes: number;
     activeScans: number;
@@ -63,7 +58,7 @@ type Report = {
   databaseBytes: number;
   latest: { title: string; added_at: string }[];
 };
-export function Summary() {
+export function Summary({ showRelease }: { showRelease: boolean }) {
   const [opened, setOpened] = useState(false);
   const data = useQuery({
     queryKey: ["summary"],
@@ -83,34 +78,11 @@ export function Summary() {
         <p>暂时无法获取运行统计。</p>
       ) : data.data && r ? (
         <>
-          <article>
-            <strong>
-              服务端 {data.data.release.running} · API v{data.data.release.api}
-            </strong>
-            <p>
-              构建于 {new Date(Number(data.data.release.built) * 1000).toLocaleString()} ·
-              客户端需支持 API v{data.data.release.api}
-            </p>
-            <p>
-              {
-                {
-                  disabled: "未配置更新来源",
-                  failed: "更新检查失败，局域网服务可继续使用",
-                  available: "发现新版本 " + data.data.release.tag + "，请手动更新镜像",
-                  current: "当前已是最新版本",
-                }[data.data.release.state]
-              }
-            </p>
-            {data.data.release.checked && (
-              <small>检查于 {new Date(data.data.release.checked).toLocaleString()}</small>
-            )}
-            {data.data.release.notes && (
-              <details>
-                <summary>更新日志</summary>
-                <p style={{ whiteSpace: "pre-wrap" }}>{data.data.release.notes}</p>
-              </details>
-            )}
-          </article>
+          {showRelease && data.data.release && (
+            <article>
+              <ReleaseStatus release={data.data.release} />
+            </article>
+          )}
           {opened && <Playing />}
           {opened && <Events />}
           <p>
@@ -124,8 +96,12 @@ export function Summary() {
             {r.children}
           </p>
           <p>
-            服务累计 CPU {r.cpuSeconds.toFixed(1)} 秒　峰值内存 {(r.peakBytes / 1048576).toFixed(1)}{" "}
-            MiB　缓存 {(r.cacheBytes / 1048576).toFixed(1)} MiB
+            服务累计 CPU {r.cpuSeconds.toFixed(1)} 秒　
+            {r.residentBytes != null && (
+              <>当前内存 {(r.residentBytes / 1048576).toFixed(1)} MiB　</>
+            )}
+            峰值内存 {(r.peakBytes / 1048576).toFixed(1)} MiB　缓存{" "}
+            {(r.cacheBytes / 1048576).toFixed(1)} MiB
           </p>
           <p>
             累计播放传输 {(r.mediaBytes / 1048576).toFixed(1)} MiB　

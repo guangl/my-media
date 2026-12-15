@@ -1,4 +1,5 @@
 import { DiagnosticReport } from "./DiagnosticReport";
+import { releaseOptions, ReleaseStatus } from "./Release";
 import { Summary } from "./Summary";
 import { Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
@@ -13,12 +14,14 @@ import {
   Activity,
   FolderPlus,
   ScanLine,
+  Package,
 } from "lucide-react";
 import { describe } from "./status";
 import { api, statusOptions } from "../../api/client";
 import { labels } from "../tasks/taskLabels";
 
 export function Overview() {
+  const release = useQuery(releaseOptions);
   const state = useQuery(statusOptions);
   const data = state.isError ? undefined : state.data;
   const [db, hint] = describe(data?.database ?? "");
@@ -47,6 +50,7 @@ export function Overview() {
           loading={state.isFetching}
           onClick={() => {
             void state.refetch();
+            void release.refetch();
             if (enabled) {
               void libraries.refetch();
               void recent.refetch();
@@ -149,6 +153,18 @@ export function Overview() {
                 </div>
               </>
             )}
+            {release.isError ? (
+              <p className="warn">暂时无法获取服务端版本信息。</p>
+            ) : (
+              release.data && (
+                <div className="line">
+                  <Package aria-hidden />
+                  <div>
+                    <ReleaseStatus release={release.data} />
+                  </div>
+                </div>
+              )
+            )}
           </section>
         </div>
         {enabled && (
@@ -197,7 +213,7 @@ export function Overview() {
           </div>
         )}
       </div>
-      {enabled && <Summary />}
+      {enabled && <Summary showRelease={!release.data || release.isError} />}
       <DiagnosticReport />
       {data && (
         <footer>

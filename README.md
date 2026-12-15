@@ -55,7 +55,7 @@ Rust 服务从 [main.rs](server/app/src/main.rs) 启动。每个业务模块以�
 | Apple 播放工具 | [跳过策略](apple/Sources/MyMediaKit/Playback/EpisodeSkips.swift)、[跳过测试](apple/Tests/MyMediaKitTests/SkipTests.swift)、[选轨](apple/Sources/MyMediaKit/Playback/TrackSelection.swift)、[在线外挂](apple/Sources/MyMediaKit/Playback/OnlineCaptions.swift) |
 | 电影合集 | [来源](server/app/src/metadata/source/collection.rs)、[归组与排序](server/app/src/catalog/collections)、[管理页](web/src/features/collections)、[集成测试](tests/movie_sets.py) |
 | 全片深检 | [周期计划](server/app/src/files/periodic.rs)、[解码与音画检查](server/app/src/files/deep.rs)、[管理页](web/src/features/catalog/DeepChecks.tsx)、[集成测试](tests/file_actions.py) |
-| 管理概览 | [管理接口](server/app/src/http/manage.rs)、[统计](server/app/src/metrics/summary.sql)、[运行日志](server/app/src/metrics/events.rs)、[版本检查](server/app/src/updates)、[会话](server/app/src/playback/live.rs)、[数据库 v1](server/migrations/0001_initial.sql) |
+| 管理概览 | [管理接口](server/app/src/http/manage.rs)、[统计](server/app/src/metrics/summary.sql)、[运行日志](server/app/src/metrics/events.rs)、[版本检查](server/app/src/updates)、[版本与兼容性提示](web/src/features/overview/Release.tsx)、[会话](server/app/src/playback/live.rs)、[数据库 v1](server/migrations/0001_initial.sql) |
 | 离线片库 | [增量查询](server/app/src/catalog/changes.rs)、[SwiftData 缓存](apple/Sources/MyMediaKit/Library/LibraryMirror.swift)、[离线浏览](apple/Sources/MyMediaKit/Library/CachedLibrary.swift) |
 | 首页、收藏与播放列表 | [服务端](server/app/src/shelf)、[Apple 界面与离线队列](apple/Sources/MyMediaKit/Shelf) |
 | 入库查询与编辑、外部服务配置 | [catalog](server/app/src/catalog)、[services](server/app/src/services) |

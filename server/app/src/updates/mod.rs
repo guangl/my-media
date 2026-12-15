@@ -34,9 +34,10 @@ async fn latest(endpoint: &str) -> Option<Value> {
         .header("User-Agent", concat!("MyMedia/", env!("CARGO_PKG_VERSION")))
         .send()
         .await
-        .ok()?
-        .error_for_status()
         .ok()?;
+    if !reply.status().is_success() {
+        return None;
+    }
     let mut body = vec![];
     while let Some(chunk) = reply.chunk().await.ok()? {
         if body.len() + chunk.len() > 256 * 1024 {

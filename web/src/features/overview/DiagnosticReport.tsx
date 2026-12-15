@@ -1,15 +1,18 @@
 import { useState } from "react";
 import { Button, Group } from "@mantine/core";
+import { compatibility, releaseOptions } from "./Release";
 import { describe } from "./status";
 
 type Report = {
   generated: string;
+  version: string;
   database: string;
   databaseMs: number;
   clientMs: number;
   directories?: string[] | null;
   services?: { provider: string; ok: boolean; ms: number }[] | null;
-  summary?: unknown;
+  summary?: { release?: { api?: number } } | null;
+  clientApi: ReturnType<typeof compatibility>;
   logs?: unknown;
 };
 
@@ -36,7 +39,16 @@ export function DiagnosticReport() {
         signal: AbortSignal.timeout(60000),
       });
       if (!result.ok) throw new Error();
-      setReport({ ...((await result.json()) as Report), clientMs });
+      const data = (await result.json()) as Omit<Report, "clientMs" | "clientApi">;
+      let serverApi = data.summary?.release?.api;
+      if (!serverApi) {
+        // The database can be offline even while the server responds to diagnostics.
+        const release = await releaseOptions
+          .queryFn({ signal: AbortSignal.timeout(5000) })
+          .catch(() => null);
+        if (release && release.running === data.version) serverApi = release.api;
+      }
+      setReport({ ...data, clientMs, clientApi: compatibility(serverApi) });
     } catch {
       setError("诊断未完成，请检查连接或稍后重试。");
     } finally {
@@ -78,6 +90,11 @@ export function DiagnosticReport() {
           </strong>
           <p>
             数据库 {describe(report.database)[0]} · {report.databaseMs} ms
+          </p>
+          <p>
+            <span className={report.clientApi.compatible ? undefined : "warn"}>
+              {report.clientApi.message}
+            </span>
           </p>
           {report.database === "connected" && (
             <>

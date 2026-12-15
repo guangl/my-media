@@ -5,7 +5,7 @@ use crate::playback::live;
 use crate::{
     System, appearance,
     catalog::{collections, inventory},
-    metrics, segments,
+    metrics, segments, updates,
 };
 use axum::{
     Json, Router,
@@ -45,10 +45,19 @@ pub(super) fn routes(system: Arc<System>) -> Router {
         .route("/manage/events", get(read_events).post(retention))
         .route("/manage/events/export", get(export))
         .route("/manage/diagnostics", axum::routing::post(diagnose))
+        .route("/manage/release", get(release))
         .route("/manage/summary", get(summary))
         .route("/manage/episodes/{library}", get(episodes).post(correct))
         .with_state(system)
 }
+
+async fn release() -> impl IntoResponse {
+    (
+        [(header::CACHE_CONTROL, "no-store")],
+        Json(updates::report()),
+    )
+}
+
 async fn summary(State(system): State<Arc<System>>) -> Result<Json<Value>, StatusCode> {
     let mut c = system
         .conn()
