@@ -21,6 +21,10 @@ calls = []
 downloads = []
 slow = Event()
 unavailable = Event()
+parallel_languages = Event()
+english_pending = Event()
+chinese_received = Event()
+overlap = Event()
 
 
 class Provider(BaseHTTPRequestHandler):
@@ -116,6 +120,13 @@ class Provider(BaseHTTPRequestHandler):
                 "overview": "details",
             }
         else:
+            if parallel_languages.is_set() and path.path.endswith("/10"):
+                if lang == "en-US":
+                    english_pending.set()
+                    if chinese_received.wait(5):
+                        overlap.set()
+                elif lang == "zh-CN":
+                    chinese_received.set()
             if unavailable.is_set() and path.path.endswith("/99"):
                 self.send_error(503, "fixture-secret")
                 return
@@ -234,13 +245,13 @@ with (
             }
             api("Services", dict(config, action="test"))
 
-        def library(name, language):
+        def library(name, language, directory=media):
             return api(
                 "CreateLibrary",
                 {
                     "name": name,
                     "kind": "series",
-                    "roots": [str(media)],
+                    "roots": [str(directory)],
                     "language": language,
                     "provider": "tmdb",
                 },
@@ -744,6 +755,21 @@ with (
         until(lambda: target_row().get("reason") == "已采集")
         assert retry_state() == ("done", 0, False)
         assert len(items()) == 2
+        # Hold the first response until another worker fetches the same ID
+        # in a different language. A serial fallback must not satisfy this test.
+        db.execute("UPDATE mymedia.work_limit SET slots=2 WHERE kind='metadata'")
+        shared = root / "media/parallel"
+        shared.mkdir()
+        shutil.copyfile(original, shared / original.name)
+        parallel_languages.set()
+        english = library("Parallel EN", "en-US", shared)
+        assert english_pending.wait(10)
+        chinese = library("Parallel ZH", "zh-CN", shared)
+        assert overlap.wait(6)
+        for key, language in [(english, "en-US"), (chinese, "zh-CN")]:
+            until(lambda: items(key) and items(key)[0]["state"] == "ready")
+            assert items(key)[0]["title"] == f"Show {language} 10"
+        print("Parallel metadata languages OK")
         print(
             "M2 OK: inspection, metadata, refresh, provider race, locks, watch, scope and missing-file protection"
         )

@@ -1,5 +1,8 @@
-"""Isolated M8 benchmark. Requires a fresh test DB and a local Docker daemon."""
+"""Isolated M8 benchmark. Requires a fresh test DB and Docker or a local redis-server."""
 import json
+import os
+import secrets
+import socket
 import statistics
 import subprocess
 import tempfile
@@ -20,7 +23,49 @@ from harness import server, url, wait_for
 
 
 @contextmanager
+def local_cache(binary):
+    # Authenticate with a fresh password and check process identity before
+    # writing any pressure keys, even if another process takes the free port.
+    password = secrets.token_hex(24)
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    address = f"redis://:{password}@127.0.0.1:{port}"
+    with tempfile.TemporaryDirectory() as directory:
+        proc = subprocess.Popen([
+            binary, "--bind", "127.0.0.1", "--port", str(port),
+            "--requirepass", password, "--save", "", "--appendonly", "no",
+            "--maxmemory", "8mb", "--maxmemory-policy", "noeviction",
+        ], cwd=directory)
+        try:
+            with redis.Redis.from_url(address, socket_timeout=3) as cache:
+                for _ in range(50):
+                    if proc.poll() is not None:
+                        raise RuntimeError("Local Redis exited during startup")
+                    try:
+                        if cache.info("server")["process_id"] == proc.pid:
+                            break
+                    except redis.ConnectionError:
+                        time.sleep(.2)
+                else:
+                    raise RuntimeError("Local Redis did not start")
+                assert cache.config_get("maxmemory")["maxmemory"] == str(8 * 1024**2)
+                yield cache, address
+        finally:
+            proc.terminate()
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait()
+
+
+@contextmanager
 def isolated_cache():
+    if binary := os.getenv("MYMEDIA_TEST_REDIS_SERVER"):
+        with local_cache(binary) as fixture:
+            yield fixture
+        return
     # Only this throwaway instance accepts pressure writes. Do not consume any
     # Redis URL from the environment, including the standard integration URL.
     container = subprocess.check_output([
@@ -97,17 +142,20 @@ def measure(api, cache, enabled, method, requests):
                 assert len(response["items"]) == 50
     final = cache.info()
     end = metrics(api)
+    upstream = Source.requests - sources
     if method == "Candidates":
-        assert (Source.requests-sources < 500 if enabled else Source.requests-sources == 1000)
+        assert (upstream < len(requests) / 2 if enabled else upstream == len(requests))
     durations.sort()
     print(json.dumps(dict(
         method=method, redis=enabled, calls=len(requests), p50=statistics.median(durations),
         p95=durations[949], p99=durations[989], max=durations[-1],
         sql=end["mymedia_sql_queries_total"]-start["mymedia_sql_queries_total"],
-        peak=end["mymedia_peak_resident_bytes"], upstream=Source.requests-sources,
+        peak=end["mymedia_peak_resident_bytes"], upstream=upstream,
+        # A Redis key can be present but hold another digest in the same slot.
+        candidate_hits=len(requests) - upstream if method == "Candidates" else None,
         redis_bytes=[initial["used_memory"], final["used_memory"]],
-        hits=final["keyspace_hits"]-initial["keyspace_hits"],
-        misses=final["keyspace_misses"]-initial["keyspace_misses"],
+        keyspace_hits=final["keyspace_hits"]-initial["keyspace_hits"],
+        keyspace_misses=final["keyspace_misses"]-initial["keyspace_misses"],
     )), flush=True)
 
 

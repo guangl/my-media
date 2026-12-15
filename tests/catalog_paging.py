@@ -6,6 +6,7 @@ import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from urllib.request import urlopen
 
 import psycopg
 from harness import repo, server, url, wait_for
@@ -16,7 +17,12 @@ def concurrent_snapshots(api, db):
         while db.execute("SELECT EXISTS(SELECT FROM mymedia.outbox WHERE published IS NULL)").fetchone()[0]:
             db.execute("SELECT mymedia.publish_batch(500)")
 
-    def mirror(page):
+    def peak_rss():
+        with urlopen(api.base + "/metrics", timeout=5) as response:
+            return next(int(line.split()[1]) for line in response
+                        if line.startswith(b"mymedia_peak_resident_bytes "))
+
+    def mirror(page, sizes, initial_seconds):
         start = time.perf_counter()
         result = {}
         # Include the post-snapshot delta even if the final snapshot has no more pages.
@@ -29,19 +35,27 @@ def concurrent_snapshots(api, db):
             for key in page.get("removed", []):
                 result.pop(key, None)
             cursor = page["cursor"]
-            page = api("LibraryChanges", {"cursor": cursor})
+            page = api("LibraryChanges", {"cursor": cursor}, response_sizes=sizes)
             assert not page.get("reset")
             if page["cursor"] == cursor:
                 assert cursor.endswith(":-"), "snapshot stalled before delta replay"
-                print(f"Snapshot and replay: {len(result)} items in {time.perf_counter()-start:.2f}s")
+                elapsed = initial_seconds + time.perf_counter() - start
+                print(f"Snapshot and replay: {len(result)} items in {elapsed:.2f}s, "
+                      f"{len(sizes)} responses, {sum(sizes)} body bytes")
                 return result, cursor
         raise AssertionError("cursor failed to converge")
 
     publish()
-    pages = [api("LibraryChanges") for _ in range(2)]
+    samples = []
+    pages = []
+    for _ in range(2):
+        sizes = []
+        start = time.perf_counter()
+        pages.append(api("LibraryChanges", response_sizes=sizes))
+        samples.append((sizes, time.perf_counter() - start))
     assert pages[0] == pages[1] and len(pages[0]["items"]) == 50
     with ThreadPoolExecutor(max_workers=2) as pool:
-        clients = [pool.submit(mirror, page) for page in pages]
+        clients = [pool.submit(mirror, page, *sample) for page, sample in zip(pages, samples, strict=True)]
         # Insert behind the first cursor, remove one cached item and edit another.
         db.execute("""
             INSERT INTO mymedia.catalog
@@ -60,6 +74,7 @@ def concurrent_snapshots(api, db):
         for result, _ in snapshots:
             assert result == expected
 
+    print(f"After snapshots: service lifetime peak RSS {peak_rss()} bytes")
     # Interrupt at the 50-item boundary, then request the same page again.
     start = time.perf_counter()
     changed = dict(db.execute("""
@@ -71,15 +86,18 @@ def concurrent_snapshots(api, db):
     assert len(changed) == 100
     publish()
     for _, cursor in snapshots:
+        sizes = []
         seen = {}
         for _ in range(2):
-            page = api("LibraryChanges", {"cursor": cursor})
-            assert page == api("LibraryChanges", {"cursor": cursor})
+            page = api("LibraryChanges", {"cursor": cursor}, response_sizes=sizes)
+            assert page == api("LibraryChanges", {"cursor": cursor}, response_sizes=sizes)
             assert not page.get("reset") and not page.get("removed")
             seen.update((row["id"], row["title"]) for row in page["items"])
             cursor = page["cursor"]
         assert seen == changed
-        assert api("LibraryChanges", {"cursor": cursor}) == {"cursor": cursor}
+        assert api("LibraryChanges", {"cursor": cursor}, response_sizes=sizes) == {"cursor": cursor}
+        print(f"Replay including duplicate requests: {len(sizes)} responses, {sum(sizes)} body bytes")
+    print(f"After replay: service lifetime peak RSS {peak_rss()} bytes")
     print(f"Concurrent snapshots and 100 changes OK in {time.perf_counter()-start:.2f}s for replay")
 
 

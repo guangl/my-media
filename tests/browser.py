@@ -10,6 +10,41 @@ from harness import collect_coverage, server, url, wait_for
 from playwright.sync_api import sync_playwright
 from psycopg.conninfo import conninfo_to_dict
 
+
+def check_live_logs(page):
+    # Replace the complete live page while a reader is partway down it.
+    sequence = 0
+
+    def respond(route):
+        nonlocal sequence
+        sequence += 1
+        route.fulfill(json=dict(days=10, mib=20, events=[
+            dict(id=sequence * 100 - i, subject="测试", message=f"批次 {sequence} 日志 {i}",
+                 level="info", category="scan", created="2026-12-15T00:00:00Z")
+            for i in range(100)
+        ]))
+
+    pattern = "**/manage/events?*"
+    page.route(pattern, respond)
+    toggle = page.get_by_text("运行日志", exact=True)
+    toggle.click()
+    region = page.get_by_role("region", name="日志列表")
+    region.evaluate("el => el.scrollTop = 720")
+    before = region.inner_text()
+    page.get_by_text("有更新，回到顶部查看", exact=False).wait_for()
+    assert sequence >= 2 and region.inner_text() == before
+    assert region.evaluate("el => el.scrollTop") == 720
+    page.get_by_role("button", name="最新日志").click()
+    page.get_by_text("每 3 秒刷新", exact=False).wait_for()
+    assert region.inner_text() != before
+    toggle.click()
+    region.wait_for(state="detached")
+    closed_at = sequence
+    page.wait_for_timeout(3500)
+    assert sequence == closed_at
+    page.unroute(pattern, respond)
+
+
 with psycopg.connect(url) as db:
     if (
         not __debug__
@@ -42,14 +77,19 @@ with TemporaryDirectory() as tmp, sync_playwright() as playwright:
         config = conninfo_to_dict(url)
         host = page.get_by_label("主机地址", exact=True)
         host.wait_for()
-        page.evaluate("""() => {
+        host.evaluate("""field => {
             window.keyDelays = []
             window.changes = 0
             new MutationObserver(records=>window.changes+=records.length)
              .observe(document.querySelector('fieldset'),{childList:true,subtree:true})
-            addEventListener('input',()=>{const now=performance.now();requestAnimationFrame(()=>window.keyDelays.push(performance.now()-now))})
+            field.addEventListener("input", () => {
+                const now = performance.now()
+                requestAnimationFrame(() => window.keyDelays.push(performance.now() - now))
+            }, {capture: true})
         }""")
         host.press_sequentially(config["host"], delay=12)
+        assert host.input_value() == config["host"]
+        page.wait_for_function("n => window.keyDelays.length >= n", arg=len(config["host"]))
         assert not any(r.endswith("/Configure") for r in requests)
         print(
             "input to frame ms, child-list changes",
@@ -178,6 +218,23 @@ with TemporaryDirectory() as tmp, sync_playwright() as playwright:
         assert all(r.startswith(api.base + "/") for r in requests)
         page.get_by_role("link", name="概览").click()
         page.get_by_text("我的媒体库").wait_for()
+        page.get_by_text("未配置更新来源").wait_for()
+        assert not any(r.endswith("/manage/summary") for r in requests)
+        release = {"api": 2, "state": "available", "running": "0.1.0",
+                   "built": "1797292800", "tag": "v2.0.0", "notes": "<b>更新说明</b>"}
+        page.route("**/manage/release", lambda route: route.fulfill(json=release))
+        refresh = page.get_by_role("button", name="重新检测", exact=True)
+        refresh.click()
+        page.get_by_text("与服务端 API v2 不兼容", exact=False).wait_for()
+        page.get_by_text("发现新版本 v2.0.0", exact=False).wait_for()
+        page.get_by_text("更新日志", exact=True).click()
+        page.get_by_text("<b>更新说明</b>", exact=True).wait_for()
+        release.update(api=1, state="failed", notes="")
+        refresh.click()
+        page.get_by_text("更新检查失败", exact=False).wait_for()
+        page.unroute("**/manage/release")
+        refresh.click()
+        page.get_by_text("未配置更新来源").wait_for()
         item = api("Catalog", {"libraryId": library})["items"][0]
         sessions = [api("Playback", dict(itemId=item["id"], player="apple", device=device))
                     for device in ("客厅", "书房")]
@@ -197,6 +254,7 @@ with TemporaryDirectory() as tmp, sync_playwright() as playwright:
         with page.expect_download() as download:
             page.get_by_role("button", name="下载报告").click()
         assert download.value.suggested_filename == "MyMedia-诊断.json"
+        check_live_logs(page)
         page.get_by_text("运行日志",exact=True).click()
         page.get_by_label("日志类别").select_option("scan")
         page.get_by_label("按事件或编号搜索").fill("失败")

@@ -39,7 +39,7 @@ def server(root, number, **overrides):
     p = subprocess.Popen([repo / "server/target/debug/mymedia"], cwd=repo, env=env)
     try:
 
-        def call(method, data=None, expected=200, origin=None):
+        def call(method, data=None, expected=200, origin=None, *, response_sizes=None):
             headers = {
                 "Content-Type": "application/json",
                 "Connect-Protocol-Version": "1",
@@ -54,6 +54,10 @@ def server(root, number, **overrides):
             try:
                 with urlopen(req, timeout=8) as r:
                     assert expected == r.status
+                    if response_sizes is not None:
+                        payload = r.read()
+                        response_sizes.append(len(payload))
+                        return json.loads(payload)
                     return json.load(r)
             except HTTPError as e:
                 assert expected == e.code, (e.code, e.read())
