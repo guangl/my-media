@@ -1,9 +1,11 @@
 """Smoke-test two server processes against a disposable empty database."""
 
+import json
 import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from urllib.request import Request, urlopen
 
 import psycopg
 from harness import server, url, wait_for
@@ -166,9 +168,31 @@ with psycopg.connect(url, autocommit=True) as db, tempfile.TemporaryDirectory() 
                media_info=jsonb_build_object('sidecar','zh') WHERE id=%s""",
             (former_device + fingerprint[fingerprint.index(":"):], item),
         )
+        # Neither a forced probe nor a type change may discard the device guard.
+        def recheck():
+            revision = db.execute(
+                "SELECT revision FROM mymedia.catalog WHERE id=%s", (item,)
+            ).fetchone()[0]
+            peer("ChangeItems", dict(libraryId=healthy_id, ids=[str(item)],
+                                     revisions=[str(revision)], action="recheck"))
+            return db.execute(
+                "SELECT fingerprint FROM mymedia.catalog WHERE id=%s", (item,)
+            ).fetchone()[0]
+
         film.rename(root / "detached.mp4")
+        assert recheck() == former_device + ":recheck"
+        address = peer.base + "/manage/library/" + healthy_id
+        with urlopen(address) as response:
+            version = json.load(response)["version"]
+        edit = dict(lib, action="edit", version=version, name="Healthy",
+                    roots=[str(healthy)], kind="series")
+        with urlopen(Request(address, data=json.dumps(edit).encode(),
+                             headers={"Content-Type": "application/json"})) as response:
+            assert response.status == 204
+        assert recheck() == former_device + ":kind"
         retry_id = peer("ManageTask", scan)["id"]
-        wait_for(peer, "queued", retry_id, retry=True)
+        retry = wait_for(peer, "queued", retry_id, retry=True)
+        assert "媒体目录所在设备已变化" in retry["reason"]
         assert db.execute(
             """SELECT missing_since,held,removed,media_info->>'sidecar'
                FROM mymedia.catalog WHERE id=%s""",

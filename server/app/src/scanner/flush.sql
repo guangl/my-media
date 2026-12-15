@@ -8,10 +8,10 @@ SELECT $3::uuid,$4,x.path,x.fp,x.title,x.season,x.episode,x.year,x.info,x.proble
     CASE WHEN x.problem='' AND v.kind NOT IN ('music','novel','comic') THEN now() END,x.contents,x.media_info
 FROM valid v CROSS JOIN jsonb_to_recordset($5::jsonb) AS x(path text,fp text,title text,season text,episode text,year text,info text,problem text,contents jsonb,media_info jsonb)
 ON CONFLICT(library_id,path) DO UPDATE SET media_info=excluded.media_info,contents=excluded.contents,fingerprint=excluded.fingerprint,technical=excluded.technical,
-    series=CASE WHEN c.fingerprint=':kind' AND NOT 'series'=ANY(c.locked) THEN excluded.series ELSE c.series END,
-    season=CASE WHEN c.fingerprint=':kind' AND NOT 'season'=ANY(c.locked) THEN excluded.season ELSE c.season END,
-    episode=CASE WHEN c.fingerprint=':kind' AND NOT 'episode'=ANY(c.locked) THEN excluded.episode ELSE c.episode END,
-    year=CASE WHEN c.fingerprint=':kind' AND NOT 'year'=ANY(c.locked) THEN excluded.year ELSE c.year END,
+    series=CASE WHEN c.fingerprint LIKE '%:kind' AND NOT 'series'=ANY(c.locked) THEN excluded.series ELSE c.series END,
+    season=CASE WHEN c.fingerprint LIKE '%:kind' AND NOT 'season'=ANY(c.locked) THEN excluded.season ELSE c.season END,
+    episode=CASE WHEN c.fingerprint LIKE '%:kind' AND NOT 'episode'=ANY(c.locked) THEN excluded.episode ELSE c.episode END,
+    year=CASE WHEN c.fingerprint LIKE '%:kind' AND NOT 'year'=ANY(c.locked) THEN excluded.year ELSE c.year END,
     root=excluded.root,problem=excluded.problem,removed=false,missing_since=NULL,held=false,
     -- Backfilling an unchanged file must not disturb metadata work or its revision.
     (claim,refresh_at,note,thumbnail,revision)=(

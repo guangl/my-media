@@ -373,7 +373,8 @@ pub async fn change(pool: &db::Db, r: ChangeItemsRequest) -> Result<ChangeItemsR
           provider=CASE WHEN $5='match' THEN $6 ELSE provider END,
           external_id=CASE WHEN $5='match' THEN $7 ELSE external_id END,
           force_refresh=$5 IN ('match','refresh'),
-          removed=$5='confirm',fingerprint=CASE WHEN $5='recheck' THEN '' ELSE fingerprint END,
+          removed=$5='confirm',fingerprint=CASE WHEN $5='recheck' AND fingerprint NOT LIKE '%:kind'
+            THEN split_part(fingerprint,':',1)||':recheck' ELSE fingerprint END,
           refresh_at=CASE WHEN library_id IN (SELECT id FROM mymedia.library WHERE kind IN ('music','novel','comic')) OR $5 IN ('confirm','recheck') THEN NULL WHEN problem='' THEN now() ELSE refresh_at END
         WHERE id IN (SELECT id FROM targets)
           AND ($5<>'confirm' OR (held AND missing_since IS NOT NULL))")

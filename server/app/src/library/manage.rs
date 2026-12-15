@@ -132,7 +132,7 @@ pub(crate) async fn change(c: &mut db::Conn, id: &str, req: Request) -> db::Resu
         .bind::<Text,_>(id).bind::<Text,_>(&kind).bind::<Text,_>(language.trim()).bind::<Array<Text>,_>(&roots).get_result::<Data>(conn).await?;
        if changed.data=="true"{
          sql_query("UPDATE mymedia.catalog c SET revision=revision+1,claim=NULL,refresh_at=NULL,
-          removed=removed OR NOT root=ANY($2), fingerprint=CASE WHEN l.kind<>$3 THEN ':kind' ELSE fingerprint END,
+          removed=removed OR NOT root=ANY($2), fingerprint=CASE WHEN l.kind<>$3 THEN split_part(c.fingerprint,':',1)||':kind' ELSE fingerprint END,
           external_id=CASE WHEN l.kind<>$3 THEN '' ELSE c.external_id END,
           fields=coalesce((SELECT jsonb_object_agg(key,value) FROM jsonb_each(c.fields) WHERE key=ANY(c.locked)),'{}')
           FROM mymedia.library l WHERE c.library_id=l.id AND l.id=$1::uuid AND (NOT root=ANY($2) OR l.kind<>$3 OR l.language<>$4)")

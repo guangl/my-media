@@ -140,7 +140,7 @@ pub(super) fn checked_exists(root: &Path, path: &Path, fingerprint: &str) -> Res
         .split_once(':')
         .and_then(|(dev, _)| dev.parse::<u64>().ok())
     else {
-        // A forced rescan can replace the fingerprint with a marker like :kind.
+        // Legacy rescan markers such as :kind lack a device number.
         return Ok(false);
     };
     for parent in path.ancestors().skip(1).take_while(|p| p.starts_with(root)) {

@@ -1,5 +1,6 @@
 use crate::db::{Conn, Result, offline};
 use crate::{System, db, metrics, playback, scanner};
+use connectrpc::{ConnectError, ErrorCode};
 use diesel::OptionalExtension;
 use diesel::sql_types::{Array, Double, Integer, Text};
 use diesel::{QueryableByName, sql_query};
@@ -152,6 +153,18 @@ impl RetryPolicy {
     }
 }
 
+fn scan_failure(error: &ConnectError) -> &str {
+    // The scanner uses invalid_argument for user-facing diagnostics. Keep
+    // infrastructure errors out of the persisted, client-visible task reason.
+    if error.code == ErrorCode::InvalidArgument
+        && let Some(message) = error.message.as_deref()
+        && !message.is_empty()
+    {
+        return message;
+    }
+    "媒体目录不可用或读取失败"
+}
+
 async fn run(pool: &db::Db, job: Job, policy: &RetryPolicy) -> Result<()> {
     let _active = metrics::Counter::enter(&metrics::ACTIVE);
     metrics::CLAIMS.fetch_add(1, Relaxed);
@@ -161,7 +174,7 @@ async fn run(pool: &db::Db, job: Job, policy: &RetryPolicy) -> Result<()> {
     let base = job.checkpoint_files;
     let deadline = tokio::time::sleep(Duration::from_secs(3600));
     tokio::pin!(deadline);
-    let mut incomplete = false;
+    let mut first_failure = None;
     for root in std::mem::take(&mut job.roots)
         .into_iter()
         .skip(job.completed_roots as usize)
@@ -202,13 +215,16 @@ async fn run(pool: &db::Db, job: Job, policy: &RetryPolicy) -> Result<()> {
             let n = job.checkpoint_files + *rx.borrow();
             return policy.fail(pool, &job, n, "扫描超时").await;
         };
-        let Ok(n) = result else {
-            incomplete = true;
-            continue;
+        let n = match result {
+            Ok(n) => n,
+            Err(error) => {
+                first_failure.get_or_insert(error);
+                continue;
+            }
         };
         job.checkpoint_files += n;
         // Only the contiguous successful prefix can be skipped on retry.
-        if !incomplete {
+        if first_failure.is_none() {
             job.completed_roots += 1;
         }
         if !progress(
@@ -225,9 +241,9 @@ async fn run(pool: &db::Db, job: Job, policy: &RetryPolicy) -> Result<()> {
             return Ok(());
         }
     }
-    if incomplete {
+    if let Some(error) = first_failure {
         return policy
-            .fail(pool, &job, job.checkpoint_files, "媒体目录不可用或读取失败")
+            .fail(pool, &job, job.checkpoint_files, scan_failure(&error))
             .await;
     }
     progress(
