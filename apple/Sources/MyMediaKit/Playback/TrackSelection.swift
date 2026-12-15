@@ -26,6 +26,7 @@ extension PlayerModel {
   }
 
   func track(_ kind: String, value: String) {
+    if kind == "sid", subtitle == value, externalSubtitle(value) { return }
     if kind == "sid" {
       importedCaptions = nil
       #if os(macOS)

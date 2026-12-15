@@ -195,3 +195,49 @@ import Testing
     #expect(!store.error.isEmpty)
   }
 #endif
+
+#if os(macOS)
+  @Test(.enabled(if: ProcessInfo.processInfo.environment["MYMEDIA_BLACK_CLIP"] != nil))
+  @MainActor func replayBookmarkAtDoubleSpeed() async throws {
+    let path = try #require(ProcessInfo.processInfo.environment["MYMEDIA_BLACK_CLIP"])
+    let mpv = try #require(MPV(muted: true))
+    let model = PlayerModel(client: PlaybackClient(address: "file:///invalid"), downloads: nil)
+    let start = ContinuousClock.now
+    model.mpv = mpv
+    var info = SessionInfo()
+    info.duration = 15
+    model.info = info
+    try mpv.load(URL(fileURLWithPath: path), start: 0)
+
+    func awaitPosition(_ range: Range<Double>) async throws {
+      for _ in 0..<150 {
+        model.draw()
+        if model.image != nil, range.contains(mpv.number("time-pos")) { return }
+        try await Task.sleep(for: .milliseconds(20))
+      }
+      throw URLError(.timedOut)
+    }
+
+    try await awaitPosition(0..<3)
+    model.setRate(2)
+    model.pause(false)
+    var mark = VideoMark()
+    mark.start = 5
+    mark.end = 6
+    model.seekToBookmark(mark)
+    #expect(mpv.number("speed") == 2)
+    // Advance the model clock only at B. No server or progress journal is needed.
+    for round in 1...2 {
+      try await awaitPosition(5..<6)
+      try await awaitPosition(6..<7)
+      model.tick(now: start.advanced(by: .seconds(round)))
+      try #require(model.current == 5)
+    }
+    try await awaitPosition(5..<6)
+    mark.start = 10
+    mark.end = 0
+    model.seekToBookmark(mark)
+    try await awaitPosition(10..<12)
+    #expect(model.loop.start == nil && model.loop.end == nil)
+  }
+#endif
