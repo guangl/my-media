@@ -1,11 +1,18 @@
 WITH items AS NOT MATERIALIZED (
-        SELECT c.*,l.kind,l.name AS library_name,CASE WHEN c.root=ANY(l.unavailable) THEN 'offline'
+        SELECT c.*,sub.caption_state,l.kind,l.name AS library_name,CASE WHEN c.root=ANY(l.unavailable) THEN 'offline'
           WHEN c.held THEN 'held' WHEN c.missing_since IS NOT NULL THEN 'missing'
           WHEN c.problem<>'' THEN 'error' WHEN c.claim IS NOT NULL THEN 'running'
           WHEN c.refresh_at<=now() THEN 'queued'
           WHEN l.kind IN ('music','novel','comic') THEN 'indexed'
           WHEN c.external_id='' THEN 'review' ELSE 'ready' END AS state
-        FROM mymedia.catalog c JOIN mymedia.library l ON l.id=c.library_id WHERE NOT removed AND ($1='' OR library_id=NULLIF($1,'')::uuid)
+        FROM mymedia.catalog c JOIN mymedia.library l ON l.id=c.library_id
+        CROSS JOIN LATERAL (SELECT CASE
+            WHEN l.kind IN ('music','novel','comic') THEN ''
+            WHEN c.media_info->>'sidecar'='yes' OR c.media_info->>'chinese'='yes' THEN 'track'
+            WHEN c.media_info->>'captionReview'='hard' THEN 'hard'
+            WHEN c.media_info->>'captionReview'='missing' AND coalesce(c.media_info->>'sidecar','no')='no' THEN 'missing'
+            ELSE 'unknown' END AS caption_state) sub
+        WHERE NOT removed AND ($1='' OR library_id=NULLIF($1,'')::uuid)
         AND (NOT ($10::jsonb ? 'watch') OR COALESCE(
           (SELECT CASE WHEN r.watched THEN 'watched' WHEN r.position>0 THEN 'progress' ELSE 'new' END
             FROM mymedia.resume r WHERE r.watch_key=mymedia.cut_key(c.library_id,c.path,c.manual_cut)), 'new')=$10::jsonb->>'watch')
@@ -24,10 +31,10 @@ WITH items AS NOT MATERIALIZED (
             WHEN 'video' THEN c.media_info->>'video'=lower(f.value)
             WHEN 'resolution' THEN c.media_info->>'resolution'=f.value
             WHEN 'hdr' THEN c.media_info->>'hdr'=f.value
-            WHEN 'chinese' THEN CASE
-                WHEN c.media_info->>'sidecar'='yes' OR c.media_info->>'chinese'='yes' THEN f.value='yes'
-                WHEN c.media_info->>'sidecar'='unknown' THEN false
-                ELSE c.media_info->>'chinese'=f.value END
+            WHEN 'chinese' THEN CASE f.value
+                WHEN 'yes' THEN sub.caption_state IN ('hard','track')
+                WHEN 'no' THEN sub.caption_state='missing'
+                ELSE sub.caption_state=f.value END
             WHEN 'mandarin' THEN c.media_info->>'mandarin'=f.value
             WHEN 'favorite' THEN (f.value='yes')=EXISTS (SELECT 1 FROM mymedia.favorite fav
               WHERE fav.kind='work' AND fav.identity=mymedia.work_key(c.library_id,c.series,c.year,c.id))
@@ -65,7 +72,7 @@ WITH items AS NOT MATERIALIZED (
         'state',state,'reason',CASE WHEN state='offline' THEN '文件暂不可用' WHEN held THEN '批量缺失或已被排除，请核对' WHEN problem<>'' THEN problem ELSE note END,
         'provider',provider,'externalId',external_id,'fields',COALESCE((SELECT jsonb_agg(jsonb_build_object('key',key,'value',value)) FROM jsonb_each_text(fields)),'[]'),
         'locked',locked,'nextRefresh',COALESCE(refresh_at::text,''),'revision',revision::text,
-        'playable',kind NOT IN ('music','novel','comic') AND problem='' AND missing_since IS NULL AND state<>'offline','technical',technical,
+        'chineseSubtitles',caption_state,'playable',kind NOT IN ('music','novel','comic') AND problem='' AND missing_since IS NULL AND state<>'offline','technical',technical,
         'favorite',EXISTS(SELECT 1 FROM mymedia.favorite fav WHERE fav.kind='work'
           AND fav.identity=mymedia.work_key(results.library_id,results.series,results.year,results.id)),
         'progress',CASE WHEN $11 THEN (

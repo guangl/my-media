@@ -82,10 +82,10 @@ struct LibraryLists: Codable, Equatable {
       if !rules.valid {
         self = .metadata
       } else if !keys.isDisjoint(with: [
-        "resolution", "versions", "hdr", "chinese", "mandarin", "video", "audio",
+        "resolution", "versions", "hdr", "mandarin", "sidecar", "video", "audio",
       ]) {
         self = .tracks
-      } else if keys.isSubset(of: ["watch", "favorite", "status", "provider"]) {
+      } else if keys.isSubset(of: ["watch", "favorite", "status", "provider", "gaps", "chinese"]) {
         self = .viewing
       } else {
         self = .metadata
@@ -148,6 +148,7 @@ struct CatalogFilters: View {
           }
         #else
           viewing
+          tracks
           metadata
         #endif
         Section("保存当前条件为智能列表") {
@@ -216,6 +217,19 @@ struct CatalogFilters: View {
         Text("已完结").tag("ended")
         Text("连载中").tag("ongoing")
       }
+      Picker("缺集", selection: $draft["gaps"]) {
+        Text("全部").tag("")
+        Text("有已播缺集").tag("yes")
+        Text("无已知缺集").tag("no")
+      }
+      Picker("中文字幕", selection: $draft["chinese"]) {
+        Text("全部").tag("")
+        Text("有中文字幕").tag("yes")
+        Text("可切换").tag("track")
+        Text("仅硬字幕").tag("hard")
+        Text("确认缺中文").tag("no")
+        Text("待核实").tag("unknown")
+      }
       Picker("资料来源", selection: $draft["provider"]) {
         Text("全部").tag("")
         ForEach(["bangumi", "tmdb", "tvmaze", "wikidata", "local"], id: \.self) {
@@ -225,32 +239,30 @@ struct CatalogFilters: View {
     }
   }
 
-  #if os(macOS)
-    private var tracks: some View {
-      Section("版本与音视频") {
-        Picker("分辨率", selection: $draft["resolution"]) {
-          Text("全部").tag("")
-          Text("4K 及以上").tag("4k")
-          Text("1080p").tag("1080p")
-          Text("720p").tag("720p")
-          Text("标清").tag("sd")
-        }
-        ForEach(
-          [("versions", "多个画质版本"), ("hdr", "HDR"), ("chinese", "内封中文字幕"), ("mandarin", "普通话音轨")],
-          id: \.0
-        ) { option in
-          Picker(option.1, selection: $draft[option.0]) {
-            Text("不限").tag("")
-            Text("有").tag("yes")
-            Text("无").tag("no")
-          }.pickerStyle(.segmented)
-        }
-        TextField("视频编码，如 hevc", text: $draft["video"])
-        TextField("音频编码，如 aac", text: $draft["audio"])
-        Text("按扫描时读取的轨道标签筛选。信息不明的文件仅在“不限”中显示。").font(.caption).foregroundStyle(.secondary)
+  private var tracks: some View {
+    Section("版本与音视频") {
+      Picker("分辨率", selection: $draft["resolution"]) {
+        Text("全部").tag("")
+        Text("4K 及以上").tag("4k")
+        Text("1080p").tag("1080p")
+        Text("720p").tag("720p")
+        Text("标清").tag("sd")
       }
+      ForEach(
+        [("versions", "多个画质版本"), ("hdr", "HDR"), ("sidecar", "外挂字幕"), ("mandarin", "普通话音轨")],
+        id: \.0
+      ) { option in
+        Picker(option.1, selection: $draft[option.0]) {
+          Text("不限").tag("")
+          Text("有").tag("yes")
+          Text("无").tag("no")
+        }.pickerStyle(.segmented)
+      }
+      TextField("视频编码，如 hevc", text: $draft["video"])
+      TextField("音频编码，如 aac", text: $draft["audio"])
+      Text("按扫描时读取的轨道标签筛选。信息不明的文件仅在“不限”中显示。").font(.caption).foregroundStyle(.secondary)
     }
-  #endif
+  }
 
   private var metadata: some View {
     Section("资料条件") {

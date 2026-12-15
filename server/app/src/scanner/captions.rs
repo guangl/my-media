@@ -1,5 +1,5 @@
 use super::files::File;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 pub(crate) fn folder(path: &Path) -> bool {
@@ -22,6 +22,15 @@ pub(crate) fn supported(path: &Path) -> bool {
             )
         })
 }
+pub(crate) fn belongs_to_sibling(path: &Path, longer: &HashSet<String>) -> bool {
+    path.file_name()
+        .and_then(|s| s.to_str())
+        .is_none_or(|name| {
+            name.match_indices(['.', '-'])
+                .any(|(i, _)| longer.contains(&name[..i]))
+        })
+}
+
 fn tag(name: &str) -> &'static str {
     let name = name.to_ascii_lowercase();
     let mut other = false;

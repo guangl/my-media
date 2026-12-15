@@ -650,6 +650,11 @@ nonisolated struct Mymedia_V1_CatalogItem: @unchecked Sendable {
     set {_uniqueStorage()._favorite = newValue}
   }
 
+  var chineseSubtitles: String {
+    get {_storage._chineseSubtitles}
+    set {_uniqueStorage()._chineseSubtitles = newValue}
+  }
+
   var unknownFields = SwiftProtobuf.UnknownStorage()
 
   init() {}
@@ -2474,7 +2479,7 @@ nonisolated extension Mymedia_V1_FieldValue: SwiftProtobuf.Message, SwiftProtobu
 
 nonisolated extension Mymedia_V1_CatalogItem: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   static let protoMessageName: String = _protobuf_package + ".CatalogItem"
-  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}id\0\u{1}path\0\u{1}title\0\u{1}state\0\u{1}reason\0\u{1}provider\0\u{3}external_id\0\u{1}fields\0\u{1}locked\0\u{3}next_refresh\0\u{1}revision\0\u{1}playable\0\u{1}technical\0\u{1}series\0\u{1}season\0\u{1}episode\0\u{1}thumbnail\0\u{3}library_id\0\u{3}library_name\0\u{3}library_kind\0\u{1}progress\0\u{1}favorite\0")
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}id\0\u{1}path\0\u{1}title\0\u{1}state\0\u{1}reason\0\u{1}provider\0\u{3}external_id\0\u{1}fields\0\u{1}locked\0\u{3}next_refresh\0\u{1}revision\0\u{1}playable\0\u{1}technical\0\u{1}series\0\u{1}season\0\u{1}episode\0\u{1}thumbnail\0\u{3}library_id\0\u{3}library_name\0\u{3}library_kind\0\u{1}progress\0\u{1}favorite\0\u{3}chinese_subtitles\0")
 
   fileprivate class _StorageClass {
     var _id: String = String()
@@ -2499,6 +2504,7 @@ nonisolated extension Mymedia_V1_CatalogItem: SwiftProtobuf.Message, SwiftProtob
     var _libraryKind: String = String()
     var _progress: Mymedia_V1_Viewing? = nil
     var _favorite: Bool = false
+    var _chineseSubtitles: String = String()
 
       // This property is used as the initial default value for new instances of the type.
       // The type itself is protecting the reference to its storage via CoW semantics.
@@ -2531,6 +2537,7 @@ nonisolated extension Mymedia_V1_CatalogItem: SwiftProtobuf.Message, SwiftProtob
       _libraryKind = source._libraryKind
       _progress = source._progress
       _favorite = source._favorite
+      _chineseSubtitles = source._chineseSubtitles
     }
   }
 
@@ -2571,6 +2578,7 @@ nonisolated extension Mymedia_V1_CatalogItem: SwiftProtobuf.Message, SwiftProtob
         case 20: try { try decoder.decodeSingularStringField(value: &_storage._libraryKind) }()
         case 21: try { try decoder.decodeSingularMessageField(value: &_storage._progress) }()
         case 22: try { try decoder.decodeSingularBoolField(value: &_storage._favorite) }()
+        case 23: try { try decoder.decodeSingularStringField(value: &_storage._chineseSubtitles) }()
         default: break
         }
       }
@@ -2649,6 +2657,9 @@ nonisolated extension Mymedia_V1_CatalogItem: SwiftProtobuf.Message, SwiftProtob
       if _storage._favorite != false {
         try visitor.visitSingularBoolField(value: _storage._favorite, fieldNumber: 22)
       }
+      if !_storage._chineseSubtitles.isEmpty {
+        try visitor.visitSingularStringField(value: _storage._chineseSubtitles, fieldNumber: 23)
+      }
     }
     try unknownFields.traverse(visitor: &visitor)
   }
@@ -2680,6 +2691,7 @@ nonisolated extension Mymedia_V1_CatalogItem: SwiftProtobuf.Message, SwiftProtob
         if _storage._libraryKind != rhs_storage._libraryKind {return false}
         if _storage._progress != rhs_storage._progress {return false}
         if _storage._favorite != rhs_storage._favorite {return false}
+        if _storage._chineseSubtitles != rhs_storage._chineseSubtitles {return false}
         return true
       }
       if !storagesAreEqual {return false}

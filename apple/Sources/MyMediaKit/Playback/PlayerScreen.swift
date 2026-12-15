@@ -86,6 +86,18 @@ struct PlayerScreen: View {
           PlaybackGestures(
             model: player, locked: locked, seconds: skip, volume: $volume,
             dimming: $dimming, visible: $visible, interaction: $interaction))
+      if !locked, !dragging, let marker = player.skipMarker, let title = marker.title {
+        VStack {
+          HStack {
+            Spacer()
+            Button(title, systemImage: "forward.end.fill") {
+              player.seek(marker.end)
+            }
+            .buttonStyle(.borderedProminent).tint(.black.opacity(0.72))
+          }
+          Spacer()
+        }.padding()
+      }
       if let info = player.info, !locked && (visible || player.paused || dragging) {
         if !dragging && player.error.isEmpty && !player.waiting {
           transport
@@ -173,13 +185,21 @@ extension PlayerScreen {
         }
       #endif
       if let local = player.offline, let index = local.externalIndex(player.subtitle) {
-        OfflineCaptions(local: local, index: index, time: player.current).id(
+        OfflineCaptions(local: local, index: index, time: player.subtitleTime).id(
           local.session.session + player.subtitle)
+      } else if player.offline == nil, let info = player.info,
+        let index = info.onlineIndex(player.subtitle)
+      {
+        OnlineCaptions(info: info, client: client, index: index, time: player.subtitleTime)
+          .id(info.session + player.subtitle)
       } else if player.engine == "apple", let info = player.info,
         let track = Int(player.subtitle), track > 0, let url = try? client.mediaURL(info)
       {
-        SubtitleOverlay(url: url, track: track - 1, time: player.current, native: player.native)
-          .id(info.session + player.subtitle)
+        SubtitleOverlay(
+          url: url, track: track - 1, time: player.subtitleTime, native: player.native,
+          delay: player.subtitleDelay
+        )
+        .id(info.session + player.subtitle)
       }
       if !player.error.isEmpty {
         VStack {

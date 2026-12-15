@@ -1,3 +1,4 @@
+import Connect
 import Foundation
 import SwiftUI
 import Testing
@@ -212,3 +213,49 @@ import Testing
     try await render(ShelfHome(address: client.address))
   }
 #endif
+
+@Test @MainActor func shelfConflictKeepsDependentEditsOffOriginal() async throws {
+  let key = UUID().uuidString
+  let defaults = try #require(UserDefaults(suiteName: key))
+  defer { defaults.removePersistentDomain(forName: key) }
+  let client = PlaybackClient(address: "file:///unreachable")
+  var list = Playlist.new(["first"])
+  list.title = "第一个修改"
+  list.revision = 5
+  let store = ShelfStore(client: client, storage: defaults) { call in
+    if call.playlist.id == list.id { throw ConnectError(code: .aborted, message: nil) }
+    throw URLError(.networkConnectionLost)
+  }
+  await store.change("save", list: list)
+  var edit = try #require(store.data.playlists.first)
+  edit.title = "第二个修改"
+  await store.change("save", list: edit)
+  await store.change("play", list: edit, item: "first")
+  #expect(store.conflict)
+  await store.resolve(duplicate: true)
+  let restored = ShelfStore(client: client, storage: defaults)
+  let local = try #require(restored.data.playlists.first)
+  #expect(local.id != list.id && local.revision == 2)
+  #expect(local.title == "第二个修改（本机）" && local.currentID == "first")
+  #expect(restored.pending.map(\.playlist.revision) == [0, 1, 2])
+  #expect(restored.pending.allSatisfy { $0.playlist.id == local.id })
+}
+
+@Test @MainActor func shelfPersistsAcknowledgementBeforeRefresh() async throws {
+  let key = UUID().uuidString
+  let defaults = try #require(UserDefaults(suiteName: key))
+  defer { defaults.removePersistentDomain(forName: key) }
+  let client = PlaybackClient(address: "file:///unreachable")
+  let store = ShelfStore(client: client, storage: defaults) { call in
+    guard call.action == "favorite" else { throw URLError(.networkConnectionLost) }
+    var result = ShelfData()
+    result.favorites = [call.favorite]
+    return result
+  }
+  var clip = Clip()
+  clip.id = "film"
+  await store.change("favorite", favorite: .work(clip))
+  let restored = ShelfStore(client: client, storage: defaults)
+  #expect(restored.pending.isEmpty)
+  #expect(restored.data.favorites == [.work(clip)])
+}

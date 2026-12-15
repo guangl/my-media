@@ -12,7 +12,7 @@ from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 import psycopg
-from harness import server, url, wait_for
+from harness import collect_coverage, server, url, wait_for
 
 
 def media(args):
@@ -135,6 +135,53 @@ with (
         assert matching(versions="no") == set(ids) - {video, alt}
         assert matching(chinese="yes", mandarin="yes", resolution="sd") == {alt}
 
+        def review(action, expected=200, file=video):
+            item = next(i for i in api("Catalog", {"libraryId": lib})["items"]
+                        if i["id"] == ids[file])
+            request = dict(libraryId=lib, action=action, ids=[item["id"]],
+                           revisions=[item["revision"]])
+            api("ChangeItems", request, expected)
+            return request
+
+        for _ in range(150):
+            if all(i["state"] not in ("queued", "running")
+                   for i in api("Catalog", {"libraryId": lib})["items"]):
+                break
+            time.sleep(0.1)
+        assert not matching(chinese="no")
+        assert video in matching(chinese="unknown")
+        if os.getenv("MYMEDIA_TEST_BROWSER"):
+            from playwright.sync_api import sync_playwright
+            with sync_playwright() as pw:
+                browser = pw.chromium.launch(channel="chrome", headless=True)
+                page = browser.new_page(viewport={"width": 1440, "height": 1000})
+                save = collect_coverage(page, "captions")
+                page.goto(api.base + "/catalog")
+                page.get_by_label("中文字幕", exact=True).select_option("unknown")
+                row = page.locator(f'[data-item-id="{ids[video]}"]')
+                row.locator(".itemName").click()
+                page.locator("summary").filter(has_text="待核实").click()
+                if dest := os.getenv("MYMEDIA_SCREENSHOT_DIR"):
+                    page.screenshot(path=Path(dest) / "captions.png", animations="disabled")
+                page.get_by_text("确认仅有中文硬字幕", exact=True).click()
+                row.wait_for(state="detached")
+                page.get_by_label("中文字幕", exact=True).select_option("hard")
+                row.wait_for()
+                assert matching(chinese="hard") == {video}
+                if save: save()
+                browser.close()
+        stale = review("captionMissing")
+        api("ChangeItems", stale, 400)
+        assert matching(chinese="no") == {video}
+        review("captionHard")
+        assert matching(chinese="hard") == {video}
+        assert matching(chinese="yes") == {video, alt}
+        assert matching(chinese="track") == {alt}
+        review("captionMissing", 400, alt)
+        review("captionReset")
+        assert video in matching(chinese="unknown")
+        review("captionMissing")
+
         def start(file, player="apple"):
             return api(
                 "Playback",
@@ -169,17 +216,31 @@ with (
         rescan()
         assert matching(chinese="yes") == {video, alt}
         assert matching(sidecar="yes") == {video}
+        assert not matching(chinese="no")
+        review("captionMissing", 400)
         assert api("Playback", dict(itemId=ids[video], player="apple", download=True, mode="direct"))["sidecars"] == [subtitle.name]
+        session = start(video)
+        assert session["sidecars"] == [subtitle.name]
+        assert fetch(api.base + session["url"].rsplit("/", 1)[0] + "/sidecar-0") == subtitle.read_bytes()
+        state("close", session=session["session"])
         subtitle.unlink()
         rescan()
         assert matching(chinese="yes") == {alt}
         assert not matching(sidecar="yes")
+        assert matching(chinese="no") == {video}
+        review("captionReset")
         caption = video.with_suffix(".zh.srt")
         caption.write_bytes(captions.read_bytes())
         link = video.with_suffix(".link.srt")
         link.symlink_to(captions)
+        sibling = video.with_suffix(".extra.mp4")
+        shutil.copyfile(video, sibling)
+        sibling_caption = sibling.with_suffix(".zh.srt")
+        sibling_caption.write_bytes(captions.read_bytes())
         bundle = api("Playback", dict(itemId=ids[video], player="apple", download=True, mode="direct"))
         assert bundle["sidecars"] == [caption.name]
+        sibling_caption.unlink()
+        sibling.unlink()
         base_url = api.base + bundle["url"].rsplit("/", 1)[0]
         assert fetch(base_url+"/sidecar-0") == caption.read_bytes()
         fetch(base_url+"/sidecar-1", expected=404)
@@ -583,6 +644,12 @@ with (
         video.touch()
         api("Playback", {"itemId": ids[video], "player": "apple"}, 400)
         fetch(route, expected=410)
+        replacement = films / "Orbit.S02E01.mp4"
+        review("captionHard", file=replacement)
+        assert replacement in matching(chinese="hard")
+        shutil.copyfile(video, replacement)
+        rescan()
+        assert replacement in matching(chinese="unknown")
         print(
             "M3 OK: Range, HLS, chapters, preview, versions, replay, history, scope, file replacement"
         )

@@ -74,9 +74,10 @@ fn criteria(r: &CatalogRequest) -> Result<String> {
             "year" => v.len() == 4 && v.bytes().all(|b| b.is_ascii_digit()),
             "decade" => v.len() == 4 && v.ends_with('0') && v.bytes().all(|b| b.is_ascii_digit()),
             "resolution" => matches!(v, "4k" | "1080p" | "720p" | "sd"),
-            "gaps" | "sidecar" | "favorite" | "versions" | "hdr" | "chinese" | "mandarin" => {
+            "gaps" | "sidecar" | "favorite" | "versions" | "hdr" | "mandarin" => {
                 matches!(v, "yes" | "no")
             }
+            "chinese" => matches!(v, "yes" | "no" | "unknown" | "hard" | "track"),
             "watch" => matches!(v, "watched" | "new" | "progress"),
             "status" => matches!(v, "ended" | "ongoing"),
             "minRating" | "maxRating" => v.parse::<f64>().is_ok_and(|n| (0.0..=10.0).contains(&n)),
@@ -259,7 +260,14 @@ fn validate(r: &ChangeItemsRequest) -> Result<Value> {
     }
     if !matches!(
         r.action.as_str(),
-        "edit" | "match" | "refresh" | "confirm" | "recheck"
+        "edit"
+            | "match"
+            | "refresh"
+            | "confirm"
+            | "recheck"
+            | "captionHard"
+            | "captionMissing"
+            | "captionReset"
     ) || !matches!(r.scope.as_str(), "" | "item" | "season" | "series")
         || (matches!(r.scope.as_str(), "season" | "series")
             && (r.ids.len() != 1 || r.action != "refresh"))
@@ -308,6 +316,44 @@ fn validate(r: &ChangeItemsRequest) -> Result<Value> {
 pub async fn change(pool: &db::Db, r: ChangeItemsRequest) -> Result<ChangeItemsResponse> {
     let patch = validate(&r)?;
     let mut c = db::connection(pool).await?;
+    // A review applies to this file only. Replacing the file replaces media_info.
+    let review = match r.action.as_str() {
+        "captionHard" => "hard",
+        "captionMissing" => "missing",
+        "captionReset" => "reset",
+        _ => "",
+    };
+    if !review.is_empty() {
+        if r.ids.len() != 1 || !r.fields.is_empty() || !r.unlock.is_empty() {
+            return Err(invalid("请逐个核实字幕"));
+        }
+        let affected = sql_query(
+            "UPDATE mymedia.catalog c SET revision=revision+1,claim=NULL,claimed_until=NULL,
+            media_info=CASE WHEN $4='reset' THEN media_info-'captionReview'
+              ELSE media_info||jsonb_build_object('captionReview',$4::text) END
+            FROM mymedia.library l WHERE l.id=c.library_id AND c.library_id=$1::uuid
+            AND c.id=$2::uuid AND c.revision=$3::bigint AND NOT c.removed
+            AND l.kind NOT IN ('music','novel','comic') AND c.problem=''
+            AND c.missing_since IS NULL AND c.media_info IS NOT NULL
+            AND ($4='reset' OR (coalesce(media_info->>'chinese','')<>'yes'
+              AND coalesce(media_info->>'sidecar','no')<>'yes'
+              AND ($4<>'missing' OR coalesce(media_info->>'sidecar','no')='no')))",
+        )
+        .bind::<Text, _>(&r.library_id)
+        .bind::<Text, _>(&r.ids[0])
+        .bind::<Text, _>(&r.revisions[0])
+        .bind::<Text, _>(review)
+        .execute(&mut c)
+        .await
+        .map_err(offline)?;
+        if affected == 0 {
+            return Err(invalid("条目已变化或有字幕轨待核查，请刷新后再试"));
+        }
+        return Ok(ChangeItemsResponse {
+            affected: 1,
+            ..Default::default()
+        });
+    }
     let n=c.transaction::<_,diesel::result::Error,_>(async |conn|{
         let n=sql_query("WITH selected AS (
           SELECT c.* FROM mymedia.catalog c JOIN mymedia.library lib ON lib.id=c.library_id JOIN unnest($2::text[],$3::text[]) v(id,rev) ON c.id=v.id::uuid AND c.revision=v.rev::bigint

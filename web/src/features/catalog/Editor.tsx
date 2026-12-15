@@ -62,6 +62,39 @@ export function Editor({
     act("match", { provider, externalId: id, fields: [{ key: "mediaType", value: mediaType }] });
   return (
     <>
+      {single && !localOnly(lib.kind) && item.chineseSubtitles && (
+        <details>
+          <summary>
+            中文字幕 ·{" "}
+            {
+              (
+                {
+                  track: "可切换",
+                  hard: "仅硬字幕",
+                  missing: "确认缺中文",
+                  unknown: "待核实",
+                } as Record<string, string>
+              )[item.chineseSubtitles]
+            }
+          </summary>
+          <p>请核对画面及字幕轨。标记仅用于当前文件的筛选与统计，换片后重新核实。</p>
+          <Group>
+            {item.chineseSubtitles !== "track" && (
+              <>
+                <Button variant="light" onClick={() => act("captionHard", {})}>
+                  确认仅有中文硬字幕
+                </Button>
+                <Button variant="light" onClick={() => act("captionMissing", {})}>
+                  确认缺中文
+                </Button>
+              </>
+            )}
+            <Button variant="default" onClick={() => act("captionReset", {})}>
+              清除人工标记
+            </Button>
+          </Group>
+        </details>
+      )}
       {!localOnly(lib.kind) && (
         <details>
           <summary>搜索候选与纠正匹配</summary>

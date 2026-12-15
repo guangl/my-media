@@ -11,6 +11,8 @@ final class PlayerModel {
   var offline: OfflinePlayback?
   let marks = BookmarkStore()
   var loop = SegmentLoop()
+  var skips = SkipState()
+  var skipTask: Task<Void, Never>?
   let native = AVPlayer()
   #if os(macOS)
     var floating: NSPanel?
@@ -31,6 +33,12 @@ final class PlayerModel {
   var latency = 0.0
   var audio = "auto"
   var subtitle = "auto"
+  var subtitleDelay = 0 {
+    didSet { adjustDelay("sub-delay", milliseconds: subtitleDelay) }
+  }
+  var audioDelay = 0 {
+    didSet { adjustDelay("audio-delay", milliseconds: audioDelay) }
+  }
   var waiting = false
   var limit = 128
   var cache = "memory"
@@ -79,6 +87,7 @@ final class PlayerModel {
         store: downloads, client: client, clip: clip, native: engine == "apple")
       {
         offline = local
+        skips.plan = local.copy.offlineSkips(duration: local.session.duration)
         try begin(local.session, fromStart: fromStart)
         return
       }
@@ -97,6 +106,7 @@ final class PlayerModel {
       }
       latency = Date().timeIntervalSince(start) * 1000
       try begin(result, fromStart: fromStart)
+      fetchSkips(clip, duration: result.duration)
     } catch { self.error = error.localizedDescription }
   }
 
@@ -104,7 +114,7 @@ final class PlayerModel {
     info = result
     speed = result.speed
     audio = result.audio.isEmpty ? "auto" : result.audio
-    subtitle = result.subtitle.isEmpty ? "auto" : result.subtitle
+    subtitle = result.selectedSubtitle()
     current = Self.startPosition(
       result.position, back: UserDefaults.standard.integer(forKey: "resumeBack"),
       fromStart: fromStart)
@@ -125,7 +135,8 @@ final class PlayerModel {
         mpv.set("cache-secs", String(policy.forwardSeconds))
         mpv.set("speed", String(actualSpeed))
         mpv.set("aid", audio)
-        mpv.set("sid", offline?.externalIndex(subtitle) == nil ? subtitle : "no")
+        mpv.set("sid", externalSubtitle(subtitle) ? "no" : subtitle)
+        mpv.set("audio-pitch-correction", "yes")
         mpv.set("pause", paused ? "yes" : "no")
         try mpv.load(url, start: current)
         return
@@ -137,9 +148,14 @@ final class PlayerModel {
       }
     #endif
     let item = AVPlayerItem(url: url)
+    item.audioTimePitchAlgorithm = .spectral
     item.preferredForwardBufferDuration = policy.forwardSeconds
     native.replaceCurrentItem(with: item)
-    if let target = pendingSeek.destination { seek(target) } else if current > 0 { seek(current) }
+    if let target = pendingSeek.destination {
+      move(to: target)
+    } else if current > 0 {
+      move(to: current)
+    }
     native.isMuted = audio == "no" || native.isMuted
     native.rate = effectiveRate
   }
@@ -175,6 +191,11 @@ final class PlayerModel {
   }
 
   func seek(_ value: Double) {
+    skips.userSeek(value)
+    move(to: value)
+  }
+
+  private func move(to value: Double) {
     guard let info else { return }
     endPreload()
     ended = false
@@ -225,6 +246,7 @@ final class PlayerModel {
     guard !finished else { return }
     finished = true
     audioTask?.cancel()
+    skipTask?.cancel()
     endPreload()
     pause(true)
     closeWindow()
@@ -294,8 +316,8 @@ extension PlayerModel {
       retryCount = 0
     }
     updatePosition(time, delta: delta, now: now)
-    if !paused, let start = loop.rewind(at: current, ended: done) {
-      seek(start)
+    if !paused, let target = playbackTarget(ready: ready, done: done) {
+      move(to: target)
       return
     }
     if !paused && done {
@@ -333,40 +355,9 @@ extension PlayerModel {
 
   }
 
-  func track(_ kind: String, value: String) {
-    if kind == "sid", offline?.externalIndex(value) != nil {
-      subtitle = value
-      #if os(macOS)
-        mpv?.set("sid", "no")
-      #endif
-      return
-    }
-    #if os(macOS)
-      if let mpv {
-        if kind == "aid" { audio = value } else { subtitle = value }
-        mpv.set(kind, value)
-        return
-      }
-    #endif
-    if kind == "sid" {
-      subtitle = value
-      return
-    }
-    guard !switchingAudio else { return }
-    trackError = ""
-    if value == "no" || clipID.isEmpty {
-      audio = value
-      native.isMuted = value == "no"
-      return
-    }
-    if offline != nil {
-      selectLocalAudio(value)
-      return
-    }
-    switchOnlineAudio(value)
-  }
+  var hasClip: Bool { !clipID.isEmpty }
 
-  private func switchOnlineAudio(_ value: String) {
+  func switchOnlineAudio(_ value: String) {
     let selected = UInt32(value) ?? 1
     guard selected > 0, let old = info else { return }
     switchingAudio = true

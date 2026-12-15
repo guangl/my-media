@@ -39,6 +39,7 @@ final class ShelfStore {
   }
 
   let client: PlaybackClient
+  private let send: @MainActor (ShelfCall) async throws -> ShelfData
   private let storage: UserDefaults
   private let key: String
   private(set) var data = ShelfData()
@@ -47,17 +48,18 @@ final class ShelfStore {
   private var busy = false
   var message = ""
 
-  init(client: PlaybackClient, storage: UserDefaults = .standard) {
+  init(
+    client: PlaybackClient, storage: UserDefaults = .standard,
+    send: (@MainActor (ShelfCall) async throws -> ShelfData)? = nil
+  ) {
+    self.send = send ?? client.shelf
     self.client = client
     self.storage = storage
     key = "MyMedia.shelf." + client.address
-    if let bytes = storage.data(forKey: key), let value = try? ShelfData(serializedBytes: bytes) {
-      data = value
-    }
     pending = (storage.array(forKey: key + ".queue") as? [Data] ?? []).compactMap {
       try? ShelfCall(serializedBytes: $0)
     }
-    for call in pending { apply(call) }
+    restore()
   }
 
   private func persist() {
@@ -108,6 +110,28 @@ final class ShelfStore {
     await sync()
   }
 
+  private func restore() {
+    data = storage.data(forKey: key).flatMap { try? ShelfData(serializedBytes: $0) } ?? ShelfData()
+    for call in pending { apply(call) }
+  }
+
+  private func acknowledge(_ first: ShelfCall, reply: ShelfData) throws {
+    var committed =
+      storage.data(forKey: key).flatMap { try? ShelfData(serializedBytes: $0) } ?? ShelfData()
+    if first.action == "play" {
+      if let index = committed.playlists.firstIndex(where: { $0.id == first.playlist.id }) {
+        committed.playlists[index].currentID = first.itemID
+      }
+    } else {
+      committed.playlists = reply.playlists
+      committed.favorites = reply.favorites
+      if first.action == "dismiss" { committed.continuing.removeAll { $0 == first.itemID } }
+    }
+    storage.set(try committed.serializedData(), forKey: key)
+    pending.removeFirst()
+    persist()
+  }
+
   func sync(home: Bool = false) async {
     guard !busy, !conflict else { return }
     busy = true
@@ -115,13 +139,12 @@ final class ShelfStore {
     do {
       while true {
         while let first = pending.first {
-          _ = try await client.shelf(first)
-          pending.removeFirst()
-          persist()
+          let reply = try await send(first)
+          try acknowledge(first, reply: reply)
         }
         var request = ShelfCall()
         request.action = home ? "home" : "list"
-        var reply = try await client.shelf(request)
+        var reply = try await send(request)
         if !pending.isEmpty { continue }
         if !home {
           reply.recent = data.recent
@@ -137,6 +160,7 @@ final class ShelfStore {
         return
       }
     } catch {
+      restore()
       if let code = (error as? ConnectError)?.code, [.aborted, .invalidArgument].contains(code),
         !pending.isEmpty
       {
@@ -150,15 +174,32 @@ final class ShelfStore {
 
   func resolve(duplicate: Bool) async {
     guard conflict, let first = pending.first else { return }
-    pending.removeFirst()
-    if duplicate && first.action == "save" {
-      var request = first
-      request.playlist.id = UUID().uuidString.lowercased()
-      request.playlist.revision = 0
-      request.playlist.title += "（本机）"
-      pending.insert(request, at: 0)
+    if first.action == "save" {
+      // Later edits were made on top of this local version. They must never land on
+      // the original playlist simply because its revision happens to match.
+      let original = first.playlist.id
+      let copy = UUID().uuidString.lowercased()
+      var revision: UInt32 = 0
+      pending = pending.compactMap { request in
+        guard request.hasPlaylist, request.playlist.id == original else { return request }
+        guard duplicate else { return nil }
+        var rewritten = request
+        rewritten.playlist.id = copy
+        rewritten.playlist.revision = revision
+        if request.action == "save" {
+          let suffix = "（本机）"
+          if rewritten.playlist.title.utf8.count + suffix.utf8.count <= 300 {
+            rewritten.playlist.title += suffix
+          }
+          revision += 1
+        }
+        return rewritten
+      }
+    } else {
+      pending.removeFirst()
     }
     persist()
+    restore()
     conflict = false
     await sync(home: true)
   }

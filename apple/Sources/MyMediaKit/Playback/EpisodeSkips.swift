@@ -1,0 +1,100 @@
+import Foundation
+
+struct EpisodeSkips: Codable {
+  struct Marker: Codable {
+    let kind: String
+    let start: Double
+    let end: Double
+    let action: String
+
+    var title: String? {
+      switch kind {
+      case "op": "跳过片头"
+      case "ed": "跳过片尾"
+      case "recap": "跳过前情回顾"
+      case "preview": "跳过下集预告"
+      default: nil
+      }
+    }
+
+    func contains(_ time: Double) -> Bool {
+      start <= time && time < end
+    }
+  }
+
+  let revision: Int64
+  let duration: Double
+  let segments: [Marker]
+
+  func matches(_ clip: Clip, duration seconds: Double) -> Bool {
+    (clip.revision.isEmpty || clip.revision == String(revision)) && duration > 0
+      && abs(duration - seconds) < 0.1
+  }
+
+  func active(at time: Double) -> Marker? {
+    segments.first {
+      $0.title != nil && ["auto", "manual"].contains($0.action)
+        && $0.start >= 0 && $0.end <= duration && $0.end - $0.start < duration
+        && $0.contains(time)
+    }
+  }
+}
+
+struct SkipState {
+  var plan: EpisodeSkips?
+  private var consumed = Set<String>()
+  private var lastSeek: Double?
+
+  mutating func userSeek(_ time: Double) {
+    lastSeek = time
+  }
+
+  // Rewinding to watch a skipped passage should always allow it to play.
+  mutating func automaticTarget(at time: Double) -> Double? {
+    guard let marker = plan?.active(at: time), marker.action == "auto",
+      consumed.insert(marker.kind).inserted,
+      !marker.contains(lastSeek ?? -1)
+    else { return nil }
+    return marker.end
+  }
+}
+
+extension PlaybackClient {
+  func episodeSkips(_ clip: Clip, duration: Double, timeout: TimeInterval = 5) async throws
+    -> EpisodeSkips?
+  {
+    guard !clip.series.isEmpty || !clip.episode.isEmpty else { return nil }
+    guard UUID(uuidString: clip.id) != nil, let base = URL(string: address) else { return nil }
+    let request = URLRequest(
+      url: base.appending(path: "manage/segments/\(clip.id)"),
+      cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeout)
+    let (data, response) = try await URLSession.shared.data(for: request)
+    guard (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+    let plan = try JSONDecoder().decode(EpisodeSkips.self, from: data)
+    return plan.matches(clip, duration: duration) ? plan : nil
+  }
+}
+
+extension PlayerModel {
+  var skipMarker: EpisodeSkips.Marker? {
+    guard loop.start == nil, !ended, error.isEmpty else { return nil }
+    return skips.plan?.active(at: current)
+  }
+
+  func fetchSkips(_ clip: Clip, duration: Double) {
+    guard !clip.series.isEmpty || !clip.episode.isEmpty else { return }
+    skipTask = Task { [weak self, client] in
+      let plan = try? await client.episodeSkips(clip, duration: duration)
+      guard !Task.isCancelled else { return }
+      self?.skips.plan = plan
+    }
+  }
+}
+
+extension PlayerModel {
+  func playbackTarget(ready: Bool, done: Bool) -> Double? {
+    if let start = loop.rewind(at: current, ended: done) { return start }
+    guard ready, !done, loop.start == nil else { return nil }
+    return skips.automaticTarget(at: current)
+  }
+}

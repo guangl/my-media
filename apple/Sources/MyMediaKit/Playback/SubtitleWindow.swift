@@ -114,6 +114,7 @@ struct SubtitleOverlay: View {
   let track: Int
   let time: Double
   let native: AVPlayer
+  let delay: Int
   @State private var windows: [Int: SubtitleWindow] = [:]
   @State private var failed = false
 
@@ -125,7 +126,7 @@ struct SubtitleOverlay: View {
       Color.clear
       if let window, !window.frames.isEmpty {
         TimelineView(.animation(minimumInterval: 1 / Double(window.fps))) { _ in
-          let seconds = native.currentTime().seconds
+          let seconds = native.currentTime().seconds - Double(delay) / 1000
           if let image = window.image(at: seconds.isFinite ? seconds : time) {
             Image(decorative: image, scale: 1).resizable().scaledToFit()
               .frame(maxWidth: .infinity, maxHeight: .infinity)

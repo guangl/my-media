@@ -5,6 +5,7 @@ struct CachedLibrary: View {
   let mirror: LibraryMirror
   @Environment(\.dismiss) private var dismiss
   @AppStorage("mirrorLimitMiB") private var capacity = 512
+  @AppStorage("mirrorImageMiB") private var imageCapacity = 1024
   @State private var status: MirrorStatus?
   @State private var rows: [Clip] = []
   @State private var query = ""
@@ -22,7 +23,12 @@ struct CachedLibrary: View {
             Text(
               "已缓存 \(status.count) 项 · "
                 + ByteCountFormatter.string(fromByteCount: Int64(status.size), countStyle: .file))
+            Text(
+              "已缓存 \(status.imageCount) 张图片 · "
+                + ByteCountFormatter.string(
+                  fromByteCount: Int64(status.imageBytes), countStyle: .file))
           }
+          Stepper("图片上限 \(imageCapacity) MB", value: $imageCapacity, in: 64...8192, step: 64)
           Stepper("资料上限 \(capacity) MB", value: $capacity, in: 64...4096, step: 64)
           if !message.isEmpty { Text(message) }
           if busy { ProgressView() }
@@ -32,11 +38,11 @@ struct CachedLibrary: View {
             Button("清理缓存", role: .destructive) { confirmation = "清理缓存" }
           }.disabled(busy).buttonStyle(.borderless)
         } footer: {
-          Text("上限按每台服务器的资料与搜索文本计算。清理不会移除下载和待同步操作。")
+          Text("每台服务器分别计算容量。每轮同步最多补充 24 张图片，降低上限后暂停新增，清理后可重新同步。清理不会移除下载和待同步操作。")
         }
         if rows.isEmpty { Text("没有匹配的本机资料") }
         ForEach(rows.prefix(50), id: \.id) { clip in
-          CachedEntry(client: client, clip: clip)
+          CachedEntry(client: client, clip: clip, mirror: mirror).id([clip.id, String(revision)])
         }
         HStack {
           Button("上一页") { offset -= 50 }.disabled(offset == 0)
@@ -102,6 +108,7 @@ struct CachedLibrary: View {
 struct CachedEntry: View {
   let client: PlaybackClient
   let clip: Clip
+  var mirror: LibraryMirror? = LibraryMirror.shared
   private var downloaded: Bool {
     guard let store = DownloadStore.shared,
       let copy = try? store.lookup(client.address, item: clip.id)
@@ -112,6 +119,8 @@ struct CachedEntry: View {
     let available = downloaded
     NavigationLink {
       List {
+        CachedImage(
+          mirror: mirror, server: client.address, path: clip.detail("backdrop"), width: 480)
         Text(clip.display).font(.title2)
         if !clip.summary.isEmpty { Text(clip.summary) }
         if available {
@@ -125,10 +134,37 @@ struct CachedEntry: View {
         ShelfActions(client: client, item: clip, episodes: [clip])
       }.navigationTitle(clip.libraryName)
     } label: {
-      VStack(alignment: .leading) {
-        Text(clip.display)
-        Text(clip.libraryName + (available ? " · 已下载，可离线播放" : " · 仅资料")).font(.caption)
+      HStack {
+        CachedImage(mirror: mirror, server: client.address, path: clip.thumbnail, width: 58)
+        VStack(alignment: .leading) {
+          Text(clip.display)
+          Text(clip.libraryName + (available ? " · 已下载，可离线播放" : " · 仅资料")).font(.caption)
+        }
       }
+    }
+  }
+}
+
+private struct CachedImage: View {
+  let mirror: LibraryMirror?
+  let server: String
+  let path: String
+  let width: CGFloat
+  @State private var image: CGImage?
+  var body: some View {
+    ZStack {
+      if let image {
+        Image(decorative: image, scale: 1).resizable().scaledToFit().frame(
+          maxWidth: width, maxHeight: width * 1.5)
+      } else {
+        Color.clear.frame(width: 0, height: 0)
+      }
+    }.task(id: [server, path]) {
+      image = nil
+      guard !path.isEmpty, let data = try? await mirror?.image(server, path: path),
+        !Task.isCancelled
+      else { return }
+      image = MirrorImage.decode(data)
     }
   }
 }

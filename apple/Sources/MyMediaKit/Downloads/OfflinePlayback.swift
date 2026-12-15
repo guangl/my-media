@@ -69,7 +69,7 @@ final class OfflinePlayback {
     return try Self.decode(data, name: session.sidecars[index])
   }
 
-  static func decode(_ data: Data, name: String) throws -> SubtitleWindow {
+  nonisolated static func decode(_ data: Data, name: String) throws -> SubtitleWindow {
     guard var text = String(data: data, encoding: .utf8) else {
       throw URLError(.cannotDecodeContentData)
     }

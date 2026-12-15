@@ -102,7 +102,7 @@ with postgres, redis:
             MYMEDIA_TEST_REDIS=cache,
             PYTHONDONTWRITEBYTECODE="1",
         )
-        if name in ("segments", "versions", "movie_sets", "m2", "local_media", "catalog_paging", "search") and args.browser:
+        if name in ("segments", "versions", "movie_sets", "m2", "m3", "local_media", "catalog_paging", "search") and args.browser:
             env["MYMEDIA_TEST_BROWSER"] = "1"
         env.pop("MYMEDIA_CACHE_DIR", None)
         subprocess.run([sys.executable, tests / f"{name}.py"], check=True, env=env)

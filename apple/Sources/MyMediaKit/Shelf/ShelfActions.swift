@@ -47,7 +47,13 @@ struct ShelfActions: View {
       }
     }
     .task(id: item.id) {
-      workFavorite = item.favorite || store.data.favorites.contains { $0.itemID == item.id }
+      if let change = store.pending.last(where: {
+        $0.favorite.itemID == item.id && $0.favorite.kind == "work"
+      }) {
+        workFavorite = change.action == "favorite"
+      } else {
+        workFavorite = item.favorite || store.data.favorites.contains { $0.itemID == item.id }
+      }
       if let fresh = try? await client.clips([item.id]).first, !Task.isCancelled,
         store.pending.isEmpty
       {
@@ -57,7 +63,7 @@ struct ShelfActions: View {
     if !compact { CreditLinks(store: store, item: item) }
     Menu {
       Button("当前版本") { add([item]) }
-      if !item.episode.isEmpty {
+      if !item.episode.isEmpty && episodes.count > 1 {
         Button("整季") { add(episodes.filter { $0.season == item.season }) }
       }
       if episodes.count > 1 { Button("整部作品") { add(episodes) } }

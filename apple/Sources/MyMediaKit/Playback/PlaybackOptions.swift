@@ -128,12 +128,31 @@ extension PlayerScreen {
       trackPicker(info, "audio", "音轨", "aid").disabled(player.switchingAudio)
       if player.switchingAudio { ProgressView("正在切换音轨") }
       if !player.trackError.isEmpty { Text(player.trackError).foregroundStyle(.red) }
-      if info.tracks.contains(where: { $0.hasPrefix("subtitle") }) {
+      if info.hasSubtitles {
         trackPicker(info, "subtitle", "字幕", "sid")
       }
+      timingControls(info)
       ForEach(info.tracks.indices, id: \.self) { index in Text(info.tracks[index]).font(.caption) }
     }
   }
+  @ViewBuilder private func timingControls(_ info: SessionInfo) -> some View {
+    @Bindable var model = player
+    if player.engine == "mpv" {
+      Stepper("音频延迟 \(model.audioDelay) 毫秒", value: $model.audioDelay, in: -5000...5000, step: 50)
+    }
+    if info.hasSubtitles {
+      Stepper(
+        "字幕延迟 \(model.subtitleDelay) 毫秒", value: $model.subtitleDelay, in: -30000...30000, step: 100
+      )
+    }
+    if model.audioDelay != 0 || model.subtitleDelay != 0 {
+      Button("重置本集同步偏移") {
+        model.audioDelay = 0
+        model.subtitleDelay = 0
+      }
+    }
+  }
+
   private func trackPicker(_ info: SessionInfo, _ type: String, _ title: String, _ key: String)
     -> some View
   {
@@ -146,6 +165,11 @@ extension PlayerScreen {
     ) {
       Text(key == "sid" && player.engine == "apple" ? "默认（关闭）" : "自动").tag("auto")
       Text("关闭").tag("no")
+      if key == "sid", player.offline == nil {
+        ForEach(info.sidecars.indices, id: \.self) { index in
+          Text("外挂 · " + info.sidecars[index]).tag(info.sidecarKey(index))
+        }
+      }
       ForEach(rows.indices, id: \.self) { index in
         Text("\(index+1) · " + rows[index]).tag(String(index + 1))
           .disabled(

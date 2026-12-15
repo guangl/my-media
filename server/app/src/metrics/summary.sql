@@ -1,7 +1,7 @@
 WITH files AS MATERIALIZED (
  SELECT library_id,series,year,season,episode,added_at,problem,missing_since,held,
      media_info->>'video' codec,media_info->>'hdr' hdr,external_id,
-     media_info->>'chinese'='no' AND coalesce(media_info->>'sidecar','no')='no' no_chinese, media_info->>'resolution' resolution,
+     media_info->>'captionReview'='missing' AND coalesce(media_info->>'chinese','')<>'yes' AND coalesce(media_info->>'sidecar','no')='no' no_chinese, media_info->>'resolution' resolution,
      (media_info->>'duration')::float8 duration,
      CASE WHEN split_part(fingerprint,':',3) ~ '^[0-9]{1,20}$' THEN split_part(fingerprint,':',3)::numeric END bytes
  FROM mymedia.catalog WHERE NOT removed

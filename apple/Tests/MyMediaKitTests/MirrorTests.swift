@@ -76,3 +76,64 @@ private func mirrorBatch(_ range: Range<Int>, cursor: String, reset: Bool = fals
     #expect(try await restored.page(server, query: "Orbit", offset: 0) == rows)
   }
 #endif
+
+@Test func mirrorImagesRespectBudgetReferencesAndRecovery() async throws {
+  let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let pixel = try #require(
+    Data(
+      base64Encoded:
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+    ))
+  let server = "http://localhost"
+  let poster = "/images/posters/example.webp"
+  let backdrop = "https://image.tmdb.org/t/p/w500/bg.jpg"
+  var first = mirrorBatch(0..<2, cursor: "first", reset: true)
+  for index in first.items.indices {
+    first.items[index].thumbnail = poster
+    first.items[index].fields.append(
+      .with {
+        $0.key = "backdrop"
+        $0.value = backdrop
+      })
+  }
+  do {
+    let cache = try LibraryMirror(directory: directory)
+    try await cache.apply(first, server: server, limit: 1 << 20)
+    try await cache.fillImages(server, limit: pixel.count) { _ in pixel }
+    #expect(try await cache.status(server).imageCount == 1)
+  }
+  let cache = try LibraryMirror(directory: directory)
+  try await cache.fillImages(server, limit: 1 << 20) { _ in pixel }
+  #expect(try await cache.status(server).imageBytes == pixel.count * 2)
+  #expect(try await cache.image(server, path: poster) == pixel)
+  #expect(try await cache.image("other", path: poster) == nil)
+  for index in 0..<2 {
+    var delta = mirrorBatch(0..<0, cursor: "del-\(index)")
+    delta.removed = ["item-\(index)"]
+    try await cache.apply(delta, server: server, limit: 1 << 20)
+    #expect(try await cache.status(server).imageCount == (index == 0 ? 2 : 0))
+  }
+  try await cache.apply(first, server: server, limit: 1 << 20)
+  try await cache.fillImages(server, limit: 1 << 20) { _ in pixel }
+  try await cache.clear(server)
+  #expect(try await cache.image(server, path: backdrop) == nil)
+}
+
+@Test func mirrorReplaysChangesBeforeReturningFromSnapshot() async throws {
+  let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let cache = try LibraryMirror(directory: directory)
+  try await cache.sync("a", limit: 1 << 20) { cursor in
+    switch cursor {
+    case "": return mirrorBatch(0..<2, cursor: "watermark", reset: true)
+    case "watermark":
+      var delta = mirrorBatch(2..<3, cursor: "next")
+      delta.removed = ["item-0"]
+      return delta
+    default: throw URLError(.badServerResponse)
+    }
+  }
+  #expect(try await cache.status("a").cursor == "next")
+  #expect(try await cache.page("a", query: "", offset: 0).map(\.id) == ["item-1", "item-2"])
+}

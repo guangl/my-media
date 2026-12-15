@@ -12,6 +12,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashSet};
 
+pub(crate) mod analysis;
+mod audio;
+#[cfg(test)]
+mod tests;
+
 #[derive(Serialize, Deserialize, Clone)]
 struct Mark {
     start: f64,
@@ -78,6 +83,9 @@ struct Entry {
     revision: i64,
     duration: f64,
     episode: String,
+    analysis: Option<Value>,
+    series: String,
+    season: String,
     detected: Marks,
     edits: BTreeMap<String, Option<Mark>>,
     opening: String,
@@ -129,7 +137,7 @@ impl Entry {
                 .partial_cmp(&b["start"].as_f64())
                 .unwrap_or(std::cmp::Ordering::Equal)
         });
-        json!({"generation":self.generation,"revision":self.revision,"duration":self.duration,"opening":self.opening,"ending":self.ending,"segments":segments})
+        json!({"analysis":self.analysis,"series":self.series,"season":self.season,"episode":self.episode,"generation":self.generation,"revision":self.revision,"duration":self.duration,"opening":self.opening,"ending":self.ending,"segments":segments})
     }
 }
 async fn load(c: &mut db::Conn, id: &str, season: bool) -> Result<Vec<Entry>> {
@@ -163,6 +171,15 @@ pub(crate) struct Request {
     change: Change,
 }
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct External {
+    episode: u32,
+    kind: String,
+    start: f64,
+    end: f64,
+}
+
+#[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "camelCase", deny_unknown_fields)]
 enum Change {
     Policy {
@@ -179,6 +196,13 @@ enum Change {
         kind: String,
         start: f64,
         end: f64,
+    },
+    Analyze,
+    ImportSeason {
+        records: Vec<External>,
+    },
+    Lock {
+        kind: String,
     },
     Reset {
         kind: String,
@@ -204,7 +228,9 @@ fn apply(e: &mut Entry, change: &Change, season: bool) -> Result<bool> {
             e.ending.clone_from(ending);
             return Ok(true);
         }
-        Change::Set { kind, .. }
+        Change::ImportSeason { .. } | Change::Analyze => unreachable!(),
+        Change::Lock { kind }
+        | Change::Set { kind, .. }
         | Change::Import { kind, .. }
         | Change::Reset { kind }
         | Change::Disable { kind }
@@ -212,6 +238,18 @@ fn apply(e: &mut Entry, change: &Change, season: bool) -> Result<bool> {
     };
     if !matches!(kind.as_str(), "op" | "ed" | "recap" | "preview") {
         return Err(invalid("标记类别无效"));
+    }
+    if matches!(change, Change::Lock { .. }) {
+        if season {
+            return Err(invalid("请逐集锁定"));
+        }
+        let mut mark = e
+            .effective()
+            .remove(kind)
+            .ok_or_else(|| invalid("没有可锁定的标记"))?;
+        mark.locked = true;
+        e.edits.insert(kind.clone(), Some(mark));
+        return Ok(true);
     }
     if matches!(change, Change::Unlock { .. }) {
         if season {
@@ -259,20 +297,104 @@ fn apply(e: &mut Entry, change: &Change, season: bool) -> Result<bool> {
     }
     Ok(true)
 }
+// Apply different offsets per episode. Validate the final set together so a
+// shifted OP can occupy the previous recap range regardless of input order.
+fn import_season(rows: &mut [Entry], records: &[External]) -> Result<(usize, usize)> {
+    if records.is_empty() || records.len() > 4096 || rows[0].season.is_empty() {
+        return Err(invalid("请选择有季号的剧集并提供 1 至 4096 条标记"));
+    }
+    let mut grouped = BTreeMap::new();
+    let mut unmatched = HashSet::new();
+    for r in records {
+        if !matches!(r.kind.as_str(), "op" | "ed" | "recap" | "preview")
+            || r.start < 0.
+            || r.start >= r.end
+        {
+            return Err(invalid("外部标记类别或时间范围无效"));
+        }
+        unmatched.insert(r.episode);
+        let episode = grouped.entry(r.episode).or_insert_with(BTreeMap::new);
+        if episode.insert(r.kind.as_str(), r).is_some() {
+            return Err(invalid("同一集不能重复导入同类标记"));
+        }
+    }
+    let (mut applied, mut skipped) = (0, 0);
+    for e in rows {
+        let Ok(number) = e.episode.parse::<u32>() else {
+            continue;
+        };
+        let Some(records) = grouped.get(&number) else {
+            continue;
+        };
+        unmatched.remove(&number);
+        let mut replaced = Vec::new();
+        for (&kind, r) in records {
+            if matches!(e.edits.get(kind), Some(Some(mark)) if mark.locked) {
+                skipped += 1;
+                continue;
+            }
+            if !valid_range(r.start, r.end, e.duration) {
+                return Err(invalid("外部标记超出剧集时长，整批未保存"));
+            }
+            e.edits.insert(
+                kind.into(),
+                Some(Mark {
+                    start: r.start,
+                    end: r.end,
+                    locked: false,
+                    source: "external".into(),
+                }),
+            );
+            replaced.push(kind);
+            applied += 1;
+        }
+        let effective = e.effective();
+        for kind in replaced {
+            let m = &effective[kind];
+            if effective
+                .iter()
+                .any(|(k, n)| k != kind && m.start < n.end && n.start < m.end)
+            {
+                return Err(invalid("导入的标记与其他片段重叠，整批未保存"));
+            }
+        }
+    }
+    if !unmatched.is_empty() {
+        return Err(invalid("部分集号在本季没有可用版本，整批未保存"));
+    }
+    Ok((applied, skipped))
+}
+
 pub(crate) async fn write(c: &mut db::Conn, id: &str, r: Request) -> Result<Value> {
     let mut rows = load(c, id, r.season).await?;
     let stale = || invalid("剧集或设置已变化，请刷新后重试");
     if rows[0].generation != r.generation || rows[0].revision != r.revision {
         return Err(stale());
     }
-    let mut applied = 0;
-    let mut changes = Vec::new();
-    for e in &mut rows {
-        if apply(e, &r.change, r.season)? {
-            applied += 1
+    if matches!(r.change, Change::Analyze) {
+        if !r.season || rows[0].season.is_empty() {
+            return Err(invalid("请选择有季号的剧集并确认分析本季"));
         }
-        changes.push(json!({"id":e.id,"revision":e.revision,"version":e.version,"edits":e.edits}));
+        return analysis::enqueue(c, id, r.revision).await;
     }
+    let (applied, skipped) = if let Change::ImportSeason { records } = &r.change {
+        if !r.season {
+            return Err(invalid("请确认导入本季"));
+        }
+        import_season(&mut rows, records)?
+    } else {
+        let mut applied = 0;
+        for e in &mut rows {
+            if apply(e, &r.change, r.season)? {
+                applied += 1;
+            }
+        }
+        (applied, rows.len() - applied)
+    };
+    let changes: Vec<_> = rows
+        .iter()
+        .map(|e| json!({"id":e.id,"revision":e.revision,"version":e.version,"edits":e.edits}))
+        .collect();
     if applied == 0 {
         return Err(invalid("已锁定，请先解锁"));
     }
@@ -288,5 +410,5 @@ pub(crate) async fn write(c: &mut db::Conn, id: &str, r: Request) -> Result<Valu
     if n != rows.len() {
         return Err(stale());
     }
-    Ok(json!({"applied":applied,"skipped":rows.len()-applied}))
+    Ok(json!({"applied":applied,"skipped":skipped}))
 }

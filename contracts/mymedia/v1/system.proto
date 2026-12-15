@@ -199,6 +199,7 @@ message CatalogItem {
   string library_kind = 20;
   Viewing progress = 21;
   bool favorite = 22;
+  string chinese_subtitles = 23;
 }
 message ContentUnit {
   string title = 1;

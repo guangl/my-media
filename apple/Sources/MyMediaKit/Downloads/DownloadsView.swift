@@ -62,7 +62,7 @@ struct DownloadSelection: View {
       List {
         Section {
           Button("仅当前版本") { selected = [clip.id] }
-          if !clip.episode.isEmpty {
+          if !clip.episode.isEmpty && !episodes.isEmpty {
             Button("整季") {
               selected = Self.versions(rows.filter { $0.season == clip.season }, preferred: clip)
             }
@@ -71,6 +71,7 @@ struct DownloadSelection: View {
             Button("整部作品") { selected = Self.versions(rows, preferred: clip) }
           }
         } footer: {
+          if !clip.episode.isEmpty && episodes.isEmpty { Text("尚未取得分集列表，暂时只能下载当前版本。") }
           Text("批量选择默认每集一个版本。可逐项调整，只下载能在本机直接播放的原文件。")
         }
         ForEach(rows, id: \.id) { item in

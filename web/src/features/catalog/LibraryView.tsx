@@ -31,6 +31,7 @@ export function LibraryView({ lib }: { lib: Library }) {
   const [opened, open] = useState(false);
   const [search, setSearch] = useState("");
   const [query, setQuery] = useState("");
+  const [caption, setCaption] = useState("");
   const [filter, setFilter] = useState("");
   const [pages, setPages] = useState([""]);
   const [selection, setSelection] = useState<CatalogItem[]>([]);
@@ -40,9 +41,19 @@ export function LibraryView({ lib }: { lib: Library }) {
   const sort = sorting.length ? (sorting[0].desc ? "path_desc" : "path_asc") : "";
   const after = pages.at(-1) ?? "";
   const data = useQuery({
-    queryKey: ["catalog", lib.id, after, filter, query, sort],
+    queryKey: ["catalog", lib.id, after, filter, query, sort, caption],
     queryFn: ({ signal }) =>
-      api.catalog({ libraryId: lib.id, after, filter, query, sort }, { signal }),
+      api.catalog(
+        {
+          libraryId: lib.id,
+          after,
+          filter,
+          query,
+          sort,
+          criteria: caption ? [{ key: "chinese", value: caption }] : [],
+        },
+        { signal },
+      ),
     gcTime: 30000,
     refetchInterval: 3000,
   });
@@ -199,6 +210,23 @@ export function LibraryView({ lib }: { lib: Library }) {
               }}
             />
           </div>
+          {!local && (
+            <NativeSelect
+              aria-label="中文字幕"
+              value={caption}
+              data={[
+                { value: "", label: "全部字幕状态" },
+                { value: "track", label: "可切换中文" },
+                { value: "hard", label: "仅中文硬字幕" },
+                { value: "no", label: "确认缺中文" },
+                { value: "unknown", label: "中文字幕待核实" },
+              ]}
+              onChange={(e) => {
+                setCaption(e.target.value);
+                reset();
+              }}
+            />
+          )}
           <Group gap={6}>
             <Button type="submit" variant="filled" color="cyan">
               查询
@@ -359,7 +387,7 @@ export function LibraryView({ lib }: { lib: Library }) {
           <p>{data.isPending ? "正在读取…" : "没有符合条件的记录。"}</p>
         ) : (
           <CatalogRows
-            key={JSON.stringify([sort, after, filter, query])}
+            key={JSON.stringify([sort, after, filter, query, caption])}
             grid={grid}
             rows={table.getRowModel().rows}
             kind={lib.kind}

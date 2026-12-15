@@ -1,7 +1,3 @@
-mod downloads;
-pub(crate) mod live;
-pub(crate) mod matroska;
-mod subtitles;
 use crate::{
     db,
     db::{Result, invalid, offline},
@@ -41,6 +37,11 @@ use tokio::{
 };
 use tokio_stream::StreamExt;
 use tokio_util::io::ReaderStream;
+
+mod downloads;
+pub(crate) mod live;
+pub(crate) mod matroska;
+mod subtitles;
 
 struct Session {
     id: String,
@@ -295,11 +296,7 @@ pub async fn start(pool: &db::Db, r: PlaybackRequest, client: String) -> Result<
             "index.m3u8"
         }
     );
-    let sidecars = if r.download {
-        downloads::discover(&path).await
-    } else {
-        Vec::new()
-    };
+    let sidecars = downloads::discover(&path).await;
     let names = sidecars
         .iter()
         .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())

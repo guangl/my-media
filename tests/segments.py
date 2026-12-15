@@ -1,5 +1,9 @@
 """Explicit chapter boundaries, skip policies, version changes and locked overrides."""
 import json
+import math
+import random
+import wave
+from array import array
 import os
 import shutil
 import subprocess
@@ -35,6 +39,26 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
     ], check=True)
     shutil.copyfile(first, area / "Stars.S01E02.mp4")
     shutil.copyfile(first, area / "Stars.S02E01.mp4")
+    # Two variable-offset themes, a silent middle and a post-credit tail.
+    def theme(seed):
+        rng = random.Random(seed)
+        samples = array("h")
+        for _ in range(80):
+            freq = rng.randrange(150, 3500)
+            samples.extend(int(12000 * math.sin(2 * math.pi * freq * i / 8192)) for i in range(2048))
+        return samples
+
+    for episode in (1, 2):
+        with wave.open(str(root / "audio.wav"), "wb") as output:
+            output.setparams((1, 2, 8192, 0, "NONE", ""))
+            silence = array("h", [0]) * 8192
+            output.writeframes(silence * (4*episode) + theme(13) + silence * 30 +
+                               theme(24) + silence * (16-4*episode))
+        subprocess.run([
+            "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=s=160x90:d=86:r=1",
+            "-i", str(root / "audio.wav"), "-c:v", "libx264", "-c:a", "pcm_s16le",
+            str(area / f"Stars.S03E0{episode}.mkv")
+        ], check=True)
     with server(root, 1) as api:
         api("Configure", dict(apply=True, serverName="片段", cacheGib=1))
         lib = api("CreateLibrary", dict(name="剧集", kind="series", roots=[str(area)],
@@ -83,6 +107,25 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
         change(0, "unlock", 400, kind="op", season=True)
         assert change(1, "set", kind="op", start=2, end=5, locked=False, season=True) == dict(applied=1,skipped=1)
         assert [mark(i)["end"] for i in range(3)] == [3,5,4]
+        records = [
+            dict(episode=1, kind="op", start=2, end=4),
+            dict(episode=2, kind="op", start=1, end=3.5),
+            dict(episode=2, kind="recap", start=0, end=1),
+        ]
+        for extra in [records[0], dict(episode=3, kind="op", start=2, end=4),
+                      dict(episode=2, kind="ed", start=3, end=8),
+                      dict(episode=2, kind="ed", start=6, end=14)]:
+            change(0, "importSeason", 400, season=True, records=[*records, extra])
+            assert mark(1)["end"] == 5 and mark(1, "recap")["end"] == 2
+        change(0, "importSeason", 400, records=records)
+        assert change(0, "importSeason", season=True, records=records) == dict(applied=2, skipped=1)
+        assert mark(0)["locked"] and mark(0)["end"] == 3 and mark(2)["source"] == "chapter"
+        assert mark(1)["start"] == mark(1, "recap")["end"] == 1
+        change(1, "lock", kind="op")
+        assert mark(1)["locked"] and mark(1)["source"] == "external" and mark(1)["action"] == "manual"
+        change(1, "unlock", kind="op")
+        change(1, "reset", kind="op")
+        change(1, "reset", kind="recap")
         change(1, "policy", 400, opening="bad", ending="off")
         change(1, "policy", 400, opening="auto", ending="off", generation=0)
         change(1, "policy", opening="auto", ending="off")
@@ -97,8 +140,26 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
         change(0, "reset", kind="op")
         assert mark(0)["source"] == "chapter"
         change(1, "set", kind="op", start=2, end=3, locked=True)
+        change(2, "analyze", 400, season=True)
+        change(3, "set", kind="op", start=3, end=20, locked=True)
+        assert change(3, "analyze", season=True)["applied"] == 2
+    db.execute("UPDATE mymedia.segment_analysis SET status='running',lease=gen_random_uuid(),updated=now()-interval '2 minutes'")
     with server(root, 1) as api:
         assert mark(1)["locked"] and mark(1)["end"] == 3
+        for _ in range(300):
+            results = [read(i)["analysis"] for i in (3,4)]
+            if all(result and result["status"] in ("done", "failed") for result in results):
+                break
+            time.sleep(.1)
+        print("Audio analysis", results)
+        for episode, result in enumerate(results, 1):
+            assert result["status"] == "done", result
+            assert [s["kind"] for s in result["candidates"]] == ["op","ed"]
+            for candidate, offset in zip(result["candidates"], [4*episode,50+4*episode]):
+                assert abs(candidate["start"] - offset) <= .5
+                assert abs(candidate["end"] - offset - 20) <= .5
+        assert mark(3)["locked"] and mark(3)["start"] == 3
+        assert not read(4)["segments"]
         if os.getenv("MYMEDIA_TEST_BROWSER"):
             from playwright.sync_api import sync_playwright
 
@@ -108,7 +169,7 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
                 page.set_default_timeout(7000)
                 save = collect_coverage(page, "segments")
                 page.goto(api.base + "/catalog")
-                page.locator('[aria-label^="选择 "][type=checkbox]').first.check()
+                page.locator(f'[data-item-id="{items[0]["id"]}"] input[type=checkbox]').check()
 
                 def click(name):
                     page.get_by_role("button", name=name, exact=True).click()
@@ -126,6 +187,27 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
                 page.get_by_role("button",name="停用此标记").wait_for(state="hidden")
                 click("恢复文件章节")
                 page.get_by_role("button",name="停用此标记").wait_for()
+                page.get_by_text("从外部数据库导入本季标记").click()
+                external = page.get_by_label("本季标记 JSON")
+                external.fill("[]")
+                click("导入本季标记")
+                page.get_by_text("请检查 JSON", exact=False).wait_for()
+                page.once("dialog", lambda dialog: dialog.accept())
+                external.fill(json.dumps([dict(episode=1, kind="ed", start=6, end=7)]))
+                click("导入本季标记")
+                page.get_by_text("已更新 1 个标记，跳过 0 个锁定标记。").wait_for()
+                assert mark(0, "ed")["source"] == "external"
+                page.goto(api.base + "/catalog")
+                page.locator(f'[data-item-id="{items[4]["id"]}"] input[type=checkbox]').check()
+                click("片头片尾")
+                page.get_by_text("分析完成", exact=True).wait_for()
+                if screenshot := os.getenv("MYMEDIA_SEGMENTS_SCREENSHOT"):
+                    page.get_by_role("button", name="确认并锁定").first.hover()
+                    page.screenshot(path=screenshot, animations="disabled")
+                page.once("dialog", lambda dialog: dialog.accept())
+                page.get_by_role("button", name="确认并锁定").first.click()
+                page.get_by_role("button", name="解锁此标记").wait_for()
+                assert mark(4)["locked"] and mark(4)["start"] == 8
                 if save:
                     save()
                 browser.close()

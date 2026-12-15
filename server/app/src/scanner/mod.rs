@@ -4,6 +4,7 @@ use crate::{db, library, metadata, metrics, playback, services};
 use diesel::sql_types::{Array, BigInt, Bool, Text};
 use diesel::{QueryableByName, sql_query};
 use diesel_async::{AsyncConnection, RunQueryDsl};
+pub(crate) use files::video_extension;
 use files::{Rules, current, walk};
 pub use files::{same, version};
 use identify::identify;
@@ -351,7 +352,15 @@ pub async fn scan(pool: &db::Db, l: Lease, root: String, tx: watch::Sender<i32>)
             again = true;
             continue;
         }
-        let (problem, info, seconds, contents, media_info) = contents::inspect(&f, &cfg.kind).await;
+        let (problem, info, seconds, contents, mut media_info) =
+            contents::inspect(&f, &cfg.kind).await;
+        // New files and probe backfills must publish the track inventory in
+        // the same write. Only standalone sidecar changes need another revision.
+        if !library::local_only(&cfg.kind)
+            && let Some(lang) = w.captions.get(&f.path)
+        {
+            media_info["sidecar"] = json!(lang);
+        }
         if !current(&f) {
             known.remove(&f.path);
             again = true;
@@ -400,7 +409,8 @@ pub async fn scan(pool: &db::Db, l: Lease, root: String, tx: watch::Sender<i32>)
         sql_query("WITH active AS (SELECT 1 FROM mymedia.scan s JOIN mymedia.library l ON l.id=s.library_id
              WHERE s.id=$1::uuid AND s.lease=$2::uuid AND s.status='running' AND s.expires>now()
              AND l.rules_version=$6 AND s.library_id=$3::uuid FOR UPDATE OF s FOR SHARE OF l)
-           UPDATE mymedia.catalog c SET media_info=CASE WHEN $5::jsonb ? path
+           UPDATE mymedia.catalog c SET revision=revision+1,claim=NULL,claimed_until=NULL,
+             media_info=CASE WHEN $5::jsonb ? path
               THEN media_info||jsonb_build_object('sidecar',$5::jsonb->>path) ELSE media_info-'sidecar' END
            FROM active WHERE c.library_id=$3::uuid AND root=$4 AND NOT removed
              AND media_info->>'sidecar' IS DISTINCT FROM $5::jsonb->>path")

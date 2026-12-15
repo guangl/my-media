@@ -42,7 +42,10 @@ public struct ShelfHome: View {
               if store.pending.first?.action == "save" {
                 Button("将本机修改另存为新片单") { Task { await store.resolve(duplicate: true) } }
               }
-              Button("放弃这次操作，读取服务器版本", role: .destructive) {
+              Button(
+                store.pending.first?.action == "save" ? "放弃该片单的全部本机修改，读取服务器版本" : "放弃这次操作，读取服务器版本",
+                role: .destructive
+              ) {
                 Task { await store.resolve(duplicate: false) }
               }
             }

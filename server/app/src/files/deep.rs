@@ -2,7 +2,7 @@ use super::periodic;
 use crate::{
     System,
     db::{self, Result, invalid, offline},
-    library, metrics, playback, scanner,
+    library, metrics, playback, scanner, segments,
     viewing::Data,
 };
 use diesel::{
@@ -172,7 +172,8 @@ async fn tick(pool: &db::Db) -> Result<()> {
      WHERE d.automatic AND d.status='queued' AND d.item_id=c.id AND s.library_id=c.library_id AND s.days=0")
      .execute(&mut db::connection(pool).await?).await.map_err(offline)?;
     let rows=sql_query("WITH gate AS MATERIALIZED(SELECT pg_try_advisory_xact_lock(484917305) locked), pick AS (
- SELECT d.item_id FROM mymedia.deep_check d,gate WHERE gate.locked AND d.due<=now() AND (d.status='queued' OR (d.status='running' AND d.updated<now()-interval '1 minute'))
+ SELECT d.item_id FROM mymedia.deep_check d,gate WHERE gate.locked
+ AND NOT EXISTS(SELECT FROM mymedia.segment_analysis WHERE status='running' AND updated>=now()-interval '1 minute') AND d.due<=now() AND (d.status='queued' OR (d.status='running' AND d.updated<now()-interval '1 minute'))
  AND NOT EXISTS(SELECT FROM mymedia.deep_check WHERE status='running' AND updated>=now()-interval '1 minute') ORDER BY (d.status='running') DESC,d.due LIMIT 1 FOR UPDATE OF d SKIP LOCKED)
  UPDATE mymedia.deep_check d SET status='running',updated=now(),lease=gen_random_uuid()
  FROM pick,mymedia.catalog c,mymedia.library l WHERE d.item_id=pick.item_id AND c.id=d.item_id AND l.id=c.library_id
@@ -181,7 +182,7 @@ async fn tick(pool: &db::Db) -> Result<()> {
  'root',CASE WHEN NOT c.removed AND NOT c.held AND NOT l.retired AND c.root=ANY(l.roots) AND c.fingerprint=d.fingerprint THEN c.root ELSE '' END)::text data")
  .load::<Data>(&mut db::connection(pool).await?).await.map_err(offline)?;
     let Some(row) = rows.into_iter().next() else {
-        return Ok(());
+        return segments::analysis::tick(pool).await;
     };
     let task: Task = serde_json::from_str(&row.data).map_err(offline)?;
     let (state, issues) = if valid(&task) {

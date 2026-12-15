@@ -60,3 +60,65 @@ import Testing
   let window = try SubtitleWindow.decode(data, mime: "text/vtt", start: 12)
   #expect(window.text(at: 14) == "上\n下")
 }
+
+@Test @MainActor func subtitleDelayMovesCueWithoutChangingPlaybackPosition() {
+  let model = PlayerModel(client: PlaybackClient(address: ""), downloads: nil)
+  let window = SubtitleWindow(
+    start: 12, cues: [.init(range: 0..<1, text: "字幕")], frames: [])
+  model.current = 13
+  model.subtitleDelay = 500
+  #expect(window.text(at: model.subtitleTime) == "字幕")
+  #expect(model.current == 13)
+  model.current = 11.5
+  model.subtitleDelay = -500
+  #expect(window.text(at: model.subtitleTime) == "字幕")
+  model.subtitleDelay = 0
+  #expect(window.text(at: model.subtitleTime).isEmpty)
+}
+
+@Test @MainActor func onlineSidecarSelectionSurvivesReorderingAndDoesNotMixWithEmbeddedTracks()
+  throws
+{
+  let client = PlaybackClient(address: "http://127.0.0.1:8787")
+  var info = SessionInfo()
+  info.url = "/play/abc/original"
+  info.sidecars = ["中文.srt", "英文.ass"]
+  #expect(info.hasSubtitles)
+  let key = info.sidecarKey(0)
+  #expect(info.onlineIndex("1") == nil)
+  #expect(info.onlineIndex(key) == 0)
+  let model = PlayerModel(client: client, downloads: nil)
+  model.info = info
+  model.track("sid", value: key)
+  #expect(model.externalSubtitle(model.subtitle))
+  model.track("sid", value: "no")
+  #expect(!model.externalSubtitle(model.subtitle))
+  info.subtitle = key
+  info.sidecars.reverse()
+  #expect(info.selectedSubtitle() == key)
+  #expect(info.onlineIndex(key) == 1)
+  #expect(
+    try info.sidecarURL(1, client: client).absoluteString
+      == "http://127.0.0.1:8787/play/abc/sidecar-1")
+  #expect(throws: URLError.self) { try info.sidecarURL(2, client: client) }
+  info.sidecars.append("中文.srt")
+  #expect(info.onlineIndex(info.sidecarKey(2)) == 2)
+  info.sidecars.removeLast(2)
+  #expect(info.selectedSubtitle() == "auto")
+}
+
+@Test(.enabled(if: ProcessInfo.processInfo.environment["MYMEDIA_ITEM"] != nil))
+func livePlaybackOnlineSidecar() async throws {
+  let env = ProcessInfo.processInfo.environment
+  let client = PlaybackClient(address: try #require(env["MYMEDIA_PLAYBACK_URL"]))
+  let item = try #require(env["MYMEDIA_ITEM"])
+  let info = try await client.start(item, engine: "apple", mode: "direct")
+  do {
+    let window = try await info.loadSidecar(0, client: client)
+    #expect(window.text(at: 2) == "字幕测试")
+  } catch {
+    await client.close(info.session)
+    throw error
+  }
+  await client.close(info.session)
+}

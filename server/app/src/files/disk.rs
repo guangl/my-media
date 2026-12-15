@@ -99,6 +99,7 @@ fn related(item: &Item) -> Result<Vec<PathBuf>> {
     let mut files = vec![];
     let mut dirs = vec![dir.to_owned()];
     let mut shared = false;
+    let mut longer = HashSet::new();
     while let Some(folder) = dirs.pop() {
         for entry in fs::read_dir(&folder).map_err(failed)? {
             let e = entry.map_err(failed)?;
@@ -112,27 +113,18 @@ fn related(item: &Item) -> Result<Vec<PathBuf>> {
                 continue;
             }
             if folder == dir
-                && p.file_stem() == path.file_stem()
+                && let Some(other) = p.file_stem().and_then(|v| v.to_str())
+                && other.starts_with(stem)
                 && p.extension().and_then(|e| e.to_str()).is_some_and(|ext| {
-                    matches!(
-                        ext.to_ascii_lowercase().as_str(),
-                        "mp4"
-                            | "m4v"
-                            | "mkv"
-                            | "webm"
-                            | "avi"
-                            | "ts"
-                            | "mov"
-                            | "wmv"
-                            | "iso"
-                            | "flv"
-                            | "m2ts"
-                            | "mpg"
-                            | "mpeg"
-                    )
+                    scanner::video_extension(&ext.to_ascii_lowercase())
+                        || ext.eq_ignore_ascii_case("iso")
                 })
             {
-                shared = true;
+                if other == stem {
+                    shared = true;
+                } else {
+                    longer.insert(other.to_owned());
+                }
             }
             let Some(tail) = p
                 .file_name()
@@ -194,6 +186,8 @@ fn related(item: &Item) -> Result<Vec<PathBuf>> {
     if shared {
         files.clear();
     }
+    // Never delete or relocate a sidecar owned by a more specific video.
+    files.retain(|file| !scanner::captions::belongs_to_sibling(file, &longer));
     files.sort();
     files.push(path.clone());
     Ok(files)

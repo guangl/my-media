@@ -1,9 +1,10 @@
 use super::{Http, Session};
-use crate::scanner::captions;
+use crate::scanner::{captions, video_extension};
 use axum::{
     http::{StatusCode, header},
     response::IntoResponse,
 };
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use tokio::{fs, io::AsyncReadExt};
 
@@ -17,6 +18,7 @@ pub(super) async fn discover(video: &str) -> Vec<PathBuf> {
     else {
         return result;
     };
+    let mut longer = HashSet::new();
     let mut dirs = vec![parent.to_owned()];
     while let Some(dir) = dirs.pop() {
         let Ok(mut files) = fs::read_dir(&dir).await else {
@@ -31,14 +33,23 @@ pub(super) async fn discover(video: &str) -> Vec<PathBuf> {
                 dirs.push(file);
                 continue;
             }
-            if !kind.is_file()
-                || !captions::supported(&file)
-                || !file
-                    .file_name()
-                    .and_then(|v| v.to_str())
-                    .and_then(|name| name.strip_prefix(stem))
-                    .is_some_and(|v| v.starts_with('.'))
+            if !kind.is_file() {
+                continue;
+            }
+            let Some(name) = file.file_name().and_then(|s| s.to_str()) else {
+                continue;
+            };
+            if !name.strip_prefix(stem).is_some_and(|v| v.starts_with('.')) {
+                continue;
+            }
+            if dir == parent
+                && let Some((other, ext)) = name.rsplit_once('.')
+                && other.len() > stem.len()
+                && video_extension(&ext.to_ascii_lowercase())
             {
+                longer.insert(other.to_owned());
+            }
+            if !captions::supported(&file) {
                 continue;
             }
             if entry
@@ -47,16 +58,13 @@ pub(super) async fn discover(video: &str) -> Vec<PathBuf> {
                 .is_ok_and(|m| (1..=MAX_BYTES).contains(&m.len()))
             {
                 result.push(file);
-                if result.len() == 32 {
-                    break;
-                }
             }
         }
-        if result.len() == 32 {
-            break;
-        }
     }
+    // Match the longest sibling video stem, just as the scanner does.
+    result.retain(|file| !captions::belongs_to_sibling(file, &longer));
     result.sort();
+    result.truncate(32);
     result
 }
 

@@ -150,8 +150,15 @@ struct PlaylistView: View {
           }
           play(current, title: "循环播放", mode: "loop")
           Button("下载整个片单") {
-            DownloadStore.shared?.enqueue(clips, server: store.client.address)
-            status = "已提交可播放条目，请在本机下载中查看。"
+            guard let downloads = DownloadStore.shared else {
+              status = "无法打开本机下载，请检查可用空间。"
+              return
+            }
+            downloads.enqueue(clips, server: store.client.address)
+            let unavailable = list.items.count - clips.filter(\.playable).count
+            status = "已处理片单，详情请查看本机下载。"
+            if unavailable > 0 { status += "其中 \(unavailable) 项不可用。" }
+            if !downloads.message.isEmpty { status += downloads.message }
           }
         }
         if clips.count < list.items.count { Text("有条目不可用或尚未下载。").foregroundStyle(.secondary) }

@@ -5,6 +5,12 @@ WITH anchor AS (
 )
 SELECT json_build_object('id',c.id,'version',c.fingerprint,'revision',c.revision,
  'duration',coalesce((c.media_info->>'duration')::float8,0),'episode',c.episode,
+ 'series',c.series,'season',c.season,
+ 'analysis',(SELECT json_build_object('status',s.status,'peer',p.episode,'candidates',s.candidates)
+    FROM mymedia.segment_analysis s JOIN mymedia.catalog p ON p.id=s.peer_id
+    WHERE s.item_id=c.id AND s.version=c.fingerprint AND p.fingerprint=s.peer_version
+    AND NOT p.removed AND p.library_id=c.library_id AND p.series=c.series AND p.year=c.year
+    AND p.season=c.season AND p.episode<>c.episode),
  'detected',coalesce(c.media_info->'segments','{}'),'edits',coalesce(m.marks,'{}'),
  'opening',coalesce(p.opening,'first'),'ending',coalesce(p.ending,'first'),
  'generation',coalesce(p.revision,0))::text data

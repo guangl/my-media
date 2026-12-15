@@ -187,3 +187,26 @@ import Testing
     #expect(try store.rows(address, lookAhead: true).count == 50)
   }
 #endif
+
+@Test @MainActor func interruptedDownloadQueueWaitsOnlyForAffectedServer() async throws {
+  let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: root) }
+  #expect(DownloadStore.transient(URLError(.networkConnectionLost)))
+  #expect(!DownloadStore.transient(URLError(.cannotWriteToFile)))
+  var clip = Clip()
+  clip.id = "first"
+  clip.path = "film.mp4"
+  clip.playable = true
+  let store = try DownloadStore(directory: root)
+  store.retryLater("a", delay: .seconds(2))
+  store.enqueue([clip], server: "a")
+  let waiting = try #require(try store.lookup("a", item: clip.id))
+  #expect(waiting.queued && store.active == nil)
+  store.enqueue([clip], server: "b")
+  let other = try #require(try store.lookup("b", item: clip.id))
+  #expect(store.active == other.key)
+  store.pause(waiting)
+  store.pause(other)
+  for _ in 0..<40 where store.active != nil { try await Task.sleep(for: .milliseconds(10)) }
+  #expect(!waiting.queued && !other.queued)
+}

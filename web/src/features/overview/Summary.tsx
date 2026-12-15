@@ -135,7 +135,7 @@ export function Summary() {
                 {Object.entries(lib.pixels ?? {})
                   .map(([k, v]) => k + " × " + v)
                   .join("　")}
-                　HDR {lib.hdr || 0}　缺集 {lib.gaps}　无中文字幕轨 {lib.no_chinese || 0}
+                　HDR {lib.hdr || 0}　缺集 {lib.gaps}　确认缺中文 {lib.no_chinese || 0}
                 　未匹配资料 {lib.unmatched || 0}
               </p>
               <p>

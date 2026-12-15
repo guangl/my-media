@@ -1,3 +1,4 @@
+import Connect
 import Foundation
 import Observation
 import SwiftData
@@ -18,6 +19,7 @@ final class OfflineCopy {
   var problem = ""
   var metadata = Data()
   var playback = Data()
+  var skipSnapshot: Data?
   @Attribute(.externalStorage) var poster: Data?
   var clip: Clip? { try? Clip(serializedBytes: metadata) }
   var info: SessionInfo? { try? SessionInfo(serializedBytes: playback) }
@@ -52,6 +54,7 @@ final class DownloadStore {
   let directory: URL
   let context: ModelContext
   private let chunk: Int64
+  private var waiting = Set<String>()
   private var task: Task<Void, Never>?
   var playing = [UUID: Int]()
   var active: UUID?
@@ -127,6 +130,7 @@ final class DownloadStore {
 
   func pause(_ row: OfflineCopy) {
     row.queued = false
+    row.problem = ""
     if row.key == active { task?.cancel() }
     persist()
   }
@@ -152,26 +156,54 @@ final class DownloadStore {
     resumeQueue()
   }
 
+  static func transient(_ error: Error) -> Bool {
+    if let code = (error as? URLError)?.code {
+      return [
+        .timedOut, .cannotFindHost, .cannotConnectToHost, .networkConnectionLost,
+        .dnsLookupFailed, .notConnectedToInternet,
+      ].contains(code)
+    }
+    guard let rpc = error as? ConnectError else { return false }
+    if let cause = rpc.exception as? URLError { return transient(cause) }
+    return [.unavailable, .deadlineExceeded].contains(rpc.code)
+  }
+
+  func retryLater(_ server: String, delay: Duration = .seconds(30)) {
+    guard waiting.insert(server).inserted else { return }
+    Task { [weak self] in
+      try? await Task.sleep(for: delay)
+      self?.waiting.remove(server)
+      self?.resumeQueue()
+    }
+  }
+
   func resumeQueue() {
     guard active == nil else { return }
+    let blocked = Array(waiting)
     var request = FetchDescriptor<OfflineCopy>(
-      predicate: #Predicate { $0.queued == true },
+      predicate: #Predicate { $0.queued == true && !blocked.contains($0.server) },
       sortBy: [SortDescriptor(\.title), SortDescriptor(\.item)])
     request.fetchLimit = 1
     guard let row = try? context.fetch(request).first else { return }
+    row.problem = ""
     active = row.key
     bytesPerSecond = 0
     task = Task {
+      var retry = false
       defer {
         active = nil
         task = nil
-        row.queued = false
+        if !Task.isCancelled { row.queued = retry }
         persist()
         resumeQueue()
       }
       do {
         try Task.checkCancellation()
         try await transfer(row)
+      } catch  where !Task.isCancelled && Self.transient(error) {
+        retry = true
+        row.problem = "连接中断，30 秒后自动重试。"
+        retryLater(row.server)
       } catch {
         row.problem = Task.isCancelled ? "" : "下载中断，请检查连接、可用空间和版本兼容性。"
       }
@@ -211,6 +243,7 @@ final class DownloadStore {
       try Data().write(to: file, options: .atomic)
       row.received = 0
       row.tag = tag
+      row.skipSnapshot = nil
       row.size = size
       row.position = info.position
       row.duration = info.duration

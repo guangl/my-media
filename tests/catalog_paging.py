@@ -34,7 +34,7 @@ def concurrent_snapshots(api, db):
             if page["cursor"] == cursor:
                 assert cursor.endswith(":-"), "snapshot stalled before delta replay"
                 print(f"Snapshot and replay: {len(result)} items in {time.perf_counter()-start:.2f}s")
-                return result
+                return result, cursor
         raise AssertionError("cursor failed to converge")
 
     publish()
@@ -56,9 +56,31 @@ def concurrent_snapshots(api, db):
         publish()
         expected = dict(db.execute("SELECT id::text,fields->>'title' FROM mymedia.catalog WHERE NOT removed"))
         assert len(expected) == 100000
-        for client in clients:
-            assert client.result() == expected
-    print("Concurrent snapshots OK")
+        snapshots = [client.result() for client in clients]
+        for result, _ in snapshots:
+            assert result == expected
+
+    # Interrupt at the 50-item boundary, then request the same page again.
+    start = time.perf_counter()
+    changed = dict(db.execute("""
+        UPDATE mymedia.catalog SET fields=fields||jsonb_build_object('title','改名'||path),
+            revision=revision+1 WHERE id IN (
+            SELECT id FROM mymedia.catalog WHERE NOT removed ORDER BY id LIMIT 100)
+        RETURNING id::text,fields->>'title'
+    """))
+    assert len(changed) == 100
+    publish()
+    for _, cursor in snapshots:
+        seen = {}
+        for _ in range(2):
+            page = api("LibraryChanges", {"cursor": cursor})
+            assert page == api("LibraryChanges", {"cursor": cursor})
+            assert not page.get("reset") and not page.get("removed")
+            seen.update((row["id"], row["title"]) for row in page["items"])
+            cursor = page["cursor"]
+        assert seen == changed
+        assert api("LibraryChanges", {"cursor": cursor}) == {"cursor": cursor}
+    print(f"Concurrent snapshots and 100 changes OK in {time.perf_counter()-start:.2f}s for replay")
 
 
 def measure(name, request):

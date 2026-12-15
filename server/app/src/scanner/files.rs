@@ -101,23 +101,7 @@ impl Rules {
             "music" => audio_extension(&ext),
             "novel" => matches!(ext.as_str(), "txt" | "epub"),
             "comic" => ext == "cbz",
-            _ => matches!(
-                ext.as_str(),
-                "mkv"
-                    | "mp4"
-                    | "m4v"
-                    | "mov"
-                    | "avi"
-                    | "webm"
-                    | "ts"
-                    | "m2ts"
-                    | "mpg"
-                    | "mpeg"
-                    | "flv"
-                    | "wmv"
-                    | "m2v"
-                    | "vob"
-            ),
+            _ => video_extension(&ext),
         };
         if !supported {
             return Some("类型不匹配");
@@ -142,6 +126,26 @@ pub fn version(m: &std::fs::Metadata) -> String {
         m.mtime_nsec(),
         m.ctime(),
         m.ctime_nsec()
+    )
+}
+
+pub(crate) fn video_extension(ext: &str) -> bool {
+    matches!(
+        ext,
+        "mkv"
+            | "mp4"
+            | "m4v"
+            | "mov"
+            | "avi"
+            | "webm"
+            | "ts"
+            | "m2ts"
+            | "mpg"
+            | "mpeg"
+            | "flv"
+            | "wmv"
+            | "m2v"
+            | "vob"
     )
 }
 

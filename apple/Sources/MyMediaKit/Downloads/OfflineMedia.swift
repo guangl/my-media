@@ -1,6 +1,20 @@
 import Foundation
 import SwiftProtobuf
 
+extension OfflineCopy {
+  func offlineSkips(duration: Double) -> EpisodeSkips? {
+    guard let skipSnapshot, let clip, clip.id == item,
+      let plan = try? JSONDecoder().decode(EpisodeSkips.self, from: skipSnapshot),
+      plan.matches(clip, duration: duration)
+    else { return nil }
+    return plan
+  }
+
+  func saveSkips(_ plan: EpisodeSkips?) {
+    if let plan { skipSnapshot = try? JSONEncoder().encode(plan) }
+  }
+}
+
 extension DownloadStore {
   var available: Int64? {
     (try? directory.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]))?
@@ -22,8 +36,18 @@ extension DownloadStore {
     return file
   }
 
+  private func downloadSkips(_ clip: Clip?, server: String, duration: Double) async -> EpisodeSkips?
+  {
+    guard let clip else { return nil }
+    return try? await PlaybackClient(address: server).episodeSkips(
+      clip, duration: duration, timeout: 2)
+  }
+
   func companions(_ row: OfflineCopy, info: SessionInfo, url: URL) async throws {
     guard info.sidecars.count <= 32 else { throw URLError(.badServerResponse) }
+    let clip = row.clip
+    let address = row.server
+    async let skips = downloadSkips(clip, server: address, duration: info.duration)
     for index in info.sidecars.indices {
       let target = url.deletingLastPathComponent().appending(path: "sidecar-\(index)")
       let (data, response) = try await URLSession.shared.data(from: target)
@@ -32,14 +56,16 @@ extension DownloadStore {
       }
       try data.write(to: sidecar(row, index: index), options: .atomic)
     }
-    if let clip = row.clip, clip.thumbnail.hasPrefix("/images/"),
-      let server = URL(string: row.server),
+    if let clip, clip.thumbnail.hasPrefix("/images/"),
+      let server = URL(string: address),
       let (data, response) = try? await URLSession.shared.data(
         from: server.appending(path: clip.thumbnail)),
       (response as? HTTPURLResponse)?.statusCode == 200, data.count <= 8 << 20
     {
       row.poster = data
     }
+    // A transient failure on resume must not discard the same file's snapshot.
+    row.saveSkips(await skips)
     var saved = info
     saved.url = ""
     row.playback = try saved.serializedData()

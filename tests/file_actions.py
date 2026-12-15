@@ -98,6 +98,11 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
                 track.write_text("en")
                 assert str(track) in {f["path"] for f in call(intent)["files"]}
                 track.unlink()
+            # A language suffix can itself be part of another video's name.
+            longer = src.with_suffix(".zh.mkv")
+            longer.touch()
+            assert str(sub) not in {f["path"] for f in call(intent)["files"]}
+            longer.unlink()
             shared = src.with_suffix(".mkv")
             shared.touch()
             assert len(call(intent)["files"]) == 1
