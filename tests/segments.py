@@ -3,6 +3,7 @@ import json
 import os
 import shutil
 import subprocess
+import time
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from urllib.error import HTTPError
@@ -39,6 +40,17 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
         lib = api("CreateLibrary", dict(name="剧集", kind="series", roots=[str(area)],
                                         provider="local", language="zh-CN"))["id"]
         wait_for(api, "completed")
+        # Local metadata finalization also increments revision. Start the edit
+        # race only once there is no unrelated writer in the fixture.
+        for _ in range(200):
+            if not db.execute(
+                "SELECT EXISTS(SELECT FROM mymedia.catalog WHERE library_id=%s AND refresh_at IS NOT NULL)",
+                (lib,),
+            ).fetchone()[0]:
+                break
+            time.sleep(0.1)
+        else:
+            raise AssertionError("metadata finalization timed out")
         items = sorted(api("Catalog", dict(libraryId=lib))["items"], key=lambda i: i["path"])
 
         def endpoint(i):
@@ -117,4 +129,13 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
                 if save:
                     save()
                 browser.close()
+        target=area/"Stars.S01E02.mp4"
+        replacement=root/"replacement.mp4"
+        shutil.copyfile(first,replacement)
+        replacement.replace(target)
+        task=api("ManageTask",dict(action="scan",id=lib))["id"]
+        wait_for(api,"completed",task)
+        assert mark(1)["source"]=="chapter" and mark(1)["end"]==4 and not mark(1)["locked"],read(1)
+        assert read(1)["ending"]=="off"
+        print("Replaced file used new chapter marks and retained work-level preferences")
         print("Segments OK")

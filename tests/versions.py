@@ -3,6 +3,8 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import time
+from concurrent.futures import ThreadPoolExecutor
 from tempfile import TemporaryDirectory
 from urllib.error import HTTPError
 from urllib.parse import urlencode
@@ -30,6 +32,17 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
         lib = api("CreateLibrary", dict(name="电影", kind="movie", roots=[str(area)],
                                          provider="local", language="zh-CN"))["id"]
         wait_for(api, "completed")
+        # Local metadata finalization also increments revision. Start the edit
+        # race only once there is no unrelated writer in the fixture.
+        for _ in range(200):
+            if not db.execute(
+                "SELECT EXISTS(SELECT FROM mymedia.catalog WHERE library_id=%s AND refresh_at IS NOT NULL)",
+                (lib,),
+            ).fetchone()[0]:
+                break
+            time.sleep(0.1)
+        else:
+            raise AssertionError("metadata finalization timed out")
         route = "/manage/versions/" + lib
 
         def files():
@@ -64,7 +77,17 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
         watch(low, 1)
         watch(high, 2)
         change("merge", original * 2, 400)
-        change("merge", original)
+        def merge_once(_):
+            data = json.dumps(dict(action="merge",items=original)).encode()
+            req = Request(api.base + route, data, {"Content-Type":"application/json"})
+            try:
+                with urlopen(req,timeout=8) as response:
+                    return response.status
+            except HTTPError as error:
+                return error.code
+
+        with ThreadPoolExecutor(6) as pool:
+            assert sorted(pool.map(merge_once, range(6))) == [200] + [400]*5
         change("split", original, 400)
         assert resume(high) == resume(low) == 2
         assert len(api("Shelf",dict(action="home"))["continuing"]) == 1
