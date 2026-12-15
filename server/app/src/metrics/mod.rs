@@ -6,6 +6,7 @@ use std::fmt::Write;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
 pub(crate) mod events;
+pub(crate) mod report;
 
 pub static STARTED: std::sync::LazyLock<chrono::DateTime<chrono::Utc>> =
     std::sync::LazyLock::new(chrono::Utc::now);
@@ -171,6 +172,8 @@ pub(crate) async fn summary(c: &mut db::Conn) -> db::Result<Value> {
     report["runtime"] = json!({"started":STARTED.to_rfc3339(),"uptime":(chrono::Utc::now()-*STARTED).num_seconds(),"cpuSeconds":cpu,"peakBytes":peak,"children":CHILDREN.load(Relaxed),
  "cacheBytes":crate::cache::SIZE.load(Relaxed),"activeScans":ACTIVE.load(Relaxed),
  "version":env!("CARGO_PKG_VERSION"),"schema":db::CURRENT});
+    report["runtime"]["mediaBytes"] = json!(MEDIA_BYTES.load(Relaxed));
+    report["runtime"]["disk"] = report::storage().await;
     report["release"] = crate::updates::report();
     Ok(report)
 }

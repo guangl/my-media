@@ -44,4 +44,17 @@ def check_shelf(api, movie, series):
         shelf("unfavorite",favorite=fav)
     assert not shelf("list").get("favorites")
     api("Shelf",dict(action="favorite", favorite=dict(kind="studio",name="a")),400)
+    now = api("WatchState", dict(action="clock"))["latestUnix"]
+    for fav in [*favorites, dict(kind="character",name="星河",bangumiCharacterId="42")]:
+        shelf("favorite", favorite=fav, operatedAt=now + 2)
+        assert shelf("unfavorite", favorite=fav, operatedAt=now + 1)["favorites"]
+        assert not shelf("unfavorite", favorite=fav, operatedAt=now + 3).get("favorites")
+        assert not shelf("favorite", favorite=fav, operatedAt=now + 2).get("favorites")
+        api("Shelf", dict(action="favorite", favorite=fav, operatedAt=now + 600), 400)
+    for identity in ["42", "43"]:
+        reply = shelf("favorite", favorite=dict(kind="character",name="星河",bangumiCharacterId=identity),
+                      operatedAt=now + 4)
+    assert {row["bangumiCharacterId"] for row in reply["favorites"]} == {"42", "43"}
+    for row in reply["favorites"]:
+        shelf("unfavorite", favorite=row, operatedAt=now + 5)
     print("Shelf OK: cross-library order, revision, replay, removal, resume and favorites")

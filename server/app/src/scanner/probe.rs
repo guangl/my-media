@@ -22,7 +22,7 @@ async fn attempt(f: &File, music: bool) -> (String, String, f64, Value) {
     }
     let Some(out) = inspect(&f.path).await else {
         let reason = if discs::image(&f.path) {
-            "无法识别原盘主视频，请使用 ISO 9660 或 UDF 连续文件或原盘目录"
+            "无法识别原盘主视频，请使用 ISO 9660 或 UDF 镜像或原盘目录"
         } else {
             TRANSIENT
         };
@@ -132,7 +132,7 @@ pub(crate) async fn inspect(path: &str) -> Option<std::process::Output> {
     metrics::PROBES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let source;
     let path = if discs::image(path) {
-        source = discs::title(path).await?.input(path);
+        source = discs::title(path, 1).await?.layout.input(path)?;
         source.as_str()
     } else {
         path
@@ -142,7 +142,7 @@ pub(crate) async fn inspect(path: &str) -> Option<std::process::Output> {
         "-v",
         "error",
         "-protocol_whitelist",
-        if path.starts_with("subfile,") {"file,subfile"} else {"file"},
+        if path.starts_with("concat:") {"file,subfile,concat"} else if path.starts_with("subfile,") {"file,subfile"} else {"file"},
         "-show_entries",
         "format=start_time,duration,format_name:stream=start_time,codec_type,codec_name,width,height,color_transfer:stream_tags=language,title:stream_disposition=attached_pic:chapter=start_time,end_time:chapter_tags=title",
         "-of",

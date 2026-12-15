@@ -2,12 +2,16 @@ import SwiftUI
 
 extension Favorite {
   var displayName: String {
-    tmdbPersonID.isEmpty ? name : "\(name) · TMDB #\(tmdbPersonID)"
+    if !bangumiCharacterID.isEmpty { return "\(name) · Bangumi #\(bangumiCharacterID)" }
+    return tmdbPersonID.isEmpty ? name : "\(name) · TMDB #\(tmdbPersonID)"
   }
 
   func matchesIdentity(_ other: Self) -> Bool {
     guard kind == other.kind else { return false }
     if kind == "work" { return itemID == other.itemID }
+    if kind == "character" && (!bangumiCharacterID.isEmpty || !other.bangumiCharacterID.isEmpty) {
+      return bangumiCharacterID == other.bangumiCharacterID
+    }
     if kind == "person" && (!tmdbPersonID.isEmpty || !other.tmdbPersonID.isEmpty) {
       return tmdbPersonID == other.tmdbPersonID
     }
@@ -28,11 +32,11 @@ extension Favorite {
     var seen = Set<String>()
     return clips.flatMap { Self.people($0) }.filter {
       $0.kind == group && $0.name.localizedStandardContains(search)
-        && seen.insert($0.name.lowercased()).inserted
+        && seen.insert($0.displayName.lowercased()).inserted
     }.sorted { first, second in
       let left = first.name.caseInsensitiveCompare(search) == .orderedSame
       let right = second.name.caseInsensitiveCompare(search) == .orderedSame
-      return left == right ? first.name < second.name : left
+      return left == right ? first.displayName < second.displayName : left
     }
   }
 
@@ -44,8 +48,17 @@ extension Favorite {
   }
 
   func credits(_ item: Clip) -> [String] {
-    Self.roles.filter { field in
-      (field == "characters") == (kind == "character")
+    let linked = !tmdbPersonID.isEmpty || !bangumiCharacterID.isEmpty
+    let rows = linked ? item.creditLinks : []
+    return Self.roles.filter { field in
+      if linked {
+        return rows.contains { row in
+          row.field == field && matchesIdentity(row.target)
+            && Self.names(item, field).contains(row.name)
+            && !item.locked.contains(field)
+        }
+      }
+      return (field == "characters") == (kind == "character")
         && Self.names(item, field).contains { $0.caseInsensitiveCompare(name) == .orderedSame }
     }
   }
@@ -64,7 +77,20 @@ struct CreditProfile: View {
   @State private var loading = true
   var body: some View {
     List {
-      let liked = store.data.favorites.contains(person)
+      let liked = store.data.favorites.contains(where: person.matchesIdentity)
+      if !person.tmdbPersonID.isEmpty {
+        NavigationLink("查看此人的 TMDB 档案") {
+          PersonDetails(store: store, id: person.tmdbPersonID, name: person.name)
+        }
+      } else if !person.bangumiCharacterID.isEmpty {
+        NavigationLink("查看此角色的 Bangumi 档案") {
+          CharacterDetails(store: store, id: person.bangumiCharacterID, name: person.name)
+        }
+      } else if person.kind == "character" {
+        NavigationLink("查询 Bangumi 角色档案") {
+          CharacterSearch(store: store, name: person.name)
+        }
+      }
       Button(liked ? "取消收藏" : "收藏", systemImage: liked ? "heart.fill" : "heart") {
         Task { await store.change(liked ? "unfavorite" : "favorite", favorite: person) }
       }
@@ -112,7 +138,7 @@ struct CreditProfile: View {
           }.buttonStyle(.borderless)
         }
       }
-    }.navigationTitle(person.name)
+    }.navigationTitle(person.displayName)
       .onChange(of: [year, minRating]) { pages = CatalogPages() }
       .task(id: [String(pages.number), String(retry), year, minRating]) {
         loading = true
@@ -149,6 +175,30 @@ struct CreditProfile: View {
   }
 }
 
+extension Favorite {
+  func counterparts(_ item: Clip) -> [Favorite] {
+    guard item.provider == "tmdb", !item.locked.contains("actors"),
+      !item.locked.contains("characters")
+    else { return [] }
+    var result: [Favorite] = []
+    for row in item.creditLinks where row.field == "actors" {
+      guard let character = row.character, !character.isEmpty,
+        Self.names(item, "characters").contains(character),
+        Self.names(item, "actors").contains(row.name)
+      else { continue }
+      if kind == "character" && bangumiCharacterID.isEmpty && character == name {
+        if !result.contains(row.target) { result.append(row.target) }
+      } else if kind == "person" && matchesIdentity(row.target) {
+        var entry = Favorite()
+        entry.kind = "character"
+        entry.name = character
+        if !result.contains(entry) { result.append(entry) }
+      }
+    }
+    return result
+  }
+}
+
 struct CreditRows: View {
   let client: PlaybackClient
   let person: Favorite
@@ -175,6 +225,14 @@ struct CreditRows: View {
               + person.credits(item).compactMap { Favorite.labels[$0] }).filter { !$0.isEmpty }
               .joined(separator: " · ")
           ).font(.caption)
+        }
+      }
+      ForEach(person.counterparts(item), id: \.self) { other in
+        NavigationLink {
+          CreditProfile(store: ShelfStore.shared(client), person: other)
+        } label: {
+          Text((other.kind == "character" ? "饰演 · " : "饰演者 · ") + other.displayName)
+            .font(.subheadline)
         }
       }
     }

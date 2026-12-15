@@ -1,16 +1,18 @@
-use super::audio;
+use super::fingerprint;
 use crate::{
     db::{self, Result, invalid, offline},
+    jobs::background,
     library, playback, scanner,
     viewing::Data,
 };
 use diesel::{
     sql_query,
-    sql_types::{BigInt, Text},
+    sql_types::{BigInt, Bool, Text},
 };
 use diesel_async::RunQueryDsl;
 use serde::Deserialize;
 use serde_json::{Value, json};
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::{path::Path, time::Duration};
 use tokio::time::{sleep, timeout};
 
@@ -52,34 +54,56 @@ impl File {
     }
 }
 
-async fn analyze(files: &[File]) -> Option<Vec<Value>> {
+async fn analyze(files: &[File], completed: &AtomicU64) -> Option<Vec<Value>> {
     let [a, b] = files else { return None };
     if !files.iter().all(File::valid) {
         return None;
     }
     let mut candidates = Vec::new();
     for kind in ["op", "ed"] {
-        let mut samples = Vec::new();
-        let mut offsets = Vec::new();
-        for f in files {
-            let length = (f.duration / 2.).min(240.);
-            let start = if kind == "op" {
-                0.
-            } else {
-                f.duration - length
-            };
-            offsets.push(start);
-            samples.push(audio::extract(&f.path, start, length).await?);
+        let windows = files
+            .iter()
+            .map(|f| {
+                let length = (f.duration / 2.).min(240.);
+                let start = if kind == "op" {
+                    0.
+                } else {
+                    f.duration - length
+                };
+                (start, length)
+            })
+            .collect::<Vec<_>>();
+        let mut extracted = false;
+        for visual in [false, true] {
+            let mut samples = Vec::new();
+            for (file, &(start, length)) in files.iter().zip(&windows) {
+                let Some(sample) = fingerprint::extract(&file.path, start, length, visual).await
+                else {
+                    break;
+                };
+                samples.push(sample);
+            }
+            if samples.len() != 2 {
+                continue;
+            }
+            extracted = true;
+            if let Some((start, end)) = tokio::task::spawn_blocking(move || {
+                fingerprint::align(&samples[0], &samples[1], visual)
+            })
+            .await
+            .ok()?
+                && end + windows[0].0 <= a.duration
+                && end - start <= b.duration
+            {
+                candidates
+                    .push(json!({"kind":kind,"start":start+windows[0].0,"end":end+windows[0].0}));
+                break;
+            }
         }
-        if let Some((start, end)) =
-            tokio::task::spawn_blocking(move || audio::align(&samples[0], &samples[1]))
-                .await
-                .ok()?
-            && end + offsets[0] <= a.duration
-            && end + offsets[1] <= b.duration
-        {
-            candidates.push(json!({"kind":kind,"start":start+offsets[0],"end":end+offsets[0]}));
+        if !extracted {
+            return None;
         }
+        completed.fetch_add(2, Relaxed);
     }
     files.iter().all(File::valid).then_some(candidates)
 }
@@ -88,6 +112,7 @@ async fn analyze(files: &[File]) -> Option<Vec<Value>> {
 // advisory lock and lease gate, including across multiple server instances.
 pub(crate) async fn tick(pool: &db::Db) -> Result<()> {
     let rows = sql_query(include_str!("claim.sql"))
+        .bind::<Bool, _>(playback::active())
         .load::<Data>(&mut db::connection(pool).await?)
         .await
         .map_err(offline)?;
@@ -95,9 +120,10 @@ pub(crate) async fn tick(pool: &db::Db) -> Result<()> {
         return Ok(());
     };
     let task: Task = serde_json::from_str(&row.data).map_err(offline)?;
+    let completed = AtomicU64::new(0);
     let work = timeout(
         Duration::from_secs(300),
-        analyze(task.files.as_deref().unwrap_or_default()),
+        analyze(task.files.as_deref().unwrap_or_default(), &completed),
     );
     tokio::pin!(work);
     let (status, candidates) = loop {
@@ -107,9 +133,11 @@ pub(crate) async fn tick(pool: &db::Db) -> Result<()> {
                 _=>("failed",Vec::new()),
             },
             _=sleep(Duration::from_secs(2))=>{
-                if playback::active() {break ("queued",Vec::new())}
-                if sql_query("UPDATE mymedia.segment_analysis SET updated=now() WHERE lease=$1::uuid")
-                    .bind::<Text,_>(&task.lease).execute(&mut db::connection(pool).await?).await.map_err(offline)?==0 {return Ok(())}
+                match background::heartbeat(pool,"segment",&task.lease,AtomicU64::load(&completed,Relaxed) as f64).await? {
+                    None=>return Ok(()),
+                    Some(false)=>break ("queued",Vec::new()),
+                    Some(true)=>{}
+                }
             }
         }
     };

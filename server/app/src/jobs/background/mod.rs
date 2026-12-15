@@ -1,36 +1,167 @@
 use crate::{
-    db::{Conn, Result, invalid, offline},
+    db::{self, Conn, Result, invalid, offline},
+    playback,
+    shelf::uuid,
     viewing::Data,
 };
 use diesel::{
     sql_query,
-    sql_types::{BigInt, Integer, Text},
+    sql_types::{BigInt, Bool, Double, Integer, Nullable, Text},
 };
 use diesel_async::RunQueryDsl;
 use serde::Deserialize;
 use serde_json::Value;
 
 #[derive(Deserialize)]
+#[serde(untagged)]
+pub(crate) enum Policy {
+    Limit(Limit),
+    Control(Control),
+}
+
+#[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Policy {
+pub(crate) struct Limit {
     kind: String,
     slots: i32,
     cooldown: i32,
     revision: i64,
+    idle: Option<bool>,
+    retries: Option<i32>,
+    delay: Option<i32>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Control {
+    kind: String,
+    action: String,
+    tokens: Vec<String>,
+    priority: Option<i32>,
+}
+
+fn table(kind: &str) -> Result<&'static str> {
+    match kind {
+        "deep" => Ok("deep_check"),
+        "segment" => Ok("segment_analysis"),
+        "subtitle" => Ok("subtitle_job"),
+        _ => Err(invalid("该任务需通过文件计划确认")),
+    }
+}
+
+async fn control(c: &mut Conn, change: Control) -> Result<()> {
+    let n = change.tokens.len();
+    if !(1..=100).contains(&n) || change.tokens.iter().any(|v| !uuid(v)) {
+        return Err(invalid("请选择 1 至 100 个任务"));
+    }
+    let (allowed, status) = match change.action.as_str() {
+        "pause" => ("('queued','running')", "paused"),
+        "resume" => ("('paused')", "queued"),
+        "cancel" => ("('queued','running','paused')", "cancelled"),
+        "retry" => ("('failed','cancelled')", "queued"),
+        "priority" if change.priority.is_some_and(|v| (-10..=10).contains(&v)) => {
+            ("('queued','paused')", "")
+        }
+        _ => return Err(invalid("无效的任务操作或优先级")),
+    };
+    let guard = if change.kind == "subtitle" {
+        "AND NOT (status='running' AND stage='写入独立外挂')"
+    } else {
+        ""
+    };
+    // Lock in item order. An obsolete selection aborts the entire batch.
+    let sql = if change.kind == "metadata" {
+        format!("WITH selected AS MATERIALIZED (
+        SELECT item_id FROM mymedia.metadata_queue WHERE control IN
+        (SELECT value::uuid FROM jsonb_array_elements_text($1::jsonb))
+        AND status IN {allowed} ORDER BY item_id FOR UPDATE
+        ) UPDATE mymedia.catalog SET claim=NULL,claimed_until=NULL,
+            refresh_priority=coalesce($3,refresh_priority),
+            refresh_hold=CASE WHEN $2 IN ('paused','cancelled') THEN $2 WHEN $2='' THEN refresh_hold END,
+            refresh_at=CASE WHEN $2='queued' THEN now() WHEN $2='' THEN refresh_at END
+        WHERE id IN (SELECT item_id FROM selected) AND (SELECT count(*) FROM selected)=$4")
+    } else {
+        let name = table(&change.kind)?;
+        format!(
+            "WITH selected AS MATERIALIZED (
+        SELECT item_id FROM mymedia.{name} WHERE control IN
+        (SELECT value::uuid FROM jsonb_array_elements_text($1::jsonb))
+        AND status IN {allowed} {guard} ORDER BY item_id FOR UPDATE
+    ) UPDATE mymedia.{name} SET updated=now(),lease=NULL,
+    status=coalesce(nullif($2,''),status), priority=coalesce($3,priority)
+    WHERE item_id IN (SELECT item_id FROM selected) AND (SELECT count(*) FROM selected)=$4"
+        )
+    };
+    let changed = sql_query(sql)
+        .bind::<Text, _>(serde_json::json!(change.tokens).to_string())
+        .bind::<Text, _>(status)
+        .bind::<Nullable<Integer>, _>(if status.is_empty() {
+            change.priority
+        } else {
+            None
+        })
+        .bind::<Integer, _>(n as i32)
+        .execute(c)
+        .await
+        .map_err(offline)?;
+    if changed != n {
+        return Err(invalid("任务状态已变化或正在写入，请刷新"));
+    }
+    Ok(())
+}
+
+// A revoked lease prevents late heartbeat and completion writes. In playback
+// mode, retain at most one running job per class when idle-only is disabled.
+pub(crate) async fn heartbeat(
+    pool: &db::Db,
+    kind: &str,
+    lease: &str,
+    progress: f64,
+) -> Result<Option<bool>> {
+    let name = table(kind)?;
+    let sql=format!("UPDATE mymedia.{name} j SET updated=now(),progress=$2
+        FROM mymedia.work_limit w WHERE j.lease=$1::uuid AND j.status='running' AND w.kind=$3
+        RETURNING CASE WHEN $4 AND (w.idle OR j.item_id<>(SELECT item_id FROM mymedia.{name}
+        WHERE status='running' AND updated>=now()-interval '1 minute' ORDER BY started,item_id LIMIT 1))
+        THEN 'yield' ELSE 'continue' END data");
+    let rows = sql_query(sql)
+        .bind::<Text, _>(lease)
+        .bind::<Double, _>(progress)
+        .bind::<Text, _>(kind)
+        .bind::<Bool, _>(playback::active())
+        .load::<Data>(&mut db::connection(pool).await?)
+        .await
+        .map_err(offline)?;
+    Ok(rows.into_iter().next().map(|row| row.data == "continue"))
 }
 
 pub(crate) async fn dashboard(c: &mut Conn, change: Option<Policy>) -> Result<Value> {
-    if let Some(policy) = change {
-        if !(0..=1).contains(&policy.slots) || !(0..=3600).contains(&policy.cooldown) {
-            return Err(invalid("无效的资源限制"));
-        }
-        let changed=sql_query("UPDATE mymedia.work_limit SET slots=$2,cooldown=$3,revision=revision+1 WHERE kind=$1 AND revision=$4")
+    match change {
+        Some(Policy::Control(command)) => control(c, command).await?,
+        Some(Policy::Limit(policy)) => {
+            let max = if policy.kind == "file" { 1 } else { 4 };
+            if !(0..=max).contains(&policy.slots)
+                || !(0..=3600).contains(&policy.cooldown)
+                || policy.retries.is_some_and(|v| !(0..=5).contains(&v))
+                || policy.delay.is_some_and(|v| !(5..=3600).contains(&v))
+                || (policy.kind == "file"
+                    && (policy.idle.is_some()
+                        || policy.retries.is_some()
+                        || policy.delay.is_some()))
+            {
+                return Err(invalid("无效的资源限制"));
+            }
+            let changed=sql_query("UPDATE mymedia.work_limit SET slots=$2,cooldown=$3,revision=revision+1,
+            idle=coalesce($5,idle),retries=coalesce($6,retries),delay=coalesce($7,delay) WHERE kind=$1 AND revision=$4")
           .bind::<Text,_>(policy.kind).bind::<Integer,_>(policy.slots)
           .bind::<Integer,_>(policy.cooldown).bind::<BigInt,_>(policy.revision)
+          .bind::<Nullable<Bool>,_>(policy.idle).bind::<Nullable<Integer>,_>(policy.retries).bind::<Nullable<Integer>,_>(policy.delay)
           .execute(c).await.map_err(offline)?;
-        if changed != 1 {
-            return Err(invalid("配置已变更，请刷新"));
+            if changed != 1 {
+                return Err(invalid("配置已变更，请刷新"));
+            }
         }
+        None => {}
     }
     let row = sql_query(include_str!("dashboard.sql"))
         .get_result::<Data>(c)

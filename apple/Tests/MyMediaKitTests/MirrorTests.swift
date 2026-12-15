@@ -1,3 +1,4 @@
+import Connect
 import Darwin
 import Foundation
 import Testing
@@ -251,5 +252,94 @@ private func mirrorBatch(_ range: Range<Int>, cursor: String, reset: Bool = fals
       #expect(restored.resolved[address + item] != nil)
     }
     try await render(OfflineMarkButton(client: client, clip: original))
+  }
+#endif
+
+@Test @MainActor func offlineBulkMarksFreezeExactWorkAndScope() async throws {
+  let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: root) }
+  let mirror = try LibraryMirror(directory: root)
+  var batch = mirrorBatch(0..<5, cursor: "a", reset: true)
+  for index in batch.items.indices {
+    batch.items[index].libraryID = "shows"
+    batch.items[index].series = "同名剧"
+    batch.items[index].season = index == 0 ? "1" : "2"
+    batch.items[index].episode = String(index + 1)
+    batch.items[index].workKey = index == 4 ? "remake" : "original"
+  }
+  let clip = batch.items[2]
+  try await mirror.apply(batch, server: "a", limit: 1 << 20)
+  let rows = try await mirror.episodes("a", relativeTo: clip)
+  #expect(rows.count == 4)
+  #expect(try await mirror.episodes("b", relativeTo: clip).isEmpty)
+  #expect(rows.filter { OfflineScope.season.includes($0, relativeTo: clip) }.count == 3)
+  let earlier = rows.filter { OfflineScope.before.includes($0, relativeTo: clip) }
+  #expect(earlier.map(\.id) == ["item-0", "item-1"])
+  let name = UUID().uuidString
+  let storage = try #require(UserDefaults(suiteName: name))
+  defer { storage.removePersistentDomain(forName: name) }
+  OfflineMarks(storage: storage).record("a", items: Set(earlier.map(\.id)), watched: true)
+  try await mirror.clear("a")
+  let restored = OfflineMarks(storage: storage)
+  var times = [String: Double]()
+  await restored.replay("a") {
+    times[$0.itemID] = $0.offlineStarted
+    #expect($0.watched && $0.scope == "item")
+  }
+  #expect(times.count == 2 && times["item-0"] == times["item-1"])
+}
+
+#if os(macOS)
+  @Test @MainActor func rejectedProgressReviewProtectsNewerCheckpoints() async throws {
+    let address = "file:///offline-" + UUID().uuidString
+    let client = PlaybackClient(address: address)
+    let journal = ProgressJournal.shared
+    defer { UserDefaults.standard.removeObject(forKey: "MyMedia.pending." + address) }
+    var request = WatchRequest()
+    request.action = "progress"
+    request.session = UUID().uuidString
+    request.itemID = UUID().uuidString
+    request.position = 24
+    request.sequence = 1
+    request.offlineStarted = 1_700_000_000
+    journal.record(request, for: address)
+    await journal.replay(address) { _ in throw ConnectError(code: .invalidArgument, message: nil) }
+    let original = try #require(journal.pending(address)[request.session])
+    try await render(RejectedProgress(client: client))
+    request.sequence = 2
+    request.position = 47
+    journal.record(request, for: address)
+    await journal.replay(address) { _ in throw ConnectError(code: .invalidArgument, message: nil) }
+    journal.discardRejected(address, session: request.session, matching: original)
+    let latest = try #require(journal.pending(address)[request.session])
+    #expect(try WatchRequest(serializedBytes: latest).position == 47)
+    journal.discardRejected(address, session: request.session, matching: latest)
+    #expect(journal.pending(address).isEmpty)
+    await journal.retry(client)
+    #expect(journal.rejected[address] == nil)
+    try await render(RejectedProgress(client: client))
+    var clip = Clip()
+    clip.id = request.itemID
+    clip.workKey = "series"
+    clip.episode = "2"
+    clip.season = "1"
+    try await render(OfflineMarkButton(client: client, clip: clip))
+  }
+#endif
+
+#if os(macOS)
+  @Test @MainActor func previewOfflineMarksUsesCachedEpisodeWhenServerIsMissing() async throws {
+    let client = PlaybackClient(address: "file:///offline/" + UUID().uuidString)
+    var row = Clip()
+    row.id = UUID().uuidString
+    row.libraryID = UUID().uuidString
+    row.series = "群岛"
+    row.workKey = "islands"
+    row.season = "1"
+    row.episode = "2"
+    row.path = "Islands.S01E02.mkv"
+    try await render(OfflineMarkButton(client: client, clip: row))
+    try await render(BatchMarks(client: client, clip: row))
+    #expect(OfflineMarks.shared.value(client.address, item: row.id) == nil)
   }
 #endif

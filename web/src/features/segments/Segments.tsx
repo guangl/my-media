@@ -46,7 +46,7 @@ type Segment = {
 };
 type Report = {
   analysis: {
-    status: "queued" | "running" | "done" | "failed";
+    status: "paused" | "cancelled" | "queued" | "running" | "done" | "failed";
     peer: string;
     candidates: Pick<Segment, "kind" | "start" | "end">[];
   } | null;
@@ -86,7 +86,7 @@ export function Segments({ id }: { id: string }) {
       fields.season &&
       !window.confirm(
         action === "analyze"
-          ? "在空闲时分析本季各集的首尾音频？仅生成候选，需逐集人工确认。"
+          ? "在空闲时分析本季各集的首尾音视频？仅生成候选，需逐集人工确认。"
           : action === "importSeason"
             ? `将 ${(fields.records as unknown[]).length} 条标记导入《${data.series}》第 ${data.season} 季？对应集号所有可用版本的同类标记都会更新，已锁定的标记会保留。`
             : "将相同时间范围应用到本季所有可用版本？已锁定的标记会保留。",
@@ -111,7 +111,7 @@ export function Segments({ id }: { id: string }) {
         const result = (await r.json()) as { applied: number; skipped: number };
         notify(
           action === "analyze"
-            ? `已加入 ${result.applied} 个音频分析任务`
+            ? `已加入 ${result.applied} 个音视频分析任务`
             : action === "policy"
               ? "已保存作品设置"
               : "已更新 " + result.applied + " 个标记，跳过 " + result.skipped + " 个锁定标记。",
@@ -204,13 +204,15 @@ export function Segments({ id }: { id: string }) {
                     }
                     onClick={() => save("analyze", { season: true })}
                   >
-                    分析本季音频
+                    分析本季音视频
                   </Button>
                   {data.analysis && (
                     <Text size="sm">
                       {
                         {
                           queued: "等待空闲",
+                          paused: "已暂停",
+                          cancelled: "已取消",
                           running: "分析中",
                           done: "分析完成",
                           failed: "分析失败，请检查音轨或重试",

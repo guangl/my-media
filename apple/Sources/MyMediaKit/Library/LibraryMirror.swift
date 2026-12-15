@@ -355,3 +355,26 @@ extension LibraryMirror {
   }
 
 }
+
+extension LibraryMirror {
+  func episodes(_ server: String, relativeTo clip: Clip) throws -> [Clip] {
+    guard !clip.workKey.isEmpty, !clip.series.isEmpty else { return [] }
+    let series = clip.series
+    var request = FetchDescriptor<MirroredItem>(
+      predicate: #Predicate {
+        $0.server == server && $0.terms.contains(series)
+      }, sortBy: [SortDescriptor(\.item)])
+    request.fetchLimit = 100
+    var result = [Clip]()
+    while true {
+      try Task.checkCancellation()
+      let rows = try context.fetch(request)
+      for row in rows {
+        let entry = try Clip(serializedBytes: row.payload)
+        if OfflineScope.series.includes(entry, relativeTo: clip) { result.append(entry) }
+      }
+      if rows.count < 100 { return result }
+      request.fetchOffset = (request.fetchOffset ?? 0) + 100
+    }
+  }
+}

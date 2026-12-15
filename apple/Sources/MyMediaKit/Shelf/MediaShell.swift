@@ -53,6 +53,7 @@ public struct MediaShell: View {
   @State private var route: MediaRoute = .home
   @State private var libraries: [Mymedia_V1_Library] = []
   @State private var editing = false
+  @State private var reviewingProgress = false
   @State private var theme: ThemeStore
   private var appearance: CinemaAppearance { theme.settings.appearance }
   @Environment(\.colorScheme) private var scheme
@@ -108,10 +109,11 @@ public struct MediaShell: View {
         if let count = ProgressJournal.shared.rejected[client.address]?.count, count > 0 {
           HStack {
             Text("服务器未接受 \(count) 条播放进度，已保留在本机。请检查时间和媒体来源。")
-            Button("重试") { Task { await ProgressJournal.shared.retry(client) } }
+            Button("查看") { reviewingProgress = true }
           }.font(.caption).padding(8).background(.regularMaterial)
         }
       }
+      .sheet(isPresented: $reviewingProgress) { RejectedProgress(client: client) }
       .task {
         while !Task.isCancelled {
           await ViewingClock.shared.refresh(client)
@@ -258,6 +260,8 @@ struct FavoriteLibrary: View {
           NavigationLink {
             if !fav.tmdbPersonID.isEmpty {
               PersonDetails(store: store, id: fav.tmdbPersonID, name: fav.name)
+            } else if !fav.bangumiCharacterID.isEmpty {
+              CharacterDetails(store: store, id: fav.bangumiCharacterID, name: fav.name)
             } else if fav.kind != "work" {
               CreditProfile(store: store, person: fav)
             } else if let item = cards[fav.itemID] {

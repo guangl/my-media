@@ -1,6 +1,6 @@
 //! Read-only ECMA-167 subset. Follow only known video paths in one physical
-//! partition. Reject holes and fragmented files before exposing a byte range.
-use super::{BLOCK, Extent, Image, bluray_number, bluray_title, dvd_number, dvd_title};
+//! partition plus an optional UDF 2.50 metadata map.
+use super::{BLOCK, Extent, Image, Layout, Title, bluray_number, dvd_number, dvd_title, playlist};
 use std::collections::BTreeMap;
 
 fn word(bytes: &[u8], offset: usize) -> Option<u16> {
@@ -44,14 +44,24 @@ fn block(image: &mut Image, index: u64) -> Option<Vec<u8>> {
     })
 }
 
-fn reference(bytes: &[u8], offset: usize) -> Option<u64> {
-    if word(bytes, offset + 8)? != 0 || number(bytes, offset)? != BLOCK {
-        return None;
-    }
-    number(bytes, offset + 4)
+#[derive(Clone, Copy)]
+struct Address {
+    partition: u16,
+    block: u64,
 }
 
-pub(super) fn title(image: &mut Image) -> Option<Extent> {
+fn reference(bytes: &[u8], offset: usize) -> Option<Address> {
+    let length = number(bytes, offset)?;
+    if !(BLOCK..1 << 30).contains(&length) || !length.is_multiple_of(BLOCK) {
+        return None;
+    }
+    Some(Address {
+        partition: word(bytes, offset + 8)?,
+        block: number(bytes, offset + 4)?,
+    })
+}
+
+pub(super) fn title(image: &mut Image, angle: u32) -> Option<Title> {
     let anchor = block(image, 256)?;
     if descriptor(&anchor)? != 2 {
         return None;
@@ -75,46 +85,76 @@ pub(super) fn title(image: &mut Image) -> Option<Extent> {
     let blocks = number(&partition, 192)?;
     if (start + blocks) * BLOCK > image.size
         || number(&volume, 212)? != BLOCK
-        || number(&volume, 264)? != 6
-        || number(&volume, 268)? != 1
         || volume[440..442] != [1, 6]
         || word(&volume, 444)? != word(&partition, 22)?
     {
         return None;
     }
+    let physical = Layout::from(Extent {
+        start: start * BLOCK,
+        length: blocks * BLOCK,
+    });
     let mut disc = Disc {
         image,
-        start,
-        blocks,
+        partitions: vec![physical],
     };
-    let set = disc.read(reference(&volume, 248)?)?;
+    match (number(&volume, 264)?, number(&volume, 268)?) {
+        (6, 1) => {}
+        (70, 2) => {
+            let map = &volume[446..510];
+            if map[..2] != [2, 64]
+                || &map[5..28] != b"*UDF Metadata Partition"
+                || word(map, 38)? != word(&partition, 22)?
+            {
+                return None;
+            }
+            // Metadata file and optional mirror live on the physical partition.
+            let primary = Address {
+                partition: 0,
+                block: number(map, 40)?,
+            };
+            let mirror = Address {
+                partition: 0,
+                block: number(map, 44)?,
+            };
+            let metadata = disc.file(primary, 250).or_else(|| disc.file(mirror, 251))?;
+            disc.partitions.push(metadata);
+        }
+        _ => return None,
+    }
+    let set = disc
+        .location(reference(&volume, 248)?, BLOCK)?
+        .read(disc.image)?;
     if descriptor(&set)? != 256 {
         return None;
     }
     let root = disc.entries(reference(&set, 400)?, true)?;
     if let Some(bdmv) = root.get("BDMV") {
-        let stream = disc.entries(*bdmv, true)?.remove("STREAM")?;
-        return bluray_title(disc.videos(stream)?);
+        let dirs = disc.entries(*bdmv, true)?;
+        let files = disc.files(*dirs.get("STREAM")?)?;
+        let lists = dirs
+            .get("PLAYLIST")
+            .and_then(|id| disc.files(*id))
+            .unwrap_or_default();
+        return playlist::select(disc.image, files, lists, angle);
     }
-    dvd_title(disc.videos(*root.get("VIDEO_TS")?)?)
+    dvd_title(disc.files(*root.get("VIDEO_TS")?)?, angle)
 }
 
 struct Disc<'a> {
     image: &'a mut Image,
-    start: u64,
-    blocks: u64,
+    partitions: Vec<Layout>,
 }
 
 impl Disc<'_> {
-    fn read(&mut self, index: u64) -> Option<Vec<u8>> {
-        if index >= self.blocks {
-            return None;
-        }
-        block(self.image, self.start + index)
+    fn location(&self, id: Address, size: u64) -> Option<Layout> {
+        self.partitions
+            .get(usize::from(id.partition))?
+            .range(id.block * BLOCK, size)
     }
-
-    fn file(&mut self, index: u64, kind: u8) -> Option<Extent> {
-        let bytes = self.read(index)?;
+    fn file(&mut self, index: Address, kind: u8) -> Option<Layout> {
+        let entry = self.location(index, BLOCK)?;
+        let bytes = entry.read(self.image)?;
         let base = match descriptor(&bytes)? {
             261 => 176, // File Entry
             266 => 216, // Extended File Entry
@@ -130,46 +170,36 @@ impl Disc<'_> {
         let width = match word(&bytes, 34)? & 7 {
             0 => 8,
             1 => 16,
-            3 if kind == 4 && size == len as u64 => {
-                return Some(Extent {
-                    start: (self.start + index) * BLOCK + offset as u64,
-                    length: size,
-                });
+            3 if matches!(kind, 4 | 5) && size == len as u64 => {
+                return entry.range(offset as u64, size);
             }
             _ => return None,
         };
-        let mut result: Option<Extent> = None;
+        let mut result = Layout::default();
         for ad in ads.chunks(width) {
             let length = number(ad, 0)?;
-            let location = number(ad, 4)?;
-            if ad.len() != width
-                || (width == 16 && word(ad, 8)? != 0)
-                || !(1..1 << 30).contains(&length)
-                || location * BLOCK + length > self.blocks * BLOCK
-            {
+            if ad.len() != width || !(1..1 << 30).contains(&length) {
                 return None;
             }
-            let next = Extent {
-                start: (self.start + location) * BLOCK,
-                length,
+            let location = Address {
+                partition: if width == 16 {
+                    word(ad, 8)?
+                } else {
+                    index.partition
+                },
+                block: number(ad, 4)?,
             };
-            if let Some(prev) = &mut result {
-                prev.append(next)?;
-            } else {
-                result = Some(next);
-            }
+            result.append(&self.location(location, length)?)?;
         }
-        let mut extent = result?;
-        if size == 0 || size > extent.length || extent.length - size >= BLOCK {
+        if size == 0 || size > result.length || result.length - size >= BLOCK {
             return None;
         }
-        extent.length = size;
-        Some(extent)
+        result.range(0, size)
     }
 
-    fn entries(&mut self, index: u64, folders: bool) -> Option<BTreeMap<String, u64>> {
+    fn entries(&mut self, index: Address, folders: bool) -> Option<BTreeMap<String, Address>> {
         let dir = self.file(index, 4)?;
-        let data = self.image.read(dir)?;
+        let data = dir.read(self.image)?;
         let mut rest = data.as_slice();
         let mut files = BTreeMap::new();
         while !rest.is_empty() {
@@ -189,9 +219,11 @@ impl Disc<'_> {
                 continue;
             };
             let wanted = if folders {
-                matches!(name.as_str(), "BDMV" | "STREAM" | "VIDEO_TS")
+                matches!(name.as_str(), "BDMV" | "STREAM" | "VIDEO_TS" | "PLAYLIST")
             } else {
-                bluray_number(&name).is_some() || dvd_number(&name).is_some()
+                bluray_number(&name).is_some()
+                    || dvd_number(&name).is_some()
+                    || name.ends_with(".MPLS")
             };
             if wanted
                 && (files.len() >= 4096 || files.insert(name, reference(entry, 20)?).is_some())
@@ -202,7 +234,7 @@ impl Disc<'_> {
         Some(files)
     }
 
-    fn videos(&mut self, index: u64) -> Option<BTreeMap<String, Extent>> {
+    fn files(&mut self, index: Address) -> Option<BTreeMap<String, Layout>> {
         self.entries(index, false)?
             .into_iter()
             .map(|(name, id)| Some((name, self.file(id, 5)?)))

@@ -7,14 +7,17 @@ extension PlayerScreen {
       Color.clear
       if player.engine == "apple" {
         #if os(iOS)
-          InlinePlayer(model: player).id(revision).allowsHitTesting(false)
+          InlinePlayer(model: player, standardRange: standardRange).id(revision).allowsHitTesting(
+            false)
         #else
           VideoPlayer(player: player.native).allowsHitTesting(false)
         #endif
       }
       #if os(macOS)
+        if player.mpv != nil { PlaybackDisplayLink(model: player).allowsHitTesting(false) }
         if let image = player.image {
-          Image(decorative: image, scale: 1).allowedDynamicRange(.high).resizable().scaledToFit()
+          Image(decorative: image, scale: 1)
+            .allowedDynamicRange(standardRange ? .standard : .high).resizable().scaledToFit()
         }
       #endif
     }
@@ -68,12 +71,14 @@ struct PictureEffect: ViewModifier {
 
 struct PictureControls: View {
   @Binding var settings: PictureSettings
+  @AppStorage("forceStandardRange") private var standardRange = false
   @AppStorage("pictureExpanded") private var expanded = false
   let player: PlayerModel
 
   var body: some View {
     Section {
       DisclosureGroup("画面调整", isExpanded: $expanded) {
+        Toggle("限制为 SDR 动态范围", isOn: $standardRange)
         Toggle("填充屏幕", isOn: $settings.fill)
         if player.engine == "mpv" {
           Toggle("自动裁剪黑边", isOn: $settings.automaticCrop)
@@ -113,6 +118,16 @@ struct PlaybackMetrics: View {
       if let mpv = player.mpv {
         TimelineView(.periodic(from: .now, by: 1)) { _ in
           VStack(alignment: .leading) {
+            if let route = AudioRoute.current() {
+              Text("系统输出　\(route.name) · \(route.channels) 声道")
+            }
+            if let transfer = mpv.text("video-out-params/gamma"),
+              let primaries = mpv.text("video-out-params/primaries")
+            {
+              Text("色彩　" + primaries + " · " + transfer.uppercased())
+            }
+            let decoded = mpv.number("estimated-vf-fps")
+            if decoded > 0 { Text(String(format: "解码输出 %.2f fps", decoded)) }
             if let decoder = mpv.text("video-codec") { Text("解码器　" + decoder) }
             if let hardware = mpv.text("hwdec-current") {
               Text(hardware == "no" ? "软件解码" : "硬件解码　" + hardware)
@@ -129,10 +144,15 @@ struct PlaybackMetrics: View {
         }
       }
     #else
-      let audio = AVAudioSession.sharedInstance()
-      let output = audio.currentRoute.outputs.map(\.portName).joined(separator: "、")
-      if !output.isEmpty {
-        Text("音频输出　\(output) · \(audio.outputNumberOfChannels) 声道 · \(Int(audio.sampleRate)) Hz")
+      TimelineView(.periodic(from: .now, by: 1)) { _ in
+        let audio = AVAudioSession.sharedInstance()
+        let routes = audio.currentRoute.outputs
+        let output = routes.map(\.portName).joined(separator: "、")
+        if !output.isEmpty {
+          Text("音频输出　\(output) · \(audio.outputNumberOfChannels) 声道 · \(Int(audio.sampleRate)) Hz")
+          Text("输出上限　\(audio.maximumOutputNumberOfChannels) 声道")
+          Text(routes.contains(where: \.isSpatialAudioEnabled) ? "空间音频已开启" : "当前未启用空间音频")
+        }
       }
     #endif
   }

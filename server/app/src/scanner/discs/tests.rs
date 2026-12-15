@@ -1,6 +1,6 @@
 #[cfg(target_os = "macos")]
 use super::title;
-use super::{Extent, chapter};
+use super::{Extent, Layout, chapter};
 use std::path::Path;
 #[cfg(target_os = "macos")]
 use std::{
@@ -70,13 +70,71 @@ async fn reads_pure_udf_from_macos_without_mounting() {
             .unwrap()
             .success()
     );
-    let feature = title(path.to_str().unwrap()).await.unwrap();
+    let feature = title(path.to_str().unwrap(), 1).await.unwrap();
     let mut image = read(&path).unwrap();
     assert_eq!(
-        &image[feature.start as usize..][..feature.length as usize],
+        &image[feature.layout.parts[0].start as usize..][..feature.layout.length as usize],
         video
     );
     image[256 * 2048 + 16] ^= 1;
     write(&path, image).unwrap();
-    assert!(title(path.to_str().unwrap()).await.is_none());
+    assert!(title(path.to_str().unwrap(), 1).await.is_none());
+}
+
+#[test]
+fn maps_cross_fragment_ranges_without_leaking_gaps() {
+    let mut layout = Layout::from(Extent {
+        start: 40,
+        length: 6,
+    });
+    layout
+        .append(
+            &Extent {
+                start: 10,
+                length: 5,
+            }
+            .into(),
+        )
+        .unwrap();
+    layout
+        .append(
+            &Extent {
+                start: 15,
+                length: 1,
+            }
+            .into(),
+        )
+        .unwrap();
+    assert_eq!(layout.length, 12);
+    assert_eq!(
+        layout.range(4, 5).unwrap().parts,
+        vec![
+            Extent {
+                start: 44,
+                length: 2
+            },
+            Extent {
+                start: 10,
+                length: 3
+            }
+        ]
+    );
+    assert!(layout.range(7, 6).is_none());
+    assert!(layout.range(u64::MAX, 1).is_none());
+    assert!(
+        layout
+            .append(
+                &Extent {
+                    start: 15,
+                    length: 2
+                }
+                .into()
+            )
+            .is_none()
+    );
+    assert!(layout.input("/disc/a|b.iso").is_none());
+    assert_eq!(
+        layout.input("/disc/movie.iso").unwrap(),
+        "concat:subfile,,start,40,end,46,,:/disc/movie.iso|subfile,,start,10,end,16,,:/disc/movie.iso"
+    );
 }

@@ -22,9 +22,71 @@ final class BookmarkJournal {
   func record(_ request: WatchRequest, address: String) throws {
     var items = pending(address)
     let id = request.bookmark.id
-    guard !id.isEmpty, items[id] == nil else { throw URLError(.resourceUnavailable) }
+    guard !id.isEmpty, inFlight[address] != id else { throw URLError(.resourceUnavailable) }
+    if let previous = items[id] {
+      let old = try WatchRequest(serializedBytes: previous)
+      guard old.bookmark.revision == request.bookmark.revision,
+        old.bookmark.itemID == request.bookmark.itemID,
+        old.action == "saveBookmark", request.action == "saveBookmark"
+      else { throw URLError(.resourceUnavailable) }
+    }
     items[id] = try request.serializedData()
     storage.set(items, forKey: key(address))
+  }
+
+  func duplicate(_ request: WatchRequest, address: String) throws {
+    let id = request.bookmark.id
+    var items = pending(address)
+    guard request.action == "saveBookmark", inFlight[address] != id,
+      let bytes = items[id], try WatchRequest(serializedBytes: bytes) == request
+    else { throw URLError(.resourceUnavailable) }
+    var copy = request
+    copy.bookmark.id = UUID().uuidString.lowercased()
+    copy.bookmark.revision = 0
+    items[copy.bookmark.id] = try copy.serializedData()
+    items[id] = nil
+    storage.set(items, forKey: key(address))
+  }
+
+  private func cacheKey(_ address: String) -> String { "MyMedia.bookmarks.cache." + address }
+
+  func cache(_ marks: [VideoMark], address: String, item: String) {
+    var pages = storage.dictionary(forKey: cacheKey(address)) as? [String: [Data]] ?? [:]
+    pages[item] = marks.compactMap { try? $0.serializedData() }
+    storage.set(pages, forKey: cacheKey(address))
+  }
+
+  func cached(_ address: String, item: String) -> [VideoMark] {
+    let pages = storage.dictionary(forKey: cacheKey(address)) as? [String: [Data]] ?? [:]
+    let bytes = pages[item] ?? (pages[""] ?? [])
+    var rows = bytes.compactMap { try? VideoMark(serializedBytes: $0) }
+      .filter { pages[item] != nil || $0.itemID == item }
+    for change in changes(address, item: item) {
+      rows.removeAll { $0.id.lowercased() == change.bookmark.id.lowercased() }
+      if change.action == "saveBookmark" { rows.insert(change.bookmark, at: 0) }
+    }
+    return rows
+  }
+
+  private func acknowledge(_ request: WatchRequest, address: String) {
+    let mark = request.bookmark
+    var pages = storage.dictionary(forKey: cacheKey(address)) as? [String: [Data]] ?? [:]
+    var saved = mark
+    saved.revision += 1
+    saved.id = saved.id.lowercased()
+    for key in Set(pages.keys).union(["", mark.itemID]) {
+      var rows = pages[key] ?? []
+      let index = rows.firstIndex {
+        (try? VideoMark(serializedBytes: $0))?.id.lowercased() == saved.id
+      }
+      guard index != nil || key.isEmpty || key == mark.itemID else { continue }
+      if let index { rows.remove(at: index) }
+      if request.action == "saveBookmark", let bytes = try? saved.serializedData() {
+        rows.insert(bytes, at: index ?? 0)
+      }
+      pages[key] = rows
+    }
+    storage.set(pages, forKey: cacheKey(address))
   }
 
   func discard(_ id: String, address: String) {
@@ -56,7 +118,10 @@ final class BookmarkJournal {
       do {
         try await send(request)
         inFlight[address] = nil
-        if pending(address)[id] == bytes { discard(id, address: address) }
+        if pending(address)[id] == bytes {
+          acknowledge(request, address: address)
+          discard(id, address: address)
+        }
       } catch {
         // Keep conflicting changes for explicit review. A disconnected server
         // needs only one attempt per retry interval.

@@ -12,7 +12,8 @@ struct PlaybackClient: Sendable {
   let address: String
 
   func start(
-    _ id: String, engine: String, mode: String = "auto", audio: UInt32 = 0, download: Bool = false
+    _ id: String, engine: String, mode: String = "auto", audio: UInt32 = 0, download: Bool = false,
+    angle: UInt32 = 0
   ) async throws
     -> SessionInfo
   {
@@ -27,6 +28,7 @@ struct PlaybackClient: Sendable {
     request.download = download
     request.mode = mode
     request.audio = audio
+    request.discAngle = angle
     #if os(iOS)
       request.device = "iPhone"
     #else
@@ -134,6 +136,14 @@ final class ProgressJournal {
     await replay(client.address) { request in _ = try await client.watch(request) }
   }
 
+  func discardRejected(_ address: String, session: String, matching bytes: Data) {
+    var current = pending(address)
+    guard rejected[address]?.contains(session) == true, current[session] == bytes else { return }
+    current[session] = nil
+    storage.set(current, forKey: key(address))
+    rejected[address]?.remove(session)
+  }
+
   func retry(_ client: PlaybackClient) async {
     rejected[client.address] = nil
     await flush(client)
@@ -178,6 +188,20 @@ struct BufferPolicy {
     let budget = Double(limitMiB) * 1_048_576 * 8 * 0.8 / max(1, bitrate)
     return min(budget, (throughput > 0 && throughput < demand * 1.3 ? 45 : 18) * speed)
   }
+  func diagnosis(waiting: Bool, offline: Bool, buffer: Double, reachable: Bool?) -> String? {
+    guard waiting else { return nil }
+    if offline { return "正在读取本机副本。请检查文件是否完整或尝试其他版本。" }
+    if reachable == false { return "播放服务未响应。请检查网络和 NAS 上的源文件。" }
+    if buffer >= max(2, 2 * speed) {
+      return "已有可播放缓冲，可能正在等待解码或渲染。请检查丢帧或降低倍速。"
+    }
+    if throughput > 0 && throughput < bitrate * speed {
+      return "当前传输速度低于播放需求。请降低倍速或切换较低码率版本。"
+    }
+    if throughput == 0 { return "尚未收到媒体数据。可测速检查网络，或查看 NAS 读取状态。" }
+    return "正在补充播放缓冲。若频繁中断，可调高缓存上限。"
+  }
+
   func canPreload(remaining: Double, buffer: Double) -> Bool {
     remaining > 1 && remaining < 30 && buffer + 0.25 >= min(remaining, 8 * speed)
       && (buffer + 0.25 >= remaining || throughput > bitrate * speed * 1.5)
@@ -185,6 +209,28 @@ struct BufferPolicy {
 }
 
 extension PlaybackClient {
+  func probe(_ info: SessionInfo, head: Bool) async throws -> (seconds: Double, bytes: Int) {
+    let url = try mediaURL(info).deletingLastPathComponent().appending(path: "speed-test")
+    var request = URLRequest(
+      url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: head ? 3 : 8)
+    request.httpMethod = head ? "HEAD" : "GET"
+    let start = ContinuousClock.now
+    let (bytes, response) = try await URLSession.shared.data(for: request)
+    let seconds = start.duration(to: .now) / .seconds(1)
+    guard (response as? HTTPURLResponse)?.statusCode == 200,
+      bytes.count == (head ? 0 : 4 << 20)
+    else { throw URLError(.badServerResponse) }
+    return (seconds, bytes.count)
+  }
+
+  func measureNetwork(_ info: SessionInfo) async -> String {
+    do {
+      let sample = try await probe(info, head: false)
+      return String(
+        format: "局域网实测 %.1f Mbps", Double(sample.bytes) * 8 / 1e6 / max(0.001, sample.seconds))
+    } catch { return "无法完成测速" }
+  }
+
   func measure(_ info: SessionInfo) async -> String {
     do {
       var request = URLRequest(

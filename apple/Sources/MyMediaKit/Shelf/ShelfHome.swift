@@ -193,6 +193,8 @@ public struct ShelfHome: View {
           ClipDetail(client: client, library: item.libraryID, clip: item)
         } else if !favorite.tmdbPersonID.isEmpty {
           PersonDetails(store: store, id: favorite.tmdbPersonID, name: favorite.name)
+        } else if !favorite.bangumiCharacterID.isEmpty {
+          CharacterDetails(store: store, id: favorite.bangumiCharacterID, name: favorite.name)
         } else if favorite.kind != "work" {
           CreditProfile(store: store, person: favorite)
         } else {

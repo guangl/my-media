@@ -224,6 +224,14 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
         assert len({f["inode"] for f in exact["files"]}) == 2
         assert related["kind"] == "related" and len(related["files"]) == 2
         assert not json.load(urlopen(endpoint + "?offset=2"))["groups"]
+        summary = json.load(urlopen(api.base + "/manage/summary"))
+        assert sum(lib["duplicates"] for lib in summary["libraries"]) == 2
+        assert summary["runtime"]["disk"]["total"] > 0
+        assert summary["background"]["waiting"] >= 0
+        diag = Request(api.base + "/manage/diagnostics", b"null", {"Content-Type": "application/json"})
+        diagnostics = json.load(urlopen(diag, timeout=10))
+        assert diagnostics["database"] == "connected" and diagnostics["directories"]
+        assert diagnostics["summary"]["libraries"] and diagnostics["logs"]["events"]
         copy.write_bytes(b"x" * 8192)
         rescan()
         assert report()["pending"] == 1
@@ -249,6 +257,20 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
         db.execute(
             "INSERT INTO mymedia.event_log(category,subject,warning,message) SELECT 'scan',gen_random_uuid(),false,repeat('test',100) FROM generate_series(1,4000)"
         )
+        assert not logs("?until=2001-01-01T00:00:00Z")["events"]
+        assert not logs("?from=2099-01-01T00:00:00Z")["events"]
+        for invalid in ["?level=debug", "?until=bad", "?from=2026-01-01T00:00:00Z&until=2025-01-01T00:00:00Z"]:
+            try:
+                logs(invalid)
+                raise AssertionError(invalid)
+            except HTTPError as error:
+                assert error.code == 400
+        query = "?level=info&category=scan&q=test&from=2000-01-01T00:00:00Z"
+        assert len(logs(query)["events"]) == 100
+        with urlopen(endpoint + "/export" + query + "&before=1", timeout=15) as response:
+            exported = [json.loads(line) for line in response]
+        assert len({event["id"] for event in exported}) == len(exported) == 4000
+        assert all(event["level"] == "info" for event in exported)
         policy = Request(
             endpoint,
             json.dumps(dict(days=5, mib=1)).encode(),

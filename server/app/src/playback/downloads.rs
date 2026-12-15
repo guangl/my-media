@@ -1,17 +1,44 @@
 use super::{Http, Session};
 use crate::scanner::{captions, video_extension};
 use axum::{
+    body::Body,
     http::{StatusCode, header},
     response::IntoResponse,
 };
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use tokio::{fs, io::AsyncReadExt};
+use tokio_util::io::ReaderStream;
 
 const MAX_BYTES: u64 = 8 * 1024 * 1024;
 
 // Resolve sibling files on the server. Clients only receive session-local indices.
 pub(crate) async fn discover(video: &str) -> Vec<PathBuf> {
+    available(video, false).await
+}
+
+fn is_index(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|v| v.eq_ignore_ascii_case("idx"))
+}
+
+async fn pair(path: &Path) -> Option<PathBuf> {
+    if !is_index(path) {
+        return None;
+    }
+    for ext in ["sub", "SUB"] {
+        let data = path.with_extension(ext);
+        if fs::symlink_metadata(&data)
+            .await
+            .is_ok_and(|m| m.is_file() && (1..=128 * 1024 * 1024).contains(&m.len()))
+        {
+            return Some(data);
+        }
+    }
+    None
+}
+
+pub(super) async fn available(video: &str, bitmap: bool) -> Vec<PathBuf> {
     let path = Path::new(video);
     let mut result = Vec::new();
     let (Some(parent), Some(stem)) = (path.parent(), path.file_stem().and_then(|v| v.to_str()))
@@ -49,14 +76,16 @@ pub(crate) async fn discover(video: &str) -> Vec<PathBuf> {
             {
                 longer.insert(other.to_owned());
             }
-            if !captions::supported(&file) {
+            let pgs = bitmap
+                && file
+                    .extension()
+                    .is_some_and(|v| v.eq_ignore_ascii_case("sup"));
+            if !(captions::supported(&file) || pgs || (bitmap && pair(&file).await.is_some())) {
                 continue;
             }
-            if entry
-                .metadata()
-                .await
-                .is_ok_and(|m| (1..=MAX_BYTES).contains(&m.len()))
-            {
+            if entry.metadata().await.is_ok_and(|m| {
+                (1..=if pgs { 128 * 1024 * 1024 } else { MAX_BYTES }).contains(&m.len())
+            }) {
                 result.push(file);
             }
         }
@@ -69,17 +98,53 @@ pub(crate) async fn discover(video: &str) -> Vec<PathBuf> {
 }
 
 pub(super) async fn deliver(session: &Session, key: &str, head: bool) -> Http {
+    let data = key.ends_with(".sub");
     let path = key
+        .trim_end_matches(".sub")
         .parse::<usize>()
         .ok()
         .and_then(|i| session.sidecars.get(i))
         .ok_or(StatusCode::NOT_FOUND)?;
+    let companion;
+    let path = if data {
+        companion = pair(path).await.ok_or(StatusCode::NOT_FOUND)?;
+        &companion
+    } else {
+        path
+    };
     if !fs::canonicalize(path).await.is_ok_and(|v| v == *path) {
         return Err(StatusCode::GONE);
     }
     let meta = fs::symlink_metadata(path)
         .await
         .map_err(|_| StatusCode::GONE)?;
+    if data
+        || path
+            .extension()
+            .is_some_and(|v| v.eq_ignore_ascii_case("sup"))
+    {
+        if !meta.is_file() || meta.len() > 128 * 1024 * 1024 {
+            return Err(StatusCode::GONE);
+        }
+        let mut options = fs::OpenOptions::new();
+        options.read(true);
+        #[cfg(unix)]
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+        let file = options.open(path).await.map_err(|_| StatusCode::GONE)?;
+        if !file
+            .metadata()
+            .await
+            .is_ok_and(|m| m.is_file() && m.len() == meta.len())
+        {
+            return Err(StatusCode::GONE);
+        }
+        let body = if head {
+            Body::empty()
+        } else {
+            Body::from_stream(ReaderStream::new(file.take(meta.len())))
+        };
+        return Ok(([(header::CONTENT_LENGTH, meta.len().to_string())], body).into_response());
+    }
     if !meta.is_file() || meta.len() > MAX_BYTES {
         return Err(StatusCode::GONE);
     }

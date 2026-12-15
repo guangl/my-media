@@ -9,6 +9,7 @@ use std::time::Instant;
 use tokio_stream::StreamExt;
 use tower_http::services::{ServeDir, ServeFile};
 
+mod characters;
 mod files;
 mod manage;
 mod people;
@@ -62,6 +63,7 @@ pub async fn router(system: Arc<System>) -> std::io::Result<Router> {
     }
     let page = ServeFile::new(format!("{root}/index.html"));
     let app = Router::new()
+        .merge(characters::routes(system.clone()))
         .merge(files::routes(system.clone()))
         .merge(people::routes(system.clone()))
         .merge(subtitles::routes(system.clone()))

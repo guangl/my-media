@@ -34,7 +34,7 @@ struct PlaybackGestures: ViewModifier {
         visible.toggle()
       }
       .simultaneousGesture(drag)
-      .task(id: holding) {
+      .task(id: holding && !locked) {
         guard holding && !locked else {
           if model.temporary { model.setRate(model.speed) }
           return
@@ -42,14 +42,12 @@ struct PlaybackGestures: ViewModifier {
         do { try await Task.sleep(for: .milliseconds(320)) } catch { return }
         if !model.paused { model.setRate(2, boost: true) }
       }
+      .onDisappear {
+        if model.temporary { model.setRate(model.speed) }
+      }
       #if os(macOS)
-        .onAppear {
-          wheel = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { event in
-            guard hovering, !locked, event.window?.isKeyWindow == true else { return event }
-            volume = min(1, max(0, volume + event.scrollingDeltaY / 100))
-            return nil
-          }
-        }
+        .onAppear(perform: installWheel)
+        .onChange(of: locked) { controlsLocked = locked }
         .onDisappear {
           if let wheel { NSEvent.removeMonitor(wheel) }
           wheel = nil
@@ -65,6 +63,16 @@ struct PlaybackGestures: ViewModifier {
   }
 
   #if os(macOS)
+    private func installWheel() {
+      controlsLocked = locked
+      wheel = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { event in
+        guard hovering, !controlsLocked, event.window?.isKeyWindow == true else { return event }
+        volume = min(1, max(0, volume + event.scrollingDeltaY / 100))
+        return nil
+      }
+    }
+
+    @State private var controlsLocked = false
     @State private var wheel: Any?
     @State private var hovering = false
   #endif
@@ -89,6 +97,7 @@ struct PlaybackGestures: ViewModifier {
 
 struct PlaybackDrag {
   private var original: Double?
+  private var startTime: Double?
   private(set) var destination: Double?
 
   struct Input {
@@ -104,9 +113,10 @@ struct PlaybackDrag {
     let delta = input.translation
     let size = input.size
     guard abs(delta.width) + abs(delta.height) >= 12 else { return }
-    if abs(delta.width) > abs(delta.height) {
+    if original == nil && (destination != nil || abs(delta.width) > abs(delta.height)) {
+      if startTime == nil { startTime = current }
       let offset = delta.width / max(1, size.width) * min(180, duration)
-      destination = max(0, min(duration, current + offset))
+      destination = max(0, min(duration, (startTime ?? current) + offset))
     } else if destination == nil {
       let left = input.startX < size.width / 2
       if original == nil { original = left ? dimming : volume }
@@ -118,4 +128,52 @@ struct PlaybackDrag {
       }
     }
   }
+}
+
+extension PlayerScreen {
+  // Controls disappear after five seconds. Keep their keyboard actions mounted.
+  var playbackCommands: some View {
+    HStack {
+      Button("播放或暂停") { player.pause(!player.paused) }
+        .keyboardShortcut(KeyEquivalent(pauseKey.first ?? " "), modifiers: [])
+      Button("快退") { player.seek(player.current - Double(skip)) }
+        .keyboardShortcut(KeyEquivalent(backKey.first ?? "j"), modifiers: [])
+      Button("快进") { player.seek(player.current + Double(skip)) }
+        .keyboardShortcut(KeyEquivalent(forwardKey.first ?? "l"), modifiers: [])
+      Button("上一集") { if let row = neighbor(-1) { select(row) } }
+        .keyboardShortcut(KeyEquivalent(previousKey.first ?? "p"), modifiers: [])
+      Button("下一集") { if let row = neighbor(1) { select(row) } }
+        .keyboardShortcut(KeyEquivalent(nextKey.first ?? "n"), modifiers: [])
+    }.frame(width: 0, height: 0).opacity(0).allowsHitTesting(false).accessibilityHidden(true)
+  }
+
+  #if os(macOS)
+    var shortcutEditor: some View {
+      Form {
+        shortcut("播放或暂停", key: $pauseKey)
+        shortcut("快退", key: $backKey)
+        shortcut("快进", key: $forwardKey)
+        shortcut("上一集", key: $previousKey)
+        shortcut("下一集", key: $nextKey)
+        Button("恢复默认快捷键") {
+          pauseKey = " "
+          backKey = "j"
+          forwardKey = "l"
+          previousKey = "p"
+          nextKey = "n"
+        }
+      }.navigationTitle("自定义快捷键")
+    }
+
+    private func shortcut(_ title: String, key: Binding<String>) -> some View {
+      let used = [pauseKey, backKey, forwardKey, previousKey, nextKey]
+      let keys = " abcdefghijklmnopqrstuvwxyz0123456789".map { String($0) }
+      return Picker(title, selection: key) {
+        ForEach(keys, id: \.self) { value in
+          Text(value == " " ? "空格" : value.uppercased()).tag(value)
+            .disabled(used.contains(value) && key.wrappedValue != value)
+        }
+      }
+    }
+  #endif
 }

@@ -74,6 +74,12 @@ struct ThemeEditor: View {
       Picker("片库布局", selection: $draft.layout) {
         ForEach(["网格", "列表", "详情"], id: \.self) { Text($0).tag($0) }
       }
+      Picker("默认海报大小", selection: $draft.posterWidth) {
+        Text("适应设备").tag(nil as Int?)
+        Text("小").tag(100 as Int?)
+        Text("中").tag(150 as Int?)
+        Text("大").tag(220 as Int?)
+      }
       Stepper("海报圆角 \(draft.radius)", value: $draft.radius, in: 0...32)
       Stepper("海报间距 \(draft.spacing)", value: $draft.spacing, in: 4...36)
       Toggle("过渡动画与自动轮播", isOn: $draft.motion)

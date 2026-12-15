@@ -39,6 +39,7 @@ struct AppearanceSettings: Codable, Equatable {
   var size = 16
   var radius = 12
   var spacing = 16
+  var posterWidth: Int?
   var layout = "网格"
   var sidebar = SidebarItem.allCases
   var hidden = Set<SidebarItem>()
@@ -48,6 +49,7 @@ struct AppearanceSettings: Codable, Equatable {
     let rgb = tint ?? [0, 0, 0]
     return rgb.count == 3 && rgb.allSatisfy { (0...1).contains($0) }
       && (0...30).contains(blur) && (12...24).contains(size)
+      && (90...260).contains(posterWidth ?? 150)
       && (0...32).contains(radius) && (4...36).contains(spacing)
       && ["网格", "列表", "详情"].contains(layout)
       && ["系统", "衬线", "圆体", "等宽"].contains(font)

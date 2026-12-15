@@ -47,6 +47,8 @@ async fn subtitle_headers_distinguish_bitmap_styled_text_and_unavailable_tracks(
         fp: String::new(),
         mode: "direct".into(),
         audio: 0,
+        companions: Vec::new(),
+        companion: None,
         subtitles: [
             "hdmv_pgs_subtitle",
             "dvd_subtitle",

@@ -18,6 +18,20 @@ struct BookmarkLibrary: View {
                   (change.action == "deleteBookmark" ? "删除 · " : "保存 · ") + change.bookmark.title)
                 Text(clockText(change.bookmark.start) + " " + change.bookmark.name)
                 if !change.bookmark.note.isEmpty { Text(change.bookmark.note) }
+                if change.action == "saveBookmark" {
+                  NavigationLink("编辑本机书签") {
+                    BookmarkEditor(mark: change.bookmark, client: client, item: "", store: store)
+                  }
+                  Button("将本机修改另存为新书签") {
+                    Task {
+                      do {
+                        try BookmarkJournal.shared.duplicate(change, address: client.address)
+                        await BookmarkJournal.shared.flush(client)
+                        await store.load(client)
+                      } catch { store.error = "书签正在同步或已变更，请刷新后重试。" }
+                    }
+                  }.buttonStyle(.borderless)
+                }
                 Button("放弃本机修改", role: .destructive) { discardID = change.bookmark.id }
               }
             }
@@ -31,8 +45,13 @@ struct BookmarkLibrary: View {
         }
         ForEach(store.rows, id: \.id) { mark in
           NavigationLink {
-            PlayerScreen(
-              client: client, clip: clip(mark), episodes: [], mode: "auto", initialMark: mark)
+            VStack {
+              NavigationLink("从书签播放") {
+                PlayerScreen(
+                  client: client, clip: clip(mark), episodes: [], mode: "auto", initialMark: mark)
+              }
+              BookmarkEditor(mark: mark, client: client, item: "", store: store)
+            }
           } label: {
             VStack(alignment: .leading, spacing: 4) {
               Text(mark.title).font(.headline)

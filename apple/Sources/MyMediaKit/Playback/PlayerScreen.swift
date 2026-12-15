@@ -24,7 +24,9 @@ struct PlayerScreen: View {
   @State var interaction = Date()
   @State var volume = 1.0
   @State var dimming = 0.0
-  @State var measurement = ""
+  @AppStorage("pauseKey") var pauseKey = " "
+  @AppStorage("previousKey") var previousKey = "p"
+  @AppStorage("nextKey") var nextKey = "n"
   @AppStorage("backKey") var backKey = "j"
   @AppStorage("forwardKey") var forwardKey = "l"
   @Environment(\.scenePhase) var phase
@@ -32,6 +34,7 @@ struct PlayerScreen: View {
   @AppStorage("resumeBack") var back = 0
   @AppStorage("completePercent") var percent = 95
   @AppStorage("cacheMiB") var limit = 128
+  @AppStorage("forceStandardRange") var standardRange = false
   @AppStorage("cacheMode") var cache = "memory"
 
   init(
@@ -67,7 +70,7 @@ struct PlayerScreen: View {
     }
   }
 
-  private func neighbor(_ offset: Int) -> Clip? {
+  func neighbor(_ offset: Int) -> Clip? {
     let list = queue
     guard let index = list.firstIndex(where: { $0.id == clip.id }) else { return nil }
     let target = index + offset
@@ -129,6 +132,9 @@ struct PlayerScreen: View {
       }
     }
     .background(.black).preferredColorScheme(.dark)
+    .background {
+      if !locked && !settings && player.info != nil { playbackCommands }
+    }
     #if os(iOS)
       .toolbar(.hidden, for: .tabBar)
       .navigationBarTitleDisplayMode(.inline)
@@ -154,8 +160,13 @@ struct PlayerScreen: View {
     .task(id: revision) { await player.marks.load(client, item: clip.id) }
     .onDisappear { player.close() }
     #if os(iOS)
+      .onReceive(
+        NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)
+      ) { _ in
+        player.endPreload()
+      }
       .onChange(of: phase) { _, value in
-        if value == .background && player.floating?.isPictureInPictureActive != true {
+        if value == .background && !UIApplication.shared.isProtectedDataAvailable {
           player.pause(true)
         }
       }
@@ -258,20 +269,18 @@ extension PlayerScreen {
       } label: {
         seekIcon(false)
       }
-      .keyboardShortcut(KeyEquivalent(backKey.first ?? "j"), modifiers: [])
       Button {
         player.pause(!player.paused)
       } label: {
         Label(player.paused ? "播放" : "暂停", systemImage: player.paused ? "play.fill" : "pause.fill")
           .font(.system(size: 29)).frame(width: 68, height: 68).background(
             .black.opacity(0.58), in: Circle())
-      }.keyboardShortcut(.space, modifiers: [])
+      }
       Button {
         player.seek(player.current + Double(skip))
       } label: {
         seekIcon(true)
       }
-      .keyboardShortcut(KeyEquivalent(forwardKey.first ?? "l"), modifiers: [])
       if queue.count > 1 {
         Button("下一集", systemImage: "forward.end.fill") { if let row = neighbor(1) { select(row) } }
           .disabled(neighbor(1) == nil)
@@ -332,8 +341,8 @@ extension PlayerScreen {
       }
       #if os(macOS)
         model.mpv?.automaticCrop = picture.automaticCrop
+        model.drawWithoutDisplayLink()
       #endif
-      model.draw()
       model.tick()
       if let sleep, Date() >= sleep {
         model.pause(true)

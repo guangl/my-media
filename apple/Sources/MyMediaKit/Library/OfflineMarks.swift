@@ -26,10 +26,16 @@ final class OfflineMarks {
   func value(_ address: String, item: String) -> PendingMark? { pending[address]?[item] }
 
   func record(_ address: String, item: String, watched: Bool) {
-    warnings[address + item] = nil
-    resolved[address + item] = nil
+    record(address, items: [item], watched: watched)
+  }
+
+  func record(_ address: String, items: Set<String>, watched: Bool) {
     let change = PendingMark(watched: watched, timestamp: ViewingClock.shared.now(address))
-    pending[address, default: [:]][item] = change
+    for item in items {
+      warnings[address + item] = nil
+      resolved[address + item] = nil
+      pending[address, default: [:]][item] = change
+    }
     storage.set(try? JSONEncoder().encode(pending), forKey: key)
   }
 
@@ -55,6 +61,7 @@ final class OfflineMarks {
           address, item: item.id, watched: item.progress.watched,
           position: item.progress.position)
       } else {
+        self.resolved[address + request.itemID] = request.watched
         try await LibraryMirror.shared?.progress(
           address, item: request.itemID, watched: request.watched, position: 0)
       }
@@ -96,6 +103,7 @@ struct OfflineMarkButton: View {
   let clip: Clip
   var copy: OfflineCopy?
   @State private var latest: Bool?
+  @State private var batch = false
   private let marks = OfflineMarks.shared
 
   var body: some View {
@@ -109,7 +117,119 @@ struct OfflineMarkButton: View {
       marks.apply(client.address, item: clip.id, watched: !watched, position: 0)
       Task { await marks.flush(client) }
     }.buttonStyle(.borderless)
+    if !clip.workKey.isEmpty && !clip.episode.isEmpty {
+      Button("批量标记", systemImage: "checklist") { batch = true }
+        .buttonStyle(.borderless)
+        .sheet(isPresented: $batch) {
+          BatchMarks(client: client, clip: clip)
+        }
+    }
     if pending != nil { Text("观看状态已存本机，等待同步").font(.caption) }
     if let warning = marks.warnings[client.address + clip.id] { Text(warning).font(.caption) }
+  }
+}
+
+// Freeze membership before confirming. A later scan cannot add new episodes
+// to an operation that was queued while disconnected.
+enum OfflineScope: String, CaseIterable {
+  case season = "本季"
+  case series = "整部剧"
+  case before = "此前各集"
+
+  func includes(_ row: Clip, relativeTo clip: Clip) -> Bool {
+    guard !clip.workKey.isEmpty, row.workKey == clip.workKey,
+      row.libraryID == clip.libraryID, !row.episode.isEmpty
+    else { return false }
+    switch self {
+    case .season: return row.season == clip.season
+    case .series: return true
+    case .before:
+      guard let season = Int(clip.season), let episode = Int(clip.episode),
+        let otherSeason = Int(row.season), let otherEpisode = Int(row.episode)
+      else { return false }
+      return (otherSeason, otherEpisode) < (season, episode)
+    }
+  }
+}
+
+struct BatchMarks: View {
+  let client: PlaybackClient
+  let clip: Clip
+  @Environment(\.dismiss) private var dismiss
+  @State private var scope = OfflineScope.season
+  @State private var rows = [Clip]()
+  @State private var ready = false
+  @State private var failed = false
+  @State private var watched = true
+
+  var body: some View {
+    NavigationStack {
+      let matches = rows.filter { scope.includes($0, relativeTo: clip) }
+      List {
+        Section {
+          Picker("范围", selection: $scope) {
+            ForEach(OfflineScope.allCases, id: \.self) { Text($0.rawValue) }
+          }
+          Picker("状态", selection: $watched) {
+            Text("已看").tag(true)
+            Text("未看").tag(false)
+          }.pickerStyle(.segmented)
+        } footer: {
+          Text("仅更改下列已缓存或已下载的版本。标记会清除续播位置，不会删除文件。")
+        }
+        if failed {
+          Text("无法读取离线资料，请重新打开。")
+        } else if !ready {
+          ProgressView()
+        } else if matches.isEmpty {
+          Text("没有匹配的离线资料")
+        }
+        ForEach(matches, id: \.id) { row in
+          VStack(alignment: .leading) {
+            Text(row.display)
+            Text(URL(fileURLWithPath: row.path).lastPathComponent).font(.caption)
+          }
+        }
+      }.navigationTitle("批量标记").toolbar {
+        ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
+        ToolbarItem(placement: .confirmationAction) {
+          Button("确认（\(matches.count)）") { save(matches) }.disabled(matches.isEmpty || !ready)
+        }
+      }.task { await load() }
+    }.frame(minWidth: 310, minHeight: 380)
+  }
+
+  private func load() async {
+    do {
+      var all = [clip.id: clip]
+      if let mirror = LibraryMirror.shared {
+        for row in try await mirror.episodes(client.address, relativeTo: clip) { all[row.id] = row }
+      }
+      if let store = DownloadStore.shared {
+        var offset = 0
+        while true {
+          let page = try store.rows(client.address, offset: offset)
+          for row in page where row.ready {
+            if let entry = row.clip, OfflineScope.series.includes(entry, relativeTo: clip) {
+              all[entry.id] = entry
+            }
+          }
+          if page.count < 50 { break }
+          offset += 50
+          await Task.yield()
+          try Task.checkCancellation()
+        }
+      }
+      rows = all.values.sorted { $0.path.localizedStandardCompare($1.path) == .orderedAscending }
+      ready = true
+    } catch { failed = true }
+  }
+
+  private func save(_ rows: [Clip]) {
+    let marks = OfflineMarks.shared
+    marks.record(client.address, items: Set(rows.map(\.id)), watched: watched)
+    for row in rows { marks.apply(client.address, item: row.id, watched: watched, position: 0) }
+    dismiss()
+    Task { await marks.flush(client) }
   }
 }

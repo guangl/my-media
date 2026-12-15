@@ -33,11 +33,16 @@ enum PosterField: String, CaseIterable, Codable {
 
 struct PosterLayout: Codable, Equatable {
   var fields: Set<PosterField> = [.title, .year, .progress, .episodes]
-  #if os(macOS)
-    var width = 158
-  #else
-    var width = 108
-  #endif
+  var width = 0
+
+  func preferredWidth(_ theme: Int?) -> Int {
+    if [100, 150, 220].contains(width) { return width }
+    #if os(macOS)
+      return theme ?? 158
+    #else
+      return theme ?? 108
+    #endif
+  }
   var count = 0
   var above = false
 
@@ -47,12 +52,12 @@ struct PosterLayout: Codable, Equatable {
       .map { $0.text(clip) }.filter { !$0.isEmpty }.joined(separator: " · ")
   }
 
-  func columns(grid: Bool, spacing: CGFloat = 16) -> [GridItem] {
+  func columns(grid: Bool, spacing: CGFloat = 16, themeWidth: Int? = nil) -> [GridItem] {
     if !grid { return [GridItem(.flexible())] }
     if (1...8).contains(count) {
       return Array(repeating: GridItem(.flexible(), spacing: spacing), count: count)
     }
-    return [GridItem(.adaptive(minimum: CGFloat(max(90, width))), spacing: spacing)]
+    return [GridItem(.adaptive(minimum: CGFloat(preferredWidth(themeWidth))), spacing: spacing)]
   }
 
   static func key(_ address: String, library: String) -> String {
@@ -63,7 +68,9 @@ struct PosterLayout: Codable, Equatable {
     guard let data = storage.data(forKey: key),
       let layout = try? JSONDecoder().decode(Self.self, from: data)
     else { return Self() }
-    return layout
+    var restored = layout
+    if [108, 158].contains(layout.width) { restored.width = 0 }
+    return restored
   }
 
   func write(_ key: String, to storage: UserDefaults = .standard) {
@@ -89,6 +96,7 @@ struct PosterSettings: View {
           }
           if layout.count == 0 {
             Picker("海报大小", selection: $layout.width) {
+              Text("跟随外观").tag(0)
               Text("小").tag(100)
               Text("中").tag(150)
               Text("大").tag(220)

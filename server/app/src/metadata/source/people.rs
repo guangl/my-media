@@ -8,6 +8,31 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 static PHOTO: AtomicU64 = AtomicU64::new(0);
 
+pub(super) fn credits(data: &Value) -> Value {
+    let mut rows = Vec::new();
+    for group in ["cast", "crew"] {
+        for entry in data[group]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|entry| group == "cast" || entry["job"] == "Director")
+            .take(32)
+        {
+            let id = string(&entry["id"]);
+            let name = string(&entry["name"]);
+            if valid(&id) && !name.is_empty() {
+                let role = if group == "cast" {
+                    "actors"
+                } else {
+                    "directors"
+                };
+                rows.push(json!({"id":id,"name":name,"role":role,"character":string(&entry["character"])}));
+            }
+        }
+    }
+    Value::Array(rows)
+}
+
 impl Source {
     pub(in crate::metadata) async fn people(&self, name: &str) -> Result<Value> {
         let data = fetch(self.get("/search/person").query(&[("query", name)])).await?;
@@ -50,6 +75,10 @@ impl Source {
         if cfg!(debug_assertions) && self.base.starts_with("http://127.0.0.1:") {
             url = format!("{}/photo/{file}", self.base);
         }
+        Self::save_portrait(url).await
+    }
+
+    pub(super) async fn save_portrait(url: String) -> Option<String> {
         let bytes = fetch_bytes(HTTP.get(url)).await.ok()?;
         let claim = format!("photo-{}", PHOTO.fetch_add(1, Ordering::Relaxed));
         poster::import_bytes(bytes, &claim).await

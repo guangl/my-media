@@ -4,10 +4,10 @@ use crate::mymedia::v1::{ShelfRequest, ShelfResponse};
 use crate::viewing::Data;
 use connectrpc::ConnectError;
 use diesel::{
-    sql_query,
-    sql_types::{Array, Bool, Integer, Text},
+    QueryableByName, sql_query,
+    sql_types::{Array, Bool, Double, Integer, Text},
 };
-use diesel_async::RunQueryDsl;
+use diesel_async::{AsyncConnection, RunQueryDsl};
 use std::collections::HashSet;
 
 pub(crate) fn uuid(value: &str) -> bool {
@@ -68,48 +68,77 @@ pub async fn handle(pool: &db::Db, r: ShelfRequest) -> Result<ShelfResponse> {
             {
                 return Err(invalid("人物编号无效"));
             }
-            match fav.kind.as_str() {
-                "work" if uuid(&fav.item_id) => {
-                    let sql = if add {
-                        "INSERT INTO mymedia.favorite(kind,identity,name,item_id)
-                        SELECT 'work',mymedia.work_key(library_id,series,year,id),coalesce(nullif(series,''),fields->>'title',path),id
-                        FROM mymedia.catalog WHERE id=$1::uuid AND NOT removed
-                        ON CONFLICT(kind,identity) DO UPDATE SET item_id=excluded.item_id,name=excluded.name"
-                    } else {
-                        "DELETE FROM mymedia.favorite WHERE kind='work' AND (item_id=$1::uuid OR identity=(SELECT mymedia.work_key(library_id,series,year,id) FROM mymedia.catalog WHERE id=$1::uuid))"
-                    };
-                    let n = sql_query(sql)
-                        .bind::<Text, _>(&fav.item_id)
-                        .execute(&mut conn)
-                        .await
-                        .map_err(offline)?;
-                    if add && n == 0 {
-                        return Err(invalid("条目已移除"));
-                    }
-                }
+            if !fav.bangumi_character_id.is_empty()
+                && (fav.kind != "character" || !people::valid(&fav.bangumi_character_id))
+            {
+                return Err(invalid("角色编号无效"));
+            }
+            if !(0.0..=253402300799.0).contains(&r.operated_at) {
+                return Err(invalid("收藏时间无效"));
+            }
+            let item = match fav.kind.as_str() {
+                "work" if uuid(&fav.item_id) => fav.item_id.as_str(),
                 "person" | "character"
                     if !fav.name.trim().is_empty()
                         && fav.name.len() <= 300
                         && !fav.name.contains('\0') =>
                 {
-                    let sql = if add {
-                        "INSERT INTO mymedia.favorite(kind,identity,name) VALUES($1,
-                         CASE WHEN $3='' THEN lower($2) ELSE 'TMDB:'||$3 END,$2)
-                         ON CONFLICT(kind,identity) DO UPDATE SET name=excluded.name"
-                    } else {
-                        "DELETE FROM mymedia.favorite WHERE kind=$1 AND identity=
-                         CASE WHEN $3='' THEN lower($2) ELSE 'TMDB:'||$3 END"
-                    };
-                    sql_query(sql)
-                        .bind::<Text, _>(&fav.kind)
-                        .bind::<Text, _>(fav.name.trim())
-                        .bind::<Text, _>(&fav.tmdb_person_id)
-                        .execute(&mut conn)
-                        .await
-                        .map_err(offline)?;
+                    ""
                 }
                 _ => return Err(invalid("收藏目标无效")),
-            }
+            };
+            let external = if !fav.tmdb_person_id.is_empty() {
+                format!("TMDB:{}", fav.tmdb_person_id)
+            } else if !fav.bangumi_character_id.is_empty() {
+                format!("BGM:{}", fav.bangumi_character_id)
+            } else {
+                String::new()
+            };
+            let outcome = conn
+                .transaction::<_, diesel::result::Error, _>(async |conn| {
+                    let rows = sql_query(include_str!("favorite.sql"))
+                        .bind::<Text, _>(&fav.kind)
+                        .bind::<Text, _>(item)
+                        .bind::<Text, _>(if item.is_empty() { fav.name.trim() } else { "" })
+                        .bind::<Text, _>(&external)
+                        .bind::<Bool, _>(add)
+                        .bind::<Double, _>(r.operated_at)
+                        .load::<FavoriteTarget>(conn)
+                        .await?;
+                    if rows.is_empty() && add {
+                        return Ok(Err(invalid("条目已移除")));
+                    }
+                    if rows.iter().any(|row| row.future) {
+                        return Ok(Err(invalid("收藏时间超前，请检查设备时间")));
+                    }
+                    for row in rows.into_iter().filter(|row| row.accepted) {
+                        if add {
+                            sql_query(
+                                "INSERT INTO mymedia.favorite(kind,identity,name,item_id,added)
+                            SELECT kind,identity,$3,nullif($4,'')::uuid,operated_at
+                            FROM mymedia.favorite_clock WHERE kind=$1 AND identity=$2
+                            ON CONFLICT(kind,identity) DO UPDATE SET
+                            name=excluded.name,item_id=excluded.item_id,added=excluded.added",
+                            )
+                            .bind::<Text, _>(&fav.kind)
+                            .bind::<Text, _>(row.identity)
+                            .bind::<Text, _>(row.name)
+                            .bind::<Text, _>(item)
+                            .execute(conn)
+                            .await?;
+                        } else {
+                            sql_query("DELETE FROM mymedia.favorite WHERE kind=$1 AND identity=$2")
+                                .bind::<Text, _>(&fav.kind)
+                                .bind::<Text, _>(row.identity)
+                                .execute(conn)
+                                .await?;
+                        }
+                    }
+                    Ok(Ok(()))
+                })
+                .await
+                .map_err(offline)?;
+            outcome?;
         }
         "dismiss" if uuid(&r.item_id) => {
             sql_query("UPDATE mymedia.resume SET dismissed=now() WHERE item_id=$1::uuid")
@@ -129,4 +158,16 @@ pub async fn handle(pool: &db::Db, r: ShelfRequest) -> Result<ShelfResponse> {
         .await
         .map_err(offline)?;
     serde_json::from_str(&row.data).map_err(offline)
+}
+
+#[derive(QueryableByName)]
+struct FavoriteTarget {
+    #[diesel(sql_type=Text)]
+    identity: String,
+    #[diesel(sql_type=Text)]
+    name: String,
+    #[diesel(sql_type=Bool)]
+    accepted: bool,
+    #[diesel(sql_type=Bool)]
+    future: bool,
 }

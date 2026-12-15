@@ -130,3 +130,18 @@ private func compressedWallpaper() throws -> Data {
       }.environment(\.cinemaStyle, theme))
   }
 #endif
+
+@Test func posterSizeSharesThemeButAllowsLibraryOverride() throws {
+  var theme = AppearanceSettings()
+  let legacy = try JSONEncoder().encode(theme)
+  #expect(try JSONDecoder().decode(AppearanceSettings.self, from: legacy).posterWidth == nil)
+  theme.posterWidth = 220
+  let restored = try JSONDecoder().decode(
+    AppearanceSettings.self, from: JSONEncoder().encode(theme))
+  var layout = PosterLayout()
+  #expect(layout.preferredWidth(restored.posterWidth) == 220)
+  layout.width = 100
+  #expect(layout.preferredWidth(restored.posterWidth) == 100)
+  theme.posterWidth = 10000
+  #expect(!theme.valid)
+}

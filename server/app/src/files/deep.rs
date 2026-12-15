@@ -2,16 +2,18 @@ use super::periodic;
 use crate::{
     System,
     db::{self, Result, invalid, offline},
+    jobs::background,
     library, metrics, playback, scanner, segments,
     viewing::Data,
 };
 use diesel::{
     sql_query,
-    sql_types::{BigInt, Integer, Text},
+    sql_types::{BigInt, Bool, Integer, Text},
 };
 use diesel_async::RunQueryDsl;
 use serde::Deserialize;
 use serde_json::{Value, json};
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::{path::Path, process::Stdio, sync::Arc, time::Duration};
 use tokio::{
     io::{AsyncBufReadExt, BufReader},
@@ -34,7 +36,7 @@ pub(crate) async fn submit(c: &mut db::Conn, id: &str, r: Request) -> Result<Val
  SELECT id,fingerprint,now()+make_interval(mins=>$4) FROM mymedia.review_file
  WHERE library_id=$1::uuid AND id=$2::uuid AND revision=$3
  ON CONFLICT(item_id) DO UPDATE SET fingerprint=excluded.fingerprint,due=excluded.due,status='queued',findings='[]',updated=now(),automatic=false
- WHERE mymedia.deep_check.status NOT IN ('running','queued')")
+ WHERE mymedia.deep_check.status NOT IN ('running','queued','paused')")
  .bind::<Text,_>(id).bind::<Text,_>(r.item).bind::<BigInt,_>(r.revision).bind::<Integer,_>(r.delay)
  .execute(c).await.map_err(offline)?;
     if n != 1 {
@@ -81,7 +83,7 @@ pub(super) fn offset(data: &Value) -> Option<i64> {
     let delta = start("audio")? - start("video")?;
     (delta.is_finite() && delta.abs() >= 0.25).then(|| (delta * 1000.).round() as i64)
 }
-async fn inspect(t: &Task) -> std::io::Result<Vec<Value>> {
+async fn inspect(t: &Task, elapsed: &AtomicU64) -> std::io::Result<Vec<Value>> {
     let _guard = metrics::Counter::enter(&metrics::CHILDREN);
     let mut found = Vec::new();
     if let Some(output) = scanner::probe::inspect(&t.path).await
@@ -134,7 +136,8 @@ async fn inspect(t: &Task) -> std::io::Result<Vec<Value>> {
             continue;
         }
         if let Some(us) = seconds(&line, "out_time_us=") {
-            position = us / 1e6
+            position = us / 1e6;
+            elapsed.store(us as u64, Relaxed);
         }
         let issue = if line.contains("blackdetect") {
             seconds(&line, "black_start:").map(|v| ("黑屏", v))
@@ -162,31 +165,31 @@ async fn inspect(t: &Task) -> std::io::Result<Vec<Value>> {
     Ok(found)
 }
 
-async fn tick(pool: &db::Db) -> Result<()> {
-    if playback::active() {
-        return Ok(());
-    }
-    periodic::enqueue(pool).await?;
-    // Playback can return a running auto check to the queue after its plan was disabled.
-    sql_query("DELETE FROM mymedia.deep_check d USING mymedia.catalog c, mymedia.deep_schedule s
+async fn tick(pool: &db::Db, schedule: bool) -> Result<()> {
+    if schedule {
+        periodic::enqueue(pool).await?;
+        // Playback can return a running auto check to the queue after its plan was disabled.
+        sql_query("DELETE FROM mymedia.deep_check d USING mymedia.catalog c, mymedia.deep_schedule s
      WHERE d.automatic AND d.status='queued' AND d.item_id=c.id AND s.library_id=c.library_id AND s.days=0")
      .execute(&mut db::connection(pool).await?).await.map_err(offline)?;
-    let rows=sql_query("WITH gate AS MATERIALIZED(SELECT pg_try_advisory_xact_lock(484917305) locked), pick AS (
- SELECT d.item_id FROM mymedia.deep_check d,gate WHERE gate.locked AND (SELECT mymedia.work_ready('deep'))
- AND NOT EXISTS(SELECT FROM mymedia.segment_analysis WHERE status='running' AND updated>=now()-interval '1 minute') AND d.due<=now() AND (d.status='queued' OR (d.status='running' AND d.updated<now()-interval '1 minute'))
- AND NOT EXISTS(SELECT FROM mymedia.deep_check WHERE status='running' AND updated>=now()-interval '1 minute') ORDER BY (d.status='running') DESC,d.due LIMIT 1 FOR UPDATE OF d SKIP LOCKED)
+    }
+    let rows=sql_query("WITH gate AS MATERIALIZED(SELECT mymedia.work_claim('deep',$1) locked), pick AS (
+ SELECT d.item_id FROM mymedia.deep_check d,gate WHERE gate.locked
+ AND d.due<=now() AND ((d.status='queued' AND (d.retry_at IS NULL OR d.retry_at<=now())) OR (d.status='running' AND d.updated<now()-interval '1 minute'))
+ ORDER BY d.priority DESC,(d.status='running') DESC,d.due,d.item_id LIMIT 1 FOR UPDATE OF d SKIP LOCKED)
  UPDATE mymedia.deep_check d SET status='running',updated=now(),lease=gen_random_uuid()
  FROM pick,mymedia.catalog c,mymedia.library l WHERE d.item_id=pick.item_id AND c.id=d.item_id AND l.id=c.library_id
  RETURNING json_build_object('id',c.id,'fingerprint',d.fingerprint,'path',c.path,'lease',d.lease,
  'rate',coalesce((SELECT rate FROM mymedia.deep_schedule WHERE library_id=l.id),3),
  'root',CASE WHEN NOT c.removed AND NOT c.held AND NOT l.retired AND c.root=ANY(l.roots) AND c.fingerprint=d.fingerprint THEN c.root ELSE '' END)::text data")
- .load::<Data>(&mut db::connection(pool).await?).await.map_err(offline)?;
+ .bind::<Bool,_>(playback::active()).load::<Data>(&mut db::connection(pool).await?).await.map_err(offline)?;
     let Some(row) = rows.into_iter().next() else {
         return segments::analysis::tick(pool).await;
     };
     let task: Task = serde_json::from_str(&row.data).map_err(offline)?;
     let (state, issues) = if valid(&task) {
-        let work = timeout(Duration::from_secs(43200), inspect(&task));
+        let elapsed = AtomicU64::new(0);
+        let work = timeout(Duration::from_secs(43200), inspect(&task, &elapsed));
         tokio::pin!(work);
         loop {
             tokio::select! {
@@ -194,8 +197,11 @@ async fn tick(pool: &db::Db) -> Result<()> {
             Ok(Ok(f)) if valid(&task)=>("done",json!(f)),
             _=>("failed",json!([]))},
             _=sleep(Duration::from_secs(3))=>{
-            if playback::active(){break ("queued",json!([]))}
-            if sql_query("UPDATE mymedia.deep_check SET updated=now() WHERE lease=$1::uuid AND status='running'").bind::<Text,_>(&task.lease).execute(&mut db::connection(pool).await?).await.map_err(offline)?==0{return Ok(())}
+            match background::heartbeat(pool,"deep",&task.lease,AtomicU64::load(&elapsed,Relaxed) as f64/1e6).await? {
+                    None=>return Ok(()),
+                    Some(false)=>break ("queued",json!([])),
+                    Some(true)=>{}
+                }
             }
             }
         }
@@ -208,12 +214,20 @@ async fn tick(pool: &db::Db) -> Result<()> {
 }
 
 pub(crate) async fn worker(system: Arc<System>) {
-    loop {
-        sleep(Duration::from_secs(5)).await;
-        if let Ok(pool) = system.ready().await
-            && tick(pool).await.is_err()
-        {
-            tracing::warn!("deep check unavailable")
-        }
+    let mut workers = tokio::task::JoinSet::new();
+    for lane in 0..4 {
+        let system = system.clone();
+        workers.spawn(async move {
+            sleep(Duration::from_millis(lane * 400)).await;
+            loop {
+                sleep(Duration::from_secs(5)).await;
+                if let Ok(pool) = system.ready().await
+                    && tick(pool, lane == 0).await.is_err()
+                {
+                    tracing::warn!("deep queue unavailable");
+                }
+            }
+        });
     }
+    while workers.join_next().await.is_some() {}
 }

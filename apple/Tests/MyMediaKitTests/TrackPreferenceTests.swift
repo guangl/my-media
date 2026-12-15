@@ -164,3 +164,60 @@ import Testing
   detector.update(BlackBars())
   #expect(detector.bars == BlackBars())
 }
+
+@Test func externalAudioPreferencesSurviveRenumbering() throws {
+  var info = SessionInfo()
+  info.tracks = ["video · h264", "audio · aac eng"]
+  info.externalAudio = ["外挂 · Orbit.yue.flac", "外挂 · Orbit.jpn.m4a"]
+  info.audio = info.savedAudio("2")
+  #expect(info.audio.hasPrefix("companion-"))
+  info.externalAudio.reverse()
+  #expect(info.restoredAudio(offline: false) == "3")
+  #expect(info.restoredAudio(offline: true) == "auto")
+  #expect(info.savedAudio("1") == "1")
+  info.externalAudio.removeLast()
+  #expect(info.restoredAudio(offline: false) == "auto")
+  let suite = UUID().uuidString
+  let defaults = try #require(UserDefaults(suiteName: suite))
+  defer { defaults.removePersistentDomain(forName: suite) }
+  defaults.set("日语", forKey: "language.aid")
+  let prefs = TrackPreferences(Clip(), server: "example", defaults: defaults)
+  #expect(prefs.apply(to: info, offline: false, native: true).audio == "2")
+  #expect(prefs.apply(to: info, offline: true, native: true).audio == "auto")
+}
+
+#if os(macOS)
+  @Test(.enabled(if: ProcessInfo.processInfo.environment["MYMEDIA_ITEM"] != nil))
+  @MainActor func livePlaybackCompanionAudio() async throws {
+    let env = ProcessInfo.processInfo.environment
+    let address = try #require(env["MYMEDIA_PLAYBACK_URL"])
+    let item = try #require(env["MYMEDIA_ITEM"])
+    let client = PlaybackClient(address: address)
+    let info = try await client.start(item, engine: "mpv")
+    let mpv = try #require(MPV(muted: true))
+    let video = try client.mediaURL(info)
+    try #require(info.externalAudio.count == 1)
+    try mpv.audioFiles(info.companionURLs(for: video))
+    mpv.set("aid", "2")
+    try mpv.load(video, start: 0)
+    for _ in 0..<200 {
+      _ = mpv.frame()
+      if mpv.text("audio-codec-name") == "flac" { break }
+      try await Task.sleep(for: .milliseconds(25))
+    }
+    #expect(mpv.text("audio-codec-name") == "flac")
+    #expect(mpv.number("aid") == 2)
+    mpv.set("aid", "1")
+    #expect(mpv.number("aid") == 1)
+    let ass = try #require(info.sidecars.firstIndex(where: { $0.hasSuffix(".ass") }))
+    #expect(info.nativeCaption(ass) == "ass")
+    #expect(info.nativeCaption(99) == nil)
+    try await info.installCaption(ass, ext: "ass", client: client, mpv: mpv)
+    #expect(mpv.number("sid") > 0)
+    #expect(mpv.text("current-tracks/sub/external") == "yes")
+    mpv.removeCaption()
+    #expect(mpv.number("sid") < 1)
+    try mpv.audioFiles([])
+    await client.close(info.session)
+  }
+#endif

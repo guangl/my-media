@@ -299,3 +299,59 @@
     }
   }
 #endif
+
+#if os(macOS)
+  @Test func outputControlsChooseCadenceWithinDisplayLimits() {
+    #expect(FrameCadence.preferred(fps: 24, speed: 1, maximum: 120) == 120)
+    #expect(FrameCadence.preferred(fps: 24, speed: 1, maximum: 60) == 48)
+    #expect(FrameCadence.preferred(fps: 25, speed: 2, maximum: 60) == 50)
+    #expect(FrameCadence.preferred(fps: .nan, speed: 1, maximum: 60) == 60)
+    #expect(FrameCadence.preferred(fps: 60, speed: 2, maximum: 60) == 60)
+    if let route = AudioRoute.current() {
+      #expect(!route.name.isEmpty && route.channels > 0)
+    }
+  }
+#endif
+
+#if os(macOS)
+  @Test @MainActor func displayLinkRebindsAndReleasesHiddenSurface() async throws {
+    let client = PlaybackClient(address: "file:///offline")
+    let model = PlayerModel(client: client, downloads: nil)
+    guard let mpv = MPV(muted: true) else { return }
+    model.mpv = mpv
+    model.engine = "mpv"
+    var info = SessionInfo()
+    info.fps = 24
+    info.duration = 60
+    model.info = info
+    let surface = PlaybackDisplayLink.Surface()
+    surface.bind(model, fps: 24, speed: 1)
+    let window = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 320, height: 180),
+      styleMask: .borderless, backing: .buffered, defer: false)
+    window.contentView = surface
+    surface.bind(model, fps: 30, speed: 1.5)
+    mpv.lastDisplayTick = .now
+    model.paused = false
+    model.drawWithoutDisplayLink()
+    window.contentView = nil
+    #expect(mpv.lastDisplayTick == nil)
+    model.paused = true
+    try await render(PlaybackDisplayLink(model: model))
+    let screen = PlayerScreen(
+      client: client, clip: Clip(), episodes: [], mode: "auto", model: model)
+    try await render(screen.shortcutEditor)
+    #expect(await client.measureNetwork(info) == "无法完成测速")
+  }
+
+  @Test(.enabled(if: ProcessInfo.processInfo.environment["MYMEDIA_PLAYBACK_URL"] != nil))
+  @MainActor func playbackServiceProbeMeasuresBytesAndRoundTrip() async throws {
+    let env = ProcessInfo.processInfo.environment
+    let client = PlaybackClient(address: try #require(env["MYMEDIA_PLAYBACK_URL"]))
+    let info = try await client.start(try #require(env["MYMEDIA_ITEM"]), engine: "mpv")
+    let sample = try await client.probe(info, head: true)
+    #expect(sample.bytes == 0 && sample.seconds > 0)
+    #expect(await client.measureNetwork(info).contains("Mbps"))
+    await client.close(info.session)
+  }
+#endif

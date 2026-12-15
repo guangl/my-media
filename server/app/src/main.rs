@@ -47,6 +47,19 @@ async fn main() -> std::io::Result<()> {
     let url = database_url().await?;
     let system = Arc::new(System::new(url));
     let policy = jobs::RetryPolicy::load()?;
+    if system.pool.get().is_some() {
+        let startup = system.clone();
+        tokio::spawn(async move {
+            // Keep the status UI available while a configured database is offline.
+            loop {
+                let (state, _) = startup.probe().await;
+                if state == "connected" {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_secs(15)).await;
+            }
+        });
+    }
     tokio::spawn(updates::monitor());
     tokio::spawn(system.clone().worker(policy));
     tokio::spawn(system.clone().broadcast());

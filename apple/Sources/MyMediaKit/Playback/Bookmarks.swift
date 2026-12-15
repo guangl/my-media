@@ -34,16 +34,21 @@ final class BookmarkStore {
 
   func load(_ client: PlaybackClient, item: String = "", after: String = "") async {
     pending = BookmarkJournal.shared.changes(client.address, item: item)
+    if after.isEmpty {
+      rows = BookmarkJournal.shared.cached(client.address, item: item)
+      next = ""
+    }
     generation += 1
     let token = generation
     do {
       let result = try await client.records("bookmarks", item: item, after: after)
       guard token == generation, !Task.isCancelled else { return }
       rows = after.isEmpty ? result.bookmarks : rows + result.bookmarks
+      BookmarkJournal.shared.cache(rows, address: client.address, item: item)
       next = result.next
       error = ""
     } catch {
-      if token == generation && !Task.isCancelled { self.error = "无法读取书签，请检查连接。" }
+      if token == generation && !Task.isCancelled { self.error = "无法连接服务器，显示本机已保存的书签。" }
     }
   }
 
@@ -71,7 +76,7 @@ final class BookmarkStore {
 extension PlayerScreen {
   func addBookmark(_ model: PlayerModel) {
     var mark = VideoMark()
-    mark.id = UUID().uuidString
+    mark.id = UUID().uuidString.lowercased()
     mark.itemID = clip.id
     mark.title = clip.display
     mark.start = model.loop.end == nil ? model.current : model.loop.start ?? model.current

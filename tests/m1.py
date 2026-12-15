@@ -26,6 +26,26 @@ with psycopg.connect(url, autocommit=True) as db, tempfile.TemporaryDirectory() 
     (b / "b.mp4").touch()
     (a / "link").symlink_to(b)
     config = {"serverName": "Test", "cacheGib": 10, "apply": True}
+    # Start from the consolidated v1 baseline. A failed step must leave all
+    # prior data and the version intact, even when retried by the status UI.
+    baseline = Path(__file__).resolve().parents[1] / "server/migrations/0001_initial.sql"
+    db.execute(baseline.read_text())
+    db.execute("INSERT INTO mymedia.settings(server_name,cache_gib) VALUES('Original',5)")
+    db.execute("INSERT INTO mymedia.upgrade_log(previous,target,build) VALUES(0,1,'baseline')")
+    db.execute("INSERT INTO mymedia.favorite(kind,identity,name) VALUES('person','alex','Alex')")
+    db.execute("CREATE TABLE mymedia.favorite_clock(test int)")
+    with server(root, 41) as broken:
+        assert broken("GetStatus")["database"] == "incompatible"
+        assert db.execute("SELECT version FROM mymedia.schema_version").fetchone() == (1,)
+        assert db.execute("SELECT count(*) FROM mymedia.upgrade_log").fetchone() == (1,)
+    db.execute("DROP TABLE mymedia.favorite_clock")
+    with server(root, 42) as first, server(root, 43) as second:
+        for node in [first, second]:
+            assert node("GetStatus")["initialized"]
+        assert db.execute("SELECT server_name FROM mymedia.settings").fetchone() == ("Original",)
+        assert db.execute("SELECT identity FROM mymedia.favorite_clock").fetchall() == [("alex",)]
+        assert db.execute("SELECT previous,target FROM mymedia.upgrade_log ORDER BY id").fetchall() == [(0, 1), (1, 2), (2, 3)]
+    db.execute("DROP SCHEMA mymedia CASCADE")
     with server(root, 1) as first, server(root, 2) as second:
         first("Configure", config, 403, "https://example.invalid")
         first("Configure", {"apply": False})
@@ -45,15 +65,15 @@ with psycopg.connect(url, autocommit=True) as db, tempfile.TemporaryDirectory() 
             results = list(ex.map(lambda f: f("Configure", config), [first, second]))
         assert all(r["applied"] for r in results)
         assert db.execute("select count(*) from mymedia.settings").fetchone() == (1,)
-        assert db.execute("SELECT version FROM mymedia.schema_version").fetchone() == (1,)
-        assert db.execute("SELECT previous,target FROM mymedia.upgrade_log").fetchall() == [(0, 1)]
-        for version in (0, *range(2, 16), 99):
+        assert db.execute("SELECT version FROM mymedia.schema_version").fetchone() == (3,)
+        assert db.execute("SELECT previous,target FROM mymedia.upgrade_log ORDER BY id").fetchall() == [(0, 1), (1, 2), (2, 3)]
+        for version in (0, *range(4, 16), 99):
             db.execute("UPDATE mymedia.schema_version SET version=%s", (version,))
             assert first("GetStatus")["database"] == "incompatible"
             first("Configure", config, 400)
             first("ListLibraries", {}, 400)
             assert db.execute("SELECT version FROM mymedia.schema_version").fetchone() == (version,)
-        db.execute("UPDATE mymedia.schema_version SET version=1")
+        db.execute("UPDATE mymedia.schema_version SET version=3")
         lib = {
             "name": "Film",
             "kind": "movie",

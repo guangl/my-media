@@ -1,10 +1,11 @@
 use crate::{System, subtitles};
 use axum::{
     Json, Router,
-    extract::{Path, State},
+    extract::{Path, Query, State},
     http::StatusCode,
     routing::get,
 };
+use serde::Deserialize;
 use serde_json::Value;
 use std::sync::Arc;
 
@@ -18,11 +19,24 @@ type Response = Result<Json<Value>, (StatusCode, String)>;
 fn error(e: connectrpc::ConnectError) -> (StatusCode, String) {
     (StatusCode::BAD_REQUEST, e.to_string())
 }
-async fn list(State(system): State<Arc<System>>, Path(id): Path<String>) -> Response {
-    subtitles::list(&mut system.conn().await.map_err(error)?, &id)
-        .await
-        .map(Json)
-        .map_err(error)
+#[derive(Deserialize)]
+struct Filter {
+    item: Option<String>,
+}
+
+async fn list(
+    State(system): State<Arc<System>>,
+    Path(id): Path<String>,
+    Query(filter): Query<Filter>,
+) -> Response {
+    subtitles::list(
+        &mut system.conn().await.map_err(error)?,
+        &id,
+        filter.item.as_deref(),
+    )
+    .await
+    .map(Json)
+    .map_err(error)
 }
 async fn queue(
     State(system): State<Arc<System>>,

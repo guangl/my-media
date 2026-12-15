@@ -8,7 +8,7 @@ const FRAME: usize = RATE / FPS;
 
 // A short Haar wavelet packet splits mono PCM into 16 bands. Compare each
 // band's energy with the frame average to tolerate changes in overall gain.
-fn signature(frame: &[u8]) -> u16 {
+fn signature(frame: &[u8]) -> u64 {
     let mut energy = [0f64; 16];
     for samples in frame.as_chunks::<32>().0 {
         let mut x = [0f64; 16];
@@ -41,25 +41,37 @@ fn signature(frame: &[u8]) -> u16 {
     hash
 }
 
-pub(super) async fn extract(path: &str, start: f64, length: f64) -> Option<Vec<u16>> {
+pub(super) async fn extract(path: &str, start: f64, length: f64, visual: bool) -> Option<Vec<u64>> {
     let _guard = metrics::Counter::enter(&metrics::CHILDREN);
-    let output = Command::new("ffmpeg")
-        .args([
-            "-nostdin",
-            "-v",
-            "error",
-            "-protocol_whitelist",
-            "file",
-            "-threads",
-            "1",
-            "-filter_threads",
-            "1",
-            "-ss",
-            &start.to_string(),
-            "-i",
-            path,
-            "-t",
-            &length.to_string(),
+    let mut cmd = Command::new("ffmpeg");
+    cmd.args([
+        "-nostdin",
+        "-v",
+        "error",
+        "-protocol_whitelist",
+        "file",
+        "-threads",
+        "1",
+        "-filter_threads",
+        "1",
+        "-ss",
+        &start.to_string(),
+        "-i",
+        path,
+        "-t",
+        &length.to_string(),
+    ]);
+    if visual {
+        cmd.args([
+            "-map",
+            "0:V:0",
+            "-vf",
+            "fps=4,scale=9:8:flags=area,format=gray",
+            "-f",
+            "rawvideo",
+        ]);
+    } else {
+        cmd.args([
             "-map",
             "0:a:0",
             "-ac",
@@ -68,8 +80,10 @@ pub(super) async fn extract(path: &str, start: f64, length: f64) -> Option<Vec<u
             &RATE.to_string(),
             "-f",
             "s16le",
-            "pipe:1",
-        ])
+        ]);
+    }
+    let output = cmd
+        .arg("pipe:1")
         .stdin(Stdio::null())
         .stderr(Stdio::null())
         .kill_on_drop(true)
@@ -80,6 +94,15 @@ pub(super) async fn extract(path: &str, start: f64, length: f64) -> Option<Vec<u
         return None;
     }
     tokio::task::spawn_blocking(move || {
+        if visual {
+            return output
+                .stdout
+                .as_chunks::<72>()
+                .0
+                .iter()
+                .map(gradient)
+                .collect();
+        }
         output
             .stdout
             .as_chunks::<{ FRAME * 2 }>()
@@ -92,9 +115,22 @@ pub(super) async fn extract(path: &str, start: f64, length: f64) -> Option<Vec<u
     .ok()
 }
 
+// Horizontal difference hash. Ignore weak gradients to avoid matching
+// compression noise in fades, blank frames and letterboxing.
+fn gradient(frame: &[u8; 72]) -> u64 {
+    let mut bits = 0u64;
+    for row in frame.as_chunks::<9>().0 {
+        for pair in row.windows(2) {
+            bits = (bits << 1) | u64::from(pair[0].saturating_sub(pair[1]) > 6);
+        }
+    }
+    if bits.count_ones() < 8 { 0 } else { bits }
+}
+
 // Walk diagonals so a repeated theme can begin at a different time in each
 // episode. Reject silence, stationary tones and whole-window duplicates.
-pub(super) fn align(a: &[u16], b: &[u16]) -> Option<(f64, f64)> {
+pub(super) fn align(a: &[u64], b: &[u64], visual: bool) -> Option<(f64, f64)> {
+    let tolerance = if visual { 5 } else { 1 };
     let mut best = 0..0;
     for shift in -(b.len() as isize)..a.len() as isize {
         let offset = shift.max(0) as usize;
@@ -104,7 +140,7 @@ pub(super) fn align(a: &[u16], b: &[u16]) -> Option<(f64, f64)> {
         let mut distinct = HashSet::new();
         for (index, (&x, &y)) in a[offset..].iter().zip(&b[peer..]).enumerate() {
             let i = offset + index;
-            if x == 0 || y == 0 || (x ^ y).count_ones() > 1 {
+            if x == 0 || y == 0 || (x ^ y).count_ones() > tolerance {
                 misses += 1;
                 if misses >= 2 {
                     first = i + 1;

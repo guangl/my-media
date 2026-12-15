@@ -58,6 +58,7 @@ extension PlayerScreen {
           #endif
           PictureControls(settings: $picture, player: player)
           CaptionControls(model: player)
+          if player.offline == nil { CaptionJobs(client: client, clip: clip).id(clip.id) }
           LanguageOptions(preferences: player.trackPreferences)
         }
         preferences
@@ -70,12 +71,7 @@ extension PlayerScreen {
     Section("播放偏好") {
       Slider(value: $volume, in: 0...1) { Text("音量") }
       #if os(macOS)
-        TextField("后退快捷键", text: $backKey).onChange(of: backKey) { _, value in
-          backKey = String(value.lowercased().prefix(1))
-        }
-        TextField("前进快捷键", text: $forwardKey).onChange(of: forwardKey) { _, value in
-          forwardKey = String(value.lowercased().prefix(1))
-        }
+        NavigationLink("自定义快捷键") { shortcutEditor }
       #endif
       Picker("片尾操作", selection: $repeatMode) {
         Text("连续播放").tag("next")
@@ -101,6 +97,7 @@ extension PlayerScreen {
           Text("混合").tag("hybrid")
         }
       }
+      Text("退出播放时自动释放缓冲，下载的副本会保留。").font(.caption)
       Button("清空播放缓冲并重新加载") {
         player.resetBuffer(limit: limit, cache: cache)
         settings = false
@@ -116,18 +113,17 @@ extension PlayerScreen {
         String(format: "原片 %.1f Mbps · 传输 %.1f Mbps", info.bitrate / 1e6, player.throughput / 1e6))
       Text(String(format: "协商耗时 %.0f 毫秒 · 已缓冲 %.1f 秒", player.latency, player.buffer))
       PlaybackMetrics(player: player, info: info)
-      if info.mode == "direct" && player.offline == nil {
-        Button("测试直放速度") {
-          measurement = "测速中"
-          Task { measurement = await client.measure(info) }
-        }
-        if !measurement.isEmpty { Text(measurement) }
-      }
-      if player.waiting {
-        Text(player.throughput < info.bitrate * player.actualSpeed ? "传输速度偏低" : "正在等待解码或网络响应")
-      }
+      PlaybackDiagnostics(player: player, info: info)
       trackPicker(info, "audio", "音轨", "aid").disabled(player.switchingAudio)
-      if player.switchingAudio { ProgressView("正在切换音轨") }
+      if info.discAngles > 1 && player.offline == nil {
+        Picker("原盘角度", selection: Binding(get: { player.discAngle }, set: player.switchAngle)) {
+          Text("自动").tag(UInt32(0))
+          ForEach(1...Int(min(info.discAngles, 255)), id: \.self) { number in
+            Text("角度 \(number)").tag(UInt32(number))
+          }
+        }.disabled(player.switchingAudio)
+      }
+      if player.switchingAudio { ProgressView("正在切换播放轨道") }
       if !player.trackError.isEmpty { Text(player.trackError).foregroundStyle(.red) }
       if info.hasSubtitles {
         trackPicker(info, "subtitle", "字幕", "sid")
@@ -156,7 +152,9 @@ extension PlayerScreen {
   private func trackPicker(_ info: SessionInfo, _ type: String, _ title: String, _ key: String)
     -> some View
   {
-    let rows = info.tracks.filter { $0.hasPrefix(type) }
+    let rows =
+      info.tracks.filter { $0.hasPrefix(type) }
+      + (key == "aid" && player.offline == nil ? info.externalAudio : [])
     return Picker(
       title,
       selection: Binding(
@@ -206,5 +204,60 @@ extension PlayerModel {
   func resetTiming() {
     audioDelay = 0
     subtitleDelay = 0
+  }
+}
+
+private struct PlaybackDiagnostics: View {
+  let player: PlayerModel
+  let info: SessionInfo
+  @State private var measurement = ""
+  @State private var elapsed: Double?
+  @State private var reachable: Bool?
+  @State private var test = ""
+
+  var body: some View {
+    if player.offline == nil {
+      Group {
+        if let elapsed {
+          Text(String(format: "播放服务往返 %.0f 毫秒", elapsed * 1000))
+        } else if reachable == false {
+          Text("播放服务探测失败")
+        } else {
+          Text("正在测量服务延迟")
+        }
+      }.task(id: info.session) {
+        measurement = ""
+        elapsed = nil
+        reachable = nil
+        while !Task.isCancelled {
+          let sample = try? await player.client.probe(info, head: true)
+          guard !Task.isCancelled else { return }
+          elapsed = sample?.seconds
+          reachable = sample != nil
+          do { try await Task.sleep(for: .seconds(5)) } catch { return }
+        }
+      }
+      HStack {
+        Button("局域网测速") { test = "network" }
+        if info.mode == "direct" { Button("测试直放速度") { test = "direct" } }
+      }.buttonStyle(.borderless).disabled(!test.isEmpty)
+        .task(id: [test, info.session]) {
+          guard !test.isEmpty else { return }
+          measurement = "测速中"
+          let result =
+            test == "direct"
+            ? await player.client.measure(info) : await player.client.measureNetwork(info)
+          guard !Task.isCancelled else { return }
+          measurement = result
+          test = ""
+        }
+      if !measurement.isEmpty { Text(measurement) }
+    }
+    if let reason = player.policy.diagnosis(
+      waiting: player.waiting, offline: player.offline != nil, buffer: player.buffer,
+      reachable: reachable)
+    {
+      Text(reason)
+    }
   }
 }

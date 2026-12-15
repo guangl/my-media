@@ -7,6 +7,31 @@ extension PlayerModel {
       limitMiB: limit, speed: actualSpeed, bitrate: info?.bitrate ?? 0, throughput: throughput)
   }
 
+  var effectiveRate: Float { paused ? 0 : Float(actualSpeed) }
+
+  func setRate(_ value: Double, boost: Bool = false) {
+    temporary = boost
+    if !boost { speed = min(2, max(0.5, value)) }
+    #if os(macOS)
+      if let mpv {
+        mpv.set("speed", String(actualSpeed))
+        return
+      }
+    #endif
+    native.rate = effectiveRate
+  }
+
+  func updatePauseOutput() {
+    #if os(macOS)
+      if let mpv {
+        mpv.set("pause", paused ? "yes" : "no")
+        mpv.set("speed", String(actualSpeed))
+        return
+      }
+    #endif
+    native.rate = effectiveRate
+  }
+
   func draw() {
     #if os(macOS)
       if let frame = mpv?.frame() { image = frame }
@@ -38,6 +63,14 @@ extension PlayerModel {
 
 #if os(macOS)
   extension PlayerModel {
+    func drawWithoutDisplayLink() {
+      // Display callbacks may stop when the source window is hidden or minimised.
+      if let tick = mpv?.lastDisplayTick, !paused, tick.duration(to: .now) < .milliseconds(120) {
+        return
+      }
+      draw()
+    }
+
     func configureMPV(_ mpv: MPV) {
       OutputPreferences().apply(to: mpv)
       mpv.set("demuxer-cache-dir", URL.cachesDirectory.path)

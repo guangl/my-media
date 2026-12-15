@@ -104,7 +104,11 @@ struct HomeCards: View {
       FeatureBanner(store: store, items: items)
     } else if row.grid {
       LazyVGrid(
-        columns: [GridItem(.adaptive(minimum: 140), spacing: CGFloat(style.spacing))], spacing: 20
+        columns: [
+          GridItem(
+            .adaptive(minimum: CGFloat(style.posterWidth ?? 140)), spacing: CGFloat(style.spacing))
+        ],
+        spacing: CGFloat(style.spacing)
       ) { cards }
     } else {
       ScrollView(.horizontal) {
@@ -113,6 +117,7 @@ struct HomeCards: View {
       .scrollIndicators(.hidden)
     }
   }
+  private var posterWidth: CGFloat { style.posterWidth.map { CGFloat($0) } ?? portrait }
   private var cards: some View {
     ForEach(items, id: \.id) { clip in
       let resume = row.id == .continuing
@@ -125,7 +130,7 @@ struct HomeCards: View {
       } label: {
         HomeTile(item: clip, client: store.client, resume: resume)
           .frame(
-            width: row.grid ? nil : (resume || !clip.hasPoster ? landscape : portrait),
+            width: row.grid ? nil : (resume || !clip.hasPoster ? landscape : posterWidth),
             alignment: .leading)
       }.buttonStyle(.plain)
         .contextMenu {

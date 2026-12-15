@@ -60,7 +60,7 @@ impl System {
         };
         let probe = async {
             let mut c = db::connection(pool).await?;
-            match db::inspect(&mut c).await? {
+            match db::upgrade_existing(&mut c).await? {
                 db::CURRENT => Ok::<_, ConnectError>(Some(db::settings(&mut c).await?)),
                 _ => Ok(None),
             }

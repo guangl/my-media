@@ -4,6 +4,7 @@ import json
 import os
 import secrets
 import socket
+import subprocess
 import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -44,6 +45,77 @@ def task_for(db, kind):
     raise AssertionError(kind)
 
 
+def background(api, db):
+    endpoint = api.base + "/manage/background"
+
+    def change(data=None, expected=200):
+        request = Request(endpoint, json.dumps(data).encode(), {"Content-Type": "application/json"}) if data else endpoint
+        try:
+            snapshot = json.load(urlopen(request))
+            assert expected == 200
+            return snapshot
+        except HTTPError as err:
+            assert err.code == expected, (err.code, err.read())
+
+    def controls():
+        return [r["control"] for r in change()["recent"] if r["kind"] == "deep"]
+
+    metadata = dict(kind="metadata", slots=0, cooldown=0, revision=0, idle=True, retries=2, delay=30)
+    change(metadata)
+    db.execute("UPDATE mymedia.catalog SET refresh_at=now(),claim=NULL,claimed_until=NULL")
+    for action, expected in [("pause","paused"),("priority","paused"),("resume","queued"),("cancel","cancelled"),("retry","queued")]:
+        rows = [r for r in change()["recent"] if r["kind"] == "metadata"]
+        assert len(rows)==2
+        snapshot=change(dict(kind="metadata",action=action,tokens=[r["control"] for r in rows],priority=4 if action=="priority" else None))
+        assert all(r["status"]==expected for r in snapshot["recent"] if r["kind"]=="metadata")
+    change(dict(metadata,revision=1,slots=2))
+    policy = dict(kind="deep", slots=2, cooldown=0, revision=0, idle=True, retries=1, delay=30)
+    change(dict(policy, slots=5), 400)
+    change(dict(policy, delay=1), 400)
+    assert dict(policy, revision=1) in change(policy)["limits"]
+    change(policy, 400)
+    db.execute("""INSERT INTO mymedia.deep_check(item_id,fingerprint,due)
+        SELECT id,fingerprint,now()+interval '1 hour' FROM mymedia.catalog""")
+    old = controls()
+    assert len(old) == 2
+    command = dict(kind="deep", tokens=old, action="pause")
+    change(command)
+    change(dict(command, action="resume", tokens=[old[0], controls()[0]]), 400)
+    assert db.execute("SELECT count(*) FROM mymedia.deep_check WHERE status='paused'").fetchone()[0] == 2
+    change(dict(command, action="priority", tokens=controls(), priority=9))
+    change(dict(command, action="resume", tokens=controls()))
+    assert db.execute("SELECT count(*) FROM mymedia.deep_check WHERE priority=9 AND status='queued'").fetchone()[0] == 2
+    assert db.execute("SELECT mymedia.work_claim('deep',false), mymedia.work_claim('deep',true)").fetchone() == (True, False)
+    db.execute("UPDATE mymedia.deep_check SET status='running', lease=gen_random_uuid()")
+    assert not db.execute("SELECT mymedia.work_claim('deep',false)").fetchone()[0]
+    old_lease = db.execute("SELECT lease FROM mymedia.deep_check LIMIT 1").fetchone()[0]
+    change(dict(command, action="cancel", tokens=controls()))
+    assert not db.execute("UPDATE mymedia.deep_check SET status='done' WHERE lease=%s", (old_lease,)).rowcount
+    change(dict(command, action="retry", tokens=controls()))
+    for status in ("queued", "failed"):
+        db.execute("UPDATE mymedia.deep_check SET status='running', lease=gen_random_uuid()")
+        db.execute("UPDATE mymedia.deep_check SET status='failed', lease=NULL")
+        assert db.execute("SELECT count(*) FROM mymedia.deep_check WHERE status=%s AND failures=1", (status,)).fetchone()[0] == 2
+        if status == "queued":
+            assert all(r["retry_at"] for r in change()["recent"] if r["kind"] == "deep")
+    policy = dict(policy, revision=1, idle=False)
+    change(policy)
+    assert db.execute("SELECT mymedia.work_claim('deep',true)").fetchone()[0]
+    # Run real simultaneous FFmpeg jobs and abort them with their current leases.
+    change(dict(command, action="retry", tokens=controls()))
+    db.execute("UPDATE mymedia.deep_check SET due=now()")
+    for _ in range(120):
+        rows = [r for r in change()["recent"] if r["kind"] == "deep"]
+        if all(r["status"] == "running" and r["progress"] and r["total"] for r in rows) and len(rows) == 2:
+            break
+        time.sleep(.15)
+    else:
+        raise AssertionError(rows)
+    change(dict(command, action="pause", tokens=controls()))
+    change(dict(command, action="cancel", tokens=controls()))
+    assert all(r["status"] == "cancelled" for r in change()["recent"] if r["kind"] == "deep")
+
+
 with psycopg.connect(url, autocommit=True) as db, tempfile.TemporaryDirectory() as tmp:
     if (
         not __debug__
@@ -56,8 +128,10 @@ with psycopg.connect(url, autocommit=True) as db, tempfile.TemporaryDirectory() 
     b = root / "media/b"
     a.mkdir(parents=True)
     b.mkdir()
-    (a / "film.mp4").touch()
-    (b / "series.mkv").touch()
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=s=96x64:r=5:d=60",
+                    "-f", "lavfi", "-i", "sine=duration=60", "-c:v", "libx264", "-c:a", "aac",
+                    str(a / "film.mp4")], check=True)
+    (b / "series.mkv").write_bytes((a / "film.mp4").read_bytes())
     with server(root, 1) as api:
         api("Configure", {"apply": True, "cacheGib": 1}, 400)
         api("Configure", {"apply": True, "serverName": "test", "cacheGib": 1})
@@ -106,6 +180,13 @@ with psycopg.connect(url, autocommit=True) as db, tempfile.TemporaryDirectory() 
                 and reply["services"][0]["hasSecret"]
             )
             api("Services", dict(cfg, action="test"))
+            diagnosis = Request(api.base + "/manage/diagnostics", b"null",
+                                {"Content-Type": "application/json"})
+            health = json.load(urlopen(diagnosis, timeout=10))
+            assert health["services"][0]["ok"] and health["services"][0]["provider"] == "sublarr"
+            assert "secret-value" not in json.dumps(health)
+            assert health["summary"]["providers"] == ["sublarr"]
+            assert any(e["category"] == "network" for e in health["logs"]["events"])
             api("Services", dict(cfg, action="test", endpoint=address + "/other"), 400)
             api("Services", dict(cfg, action="remove"))
             assert not api("Services", {"action": "list"}).get("services")
@@ -131,6 +212,7 @@ with psycopg.connect(url, autocommit=True) as db, tempfile.TemporaryDirectory() 
             "CreateLibrary", dict(lib, name="剧集", kind="series", roots=[str(b)])
         )["id"]
         assert wait_for(api, "completed")["library"] == "剧集"
+        background(api, db)
         db.execute("UPDATE mymedia.scan SET status='paused' WHERE id=%s", (parent,))
         child = api(
             "ManageTask",

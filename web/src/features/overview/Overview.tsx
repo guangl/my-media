@@ -1,3 +1,4 @@
+import { DiagnosticReport } from "./DiagnosticReport";
 import { Summary } from "./Summary";
 import { Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
@@ -197,6 +198,7 @@ export function Overview() {
         )}
       </div>
       {enabled && <Summary />}
+      <DiagnosticReport />
       {data && (
         <footer>
           <span>

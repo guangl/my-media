@@ -9,8 +9,10 @@ import SwiftUI
 
   struct InlinePlayer: UIViewRepresentable {
     let model: PlayerModel
+    var standardRange = false
     func makeUIView(context: Context) -> PlaybackSurface {
       let view = PlaybackSurface()
+      view.video?.preferredDynamicRange = standardRange ? .standard : .high
       view.video?.player = model.native
       if let layer = view.video, AVPictureInPictureController.isPictureInPictureSupported() {
         let controller = AVPictureInPictureController(playerLayer: layer)
@@ -19,6 +21,7 @@ import SwiftUI
       return view
     }
     func updateUIView(_ view: PlaybackSurface, context: Context) {
+      view.video?.preferredDynamicRange = standardRange ? .standard : .high
       view.video?.player = model.native
     }
   }
@@ -39,12 +42,14 @@ import SwiftUI
   }
 #else
   private struct MiniPlayer: View {
+    @AppStorage("forceStandardRange") private var standardRange = false
     let model: PlayerModel
     var body: some View {
       ZStack {
         Color.black
         if let frame = model.image {
-          Image(decorative: frame, scale: 1).resizable().scaledToFit()
+          Image(decorative: frame, scale: 1)
+            .allowedDynamicRange(standardRange ? .standard : .high).resizable().scaledToFit()
         } else {
           VideoPlayer(player: model.native).allowsHitTesting(false)
         }

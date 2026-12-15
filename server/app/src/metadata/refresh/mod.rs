@@ -4,7 +4,7 @@ use crate::{System, catalog, db, library, playback, scanner};
 use chrono::{NaiveDate, Utc};
 use diesel::OptionalExtension;
 use diesel::sql_query;
-use diesel::sql_types::{BigInt, Integer, Text};
+use diesel::sql_types::{BigInt, Bool, Integer, Text};
 use diesel_async::RunQueryDsl;
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -33,6 +33,9 @@ fn refresh_days(fields: &Value, custom: i32, today: NaiveDate) -> i32 {
 }
 
 fn merge(old: &mut Value, new: &Value, locks: &[String], force: bool) {
+    if let Some(rows) = new["_credits"].as_array().filter(|rows| !rows.is_empty()) {
+        old["_credits"] = json!(rows);
+    }
     if new.get("_setId").is_some() {
         old["_setId"] = new["_setId"].clone();
         old["_setMovie"] = new["_setMovie"].clone();
@@ -139,15 +142,15 @@ async fn stale(pool: &db::Db, job: &Job) -> Result<()> {
 }
 
 async fn refresh(pool: &db::Db) -> Result<bool> {
-    let row=sql_query("WITH due AS (
-      SELECT c.id FROM mymedia.catalog c JOIN mymedia.library l ON l.id=c.library_id
-      WHERE NOT removed AND missing_since IS NULL AND problem='' AND NOT (root=ANY(l.unavailable))
+    let row=sql_query("WITH gate AS MATERIALIZED (SELECT mymedia.work_claim('metadata',$1) locked), due AS (
+      SELECT c.id FROM mymedia.catalog c JOIN mymedia.library l ON l.id=c.library_id,gate
+      WHERE gate.locked AND NOT removed AND missing_since IS NULL AND problem='' AND NOT (root=ANY(l.unavailable))
       AND refresh_at<=now() AND (claim IS NULL OR claimed_until<now())
-      ORDER BY refresh_at,c.id LIMIT 1 FOR UPDATE OF c SKIP LOCKED)
+      ORDER BY refresh_priority DESC,refresh_at,c.id LIMIT 1 FOR UPDATE OF c SKIP LOCKED)
       UPDATE mymedia.catalog c SET claim=gen_random_uuid(),claimed_until=now()+interval '2 minutes'
       FROM due,mymedia.library l WHERE c.id=due.id AND l.id=c.library_id
       RETURNING (to_jsonb(c)||jsonb_build_object('kind',l.kind,'language',l.language,'days',COALESCE((l.rules->>'refreshDays')::int,0)))::text AS data")
-      .get_result::<Data>(&mut db::connection(pool).await?).await.optional().map_err(offline)?;
+      .bind::<Bool,_>(playback::active()).get_result::<Data>(&mut db::connection(pool).await?).await.optional().map_err(offline)?;
     let Some(row) = row else { return Ok(false) };
     let mut j: Job = serde_json::from_str(&row.data).map_err(offline)?;
     let fresh = || scanner::same(&j.path, &j.fingerprint) && library::check_root(&j.root).is_some();
@@ -175,7 +178,10 @@ async fn refresh(pool: &db::Db) -> Result<bool> {
     let n = if fresh() {
         sql_query("UPDATE mymedia.catalog SET external_id=$4,fields=$5::jsonb,note=$6,thumbnail=$7,
         claim=NULL,claimed_until=NULL,revision=revision+1,force_refresh=force_refresh AND $8<0,
-        refresh_at=CASE WHEN $8=0 THEN NULL WHEN $8<0 THEN now()+interval '15 minutes' ELSE now()+make_interval(days=>$8) END
+        refreshed_at=now(),refresh_failures=CASE WHEN $8<0 THEN refresh_failures+1 ELSE 0 END,
+        refresh_at=CASE WHEN $8=0 THEN NULL WHEN $8<0 AND refresh_failures>=w.retries THEN NULL
+         WHEN $8<0 THEN now()+make_interval(secs=>w.delay) ELSE now()+make_interval(days=>$8) END
+        FROM (SELECT retries,delay FROM mymedia.work_limit WHERE kind='metadata') w
         WHERE id=$1::uuid AND claim=$2::uuid AND revision=$3 AND claimed_until>now() AND NOT removed")
         .bind::<Text,_>(&j.id).bind::<Text,_>(&j.claim).bind::<BigInt,_>(j.revision).bind::<Text,_>(id)
         .bind::<Text,_>(j.fields.to_string()).bind::<Text,_>(note).bind::<Text,_>(&thumbnail).bind::<Integer,_>(days)
@@ -191,16 +197,24 @@ async fn refresh(pool: &db::Db) -> Result<bool> {
 }
 
 pub async fn worker(system: Arc<System>) {
-    loop {
-        let delay = if let Ok(pool) = system.ready().await
-            && matches!(refresh(pool).await, Ok(true))
-        {
-            if playback::active() { 2000 } else { 100 }
-        } else {
-            1500
-        };
-        tokio::time::sleep(Duration::from_millis(delay)).await;
+    let mut workers = tokio::task::JoinSet::new();
+    for lane in 0..4 {
+        let system = system.clone();
+        workers.spawn(async move {
+            tokio::time::sleep(Duration::from_millis(lane * 300)).await;
+            loop {
+                let delay = if let Ok(pool) = system.ready().await
+                    && matches!(refresh(pool).await, Ok(true))
+                {
+                    if playback::active() { 2000 } else { 100 }
+                } else {
+                    1500
+                };
+                tokio::time::sleep(Duration::from_millis(delay)).await;
+            }
+        });
     }
+    while workers.join_next().await.is_some() {}
 }
 
 #[cfg(test)]

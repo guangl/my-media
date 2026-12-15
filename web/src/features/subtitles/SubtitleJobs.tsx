@@ -9,7 +9,7 @@ type Job = {
   path: string;
   stale: boolean;
   review: boolean;
-  status: "queued" | "running" | "failed" | "done";
+  status: "paused" | "cancelled" | "queued" | "running" | "failed" | "done";
   stage: string;
   attempt: number;
   detail: string;
@@ -21,7 +21,14 @@ type Report = {
   translation: boolean;
   whisper: boolean;
 };
-const labels = { queued: "等待空闲", running: "处理中", failed: "失败", done: "已完成" };
+const labels = {
+  paused: "已暂停",
+  cancelled: "已取消",
+  queued: "等待空闲",
+  running: "处理中",
+  failed: "失败",
+  done: "已完成",
+};
 
 export function SubtitleJobs({
   library,

@@ -90,3 +90,71 @@ import Testing
   await peer.save(latest, client: client, item: other, remove: true)
   #expect(!peer.rows.contains(where: { $0.id == mark.id }))
 }
+
+@Test @MainActor func cachedBookmarksSurviveEditsAndConflictingCopies() async throws {
+  let name = UUID().uuidString
+  let storage = try #require(UserDefaults(suiteName: name))
+  defer { storage.removePersistentDomain(forName: name) }
+  var mark = VideoMark()
+  mark.id = UUID().uuidString.lowercased()
+  mark.itemID = "movie"
+  mark.name = "原始"
+  mark.revision = 2
+  let journal = BookmarkJournal(storage: storage)
+  journal.cache([mark], address: "nas", item: "")
+  var request = WatchRequest()
+  request.action = "saveBookmark"
+  request.bookmark = mark
+  request.bookmark.name = "编辑中"
+  try journal.record(request, address: "nas")
+  request.bookmark.name = "本机修改"
+  try journal.record(request, address: "nas")
+  let reopened = BookmarkJournal(storage: storage)
+  #expect(reopened.cached("other", item: "").isEmpty)
+  #expect(reopened.cached("nas", item: "movie") == [request.bookmark])
+  try reopened.duplicate(request, address: "nas")
+  let copy = try #require(reopened.changes("nas").first)
+  #expect(copy.bookmark.id != mark.id && copy.bookmark.revision == 0)
+  #expect(reopened.cached("nas", item: "") == [copy.bookmark, mark])
+  await reopened.replay("nas") { _ in }
+  let saved = try #require(reopened.cached("nas", item: "").first)
+  #expect(saved.revision == 1 && saved.name == "本机修改")
+  request.action = "deleteBookmark"
+  request.bookmark = saved
+  try reopened.record(request, address: "nas")
+  await reopened.replay("nas") { _ in }
+  #expect(reopened.cached("nas", item: "") == [mark])
+}
+
+#if os(macOS)
+  @Test @MainActor func offlineBookmarkLibraryShowsCachedAndUnsentRows() async throws {
+    let address = "file:///offline-" + UUID().uuidString
+    let client = PlaybackClient(address: address)
+    let journal = BookmarkJournal.shared
+    defer {
+      UserDefaults.standard.removeObject(forKey: "MyMedia.bookmarks.pending." + address)
+      UserDefaults.standard.removeObject(forKey: "MyMedia.bookmarks.cache." + address)
+    }
+    var existing = VideoMark()
+    existing.id = UUID().uuidString
+    existing.itemID = UUID().uuidString
+    existing.title = "已缓存"
+    existing.start = 11
+    existing.revision = 2
+    journal.cache([existing], address: address, item: "")
+    var change = WatchRequest()
+    change.action = "saveBookmark"
+    change.bookmark = existing
+    change.bookmark.id = UUID().uuidString
+    change.bookmark.revision = 0
+    change.bookmark.name = "离线新增"
+    change.bookmark.note = "等待重连"
+    try journal.record(change, address: address)
+    try await render(BookmarkLibrary(client: client))
+    let store = BookmarkStore()
+    await store.load(client)
+    #expect(store.rows == [change.bookmark, existing])
+    #expect(store.pending == [change])
+    #expect(!store.error.isEmpty)
+  }
+#endif

@@ -9,6 +9,7 @@
     private var detector = BarDetector()
     private var measured = Date.distantPast
     var automaticCrop = false
+    var lastDisplayTick: ContinuousClock.Instant?
     init?(muted: Bool = false) {
       let options: [String?] = [
         ProcessInfo.processInfo.environment["MYMEDIA_LIBMPV"],
@@ -23,7 +24,31 @@
       }
       return nil
     }
-    isolated deinit { mm_destroy(handle) }
+    private var captionDirectory: URL?
+    private var captionTrack: String?
+    isolated deinit {
+      mm_destroy(handle)
+      if let captionDirectory { try? FileManager.default.removeItem(at: captionDirectory) }
+    }
+
+    func removeCaption() {
+      guard let directory = captionDirectory else { return }
+      if let captionTrack, text("sid") == captionTrack, text("current-tracks/sub/external") == "yes"
+      {
+        _ = mm_caption(handle, nil)
+      }
+      try? FileManager.default.removeItem(at: directory)
+      captionDirectory = nil
+      captionTrack = nil
+    }
+
+    func addCaption(_ file: URL, directory: URL) throws {
+      removeCaption()
+      guard mm_caption(handle, file.path) >= 0 else { throw URLError(.cannotDecodeContentData) }
+      captionDirectory = directory
+      captionTrack = text("sid")
+    }
+
     func set(_ key: String, _ value: String) { mm_set(handle, key, value) }
     func text(_ key: String) -> String? {
       var bytes = [CChar](repeating: 0, count: 256)
@@ -33,7 +58,14 @@
       }
     }
     func number(_ key: String) -> Double { mm_get(handle, key) }
+    func audioFiles(_ urls: [URL]) throws {
+      guard mm_audio_file(handle, nil) >= 0 else { throw URLError(.cannotOpenFile) }
+      for url in urls where mm_audio_file(handle, url.absoluteString) < 0 {
+        throw URLError(.cannotOpenFile)
+      }
+    }
     func load(_ url: URL, start: Double) throws {
+      removeCaption()
       guard mm_open(handle, url.absoluteString, start) >= 0 else { throw URLError(.cannotOpenFile) }
     }
     func seek(_ time: Double) { mm_seek(handle, time) }

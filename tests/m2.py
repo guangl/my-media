@@ -53,6 +53,14 @@ class Provider(BaseHTTPRequestHandler):
             data = {"data": [{"id": 42, "name": "Show", "name_cn": "剧集"}]}
         elif path.path == "/bangumi/subjects/42":
             data = {"name": "Show", "name_cn": "剧集", "tags": [{"name": "科幻"}]}
+        elif path.path == "/bangumi/subjects/42/characters":
+            data = [dict(id=55, name="晓", relation="主角", actors=[dict(id=72, name="叶")])]
+        elif path.path == "/bangumi/characters/55":
+            data = dict(id=55, name="晓", summary="星空探险者")
+        elif path.path == "/bangumi/characters/55/subjects":
+            data = [dict(id=42, name="Show", staff="主角", eps="3,5")]
+        elif path.path == "/bangumi/characters/55/persons":
+            data = [dict(id=72, name="叶", subject_id=42, subject_name="Show", staff="国语配音")]
         elif path.path == "/bangumi/episodes":
             data = {"data": [{"sort": 3, "name_cn": "第三集"}]}
         elif path.path == "/tvmaze/search/shows":
@@ -278,7 +286,7 @@ with (
         assert probes(api) == 1
         endpoint = api.base + "/manage/episodes/" + lib
         summary = json.load(urlopen(api.base + "/manage/summary"))
-        assert summary["runtime"]["schema"] == 1 and summary["upgrades"][0]["target"] == 1
+        assert summary["runtime"]["schema"] == 3 and summary["upgrades"][0]["target"] == 3
         assert summary["libraries"][0]["episodes"] == 1 and summary["libraries"][0]["bytes"] > 0
 
         def report():
@@ -375,6 +383,13 @@ with (
             row = until(get_ready)
             assert row["title"] == title, row
             assert {f["key"]: f.get("value") for f in row["fields"]}[field] == value
+            if provider == "bangumi":
+                fields = {f["key"]: f.get("value") for f in row["fields"]}
+                assert fields["characters"] == "晓" and fields["voices"] == "叶"
+                assert json.loads(fields["_credits"])[0]["id"] == "55"
+                profile = json.load(urlopen(api.base + "/api/characters/55", timeout=5))
+                assert profile["works"][0]["itemId"] == row["id"]
+                assert profile["people"][0]["role"] == "国语配音"
         change(
             row,
             "match",

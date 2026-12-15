@@ -73,6 +73,7 @@ WITH items AS NOT MATERIALIZED (
         'provider',provider,'externalId',external_id,'fields',COALESCE((SELECT jsonb_agg(jsonb_build_object('key',key,'value',value)) FROM jsonb_each_text(fields)),'[]'),
         'locked',locked,'nextRefresh',COALESCE(refresh_at::text,''),'revision',revision::text,
         'chineseSubtitles',caption_state,'playable',kind NOT IN ('music','novel','comic') AND problem='' AND missing_since IS NULL AND state<>'offline','technical',technical,
+        'workKey',mymedia.work_key(results.library_id,results.series,results.year,results.id),
         'favorite',EXISTS(SELECT 1 FROM mymedia.favorite fav WHERE fav.kind='work'
           AND fav.identity=mymedia.work_key(results.library_id,results.series,results.year,results.id)),
         'progress',CASE WHEN $11 THEN (

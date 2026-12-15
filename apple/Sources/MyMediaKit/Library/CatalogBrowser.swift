@@ -146,7 +146,7 @@ struct CatalogBrowser: View {
                     CreditProfile(store: ShelfStore.shared(client), person: person)
                   } label: {
                     Label(
-                      person.name,
+                      person.displayName,
                       systemImage: person.kind == "person" ? "person.crop.circle" : "theatermasks")
                   }.buttonStyle(.bordered)
                 }
@@ -154,7 +154,8 @@ struct CatalogBrowser: View {
             }
           }
           LazyVGrid(
-            columns: layout.columns(grid: grid, spacing: CGFloat(style.spacing)),
+            columns: layout.columns(
+              grid: grid, spacing: CGFloat(style.spacing), themeWidth: style.posterWidth),
             spacing: CGFloat(style.spacing)
           ) {
             ForEach(pages.items, id: \.id) { clip in

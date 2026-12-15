@@ -39,17 +39,20 @@ use tokio_stream::StreamExt;
 use tokio_util::io::ReaderStream;
 
 pub(crate) mod downloads;
+mod external_audio;
 pub(crate) mod live;
 pub(crate) mod matroska;
 mod subtitles;
 
 struct Session {
-    disc: Option<discs::Extent>,
+    disc: Option<discs::Layout>,
     id: String,
     path: String,
     fp: String,
     mode: String,
     audio: usize,
+    companions: Vec<external_audio::Track>,
+    companion: Option<usize>,
     subtitles: Vec<String>,
     sidecars: Vec<std::path::PathBuf>,
     duration: f64,
@@ -73,7 +76,7 @@ impl Session {
         if absolute {
             cmd.args(["-copyts", "-start_at_zero"]);
         }
-        let source = self.disc.map(|part| part.input(&self.path));
+        let source = self.disc.as_ref().and_then(|part| part.input(&self.path));
         cmd.args([
             "-ss",
             &time.to_string(),
@@ -142,11 +145,16 @@ fn number(v: &Value) -> f64 {
 }
 fn process(tool: &str) -> Command {
     let mut cmd = Command::new(tool);
-    cmd.args(["-v", "error", "-protocol_whitelist", "file,pipe,subfile"])
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .kill_on_drop(true);
+    cmd.args([
+        "-v",
+        "error",
+        "-protocol_whitelist",
+        "file,pipe,subfile,concat",
+    ])
+    .stdin(Stdio::null())
+    .stdout(Stdio::piped())
+    .stderr(Stdio::null())
+    .kill_on_drop(true);
     cmd
 }
 async fn inspect(path: &str) -> Result<Value> {
@@ -235,16 +243,28 @@ pub async fn start(pool: &db::Db, r: PlaybackRequest, client: String) -> Result<
     if !now_valid(&path, &fp) {
         return Err(invalid("文件已变化，请重新扫描"));
     }
-    let disc = if discs::image(&path) {
+    let title = if discs::image(&path) {
         Some(
-            discs::title(&path)
+            discs::title(&path, r.disc_angle)
                 .await
-                .ok_or_else(|| invalid("无法识别原盘主视频"))?,
+                .ok_or_else(|| invalid("无法识别原盘主视频或所选角度"))?,
         )
     } else {
         None
     };
-    let input = disc.map(|part| part.input(&path));
+    let disc_angles = title.as_ref().map_or(0, |title| title.angles);
+    if r.disc_angle > disc_angles {
+        return Err(invalid("没有所选原盘角度"));
+    }
+    let disc = title.map(|title| title.layout);
+    let input = disc
+        .as_ref()
+        .map(|layout| {
+            layout
+                .input(&path)
+                .ok_or_else(|| invalid("原盘路径或分段过长"))
+        })
+        .transpose()?;
     let source = input.as_deref().unwrap_or(&path);
     let info = inspect(source).await?;
     let streams = info["streams"]
@@ -254,14 +274,27 @@ pub async fn start(pool: &db::Db, r: PlaybackRequest, client: String) -> Result<
         .iter()
         .find(|s| s["codec_type"] == "video")
         .ok_or_else(|| invalid("缺少视频"))?;
-    let audio = streams
+    let companions = if r.download {
+        Vec::new()
+    } else {
+        external_audio::discover(&path).await
+    };
+    let embedded: Vec<_> = streams
         .iter()
         .filter(|s| s["codec_type"] == "audio")
-        .nth(r.audio as usize)
-        .ok_or_else(|| invalid("没有所选音轨"))?;
+        .collect();
+    let companion = (r.audio as usize).checked_sub(embedded.len());
     let codec = |s: &Value| s["codec_name"].as_str().unwrap_or("").to_owned();
+    let selected = match companion {
+        Some(i) => companions
+            .get(i)
+            .ok_or_else(|| invalid("没有所选音轨"))?
+            .codec
+            .clone(),
+        None => codec(embedded[r.audio as usize]),
+    };
     let native = matches!(codec(video).as_str(), "h264" | "hevc");
-    let compatible = matches!(codec(audio).as_str(), "aac" | "ac3" | "eac3" | "mp3");
+    let compatible = matches!(selected.as_str(), "aac" | "ac3" | "eac3" | "mp3");
     let direct = matches!(
         std::path::Path::new(&path)
             .extension()
@@ -271,6 +304,13 @@ pub async fn start(pool: &db::Db, r: PlaybackRequest, client: String) -> Result<
         Some("mov" | "mp4" | "m4v")
     );
     let (mode, reason) = match r.mode.as_str() {
+        _ if companion.is_some() && r.player == "apple" => {
+            if compatible {
+                ("remux", "合并外挂音轨，保留原始音视频流")
+            } else {
+                ("audio", "合并外挂音轨，仅将音轨转换为 AAC")
+            }
+        }
         "audio" => ("audio", "指定兼容音轨，视频原样复制"),
         "remux" => ("remux", "指定更换封装，音视频原样复制"),
         "direct" => ("direct", "指定原文件直放"),
@@ -314,12 +354,15 @@ pub async fn start(pool: &db::Db, r: PlaybackRequest, client: String) -> Result<
             "index.m3u8"
         }
     );
-    let sidecars = downloads::discover(&path).await;
+    let sidecars = downloads::available(&path, r.player == "mpv" && !r.download).await;
     let names = sidecars
         .iter()
         .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
         .collect();
+    let external_audio = companions.iter().map(|a| a.label.clone()).collect();
     let session = Session {
+        companions,
+        companion,
         disc,
         sidecars,
         id: id.clone(),
@@ -365,11 +408,13 @@ pub async fn start(pool: &db::Db, r: PlaybackRequest, client: String) -> Result<
         .filter(|v| v.is_finite() && *v > 0.)
         .unwrap_or(24.);
     Ok(PlaybackResponse {
+        disc_angles,
+        external_audio,
         sidecars: names,
         session: id,
         url,
         mode: mode.into(),
-        reason: if disc.is_some() {
+        reason: if disc_angles > 0 {
             format!("ISO 主视频 · {reason}")
         } else {
             reason.into()
@@ -448,6 +493,21 @@ pub async fn deliver(Path((token, resource)): Path<(String, String)>, req: Reque
         return Err(StatusCode::GONE);
     }
     let head = req.method() == Method::HEAD;
+    if resource == "speed-test" {
+        // Share one immutable payload. Probes must not inflate per-movie transfer statistics.
+        static PAYLOAD: &[u8] = &[0_u8; 4 * 1024 * 1024];
+        let bytes = if head { &[][..] } else { PAYLOAD };
+        return Ok((
+            [
+                (header::CACHE_CONTROL, "private, no-store, no-transform"),
+                (header::CONTENT_TYPE, "application/octet-stream"),
+                (header::CONTENT_ENCODING, "identity"),
+                (header::CONTENT_LENGTH, "4194304"),
+            ],
+            bytes,
+        )
+            .into_response());
+    }
     let mut reply = match resource.as_str() {
         _ if let Some(key) = resource.strip_prefix("sidecar-") => {
             downloads::deliver(&session, key, head).await?
@@ -455,7 +515,20 @@ pub async fn deliver(Path((token, resource)): Path<(String, String)>, req: Reque
         _ if let Some(key) = resource.strip_prefix("sub-") => {
             subtitles::deliver(&session, key, head).await?
         }
-        "original" if session.mode == "direct" => original(&session, req).await?,
+        _ if let Some(key) = resource.strip_prefix("audio-") => {
+            let track = key
+                .parse::<usize>()
+                .ok()
+                .and_then(|i| session.companions.get(i))
+                .ok_or(StatusCode::NOT_FOUND)?;
+            if !track.valid() {
+                return Err(StatusCode::GONE);
+            }
+            original(&track.path, &track.fingerprint, None, req).await?
+        }
+        "original" if session.mode == "direct" => {
+            original(&session.path, &session.fp, session.disc.as_ref(), req).await?
+        }
         "index.m3u8" if !session.points.is_empty() => playlist(&session),
         "init.mp4" if session.fmp4 => segment(session, 0, head, true).await?,
         _ if let Some(index) = resource
@@ -497,33 +570,35 @@ fn range(s: &str, len: u64) -> Option<(u64, u64)> {
     };
     (start <= end).then_some((start, end))
 }
-async fn original(s: &Session, req: Request) -> Http {
-    let mut f = tokio::fs::File::open(&s.path)
+async fn original(path: &str, fp: &str, disc: Option<&discs::Layout>, req: Request) -> Http {
+    let mut f = tokio::fs::File::open(path)
         .await
         .map_err(|_| StatusCode::GONE)?;
     let m = f.metadata().await.map_err(|_| StatusCode::GONE)?;
-    if !s.fp.starts_with(&format!("{}:", scanner::version(&m))) {
+    if !fp.starts_with(&format!("{}:", scanner::version(&m))) {
         return Err(StatusCode::GONE);
     }
-    let (offset, size) = s
-        .disc
-        .map_or((0, m.len()), |part| (part.start, part.length));
-    if offset + size > m.len() {
-        return Err(StatusCode::GONE);
+    let size = disc.map_or(m.len(), |layout| layout.length);
+    // Different angles share an image fingerprint but not the response bytes.
+    let mut digest = blake3::Hasher::new();
+    digest.update(fp.as_bytes());
+    if let Some(layout) = disc {
+        for part in &layout.parts {
+            if part.start + part.length > m.len() {
+                return Err(StatusCode::GONE);
+            }
+            digest.update(&part.start.to_le_bytes());
+            digest.update(&part.length.to_le_bytes());
+        }
     }
-    if offset != 0 {
-        f.seek(std::io::SeekFrom::Start(offset))
-            .await
-            .map_err(|_| StatusCode::GONE)?;
-    }
-    let etag = format!("\"{}\"", blake3::hash(s.fp.as_bytes()).to_hex());
+    let etag = format!("\"{}\"", digest.finalize().to_hex());
     if let Some(expected) = req.headers().get(header::IF_MATCH)
         && expected != "*"
         && expected != etag.as_str()
     {
         return Err(StatusCode::PRECONDITION_FAILED);
     }
-    let mime = match std::path::Path::new(&s.path)
+    let mime = match std::path::Path::new(path)
         .extension()
         .unwrap_or_default()
         .to_ascii_lowercase()
@@ -539,7 +614,7 @@ async fn original(s: &Session, req: Request) -> Http {
         .header(header::ACCEPT_RANGES, "bytes")
         .header(header::ETAG, etag)
         .header(header::CONTENT_TYPE, mime);
-    let len = if let Some(bytes) = req.headers().get(header::RANGE) {
+    let (start, len) = if let Some(bytes) = req.headers().get(header::RANGE) {
         let Some((start, end)) = bytes.to_str().ok().and_then(|v| range(v, size)) else {
             return Ok((
                 StatusCode::RANGE_NOT_SATISFIABLE,
@@ -547,20 +622,45 @@ async fn original(s: &Session, req: Request) -> Http {
             )
                 .into_response());
         };
-        f.seek(std::io::SeekFrom::Start(offset + start))
-            .await
-            .map_err(|_| StatusCode::GONE)?;
         builder = builder
             .status(206)
             .header(header::CONTENT_RANGE, format!("bytes {start}-{end}/{size}"));
-        end - start + 1
+        (start, end - start + 1)
     } else {
-        size
+        (0, size)
     };
     let body = if req.method() == Method::HEAD {
         Body::empty()
     } else {
-        Body::from_stream(ReaderStream::with_capacity(f.take(len), 128 * 1024))
+        let parts = if let Some(layout) = disc {
+            layout.range(start, len).ok_or(StatusCode::GONE)?.parts
+        } else {
+            vec![discs::Extent { start, length: len }]
+        };
+        f.seek(std::io::SeekFrom::Start(parts[0].start))
+            .await
+            .map_err(|_| StatusCode::GONE)?;
+        if parts.len() == 1 {
+            Body::from_stream(ReaderStream::with_capacity(f.take(len), 128 * 1024))
+        } else {
+            // Keep one descriptor open for the entire range. Backpressure and
+            // cancellation propagate through the bounded pipe on a client seek.
+            let (reader, mut writer) = tokio::io::duplex(256 * 1024);
+            tokio::spawn(async move {
+                for (i, part) in parts.into_iter().enumerate() {
+                    if i != 0 {
+                        f.seek(std::io::SeekFrom::Start(part.start)).await?;
+                    }
+                    let mut chunk =
+                        BufReader::with_capacity(128 * 1024, (&mut f).take(part.length));
+                    if tokio::io::copy_buf(&mut chunk, &mut writer).await? != part.length {
+                        break;
+                    }
+                }
+                Ok::<_, std::io::Error>(())
+            });
+            Body::from_stream(ReaderStream::with_capacity(reader, 128 * 1024))
+        }
     };
     Ok(builder
         .header(header::CONTENT_LENGTH, len)
@@ -641,6 +741,16 @@ async fn segment(s: Arc<Session>, index: usize, head: bool, init: bool) -> Http 
     };
     let mut cmd = process("ffmpeg");
     let slice = s.input(&mut cmd, start, pair[1], true);
+    let mapping = if let Some(index) = s.companion {
+        let track = &s.companions[index];
+        if !track.valid() {
+            return Err(StatusCode::GONE);
+        }
+        cmd.args(["-ss", &start.to_string(), "-i", &track.path]);
+        "1:a:0".to_owned()
+    } else {
+        format!("0:a:{}", s.audio)
+    };
     cmd.args([
         "-to",
         &pair[1].to_string(),
@@ -653,7 +763,7 @@ async fn segment(s: Arc<Session>, index: usize, head: bool, init: bool) -> Http 
         "-map",
         "0:v:0",
         "-map",
-        &format!("0:a:{}", s.audio),
+        &mapping,
         "-c:v",
         "copy",
         "-c:a",

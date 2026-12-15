@@ -1,9 +1,8 @@
-WITH gate AS MATERIALIZED (SELECT pg_try_advisory_xact_lock(484917306) locked),
-pick AS (
- SELECT item_id FROM mymedia.subtitle_job,gate WHERE gate.locked AND (SELECT mymedia.work_ready('subtitle'))
- AND (status='queued' OR (status='running' AND updated<now()-interval '1 minute'))
- AND NOT EXISTS (SELECT FROM mymedia.subtitle_job WHERE status='running' AND updated>=now()-interval '1 minute')
- ORDER BY updated,item_id LIMIT 1 FOR UPDATE OF subtitle_job SKIP LOCKED
+WITH gate AS MATERIALIZED (SELECT mymedia.work_claim('subtitle',$1) locked),
+ pick AS (
+ SELECT item_id FROM mymedia.subtitle_job,gate WHERE gate.locked
+ AND ((status='queued' AND (retry_at IS NULL OR retry_at<=now())) OR (status='running' AND updated<now()-interval '1 minute'))
+ ORDER BY priority DESC,updated,item_id LIMIT 1 FOR UPDATE OF subtitle_job SKIP LOCKED
 ), claimed AS (
  UPDATE mymedia.subtitle_job j SET status='running',lease=gen_random_uuid(),attempt=attempt+1,
  updated=now(),stage='核对版本',detail='' FROM pick WHERE pick.item_id=j.item_id RETURNING j.*

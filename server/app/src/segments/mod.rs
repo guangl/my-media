@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashSet};
 
 pub(crate) mod analysis;
-mod audio;
+mod fingerprint;
 #[cfg(test)]
 mod tests;
 

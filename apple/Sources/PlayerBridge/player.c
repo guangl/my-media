@@ -20,6 +20,7 @@ struct MMPlayer {
   int (*set_property_string)(void *, const char *, const char *);
   void (*free)(void *);
   int (*get_property)(void *, const char *, int, void *);
+  int (*command)(void *, const char **);
   int (*command_async)(void *, uint64_t, const char **);
   int (*render_context_create)(void **, void *, Param *);
   int (*render_context_render)(void *, Param *);
@@ -68,6 +69,7 @@ MMPlayer *mm_create(const char *path, int mute) {
   SYM(set_property_string);
   SYM(get_property);
   SYM(free);
+  SYM(command);
   SYM(command_async);
   SYM(wait_event);
   SYM(render_context_create);
@@ -102,6 +104,17 @@ fail:
 }
 static int command(MMPlayer *p, const char **args) {
   return p->command_async(p->core, 0, args);
+}
+int mm_caption(MMPlayer *p, const char *path) {
+  if (path)
+    return p->command(p->core, (const char *[]){"sub-add", path, "select", NULL});
+  return p->command(p->core, (const char *[]){"sub-remove", NULL});
+}
+// Use the command array, so colons in HTTP addresses are not list separators.
+int mm_audio_file(MMPlayer *p, const char *url) {
+  return p->command(p->core, (const char *[]){"change-list", "audio-files",
+                                              url ? "append" : "clr",
+                                              url ? url : "", NULL});
 }
 int mm_open(MMPlayer *p, const char *url, double start) {
   char value[48];

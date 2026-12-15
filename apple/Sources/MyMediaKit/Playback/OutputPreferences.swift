@@ -1,6 +1,45 @@
 #if os(macOS)
+  import CoreAudio
   import Foundation
   import SwiftUI
+
+  struct AudioRoute {
+    let name: String
+    let channels: Int
+
+    static func current() -> AudioRoute? {
+      var device = AudioObjectID(kAudioObjectUnknown)
+      var property = AudioObjectPropertyAddress(
+        mSelector: kAudioHardwarePropertyDefaultOutputDevice,
+        mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+      var size = UInt32(MemoryLayout<AudioObjectID>.size)
+      guard
+        AudioObjectGetPropertyData(
+          AudioObjectID(kAudioObjectSystemObject), &property, 0, nil, &size, &device) == noErr,
+        device != kAudioObjectUnknown
+      else { return nil }
+      property.mSelector = kAudioObjectPropertyName
+      var name: Unmanaged<CFString>?
+      size = UInt32(MemoryLayout.size(ofValue: name))
+      guard AudioObjectGetPropertyData(device, &property, 0, nil, &size, &name) == noErr,
+        let label = name?.takeRetainedValue()
+      else { return nil }
+      property.mSelector = kAudioDevicePropertyStreamConfiguration
+      property.mScope = kAudioObjectPropertyScopeOutput
+      guard AudioObjectGetPropertyDataSize(device, &property, 0, nil, &size) == noErr,
+        size >= MemoryLayout<AudioBufferList>.size
+      else { return nil }
+      let memory = UnsafeMutableRawPointer.allocate(
+        byteCount: Int(size), alignment: MemoryLayout<AudioBufferList>.alignment)
+      defer { memory.deallocate() }
+      guard AudioObjectGetPropertyData(device, &property, 0, nil, &size, memory) == noErr
+      else { return nil }
+      let list = UnsafeMutableAudioBufferListPointer(
+        memory.assumingMemoryBound(to: AudioBufferList.self))
+      let channels = list.reduce(0) { $0 + Int($1.mNumberChannels) }
+      return AudioRoute(name: label as String, channels: channels)
+    }
+  }
 
   struct OutputPreferences: Equatable {
     enum Channels: String, CaseIterable {

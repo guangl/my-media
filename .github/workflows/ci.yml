@@ -84,6 +84,8 @@ jobs:
           pg_ctl -D "$pgdata" -o "-p 55432 -h 127.0.0.1" -l "$RUNNER_TEMP/pg.log" start
           trap 'pg_ctl -D "$pgdata" stop' EXIT
           createdb -h 127.0.0.1 -p 55432 -U postgres mymedia_test
+          createdb -h 127.0.0.1 -p 55432 -U postgres mymedia_test_people
+          export MYMEDIA_PEOPLE_TEST_DATABASE_URL="${MYMEDIA_TEST_DATABASE_URL}_people"
           python3 -m venv "$RUNNER_TEMP/python"
           source "$RUNNER_TEMP/python/bin/activate"
           pip install 'psycopg[binary]>=3,<4'

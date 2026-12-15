@@ -1,4 +1,5 @@
 //! Read ISO 9660 and UDF disc images in place. Never mount an image or extract paths.
+pub(crate) use layout::Layout;
 use std::{
     collections::BTreeMap,
     fs::File,
@@ -6,6 +7,8 @@ use std::{
     path::Path,
 };
 
+mod layout;
+mod playlist;
 mod udf;
 
 const BLOCK: u64 = 2048;
@@ -29,14 +32,6 @@ impl Extent {
         let length = field(10)?;
         (length > 0 && start + length <= size && record[1] == 0 && record.get(26..28)? == [0, 0])
             .then_some(Self { start, length })
-    }
-
-    fn append(&mut self, next: Self) -> Option<()> {
-        if self.start + self.length != next.start {
-            return None;
-        }
-        self.length += next.length;
-        Some(())
     }
 
     pub(crate) fn input(self, path: &str) -> String {
@@ -80,9 +75,9 @@ impl Image {
         None
     }
 
-    fn entries(&mut self, dir: Extent, folders: bool) -> Option<BTreeMap<String, Extent>> {
-        let bytes = self.read(dir)?;
-        let mut result = BTreeMap::<String, Extent>::new();
+    fn entries(&mut self, dir: &Layout, folders: bool) -> Option<BTreeMap<String, Layout>> {
+        let bytes = dir.read(self)?;
+        let mut result = BTreeMap::<String, Layout>::new();
         let mut continuation = None;
         for block in bytes.chunks(BLOCK as usize) {
             let mut rest = block;
@@ -97,18 +92,23 @@ impl Image {
                     continue;
                 };
                 let name = name.trim_end_matches(";1").to_ascii_uppercase();
-                if folders && !matches!(name.as_str(), "BDMV" | "STREAM" | "VIDEO_TS") {
+                if folders && !matches!(name.as_str(), "BDMV" | "STREAM" | "VIDEO_TS" | "PLAYLIST")
+                {
                     continue;
                 }
-                if !folders && !(name.ends_with(".M2TS") || name.ends_with(".VOB")) {
+                if !folders
+                    && !(name.ends_with(".M2TS")
+                        || name.ends_with(".VOB")
+                        || name.ends_with(".MPLS"))
+                {
                     continue;
                 }
-                let extent = Extent::parse(record, self.size)?;
+                let extent = Layout::from(Extent::parse(record, self.size)?);
                 if let Some(previous) = continuation.take() {
                     if name != previous {
                         return None;
                     }
-                    result.get_mut(&name)?.append(extent)?;
+                    result.get_mut(&name)?.append(&extent)?;
                 } else if result.insert(name.clone(), extent).is_some() {
                     return None;
                 }
@@ -120,34 +120,38 @@ impl Image {
         continuation.is_none().then_some(result)
     }
 
-    fn main_title(&mut self) -> Option<Extent> {
-        if let Some(root) = self.root() {
-            self.iso_title(root)
-        } else {
-            udf::title(self)
-        }
+    fn main_title(&mut self, angle: u32) -> Option<Title> {
+        self.root()
+            .and_then(|root| self.iso_title(root, angle))
+            .or_else(|| udf::title(self, angle))
     }
 
-    fn iso_title(&mut self, root: Extent) -> Option<Extent> {
-        let folders = self.entries(root, true)?;
+    fn iso_title(&mut self, root: Extent, angle: u32) -> Option<Title> {
+        let folders = self.entries(&root.into(), true)?;
         if let Some(bdmv) = folders.get("BDMV") {
-            let stream = self.entries(*bdmv, true)?.remove("STREAM")?;
-            return bluray_title(self.entries(stream, false)?);
+            let dirs = self.entries(bdmv, true)?;
+            let files = self.entries(dirs.get("STREAM")?, false)?;
+            let lists = dirs
+                .get("PLAYLIST")
+                .and_then(|dir| self.entries(dir, false))
+                .unwrap_or_default();
+            return playlist::select(self, files, lists, angle);
         }
-        dvd_title(self.entries(*folders.get("VIDEO_TS")?, false)?)
+        dvd_title(self.entries(folders.get("VIDEO_TS")?, false)?, angle)
     }
 }
 
-fn bluray_title(files: BTreeMap<String, Extent>) -> Option<Extent> {
-    files
-        .into_iter()
-        .filter(|(name, _)| bluray_number(name).is_some())
-        .map(|(_, v)| v)
-        .max_by_key(|v| v.length)
+#[derive(Clone, Debug)]
+pub(crate) struct Title {
+    pub(crate) layout: Layout,
+    pub(crate) angles: u32,
 }
 
-fn dvd_title(files: BTreeMap<String, Extent>) -> Option<Extent> {
-    let mut titles = BTreeMap::<u32, Vec<(u32, Extent)>>::new();
+fn dvd_title(files: BTreeMap<String, Layout>, angle: u32) -> Option<Title> {
+    if angle > 1 {
+        return None;
+    }
+    let mut titles = BTreeMap::<u32, Vec<(u32, Layout)>>::new();
     for (name, extent) in files {
         if let Some((title, part)) = dvd_number(&name) {
             titles.entry(title).or_default().push((part, extent));
@@ -156,7 +160,7 @@ fn dvd_title(files: BTreeMap<String, Extent>) -> Option<Extent> {
     let parts = titles
         .into_values()
         .max_by_key(|parts| parts.iter().map(|(_, v)| v.length).sum::<u64>())?;
-    let mut result = parts.first()?.1;
+    let mut result = parts.first()?.1.clone();
     if parts[0].0 != 1 {
         return None;
     }
@@ -164,9 +168,12 @@ fn dvd_title(files: BTreeMap<String, Extent>) -> Option<Extent> {
         if part != index as u32 + 1 {
             return None;
         }
-        result.append(extent)?;
+        result.append(&extent)?;
     }
-    Some(result)
+    Some(Title {
+        layout: result,
+        angles: 1,
+    })
 }
 
 pub(crate) fn image(path: &str) -> bool {
@@ -175,12 +182,12 @@ pub(crate) fn image(path: &str) -> bool {
         .is_some_and(|ext| ext.eq_ignore_ascii_case("iso"))
 }
 
-pub(crate) async fn title(path: &str) -> Option<Extent> {
+pub(crate) async fn title(path: &str, angle: u32) -> Option<Title> {
     let path = path.to_owned();
     tokio::task::spawn_blocking(move || {
         let file = File::open(path).ok()?;
         let size = file.metadata().ok()?.len();
-        Image { file, size }.main_title()
+        Image { file, size }.main_title(angle.max(1))
     })
     .await
     .ok()?

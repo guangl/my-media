@@ -27,6 +27,10 @@ struct TrackPreferences {
     let type = kind == "sid" ? "subtitle" : "audio"
     var choices = info.tracks.filter { $0.hasPrefix(type) }
       .enumerated().map { (String($0.offset + 1), $0.element) }
+    if kind == "aid", !offline {
+      let count = choices.count
+      choices += info.externalAudio.enumerated().map { (String(count + $0.offset + 1), $0.element) }
+    }
     if kind == "sid", !offline {
       choices += info.sidecars.indices.map { (info.sidecarKey($0), info.sidecars[$0]) }
     }
@@ -68,6 +72,7 @@ struct TrackPreferences {
 
   func apply(to info: SessionInfo, offline: Bool, native: Bool) -> SessionInfo {
     var result = info
+    result.audio = info.restoredAudio(offline: offline)
     if let audio = choose("aid", info: info, offline: offline, native: native) {
       result.audio = audio
     }
@@ -119,10 +124,17 @@ extension PlaybackClient {
     let initial = try await start(item, engine: engine, mode: mode)
     var result = preferences.apply(to: initial, offline: false, native: engine == "apple")
     guard engine == "apple", let selected = UInt32(result.audio), selected > 1,
-      selected <= result.tracks.filter({ $0.hasPrefix("audio") }).count
+      selected <= result.embeddedAudioCount + result.externalAudio.count
     else { return result }
     do {
       let next = try await start(item, engine: engine, audio: selected - 1)
+      if let index = result.externalIndex(result.audio),
+        !next.externalAudio.indices.contains(index)
+          || result.externalAudio[index] != next.externalAudio[index]
+      {
+        await close(next.session)
+        throw URLError(.resourceUnavailable)
+      }
       await close(initial.session)
       result = preferences.apply(to: next, offline: false, native: true)
       result.audio = String(selected)

@@ -8,6 +8,7 @@ pub use refresh::worker;
 use serde_json::Value;
 use source::Source;
 
+pub(crate) mod characters;
 pub(crate) mod people;
 mod provider;
 mod refresh;

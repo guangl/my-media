@@ -106,3 +106,64 @@ struct HistoryView: View {
     } catch { if requestID == token && !Task.isCancelled { self.error = "无法读取观看历史" } }
   }
 }
+
+struct RejectedProgress: View {
+  let client: PlaybackClient
+  private let journal = ProgressJournal.shared
+  @Environment(\.dismiss) private var dismiss
+  @State private var discarding: String?
+  @State private var snapshot = Data()
+  @State private var retrying = false
+
+  var body: some View {
+    NavigationStack {
+      let address = client.address
+      let sessions = journal.rejected[address]?.sorted() ?? []
+      List {
+        if sessions.isEmpty { Text("当前没有被拒绝的进度。") }
+        ForEach(sessions, id: \.self) { session in
+          if let bytes = journal.pending(address)[session] {
+            VStack(alignment: .leading) {
+              if let sample = try? WatchRequest(serializedBytes: bytes) {
+                if let row = try? DownloadStore.shared?.lookup(address, item: sample.itemID) {
+                  Text(row.title).font(.headline)
+                } else {
+                  Text(sample.itemID.isEmpty ? session : sample.itemID).font(.caption)
+                }
+                Text("播放到 " + clockText(sample.position))
+                if sample.offlineStarted > 0 {
+                  Text(Date(timeIntervalSince1970: sample.offlineStarted).formatted())
+                }
+              } else {
+                Text("无法读取播放记录")
+              }
+              Button("放弃这条进度", role: .destructive) {
+                snapshot = bytes
+                discarding = session
+              }.buttonStyle(.borderless)
+            }
+          }
+        }
+      }.navigationTitle("未同步的播放进度")
+        .toolbar {
+          Button("重新提交") {
+            retrying = true
+            Task {
+              await journal.retry(client)
+              retrying = false
+            }
+          }.disabled(retrying || sessions.isEmpty)
+          Button("完成") { dismiss() }
+        }
+        .confirmationDialog(
+          "放弃本机待提交记录？已同步到服务器的记录不会删除。",
+          isPresented: Binding(get: { discarding != nil }, set: { if !$0 { discarding = nil } }),
+          titleVisibility: .visible, presenting: discarding
+        ) { session in
+          Button("放弃这条进度", role: .destructive) {
+            journal.discardRejected(address, session: session, matching: snapshot)
+          }
+        }
+    }.frame(minWidth: 310, minHeight: 380)
+  }
+}

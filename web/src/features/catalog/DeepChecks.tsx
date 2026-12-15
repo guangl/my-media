@@ -2,7 +2,14 @@ import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Button, Group, NativeSelect } from "@mantine/core";
 import type { CatalogItem } from "../../gen/mymedia/v1/system_pb";
-const labels = { queued: "等待", running: "检查中", failed: "未能完成检查", done: "已检查" };
+const labels = {
+  paused: "已暂停",
+  cancelled: "已取消",
+  queued: "等待",
+  running: "检查中",
+  failed: "未能完成检查",
+  done: "已检查",
+};
 type Result = {
   id: string;
   path: string;

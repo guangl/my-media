@@ -206,6 +206,52 @@ with (
             {"action": "unknown"},
         ]:
             api("WatchState", bad, 400)
+        # A sidecar is scoped to its video and session. Do not follow links or
+        # expose a different file if the NAS replaces it mid-playback.
+        extra = video.with_suffix(".yue.flac")
+        media(["-f","lavfi","-i","sine=frequency=880:duration=12","-c:a","flac",str(extra)])
+        bogus = video.with_suffix(".eng.mp3")
+        bogus.symlink_to(extra)
+        companion = start(video, "mpv")
+        assert len(companion["externalAudio"]) == 1 and "yue" in companion["externalAudio"][0]
+        endpoint = (api.base + companion["url"]).rsplit("/",1)[0]
+        assert fetch(endpoint+"/audio-0", "2-45", 206) == extra.read_bytes()[2:46]
+        fetch(endpoint+"/audio-1", expected=404)
+        chosen = api("Playback", dict(itemId=ids[video], player="apple", audio=1))
+        assert chosen["mode"] == "audio" and "外挂" in chosen["reason"]
+        playlist = api.base + chosen["url"]
+        parts = [line for line in fetch(playlist).decode().splitlines() if line.endswith(".ts")]
+        for part in (parts[0],parts[-1]):
+            payload = fetch(playlist.rsplit("/",1)[0]+"/"+part)
+            pcm = subprocess.check_output(["ffmpeg","-v","error","-i","-","-map","0:a:0",
+                "-f","s16le","-ar","8000","-ac","1","-"],input=payload,timeout=10)
+            samples = memoryview(pcm).cast("h")
+            hz = sum(a<=0<b for a,b in zip(samples,samples[1:])) * 8000 / len(samples)
+            assert abs(hz-880)<25, hz
+        bogus.unlink()
+        extra.unlink()
+        fetch(endpoint+"/audio-0", expected=410)
+        fetch(playlist.rsplit("/",1)[0]+"/"+parts[0],expected=410)
+        for entry in (companion,chosen):
+            state("close",session=entry["session"])
+        index = video.with_suffix(".zh.idx")
+        bitmap = index.with_suffix(".sub")
+        pgs = video.with_suffix(".en.sup")
+        index.write_bytes(b"# VobSub index file")
+        bitmap.write_bytes(b"VobSub data")
+        pgs.write_bytes(b"PG")
+        graphic = start(video, "mpv")
+        assert graphic["sidecars"] == [pgs.name, index.name]
+        directory = (api.base + graphic["url"]).rsplit("/", 1)[0]
+        assert fetch(directory+"/sidecar-0") == b"PG"
+        assert fetch(directory+"/sidecar-1.sub") == b"VobSub data"
+        fetch(directory+"/sidecar-0.sub", expected=404)
+        bitmap.unlink()
+        bitmap.symlink_to(video)
+        fetch(directory+"/sidecar-1.sub", expected=404)
+        for file in [index, bitmap, pgs]:
+            file.unlink()
+        state("close",session=graphic["session"])
         subs = films / "Subs"
         subs.mkdir()
         subtitle = subs / video.with_suffix(".zh-Hans.srt").name
@@ -527,6 +573,9 @@ with (
                 kind="movie", roots=[str(disposable.parent)], language="zh-CN", name="删除验收"
             ))["id"]
             wait_for(api, "completed")
+            media(["-f","lavfi","-i","sine=frequency=880:duration=12","-c:a","flac",str(extra)])
+            styled_sidecar = video.with_suffix(".zz.ass")
+            media(["-i", str(captions), "-c:s", "ass", str(styled_sidecar)])
             coverage = os.getenv("MYMEDIA_APPLE_COVERAGE")
             options = (
                 [
@@ -539,7 +588,7 @@ with (
                     "AVKit",
                 ]
                 if coverage
-                else ["--filter", "livePlayback"]
+                else ["--no-parallel", "--filter", "livePlayback"]
             )
             subprocess.run(
                 [
@@ -568,6 +617,8 @@ with (
                 ),
                 check=True,
             )
+            extra.unlink()
+            styled_sidecar.unlink()
             assert not disposable.exists() and video.is_file()
         state("close", session=b["session"])
         fetch(api.base + b["url"], expected=404)
@@ -577,6 +628,10 @@ with (
             )
             assert session["mode"] == mode
             resource = api.base + session["url"]
+            probe = resource.rsplit("/", 1)[0] + "/speed-test"
+            with urlopen(Request(probe, method="HEAD")) as head:
+                assert int(head.headers["Content-Length"]) == 4 << 20 and not head.read()
+            assert len(fetch(probe)) == 4 << 20
             if mode == "direct":
                 assert fetch(resource, "0-3", 206) == alt.read_bytes()[:4]
             else:

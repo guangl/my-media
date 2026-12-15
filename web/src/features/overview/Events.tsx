@@ -1,8 +1,19 @@
 import { useState } from "react";
-import { Button, Checkbox, Group, NativeSelect, TextInput } from "@mantine/core";
+import { Button, Group, NativeSelect, TextInput } from "@mantine/core";
 import { useQuery } from "@tanstack/react-query";
 
-const names = { scan: "扫描", files: "文件", metadata: "资料", playback: "播放" };
+export const names: Record<string, string> = {
+  subtitle: "字幕",
+  segment: "片段分析",
+  deep: "深检",
+  network: "网络",
+  database: "数据库",
+  scan: "扫描",
+  files: "文件",
+  metadata: "资料",
+  playback: "播放",
+};
+const levels = { info: "信息", warning: "警告", error: "错误" };
 const states: Record<string, string> = {
   queued: "等待",
   running: "进行中",
@@ -27,28 +38,32 @@ type Result = {
     message: string;
     warning: boolean;
     created: string;
-    category: keyof typeof names;
+    category: string;
+    level: keyof typeof levels;
   }[];
 };
 
 export function Events() {
   const [open, expand] = useState(false);
   const [category, choose] = useState("");
-  const [warnings, filter] = useState(false);
+  const [level, filter] = useState("");
+  const [from, setFrom] = useState("");
+  const [until, setUntil] = useState("");
+  const inverted = !!from && !!until && new Date(from) >= new Date(until);
   const [q, search] = useState("");
   const [before, cursor] = useState(0);
   const [notice, notify] = useState("");
-  const url =
-    "/manage/events?" +
-    new URLSearchParams({
-      q: Object.keys(states).find((key) => states[key] === q.trim()) ?? q.trim(),
-      category,
-      warnings: String(warnings),
-      before: String(before),
-    });
+  const params = new URLSearchParams({
+    q: Object.keys(states).find((key) => states[key] === q.trim()) ?? q.trim(),
+    category,
+    level,
+    from: from ? new Date(from).toISOString() : "",
+    until: until ? new Date(until).toISOString() : "",
+  });
+  const url = "/manage/events?" + params.toString() + "&before=" + before;
   const events = useQuery({
     queryKey: ["events", url],
-    enabled: open,
+    enabled: open && !inverted,
     refetchInterval: open && !before ? 3000 : false,
     queryFn: async ({ signal }): Promise<Result> => {
       const r = await fetch(url, { signal });
@@ -96,29 +111,54 @@ export function Events() {
             cursor(0);
           }}
         />
-        <Checkbox
-          label="只看告警"
-          checked={warnings}
+        <NativeSelect
+          label="日志级别"
+          value={level}
+          data={[
+            { label: "全部", value: "" },
+            ...Object.entries(levels).map(([value, label]) => ({ label, value })),
+          ]}
           onChange={(e) => {
-            filter(e.currentTarget.checked);
+            filter(e.currentTarget.value);
+            cursor(0);
+          }}
+        />
+        <TextInput
+          type="datetime-local"
+          label="起始时间"
+          value={from}
+          onChange={(e) => {
+            setFrom(e.currentTarget.value);
+            cursor(0);
+          }}
+        />
+        <TextInput
+          type="datetime-local"
+          label="结束时间（不含）"
+          value={until}
+          onChange={(e) => {
+            setUntil(e.currentTarget.value);
             cursor(0);
           }}
         />
       </Group>
+      {inverted && <p role="alert">结束时间需晚于起始时间。</p>}
       {events.isError && <p role="alert">无法读取日志</p>}
-      {data && (
+      {data && !inverted && (
         <>
           <p>
             {before ? "正在查看历史记录" : "每 3 秒刷新"} · 本页 {data.events.length} 条
           </p>
           {data.events.map((e) => (
             <p key={e.id} className={e.warning ? "warn" : undefined}>
-              {new Date(e.created).toLocaleString()}　{names[e.category]} ·{" "}
+              {new Date(e.created).toLocaleString()}　{levels[e.level]} ·{" "}
+              {names[e.category] ?? e.category} ·{" "}
               {e.message
                 .split(" ")
                 .map((s) => states[s] ?? s)
                 .join(" ")}
-              　<small>{e.subject}</small>
+              <br />
+              <small>{e.subject}</small>
             </p>
           ))}
           <Group>
@@ -134,6 +174,9 @@ export function Events() {
             </Button>
             <a download="MyMedia-日志.json" href={url}>
               导出本页
+            </a>
+            <a href={"/manage/events/export?" + params.toString()} download="MyMedia-日志.ndjson">
+              导出全部筛选结果
             </a>
           </Group>
           <form

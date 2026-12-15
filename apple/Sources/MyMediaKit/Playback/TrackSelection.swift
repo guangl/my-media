@@ -1,6 +1,14 @@
 import AVFoundation
 
 extension PlayerModel {
+  func switchAngle(_ angle: UInt32) {
+    guard let info, offline == nil, !switchingAudio, angle != discAngle, angle <= info.discAngles
+    else { return }
+    endPreload()
+    trackError = ""
+    switchOnlineAudio(audio, angle: angle)
+  }
+
   var subtitleTime: Double { (current - Double(subtitleDelay) / 1000) * captionRate }
 
   func adjustDelay(_ key: String, milliseconds: Int) {
@@ -18,7 +26,12 @@ extension PlayerModel {
   }
 
   func track(_ kind: String, value: String) {
-    if kind == "sid" { importedCaptions = nil }
+    if kind == "sid" {
+      importedCaptions = nil
+      #if os(macOS)
+        mpv?.removeCaption()
+      #endif
+    }
     if kind == "sid", externalSubtitle(value) {
       subtitle = value
       #if os(macOS)

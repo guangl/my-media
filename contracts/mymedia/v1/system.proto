@@ -200,6 +200,7 @@ message CatalogItem {
   Viewing progress = 21;
   bool favorite = 22;
   string chinese_subtitles = 23;
+  string work_key = 24;
 }
 message ContentUnit {
   string title = 1;
@@ -269,6 +270,7 @@ message Candidate {
 message CandidatesResponse { repeated Candidate matches = 1; }
 
 message PlaybackRequest {
+  uint32 disc_angle = 7;
   bool download = 6;
   string item_id = 1;
   string player = 2;
@@ -277,6 +279,8 @@ message PlaybackRequest {
   uint32 audio = 5;
 }
 message PlaybackResponse {
+  uint32 disc_angles = 15;
+  repeated string external_audio = 16;
   repeated string sidecars = 14;
   string session = 1;
   string url = 2;
@@ -372,8 +376,10 @@ message Favorite {
   string name = 2;
   string item_id = 3;
   string tmdb_person_id = 4;
+  string bangumi_character_id = 5;
 }
 message ShelfRequest {
+  double operated_at = 5;
   string action = 1;
   Playlist playlist = 2;
   Favorite favorite = 3;

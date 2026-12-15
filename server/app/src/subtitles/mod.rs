@@ -1,6 +1,7 @@
 use crate::{
     System,
     db::{self, Result, invalid, offline},
+    jobs::background,
     library, playback, scanner,
     shelf::uuid,
     viewing::Data,
@@ -70,16 +71,16 @@ fn setting(key: &str) -> Option<String> {
     env::var(key).ok().filter(|s| !s.trim().is_empty())
 }
 
-pub(crate) async fn list(c: &mut db::Conn, lib: &str) -> Result<Value> {
-    if !uuid(lib) {
+pub(crate) async fn list(c: &mut db::Conn, lib: &str, item: Option<&str>) -> Result<Value> {
+    if !uuid(lib) || item.is_some_and(|id| !uuid(id)) {
         return Err(invalid("无效媒体库"));
     }
     let row=sql_query("SELECT coalesce(json_agg(r),'[]')::text data FROM (
         SELECT f.id,f.revision::text revision,f.path,j.review,j.status,j.stage,j.detail,j.attempt,j.updated,
         f.fingerprint<>j.version AS stale FROM mymedia.subtitle_job j JOIN mymedia.catalog f ON j.item_id=f.id
-        WHERE f.library_id=$1::uuid AND NOT f.removed
+        WHERE f.library_id=$1::uuid AND NOT f.removed AND ($2='' OR f.id=nullif($2,'')::uuid)
         ORDER BY (j.status='running') DESC,j.updated DESC LIMIT 100) r")
-        .bind::<Text,_>(lib).get_result::<Data>(c).await.map_err(offline)?;
+        .bind::<Text,_>(lib).bind::<Text,_>(item.unwrap_or_default()).get_result::<Data>(c).await.map_err(offline)?;
     let jobs: Value = serde_json::from_str(&row.data).map_err(offline)?;
     Ok(json!({"jobs":jobs,
         "inbox":setting("MYMEDIA_SUBTITLE_INBOX").is_some(),
@@ -123,10 +124,8 @@ impl Task {
 }
 
 async fn tick(pool: &db::Db) -> Result<()> {
-    if playback::active() {
-        return Ok(());
-    }
     let Some(row) = sql_query(include_str!("claim.sql"))
+        .bind::<Bool, _>(playback::active())
         .load::<Data>(&mut db::connection(pool).await?)
         .await
         .map_err(offline)?
@@ -145,9 +144,11 @@ async fn tick(pool: &db::Db) -> Result<()> {
                 _=>("failed","处理超时".into()),
             },
             _=sleep(Duration::from_secs(3))=>{
-                if playback::active() {break ("queued","播放中，空闲后重试".into())}
-                if sql_query("UPDATE mymedia.subtitle_job SET updated=now() WHERE lease=$1::uuid")
-                    .bind::<Text,_>(&task.lease).execute(&mut db::connection(pool).await?).await.map_err(offline)?==0 {return Ok(())}
+                match background::heartbeat(pool,"subtitle",&task.lease,0.).await? {
+                    None=>return Ok(()),
+                    Some(false)=>break ("queued","播放中，空闲后重试".into()),
+                    Some(true)=>{}
+                }
             }
         }
     };
@@ -158,12 +159,20 @@ async fn tick(pool: &db::Db) -> Result<()> {
 }
 
 pub(crate) async fn worker(system: Arc<System>) {
-    loop {
-        sleep(Duration::from_secs(3)).await;
-        if let Ok(pool) = system.ready().await
-            && tick(pool).await.is_err()
-        {
-            tracing::warn!("subtitle queue unavailable")
-        }
+    let mut workers = tokio::task::JoinSet::new();
+    for lane in 0..4 {
+        let system = system.clone();
+        workers.spawn(async move {
+            sleep(Duration::from_millis(lane * 400)).await;
+            loop {
+                sleep(Duration::from_secs(3)).await;
+                if let Ok(pool) = system.ready().await
+                    && tick(pool).await.is_err()
+                {
+                    tracing::warn!("subtitle queue unavailable");
+                }
+            }
+        });
     }
+    while workers.join_next().await.is_some() {}
 }

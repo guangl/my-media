@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 use std::sync::LazyLock;
 use std::time::Duration;
 
+mod characters;
 mod collection;
 mod guide;
 mod people;
@@ -285,6 +286,7 @@ impl Source {
                 fields["backdrop"] = json!(tmdb_image(&v["backdrop_path"]));
                 fields["logo"] = json!(tmdb_image(&v["images"]["logos"][0]["file_path"]));
                 fields["companies"] = json!(names(&v["production_companies"]));
+                fields["_credits"] = people::credits(&v["credits"]);
                 fields["actors"] = json!(names(&v["credits"]["cast"]));
                 fields["characters"] = json!(
                     v["credits"]["cast"]
@@ -313,6 +315,19 @@ impl Source {
                 fields["rating"] = v["rating"]["score"].clone();
                 fields["votes"] = v["rating"]["total"].clone();
                 fields["tags"] = json!(names(&v["tags"]));
+                if let Ok(characters) = self.cast(id).await {
+                    fields["characters"] = json!(names(&characters));
+                    let voices = characters
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .flat_map(|c| c["actors"].as_array().into_iter().flatten())
+                        .map(|a| string(&a["name"]))
+                        .take(48)
+                        .collect::<Vec<_>>();
+                    fields["voices"] = json!(voices.join("、"));
+                    fields["_credits"] = characters;
+                }
             }
             _ => {
                 fields["rating"] = v["rating"]["average"].clone();

@@ -59,6 +59,13 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
             "-i", str(root / "audio.wav"), "-c:v", "libx264", "-c:a", "pcm_s16le",
             str(area / f"Stars.S03E0{episode}.mkv")
         ], check=True)
+        # Silent episodes use identical moving frames at different offsets.
+        subprocess.run([
+            "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=160x90:d=20:r=4",
+            "-vf", f"tpad=start_duration={4*episode}:stop_duration={66-4*episode}",
+            "-c:v", "libx264", "-crf", str(16+episode),
+            str(area / f"Stars.S04E0{episode}.mkv")
+        ], check=True)
     with server(root, 1) as api:
         api("Configure", dict(apply=True, serverName="片段", cacheGib=1))
         lib = api("CreateLibrary", dict(name="剧集", kind="series", roots=[str(area)],
@@ -160,6 +167,18 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
                 assert abs(candidate["end"] - offset - 20) <= .5
         assert mark(3)["locked"] and mark(3)["start"] == 3
         assert not read(4)["segments"]
+        assert change(5, "analyze", season=True)["applied"] == 2
+        for _ in range(300):
+            visual = [read(i)["analysis"] for i in (5,6)]
+            if all(r and r["status"] in ("done", "failed") for r in visual):
+                break
+            time.sleep(.1)
+        for episode, result in enumerate(visual, 1):
+            assert result["status"] == "done" and len(result["candidates"]) == 1, result
+            candidate = result["candidates"][0]
+            assert candidate["kind"] == "op" and abs(candidate["start"] - 4*episode) <= .5, result
+            assert abs(candidate["end"] - 4*episode - 20) <= .5, result
+            assert not read(4+episode)["segments"]
         if os.getenv("MYMEDIA_TEST_BROWSER"):
             from playwright.sync_api import sync_playwright
 

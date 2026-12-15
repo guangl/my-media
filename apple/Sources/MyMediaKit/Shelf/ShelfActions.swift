@@ -11,12 +11,19 @@ extension Favorite {
 
   static func people(_ item: Clip) -> [Self] {
     var result: [Self] = []
+    let links = item.creditLinks
     for key in roles {
       for name in names(item, key) {
         var value = Self()
         value.kind = key == "characters" ? "character" : "person"
         value.name = name
-        if !result.contains(value) { result.append(value) }
+        let identified = links.filter {
+          $0.field == key && $0.name == name && !item.locked.contains(key)
+        }.map(\.target)
+        for candidate in (identified.isEmpty ? [value] : identified)
+        where !result.contains(where: candidate.matchesIdentity) {
+          result.append(candidate)
+        }
       }
     }
     return result
@@ -119,16 +126,22 @@ struct CreditLinks: View {
   let item: Clip
   var body: some View {
     let people = Favorite.people(item)
-    if !people.isEmpty {
+    if !people.isEmpty || (item.provider == "bangumi" && !item.externalID.isEmpty) {
       DisclosureGroup("人物与角色") {
+        if item.provider == "bangumi" && !item.externalID.isEmpty {
+          NavigationLink("查看 Bangumi 角色与声优") {
+            CharacterCast(store: store, id: item.externalID, title: item.title)
+          }
+        }
         ForEach(people, id: \.self) { person in
           NavigationLink {
             CreditProfile(store: store, person: person)
           } label: {
             Label(
-              person.name + " · "
+              person.displayName + " · "
                 + person.credits(item).compactMap { Favorite.labels[$0] }.joined(separator: " / "),
-              systemImage: store.data.favorites.contains(person) ? "heart.fill" : "person")
+              systemImage: store.data.favorites.contains(where: person.matchesIdentity)
+                ? "heart.fill" : "person")
           }
         }
       }

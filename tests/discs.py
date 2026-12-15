@@ -11,7 +11,7 @@ import psycopg
 from harness import server, url, wait_for
 
 
-def iso(video, dvd):
+def iso(video, dvd, *, playlist=False):
     """Minimal synthetic ISO 9660 tree, including directory records in both byte orders."""
     def record(name, block, size=2048, folder=True):
         data = bytearray(34 + len(name) - len(name) % 2)
@@ -34,6 +34,30 @@ def iso(video, dvd):
         middle = (len(video) // 4096) * 2048
         entries.append(record(b"VTS_01_1.VOB;1", 24, middle, False)
                        + record(b"VTS_01_2.VOB;1", 24 + middle // 2048, len(video)-middle, False))
+    elif playlist:
+        # Split at an M2TS packet boundary. Store the second angle between
+        # the primary clip and the shared ending so range reads cross a gap.
+        middle = 3 * 2048
+        first = bytearray(44)
+        first[:9] = b"00001M2TS"
+        first[10] = 16
+        first[32] = 2
+        first[34:43] = b"00002M2TS"
+        second = bytearray(32)
+        second[:9] = b"00003M2TS"
+        section = bytearray(6)
+        section[3] = 2
+        for item in (first, second):
+            struct.pack_into(">I", item, 16, 90000)
+            section += struct.pack(">H", len(item)) + item
+        mpls = b"MPLS0200" + struct.pack(">I28xI", 40, len(section)) + section
+        entries.append(record(b"STREAM", 21) + record(b"PLAYLIST", 22))
+        entries.append(record(b"00001.M2TS;1", 24, middle, False)
+                       + record(b"00002.M2TS;1", 27, middle, False)
+                       + record(b"00003.M2TS;1", 30, len(video)-middle, False))
+        entries.append(record(b"00001.MPLS;1", 23, len(mpls), False))
+        entries.append(mpls)
+        video = video[:middle] + bytes([video[0] ^ 1]) + video[1:]
     else:
         entries.append(record(b"STREAM", 21))
         entries.append(record(b"00000.M2TS;1", 23, 2048, False)
@@ -43,8 +67,8 @@ def iso(video, dvd):
     return image + video + b"unrelated tail"
 
 
-def udf(video, dvd, *, next_block=21):
-    """Pure UDF with embedded directories and two contiguous video extents."""
+def udf(video, dvd, *, next_block=21, metadata=False):
+    """Pure UDF with embedded directories and two video extents."""
     image = bytearray(280 * 2048)
     partition = 260
 
@@ -59,19 +83,32 @@ def udf(video, dvd, *, next_block=21):
         image[offset:offset+len(data)] = tagged(data, kind, block)
 
     def reference(index):
-        return struct.pack("<IIH6x", 2048, index, 0)
+        return struct.pack("<IIH6x", 2048, index, int(metadata))
 
     anchor = bytearray(512)
     struct.pack_into("<II", anchor, 16, 3 * 2048, 20)
     put(anchor, 2, 256)
     physical = bytearray(512)
-    struct.pack_into("<II", physical, 188, partition, 21 + len(video)//2048)
+    struct.pack_into("<II", physical, 188, partition, 22 + len(video)//2048)
     put(physical, 5, 20)
     volume = bytearray(446)
     struct.pack_into("<I", volume, 212, 2048)
     volume[248:264] = reference(0)
     struct.pack_into("<II", volume, 264, 6, 1)
     volume[440:] = bytes([1, 6, 1, 0, 0, 0])
+    if metadata:
+        struct.pack_into("<II", volume, 264, 70, 2)
+        mapping = bytearray(64)
+        mapping[:2] = bytes([2, 64])
+        mapping[5:28] = b"*UDF Metadata Partition"
+        struct.pack_into("<II", mapping, 40, 0, 0xffffffff)
+        volume += mapping
+        meta = bytearray(216)
+        meta[27] = 250
+        struct.pack_into("<Q", meta, 56, 8 * 2048)
+        struct.pack_into("<I", meta, 212, 8)
+        put(meta + struct.pack("<II", 8 * 2048, 4), 266, 0, partition)
+        partition += 4
     put(volume, 6, 21)
     put(bytearray(512), 8, 22)
     root = bytearray(512)
@@ -96,9 +133,10 @@ def udf(video, dvd, *, next_block=21):
     file[34] = 1
     struct.pack_into("<Q", file, 56, len(video))
     struct.pack_into("<I", file, 212, 32)
-    file += reference(20) + struct.pack("<IIH6x", len(video)-2048, next_block, 0)
+    file += struct.pack("<IIH6x", 2048, 20, 0) + struct.pack("<IIH6x", len(video)-2048, next_block, 0)
     put(file, 266, len(parts)+1, partition)
-    return image + video + bytes(2048)
+    gap = b"!" * 2048 if next_block == 22 else b""
+    return image + video[:2048] + gap + video[2048:] + bytes(4096)
 
 
 with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
@@ -129,6 +167,17 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
         pure = area / ("MovieUDF.iso" if directory == dvd else "BluRayUDF.iso")
         pure.write_bytes(udf(video, directory == dvd))
         fixtures[pure] = video
+        if directory == bluray:
+            branch = area / "Angles.iso"
+            branch.write_bytes(iso(video, False, playlist=True))
+            fixtures[branch] = video
+            fragmented = area / "Metadata.iso"
+            fragmented.write_bytes(udf(video, False, next_block=22, metadata=True))
+            fixtures[fragmented] = video
+        else:
+            split_dvd = area / "FragmentedDVD.iso"
+            split_dvd.write_bytes(udf(video, True, next_block=22))
+            fixtures[split_dvd] = video
     (area / "overlap.iso").write_bytes(udf(video, True, next_block=20))
     (area / "outside.iso").write_bytes(udf(video, True, next_block=0xffffffff))
     (area / "broken.iso").write_bytes(b"not a disc")
@@ -151,7 +200,19 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
             assert urlopen(source).read() == video
             assert urlopen(Request(source, headers={"Range": "bytes=100-149"})).read() == video[100:150]
             assert urlopen(Request(source, headers={"Range": "bytes=-32"})).read() == video[-32:]
-            if image.name in ("BluRay.iso", "BluRayUDF.iso"):
+            for boundary in [2048, 6144]:
+                req = Request(source, headers={"Range": f"bytes={boundary-25}-{boundary+24}"})
+                assert urlopen(req).read() == video[boundary-25:boundary+25]
+            if image == branch:
+                assert session["discAngles"] == 2
+                alt = api("Playback", dict(itemId=identifier, player="mpv", discAngle=2))
+                response = urlopen(api.base + alt["url"])
+                assert response.read() == bytes([video[0] ^ 1]) + video[1:]
+                assert response.headers["ETag"] != urlopen(Request(source, method="HEAD")).headers["ETag"]
+                api("Playback", dict(itemId=identifier, player="mpv", discAngle=3), 400)
+            else:
+                assert session["discAngles"] == 1
+            if image.name in ("BluRay.iso", "BluRayUDF.iso", "Angles.iso", "Metadata.iso"):
                 apple = api("Playback", dict(itemId=identifier, player="apple"))
                 assert apple["mode"] == "remux"
                 playlist = api.base + apple["url"]
@@ -163,4 +224,4 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
                 raise AssertionError("stale session")
             except HTTPError as error:
                 assert error.code == 410
-        print("Disc ordering, ISO and UDF direct ranges, HLS remux and replacement checks passed")
+        print("ISO/UDF ranges, metadata partition, MPLS angles, HLS remux and replacement checks passed")

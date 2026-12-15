@@ -45,11 +45,13 @@ struct PersonArchive: Decodable {
 }
 
 extension PlaybackClient {
-  func directoryURL(name: String? = nil, id: String? = nil) throws -> URL {
+  func directoryURL(name: String? = nil, id: String? = nil, resource: CreditResource = .people)
+    throws -> URL
+  {
     guard let base = URL(string: address), ["http", "https"].contains(base.scheme),
       base.host != nil
     else { throw URLError(.badURL) }
-    let endpoint = base.appending(path: "api/people")
+    let endpoint = base.appending(path: resource.rawValue)
     if let name, !name.isEmpty, id == nil {
       return endpoint.appending(queryItems: [URLQueryItem(name: "name", value: name)])
     }
@@ -65,8 +67,11 @@ extension PlaybackClient {
     return base.appending(path: path.trimmingCharacters(in: CharacterSet(charactersIn: "/")))
   }
 
-  func directory<Value: Decodable>(name: String? = nil, id: String? = nil) async throws -> Value {
-    let request = URLRequest(url: try directoryURL(name: name, id: id), timeoutInterval: 20)
+  func directory<Value: Decodable>(
+    name: String? = nil, id: String? = nil, resource: CreditResource = .people
+  ) async throws -> Value {
+    let request = URLRequest(
+      url: try directoryURL(name: name, id: id, resource: resource), timeoutInterval: 20)
     let (data, response) = try await URLSession.shared.data(for: request)
     guard (response as? HTTPURLResponse)?.statusCode == 200 else {
       throw URLError(.badServerResponse)
@@ -75,7 +80,7 @@ extension PlaybackClient {
   }
 }
 
-private struct Portrait: View {
+struct Portrait: View {
   let url: URL?
   var body: some View {
     AsyncImage(url: url) { phase in
@@ -89,7 +94,8 @@ private struct Portrait: View {
   }
 }
 
-private struct DirectoryPage<Value: Sendable, Content: View>: View {
+struct DirectoryPage<Value: Sendable, Content: View>: View {
+  var source = "TMDB"
   let load: () async throws -> Value
   @ViewBuilder let content: (Value) -> Content
   @State private var value: Value?
@@ -101,10 +107,10 @@ private struct DirectoryPage<Value: Sendable, Content: View>: View {
       if let value {
         content(value)
       } else if failed {
-        Text("暂时无法获取人物资料，请检查网络和服务端的 TMDB 配置。")
+        Text("暂时无法获取资料，请检查网络和服务端的 \(source) 配置。")
         Button("重试") { retry += 1 }
       } else {
-        ProgressView("正在查询人物资料…")
+        ProgressView("正在查询资料…")
       }
     }.task(id: retry) {
       guard value == nil else { return }
@@ -254,6 +260,16 @@ struct PersonFilmography: View {
           }
         } else {
           label
+        }
+        if !row.character.isEmpty {
+          NavigationLink("查看角色 · " + row.character) {
+            CreditProfile(
+              store: store,
+              person: .with {
+                $0.kind = "character"
+                $0.name = row.character
+              })
+          }
         }
       }
     }

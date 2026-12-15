@@ -17,16 +17,40 @@ from harness import collect_coverage, server, url, wait_for
 
 
 class Catalog(BaseHTTPRequestHandler):
+    def do_POST(self):
+        assert urlparse(self.path).path == "/bangumi/search/characters"
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        assert body["keyword"] == "Pilot"
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(json.dumps(dict(data=[
+            dict(id=81, name="Pilot"), dict(id=82, name="Pilot"), dict(id=81, name="Pilot")
+        ])).encode())
+
     def do_GET(self):
         req = urlparse(self.path)
-        if req.path == "/tmdb/photo/portrait.jpg":
+        if req.path in ("/tmdb/photo/portrait.jpg", "/bangumi/pic/crt/p.jpg"):
             self.send_response(200)
             self.send_header("Content-Type", "image/jpeg")
             self.end_headers()
             self.wfile.write(portrait)
             return
-        assert parse_qs(req.query)["language"] == ["zh-CN"]
-        if req.path == "/tmdb/search/person":
+        if req.path.startswith("/tmdb/"):
+            assert parse_qs(req.query)["language"] == ["zh-CN"]
+        if req.path == "/bangumi/characters/81":
+            data = dict(id=81, name="Pilot", summary="飞行员",
+                        infobox=[dict(key="简体中文名", value="小叶"),
+                                 dict(key="别名", value=[dict(v="叶子")])],
+                        images=dict(medium="https://lain.bgm.tv/pic/crt/p.jpg"))
+        elif req.path == "/bangumi/characters/81/subjects":
+            data = [dict(id=1, name="North", eps="1,3", staff="主角")]
+        elif req.path == "/bangumi/characters/81/persons":
+            data = [dict(id=54, name="叶", subject_id=1, subject_name="North", staff="普通话配音"),
+                    dict(id=56, name="杨", subject_id=1, subject_name="North", staff="粤语配音")]
+        elif req.path == "/bangumi/subjects/1/characters":
+            data = [dict(id=81, name="Pilot", relation="主角", actors=[dict(id=54, name="叶")]),
+                    dict(id=82, name="Co-pilot", relation="配角")]
+        elif req.path == "/tmdb/search/person":
             assert parse_qs(req.query)["query"] == ["Alex"]
             data = dict(results=[
                 dict(id=51, name="Alex", known_for=[dict(title="North")]),
@@ -65,6 +89,7 @@ class Catalog(BaseHTTPRequestHandler):
             data = dict(
                 id=n,
                 title="North" if n == 1 else "South",
+                credits=dict(cast=[dict(id=50+n, name="Alex", character="Pilot")]),
                 belongs_to_collection=dict(id=9),
             )
         raw = json.dumps(data).encode()
@@ -168,6 +193,17 @@ with (
         assert g["items"][-2]["future"] and not g["items"][-1]["date"]
         keys = [i["key"] for i in g["items"]]
         assert keys == ["tmdb:1", "tmdb:3", "tmdb:2", "tmdb:4","tmdb:5"]
+        characters = api.base + "/api/characters"
+        assert [c["id"] for c in json.load(urlopen(characters + "?name=Pilot", timeout=5))] == ["81", "82"]
+        role = json.load(urlopen(characters + "/81", timeout=8))
+        assert role["aliases"] == ["小叶", "叶子"] and role["photo"].startswith("/images/posters/")
+        assert role["works"][0]["episodes"] == "1,3" and not role["works"][0]["itemId"]
+        assert [a["role"] for a in role["people"]] == ["普通话配音", "粤语配音"]
+        cast = json.load(urlopen(characters + "/subject/1", timeout=5))
+        assert cast[0]["actors"][0]["name"] == "叶" and cast[1]["role"] == "配角"
+        for item in api("Catalog", dict(libraryId=lib))["items"]:
+            fields = {f["key"]: f["value"] for f in item["fields"] if f.get("value")}
+            assert json.loads(fields["_credits"])[0]["id"] == str(50 + int(item["externalId"]))
         people = api.base + "/api/people"
         for path, expected in [("?name=%20", 400), ("/0", 400), ("/abc", 400), ("/52", 502)]:
             try:
@@ -202,7 +238,9 @@ with (
         assert [w["favorite"] for w in marked["works"]] == [True, False, True]
         if os.getenv("MYMEDIA_TEST_APPLE_PEOPLE"):
             subprocess.run(
-                ["xcrun", "swift", "test", "--disable-automatic-resolution", "--filter", "livePersonDirectory"],
+                ["xcrun", "swift", "test", "--disable-automatic-resolution",
+                 *(["--enable-code-coverage", "--skip-build"] if os.getenv("MYMEDIA_APPLE_COVERAGE") else []),
+                 "--filter", "livePersonDirectory"],
                 cwd=Path(__file__).resolve().parents[1] / "apple",
                 env=dict(os.environ, MYMEDIA_PEOPLE_URL=api.base),
                 check=True,

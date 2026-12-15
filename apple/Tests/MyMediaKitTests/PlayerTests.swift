@@ -367,3 +367,21 @@
     #expect(accepts(0))
   }
 #endif
+
+#if os(macOS)
+  @Test func diagnosisUsesLiveDeliveryAndLocalSignals() {
+    var policy = BufferPolicy(limitMiB: 128, speed: 2, bitrate: 10e6, throughput: 15e6)
+    func issue(buffer: Double = 0, offline: Bool = false, reachable: Bool? = nil) -> String {
+      policy.diagnosis(waiting: true, offline: offline, buffer: buffer, reachable: reachable) ?? ""
+    }
+    #expect(issue().contains("传输速度"))
+    #expect(issue(buffer: 5).contains("解码"))
+    #expect(issue(reachable: false).contains("未响应"))
+    #expect(issue(offline: true, reachable: false).contains("本机"))
+    policy.throughput = 0
+    #expect(issue().contains("尚未收到"))
+    policy.throughput = 30e6
+    #expect(issue().contains("补充"))
+    #expect(policy.diagnosis(waiting: false, offline: false, buffer: 0, reachable: false) == nil)
+  }
+#endif

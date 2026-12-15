@@ -88,7 +88,11 @@ final class ShelfStore {
     }
   }
 
-  func enqueue(_ change: ShelfCall) {
+  func enqueue(_ original: ShelfCall) {
+    var change = original
+    if change.hasFavorite && change.operatedAt == 0 {
+      change.operatedAt = ViewingClock.shared.now(client.address)
+    }
     pending.append(change)
     apply(change)
     persist()
@@ -135,8 +139,15 @@ final class ShelfStore {
     do {
       while true {
         while let first = pending.first {
-          let reply = try await send(first)
-          try acknowledge(first, reply: reply)
+          do {
+            let reply = try await send(first)
+            try acknowledge(first, reply: reply)
+          } catch let error as ConnectError where error.code == .aborted {
+            guard await mergeIfIndependent(first) else { throw error }
+            let merged = pending[0]
+            let reply = try await send(merged)
+            try acknowledge(merged, reply: reply)
+          }
         }
         var request = ShelfCall()
         request.action = home ? "home" : "list"
@@ -198,5 +209,57 @@ final class ShelfStore {
     restore()
     conflict = false
     await sync(home: true)
+  }
+}
+
+extension ShelfStore {
+  private func mergeIfIndependent(_ request: ShelfCall) async -> Bool {
+    let local = request.playlist
+    guard request.action == "save", local.revision > 0,
+      let bytes = storage.data(forKey: key), let baseline = try? ShelfData(serializedBytes: bytes),
+      let base = baseline.playlists.first(where: { $0.id == local.id }),
+      base.revision == local.revision
+    else { return false }
+    var read = ShelfCall()
+    read.action = "list"
+    guard let latest = try? await send(read),
+      let remote = latest.playlists.first(where: { $0.id == local.id }),
+      remote.revision > base.revision, pending.first == request,
+      !pending.dropFirst().contains(where: { $0.playlist.id == local.id }),
+      let merged = local.merging(base: base, remote: remote)
+    else { return false }
+    pending[0].playlist = merged
+    persist()
+    restore()
+    return true
+  }
+}
+
+extension Playlist {
+  func merging(base: Playlist, remote: Playlist) -> Playlist? {
+    func combine<Value: Equatable>(_ path: KeyPath<Playlist, Value>) -> Value? {
+      let before = base[keyPath: path]
+      let ours = self[keyPath: path]
+      let theirs = remote[keyPath: path]
+      if ours == before { return theirs }
+      return theirs == before || ours == theirs ? ours : nil
+    }
+    guard let title = combine(\.title), let summary = combine(\.summary),
+      let cover = combine(\.coverID), let pinned = combine(\.pinned)
+    else { return nil }
+    var merged = remote
+    merged.title = title
+    merged.summary = summary
+    merged.coverID = cover
+    merged.pinned = pinned
+    if let combined = combine(\.items) {
+      merged.items = combined
+    } else if items.starts(with: base.items), remote.items.starts(with: base.items) {
+      merged = merged.appending(Array(items.dropFirst(base.items.count)))
+    } else {
+      return nil
+    }
+    guard merged.valid, cover.isEmpty || merged.items.contains(cover) else { return nil }
+    return merged
   }
 }

@@ -162,8 +162,10 @@ extension PlayerScreen {
     } else if player.offline == nil, let info = player.info,
       let index = info.onlineIndex(player.subtitle)
     {
-      OnlineCaptions(info: info, client: client, index: index, time: player.subtitleTime)
-        .id(info.session + player.subtitle)
+      OnlineCaptions(
+        info: info, client: client, index: index, time: player.subtitleTime, player: player
+      )
+      .id(info.session + player.subtitle + "-\(player.captionGeneration)")
     } else if player.engine == "apple", let info = player.info,
       let track = Int(player.subtitle), track > 0, let url = try? client.mediaURL(info)
     {
@@ -171,7 +173,7 @@ extension PlayerScreen {
         url: url, track: track - 1, time: player.subtitleTime, native: player.native,
         delay: player.subtitleDelay, rate: player.captionRate
       )
-      .id(info.session + player.subtitle)
+      .id(info.session + player.subtitle + "-\(player.captionGeneration)")
     }
   }
 }

@@ -1,4 +1,4 @@
-import { Events } from "./Events";
+import { Events, names } from "./Events";
 import { Playing } from "./Playing";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -22,11 +22,15 @@ type Report = {
     cacheBytes: number;
     activeScans: number;
     children: number;
+    mediaBytes: number;
+    disk: { total: number; free: number } | null;
   };
   libraries: {
     id: string;
     name: string;
     files: number;
+    duplicates: number;
+    kind: string;
     seasons: number;
     episodes: number;
     seconds: number;
@@ -51,6 +55,9 @@ type Report = {
     finished: string;
     build: string;
   }[];
+  providers: string[];
+  background: { waiting: number; running: number; failed: number };
+  alerts: { id: number; category: string; created: string; message: string }[];
   failedScans: number;
   waiting: number;
   databaseBytes: number;
@@ -120,6 +127,51 @@ export function Summary() {
             服务累计 CPU {r.cpuSeconds.toFixed(1)} 秒　峰值内存 {(r.peakBytes / 1048576).toFixed(1)}{" "}
             MiB　缓存 {(r.cacheBytes / 1048576).toFixed(1)} MiB
           </p>
+          <p>
+            累计播放传输 {(r.mediaBytes / 1048576).toFixed(1)} MiB　
+            {r.disk
+              ? "数据盘可用 " +
+                (r.disk.free / 1073741824).toFixed(1) +
+                " / " +
+                (r.disk.total / 1073741824).toFixed(1) +
+                " GiB"
+              : "暂时无法读取磁盘容量"}
+          </p>
+          <p>
+            第三方服务　{data.data.providers.join("、") || "未配置"}　可在「连接与目录诊断」测试连接
+          </p>
+          <p>
+            后台任务　执行中 {data.data.background.running}　等待 {data.data.background.waiting}　近
+            24 小时失败或中断 {data.data.background.failed}
+          </p>
+          <h3>近 24 小时告警</h3>
+          {!data.data.alerts.length && <p>暂无告警</p>}
+          {data.data.alerts.map((a) => (
+            <p className="warn" key={a.id}>
+              {new Date(a.created).toLocaleString()}　{names[a.category] ?? a.category} ·{" "}
+              {a.message}
+            </p>
+          ))}
+          <h3>影视库合计</h3>
+          <p>
+            {Object.entries({
+              movie: "电影",
+              series: "电视剧",
+              anime: "番剧",
+              documentary: "纪录片",
+            })
+              .map(
+                ([kind, label]) =>
+                  label +
+                  " " +
+                  data.data?.libraries
+                    .filter((lib) => lib.kind === kind)
+                    .reduce((n, lib) => n + (lib.works || 0), 0) +
+                  " 部",
+              )
+              .join("　")}
+          </p>
+          <p>{totals(data.data.libraries)}</p>
           {data.data.libraries.map((lib) => (
             <article key={lib.id}>
               <strong>{lib.name}</strong>　{lib.works || 0} 部 · {lib.seasons || 0} 季 ·{" "}
@@ -140,7 +192,7 @@ export function Summary() {
               </p>
               <p>
                 最近 24 小时新增 {lib.recent || 0}　离线目录 {lib.offline}　缺失或待核实{" "}
-                {lib.unavailable || 0}　异常 {lib.problems || 0}
+                {lib.unavailable || 0}　异常 {lib.problems || 0}　已校验重复副本 {lib.duplicates}
               </p>
             </article>
           ))}
@@ -160,5 +212,31 @@ export function Summary() {
         <p>正在统计…</p>
       )}
     </details>
+  );
+}
+
+function totals(rows: Report["libraries"]) {
+  const sum = rows
+    .filter((row) => ["movie", "series", "anime", "documentary"].includes(row.kind))
+    .reduce(
+      (t, row) => ({
+        seasons: t.seasons + (row.seasons || 0),
+        episodes: t.episodes + (row.episodes || 0),
+        seconds: t.seconds + (row.seconds || 0),
+        bytes: t.bytes + (row.bytes || 0),
+        duplicates: t.duplicates + row.duplicates,
+      }),
+      { seasons: 0, episodes: 0, seconds: 0, bytes: 0, duplicates: 0 },
+    );
+  return (
+    sum.seasons +
+    " 季 · " +
+    sum.episodes +
+    " 集 · " +
+    (sum.seconds / 3600).toFixed(1) +
+    " 小时 · " +
+    (sum.bytes / 1073741824).toFixed(2) +
+    " GiB · 已校验重复副本 " +
+    sum.duplicates
   );
 }

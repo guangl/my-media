@@ -73,6 +73,9 @@ import Testing
   #expect(!store.message.isEmpty)
   let restored = ShelfStore(client: client, storage: defaults)
   #expect(restored.pending.count == 6)
+  let times = restored.pending.filter(\.hasFavorite).map(\.operatedAt)
+  #expect(times.count == 3 && times.allSatisfy { $0 > 0 })
+  #expect(times == store.pending.filter(\.hasFavorite).map(\.operatedAt))
   #expect(restored.data.playlists.first?.currentID == clip.id)
   #expect(restored.data.favorites == [.work(clip)])
   #expect(ShelfStore(client: PlaybackClient(address: "another"), storage: defaults).pending.isEmpty)
@@ -280,4 +283,39 @@ import Testing
   #expect(people.first?.name == "明" && people.count == 3)
   #expect(Favorite.matches("明", group: "character", clips: [clip]).map(\.name) == ["阿明"])
   #expect(Favorite.matches("明", group: "work", clips: [clip]).isEmpty)
+}
+
+@Test @MainActor func shelfMergesIndependentChangesAndConcurrentAppends() async throws {
+  let name = UUID().uuidString
+  let storage = try #require(UserDefaults(suiteName: name))
+  defer { storage.removePersistentDomain(forName: name) }
+  var base = Playlist.new(["one"])
+  base.title = "原始"
+  base.revision = 1
+  var server = ShelfData()
+  server.playlists = [base]
+  let store = ShelfStore(client: PlaybackClient(address: "a"), storage: storage) { call in
+    if call.action == "save" {
+      guard call.playlist.revision == server.playlists[0].revision else {
+        throw ConnectError(code: .aborted, message: nil)
+      }
+      server.playlists = [call.playlist]
+      server.playlists[0].revision += 1
+    }
+    return server
+  }
+  await store.sync()
+  var local = base.appending(["two", "three"])
+  local.summary = "本机简介"
+  var remote = base.appending(["three", "four"])
+  remote.revision = 2
+  remote.title = "远端标题"
+  server.playlists = [remote]
+  await store.change("save", list: local)
+  let result = try #require(store.data.playlists.first)
+  #expect(result.items == ["one", "three", "four", "two"])
+  #expect(result.revision == 3 && result.title == remote.title && result.summary == local.summary)
+  #expect(!store.conflict && store.pending.isEmpty)
+  local.title = "本机标题"
+  #expect(local.merging(base: base, remote: remote) == nil)
 }

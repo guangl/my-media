@@ -9,6 +9,7 @@ use crate::{
 };
 use axum::{
     Json, Router,
+    body::Body,
     extract::{Path, State},
     http::{StatusCode, header},
     response::{IntoResponse, Redirect, Response},
@@ -16,6 +17,8 @@ use axum::{
 };
 use serde_json::Value;
 use std::sync::Arc;
+use tokio::sync::mpsc;
+use tokio_stream::wrappers::ReceiverStream;
 
 pub(super) fn routes(system: Arc<System>) -> Router {
     Router::new()
@@ -40,6 +43,8 @@ pub(super) fn routes(system: Arc<System>) -> Router {
         .route("/manage/library/{library}", get(library).post(modify))
         .route("/manage/cover/{library}", get(cover))
         .route("/manage/events", get(read_events).post(retention))
+        .route("/manage/events/export", get(export))
+        .route("/manage/diagnostics", axum::routing::post(diagnose))
         .route("/manage/summary", get(summary))
         .route("/manage/episodes/{library}", get(episodes).post(correct))
         .with_state(system)
@@ -166,11 +171,75 @@ async fn read_events(
         .conn()
         .await
         .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
-    events::read(&mut c, search)
+    events::read(&mut c, &search)
         .await
         .map(Json)
         .map_err(|_| StatusCode::BAD_REQUEST)
 }
+async fn export(
+    State(system): State<Arc<System>>,
+    axum::extract::Query(mut search): axum::extract::Query<events::Search>,
+) -> Result<Response, StatusCode> {
+    search.before = 0;
+    let mut page = events::read(
+        &mut system
+            .conn()
+            .await
+            .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?,
+        &search,
+    )
+    .await
+    .map_err(|_| StatusCode::BAD_REQUEST)?;
+    let (tx, rx) = mpsc::channel::<std::io::Result<String>>(1);
+    tokio::spawn(async move {
+        while let Some(rows) = page["events"].as_array().filter(|rows| !rows.is_empty()) {
+            let mut chunk = String::new();
+            for row in rows {
+                chunk.push_str(&row.to_string());
+                chunk.push('\n');
+            }
+            if tx.send(Ok(chunk)).await.is_err() || rows.len() < 100 {
+                break;
+            }
+            let Some(last) = rows.last().and_then(|row| row["id"].as_i64()) else {
+                break;
+            };
+            search.before = last;
+            let next = async {
+                let mut c = system.conn().await?;
+                events::read(&mut c, &search).await
+            }
+            .await;
+            let Ok(result) = next else {
+                let _ = tx.send(Err(std::io::Error::other("日志导出中断"))).await;
+                break;
+            };
+            page = result;
+        }
+    });
+    Ok((
+        [
+            (header::CONTENT_TYPE, "application/x-ndjson"),
+            (
+                header::CONTENT_DISPOSITION,
+                "attachment; filename=mymedia-events.ndjson",
+            ),
+        ],
+        Body::from_stream(ReceiverStream::new(rx)),
+    )
+        .into_response())
+}
+
+async fn diagnose(
+    State(system): State<Arc<System>>,
+    Json(()): Json<()>,
+) -> Result<Json<Value>, StatusCode> {
+    metrics::report::generate(&system)
+        .await
+        .map(Json)
+        .ok_or(StatusCode::TOO_MANY_REQUESTS)
+}
+
 async fn retention(
     State(system): State<Arc<System>>,
     Json(policy): Json<events::Policy>,

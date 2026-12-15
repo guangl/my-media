@@ -95,6 +95,22 @@ import Testing
     let defaults = try #require(UserDefaults(suiteName: suite))
     defer { defaults.removePersistentDomain(forName: suite) }
     let store = ShelfStore(client: client, storage: defaults)
+    let roles: [CharacterCandidate] = try await client.directory(
+      name: "Pilot", resource: .characters)
+    #expect(roles.map(\.id) == ["81", "82"])
+    let role: CharacterArchive = try await client.directory(id: "81", resource: .characters)
+    #expect(role.works.first?.episodes == "1,3")
+    #expect(role.people.map(\.role) == ["普通话配音", "粤语配音"])
+    let cast: [CreditLink] = try await client.directory(id: "1", resource: .cast)
+    #expect(cast.first?.target == role.favorite)
+    await store.change("favorite", favorite: role.favorite)
+    #expect(store.data.favorites.contains(role.favorite))
+    try await render(NavigationStack { CharacterSearch(store: store, name: "Pilot") })
+    try await render(NavigationStack { CharacterDetails(store: store, id: "81", name: "Pilot") })
+    try await render(NavigationStack { CharacterRecord(store: store, profile: role) })
+    try await render(NavigationStack { CharacterCast(store: store, id: "1", title: "North") })
+    await store.change("unfavorite", favorite: role.favorite)
+    #expect(!store.data.favorites.contains(role.favorite))
     let people: [PersonCandidate] = try await client.directory(name: "Alex")
     #expect(people.map(\.id) == ["51", "52"])
     let profile: PersonArchive = try await client.directory(id: "51")
@@ -110,5 +126,134 @@ import Testing
     await store.change("unfavorite", favorite: profile.favorite)
     #expect(!store.data.favorites.contains(profile.favorite))
     #expect(store.pending.isEmpty)
+  }
+#endif
+
+@Test func localCreditLinksRespectIdentitiesAndLocks() throws {
+  var clip = Clip()
+  clip.provider = "tmdb"
+  clip.fields = [
+    .with {
+      $0.key = "actors"
+      $0.value = "晓"
+    },
+    .with {
+      $0.key = "_credits"
+      $0.value =
+        #"[{"id":"1","name":"晓","role":"actors","character":"远"},{"id":"2","name":"晓","role":"actors"}]"#
+    },
+  ]
+  let actors = Favorite.matches("晓", group: "person", clips: [clip])
+  #expect(actors.map(\.tmdbPersonID) == ["1", "2"])
+  let first = try #require(actors.first)
+  #expect(first.credits(clip) == ["actors"])
+  clip.fields.append(
+    .with {
+      $0.key = "characters"
+      $0.value = "远"
+    })
+  let counterpart = try #require(first.counterparts(clip).first)
+  #expect(counterpart.name == "远" && counterpart.counterparts(clip) == [first])
+  clip.fields.removeLast()
+  clip.locked = ["actors"]
+  #expect(first.credits(clip).isEmpty)
+  #expect(Favorite.people(clip).first?.tmdbPersonID == "")
+  clip.locked = []
+  clip.provider = "bangumi"
+  clip.fields[0].key = "characters"
+  clip.fields[1].value = #"[{"id":"2","name":"晓","role":"主角","actors":[]}]"#
+  let character = try #require(Favorite.people(clip).first)
+  #expect(character.displayName == "晓 · Bangumi #2")
+  #expect(character.credits(clip) == ["characters"])
+  var other = character
+  other.bangumiCharacterID = "3"
+  #expect(!character.matchesIdentity(other))
+  #expect(other.credits(clip).isEmpty)
+}
+
+#if os(macOS)
+  @Test @MainActor func characterDirectoryContentsAndFavoriteChanges() async throws {
+    let suite = UUID().uuidString
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let client = PlaybackClient(address: "file:///offline")
+    let store = ShelfStore(client: client, storage: defaults)
+    let profile = CharacterArchive(
+      id: "41", name: "晓", summary: "前往群岛的飞行员。", photo: "",
+      aliases: ["小晓", "Akira"],
+      works: [
+        .init(id: "10", title: "群岛", role: "主角", episodes: "1、3", itemId: "local"),
+        .init(id: "11", title: "远行", role: "配角", episodes: "", itemId: ""),
+      ],
+      people: [
+        .init(id: "21", name: "杨", work: "10", title: "群岛", role: "普通话配音"),
+        .init(id: "22", name: "林", work: "11", title: "远行", role: "粤语配音"),
+      ])
+    let other = CharacterArchive(
+      id: "42", name: "晓", summary: "", photo: "", aliases: [], works: [], people: [])
+    var call = ShelfCall()
+    call.action = "favorite"
+    call.favorite = profile.favorite
+    store.enqueue(call)
+    #expect(store.data.favorites.contains(where: profile.favorite.matchesIdentity))
+    #expect(!store.data.favorites.contains(where: other.favorite.matchesIdentity))
+    store.message = "等待同步"
+    try await render(
+      NavigationStack { CharacterRecord(store: store, profile: profile) },
+      snapshot: ProcessInfo.processInfo.environment["MYMEDIA_CHARACTER_SNAPSHOT"])
+    call.action = "unfavorite"
+    store.enqueue(call)
+    #expect(!store.data.favorites.contains(where: profile.favorite.matchesIdentity))
+    try await render(NavigationStack { CharacterRecord(store: store, profile: other) })
+    try await render(NavigationStack { CreditProfile(store: store, person: profile.favorite) })
+  }
+
+  @Test @MainActor func characterDirectoryOfflinePages() async throws {
+    let store = ShelfStore(client: PlaybackClient(address: "file:///offline"))
+    try await render(
+      NavigationStack {
+        HStack {
+          CharacterSearch(store: store, name: "晓")
+          CharacterDetails(store: store, id: "41", name: "晓")
+          CharacterCast(store: store, id: "10", title: "群岛")
+        }
+      })
+  }
+
+  @Test @MainActor func identifiedCastNavigationRows() async throws {
+    let client = PlaybackClient(address: "file:///offline")
+    let store = ShelfStore(client: client)
+    var film = Clip()
+    film.id = UUID().uuidString
+    film.provider = "tmdb"
+    film.title = "群岛"
+    film.fields = [
+      .with {
+        $0.key = "actors"
+        $0.value = "林"
+      },
+      .with {
+        $0.key = "characters"
+        $0.value = "晓"
+      },
+      .with {
+        $0.key = "_credits"
+        $0.value = #"[{"id":"11","name":"林","role":"actors","character":"晓"}]"#
+      },
+    ]
+    let entries = Favorite.people(film)
+    let person = try #require(entries.first { $0.kind == "person" })
+    let role = try #require(entries.first { $0.kind == "character" })
+    #expect(person.counterparts(film) == [role])
+    #expect(role.counterparts(film) == [person])
+    try await render(
+      NavigationStack {
+        List {
+          CreditRows(client: client, person: person, role: "actors", items: [film])
+          CreditRows(client: client, person: role, role: "", items: [film])
+        }
+      })
+    try await render(NavigationStack { CreditProfile(store: store, person: person) })
+    try await render(NavigationStack { CreditProfile(store: store, person: role) })
   }
 #endif

@@ -14,7 +14,12 @@ use std::sync::atomic::Ordering::Relaxed;
 use std::time::Duration;
 use tokio::io::AsyncWriteExt;
 
-pub const CURRENT: i32 = 1;
+const MIGRATIONS: &[&str] = &[
+    include_str!("../../../migrations/0001_initial.sql"),
+    include_str!("../../../migrations/0002_favorite_clock.sql"),
+    include_str!("../../../migrations/0003_activity_log.sql"),
+];
+pub const CURRENT: i32 = MIGRATIONS.len() as i32;
 pub type Db = Pool<AsyncPgConnection>;
 pub type Conn = diesel_async::pooled_connection::bb8::PooledConnection<'static, AsyncPgConnection>;
 pub type Result<T> = std::result::Result<T, ConnectError>;
@@ -50,7 +55,10 @@ pub async fn connection(pool: &Db) -> Result<Conn> {
     let result = pool.get_owned().await;
     metrics::CHECKOUTS.fetch_add(1, Relaxed);
     metrics::WAIT.fetch_add(start.elapsed().as_micros() as u64, Relaxed);
-    let mut conn = result.map_err(offline)?;
+    let mut conn = result.map_err(|error| {
+        metrics::events::connection_failure();
+        offline(error)
+    })?;
     conn.set_instrumentation(metrics::instrument);
     Ok(conn)
 }
@@ -83,6 +91,7 @@ async fn stored_version(c: &mut AsyncPgConnection) -> diesel::QueryResult<i32> {
     // prototype had a version row but no initialization log.
     Ok(sql_query(
         "SELECT CASE WHEN version > 0 AND to_regclass('mymedia.upgrade_log') IS NOT NULL
+                AND (version < 2 OR to_regclass('mymedia.favorite_clock') IS NOT NULL)
                      THEN version ELSE -1 END AS version
          FROM mymedia.schema_version WHERE singleton",
     )
@@ -101,7 +110,7 @@ pub async fn require_current(c: &mut AsyncPgConnection) -> Result<()> {
 async fn version(c: &mut AsyncPgConnection) -> diesel::QueryResult<i32> {
     // A pre-baseline outbox-only schema has no version table.
     let state = sql_query(
-        "SELECT CASE WHEN to_regnamespace('mymedia') IS NULL THEN 0
+        "SELECT CASE WHEN NOT EXISTS (SELECT 1 FROM pg_catalog.pg_namespace WHERE nspname='mymedia') THEN 0
                      WHEN to_regclass('mymedia.schema_version') IS NULL THEN -1
                      ELSE 1 END AS version",
     )
@@ -115,7 +124,7 @@ async fn version(c: &mut AsyncPgConnection) -> diesel::QueryResult<i32> {
 
 pub async fn inspect(c: &mut AsyncPgConnection) -> Result<i32> {
     let v = version(c).await.map_err(offline)?;
-    if !matches!(v, 0 | CURRENT) {
+    if !(0..=CURRENT).contains(&v) {
         return Err(ConnectError::failed_precondition(
             "数据库版本不兼容，请备份旧开发库并使用新的空库初始化",
         ));
@@ -123,31 +132,40 @@ pub async fn inspect(c: &mut AsyncPgConnection) -> Result<i32> {
     Ok(v)
 }
 
-async fn initialize(c: &mut AsyncPgConnection, req: &ConfigureRequest) -> Result<()> {
+async fn initialize(c: &mut AsyncPgConnection, req: Option<&ConfigureRequest>) -> Result<()> {
     c.transaction::<_, diesel::result::Error, _>(async |conn| {
         conn.batch_execute(
             "SET TRANSACTION ISOLATION LEVEL READ COMMITTED;
             SET LOCAL lock_timeout='4s'; SET LOCAL statement_timeout='6s'",
         )
         .await?;
-        sql_query("SELECT pg_advisory_xact_lock(484917302)")
-            .execute(conn)
+        conn.batch_execute("SELECT pg_advisory_xact_lock(484917302)")
             .await?;
         // Inspect the catalog only after the previous migrator commits.
         let v = version(conn).await?;
-        if !matches!(v, 0 | CURRENT) {
+        if !(0..=CURRENT).contains(&v) {
             return Err(diesel::result::Error::RollbackTransaction);
         }
-        if v == 0 {
-            conn.batch_execute(include_str!("../../../migrations/0001_initial.sql"))
-                .await?;
-            sql_query("INSERT INTO mymedia.settings(server_name,cache_gib) VALUES($1,$2)")
-                .bind::<Text, _>(req.server_name.trim())
-                .bind::<Integer, _>(req.cache_gib as i32)
+        if v == 0 && req.is_none() {
+            return Ok(());
+        }
+        for previous in v..CURRENT {
+            conn.batch_execute(MIGRATIONS[previous as usize]).await?;
+            if previous == 0 {
+                let req = req.ok_or(diesel::result::Error::RollbackTransaction)?;
+                sql_query("INSERT INTO mymedia.settings(server_name,cache_gib) VALUES($1,$2)")
+                    .bind::<Text, _>(req.server_name.trim())
+                    .bind::<Integer, _>(req.cache_gib as i32)
+                    .execute(conn)
+                    .await?;
+            }
+            sql_query("UPDATE mymedia.schema_version SET version=$1 WHERE singleton")
+                .bind::<Integer, _>(previous + 1)
                 .execute(conn)
                 .await?;
-            sql_query("INSERT INTO mymedia.upgrade_log(previous,target,build) VALUES(0,$1,$2)")
-                .bind::<Integer, _>(CURRENT)
+            sql_query("INSERT INTO mymedia.upgrade_log(previous,target,build) VALUES($1,$2,$3)")
+                .bind::<Integer, _>(previous)
+                .bind::<Integer, _>(previous + 1)
                 .bind::<Text, _>(env!("CARGO_PKG_VERSION"))
                 .execute(conn)
                 .await?;
@@ -161,6 +179,16 @@ async fn initialize(c: &mut AsyncPgConnection, req: &ConfigureRequest) -> Result
     .map_err(|_| {
         ConnectError::failed_precondition("初始化失败，请检查专用库的建表权限、版本和锁等待")
     })
+}
+
+pub(crate) async fn upgrade_existing(c: &mut AsyncPgConnection) -> Result<i32> {
+    let version = inspect(c).await?;
+    if version > 0 && version < CURRENT {
+        initialize(c, None).await?;
+        require_current(c).await?;
+        return Ok(CURRENT);
+    }
+    Ok(version)
 }
 
 fn url(r: &ConfigureRequest) -> Result<String> {
@@ -254,7 +282,7 @@ impl System {
         {
             return Err(invalid("请检查服务器名称及缓存容量"));
         }
-        initialize(&mut c, &r).await?;
+        initialize(&mut c, Some(&r)).await?;
         if let Some(s) = persist {
             save(&s).await?;
             self.pool.set(pool).map_err(|_| invalid("数据库已配置"))?;

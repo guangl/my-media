@@ -31,8 +31,10 @@ final class PlayerModel {
   var buffer = 0.0
   var throughput = 0.0
   var latency = 0.0
+  var discAngle: UInt32 = 0
   var audio = "auto"
   var subtitle = "auto"
+  private(set) var captionGeneration = 0
   var trackPreferences: TrackPreferences?
   var importedCaptions: SubtitleWindow?
   var captionRate = 1.0 {
@@ -73,7 +75,6 @@ final class PlayerModel {
   var nextID = ""
   var warm: PlayerModel?
   var cap: Int { max(16, limit) }
-  private var effectiveRate: Float { paused ? 0 : Float(actualSpeed) }
 
   init(client: PlaybackClient, downloads: DownloadStore? = DownloadStore.shared) {
     self.client = client
@@ -85,6 +86,7 @@ final class PlayerModel {
   {
     error = ""
     paused = preload
+    discAngle = 0
     clipID = clip.id
     let preferences = TrackPreferences(clip, server: client.address)
     trackPreferences = preferences
@@ -134,14 +136,21 @@ final class PlayerModel {
     ready = false
     #if os(macOS)
       if let mpv {
+        if !result.externalAudio.isEmpty || info?.externalAudio.isEmpty == false {
+          try mpv.audioFiles(offline == nil ? result.companionURLs(for: url) : [])
+        }
         configureMPV(mpv)
         try mpv.load(url, start: current)
+        captionGeneration += 1
         return
       }
     #endif
     #if os(iOS)
+      native.audiovisualBackgroundPlaybackPolicy = .continuesIfPossible
+      if !UIApplication.shared.isProtectedDataAvailable { paused = true }
       if !paused {
         try AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
+        try? AVAudioSession.sharedInstance().setSupportsMultichannelContent(true)
       }
     #endif
     let item = AVPlayerItem(url: url)
@@ -157,19 +166,10 @@ final class PlayerModel {
     native.rate = effectiveRate
   }
 
-  func setRate(_ value: Double, boost: Bool = false) {
-    temporary = boost
-    if !boost { speed = min(2, max(0.5, value)) }
-    #if os(macOS)
-      if let mpv {
-        mpv.set("speed", String(actualSpeed))
-        return
-      }
-    #endif
-    native.rate = effectiveRate
-  }
-
   func pause(_ value: Bool) {
+    #if os(iOS)
+      if !value && !UIApplication.shared.isProtectedDataAvailable { return }
+    #endif
     if !value && ended { seek(0) }
     paused = value
     lastMotion = Date()
@@ -177,14 +177,7 @@ final class PlayerModel {
       temporary = false
       sample()
     }
-    #if os(macOS)
-      if let mpv {
-        mpv.set("pause", value ? "yes" : "no")
-        mpv.set("speed", String(actualSpeed))
-        return
-      }
-    #endif
-    native.rate = effectiveRate
+    updatePauseOutput()
   }
 
   func seek(_ value: Double) {
@@ -226,7 +219,7 @@ final class PlayerModel {
     req.sequence = sequence
     req.speed = speed
     req.elapsed = elapsed
-    req.audio = audio
+    req.audio = info.savedAudio(audio)
     if importedCaptions == nil { req.subtitle = subtitle }
     let percent = UserDefaults.standard.integer(forKey: "completePercent")
     req.watched = ended || current / info.duration * 100 >= Double(percent == 0 ? 95 : percent)
@@ -258,7 +251,6 @@ final class PlayerModel {
       Task { await client.close(info.session) }
     }
   }
-
 }
 
 extension PlayerModel {
@@ -349,40 +341,54 @@ extension PlayerModel {
       lastRetry = now
       do { try load(info) } catch { self.error = error.localizedDescription }
     }
-
   }
 
   var hasClip: Bool { !clipID.isEmpty }
 
-  func switchOnlineAudio(_ value: String) {
+  func switchOnlineAudio(_ value: String, angle: UInt32? = nil) {
     let selected = UInt32(value) ?? 1
     guard selected > 0, let old = info else { return }
     switchingAudio = true
     audioTask = Task {
       defer { switchingAudio = false }
       do {
-        let next = try await client.start(clipID, engine: "apple", audio: selected - 1)
+        let next = try await client.start(
+          clipID, engine: engine, audio: engine == "mpv" ? 0 : selected - 1,
+          angle: angle ?? discAngle)
         guard !Task.isCancelled, !finished else {
           await client.close(next.session)
           return
         }
-        try load(next)
+        if let index = old.externalIndex(value),
+          !next.externalAudio.indices.contains(index)
+            || next.externalAudio[index] != old.externalAudio[index]
+        {
+          await client.close(next.session)
+          throw URLError(.resourceUnavailable)
+        }
+        do { try load(next) } catch {
+          await client.close(next.session)
+          throw error
+        }
+        if let angle { discAngle = angle }
         sequence = 0
         elapsed = 0
         info = next
         audio = value
-        native.isMuted = false
+        native.isMuted = value == "no"
         await client.close(old.session)
       } catch {
-        trackError = "音轨切换失败：" + error.localizedDescription
+        trackError = (angle == nil ? "音轨切换失败：" : "角度切换失败：") + error.localizedDescription
       }
     }
   }
-}
 
-extension PlayerModel {
   func reload() {
     guard let info else { return }
+    buffer = 0
+    throughput = 0
+    retryCount = 0
+    error = ""
     do { try load(info) } catch { self.error = error.localizedDescription }
   }
 }

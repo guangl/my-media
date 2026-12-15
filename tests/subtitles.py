@@ -167,8 +167,8 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp, T
         def items():
             return {Path(i["path"]).stem: i for i in api("Catalog", dict(libraryId=lib))["items"]}
 
-        def manage(data=None, status=200):
-            request = Request(api.base + "/manage/subtitles/" + lib, None if data is None else json.dumps(data).encode(),
+        def manage(data=None, status=200, query=""):
+            request = Request(api.base + "/manage/subtitles/" + lib + query, None if data is None else json.dumps(data).encode(),
                               {"Content-Type": "application/json"})
             try:
                 result = json.load(urlopen(request, timeout=5))
@@ -201,6 +201,8 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp, T
             raise AssertionError(jobs)
 
         jobs = settle()
+        assert manage(query="?item=" + jobs["Collision"]["id"])["jobs"] == [jobs["Collision"]]
+        manage(query="?item=invalid", status=400)
         print({k: j["detail"] for k, j in jobs.items()})
         assert set(k for k, j in jobs.items() if j["status"] == "failed") == {"Collision", "Failure"}
         assert (area / "Collision.mymedia.zh.srt").read_text() == "preserve"

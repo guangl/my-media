@@ -127,9 +127,14 @@ with TemporaryDirectory() as tmp, sync_playwright() as playwright:
         page.goto(api.base + "/tasks?status=completed")
         page.get_by_text("暂无字幕处理记录").wait_for()
         page.get_by_label("后台类型").select_option("deep")
+        for label, value in [("并发数量", "2"), ("播放期间", "slow"), ("失败重试", "1"), ("重试间隔","30")]:
+            with page.expect_response(lambda r: r.url.endswith("/manage/background") and r.request.method=="POST") as updated:
+                page.get_by_label(label, exact=True).select_option(value)
+            assert updated.value.ok
         page.get_by_text("暂停接单", exact=True).click()
         page.get_by_text("恢复接单", exact=True).click()
         page.get_by_text("暂停接单", exact=True).wait_for()
+        assert page.get_by_label("并发数量").input_value()=="2"
         page.get_by_label("任务间隔").select_option("30")
         page.wait_for_function("""() => document.querySelector('[aria-label="任务间隔"]').value === '30'""")
         if dest := os.getenv("MYMEDIA_TASK_SCREENSHOT"):
@@ -184,13 +189,26 @@ with TemporaryDirectory() as tmp, sync_playwright() as playwright:
         page.locator("article").filter(has_text="书房").get_by_role("button",name="终止播放").wait_for()
         api("WatchState", dict(action="close",session=sessions[1]["session"]))
         page.get_by_text("暂无播放会话").wait_for()
-        page.get_by_text("数据库 v1", exact=True).wait_for()
+        page.get_by_text("数据库 v3", exact=True).wait_for()
         page.get_by_text("导出诊断摘要").wait_for()
+        page.get_by_text("连接与目录诊断", exact=True).click()
+        page.get_by_role("button", name="生成诊断报告").click()
+        page.get_by_text("浏览器往返", exact=False).wait_for()
+        with page.expect_download() as download:
+            page.get_by_role("button", name="下载报告").click()
+        assert download.value.suggested_filename == "MyMedia-诊断.json"
         page.get_by_text("运行日志",exact=True).click()
         page.get_by_label("日志类别").select_option("scan")
         page.get_by_label("按事件或编号搜索").fill("失败")
-        page.get_by_label("只看告警").check()
+        page.get_by_label("日志级别").select_option("error")
+        page.get_by_label("起始时间").fill("2000-01-01T00:00")
+        page.get_by_label("结束时间（不含）").fill("1999-01-01T00:00")
+        page.get_by_text("结束时间需晚于起始时间。").wait_for()
+        page.get_by_label("结束时间（不含）").fill("")
+        page.get_by_role("link",name="导出全部筛选结果").wait_for()
         page.get_by_text("扫描 · 失败",exact=False).first.wait_for()
+        if dest := os.getenv("MYMEDIA_DIAG_SCREENSHOT"):
+            page.get_by_text("运行日志",exact=True).locator("..").screenshot(path=dest)
         page.get_by_label("日志保留天数").fill("10")
         page.get_by_role("button",name="保存并清理超限日志").click()
         page.get_by_text("已保存并清理过期日志。").wait_for()
