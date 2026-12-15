@@ -1,4 +1,5 @@
 use super::{Data, string, valid_id};
+use crate::cache::candidates::Cache;
 use crate::db::{self, Result, invalid, offline};
 use crate::mymedia::v1::Candidate;
 use connectrpc::ConnectError;
@@ -157,6 +158,22 @@ impl Source {
             c.poster = string(&v["image"]["medium"])
         }
         c
+    }
+
+    pub(super) async fn lookup(&self, title: &str, year: &str) -> Result<Vec<Candidate>> {
+        let Some(mut cache) = Cache::open(&[
+            &self.name, &self.base, &self.key, &self.lang, &self.kind, title, year,
+        ])
+        .await
+        else {
+            return self.candidates(title, year).await;
+        };
+        if let Some(rows) = cache.read().await {
+            return Ok(rows);
+        }
+        let rows = self.candidates(title, year).await?;
+        cache.fill(&rows).await;
+        Ok(rows)
     }
 
     pub(super) async fn candidates(&self, title: &str, year: &str) -> Result<Vec<Candidate>> {

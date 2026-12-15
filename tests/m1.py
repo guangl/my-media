@@ -47,7 +47,7 @@ with psycopg.connect(url, autocommit=True) as db, tempfile.TemporaryDirectory() 
         assert first("GetStatus")["database"] == "incompatible"
         first("Configure", config, 400)
         first("ListLibraries", {}, 400)
-        db.execute("update mymedia.schema_version set version=14")
+        db.execute("update mymedia.schema_version set version=15")
         lib = {
             "name": "Film",
             "kind": "movie",
@@ -99,14 +99,29 @@ with psycopg.connect(url, autocommit=True) as db, tempfile.TemporaryDirectory() 
         resumed = wait_for(recovered, "completed")
         assert resumed["attempts"] == 2 and resumed["id"] == task
         assert recovered("ListTasks", {"id": task})["tasks"] == [resumed]
-    drop_analysis = "DROP TABLE mymedia.segment_analysis;"
+    drop_v15 = """
+        DROP FUNCTION mymedia.work_ready(text);
+        DROP TABLE mymedia.work_limit, mymedia.subtitle_job, mymedia.appearance;
+        DROP INDEX mymedia.deep_recent, mymedia.file_recent, mymedia.segment_recent;
+    """
+    db.execute(drop_v15 + "UPDATE mymedia.schema_version SET version=14")
+    with server(root, 1) as upgrading:
+        for _ in range(80):
+            if upgrading("GetStatus").get("initialized"):
+                break
+            time.sleep(0.1)
+        assert db.execute("SELECT previous,target FROM mymedia.upgrade_log ORDER BY id DESC LIMIT 1").fetchone() == (14,15)
+        assert db.execute("SELECT count(*) FROM mymedia.subtitle_job").fetchone() == (0,)
+        assert db.execute("SELECT revision FROM mymedia.appearance").fetchall() == [(0,)]
+        assert any(row["id"] == library for row in upgrading("ListLibraries")["libraries"])
+    drop_analysis = drop_v15 + "DROP TABLE mymedia.segment_analysis;"
     db.execute(drop_analysis + "UPDATE mymedia.schema_version SET version=13")
     with server(root, 1) as upgrading:
         for _ in range(80):
             if upgrading("GetStatus").get("initialized"):
                 break
             time.sleep(0.1)
-        assert db.execute("SELECT previous,target FROM mymedia.upgrade_log ORDER BY id DESC LIMIT 1").fetchone() == (13,14)
+        assert db.execute("SELECT previous,target FROM mymedia.upgrade_log ORDER BY id DESC LIMIT 1").fetchone() == (13,15)
         assert db.execute("SELECT count(*) FROM mymedia.segment_analysis").fetchone() == (0,)
         assert any(row["id"] == library for row in upgrading("ListLibraries")["libraries"])
     drop_versions = drop_analysis + """DROP TABLE mymedia.skip_marks,mymedia.skip_policy,mymedia.preferred_version; DROP INDEX mymedia.catalog_cut;
@@ -117,7 +132,7 @@ with psycopg.connect(url, autocommit=True) as db, tempfile.TemporaryDirectory() 
             if upgrading("GetStatus").get("initialized"):
                 break
             time.sleep(0.1)
-        assert db.execute("SELECT previous,target FROM mymedia.upgrade_log ORDER BY id DESC LIMIT 1").fetchone() == (12,14)
+        assert db.execute("SELECT previous,target FROM mymedia.upgrade_log ORDER BY id DESC LIMIT 1").fetchone() == (12,15)
         assert any(row["id"] == library for row in upgrading("ListLibraries")["libraries"])
     drop_sets = drop_versions + "DROP TABLE mymedia.deep_schedule; ALTER TABLE mymedia.deep_check DROP COLUMN automatic; DROP TABLE mymedia.collection_source, mymedia.collection_settings;"
     db.execute(drop_sets + "UPDATE mymedia.schema_version SET version=11")
@@ -126,7 +141,7 @@ with psycopg.connect(url, autocommit=True) as db, tempfile.TemporaryDirectory() 
             if upgrading("GetStatus").get("initialized"):
                 break
             time.sleep(0.1)
-        assert db.execute("SELECT previous,target FROM mymedia.upgrade_log ORDER BY id DESC LIMIT 1").fetchone() == (11,14)
+        assert db.execute("SELECT previous,target FROM mymedia.upgrade_log ORDER BY id DESC LIMIT 1").fetchone() == (11,15)
         assert any(row["id"] == library for row in upgrading("ListLibraries")["libraries"])
     drop_guide = drop_sets + """DROP TRIGGER log_scan ON mymedia.scan;
         DROP TRIGGER log_play ON mymedia.play_session;
@@ -146,7 +161,7 @@ with psycopg.connect(url, autocommit=True) as db, tempfile.TemporaryDirectory() 
             if upgrading("GetStatus").get("initialized"):
                 break
             time.sleep(0.1)
-        assert db.execute("SELECT previous,target FROM mymedia.upgrade_log").fetchall() == [(10,14)]
+        assert db.execute("SELECT previous,target FROM mymedia.upgrade_log").fetchall() == [(10,15)]
         assert any(row["id"] == library for row in upgrading("ListLibraries")["libraries"])
     drop_info = drop_guide + "ALTER TABLE mymedia.catalog DROP COLUMN media_info;"
     db.execute(drop_info + "UPDATE mymedia.schema_version SET version=9")
@@ -155,7 +170,7 @@ with psycopg.connect(url, autocommit=True) as db, tempfile.TemporaryDirectory() 
             if upgrading("GetStatus").get("initialized"):
                 break
             time.sleep(0.1)
-        assert db.execute("SELECT version FROM mymedia.schema_version").fetchone() == (14,)
+        assert db.execute("SELECT version FROM mymedia.schema_version").fetchone() == (15,)
         assert any(row["id"] == library for row in upgrading("ListLibraries")["libraries"])
     drop_shelf = drop_info + """DROP TABLE mymedia.playlist,mymedia.favorite;
         DROP TRIGGER shelf_updated ON mymedia.catalog; DROP FUNCTION mymedia.record_change_time();
@@ -168,7 +183,7 @@ with psycopg.connect(url, autocommit=True) as db, tempfile.TemporaryDirectory() 
             if upgrading("GetStatus").get("initialized"):
                 break
             time.sleep(0.1)
-        assert db.execute("SELECT version FROM mymedia.schema_version").fetchone() == (14,)
+        assert db.execute("SELECT version FROM mymedia.schema_version").fetchone() == (15,)
         assert any(row["id"] == library for row in upgrading("ListLibraries")["libraries"])
     db.execute(drop_shelf)
     db.execute("DROP TABLE mymedia.bookmark; UPDATE mymedia.schema_version SET version=7")
@@ -177,7 +192,7 @@ with psycopg.connect(url, autocommit=True) as db, tempfile.TemporaryDirectory() 
             if upgrading("GetStatus").get("initialized"):
                 break
             time.sleep(0.1)
-        assert db.execute("SELECT version FROM mymedia.schema_version").fetchone() == (14,)
+        assert db.execute("SELECT version FROM mymedia.schema_version").fetchone() == (15,)
         assert db.execute("SELECT count(*) FROM mymedia.bookmark").fetchone() == (0,)
         assert any(row["id"] == library for row in upgrading("ListLibraries")["libraries"])
     db.execute(drop_shelf)
@@ -209,7 +224,7 @@ with psycopg.connect(url, autocommit=True) as db, tempfile.TemporaryDirectory() 
                 break
             time.sleep(0.05)
         assert db.execute("SELECT version FROM mymedia.schema_version").fetchone() == (
-            14,
+            15,
         )
         b.rename(root / "hidden")
         task = upgrading("ManageTask", {"id": library, "action": "scan"})["id"]

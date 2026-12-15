@@ -48,7 +48,7 @@ def web():
         and not path.name.endswith((".test.ts", ".test.tsx", ".gen.ts", ".d.ts"))
     }
     lines = defaultdict(dict)
-    for suite in ("browser", "captions", "segments", "versions", "movie-sets", "m2", "catalog-10000", "catalog-100000"):
+    for suite in ("browser", "captions", "subtitles", "segments", "versions", "movie-sets", "m2", "catalog-10000", "catalog-100000"):
         for run in json.loads((REPORTS / f"{suite}.json").read_text()):
             for name, data in run.items():
                 entries = lines[ROOT / "web" / name]

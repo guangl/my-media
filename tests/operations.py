@@ -6,10 +6,12 @@ import secrets
 import socket
 import tempfile
 import time
+from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Thread
-from urllib.request import urlopen
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
 
 import psycopg
 from harness import server, url, wait_for
@@ -59,6 +61,24 @@ with psycopg.connect(url, autocommit=True) as db, tempfile.TemporaryDirectory() 
     with server(root, 1) as api:
         api("Configure", {"apply": True, "cacheGib": 1}, 400)
         api("Configure", {"apply": True, "serverName": "test", "cacheGib": 1})
+        address = api.base + "/api/appearance"
+        assert json.load(urlopen(address)) == {"revision": 0, "settings": None}
+
+        def update(settings, revision=0):
+            body = json.dumps(dict(settings=settings, revision=revision)).encode()
+            try:
+                response = urlopen(Request(address, body, {"Content-Type": "application/json"}))
+                assert response.headers["Cache-Control"] == "no-store"
+                assert json.load(response) == {"settings": settings, "revision": revision+1}
+                return response.status
+            except HTTPError as error:
+                return error.code
+
+        assert update(None) == 400 and update({"image":"x" * (1<<20)}) == 400
+        with ThreadPoolExecutor(2) as pool:
+            assert sorted(pool.map(update, [{"theme":"dark"},{"theme":"light"}])) == [200,409]
+        assert json.load(urlopen(address))["revision"] == 1
+        assert update({"theme":"auto","columns":6}, 1) == 200
         assert "可读" in api("CheckPaths", {"roots": [str(a)]})["results"][0]
         api("CheckPaths", {"roots": [str(root)]}, 400)
         api("CheckPaths", {}, 400)

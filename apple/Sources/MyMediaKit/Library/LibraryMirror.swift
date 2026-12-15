@@ -83,11 +83,13 @@ struct MirrorStatus: Equatable, Sendable {
 actor LibraryMirror {
   static let shared = try? LibraryMirror(
     directory: URL.applicationSupportDirectory.appending(path: "LibraryMirror"))
+  nonisolated private let directory: URL
   private let context: ModelContext
   private var active = Set<String>()
   private var generation = [String: Int]()
 
   init(directory: URL) throws {
+    self.directory = directory
     var folder = directory
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     var flags = URLResourceValues()
@@ -311,4 +313,45 @@ actor LibraryMirror {
       cursor = delta.cursor
     }
   }
+}
+
+extension LibraryMirror {
+  nonisolated func allocatedBytes() async -> Int64 {
+    let path = directory
+    return await Task.detached(priority: .utility) { Self.measure(path) }.value
+  }
+
+  private static func measure(_ path: URL) -> Int64 {
+    let keys: Set<URLResourceKey> = [.isRegularFileKey, .totalFileAllocatedSizeKey]
+    guard
+      let entries = FileManager.default.enumerator(
+        at: path, includingPropertiesForKeys: Array(keys))
+    else { return Int64(0) }
+    var size: Int64 = 0
+    for case let file as URL in entries {
+      if let info = try? file.resourceValues(forKeys: keys), info.isRegularFile == true {
+        size += Int64(info.totalFileAllocatedSize ?? 0)
+      }
+    }
+    return size
+  }
+
+  func progress(_ server: String, item: String, watched: Bool, position: Double) throws {
+    var query = FetchDescriptor<MirroredItem>(
+      predicate: #Predicate { $0.server == server && $0.item == item })
+    query.fetchLimit = 1
+    guard let row = try context.fetch(query).first else { return }
+    let state = try checkpoint(server)
+    var clip = try Clip(serializedBytes: row.payload)
+    clip.progress.watched = watched
+    clip.progress.position = position
+    let payload = try clip.serializedData()
+    state.size += payload.count - row.payload.count
+    row.payload = payload
+    do { try context.save() } catch {
+      context.rollback()
+      throw error
+    }
+  }
+
 }

@@ -1,6 +1,28 @@
 import SwiftUI
 
 extension Favorite {
+  var lookupURL: URL? {
+    if kind == "character" {
+      return URL(string: "https://bgm.tv/mono_search/")?.appending(component: name).appending(
+        queryItems: [URLQueryItem(name: "cat", value: "crt")])
+    }
+    return URL(string: "https://www.themoviedb.org/search/person")?.appending(queryItems: [
+      URLQueryItem(name: "query", value: name)
+    ])
+  }
+  static func matches(_ search: String, group: String, clips: [Clip]) -> [Self] {
+    guard ["person", "character"].contains(group), !search.isEmpty else { return [] }
+    var seen = Set<String>()
+    return clips.flatMap { Self.people($0) }.filter {
+      $0.kind == group && $0.name.localizedStandardContains(search)
+        && seen.insert($0.name.lowercased()).inserted
+    }.sorted { first, second in
+      let left = first.name.caseInsensitiveCompare(search) == .orderedSame
+      let right = second.name.caseInsensitiveCompare(search) == .orderedSame
+      return left == right ? first.name < second.name : left
+    }
+  }
+
   static let roles = ["actors", "directors", "voices", "characters"]
   static let labels = ["actors": "演员", "directors": "导演", "voices": "声优", "characters": "角色"]
   static func names(_ item: Clip, _ field: String) -> [String] {
@@ -21,6 +43,9 @@ struct CreditProfile: View {
   let person: Favorite
   @State private var pages = CatalogPages()
   @State private var role = ""
+  @State private var year = ""
+  @State private var minRating = ""
+  @State private var kind = ""
   @State private var retry = 0
   @State private var failed = false
   @State private var loading = true
@@ -38,13 +63,30 @@ struct CreditProfile: View {
           }
         }
       }
+      DisclosureGroup("筛选作品") {
+        TextField("年份（四位数字）", text: $year)
+        Picker("最低评分", selection: $minRating) {
+          Text("不限").tag("")
+          ForEach(1...10, id: \.self) { Text("\($0) 分").tag(String($0)) }
+        }
+        Picker("本页类型", selection: $kind) {
+          Text("全部").tag("")
+          Text("电影").tag("movie")
+          Text("电视剧").tag("series")
+          Text("番剧").tag("anime")
+          Text("纪录片").tag("documentary")
+        }
+      }
+      if let url = person.lookupURL { Link("在资料网站查询", destination: url) }
       Section(person.kind == "person" ? "已收录的参与作品" : "已收录的登场记录") {
         if failed {
           Button("重新加载") { retry += 1 }
         } else if loading {
           ProgressView()
         } else {
-          CreditRows(client: store.client, person: person, role: role, items: pages.items)
+          CreditRows(
+            client: store.client, person: person, role: role,
+            items: pages.items.filter { kind.isEmpty || $0.libraryKind == kind })
           HStack {
             Button("上一页") { pages.move(back: true) }.disabled(pages.number == 1)
             Spacer()
@@ -55,14 +97,30 @@ struct CreditProfile: View {
         }
       }
     }.navigationTitle(person.name)
-      .task(id: [pages.number, retry]) {
+      .onChange(of: [year, minRating]) { pages = CatalogPages() }
+      .task(id: [String(pages.number), String(retry), year, minRating]) {
         loading = true
         failed = false
         let query = CatalogQuery(
           library: "", search: person.name, filter: "", allLibraries: true, group: person.kind)
+        var rules = CatalogRules()
+        rules["year"] = year
+        rules["minRating"] = minRating
+        guard rules.valid else {
+          loading = false
+          failed = true
+          return
+        }
+        var request = query.request(after: pages.cursor)
+        request.criteria = rules.values.map { key, value in
+          .with { field in
+            field.key = key
+            field.value = value
+          }
+        }
         do {
           let page = try await StatusClient.client(store.client.address).catalog(
-            request: query.request(after: pages.cursor)
+            request: request
           ).result.get()
           try Task.checkCancellation()
           pages.receive(page)
@@ -91,7 +149,11 @@ struct CreditRows: View {
         ClipDetail(client: client, library: item.libraryID, clip: item)
       } label: {
         VStack(alignment: .leading) {
-          Text(item.title)
+          Text((item.favorite ? "♥ " : "") + item.title)
+          Text(
+            [String(item.detail("date").prefix(4)), item.detail("rating")].filter { !$0.isEmpty }
+              .joined(separator: " · ")
+          ).font(.caption)
           Text(
             ([item.libraryName, item.season, item.episode]
               + person.credits(item).compactMap { Favorite.labels[$0] }).filter { !$0.isEmpty }

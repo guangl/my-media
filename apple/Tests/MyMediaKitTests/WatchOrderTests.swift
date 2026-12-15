@@ -1,0 +1,195 @@
+import Foundation
+import SwiftUI
+import Testing
+
+@testable import MyMediaKit
+
+@Test func separatesTimelineFromAirDatesAndSpecials() throws {
+  func candidate(_ title: String, _ season: String, _ date: String?) -> WatchCandidate {
+    WatchCandidate(
+      id: title, season: season, episode: "1", title: title, air: date, label: "",
+      kind: "anime", primaryWork: true, filename: title)
+  }
+  let regular = candidate("星河", "1", "2023-01-01")
+  let prequel = candidate("星河 前传", "1", "2024-01-01")
+  let extra = candidate("星河 OVA", "0", nil)
+  let recap = candidate("星河 总集篇", "2", "2022-01-01")
+  let sequel = candidate("星河 续作", "1", "2026-01-01")
+  let entries = [regular, prequel, extra, recap, sequel]
+  let aired = entries.sorted { WatchCandidate.precedes($0, $1, byAir: true) }
+  let story = entries.sorted { WatchCandidate.precedes($0, $1, byAir: false) }
+  #expect(aired == [recap, regular, prequel, sequel, extra])
+  #expect(story.first == prequel && story.last == sequel)
+  #expect(entries.filter(\.special) == [extra])
+  #expect(recap.relation == "总集篇")
+  #expect(regular.display == "星河 · S1 E1")
+  let report = WorkSummary(
+    seasons: 2, episodes: 18, specials: 2, watched: 3, missing: 1,
+    upcoming: nil, fresh: true, versions: 2)
+  #expect(report.caption == "2 季 · 18 集 · 2 特别篇 · 3 已看 · 17 未看 · 2 版本 · 缺 1 集 · 新集")
+}
+
+@Test func versionsMatchDeviceAndUseOnlyKnownSourceLinks() throws {
+  let address = "http://127.0.0.1:8787/media"
+  let lib = UUID().uuidString
+  let url = try Versions.url(address, library: lib, item: "abc", rate: 50)
+  #expect(url.path == "/media/manage/versions/" + lib)
+  #expect(url.query?.contains("maxMbps=50") == true)
+  #expect(url.query?.contains("device=" + Versions.device) == true)
+  #expect(throws: URLError.self) { try Versions.url(address, library: "../", item: "abc", rate: 0) }
+  var item = Clip()
+  item.externalID = "777"
+  item.provider = "tmdb"
+  #expect(item.providerLink?.path == "/movie/777")
+  item.series = "星河"
+  #expect(item.providerLink?.path == "/tv/777")
+  item.provider = "unknown"
+  #expect(item.providerLink == nil)
+}
+
+#if os(macOS)
+  @Test(.enabled(if: ProcessInfo.processInfo.environment["MYMEDIA_WATCH_BASE"] != nil))
+  @MainActor func watchOrderAndThemesAgainstIsolatedNASFixture() async throws {
+    let env = ProcessInfo.processInfo.environment
+    let base = try #require(env["MYMEDIA_WATCH_BASE"])
+    let id = try #require(env["MYMEDIA_WATCH_ID"])
+    let client = PlaybackClient(address: base)
+    let clip = try #require(try await client.clips([id]).first)
+    let candidates = try await WatchCandidate.fetch(client, item: id)
+    #expect(Set(candidates.map(\.relation)) == Set(["正篇", "OVA", "剧场版"]))
+    let report = try await WorkSummary.read(client, library: clip.libraryID, ids: [id])
+    #expect(report[id]?.missing == 1 && report[id]?.versions == 2)
+    let user = UUID().uuidString
+    let storage = try #require(UserDefaults(suiteName: user))
+    defer { storage.removePersistentDomain(forName: user) }
+    let store = ThemeStore(base, storage: storage)
+    var custom = AppearanceSettings()
+    custom.tint = [0.5, 0.6, 0.8]
+    custom.spacing = 20
+    store.save(custom, enabled: true)
+    await store.sync()
+    #expect(store.status.contains("版本 1"))
+    let phone = ThemeStore(base + "/", storage: storage)
+    phone.save(AppearanceSettings(), enabled: true)
+    await phone.sync()
+    #expect(phone.remote?.settings == custom)
+    phone.resolve(useLocal: false)
+    #expect(phone.settings == custom)
+    try await render(WatchOrder(client: client, clip: clip))
+    try await render(ClipDetail(client: client, library: clip.libraryID, clip: clip))
+  }
+#endif
+
+@Test func additionalWatchOrderRelationsAndResources() throws {
+  for (name, relation) in [
+    ("星空 OAD", "OAD"), ("星空 剧场版", "剧场版"), ("星空 外传", "外传"),
+    ("星空 特别篇", "特别篇"), ("星空", "关联作品"),
+  ] {
+    let item = WatchCandidate(
+      id: name, season: "1", episode: "1", title: name, air: nil, label: "",
+      kind: "anime", primaryWork: false, filename: name)
+    #expect(item.relation == relation)
+  }
+  var clip = Clip()
+  #expect(clip.providerLink == nil)
+  clip.externalID = "123"
+  for (source, host) in [
+    ("tvmaze", "www.tvmaze.com"), ("imdb", "www.imdb.com"), ("bangumi", "bgm.tv"),
+    ("wikidata", "www.wikidata.org"),
+  ] {
+    clip.provider = source
+    #expect(clip.providerLink?.host == host)
+  }
+  let file = Versions.File(
+    id: "a", revision: "1", path: "a.mp4", technical: "HEVC",
+    bytes: 1_000_000, mbps: 10.2, playable: true)
+  #expect(file.summary.hasPrefix("HEVC · ") && file.summary.hasSuffix("10.2 Mbps"))
+}
+
+#if os(macOS)
+  @Test @MainActor func disconnectedDetailPanels() async throws {
+    let client = PlaybackClient(address: "file:///unreachable-" + UUID().uuidString)
+    var clip = Clip()
+    clip.id = UUID().uuidString
+    clip.libraryID = UUID().uuidString
+    clip.title = "外部片源"
+    clip.provider = "bangumi"
+    clip.externalID = "123"
+    clip.chineseSubtitles = "unknown"
+    try await render(WatchOrder(client: client, clip: clip))
+    try await render(
+      VersionSelector(client: client, library: clip.libraryID, clip: clip, selected: .constant(nil))
+    )
+    try await render(WorkResources(client: client, clip: clip))
+    do {
+      _ = try await WorkSummary.read(client, library: clip.libraryID, ids: [])
+      Issue.record("空页不应发送请求")
+    } catch URLError.badURL {}
+  }
+#endif
+
+@Test @MainActor func watchOrderEditsPreserveIdentityAndPlaybackOrder() {
+  let names = ["正篇", "特别篇", "总集篇", "前传", "剧场版"]
+  let candidates = names.enumerated().map { index, name in
+    WatchCandidate(
+      id: String(index), season: "1", episode: String(index + 1), title: name,
+      air: "2026-01-0\(index + 1)", label: "", kind: "anime", primaryWork: true, filename: name)
+  }
+  var selection = WatchSelection(rows: candidates)
+  selection.title = "连续播放"
+  selection.ordering = "剧情顺序"
+  selection.sortRows()
+  #expect(selection.playlist.items.first == "3")
+  selection.ordering = "播出时间"
+  selection.sortRows()
+  #expect(selection.playlist.items == ["0", "1", "2", "3", "4"])
+  selection.move(IndexSet(integer: 4), to: 1)
+  selection.sortRows()
+  #expect(selection.ordering == "自定义")
+  #expect(selection.playlist.items == ["0", "4", "1", "2", "3"])
+  selection.skipRecaps = true
+  selection.skipSpecials = true
+  selection.toggle("3")
+  #expect(selection.playlist.items == ["0", "4"])
+  selection.toggle("3")
+  let list = selection.playlist
+  #expect(list.valid && list.items == ["0", "4", "3"])
+  let clips = list.items.map { id in
+    Clip.with {
+      $0.id = id
+      $0.playable = true
+    }
+  }
+  let screen = PlayerScreen(
+    client: PlaybackClient(address: "file:///isolated"), clip: clips[0],
+    episodes: clips, mode: "auto", playlistID: list.id)
+  #expect(screen.queue.map(\.id) == list.items)
+  #expect(selection.rows.map(\.episode) == ["1", "5", "2", "3", "4"])
+}
+
+#if os(macOS)
+  @Test(.enabled(if: ProcessInfo.processInfo.environment["MYMEDIA_APPLE_COVERAGE"] != nil))
+  @MainActor func versionPreferenceAgainstPlaybackFixture() async throws {
+    let env = ProcessInfo.processInfo.environment
+    let address = try #require(env["MYMEDIA_PLAYBACK_URL"])
+    let id = try #require(env["MYMEDIA_ITEM"])
+    let client = PlaybackClient(address: address)
+    let clip = try #require(try await client.clips([id]).first)
+    let library = clip.libraryID
+    let report = try await Versions.read(address, library: library, item: id, rate: 0)
+    let file = try #require(report.versions.first { $0.id == id })
+    try await Versions.prefer(file, at: address, library: library, rate: 0, clear: false)
+    let updated = try await Versions.read(address, library: library, item: id, rate: 0)
+    #expect(updated.preferred == file.id && updated.recommended == file.id)
+    try await Versions.prefer(file, at: address, library: library, rate: 0, clear: true)
+    let reset = try await Versions.read(address, library: library, item: id, rate: 0)
+    #expect(reset.preferred == nil)
+    let stale = Versions.File(
+      id: id, revision: "-1", path: clip.path, technical: "",
+      bytes: nil, mbps: nil, playable: true)
+    do {
+      try await Versions.prefer(stale, at: address, library: library, rate: 0, clear: false)
+      Issue.record("过期条目不应被设为首选")
+    } catch URLError.badServerResponse {}
+  }
+#endif

@@ -106,7 +106,9 @@ impl SystemService for System {
         _: RequestContext,
         r: ServiceRequest<'_, ChangeItemsRequest>,
     ) -> ServiceResult<ChangeItemsResponse> {
-        Response::ok(catalog::change(self.ready().await?, r.to_owned_message()).await?)
+        let changed = catalog::change(self.ready().await?, r.to_owned_message()).await?;
+        cache::candidates::invalidate();
+        Response::ok(changed)
     }
 
     async fn scan_rules(

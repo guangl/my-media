@@ -1,15 +1,17 @@
 """Check a locally built image in an isolated Docker network. No host media mounts."""
 
 import json
+import os
 import secrets
 import time
 from contextlib import ExitStack
 
 import docker
+from monitoring import monitor
 
 client = docker.from_env()
 name = "mymedia-" + secrets.token_hex(6)
-image = "my-media:m3"
+image = os.getenv("MYMEDIA_TEST_IMAGE", "my-media:m3")
 password = secrets.token_hex(20)
 
 
@@ -146,6 +148,12 @@ with ExitStack() as stack:
         return data
 
     before = read_range()
+    counters = dict(line.split() for line in call("/metrics").splitlines() if line.startswith("mymedia_"))
+    assert int(counters["mymedia_playback_bytes_total"]) == len(before)
+    assert int(counters["mymedia_rpc_requests_total"]) > 0
+    assert int(counters["mymedia_rpc_headers_microseconds_total"]) > 0
+    if os.getenv("MYMEDIA_MONITOR_TEST"):
+        monitor(stack, client, net, app, browser, eventually, call, read_range)
     pg.stop(timeout=4)
     eventually(lambda: call("GetStatus", {})["database"], "unavailable")
     assert call("/healthz") == "ok"

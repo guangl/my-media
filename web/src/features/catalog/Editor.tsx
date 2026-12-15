@@ -77,7 +77,7 @@ export function Editor({
               )[item.chineseSubtitles]
             }
           </summary>
-          <p>请核对画面及字幕轨。标记仅用于当前文件的筛选与统计，换片后重新核实。</p>
+          <p>请核对画面及字幕轨。标记后可在「字幕补全」中处理本片，换片后重新核实。</p>
           <Group>
             {item.chineseSubtitles !== "track" && (
               <>

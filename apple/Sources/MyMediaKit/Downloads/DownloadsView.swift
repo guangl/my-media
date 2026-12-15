@@ -157,6 +157,9 @@ struct DownloadsView: View {
             if let clip = row.clip {
               Text(URL(fileURLWithPath: clip.path).lastPathComponent).font(.caption)
             }
+            if let clip = row.clip, store.localFile(row) != nil {
+              OfflineMarkButton(client: client, clip: clip, copy: row)
+            }
             controls(row)
           }
         }

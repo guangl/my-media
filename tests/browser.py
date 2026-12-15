@@ -1,5 +1,6 @@
 """Run against a new disposable database after building the Web UI."""
 
+import os
 import subprocess
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -124,6 +125,15 @@ with TemporaryDirectory() as tmp, sync_playwright() as playwright:
         page.get_by_text("计划和命名模板已保存").wait_for()
         assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
         page.goto(api.base + "/tasks?status=completed")
+        page.get_by_text("暂无字幕处理记录").wait_for()
+        page.get_by_label("后台类型").select_option("deep")
+        page.get_by_text("暂停接单", exact=True).click()
+        page.get_by_text("恢复接单", exact=True).click()
+        page.get_by_text("暂停接单", exact=True).wait_for()
+        page.get_by_label("任务间隔").select_option("30")
+        page.wait_for_function("""() => document.querySelector('[aria-label="任务间隔"]').value === '30'""")
+        if dest := os.getenv("MYMEDIA_TASK_SCREENSHOT"):
+            page.screenshot(path=dest, full_page=True)
         page.get_by_role("link", name="电影样例").click()
         page.get_by_text("已统计 1 个视频文件").wait_for()
         assert sum(r.endswith("/WatchTasks") for r in requests) == 1
@@ -174,7 +184,7 @@ with TemporaryDirectory() as tmp, sync_playwright() as playwright:
         page.locator("article").filter(has_text="书房").get_by_role("button",name="终止播放").wait_for()
         api("WatchState", dict(action="close",session=sessions[1]["session"]))
         page.get_by_text("暂无播放会话").wait_for()
-        page.get_by_text("数据库 v14", exact=True).wait_for()
+        page.get_by_text("数据库 v15", exact=True).wait_for()
         page.get_by_text("导出诊断摘要").wait_for()
         page.get_by_text("运行日志",exact=True).click()
         page.get_by_label("日志类别").select_option("scan")

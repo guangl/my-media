@@ -1,12 +1,18 @@
 use crate::{System, db, metrics, playback};
+use axum::body::Body;
 use axum::response::IntoResponse;
 use axum::{Router, extract::Request, http::StatusCode, middleware::Next, routing::get};
 use std::env;
 use std::sync::Arc;
+use std::sync::atomic::Ordering::Relaxed;
+use std::time::Instant;
+use tokio_stream::StreamExt;
 use tower_http::services::{ServeDir, ServeFile};
 
 mod files;
 mod manage;
+mod subtitles;
+mod watch_order;
 
 async fn protect(req: Request, next: Next) -> axum::response::Response {
     let h = req.headers();
@@ -20,7 +26,25 @@ async fn protect(req: Request, next: Next) -> axum::response::Response {
     if bad_origin || h.get("sec-fetch-site").is_some_and(|v| v == "cross-site") {
         return StatusCode::FORBIDDEN.into_response();
     }
-    next.run(req).await
+    let rpc = req.uri().path().starts_with("/mymedia.v1.SystemService/");
+    let stream = req.uri().path().starts_with("/play/") && req.method() == "GET";
+    let start = Instant::now();
+    let response = next.run(req).await;
+    if rpc {
+        metrics::RPC_US.fetch_add(start.elapsed().as_micros() as u64, Relaxed);
+        metrics::RPC.fetch_add(1, Relaxed);
+    }
+    if stream && response.status().is_success() {
+        return response.map(|body| {
+            Body::from_stream(body.into_data_stream().map(|chunk| {
+                if let Ok(bytes) = &chunk {
+                    metrics::MEDIA_BYTES.fetch_add(bytes.len() as u64, Relaxed);
+                }
+                chunk
+            }))
+        });
+    }
+    response
 }
 
 pub async fn router(system: Arc<System>) -> std::io::Result<Router> {
@@ -38,6 +62,8 @@ pub async fn router(system: Arc<System>) -> std::io::Result<Router> {
     let page = ServeFile::new(format!("{root}/index.html"));
     let app = Router::new()
         .merge(files::routes(system.clone()))
+        .merge(subtitles::routes(system.clone()))
+        .merge(watch_order::routes(system.clone()))
         .merge(manage::routes(system))
         .nest_service(
             "/images/catalog",

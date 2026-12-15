@@ -1,3 +1,4 @@
+import { BackgroundJobs } from "./BackgroundJobs";
 import { mergeSnapshot } from "./snapshots";
 import { Link } from "@tanstack/react-router";
 import { useCallback, useEffect, useState } from "react";
@@ -69,6 +70,7 @@ export function Tasks({
   }
   return (
     <main className="tasks">
+      {!id && <BackgroundJobs />}
       <div className="heading">
         <h1>扫描任务</h1>
         <NativeSelect

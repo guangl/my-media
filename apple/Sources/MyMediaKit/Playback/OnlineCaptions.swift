@@ -69,8 +69,7 @@ struct OnlineCaptions: View {
         Button("外挂字幕读取失败，重试") { attempt += 1 }
           .buttonStyle(.borderedProminent)
       } else if let text = window?.text(at: time), !text.isEmpty {
-        Text(verbatim: text).multilineTextAlignment(.center).foregroundStyle(.white)
-          .padding(4).background(.black.opacity(0.65)).padding(.bottom, 12)
+        CaptionLabel(text: text)
       }
     }
     .task(id: attempt) {

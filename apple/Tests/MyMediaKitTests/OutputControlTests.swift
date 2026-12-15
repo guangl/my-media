@@ -1,0 +1,301 @@
+#if os(macOS)
+  import AVKit
+  import Foundation
+  import SwiftUI
+  import Testing
+
+  @testable import MyMediaKit
+
+  private func preferences() throws -> (String, UserDefaults) {
+    let name = UUID().uuidString
+    return (name, try #require(UserDefaults(suiteName: name)))
+  }
+
+  @Test func outputControlsKeepPassthroughExplicitAndLocal() throws {
+    let (name, defaults) = try preferences()
+    defer { defaults.removePersistentDomain(forName: name) }
+    let baseline = OutputPreferences(defaults: defaults)
+    #expect(baseline.channels.setting == "auto-safe")
+    #expect(baseline.filters.isEmpty && baseline.bitstream.isEmpty)
+    defaults.set("保留多声道", forKey: "localChannels")
+    defaults.set(true, forKey: "localPassthrough")
+    defaults.set(true, forKey: "localSharpen")
+    let surround = OutputPreferences(defaults: defaults)
+    #expect(surround.channels.setting == "auto")
+    #expect(surround.bitstream.contains("truehd"))
+    #expect(surround.filters.contains("unsharp") && !surround.filters.contains("hqdn3d"))
+    defaults.set("立体声", forKey: "localChannels")
+    defaults.set(true, forKey: "localDenoise")
+    let stereo = OutputPreferences(defaults: defaults)
+    #expect(stereo.channels.setting == "stereo" && stereo.bitstream.isEmpty)
+    #expect(stereo.filters.contains("hqdn3d") && stereo.filters.contains("unsharp"))
+    let (other, separate) = try preferences()
+    defer { separate.removePersistentDomain(forName: other) }
+    #expect(OutputPreferences(defaults: separate) == baseline)
+  }
+
+  @Test @MainActor func outputControlsApplyMPVTimingAndKeepExternalTrackExclusive() async throws {
+    guard let mpv = MPV(muted: true) else { return }
+    let client = PlaybackClient(address: "http://127.0.0.1:1")
+    let model = PlayerModel(client: client, downloads: nil)
+    model.engine = "mpv"
+    model.mpv = mpv
+    model.cache = "disk"
+    model.configureMPV(mpv)
+    model.audioDelay = 350
+    model.subtitleDelay = -250
+    model.captionRate = 1.25
+    model.setVolume(0.32)
+    #expect(abs(mpv.number("volume") - 32) < 0.01)
+    #expect(abs(mpv.number("audio-delay") - 0.35) < 0.001)
+    #expect(abs(mpv.number("sub-delay") + 0.25) < 0.001)
+    #expect(abs(mpv.number("sub-speed") - 0.8) < 0.001)
+    #expect(mpv.text("audio-pitch-correction") == "yes")
+    model.setRate(1.25)
+    model.setRate(2, boost: true)
+    #expect(mpv.number("speed") == 2 && model.speed == 1.25)
+    model.pause(true)
+    #expect(mpv.number("speed") == 1.25)
+    var info = SessionInfo()
+    info.tracks = ["audio · aac eng", "subtitle · srt eng"]
+    info.sidecars = ["Movie.chs.srt"]
+    model.info = info
+    model.nextID = "warm"
+    model.selectTrack("sid", value: info.sidecarKey(0))
+    #expect(model.nextID.isEmpty && model.externalSubtitle(model.subtitle))
+    #expect(mpv.text("sid") == "no")
+    model.track("aid", value: "no")
+    #expect(model.audio == "no")
+    model.track("sid", value: "auto")
+    #expect(!model.externalSubtitle(model.subtitle))
+  }
+
+  @Test @MainActor func outputControlsRenderExpandedSettingsAndBilingualCaption() async throws {
+    let (name, defaults) = try preferences()
+    defer { defaults.removePersistentDomain(forName: name) }
+    defaults.set(true, forKey: "captionExpanded")
+    defaults.set(true, forKey: "pictureExpanded")
+    defaults.set("黄色", forKey: "captionColor")
+    defaults.set("圆体", forKey: "captionFont")
+    defaults.set("繁体", forKey: "captionScript")
+    defaults.set(32.0, forKey: "captionSize")
+    let client = PlaybackClient(address: "http://127.0.0.1:1")
+    let model = PlayerModel(client: client, downloads: nil)
+    model.engine = "mpv"
+    var clip = Clip()
+    clip.series = "双语"
+    model.trackPreferences = TrackPreferences(clip, server: client.address, defaults: defaults)
+    let text = "简体字幕\nEnglish"
+    model.importedCaptions = SubtitleWindow(
+      start: 0, cues: [.init(range: 0..<2, text: text)], frames: [])
+    model.captionRate = 1.25
+    model.audioDelay = 50
+    model.subtitleDelay = -100
+    try await render(Form { CaptionControls(model: model) }.defaultAppStorage(defaults))
+    try await render(
+      Form {
+        PictureControls(settings: .constant(PictureSettings()), player: model)
+        LocalOutputControls(player: model)
+      }.defaultAppStorage(defaults))
+    try await render(
+      Form { LanguageOptions(preferences: model.trackPreferences) }.defaultAppStorage(defaults))
+    let screen = PlayerScreen(client: client, clip: clip, episodes: [], mode: "auto", model: model)
+    let visible = try captionBitmap(screen.captions, defaults: defaults)
+    model.current = 3
+    let expired = try captionBitmap(screen.captions, defaults: defaults)
+    #expect(visible != expired)
+    #expect(model.importedCaptions?.text(at: model.subtitleTime) == "")
+  }
+
+  @MainActor private func captionBitmap(_ view: some View, defaults: UserDefaults) throws -> Data {
+    let renderer = ImageRenderer(
+      content: view.frame(width: 520, height: 200).background(.black)
+        .defaultAppStorage(defaults))
+    let image = try #require(renderer.cgImage)
+    let bitmap = NSBitmapImageRep(cgImage: image)
+    return try #require(bitmap.representation(using: .png, properties: [:]))
+  }
+#endif
+
+#if os(macOS)
+  @Test @MainActor func outputControlsDecodePaddedPictureAndReportAudioFormat() async throws {
+    guard let mpv = MPV(muted: true) else { return }
+    let file = URL.temporaryDirectory.appending(path: UUID().uuidString + ".mkv")
+    defer { try? FileManager.default.removeItem(at: file) }
+    let command = Process()
+    command.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+    command.arguments = [
+      "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=white:s=320x120:r=24:d=8",
+      "-f", "lavfi", "-i", "sine=sample_rate=48000:duration=8", "-vf", "pad=320:180:0:30:black",
+      "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac", "-ac", "2", file.path,
+    ]
+    try command.run()
+    command.waitUntilExit()
+    if command.terminationStatus == 127 { return }
+    try #require(command.terminationStatus == 0)
+    let (name, defaults) = try preferences()
+    defer { defaults.removePersistentDomain(forName: name) }
+    defaults.set(true, forKey: "localSharpen")
+    defaults.set(true, forKey: "localDenoise")
+    defaults.set(true, forKey: "localDeinterlace")
+    defaults.set("立体声", forKey: "localChannels")
+    OutputPreferences(defaults: defaults).apply(to: mpv)
+    mpv.automaticCrop = true
+    let model = PlayerModel(client: PlaybackClient(address: ""), downloads: nil)
+    model.engine = "mpv"
+    model.mpv = mpv
+    try mpv.load(file, start: 0)
+    for _ in 0..<250 {
+      model.draw()
+      if let image = model.image, image.height < 720 { break }
+      try await Task.sleep(for: .milliseconds(16))
+    }
+    let frame = try #require(model.image)
+    #expect(frame.width == 1280 && (470...500).contains(frame.height))
+    #expect(mpv.text("vf")?.contains("unsharp") == true)
+    #expect(mpv.text("audio-out-params/samplerate") == "48000")
+    #expect(mpv.text("audio-out-params/hr-channels") != nil)
+    #expect(mpv.number("frame-drop-count") >= 0)
+    var info = SessionInfo()
+    info.fps = 24
+    try await render(PlaybackMetrics(player: model, info: info))
+    mpv.automaticCrop = false
+    for _ in 0..<60 where model.image?.height != 720 {
+      model.draw()
+      try await Task.sleep(for: .milliseconds(16))
+    }
+    #expect(model.image?.height == 720)
+  }
+#endif
+
+#if os(macOS)
+  @Test @MainActor func outputControlsRestoreMarksJumpAndReset() async throws {
+    let client = PlaybackClient(address: "http://127.0.0.1:1")
+    let model = PlayerModel(client: client, downloads: nil)
+    #expect(!model.jump(to: "12"))
+    var info = SessionInfo()
+    info.duration = 4500
+    info.sidecars = ["sample.chs.srt"]
+    info.url = "/play/unavailable/original"
+    model.info = info
+    #expect(model.jump(to: " 1:01:02.5 ") && model.current == 3662.5)
+    #expect(model.jump(to: "1:05") && model.current == 65)
+    #expect(model.jump(to: "3.2") && model.current == 3.2)
+    for value in ["1::2", "60:61", "-1", "1:2:3:4", "nan", "inf", "1.5:30", ""] {
+      #expect(!model.jump(to: value) && model.current == 3.2)
+    }
+    var mark = VideoMark()
+    mark.start = 30
+    mark.end = 55
+    model.seekToBookmark(mark)
+    #expect(model.loop.end == 55 && model.current == 30)
+    mark.end = 0
+    model.seekToBookmark(mark)
+    #expect(model.loop.start == nil && model.current == 30)
+    model.audioDelay = 500
+    model.subtitleDelay = -500
+    model.resetTiming()
+    #expect(model.audioDelay == 0 && model.subtitleDelay == 0)
+    model.nextID = "stale"
+    model.info = nil
+    model.resetBuffer(limit: 320, cache: "hybrid")
+    #expect(model.limit == 320 && model.cache == "hybrid" && model.nextID.isEmpty)
+    model.marks.error = "离线"
+    try await render(BookmarkEditor(mark: mark, client: client, item: "demo", store: model.marks))
+    model.info = info
+    model.track("sid", value: info.sidecarKey(0))
+    let screen = PlayerScreen(
+      client: client, clip: Clip(), episodes: [], mode: "auto", model: model)
+    try await render(screen.captions)
+    #expect(model.error.isEmpty && model.paused)
+    model.track("sid", value: "1")
+    try await render(screen.captions)
+    #expect(model.error.isEmpty && model.current == 30)
+  }
+
+  @Test @MainActor func outputControlsPreloadAndPlaybackModeTransitions() async throws {
+    let client = PlaybackClient(address: "http://127.0.0.1:1")
+    var info = SessionInfo()
+    info.duration = 200
+    var clip = Clip()
+    clip.playable = true
+    clip.id = "first"
+    clip.episode = "1"
+    var next = clip
+    next.id = "second"
+    next.episode = "2"
+    for mode in ["one", "shuffle", "loop"] {
+      let current = PlayerModel(client: client, downloads: nil)
+      current.engine = "mpv"
+      current.info = info
+      current.ended = true
+      let warm = PlayerModel(client: client, downloads: nil)
+      warm.engine = "mpv"
+      warm.info = info
+      current.warm = warm
+      current.nextID = next.id
+      let screen = PlayerScreen(
+        client: client, clip: clip, episodes: [clip, next], mode: "auto",
+        model: current, playMode: mode)
+      try await render(screen)
+      if mode == "one" {
+        #expect(!current.ended && current.current == 0)
+      } else {
+        #expect(current.warm == nil && current.nextID.isEmpty)
+      }
+      current.close()
+      warm.close()
+    }
+  }
+#endif
+
+#if os(macOS)
+  @Test @MainActor func outputControlsShowManualSkipWithoutChangingPositionAndRestoreMark()
+    async throws
+  {
+    let client = PlaybackClient(address: "http://127.0.0.1:1")
+    var clip = Clip()
+    clip.id = UUID().uuidString
+    clip.title = "测试"
+    var info = SessionInfo()
+    info.duration = 120
+    info.mode = "direct"
+    info.reason = "原始文件"
+    info.chapters = [
+      .with {
+        $0.seconds = 30
+        $0.title = "正片"
+      }
+    ]
+    info.sidecars = ["字幕.srt"]
+    let model = PlayerModel(client: client, downloads: nil)
+    model.info = info
+    model.engine = "mpv"
+    model.skips.plan = EpisodeSkips(
+      revision: 1, duration: 120,
+      segments: [.init(kind: "recap", start: 0, end: 12, action: "manual")])
+    model.subtitleDelay = 500
+    model.playbackTestMark(clip.id)
+    let screen = PlayerScreen(
+      client: client, clip: clip, episodes: [clip], mode: "auto", model: model,
+      initialMark: model.marks.rows.first)
+    try await render(screen.options)
+    try await render(screen)
+    #expect(model.current == 4 && model.paused)
+    #expect(model.skipMarker?.title == "跳过前情回顾")
+    model.close()
+  }
+
+  extension PlayerModel {
+    fileprivate func playbackTestMark(_ item: String) {
+      var mark = VideoMark()
+      mark.id = UUID().uuidString
+      mark.itemID = item
+      mark.start = 4
+      mark.note = "测试备注"
+      marks.rows = [mark]
+      marks.error = "离线测试"
+      marks.next = "next"
+    }
+  }
+#endif

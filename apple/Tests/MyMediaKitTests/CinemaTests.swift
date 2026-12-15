@@ -128,3 +128,63 @@ import Testing
     try await render(FeatureBanner(store: ShelfStore.shared(client), items: [clip]))
   }
 #endif
+
+@Test @MainActor func appearanceSyncIsOptInAndSurvivesConflicts() async throws {
+  let name = UUID().uuidString
+  let storage = try #require(UserDefaults(suiteName: name))
+  defer { storage.removePersistentDomain(forName: name) }
+  let mac = ThemeStore("nas", storage: storage)
+  await mac.sync { _ in
+    Issue.record("未启用同步时访问了服务器")
+    return ThemeRevision()
+  }
+  var local = mac.settings
+  local.radius = 18
+  local.tint = [0, 0.5, 1]
+  local.layout = "详情"
+  local.sidebar.reverse()
+  local.hidden.insert(.favorites)
+  mac.save(local, enabled: true)
+  await mac.sync { _ in throw URLError(.networkConnectionLost) }
+  let restored = ThemeStore("nas", storage: storage)
+  #expect(restored.enabled && restored.settings == local)
+  #expect(!ThemeStore("different", storage: storage).enabled)
+  var shared = ThemeRevision()
+  await restored.sync { request in
+    if let request {
+      #expect(request.revision == 0)
+      shared = ThemeRevision(revision: 1, settings: request.settings)
+    }
+    return shared
+  }
+  #expect(shared.settings == local)
+  var phone = local
+  phone.layout = "列表"
+  shared = ThemeRevision(revision: 2, settings: phone)
+  local.motion = false
+  restored.save(local, enabled: true)
+  await restored.sync { _ in shared }
+  #expect(restored.remote == shared && restored.settings == local)
+  restored.resolve(useLocal: true)
+  await restored.sync { request in
+    if let request {
+      #expect(request.revision == 2)
+      shared = ThemeRevision(revision: 3, settings: request.settings)
+    }
+    return shared
+  }
+  #expect(shared.settings == local)
+  shared = ThemeRevision(revision: 4, settings: phone)
+  await restored.sync { _ in shared }
+  #expect(restored.settings == phone)
+  #if os(macOS)
+    try await render(ThemeEditor(store: restored))
+  #endif
+}
+
+@Test func rejectsInvalidAppearance() {
+  var phone = AppearanceSettings()
+  phone.radius = -1
+  #expect(!phone.valid)
+  #expect(AppearanceSettings.posterColor(Data()) == nil)
+}

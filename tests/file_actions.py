@@ -24,6 +24,18 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
     with server(root, 1) as api:
         api("Configure", dict(apply=True, serverName="文件操作", cacheGib=1))
 
+        dashboard_url = api.base + "/manage/background"
+
+        def set_limit(slots, revision, cooldown=0, expected=200):
+            data = dict(kind="file", slots=slots, revision=revision, cooldown=cooldown)
+            try:
+                req = Request(dashboard_url, json.dumps(data).encode(), {"Content-Type":"application/json"})
+                result = json.load(urlopen(req))
+                assert expected == 200
+                assert dict(data, revision=revision + 1) in result["limits"]
+            except HTTPError as error:
+                assert error.code == expected
+
         def call(body, suffix="", expected=200):
             req = Request(
                 endpoint + suffix,
@@ -118,7 +130,22 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
                 run(plan, 400)
                 assert src.is_file() and sub.is_file()
                 plan = call(intent)
+            if action == "copy":
+                set_limit(2, 0, expected=400)
+                set_limit(0, 0)
+                set_limit(1, 0, expected=400)
+                run(plan, 400)
+                assert src.is_file()
+                set_limit(1, 1)
             assert run(plan)["completed"] == 3
+            if action == "copy":
+                set_limit(1, 2, cooldown=60)
+                assert not db.execute("SELECT mymedia.work_ready('file')").fetchone()[0]
+                set_limit(1, 3)
+                assert db.execute("SELECT mymedia.work_ready('file')").fetchone()[0]
+            dashboard = json.load(urlopen(api.base + "/manage/background"))
+            assert dashboard["recent"][0]["kind"] == "file"
+            assert dashboard["recent"][0]["status"] == "done"
             run(plan, 400)
             history = json.load(urlopen(endpoint))
             assert history[0]["status"] == "done" and history[0]["count"] == 3

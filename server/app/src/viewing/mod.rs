@@ -105,15 +105,23 @@ pub async fn handle(pool: &db::Db, r: WatchStateRequest) -> Result<WatchStateRes
             if !matches!(r.scope.as_str(), "item" | "season" | "series" | "before") {
                 return Err(invalid("请选择集、季或整剧"));
             }
-            reply.affected=sql_query("INSERT INTO mymedia.resume(watch_key,item_id,started,watched)
-              SELECT DISTINCT ON (mymedia.cut_key(c.library_id,c.path,c.manual_cut)) mymedia.cut_key(c.library_id,c.path,c.manual_cut),c.id,now(),$3
+            if !(0.0..=253402300799.0).contains(&r.offline_started)
+                || (r.offline_started != 0.0 && r.scope != "item")
+            {
+                return Err(invalid("离线标记时间或范围无效"));
+            }
+            reply.affected=sql_query("INSERT INTO mymedia.resume AS prev(watch_key,item_id,started,watched)
+              SELECT DISTINCT ON (mymedia.cut_key(c.library_id,c.path,c.manual_cut)) mymedia.cut_key(c.library_id,c.path,c.manual_cut),c.id,
+                CASE WHEN $4::float8=0 THEN now() ELSE to_timestamp($4) END,$3
               FROM mymedia.catalog c JOIN mymedia.catalog s ON s.library_id=c.library_id AND s.id=$1::uuid
               WHERE NOT c.removed AND NOT s.removed AND c.library_id NOT IN (SELECT id FROM mymedia.library WHERE kind IN ('music','novel','comic')) AND
               (($2='item' AND c.id=s.id) OR (c.series=s.series AND c.year=s.year AND
               ($2='series' OR ($2='season' AND c.season=s.season) OR
                ($2='before' AND (nullif(c.season,'')::int,nullif(c.episode,'')::int)<(nullif(s.season,'')::int,nullif(s.episode,'')::int)))))
-              ON CONFLICT(watch_key) DO UPDATE SET started=now(),updated=now(),watched=excluded.watched,position=0,session=NULL")
-             .bind::<Text,_>(&r.item_id).bind::<Text,_>(&r.scope).bind::<Bool,_>(r.watched)
+              AND to_timestamp($4)<=now()+interval '5 minutes'
+              ON CONFLICT(watch_key) DO UPDATE SET started=excluded.started,updated=now(),watched=excluded.watched,position=0,session=NULL
+              WHERE prev.started<excluded.started")
+             .bind::<Text,_>(&r.item_id).bind::<Text,_>(&r.scope).bind::<Bool,_>(r.watched).bind::<Double,_>(r.offline_started)
              .execute(&mut c).await.map_err(offline)? as u32;
         }
         "remove" => {

@@ -11,7 +11,7 @@ use tokio::{fs, io::AsyncReadExt};
 const MAX_BYTES: u64 = 8 * 1024 * 1024;
 
 // Resolve sibling files on the server. Clients only receive session-local indices.
-pub(super) async fn discover(video: &str) -> Vec<PathBuf> {
+pub(crate) async fn discover(video: &str) -> Vec<PathBuf> {
     let path = Path::new(video);
     let mut result = Vec::new();
     let (Some(parent), Some(stem)) = (path.parent(), path.file_stem().and_then(|v| v.to_str()))

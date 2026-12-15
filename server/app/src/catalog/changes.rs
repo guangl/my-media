@@ -67,6 +67,7 @@ pub async fn read(
             CatalogRequest {
                 item_ids: ids.clone(),
                 skip_stats: true,
+                include_progress: true,
                 ..Default::default()
             },
         )

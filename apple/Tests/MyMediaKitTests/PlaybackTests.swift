@@ -99,13 +99,12 @@ import Testing
     // Wait for a rendered frame and a settled playhead before sending the next command.
     var stable = 0
     for _ in 0..<150 {
-      if let frame = player.frame() {
-        image = frame
-        stable = 1
-      }
+      // A paused seek can publish its only frame before the time-pos event.
+      // Require both a post-command frame and five consecutive position samples.
+      if let frame = player.frame() { image = frame }
       if abs(player.number("time-pos") - target) >= 0.02 {
         stable = 0
-      } else if stable > 0 {
+      } else if image != nil {
         stable += 1
         if stable >= 5 { break }
       }

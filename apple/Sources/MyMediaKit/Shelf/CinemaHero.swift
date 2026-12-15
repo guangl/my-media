@@ -132,6 +132,7 @@ struct CinemaCircle: View {
 }
 
 struct FeatureBanner: View {
+  @Environment(\.cinemaStyle) private var style
   let store: ShelfStore
   let items: [Clip]
   @State private var index = 0
@@ -141,7 +142,8 @@ struct FeatureBanner: View {
   @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
   @Environment(\.scenePhase) private var phase
   private var rotating: Bool {
-    items.count > 1 && !reduced && !voiceOver && !stopped && !adding && phase == .active
+    style.motion && items.count > 1 && !reduced && !voiceOver && !stopped && !adding
+      && phase == .active
   }
   var body: some View {
     if !items.isEmpty {

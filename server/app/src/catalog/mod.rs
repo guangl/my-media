@@ -14,6 +14,7 @@ pub(crate) mod collections;
 pub(crate) mod inventory;
 mod order;
 pub(crate) mod versions;
+pub(crate) mod watch_order;
 
 pub const FIELDS: &[&str] = &[
     "title",

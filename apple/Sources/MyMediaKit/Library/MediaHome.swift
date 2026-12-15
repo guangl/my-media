@@ -138,8 +138,8 @@ struct LocalIndex: View {
   let library: String
   let item: Clip
   let kind: String
-  @State private var units: [Mymedia_V1_ContentUnit] = []
-  @State private var total = 0
+  @State var units: [Mymedia_V1_ContentUnit] = []
+  @State var total = 0
   @State private var loading = false
   @State private var failed = false
 
@@ -191,29 +191,10 @@ struct LocalIndex: View {
   }
 }
 
-struct Thumbnail: View {
-  let client: PlaybackClient
-  let clip: Clip
-  var width = 480
-  var fill = false
-  var body: some View {
-    ZStack {
-      Color.indigo.opacity(0.2)
-      if !clip.thumbnail.isEmpty {
-        let url = URL(string: client.address)?.appending(path: clip.artwork(width: width))
-        AsyncImage(url: url) { image in
-          image.resizable().aspectRatio(contentMode: fill ? .fill : .fit)
-        } placeholder: {
-          Image(systemName: "film")
-        }
-      } else {
-        Image(systemName: "film").font(.title2)
-      }
-    }
-  }
-}
-
 struct ClipDetail: View {
+  @Environment(\.dismiss) private var dismiss
+  @Environment(\.cinemaStyle) private var style
+  @State private var posterAccent: Color?
   @Environment(\.colorScheme) private var scheme
   let client: PlaybackClient
   let library: String
@@ -242,6 +223,7 @@ struct ClipDetail: View {
   private var playbackOptions: some View {
     VStack(alignment: .leading, spacing: 14) {
       Text("播放设置").font(.title2.bold())
+      VersionSelector(client: client, library: library, clip: item, selected: $selected)
       Text(item.technical).foregroundStyle(.secondary)
       Text(URL(fileURLWithPath: item.path).lastPathComponent).font(.caption)
       if let entry = resume.records.first {
@@ -274,6 +256,7 @@ struct ClipDetail: View {
         }
       }
       Button("观看历史 · \(resume.count) 次") { history = true }
+      SourceDeletion(client: client, clip: item, episodes: episodes) { dismiss() }.id(item.id)
       if !message.isEmpty { Text(message).foregroundStyle(.secondary) }
     }.buttonStyle(.borderless)
   }
@@ -304,6 +287,7 @@ struct ClipDetail: View {
               }
               CreditLinks(store: store, item: item)
               ClipInfo(item: item)
+              WorkResources(client: client, clip: item)
             }.frame(maxWidth: .infinity, alignment: .leading)
             playbackOptions.frame(maxWidth: .infinity, alignment: .leading)
           }
@@ -315,7 +299,20 @@ struct ClipDetail: View {
           }
         }.padding(.horizontal, Cinema.inset).padding(.bottom, 32)
       }
-    }.background(Cinema.surface(scheme).ignoresSafeArea())
+    }.background { Wallpaper() }
+      .tint(posterAccent ?? style.accent ?? Cinema.tint(scheme))
+      .task(id: style.posterTint ? item.thumbnail : "") {
+        posterAccent = nil
+        guard style.posterTint, item.thumbnail.hasPrefix("/images/"),
+          let url = URL(string: client.address)?.appending(path: item.artwork(width: 240))
+        else { return }
+        let cached = try? await LibraryMirror.shared?.image(client.address, path: item.thumbnail)
+        if let cached {
+          posterAccent = AppearanceSettings.posterColor(cached)
+        } else if let (data, _) = try? await URLSession.shared.data(from: url), !Task.isCancelled {
+          posterAccent = AppearanceSettings.posterColor(data)
+        }
+      }
       #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.hidden, for: .tabBar)

@@ -1,8 +1,9 @@
+use crate::jobs::background;
 use crate::library::manage;
 use crate::metrics::events;
 use crate::playback::live;
 use crate::{
-    System,
+    System, appearance,
     catalog::{collections, inventory},
     metrics, segments,
 };
@@ -18,6 +19,14 @@ use std::sync::Arc;
 
 pub(super) fn routes(system: Arc<System>) -> Router {
     Router::new()
+        .route(
+            "/manage/background",
+            get(background_tasks).post(update_limit),
+        )
+        .route(
+            "/api/appearance",
+            get(appearance_read).post(appearance_write),
+        )
         .route(
             "/manage/segments/{id}",
             get(segment_list).post(edit_segment),
@@ -225,4 +234,49 @@ async fn edit_segment(
 }
 fn segment_error(e: connectrpc::ConnectError) -> (StatusCode, String) {
     (StatusCode::BAD_REQUEST, e.to_string())
+}
+
+async fn appearance_read(State(s): State<Arc<System>>) -> Result<Response, StatusCode> {
+    appearance_response(&s, None).await
+}
+async fn appearance_write(
+    State(s): State<Arc<System>>,
+    Json(change): Json<appearance::Update>,
+) -> Result<Response, StatusCode> {
+    appearance_response(&s, Some(change)).await
+}
+async fn appearance_response(
+    s: &System,
+    change: Option<appearance::Update>,
+) -> Result<Response, StatusCode> {
+    let mut c = s
+        .conn()
+        .await
+        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+    let result = appearance::load(&mut c, change)
+        .await
+        .map_err(|e| match e {
+            appearance::Failure::Conflict => StatusCode::CONFLICT,
+            appearance::Failure::Invalid => StatusCode::BAD_REQUEST,
+            appearance::Failure::Database => StatusCode::SERVICE_UNAVAILABLE,
+        })?;
+    Ok(([(header::CACHE_CONTROL, "no-store")], Json(result)).into_response())
+}
+
+async fn background_tasks(
+    State(s): State<Arc<System>>,
+) -> Result<Json<Value>, (StatusCode, String)> {
+    background::dashboard(&mut s.conn().await.map_err(segment_error)?, None)
+        .await
+        .map(Json)
+        .map_err(segment_error)
+}
+async fn update_limit(
+    State(s): State<Arc<System>>,
+    Json(policy): Json<background::Policy>,
+) -> Result<Json<Value>, (StatusCode, String)> {
+    background::dashboard(&mut s.conn().await.map_err(segment_error)?, Some(policy))
+        .await
+        .map(Json)
+        .map_err(segment_error)
 }

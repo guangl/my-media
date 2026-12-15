@@ -1,0 +1,126 @@
+import SwiftUI
+import UniformTypeIdentifiers
+
+struct ThemeEditor: View {
+  let store: ThemeStore
+  @State private var draft: AppearanceSettings
+  @State private var sync: Bool
+  @State private var picking = false
+  @State private var issue = ""
+  @Environment(\.self) private var environment
+  @Environment(\.dismiss) private var dismiss
+
+  init(store: ThemeStore) {
+    self.store = store
+    _draft = State(initialValue: store.settings)
+    _sync = State(initialValue: store.enabled)
+  }
+
+  var body: some View {
+    NavigationStack {
+      Form {
+        Section("配色与背景") {
+          Picker("外观", selection: $draft.appearance) {
+            ForEach(CinemaAppearance.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+          }
+          ColorPicker(
+            "主题色",
+            selection: Binding(
+              get: { draft.accent ?? Cinema.accent },
+              set: {
+                let color = $0.resolve(in: environment)
+                draft.tint = [Double(color.red), Double(color.green), Double(color.blue)].map {
+                  min(1, max(0, $0))
+                }
+              }), supportsOpacity: false)
+          Toggle("详情页从海报提取主题色", isOn: $draft.posterTint)
+          Button("选取背景图") { picking = true }
+          if draft.wallpaper != nil {
+            Wallpaper().environment(\.cinemaStyle, draft).frame(height: 110).clipped()
+            Slider(value: $draft.blur, in: 0...30) { Text("模糊程度") }
+            Button("移除背景图") { draft.wallpaper = nil }
+          }
+          if !issue.isEmpty { Text(issue) }
+        }
+        typography
+        syncSection
+        Button("恢复默认外观") { draft = AppearanceSettings() }
+      }.formStyle(.grouped).navigationTitle("外观与主题")
+        .toolbar {
+          ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
+          ToolbarItem(placement: .confirmationAction) {
+            Button("保存") {
+              store.save(draft, enabled: sync)
+              if sync { Task { await store.sync() } }
+              dismiss()
+            }.disabled(store.busy || (sync && store.remote != nil))
+          }
+        }
+        .fileImporter(isPresented: $picking, allowedContentTypes: [.image]) { result in
+          do {
+            draft.wallpaper = try AppearanceSettings.compress(result.get())
+            issue = ""
+          } catch { issue = "无法读取图片或压缩后超过 700 KB，请换一张图片。" }
+        }
+    }.frame(minWidth: 320, minHeight: 440)
+  }
+
+  @ViewBuilder private var typography: some View {
+    Section("文字与海报") {
+      Picker("字体", selection: $draft.font) {
+        ForEach(["系统", "衬线", "圆体", "等宽"], id: \.self) { Text($0).tag($0) }
+      }
+      Stepper("正文字号 \(draft.size)", value: $draft.size, in: 12...24)
+      Picker("片库布局", selection: $draft.layout) {
+        ForEach(["网格", "列表", "详情"], id: \.self) { Text($0).tag($0) }
+      }
+      Stepper("海报圆角 \(draft.radius)", value: $draft.radius, in: 0...32)
+      Stepper("海报间距 \(draft.spacing)", value: $draft.spacing, in: 4...36)
+      Toggle("过渡动画与自动轮播", isOn: $draft.motion)
+    }
+    #if os(macOS)
+      Section("侧边栏 · 拖动排序") {
+        ForEach(draft.sidebar, id: \.self) { item in
+          Toggle(
+            item.rawValue,
+            isOn: Binding(
+              get: { !draft.hidden.contains(item) },
+              set: { if $0 { draft.hidden.remove(item) } else { draft.hidden.insert(item) } }))
+        }.onMove { source, destination in
+          draft.sidebar.move(fromOffsets: source, toOffset: destination)
+        }
+      }
+    #endif
+  }
+
+  private var syncSection: some View {
+    Section {
+      Toggle("通过 NAS 同步外观", isOn: $sync)
+      if !store.status.isEmpty { Text(store.status).foregroundStyle(.secondary) }
+      if sync, store.remote != nil {
+        Button("采用 NAS 外观") {
+          store.resolve(useLocal: false)
+          draft = store.settings
+        }
+        Button("保留本机外观并上传") { store.resolve(useLocal: true) }
+      }
+    } footer: {
+      Text("启用后，背景图与外观设置会保存在此服务器，其他可访问服务器的设备也能读取。首页栏目和单库海报设置仍由本机保存。")
+    }
+  }
+}
+
+struct Wallpaper: View {
+  @Environment(\.cinemaStyle) private var style
+  @Environment(\.colorScheme) private var scheme
+  @State private var image: CGImage?
+  var body: some View {
+    Cinema.surface(scheme).overlay {
+      if let image {
+        Image(decorative: image, scale: 1).resizable().scaledToFill().blur(radius: style.blur)
+          .opacity(0.27)
+      }
+    }.clipped().ignoresSafeArea()
+      .task(id: style.wallpaper) { image = style.wallpaper.flatMap(MirrorImage.decode) }
+  }
+}

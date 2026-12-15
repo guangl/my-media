@@ -1,3 +1,4 @@
+use super::discs;
 use regex::Regex;
 use std::path::Path;
 use std::sync::LazyLock;
@@ -18,6 +19,9 @@ static TAG: LazyLock<Regex> = LazyLock::new(|| {
 static GROUP: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\[[^]]+\]\s*").unwrap());
 
 pub(super) fn identify(path: &Path, root: &Path, kind: &str) -> (String, String, String, String) {
+    if let Some(disc) = discs::chapter(path) {
+        return disc;
+    }
     let stem = path.file_stem().unwrap_or_default().to_string_lossy();
     let mut title = GROUP.replace(&stem, "").to_string();
     let mut season = String::new();

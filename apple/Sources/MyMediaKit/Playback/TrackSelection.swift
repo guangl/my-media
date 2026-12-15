@@ -1,7 +1,7 @@
 import AVFoundation
 
 extension PlayerModel {
-  var subtitleTime: Double { current - Double(subtitleDelay) / 1000 }
+  var subtitleTime: Double { (current - Double(subtitleDelay) / 1000) * captionRate }
 
   func adjustDelay(_ key: String, milliseconds: Int) {
     #if os(macOS)
@@ -9,7 +9,16 @@ extension PlayerModel {
     #endif
   }
 
+  func selectTrack(_ kind: String, value: String) {
+    if let info {
+      trackPreferences?.remember(kind, value: value, info: info, offline: offline != nil)
+    }
+    endPreload()
+    track(kind, value: value)
+  }
+
   func track(_ kind: String, value: String) {
+    if kind == "sid" { importedCaptions = nil }
     if kind == "sid", externalSubtitle(value) {
       subtitle = value
       #if os(macOS)

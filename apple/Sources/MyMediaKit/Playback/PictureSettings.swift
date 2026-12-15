@@ -1,0 +1,139 @@
+import AVKit
+import SwiftUI
+
+extension PlayerScreen {
+  @ViewBuilder var videoSurface: some View {
+    ZStack {
+      Color.clear
+      if player.engine == "apple" {
+        #if os(iOS)
+          InlinePlayer(model: player).id(revision).allowsHitTesting(false)
+        #else
+          VideoPlayer(player: player.native).allowsHitTesting(false)
+        #endif
+      }
+      #if os(macOS)
+        if let image = player.image {
+          Image(decorative: image, scale: 1).allowedDynamicRange(.high).resizable().scaledToFit()
+        }
+      #endif
+    }
+  }
+}
+
+struct PictureSettings: Equatable {
+  var fill = false
+  var automaticCrop = false
+  var angle = 0
+  var zoom = 1.0
+  var horizontal = 0.0
+  var vertical = 0.0
+  var brightness = 0.0
+  var saturation = 1.0
+  var contrast = 1.0
+
+  func scale(view: CGSize, video: CGSize) -> CGFloat {
+    guard view.width > 0, view.height > 0, video.width > 0, video.height > 0 else { return zoom }
+    let landscape = angle % 180 == 0
+    let width = view.width / (landscape ? video.width : video.height)
+    let height = view.height / (landscape ? video.height : video.width)
+    let original = min(view.width / video.width, view.height / video.height)
+    return zoom * (fill ? max(width, height) : min(width, height)) / original
+  }
+}
+
+struct PictureEffect: ViewModifier {
+  let settings: PictureSettings
+  let player: PlayerModel
+
+  private var videoSize: CGSize {
+    #if os(macOS)
+      if let image = player.image { return CGSize(width: image.width, height: image.height) }
+    #endif
+    return player.native.currentItem?.presentationSize ?? .zero
+  }
+
+  func body(content: Content) -> some View {
+    GeometryReader { proxy in
+      content.frame(width: proxy.size.width, height: proxy.size.height)
+        .rotationEffect(.degrees(Double(settings.angle)))
+        .scaleEffect(settings.scale(view: proxy.size, video: videoSize))
+        .offset(x: settings.horizontal * proxy.size.width, y: settings.vertical * proxy.size.height)
+        .brightness(settings.brightness)
+        .contrast(settings.contrast)
+        .saturation(settings.saturation)
+    }.clipped()
+  }
+}
+
+struct PictureControls: View {
+  @Binding var settings: PictureSettings
+  @AppStorage("pictureExpanded") private var expanded = false
+  let player: PlayerModel
+
+  var body: some View {
+    Section {
+      DisclosureGroup("画面调整", isExpanded: $expanded) {
+        Toggle("填充屏幕", isOn: $settings.fill)
+        if player.engine == "mpv" {
+          Toggle("自动裁剪黑边", isOn: $settings.automaticCrop)
+        }
+        Picker("旋转", selection: $settings.angle) {
+          ForEach([0, 90, 180, 270], id: \.self) { Text("\($0)°") }
+        }
+        adjust("缩放", $settings.zoom, 0.5...3)
+        adjust("水平移动", $settings.horizontal, -0.5...0.5)
+        adjust("垂直移动", $settings.vertical, -0.5...0.5)
+        adjust("亮度", $settings.brightness, -0.5...0.5)
+        adjust("对比度", $settings.contrast, 0.5...2)
+        adjust("饱和度", $settings.saturation, 0...2)
+        Button("恢复原始画面") { settings = PictureSettings() }
+      }
+    }
+  }
+
+  private func adjust(_ title: String, _ value: Binding<Double>, _ range: ClosedRange<Double>)
+    -> some View
+  {
+    LabeledContent(title) {
+      Slider(value: value, in: range)
+      Text(value.wrappedValue.formatted(.percent.precision(.fractionLength(0))))
+        .monospacedDigit().frame(minWidth: 55)
+    }
+  }
+}
+
+struct PlaybackMetrics: View {
+  let player: PlayerModel
+  let info: SessionInfo
+
+  var body: some View {
+    if info.fps > 0 { Text(String(format: "片源 %.2f fps", info.fps)) }
+    #if os(macOS)
+      if let mpv = player.mpv {
+        TimelineView(.periodic(from: .now, by: 1)) { _ in
+          VStack(alignment: .leading) {
+            if let decoder = mpv.text("video-codec") { Text("解码器　" + decoder) }
+            if let hardware = mpv.text("hwdec-current") {
+              Text(hardware == "no" ? "软件解码" : "硬件解码　" + hardware)
+            }
+            let dropped = mpv.number("frame-drop-count")
+            if dropped >= 0 { Text("显示丢帧　\(Int(dropped))") }
+            if let channels = mpv.text("audio-out-params/hr-channels"),
+              let rate = mpv.text("audio-out-params/samplerate")
+            {
+              let format = mpv.text("audio-out-params/format") ?? ""
+              Text("音频输出　\(channels) · \(rate) Hz · \(format)")
+            }
+          }
+        }
+      }
+    #else
+      let audio = AVAudioSession.sharedInstance()
+      let output = audio.currentRoute.outputs.map(\.portName).joined(separator: "、")
+      if !output.isEmpty {
+        Text("音频输出　\(output) · \(audio.outputNumberOfChannels) 声道 · \(Int(audio.sampleRate)) Hz")
+      }
+    #endif
+  }
+}

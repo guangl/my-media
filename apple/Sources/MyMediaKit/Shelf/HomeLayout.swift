@@ -52,16 +52,11 @@ struct HomeRow: Identifiable, Codable, Equatable {
 
 struct HomeLayout: View {
   @Binding var rows: [HomeRow]
-  @AppStorage("cinemaAppearance") private var appearance = CinemaAppearance.dark
   var playlists: [Playlist] = []
   @Environment(\.dismiss) private var dismiss
   var body: some View {
     NavigationStack {
       List {
-        Picker("外观", selection: $appearance) {
-          ForEach(CinemaAppearance.allCases, id: \.self) { value in Text(value.rawValue).tag(value)
-          }
-        }
         ForEach($rows) { $row in
           DisclosureGroup {
             Toggle("显示", isOn: $row.enabled)
@@ -93,6 +88,7 @@ struct HomeLayout: View {
 }
 
 struct HomeCards: View {
+  @Environment(\.cinemaStyle) private var style
   let row: HomeRow
   let store: ShelfStore
   let items: [Clip]
@@ -107,10 +103,14 @@ struct HomeCards: View {
     if row.id == .featured {
       FeatureBanner(store: store, items: items)
     } else if row.grid {
-      LazyVGrid(columns: [GridItem(.adaptive(minimum: 140), spacing: 14)], spacing: 20) { cards }
+      LazyVGrid(
+        columns: [GridItem(.adaptive(minimum: 140), spacing: CGFloat(style.spacing))], spacing: 20
+      ) { cards }
     } else {
-      ScrollView(.horizontal) { LazyHStack(alignment: .top, spacing: 14) { cards } }
-        .scrollIndicators(.hidden)
+      ScrollView(.horizontal) {
+        LazyHStack(alignment: .top, spacing: CGFloat(style.spacing)) { cards }
+      }
+      .scrollIndicators(.hidden)
     }
   }
   private var cards: some View {
@@ -138,6 +138,7 @@ struct HomeCards: View {
 }
 
 struct HomeTile: View {
+  @Environment(\.cinemaStyle) private var style
   let item: Clip
   let client: PlaybackClient
   let resume: Bool
@@ -172,7 +173,7 @@ struct HomeTile: View {
             ProgressView(value: fraction).tint(Cinema.accent).accessibilityLabel("观看进度")
           }
         }
-      }.clipShape(.rect(cornerRadius: 12))
+      }.clipShape(.rect(cornerRadius: CGFloat(style.radius)))
       Text(item.title.isEmpty ? item.display : item.title).font(.headline).lineLimit(2)
       if !caption.isEmpty {
         Text(caption).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)

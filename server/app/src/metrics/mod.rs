@@ -9,6 +9,9 @@ pub(crate) mod events;
 
 pub static STARTED: std::sync::LazyLock<chrono::DateTime<chrono::Utc>> =
     std::sync::LazyLock::new(chrono::Utc::now);
+pub(crate) static RPC: AtomicU64 = AtomicU64::new(0);
+pub(crate) static RPC_US: AtomicU64 = AtomicU64::new(0);
+pub(crate) static MEDIA_BYTES: AtomicU64 = AtomicU64::new(0);
 pub static PROBES: AtomicU64 = AtomicU64::new(0);
 pub static INGESTED: AtomicU64 = AtomicU64::new(0);
 pub static SQL: AtomicU64 = AtomicU64::new(0);
@@ -25,6 +28,9 @@ pub fn instrument(e: InstrumentationEvent<'_>) {
 pub async fn render() -> String {
     let mut out = String::new();
     for (name, v) in [
+        ("rpc_requests", &RPC),
+        ("rpc_headers_microseconds", &RPC_US),
+        ("playback_bytes", &MEDIA_BYTES),
         ("sql_queries", &SQL),
         ("search_rebuilds", &crate::search::COMPLETED),
         ("indexed_searches", &crate::search::QUERIES),

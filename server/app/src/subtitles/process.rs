@@ -1,0 +1,347 @@
+use super::{
+    Task, Work, providers, setting,
+    srt::{self, Cue},
+};
+use crate::{db, metrics, playback::downloads, scanner};
+use diesel::{sql_query, sql_types::Text};
+use diesel_async::RunQueryDsl;
+use serde_json::Value;
+use std::{io::Write, path::Path, process::Stdio};
+use tokio::{io::AsyncReadExt, process::Command};
+
+fn tool(name: &str) -> Command {
+    let mut cmd = Command::new(name);
+    cmd.kill_on_drop(true)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    cmd
+}
+
+fn ffmpeg(path: &Path) -> Command {
+    let mut cmd = tool("ffmpeg");
+    cmd.args([
+        "-nostdin",
+        "-v",
+        "error",
+        "-threads",
+        "1",
+        "-filter_threads",
+        "1",
+        "-protocol_whitelist",
+        "file",
+    ]);
+    match path
+        .extension()
+        .and_then(|v| v.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "srt" => {
+            cmd.args(["-f", "srt"]);
+        }
+        "vtt" => {
+            cmd.args(["-f", "webvtt"]);
+        }
+        "ass" | "ssa" => {
+            cmd.args(["-f", "ass"]);
+        }
+        _ => {}
+    }
+    cmd.arg("-i").arg(path);
+    cmd
+}
+
+async fn output(mut cmd: Command, limit: u64) -> Work<Vec<u8>> {
+    let _guard = metrics::Counter::enter(&metrics::CHILDREN);
+    let bad = "媒体解码失败";
+    let mut child = cmd.stdout(Stdio::piped()).spawn().map_err(|_| bad)?;
+    let mut bytes = Vec::new();
+    child
+        .stdout
+        .take()
+        .ok_or(bad)?
+        .take(limit + 1)
+        .read_to_end(&mut bytes)
+        .await
+        .map_err(|_| bad)?;
+    if bytes.len() as u64 > limit || !child.wait().await.is_ok_and(|s| s.success()) {
+        return Err(bad);
+    }
+    Ok(bytes)
+}
+
+async fn existing(path: &Path, index: usize) -> Work<Vec<Cue>> {
+    let mut cmd = ffmpeg(path);
+    cmd.args(["-map", &format!("0:s:{index}"), "-f", "srt", "pipe:1"]);
+    srt::parse(&output(cmd, 4 * 1024 * 1024).await?)
+}
+
+async fn audio_offset(path: &Path, cues: &[Cue]) -> Work<i64> {
+    let mut cmd = ffmpeg(path);
+    cmd.args([
+        "-map", "0:a:0", "-t", "300", "-ar", "8000", "-ac", "1", "-f", "s16le", "pipe:1",
+    ]);
+    let pcm = output(cmd, 300 * 16000 + 32768).await?;
+    Ok(srt::align(cues, &pcm))
+}
+
+async fn transcribe(path: &Path) -> Work<Vec<Cue>> {
+    let model = setting("MYMEDIA_WHISPER_MODEL").ok_or("没有文字字幕，请配置本地 Whisper 模型")?;
+    let temp = tempfile::tempdir_in(db::data()).map_err(|_| "无法创建转写临时目录")?;
+    let wav = temp.path().join("audio.wav");
+    let _guard = metrics::Counter::enter(&metrics::CHILDREN);
+    if !ffmpeg(path)
+        .args([
+            "-map",
+            "0:a:0",
+            "-ac",
+            "1",
+            "-ar",
+            "16000",
+            "-t",
+            "21600",
+            "-c:a",
+            "pcm_s16le",
+        ])
+        .arg(&wav)
+        .status()
+        .await
+        .is_ok_and(|s| s.success())
+    {
+        return Err("无法提取转写音轨");
+    }
+    if !tool("whisper-cli")
+        .args(["-m", &model, "-t", "2", "-l", "auto", "-osrt", "-of"])
+        .arg(temp.path().join("transcript"))
+        .arg("-f")
+        .arg(wav)
+        .status()
+        .await
+        .is_ok_and(|s| s.success())
+    {
+        return Err("本地转写失败，请检查 whisper-cli 和模型");
+    }
+    srt::parse(&providers::local(&temp.path().join("transcript.srt")).await?)
+}
+
+async fn produce(pool: &db::Db, t: &Task) -> Work<(String, String)> {
+    let path = Path::new(&t.path);
+    t.stage(pool, "查找同名中文字幕").await?;
+    let (cues, source) = if let Some(cues) = providers::search(path).await? {
+        (cues, "同名中文字幕")
+    } else {
+        t.stage(pool, "检查外语字幕").await?;
+        let mut tracks = None;
+        for sidecar in downloads::discover(&t.path).await {
+            if !t.valid() {
+                return Err("文件已变化");
+            }
+            let Some(suffix) = sidecar
+                .file_name()
+                .and_then(|n| n.to_str())
+                .and_then(|n| n.strip_prefix(path.file_stem()?.to_str()?))
+            else {
+                continue;
+            };
+            if !suffix.to_lowercase().split(['.', '-', '_']).any(|s| {
+                matches!(
+                    s,
+                    "en" | "eng" | "ja" | "jpn" | "ko" | "kor" | "fr" | "de" | "es" | "ru"
+                )
+            }) || !sidecar.canonicalize().is_ok_and(|p| p == sidecar)
+            {
+                continue;
+            }
+            if let Ok(cues) = existing(&sidecar, 0).await {
+                tracks = Some(cues);
+                break;
+            }
+        }
+        if tracks.is_none() {
+            let probe = scanner::probe::inspect(&t.path)
+                .await
+                .ok_or("轨道探测失败")?;
+            let info: Value = serde_json::from_slice(&probe.stdout).map_err(|_| "轨道信息异常")?;
+            for (index, stream) in info["streams"]
+                .as_array()
+                .ok_or("轨道信息异常")?
+                .iter()
+                .filter(|s| s["codec_type"] == "subtitle")
+                .enumerate()
+                .take(32)
+            {
+                if matches!(
+                    stream["codec_name"].as_str(),
+                    Some("subrip" | "ass" | "ssa" | "mov_text" | "webvtt" | "text")
+                ) && let Ok(cues) = existing(path, index).await
+                {
+                    tracks = Some(cues);
+                    break;
+                }
+            }
+        }
+        let (mut cues, source) = if let Some(cues) = tracks {
+            (cues, "字幕翻译")
+        } else {
+            t.stage(pool, "本地音轨转写").await?;
+            (transcribe(path).await?, "转写翻译")
+        };
+        if !t.valid() {
+            return Err("文件已变化");
+        }
+        t.stage(pool, "翻译字幕").await?;
+        providers::translate(&mut cues).await?;
+        (cues, source)
+    };
+    t.stage(pool, "校时与质量检查").await?;
+    let offset = if source == "同名中文字幕" {
+        audio_offset(path, &cues).await?
+    } else {
+        0
+    };
+    let content = srt::render(&cues, t.duration, offset)?;
+    Ok((
+        content,
+        format!("{source} · {} 条 · 偏移 {offset} 毫秒", cues.len()),
+    ))
+}
+
+// A sidecar named "Film.mymedia.zh.srt" belongs to the longest matching
+// stem and would also attach to every same-stem video in this directory.
+async fn ensure_unique(path: &Path, target: &Path) -> Work<()> {
+    let bad = "目录变化或同名视频使外挂归属不明确，请人工核查";
+    let name = target.file_name().and_then(|s| s.to_str()).ok_or(bad)?;
+    let stem = path.file_stem().and_then(|s| s.to_str()).ok_or(bad)?;
+    let mut files = tokio::fs::read_dir(path.parent().ok_or(bad)?)
+        .await
+        .map_err(|_| bad)?;
+    while let Some(file) = files.next_entry().await.map_err(|_| bad)? {
+        let other = file.path();
+        if other != path
+            && other
+                .extension()
+                .and_then(|s| s.to_str())
+                .is_some_and(|ext| scanner::video_extension(&ext.to_ascii_lowercase()))
+            && let Some(candidate) = other.file_stem().and_then(|s| s.to_str())
+            && candidate.len() >= stem.len()
+            && name
+                .strip_prefix(candidate)
+                .is_some_and(|tail| tail.starts_with('.'))
+        {
+            return Err(bad);
+        }
+    }
+    Ok(())
+}
+
+pub(super) async fn run(pool: &db::Db, t: &Task) -> Work<String> {
+    if !t.valid() {
+        return Err("文件已变化、状态不符或超过 6 小时");
+    }
+    let path = Path::new(&t.path);
+    if t.review {
+        return review(pool, t).await;
+    }
+    let target = path.with_extension("mymedia.zh.srt");
+    ensure_unique(path, &target).await?;
+    let db_error = "更新字幕索引失败";
+    let mut message = String::from("恢复已写入的字幕");
+    if target.symlink_metadata().is_ok() {
+        let digest = t.digest.as_deref().ok_or("已存在独立外挂，不会覆盖")?;
+        if blake3::hash(&providers::local(&target).await?)
+            .to_hex()
+            .as_str()
+            != digest
+        {
+            return Err("外挂文件已被替换，请人工核实");
+        }
+    } else {
+        let (content, detail) = produce(pool, t).await?;
+        message = detail;
+        let digest = blake3::hash(content.as_bytes()).to_hex().to_string();
+        let n=sql_query("UPDATE mymedia.subtitle_job j SET stage='写入独立外挂',digest=$2,updated=now()
+            FROM mymedia.review_file f WHERE j.lease=$1::uuid AND j.item_id=f.id AND j.version=f.fingerprint AND f.path=$3
+            AND f.media_info->>'captionReview'='missing' AND coalesce(f.media_info->>'sidecar','no')='no'
+            AND coalesce(f.media_info->>'chinese','')<>'yes'")
+            .bind::<Text,_>(&t.lease).bind::<Text,_>(digest).bind::<Text,_>(&t.path)
+            .execute(&mut db::connection(pool).await.map_err(|_|db_error)?).await.map_err(|_|db_error)?;
+        if n != 1 || !t.valid() {
+            return Err("文件或核查状态变化，已停止写入");
+        }
+        ensure_unique(path, &target).await?;
+        let bad = "无法写入独立外挂，请检查媒体目录写权限或文件冲突";
+        let mut staged =
+            tempfile::NamedTempFile::new_in(path.parent().ok_or(bad)?).map_err(|_| bad)?;
+        staged.write_all(content.as_bytes()).map_err(|_| bad)?;
+        staged.as_file().sync_all().map_err(|_| bad)?;
+        if !t.valid() {
+            return Err("写入前文件已变化");
+        }
+        staged.persist_noclobber(&target).map_err(|_| bad)?;
+    }
+    if !t.valid() || !downloads::discover(&t.path).await.contains(&target) {
+        return Err("外挂已保存，未能匹配本片，请人工复核");
+    }
+    let n=sql_query("UPDATE mymedia.catalog f SET revision=revision+1,claim=NULL,claimed_until=NULL,
+        media_info=media_info||jsonb_build_object('sidecar','yes')
+        FROM mymedia.subtitle_job j WHERE j.lease=$1::uuid AND f.id=j.item_id AND f.fingerprint=j.version AND f.path=$2 AND NOT f.removed")
+        .bind::<Text,_>(&t.lease).bind::<Text,_>(&t.path).execute(&mut db::connection(pool).await.map_err(|_|db_error)?).await.map_err(|_|db_error)?;
+    if n != 1 {
+        return Err("数据库版本变化，请重扫字幕");
+    }
+    Ok(message)
+}
+
+// Lettering, opening credits and Japanese kanji can all look like Chinese.
+// Store only hit times and leave the authoritative review to the viewer.
+async fn review(pool: &db::Db, t: &Task) -> Work<String> {
+    let temp = tempfile::tempdir_in(db::data()).map_err(|_| "无法创建抽帧目录")?;
+    let image = temp.path().join("frame.png");
+    let mut hits = Vec::new();
+    for i in 1..=6 {
+        t.stage(pool, &format!("画面核查 {i}/6")).await?;
+        if !t.valid() {
+            return Err("抽帧前版本已变化");
+        }
+        let time = t.duration * f64::from(i) / 7.;
+        let _guard = metrics::Counter::enter(&metrics::CHILDREN);
+        let mut capture = tool("ffmpeg");
+        capture.args(["-nostdin","-v","error","-y","-threads","1","-filter_threads","1","-protocol_whitelist","file"])
+          .args(["-ss",&time.to_string(),"-i",&t.path,"-map","0:V:0","-frames:v","1"])
+          .args(["-vf","crop=iw:ih/3:0:ih-oh,scale=1280:400:force_original_aspect_ratio=decrease,format=gray","-threads","1"])
+          .arg(&image);
+        if !capture.status().await.is_ok_and(|s| s.success()) {
+            return Err("无法抽取视频帧");
+        }
+        drop(_guard);
+        let mut ocr = tool("tesseract");
+        ocr.env("OMP_THREAD_LIMIT", "1").arg(&image).args([
+            "stdout",
+            "-l",
+            "chi_sim+chi_tra",
+            "--psm",
+            "6",
+        ]);
+        let bytes = output(ocr, 65536)
+            .await
+            .map_err(|_| "请检查 Tesseract 和简繁中文模型")?;
+        if String::from_utf8_lossy(&bytes)
+            .chars()
+            .filter(|ch| ('\u{3400}'..='\u{9fff}').contains(ch))
+            .count()
+            >= 3
+        {
+            hits.push(format!("{time:.1} 秒"));
+        }
+        tokio::fs::remove_file(&image)
+            .await
+            .map_err(|_| "抽帧异常，请重试")?;
+    }
+    if hits.is_empty() {
+        Ok("抽样未发现明显汉字，仍需人工核查画面".into())
+    } else {
+        Ok(format!("疑似汉字，需人工核查硬字幕 · {}", hits.join("、")))
+    }
+}

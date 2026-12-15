@@ -3,7 +3,7 @@ use crate::{
     db::{Result, invalid, offline},
     metrics,
     mymedia::v1::{Chapter, PlaybackRequest, PlaybackResponse},
-    scanner,
+    scanner::{self, discs},
     viewing::Data,
 };
 use axum::{
@@ -38,12 +38,13 @@ use tokio::{
 use tokio_stream::StreamExt;
 use tokio_util::io::ReaderStream;
 
-mod downloads;
+pub(crate) mod downloads;
 pub(crate) mod live;
 pub(crate) mod matroska;
 mod subtitles;
 
 struct Session {
+    disc: Option<discs::Extent>,
     id: String,
     path: String,
     fp: String,
@@ -72,7 +73,13 @@ impl Session {
         if absolute {
             cmd.args(["-copyts", "-start_at_zero"]);
         }
-        cmd.args(["-ss", &time.to_string(), "-i", &self.path]);
+        let source = self.disc.map(|part| part.input(&self.path));
+        cmd.args([
+            "-ss",
+            &time.to_string(),
+            "-i",
+            source.as_deref().unwrap_or(&self.path),
+        ]);
         None
     }
     fn feed(&self, child: &mut tokio::process::Child, slice: Option<matroska::Slice>) {
@@ -135,7 +142,7 @@ fn number(v: &Value) -> f64 {
 }
 fn process(tool: &str) -> Command {
     let mut cmd = Command::new(tool);
-    cmd.args(["-v", "error", "-protocol_whitelist", "file,pipe"])
+    cmd.args(["-v", "error", "-protocol_whitelist", "file,pipe,subfile"])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -144,7 +151,7 @@ fn process(tool: &str) -> Command {
 }
 async fn inspect(path: &str) -> Result<Value> {
     let _guard = metrics::Counter::enter(&metrics::CHILDREN);
-    let out=tokio::time::timeout(Duration::from_secs(12),process("ffprobe").args(["-show_entries","format=start_time,duration,bit_rate:stream=codec_type,codec_name,avg_frame_rate,width,height:stream_tags=language:chapter=start_time:chapter_tags=title","-of","json","-i",path]).output()).await;
+    let out=tokio::time::timeout(Duration::from_secs(12),process("ffprobe").args(["-show_entries","format=start_time,duration,bit_rate:stream=codec_type,codec_name,avg_frame_rate,width,height,channels,sample_rate,bit_rate:stream_tags=language,title:stream_disposition=comment,hearing_impaired:chapter=start_time:chapter_tags=title","-of","json","-i",path]).output()).await;
     if let Ok(Ok(v)) = out
         && v.status.success()
     {
@@ -228,7 +235,18 @@ pub async fn start(pool: &db::Db, r: PlaybackRequest, client: String) -> Result<
     if !now_valid(&path, &fp) {
         return Err(invalid("文件已变化，请重新扫描"));
     }
-    let info = inspect(&path).await?;
+    let disc = if discs::image(&path) {
+        Some(
+            discs::title(&path)
+                .await
+                .ok_or_else(|| invalid("无法识别原盘主视频"))?,
+        )
+    } else {
+        None
+    };
+    let input = disc.map(|part| part.input(&path));
+    let source = input.as_deref().unwrap_or(&path);
+    let info = inspect(source).await?;
     let streams = info["streams"]
         .as_array()
         .ok_or_else(|| invalid("没有媒体轨道"))?;
@@ -276,7 +294,7 @@ pub async fn start(pool: &db::Db, r: PlaybackRequest, client: String) -> Result<
     } else {
         tokio::time::timeout(
             Duration::from_secs(90),
-            boundaries(&fp, &path, duration, number(&info["format"]["start_time"])),
+            boundaries(&fp, source, duration, number(&info["format"]["start_time"])),
         )
         .await
         .map_err(|_| invalid("建立索引超时"))??
@@ -302,6 +320,7 @@ pub async fn start(pool: &db::Db, r: PlaybackRequest, client: String) -> Result<
         .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
         .collect();
     let session = Session {
+        disc,
         sidecars,
         id: id.clone(),
         path,
@@ -350,7 +369,11 @@ pub async fn start(pool: &db::Db, r: PlaybackRequest, client: String) -> Result<
         session: id,
         url,
         mode: mode.into(),
-        reason: reason.into(),
+        reason: if disc.is_some() {
+            format!("ISO 主视频 · {reason}")
+        } else {
+            reason.into()
+        },
         duration,
         position: number(&v["position"]).min(duration),
         speed: v["speed"].as_f64().unwrap_or(1.),
@@ -361,12 +384,39 @@ pub async fn start(pool: &db::Db, r: PlaybackRequest, client: String) -> Result<
         tracks: streams
             .iter()
             .map(|s| {
-                format!(
+                let mut label = format!(
                     "{} · {} {}",
                     s["codec_type"].as_str().unwrap_or(""),
                     codec(s),
                     s["tags"]["language"].as_str().unwrap_or("")
-                )
+                );
+                if matches!(s["codec_type"].as_str(), Some("audio" | "subtitle")) {
+                    if let Some(title) =
+                        s["tags"]["title"].as_str().filter(|v| !v.trim().is_empty())
+                    {
+                        label.push_str(" · ");
+                        label.extend(title.chars().filter(|c| !c.is_control()).take(128));
+                    }
+                    for (flag, name) in [
+                        ("comment", " · commentary"),
+                        ("hearing_impaired", " · hearing impaired"),
+                    ] {
+                        if s["disposition"][flag] == 1 {
+                            label.push_str(name);
+                        }
+                    }
+                    for (key, unit, scale) in [
+                        ("channels", "ch", 1.),
+                        ("sample_rate", "Hz", 1.),
+                        ("bit_rate", "kbps", 1000.),
+                    ] {
+                        let value = number(&s[key]) / scale;
+                        if value > 0. {
+                            label.push_str(&format!(" · {value:.0}{unit}"));
+                        }
+                    }
+                }
+                label
             })
             .collect(),
         chapters: info["chapters"]
@@ -455,7 +505,17 @@ async fn original(s: &Session, req: Request) -> Http {
     if !s.fp.starts_with(&format!("{}:", scanner::version(&m))) {
         return Err(StatusCode::GONE);
     }
-    let size = m.len();
+    let (offset, size) = s
+        .disc
+        .map_or((0, m.len()), |part| (part.start, part.length));
+    if offset + size > m.len() {
+        return Err(StatusCode::GONE);
+    }
+    if offset != 0 {
+        f.seek(std::io::SeekFrom::Start(offset))
+            .await
+            .map_err(|_| StatusCode::GONE)?;
+    }
     let etag = format!("\"{}\"", blake3::hash(s.fp.as_bytes()).to_hex());
     if let Some(expected) = req.headers().get(header::IF_MATCH)
         && expected != "*"
@@ -487,7 +547,7 @@ async fn original(s: &Session, req: Request) -> Http {
             )
                 .into_response());
         };
-        f.seek(std::io::SeekFrom::Start(start))
+        f.seek(std::io::SeekFrom::Start(offset + start))
             .await
             .map_err(|_| StatusCode::GONE)?;
         builder = builder

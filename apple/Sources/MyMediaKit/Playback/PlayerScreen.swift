@@ -12,6 +12,7 @@ struct PlayerScreen: View {
   @State var player: PlayerModel
   @State var dragging = false
   @State var target = 0.0
+  @State var picture = PictureSettings()
   @State var jump = ""
   @State var repeatMode = "next"
   @State var sleep: Date?
@@ -51,6 +52,12 @@ struct PlayerScreen: View {
 
   var queue: [Clip] {
     if !playlistID.isEmpty { return episodes.filter(\.playable) }
+    if let folder = clip.discFolder {
+      return episodes.filter {
+        $0.playable && $0.discFolder == folder && $0.season == clip.season && !$0.episode.isEmpty
+      }
+      .sorted { $0.path < $1.path }
+    }
     var seen = Set<String>()
     return episodes.filter { row in
       guard row.playable, !row.episode.isEmpty else { return false }
@@ -172,35 +179,9 @@ extension PlayerScreen {
   @ViewBuilder var screen: some View {
     ZStack {
       Color.black
-      if player.engine == "apple" {
-        #if os(iOS)
-          InlinePlayer(model: player).id(revision).allowsHitTesting(false)
-        #else
-          VideoPlayer(player: player.native).allowsHitTesting(false)
-        #endif
-      }
-      #if os(macOS)
-        if let image = player.image {
-          Image(decorative: image, scale: 1).resizable().scaledToFit()
-        }
-      #endif
-      if let local = player.offline, let index = local.externalIndex(player.subtitle) {
-        OfflineCaptions(local: local, index: index, time: player.subtitleTime).id(
-          local.session.session + player.subtitle)
-      } else if player.offline == nil, let info = player.info,
-        let index = info.onlineIndex(player.subtitle)
-      {
-        OnlineCaptions(info: info, client: client, index: index, time: player.subtitleTime)
-          .id(info.session + player.subtitle)
-      } else if player.engine == "apple", let info = player.info,
-        let track = Int(player.subtitle), track > 0, let url = try? client.mediaURL(info)
-      {
-        SubtitleOverlay(
-          url: url, track: track - 1, time: player.subtitleTime, native: player.native,
-          delay: player.subtitleDelay
-        )
-        .id(info.session + player.subtitle)
-      }
+      videoSurface
+        .modifier(PictureEffect(settings: picture, player: player))
+      captions
       if !player.error.isEmpty {
         VStack {
           Text(player.error)
@@ -317,11 +298,7 @@ extension PlayerScreen {
 extension PlayerScreen {
   private func applyInitialMark(_ model: PlayerModel) {
     if let mark = initialMark, mark.itemID == clip.id, model.info != nil {
-      if mark.end > mark.start {
-        model.loop.begin(mark.start)
-        model.loop.finish(mark.end)
-      }
-      model.seek(mark.start)
+      model.seekToBookmark(mark)
     }
   }
 
@@ -353,6 +330,9 @@ extension PlayerScreen {
       {
         visible = false
       }
+      #if os(macOS)
+        model.mpv?.automaticCrop = picture.automaticCrop
+      #endif
       model.draw()
       model.tick()
       if let sleep, Date() >= sleep {
@@ -378,5 +358,14 @@ extension PlayerScreen {
       }
       do { try await Task.sleep(for: .milliseconds(model.paused ? 60 : 16)) } catch { return }
     }
+  }
+}
+
+extension Clip {
+  var discFolder: String? {
+    let folder = URL(fileURLWithPath: path).deletingLastPathComponent().path
+    let upper = folder.uppercased()
+    guard upper.hasSuffix("/BDMV/STREAM") || upper.hasSuffix("/VIDEO_TS") else { return nil }
+    return folder
   }
 }

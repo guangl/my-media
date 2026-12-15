@@ -150,3 +150,67 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
                     save()
                 browser.close()
         print("Versions OK")
+
+        # A single page of poster badges and the editable cross-library order.
+        anime = db.execute("""
+            INSERT INTO mymedia.library(name,kind,language,roots)
+            VALUES('番剧','anime','zh-CN',ARRAY[%s]) RETURNING id::text
+            """, (str(area),)).fetchone()[0]
+
+        def insert_episode(filename, season, episode, title="星河", library=anime, held=False):
+            return db.execute("""
+                INSERT INTO mymedia.catalog(library_id,root,path,fingerprint,series,season,episode,
+                  year,technical,problem,provider,external_id,fields,held)
+                VALUES(%s,%s,%s,'source',%s,%s,%s,'2026','','','tmdb','777',%s,%s) RETURNING id::text
+                """, (library, str(area), str(area / filename), title if episode else "",
+                      season, episode, json.dumps({"title": title}), held)).fetchone()[0]
+
+        first = insert_episode("星河.S01E01.1080p.mp4", "1", "1")
+        insert_episode("星河.S01E01.720p.mp4", "1", "1")
+        special = insert_episode("星河.OVA.mp4", "0", "1")
+        film = insert_episode("星河.剧场版.mp4", "", "", "星河 剧场版", lib)
+        insert_episode("星河.S01E02.mp4", "1", "2", held=True)
+        db.execute("""
+            INSERT INTO mymedia.guide(provider,external_id,language,mapping,entries)
+            VALUES('tmdb','777','zh-CN','',%s)
+            """, (json.dumps([{"season": 1, "episode": 2, "air": "2000-01-01"},
+                              {"season": 1, "episode": 3, "air": "2099-01-01"}]),))
+        with urlopen(api.base + "/api/watch-order/" + first, timeout=5) as response:
+            order = json.load(response)
+            assert {item["id"] for item in order} == {first, special, film}, order
+            assert len(order) == 3 and not next(i for i in order if i["id"] == film)["primary_work"]
+        endpoint = api.base + "/api/work-summary/" + anime
+        for body in [[first, film], [first, first], [], ["bad"]]:
+            request = Request(endpoint, json.dumps(body).encode(), {"Content-Type": "application/json"})
+            try:
+                with urlopen(request, timeout=5) as response:
+                    result = json.load(response)
+                    assert body == [first, film] and set(result) == {first}
+                    assert result[first] == dict(seasons=1, episodes=1, specials=1, watched=0,
+                                                 missing=1, upcoming="2099-01-01", fresh=True, versions=2), result
+            except HTTPError as error:
+                assert body != [first, film] and error.code == 400, error.read()
+        date = db.execute("SELECT (now() AT TIME ZONE 'Asia/Shanghai')::date").fetchone()[0]
+        db.execute("UPDATE mymedia.guide SET entries=entries||%s::jsonb WHERE external_id='777'",
+                   (json.dumps([{"season":1,"episode":1,"air":str(date)}]),))
+        db.execute("UPDATE mymedia.catalog SET fields=fields||%s::jsonb WHERE held",
+                   (json.dumps({"episodeAirDate":str(date)}),))
+        home = api("Shelf", dict(action="home"))
+        assert len(home["today"]) == 1 and first in {r["id"] for r in json.load(
+            urlopen(api.base + route.replace(lib, anime) + "?" + urlencode(dict(item=home["today"][0]))))["versions"]}
+        moment = time.time() - 60
+        mark = dict(action="mark", scope="item", watched=True, itemId=first, offlineStarted=moment)
+        assert api("WatchState", mark)["affected"] == 1
+        assert not api("WatchState", mark).get("affected")
+        assert not api("WatchState", dict(mark, offlineStarted=moment-1, watched=False)).get("affected")
+        assert api("WatchState", dict(action="resume", itemId=first))["records"][0]["watched"]
+        assert not api("Shelf", dict(action="home")).get("nextUp")
+        api("WatchState", dict(mark, scope="series"), 400)
+        assert api("WatchState", dict(mark, offlineStarted=0, watched=False))["affected"] == 1
+        assert not api("WatchState", mark).get("affected")
+        if os.getenv("MYMEDIA_TEST_APPLE_ORDER"):
+            subprocess.run(["swift", "test", "--disable-automatic-resolution",
+                            "--filter", "watchOrderAndThemesAgainstIsolatedNASFixture"],
+                           cwd="apple", check=True,
+                           env=dict(os.environ, MYMEDIA_WATCH_BASE=api.base, MYMEDIA_WATCH_ID=first))
+        print("Watch order and work summaries OK")

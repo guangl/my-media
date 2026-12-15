@@ -7,12 +7,9 @@ extension PlayerScreen {
         if let info = player.info {
           Section("定位") {
             HStack {
-              TextField("跳转到第几秒", text: $jump)
+              TextField("秒数或时:分:秒", text: $jump)
               Button("跳转") {
-                if let value = Double(jump), value.isFinite {
-                  player.seek(value)
-                  settings = false
-                }
+                if player.jump(to: jump) { settings = false }
               }
             }
             HStack {
@@ -56,6 +53,12 @@ extension PlayerScreen {
             }
           }
           diagnostics(info)
+          #if os(macOS)
+            if player.engine == "mpv" { LocalOutputControls(player: player) }
+          #endif
+          PictureControls(settings: $picture, player: player)
+          CaptionControls(model: player)
+          LanguageOptions(preferences: player.trackPreferences)
         }
         preferences
       }.formStyle(.grouped)
@@ -99,10 +102,7 @@ extension PlayerScreen {
         }
       }
       Button("清空播放缓冲并重新加载") {
-        player.endPreload()
-        player.limit = limit
-        player.cache = cache
-        player.reload()
+        player.resetBuffer(limit: limit, cache: cache)
         settings = false
       }
     }
@@ -115,7 +115,8 @@ extension PlayerScreen {
       Text(
         String(format: "原片 %.1f Mbps · 传输 %.1f Mbps", info.bitrate / 1e6, player.throughput / 1e6))
       Text(String(format: "协商耗时 %.0f 毫秒 · 已缓冲 %.1f 秒", player.latency, player.buffer))
-      if info.mode == "direct" {
+      PlaybackMetrics(player: player, info: info)
+      if info.mode == "direct" && player.offline == nil {
         Button("测试直放速度") {
           measurement = "测速中"
           Task { measurement = await client.measure(info) }
@@ -140,15 +141,14 @@ extension PlayerScreen {
     if player.engine == "mpv" {
       Stepper("音频延迟 \(model.audioDelay) 毫秒", value: $model.audioDelay, in: -5000...5000, step: 50)
     }
-    if info.hasSubtitles {
+    if info.hasSubtitles || model.importedCaptions != nil {
       Stepper(
         "字幕延迟 \(model.subtitleDelay) 毫秒", value: $model.subtitleDelay, in: -30000...30000, step: 100
       )
     }
     if model.audioDelay != 0 || model.subtitleDelay != 0 {
       Button("重置本集同步偏移") {
-        model.audioDelay = 0
-        model.subtitleDelay = 0
+        model.resetTiming()
       }
     }
   }
@@ -161,7 +161,7 @@ extension PlayerScreen {
       title,
       selection: Binding(
         get: { key == "aid" ? player.audio : player.subtitle },
-        set: { player.track(key, value: $0) })
+        set: { player.selectTrack(key, value: $0) })
     ) {
       Text(key == "sid" && player.engine == "apple" ? "默认（关闭）" : "自动").tag("auto")
       Text("关闭").tag("no")
@@ -176,5 +176,35 @@ extension PlayerScreen {
             key == "sid" && player.engine == "apple" && !SubtitleWindow.supports(rows[index]))
       }
     }
+  }
+}
+
+extension PlayerModel {
+  func jump(to input: String) -> Bool {
+    let parts = input.trimmingCharacters(in: .whitespaces).split(
+      separator: ":", omittingEmptySubsequences: false)
+    guard !parts.isEmpty, parts.count <= 3 else { return false }
+    var seconds = 0.0
+    for (index, text) in parts.enumerated() {
+      guard let value = Double(text), value.isFinite, value >= 0, index == 0 || value < 60,
+        index == parts.count - 1 || value.rounded() == value
+      else { return false }
+      seconds = seconds * 60 + value
+    }
+    guard seconds.isFinite, info != nil else { return false }
+    seek(seconds)
+    return true
+  }
+
+  func resetBuffer(limit: Int, cache: String) {
+    endPreload()
+    self.limit = limit
+    self.cache = cache
+    reload()
+  }
+
+  func resetTiming() {
+    audioDelay = 0
+    subtitleDelay = 0
   }
 }

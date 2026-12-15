@@ -8,10 +8,13 @@ public struct ShelfHome: View {
   @State private var rows: [HomeRow]
   @State private var libraries: [Mymedia_V1_Library] = []
   @State private var clips: [String: Clip] = [:]
+  @Environment(\.themeStore) private var theme
+  @State private var styling = false
   @State private var settings = false
   @State private var connection = false
   @State private var playlists = false
   @State private var refresh = 0
+  @Environment(\.scenePhase) private var phase
   @State private var loading = false
   @AppStorage("mirrorLimitMiB") private var capacity = 512
   @State private var local: [Clip] = []
@@ -19,11 +22,21 @@ public struct ShelfHome: View {
   private var client: PlaybackClient { store.client }
 
   public init(address: String) {
-    store = ShelfStore.shared(PlaybackClient(address: address))
-    layoutKey = "MyMedia.home." + address
+    self.init(store: ShelfStore.shared(PlaybackClient(address: address)))
+  }
+
+  init(
+    store: ShelfStore, rows: [HomeRow]? = nil, libraries: [Mymedia_V1_Library] = [],
+    clips: [String: Clip] = [:], local: [Clip] = []
+  ) {
+    self.store = store
+    layoutKey = "MyMedia.home." + store.client.address
     let bytes = UserDefaults.standard.data(forKey: layoutKey) ?? Data()
-    _rows = State(
-      initialValue: HomeRow.restore(bytes))
+    _rows = State(initialValue: rows ?? HomeRow.restore(bytes))
+    _libraries = State(initialValue: libraries)
+    _clips = State(initialValue: clips)
+    _local = State(initialValue: local)
+    _offline = State(initialValue: !local.isEmpty)
   }
 
   public var body: some View {
@@ -36,6 +49,7 @@ public struct ShelfHome: View {
               ForEach(local, id: \.id) { clip in CachedEntry(client: client, clip: clip) }
             }
           }
+          if theme?.remote != nil { Button("外观同步冲突，选择保留的版本") { styling = true } }
           if !store.message.isEmpty { Text(store.message).foregroundStyle(.secondary) }
           if store.conflict {
             Section("待同步操作") {
@@ -65,7 +79,7 @@ public struct ShelfHome: View {
               "暂无首页内容", systemImage: "film.stack", description: Text("请检查媒体库和首页显示设置。"))
           }
         }.padding(.bottom, 36)
-      }.background(Cinema.surface(scheme).ignoresSafeArea())
+      }.background { Wallpaper() }
         .toolbar {
           #if os(iOS)
             ToolbarItem(placement: .topBarLeading) { MediaBrand() }
@@ -74,11 +88,13 @@ public struct ShelfHome: View {
             Menu("首页选项", systemImage: "slider.horizontal.3") {
               Button("刷新", systemImage: "arrow.clockwise") { refresh += 1 }
               Button("播放列表", systemImage: "list.bullet.rectangle") { playlists = true }
+              Button("外观与主题", systemImage: "paintpalette") { styling = true }
               Button("设置首页", systemImage: "slider.horizontal.3") { settings = true }
               Button("连接与扫描", systemImage: "server.rack") { connection = true }
             }
           }
         }
+        .sheet(isPresented: $styling) { if let theme { ThemeEditor(store: theme) } }
         .sheet(isPresented: $connection) {
           NavigationStack {
             ConnectionView().navigationTitle("连接与扫描").toolbar {
@@ -98,7 +114,12 @@ public struct ShelfHome: View {
         .onChange(of: rows) {
           UserDefaults.standard.set(try? JSONEncoder().encode(rows), forKey: layoutKey)
         }
-        .task(id: refresh) { await reload() }
+        .task(id: [String(refresh), String(phase == .active)]) {
+          while phase == .active && !Task.isCancelled {
+            await reload()
+            do { try await Task.sleep(for: .seconds(120)) } catch { return }
+          }
+        }
         .refreshable { await reload() }
         .task {
           guard let mirror = LibraryMirror.shared else { return }
@@ -158,7 +179,9 @@ public struct ShelfHome: View {
         }
       }
     default:
-      let items = row.items(store.data).compactMap { clips[$0] }
+      let items = row.items(store.data).compactMap { clips[$0] }.filter {
+        ![.today, .following, .next].contains(row.id) || $0.playable
+      }
       if !items.isEmpty { HomeCards(row: row, store: store, items: items) }
     }
   }
@@ -183,6 +206,7 @@ public struct ShelfHome: View {
   }
 
   private func reload() async {
+    guard !loading else { return }
     loading = true
     defer { loading = false }
     await store.sync(home: true)
@@ -213,6 +237,16 @@ struct PlaylistLibrary: View {
   @State private var error = ""
   @Environment(\.dismiss) private var dismiss
 
+  static func read(_ url: URL) throws -> Playlist {
+
+    let accessed = url.startAccessingSecurityScopedResource()
+    defer { if accessed { url.stopAccessingSecurityScopedResource() } }
+    guard let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize,
+      size <= 1_000_000
+    else { throw URLError(.dataLengthExceedsMaximum) }
+    return try PlaylistFile.decode(Data(contentsOf: url))
+  }
+
   var body: some View {
     NavigationStack {
       List {
@@ -230,13 +264,7 @@ struct PlaylistLibrary: View {
         .sheet(isPresented: $creating) { PlaylistEditor(store: store, list: .new()) }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.json]) { result in
           do {
-            let url = try result.get()
-            let accessed = url.startAccessingSecurityScopedResource()
-            defer { if accessed { url.stopAccessingSecurityScopedResource() } }
-            guard let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize,
-              size <= 1_000_000
-            else { throw URLError(.dataLengthExceedsMaximum) }
-            let list = try PlaylistFile.decode(Data(contentsOf: url))
+            let list = try Self.read(result.get())
             error = ""
             Task { await store.change("save", list: list) }
           } catch { self.error = "无法导入，请检查文件格式及条目 ID。" }

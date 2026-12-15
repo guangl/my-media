@@ -1,4 +1,4 @@
-use super::files::File;
+use super::{discs, files::File};
 use crate::metrics;
 use serde_json::Value;
 use std::io::Read;
@@ -21,7 +21,12 @@ async fn attempt(f: &File, music: bool) -> (String, String, f64, Value) {
         return ("空文件".into(), String::new(), 0., serde_json::json!({}));
     }
     let Some(out) = inspect(&f.path).await else {
-        return (TRANSIENT.into(), String::new(), 0., serde_json::json!({}));
+        let reason = if discs::image(&f.path) {
+            "无法识别原盘主视频，请使用 ISO 9660 连续文件或原盘目录"
+        } else {
+            TRANSIENT
+        };
+        return (reason.into(), String::new(), 0., serde_json::json!({}));
     };
     let v: Value = serde_json::from_slice(&out.stdout).unwrap_or_default();
     let tracks = v["streams"]
@@ -75,6 +80,9 @@ async fn attempt(f: &File, music: bool) -> (String, String, f64, Value) {
         codec("video"),
         codec("audio")
     );
+    if discs::image(&f.path) {
+        info = format!("ISO 主视频 · {info}");
+    }
     if music {
         info = format!("{} · {duration:.1} 秒", codec("audio"));
     } else if !subtitles_ok(Path::new(&f.path)) {
@@ -122,12 +130,19 @@ pub(crate) async fn inspect(path: &str) -> Option<std::process::Output> {
     let _permit = PROBES.acquire().await.unwrap();
     let _child = metrics::Counter::enter(&metrics::CHILDREN);
     metrics::PROBES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let source;
+    let path = if discs::image(path) {
+        source = discs::title(path).await?.input(path);
+        source.as_str()
+    } else {
+        path
+    };
     let mut cmd = tokio::process::Command::new("ffprobe");
     cmd.args([
         "-v",
         "error",
         "-protocol_whitelist",
-        "file",
+        if path.starts_with("subfile,") {"file,subfile"} else {"file"},
         "-show_entries",
         "format=start_time,duration,format_name:stream=start_time,codec_type,codec_name,width,height,color_transfer:stream_tags=language,title:stream_disposition=attached_pic:chapter=start_time,end_time:chapter_tags=title",
         "-of",

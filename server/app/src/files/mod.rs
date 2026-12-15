@@ -224,7 +224,7 @@ async fn claim_and_run(pool: &db::Db, id: String, r: Confirm) -> Result<Value> {
       sql_query("SELECT pg_advisory_xact_lock(484917303)").execute(conn).await?;
       sql_query("SELECT id FROM mymedia.library WHERE id=$1::uuid FOR UPDATE").bind::<Text,_>(&id).execute(conn).await?;
     sql_query("UPDATE mymedia.file_plan p SET status='running',updated=now() FROM mymedia.library l
-  WHERE l.id=p.library_id AND NOT l.retired AND p.id=$1::uuid AND p.library_id=$2::uuid AND p.status='preview'
+  WHERE l.id=p.library_id AND NOT l.retired AND p.id=$1::uuid AND p.library_id=$2::uuid AND p.status='preview' AND (SELECT mymedia.work_ready('file'))
   AND l.roots=ARRAY(SELECT jsonb_array_elements_text(p.manifest->'roots'))
   AND p.created>now()-interval '10 minutes' AND $3=CASE WHEN manifest->>'action'='delete' THEN '确认永久删除' ELSE '确认执行' END
   AND NOT EXISTS(SELECT FROM mymedia.scan WHERE library_id=l.id AND status='running')

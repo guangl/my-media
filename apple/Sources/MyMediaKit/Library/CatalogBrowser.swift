@@ -75,13 +75,18 @@ struct CatalogBrowser: View {
   let query: CatalogQuery
   var smartList = false
   @Environment(\.scenePhase) private var scenePhase
-  @AppStorage("catalogGrid") private var grid = true
-  @State private var pages = CatalogPages()
-  @State private var layout = PosterLayout()
+  @Environment(\.cinemaStyle) private var style
+  @Environment(\.themeStore) private var theme
+  @State private var overrideLayout: String?
+  private var mode: String { overrideLayout ?? style.layout }
+  private var grid: Bool { mode == "网格" }
+  @State var pages = CatalogPages()
+  @State private var summaries: [String: WorkSummary] = [:]
+  @State var layout = PosterLayout()
   @State private var editingLayout = false
   private var layoutKey: String { PosterLayout.key(client.address, library: query.library) }
   @State private var failed = false
-  @State private var loading = true
+  @State var loading = true
   @State private var retry = 0
 
   var body: some View {
@@ -101,11 +106,19 @@ struct CatalogBrowser: View {
           Button("本库海报墙", systemImage: "slider.horizontal.3") { editingLayout = true }
             .labelStyle(.iconOnly)
         }
-        Button(
-          grid ? "切换到列表" : "切换到网格",
-          systemImage: grid ? "list.bullet" : "square.grid.2x2"
-        ) { grid.toggle() }
-        .labelStyle(.iconOnly)
+        Menu("显示布局", systemImage: grid ? "square.grid.2x2" : "list.bullet") {
+          ForEach(["网格", "列表", "详情"], id: \.self) { value in
+            Button(value) {
+              if let theme {
+                var settings = theme.settings
+                settings.layout = value
+                theme.save(settings, enabled: theme.enabled)
+              } else {
+                overrideLayout = value
+              }
+            }
+          }
+        }.labelStyle(.iconOnly)
       }.padding(.horizontal).buttonStyle(.borderless).frame(minHeight: 44)
       if !loading && !failed && pages.literalSearch {
         Text("当前仅按原文匹配。可缩小搜索范围，或稍后再试拼音搜索。")
@@ -124,9 +137,25 @@ struct CatalogBrowser: View {
           description: Text("请检查扫描结果，或更换搜索词和状态。"))
       } else {
         ScrollView {
+          let profiles = Favorite.matches(query.search, group: query.group, clips: pages.items)
+          if !profiles.isEmpty {
+            ScrollView(.horizontal) {
+              HStack {
+                ForEach(profiles, id: \.self) { person in
+                  NavigationLink {
+                    CreditProfile(store: ShelfStore.shared(client), person: person)
+                  } label: {
+                    Label(
+                      person.name,
+                      systemImage: person.kind == "person" ? "person.crop.circle" : "theatermasks")
+                  }.buttonStyle(.bordered)
+                }
+              }.padding(.horizontal)
+            }
+          }
           LazyVGrid(
-            columns: layout.columns(grid: grid),
-            spacing: 16
+            columns: layout.columns(grid: grid, spacing: CGFloat(style.spacing)),
+            spacing: CGFloat(style.spacing)
           ) {
             ForEach(pages.items, id: \.id) { clip in
               NavigationLink {
@@ -145,10 +174,18 @@ struct CatalogBrowser: View {
         }.id(pages.cursor)
       }
     }
-    .background(Cinema.surface(scheme).ignoresSafeArea())
+    .background { Wallpaper() }
     .sheet(isPresented: $editingLayout) { PosterSettings(layout: $layout) }
     .onAppear {
       if !query.allLibraries { layout = PosterLayout.read(layoutKey) }
+    }
+    .task(id: layout.fields.contains(.episodes) ? pages.items.map(\.id) : []) {
+      guard !query.allLibraries && !pages.items.isEmpty && layout.fields.contains(.episodes) else {
+        return
+      }
+      let result = try? await WorkSummary.read(
+        client, library: query.library, ids: pages.items.map(\.id))
+      if !Task.isCancelled { summaries = result ?? [:] }
     }
     .onChange(of: layout) { if !query.allLibraries { layout.write(layoutKey) } }
     .task(id: smartList && scenePhase == .active && pages.number == 1 && !loading && !failed) {
@@ -195,9 +232,22 @@ struct CatalogBrowser: View {
       if grid && layout.above { caption(clip) }
       Thumbnail(client: client, clip: clip, width: grid ? 480 : 240)
         .aspectRatio(clip.hasPoster ? 2 / 3 : 16 / 9, contentMode: .fit)
-        .frame(width: grid ? nil : (clip.hasPoster ? 64 : 112)).clipShape(.rect(cornerRadius: 11))
+        .frame(width: grid ? nil : (clip.hasPoster ? 64 : 112)).clipShape(
+          .rect(cornerRadius: CGFloat(style.radius)))
       if !grid || !layout.above { caption(clip) }
     }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+  }
+
+  @ViewBuilder private func quality(_ clip: Clip) -> some View {
+    if layout.fields.contains(.technical), !clip.technical.isEmpty {
+      let badges = ["8K", "4K", "2160P", "1080P", "HDR", "DOLBY VISION"].filter {
+        clip.technical.uppercased().contains($0)
+      }
+      if !badges.isEmpty {
+        Text(badges.joined(separator: " · ")).font(.caption.bold()).padding(4)
+          .background(.secondary.opacity(0.15), in: RoundedRectangle(cornerRadius: 5))
+      }
+    }
   }
 
   private func caption(_ clip: Clip) -> some View {
@@ -206,9 +256,17 @@ struct CatalogBrowser: View {
       if clip.favorite {
         Label("已收藏", systemImage: "heart.fill").font(.caption).foregroundStyle(.pink)
       }
+      quality(clip)
       if layout.fields.contains(.title) {
         Text(query.group == "work" && !clip.series.isEmpty ? clip.series : clip.display)
           .font(.headline).lineLimit(2)
+      }
+      if mode == "详情" {
+        Text(clip.summary).lineLimit(4)
+        Text(clip.technical).font(.caption)
+      }
+      if layout.fields.contains(.episodes), let text = summaries[clip.id]?.caption, !text.isEmpty {
+        Text(text).font(.caption).foregroundStyle(.secondary)
       }
       let details = clip.matchDetails(query.group)
       if !details.isEmpty { Text(details).font(.caption).lineLimit(3) }
@@ -243,6 +301,28 @@ func refreshSmartList(every interval: Duration = .seconds(30), update: () async 
       return
     } catch {
       continue
+    }
+  }
+}
+
+struct Thumbnail: View {
+  let client: PlaybackClient
+  let clip: Clip
+  var width = 480
+  var fill = false
+  var body: some View {
+    ZStack {
+      Color.indigo.opacity(0.2)
+      if !clip.thumbnail.isEmpty {
+        let url = URL(string: client.address)?.appending(path: clip.artwork(width: width))
+        AsyncImage(url: url) { image in
+          image.resizable().aspectRatio(contentMode: fill ? .fill : .fit)
+        } placeholder: {
+          Image(systemName: "film")
+        }
+      } else {
+        Image(systemName: "film").font(.title2)
+      }
     }
   }
 }

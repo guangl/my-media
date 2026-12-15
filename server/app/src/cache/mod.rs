@@ -8,6 +8,8 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::time::Duration;
 
+pub(crate) mod candidates;
+
 pub static SIZE: AtomicU64 = AtomicU64::new(0);
 static LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 pub fn path() -> PathBuf {
@@ -56,6 +58,7 @@ fn prune(dir: &std::path::Path, limit: u64) -> std::io::Result<()> {
 
 pub async fn save(mut c: db::Conn, r: UpdateSettingsRequest) -> Result<()> {
     if r.clear_cache {
+        candidates::invalidate();
         drop(c);
         return trim(0).await;
     }

@@ -510,10 +510,21 @@ with (
             else:
                 raise AssertionError("remaining subprocesses")
         if os.getenv("MYMEDIA_SWIFT_PROBE"):
+            # Keep the active playback fixture protected. Exercise source deletion only
+            # on a generated, otherwise unused copy in a separate temporary library.
+            disposable = root / "media" / "delete-probe" / "Disposable.mp4"
+            disposable.parent.mkdir()
+            shutil.copyfile(video, disposable)
+            deletion_library = api("CreateLibrary", dict(
+                kind="movie", roots=[str(disposable.parent)], language="zh-CN", name="删除验收"
+            ))["id"]
+            wait_for(api, "completed")
             coverage = os.getenv("MYMEDIA_APPLE_COVERAGE")
             options = (
                 [
                     "--enable-code-coverage",
+                    # These live tests share AppKit, video decoders and one playback database.
+                    "--no-parallel",
                     "-Xlinker",
                     "-framework",
                     "-Xlinker",
@@ -540,6 +551,8 @@ with (
                     MYMEDIA_TEST_URL=api.base,
                     MYMEDIA_TEST_TASK=api("ListTasks")["tasks"][0]["id"],
                     MYMEDIA_LIBRARY=lib,
+                    MYMEDIA_DELETION_LIBRARY=deletion_library,
+                    MYMEDIA_DELETION_SAMPLE=str(disposable),
                     MYMEDIA_PLAYBACK_URL=api.base,
                     MYMEDIA_ITEM=ids[video],
                     MYMEDIA_ALT=ids[alt],
@@ -547,6 +560,7 @@ with (
                 ),
                 check=True,
             )
+            assert not disposable.exists() and video.is_file()
         state("close", session=b["session"])
         fetch(api.base + b["url"], expected=404)
         for mode in ("direct", "remux", "audio"):

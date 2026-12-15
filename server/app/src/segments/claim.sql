@@ -1,5 +1,5 @@
 WITH gate AS MATERIALIZED(SELECT pg_try_advisory_xact_lock(484917305) locked), pick AS (
- SELECT s.item_id FROM mymedia.segment_analysis s,gate WHERE gate.locked
+ SELECT s.item_id FROM mymedia.segment_analysis s,gate WHERE gate.locked AND (SELECT mymedia.work_ready('segment'))
  AND (s.status='queued' OR (s.status='running' AND s.updated<now()-interval '1 minute'))
  AND NOT EXISTS(SELECT FROM mymedia.deep_check WHERE status='running' AND updated>=now()-interval '1 minute')
  AND NOT EXISTS(SELECT FROM mymedia.segment_analysis WHERE status='running' AND updated>=now()-interval '1 minute')

@@ -36,13 +36,16 @@ with postgres, redis:
                 base + "/mymedia_test", autocommit=True, connect_timeout=2
             ) as conn:
                 conn.execute("CREATE DATABASE mymedia_test_files")
+                conn.execute("CREATE DATABASE mymedia_test_redis_benchmark")
                 conn.execute("CREATE DATABASE mymedia_test_ops")
                 conn.execute("CREATE DATABASE mymedia_test_search")
                 conn.execute("CREATE DATABASE mymedia_test_search_quality")
                 conn.execute("CREATE DATABASE mymedia_test_catalog")
                 conn.execute("CREATE DATABASE mymedia_test_segments")
+                conn.execute("CREATE DATABASE mymedia_test_subtitles")
                 conn.execute("CREATE DATABASE mymedia_test_versions")
                 conn.execute("CREATE DATABASE mymedia_test_sets")
+                conn.execute("CREATE DATABASE mymedia_test_discs")
                 conn.execute("CREATE DATABASE mymedia_test_playback")
                 conn.execute("CREATE DATABASE mymedia_test_local_media")
                 if args.browser:
@@ -69,13 +72,14 @@ with postgres, redis:
     )
     assert result.output.strip() == b"OK"
     readonly = cache.replace("redis://", f"redis://probe:{password}@")
-    for name in ["operations", "file_actions", "segments", "versions", "movie_sets", "m2", "m3", "local_media", "search", "search_quality", "outbox", "m1"] + (
+    for name in ["redis_benchmark", "discs", "operations", "file_actions", "segments", "subtitles", "versions", "movie_sets", "m2", "m3", "local_media", "search", "search_quality", "outbox", "m1"] + (
         ["catalog_paging", "browser"] if args.browser else []
     ):
         env = dict(
             os.environ,
             MYMEDIA_TEST_DATABASE_URL=base
             + (
+                "/mymedia_test_redis_benchmark" if name == "redis_benchmark" else
                 "/mymedia_test_files" if name=="file_actions" else "/mymedia_test_ops"
                 if name == "operations"
                 else "/mymedia_test_search"
@@ -83,8 +87,10 @@ with postgres, redis:
                 else "/mymedia_test_search_quality"
                 if name == "search_quality"
                 else "/mymedia_test_segments" if name == "segments"
+                else "/mymedia_test_subtitles" if name == "subtitles"
                 else "/mymedia_test_versions" if name == "versions"
                 else "/mymedia_test_sets" if name == "movie_sets"
+                else "/mymedia_test_discs" if name == "discs"
                 else "/mymedia_test_catalog"
                 if name == "m2"
                 else "/mymedia_test_playback"
@@ -102,7 +108,7 @@ with postgres, redis:
             MYMEDIA_TEST_REDIS=cache,
             PYTHONDONTWRITEBYTECODE="1",
         )
-        if name in ("segments", "versions", "movie_sets", "m2", "m3", "local_media", "catalog_paging", "search") and args.browser:
+        if name in ("segments", "subtitles", "versions", "movie_sets", "m2", "m3", "local_media", "catalog_paging", "search") and args.browser:
             env["MYMEDIA_TEST_BROWSER"] = "1"
         env.pop("MYMEDIA_CACHE_DIR", None)
         subprocess.run([sys.executable, tests / f"{name}.py"], check=True, env=env)

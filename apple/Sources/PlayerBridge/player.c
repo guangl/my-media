@@ -18,6 +18,7 @@ struct MMPlayer {
   void (*terminate_destroy)(void *);
   int (*set_option_string)(void *, const char *, const char *);
   int (*set_property_string)(void *, const char *, const char *);
+  void (*free)(void *);
   int (*get_property)(void *, const char *, int, void *);
   int (*command_async)(void *, uint64_t, const char **);
   int (*render_context_create)(void **, void *, Param *);
@@ -66,6 +67,7 @@ MMPlayer *mm_create(const char *path, int mute) {
   SYM(set_option_string);
   SYM(set_property_string);
   SYM(get_property);
+  SYM(free);
   SYM(command_async);
   SYM(wait_event);
   SYM(render_context_create);
@@ -109,6 +111,14 @@ int mm_open(MMPlayer *p, const char *url, double start) {
 }
 void mm_set(MMPlayer *p, const char *name, const char *value) {
   p->set_property_string(p->core, name, value);
+}
+int mm_text(MMPlayer *p, const char *name, char *buffer, int size) {
+  char *value = NULL;
+  if (size < 1 || p->get_property(p->core, name, 1, &value) < 0 || !value)
+    return 0;
+  int length = snprintf(buffer, size, "%s", value);
+  p->free(value);
+  return length > 0 && length < size;
 }
 double mm_get(MMPlayer *p, const char *name) {
   double value;

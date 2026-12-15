@@ -1,0 +1,181 @@
+import Foundation
+import SwiftUI
+
+struct Versions: Decodable {
+  struct File: Decodable, Identifiable {
+    let id: String
+    let revision: String
+    let path: String
+    let technical: String
+    let bytes: Int64?
+    let mbps: Double?
+    let playable: Bool
+    var summary: String {
+      var parts = [technical]
+      if let bytes {
+        parts.append(ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file))
+      }
+      if let mbps { parts.append(String(format: "%.1f Mbps", mbps)) }
+      return parts.filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+  }
+  let versions: [File]
+  let preferred: String?
+  let recommended: String?
+  #if os(iOS)
+    static let device = "iPhone"
+  #else
+    static let device = "Mac"
+  #endif
+
+  static func url(_ address: String, library: String, item: String, rate: Int) throws -> URL {
+    guard let base = URL(string: address), UUID(uuidString: library) != nil else {
+      throw URLError(.badURL)
+    }
+    var query = [
+      URLQueryItem(name: "item", value: item), URLQueryItem(name: "device", value: device),
+      URLQueryItem(name: "maxMbps", value: String(rate)),
+    ]
+    #if os(iOS)
+      query.append(URLQueryItem(name: "codecs", value: "h264,hevc,av1"))
+    #endif
+    return base.appending(path: "manage/versions/" + library).appending(queryItems: query)
+  }
+
+  static func read(_ address: String, library: String, item: String, rate: Int) async throws -> Self
+  {
+    let endpoint = try url(address, library: library, item: item, rate: rate)
+    let (data, response) = try await URLSession.shared.data(from: endpoint)
+    guard (response as? HTTPURLResponse)?.statusCode == 200 else {
+      throw URLError(.badServerResponse)
+    }
+    return try JSONDecoder().decode(Self.self, from: data)
+  }
+
+  static func prefer(_ file: File, at address: String, library: String, rate: Int, clear: Bool)
+    async throws
+  {
+    var request = URLRequest(
+      url: try url(address, library: library, item: file.id, rate: rate))
+    request.httpMethod = "POST"
+    request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+    request.httpBody = try JSONSerialization.data(withJSONObject: [
+      "action": clear ? "clear" : "prefer", "device": Versions.device,
+      "items": [["id": file.id, "revision": file.revision]],
+    ])
+    let (_, response) = try await URLSession.shared.data(for: request)
+    guard (response as? HTTPURLResponse)?.statusCode == 200 else {
+      throw URLError(.badServerResponse)
+    }
+  }
+}
+
+struct VersionSelector: View {
+  let client: PlaybackClient
+  let library: String
+  let clip: Clip
+  @Binding var selected: Clip?
+  @AppStorage("versionRate") private var rate = 0
+  @State private var report: Versions?
+  @State private var busy = false
+  @State private var failed = false
+  @State private var revision = 0
+
+  var body: some View {
+    if let report, report.versions.count > 1 {
+      DisclosureGroup("同剪辑版本 · \(report.versions.count)") {
+        Picker("本机局域网码率上限", selection: $rate) {
+          Text("不限").tag(0)
+          ForEach([10, 25, 50, 100], id: \.self) { Text("\($0) Mbps").tag($0) }
+        }
+        ForEach(report.versions) { file in
+          VStack(alignment: .leading) {
+            Text(URL(fileURLWithPath: file.path).lastPathComponent)
+            Text(file.summary).font(.caption).foregroundStyle(.secondary)
+            HStack {
+              if file.id == clip.id { Text("当前") }
+              if file.id == report.recommended { Text("推荐") }
+              if file.id == report.preferred { Text("本机首选") }
+              Button("切换") { Task { await select(file.id) } }.disabled(
+                !file.playable || file.id == clip.id)
+              let preferred = file.id == report.preferred
+              Button(preferred ? "取消首选" : "设为首选") {
+                Task { await prefer(file, clear: preferred) }
+              }
+            }.font(.caption)
+          }
+        }
+      }.disabled(busy)
+    }
+    if failed { Button("版本读取或保存失败，重试") { revision += 1 } }
+    Color.clear.frame(height: 0).task(id: [clip.id, String(rate), String(revision)]) {
+      await load()
+    }
+  }
+
+  private func load() async {
+    failed = false
+    report = nil
+    let anchor = clip.id
+    do {
+      let value = try await Versions.read(
+        client.address, library: library, item: anchor, rate: rate)
+      try Task.checkCancellation()
+      report = value
+      if selected == nil, let id = value.recommended, id != anchor { await select(id) }
+    } catch { failed = !Task.isCancelled }
+  }
+
+  private func select(_ id: String) async {
+    busy = true
+    defer { busy = false }
+    if let item = try? await client.clips([id]).first, !Task.isCancelled, item.id == id,
+      item.playable
+    {
+      selected = item
+    } else if !Task.isCancelled {
+      failed = true
+    }
+  }
+
+  private func prefer(_ file: Versions.File, clear: Bool) async {
+    busy = true
+    defer { busy = false }
+    do {
+      try await Versions.prefer(
+        file, at: client.address, library: library, rate: rate, clear: clear)
+      revision += 1
+    } catch { failed = true }
+  }
+}
+
+struct WorkResources: View {
+  let client: PlaybackClient
+  let clip: Clip
+  var body: some View {
+    EpisodeSummary(client: client, clip: clip)
+    if let url = clip.providerLink { Link("查看来源资料", destination: url) }
+    Text(clip.path).font(.caption).textSelection(.enabled)
+    if let state = ["track": "可切换", "hard": "硬字幕", "missing": "缺失", "unknown": "待核实"][
+      clip.chineseSubtitles]
+    {
+      Text("中文字幕 · " + state).font(.caption)
+    }
+  }
+}
+
+extension Clip {
+  var providerLink: URL? {
+    guard !externalID.isEmpty else { return nil }
+    let prefix: String
+    switch provider.lowercased() {
+    case "bangumi": prefix = "https://bgm.tv/subject/"
+    case "tmdb": prefix = "https://www.themoviedb.org/" + (series.isEmpty ? "movie/" : "tv/")
+    case "imdb": prefix = "https://www.imdb.com/title/"
+    case "tvmaze": prefix = "https://www.tvmaze.com/shows/"
+    case "wikidata": prefix = "https://www.wikidata.org/wiki/"
+    default: return nil
+    }
+    return URL(string: prefix)?.appending(component: externalID)
+  }
+}

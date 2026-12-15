@@ -9,6 +9,7 @@ enum PosterField: String, CaseIterable, Codable {
   case rating = "来源评分"
   case status = "播出状态"
   case progress = "观看进度"
+  case episodes = "季集、缺集与版本统计"
   case technical = "技术信息"
 
   @MainActor func text(_ clip: Clip) -> String {
@@ -19,6 +20,7 @@ enum PosterField: String, CaseIterable, Codable {
     case .country: return clip.detail("country")
     case .genres: return clip.detail("genres")
     case .status: return clip.detail("status")
+    case .episodes: return ""
     case .technical: return clip.technical
     case .progress: return ClipProgress(item: clip).label
     case .rating:
@@ -30,7 +32,7 @@ enum PosterField: String, CaseIterable, Codable {
 }
 
 struct PosterLayout: Codable, Equatable {
-  var fields: Set<PosterField> = [.title, .year, .progress]
+  var fields: Set<PosterField> = [.title, .year, .progress, .episodes]
   #if os(macOS)
     var width = 158
   #else
@@ -45,12 +47,12 @@ struct PosterLayout: Codable, Equatable {
       .map { $0.text(clip) }.filter { !$0.isEmpty }.joined(separator: " · ")
   }
 
-  func columns(grid: Bool) -> [GridItem] {
+  func columns(grid: Bool, spacing: CGFloat = 16) -> [GridItem] {
     if !grid { return [GridItem(.flexible())] }
     if (1...8).contains(count) {
-      return Array(repeating: GridItem(.flexible(), spacing: 16), count: count)
+      return Array(repeating: GridItem(.flexible(), spacing: spacing), count: count)
     }
-    return [GridItem(.adaptive(minimum: CGFloat(max(90, width))), spacing: 16)]
+    return [GridItem(.adaptive(minimum: CGFloat(max(90, width))), spacing: spacing)]
   }
 
   static func key(_ address: String, library: String) -> String {

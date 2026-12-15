@@ -1,3 +1,4 @@
+import { SubtitleJobs } from "../subtitles/SubtitleJobs";
 import { Segments } from "../segments/Segments";
 import { Versions } from "../versions/Versions";
 import { MovieSets } from "../collections/MovieSets";
@@ -158,6 +159,7 @@ export function LibraryView({ lib }: { lib: Library }) {
             )}
             {lib.kind === "movie" && <MovieSets library={lib.id} selection={selection} />}
             {!local && <Duplicates id={lib.id} />}
+            {!local && <SubtitleJobs library={lib.id} selection={selection} />}
             {["anime", "series", "documentary"].includes(lib.kind) && <Inventory lib={lib} />}
             {!local && (
               <LibrarySettings lib={lib} item={selection.length === 1 ? item : undefined} />

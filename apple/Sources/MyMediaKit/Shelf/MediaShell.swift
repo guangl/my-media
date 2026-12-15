@@ -1,6 +1,6 @@
 import SwiftUI
 
-enum CinemaAppearance: String, CaseIterable {
+enum CinemaAppearance: String, CaseIterable, Codable {
   case dark = "深色"
   case light = "浅色"
   case system = "跟随系统"
@@ -53,10 +53,14 @@ public struct MediaShell: View {
   @State private var route: MediaRoute = .home
   @State private var libraries: [Mymedia_V1_Library] = []
   @State private var editing = false
-  @AppStorage("cinemaAppearance") private var appearance = CinemaAppearance.dark
+  @State private var theme: ThemeStore
+  private var appearance: CinemaAppearance { theme.settings.appearance }
   @Environment(\.colorScheme) private var scheme
 
-  public init(address: String) { client = PlaybackClient(address: address) }
+  public init(address: String) {
+    client = PlaybackClient(address: address)
+    _theme = State(initialValue: ThemeStore(address))
+  }
 
   public var body: some View {
     Group {
@@ -90,12 +94,28 @@ public struct MediaShell: View {
       #endif
     }.environment(\.colorScheme, appearance.scheme ?? scheme).preferredColorScheme(
       appearance.scheme
-    ).tint(Cinema.tint(appearance.scheme ?? scheme))
+    ).tint(theme.settings.accent ?? Cinema.tint(appearance.scheme ?? scheme))
+      .environment(\.themeStore, theme)
+      .environment(\.cinemaStyle, theme.settings)
+      .font(theme.settings.bodyFont)
+      .transaction {
+        if !theme.settings.motion {
+          $0.disablesAnimations = true
+          $0.animation = nil
+        }
+      }
+      .task(id: theme.enabled) {
+        while theme.enabled && !Task.isCancelled {
+          await theme.sync()
+          do { try await Task.sleep(for: .seconds(60)) } catch { return }
+        }
+      }
       .task {
         DownloadStore.shared?.resumeQueue()
         while !Task.isCancelled {
           await ProgressJournal.shared.flush(client)
           await BookmarkJournal.shared.flush(client)
+          await OfflineMarks.shared.flush(client)
           if !store.pending.isEmpty { await store.sync() }
           do { try await Task.sleep(for: .seconds(10)) } catch { return }
         }
@@ -133,7 +153,9 @@ public struct MediaShell: View {
       } label: {
         HStack(spacing: 12) {
           Image(systemName: icon).frame(width: 20).foregroundStyle(
-            selected ? Cinema.tint(appearance.scheme ?? scheme) : sidebarInk.opacity(0.85))
+            selected
+              ? (theme.settings.accent ?? Cinema.tint(appearance.scheme ?? scheme))
+              : sidebarInk.opacity(0.85))
           Text(title).lineLimit(1).fontWeight(selected ? .semibold : .regular)
           Spacer(minLength: 0)
         }.padding(.horizontal, 12).frame(minHeight: 39)
@@ -168,10 +190,10 @@ public struct MediaShell: View {
             .overlay(RoundedRectangle(cornerRadius: 9).stroke(sidebarInk.opacity(0.1)))
           }.buttonStyle(.plain).keyboardShortcut("k").padding(.bottom, 14)
           entry(.home, "首页", "house")
-          entry(.library, "媒体库", "books.vertical")
-          entry(.favorites, "收藏", "heart")
-          entry(.downloads, "下载", "arrow.down.circle")
-          entry(.history, "观看历史", "clock.arrow.circlepath")
+          ForEach(theme.settings.sidebar.filter { !theme.settings.hidden.contains($0) }, id: \.self)
+          { item in
+            entry(item.route, item.rawValue, item.symbol)
+          }
           if !libraries.isEmpty { heading("我的媒体库") }
           ForEach(libraries, id: \.id) { lib in
             entry(.collection(lib.id), lib.name, lib.kind == "movie" ? "film" : "tv")
@@ -205,7 +227,7 @@ public struct MediaShell: View {
 struct FavoriteLibrary: View {
   let store: ShelfStore
   @State private var category = ""
-  @State private var cards = [String: Clip]()
+  @State var cards = [String: Clip]()
   var body: some View {
     NavigationStack {
       List {

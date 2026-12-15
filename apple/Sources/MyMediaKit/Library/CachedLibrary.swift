@@ -6,12 +6,13 @@ struct CachedLibrary: View {
   @Environment(\.dismiss) private var dismiss
   @AppStorage("mirrorLimitMiB") private var capacity = 512
   @AppStorage("mirrorImageMiB") private var imageCapacity = 1024
+  @State private var disk: Int64?
   @State private var status: MirrorStatus?
   @State private var rows: [Clip] = []
   @State private var query = ""
-  @State private var offset = 0
+  @State var offset = 0
   @State private var revision = 0
-  @State private var action = ""
+  @State var action = ""
   @State private var confirmation = ""
   @State private var message = ""
   @State private var busy = false
@@ -27,6 +28,12 @@ struct CachedLibrary: View {
               "已缓存 \(status.imageCount) 张图片 · "
                 + ByteCountFormatter.string(
                   fromByteCount: Int64(status.imageBytes), countStyle: .file))
+          }
+          if let disk {
+            Text(
+              "片库数据库和图片共占用 " + ByteCountFormatter.string(fromByteCount: disk, countStyle: .file)
+                + "（全部服务器）"
+            ).font(.caption)
           }
           Stepper("图片上限 \(imageCapacity) MB", value: $imageCapacity, in: 64...8192, step: 64)
           Stepper("资料上限 \(capacity) MB", value: $capacity, in: 64...4096, step: 64)
@@ -64,6 +71,7 @@ struct CachedLibrary: View {
           Button(confirmation, role: .destructive) { action = confirmation }
         }
         .task(id: [query, String(offset), String(revision)]) { await load() }
+        .task(id: revision) { disk = await mirror.allocatedBytes() }
         .task(id: action) { await update() }
     }.frame(minWidth: 310, minHeight: 380)
   }
@@ -115,24 +123,30 @@ struct CachedEntry: View {
     else { return false }
     return store.localFile(copy) != nil
   }
+  @ViewBuilder var detail: some View {
+    let available = downloaded
+    List {
+      CachedImage(
+        mirror: mirror, server: client.address, path: clip.detail("backdrop"), width: 480)
+      Text(clip.display).font(.title2)
+      if !clip.summary.isEmpty { Text(clip.summary) }
+      if available {
+        NavigationLink("播放本机副本") {
+          PlayerScreen(client: client, clip: clip, episodes: [clip], mode: "auto")
+        }
+      } else {
+        Text("仅缓存资料，未下载视频")
+      }
+      OfflineMarkButton(client: client, clip: clip)
+      ClipInfo(item: clip)
+      ShelfActions(client: client, item: clip, episodes: [clip])
+    }.navigationTitle(clip.libraryName)
+  }
+
   var body: some View {
     let available = downloaded
     NavigationLink {
-      List {
-        CachedImage(
-          mirror: mirror, server: client.address, path: clip.detail("backdrop"), width: 480)
-        Text(clip.display).font(.title2)
-        if !clip.summary.isEmpty { Text(clip.summary) }
-        if available {
-          NavigationLink("播放本机副本") {
-            PlayerScreen(client: client, clip: clip, episodes: [clip], mode: "auto")
-          }
-        } else {
-          Text("仅缓存资料，未下载视频")
-        }
-        ClipInfo(item: clip)
-        ShelfActions(client: client, item: clip, episodes: [clip])
-      }.navigationTitle(clip.libraryName)
+      detail
     } label: {
       HStack {
         CachedImage(mirror: mirror, server: client.address, path: clip.thumbnail, width: 58)

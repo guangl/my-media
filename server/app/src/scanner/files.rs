@@ -146,6 +146,7 @@ pub(crate) fn video_extension(ext: &str) -> bool {
             | "wmv"
             | "m2v"
             | "vob"
+            | "iso"
     )
 }
 

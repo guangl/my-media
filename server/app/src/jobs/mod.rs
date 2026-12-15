@@ -10,6 +10,7 @@ use std::time::Duration;
 use tokio_stream::{StreamExt, wrappers::WatchStream};
 pub use worker::RetryPolicy;
 
+pub(crate) mod background;
 mod worker;
 
 #[derive(QueryableByName)]

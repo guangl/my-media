@@ -33,6 +33,15 @@ final class PlayerModel {
   var latency = 0.0
   var audio = "auto"
   var subtitle = "auto"
+  var trackPreferences: TrackPreferences?
+  var importedCaptions: SubtitleWindow?
+  var captionRate = 1.0 {
+    didSet {
+      #if os(macOS)
+        mpv?.set("sub-speed", String(1 / captionRate))
+      #endif
+    }
+  }
   var subtitleDelay = 0 {
     didSet { adjustDelay("sub-delay", milliseconds: subtitleDelay) }
   }
@@ -77,6 +86,8 @@ final class PlayerModel {
     error = ""
     paused = preload
     clipID = clip.id
+    let preferences = TrackPreferences(clip, server: client.address)
+    trackPreferences = preferences
     #if os(macOS)
       mpv = MPV()
       if mpv != nil { engine = "mpv" }
@@ -88,18 +99,14 @@ final class PlayerModel {
       {
         offline = local
         skips.plan = local.copy.offlineSkips(duration: local.session.duration)
-        try begin(local.session, fromStart: fromStart)
+        let result = preferences.apply(to: local.session, offline: true, native: engine == "apple")
+        try begin(result, fromStart: fromStart)
+        if engine == "apple", Int(audio) != nil { selectLocalAudio(audio) }
         return
       }
       await ProgressJournal.shared.flush(client)
-      var result = try await client.start(clip.id, engine: engine, mode: mode)
-      if engine == "apple", let selected = UInt32(result.audio), selected > 1,
-        selected <= result.tracks.filter({ $0.hasPrefix("audio") }).count
-      {
-        let previous = result.session
-        result = try await client.start(clip.id, engine: engine, audio: selected - 1)
-        await client.close(previous)
-      }
+      let result = try await client.startPreferred(
+        clip.id, engine: engine, mode: mode, preferences: preferences)
       if Task.isCancelled || finished {
         await client.close(result.session)
         return
@@ -127,17 +134,7 @@ final class PlayerModel {
     ready = false
     #if os(macOS)
       if let mpv {
-        mpv.set("demuxer-cache-dir", URL.cachesDirectory.path)
-        mpv.set("demuxer-cache-unlink-files", "immediate")
-        mpv.set("cache-on-disk", cache == "memory" ? "no" : "yes")
-        mpv.set("demuxer-max-bytes", "\(cap*8/10)MiB")
-        mpv.set("demuxer-max-back-bytes", "\(cache=="disk" ? 1 : cap/5)MiB")
-        mpv.set("cache-secs", String(policy.forwardSeconds))
-        mpv.set("speed", String(actualSpeed))
-        mpv.set("aid", audio)
-        mpv.set("sid", externalSubtitle(subtitle) ? "no" : subtitle)
-        mpv.set("audio-pitch-correction", "yes")
-        mpv.set("pause", paused ? "yes" : "no")
+        configureMPV(mpv)
         try mpv.load(url, start: current)
         return
       }
@@ -230,7 +227,7 @@ final class PlayerModel {
     req.speed = speed
     req.elapsed = elapsed
     req.audio = audio
-    req.subtitle = subtitle
+    if importedCaptions == nil { req.subtitle = subtitle }
     let percent = UserDefaults.standard.integer(forKey: "completePercent")
     req.watched = ended || current / info.duration * 100 >= Double(percent == 0 ? 95 : percent)
     offline?.checkpoint(&req)

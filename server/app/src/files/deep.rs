@@ -172,7 +172,7 @@ async fn tick(pool: &db::Db) -> Result<()> {
      WHERE d.automatic AND d.status='queued' AND d.item_id=c.id AND s.library_id=c.library_id AND s.days=0")
      .execute(&mut db::connection(pool).await?).await.map_err(offline)?;
     let rows=sql_query("WITH gate AS MATERIALIZED(SELECT pg_try_advisory_xact_lock(484917305) locked), pick AS (
- SELECT d.item_id FROM mymedia.deep_check d,gate WHERE gate.locked
+ SELECT d.item_id FROM mymedia.deep_check d,gate WHERE gate.locked AND (SELECT mymedia.work_ready('deep'))
  AND NOT EXISTS(SELECT FROM mymedia.segment_analysis WHERE status='running' AND updated>=now()-interval '1 minute') AND d.due<=now() AND (d.status='queued' OR (d.status='running' AND d.updated<now()-interval '1 minute'))
  AND NOT EXISTS(SELECT FROM mymedia.deep_check WHERE status='running' AND updated>=now()-interval '1 minute') ORDER BY (d.status='running') DESC,d.due LIMIT 1 FOR UPDATE OF d SKIP LOCKED)
  UPDATE mymedia.deep_check d SET status='running',updated=now(),lease=gen_random_uuid()

@@ -1,0 +1,267 @@
+"""Disposable media, loopback translation fixture and real FFmpeg.
+
+Default CI checks the CLI contracts with isolated Python executables. Set
+MYMEDIA_TEST_SPEECH + MYMEDIA_TEST_MODEL and/or MYMEDIA_TEST_OCR_IMAGE to
+exercise installed whisper-cli and Tesseract against known test inputs.
+"""
+import json
+import os
+import shutil
+import subprocess
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
+
+import psycopg
+
+from harness import collect_coverage, server, url, wait_for
+
+chinese = "1\n00:00:01,000 --> 00:00:02,000\n你好\n"
+foreign = chinese.replace("你好", "Hello")
+requests = []
+
+
+def install_tool(directory, name, program):
+    path = directory / name
+    path.write_text("#!/usr/bin/env python3\n" + program, encoding="utf-8")
+    path.chmod(0o700)
+
+
+# The process boundary matters: the Rust worker invokes these with the same
+# arguments and disposable WAV/PNG files it gives the real executables.
+whisper_fixture = r"""
+import os
+import sys
+import wave
+from pathlib import Path
+
+args = sys.argv[1:]
+model = Path(os.environ["MYMEDIA_WHISPER_MODEL"])
+assert model.read_bytes() == b"fixture-model"
+assert args[:8] == ["-m", str(model), "-t", "2", "-l", "auto", "-osrt", "-of"]
+assert len(args) == 11 and args[9] == "-f"
+output, audio = Path(args[8]), Path(args[10])
+assert output == audio.parent / "transcript"
+assert audio.name == "audio.wav" and audio.parent.parent == Path(os.environ["MYMEDIA_DATA_DIR"])
+with wave.open(str(audio), "rb") as wav:
+    assert (wav.getframerate(), wav.getnchannels(), wav.getsampwidth()) == (16000, 1, 2)
+    assert 13 * 16000 < wav.getnframes() < 15 * 16000
+    assert any(wav.readframes(16000))
+output.with_suffix(".srt").write_text(
+    "1\n00:00:01,250 --> 00:00:02,500\nFixture audio\n\n"
+    "2\n00:00:04,000 --> 00:00:05,000\nSecond line\n"
+)
+"""
+
+ocr_fixture = r"""
+import os
+import struct
+import sys
+from pathlib import Path
+
+assert sys.argv[2:] == ["stdout", "-l", "chi_sim+chi_tra", "--psm", "6"]
+assert os.environ["OMP_THREAD_LIMIT"] == "1"
+image = Path(sys.argv[1])
+assert image.name == "frame.png" and image.parent.parent == Path(os.environ["MYMEDIA_DATA_DIR"])
+data = image.read_bytes()
+assert data.startswith(b"\x89PNG\r\n\x1a\n") and data[12:16] == b"IHDR" and b"IDAT" in data
+width, height, depth, color = struct.unpack(">IIBB", data[16:26])
+assert 0 < width <= 1280 and 0 < height <= 400 and width > height * 3
+assert (depth, color) == (8, 0)
+calls = Path(__file__).with_name("frames")
+with calls.open("a") as log:
+    log.write(str(image) + "\n")
+index = len(calls.read_text().splitlines())
+print("字幕示例" if index in (2, 4) else "AB 中文")
+"""
+
+
+class Fixture(BaseHTTPRequestHandler):
+    def reply(self, body):
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        requests.append(self.path)
+        if self.path == "/mirror/Mirror.mp4.zh.srt":
+            self.reply(chinese.encode())
+        else:
+            self.send_error(404)
+
+    def do_POST(self):
+        assert self.path == "/translate"
+        assert self.headers.get("Authorization") == "Bearer example-only"
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        assert body["target_language"] == "zh" and len(body["texts"]) <= 12
+        requests.append(body["texts"])
+        if body["texts"] == ["fail"]:
+            self.send_error(503)
+            return
+        self.reply(json.dumps({"translations": ["翻译样例"] * len(body["texts"])}).encode())
+
+
+with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0), Fixture) as fixture:
+    if not __debug__ or not db.info.dbname.startswith("mymedia_test") or db.execute(
+        "SELECT to_regclass('mymedia.library')"
+    ).fetchone()[0]:
+        raise RuntimeError("Expected an empty disposable database")
+    threading.Thread(target=fixture.serve_forever, daemon=True).start()
+    root = Path(tmp).resolve()
+    area = root / "media" / "film"
+    area.mkdir(parents=True)
+    inbox = root / "inbox"
+    inbox.mkdir()
+    clip = area / "Local.mp4"
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=128x80:d=14",
+                    "-f", "lavfi", "-i", "sine=duration=14", "-c:v", "libx264", "-c:a", "aac", str(clip)], check=True)
+    for title in ["Mirror", "Foreign", "Hard", "Unknown", "Failure", "Collision"]:
+        shutil.copyfile(clip, area / (title + ".mp4"))
+    (inbox / "Local.mp4.zh.srt").write_text(chinese)
+    (area / "Foreign.en.srt").write_text(foreign)
+    (area / "Failure.en.srt").write_text(foreign.replace("Hello", "fail"))
+    (area / "English.srt").write_text(foreign)
+    subprocess.run(["ffmpeg", "-v", "error", "-i", str(clip), "-i", str(area / "English.srt"),
+                    "-map", "0", "-map", "1", "-c", "copy", "-metadata:s:s:0", "language=eng",
+                    str(area / "Embedded.mkv")], check=True)
+    tools = root / "test-tools"
+    tools.mkdir()
+    image = os.getenv("MYMEDIA_TEST_OCR_IMAGE")
+    if image:
+        (area / "Unknown.mp4").unlink()
+        subprocess.run(["ffmpeg", "-v", "error", "-loop", "1", "-i", image, "-i", str(clip), "-t", "14",
+                        "-map", "0:v", "-map", "1:a", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "copy",
+                        str(area / "Unknown.mp4")], check=True)
+    else:
+        install_tool(tools, "tesseract", ocr_fixture)
+    speech = os.getenv("MYMEDIA_TEST_SPEECH")
+    if speech:
+        model = os.environ["MYMEDIA_TEST_MODEL"]
+        subprocess.run(["ffmpeg", "-v", "error", "-i", str(clip), "-i", speech,
+                        "-map", "0:v", "-map", "1:a", "-c:v", "copy", "-c:a", "aac",
+                        str(area / "Speech.mp4")], check=True)
+    else:
+        shutil.copyfile(clip, area / "Speech.mp4")
+        model = str(tools / "fixture-model")
+        Path(model).write_bytes(b"fixture-model")
+        install_tool(tools, "whisper-cli", whisper_fixture)
+    base = f"http://127.0.0.1:{fixture.server_port}"
+    env = dict(MYMEDIA_SUBTITLE_INBOX=str(inbox), MYMEDIA_SUBTITLE_MIRROR=base + "/mirror",
+               MYMEDIA_TRANSLATION_URL=base, MYMEDIA_TRANSLATION_TOKEN="example-only",
+               MYMEDIA_WHISPER_MODEL=model, PATH=str(tools) + os.pathsep + os.environ["PATH"])
+    with server(root, 1, **env) as api:
+        api("Configure", dict(apply=True, serverName="字幕", cacheGib=1))
+        lib = api("CreateLibrary", dict(name="影片", kind="movie", roots=[str(area)],
+                                        provider="local", language="zh-CN"))["id"]
+        wait_for(api, "completed")
+        for _ in range(200):
+            if not db.execute("SELECT EXISTS(SELECT FROM mymedia.catalog WHERE refresh_at IS NOT NULL)").fetchone()[0]:
+                break
+            time.sleep(.1)
+
+        def items():
+            return {Path(i["path"]).stem: i for i in api("Catalog", dict(libraryId=lib))["items"]}
+
+        def manage(data=None, status=200):
+            request = Request(api.base + "/manage/subtitles/" + lib, None if data is None else json.dumps(data).encode(),
+                              {"Content-Type": "application/json"})
+            try:
+                result = json.load(urlopen(request, timeout=5))
+                assert status == 200, result
+                return result
+            except HTTPError as e:
+                assert e.code == status, (e.code, e.read())
+
+        def queue(name, status=200):
+            item = items()[name]
+            return manage(dict(all=False, items=[dict(id=item["id"], revision=item["revision"])]), status)
+
+        queue("Unknown", 400)
+        for name, item in items().items():
+            if name != "Unknown":
+                api("ChangeItems", dict(libraryId=lib, ids=[item["id"]], revisions=[item["revision"]],
+                                        action="captionHard" if name == "Hard" else "captionMissing"))
+        queue("Hard", 400)
+        count = 7
+        assert manage(dict(all=True, items=[]))["queued"] == count
+    (area / "Collision.mymedia.zh.srt").write_text("preserve")
+    db.execute("UPDATE mymedia.subtitle_job SET status='running',lease=gen_random_uuid(),updated=now()-interval '2 minutes'")
+    with server(root, 1, **env) as api:
+        def settle():
+            for _ in range(500):
+                jobs = {Path(i["path"]).stem: i for i in manage()["jobs"]}
+                if len(jobs) == count and all(j["status"] in ("failed", "done") for j in jobs.values()):
+                    return jobs
+                time.sleep(.2)
+            raise AssertionError(jobs)
+
+        jobs = settle()
+        print({k: j["detail"] for k, j in jobs.items()})
+        assert set(k for k, j in jobs.items() if j["status"] == "failed") == {"Collision", "Failure"}
+        assert (area / "Collision.mymedia.zh.srt").read_text() == "preserve"
+        assert (area / "Foreign.en.srt").read_text() == foreign
+        assert "/mirror/Local.mp4.zh.srt" not in requests
+        assert not (area / "Failure.mymedia.zh.srt").exists()
+        assert items()["Local"]["chineseSubtitles"] == "track"
+        assert items()["Hard"]["chineseSubtitles"] == "hard"
+        assert items()["Unknown"]["chineseSubtitles"] == "unknown"
+        assert "翻译样例" in (area / "Embedded.mymedia.zh.srt").read_text()
+        if speech:
+            print("Local Whisper:", [r for r in requests if isinstance(r, list) and r not in (["Hello"], ["fail"])])
+        else:
+            print("Whisper CLI fixture verified WAV and translated cues")
+            assert ["Fixture audio", "Second line"] in requests
+            output = (area / "Speech.mymedia.zh.srt").read_text()
+            assert output.count("翻译样例") == 2 and "00:00:01,250 --> 00:00:02,500" in output
+        assert "转写翻译" in jobs["Speech"]["detail"]
+        (inbox / "Failure.mp4.zh.srt").write_text(chinese)
+        if os.environ.get("MYMEDIA_TEST_BROWSER"):
+            from playwright.sync_api import sync_playwright
+
+            with sync_playwright() as pw:
+                browser = pw.chromium.launch(channel="chrome", headless=True)
+                page = browser.new_page(viewport={"width": 1440, "height": 1024})
+                save = collect_coverage(page, "subtitles")
+                page.goto(api.base + "/catalog")
+                page.get_by_role("button", name="字幕补全", exact=True).click()
+                page.get_by_text("翻译服务请求失败", exact=False).first.wait_for()
+                if shot := os.getenv("MYMEDIA_SUBTITLE_SCREENSHOT"):
+                    page.get_by_role("button", name="补全整库缺失字幕").hover()
+                    page.screenshot(path=shot, animations="disabled")
+                page.once("dialog", lambda dialog: dialog.accept())
+                failed = page.locator(f'[data-subtitle-item="{jobs["Failure"]["id"]}"]')
+                failed.get_by_role("button", name="重试").click()
+                page.get_by_text("已加入 1 个任务", exact=False).wait_for()
+                if save:
+                    save()
+                browser.close()
+        else:
+            assert queue("Failure")["queued"] == 1
+        assert settle()["Failure"]["status"] == "done"
+        assert items()["Failure"]["chineseSubtitles"] == "track"
+        assert manage(dict(all=True, items=[], review=True))["queued"] == 1
+        count += 1
+        review = settle()["Unknown"]
+        print("Local Tesseract" if image else "Tesseract CLI fixture", review["detail"])
+        assert review["review"] and "疑似汉字" in review["detail"]
+        assert items()["Unknown"]["chineseSubtitles"] == "unknown"
+        if not image:
+            frames = (tools / "frames").read_text().splitlines()
+            assert len(frames) == 6 and all(not Path(f).exists() for f in frames)
+            assert review["detail"].endswith("4.0 秒、8.0 秒")
+            assert manage(dict(all=True, items=[], review=True))["queued"] == 1
+            assert "仍需人工核查" in settle()["Unknown"]["detail"]
+        assert not list((root / "1").rglob("audio.wav"))
+        # Simulate a crash after the atomic write but before reporting success.
+        src = area / "Local.mymedia.zh.srt"
+        before = src.stat().st_ino
+        db.execute("UPDATE mymedia.subtitle_job SET status='running',lease=gen_random_uuid(),updated=now()-interval '2 minutes' WHERE item_id=%s", (items()["Local"]["id"],))
+        assert settle()["Local"]["detail"] == "恢复已写入的字幕"
+        assert before == src.stat().st_ino
+    fixture.shutdown()
+    print("Subtitle jobs OK")

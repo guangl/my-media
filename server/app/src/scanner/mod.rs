@@ -18,6 +18,7 @@ use tokio::sync::watch;
 
 pub(crate) mod captions;
 mod contents;
+pub(crate) mod discs;
 mod files;
 mod identify;
 mod monitor;

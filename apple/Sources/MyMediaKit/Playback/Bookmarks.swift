@@ -106,12 +106,7 @@ extension PlayerScreen {
       ForEach(store.rows, id: \.id) { mark in
         HStack {
           Button {
-            model.loop = SegmentLoop()
-            if mark.end > mark.start {
-              model.loop.begin(mark.start)
-              model.loop.finish(mark.end)
-            }
-            model.seek(mark.start)
+            model.seekToBookmark(mark)
             model.pause(false)
             settings = false
           } label: {
@@ -143,7 +138,7 @@ extension PlayerScreen {
   }
 }
 
-private struct BookmarkEditor: View {
+struct BookmarkEditor: View {
   @State var mark: VideoMark
   let client: PlaybackClient
   let item: String
@@ -170,5 +165,16 @@ private struct BookmarkEditor: View {
       await store.save(mark, client: client, item: item, remove: remove)
       if store.error.isEmpty { dismiss() }
     }
+  }
+}
+
+extension PlayerModel {
+  func seekToBookmark(_ mark: VideoMark) {
+    loop = SegmentLoop()
+    if mark.end > mark.start {
+      loop.begin(mark.start)
+      loop.finish(mark.end)
+    }
+    seek(mark.start)
   }
 }

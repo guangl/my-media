@@ -259,3 +259,25 @@ import Testing
   #expect(restored.pending.isEmpty)
   #expect(restored.data.favorites == [.work(clip)])
 }
+
+@Test func peopleSearchPrioritizesExactMatchesAndKeepsRolesSeparate() {
+  var clip = Clip()
+  clip.fields = [
+    .with {
+      $0.key = "voices"
+      $0.value = "小明、明"
+    },
+    .with {
+      $0.key = "actors"
+      $0.value = "小明、明天"
+    },
+    .with {
+      $0.key = "characters"
+      $0.value = "阿明"
+    },
+  ]
+  let people = Favorite.matches("明", group: "person", clips: [clip, clip])
+  #expect(people.first?.name == "明" && people.count == 3)
+  #expect(Favorite.matches("明", group: "character", clips: [clip]).map(\.name) == ["阿明"])
+  #expect(Favorite.matches("明", group: "work", clips: [clip]).isEmpty)
+}

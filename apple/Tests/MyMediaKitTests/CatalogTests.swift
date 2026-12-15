@@ -240,7 +240,7 @@ import Testing
   #expect(region.details(Clip()).isEmpty)
   #expect(
     PosterField.allCases.map { $0.text(item) } == [
-      "电影", "Movie", "2024", "中国", "动画", "TMDB 8.6", "Ended", "未看", "HD",
+      "电影", "Movie", "2024", "中国", "动画", "TMDB 8.6", "Ended", "未看", "", "HD",
     ])
 }
 

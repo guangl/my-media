@@ -1,7 +1,9 @@
 use std::env;
 use std::sync::Arc;
 use system::System;
+use tracing_subscriber::{filter::Targets, layer::SubscriberExt, util::SubscriberInitExt};
 
+mod appearance;
 mod cache;
 mod catalog;
 mod db;
@@ -20,6 +22,7 @@ mod search;
 mod segments;
 mod services;
 mod shelf;
+mod subtitles;
 mod system;
 mod updates;
 mod viewing;
@@ -28,8 +31,6 @@ connectrpc::include_generated!();
 
 #[tokio::main]
 async fn main() -> std::io::Result<()> {
-    use tracing_subscriber::filter::Targets;
-    use tracing_subscriber::prelude::*;
     tracing_subscriber::registry()
         .with(
             Targets::new()
@@ -50,6 +51,7 @@ async fn main() -> std::io::Result<()> {
     tokio::spawn(system.clone().worker(policy));
     tokio::spawn(system.clone().broadcast());
     tokio::spawn(files::deep::worker(system.clone()));
+    tokio::spawn(subtitles::worker(system.clone()));
     tokio::spawn(schedule::monitor(system.clone()));
     tokio::spawn(scanner::monitor(system.clone()));
     tokio::spawn(metadata::worker(system.clone()));
