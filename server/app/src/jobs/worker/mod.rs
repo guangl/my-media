@@ -245,19 +245,11 @@ async fn run(pool: &db::Db, job: Job, policy: &RetryPolicy) -> Result<()> {
 
 impl System {
     pub async fn worker(self: Arc<Self>, policy: RetryPolicy) {
-        let mut checked = false;
         self.wake.notify_one();
         loop {
             tokio::select! {
              _=tokio::time::sleep(Duration::from_secs(10))=>{},
              _=self.wake.notified()=>{}
-            }
-            if !checked && let Some(pool) = self.pool.get() {
-                if db::upgrade(pool).await.is_err() {
-                    tracing::warn!("database check failed, will retry");
-                    continue;
-                }
-                checked = true;
             }
             let Ok(pool) = self.ready().await else {
                 continue;

@@ -184,7 +184,7 @@ with TemporaryDirectory() as tmp, sync_playwright() as playwright:
         page.locator("article").filter(has_text="书房").get_by_role("button",name="终止播放").wait_for()
         api("WatchState", dict(action="close",session=sessions[1]["session"]))
         page.get_by_text("暂无播放会话").wait_for()
-        page.get_by_text("数据库 v15", exact=True).wait_for()
+        page.get_by_text("数据库 v1", exact=True).wait_for()
         page.get_by_text("导出诊断摘要").wait_for()
         page.get_by_text("运行日志",exact=True).click()
         page.get_by_label("日志类别").select_option("scan")

@@ -14,7 +14,7 @@ use std::sync::atomic::Ordering::Relaxed;
 use std::time::Duration;
 use tokio::io::AsyncWriteExt;
 
-pub const CURRENT: i32 = 15;
+pub const CURRENT: i32 = 1;
 pub type Db = Pool<AsyncPgConnection>;
 pub type Conn = diesel_async::pooled_connection::bb8::PooledConnection<'static, AsyncPgConnection>;
 pub type Result<T> = std::result::Result<T, ConnectError>;
@@ -78,111 +78,89 @@ pub async fn settings(c: &mut AsyncPgConnection) -> Result<Settings> {
         .map_err(offline)
 }
 
+async fn stored_version(c: &mut AsyncPgConnection) -> diesel::QueryResult<i32> {
+    // Only a missing schema represents an empty database. The early v1
+    // prototype had a version row but no initialization log.
+    Ok(sql_query(
+        "SELECT CASE WHEN version > 0 AND to_regclass('mymedia.upgrade_log') IS NOT NULL
+                     THEN version ELSE -1 END AS version
+         FROM mymedia.schema_version WHERE singleton",
+    )
+    .get_result::<Version>(c)
+    .await?
+    .version)
+}
+
 pub async fn require_current(c: &mut AsyncPgConnection) -> Result<()> {
-    let v = sql_query("SELECT version FROM mymedia.schema_version WHERE singleton")
-        .get_result::<Version>(c)
-        .await
-        .map_err(offline)?;
-    if v.version != CURRENT {
+    if stored_version(c).await.map_err(offline)? != CURRENT {
         return Err(ConnectError::failed_precondition("数据库版本不兼容"));
     }
     Ok(())
 }
 
 async fn version(c: &mut AsyncPgConnection) -> diesel::QueryResult<i32> {
+    // A pre-baseline outbox-only schema has no version table.
     let state = sql_query(
-        "SELECT COALESCE(MAX(CASE relname WHEN 'schema_version' THEN 2 ELSE 1 END),0) AS version
-         FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON c.relnamespace=n.oid
-         WHERE n.nspname='mymedia' AND relname IN ('schema_version','outbox') AND relkind='r'",
+        "SELECT CASE WHEN to_regnamespace('mymedia') IS NULL THEN 0
+                     WHEN to_regclass('mymedia.schema_version') IS NULL THEN -1
+                     ELSE 1 END AS version",
     )
     .get_result::<Version>(c)
     .await?;
-    if state.version != 2 {
+    if state.version != 1 {
         return Ok(state.version);
     }
-    Ok(
-        sql_query("SELECT version FROM mymedia.schema_version WHERE singleton")
-            .get_result::<Version>(c)
-            .await?
-            .version,
-    )
+    stored_version(c).await
 }
 
 pub async fn inspect(c: &mut AsyncPgConnection) -> Result<i32> {
     let v = version(c).await.map_err(offline)?;
-    if !(0..=CURRENT).contains(&v) {
+    if !matches!(v, 0 | CURRENT) {
         return Err(ConnectError::failed_precondition(
-            "数据库版本不兼容，请检查服务版本",
+            "数据库版本不兼容，请备份旧开发库并使用新的空库初始化",
         ));
     }
     Ok(v)
 }
 
-pub async fn upgrade(pool: &Db) -> Result<()> {
-    let mut c = connection(pool).await?;
-    if (2..CURRENT).contains(&inspect(&mut c).await?) {
-        initialize(&mut c, None).await?;
-    }
-    Ok(())
-}
-
-async fn initialize(c: &mut AsyncPgConnection, req: Option<&ConfigureRequest>) -> Result<()> {
+async fn initialize(c: &mut AsyncPgConnection, req: &ConfigureRequest) -> Result<()> {
     c.transaction::<_, diesel::result::Error, _>(async |conn| {
-        conn.batch_execute("SET TRANSACTION ISOLATION LEVEL READ COMMITTED;
-            SET LOCAL lock_timeout='4s'; SET LOCAL statement_timeout='6s'").await?;
-        sql_query("SELECT pg_advisory_xact_lock(484917302)").execute(conn).await?;
+        conn.batch_execute(
+            "SET TRANSACTION ISOLATION LEVEL READ COMMITTED;
+            SET LOCAL lock_timeout='4s'; SET LOCAL statement_timeout='6s'",
+        )
+        .await?;
+        sql_query("SELECT pg_advisory_xact_lock(484917302)")
+            .execute(conn)
+            .await?;
         // Inspect the catalog only after the previous migrator commits.
-        let v=version(conn).await?;
-        if !(0..=CURRENT).contains(&v) {
+        let v = version(conn).await?;
+        if !matches!(v, 0 | CURRENT) {
             return Err(diesel::result::Error::RollbackTransaction);
         }
-        if v==0 {
-            conn.batch_execute(include_str!("../../../migrations/0001_outbox.sql")).await?;
-        }
-        if v<2 {
-            conn.batch_execute(include_str!("../../../migrations/0002_library.sql")).await?;
-            conn.batch_execute("CREATE TABLE mymedia.schema_version(
-                singleton boolean PRIMARY KEY DEFAULT true CHECK(singleton),version integer NOT NULL);
-                INSERT INTO mymedia.schema_version(version) VALUES(2)").await?;
-            let req=req.ok_or(diesel::result::Error::RollbackTransaction)?;
+        if v == 0 {
+            conn.batch_execute(include_str!("../../../migrations/0001_initial.sql"))
+                .await?;
             sql_query("INSERT INTO mymedia.settings(server_name,cache_gib) VALUES($1,$2)")
-                .bind::<Text,_>(req.server_name.trim())
-                .bind::<Integer,_>(req.cache_gib as i32)
-                .execute(conn).await?;
+                .bind::<Text, _>(req.server_name.trim())
+                .bind::<Integer, _>(req.cache_gib as i32)
+                .execute(conn)
+                .await?;
+            sql_query("INSERT INTO mymedia.upgrade_log(previous,target,build) VALUES(0,$1,$2)")
+                .bind::<Integer, _>(CURRENT)
+                .bind::<Text, _>(env!("CARGO_PKG_VERSION"))
+                .execute(conn)
+                .await?;
         }
-        if v<3 {
-            conn.batch_execute(include_str!("../../../migrations/0003_scan_retry.sql")).await?;
-        }
-        if v<4 {
-            conn.batch_execute(include_str!("../../../migrations/0004_operations.sql")).await?;
-        }
-        if v<5 {
-            conn.batch_execute(include_str!("../../../migrations/0005_catalog.sql")).await?;
-        }
-        if v<6 {
-            conn.batch_execute(include_str!("../../../migrations/0006_playback.sql")).await?;
-        }
-        if v<7 {
-            conn.batch_execute(include_str!("../../../migrations/0007_local_media.sql")).await?;
-        }
-        if v<8 {
-            conn.batch_execute(include_str!("../../../migrations/0008_bookmarks.sql")).await?;
-        }
-        if v<9 { conn.batch_execute(include_str!("../../../migrations/0009_shelf.sql")).await?; }
-        if v<10 { conn.batch_execute(include_str!("../../../migrations/0010_media_info.sql")).await?; }
-        if v<11 { conn.batch_execute(include_str!("../../../migrations/0011_guide.sql")).await?; }
-        if v<12 { conn.batch_execute(include_str!("../../../migrations/0012_collections.sql")).await?; }
-        if v<13 { conn.batch_execute(include_str!("../../../migrations/0013_versions.sql")).await?; }
-        if v<14 { conn.batch_execute(include_str!("../../../migrations/0014_segment_analysis.sql")).await?; }
-        if v<15 { conn.batch_execute(include_str!("../../../migrations/0015_subtitles.sql")).await?; }
-        if v<CURRENT {
-            sql_query("INSERT INTO mymedia.upgrade_log(previous,target,build) VALUES($1,$2,$3)")
-                .bind::<Integer,_>(v).bind::<Integer,_>(CURRENT).bind::<Text,_>(env!("CARGO_PKG_VERSION"))
-                .execute(conn).await?;
-        }
-        settings(conn).await.map_err(|_|diesel::result::Error::RollbackTransaction)?;
+        settings(conn)
+            .await
+            .map_err(|_| diesel::result::Error::RollbackTransaction)?;
         Ok(())
-    }).await.map_err(|_|ConnectError::failed_precondition("初始化失败，请检查专用库的建表权限、版本和锁等待"))
+    })
+    .await
+    .map_err(|_| {
+        ConnectError::failed_precondition("初始化失败，请检查专用库的建表权限、版本和锁等待")
+    })
 }
 
 fn url(r: &ConfigureRequest) -> Result<String> {
@@ -276,7 +254,7 @@ impl System {
         {
             return Err(invalid("请检查服务器名称及缓存容量"));
         }
-        initialize(&mut c, Some(&r)).await?;
+        initialize(&mut c, &r).await?;
         if let Some(s) = persist {
             save(&s).await?;
             self.pool.set(pool).map_err(|_| invalid("数据库已配置"))?;

@@ -9,7 +9,7 @@ export function describe(value: string) {
     case "unavailable":
       return ["连接失败", "检查数据库地址、访问权限和网络连接。"];
     case "incompatible":
-      return ["不兼容", "请检查服务和数据库版本。"];
+      return ["不兼容", "请检查服务版本。旧开发库需先备份，再用新的空库初始化。"];
     default:
       return ["未知", "未收到可识别的数据库状态。"];
   }
