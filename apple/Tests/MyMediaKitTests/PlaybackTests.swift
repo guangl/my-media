@@ -167,6 +167,22 @@ import Testing
   }
 #endif
 
+@Test @MainActor func playbackStallUsesElapsedTimeAcrossClockChanges() {
+  let model = PlayerModel(client: PlaybackClient(address: "file:///invalid"), downloads: nil)
+  model.info = SessionInfo()
+  model.paused = false
+  let start = ContinuousClock.now
+  model.tick(now: start + .seconds(1))
+  #expect(!model.waiting)
+  model.tick(now: start + .seconds(2))
+  #expect(model.waiting)
+  model.paused = true
+  model.tick(now: start + .milliseconds(2100))
+  #expect(model.waiting)
+  model.tick(now: start + .milliseconds(2200))
+  #expect(!model.waiting)
+}
+
 @Test @MainActor func offlineClockSurvivesSkewAndRestart() throws {
   let name = UUID().uuidString
   let storage = try #require(UserDefaults(suiteName: name))

@@ -62,12 +62,14 @@ final class PlayerModel {
   var trackError = ""
   private var sequence: UInt32 = 0
   private var elapsed = 0.0
-  private var lastSample = Date()
-  private var lastUpdate = Date()
-  private var lastMotion = Date()
-  private var lastRetry = Date.distantPast
+  // Wall time can jump during offline playback. Keep sampling and stall
+  // detection on one monotonic timeline, independent of server timestamps.
+  private var lastSample = ContinuousClock.now
+  private var lastUpdate = ContinuousClock.now
+  private var lastMotion = ContinuousClock.now
+  private var lastRetry: ContinuousClock.Instant?
   private var retryCount = 0
-  private var measured = Date.distantPast
+  private var measured: ContinuousClock.Instant?
   private var lastTime = 0.0
   private var finished = false
   private var ready = false
@@ -95,7 +97,7 @@ final class PlayerModel {
       if mpv != nil { engine = "mpv" }
     #endif
     do {
-      let start = Date()
+      let start = ContinuousClock.now
       if let local = OfflinePlayback(
         store: downloads, client: client, clip: clip, native: engine == "apple")
       {
@@ -113,7 +115,7 @@ final class PlayerModel {
         await client.close(result.session)
         return
       }
-      latency = Date().timeIntervalSince(start) * 1000
+      latency = start.duration(to: .now) / .milliseconds(1)
       try begin(result, fromStart: fromStart)
       fetchSkips(clip, duration: result.duration)
     } catch { self.error = error.localizedDescription }
@@ -132,7 +134,7 @@ final class PlayerModel {
 
   private func load(_ result: SessionInfo) throws {
     let url = try offline?.file ?? client.mediaURL(result)
-    lastMotion = Date()
+    lastMotion = ContinuousClock.now
     ready = false
     #if os(macOS)
       if let mpv {
@@ -172,7 +174,7 @@ final class PlayerModel {
     #endif
     if !value && ended { seek(0) }
     paused = value
-    lastMotion = Date()
+    lastMotion = ContinuousClock.now
     if value {
       temporary = false
       sample()
@@ -190,7 +192,7 @@ final class PlayerModel {
     endPreload()
     ended = false
     current = max(0, min(info.duration, value))
-    lastMotion = Date()
+    lastMotion = ContinuousClock.now
     #if os(macOS)
       if let mpv {
         mpv.seek(current)
@@ -225,7 +227,7 @@ final class PlayerModel {
     req.watched = ended || current / info.duration * 100 >= Double(percent == 0 ? 95 : percent)
     offline?.checkpoint(&req)
     ProgressJournal.shared.record(req, for: client.address)
-    lastSample = Date()
+    lastSample = ContinuousClock.now
     Task {
       await ProgressJournal.shared.flush(client)
       pending = !ProgressJournal.shared.pending(client.address).isEmpty
@@ -254,7 +256,7 @@ final class PlayerModel {
 }
 
 extension PlayerModel {
-  private func updateNative(_ item: AVPlayerItem, time: Double, now: Date) {
+  private func updateNative(_ item: AVPlayerItem, time: Double, now: ContinuousClock.Instant) {
     if let range = item.loadedTimeRanges.first(where: {
       $0.timeRangeValue.containsTime(item.currentTime())
     }) {
@@ -262,7 +264,7 @@ extension PlayerModel {
     } else {
       buffer = 0
     }
-    if now.timeIntervalSince(measured) > 1 {
+    if measured.map({ $0.duration(to: now) > .seconds(1) }) ?? true {
       measured = now
       Task {
         let log = await item.accessLog
@@ -274,10 +276,9 @@ extension PlayerModel {
     if item.status == .readyToPlay { ready = true }
     item.preferredForwardBufferDuration = policy.forwardSeconds
   }
-  func tick() {
+  func tick(now: ContinuousClock.Instant = .now) {
     guard let info, !finished, error.isEmpty else { return }
-    let now = Date()
-    let delta = now.timeIntervalSince(lastUpdate)
+    let delta = lastUpdate.duration(to: now) / .seconds(1)
     guard delta >= 0.2 else { return }
     lastUpdate = now
     var time = native.currentTime().seconds
@@ -315,9 +316,9 @@ extension PlayerModel {
       return
     }
     checkStall(now)
-    if !paused && now.timeIntervalSince(lastSample) > 3 { sample() }
+    if !paused && lastSample.duration(to: now) > .seconds(3) { sample() }
   }
-  private func updatePosition(_ time: Double, delta: Double, now: Date) {
+  private func updatePosition(_ time: Double, delta: Double, now: ContinuousClock.Instant) {
     if ready && time.isFinite && time >= 0 {
       if abs(lastTime - time) > 0.005 {
         if !paused { elapsed += min(0.5, delta) }
@@ -328,10 +329,13 @@ extension PlayerModel {
       lastTime = time
     }
   }
-  private func checkStall(_ now: Date) {
+  private func checkStall(_ now: ContinuousClock.Instant) {
     guard let info else { return }
-    waiting = !paused && now.timeIntervalSince(lastMotion) > 1.5
-    if waiting && now.timeIntervalSince(lastMotion) > 7 && now.timeIntervalSince(lastRetry) > 5 {
+    let stalled = lastMotion.duration(to: now)
+    waiting = !paused && stalled > .milliseconds(1500)
+    if waiting && stalled > .seconds(7),
+      lastRetry.map({ $0.duration(to: now) > .seconds(5) }) ?? true
+    {
       if retryCount >= 4 {
         error = "播放中断，请检查局域网或尝试其他播放方式。"
         pause(true)
