@@ -33,3 +33,13 @@ export function mergeSnapshot(previous: Task[] | undefined, next: Task[]) {
     return order === 0 && equals(TaskSchema, before, t) ? before : t;
   });
 }
+
+// The current filter or selection may change before a batch request completes.
+export function updateSelection(current: string[], ids: string[], checked: boolean) {
+  const next = new Set(current);
+  for (const id of ids) {
+    if (checked) next.add(id);
+    else next.delete(id);
+  }
+  return [...next];
+}

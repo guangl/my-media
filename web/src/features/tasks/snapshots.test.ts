@@ -1,5 +1,5 @@
 import { it, expect } from "vitest";
-import { mergeSnapshot } from "./snapshots";
+import { mergeSnapshot, updateSelection } from "./snapshots";
 import { create } from "@bufbuild/protobuf";
 import { TaskSchema } from "../../gen/mymedia/v1/system_pb";
 it("keeps unchanged rows and rejects a late running event", () => {
@@ -55,4 +55,18 @@ it("allows a newer retry after failure across a second boundary", () => {
   });
   const retry = { ...failed, status: "queued", updated: "2026-12-14 10:00:01+08" };
   expect(mergeSnapshot([failed], [retry])[0]).toBe(retry);
+});
+
+it("only clears submitted tasks when a batch finishes after another selection", () => {
+  const submitted = ["a", "b"];
+  const current = ["b", "new"];
+  expect(updateSelection(current, submitted, false)).toEqual(["new"]);
+  expect(current).toEqual(["b", "new"]);
+});
+
+it("preserves hidden choices when selecting and clearing a filtered task list", () => {
+  const visible = ["a", "b"];
+  const all = updateSelection(["hidden", "a"], visible, true);
+  expect(all).toEqual(["hidden", "a", "b"]);
+  expect(updateSelection(all, visible, false)).toEqual(["hidden"]);
 });

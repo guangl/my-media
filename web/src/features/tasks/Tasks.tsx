@@ -1,5 +1,5 @@
 import { BackgroundJobs } from "./BackgroundJobs";
-import { mergeSnapshot } from "./snapshots";
+import { mergeSnapshot, updateSelection } from "./snapshots";
 import { Link } from "@tanstack/react-router";
 import { useCallback, useEffect, useState } from "react";
 import { Button, Group, NativeSelect, Checkbox } from "@mantine/core";
@@ -61,7 +61,7 @@ export function Tasks({
     try {
       setError("");
       await api.manageTask({ action, id, ids: batch ? ids : [], priority });
-      if (batch) setChosen([]);
+      if (batch) setChosen((current) => updateSelection(current, ids, false));
     } catch {
       setError("操作失败，未提交更改。请检查所有选中任务的状态及连接。");
     } finally {
@@ -143,7 +143,13 @@ export function Tasks({
             checked={ids.length === filtered.length}
             indeterminate={ids.length > 0 && ids.length < filtered.length}
             onChange={() =>
-              setChosen(ids.length === filtered.length ? [] : filtered.map((t) => t.id))
+              setChosen((current) =>
+                updateSelection(
+                  current,
+                  filtered.map((t) => t.id),
+                  ids.length !== filtered.length,
+                ),
+              )
             }
           />
           {ids.length > 0 &&
