@@ -1,0 +1,101 @@
+import Foundation
+import SwiftUI
+import Testing
+
+@testable import MyMediaKit
+
+private func movieReport() throws -> MovieSets {
+  let data = """
+    {"collapsed":true,"groups":[
+      {"id":"tmdb:9","title":"海与天空","poster":"","backdrop":"","summary":"三部曲",
+       "hidden":false,"custom":true,"owned":2,"missing":1,"items":[
+        {"key":"c","title":"归途","date":"2020","future":false,"versions":[
+          {"id":"c","path":"Return.mp4","playable":true},
+          {"id":"c2","path":"Return.4K.mp4","playable":true}]},
+        {"key":"b","title":"远航","date":"2015","future":false,"versions":[]},
+        {"key":"a","title":"初见","date":"2010","future":false,"versions":[
+          {"id":"a","path":"First.mp4","playable":false},
+          {"id":"a2","path":"First.HD.mp4","playable":true}]}
+       ]},
+      {"id":"manual:1","title":"旧合集","poster":"","backdrop":"","summary":"",
+       "hidden":true,"custom":false,"owned":1,"missing":0,"items":[
+        {"key":"d","title":"单片","date":"","future":false,"versions":[
+          {"id":"d","path":"Solo.mp4","playable":true}]}]}
+    ]}
+    """
+  return try JSONDecoder().decode(MovieSets.self, from: Data(data.utf8))
+}
+
+private func movie(_ id: String) -> Clip {
+  var clip = Clip()
+  clip.id = id
+  clip.playable = true
+  clip.libraryKind = "movie"
+  return clip
+}
+
+@Test func movieSetWallPreservesIndependentFilmsAcrossPages() throws {
+  let sets = try movieReport()
+  #expect(sets.visible.count == 1)
+  let clips = ["a", "a2", "c", "c2", "d"].map(movie)
+  #expect(sets.wall(clips, merge: false).clips == clips)
+  let first = sets.wall(Array(clips.prefix(2)), merge: true)
+  let second = sets.wall(Array(clips.suffix(3)), merge: true)
+  #expect(first.count == 0)
+  #expect(second.count == 2)
+  #expect(second.groups.map(\.id) == ["tmdb:9"])
+  #expect(second.clips.map(\.id) == ["d"])
+  #expect(MovieSet.artwork("https://image.tmdb.org/p.jpg") != nil)
+  #expect(MovieSet.artwork("https://image.tmdb.org.example.org/p.jpg") == nil)
+}
+
+@Test @MainActor func movieSetPlaysOneVersionPerFilmWithoutChangingPlaylists() throws {
+  let sets = try movieReport()
+  let group = try #require(sets.visible.first)
+  let clips = ["a", "a2", "c", "c2", "d"].map(movie)
+  let available = Dictionary(uniqueKeysWithValues: clips.map { ($0.id, $0) })
+  let queue = group.queue(available, choices: ["c": "c2", "a": "a"])
+  #expect(queue.map(\.id) == ["c2", "a2"])
+  #expect(group.queue(["a2": movie("a2")], choices: [:]).map(\.id) == ["a2"])
+  #expect(group.items.map(\.status) == ["已收录", "缺失", "已收录"])
+  let screen = PlayerScreen(
+    client: PlaybackClient(address: "file:///offline"), clip: queue[0], episodes: queue,
+    mode: "auto", movieSet: true)
+  #expect(screen.playlistID.isEmpty)
+  #expect(screen.neighbor(1)?.id == "a2")
+  #expect(screen.neighbor(-1) == nil)
+}
+
+#if os(macOS)
+  @Test @MainActor func movieSetViews() async throws {
+    let groups = try movieReport().visible
+    let client = PlaybackClient(address: "file:///offline")
+    try await render(NavigationStack { MovieSetDirectory(client: client, groups: groups) })
+    let group = try #require(groups.first)
+    try await render(
+      NavigationStack {
+        MovieSetContent(
+          client: client, group: group, clips: ["c": movie("c"), "a2": movie("a2")], failed: false,
+          retry: {})
+      }, snapshot: ProcessInfo.processInfo.environment["MYMEDIA_MOVIE_SET_SNAPSHOT"])
+  }
+
+  @Test(.enabled(if: ProcessInfo.processInfo.environment["MYMEDIA_PEOPLE_URL"] != nil))
+  @MainActor func livePersonDirectoryMovieSets() async throws {
+    let address = try #require(ProcessInfo.processInfo.environment["MYMEDIA_PEOPLE_URL"])
+    let client = PlaybackClient(address: address)
+    let response = try await StatusClient.client(address).listLibraries(request: .init()).result
+      .get()
+    let library = try #require(response.libraries.first { $0.kind == "movie" })
+    let sets = try await client.movieSets(library.id)
+    let group = try #require(sets.visible.first)
+    #expect(group.owned == 2 && group.missing == 1)
+    #expect(group.summary == "海与天空")
+    #expect(group.items.suffix(2).map(\.status) == ["未上映", "日期待定"])
+    let ids = group.items.flatMap(\.versions).map(\.id)
+    let clips = try await client.clips(ids)
+    let queue = group.queue(
+      Dictionary(uniqueKeysWithValues: clips.map { ($0.id, $0) }), choices: [:])
+    #expect(queue.map(\.externalID) == ["1", "2"])
+  }
+#endif
