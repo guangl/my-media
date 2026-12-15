@@ -122,3 +122,103 @@ func livePlaybackOnlineSidecar() async throws {
   }
   await client.close(info.session)
 }
+
+#if os(macOS)
+  private let squareASS = """
+    [Script Info]
+    ScriptType: v4.00+
+    PlayResX: 320
+    PlayResY: 180
+    [Events]
+    Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+    Dialogue: 0,0:00:01.00,0:00:14.00,Default,,0,0,0,,{\\an7\\pos(128,74)\\p1}m 0 0 l 64 0 64 32 0 32
+    """
+
+  // One opaque rectangle at the centre of a 320 × 180 black frame.
+  private func writeBitmapCaptions(in directory: URL) throws {
+    var pgs = Data()
+    func segment(_ type: UInt8, _ payload: [UInt8]) {
+      // PG header, PTS 90000 (1 s), DTS 0, type and payload length.
+      pgs += [80, 71, 0, 1, 95, 144, 0, 0, 0, 0, type, 0, UInt8(payload.count)]
+      pgs += payload
+    }
+    segment(22, [1, 64, 0, 180, 16, 0, 0, 128, 0, 0, 1, 0, 0, 0, 0, 0, 128, 0, 74])
+    segment(23, [1, 0, 0, 128, 0, 74, 0, 64, 0, 32])
+    segment(20, [0, 0, 1, 235, 128, 128, 255])
+    let pixels: [UInt8] = Array(repeating: [0, 192, 64, 1, 0, 0], count: 32).flatMap { $0 }
+    segment(21, [0, 0, 0, 192, 0, 0, 196, 0, 64, 0, 32] + pixels)
+    segment(128, [])
+    try pgs.write(to: directory.appending(path: "square.sup"))
+
+    // DVD private stream, two interlaced fields, display commands and padding.
+    var packet = Data([
+      0, 0, 1, 186, 68, 0, 4, 0, 4, 1, 134, 102, 207, 248, 0, 0,
+      1, 187, 0, 9, 195, 51, 103, 0, 32, 255, 189, 192, 128, 0, 0, 1,
+      189, 0, 111, 128, 129, 9, 33, 0, 3, 95, 145, 16, 96, 16, 255, 32,
+      0, 98, 0, 68,
+    ])
+    for _ in 0..<32 { packet += [0, 1] }
+    packet += [
+      0, 0, 0, 92, 3, 0, 112, 4, 0, 240, 5, 8, 0, 191, 4, 160,
+      105, 6, 0, 4, 0, 36, 1, 255, 255, 255, 0, 92, 2, 255, 0, 0, 1, 190, 7, 104,
+    ]
+    packet += Data(repeating: 255, count: 2048 - packet.count)
+    try packet.write(to: directory.appending(path: "square.sub"))
+    let palette = Array(repeating: "ffffff", count: 16).joined(separator: ", ")
+    let index = """
+      # VobSub index file, v7 (do not modify this line!)
+      size: 320x180
+      palette: \(palette)
+      id: en, index: 0
+      timestamp: 00:00:01:000, filepos: 000000000
+
+      """
+    try Data(index.utf8).write(to: directory.appending(path: "square.idx"))
+  }
+
+  @Test(.enabled(if: ProcessInfo.processInfo.environment["MYMEDIA_BLACK_CLIP"] != nil))
+  @MainActor func renderExternalCaptions() async throws {
+    let path = try #require(ProcessInfo.processInfo.environment["MYMEDIA_BLACK_CLIP"])
+    let mpv = try #require(MPV(muted: true))
+    let model = PlayerModel(client: PlaybackClient(address: "file:///invalid"), downloads: nil)
+    model.mpv = mpv
+    var info = SessionInfo()
+    info.sidecars = ["square.sup", "square.idx", "square.ass"]
+    model.info = info
+    try mpv.load(URL(fileURLWithPath: path), start: 2)
+    for _ in 0..<200 where mpv.number("time-pos") < 1 {
+      _ = mpv.frame()
+      try await Task.sleep(for: .milliseconds(20))
+    }
+    try #require(mpv.number("time-pos") >= 1)
+    for index in info.sidecars.indices {
+      let directory = URL.temporaryDirectory.appending(path: UUID().uuidString)
+      try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+      defer { try? FileManager.default.removeItem(at: directory) }
+      try writeBitmapCaptions(in: directory)
+      try Data(squareASS.utf8).write(to: directory.appending(path: "square.ass"))
+      let name = info.sidecars[index]
+      let key = info.sidecarKey(index)
+      model.track("sid", value: key)
+      try mpv.addCaption(directory.appending(path: name), directory: directory)
+      model.track("sid", value: key)
+      for delay: Int? in [0, 20_000, 0, nil] {
+        if let delay { model.subtitleDelay = delay } else { model.track("sid", value: "no") }
+        let visible = delay == 0
+        var matched = false
+        for _ in 0..<100 {
+          try await Task.sleep(for: .milliseconds(20))
+          guard let frame = mpv.frame(), let data = frame.dataProvider?.data,
+            let bytes = CFDataGetBytePtr(data)
+          else { continue }
+          let centre = bytes[frame.bytesPerRow * (frame.height / 2) + frame.width * 2]
+          if visible ? centre > 180 : centre < 20 {
+            matched = true
+            break
+          }
+        }
+        try #require(matched, "\(name) visible=\(visible)")
+      }
+    }
+  }
+#endif
