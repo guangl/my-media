@@ -1,6 +1,6 @@
 use crate::{
     db::{self, Result, invalid, offline},
-    library, scanner,
+    library, metrics, scanner,
     viewing::Data,
 };
 use diesel::{
@@ -15,6 +15,7 @@ use std::{
     fs::OpenOptions,
     os::unix::fs::{MetadataExt, OpenOptionsExt},
     path::Path,
+    sync::atomic::Ordering::Relaxed,
 };
 use tokio::sync::Semaphore;
 
@@ -107,6 +108,7 @@ fn digest(file: &Pending) -> Option<(String, i64)> {
     if !before.is_file() || file.fingerprint.rsplit_once(':')?.0 != scanner::version(&before) {
         return None;
     }
+    metrics::HASHES.fetch_add(1, Relaxed);
     let mut hasher = blake3::Hasher::new();
     if std::io::copy(&mut reader, &mut hasher).ok()? != before.len()
         || !scanner::same(&file.path, &file.fingerprint)

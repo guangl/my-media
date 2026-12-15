@@ -21,6 +21,7 @@ started = Event()
 calls = []
 downloads = []
 slow = Event()
+slow_request = Event()
 unavailable = Event()
 parallel_languages = Event()
 english_pending = Event()
@@ -132,6 +133,7 @@ class Provider(BaseHTTPRequestHandler):
                 self.send_error(503, "fixture-secret")
                 return
             if slow.is_set() and path.path.endswith("/99"):
+                slow_request.set()
                 time.sleep(9)
                 return
             if path.path.endswith("/21"):
@@ -734,6 +736,16 @@ with (
                 (target["id"],),
             ).fetchone()
 
+        assert slow_request.wait(25)
+        started_at = time.monotonic()
+        play = api("Playback", dict(itemId=target["id"], player="mpv", mode="direct"))
+        request = Request(api.base + play["url"], headers={"Range": "bytes=8-4095"})
+        with urlopen(request, timeout=5) as response:
+            assert response.status == 206
+            assert response.read() == Path(target["path"]).read_bytes()[8:4096]
+        assert retry_state()[0] == "running"
+        print("Direct playback during slow metadata request (ms)",
+              round((time.monotonic() - started_at) * 1000, 1))
         until(lambda: target_row().get("reason") == "采集失败，来源响应超时，稍后重试")
         assert target_row()["playable"] and retry_state() == ("queued", 1, True)
         slow.clear()

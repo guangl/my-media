@@ -1,6 +1,6 @@
-use crate::System;
 use crate::db::{Conn, Result, invalid, offline};
 use crate::mymedia::v1::{ManageTaskRequest, Task, WatchTasksResponse};
+use crate::{System, metrics};
 use diesel::sql_types::{Double, Integer, Text};
 use diesel::{QueryableByName, sql_query};
 use diesel_async::RunQueryDsl;
@@ -150,11 +150,13 @@ async fn change(c: &mut AsyncPgConnection, id: &str, action: &str) -> diesel::Qu
 
 impl System {
     pub fn subscribe(&self, initial: Vec<Task>) -> connectrpc::ServiceStream<WatchTasksResponse> {
+        let active = metrics::Counter::enter(&metrics::TASK_STREAMS);
         let stream = WatchStream::from_changes(self.events.subscribe());
         Box::pin(
             tokio_stream::once(Some(initial))
                 .chain(stream)
-                .map(|snapshot| {
+                .map(move |snapshot| {
+                    let _keep_alive = &active;
                     snapshot
                         .map(|tasks| WatchTasksResponse {
                             tasks,

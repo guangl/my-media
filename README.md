@@ -36,7 +36,7 @@ Rust 服务从 [main.rs](server/app/src/main.rs) 启动。每个业务模块以�
 | HTTP 路由、RPC 和共享状态 | [http](server/app/src/http)、[rpc](server/app/src/rpc)、[system](server/app/src/system) |
 | 建库、路径校验、定时扫描 | [library](server/app/src/library)、[schedule](server/app/src/schedule) |
 | 任务管理、订阅、领取与重试 | [jobs](server/app/src/jobs)、[jobs/worker](server/app/src/jobs/worker) |
-| 文件遍历、命名识别、探测和监听 | [scanner](server/app/src/scanner) 下的 `files.rs`、`identify/`、`probe.rs`、`monitor.rs` 和[挂载保护测试](server/app/src/scanner/tests.rs) |
+| 文件遍历、命名识别、探测和监听 | [scanner](server/app/src/scanner) 下的 `files.rs`、`identify/`、`probe.rs`、`monitor.rs`、[挂载保护测试](server/app/src/scanner/tests.rs)和[扫描、任务恢复与慢订阅验收](tests/scan_load.py) |
 | 资料来源、候选查询与后台刷新 | [metadata](server/app/src/metadata) 下的 `provider.rs`、`source.rs`、`refresh/` |
 | 媒体库、集表和缺集核对 | [库管理](server/app/src/library/manage.rs)、[分集来源](server/app/src/metadata/source/guide.rs)、[核对与修正](server/app/src/catalog/inventory)、[字幕发现](server/app/src/scanner/captions.rs) |
 | Web 渲染与断流 | [Profiler 环境](web/profile.mjs)、[浏览器验收](tests/profile_browser.py)、[万条片库对照](tests/catalog_load.py)、[日志与会话](tests/overview_browser.py) |

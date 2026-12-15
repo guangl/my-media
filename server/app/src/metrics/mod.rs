@@ -4,6 +4,7 @@ use diesel::sql_query;
 use serde_json::{Value, json};
 use std::fmt::Write;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+use tokio::sync::{Semaphore, SemaphorePermit};
 
 pub(crate) mod events;
 pub(crate) mod report;
@@ -15,6 +16,8 @@ pub static STARTED: std::sync::LazyLock<chrono::DateTime<chrono::Utc>> =
 pub(crate) static RPC: AtomicU64 = AtomicU64::new(0);
 pub(crate) static RPC_US: AtomicU64 = AtomicU64::new(0);
 pub(crate) static MEDIA_BYTES: AtomicU64 = AtomicU64::new(0);
+pub(crate) static HASHES: AtomicU64 = AtomicU64::new(0);
+pub(crate) static TASK_STREAMS: AtomicU64 = AtomicU64::new(0);
 pub static PROBES: AtomicU64 = AtomicU64::new(0);
 pub static INGESTED: AtomicU64 = AtomicU64::new(0);
 pub static SQL: AtomicU64 = AtomicU64::new(0);
@@ -38,6 +41,7 @@ pub async fn render() -> String {
         ("search_rebuilds", &crate::search::COMPLETED),
         ("indexed_searches", &crate::search::QUERIES),
         ("file_probes", &PROBES),
+        ("file_hashes", &HASHES),
         ("files_ingested", &INGESTED),
         ("pool_wait_microseconds", &WAIT),
         ("pool_checkouts", &CHECKOUTS),
@@ -60,6 +64,7 @@ pub async fn render() -> String {
         ("peak_resident_bytes", peak),
         ("subprocesses", CHILDREN.load(Relaxed)),
         ("active_scans", ACTIVE.load(Relaxed)),
+        ("task_streams", TASK_STREAMS.load(Relaxed)),
         ("cache_bytes", crate::cache::SIZE.load(Relaxed)),
         (
             "search_rebuild_position",
@@ -161,8 +166,33 @@ fn usage() -> (f64, u64) {
     )
 }
 
+// Long decodes share two of four background slots. Acquire the narrower
+// permit first so waiting analysis never takes capacity from ingest.
+static BACKGROUND: Semaphore = Semaphore::const_new(4);
+static ANALYSIS: Semaphore = Semaphore::const_new(2);
+
+pub(crate) struct ChildSlot {
+    _count: Counter,
+    _slot: SemaphorePermit<'static>,
+    _analysis: Option<SemaphorePermit<'static>>,
+}
+
+pub(crate) async fn background_child(analysis: bool) -> ChildSlot {
+    let analysis = if analysis {
+        Some(ANALYSIS.acquire().await.expect("static semaphore"))
+    } else {
+        None
+    };
+    let slot = BACKGROUND.acquire().await.expect("static semaphore");
+    ChildSlot {
+        _count: Counter::enter(&CHILDREN),
+        _slot: slot,
+        _analysis: analysis,
+    }
+}
+
 pub async fn tool(program: &str, args: &[&str]) -> bool {
-    let _guard = Counter::enter(&CHILDREN);
+    let _guard = background_child(false).await;
     let mut cmd = tokio::process::Command::new(program);
     cmd.args(args)
         .env("VIPS_CONCURRENCY", "1")

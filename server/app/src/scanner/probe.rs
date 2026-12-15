@@ -128,7 +128,7 @@ pub(super) fn below(seconds: f64, min: u32) -> bool {
 
 pub(crate) async fn inspect(path: &str) -> Option<std::process::Output> {
     let _permit = PROBES.acquire().await.unwrap();
-    let _child = metrics::Counter::enter(&metrics::CHILDREN);
+    let _child = metrics::background_child(false).await;
     metrics::PROBES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let source;
     let path = if discs::image(path) {

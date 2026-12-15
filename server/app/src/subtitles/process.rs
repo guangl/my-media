@@ -54,7 +54,7 @@ fn ffmpeg(path: &Path) -> Command {
 }
 
 async fn output(mut cmd: Command, limit: u64) -> Work<Vec<u8>> {
-    let _guard = metrics::Counter::enter(&metrics::CHILDREN);
+    let _guard = metrics::background_child(true).await;
     let bad = "媒体解码失败";
     let mut child = cmd.stdout(Stdio::piped()).spawn().map_err(|_| bad)?;
     let mut bytes = Vec::new();
@@ -91,7 +91,7 @@ async fn transcribe(path: &Path) -> Work<Vec<Cue>> {
     let model = setting("MYMEDIA_WHISPER_MODEL").ok_or("没有文字字幕，请配置本地 Whisper 模型")?;
     let temp = tempfile::tempdir_in(db::data()).map_err(|_| "无法创建转写临时目录")?;
     let wav = temp.path().join("audio.wav");
-    let _guard = metrics::Counter::enter(&metrics::CHILDREN);
+    let _guard = metrics::background_child(true).await;
     if !ffmpeg(path)
         .args([
             "-map",
@@ -302,7 +302,7 @@ async fn review(pool: &db::Db, t: &Task) -> Work<String> {
             return Err("抽帧前版本已变化");
         }
         let time = t.duration * f64::from(i) / 7.;
-        let _guard = metrics::Counter::enter(&metrics::CHILDREN);
+        let _guard = metrics::background_child(true).await;
         let mut capture = tool("ffmpeg");
         capture.args(["-nostdin","-v","error","-y","-threads","1","-filter_threads","1","-protocol_whitelist","file"])
           .args(["-ss",&time.to_string(),"-i",&t.path,"-map","0:V:0","-frames:v","1"])
