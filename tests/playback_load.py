@@ -41,7 +41,7 @@ def stats(values):
     ordered = sorted(values)
     return {
         name: round(1000 * ordered[math.ceil(len(values) * p) - 1], 2)
-        for name, p in (("p50", 0.5), ("p95", 0.95), ("p99", 0.99))
+        for name, p in (("p50", 0.5), ("p95", 0.95), ("p99", 0.99), ("max", 1.0))
     }
 
 
@@ -180,8 +180,24 @@ def run(root, samples, seconds, mixed_seconds, mixed_samples, release):
                 time.sleep(
                     max(0, start + duration * (i + 1) / samples - time.monotonic())
                 )
+
+            def slowest(values):
+                index = values.index(max(values))
+                return {
+                    "sample": index + 1,
+                    "target_s": 2.5 + (index * 17) % 41,
+                    "session_ms": round(opens[index] * 1000, 2),
+                    "start_ms": round(starts[index] * 1000, 2),
+                    "position_ms": round(positions[index] * 1000, 2),
+                    "read_decode_ms": round(decodes[index] * 1000, 2),
+                    "seek_ms": round(seeks[index] * 1000, 2),
+                    "progress_ms": round(progress[index] * 1000, 2),
+                }
+
             return {
                 "phase": label,
+                "slowest_start": slowest(starts),
+                "slowest_seek": slowest(seeks),
                 "samples": samples,
                 "elapsed": round(time.monotonic() - start, 3),
                 "session_ms": stats(opens),
