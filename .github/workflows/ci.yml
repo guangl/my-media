@@ -122,8 +122,9 @@ jobs:
           pip install 'psycopg[binary]>=3,<4'
           bash tests/apple-coverage.sh
           if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
-            export MYMEDIA_SCAN_SWIFT=1 MYMEDIA_POSTER_SWIFT=1
-            for suite in scan_load posters offline; do
+            pip install av
+            export MYMEDIA_SCAN_SWIFT=1 MYMEDIA_POSTER_SWIFT=1 MYMEDIA_M7_SWIFT=1 MYMEDIA_TEST_MAC=1
+            for suite in scan_load posters offline m7 segments subtitles; do
               createdb -h 127.0.0.1 -p 55432 -U postgres "mymedia_test_$suite"
               MYMEDIA_TEST_DATABASE_URL="postgresql://postgres:test-only@127.0.0.1:55432/mymedia_test_$suite" python3 "tests/$suite.py"
             done
