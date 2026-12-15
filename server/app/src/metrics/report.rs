@@ -1,5 +1,6 @@
 use super::{events, summary};
 use crate::{System, db, library, mymedia::v1::ServicesRequest, services, viewing::Data};
+use connectrpc::ErrorCode;
 use diesel::sql_query;
 use diesel_async::RunQueryDsl;
 use serde_json::{Value, json};
@@ -85,21 +86,24 @@ async fn providers(pool: &db::Db) -> db::Result<Vec<Value>> {
             username: svc.username,
             ..Default::default()
         };
-        let ok = matches!(
-            timeout(Duration::from_secs(6), services::handle(pool, check)).await,
-            Ok(Ok(_))
-        );
-        checks.push(json!({"provider":svc.provider,"ok":ok,"ms":started.elapsed().as_millis()}));
+        let result = timeout(Duration::from_secs(6), services::handle(pool, check)).await;
+        let (ok, timed_out, message) = match result {
+            Ok(Ok(_)) => (true, false, "连接成功"),
+            Ok(Err(error)) if error.code != ErrorCode::DeadlineExceeded => {
+                (false, false, "连接失败")
+            }
+            _ => (false, true, "检测超时"),
+        };
+        checks.push(json!({
+            "provider":svc.provider, "ok":ok, "timedOut":timed_out,
+            "ms":started.elapsed().as_millis()
+        }));
         if let Ok(mut c) = db::connection(pool).await {
             let _ = sql_query(
                 "INSERT INTO mymedia.event_log(category,subject,message,warning)
                 VALUES('network',gen_random_uuid(),$1,$2)",
             )
-            .bind::<diesel::sql_types::Text, _>(format!(
-                "{} {}",
-                svc.provider,
-                if ok { "连接成功" } else { "连接失败" }
-            ))
+            .bind::<diesel::sql_types::Text, _>(format!("{} {}", svc.provider, message))
             .bind::<diesel::sql_types::Bool, _>(!ok)
             .execute(&mut c)
             .await;
