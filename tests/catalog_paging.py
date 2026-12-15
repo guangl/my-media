@@ -203,6 +203,14 @@ with (
         db.execute("""UPDATE mymedia.catalog SET
           fields=fields||'{"title":"北京","votes":"9","rating":"9.0"}',
           media_info='{"duration":9}',fingerprint='1:2:9:4' WHERE path='episode-902'""")
+        # An exact series forces the PostgreSQL fallback even after indexing.
+        for literal, expected in [
+            ("阿尔法", ["episode-999"]), ("北京", ["episode-902"]),
+            ("EPISODE-999", ["episode-999"]), ("999 天空9", ["episode-999"]),
+            ("999天空9", []), ("しろ", []),
+        ]:
+            result = api("Catalog", dict(series, query=literal))
+            assert [item["path"] for item in result.get("items", [])] == expected, literal
         for field in ("pinyin", "original", "release", "added", "updated", "rating",
                       "votes", "last_watch", "plays", "size", "duration", "random"):
             for suffix in (("",) if field == "random" else ("_asc", "_desc")):

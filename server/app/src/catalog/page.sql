@@ -52,7 +52,13 @@ WITH items AS NOT MATERIALIZED (
             ELSE strpos(lower(c.fields->>f.key),lower(f.value))>0 END) IS NOT TRUE))
         AND ($5='' OR c.series=$5)
         AND ($7::text[] IS NULL OR c.id=ANY($7::text[]::uuid[]))
-        AND ($7::text[] IS NOT NULL OR $3='' OR $3=$5 OR strpos(lower(c.path||' '||c.series||' '||c.fields::text||' '||c.external_id),lower($3))>0)
+        -- A Han/kana/digit literal cannot cross a space between columns.
+        -- Avoid lowercasing and joining every row while the index catches up.
+        AND ($7::text[] IS NOT NULL OR $3='' OR $3=$5 OR
+          CASE WHEN $3 COLLATE "C" ~ '^[0-9ぁ-ヿ㐀-䶿一-鿿]+$' THEN
+            strpos(c.path,$3)>0 OR strpos(c.series,$3)>0
+            OR strpos(c.fields::text,$3)>0 OR strpos(c.external_id,$3)>0
+          ELSE strpos(lower(c.path||' '||c.series||' '||c.fields::text||' '||c.external_id),lower($3))>0 END)
     ), filtered AS NOT MATERIALIZED (
         SELECT *, array_position($7,id::text) AS relevance FROM items
         WHERE ($4='' OR $4=state)
