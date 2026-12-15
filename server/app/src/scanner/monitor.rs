@@ -89,7 +89,7 @@ pub async fn monitor(system: Arc<System>) {
             .bind::<Array<Text>,_>(pending.iter().collect::<Vec<_>>()).execute(&mut c).await.is_ok(){pending.clear()}
         let n=sql_query("WITH due AS (
            SELECT id,CASE WHEN dirty_at IS NOT NULL THEN 'event' ELSE 'reconcile' END AS cause FROM mymedia.library
-           WHERE NOT retired AND (dirty_at<=now() OR reconcile_at<=now()) FOR UPDATE SKIP LOCKED
+           WHERE NOT retired AND NOT (roots <@ unavailable) AND (dirty_at<=now() OR reconcile_at<=now()) FOR UPDATE SKIP LOCKED
          ), added AS (
            INSERT INTO mymedia.scan(library_id,trigger_kind) SELECT id,cause FROM due ON CONFLICT DO NOTHING RETURNING library_id
          ) UPDATE mymedia.library SET dirty_at=NULL,reconcile_at=now()+interval '6 hours' WHERE id IN (SELECT library_id FROM added)").execute(&mut c).await;

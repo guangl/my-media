@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 use std::sync::Arc;
 use std::time::Duration;
 use thumbnail::frame;
+use tokio::sync::watch;
 
 mod thumbnail;
 
@@ -133,6 +134,26 @@ async fn collect(pool: &db::Db, job: &Job) -> Result<Option<(String, Value)>> {
 }
 
 async fn stale(pool: &db::Db, job: &Job) -> Result<()> {
+    // Losing the mount during collection does not imply a changed file.
+    // Keep the original due time and retry budget until the root returns.
+    if library::check_root(&job.root).is_none() {
+        sql_query(
+            "WITH released AS (
+            UPDATE mymedia.catalog SET claim=NULL,claimed_until=NULL
+            WHERE id=$1::uuid AND claim=$2::uuid AND revision=$3
+            RETURNING library_id,root
+        ) UPDATE mymedia.library l SET unavailable=array_append(l.unavailable,r.root)
+          FROM released r WHERE l.id=r.library_id AND NOT l.retired
+          AND r.root=ANY(l.roots) AND NOT r.root=ANY(l.unavailable)",
+        )
+        .bind::<Text, _>(&job.id)
+        .bind::<Text, _>(&job.claim)
+        .bind::<BigInt, _>(job.revision)
+        .execute(&mut db::connection(pool).await?)
+        .await
+        .map_err(offline)?;
+        return Ok(());
+    }
     sql_query("WITH stale AS (
         UPDATE mymedia.catalog SET claim=NULL,claimed_until=NULL,fingerprint=fingerprint||':stale',problem='等待重新检查文件',refresh_at=NULL,revision=revision+1
         WHERE id=$1::uuid AND claim=$2::uuid AND revision=$3 RETURNING library_id
@@ -202,21 +223,27 @@ async fn refresh(pool: &db::Db) -> Result<bool> {
     Ok(true)
 }
 
-pub async fn worker(system: Arc<System>) {
+pub async fn worker(system: Arc<System>, shutdown: watch::Receiver<()>) {
     let mut workers = tokio::task::JoinSet::new();
     for lane in 0..4 {
         let system = system.clone();
+        let mut stop = shutdown.clone();
         workers.spawn(async move {
-            tokio::time::sleep(Duration::from_millis(lane * 300)).await;
+            let mut delay = lane * 300;
             loop {
-                let delay = if let Ok(pool) = system.ready().await
+                tokio::select! {
+                    biased;
+                    _ = stop.changed() => break,
+                    _ = tokio::time::sleep(Duration::from_millis(delay)) => {}
+                }
+                delay = if let Ok(pool) = system.ready().await
+                    && stop.has_changed().is_ok()
                     && matches!(refresh(pool).await, Ok(true))
                 {
                     if playback::active() { 2000 } else { 100 }
                 } else {
                     1500
                 };
-                tokio::time::sleep(Duration::from_millis(delay)).await;
             }
         });
     }

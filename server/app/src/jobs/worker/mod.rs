@@ -29,6 +29,8 @@ struct Job {
     lease: String,
     #[diesel(sql_type=Array<Text>)]
     roots: Vec<String>,
+    #[diesel(sql_type=Array<Text>)]
+    unavailable: Vec<String>,
 }
 
 async fn claim(mut c: Conn) -> Result<Option<Job>> {
@@ -44,6 +46,7 @@ async fn claim(mut c: Conn) -> Result<Option<Job>> {
             SELECT q.id,q.updated FROM mymedia.scan q JOIN mymedia.library lib ON lib.id=q.library_id AND NOT lib.retired
             CROSS JOIN active CROSS JOIN mymedia.settings cfg
             WHERE ((q.status='queued' AND (q.retry_at IS NULL OR q.retry_at<=now())) OR (q.status='running' AND q.expires<=now()))
+            AND (q.trigger_kind NOT IN ('event','cron','reconcile','recovery') OR NOT (lib.roots <@ lib.unavailable))
             AND (q.depends_on IS NULL OR EXISTS(SELECT FROM mymedia.scan p WHERE p.id=q.depends_on AND p.status='completed'))
             AND NOT EXISTS(SELECT FROM mymedia.file_plan p WHERE p.library_id=q.library_id AND p.status='running')
             AND active.n<CASE WHEN $1 THEN 1 ELSE cfg.scan_limit END
@@ -54,7 +57,9 @@ async fn claim(mut c: Conn) -> Result<Option<Job>> {
             expires=now()+interval '15 seconds',updated=now(),attempts=s.attempts+1,files=s.checkpoint_files,
             expected=COALESCE((SELECT files FROM mymedia.scan old WHERE old.library_id=s.library_id AND old.status='completed' ORDER BY created_at DESC LIMIT 1),0)
         FROM next,mymedia.library l WHERE s.id=next.id AND l.id=s.library_id
-        RETURNING s.id::text,s.lease::text,s.library_id::text AS library,s.retries,l.roots,s.completed_roots,s.checkpoint_files,
+        RETURNING s.id::text,s.lease::text,s.library_id::text AS library,s.retries,l.roots,
+            CASE WHEN s.trigger_kind IN ('event','cron','reconcile','recovery') THEN l.unavailable ELSE '{}' END AS unavailable,
+            s.completed_roots,s.checkpoint_files,
             GREATEST(0,extract(epoch FROM (now()-next.updated))*1000)::bigint AS wait_ms")
         .bind::<diesel::sql_types::Bool,_>(playback::active()).get_result(conn).await.optional()
     }).await.map_err(offline)
@@ -183,6 +188,14 @@ async fn run(pool: &db::Db, job: Job, policy: &RetryPolicy) -> Result<()> {
         .into_iter()
         .skip(job.completed_roots as usize)
     {
+        // Automatic scans defer offline roots to the recovery scan. Manual
+        // scans still probe each path so a user can verify a remount early.
+        if job.unavailable.contains(&root) {
+            if first_failure.is_none() {
+                job.completed_roots += 1;
+            }
+            continue;
+        }
         let (tx, rx) = tokio::sync::watch::channel(0);
         let speed = |n: i32| (n - base) as f64 / start.elapsed().as_secs_f64().max(0.001);
         // A flush may hold the scan row while awaiting COMMIT. Keep polling it
@@ -255,7 +268,11 @@ async fn run(pool: &db::Db, job: Job, policy: &RetryPolicy) -> Result<()> {
         &job,
         job.checkpoint_files,
         "completed",
-        "",
+        if job.unavailable.is_empty() {
+            ""
+        } else {
+            "已跳过离线目录，恢复后自动补扫"
+        },
         0.0,
         job.completed_roots,
     )
