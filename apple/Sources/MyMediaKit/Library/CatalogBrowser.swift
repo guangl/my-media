@@ -88,8 +88,17 @@ struct CatalogBrowser: View {
   @State private var failed = false
   @State var loading = true
   @State private var retry = 0
+  @State private var sets: MovieSets?
+  @State private var mergeSets: Bool?
+  private var showsSets: Bool {
+    kind == "movie" && !query.allLibraries && query.search.isEmpty && query.filter.isEmpty
+      && query.rules.values.isEmpty
+  }
+  private var mergeKey: String { "MyMedia.mergeSets." + client.address + "/" + query.library }
+  private var merged: Bool { mergeSets ?? sets?.collapsed ?? false }
 
   var body: some View {
+    let wall = sets?.wall(pages.items, merge: merged) ?? MovieSets.Wall(clips: pages.items)
     VStack {
       HStack {
         if pages.number > 1 || !pages.next.isEmpty {
@@ -99,9 +108,12 @@ struct CatalogBrowser: View {
           Button("下一页", systemImage: "chevron.right") { move(back: false) }.labelStyle(.iconOnly)
             .disabled(pages.next.isEmpty)
         } else if !loading && !failed {
-          Text("共 \(pages.items.count) 项").font(.subheadline).foregroundStyle(.secondary)
+          Text("共 \(wall.count) 项").font(.subheadline).foregroundStyle(.secondary)
         }
         Spacer()
+        if let sets, !sets.visible.isEmpty {
+          MovieSetMenu(client: client, sets: sets, key: mergeKey, override: $mergeSets)
+        }
         if !query.allLibraries {
           Button("本库海报墙", systemImage: "slider.horizontal.3") { editingLayout = true }
             .labelStyle(.iconOnly)
@@ -153,12 +165,24 @@ struct CatalogBrowser: View {
               }.padding(.horizontal)
             }
           }
+          if wall.count == 0, let sets {
+            NavigationLink("本页影片已并入其他页的合集，查看全部合集") {
+              MovieSetDirectory(client: client, groups: sets.visible)
+            }.padding()
+          }
           LazyVGrid(
             columns: layout.columns(
               grid: grid, spacing: CGFloat(style.spacing), themeWidth: style.posterWidth),
             spacing: CGFloat(style.spacing)
           ) {
-            ForEach(pages.items, id: \.id) { clip in
+            ForEach(wall.groups) { group in
+              NavigationLink {
+                MovieSetView(client: client, group: group)
+              } label: {
+                MovieSetCard(group: group, grid: grid)
+              }.buttonStyle(.plain)
+            }
+            ForEach(wall.clips, id: \.id) { clip in
               NavigationLink {
                 let source = clip.libraryID.isEmpty ? query.library : clip.libraryID
                 let type = clip.libraryKind.isEmpty ? kind : clip.libraryKind
@@ -179,6 +203,12 @@ struct CatalogBrowser: View {
     .sheet(isPresented: $editingLayout) { PosterSettings(layout: $layout) }
     .onAppear {
       if !query.allLibraries { layout = PosterLayout.read(layoutKey) }
+    }
+    .task(id: showsSets) {
+      guard showsSets else { return }
+      mergeSets = UserDefaults.standard.object(forKey: mergeKey) as? Bool
+      let result = try? await client.movieSets(query.library)
+      if !Task.isCancelled { sets = result }
     }
     .task(id: layout.fields.contains(.episodes) ? pages.items.map(\.id) : []) {
       guard !query.allLibraries && !pages.items.isEmpty && layout.fields.contains(.episodes) else {

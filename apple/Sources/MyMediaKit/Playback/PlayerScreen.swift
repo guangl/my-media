@@ -6,6 +6,7 @@ struct PlayerScreen: View {
   let episodes: [Clip]
   let mode: String
   let playlistID: String
+  let movieSet: Bool
   let initialMark: VideoMark?
   @State private var restartOnce: Bool
   @State var clip: Clip
@@ -40,12 +41,13 @@ struct PlayerScreen: View {
   init(
     client: PlaybackClient, clip: Clip, episodes: [Clip], mode: String, model: PlayerModel? = nil,
     initialMark: VideoMark? = nil, fromStart: Bool = false, playlistID: String = "",
-    playMode: String = "next"
+    playMode: String = "next", movieSet: Bool = false
   ) {
     self.client = client
     self.episodes = episodes
     self.mode = mode
     self.playlistID = playlistID
+    self.movieSet = movieSet
     _repeatMode = State(initialValue: playMode)
     self.initialMark = initialMark
     _restartOnce = State(initialValue: fromStart)
@@ -54,7 +56,7 @@ struct PlayerScreen: View {
   }
 
   var queue: [Clip] {
-    if !playlistID.isEmpty { return episodes.filter(\.playable) }
+    if movieSet || !playlistID.isEmpty { return episodes.filter(\.playable) }
     if let folder = clip.discFolder {
       return episodes.filter {
         $0.playable && $0.discFolder == folder && $0.season == clip.season && !$0.episode.isEmpty
@@ -260,7 +262,7 @@ extension PlayerScreen {
   var transport: some View {
     HStack(spacing: 18) {
       if queue.count > 1 {
-        Button("上一集", systemImage: "backward.end.fill") {
+        Button(movieSet ? "上一部" : "上一集", systemImage: "backward.end.fill") {
           if let row = neighbor(-1) { select(row) }
         }.disabled(neighbor(-1) == nil)
       }
@@ -282,8 +284,10 @@ extension PlayerScreen {
         seekIcon(true)
       }
       if queue.count > 1 {
-        Button("下一集", systemImage: "forward.end.fill") { if let row = neighbor(1) { select(row) } }
-          .disabled(neighbor(1) == nil)
+        Button(movieSet ? "下一部" : "下一集", systemImage: "forward.end.fill") {
+          if let row = neighbor(1) { select(row) }
+        }
+        .disabled(neighbor(1) == nil)
       }
     }.buttonStyle(.plain).labelStyle(.iconOnly).foregroundStyle(.white).font(.title2)
   }
