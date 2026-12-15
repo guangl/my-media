@@ -59,7 +59,7 @@ extension PlayerScreen {
           PictureControls(settings: $picture, player: player)
           CaptionControls(model: player)
           if player.offline == nil { CaptionJobs(client: client, clip: clip).id(clip.id) }
-          LanguageOptions(preferences: player.trackPreferences)
+          LanguageOptions(preferences: player.trackPreferences) { player.endPreload() }
         }
         preferences
       }.formStyle(.grouped)

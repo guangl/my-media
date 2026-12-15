@@ -221,3 +221,41 @@ import Testing
     await client.close(info.session)
   }
 #endif
+
+@Test func captionPrioritiesUseSelectedAudioAndRecoverWhenLanguagesDisappear() throws {
+  let suite = UUID().uuidString
+  let defaults = try #require(UserDefaults(suiteName: suite))
+  defer { defaults.removePersistentDomain(forName: suite) }
+  var clip = Clip()
+  clip.series = "作品"
+  let prefs = TrackPreferences(clip, server: "one", defaults: defaults)
+  defaults.set("粤语", forKey: "language.aid")
+  defaults.set("日语", forKey: "fallback.aid")
+  defaults.set("韩语", forKey: "language.sid")
+  defaults.set("中文", forKey: "fallback.sid")
+  defaults.set("Group", forKey: "captionGroup")
+  var info = SessionInfo()
+  info.tracks = [
+    "audio · aac eng", "audio · flac yue 導演評論", "audio · aac jpn",
+    "subtitle · ass eng", "subtitle · ass jpn 聽障", "subtitle · ass jpn",
+    "subtitle · ass chi",
+  ]
+  info.sidecars = ["Group.中英雙語.srt", "Group.ko.hearing_impaired.srt"]
+  let fallback = prefs.apply(to: info, offline: false, native: true)
+  #expect(fallback.audio == "3")
+  #expect(fallback.subtitle == info.sidecarKey(0))
+  #expect(prefs.apply(to: info, offline: true, native: true).subtitle == "4")
+
+  defaults.set(true, forKey: "captionFollowAudio")
+  #expect(prefs.apply(to: info, offline: false, native: true).subtitle == "3")
+  let recovered = prefs.apply(to: info, offline: false, native: true, forcedAudio: "1")
+  #expect(recovered.audio == "1" && recovered.subtitle == "1")
+  prefs.remember("sid", value: info.sidecarKey(0), info: info, offline: false)
+  info.sidecars = ["Group.简体中文.ass"]
+  #expect(prefs.apply(to: info, offline: false, native: false).subtitle == info.sidecarKey(0))
+  info.sidecars = []
+  info.tracks.removeLast()
+  #expect(prefs.apply(to: info, offline: false, native: true).subtitle == "3")
+  prefs.remember("sid", value: "no", info: info, offline: false)
+  #expect(prefs.apply(to: info, offline: false, native: true).subtitle == "no")
+}

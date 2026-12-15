@@ -210,3 +210,66 @@ import Testing
   for _ in 0..<40 where store.active != nil { try await Task.sleep(for: .milliseconds(10)) }
   #expect(!waiting.queued && !other.queued)
 }
+
+@Test @MainActor func downloadRenewsInvalidatedSessionOnlyOnce() async throws {
+  let url = URL(string: "http://localhost/media")!
+  for code in [404, 410, 412, 408, 502, 503, 504, 416, 200] {
+    let reply = try #require(
+      HTTPURLResponse(url: url, statusCode: code, httpVersion: nil, headerFields: nil))
+    var calls = 0
+    do {
+      try await DownloadStore.renewingSession {
+        calls += 1
+        _ = try DownloadStore.checkedResponse(reply, status: 206)
+      }
+      Issue.record("An invalid range reply was accepted")
+    } catch {
+      #expect(calls == ([404, 410, 412].contains(code) ? 2 : 1))
+      #expect(DownloadStore.transient(error) == [408, 502, 503, 504].contains(code))
+    }
+  }
+  var attempts = 0
+  try await DownloadStore.renewingSession {
+    attempts += 1
+    let reply = try #require(
+      HTTPURLResponse(
+        url: url, statusCode: attempts == 1 ? 404 : 206, httpVersion: nil,
+        headerFields: nil))
+    _ = try DownloadStore.checkedResponse(reply, status: 206)
+  }
+  #expect(attempts == 2)
+}
+
+@Test @MainActor func downloadCompletedBeforeCrashSurvivesOfflineRestart() async throws {
+  let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: root) }
+  var clip = Clip()
+  clip.id = "complete"
+  clip.path = "video.mp4"
+  let server = "file:///offline"
+  do {
+    let store = try DownloadStore(directory: root)
+    let row = try store.entry(server, clip: clip)
+    try Data([1, 2, 3]).write(to: row.file(in: root))
+    row.size = 3
+    row.received = 3
+    row.queued = true
+    var info = SessionInfo()
+    info.session = "original"
+    info.duration = 60
+    row.playback = try info.serializedData()
+    row.position = 12
+    store.persist()
+  }
+  let store = try DownloadStore(directory: root)
+  store.resumeQueue()
+  for _ in 0..<50 where store.active != nil { try await Task.sleep(for: .milliseconds(10)) }
+  let row = try #require(try store.lookup(server, item: clip.id))
+  #expect(!row.queued && row.problem.isEmpty)
+  let playback = try #require(
+    OfflinePlayback(store: store, client: PlaybackClient(address: server), clip: clip, native: true)
+  )
+  defer { playback.finish() }
+  #expect(playback.session.position == 12)
+  #expect(try Data(contentsOf: playback.file) == Data([1, 2, 3]))
+}

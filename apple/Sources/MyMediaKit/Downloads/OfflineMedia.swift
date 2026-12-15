@@ -51,7 +51,8 @@ extension DownloadStore {
     for index in info.sidecars.indices {
       let target = url.deletingLastPathComponent().appending(path: "sidecar-\(index)")
       let (data, response) = try await URLSession.shared.data(from: target)
-      guard (response as? HTTPURLResponse)?.statusCode == 200, data.count <= 8 << 20 else {
+      _ = try Self.checkedResponse(response, status: 200)
+      guard data.count <= 8 << 20 else {
         throw URLError(.badServerResponse)
       }
       try data.write(to: sidecar(row, index: index), options: .atomic)

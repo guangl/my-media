@@ -68,7 +68,7 @@ final class PlayerModel {
   private var lastUpdate = ContinuousClock.now
   private var lastMotion = ContinuousClock.now
   private var lastRetry: ContinuousClock.Instant?
-  private var retryCount = 0
+  private var retries = PlaybackRetries()
   private var measured: ContinuousClock.Instant?
   private var lastTime = 0.0
   private var finished = false
@@ -183,6 +183,7 @@ final class PlayerModel {
   }
 
   func seek(_ value: Double) {
+    retries = PlaybackRetries()
     skips.userSeek(value)
     move(to: value)
   }
@@ -303,7 +304,6 @@ extension PlayerModel {
         return
       }
       lastMotion = now
-      retryCount = 0
     }
     updatePosition(time, delta: delta, now: now)
     if !paused, let target = playbackTarget(ready: ready, done: done) {
@@ -323,7 +323,7 @@ extension PlayerModel {
       if abs(lastTime - time) > 0.005 {
         if !paused { elapsed += min(0.5, delta) }
         lastMotion = now
-        retryCount = 0
+        if !paused { retries.observe(time) }
       }
       if !paused || abs(current - time) > 0.005 { current = time }
       lastTime = time
@@ -336,12 +336,11 @@ extension PlayerModel {
     if waiting && stalled > .seconds(7),
       lastRetry.map({ $0.duration(to: now) > .seconds(5) }) ?? true
     {
-      if retryCount >= 4 {
+      guard retries.begin() else {
         error = "播放中断，请检查局域网或尝试其他播放方式。"
         pause(true)
         return
       }
-      retryCount += 1
       lastRetry = now
       do { try load(info) } catch { self.error = error.localizedDescription }
     }
@@ -391,7 +390,7 @@ extension PlayerModel {
     guard let info else { return }
     buffer = 0
     throughput = 0
-    retryCount = 0
+    retries = PlaybackRetries()
     error = ""
     do { try load(info) } catch { self.error = error.localizedDescription }
   }

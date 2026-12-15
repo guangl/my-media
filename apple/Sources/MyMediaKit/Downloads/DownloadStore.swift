@@ -156,7 +156,33 @@ final class DownloadStore {
     resumeQueue()
   }
 
+  private enum TransferFailure: Error {
+    case sessionInvalidated
+    case temporarilyUnavailable
+  }
+
+  static func checkedResponse(_ response: URLResponse, status: Int) throws -> HTTPURLResponse {
+    guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
+    switch http.statusCode {
+    case status: return http
+    case 404, 410, 412: throw TransferFailure.sessionInvalidated
+    case 408, 502, 503, 504: throw TransferFailure.temporarilyUnavailable
+    default: throw URLError(.badServerResponse)
+    }
+  }
+
+  static func renewingSession(_ attempt: () async throws -> Void) async throws {
+    do {
+      try await attempt()
+    } catch TransferFailure.sessionInvalidated {
+      // A server restart loses session URLs. Reopen once and revalidate the persisted ETag.
+      try Task.checkCancellation()
+      try await attempt()
+    }
+  }
+
   static func transient(_ error: Error) -> Bool {
+    if case TransferFailure.temporarilyUnavailable = error { return true }
     if let code = (error as? URLError)?.code {
       return [
         .timedOut, .cannotFindHost, .cannotConnectToHost, .networkConnectionLost,
@@ -199,7 +225,10 @@ final class DownloadStore {
       }
       do {
         try Task.checkCancellation()
-        try await transfer(row)
+        // Previous versions could persist the last chunk before clearing queued.
+        if localFile(row) == nil {
+          try await Self.renewingSession { try await self.transfer(row) }
+        }
       } catch  where !Task.isCancelled && Self.transient(error) {
         retry = true
         row.problem = "连接中断，30 秒后自动重试。"
@@ -223,8 +252,9 @@ final class DownloadStore {
     var request = URLRequest(url: url)
     request.httpMethod = "HEAD"
     let (_, response) = try await URLSession.shared.data(for: request)
-    guard let head = response as? HTTPURLResponse, head.statusCode == 200,
-      let tag = head.value(forHTTPHeaderField: "ETag"), tag.hasPrefix("\""), tag.hasSuffix("\""),
+    let head = try Self.checkedResponse(response, status: 200)
+    guard let tag = head.value(forHTTPHeaderField: "ETag"), tag.hasPrefix("\""),
+      tag.hasSuffix("\""),
       head.expectedContentLength > 0
     else { throw URLError(.badServerResponse) }
     let size = head.expectedContentLength
@@ -272,8 +302,8 @@ final class DownloadStore {
       part.setValue(tag, forHTTPHeaderField: "If-Match")
       part.setValue("bytes=\(row.received)-\(end)", forHTTPHeaderField: "Range")
       let (bytes, reply) = try await URLSession.shared.data(for: part)
-      guard let http = reply as? HTTPURLResponse, http.statusCode == 206,
-        http.value(forHTTPHeaderField: "ETag") == tag,
+      let http = try Self.checkedResponse(reply, status: 206)
+      guard http.value(forHTTPHeaderField: "ETag") == tag,
         http.value(forHTTPHeaderField: "Content-Range") == "bytes \(row.received)-\(end)/\(size)",
         bytes.count == end - row.received + 1
       else { throw URLError(.badServerResponse) }
@@ -281,6 +311,7 @@ final class DownloadStore {
       try handle.write(contentsOf: bytes)
       try handle.synchronize()
       row.received = end + 1
+      if row.ready { row.queued = false }
       try context.save()
       bytesPerSecond = Double(row.received - initial) / max(0.001, Date().timeIntervalSince(began))
 

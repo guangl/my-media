@@ -12,14 +12,22 @@ struct TrackPreferences {
   }
 
   static func language(_ row: String) -> String? {
-    let tokens = row.lowercased().components(separatedBy: CharacterSet.alphanumerics.inverted)
+    let tokens = Set(row.lowercased().components(separatedBy: CharacterSet.alphanumerics.inverted))
     for (language, codes) in [
       ("粤语", ["yue", "粤语", "粵語", "cantonese"]),
-      ("中文", ["zh", "zho", "chi", "chs", "cht", "cmn", "中文", "国语", "國語", "mandarin"]),
-      ("日语", ["ja", "jpn", "日语", "日語"]),
-      ("英语", ["en", "eng", "英语", "英語"]),
-      ("韩语", ["ko", "kor", "韩语", "韓語"]),
-    ] where !Set(tokens).isDisjoint(with: codes) { return language }
+      (
+        "中文",
+        [
+          "zh", "zho", "chi", "chs", "cht", "cmn", "中文", "国语", "國語", "普通话", "普通話",
+          "mandarin", "chinese", "sc", "tc", "gb", "big5", "简体", "簡體", "繁体", "繁體",
+          "简中", "簡中", "繁中", "简体中文", "簡體中文", "繁体中文", "繁體中文", "中英", "中日",
+          "中英双语", "中英雙語", "中日双语", "中日雙語",
+        ]
+      ),
+      ("日语", ["ja", "jpn", "japanese", "日语", "日語"]),
+      ("英语", ["en", "eng", "english", "英语", "英語"]),
+      ("韩语", ["ko", "kor", "korean", "韩语", "韓語"]),
+    ] where !tokens.isDisjoint(with: codes) { return language }
     return nil
   }
 
@@ -48,35 +56,53 @@ struct TrackPreferences {
     defaults.set(descriptor.flatMap(Self.language), forKey: key)
   }
 
-  func choose(_ kind: String, info: SessionInfo, offline: Bool, native: Bool) -> String? {
+  private func choose(_ kind: String, info: SessionInfo, offline: Bool, native: Bool) -> String? {
     let saved = scope.flatMap { defaults.string(forKey: "track.\(kind)." + $0) }
     if saved == "no" { return saved }
-    let preferred = saved ?? defaults.string(forKey: "language.\(kind)") ?? "自动"
+    var priorities = [saved]
+    if kind == "sid", defaults.bool(forKey: "captionFollowAudio") {
+      let tracks = rows("aid", info: info, offline: offline)
+      let useFirst = (native || tracks.count == 1) && ["", "auto"].contains(info.audio)
+      let key = useFirst ? "1" : info.audio
+      if let audio = tracks.first(where: { $0.0 == key }) {
+        priorities.append(Self.language(audio.1))
+      }
+    }
+    priorities.append(defaults.string(forKey: "language.\(kind)"))
+    priorities.append(defaults.string(forKey: "fallback.\(kind)"))
+    let languages = priorities.compactMap { $0 }.filter { $0 != "自动" }
     let group = kind == "sid" ? (defaults.string(forKey: "captionGroup") ?? "") : ""
-    guard preferred != "自动" || !group.isEmpty else { return nil }
+    guard !languages.isEmpty || !group.isEmpty else { return nil }
     let matches = rows(kind, info: info, offline: offline).filter { key, row in
       if kind == "sid", native, Int(key) != nil, !SubtitleWindow.supports(row) { return false }
-      let excluded = ["commentary", "hearing impaired", "sdh", "注释", "解说", "听障", "导演评论"]
-      guard !excluded.contains(where: { row.localizedCaseInsensitiveContains($0) }) else {
-        return false
+      let excluded = [
+        "commentary", "hearing impaired", "hearing_impaired", "sdh", "注释", "註釋", "解说",
+        "解說", "听障", "聽障", "导演评论", "導演評論",
+      ]
+      return !excluded.contains(where: { row.localizedCaseInsensitiveContains($0) })
+    }
+    let preferredGroup = matches.filter {
+      !group.isEmpty && $0.1.localizedCaseInsensitiveContains(group)
+    }
+    if languages.isEmpty { return preferredGroup.first?.0 }
+    for language in languages {
+      if let match = preferredGroup.first(where: { Self.language($0.1) == language })
+        ?? matches.first(where: { Self.language($0.1) == language })
+      {
+        return match.0
       }
-      return preferred == "自动" || Self.language(row) == preferred
     }
-    if !group.isEmpty,
-      let match = matches.first(where: { $0.1.localizedCaseInsensitiveContains(group) })
-    {
-      return match.0
-    }
-    return preferred == "自动" ? nil : matches.first?.0
+    return nil
   }
 
-  func apply(to info: SessionInfo, offline: Bool, native: Bool) -> SessionInfo {
+  func apply(to info: SessionInfo, offline: Bool, native: Bool, forcedAudio: String? = nil)
+    -> SessionInfo
+  {
     var result = info
-    result.audio = info.restoredAudio(offline: offline)
-    if let audio = choose("aid", info: info, offline: offline, native: native) {
-      result.audio = audio
-    }
-    if let subtitle = choose("sid", info: info, offline: offline, native: native) {
+    result.audio =
+      forcedAudio ?? choose("aid", info: info, offline: offline, native: native)
+      ?? info.restoredAudio(offline: offline)
+    if let subtitle = choose("sid", info: result, offline: offline, native: native) {
       result.subtitle = subtitle
     }
     return result
@@ -86,26 +112,36 @@ struct TrackPreferences {
 struct LanguageOptions: View {
   @AppStorage("language.aid") private var audio = "自动"
   @AppStorage("language.sid") private var subtitle = "自动"
+  @AppStorage("fallback.aid") private var fallbackAudio = "自动"
+  @AppStorage("fallback.sid") private var fallbackSubtitle = "自动"
+  @AppStorage("captionFollowAudio") private var followAudio = false
   @AppStorage("captionGroup") private var group = ""
   let preferences: TrackPreferences?
+  var onChange: () -> Void = {}
 
   var body: some View {
     Section {
       language("首选音轨", $audio)
+      language("备选音轨", $fallbackAudio)
+      Toggle("优先匹配音轨语言的字幕", isOn: $followAudio)
       language("首选字幕", $subtitle)
+      language("备选字幕", $fallbackSubtitle)
       TextField("优先字幕组（文件名关键词）", text: $group)
       if let preferences, let scope = preferences.scope {
         Button("清除此作品的选轨偏好") {
           for kind in ["aid", "sid"] {
             preferences.defaults.removeObject(forKey: "track.\(kind)." + scope)
           }
+          onChange()
         }
       }
     } header: {
       Text("跨集选轨")
     } footer: {
-      Text("下次打开影片生效。手动选择的音轨和字幕语言按作品优先使用，无法识别语言时沿用默认选择。")
+      Text("下次打开影片生效。先按作品记忆选轨，再按设置匹配同语字幕，最后尝试首选和备选语言。同语言优先匹配字幕组。")
     }
+    .onChange(of: [audio, fallbackAudio, subtitle, fallbackSubtitle, group]) { onChange() }
+    .onChange(of: followAudio) { onChange() }
   }
 
   private func language(_ label: String, _ value: Binding<String>) -> some View {
@@ -136,11 +172,11 @@ extension PlaybackClient {
         throw URLError(.resourceUnavailable)
       }
       await close(initial.session)
-      result = preferences.apply(to: next, offline: false, native: true)
-      result.audio = String(selected)
+      result = preferences.apply(
+        to: next, offline: false, native: true, forcedAudio: String(selected))
     } catch {
       // An unavailable preferred track must not prevent default playback.
-      result.audio = "1"
+      result = preferences.apply(to: initial, offline: false, native: true, forcedAudio: "1")
     }
     return result
   }

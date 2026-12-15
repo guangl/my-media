@@ -291,3 +291,20 @@ import Testing
     return send(socket, reply, reply.utf8.count, 0) == reply.utf8.count
   }
 #endif
+
+@Test func repeatedSeekCompletionCannotMaskStalledPlayback() {
+  var retries = PlaybackRetries()
+  for _ in 0..<4 {
+    let allowed = retries.begin()
+    #expect(allowed)
+    retries.observe(131)
+    retries.observe(131.02)
+  }
+  let exhausted = retries.begin()
+  #expect(!exhausted)
+  retries.observe(131.3)
+  for _ in 0..<4 {
+    let allowed = retries.begin()
+    #expect(allowed)
+  }
+}
