@@ -16,6 +16,8 @@ pub(crate) mod deep;
 mod disk;
 pub(crate) mod duplicates;
 pub(crate) mod periodic;
+#[cfg(test)]
+mod tests;
 
 #[derive(Deserialize, Serialize, Clone, Copy, PartialEq)]
 #[serde(rename_all = "lowercase")]
@@ -120,14 +122,9 @@ async fn verify(pool: &db::Db, plan: Arc<Plan>) -> Result<Arc<Vec<PathBuf>>> {
             .map_err(|_| invalid("下载器不可用，暂缓文件操作"))?,
     );
     let list = protected.clone();
-    tokio::task::spawn_blocking(move || {
-        for f in &plan.files {
-            disk::check(f, &plan.roots, &list)?
-        }
-        Ok::<(), connectrpc::ConnectError>(())
-    })
-    .await
-    .map_err(offline)??;
+    tokio::task::spawn_blocking(move || disk::check_plan(&plan, &list))
+        .await
+        .map_err(offline)??;
     Ok(protected)
 }
 async fn save(

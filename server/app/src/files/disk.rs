@@ -262,12 +262,39 @@ pub(super) fn plan(items: Vec<Item>, action: Action, root: usize) -> Result<Vec<
     Ok(out)
 }
 
-pub(super) fn check(file: &File, roots: &[String], protected: &[PathBuf]) -> Result<()> {
+// Link, move and delete change the inode's ctime. A second alias would fail
+// its stamp check only after the first path had already been modified.
+pub(super) fn check_alias(
+    action: Action,
+    seen: &mut HashSet<(u64, u64)>,
+    meta: &fs::Metadata,
+) -> Result<()> {
+    if action != Action::Copy && !seen.insert((meta.dev(), meta.ino())) {
+        return Err(invalid(
+            "清单中有多个路径指向同一硬链接文件，请分批操作并重新预览",
+        ));
+    }
+    Ok(())
+}
+
+pub(super) fn check_plan(plan: &Plan, protected: &[PathBuf]) -> Result<()> {
+    let mut seen = HashSet::new();
+    for file in &plan.files {
+        let meta = check(file, &plan.roots, protected)?;
+        check_alias(plan.action, &mut seen, &meta)?;
+    }
+    Ok(())
+}
+
+fn check(file: &File, roots: &[String], protected: &[PathBuf]) -> Result<fs::Metadata> {
     if !roots
         .iter()
         .any(|r| file.path.starts_with(r) && library::check_root(r).is_some())
-        || scanner::version(&regular(&file.path)?) != file.stamp
     {
+        return Err(changed());
+    }
+    let meta = regular(&file.path)?;
+    if scanner::version(&meta) != file.stamp {
         return Err(changed());
     }
     if playback::live::in_use(&file.path) || protected.iter().any(|p| file.path.starts_with(p)) {
@@ -294,7 +321,7 @@ pub(super) fn check(file: &File, roots: &[String], protected: &[PathBuf]) -> Res
             }
         }
     }
-    Ok(())
+    Ok(meta)
 }
 
 pub(super) fn apply(plan: &Plan, file: &File, protected: &[PathBuf]) -> Result<File> {
