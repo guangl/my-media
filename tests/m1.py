@@ -203,6 +203,88 @@ with psycopg.connect(url, autocommit=True) as db, tempfile.TemporaryDirectory() 
         assert db.execute(
             "SELECT id FROM mymedia.catalog WHERE path=%s AND NOT removed", (str(film),)
         ).fetchone() == (item,)
+    # The two-second stability check outlives a one-second attempt budget.
+    # A fresh library with no files can still complete during retry backoff.
+    slow = root / "media/slow"
+    empty = root / "media/empty"
+    slow.mkdir()
+    empty.mkdir()
+    movie = slow / "Timeout.mp4"
+    movie.write_bytes(b"pending")
+    with server(root, 3, MYMEDIA_SCAN_TIMEOUT_SECONDS="1") as node:
+        slow_id = node("CreateLibrary", dict(lib, name="Slow", roots=[str(slow)]))["id"]
+        timed = db.execute(
+            "SELECT id::text FROM mymedia.scan WHERE library_id=%s", (slow_id,)
+        ).fetchone()[0]
+        retry = wait_for(node, "queued", timed, retry=True)
+        assert retry["attempts"] == 1 and "扫描超时" in retry["reason"]
+        deadline = db.execute(
+            "SELECT retry_at, retry_at-updated=interval '2 seconds' FROM mymedia.scan WHERE id=%s",
+            (timed,),
+        ).fetchone()
+        assert deadline[1]
+        empty_id = node("CreateLibrary", dict(lib, name="Empty", roots=[str(empty)]))["id"]
+        independent = db.execute(
+            "SELECT id::text FROM mymedia.scan WHERE library_id=%s", (empty_id,)
+        ).fetchone()[0]
+        wait_for(node, "completed", independent)
+        failed = wait_for(node, "failed", timed)
+        assert failed["attempts"] == 2 and failed["reason"] == "扫描超时"
+        assert db.execute(
+            "SELECT updated >= %s AND retries=1 AND retry_at IS NULL FROM mymedia.scan WHERE id=%s",
+            (deadline[0], timed),
+        ).fetchone() == (True,)
+        assert not db.execute(
+            "SELECT FROM mymedia.catalog WHERE library_id=%s", (slow_id,)
+        ).fetchall()
+    # Kill the process during the quiet interval. Neither the queued task nor
+    # its lease is edited by the test. Wait for real lease expiry on restart.
+    with server(root, 3) as node:
+        node("ManageTask", {"id": timed, "action": "retry"})
+        assert wait_for(node, "running", timed)["attempts"] == 1
+        node.kill()
+    with server(root, 3) as successor:
+        expires_in = db.execute(
+            "SELECT extract(epoch FROM expires-clock_timestamp()) FROM mymedia.scan WHERE id=%s",
+            (timed,),
+        ).fetchone()[0]
+        assert expires_in > 0
+        time.sleep(float(expires_in))
+        resumed = wait_for(successor, "completed", timed)
+        assert resumed["attempts"] == 2 and resumed["files"] == 1
+        assert db.execute(
+            "SELECT count(*) FROM mymedia.catalog WHERE library_id=%s AND path=%s",
+            (slow_id, str(movie)),
+        ).fetchone() == (1,)
+    # Two services share one admission limit. All four initial scans must
+    # pass the two-second quiet interval before probing their files.
+    with server(root, 4) as first, server(root, 5) as second:
+        first("UpdateSettings", dict(serverName="Test", cacheGib=10, scanLimit=2))
+
+        def start_scan(index):
+            folder = root / f"media/batch{index}"
+            folder.mkdir()
+            (folder / "Feature.mp4").write_bytes(b"pending")
+            node = (first, second)[index % 2]
+            return node(
+                "CreateLibrary", dict(lib, name=f"Concurrent {index}", roots=[str(folder)])
+            )["id"]
+
+        with ThreadPoolExecutor(4) as workers:
+            libraries = list(workers.map(start_scan, range(4)))
+        peak = 0
+        for _ in range(200):
+            running, completed = db.execute(
+                """SELECT count(*) FILTER (WHERE status='running'),
+                          count(*) FILTER (WHERE status='completed')
+                   FROM mymedia.scan WHERE library_id=ANY(%s::uuid[])
+                   AND trigger_kind='initial'""", (libraries,)
+            ).fetchone()
+            peak = max(peak, running)
+            if completed == 4:
+                break
+            time.sleep(0.1)
+        assert peak == 2 and completed == 4, (peak, completed)
     print(
         "M1 OK: schema lock, version guard, roots, scans, offline retry, deduplication and restart"
     )
