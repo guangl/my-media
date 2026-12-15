@@ -46,6 +46,7 @@ pub(crate) mod matroska;
 mod subtitles;
 
 struct Session {
+    download: bool,
     disc: Option<discs::Layout>,
     id: String,
     path: String,
@@ -133,6 +134,29 @@ async fn acquire_probe<'a>(
         .await
         .map_err(|_| busy())?
         .map_err(|_| busy())
+}
+
+// Short, non-accumulating window. A background operation waits only once
+// per work unit so continuous seeks cannot starve it.
+static INTERACTIVE_UNTIL: LazyLock<Mutex<Instant>> = LazyLock::new(|| Mutex::new(Instant::now()));
+const INTERACTIVE_WINDOW: Duration = Duration::from_millis(120);
+
+fn prioritize_playback() {
+    *INTERACTIVE_UNTIL.lock().unwrap() = Instant::now() + INTERACTIVE_WINDOW;
+}
+
+pub(crate) fn interactive_delay() -> Duration {
+    INTERACTIVE_UNTIL
+        .lock()
+        .unwrap()
+        .saturating_duration_since(Instant::now())
+}
+
+pub(crate) async fn yield_to_playback() {
+    let delay = interactive_delay();
+    if !delay.is_zero() {
+        tokio::time::sleep(delay).await;
+    }
 }
 
 static ENCODERS: Semaphore = Semaphore::const_new(4);
@@ -251,6 +275,11 @@ pub async fn start(pool: &db::Db, r: PlaybackRequest, client: String) -> Result<
         || !matches!(r.mode.as_str(), "" | "auto" | "direct" | "remux" | "audio")
     {
         return Err(invalid("播放设备或模式无效"));
+    }
+    if r.download {
+        yield_to_playback().await;
+    } else {
+        prioritize_playback();
     }
     let _permit = acquire_probe(&PROBES, &WAITING, Duration::from_secs(2)).await?;
     let row=sql_query("SELECT json_build_object('path',c.path,'fp',c.fingerprint,'file',f.id,'key',mymedia.cut_key(c.library_id,c.path,c.manual_cut),
@@ -386,6 +415,7 @@ pub async fn start(pool: &db::Db, r: PlaybackRequest, client: String) -> Result<
         .collect();
     let external_audio = companions.iter().map(|a| a.label.clone()).collect();
     let session = Session {
+        download: r.download,
         companions,
         companion,
         disc,
@@ -537,6 +567,12 @@ pub async fn deliver(Path((token, resource)): Path<(String, String)>, req: Reque
             bytes,
         )
             .into_response());
+    }
+    if !head
+        && !session.download
+        && (resource == "original" || resource.ends_with(".m4s") || resource.ends_with(".ts"))
+    {
+        prioritize_playback();
     }
     let mut reply = match resource.as_str() {
         _ if let Some(key) = resource.strip_prefix("sidecar-") => {

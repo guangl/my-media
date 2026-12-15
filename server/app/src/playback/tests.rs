@@ -85,6 +85,7 @@ async fn rejects_invalid_and_truncated_mp4_initialization_boxes() {
 
 fn sample_session() -> Session {
     Session {
+        download: false,
         disc: None,
         sidecars: Vec::new(),
         id: String::new(),

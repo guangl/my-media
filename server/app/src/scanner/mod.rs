@@ -364,6 +364,7 @@ pub async fn scan(pool: &db::Db, l: Lease, root: String, tx: watch::Sender<i32>)
     for f in changed {
         if playback::active() {
             tokio::time::sleep(Duration::from_millis(150)).await;
+            playback::yield_to_playback().await;
         }
         if downloading
             .iter()
