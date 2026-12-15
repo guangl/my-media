@@ -7,6 +7,7 @@
   final class MPV {
     private let handle: OpaquePointer
     private var detector = BarDetector()
+    private var pausedRedraw: ContinuousClock.Instant?
     private var measured = Date.distantPast
     var automaticCrop = false
     var lastDisplayTick: ContinuousClock.Instant?
@@ -66,12 +67,24 @@
     }
     func load(_ url: URL, start: Double) throws {
       removeCaption()
+      pausedRedraw = nil
       guard mm_open(handle, url.absoluteString, start) >= 0 else { throw URLError(.cannotOpenFile) }
     }
-    func seek(_ time: Double) { mm_seek(handle, time) }
+    func seek(_ time: Double) {
+      mm_seek(handle, time)
+      // A paused seek can deliver the video frame before libass has drawn
+      // the overlay. libmpv may not send another frame notification.
+      pausedRedraw = text("pause") == "yes" ? .now + .milliseconds(100) : nil
+    }
     func step(_ direction: Int) { mm_step(handle, Int32(direction)) }
     func frame() -> CGImage? {
-      guard mm_dirty(handle) != 0 else { return nil }
+      if mm_dirty(handle) != 0 {
+        if pausedRedraw != nil { pausedRedraw = .now + .milliseconds(100) }
+      } else {
+        guard let deadline = pausedRedraw, .now >= deadline else { return nil }
+        pausedRedraw = nil
+        guard text("pause") == "yes" else { return nil }
+      }
       let width = 1280
       let height = 720
       var pixels = Data(count: width * height * 4)

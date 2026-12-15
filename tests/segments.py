@@ -88,6 +88,37 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
             str(area / f"Stars.S05E0{episode}.mkv")
         ], check=True)
 
+    # Optional spoken scene over shared opening and credits music. Mark the whole scene
+    # as protected story content regardless of the music candidate returned.
+    dialogue = os.getenv("MYMEDIA_TEST_DIALOGUE")
+    if dialogue:
+        voice = array("h")
+        voice.frombytes(subprocess.check_output([
+            "ffmpeg", "-nostdin", "-v", "error", "-i", dialogue, "-t", "8",
+            "-ac", "1", "-ar", "8192", "-f", "s16le", "-"
+        ], timeout=20))
+        assert len(voice) >= 4 * 8192 and max(map(abs, voice)) > 0
+        gain = 18000 / max(map(abs, voice))
+        for episode, ending in [(1, 56), (2, 62)]:
+            samples = silence * 90
+            opening = ending - 54
+            samples[opening * 8192:(opening + 20) * 8192] = theme(41)
+            samples[ending * 8192:(ending + 20) * 8192] = theme(42)
+            if episode == 2:
+                for start in (opening, ending):
+                    for index, sample in enumerate(voice, (start + 6) * 8192):
+                        samples[index] += round(gain * sample)
+            with wave.open(str(root / "dialogue.wav"), "wb") as output:
+                output.setparams((1, 2, 8192, 0, "NONE", ""))
+                output.writeframes(samples)
+            video = "color" if episode == 1 else "testsrc2"
+            subprocess.run([
+                "ffmpeg", "-nostdin", "-v", "error", "-f", "lavfi", "-i",
+                f"{video}=s=160x90:d=90:r=2", "-i", str(root / "dialogue.wav"),
+                "-c:v", "libx264", "-c:a", "pcm_s16le", str(area / f"Stars.S06E0{episode}.mkv")
+            ], check=True)
+        print("Protected dialogue", [(start, start + len(voice) / 8192) for start in (14, 68)])
+
     with server(root, 1) as api:
         api("Configure", dict(apply=True, serverName="片段", cacheGib=1))
         lib = api("CreateLibrary", dict(name="剧集", kind="series", roots=[str(area)],
@@ -263,6 +294,20 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
             # Never turn matching music into an automatic skip over dialogue.
             assert not read(6 + episode)["segments"]
         assert int(reports[1]["peer"]) == 1
+        if dialogue:
+            assert change(13, "analyze", season=True)["applied"] == 2
+            for _ in range(300):
+                scenes = [read(i) for i in (13, 14)]
+                if all(row["analysis"]["status"] == "done" for row in scenes):
+                    break
+                time.sleep(.1)
+            else:
+                raise AssertionError("dialogue analysis timed out")
+            print("Themes over dialogue", [row["analysis"] for row in scenes])
+            for row in scenes:
+                assert not row["segments"], row
+                assert all(c["kind"] in ("op", "ed") for c in row["analysis"]["candidates"]), row
+
         assert change(3, "analyze", season=True)["applied"] == 2
         for _ in range(300):
             if all(read(i)["analysis"]["status"] == "done" for i in (3, 4)):
