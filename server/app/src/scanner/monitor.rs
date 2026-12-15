@@ -84,7 +84,8 @@ pub async fn monitor(system: Arc<System>) {
         let Ok(mut c) = db::connection(pool).await else {
             continue;
         };
-        if !pending.is_empty() && sql_query("UPDATE mymedia.library SET dirty_at=now()+interval '2 seconds' WHERE id::text=ANY($1)")
+        // Repeated notifications must not postpone a pending scan indefinitely.
+        if !pending.is_empty() && sql_query("UPDATE mymedia.library SET dirty_at=LEAST(dirty_at,now()+interval '2 seconds') WHERE id::text=ANY($1)")
             .bind::<Array<Text>,_>(pending.iter().collect::<Vec<_>>()).execute(&mut c).await.is_ok(){pending.clear()}
         let n=sql_query("WITH due AS (
            SELECT id,CASE WHEN dirty_at IS NOT NULL THEN 'event' ELSE 'reconcile' END AS cause FROM mymedia.library

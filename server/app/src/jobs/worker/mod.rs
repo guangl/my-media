@@ -92,6 +92,7 @@ async fn progress(
 pub struct RetryPolicy {
     limit: i32,
     base: i32,
+    timeout: Duration,
 }
 
 impl RetryPolicy {
@@ -116,6 +117,9 @@ impl RetryPolicy {
                 })
         }
         Ok(Self {
+            timeout: Duration::from_secs(
+                read("MYMEDIA_SCAN_TIMEOUT_SECONDS", 3600, 1..=86400)? as u64
+            ),
             limit: read("MYMEDIA_SCAN_RETRIES", 3, 0..=10)?,
             base: read("MYMEDIA_SCAN_RETRY_SECONDS", 10, 1..=3600)?,
         })
@@ -172,7 +176,7 @@ async fn run(pool: &db::Db, job: Job, policy: &RetryPolicy) -> Result<()> {
     let mut job = job;
     let start = std::time::Instant::now();
     let base = job.checkpoint_files;
-    let deadline = tokio::time::sleep(Duration::from_secs(3600));
+    let deadline = tokio::time::sleep(policy.timeout);
     tokio::pin!(deadline);
     let mut first_failure = None;
     for root in std::mem::take(&mut job.roots)

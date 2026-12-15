@@ -770,6 +770,32 @@ with (
             until(lambda: items(key) and items(key)[0]["state"] == "ready")
             assert items(key)[0]["title"] == f"Show {language} 10"
         print("Parallel metadata languages OK")
+        # Ongoing writes to another file must not starve a finished download.
+        busy = root / "media/busy"
+        busy.mkdir()
+        busy_id = api(
+            "CreateLibrary",
+            dict(name="Busy", roots=[str(busy)], kind="movie", language="zh"),
+        )["id"]
+        first_scan = db.execute(
+            "SELECT id::text FROM mymedia.scan WHERE library_id=%s", (busy_id,)
+        ).fetchone()[0]
+        wait_for(api, "completed", first_scan)
+        time.sleep(2.2)
+        shutil.copyfile(original, busy / "Finished.mp4")
+
+        def write_while_waiting():
+            (busy / "Unfinished.part").touch()
+            return items(busy_id)
+
+        finished = until(write_while_waiting)
+        assert len(finished) == 1
+        assert db.execute(
+            """SELECT count(*) FROM mymedia.scan WHERE library_id=%s
+               AND trigger_kind='event' AND status IN ('running','completed')""",
+            (busy_id,),
+        ).fetchone()[0] >= 1
+        print("Continuous directory activity OK")
         print(
             "M2 OK: inspection, metadata, refresh, provider race, locks, watch, scope and missing-file protection"
         )
