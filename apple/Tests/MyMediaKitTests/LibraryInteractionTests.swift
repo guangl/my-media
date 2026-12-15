@@ -157,6 +157,8 @@
     #expect(try await mirror.status(client.address).count == 1)
     try await render(
       NavigationStack { CachedEntry(client: client, clip: clip, mirror: mirror).detail })
+    try await render(CachedLibrary(client: client, mirror: mirror, action: "重建索引"))
+    #expect(try await mirror.status(client.address).cursor == "initial")
     try await render(CachedLibrary(client: client, mirror: mirror, action: "清理缓存"))
     #expect(try await mirror.status(client.address).count == 0)
     #expect(UserDefaults.standard.bool(forKey: key))

@@ -122,6 +122,43 @@ private func mirrorBatch(_ range: Range<Int>, cursor: String, reset: Bool = fals
   #expect(try await cache.image(server, path: backdrop) == nil)
 }
 
+@Test func mirrorRebuildKeepsExistingSnapshotUntilFirstValidBatch() async throws {
+  let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let cache = try LibraryMirror(directory: directory)
+  let limit = 1 << 20
+  let first = mirrorBatch(0..<2, cursor: "old", reset: true)
+  try await cache.apply(first, server: "a", limit: limit)
+  let original = try await cache.status("a")
+  do {
+    try await cache.sync("a", limit: limit, rebuild: true) { cursor in
+      #expect(cursor.isEmpty)
+      throw URLError(.notConnectedToInternet)
+    }
+    Issue.record("断网时重建不应成功")
+  } catch URLError.notConnectedToInternet {}
+  do {
+    try await cache.sync("a", limit: limit, rebuild: true) { _ in
+      mirrorBatch(2..<3, cursor: "invalid")
+    }
+    Issue.record("重建不应接受增量批次作为首批")
+  } catch URLError.badServerResponse {}
+  let replacement = mirrorBatch(2..<3, cursor: "new", reset: true)
+  do {
+    try await cache.sync("a", limit: 1, rebuild: true) { _ in replacement }
+    Issue.record("首批超限时重建不应成功")
+  } catch URLError.dataLengthExceedsMaximum {}
+  #expect(try await cache.status("a") == original)
+  #expect(try await cache.page("a", query: "", offset: 0) == first.items)
+  try await cache.sync("a", limit: limit, rebuild: true) { cursor in
+    if cursor.isEmpty { return replacement }
+    #expect(cursor == "new")
+    return mirrorBatch(0..<0, cursor: cursor)
+  }
+  #expect(try await cache.page("a", query: "", offset: 0) == replacement.items)
+  #expect(try await cache.status("a").cursor == "new")
+}
+
 @Test func mirrorReplaysChangesBeforeReturningFromSnapshot() async throws {
   let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
   defer { try? FileManager.default.removeItem(at: directory) }

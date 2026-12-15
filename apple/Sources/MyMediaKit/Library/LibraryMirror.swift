@@ -265,18 +265,19 @@ actor LibraryMirror {
     }
   }
 
-  func sync(_ server: String, limit: Int) async throws {
+  func sync(_ server: String, limit: Int, rebuild: Bool = false) async throws {
     let client = try StatusClient.client(server)
-    try await sync(server, limit: limit) { cursor in
+    try await sync(server, limit: limit, rebuild: rebuild) { cursor in
       var request = Mymedia_V1_LibraryChangesRequest()
       request.cursor = cursor
       return try await client.libraryChanges(request: request).result.get()
     }
   }
 
-  func sync(_ server: String, limit: Int, read: @Sendable (String) async throws -> LibraryDelta)
-    async throws
-  {
+  func sync(
+    _ server: String, limit: Int, rebuild: Bool = false,
+    read: @Sendable (String) async throws -> LibraryDelta
+  ) async throws {
     let ticket = generation[server, default: 0]
     while active.contains(server) {
       try await Task.sleep(for: .milliseconds(100))
@@ -285,7 +286,8 @@ actor LibraryMirror {
     defer { active.remove(server) }
     guard generation[server, default: 0] == ticket else { throw CancellationError() }
     let state = try checkpoint(server)
-    var cursor = state.indexedImages ? state.cursor : ""
+    // Rebuild only replaces cached rows once the first snapshot batch passes validation.
+    var cursor = rebuild || !state.indexedImages ? "" : state.cursor
     // The last snapshot page has more=false even if changes arrived during
     // the walk. Always read from its watermark before starting artwork.
     var checkingTail = false
@@ -295,7 +297,7 @@ actor LibraryMirror {
       try Task.checkCancellation()
       guard generation[server, default: 0] == ticket else { throw CancellationError() }
       let advanced = delta.cursor != cursor
-      guard !delta.cursor.isEmpty,
+      guard !delta.cursor.isEmpty, !cursor.isEmpty || delta.reset,
         advanced || (!delta.more && delta.items.isEmpty && delta.removed.isEmpty && !delta.reset)
       else {
         throw URLError(.badServerResponse)

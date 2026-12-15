@@ -100,12 +100,11 @@ struct CachedLibrary: View {
     message = ""
     do {
       UserDefaults.standard.set(action == "清理缓存", forKey: "MyMedia.pauseMirror." + client.address)
-      if action != "同步" {
+      if action != "同步" { offset = 0 }
+      if action == "清理缓存" {
         try await mirror.clear(client.address)
-        offset = 0
-      }
-      if action != "清理缓存" {
-        try await mirror.sync(client.address, limit: capacity << 20)
+      } else {
+        try await mirror.sync(client.address, limit: capacity << 20, rebuild: action == "重建索引")
       }
     } catch URLError.dataLengthExceedsMaximum { message = "资料达到上限，请调高上限后继续。" } catch {
       message = "同步中断，已保留最后成功的批次。"
