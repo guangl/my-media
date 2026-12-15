@@ -1,5 +1,4 @@
 import Foundation
-import ImageIO
 import SwiftData
 import SwiftProtobuf
 
@@ -22,43 +21,6 @@ typealias LibraryDelta = Mymedia_V1_LibraryChangesResponse
     payload = bytes
   }
   var size: Int { terms.utf8.count + title.utf8.count + payload.count }
-}
-
-extension Clip {
-  var offlineImages: Set<String> {
-    Set(
-      [thumbnail, detail("backdrop")].filter {
-        $0.hasPrefix("/images/") || $0.hasPrefix("https://image.tmdb.org/t/p/w500/")
-      })
-  }
-}
-
-@Model final class MirrorImage {
-  #Index<MirrorImage>([\.server, \.path], [\.server, \.retry])
-  var server: String
-  var path: String
-  var references: Int
-  var retry: Date
-  @Attribute(.externalStorage) var bytes: Data?
-
-  init(server: String, path: String, references: Int) {
-    self.server = server
-    self.path = path
-    self.references = references
-    retry = .distantPast
-  }
-
-  static func decode(_ data: Data) -> CGImage? {
-    guard data.count <= 8 << 20, let source = CGImageSourceCreateWithData(data as CFData, nil)
-    else { return nil }
-    return CGImageSourceCreateThumbnailAtIndex(
-      source, 0,
-      [
-        kCGImageSourceCreateThumbnailFromImageAlways: true,
-        kCGImageSourceThumbnailMaxPixelSize: 1280,
-        kCGImageSourceCreateThumbnailWithTransform: true,
-      ] as CFDictionary)
-  }
 }
 
 @Model final class MirrorCheckpoint {
@@ -86,6 +48,7 @@ actor LibraryMirror {
   nonisolated private let directory: URL
   private let context: ModelContext
   private var active = Set<String>()
+  private var imageRevision = 0
   private var generation = [String: Int]()
 
   init(directory: URL) throws {
@@ -195,8 +158,8 @@ actor LibraryMirror {
       for image in images {
         image.references += changes.removeValue(forKey: image.path) ?? 0
         if image.references <= 0 {
-          if let bytes = image.bytes {
-            state.imageBytes -= bytes.count
+          if let count = image.byteCount ?? image.bytes?.count {
+            state.imageBytes -= count
             state.imageCount -= 1
           }
           context.delete(image)
@@ -227,18 +190,29 @@ actor LibraryMirror {
     return try Data(contentsOf: file)
   }
 
+  // One setting applies independently to every server, even while disconnected.
+  func trimImages(limit: Int) throws {
+    imageRevision += 1
+    let over = FetchDescriptor<MirrorCheckpoint>(predicate: #Predicate { $0.imageBytes > limit })
+    for state in try context.fetch(over) {
+      try MirrorImage.trim(context, state: state, limit: limit)
+    }
+  }
+
   // Cache artwork after committing metadata. Never advance a cursor for a network image request.
   func fillImages(
     _ server: String, limit: Int,
     fetch: @Sendable (URL) async throws -> Data = LibraryMirror.fetchImage
   ) async throws {
     let ticket = generation[server, default: 0]
+    let revision = imageRevision
     let now = Date()
     var query = FetchDescriptor<MirrorImage>(
       predicate: #Predicate { $0.server == server && $0.retry <= now },
       sortBy: [SortDescriptor(\.retry)])
     query.fetchLimit = 24
     let state = try checkpoint(server)
+    try MirrorImage.trim(context, state: state, limit: limit)
     guard state.imageBytes < limit else { return }
     for image in try context.fetch(query) {
       guard state.imageBytes < limit else { return }
@@ -250,8 +224,11 @@ actor LibraryMirror {
       let data = try? await fetch(url)
       try Task.checkCancellation()
       guard generation[server, default: 0] == ticket else { throw CancellationError() }
+      guard revision == imageRevision else { return }
       if let data, data.count <= limit - state.imageBytes, MirrorImage.decode(data) != nil {
         image.bytes = data
+        image.byteCount = data.count
+        image.cachedAt = Date()
         image.retry = .distantFuture
         state.imageBytes += data.count
         state.imageCount += 1
@@ -286,6 +263,7 @@ actor LibraryMirror {
     defer { active.remove(server) }
     guard generation[server, default: 0] == ticket else { throw CancellationError() }
     let state = try checkpoint(server)
+    try MirrorImage.trim(context, state: state, limit: MirrorImage.budget)
     // Rebuild only replaces cached rows once the first snapshot batch passes validation.
     var cursor = rebuild || !state.indexedImages ? "" : state.cursor
     // The last snapshot page has more=false even if changes arrived during
@@ -307,8 +285,7 @@ actor LibraryMirror {
       }
       if delta.reset { checkingTail = false }
       if !advanced || (!delta.more && checkingTail) {
-        let capacity = UserDefaults.standard.integer(forKey: "mirrorImageMiB")
-        try await fillImages(server, limit: (capacity > 0 ? capacity : 1024) << 20)
+        try await fillImages(server, limit: MirrorImage.budget)
         return
       }
       if !delta.more { checkingTail = true }

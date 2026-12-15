@@ -35,8 +35,11 @@ struct CachedLibrary: View {
                 + "（全部服务器）"
             ).font(.caption)
           }
-          Stepper("图片上限 \(imageCapacity) MB", value: $imageCapacity, in: 64...8192, step: 64)
-          Stepper("资料上限 \(capacity) MB", value: $capacity, in: 64...4096, step: 64)
+          Stepper("图片上限 \(imageCapacity) MiB", value: $imageCapacity, in: 64...8192, step: 64)
+          Stepper("资料上限 \(capacity) MiB", value: $capacity, in: 64...4096, step: 64)
+          if let status, status.size > capacity << 20 {
+            Text("现有资料已超出上限。请调高上限或清理缓存后重新同步。").foregroundStyle(.secondary)
+          }
           if !message.isEmpty { Text(message) }
           if busy { ProgressView() }
           HStack {
@@ -45,7 +48,7 @@ struct CachedLibrary: View {
             Button("清理缓存", role: .destructive) { confirmation = "清理缓存" }
           }.disabled(busy).buttonStyle(.borderless)
         } footer: {
-          Text("每台服务器分别计算容量。每轮同步最多补充 24 张图片，降低上限后暂停新增，清理后可重新同步。清理不会移除下载和待同步操作。")
+          Text("每台服务器分别计算容量。每轮同步最多补充 24 张图片，降低图片上限会优先移除旧图，资料超限时暂停同步。清理不会移除下载和待同步操作。")
         }
         if rows.isEmpty { Text("没有匹配的本机资料") }
         ForEach(rows.prefix(50), id: \.id) { clip in
@@ -60,6 +63,15 @@ struct CachedLibrary: View {
         }.buttonStyle(.borderless)
       }.navigationTitle("离线片库")
         .searchable(text: $query, prompt: "片名、演员、简介或路径")
+        .onChange(of: imageCapacity, initial: true) {
+          // Finish the disk update even when the user closes this sheet.
+          Task {
+            do {
+              try await mirror.trimImages(limit: imageCapacity << 20)
+              revision += 1
+            } catch { message = "无法回收缓存图片，请重新打开离线片库重试。" }
+          }
+        }
         .onChange(of: query) { offset = 0 }
         .toolbar { Button("完成") { dismiss() } }
         .confirmationDialog(
