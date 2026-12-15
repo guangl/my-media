@@ -571,6 +571,11 @@ pub async fn deliver(Path((token, resource)): Path<(String, String)>, req: Reque
         )
             .into_response());
     }
+    let mut download = (session.download && !head).then(downloads::Turn::default);
+    if let Some(turn) = &mut download {
+        // A download session can issue many separate Range requests.
+        turn.wait().await;
+    }
     if !head
         && !session.download
         && (resource == "original" || resource.ends_with(".m4s") || resource.ends_with(".ts"))
@@ -619,7 +624,13 @@ pub async fn deliver(Path((token, resource)): Path<(String, String)>, req: Reque
         axum::http::HeaderValue::from_static("private, no-store"),
     );
     if !head {
-        reply = reply.map(|body| transfer.track(body));
+        reply = reply.map(|body| {
+            let body = match download {
+                Some(turn) => turn.pace(body),
+                None => body,
+            };
+            transfer.track(body)
+        });
     }
     Ok(reply)
 }

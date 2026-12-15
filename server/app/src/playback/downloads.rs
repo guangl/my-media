@@ -1,4 +1,4 @@
-use super::{Http, Session};
+use super::{Http, INTERACTIVE_UNTIL, INTERACTIVE_WINDOW, Session};
 use crate::scanner::{captions, video_extension};
 use axum::{
     body::Body,
@@ -7,8 +7,55 @@ use axum::{
 };
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 use tokio::{fs, io::AsyncReadExt};
+use tokio_stream::StreamExt;
 use tokio_util::io::ReaderStream;
+
+// Each response carries its own deadline across the initial open and the
+// subsequent body polls. Renewed seeks cannot postpone an in-flight chunk.
+#[derive(Default)]
+pub(super) struct Turn {
+    protected_until: Option<Instant>,
+}
+
+impl Turn {
+    pub(super) fn reserve(&mut self, now: Instant, until: Instant) -> Duration {
+        if self.protected_until.is_some_and(|end| now < end) {
+            return Duration::ZERO;
+        }
+        let delay = until.saturating_duration_since(now).min(INTERACTIVE_WINDOW);
+        if !delay.is_zero() {
+            // Leave a full window for progress even during continuous scrubbing.
+            self.protected_until = Some(now + delay + INTERACTIVE_WINDOW);
+        }
+        delay
+    }
+
+    pub(super) fn wait(&mut self) -> impl Future<Output = ()> + use<> {
+        let until = *INTERACTIVE_UNTIL.lock().unwrap();
+        let delay = self.reserve(Instant::now(), until);
+        async move {
+            if !delay.is_zero() {
+                tokio::time::sleep(delay).await;
+            }
+        }
+    }
+
+    pub(super) fn pace(mut self, body: Body) -> Body {
+        // No producer task or extra queue. Cancellation drops a pending sleep
+        // and the buffered chunk before transfer accounting or another read.
+        Body::from_stream(body.into_data_stream().then(move |chunk| {
+            let pause = chunk.is_ok().then(|| self.wait());
+            async move {
+                if let Some(wait) = pause {
+                    wait.await;
+                }
+                chunk
+            }
+        }))
+    }
+}
 
 const MAX_BYTES: u64 = 8 * 1024 * 1024;
 

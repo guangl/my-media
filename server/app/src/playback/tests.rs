@@ -1,7 +1,8 @@
+use super::downloads::Turn;
 use super::live::Transfer;
 use super::{
-    ENCODERS, Entry, PREVIEWS, READ_BLOCK, SESSIONS, Session, acquire_probe, boundaries, close,
-    deliver, inspect, original, preview, range, segment,
+    ENCODERS, Entry, INTERACTIVE_WINDOW, PREVIEWS, READ_BLOCK, SESSIONS, Session, acquire_probe,
+    boundaries, close, deliver, inspect, original, preview, range, segment,
 };
 use crate::scanner::discs::{Extent, Layout};
 use crate::scanner::version;
@@ -338,4 +339,35 @@ async fn range_crosses_first_block_without_losing_or_replaying_bytes() {
             .unwrap_err(),
         StatusCode::GONE
     );
+}
+
+#[test]
+fn download_yields_once_then_makes_progress_during_repeated_seeks() {
+    let mut turn = Turn::default();
+    let start = Instant::now();
+    let end = start + INTERACTIVE_WINDOW;
+    assert_eq!(turn.reserve(start, start), Duration::ZERO);
+    assert_eq!(turn.reserve(start, end), INTERACTIVE_WINDOW);
+    assert_eq!(turn.reserve(start, end), Duration::ZERO);
+    let renewed = end + INTERACTIVE_WINDOW;
+    assert_eq!(turn.reserve(end, renewed), Duration::ZERO);
+    let later = renewed + Duration::from_millis(11);
+    assert_eq!(turn.reserve(renewed, later), Duration::from_millis(11));
+    assert_eq!(turn.reserve(later, later), Duration::ZERO);
+}
+
+#[tokio::test]
+async fn paced_download_preserves_data_and_propagates_read_errors() {
+    let body = Body::from_stream(tokio_stream::iter([
+        Ok::<_, std::io::Error>("first"),
+        Ok("second"),
+    ]));
+    assert_eq!(
+        to_bytes(Turn::default().pace(body), 11).await.unwrap(),
+        "firstsecond"
+    );
+    let failure = Body::from_stream(tokio_stream::iter([Err::<&str, _>(std::io::Error::other(
+        "read failure",
+    ))]));
+    assert!(to_bytes(Turn::default().pace(failure), 11).await.is_err());
 }
