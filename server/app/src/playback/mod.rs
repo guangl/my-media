@@ -7,7 +7,7 @@ use crate::{
     viewing::Data,
 };
 use axum::{
-    body::Body,
+    body::{Body, Bytes},
     extract::Path,
     http::{Method, header},
     response::IntoResponse,
@@ -21,6 +21,9 @@ use diesel_async::RunQueryDsl;
 use serde_json::Value;
 use std::{
     collections::HashMap,
+    fs::OpenOptions,
+    io::{Read, Seek, SeekFrom},
+    os::unix::fs::OpenOptionsExt,
     process::Stdio,
     sync::{
         LazyLock, Mutex,
@@ -637,11 +640,26 @@ fn range(s: &str, len: u64) -> Option<(u64, u64)> {
     (start <= end).then_some((start, end))
 }
 async fn original(path: &str, fp: &str, disc: Option<&discs::Layout>, req: Request) -> Http {
-    let mut f = tokio::fs::File::open(path)
+    let path = path.to_owned();
+    let fp = fp.to_owned();
+    let disc = disc.cloned();
+    // A seek previously bounced through the blocking pool separately for
+    // open, stat, seek and first read. Keep these on a single worker.
+    tokio::task::spawn_blocking(move || open_range(&path, &fp, disc.as_ref(), req))
         .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+}
+
+const READ_BLOCK: usize = 128 * 1024;
+
+fn open_range(path: &str, fp: &str, disc: Option<&discs::Layout>, req: Request) -> Http {
+    let mut f = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)
         .map_err(|_| StatusCode::GONE)?;
-    let m = f.metadata().await.map_err(|_| StatusCode::GONE)?;
-    if !fp.starts_with(&format!("{}:", scanner::version(&m))) {
+    let m = f.metadata().map_err(|_| StatusCode::GONE)?;
+    if !m.is_file() || !fp.starts_with(&format!("{}:", scanner::version(&m))) {
         return Err(StatusCode::GONE);
     }
     let size = disc.map_or(m.len(), |layout| layout.length);
@@ -650,7 +668,11 @@ async fn original(path: &str, fp: &str, disc: Option<&discs::Layout>, req: Reque
     digest.update(fp.as_bytes());
     if let Some(layout) = disc {
         for part in &layout.parts {
-            if part.start + part.length > m.len() {
+            if part
+                .start
+                .checked_add(part.length)
+                .is_none_or(|end| end > m.len())
+            {
                 return Err(StatusCode::GONE);
             }
             digest.update(&part.start.to_le_bytes());
@@ -702,7 +724,7 @@ async fn original(path: &str, fp: &str, disc: Option<&discs::Layout>, req: Reque
     } else {
         (0, size)
     };
-    let body = if req.method() == Method::HEAD {
+    let body = if req.method() == Method::HEAD || len == 0 {
         Body::empty()
     } else {
         let parts = if let Some(layout) = disc {
@@ -710,12 +732,25 @@ async fn original(path: &str, fp: &str, disc: Option<&discs::Layout>, req: Reque
         } else {
             vec![discs::Extent { start, length: len }]
         };
-        f.seek(std::io::SeekFrom::Start(parts[0].start))
-            .await
+        f.seek(SeekFrom::Start(parts[0].start))
             .map_err(|_| StatusCode::GONE)?;
         if parts.len() == 1 {
-            Body::from_stream(ReaderStream::with_capacity(f.take(len), 128 * 1024))
+            // Bound the initial read even for open-ended ranges. The rest
+            // stays demand-driven: dropping the body cancels further reads.
+            let n = len.min(READ_BLOCK as u64);
+            let mut first = vec![0; n as usize];
+            f.read_exact(&mut first).map_err(|_| StatusCode::GONE)?;
+            if n == len {
+                Body::from(first)
+            } else {
+                let rest = tokio::fs::File::from_std(f).take(len - n);
+                Body::from_stream(
+                    tokio_stream::once(Ok(Bytes::from(first)))
+                        .chain(ReaderStream::with_capacity(rest, READ_BLOCK)),
+                )
+            }
         } else {
+            let mut f = tokio::fs::File::from_std(f);
             // Keep one descriptor open for the entire range. Backpressure and
             // cancellation propagate through the bounded pipe on a client seek.
             let (reader, mut writer) = tokio::io::duplex(256 * 1024);

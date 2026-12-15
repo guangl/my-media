@@ -45,7 +45,7 @@ def stats(values):
     }
 
 
-def run(root, samples, seconds, mixed_seconds):
+def run(root, samples, seconds, mixed_seconds, mixed_samples, release):
     media = root / "media"
     films, batch = media / "films", media / "batch"
     films.mkdir(parents=True)
@@ -98,7 +98,7 @@ def run(root, samples, seconds, mixed_seconds):
         ],
         check=True,
     )
-    with server(root, 1) as api:
+    with server(root, 1, release=release) as api:
         (proc,) = psutil.Process().children()
         api("Configure", {"apply": True, "serverName": "Load", "cacheGib": 1})
 
@@ -140,12 +140,14 @@ def run(root, samples, seconds, mixed_seconds):
         def close(session):
             api("WatchState", {"action": "close", "session": session["session"]})
 
-        def observe(label, duration):
+        def observe(label, duration, samples):
             starts, seeks, progress = [], [], []
+            opens, positions, decodes = [], [], []
             start = time.monotonic()
             for i in range(samples):
                 begin = time.monotonic()
                 session = play()
+                opens.append(time.monotonic() - begin)
                 try:
                     with av.open(api.base + session["url"], timeout=8) as stream:
                         frame = next(stream.decode(video=0))
@@ -154,11 +156,13 @@ def run(root, samples, seconds, mixed_seconds):
                         target = 2.5 + (i * 17) % 41
                         begin = time.monotonic()
                         stream.seek(int(target * av.time_base))
+                        positions.append(time.monotonic() - begin)
                         frame = next(
                             f for f in stream.decode(video=0) if f.time >= target
                         )
                         assert frame.time - target < 0.05
                         seeks.append(time.monotonic() - begin)
+                        decodes.append(seeks[-1] - positions[-1])
                         begin = time.monotonic()
                         api(
                             "WatchState",
@@ -180,6 +184,9 @@ def run(root, samples, seconds, mixed_seconds):
                 "phase": label,
                 "samples": samples,
                 "elapsed": round(time.monotonic() - start, 3),
+                "session_ms": stats(opens),
+                "position_ms": stats(positions),
+                "read_decode_ms": stats(decodes),
                 "start_ms": stats(starts),
                 "seek_ms": stats(seeks),
                 "progress_ms": stats(progress),
@@ -258,6 +265,7 @@ def run(root, samples, seconds, mixed_seconds):
             return [c for c in proc.children(recursive=True) if c.is_running()]
 
         print(json.dumps({"clip_bytes": video.stat().st_size}), flush=True)
+        phases = []
         for pressure in (False, True):
             if pressure:
                 (item,) = api("Catalog", {"libraryId": lib})["items"]
@@ -283,8 +291,11 @@ def run(root, samples, seconds, mixed_seconds):
                 try:
                     # Measure playback after the background streams have opened.
                     until(lambda n=2 if pressure else 1: len(web(live)) >= n)
-                    result = observe("mixed" if pressure else "baseline",
-                                     mixed_seconds if pressure else seconds)
+                    result = observe(
+                        "mixed" if pressure else "baseline",
+                        mixed_seconds if pressure else seconds,
+                        mixed_samples if pressure else samples,
+                    )
                     if pressure:
                         result["yield_s"] = pause.result()
                         assert status() == "queued"
@@ -306,7 +317,23 @@ def run(root, samples, seconds, mixed_seconds):
                 result["rss_mib"] = round(proc.memory_info().rss / 2**20, 1)
                 result["total_s"] = round(time.monotonic() - begin, 3)
                 print(json.dumps(result), flush=True)
+                phases.append(result)
         assert not web(live) and not helpers()
+        return phases
+
+
+def check_budget(baseline, mixed):
+    failures = []
+    for metric, limit in (("start_ms", 1500), ("seek_ms", 800)):
+        idle = baseline[metric]["p95"]
+        loaded = mixed[metric]["p95"]
+        if loaded > min(limit, idle * 1.2) or idle > limit:
+            failures.append(f"{metric} P95 {idle} -> {loaded} ms")
+    if mixed["late250ms"] or baseline["late250ms"]:
+        failures.append("frames more than 250ms late")
+    if failures:
+        raise SystemExit("Playback budget exceeded: " + ", ".join(failures))
+    print("Playback latency and frame timing within budget")
 
 
 if __name__ == "__main__":
@@ -316,7 +343,14 @@ if __name__ == "__main__":
         "--seconds", type=float, default=10, help="Minimum seconds per phase"
     )
     parser.add_argument("--mixed-seconds", type=float, help="Override duration of mixed phase only")
+    parser.add_argument("--mixed-samples", type=int, help="Keep the same cadence for a longer mixed phase")
+    parser.add_argument("--release", action="store_true", help="Use server/target/release/mymedia")
+    parser.add_argument("--check-budget", action="store_true", help="Fail above 20% P95 regression or absolute limits")
     args = parser.parse_args()
+    if args.mixed_samples is None:
+        args.mixed_samples = args.samples
+    if args.mixed_samples < 1 or (args.check_budget and min(args.samples, args.mixed_samples) < 30):
+        parser.error("Need positive sample counts and at least 30 per phase for budget checks")
     if args.mixed_seconds is None:
         args.mixed_seconds = args.seconds
     if not math.isfinite(args.mixed_seconds) or args.mixed_seconds < 4:
@@ -330,4 +364,7 @@ if __name__ == "__main__":
             or db.execute("SELECT to_regclass('mymedia.library')").fetchone()[0]
         ):
             raise RuntimeError("Expected empty disposable mymedia_test database")
-        run(Path(tmp).resolve(), args.samples, args.seconds, args.mixed_seconds)
+        phases = run(Path(tmp).resolve(), args.samples, args.seconds, args.mixed_seconds,
+                     args.mixed_samples, args.release)
+        if args.check_budget:
+            check_budget(*phases)

@@ -1,7 +1,7 @@
 use super::live::Transfer;
 use super::{
-    ENCODERS, Entry, PREVIEWS, SESSIONS, Session, acquire_probe, boundaries, close, deliver,
-    inspect, original, preview, range, segment,
+    ENCODERS, Entry, PREVIEWS, READ_BLOCK, SESSIONS, Session, acquire_probe, boundaries, close,
+    deliver, inspect, original, preview, range, segment,
 };
 use crate::scanner::discs::{Extent, Layout};
 use crate::scanner::version;
@@ -9,6 +9,7 @@ use axum::body::{Body, to_bytes};
 use axum::extract::Path;
 use axum::http::{Request, StatusCode, header};
 use std::io::Write;
+use std::os::unix::fs::symlink;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tempfile::NamedTempFile;
@@ -298,4 +299,43 @@ async fn newer_preview_supersedes_queued_request_and_missing_frame_is_not_return
     let (first, second, ()) = tokio::join!(biased; older, newer, async { drop(hold) });
     assert_eq!(first.unwrap_err(), StatusCode::CONFLICT);
     assert_eq!(second.unwrap_err(), StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn range_crosses_first_block_without_losing_or_replaying_bytes() {
+    let mut file = NamedTempFile::new().unwrap();
+    let data: Vec<u8> = (0..READ_BLOCK * 3 + 17).map(|i| (i % 251) as u8).collect();
+    file.write_all(&data).unwrap();
+    let path = file.path().to_str().unwrap();
+    let fp = format!("{}:0", version(&file.as_file().metadata().unwrap()));
+    for length in [
+        READ_BLOCK - 1,
+        READ_BLOCK,
+        READ_BLOCK + 1,
+        READ_BLOCK * 2 + 19,
+    ] {
+        let req = Request::get("/")
+            .header(header::RANGE, format!("bytes=37-{}", 36 + length))
+            .body(Body::empty())
+            .unwrap();
+        let response = original(path, &fp, None, req).await.unwrap();
+        assert_eq!(response.status(), StatusCode::PARTIAL_CONTENT);
+        assert_eq!(
+            response.headers()[header::CONTENT_LENGTH],
+            length.to_string()
+        );
+        assert_eq!(
+            to_bytes(response.into_body(), length).await.unwrap(),
+            &data[37..37 + length]
+        );
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let link = dir.path().join("replaced.mp4");
+    symlink(path, &link).unwrap();
+    assert_eq!(
+        original(link.to_str().unwrap(), &fp, None, Request::default())
+            .await
+            .unwrap_err(),
+        StatusCode::GONE
+    );
 }

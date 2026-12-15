@@ -20,7 +20,7 @@ if not url.startswith(("postgresql://", "postgres://")):
 
 
 @contextmanager
-def server(root, number, **overrides):
+def server(root, number, *, release=False, **overrides):
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         bind = "127.0.0.1:" + str(sock.getsockname()[1])
@@ -36,7 +36,8 @@ def server(root, number, **overrides):
     )
     env.pop("MYMEDIA_CACHE_DIR", None)
     env.update(overrides)
-    p = subprocess.Popen([repo / "server/target/debug/mymedia"], cwd=repo, env=env)
+    profile = "release" if release else "debug"
+    p = subprocess.Popen([repo / "server/target" / profile / "mymedia"], cwd=repo, env=env)
     try:
 
         def call(method, data=None, expected=200, origin=None, *, response_sizes=None):
