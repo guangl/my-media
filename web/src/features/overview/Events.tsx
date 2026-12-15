@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { Button, Group, NativeSelect, TextInput } from "@mantine/core";
 import { queryOptions, useQuery } from "@tanstack/react-query";
 
@@ -159,6 +159,11 @@ function EventPage({
   // Keep at most one reading snapshot alongside the newest server page.
   const [reading, setReading] = useState<Result>();
   const data = reading ?? events.data;
+  // A fresh request could include rows that arrived since the last poll.
+  const pageDownload = useMemo(
+    () => data && "data:application/json;charset=utf-8," + encodeURIComponent(JSON.stringify(data)),
+    [data],
+  );
   async function update(f: FormData) {
     try {
       const r = await fetch("/manage/events", {
@@ -232,15 +237,7 @@ function EventPage({
             >
               更早日志
             </Button>
-            <a
-              download="MyMedia-日志.json"
-              href={
-                reading
-                  ? "data:application/json;charset=utf-8," +
-                    encodeURIComponent(JSON.stringify(reading))
-                  : url
-              }
-            >
+            <a download="MyMedia-日志.json" href={pageDownload}>
               导出本页
             </a>
             <a href={"/manage/events/export?" + params.toString()} download="MyMedia-日志.ndjson">

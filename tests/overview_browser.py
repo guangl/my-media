@@ -1,0 +1,264 @@
+"""Exercise live logs, diagnostics, and two independent playback sessions in Chrome."""
+
+import json
+import os
+import statistics
+import subprocess
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from threading import Thread
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
+
+import psycopg
+from harness import server, url, wait_for
+from playwright.sync_api import sync_playwright
+
+
+class Provider(BaseHTTPRequestHandler):
+    def do_GET(self):
+        assert self.path.endswith("/health") and self.headers["X-Api-Key"] == "dummy"
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(b'{"code":200}')
+
+
+def playback(page, api, db, media, port):
+    api("Configure", {"apply": True, "serverName": "Overview", "cacheGib": 1})
+    api(
+        "Services",
+        {
+            "action": "save",
+            "provider": "sublarr",
+            "endpoint": f"http://127.0.0.1:{port}",
+            "secret": "dummy",
+        },
+    )
+    lib = api(
+        "CreateLibrary",
+        {
+            "name": "电影样例",
+            "kind": "movie",
+            "roots": [str(media.parent)],
+            "language": "zh-CN",
+            "provider": "local",
+        },
+    )["id"]
+    wait_for(api, "completed")
+    item = api("Catalog", {"libraryId": lib})["items"][0]
+    failed = db.execute(
+        """INSERT INTO mymedia.scan(library_id,status,reason)
+        VALUES(%s,'failed','检查失败示例') RETURNING id::text""",
+        (lib,),
+    ).fetchone()[0]
+    page.goto(api.base)
+    page.locator(f'a[href*="{failed}"]').click()
+    page.get_by_text("检查失败示例", exact=True).first.wait_for()
+    page.get_by_role("link", name="概览", exact=True).click()
+    page.get_by_text("连接与目录诊断", exact=True).click()
+    page.get_by_role("button", name="生成诊断报告").click()
+    page.get_by_text("sublarr · 连接成功", exact=False).wait_for()
+
+    def read(session):
+        with urlopen(
+            Request(api.base + session["url"], headers={"Range": "bytes=0-63"}),
+            timeout=5,
+        ) as response:
+            assert response.status == 206 and response.read() == media.read_bytes()[:64]
+
+    a, b = [
+        api("Playback", {"itemId": item["id"], "device": device, "player": "apple"})
+        for device in ("客厅", "书房")
+    ]
+    read(a)
+    read(b)
+    page.get_by_text("运行统计与数据库升级记录").click()
+    page.get_by_text("服务累计 CPU", exact=False).wait_for()
+    page.get_by_text("峰值内存", exact=False).wait_for()
+    living = page.locator("article").filter(has_text="客厅")
+    page.once("dialog", lambda dialog: dialog.accept())
+    living.get_by_role("button", name="终止播放").click()
+    living.wait_for(state="detached")
+    try:
+        read(a)
+        raise AssertionError("Stopped session still readable")
+    except HTTPError as error:
+        assert error.code == 404
+    read(b)
+    api("WatchState", {"action": "close", "session": b["session"]})
+    print("failed task, diagnostics, CPU/RSS and playback 404/206 OK")
+
+
+def logs(page, db):
+    region = page.get_by_role("region", name="日志列表")
+    toggle = page.get_by_text("运行日志", exact=True)
+    requests = []
+    page.on(
+        "request",
+        lambda req: requests.append(req.url) if "/manage/events?" in req.url else None,
+    )
+    cdp = page.context.new_cdp_session(page)
+
+    def heap():
+        cdp.send("HeapProfiler.collectGarbage")
+        return cdp.send("Runtime.getHeapUsage")["usedSize"]
+
+    def write(count):
+        return db.execute(
+            """INSERT INTO mymedia.event_log(category,subject,message,warning)
+             SELECT 'scan',gen_random_uuid(),'failed Fixture '||repeat(md5(random()::text),12),true
+             FROM generate_series(1,%s) RETURNING id""",
+            (count,),
+        ).fetchall()
+
+    def download(label):
+        with page.expect_download() as saved:
+            page.get_by_role("link", name=label, exact=True).click()
+        return saved.value.path().read_text()
+
+    ids = write(4000)
+    toggle.click()
+    page.get_by_label("日志类别").select_option("scan")
+    page.get_by_label("日志级别").select_option("error")
+    page.get_by_label("按事件或编号搜索").fill("Fixture")
+    region.wait_for()
+    assert region.locator("p").count() == 100
+    extra = write(1)
+    current = json.loads(download("导出本页"))["events"]
+    assert [e["id"] for e in current] == sorted([row[0] for row in ids], reverse=True)[
+        :100
+    ]
+    full = [json.loads(line) for line in download("导出全部筛选结果").splitlines()]
+    assert [e["id"] for e in full] == sorted(
+        [row[0] for row in ids + extra], reverse=True
+    )
+    db.execute("""INSERT INTO mymedia.event_log(created,category,subject,message,warning)
+           VALUES(now()-interval '3 days','scan',gen_random_uuid(),'Expired',false)""")
+    page.get_by_label("日志保留天数").fill("1")
+    page.get_by_label("日志容量上限 (MiB)").fill("1")
+    page.get_by_role("button", name="保存并清理超限日志").click()
+    page.get_by_text("已保存并清理过期日志。").wait_for()
+    count, size, old = (
+        db.execute("""SELECT count(*),sum(pg_column_size(e)),bool_or(message='Expired')
+               FROM mymedia.event_log e""").fetchone()
+    )
+    assert 100 < count < 4000 and size <= 1048576 and not old
+    print("JSON + NDJSON, retained rows/bytes", count, size)
+
+    def switch():
+        page.get_by_role("link", name="入库", exact=True).click()
+        page.get_by_label("查找").wait_for()
+        page.wait_for_function("eventPages() === 0")
+        page.get_by_role("link", name="概览", exact=True).click()
+        page.get_by_text("运行统计与数据库升级记录").click()
+        toggle.wait_for()
+
+    def baseline():
+        times = []
+        for _ in range(10):
+            switch()
+            start = time.perf_counter()
+            toggle.click()
+            region.wait_for()
+            times.append(1000 * (time.perf_counter() - start))
+            assert page.evaluate("eventPages()") == 1
+        print("heap bytes, open median ms", heap(), round(statistics.median(times), 2))
+
+    baseline()
+    region.evaluate("el=>el.scrollTop=1200")
+    page.get_by_text("阅读中", exact=False).wait_for()
+    region.evaluate("el=>el.scrollTop=720")
+    before = region.inner_text()
+    initial = len(requests)
+    started = time.monotonic()
+    cycles = int(os.getenv("MYMEDIA_LOG_CYCLES", "60"))
+    for _ in range(cycles):
+        with page.expect_response("**/manage/events?*"):
+            write(100)
+        assert (
+            region.evaluate("el=>el.scrollTop") == 720 and before == region.inner_text()
+        )
+        assert page.evaluate("eventPages()") == 1
+    elapsed = time.monotonic() - started
+    print(
+        "live polls, seconds, heap bytes",
+        len(requests) - initial,
+        round(elapsed, 2),
+        heap(),
+    )
+    page.get_by_text("有更新，回到顶部查看", exact=False).wait_for()
+    page.get_by_role("button", name="最新日志").click()
+    page.get_by_text("每 3 秒刷新", exact=False).wait_for()
+    assert before != region.inner_text()
+    page.get_by_role("button", name="更早日志").click()
+    page.get_by_text("正在查看历史记录", exact=False).wait_for()
+    for i in range(2):
+        if i:
+            baseline()
+            switch()
+        closed = len(requests)
+        page.wait_for_timeout(4000)
+        assert len(requests) == closed
+    print("no polling on history or after route change")
+
+
+with (
+    psycopg.connect(url, autocommit=True) as db,
+    TemporaryDirectory() as tmp,
+    ThreadingHTTPServer(("127.0.0.1", 0), Provider) as http,
+    sync_playwright() as pw,
+):
+    if (
+        not __debug__
+        or not db.info.dbname.startswith("mymedia_test")
+        or db.execute("SELECT to_regclass('mymedia.library')").fetchone()[0]
+    ):
+        raise RuntimeError("Requires new mymedia_test database")
+    root = Path(tmp).resolve()
+    media = root / "media/movies/Film.mp4"
+    media.parent.mkdir(parents=True)
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=s=160x90:d=30",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=duration=30",
+            "-c:v",
+            "libx264",
+            "-c:a",
+            "aac",
+            str(media),
+        ],
+        check=True,
+    )
+    Thread(target=http.serve_forever, daemon=True).start()
+    try:
+        with server(root, 1) as api:
+            browser = pw.chromium.launch(channel="chrome")
+            page = browser.new_page()
+            page.set_default_timeout(9000)
+            page.add_init_script("""
+              const set=Map.prototype.set
+              Map.prototype.set=function(key,value){
+                if(value?.queryKey?.[0]==='events' && value.queryHash===key){
+                  Map.prototype.set=set
+                  const cache=new WeakRef(this)
+                  window.eventPages=()=>Array.from(cache.deref().values()).filter(q=>q.queryKey[0]==='events').length
+                }
+                return set.call(this,key,value)
+              }
+            """)
+            playback(page, api, db, media, http.server_port)
+            logs(page, db)
+            browser.close()
+    finally:
+        http.shutdown()
