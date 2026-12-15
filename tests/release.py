@@ -89,7 +89,8 @@ with ExitStack() as stack:
     app = start("mymedia_test", previous or image, "-seed")
     # Use a client on the internal bridge. Neither the service nor the UI can access WAN.
     browser = client.containers.run(
-        "node:24-bookworm-slim", ["sleep", "600"], **options
+        "node:24-bookworm-slim", ["sleep", "600"],
+        volumes={media.name: {"bind": "/samples", "mode": "ro"}}, **options
     )
     stack.callback(browser.remove, force=True, v=True)
 
@@ -184,6 +185,18 @@ with ExitStack() as stack:
     eventually(lambda: call("GetStatus", {})["database"], "unavailable")
     assert call("/healthz") == "ok"
     assert read_range() == before
+    code, result = browser.exec_run([
+        "node", "--input-type=module", "-e",
+        """import {readFileSync} from 'node:fs'
+        const src=readFileSync('/samples/films/film.mp4')
+        for(const pos of [0, Math.floor(src.length/2), src.length-512]){
+          const r=await fetch(process.argv[1],{headers:{Range:'bytes='+pos+'-'+(pos+511)}})
+          if(r.status!==206||!Buffer.from(await r.arrayBuffer()).equals(src.subarray(pos,pos+512)))
+            throw Error('Range mismatch')
+        }""", "http://" + app.name + ":8787" + stream["url"],
+    ])
+    assert code == 0, result[:200]
+    print("Offline Range verified at start, middle and end during database outage")
     pg.start()
     eventually(lambda: call("GetStatus", {})["database"], "connected")
     snapshot = {

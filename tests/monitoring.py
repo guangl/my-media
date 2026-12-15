@@ -10,6 +10,25 @@ from urllib.parse import quote
 
 def monitor(stack, client, net, app, browser, eventually, call, read_range):
     password = secrets.token_hex(18)
+    def sample():
+        return {k: float(v) for k, v in (line.split() for line in call("/metrics").splitlines()
+                if line.startswith("mymedia_"))}
+
+    def exercise(label):
+        before = sample()
+        for _ in range(6):
+            call("Catalog", {"query": "film", "allLibraries": True})
+            read_range()
+        after = sample()
+        delta = {k: after[k] - before[k] for k in (
+            "mymedia_rpc_requests_total", "mymedia_playback_bytes_total",
+            "mymedia_rpc_headers_microseconds_total", "mymedia_cpu_seconds_total")}
+        assert delta["mymedia_rpc_requests_total"] >= 6
+        assert delta["mymedia_playback_bytes_total"] == 6 * 56
+        assert delta["mymedia_rpc_headers_microseconds_total"] > 0
+        print(label, delta, "RSS", after["mymedia_resident_bytes"])
+
+    exercise("Before scrape")
     prom = client.containers.create(
         "prom/prometheus:v3.5.0", ["--config.file=/etc/prometheus/sample.yml"],
         network=net.name,
@@ -68,9 +87,16 @@ def monitor(stack, client, net, app, browser, eventually, call, read_range):
         return result["data"]["result"]
 
     eventually(lambda: bool(query('up{job="mymedia"} == 1')), True)
-    for _ in range(3):
-        call("Catalog", {"query":"film","allLibraries":True})
-        read_range()
+    exercise("During scrape")
+    clip = call("Catalog", {"query": "film", "allLibraries": True})["items"][0]
+    call("ChangeItems", {"libraryId": clip["libraryId"], "action": "refresh",
+                         "ids": [clip["id"]], "revisions": [clip["revision"]]})
+    # Enqueue and worker completion each advance the revision.
+    def refreshed():
+        latest = call("Catalog", {"query": "film", "allLibraries": True})["items"][0]
+        return int(latest["revision"]) >= int(clip["revision"]) + 2
+
+    eventually(refreshed, True)
     for panel in panels["panels"]:
         for target in panel["targets"]:
             expr = target["expr"]
