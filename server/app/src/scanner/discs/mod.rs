@@ -1,10 +1,12 @@
-//! Read ISO 9660 disc images in place. Never mount an image or extract paths.
+//! Read ISO 9660 and UDF disc images in place. Never mount an image or extract paths.
 use std::{
     collections::BTreeMap,
     fs::File,
     io::{Read, Seek, SeekFrom},
     path::Path,
 };
+
+mod udf;
 
 const BLOCK: u64 = 2048;
 
@@ -119,39 +121,52 @@ impl Image {
     }
 
     fn main_title(&mut self) -> Option<Extent> {
-        let root = self.root()?;
+        if let Some(root) = self.root() {
+            self.iso_title(root)
+        } else {
+            udf::title(self)
+        }
+    }
+
+    fn iso_title(&mut self, root: Extent) -> Option<Extent> {
         let folders = self.entries(root, true)?;
         if let Some(bdmv) = folders.get("BDMV") {
             let stream = self.entries(*bdmv, true)?.remove("STREAM")?;
-            return self
-                .entries(stream, false)?
-                .into_iter()
-                .filter(|(name, _)| bluray_number(name).is_some())
-                .map(|(_, v)| v)
-                .max_by_key(|v| v.length);
+            return bluray_title(self.entries(stream, false)?);
         }
-        let files = self.entries(*folders.get("VIDEO_TS")?, false)?;
-        let mut titles = BTreeMap::<u32, Vec<(u32, Extent)>>::new();
-        for (name, extent) in files {
-            if let Some((title, part)) = dvd_number(&name) {
-                titles.entry(title).or_default().push((part, extent));
-            }
+        dvd_title(self.entries(*folders.get("VIDEO_TS")?, false)?)
+    }
+}
+
+fn bluray_title(files: BTreeMap<String, Extent>) -> Option<Extent> {
+    files
+        .into_iter()
+        .filter(|(name, _)| bluray_number(name).is_some())
+        .map(|(_, v)| v)
+        .max_by_key(|v| v.length)
+}
+
+fn dvd_title(files: BTreeMap<String, Extent>) -> Option<Extent> {
+    let mut titles = BTreeMap::<u32, Vec<(u32, Extent)>>::new();
+    for (name, extent) in files {
+        if let Some((title, part)) = dvd_number(&name) {
+            titles.entry(title).or_default().push((part, extent));
         }
-        let parts = titles
-            .into_values()
-            .max_by_key(|parts| parts.iter().map(|(_, v)| v.length).sum::<u64>())?;
-        let mut result = parts.first()?.1;
-        if parts[0].0 != 1 {
+    }
+    let parts = titles
+        .into_values()
+        .max_by_key(|parts| parts.iter().map(|(_, v)| v.length).sum::<u64>())?;
+    let mut result = parts.first()?.1;
+    if parts[0].0 != 1 {
+        return None;
+    }
+    for (index, (part, extent)) in parts.into_iter().enumerate().skip(1) {
+        if part != index as u32 + 1 {
             return None;
         }
-        for (index, (part, extent)) in parts.into_iter().enumerate().skip(1) {
-            if part != index as u32 + 1 {
-                return None;
-            }
-            result.append(extent)?;
-        }
-        Some(result)
+        result.append(extent)?;
     }
+    Some(result)
 }
 
 pub(crate) fn image(path: &str) -> bool {

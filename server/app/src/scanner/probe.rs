@@ -22,7 +22,7 @@ async fn attempt(f: &File, music: bool) -> (String, String, f64, Value) {
     }
     let Some(out) = inspect(&f.path).await else {
         let reason = if discs::image(&f.path) {
-            "无法识别原盘主视频，请使用 ISO 9660 连续文件或原盘目录"
+            "无法识别原盘主视频，请使用 ISO 9660 或 UDF 连续文件或原盘目录"
         } else {
             TRANSIENT
         };

@@ -1,4 +1,5 @@
 """Exercise directory ordering and ISO main-feature playback without mounts or disc tools."""
+import binascii
 import struct
 import subprocess
 from pathlib import Path
@@ -42,6 +43,64 @@ def iso(video, dvd):
     return image + video + b"unrelated tail"
 
 
+def udf(video, dvd, *, next_block=21):
+    """Pure UDF with embedded directories and two contiguous video extents."""
+    image = bytearray(280 * 2048)
+    partition = 260
+
+    def tagged(data, kind, index):
+        crc = binascii.crc_hqx(data[16:], 0)
+        struct.pack_into("<HHBBHHHI", data, 0, kind, 3, 0, 0, 1, crc, len(data)-16, index)
+        data[4] = sum(data[:16]) % 256
+        return data
+
+    def put(data, kind, block, base=0):
+        offset = (block + base) * 2048
+        image[offset:offset+len(data)] = tagged(data, kind, block)
+
+    def reference(index):
+        return struct.pack("<IIH6x", 2048, index, 0)
+
+    anchor = bytearray(512)
+    struct.pack_into("<II", anchor, 16, 3 * 2048, 20)
+    put(anchor, 2, 256)
+    physical = bytearray(512)
+    struct.pack_into("<II", physical, 188, partition, 21 + len(video)//2048)
+    put(physical, 5, 20)
+    volume = bytearray(446)
+    struct.pack_into("<I", volume, 212, 2048)
+    volume[248:264] = reference(0)
+    struct.pack_into("<II", volume, 264, 6, 1)
+    volume[440:] = bytes([1, 6, 1, 0, 0, 0])
+    put(volume, 6, 21)
+    put(bytearray(512), 8, 22)
+    root = bytearray(512)
+    root[400:416] = reference(1)
+    put(root, 256, 0, partition)
+    parts = ["VIDEO_TS", "VTS_01_1.VOB"] if dvd else ["BDMV", "STREAM", "00001.M2TS"]
+    for index, name in enumerate(parts, 1):
+        encoded = b"\x10" + name.encode("utf-16-be")
+        entry = bytearray((38 + len(encoded) + 3) // 4 * 4)
+        entry[18] = 2 if index < len(parts) else 0
+        entry[19] = len(encoded)
+        entry[20:36] = reference(index+1)
+        entry[38:38+len(encoded)] = encoded
+        folder = bytearray(216)
+        folder[27] = 4
+        folder[34] = 3
+        struct.pack_into("<Q", folder, 56, len(entry))
+        struct.pack_into("<I", folder, 212, len(entry))
+        put(folder + tagged(entry, 257, index), 266, index, partition)
+    file = bytearray(216)
+    file[27] = 5
+    file[34] = 1
+    struct.pack_into("<Q", file, 56, len(video))
+    struct.pack_into("<I", file, 212, 32)
+    file += reference(20) + struct.pack("<IIH6x", len(video)-2048, next_block, 0)
+    put(file, 266, len(parts)+1, partition)
+    return image + video + bytes(2048)
+
+
 with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
     if not __debug__ or not db.info.dbname.startswith("mymedia_test") or db.execute(
         "SELECT to_regclass('mymedia.library')"
@@ -67,6 +126,11 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
         image = area / (directory.parent.name + ".iso" if directory == dvd else "BluRay.iso")
         image.write_bytes(iso(video, directory == dvd))
         fixtures[image] = video
+        pure = area / ("MovieUDF.iso" if directory == dvd else "BluRayUDF.iso")
+        pure.write_bytes(udf(video, directory == dvd))
+        fixtures[pure] = video
+    (area / "overlap.iso").write_bytes(udf(video, True, next_block=20))
+    (area / "outside.iso").write_bytes(udf(video, True, next_block=0xffffffff))
     (area / "broken.iso").write_bytes(b"not a disc")
     with server(root, 1) as api:
         api("Configure", dict(apply=True, serverName="原盘", cacheGib=1))
@@ -75,7 +139,8 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
         wait_for(api, "completed")
         rows = {Path(path): (identifier, series, episode, problem) for path, identifier, series, episode, problem in
                 db.execute("SELECT path,id::text,series,episode,problem FROM mymedia.catalog WHERE library_id=%s", (library,))}
-        assert rows[area / "broken.iso"][3], rows
+        for invalid in ["broken.iso", "overlap.iso", "outside.iso"]:
+            assert rows[area / invalid][3], rows
         for directory, name in [(bluray, "Feature"), (dvd, "Cinema")]:
             assert sorted((v[1], v[2]) for p,v in rows.items() if p.parent == directory) == [(name, "1"), (name, "2")], rows
         for image, video in fixtures.items():
@@ -86,7 +151,7 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
             assert urlopen(source).read() == video
             assert urlopen(Request(source, headers={"Range": "bytes=100-149"})).read() == video[100:150]
             assert urlopen(Request(source, headers={"Range": "bytes=-32"})).read() == video[-32:]
-            if image.name == "BluRay.iso":
+            if image.name in ("BluRay.iso", "BluRayUDF.iso"):
                 apple = api("Playback", dict(itemId=identifier, player="apple"))
                 assert apple["mode"] == "remux"
                 playlist = api.base + apple["url"]
@@ -98,4 +163,4 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
                 raise AssertionError("stale session")
             except HTTPError as error:
                 assert error.code == 410
-        print("Disc ordering, ISO direct ranges, HLS remux and replacement checks passed")
+        print("Disc ordering, ISO and UDF direct ranges, HLS remux and replacement checks passed")
