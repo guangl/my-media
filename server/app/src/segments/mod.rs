@@ -292,16 +292,20 @@ fn apply(e: &mut Entry, change: &Change, season: bool) -> Result<bool> {
                     ..
                 }
             ) || e
-                .analysis
-                .as_ref()
-                .and_then(|a| a["candidates"].as_array())
-                .is_some_and(|candidates| {
-                    candidates.iter().any(|c| {
-                        c["manualOnly"] == true
-                            && c["start"].as_f64().is_some_and(|s| s < *end)
-                            && c["end"].as_f64().is_some_and(|t| t > *start)
-                    })
-                });
+                .edits
+                .get(kind)
+                .and_then(Option::as_ref)
+                .is_some_and(|m| m.manual_only && m.start < *end && m.end > *start)
+                || e.analysis
+                    .as_ref()
+                    .and_then(|a| a["candidates"].as_array())
+                    .is_some_and(|candidates| {
+                        candidates.iter().any(|c| {
+                            c["manualOnly"] == true
+                                && c["start"].as_f64().is_some_and(|s| s < *end)
+                                && c["end"].as_f64().is_some_and(|t| t > *start)
+                        })
+                    });
             e.edits.insert(
                 kind.clone(),
                 Some(Mark {

@@ -409,6 +409,13 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
             change(14, "policy", opening="auto", ending="auto")
             for kind in ("op", "ed"):
                 assert mark(14, kind)["action"] == "manual"
+                # Unlocking and trimming in an older client after the peer
+                # disappeared must still preserve the dialogue guard.
+                saved = mark(14, kind)
+                change(14, "unlock", kind=kind)
+                change(14, "set", kind=kind, start=saved["start"] + .1,
+                       end=saved["end"], locked=False)
+                assert mark(14, kind)["action"] == "manual"
         assert mark(3)["locked"] and mark(3)["start"] == 3 and mark(3)["end"] == 20
         print("Replaced file used new chapter marks and retained work-level preferences")
         print("Segments OK")
