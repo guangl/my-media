@@ -1,3 +1,5 @@
+import { Segments } from "../segments/Segments";
+import { Versions } from "../versions/Versions";
 import { MovieSets } from "../collections/MovieSets";
 import { Duplicates } from "./Duplicates";
 import { FileActions } from "./FileActions";
@@ -240,6 +242,21 @@ export function LibraryView({ lib }: { lib: Library }) {
               <Button variant="subtle" onClick={() => table.resetRowSelection(true)}>
                 清空选择
               </Button>
+            )}
+            {item &&
+              selection.length === 1 &&
+              ["anime", "series", "documentary"].includes(lib.kind) && (
+                <Segments key={item.id} id={item.id} />
+              )}
+            {!local && selection.length > 0 && (
+              <Versions
+                library={lib.id}
+                selection={selection}
+                done={() => {
+                  reset();
+                  void data.refetch();
+                }}
+              />
             )}
             {selection.length > 0 && (
               <Button onClick={() => open(true)}>编辑所选 ({selection.length})</Button>

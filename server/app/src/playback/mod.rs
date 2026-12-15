@@ -212,11 +212,11 @@ pub async fn start(pool: &db::Db, r: PlaybackRequest, client: String) -> Result<
     let _permit = PROBES
         .try_acquire()
         .map_err(|_| invalid("正在打开其他影片，请稍后再试"))?;
-    let row=sql_query("SELECT json_build_object('path',c.path,'fp',c.fingerprint,'file',f.id,'key',mymedia.watch_key(c.library_id,c.path),
+    let row=sql_query("SELECT json_build_object('path',c.path,'fp',c.fingerprint,'file',f.id,'key',mymedia.cut_key(c.library_id,c.path,c.manual_cut),
         'position',CASE WHEN r.watched THEN 0 ELSE r.position END,'speed',r.speed,'audio',r.audio,'subtitle',r.subtitle)::text AS data
         FROM mymedia.catalog c JOIN mymedia.library l ON l.id=c.library_id
         JOIN mymedia.edition e ON e.media_id=c.id JOIN mymedia.media_file f ON f.edition_id=e.id
-        LEFT JOIN mymedia.resume r ON r.watch_key=mymedia.watch_key(c.library_id,c.path)
+        LEFT JOIN mymedia.resume r ON r.watch_key=mymedia.cut_key(c.library_id,c.path,c.manual_cut)
         WHERE c.id=$1::uuid AND l.kind NOT IN ('music','novel','comic') AND NOT removed AND problem='' AND missing_since IS NULL AND NOT root=ANY(l.unavailable)")
         .bind::<Text,_>(&r.item_id).load::<Data>(&mut db::connection(pool).await?).await.map_err(offline)?
         .pop().ok_or_else(||invalid("条目不可播放"))?;
@@ -283,7 +283,7 @@ pub async fn start(pool: &db::Db, r: PlaybackRequest, client: String) -> Result<
     if !now_valid(&path, &fp) {
         return Err(invalid("文件版本已变化"));
     }
-    let row=sql_query("INSERT INTO mymedia.play_session(file_id,item_id,device,duration,watch_key) VALUES($1::uuid,$2::uuid,$3,$4,$5) RETURNING json_build_array(id,gen_random_uuid())::text AS data")
+    let row=sql_query("INSERT INTO mymedia.play_session(file_id,item_id,device,duration,watch_key) SELECT $1::uuid,id,$3,$4,$5 FROM mymedia.catalog WHERE id=$2::uuid AND NOT removed AND mymedia.cut_key(library_id,path,manual_cut)=$5 FOR SHARE RETURNING json_build_array(id,gen_random_uuid())::text AS data")
         .bind::<Text,_>(field("file")).bind::<Text,_>(&r.item_id).bind::<Text,_>(&r.device)
         .bind::<Double,_>(duration).bind::<Text,_>(field("key")).get_result::<Data>(&mut db::connection(pool).await?).await.map_err(offline)?;
     let [id, token]: [String; 2] = serde_json::from_str(&row.data).map_err(offline)?;

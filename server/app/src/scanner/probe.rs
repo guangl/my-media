@@ -80,12 +80,13 @@ async fn attempt(f: &File, music: bool) -> (String, String, f64, Value) {
     } else if !subtitles_ok(Path::new(&f.path)) {
         info.push_str(" · 外挂字幕异常")
     }
-    (
-        issue.into(),
-        info,
-        duration,
-        super::tracks::describe(tracks, duration),
-    )
+    (issue.into(), info, duration, {
+        let mut info = super::tracks::describe(tracks, duration);
+        if !music && let Some(marks) = crate::segments::chapters(&v, duration) {
+            info["segments"] = marks;
+        }
+        info
+    })
 }
 
 fn subtitles_ok(path: &Path) -> bool {
@@ -128,7 +129,7 @@ pub(crate) async fn inspect(path: &str) -> Option<std::process::Output> {
         "-protocol_whitelist",
         "file",
         "-show_entries",
-        "format=start_time,duration,format_name:stream=start_time,codec_type,codec_name,width,height,color_transfer:stream_tags=language,title:stream_disposition=attached_pic",
+        "format=start_time,duration,format_name:stream=start_time,codec_type,codec_name,width,height,color_transfer:stream_tags=language,title:stream_disposition=attached_pic:chapter=start_time,end_time:chapter_tags=title",
         "-of",
         "json",
         "-i",

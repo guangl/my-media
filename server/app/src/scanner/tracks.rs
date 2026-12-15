@@ -49,6 +49,8 @@ pub(super) fn describe(tracks: &[Value], duration: f64) -> Value {
         .iter()
         .find(|s| s["codec_type"] == "video" && s["disposition"]["attached_pic"] != 1)
     {
+        info["width"] = v["width"].clone();
+        info["height"] = v["height"].clone();
         info["video"] = v["codec_name"].clone();
         info["hdr"] = match v["color_transfer"].as_str() {
             Some("smpte2084" | "arib-std-b67") => json!("yes"),

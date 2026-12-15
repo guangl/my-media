@@ -17,6 +17,7 @@ mod rpc;
 mod scanner;
 mod schedule;
 mod search;
+mod segments;
 mod services;
 mod shelf;
 mod system;

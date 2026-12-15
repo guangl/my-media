@@ -1,0 +1,292 @@
+use crate::{
+    db::{self, Result, invalid, offline},
+    shelf::uuid,
+    viewing::Data,
+};
+use diesel::{
+    sql_query,
+    sql_types::{BigInt, Bool, Text},
+};
+use diesel_async::RunQueryDsl;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::collections::{BTreeMap, HashSet};
+
+#[derive(Serialize, Deserialize, Clone)]
+struct Mark {
+    start: f64,
+    end: f64,
+    locked: bool,
+    source: String,
+}
+type Marks = BTreeMap<String, Mark>;
+
+fn valid_range(start: f64, end: f64, duration: f64) -> bool {
+    start >= 0. && start < end && end <= duration && end - start < duration
+}
+
+pub(crate) fn chapters(info: &Value, duration: f64) -> Option<Value> {
+    let mut seen = HashSet::new();
+    let mut found = Marks::new();
+    let origin = info["format"]["start_time"]
+        .as_str()
+        .and_then(|s| s.parse::<f64>().ok())
+        .unwrap_or_default();
+    for ch in info["chapters"].as_array()? {
+        let kind = match ch["tags"]["title"]
+            .as_str()
+            .unwrap_or("")
+            .trim()
+            .to_lowercase()
+            .as_str()
+        {
+            "opening" | "op" | "片头" | "片頭" | "片头曲" | "オープニング" => "op",
+            "ending" | "ed" | "片尾" | "片尾曲" | "エンディング" => "ed",
+            "recap" | "previously" | "前情回顾" | "前情回顧" | "あらすじ" => "recap",
+            "preview" | "next episode preview" | "下集预告" | "下集預告" | "次回予告" => {
+                "preview"
+            }
+            _ => continue,
+        };
+        if !seen.insert(kind) {
+            found.remove(kind);
+            continue;
+        }
+        let point = |k: &str| ch[k].as_str()?.parse::<f64>().ok().map(|t| t - origin);
+        let (Some(start), Some(end)) = (point("start_time"), point("end_time")) else {
+            continue;
+        };
+        if valid_range(start, end, duration) && end - start <= 300. {
+            found.insert(
+                kind.into(),
+                Mark {
+                    start,
+                    end,
+                    locked: false,
+                    source: "chapter".into(),
+                },
+            );
+        }
+    }
+    (!found.is_empty()).then(|| json!(found))
+}
+
+#[derive(Deserialize)]
+struct Entry {
+    id: String,
+    version: String,
+    revision: i64,
+    duration: f64,
+    episode: String,
+    detected: Marks,
+    edits: BTreeMap<String, Option<Mark>>,
+    opening: String,
+    ending: String,
+    generation: i64,
+}
+
+impl Entry {
+    fn effective(&self) -> Marks {
+        let mut marks = self.detected.clone();
+        for (key, v) in &self.edits {
+            if let Some(mark) = v {
+                marks.insert(key.clone(), mark.clone());
+            } else {
+                marks.remove(key);
+            }
+        }
+        marks
+    }
+    fn report(&self) -> Value {
+        let mut segments = Vec::new();
+        let marks = self.effective();
+        for (kind, m) in &marks {
+            let mode = match kind.as_str() {
+                "op" => &self.opening,
+                "ed" => &self.ending,
+                _ => "manual",
+            };
+            let conflict = marks
+                .iter()
+                .any(|(k, n)| k != kind && m.start < n.end && n.start < m.end);
+            let action = match mode {
+                "off" => "off",
+                "first" if self.episode.parse::<u32>().unwrap_or_default() <= 1 => "off",
+                "manual" => "manual",
+                _ if conflict
+                    || m.source == "external"
+                    || (m.source == "chapter" && kind == "ed" && m.end >= self.duration - 0.1) =>
+                {
+                    "manual"
+                }
+                _ => "auto",
+            };
+            segments.push(json!({"kind":kind,"start":m.start,"end":m.end,"source":m.source,"locked":m.locked,"action":action}));
+        }
+        segments.sort_by(|a, b| {
+            a["start"]
+                .as_f64()
+                .partial_cmp(&b["start"].as_f64())
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
+        json!({"generation":self.generation,"revision":self.revision,"duration":self.duration,"opening":self.opening,"ending":self.ending,"segments":segments})
+    }
+}
+async fn load(c: &mut db::Conn, id: &str, season: bool) -> Result<Vec<Entry>> {
+    if !uuid(id) {
+        return Err(invalid("请选择剧集"));
+    }
+    let rows = sql_query(include_str!("load.sql"))
+        .bind::<Text, _>(id)
+        .bind::<Bool, _>(season)
+        .load::<Data>(c)
+        .await
+        .map_err(offline)?;
+    if rows.is_empty() {
+        return Err(invalid("请选择有作品名称的剧集"));
+    }
+    rows.into_iter()
+        .map(|r| serde_json::from_str(&r.data).map_err(offline))
+        .collect()
+}
+pub(crate) async fn read(c: &mut db::Conn, id: &str) -> Result<Value> {
+    Ok(load(c, id, false).await?[0].report())
+}
+
+#[derive(Deserialize)]
+pub(crate) struct Request {
+    generation: i64,
+    revision: i64,
+    #[serde(default)]
+    season: bool,
+    #[serde(flatten)]
+    change: Change,
+}
+#[derive(Deserialize)]
+#[serde(tag = "action", rename_all = "camelCase", deny_unknown_fields)]
+enum Change {
+    Policy {
+        opening: String,
+        ending: String,
+    },
+    Set {
+        kind: String,
+        start: f64,
+        end: f64,
+        locked: bool,
+    },
+    Import {
+        kind: String,
+        start: f64,
+        end: f64,
+    },
+    Reset {
+        kind: String,
+    },
+    Disable {
+        kind: String,
+    },
+    Unlock {
+        kind: String,
+    },
+}
+
+fn mode(s: &str) -> bool {
+    matches!(s, "off" | "manual" | "auto" | "first")
+}
+fn apply(e: &mut Entry, change: &Change, season: bool) -> Result<bool> {
+    let kind = match change {
+        Change::Policy { opening, ending } => {
+            if season || !mode(opening) || !mode(ending) {
+                return Err(invalid("跳过模式无效"));
+            }
+            e.opening.clone_from(opening);
+            e.ending.clone_from(ending);
+            return Ok(true);
+        }
+        Change::Set { kind, .. }
+        | Change::Import { kind, .. }
+        | Change::Reset { kind }
+        | Change::Disable { kind }
+        | Change::Unlock { kind } => kind,
+    };
+    if !matches!(kind.as_str(), "op" | "ed" | "recap" | "preview") {
+        return Err(invalid("标记类别无效"));
+    }
+    if matches!(change, Change::Unlock { .. }) {
+        if season {
+            return Err(invalid("请逐集解锁"));
+        }
+        let Some(Some(m)) = e.edits.get_mut(kind) else {
+            return Err(invalid("没有锁定的标记"));
+        };
+        m.locked = false;
+        return Ok(true);
+    }
+    if e.edits
+        .get(kind)
+        .is_some_and(|v| v.as_ref().is_some_and(|m| m.locked))
+    {
+        return Ok(false);
+    }
+    match change {
+        Change::Set { start, end, .. } | Change::Import { start, end, .. } => {
+            if !valid_range(*start, *end, e.duration)
+                || e.effective()
+                    .iter()
+                    .any(|(k, m)| k != kind && *start < m.end && *end > m.start)
+            {
+                return Err(invalid("时间范围越界或重叠，整批未保存"));
+            }
+            let external = matches!(change, Change::Import { .. });
+            e.edits.insert(
+                kind.clone(),
+                Some(Mark {
+                    start: *start,
+                    end: *end,
+                    locked: matches!(change, Change::Set { locked: true, .. }),
+                    source: if external { "external" } else { "manual" }.into(),
+                }),
+            );
+        }
+        Change::Disable { .. } => {
+            e.edits.insert(kind.clone(), None);
+        }
+        Change::Reset { .. } => {
+            e.edits.remove(kind);
+        }
+        _ => unreachable!(),
+    }
+    Ok(true)
+}
+pub(crate) async fn write(c: &mut db::Conn, id: &str, r: Request) -> Result<Value> {
+    let mut rows = load(c, id, r.season).await?;
+    let stale = || invalid("剧集或设置已变化，请刷新后重试");
+    if rows[0].generation != r.generation || rows[0].revision != r.revision {
+        return Err(stale());
+    }
+    let mut applied = 0;
+    let mut changes = Vec::new();
+    for e in &mut rows {
+        if apply(e, &r.change, r.season)? {
+            applied += 1
+        }
+        changes.push(json!({"id":e.id,"revision":e.revision,"version":e.version,"edits":e.edits}));
+    }
+    if applied == 0 {
+        return Err(invalid("已锁定，请先解锁"));
+    }
+    let n = sql_query(include_str!("write.sql"))
+        .bind::<Text, _>(id)
+        .bind::<Text, _>(json!(changes).to_string())
+        .bind::<BigInt, _>(r.generation)
+        .bind::<Text, _>(&rows[0].opening)
+        .bind::<Text, _>(&rows[0].ending)
+        .execute(c)
+        .await
+        .map_err(offline)?;
+    if n != rows.len() {
+        return Err(stale());
+    }
+    Ok(json!({"applied":applied,"skipped":rows.len()-applied}))
+}

@@ -1,0 +1,16 @@
+WITH anchor AS (
+ SELECT c.* FROM mymedia.catalog c JOIN mymedia.library l ON c.library_id=l.id
+ WHERE c.id=$1::uuid AND NOT c.removed AND NOT l.retired AND c.series<>''
+ AND l.kind IN ('anime','series','documentary')
+)
+SELECT json_build_object('id',c.id,'version',c.fingerprint,'revision',c.revision,
+ 'duration',coalesce((c.media_info->>'duration')::float8,0),'episode',c.episode,
+ 'detected',coalesce(c.media_info->'segments','{}'),'edits',coalesce(m.marks,'{}'),
+ 'opening',coalesce(p.opening,'first'),'ending',coalesce(p.ending,'first'),
+ 'generation',coalesce(p.revision,0))::text data
+FROM anchor a JOIN mymedia.catalog c ON c.library_id=a.library_id AND c.series=a.series
+ AND c.year=a.year AND c.season=a.season AND NOT c.removed
+LEFT JOIN mymedia.skip_policy p ON p.library_id=c.library_id AND p.series=c.series AND p.year=c.year
+LEFT JOIN mymedia.skip_marks m ON m.item_id=c.id AND m.version=c.fingerprint
+WHERE c.id=a.id OR ($2 AND a.season<>'' AND c.episode<>'' AND NOT c.held AND c.missing_since IS NULL)
+ORDER BY (c.id=a.id) DESC,c.id

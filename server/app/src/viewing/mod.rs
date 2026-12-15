@@ -106,7 +106,7 @@ pub async fn handle(pool: &db::Db, r: WatchStateRequest) -> Result<WatchStateRes
                 return Err(invalid("请选择集、季或整剧"));
             }
             reply.affected=sql_query("INSERT INTO mymedia.resume(watch_key,item_id,started,watched)
-              SELECT DISTINCT ON (mymedia.watch_key(c.library_id,c.path)) mymedia.watch_key(c.library_id,c.path),c.id,now(),$3
+              SELECT DISTINCT ON (mymedia.cut_key(c.library_id,c.path,c.manual_cut)) mymedia.cut_key(c.library_id,c.path,c.manual_cut),c.id,now(),$3
               FROM mymedia.catalog c JOIN mymedia.catalog s ON s.library_id=c.library_id AND s.id=$1::uuid
               WHERE NOT c.removed AND NOT s.removed AND c.library_id NOT IN (SELECT id FROM mymedia.library WHERE kind IN ('music','novel','comic')) AND
               (($2='item' AND c.id=s.id) OR (c.series=s.series AND c.year=s.year AND
@@ -133,7 +133,7 @@ pub async fn handle(pool: &db::Db, r: WatchStateRequest) -> Result<WatchStateRes
                 return Err(invalid("请选择条目"));
             }
             let row=sql_query("WITH target AS (
-                SELECT mymedia.watch_key(library_id,path) AS key FROM mymedia.catalog WHERE id=nullif($1,'')::uuid
+                SELECT mymedia.cut_key(library_id,path,manual_cut) AS key FROM mymedia.catalog WHERE id=nullif($1,'')::uuid
               ), history AS (
                 SELECT * FROM mymedia.play_session WHERE sequence>0 AND NOT hidden
                 AND ($1='' OR watch_key=(SELECT key FROM target))

@@ -8,7 +8,7 @@ WITH items AS NOT MATERIALIZED (
         FROM mymedia.catalog c JOIN mymedia.library l ON l.id=c.library_id WHERE NOT removed AND ($1='' OR library_id=NULLIF($1,'')::uuid)
         AND (NOT ($10::jsonb ? 'watch') OR COALESCE(
           (SELECT CASE WHEN r.watched THEN 'watched' WHEN r.position>0 THEN 'progress' ELSE 'new' END
-            FROM mymedia.resume r WHERE r.watch_key=mymedia.watch_key(c.library_id,c.path)), 'new')=$10::jsonb->>'watch')
+            FROM mymedia.resume r WHERE r.watch_key=mymedia.cut_key(c.library_id,c.path,c.manual_cut)), 'new')=$10::jsonb->>'watch')
         AND ($10::jsonb='{}' OR NOT EXISTS (
           SELECT 1 FROM jsonb_each_text($10::jsonb) f WHERE (CASE f.key
             WHEN 'watch' THEN true
@@ -19,7 +19,7 @@ WITH items AS NOT MATERIALIZED (
             WHEN 'versions' THEN (f.value='yes')=EXISTS (
               SELECT 1 FROM mymedia.catalog other WHERE NOT other.removed
               AND other.library_id=c.library_id AND other.id<>c.id
-              AND mymedia.watch_key(other.library_id,other.path)=mymedia.watch_key(c.library_id,c.path))
+              AND mymedia.cut_key(other.library_id,other.path,other.manual_cut)=mymedia.cut_key(c.library_id,c.path,c.manual_cut))
             WHEN 'audio' THEN (c.media_info->'audio') ? lower(f.value)
             WHEN 'video' THEN c.media_info->>'video'=lower(f.value)
             WHEN 'resolution' THEN c.media_info->>'resolution'=f.value
@@ -72,7 +72,7 @@ WITH items AS NOT MATERIALIZED (
            SELECT jsonb_build_object('itemId',r.item_id,'position',r.position,'watched',r.watched,
                                      'duration',coalesce(s.duration,0))
            FROM mymedia.resume r LEFT JOIN mymedia.play_session s ON s.id=r.session
-           WHERE r.watch_key=mymedia.watch_key(results.library_id,results.path)) END,
+           WHERE r.watch_key=mymedia.cut_key(results.library_id,results.path,results.manual_cut)) END,
         'series',series,'season',season,'episode',episode,'thumbnail',thumbnail)::text AS data FROM results
         /* default cursor */ WHERE $2='' OR CASE
           WHEN $6='path_asc' THEN path > $2

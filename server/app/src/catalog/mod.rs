@@ -13,6 +13,7 @@ pub mod changes;
 pub(crate) mod collections;
 pub(crate) mod inventory;
 mod order;
+pub(crate) mod versions;
 
 pub const FIELDS: &[&str] = &[
     "title",

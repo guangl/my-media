@@ -4,7 +4,7 @@ use crate::playback::live;
 use crate::{
     System,
     catalog::{collections, inventory},
-    metrics,
+    metrics, segments,
 };
 use axum::{
     Json, Router,
@@ -18,6 +18,10 @@ use std::sync::Arc;
 
 pub(super) fn routes(system: Arc<System>) -> Router {
     Router::new()
+        .route(
+            "/manage/segments/{id}",
+            get(segment_list).post(edit_segment),
+        )
         .route(
             "/manage/collections/{lib}",
             get(collections_list).post(edit_collection),
@@ -198,4 +202,27 @@ async fn edit_collection(
         .await
         .map_err(|e| (StatusCode::BAD_REQUEST, e.to_string()))?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+async fn segment_list(
+    State(s): State<Arc<System>>,
+    Path(id): Path<String>,
+) -> Result<Json<Value>, (StatusCode, String)> {
+    segments::read(&mut s.conn().await.map_err(segment_error)?, &id)
+        .await
+        .map(Json)
+        .map_err(segment_error)
+}
+async fn edit_segment(
+    State(s): State<Arc<System>>,
+    Path(id): Path<String>,
+    Json(r): Json<segments::Request>,
+) -> Result<Json<Value>, (StatusCode, String)> {
+    segments::write(&mut s.conn().await.map_err(segment_error)?, &id, r)
+        .await
+        .map(Json)
+        .map_err(segment_error)
+}
+fn segment_error(e: connectrpc::ConnectError) -> (StatusCode, String) {
+    (StatusCode::BAD_REQUEST, e.to_string())
 }

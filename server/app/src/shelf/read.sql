@@ -9,7 +9,7 @@ WITH tracked AS (
  JOIN mymedia.library l ON l.id=c.library_id
  WHERE NOT c.removed AND c.episode<>'' AND NOT c.held AND c.missing_since IS NULL
  AND NOT c.root=ANY(l.unavailable) AND l.kind IN ('anime','series')
- AND NOT EXISTS (SELECT 1 FROM mymedia.resume r WHERE r.watch_key=mymedia.watch_key(c.library_id,c.path)
+ AND NOT EXISTS (SELECT 1 FROM mymedia.resume r WHERE r.watch_key=mymedia.cut_key(c.library_id,c.path,c.manual_cut)
                   AND (r.watched OR r.position>0))
  ORDER BY c.library_id,c.series,c.season,c.episode,c.added_at DESC,c.id
 ), previous AS (
@@ -23,7 +23,7 @@ WITH tracked AS (
   SELECT c.id FROM mymedia.catalog c WHERE c.library_id=p.library_id AND c.series=p.series AND NOT c.removed
   AND CASE WHEN c.season ~ '^[0-9]{1,6}$' AND c.episode ~ '^[0-9]{1,6}$'
       THEN (c.season::int,c.episode::int)>(p.season::int,p.episode::int) ELSE false END
-  AND NOT EXISTS (SELECT 1 FROM mymedia.resume r WHERE r.watch_key=mymedia.watch_key(c.library_id,c.path)
+  AND NOT EXISTS (SELECT 1 FROM mymedia.resume r WHERE r.watch_key=mymedia.cut_key(c.library_id,c.path,c.manual_cut)
                    AND (r.watched OR r.position>0))
   ORDER BY c.season::int,c.episode::int,c.id LIMIT 1
  ) n ORDER BY p.library_id,p.series,p.updated DESC

@@ -60,7 +60,7 @@ impl<'a> Order<'a> {
             _ => return Err(invalid("不支持的片库排序")),
         };
         let history = if matches!(field, "last_watch" | "plays") {
-            "LEFT JOIN (SELECT watch_key,max(updated) latest,count(*) plays FROM mymedia.play_session WHERE sequence>0 AND NOT hidden GROUP BY watch_key) history ON history.watch_key=mymedia.watch_key(results.library_id,results.path)"
+            "LEFT JOIN (SELECT watch_key,max(updated) latest,count(*) plays FROM mymedia.play_session WHERE sequence>0 AND NOT hidden GROUP BY watch_key) history ON history.watch_key=mymedia.cut_key(results.library_id,results.path,results.manual_cut)"
         } else {
             ""
         };

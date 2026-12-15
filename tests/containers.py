@@ -40,6 +40,8 @@ with postgres, redis:
                 conn.execute("CREATE DATABASE mymedia_test_search")
                 conn.execute("CREATE DATABASE mymedia_test_search_quality")
                 conn.execute("CREATE DATABASE mymedia_test_catalog")
+                conn.execute("CREATE DATABASE mymedia_test_segments")
+                conn.execute("CREATE DATABASE mymedia_test_versions")
                 conn.execute("CREATE DATABASE mymedia_test_sets")
                 conn.execute("CREATE DATABASE mymedia_test_playback")
                 conn.execute("CREATE DATABASE mymedia_test_local_media")
@@ -67,7 +69,7 @@ with postgres, redis:
     )
     assert result.output.strip() == b"OK"
     readonly = cache.replace("redis://", f"redis://probe:{password}@")
-    for name in ["operations", "file_actions", "movie_sets", "m2", "m3", "local_media", "search", "search_quality", "outbox", "m1"] + (
+    for name in ["operations", "file_actions", "segments", "versions", "movie_sets", "m2", "m3", "local_media", "search", "search_quality", "outbox", "m1"] + (
         ["catalog_paging", "browser"] if args.browser else []
     ):
         env = dict(
@@ -80,6 +82,8 @@ with postgres, redis:
                 if name == "search"
                 else "/mymedia_test_search_quality"
                 if name == "search_quality"
+                else "/mymedia_test_segments" if name == "segments"
+                else "/mymedia_test_versions" if name == "versions"
                 else "/mymedia_test_sets" if name == "movie_sets"
                 else "/mymedia_test_catalog"
                 if name == "m2"
@@ -98,7 +102,7 @@ with postgres, redis:
             MYMEDIA_TEST_REDIS=cache,
             PYTHONDONTWRITEBYTECODE="1",
         )
-        if name in ("movie_sets", "m2", "local_media", "catalog_paging", "search") and args.browser:
+        if name in ("segments", "versions", "movie_sets", "m2", "local_media", "catalog_paging", "search") and args.browser:
             env["MYMEDIA_TEST_BROWSER"] = "1"
         env.pop("MYMEDIA_CACHE_DIR", None)
         subprocess.run([sys.executable, tests / f"{name}.py"], check=True, env=env)

@@ -14,7 +14,7 @@ use std::sync::atomic::Ordering::Relaxed;
 use std::time::Duration;
 use tokio::io::AsyncWriteExt;
 
-pub const CURRENT: i32 = 12;
+pub const CURRENT: i32 = 13;
 pub type Db = Pool<AsyncPgConnection>;
 pub type Conn = diesel_async::pooled_connection::bb8::PooledConnection<'static, AsyncPgConnection>;
 pub type Result<T> = std::result::Result<T, ConnectError>;
@@ -172,6 +172,7 @@ async fn initialize(c: &mut AsyncPgConnection, req: Option<&ConfigureRequest>) -
         if v<10 { conn.batch_execute(include_str!("../../../migrations/0010_media_info.sql")).await?; }
         if v<11 { conn.batch_execute(include_str!("../../../migrations/0011_guide.sql")).await?; }
         if v<12 { conn.batch_execute(include_str!("../../../migrations/0012_collections.sql")).await?; }
+        if v<13 { conn.batch_execute(include_str!("../../../migrations/0013_versions.sql")).await?; }
         if v<CURRENT {
             sql_query("INSERT INTO mymedia.upgrade_log(previous,target,build) VALUES($1,$2,$3)")
                 .bind::<Integer,_>(v).bind::<Integer,_>(CURRENT).bind::<Text,_>(env!("CARGO_PKG_VERSION"))

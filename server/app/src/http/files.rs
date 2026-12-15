@@ -1,10 +1,12 @@
 use crate::{
-    System, files,
+    System,
+    catalog::versions,
+    files,
     files::{deep, duplicates, periodic},
 };
 use axum::{
     Json, Router,
-    extract::{Path, State},
+    extract::{Path, Query, State},
     http::StatusCode,
     routing::{get, post},
 };
@@ -13,6 +15,10 @@ use std::sync::Arc;
 
 pub(super) fn routes(system: Arc<System>) -> Router {
     Router::new()
+        .route(
+            "/manage/versions/{id}",
+            get(version_list).post(change_versions),
+        )
         .route("/manage/files/{id}", get(history).post(preview))
         .route("/manage/files/{id}/execute", post(execute))
         .route("/manage/files/{id}/undo/{token}", post(undo))
@@ -113,6 +119,27 @@ async fn save_schedule(
     Json(r): Json<periodic::Schedule>,
 ) -> Reply {
     periodic::save(&mut s.conn().await.map_err(bad)?, &id, r)
+        .await
+        .map(Json)
+        .map_err(bad)
+}
+
+async fn version_list(
+    State(s): State<Arc<System>>,
+    Path(id): Path<String>,
+    Query(q): Query<versions::Options>,
+) -> Reply {
+    versions::read(&mut s.conn().await.map_err(bad)?, &id, q)
+        .await
+        .map(Json)
+        .map_err(bad)
+}
+async fn change_versions(
+    State(s): State<Arc<System>>,
+    Path(id): Path<String>,
+    Json(r): Json<versions::Change>,
+) -> Reply {
+    versions::change(&mut s.conn().await.map_err(bad)?, &id, r)
         .await
         .map(Json)
         .map_err(bad)
