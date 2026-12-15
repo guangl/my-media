@@ -26,6 +26,8 @@ with TemporaryDirectory() as tmp:
     root = Path(tmp).resolve()
     media = root / "media"
     media.mkdir()
+    for invalid in ("0", "86401"):
+        rejected("MYMEDIA_SCAN_TIMEOUT_SECONDS", MYMEDIA_SCAN_TIMEOUT_SECONDS=invalid)
     rejected("MYMEDIA_SCAN_RETRIES", MYMEDIA_SCAN_RETRIES="11")
     rejected("MYMEDIA_SCAN_RETRY_SECONDS", MYMEDIA_SCAN_RETRY_SECONDS="0")
     rejected(

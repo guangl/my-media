@@ -261,13 +261,18 @@ with psycopg.connect(url, autocommit=True) as db, tempfile.TemporaryDirectory() 
     with server(root, 4) as first, server(root, 5) as second:
         first("UpdateSettings", dict(serverName="Test", cacheGib=10, scanLimit=2))
 
+        kinds = ["movie", "series", "anime", "documentary"]
+        extra = root / "media/additional"
+        extra.mkdir()
+
         def start_scan(index):
             folder = root / f"media/batch{index}"
             folder.mkdir()
             (folder / "Feature.mp4").write_bytes(b"pending")
             node = (first, second)[index % 2]
             return node(
-                "CreateLibrary", dict(lib, name=f"Concurrent {index}", roots=[str(folder)])
+                "CreateLibrary", dict(lib, name=f"Concurrent {index}", kind=kinds[index],
+                                      roots=[str(folder)] + ([str(extra)] if index == 0 else []))
             )["id"]
 
         with ThreadPoolExecutor(4) as workers:
@@ -285,6 +290,14 @@ with psycopg.connect(url, autocommit=True) as db, tempfile.TemporaryDirectory() 
                 break
             time.sleep(0.1)
         assert peak == 2 and completed == 4, (peak, completed)
+    with server(root, 4) as restarted:
+        saved = {row["id"]: row for row in restarted("ListLibraries")["libraries"]}
+        for index, library in enumerate(libraries):
+            assert saved[library]["kind"] == kinds[index]
+            roots = [str(root / f"media/batch{index}")]
+            if index == 0:
+                roots.append(str(extra))
+            assert sorted(saved[library]["roots"]) == sorted(roots)
     print(
         "M1 OK: schema lock, version guard, roots, scans, offline retry, deduplication and restart"
     )

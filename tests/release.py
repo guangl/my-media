@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import secrets
 import time
 from contextlib import ExitStack
@@ -87,7 +88,7 @@ with ExitStack() as stack:
     def call(method, payload=None):
         script = """
         const [base,m,p]=process.argv.slice(1)
-        const r=await fetch(base+(p?'/mymedia.v1.SystemService/'+m:m),p?{
+        const r=await fetch(base+(m.startsWith('/')?m:'/mymedia.v1.SystemService/'+m),p?{
             method:'POST',headers:{'content-type':'application/json','connect-protocol-version':'1'},body:p
         }:{}); if(!r.ok)throw Error(String(r.status)); console.log(await r.text())
         """
@@ -107,7 +108,22 @@ with ExitStack() as stack:
         return json.loads(data) if payload is not None else data.decode().strip()
 
     eventually(lambda: call("/healthz"), "ok")
-    assert 'id="root"' in call("/tasks?status=failed")
+    page = call("/tasks?status=failed")
+    assert 'id="root"' in page
+    assets = re.findall(r'(?:src|href)="([^"]+)"', page)
+    assert any(path.endswith(".js") for path in assets)
+    assert any(path.endswith(".css") for path in assets)
+    for path in assets:
+        assert path.startswith("/") and not path.startswith("//"), path
+        # Read assets inside the isolated bridge without sending bundles over exec.
+        code, result = browser.exec_run([
+            "node", "--input-type=module", "-e",
+            """const r=await fetch(process.argv[1]);
+            if (!r.ok || r.headers.get("content-type")?.includes("text/html")
+                || !(await r.arrayBuffer()).byteLength) process.exit(1)""",
+            "http://" + app.name + ":8787" + path,
+        ])
+        assert code == 0, (path, result[:200])
     call("Configure", {"apply": True, "serverName": "Docker", "cacheGib": 1})
     assert "只读" in call("CheckPaths", {"roots": ["/media/films"]})["results"][0]
     library = call(
@@ -177,6 +193,18 @@ with ExitStack() as stack:
         == 1
     )
     assert call("ListTasks", {})["tasks"] == [row]
+    # No collector is available here, even when the optional monitor ran earlier.
+    app.restart(timeout=5)
+    eventually(lambda: call("GetStatus", {})["database"], "connected")
+    job = call("ManageTask", {"action": "scan", "id": library["id"]})["id"]
+    eventually(lambda: call("ListTasks", {"id": job})["tasks"][0]["status"], "completed")
+    assert json.loads(call("/manage/events"))["events"]
+    report = call("/manage/diagnostics", {})
+    assert report["database"] == "connected" and report["logs"]["events"]
+    assert any("/media/films" in path for path in report["directories"])
+    stream = call("Playback", {"itemId": item, "player": "mpv", "device": "Docker"})
+    assert read_range() == before
+    print("No collector: restart, rescan, local diagnostics, logs and playback OK")
     print(
         "Release OK: isolated network, read-only mount, offline Range, database restart, progress replay"
     )

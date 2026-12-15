@@ -580,6 +580,8 @@ with (
             media(["-f","lavfi","-i","sine=frequency=880:duration=12","-c:a","flac",str(extra)])
             styled_sidecar = video.with_suffix(".zz.ass")
             media(["-i", str(captions), "-c:s", "ass", str(styled_sidecar)])
+            black = root / "black.mp4"
+            media(["-f", "lavfi", "-i", "color=black:s=320x180:d=15", "-c:v", "libx264", str(black)])
             coverage = os.getenv("MYMEDIA_APPLE_COVERAGE")
             options = (
                 [
@@ -615,6 +617,7 @@ with (
                     MYMEDIA_DELETION_LIBRARY=deletion_library,
                     MYMEDIA_DELETION_SAMPLE=str(disposable),
                     MYMEDIA_PLAYBACK_URL=api.base,
+                    MYMEDIA_BLACK_CLIP=str(black),
                     MYMEDIA_ITEM=ids[video],
                     MYMEDIA_ALT=ids[alt],
                     MYMEDIA_CUT=ids[cut],
