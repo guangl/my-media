@@ -4,6 +4,7 @@ use crate::mymedia::v1::ScanRulesRequest;
 use globset::{GlobBuilder, GlobSet, GlobSetBuilder};
 use regex::{Regex, RegexSet, RegexSetBuilder};
 use std::collections::{HashMap, HashSet};
+use std::io::ErrorKind;
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 use std::sync::LazyLock;
@@ -127,6 +128,30 @@ pub fn version(m: &std::fs::Metadata) -> String {
         m.ctime(),
         m.ctime_nsec()
     )
+}
+
+// A detached nested mount can expose a readable, empty directory. Only trust
+// absence when the nearest surviving directory is on the original device.
+pub(super) fn checked_exists(root: &Path, path: &Path, fingerprint: &str) -> Result<bool> {
+    if path.try_exists().map_err(offline)? {
+        return Ok(true);
+    }
+    let Some(device) = fingerprint
+        .split_once(':')
+        .and_then(|(dev, _)| dev.parse::<u64>().ok())
+    else {
+        // A forced rescan can replace the fingerprint with a marker like :kind.
+        return Ok(false);
+    };
+    for parent in path.ancestors().skip(1).take_while(|p| p.starts_with(root)) {
+        match parent.symlink_metadata() {
+            Ok(meta) if meta.is_dir() && meta.dev() == device => return Ok(false),
+            Ok(_) => break,
+            Err(e) if e.kind() == ErrorKind::NotFound => continue,
+            Err(e) => return Err(offline(e)),
+        }
+    }
+    Err(invalid("媒体目录所在设备已变化，暂缓确认缺失"))
 }
 
 pub(crate) fn video_extension(ext: &str) -> bool {

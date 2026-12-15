@@ -139,7 +139,7 @@ with psycopg.connect(url, autocommit=True) as db, tempfile.TemporaryDirectory() 
         healthy = root / "media/healthy"
         healthy.mkdir()
         (healthy / "film.mkv").touch()
-        peer("CreateLibrary", dict(lib, name="Healthy", roots=[str(healthy)]))
+        healthy_id = peer("CreateLibrary", dict(lib, name="Healthy", roots=[str(healthy)]))["id"]
         assert wait_for(peer, "completed")["library"] == "Healthy"
         assert peer("ListTasks", {"id": task})["tasks"][0]["attempts"] == 1
         peer("ManageTask", {"id": task, "action": "pause"})
@@ -148,6 +148,37 @@ with psycopg.connect(url, autocommit=True) as db, tempfile.TemporaryDirectory() 
         (root / "hidden").rename(b)
         time.sleep(2.1)
         assert wait_for(restarted, "cancelled", task)["attempts"] == 1
+        # Simulate an unmounted nested volume without requiring mount privileges.
+        # Its empty mount point is readable and two sibling files remain online.
+        volume = healthy / "mounted"
+        volume.mkdir()
+        film = volume / "feature.mp4"
+        film.touch()
+        (healthy / "second.mkv").touch()
+        scan = {"id": healthy_id, "action": "scan"}
+        wait_for(peer, "completed", peer("ManageTask", scan)["id"])
+        item, fingerprint = db.execute(
+            "SELECT id,fingerprint FROM mymedia.catalog WHERE path=%s", (str(film),)
+        ).fetchone()
+        former_device = str(volume.stat().st_dev + 1)
+        db.execute(
+            """UPDATE mymedia.catalog SET fingerprint=%s,
+               media_info=jsonb_build_object('sidecar','zh') WHERE id=%s""",
+            (former_device + fingerprint[fingerprint.index(":"):], item),
+        )
+        film.rename(root / "detached.mp4")
+        retry_id = peer("ManageTask", scan)["id"]
+        wait_for(peer, "queued", retry_id, retry=True)
+        assert db.execute(
+            """SELECT missing_since,held,removed,media_info->>'sidecar'
+               FROM mymedia.catalog WHERE id=%s""",
+            (item,),
+        ).fetchone() == (None, False, False, "zh")
+        (root / "detached.mp4").rename(film)
+        assert wait_for(peer, "completed", retry_id)["files"] == 3
+        assert db.execute(
+            "SELECT id FROM mymedia.catalog WHERE path=%s AND NOT removed", (str(film),)
+        ).fetchone() == (item,)
     print(
         "M1 OK: schema lock, version guard, roots, scans, offline retry, deduplication and restart"
     )

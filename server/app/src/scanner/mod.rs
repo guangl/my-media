@@ -5,7 +5,7 @@ use diesel::sql_types::{Array, BigInt, Bool, Text};
 use diesel::{QueryableByName, sql_query};
 use diesel_async::{AsyncConnection, RunQueryDsl};
 pub(crate) use files::video_extension;
-use files::{Rules, current, walk};
+use files::{Rules, checked_exists, current, walk};
 pub use files::{same, version};
 use identify::identify;
 pub use monitor::monitor;
@@ -23,6 +23,8 @@ mod files;
 mod identify;
 mod monitor;
 pub(crate) mod probe;
+#[cfg(test)]
+mod tests;
 mod tracks;
 
 #[derive(QueryableByName)]
@@ -251,6 +253,29 @@ async fn flush(
     Ok(())
 }
 
+fn check_missing(
+    root: &Path,
+    known: HashMap<String, Known>,
+    total: usize,
+) -> Result<(Vec<String>, bool)> {
+    let mut missing = vec![];
+    let mut hold = false;
+    for (path, k) in known {
+        if k.held {
+            hold = true
+        }
+        if checked_exists(root, Path::new(&path), &k.fingerprint)? {
+            // Existing files filtered by a changed rule are hidden, never unlinked.
+            if !k.missing {
+                hold = true
+            }
+        }
+        missing.push(k.id);
+    }
+    hold |= !missing.is_empty() && missing.len() * 2 >= total;
+    Ok((missing, hold))
+}
+
 async fn reconcile(
     pool: &db::Db,
     l: &Lease,
@@ -406,6 +431,11 @@ pub async fn scan(pool: &db::Db, l: Lease, root: String, tx: watch::Sender<i32>)
     if library::check_root(&root).is_none() {
         return Err(invalid("目录已离线"));
     }
+    let scan_root = root.clone();
+    let (missing, hold) =
+        tokio::task::spawn_blocking(move || check_missing(Path::new(&scan_root), known, total))
+            .await
+            .map_err(offline)??;
     if !library::local_only(&cfg.kind) {
         sql_query("WITH active AS (SELECT 1 FROM mymedia.scan s JOIN mymedia.library l ON l.id=s.library_id
              WHERE s.id=$1::uuid AND s.lease=$2::uuid AND s.status='running' AND s.expires>now()
@@ -419,21 +449,6 @@ pub async fn scan(pool: &db::Db, l: Lease, root: String, tx: watch::Sender<i32>)
           .bind::<Text,_>(&root).bind::<Text,_>(json!(w.captions).to_string()).bind::<BigInt,_>(cfg.rules_version)
           .execute(&mut db::connection(pool).await?).await.map_err(offline)?;
     }
-    let mut missing = vec![];
-    let mut hold = false;
-    for (path, k) in known {
-        if k.held {
-            hold = true
-        }
-        if Path::new(&path).try_exists().map_err(offline)? {
-            // Existing files filtered by a changed rule are hidden, never unlinked.
-            if !k.missing {
-                hold = true
-            }
-        }
-        missing.push(k.id);
-    }
-    hold |= !missing.is_empty() && missing.len() * 2 >= total;
     reconcile(pool, &l, &cfg, missing, hold, again).await?;
     Ok(count)
 }
