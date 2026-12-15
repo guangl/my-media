@@ -1,5 +1,9 @@
-use super::{boundaries, inspect, range};
-use axum::http::{StatusCode, header};
+use super::{boundaries, inspect, original, range};
+use crate::scanner::version;
+use axum::body::{Body, to_bytes};
+use axum::http::{Request, StatusCode, header};
+use std::io::Write;
+use tempfile::NamedTempFile;
 
 #[tokio::test]
 async fn missing_video_cannot_produce_a_keyframe_index() {
@@ -87,5 +91,37 @@ async fn subtitle_headers_distinguish_bitmap_styled_text_and_unavailable_tracks(
                 .unwrap_err(),
             status
         );
+    }
+}
+
+#[tokio::test]
+async fn resumes_only_when_if_range_matches_the_strong_media_tag() {
+    let mut file = NamedTempFile::new().unwrap();
+    file.write_all(b"abcdefgh").unwrap();
+    let path = file.path().to_str().unwrap();
+    let fp = format!("{}:0", version(&file.as_file().metadata().unwrap()));
+    let head = Request::head("/").body(Body::empty()).unwrap();
+    let response = original(path, &fp, None, head).await.unwrap();
+    let tag = response.headers()[header::ETAG].to_str().unwrap();
+    let weak = format!("W/{tag}");
+    for (validator, range, status, expected) in [
+        (tag, "bytes=4-", StatusCode::PARTIAL_CONTENT, "efgh"),
+        (&weak, "bytes=4-", StatusCode::OK, "abcdefgh"),
+        (r#""old""#, "bytes=4-", StatusCode::OK, "abcdefgh"),
+        (r#""old""#, "bytes=20-", StatusCode::OK, "abcdefgh"),
+    ] {
+        let req = Request::get("/")
+            .header(header::IF_RANGE, validator)
+            .header(header::RANGE, range)
+            .body(Body::empty())
+            .unwrap();
+        let reply = original(path, &fp, None, req).await.unwrap();
+        assert_eq!(reply.status(), status);
+        assert_eq!(reply.headers()[header::ETAG], tag);
+        assert_eq!(
+            reply.headers().contains_key(header::CONTENT_RANGE),
+            status == StatusCode::PARTIAL_CONTENT
+        );
+        assert_eq!(to_bytes(reply.into_body(), 8).await.unwrap(), expected);
     }
 }

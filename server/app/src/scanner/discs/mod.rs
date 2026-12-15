@@ -157,23 +157,22 @@ fn dvd_title(files: BTreeMap<String, Layout>, angle: u32) -> Option<Title> {
             titles.entry(title).or_default().push((part, extent));
         }
     }
-    let parts = titles
+    // BTreeMap iterates fixed-width VOB names in part order. A broken
+    // title set must not displace a smaller, complete one.
+    let layout = titles
         .into_values()
-        .max_by_key(|parts| parts.iter().map(|(_, v)| v.length).sum::<u64>())?;
-    let mut result = parts.first()?.1.clone();
-    if parts[0].0 != 1 {
-        return None;
-    }
-    for (index, (part, extent)) in parts.into_iter().enumerate().skip(1) {
-        if part != index as u32 + 1 {
-            return None;
-        }
-        result.append(&extent)?;
-    }
-    Some(Title {
-        layout: result,
-        angles: 1,
-    })
+        .filter_map(|parts| {
+            let mut layout = Layout::default();
+            for (index, (part, extent)) in parts.into_iter().enumerate() {
+                if part != index as u32 + 1 {
+                    return None;
+                }
+                layout.append(&extent)?;
+            }
+            Some(layout)
+        })
+        .max_by_key(|layout| layout.length)?;
+    Some(Title { layout, angles: 1 })
 }
 
 pub(crate) fn image(path: &str) -> bool {

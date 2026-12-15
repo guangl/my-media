@@ -610,11 +610,18 @@ async fn original(path: &str, fp: &str, disc: Option<&discs::Layout>, req: Reque
         Some("webm") => "video/webm",
         _ => "application/octet-stream",
     };
+    // Only a strong ETag can validate a resume. We do not emit Last-Modified.
+    // An obsolete offset may exceed the new size, so check before parsing Range.
+    let requested = req.headers().get(header::RANGE).filter(|_| {
+        req.headers()
+            .get(header::IF_RANGE)
+            .is_none_or(|expected| expected == etag.as_str())
+    });
     let mut builder = axum::http::Response::builder()
         .header(header::ACCEPT_RANGES, "bytes")
         .header(header::ETAG, etag)
         .header(header::CONTENT_TYPE, mime);
-    let (start, len) = if let Some(bytes) = req.headers().get(header::RANGE) {
+    let (start, len) = if let Some(bytes) = requested {
         let Some((start, end)) = bytes.to_str().ok().and_then(|v| range(v, size)) else {
             return Ok((
                 StatusCode::RANGE_NOT_SATISFIABLE,

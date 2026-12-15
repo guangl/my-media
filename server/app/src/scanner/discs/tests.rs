@@ -1,7 +1,7 @@
 #[cfg(target_os = "macos")]
 use super::title;
-use super::{Extent, Layout, chapter};
-use std::path::Path;
+use super::{Extent, Layout, chapter, dvd_title};
+use std::{collections::BTreeMap, path::Path};
 #[cfg(target_os = "macos")]
 use std::{
     fs::{create_dir_all, read, write},
@@ -137,4 +137,37 @@ fn maps_cross_fragment_ranges_without_leaking_gaps() {
         layout.input("/disc/movie.iso").unwrap(),
         "concat:subfile,,start,40,end,46,,:/disc/movie.iso|subfile,,start,10,end,16,,:/disc/movie.iso"
     );
+}
+
+#[test]
+fn selects_largest_complete_dvd_title_even_when_larger_sets_are_broken() {
+    let vob = |name: &str, start, length| (name.to_owned(), Layout::from(Extent { start, length }));
+    for broken in [
+        vec![vob("VTS_01_2.VOB", 0, 20)],
+        vec![vob("VTS_01_1.VOB", 0, 10), vob("VTS_01_3.VOB", 10, 10)],
+        vec![vob("VTS_01_1.VOB", 0, 10), vob("VTS_01_2.VOB", 9, 10)],
+    ] {
+        let mut files = BTreeMap::from_iter(broken);
+        assert!(dvd_title(files.clone(), 1).is_none());
+        files.extend([
+            vob("VTS_02_1.VOB", 40, 6),
+            vob("VTS_02_2.VOB", 30, 6),
+            vob("VTS_03_1.VOB", 50, 10),
+        ]);
+        let title = dvd_title(files, 1).unwrap();
+        assert_eq!(title.layout.length, 12);
+        assert_eq!(
+            title.layout.parts,
+            [
+                Extent {
+                    start: 40,
+                    length: 6
+                },
+                Extent {
+                    start: 30,
+                    length: 6
+                }
+            ]
+        );
+    }
 }
