@@ -540,3 +540,91 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
                 assert (stage / "original").read_bytes() == original_bytes
             print(action, "crash recovery OK")
     db.execute("DROP FUNCTION mymedia.block_journal() CASCADE")
+
+    with server(root, 1) as api:
+        folder = area / "tracks"
+        folder.mkdir()
+        first = folder / "Lake.S01E01.720p.mkv"
+        second = folder / "Lake.S01E01.1080p.mkv"
+        next_episode = folder / "Lake.S01E02.mkv"
+        unrelated = folder / "River.S01E01.mkv"
+        sub = second.with_suffix(".zh.srt")
+        sub.write_text("1\n00:00:00,000 --> 00:00:00,800\n你好\n")
+        subprocess.run([
+            "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=s=160x90:d=2",
+            "-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo:d=2",
+            "-c:v", "mpeg4", "-c:a", "aac", "-metadata:s:a:0", "language=jpn", str(first),
+        ], check=True)
+        subprocess.run([
+            "ffmpeg", "-v", "error", "-i", str(first), "-i", str(sub),
+            "-map", "0", "-map", "0:a", "-map", "1:s", "-c", "copy",
+            "-metadata:s:a:1", "language=eng", "-metadata:s:a:1", "title=Commentary",
+            "-metadata:s:s:0", "language=zho", "-t", "1", str(second),
+        ], check=True)
+        next_episode.write_bytes(first.read_bytes())
+        unrelated.hardlink_to(next_episode)
+        originals = {path: path.read_bytes() for path in folder.iterdir()}
+        group = api(
+            "CreateLibrary",
+            dict(name="轨道", roots=[str(folder)], kind="series", language="zh-CN"),
+        )["id"]
+        rescan()
+        endpoint = api.base + "/manage/duplicates/" + group
+        for _ in range(4):
+            assert not call({})["done"]
+        assert call({})["done"]
+        related = next(g for g in report()["groups"] if g["kind"] == "related")
+        lengths = {f["path"]: f["info"]["duration"] for f in related["files"]}
+        assert lengths[str(first)] - lengths[str(second)] > 0.5
+        warnings = {f["path"]: f["warnings"] for f in related["files"]}
+        assert warnings[str(first)] == [], warnings
+        unique = "\n".join(warnings[str(second)])
+        assert "音轨 aac eng Commentary" in unique and "内封字幕 subrip zho" in unique, unique
+        assert "外挂中文字幕" in unique and "jpn" not in unique
+        print("unique tracks OK")
+
+        address = api.base + "/manage/library/" + group
+
+        def manage(action, **args):
+            version = json.load(urlopen(address))["version"]
+            req = Request(
+                address,
+                json.dumps(dict(action=action, version=version, **args)).encode(),
+                {"Content-Type": "application/json"},
+            )
+            assert urlopen(req).status == 204
+
+        def selection_for(path):
+            item = check_request(path)
+            return dict(id=item["item"], revision=item["revision"])
+
+        selected = selection_for(first)
+        manage("hide", item=selected["id"], revision=selected["revision"])
+        rescan()
+        assert {i["path"] for i in api("Catalog", dict(libraryId=group))["items"]} == {str(unrelated)}
+        assert all(path.read_bytes() == data for path, data in originals.items())
+        manage("restore", identity=json.load(urlopen(address))["hidden"][0]["identity"])
+        rescan()
+        endpoint = api.base + "/manage/files/" + group
+        for scope, path, expected, estimate in (
+            ("version", first, {first}, len(originals[first])),
+            ("work", second, {second, sub, next_episode}, len(originals[second]) + len(originals[sub])),
+        ):
+            plan = call(dict(action="delete", scope=scope, items=[selection_for(path)]))
+            assert {Path(f["path"]): f["bytes"] for f in plan["files"]} == {
+                p: len(originals[p]) for p in expected
+            }
+            assert plan["reclaimable"] == estimate
+            call(dict(token=plan["token"], confirm="确认执行"), "/execute", 400)
+            assert all(p.is_file() for p in expected)
+            assert run(plan)["completed"] == len(expected)
+            assert all(not p.exists() for p in expected)
+            assert unrelated.read_bytes() == originals[unrelated]
+            entry = next(row for row in json.load(urlopen(endpoint)) if row["id"] == plan["token"])
+            assert entry["status"] == "done" and entry["count"] == len(expected)
+            assert entry["action"] == "delete" and not entry["reversible"]
+            rescan()
+        manage("remove", confirm="轨道")
+        assert group not in {v["id"] for v in api("ListLibraries")["libraries"]}
+        assert unrelated.read_bytes() == originals[unrelated]
+        print("hide, restore, version and work deletion, retained hard link and library removal OK")

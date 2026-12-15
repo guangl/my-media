@@ -9,6 +9,7 @@ type File = {
   links: number | null;
   bytes: string;
   problem: string;
+  warnings?: string[];
   info?: {
     resolution?: string;
     duration?: number;
@@ -88,6 +89,7 @@ export function Duplicates({ id }: { id: string }) {
           <p>
             按最近一次扫描的文件版本核对。全片读取会占用磁盘带宽，关闭面板后将在当前文件完成时暂停。不会自动删除。
           </p>
+          <p>轨道按编码、语言和标题比较，不能确认内容是否相同。删除前请核对外挂文件与不同剪辑。</p>
           {(query.isError || error) && <p role="alert">{error || "无法读取查重结果"}</p>}
           {data && (
             <>
@@ -128,6 +130,11 @@ export function Duplicates({ id }: { id: string }) {
                           ? " · 硬链接 " + f.links + " 个 (" + f.inode + ")"
                           : ""}
                       </small>
+                      {f.warnings?.map((warning) => (
+                        <p key={warning} className="warn">
+                          {warning}
+                        </p>
+                      ))}
                       {f.problem && <p className="warn">{f.problem}</p>}
                     </div>
                   ))}

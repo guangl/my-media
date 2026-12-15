@@ -144,6 +144,8 @@ struct SourceDeletion: View {
       Form {
         if let plan = model.plan {
           Section("将永久删除 \(plan.files.count) 个文件，预计释放 \(size(plan.reclaimable))") {
+            Text("按单链接文件的逻辑大小估算。快照、共享块和稀疏文件可能影响实际释放空间。")
+              .font(.footnote).foregroundStyle(.secondary)
             ForEach(plan.files, id: \.path) { file in
               VStack(alignment: .leading) {
                 Text(verbatim: file.path).textSelection(.enabled)

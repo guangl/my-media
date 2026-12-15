@@ -1,7 +1,9 @@
 use super::{
     Action,
     disk::{check_alias, directory, relocate},
+    duplicates::compare_tracks,
 };
+use serde_json::json;
 use std::collections::HashSet;
 use std::ffi::OsStr;
 use std::fs;
@@ -89,4 +91,20 @@ fn keeps_the_open_parent_when_an_ancestor_becomes_a_symlink() {
     );
     assert_eq!(fs::read(outside.join("film")).unwrap(), b"unrelated");
     assert!(!outside.join("stage").exists());
+}
+
+#[test]
+fn compares_distinct_track_labels_per_file_and_flags_older_scans() {
+    let mut files = [
+        json!({"info":{"trackLabels":["音轨 aac","音轨 aac","内封字幕 ass"],"sidecar":"unknown"}}),
+        json!({"info":{"trackLabels":["内封字幕 ass"],"sidecar":"unknown"}}),
+        json!({"info":null}),
+    ];
+    compare_tracks(&mut files);
+    assert_eq!(files[0]["warnings"], json!(["本组仅此文件标有音轨 aac"]));
+    assert_eq!(files[1]["warnings"], json!([]));
+    assert_eq!(
+        files[2]["warnings"],
+        json!(["缺少轨道明细，请先核对原文件"])
+    );
 }
