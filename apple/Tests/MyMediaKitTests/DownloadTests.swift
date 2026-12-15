@@ -160,6 +160,17 @@ import Testing
     #expect(records.records.contains { $0.session == progress.session })
     let replay = try await live.watch(progress)
     #expect(replay.affected == 0)
+    row.server = server
+    store.persist()
+    var expectedPosition: Double?
+    try await store.refreshPositions(server) { ids in
+      let results = try await live.clips(ids)
+      let remote = try #require(results.first { $0.id == clip.id })
+      #expect(remote.hasProgress)
+      expectedPosition = min(row.duration, remote.progress.position)
+      return results
+    }
+    #expect(row.position == expectedPosition)
     UserDefaults.standard.removeObject(forKey: "MyMedia.pending." + offline)
   }
 #endif
@@ -314,4 +325,69 @@ import Testing
   #expect(try Data(contentsOf: file) == bytes)
   #expect(reopened.localFile(truncated) == nil)
   #expect(!truncated.problem.isEmpty)
+}
+
+@Test @MainActor func downloadedReplayAdoptsLaterViewingAfterRestart() async throws {
+  let name = UUID().uuidString
+  let defaults = try #require(UserDefaults(suiteName: name))
+  let root = FileManager.default.temporaryDirectory.appending(path: name)
+  defer {
+    defaults.removePersistentDomain(forName: name)
+    try? FileManager.default.removeItem(at: root)
+  }
+  var clip = Clip()
+  clip.id = "episode"
+  clip.path = "episode.mp4"
+  let address = "file:///no-service"
+  let journal = ProgressJournal(storage: defaults)
+  let marks = OfflineMarks(storage: defaults)
+  var request = WatchRequest()
+  request.itemID = clip.id
+  request.session = "mac"
+  request.position = 4800
+  journal.record(request, for: address)
+  do {
+    let store = try DownloadStore(directory: root)
+    let row = try store.entry(address, clip: clip)
+    try saveDownloadedEpisode(row, in: store, position: request.position)
+    clip.progress.position = 3600
+    try await store.refreshPositions(address, journal: journal, marks: marks) { _ in
+      Issue.record("Pending local progress must not be overwritten")
+      return [clip]
+    }
+    #expect(row.position == 4800)
+    await journal.replay(address) { sample in #expect(sample.position == 4800) }
+    try await store.refreshPositions(address, journal: journal, marks: marks) { ids in
+      #expect(ids == [clip.id])
+      return [clip]
+    }
+    #expect(row.position == 3600)
+  }
+  let reopened = try DownloadStore(directory: root)
+  let client = PlaybackClient(address: address)
+  let local = try #require(
+    OfflinePlayback(store: reopened, client: client, clip: clip, native: true))
+  #expect(local.session.position == 3600)
+  local.finish()
+  try await reopened.refreshPositions(address, journal: journal, marks: marks) { _ in
+    local.copy.position = 3900
+    reopened.persist()
+    return [clip]
+  }
+  #expect(local.copy.position == 3900)
+}
+
+@MainActor private func saveDownloadedEpisode(
+  _ row: OfflineCopy, in store: DownloadStore, position: Double
+) throws {
+  row.size = 1
+  row.received = 1
+  row.position = position
+  row.duration = 6000
+  try Data([1]).write(to: row.file(in: store.directory))
+  var info = SessionInfo()
+  info.duration = row.duration
+  info.session = "download"
+  row.playback = try info.serializedData()
+  try store.context.save()
 }

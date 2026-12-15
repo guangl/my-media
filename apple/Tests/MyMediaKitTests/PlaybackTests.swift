@@ -343,3 +343,45 @@ import Testing
     #expect(allowed)
   }
 }
+
+@Test @MainActor func downloadRefreshSkipsMarksPlaybackAndPartialCopiesAcrossPages() async throws {
+  let name = UUID().uuidString
+  let root = FileManager.default.temporaryDirectory.appending(path: name)
+  let defaults = try #require(UserDefaults(suiteName: name))
+  defer {
+    defaults.removePersistentDomain(forName: name)
+    try? FileManager.default.removeItem(at: root)
+  }
+  let marks = OfflineMarks(storage: defaults)
+  let store = try DownloadStore(directory: root)
+  let address = "file:///offline"
+  var copies = [OfflineCopy]()
+  for index in 0..<52 {
+    var clip = Clip()
+    clip.id = String(format: "%03d", index)
+    clip.title = clip.id
+    clip.path = clip.id + ".mp4"
+    let row = try store.entry(address, clip: clip)
+    row.size = 1
+    row.received = index == 2 ? 0 : 1
+    row.duration = 6000
+    row.position = 4800
+    copies.append(row)
+  }
+  marks.record(address, item: copies[0].item, watched: true)
+  store.playing[copies[1].key] = 1
+  store.persist()
+  var pages = [Int]()
+  try await store.refreshPositions(address, marks: marks) { ids in
+    pages.append(ids.count)
+    return ids.map { id in
+      var clip = Clip()
+      clip.id = id
+      if id != "003" { clip.progress.position = 3600 }
+      return clip
+    }
+  }
+  #expect(pages == [47, 2])
+  #expect(copies.prefix(4).allSatisfy { $0.position == 4800 })
+  #expect(copies.dropFirst(4).allSatisfy { $0.position == 3600 })
+}
