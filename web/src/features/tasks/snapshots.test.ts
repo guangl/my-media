@@ -18,3 +18,41 @@ it("applies a priority change from a deduplicated scan", () => {
   const row = create(TaskSchema, { id: "a", priority: 1, updated: "2026-12-14 10:00:00+08" });
   expect(mergeSnapshot([row], [{ ...row, priority: 5 }])[0].priority).toBe(5);
 });
+
+it("accepts the reconnect snapshot when the database timezone changes within a millisecond", () => {
+  const running = create(TaskSchema, {
+    id: "a",
+    status: "running",
+    updated: "2026-12-14 11:00:00.000123+08",
+  });
+  const completed = { ...running, status: "completed", updated: "2026-12-14 03:00:00.000124+00" };
+  expect(mergeSnapshot([running], [completed])[0]).toBe(completed);
+  expect(mergeSnapshot([completed], [running])[0]).toBe(completed);
+});
+
+it("refreshes joined library fields without a scan timestamp change", () => {
+  const row = create(TaskSchema, { id: "a", library: "电影", updated: "2026-12-14 10:00:00+08" });
+  const renamed = { ...row, library: "家庭电影", totalRoots: 2 };
+  expect(mergeSnapshot([row], [renamed])[0]).toBe(renamed);
+});
+
+it("accepts completion at the same timestamp and ignores late running progress", () => {
+  const running = create(TaskSchema, {
+    id: "a",
+    status: "running",
+    updated: "2026-12-14 10:00:00+08",
+  });
+  const completed = { ...running, status: "completed", files: 42 };
+  expect(mergeSnapshot([running], [completed])[0]).toBe(completed);
+  expect(mergeSnapshot([completed], [running])[0]).toBe(completed);
+});
+
+it("allows a newer retry after failure across a second boundary", () => {
+  const failed = create(TaskSchema, {
+    id: "a",
+    status: "failed",
+    updated: "2026-12-14 10:00:00.999999+08",
+  });
+  const retry = { ...failed, status: "queued", updated: "2026-12-14 10:00:01+08" };
+  expect(mergeSnapshot([failed], [retry])[0]).toBe(retry);
+});

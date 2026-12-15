@@ -1,20 +1,35 @@
+import { equals } from "@bufbuild/protobuf";
+import { TaskSchema } from "../../gen/mymedia/v1/system_pb";
 import type { Task } from "../../gen/mymedia/v1/system_pb";
-function millis(value: string) {
-  // PostgreSQL emits a space and can omit the minutes in its UTC offset.
-  return Date.parse(value.replace(" ", "T").replace(/([+-]\d{2})$/, "$1:00"));
+
+function timestamp(value: string) {
+  // PostgreSQL can omit offset minutes. Parse whole seconds so Date never rounds microseconds.
+  const iso = value.replace(" ", "T").replace(/([+-]\d{2})$/, "$1:00");
+  const fraction = iso.match(/\.(\d+)/)?.[1] ?? "";
+  return {
+    seconds: Date.parse(iso.replace(/\.\d+/, "")) / 1000,
+    micros: Number(fraction.padEnd(6, "0")),
+  };
 }
+
+function compareUpdated(left: string, right: string) {
+  if (left === right) return 0;
+  const a = timestamp(left);
+  const b = timestamp(right);
+  return a.seconds - b.seconds || a.micros - b.micros;
+}
+
+const terminal = new Set(["completed", "cancelled", "failed"]);
+
 export function mergeSnapshot(previous: Task[] | undefined, next: Task[]) {
   const old = new Map(previous?.map((t) => [t.id, t]));
   return next.map((t) => {
     const before = old.get(t.id);
-    // Keep microsecond precision when the database sends multiple updates per millisecond.
     if (!before) return t;
-    const delta = millis(before.updated) - millis(t.updated);
-    return delta > 0 ||
-      (delta === 0 &&
-        (before.updated > t.updated ||
-          (before.updated === t.updated && before.priority === t.priority)))
-      ? before
-      : t;
+    const order = compareUpdated(before.updated, t.updated);
+    if (order > 0) return before;
+    if (order === 0 && terminal.has(before.status) && !terminal.has(t.status)) return before;
+    // Library fields and deduplicated scan priority can change independently of scan.updated.
+    return order === 0 && equals(TaskSchema, before, t) ? before : t;
   });
 }
