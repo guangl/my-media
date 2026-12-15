@@ -128,11 +128,17 @@ public struct MediaShell: View {
       }
       .task {
         DownloadStore.shared?.resumeQueue()
+        var nextRefresh = ContinuousClock.now
         while !Task.isCancelled {
+          let replaying = !ProgressJournal.shared.pending(client.address).isEmpty
           await ProgressJournal.shared.flush(client)
           await BookmarkJournal.shared.flush(client)
           await OfflineMarks.shared.flush(client)
           if !store.pending.isEmpty { await store.sync() }
+          if ContinuousClock.now >= nextRefresh || replaying {
+            try? await DownloadStore.shared?.refreshPositions(client.address, fetch: client.clips)
+            nextRefresh = ContinuousClock.now.advanced(by: .seconds(60))
+          }
           do { try await Task.sleep(for: .seconds(10)) } catch { return }
         }
       }

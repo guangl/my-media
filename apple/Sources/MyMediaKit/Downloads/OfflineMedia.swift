@@ -73,3 +73,47 @@ extension DownloadStore {
     try context.save()
   }
 }
+
+extension DownloadStore {
+  // A successful upload can still lose to a later viewing session on another device.
+  // Read the authoritative position without opening another playback session.
+  func refreshPositions(
+    _ address: String, journal: ProgressJournal = .shared, marks: OfflineMarks = .shared,
+    fetch: ([String]) async throws -> [Clip]
+  ) async throws {
+    let pending = Set(
+      journal.pending(address).values.compactMap {
+        (try? WatchRequest(serializedBytes: $0))?.itemID
+      })
+    var offset = 0
+    while !Task.isCancelled {
+      let page = try rows(address, offset: offset)
+      let candidates = page.filter {
+        $0.ready && playing[$0.key] == nil && !pending.contains($0.item)
+          && marks.value(address, item: $0.item) == nil
+      }
+      if !candidates.isEmpty {
+        let before = revision
+        let clips = try await fetch(candidates.map(\.item))
+        // A local checkpoint, mark or deletion may have happened during the request.
+        guard !Task.isCancelled, before == revision else { return }
+        var changed = false
+        for clip in clips where clip.hasProgress {
+          guard let row = candidates.first(where: { $0.item == clip.id }),
+            playing[row.key] == nil, marks.value(address, item: row.item) == nil,
+            clip.progress.position.isFinite, clip.progress.position >= 0
+          else { continue }
+          let position = min(row.duration, clip.progress.position)
+          if row.position != position || row.watched != clip.progress.watched {
+            row.position = position
+            row.watched = clip.progress.watched
+            changed = true
+          }
+        }
+        if changed { persist() }
+      }
+      guard page.count == 50 else { return }
+      offset += page.count
+    }
+  }
+}
