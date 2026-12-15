@@ -6,6 +6,7 @@ import re
 import secrets
 import time
 from contextlib import ExitStack
+from pathlib import Path
 
 import docker
 from monitoring import monitor
@@ -64,21 +65,26 @@ with ExitStack() as stack:
         ).decode()
     )
     eventually(lambda: pg.exec_run(["pg_isready", "-U", "postgres"]).exit_code, 0)
-    app = client.containers.run(
-        image,
-        name=name + "-app",
-        read_only=True,
-        environment={
-            "MYMEDIA_DATABASE_URL": f"postgresql://postgres:{password}@{pg.name}:5432/mymedia_test"
-        },
-        volumes={media.name: {"bind": "/media", "mode": "ro"}},
-        tmpfs={
-            "/tmp": "size=64m",
-            "/var/lib/mymedia": "size=64m,uid=65532,gid=65532,mode=0700",
-        },
-        **options,
-    )
-    stack.callback(app.remove, force=True, v=True)
+
+    def start(database):
+        instance = client.containers.run(
+            image,
+            name=name + "-" + database,
+            read_only=True,
+            environment={
+                "MYMEDIA_DATABASE_URL": f"postgresql://postgres:{password}@{pg.name}:5432/{database}"
+            },
+            volumes={media.name: {"bind": "/media", "mode": "ro"}},
+            tmpfs={
+                "/tmp": "size=64m",
+                "/var/lib/mymedia": "size=64m,uid=65532,gid=65532,mode=0700",
+            },
+            **options,
+        )
+        stack.callback(instance.remove, force=True, v=True)
+        return instance
+
+    app = start("mymedia_test")
     # Use a client on the internal bridge. Neither the service nor the UI can access WAN.
     browser = client.containers.run(
         "node:24-bookworm-slim", ["sleep", "600"], **options
@@ -210,3 +216,39 @@ with ExitStack() as stack:
     print(
         "Release OK: isolated network, read-only mount, offline Range, database restart, progress replay"
     )
+
+    # Recreate the container against a second database with the original v1
+    # schema. The first database and the read-only media volume are untouched.
+    upgrade = "mymedia_test_upgrade"
+    code, result = pg.exec_run(["createdb", "-U", "postgres", upgrade])
+    assert code == 0, result
+
+    def sql(statement):
+        code, result = pg.exec_run([
+            "psql", "-U", "postgres", "-d", upgrade, "-At", "-v", "ON_ERROR_STOP=1",
+            "-c", statement,
+        ])
+        assert code == 0, result
+        return result.decode().strip()
+
+    baseline = Path(__file__).resolve().parents[1] / "server/migrations/0001_initial.sql"
+    sql(baseline.read_text())
+    sql("INSERT INTO mymedia.settings(server_name, cache_gib) VALUES ('Existing', 1);"
+        "INSERT INTO mymedia.upgrade_log(previous,target,build) VALUES(0,1,'baseline');"
+        "INSERT INTO mymedia.favorite(kind,identity,name) VALUES('person','alex','Alex');"
+        "CREATE TABLE mymedia.favorite_clock(test int)")
+    original = app
+    app = start(upgrade)
+    eventually(lambda: call("GetStatus", {})["database"], "incompatible")
+    app.stop(timeout=5)
+    assert sql("SELECT version FROM mymedia.schema_version") == "1"
+    assert sql("SELECT count(*) FROM mymedia.upgrade_log") == "1"
+    sql("DROP TABLE mymedia.favorite_clock")
+    app.start()
+    eventually(lambda: call("GetStatus", {})["database"], "connected")
+    assert sql("SELECT server_name FROM mymedia.settings") == "Existing"
+    assert sql("SELECT identity FROM mymedia.favorite_clock") == "alex"
+    assert sql("SELECT target FROM mymedia.upgrade_log ORDER BY id").splitlines() == ["1","2","3"]
+    app = original
+    assert read_range() == before
+    print("Upgrade OK: rollback, retained favorites, original instance still streaming")
