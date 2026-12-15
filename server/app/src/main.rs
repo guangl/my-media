@@ -1,5 +1,6 @@
 use std::env;
 use std::sync::Arc;
+use std::time::Duration;
 use system::System;
 use tracing_subscriber::{filter::Targets, layer::SubscriberExt, util::SubscriberInitExt};
 
@@ -56,7 +57,7 @@ async fn main() -> std::io::Result<()> {
                 if state == "connected" {
                     break;
                 }
-                tokio::time::sleep(std::time::Duration::from_secs(15)).await;
+                tokio::time::sleep(Duration::from_secs(15)).await;
             }
         });
     }
@@ -67,7 +68,8 @@ async fn main() -> std::io::Result<()> {
     tokio::spawn(subtitles::worker(system.clone()));
     tokio::spawn(schedule::monitor(system.clone()));
     tokio::spawn(scanner::monitor(system.clone()));
-    tokio::spawn(metadata::worker(system.clone()));
+    let (stop_metadata, shutdown) = tokio::sync::watch::channel(());
+    let metadata = tokio::spawn(metadata::worker(system.clone(), shutdown));
     tokio::spawn(search::worker(system.clone()));
     let events = system.events.clone();
     let app = http::router(system).await?;
@@ -83,9 +85,19 @@ async fn main() -> std::io::Result<()> {
                 _=tokio::signal::ctrl_c()=>{},
                 _=term.recv()=>{}
             }
+            drop(stop_metadata);
             events.send_replace(None);
         })
+        .await?;
+    // Let short in-flight refreshes release their database slots on restart.
+    // Longer jobs are still fenced by their lease and can be reclaimed.
+    if tokio::time::timeout(Duration::from_secs(2), metadata)
         .await
+        .is_err()
+    {
+        tracing::warn!("metadata shutdown timed out, pending lease recovery");
+    }
+    Ok(())
 }
 
 async fn prepare_storage() -> std::io::Result<()> {

@@ -65,12 +65,12 @@ struct Due {
     cron: String,
 }
 
-async fn tick(pool: &db::Db, check: bool) -> Result<()> {
+async fn tick(system: &System, pool: &db::Db, check: bool) -> Result<()> {
     if check {
         crate::files::recover(pool).await?;
         crate::metrics::events::trim(&mut db::connection(pool).await?).await?;
     }
-    let due = sql_query("SELECT id::text,cron FROM mymedia.library WHERE next_scan<=now()")
+    let due = sql_query("SELECT id::text,cron FROM mymedia.library WHERE next_scan<=now() AND NOT (roots <@ unavailable)")
         .load::<Due>(&mut db::connection(pool).await?)
         .await
         .map_err(offline)?;
@@ -87,8 +87,9 @@ async fn tick(pool: &db::Db, check: bool) -> Result<()> {
     }
     let libraries = library::list(db::connection(pool).await?).await?;
     for l in libraries {
+        let roots = l.roots.clone();
         let unavailable = tokio::task::spawn_blocking(move || {
-            l.roots
+            roots
                 .into_iter()
                 .filter(|p| library::check_root(p).is_none())
                 .collect::<Vec<_>>()
@@ -99,13 +100,24 @@ async fn tick(pool: &db::Db, check: bool) -> Result<()> {
             continue;
         }
         let mut c = db::connection(pool).await?;
-        sql_query("WITH changed AS (
-            UPDATE mymedia.library SET unavailable=$2 WHERE id=$1::uuid AND unavailable=$3 RETURNING id
+        // A single root can return while sibling mounts remain offline.
+        // An active scan may already have passed that root, so retain a
+        // pending reconciliation when it cannot accept a new task.
+        let added = sql_query("WITH changed AS (
+            UPDATE mymedia.library l SET unavailable=$2,
+              dirty_at=CASE WHEN $3::text[] <@ $2::text[] THEN dirty_at WHEN EXISTS(
+                SELECT FROM mymedia.scan s WHERE s.library_id=l.id AND (s.status='running'
+                  OR (s.status IN ('queued','paused') AND s.completed_roots>0))
+              ) THEN now() ELSE NULL END
+            WHERE id=$1::uuid AND unavailable=$3 AND roots=$4 AND NOT retired RETURNING id
         ) INSERT INTO mymedia.scan(library_id,trigger_kind)
-        SELECT id,'recovery' FROM changed WHERE cardinality($2)=0 AND
+        SELECT id,'recovery' FROM changed WHERE NOT ($3 <@ $2) AND
           COALESCE((SELECT status FROM mymedia.scan WHERE library_id=changed.id ORDER BY created_at DESC LIMIT 1),'') <> 'cancelled'
         ON CONFLICT DO NOTHING")
-        .bind::<Text,_>(l.id).bind::<Array<Text>,_>(unavailable).bind::<Array<Text>,_>(l.unavailable).execute(&mut c).await.map_err(offline)?;
+        .bind::<Text,_>(l.id).bind::<Array<Text>,_>(unavailable).bind::<Array<Text>,_>(l.unavailable).bind::<Array<Text>,_>(l.roots).execute(&mut c).await.map_err(offline)?;
+        if added > 0 {
+            system.wake.notify_one();
+        }
     }
     Ok(())
 }
@@ -114,7 +126,7 @@ pub async fn monitor(system: Arc<System>) {
     let mut passes = 0;
     loop {
         if let Ok(pool) = system.ready().await {
-            if tick(pool, passes % 3 == 0).await.is_err() {
+            if tick(&system, pool, passes % 3 == 0).await.is_err() {
                 tracing::warn!("schedule check failed");
             }
             if passes == 0

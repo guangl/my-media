@@ -8,7 +8,8 @@ import tempfile
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from threading import Event, Thread
+from threading import Event, Thread, Timer
+from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlparse
 from urllib.request import Request, urlopen
 
@@ -796,7 +797,112 @@ with (
             (busy_id,),
         ).fetchone()[0] >= 1
         print("Continuous directory activity OK")
-        print(
-            "M2 OK: inspection, metadata, refresh, provider race, locks, watch, scope and missing-file protection"
+        # Disconnect the root while a provider response is in flight. Neither
+        # an older copy preview nor the provider may alter the offline item.
+        primary, sibling = root / "media/primary", root / "media/sibling"
+        primary.mkdir()
+        sibling.mkdir()
+        src = primary / original.name
+        shutil.copyfile(original, src)
+        protected = api("CreateLibrary", dict(
+            name="Offline", kind="series", language="zh-CN",
+            roots=[str(primary), str(sibling)], provider="tmdb",
+        ))["id"]
+        until(lambda: items(protected) and items(protected)[0]["state"] == "ready")
+        # Isolate recovery from filesystem notifications and periodic reconciliation.
+        db.execute(
+            """UPDATE mymedia.library SET rules='{"watch":false}',dirty_at=NULL
+               WHERE id=%s""", (protected,)
         )
+        gate.clear()
+        started.clear()
+        ident = items(protected)[0]["id"]
+        api("ChangeItems", dict(
+            libraryId=protected, ids=[ident], revisions=[items(protected)[0]["revision"]],
+            action="match", provider="tmdb", externalId="21",
+        ))
+        assert started.wait(8)
+        before = items(protected)[0]
+
+        def snapshot():
+            return db.execute(
+                """SELECT fingerprint,revision,fields,thumbnail,problem,refresh_at,refresh_failures
+                   FROM mymedia.catalog WHERE id=%s""", (ident,)
+            ).fetchone()
+
+        def plan(payload, suffix=""):
+            req = Request(api.base + "/manage/files/" + protected + suffix,
+                          json.dumps(payload).encode(), {"Content-Type": "application/json"})
+            return json.load(urlopen(req, timeout=5))
+
+        baseline = snapshot()
+        intent = dict(action="copy", scope="version", root=1,
+                      items=[dict(id=ident, revision=int(before["revision"]))])
+        preview = plan(intent)
+        detached = root / "disconnected"
+        primary.rename(detached)
+        gate.set()
+        until(lambda: items(protected)[0]["state"] == "offline")
+        until(lambda: db.execute(
+            "SELECT claim IS NULL FROM mymedia.catalog WHERE id=%s", (ident,)
+        ).fetchone()[0])
+        assert snapshot() == baseline and not items(protected)[0].get("playable")
+        try:
+            plan(intent)
+            raise AssertionError("Offline copy preview unexpectedly permitted")
+        except HTTPError as exc:
+            assert exc.code == 400
+        assert not list(sibling.iterdir()) and (detached / src.name).is_file()
+        sibling.rename(root / "other-disconnected")
+
+    def offline_roots():
+        return next(l for l in api("ListLibraries")["libraries"] if l["id"] == protected).get("unavailable", [])
+
+    with server(root, 1, MYMEDIA_FIXTURE_PORT=str(http.server_port)) as api:
+        until(lambda: len(offline_roots()) == 2)
+        assert snapshot() == baseline
+        try:
+            plan(dict(token=preview["token"], confirm="确认执行"), "/execute")
+            raise AssertionError("Offline copy unexpectedly permitted")
+        except HTTPError as exc:
+            assert exc.code == 400
+        assert not list((root / "other-disconnected").iterdir())
+        wait_for_count = len(calls)
+        time.sleep(2.3)
+        assert db.execute(
+            "SELECT count(*) FROM mymedia.scan WHERE library_id=%s", (protected,)
+        ).fetchone() == (1,)
+        assert not any(urlparse(p).path.endswith("/21") for p in calls[wait_for_count:])
+        assert snapshot() == baseline
+    detached.rename(primary)
+    shutil.copyfile(src, primary / "Show.S02E06.mp4")
+    with server(root, 1, MYMEDIA_FIXTURE_PORT=str(http.server_port)) as api:
+        until(lambda: offline_roots() == [str(sibling)])
+        until(lambda: len(items(protected)) == 2)
+        until(lambda: all(i["state"] == "ready" for i in items(protected)))
+        restored = next(i for i in items(protected) if i["id"] == ident)
+        assert restored["playable"] and restored["title"] == "Show zh-CN 21"
+        assert db.execute(
+            """SELECT trigger_kind,status,attempts,reason FROM mymedia.scan
+               WHERE library_id=%s AND trigger_kind<>'initial'""", (protected,)
+        ).fetchall() == [("recovery", "completed", 1, "已跳过离线目录，恢复后自动补扫")]
+        print("Offline metadata, copy protection and partial recovery OK")
+        # Exit the context (SIGINT) with one response still pending.
+        gate.clear()
+        started.clear()
+        api("ChangeItems", dict(
+            libraryId=protected, ids=[ident], revisions=[restored["revision"]], action="refresh",
+        ))
+        assert started.wait(8)
+        release = Timer(0.35, gate.set)
+        release.start()
+    release.join()
+    assert db.execute(
+        """SELECT claim IS NULL,refresh_at>now(),note FROM mymedia.catalog WHERE id=%s""",
+        (ident,),
+    ).fetchone() == (True, True, "已采集")
+    print("Metadata graceful restart OK")
+    print(
+        "M2 OK: inspection, metadata, refresh, provider race, locks, watch, scope and missing-file protection"
+    )
     http.shutdown()
