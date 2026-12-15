@@ -50,6 +50,7 @@ with postgres, redis:
                 conn.execute("CREATE DATABASE mymedia_test_local_media")
                 if args.browser:
                     conn.execute("CREATE DATABASE mymedia_test_web")
+                    conn.execute("CREATE DATABASE mymedia_test_overview")
                     conn.execute("CREATE DATABASE mymedia_test_paging")
             break
         except psycopg.OperationalError:
@@ -73,7 +74,7 @@ with postgres, redis:
     assert result.output.strip() == b"OK"
     readonly = cache.replace("redis://", f"redis://probe:{password}@")
     for name in ["redis_benchmark", "discs", "operations", "file_actions", "segments", "subtitles", "versions", "movie_sets", "m2", "m3", "local_media", "search", "search_quality", "outbox", "m1"] + (
-        ["catalog_paging", "browser"] if args.browser else []
+        ["catalog_paging", "browser", "overview_browser"] if args.browser else []
     ):
         env = dict(
             os.environ,
@@ -99,6 +100,8 @@ with postgres, redis:
                 if name == "local_media"
                 else "/mymedia_test_paging"
                 if name == "catalog_paging"
+                else "/mymedia_test_overview"
+                if name == "overview_browser"
                 else "/mymedia_test_web"
                 if name == "browser"
                 else "/mymedia_test"
@@ -110,5 +113,7 @@ with postgres, redis:
         )
         if name in ("segments", "subtitles", "versions", "movie_sets", "m2", "m3", "local_media", "catalog_paging", "search") and args.browser:
             env["MYMEDIA_TEST_BROWSER"] = "1"
+        if name == "overview_browser":
+            env["MYMEDIA_LOG_CYCLES"] = "3"
         env.pop("MYMEDIA_CACHE_DIR", None)
         subprocess.run([sys.executable, tests / f"{name}.py"], check=True, env=env)

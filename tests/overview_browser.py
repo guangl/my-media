@@ -13,7 +13,7 @@ from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 import psycopg
-from harness import server, url, wait_for
+from harness import collect_coverage, server, url, wait_for
 from playwright.sync_api import sync_playwright
 
 
@@ -246,6 +246,7 @@ with (
             browser = pw.chromium.launch(channel="chrome")
             page = browser.new_page()
             page.set_default_timeout(9000)
+            save = collect_coverage(page, "overview-browser")
             page.add_init_script("""
               const set=Map.prototype.set
               Map.prototype.set=function(key,value){
@@ -259,6 +260,8 @@ with (
             """)
             playback(page, api, db, media, http.server_port)
             logs(page, db)
+            if save:
+                save()
             browser.close()
     finally:
         http.shutdown()
