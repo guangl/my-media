@@ -227,7 +227,7 @@ pub(crate) async fn execute(pool: &db::Db, id: String, r: Confirm) -> Result<Val
 pub(crate) async fn recover(pool: &db::Db) -> Result<()> {
     let mut c = db::connection(pool).await?;
     sql_query("WITH lease AS MATERIALIZED (SELECT pg_try_advisory_xact_lock(484917304) locked), ended AS (
-       UPDATE mymedia.file_plan SET status='interrupted',updated=now(),message='上次操作中断，请核实磁盘状态后重新预览'
+       UPDATE mymedia.file_plan SET status='interrupted',updated=now(),message='上次操作中断，请核实原路径、目标及隐藏目录 .mymedia-'||id::text||' 后重新预览'
        WHERE status='running' AND (SELECT locked FROM lease) RETURNING library_id
     ) UPDATE mymedia.library SET dirty_at=now() WHERE id IN (SELECT library_id FROM ended)")
       .execute(&mut c).await.map_err(offline)?;
@@ -296,7 +296,8 @@ async fn run(
         .await
         .map_err(offline)?;
         let (p, item, list) = (plan.clone(), f.clone(), protected.clone());
-        let result = tokio::task::spawn_blocking(move || disk::apply(&p, &item, &list))
+        let stage = format!(".mymedia-{token}");
+        let result = tokio::task::spawn_blocking(move || disk::apply(&p, &item, &list, &stage))
             .await
             .map_err(offline)??;
         let mut c = db::connection(pool).await?;

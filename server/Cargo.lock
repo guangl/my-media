@@ -1671,6 +1671,7 @@ dependencies = [
  "regex",
  "reqwest",
  "roxmltree",
+ "rustix",
  "serde",
  "serde_json",
  "tantivy",

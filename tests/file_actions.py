@@ -151,6 +151,20 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
             if action == "delete":
                 assert len(call(dict(intent, scope="work"))["files"]) == 4
                 assert len(call(dict(intent, scope="episode"))["files"]) == 3
+                expired = call(intent)
+                db.execute(
+                    "UPDATE mymedia.file_plan SET created=now()-interval '11 minutes' WHERE id=%s",
+                    (expired["token"],),
+                )
+                run(expired, 400)
+                blocked = call(intent)
+                stage = folder / (".mymedia-" + blocked["token"])
+                stage.symlink_to(root, target_is_directory=True)
+                run(blocked, 400)
+                assert stage.is_symlink() and not (root / "original").exists()
+                stage.unlink()
+                run(blocked, 400)
+                assert note.read_text() == "details" and sub.read_text() == "subtitle"
                 note.write_text("new")
                 run(plan, 400)
                 assert src.is_file() and sub.is_file()
@@ -163,6 +177,7 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
                 assert src.is_file()
                 set_limit(1, 1)
             assert run(plan)["completed"] == 3
+            assert not list(folder.rglob(".mymedia-" + plan["token"]))
             if action == "copy":
                 set_limit(1, 2, cooldown=60)
                 assert not db.execute("SELECT mymedia.work_ready('file')").fetchone()[0]
@@ -485,6 +500,11 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
                         raise AssertionError("operation returned before journal commit")
                 finally:
                     db.execute("SELECT pg_advisory_unlock(918253)")
+        stage = source.parent / (".mymedia-" + plan["token"])
+        if action == "delete":
+            # Also emulate a kill between the exclusive rename and unlink.
+            stage.mkdir(mode=0o700)
+            (stage / "original").write_bytes(original_bytes)
         source.write_bytes(b"new version")
         with server(root, 1) as api:
             endpoint = api.base + "/manage/files/" + group
@@ -496,7 +516,7 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
                 time.sleep(0.1)
             else:
                 raise AssertionError(history)
-            assert entry["message"] and not entry["reversible"] and entry["count"] == 0
+            assert stage.name in entry["message"] and not entry["reversible"] and entry["count"] == 0
             run(plan, 400)
             call({}, "/undo/" + plan["token"], 400)
             # Let recovery's own scan finish before restarting again. A
@@ -516,5 +536,7 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
             assert source.read_bytes() == b"new version"
             if target:
                 assert target.read_bytes() == original_bytes
+            else:
+                assert (stage / "original").read_bytes() == original_bytes
             print(action, "crash recovery OK")
     db.execute("DROP FUNCTION mymedia.block_journal() CASCADE")

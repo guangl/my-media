@@ -3,10 +3,15 @@ use crate::{
     db::{Result, invalid},
     library, playback, scanner,
 };
+use rustix::fs::{
+    AtFlags, Mode, OFlags, RenameFlags, linkat, mkdirat, openat, renameat_with, unlinkat,
+};
+use rustix::io::Errno;
 use std::{
     collections::HashSet,
+    ffi::OsStr,
     fs,
-    os::unix::fs::{MetadataExt, OpenOptionsExt},
+    os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
 };
 
@@ -346,62 +351,184 @@ fn check(file: &File, roots: &[String], protected: &[PathBuf]) -> Result<fs::Met
     Ok(meta)
 }
 
-pub(super) fn apply(plan: &Plan, file: &File, protected: &[PathBuf]) -> Result<File> {
-    check(file, &plan.roots, protected)?;
-    let mut result = file.clone();
-    if let Some(dest) = &file.target {
-        let dir = dest.parent().ok_or_else(changed)?;
-        fs::create_dir_all(dir).map_err(failed)?;
-        if dir.canonicalize().map_err(failed)? != dir {
+const DIR: OFlags = OFlags::DIRECTORY
+    .union(OFlags::NOFOLLOW)
+    .union(OFlags::CLOEXEC);
+
+// Walk from / without following even intermediate symlinks. Keep the parent
+// descriptors alive through publication, including long copies.
+pub(super) fn directory(path: &Path) -> Result<fs::File> {
+    let mut dir = fs::File::open("/").map_err(failed)?;
+    for part in path.strip_prefix("/").map_err(failed)?.components() {
+        let std::path::Component::Normal(name) = part else {
+            return Err(changed());
+        };
+        dir = openat(&dir, name, DIR, Mode::empty())
+            .map_err(failed)?
+            .into();
+    }
+    Ok(dir)
+}
+
+fn target_directory(file: &File, dest: &Path) -> Result<fs::File> {
+    let (anchor, dev, ino) = file.destination_dir.as_ref().ok_or_else(changed)?;
+    let mut dir = directory(anchor)?;
+    let meta = dir.metadata().map_err(failed)?;
+    if (meta.dev(), meta.ino()) != (*dev, *ino) {
+        return Err(changed());
+    }
+    for part in dest
+        .parent()
+        .ok_or_else(changed)?
+        .strip_prefix(anchor)
+        .map_err(failed)?
+        .components()
+    {
+        let std::path::Component::Normal(name) = part else {
+            return Err(changed());
+        };
+        match mkdirat(&dir, name, Mode::from_raw_mode(0o777)) {
+            Ok(()) | Err(Errno::EXIST) => (),
+            Err(e) => return Err(failed(e)),
+        }
+        dir = openat(&dir, name, DIR, Mode::empty())
+            .map_err(failed)?
+            .into();
+        if dir.metadata().map_err(failed)?.dev() != *dev {
             return Err(changed());
         }
-        match plan.action {
-            Action::Copy => {
-                let mut source = fs::OpenOptions::new()
-                    .read(true)
-                    .custom_flags(libc::O_NOFOLLOW)
-                    .open(&file.path)
-                    .map_err(failed)?;
-                if scanner::version(&source.metadata().map_err(failed)?) != file.stamp {
-                    return Err(changed());
-                }
-                let mut output = tempfile::NamedTempFile::new_in(dir).map_err(failed)?;
-                if std::io::copy(&mut source, &mut output).map_err(failed)? != file.bytes
-                    || scanner::version(&source.metadata().map_err(failed)?) != file.stamp
-                {
-                    return Err(changed());
-                }
-                output.as_file().sync_all().map_err(failed)?;
-                check(file, &plan.roots, protected)?;
-                output.persist_noclobber(dest).map_err(failed)?;
-            }
-            Action::Link | Action::Move => {
-                let before = regular(&file.path)?;
-                if scanner::version(&before) != file.stamp {
-                    return Err(changed());
-                }
-                fs::hard_link(&file.path, dest).map_err(failed)?;
-                let after = regular(dest)?;
-                if (before.dev(), before.ino()) != (after.dev(), after.ino()) {
-                    return Err(changed());
-                }
-                if plan.action == Action::Move {
-                    if scanner::version(&regular(&file.path)?) != scanner::version(&after) {
+    }
+    Ok(dir)
+}
+
+fn read_at(dir: &fs::File, name: &OsStr) -> Result<fs::File> {
+    let fd: fs::File = openat(
+        dir,
+        name,
+        OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC | OFlags::NONBLOCK,
+        Mode::empty(),
+    )
+    .map_err(failed)?
+    .into();
+    if !fd.metadata().map_err(failed)?.is_file() {
+        return Err(changed());
+    }
+    Ok(fd)
+}
+
+// A rename or link changes ctime. Compare the still-open original's inode,
+// length and mtime with the new entry before allowing any unlink.
+fn matches_original(before: &fs::Metadata, after: &fs::Metadata) -> bool {
+    (
+        before.dev(),
+        before.ino(),
+        before.len(),
+        before.mtime(),
+        before.mtime_nsec(),
+    ) == (
+        after.dev(),
+        after.ino(),
+        after.len(),
+        after.mtime(),
+        after.mtime_nsec(),
+    )
+}
+
+pub(super) fn relocate(
+    dir: &fs::File,
+    name: &OsStr,
+    out: &fs::File,
+    target: &OsStr,
+    before: &fs::Metadata,
+) -> Result<()> {
+    renameat_with(dir, name, out, target, RenameFlags::NOREPLACE).map_err(failed)?;
+    if !read_at(out, target)
+        .and_then(|f| f.metadata().map_err(failed))
+        .is_ok_and(|m| matches_original(before, &m))
+    {
+        // Never overwrite another arrival at the original path.
+        renameat_with(out, target, dir, name, RenameFlags::NOREPLACE)
+            .map_err(|_| invalid("源文件已变化，恢复失败，请核对目标和 .mymedia- 操作目录"))?;
+        return Err(changed());
+    }
+    Ok(())
+}
+
+fn staged<T>(dir: &fs::File, stage: &str, work: impl FnOnce(&fs::File) -> Result<T>) -> Result<T> {
+    mkdirat(dir, stage, Mode::RWXU).map_err(failed)?;
+    let tmp = openat(dir, stage, DIR, Mode::empty())
+        .map_err(failed)?
+        .into();
+    let result = work(&tmp);
+    // Never recursively clean up. An interrupted delete may still contain
+    // the only copy of a file. The journal identifies its staging directory.
+    unlinkat(dir, stage, AtFlags::REMOVEDIR)
+        .map_err(|_| invalid(&format!("请人工核对隐藏目录 {stage} 中的文件")))?;
+    result
+}
+
+pub(super) fn apply(plan: &Plan, file: &File, protected: &[PathBuf], stage: &str) -> Result<File> {
+    let before = check(file, &plan.roots, protected)?;
+    let parent = directory(file.path.parent().ok_or_else(changed)?)?;
+    let name = file.path.file_name().ok_or_else(changed)?;
+    let mut source = read_at(&parent, name)?;
+    if scanner::version(&source.metadata().map_err(failed)?) != file.stamp {
+        return Err(changed());
+    }
+    let mut result = file.clone();
+    if let Some(dest) = &file.target {
+        let dir = target_directory(file, dest)?;
+        let target = dest.file_name().ok_or_else(changed)?;
+        let expected = match plan.action {
+            Action::Copy => staged(&dir, stage, |tmp| {
+                let mut stream: fs::File = openat(
+                    tmp,
+                    "copy",
+                    OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::CLOEXEC,
+                    Mode::RUSR | Mode::WUSR,
+                )
+                .map_err(failed)?
+                .into();
+                let copied = (|| {
+                    if std::io::copy(&mut source, &mut stream).map_err(failed)? != file.bytes
+                        || scanner::version(&source.metadata().map_err(failed)?) != file.stamp
+                    {
                         return Err(changed());
                     }
-                    fs::remove_file(&file.path).map_err(failed)?;
+                    stream.sync_all().map_err(failed)?;
+                    check(file, &plan.roots, protected)?;
+                    renameat_with(tmp, "copy", &dir, target, RenameFlags::NOREPLACE).map_err(failed)
+                })();
+                if copied.is_err() {
+                    unlinkat(tmp, "copy", AtFlags::empty()).map_err(failed)?;
                 }
+                copied?;
+                stream.metadata().map_err(failed)
+            })?,
+            Action::Link => {
+                linkat(&parent, name, &dir, target, AtFlags::empty()).map_err(failed)?;
+                before
+            }
+            Action::Move => {
+                relocate(&parent, name, &dir, target, &before)?;
+                before
             }
             _ => return Err(changed()),
-        }
+        };
         let meta = regular(dest)?;
+        if !matches_original(&expected, &meta) {
+            return Err(changed());
+        }
         result.path = dest.clone();
         result.stamp = scanner::version(&meta);
         result.links = meta.nlink();
         result.target = (plan.action == Action::Move).then(|| file.path.clone());
         result.destination_dir = result.target.as_deref().map(destination_dir).transpose()?;
     } else if plan.action == Action::Delete {
-        fs::remove_file(&file.path).map_err(failed)?;
+        staged(&parent, stage, |tmp| {
+            relocate(&parent, name, tmp, OsStr::new("original"), &before)?;
+            unlinkat(tmp, "original", AtFlags::empty()).map_err(failed)
+        })?;
     } else {
         return Err(changed());
     }
