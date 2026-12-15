@@ -118,7 +118,7 @@ final class ViewingClock {
 final class ProgressJournal {
   static let shared = ProgressJournal()
   private let storage: UserDefaults
-  private var sending = Set<String>()
+  @ObservationIgnored private var sending = [String: [CheckedContinuation<Void, Never>]]()
   private(set) var rejected = [String: Set<String>]()
   init(storage: UserDefaults = .standard) { self.storage = storage }
   private func key(_ address: String) -> String { "MyMedia.pending." + address }
@@ -150,8 +150,20 @@ final class ProgressJournal {
   }
 
   func replay(_ address: String, send: @MainActor (WatchRequest) async throws -> Void) async {
-    guard sending.insert(address).inserted else { return }
-    defer { sending.remove(address) }
+    // Opening a new session must wait for an in-flight checkpoint. If that
+    // send failed, let one waiting caller retry with the latest snapshot.
+    if sending[address] != nil {
+      await withCheckedContinuation { sending[address, default: []].append($0) }
+      if sending[address] != nil {
+        await withCheckedContinuation { sending[address, default: []].append($0) }
+        return
+      }
+    }
+    guard !Task.isCancelled else { return }
+    sending[address] = []
+    defer {
+      for waiter in sending.removeValue(forKey: address) ?? [] { waiter.resume() }
+    }
     while let (session, bytes) = pending(address).first(where: {
       rejected[address]?.contains($0.key) != true
     }) {
