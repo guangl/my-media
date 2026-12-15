@@ -285,6 +285,23 @@ async fn run(
     }
     let plan = Arc::new(plan);
     let protected = verify(pool, plan.clone()).await?;
+    if plan.action == Action::Move {
+        // A missing or held catalog entry still owns its path. Reject the
+        // batch before moving any sidecars, even if the file is absent.
+        let occupied = sql_query(
+            "SELECT EXISTS(SELECT FROM mymedia.catalog c
+              JOIN jsonb_array_elements($2::jsonb) f ON c.path=f->>'target'
+              WHERE c.library_id=$1::uuid AND NOT c.removed AND f->>'item' IS NOT NULL)::text data",
+        )
+        .bind::<Text, _>(id)
+        .bind::<Text, _>(json!(plan.files).to_string())
+        .get_result::<Data>(&mut db::connection(pool).await?)
+        .await
+        .map_err(offline)?;
+        if occupied.data == "true" {
+            return Err(invalid("目标路径仍有媒体条目，请先核对并重新扫描"));
+        }
+    }
     for f in &plan.files {
         // Probe the connection holding the transaction lock, not a replacement
         // from the pool. Recovery may already have retired this operation.
@@ -317,6 +334,14 @@ async fn run(
             c.transaction::<_,diesel::result::Error,_>(async |conn|{
                let fp=sql_query("SELECT fingerprint data FROM mymedia.catalog WHERE library_id=$1::uuid AND path=$2 AND NOT removed FOR UPDATE")
                 .bind::<Text,_>(id).bind::<Text,_>(&old).get_result::<Data>(conn).await?.data;
+               // Undoing a scanned copy/link leaves a removed row. Preserve
+               // its ID and history but release its unique path transactionally.
+               sql_query("WITH retired AS (
+                     UPDATE mymedia.catalog SET path=path||'/.mymedia-removed-'||id::text,revision=revision+1
+                     WHERE library_id=$1::uuid AND path=$2 AND removed RETURNING id,path
+                  ) UPDATE mymedia.media_file f SET path=r.path FROM retired r,mymedia.edition e
+                    WHERE e.media_id=r.id AND f.edition_id=e.id AND f.path=$2")
+                .bind::<Text,_>(id).bind::<Text,_>(&new).execute(conn).await?;
                let count=sql_query(include_str!("../scanner/relocate.sql"))
                   .bind::<Text,_>(id).bind::<Text,_>(&old).bind::<Text,_>(&new).bind::<Text,_>(&fp).execute(conn).await?;
                if count!=1{return Err(diesel::result::Error::RollbackTransaction)}
