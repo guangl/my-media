@@ -1,5 +1,5 @@
-//! Select the longest playable Blu-ray playlist. PlayItems identify whole
-//! transport streams; seamless branches may carry a different clip per angle.
+//! Select the longest playable Blu-ray playlist. Map PlayItem timestamps
+//! through the selected angle’s own CLPI before constructing byte ranges.
 use super::{Image, Layout, Title, bluray_number};
 use std::collections::BTreeMap;
 
@@ -18,14 +18,34 @@ fn count(data: &[u8], offset: usize) -> Option<usize> {
 struct Playlist<'a> {
     duration: u64,
     angles: u32,
-    clips: Vec<Vec<&'a Layout>>,
+    clips: Vec<Vec<Clip<'a>>>,
 }
 
-fn clip<'a>(item: &[u8], files: &'a BTreeMap<String, Layout>) -> Option<&'a Layout> {
+struct Clip<'a> {
+    layout: &'a Layout,
+    name: String,
+    stc: u8,
+    start: u32,
+    end: u32,
+}
+
+fn clip<'a>(
+    item: &[u8],
+    files: &'a BTreeMap<String, Layout>,
+    start: u32,
+    end: u32,
+) -> Option<Clip<'a>> {
     if item.get(5..9)? != b"M2TS" || !item[..5].iter().all(u8::is_ascii_digit) {
         return None;
     }
-    files.get(&format!("{}.M2TS", std::str::from_utf8(&item[..5]).ok()?))
+    let id = std::str::from_utf8(&item[..5]).ok()?;
+    Some(Clip {
+        layout: files.get(&format!("{id}.M2TS"))?,
+        name: format!("{id}.CLPI"),
+        stc: *item.get(9)?,
+        start,
+        end,
+    })
 }
 
 fn parse<'a>(data: &[u8], files: &'a BTreeMap<String, Layout>) -> Option<Playlist<'a>> {
@@ -51,12 +71,14 @@ fn parse<'a>(data: &[u8], files: &'a BTreeMap<String, Layout>) -> Option<Playlis
         if len < 32 {
             return None;
         }
-        let ticks = integer(item, 16)?.checked_sub(integer(item, 12)?)?;
+        let start_tick = integer(item, 12)?;
+        let end_tick = integer(item, 16)?;
+        let ticks = end_tick.checked_sub(start_tick)?;
         if ticks == 0 {
             return None;
         }
         duration += u64::from(ticks);
-        let mut choices = vec![clip(item, files)?];
+        let mut choices = vec![clip(item, files, start_tick, end_tick)?];
         if item[10] & 16 != 0 {
             let n = *item.get(32)?;
             if !(2..=9).contains(&n) {
@@ -64,7 +86,12 @@ fn parse<'a>(data: &[u8], files: &'a BTreeMap<String, Layout>) -> Option<Playlis
             }
             for i in 0..usize::from(n - 1) {
                 let start = 34 + 10 * i;
-                choices.push(clip(item.get(start..start + 10)?, files)?);
+                choices.push(clip(
+                    item.get(start..start + 10)?,
+                    files,
+                    start_tick,
+                    end_tick,
+                )?);
             }
             angles = Some(angles.unwrap_or(9u32).min(u32::from(n)));
         }
@@ -77,29 +104,14 @@ fn parse<'a>(data: &[u8], files: &'a BTreeMap<String, Layout>) -> Option<Playlis
     })
 }
 
-impl Playlist<'_> {
-    fn layout(&self, angle: u32) -> Option<Layout> {
-        if angle > self.angles {
-            return None;
-        }
-        let mut layout = Layout::default();
-        for choices in &self.clips {
-            layout.append(if choices.len() == 1 {
-                choices[0]
-            } else {
-                *choices.get(angle.checked_sub(1)? as usize)?
-            })?;
-        }
-        Some(layout)
-    }
-}
-
 pub(super) fn select(
     image: &mut Image,
     files: BTreeMap<String, Layout>,
     lists: BTreeMap<String, Layout>,
+    info: BTreeMap<String, Layout>,
     angle: u32,
 ) -> Option<Title> {
+    let has_lists = lists.keys().any(|name| name.ends_with(".MPLS"));
     let mut best: Option<Playlist<'_>> = None;
     let mut budget = 8 << 20;
     for (name, list) in lists
@@ -118,18 +130,38 @@ pub(super) fn select(
             && best
                 .as_ref()
                 .is_none_or(|prev| candidate.duration > prev.duration)
-            && (1..=candidate.angles).all(|choice| candidate.layout(choice).is_some())
         {
             best = Some(candidate);
         }
     }
     if let Some(best) = best {
+        if !(1..=best.angles).contains(&angle) {
+            return None;
+        }
+        let mut layout = Layout::default();
+        let mut remaining = 16u64 << 20;
+        for choices in best.clips {
+            let index = if choices.len() == 1 {
+                0
+            } else {
+                angle as usize - 1
+            };
+            let clip = choices.get(index)?;
+            // Legacy images can contain only a zero-based, whole-file playlist.
+            if info.is_empty() && clip.start == 0 {
+                layout.append(clip.layout)?;
+                continue;
+            }
+            let entry = info.get(&clip.name)?;
+            remaining = remaining.checked_sub(entry.length)?;
+            layout.append(&clip.trim(&entry.read(image)?)?)?;
+        }
         return Some(Title {
-            layout: best.layout(angle)?,
+            layout,
             angles: best.angles,
         });
     }
-    if angle != 1 {
+    if angle != 1 || has_lists {
         return None;
     }
     let layout = files
@@ -138,4 +170,98 @@ pub(super) fn select(
         .map(|(_, v)| v)
         .max_by_key(|v| v.length)?;
     Some(Title { layout, angles: 1 })
+}
+
+fn section(data: &[u8], pointer: usize) -> Option<&[u8]> {
+    let offset = integer(data, pointer)? as usize;
+    data.get(offset + 4..)?
+        .get(..integer(data, offset)? as usize)
+}
+
+impl Clip<'_> {
+    fn trim(&self, info: &[u8]) -> Option<Layout> {
+        if !matches!(info.get(..8)?, b"HDMV0100" | b"HDMV0200" | b"HDMV0300") {
+            return None;
+        }
+        let packets = integer(info, 56)?;
+        let sequence = section(info, 8)?;
+        // Only a single continuous time base can be mapped without ambiguity.
+        if u64::from(packets) * 192 != self.layout.length
+            || *sequence.get(1)? != 1
+            || *sequence.get(6)? != 1
+            || *sequence.get(7)? != self.stc
+            || integer(sequence, 2)? != 0
+            || integer(sequence, 10)? != 0
+        {
+            return None;
+        }
+        let first = integer(sequence, 14)?;
+        let last = integer(sequence, 18)?;
+        if self.start < first || self.end > last {
+            return None;
+        }
+        if self.start == first && self.end == last {
+            return Some(self.layout.clone());
+        }
+        let cpi = section(info, 16)?;
+        if cpi.get(1)? & 15 != 1 {
+            return None;
+        }
+        let map = cpi.get(2..)?;
+        let headers = map.get(2..2 + usize::from(*map.get(1)?) * 12)?;
+        let video = headers
+            .as_chunks::<12>()
+            .0
+            .iter()
+            .find(|h| h[..2] == [0x10, 0x11])?;
+        let n = (integer(video, 2)? >> 2 & 0xffff) as usize;
+        let m = (integer(video, 4)? & 0x3ffff) as usize;
+        let table = map.get(integer(video, 8)? as usize..)?;
+        let fine_start = integer(table, 0)? as usize;
+        if n == 0 || fine_start < 4 + n * 8 {
+            return None;
+        }
+        let coarse = table.get(4..4 + n * 8)?;
+        let fine = table.get(fine_start..fine_start + m * 4)?;
+        let mut start = (self.start == first).then_some(0);
+        let mut end = (self.end == last).then_some(packets);
+        let mut previous = None;
+        let mut index = 0;
+        for (i, row) in coarse.as_chunks::<8>().0.iter().enumerate() {
+            let head = integer(row, 0)?;
+            if head as usize >> 14 != index {
+                return None;
+            }
+            let next = if let Some(next) = coarse.get((i + 1) * 8..).filter(|s| !s.is_empty()) {
+                integer(next, 0)? as usize >> 14
+            } else {
+                m
+            };
+            if next <= index || next > m {
+                return None;
+            }
+            let base = integer(row, 4)? & !0x1ffff;
+            for point in fine[index * 4..next * 4].as_chunks::<4>().0 {
+                let value = integer(point, 0)?;
+                // CPI stores 45 kHz timestamps without the low eight bits.
+                let ticks = ((head & 0x3ffe) << 18) | ((value >> 17 & 0x7ff) << 8);
+                let packet = base | (value & 0x1ffff);
+                if packet >= packets || previous.is_some_and(|(t, p)| ticks <= t || packet <= p) {
+                    return None;
+                }
+                previous = Some((ticks, packet));
+                if self.start & !255 == ticks {
+                    start.get_or_insert(packet);
+                }
+                if self.end & !255 == ticks {
+                    end.get_or_insert(packet);
+                }
+            }
+            index = next;
+        }
+        self.layout.range(
+            u64::from(start?) * 192,
+            u64::from(end?.checked_sub(start?)?) * 192,
+        )
+    }
 }

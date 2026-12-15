@@ -92,14 +92,19 @@ impl Image {
                     continue;
                 };
                 let name = name.trim_end_matches(";1").to_ascii_uppercase();
-                if folders && !matches!(name.as_str(), "BDMV" | "STREAM" | "VIDEO_TS" | "PLAYLIST")
+                if folders
+                    && !matches!(
+                        name.as_str(),
+                        "BDMV" | "STREAM" | "VIDEO_TS" | "PLAYLIST" | "CLIPINF"
+                    )
                 {
                     continue;
                 }
                 if !folders
                     && !(name.ends_with(".M2TS")
                         || name.ends_with(".VOB")
-                        || name.ends_with(".MPLS"))
+                        || name.ends_with(".MPLS")
+                        || name.ends_with(".CLPI"))
                 {
                     continue;
                 }
@@ -131,11 +136,15 @@ impl Image {
         if let Some(bdmv) = folders.get("BDMV") {
             let dirs = self.entries(bdmv, true)?;
             let files = self.entries(dirs.get("STREAM")?, false)?;
-            let lists = dirs
-                .get("PLAYLIST")
-                .and_then(|dir| self.entries(dir, false))
-                .unwrap_or_default();
-            return playlist::select(self, files, lists, angle);
+            let lists = match dirs.get("PLAYLIST") {
+                Some(dir) => self.entries(dir, false)?,
+                None => BTreeMap::new(),
+            };
+            let info = match dirs.get("CLIPINF") {
+                Some(dir) => self.entries(dir, false)?,
+                None => BTreeMap::new(),
+            };
+            return playlist::select(self, files, lists, info, angle);
         }
         dvd_title(self.entries(folders.get("VIDEO_TS")?, false)?, angle)
     }

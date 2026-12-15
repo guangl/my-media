@@ -104,6 +104,14 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
                 run(dry, 400)
                 assert not list(escaped.iterdir()) and src.read_bytes() == b"test"
                 trap.unlink()
+                # A different real directory at the same path must also fail.
+                trap.mkdir()
+                changed_dir = call(intent)
+                trap.rename(folder / "previous")
+                trap.mkdir()
+                run(changed_dir, 400)
+                assert src.read_bytes() == b"test" and not list(trap.iterdir())
+                trap.rmdir()
                 malformed = src.parent / "Subs"
                 malformed.mkdir()
                 track = malformed / (src.stem + ".en.ass")
@@ -177,6 +185,18 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
                 if action == "copy":
                     assert not target.samefile(src)
                     call(intent, expected=400)
+                if action == "move":
+                    # Existing successful moves must remain reversible across
+                    # an upgrade. Only the fresh preview may bind a directory.
+                    modern = call({}, "/undo/" + plan["token"])
+                    assert all(f["destination_dir"] for f in modern["files"])
+                    db.execute(
+                        """UPDATE mymedia.file_plan
+                        SET completed=(SELECT jsonb_agg(f - 'destination_dir')
+                                       FROM jsonb_array_elements(completed) f)
+                        WHERE id=%s""",
+                        (plan["token"],),
+                    )
                 undo = call({}, "/undo/" + plan["token"])
                 assert run(undo)["completed"] == 3
                 assert (
@@ -366,32 +386,81 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
 
         endpoint = api.base + "/manage/files/" + group
         item = check_request(clip)
-        abandoned = call(
-            dict(
-                action="delete",
-                scope="version",
-                items=[dict(id=item["item"], revision=item["revision"])],
-            )
-        )["token"]
+        # Simulate recovery claiming an interrupted batch just after its first
+        # journal append. The old worker cannot finish the batch or overwrite
+        # the interrupted status even if its own connection remains usable.
+        sidecar = clip.with_suffix(".nfo")
+        sidecar.write_text("test")
+        action = dict(action="delete", scope="version",
+                      items=[dict(id=item["item"], revision=item["revision"])])
+        interrupted = call(action)
+        assert len(interrupted["files"]) == 2
+        db.execute("""
+            CREATE FUNCTION mymedia.interrupt_batch() RETURNS trigger AS $$
+            BEGIN
+              NEW.status := 'interrupted';
+              NEW.message := 'verify manually';
+              RETURN NEW;
+            END;
+            $$ LANGUAGE plpgsql;
+            CREATE TRIGGER interrupt_batch BEFORE UPDATE OF completed
+            ON mymedia.file_plan FOR EACH ROW EXECUTE FUNCTION mymedia.interrupt_batch();
+        """)
+        try:
+            run(interrupted, 400)
+        finally:
+            db.execute("DROP TRIGGER interrupt_batch ON mymedia.file_plan; DROP FUNCTION mymedia.interrupt_batch()")
+        assert not sidecar.exists() and clip.is_file()
+        assert db.execute(
+            "SELECT status,message,jsonb_array_length(completed) FROM mymedia.file_plan WHERE id=%s",
+            (interrupted["token"],)
+        ).fetchone() == ("interrupted", "verify manually", 1)
+        run(interrupted, 400)
+        assert clip.is_file()
+        print("interrupted batch OK")
+        abandoned = call(action)
+        move_folder = area / "interrupted_move"
+        move_folder.mkdir()
+        source = move_folder / "Shift.S01E01.mp4"
+        source.write_bytes(b"original")
+        second = api(
+            "CreateLibrary",
+            dict(name="移动中断", roots=[str(move_folder)], kind="series", language="zh-CN"),
+        )["id"]
+        wait_for(api, "completed", api("ManageTask", dict(action="scan", id=second))["id"])
+        endpoint = api.base + "/manage/files/" + second
+        row = api("Catalog", dict(libraryId=second))["items"][0]
+        move_plan = call(dict(action="move", scope="version",
+                              items=[dict(id=row["id"], revision=int(row["revision"]))]))
+        destination = Path(move_plan["files"][0]["target"])
 
-    # Reproduce a crash after unlink and before the journal append.
-    assert (
-        db.execute(
-            "UPDATE mymedia.file_plan SET status='running' WHERE id=%s AND status='preview'",
-            (abandoned,),
-        ).rowcount
-        == 1
-    )
+    # Simulate two abandoned operations after unlink but before journaling.
+    tokens = [plan["token"] for plan in (abandoned, move_plan)]
+    assert db.execute(
+        "UPDATE mymedia.file_plan SET status='running' WHERE id=ANY(%s::uuid[]) AND status='preview'",
+        (tokens,),
+    ).rowcount == 2
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    destination.hardlink_to(source)
+    source.unlink()
+    source.write_bytes(b"replacement")
     clip.unlink()
     clip.write_bytes(b"new version")
-    with server(root, 1):
+    with server(root, 1) as api:
         for _ in range(350):
             if db.execute(
-                "SELECT status FROM mymedia.file_plan WHERE id=%s", (abandoned,)
-            ).fetchone() == ("interrupted",):
+                "SELECT count(*) FROM mymedia.file_plan WHERE id=ANY(%s::uuid[]) AND status='interrupted'",
+                (tokens,),
+            ).fetchone() == (2,):
                 break
             time.sleep(0.1)
         else:
-            raise AssertionError("abandoned plan not recovered")
+            raise AssertionError("abandoned plans not recovered")
+        for lib, plan in ((group, abandoned), (second, move_plan)):
+            endpoint = api.base + "/manage/files/" + lib
+            run(plan, 400)
+            call({}, "/undo/" + plan["token"], 400)
         assert other.is_file() and clip.read_bytes() == b"new version"
-        print("recovery OK")
+        assert destination.read_bytes() == b"original"
+        assert source.read_bytes() == b"replacement"
+        print("move and delete recovery OK")

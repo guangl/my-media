@@ -132,11 +132,15 @@ pub(super) fn title(image: &mut Image, angle: u32) -> Option<Title> {
     if let Some(bdmv) = root.get("BDMV") {
         let dirs = disc.entries(*bdmv, true)?;
         let files = disc.files(*dirs.get("STREAM")?)?;
-        let lists = dirs
-            .get("PLAYLIST")
-            .and_then(|id| disc.files(*id))
-            .unwrap_or_default();
-        return playlist::select(disc.image, files, lists, angle);
+        let lists = match dirs.get("PLAYLIST") {
+            Some(dir) => disc.files(*dir)?,
+            None => BTreeMap::new(),
+        };
+        let info = match dirs.get("CLIPINF") {
+            Some(dir) => disc.files(*dir)?,
+            None => BTreeMap::new(),
+        };
+        return playlist::select(disc.image, files, lists, info, angle);
     }
     dvd_title(disc.files(*root.get("VIDEO_TS")?)?, angle)
 }
@@ -219,11 +223,15 @@ impl Disc<'_> {
                 continue;
             };
             let wanted = if folders {
-                matches!(name.as_str(), "BDMV" | "STREAM" | "VIDEO_TS" | "PLAYLIST")
+                matches!(
+                    name.as_str(),
+                    "BDMV" | "STREAM" | "VIDEO_TS" | "PLAYLIST" | "CLIPINF"
+                )
             } else {
                 bluray_number(&name).is_some()
                     || dvd_number(&name).is_some()
                     || name.ends_with(".MPLS")
+                    || name.ends_with(".CLPI")
             };
             if wanted
                 && (files.len() >= 4096 || files.insert(name, reference(entry, 20)?).is_some())

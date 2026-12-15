@@ -7,7 +7,7 @@ use diesel::{
     sql_query,
     sql_types::{Nullable, Text},
 };
-use diesel_async::{AsyncConnection, RunQueryDsl};
+use diesel_async::{AsyncConnection, AsyncPgConnection, RunQueryDsl};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{path::PathBuf, sync::Arc};
@@ -68,6 +68,9 @@ struct File {
     stamp: String,
     bytes: u64,
     links: u64,
+    // Include the closest existing destination directory in the confirmation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    destination_dir: Option<(PathBuf, u64, u64)>,
 }
 #[derive(Serialize, Deserialize, PartialEq)]
 struct Plan {
@@ -168,7 +171,23 @@ pub(crate) async fn undo(pool: &db::Db, id: &str, original: String) -> Result<Va
  AND status='done' AND undo_of IS NULL AND manifest->>'action'<>'delete' AND NOT EXISTS (
  SELECT FROM mymedia.file_plan WHERE undo_of=$2::uuid AND status IN ('done','running'))")
  .bind::<Text,_>(id).bind::<Text,_>(&original).get_result::<Data>(&mut db::connection(pool).await?).await.map_err(|_|stale())?;
-    let plan = serde_json::from_str(&row.data).map_err(offline)?;
+    let mut plan: Plan = serde_json::from_str(&row.data).map_err(offline)?;
+    // Older completed moves predate directory identity checks. Only a new
+    // preview may establish their destination, never a pending confirmation.
+    if plan.action == Action::Move {
+        plan = tokio::task::spawn_blocking(move || {
+            for f in &mut plan.files {
+                if f.destination_dir.is_none() {
+                    f.destination_dir = Some(disk::destination_dir(
+                        f.target.as_deref().ok_or_else(stale)?,
+                    )?);
+                }
+            }
+            Ok::<Plan, connectrpc::ConnectError>(plan)
+        })
+        .await
+        .map_err(offline)??;
+    }
     save(pool, id, plan, json!({}), Some(original)).await
 }
 pub(crate) async fn history(c: &mut db::Conn, id: &str) -> Result<Value> {
@@ -199,7 +218,7 @@ pub(crate) async fn execute(pool: &db::Db, id: String, r: Confirm) -> Result<Val
                 if locked.data != "true" {
                     return Err(diesel::result::Error::RollbackTransaction);
                 }
-                Ok(claim_and_run(&pool, id, r).await)
+                Ok(claim_and_run(&pool, conn, id, r).await)
             })
             .await
             .map_err(|_| invalid("另有文件操作正在执行"))?
@@ -219,7 +238,12 @@ pub(crate) async fn recover(pool: &db::Db) -> Result<()> {
       .execute(&mut c).await.map_err(offline)?;
     Ok(())
 }
-async fn claim_and_run(pool: &db::Db, id: String, r: Confirm) -> Result<Value> {
+async fn claim_and_run(
+    pool: &db::Db,
+    lease: &mut AsyncPgConnection,
+    id: String,
+    r: Confirm,
+) -> Result<Value> {
     let row=db::connection(pool).await?.transaction::<_,diesel::result::Error,_>(async |conn|{
       sql_query("SELECT pg_advisory_xact_lock(484917303)").execute(conn).await?;
       sql_query("SELECT id FROM mymedia.library WHERE id=$1::uuid FOR UPDATE").bind::<Text,_>(&id).execute(conn).await?;
@@ -233,19 +257,28 @@ async fn claim_and_run(pool: &db::Db, id: String, r: Confirm) -> Result<Value> {
  .bind::<Text,_>(&r.token).bind::<Text,_>(&id).bind::<Text,_>(r.confirm)
  .get_result::<Data>(conn).await
    }).await.map_err(|_|stale())?;
-    let outcome = run(pool, &id, &r.token, &row.data).await;
+    let outcome = run(pool, lease, &id, &r.token, &row.data).await;
     let (status, message) = match &outcome {
         Ok(_) => ("done", String::new()),
         Err(e) => ("stopped", e.to_string()),
     };
-    sql_query("WITH changed AS (UPDATE mymedia.file_plan SET status=$2,message=$3,updated=now() WHERE id=$1::uuid RETURNING library_id)
+    let finished = sql_query("WITH changed AS (UPDATE mymedia.file_plan SET status=$2,message=$3,updated=now() WHERE id=$1::uuid AND status='running' RETURNING library_id)
     UPDATE mymedia.library SET dirty_at=now() WHERE id IN (SELECT library_id FROM changed) AND NOT retired")
     .bind::<Text,_>(&r.token).bind::<Text,_>(status).bind::<Text,_>(message)
     .execute(&mut db::connection(pool).await?).await.map_err(offline)?;
+    if finished != 1 {
+        return Err(invalid("文件操作已中断，请核实磁盘状态后重新预览"));
+    }
     outcome
 }
 
-async fn run(pool: &db::Db, id: &str, token: &str, data: &str) -> Result<Value> {
+async fn run(
+    pool: &db::Db,
+    lease: &mut AsyncPgConnection,
+    id: &str,
+    token: &str,
+    data: &str,
+) -> Result<Value> {
     let (plan, intent, undo): (Plan, Value, Option<String>) =
         serde_json::from_str(data).map_err(offline)?;
     if undo.is_none()
@@ -256,13 +289,25 @@ async fn run(pool: &db::Db, id: &str, token: &str, data: &str) -> Result<Value> 
     let plan = Arc::new(plan);
     let protected = verify(pool, plan.clone()).await?;
     for f in &plan.files {
+        // Probe the connection holding the transaction lock, not a replacement
+        // from the pool. Recovery may already have retired this operation.
+        sql_query(
+            "SELECT id::text data FROM mymedia.file_plan WHERE id=$1::uuid AND status='running'",
+        )
+        .bind::<Text, _>(token)
+        .get_result::<Data>(&mut *lease)
+        .await
+        .map_err(offline)?;
         let (p, item, list) = (plan.clone(), f.clone(), protected.clone());
         let result = tokio::task::spawn_blocking(move || disk::apply(&p, &item, &list))
             .await
             .map_err(offline)??;
         let mut c = db::connection(pool).await?;
-        sql_query("UPDATE mymedia.file_plan SET completed=completed||jsonb_build_array($2::jsonb),updated=now() WHERE id=$1::uuid AND status='running'")
+        let recorded = sql_query("UPDATE mymedia.file_plan SET completed=completed||jsonb_build_array($2::jsonb),updated=now() WHERE id=$1::uuid AND status='running'")
       .bind::<Text,_>(token).bind::<Text,_>(json!(result).to_string()).execute(&mut c).await.map_err(offline)?;
+        if recorded != 1 {
+            return Err(invalid("文件操作已中断，请核实磁盘状态后重新预览"));
+        }
         if f.item.is_some() && plan.action == Action::Move {
             let old = f.path.to_string_lossy().into_owned();
             let new = result.path.to_string_lossy().into_owned();

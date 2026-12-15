@@ -193,6 +193,19 @@ fn related(item: &Item) -> Result<Vec<PathBuf>> {
     Ok(files)
 }
 
+// If a destination mount vanishes, its path may still be writable on
+// the underlying volume. Never silently redirect a confirmed operation.
+pub(super) fn destination_dir(dest: &Path) -> Result<(PathBuf, u64, u64)> {
+    for dir in dest.ancestors().skip(1) {
+        match dir.symlink_metadata() {
+            Ok(m) if m.is_dir() => return Ok((dir.to_owned(), m.dev(), m.ino())),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            _ => return Err(changed()),
+        }
+    }
+    Err(changed())
+}
+
 pub(super) fn plan(items: Vec<Item>, action: Action, root: usize) -> Result<Vec<File>> {
     let mut out = vec![];
     let mut used = HashSet::new();
@@ -246,6 +259,7 @@ pub(super) fn plan(items: Vec<Item>, action: Action, root: usize) -> Result<Vec<
                     None
                 },
                 path,
+                destination_dir: target.as_deref().map(destination_dir).transpose()?,
                 target,
                 bytes: m.len(),
                 links: m.nlink(),
@@ -274,6 +288,11 @@ pub(super) fn check(file: &File, roots: &[String], protected: &[PathBuf]) -> Res
         return Err(invalid("文件正在使用或受下载器保护"));
     }
     if let Some(dest) = &file.target {
+        let (anchor, dev, ino) = file.destination_dir.as_ref().ok_or_else(changed)?;
+        let meta = anchor.symlink_metadata().map_err(failed)?;
+        if !dest.starts_with(anchor) || !meta.is_dir() || (meta.dev(), meta.ino()) != (*dev, *ino) {
+            return Err(changed());
+        }
         let root = roots
             .iter()
             .find(|r| dest.starts_with(r) && library::check_root(r).is_some())
@@ -288,7 +307,10 @@ pub(super) fn check(file: &File, roots: &[String], protected: &[PathBuf]) -> Res
             };
             dir.push(name);
             match dir.symlink_metadata() {
-                Ok(m) if m.is_dir() && dir != *dest => {}
+                Ok(m)
+                    if m.is_dir()
+                        && dir != *dest
+                        && (!dir.starts_with(anchor) || m.dev() == *dev) => {}
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
                 _ => return Err(invalid("目标已存在或路径异常")),
             }
@@ -323,10 +345,14 @@ pub(super) fn apply(plan: &Plan, file: &File, protected: &[PathBuf]) -> Result<F
                     return Err(changed());
                 }
                 output.as_file().sync_all().map_err(failed)?;
+                check(file, &plan.roots, protected)?;
                 output.persist_noclobber(dest).map_err(failed)?;
             }
             Action::Link | Action::Move => {
                 let before = regular(&file.path)?;
+                if scanner::version(&before) != file.stamp {
+                    return Err(changed());
+                }
                 fs::hard_link(&file.path, dest).map_err(failed)?;
                 let after = regular(dest)?;
                 if (before.dev(), before.ino()) != (after.dev(), after.ino()) {
@@ -346,6 +372,7 @@ pub(super) fn apply(plan: &Plan, file: &File, protected: &[PathBuf]) -> Result<F
         result.stamp = scanner::version(&meta);
         result.links = meta.nlink();
         result.target = (plan.action == Action::Move).then(|| file.path.clone());
+        result.destination_dir = result.target.as_deref().map(destination_dir).transpose()?;
     } else if plan.action == Action::Delete {
         fs::remove_file(&file.path).map_err(failed)?;
     } else {

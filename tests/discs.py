@@ -11,7 +11,7 @@ import psycopg
 from harness import server, url, wait_for
 
 
-def iso(video, dvd, *, playlist=False):
+def iso(video, dvd, *, playlist=False, trim=None):
     """Minimal synthetic ISO 9660 tree, including directory records in both byte orders."""
     def record(name, block, size=2048, folder=True):
         data = bytearray(34 + len(name) - len(name) % 2)
@@ -24,7 +24,7 @@ def iso(video, dvd, *, playlist=False):
         data[33:33 + len(name)] = name
         return data
 
-    image = bytearray(24 * 2048)
+    image = bytearray((26 if trim else 24) * 2048)
     descriptor = memoryview(image)[16 * 2048:17 * 2048]
     descriptor[:7] = b"\x01CD001\x01"
     descriptor[128:132] = b"\x00\x08\x08\x00"
@@ -34,6 +34,36 @@ def iso(video, dvd, *, playlist=False):
         middle = (len(video) // 4096) * 2048
         entries.append(record(b"VTS_01_1.VOB;1", 24, middle, False)
                        + record(b"VTS_01_2.VOB;1", 24 + middle // 2048, len(video)-middle, False))
+    elif trim:
+        # Place 32 unwanted M2TS packets on each side of a decodable feature.
+        assert len(video) % 192 == 0
+        video = bytes(6144) + video + bytes(6144)
+        packets = len(video) // 192
+        item = bytearray(32)
+        item[:9] = b"00001M2TS"
+        start, end = 540123, 720123
+        struct.pack_into(">II", item, 12, start, end if trim != "missing" else end + 256)
+        section = struct.pack(">2xH2xH", 1, len(item)) + item
+        mpls = b"MPLS0200" + struct.pack(">I28xI", 40, len(section)) + section
+
+        info = bytearray(256)
+        info[:8] = b"HDMV0200"
+        struct.pack_into(">I4xI", info, 8, 128, 160)
+        struct.pack_into(">I", info, 56, packets)
+        struct.pack_into(">IxB4xB7xII", info, 128, 22, 1, 1, 450000, 810000)
+        points = [(start, 32), (end, packets - 32 if trim != "outside" else packets)]
+        header = struct.pack(">H", 0x1011) + ((1 << 34) | (1 << 18) | 2).to_bytes(6, "big")
+        cpi = struct.pack(">HH", 1, 1) + header + struct.pack(">I", 14)
+        cpi += struct.pack(">III", 12, start >> 18, 32)
+        for time, packet in points:
+            cpi += struct.pack(">I", ((time >> 8 & 2047) << 17) | packet)
+        struct.pack_into(">I", info, 160, len(cpi))
+        info[164:164 + len(cpi)] = cpi
+        entries.append(record(b"STREAM", 21) + record(b"PLAYLIST", 22) + record(b"CLIPINF", 23))
+        entries.append(record(b"00001.M2TS;1", 26, len(video), False))
+        entries.append(record(b"00001.MPLS;1", 24, len(mpls), False))
+        entries.append(record(b"00001.CLPI;1", 25, len(info), False))
+        entries.extend((mpls, info))
     elif playlist:
         # Split at an M2TS packet boundary. Store the second angle between
         # the primary clip and the shared ending so range reads cross a gap.
@@ -168,6 +198,11 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
         pure.write_bytes(udf(video, directory == dvd))
         fixtures[pure] = video
         if directory == bluray:
+            trimmed = area / "Trimmed.iso"
+            trimmed.write_bytes(iso(video, False, trim="aligned"))
+            fixtures[trimmed] = video
+            for fault in ("missing", "outside"):
+                (area / f"{fault}-point.iso").write_bytes(iso(video, False, trim=fault))
             branch = area / "Angles.iso"
             branch.write_bytes(iso(video, False, playlist=True))
             fixtures[branch] = video
@@ -188,7 +223,7 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
         wait_for(api, "completed")
         rows = {Path(path): (identifier, series, episode, problem) for path, identifier, series, episode, problem in
                 db.execute("SELECT path,id::text,series,episode,problem FROM mymedia.catalog WHERE library_id=%s", (library,))}
-        for invalid in ["broken.iso", "overlap.iso", "outside.iso"]:
+        for invalid in ["missing-point.iso", "outside-point.iso", "broken.iso", "overlap.iso", "outside.iso"]:
             assert rows[area / invalid][3], rows
         for directory, name in [(bluray, "Feature"), (dvd, "Cinema")]:
             assert sorted((v[1], v[2]) for p,v in rows.items() if p.parent == directory) == [(name, "1"), (name, "2")], rows
@@ -212,7 +247,7 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
                 api("Playback", dict(itemId=identifier, player="mpv", discAngle=3), 400)
             else:
                 assert session["discAngles"] == 1
-            if image.name in ("BluRay.iso", "BluRayUDF.iso", "Angles.iso", "Metadata.iso"):
+            if image.name in ("Trimmed.iso", "BluRay.iso", "BluRayUDF.iso", "Angles.iso", "Metadata.iso"):
                 apple = api("Playback", dict(itemId=identifier, player="apple"))
                 assert apple["mode"] == "remux"
                 playlist = api.base + apple["url"]

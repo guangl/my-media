@@ -247,7 +247,7 @@ pub async fn start(pool: &db::Db, r: PlaybackRequest, client: String) -> Result<
         Some(
             discs::title(&path, r.disc_angle)
                 .await
-                .ok_or_else(|| invalid("无法识别原盘主视频或所选角度"))?,
+                .ok_or_else(|| invalid("无法识别原盘主视频、所选角度或蓝光剪辑边界"))?,
         )
     } else {
         None
