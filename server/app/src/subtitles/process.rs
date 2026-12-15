@@ -145,12 +145,8 @@ async fn produce(pool: &db::Db, t: &Task) -> Work<(String, String)> {
             else {
                 continue;
             };
-            if !suffix.to_lowercase().split(['.', '-', '_']).any(|s| {
-                matches!(
-                    s,
-                    "en" | "eng" | "ja" | "jpn" | "ko" | "kor" | "fr" | "de" | "es" | "ru"
-                )
-            }) || !sidecar.canonicalize().is_ok_and(|p| p == sidecar)
+            if scanner::captions::chinese(suffix) != "no"
+                || !sidecar.canonicalize().is_ok_and(|p| p == sidecar)
             {
                 continue;
             }

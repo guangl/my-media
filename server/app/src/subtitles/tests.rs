@@ -1,4 +1,23 @@
 use super::srt::{align, parse, render};
+use crate::scanner::captions::chinese;
+
+#[test]
+fn classifies_bilingual_and_decorated_sidecars_before_translation() {
+    for suffix in [
+        ".ENG.[繁體中文].ass",
+        ".中日双语.jpn.srt",
+        ".cmn.vtt",
+        ".yue.srt",
+    ] {
+        assert_eq!(chinese(suffix), "yes", "{suffix}");
+    }
+    for suffix in [".[Eng].srt", ".(fra).forced.ass", ".deu.srt", ".SPA.vtt"] {
+        assert_eq!(chinese(suffix), "no", "{suffix}");
+    }
+    for suffix in [".srt", ".commentary.ass", ".englishdub.srt", ".unknown.vtt"] {
+        assert_eq!(chinese(suffix), "unknown", "{suffix}");
+    }
+}
 
 #[test]
 fn validates_srt_and_resists_ambiguous_shifts() {

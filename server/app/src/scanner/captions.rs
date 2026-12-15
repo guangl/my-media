@@ -31,7 +31,9 @@ pub(crate) fn belongs_to_sibling(path: &Path, longer: &HashSet<String>) -> bool 
         })
 }
 
-fn tag(name: &str) -> &'static str {
+// Classify only the suffix after the matching video stem. Chinese takes
+// precedence over other languages on bilingual tracks.
+pub(crate) fn chinese(name: &str) -> &'static str {
     let name = name.to_ascii_lowercase();
     let mut other = false;
     for word in name.split(|c: char| !c.is_alphanumeric()) {
@@ -39,6 +41,8 @@ fn tag(name: &str) -> &'static str {
             word,
             "zh" | "zho"
                 | "chi"
+                | "cmn"
+                | "yue"
                 | "chs"
                 | "cht"
                 | "sc"
@@ -52,13 +56,38 @@ fn tag(name: &str) -> &'static str {
                 | "繁體"
                 | "中文"
                 | "简中"
+                | "簡中"
                 | "繁中"
+                | "简体中文"
+                | "簡體中文"
+                | "繁体中文"
+                | "繁體中文"
+                | "中英"
+                | "中英双语"
+                | "中英雙語"
+                | "中日"
+                | "中日双语"
+                | "中日雙語"
         ) {
             return "yes";
         }
         other |= matches!(
             word,
-            "en" | "eng" | "ja" | "jpn" | "ko" | "kor" | "fr" | "de" | "es" | "ru"
+            "en" | "eng"
+                | "ja"
+                | "jpn"
+                | "ko"
+                | "kor"
+                | "fr"
+                | "fra"
+                | "fre"
+                | "de"
+                | "deu"
+                | "ger"
+                | "es"
+                | "spa"
+                | "ru"
+                | "rus"
         );
     }
     if other { "no" } else { "unknown" }
@@ -88,7 +117,7 @@ pub(super) fn index(files: &[File], captions: Vec<PathBuf>) -> HashMap<String, &
             let Some(videos) = stems.get(&base.join(&name[..i])) else {
                 continue;
             };
-            let language = tag(&name[i + 1..]);
+            let language = chinese(&name[i + 1..]);
             for video in videos {
                 let status = result.entry((*video).clone()).or_insert("no");
                 if language == "yes" || (*status == "no" && language == "unknown") {

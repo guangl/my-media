@@ -120,10 +120,11 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp, T
     clip = area / "Local.mp4"
     subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=128x80:d=14",
                     "-f", "lavfi", "-i", "sine=duration=14", "-c:v", "libx264", "-c:a", "aac", str(clip)], check=True)
-    for title in ["Mirror", "Foreign", "Hard", "Unknown", "Failure", "Collision"]:
+    for title in ["Mirror", "Foreign", "Hard", "Unknown", "Failure", "Collision", "Bilingual"]:
         shutil.copyfile(clip, area / (title + ".mp4"))
     (inbox / "Local.mp4.zh.srt").write_text(chinese)
-    (area / "Foreign.en.srt").write_text(foreign)
+    (area / "Foreign.[eng].srt").write_text(foreign)
+    (area / "Bilingual.eng.繁體中文.srt").write_text(chinese)
     (area / "Failure.en.srt").write_text(foreign.replace("Hello", "fail"))
     (area / "English.srt").write_text(foreign)
     subprocess.run(["ffmpeg", "-v", "error", "-i", str(clip), "-i", str(area / "English.srt"),
@@ -181,9 +182,11 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp, T
             item = items()[name]
             return manage(dict(all=False, items=[dict(id=item["id"], revision=item["revision"])]), status)
 
+        assert items()["Bilingual"]["chineseSubtitles"] == "track"
+        queue("Bilingual", 400)
         queue("Unknown", 400)
         for name, item in items().items():
-            if name != "Unknown":
+            if name not in ("Unknown", "Bilingual"):
                 api("ChangeItems", dict(libraryId=lib, ids=[item["id"]], revisions=[item["revision"]],
                                         action="captionHard" if name == "Hard" else "captionMissing"))
         queue("Hard", 400)
@@ -206,7 +209,9 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp, T
         print({k: j["detail"] for k, j in jobs.items()})
         assert set(k for k, j in jobs.items() if j["status"] == "failed") == {"Collision", "Failure"}
         assert (area / "Collision.mymedia.zh.srt").read_text() == "preserve"
-        assert (area / "Foreign.en.srt").read_text() == foreign
+        assert (area / "Foreign.[eng].srt").read_text() == foreign
+        assert "字幕翻译" in jobs["Foreign"]["detail"]
+        assert not (area / "Bilingual.mymedia.zh.srt").exists()
         assert "/mirror/Local.mp4.zh.srt" not in requests
         assert not (area / "Failure.mymedia.zh.srt").exists()
         assert items()["Local"]["chineseSubtitles"] == "track"

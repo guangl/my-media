@@ -2,6 +2,7 @@ use super::{Data, Source, kind, string};
 use crate::db::{Result, offline};
 use crate::{System, catalog, db, library, playback, scanner};
 use chrono::{NaiveDate, Utc};
+use connectrpc::ErrorCode;
 use diesel::OptionalExtension;
 use diesel::sql_query;
 use diesel::sql_types::{BigInt, Bool, Integer, Text};
@@ -172,11 +173,16 @@ async fn refresh(pool: &db::Db) -> Result<bool> {
                 )
             }
             Ok(None) => (String::new(), "无唯一匹配，请确认", 1),
-            Err(_) => (j.external_id.clone(), "采集失败，稍后重试", -1),
+            Err(error) if error.code == ErrorCode::DeadlineExceeded => {
+                (j.external_id.clone(), "采集失败，来源响应超时", -1)
+            }
+            Err(_) => (j.external_id.clone(), "采集失败", -1),
         }
     };
     let n = if fresh() {
-        sql_query("UPDATE mymedia.catalog SET external_id=$4,fields=$5::jsonb,note=$6,thumbnail=$7,
+        sql_query("UPDATE mymedia.catalog SET external_id=$4,fields=$5::jsonb,thumbnail=$7,
+        note=CASE WHEN $8>=0 THEN $6 WHEN refresh_failures>=w.retries THEN $6||'，请手动重试'
+                  ELSE $6||'，稍后重试' END,
         claim=NULL,claimed_until=NULL,revision=revision+1,force_refresh=force_refresh AND $8<0,
         refreshed_at=now(),refresh_failures=CASE WHEN $8<0 THEN refresh_failures+1 ELSE 0 END,
         refresh_at=CASE WHEN $8=0 THEN NULL WHEN $8<0 AND refresh_failures>=w.retries THEN NULL

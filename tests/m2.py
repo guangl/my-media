@@ -20,6 +20,7 @@ started = Event()
 calls = []
 downloads = []
 slow = Event()
+unavailable = Event()
 
 
 class Provider(BaseHTTPRequestHandler):
@@ -115,6 +116,9 @@ class Provider(BaseHTTPRequestHandler):
                 "overview": "details",
             }
         else:
+            if unavailable.is_set() and path.path.endswith("/99"):
+                self.send_error(503, "fixture-secret")
+                return
             if slow.is_set() and path.path.endswith("/99"):
                 time.sleep(9)
                 return
@@ -703,24 +707,42 @@ with (
         before = probes(api)
         clip_scan()
         assert probes(api) == before and not items(clip_id)
+        # Use the actual retry timer. A restart must not lose the queued attempt.
+        db.execute("UPDATE mymedia.work_limit SET retries=1, delay=5 WHERE kind='metadata'")
         slow.set()
-        change(items()[0], "match", provider="tmdb", externalId="99")
-        until(
-            lambda: any(
-                "采集失败" in i.get("reason", "") and i["playable"] for i in items()
-            )
-        )
+        target = items()[0]
+        change(target, "match", provider="tmdb", externalId="99")
+
+        def target_row():
+            return next(i for i in items() if i["id"] == target["id"])
+
+        def retry_state():
+            return db.execute(
+                "SELECT status,failures,retry_at IS NOT NULL FROM mymedia.metadata_queue WHERE item_id=%s",
+                (target["id"],),
+            ).fetchone()
+
+        until(lambda: target_row().get("reason") == "采集失败，来源响应超时，稍后重试")
+        assert target_row()["playable"] and retry_state() == ("queued", 1, True)
         slow.clear()
-    db.execute("UPDATE mymedia.catalog SET refresh_at=now() WHERE external_id='99'")
     with server(root, 1, MYMEDIA_FIXTURE_PORT=str(http.server_port)) as api:
-        until(
-            lambda: any(
-                i["state"] == "ready"
-                and i["externalId"] == "99"
-                and i.get("reason") == "已采集"
-                for i in items()
-            )
-        )
+        until(lambda: target_row().get("reason") == "已采集")
+        recovered = target_row()
+        assert recovered["state"] == "ready" and recovered["externalId"] == "99"
+        assert retry_state() == ("done", 0, False)
+
+        # With retries disabled a 503 must not promise a retry or replace valid data.
+        db.execute("UPDATE mymedia.work_limit SET retries=0 WHERE kind='metadata'")
+        unavailable.set()
+        change(recovered, "refresh")
+        until(lambda: target_row().get("reason") == "采集失败，请手动重试")
+        failed = target_row()
+        assert failed["playable"] and failed["fields"] == recovered["fields"]
+        assert retry_state() == ("failed", 1, False)
+        unavailable.clear()
+        change(failed, "refresh")
+        until(lambda: target_row().get("reason") == "已采集")
+        assert retry_state() == ("done", 0, False)
         assert len(items()) == 2
         print(
             "M2 OK: inspection, metadata, refresh, provider race, locks, watch, scope and missing-file protection"

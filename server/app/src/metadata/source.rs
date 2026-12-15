@@ -66,16 +66,24 @@ async fn fetch(request: RequestBuilder) -> Result<Value> {
     serde_json::from_slice(&fetch_bytes(request).await?).map_err(|_| fail())
 }
 
+fn request_error(error: reqwest::Error) -> ConnectError {
+    if error.is_timeout() {
+        ConnectError::deadline_exceeded("元数据来源响应超时")
+    } else {
+        fail()
+    }
+}
+
 async fn fetch_bytes(request: RequestBuilder) -> Result<Vec<u8>> {
     let _permit = NETWORK.acquire().await.map_err(offline)?;
     let mut res = request
         .send()
         .await
-        .map_err(|_| fail())?
+        .map_err(request_error)?
         .error_for_status()
         .map_err(|_| fail())?;
     let mut buf = vec![];
-    while let Some(part) = res.chunk().await.map_err(|_| fail())? {
+    while let Some(part) = res.chunk().await.map_err(request_error)? {
         if buf.len() + part.len() > 8 * 1024 * 1024 {
             return Err(fail());
         }
