@@ -811,3 +811,47 @@ with (
         api("ManageTask",dict(action="scan",id=tmp_id),400)
         assert sample.read_bytes()==source.read_bytes()
         print("Management OK: cover, version guard, hidden series, restore, configuration removal")
+
+        # A low frame rate keeps this 100-minute silent feature small. Two
+        # download sessions submit their offline checkpoints in reverse order.
+        silent = root / "media" / "silent"
+        silent.mkdir()
+        movie = silent / "Silent.2025.mp4"
+        media(["-f", "lavfi", "-i", "color=s=64x64:r=1:d=6000",
+               "-f", "lavfi", "-i", "anullsrc=r=8000:cl=mono:d=6000", "-c:a", "aac",
+               "-c:v", "libx264", "-g", "6", "-threads", "2", str(movie)])
+        silent_lib = api("CreateLibrary", dict(name="静音", roots=[str(silent)],
+                                               kind="movie", language="zh-CN"))["id"]
+        task = api("ManageTask", dict(action="scan", id=silent_lib))["id"]
+        wait_for(api, "completed", task)
+        item = api("Catalog", dict(libraryId=silent_lib))["items"][0]["id"]
+        request = dict(itemId=item, player="apple")
+        clock = state("clock")["latestUnix"]
+
+        def offline_checkpoint(device, session, start, minutes):
+            copy = api("Playback", dict(request, download=True, device=device))
+            assert copy["mode"] == "direct" and copy["duration"] == 6000
+            assert fetch(api.base + copy["url"]) == movie.read_bytes()
+            return dict(session=session, itemId=item, offlineSource=copy["session"],
+                        offlineStarted=start, sequence=1, position=minutes * 60,
+                        elapsed=minutes * 60)
+
+        mac = offline_checkpoint("Mac", "489ef167-642c-4fe5-9bdd-9945c86c09a4", clock-9600, 80)
+        phone = offline_checkpoint("iPhone", "489ef167-642c-4fe5-9bdd-9945c86c09a5", clock-4200, 60)
+        assert state("progress", **phone)["affected"] == 1
+
+    with server(root, 1) as api:
+        assert state("progress", **mac)["affected"] == 1
+        assert not state("progress", **mac).get("affected")
+        # A retry cannot borrow the other device's source for the same film.
+        api("WatchState", dict(phone, action="progress", sequence=2, position=5000,
+                               offlineSource=mac["offlineSource"]), 400)
+        resume = state("resume", itemId=item)["records"][0]
+        assert resume["session"] == phone["session"] and resume["position"] == 3600
+        history = state("history", itemId=item)
+        assert history["count"] == 2 and history["elapsed"] == 8400
+        assert [(r["device"], r["position"]) for r in history["records"]] == [
+            ("iPhone", 3600), ("Mac", 4800)
+        ]
+        assert api("Playback", request)["position"] == 3600
+        print("Offline replay across restart: 80 min then 60 min")

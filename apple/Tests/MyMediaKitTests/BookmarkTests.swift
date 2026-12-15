@@ -91,6 +91,43 @@ import Testing
   #expect(!peer.rows.contains(where: { $0.id == mark.id }))
 }
 
+@Test @MainActor func bookmarkReplayPreservesCachedMarksAcrossVersions() async throws {
+  let name = UUID().uuidString
+  let storage = try #require(UserDefaults(suiteName: name))
+  defer { storage.removePersistentDomain(forName: name) }
+  let journal = BookmarkJournal(storage: storage)
+  var first = VideoMark()
+  first.id = "first"
+  first.itemID = "movie"
+  first.revision = 1
+  var second = first
+  second.id = "second"
+  var other = first
+  other.id = "other"
+  other.itemID = "other-movie"
+  journal.cache([first, second, other], address: "nas", item: "")
+  // Another file of the same cut can return the original file's bookmarks.
+  journal.cache([first, second], address: "nas", item: "alternate")
+  var request = WatchRequest()
+  request.action = "saveBookmark"
+  request.bookmark = first
+  request.bookmark.note = "离线编辑"
+  try journal.record(request, address: "nas")
+  #expect(journal.cached("nas", item: "alternate") == [request.bookmark, second])
+  #expect(journal.cached("nas", item: "other-movie") == [other])
+  await journal.replay("nas") { _ in }
+  let reopened = BookmarkJournal(storage: storage)
+  request.bookmark.revision += 1
+  #expect(reopened.cached("nas", item: "movie") == [request.bookmark, second])
+  #expect(reopened.cached("nas", item: "alternate") == [request.bookmark, second])
+  request.action = "deleteBookmark"
+  try reopened.record(request, address: "nas")
+  #expect(reopened.cached("nas", item: "alternate") == [second])
+  await reopened.replay("nas") { _ in }
+  #expect(reopened.cached("nas", item: "movie") == [second])
+  #expect(reopened.cached("nas", item: "") == [second, other])
+}
+
 @Test @MainActor func cachedBookmarksSurviveEditsAndConflictingCopies() async throws {
   let name = UUID().uuidString
   let storage = try #require(UserDefaults(suiteName: name))

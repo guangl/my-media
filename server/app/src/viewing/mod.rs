@@ -70,7 +70,9 @@ pub async fn handle(pool: &db::Db, r: WatchStateRequest) -> Result<WatchStateRes
                     FROM mymedia.play_session WHERE id=$2::uuid AND item_id=$4::uuid
                     AND to_timestamp($3) <= now()+interval '5 minutes'
                     ON CONFLICT(id) DO UPDATE SET id=p.id
-                    WHERE p.item_id=excluded.item_id AND p.started_at=excluded.started_at",
+                    WHERE p.item_id=excluded.item_id AND p.started_at=excluded.started_at
+                    AND p.file_id=excluded.file_id AND p.device=excluded.device
+                    AND p.watch_key=excluded.watch_key",
                 )
                 .bind::<Text, _>(&r.session)
                 .bind::<Text, _>(&r.offline_source)

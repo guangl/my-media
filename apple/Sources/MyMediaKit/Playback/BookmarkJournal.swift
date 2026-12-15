@@ -61,8 +61,12 @@ final class BookmarkJournal {
     let bytes = pages[item] ?? (pages[""] ?? [])
     var rows = bytes.compactMap { try? VideoMark(serializedBytes: $0) }
       .filter { pages[item] != nil || $0.itemID == item }
-    for change in changes(address, item: item) {
-      rows.removeAll { $0.id.lowercased() == change.bookmark.id.lowercased() }
+    // A cached cut can include marks owned by another file of the same cut.
+    let visible = Set(rows.map { $0.id.lowercased() })
+    for change in changes(address) {
+      let id = change.bookmark.id.lowercased()
+      guard item.isEmpty || change.bookmark.itemID == item || visible.contains(id) else { continue }
+      rows.removeAll { $0.id.lowercased() == id }
       if change.action == "saveBookmark" { rows.insert(change.bookmark, at: 0) }
     }
     return rows
@@ -74,7 +78,9 @@ final class BookmarkJournal {
     var saved = mark
     saved.revision += 1
     saved.id = saved.id.lowercased()
-    for key in Set(pages.keys).union(["", mark.itemID]) {
+    // A partial item page would hide other marks inherited from the global page.
+    // Only update item pages previously populated by a server response.
+    for key in Set(pages.keys).union([""]) {
       var rows = pages[key] ?? []
       let index = rows.firstIndex {
         (try? VideoMark(serializedBytes: $0))?.id.lowercased() == saved.id
