@@ -42,7 +42,11 @@ def check_global(api, db, root, synced, first, target):
     assert len(rows("孩子", searchGroup="episode")) == 61
     works = rows("航海故事", searchGroup="work")
     assert len(works) == len({r["series"] for r in works}) == 56
-    assert len(rows("花澤香菜", searchGroup="person")) == 111
+    people = rows("花澤香菜", searchGroup="person")
+    # The series is credited only under voices. Other results are actor credits.
+    assert len(people) == 111
+    assert [clip["id"] for clip in people if clip["libraryId"] == first] == [target]
+    assert rows("我推的孩子", searchGroup="work")[0]["id"] == target
     assert len(rows("星河", searchGroup="character")) == 110
     assert not rows("孩子", searchGroup="person")
     assert not rows("孩子", filter="review")

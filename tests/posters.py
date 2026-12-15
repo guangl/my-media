@@ -9,9 +9,10 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
+from uuid import uuid4
 
 import psycopg
-from harness import server, url, wait_for
+from harness import repo, server, url, wait_for
 
 
 def generate(path, color, size):
@@ -37,6 +38,116 @@ def generate(path, color, size):
     )
 
 
+def swift_probe(marker):
+    subprocess.run(
+        [
+            "swift",
+            "test",
+            "--disable-automatic-resolution",
+            "--no-parallel",
+            "--filter",
+            "posterReplacementAndSmartList|appearanceAndDiscoveryAgainstPlaybackFixture",
+        ],
+        check=True,
+        cwd=repo / "apple",
+        timeout=180,
+        env=dict(
+            os.environ,
+            MYMEDIA_POSTER_SIGNAL=str(marker),
+            MYMEDIA_PLAYBACK_URL=api.base,
+            MYMEDIA_LIBRARY=library,
+            MYMEDIA_ITEM=row["id"],
+        ),
+    )
+
+
+def new_episode(media, first):
+    # A completed download is not visible until it reaches the monitored directory.
+    pending = media.parent / "Show.S01E02.mp4"
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=s=160x90:r=5:d=60",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=duration=60",
+            "-c:v",
+            "libx264",
+            "-c:a",
+            "aac",
+            str(pending),
+        ],
+        check=True,
+    )
+    api(
+        "WatchState",
+        {"action": "mark", "scope": "item", "watched": True, "itemId": first},
+    )
+    home = api("Shelf", {"action": "home"})
+    assert (
+        not home.get("following") and not home.get("nextUp") and not home.get("today")
+    )
+    assert [clip["id"] for clip in api("Catalog", {"libraryId": library})["items"]] == [
+        first
+    ]
+    pending.rename(media / pending.name)
+    wait_for(
+        api, "completed", api("ManageTask", {"action": "scan", "id": library})["id"]
+    )
+    second = next(
+        clip
+        for clip in api("Catalog", {"libraryId": library})["items"]
+        if clip["episode"] == "2"
+    )
+    item = second["id"]
+    assert second["playable"]
+    db.execute(
+        """UPDATE mymedia.catalog SET fields=fields||jsonb_build_object(
+        'episodeAirDate',to_char(now() AT TIME ZONE 'Asia/Shanghai','YYYY-MM-DD')),revision=revision+1
+        WHERE id=%s""",
+        (item,),
+    )
+    home = api("Shelf", {"action": "home"})
+    assert home["following"] == home["nextUp"] == home["today"] == [item], home
+    saved = api(
+        "Shelf",
+        {
+            "action": "save",
+            "playlist": {"id": str(uuid4()), "title": "追番", "items": [first, item]},
+        },
+    )["playlists"][0]
+    api("Shelf", {"action": "play", "playlist": saved, "itemId": item})
+    session = api("Playback", {"itemId": item, "player": "apple"})["session"]
+    api(
+        "WatchState",
+        {
+            "action": "progress",
+            "session": session,
+            "sequence": 1,
+            "position": 12,
+            "elapsed": 12,
+        },
+    )
+    api("WatchState", {"action": "close", "session": session})
+    home = api("Shelf", {"action": "home"})
+    assert not home.get("following") and not home.get("nextUp")
+    current = home["playlists"][0]["currentId"]
+    assert current == item and home["continuing"] == [item]
+    assert (
+        api("WatchState", {"action": "resume", "itemId": current})["records"][0][
+            "position"
+        ]
+        == 12
+    )
+    print("OK: handoff, today, follow, next, playlist resume")
+
+
 def ready(previous=""):
     for _ in range(120):
         row = api("Catalog", {"libraryId": library})["items"][0]
@@ -52,7 +163,7 @@ def get(path):
         return response.read(), response.headers.get("ETag")
 
 
-with psycopg.connect(url) as db, tempfile.TemporaryDirectory() as tmp:
+with psycopg.connect(url, autocommit=True) as db, tempfile.TemporaryDirectory() as tmp:
     if (
         not __debug__
         or not db.info.dbname.startswith("mymedia_test")
@@ -110,19 +221,32 @@ with psycopg.connect(url) as db, tempfile.TemporaryDirectory() as tmp:
         assert results == [(first, tag)] * 12 and count.read_text() == "1\n"
         for width in ["240", "960"]:
             assert get(url1.replace("-480-", f"-{width}-"))[0] != first
-        generate(poster, "green", "640x960")
-        api(
-            "ChangeItems",
-            {
-                "libraryId": library,
-                "ids": [row["id"]],
-                "revisions": [row["revision"]],
-                "action": "refresh",
-            },
-        )
-        url2 = ready(url1)["thumbnail"]
-        second, new_tag = get(url2)
-        assert second != first and tag != new_tag
-        print(
-            "OK: prewarm, 304, clear, 12 parallel reads / 1 encode, resize, replacement"
-        )
+        with ThreadPoolExecutor(1) as workers:
+            probe = None
+            if os.getenv("MYMEDIA_POSTER_SWIFT"):
+                marker = root / "ready"
+                probe = workers.submit(swift_probe, marker)
+                while not marker.exists():
+                    if probe.done():
+                        probe.result()
+                        raise AssertionError("Missing Mac probe signal")
+                    time.sleep(0.1)
+            generate(poster, "green", "640x960")
+            api(
+                "ChangeItems",
+                {
+                    "libraryId": library,
+                    "ids": [row["id"]],
+                    "revisions": [row["revision"]],
+                    "action": "refresh",
+                },
+            )
+            url2 = ready(url1)["thumbnail"]
+            second, new_tag = get(url2)
+            assert second != first and tag != new_tag
+            print(
+                "OK: prewarm, 304, clear, 12 parallel reads / 1 encode, resize, replacement"
+            )
+            new_episode(media, row["id"])
+            if probe:
+                probe.result()

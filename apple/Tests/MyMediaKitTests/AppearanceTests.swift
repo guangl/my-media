@@ -89,7 +89,10 @@ private func compressedWallpaper() throws -> Data {
 }
 
 #if os(macOS)
-  @Test(.enabled(if: ProcessInfo.processInfo.environment["MYMEDIA_APPLE_COVERAGE"] != nil))
+  @Test(
+    .enabled(
+      if: ProcessInfo.processInfo.environment["MYMEDIA_APPLE_COVERAGE"] != nil
+        || ProcessInfo.processInfo.environment["MYMEDIA_POSTER_SIGNAL"] != nil))
   @MainActor func appearanceAndDiscoveryAgainstPlaybackFixture() async throws {
     let env = ProcessInfo.processInfo.environment
     let address = try #require(env["MYMEDIA_PLAYBACK_URL"])
