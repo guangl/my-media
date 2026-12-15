@@ -1,7 +1,14 @@
+import Connect
+import Darwin
 import Foundation
 import Testing
 
 @testable import MyMediaKit
+
+#if os(macOS)
+  import AVFoundation
+  import SwiftUI
+#endif
 
 @Test func adaptiveBuffer() {
   var policy = BufferPolicy(limitMiB: 32, speed: 2, bitrate: 40_000_000, throughput: 12_000_000)
@@ -29,8 +36,6 @@ import Testing
 }
 
 #if os(macOS)
-  import SwiftUI
-  import AVFoundation
   @Test @MainActor func livePlayback() async throws {
     let env = ProcessInfo.processInfo.environment
     guard let address = env["MYMEDIA_PLAYBACK_URL"], let id = env["MYMEDIA_ITEM"] else { return }
@@ -159,5 +164,114 @@ import Testing
     }
     player.replaceCurrentItem(with: nil)
     await client.close(info.session)
+  }
+#endif
+
+@Test @MainActor func offlineClockSurvivesSkewAndRestart() throws {
+  let name = UUID().uuidString
+  let storage = try #require(UserDefaults(suiteName: name))
+  defer { storage.removePersistentDomain(forName: name) }
+  let clock = ViewingClock(storage: storage)
+  let start = ContinuousClock.now
+  let end = start + .milliseconds(200)
+  clock.calibrate("a", server: 1000, start: start, end: end, wall: 4600)
+  clock.calibrate("b", server: 1000, start: start, end: start, wall: 100)
+  clock.calibrate("a", server: 9000, start: start, end: start + .seconds(3), wall: 5000)
+  #expect(abs(clock.now("a", instant: end + .seconds(8), wall: 100) - 1008.1) < 0.001)
+  let restarted = ViewingClock(storage: storage)
+  #expect(abs(restarted.now("a", wall: 4610) - 1010.1) < 0.001)
+  #expect(restarted.now("b", wall: 110) == 1010)
+  #expect(restarted.now("c", wall: 110) == 110)
+}
+
+@Test @MainActor func rejectedProgressKeepsHistoryAndAllowsOtherSessions() async throws {
+  let name = UUID().uuidString
+  let storage = try #require(UserDefaults(suiteName: name))
+  defer { storage.removePersistentDomain(forName: name) }
+  let journal = ProgressJournal(storage: storage)
+  var request = WatchRequest()
+  request.sequence = 1
+  for session in ["wrong", "good", "updated"] {
+    request.session = session
+    journal.record(request, for: "nas")
+  }
+  var accepted = Set<String>()
+  await journal.replay("nas") { sample in
+    if sample.session == "updated" && sample.sequence == 1 {
+      var next = sample
+      next.sequence = 2
+      journal.record(next, for: "nas")
+    } else if sample.session != "wrong" {
+      accepted.insert(sample.session)
+      return
+    }
+    throw ConnectError(code: .invalidArgument, message: "invalid")
+  }
+  #expect(accepted == ["updated", "good"])
+  #expect(journal.rejected["nas"] == ["wrong"])
+  await journal.replay("nas") { _ in Issue.record("should wait for retry") }
+  let restarted = ProgressJournal(storage: storage)
+  #expect(Array(restarted.pending("nas").keys) == ["wrong"])
+  await restarted.replay("nas") { _ in }
+  #expect(restarted.pending("nas").isEmpty)
+}
+
+#if os(macOS)
+  @Test @MainActor func offlineProgressReconnectsAtSameAddress() async throws {
+    let name = UUID().uuidString
+    let storage = try #require(UserDefaults(suiteName: name))
+    defer { storage.removePersistentDomain(forName: name) }
+    // Reserve a loopback endpoint without accepting connections until after restart.
+    let listener = socket(AF_INET, SOCK_STREAM, 0)
+    try #require(listener >= 0)
+    defer { close(listener) }
+    var address = sockaddr_in()
+    address.sin_family = sa_family_t(AF_INET)
+    address.sin_addr.s_addr = inet_addr("127.0.0.1")
+    var size = socklen_t(MemoryLayout<sockaddr_in>.size)
+    let reserved = withUnsafeMutablePointer(to: &address) {
+      $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+        bind(listener, $0, size) == 0 && getsockname(listener, $0, &size) == 0
+      }
+    }
+    try #require(reserved)
+    let client = PlaybackClient(address: "http://127.0.0.1:\(UInt16(bigEndian: address.sin_port))")
+    let journal = ProgressJournal(storage: storage)
+    var request = WatchRequest()
+    request.session = UUID().uuidString
+    request.action = "progress"
+    request.sequence = 1
+    journal.record(request, for: client.address)
+    await journal.flush(client)
+    let restarted = ProgressJournal(storage: storage)
+    try #require(restarted.pending(client.address)[request.session] != nil)
+    try #require(listen(listener, 1) == 0)
+    let expected = try request.serializedData()
+    let responder = Task.detached { acknowledgeProgress(listener, expected) }
+    await restarted.flush(client)
+    #expect(await responder.value)
+    #expect(restarted.pending(client.address).isEmpty)
+  }
+
+  private func acknowledgeProgress(_ listener: Int32, _ expected: Data) -> Bool {
+    var event = pollfd(fd: listener, events: Int16(POLLIN), revents: 0)
+    guard poll(&event, 1, 6000) > 0 else { return false }
+    let socket = accept(listener, nil, nil)
+    guard socket >= 0 else { return false }
+    defer { close(socket) }
+    var timeout = timeval(tv_sec: 3, tv_usec: 0)
+    setsockopt(socket, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
+    var bytes = [UInt8](repeating: 0, count: 4096)
+    var received = Data()
+    while received.range(of: expected) == nil {
+      let count = recv(socket, &bytes, bytes.count, 0)
+      guard count > 0, received.count < 16384 else { return false }
+      received.append(contentsOf: bytes.prefix(count))
+    }
+    guard received.range(of: Data("WatchState".utf8)) != nil else { return false }
+    let reply =
+      "HTTP/1.1 200 OK\r\nContent-Type: application/proto\r\n"
+      + "Content-Length: 2\r\nConnection: close\r\n\r\n\u{18}\u{01}"
+    return send(socket, reply, reply.utf8.count, 0) == reply.utf8.count
   }
 #endif

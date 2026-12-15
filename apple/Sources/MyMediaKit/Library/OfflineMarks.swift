@@ -28,7 +28,7 @@ final class OfflineMarks {
   func record(_ address: String, item: String, watched: Bool) {
     warnings[address + item] = nil
     resolved[address + item] = nil
-    let change = PendingMark(watched: watched, timestamp: Date().timeIntervalSince1970)
+    let change = PendingMark(watched: watched, timestamp: ViewingClock.shared.now(address))
     pending[address, default: [:]][item] = change
     storage.set(try? JSONEncoder().encode(pending), forKey: key)
   }

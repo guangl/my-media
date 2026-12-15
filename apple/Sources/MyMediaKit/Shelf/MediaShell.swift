@@ -104,6 +104,20 @@ public struct MediaShell: View {
           $0.animation = nil
         }
       }
+      .safeAreaInset(edge: .top) {
+        if let count = ProgressJournal.shared.rejected[client.address]?.count, count > 0 {
+          HStack {
+            Text("服务器未接受 \(count) 条播放进度，已保留在本机。请检查时间和媒体来源。")
+            Button("重试") { Task { await ProgressJournal.shared.retry(client) } }
+          }.font(.caption).padding(8).background(.regularMaterial)
+        }
+      }
+      .task {
+        while !Task.isCancelled {
+          await ViewingClock.shared.refresh(client)
+          do { try await Task.sleep(for: .seconds(60)) } catch { return }
+        }
+      }
       .task(id: theme.enabled) {
         while theme.enabled && !Task.isCancelled {
           await theme.sync()

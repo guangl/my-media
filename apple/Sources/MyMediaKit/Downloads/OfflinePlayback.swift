@@ -33,7 +33,7 @@ final class OfflinePlayback {
   }
 
   func checkpoint(_ request: inout WatchRequest) {
-    if began == 0 { began = Date().timeIntervalSince1970 }
+    if began == 0 { began = ViewingClock.shared.now(copy.server) }
     request.offlineSource = copy.info?.session ?? ""
     request.itemID = copy.item
     request.offlineStarted = began

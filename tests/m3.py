@@ -455,15 +455,23 @@ with (
             )["affected"]
             == 2
         )
+        clock = state("clock")["latestUnix"]
+        db_time = db.execute("SELECT extract(epoch FROM clock_timestamp())").fetchone()[0]
+        assert 0 <= float(db_time) - clock < 5
         offline = dict(session="189ef167-642c-4fe5-9bdd-9945c86c09a4",
                        itemId=ids[video], offlineSource=bundle["session"],
-                       offlineStarted=time.time()-7200, elapsed=5, position=5, sequence=1)
+                       offlineStarted=clock-7200, elapsed=5, position=5, sequence=1)
         assert state("progress", **offline)["affected"] == 1
         assert not state("progress", **offline).get("affected")
         assert state("history", itemId=ids[video])["records"][-1]["session"] == offline["session"]
-        assert not state("resume", itemId=ids[video])["records"][0].get("position")
+        marked = state("resume", itemId=ids[video])["records"][0]
+        assert not marked.get("position")
+        tied = dict(offline, session="189ef167-642c-4fe5-9bdd-9945c86c09a5",
+                    offlineStarted=marked["startedUnix"])
+        assert state("progress", **tied)["affected"] == 1
+        assert state("resume", itemId=ids[video])["records"][0] == marked
         api("WatchState", dict(offline, action="progress", itemId=ids[cut]), 400)
-        api("WatchState", dict(offline, action="progress", offlineStarted=time.time()+600), 400)
+        api("WatchState", dict(offline, action="progress", offlineStarted=clock+600), 400)
         if os.getenv("MYMEDIA_PLAYBACK_BENCH"):
 
             def measure(offset):

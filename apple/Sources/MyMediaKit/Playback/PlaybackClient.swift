@@ -1,5 +1,6 @@
 import Connect
 import Foundation
+import Observation
 import SwiftProtobuf
 
 typealias Clip = Mymedia_V1_CatalogItem
@@ -66,13 +67,57 @@ struct PlaybackClient: Sendable {
   }
 }
 
+// Use elapsed time (including sleep) while the app is alive. After a restart,
+// reuse the last measured wall-clock offset until the server is reachable.
+@MainActor
+final class ViewingClock {
+  static let shared = ViewingClock()
+  private let storage: UserDefaults
+  private var samples = [String: (ContinuousClock.Instant, Double)]()
+
+  init(storage: UserDefaults = .standard) { self.storage = storage }
+
+  private func key(_ address: String) -> String { "MyMedia.clockOffset." + address }
+
+  func refresh(_ client: PlaybackClient) async {
+    let start = ContinuousClock.now
+    if let (previous, _) = samples[client.address], previous.duration(to: start) < .seconds(300) {
+      return
+    }
+    guard let reply = try? await client.records("clock") else { return }
+    calibrate(client.address, server: reply.latestUnix, start: start)
+  }
+
+  func calibrate(
+    _ address: String, server: Double, start: ContinuousClock.Instant,
+    end: ContinuousClock.Instant = .now, wall: Double = Date().timeIntervalSince1970
+  ) {
+    let delay = start.duration(to: end)
+    guard delay >= .zero, delay < .seconds(2), server > 0, server.isFinite else { return }
+    let estimate = server + (delay / .seconds(1)) / 2
+    samples[address] = (end, estimate)
+    storage.set(estimate - wall, forKey: key(address))
+  }
+
+  func now(
+    _ address: String, instant: ContinuousClock.Instant = .now,
+    wall: Double = Date().timeIntervalSince1970
+  ) -> Double {
+    if let (sample, server) = samples[address] {
+      return server + sample.duration(to: instant) / .seconds(1)
+    }
+    return wall + storage.double(forKey: key(address))
+  }
+}
+
 // A new sample supersedes the older cumulative snapshot for this session only.
 // Keep endpoint queues separate, including across application restarts.
-@MainActor
+@MainActor @Observable
 final class ProgressJournal {
   static let shared = ProgressJournal()
   private let storage: UserDefaults
   private var sending = Set<String>()
+  private(set) var rejected = [String: Set<String>]()
   init(storage: UserDefaults = .standard) { self.storage = storage }
   private func key(_ address: String) -> String { "MyMedia.pending." + address }
   func pending(_ address: String) -> [String: Data] {
@@ -82,18 +127,37 @@ final class ProgressJournal {
     guard let data = try? req.serializedData() else { return }
     var pending = pending(address)
     pending[req.session] = data
+    rejected[address]?.remove(req.session)
     storage.set(pending, forKey: key(address))
   }
   func flush(_ client: PlaybackClient) async {
-    let address = client.address
+    await replay(client.address) { request in _ = try await client.watch(request) }
+  }
+
+  func retry(_ client: PlaybackClient) async {
+    rejected[client.address] = nil
+    await flush(client)
+  }
+
+  func replay(_ address: String, send: @MainActor (WatchRequest) async throws -> Void) async {
     guard sending.insert(address).inserted else { return }
     defer { sending.remove(address) }
-    while let (session, bytes) = pending(address).first {
-      guard let request = try? WatchRequest(serializedBytes: bytes) else { return }
+    while let (session, bytes) = pending(address).first(where: {
+      rejected[address]?.contains($0.key) != true
+    }) {
+      guard let request = try? WatchRequest(serializedBytes: bytes) else {
+        rejected[address, default: []].insert(session)
+        continue
+      }
       do {
-        _ = try await client.watch(request)
+        try Task.checkCancellation()
+        try await send(request)
       } catch {
         if (error as? ConnectError)?.code != .invalidArgument { return }
+        if pending(address)[session] == bytes {
+          rejected[address, default: []].insert(session)
+        }
+        continue
       }
       var current = pending(address)
       if current[session] == bytes {

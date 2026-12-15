@@ -35,6 +35,14 @@ pub async fn handle(pool: &db::Db, r: WatchStateRequest) -> Result<WatchStateRes
     let mut c = db::connection(pool).await?;
     let mut reply = WatchStateResponse::default();
     match r.action.as_str() {
+        "clock" => {
+            // Match the database clock used for online session and mark ordering.
+            let row = sql_query("SELECT extract(epoch FROM clock_timestamp())::text AS data")
+                .get_result::<Data>(&mut c)
+                .await
+                .map_err(offline)?;
+            reply.latest_unix = row.data.parse().map_err(offline)?;
+        }
         "progress" => {
             if r.sequence == 0
                 || ![r.position, r.elapsed, r.speed]
@@ -47,7 +55,7 @@ pub async fn handle(pool: &db::Db, r: WatchStateRequest) -> Result<WatchStateRes
                 return Err(invalid("无效的播放位置、时长或速度"));
             }
             if !r.offline_source.is_empty() {
-                if !r.offline_started.is_finite()
+                if !(0.0..=253402300799.0).contains(&r.offline_started)
                     || r.offline_started <= 0.0
                     || r.session == r.offline_source
                 {
@@ -87,7 +95,7 @@ pub async fn handle(pool: &db::Db, r: WatchStateRequest) -> Result<WatchStateRes
               ON CONFLICT(watch_key) DO UPDATE SET item_id=excluded.item_id,session=excluded.session,
               position=excluded.position,started=excluded.started,watched=excluded.watched,updated=now(),
               speed=excluded.speed,audio=excluded.audio,subtitle=excluded.subtitle
-              WHERE r.started<=excluded.started
+              WHERE r.started<excluded.started OR (r.started=excluded.started AND r.session=excluded.session)
             ) SELECT (SELECT count(*) FROM saved)::text AS data FROM mymedia.play_session WHERE id=$1::uuid")
              .bind::<Text,_>(&r.session).bind::<BigInt,_>(i64::from(r.sequence)).bind::<Double,_>(r.position)
              .bind::<Double,_>(r.elapsed).bind::<Bool,_>(r.watched).bind::<Double,_>(r.speed)
