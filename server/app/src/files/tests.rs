@@ -1,14 +1,19 @@
 use super::{
-    Action,
-    disk::{check_alias, directory, relocate},
+    Action, Item, Plan,
+    disk::{apply, check_alias, check_plan, directory, plan, relocate},
     duplicates::compare_tracks,
 };
+use crate::scanner::version;
 use serde_json::json;
 use std::collections::HashSet;
+use std::env;
 use std::ffi::OsStr;
 use std::fs;
-use std::os::unix::fs::symlink;
-use tempfile::tempdir;
+use std::os::unix::fs::{MetadataExt, symlink};
+use std::path::Path;
+use std::process::Command;
+use std::thread;
+use tempfile::{tempdir, tempdir_in};
 
 #[test]
 fn rejects_aliases_before_changing_a_shared_inode() {
@@ -107,4 +112,255 @@ fn compares_distinct_track_labels_per_file_and_flags_older_scans() {
         files[2]["warnings"],
         json!(["缺少轨道明细，请先核对原文件"])
     );
+}
+
+// check_root reads process-wide settings. Only the child gets the test roots,
+// so concurrent tests never see a changed environment or working directory.
+fn in_library(test: fn(&Path)) {
+    const CHILD: &str = "MYMEDIA_DISK_TEST_CHILD";
+    if let Some(parent) = env::var_os(CHILD) {
+        let library = tempdir_in(parent).unwrap();
+        test(library.path());
+        return;
+    }
+    let base = tempdir().unwrap();
+    let root = base.path().canonicalize().unwrap();
+    let data = root.join("data");
+    let media = root.join("media");
+    fs::create_dir(&data).unwrap();
+    fs::create_dir(&media).unwrap();
+    let output = Command::new(env::current_exe().unwrap())
+        .arg("--exact")
+        .arg(thread::current().name().unwrap())
+        .env(CHILD, &media)
+        .env("MYMEDIA_MEDIA_ROOT", &media)
+        .env("MYMEDIA_DATA_DIR", data)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert!(
+        String::from_utf8_lossy(&output.stdout).contains("1 passed"),
+        "{output:?}"
+    );
+}
+
+fn film(root: &Path, name: &str) -> Item {
+    let path = root.join(name);
+    let fingerprint = format!("{}:0", version(&path.metadata().unwrap()));
+    Item {
+        id: "first".into(),
+        root: root.to_owned(),
+        roots: vec![root.to_str().unwrap().into()],
+        path,
+        fingerprint,
+        title: "Lake".into(),
+        year: "2025".into(),
+        season: "01".into(),
+        episode: "02".into(),
+        naming: "{title}.{year}".into(),
+        quality: String::new(),
+        valid: true,
+    }
+}
+
+fn preview(item: Item, action: Action) -> Plan {
+    Plan {
+        roots: item.roots.clone(),
+        action,
+        files: plan(vec![item], action, 0).unwrap(),
+    }
+}
+
+#[test]
+fn copies_only_owned_sidecars_and_preserves_the_source() {
+    in_library(|root| {
+        let stem = "[Team] Lake.1080p.hevc";
+        let video = format!("{stem}.mp4");
+        let subs = root.join("Subs");
+        fs::create_dir(&subs).unwrap();
+        for suffix in [
+            ".mp4",
+            ".nfo",
+            "-poster.jpg",
+            ".en.mkv",
+            ".en.srt",
+            ".extra.ass",
+        ] {
+            fs::write(root.join(format!("{stem}{suffix}")), suffix).unwrap();
+        }
+        fs::write(subs.join(format!("{stem}.zh.forced.ass")), b"lyrics").unwrap();
+        let batch = preview(film(root, &video), Action::Copy);
+        assert_eq!(batch.files.len(), 4);
+        check_plan(&batch, &[]).unwrap();
+        let dir = root.join("Lake/Season 01");
+        for source in &batch.files {
+            let copied = apply(&batch, source, &[], ".mymedia-copy").unwrap();
+            assert_eq!(
+                fs::read(&source.path).unwrap(),
+                fs::read(&copied.path).unwrap()
+            );
+            assert_ne!(
+                source.path.metadata().unwrap().ino(),
+                copied.path.metadata().unwrap().ino()
+            );
+            assert!(copied.target.is_none());
+            assert!(!dir.join(".mymedia-copy").exists());
+        }
+        for suffix in [".mp4", ".nfo", "-poster.jpg", ".zh.forced.ass"] {
+            assert!(
+                dir.join(format!("[Team] Lake.2025.S01E02.1080p.hevc{suffix}"))
+                    .is_file()
+            );
+        }
+        assert!(check_plan(&batch, &[]).is_err());
+        assert!(plan(vec![film(root, &video)], Action::Copy, 0).is_err());
+    });
+}
+
+#[test]
+fn rolls_back_incomplete_copy_without_touching_existing_staging_entries() {
+    in_library(|root| {
+        let source = root.join("input.mp4");
+        fs::write(&source, b"movie").unwrap();
+        let plan = preview(film(root, "input.mp4"), Action::Copy);
+        let file = &plan.files[0];
+        let dest = file.target.as_ref().unwrap();
+        let stage = dest.parent().unwrap().join(".mymedia-copy");
+        let mut incomplete = file.clone();
+        incomplete.bytes += 1;
+        assert!(apply(&plan, &incomplete, &[], ".mymedia-copy").is_err());
+        assert!(!dest.exists() && !stage.exists());
+        assert_eq!(fs::read(&source).unwrap(), b"movie");
+        fs::create_dir(&stage).unwrap();
+        fs::write(stage.join("copy"), b"leftover").unwrap();
+        assert!(apply(&plan, file, &[], ".mymedia-copy").is_err());
+        assert!(!dest.exists());
+        assert_eq!(fs::read(stage.join("copy")).unwrap(), b"leftover");
+        apply(&plan, file, &[], ".mymedia-retry").unwrap();
+        assert_eq!(fs::read(dest).unwrap(), b"movie");
+        assert_eq!(fs::read(stage.join("copy")).unwrap(), b"leftover");
+    });
+}
+
+#[test]
+fn undo_link_removes_only_the_new_name() {
+    in_library(|root| {
+        let source = root.join("input.mp4");
+        fs::write(&source, b"old").unwrap();
+        let old = preview(film(root, "input.mp4"), Action::Delete);
+        fs::write(&source, b"data").unwrap();
+        let link = preview(film(root, "input.mp4"), Action::Link);
+        let alias = apply(&link, &link.files[0], &[], ".mymedia-link").unwrap();
+        assert_eq!(alias.links, 2);
+        assert_eq!(
+            alias.path.metadata().unwrap().ino(),
+            source.metadata().unwrap().ino()
+        );
+        assert!(check_plan(&old, &[]).is_err());
+        let undo = Plan {
+            roots: link.roots,
+            action: Action::Delete,
+            files: vec![alias],
+        };
+        check_plan(&undo, &[]).unwrap();
+        apply(&undo, &undo.files[0], &[], ".mymedia-delete").unwrap();
+        assert_eq!(source.metadata().unwrap().nlink(), 1);
+        assert_eq!(fs::read(&source).unwrap(), b"data");
+        assert!(!undo.files[0].path.exists());
+        assert!(check_plan(&undo, &[]).is_err());
+    });
+}
+
+#[test]
+fn refuses_protected_or_replaced_directories_and_unsafe_manifest_paths() {
+    in_library(|root| {
+        let src = root.join("input.mp4");
+        fs::write(&src, b"data").unwrap();
+        let anchor = root.join("Lake");
+        fs::create_dir(&anchor).unwrap();
+        let mut batch = preview(film(root, "input.mp4"), Action::Move);
+        assert!(check_plan(&batch, std::slice::from_ref(&src)).is_err());
+        assert!(check_plan(&batch, std::slice::from_ref(&anchor)).is_err());
+        let original = batch.files[0].clone();
+        batch.files[0].target = Some(anchor.join("../escaped.mp4"));
+        assert!(check_plan(&batch, &[]).is_err());
+        batch.files[0] = original;
+        fs::rename(&anchor, root.join("previous")).unwrap();
+        fs::create_dir(&anchor).unwrap();
+        assert!(apply(&batch, &batch.files[0], &[], ".mymedia-move").is_err());
+        assert_eq!(anchor.read_dir().unwrap().count(), 0);
+        fs::remove_dir(&anchor).unwrap();
+        fs::rename(root.join("previous"), &anchor).unwrap();
+        symlink(root, anchor.join("Season 01")).unwrap();
+        assert!(check_plan(&batch, &[]).is_err());
+        fs::remove_file(anchor.join("Season 01")).unwrap();
+        fs::rename(&src, root.join("original")).unwrap();
+        symlink(root.join("original"), &src).unwrap();
+        assert!(check_plan(&batch, &[]).is_err());
+        batch.roots.clear();
+        assert!(check_plan(&batch, &[]).is_err());
+        assert_eq!(fs::read(&src).unwrap(), b"data");
+    });
+}
+
+#[test]
+fn rejects_duplicate_inputs_invalid_names_and_noop_moves() {
+    in_library(|root| {
+        let src = "input.mp4";
+        fs::write(root.join(src), b"data").unwrap();
+        assert!(plan(vec![film(root, src), film(root, src)], Action::Delete, 0).is_err());
+        for bad in [
+            "  ",
+            ".private",
+            "../escape",
+            "slash/name",
+            "back\\slash",
+            "line\nbreak",
+            &"长".repeat(86),
+        ] {
+            let mut item = film(root, src);
+            item.title = bad.into();
+            assert!(plan(vec![item], Action::Copy, 0).is_err());
+        }
+        let moved = preview(film(root, src), Action::Move);
+        let result = apply(&moved, &moved.files[0], &[], ".mymedia-move").unwrap();
+        let name = result.path.strip_prefix(root).unwrap().to_str().unwrap();
+        assert!(plan(vec![film(root, name)], Action::Move, 0).is_err());
+        let undo = Plan {
+            roots: moved.roots,
+            action: Action::Move,
+            files: vec![result],
+        };
+        check_plan(&undo, &[]).unwrap();
+        let restored = apply(&undo, &undo.files[0], &[], ".mymedia-undo").unwrap();
+        assert_eq!(restored.path, root.join(src));
+        assert_eq!(fs::read(restored.path).unwrap(), b"data");
+    });
+}
+
+#[test]
+fn restores_a_directory_that_replaced_the_planned_file() {
+    let base = tempdir().unwrap();
+    let root = base.path().canonicalize().unwrap();
+    assert!(directory(&root.join("..")).is_err());
+    let parent = directory(&root).unwrap();
+    let src = root.join("movie.mp4");
+    fs::write(&src, b"film").unwrap();
+    let original = src.metadata().unwrap();
+    fs::rename(&src, root.join("saved")).unwrap();
+    fs::create_dir(&src).unwrap();
+    fs::write(src.join("child"), b"preserve").unwrap();
+    assert!(
+        relocate(
+            &parent,
+            OsStr::new("movie.mp4"),
+            &parent,
+            OsStr::new("stage"),
+            &original
+        )
+        .is_err()
+    );
+    assert_eq!(fs::read(src.join("child")).unwrap(), b"preserve");
+    assert!(!root.join("stage").exists());
+    assert_eq!(fs::read(root.join("saved")).unwrap(), b"film");
 }
