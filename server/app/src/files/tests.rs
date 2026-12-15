@@ -1,7 +1,7 @@
 use super::{
     Action, Item, Plan,
     disk::{apply, check_alias, check_plan, directory, plan, relocate},
-    duplicates::compare_tracks,
+    duplicates::{compare_tracks, hash_contents},
 };
 use crate::scanner::version;
 use serde_json::json;
@@ -363,4 +363,18 @@ fn restores_a_directory_that_replaced_the_planned_file() {
     assert_eq!(fs::read(src.join("child")).unwrap(), b"preserve");
     assert!(!root.join("stage").exists());
     assert_eq!(fs::read(root.join("saved")).unwrap(), b"film");
+}
+
+#[test]
+fn checks_playback_between_hash_chunks_and_rejects_short_reads() {
+    let bytes = vec![42; 4 * 1024 * 1024 + 1];
+    let mut checks = 0;
+    let digest = hash_contents(&bytes[..], bytes.len() as u64, || checks += 1).unwrap();
+    assert_eq!(digest, blake3::hash(&bytes));
+    assert_eq!(checks, 2);
+    assert!(hash_contents(&bytes[..1], 2, || {}).is_err());
+    assert_eq!(
+        hash_contents(&[][..], 0, || panic!()).unwrap(),
+        blake3::hash(&[])
+    );
 }

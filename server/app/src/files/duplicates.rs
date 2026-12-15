@@ -1,6 +1,6 @@
 use crate::{
     db::{self, Result, invalid, offline},
-    library, scanner,
+    library, playback, scanner,
     viewing::Data,
 };
 use diesel::{
@@ -13,8 +13,10 @@ use serde_json::{Value, json};
 use std::{
     collections::{BTreeSet, HashMap},
     fs::OpenOptions,
+    io::{self, Read},
     os::unix::fs::{MetadataExt, OpenOptionsExt},
     path::Path,
+    thread,
 };
 use tokio::sync::Semaphore;
 
@@ -91,6 +93,26 @@ struct Pending {
     path: String,
     fingerprint: String,
 }
+// The caller runs on a blocking worker. Recheck between chunks so a new
+// seek can interrupt a long read without starving the hash indefinitely.
+pub(super) fn hash_contents(
+    mut reader: impl Read,
+    mut bytes: u64,
+    mut yield_io: impl FnMut(),
+) -> io::Result<blake3::Hash> {
+    const CHUNK: u64 = 4 * 1024 * 1024;
+    let mut buffer = vec![0; bytes.min(CHUNK) as usize];
+    let mut hasher = blake3::Hasher::new();
+    while bytes > 0 {
+        yield_io();
+        let count = bytes.min(CHUNK) as usize;
+        reader.read_exact(&mut buffer[..count])?;
+        hasher.update(&buffer[..count]);
+        bytes -= count as u64;
+    }
+    Ok(hasher.finalize())
+}
+
 fn digest(file: &Pending) -> Option<(String, i64)> {
     let path = Path::new(&file.path);
     if !path.starts_with(library::check_root(&file.root)?)
@@ -107,15 +129,20 @@ fn digest(file: &Pending) -> Option<(String, i64)> {
     if !before.is_file() || file.fingerprint.rsplit_once(':')?.0 != scanner::version(&before) {
         return None;
     }
-    let mut hasher = blake3::Hasher::new();
-    if std::io::copy(&mut reader, &mut hasher).ok()? != before.len()
-        || !scanner::same(&file.path, &file.fingerprint)
+    let hash = hash_contents(&mut reader, before.len(), || {
+        let delay = playback::interactive_delay();
+        if !delay.is_zero() {
+            thread::sleep(delay);
+        }
+    })
+    .ok()?;
+    if !scanner::same(&file.path, &file.fingerprint)
         || scanner::version(&reader.metadata().ok()?) != scanner::version(&before)
     {
         return None;
     }
     Some((
-        hasher.finalize().to_hex().to_string(),
+        hash.to_hex().to_string(),
         i64::try_from(before.nlink()).ok()?,
     ))
 }
