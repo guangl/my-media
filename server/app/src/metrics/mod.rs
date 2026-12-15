@@ -4,7 +4,8 @@ use diesel::sql_query;
 use serde_json::{Value, json};
 use std::fmt::Write;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
-use tokio::sync::{Semaphore, SemaphorePermit};
+use std::time::{Duration, Instant};
+use tokio::sync::{Mutex, Semaphore, SemaphorePermit};
 
 pub(crate) mod events;
 pub(crate) mod report;
@@ -205,10 +206,52 @@ pub async fn tool(program: &str, args: &[&str]) -> bool {
     matches!(tokio::time::timeout(std::time::Duration::from_secs(10),cmd.status()).await,Ok(Ok(s)) if s.success())
 }
 
-pub async fn diagnostics() -> String {
-    let label = |ok| if ok { "可用" } else { "未检测到" };
-    let (v, f) = tokio::join!(tool("vips", &["--version"]), tool("ffmpeg", &["-version"]));
-    format!("libvips {} · FFmpeg {}", label(v), label(f))
+#[derive(Default)]
+pub(crate) struct Diagnostics {
+    vips: ToolCheck,
+    ffmpeg: ToolCheck,
+}
+
+#[derive(Default)]
+enum Availability {
+    #[default]
+    Unknown,
+    Available,
+    RetryAt(Instant),
+}
+
+#[derive(Default)]
+struct ToolCheck(Mutex<Availability>);
+
+impl ToolCheck {
+    // Keep successful probes for the lifetime of this process. A cold
+    // executable can miss its deadline, so coalesce retries per tool.
+    async fn check(&self, probe: impl Future<Output = bool>) -> bool {
+        let mut state = self.0.lock().await;
+        match *state {
+            Availability::Available => return true,
+            Availability::RetryAt(deadline) if Instant::now() < deadline => return false,
+            _ => {}
+        }
+        let ok = probe.await;
+        *state = if ok {
+            Availability::Available
+        } else {
+            Availability::RetryAt(Instant::now() + Duration::from_secs(30))
+        };
+        ok
+    }
+}
+
+impl Diagnostics {
+    pub(crate) async fn status(&self) -> String {
+        let label = |ok| if ok { "可用" } else { "未检测到" };
+        let (v, f) = tokio::join!(
+            self.vips.check(tool("vips", &["--version"])),
+            self.ffmpeg.check(tool("ffmpeg", &["-version"]))
+        );
+        format!("libvips {} · FFmpeg {}", label(v), label(f))
+    }
 }
 
 /// Offline smoke test using only tools shipped in the release image.

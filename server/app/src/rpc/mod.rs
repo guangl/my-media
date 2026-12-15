@@ -191,11 +191,7 @@ impl SystemService for System {
                 .map(|s| s.server_name.clone())
                 .unwrap_or_default(),
             scan_limit: limit as u32,
-            diagnostics: self
-                .diagnostics
-                .get_or_init(metrics::diagnostics)
-                .await
-                .clone(),
+            diagnostics: self.diagnostics.status().await,
             cache_dir: cache::path().display().to_string(),
             cache_mib: std::sync::atomic::AtomicU64::load(
                 &cache::SIZE,

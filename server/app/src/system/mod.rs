@@ -1,4 +1,5 @@
 use crate::db;
+use crate::metrics::Diagnostics;
 use crate::mymedia::v1::Task;
 use connectrpc::ConnectError;
 use mymedia_core::Budget;
@@ -12,7 +13,7 @@ pub(crate) struct System {
     pub(crate) setup_lock: tokio::sync::Mutex<()>,
     pub(crate) budget: Budget,
     pub(crate) scans: Arc<tokio::sync::Semaphore>,
-    pub(crate) diagnostics: tokio::sync::OnceCell<String>,
+    pub(crate) diagnostics: Diagnostics,
     pub(crate) events: tokio::sync::watch::Sender<Option<Vec<Task>>>,
 }
 

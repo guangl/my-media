@@ -1,7 +1,7 @@
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 use super::render;
-use super::{background_child, linux_resident_bytes};
-use std::time::Duration;
+use super::{Availability, ToolCheck, background_child, linux_resident_bytes};
+use std::time::{Duration, Instant};
 use tokio::time::timeout;
 
 #[test]
@@ -41,4 +41,26 @@ async fn background_decoders_leave_room_for_probes_and_release_permits_on_cancel
     assert!(timeout(wait, background_child(false)).await.is_err());
     drop((first, second, third, fourth));
     let _again = timeout(wait, background_child(true)).await.unwrap();
+}
+
+#[tokio::test]
+async fn retries_cold_tool_once_after_cooldown_and_keeps_success() {
+    let check = ToolCheck::default();
+    assert!(!check.check(async { false }).await);
+    assert!(!check.check(async { panic!("premature retry") }).await);
+    *check.0.lock().await = Availability::RetryAt(Instant::now());
+    let (first, second) = tokio::join!(
+        biased;
+        check.check(async {
+            tokio::task::yield_now().await;
+            true
+        }),
+        check.check(async { panic!("duplicate retry") })
+    );
+    assert!(first && second);
+    assert!(
+        check
+            .check(async { panic!("rechecking a known tool") })
+            .await
+    );
 }
