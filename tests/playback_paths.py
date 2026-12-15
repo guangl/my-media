@@ -1,6 +1,7 @@
 """Check out-of-order playback, A/V timestamps and abandoned responses on loopback."""
 
 import io
+import shutil
 import subprocess
 import time
 from pathlib import Path
@@ -97,7 +98,54 @@ def exercise(api, film, item, mode, process):
           "excess HTTP bytes over four cancellations", excess, "children", 0)
 
 
-with psycopg.connect(url) as db, TemporaryDirectory() as tmp:
+def scan_admission(api, db, film, item):
+    api("UpdateSettings", dict(serverName="Paths", cacheGib=1, scanLimit=2))
+    libraries = []
+
+    def enqueue(index):
+        target = film.parent.parent / f"load{index}"
+        target.mkdir()
+        # A fresh file keeps each real scan in its normal stability interval.
+        shutil.copyfile(film, target / "copy.mp4")
+        libraries.append(api("CreateLibrary", dict(
+            name=target.name, roots=[str(target)], kind="movie", language="zh-CN",
+        ))["id"])
+
+    def counts():
+        return db.execute(
+            """SELECT count(*) FILTER (WHERE status='running'),
+                      count(*) FILTER (WHERE status='completed')
+                 FROM mymedia.scan WHERE library_id=ANY(%s::uuid[]) AND trigger_kind='initial'""",
+            (libraries,),
+        ).fetchone()
+
+    def expect(running, completed):
+        for _ in range(300):
+            state = counts()
+            if state == (running, completed):
+                return
+            time.sleep(0.05)
+        raise AssertionError((state, running, completed))
+
+    enqueue(0)
+    enqueue(1)
+    expect(2, 0)
+    session = api("Playback", dict(itemId=item, mode="direct", player="apple"))
+    assert received(api.base + session["url"], "0-31") == film.read_bytes()[:32]
+    enqueue(2)
+    enqueue(3)
+    # In-flight scans may finish. New admissions drop from two to one.
+    expect(1, 2)
+    time.sleep(0.4)
+    assert counts() == (1, 2)
+    api("WatchState", dict(action="close", session=session["session"]))
+    enqueue(4)
+    expect(2, 2)
+    expect(0, 5)
+    print("Scan admissions 2 -> 1 -> 2, all five scans completed")
+
+
+with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
     if (not __debug__ or not db.info.dbname.startswith("mymedia_test")
             or db.execute("SELECT to_regclass('mymedia.library')").fetchone()[0]):
         raise RuntimeError("Use an empty mymedia_test database with assertions enabled")
@@ -120,3 +168,4 @@ with psycopg.connect(url) as db, TemporaryDirectory() as tmp:
         (item,) = api("Catalog", {"libraryId": library})["items"]
         for mode in ("direct", "remux", "audio"):
             exercise(api, film, item["id"], mode, process)
+        scan_admission(api, db, film, item["id"])

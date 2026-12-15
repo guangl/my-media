@@ -236,4 +236,4 @@ python3 tests/playback_load.py --release --samples 60 --seconds 90 --mixed-sampl
 
 启用预算检查后，首帧和拖动 P95 必须同时满足绝对上限 1,500 / 800 毫秒、相对基线增长不超过 20%，且两阶段均不能有超过 250 毫秒的迟到帧。以实际输出时间为准，阈值用于固定环境复测。CI 在共享机器只检查功能和记录数据。[发布条件测试](tests/publish_gate.py)用 PyYAML 读取工作流，模拟依赖作业结果、触发方式和分支或标签。
 
-手动 Verify 增加[扫描与恢复](tests/scan_load.py)、[三进程离线重连](tests/offline.py)、[海报与片单](tests/posters.py)及[深检与文件整理](tests/m7.py)。Mac 联调使用 [Apple 深检复核页](apple/Sources/MyMediaKit/FileActions/DeepReview.swift)，复核不会写入观看进度。所有文件操作只针对测试生成的媒体。
+手动 Verify 在 macOS 上另用[临时 APFS 卷](tests/mount_recovery.py)验证卸载与重挂载。新增[扫描与恢复](tests/scan_load.py)、[三进程离线重连](tests/offline.py)、[海报与片单](tests/posters.py)及[深检与文件整理](tests/m7.py)。Mac 联调使用 [Apple 深检复核页](apple/Sources/MyMediaKit/FileActions/DeepReview.swift)，复核不会写入观看进度。所有文件操作只针对测试生成的媒体。
