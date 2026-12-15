@@ -256,6 +256,9 @@ struct ClipDetail: View {
         }
       }
       Button("观看历史 · \(resume.count) 次") { history = true }
+      NavigationLink("复核深检结果") {
+        DeepReview(client: client, clip: item, mode: mode).id(item.id)
+      }
       SourceDeletion(client: client, clip: item, episodes: episodes) { dismiss() }.id(item.id)
       if !message.isEmpty { Text(message).foregroundStyle(.secondary) }
     }.buttonStyle(.borderless)

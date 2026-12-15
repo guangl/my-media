@@ -64,3 +64,59 @@ import Testing
   await flow.perform(client: client, clip: clip, episodes: [clip]) { finished = true }
   #expect(finished && !flow.shown && flow.plan == nil && flow.phrase.isEmpty)
 }
+
+@Test func deepReviewRequiresTheSameCurrentFile() throws {
+  var item = Clip()
+  item.id = UUID().uuidString
+  item.path = "/video.mp4"
+  let points: [DeepFinding] = [
+    .init(kind: "冻结", seconds: 24, offsetMs: nil),
+    .init(kind: "静音", seconds: -2, offsetMs: nil),
+    .init(kind: "黑屏", seconds: 0, offsetMs: nil),
+    .init(kind: "无效", seconds: .infinity, offsetMs: nil),
+  ]
+  func report(_ status: String, stale: Bool = false) -> DeepResult {
+    DeepResult(id: item.id, path: item.path, status: status, stale: stale, findings: points)
+  }
+  let valid = report("done")
+  #expect(valid.reviewPoints(for: item).map(\.seconds) == [0, 24])
+  #expect(report("done", stale: true).reviewPoints(for: item).isEmpty)
+  #expect(report("failed").reviewPoints(for: item).isEmpty)
+  item.path = "/another.mp4"
+  #expect(valid.reviewPoints(for: item).isEmpty)
+  item.path = valid.path
+  item.id = UUID().uuidString
+  #expect(valid.reviewPoints(for: item).isEmpty)
+}
+
+@Test @MainActor func liveDeepReview() async throws {
+  let env = ProcessInfo.processInfo.environment
+  guard let address = env["MYMEDIA_M7_URL"], let library = env["MYMEDIA_M7_LIBRARY"],
+    let clipID = env["MYMEDIA_M7_CLIP"], URL(string: address)?.host == "127.0.0.1"
+  else { return }
+  let client = PlaybackClient(address: address)
+  var req = Mymedia_V1_CatalogRequest()
+  req.libraryID = library
+  let rows = try await StatusClient.client(address).catalog(request: req).result.get().items
+  let clip = try #require(rows.first { $0.id == clipID })
+  let result = try #require(try await client.deepResult(for: clip))
+  let point = try #require(result.reviewPoints(for: clip).last { $0.kind == "冻结" })
+  #expect(abs(point.seconds - 24) < 1)
+  let model = PlayerModel.review(client, at: point.seconds)
+  defer { model.close() }
+  #expect(model.downloads == nil)
+  await model.open(clip, mode: "direct", fromStart: true)
+  try #require(model.info != nil, "播放失败 \(model.error)")
+  #expect(model.current == point.seconds)
+  for _ in 0..<80 {
+    try await Task.sleep(for: .milliseconds(50))
+    #if os(macOS)
+      model.draw()
+    #endif
+    model.tick()
+    if model.current > point.seconds + 0.25 { break }
+  }
+  model.pause(true)
+  #expect(model.current > point.seconds + 0.25 && model.current < point.seconds + 4)
+  #expect(ProgressJournal.shared.pending(address).isEmpty)
+}
