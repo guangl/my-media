@@ -1,12 +1,14 @@
 """All destructive requests here target generated data inside one temporary directory."""
 
 import json
-import time
 import subprocess
+import time
+from concurrent.futures import ThreadPoolExecutor
+from http.client import RemoteDisconnected
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from urllib.error import HTTPError
-from urllib.request import Request, urlopen
+from urllib.request import ProxyHandler, Request, build_opener, urlopen
 
 import psycopg
 from harness import server, url, wait_for
@@ -36,6 +38,10 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
             except HTTPError as error:
                 assert error.code == expected
 
+        # A system proxy can replace a deliberate local disconnect with an
+        # HTTP error page, hiding the actual crash from the test client.
+        local = build_opener(ProxyHandler({}))
+
         def call(body, suffix="", expected=200):
             req = Request(
                 endpoint + suffix,
@@ -43,7 +49,7 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
                 {"Content-Type": "application/json"},
             )
             try:
-                result = json.load(urlopen(req, timeout=10))
+                result = json.load(local.open(req, timeout=10))
                 assert expected == 200
                 return result
             except HTTPError as exc:
@@ -127,6 +133,17 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
             shared.touch()
             assert len(call(intent)["files"]) == 1
             shared.unlink()
+            if action == "copy":
+                # A second name for the same attachment must not cause a
+                # predictable mid-operation failure after the first mutation.
+                sub.unlink()
+                sub.hardlink_to(note)
+                assert len(call(intent)["files"]) == 3
+                for mutation in ("delete", "move", "link"):
+                    call(dict(intent, action=mutation), expected=400)
+                assert sub.samefile(note) and src.is_file()
+                sub.unlink()
+                sub.write_text("subtitle")
             plan = call(intent)
             assert {i["path"] for i in plan["files"]} == set(map(str, (src, note, sub)))
             assert plan["bytes"] == 19
@@ -418,49 +435,86 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
         run(interrupted, 400)
         assert clip.is_file()
         print("interrupted batch OK")
-        abandoned = call(action)
-        move_folder = area / "interrupted_move"
-        move_folder.mkdir()
-        source = move_folder / "Shift.S01E01.mp4"
-        source.write_bytes(b"original")
-        second = api(
-            "CreateLibrary",
-            dict(name="移动中断", roots=[str(move_folder)], kind="series", language="zh-CN"),
-        )["id"]
-        wait_for(api, "completed", api("ManageTask", dict(action="scan", id=second))["id"])
-        endpoint = api.base + "/manage/files/" + second
-        row = api("Catalog", dict(libraryId=second))["items"][0]
-        move_plan = call(dict(action="move", scope="version",
-                              items=[dict(id=row["id"], revision=int(row["revision"]))]))
-        destination = Path(move_plan["files"][0]["target"])
 
-    # Simulate two abandoned operations after unlink but before journaling.
-    tokens = [plan["token"] for plan in (abandoned, move_plan)]
-    assert db.execute(
-        "UPDATE mymedia.file_plan SET status='running' WHERE id=ANY(%s::uuid[]) AND status='preview'",
-        (tokens,),
-    ).rowcount == 2
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    destination.hardlink_to(source)
-    source.unlink()
-    source.write_bytes(b"replacement")
-    clip.unlink()
-    clip.write_bytes(b"new version")
-    with server(root, 1) as api:
-        for _ in range(350):
-            if db.execute(
-                "SELECT count(*) FROM mymedia.file_plan WHERE id=ANY(%s::uuid[]) AND status='interrupted'",
-                (tokens,),
-            ).fetchone() == (2,):
-                break
-            time.sleep(0.1)
-        else:
-            raise AssertionError("abandoned plans not recovered")
-        for lib, plan in ((group, abandoned), (second, move_plan)):
-            endpoint = api.base + "/manage/files/" + lib
+    # Block the real journal append after the filesystem change. Even if
+    # PostgreSQL outlives the client, the blocked statement must roll back.
+    db.execute("""
+        CREATE FUNCTION mymedia.block_journal() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+            PERFORM pg_advisory_xact_lock(918253);
+            RAISE EXCEPTION 'injected journal interruption';
+        END $$;
+        CREATE TRIGGER block_journal BEFORE UPDATE OF completed ON mymedia.file_plan
+        FOR EACH ROW EXECUTE FUNCTION mymedia.block_journal()
+    """)
+    for action, source in (("delete", clip), ("move", variant)):
+        with server(root, 1) as api:
+            endpoint = api.base + "/manage/files/" + group
+            rescan()
+            item = check_request(source)
+            plan = call(dict(
+                action=action, scope="version",
+                items=[dict(id=item["item"], revision=item["revision"])],
+            ))
+            assert len(plan["files"]) == 1
+            original_bytes = source.read_bytes()
+            target = Path(plan["files"][0]["target"]) if action == "move" else None
+            with ThreadPoolExecutor(1) as executor:
+                db.execute("SELECT pg_advisory_lock(918253)")
+                try:
+                    reply = executor.submit(run, plan)
+                    for _ in range(100):
+                        if db.execute(
+                            """SELECT EXISTS(SELECT FROM pg_locks WHERE locktype='advisory'
+                               AND classid=0 AND objid=918253 AND NOT granted
+                               AND pg_backend_pid()=ANY(pg_blocking_pids(pid)))"""
+                        ).fetchone()[0]:
+                            break
+                        if reply.done():
+                            raise AssertionError(reply.result())
+                        time.sleep(0.05)
+                    else:
+                        raise AssertionError("journal append never reached")
+                    assert not source.exists()
+                    api.kill()
+                    try:
+                        reply.result(timeout=5)
+                    except (RemoteDisconnected, ConnectionResetError):
+                        pass
+                    else:
+                        raise AssertionError("operation returned before journal commit")
+                finally:
+                    db.execute("SELECT pg_advisory_unlock(918253)")
+        source.write_bytes(b"new version")
+        with server(root, 1) as api:
+            endpoint = api.base + "/manage/files/" + group
+            for _ in range(350):
+                history = json.load(urlopen(endpoint, timeout=5))
+                entry = next(row for row in history if row["id"] == plan["token"])
+                if entry["status"] == "interrupted":
+                    break
+                time.sleep(0.1)
+            else:
+                raise AssertionError(history)
+            assert entry["message"] and not entry["reversible"] and entry["count"] == 0
             run(plan, 400)
             call({}, "/undo/" + plan["token"], 400)
-        assert other.is_file() and clip.read_bytes() == b"new version"
-        assert destination.read_bytes() == b"original"
-        assert source.read_bytes() == b"replacement"
-        print("move and delete recovery OK")
+            # Let recovery's own scan finish before restarting again. A
+            # stopped worker retains its lease until expiry.
+            for _ in range(350):
+                if db.execute(
+                    """SELECT EXISTS(SELECT FROM mymedia.scan s
+                       JOIN mymedia.file_plan p ON p.library_id=s.library_id
+                       WHERE p.id=%s AND s.created_at>=p.updated
+                       AND s.trigger_kind='event' AND s.status='completed')""",
+                    (plan["token"],),
+                ).fetchone()[0]:
+                    break
+                time.sleep(0.1)
+            else:
+                raise AssertionError("recovery did not reconcile the library")
+            assert source.read_bytes() == b"new version"
+            if target:
+                assert target.read_bytes() == original_bytes
+            print(action, "crash recovery OK")
+    db.execute("DROP FUNCTION mymedia.block_journal() CASCADE")

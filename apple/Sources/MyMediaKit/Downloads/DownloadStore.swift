@@ -311,6 +311,7 @@ final class DownloadStore {
       try handle.write(contentsOf: bytes)
       try handle.synchronize()
       row.received = end + 1
+      // Persist the final offset and queue completion in one transaction.
       if row.ready { row.queued = false }
       try context.save()
       bytesPerSecond = Double(row.received - initial) / max(0.001, Date().timeIntervalSince(began))

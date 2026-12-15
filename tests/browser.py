@@ -309,7 +309,20 @@ with TemporaryDirectory() as tmp, sync_playwright() as playwright:
         page.get_by_label("操作方式").select_option("copy")
         page.get_by_role("button",name="预览文件清单").click()
         page.get_by_label("请输入“确认执行”").fill("确认执行")
+        # Complete the real copy but lose its response. Only the journal
+        # can tell the UI whether the server committed the operation.
+        def lose_response(route):
+            assert route.fetch().ok
+            route.abort("connectionreset")
+
+        page.route("**/manage/files/*/execute", lose_response, times=1)
         page.get_by_role("button",name="执行复制").click()
+        page.get_by_text("未收到服务器响应。", exact=True).wait_for()
+        page.get_by_text("近期操作显示本次已完成，共处理 1 个文件，无需重试。").wait_for()
+        assert not selected.is_checked()
+        assert sum(r.endswith("/execute") for r in requests) == 1
+        if dest := os.getenv("MYMEDIA_SCREENSHOT_DIR"):
+            page.screenshot(path=Path(dest) / "file-recovery.png")
         page.get_by_text("复制 · 已完成",exact=False).click()
         page.get_by_role("button",name="预览撤销").click()
         page.get_by_label("请输入“确认永久删除”").fill("确认永久删除")

@@ -200,6 +200,41 @@ import Testing
   #expect(restarted.now("c", wall: 110) == 110)
 }
 
+@Test @MainActor func concurrentProgressFlushRetriesLatestSnapshot() async throws {
+  let name = UUID().uuidString
+  let storage = try #require(UserDefaults(suiteName: name))
+  defer { storage.removePersistentDomain(forName: name) }
+  let journal = ProgressJournal(storage: storage)
+  var request = WatchRequest()
+  request.session = "episode"
+  request.sequence = 1
+  journal.record(request, for: "nas")
+  var sending = false
+  var joined = false
+  var delivered: [UInt32] = []
+  let first = Task {
+    await journal.replay("nas") { sample in
+      #expect(sample.sequence == 1)
+      sending = true
+      while !joined { await Task.yield() }
+      sending = false
+      throw URLError(.networkConnectionLost)
+    }
+  }
+  for _ in 0..<1000 where !sending { await Task.yield() }
+  #expect(sending)
+  request.sequence = 2
+  journal.record(request, for: "nas")
+  joined = true
+  await journal.replay("nas") { sample in
+    #expect(!sending)
+    delivered.append(sample.sequence)
+  }
+  #expect(delivered == [2])
+  await first.value
+  #expect(ProgressJournal(storage: storage).pending("nas").isEmpty)
+}
+
 @Test @MainActor func rejectedProgressKeepsHistoryAndAllowsOtherSessions() async throws {
   let name = UUID().uuidString
   let storage = try #require(UserDefaults(suiteName: name))

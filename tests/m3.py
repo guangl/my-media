@@ -592,7 +592,7 @@ with (
                     "AVKit",
                 ]
                 if coverage
-                else ["--no-parallel", "--filter", "livePlayback"]
+                else ["--no-parallel", "--filter", "livePlayback|downloadResumeAndOfflinePlayback"]
             )
             subprocess.run(
                 [

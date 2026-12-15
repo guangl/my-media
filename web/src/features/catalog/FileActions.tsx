@@ -1,3 +1,4 @@
+import { fileOutcome } from "./fileOutcome";
 import { DeepChecks } from "./DeepChecks";
 import { useState } from "react";
 import { Button, Drawer, Group, NativeSelect, TextInput } from "@mantine/core";
@@ -45,6 +46,7 @@ export function FileActions({
   const [plan, show] = useState<Preview>();
   const [phrase, type] = useState("");
   const [error, warn] = useState("");
+  const [unconfirmed, track] = useState<string>();
   const [notice, tell] = useState("");
   const remove = plan?.action === "delete";
   const required = remove ? "确认永久删除" : "确认执行";
@@ -64,7 +66,9 @@ export function FileActions({
     return response.json();
   }
   async function run(path: string, body?: object) {
+    if (busy) return;
     lock(true);
+    if (body) track(undefined);
     warn("");
     tell("");
     type("");
@@ -78,7 +82,17 @@ export function FileActions({
         } else show(result);
       }
     } catch (e) {
-      warn(String(e));
+      if (path === "/execute" && plan) {
+        // The server may continue after a lost response. Clear stale selections
+        // and reconcile this token with history, even on later manual refreshes.
+        track(plan.token);
+        done();
+      }
+      if (e instanceof TypeError) {
+        warn("未收到服务器响应。");
+      } else {
+        warn(e instanceof Error ? e.message : "操作失败。");
+      }
     }
     try {
       list(await request(""));
@@ -116,6 +130,11 @@ export function FileActions({
           {error && (
             <p role="alert" className="warn">
               {error}
+            </p>
+          )}
+          {!busy && unconfirmed && (
+            <p role="alert" className="warn">
+              {fileOutcome(unconfirmed, history)}
             </p>
           )}
           {notice && <p role="status">{notice}</p>}
@@ -164,12 +183,14 @@ export function FileActions({
                 <>
                   <h3>已选 {selection.length} 项</h3>
                   <NativeSelect
+                    disabled={busy}
                     label="操作方式"
                     value={action}
                     onChange={(e) => choose(e.currentTarget.value)}
                     data={Object.entries(labels).map(([value, label]) => ({ value, label }))}
                   />
                   <NativeSelect
+                    disabled={busy}
                     label="操作范围"
                     value={scope}
                     onChange={(e) => limit(e.currentTarget.value)}
@@ -181,6 +202,7 @@ export function FileActions({
                   />
                   {action !== "delete" && (
                     <NativeSelect
+                      disabled={busy}
                       label="目标目录"
                       value={root}
                       onChange={(e) => dest(e.currentTarget.value)}

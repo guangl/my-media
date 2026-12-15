@@ -72,6 +72,7 @@ def server(root, number, **overrides):
         else:
             raise RuntimeError("server never started")
         call.base = f"http://{bind}"
+        call.kill = p.kill
         yield call
     finally:
         if p.poll() is None:
