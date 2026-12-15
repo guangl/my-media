@@ -81,11 +81,7 @@ final class ShelfStore {
       }
     case "favorite", "unfavorite":
       let fav = change.favorite
-      data.favorites.removeAll {
-        $0.kind == fav.kind
-          && (fav.kind == "work"
-            ? $0.itemID == fav.itemID : $0.name.lowercased() == fav.name.lowercased())
-      }
+      data.favorites.removeAll { $0.matchesIdentity(fav) }
       if change.action == "favorite" { data.favorites.insert(fav, at: 0) }
     case "dismiss": data.continuing.removeAll { $0 == change.itemID }
     default: break

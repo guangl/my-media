@@ -11,6 +11,7 @@ use tower_http::services::{ServeDir, ServeFile};
 
 mod files;
 mod manage;
+mod people;
 mod subtitles;
 mod watch_order;
 
@@ -62,6 +63,7 @@ pub async fn router(system: Arc<System>) -> std::io::Result<Router> {
     let page = ServeFile::new(format!("{root}/index.html"));
     let app = Router::new()
         .merge(files::routes(system.clone()))
+        .merge(people::routes(system.clone()))
         .merge(subtitles::routes(system.clone()))
         .merge(watch_order::routes(system.clone()))
         .merge(manage::routes(system))

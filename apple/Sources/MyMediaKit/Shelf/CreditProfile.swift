@@ -1,6 +1,19 @@
 import SwiftUI
 
 extension Favorite {
+  var displayName: String {
+    tmdbPersonID.isEmpty ? name : "\(name) · TMDB #\(tmdbPersonID)"
+  }
+
+  func matchesIdentity(_ other: Self) -> Bool {
+    guard kind == other.kind else { return false }
+    if kind == "work" { return itemID == other.itemID }
+    if kind == "person" && (!tmdbPersonID.isEmpty || !other.tmdbPersonID.isEmpty) {
+      return tmdbPersonID == other.tmdbPersonID
+    }
+    return name.lowercased() == other.name.lowercased()
+  }
+
   var lookupURL: URL? {
     if kind == "character" {
       return URL(string: "https://bgm.tv/mono_search/")?.appending(component: name).appending(
@@ -56,6 +69,9 @@ struct CreditProfile: View {
         Task { await store.change(liked ? "unfavorite" : "favorite", favorite: person) }
       }
       if person.kind == "person" {
+        NavigationLink("查询 TMDB 人物档案") {
+          PersonSearch(store: store, name: person.name)
+        }
         Picker("职务", selection: $role) {
           Text("全部").tag("")
           ForEach(Favorite.roles.dropLast(), id: \.self) { key in

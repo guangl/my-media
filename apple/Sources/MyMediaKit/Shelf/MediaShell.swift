@@ -256,7 +256,9 @@ struct FavoriteLibrary: View {
         if favorites.isEmpty { ContentUnavailableView("暂无收藏", systemImage: "heart") }
         ForEach(favorites, id: \.self) { fav in
           NavigationLink {
-            if fav.kind != "work" {
+            if !fav.tmdbPersonID.isEmpty {
+              PersonDetails(store: store, id: fav.tmdbPersonID, name: fav.name)
+            } else if fav.kind != "work" {
               CreditProfile(store: store, person: fav)
             } else if let item = cards[fav.itemID] {
               ClipDetail(client: store.client, library: item.libraryID, clip: item)
@@ -269,7 +271,7 @@ struct FavoriteLibrary: View {
                 Thumbnail(client: store.client, clip: item, width: 240).frame(width: 54, height: 76)
                   .clipShape(.rect(cornerRadius: 6))
               }
-              Text(fav.name)
+              Text(fav.displayName)
             }
           }.contextMenu {
             Button("取消收藏") { Task { await store.change("unfavorite", favorite: fav) } }

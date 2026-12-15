@@ -19,8 +19,29 @@ from harness import collect_coverage, server, url, wait_for
 class Catalog(BaseHTTPRequestHandler):
     def do_GET(self):
         req = urlparse(self.path)
+        if req.path == "/tmdb/photo/portrait.jpg":
+            self.send_response(200)
+            self.send_header("Content-Type", "image/jpeg")
+            self.end_headers()
+            self.wfile.write(portrait)
+            return
         assert parse_qs(req.query)["language"] == ["zh-CN"]
-        if req.path == "/tmdb/collection/9":
+        if req.path == "/tmdb/search/person":
+            assert parse_qs(req.query)["query"] == ["Alex"]
+            data = dict(results=[
+                dict(id=51, name="Alex", known_for=[dict(title="North")]),
+                dict(id=52, name="Alex", known_for=[dict(name="East")]),
+                dict(id=51, name="Alex"), dict(id=0, name="Alex"),
+            ])
+        elif req.path.startswith("/tmdb/person/"):
+            assert parse_qs(req.query)["append_to_response"] == ["combined_credits"]
+            movie = dict(id=1, media_type="movie", title="North",
+                         character="Pilot", release_date="2010-01-01", vote_average=8.5)
+            data = dict(id=51, name="Alex", birthday=None, also_known_as=["阿历克斯"],
+                        profile_path="/portrait.jpg", combined_credits=dict(
+                            cast=[movie, movie, dict(id=1, media_type="tv", name="North")],
+                            crew=[dict(id=1, media_type="movie", title="North", job="Director")]))
+        elif req.path == "/tmdb/collection/9":
             data = dict(
                 id=9,
                 name="航行",
@@ -90,6 +111,10 @@ with (
         ],
         check=True,
     )
+    portrait = subprocess.check_output([
+        "ffmpeg", "-v", "error", "-i", str(origin), "-frames:v", "1",
+        "-c:v", "mjpeg", "-f", "image2pipe", "-"
+    ])
     (area / "second").mkdir()
     shutil.copyfile(origin, area / "second" / "North.mp4")
     shutil.copyfile(origin, area / "South.mp4")
@@ -143,6 +168,46 @@ with (
         assert g["items"][-2]["future"] and not g["items"][-1]["date"]
         keys = [i["key"] for i in g["items"]]
         assert keys == ["tmdb:1", "tmdb:3", "tmdb:2", "tmdb:4","tmdb:5"]
+        people = api.base + "/api/people"
+        for path, expected in [("?name=%20", 400), ("/0", 400), ("/abc", 400), ("/52", 502)]:
+            try:
+                urlopen(people + path, timeout=5)
+                raise AssertionError(path)
+            except HTTPError as error:
+                assert error.code == expected
+        candidates = json.load(urlopen(people + "?name=Alex", timeout=5))
+        assert [(p["id"], p["knownFor"]) for p in candidates] == [("51", "North"), ("52", "East")]
+        # Name-only favorites coexist with separate TMDB identities.
+        for identity in ["", "51", "52"]:
+            fav = dict(kind="person", name="Alex", tmdbPersonId=identity)
+            result = api("Shelf", dict(action="favorite", favorite=fav))
+        assert {f.get("tmdbPersonId", "") for f in result["favorites"]} == {"", "51", "52"}
+        api("Shelf", dict(action="favorite", favorite=dict(fav, tmdbPersonId="../51")), 400)
+        api("Shelf", dict(action="favorite", favorite=dict(fav, kind="character")), 400)
+        result = api("Shelf", dict(action="unfavorite", favorite=fav))
+        assert {f.get("tmdbPersonId", "") for f in result["favorites"]} == {"", "51"}
+        for entry in result["favorites"]:
+            api("Shelf", dict(action="unfavorite", favorite=entry))
+        person = json.load(urlopen(people + "/51", timeout=10))
+        assert person["aliases"] == ["阿历克斯"] and person["birthday"] == ""
+        assert person["photo"].startswith("/images/posters/")
+        assert urlopen(api.base + person["photo"], timeout=5).read()[8:12] == b"WEBP"
+        actor, tv, director = person["works"]
+        assert actor["year"] == "2010" and actor["rating"] == "8.5"
+        assert actor["character"] == "Pilot" and actor["itemId"] and not actor["favorite"]
+        assert not tv["itemId"] and director["role"] == "导演"
+        target = dict(kind="work", itemId=actor["itemId"])
+        api("Shelf", dict(action="favorite", favorite=target))
+        marked = json.load(urlopen(people + "/51", timeout=5))
+        assert [w["favorite"] for w in marked["works"]] == [True, False, True]
+        if os.getenv("MYMEDIA_TEST_APPLE_PEOPLE"):
+            subprocess.run(
+                ["xcrun", "swift", "test", "--disable-automatic-resolution", "--filter", "livePersonDirectory"],
+                cwd=Path(__file__).resolve().parents[1] / "apple",
+                env=dict(os.environ, MYMEDIA_PEOPLE_URL=api.base),
+                check=True,
+            )
+        api("Shelf", dict(action="unfavorite", favorite=target))
         gid = g["id"]
         change("order", 400, id=gid, keys=keys[:2])
         change("order", id=gid, keys=keys[::-1])

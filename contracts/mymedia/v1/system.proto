@@ -371,6 +371,7 @@ message Favorite {
   string kind = 1;
   string name = 2;
   string item_id = 3;
+  string tmdb_person_id = 4;
 }
 message ShelfRequest {
   string action = 1;

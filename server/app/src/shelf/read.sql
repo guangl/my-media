@@ -38,7 +38,8 @@ SELECT jsonb_build_object(
  'playlists',coalesce((SELECT jsonb_agg(jsonb_build_object('id',id,'title',title,'summary',summary,
    'coverId',coalesce(cover_id::text,''),'items',items,'currentId',coalesce(current_id::text,''),
    'revision',revision,'pinned',pinned) ORDER BY pinned DESC,updated DESC,id) FROM mymedia.playlist WHERE NOT deleted),'[]'),
- 'favorites',coalesce((SELECT jsonb_agg(jsonb_build_object('kind',kind,'name',name,'itemId',coalesce(item_id::text,'')) ORDER BY added DESC,identity) FROM mymedia.favorite),'[]'),
+ 'favorites',coalesce((SELECT jsonb_agg(jsonb_build_object('kind',kind,'name',name,'itemId',coalesce(item_id::text,''),
+    'tmdbPersonId',CASE WHEN kind='person' AND identity LIKE 'TMDB:%' THEN substr(identity,6) ELSE '' END) ORDER BY added DESC,identity) FROM mymedia.favorite),'[]'),
  'continuing',ARRAY(SELECT r.item_id FROM mymedia.resume r JOIN mymedia.catalog c ON c.id=r.item_id
    WHERE $1 AND NOT c.removed AND NOT r.watched AND r.position>0 AND (r.dismissed IS NULL OR r.dismissed<r.updated)
    ORDER BY r.updated DESC LIMIT 50),

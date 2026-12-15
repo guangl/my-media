@@ -191,13 +191,15 @@ public struct ShelfHome: View {
       NavigationLink {
         if favorite.kind == "work", let item = clips[favorite.itemID] {
           ClipDetail(client: client, library: item.libraryID, clip: item)
+        } else if !favorite.tmdbPersonID.isEmpty {
+          PersonDetails(store: store, id: favorite.tmdbPersonID, name: favorite.name)
         } else if favorite.kind != "work" {
           CreditProfile(store: store, person: favorite)
         } else {
           Text("作品不可用")
         }
       } label: {
-        Label(favorite.name, systemImage: favorite.kind == "work" ? "film" : "person")
+        Label(favorite.displayName, systemImage: favorite.kind == "work" ? "film" : "person")
       }
       .contextMenu {
         Button("取消收藏") { Task { await store.change("unfavorite", favorite: favorite) } }

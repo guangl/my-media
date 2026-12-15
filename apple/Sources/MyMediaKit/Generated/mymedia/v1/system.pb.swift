@@ -1177,6 +1177,8 @@ nonisolated struct Mymedia_V1_Favorite: Sendable {
 
   var itemID: String = String()
 
+  var tmdbPersonID: String = String()
+
   var unknownFields = SwiftProtobuf.UnknownStorage()
 
   init() {}
@@ -3861,7 +3863,7 @@ nonisolated extension Mymedia_V1_Playlist: SwiftProtobuf.Message, SwiftProtobuf.
 
 nonisolated extension Mymedia_V1_Favorite: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   static let protoMessageName: String = _protobuf_package + ".Favorite"
-  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}kind\0\u{1}name\0\u{3}item_id\0")
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}kind\0\u{1}name\0\u{3}item_id\0\u{3}tmdb_person_id\0")
 
   mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -3872,6 +3874,7 @@ nonisolated extension Mymedia_V1_Favorite: SwiftProtobuf.Message, SwiftProtobuf.
       case 1: try { try decoder.decodeSingularStringField(value: &self.kind) }()
       case 2: try { try decoder.decodeSingularStringField(value: &self.name) }()
       case 3: try { try decoder.decodeSingularStringField(value: &self.itemID) }()
+      case 4: try { try decoder.decodeSingularStringField(value: &self.tmdbPersonID) }()
       default: break
       }
     }
@@ -3887,6 +3890,9 @@ nonisolated extension Mymedia_V1_Favorite: SwiftProtobuf.Message, SwiftProtobuf.
     if !self.itemID.isEmpty {
       try visitor.visitSingularStringField(value: self.itemID, fieldNumber: 3)
     }
+    if !self.tmdbPersonID.isEmpty {
+      try visitor.visitSingularStringField(value: self.tmdbPersonID, fieldNumber: 4)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -3894,6 +3900,7 @@ nonisolated extension Mymedia_V1_Favorite: SwiftProtobuf.Message, SwiftProtobuf.
     if lhs.kind != rhs.kind {return false}
     if lhs.name != rhs.name {return false}
     if lhs.itemID != rhs.itemID {return false}
+    if lhs.tmdbPersonID != rhs.tmdbPersonID {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

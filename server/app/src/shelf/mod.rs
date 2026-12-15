@@ -1,4 +1,5 @@
 use crate::db::{self, Result, invalid, offline};
+use crate::metadata::people;
 use crate::mymedia::v1::{ShelfRequest, ShelfResponse};
 use crate::viewing::Data;
 use connectrpc::ConnectError;
@@ -62,6 +63,11 @@ pub async fn handle(pool: &db::Db, r: ShelfRequest) -> Result<ShelfResponse> {
                 .as_option()
                 .ok_or_else(|| invalid("请选择收藏目标"))?;
             let add = r.action == "favorite";
+            if !fav.tmdb_person_id.is_empty()
+                && (fav.kind != "person" || !people::valid(&fav.tmdb_person_id))
+            {
+                return Err(invalid("人物编号无效"));
+            }
             match fav.kind.as_str() {
                 "work" if uuid(&fav.item_id) => {
                     let sql = if add {
@@ -87,13 +93,17 @@ pub async fn handle(pool: &db::Db, r: ShelfRequest) -> Result<ShelfResponse> {
                         && !fav.name.contains('\0') =>
                 {
                     let sql = if add {
-                        "INSERT INTO mymedia.favorite(kind,identity,name) VALUES($1,lower($2),$2) ON CONFLICT DO NOTHING"
+                        "INSERT INTO mymedia.favorite(kind,identity,name) VALUES($1,
+                         CASE WHEN $3='' THEN lower($2) ELSE 'TMDB:'||$3 END,$2)
+                         ON CONFLICT(kind,identity) DO UPDATE SET name=excluded.name"
                     } else {
-                        "DELETE FROM mymedia.favorite WHERE kind=$1 AND identity=lower($2)"
+                        "DELETE FROM mymedia.favorite WHERE kind=$1 AND identity=
+                         CASE WHEN $3='' THEN lower($2) ELSE 'TMDB:'||$3 END"
                     };
                     sql_query(sql)
                         .bind::<Text, _>(&fav.kind)
                         .bind::<Text, _>(fav.name.trim())
+                        .bind::<Text, _>(&fav.tmdb_person_id)
                         .execute(&mut conn)
                         .await
                         .map_err(offline)?;

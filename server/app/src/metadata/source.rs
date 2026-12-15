@@ -13,6 +13,7 @@ use std::time::Duration;
 
 mod collection;
 mod guide;
+mod people;
 
 static HTTP: LazyLock<Client> = LazyLock::new(|| {
     Client::builder()
@@ -61,6 +62,10 @@ fn tmdb_image(value: &Value) -> String {
 }
 
 async fn fetch(request: RequestBuilder) -> Result<Value> {
+    serde_json::from_slice(&fetch_bytes(request).await?).map_err(|_| fail())
+}
+
+async fn fetch_bytes(request: RequestBuilder) -> Result<Vec<u8>> {
     let _permit = NETWORK.acquire().await.map_err(offline)?;
     let mut res = request
         .send()
@@ -75,7 +80,7 @@ async fn fetch(request: RequestBuilder) -> Result<Value> {
         }
         buf.extend_from_slice(&part);
     }
-    serde_json::from_slice(&buf).map_err(|_| fail())
+    Ok(buf)
 }
 
 impl Source {

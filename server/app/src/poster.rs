@@ -1,4 +1,4 @@
-//! Local sidecar artwork. Only derived, content-addressed WebP files are public.
+//! Local sidecar artwork and imported portraits. Only derived, content-addressed WebP files are public.
 use crate::{cache, db, metrics};
 use axum::{
     extract::Path,
@@ -63,6 +63,10 @@ async fn ingest(path: &FilePath, claim: &str) -> Option<String> {
         .read_to_end(&mut bytes)
         .await
         .ok()?;
+    import_bytes(bytes, claim).await
+}
+
+pub(crate) async fn import_bytes(bytes: Vec<u8>, claim: &str) -> Option<String> {
     if bytes.len() > MAX_BYTES as usize
         || !(bytes.starts_with(b"\xff\xd8\xff") || bytes.starts_with(b"\x89PNG\r\n\x1a\n"))
     {
