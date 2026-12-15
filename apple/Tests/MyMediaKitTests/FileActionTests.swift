@@ -106,7 +106,7 @@ import Testing
   defer { model.close() }
   #expect(model.downloads == nil)
   await model.open(clip, mode: "direct", fromStart: true)
-  try #require(model.info != nil, "播放失败 \(model.error)")
+  let session = try #require(model.info, "播放失败 \(model.error)")
   #expect(model.current == point.seconds)
   for _ in 0..<80 {
     try await Task.sleep(for: .milliseconds(50))
@@ -119,4 +119,6 @@ import Testing
   model.pause(true)
   #expect(model.current > point.seconds + 0.25 && model.current < point.seconds + 4)
   #expect(ProgressJournal.shared.pending(address).isEmpty)
+  // The test process may exit before PlayerModel.close's asynchronous cleanup.
+  await client.close(session.session)
 }
