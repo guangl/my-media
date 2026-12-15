@@ -48,10 +48,10 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
             samples.extend(int(12000 * math.sin(2 * math.pi * freq * i / 8192)) for i in range(2048))
         return samples
 
+    silence = array("h", [0]) * 8192
     for episode in (1, 2):
         with wave.open(str(root / "audio.wav"), "wb") as output:
             output.setparams((1, 2, 8192, 0, "NONE", ""))
-            silence = array("h", [0]) * 8192
             output.writeframes(silence * (4*episode) + theme(13) + silence * 30 +
                                theme(24) + silence * (16-4*episode))
         subprocess.run([
@@ -66,6 +66,28 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
             "-c:v", "libx264", "-crf", str(16+episode),
             str(area / f"Stars.S04E0{episode}.mkv")
         ], check=True)
+    # Manually specified reference boundaries, independent of recovered candidates.
+    # Both themes change between E02 and E03.
+    # E05/E06 have no opening and different visuals during the same ED music.
+    references = [
+        (3, 11, 52, 12), (8, 11, 58, 12), (12, 21, 56, 22),
+        (6, 21, 60, 22), (None, None, 54, 22), (None, None, 62, 22),
+    ]
+    for episode, (start, opening, ending, credits) in enumerate(references, 1):
+        samples = silence * 90
+        if start is not None:
+            samples[start * 8192:(start + 20) * 8192] = theme(opening)
+        samples[ending * 8192:(ending + 20) * 8192] = theme(credits)
+        with wave.open(str(root / "episode.wav"), "wb") as output:
+            output.setparams((1, 2, 8192, 0, "NONE", ""))
+            output.writeframes(samples)
+        video = "testsrc2" if episode == 5 else "smptebars" if episode == 6 else "color"
+        subprocess.run([
+            "ffmpeg", "-v", "error", "-f", "lavfi", "-i", f"{video}=s=160x90:d=90:r=2",
+            "-i", str(root / "episode.wav"), "-c:v", "libx264", "-c:a", "pcm_s16le",
+            str(area / f"Stars.S05E0{episode}.mkv")
+        ], check=True)
+
     with server(root, 1) as api:
         api("Configure", dict(apply=True, serverName="片段", cacheGib=1))
         lib = api("CreateLibrary", dict(name="剧集", kind="series", roots=[str(area)],
@@ -106,7 +128,14 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
                 assert e.code == expected, (e.code, e.read())
 
         assert [s["kind"] for s in read(0)["segments"]] == ["recap","op","ed","preview"], read(0)
-        assert mark(0)["action"] == "off" and mark(1)["action"] == "auto"
+        for i in (0, 1, 2):
+            for kind, start in [("recap", 0), ("op", 2), ("ed", 6), ("preview", 10)]:
+                chapter = mark(i, kind)
+                assert chapter["start"] == start and chapter["end"] == start + 2
+        for kind in ("op", "ed"):
+            assert mark(0, kind)["action"] == "off" and mark(1, kind)["action"] == "auto"
+        for kind in ("recap", "preview"):
+            assert mark(0, kind)["action"] == mark(1, kind)["action"] == "manual"
         assert mark(1,"ed")["end"] == 8 and mark(1,"preview")["action"] == "manual"
         change(0, "set", kind="op", start=2, end=3, locked=True)
         change(0, "import", 400, kind="op", start=2, end=4)
@@ -135,6 +164,8 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
         change(1, "reset", kind="recap")
         change(1, "policy", 400, opening="bad", ending="off")
         change(1, "policy", 400, opening="auto", ending="off", generation=0)
+        change(1, "policy", opening="off", ending="manual")
+        assert mark(1)["action"] == "off" and mark(1, "ed")["action"] == "manual"
         change(1, "policy", opening="auto", ending="off")
         assert mark(0)["action"] == "auto" and mark(1,"ed")["action"] == "off"
         change(0, "unlock", kind="op")
@@ -150,7 +181,25 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
         change(2, "analyze", 400, season=True)
         change(3, "set", kind="op", start=3, end=20, locked=True)
         assert change(3, "analyze", season=True)["applied"] == 2
-    db.execute("UPDATE mymedia.segment_analysis SET status='running',lease=gen_random_uuid(),updated=now()-interval '2 minutes'")
+        for _ in range(1000):
+            # Hold completion until the process is stopped, even on fast machines.
+            with db.transaction():
+                running = db.execute(
+                    "SELECT item_id FROM mymedia.segment_analysis WHERE status='running' FOR UPDATE"
+                ).fetchone()
+                if running:
+                    playback = api("Playback", dict(itemId=items[0]["id"], player="mpv", mode="direct"))
+                    request = Request(api.base + playback["url"], headers={"Range": "bytes=0-63"})
+                    with urlopen(request, timeout=5) as result:
+                        assert result.status == 206 and result.read() == first.read_bytes()[:64]
+                    api.kill()
+                    break
+            time.sleep(.01)
+        else:
+            raise AssertionError("analysis never started")
+    # Advance the interrupted lease clock rather than waiting a full minute.
+    expired = db.execute("UPDATE mymedia.segment_analysis SET updated=now()-interval '2 minutes' WHERE status='running'")
+    assert expired.rowcount > 0
     with server(root, 1) as api:
         assert mark(1)["locked"] and mark(1)["end"] == 3
         for _ in range(300):
@@ -179,6 +228,35 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
             assert candidate["kind"] == "op" and abs(candidate["start"] - 4*episode) <= .5, result
             assert abs(candidate["end"] - 4*episode - 20) <= .5, result
             assert not read(4+episode)["segments"]
+        assert change(7, "analyze", season=True)["applied"] == len(references)
+        for _ in range(600):
+            reports = [read(i)["analysis"] for i in range(7, 7 + len(references))]
+            if all(r and r["status"] in ("done", "failed") for r in reports):
+                break
+            time.sleep(.1)
+        print("Theme switch and absent openings", reports)
+        for episode, (report, reference) in enumerate(zip(reports, references), 1):
+            assert report["status"] == "done", report
+            opening, _, ending, _ = reference
+            expected = {"ed": ending}
+            if opening is not None:
+                expected["op"] = opening
+            assert len(report["candidates"]) == len(expected)
+            for candidate in report["candidates"]:
+                offset = expected.pop(candidate["kind"])
+                assert abs(candidate["start"] - offset) <= .5, candidate
+                assert abs(candidate["end"] - offset - 20) <= .5, candidate
+            # Never turn matching music into an automatic skip over dialogue.
+            assert not read(6 + episode)["segments"]
+        assert int(reports[1]["peer"]) == 1
+        assert change(3, "analyze", season=True)["applied"] == 2
+        for _ in range(300):
+            if all(read(i)["analysis"]["status"] == "done" for i in (3, 4)):
+                break
+            time.sleep(.1)
+        else:
+            raise AssertionError("reanalysis timed out")
+        assert mark(3)["locked"] and mark(3)["start"] == 3 and mark(3)["end"] == 20
         if os.getenv("MYMEDIA_TEST_BROWSER"):
             from playwright.sync_api import sync_playwright
 
@@ -230,6 +308,11 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
                 if save:
                     save()
                 browser.close()
+        # The fallback comparison must retain the actual source version.
+        peer = area / "Stars.S05E01.mkv"
+        updated_peer = root / "peer.mkv"
+        shutil.copyfile(peer, updated_peer)
+        updated_peer.replace(peer)
         target=area/"Stars.S01E02.mp4"
         replacement=root/"replacement.mp4"
         shutil.copyfile(first,replacement)
@@ -238,5 +321,8 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
         wait_for(api,"completed",task)
         assert mark(1)["source"]=="chapter" and mark(1)["end"]==4 and not mark(1)["locked"],read(1)
         assert read(1)["ending"]=="off"
+        assert read(8)["analysis"] is None
+        assert read(9)["analysis"]["status"] == "done"
+        assert mark(3)["locked"] and mark(3)["start"] == 3 and mark(3)["end"] == 20
         print("Replaced file used new chapter marks and retained work-level preferences")
         print("Segments OK")

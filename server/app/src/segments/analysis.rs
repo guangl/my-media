@@ -7,7 +7,7 @@ use crate::{
 };
 use diesel::{
     sql_query,
-    sql_types::{BigInt, Bool, Text},
+    sql_types::{BigInt, Bool, Nullable, Text},
 };
 use diesel_async::RunQueryDsl;
 use serde::Deserialize;
@@ -35,10 +35,12 @@ pub(super) async fn enqueue(c: &mut db::Conn, id: &str, revision: i64) -> Result
 struct Task {
     lease: String,
     files: Option<Vec<File>>,
+    previous: Option<File>,
 }
 
 #[derive(Deserialize)]
 struct File {
+    id: String,
     root: String,
     path: String,
     version: String,
@@ -54,9 +56,9 @@ impl File {
     }
 }
 
-async fn analyze(files: &[File], completed: &AtomicU64) -> Option<Vec<Value>> {
-    let [a, b] = files else { return None };
-    if !files.iter().all(File::valid) {
+async fn compare(files: [&File; 2], completed: Option<&AtomicU64>) -> Option<Vec<Value>> {
+    let [a, b] = files;
+    if !files.iter().all(|f| f.valid()) {
         return None;
     }
     let mut candidates = Vec::new();
@@ -103,9 +105,28 @@ async fn analyze(files: &[File], completed: &AtomicU64) -> Option<Vec<Value>> {
         if !extracted {
             return None;
         }
-        completed.fetch_add(2, Relaxed);
+        if let Some(counter) = completed {
+            counter.fetch_add(2, Relaxed);
+        }
     }
-    files.iter().all(File::valid).then_some(candidates)
+    files.iter().all(|f| f.valid()).then_some(candidates)
+}
+
+// Keep a single peer per result so a replaced file invalidates all its candidates.
+// At a mid-season theme change the preceding episode may match better.
+async fn analyze<'a>(task: &'a Task, completed: &AtomicU64) -> Option<(&'a File, Vec<Value>)> {
+    let [current, next] = task.files.as_deref()? else {
+        return None;
+    };
+    let primary = compare([current, next], Some(completed)).await?;
+    if primary.len() < 2
+        && let Some(previous) = &task.previous
+        && let Some(other) = compare([current, previous], None).await
+        && other.len() > primary.len()
+    {
+        return Some((previous, other));
+    }
+    Some((next, primary))
 }
 
 // Called by the deep-check worker only when idle. Both queues share the
@@ -121,28 +142,28 @@ pub(crate) async fn tick(pool: &db::Db) -> Result<()> {
     };
     let task: Task = serde_json::from_str(&row.data).map_err(offline)?;
     let completed = AtomicU64::new(0);
-    let work = timeout(
-        Duration::from_secs(300),
-        analyze(task.files.as_deref().unwrap_or_default(), &completed),
-    );
+    let work = timeout(Duration::from_secs(300), analyze(&task, &completed));
     tokio::pin!(work);
-    let (status, candidates) = loop {
+    let (status, peer, candidates) = loop {
         tokio::select! {
             result=&mut work => break match result {
-                Ok(Some(candidates))=>("done",candidates),
-                _=>("failed",Vec::new()),
+                Ok(Some((peer,candidates)))=>("done",Some(peer),candidates),
+                _=>("failed",None,Vec::new()),
             },
             _=sleep(Duration::from_secs(2))=>{
                 match background::heartbeat(pool,"segment",&task.lease,AtomicU64::load(&completed,Relaxed) as f64).await? {
                     None=>return Ok(()),
-                    Some(false)=>break ("queued",Vec::new()),
+                    Some(false)=>break ("queued",None,Vec::new()),
                     Some(true)=>{}
                 }
             }
         }
     };
-    sql_query("UPDATE mymedia.segment_analysis SET status=$2,candidates=$3::jsonb,updated=now(),lease=NULL WHERE lease=$1::uuid")
-        .bind::<Text,_>(task.lease).bind::<Text,_>(status).bind::<Text,_>(json!(candidates).to_string())
+    sql_query("UPDATE mymedia.segment_analysis SET status=$2,candidates=$3::jsonb,updated=now(),lease=NULL,
+        peer_id=coalesce($4::uuid,peer_id),peer_version=coalesce($5,peer_version) WHERE lease=$1::uuid")
+        .bind::<Text,_>(&task.lease).bind::<Text,_>(status).bind::<Text,_>(json!(candidates).to_string())
+        .bind::<Nullable<Text>,_>(peer.map(|p| &p.id))
+        .bind::<Nullable<Text>,_>(peer.map(|p| &p.version))
         .execute(&mut db::connection(pool).await?).await.map_err(offline)?;
     Ok(())
 }
