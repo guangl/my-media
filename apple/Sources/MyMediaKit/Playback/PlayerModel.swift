@@ -8,6 +8,7 @@ import SwiftUI
 final class PlayerModel {
   let client: PlaybackClient
   let downloads: DownloadStore?
+  var reviewAt: Double?
   var offline: OfflinePlayback?
   let marks = BookmarkStore()
   var loop = SegmentLoop()
@@ -117,7 +118,7 @@ final class PlayerModel {
       }
       latency = start.duration(to: .now) / .milliseconds(1)
       try begin(result, fromStart: fromStart)
-      fetchSkips(clip, duration: result.duration)
+      if reviewAt == nil { fetchSkips(clip, duration: result.duration) }
     } catch { self.error = error.localizedDescription }
   }
 
@@ -129,6 +130,7 @@ final class PlayerModel {
     current = Self.startPosition(
       result.position, back: UserDefaults.standard.integer(forKey: "resumeBack"),
       fromStart: fromStart)
+    if let reviewAt { current = min(result.duration, max(0, reviewAt)) }
     try load(result)
   }
 
@@ -213,7 +215,7 @@ final class PlayerModel {
   }
 
   private func sample() {
-    guard let info, ready else { return }
+    guard reviewAt == nil, let info, ready else { return }
     sequence += 1
     var req = WatchRequest()
     req.action = "progress"
