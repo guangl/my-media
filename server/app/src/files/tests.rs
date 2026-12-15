@@ -371,7 +371,7 @@ fn checks_playback_between_hash_chunks_and_rejects_short_reads() {
     let mut checks = 0;
     let digest = hash_contents(&bytes[..], bytes.len() as u64, || checks += 1).unwrap();
     assert_eq!(digest, blake3::hash(&bytes));
-    assert_eq!(checks, 2);
+    assert_eq!(checks, 9);
     assert!(hash_contents(&bytes[..1], 2, || {}).is_err());
     assert_eq!(
         hash_contents(&[][..], 0, || panic!()).unwrap(),

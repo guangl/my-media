@@ -3,6 +3,7 @@
 import argparse
 import json
 import math
+import os
 import shutil
 import subprocess
 import time
@@ -353,6 +354,11 @@ def check_budget(baseline, mixed):
 
 
 if __name__ == "__main__":
+    # Exclude only the local test host. urllib can inherit a system proxy
+    # on macOS even without HTTP_PROXY in the environment.
+    bypass = os.getenv("no_proxy") or os.getenv("NO_PROXY", "")
+    if bypass.strip() != "*":
+        os.environ["no_proxy"] = ",".join(filter(None, [bypass, "127.0.0.1", "localhost"]))
     parser = argparse.ArgumentParser()
     parser.add_argument("--samples", type=int, default=30)
     parser.add_argument(

@@ -26,8 +26,12 @@ pub(super) async fn frame(job: &Job) -> String {
             &job.path,
             "-frames:v",
             "1",
+            "-filter_threads",
+            "1",
             "-vf",
             "scale=640:-2",
+            "-threads",
+            "1",
             &temp,
         ],
     )

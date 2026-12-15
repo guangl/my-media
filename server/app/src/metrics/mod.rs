@@ -1,4 +1,4 @@
-use crate::{db, viewing::Data};
+use crate::{db, playback, viewing::Data};
 use diesel::connection::InstrumentationEvent;
 use diesel::sql_query;
 use serde_json::{Value, json};
@@ -184,6 +184,9 @@ pub(crate) async fn background_child(analysis: bool) -> ChildSlot {
         None
     };
     let slot = BACKGROUND.acquire().await.expect("static semaphore");
+    // Playback may have started while this tool waited for a slot.
+    // Yield once here rather than repeatedly deferring a waiting child.
+    playback::yield_to_playback().await;
     ChildSlot {
         _count: Counter::enter(&CHILDREN),
         _slot: slot,

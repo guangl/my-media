@@ -156,6 +156,15 @@ def compare(api, db, media, reports):
             body = log.read_text(errors="replace")
             for movie in movies:
                 if str(movie) in body:
+                    # Check actual subprocess arguments, not just the
+                    # worker count. Filters and PNG encoding have their own
+                    # thread pools in addition to the input decoder.
+                    args = body.split("Command line:", 1)[1].splitlines()[1]
+                    if log.name.startswith("ffmpeg-"):
+                        assert "-filter_threads 1" in args, args
+                        assert args.count("-threads 1") == 2, args
+                    else:
+                        assert "-threads 1" in args, args
                     counts = re.findall(r"Statistics: (\d+) bytes read", body)
                     assert len(counts) == 1, (log, counts)
                     reads.setdefault(movie.name, []).append(

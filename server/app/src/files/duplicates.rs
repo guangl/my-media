@@ -101,7 +101,7 @@ pub(super) fn hash_contents(
     mut bytes: u64,
     mut yield_io: impl FnMut(),
 ) -> io::Result<blake3::Hash> {
-    const CHUNK: u64 = 4 * 1024 * 1024;
+    const CHUNK: u64 = 512 * 1024;
     let mut buffer = vec![0; bytes.min(CHUNK) as usize];
     let mut hasher = blake3::Hasher::new();
     while bytes > 0 {

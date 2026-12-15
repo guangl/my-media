@@ -1,7 +1,9 @@
+use axum::serve::ListenerExt;
 use std::env;
 use std::sync::Arc;
 use std::time::Duration;
 use system::System;
+use tokio::runtime::{Builder, Handle};
 use tracing_subscriber::{filter::Targets, layer::SubscriberExt, util::SubscriberInitExt};
 
 mod appearance;
@@ -30,8 +32,22 @@ mod viewing;
 
 connectrpc::include_generated!();
 
-#[tokio::main]
-async fn main() -> std::io::Result<()> {
+fn main() -> std::io::Result<()> {
+    // Keep file scans and tool launches off the HTTP reactor. Both runtimes
+    // stay alive until requests and the metadata shutdown barrier finish.
+    let workers = Builder::new_multi_thread()
+        .worker_threads(2)
+        .thread_name("media-jobs")
+        .enable_all()
+        .build()?;
+    let http = Builder::new_multi_thread()
+        .event_interval(8)
+        .enable_all()
+        .build()?;
+    http.block_on(run(workers.handle()))
+}
+
+async fn run(workers: &Handle) -> std::io::Result<()> {
     tracing_subscriber::registry()
         .with(
             Targets::new()
@@ -50,7 +66,7 @@ async fn main() -> std::io::Result<()> {
     let policy = jobs::RetryPolicy::load()?;
     if system.pool.get().is_some() {
         let startup = system.clone();
-        tokio::spawn(async move {
+        workers.spawn(async move {
             // Keep the status UI available while a configured database is offline.
             loop {
                 let (state, _) = startup.probe().await;
@@ -61,21 +77,26 @@ async fn main() -> std::io::Result<()> {
             }
         });
     }
-    tokio::spawn(updates::monitor());
-    tokio::spawn(system.clone().worker(policy));
-    tokio::spawn(system.clone().broadcast());
-    tokio::spawn(files::deep::worker(system.clone()));
-    tokio::spawn(subtitles::worker(system.clone()));
-    tokio::spawn(schedule::monitor(system.clone()));
-    tokio::spawn(scanner::monitor(system.clone()));
+    workers.spawn(updates::monitor());
+    workers.spawn(system.clone().worker(policy));
+    workers.spawn(system.clone().broadcast());
+    workers.spawn(files::deep::worker(system.clone()));
+    workers.spawn(subtitles::worker(system.clone()));
+    workers.spawn(schedule::monitor(system.clone()));
+    workers.spawn(scanner::monitor(system.clone()));
     let (stop_metadata, shutdown) = tokio::sync::watch::channel(());
-    let metadata = tokio::spawn(metadata::worker(system.clone(), shutdown));
-    tokio::spawn(search::worker(system.clone()));
+    let metadata = workers.spawn(metadata::worker(system.clone(), shutdown));
+    workers.spawn(search::worker(system.clone()));
     let events = system.events.clone();
     let app = http::router(system).await?;
     let address = env::var("MYMEDIA_BIND").unwrap_or_else(|_| "127.0.0.1:8787".into());
     let listener = tokio::net::TcpListener::bind(address).await?;
     tracing::info!(address=%listener.local_addr()?,"MyMedia ready");
+    let listener = listener.tap_io(|socket| {
+        if let Err(error) = socket.set_nodelay(true) {
+            tracing::debug!(%error, "TCP_NODELAY unavailable");
+        }
+    });
     axum::serve(listener, app)
         .with_graceful_shutdown(async move {
             let mut term =

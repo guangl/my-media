@@ -143,6 +143,8 @@ pub(crate) async fn inspect(path: &str) -> Option<std::process::Output> {
         "error",
         "-protocol_whitelist",
         if path.starts_with("concat:") {"file,subfile,concat"} else if path.starts_with("subfile,") {"file,subfile"} else {"file"},
+        "-threads",
+        "1",
         "-show_entries",
         "format=start_time,duration,format_name:stream=start_time,codec_type,codec_name,width,height,color_transfer:stream_tags=language,title:stream_disposition=attached_pic:chapter=start_time,end_time:chapter_tags=title",
         "-of",

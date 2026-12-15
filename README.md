@@ -222,18 +222,18 @@ python3 tests/check_coverage.py
 
 - [本地预览验收记录](docs/V1本地验收.md)区分本机、隔离容器和实机范围。运行 `tests/apple-coverage.sh` 时，除 `MYMEDIA_TEST_DATABASE_URL` 外，可将 `MYMEDIA_PEOPLE_TEST_DATABASE_URL` 和 `MYMEDIA_ORDER_TEST_DATABASE_URL` 分别指向独立的空测试库，追加人物、合集及观看顺序联调。库名均以 `mymedia_test` 开头。
 - `tests/release.py` 默认测试本地镜像 `my-media:m3`。可用 `MYMEDIA_TEST_IMAGE` 指定新镜像，`MYMEDIA_PREVIOUS_IMAGE` 指定可用的旧版镜像，在隔离环境建库、记录进度并换用新版。省略旧版时从头到尾使用待测镜像。测试不连接现有实例。
-- 手动运行 Verify 工作流会追加万条片库、实时日志及直放混合负载测试。本机长测使用独立空库，安装 psycopg 3、PyAV 和 psutil，构建服务端后运行 `python3 tests/playback_load.py --samples 60 --seconds 30 --mixed-seconds 1800`。省略最后一个参数时两阶段等长。
+- 手动运行 Verify 工作流会追加万条片库、实时日志及直放混合负载测试。本机长测见[播放负载与恢复验收](#播放负载与恢复验收)。
 
 
 ### 播放负载与恢复验收
 
-[三种路径拖动](tests/playback_paths.py)逐段核对原文件、解码时间戳、取消后的 HTTP 输出和子进程回收。[播放混合负载](tests/playback_load.py)使用 PostgreSQL 空库、FFmpeg、psycopg、PyAV 和 psutil，默认运行调试版。以下命令用 Release 构建，每 1.5 秒采样一次，基线 90 秒，混合 30 分钟。需先设置 `MYMEDIA_TEST_DATABASE_URL`，每轮使用不同的空测试库。
+[三种路径拖动](tests/playback_paths.py)逐段核对原文件、解码时间戳、取消后的 HTTP 输出和子进程回收。[播放混合负载](tests/playback_load.py)使用 PostgreSQL 空库、FFmpeg、psycopg、PyAV 和 psutil，默认运行调试版。以下命令用 Release 构建，每 750 毫秒采样一次，基线 180 秒，混合 30 分钟。需先设置 `MYMEDIA_TEST_DATABASE_URL`，每轮使用不同的空测试库。
 
 ```sh
 (cd server && cargo build --locked --release -p mymedia)
-python3 tests/playback_load.py --release --samples 60 --seconds 90 --mixed-samples 1200 --mixed-seconds 1800 --check-budget
+python3 tests/playback_load.py --release --samples 240 --seconds 180 --mixed-samples 2400 --mixed-seconds 1800 --check-budget
 ```
 
-启用预算检查后，首帧和拖动 P95 必须同时满足绝对上限 1,500 / 800 毫秒、相对基线增长不超过 20%，且两阶段均不能有超过 250 毫秒的迟到帧。以实际输出时间为准，阈值用于固定环境复测。CI 在共享机器只检查功能和记录数据。[发布条件测试](tests/publish_gate.py)用 PyYAML 读取工作流，模拟依赖作业结果、触发方式和分支或标签。
+启用预算检查后，首帧和拖动 P95 必须同时满足绝对上限 1,500 / 800 毫秒、相对基线增长不超过 20%，且两阶段均不能有超过 250 毫秒的迟到帧。以解码帧时间和墙钟差值统计迟到，记录最慢请求及目标时间。显示输出、音频和真实网络需另测。CI 在共享机器只检查功能和记录数据。[发布条件测试](tests/publish_gate.py)用 PyYAML 读取工作流，模拟依赖作业结果、触发方式和分支或标签。
 
 手动 Verify 在 macOS 上另用[临时 APFS 卷](tests/mount_recovery.py)验证卸载与重挂载。新增[扫描与恢复](tests/scan_load.py)、[三进程离线重连](tests/offline.py)、[海报与片单](tests/posters.py)及[深检与文件整理](tests/m7.py)。Mac 联调使用 [Apple 深检复核页](apple/Sources/MyMediaKit/FileActions/DeepReview.swift)，复核不会写入观看进度。所有文件操作只针对测试生成的媒体。
