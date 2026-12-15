@@ -1,3 +1,5 @@
+import type { GetStatusResponse, Library } from "../../gen/mymedia/v1/system_pb";
+import { labels } from "../tasks/taskLabels";
 import { providers } from "../catalog/options";
 import { Schedule } from "./Schedule";
 import { Link } from "@tanstack/react-router";
@@ -19,7 +21,8 @@ const kinds = [
   { value: "anime", label: "番剧" },
   { value: "documentary", label: "纪录片" },
 ];
-export function Libraries({ root }: { root: string }) {
+export function Libraries({ data }: { data: GetStatusResponse }) {
+  const root = data.mediaRoot;
   const state = useQuery({
     queryKey: ["libraries"],
     queryFn: () => api.listLibraries({}),
@@ -48,7 +51,11 @@ export function Libraries({ root }: { root: string }) {
   }
   return (
     <>
-      {state.isError && <p className="warn">读取媒体库失败，请检查数据库连接。</p>}
+      {state.isError ? (
+        <p className="warn">读取媒体库失败，请检查数据库连接。</p>
+      ) : (
+        state.data && <Review data={data} libraries={state.data.libraries} />
+      )}
       {!!state.data?.libraries.length && (
         <div className="libraryList">
           {state.data.libraries.map((l) => (
@@ -182,5 +189,137 @@ export function Libraries({ root }: { root: string }) {
         </form>
       </section>
     </>
+  );
+}
+
+function Review({ data, libraries }: { data: GetStatusResponse; libraries: Library[] }) {
+  const services = useQuery({
+    queryKey: ["services"],
+    queryFn: () => api.services({ action: "list" }),
+  });
+  const saved = services.data?.services ?? [];
+  const review = useQuery({
+    queryKey: [
+      "setupCheck",
+      libraries.map(({ id, name, roots }) => [id, name, roots]),
+      saved.map((s) => [s.provider, s.hasSecret]),
+    ],
+    enabled: false,
+    retry: false,
+    gcTime: 0,
+    queryFn: async ({ signal }) => {
+      const options = { signal, timeoutMs: 10000 };
+      const { tasks } = await api.listTasks({}, options);
+      const rows = [];
+      // Limit filesystem probes to one library at a time, even on a large NAS.
+      for (const library of libraries) {
+        signal.throwIfAborted();
+        const [paths, rules] = await Promise.allSettled([
+          api.checkPaths({ roots: library.roots }, options),
+          api.scanRules({ libraryId: library.id, action: "get" }, options),
+        ]);
+        const task = tasks.find((t) => t.library === library.name);
+        const provider = rules.status === "fulfilled" ? rules.value.rules?.provider : undefined;
+        const problems = [];
+        if (paths.status === "rejected") problems.push("目录检查失败，请核对挂载和读取权限。");
+        if (!provider) problems.push("无法读取采集来源，请重试。");
+        if (provider === "tmdb" && !saved.some((s) => s.provider === "tmdb" && s.hasSecret))
+          problems.push("缺少 TMDB 凭据，请在服务连接中填写或改用本地识别。");
+        if (task?.status === "failed") problems.push(task.reason || "请在任务页查看失败原因。");
+        rows.push({
+          library,
+          paths: paths.status === "fulfilled" ? paths.value.results : [],
+          provider: providers.find((p) => p.value === provider)?.label ?? provider,
+          scan: task ? labels[task.status] : "暂无近期记录",
+          problems,
+        });
+      }
+      return rows;
+    },
+  });
+  const offline = libraries.filter((l) => l.unavailable.length).length;
+  return (
+    <section className="panel" aria-label="配置汇总">
+      <Stack gap="md">
+        <Group justify="space-between">
+          <h2>配置汇总</h2>
+          <Link to="/tasks" search={{ status: "all" }}>
+            查看扫描进度
+          </Link>
+        </Group>
+        <div className="pair">
+          <div>
+            <h3>{data.serverName} · PostgreSQL 已连接</h3>
+            <p>{data.hardware}</p>
+            <p className={data.diagnostics.includes("未检测到") ? "warn" : undefined}>
+              {data.diagnostics}
+            </p>
+          </div>
+          <div>
+            <h3>缓存上限 {data.cacheGib} GiB</h3>
+            <p>{data.cacheDir}</p>
+          </div>
+        </div>
+        <div>
+          <h3>
+            {libraries.length} 个媒体库 · 最多同时扫描 {data.scanLimit} 个库
+          </h3>
+          {!libraries.length && (
+            <p>在下方添加第一个媒体库。创建后自动扫描并采集资料，其他服务可稍后配置。</p>
+          )}
+          {!!offline && <p className="warn">{offline} 个库有目录不可用，请核对挂载。</p>}
+          {services.isError ? (
+            <p className="warn">读取服务配置失败，请刷新页面后重试。</p>
+          ) : (
+            <p>
+              {services.isPending
+                ? "正在读取服务配置…"
+                : saved.length
+                  ? "已保存服务 · " + saved.map((s) => s.provider).join("、")
+                  : "尚未配置外部服务，可使用本地识别。"}
+            </p>
+          )}
+        </div>
+        {!!libraries.length && (
+          <>
+            <Group>
+              <Button
+                color="cyan"
+                variant="light"
+                disabled={!services.isSuccess}
+                loading={review.isFetching}
+                onClick={() => void review.refetch()}
+              >
+                核对媒体库配置
+              </Button>
+              <p>检查目录权限、采集来源和最近扫描，不连接外部服务。</p>
+            </Group>
+            {review.isError && (
+              <p role="alert" className="warn">
+                无法核对配置，请检查连接后重试。
+              </p>
+            )}
+            {review.isSuccess &&
+              !review.isFetching &&
+              review.data.map((row) => (
+                <div key={row.library.id}>
+                  <h3>
+                    {row.library.name} · {row.provider} · {row.library.language}
+                  </h3>
+                  <p>上次核对时的扫描状态 · {row.scan}</p>
+                  {row.paths.map((path) => (
+                    <p key={path}>{path}</p>
+                  ))}
+                  {row.problems.map((problem) => (
+                    <p key={problem} className="warn">
+                      {problem}
+                    </p>
+                  ))}
+                </div>
+              ))}
+          </>
+        )}
+      </Stack>
+    </section>
   );
 }

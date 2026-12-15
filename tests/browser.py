@@ -2,6 +2,7 @@
 
 import os
 import subprocess
+import time
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -73,7 +74,14 @@ with TemporaryDirectory() as tmp, sync_playwright() as playwright:
         page.on("pageerror", lambda e: errors.append(str(e)))
         api("ListLibraries", {}, 400)
         api("Configure", {"apply": True, "port": 70000}, 400)
+        # GetStatusResponse field 2 is the database status.
+        page.route("**/GetStatus", lambda r: r.fulfill(
+            content_type="application/proto", body=b"\x12\x0cincompatible"
+        ), times=1)
         page.goto(api.base + "/setup")
+        page.get_by_text("PostgreSQL 不兼容", exact=False).wait_for()
+        assert not page.get_by_label("主机地址", exact=True).count()
+        page.get_by_role("button", name="重新检测").click()
         config = conninfo_to_dict(url)
         host = page.get_by_label("主机地址", exact=True)
         host.wait_for()
@@ -122,6 +130,9 @@ with TemporaryDirectory() as tmp, sync_playwright() as playwright:
         host.fill(config["host"])
         button.click()
         page.get_by_text("初始化专用库", exact=True).click()
+        review = page.get_by_role("region", name="配置汇总")
+        review.get_by_text("在下方添加第一个媒体库", exact=False).wait_for()
+        assert not review.get_by_role("button", name="核对媒体库配置").count()
         page.get_by_text("系统设置与服务连接").click()
         page.get_by_label("服务器名称").fill("媒体中心")
         page.get_by_label("同时扫描的媒体库上限").select_option("2")
@@ -146,6 +157,8 @@ with TemporaryDirectory() as tmp, sync_playwright() as playwright:
         page.get_by_label("访问令牌或 API Key").fill("test-only")
         page.get_by_text("保存连接", exact=True).click()
         page.get_by_text("配置已保存", exact=True).wait_for()
+        review.get_by_text("已保存服务 · tmdb").wait_for()
+        assert "test-only" not in review.inner_text()
         page.once("dialog", lambda dialog: dialog.accept())
         page.get_by_text("移除配置").click()
         page.get_by_text("配置已移除").wait_for()
@@ -158,6 +171,20 @@ with TemporaryDirectory() as tmp, sync_playwright() as playwright:
         task = wait_for(api, "completed")
         library = api("ListLibraries")["libraries"][0]["id"]
         assert api("Catalog", {"libraryId": library})["provider"] == "tmdb"
+        review.get_by_text("媒体中心 · PostgreSQL 已连接").wait_for()
+        review.get_by_text("缓存上限 12 GiB").wait_for()
+        check = review.get_by_role("button", name="核对媒体库配置")
+        page.route("**/CheckPaths", lambda r: r.fulfill(status=503), times=1)
+        check.click()
+        review.get_by_text("目录检查失败", exact=False).wait_for()
+        check.click()
+        review.get_by_text("具备写权限", exact=False).wait_for()
+        review.get_by_text("上次核对时的扫描状态 · 已完成").wait_for()
+        review.get_by_text("缺少 TMDB 凭据", exact=False).wait_for()
+        assert "目录检查失败" not in review.inner_text()
+        assert len(api("ListTasks")["tasks"]) == 1
+        if dest := os.getenv("MYMEDIA_SETUP_SCREENSHOT"):
+            review.screenshot(path=dest)
         page.get_by_text("扫描计划与命名").click()
         page.get_by_label("Cron（北京时间）").fill("0 3 * * *")
         page.get_by_label("定时任务仅在没有其他扫描时启动").click()
@@ -323,6 +350,19 @@ with TemporaryDirectory() as tmp, sync_playwright() as playwright:
         assert sum(r.endswith("/execute") for r in requests) == 1
         if dest := os.getenv("MYMEDIA_SCREENSHOT_DIR"):
             page.screenshot(path=Path(dest) / "file-recovery.png")
+        # Copy schedules a rescan. A running scan intentionally blocks undo.
+        with psycopg.connect(url, autocommit=True) as db:
+            for _ in range(150):
+                if db.execute(
+                    """SELECT dirty_at IS NULL AND NOT EXISTS (
+                       SELECT FROM mymedia.scan WHERE library_id=l.id
+                       AND status IN ('queued','running'))
+                       FROM mymedia.library l WHERE id=%s""", (library,)
+                ).fetchone()[0]:
+                    break
+                time.sleep(0.1)
+            else:
+                raise AssertionError("Copy rescan did not finish")
         page.get_by_text("复制 · 已完成",exact=False).click()
         page.get_by_role("button",name="预览撤销").click()
         page.get_by_label("请输入“确认永久删除”").fill("确认永久删除")
