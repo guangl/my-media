@@ -1,8 +1,9 @@
+import { memo } from "react";
 import { Link } from "@tanstack/react-router";
 import type { Task } from "../../gen/mymedia/v1/system_pb";
 import { labels } from "./taskLabels";
 
-export function StackDetail({ task }: { task?: Task }) {
+export const StackDetail = memo(function StackDetail({ task }: { task?: Task }) {
   return task ? (
     <>
       <h2>
@@ -42,4 +43,4 @@ export function StackDetail({ task }: { task?: Task }) {
   ) : (
     <p>最近任务中未找到此记录。</p>
   );
-}
+});
