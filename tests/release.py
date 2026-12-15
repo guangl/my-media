@@ -66,10 +66,10 @@ with ExitStack() as stack:
     )
     eventually(lambda: pg.exec_run(["pg_isready", "-U", "postgres"]).exit_code, 0)
 
-    def start(database):
+    def start(database, build=image, suffix=""):
         instance = client.containers.run(
-            image,
-            name=name + "-" + database,
+            build,
+            name=name + "-" + database + suffix,
             read_only=True,
             environment={
                 "MYMEDIA_DATABASE_URL": f"postgresql://postgres:{password}@{pg.name}:5432/{database}"
@@ -84,7 +84,9 @@ with ExitStack() as stack:
         stack.callback(instance.remove, force=True, v=True)
         return instance
 
-    app = start("mymedia_test")
+    # An optional previous image seeds a real library and resume point.
+    previous = os.getenv("MYMEDIA_PREVIOUS_IMAGE")
+    app = start("mymedia_test", previous or image, "-seed")
     # Use a client on the internal bridge. Neither the service nor the UI can access WAN.
     browser = client.containers.run(
         "node:24-bookworm-slim", ["sleep", "600"], **options
@@ -202,12 +204,22 @@ with ExitStack() as stack:
     )
     assert call("ListTasks", {})["tasks"] == [row]
     # No collector is available here, even when the optional monitor ran earlier.
-    app.restart(timeout=5)
+    if previous:
+        app.stop(timeout=5)
+        app = start("mymedia_test")
+    else:
+        app.restart(timeout=5)
     eventually(lambda: call("GetStatus", {})["database"], "connected")
+    if previous:
+        assert call("Catalog", {"libraryId": library["id"]})["items"][0]["id"] == item
+        assert call("WatchState", {"action": "resume", "itemId": item})["records"][0]["position"] == 1
+        print("Replacement OK: retained item and resume position")
     job = call("ManageTask", {"action": "scan", "id": library["id"]})["id"]
     eventually(lambda: call("ListTasks", {"id": job})["tasks"][0]["status"], "completed")
     assert json.loads(call("/manage/events"))["events"]
     report = call("/manage/diagnostics", None)
+    assert password not in json.dumps(report)
+    assert password.encode() not in app.logs()
     assert report["database"] == "connected" and report["logs"]["events"]
     assert any("/media/films" in path for path in report["directories"])
     stream = call("Playback", {"itemId": item, "player": "mpv", "device": "Docker"})

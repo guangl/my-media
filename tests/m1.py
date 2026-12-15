@@ -94,10 +94,10 @@ with psycopg.connect(url, autocommit=True) as db, tempfile.TemporaryDirectory() 
         assert queued["completedRoots"] == 1 and queued["files"] == 1
         assert "自动重试" in queued["reason"] and queued["attempts"] == 1
         assert first("ManageTask", {"id": library, "action": "scan"})["id"] == task
-        assert wait_for(first, "failed")["attempts"] == 2
+        assert wait_for(first, "failed", task)["attempts"] == 2
         (root / "hidden").rename(b)
         first("ManageTask", {"id": task, "action": "retry"})
-        assert wait_for(first, "completed")["files"] == 2
+        assert wait_for(first, "completed", task)["files"] == 2
         db.execute("UPDATE mymedia.scan SET status='paused' WHERE id=%s", (task,))
         with ThreadPoolExecutor(6) as ex:
             assert {
@@ -109,9 +109,9 @@ with psycopg.connect(url, autocommit=True) as db, tempfile.TemporaryDirectory() 
             } == {task}
     with server(root, 1) as restarted:
         assert restarted("ListLibraries")["libraries"][0]["roots"] == lib["roots"]
-        assert wait_for(restarted, "paused")["id"] == task
+        assert wait_for(restarted, "paused", task)["id"] == task
         restarted("ManageTask", {"id": task, "action": "resume"})
-        assert wait_for(restarted, "completed")["id"] == task
+        assert wait_for(restarted, "completed", task)["id"] == task
         assert db.execute(
             "SELECT count(*) FROM mymedia.outbox WHERE object_id=%s AND published IS NOT NULL",
             (library,),
@@ -124,7 +124,7 @@ with psycopg.connect(url, autocommit=True) as db, tempfile.TemporaryDirectory() 
         (task,),
     )
     with server(root, 1) as recovered:
-        resumed = wait_for(recovered, "completed")
+        resumed = wait_for(recovered, "completed", task)
         assert resumed["attempts"] == 2 and resumed["id"] == task
         assert recovered("ListTasks", {"id": task})["tasks"] == [resumed]
         b.rename(root / "hidden")
@@ -132,7 +132,7 @@ with psycopg.connect(url, autocommit=True) as db, tempfile.TemporaryDirectory() 
         wait_for(recovered, "queued", task, retry=True)
     (root / "hidden").rename(b)
     with server(root, 1) as restarted, server(root, 2) as peer:
-        done = wait_for(restarted, "completed")
+        done = wait_for(restarted, "completed", task)
         assert done["id"] == task and done["files"] == 2 and done["attempts"] == 2
         assert not done.get("reason")
         b.rename(root / "hidden")
@@ -142,7 +142,11 @@ with psycopg.connect(url, autocommit=True) as db, tempfile.TemporaryDirectory() 
         healthy.mkdir()
         (healthy / "film.mkv").touch()
         healthy_id = peer("CreateLibrary", dict(lib, name="Healthy", roots=[str(healthy)]))["id"]
-        assert wait_for(peer, "completed")["library"] == "Healthy"
+        initial = db.execute(
+            "SELECT id::text FROM mymedia.scan WHERE library_id=%s AND trigger_kind='initial'",
+            (healthy_id,),
+        ).fetchone()[0]
+        assert wait_for(peer, "completed", initial)["library"] == "Healthy"
         assert peer("ListTasks", {"id": task})["tasks"][0]["attempts"] == 1
         peer("ManageTask", {"id": task, "action": "pause"})
         assert not wait_for(restarted, "paused", task).get("reason")
