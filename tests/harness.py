@@ -20,10 +20,12 @@ if not url.startswith(("postgresql://", "postgres://")):
 
 
 @contextmanager
-def server(root, number, **overrides):
-    with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
-        bind = "127.0.0.1:" + str(sock.getsockname()[1])
+def server(root, number, *, port=0, **overrides):
+    if not port:
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            port = sock.getsockname()[1]
+    bind = f"127.0.0.1:{int(port)}"
     env = dict(
         os.environ,
         MYMEDIA_DATA_DIR=str(root / str(number)),

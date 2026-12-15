@@ -246,6 +246,11 @@ with (
                 check=True,
             )
         api("Shelf", dict(action="unfavorite", favorite=target))
+        for item, position in zip(g["queue"], [0.5, 1.25], strict=True):
+            session = api("Playback", dict(itemId=item, mode="direct", player="apple"))["session"]
+            api("WatchState", dict(action="progress", session=session, sequence=1,
+                                   elapsed=position, position=position))
+            api("WatchState", dict(action="close", session=session))
         gid = g["id"]
         change("order", 400, id=gid, keys=keys[:2])
         change("order", id=gid, keys=keys[::-1])
@@ -275,6 +280,8 @@ with (
         assert not saved["collapsed"]
     with server(root, 1, MYMEDIA_FIXTURE_PORT=str(mock.server_port)) as api:
         assert report() == saved
+        assert [api("WatchState", dict(action="resume", itemId=item))["records"][0]["position"]
+                for item in g["queue"]] == [0.5, 1.25]
         change("split", id=mid)
         assert report()["groups"] == [g]
         assert len(api("Catalog", dict(libraryId=lib))["items"]) == 3
