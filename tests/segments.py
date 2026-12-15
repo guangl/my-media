@@ -127,6 +127,19 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
             except HTTPError as e:
                 assert e.code == expected, (e.code, e.read())
 
+        def check_mac(policy):
+            if os.getenv("MYMEDIA_TEST_MAC") == "1":
+                subprocess.run(
+                    ["swift", "test", "--disable-automatic-resolution", "--filter",
+                     "chapterPolicyFromServerControlsMacPlayback"],
+                    cwd=Path(__file__).resolve().parents[1] / "apple",
+                    env=dict(os.environ, MYMEDIA_PLAYBACK_URL=api.base,
+                             MYMEDIA_SKIP_ITEMS=",".join(i["id"] for i in items[:2]),
+                             MYMEDIA_SKIP_POLICY=policy),
+                    check=True,
+                )
+
+        check_mac("default")
         assert [s["kind"] for s in read(0)["segments"]] == ["recap","op","ed","preview"], read(0)
         for i in (0, 1, 2):
             for kind, start in [("recap", 0), ("op", 2), ("ed", 6), ("preview", 10)]:
@@ -166,6 +179,7 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
         change(1, "policy", 400, opening="auto", ending="off", generation=0)
         change(1, "policy", opening="off", ending="manual")
         assert mark(1)["action"] == "off" and mark(1, "ed")["action"] == "manual"
+        check_mac("manual")
         change(1, "policy", opening="auto", ending="off")
         assert mark(0)["action"] == "auto" and mark(1,"ed")["action"] == "off"
         change(0, "unlock", kind="op")

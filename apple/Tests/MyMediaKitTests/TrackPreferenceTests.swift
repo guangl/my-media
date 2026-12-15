@@ -3,6 +3,10 @@ import Testing
 
 @testable import MyMediaKit
 
+#if os(macOS)
+  import AVFoundation
+#endif
+
 @Test func seriesTrackPreferencesSurviveReorderedTracksAndSkipCommentary() throws {
   let suite = UUID().uuidString
   let defaults = try #require(UserDefaults(suiteName: suite))
@@ -259,3 +263,128 @@ import Testing
   prefs.remember("sid", value: "no", info: info, offline: false)
   #expect(prefs.apply(to: info, offline: false, native: true).subtitle == "no")
 }
+
+@Test @MainActor func nextEpisodeYieldsWhenThroughputDropsBeforeBufferRunsOut() throws {
+  let current = PlayerModel(client: PlaybackClient(address: "file:///invalid"), downloads: nil)
+  defer { current.endPreload() }
+  var clip = Clip()
+  clip.id = "next"
+  var info = SessionInfo()
+  info.duration = 120
+  info.bitrate = 8_000_000
+  current.info = info
+  current.paused = false
+  current.cache = "hybrid"
+  current.current = 98
+  current.buffer = 12
+  current.throughput = 40_000_000
+  current.prefetch(clip)
+  let pending = try #require(current.warmTask)
+  #expect(current.warm?.limit == 32 && current.warm?.cache == current.cache)
+  current.throughput = 6_000_000
+  current.prefetch(clip)
+  #expect(current.warm == nil && pending.isCancelled)
+  current.throughput = 40_000_000
+  current.prefetch(clip)
+  #expect(current.warm != nil)
+  current.setRate(2, boost: true)
+  current.prefetch(clip)
+  #expect(current.warm == nil)
+  current.current = 110
+  current.throughput = 0
+  current.prefetch(clip)
+  #expect(current.warm != nil)
+  current.current = 119.5
+  current.buffer = 0.5
+  current.prefetch(clip)
+  #expect(current.warm != nil)
+  current.prefetch(nil)
+  #expect(current.warm == nil && current.nextID.isEmpty)
+  current.current = 98
+  current.buffer = 17
+  current.throughput = 10_000_000
+  current.info?.bitrate = 0
+  current.prefetch(clip)
+  #expect(current.warm == nil)
+}
+
+#if os(macOS)
+  @Test(.enabled(if: ProcessInfo.processInfo.environment["MYMEDIA_CUT"] != nil))
+  @MainActor func livePlaybackRapidNativeSeeks() async throws {
+    let env = ProcessInfo.processInfo.environment
+    let client = PlaybackClient(address: try #require(env["MYMEDIA_PLAYBACK_URL"]))
+    for (key, mode) in [
+      ("MYMEDIA_ITEM", "direct"), ("MYMEDIA_ALT", "remux"), ("MYMEDIA_CUT", "audio"),
+    ] {
+      let info = try await client.start(try #require(env[key]), engine: "apple")
+      try #require(info.mode == mode)
+      let url = try client.mediaURL(info)
+      let preview = url.deletingLastPathComponent().appending(path: "6.jpg")
+      let (bytes, response) = try await URLSession.shared.data(from: preview)
+      #expect(response.mimeType == "image/jpeg" && bytes.starts(with: [255, 216]))
+      let chapter = try #require(info.chapters.first { $0.title == "返回" })
+      #expect(chapter.seconds == 6)
+      let model = PlayerModel(client: client, downloads: nil)
+      model.info = info
+      model.native.isMuted = true
+      let item = AVPlayerItem(url: url)
+      model.native.replaceCurrentItem(with: item)
+      for _ in 0..<250 where item.status == .unknown {
+        try await Task.sleep(for: .milliseconds(30))
+      }
+      try #require(item.status == .readyToPlay)
+      let started = ContinuousClock.now
+      for target in [1, 9, 3, 10, 2, chapter.seconds] {
+        model.seek(target)
+      }
+      for _ in 0..<300 {
+        let time = model.native.currentTime().seconds
+        if abs(time - chapter.seconds) < 0.1, item.isPlaybackLikelyToKeepUp { break }
+        try await Task.sleep(for: .milliseconds(20))
+      }
+      let final = model.native.currentTime().seconds
+      print("rapid seek", mode, final, started.duration(to: .now))
+      #expect(abs(final - chapter.seconds) < 0.1)
+      // Drop the current AVPlayer item while its final seek is still pending
+      // in the model and advance the watchdog past the seven-second deadline.
+      model.native.replaceCurrentItem(with: nil)
+      model.pause(false)
+      model.tick(now: .now + .seconds(8))
+      #expect(model.native.currentItem != nil && model.native.currentItem !== item)
+      #expect(model.native.currentItem?.audioTimePitchAlgorithm == .spectral)
+      for _ in 0..<250 where model.native.currentTime().seconds < 6.3 {
+        try await Task.sleep(for: .milliseconds(20))
+      }
+      #expect((6.3..<8).contains(model.native.currentTime().seconds))
+      model.native.replaceCurrentItem(with: nil)
+      await client.close(info.session)
+    }
+  }
+#endif
+
+#if os(macOS)
+  @Test(.enabled(if: ProcessInfo.processInfo.environment["MYMEDIA_ALT"] != nil))
+  @MainActor func livePlaybackReleasesPreloadedDecoderOnBandwidthDrop() async throws {
+    let env = ProcessInfo.processInfo.environment
+    let client = PlaybackClient(address: try #require(env["MYMEDIA_PLAYBACK_URL"]))
+    var next = Clip()
+    next.id = try #require(env["MYMEDIA_ALT"])
+    let model = PlayerModel(client: client, downloads: nil)
+    defer { model.endPreload() }
+    var info = SessionInfo()
+    info.bitrate = 8_000_000
+    info.duration = 120
+    model.info = info
+    model.paused = false
+    model.current = 98
+    model.buffer = 12
+    model.throughput = 40_000_000
+    model.prefetch(next)
+    await model.warmTask?.value
+    let staged = try #require(model.warm)
+    try #require(staged.paused && staged.info != nil && staged.mpv != nil)
+    model.throughput = 6_000_000
+    model.prefetch(next)
+    #expect(model.warm == nil && staged.mpv == nil)
+  }
+#endif

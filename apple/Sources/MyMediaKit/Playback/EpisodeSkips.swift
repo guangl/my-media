@@ -81,6 +81,12 @@ extension PlayerModel {
     return skips.plan?.active(at: current)
   }
 
+  func skipCurrentMarker() {
+    guard let marker = skipMarker else { return }
+    // Skipping a recap is not a scrub into an adjacent opening.
+    seek(marker.end, fromMarker: true)
+  }
+
   func fetchSkips(_ clip: Clip, duration: Double) {
     guard !clip.series.isEmpty || !clip.episode.isEmpty else { return }
     skipTask = Task { [weak self, client] in

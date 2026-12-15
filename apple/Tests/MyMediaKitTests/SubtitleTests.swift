@@ -222,3 +222,55 @@ func livePlaybackOnlineSidecar() async throws {
     }
   }
 #endif
+
+#if os(macOS)
+  @Test(.enabled(if: ProcessInfo.processInfo.environment["MYMEDIA_BLACK_CLIP"] != nil))
+  @MainActor func movingAssTextChangesSidesAndDisappears() async throws {
+    let path = try #require(ProcessInfo.processInfo.environment["MYMEDIA_BLACK_CLIP"])
+    let player = try #require(MPV(muted: true))
+    let folder = URL.temporaryDirectory.appending(path: UUID().uuidString)
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let file = folder.appending(path: "motion.ass")
+    let script = """
+      [Script Info]
+      ScriptType: v4.00+
+      PlayResX: 320
+      PlayResY: 180
+      [Events]
+      Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+      Dialogue: 0,0:00:01.00,0:00:09.00,Default,,0,0,0,,{\\an5\\fnPingFang SC\\fs18\\move(60,90,260,90)}测试 ABC
+      """
+    try Data(script.utf8).write(to: file)
+    player.set("pause", "yes")
+    try player.load(URL(filePath: path), start: 0)
+    for _ in 0..<200 where player.number("time-pos") < 0 {
+      _ = player.frame()
+      try await Task.sleep(for: .milliseconds(20))
+    }
+    try player.addCaption(file, directory: folder)
+    player.set("pause", "no")
+    for time in [2, 8, 10] {
+      player.seek(Double(time))
+      var matched = false
+      for _ in 0..<200 {
+        try await Task.sleep(for: .milliseconds(10))
+        guard let frame = player.frame(), abs(player.number("time-pos") - Double(time)) < 0.6,
+          let data = frame.dataProvider?.data, let bytes = CFDataGetBytePtr(data)
+        else { continue }
+        var count = [0, 0]
+        for row in stride(from: 0, to: frame.height, by: 4) {
+          for column in stride(from: 0, to: frame.width, by: 4)
+          where bytes[row * frame.bytesPerRow + column * 4] > 150 {
+            count[column * 2 / frame.width] += 1
+          }
+        }
+        matched =
+          (time == 2 && count[0] > 30 && count[1] == 0)
+          || (time == 8 && count[0] == 0 && count[1] > 30) || (time == 10 && count == [0, 0])
+        if matched { break }
+      }
+      try #require(matched, "Missing expected text position at \(time)s")
+    }
+  }
+#endif
