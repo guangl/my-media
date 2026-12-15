@@ -89,7 +89,7 @@ async fn compare(files: [&File; 2], completed: Option<&AtomicU64>) -> Option<Vec
                 continue;
             }
             extracted = true;
-            if let Some((start, end)) = tokio::task::spawn_blocking(move || {
+            if let Some((start, end, interrupted)) = tokio::task::spawn_blocking(move || {
                 fingerprint::align(&samples[0], &samples[1], visual)
             })
             .await
@@ -97,8 +97,12 @@ async fn compare(files: [&File; 2], completed: Option<&AtomicU64>) -> Option<Vec
                 && end + windows[0].0 <= a.duration
                 && end - start <= b.duration
             {
-                candidates
-                    .push(json!({"kind":kind,"start":start+windows[0].0,"end":end+windows[0].0}));
+                let mut candidate =
+                    json!({"kind":kind,"start":start+windows[0].0,"end":end+windows[0].0});
+                if interrupted {
+                    candidate["manualOnly"] = json!(true);
+                }
+                candidates.push(candidate);
                 break;
             }
         }

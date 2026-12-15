@@ -1,5 +1,5 @@
 use crate::metrics;
-use std::{collections::HashSet, process::Stdio};
+use std::{collections::HashSet, ops::Range, process::Stdio};
 use tokio::process::Command;
 
 const FPS: usize = 4;
@@ -129,7 +129,7 @@ fn gradient(frame: &[u8; 72]) -> u64 {
 
 // Walk diagonals so a repeated theme can begin at a different time in each
 // episode. Reject silence, stationary tones and whole-window duplicates.
-pub(super) fn align(a: &[u64], b: &[u64], visual: bool) -> Option<(f64, f64)> {
+pub(super) fn align(a: &[u64], b: &[u64], visual: bool) -> Option<(f64, f64, bool)> {
     let tolerance = if visual { 5 } else { 1 };
     let mut best = 0..0;
     for shift in -(b.len() as isize)..a.len() as isize {
@@ -156,8 +156,83 @@ pub(super) fn align(a: &[u64], b: &[u64], visual: bool) -> Option<(f64, f64)> {
             }
         }
     }
+    let interrupted = best.is_empty() && !visual;
+    if interrupted {
+        best = interrupted_audio(a, b);
+    }
     if best.is_empty() || best.len() >= a.len().min(b.len()) * 95 / 100 {
         return None;
     }
-    Some((best.start as f64 / FPS as f64, best.end as f64 / FPS as f64))
+    Some((
+        best.start as f64 / FPS as f64,
+        best.end as f64 / FPS as f64,
+        interrupted,
+    ))
+}
+
+// An overlay can interrupt a theme. Only propose a manual candidate when
+// two varied, exact audio runs agree on one offset. The intervening audio
+// still needs evidence of the same theme, and never counts toward 12 seconds.
+fn interrupted_audio(a: &[u64], b: &[u64]) -> Range<usize> {
+    const ANCHOR: usize = 5 * FPS;
+    let mut best = 0..0;
+    let mut evidence = 0;
+    for shift in -(b.len() as isize)..a.len() as isize {
+        let offset = shift.max(0) as usize;
+        let x = &a[offset..];
+        let y = &b[(-shift).max(0) as usize..];
+        let length = x.len().min(y.len());
+        if length < 12 * FPS {
+            continue;
+        }
+        let mut previous = 0..0;
+        let mut i = 0;
+        while i < length {
+            if x[i] == 0 || x[i] != y[i] {
+                i += 1;
+                continue;
+            }
+            let start = i;
+            while i < length && x[i] != 0 && x[i] == y[i] {
+                i += 1;
+            }
+            if i - start < ANCHOR || x[start..i].iter().collect::<HashSet<_>>().len() < 8 {
+                continue;
+            }
+            let matched = previous.len() + i - start;
+            let gap = previous.end..start;
+            if !previous.is_empty()
+                && matched >= 12 * FPS
+                && matched > evidence
+                && gap.len() <= 10 * FPS
+                && gap.len() * 3 <= matched * 2
+                && related_audio(&x[gap.clone()], &y[gap])
+            {
+                best = offset + previous.start..offset + i;
+                evidence = matched;
+            }
+            previous = start..i;
+        }
+    }
+    best
+}
+
+fn related_audio(x: &[u64], y: &[u64]) -> bool {
+    let mut misses = 0;
+    let mut matching = 0;
+    for (&a, &b) in x.iter().zip(y) {
+        if a == 0 || b == 0 {
+            return false;
+        }
+        if (a ^ b).count_ones() <= 1 {
+            misses = 0;
+            matching += 1;
+        } else {
+            misses += 1;
+            if misses > FPS {
+                return false;
+            }
+        }
+    }
+    matching * 2 >= x.len()
 }
