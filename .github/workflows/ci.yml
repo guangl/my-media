@@ -53,6 +53,20 @@ jobs:
           pip install 'psycopg[binary]>=3,<4' 'testcontainers>=4,<5' redis playwright
           python3 tests/profile_browser.py
           bash tests/server-coverage.sh
+      - name: Measure production UI and mixed playback load
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          PGHOST: 127.0.0.1
+          PGUSER: postgres
+          PGPASSWORD: test-only
+        run: |
+          source "$RUNNER_TEMP/pg/bin/activate"
+          pip install av psutil
+          for suite in catalog_load overview_browser playback_load; do
+            createdb "mymedia_test_$suite"
+            export MYMEDIA_TEST_DATABASE_URL="postgresql://postgres:test-only@127.0.0.1/mymedia_test_$suite"
+            python3 "tests/$suite.py"
+          done
       - name: Test the isolated runtime image
         run: |
           python="$RUNNER_TEMP/pg/bin/python"

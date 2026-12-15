@@ -2,7 +2,12 @@ import Foundation
 
 actor NetworkSample {
   static let shared = NetworkSample()
-  private var last: (address: String, time: ContinuousClock.Instant, limit: Int)?
+  private struct Measurement {
+    let address: String
+    let time: ContinuousClock.Instant
+    let limit: Int
+  }
+  private var last: Measurement?
 
   // Reserve 25% for bitrate spikes and other LAN traffic.
   static func budget(seconds: Double) -> Int? {
@@ -27,7 +32,7 @@ actor NetworkSample {
       data.count == 1 << 20,
       let limit = Self.budget(seconds: start.duration(to: .now) / .seconds(1))
     else { return nil }
-    last = (address, .now, limit)
+    last = Measurement(address: address, time: .now, limit: limit)
     return limit
   }
 }
