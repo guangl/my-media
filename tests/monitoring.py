@@ -72,12 +72,13 @@ def monitor(stack, client, net, app, browser, eventually, call, read_range):
         call("Catalog", {"query":"film","allLibraries":True})
         read_range()
     for panel in panels["panels"]:
-        expr = panel["targets"][0]["expr"]
-        eventually(lambda: bool(query(expr)), True)
-        value = query(expr)[0]["value"][1]
-        if panel["id"] in (1, 2, 3, 4):
-            assert float(value) > 0, (expr, value)
-        print(panel["title"], value)
+        for target in panel["targets"]:
+            expr = target["expr"]
+            eventually(lambda: bool(query(expr)), True)
+            value = query(expr)[0]["value"][1]
+            if panel["id"] in (1, 2, 3, 4, 6):
+                assert float(value) > 0, (expr, value)
+            print(panel["title"], target["refId"], value)
     prom.stop(timeout=3)
     assert call("/healthz") == "ok" and len(read_range()) == 56
-    print("Monitoring OK: eight Grafana queries, scrape loss, original playback")
+    print("Monitoring OK: all Grafana queries, scrape loss, original playback")

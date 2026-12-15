@@ -156,7 +156,7 @@
     },
     {
       "id": 6,
-      "title": "进程峰值内存",
+      "title": "进程常驻内存",
       "type": "timeseries",
       "datasource": {
         "type": "prometheus",
@@ -172,7 +172,12 @@
         {
           "expr": "mymedia_peak_resident_bytes",
           "refId": "A",
-          "legendFormat": "{{instance}}"
+          "legendFormat": "{{instance}} 峰值"
+        },
+        {
+          "expr": "mymedia_resident_bytes",
+          "refId": "B",
+          "legendFormat": "{{instance}} 当前"
         }
       ],
       "fieldConfig": {

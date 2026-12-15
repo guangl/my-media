@@ -7,6 +7,8 @@ use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
 pub(crate) mod events;
 pub(crate) mod report;
+#[cfg(test)]
+mod tests;
 
 pub static STARTED: std::sync::LazyLock<chrono::DateTime<chrono::Utc>> =
     std::sync::LazyLock::new(chrono::Utc::now);
@@ -48,6 +50,7 @@ pub async fn render() -> String {
             v.load(Relaxed)
         );
     }
+    let resident = resident_bytes().await;
     let (cpu, peak) = usage();
     let _ = writeln!(
         out,
@@ -66,7 +69,63 @@ pub async fn render() -> String {
     ] {
         let _ = writeln!(out, "# TYPE mymedia_{name} gauge\nmymedia_{name} {value}");
     }
+    // A missing process sample must not suppress the other metrics or
+    // produce a false drop to zero in the dashboard.
+    if let Some(bytes) = resident {
+        let _ = writeln!(
+            out,
+            "# TYPE mymedia_resident_bytes gauge\nmymedia_resident_bytes {bytes}"
+        );
+    }
     out
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn linux_resident_bytes(status: &str) -> Option<u64> {
+    let line = status
+        .lines()
+        .find_map(|line| line.strip_prefix("VmRSS:"))?;
+    let mut fields = line.split_whitespace();
+    let kib = fields.next()?.parse::<u64>().ok()?;
+    if fields.next()? != "kB" || fields.next().is_some() {
+        return None;
+    }
+    kib.checked_mul(1024)
+}
+
+#[cfg(target_os = "linux")]
+async fn resident_bytes() -> Option<u64> {
+    let status = tokio::time::timeout(
+        std::time::Duration::from_millis(100),
+        tokio::fs::read_to_string("/proc/self/status"),
+    )
+    .await
+    .ok()?
+    .ok()?;
+    linux_resident_bytes(&status)
+}
+
+#[cfg(target_os = "macos")]
+async fn resident_bytes() -> Option<u64> {
+    let mut info = std::mem::MaybeUninit::<libc::proc_taskinfo>::uninit();
+    let size = std::mem::size_of::<libc::proc_taskinfo>() as libc::c_int;
+    // SAFETY: PROC_PIDTASKINFO writes into a matching buffer. Read the result
+    // only when the kernel reports a complete structure.
+    unsafe {
+        let read = libc::proc_pidinfo(
+            libc::getpid(),
+            libc::PROC_PIDTASKINFO,
+            0,
+            info.as_mut_ptr().cast(),
+            size,
+        );
+        (read == size).then(|| info.assume_init().pti_resident_size)
+    }
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+async fn resident_bytes() -> Option<u64> {
+    None
 }
 
 pub static CHILDREN: AtomicU64 = AtomicU64::new(0);
@@ -168,10 +227,12 @@ pub(crate) async fn summary(c: &mut db::Conn) -> db::Result<Value> {
             .await
             .map_err(db::offline)?;
     let mut report: Value = serde_json::from_str(&data.data).map_err(db::offline)?;
+    let resident = resident_bytes().await;
     let (cpu, peak) = usage();
     report["runtime"] = json!({"started":STARTED.to_rfc3339(),"uptime":(chrono::Utc::now()-*STARTED).num_seconds(),"cpuSeconds":cpu,"peakBytes":peak,"children":CHILDREN.load(Relaxed),
  "cacheBytes":crate::cache::SIZE.load(Relaxed),"activeScans":ACTIVE.load(Relaxed),
  "version":env!("CARGO_PKG_VERSION"),"schema":db::CURRENT});
+    report["runtime"]["residentBytes"] = json!(resident);
     report["runtime"]["mediaBytes"] = json!(MEDIA_BYTES.load(Relaxed));
     report["runtime"]["disk"] = report::storage().await;
     report["release"] = crate::updates::report();

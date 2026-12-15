@@ -1,6 +1,6 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Button, Group, NativeSelect, TextInput } from "@mantine/core";
-import { useQuery } from "@tanstack/react-query";
+import { queryOptions, useQuery } from "@tanstack/react-query";
 
 export const names: Record<string, string> = {
   subtitle: "字幕",
@@ -52,7 +52,6 @@ export function Events() {
   const inverted = !!from && !!until && new Date(from) >= new Date(until);
   const [q, search] = useState("");
   const [before, cursor] = useState(0);
-  const [notice, notify] = useState("");
   const params = new URLSearchParams({
     q: Object.keys(states).find((key) => states[key] === q.trim()) ?? q.trim(),
     category,
@@ -60,32 +59,6 @@ export function Events() {
     from: from ? new Date(from).toISOString() : "",
     until: until ? new Date(until).toISOString() : "",
   });
-  const url = "/manage/events?" + params.toString() + "&before=" + before;
-  const events = useQuery({
-    queryKey: ["events", url],
-    enabled: open && !inverted,
-    refetchInterval: open && !before ? 3000 : false,
-    queryFn: async ({ signal }): Promise<Result> => {
-      const r = await fetch(url, { signal });
-      if (!r.ok) throw new Error();
-      return r.json();
-    },
-  });
-  async function update(f: FormData) {
-    try {
-      const r = await fetch("/manage/events", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ days: Number(f.get("days")), mib: Number(f.get("mib")) }),
-      });
-      if (!r.ok) throw new Error();
-      await events.refetch();
-      notify("已保存并清理过期日志。");
-    } catch {
-      notify("保存失败，请检查保留天数和容量。");
-    }
-  }
-  const data = events.data;
   return (
     <details onToggle={(e) => expand(e.currentTarget.open)}>
       <summary>运行日志</summary>
@@ -143,26 +116,113 @@ export function Events() {
         />
       </Group>
       {inverted && <p role="alert">结束时间需晚于起始时间。</p>}
+      {open && !inverted && (
+        <EventPage
+          key={params.toString() + ":" + before}
+          params={params}
+          before={before}
+          cursor={cursor}
+        />
+      )}
+    </details>
+  );
+}
+
+export function eventQuery(url: string, before: number) {
+  return queryOptions({
+    queryKey: ["events", url],
+    gcTime: 0,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+    refetchInterval: !before ? 3000 : false,
+    queryFn: async ({ signal }): Promise<Result> => {
+      const r = await fetch(url, { signal });
+      if (!r.ok) throw new Error();
+      return r.json();
+    },
+  });
+}
+
+function EventPage({
+  params,
+  before,
+  cursor,
+}: {
+  params: URLSearchParams;
+  before: number;
+  cursor: (id: number) => void;
+}) {
+  const [notice, notify] = useState("");
+  const url = "/manage/events?" + params.toString() + "&before=" + before;
+  const events = useQuery(eventQuery(url, before));
+  const list = useRef<HTMLDivElement>(null);
+  // Keep at most one reading snapshot alongside the newest server page.
+  const [reading, setReading] = useState<Result>();
+  const data = reading ?? events.data;
+  async function update(f: FormData) {
+    try {
+      const r = await fetch("/manage/events", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ days: Number(f.get("days")), mib: Number(f.get("mib")) }),
+      });
+      if (!r.ok) throw new Error();
+      await events.refetch();
+      setReading(undefined);
+      list.current?.scrollTo(0, 0);
+      notify("已保存并清理过期日志。");
+    } catch {
+      notify("保存失败，请检查保留天数和容量。");
+    }
+  }
+  return (
+    <>
       {events.isError && <p role="alert">无法读取日志</p>}
-      {data && !inverted && (
+      {data && (
         <>
           <p>
-            {before ? "正在查看历史记录" : "每 3 秒刷新"} · 本页 {data.events.length} 条
+            {before
+              ? "正在查看历史记录"
+              : reading
+                ? reading === events.data
+                  ? "阅读中"
+                  : "有更新，回到顶部查看"
+                : "每 3 秒刷新"}{" "}
+            · 本页 {data.events.length} 条
           </p>
-          {data.events.map((e) => (
-            <p key={e.id} className={e.warning ? "warn" : undefined}>
-              {new Date(e.created).toLocaleString()}　{levels[e.level]} ·{" "}
-              {names[e.category] ?? e.category} ·{" "}
-              {e.message
-                .split(" ")
-                .map((s) => states[s] ?? s)
-                .join(" ")}
-              <br />
-              <small>{e.subject}</small>
-            </p>
-          ))}
+          <div
+            ref={list}
+            role="region"
+            aria-label="日志列表"
+            tabIndex={0}
+            style={{ maxHeight: "50vh", overflowY: "auto", overflowAnchor: "none" }}
+            onScroll={(e) => {
+              if (!before) setReading(e.currentTarget.scrollTop > 0 ? data : undefined);
+            }}
+          >
+            {data.events.map((e) => (
+              <p key={e.id} className={e.warning ? "warn" : undefined}>
+                {new Date(e.created).toLocaleString()}　{levels[e.level]} ·{" "}
+                {names[e.category] ?? e.category} ·{" "}
+                {e.message
+                  .split(" ")
+                  .map((s) => states[s] ?? s)
+                  .join(" ")}
+                <br />
+                <small>{e.subject}</small>
+              </p>
+            ))}
+          </div>
           <Group>
-            <Button variant="subtle" disabled={!before} onClick={() => cursor(0)}>
+            <Button
+              variant="subtle"
+              disabled={!before && !reading}
+              onClick={() => {
+                list.current?.scrollTo(0, 0);
+                setReading(undefined);
+                cursor(0);
+              }}
+            >
               最新日志
             </Button>
             <Button
@@ -172,7 +232,15 @@ export function Events() {
             >
               更早日志
             </Button>
-            <a download="MyMedia-日志.json" href={url}>
+            <a
+              download="MyMedia-日志.json"
+              href={
+                reading
+                  ? "data:application/json;charset=utf-8," +
+                    encodeURIComponent(JSON.stringify(reading))
+                  : url
+              }
+            >
               导出本页
             </a>
             <a href={"/manage/events/export?" + params.toString()} download="MyMedia-日志.ndjson">
@@ -210,6 +278,6 @@ export function Events() {
           <p role="status">{notice}</p>
         </>
       )}
-    </details>
+    </>
   );
 }
