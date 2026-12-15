@@ -45,7 +45,7 @@ def stats(values):
     }
 
 
-def run(root, samples, seconds):
+def run(root, samples, seconds, mixed_seconds):
     media = root / "media"
     films, batch = media / "films", media / "batch"
     films.mkdir(parents=True)
@@ -140,7 +140,7 @@ def run(root, samples, seconds):
         def close(session):
             api("WatchState", {"action": "close", "session": session["session"]})
 
-        def observe(label):
+        def observe(label, duration):
             starts, seeks, progress = [], [], []
             start = time.monotonic()
             for i in range(samples):
@@ -174,7 +174,7 @@ def run(root, samples, seconds):
                 finally:
                     close(session)
                 time.sleep(
-                    max(0, start + seconds * (i + 1) / samples - time.monotonic())
+                    max(0, start + duration * (i + 1) / samples - time.monotonic())
                 )
             return {
                 "phase": label,
@@ -283,7 +283,8 @@ def run(root, samples, seconds):
                 try:
                     # Measure playback after the background streams have opened.
                     until(lambda n=2 if pressure else 1: len(web(live)) >= n)
-                    result = observe("mixed" if pressure else "baseline")
+                    result = observe("mixed" if pressure else "baseline",
+                                     mixed_seconds if pressure else seconds)
                     if pressure:
                         result["yield_s"] = pause.result()
                         assert status() == "queued"
@@ -314,7 +315,12 @@ if __name__ == "__main__":
     parser.add_argument(
         "--seconds", type=float, default=10, help="Minimum seconds per phase"
     )
+    parser.add_argument("--mixed-seconds", type=float, help="Override duration of mixed phase only")
     args = parser.parse_args()
+    if args.mixed_seconds is None:
+        args.mixed_seconds = args.seconds
+    if not math.isfinite(args.mixed_seconds) or args.mixed_seconds < 4:
+        parser.error("Need at least four seconds for the mixed phase")
     if args.samples < 1 or not math.isfinite(args.seconds) or args.seconds < 4:
         parser.error("Need at least one sample and four seconds per phase")
     with psycopg.connect(url) as db, TemporaryDirectory() as tmp:
@@ -324,4 +330,4 @@ if __name__ == "__main__":
             or db.execute("SELECT to_regclass('mymedia.library')").fetchone()[0]
         ):
             raise RuntimeError("Expected empty disposable mymedia_test database")
-        run(Path(tmp).resolve(), args.samples, args.seconds)
+        run(Path(tmp).resolve(), args.samples, args.seconds, args.mixed_seconds)

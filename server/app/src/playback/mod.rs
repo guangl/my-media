@@ -33,7 +33,8 @@ use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::{
     io::{AsyncReadExt, AsyncSeekExt},
     process::Command,
-    sync::Semaphore,
+    sync::{Semaphore, SemaphorePermit},
+    time::timeout,
 };
 use tokio_stream::StreamExt;
 use tokio_util::io::ReaderStream;
@@ -108,6 +109,26 @@ struct Entry {
 }
 static SESSIONS: LazyLock<Mutex<HashMap<String, Entry>>> = LazyLock::new(Default::default);
 static PROBES: Semaphore = Semaphore::const_new(2);
+static WAITING: Semaphore = Semaphore::const_new(2);
+
+// Let short bursts share the two probes without holding a database connection.
+// Dropping the future on cancellation releases the queue slot and FIFO wait.
+async fn acquire_probe<'a>(
+    probes: &'a Semaphore,
+    waiting: &Semaphore,
+    limit: Duration,
+) -> Result<SemaphorePermit<'a>> {
+    let busy = || invalid("正在打开其他影片，请稍后再试");
+    if let Ok(permit) = probes.try_acquire() {
+        return Ok(permit);
+    }
+    let _slot = waiting.try_acquire().map_err(|_| busy())?;
+    timeout(limit, probes.acquire())
+        .await
+        .map_err(|_| busy())?
+        .map_err(|_| busy())
+}
+
 static ENCODERS: Semaphore = Semaphore::const_new(4);
 static PREVIEWS: Semaphore = Semaphore::const_new(2);
 pub fn active() -> bool {
@@ -225,9 +246,7 @@ pub async fn start(pool: &db::Db, r: PlaybackRequest, client: String) -> Result<
     {
         return Err(invalid("播放设备或模式无效"));
     }
-    let _permit = PROBES
-        .try_acquire()
-        .map_err(|_| invalid("正在打开其他影片，请稍后再试"))?;
+    let _permit = acquire_probe(&PROBES, &WAITING, Duration::from_secs(2)).await?;
     let row=sql_query("SELECT json_build_object('path',c.path,'fp',c.fingerprint,'file',f.id,'key',mymedia.cut_key(c.library_id,c.path,c.manual_cut),
         'position',CASE WHEN r.watched THEN 0 ELSE r.position END,'speed',r.speed,'audio',r.audio,'subtitle',r.subtitle)::text AS data
         FROM mymedia.catalog c JOIN mymedia.library l ON l.id=c.library_id

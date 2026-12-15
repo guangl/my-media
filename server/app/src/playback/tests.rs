@@ -1,9 +1,44 @@
-use super::{boundaries, inspect, original, range};
+use super::{acquire_probe, boundaries, inspect, original, range};
 use crate::scanner::version;
 use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode, header};
 use std::io::Write;
+use std::time::Duration;
 use tempfile::NamedTempFile;
+use tokio::sync::Semaphore;
+
+#[tokio::test]
+async fn probe_queue_bounds_waiters_and_releases_slots() {
+    let probes = Semaphore::new(1);
+    let waiting = Semaphore::new(1);
+    let hold = probes.acquire().await.unwrap();
+    let limit = Duration::from_secs(2);
+    {
+        let queued = acquire_probe(&probes, &waiting, limit);
+        tokio::pin!(queued);
+        tokio::select! {
+            biased;
+            _ = &mut queued => panic!("a busy probe should queue"),
+            _ = std::future::ready(()) => {}
+        }
+        assert_eq!(waiting.available_permits(), 0);
+        assert!(acquire_probe(&probes, &waiting, limit).await.is_err());
+    }
+    assert_eq!(waiting.available_permits(), 1);
+    assert!(
+        acquire_probe(&probes, &waiting, Duration::ZERO)
+            .await
+            .is_err()
+    );
+    assert_eq!(waiting.available_permits(), 1);
+    let (result, ()) =
+        tokio::join!(biased; acquire_probe(&probes, &waiting, limit), async {drop(hold)});
+    let permit = result.unwrap();
+    assert_eq!(waiting.available_permits(), 1);
+    assert_eq!(probes.available_permits(), 0);
+    drop(permit);
+    assert_eq!(probes.available_permits(), 1);
+}
 
 #[tokio::test]
 async fn missing_video_cannot_produce_a_keyframe_index() {

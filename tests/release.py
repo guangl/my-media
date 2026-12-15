@@ -85,7 +85,9 @@ with ExitStack() as stack:
     )
     stack.callback(browser.remove, force=True, v=True)
 
-    def call(method, payload=None):
+    get = object()
+
+    def call(method, payload=get):
         script = """
         const [base,m,p]=process.argv.slice(1)
         const r=await fetch(base+(m.startsWith('/')?m:'/mymedia.v1.SystemService/'+m),p?{
@@ -100,12 +102,12 @@ with ExitStack() as stack:
                 script,
                 "http://" + app.name + ":8787",
                 method,
-                json.dumps(payload) if payload is not None else "",
+                json.dumps(payload) if payload is not get else "",
             ]
         )
         if code:
             raise OSError(data[:350])
-        return json.loads(data) if payload is not None else data.decode().strip()
+        return json.loads(data) if payload is not get else data.decode().strip()
 
     eventually(lambda: call("/healthz"), "ok")
     page = call("/tasks?status=failed")
@@ -199,7 +201,7 @@ with ExitStack() as stack:
     job = call("ManageTask", {"action": "scan", "id": library["id"]})["id"]
     eventually(lambda: call("ListTasks", {"id": job})["tasks"][0]["status"], "completed")
     assert json.loads(call("/manage/events"))["events"]
-    report = call("/manage/diagnostics", {})
+    report = call("/manage/diagnostics", None)
     assert report["database"] == "connected" and report["logs"]["events"]
     assert any("/media/films" in path for path in report["directories"])
     stream = call("Playback", {"itemId": item, "player": "mpv", "device": "Docker"})

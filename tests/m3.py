@@ -206,6 +206,17 @@ with (
             {"action": "unknown"},
         ]:
             api("WatchState", bad, 400)
+        # Two devices start watching while a download requests the same file.
+        def open_session(index):
+            return api("Playback", dict(itemId=ids[video], player="apple",
+                                        device=f"Burst {index}", download=index == 0))
+
+        with ThreadPoolExecutor(3) as clients:
+            opened = list(clients.map(open_session, range(3)))
+        assert len({entry["session"] for entry in opened}) == 3
+        for entry in opened:
+            assert fetch(api.base + entry["url"], "0-31", 206) == video.read_bytes()[:32]
+            state("close", session=entry["session"])
         # A sidecar is scoped to its video and session. Do not follow links or
         # expose a different file if the NAS replaces it mid-playback.
         extra = video.with_suffix(".yue.flac")
