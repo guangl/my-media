@@ -1,7 +1,12 @@
 use super::live::Transfer;
-use super::{acquire_probe, boundaries, inspect, original, range};
+use super::{
+    ENCODERS, Entry, PREVIEWS, SESSIONS, Session, acquire_probe, boundaries, close, deliver,
+    inspect, original, preview, range, segment,
+};
+use crate::scanner::discs::{Extent, Layout};
 use crate::scanner::version;
 use axum::body::{Body, to_bytes};
+use axum::extract::Path;
 use axum::http::{Request, StatusCode, header};
 use std::io::Write;
 use std::sync::Arc;
@@ -78,9 +83,8 @@ async fn rejects_invalid_and_truncated_mp4_initialization_boxes() {
     }
 }
 
-#[tokio::test]
-async fn subtitle_headers_distinguish_bitmap_styled_text_and_unavailable_tracks() {
-    let session = super::Session {
+fn sample_session() -> Session {
+    Session {
         disc: None,
         sidecars: Vec::new(),
         id: String::new(),
@@ -105,7 +109,12 @@ async fn subtitle_headers_distinguish_bitmap_styled_text_and_unavailable_tracks(
         clusters: None,
         canvas: (1920, 1080),
         preview: 0.into(),
-    };
+    }
+}
+
+#[tokio::test]
+async fn subtitle_headers_distinguish_bitmap_styled_text_and_unavailable_tracks() {
+    let session = sample_session();
     for (resource, expected) in [
         ("0-0", "application/octet-stream"),
         ("1-0", "application/octet-stream"),
@@ -174,4 +183,118 @@ async fn sustained_download_keeps_source_active_without_progress_reports() {
     assert!(transfer.latest(previous) >= before);
     let heartbeat = Instant::now();
     assert_eq!(transfer.latest(heartbeat), heartbeat);
+}
+
+#[tokio::test]
+async fn rejects_expired_playback_tokens_without_reviving_them() {
+    let token = "expired-playback-test";
+    let session = Session {
+        id: token.into(),
+        ..sample_session()
+    };
+    let last = Instant::now() - Duration::from_secs(14_401);
+    SESSIONS.lock().unwrap().insert(
+        token.into(),
+        Entry {
+            session: Arc::new(session),
+            transfer: Arc::default(),
+            client: "test".into(),
+            buffer: None,
+            last,
+        },
+    );
+    let resource = || Path((token.to_owned(), "original".to_owned()));
+    let request = || Request::get("/").body(Body::empty()).unwrap();
+    let result = deliver(resource(), request()).await;
+    let activity = SESSIONS.lock().unwrap()[token].activity();
+    close(token);
+    assert_eq!(result.unwrap_err(), StatusCode::GONE);
+    assert_eq!(activity, last);
+    assert_eq!(
+        deliver(resource(), request()).await.unwrap_err(),
+        StatusCode::NOT_FOUND
+    );
+}
+
+#[tokio::test]
+async fn original_rejects_replaced_removed_and_truncated_disc_sources() {
+    let mut file = NamedTempFile::new().unwrap();
+    file.write_all(b"abcdefgh").unwrap();
+    let path = file.path().to_str().unwrap().to_owned();
+    let fp = format!("{}:0", version(&file.as_file().metadata().unwrap()));
+    let request = || Request::get("/").body(Body::empty()).unwrap();
+    let outside = Layout::from(Extent {
+        start: 4,
+        length: 5,
+    });
+    assert_eq!(
+        original(&path, &fp, Some(&outside), request())
+            .await
+            .unwrap_err(),
+        StatusCode::GONE
+    );
+    file.as_file().set_len(4).unwrap();
+    assert_eq!(
+        original(&path, &fp, None, request()).await.unwrap_err(),
+        StatusCode::GONE
+    );
+    file.close().unwrap();
+    assert_eq!(
+        original(&path, &fp, None, request()).await.unwrap_err(),
+        StatusCode::GONE
+    );
+}
+
+#[tokio::test]
+async fn original_recognizes_container_extensions_case_insensitively() {
+    for (suffix, mime) in [(".MoV", "video/quicktime"), (".WEBM", "video/webm")] {
+        let file = tempfile::Builder::new().suffix(suffix).tempfile().unwrap();
+        let fp = format!("{}:0", version(&file.as_file().metadata().unwrap()));
+        let req = Request::head("/").body(Body::empty()).unwrap();
+        let response = original(file.path().to_str().unwrap(), &fp, None, req)
+            .await
+            .unwrap();
+        assert_eq!(response.headers()[header::CONTENT_TYPE], mime);
+    }
+}
+
+#[tokio::test]
+async fn encoder_saturation_preserves_head_and_failed_initialization_releases_capacity() {
+    let file = NamedTempFile::new().unwrap();
+    let session = Arc::new(Session {
+        path: file.path().to_str().unwrap().to_owned(),
+        points: vec![0., 4.],
+        fmp4: true,
+        mode: "remux".into(),
+        ..sample_session()
+    });
+    let slots = ENCODERS.available_permits();
+    let permits = ENCODERS.acquire_many(slots as u32).await.unwrap();
+    let head = segment(session.clone(), 0, true, true).await.unwrap();
+    assert_eq!(head.headers()[header::CONTENT_TYPE], "video/mp4");
+    assert_eq!(
+        segment(session.clone(), 0, false, false).await.unwrap_err(),
+        StatusCode::SERVICE_UNAVAILABLE
+    );
+    drop(permits);
+    assert_eq!(
+        segment(session, 0, false, true).await.unwrap_err(),
+        StatusCode::BAD_GATEWAY
+    );
+    assert_eq!(ENCODERS.available_permits(), slots);
+}
+
+#[tokio::test]
+async fn newer_preview_supersedes_queued_request_and_missing_frame_is_not_returned() {
+    let file = NamedTempFile::new().unwrap();
+    let session = Arc::new(Session {
+        path: file.path().to_str().unwrap().to_owned(),
+        ..sample_session()
+    });
+    let hold = PREVIEWS.acquire_many(2).await.unwrap();
+    let older = preview(session.clone(), 2);
+    let newer = preview(session, 3);
+    let (first, second, ()) = tokio::join!(biased; older, newer, async { drop(hold) });
+    assert_eq!(first.unwrap_err(), StatusCode::CONFLICT);
+    assert_eq!(second.unwrap_err(), StatusCode::NOT_FOUND);
 }

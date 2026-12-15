@@ -869,3 +869,44 @@ with (
         ]
         assert api("Playback", request)["position"] == 3600
         print("Offline replay across restart: 80 min then 60 min")
+
+        # A new session must evict the least recently used entry, not the
+        # oldest opened stream if that device has just resumed playback.
+        sessions = [api("Playback", request) for _ in range(64)]
+        first = api.base + sessions[0]["url"]
+        assert fetch(first, "0-3", 206) == movie.read_bytes()[:4]
+        sessions.append(api("Playback", request))
+        fetch(api.base + sessions[1]["url"], expected=404)
+        assert fetch(first, "0-3", 206) == movie.read_bytes()[:4]
+        for session in sessions:
+            state("close", session=session["session"])
+
+        # Verify stream labels, unsupported video and a compatible external
+        # audio stream using a separate library to keep playback history isolated.
+        samples = root / "media" / "tracks"
+        samples.mkdir()
+        labelled = samples / "Labels.2025.mkv"
+        legacy = samples / "Legacy.2025.mp4"
+        title = "解说\n" + "长" * 140
+        media(["-i", str(movie), "-t", "8", "-map", "0:v", "-map", "0:a",
+               "-c", "copy", "-metadata:s:a:0", "title=" + title,
+               "-disposition:a:0", "comment+hearing_impaired", str(labelled)])
+        media(["-i", str(movie), "-t", "8", "-c:v", "mpeg4", "-c:a", "copy", str(legacy)])
+        media(["-f", "lavfi", "-i", "sine=frequency=745:duration=8", "-c:a", "aac",
+               str(labelled.with_suffix(".eng.m4a"))])
+        tracks = api("CreateLibrary", dict(name="音轨", roots=[str(samples)],
+                                            provider="local", kind="movie", language="zh-CN"))["id"]
+        wait_for(api, "completed")
+        items = {Path(i["path"]): i["id"] for i in api("Catalog", dict(libraryId=tracks))["items"]}
+        api("Playback", dict(itemId=items[labelled], player="mpv", discAngle=1), 400)
+        api("Playback", dict(itemId=items[legacy], player="apple"), 400)
+        original = api("Playback", dict(itemId=items[legacy], player="mpv"))
+        assert original["mode"] == "direct"
+        chosen = api("Playback", dict(itemId=items[labelled], player="apple", audio=1))
+        track = next(v for v in chosen["tracks"] if v.startswith("audio"))
+        assert "解说" + "长" * 126 + " · commentary · hearing impaired" in track, track
+        assert chosen["mode"] == "remux" and "外挂" in chosen["reason"]
+        playlist = api.base + chosen["url"]
+        part = next(s for s in fetch(playlist).decode().splitlines() if s.endswith(".ts"))
+        assert fetch(playlist.rsplit("/", 1)[0] + "/" + part).startswith(b"\x47")
+        print("Session eviction and audio track compatibility OK")
