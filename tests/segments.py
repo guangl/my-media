@@ -304,9 +304,27 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
             else:
                 raise AssertionError("dialogue analysis timed out")
             print("Themes over dialogue", [row["analysis"] for row in scenes])
-            for row in scenes:
+            for i, row in enumerate(scenes, 13):
                 assert not row["segments"], row
-                assert all(c["kind"] in ("op", "ed") for c in row["analysis"]["candidates"]), row
+                candidates = row["analysis"]["candidates"]
+                assert all(c["kind"] in ("op", "ed") for c in candidates), row
+                if os.getenv("MYMEDIA_EXPECT_DIALOGUE_MATCH") == "1":
+                    assert [c["kind"] for c in candidates] == ["op", "ed"], row
+                    for c, offset in zip(candidates, (2, 56) if i == 13 else (8, 62)):
+                        assert c["manualOnly"] and abs(c["start"] - offset) <= .5
+                        assert abs(c["end"] - offset - 20) <= .5
+            if os.getenv("MYMEDIA_EXPECT_DIALOGUE_MATCH") == "1":
+                change(14, "policy", opening="auto", ending="auto")
+                # Confirm the candidate from the UI, then simulate an older
+                # client omitting the flag. Neither may skip dialogue.
+                for c in scenes[1]["analysis"]["candidates"]:
+                    fields = dict(c)
+                    if fields["kind"] == "ed":
+                        del fields["manualOnly"]
+                    change(14, "set", locked=True, **fields)
+                    saved = mark(14, c["kind"])
+                    assert saved["locked"] and saved["action"] == "manual", saved
+                change(14, "policy", opening="auto", ending="off")
 
         assert change(3, "analyze", season=True)["applied"] == 2
         for _ in range(300):
@@ -372,6 +390,10 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
         updated_peer = root / "peer.mkv"
         shutil.copyfile(peer, updated_peer)
         updated_peer.replace(peer)
+        if dialogue and os.getenv("MYMEDIA_EXPECT_DIALOGUE_MATCH") == "1":
+            clean_peer = area / "Stars.S06E01.mkv"
+            shutil.copyfile(clean_peer, updated_peer)
+            updated_peer.replace(clean_peer)
         target=area/"Stars.S01E02.mp4"
         replacement=root/"replacement.mp4"
         shutil.copyfile(first,replacement)
@@ -382,6 +404,11 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
         assert read(1)["ending"]=="off"
         assert read(8)["analysis"] is None
         assert read(9)["analysis"]["status"] == "done"
+        if dialogue and os.getenv("MYMEDIA_EXPECT_DIALOGUE_MATCH") == "1":
+            assert read(14)["analysis"] is None
+            change(14, "policy", opening="auto", ending="auto")
+            for kind in ("op", "ed"):
+                assert mark(14, kind)["action"] == "manual"
         assert mark(3)["locked"] and mark(3)["start"] == 3 and mark(3)["end"] == 20
         print("Replaced file used new chapter marks and retained work-level preferences")
         print("Segments OK")

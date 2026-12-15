@@ -23,6 +23,8 @@ struct Mark {
     end: f64,
     locked: bool,
     source: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    manual_only: bool,
 }
 type Marks = BTreeMap<String, Mark>;
 
@@ -69,6 +71,7 @@ pub(crate) fn chapters(info: &Value, duration: f64) -> Option<Value> {
                     end,
                     locked: false,
                     source: "chapter".into(),
+                    manual_only: false,
                 },
             );
         }
@@ -122,6 +125,7 @@ impl Entry {
                 "first" if self.episode.parse::<u32>().unwrap_or_default() <= 1 => "off",
                 "manual" => "manual",
                 _ if conflict
+                    || m.manual_only
                     || m.source == "external"
                     || (m.source == "chapter" && kind == "ed" && m.end >= self.duration - 0.1) =>
                 {
@@ -191,6 +195,8 @@ enum Change {
         start: f64,
         end: f64,
         locked: bool,
+        #[serde(default, rename = "manualOnly")]
+        manual_only: bool,
     },
     Import {
         kind: String,
@@ -277,9 +283,29 @@ fn apply(e: &mut Entry, change: &Change, season: bool) -> Result<bool> {
                 return Err(invalid("时间范围越界或重叠，整批未保存"));
             }
             let external = matches!(change, Change::Import { .. });
+            // Keep the restriction through confirmation, reanalysis and peer
+            // replacement. Do not rely on the client forwarding the hint.
+            let manual_only = matches!(
+                change,
+                Change::Set {
+                    manual_only: true,
+                    ..
+                }
+            ) || e
+                .analysis
+                .as_ref()
+                .and_then(|a| a["candidates"].as_array())
+                .is_some_and(|candidates| {
+                    candidates.iter().any(|c| {
+                        c["manualOnly"] == true
+                            && c["start"].as_f64().is_some_and(|s| s < *end)
+                            && c["end"].as_f64().is_some_and(|t| t > *start)
+                    })
+                });
             e.edits.insert(
                 kind.clone(),
                 Some(Mark {
+                    manual_only,
                     start: *start,
                     end: *end,
                     locked: matches!(change, Change::Set { locked: true, .. }),
@@ -343,6 +369,7 @@ fn import_season(rows: &mut [Entry], records: &[External]) -> Result<(usize, usi
                     end: r.end,
                     locked: false,
                     source: "external".into(),
+                    manual_only: true,
                 }),
             );
             replaced.push(kind);
