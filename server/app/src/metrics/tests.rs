@@ -1,6 +1,8 @@
-use super::linux_resident_bytes;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 use super::render;
+use super::{background_child, linux_resident_bytes};
+use std::time::Duration;
+use tokio::time::timeout;
 
 #[test]
 fn distinguishes_current_rss_from_peak_and_rejects_invalid_samples() {
@@ -26,4 +28,17 @@ async fn renders_both_memory_gauges_without_a_database() {
         let value = body.split_once(&prefix).unwrap().1.lines().next().unwrap();
         assert!(value.parse::<u64>().unwrap() > 0);
     }
+}
+
+#[tokio::test]
+async fn background_decoders_leave_room_for_probes_and_release_permits_on_cancel() {
+    let first = background_child(true).await;
+    let second = background_child(true).await;
+    let wait = Duration::from_millis(20);
+    assert!(timeout(wait, background_child(true)).await.is_err());
+    let third = timeout(wait, background_child(false)).await.unwrap();
+    let fourth = timeout(wait, background_child(false)).await.unwrap();
+    assert!(timeout(wait, background_child(false)).await.is_err());
+    drop((first, second, third, fourth));
+    let _again = timeout(wait, background_child(true)).await.unwrap();
 }

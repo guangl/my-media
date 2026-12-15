@@ -1,6 +1,6 @@
 use crate::{
     db::{self, Result, invalid, offline},
-    library, playback, scanner,
+    library, metrics, playback, scanner,
     viewing::Data,
 };
 use diesel::{
@@ -16,6 +16,7 @@ use std::{
     io::{self, Read},
     os::unix::fs::{MetadataExt, OpenOptionsExt},
     path::Path,
+    sync::atomic::Ordering::Relaxed,
     thread,
 };
 use tokio::sync::Semaphore;
@@ -129,6 +130,7 @@ fn digest(file: &Pending) -> Option<(String, i64)> {
     if !before.is_file() || file.fingerprint.rsplit_once(':')?.0 != scanner::version(&before) {
         return None;
     }
+    metrics::HASHES.fetch_add(1, Relaxed);
     let hash = hash_contents(&mut reader, before.len(), || {
         let delay = playback::interactive_delay();
         if !delay.is_zero() {

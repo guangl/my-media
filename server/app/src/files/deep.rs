@@ -84,7 +84,6 @@ pub(super) fn offset(data: &Value) -> Option<i64> {
     (delta.is_finite() && delta.abs() >= 0.25).then(|| (delta * 1000.).round() as i64)
 }
 async fn inspect(t: &Task, elapsed: &AtomicU64) -> std::io::Result<Vec<Value>> {
-    let _guard = metrics::Counter::enter(&metrics::CHILDREN);
     let mut found = Vec::new();
     if let Some(output) = scanner::probe::inspect(&t.path).await
         && output.status.success()
@@ -93,6 +92,7 @@ async fn inspect(t: &Task, elapsed: &AtomicU64) -> std::io::Result<Vec<Value>> {
     {
         found.push(json!({"kind":"疑似音画不同步","at":0,"offsetMs":ms}));
     }
+    let _guard = metrics::background_child(true).await;
     let mut cmd = Command::new("ffmpeg");
     cmd.args([
         "-nostdin",
