@@ -79,7 +79,6 @@ struct CreditProfile: View {
   @State private var loading = true
   var body: some View {
     List {
-      let liked = store.data.favorites.contains(where: person.matchesIdentity)
       if !person.tmdbPersonID.isEmpty {
         NavigationLink("查看此人的 TMDB 档案") {
           PersonDetails(store: store, id: person.tmdbPersonID, name: person.name)
@@ -93,10 +92,11 @@ struct CreditProfile: View {
           CharacterSearch(store: store, name: person.name)
         }
       }
-      Button(liked ? "取消收藏" : "收藏", systemImage: liked ? "heart.fill" : "heart") {
-        Task { await store.change(liked ? "unfavorite" : "favorite", favorite: person) }
-      }
       if person.kind == "person" {
+        let liked = store.data.favorites.contains(where: person.matchesIdentity)
+        Button(liked ? "取消收藏" : "收藏演职员", systemImage: liked ? "heart.fill" : "heart") {
+          Task { await store.change(liked ? "unfavorite" : "favorite", favorite: person) }
+        }
         NavigationLink("查询 TMDB 人物档案") {
           PersonSearch(store: store, name: person.name)
         }
@@ -275,7 +275,7 @@ struct CastStrip: View {
             } label: {
               CastCard(
                 client: store.client, person: person, role: person.castRole(item),
-                liked: store.data.favorites.contains(where: person.matchesIdentity))
+                liked: person.kind == "person" && store.data.favorites.contains(where: person.matchesIdentity))
             }.buttonStyle(.plain)
           }
         }.padding(.vertical, 6)

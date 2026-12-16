@@ -52,7 +52,18 @@ struct CatalogSearch: View {
   @State private var refresh = UUID()
   private var storageKey: String { LibraryLists.key(client.address, library) }
   @State var global = true
-  @State private var group = ""
+  #if os(iOS)
+    @State private var group = "work"
+  #else
+    @State private var group = ""
+  #endif
+  private var phoneSearch: Bool {
+    #if os(iOS)
+      true
+    #else
+      false
+    #endif
+  }
 
   private var librarySelector: some View {
     ScrollViewReader { proxy in
@@ -82,7 +93,9 @@ struct CatalogSearch: View {
     let term = search.trimmingCharacters(in: .whitespacesAndNewlines)
     let all = global && !term.isEmpty
     let filter = all ? $globalState : $lists.current.state
-    let query = CatalogQuery(
+    let query = phoneSearch && term.isEmpty
+      ? CatalogQuery.phoneLibrary(library, kind: selected.kind, rules: lists.current)
+      : CatalogQuery(
       library: library, search: term, filter: filter.wrappedValue,
       allLibraries: all, group: term.isEmpty ? "" : group,
       rules: all ? CatalogRules() : lists.current)
@@ -138,9 +151,9 @@ struct CatalogSearch: View {
         content: { CatalogFilters(lists: $lists) })
     if !term.isEmpty {
       Picker("结果分类", selection: $group) {
-        Text("全部").tag("")
+        if !phoneSearch { Text("全部").tag("") }
         Text("作品").tag("work")
-        Text("人物").tag("person")
+        Text("演职员").tag("person")
         Text("角色").tag("character")
         Text("分集").tag("episode")
       }.pickerStyle(.segmented).padding(.horizontal)
@@ -148,7 +161,7 @@ struct CatalogSearch: View {
     CatalogBrowser(
       client: client, kind: selected.kind, query: query,
       smartList: term.isEmpty && !editing
-        && lists.saved.values.contains(lists.current)
+        && lists.saved.values.contains(lists.current), phoneSearch: phoneSearch
     )
     .id(query).id(refresh)
   }

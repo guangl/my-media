@@ -128,10 +128,6 @@ struct CharacterRecord: View {
           if !profile.aliases.isEmpty { Text(profile.aliases.joined(separator: "、")) }
         }
       }
-      let liked = store.data.favorites.contains(where: profile.favorite.matchesIdentity)
-      Button(liked ? "取消收藏此角色" : "收藏此角色", systemImage: liked ? "heart.fill" : "heart") {
-        Task { await store.change(liked ? "unfavorite" : "favorite", favorite: profile.favorite) }
-      }
       if !store.message.isEmpty { Text(store.message).foregroundStyle(.secondary) }
       if !profile.summary.isEmpty { Text(profile.summary) }
       if let url = URL(string: "https://bgm.tv/character/")?.appending(component: profile.id) {

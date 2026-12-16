@@ -425,3 +425,12 @@ import Testing
   #expect(restored.first?.id == .pinned)
   #expect(!restored.filter(\.enabled).contains { $0.id == .pinned })
 }
+
+@Test func visibleFavoritesExcludeCharactersWithoutDeletingThem() {
+  var data = ShelfData()
+  data.favorites = ["work", "character", "person"].map { kind in
+    Favorite.with { $0.kind = kind }
+  }
+  #expect(data.visibleFavorites.map(\.kind) == ["work", "person"])
+  #expect(data.favorites.count == 3)
+}

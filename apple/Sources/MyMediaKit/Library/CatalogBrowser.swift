@@ -19,6 +19,7 @@ struct CatalogBrowser: View {
   var sectionName: String = ""
   var sectionCount: String?
   var expanded = false
+  var phoneSearch = false
   @State private var moreFailed = false
   @State private var nextRequest = ""
   private var embedded: Bool { phoneRules != nil }
@@ -26,6 +27,7 @@ struct CatalogBrowser: View {
     embedded && layout.fields.contains(.progress) && ["movie", "anime", "series"].contains(kind)
   }
   private var needsSummaries: Bool {
+    if phoneSearch { return query.group != "episode" }
     if expanded && query.group == "work" { return true }
     return !query.allLibraries && (layout.fields.contains(.episodes) || (showsStatus && kind != "movie"))
   }
@@ -36,7 +38,7 @@ struct CatalogBrowser: View {
     private var compact: Bool { false }
   #endif
   private var columns: [GridItem] {
-    layout.columns(
+    (phoneSearch ? PosterLayout() : layout).columns(
       grid: grid, spacing: CGFloat(style.spacing), themeWidth: style.posterWidth, compact: compact)
   }
   @Environment(\.scenePhase) private var scenePhase
@@ -94,19 +96,25 @@ struct CatalogBrowser: View {
       guard needsSummaries && !pages.items.isEmpty else {
         return
       }
-      let ids = pages.items.map(\.id)
-      let pending = ids.filter { summaries[$0] == nil }
-      let targets = pending.isEmpty ? ids : pending
-      for start in stride(from: 0, to: targets.count, by: 50) {
-        let batch = Array(targets[start...].prefix(50))
-        let result = try? await WorkSummary.read(client, library: query.library, ids: batch)
-        guard !Task.isCancelled else { return }
-        if let result { summaries.merge(result) { _, latest in latest } }
+      let targets = pages.items.filter { !phoneSearch || !$0.episode.isEmpty }
+      let libraries = Dictionary(grouping: targets) {
+        $0.libraryID.isEmpty ? query.library : $0.libraryID
+      }
+      for (library, clips) in libraries {
+        let ids = clips.map(\.id)
+        let pending = ids.filter { summaries[$0] == nil }
+        let batchIDs = pending.isEmpty ? ids : pending
+        for start in stride(from: 0, to: batchIDs.count, by: 50) {
+          let batch = Array(batchIDs[start...].prefix(50))
+          let result = try? await WorkSummary.read(client, library: library, ids: batch)
+          guard !Task.isCancelled else { return }
+          if let result { summaries.merge(result) { _, latest in latest } }
+        }
       }
     }
     .task(id: nextRequest) {
       let cursor = nextRequest
-      guard embedded, !cursor.isEmpty, cursor == pages.next else { return }
+      guard embedded || phoneSearch, !cursor.isEmpty, cursor == pages.next else { return }
       do {
         let page = try await fetch(query.request(after: cursor))
         pages.append(page, after: cursor)
@@ -201,24 +209,26 @@ struct CatalogBrowser: View {
 
   private func browser(_ wall: MovieSets.Wall) -> some View {
     VStack {
-      HStack {
-        if embedded {
-          Text(sectionName).font(.headline)
-          if let sectionCount, query.filter.isEmpty && query.rules.values.isEmpty {
-            Text(sectionCount).font(.subheadline).foregroundStyle(.secondary)
+      if !phoneSearch {
+        HStack {
+          if embedded {
+            Text(sectionName).font(.headline)
+            if let sectionCount, query.filter.isEmpty && query.rules.values.isEmpty {
+              Text(sectionCount).font(.subheadline).foregroundStyle(.secondary)
+            }
+          } else if pages.number > 1 || !pages.next.isEmpty {
+            Button("上一页", systemImage: "chevron.left") { move(back: true) }.labelStyle(.iconOnly)
+              .disabled(loading || pages.number == 1)
+            Text("第 \(pages.number) 页").monospacedDigit()
+            Button("下一页", systemImage: "chevron.right") { move(back: false) }.labelStyle(.iconOnly)
+              .disabled(pages.next.isEmpty)
+          } else if !loading && !failed {
+            Text("共 \(wall.count) 项").font(.subheadline).foregroundStyle(.secondary)
           }
-        } else if pages.number > 1 || !pages.next.isEmpty {
-          Button("上一页", systemImage: "chevron.left") { move(back: true) }.labelStyle(.iconOnly)
-            .disabled(loading || pages.number == 1)
-          Text("第 \(pages.number) 页").monospacedDigit()
-          Button("下一页", systemImage: "chevron.right") { move(back: false) }.labelStyle(.iconOnly)
-            .disabled(pages.next.isEmpty)
-        } else if !loading && !failed {
-          Text("共 \(wall.count) 项").font(.subheadline).foregroundStyle(.secondary)
-        }
-        Spacer()
-        controls
-      }.padding(.horizontal).buttonStyle(.borderless).frame(minHeight: 44)
+          Spacer()
+          controls
+        }.padding(.horizontal).buttonStyle(.borderless).frame(minHeight: 44)
+      }
       if !loading && !failed && pages.literalSearch {
         Text("当前仅按原文匹配。可缩小搜索范围，或稍后再试拼音搜索。")
           .font(.caption).foregroundStyle(.secondary)
@@ -235,27 +245,36 @@ struct CatalogBrowser: View {
           "暂无匹配条目", systemImage: "film.stack",
           description: Text("请检查扫描结果，或更换搜索词和状态。"))
       } else {
-        if embedded {
+        if phoneSearch {
+          ScrollView {
+            results(wall)
+            moreResults
+          }.scrollDismissesKeyboard(.immediately)
+        } else if embedded {
           results(wall)
-          if !pages.next.isEmpty {
-            if moreFailed {
-              Button("加载失败，重试") { moreFailed = false }
-            } else {
-              ProgressView()
-                .frame(maxWidth: .infinity, minHeight: 44)
-                .onGeometryChange(for: Bool.self) { proxy in
-                  // A fast scroll can pass the footer into the next library between frames.
-                  guard let viewport = proxy.bounds(of: .scrollView) else { return false }
-                  return viewport.maxY >= -viewport.height
-                } action: { nearEnd in
-                  if nearEnd { nextRequest = pages.next }
-                }
-                .id(pages.next)
-            }
-          }
+          moreResults
         } else {
           ScrollView { results(wall) }.id(pages.cursor)
         }
+      }
+    }
+  }
+
+  @ViewBuilder private var moreResults: some View {
+    if !pages.next.isEmpty {
+      if moreFailed {
+        Button("加载失败，重试") { moreFailed = false }
+      } else {
+        ProgressView()
+          .frame(maxWidth: .infinity, minHeight: 44)
+          .onGeometryChange(for: Bool.self) { proxy in
+            // A fast scroll can pass the footer into the next library between frames.
+            guard let viewport = proxy.bounds(of: .scrollView) else { return false }
+            return viewport.maxY >= -viewport.height
+          } action: { nearEnd in
+            if nearEnd { nextRequest = pages.next }
+          }
+          .id(pages.next)
       }
     }
   }
@@ -339,11 +358,27 @@ struct CatalogBrowser: View {
               client: client, library: source, clip: clip, exactEpisode: query.group == "episode")
           }
         } label: {
-          card(clip)
+          if phoneSearch && !["music", "novel", "comic"].contains(
+            clip.libraryKind.isEmpty ? kind : clip.libraryKind)
+          {
+            searchPoster(clip)
+          } else {
+            card(clip)
+          }
         }.buttonStyle(.plain)
       }
     }.padding(.horizontal, embedded && !compact ? Cinema.inset : 16).padding(
       .vertical, embedded ? 0 : 16)
+  }
+
+  private func searchPoster(_ clip: Clip) -> some View {
+    var item = clip
+    if !item.series.isEmpty { item.title = item.series }
+    let summary = summaries[item.id]
+    return HomeTile(
+      item: item, client: client, resume: false, libraryWork: query.group != "episode",
+      summary: summary, status: LibraryViewingStatus.status(for: item, summary: summary),
+      saved: item.favorite)
   }
 
   private func move(back: Bool) {

@@ -311,7 +311,7 @@ extension ShelfHome {
     #else
       case .pinned: return store.data.playlists.contains(where: { $0.pinned })
     #endif
-    case .favorites: return !store.data.favorites.isEmpty
+    case .favorites: return !store.data.visibleFavorites.isEmpty
     case .smart:
       return libraries.contains {
         !LibraryLists.read(LibraryLists.key(client.address, $0.id)).saved.isEmpty
@@ -368,14 +368,12 @@ extension ShelfHome {
   }
 
   private func favorites(_ row: HomeRow) -> some View {
-    ForEach(store.data.favorites.prefix(row.limit), id: \.self) { favorite in
+    ForEach(store.data.visibleFavorites.prefix(row.limit), id: \.self) { favorite in
       NavigationLink {
         if favorite.kind == "work", let item = clips[favorite.itemID] {
           ClipDetail(client: client, library: item.libraryID, clip: item)
         } else if !favorite.tmdbPersonID.isEmpty {
           PersonDetails(store: store, id: favorite.tmdbPersonID, name: favorite.name)
-        } else if !favorite.bangumiCharacterID.isEmpty {
-          CharacterDetails(store: store, id: favorite.bangumiCharacterID, name: favorite.name)
         } else if favorite.kind != "work" {
           CreditProfile(store: store, person: favorite)
         } else {
@@ -409,7 +407,7 @@ extension ShelfHome {
     var ids = Set(enabled.flatMap { $0.items(store.data) })
     if let favorites = enabled.first(where: { $0.id == .favorites }) {
       ids.formUnion(
-        store.data.favorites.prefix(favorites.limit).filter { $0.kind == "work" }.map(\.itemID))
+        store.data.visibleFavorites.prefix(favorites.limit).filter { $0.kind == "work" }.map(\.itemID))
     }
     #if os(iOS)
       async let counts = try? LibraryCounts.load(client.address)

@@ -34,7 +34,7 @@ struct PersonalLibrary: View {
           LazyVGrid(
             columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible())], spacing: 12
           ) {
-            tile(.favorites, "我的收藏", "heart", .pink, String(store.data.favorites.count))
+            tile(.favorites, "我的收藏", "heart", .pink, String(store.data.visibleFavorites.count))
             tile(
               .downloads, "下载", "arrow.down.circle", Cinema.tint(scheme),
               downloaded.map { String($0) } ?? "—")
