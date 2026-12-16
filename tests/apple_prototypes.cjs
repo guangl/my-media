@@ -24,15 +24,13 @@ async function phone(page) {
       .click()
   const text = (selector) => app.locator(selector).innerText()
   await click('open:0')
-  await click('episodeMenu:5')
-  await click('inspect:5')
+  await app.locator('[data-episode="5"]').click()
   assert.match(await text('.primary'), /播放 第 5 集/)
   assert.equal(await app.locator('.player').count(), 0)
-  await click('ep:5')
+  await click('play:0')
   assert.match(await text('.player'), /第 5 集/)
   await click('close')
-  await click('episodeMenu:4')
-  await click('inspect:4')
+  await app.locator('[data-episode="4"]').click()
   assert.match(await text('.primary'), /18:22/)
   await click('restart')
   await click('pause')
@@ -41,8 +39,7 @@ async function phone(page) {
   await click('bookmark')
   await click('dismiss')
   await click('close')
-  await click('episodeMenu:3')
-  await click('inspect:3')
+  await app.locator('[data-episode="3"]').click()
   await click('bookmarkList')
   await click('mark:0')
   assert.match(await text('.player'), /第 4 集/)
@@ -137,10 +134,10 @@ async function mac(page) {
   await close()
   await page.goto(home + '#series')
   await page.waitForSelector('.epgrid')
-  await page.locator('.epgrid button').nth(3).click()
+  await page.locator('[data-episode="9"]').click()
   assert.match(await text('.primary'), /播放 第 9 集/)
   assert.equal(await page.locator('.player').count(), 0)
-  await page.locator('.epgrid button').nth(2).click()
+  await page.locator('[data-episode="8"]').click()
   await label('从头播放')
   assert.match(await text('time'), /^00:0/)
   await page.locator('.timeline input').fill('1440')
@@ -224,12 +221,97 @@ async function mac(page) {
   assert.equal(await page.locator('dialog[open]').count(), 0)
   assert.equal(await page.locator('.play').getAttribute('aria-label'), '播放')
 }
+async function longSeries(page) {
+  for (const mobile of [true, false]) {
+    await page.setViewportSize(
+      mobile ? { width: 375, height: 812 } : { width: 1360, height: 900 },
+    )
+    await page.goto(
+      url(mobile ? 'iPhone-V1.html' : 'macOS-V3/index.html') + '#long',
+    )
+    const root = mobile ? page.locator('article').first() : page.locator('body')
+    const click = (s) => root.locator(s).first().click()
+    const selected = async (n) => {
+      const card = root.locator(
+        '[data-episode="' + n + '"][aria-pressed="true"]',
+      )
+      await card.waitFor()
+      assert.ok(
+        await card.evaluate((e) => {
+          const a = e.getBoundingClientRect(),
+            b = e.parentNode.getBoundingClientRect()
+          return a.left >= b.left - 1 && a.right <= b.right + 1
+        }),
+      )
+      assert.ok((await root.locator('.epgrid button').count()) < 20)
+    }
+    const jump = async (n) => {
+      await root.getByLabel('输入集数').fill(String(n))
+      await click('.episodePicker form button')
+    }
+    const initial = mobile ? 900 : 126
+    await selected(initial)
+    await click('.quick')
+    await jump(1025)
+    assert.match(await root.locator('[role=alert]').innerText(), /1024/)
+    await jump(513)
+    assert.match(await root.locator('.primary').innerText(), /缺集/)
+    await click('.quick')
+    await click('.locate')
+    await selected(initial)
+    await click('.quick')
+    await root.getByLabel('集数范围').selectOption('0')
+    await click('.order')
+    assert.equal(
+      await root.locator('.numbers button').first().innerText(),
+      '1024',
+    )
+    await click('[data-number="1024"]')
+    await selected(1024)
+    assert.equal(await root.locator('.player').count(), 0)
+    await click('.quick')
+    await jump(901)
+    await selected(901)
+    await click('.primary')
+    assert.match(await root.locator('.player').innerText(), /第 901 集/)
+    if (mobile) await click('[data-a=quick]')
+    else {
+      await click('[title="选集与章节"]')
+      await root
+        .locator('.player')
+        .getByRole('button', { name: '快速选集', exact: true })
+        .click()
+    }
+    await jump(513)
+    assert.match(await root.locator('[role=alert]').innerText(), /缺集/)
+    await jump(902)
+    assert.match(await root.locator('.player').innerText(), /第 902 集/)
+    await click(mobile ? '[data-a=close]' : '[title="退出播放"]')
+    await selected(902)
+    if (mobile) {
+      await root.getByLabel('季', { exact: true }).selectOption({ index: 0 })
+      await selected(1)
+      await root.getByLabel('季', { exact: true }).selectOption({ index: 1 })
+      await selected(902)
+    } else {
+      await click('[data-step="-1"]')
+      await root.locator('[data-episode="898"]').click()
+      await selected(898)
+      await click('article [onclick="download([workId])"]')
+      await page.getByLabel('下载范围').selectOption({ label: '整季' })
+      await page.getByText('开始下载', { exact: true }).click()
+      assert.equal(await page.locator('article progress').count(), 20)
+      await page.getByLabel('下载分页').first().selectOption({ index: 51 })
+      assert.equal(await page.locator('article progress').count(), 4)
+    }
+  }
+}
 async function run() {
   const browser = await chromium.launch({
     channel: process.env.CHROME_CHANNEL || 'chrome',
   })
   try {
-    for (const test of [phone, mac]) {
+    for (const test of [phone, mac, longSeries]) {
       const page = await browser.newPage({ reducedMotion: 'reduce' })
       page.setDefaultTimeout(3500)
       const errors = []

@@ -1,0 +1,210 @@
+.episodeBar,
+.episodePicker,
+.epgrid {
+  --tint: var(--accent, var(--red));
+  --surface: var(--panel, var(--soft));
+}
+.episodeBar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin: 10px 0;
+}
+.episodeBar .quick {
+  color: var(--tint);
+  font-weight: 600;
+}
+.episodeBar [data-step] {
+  width: 32px;
+  height: 32px;
+  font-size: 22px;
+  background: var(--surface);
+  border-radius: 50%;
+}
+.episodeBar button:disabled {
+  opacity: 0.3;
+}
+.episodeBar select,
+.episodePicker select,
+.episodePicker input {
+  color: inherit;
+  background: var(--surface);
+  border: 1px solid var(--rule, var(--line));
+  font: inherit;
+  border-radius: 11px;
+  padding: 0 10px;
+  min-height: 40px;
+}
+div.epgrid {
+  display: block;
+  position: relative;
+  overflow: auto hidden;
+  height: calc((var(--step) - 14px) * 0.5625 + 72px);
+  scrollbar-width: none;
+  overscroll-behavior-x: contain;
+  contain: layout;
+}
+.epgrid:before {
+  content: '';
+  display: block;
+  width: var(--total);
+  height: 1px;
+}
+.epgrid button.card {
+  position: absolute;
+  top: 5px;
+  width: calc(var(--step) - 14px);
+  padding: 0;
+  display: block;
+  text-align: left;
+  color: inherit;
+  background: none;
+}
+.epgrid button.card b,
+.epgrid button.card small {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  margin: 4px 0 0;
+  font-size: 13px;
+}
+.epgrid button.card b {
+  font-size: 15px;
+  margin-top: 9px;
+}
+.epStill {
+  display: block;
+  position: relative;
+  aspect-ratio: 16/9;
+  border-radius: 11px;
+  overflow: hidden;
+  background: var(--surface);
+}
+.epStill img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.epStill span {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  color: white;
+  background: #090b11c9;
+  padding: 3px 6px;
+  border-radius: 6px;
+  font-size: 11px;
+}
+.epStill i,
+.numbers i {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  height: 4px;
+  background: var(--tint);
+}
+.epgrid .selected .epStill {
+  outline: 2px solid var(--tint);
+  outline-offset: 2px;
+}
+.epgrid button.selected b {
+  color: var(--tint);
+}
+.episodePicker form,
+.pickTools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 12px 0;
+}
+.episodePicker input {
+  flex: 1;
+  min-width: 0;
+  width: 0;
+}
+.episodePicker button {
+  min-height: 42px;
+  background: var(--surface);
+  font: inherit;
+  font-size: 14px;
+  border-radius: 10px;
+  padding: 0 10px;
+  color: inherit;
+}
+.episodePicker form button {
+  background: var(--tint);
+  color: var(--on, #15151b);
+  padding: 0 18px;
+  font-weight: 650;
+}
+.pickTools {
+  flex-wrap: wrap;
+}
+.pickTools select {
+  font-size: 14px;
+  flex: 1;
+}
+.episodePicker [role='alert'] {
+  color: var(--tint);
+}
+.numbers {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 8px;
+}
+.numbers button {
+  position: relative;
+  min-width: 0;
+  overflow: hidden;
+  font-weight: 550;
+  padding: 0;
+}
+.numbers button[aria-pressed='true'] {
+  color: var(--tint);
+  box-shadow: inset 0 0 0 2px var(--tint);
+}
+.numbers sup {
+  font-size: 10px;
+  color: var(--tint);
+  position: absolute;
+  top: 1px;
+  right: 3px;
+}
+.numbers button.blocked {
+  color: var(--muted);
+}
+.pickHint {
+  display: block;
+  margin: 14px 0 0;
+  font-size: 12px;
+  line-height: 1.7;
+}
+article .numbers {
+  grid-template-columns: repeat(5, 1fr);
+  gap: 6px;
+}
+article .episodePicker button {
+  min-height: 44px;
+}
+article .episodeBar select {
+  min-height: 44px;
+}
+article .episodeBar {
+  gap: 6px;
+}
+article .episodeBar small {
+  font-size: 13px;
+}
+article .episodeBar .quick {
+  font-size: 15px;
+}
+article .episodeBar select {
+  font-size: 15px;
+}
+@media (max-width: 760px), (max-height: 520px) {
+  body:has(article .scroll) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
