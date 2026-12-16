@@ -590,12 +590,31 @@ async function macFlows(page) {
   assert.match(await text('article .face h1'), /种崎敦美/)
 }
 
+async function mediaDetails(page) {
+  await page.setViewportSize({ width: 1440, height: 970 })
+  await page.goto(url('apple-media/index.html'))
+  for (const device of ['iPhone', 'MacBook']) {
+    await page.getByRole('button', { name: device, exact: true }).click()
+    const app = page.frameLocator('iframe[title="' + device + '"]')
+    await app.locator('.followArtist').click()
+    await app.locator('.profileCover').first().click()
+    await app.locator('.recordSongs').waitFor()
+    assert.equal(await app.locator('.recordSongs .playLine').count(), 8)
+    await app.locator('.recordSongs .playLine').nth(6).click()
+    await app.getByRole('button', { name: '下一首', exact: true }).click()
+    assert.equal(await app.locator('.songHead h1').innerText(), '黎明之前')
+    await app.locator('.windowTop button').first().click()
+    await app.locator('.profileBar button').first().click()
+    assert.equal(await app.locator('.followArtist').innerText(), '已关注')
+  }
+}
+
 async function run() {
   const browser = await chromium.launch({
     channel: process.env.CHROME_CHANNEL || 'chrome',
   })
   try {
-    for (const test of [phoneFlows, macFlows, phone, mac, longSeries]) {
+    for (const test of [mediaDetails, phoneFlows, macFlows, phone, mac, longSeries]) {
       const page = await browser.newPage({ reducedMotion: 'reduce' })
       page.setDefaultTimeout(3500)
       const errors = []
