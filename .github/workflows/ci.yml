@@ -51,6 +51,8 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/pg"
           source "$RUNNER_TEMP/pg/bin/activate"
           pip install 'psycopg[binary]>=3,<4' 'testcontainers>=4,<5' redis playwright
+          python3 tests/test_playback_report.py
+          python3 tests/test_playback_lan.py
           python3 tests/profile_browser.py
           bash tests/server-coverage.sh
       - name: Measure production UI and mixed playback load
