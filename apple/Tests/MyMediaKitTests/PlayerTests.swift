@@ -170,6 +170,18 @@
       bounds.anchor(after: CGSize(width: -800, height: 900), from: middle) == CGPoint(x: 0, y: 1))
   }
 
+  @Test @MainActor func navigationDefersPlayerCreationUntilSessionIsUsed() {
+    let client = PlaybackClient(address: "file:///invalid")
+    let session = PlaybackSession(client: client)
+    #expect(session.model == nil)
+    let first = session.resolve()
+    #expect(session.resolve() === first)
+    let injected = PlaybackSession(client: client, model: first)
+    #expect(injected.resolve() === first)
+    let next = PlaybackSession(client: client)
+    #expect(next.resolve() !== first)
+  }
+
   @Test func dragThresholdAndLimits() {
     var drag = PlaybackDrag()
     var volume = 0.5

@@ -11,6 +11,25 @@ import SwiftUI
   }
 #endif
 
+// SwiftUI may build a navigation destination many times before presenting it.
+// Only the state retained by the mounted screen should allocate a player.
+@MainActor final class PlaybackSession {
+  private let client: PlaybackClient
+  private(set) var model: PlayerModel?
+
+  init(client: PlaybackClient, model: PlayerModel? = nil) {
+    self.client = client
+    self.model = model
+  }
+
+  func resolve() -> PlayerModel {
+    if let model { return model }
+    let player = PlayerModel(client: client)
+    model = player
+    return player
+  }
+}
+
 struct PlayerScreen: View {
   @AppStorage("forceSoftwareDecode") var forceSoftwareDecode = false
   let client: PlaybackClient
@@ -29,7 +48,11 @@ struct PlayerScreen: View {
   @State var sessionControls = SessionControls()
   @State var restartOnce: Bool
   @State var clip: Clip
-  @State var player: PlayerModel
+  @State private var session: PlaybackSession
+  var player: PlayerModel {
+    get { session.resolve() }
+    nonmutating set { session = PlaybackSession(client: client, model: newValue) }
+  }
   @State var scrub = PlayerScrub()
   var dragging: Bool { scrub.dragging }
   @State var picture = PictureSettings()
@@ -97,7 +120,7 @@ struct PlayerScreen: View {
     let local =
       self.exactVersion ? nil : DownloadStore.shared?.preferredLocal(client.address, for: clip)
     _clip = State(initialValue: local ?? clip)
-    _player = State(initialValue: model ?? PlayerModel(client: client))
+    _session = State(initialValue: PlaybackSession(client: client, model: model))
   }
 
   @ViewBuilder private var skipAction: some View {
