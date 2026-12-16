@@ -21,7 +21,6 @@ mod manage;
 mod people;
 mod subtitles;
 mod watch_order;
-mod works;
 
 async fn protect(req: Request, next: Next) -> axum::response::Response {
     let h = req.headers();
@@ -75,7 +74,6 @@ pub async fn router(system: Arc<System>) -> std::io::Result<Router> {
         .merge(people::routes(system.clone()))
         .merge(subtitles::routes(system.clone()))
         .merge(watch_order::routes(system.clone()))
-        .merge(works::routes(system.clone()))
         .merge(manage::routes(system))
         .nest_service(
             "/images/catalog",

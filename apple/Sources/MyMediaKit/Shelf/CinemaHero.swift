@@ -366,7 +366,7 @@ struct FeatureBanner: View {
 
   private func details(_ item: Clip) -> some View {
     NavigationLink {
-      WorkDetail(client: store.client, item: item.id)
+      ClipDetail(client: store.client, library: item.libraryID, clip: item)
     } label: {
       #if os(macOS)
         Text("查看详情").font(.headline).padding(.horizontal, 18).frame(height: 44)

@@ -48,7 +48,6 @@ struct HomeRow: Identifiable, Codable, Equatable {
         continue
       }
       #if os(iOS)
-        if row.id == .libraryCards && row.title == "媒体库" { row.title = "按类型浏览" }
         if row.id == .pinned && row.title == row.id.rawValue { row.title = "播放列表" }
       #endif
       rows.append(row)
@@ -59,7 +58,7 @@ struct HomeRow: Identifiable, Codable, Equatable {
     id = section
     title = section.rawValue
     #if os(iOS)
-      if section == .libraryCards { title = "按类型浏览" }
+      if section == .libraryCards { title = "媒体库" }
       if section == .pinned { title = "播放列表" }
     #endif
     if section == .featured { limit = 5 }

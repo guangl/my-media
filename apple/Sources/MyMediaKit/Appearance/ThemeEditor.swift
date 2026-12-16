@@ -88,7 +88,7 @@ struct ThemeEditor: View {
       Section("侧边栏 · 拖动排序") {
         ForEach(draft.activeSidebar, id: \.self) { item in
           Toggle(
-            item == .library ? "作品" : item.rawValue,
+            item.rawValue,
             isOn: Binding(
               get: { !draft.hidden.contains(item) },
               set: { if $0 { draft.hidden.remove(item) } else { draft.hidden.insert(item) } }))

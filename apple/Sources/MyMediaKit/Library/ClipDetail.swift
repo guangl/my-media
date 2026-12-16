@@ -304,11 +304,6 @@ extension ClipDetail {
         VStack(alignment: .leading, spacing: 14) {
           if !store.message.isEmpty { Text(store.message).foregroundStyle(.secondary) }
           if !message.isEmpty { Text(message).foregroundStyle(.secondary) }
-          NavigationLink {
-            WorkDetail(client: client, item: item.id)
-          } label: {
-            Label("查看所属作品与关联影视", systemImage: "film.stack")
-          }
           if let reason = item.episodeBlock { Text(reason).foregroundStyle(.secondary) }
           #if os(macOS)
             panels

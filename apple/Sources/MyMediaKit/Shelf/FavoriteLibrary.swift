@@ -15,21 +15,11 @@ struct FavoriteLibrary: View {
       List {
         if !store.message.isEmpty { Text(store.message) }
         let favorites = store.data.visibleFavorites
-        Section("作品") {
-          WorkWall(
-            client: store.client, query: WorkQuery(favorites: true), offset: .constant(0),
-            limit: 10, grid: false
-          ).id(store.data.favorites)
-          NavigationLink {
-            WorkBrowser(client: store.client, favorites: true)
-          } label: {
-            Label("查看全部收藏作品", systemImage: "film.stack")
-          }
-        }
+        if favorites.isEmpty { ContentUnavailableView("暂无收藏", systemImage: "heart") }
         ForEach(["work", "person"], id: \.self) { kind in
           let group = favorites.filter { $0.kind == kind }
           if !group.isEmpty {
-            Section(kind == "work" ? "单独收藏的影视" : "演职员") {
+            Section(kind == "work" ? "影视作品" : "演职员") {
               ForEach(group, id: \.self) { fav in
                 NavigationLink {
                   if !fav.tmdbPersonID.isEmpty {
@@ -44,10 +34,8 @@ struct FavoriteLibrary: View {
                 } label: {
                   HStack {
                     if let item = cards[fav.itemID] {
-                      Thumbnail(client: store.client, clip: item, width: 240).frame(
-                        width: 54, height: 76
-                      )
-                      .clipShape(.rect(cornerRadius: 6))
+                      Thumbnail(client: store.client, clip: item, width: 240).frame(width: 54, height: 76)
+                        .clipShape(.rect(cornerRadius: 6))
                     }
                     Text(fav.name)
                   }

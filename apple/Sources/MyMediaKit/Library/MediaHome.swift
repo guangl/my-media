@@ -24,11 +24,7 @@ public struct MediaHome: View {
   @State private var panel: LibraryPanel?
   private let searching: Bool
   @FocusState private var focused: Bool
-  public init(
-    address: String, initialLibrary: String = "", searching: Bool = false,
-    initialSearch: String = ""
-  ) {
-    _search = State(initialValue: initialSearch)
+  public init(address: String, initialLibrary: String = "", searching: Bool = false) {
     client = PlaybackClient(address: address)
     _library = State(initialValue: initialLibrary)
     _showingAll = State(initialValue: initialLibrary.isEmpty)
