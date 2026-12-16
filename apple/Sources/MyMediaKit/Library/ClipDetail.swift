@@ -80,8 +80,21 @@ struct DetailSynopsis: View {
   }
 }
 
-struct ClipDetail: View {
+// Keep dismissal out of the view that registers the player destination.
+// On macOS a push can invalidate dismiss repeatedly while rebuilding that destination.
+private struct DetailDismissal: View {
   @Environment(\.dismiss) private var dismiss
+  let sourceDeleted: Bool
+
+  var body: some View {
+    Color.clear.onChange(of: sourceDeleted) { _, deleted in
+      if deleted { dismiss() }
+    }
+  }
+}
+
+struct ClipDetail: View {
+  @State private var sourceDeleted = false
   @Environment(\.cinemaStyle) private var style
   @State private var posterAccent: Color?
   @Environment(\.colorScheme) private var scheme
@@ -198,7 +211,8 @@ struct ClipDetail: View {
         NavigationLink("复核深检结果") {
           DeepReview(client: client, clip: item, mode: mode).id(item.id)
         }
-        SourceDeletion(client: client, clip: item, episodes: episodes) { dismiss() }.id(item.id)
+        SourceDeletion(client: client, clip: item, episodes: episodes) { sourceDeleted = true }.id(
+          item.id)
       }.buttonStyle(.borderless)
     }
 
@@ -366,7 +380,7 @@ extension ClipDetail {
       .sheet(isPresented: $deletion.shown, onDismiss: { deletionTarget = nil }) {
         if let target = deletionTarget {
           SourceDeletion(
-            client: client, clip: target, episodes: episodes, finished: { dismiss() },
+            client: client, clip: target, episodes: episodes, finished: { sourceDeleted = true },
             model: deletion
           ).panel
         }
@@ -407,6 +421,7 @@ extension ClipDetail {
       }
       .toolbar(.hidden, for: .tabBar)
     #endif
+    .background { DetailDismissal(sourceDeleted: sourceDeleted) }
     .navigationDestination(isPresented: $playback.showing) {
       PlayerScreen(
         client: client, clip: item, episodes: episodes, mode: mode, fromStart: playback.fromStart,
