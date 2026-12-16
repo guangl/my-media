@@ -50,7 +50,7 @@ private func episodeRows() -> [Clip] {
   #expect(states.season == [false] && states.series == [true, false])
   states = EpisodeWatchStates(rows, current: current, watched: true)
   #expect(states.season == [false, true])
-  for i in rows.indices { rows[i].progress.watched = true }
+  for index in rows.indices { rows[index].progress.watched = true }
   states = EpisodeWatchStates(rows, current: current, watched: true)
   #expect(states.season == [true] && states.series == [true])
   states = EpisodeWatchStates([], current: current, watched: false)

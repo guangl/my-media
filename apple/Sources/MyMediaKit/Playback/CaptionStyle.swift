@@ -67,7 +67,8 @@ struct CaptionLabel: View {
     .font(
       .system(
         size: size,
-        design: font == "衬线" ? .serif : font == "圆体" ? .rounded : .default))
+        design: font == "衬线" ? .serif : font == "圆体" ? .rounded : .default)
+    )
     .tracking(size * 0.04)
     .multilineTextAlignment(.center)
     .compositingGroup()

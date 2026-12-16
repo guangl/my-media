@@ -7,28 +7,9 @@ import SwiftUI
 
 #if os(macOS)
   extension EnvironmentValues {
-    @Entry var playerColumns: Binding<NavigationSplitViewVisibility>? = nil
+    @Entry var playerColumns: Binding<NavigationSplitViewVisibility>?
   }
 #endif
-
-// SwiftUI may build a navigation destination many times before presenting it.
-// Only the state retained by the mounted screen should allocate a player.
-@MainActor final class PlaybackSession {
-  private let client: PlaybackClient
-  private(set) var model: PlayerModel?
-
-  init(client: PlaybackClient, model: PlayerModel? = nil) {
-    self.client = client
-    self.model = model
-  }
-
-  func resolve() -> PlayerModel {
-    if let model { return model }
-    let player = PlayerModel(client: client)
-    model = player
-    return player
-  }
-}
 
 struct PlayerScreen: View {
   @AppStorage("forceSoftwareDecode") var forceSoftwareDecode = false
@@ -404,98 +385,3 @@ extension PlayerScreen {
   }
 
 }
-
-struct PlayerScrub {
-  static func seconds(at x: CGFloat, width: CGFloat, duration: Double) -> Double {
-    guard width > 0, duration > 0 else { return 0 }
-    return min(1, max(0, x / width)) * duration
-  }
-
-  private(set) var dragging = false
-  private(set) var target = 0.0
-  var preview: URL?
-
-  func position(current: Double) -> Double { dragging ? target : current }
-
-  mutating func move(to value: Double) {
-    target = value
-    dragging = true
-  }
-
-  mutating func edit(_ active: Bool, current: Double) -> Double? {
-    if active && !dragging { target = current }
-    dragging = active
-    if active { return nil }
-    preview = nil
-    return target
-  }
-
-  func previewURL(client: PlaybackClient, info: SessionInfo) async -> URL? {
-    guard dragging, let url = try? client.mediaURL(info) else { return nil }
-    do { try await Task.sleep(for: .milliseconds(140)) } catch { return nil }
-    return url.deletingLastPathComponent().appending(path: "\(Int(target)).jpg")
-  }
-
-  @MainActor var feedback: some View {
-    VStack {
-      if let preview {
-        AsyncImage(url: preview) { image in
-          image.resizable().scaledToFit()
-        } placeholder: {
-          ProgressView()
-        }.frame(width: 180, height: 102)
-      }
-      Text(clockText(target)).monospacedDigit()
-    }.padding(8).background(.ultraThinMaterial, in: .rect(cornerRadius: 12))
-  }
-}
-
-#if os(iOS)
-  @MainActor public final class PlaybackAppDelegate: NSObject, UIApplicationDelegate {
-    fileprivate static let playing = NSHashTable<UIWindowScene>.weakObjects()
-
-    public func application(
-      _ application: UIApplication, supportedInterfaceOrientationsFor window: UIWindow?
-    ) -> UIInterfaceOrientationMask {
-      guard let scene = window?.windowScene, Self.playing.contains(scene) else {
-        return .allButUpsideDown
-      }
-      return .landscape
-    }
-  }
-
-  // System menus, sheets and AirPlay use the scene's orientation, not a view transform.
-  private struct PlaybackOrientation: UIViewRepresentable {
-    final class Anchor: UIView {
-      private weak var scene: UIWindowScene?
-      private var restore: UIInterfaceOrientationMask = .portrait
-
-      override func didMoveToWindow() {
-        super.didMoveToWindow()
-        guard let window, let current = window.windowScene, current !== scene else { return }
-        releaseScene()
-        scene = current
-        switch current.effectiveGeometry.interfaceOrientation {
-        case .landscapeLeft: restore = .landscapeLeft
-        case .landscapeRight: restore = .landscapeRight
-        default: restore = .portrait
-        }
-        PlaybackAppDelegate.playing.add(current)
-        window.rootViewController?.setNeedsUpdateOfSupportedInterfaceOrientations()
-        current.requestGeometryUpdate(.iOS(interfaceOrientations: .landscape))
-      }
-
-      func releaseScene() {
-        guard let scene else { return }
-        self.scene = nil
-        PlaybackAppDelegate.playing.remove(scene)
-        scene.keyWindow?.rootViewController?.setNeedsUpdateOfSupportedInterfaceOrientations()
-        scene.requestGeometryUpdate(.iOS(interfaceOrientations: restore))
-      }
-    }
-
-    func makeUIView(context: Context) -> Anchor { Anchor() }
-    func updateUIView(_ view: Anchor, context: Context) {}
-    static func dismantleUIView(_ view: Anchor, coordinator: ()) { view.releaseScene() }
-  }
-#endif

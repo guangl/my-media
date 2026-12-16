@@ -159,7 +159,7 @@ extension PlayerScreen {
         interaction = Date()
         player.pause(!player.paused)
       }
-        .keyboardShortcut(KeyEquivalent(pauseKey.first ?? " "), modifiers: [])
+      .keyboardShortcut(KeyEquivalent(pauseKey.first ?? " "), modifiers: [])
       Button("快退") {
         visible = false
         player.seek(player.current - Double(skip))
@@ -312,8 +312,8 @@ extension PlayerScreen {
         NotificationCenter.default.addObserver(
           self, selector: #selector(cancelScan),
           name: NSWindow.didResignKeyNotification, object: window)
-        token = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp]) {
-          [weak self] event in
+        let events: NSEvent.EventTypeMask = [.keyDown, .keyUp]
+        token = NSEvent.addLocalMonitorForEvents(matching: events) { [weak self] event in
           guard let self, let window = self.window, event.window === window,
             window.isKeyWindow, event.keyCode == 123 || event.keyCode == 124
           else { return event }
@@ -322,7 +322,7 @@ extension PlayerScreen {
             self.scan?.release(sign, seconds: self.seconds, at: event.timestamp)
             return event
           }
-          guard event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty,
+          guard event.modifierFlags.isDisjoint(with: [.command, .control, .option, .shift]),
             !(window.firstResponder is NSTextView)
           else { return event }
           if !event.isARepeat {
@@ -335,7 +335,8 @@ extension PlayerScreen {
       @objc func cancelScan() { scan?.cancel() }
       func stop() {
         cancelScan()
-        NotificationCenter.default.removeObserver(self)
+        NotificationCenter.default.removeObserver(
+          self, name: NSWindow.didResignKeyNotification, object: nil)
         if let token { NSEvent.removeMonitor(token) }
         token = nil
       }

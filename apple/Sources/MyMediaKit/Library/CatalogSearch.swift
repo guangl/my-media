@@ -57,13 +57,11 @@ struct CatalogSearch: View {
   #else
     @State private var group = ""
   #endif
-  private var phoneSearch: Bool {
-    #if os(iOS)
-      true
-    #else
-      false
-    #endif
-  }
+  #if os(iOS)
+    var phoneSearch = true
+  #else
+    var phoneSearch = false
+  #endif
 
   private var librarySelector: some View {
     ScrollViewReader { proxy in
@@ -95,9 +93,11 @@ struct CatalogSearch: View {
     let filter = all ? $globalState : $lists.current.state
     let query: CatalogQuery =
       if term.isEmpty {
-        phoneSearch
-          ? .libraryWall(library, kind: selected.kind, rules: lists.current)
-          : .desktopLibrary(library, kind: selected.kind, rules: lists.current)
+        if phoneSearch {
+          CatalogQuery.libraryWall(library, kind: selected.kind, rules: lists.current)
+        } else {
+          CatalogQuery.desktopLibrary(library, kind: selected.kind, rules: lists.current)
+        }
       } else {
         CatalogQuery(
           library: library, search: term, filter: filter.wrappedValue,

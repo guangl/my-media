@@ -1,0 +1,74 @@
+import SwiftUI
+
+struct EpisodeWatchStates {
+  private(set) var season: Set<Bool> = []
+  private(set) var series: Set<Bool> = []
+
+  init(_ episodes: [Clip], current: Clip, watched: Bool) {
+    guard !current.series.isEmpty else { return }
+    for episode in episodes {
+      let state = episode.id == current.id ? watched : episode.progress.watched
+      series.insert(state)
+      if episode.season == current.season { season.insert(state) }
+    }
+    if !episodes.contains(where: { $0.season != current.season }) { series.removeAll() }
+  }
+}
+
+struct DetailPlayback {
+  var selected: Clip?
+  var showing = false
+  private(set) var lastPlayed: Clip?
+  private(set) var fromStart = false
+  private var followingPlayback = false
+  private var opened = false
+
+  mutating func begin(restart: Bool) {
+    fromStart = restart
+    showing = true
+  }
+
+  mutating func didPlay(_ played: Clip) {
+    selected = played
+    lastPlayed = played
+    followingPlayback = true
+  }
+
+  mutating func refresh(_ episodes: [Clip], recent: Clip?, preserveSelection: Bool) {
+    guard !showing else { return }
+    if followingPlayback, let played = lastPlayed {
+      followingPlayback = false
+      let updated = episodes.first { $0.id == played.id } ?? played
+      lastPlayed = updated
+      selected = EpisodeSection.destination(after: updated, in: episodes)
+    } else if !opened {
+      lastPlayed = recent
+      if !preserveSelection, selected == nil {
+        if let recent {
+          selected = EpisodeSection.destination(after: recent, in: episodes)
+        } else {
+          // The catalog poster represents a work, not a specific episode.
+          // EpisodeSection.load returns numeric season and episode order.
+          selected =
+            episodes.first {
+              $0.playable && ($0.season.isEmpty || (Int($0.season) ?? 0) > 0)
+                && (Int($0.episode) ?? 0) > 0
+            } ?? episodes.first(where: \.playable)
+        }
+      }
+    }
+    opened = true
+  }
+
+  @MainActor static func mark(
+    _ item: Clip, scope: String, watched: Bool,
+    send: (WatchRequest) async throws -> WatchReply
+  ) async throws {
+    var req = WatchRequest()
+    req.action = "mark"
+    req.itemID = item.id
+    req.scope = scope
+    req.watched = watched
+    _ = try await send(req)
+  }
+}

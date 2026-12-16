@@ -39,7 +39,9 @@ struct PersonalLibrary: View {
               .downloads, "下载", "arrow.down.circle", Cinema.tint(scheme),
               downloaded.map { String($0) } ?? "—")
           }
-          Button { panel = .playlists } label: {
+          Button {
+            panel = .playlists
+          } label: {
             row("播放列表", "music.note.list", String(store.data.playlists.count))
           }.buttonStyle(.plain)
           Text("设备与连接").font(.title2.bold()).padding(.top, 12)

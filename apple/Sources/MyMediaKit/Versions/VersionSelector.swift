@@ -2,6 +2,10 @@ import Foundation
 import SwiftUI
 
 struct Versions: Decodable {
+  struct Info: Decodable {
+    let resolution: String?
+    let video: String?
+  }
   struct File: Decodable, Identifiable {
     let id: String
     let revision: String
@@ -10,10 +14,7 @@ struct Versions: Decodable {
     let bytes: Int64?
     let mbps: Double?
     let playable: Bool
-    struct Info: Decodable {
-      let resolution: String?
-      let video: String?
-    }
+
     var info: Info?
 
     static func properties(_ text: String) -> [String] {

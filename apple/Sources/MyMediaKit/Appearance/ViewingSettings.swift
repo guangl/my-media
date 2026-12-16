@@ -75,7 +75,7 @@ struct ViewingSettings: View {
   @Environment(\.colorScheme) private var scheme
   @Environment(\.themeStore) private var theme
   @State var page = ViewingPage.playback
-  @State private var search = ""
+  @State var search = ""
   @State private var editingTheme = false
   @State private var editingHome = false
   @State private var cached = false
@@ -215,7 +215,7 @@ struct ViewingSettings: View {
     }.frame(minHeight: 38).contentShape(Rectangle())
   }
 
-  private var themeButton: some View {
+  var themeButton: some View {
     Button {
       editingTheme = true
     } label: {
@@ -239,7 +239,7 @@ struct ViewingSettings: View {
     }.buttonStyle(.plain)
   }
 
-  @ViewBuilder private var devices: some View {
+  @ViewBuilder var devices: some View {
     NavigationLink {
       ConnectionView().navigationTitle("家庭媒体库")
     } label: {

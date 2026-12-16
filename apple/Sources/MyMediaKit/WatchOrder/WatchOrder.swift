@@ -369,6 +369,9 @@ struct WatchOrder: View {
     }.buttonStyle(.borderedProminent).disabled(!playlist.valid || playlist.items.isEmpty)
   }
 
+}
+
+extension WatchOrder {
   private func load() async {
     loading = true
     defer { loading = false }

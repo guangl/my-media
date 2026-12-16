@@ -1,0 +1,200 @@
+import Foundation
+import SwiftUI
+import Testing
+
+@testable import MyMediaKit
+
+@Test func episodeStripKeepsSelectedVersionAndDistinguishesUnnumberedItems() {
+  var unavailable = Clip()
+  unavailable.id = "old"
+  unavailable.season = "1"
+  unavailable.episode = "3"
+  var available = unavailable
+  available.id = "available"
+  available.playable = true
+  var selected = available
+  selected.id = "selected"
+  var bonus = available
+  bonus.id = "bonus"
+  bonus.episode = ""
+  var trailer = bonus
+  trailer.id = "trailer"
+  let group = EpisodeSection(id: "1", items: [unavailable, available, selected, bonus, trailer])
+  #expect(group.title == "第 1 季")
+  #expect(group.representatives(currentID: "other") == [available, bonus, trailer])
+  #expect(group.representatives(currentID: selected.id) == [selected, bonus, trailer])
+  #expect(EpisodeSection(id: "0", items: []).title == "特别篇")
+  #expect(selected.detailPlayTitle(position: nil) == "播放 第 3 集")
+  #expect(selected.detailPlayTitle(position: 823) == "继续播放 第 3 集 · 13:43")
+  #expect(bonus.detailPlayTitle(position: 3720) == "继续播放 · 01:02:00")
+}
+
+@Test func completedEpisodeDoesNotSkipMissingEpisodesOrInaccessibleFiles() {
+  var clip = Clip()
+  clip.id = "1"
+  clip.season = "1"
+  clip.episode = "1"
+  clip.playable = true
+  clip.technical = "mp4 · H264 / AAC · 1440.0 秒"
+  #expect(clip.episodeDuration == "24 分钟")
+  var next = clip
+  next.id = "2"
+  next.episode = "2"
+  #expect(EpisodeSection.destination(after: clip, in: [clip, next]) == clip)
+  clip.progress.watched = true
+  #expect(EpisodeSection.destination(after: clip, in: [clip, next]) == next)
+  next.playable = false
+  #expect(EpisodeSection.destination(after: clip, in: [clip, next]) == clip)
+  next.playable = true
+  next.episode = "3"
+  #expect(EpisodeSection.destination(after: clip, in: [clip, next]) == clip)
+  next.season = "2"
+  next.episode = "1"
+  #expect(EpisodeSection.destination(after: clip, in: [clip, next]) == next)
+}
+
+private func sampleEpisodes() -> [Clip] {
+  let library = UUID().uuidString
+  return (1...36).map { number in
+    var item = Clip()
+    item.id = UUID().uuidString
+    item.libraryID = library
+    item.series = "潮汐来信"
+    item.workKey = "series"
+    item.title = item.series
+    item.season = number == 36 ? "2" : "1"
+    item.episode = number == 36 ? "1" : String(number)
+    item.path = "episode-\(number).mkv"
+    item.playable = number != 2
+    item.reason = item.playable ? "" : "等待入库"
+    item.progress.watched = number == 1
+    item.progress.position = number == 3 ? 150 : 0
+    item.progress.duration = 1500
+    item.fields = [
+      ("directors", "导演"), ("actors", "演员"), ("rating", "9.1"), ("summary", "剧情简介"),
+      ("episodeSummary", "分集简介"), ("episodeTitle", number == 1 ? "灯塔" : ""),
+      ("genres", "奇幻"), ("still", "/images/still.jpg"),
+    ].map { key, value in
+      .with {
+        $0.key = key
+        $0.value = value
+      }
+    }
+    return item
+  }
+}
+
+@Test func exactSeriesPreservesRecentVersionAcrossPages() async throws {
+  let rows = sampleEpisodes()
+  var recent = rows[2]
+  recent.progress.itemID = rows[0].id
+  var other = rows[3]
+  other.workKey = "different year"
+  let result = try await EpisodeSection.load(library: recent.libraryID, clip: recent) { request in
+    #expect(request.sort == "last_watch_desc" && request.exactSeries == recent.series)
+    #expect(request.includeProgress && request.skipStats)
+    var response = Mymedia_V1_CatalogResponse()
+    if request.after.isEmpty {
+      response.items = [recent, other]
+      response.next = "second"
+    } else {
+      #expect(request.after == "second")
+      response.items = [recent, rows[35], rows[0]]
+    }
+    return response
+  }
+  #expect(result.rows == [rows[0], recent, rows[35]])
+  #expect(result.last == rows[0])
+}
+
+#if os(macOS)
+  @MainActor @Test func detailPanelsAndEpisodeRailsRenderWithoutServer() async throws {
+    let rows = sampleEpisodes()
+    let client = PlaybackClient(address: "file:///isolated-" + UUID().uuidString)
+    for item in [rows[1], rows[2]] {
+      try await render(
+        NavigationStack {
+          ClipDetail(
+            client: client, library: item.libraryID, clip: item, episodes: rows)
+        })
+    }
+    try await render(
+      DetailHero(
+        client: client, item: rows[2], episodes: rows, position: 150, play: { _ in },
+        controls: { EmptyView() }))
+  }
+#endif
+
+@Test func detailUsesNumberedEpisodesAndOnlyAvailableRatings() {
+  var episode = sampleEpisodes()[0]
+  #expect(episode.episodeCaption == "1. 灯塔")
+  #expect(sampleEpisodes()[1].episodeCaption == "第 2 集")
+  #expect(episode.detailMetadata == "25 分钟")
+  episode.provider = "tmdb"
+  episode.fields.append(
+    .with {
+      $0.key = "tmdbScore"
+      $0.value = "9.1"
+    })
+  episode.fields.append(
+    .with {
+      $0.key = "imdbScore"
+      $0.value = "7.3"
+    })
+  #expect(episode.detailScores.map(\.source) == ["TMDB", "IMDb"])
+  #expect(episode.detailScores.map(\.value) == ["9.1", "7.3"])
+  #expect(Clip().detailScores.isEmpty)
+  #expect(Clip().detailMetadata.isEmpty)
+}
+
+@Test func productionNotesSkipMissingAndRepeatedTitles() {
+  var episode = sampleEpisodes()[0]
+  #expect(episode.productionNotes.isEmpty)
+  let title = episode.series
+  let fields = [("original", title), ("country", "日本"), ("companies", "工作室")]
+  episode.fields += fields.map { key, value in
+    .with {
+      $0.key = key
+      $0.value = value
+    }
+  }
+  #expect(episode.productionNotes == ["日本", "制作  工作室"])
+}
+
+@Test func episodeMetadataUsesAirDateAndScannedQualityBeforePlayback() {
+  var clip = Clip()
+  clip.technical = "mp4 · h264 / aac · 1435.8 秒 · 1080p"
+  clip.fields = [
+    ("date", "2026-10-07"), ("episodeAirDate", "2026-12-16"),
+    ("genres", "动画、喜剧"), ("tags", "动画,2026年10月,1920×1080,奇幻,1080p"),
+  ].map { key, value in
+    .with {
+      $0.key = key
+      $0.value = value
+    }
+  }
+  #expect(clip.detailMetadata == "24 分钟  ·  2026年12月16日  ·  1080p")
+  #expect(clip.detailTags == "动画、喜剧、奇幻")
+  clip.fields.removeAll { $0.key == "episodeAirDate" }
+  clip.technical = "HEVC · 3840 × 2160"
+  #expect(clip.detailMetadata == "2026年10月7日  ·  2160p")
+}
+
+@Test func detailUsesSelectedEpisodeAndMeasuredRuntime() {
+  var item = sampleEpisodes()[0]
+  item.technical = "1420.032 秒 · 1080p"
+  #expect(item.episodeDuration == "24 分钟")
+  #expect(item.detailEpisodeTitle == "第 1 季 · 第 1 集 - 灯塔")
+  #expect(sampleEpisodes()[1].detailEpisodeTitle == "第 1 季 · 第 2 集")
+  #expect(Clip().detailEpisodeTitle.isEmpty)
+  var first = item
+  first.id = "a"
+  first.title = "甲"
+  first.series = first.title
+  first.fields.removeAll()
+  var second = item
+  second.id = "b"
+  second.title = "乙"
+  second.series = second.title
+  #expect(Clip.relatedWorks([first, second, item], excluding: item).map(\.id) == ["b", "a"])
+}

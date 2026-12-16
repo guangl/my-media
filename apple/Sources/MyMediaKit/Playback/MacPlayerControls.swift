@@ -12,13 +12,13 @@ import SwiftUI
     var body: some View {
       GeometryReader { proxy in
         let width = max(1, proxy.size.width - 12)
-        let x = width * min(1, max(0, value / limit))
+        let played = width * min(1, max(0, value / limit))
         ZStack(alignment: .leading) {
           Capsule().fill(.white.opacity(0.28)).frame(width: width, height: hover ? 5 : 4).offset(
             x: 6)
-          Capsule().fill(.white).frame(width: x, height: hover ? 5 : 4).offset(x: 6)
+          Capsule().fill(.white).frame(width: played, height: hover ? 5 : 4).offset(x: 6)
           Circle().fill(.white).frame(width: 12, height: 12).scaleEffect(hover ? 1.18 : 1).offset(
-            x: x)
+            x: played)
         }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
           .contentShape(Rectangle()).onHover { hover = $0 }
           .gesture(

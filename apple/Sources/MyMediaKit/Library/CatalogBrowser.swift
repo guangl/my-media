@@ -14,14 +14,14 @@ struct CatalogBrowser: View {
   var phoneSearch = false
   @State private var moreFailed = false
   @State private var nextRequest = ""
-  private var embedded: Bool {
+  var embedded: Bool {
     #if os(macOS)
       false
     #else
       phoneRules != nil
     #endif
   }
-  private var showsStatus: Bool {
+  var showsStatus: Bool {
     embedded && layout.fields.contains(.progress) && ["movie", "anime", "series"].contains(kind)
   }
   private var needsSummaries: Bool {
@@ -43,7 +43,7 @@ struct CatalogBrowser: View {
   @Environment(\.scenePhase) private var scenePhase
   @Environment(\.cinemaStyle) private var style
   @State var pages = CatalogPages()
-  @State private var summaries: [String: WorkSummary] = [:]
+  @State private(set) var summaries: [String: WorkSummary] = [:]
   var layout = PosterLayout()
   @State private var failed = false
   @State var loading = true
@@ -191,6 +191,9 @@ struct CatalogBrowser: View {
     }
   }
 
+}
+
+extension CatalogBrowser {
   private func browser(_ wall: MovieSets.Wall) -> some View {
     VStack {
       if embedded && !phoneSearch {
@@ -277,7 +280,8 @@ struct CatalogBrowser: View {
     if pages.batchCount == count { pages = updated }
   }
 
-  @ViewBuilder private func results(_ wall: MovieSets.Wall) -> some View {
+  @ViewBuilder private var profileResults: some View {
+
     let profiles = Favorite.matches(query.search, group: query.group, clips: pages.items)
     if !profiles.isEmpty {
       ScrollView(.horizontal) {
@@ -294,6 +298,9 @@ struct CatalogBrowser: View {
         }.padding(.horizontal)
       }
     }
+  }
+  @ViewBuilder private func results(_ wall: MovieSets.Wall) -> some View {
+    profileResults
     if wall.count == 0, let sets {
       NavigationLink("查看全部合集") {
         MovieSetDirectory(client: client, groups: sets.visible)
@@ -345,113 +352,4 @@ struct CatalogBrowser: View {
       saved: item.favorite)
   }
 
-}
-
-extension CatalogBrowser {
-  fileprivate func card(_ clip: Clip) -> some View {
-    VStack(alignment: .leading, spacing: 7) {
-      if layout.above { caption(clip) }
-      PosterCover(client: client, clip: clip).overlay(alignment: .topTrailing) {
-        if showsStatus,
-          let status = LibraryViewingStatus.status(for: clip, summary: summaries[clip.id])
-        {
-          Text(status.rawValue)
-            .font(.caption2.weight(.semibold))
-            .foregroundStyle(.white)
-            .padding(.horizontal, 7).padding(.vertical, 4)
-            .background(
-              status == .finished
-                ? Color(red: 0.10, green: 0.38, blue: 0.32)
-                : status == .watching ? .indigo : .black.opacity(0.72), in: Capsule()
-            )
-            .padding(6)
-        }
-      }
-      if !layout.above { caption(clip) }
-    }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
-  }
-
-  @ViewBuilder fileprivate func quality(_ clip: Clip) -> some View {
-    if layout.fields.contains(.technical), !clip.technical.isEmpty {
-      let badges = ["8K", "4K", "2160P", "1080P", "HDR", "DOLBY VISION"].filter {
-        clip.technical.uppercased().contains($0)
-      }
-      if !badges.isEmpty {
-        Text(badges.joined(separator: " · ")).font(.caption.bold()).padding(4)
-          .background(.secondary.opacity(0.15), in: RoundedRectangle(cornerRadius: 5))
-      }
-    }
-  }
-
-  fileprivate func caption(_ clip: Clip) -> some View {
-    VStack(alignment: .leading, spacing: 4) {
-      if query.allLibraries { Text(clip.libraryName).font(.caption).foregroundStyle(.secondary) }
-      if clip.favorite {
-        Label("已收藏", systemImage: "heart.fill").font(.caption).foregroundStyle(.pink)
-      }
-      quality(clip)
-      if layout.fields.contains(.title) {
-        let workTitle =
-          query.group == "work" || (query.search.isEmpty && ["anime", "series"].contains(kind))
-        Text(workTitle && !clip.series.isEmpty ? clip.series : clip.display)
-          .font(.subheadline.weight(.semibold)).lineLimit(1)
-      }
-      if !embedded, layout.fields.contains(.episodes), let text = summaries[clip.id]?.posterCaption,
-        !text.isEmpty
-      {
-        Text(text).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-      }
-      let details = clip.matchDetails(query.group)
-      if !details.isEmpty { Text(details).font(.caption).lineLimit(3) }
-      let counts =
-        embedded && layout.fields.contains(.episodes)
-        ? summaries[clip.id]?.posterCaption : nil
-      let extras = [layout.details(clip), counts ?? ""].filter { !$0.isEmpty }
-        .joined(separator: " · ")
-      if !extras.isEmpty {
-        Text(extras).font(embedded ? .caption : .subheadline).foregroundStyle(.secondary).lineLimit(
-          embedded ? 2 : 3)
-      }
-      if !clip.reason.isEmpty || layout.fields.contains(.technical) {
-        Text(clip.reason.isEmpty ? clip.technical : clip.reason)
-          .font(.caption).foregroundStyle(.secondary).lineLimit(2)
-      }
-    }
-  }
-}
-
-struct PosterCover: View {
-  @Environment(\.cinemaStyle) private var style
-  let client: PlaybackClient
-  let clip: Clip
-
-  var body: some View {
-    Rectangle().fill(.primary.opacity(0.06))
-      .aspectRatio(PosterLayout.aspect, contentMode: .fit)
-      .overlay { Thumbnail(client: client, clip: clip, width: 480, fill: true) }
-      .clipShape(.rect(cornerRadius: CGFloat(style.radius)))
-      .shadow(color: .black.opacity(0.14), radius: 5, y: 2)
-  }
-}
-
-struct Thumbnail: View {
-  let client: PlaybackClient
-  let clip: Clip
-  var width = 480
-  var fill = false
-  var body: some View {
-    ZStack {
-      Color.indigo.opacity(0.2)
-      if !clip.thumbnail.isEmpty {
-        let url = URL(string: client.address)?.appending(path: clip.artwork(width: width))
-        AsyncImage(url: url) { image in
-          image.resizable().aspectRatio(contentMode: fill ? .fill : .fit)
-        } placeholder: {
-          Image(systemName: "film")
-        }
-      } else {
-        Image(systemName: "film").font(.title2)
-      }
-    }
-  }
 }
