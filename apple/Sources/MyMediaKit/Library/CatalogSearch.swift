@@ -321,12 +321,11 @@ extension Mymedia_V1_CatalogItem {
       self.source = source
       self.grouped = grouped
       _lists = State(
-        initialValue: LibraryLists.read(
-          LibraryLists.key(client.address, source.id), defaultOrder: "added_desc"))
+        initialValue: LibraryLists.read(LibraryLists.key(client.address, source.id)))
     }
 
     var body: some View {
-      let rules = lists.current
+      let rules = lists.current.phoneLibraryRules
       let query = CatalogQuery(library: source.id, search: "", filter: rules.state, rules: rules)
       VStack(spacing: 0) {
         if grouped {
@@ -335,7 +334,7 @@ extension Mymedia_V1_CatalogItem {
         }
         CatalogBrowser(
           client: client, kind: source.kind, query: query,
-          smartList: !editing && lists.saved.values.contains(rules),
+          smartList: !editing && lists.saved.values.contains(lists.current),
           phoneRules: $lists.current, editFilters: { editing = true }
         ).id(query)
       }

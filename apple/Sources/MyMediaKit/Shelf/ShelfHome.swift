@@ -17,7 +17,6 @@ public struct ShelfHome: View {
   @Environment(\.themeStore) private var theme
   @State private var styling = false
   @State private var settings = false
-  @State private var downloads = false
   @State private var featuredID = ""
   @State private var dismissedID: String?
   @AppStorage private var savedRows: Data?
@@ -57,18 +56,7 @@ public struct ShelfHome: View {
       shelves
         #if os(macOS)
           .navigationTitle("首页")
-        #else
-          .navigationBarTitleDisplayMode(.inline)
-          .toolbarBackground(.hidden, for: .navigationBar)
-          .ignoresSafeArea(.container, edges: leadingBanner ? .top : [])
-        #endif
-        .toolbar {
-          #if os(iOS)
-            ToolbarItem(placement: .topBarTrailing) {
-              Button("下载", systemImage: "arrow.down.circle") { downloads = true }
-            }
-          #endif
-          #if os(macOS)
+          .toolbar {
             ToolbarItem {
               Menu("首页选项", systemImage: "slider.horizontal.3") {
                 Button("刷新", systemImage: "arrow.clockwise") { refresh += 1 }
@@ -78,8 +66,12 @@ public struct ShelfHome: View {
                 Button("连接与扫描", systemImage: "server.rack") { connection = true }
               }
             }
-          #endif
-        }
+          }
+        #else
+          .navigationBarTitleDisplayMode(.inline)
+          .toolbarBackground(.hidden, for: .navigationBar)
+          .ignoresSafeArea(.container, edges: leadingBanner ? .top : [])
+        #endif
         .safeAreaInset(edge: .bottom) {
           if let dismissedID {
             HStack {
@@ -93,9 +85,6 @@ public struct ShelfHome: View {
           }
         }
         .onDisappear { commitDismissal() }
-        .sheet(isPresented: $downloads) {
-          downloadPanel
-        }
         .sheet(isPresented: $styling) { if let theme { ThemeEditor(store: theme) } }
         .sheet(isPresented: $connection) {
           connectionPanel
@@ -276,14 +265,6 @@ extension ShelfHome {
       }
     }
     .frame(minWidth: 300, minHeight: 420)
-  }
-
-  @ViewBuilder var downloadPanel: some View {
-    if let store = DownloadStore.shared {
-      DownloadsView(client: client, store: store)
-    } else {
-      Text("无法打开下载目录")
-    }
   }
 
   private func visibleItems(_ row: HomeRow) -> [Clip] {

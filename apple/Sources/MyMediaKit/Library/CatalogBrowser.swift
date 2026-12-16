@@ -68,7 +68,6 @@ struct CatalogBrowser: View {
           MovieSetMenu(client: client, sets: sets, key: mergeKey, override: $mergeSets)
         }
         if let phoneRules {
-          sortMenu(phoneRules)
           Menu("显示与筛选", systemImage: "slider.horizontal.3") {
             Button("筛选与智能列表") { editFilters?() }
             Picker("状态", selection: phoneRules.state) {
@@ -161,27 +160,6 @@ struct CatalogBrowser: View {
         failed = !background
       }
       loading = false
-    }
-  }
-
-  private func sortMenu(_ rules: Binding<CatalogRules>) -> some View {
-    Menu {
-      Picker("排序", selection: rules.sortField) {
-        Text("默认").tag("")
-        ForEach(CatalogRules.fields, id: \.0) { key, title in
-          Text(title).tag(key)
-        }
-        Text("随机").tag("random")
-      }
-      if !query.rules.order.isEmpty && query.rules.order != "random" {
-        Picker("顺序", selection: rules.ascending) {
-          Text("升序").tag(true)
-          Text("降序").tag(false)
-        }.pickerStyle(.inline)
-      }
-    } label: {
-      Label(query.rules.orderTitle, systemImage: query.rules.ascending ? "arrow.up" : "arrow.down")
-        .font(.subheadline.weight(.medium)).foregroundStyle(.primary)
     }
   }
 

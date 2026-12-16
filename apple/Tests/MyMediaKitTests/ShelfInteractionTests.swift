@@ -82,7 +82,6 @@
       dismissedID: clip.id)
     try await render(LeavingHome(home: home).environment(\.scenePhase, .inactive))
     try await render(home.connectionPanel)
-    try await render(home.downloadPanel)
     #expect(dismissed == [clip.id])
     #expect(store.data.continuing.isEmpty)
   }

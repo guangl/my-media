@@ -32,10 +32,10 @@ struct CatalogRules: Codable, Hashable {
     }
   }
 
-  var orderTitle: String {
-    if order == "added_desc" { return "最近添加" }
-    if order == "random" { return "随机" }
-    return Self.fields.first { $0.0 == sortField }?.1 ?? "默认排序"
+  var phoneLibraryRules: Self {
+    var rules = self
+    rules.order = "added_desc"
+    return rules
   }
 
   var ascending: Bool {
@@ -81,11 +81,11 @@ struct LibraryLists: Codable, Equatable {
   }
 
   static func read(
-    _ key: String, from storage: UserDefaults = .standard, defaultOrder: String = ""
+    _ key: String, from storage: UserDefaults = .standard
   ) -> Self {
     guard let data = storage.data(forKey: key),
       let lists = try? JSONDecoder().decode(Self.self, from: data)
-    else { return Self(current: CatalogRules(order: defaultOrder)) }
+    else { return Self() }
     return lists
   }
 
@@ -171,12 +171,16 @@ struct CatalogFilters: View {
         #endif
         Section("保存当前条件为智能列表") {
           TextField("列表名称（可选）", text: $name)
-          Text("只保存本库的条件和排序。每次打开时重新查询，搜索词不会保存。")
+          Text("只保存本库的筛选条件。每次打开时重新查询，搜索词不会保存。")
             .font(.caption)
           if lists.saved[title] != nil { Text("名称已存在，请换一个名称。") }
         }
       }.formStyle(.grouped)
-        .navigationTitle("筛选与排序")
+        #if os(macOS)
+          .navigationTitle("筛选与排序")
+        #else
+          .navigationTitle("筛选")
+        #endif
         .toolbar {
           ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
           ToolbarItem(placement: .confirmationAction) {
@@ -209,12 +213,6 @@ struct CatalogFilters: View {
             Text("升序").tag(true)
             Text("降序").tag(false)
           }.pickerStyle(.segmented)
-        }
-      #else
-        Picker("排序", selection: $draft.order) {
-          Text("默认 / 搜索相关度").tag("")
-          Text("路径升序").tag("path_asc")
-          Text("路径降序").tag("path_desc")
         }
       #endif
       Picker("作品收藏", selection: $draft["favorite"]) {

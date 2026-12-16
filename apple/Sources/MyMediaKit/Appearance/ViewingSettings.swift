@@ -55,14 +55,16 @@ struct ViewingSettings: View {
 
   var body: some View {
     pages
-      .onAppear { rows = HomeRow.restore(UserDefaults.standard.data(forKey: key) ?? Data()) }
+      #if os(macOS)
+        .onAppear { rows = HomeRow.restore(UserDefaults.standard.data(forKey: key) ?? Data()) }
+        .sheet(isPresented: $editingHome) {
+          HomeLayout(rows: $rows, playlists: ShelfStore.shared(client).data.playlists)
+            .onChange(of: rows) {
+              UserDefaults.standard.set(try? JSONEncoder().encode(rows), forKey: key)
+            }
+        }
+      #endif
       .sheet(isPresented: $editingTheme) { if let theme { ThemeEditor(store: theme) } }
-      .sheet(isPresented: $editingHome) {
-        HomeLayout(rows: $rows, playlists: ShelfStore.shared(client).data.playlists)
-          .onChange(of: rows) {
-            UserDefaults.standard.set(try? JSONEncoder().encode(rows), forKey: key)
-          }
-      }
       .sheet(isPresented: $cached) {
         LibraryPanel.cached(.shared).content(client)
       }
@@ -121,12 +123,6 @@ struct ViewingSettings: View {
         }
         Section("浏览") {
           themeButton
-          homeButton
-          NavigationLink {
-            Form { library }.navigationTitle("媒体库设置")
-          } label: {
-            row("媒体库设置", "books.vertical", theme?.settings.layout ?? "")
-          }
         }
         Section("设备") { devices }
       }.navigationTitle("设置").navigationBarTitleDisplayMode(.inline)

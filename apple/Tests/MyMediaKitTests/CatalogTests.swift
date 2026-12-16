@@ -350,21 +350,16 @@ import Testing
   }
 #endif
 
-@Test func phoneCatalogUsesRecentOrderOnlyForNewLibraries() throws {
-  let domain = UUID().uuidString
-  let storage = try #require(UserDefaults(suiteName: domain))
-  defer { storage.removePersistentDomain(forName: domain) }
-  let key = LibraryLists.key("http://localhost", "series")
-  var lists = LibraryLists.read(key, from: storage, defaultOrder: "added_desc")
-  #expect(lists.current.orderTitle == "最近添加")
-  #expect(LibraryLists.read(key, from: storage).current.order == "")
-  lists.current.sortField = "last_watch"
-  lists.current.ascending = true
-  lists.write(key, to: storage)
-  let restored = LibraryLists.read(key, from: storage, defaultOrder: "added_desc")
-  #expect(restored.current.orderTitle == "上次观看")
-  let query = CatalogQuery(library: "series", search: "", filter: "", rules: restored.current)
-  #expect(query.request(after: "").sort == "last_watch_asc")
+@Test func phoneCatalogIgnoresLegacyOrderAndPreservesFilters() {
+  for order in ["", "random", "last_watch_asc"] {
+    let saved = CatalogRules(values: ["watch": "new"], order: order, state: "ready")
+    let rules = saved.phoneLibraryRules
+    let query = CatalogQuery(library: "series", search: "", filter: rules.state, rules: rules)
+    #expect(query.request(after: "").sort == "added_desc")
+    #expect(rules.state == "ready")
+    #expect(rules["watch"] == "new")
+    #expect(saved.order == order)
+  }
 }
 
 @Test func personalLibraryKeepsLatestSessionPerItem() {

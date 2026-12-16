@@ -4,15 +4,15 @@ import Testing
 
 @testable import MyMediaKit
 
-@Test func catalogLabelsReflectActiveOrderAndRestoreSortAfterSearch() {
+@Test func catalogRestoresSortAfterGroupedSearch() {
   var rules = CatalogRules()
-  #expect(rules.orderTitle == "默认排序")
+  #expect(rules.order == "")
   rules.sortField = "random"
-  #expect(rules.orderTitle == "随机")
+  #expect(rules.order == "random")
   rules.sortField = "added"
-  #expect(rules.orderTitle == "最近添加")
+  #expect(rules.order == "added_desc")
   rules.ascending = true
-  #expect(rules.orderTitle == "入库时间")
+  #expect(rules.order == "added_asc")
   rules.state = "review"
   var query = CatalogQuery(
     library: "series", search: "日出", filter: rules.state, group: "episode", rules: rules)
