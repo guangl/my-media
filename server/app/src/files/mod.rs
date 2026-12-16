@@ -138,6 +138,12 @@ async fn prepare(pool: &db::Db, id: &str, r: &Intent) -> Result<Plan> {
         files,
     })
 }
+// Check both ends, including undo plans whose destination may be on a different mount.
+const ONLINE: &str = "NOT EXISTS (SELECT FROM unnest(l.unavailable) u(root)
+    CROSS JOIN jsonb_array_elements(p.manifest->'files') f
+    WHERE starts_with(f->>'path',rtrim(u.root,'/')||'/')
+       OR starts_with(f->>'target',rtrim(u.root,'/')||'/'))";
+
 async fn verify(pool: &db::Db, plan: Arc<Plan>) -> Result<Arc<Vec<PathBuf>>> {
     let protected = Arc::new(
         services::torrents(pool, "all")
@@ -161,9 +167,10 @@ async fn save(
     verify(pool, plan.clone()).await?;
     let (reclaimable, exclusive) = space::estimate(&plan).await;
     let row = sql_query(
-        "INSERT INTO mymedia.file_plan(library_id,intent,manifest,undo_of)
- SELECT id,$2::jsonb,$3::jsonb,$4::uuid FROM mymedia.library WHERE id=$1::uuid AND NOT retired
- RETURNING id::text AS data",
+        format!("INSERT INTO mymedia.file_plan(library_id,intent,manifest,undo_of)
+ SELECT id,$2::jsonb,$3::jsonb,$4::uuid FROM mymedia.library l CROSS JOIN (SELECT $3::jsonb manifest) p
+ WHERE l.id=$1::uuid AND NOT l.retired AND {ONLINE}
+ RETURNING id::text AS data"),
     )
     .bind::<Text, _>(id)
     .bind::<Text, _>(intent.to_string())
@@ -171,7 +178,10 @@ async fn save(
     .bind::<Nullable<Text>, _>(undo)
     .get_result::<Data>(&mut db::connection(pool).await?)
     .await
-    .map_err(offline)?;
+    .map_err(|e| match e {
+        diesel::result::Error::NotFound => stale(),
+        error => offline(error),
+    })?;
     Ok(
         json!({"token":row.data,"files":plan.files,"action":plan.action,"bytes":plan.files.iter().map(|f|f.bytes).sum::<u64>(),
    "reclaimable":reclaimable,"exclusive":exclusive}),
@@ -265,13 +275,13 @@ async fn claim_and_run(
     let row=db::connection(pool).await?.transaction::<_,diesel::result::Error,_>(async |conn|{
       sql_query("SELECT pg_advisory_xact_lock(484917303)").execute(conn).await?;
       sql_query("SELECT id FROM mymedia.library WHERE id=$1::uuid FOR UPDATE").bind::<Text,_>(&id).execute(conn).await?;
-    sql_query("UPDATE mymedia.file_plan p SET status='running',updated=now() FROM mymedia.library l
+    sql_query(format!("UPDATE mymedia.file_plan p SET status='running',updated=now() FROM mymedia.library l
   WHERE l.id=p.library_id AND NOT l.retired AND p.id=$1::uuid AND p.library_id=$2::uuid AND p.status='preview' AND (SELECT mymedia.work_ready('file'))
-  AND l.roots=ARRAY(SELECT jsonb_array_elements_text(p.manifest->'roots'))
+  AND {ONLINE} AND l.roots=ARRAY(SELECT jsonb_array_elements_text(p.manifest->'roots'))
   AND p.created>now()-interval '10 minutes' AND $3=CASE WHEN manifest->>'action'='delete' THEN '确认永久删除' ELSE '确认执行' END
   AND NOT EXISTS(SELECT FROM mymedia.scan WHERE library_id=l.id AND status='running')
   AND NOT EXISTS(SELECT FROM mymedia.file_plan u WHERE u.undo_of=p.undo_of AND u.status='done')
-  RETURNING jsonb_build_array(p.manifest,p.intent,p.undo_of)::text AS data")
+  RETURNING jsonb_build_array(p.manifest,p.intent,p.undo_of)::text AS data"))
  .bind::<Text,_>(&r.token).bind::<Text,_>(&id).bind::<Text,_>(r.confirm)
  .get_result::<Data>(conn).await
    }).await.map_err(|_|stale())?;
@@ -317,7 +327,8 @@ async fn run(
         // Probe the connection holding the transaction lock, not a replacement
         // from the pool. Recovery may already have retired this operation.
         sql_query(
-            "SELECT id::text data FROM mymedia.file_plan WHERE id=$1::uuid AND status='running'",
+            format!("SELECT p.id::text data FROM mymedia.file_plan p JOIN mymedia.library l ON l.id=p.library_id
+            WHERE p.id=$1::uuid AND p.status='running' AND NOT l.retired AND {ONLINE}"),
         )
         .bind::<Text, _>(token)
         .get_result::<Data>(&mut *lease)

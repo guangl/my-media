@@ -43,10 +43,10 @@ impl<'a> Order<'a> {
             "added" => "added_at",
             "updated" => "changed_at",
             "rating" => {
-                "CASE WHEN fields->>'rating' ~ '^[0-9]{1,2}([.][0-9]{1,16})?$' THEN (fields->>'rating')::float8 END"
+                "CASE WHEN selected_score ~ '^[0-9]{1,2}([.][0-9]{1,16})?$' THEN (selected_score)::float8 END"
             }
             "votes" => {
-                "CASE WHEN fields->>'votes' ~ '^[0-9]{1,18}$' THEN (fields->>'votes')::bigint END"
+                "CASE WHEN selected_votes ~ '^[0-9]{1,18}$' THEN (selected_votes)::bigint END"
             }
             "last_watch" => "history.latest",
             "plays" => "coalesce(history.plays,0)",

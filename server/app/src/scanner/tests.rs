@@ -1,4 +1,5 @@
 use super::probe::hdr_format;
+use super::tracks::describe;
 use super::{Known, check_missing, version};
 use serde_json::json;
 use std::collections::HashMap;
@@ -6,6 +7,17 @@ use std::fs;
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 use tempfile::tempdir;
+
+#[test]
+fn atmos_requires_an_explicit_audio_label() {
+    for audio in [
+        json!({"codec_type":"audio","profile":"TrueHD + Atmos"}),
+        json!({"codec_type":"audio","tags":{"title":"Dolby ATMOS"}}),
+    ] {
+        assert_eq!(describe(&[audio], 1.)["atmos"], "yes");
+    }
+    assert!(describe(&[json!({"codec_type":"audio","codec_name":"truehd","channels":8,"tags":{"title":"Atmosphere"}}),json!({"codec_type":"subtitle","tags":{"title":"Atmos"}})],1.)["atmos"].is_null());
+}
 
 fn candidate(path: &Path, fingerprint: String) -> HashMap<String, Known> {
     let path = path.to_str().unwrap().to_owned();

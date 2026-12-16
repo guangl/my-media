@@ -181,7 +181,7 @@ pub(crate) async fn inspect(path: &str) -> Option<std::process::Output> {
         "-protocol_whitelist",
         if path.starts_with("http://127.0.0.1:") {"http,tcp"} else {"file"},
         "-show_entries",
-        "format=start_time,duration,format_name:stream=start_time,codec_type,codec_name,channels,bit_rate,sample_rate,width,height,color_transfer,codec_tag_string,pix_fmt:stream_side_data=side_data_type,dv_profile,dv_bl_signal_compatibility_id:stream_tags=language,title:stream_disposition=attached_pic:chapter=start_time,end_time:chapter_tags=title",
+        "format=start_time,duration,format_name:stream=start_time,codec_type,codec_name,profile,channels,bit_rate,sample_rate,width,height,color_transfer,codec_tag_string,pix_fmt:stream_side_data=side_data_type,dv_profile,dv_bl_signal_compatibility_id:stream_tags=language,title:stream_disposition=attached_pic:chapter=start_time,end_time:chapter_tags=title",
         "-of",
         "json",
         "-i",

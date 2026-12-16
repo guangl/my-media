@@ -2,9 +2,17 @@ WITH aired AS MATERIALIZED (
  SELECT g.provider,g.external_id,g.language,g.mapping,e.season::text,e.episode::text
  FROM mymedia.guide g CROSS JOIN LATERAL jsonb_to_recordset(g.entries) e(season int,episode int,air date)
  WHERE $1 AND e.air=(now() AT TIME ZONE 'Asia/Shanghai')::date
+), additions AS MATERIALIZED (
+ SELECT DISTINCT ON (library_id,series,year,single_id) id, added_at AS latest,
+   min(added_at) OVER work AS first_added,count(*) OVER work AS copies
+ FROM (SELECT id,library_id,series,year,added_at,CASE WHEN series='' THEN id END single_id
+       FROM mymedia.catalog WHERE $1 AND NOT removed) entries
+ WINDOW work AS (PARTITION BY library_id,series,year,single_id)
+ ORDER BY library_id,series,year,single_id,added_at DESC,id
 ), tracked AS (
  SELECT DISTINCT c.library_id,c.series,c.year FROM mymedia.catalog c
- JOIN (SELECT item_id FROM mymedia.resume WHERE watched OR position>0
+ JOIN (SELECT r.item_id FROM mymedia.resume r JOIN mymedia.catalog v ON v.id=r.item_id
+       WHERE (r.watched OR r.position>0) AND r.watch_key=mymedia.cut_key(v.library_id,v.path,v.manual_cut)
        UNION SELECT item_id FROM mymedia.favorite WHERE kind='work') t ON t.item_id=c.id
  WHERE $1 AND NOT c.removed AND c.series<>''
 ), new_episodes AS (
@@ -19,7 +27,7 @@ WITH aired AS MATERIALIZED (
 ), previous AS (
  SELECT c.library_id,c.series,c.year,c.season,c.episode,r.updated
  FROM mymedia.resume r JOIN mymedia.catalog c ON r.item_id=c.id
- WHERE $1 AND r.watched AND NOT c.removed AND c.series<>'' AND c.episode ~ '^[0-9]{1,6}$'
+ WHERE $1 AND r.watched AND r.watch_key=mymedia.cut_key(c.library_id,c.path,c.manual_cut) AND NOT c.removed AND c.series<>'' AND c.episode ~ '^[0-9]{1,6}$'
  AND c.season ~ '^[0-9]{1,6}$' ORDER BY r.updated DESC LIMIT 100
 ), following AS (
  SELECT DISTINCT ON (p.library_id,p.series,p.year) p.updated,n.id
@@ -42,12 +50,12 @@ SELECT jsonb_build_object(
     'bangumiCharacterId',CASE WHEN kind='character' AND identity LIKE 'BGM:%' THEN substr(identity,5) ELSE '' END,
     'tmdbPersonId',CASE WHEN kind='person' AND identity LIKE 'TMDB:%' THEN substr(identity,6) ELSE '' END) ORDER BY added DESC,identity) FROM mymedia.favorite),'[]'),
  'continuing',ARRAY(SELECT r.item_id FROM mymedia.resume r JOIN mymedia.catalog c ON c.id=r.item_id
-   WHERE $1 AND NOT c.removed AND NOT r.watched AND r.position>0 AND (r.dismissed IS NULL OR r.dismissed<r.updated)
+   WHERE $1 AND NOT c.removed AND NOT r.watched AND r.watch_key=mymedia.cut_key(c.library_id,c.path,c.manual_cut) AND r.position>0 AND (r.dismissed IS NULL OR r.dismissed<r.updated)
    ORDER BY r.updated DESC LIMIT 50),
  'following',ARRAY(SELECT id FROM new_episodes ORDER BY added_at DESC,id LIMIT 50),
  'nextUp',ARRAY(SELECT id FROM following ORDER BY updated DESC LIMIT 50),
- 'recent',ARRAY(SELECT id FROM mymedia.catalog WHERE $1 AND NOT removed ORDER BY added_at DESC,id LIMIT 50),
- 'updated',ARRAY(SELECT id FROM mymedia.catalog WHERE $1 AND NOT removed ORDER BY changed_at DESC,id LIMIT 50),
+ 'recent',ARRAY(SELECT id FROM additions ORDER BY first_added DESC,id LIMIT 50),
+ 'updated',ARRAY(SELECT id FROM additions WHERE copies>1 ORDER BY latest DESC,id LIMIT 50),
  'today',ARRAY(SELECT id FROM (
    SELECT DISTINCT ON (c.library_id,c.series,c.year,c.season,c.episode) c.id,c.changed_at
    FROM mymedia.catalog c JOIN mymedia.library l ON l.id=c.library_id

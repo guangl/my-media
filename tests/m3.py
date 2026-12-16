@@ -282,6 +282,36 @@ with (
         assert matching(chinese="yes") == {alt}
         assert not matching(sidecar="yes")
         assert matching(chinese="no") == {video}
+        # A legacy probe without profile data should be refreshed once. Keep the
+        # manual subtitle decision and the existing metadata revision intact.
+        revision = db.execute("""UPDATE mymedia.catalog SET media_info=jsonb_set(media_info,
+            '{tracks}', '[{"kind":"audio","codec":"truehd"}]') WHERE id=%s RETURNING revision""",
+            (ids[video],)).fetchone()[0]
+        rescan()
+        assert db.execute("""SELECT revision,media_info->>'captionReview',
+            media_info->'tracks' @? '$[*] ? (@.kind == "audio" && exists(@.profile))'
+            FROM mymedia.catalog WHERE id=%s""", (ids[video],)).fetchone() == (revision, "missing", True)
+        # Graphical sidecars must count even when the video did not change.
+        index.write_bytes(b"# VobSub index file")
+        bitmap.symlink_to(video)
+        rescan()
+        assert not matching(sidecar="yes")
+        bitmap.unlink()
+        bitmap.write_bytes(b"VobSub data")
+        rescan()
+        assert matching(chinese="yes") == {video, alt}
+        assert matching(sidecar="yes") == {video}
+        review("captionMissing", 400)
+        bitmap.unlink()
+        index.unlink()
+        for extension in [".zh.sup", ".zh.mks"]:
+            graphic_file = video.with_suffix(extension)
+            graphic_file.write_bytes(b"bitmap")
+            rescan()
+            assert matching(chinese="yes") == {video, alt}
+            graphic_file.unlink()
+        rescan()
+        assert not matching(sidecar="yes")
         review("captionReset")
         caption = video.with_suffix(".zh.srt")
         caption.write_bytes(captions.read_bytes())

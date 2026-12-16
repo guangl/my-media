@@ -100,6 +100,14 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
             if action == "copy":
                 call(dict(intent, root=999), expected=400)
                 dry = call(intent)
+                db.execute("UPDATE mymedia.library SET unavailable=roots WHERE id=%s", (lib,))
+                try:
+                    call(intent, expected=400)
+                    run(dry, expected=400)
+                    assert src.exists() and not Path(dry["files"][0]["target"]).exists()
+                    assert db.execute("SELECT status FROM mymedia.file_plan WHERE id=%s", (dry["token"],)).fetchone()[0] == "preview"
+                finally:
+                    db.execute("UPDATE mymedia.library SET unavailable='{}' WHERE id=%s", (lib,))
                 # Replace the destination directory with a link outside media.
                 target_dir = (
                     Path(dry["files"][0]["target"]).relative_to(folder).parts[0]
@@ -125,6 +133,16 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
                 track.write_text("en")
                 assert str(track) in {f["path"] for f in call(intent)["files"]}
                 track.unlink()
+                pair = [track.with_suffix(ext) for ext in [".idx",".SUB"]]
+                pair[0].write_bytes(b"# VobSub index file")
+                assert str(pair[0]) not in {f["path"] for f in call(intent)["files"]}
+                pair[1].write_bytes(b"VobSub data")
+                graphics = pair + [src.with_suffix(".zh.sup"), src.with_suffix(".ja.mks")]
+                for extra in graphics[2:]:
+                    extra.write_bytes(b"bitmap")
+                assert set(map(str,graphics)) <= {f["path"] for f in call(intent)["files"]}
+                for extra in graphics:
+                    extra.unlink()
             # A language suffix can itself be part of another video's name.
             longer = src.with_suffix(".zh.mkv")
             longer.touch()
@@ -340,6 +358,16 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
                     save()
                 browser.close()
         endpoint = api.base + "/manage/files/" + group
+        # The local metadata worker advances revision on first inspection.
+        # Wait for it before previewing a version-bound extraction plan.
+        for _ in range(200):
+            if not db.execute("""SELECT EXISTS(SELECT FROM mymedia.catalog
+                WHERE library_id=%s AND path IN (%s,%s) AND refresh_at IS NOT NULL)""",
+                (group, str(first_clip), str(second_clip))).fetchone()[0]:
+                break
+            time.sleep(.1)
+        else:
+            raise AssertionError("metadata refresh did not settle")
         for track in (0, 1):
             entries = api("Catalog", dict(libraryId=group))["items"]
             selections = [next(dict(id=i["id"], revision=int(i["revision"])) for i in entries

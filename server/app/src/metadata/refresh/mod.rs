@@ -22,7 +22,7 @@ fn refresh_days(fields: &Value, custom: i32, today: NaiveDate) -> i32 {
         return 1;
     }
     let date = match string(&fields["status"]).to_lowercase().as_str() {
-        "ended" | "canceled" | "完结" => string(&fields["ended"]),
+        "ended" | "canceled" | "完结" | "已完结" | "finished" => string(&fields["ended"]),
         "released" => string(&fields["date"]),
         _ => return 1,
     };

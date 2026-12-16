@@ -58,6 +58,13 @@ def check_global(api, db, root, synced, first, target):
     ):
         api("Catalog", invalid, 400)
     check_shelf(api, hits[0]["id"], target)
+    # A metadata edit on a standalone film is not a new episode or version.
+    db.execute("UPDATE mymedia.catalog SET fields=fields || jsonb_build_object('status','released') WHERE library_id=%s AND path='film-1'", (other,))
+    home = api("Shelf", dict(action="home"))
+    for section in ("recent", "updated"):
+        works = db.execute("SELECT series FROM mymedia.catalog WHERE id=ANY(%s::uuid[]) AND library_id=%s", (home[section], other)).fetchall()
+        assert works and len(works) == len(set(works))
+    assert hits[0]["id"] not in home["updated"]
     check_rules(api, db, other, rows)
     db.execute("UPDATE mymedia.catalog SET removed=true WHERE library_id=%s", (other,))
     synced()
@@ -89,4 +96,21 @@ def check_rules(api, db, library, rows):
     for rules in [criteria(minRating="NaN"), criteria(year="abc"), criteria(watch="other"),
                   criteria(minRating="8", maxRating="3"), criteria(foo="1"), criteria(year="2025") * 2]:
         api("Catalog", dict(libraryId=library, criteria=rules), 400)
-    print("Combined filters OK")
+    db.execute("""UPDATE mymedia.catalog SET fields=fields||CASE path
+        WHEN 'film-2' THEN '{"bangumiScore":"8.7","bangumiVotes":"34","imdbScore":"6.2"}'::jsonb
+        WHEN 'film-3' THEN '{"bangumiScore":"8.2","bangumiVotes":"300","imdbScore":"9.3"}'::jsonb
+        ELSE '{"bangumiScore":"N/A"}'::jsonb END,
+        media_info=CASE WHEN path='film-2' THEN '{"atmos":"yes","range":"Dolby Vision"}'::jsonb
+        ELSE '{}'::jsonb END WHERE library_id=%s""", (library,))
+    def ordered(sort, **filters):
+        return [i["path"] for i in api("Catalog", dict(libraryId=library, sort=sort,
+                criteria=criteria(**filters))).get("items", [])]
+    assert ordered("rating_desc",ratingSource="bangumi",provider="local") == ["film-2","film-3"]
+    assert ordered("votes_desc",ratingSource="bangumi") == ["film-3","film-2"]
+    assert ordered("rating_asc",ratingSource="imdb",minRating="8") == ["film-3"]
+    assert ordered("rating_desc",ratingSource="tmdb") == []
+    assert ordered("rating_desc",ratingSource="bangumi",maxRating="8.4") == ["film-3"]
+    assert ordered("path_asc",range="dolbyVision",audio="Atmos") == ["film-2"]
+    for invalid in [criteria(ratingSource="bad"),criteria(range="unknown")]:
+        api("Catalog",dict(libraryId=library,criteria=invalid),400)
+    print("Combined filters and independent rating sources OK")

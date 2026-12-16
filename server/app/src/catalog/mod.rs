@@ -84,6 +84,8 @@ fn criteria(r: &CatalogRequest) -> Result<String> {
         let valid = match field.key.as_str() {
             "year" => v.len() == 4 && v.bytes().all(|b| b.is_ascii_digit()),
             "decade" => v.len() == 4 && v.ends_with('0') && v.bytes().all(|b| b.is_ascii_digit()),
+            "ratingSource" => matches!(v, "bangumi" | "tmdb" | "imdb"),
+            "range" => matches!(v, "dolbyVision" | "hdr10plus" | "hlg" | "pq"),
             "resolution" => matches!(v, "4k" | "1080p" | "720p" | "sd"),
             "gaps" | "sidecar" | "favorite" | "versions" | "hdr" | "mandarin" => {
                 matches!(v, "yes" | "no")

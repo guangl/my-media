@@ -200,6 +200,8 @@ async fn tick(pool: &db::Db, schedule: bool) -> Result<()> {
     }
     let rows=sql_query("WITH gate AS MATERIALIZED(SELECT mymedia.work_claim('deep',$1) locked), pick AS (
  SELECT d.item_id FROM mymedia.deep_check d,gate WHERE gate.locked
+ AND NOT EXISTS (SELECT FROM mymedia.catalog c JOIN mymedia.library l ON l.id=c.library_id
+                 WHERE c.id=d.item_id AND NOT c.removed AND c.root=ANY(l.unavailable))
  AND d.due<=now() AND ((d.status='queued' AND (d.retry_at IS NULL OR d.retry_at<=now())) OR (d.status='running' AND d.updated<now()-interval '1 minute'))
  ORDER BY d.priority DESC,(d.status='running') DESC,d.due,d.item_id LIMIT 1 FOR UPDATE OF d SKIP LOCKED)
  UPDATE mymedia.deep_check d SET status='running',updated=now(),lease=gen_random_uuid()

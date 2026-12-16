@@ -113,7 +113,13 @@ def background(api, db):
     assert db.execute("SELECT mymedia.work_claim('deep',true)").fetchone()[0]
     # Run real simultaneous FFmpeg jobs and abort them with their current leases.
     change(dict(command, action="retry", tokens=controls()))
-    db.execute("UPDATE mymedia.deep_check SET due=now()")
+    db.execute("UPDATE mymedia.library SET unavailable=roots")
+    try:
+        db.execute("UPDATE mymedia.deep_check SET due=now()")
+        time.sleep(2)
+        assert db.execute("SELECT count(*) FROM mymedia.deep_check WHERE status='queued' AND lease IS NULL").fetchone()[0] == 2
+    finally:
+        db.execute("UPDATE mymedia.library SET unavailable='{}'")
     for _ in range(120):
         rows = [r for r in change()["recent"] if r["kind"] == "deep"]
         if all(r["status"] == "running" and r["progress"] and r["total"] for r in rows) and len(rows) == 2:

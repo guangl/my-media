@@ -1,6 +1,8 @@
 WITH gate AS MATERIALIZED (SELECT mymedia.work_claim('segment',$1) locked),
  pick AS (
  SELECT s.item_id FROM mymedia.segment_analysis s,gate WHERE gate.locked
+ AND NOT EXISTS (SELECT FROM mymedia.catalog c JOIN mymedia.library l ON l.id=c.library_id
+                 WHERE c.id IN (s.item_id,s.peer_id) AND NOT c.removed AND c.root=ANY(l.unavailable))
  AND ((status='queued' AND (retry_at IS NULL OR retry_at<=now())) OR (status='running' AND updated<now()-interval '1 minute'))
  ORDER BY priority DESC,updated,item_id LIMIT 1 FOR UPDATE OF s SKIP LOCKED
 ), task AS (

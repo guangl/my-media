@@ -285,6 +285,7 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
                 api("WatchState",dict(action="progress",session=other["session"],sequence=1,position=1.5,elapsed=1.5))
                 assert api("Playback",choice)["position"]==1.5
                 assert not api("Playback",dict(itemId=identifier,player="mpv")).get("position")
+                assert identifier not in api("Shelf",dict(action="home")).get("continuing",[])
                 api("Playback",dict(choice,discTitle="VTS_99"),400)
                 api("Playback",dict(choice,discTitle="../x"),400)
                 assert session["discAngles"] == 2

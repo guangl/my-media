@@ -246,7 +246,7 @@ fn related(item: &Item) -> Result<Vec<PathBuf>> {
                     | "-thumb.jpg"
             );
             let subtitle = suffix.starts_with('.')
-                && scanner::captions::supported(&p)
+                && (scanner::captions::supported(&p) || scanner::captions::bitmap(&p))
                 && suffix.rsplit_once('.').is_some_and(|(tags, _)| {
                     tags.split('.').skip(1).all(|t| {
                         matches!(
@@ -288,6 +288,18 @@ fn related(item: &Item) -> Result<Vec<PathBuf>> {
     }
     // Never delete or relocate a sidecar owned by a more specific video.
     files.retain(|file| !scanner::captions::belongs_to_sibling(file, &longer));
+    // Require both actual directory entries. A mixed-case extension on a
+    // case-sensitive mount must not cause only one half of a VobSub to move.
+    let names: HashSet<_> = files.iter().cloned().collect();
+    files.retain(|file| match file.extension().and_then(|s| s.to_str()) {
+        Some(ext) if ext.eq_ignore_ascii_case("idx") => ["sub", "SUB"]
+            .iter()
+            .any(|e| names.contains(&file.with_extension(e))),
+        Some(ext) if ext.eq_ignore_ascii_case("sub") => ["idx", "IDX"]
+            .iter()
+            .any(|e| names.contains(&file.with_extension(e))),
+        _ => true,
+    });
     files.sort();
     files.push(path.clone());
     Ok(files)

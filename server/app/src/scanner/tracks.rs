@@ -42,8 +42,25 @@ pub(super) fn describe(tracks: &[Value], duration: f64) -> Value {
         .collect();
     let mut info =
         json!({"audio":audio,"mandarin":language(tracks,true),"chinese":language(tracks,false)});
+    // Channel count and codec alone cannot prove an object-based mix.
+    if tracks.iter().any(|t| {
+        t["codec_type"] == "audio"
+            && ["profile", "title"].iter().any(|field| {
+                let value = if *field == "title" {
+                    &t["tags"]["title"]
+                } else {
+                    &t["profile"]
+                };
+                value.as_str().is_some_and(|v| {
+                    v.split(|c: char| !c.is_ascii_alphanumeric())
+                        .any(|word| word.eq_ignore_ascii_case("atmos"))
+                })
+            })
+    }) {
+        info["atmos"] = json!("yes");
+    }
     info["tracks"] = Value::Array(tracks.iter().filter(|t| matches!(t["codec_type"].as_str(),Some("audio"|"subtitle"))).map(|t|json!({
-        "kind": t["codec_type"],"codec":t["codec_name"],"language":t["tags"]["language"],"title":t["tags"]["title"],
+        "kind": t["codec_type"],"codec":t["codec_name"],"profile":t["profile"],"language":t["tags"]["language"],"title":t["tags"]["title"],
         "channels":t["channels"],"rate":t["sample_rate"],"bitrate":t["bit_rate"]
     })).collect());
     if duration.is_finite() && duration > 0. {
