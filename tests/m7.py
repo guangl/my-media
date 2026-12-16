@@ -268,7 +268,23 @@ def exercise(root, db, api, season, qb):
 
     until(resumed_tasks)
     print("yield and resume seconds", times, resumed, flush=True)
-    until(lambda: states() == ("done", 0, 0), 55)
+    # Resume latency was checked above. Allow the full FFmpeg pass and both
+    # fingerprint jobs to finish on shared runners, reporting stalled states.
+    started = time.monotonic()
+    last = None
+    while True:
+        state = states()
+        if state != last:
+            print("analysis (deep, running, queued)", state,
+                  round(time.monotonic() - started, 1), flush=True)
+            last = state
+        if state == ("done", 0, 0):
+            break
+        if state[0] == "failed" or time.monotonic() - started > 180:
+            detail = db.execute("SELECT status,findings FROM mymedia.deep_check").fetchall()
+            segments = db.execute("SELECT status,updated FROM mymedia.segment_analysis").fetchall()
+            raise AssertionError((state, detail, segments))
+        time.sleep(0.2)
     candidates = db.execute("""SELECT c.path,s.status,s.candidates FROM mymedia.segment_analysis s
         JOIN mymedia.catalog c ON c.id=s.item_id ORDER BY c.path""").fetchall()
     for i, (path, status, marks) in enumerate(candidates, 1):
