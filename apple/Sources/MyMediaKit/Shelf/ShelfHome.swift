@@ -211,7 +211,9 @@ public struct ShelfHome: View {
             if row.id == .libraryCards {
               Menu("媒体库选项", systemImage: "ellipsis.circle") {
                 Button("刷新", systemImage: "arrow.clockwise") { refresh += 1 }
-                Button("本机下载", systemImage: "arrow.down.circle") { libraryPanel = .downloads(.shared) }
+                Button("本机下载", systemImage: "arrow.down.circle") {
+                  libraryPanel = .downloads(.shared)
+                }
               }.labelStyle(.iconOnly).font(.title3).frame(width: 44, height: 44)
                 .sheet(item: $libraryPanel) { $0.content(client) }
             } else if row.id == .pinned {
@@ -220,7 +222,11 @@ public struct ShelfHome: View {
           #endif
           if !row.items(store.data).isEmpty {
             NavigationLink {
-              ExpandedShelf(row: row, store: store, clips: clips)
+              if row.id == .recent && source == .online {
+                WorkBrowser(client: client)
+              } else {
+                ExpandedShelf(row: row, store: store, clips: clips)
+              }
             } label: {
               HStack(spacing: 4) {
                 Text("查看全部")
@@ -324,35 +330,30 @@ extension ShelfHome {
     switch row.id {
     #if os(iOS)
       case .libraryCards:
-        LibraryTiles(client: client, libraries: libraries, counts: libraryCounts)
+        typeTiles
       case .pinned:
         ForEach(store.data.playlists.prefix(row.limit), id: \.id) { list in
-          NavigationLink { PlaylistView(store: store, id: list.id) } label: {
+          NavigationLink {
+            PlaylistView(store: store, id: list.id)
+          } label: {
             PlaylistRow(store: store, list: list)
           }.buttonStyle(.plain)
         }
     #else
-    case .pinned:
-      ForEach(store.data.playlists.filter(\.pinned).prefix(row.limit), id: \.id) { list in
-        NavigationLink(list.title) { PlaylistView(store: store, id: list.id) }
-      }
+      case .pinned:
+        ForEach(store.data.playlists.filter(\.pinned).prefix(row.limit), id: \.id) { list in
+          NavigationLink(list.title) { PlaylistView(store: store, id: list.id) }
+        }
     #endif
+    case .recent where source == .online:
+      WorkWall(
+        client: client, query: WorkQuery(), offset: .constant(0), limit: row.limit, grid: row.grid
+      )
+      .id(refresh)
     case .favorites:
       favorites(row)
     case .smart:
-      ForEach(libraries, id: \.id) { lib in
-        let lists = LibraryLists.read(LibraryLists.key(client.address, lib.id))
-        ForEach(lists.saved.keys.sorted().prefix(row.limit), id: \.self) { name in
-          if let rules = lists.saved[name] {
-            NavigationLink(lib.name + " · " + name) {
-              CatalogBrowser(
-                client: client, kind: lib.kind,
-                query: CatalogQuery(library: lib.id, search: "", filter: rules.state, rules: rules),
-                smartList: true)
-            }
-          }
-        }
-      }
+      smartLists(row)
     default:
       let items = visibleItems(row)
       if !items.isEmpty {
@@ -367,8 +368,48 @@ extension ShelfHome {
     }
   }
 
-  private func favorites(_ row: HomeRow) -> some View {
-    ForEach(store.data.visibleFavorites.prefix(row.limit), id: \.self) { favorite in
+  private func smartLists(_ row: HomeRow) -> some View {
+    ForEach(libraries, id: \.id) { lib in
+      let lists = LibraryLists.read(LibraryLists.key(client.address, lib.id))
+      ForEach(lists.saved.keys.sorted().prefix(row.limit), id: \.self) { name in
+        if let rules = lists.saved[name] {
+          NavigationLink(lib.name + " · " + name) {
+            CatalogBrowser(
+              client: client, kind: lib.kind,
+              query: CatalogQuery(library: lib.id, search: "", filter: rules.state, rules: rules),
+              smartList: true)
+          }
+        }
+      }
+    }
+  }
+
+  #if os(iOS)
+    private var typeTiles: some View {
+      HStack {
+        ForEach(WorkGroup.kinds, id: \.self) { kind in
+          NavigationLink {
+            WorkBrowser(client: client, kind: kind)
+          } label: {
+            Text(WorkGroup.labels[kind] ?? kind).frame(maxWidth: .infinity, minHeight: 44)
+              .background(.thinMaterial, in: .rect(cornerRadius: 12))
+          }.buttonStyle(.plain)
+        }
+      }
+    }
+  #endif
+
+  @ViewBuilder private func favorites(_ row: HomeRow) -> some View {
+    if source == .online && store.data.visibleFavorites.contains(where: { $0.kind == "work" }) {
+      WorkWall(
+        client: client, query: WorkQuery(favorites: true), offset: .constant(0),
+        limit: row.limit, grid: row.grid
+      ).id(store.data.favorites)
+    }
+    ForEach(
+      store.data.visibleFavorites.filter { source != .online || $0.kind != "work" }.prefix(
+        row.limit), id: \.self
+    ) { favorite in
       NavigationLink {
         if favorite.kind == "work", let item = clips[favorite.itemID] {
           ClipDetail(client: client, library: item.libraryID, clip: item)
@@ -407,7 +448,8 @@ extension ShelfHome {
     var ids = Set(enabled.flatMap { $0.items(store.data) })
     if let favorites = enabled.first(where: { $0.id == .favorites }) {
       ids.formUnion(
-        store.data.visibleFavorites.prefix(favorites.limit).filter { $0.kind == "work" }.map(\.itemID))
+        store.data.visibleFavorites.prefix(favorites.limit).filter { $0.kind == "work" }.map(
+          \.itemID))
     }
     #if os(iOS)
       async let counts = try? LibraryCounts.load(client.address)
@@ -439,7 +481,8 @@ struct ExpandedShelf: View {
   var body: some View {
     ShelfPosterGrid(
       row: row, store: store, items: row.visible(store.data, clips: clips, expanded: true),
-      loading: loading)
+      loading: loading
+    )
     .task {
       let missing = row.items(store.data, expanded: true).filter { clips[$0] == nil }
       for clip in await store.available(missing) { clips[clip.id] = clip }
@@ -484,8 +527,9 @@ struct ShelfPosterGrid: View {
     ScrollView {
       HomeCards(
         row: grid, store: store, items: ordered, library: library, summaries: summaries,
-        groups: groups)
-        .padding(16).padding(.trailing, showsIndex ? 12 : 0)
+        groups: groups
+      )
+      .padding(16).padding(.trailing, showsIndex ? 12 : 0)
       if let retry {
         Button("读取片库失败，重试", action: retry)
       } else if loading {

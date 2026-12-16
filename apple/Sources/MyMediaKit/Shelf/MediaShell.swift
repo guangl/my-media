@@ -102,11 +102,11 @@ public struct MediaShell: View {
                   } label: {
                     HStack {
                       Image(systemName: "magnifyingglass")
-                      Text("搜索媒体库")
+                      Text("搜索作品")
                       Spacer(minLength: 12)
                       Text("⌘F").font(.caption)
                     }.frame(idealWidth: 190, maxWidth: 230).foregroundStyle(.secondary)
-                  }.keyboardShortcut("f").help("搜索媒体库")
+                  }.keyboardShortcut("f").help("搜索作品")
                 }
               }
             }
@@ -132,6 +132,7 @@ public struct MediaShell: View {
         GeometryReader { window in
           TabView(selection: $route) {
             Tab("首页", systemImage: "house", value: MediaRoute.home) { section(.home) }
+            Tab("作品", systemImage: "film.stack", value: MediaRoute.library) { section(.library) }
             Tab("我的", systemImage: "person.crop.circle", value: MediaRoute.personal) {
               section(.personal)
             }
@@ -140,7 +141,8 @@ public struct MediaShell: View {
             }
           }
           .environment(
-            \.homeWindowHeight, window.size.height + window.safeAreaInsets.top + window.safeAreaInsets.bottom
+            \.homeWindowHeight,
+            window.size.height + window.safeAreaInsets.top + window.safeAreaInsets.bottom
           )
         }
       #endif
@@ -200,8 +202,8 @@ extension MediaShell {
   @ViewBuilder func section(_ target: MediaRoute) -> some View {
     switch target {
     case .home: ShelfHome(address: client.address)
-    case .library: MediaHome(address: client.address)
-    case .search: MediaHome(address: client.address, searching: true)
+    case .library: NavigationStack { WorkBrowser(client: client) }
+    case .search: NavigationStack { WorkBrowser(client: client, searching: true) }
     case .smart(let library, let name):
       NavigationStack {
         if let source = libraries.first(where: { $0.id == library }) {
@@ -287,7 +289,7 @@ extension MediaShell {
           let visible = theme.settings.activeSidebar.filter { !theme.settings.hidden.contains($0) }
           ForEach(visible, id: \.self) { item in
             if item == .library || visible.first == item && !visible.contains(.library) {
-              if item == .library { entry(.library, item.rawValue, item.symbol) }
+              if item == .library { entry(.library, "作品", "film.stack") }
               collections
               heading("我的")
             }
@@ -337,9 +339,12 @@ extension MediaShell {
     }
 
     @ViewBuilder private var collections: some View {
-      if !libraries.isEmpty { heading("资料库") }
-      ForEach(libraries, id: \.id) { lib in
-        entry(.collection(lib.id), lib.name, lib.kind == "movie" ? "film" : "tv")
+      if !libraries.isEmpty {
+        DisclosureGroup("按来源浏览") {
+          ForEach(libraries, id: \.id) { lib in
+            entry(.collection(lib.id), lib.name, lib.kind == "movie" ? "film" : "tv")
+          }
+        }.padding(.horizontal, 12)
       }
     }
   #endif
