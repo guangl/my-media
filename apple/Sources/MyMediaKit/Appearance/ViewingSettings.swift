@@ -122,11 +122,6 @@ struct ViewingSettings: View {
           } label: {
             row("字幕与音频", "captions.bubble", language)
           }
-          NavigationLink {
-            Form { controls }.navigationTitle("手势与控制")
-          } label: {
-            row("手势与控制", "slider.horizontal.3", "长按 " + hold.formatted() + "×")
-          }
         }
         Section("浏览") {
           themeButton

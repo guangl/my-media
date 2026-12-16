@@ -434,3 +434,22 @@ private func sampleEpisodes() -> [Clip] {
   clip.technical = "HEVC · 3840 × 2160"
   #expect(clip.detailMetadata == "2026年10月7日  ·  2160p")
 }
+
+@Test func detailUsesSelectedEpisodeAndMeasuredRuntime() {
+  var item = sampleEpisodes()[0]
+  item.technical = "1420.032 秒 · 1080p"
+  #expect(item.episodeDuration == "24 分钟")
+  #expect(item.detailEpisodeTitle == "第 1 季 · 第 1 集 - 灯塔")
+  #expect(sampleEpisodes()[1].detailEpisodeTitle == "第 1 季 · 第 2 集")
+  #expect(Clip().detailEpisodeTitle.isEmpty)
+  var first = item
+  first.id = "a"
+  first.title = "甲"
+  first.series = first.title
+  first.fields.removeAll()
+  var second = item
+  second.id = "b"
+  second.title = "乙"
+  second.series = second.title
+  #expect(Clip.relatedWorks([first, second, item], excluding: item).map(\.id) == ["b", "a"])
+}

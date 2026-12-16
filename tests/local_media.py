@@ -73,6 +73,8 @@ def check_posters(api, media):
         (folder / f"{name}.mkv").write_bytes(video)
     (folder / "North.poster.jpg").write_bytes(png[:33])
     (folder / "North.poster.png").write_bytes(png)
+    (folder / "North-thumb.jpg").write_bytes(png)
+    (folder / "North.clearlogo.png").write_bytes(png)
     (folder / "South.poster.jpg").write_bytes(b"not an image")
     (folder / "South.poster.png").write_bytes(png)
     (folder / "East.poster.jpg").symlink_to(media / "page.png")
@@ -92,6 +94,9 @@ def check_posters(api, media):
         time.sleep(0.1)
     else:
         raise AssertionError(images)
+    fields = {Path(i["path"]).stem: {f["key"]: f.get("value") for f in i.get("fields", [])} for i in rows}
+    assert fields["North"]["still"] == fields["North"]["logo"] == images["North"]
+    assert not fields["South"].get("still")
     assert images["North"] == images["South"]
     assert images["North"].startswith("/images/posters/")
     assert all(images[k].startswith("/images/catalog/") for k in ("East", "West"))

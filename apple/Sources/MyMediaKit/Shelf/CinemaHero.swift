@@ -113,6 +113,14 @@ extension Clip {
 }
 
 struct FeatureBanner: View {
+  @Environment(\.colorScheme) private var scheme
+  private var ink: Color {
+    #if os(iOS)
+      scheme == .light ? .black : .white
+    #else
+      .white
+    #endif
+  }
   @Environment(\.cinemaStyle) private var style
   let store: ShelfStore
   let items: [Clip]
@@ -133,8 +141,7 @@ struct FeatureBanner: View {
       let item = items[current]
       banner(item)
         .onChange(of: item.id, initial: true) { featuredID.wrappedValue = item.id }
-        .foregroundStyle(.white)
-        .environment(\.colorScheme, .dark)
+        .foregroundStyle(ink)
         .buttonStyle(.plain)
         .overlay(alignment: .bottomTrailing) { controls(current) }
         .contextMenu {
@@ -209,13 +216,17 @@ struct FeatureBanner: View {
       .background {
         CinemaImage(client: store.client, item: item)
           .overlay {
-            LinearGradient(
-              stops: [
-                .init(color: .black.opacity(0.36), location: 0),
-                .init(color: .clear, location: 0.32),
-                .init(color: Cinema.background.opacity(0.68), location: 0.64),
-                .init(color: Cinema.background, location: 0.9),
-              ], startPoint: .top, endPoint: .bottom)
+            if scheme == .light {
+              LightArtworkFade()
+            } else {
+              LinearGradient(
+                stops: [
+                  .init(color: .black.opacity(0.36), location: 0),
+                  .init(color: .clear, location: 0.32),
+                  .init(color: Cinema.background.opacity(0.68), location: 0.64),
+                  .init(color: Cinema.background, location: 0.9),
+                ], startPoint: .top, endPoint: .bottom)
+            }
           }
       }
       .simultaneousGesture(
@@ -232,12 +243,16 @@ struct FeatureBanner: View {
     Text(item.title.isEmpty ? item.display : item.title)
       .font(.largeTitle.bold()).lineLimit(2).minimumScaleFactor(0.7)
     HStack {
-      if !item.cinemaMetadata.isEmpty {
-        Text(item.cinemaMetadata).lineLimit(2)
-      }
+      #if os(iOS)
+        let metadata = [String(item.detail("date").prefix(4)), item.detailTags]
+          .filter { !$0.isEmpty }.joined(separator: "  ·  ")
+        if !metadata.isEmpty { Text(metadata).lineLimit(1) }
+      #else
+        if !item.cinemaMetadata.isEmpty { Text(item.cinemaMetadata).lineLimit(2) }
+      #endif
       if !item.shelfQuality.isEmpty {
         Text(item.shelfQuality).font(.caption.bold()).padding(3)
-          .overlay(RoundedRectangle(cornerRadius: 4).stroke(.white.opacity(0.6)))
+          .overlay(RoundedRectangle(cornerRadius: 4).stroke(ink.opacity(0.6)))
       }
     }.font(.subheadline.weight(.medium))
   }
@@ -253,7 +268,8 @@ struct FeatureBanner: View {
           item.shelfPlayTitle, systemImage: item.playable ? "play.fill" : "exclamationmark.circle"
         ).font(.headline).lineLimit(2)
           .minimumScaleFactor(0.75).frame(maxWidth: .infinity, minHeight: 48)
-          .foregroundStyle(.black).background(Cinema.accent, in: .rect(cornerRadius: 14))
+          .foregroundStyle(scheme == .light ? .white : .black).background(
+            Cinema.tint(scheme), in: .rect(cornerRadius: 14))
       #endif
     }.disabled(!item.playable).opacity(item.playable ? 1 : 0.5)
   }
@@ -280,7 +296,7 @@ struct FeatureBanner: View {
               stopped = true
               index = pos
             } label: {
-              Capsule().fill(.white.opacity(current == pos ? 1 : 0.42))
+              Capsule().fill(ink.opacity(current == pos ? 1 : 0.42))
                 .frame(width: current == pos ? 18 : 5, height: 5)
                 .frame(width: 26, height: 28).contentShape(Rectangle())
             }.accessibilityLabel("第 \(pos + 1) 张，共 \(items.count) 张")
@@ -296,7 +312,7 @@ struct FeatureBanner: View {
             index = (current + 1) % items.count
           }.labelStyle(.iconOnly).frame(width: 32, height: 28)
         }
-      }.foregroundStyle(.white).buttonStyle(.plain)
+      }.foregroundStyle(ink).buttonStyle(.plain)
         #if os(macOS)
           .padding(14)
         #else
@@ -305,3 +321,18 @@ struct FeatureBanner: View {
     }
   }
 }
+
+#if os(iOS)
+  struct LightArtworkFade: View {
+    var body: some View {
+      let surface = Cinema.surface(.light)
+      LinearGradient(
+        stops: [
+          .init(color: .black.opacity(0.25), location: 0),
+          .init(color: .clear, location: 0.27),
+          .init(color: surface.opacity(0.84), location: 0.56),
+          .init(color: surface, location: 0.86),
+        ], startPoint: .top, endPoint: .bottom)
+    }
+  }
+#endif

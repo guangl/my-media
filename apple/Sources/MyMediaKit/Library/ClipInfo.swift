@@ -364,6 +364,7 @@ extension Clip {
 
   static func relatedWorks(_ candidates: [Clip], excluding item: Clip) -> [Clip] {
     var seen = Set<String>()
+    let interests = Set(item.detailTags.components(separatedBy: "、")).subtracting([""])
     return Array(
       candidates.filter { row in
         guard row.id != item.id, row.playable, row.title != item.title,
@@ -372,7 +373,9 @@ extension Clip {
             || item.externalID != row.externalID
         else { return false }
         return seen.insert(row.series.isEmpty ? row.title : row.series).inserted
-      }.prefix(8))
+      }.map { row in
+        (row, interests.intersection(row.detailTags.components(separatedBy: "、")).count)
+      }.sorted { $0.1 > $1.1 }.prefix(8).map { $0.0 })
   }
 }
 
@@ -389,7 +392,7 @@ struct WorkExtras: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 12) {
       let photos =
-        ([item.detail("still")] + item.detail("gallery").components(separatedBy: .newlines))
+        item.detail("gallery").components(separatedBy: .newlines)
         .compactMap { item.detailImage($0, client: client) }
       if !photos.isEmpty {
         Text("剧照").font(.headline)
@@ -408,11 +411,24 @@ struct WorkExtras: View {
       }
       if !related.isEmpty {
         Text("相似作品").font(.headline)
-        ForEach(related, id: \.id) { row in
-          NavigationLink(row.title) {
-            ClipDetail(client: client, library: library, clip: row)
-          }
-        }
+        ScrollView(.horizontal, showsIndicators: false) {
+          LazyHStack(alignment: .top, spacing: 14) {
+            ForEach(related, id: \.id) { row in
+              NavigationLink {
+                ClipDetail(client: client, library: library, clip: row)
+              } label: {
+                VStack(alignment: .leading, spacing: 6) {
+                  PosterCover(client: client, clip: row)
+                  Text(row.series.isEmpty ? row.title : row.series)
+                    .font(.subheadline.weight(.semibold)).lineLimit(1)
+                  if !row.detailTags.isEmpty {
+                    Text(row.detailTags).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                  }
+                }.frame(width: 112, alignment: .leading)
+              }.buttonStyle(.plain)
+            }
+          }.scrollTargetLayout().padding(.vertical, 4)
+        }.scrollTargetBehavior(.viewAligned)
       }
     }.task(id: item.id) {
       related = []
@@ -431,10 +447,10 @@ struct WorkExtras: View {
           let page = try? await fetch(client.address, request), !Task.isCancelled
         else { return }
         candidates.append(contentsOf: page.items)
-        related = Clip.relatedWorks(candidates, excluding: item)
-        if page.next.isEmpty || related.count >= 8 { break }
+        if page.next.isEmpty { break }
         request.after = page.next
       }
+      related = Clip.relatedWorks(candidates, excluding: item)
     }
   }
 }

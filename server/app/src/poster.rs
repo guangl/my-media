@@ -66,13 +66,15 @@ pub async fn import(video: &str, root: &str, claim: &str) -> Option<String> {
     artwork(video, root, claim, &["poster.jpg", "poster.png"], "480").await
 }
 
-async fn artwork(
-    video: &str,
-    root: &str,
-    claim: &str,
-    names: &[&str],
-    size: &str,
-) -> Option<String> {
+pub async fn logo(video: &str, root: &str, claim: &str) -> Option<String> {
+    artwork(video, root, claim, &["clearlogo.png", "logo.png"], "480").await
+}
+
+pub async fn still(video: &str, claim: &str) -> Option<String> {
+    adjacent(video, claim, &["thumb.jpg", "thumb.png"], "480").await
+}
+
+async fn adjacent(video: &str, claim: &str, names: &[&str], size: &str) -> Option<String> {
     let path = FilePath::new(video);
     let stem = path.file_stem()?.to_str()?;
     for name in names {
@@ -83,6 +85,20 @@ async fn artwork(
             }
         }
     }
+    None
+}
+
+async fn artwork(
+    video: &str,
+    root: &str,
+    claim: &str,
+    names: &[&str],
+    size: &str,
+) -> Option<String> {
+    if let Some(url) = adjacent(video, claim, names, size).await {
+        return Some(url);
+    }
+    let path = FilePath::new(video);
     let dir = work_directory(video, root)?;
     let parent = path.parent()?;
     for folder in [dir, parent] {

@@ -226,12 +226,21 @@ async fn refresh(pool: &db::Db) -> Result<bool> {
             Err(_) => (j.external_id.clone(), "采集失败", -1),
         }
     };
-    if !j.locked.iter().any(|key| key == "backdrop")
-        && (string(&j.fields["backdrop"]).is_empty()
-            || crate::poster::is_poster(&string(&j.fields["backdrop"])))
-        && let Some(url) = crate::poster::backdrop(&j.path, &j.root, &j.claim).await
-    {
-        j.fields["backdrop"] = json!(url);
+    for key in ["backdrop", "logo", "still"] {
+        let current = string(&j.fields[key]);
+        if j.locked.iter().any(|field| field == key)
+            || (!current.is_empty() && !crate::poster::is_poster(&current))
+        {
+            continue;
+        }
+        let image = match key {
+            "backdrop" => crate::poster::backdrop(&j.path, &j.root, &j.claim).await,
+            "logo" => crate::poster::logo(&j.path, &j.root, &j.claim).await,
+            _ => crate::poster::still(&j.path, &j.claim).await,
+        };
+        if let Some(url) = image {
+            j.fields[key] = json!(url);
+        }
     }
     let n = if fresh() {
         sql_query("UPDATE mymedia.catalog SET external_id=$4,fields=$5::jsonb,thumbnail=$7,

@@ -12,29 +12,31 @@ struct PlaybackGestures: ViewModifier {
   @State private var adjustment = PlaybackDrag()
 
   func body(content: Content) -> some View {
-    content.overlay { Color.black.opacity(dimming).allowsHitTesting(false) }
-      .overlay {
-        if let destination = adjustment.destination {
-          Text(clockText(destination)).padding().background(.regularMaterial, in: .capsule)
+    #if os(iOS)
+      content.onTapGesture(perform: toggleVisibility)
+    #else
+      content.overlay { Color.black.opacity(dimming).allowsHitTesting(false) }
+        .overlay {
+          if let destination = adjustment.destination {
+            Text(clockText(destination)).padding().background(.regularMaterial, in: .capsule)
+          }
         }
-      }
-      .onGeometryChange(for: CGSize.self) {
-        $0.size
-      } action: {
-        size = $0
-      }
-      .onTapGesture(count: 2) { point in
-        doubleTap(at: point.x, width: size.width)
-      }
-      .onTapGesture(perform: toggleVisibility)
-      .simultaneousGesture(drag)
-      .task(id: holding && !locked) {
-        await updateHold(holding)
-      }
-      .onDisappear {
-        if model.temporary { model.setRate(model.speed) }
-      }
-      #if os(macOS)
+        .onGeometryChange(for: CGSize.self) {
+          $0.size
+        } action: {
+          size = $0
+        }
+        .onTapGesture(count: 2) { point in
+          doubleTap(at: point.x, width: size.width)
+        }
+        .onTapGesture(perform: toggleVisibility)
+        .simultaneousGesture(drag)
+        .task(id: holding && !locked) {
+          await updateHold(holding)
+        }
+        .onDisappear {
+          if model.temporary { model.setRate(model.speed) }
+        }
         .onAppear(perform: installWheel)
         .onChange(of: locked) { controlsLocked = locked }
         .onDisappear {
@@ -48,7 +50,7 @@ struct PlaybackGestures: ViewModifier {
             interaction = Date()
           }
         }
-      #endif
+    #endif
   }
 
   func doubleTap(at position: CGFloat, width: CGFloat) {
