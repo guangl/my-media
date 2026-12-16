@@ -24,6 +24,20 @@ trap 'rm -r "$optical"' EXIT
 export MYMEDIA_DISC_HELPER="$optical/mymedia-disc"
 CC=clang CFLAGS="$(pkg-config --cflags dvdnav dvdread libbluray libpng) -fprofile-instr-generate=$optical/disc-%p.profraw -fcoverage-mapping" \
   sh server/disc/build.sh "$MYMEDIA_DISC_HELPER"
+python3 - "$optical" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+disc = Path("server/disc").resolve()
+commands = json.loads((disc / "compile_commands.json").read_text())
+assert sorted(entry["file"] for entry in commands) == ["menu.c", "read.c"]
+for entry in commands:
+    args = entry["arguments"]
+    assert Path(entry["directory"]) == disc
+    assert args[0] == "clang" and args[-2:] == ["-c", entry["file"]]
+    assert f"-fprofile-instr-generate={sys.argv[1]}/disc-%p.profraw" in args
+PY
 python3 tests/containers.py --browser
 (cd server && cargo llvm-cov report --lcov --output-path ../coverage/server.info)
 llvm-profdata merge -sparse "$optical"/*.profraw -o "$optical/disc.profdata"

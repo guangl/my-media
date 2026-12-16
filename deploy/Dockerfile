@@ -7,7 +7,7 @@ RUN echo '870ba21409cdf66697dc4db15ebdb13bc67037d76c7cc63756c81471d8f1731a  /tmp
     && cmake --build /build -j3 --target whisper-cli
 
 FROM debian:bookworm-slim AS optical
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl meson ninja-build build-essential pkg-config libdvdnav-dev libdvdread-dev libbluray-dev libpng-dev
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl meson ninja-build build-essential python3 pkg-config libdvdnav-dev libdvdread-dev libbluray-dev libpng-dev
 RUN curl -fsSL --retry 3 https://download.videolan.org/pub/videolan/libdvdcss/1.6.0/libdvdcss-1.6.0.tar.xz -o /tmp/css.tar.xz \
     && echo '7ea556c846b7bfc32d47b41cae56d1863a6b6d5f706bb162778d6f298490977c  /tmp/css.tar.xz' | sha256sum -c - \
     && mkdir /css && tar -xf /tmp/css.tar.xz -C /css --strip-components=1 \
