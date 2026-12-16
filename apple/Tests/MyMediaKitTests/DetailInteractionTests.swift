@@ -111,6 +111,20 @@ private func episodeRows() -> [Clip] {
 }
 
 #if os(macOS)
+  @Test @MainActor func detailSynopsisPreviewsThreeLinesOnlyWhenNeeded() {
+    func height(_ lines: Int) -> CGFloat {
+      let text = Array(repeating: "分集简介", count: lines).joined(separator: "\n")
+      let view = DetailSynopsis(text: text).frame(width: 300).lineLimit(3)
+      return NSHostingView(rootView: view).fittingSize.height
+    }
+    #expect(height(0) == 0)
+    #expect(height(6) == height(3))
+    #expect(height(2) < height(3))
+    #expect(!DetailSynopsis.needsExpansion(full: 60, preview: 60))
+    #expect(!DetailSynopsis.needsExpansion(full: 60, preview: 0))
+    #expect(DetailSynopsis.needsExpansion(full: 84, preview: 60))
+  }
+
   @Test @MainActor func rendersExpandedVersionChoicesAndAutomaticRateHints() async throws {
     let files = ["original", "mobile", "missing"].map { name in
       Versions.File(
