@@ -95,6 +95,13 @@ final class MPV {
     return (width, height)
   }
 
+  static func requiresWidePixels(format: String, gamma: String?) -> Bool {
+    // NV12 and NV16 describe 8-bit chroma layouts, not component depths.
+    if ["pq", "hlg"].contains(gamma ?? "") { return true }
+    if ["nv12", "nv16"].contains(format) { return false }
+    return ["10", "12", "14", "16"].contains(where: format.contains)
+  }
+
   func frame(view: CGSize = .zero) -> CGImage? {
     if mm_dirty(handle) != 0 {
       if pausedRedraw != nil { pausedRedraw = .now + .milliseconds(100) }
@@ -106,9 +113,7 @@ final class MPV {
     let (width, height) = Self.raster(
       view: view, video: CGSize(width: number("dwidth"), height: number("dheight")))
     let format = text("video-params/pixelformat") ?? ""
-    let wide =
-      ["10", "12", "14", "16", "p010", "p012"].contains(where: format.contains)
-      || ["pq", "hlg"].contains(text("video-out-params/gamma") ?? "")
+    let wide = Self.requiresWidePixels(format: format, gamma: text("video-out-params/gamma"))
     let stride = wide ? 8 : 4
     var pixels = Data(count: width * height * stride)
     let result = pixels.withUnsafeMutableBytes { buffer in

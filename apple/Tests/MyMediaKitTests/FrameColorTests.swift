@@ -6,6 +6,16 @@ import Testing
 
 #if os(macOS)
 
+  @Test @MainActor func separatesChromaLayoutFromBitDepth() {
+    for format in ["nv12", "nv16", "yuv420p"] {
+      #expect(!MPV.requiresWidePixels(format: format, gamma: "bt.1886"))
+    }
+    for format in ["p010", "yuv420p12le", "yuv444p16le"] {
+      #expect(MPV.requiresWidePixels(format: format, gamma: nil))
+    }
+    #expect(MPV.requiresWidePixels(format: "nv12", gamma: "pq"))
+  }
+
   @Test func carriesTransferAndHeadroomIntoRenderedFrames() throws {
     for (primary, transfer, expected, isHDR) in [
       ("bt.2020", "pq", CGColorSpace.itur_2100_PQ, true),
