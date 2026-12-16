@@ -68,10 +68,16 @@ private func movie(_ id: String) -> Clip {
 
 #if os(macOS)
   @Test @MainActor func movieSetViews() async throws {
-    let groups = try movieReport().visible
+    let sets = try movieReport()
+    let groups = sets.visible
     let client = PlaybackClient(address: "file:///offline")
     try await render(NavigationStack { MovieSetDirectory(client: client, groups: groups) })
     let group = try #require(groups.first)
+    try await render(
+      NavigationStack {
+        MovieSetMenu(client: client, sets: sets, key: UUID().uuidString, override: .constant(nil))
+      })
+    try await render(NavigationStack { MovieSetView(client: client, group: group) })
     try await render(
       NavigationStack {
         MovieSetContent(
@@ -89,6 +95,7 @@ private func movie(_ id: String) -> Clip {
     let library = try #require(response.libraries.first { $0.kind == "movie" })
     let sets = try await client.movieSets(library.id)
     let group = try #require(sets.visible.first)
+    try await render(NavigationStack { MovieSetView(client: client, group: group) })
     #expect(group.owned == 2 && group.missing == 1)
     #expect(group.summary == "海与天空")
     #expect(group.items.suffix(2).map(\.status) == ["未上映", "日期待定"])

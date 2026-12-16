@@ -4,6 +4,11 @@ struct EpisodePages {
   let rows: [Clip]
   private let size = 30
 
+  var rangeHint: String {
+    guard let first = rows.first, let last = rows.last else { return "" }
+    return first.episode + "–" + last.episode
+  }
+
   var count: Int { (rows.count + size - 1) / size }
 
   func page(containing id: String) -> Int {
@@ -47,6 +52,38 @@ extension Clip {
   }
 }
 
+struct EpisodeNavigation {
+  var page: Int
+  var located = ""
+  var error = ""
+
+  mutating func show(_ index: Int, highlight: String = "") {
+    page = index
+    located = highlight
+    error = ""
+  }
+
+  mutating func resolve(
+    _ row: Clip?, in pages: EpisodePages, playing: Bool, offline: Bool,
+    downloaded: (Clip) -> Bool
+  ) -> Clip? {
+    guard let row else {
+      error = "请输入本季已有的集号 " + pages.rangeHint
+      return nil
+    }
+    if playing, let reason = row.episodeBlock {
+      error = "第 \(row.episode) 集 · " + reason
+      return nil
+    }
+    if playing && offline && !downloaded(row) {
+      error = "第 \(row.episode) 集尚未下载，离线无法播放"
+      return nil
+    }
+    error = ""
+    return row
+  }
+}
+
 struct QuickEpisodes: View {
   let client: PlaybackClient
   let current: Clip
@@ -56,11 +93,9 @@ struct QuickEpisodes: View {
   let choose: (Clip) -> Void
   private let pages: EpisodePages
   @Environment(\.dismiss) private var dismiss
-  @State private var page: Int
+  @State private var navigation: EpisodeNavigation
   @State private var reversed = false
   @State private var input = ""
-  @State private var error = ""
-  @State private var located = ""
   #if os(macOS)
     private let columns = 6
   #else
@@ -84,50 +119,33 @@ struct QuickEpisodes: View {
       })
     let data = EpisodePages(rows: section.representatives(currentID: current.id))
     pages = data
-    _page = State(initialValue: data.page(containing: current.id))
+    _navigation = State(initialValue: EpisodeNavigation(page: data.page(containing: current.id)))
   }
 
-  private func confirm(_ row: Clip) {
-    if playing, let reason = row.episodeBlock {
-      error = "第 \(row.episode) 集 · " + reason
-      return
-    }
-    if playing && offline && !row.downloaded(on: client) {
-      error = "第 \(row.episode) 集尚未下载，离线无法播放"
-      return
-    }
+  private func confirm(_ row: Clip?) {
+    guard
+      let target = navigation.resolve(
+        row, in: pages, playing: playing, offline: offline,
+        downloaded: { $0.downloaded(on: client) }
+      )
+    else { return }
     dismiss()
-    if !playing || current.id != row.id { choose(row) }
+    if !playing || current.id != target.id { choose(target) }
   }
 
-  private var rangeHint: String {
-    guard let first = pages.rows.first, let last = pages.rows.last else { return "" }
-    return first.episode + "–" + last.episode
-  }
-
-  private func submit() {
-    guard let row = pages.match(input) else {
-      error = "请输入本季已有的集号 " + rangeHint
-      return
-    }
-    confirm(row)
-  }
+  private func submit() { confirm(pages.match(input)) }
 
   private func locate(_ row: Clip) {
-    page = pages.page(containing: row.id)
-    located = row.id
-    error = ""
+    navigation.show(pages.page(containing: row.id), highlight: row.id)
   }
 
   private var tools: some View {
     HStack {
-      Menu(pages.range(page)) {
+      Menu(pages.range(navigation.page)) {
         let indices = Array(0..<pages.count)
         ForEach(reversed ? Array(indices.reversed()) : indices, id: \.self) { index in
           Button(pages.range(index)) {
-            page = index
-            located = ""
-            error = ""
+            navigation.show(index)
           }
         }
       }.frame(maxWidth: .infinity, alignment: .leading)
@@ -151,7 +169,7 @@ struct QuickEpisodes: View {
       Text(row.episode).font(.headline).lineLimit(1).minimumScaleFactor(0.6)
         .frame(maxWidth: .infinity, minHeight: 44)
         .foregroundStyle(active ? AnyShapeStyle(.tint) : AnyShapeStyle(.primary))
-        .background(.primary.opacity(located == row.id ? 0.18 : 0.075))
+        .background(.primary.opacity(navigation.located == row.id ? 0.18 : 0.075))
         .overlay(alignment: .topTrailing) {
           Text(marks).font(.caption2).foregroundStyle(.tint).padding(2)
         }
@@ -181,22 +199,25 @@ struct QuickEpisodes: View {
       ScrollView {
         VStack(spacing: 14) {
           HStack {
-            TextField("输入集数 " + rangeHint, text: $input).textFieldStyle(.roundedBorder).onSubmit(
-              submit
-            )
-            #if os(iOS)
-              .keyboardType(.numberPad)
-            #endif
+            TextField("输入集数 " + pages.rangeHint, text: $input).textFieldStyle(.roundedBorder)
+              .onSubmit(
+                submit
+              )
+              #if os(iOS)
+                .keyboardType(.numberPad)
+              #endif
             Button("直达", action: submit).buttonStyle(.borderedProminent)
           }
-          if !error.isEmpty { Text(error).foregroundStyle(.red) }
+          if !navigation.error.isEmpty { Text(navigation.error).foregroundStyle(.red) }
           if pages.rows.isEmpty {
             Text("暂无可选分集")
           } else {
             tools
             LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: columns), spacing: 8)
             {
-              ForEach(pages.entries(page, reversed: reversed), id: \.id) { row in cell(row) }
+              ForEach(pages.entries(navigation.page, reversed: reversed), id: \.id) { row in
+                cell(row)
+              }
             }.padding(2)
             if pages.count > 1, let latest = pages.rows.last {
               HStack {
@@ -223,6 +244,15 @@ extension EpisodeSection {
   static func load(client: PlaybackClient, library: String, clip: Clip) async throws
     -> (rows: [Clip], last: Clip?)
   {
+    try await load(library: library, clip: clip) { request in
+      try await StatusClient.client(client.address).catalog(request: request).result.get()
+    }
+  }
+
+  static func load(
+    library: String, clip: Clip,
+    fetch: (Mymedia_V1_CatalogRequest) async throws -> Mymedia_V1_CatalogResponse
+  ) async throws -> (rows: [Clip], last: Clip?) {
     guard !clip.series.isEmpty else { return ([], nil) }
     var req = Mymedia_V1_CatalogRequest()
     req.libraryID = library
@@ -235,7 +265,7 @@ extension EpisodeSection {
     var seen = Set<String>()
     repeat {
       try Task.checkCancellation()
-      let page = try await StatusClient.client(client.address).catalog(request: req).result.get()
+      let page = try await fetch(req)
       for row in page.items where row.series == clip.series {
         guard clip.workKey.isEmpty || row.workKey.isEmpty || row.workKey == clip.workKey,
           seen.insert(row.id).inserted
@@ -258,7 +288,7 @@ extension EpisodeSection {
   }
 
   static func destination(after last: Clip, in rows: [Clip]) -> Clip {
-    guard last.progress.watched, let n = Int(last.episode), n < Int.max,
+    guard last.progress.watched, let numberInSeason = Int(last.episode), numberInSeason < Int.max,
       let index = rows.firstIndex(where: { $0.id == last.id })
     else { return last }
     let remainder = rows.dropFirst(index + 1).drop {
@@ -266,7 +296,7 @@ extension EpisodeSection {
     }
     guard let next = remainder.first, let number = Int(next.episode) else { return last }
     if next.season == last.season {
-      guard number == n + 1 else { return last }
+      guard number == numberInSeason + 1 else { return last }
     } else {
       guard number == 1, let previous = Int(last.season), previous < Int.max,
         Int(next.season) == previous + 1

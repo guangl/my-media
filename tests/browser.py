@@ -273,7 +273,11 @@ with TemporaryDirectory() as tmp, sync_playwright() as playwright:
         page.locator("article").filter(has_text="书房").get_by_role("button",name="终止播放").wait_for()
         api("WatchState", dict(action="close",session=sessions[1]["session"]))
         page.get_by_text("暂无播放会话").wait_for()
-        page.get_by_text("数据库 v3", exact=True).wait_for()
+        migrations = Path(__file__).resolve().parents[1] / "server/migrations"
+        latest = max(int(path.name.split("_")[0]) for path in migrations.glob("*.sql"))
+        with psycopg.connect(url) as db:
+            assert db.execute("SELECT version FROM mymedia.schema_version").fetchone() == (latest,)
+        page.get_by_text(f"数据库 v{latest}", exact=True).wait_for()
         page.get_by_text("导出诊断摘要").wait_for()
         page.get_by_text("连接与目录诊断", exact=True).click()
         page.get_by_role("button", name="生成诊断报告").click()

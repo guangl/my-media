@@ -377,27 +377,3 @@ struct WorkExtras: View {
     }
   }
 }
-
-extension Clip {
-  var episodeDuration: String {
-    let fields = technical.split(separator: " ")
-    var seconds = progress.duration
-    if seconds <= 0, let index = fields.firstIndex(of: "秒"), index > 0 {
-      seconds = Double(fields[index - 1]) ?? 0
-    }
-    guard seconds > 0, seconds.isFinite else { return "时长未知" }
-    return String(max(1, Int(min(seconds, 31_536_000) / 60))) + " 分钟"
-  }
-
-  func detailPlayTitle(position: Double?) -> String {
-    var title = position == nil ? "播放" : "继续播放"
-    if !episode.isEmpty { title += " 第 " + episode + " 集" }
-    if let position {
-      let timestamp = clockText(position)
-      let hours = timestamp.prefix(while: { $0 != ":" })
-      let full = hours.count == 1 ? "0" + timestamp : timestamp
-      title += " · " + (timestamp.hasPrefix("0:") ? String(timestamp.dropFirst(2)) : full)
-    }
-    return title
-  }
-}

@@ -46,19 +46,22 @@ struct DownloadSelection: View {
   let submit: ([Clip]) -> Void
   @Environment(\.dismiss) private var dismiss
   @State private var selected = Set<String>()
-  @State private var scope = "当前"
+  enum Scope { case current, season, series, custom }
+  @State private var scope: Scope
   @State private var version = ""
   @State private var alternatives = [Clip]()
   @State private var files: [Versions.File] = []
 
   init(
-    clip: Clip, episodes: [Clip], client: PlaybackClient? = nil, submit: @escaping ([Clip]) -> Void
+    clip: Clip, episodes: [Clip], client: PlaybackClient? = nil, scope: Scope = .current,
+    submit: @escaping ([Clip]) -> Void
   ) {
     self.clip = clip
     self.episodes = episodes
     self.client = client
     self.submit = submit
     _version = State(initialValue: clip.id)
+    _scope = State(initialValue: scope)
   }
 
   var rows: [Clip] {
@@ -72,13 +75,12 @@ struct DownloadSelection: View {
     rows.filter { row in row.id == clip.id || files.contains { $0.id == row.id } }
   }
 
-  private func selection(for scope: String) -> [Clip] {
-    let preferred = choices.first { $0.id == version } ?? clip
+  func selection(for scope: Scope, preferred: Clip, custom: Set<String>) -> [Clip] {
     switch scope {
-    case "当前": return [preferred]
-    case "自选": return rows.filter { selected.contains($0.id) }
-    default:
-      let candidates = rows.filter { scope == "整部作品" || $0.season == clip.season }
+    case .current: return [preferred]
+    case .custom: return rows.filter { custom.contains($0.id) }
+    case .season, .series:
+      let candidates = rows.filter { scope == .series || $0.season == clip.season }
       let ids = Self.versions(candidates, preferred: preferred)
       return candidates.filter { ids.contains($0.id) }
     }
@@ -108,20 +110,21 @@ struct DownloadSelection: View {
   }
 
   var body: some View {
-    let chosen = selection(for: scope)
+    let preferred = choices.first { $0.id == version } ?? clip
+    let chosen = selection(for: scope, preferred: preferred, custom: selected)
     NavigationStack {
       List {
         Section {
           Picker("范围", selection: $scope) {
-            Text(clip.episode.isEmpty ? "当前电影" : "当前集").tag("当前")
+            Text(clip.episode.isEmpty ? "当前电影" : "当前集").tag(Scope.current)
             if !clip.episode.isEmpty && !episodes.isEmpty {
-              Text("整季").tag("整季")
-              Text("整部作品").tag("整部作品")
+              Text("整季").tag(Scope.season)
+              Text("整部作品").tag(Scope.series)
             }
-            if rows.count > 1 { Text("自选文件").tag("自选") }
+            if rows.count > 1 { Text("自选文件").tag(Scope.custom) }
           }
-          if scope != "自选" {
-            Picker(scope == "当前" ? "版本" : "当前集版本", selection: $version) {
+          if scope != .custom {
+            Picker(scope == .current ? "版本" : "当前集版本", selection: $version) {
               ForEach(choices, id: \.id) { row in
                 Text(URL(fileURLWithPath: row.path).lastPathComponent).tag(row.id)
               }
@@ -131,11 +134,11 @@ struct DownloadSelection: View {
           Text(clip.display)
         } footer: {
           Text("自动附带可用字幕、海报和作品资料")
-          if scope == "整季" || scope == "整部作品" {
+          if scope == .season || scope == .series {
             Text("其他集各选一个可播放的原文件，可用自选文件逐项调整。")
           }
         }
-        if scope == "自选" {
+        if scope == .custom {
           ForEach(rows, id: \.id) { item in
             Button {
               if !selected.insert(item.id).inserted { selected.remove(item.id) }
@@ -173,7 +176,9 @@ struct DownloadSelection: View {
       }
     }
     .onChange(of: scope) { old, new in
-      if new == "自选" { selected = Set(selection(for: old).map(\.id)) }
+      if new == .custom {
+        selected = Set(selection(for: old, preferred: preferred, custom: selected).map(\.id))
+      }
     }
     .task { await readVersions() }
     .frame(minWidth: 300, minHeight: 360)
@@ -212,7 +217,7 @@ struct DownloadsView: View {
               NavigationLink {
                 PlayerScreen(
                   client: client, clip: clip,
-                  episodes: queue(for: clip), mode: "auto", exactVersion: true)
+                  episodes: queue(for: clip, from: rows), mode: "auto", exactVersion: true)
               } label: {
                 HStack {
                   if let data = row.poster,
@@ -277,16 +282,16 @@ struct DownloadsView: View {
     }.frame(minWidth: 300, minHeight: 400)
   }
 
-  private func queue(for clip: Clip) -> [Clip] {
+  func queue(for clip: Clip, from rows: [OfflineCopy]) -> [Clip] {
     guard !clip.series.isEmpty else { return [clip] }
     return rows.compactMap { copy -> Clip? in
       guard let item = copy.clip, item.libraryID == clip.libraryID,
         item.series == clip.series, item.workKey == clip.workKey, store.localFile(copy) != nil
       else { return nil }
       return item
-    }.sorted { a, b in
-      let left = (Int(a.season) ?? 0, Int(a.episode) ?? 0)
-      let right = (Int(b.season) ?? 0, Int(b.episode) ?? 0)
+    }.sorted { lhs, rhs in
+      let left = (Int(lhs.season) ?? 0, Int(lhs.episode) ?? 0)
+      let right = (Int(rhs.season) ?? 0, Int(rhs.episode) ?? 0)
       return left < right
     }
   }

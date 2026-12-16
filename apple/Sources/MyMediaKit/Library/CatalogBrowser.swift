@@ -1,73 +1,5 @@
 import SwiftUI
 
-struct CatalogQuery: Hashable {
-  let library: String
-  let search: String
-  let filter: String
-  var allLibraries = false
-  var group = ""
-  var rules = CatalogRules()
-
-  func request(after cursor: String) -> Mymedia_V1_CatalogRequest {
-    var request = Mymedia_V1_CatalogRequest()
-    request.skipStats = true
-    request.includeProgress = true
-    request.libraryID = allLibraries ? "" : library
-    request.allLibraries = allLibraries
-    request.searchGroup = group
-    if !allLibraries {
-      if group.isEmpty { request.sort = rules.order }
-      request.criteria = rules.values.keys.sorted().map { key in
-        var field = Mymedia_V1_FieldValue()
-        field.key = key
-        field.value = rules[key]
-        return field
-      }
-    }
-    request.query = search
-    request.filter = filter
-    request.after = cursor
-    return request
-  }
-}
-
-struct CatalogPages {
-  private var cursors = [""]
-  // Reuse the same permutation on back navigation and after playback.
-  private let shuffleStart =
-    "random-" + UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(16) + ":"
-
-  func request(_ query: CatalogQuery) -> Mymedia_V1_CatalogRequest {
-    var request = query.request(after: cursor)
-    if request.sort == "random" && cursor.isEmpty { request.after = String(shuffleStart) }
-    return request
-  }
-
-  private(set) var items: [Clip] = []
-  private(set) var next = ""
-  private(set) var literalSearch = false
-  var number: Int { cursors.count }
-  var cursor: String { cursors.last ?? "" }
-
-  mutating func move(back: Bool) {
-    if back {
-      guard number > 1 else { return }
-      cursors.removeLast()
-    } else {
-      guard !next.isEmpty else { return }
-      cursors.append(next)
-    }
-    items = []
-    next = ""
-  }
-
-  mutating func receive(_ page: Mymedia_V1_CatalogResponse) {
-    literalSearch = page.literalSearch
-    items = page.items
-    next = page.next
-  }
-}
-
 struct CatalogBrowser: View {
   @Environment(\.colorScheme) private var scheme
   let client: PlaybackClient
@@ -317,7 +249,10 @@ struct CatalogBrowser: View {
     loading = true
   }
 
-  private func card(_ clip: Clip) -> some View {
+}
+
+extension CatalogBrowser {
+  fileprivate func card(_ clip: Clip) -> some View {
     let stack =
       grid ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout(spacing: 14))
     return stack {
@@ -330,7 +265,7 @@ struct CatalogBrowser: View {
     }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
   }
 
-  @ViewBuilder private func quality(_ clip: Clip) -> some View {
+  @ViewBuilder fileprivate func quality(_ clip: Clip) -> some View {
     if layout.fields.contains(.technical), !clip.technical.isEmpty {
       let badges = ["8K", "4K", "2160P", "1080P", "HDR", "DOLBY VISION"].filter {
         clip.technical.uppercased().contains($0)
@@ -342,7 +277,7 @@ struct CatalogBrowser: View {
     }
   }
 
-  private func caption(_ clip: Clip) -> some View {
+  fileprivate func caption(_ clip: Clip) -> some View {
     VStack(alignment: .leading, spacing: 4) {
       if query.allLibraries { Text(clip.libraryName).font(.caption).foregroundStyle(.secondary) }
       if clip.favorite {
@@ -378,24 +313,6 @@ struct CatalogBrowser: View {
         Text(clip.reason.isEmpty ? clip.technical : clip.reason)
           .font(.caption).foregroundStyle(.secondary).lineLimit(2)
       }
-    }
-  }
-}
-
-/// Keep the last good page visible across temporary network failures.
-@MainActor
-func refreshSmartList(every interval: Duration = .seconds(30), update: () async throws -> Void)
-  async
-{
-  while !Task.isCancelled {
-    do {
-      try await Task.sleep(for: interval)
-      try Task.checkCancellation()
-      try await update()
-    } catch is CancellationError {
-      return
-    } catch {
-      continue
     }
   }
 }

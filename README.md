@@ -63,6 +63,8 @@ Rust 服务从 [main.rs](server/app/src/main.rs) 启动。每个业务模块以�
 | 跳过片段 | [章节识别与策略](server/app/src/segments)、[管理页](web/src/features/segments)、[集成测试](tests/segments.py) |
 | 跨集音视频分析 | [队列](server/app/src/segments/analysis.rs)、[入队](server/app/src/segments/enqueue.sql)、[领取](server/app/src/segments/claim.sql)、[指纹](server/app/src/segments/fingerprint.rs)、[对齐测试](server/app/src/segments/tests.rs) |
 | Apple 影视界面 | [首页与导航](apple/Sources/MyMediaKit/Shelf/MediaShell.swift)、[iPhone 我的](apple/Sources/MyMediaKit/Shelf/PersonalLibrary.swift)、[观看设置](apple/Sources/MyMediaKit/Appearance/ViewingSettings.swift)、[快速选集](apple/Sources/MyMediaKit/Library/QuickEpisodes.swift)、[界面测试](apple/Tests/MyMediaKitTests/CinemaTests.swift) |
+| 影视浏览与离线 | [媒体库分页](apple/Sources/MyMediaKit/Library/CatalogPages.swift)、[详情](apple/Sources/MyMediaKit/Library/ClipDetail.swift)、[详情头图](apple/Sources/MyMediaKit/Library/DetailHero.swift)、[收藏](apple/Sources/MyMediaKit/Shelf/FavoriteLibrary.swift)、[播放列表](apple/Sources/MyMediaKit/Shelf/PlaylistLibrary.swift)、[浏览测试](apple/Tests/MyMediaKitTests/CatalogPresentationTests.swift)、[下载测试](apple/Tests/MyMediaKitTests/DownloadSelectionTests.swift) |
+| 影视播放控制 | [播放会话](apple/Sources/MyMediaKit/Playback/PlayerSession.swift)、[Mac 控件](apple/Sources/MyMediaKit/Playback/MacPlayerControls.swift)、[iPhone 控件](apple/Sources/MyMediaKit/Playback/PhonePlayerControls.swift)、[会话测试](apple/Tests/MyMediaKitTests/PlayerSessionTests.swift) |
 | Apple 播放工具 | [跳过策略](apple/Sources/MyMediaKit/Playback/EpisodeSkips.swift)、[跳过测试](apple/Tests/MyMediaKitTests/SkipTests.swift)、[选轨](apple/Sources/MyMediaKit/Playback/TrackSelection.swift)、[在线外挂](apple/Sources/MyMediaKit/Playback/OnlineCaptions.swift) |
 | 电影合集 | [来源](server/app/src/metadata/source/collection.rs)、[归组与排序](server/app/src/catalog/collections)、[Apple 合集](apple/Sources/MyMediaKit/MovieSets)、[验证记录](docs/M4合集.md)、[管理页](web/src/features/collections)、[集成测试](tests/movie_sets.py) |
 | 删除空间 | [共享区间估算](server/app/src/files/space.rs)、[估算与限速测试](server/app/src/files/tests.rs) |
@@ -198,7 +200,7 @@ xcrun xcodebuild -project Phone/MyMedia.xcodeproj -scheme MyMediaPhone -destinat
 (cd contracts && PATH="$PWD/../apple/.build/debug:$PATH" ../web/node_modules/.bin/buf generate --template buf.swift.gen.yaml)
 ```
 
-集成测试需安装 psycopg 3。Apple 覆盖率使用额外的独立空库 `PEOPLE_TEST_URL`，以便合并人物、角色实测和播放测试。将 MYMEDIA_TEST_DATABASE_URL 设为含主机、端口、用户和数据库名的完整 PostgreSQL URL，必须使用名为 mymedia_test 开头的全新隔离库。先执行 `python3 tests/outbox.py`，再执行 `python3 tests/m1.py` 验证空库并发初始化和旧开发库拒绝逻辑。测试会写入数据库，每次准备新库，禁止指向正式数据。在另一个全新的测试库上执行 `python3 tests/m2.py`，会用 FFmpeg 生成视频并在回环地址模拟来源。另建空库执行 `python3 tests/m3.py` 验证播放与续播，测试需要支持 libx264、libx265 和动态 HDR 帧探测的 FFmpeg。另建空库执行 `python3 tests/local_media.py` 验证四类本地媒体索引、分页和移动。服务运行无需 Python。
+集成测试需安装 psycopg 3。Apple 覆盖率还使用两个独立空库 `PEOPLE_TEST_URL` 和 `ORDER_TEST_URL`，分别联测人物与角色、观看顺序。将 MYMEDIA_TEST_DATABASE_URL 设为含主机、端口、用户和数据库名的完整 PostgreSQL URL，必须使用名为 mymedia_test 开头的全新隔离库。先执行 `python3 tests/outbox.py`，再执行 `python3 tests/m1.py` 验证空库并发初始化和旧开发库拒绝逻辑。测试会写入数据库，每次准备新库，禁止指向正式数据。在另一个全新的测试库上执行 `python3 tests/m2.py`，会用 FFmpeg 生成视频并在回环地址模拟来源。另建空库执行 `python3 tests/m3.py` 验证播放与续播，测试需要支持 libx264、libx265 和动态 HDR 帧探测的 FFmpeg。另建空库执行 `python3 tests/local_media.py` 验证四类本地媒体索引、分页和移动。服务运行无需 Python。
 
 设置 MYMEDIA_TEST_URL 和 MYMEDIA_TEST_TASK 为运行中的测试服务地址和真实任务 ID 后执行 swift test，可核对状态、单条任务与服务端流。GET /healthz 返回进程存活状态，GET /metrics 提供 Prometheus 文本指标。
 
@@ -215,13 +217,14 @@ CI 的 `coverage` 作业要求项目行覆盖率至少为 **90%**。按 Rust、W
 ```sh
 rustup component add llvm-tools-preview
 cargo install cargo-llvm-cov --locked --version 0.8.7
-MYMEDIA_TEST_DATABASE_URL="$SERVER_TEST_URL" bash tests/server-coverage.sh
+MYMEDIA_TEST_DATABASE_URL="$SERVER_TEST_URL" MYMEDIA_TEST_BDJ=1 bash tests/server-coverage.sh
 MYMEDIA_TEST_DATABASE_URL="$APPLE_TEST_URL" MYMEDIA_PEOPLE_TEST_DATABASE_URL="$PEOPLE_TEST_URL" \
+  MYMEDIA_ORDER_TEST_DATABASE_URL="$ORDER_TEST_URL" \
   MYMEDIA_LIBMPV="$(brew --prefix mpv)/lib/libmpv.2.dylib" bash tests/apple-coverage.sh
 python3 tests/check_coverage.py
 ```
 
-将 `SERVER_TEST_URL`、`APPLE_TEST_URL` 和 `PEOPLE_TEST_URL` 设为上文要求的隔离库地址。最后一条命令读取本次检出目录中 `coverage/` 下的报告，列出各文件和各端覆盖率。修改代码后应重新生成报告。
+将 `SERVER_TEST_URL`、`APPLE_TEST_URL`、`PEOPLE_TEST_URL` 和 `ORDER_TEST_URL` 设为上文要求的隔离库地址。与 CI 一致，原盘测试需设置 JDK 17 的 `JAVA_HOME`，并将 `LIBBLURAY_CP` 指向匹配本机 libbluray 的 `libbluray-j2se-*.jar`。最后一条命令读取本次检出目录中 `coverage/` 下的报告，列出各文件和各端覆盖率。修改代码后应重新生成报告。
 
 ## 容器
 

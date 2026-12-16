@@ -1,10 +1,7 @@
 import SwiftUI
-import UniformTypeIdentifiers
 
 public struct ShelfHome: View {
-  @Environment(\.colorScheme) private var scheme
   private let store: ShelfStore
-  private let layoutKey: String
   @State private var rows: [HomeRow]
   @State private var libraries: [Mymedia_V1_Library] = []
   @State private var clips: [String: Clip] = [:]
@@ -35,7 +32,7 @@ public struct ShelfHome: View {
     clips: [String: Clip] = [:], local: [Clip] = []
   ) {
     self.store = store
-    layoutKey = "MyMedia.home." + store.client.address
+    let layoutKey = "MyMedia.home." + store.client.address
     _savedRows = AppStorage(layoutKey)
     let bytes = UserDefaults.standard.data(forKey: layoutKey) ?? Data()
     _rows = State(initialValue: rows ?? HomeRow.restore(bytes))
@@ -47,67 +44,7 @@ public struct ShelfHome: View {
 
   public var body: some View {
     NavigationStack {
-      ScrollView {
-        LazyVStack(alignment: .leading, spacing: 24) {
-          if loading && clips.isEmpty { ProgressView().frame(maxWidth: .infinity) }
-          if (offline || loading) && !local.isEmpty {
-            Section("本机缓存") {
-              ForEach(local, id: \.id) { clip in CachedEntry(client: client, clip: clip) }
-            }
-          }
-          if theme?.remote != nil { Button("外观同步冲突，选择保留的版本") { styling = true } }
-          if !store.message.isEmpty { Text(store.message).foregroundStyle(.secondary) }
-          if store.conflict {
-            Section("待同步操作") {
-              if store.pending.first?.action == "save" {
-                Button("将本机修改另存为新片单") { Task { await store.resolve(duplicate: true) } }
-              }
-              Button(
-                store.pending.first?.action == "save" ? "放弃该片单的全部本机修改，读取服务器版本" : "放弃这次操作，读取服务器版本",
-                role: .destructive
-              ) {
-                Task { await store.resolve(duplicate: false) }
-              }
-            }
-          }
-          ForEach(rows.filter(\.enabled)) { row in
-            if hasContent(row) {
-              VStack(alignment: .leading, spacing: 14) {
-                if row.id != .featured {
-                  HStack {
-                    Text(row.title.isEmpty ? row.id.rawValue : row.title).font(.title2.bold())
-                    Spacer()
-                    if !row.items(store.data).isEmpty {
-                      NavigationLink {
-                        ExpandedShelf(row: row, store: store, clips: clips)
-                      } label: {
-                        HStack(spacing: 4) {
-                          Text("查看全部")
-                          Image(systemName: "chevron.right")
-                        }.font(.subheadline).foregroundStyle(.secondary)
-                      }.buttonStyle(.plain)
-                    }
-                  }
-                }
-                content(row)
-              }
-              #if os(macOS)
-                .padding(.horizontal, Cinema.inset)
-              #else
-                .padding(.horizontal, row.id == .featured ? 0 : Cinema.inset)
-              #endif
-            }
-          }
-          #if os(iOS)
-            Button("编辑首页栏目", systemImage: "slider.horizontal.3") { settings = true }
-              .frame(maxWidth: .infinity).padding()
-          #endif
-          if !loading && !rows.contains(where: { $0.enabled && hasContent($0) }) {
-            ContentUnavailableView(
-              "暂无首页内容", systemImage: "film.stack", description: Text("请检查媒体库和首页显示设置。"))
-          }
-        }.padding(.bottom, 36)
-      }.background { Wallpaper() }
+      shelves
         #if os(macOS)
           .navigationTitle("首页")
         #else
@@ -207,6 +144,76 @@ public struct ShelfHome: View {
     }
   }
 
+  private var shelves: some View {
+    ScrollView {
+      LazyVStack(alignment: .leading, spacing: 24) {
+        if loading && clips.isEmpty { ProgressView().frame(maxWidth: .infinity) }
+        if (offline || loading) && !local.isEmpty {
+          Section("本机缓存") {
+            ForEach(local, id: \.id) { clip in CachedEntry(client: client, clip: clip) }
+          }
+        }
+        if theme?.remote != nil { Button("外观同步冲突，选择保留的版本") { styling = true } }
+        if !store.message.isEmpty { Text(store.message).foregroundStyle(.secondary) }
+        if store.conflict {
+          Section("待同步操作") {
+            if store.pending.first?.action == "save" {
+              Button("将本机修改另存为新片单") { Task { await store.resolve(duplicate: true) } }
+            }
+            Button(
+              store.pending.first?.action == "save" ? "放弃该片单的全部本机修改，读取服务器版本" : "放弃这次操作，读取服务器版本",
+              role: .destructive
+            ) {
+              Task { await store.resolve(duplicate: false) }
+            }
+          }
+        }
+        ForEach(rows.filter(\.enabled)) { row in
+          if hasContent(row) {
+            section(row)
+          }
+        }
+        #if os(iOS)
+          Button("编辑首页栏目", systemImage: "slider.horizontal.3") { settings = true }
+            .frame(maxWidth: .infinity).padding()
+        #endif
+        if !loading && !rows.contains(where: { $0.enabled && hasContent($0) }) {
+          ContentUnavailableView(
+            "暂无首页内容", systemImage: "film.stack", description: Text("请检查媒体库和首页显示设置。"))
+        }
+      }.padding(.bottom, 36)
+    }.background { Wallpaper() }
+  }
+
+  private func section(_ row: HomeRow) -> some View {
+    VStack(alignment: .leading, spacing: 14) {
+      if row.id != .featured {
+        HStack {
+          Text(row.title.isEmpty ? row.id.rawValue : row.title).font(.title2.bold())
+          Spacer()
+          if !row.items(store.data).isEmpty {
+            NavigationLink {
+              ExpandedShelf(row: row, store: store, clips: clips)
+            } label: {
+              HStack(spacing: 4) {
+                Text("查看全部")
+                Image(systemName: "chevron.right")
+              }.font(.subheadline).foregroundStyle(.secondary)
+            }.buttonStyle(.plain)
+          }
+        }
+      }
+      content(row)
+    }
+    #if os(macOS)
+      .padding(.horizontal, Cinema.inset)
+    #else
+      .padding(.horizontal, row.id == .featured ? 0 : Cinema.inset)
+    #endif
+  }
+}
+
+extension ShelfHome {
   private func visibleItems(_ row: HomeRow) -> [Clip] {
     row.visible(store.data, clips: clips, excluding: featuredID).filter {
       row.id != .continuing || $0.id != dismissedID
@@ -327,7 +334,7 @@ public struct ShelfHome: View {
   }
 }
 
-private struct ExpandedShelf: View {
+struct ExpandedShelf: View {
   let row: HomeRow
   let store: ShelfStore
   @State var clips: [String: Clip]
@@ -355,49 +362,5 @@ private struct ExpandedShelf: View {
       for clip in await store.available(missing) { clips[clip.id] = clip }
       loading = false
     }
-  }
-}
-
-struct PlaylistLibrary: View {
-  let store: ShelfStore
-  @State private var creating = false
-  @State private var importing = false
-  @State private var error = ""
-  @Environment(\.dismiss) private var dismiss
-
-  static func read(_ url: URL) throws -> Playlist {
-
-    let accessed = url.startAccessingSecurityScopedResource()
-    defer { if accessed { url.stopAccessingSecurityScopedResource() } }
-    guard let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize,
-      size <= 1_000_000
-    else { throw URLError(.dataLengthExceedsMaximum) }
-    return try PlaylistFile.decode(Data(contentsOf: url))
-  }
-
-  var body: some View {
-    NavigationStack {
-      List {
-        Button("新建播放列表") { creating = true }
-        Button("从当前服务器的 JSON 片单导入") { importing = true }
-        if !error.isEmpty { Text(error) }
-        if !store.message.isEmpty { Text(store.message) }
-        ForEach(store.data.playlists, id: \.id) { list in
-          NavigationLink(list.title + " · \(list.items.count) 项") {
-            PlaylistView(store: store, id: list.id)
-          }
-        }
-      }.navigationTitle("播放列表")
-        .toolbar { Button("完成") { dismiss() } }
-        .sheet(isPresented: $creating) { PlaylistEditor(store: store, list: .new()) }
-        .fileImporter(isPresented: $importing, allowedContentTypes: [.json]) { result in
-          do {
-            let list = try Self.read(result.get())
-            error = ""
-            Task { await store.change("save", list: list) }
-          } catch { self.error = "无法导入，请检查文件格式及条目 ID。" }
-        }
-        .task { await store.sync() }
-    }.frame(minWidth: 300, minHeight: 380)
   }
 }

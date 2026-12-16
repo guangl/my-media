@@ -151,7 +151,7 @@ extension PlayerScreen {
       selection: Binding(
         get: { key == "aid" ? player.audio : player.subtitle },
         set: { value in
-          sessionTracks[key] = SessionTrack(
+          sessionControls.tracks[key] = SessionTrack(
             key, value: value, info: info, offline: player.offline != nil)
           player.endPreload()
           player.track(key, value: value)

@@ -177,4 +177,81 @@
     try Data(count: 1_000_001).write(to: path)
     #expect(throws: URLError.self) { try PlaylistLibrary.read(path) }
   }
+
+  @Test @MainActor func expandedHomeShowsUnavailableEpisodesAndRetainsOrder() async throws {
+    let name = UUID().uuidString
+    let storage = try #require(UserDefaults(suiteName: name))
+    defer { storage.removePersistentDomain(forName: name) }
+    let client = PlaybackClient(address: "file:///offline-" + name)
+    var first = fixtureClip()
+    first.episode = "1"
+    first.progress.position = 70
+    first.progress.duration = 1300
+    var second = fixtureClip()
+    second.episode = "2"
+    second.playable = false
+    second.state = "offline"
+    let response = ShelfData.with {
+      $0.updated = [first.id, second.id]
+      $0.following = [second.id, first.id, "missing"]
+      $0.continuing = [first.id]
+      $0.favorites = [.work(first)]
+    }
+    let store = ShelfStore(client: client, storage: storage) { _ in response }
+    await store.sync(home: true)
+    let clips = [first.id: first, second.id: second]
+    var row = HomeRow(.following)
+    row.title = ""
+    row.limit = 1
+    #expect(row.visible(response, clips: clips) == [second])
+    #expect(row.visible(response, clips: clips, expanded: true) == [second, first])
+    #expect(second.shelfUnavailable == "媒体离线")
+    #expect(first.shelfPlayTitle == "继续播放 第 1 集 · 01:10")
+    let home = ShelfHome(
+      store: store, rows: [HomeRow(.featured), HomeRow(.continuing), row], clips: clips)
+    try await render(home.environment(\.scenePhase, .inactive))
+    try await render(NavigationStack { ExpandedShelf(row: row, store: store, clips: clips) })
+    try await render(
+      NavigationStack { ExpandedShelf(row: HomeRow(.next), store: store, clips: [:]) })
+  }
+
+  @Test @MainActor func carouselHandlesLargeAndEmptyPlaylists() async throws {
+    let client = PlaybackClient(address: "file:///offline-" + UUID().uuidString)
+    let store = ShelfStore(client: client)
+    var entries = (1...9).map { index in
+      var clip = fixtureClip()
+      clip.episode = String(index)
+      return clip
+    }
+    entries[0].thumbnail = "/images/posters/sample.webp"
+    entries[0].technical = "1920 × 1080 · Dolby Vision"
+    entries[0].playable = false
+    #expect(entries[0].shelfQuality == "HD DV")
+    #expect(entries[0].shelfPlayTitle == "暂不可播")
+    try await render(
+      NavigationStack {
+        VStack {
+          FeatureBanner(store: store, items: [])
+          FeatureBanner(store: store, items: entries)
+          HomeTile(item: entries[0], client: client, resume: false, saved: true)
+            .frame(width: 160)
+        }
+      })
+  }
+
+  @Test @MainActor func directPlaybackRendersEvenWhenTheCatalogIsOffline() async throws {
+    let client = PlaybackClient(address: "file:///offline-" + UUID().uuidString)
+    var clip = fixtureClip()
+    clip.series = "星河"
+    clip.workKey = UUID().uuidString
+    clip.season = "1"
+    clip.episode = "2"
+    let mark = VideoMark.with {
+      $0.itemID = clip.id
+      $0.start = 70
+    }
+    try await render(
+      NavigationStack { DirectPlayback(client: client, clip: clip, initialMark: mark) })
+    try await render(DirectPlayback(client: client, clip: fixtureClip()))
+  }
 #endif

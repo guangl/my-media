@@ -627,6 +627,9 @@ with (
             media(["-i", str(captions), "-c:s", "ass", str(styled_sidecar)])
             black = root / "black.mp4"
             media(["-f", "lavfi", "-i", "color=black:s=320x180:d=15", "-c:v", "libx264", str(black)])
+            # The shelf picks the latest addition per series. A bulk import can
+            # otherwise tie all versions and use a random UUID as the tiebreaker.
+            db.execute("UPDATE mymedia.catalog SET added_at=now() WHERE id=%s", (ids[video],))
             coverage = os.getenv("MYMEDIA_APPLE_COVERAGE")
             options = (
                 [
@@ -662,6 +665,8 @@ with (
                     MYMEDIA_DELETION_LIBRARY=deletion_library,
                     MYMEDIA_DELETION_SAMPLE=str(disposable),
                     MYMEDIA_PLAYBACK_URL=api.base,
+                    MYMEDIA_UI_PREVIEW_URL=api.base,
+                    MYMEDIA_UI_PREVIEW_ITEM=ids[video],
                     MYMEDIA_BLACK_CLIP=str(black),
                     MYMEDIA_ITEM=ids[video],
                     MYMEDIA_ALT=ids[alt],

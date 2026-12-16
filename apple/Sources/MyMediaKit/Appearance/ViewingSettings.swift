@@ -7,7 +7,7 @@ enum SkipRule: String, CaseIterable {
   case disabled = "不跳过"
 }
 
-private enum ViewingPage: String, CaseIterable, Identifiable {
+enum ViewingPage: String, CaseIterable, Identifiable {
   case theme = "外观与主题"
   case home = "首页与媒体库"
   case playback = "播放"
@@ -32,7 +32,7 @@ struct ViewingSettings: View {
   @Environment(\.colorScheme) private var scheme
   @Environment(\.dismiss) private var dismiss
   @Environment(\.themeStore) private var theme
-  @State private var page = ViewingPage.playback
+  @State var page = ViewingPage.playback
   @State private var search = ""
   @State private var editingTheme = false
   @State private var editingHome = false

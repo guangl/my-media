@@ -190,27 +190,14 @@ public struct MediaShell: View {
       }
   }
 
+}
+
+extension MediaShell {
   @ViewBuilder func section(_ target: MediaRoute) -> some View {
     switch target {
-    case .personal:
-      #if os(iOS)
-        PersonalLibrary(client: client)
-      #else
-        FavoriteLibrary(store: store)
-      #endif
     case .home: ShelfHome(address: client.address)
     case .library: MediaHome(address: client.address)
     case .search: MediaHome(address: client.address, searching: true)
-    case .favorites: FavoriteLibrary(store: store)
-    case .downloads:
-      if let downloads = DownloadStore.shared {
-        DownloadsView(client: client, store: downloads, embedded: true)
-      } else {
-        ContentUnavailableView("无法打开下载目录", systemImage: "externaldrive.badge.xmark")
-      }
-    case .history: HistoryView(client: client, embedded: true)
-    case .settings: ConnectionView().navigationTitle("连接与扫描")
-    case .bookmarks: BookmarkLibrary(client: client, embedded: true)
     case .smart(let library, let name):
       NavigationStack {
         if let source = libraries.first(where: { $0.id == library }) {
@@ -230,6 +217,24 @@ public struct MediaShell: View {
       }
     case .collection(let id): MediaHome(address: client.address, initialLibrary: id)
     case .playlist(let id): NavigationStack { PlaylistView(store: store, id: id) }
+    case .personal, .favorites, .downloads, .history, .settings, .bookmarks: personalSection(target)
+    }
+  }
+
+  @ViewBuilder private func personalSection(_ target: MediaRoute) -> some View {
+    switch target {
+    case .personal: PersonalLibrary(client: client)
+    case .favorites: FavoriteLibrary(store: store)
+    case .downloads:
+      if let downloads = DownloadStore.shared {
+        DownloadsView(client: client, store: downloads, embedded: true)
+      } else {
+        ContentUnavailableView("无法打开下载目录", systemImage: "externaldrive.badge.xmark")
+      }
+    case .history: HistoryView(client: client, embedded: true)
+    case .settings: ConnectionView().navigationTitle("连接与扫描")
+    case .bookmarks: BookmarkLibrary(client: client, embedded: true)
+    default: EmptyView()
     }
   }
 
@@ -344,56 +349,5 @@ private struct SavedFilters<Content: View>: View {
   var body: some View {
     let lists = data.flatMap { try? JSONDecoder().decode(LibraryLists.self, from: $0) }
     content(lists?.saved ?? [:])
-  }
-}
-
-struct FavoriteLibrary: View {
-  let store: ShelfStore
-  @State private var category = ""
-  @State var cards = [String: Clip]()
-  var body: some View {
-    NavigationStack {
-      List {
-        Picker("收藏类型", selection: $category) {
-          Text("全部").tag("")
-          Text("作品").tag("work")
-          Text("人物").tag("person")
-          Text("角色").tag("character")
-        }.pickerStyle(.segmented).labelsHidden()
-        if !store.message.isEmpty { Text(store.message) }
-        let favorites = store.data.favorites.filter { category.isEmpty || $0.kind == category }
-        if favorites.isEmpty { ContentUnavailableView("暂无收藏", systemImage: "heart") }
-        ForEach(favorites, id: \.self) { fav in
-          NavigationLink {
-            if !fav.tmdbPersonID.isEmpty {
-              PersonDetails(store: store, id: fav.tmdbPersonID, name: fav.name)
-            } else if !fav.bangumiCharacterID.isEmpty {
-              CharacterDetails(store: store, id: fav.bangumiCharacterID, name: fav.name)
-            } else if fav.kind != "work" {
-              CreditProfile(store: store, person: fav)
-            } else if let item = cards[fav.itemID] {
-              ClipDetail(client: store.client, library: item.libraryID, clip: item)
-            } else {
-              Text("作品暂不可用")
-            }
-          } label: {
-            HStack {
-              if let item = cards[fav.itemID] {
-                Thumbnail(client: store.client, clip: item, width: 240).frame(width: 54, height: 76)
-                  .clipShape(.rect(cornerRadius: 6))
-              }
-              Text(fav.displayName)
-            }
-          }.contextMenu {
-            Button("取消收藏") { Task { await store.change("unfavorite", favorite: fav) } }
-          }
-        }
-      }.navigationTitle("收藏").task { await store.sync() }
-        .task(id: store.data.favorites) {
-          let ids = store.data.favorites.filter { $0.kind == "work" }.map(\.itemID)
-          let clips = await store.available(ids)
-          cards = Dictionary(clips.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        }
-    }
   }
 }

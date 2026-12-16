@@ -41,5 +41,7 @@ PY
 python3 tests/containers.py --browser
 (cd server && cargo llvm-cov report --lcov --output-path ../coverage/server.info)
 llvm-profdata merge -sparse "$optical"/*.profraw -o "$optical/disc.profdata"
+# LCOV records must stay separated even if cargo-llvm-cov omitted the last newline.
+printf '\n' >> coverage/server.info
 llvm-cov export -format=lcov -instr-profile="$optical/disc.profdata" "$MYMEDIA_DISC_HELPER" >> coverage/server.info
 python3 tests/check_coverage.py server-web

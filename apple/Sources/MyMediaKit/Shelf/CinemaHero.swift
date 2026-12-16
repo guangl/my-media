@@ -53,72 +53,6 @@ struct CinemaImage: View {
   }
 }
 
-struct CinemaHero<Actions: View>: View {
-  let client: PlaybackClient
-  let item: Clip
-  var detail = false
-  @ViewBuilder let actions: () -> Actions
-  @Environment(\.dynamicTypeSize) private var type
-  @ScaledMetric(relativeTo: .largeTitle) private var titleSize: CGFloat = 40
-  #if os(macOS)
-    private let wide = true
-  #else
-    private let wide = false
-  #endif
-
-  var body: some View {
-    VStack(alignment: wide || detail ? .leading : .center, spacing: 10) {
-      if detail, let logo = item.detailImage(item.detail("logo"), client: client) {
-        AsyncImage(url: logo) { phase in
-          if let image = phase.image {
-            image.resizable().scaledToFit().frame(maxWidth: 240, maxHeight: 80)
-          }
-        }.accessibilityHidden(true)
-      }
-      Text(item.title.isEmpty ? item.display : item.title)
-        .font(.system(size: wide ? 58 : titleSize, weight: .bold, design: .serif))
-        .lineLimit(type.isAccessibilitySize ? nil : 2).minimumScaleFactor(0.62)
-        .multilineTextAlignment(wide || detail ? .leading : .center)
-      let original = item.detail("original")
-      if !original.isEmpty && original != item.title {
-        Text(original.uppercased()).font(.caption.weight(.semibold)).tracking(2).lineLimit(2)
-      }
-      if !item.cinemaMetadata.isEmpty { Text(item.cinemaMetadata).font(.subheadline).lineLimit(2) }
-      ViewThatFits(in: .horizontal) {
-        HStack(spacing: 12) { actions() }.fixedSize(horizontal: true, vertical: false)
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 126))], spacing: 12) { actions() }
-      }.buttonStyle(.plain).padding(.top, 8)
-    }.foregroundStyle(.white)
-      .environment(\.colorScheme, .dark)
-      .padding(.horizontal, Cinema.inset).padding(.bottom, detail ? 22 : 54)
-      .padding(.top, wide ? 88 : 180)
-      .frame(
-        maxWidth: .infinity, minHeight: wide ? 404 : 416,
-        alignment: wide || detail ? .bottomLeading : .bottom
-      )
-      .background {
-        ZStack {
-          Cinema.background
-          CinemaImage(client: client, item: item).padding(.leading, wide ? 130 : 0)
-          if wide {
-            LinearGradient(
-              stops: [
-                .init(color: Cinema.background, location: 0.15),
-                .init(color: Cinema.background.opacity(0.78), location: 0.31),
-                .init(color: .clear, location: 0.74),
-              ], startPoint: .leading, endPoint: .trailing)
-          }
-          LinearGradient(
-            stops: [
-              .init(color: .black.opacity(0.35), location: 0), .init(color: .clear, location: 0.32),
-              .init(color: .black.opacity(wide ? 0.12 : 0.78), location: 0.69),
-              .init(color: Cinema.background, location: 1),
-            ], startPoint: .top, endPoint: .bottom)
-        }
-      }
-  }
-}
-
 struct PlayPill: View {
   let title: String
   var body: some View {
@@ -220,8 +154,8 @@ struct FeatureBanner: View {
     }
   }
 
-  @ViewBuilder private func banner(_ item: Clip) -> some View {
-    #if os(macOS)
+  #if os(macOS)
+    private func banner(_ item: Clip) -> some View {
       VStack(alignment: .leading, spacing: 14) {
         if !item.shelfTime.isEmpty {
           Label("上次观看", systemImage: "clock.arrow.circlepath").font(.headline)
@@ -257,7 +191,9 @@ struct FeatureBanner: View {
               ], startPoint: .leading, endPoint: .trailing)
           }
       }.clipShape(.rect(cornerRadius: 20))
-    #else
+    }
+  #else
+    private func banner(_ item: Clip) -> some View {
       VStack(alignment: .leading, spacing: 14) {
         headline(item)
         HStack(spacing: 10) {
@@ -281,13 +217,13 @@ struct FeatureBanner: View {
       }
       .simultaneousGesture(
         DragGesture(minimumDistance: 28).onEnded { value in
-          let dx = value.translation.width
-          guard items.count > 1, abs(dx) > abs(value.translation.height) else { return }
+          let offset = value.translation.width
+          guard items.count > 1, abs(offset) > abs(value.translation.height) else { return }
           stopped = true
-          index = (index + items.count + (dx < 0 ? 1 : -1)) % items.count
+          index = (index + items.count + (offset < 0 ? 1 : -1)) % items.count
         })
-    #endif
-  }
+    }
+  #endif
 
   @ViewBuilder private func headline(_ item: Clip) -> some View {
     Text(item.title.isEmpty ? item.display : item.title)

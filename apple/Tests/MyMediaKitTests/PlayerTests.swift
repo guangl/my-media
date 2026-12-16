@@ -5,28 +5,6 @@
 
   @testable import MyMediaKit
 
-  @Test @MainActor func sessionControlsRespectGapsAndTrackOrder() {
-    let client = PlaybackClient(address: "http://127.0.0.1:1")
-    var first = Clip()
-    first.id = "a"
-    first.playable = true
-    first.episode = "1"
-    var third = first
-    third.id = "b"
-    third.episode = "3"
-    let screen = PlayerScreen(client: client, clip: first, episodes: [first, third], mode: "auto")
-    #expect(screen.neighbor(1) == nil)
-    #expect(PlayerScreen.playbackTime(63) == "01:03")
-    #expect(PlayerScreen.playbackTime(3663) == "1:01:03")
-    var info = SessionInfo()
-    info.tracks = ["audio · eng", "audio · jpn"]
-    let track = SessionTrack("aid", value: "2", info: info, offline: false)
-    info.tracks = ["audio · aac jpn", "audio · eng"]
-    #expect(track.resolve("aid", info: info, offline: false, native: false) == "1")
-    info.tracks = ["audio · eng"]
-    #expect(track.resolve("aid", info: info, offline: false, native: false) == nil)
-  }
-
   @Test func dragThresholdAndLimits() {
     var drag = PlaybackDrag()
     var volume = 0.5
@@ -113,36 +91,6 @@
     model.track("sid", value: "no")
     #expect(model.audio == "2" && model.subtitle == "no")
     model.close()
-  }
-
-  @Test @MainActor func nativeTrackOptions() async throws {
-    let client = PlaybackClient(address: "http://127.0.0.1:8787")
-    let model = PlayerModel(client: client)
-    var info = SessionInfo()
-    info.duration = 3600
-    info.mode = "audio"
-    info.reason = "仅将音轨转换为 AAC"
-    info.tracks = [
-      "video · hevc", "audio · dts jpn", "audio · ac3 chi", "subtitle · ass chi",
-      "subtitle · hdmv_pgs_subtitle chi",
-    ]
-    model.info = info
-    model.audio = "2"
-    model.track("sid", value: "1")
-    var clip = Clip()
-    clip.title = "示例影片"
-    clip.technical = "HEVC · 3840 × 2160"
-    let screen = PlayerScreen(client: client, clip: clip, episodes: [], mode: "auto", model: model)
-    #expect(screen.transportLabel(info) == "仅转音轨 · 仅将音轨转换为 AAC")
-    var direct = SessionInfo()
-    direct.mode = "direct"
-    #expect(screen.transportLabel(direct) == "原画直放")
-    try await render(
-      screen.desktopControls(info, showing: .diagnostics).background(.black).preferredColorScheme(
-        .dark),
-      snapshot: ProcessInfo.processInfo.environment["MYMEDIA_DIAGNOSTICS_SCREENSHOT"])
-    try await render(
-      screen.options, snapshot: ProcessInfo.processInfo.environment["MYMEDIA_OPTIONS_SCREENSHOT"])
   }
 
   @Test(.enabled(if: ProcessInfo.processInfo.environment["MYMEDIA_ALT"] != nil))

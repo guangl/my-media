@@ -22,6 +22,11 @@ struct Versions: Decodable {
   let versions: [File]
   let preferred: String?
   let recommended: String?
+
+  func automaticVersion(isLocal: (String) -> Bool) -> String? {
+    versions.first { isLocal($0.id) }?.id ?? recommended
+  }
+
   #if os(iOS)
     static let device = "iPhone"
   #else
@@ -72,7 +77,7 @@ struct VersionSelector: View {
   let library: String
   let clip: Clip
   @Binding var selected: Clip?
-  var onManual: ((Clip) -> Void)? = nil
+  var onManual: ((Clip) -> Void)?
   @AppStorage("versionRate") private var rate = -1
   @State private var automaticLimit: Int?
   @State private var report: Versions?
@@ -143,10 +148,10 @@ struct VersionSelector: View {
       try Task.checkCancellation()
       report = value
       if selected == nil {
-        let local = value.versions.first {
-          DownloadStore.shared?.isDownloaded(client.address, item: $0.id) == true
+        let automatic = value.automaticVersion {
+          DownloadStore.shared?.isDownloaded(client.address, item: $0) == true
         }
-        if let id = local?.id ?? value.recommended, id != anchor { await select(id) }
+        if let id = automatic, id != anchor { await select(id) }
       }
     } catch { failed = !Task.isCancelled }
   }

@@ -59,7 +59,7 @@ extension PlaybackClient {
 struct CaptionJobs: View {
   let client: PlaybackClient
   let clip: Clip
-  @State private var expanded = false
+  @State var expanded = false
   @State private var state: CaptionJobStatus?
   @State private var busy = false
   @State private var message = ""

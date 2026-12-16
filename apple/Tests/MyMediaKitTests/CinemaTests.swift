@@ -276,6 +276,13 @@ import Testing
         .environment(\.colorScheme, .dark).tint(Cinema.accent),
       snapshot: env["MYMEDIA_DETAIL_PROOF"])
     try await render(shell.section(.bookmarks))
+    try await render(shell.section(.personal).frame(width: 390))
+    let personal = PersonalLibrary(client: client)
+    let panels = PersonalLibrary.Panel.allCases
+    #expect(Set(panels.map(\.id)).count == panels.count)
+    for panel in panels {
+      try await render(personal.destination(panel).frame(width: 390))
+    }
     let episodes = try await EpisodeSection.load(
       client: client, library: clip.libraryID, clip: clip)
     try await render(
@@ -341,3 +348,27 @@ import Testing
   item.locked = ["characters"]
   #expect(person.castRole(item) == "演员")
 }
+
+#if os(macOS)
+  @Test @MainActor func playbackSettingsRenderWithoutAConnectedServer() async throws {
+    let name = UUID().uuidString
+    let storage = try #require(UserDefaults(suiteName: name))
+    defer { storage.removePersistentDomain(forName: name) }
+    let client = PlaybackClient(address: "file:///offline-" + name)
+    let theme = ThemeStore(client.address, storage: storage)
+    for page in ViewingPage.allCases {
+      try await render(
+        ViewingSettings(client: client, page: page)
+          .environment(\.themeStore, theme)
+          .defaultAppStorage(storage))
+    }
+    var clip = Clip()
+    clip.id = name
+    let preferences = TrackPreferences(clip, server: client.address, defaults: storage)
+    let scope = try #require(preferences.scope)
+    storage.set("no", forKey: "track.sid." + scope)
+    try await render(WorkPlaybackSettings(scope: scope, preferences: preferences))
+    #expect(storage.string(forKey: "track.sid." + scope) == "no")
+    #expect(storage.object(forKey: "rate." + scope) == nil)
+  }
+#endif

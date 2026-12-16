@@ -3,6 +3,10 @@ import Testing
 
 @testable import MyMediaKit
 
+#if os(macOS)
+  import SwiftUI
+#endif
+
 @Test func validatesSourceDeletion() throws {
   var item = Clip()
   item.libraryID = UUID().uuidString
@@ -122,3 +126,22 @@ import Testing
   // The test process may exit before PlayerModel.close's asynchronous cleanup.
   await client.close(session.session)
 }
+
+#if os(macOS)
+  @Test(.enabled(if: ProcessInfo.processInfo.environment["MYMEDIA_PLAYBACK_URL"] != nil))
+  @MainActor func reviewAndCaptionPanelsReadCurrentVersion() async throws {
+    let env = ProcessInfo.processInfo.environment
+    let client = PlaybackClient(address: try #require(env["MYMEDIA_PLAYBACK_URL"]))
+    let id = try #require(env["MYMEDIA_ITEM"])
+    let clip = try #require(try await client.clips([id]).first)
+    #expect(try await client.deepResult(for: clip) == nil)
+    try await render(NavigationStack { DeepReview(client: client, clip: clip, mode: "auto") })
+    try await render(Form { CaptionJobs(client: client, clip: clip, expanded: true) })
+    var invalid = clip
+    invalid.libraryID = ""
+    await #expect(throws: URLError.self) { try await client.deepResult(for: invalid) }
+    let review = PlayerModel.review(client, at: 24)
+    #expect(review.reviewAt == 24 && review.downloads == nil)
+    review.close()
+  }
+#endif

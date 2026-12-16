@@ -14,6 +14,53 @@ struct HistoryDay: Equatable {
   }
 }
 
+struct HistorySelection {
+  private(set) var sessions = Set<String>()
+
+  mutating func toggle(_ id: String) {
+    if !sessions.insert(id).inserted { sessions.remove(id) }
+  }
+
+  var removal: WatchRequest? {
+    guard (1...100).contains(sessions.count) else { return nil }
+    var request = WatchRequest()
+    request.action = "remove"
+    request.sessions = sessions.sorted()
+    return request
+  }
+}
+
+struct HistoryRecordRow: View {
+  let client: PlaybackClient
+  let row: Mymedia_V1_Viewing
+  @Binding var selection: HistorySelection
+
+  var body: some View {
+    HStack {
+      Button {
+        selection.toggle(row.session)
+      } label: {
+        Image(
+          systemName: selection.sessions.contains(row.session) ? "checkmark.circle.fill" : "circle"
+        )
+        .frame(width: 36, height: 44)
+      }.buttonStyle(.borderless).accessibilityLabel(
+        selection.sessions.contains(row.session) ? "取消选择" : "选择")
+      NavigationLink {
+        HistoryPlayback(client: client, record: row)
+      } label: {
+        VStack(alignment: .leading) {
+          Text(row.title)
+          Text(HistoryDay.time(row.startedUnix, fallback: row.started) + " · " + row.device)
+            .font(.caption)
+          Text("进度 " + historyTime(row.position) + " · 已看 " + historyTime(row.elapsed))
+            .font(.caption).foregroundStyle(.secondary)
+        }
+      }
+    }
+  }
+}
+
 struct HistoryView: View {
   let client: PlaybackClient
   var item = ""
@@ -24,7 +71,7 @@ struct HistoryView: View {
   @State private var loadedDay: HistoryDay?
   @State private var loading = false
   @State private var requestID = UUID()
-  @State private var chosen = Set<String>()
+  @State private var selection = HistorySelection()
   @State private var confirm = false
   @State private var error = ""
   var body: some View {
@@ -45,26 +92,7 @@ struct HistoryView: View {
         }
         if !error.isEmpty { Text(error) }
         ForEach(result.records, id: \.session) { row in
-          HStack {
-            Button {
-              if !chosen.insert(row.session).inserted { chosen.remove(row.session) }
-            } label: {
-              Image(systemName: chosen.contains(row.session) ? "checkmark.circle.fill" : "circle")
-                .frame(width: 36, height: 44)
-            }.buttonStyle(.borderless).accessibilityLabel(
-              chosen.contains(row.session) ? "取消选择" : "选择")
-            NavigationLink {
-              HistoryPlayback(client: client, record: row)
-            } label: {
-              VStack(alignment: .leading) {
-                Text(row.title)
-                Text(HistoryDay.time(row.startedUnix, fallback: row.started) + " · " + row.device)
-                  .font(.caption)
-                Text("进度 " + historyTime(row.position) + " · 已看 " + historyTime(row.elapsed))
-                  .font(.caption).foregroundStyle(.secondary)
-              }
-            }
-          }
+          HistoryRecordRow(client: client, row: row, selection: $selection)
         }
         if loading {
           ProgressView()
@@ -73,18 +101,16 @@ struct HistoryView: View {
         }
       }.navigationTitle("观看历史")
         .toolbar {
-          Button("删除所选") { confirm = true }.disabled(chosen.isEmpty || chosen.count > 100)
+          Button("删除所选") { confirm = true }.disabled(selection.removal == nil)
           if !embedded { Button("完成") { dismiss() } }
         }
         .confirmationDialog("删除所选观看记录？续播位置会保留。", isPresented: $confirm) {
           Button("删除", role: .destructive) {
             Task {
-              var req = WatchRequest()
-              req.action = "remove"
-              req.sessions = Array(chosen)
+              guard let req = selection.removal else { return }
               do {
                 _ = try await client.watch(req)
-                chosen = []
+                selection = HistorySelection()
                 await load("")
               } catch { self.error = "删除失败" }
             }
@@ -92,7 +118,7 @@ struct HistoryView: View {
         }
         .task(id: day) {
           if loadedDay == day { return }
-          chosen = []
+          selection = HistorySelection()
           loadedDay = nil
           result = WatchReply()
           await load("")
@@ -188,6 +214,16 @@ func recentRecords(_ records: [Mymedia_V1_Viewing]) -> [Mymedia_V1_Viewing] {
   return Array(records.filter { !$0.itemID.isEmpty && seen.insert($0.itemID).inserted }.prefix(3))
 }
 
+extension Mymedia_V1_Viewing {
+  func resumeMark(back: Int) -> VideoMark {
+    var mark = VideoMark()
+    mark.itemID = itemID
+    mark.title = title
+    mark.start = max(0, position - Double(max(0, back)))
+    return mark
+  }
+}
+
 struct HistoryPlayback: View {
   let client: PlaybackClient
   let record: Mymedia_V1_Viewing
@@ -195,11 +231,7 @@ struct HistoryPlayback: View {
   @AppStorage("resumeBack") private var back = 0
 
   var body: some View {
-    var mark = VideoMark()
-    mark.itemID = record.itemID
-    mark.title = record.title
-    mark.start = max(0, record.position - Double(back))
-    return RecordedPlayback(client: client, mark: mark, clip: clip)
+    RecordedPlayback(client: client, mark: record.resumeMark(back: back), clip: clip)
   }
 }
 

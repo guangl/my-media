@@ -231,12 +231,12 @@ import Testing
 }
 
 @Test func quickPickerKeepsTheCurrentRangeWhenReversingAndRejectsUnknownEpisodes() {
-  let rows = (1...1024).map { n in
+  let rows = (1...1024).map { numberInSeason in
     var clip = Clip()
-    clip.id = String(n)
-    clip.episode = String(n)
+    clip.id = String(numberInSeason)
+    clip.episode = String(numberInSeason)
     clip.season = "2"
-    clip.playable = n != 513
+    clip.playable = numberInSeason != 513
     return clip
   }
   let pages = EpisodePages(rows: rows)
@@ -275,3 +275,108 @@ import Testing
   next.episode = "1"
   #expect(EpisodeSection.destination(after: clip, in: [clip, next]) == next)
 }
+
+private func sampleEpisodes() -> [Clip] {
+  let library = UUID().uuidString
+  return (1...36).map { number in
+    var item = Clip()
+    item.id = UUID().uuidString
+    item.libraryID = library
+    item.series = "潮汐来信"
+    item.workKey = "series"
+    item.title = item.series
+    item.season = number == 36 ? "2" : "1"
+    item.episode = number == 36 ? "1" : String(number)
+    item.path = "episode-\(number).mkv"
+    item.playable = number != 2
+    item.reason = item.playable ? "" : "等待入库"
+    item.progress.watched = number == 1
+    item.progress.position = number == 3 ? 150 : 0
+    item.progress.duration = 1500
+    item.fields = [
+      ("directors", "导演"), ("actors", "演员"), ("rating", "9.1"), ("summary", "剧情简介"),
+      ("episodeSummary", "分集简介"), ("episodeTitle", number == 1 ? "灯塔" : ""),
+      ("genres", "奇幻"), ("still", "/images/still.jpg"),
+    ].map { key, value in
+      .with {
+        $0.key = key
+        $0.value = value
+      }
+    }
+    return item
+  }
+}
+
+@Test func exactSeriesPreservesRecentVersionAcrossPages() async throws {
+  let rows = sampleEpisodes()
+  var recent = rows[2]
+  recent.progress.itemID = rows[0].id
+  var other = rows[3]
+  other.workKey = "different year"
+  let result = try await EpisodeSection.load(library: recent.libraryID, clip: recent) { request in
+    #expect(request.sort == "last_watch_desc" && request.exactSeries == recent.series)
+    #expect(request.includeProgress && request.skipStats)
+    var response = Mymedia_V1_CatalogResponse()
+    if request.after.isEmpty {
+      response.items = [recent, other]
+      response.next = "second"
+    } else {
+      #expect(request.after == "second")
+      response.items = [recent, rows[35], rows[0]]
+    }
+    return response
+  }
+  #expect(result.rows == [rows[0], recent, rows[35]])
+  #expect(result.last == rows[0])
+}
+
+@Test func pickerAcceptsUnavailableDetailsAndBlocksUnavailablePlayback() {
+  let rows = sampleEpisodes()
+  let pages = EpisodePages(rows: rows)
+  var navigation = EpisodeNavigation(page: 0)
+  func resolve(_ row: Clip?, playing: Bool = true, downloaded: Bool = false) -> Clip? {
+    navigation.resolve(
+      row, in: pages, playing: playing, offline: true, downloaded: { _ in downloaded })
+  }
+  #expect(resolve(nil) == nil)
+  #expect(navigation.error.contains(pages.rangeHint))
+  #expect(resolve(rows[1]) == nil)
+  #expect(navigation.error.contains("等待入库"))
+  #expect(resolve(rows[1], playing: false) == rows[1])
+  #expect(resolve(rows[2]) == nil)
+  #expect(navigation.error.contains("尚未下载"))
+  #expect(resolve(rows[2], downloaded: true) == rows[2])
+  navigation.show(1, highlight: rows[33].id)
+  #expect(navigation.page == 1 && navigation.located == rows[33].id && navigation.error.isEmpty)
+  #expect(pages.range(2).isEmpty && pages.entries(-1, reversed: true).isEmpty)
+}
+
+#if os(macOS)
+  @MainActor @Test func detailPanelsAndEpisodeRailsRenderWithoutServer() async throws {
+    let rows = sampleEpisodes()
+    let client = PlaybackClient(address: "file:///isolated-" + UUID().uuidString)
+    for panel in ClipDetail.DetailPanel.allCases {
+      let item = panel == .playback ? rows[1] : rows[2]
+      try await render(
+        NavigationStack {
+          ClipDetail(
+            client: client, library: item.libraryID, clip: item, panel: panel, episodes: rows)
+        })
+    }
+    try await render(
+      DetailHero(client: client, item: rows[2], episodes: rows, position: 150) { _ in })
+  }
+
+  @MainActor @Test func quickEpisodesRenderForBrowsingPlaybackAndEmptySeasons() async throws {
+    let rows = sampleEpisodes()
+    let client = PlaybackClient(address: "file:///isolated-" + UUID().uuidString)
+    for playing in [true, false] {
+      try await render(
+        QuickEpisodes(
+          client: client, episodes: rows, current: rows[2], playing: playing, resume: rows[0]
+        ) { _ in Issue.record("浏览不得启动播放") })
+    }
+    try await render(
+      QuickEpisodes(client: client, episodes: [], current: rows[0], playing: true) { _ in })
+  }
+#endif

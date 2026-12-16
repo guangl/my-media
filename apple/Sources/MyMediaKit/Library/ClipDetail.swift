@@ -1,0 +1,322 @@
+import SwiftUI
+
+struct ClipDetail: View {
+  @Environment(\.dismiss) private var dismiss
+  @Environment(\.cinemaStyle) private var style
+  @State private var posterAccent: Color?
+  @Environment(\.colorScheme) private var scheme
+  let client: PlaybackClient
+  let library: String
+  let clip: Clip
+  let exactEpisode: Bool
+  @State private var manualVersion = ""
+  @State private var lastPlayed: Clip?
+  @State private var followingPlayback = false
+  @State private var opened = false
+  @State private var episodes: [Clip] = []
+  @State private var episodeRevision = 0
+  @State private var resume = WatchReply()
+  @State private var message = ""
+  @State private var showing = false
+  @State private var fromStart = false
+  @State private var history = false
+  @State private var mode = "auto"
+  @State private var selected: Clip?
+  private var item: Clip { selected ?? clip }
+  private var canResume: Bool {
+    resumeID == item.id && (resume.records.first.map { !$0.watched && $0.position > 0 } ?? false)
+  }
+  private var store: ShelfStore { ShelfStore.shared(client) }
+  @State private var panel: DetailPanel?
+  @State private var bookmarks = false
+  @State private var expanded = false
+  @State private var resumeID = ""
+
+  enum DetailPanel: String, CaseIterable {
+    case episodes = "选集"
+    case playback = "播放信息"
+    case cast = "演职员"
+    case info = "作品资料"
+    case extras = "相关作品"
+  }
+
+  init(
+    client: PlaybackClient, library: String, clip: Clip, exactEpisode: Bool = false,
+    panel: DetailPanel? = nil, episodes: [Clip] = []
+  ) {
+    self.client = client
+    self.library = library
+    self.clip = clip
+    self.exactEpisode = exactEpisode
+    _panel = State(initialValue: panel)
+    _episodes = State(initialValue: episodes)
+  }
+
+  private var activePanel: DetailPanel {
+    panel ?? (clip.series.isEmpty ? .playback : .episodes)
+  }
+
+  private var watchMenu: some View {
+    Menu {
+      ForEach(["item", "season", "before", "series"], id: \.self) { scope in
+        Menu(["item": "当前条目", "season": "本季", "before": "之前的集", "series": "整部作品"][scope] ?? "") {
+          Button("已看") { mark(scope, true) }
+          Button("未看") { mark(scope, false) }
+        }
+      }
+    } label: {
+      Label("观看状态", systemImage: "checkmark.circle")
+    }.menuIndicator(.hidden)
+  }
+
+  private var playbackOptions: some View {
+    VStack(alignment: .leading, spacing: 14) {
+      Text("播放设置").font(.title2.bold())
+      Text(item.technical).foregroundStyle(.secondary)
+      Text(URL(fileURLWithPath: item.path).lastPathComponent).font(.caption)
+      if let entry = resume.records.first {
+        Text(entry.watched ? "已看完" : "上次看到 " + clockText(entry.position)).foregroundStyle(
+          .secondary)
+      }
+      if let entry = resume.records.first, entry.itemID != item.id,
+        let previous = episodes.first(where: { $0.id == entry.itemID && $0.playable })
+      {
+        Button("切换到上次播放的版本") { selected = previous }
+      }
+      Picker("播放方式", selection: $mode) {
+        Text("自动选择").tag("auto")
+        Text("原画直放").tag("direct")
+        Text("仅换封装").tag("remux")
+        Text("仅转音轨").tag("audio")
+      }
+      #if os(iOS)
+        watchMenu
+      #else
+        if clip.series.isEmpty { watchMenu }
+      #endif
+      Button("观看历史 · \(resume.count) 次") { history = true }
+      NavigationLink("复核深检结果") {
+        DeepReview(client: client, clip: item, mode: mode).id(item.id)
+      }
+      SourceDeletion(client: client, clip: item, episodes: episodes) { dismiss() }.id(item.id)
+    }.buttonStyle(.borderless)
+  }
+
+  private var episodeList: some View {
+    EpisodePicker(
+      client: client, episodes: episodes, current: item, selected: $selected, resume: lastPlayed
+    ) {
+      #if os(macOS)
+        watchMenu
+        DownloadButton(client: client, clip: item, episodes: episodes)
+      #endif
+    }
+  }
+
+  private var details: some View {
+    VStack(alignment: .leading, spacing: 14) {
+      if !item.summary.isEmpty { Text(item.summary).lineSpacing(5).textSelection(.enabled) }
+      if !item.detail("summary").isEmpty && item.summary != item.detail("summary") {
+        DisclosureGroup("整部简介") { Text(item.detail("summary")) }
+      }
+      ClipInfo(item: item)
+      WorkResources(client: client, clip: item)
+    }
+  }
+
+  @ViewBuilder private var cast: some View {
+    if Favorite.people(item).isEmpty && !(item.provider == "bangumi" && !item.externalID.isEmpty) {
+      Text("暂无演职员资料").foregroundStyle(.secondary)
+    } else {
+      CastStrip(store: store, item: item)
+    }
+  }
+
+  private var versions: some View {
+    VersionSelector(
+      client: client, library: library, clip: item, selected: $selected,
+      onManual: { manualVersion = $0.id })
+  }
+
+  #if os(macOS)
+    @ViewBuilder private var panels: some View {
+      ScrollView(.horizontal, showsIndicators: false) {
+        HStack(spacing: 12) {
+          ForEach(DetailPanel.allCases, id: \.self) { tab in
+            if tab != .episodes || !clip.series.isEmpty {
+              Button(tab.rawValue) { panel = tab }
+                .padding(.horizontal, 12).frame(height: 36)
+                .foregroundStyle(
+                  activePanel == tab ? AnyShapeStyle(.tint) : AnyShapeStyle(.primary)
+                )
+                .background(
+                  .primary.opacity(activePanel == tab ? 0.08 : 0), in: .rect(cornerRadius: 8)
+                )
+                .accessibilityAddTraits(activePanel == tab ? .isSelected : [])
+            }
+            if tab == .info {
+              NavigationLink("观看顺序") { WatchOrder(client: client, clip: item) }
+            }
+          }
+        }.buttonStyle(.plain).font(.headline)
+      }
+      Divider()
+      // Keep automatic version recommendation active even while browsing episodes.
+      VStack { versions }.frame(height: activePanel == .playback ? nil : 0)
+        .clipped().accessibilityHidden(activePanel != .playback)
+        .allowsHitTesting(activePanel == .playback)
+      switch activePanel {
+      case .episodes:
+        if episodes.isEmpty {
+          Text("暂无可选分集").foregroundStyle(.secondary)
+          watchMenu
+          DownloadButton(client: client, clip: item, episodes: episodes)
+        } else {
+          episodeList
+          if !item.summary.isEmpty { Text(item.summary).lineSpacing(5) }
+        }
+      case .playback:
+        DownloadButton(client: client, clip: item, episodes: episodes)
+        playbackOptions
+      case .cast: cast
+      case .info: details
+      case .extras: WorkExtras(client: client, library: library, item: item)
+      }
+    }
+  #endif
+}
+
+extension ClipDetail {
+  var body: some View {
+    ScrollViewReader { proxy in
+      ScrollView {
+        VStack(alignment: .leading, spacing: 14) {
+          DetailHero(
+            client: client, item: item, episodes: episodes,
+            position: canResume ? resume.records.first?.position : nil
+          ) { restart in
+            fromStart = restart
+            showing = true
+          }.id("detailHeader")
+          VStack(alignment: .leading, spacing: 14) {
+            if !store.message.isEmpty { Text(store.message).foregroundStyle(.secondary) }
+            if !message.isEmpty { Text(message).foregroundStyle(.secondary) }
+            if let reason = item.episodeBlock { Text(reason).foregroundStyle(.secondary) }
+            #if os(macOS)
+              panels
+            #else
+              HStack {
+                Button("版本与播放", systemImage: "square.3.layers.3d") { expanded.toggle() }
+                Spacer()
+                DownloadButton(client: client, clip: item, episodes: episodes).labelStyle(.iconOnly)
+                Button("书签", systemImage: "bookmark") { bookmarks = true }
+              }.font(.subheadline).buttonStyle(.plain)
+              versions
+              if expanded { playbackOptions }
+              if !item.summary.isEmpty { Text(item.summary).lineSpacing(5).lineLimit(3) }
+              if !episodes.isEmpty { episodeList }
+              cast
+              DisclosureGroup("作品资料") { details }
+              WorkExtras(client: client, library: library, item: item)
+            #endif
+          }.padding(.horizontal, Cinema.inset).padding(.bottom, 32)
+        }
+      }
+      #if os(iOS)
+        .onChange(of: item.id) { proxy.scrollTo("detailHeader", anchor: .top) }
+        .sheet(isPresented: $bookmarks) { BookmarkLibrary(client: client) }
+      #endif
+    }.background { Wallpaper() }
+      .tint(posterAccent ?? style.accent ?? Cinema.tint(scheme))
+      .task(id: style.posterTint ? item.thumbnail : "") {
+        posterAccent = nil
+        guard style.posterTint, item.thumbnail.hasPrefix("/images/"),
+          let url = URL(string: client.address)?.appending(path: item.artwork(width: 240))
+        else { return }
+        let cached = try? await LibraryMirror.shared?.image(client.address, path: item.thumbnail)
+        if let cached {
+          posterAccent = AppearanceSettings.posterColor(cached)
+        } else if let (data, _) = try? await URLSession.shared.data(from: url), !Task.isCancelled {
+          posterAccent = AppearanceSettings.posterColor(data)
+        }
+      }
+      #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar(.hidden, for: .tabBar)
+      #endif
+      .navigationDestination(isPresented: $showing) {
+        PlayerScreen(
+          client: client, clip: item, episodes: episodes, mode: mode, fromStart: fromStart,
+          exactVersion: manualVersion == item.id,
+          onPlaying: { played in
+            selected = played
+            lastPlayed = played
+            followingPlayback = true
+          })
+      }
+      .sheet(
+        isPresented: $history, onDismiss: { Task { await refresh() } },
+        content: { HistoryView(client: client, item: item.id) }
+      )
+      .task(id: item.id) {
+        resume = WatchReply()
+        await refresh()
+      }
+      .onChange(of: showing) { _, visible in
+        if !visible {
+          Task {
+            await refresh()
+            episodeRevision += 1
+          }
+        }
+      }
+      .task(id: episodeRevision) { await loadEpisodes() }
+  }
+
+  private func loadEpisodes() async {
+    do {
+      let result = try await EpisodeSection.load(client: client, library: library, clip: clip)
+      episodes = result.rows
+      guard !showing else { return }
+      if followingPlayback, let played = lastPlayed {
+        followingPlayback = false
+        let updated = episodes.first { $0.id == played.id } ?? played
+        lastPlayed = updated
+        selected = EpisodeSection.destination(after: updated, in: episodes)
+      } else if !opened {
+        lastPlayed = result.last
+        if !exactEpisode, manualVersion.isEmpty, let last = result.last {
+          selected = EpisodeSection.destination(after: last, in: episodes)
+        }
+      }
+      opened = true
+    } catch { if !Task.isCancelled { message = "选集加载失败" } }
+  }
+
+  func refresh() async {
+    do {
+      let anchor = item.id
+      await ProgressJournal.shared.flush(client)
+      let result = try await client.records("resume", item: anchor)
+      if !Task.isCancelled, item.id == anchor {
+        resumeID = anchor
+        resume = result
+      }
+    } catch { message = "未能读取续播进度" }
+  }
+  func mark(_ scope: String, _ watched: Bool) {
+    Task {
+      var req = WatchRequest()
+      req.action = "mark"
+      req.itemID = item.id
+      req.scope = scope
+      req.watched = watched
+      do {
+        let reply = try await client.watch(req)
+        episodeRevision += 1
+        message = "更新了 \(reply.affected) 条观看状态"
+        await refresh()
+      } catch { message = "未能更新观看状态" }
+    }
+  }
+}
