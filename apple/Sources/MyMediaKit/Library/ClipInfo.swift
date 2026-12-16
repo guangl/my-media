@@ -354,13 +354,6 @@ extension Clip {
     return URL(string: path)
   }
 
-  func management(_ client: PlaybackClient, library: String) -> URL? {
-    guard UUID(uuidString: library) != nil, UUID(uuidString: id) != nil else { return nil }
-    return URL(string: client.address)?.appending(path: "catalog").appending(queryItems: [
-      URLQueryItem(name: "library", value: library), URLQueryItem(name: "item", value: id),
-    ])
-  }
-
   static func relatedWorks(_ candidates: [Clip], excluding item: Clip) -> [Clip] {
     var seen = Set<String>()
     return Array(
@@ -387,11 +380,6 @@ struct WorkExtras: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 12) {
-      #if os(macOS)
-        if let address = item.management(client, library: library) {
-          Link("编辑元数据与重新刮削", destination: address)
-        }
-      #endif
       let photos =
         ([item.detail("still")] + item.detail("gallery").components(separatedBy: .newlines))
         .compactMap { item.detailImage($0, client: client) }

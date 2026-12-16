@@ -199,10 +199,6 @@ import Testing
   clip.series = "同系列"
   clip.title = "开篇"
   clip.playable = true
-  let library = UUID().uuidString
-  let url = try #require(clip.management(client, library: library))
-  #expect(url.path == "/media/catalog")
-  #expect(url.query == "library=" + library + "&item=" + clip.id)
   #expect(clip.detailImage("https://image.tmdb.org.bad/t/p/w500/a", client: client) == nil)
   var next = clip
   next.id = "next"
@@ -257,7 +253,6 @@ import Testing
   #expect(MediaRoute.library.hasSearchField)
   #expect(MediaRoute.collection("电影").hasSearchField)
   #expect(MediaRoute.search.hasSearchField)
-  #expect(!MediaRoute.bookmarks.hasSearchField)
   #expect(!MediaRoute.home.hasSearchField)
   #expect(!MediaRoute.smart(library: "电影", name: "高分").hasSearchField)
 }
@@ -278,7 +273,6 @@ import Testing
       NavigationStack { ClipDetail(client: client, library: clip.libraryID, clip: clip) }
         .environment(\.colorScheme, .dark).tint(Cinema.accent),
       snapshot: env["MYMEDIA_DETAIL_PROOF"])
-    try await render(shell.section(.bookmarks))
     try await render(shell.section(.personal).frame(width: 390))
     let personal = PersonalLibrary(client: client)
     let panels = PersonalLibrary.Panel.allCases
@@ -365,14 +359,6 @@ import Testing
           .environment(\.themeStore, theme)
           .defaultAppStorage(storage))
     }
-    var clip = Clip()
-    clip.id = name
-    let preferences = TrackPreferences(clip, server: client.address, defaults: storage)
-    let scope = try #require(preferences.scope)
-    storage.set("no", forKey: "track.sid." + scope)
-    try await render(WorkPlaybackSettings(scope: scope, preferences: preferences))
-    #expect(storage.string(forKey: "track.sid." + scope) == "no")
-    #expect(storage.object(forKey: "rate." + scope) == nil)
   }
 #endif
 

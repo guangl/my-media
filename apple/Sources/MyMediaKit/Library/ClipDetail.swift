@@ -104,7 +104,6 @@ struct ClipDetail: View {
   private var store: ShelfStore { ShelfStore.shared(client) }
   @State private var panel: DetailPanel?
   @State private var showTitle = false
-  @State private var bookmarks = false
   @State private var deletion = DeletionFlow()
   @State private var deletionTarget: Clip?
   @State private var resumeID = ""
@@ -133,26 +132,39 @@ struct ClipDetail: View {
     panel ?? (clip.series.isEmpty ? .playback : .episodes)
   }
 
+  @State private var marking = false
+
+  private var watched: Bool {
+    if resumeID == item.id, let record = resume.records.first { return record.watched }
+    return episodes.first(where: { $0.id == item.id })?.progress.watched ?? item.progress.watched
+  }
+
   private var watchMenu: some View {
     Menu {
-      ForEach(["item", "season", "before", "series"], id: \.self) { scope in
+      #if os(iOS)
+        let scopes = ["season", "before", "series"]
+      #else
+        let scopes = ["item", "season", "before", "series"]
+      #endif
+      ForEach(scopes, id: \.self) { scope in
         Menu(["item": "当前条目", "season": "本季", "before": "之前的集", "series": "整部作品"][scope] ?? "") {
           Button("已看") { mark(scope, true) }
           Button("未看") { mark(scope, false) }
         }
       }
     } label: {
-      Label("观看状态", systemImage: item.progress.watched ? "eye.fill" : "eye.slash")
-    }.menuIndicator(.hidden)
+      Label("标记为…", systemImage: "eye")
+    }.menuIndicator(.hidden).disabled(marking)
   }
 
   #if os(iOS)
     private var phoneActions: some View {
       HStack(spacing: 8) {
-        watchMenu
+        Button(watched ? "标为未看" : "标为已看", systemImage: watched ? "eye.fill" : "eye.slash") {
+          mark("item", !watched)
+        }.disabled(marking).accessibilityValue(item.episodeLabel)
         DownloadButton(client: client, clip: item, episodes: episodes)
         ShelfActions(client: client, item: item, episodes: episodes, compact: true, detailBar: true)
-        Button("书签", systemImage: "bookmark") { bookmarks = true }
       }.labelStyle(.iconOnly).buttonStyle(.glass).tint(.primary)
         .font(.title3).frame(maxWidth: .infinity)
     }
@@ -354,7 +366,6 @@ extension ClipDetail {
             ).panel
           }
         }
-        .sheet(isPresented: $bookmarks) { BookmarkLibrary(client: client) }
       #endif
     }.background { Wallpaper() }
       .tint(posterAccent ?? style.accent ?? Cinema.tint(scheme))
@@ -378,9 +389,7 @@ extension ClipDetail {
               Button("从头播放", systemImage: "arrow.counterclockwise") {
                 playback.begin(restart: true)
               }.disabled(!item.playable)
-              if let address = item.management(client, library: library) {
-                Link("编辑元数据与重新刮削", destination: address)
-              }
+              if !item.series.isEmpty { watchMenu }
               if let url = item.providerLink { Link("查看来源资料", destination: url) }
               NavigationLink("观看顺序") { WatchOrder(client: client, clip: item) }
               Divider()
@@ -441,10 +450,24 @@ extension ClipDetail {
     } catch { message = "未能读取续播进度" }
   }
   func mark(_ scope: String, _ watched: Bool) {
+    guard !marking else { return }
+    let target = item
+    marking = true
     Task {
+      defer { marking = false }
       do {
-        message = try await DetailPlayback.mark(item, scope: scope, watched: watched) {
+        let result = try await DetailPlayback.mark(target, scope: scope, watched: watched) {
           try await client.watch($0)
+        }
+        message = scope == "item" ? "" : result
+        if scope == "item", target.id == item.id {
+          var updated = target
+          updated.progress.watched = watched
+          playback.selected = updated
+          resumeID = ""
+          if let index = episodes.firstIndex(where: { $0.id == target.id }) {
+            episodes[index].progress.watched = watched
+          }
         }
         episodeRevision += 1
         await refresh()

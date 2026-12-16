@@ -17,7 +17,7 @@ extension PlayerScreen {
               }
             }.buttonStyle(.borderless)
           }
-          bookmarkOptions
+          segmentOptions
           Section("当前播放") {
             Text(clip.display)
             Text(clip.technical)
@@ -289,5 +289,65 @@ struct SessionTrack {
     if let match = tracks.first(where: { $0.1 == label }) { return match.0 }
     guard let language = TrackPreferences.language(label) else { return nil }
     return tracks.first { TrackPreferences.language($0.1) == language }?.0
+  }
+}
+
+struct PlaybackPoint {
+  var itemID = ""
+  var title = ""
+  var start = 0.0
+  var end = 0.0
+}
+
+struct SegmentLoop {
+  private(set) var start: Double?
+  private(set) var end: Double?
+
+  mutating func begin(_ seconds: Double) {
+    guard seconds.isFinite, seconds >= 0 else { return }
+    start = seconds
+    end = nil
+  }
+
+  mutating func finish(_ seconds: Double) {
+    guard let start, seconds.isFinite, seconds >= start + 0.5 else { return }
+    end = seconds
+  }
+
+  func rewind(at position: Double, ended: Bool) -> Double? {
+    guard let end, ended || position >= end else { return nil }
+    return start
+  }
+}
+
+extension PlayerScreen {
+  var segmentOptions: some View {
+    Section("片段循环") {
+      let model = player
+      HStack {
+        Button("设为 A 点") { model.loop.begin(model.current) }
+        Button("设为 B 点") {
+          model.loop.finish(model.current)
+          model.endPreload()
+          if let start = model.loop.start { model.seek(start) }
+        }.disabled(model.loop.start.map { model.current < $0 + 0.5 } ?? true)
+        Button("清除") { model.loop = SegmentLoop() }.disabled(model.loop.start == nil)
+      }.buttonStyle(.borderless)
+      if let start = model.loop.start {
+        Text("A " + clockText(start) + "　B " + (model.loop.end.map(clockText) ?? "待设置"))
+          .monospacedDigit()
+      }
+    }
+  }
+}
+
+extension PlayerModel {
+  func seekToPoint(_ mark: PlaybackPoint) {
+    loop = SegmentLoop()
+    if mark.end > mark.start {
+      loop.begin(mark.start)
+      loop.finish(mark.end)
+    }
+    seek(mark.start)
   }
 }

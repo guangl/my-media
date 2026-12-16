@@ -62,7 +62,7 @@ extension PlayerScreen {
 
   private func applyInitialMark(_ model: PlayerModel) {
     if let mark = initialMark, mark.itemID == clip.id, model.info != nil {
-      model.seekToBookmark(mark)
+      model.seekToPoint(mark)
     }
   }
 

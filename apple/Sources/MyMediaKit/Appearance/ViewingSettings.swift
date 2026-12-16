@@ -260,7 +260,7 @@ struct ViewingSettings: View {
   }
 
   @ViewBuilder private var tracks: some View {
-    LanguageOptions(preferences: nil)
+    LanguageOptions()
     Section("字幕外观") {
       CaptionLabel(text: "精彩画面 · 字幕預覽").frame(maxWidth: .infinity).background(.gray)
       Stepper("字号 \(Int(size))", value: $size, in: 12...48)
@@ -279,67 +279,12 @@ struct ViewingSettings: View {
   }
 }
 
-private func ratePicker(_ label: String, _ value: Binding<Double>, inherited: Bool = false)
+private func ratePicker(_ label: String, _ value: Binding<Double>)
   -> some View
 {
   Picker(label, selection: value) {
-    if inherited { Text("跟随全局").tag(0.0) }
     ForEach([0.5, 0.75, 1, 1.25, 1.5, 1.75, 2], id: \.self) { speed in
       Text(speed.formatted() + "×").tag(speed)
-    }
-  }
-}
-
-struct WorkPlaybackSettings: View {
-  let preferences: TrackPreferences
-  @Environment(\.dismiss) private var dismiss
-  @AppStorage private var rate: Double
-  @AppStorage private var audio: String
-  @AppStorage private var subtitle: String
-  @AppStorage private var intro: String
-  @AppStorage private var ending: String
-
-  init(scope: String, preferences: TrackPreferences) {
-    self.preferences = preferences
-    _rate = AppStorage(wrappedValue: 0, "rate." + scope, store: preferences.defaults)
-    _audio = AppStorage(wrappedValue: "", "track.aid." + scope, store: preferences.defaults)
-    _subtitle = AppStorage(wrappedValue: "", "track.sid." + scope, store: preferences.defaults)
-    _intro = AppStorage(wrappedValue: "", "skip.op." + scope, store: preferences.defaults)
-    _ending = AppStorage(wrappedValue: "", "skip.ed." + scope, store: preferences.defaults)
-  }
-
-  var body: some View {
-    NavigationStack {
-      Form {
-        ratePicker("倍速", $rate, inherited: true)
-        language("音轨", $audio)
-        language("字幕", $subtitle)
-        rule("片头", $intro)
-        rule("片尾", $ending)
-        Button("恢复全局默认") {
-          rate = 0
-          audio = ""
-          subtitle = ""
-          intro = ""
-          ending = ""
-        }
-      }.formStyle(.grouped).navigationTitle("作品播放偏好")
-        .toolbar { Button("完成") { dismiss() } }
-    }.frame(minWidth: 300, minHeight: 380)
-  }
-
-  private func language(_ name: String, _ value: Binding<String>) -> some View {
-    Picker(name, selection: value) {
-      Text("跟随全局").tag("")
-      ForEach(["中文", "粤语", "日语", "英语", "韩语"], id: \.self) { Text($0) }
-      Text("关闭").tag("no")
-    }
-  }
-
-  private func rule(_ name: String, _ value: Binding<String>) -> some View {
-    Picker(name, selection: value) {
-      Text("跟随全局").tag("")
-      ForEach(SkipRule.allCases, id: \.self) { Text($0.rawValue).tag($0.rawValue) }
     }
   }
 }

@@ -67,6 +67,22 @@ private func episodeRows() -> [Clip] {
   #expect(EpisodeSection.target(in: rows, from: "", offset: 1) == nil)
 }
 
+@Test @MainActor func singleEpisodeMarkTargetsOnlyTheSelectedItem() async throws {
+  let item = episodeRows()[1]
+  for watched in [true, false] {
+    var calls = 0
+    _ = try await DetailPlayback.mark(item, scope: "item", watched: watched) { request in
+      calls += 1
+      #expect(request.action == "mark")
+      #expect(request.itemID == item.id)
+      #expect(request.scope == "item")
+      #expect(request.watched == watched)
+      return WatchReply.with { $0.affected = 1 }
+    }
+    #expect(calls == 1)
+  }
+}
+
 @Test @MainActor func seasonMarkSendsSelectedEpisodeAndPropagatesErrors() async throws {
   let item = episodeRows()[1]
   let message = try await DetailPlayback.mark(item, scope: "season", watched: true) { request in

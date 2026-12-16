@@ -40,7 +40,7 @@ import Testing
   #expect(selection.removal == nil)
 }
 
-@Test @MainActor func historyRewindsOnceWhileBookmarksPreserveExactLoopBounds() {
+@Test @MainActor func historyRewindsOnceWhileSegmentsPreserveExactLoopBounds() {
   let row = Mymedia_V1_Viewing.with {
     $0.itemID = "episode-4"
     $0.title = "潮汐来信"
@@ -51,18 +51,14 @@ import Testing
   #expect(resume.start == 24.5)
   #expect(row.resumeMark(back: 90).start == 0)
   #expect(row.resumeMark(back: -1).start == 34.5)
-  let mark = VideoMark.with {
-    $0.itemID = row.itemID
-    $0.start = row.position
-    $0.end = 42.5
-  }
+  let mark = PlaybackPoint(itemID: row.itemID, start: row.position, end: 42.5)
   let client = PlaybackClient(address: "file:///offline")
   let model = PlayerModel(client: client, downloads: nil)
   model.info = SessionInfo.with { $0.duration = 60 }
-  model.seekToBookmark(mark)
+  model.seekToPoint(mark)
   #expect(model.current == 34.5)
   #expect(model.loop.start == 34.5 && model.loop.end == 42.5)
-  model.seekToBookmark(resume)
+  model.seekToPoint(resume)
   #expect(model.current == 24.5)
   #expect(model.loop.start == nil && model.loop.end == nil)
 }
@@ -107,7 +103,7 @@ import Testing
     try await render(NavigationStack { browser.environment(\.cinemaStyle, detailStyle) })
   }
 
-  @Test @MainActor func historyAndBookmarkDestinationsRenderWithoutServer() async throws {
+  @Test @MainActor func historyDestinationsRenderWithoutServer() async throws {
     let client = PlaybackClient(address: "file:///offline-" + UUID().uuidString)
     let row = Mymedia_V1_Viewing.with {
       $0.itemID = UUID().uuidString
@@ -130,20 +126,7 @@ import Testing
       })
     try await render(HistoryView(client: client, embedded: true))
     try await render(HistoryPlayback(client: client, record: row))
-    let mark = VideoMark.with {
-      $0.itemID = row.itemID
-      $0.id = UUID().uuidString
-      $0.title = row.title
-      $0.start = 30
-      $0.note = "开场"
-    }
-    let journal = BookmarkJournal.shared
-    defer {
-      UserDefaults.standard.removeObject(forKey: "MyMedia.bookmarks.cache." + client.address)
-    }
-    journal.cache([mark], address: client.address, item: "")
-    try await render(BookmarkLibrary(client: client, embedded: true))
-    #expect(journal.cached(client.address, item: "") == [mark])
+    let mark = row.resumeMark(back: 0)
     try await render(RecordedPlayback(client: client, mark: mark))
   }
 #endif

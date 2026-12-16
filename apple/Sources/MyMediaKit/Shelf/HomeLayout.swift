@@ -277,7 +277,7 @@ struct HomeTile: View {
 struct DirectPlayback: View {
   let client: PlaybackClient
   let clip: Clip
-  var initialMark: VideoMark?
+  var initialMark: PlaybackPoint?
   @State private var episodes: [Clip] = []
 
   var body: some View {

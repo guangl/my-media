@@ -93,7 +93,6 @@ public struct MediaHome: View {
             Button("刷新", systemImage: "arrow.clockwise", action: reconnect)
             Button("离线片库", systemImage: "internaldrive") { panel = .cached(.shared) }
             Button("本机下载", systemImage: "arrow.down.circle") { panel = .downloads(.shared) }
-            Button("所有书签", systemImage: "bookmark") { panel = .bookmarks }
             Button("观看历史", systemImage: "clock.arrow.circlepath") { panel = .history }
           }
         }
@@ -159,12 +158,11 @@ struct EmptyLibrary: View {
 enum LibraryPanel: Identifiable {
   case cached(LibraryMirror?)
   case downloads(DownloadStore?)
-  case bookmarks, history
+  case history
   var id: String {
     switch self {
     case .cached: "cached"
     case .downloads: "downloads"
-    case .bookmarks: "bookmarks"
     case .history: "history"
     }
   }
@@ -183,7 +181,6 @@ enum LibraryPanel: Identifiable {
       } else {
         Text("无法打开下载目录")
       }
-    case .bookmarks: BookmarkLibrary(client: client)
     case .history: HistoryView(client: client)
     }
   }

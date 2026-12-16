@@ -84,39 +84,6 @@ private func offlineEpisode(_ number: Int) -> Clip {
   #expect(marks.value(address, item: "1") == nil)
 }
 
-@Test @MainActor func duplicateBookmarkPreservesNewerEdits() async throws {
-  let client = PlaybackClient(address: "file:///offline-" + UUID().uuidString)
-  let store = BookmarkStore()
-  let request = WatchRequest.with {
-    $0.action = "saveBookmark"
-    $0.bookmark.id = UUID().uuidString
-    $0.bookmark.revision = 4
-    $0.bookmark.itemID = "one"
-    $0.bookmark.title = "片段"
-    $0.bookmark.note = "重要"
-  }
-  let journal = BookmarkJournal.shared
-  defer {
-    for change in journal.changes(client.address) {
-      journal.discard(change.bookmark.id, address: client.address)
-    }
-  }
-  try journal.record(request, address: client.address)
-  await store.saveAsNew(request, client: client)
-  let copy = try #require(store.pending.first?.bookmark)
-  #expect(copy.id != request.bookmark.id && copy.revision == 0)
-  #expect(copy.note == request.bookmark.note)
-  await store.saveAsNew(request, client: client)
-  #expect(store.error.contains("同步或已变更"))
-  #expect(journal.changes(client.address).count == 1)
-  #if os(macOS)
-    store.next = "cursor"
-    try await render(BookmarkLibrary(client: client, store: store))
-  #endif
-  await store.discardBookmark(copy.id, client: client).value
-  #expect(store.pending.isEmpty && store.rows.isEmpty)
-}
-
 @Test @MainActor func downloadFailureClassifiesConnectTransport() {
   #expect(DownloadStore.transient(ConnectError(code: .unavailable, message: nil)))
   #expect(!DownloadStore.transient(ConnectError(code: .invalidArgument, message: nil)))

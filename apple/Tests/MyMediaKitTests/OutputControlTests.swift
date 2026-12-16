@@ -111,7 +111,7 @@
         LocalOutputControls(player: model)
       }.defaultAppStorage(defaults))
     try await render(
-      Form { LanguageOptions(preferences: model.trackPreferences) }.defaultAppStorage(defaults))
+      Form { LanguageOptions() }.defaultAppStorage(defaults))
     let screen = PlayerScreen(client: client, clip: clip, episodes: [], mode: "auto", model: model)
     let visible = try captionBitmap(screen.captions, defaults: defaults)
     model.current = 3
@@ -197,13 +197,13 @@
     for value in ["1::2", "60:61", "-1", "1:2:3:4", "nan", "inf", "1.5:30", ""] {
       #expect(!model.jump(to: value) && model.current == 3.2)
     }
-    var mark = VideoMark()
+    var mark = PlaybackPoint()
     mark.start = 30
     mark.end = 55
-    model.seekToBookmark(mark)
+    model.seekToPoint(mark)
     #expect(model.loop.end == 55 && model.current == 30)
     mark.end = 0
-    model.seekToBookmark(mark)
+    model.seekToPoint(mark)
     #expect(model.loop.start == nil && model.current == 30)
     model.audioDelay = 500
     model.subtitleDelay = -500
@@ -213,8 +213,6 @@
     model.info = nil
     model.resetBuffer(limit: 320, cache: "hybrid")
     #expect(model.limit == 320 && model.cache == "hybrid" && model.nextID.isEmpty)
-    model.marks.error = "离线"
-    try await render(BookmarkEditor(mark: mark, client: client, item: "demo", store: model.marks))
     model.info = info
     model.track("sid", value: info.sidecarKey(0))
     let screen = PlayerScreen(
@@ -288,10 +286,10 @@
       revision: 1, duration: 120,
       segments: [.init(kind: "recap", start: 0, end: 12, action: "manual")])
     model.subtitleDelay = 500
-    model.playbackTestMark(clip.id)
+    let point = PlaybackPoint(itemID: clip.id, start: 4)
     let screen = PlayerScreen(
       client: client, clip: clip, episodes: [clip], mode: "auto", model: model,
-      initialMark: model.marks.rows.first)
+      initialMark: point)
     try await render(screen.options)
     try await render(screen)
     #expect(model.current == 4 && model.paused)
@@ -299,18 +297,6 @@
     model.close()
   }
 
-  extension PlayerModel {
-    fileprivate func playbackTestMark(_ item: String) {
-      var mark = VideoMark()
-      mark.id = UUID().uuidString
-      mark.itemID = item
-      mark.start = 4
-      mark.note = "测试备注"
-      marks.rows = [mark]
-      marks.error = "离线测试"
-      marks.next = "next"
-    }
-  }
 #endif
 
 #if os(macOS)

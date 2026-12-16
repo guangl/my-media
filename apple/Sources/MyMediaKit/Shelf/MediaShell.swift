@@ -53,7 +53,6 @@ enum MediaRoute: Hashable {
   case home, library, personal, favorites, downloads, history, search, settings
   case collection(String)
   case playlist(String)
-  case bookmarks
   case smart(library: String, name: String)
 
   var hasSearchField: Bool {
@@ -179,7 +178,6 @@ public struct MediaShell: View {
         while !Task.isCancelled {
           let replaying = !ProgressJournal.shared.pending(client.address).isEmpty
           await ProgressJournal.shared.flush(client)
-          await BookmarkJournal.shared.flush(client)
           await OfflineMarks.shared.flush(client)
           if !store.pending.isEmpty { await store.sync() }
           if ContinuousClock.now >= nextRefresh || replaying {
@@ -218,7 +216,7 @@ extension MediaShell {
       }
     case .collection(let id): MediaHome(address: client.address, initialLibrary: id)
     case .playlist(let id): NavigationStack { PlaylistView(store: store, id: id) }
-    case .personal, .favorites, .downloads, .history, .settings, .bookmarks: personalSection(target)
+    case .personal, .favorites, .downloads, .history, .settings: personalSection(target)
     }
   }
 
@@ -234,7 +232,6 @@ extension MediaShell {
       }
     case .history: HistoryView(client: client, embedded: true)
     case .settings: ConnectionView().navigationTitle("连接与扫描")
-    case .bookmarks: BookmarkLibrary(client: client, embedded: true)
     default: EmptyView()
     }
   }
@@ -295,7 +292,6 @@ extension MediaShell {
             }
           }
           if visible.isEmpty { collections }
-          entry(.bookmarks, "我的书签", "bookmark")
           Button {
             editing = true
           } label: {

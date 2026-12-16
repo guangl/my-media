@@ -83,7 +83,7 @@ import Testing
     let client = PlaybackClient(address: "file:///offline-" + UUID().uuidString)
     let mirror = try LibraryMirror(directory: root.appending(path: "catalog"))
     let downloads = try DownloadStore(directory: root.appending(path: "video"))
-    let panels: [LibraryPanel] = [.cached(mirror), .downloads(downloads), .bookmarks, .history]
+    let panels: [LibraryPanel] = [.cached(mirror), .downloads(downloads), .history]
     #expect(Set(panels.map(\.id)).count == panels.count)
     for panel in panels { try await render(panel.content(client)) }
     try await render(

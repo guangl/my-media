@@ -72,7 +72,7 @@ Rust 服务从 [main.rs](server/app/src/main.rs) 启动。每个业务模块以�
 | 跨集音视频分析 | [队列](server/app/src/segments/analysis.rs)、[入队](server/app/src/segments/enqueue.sql)、[领取](server/app/src/segments/claim.sql)、[指纹](server/app/src/segments/fingerprint.rs)、[对齐测试](server/app/src/segments/tests.rs) |
 | Apple 影视界面 | [首页与导航](apple/Sources/MyMediaKit/Shelf/MediaShell.swift)、[iPhone 我的](apple/Sources/MyMediaKit/Shelf/PersonalLibrary.swift)、[观看设置](apple/Sources/MyMediaKit/Appearance/ViewingSettings.swift)、[快速选集](apple/Sources/MyMediaKit/Library/QuickEpisodes.swift)、[界面测试](apple/Tests/MyMediaKitTests/CinemaTests.swift) |
 | 影视浏览与离线 | [媒体库分页](apple/Sources/MyMediaKit/Library/CatalogPages.swift)、[详情](apple/Sources/MyMediaKit/Library/ClipDetail.swift)、[详情头图](apple/Sources/MyMediaKit/Library/DetailHero.swift)、[收藏](apple/Sources/MyMediaKit/Shelf/FavoriteLibrary.swift)、[播放列表](apple/Sources/MyMediaKit/Shelf/PlaylistLibrary.swift)、[浏览测试](apple/Tests/MyMediaKitTests/CatalogPresentationTests.swift)、[下载测试](apple/Tests/MyMediaKitTests/DownloadSelectionTests.swift) |
-| 影视交互测试 | [首页和收藏](apple/Tests/MyMediaKitTests/ShelfInteractionTests.swift)、[影视库](apple/Tests/MyMediaKitTests/CatalogInteractionTests.swift)、[详情和版本](apple/Tests/MyMediaKitTests/DetailInteractionTests.swift)、[离线队列和书签](apple/Tests/MyMediaKitTests/OfflineInteractionTests.swift)、[播放器](apple/Tests/MyMediaKitTests/PlayerInteractionTests.swift) |
+| 影视交互测试 | [首页和收藏](apple/Tests/MyMediaKitTests/ShelfInteractionTests.swift)、[影视库](apple/Tests/MyMediaKitTests/CatalogInteractionTests.swift)、[详情和版本](apple/Tests/MyMediaKitTests/DetailInteractionTests.swift)、[离线队列](apple/Tests/MyMediaKitTests/OfflineInteractionTests.swift)、[播放器](apple/Tests/MyMediaKitTests/PlayerInteractionTests.swift) |
 | 影视播放控制 | [播放会话](apple/Sources/MyMediaKit/Playback/PlayerSession.swift)、[Mac 控件](apple/Sources/MyMediaKit/Playback/MacPlayerControls.swift)、[iPhone 控件](apple/Sources/MyMediaKit/Playback/PhonePlayerControls.swift)、[会话测试](apple/Tests/MyMediaKitTests/PlayerSessionTests.swift) |
 | Apple 播放工具 | [跳过策略](apple/Sources/MyMediaKit/Playback/EpisodeSkips.swift)、[跳过测试](apple/Tests/MyMediaKitTests/SkipTests.swift)、[选轨](apple/Sources/MyMediaKit/Playback/TrackSelection.swift)、[在线外挂](apple/Sources/MyMediaKit/Playback/OnlineCaptions.swift) |
 | 电影合集 | [来源](server/app/src/metadata/source/collection.rs)、[归组与排序](server/app/src/catalog/collections)、[Apple 合集](apple/Sources/MyMediaKit/MovieSets)、[验证记录](docs/M4合集.md)、[管理页](web/src/features/collections)、[集成测试](tests/movie_sets.py) |
@@ -89,7 +89,7 @@ Web 的 [routes](web/src/routes) 负责路由和 URL 参数，页面组件、辅
 
 Mac 通过 [MacWelcome](apple/Sources/MyMediaKit/Status/MacWelcome.swift) 连接服务器。[MediaShell](apple/Sources/MyMediaKit/Shelf/MediaShell.swift) 管理导航，[CinemaHero](apple/Sources/MyMediaKit/Shelf/CinemaHero.swift) 绘制首页和详情页主图。
 
-Apple 端的 [ConnectionView](apple/Sources/MyMediaKit/Status/ConnectionView.swift) 负责连接界面。[MyMediaKit](apple/Sources/MyMediaKit) 中的 `Library/`、`Status/` 和 `Tasks/` 分别存放媒体库模型、服务状态与客户端、扫描任务模型。播放器位于 `Playback/`。从 [BookmarkLibrary](apple/Sources/MyMediaKit/Library/BookmarkLibrary.swift) 打开书签，播放时在 [Bookmarks](apple/Sources/MyMediaKit/Playback/Bookmarks.swift) 设置循环和标记。[BookmarkJournal](apple/Sources/MyMediaKit/Playback/BookmarkJournal.swift) 负责离线补交。
+Apple 端的 [ConnectionView](apple/Sources/MyMediaKit/Status/ConnectionView.swift) 负责连接界面。[MyMediaKit](apple/Sources/MyMediaKit) 中的 `Library/`、`Status/` 和 `Tasks/` 分别存放媒体库模型、服务状态与客户端、扫描任务模型。播放器位于 `Playback/`。观看历史续播和 A–B 循环使用 [PlaybackOptions](apple/Sources/MyMediaKit/Playback/PlaybackOptions.swift) 中的播放位置和循环区间。
 
 ### Mac 本地预览
 
@@ -103,7 +103,7 @@ Apple 端的 [ConnectionView](apple/Sources/MyMediaKit/Status/ConnectionView.swi
 | M2 · 实机待验收 | 自动增量入库、识别与刮削，支持人工纠错及目录离线保护 |
 | M3 · 实机待验收 | 三种播放路径、观看历史和断线补交，两台目标设备已验证短片双向续播 |
 | M4 | 海报墙、搜索、追番、缺集检查、电影合集和自定义片单 |
-| M5 | 验证高规格音画、字幕、跳过片头片尾、书签与 A-B 循环 |
+| M5 | 验证高规格音画、字幕、跳过片头片尾与 A-B 循环 |
 | M6 | 离线下载、缓存浏览、重连同步和冲突处理 |
 | M7 | 文件整理、完整性检查与经确认的清理 |
 | M8 | 运行诊断、版本检查、性能回归与首版验收 |

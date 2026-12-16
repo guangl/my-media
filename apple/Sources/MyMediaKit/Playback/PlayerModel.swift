@@ -10,7 +10,6 @@ final class PlayerModel {
   let downloads: DownloadStore?
   var reviewAt: Double?
   var offline: OfflinePlayback?
-  let marks = BookmarkStore()
   var loop = SegmentLoop()
   var skips = SkipState()
   var undoPosition: Double?

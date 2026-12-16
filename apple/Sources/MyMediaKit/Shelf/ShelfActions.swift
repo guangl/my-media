@@ -37,7 +37,6 @@ struct ShelfActions: View {
   var compact = false
   var detailBar = false
   @State private var adding = false
-  @State private var preferencesOpen = false
   @State private var selected = [String]()
   @State private var workFavorite = false
   private var store: ShelfStore { ShelfStore.shared(client) }
@@ -73,8 +72,6 @@ struct ShelfActions: View {
     }
     if !compact { CreditLinks(store: store, item: item) }
     Menu {
-      Button("作品播放偏好", systemImage: "slider.horizontal.3") { preferencesOpen = true }
-      Divider()
       Section("加入播放列表") {
         Button("当前版本") { add([item]) }
         if !item.episode.isEmpty && episodes.count > 1 {
@@ -84,19 +81,13 @@ struct ShelfActions: View {
       }
     } label: {
       if detailBar {
-        Label("加入播放列表与播放偏好", systemImage: "text.badge.plus")
+        Label("加入播放列表", systemImage: "text.badge.plus")
       } else if compact {
-        CinemaCircle(title: "更多", icon: "ellipsis")
+        CinemaCircle(title: "加入播放列表", icon: "text.badge.plus")
       } else {
-        Text("更多")
+        Text("加入播放列表")
       }
     }.menuStyle(.button).menuIndicator(.hidden)
-      .sheet(isPresented: $preferencesOpen) {
-        let preferences = TrackPreferences(item, server: client.address)
-        if let scope = preferences.scope {
-          WorkPlaybackSettings(scope: scope, preferences: preferences)
-        }
-      }
       .sheet(isPresented: $adding) { PlaylistDestination(store: store, items: selected) }
     if !compact && !store.message.isEmpty { Text(store.message).foregroundStyle(.secondary) }
   }

@@ -124,8 +124,6 @@ extension PlayerScreen {
         #if os(iOS)
           PlayerRoutePicker().frame(width: 44, height: 44)
         #endif
-        Button("添加书签", systemImage: "bookmark") { addBookmark(player) }
-          .disabled(player.marks.saving).frame(width: 44, height: 44)
       }.playerGlass()
     }
   }
@@ -140,7 +138,6 @@ extension PlayerScreen {
         ZStack(alignment: .leading) {
           Capsule().fill(.white.opacity(0.42)).frame(height: dragging ? 9 : 6)
           Capsule().fill(.white).frame(width: progress, height: dragging ? 9 : 6)
-          markers(duration: duration).frame(height: 7)
           if dragging { Circle().fill(.white).frame(width: 15, height: 15).offset(x: progress - 7.5) }
         }.frame(height: 44).contentShape(Rectangle())
           .gesture(DragGesture(minimumDistance: 0)
@@ -193,14 +190,6 @@ extension PlayerScreen {
         }
       }
       Section {
-        Button("添加书签", systemImage: "bookmark") { addBookmark(player) }
-          .disabled(player.marks.saving)
-        Menu("我的书签", systemImage: "bookmark.square") {
-          ForEach(player.marks.rows, id: \.id) { mark in
-            Button(Self.playbackTime(mark.start) + " " + mark.name) { player.seekToBookmark(mark) }
-          }
-          Button("管理书签与片段") { settings = true }
-        }
         Menu(sleep.map { "暂停于 " + $0.formatted(date: .omitted, time: .shortened) } ?? "定时关闭",
           systemImage: "timer"
         ) {

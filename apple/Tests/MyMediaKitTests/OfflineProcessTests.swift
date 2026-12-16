@@ -182,16 +182,6 @@ import Testing
       await shelf.change("favorite", favorite: .work(first))
       await shelf.change("save", list: list)
       #expect(shelf.pending.count == 2)
-      let marks = BookmarkJournal(storage: defaults)
-      var request = WatchRequest()
-      request.action = "saveBookmark"
-      request.bookmark.id = UUID().uuidString.lowercased()
-      request.bookmark.itemID = first.id
-      request.bookmark.start = 1
-      request.bookmark.name = "断网书签"
-      try marks.record(request, address: server)
-      await marks.flush(client)
-      #expect(marks.pending(server).count == 1)
     }
 
     func reconnect() async throws {
@@ -215,11 +205,6 @@ import Testing
       UserDefaults.standard.removeObject(forKey: "MyMedia.pending." + server)
       let resume = try await client.records("resume", item: ids[0])
       #expect(abs((resume.records.first?.position ?? 0) - position) < 0.01)
-      let marks = BookmarkJournal(storage: defaults)
-      let request = try #require(marks.changes(server).first)
-      await marks.flush(client)
-      #expect(marks.pending(server).isEmpty)
-      #expect(try await client.watch(request).affected == 0)
       let shelf = ShelfStore(client: client, storage: defaults)
       #expect(shelf.pending.map(\.action) == ["favorite", "save"])
       await shelf.sync()
@@ -286,7 +271,7 @@ import Testing
       let host = NSHostingView(rootView: screen)
       let keys = [
         "MyMedia.shelf." + server, "MyMedia.shelf." + server + ".queue",
-        "MyMedia.bookmarks.cache." + server, "MyMedia.pending." + server,
+        "MyMedia.pending." + server,
       ]
       let previous = keys.map { UserDefaults.standard.object(forKey: $0) }
       defer {

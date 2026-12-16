@@ -246,10 +246,7 @@
     clip.workKey = UUID().uuidString
     clip.season = "1"
     clip.episode = "2"
-    let mark = VideoMark.with {
-      $0.itemID = clip.id
-      $0.start = 70
-    }
+    let mark = PlaybackPoint(itemID: clip.id, start: 70)
     try await render(
       NavigationStack { DirectPlayback(client: client, clip: clip, initialMark: mark) })
     try await render(DirectPlayback(client: client, clip: fixtureClip()))

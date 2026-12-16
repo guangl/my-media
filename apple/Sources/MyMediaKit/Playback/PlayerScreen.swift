@@ -11,7 +11,7 @@ struct PlayerScreen: View {
   let mode: String
   let playlistID: String
   let movieSet: Bool
-  let initialMark: VideoMark?
+  let initialMark: PlaybackPoint?
   let exactVersion: Bool
   let onPlaying: ((Clip) -> Void)?
   @Environment(\.dismiss) var dismiss
@@ -59,7 +59,7 @@ struct PlayerScreen: View {
 
   init(
     client: PlaybackClient, clip: Clip, episodes: [Clip], mode: String, model: PlayerModel? = nil,
-    initialMark: VideoMark? = nil, fromStart: Bool = false, playlistID: String = "",
+    initialMark: PlaybackPoint? = nil, fromStart: Bool = false, playlistID: String = "",
     playMode: String = "next", movieSet: Bool = false, exactVersion: Bool = false,
     onPlaying: ((Clip) -> Void)? = nil
   ) {
@@ -158,7 +158,6 @@ struct PlayerScreen: View {
       Button("好", role: .cancel) {}
     }
     .task(id: revision) { await run(player) }
-    .task(id: revision) { await player.marks.load(client, item: clip.id) }
     .onDisappear { player.close() }
     #if os(iOS)
       .onReceive(
@@ -279,7 +278,7 @@ extension PlayerScreen {
           if let destination = scrub.edit(active, current: player.current) {
             player.seek(destination)
           }
-        }.accessibilityLabel("播放进度").overlay { markers(duration: info.duration) }
+        }.accessibilityLabel("播放进度")
         Text("−" + Self.playbackTime(info.duration - scrub.position(current: player.current)))
       }.font(.caption.monospacedDigit())
         .task(id: dragging ? Int(scrub.target) : -1) {

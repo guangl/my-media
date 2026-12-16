@@ -5,7 +5,7 @@ import SwiftUI
     case diagnostics = "播放诊断"
     case picture = "画面调整"
     case details = "影片资料"
-    case bookmarks = "我的书签"
+    case segment = "片段循环"
   }
 
   extension PlayerScreen {
@@ -116,7 +116,7 @@ import SwiftUI
             }
           }
         }
-        panelButton(.bookmarks, "bookmark")
+        panelButton(.segment, "repeat")
         if info.hasSubtitles {
           Menu("字幕", systemImage: "captions.bubble") {
             trackPicker(info, "subtitle", "字幕", "sid").pickerStyle(.inline)
@@ -173,7 +173,7 @@ import SwiftUI
           Form {
             switch target {
             case .picture: PictureControls(settings: $picture, player: player)
-            case .bookmarks: bookmarkOptions
+            case .segment: segmentOptions
             case .details:
               Text(clip.display)
               Text(clip.technical)

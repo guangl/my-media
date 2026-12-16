@@ -1,10 +1,14 @@
+import Foundation
+import Testing
+
+@testable import MyMediaKit
+
 #if os(macOS)
   import AVKit
   import SwiftUI
-  import Testing
+#endif
 
-  @testable import MyMediaKit
-
+#if os(macOS)
   @Test @MainActor func videoToolboxSDRAndHighBitDepthFramesUseMatchingPixelWidths() {
     for format in ["nv12", "yuv420p"] {
       #expect(!MPV.needsWidePixels(format: format, transfer: "bt.1886"))
@@ -156,7 +160,7 @@
     model.resetTitle()
     #expect(!model.ended && model.image == nil)
     model.switchingAudio = true
-    for panel in [PlaybackPanel.bookmarks, .picture, .details, .diagnostics] {
+    for panel in [PlaybackPanel.segment, .picture, .details, .diagnostics] {
       try await render(screen.desktopControls(info, showing: panel))
     }
     try await render(screen.shortcutEditor)
@@ -164,5 +168,67 @@
     try await render(screen.phonePanel(info))
     model.info = nil
     model.close()
+  }
+#endif
+
+@Test func segmentLoopRequiresOrderedFiniteBounds() {
+  var segment = SegmentLoop()
+  segment.begin(.nan)
+  segment.finish(30)
+  #expect(segment.start == nil)
+  segment.begin(2)
+  segment.finish(2.2)
+  #expect(segment.end == nil)
+  segment.finish(6)
+  #expect(segment.rewind(at: 5.9, ended: false) == nil)
+  #expect(segment.rewind(at: 6, ended: false) == 2)
+  #expect(segment.rewind(at: 5.9, ended: true) == 2)
+  segment.begin(8)
+  #expect(segment.rewind(at: 12, ended: false) == nil)
+}
+
+#if os(macOS)
+  @Test(.enabled(if: ProcessInfo.processInfo.environment["MYMEDIA_BLACK_CLIP"] != nil))
+  @MainActor func replaySegmentAtDoubleSpeed() async throws {
+    let path = try #require(ProcessInfo.processInfo.environment["MYMEDIA_BLACK_CLIP"])
+    let mpv = try #require(MPV(muted: true))
+    let model = PlayerModel(client: PlaybackClient(address: "file:///invalid"), downloads: nil)
+    let start = ContinuousClock.now
+    model.mpv = mpv
+    var info = SessionInfo()
+    info.duration = 15
+    model.info = info
+    try mpv.load(URL(fileURLWithPath: path), start: 0)
+
+    func awaitPosition(_ range: Range<Double>) async throws {
+      for _ in 0..<150 {
+        model.draw()
+        if model.image != nil, range.contains(mpv.number("time-pos")) { return }
+        try await Task.sleep(for: .milliseconds(20))
+      }
+      throw URLError(.timedOut)
+    }
+
+    try await awaitPosition(0..<3)
+    model.setRate(2)
+    model.pause(false)
+    var mark = PlaybackPoint()
+    mark.start = 5
+    mark.end = 6
+    model.seekToPoint(mark)
+    #expect(mpv.number("speed") == 2)
+    // Advance the model clock only at B. No server or progress journal is needed.
+    for round in 1...2 {
+      try await awaitPosition(5..<6)
+      try await awaitPosition(6..<7)
+      model.tick(now: start.advanced(by: .seconds(round)))
+      try #require(model.current == 5)
+    }
+    try await awaitPosition(5..<6)
+    mark.start = 10
+    mark.end = 0
+    model.seekToPoint(mark)
+    try await awaitPosition(10..<12)
+    #expect(model.loop.start == nil && model.loop.end == nil)
   }
 #endif

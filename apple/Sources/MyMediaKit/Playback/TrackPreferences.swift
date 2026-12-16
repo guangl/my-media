@@ -17,17 +17,13 @@ struct TrackPreferences {
   }
 
   var rate: Double {
-    let local = scope.map { defaults.double(forKey: "rate." + $0) } ?? 0
     let global = defaults.double(forKey: "defaultRate")
-    if (0.5...2).contains(local) { return local }
     return (0.5...2).contains(global) ? global : 1
   }
 
   func rule(_ kind: String) -> SkipRule {
     let key = "skip." + kind
-    let local = scope.flatMap { defaults.string(forKey: key + "." + $0) }
-    return local.flatMap(SkipRule.init) ?? defaults.string(forKey: key).flatMap(SkipRule.init)
-      ?? .first
+    return defaults.string(forKey: key).flatMap(SkipRule.init) ?? .first
   }
 
   static func language(_ row: String) -> String? {
@@ -151,8 +147,6 @@ struct LanguageOptions: View {
   @AppStorage("fallback.sid") private var fallbackSubtitle = "自动"
   @AppStorage("captionFollowAudio") private var followAudio = false
   @AppStorage("captionGroup") private var group = ""
-  let preferences: TrackPreferences?
-  var onChange: () -> Void = {}
 
   var body: some View {
     Section {
@@ -162,21 +156,11 @@ struct LanguageOptions: View {
       language("首选字幕", $subtitle)
       language("备选字幕", $fallbackSubtitle)
       TextField("优先字幕组（文件名关键词）", text: $group)
-      if let preferences, let scope = preferences.scope {
-        Button("清除此作品的选轨偏好") {
-          for kind in ["aid", "sid"] {
-            preferences.defaults.removeObject(forKey: "track.\(kind)." + scope)
-          }
-          onChange()
-        }
-      }
     } header: {
       Text("跨集选轨")
     } footer: {
       Text("下次打开影片生效。先按作品记忆选轨，再按设置匹配同语字幕，最后尝试首选和备选语言。同语言优先匹配字幕组。自动模式优先中文字幕和中文音轨。")
     }
-    .onChange(of: [audio, fallbackAudio, subtitle, fallbackSubtitle, group]) { onChange() }
-    .onChange(of: followAudio) { onChange() }
   }
 
   private func language(_ label: String, _ value: Binding<String>) -> some View {

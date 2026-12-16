@@ -7,13 +7,12 @@ struct PersonalLibrary: View {
   @State private var panel: Panel?
   @State private var history: WatchReply?
   @State private var recent: [Clip] = []
-  @State private var bookmarks = "—"
   @State private var connection = "正在连接"
   @State private var downloaded: Int?
   @Environment(\.colorScheme) private var scheme
 
   enum Panel: String, Identifiable, CaseIterable {
-    case favorites, downloads, history, bookmarks, playlists
+    case favorites, downloads, history, playlists
     var id: String { rawValue }
   }
 
@@ -44,13 +43,8 @@ struct PersonalLibrary: View {
             tile(
               .history, "观看历史", "clock.arrow.circlepath", .blue,
               history.map { String($0.count) } ?? "—")
-            tile(.bookmarks, "我的书签", "bookmark", .orange, bookmarks)
+            tile(.playlists, "播放列表", "music.note.list", .orange, String(store.data.playlists.count))
           }
-          Button {
-            panel = .playlists
-          } label: {
-            row("播放列表", "music.note.list", "\(store.data.playlists.count) 个片单")
-          }.buttonStyle(.plain)
           Text("最近观看").font(.title2.bold()).padding(.top, 12)
           if recent.isEmpty {
             Text(history == nil ? (connection == "未连接" ? "暂时无法读取观看历史" : "正在读取观看历史") : "暂无观看记录")
@@ -94,7 +88,6 @@ struct PersonalLibrary: View {
     switch panel {
     case .favorites: FavoriteLibrary(store: store).presentationDragIndicator(.visible)
     case .history: HistoryView(client: client)
-    case .bookmarks: BookmarkLibrary(client: client)
     case .playlists: PlaylistLibrary(store: store)
     case .downloads:
       if let downloads = DownloadStore.shared {
@@ -162,7 +155,6 @@ struct PersonalLibrary: View {
   private func refresh() async {
     let client = self.client
     async let records = try? client.records("history")
-    async let marks = try? client.records("bookmarks")
     await store.sync()
     if let page = await records, !Task.isCancelled {
       connection = "已连接"
@@ -177,9 +169,6 @@ struct PersonalLibrary: View {
       }
     } else if !Task.isCancelled {
       connection = "未连接"
-    }
-    if let result = await marks, !Task.isCancelled {
-      bookmarks = String(result.bookmarks.count) + (result.next.isEmpty ? "" : "+")
     }
   }
 }

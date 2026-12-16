@@ -215,8 +215,8 @@ func recentRecords(_ records: [Mymedia_V1_Viewing]) -> [Mymedia_V1_Viewing] {
 }
 
 extension Mymedia_V1_Viewing {
-  func resumeMark(back: Int) -> VideoMark {
-    var mark = VideoMark()
+  func resumeMark(back: Int) -> PlaybackPoint {
+    var mark = PlaybackPoint()
     mark.itemID = itemID
     mark.title = title
     mark.start = max(0, position - Double(max(0, back)))
@@ -237,7 +237,7 @@ struct HistoryPlayback: View {
 
 struct RecordedPlayback: View {
   let client: PlaybackClient
-  let mark: VideoMark
+  let mark: PlaybackPoint
   var clip: Clip?
   @State private var resolved: Clip?
   @State private var failed = false

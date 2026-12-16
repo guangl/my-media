@@ -194,7 +194,7 @@ private func skipReport() throws -> EpisodeSkips {
   #expect(model.current == 55)
 }
 
-@Test @MainActor func workRulesInheritDefaultsAndUndoDoesNotSkipTwice() throws {
+@Test @MainActor func globalRulesIgnoreLegacyOverridesAndUndoDoesNotSkipTwice() throws {
   let suite = UUID().uuidString
   let storage = try #require(UserDefaults(suiteName: suite))
   defer { storage.removePersistentDomain(forName: suite) }
@@ -206,7 +206,7 @@ private func skipReport() throws -> EpisodeSkips {
   storage.set(1.25, forKey: "defaultRate")
   #expect(preferences.rate == 1.25)
   storage.set(1.5, forKey: "rate." + scope)
-  #expect(preferences.rate == 1.5)
+  #expect(preferences.rate == 1.25)
   #expect(TrackPreferences(clip, server: "other", defaults: storage).rate == 1.25)
   storage.set(0, forKey: "rate." + scope)
   #expect(preferences.rate == 1.25)
@@ -216,6 +216,8 @@ private func skipReport() throws -> EpisodeSkips {
   #expect(first.automaticTarget(at: 11) == nil)
   #expect(first.active(at: 11)?.kind == "op")
   storage.set(SkipRule.disabled.rawValue, forKey: "skip.ed." + scope)
+  #expect(preferences.rule("ed") == .first)
+  storage.set(SkipRule.disabled.rawValue, forKey: "skip.ed")
   let model = PlayerModel(client: PlaybackClient(address: "file:///offline"), downloads: nil)
   model.skips.configure(preferences, first: false)
   model.skips.plan = first.plan
