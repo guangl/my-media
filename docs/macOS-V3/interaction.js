@@ -120,22 +120,52 @@ function loadWorkPrefs() {
 function persistWorkPrefs(message) {
   try {
     localStorage.setItem(key + '.works', JSON.stringify(workPrefs))
-    tip(message)
+    dialog.querySelector('output').textContent = message
   } catch {
-    tip('本地存储不可用，偏好仅在本页有效')
+    dialog.querySelector('output').textContent =
+      '本地存储不可用，偏好仅在本页有效'
   }
 }
-function saveWork() {
-  workPrefs[current] = { ...sessionPrefs }
-  persistWorkPrefs('已保存为本作品偏好')
+function skipRules(i) {
+  return { 片头: pref.片头, 片尾: pref.片尾, ...workPrefs[i] }
 }
-function useDefaults() {
-  delete workPrefs[current]
-  sessionPrefs = defaultsForPlayback()
-  $('.deck select').value = sessionPrefs.speed
-  panel('')
-  panel('字幕')
+function changeWork(i, n, v) {
+  const settings = (workPrefs[i] ??= {})
+  if (v.startsWith('跟随全局')) delete settings[n]
+  else settings[n] = v
+  persistWorkPrefs('已更新作品偏好')
+}
+function resetWork(i) {
+  delete workPrefs[i]
+  workSettings(i)
   persistWorkPrefs('已恢复全局偏好')
+}
+function workSettings(i) {
+  const fields = [
+    ['播放速度', 'speed', '默认倍速'],
+    ['音轨', 'track', '首选音轨'],
+    ['字幕', 'sub', '首选字幕'],
+  ]
+  if (stories[i])
+    fields.push(['片头', '片头', '片头'], ['片尾', '片尾', '片尾'])
+  modal(
+    names[i] + ' · 作品播放偏好',
+    fields
+      .map(([label, n, k]) =>
+        line(
+          label,
+          sel(
+            label,
+            ['跟随全局 · ' + pref[k], ...controls[k]],
+            workPrefs[i]?.[n],
+            'changeWork(' + i + ",'" + n + "',this.value)",
+          ),
+        ),
+      )
+      .join('') +
+      B('恢复全局偏好', 'resetWork(' + i + ')') +
+      ' <output aria-live="polite"></output>',
+  )
 }
 function defaultsForPlayback() {
   return {
@@ -145,13 +175,6 @@ function defaultsForPlayback() {
     delay: '0 ms',
     audioDelay: '0 ms',
   }
-}
-function trackActions() {
-  return (
-    '<p>当前调整仅用于本次播放与连播。</p>' +
-    B('设为本作品偏好', 'saveWork()') +
-    B('恢复全局偏好', 'useDefaults()')
-  )
 }
 function setSpeed(d) {
   const el = $('.deck select')
@@ -218,11 +241,8 @@ function skipNow(cue) {
 }
 function skipButton() {
   const button = $('.skip')
-  const cue = skipCue(sec, mins[current] * 60, playingNum, skip[current])
-  button.hidden =
-    locked || !(undoSkip !== null || (cue && cue.name !== skipped))
-  button.textContent =
-    undoSkip !== null ? '撤销跳过' + skipped : '跳过' + (cue?.name || '')
+  const cue = skipCue(sec, mins[current] * 60, playingNum, skipRules(current))
+  paintCue(button, cue, undoSkip !== null, skipped, locked)
   button.onclick = () => {
     if (locked) return
     if (undoSkip === null) return skipNow(cue)

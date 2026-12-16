@@ -29,9 +29,9 @@ MyMedia 现阶段专注家庭局域网内的影视管理与播放，以 Emby Ser
 
 ### 客户端设计预览
 
-[Apple 双端交互规范](docs/Apple双端交互规范.md) · [共享选集控件](docs/episodes) · [iPhone V3 交互原型](docs/iPhone-V1.html) · [macOS V4 交互原型与验收清单](docs/macOS-V3/README.md) · [iPhone V3 预览](docs/iPhone-V1-prototype.png)
+[Apple 双端交互规范](docs/Apple双端交互规范.md) · [共享选集控件](docs/episodes) · [iPhone V3 交互原型](docs/iPhone-V1.html) · [macOS V4 交互原型与验收清单](docs/macOS-V3/README.md) · [iPhone 横屏试播](docs/iPhone-V1.html#player) · [iPhone V3 预览](docs/iPhone-V1-prototype.png)
 
-原型共享[观看规则](docs/episodes/watch.js)和[分集导航](docs/episodes/picker.js)。另见 iPhone 的[交互脚本](docs/iphone/app.js)与[控件样式](docs/iphone/controls.css)，以及 Mac 的[快捷菜单与播放控制](docs/macOS-V3/interaction.js)。
+原型共享[观看规则](docs/episodes/watch.js)、[跳过提示样式](docs/episodes/cue.css)和[分集导航](docs/episodes/picker.js)。另见 iPhone 的[交互脚本](docs/iphone/app.js)与[控件样式](docs/iphone/controls.css)，以及 Mac 的[快捷菜单与播放控制](docs/macOS-V3/interaction.js)。
 
 ### 源码导航
 

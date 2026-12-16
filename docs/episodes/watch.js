@@ -75,3 +75,11 @@ function bindHold(root, selector, open) {
     true,
   )
 }
+
+const skipModes = ['首集保留', '手动跳过', '自动跳过', '关闭']
+function paintCue(button, cue, undo, skipped, locked) {
+  button.hidden = locked || (!undo && (!cue || cue.name === skipped))
+  if (button.hidden) return
+  const label = undo ? '撤销跳过' + skipped : '跳过' + cue.name
+  if (button.textContent !== label) button.textContent = label
+}

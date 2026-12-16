@@ -62,6 +62,8 @@ function screen(el, index) {
     rewind: 0,
     works: {},
     rules: {},
+    片头: '首集保留',
+    片尾: '首集保留',
     pins: [],
     smart: null,
     order: [0, 1, 2, 3, 4, 5, 6],
@@ -465,7 +467,12 @@ function screen(el, index) {
         ) +
         row('addList', 'list-video', '加入播放列表') +
         row('getCopy', 'download', '下载选项', '版本、字幕与批量下载') +
-        (k[m] !== 1 ? row('skipRules', 'skip-forward', '片头与片尾') : '') +
+        row(
+          'workPrefs',
+          'monitor',
+          '作品播放偏好',
+          k[m] === 1 ? '倍速、音轨与字幕' : '倍速、音轨、字幕与片头片尾',
+        ) +
         (times[key(m, latest[m])] && !hiddenResume.has(m)
           ? row('hideResume', 'x', '移出继续观看', '保留历史记录')
           : ''),
@@ -763,56 +770,109 @@ function screen(el, index) {
     )
       render(get('.scroll').scrollTop)
   }, 1000)
-  function rules(m) {
-    targetId = m
-    const values = ['首集保留', '手动跳过', '自动跳过', '关闭']
+  function workSettings(m) {
+    const names = ['speed', 'track', 'sub']
+    if (k[m] !== 1) names.push('片头', '片尾')
     modal(
-      '片头与片尾',
+      '作品播放偏好',
       '<p>' +
         titles[m] +
-        ' · 首集保留会从每季第 2 集起自动跳过。</p>' +
+        ' · 更改仅适用于此作品</p>' +
         group(
-          ...['片头', '片尾'].map(
-            (n) =>
-              '<label class=choice>' +
-              n +
+          ...names.map((n) => {
+            const values = opts[n]?.slice(2) ?? skipModes
+            const selected = (opts[n] ? pref.works : pref.rules)[m]?.[n]
+            const label = opts[n]?.[0] ?? n
+            const suffix = n === 'speed' ? '×' : ''
+            return (
+              '<label class="choice">' +
+              label +
               '<select aria-label="' +
+              label +
+              '" data-work="' +
               n +
-              '" data-rule="' +
-              n +
-              '">' +
+              '"><option value="">跟随全局 · ' +
+              pref[n] +
+              suffix +
+              '</option>' +
               values
                 .map(
                   (v) =>
-                    '<option ' +
-                    (pref.rules[m]?.[n] === v ? 'selected' : '') +
+                    '<option value="' +
+                    v +
+                    '" ' +
+                    (v === selected ? 'selected' : '') +
                     '>' +
                     v +
+                    suffix +
                     '</option>',
                 )
                 .join('') +
-              '</select></label>',
-          ),
-        ),
+              '</select></label>'
+            )
+          }),
+        ) +
+        row('clearWork', 'rotate-ccw', '恢复全局默认'),
     )
   }
-  function preferenceActions() {
-    return (
-      row('saveWork', 'check', '记住本作品的设置', '倍速、音轨和字幕') +
-      row('clearWork', 'rotate-ccw', '恢复全局默认')
-    )
-  }
+  let fillScreen = false,
+    lastVolume = 70
   function playbackTools() {
     modal(
       '播放控制',
-      row('bookmarkList', 'bookmark', '书签') +
-        (k[id] !== 1 ? row('skipRules', 'skip-forward', '片头与片尾') : '') +
+      '<div class="playOptions">' +
+        B('speed', opts.speed[1] + '×', '', '播放速度') +
+        B('sub', I('captions') + '字幕', '', '字幕') +
+        B('track', I('audio-lines') + '音轨', '', '音轨') +
+        '</div>' +
+        row('bookmarkList', 'bookmark', '我的书签') +
         row('sleep', 'timer', '定时关闭', sleepEnd ? '本集结束' : '') +
         row('jumpTime', 'history', '跳转时间与章节') +
-        row('displayMode', 'monitor', '画面比例', '适应屏幕或裁剪填充') +
-        row('diagnostics', 'monitor', '播放信息') +
-        preferenceActions(),
+        row('diagnostics', 'info', '播放信息'),
     )
+  }
+  function playerView() {
+    const j = eps[id],
+      series = k[id] !== 1,
+      time = times[key()]
+    const title = titlesByEpisode[id]?.[j - 1]
+    const chapter = series
+      ? '第 ' +
+        (j > 6 ? 2 : 1) +
+        ' 季 · 第 ' +
+        (j - seasonBase(j)) +
+        ' 集' +
+        (title ? ' - ' + title : '')
+      : '电影'
+    return `<div class="player ${locked ? 'locked' : ''} ${fillScreen ? 'zoom' : ''}" ${bg(id)}>
+      <div class="hudTop">
+        ${B('close', I('x'), 'glass', '退出播放')}
+        <div class="glass">${B('displayMode', '<svg viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" fill="none"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M3 7h18M3 17h18"/></svg>', '', '切换画面比例') + B('lock', I(locked ? 'lock-keyhole' : 'lock-keyhole-open'), '', locked ? '解锁' : '锁定控件')}</div>
+        <div class="glass sound"><output>${Math.round(volume)}%</output><input type=range aria-label="音量" max=100 value="${volume}">${B('mute', '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M2 9h4l6-5v16l-6-5H2Z"/><path class="waves" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" d="M16 8q4 4 0 8M19 5q7 7 0 14"/></svg>', '', '切换静音')}</div>
+      </div>
+      <div class=art><span hidden class=seekPreview ${bg(id)}></span>
+        ${series && j > 1 ? B('prev', I('skip-back'), '', '上一集') : ''}
+        ${B('pause', paused ? '<svg viewBox="0 0 32 32"><path d="M6 4Q6 1 9 3L28 14Q31 16 28 18L9 29Q6 31 6 28Z"/></svg>' : '<svg viewBox="0 0 32 32"><rect x="3" y="2" width="10" height="28" rx="2"/><rect x="19" y="2" width="10" height="28" rx="2"/></svg>', 'mainPlay', paused ? '播放' : '暂停')}
+        ${canAdvance(id, j) ? B('next', I('skip-forward'), '', '下一集') : ''}
+      </div>
+      <button class="jumpCue watchCue" data-a=skipCue hidden></button>
+      <div class=hudBottom>
+        <div class=nowPlaying><div><b>${chapter}${local() ? ' · 本机' : ''}</b><strong>${titles[id]}</strong></div>
+        <div class=glass>${B('tools', I('settings'), '', '播放控制') + B('bookmark', I('bookmark'), '', '添加书签') + (series ? B('quick', I('list-video'), '', '快速选集') : '')}</div></div>
+        <input class=timeline type=range aria-label="播放进度" max=${dur(id)} value=${time}>
+        <div class=times><span class=clock>${clock(time)}</span><span class=remaining>−${clock(dur(id) - time)}</span></div>
+      </div></div>`
+  }
+  function paintRange(input) {
+    input.style.setProperty('--played', (100 * input.value) / input.max + '%')
+  }
+  function setVolume(value) {
+    volume = Math.round(value)
+    const input = get('.sound input')
+    input.value = volume
+    get('.sound output').textContent = volume + '%'
+    get('.sound').classList.toggle('muted', !volume)
+    paintRange(input)
   }
   function updateCue() {
     const button = get('.jumpCue')
@@ -821,12 +881,9 @@ function screen(el, index) {
       times[key()],
       dur(id),
       k[id] === 1 ? 0 : eps[id] - seasonBase(eps[id]),
-      pref.rules[id],
+      { ...pref, ...pref.rules[id] },
     )
-    button.hidden = locked || (!skipUndo && (!cue || cue.name === skipped))
-    button.textContent = skipUndo
-      ? '撤销跳过' + skipped
-      : '跳过' + (cue?.name || '')
+    paintCue(button, cue, !!skipUndo, skipped, locked)
     return cue
   }
   function jumpCue(cue) {
@@ -880,8 +937,9 @@ function screen(el, index) {
         const diff =
           Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY) - pinch
         if (Math.abs(diff) > 20) {
-          surface.classList.toggle('zoom', diff > 0)
-          art.style.backgroundSize = diff > 0 ? 'cover' : 'contain'
+          fillScreen = diff > 0
+          surface.classList.toggle('zoom', fillScreen)
+
           feedback(diff > 0 ? '裁剪填充' : '适应屏幕')
         }
       }
@@ -889,6 +947,18 @@ function screen(el, index) {
     for (const name of ['pointerup', 'pointercancel'])
       art.addEventListener(name, (e) => touches.delete(e.pointerId))
 
+    function point(e) {
+      return innerHeight > innerWidth
+        ? { x: e.clientY, y: -e.clientX }
+        : { x: e.clientX, y: e.clientY }
+    }
+    function leftHalf(x) {
+      const r = art.getBoundingClientRect()
+      return (
+        x <
+        (innerHeight > innerWidth ? r.top + r.height / 2 : r.left + r.width / 2)
+      )
+    }
     art.onpointerdown = (e) => {
       if (
         locked ||
@@ -899,8 +969,7 @@ function screen(el, index) {
         return
       art.setPointerCapture(e.pointerId)
       touch = {
-        x: e.clientX,
-        y: e.clientY,
+        ...point(e),
         time: times[key()],
         volume,
         brightness,
@@ -913,14 +982,14 @@ function screen(el, index) {
     }
     art.onpointermove = (e) => {
       if (!touch || holdSpeed) return
-      const dx = e.clientX - touch.x,
-        dy = touch.y - e.clientY
+      const dx = point(e).x - touch.x,
+        dy = touch.y - point(e).y
       if (Math.hypot(dx, dy) < 9) return
       clearTimeout(hold)
       touch.axis ??=
         Math.abs(dx) > Math.abs(dy)
           ? 'x'
-          : touch.x < art.getBoundingClientRect().left + art.clientWidth / 2
+          : leftHalf(touch.x)
             ? 'light'
             : 'sound'
       if (touch.axis === 'x') {
@@ -929,10 +998,11 @@ function screen(el, index) {
         feedback('跳到 ' + clock(touch.to))
       } else if (touch.axis === 'light') {
         brightness = Math.min(100, Math.max(15, touch.brightness + dy / 2))
-        art.style.filter = 'brightness(' + brightness + '%)'
+        surface.style.setProperty('--light', brightness + '%')
+
         feedback('亮度 ' + Math.round(brightness) + '%')
       } else {
-        volume = Math.min(100, Math.max(0, touch.volume + dy / 2))
+        setVolume(Math.min(100, Math.max(0, touch.volume + dy / 2)))
         feedback('音量 ' + Math.round(volume) + '%')
       }
     }
@@ -948,10 +1018,7 @@ function screen(el, index) {
       } else if (Date.now() - lastTap < 300) {
         clearTimeout(singleTap)
         lastTap = 0
-        const d =
-          e.clientX < art.getBoundingClientRect().left + art.clientWidth / 2
-            ? -1
-            : 1
+        const d = leftHalf(point(e).x) ? -1 : 1
         scrub(times[key()] + d * pref.skip)
         feedback((d < 0 ? '后退' : '快进') + pref.skip + ' 秒')
         wake()
@@ -1059,11 +1126,13 @@ function screen(el, index) {
         head +
         group(
           toggle('auto', '自动播放下一集', pref.auto),
+          select('片头', '片头', skipModes),
+          select('片尾', '片尾', skipModes),
           select('默认倍速', 'speed', opts.speed.slice(2)),
           select('续播回退', 'rewind', [0, 5, 10, 30]),
           select('观看完成比例', 'threshold', ['85%', '90%', '95%', '100%']),
         ) +
-        '<small class=foot>关闭连播后，看完本集会选中可用的下一集，等待手动播放。</small>'
+        '<small class=foot>首集保留会从每季第 2 集起自动跳过。关闭连播后，看完本集会选中下一集，等待手动播放。</small>'
       )
     if (page === '字幕与音频')
       return (
@@ -1239,8 +1308,7 @@ function screen(el, index) {
         .map((m) => key(m, latest[m]))[0] ||
       key(all.find((m) => !hiddenResume.has(m)) ?? 0, 1)
     const top = +recent.split('-')[0]
-    if (player)
-      return `<div class="player ${locked ? 'locked' : ''}" ${bg(id)}><div class=bar>${R('close', 'chevron-down', '退出播放')}<b>${titles[id]} · ${episode(id)}</b>${R('lock', locked ? 'lock-keyhole' : 'lock-keyhole-open', locked ? '解锁' : '锁定控件') + R('bookmark', 'bookmark', '添加书签')}</div><div class=art ${bg(id)}><span hidden class=seekPreview ${bg(id)}></span>${(k[id] !== 1 && eps[id] > 1 ? R('prev', 'skip-back', '上一集') : '') + R('rewind', 'rotate-ccw', '后退' + pref.skip + '秒') + R('pause', paused ? 'play' : 'pause', paused ? '播放' : '暂停', 'big fill') + R('forward', 'rotate-cw', '前进' + pref.skip + '秒') + (canAdvance(id, eps[id]) ? R('next', 'skip-forward', '下一集') : '')}</div><button class=jumpCue data-a=skipCue hidden></button><div class=line><span class=clock>${clock(times[key()])}</span>${G}模拟播放 · ${local() ? '本机' : '原画直放'}　${clock(dur(id))}</div><input type=range aria-label="播放进度" max=${dur(id)} value=${times[key()]}><div class=bar>${B('speed', opts.speed[1] + '×') + (k[id] !== 1 ? B('quick', '选集') : '') + B('sub', '字幕') + B('track', '音轨') + R('tools', 'ellipsis', '更多控制')}</div></div>`
+    if (player) return playerView()
     if (page && !detail) return subpage()
     if (detail) {
       let desc = [
@@ -1397,6 +1465,8 @@ function screen(el, index) {
     get('.results').innerHTML = searchGroups(aliases)
   }
   function render(y = 0) {
+    el.toggleAttribute('data-wide', player)
+
     el.className =
       (detail || player || (!tab && !page) ? 'scene ' : '') +
       (detail || player || page ? 'deep' : '')
@@ -1429,8 +1499,10 @@ function screen(el, index) {
         get('.player').style.backgroundImage,
       )
       get('.player').style.backgroundImage = ''
+      get('.player').style.setProperty('--light', brightness + '%')
+      setVolume(volume)
+      paintRange(get('.timeline'))
       gestures()
-      get('.art').style.filter = 'brightness(' + brightness + '%)'
     }
     get('.scroll').scrollTop = y
     if (get('.results')) {
@@ -1451,12 +1523,18 @@ function screen(el, index) {
   }
   function scrub(v) {
     times[key()] = Math.min(dur(id), Math.max(0, v))
-    get('input').value = times[key()]
+    get('.timeline').value = times[key()]
+    paintRange(get('.timeline'))
+    get('.remaining').textContent = '−' + clock(dur(id) - times[key()])
     get('.clock').textContent = clock(times[key()])
     updateCue()
   }
   el.oninput = (e) => {
     if (player && e.target.type === 'range' && !locked) {
+      if (e.target.closest('.sound')) {
+        wake()
+        return setVolume(+e.target.value)
+      }
       skipUndo = null
       scrub(+e.target.value)
       wake()
@@ -1471,10 +1549,13 @@ function screen(el, index) {
       eps[id] = seasonBase(suggest(id)) === base ? suggest(id) : base + 1
       return render(get('.scroll').scrollTop)
     }
-    if (e.target.dataset.rule) {
-      ;(pref.rules[targetId] ??= {})[e.target.dataset.rule] = e.target.value
-      savePrefs()
-      return
+    if (e.target.dataset.work) {
+      const n = e.target.dataset.work
+      const table = opts[n] ? pref.works : pref.rules
+      const settings = (table[targetId] ??= {})
+      if (e.target.value) settings[n] = e.target.value
+      else delete settings[n]
+      return savePrefs()
     }
     if (get('dialog .estimate')) return estimate()
     const k = e.target.dataset.key
@@ -1544,6 +1625,7 @@ function screen(el, index) {
     skipUndo = null
     playedVersions[s] = edition(s)
     if (!player) {
+      fillScreen = false
       pos = get('.scroll').scrollTop
       origin = id
       railPositions = [...el.querySelectorAll('.rail')].map((r) => r.scrollLeft)
@@ -1564,14 +1646,20 @@ function screen(el, index) {
       i = Number(v),
       y = get('.scroll').scrollTop
     if (player && locked && !['lock', 'close'].includes(a)) return
+
+    if (a === 'mute') {
+      wake()
+      if (volume) {
+        lastVolume = volume
+        return setVolume(0)
+      }
+      return setVolume(lastVolume)
+    }
     if (a === 'displayMode') {
-      const p = get('.player')
-      p.classList.toggle('zoom')
-      get('.art').style.backgroundSize = p.classList.contains('zoom')
-        ? 'cover'
-        : 'contain'
-      get('dialog button').click()
-      return feedback(p.classList.contains('zoom') ? '裁剪填充' : '适应屏幕')
+      fillScreen = !fillScreen
+      get('.player').classList.toggle('zoom', fillScreen)
+      wake()
+      return feedback(fillScreen ? '裁剪填充' : '适应屏幕')
     }
     if (a === 'lock') {
       locked = !locked
@@ -1579,7 +1667,7 @@ function screen(el, index) {
     }
     if (a === 'tools') return playbackTools()
     if (a === 'skipCue') return jumpCue(updateCue())
-    if (a === 'skipRules') return rules(player ? id : targetId)
+    if (a === 'workPrefs') return workSettings(targetId)
     if (a === 'diagnostics')
       return modal(
         '播放信息',
@@ -1645,18 +1733,11 @@ function screen(el, index) {
         ['已取消定时', '15 分钟后暂停', '30 分钟后暂停', '本集结束暂停'][i],
       )
     }
-    if (a === 'saveWork' || a === 'clearWork') {
-      if (a === 'saveWork')
-        pref.works[id] = Object.fromEntries(
-          ['speed', 'track', 'sub'].map((n) => [n, opts[n][1]]),
-        )
-      else {
-        delete pref.works[id]
-        for (const n of ['speed', 'track', 'sub']) opts[n][1] = pref[n]
-      }
+    if (a === 'clearWork') {
+      delete pref.works[targetId]
+      delete pref.rules[targetId]
       savePrefs()
-      render(y)
-      return feedback(a === 'saveWork' ? '已保存本作品偏好' : '已恢复全局默认')
+      return workSettings(targetId)
     }
     if (a === 'more') return workActions(id, eps[id], true)
     if (a === 'again') return start(targetId, targetEp, 0)
@@ -2002,12 +2083,7 @@ function screen(el, index) {
       if (times[key()] >= dur(id)) times[key()] = 0
       paused = !paused
     }
-    if (a === 'rewind' || a === 'forward') {
-      skipUndo = null
-      wake()
-    }
-    if (a === 'rewind' || a === 'forward')
-      return scrub(times[key()] + (a === 'rewind' ? -pref.skip : pref.skip))
+
     render(y)
   }
   setInterval(() => {
@@ -2052,6 +2128,7 @@ function screen(el, index) {
     history.unshift('0-906')
   }
   render()
+  if (!index && location.hash === '#player') start(0, 1, 60)
 }
 document.querySelectorAll('article').forEach(screen)
 function fit() {

@@ -1,0 +1,25 @@
+.player button.watchCue {
+  position: absolute;
+  background: transparent;
+  border: 0;
+  color: white;
+  font:
+    600 13px/1.2 -apple-system,
+    BlinkMacSystemFont,
+    sans-serif;
+  text-shadow:
+    0 1px 5px #000a,
+    0 0 14px #0005;
+  min-height: 44px;
+  padding: 0 12px;
+}
+.player button.watchCue:active {
+  opacity: 0.65;
+}
+.player button.watchCue[hidden],
+.player.miniPlay button.watchCue {
+  display: none;
+}
+.player.hide .watchCue {
+  bottom: 6%;
+}
