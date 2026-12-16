@@ -245,10 +245,11 @@ fn pages(zip: &mut ZipArchive<Input>) -> Index {
             .to_string_lossy()
             .to_ascii_lowercase();
         if matches!(ext.as_str(), "jpg" | "jpeg" | "png" | "webp" | "avif") {
-            if f.size() == 0 || f.name().len() > 1024 || f.name().contains('\0') {
+            let name = f.name().map_err(|_| "漫画页无效")?;
+            if f.size() == 0 || name.len() > 1024 || name.contains('\0') {
                 return Err("漫画页无效");
             }
-            names.push(f.name().to_owned());
+            names.push(name.into_owned());
         }
     }
     if names.is_empty() {

@@ -272,7 +272,10 @@ fn collect(root: &str, kind: &str, rules: &Rules, tx: &watch::Sender<i32>) -> Op
         if !entry.file_type().is_file() {
             continue;
         }
-        let m = entry.metadata().ok()?;
+        let m = p.symlink_metadata().ok()?;
+        if !m.is_file() {
+            continue;
+        }
         if m.len() < rules.min {
             walk.skip.push((p.to_str()?.into(), "低于最小大小".into()));
             continue;

@@ -1,10 +1,21 @@
 import { Checkbox } from "@mantine/core";
+import {
+  tableFeatures,
+  rowSelectionFeature,
+  rowSortingFeature,
+  rowPaginationFeature,
+} from "@tanstack/react-table";
 import type { Row } from "@tanstack/react-table";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { useRef } from "react";
 import type { CatalogItem } from "../../gen/mymedia/v1/system_pb";
 import { states } from "./options";
 
+export const catalogFeatures = tableFeatures({
+  rowSelectionFeature,
+  rowSortingFeature,
+  rowPaginationFeature,
+});
 const rowHeight = 128;
 export function CatalogRows({
   rows,
@@ -12,7 +23,7 @@ export function CatalogRows({
   kind,
   edit,
 }: {
-  rows: Row<CatalogItem>[];
+  rows: Row<typeof catalogFeatures, CatalogItem>[];
   grid: boolean;
   kind: string;
   edit: (item: CatalogItem) => void;
@@ -27,7 +38,7 @@ export function CatalogRows({
     overscan: 3,
   });
 
-  function render(row: Row<CatalogItem>, top?: number) {
+  function render(row: Row<typeof catalogFeatures, CatalogItem>, top?: number) {
     const i = row.original;
     return (
       <div

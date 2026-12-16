@@ -2,6 +2,7 @@ version: 2
 updates:
   - package-ecosystem: github-actions
     directory: /
+    open-pull-requests-limit: 1
     schedule:
       interval: monthly
     groups:
@@ -9,6 +10,7 @@ updates:
         patterns: ["*"]
   - package-ecosystem: cargo
     directory: /server
+    open-pull-requests-limit: 1
     schedule:
       interval: monthly
     groups:
@@ -16,6 +18,7 @@ updates:
         update-types: [minor, patch]
   - package-ecosystem: bun
     directory: /web
+    open-pull-requests-limit: 1
     schedule:
       interval: monthly
     groups:
@@ -23,6 +26,6 @@ updates:
         update-types: [minor, patch]
   - package-ecosystem: swift
     directory: /apple
+    open-pull-requests-limit: 1
     schedule:
       interval: monthly
-    open-pull-requests-limit: 2

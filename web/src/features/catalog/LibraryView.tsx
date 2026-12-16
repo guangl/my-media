@@ -9,13 +9,8 @@ import { Inventory } from "../inventory/Inventory";
 import { useQuery } from "@tanstack/react-query";
 import { LayoutGrid, List, Search, RefreshCw } from "lucide-react";
 import { Drawer, Button, Group, NativeSelect, TextInput } from "@mantine/core";
-import {
-  getCoreRowModel,
-  useReactTable,
-  functionalUpdate,
-  type SortingState,
-} from "@tanstack/react-table";
-import { CatalogRows } from "./CatalogRows";
+import { useTable, functionalUpdate, type SortingState } from "@tanstack/react-table";
+import { CatalogRows, catalogFeatures } from "./CatalogRows";
 import { useState } from "react";
 import { api } from "../../api/client";
 import { states, localOnly } from "./options";
@@ -63,15 +58,14 @@ export function LibraryView({ lib, initial }: { lib: Library; initial?: CatalogI
     queryFn: () => api.scanRules({ libraryId: lib.id, action: "get" }),
   });
   const items = data.data?.items ?? emptyPage;
-  const rowSelection = Object.fromEntries(selection.map((item) => [item.id, true]));
-  const table = useReactTable({
+  const rowSelection = Object.fromEntries(selection.map((item) => [item.id, true] as const));
+  const table = useTable({
+    features: catalogFeatures,
     data: items,
     columns,
     getRowId: (item) => item.id,
-    getCoreRowModel: getCoreRowModel(),
     manualPagination: true,
     manualSorting: true,
-    manualFiltering: true,
     state: { sorting, rowSelection },
     onSortingChange: (next) => {
       setSorting(next);
