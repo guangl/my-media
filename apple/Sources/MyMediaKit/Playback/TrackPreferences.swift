@@ -50,6 +50,15 @@ struct TrackPreferences {
     return nil
   }
 
+  private static func scriptRank(_ row: String) -> Int {
+    let tokens = Set(row.lowercased().components(separatedBy: CharacterSet.alphanumerics.inverted))
+    if !tokens.isDisjoint(with: ["chs", "hans", "sc", "gb", "cn"])
+      || row.contains("简") || row.contains("簡") { return 0 }
+    if !tokens.isDisjoint(with: ["cht", "hant", "tc", "big5", "tw"])
+      || row.contains("繁") { return 2 }
+    return 1
+  }
+
   private func rows(_ kind: String, info: SessionInfo, offline: Bool) -> [(String, String)] {
     let type = kind == "sid" ? "subtitle" : "audio"
     var choices = info.tracks.filter { $0.hasPrefix(type) }
@@ -91,7 +100,6 @@ struct TrackPreferences {
     priorities.append(defaults.string(forKey: "fallback.\(kind)"))
     let languages = priorities.compactMap { $0 }.filter { !$0.isEmpty && $0 != "自动" }
     let group = kind == "sid" ? (defaults.string(forKey: "captionGroup") ?? "") : ""
-    guard !languages.isEmpty || !group.isEmpty else { return nil }
     let matches = rows(kind, info: info, offline: offline).filter { key, row in
       if kind == "sid", native, Int(key) != nil, !SubtitleWindow.supports(row) { return false }
       let excluded = [
@@ -103,7 +111,7 @@ struct TrackPreferences {
     let preferredGroup = matches.filter {
       !group.isEmpty && $0.1.localizedCaseInsensitiveContains(group)
     }
-    if languages.isEmpty { return preferredGroup.first?.0 }
+    if languages.isEmpty, let match = preferredGroup.first { return match.0 }
     for language in languages {
       if let match = preferredGroup.first(where: { Self.language($0.1) == language })
         ?? matches.first(where: { Self.language($0.1) == language })
@@ -111,7 +119,14 @@ struct TrackPreferences {
         return match.0
       }
     }
-    return nil
+    // Only apply defaults when there is no explicit selection to restore.
+    let restored = kind == "sid" ? info.subtitle : info.audio
+    guard restored.isEmpty || restored == "auto" else { return nil }
+    let chinese = matches.filter { Self.language($0.1) == "中文" }
+    if kind == "sid" {
+      return chinese.min { Self.scriptRank($0.1) < Self.scriptRank($1.1) }?.0
+    }
+    return chinese.first?.0 ?? matches.first { Self.language($0.1) == "粤语" }?.0
   }
 
   func apply(to info: SessionInfo, offline: Bool, native: Bool, forcedAudio: String? = nil)
@@ -158,7 +173,7 @@ struct LanguageOptions: View {
     } header: {
       Text("跨集选轨")
     } footer: {
-      Text("下次打开影片生效。先按作品记忆选轨，再按设置匹配同语字幕，最后尝试首选和备选语言。同语言优先匹配字幕组。")
+      Text("下次打开影片生效。先按作品记忆选轨，再按设置匹配同语字幕，最后尝试首选和备选语言。同语言优先匹配字幕组。自动模式优先中文字幕和中文音轨。")
     }
     .onChange(of: [audio, fallbackAudio, subtitle, fallbackSubtitle, group]) { onChange() }
     .onChange(of: followAudio) { onChange() }

@@ -41,9 +41,6 @@ extension PlayerScreen {
 
   func select(_ row: Clip) {
     quickEpisodes = false
-    #if os(iOS)
-      controlPanel = false
-    #endif
     let local = exactVersion ? nil : DownloadStore.shared?.preferredLocal(client.address, for: row)
     let row = local ?? row
     pendingEpisode = nil

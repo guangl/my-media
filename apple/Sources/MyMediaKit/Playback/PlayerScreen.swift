@@ -1,5 +1,8 @@
 import AVKit
 import SwiftUI
+#if os(iOS)
+  import UIKit
+#endif
 
 struct PlayerScreen: View {
   @AppStorage("forceSoftwareDecode") var forceSoftwareDecode = false
@@ -27,17 +30,17 @@ struct PlayerScreen: View {
   @State var repeatMode = "next"
   @State var sleep: Date?
   @State var settings = false
-  @State var controlPanel = false
   #if os(macOS)
     @State var panel: PlaybackPanel?
     @State private var openedFullscreen = false
     @State var hoveringControls = false
     var keepControls: Bool { hoveringControls || panel != nil }
   #else
-    var keepControls: Bool { controlPanel }
+    var keepControls: Bool { settings || quickEpisodes }
   #endif
   @State var revision = UUID()
   @State var locked = false
+  @Environment(\.accessibilityReduceMotion) var reduceMotion
   @State var visible = true
   @State var interaction = Date()
   @State var volume = 1.0
@@ -85,16 +88,9 @@ struct PlayerScreen: View {
   var body: some View {
     Group {
       #if os(iOS)
-        GeometryReader { proxy in
-          let portrait = proxy.size.height > proxy.size.width
-          playbackSurface
-            .frame(
-              width: max(proxy.size.width, proxy.size.height),
-              height: min(proxy.size.width, proxy.size.height)
-            )
-            .rotationEffect(.degrees(portrait ? 90 : 0))
-            .position(x: proxy.size.width / 2, y: proxy.size.height / 2)
-        }.ignoresSafeArea().statusBarHidden().persistentSystemOverlays(.hidden)
+        playbackSurface
+          .background(PlaybackOrientation())
+          .ignoresSafeArea().statusBarHidden().persistentSystemOverlays(.hidden)
       #else
         playbackSurface
       #endif
@@ -232,7 +228,7 @@ extension PlayerScreen {
         #endif
       }
       #if os(iOS)
-        phoneControls
+        phoneControls.animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: visible)
       #endif
     }
   }
@@ -271,39 +267,26 @@ extension PlayerScreen {
     }
   }
 
-  func timeline(_ info: SessionInfo) -> some View {
-    #if os(iOS)
-      let layout = AnyLayout(VStackLayout(spacing: 0))
-    #else
-      let layout = AnyLayout(HStackLayout())
-    #endif
-    return layout {
-      #if os(macOS)
+  #if os(macOS)
+    func timeline(_ info: SessionInfo) -> some View {
+      HStack {
         Text(Self.playbackTime(scrub.position(current: player.current)))
-      #endif
-      Slider(
-        value: Binding(
-          get: { scrub.position(current: player.current) },
-          set: { scrub.move(to: $0) }), in: 0...max(1, info.duration)
-      ) { active in
-        if let destination = scrub.edit(active, current: player.current) {
-          player.seek(destination)
+        Slider(
+          value: Binding(
+            get: { scrub.position(current: player.current) },
+            set: { scrub.move(to: $0) }), in: 0...max(1, info.duration)
+        ) { active in
+          if let destination = scrub.edit(active, current: player.current) {
+            player.seek(destination)
+          }
+        }.accessibilityLabel("播放进度").overlay { markers(duration: info.duration) }
+        Text("−" + Self.playbackTime(info.duration - scrub.position(current: player.current)))
+      }.font(.caption.monospacedDigit())
+        .task(id: dragging ? Int(scrub.target) : -1) {
+          if let url = await scrub.previewURL(client: client, info: info) { scrub.preview = url }
         }
-      }.accessibilityLabel("播放进度").overlay { markers(duration: info.duration) }
-      #if os(iOS)
-        HStack {
-          Text(Self.playbackTime(scrub.position(current: player.current)))
-          Spacer()
-          Text("−" + Self.playbackTime(info.duration - (scrub.position(current: player.current))))
-        }
-      #else
-        Text("−" + Self.playbackTime(info.duration - (scrub.position(current: player.current))))
-      #endif
-    }.font(.caption.monospacedDigit())
-      .task(id: dragging ? Int(scrub.target) : -1) {
-        if let url = await scrub.previewURL(client: client, info: info) { scrub.preview = url }
-      }
-  }
+    }
+  #endif
 
   static func playbackTime(_ seconds: Double) -> String {
     let time = clockText(seconds)
@@ -334,6 +317,11 @@ extension PlayerScreen {
 }
 
 struct PlayerScrub {
+  static func seconds(at x: CGFloat, width: CGFloat, duration: Double) -> Double {
+    guard width > 0, duration > 0 else { return 0 }
+    return min(1, max(0, x / width)) * duration
+  }
+
   private(set) var dragging = false
   private(set) var target = 0.0
   var preview: URL?
@@ -372,3 +360,53 @@ struct PlayerScrub {
     }.padding(8).background(.ultraThinMaterial, in: .rect(cornerRadius: 12))
   }
 }
+
+#if os(iOS)
+  @MainActor public final class PlaybackAppDelegate: NSObject, UIApplicationDelegate {
+    fileprivate static let playing = NSHashTable<UIWindowScene>.weakObjects()
+
+    public func application(
+      _ application: UIApplication, supportedInterfaceOrientationsFor window: UIWindow?
+    ) -> UIInterfaceOrientationMask {
+      guard let scene = window?.windowScene, Self.playing.contains(scene) else {
+        return .allButUpsideDown
+      }
+      return .landscape
+    }
+  }
+
+  // System menus, sheets and AirPlay use the scene's orientation, not a view transform.
+  private struct PlaybackOrientation: UIViewRepresentable {
+    final class Anchor: UIView {
+      private weak var scene: UIWindowScene?
+      private var restore: UIInterfaceOrientationMask = .portrait
+
+      override func didMoveToWindow() {
+        super.didMoveToWindow()
+        guard let window, let current = window.windowScene, current !== scene else { return }
+        releaseScene()
+        scene = current
+        switch current.effectiveGeometry.interfaceOrientation {
+        case .landscapeLeft: restore = .landscapeLeft
+        case .landscapeRight: restore = .landscapeRight
+        default: restore = .portrait
+        }
+        PlaybackAppDelegate.playing.add(current)
+        window.rootViewController?.setNeedsUpdateOfSupportedInterfaceOrientations()
+        current.requestGeometryUpdate(.iOS(interfaceOrientations: .landscape))
+      }
+
+      func releaseScene() {
+        guard let scene else { return }
+        self.scene = nil
+        PlaybackAppDelegate.playing.remove(scene)
+        scene.keyWindow?.rootViewController?.setNeedsUpdateOfSupportedInterfaceOrientations()
+        scene.requestGeometryUpdate(.iOS(interfaceOrientations: restore))
+      }
+    }
+
+    func makeUIView(context: Context) -> Anchor { Anchor() }
+    func updateUIView(_ view: Anchor, context: Context) {}
+    static func dismantleUIView(_ view: Anchor, coordinator: ()) { view.releaseScene() }
+  }
+#endif

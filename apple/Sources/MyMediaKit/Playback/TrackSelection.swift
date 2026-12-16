@@ -38,7 +38,7 @@ extension PlayerModel {
     }
     if let mpv {
       if kind == "aid" { audio = value } else { subtitle = value }
-      mpv.set(kind, value)
+      mpv.set(kind, kind == "sid" && useCaptionOverlay(value) ? "no" : value)
       return
     }
     if kind == "sid" {

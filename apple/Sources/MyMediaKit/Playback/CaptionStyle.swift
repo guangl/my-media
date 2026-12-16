@@ -148,6 +148,26 @@ extension SubtitleWindow {
   }
 }
 
+extension SessionInfo {
+  func plainSubtitle(_ value: String) -> Bool {
+    guard let index = Int(value), index > 0 else { return false }
+    let rows = tracks.filter { $0.hasPrefix("subtitle") }
+    guard index <= rows.count else { return false }
+    let fields = rows[index - 1].split(separator: " ")
+    return fields.count >= 3 && ["subrip", "webvtt", "text", "mov_text"].contains(fields[2])
+  }
+}
+
+extension PlayerModel {
+  func useCaptionOverlay(_ selection: String) -> Bool {
+    #if os(iOS)
+      return offline == nil && info?.plainSubtitle(selection) == true
+    #else
+      return false
+    #endif
+  }
+}
+
 extension PlayerScreen {
   @ViewBuilder var captions: some View {
     if let imported = player.importedCaptions {
@@ -169,7 +189,7 @@ extension PlayerScreen {
         info: info, client: client, index: index, time: player.subtitleTime, player: player
       )
       .id(info.session + player.subtitle + "-\(player.captionGeneration)")
-    } else if player.engine == "apple", let info = player.info,
+    } else if player.engine == "apple" || player.useCaptionOverlay(player.subtitle), let info = player.info,
       let track = Int(player.subtitle), track > 0, let url = try? client.mediaURL(info)
     {
       SubtitleOverlay(
@@ -177,6 +197,10 @@ extension PlayerScreen {
         delay: player.subtitleDelay, rate: player.captionRate
       )
       .id(info.session + player.subtitle + "-\(player.captionGeneration)")
+      #if os(iOS)
+        .padding(.bottom, info.plainSubtitle(player.subtitle) && !locked
+          && (visible || player.paused || dragging || keepControls) ? 112 : 0)
+      #endif
     }
   }
 }

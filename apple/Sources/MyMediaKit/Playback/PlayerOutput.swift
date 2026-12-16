@@ -77,7 +77,7 @@ extension PlayerModel {
     mpv.set("cache-secs", String(policy.forwardSeconds))
     mpv.set("speed", String(actualSpeed))
     mpv.set("aid", audio)
-    mpv.set("sid", externalSubtitle(subtitle) ? "no" : subtitle)
+    mpv.set("sid", externalSubtitle(subtitle) || useCaptionOverlay(subtitle) ? "no" : subtitle)
     mpv.set("audio-pitch-correction", "yes")
     mpv.set("pause", paused ? "yes" : "no")
   }

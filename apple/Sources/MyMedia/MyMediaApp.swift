@@ -2,6 +2,9 @@ import MyMediaKit
 import SwiftUI
 
 @main struct MyMediaApp: App {
+  #if os(iOS)
+    @UIApplicationDelegateAdaptor(PlaybackAppDelegate.self) private var appDelegate
+  #endif
   @AppStorage("server") private var server = ""
   var body: some Scene {
     WindowGroup {

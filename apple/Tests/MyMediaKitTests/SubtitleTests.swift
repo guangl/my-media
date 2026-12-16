@@ -280,3 +280,17 @@ func livePlaybackOnlineSidecar() async throws {
     }
   }
 #endif
+
+@Test func embeddedTextTracksUseSubtitleIndexesAndRespectDialogueGaps() throws {
+  var info = SessionInfo()
+  info.tracks = ["video · hevc", "audio · aac jpn", "subtitle · subrip chi", "subtitle · ass chi"]
+  #expect(info.plainSubtitle("1"))
+  for value in ["auto", "no", "0", "2", "3", "external-0"] {
+    #expect(!info.plainSubtitle(value))
+  }
+  let data = Data("WEBVTT\n\n00:03.891 --> 00:05.968\n第一句\n\n00:08.530 --> 00:09.806\n第二句\n".utf8)
+  let window = try SubtitleWindow.decode(data, mime: "text/vtt", start: 48)
+  #expect(window.text(at: 52) == "第一句")
+  #expect(window.text(at: 54).isEmpty)
+  #expect(window.text(at: 57) == "第二句")
+}

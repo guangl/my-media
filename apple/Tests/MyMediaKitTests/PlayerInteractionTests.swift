@@ -11,6 +11,10 @@
     let client = PlaybackClient(address: "http://127.0.0.1:1")
     var info = SessionInfo()
     info.url = "/play/example/video"
+    #expect(PlayerScrub.seconds(at: -1, width: 300, duration: 120) == 0)
+    #expect(PlayerScrub.seconds(at: 75, width: 300, duration: 120) == 30)
+    #expect(PlayerScrub.seconds(at: 310, width: 300, duration: 120) == 120)
+    #expect(PlayerScrub.seconds(at: 75, width: 0, duration: 120) == 0)
     var scrub = PlayerScrub()
     #expect(scrub.position(current: 55) == 55)
     #expect(await scrub.previewURL(client: client, info: info) == nil)

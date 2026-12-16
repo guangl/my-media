@@ -6,6 +6,10 @@ func clockText(_ seconds: Double) -> String {
 }
 
 public struct MediaHome: View {
+  #if os(iOS) && DEBUG
+    @State private var probeClip: Clip?
+    @State private var probeEpisodes: [Clip] = []
+  #endif
   let client: PlaybackClient
   @State private var libraries: [Mymedia_V1_Library] = []
   @State private var library = ""
@@ -28,7 +32,19 @@ public struct MediaHome: View {
   public var body: some View {
     #if os(iOS) && DEBUG
       if let clip = client.handsetProbe {
-        NavigationStack { PlayerScreen(client: client, clip: clip, episodes: [], mode: "auto") }
+        NavigationStack {
+          if let probeClip {
+            PlayerScreen(client: client, clip: probeClip, episodes: probeEpisodes, mode: "auto")
+          } else {
+            ProgressView().task(id: clip.id) {
+              let item = (try? await client.clips([clip.id]).first) ?? clip
+              probeEpisodes = (try? await EpisodeSection.load(
+                client: client, library: item.libraryID, clip: item
+              ).rows) ?? []
+              probeClip = item
+            }
+          }
+        }
       } else {
         libraryView
       }

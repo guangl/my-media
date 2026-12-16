@@ -395,3 +395,31 @@ import Testing
     #expect(model.warm == nil && staged.mpv == nil)
   }
 #endif
+
+@Test func automaticChineseTracksPreferSimplifiedAndRespectRestoredChoices() throws {
+  let suite = UUID().uuidString
+  let defaults = try #require(UserDefaults(suiteName: suite))
+  defer { defaults.removePersistentDomain(forName: suite) }
+  let preferences = TrackPreferences(Clip(), server: "test", defaults: defaults)
+  var info = SessionInfo()
+  info.audio = "auto"
+  info.subtitle = "auto"
+  info.tracks = [
+    "audio · aac jpn", "audio · aac chi commentary", "audio · aac cmn",
+    "subtitle · subrip chi · 繁體中文", "subtitle · subrip chi · 简体中文",
+  ]
+  for native in [true, false] {
+    let selected = preferences.apply(to: info, offline: false, native: native)
+    #expect(selected.audio == "3")
+    #expect(selected.subtitle == "2")
+  }
+  info.tracks.removeLast()
+  #expect(preferences.apply(to: info, offline: false, native: false).subtitle == "1")
+  info.sidecars = ["Episode.zh-Hans.srt"]
+  #expect(preferences.apply(to: info, offline: false, native: true).subtitle == info.sidecarKey(0))
+  info.subtitle = "no"
+  info.audio = "1"
+  let restored = preferences.apply(to: info, offline: false, native: false)
+  #expect(restored.subtitle == "no")
+  #expect(restored.audio == "1")
+}
