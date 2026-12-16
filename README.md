@@ -2,7 +2,7 @@
 
 MyMedia 现阶段专注家庭局域网内的影视管理与播放，以 Emby Server 的媒体管理和 Infuse 的播放体验为功能参照。NAS 负责建库、识别和同步，浏览器负责管理，Mac 和 iPhone 负责浏览与播放。典型使用流程是新番下载完成后自动入库，在 Mac 上看半集，随后在 iPhone 上从同一位置继续。
 
-**V1 处于本地预览阶段。** 参见[本轮实测和限制](docs/V1本地验收.md)、[验收清单](docs/开发里程碑.md)和[服务端管理](docs/服务端管理.md)。 浏览器负责配置、扫描和纠错。在 Mac 或 iPhone 打开媒体库，选择影片和版本开始播放。NAS 已用真实番剧验证 Mac AVPlayer 直放、换封装和音轨转换。Mac 和 iPhone Air 已完成双向续播验证，NAS 与 Mac mini 的隔离数据库已通过断连恢复测试。
+**V1 处于本地预览阶段。** 参见[本轮实测和限制](docs/V1本地验收.md)、[局域网实机验收](docs/V1实机验收.md)、[验收清单](docs/开发里程碑.md)和[服务端管理](docs/服务端管理.md)。 浏览器负责配置、扫描和纠错。在 Mac 或 iPhone 打开媒体库，选择影片和版本开始播放。NAS 已用真实番剧验证 Mac AVPlayer 直放、换封装和音轨转换。Mac 和 iPhone Air 已完成双向续播验证，NAS 与 Mac mini 的隔离数据库已通过断连恢复测试。
 
 同一根目录下移动文件时，扫描器以设备、inode、大小、修改时间唯一匹配消失的旧路径，保留条目 ID 和手动修订。拷贝、跨根目录或硬链接歧义不自动归并。更新记录和单版本续播位置随同一事务提交。
 
@@ -41,7 +41,7 @@ Rust 服务从 [main.rs](server/app/src/main.rs) 启动。每个业务模块以�
 | 媒体库、集表和缺集核对 | [库管理](server/app/src/library/manage.rs)、[分集来源](server/app/src/metadata/source/guide.rs)、[核对与修正](server/app/src/catalog/inventory)、[字幕发现](server/app/src/scanner/captions.rs) |
 | Web 渲染与断流 | [Profiler 环境](web/profile.mjs)、[浏览器验收](tests/profile_browser.py)、[万条片库对照](tests/catalog_load.py)、[日志与会话](tests/overview_browser.py) |
 | 发布核验 | [版本与更新日志](deploy/release-metadata.py)、[标签测试](tests/release_metadata.py)、[容器验收](tests/release.py) |
-| 文件操作与查重 | [文件系统要求与中断处理](docs/M7进展.md)、[混合负载](tests/playback_load.py)、[操作计划、校验与执行](server/app/src/files)、[查重](server/app/src/files/duplicates.rs)、[深检](server/app/src/files/deep.rs)、[HTTP 接口](server/app/src/http/files.rs)、[硬链接测试](server/app/src/files/tests.rs)、[中断恢复测试](tests/file_actions.py)、[操作结果核对](web/src/features/catalog/fileOutcome.ts)和[对应测试](web/src/features/catalog/fileOutcome.test.ts) |
+| 文件操作与查重 | [文件系统要求与中断处理](docs/M7进展.md)、[混合负载](tests/playback_load.py)、[局域网驱动](tests/playback_lan.py)及[文件保护测试](tests/test_playback_lan.py)、[验收报告](tests/playback_report.py)及[判定测试](tests/test_playback_report.py)、[操作计划、校验与执行](server/app/src/files)、[查重](server/app/src/files/duplicates.rs)、[深检](server/app/src/files/deep.rs)、[HTTP 接口](server/app/src/http/files.rs)、[硬链接测试](server/app/src/files/tests.rs)、[中断恢复测试](tests/file_actions.py)、[操作结果核对](web/src/features/catalog/fileOutcome.ts)和[对应测试](web/src/features/catalog/fileOutcome.test.ts) |
 | 后台任务与监控 | [限额与记录](server/app/src/jobs/background)、[任务页](web/src/features/tasks/BackgroundJobs.tsx)、[仪表盘](deploy/monitoring/dashboard.json)、[隔离验收](tests/monitoring.py) |
 | 角色与配音 | [接口](server/app/src/http/characters.rs)、[资料匹配](server/app/src/metadata/characters)、[Bangumi](server/app/src/metadata/source/characters.rs)、[角色档案](apple/Sources/MyMediaKit/Shelf/CharacterDirectory.swift) |
 | 播放扩展 | [MPLS](server/app/src/scanner/discs/playlist.rs)、[UDF 布局](server/app/src/scanner/discs/layout.rs)、[外挂音轨](server/app/src/playback/external_audio.rs)、[Apple 选轨](apple/Sources/MyMediaKit/Playback/ExternalAudio.swift)、[原生字幕](apple/Sources/MyMediaKit/Playback/NativeCaptions.swift)、[字幕任务](apple/Sources/MyMediaKit/Playback/CaptionJobs.swift)、[任务测试](apple/Tests/MyMediaKitTests/CaptionJobTests.swift) |
@@ -226,6 +226,8 @@ python3 tests/check_coverage.py
 
 
 ### 播放负载与恢复验收
+
+[局域网播放自动验收](docs/局域网播放自动验收.md)提供实机预检、冒烟、等时长对照和离线复核命令。
 
 [三种路径拖动](tests/playback_paths.py)逐段核对原文件、解码时间戳、取消后的 HTTP 输出和子进程回收。[播放混合负载](tests/playback_load.py)使用 PostgreSQL 空库、FFmpeg、psycopg、PyAV 和 psutil，默认运行调试版。以下命令用 Release 构建，每 750 毫秒采样一次，基线 180 秒，混合 30 分钟。需先设置 `MYMEDIA_TEST_DATABASE_URL`，每轮使用不同的空测试库。
 
