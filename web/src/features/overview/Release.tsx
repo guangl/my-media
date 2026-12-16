@@ -3,6 +3,7 @@ import { SystemService } from "../../gen/mymedia/v1/system_pb";
 
 const releaseSchema = z.object({
   built: z.string(),
+  revision: z.string().optional(),
   running: z.string(),
   state: z.enum(["failed", "available", "current", "disabled"]),
   tag: z.string().optional(),
@@ -56,6 +57,9 @@ export function ReleaseStatus({ release }: { release: Release }) {
     <>
       <strong>服务端 {release.running}</strong> · 构建于{" "}
       {new Date(Number(release.built) * 1000).toLocaleString()}
+      {release.revision && (
+        <span title={release.revision}> · 提交 {release.revision.slice(0, 12)}</span>
+      )}
       <p>
         <span className={api.compatible ? undefined : "warn"}>{api.message}</span>
       </p>

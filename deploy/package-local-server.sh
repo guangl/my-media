@@ -12,7 +12,7 @@ trap 'rm -r "$stage"' EXIT
 bundle="$stage/MyMedia-Server"
 mkdir -p "$bundle/web" "$bundle/media/movies"
 (cd web && bun run build)
-(cd server && cargo build --locked --release -p mymedia)
+(cd server && MYMEDIA_REVISION="$revision" cargo build --locked --release -p mymedia)
 ditto web/dist "$bundle/web/dist"
 install -m 755 server/target/release/mymedia deploy/start-local-macos.command "$bundle/"
 install -m 644 deploy/local-macos.md "$bundle/README.md"

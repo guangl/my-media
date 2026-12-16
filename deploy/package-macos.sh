@@ -15,8 +15,8 @@ trap 'rm -r "$stage"' EXIT
 app="$stage/MyMedia.app"
 contents="$app/Contents"
 mkdir -p "$contents/MacOS" "$contents/Resources"
-(cd apple && swift build --disable-automatic-resolution -c release)
-bin=$(cd apple && swift build --disable-automatic-resolution -c release --show-bin-path)
+(cd apple && xcrun swift build --disable-automatic-resolution -c release)
+bin=$(cd apple && xcrun swift build --disable-automatic-resolution -c release --show-bin-path)
 install -m 755 "$bin/MyMedia" "$contents/MacOS/MyMedia"
 for bundle in "$bin"/*.bundle; do
   if test -d "$bundle"; then ditto "$bundle" "$contents/Resources/$(basename "$bundle")"; fi

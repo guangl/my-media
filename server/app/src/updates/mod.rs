@@ -82,6 +82,9 @@ pub(crate) fn report() -> Value {
     let mut details = RELEASE.read().unwrap().clone();
     details["running"] = json!(VERSION);
     details["built"] = json!(env!("MYMEDIA_BUILD_EPOCH"));
+    if let Some(revision) = option_env!("MYMEDIA_SOURCE_REVISION") {
+        details["revision"] = json!(revision);
+    }
     details["api"] = json!(1);
     details
 }

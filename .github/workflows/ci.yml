@@ -3,8 +3,11 @@ on:
   push:
   pull_request:
   workflow_dispatch:
-  release:
-    types: [published]
+    inputs:
+      publish:
+        description: Publish the selected stable tag to GHCR and GitHub Releases
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -58,8 +61,21 @@ jobs:
         run: |
           python="$RUNNER_TEMP/pg/bin/python"
           docker compose -f deploy/compose.yaml config --quiet
-          docker build -t my-media:m3 -f deploy/Dockerfile .
+          python3 tests/test_release_notes.py
+          version=$(node -p "require('./web/package.json').version")
+          docker build -t my-media:m3 --build-arg MYMEDIA_REVISION="$GITHUB_SHA" --build-arg MYMEDIA_VERSION="$version" -f deploy/Dockerfile .
           "$python" tests/release.py
+      - if: github.event_name == 'workflow_dispatch' && inputs.publish && github.ref_type == 'tag'
+        run: |
+          python3 deploy/release.py "$GITHUB_REF_NAME" > /dev/null
+          docker save my-media:m3 | gzip > "$RUNNER_TEMP/image.tar.gz"
+      - uses: actions/upload-artifact@v7
+        if: github.event_name == 'workflow_dispatch' && inputs.publish && github.ref_type == 'tag'
+        with:
+          name: verified-image
+          path: ${{ runner.temp }}/image.tar.gz
+          if-no-files-found: error
+          retention-days: 1
   apple:
     runs-on: macos-latest
     outputs:
@@ -90,6 +106,15 @@ jobs:
           source "$RUNNER_TEMP/python/bin/activate"
           pip install 'psycopg[binary]>=3,<4'
           bash tests/apple-coverage.sh
+      - if: github.event_name == 'workflow_dispatch' && inputs.publish && github.ref_type == 'tag'
+        run: bash deploy/package-macos.sh "$RUNNER_TEMP/dmg"
+      - uses: actions/upload-artifact@v7
+        if: github.event_name == 'workflow_dispatch' && inputs.publish && github.ref_type == 'tag'
+        with:
+          name: verified-dmg
+          path: ${{ runner.temp }}/dmg/
+          if-no-files-found: error
+          retention-days: 1
   coverage:
     needs: [server-web, apple]
     if: always()
@@ -104,3 +129,44 @@ jobs:
         run: |
           python3 tests/test_coverage.py
           python3 tests/check_coverage.py "$SERVER" "$WEB" "$APPLE"
+
+  publish:
+    needs: [server-web, apple, coverage]
+    if: success() && github.event_name == 'workflow_dispatch' && inputs.publish && github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    concurrency: release-${{ github.ref }}
+    permissions:
+      contents: write
+      packages: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@v8
+        with:
+          name: verified-image
+          path: image
+      - uses: actions/download-artifact@v8
+        with:
+          name: verified-dmg
+          path: dmg
+      - name: Verify artifacts and publish the exact tested build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="$GITHUB_REF_NAME"
+          python3 deploy/release.py "$tag" > notes.md
+          test "$(git rev-parse "refs/tags/$tag^{commit}")" = "$GITHUB_SHA"
+          asset="MyMedia-${tag#v}-${GITHUB_SHA:0:12}.dmg"
+          (cd dmg && sha256sum -c "$asset.sha256")
+          docker load -i image/image.tar.gz
+          test "$(docker inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' my-media:m3)" = "$GITHUB_SHA"
+          test "$(docker inspect -f '{{index .Config.Labels "org.opencontainers.image.version"}}' my-media:m3)" = "${tag#v}"
+          image="ghcr.io/${GITHUB_REPOSITORY,,}:$tag"
+          printf '\nNAS 镜像 `%s`\n' "$image" >> notes.md
+          gh release create "$tag" --verify-tag --draft --title "MyMedia $tag" --notes-file notes.md "dmg/$asset" "dmg/$asset.sha256"
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker tag my-media:m3 "$image"
+          docker push "$image"
+          gh release edit "$tag" --draft=false

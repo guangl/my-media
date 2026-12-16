@@ -24,9 +24,13 @@ FROM rust:slim-bookworm AS backend
 WORKDIR /src/server
 COPY contracts/ /src/contracts/
 COPY server/ ./
+ARG MYMEDIA_REVISION
 RUN cargo build --locked --release -p mymedia
 
 FROM runtime
+ARG MYMEDIA_REVISION
+ARG MYMEDIA_VERSION
+LABEL org.opencontainers.image.revision="$MYMEDIA_REVISION" org.opencontainers.image.version="$MYMEDIA_VERSION"
 COPY --from=speech /build/bin/whisper-cli /usr/local/bin/whisper-cli
 COPY --from=backend /src/server/target/release/mymedia ./mymedia
 COPY --from=ui /src/web/dist ./web/dist
