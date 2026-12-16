@@ -18,6 +18,9 @@ WITH anchor AS (
  AND NOT c.root=ANY(l.unavailable) AND l.kind IN ('movie','series','anime','documentary')
  AND (c.id=a.id OR (c.library_id=a.library_id AND c.series=a.series AND a.series<>'')
    OR (c.provider=a.provider AND c.external_id=a.external_id AND a.external_id<>'' AND c.episode<>'' AND a.series<>'')
+   OR (a.provider='bangumi' AND c.provider='bangumi' AND EXISTS(
+        SELECT FROM mymedia.related_anime r WHERE (r.subject,r.id)=(a.external_id,c.external_id)
+         OR (r.id,r.subject)=(a.external_id,c.external_id)))
    OR (length(a.stem)>=2 AND (starts_with(lower(coalesce(nullif(c.series,''),c.fields->>'title')),a.stem)
       OR starts_with(lower(coalesce(nullif(c.series,''),c.fields->>'title')),'剧场版 '||a.stem)
       OR starts_with(lower(coalesce(nullif(c.series,''),c.fields->>'title')),'劇場版 '||a.stem))))

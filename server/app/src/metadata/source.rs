@@ -15,6 +15,7 @@ mod characters;
 mod collection;
 mod guide;
 mod people;
+mod relations;
 
 static HTTP: LazyLock<Client> = LazyLock::new(|| {
     Client::builder()

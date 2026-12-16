@@ -28,6 +28,7 @@ type Work = {
   muted: boolean;
   upcoming: string | null;
   seasons: Season[];
+  related: { id: string; title: string; relation: string }[];
 };
 
 export function Inventory({ lib }: { lib: Library }) {
@@ -49,6 +50,7 @@ export function Inventory({ lib }: { lib: Library }) {
   const works = (data.data ?? []).filter(
     (w) =>
       mode === "all" ||
+      (mode === "related" && !w.muted && w.related.length > 0) ||
       (mode === "missing"
         ? w.missing > 0
         : w.seasons.some(
@@ -75,18 +77,23 @@ export function Inventory({ lib }: { lib: Library }) {
     }
   }
   function download() {
-    const rows = works.flatMap((w) =>
-      w.seasons.flatMap((s) =>
-        s.details
-          .filter(
-            (e) =>
-              e.state === "missing" &&
-              (mode !== "special" || s.season === 0) &&
-              (mode !== "season" || (!s.present && s.season > 0)),
+    const rows =
+      mode === "related"
+        ? works.flatMap((w) =>
+            w.related.map((r) => ({ series: w.series, year: w.year, provider: "bangumi", ...r })),
           )
-          .map((e) => ({ series: w.series, year: w.year, season: s.season, ...e })),
-      ),
-    );
+        : works.flatMap((w) =>
+            w.seasons.flatMap((s) =>
+              s.details
+                .filter(
+                  (e) =>
+                    e.state === "missing" &&
+                    (mode !== "special" || s.season === 0) &&
+                    (mode !== "season" || (!s.present && s.season > 0)),
+                )
+                .map((e) => ({ series: w.series, year: w.year, season: s.season, ...e })),
+            ),
+          );
     const url = URL.createObjectURL(
       new Blob([JSON.stringify(rows, null, 2)], { type: "application/json" }),
     );
@@ -116,6 +123,7 @@ export function Inventory({ lib }: { lib: Library }) {
               { value: "missing", label: "全部缺集" },
               { value: "season", label: "缺整季" },
               { value: "special", label: "缺特别篇" },
+              { value: "related", label: "待核对关联作品" },
               { value: "all", label: "全部作品与已忽略" },
             ]}
             onChange={(e) => setMode(e.currentTarget.value)}
@@ -125,7 +133,8 @@ export function Inventory({ lib }: { lib: Library }) {
           </Button>
         </Group>
         <p>
-          仅核对已取得分集表的作品。未播出、日期未知且未收录、已忽略的分集不计入缺集。修正不修改源文件。
+          关联作品按 Bangumi
+          编号跨库核对，其他来源或未播作品可能仍需人工确认，不计入缺集率。未播出、日期未知且未收录、已忽略的分集不计入缺集。修正不修改源文件。
         </p>
         {error && <p role="alert">{error}</p>}
         {data.isPending ? (
@@ -161,6 +170,16 @@ export function Inventory({ lib }: { lib: Library }) {
                   </p>
                   <Progress value={percent} color="cyan" />
                 </>
+              )}
+              {!w.muted && w.related.length > 0 && (
+                <details open={mode === "related"}>
+                  <summary>未找到同编号的关联作品 · {w.related.length}</summary>
+                  {w.related.map((r) => (
+                    <p key={r.id}>
+                      {r.relation} · {r.title}（Bangumi {r.id}）
+                    </p>
+                  ))}
+                </details>
               )}
               {w.upcoming && <p>下次播出 {w.upcoming}</p>}
               {!w.muted &&

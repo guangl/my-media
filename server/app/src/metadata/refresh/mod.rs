@@ -113,6 +113,9 @@ async fn collect(pool: &db::Db, job: &Job) -> Result<Option<(String, Value)>> {
             &string(&job.fields["groupId"]),
         )
         .await?;
+    if src.relations(pool, &id).await.is_err() {
+        tracing::warn!("关联作品刷新失败，保留上次记录");
+    }
     if src.collection(pool, &fields).await.is_err() {
         tracing::warn!("合集刷新失败，保留已有资料");
     }

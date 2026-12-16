@@ -38,7 +38,7 @@ export function Schedule({ library: l, refresh }: { library: Library; refresh: (
           />
           <TextInput
             label="命名模板"
-            description="可用 {title}、{year}、{season}、{episode}、{quality}。只保存模板，扫描不会改名。"
+            description="用 / 分隔目录和文件名，例如 {title} ({year})/S{season}/E{episode} {quality}。省略目录时按作品和季归档。默认保留字幕组和画质编码标签，写入 {group} 或 {tags} 可只保留指定项，{clean} 两项都不保留。扫描不会改名。"
             value={naming}
             onChange={(e) => setNaming(e.target.value)}
           />

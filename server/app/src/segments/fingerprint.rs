@@ -41,7 +41,7 @@ fn signature(frame: &[u8]) -> u64 {
     hash
 }
 
-pub(super) async fn extract(path: &str, start: f64, length: f64, visual: bool) -> Option<Vec<u64>> {
+pub(crate) async fn extract(path: &str, start: f64, length: f64, visual: bool) -> Option<Vec<u64>> {
     let _guard = metrics::Counter::enter(&metrics::CHILDREN);
     let mut cmd = Command::new("ffmpeg");
     cmd.args([

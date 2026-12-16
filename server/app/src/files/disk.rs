@@ -1,7 +1,7 @@
 use super::{Action, File, Item, Plan};
 use crate::{
     db::{Result, invalid},
-    library, playback, scanner,
+    library, playback, scanner, shelf,
 };
 use std::{
     collections::HashSet,
@@ -36,33 +36,56 @@ fn component(value: &str) -> Result<&str> {
     }
     Ok(value)
 }
-fn destination(item: &Item, dir: &Path) -> Result<PathBuf> {
+pub(crate) fn validate_template(naming: &str) -> Result<()> {
+    if naming.len() > 200 || !naming.contains("{title}") || naming.split('/').count() > 6 {
+        return Err(invalid("命名规则需包含 {title}，最多六层、200 字节"));
+    }
+    for part in naming.split('/') {
+        component(part.trim())?;
+        expand(part, |_| "x")?;
+    }
+    Ok(())
+}
+
+// Do not expand braces or path separators contributed by metadata.
+fn expand<'a>(mut part: &str, value: impl Fn(&str) -> &'a str) -> Result<String> {
+    let mut out = String::new();
+    while let Some((literal, rest)) = part.split_once('{') {
+        let Some((key, tail)) = rest.split_once('}') else {
+            return Err(invalid("命名字段缺少右括号"));
+        };
+        if literal.contains('}')
+            || !matches!(
+                key,
+                "title" | "year" | "season" | "episode" | "quality" | "group" | "tags" | "clean"
+            )
+        {
+            return Err(invalid("未知命名字段"));
+        }
+        out.push_str(literal);
+        out.push_str(value(key));
+        part = tail;
+    }
+    if part.contains('}') {
+        return Err(invalid("命名字段缺少左括号"));
+    }
+    out.push_str(part);
+    Ok(out)
+}
+
+pub(super) fn destination(item: &Item, dir: &Path) -> Result<PathBuf> {
+    validate_template(&item.naming)?;
     let title = component(&item.title)?;
-    let mut parent = dir.join(title);
-    if !item.season.is_empty() {
-        parent.push(component(&format!("Season {}", item.season))?)
-    }
-    let mut stem = item.naming.clone();
-    for (key, value) in [
-        ("{title}", title),
-        ("{year}", &item.year),
-        ("{season}", &item.season),
-        ("{episode}", &item.episode),
-        ("{quality}", &item.quality),
-    ] {
-        stem = stem.replace(key, value);
-    }
-    if !item.episode.is_empty() && !item.naming.contains("{episode}") {
-        stem.push_str(&format!(".S{}E{}", item.season, item.episode));
-    }
     let original = item
         .path
         .file_stem()
         .and_then(|s| s.to_str())
         .ok_or_else(changed)?;
-    if let Some((group, _)) = original.strip_prefix('[').and_then(|s| s.split_once(']')) {
-        stem = format!("[{group}] {stem}")
-    }
+    let group = original
+        .strip_prefix('[')
+        .and_then(|s| s.split_once(']'))
+        .map_or("", |(g, _)| g);
+    let mut tags = Vec::new();
     for tag in original.split(['.', ' ', '[', ']', '_']) {
         let lower = tag.to_ascii_lowercase();
         if matches!(
@@ -80,13 +103,90 @@ fn destination(item: &Item, dir: &Path) -> Result<PathBuf> {
                 | "x265"
                 | "h264"
                 | "h265"
-        ) && !stem.to_lowercase().contains(&lower)
+        ) && !tags.iter().any(|t: &&str| t.eq_ignore_ascii_case(tag))
         {
-            stem.push('.');
-            stem.push_str(tag);
+            tags.push(tag);
+        }
+    }
+    let joined = tags.join(".");
+    let render = |part: &str| {
+        expand(part, |key| match key {
+            "title" => title,
+            "year" => &item.year,
+            "season" => &item.season,
+            "episode" => &item.episode,
+            "quality" => &item.quality,
+            "group" => group,
+            "tags" => &joined,
+            _ => "",
+        })
+    };
+    let mut parent = dir.to_owned();
+    let name = if let Some((folders, name)) = item.naming.rsplit_once('/') {
+        for folder in folders.split('/') {
+            let part = render(folder)?;
+            if part.trim().is_empty() && folder == "{season}" && item.season.is_empty() {
+                continue;
+            }
+            parent.push(component(part.trim())?);
+        }
+        name
+    } else {
+        parent.push(title);
+        if !item.season.is_empty() {
+            parent.push(component(&format!("Season {}", item.season))?);
+        }
+        &item.naming
+    };
+    let mut stem = render(name)?;
+    component(stem.trim())?;
+    if !item.episode.is_empty() && !name.contains("{episode}") {
+        stem.push_str(&format!(".S{}E{}", item.season, item.episode));
+    }
+    if !["{group}", "{tags}", "{clean}"]
+        .iter()
+        .any(|token| item.naming.contains(token))
+    {
+        if !group.is_empty() {
+            stem = format!("[{group}] {stem}");
+        }
+        for tag in tags {
+            if !stem.to_lowercase().contains(&tag.to_ascii_lowercase()) {
+                stem.push('.');
+                stem.push_str(tag);
+            }
         }
     }
     Ok(parent.join(component(stem.trim())?))
+}
+
+// Only attach files carrying the exact suffix emitted by track extraction.
+pub(super) fn extracted(suffix: &str) -> bool {
+    let mut parts = suffix.split('.');
+    let (Some(""), Some(lang), Some(token), Some(ext), None) = (
+        parts.next(),
+        parts.next(),
+        parts.next(),
+        parts.next(),
+        parts.next(),
+    ) else {
+        return false;
+    };
+    let Some((id, stream)) = token.rsplit_once('-') else {
+        return false;
+    };
+    let prefix = match ext {
+        "mka" => 'a',
+        "srt" | "ass" | "vtt" | "sup" => 's',
+        _ => return false,
+    };
+    !lang.is_empty()
+        && lang.len() <= 16
+        && lang.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        && shelf::uuid(id)
+        && stream
+            .strip_prefix(prefix)
+            .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
 }
 
 fn related(item: &Item) -> Result<Vec<PathBuf>> {
@@ -178,7 +278,7 @@ fn related(item: &Item) -> Result<Vec<PathBuf>> {
                         )
                     })
                 });
-            if companion || subtitle {
+            if companion || subtitle || (folder == dir && extracted(&suffix)) {
                 files.push(p)
             }
         }
@@ -253,6 +353,7 @@ pub(super) fn plan(items: Vec<Item>, action: Action, root: usize) -> Result<Vec<
                 None
             };
             out.push(File {
+                track: None,
                 item: if path == item.path {
                     Some(item.id.clone())
                 } else {
@@ -262,6 +363,7 @@ pub(super) fn plan(items: Vec<Item>, action: Action, root: usize) -> Result<Vec<
                 destination_dir: target.as_deref().map(destination_dir).transpose()?,
                 target,
                 bytes: m.len(),
+                allocated: Some(m.blocks().saturating_mul(512)),
                 links: m.nlink(),
                 stamp: scanner::version(&m),
             });
@@ -314,6 +416,9 @@ fn check(file: &File, roots: &[String], protected: &[PathBuf]) -> Result<fs::Met
     if playback::live::in_use(&file.path) || protected.iter().any(|p| file.path.starts_with(p)) {
         return Err(invalid("文件正在使用或受下载器保护"));
     }
+    if let Some(track) = &file.track {
+        track.validate(protected)?;
+    }
     if let Some(dest) = &file.target {
         let (anchor, dev, ino) = file.destination_dir.as_ref().ok_or_else(changed)?;
         let meta = anchor.symlink_metadata().map_err(failed)?;
@@ -346,7 +451,12 @@ fn check(file: &File, roots: &[String], protected: &[PathBuf]) -> Result<fs::Met
     Ok(meta)
 }
 
-pub(super) fn apply(plan: &Plan, file: &File, protected: &[PathBuf]) -> Result<File> {
+pub(super) fn apply(
+    plan: &Plan,
+    file: &File,
+    protected: &[PathBuf],
+    output: Option<tempfile::NamedTempFile>,
+) -> Result<File> {
     check(file, &plan.roots, protected)?;
     let mut result = file.clone();
     if let Some(dest) = &file.target {
@@ -356,6 +466,13 @@ pub(super) fn apply(plan: &Plan, file: &File, protected: &[PathBuf]) -> Result<F
             return Err(changed());
         }
         match plan.action {
+            Action::Extract => {
+                output
+                    .ok_or_else(changed)?
+                    .persist_noclobber(dest)
+                    .map_err(failed)?;
+                result.track = None;
+            }
             Action::Copy => {
                 let mut source = fs::OpenOptions::new()
                     .read(true)
@@ -395,6 +512,8 @@ pub(super) fn apply(plan: &Plan, file: &File, protected: &[PathBuf]) -> Result<F
             _ => return Err(changed()),
         }
         let meta = regular(dest)?;
+        result.bytes = meta.len();
+        result.allocated = Some(meta.blocks().saturating_mul(512));
         result.path = dest.clone();
         result.stamp = scanner::version(&meta);
         result.links = meta.nlink();

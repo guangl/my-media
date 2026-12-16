@@ -1,3 +1,4 @@
+pub(crate) use self::disk::validate_template;
 use crate::{
     db::{self, Result, invalid, offline},
     services, shelf,
@@ -12,9 +13,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{path::PathBuf, sync::Arc};
 
+mod comparison;
 pub(crate) mod deep;
 mod disk;
 pub(crate) mod duplicates;
+mod extraction;
 pub(crate) mod periodic;
 #[cfg(test)]
 mod tests;
@@ -22,6 +25,7 @@ mod tests;
 #[derive(Deserialize, Serialize, Clone, Copy, PartialEq)]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum Action {
+    Extract,
     Delete,
     Move,
     Link,
@@ -38,6 +42,7 @@ pub(crate) struct Intent {
     action: Action,
     scope: String,
     items: Vec<Selection>,
+    track: Option<usize>,
     #[serde(default)]
     root: usize,
 }
@@ -60,15 +65,20 @@ struct Item {
     episode: String,
     naming: String,
     quality: String,
+    tracks: Value,
     valid: bool,
 }
 #[derive(Clone, Serialize, Deserialize, PartialEq)]
 struct File {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    track: Option<extraction::Track>,
     item: Option<String>,
     path: PathBuf,
     target: Option<PathBuf>,
     stamp: String,
     bytes: u64,
+    #[serde(default)]
+    allocated: Option<u64>,
     links: u64,
     // Include the closest existing destination directory in the confirmation.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -109,9 +119,17 @@ async fn prepare(pool: &db::Db, id: &str, r: &Intent) -> Result<Plan> {
     }
     let roots = items[0].roots.clone();
     let (action, root) = (r.action, r.root);
-    let files = tokio::task::spawn_blocking(move || disk::plan(items, action, root))
-        .await
-        .map_err(offline)??;
+    let track = r.track;
+    let source = r.items[0].id.clone();
+    if (action == Action::Extract) != track.is_some() || (track.is_some() && r.scope != "version") {
+        return Err(stale());
+    }
+    let files = tokio::task::spawn_blocking(move || match track {
+        Some(index) => Ok(vec![extraction::plan(&items, &source, index)?]),
+        None => disk::plan(items, action, root),
+    })
+    .await
+    .map_err(offline)??;
     Ok(Plan {
         action,
         roots,
@@ -153,7 +171,7 @@ async fn save(
     .map_err(offline)?;
     Ok(
         json!({"token":row.data,"files":plan.files,"action":plan.action,"bytes":plan.files.iter().map(|f|f.bytes).sum::<u64>(),
-   "reclaimable":plan.files.iter().filter(|f|f.links==1 && plan.action==Action::Delete).map(|f|f.bytes).sum::<u64>()}),
+   "reclaimable":plan.files.iter().filter(|f|f.links==1 && plan.action==Action::Delete).map(|f|f.allocated.unwrap_or(f.bytes).min(f.bytes)).sum::<u64>()}),
     )
 }
 pub(crate) async fn preview(pool: &db::Db, id: &str, r: Intent) -> Result<Value> {
@@ -286,6 +304,13 @@ async fn run(
     let plan = Arc::new(plan);
     let protected = verify(pool, plan.clone()).await?;
     for f in &plan.files {
+        let output = if plan.action == Action::Extract {
+            let output = extraction::extract(f).await?;
+            verify(pool, plan.clone()).await?;
+            Some(output)
+        } else {
+            None
+        };
         // Probe the connection holding the transaction lock, not a replacement
         // from the pool. Recovery may already have retired this operation.
         sql_query(
@@ -296,7 +321,7 @@ async fn run(
         .await
         .map_err(offline)?;
         let (p, item, list) = (plan.clone(), f.clone(), protected.clone());
-        let result = tokio::task::spawn_blocking(move || disk::apply(&p, &item, &list))
+        let result = tokio::task::spawn_blocking(move || disk::apply(&p, &item, &list, output))
             .await
             .map_err(offline)??;
         let mut c = db::connection(pool).await?;

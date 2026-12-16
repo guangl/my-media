@@ -36,19 +36,7 @@ pub async fn update(mut c: Conn, r: UpdateLibraryRequest) -> Result<()> {
     let cron = r.cron.trim();
     let when = next(cron)?;
     let naming = r.naming.trim();
-    let mut literal = naming.to_owned();
-    for key in ["{title}", "{year}", "{season}", "{episode}", "{quality}"] {
-        literal = literal.replace(key, "");
-    }
-    if naming.len() > 200
-        || !naming.contains("{title}")
-        || literal.contains(['{', '}', '/', '\\'])
-        || literal.chars().any(char::is_control)
-    {
-        return Err(invalid(
-            "命名规则需包含 {title}，仅允许支持的字段和普通文件名字符",
-        ));
-    }
+    crate::files::validate_template(naming)?;
     let n=sql_query("UPDATE mymedia.library SET cron=$2,next_scan=NULLIF($3,'')::timestamptz,naming=$4,idle_only=$5 WHERE id=$1::uuid AND NOT retired")
     .bind::<Text,_>(r.id).bind::<Text,_>(cron).bind::<Text,_>(when).bind::<Text,_>(naming).bind::<Bool,_>(r.idle_only).execute(&mut c).await.map_err(offline)?;
     if n != 1 {

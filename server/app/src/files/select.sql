@@ -12,5 +12,5 @@ WITH selected AS (
 )
 SELECT json_build_object('id',id,'root',root,'roots',roots,'path',path,'fingerprint',fingerprint,
  'title',coalesce(nullif(fields->>'title',''),series),'year',year,'season',season,'episode',episode,
- 'naming',naming,'quality',coalesce(media_info->>'resolution',''),
+ 'tracks',media_info->'tracks','naming',naming,'quality',coalesce(media_info->>'resolution',''),
  'valid',root=ANY(roots) AND NOT held AND missing_since IS NULL)::text AS data FROM targets ORDER BY path

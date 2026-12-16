@@ -18,7 +18,13 @@ type Result = {
   stale: boolean;
   findings: { kind: string; at: number; offsetMs?: number }[];
 };
-export function DeepChecks({ library, item }: { library: string; item?: CatalogItem }) {
+export function DeepChecks({
+  library,
+  item,
+}: {
+  library: string;
+  item?: Pick<CatalogItem, "id" | "revision" | "path">;
+}) {
   const [open, expand] = useState(false);
   const [delay, choose] = useState("0");
   const [notice, notify] = useState("");
