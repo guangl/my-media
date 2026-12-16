@@ -29,7 +29,15 @@ MyMedia 现阶段专注家庭局域网内的影视管理与播放，以 Emby Ser
 
 ### 客户端设计预览
 
-[macOS V3 交互原型与验收清单](docs/macOS-V3/README.md) · [iPhone V1 预览](docs/iPhone-V1-prototype.png)
+**[全媒体交互原型](docs/apple-media/index.html)** · [iPhone 歌手和专辑](docs/apple-media/iphone-artist-album.png) · [Mac 歌手](docs/apple-media/mac-artist.png) · [Mac 专辑](docs/apple-media/mac-album.png)
+
+用浏览器打开本地 HTML 即可离线体验。默认显示 iPhone 歌手页，点击封面进入专辑，点击曲目进入播放器。桌面宽屏可切换 MacBook。也可直接打开 [iPhone 首页](docs/apple-media/index.html#home)、[Mac 首页](docs/apple-media/index.html#mac-home)或 [Mac 音乐播放器](docs/apple-media/index.html#mac-player)。原型使用示例数据演示影视、音乐、小说和漫画，播放与下载均为模拟操作。
+
+#### 影视专项原型
+
+[Apple 双端交互规范](docs/Apple双端交互规范.md) · [共享选集控件](docs/episodes) · [iPhone V3 交互原型](docs/iPhone-V1.html) · [macOS V4 交互原型与验收清单](docs/macOS-V3/README.md) · [iPhone 横屏试播](docs/iPhone-V1.html#player) · [iPhone V3 预览](docs/iPhone-V1-prototype.png)
+
+原型共享[观看规则](docs/episodes/watch.js)、[跳过提示样式](docs/episodes/cue.css)和[分集导航](docs/episodes/picker.js)。另见 iPhone 的[交互脚本](docs/iphone/app.js)与[控件样式](docs/iphone/controls.css)，以及 Mac 的[快捷菜单与播放控制](docs/macOS-V3/interaction.js)。
 
 ### 源码导航
 
