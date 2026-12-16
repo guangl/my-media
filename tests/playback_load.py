@@ -19,6 +19,14 @@ import psycopg
 from harness import server, url, wait_for
 
 
+def require_running(jobs):
+    # Surface worker failures during sampling, not after a 30-minute run.
+    for job in jobs:
+        if job.done():
+            job.result()
+            raise RuntimeError("Playback load worker stopped before the end of the phase")
+
+
 def web(address, body=None):
     request = Request(
         address,
@@ -141,11 +149,12 @@ def run(root, samples, seconds, mixed_seconds, mixed_samples, release):
         def close(session):
             api("WatchState", {"action": "close", "session": session["session"]})
 
-        def observe(label, duration, samples):
+        def observe(label, duration, samples, workers):
             starts, seeks, progress = [], [], []
             opens, positions, decodes = [], [], []
             start = time.monotonic()
             for i in range(samples):
+                require_running(workers)
                 begin = time.monotonic()
                 session = play()
                 opens.append(time.monotonic() - begin)
@@ -312,7 +321,9 @@ def run(root, samples, seconds, mixed_seconds, mixed_samples, release):
                         "mixed" if pressure else "baseline",
                         mixed_seconds if pressure else seconds,
                         mixed_samples if pressure else samples,
+                        jobs,
                     )
+                    require_running(jobs)
                     if pressure:
                         result["yield_s"] = pause.result()
                         assert status() == "queued"
