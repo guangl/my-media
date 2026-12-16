@@ -288,6 +288,7 @@ struct ClipDetail: View {
               CreditLinks(store: store, item: item)
               ClipInfo(item: item)
               WorkResources(client: client, clip: item)
+              WorkExtras(client: client, library: library, item: item)
             }.frame(maxWidth: .infinity, alignment: .leading)
             playbackOptions.frame(maxWidth: .infinity, alignment: .leading)
           }

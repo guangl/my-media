@@ -1,10 +1,14 @@
+use super::bandwidth::Input;
+use super::space::exclusive;
 use super::{
     Action, Item,
     disk::{check_alias, destination, extracted, validate_template},
 };
+use crate::scanner;
 use std::collections::HashSet;
 use std::fs;
 use std::path::Path;
+use std::time::{Duration, Instant};
 use tempfile::tempdir;
 
 #[test]
@@ -93,4 +97,56 @@ fn only_recognizes_owned_extraction_suffixes() {
         assert!(!extracted(suffix));
     }
     assert!(!extracted(&format!(".en.{id}-a1.srt")));
+}
+
+#[tokio::test]
+async fn apportions_seek_reads_across_checks_of_the_same_library() {
+    let folder = tempdir().unwrap();
+    let path = folder.path().join("movie.mp4");
+    fs::write(&path, vec![7; 1048576]).unwrap();
+    let stamp = format!("{}:0", scanner::version(&path.metadata().unwrap()));
+    let start = |lease| {
+        Input::start(
+            "limited",
+            lease,
+            path.to_string_lossy().into_owned(),
+            stamp.clone(),
+            1,
+        )
+    };
+    let a = start("first").await.unwrap();
+    let b = start("second").await.unwrap();
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    let read = async |input: &Input, range: &str| {
+        let response = client
+            .get(&input.url)
+            .header("Range", range)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 206);
+        assert_eq!(response.bytes().await.unwrap().as_ref(), vec![7; 524288]);
+    };
+    let began = Instant::now();
+    tokio::join!(read(&a, "bytes=0-524287"), read(&b, "bytes=524288-"));
+    assert!(began.elapsed() >= Duration::from_millis(700));
+}
+
+#[test]
+fn discounts_shared_extents_only_for_complete_matching_reports() {
+    let files = [
+        (Path::new("/media/a file"), 512),
+        (Path::new("/media/b"), 1024),
+    ];
+    let output =
+        "Total Exclusive Set shared Filename\n1024 800 224 /media/a file\n1024 0 1024 /media/b\n";
+    assert_eq!(exclusive(output, &files), Some(512));
+    for wrong in [
+        output.replace("800", "1200"),
+        output.replace("/media/b", "/media/c"),
+        output.replace("800", "-"),
+        output.replace("1024 0 1024 /media/b\n", ""),
+    ] {
+        assert_eq!(exclusive(&wrong, &files), None);
+    }
 }

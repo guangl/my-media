@@ -270,5 +270,14 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp, T
         db.execute("UPDATE mymedia.subtitle_job SET status='running',lease=gen_random_uuid(),updated=now()-interval '2 minutes' WHERE item_id=%s", (items()["Local"]["id"],))
         assert settle()["Local"]["detail"] == "恢复已写入的字幕"
         assert before == src.stat().st_ino
+    with server(root, 1, MYMEDIA_AUTO_CAPTION_REVIEW="1", **env) as api:
+        shutil.copyfile(clip, area / "Auto.mp4")
+        shutil.copyfile(clip, area / "WithChinese.mp4")
+        (area/"WithChinese.zh.srt").write_text(chinese)
+        wait_for(api, "completed", api("ManageTask", dict(action="scan", id=lib))["id"])
+        count += 1
+        automatic = settle()
+        assert automatic["Auto"]["review"] and "WithChinese" not in automatic
+        assert items()["Auto"]["chineseSubtitles"] == "unknown"
     fixture.shutdown()
     print("Subtitle jobs OK")

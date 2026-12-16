@@ -12,7 +12,7 @@ const labels = {
   delete: "永久删除",
 };
 const states = { running: "执行中", done: "已完成", stopped: "已停止", interrupted: "中断" };
-type Entry = { path: string; target?: string };
+type Entry = { path: string; target?: string; track?: { convert_text?: boolean } };
 type Job = {
   id: string;
   updated: string;
@@ -28,6 +28,7 @@ type Preview = {
   token: string;
   bytes: number;
   reclaimable: number;
+  exclusive?: boolean;
   files: (Entry & { links: number; bytes: number })[];
 };
 function paths(f: Entry) {
@@ -165,11 +166,19 @@ export function FileActions({
                 {remove && " · 预计可释放 " + plan.reclaimable.toLocaleString() + " 字节"}
               </p>
               {remove && (
-                <p>空间按文件大小和硬链接数估算。快照、压缩或共享数据块可能导致实际释放量更小。</p>
+                <p>
+                  {plan.exclusive
+                    ? "已排除硬链接和报告的共享数据块，按独占空间估算。"
+                    : "按分配空间和硬链接数估算，未核实共享数据块。"}
+                  快照或压缩可能影响实际释放量。
+                </p>
               )}
               {plan.files.map((f) => (
                 <article key={f.path}>
                   <p>{paths(f)}</p>
+                  {f.track?.convert_text && (
+                    <p>文本字幕将转为 SRT，可能丢失样式和定位。原轨道保留。</p>
+                  )}
                   <small>
                     {f.bytes.toLocaleString()} 字节 · {f.links} 个硬链接
                   </small>

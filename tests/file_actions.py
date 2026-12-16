@@ -310,6 +310,9 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
                 page = browser.new_page(viewport={"width": 1440, "height": 1050})
                 page.set_default_timeout(8000)
                 save = collect_coverage(page, "duplicates")
+                target_id = next(i["id"] for i in api("Catalog",dict(libraryId=group))["items"] if i["path"] == str(first_clip))
+                page.goto(api.base + f"/catalog?library={group}&item={target_id}")
+                page.get_by_role("dialog").get_by_text(str(first_clip),exact=True).wait_for()
                 page.goto(api.base + "/catalog")
                 page.get_by_label("当前媒体库").select_option(group)
                 page.get_by_role("button", name="文件查重").click()
@@ -451,6 +454,10 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
             )
             return dict(item=item["id"], revision=int(item["revision"]), delay=delay)
 
+        limit=dict(days=0,rate=3,revision=0,delay=0,mibPerSecond=1)
+        call(dict(limit,mibPerSecond=-1),"/schedule",400)
+        call(dict(limit,mibPerSecond=1025),"/schedule",400)
+        assert call(limit,"/schedule")["mibPerSecond"]==1
         call(check_request(clip, -1), expected=400)
         call(check_request(copy, 10))
         call(check_request(copy, 10), expected=400)
@@ -474,10 +481,11 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
         assert any(f["kind"]=="疑似音画不同步" and 550<=f["offsetMs"]<=650
                    for f in tasks[str(clip)]["findings"]), tasks
         plan = json.load(urlopen(endpoint+"/schedule"))
-        assert plan["revision"]==plan["days"]==0 and plan["rate"]==3
-        req=dict(days=7,rate=2,revision=0,delay=0)
+        assert plan["revision"]==1 and plan["days"]==0 and plan["rate"]==3
+        req=dict(days=7,rate=2,revision=1,delay=0)
         call(dict(req,days=2),"/schedule",400)
-        assert call(req,"/schedule")["revision"]==1
+        assert call(req,"/schedule")["revision"]==2
+        assert json.load(urlopen(endpoint+"/schedule"))["mibPerSecond"]==1
         call(req,"/schedule",400)
         for _ in range(80):
             if db.execute("SELECT due>now()+interval '6 days' FROM mymedia.deep_schedule").fetchone()==(True,):
@@ -488,10 +496,23 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
         rows={r["path"]: r for r in json.load(urlopen(endpoint))}
         assert rows[str(clip)]==tasks[str(clip)]
         assert rows[str(variant)]["automatic"]
-        off=call(dict(req,days=0,revision=1),"/schedule")
-        assert off["due"] is None and off["revision"]==2
+        off=call(dict(req,days=0,revision=2),"/schedule")
+        assert off["due"] is None and off["revision"]==3
         assert not db.execute("SELECT count(*) FROM mymedia.deep_check WHERE automatic AND status='queued'").fetchone()[0]
         assert any(r["path"]==str(copy) and r["status"]=="queued" for r in json.load(urlopen(endpoint)))
+        custom = dict(req,days=0,revision=3,cron="0 3 * * SUN")
+        call(dict(custom,cron="invalid"),"/schedule",400)
+        call(dict(custom,days=1),"/schedule",400)
+        saved=call(custom,"/schedule")
+        assert saved["cron"]==custom["cron"] and saved["due"]
+        db.execute("UPDATE mymedia.deep_schedule SET due=now()-interval '1 hour'")
+        for _ in range(80):
+            if db.execute("SELECT due>now() AND extract(hour FROM due AT TIME ZONE 'Asia/Shanghai')=3 FROM mymedia.deep_schedule").fetchone()==(True,):
+                break
+            time.sleep(.25)
+        else:
+            raise AssertionError("cron did not advance")
+        call(dict(req,days=0,revision=4),"/schedule")
         print("deep check and schedule OK")
 
         endpoint = api.base + "/manage/files/" + group

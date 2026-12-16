@@ -9,7 +9,7 @@ use std::str::FromStr;
 use std::sync::Arc;
 use std::time::Duration;
 
-fn next(expression: &str) -> Result<String> {
+pub(crate) fn next(expression: &str) -> Result<String> {
     if expression.is_empty() {
         return Ok(String::new());
     }

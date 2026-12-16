@@ -46,8 +46,17 @@ struct PictureSettings: Equatable {
 }
 
 struct PictureEffect: ViewModifier {
+  @Environment(\.displayScale) private var displayScale
   let settings: PictureSettings
   let player: PlayerModel
+
+  private func pixelSize(_ size: CGSize) -> CGSize {
+    let zoom = displayScale * max(1, settings.zoom)
+    let rotated = settings.angle % 180 != 0
+    return CGSize(
+      width: (rotated ? size.height : size.width) * zoom,
+      height: (rotated ? size.width : size.height) * zoom)
+  }
 
   private var videoSize: CGSize {
     #if os(macOS)
@@ -65,6 +74,11 @@ struct PictureEffect: ViewModifier {
         .brightness(settings.brightness)
         .contrast(settings.contrast)
         .saturation(settings.saturation)
+        #if os(macOS)
+          .onChange(of: pixelSize(proxy.size), initial: true) { _, size in
+            player.renderPixels = size
+          }
+        #endif
     }.clipped()
   }
 }

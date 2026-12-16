@@ -2,7 +2,7 @@
 
 MyMedia 现阶段专注家庭局域网内的影视管理与播放，以 Emby Server 的媒体管理和 Infuse 的播放体验为功能参照。NAS 负责建库、识别和同步，浏览器负责管理，Mac 和 iPhone 负责浏览与播放。典型使用流程是新番下载完成后自动入库，在 Mac 上看半集，随后在 iPhone 上从同一位置继续。
 
-**V1 处于本地预览阶段。** 参见[本轮实测和限制](docs/V1本地验收.md)、[验收清单](docs/开发里程碑.md)和[服务端管理](docs/服务端管理.md)。 浏览器负责配置、扫描和纠错。在 Mac 或 iPhone 打开媒体库，选择影片和版本开始播放。NAS 已用真实番剧验证 Mac AVPlayer 直放、换封装和音轨转换。Mac 和 iPhone Air 已完成双向续播验证，NAS 与 Mac mini 的隔离数据库已通过断连恢复测试。
+**V1 处于本地预览阶段。** 参见[58 项功能核对](docs/V1逐项核对.md)、[本轮实测和限制](docs/V1本地验收.md)、[验收清单](docs/开发里程碑.md)和[服务端管理](docs/服务端管理.md)。 浏览器负责配置、扫描和纠错。在 Mac 或 iPhone 打开媒体库，选择影片和版本开始播放。NAS 已用真实番剧验证 Mac AVPlayer 直放、换封装和音轨转换。Mac 和 iPhone Air 已完成双向续播验证，NAS 与 Mac mini 的隔离数据库已通过断连恢复测试。
 
 同一根目录下移动文件时，扫描器以设备、inode、大小、修改时间唯一匹配消失的旧路径，保留条目 ID 和手动修订。拷贝、跨根目录或硬链接歧义不自动归并。更新记录和单版本续播位置随同一事务提交。
 
@@ -57,7 +57,8 @@ Rust 服务从 [main.rs](server/app/src/main.rs) 启动。每个业务模块以�
 | 跨集音视频分析 | [队列](server/app/src/segments/analysis.rs)、[入队](server/app/src/segments/enqueue.sql)、[领取](server/app/src/segments/claim.sql)、[指纹](server/app/src/segments/fingerprint.rs)、[对齐测试](server/app/src/segments/tests.rs) |
 | Apple 播放工具 | [跳过策略](apple/Sources/MyMediaKit/Playback/EpisodeSkips.swift)、[跳过测试](apple/Tests/MyMediaKitTests/SkipTests.swift)、[选轨](apple/Sources/MyMediaKit/Playback/TrackSelection.swift)、[在线外挂](apple/Sources/MyMediaKit/Playback/OnlineCaptions.swift) |
 | 电影合集 | [来源](server/app/src/metadata/source/collection.rs)、[归组与排序](server/app/src/catalog/collections)、[管理页](web/src/features/collections)、[集成测试](tests/movie_sets.py) |
-| 全片深检 | [周期计划](server/app/src/files/periodic.rs)、[解码与音画检查](server/app/src/files/deep.rs)、[管理页](web/src/features/catalog/DeepChecks.tsx)、[集成测试](tests/file_actions.py) |
+| 删除空间 | [共享区间估算](server/app/src/files/space.rs)、[估算与限速测试](server/app/src/files/tests.rs) |
+| 全片深检 | [按库共享带宽](server/app/src/files/bandwidth.rs)、[结构升级](server/migrations/0005_review_limits.sql)、 [周期计划](server/app/src/files/periodic.rs)、[解码与音画检查](server/app/src/files/deep.rs)、[管理页](web/src/features/catalog/DeepChecks.tsx)、[集成测试](tests/file_actions.py) |
 | 管理概览 | [管理接口](server/app/src/http/manage.rs)、[统计](server/app/src/metrics/summary.sql)、[运行日志](server/app/src/metrics/events.rs)、[版本检查](server/app/src/updates)、[版本与兼容性提示](web/src/features/overview/Release.tsx)、[会话](server/app/src/playback/live.rs)、[数据库 v1](server/migrations/0001_initial.sql) |
 | 离线片库 | [增量查询](server/app/src/catalog/changes.rs)、[SwiftData 缓存](apple/Sources/MyMediaKit/Library/LibraryMirror.swift)、[离线浏览](apple/Sources/MyMediaKit/Library/CachedLibrary.swift) |
 | 首页、收藏与播放列表 | [服务端](server/app/src/shelf)、[Apple 界面与离线队列](apple/Sources/MyMediaKit/Shelf) |
@@ -112,7 +113,7 @@ MYMEDIA_MEDIA_ROOT="$(cd deploy/media && pwd -P)" cargo run --locked --manifest-
 - Mac 的单库页面可按片名拼音、评分、最近观看等排序，按国家或地区、语言、画质和音轨组合筛选。详见[筛选与排序说明](docs/M4进展.md#macos-单库排序和版本筛选)。
 - macOS 优先查找 `MYMEDIA_LIBMPV` 指定的绝对路径、应用 Frameworks 和 Homebrew 的 `libmpv.2.dylib`。需要可独立加载全部依赖的 ABI 2 库。仓库不分发该二进制。未能加载时和 iPhone 一样使用 AVPlayer。系统播放器优先尝试 H.264 或 HEVC，必要时换封装或仅将音轨转为 AAC。
 - MKV 缺失或无法使用 Cues 时，扫描器读取簇头和视频关键帧信息，将索引按文件版本写入派生缓存。首次入库可能较慢。清除缓存后需重建，原文件保持不变。
-- 在“播放设置 → 播放信息”中选择音轨、内嵌字幕或外挂字幕，并调整字幕延迟。在线和离线外挂均支持 UTF-8 的 SRT、VTT、ASS 和 SSA，Mac 使用 libmpv 时可在线或离线加载原样 ASS/SSA，在线还支持 SUP 和配对的 IDX/SUB。其他路径的外挂 ASS/SSA 显示文字。在线还可发起中文核实、匹配与翻译任务。影片同目录同名前缀的独立音轨可在播放时切换。AVPlayer 切换音轨时会重新取流并保持进度。内嵌 ASS/SSA 由服务端 FFmpeg 的 subtitles 滤镜使用 libass 渲染，按每秒 8 帧叠加透明图层，保留定位、描边、颜色和运动。容器内置 Noto CJK 字体。本地 FFmpeg 缺少该滤镜时回退到 WebVTT 文字。其他文字字幕按 WebVTT 展示。PGS 和 DVD 位图字幕按每秒两帧叠加，画中画不含应用内字幕层。
+- 在“播放设置 → 播放信息”中选择音轨、内嵌字幕或外挂字幕，并调整字幕延迟。在线和离线外挂均支持 UTF-8 的 SRT、VTT、ASS 和 SSA，Mac 使用 libmpv 时可在线或离线加载原样 ASS/SSA，在线和离线还支持 SUP、MKS、配对的 IDX/SUB 和外挂音轨。其他路径的外挂 ASS/SSA 显示文字。在线还可发起中文核实、匹配与翻译任务。影片同目录同名前缀的独立音轨可在播放时切换。AVPlayer 切换音轨时会重新取流并保持进度。内嵌 ASS/SSA 由服务端 FFmpeg 的 subtitles 滤镜使用 libass 渲染，按每秒 8 帧叠加透明图层，保留定位、描边、颜色和运动。容器内置 Noto CJK 字体。本地 FFmpeg 缺少该滤镜时回退到 WebVTT 文字。其他文字字幕按 WebVTT 展示。PGS 和 DVD 位图字幕按每秒两帧叠加，画中画不含应用内字幕层。
 - 拖动进度条预览，双击画面两侧跳转，长按临时 2 倍速。播放设置中有章节、逐帧、定时暂停、缓存和传输诊断。默认播放到 95% 标为已看，可修改。详情支持按单集、本季、之前各集或整部标记，删除观看记录会保留续播位置。
 - 进度按服务地址暂存在客户端，播放中约每 3 秒更新，暂停和退出播放页也会记录。断线后自动重试。已有会话在数据库重启期间仍能读取原片。服务进程重启后需重新打开影片。离开局域网前可[下载到本机](docs/M6进展.md)。
 
@@ -146,7 +147,7 @@ MYMEDIA_MEDIA_ROOT="$(cd deploy/media && pwd -P)" cargo run --locked --manifest-
 | MYMEDIA_SCAN_RETRY_SECONDS | 首次重试等待秒数，默认 10，范围 1–3600，随后逐次翻倍，上限 3600 秒 |
 | MYMEDIA_MEDIA_ROOT | 服务端允许访问的媒体根目录，默认 /media |
 
-升级前请备份 PostgreSQL 专用库和应用数据目录。已合并基线的 v1 库会自动迁移至结构版本 4，保留个人记录。合并基线以前的开发库不兼容，须用新空库初始化。重新扫描无法恢复观看记录、收藏和片单。详见[升级与回退](docs/服务端管理.md#初始化与访问)。
+升级前请备份 PostgreSQL 专用库和应用数据目录。已合并基线的 v1 库会自动迁移至结构版本 5，保留个人记录。合并基线以前的开发库不兼容，须用新空库初始化。重新扫描无法恢复观看记录、收藏和片单。详见[升级与回退](docs/服务端管理.md#初始化与访问)。
 
 派生缓存按文件修改时间从旧到新淘汰，修改容量时立即检查，之后约每分钟检查一次。
 

@@ -142,7 +142,7 @@ pub(crate) async fn inspect(path: &str) -> Option<std::process::Output> {
         "-v",
         "error",
         "-protocol_whitelist",
-        if path.starts_with("concat:") {"file,subfile,concat"} else if path.starts_with("subfile,") {"file,subfile"} else {"file"},
+        if path.starts_with("http://127.0.0.1:") {"http,tcp"} else if path.starts_with("concat:") {"file,subfile,concat"} else if path.starts_with("subfile,") {"file,subfile"} else {"file"},
         "-show_entries",
         "format=start_time,duration,format_name:stream=start_time,codec_type,codec_name,channels,bit_rate,sample_rate,width,height,color_transfer:stream_tags=language,title:stream_disposition=attached_pic:chapter=start_time,end_time:chapter_tags=title",
         "-of",
@@ -150,7 +150,7 @@ pub(crate) async fn inspect(path: &str) -> Option<std::process::Output> {
         "-i",
         path,
     ])
-    .kill_on_drop(true);
+    .env("no_proxy","127.0.0.1").kill_on_drop(true);
     tokio::time::timeout(Duration::from_secs(15), cmd.output())
         .await
         .ok()?

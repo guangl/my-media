@@ -18,6 +18,7 @@ final class PlayerModel {
     var floating: NSPanel?
     var mpv: MPV?
     var image: CGImage?
+    var renderPixels: CGSize = .zero
   #else
     var floating: AVPictureInPictureController?
   #endif
@@ -139,7 +140,7 @@ final class PlayerModel {
     #if os(macOS)
       if let mpv {
         if !result.externalAudio.isEmpty || info?.externalAudio.isEmpty == false {
-          try mpv.audioFiles(offline == nil ? result.companionURLs(for: url) : [])
+          try mpv.audioFiles(offline?.companionAudio ?? result.companionURLs(for: url))
         }
         configureMPV(mpv)
         try mpv.load(url, start: current)

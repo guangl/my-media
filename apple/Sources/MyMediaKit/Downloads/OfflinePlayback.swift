@@ -8,6 +8,7 @@ final class OfflinePlayback {
   let copy: OfflineCopy
   let file: URL
   let session: SessionInfo
+  let companionAudio: [URL]
   private var began = 0.0
   private var finished = false
 
@@ -22,8 +23,14 @@ final class OfflinePlayback {
     info.session = UUID().uuidString.lowercased()
     info.reason = "设备上的离线副本"
     info.position = row.watched ? 0 : row.position
+    let audio = info.externalAudio.indices.map { store.localAudio(row, index: $0) }
+    companionAudio = !native && audio.allSatisfy { Self.regular($0, limit: 16 << 30) } ? audio : []
+    if companionAudio.isEmpty { info.externalAudio = [] }
     if native { info.tracks.removeAll { $0.hasPrefix("subtitle") } }
-    info.tracks += info.sidecars.map { "subtitle · text " + $0 }
+    info.tracks += info.sidecars.map { name in
+      let ext = URL(fileURLWithPath: name).pathExtension.lowercased()
+      return "subtitle · " + (["idx", "sup", "mks"].contains(ext) ? ext : "text") + " " + name
+    }
     info.subtitle =
       info.sidecars.isEmpty
       ? "auto"
@@ -61,6 +68,24 @@ final class OfflinePlayback {
       return nil
     }
     return number - embedded - 1
+  }
+
+  static func regular(_ url: URL, limit: Int) -> Bool {
+    guard
+      let attributes = try? url.resourceValues(forKeys: [
+        .fileSizeKey, .isSymbolicLinkKey, .isRegularFileKey,
+      ]), attributes.isRegularFile == true, attributes.isSymbolicLink != true,
+      let size = attributes.fileSize
+    else { return false }
+    return size > 0 && size <= limit
+  }
+
+  func graphicFile(_ index: Int, paired: Bool = false) throws -> URL {
+    guard session.sidecars.indices.contains(index) else { throw URLError(.badURL) }
+    var file = store.sidecar(copy, index: index)
+    if paired { file = file.appendingPathExtension("sub") }
+    guard Self.regular(file, limit: 128 << 20) else { throw URLError(.cannotDecodeContentData) }
+    return file
   }
 
   func sidecarData(_ index: Int) throws -> Data {

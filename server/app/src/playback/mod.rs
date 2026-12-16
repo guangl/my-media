@@ -274,7 +274,7 @@ pub async fn start(pool: &db::Db, r: PlaybackRequest, client: String) -> Result<
         .iter()
         .find(|s| s["codec_type"] == "video")
         .ok_or_else(|| invalid("缺少视频"))?;
-    let companions = if r.download {
+    let companions = if r.download && r.player != "mpv" {
         Vec::new()
     } else {
         external_audio::discover(&path).await
@@ -354,7 +354,7 @@ pub async fn start(pool: &db::Db, r: PlaybackRequest, client: String) -> Result<
             "index.m3u8"
         }
     );
-    let sidecars = downloads::available(&path, r.player == "mpv" && !r.download).await;
+    let sidecars = downloads::available(&path, r.player == "mpv").await;
     let names = sidecars
         .iter()
         .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
@@ -570,7 +570,12 @@ fn range(s: &str, len: u64) -> Option<(u64, u64)> {
     };
     (start <= end).then_some((start, end))
 }
-async fn original(path: &str, fp: &str, disc: Option<&discs::Layout>, req: Request) -> Http {
+pub(crate) async fn original(
+    path: &str,
+    fp: &str,
+    disc: Option<&discs::Layout>,
+    req: Request,
+) -> Http {
     let mut f = tokio::fs::File::open(path)
         .await
         .map_err(|_| StatusCode::GONE)?;

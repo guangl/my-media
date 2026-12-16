@@ -154,7 +154,7 @@ extension PlayerScreen {
   {
     let rows =
       info.tracks.filter { $0.hasPrefix(type) }
-      + (key == "aid" && player.offline == nil ? info.externalAudio : [])
+      + (key == "aid" ? info.externalAudio : [])
     return Picker(
       title,
       selection: Binding(

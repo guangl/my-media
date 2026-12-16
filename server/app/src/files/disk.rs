@@ -177,7 +177,7 @@ pub(super) fn extracted(suffix: &str) -> bool {
     };
     let prefix = match ext {
         "mka" => 'a',
-        "srt" | "ass" | "vtt" | "sup" => 's',
+        "srt" | "ass" | "vtt" | "sup" | "mks" => 's',
         _ => return false,
     };
     !lang.is_empty()

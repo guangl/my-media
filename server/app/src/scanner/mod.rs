@@ -232,12 +232,24 @@ async fn flush(
                 .bind::<Text, _>(&l.token)
                 .bind::<Text, _>(&l.library)
                 .bind::<Text, _>(root)
-                .bind::<Text, _>(batch)
+                .bind::<Text, _>(&batch)
                 .bind::<BigInt, _>(rules_version)
                 .execute(conn)
                 .await?;
             if n != rows.len() {
                 return Err(diesel::result::Error::RollbackTransaction);
+            }
+            if std::env::var("MYMEDIA_AUTO_CAPTION_REVIEW").as_deref()==Ok("1") {
+                sql_query("INSERT INTO mymedia.subtitle_job(item_id,version,status,review)
+                  SELECT f.id,f.fingerprint,'queued',true FROM jsonb_to_recordset($2::jsonb) b(path text)
+                  JOIN mymedia.review_file f ON f.library_id=$1::uuid AND f.path=b.path
+                  WHERE f.problem='' AND f.media_info->>'captionReview' IS NULL
+                  AND coalesce(f.media_info->>'chinese','')<>'yes'
+                  AND coalesce(f.media_info->>'sidecar','no')<>'yes'
+                  ORDER BY f.id ON CONFLICT(item_id) DO UPDATE SET status='queued',review=true,
+                   version=excluded.version,updated=now(),lease=NULL,stage='',detail='',digest=NULL,attempt=0
+                  WHERE mymedia.subtitle_job.version<>excluded.version")
+                   .bind::<Text,_>(&l.library).bind::<Text,_>(&batch).execute(conn).await?;
             }
             Ok(n)
         })

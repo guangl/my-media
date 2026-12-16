@@ -19,6 +19,8 @@ pub(super) struct Track {
     stamp: String,
     stream: String,
     format: String,
+    #[serde(default)]
+    convert_text: bool,
 }
 
 impl Track {
@@ -58,11 +60,16 @@ pub(super) fn plan(items: &[Item], source: &str, index: usize) -> Result<File> {
         .count();
     let (prefix, format, extension) = match (kind.as_str(), track["codec"].as_str()) {
         (Some("audio"), Some(_)) => ("a", "matroska", "mka"),
-        (Some("subtitle"), Some("subrip")) => ("s", "srt", "srt"),
+        (Some("subtitle"), Some("subrip" | "mov_text" | "text" | "microdvd" | "sami")) => {
+            ("s", "srt", "srt")
+        }
         (Some("subtitle"), Some("ass" | "ssa")) => ("s", "ass", "ass"),
         (Some("subtitle"), Some("webvtt")) => ("s", "webvtt", "vtt"),
         (Some("subtitle"), Some("hdmv_pgs_subtitle")) => ("s", "sup", "sup"),
-        _ => return Err(invalid("暂不支持无损提取此轨道")),
+        (Some("subtitle"), Some("dvd_subtitle" | "dvb_subtitle" | "hdmv_text_subtitle")) => {
+            ("s", "matroska", "mks")
+        }
+        _ => return Err(invalid("无法提取该轨道，请保留原版")),
     };
     let language = track["language"]
         .as_str()
@@ -94,6 +101,7 @@ pub(super) fn plan(items: &[Item], source: &str, index: usize) -> Result<File> {
             stamp: to.fingerprint.clone(),
             stream: format!("0:{prefix}:{number}"),
             format: format.into(),
+            convert_text: format == "srt" && track["codec"] != "subrip",
         }),
     })
 }
@@ -125,7 +133,7 @@ pub(super) async fn extract(file: &File) -> Result<NamedTempFile> {
                 "-map",
                 &track.stream,
                 "-c",
-                "copy",
+                if track.convert_text { "srt" } else { "copy" },
                 "-f",
                 &track.format,
                 "pipe:1",
@@ -139,7 +147,7 @@ pub(super) async fn extract(file: &File) -> Result<NamedTempFile> {
     .map_err(|_| invalid("提取轨道超时"))?
     .map_err(failed)?;
     if !status.success() || output.as_file().metadata().map_err(failed)?.len() == 0 {
-        return Err(invalid("轨道无法无损提取，请保留原文件"));
+        return Err(invalid("轨道无法提取，请保留原文件"));
     }
     output.as_file().sync_all().map_err(failed)?;
     Ok(output)

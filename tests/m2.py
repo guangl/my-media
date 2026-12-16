@@ -152,6 +152,8 @@ class Provider(BaseHTTPRequestHandler):
                 "overview": "Summary",
                 "vote_average": 8.3,
                 "vote_count": 391,
+                "images": {"backdrops":[{"file_path":"/scene.jpg"}]},
+                "content_ratings":{"results":[{"iso_3166_1":"US","rating":"TV-PG"}]},
                 "production_countries": [{"name": "中国"}],
                 "original_language": "zh",
                 "status": "Ended",
@@ -301,12 +303,14 @@ with (
             and urlopen(api.base + row["thumbnail"]).read(4) == b"RIFF"
         )
         info = {f["key"]: f.get("value") for f in row["fields"]}
+        assert (info["tmdbScore"],info["tmdbVotes"],info["classification"]) == ("8.3","391","US TV-PG")
+        assert info["gallery"].endswith("/scene.jpg")
         assert (info["country"], info["language"], info["votes"]) == ("中国", "zh", "391")
         assert "外挂字幕异常" in row["technical"]
         assert probes(api) == 1
         endpoint = api.base + "/manage/episodes/" + lib
         summary = json.load(urlopen(api.base + "/manage/summary"))
-        assert summary["runtime"]["schema"] == 4 and summary["upgrades"][0]["target"] == 4
+        assert summary["runtime"]["schema"] == 5 and summary["upgrades"][0]["target"] == 5
         assert summary["libraries"][0]["episodes"] == 1 and summary["libraries"][0]["bytes"] > 0
 
         def report():

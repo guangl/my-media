@@ -43,7 +43,7 @@ pub(super) fn describe(tracks: &[Value], duration: f64) -> Value {
     let mut info =
         json!({"audio":audio,"mandarin":language(tracks,true),"chinese":language(tracks,false)});
     info["tracks"] = Value::Array(tracks.iter().filter(|t| matches!(t["codec_type"].as_str(),Some("audio"|"subtitle"))).map(|t|json!({
-        "kind": t["codec_type"],"codec":t["codec_name"],"language":t["tags"]["language"],
+        "kind": t["codec_type"],"codec":t["codec_name"],"language":t["tags"]["language"],"title":t["tags"]["title"],
         "channels":t["channels"],"rate":t["sample_rate"],"bitrate":t["bit_rate"]
     })).collect());
     if duration.is_finite() && duration > 0. {

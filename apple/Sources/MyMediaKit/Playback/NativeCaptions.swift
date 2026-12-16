@@ -5,13 +5,14 @@
     func nativeCaption(_ index: Int) -> String? {
       guard sidecars.indices.contains(index) else { return nil }
       let ext = (sidecars[index] as NSString).pathExtension.lowercased()
-      return ["ass", "ssa", "sup", "idx"].contains(ext) ? ext : nil
+      return ["ass", "ssa", "sup", "idx", "mks"].contains(ext) ? ext : nil
     }
 
     // Use fixed local names for paired VobSub resources. A server-provided
     // filename is display metadata and never a client filesystem path.
     @MainActor func installCaption(
-      _ index: Int, ext: String, client: PlaybackClient, mpv: MPV, cached: Data? = nil
+      _ index: Int, ext: String, client: PlaybackClient, mpv: MPV, cached: Data? = nil,
+      local: OfflinePlayback? = nil
     )
       async throws
     {
@@ -20,7 +21,17 @@
       try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
       let file = directory.appending(path: "subtitle." + ext)
       do {
-        if let cached {
+        if let local {
+          let source = try local.graphicFile(index)
+          let pair = ext == "idx" ? try local.graphicFile(index, paired: true) : nil
+          try await Task.detached {
+            try FileManager.default.copyItem(at: source, to: file)
+            if let pair {
+              try FileManager.default.copyItem(
+                at: pair, to: directory.appending(path: "subtitle.sub"))
+            }
+          }.value
+        } else if let cached {
           guard ["ass", "ssa"].contains(ext), (1...(8 << 20)).contains(cached.count) else {
             throw URLError(.cannotDecodeContentData)
           }

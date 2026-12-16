@@ -34,7 +34,7 @@ extension PlayerModel {
 
   func draw() {
     #if os(macOS)
-      if let frame = mpv?.frame() { image = frame }
+      if let frame = mpv?.frame(view: renderPixels) { image = frame }
     #endif
   }
 

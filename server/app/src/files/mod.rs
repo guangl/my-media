@@ -13,12 +13,14 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{path::PathBuf, sync::Arc};
 
+mod bandwidth;
 mod comparison;
 pub(crate) mod deep;
 mod disk;
 pub(crate) mod duplicates;
 mod extraction;
 pub(crate) mod periodic;
+mod space;
 #[cfg(test)]
 mod tests;
 
@@ -157,6 +159,7 @@ async fn save(
 ) -> Result<Value> {
     let plan = Arc::new(plan);
     verify(pool, plan.clone()).await?;
+    let (reclaimable, exclusive) = space::estimate(&plan).await;
     let row = sql_query(
         "INSERT INTO mymedia.file_plan(library_id,intent,manifest,undo_of)
  SELECT id,$2::jsonb,$3::jsonb,$4::uuid FROM mymedia.library WHERE id=$1::uuid AND NOT retired
@@ -171,7 +174,7 @@ async fn save(
     .map_err(offline)?;
     Ok(
         json!({"token":row.data,"files":plan.files,"action":plan.action,"bytes":plan.files.iter().map(|f|f.bytes).sum::<u64>(),
-   "reclaimable":plan.files.iter().filter(|f|f.links==1 && plan.action==Action::Delete).map(|f|f.allocated.unwrap_or(f.bytes).min(f.bytes)).sum::<u64>()}),
+   "reclaimable":reclaimable,"exclusive":exclusive}),
     )
 }
 pub(crate) async fn preview(pool: &db::Db, id: &str, r: Intent) -> Result<Value> {

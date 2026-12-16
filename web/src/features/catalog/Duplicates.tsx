@@ -3,7 +3,7 @@ import { Button, Drawer, Group, Checkbox, Badge, NativeSelect } from "@mantine/c
 import { useQuery } from "@tanstack/react-query";
 
 import { FileActions } from "./FileActions";
-import { describeTrack, edition, suggestion } from "./duplicateQuality";
+import { describeTrack, edition, recommendation, extraTrack } from "./duplicateQuality";
 import type { Candidate } from "./duplicateQuality";
 import type { Library } from "../../gen/mymedia/v1/system_pb";
 
@@ -143,7 +143,7 @@ export function Duplicates({ lib, done }: { lib: Library; done: () => void }) {
               </Group>
               <p>
                 指纹仅抽查时长至少 30
-                秒的文件。请核对剪辑差异、独有音轨及字幕。保留建议只比较扫描异常和分辨率。
+                秒的文件。请核对剪辑差异、独有音轨及字幕。建议依次比较完整性、分辨率、HDR、中文覆盖、音轨质量与同编码码率。独有标记按轨道描述比对，请试听核实。
                 {data.failed > 0 && "取样失败 " + data.failed + " 个。"}
               </p>
               {data.ignored.length > 0 && (
@@ -182,7 +182,12 @@ export function Duplicates({ lib, done }: { lib: Library; done: () => void }) {
                         onChange={(e) => setStream(e.currentTarget.value)}
                         data={from.info.tracks.map((t, i) => ({
                           value: String(i),
-                          label: i + 1 + " · " + describeTrack(t),
+                          label:
+                            i +
+                            1 +
+                            " · " +
+                            describeTrack(t) +
+                            (extraTrack(from, i, [to]) ? "（目标版没有）" : ""),
                         }))}
                       />
                       <FileActions
@@ -212,7 +217,7 @@ export function Duplicates({ lib, done }: { lib: Library; done: () => void }) {
                 </Group>
               )}
               {data.groups.map((g) => {
-                const keep = g.kind === "exact" ? undefined : suggestion(g.files);
+                const keep = g.kind === "exact" ? undefined : recommendation(g.files);
                 return (
                   <article key={g.kind + g.files[0].id + g.files[1].id}>
                     <strong>
@@ -239,7 +244,7 @@ export function Duplicates({ lib, done }: { lib: Library; done: () => void }) {
                             );
                           }}
                         />
-                        {keep === f.id && <Badge color="teal">建议保留</Badge>}
+                        {keep?.id === f.id && <Badge color="teal">建议保留 · {keep.reason}</Badge>}
                         {edition(f.path) && <Badge color="orange">{edition(f.path)}</Badge>}
                         {f.series && (
                           <Button
@@ -274,6 +279,11 @@ export function Duplicates({ lib, done }: { lib: Library; done: () => void }) {
                         {f.info?.tracks?.map((track, i) => (
                           <div key={i}>
                             <small>{describeTrack(track)}</small>
+                            {extraTrack(f, i, g.files) && (
+                              <Badge color="orange" ml={6}>
+                                本版独有
+                              </Badge>
+                            )}
                           </div>
                         ))}
                         {f.problem && <p className="warn">{f.problem}</p>}

@@ -240,6 +240,9 @@ with (
         index.write_bytes(b"# VobSub index file")
         bitmap.write_bytes(b"VobSub data")
         pgs.write_bytes(b"PG")
+        offline_graphic = api("Playback", dict(itemId=ids[video],player="mpv",mode="direct",download=True))
+        assert offline_graphic["sidecars"]==[pgs.name,index.name]
+        state("close",session=offline_graphic["session"])
         graphic = start(video, "mpv")
         assert graphic["sidecars"] == [pgs.name, index.name]
         directory = (api.base + graphic["url"]).rsplit("/", 1)[0]

@@ -117,12 +117,7 @@ final class DownloadStore {
     if FileManager.default.fileExists(atPath: file.path) {
       try FileManager.default.removeItem(at: file)
     }
-    for index in 0..<32 {
-      let subtitle = sidecar(row, index: index)
-      if FileManager.default.fileExists(atPath: subtitle.path) {
-        try FileManager.default.removeItem(at: subtitle)
-      }
-    }
+    try removeCompanions(row)
     context.delete(row)
     try context.save()
     revision += 1

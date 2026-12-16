@@ -77,20 +77,19 @@ struct OnlineCaptions: View {
     .task(id: attempt) {
       failure = false
       do {
-        let cached = try local?.sidecarData(index)
         #if os(macOS)
           if let mpv = player?.mpv, let ext = info.nativeCaption(index) {
             do {
               try await info.installCaption(
-                index, ext: ext, client: client, mpv: mpv, cached: cached)
+                index, ext: ext, client: client, mpv: mpv, local: local)
               return
             } catch {
-              if ext == "idx" || ext == "sup" || Task.isCancelled { throw error }
+              if ["idx", "sup", "mks"].contains(ext) || Task.isCancelled { throw error }
             }
           }
         #endif
         let parsed: SubtitleWindow
-        if let cached {
+        if let cached = try local?.sidecarData(index) {
           parsed = try OfflinePlayback.decode(cached, name: info.sidecars[index])
           guard !parsed.cues.isEmpty else { throw URLError(.cannotDecodeContentData) }
         } else {

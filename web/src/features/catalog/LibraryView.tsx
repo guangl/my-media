@@ -27,15 +27,15 @@ import { Rules } from "./Rules";
 const columns = [{ accessorKey: "path" }];
 const emptyPage: CatalogItem[] = [];
 
-export function LibraryView({ lib }: { lib: Library }) {
+export function LibraryView({ lib, initial }: { lib: Library; initial?: CatalogItem | undefined }) {
   const [grid, setGrid] = useState(true);
-  const [opened, open] = useState(false);
+  const [opened, open] = useState(!!initial);
   const [search, setSearch] = useState("");
   const [query, setQuery] = useState("");
   const [caption, setCaption] = useState("");
   const [filter, setFilter] = useState("");
   const [pages, setPages] = useState([""]);
-  const [selection, setSelection] = useState<CatalogItem[]>([]);
+  const [selection, setSelection] = useState<CatalogItem[]>(initial ? [initial] : []);
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
   const [sorting, setSorting] = useState<SortingState>([]);

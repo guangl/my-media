@@ -10,10 +10,10 @@ WITH season_counts AS (
  FROM mymedia.episode_inventory WHERE library_id=$1::uuid GROUP BY series,year,season
 ), absent AS (
  SELECT DISTINCT c.series,c.year,r.id,r.title,r.relation
- FROM mymedia.catalog c JOIN mymedia.related_anime r ON c.external_id=r.subject
- WHERE c.library_id=$1::uuid AND NOT c.removed AND c.provider='bangumi' AND c.series<>''
+ FROM mymedia.catalog c JOIN mymedia.related_anime r ON mymedia.subject_id(c.provider,c.external_id,c.fields)=r.subject
+ WHERE c.library_id=$1::uuid AND NOT c.removed AND c.series<>''
  AND NOT EXISTS (SELECT FROM mymedia.catalog m JOIN mymedia.library l ON l.id=m.library_id
-   WHERE m.provider='bangumi' AND m.external_id=r.id AND NOT m.removed AND NOT m.held
+   WHERE mymedia.subject_id(m.provider,m.external_id,m.fields)=r.id AND NOT m.removed AND NOT m.held
    AND m.missing_since IS NULL AND NOT l.retired)
 ), related AS (
  SELECT series,year,jsonb_agg(to_jsonb(a)-'series'-'year' ORDER BY relation,title,id) AS items

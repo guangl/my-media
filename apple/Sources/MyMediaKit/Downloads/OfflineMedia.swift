@@ -16,6 +16,17 @@ extension OfflineCopy {
 }
 
 extension DownloadStore {
+  func removeCompanions(_ row: OfflineCopy) throws {
+    for index in 0..<32 {
+      let subtitle = sidecar(row, index: index)
+      var resources = [subtitle, subtitle.appendingPathExtension("sub")]
+      if index < 8 { resources.append(localAudio(row, index: index)) }
+      for resource in resources where FileManager.default.fileExists(atPath: resource.path) {
+        try FileManager.default.removeItem(at: resource)
+      }
+    }
+  }
+
   var available: Int64? {
     (try? directory.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]))?
       .volumeAvailableCapacityForImportantUsage
@@ -23,6 +34,26 @@ extension DownloadStore {
 
   func sidecar(_ row: OfflineCopy, index: Int) -> URL {
     directory.appending(path: row.key.uuidString + "-sub-\(index)")
+  }
+
+  func localAudio(_ row: OfflineCopy, index: Int) -> URL {
+    directory.appending(path: row.key.uuidString + "-audio-\(index)")
+  }
+
+  private func downloadCompanion(_ url: URL, to target: URL, maximum: Int64) async throws {
+    let (file, response) = try await URLSession.shared.download(from: url)
+    _ = try Self.checkedResponse(response, status: 200)
+    let size = try file.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+    guard size > 0, size <= maximum,
+      response.expectedContentLength < 0 || response.expectedContentLength == size
+    else { throw URLError(.badServerResponse) }
+    try Task.checkCancellation()
+    let manager = FileManager.default
+    if manager.fileExists(atPath: target.path) {
+      _ = try manager.replaceItemAt(target, withItemAt: file)
+    } else {
+      try manager.moveItem(at: file, to: target)
+    }
   }
 
   func localFile(_ row: OfflineCopy) -> URL? {
@@ -44,18 +75,26 @@ extension DownloadStore {
   }
 
   func companions(_ row: OfflineCopy, info: SessionInfo, url: URL) async throws {
-    guard info.sidecars.count <= 32 else { throw URLError(.badServerResponse) }
+    guard info.sidecars.count <= 32, info.externalAudio.count <= 8 else {
+      throw URLError(.badServerResponse)
+    }
     let clip = row.clip
     let address = row.server
     async let skips = downloadSkips(clip, server: address, duration: info.duration)
     for index in info.sidecars.indices {
       let target = url.deletingLastPathComponent().appending(path: "sidecar-\(index)")
-      let (data, response) = try await URLSession.shared.data(from: target)
-      _ = try Self.checkedResponse(response, status: 200)
-      guard data.count <= 8 << 20 else {
-        throw URLError(.badServerResponse)
+      let ext = (info.sidecars[index] as NSString).pathExtension.lowercased()
+      let file = sidecar(row, index: index)
+      try await downloadCompanion(
+        target, to: file, maximum: ["sup", "mks"].contains(ext) ? 128 << 20 : 8 << 20)
+      if ext == "idx" {
+        try await downloadCompanion(
+          target.appendingPathExtension("sub"), to: file.appendingPathExtension("sub"),
+          maximum: 128 << 20)
       }
-      try data.write(to: sidecar(row, index: index), options: .atomic)
+    }
+    for (index, audio) in info.companionURLs(for: url).enumerated() {
+      try await downloadCompanion(audio, to: localAudio(row, index: index), maximum: 16 << 30)
     }
     if let clip, clip.thumbnail.hasPrefix("/images/"),
       let server = URL(string: address),

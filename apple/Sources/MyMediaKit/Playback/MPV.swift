@@ -70,10 +70,26 @@
     }
     func seek(_ time: Double) { mm_seek(handle, time) }
     func step(_ direction: Int) { mm_step(handle, Int32(direction)) }
-    func frame() -> CGImage? {
+    static func raster(view: CGSize, video: CGSize) -> (Int, Int) {
+      guard
+        [view.width, view.height, video.width, video.height].allSatisfy({
+          $0.isFinite && $0 >= 1 && $0 <= 65536
+        })
+      else { return (1280, 720) }
+      let scale = min(
+        1, view.width / video.width, view.height / video.height,
+        sqrt(33_177_600 / (video.width * video.height)))
+      // Keep each row aligned for the software renderer.
+      let width = max(4, Int(video.width * scale / 4) * 4)
+      let height = max(
+        1, min(33_177_600 / width, Int((CGFloat(width) * video.height / video.width).rounded())))
+      return (width, height)
+    }
+
+    func frame(view: CGSize = .zero) -> CGImage? {
       guard mm_dirty(handle) != 0 else { return nil }
-      let width = 1280
-      let height = 720
+      let (width, height) = Self.raster(
+        view: view, video: CGSize(width: number("dwidth"), height: number("dheight")))
       var pixels = Data(count: width * height * 4)
       let result = pixels.withUnsafeMutableBytes { buffer in
         mm_render(handle, Int32(width), Int32(height), buffer.baseAddress)

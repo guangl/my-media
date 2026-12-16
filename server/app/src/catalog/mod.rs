@@ -29,6 +29,15 @@ pub const FIELDS: &[&str] = &[
     "genres",
     "tags",
     "companies",
+    "classification",
+    "distributors",
+    "gallery",
+    "tmdbScore",
+    "tmdbVotes",
+    "bangumiScore",
+    "bangumiVotes",
+    "imdbScore",
+    "imdbVotes",
     "actors",
     "directors",
     "voices",
@@ -48,6 +57,7 @@ pub const FIELDS: &[&str] = &[
     "series",
     "mediaType",
     "groupId",
+    "bangumiId",
     "imdb",
     "wikidata",
 ];
@@ -82,8 +92,10 @@ fn criteria(r: &CatalogRequest) -> Result<String> {
             "watch" => matches!(v, "watched" | "new" | "progress"),
             "status" => matches!(v, "ended" | "ongoing"),
             "minRating" | "maxRating" => v.parse::<f64>().is_ok_and(|n| (0.0..=10.0).contains(&n)),
-            "genres" | "tags" | "companies" | "actors" | "directors" | "voices" | "provider"
-            | "technical" | "audio" | "video" | "country" | "language" => true,
+            "genres" | "tags" | "companies" | "distributors" | "actors" | "directors"
+            | "voices" | "provider" | "technical" | "audio" | "video" | "country" | "language" => {
+                true
+            }
             _ => false,
         };
         if !valid
@@ -295,6 +307,23 @@ fn validate(r: &ChangeItemsRequest) -> Result<Value> {
             return Err(invalid("请检查字段和锁定状态"));
         }
         match f.key.as_str() {
+            "tmdbScore" | "imdbScore" | "bangumiScore"
+                if !value.is_empty()
+                    && !value.parse::<f64>().is_ok_and(|v| (0.0..=10.).contains(&v)) =>
+            {
+                return Err(invalid("评分应为 0 到 10"));
+            }
+            "tmdbVotes" | "imdbVotes" | "bangumiVotes"
+                if !value.is_empty() && value.parse::<u64>().is_err() =>
+            {
+                return Err(invalid("评分人数应为非负整数"));
+            }
+            "bangumiId"
+                if !value.is_empty()
+                    && (value.starts_with('0') || !metadata::valid_id("bangumi", value)) =>
+            {
+                return Err(invalid("Bangumi ID 应为正整数"));
+            }
             "season" | "episode" if !value.is_empty() && value.parse::<u16>().is_err() => {
                 return Err(invalid("季集编号应为非负整数"));
             }

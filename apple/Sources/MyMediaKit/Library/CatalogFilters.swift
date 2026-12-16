@@ -277,6 +277,7 @@ struct CatalogFilters: View {
       #endif
       TextField("类型", text: $draft["genres"])
       TextField("标签", text: $draft["tags"])
+      TextField("发行公司", text: $draft["distributors"])
       TextField("制作公司", text: $draft["companies"])
       TextField("演员", text: $draft["actors"])
       TextField("导演", text: $draft["directors"])
