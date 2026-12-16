@@ -7,6 +7,18 @@ from pathlib import Path
 import yaml
 
 workflow = Path(__file__).resolve().parents[1] / ".github/workflows/ci.yml"
+restore = yaml.safe_load(workflow.with_name("restore-image.yml").read_text())
+assert restore["permissions"] == {"contents": "read", "packages": "write"}
+mirror = restore["jobs"]["restore"]
+assert mirror["if"] == "github.ref == 'refs/heads/main'"
+verify, push = [step["run"] for step in mirror["steps"] if "run" in step]
+for script in (verify, push):
+    subprocess.run(["bash", "-n"], input=script, text=True, check=True)
+assert "sha256sum -c -" in verify and "org.opencontainers.image.revision" in verify
+assert "git merge-base --is-ancestor" in verify and "gh release download" in verify
+assert push.index("imagetools inspect") < push.index("docker push")
+assert "docker build " not in verify + push
+
 jobs = yaml.safe_load(workflow.read_text())["jobs"]
 publish = jobs["publish"]
 needs = publish["needs"]
