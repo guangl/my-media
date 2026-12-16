@@ -284,24 +284,22 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
             wait_for(
                 api, "completed", api("ManageTask", dict(action="scan", id=group))["id"]
             )
+            # First inspection (including after restore) changes the revision
+            # used by deep checks and file plans after the scan has completed.
+            for _ in range(200):
+                pending = db.execute(
+                    """SELECT path FROM mymedia.catalog
+                       WHERE library_id=%s AND NOT removed AND missing_since IS NULL
+                         AND problem='' AND refresh_at IS NOT NULL""",
+                    (group,),
+                ).fetchall()
+                if not pending:
+                    return
+                time.sleep(0.1)
+            raise AssertionError(f"Metadata refresh did not settle for {pending}")
 
         rescan()
         endpoint = api.base + "/manage/duplicates/" + group
-
-        def wait_for_metadata(*paths):
-            # A completed scan can still have a pending first inspection,
-            # which changes the revision required by file operations.
-            for _ in range(200):
-                ready, = db.execute(
-                    """SELECT count(*) FROM mymedia.catalog
-                       WHERE library_id=%s AND path=ANY(%s) AND NOT removed
-                         AND refresh_at IS NULL""",
-                    (group, [str(path) for path in paths]),
-                ).fetchone()
-                if ready == len(paths):
-                    return
-                time.sleep(0.1)
-            raise AssertionError(f"Metadata refresh did not settle for {paths}")
 
         def report():
             return json.load(urlopen(endpoint))
@@ -350,7 +348,6 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
                         "-map", "0", "-map", "1", "-c:s", "srt", "-metadata:s:s:0", "language=zho",
                         "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "copy", str(second_clip)], check=True)
         rescan()
-        wait_for_metadata(first_clip, second_clip)
         result = report()
         assert result["samples"] == 2, result
         for _ in range(2):
@@ -397,7 +394,6 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
                     save()
                 browser.close()
         endpoint = api.base + "/manage/files/" + group
-        wait_for_metadata(first_clip, second_clip)
         for track in (0, 1):
             entries = api("Catalog", dict(libraryId=group))["items"]
             selections = [next(dict(id=i["id"], revision=int(i["revision"])) for i in entries
@@ -502,7 +498,6 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
             check=True,
         )
         rescan()
-        wait_for_metadata(clip, copy, variant)
         endpoint = api.base + "/manage/deep/" + group
 
         def check_request(path, delay=0):
