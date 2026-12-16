@@ -6,7 +6,7 @@ license.workspace = true
 
 [dependencies]
 tempfile = "3"
-walkdir="2"
+walkdir="3"
 tokio-util={version="0.7",features=["io"]}
 tokio-stream={version="0.1",features=["sync"]}
 mymedia-core = { path = "../crates/core" }
