@@ -308,14 +308,22 @@ private struct CastCard: View {
     #endif
   }
   private var tint: Color {
-    let colors: [Color] = [.teal, .pink, .indigo, .purple, .blue]
-    return colors[Int(person.name.unicodeScalars.first?.value ?? 0) % colors.count]
+    #if os(iOS)
+      return .white.opacity(0.1)
+    #else
+      let colors: [Color] = [.teal, .pink, .indigo, .purple, .blue]
+      return colors[Int(person.name.unicodeScalars.first?.value ?? 0) % colors.count]
+    #endif
   }
   var body: some View {
     VStack(spacing: 8) {
       RoundedRectangle(cornerRadius: portraitRadius).fill(tint.gradient)
         .overlay {
-          Text(person.castInitial).font(.title.bold()).foregroundStyle(.white)
+          #if os(iOS)
+            Image(systemName: "movieclapper").font(.title).foregroundStyle(.secondary)
+          #else
+            Text(person.castInitial).font(.title.bold()).foregroundStyle(.white)
+          #endif
           if let photo {
             AsyncImage(url: photo) { phase in
               if let image = phase.image {

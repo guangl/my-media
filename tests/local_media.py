@@ -200,6 +200,7 @@ with (
 
             if kind == "movie":
                 assert row["playable"]
+                assert row["technical"].endswith(" · sd"), row["technical"]
                 # A previous probe timed out. Rescanning must inspect the exact
                 # same bytes even when the file fingerprint has not changed.
                 db.execute(

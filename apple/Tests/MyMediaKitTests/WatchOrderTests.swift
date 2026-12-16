@@ -415,3 +415,22 @@ private func sampleEpisodes() -> [Clip] {
   }
   #expect(episode.productionNotes == ["日本", "制作  工作室"])
 }
+
+@Test func episodeMetadataUsesAirDateAndScannedQualityBeforePlayback() {
+  var clip = Clip()
+  clip.technical = "mp4 · h264 / aac · 1435.8 秒 · 1080p"
+  clip.fields = [
+    ("date", "2026-10-07"), ("episodeAirDate", "2026-12-16"),
+    ("genres", "动画、喜剧"), ("tags", "动画,2026年10月,1920×1080,奇幻,1080p"),
+  ].map { key, value in
+    .with {
+      $0.key = key
+      $0.value = value
+    }
+  }
+  #expect(clip.detailMetadata == "24 分钟  ·  2026年12月16日  ·  1080p")
+  #expect(clip.detailTags == "动画、喜剧、奇幻")
+  clip.fields.removeAll { $0.key == "episodeAirDate" }
+  clip.technical = "HEVC · 3840 × 2160"
+  #expect(clip.detailMetadata == "2026年10月7日  ·  2160p")
+}

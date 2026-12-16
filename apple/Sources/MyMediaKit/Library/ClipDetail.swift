@@ -135,14 +135,18 @@ struct ClipDetail: View {
   @State private var marking = false
 
   private var watched: Bool {
-    if resumeID == item.id, let record = resume.records.first { return record.watched }
+    if resumeID == item.id { return resume.records.first?.watched ?? false }
     return episodes.first(where: { $0.id == item.id })?.progress.watched ?? item.progress.watched
   }
 
   private var watchMenu: some View {
     Menu {
       #if os(iOS)
-        let scopes = ["season", "before", "series"]
+        Button(watched ? "将本集标记为未观看" : "将本集标记为已观看") { mark("item", !watched) }
+        Button("将本季标记为已观看") { mark("season", true) }
+        Button("将本季标记为未观看") { mark("season", false) }
+        Divider()
+        let scopes = ["before", "series"]
       #else
         let scopes = ["item", "season", "before", "series"]
       #endif
@@ -160,7 +164,7 @@ struct ClipDetail: View {
   #if os(iOS)
     private var phoneActions: some View {
       HStack(spacing: 8) {
-        Button(watched ? "标为未看" : "标为已看", systemImage: watched ? "eye.fill" : "eye.slash") {
+        Button(watched ? "标为未看" : "标为已看", systemImage: watched ? "eye.slash" : "eye") {
           mark("item", !watched)
         }.disabled(marking).accessibilityValue(item.episodeLabel)
         DownloadButton(client: client, clip: item, episodes: episodes)
@@ -314,13 +318,18 @@ extension ClipDetail {
                   HStack(spacing: 20) {
                     ForEach(item.detailScores, id: \.source) { score in
                       HStack(spacing: 6) {
-                        Text(score.source).font(.caption.bold()).padding(4)
-                          .foregroundStyle(.black).background(.yellow, in: .rect(cornerRadius: 4))
+                        if score.source == "LOCAL" || score.source == "评分" {
+                          Image(systemName: "star.fill").foregroundStyle(.yellow)
+                            .accessibilityLabel("评分")
+                        } else {
+                          Text(score.source).font(.caption.bold()).padding(4)
+                            .foregroundStyle(.black).background(.yellow, in: .rect(cornerRadius: 4))
+                        }
                         Text(score.value).font(.headline.monospacedDigit())
                       }
                     }
                   }
-                }.scrollBounceBehavior(.basedOnSize)
+                }.defaultScrollAnchor(.center, for: .alignment).scrollBounceBehavior(.basedOnSize)
               }
               if !episodes.isEmpty && !item.series.isEmpty { episodeList }
               if !Favorite.people(item).isEmpty
@@ -433,6 +442,9 @@ extension ClipDetail {
     do {
       let result = try await EpisodeSection.load(client: client, library: library, clip: clip)
       episodes = result.rows
+      if resumeID == item.id, let index = episodes.firstIndex(where: { $0.id == item.id }) {
+        episodes[index].progress = resume.records.first ?? .init()
+      }
       playback.refresh(
         episodes, recent: result.last, preserveSelection: exactEpisode || !manualVersion.isEmpty)
     } catch { if !Task.isCancelled { message = "选集加载失败" } }
@@ -446,6 +458,9 @@ extension ClipDetail {
       if !Task.isCancelled, item.id == anchor {
         resumeID = anchor
         resume = result
+        if let index = episodes.firstIndex(where: { $0.id == anchor }) {
+          episodes[index].progress = result.records.first ?? .init()
+        }
       }
     } catch { message = "未能读取续播进度" }
   }
@@ -463,10 +478,11 @@ extension ClipDetail {
         if scope == "item", target.id == item.id {
           var updated = target
           updated.progress.watched = watched
+          updated.progress.position = 0
           playback.selected = updated
           resumeID = ""
           if let index = episodes.firstIndex(where: { $0.id == target.id }) {
-            episodes[index].progress.watched = watched
+            episodes[index].progress = updated.progress
           }
         }
         episodeRevision += 1

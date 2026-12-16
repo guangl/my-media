@@ -95,7 +95,10 @@ WITH items AS NOT MATERIALIZED (
         'state',state,'reason',CASE WHEN state='offline' THEN '文件暂不可用' WHEN held THEN '批量缺失或已被排除，请核对' WHEN problem<>'' THEN problem ELSE note END,
         'provider',provider,'externalId',external_id,'fields',COALESCE((SELECT jsonb_agg(jsonb_build_object('key',key,'value',value)) FROM jsonb_each_text(fields)),'[]'),
         'locked',locked,'nextRefresh',COALESCE(refresh_at::text,''),'revision',revision::text,
-        'chineseSubtitles',caption_state,'playable',kind NOT IN ('music','novel','comic') AND problem='' AND missing_since IS NULL AND state<>'offline','technical',technical,
+        'chineseSubtitles',caption_state,'playable',kind NOT IN ('music','novel','comic') AND problem='' AND missing_since IS NULL AND state<>'offline','technical',
+          CASE WHEN media_info->>'resolution' IN ('4k','1080p','720p','sd')
+            THEN concat_ws(' · ',nullif(technical,''),media_info->>'resolution')
+            ELSE technical END,
         'workKey',mymedia.work_key(results.library_id,results.series,results.year,results.id),
         'favorite',EXISTS(SELECT 1 FROM mymedia.favorite fav WHERE fav.kind='work'
           AND fav.identity=mymedia.work_key(results.library_id,results.series,results.year,results.id)),

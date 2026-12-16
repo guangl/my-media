@@ -70,8 +70,8 @@ struct DetailHero: View {
           if !item.detailMetadata.isEmpty {
             Text(item.detailMetadata).font(.subheadline).foregroundStyle(.white.opacity(0.8))
           }
-          if !item.detail("genres").isEmpty {
-            Text(item.detail("genres")).font(.subheadline).foregroundStyle(.white.opacity(0.7))
+          if !item.detailTags.isEmpty {
+            Text(item.detailTags).font(.subheadline).foregroundStyle(.white.opacity(0.7))
               .lineLimit(2)
           }
           HStack {
@@ -114,8 +114,53 @@ struct DetailHero: View {
 
 extension Clip {
   var detailMetadata: String {
-    [episodeDuration == "时长未知" ? "" : episodeDuration, detail("date"), detail("resolution")]
+    let duration = episodeDuration
+    return [duration == "时长未知" ? "" : duration, detailDate, detailResolution]
       .filter { !$0.isEmpty }.joined(separator: "  ·  ")
+  }
+
+  private var detailDate: String {
+    let airDate = detail("episodeAirDate")
+    let value = airDate.isEmpty ? detail("date") : airDate
+    let parts = value.split(separator: "-")
+    guard parts.count == 3, let year = Int(parts[0]), let month = Int(parts[1]),
+      let day = Int(parts[2]), (1...12).contains(month), (1...31).contains(day)
+    else { return value }
+    return "\(year)年\(month)月\(day)日"
+  }
+
+  private var detailResolution: String {
+    let text = (detail("resolution") + " " + technical).lowercased()
+    let tokens = Set(text.components(separatedBy: CharacterSet.alphanumerics.inverted))
+    for value in ["4320p", "2160p", "4k", "1440p", "1080p", "720p", "576p", "480p", "sd"]
+    where tokens.contains(value) {
+      return value == "4k" || value == "sd" ? value.uppercased() : value
+    }
+    let compact = text.replacingOccurrences(of: " ", with: "").replacingOccurrences(
+      of: "×", with: "x")
+    for height in [4320, 2160, 1440, 1080, 720, 576, 480]
+    where compact.contains("x" + String(height)) {
+      return "\(height)p"
+    }
+    return ""
+  }
+
+  var detailTags: String {
+    let quality = detailResolution.lowercased()
+    var labels = [String]()
+    for key in ["genres", "tags"] {
+      for raw in detail(key).components(separatedBy: CharacterSet(charactersIn: "、,，|;；\n")) {
+        let value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let label = value == "Sci-Fi & Fantasy" ? "科幻奇幻" : value
+        guard !label.isEmpty, !labels.contains(label), UUID(uuidString: label) == nil,
+          Int(label) == nil, !label.contains("年") || !label.hasSuffix("月"),
+          !label.contains("×"), label.lowercased() != quality
+        else { continue }
+        labels.append(label)
+        if labels.count == 4 { return labels.joined(separator: "、") }
+      }
+    }
+    return labels.joined(separator: "、")
   }
 
   var episodeDuration: String {
@@ -125,7 +170,7 @@ extension Clip {
       seconds = Double(fields[index - 1]) ?? 0
     }
     guard seconds > 0, seconds.isFinite else { return "时长未知" }
-    return String(max(1, Int(min(seconds, 31_536_000) / 60))) + " 分钟"
+    return String(max(1, Int((min(seconds, 31_536_000) / 60).rounded()))) + " 分钟"
   }
 
   func detailPlayTitle(position: Double?) -> String {

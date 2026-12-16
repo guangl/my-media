@@ -276,6 +276,7 @@ struct EpisodePicker<Controls: View>: View {
       }.frame(width: width, alignment: .leading)
     }.buttonStyle(.plain)
       .accessibilityAddTraits(active ? .isSelected : [])
+      .accessibilityValue(ClipProgress(item: row).label)
       .accessibilityHint(row.episodeBlock ?? "选择后可在顶部播放")
   }
 
@@ -308,16 +309,23 @@ struct EpisodePicker<Controls: View>: View {
       }
     }.frame(width: width, height: width * 9 / 16)
       .overlay(alignment: .bottom) {
-        if let progress = ClipProgress(item: row).fraction {
+        if !row.progress.watched, let progress = ClipProgress(item: row).fraction {
           ProgressView(value: progress).progressViewStyle(.linear)
         }
       }
       .overlay(alignment: .topTrailing) {
         let local = row.downloaded(on: client)
-        if row.progress.watched || !row.playable || local {
-          Text(row.playable ? (row.progress.watched ? "已看" : "") + (local ? " 已下载" : "") : "不可播放")
+        if !row.playable || local {
+          Text(row.playable ? "已下载" : "不可播放")
             .font(.caption.bold()).foregroundStyle(.white)
             .padding(5).background(.black.opacity(0.7), in: .rect(cornerRadius: 5)).padding(5)
+        } else if !row.progress.watched && row.progress.position <= 0 {
+          Path { path in
+            path.move(to: .zero)
+            path.addLine(to: CGPoint(x: 22, y: 0))
+            path.addLine(to: CGPoint(x: 22, y: 22))
+            path.closeSubpath()
+          }.fill(.orange).frame(width: 22, height: 22)
         }
       }.clipShape(.rect(cornerRadius: 10))
   }
