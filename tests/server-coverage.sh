@@ -38,7 +38,11 @@ for entry in commands:
     assert args[0] == "clang" and args[-2:] == ["-c", entry["file"]]
     assert f"-fprofile-instr-generate={sys.argv[1]}/disc-%p.profraw" in args
 PY
-python3 tests/containers.py --browser
+if [[ "${MYMEDIA_COVERAGE_WORKERS:-1}" == 1 ]]; then
+  python3 tests/containers.py --browser
+else
+  python3 tests/coverage_suites.py --workers "$MYMEDIA_COVERAGE_WORKERS"
+fi
 (cd server && cargo llvm-cov report --lcov --output-path ../coverage/server.info)
 llvm-profdata merge -sparse "$optical"/*.profraw -o "$optical/disc.profdata"
 # LCOV records must stay separated even if cargo-llvm-cov omitted the last newline.

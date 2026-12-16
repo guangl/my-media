@@ -54,8 +54,8 @@ jobs:
   server-web:
     runs-on: ubuntu-latest
     outputs:
-      server: ${{ steps.measure.outputs.server }}
-      web: ${{ steps.measure.outputs.web }}
+      server: ${{ steps.integration.outputs.server }}
+      web: ${{ steps.integration.outputs.web }}
     services:
       postgres:
         image: postgres:19
@@ -85,22 +85,27 @@ jobs:
         run: |
           rustup component add llvm-tools-preview
           command -v cargo-llvm-cov || cargo install cargo-llvm-cov --locked --version 0.8.7
-      - name: Measure server and browser coverage
-        id: measure
-        env:
-          TESTCONTAINERS_RYUK_DISABLED: "true"
-          MYMEDIA_TEST_DATABASE_URL: postgresql://postgres:test-only@127.0.0.1/mymedia_test
+      - name: Prepare browser and media dependencies
         run: |
           sudo apt-get update && sudo apt-get install -y ffmpeg webp libvips-tools libdvdread-dev libdvdnav-dev libbluray-dev libbluray-bdj libpng-dev dvdauthor genisoimage openjdk-17-jdk-headless clang llvm
-          export JAVA_HOME="$JAVA_HOME_17_X64"
-          export LIBBLURAY_CP="$(find /usr/share/java -name 'libbluray-j2se-*.jar' -print -quit)"
-          export MYMEDIA_TEST_BDJ=1
           python3 -m venv "$RUNNER_TEMP/pg"
           source "$RUNNER_TEMP/pg/bin/activate"
           pip install 'psycopg[binary]>=3,<4' 'testcontainers>=4,<5' redis playwright
+          python3 tests/test_coverage_suites.py
           python3 tests/test_playback_report.py
           python3 tests/test_playback_lan.py
           python3 tests/profile_browser.py
+      - name: Run server and browser tests in three isolated groups
+        id: integration
+        env:
+          MYMEDIA_COVERAGE_WORKERS: "3"
+          TESTCONTAINERS_RYUK_DISABLED: "true"
+          MYMEDIA_TEST_DATABASE_URL: postgresql://postgres:test-only@127.0.0.1/mymedia_test
+        run: |
+          source "$RUNNER_TEMP/pg/bin/activate"
+          export JAVA_HOME="$JAVA_HOME_17_X64"
+          export LIBBLURAY_CP="$(find /usr/share/java -name 'libbluray-j2se-*.jar' -print -quit)"
+          export MYMEDIA_TEST_BDJ=1
           bash tests/server-coverage.sh
       - name: Measure production UI and mixed playback load
         if: github.event_name == 'workflow_dispatch'
@@ -151,6 +156,10 @@ jobs:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/cache@v6
+        with:
+          path: ~/Library/Caches/org.swift.swiftpm
+          key: swiftpm-iphone-${{ runner.arch }}-${{ hashFiles('apple/Phone/**/Package.resolved') }}
       - working-directory: apple
         run: |
           if ! command -v swiftlint >/dev/null; then brew install swiftlint; fi
@@ -158,7 +167,7 @@ jobs:
           xcrun swift-format lint --strict --recursive Sources/MyMedia Sources/MyMediaKit/{Appearance,Downloads,FileActions,Library,MovieSets,Playback,Shelf,Status,Tasks,Versions,WatchOrder} Tests
       - name: Build iPhone client
         working-directory: apple
-        run: xcodebuild -project Phone/MyMedia.xcodeproj -scheme MyMediaPhone -destination 'generic/platform=iOS' -disableAutomaticPackageResolution CODE_SIGNING_ALLOWED=NO build
+        run: xcodebuild -project Phone/MyMedia.xcodeproj -scheme MyMediaPhone -destination 'generic/platform=iOS' -disableAutomaticPackageResolution CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO build
   apple:
     runs-on: xcode-27
     env:
@@ -170,10 +179,21 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: server
+      - uses: actions/cache@v6
+        with:
+          path: ~/Library/Caches/org.swift.swiftpm
+          key: swiftpm-mac-${{ runner.arch }}-${{ hashFiles('apple/Package.resolved') }}
+      - name: Build the test server while installing macOS dependencies
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+        run: |
+          cargo build --locked --manifest-path server/Cargo.toml -p mymedia &
+          server_pid=$!
+          brew install postgresql@17 mpv ffmpeg
+          wait "$server_pid"
       - name: Measure Apple coverage against disposable PostgreSQL
         id: measure
         run: |
-          brew install postgresql@17 mpv ffmpeg
           export PATH="$(brew --prefix postgresql@17)/bin:$PATH"
           export MYMEDIA_LIBMPV="$(brew --prefix mpv)/lib/libmpv.2.dylib"
           export MYMEDIA_TEST_DATABASE_URL=postgresql://postgres:test-only@127.0.0.1:55432/mymedia_test

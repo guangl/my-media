@@ -4,7 +4,8 @@
 
 ## 未发布
 
-暂无。
+- 更新 Rust Redis 客户端至 1.8.5。
+- 并行执行三组容器测试，复用 SwiftPM 下载缓存，并在 macOS 安装依赖时构建测试服务。
 
 ## [0.1.0](https://github.com/guangl/my-media/tree/v0.1.0) · 2026-12-16
 

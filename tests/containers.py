@@ -6,13 +6,16 @@ import secrets
 import subprocess
 import sys
 from pathlib import Path
-from time import sleep
+from time import monotonic, sleep
+
+from coverage_suites import GROUPS, suites
 
 import psycopg
 from testcontainers.core.container import DockerContainer
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--browser", action="store_true")
+parser.add_argument("--group", choices=GROUPS)
 args = parser.parse_args()
 tests = Path(__file__).resolve().parent
 password = secrets.token_hex(18)
@@ -74,9 +77,9 @@ with postgres, redis:
     )
     assert result.output.strip() == b"OK"
     readonly = cache.replace("redis://", f"redis://probe:{password}@")
-    for name in ["redis_benchmark", "discs", *(["optical"] if os.environ.get("MYMEDIA_DISC_HELPER") else []), "operations", "file_actions", "segments", "subtitles", "versions", "movie_sets", "m2", "m3", "local_media", "search", "search_quality", "outbox", "m1"] + (
-        ["catalog_paging", "browser", "overview_browser"] if args.browser else []
-    ):
+    for name in suites(args.group, args.browser, bool(os.environ.get("MYMEDIA_DISC_HELPER"))):
+        start = monotonic()
+        print(f"Running {name}", flush=True)
         env = dict(
             os.environ,
             MYMEDIA_TEST_DATABASE_URL=base
@@ -119,3 +122,4 @@ with postgres, redis:
             env["MYMEDIA_LOG_CYCLES"] = "3"
         env.pop("MYMEDIA_CACHE_DIR", None)
         subprocess.run([sys.executable, tests / f"{name}.py"], check=True, env=env)
+        print(f"Finished {name} in {monotonic() - start:.1f}s", flush=True)

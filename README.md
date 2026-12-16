@@ -244,6 +244,10 @@ xcrun xcodebuild -project Phone/MyMedia.xcodeproj -scheme MyMediaPhone -destinat
 
 ## 行覆盖率
 
+CI 用 [分组调度器](tests/coverage_suites.py) 将容器集成测试分为目录、媒体和存储三组。每组单独启动 PostgreSQL 与 Redis，组内串行，同一数据库上的 outbox 先于 m1。三组均结束后才汇总覆盖率，失败组会显示在 Actions 作业摘要。可用 [分组测试](tests/test_coverage_suites.py) 检查测试列表。默认本地顺序执行，在下方命令前设置 `MYMEDIA_COVERAGE_WORKERS=3` 可复现 CI 的并行方式。
+
+macOS 在安装媒体依赖时并行构建测试服务。SwiftPM 下载缓存按平台和依赖锁文件隔离，iPhone 检查不生成 IDE 索引。
+
 main 推送和拉取请求运行 Verify，纯文档或网站更新仅运行轻量检查。Web、Rust、容器、iPhone、服务端与浏览器覆盖率、macOS 覆盖率六项并行运行。推送标签不会重复执行，正式发布需手动运行。`coverage` 作业要求 Rust、Web 和 Apple 的行覆盖率**各自至少达到 90%**。任一端低于门槛时，检查会列出未达标的端和各自还需覆盖的行数。项目加权总计仅供参考。各端直接比较整数，显示时才四舍五入。缺少任一端的结果或手写源文件没有覆盖数据时，检查失败。
 
 - Rust 使用 cargo-llvm-cov 合并工作区单元测试和 Python 启动的服务进程，统计各 crate 的 `src`，排除 `tests.rs` 和 `#[cfg(test)]` 测试代码。
