@@ -35,6 +35,7 @@ struct ShelfActions: View {
   let item: Clip
   let episodes: [Clip]
   var compact = false
+  var detailBar = false
   @State private var adding = false
   @State private var preferencesOpen = false
   @State private var selected = [String]()
@@ -48,7 +49,9 @@ struct ShelfActions: View {
     } label: {
       let title = workFavorite ? "取消作品收藏" : "收藏作品"
       let symbol = workFavorite ? "heart.fill" : "heart"
-      if compact {
+      if detailBar {
+        Label(title, systemImage: workFavorite ? "star.fill" : "star")
+      } else if compact {
         CinemaCircle(title: title, icon: symbol)
       } else {
         Label(title, systemImage: symbol)
@@ -80,7 +83,13 @@ struct ShelfActions: View {
         if episodes.count > 1 { Button("整部作品") { add(episodes) } }
       }
     } label: {
-      if compact { CinemaCircle(title: "更多", icon: "ellipsis") } else { Text("更多") }
+      if detailBar {
+        Label("加入播放列表与播放偏好", systemImage: "text.badge.plus")
+      } else if compact {
+        CinemaCircle(title: "更多", icon: "ellipsis")
+      } else {
+        Text("更多")
+      }
     }.menuStyle(.button).menuIndicator(.hidden)
       .sheet(isPresented: $preferencesOpen) {
         let preferences = TrackPreferences(item, server: client.address)

@@ -298,15 +298,22 @@ private struct CastCard: View {
   #if os(macOS)
     private let diameter: CGFloat = 102
   #else
-    private let diameter: CGFloat = 72
+    private let diameter: CGFloat = 64
   #endif
+  private var portraitRadius: CGFloat {
+    #if os(iOS)
+      14
+    #else
+      diameter / 2
+    #endif
+  }
   private var tint: Color {
     let colors: [Color] = [.teal, .pink, .indigo, .purple, .blue]
     return colors[Int(person.name.unicodeScalars.first?.value ?? 0) % colors.count]
   }
   var body: some View {
     VStack(spacing: 8) {
-      Circle().fill(tint.gradient)
+      RoundedRectangle(cornerRadius: portraitRadius).fill(tint.gradient)
         .overlay {
           Text(person.castInitial).font(.title.bold()).foregroundStyle(.white)
           if let photo {
@@ -317,7 +324,7 @@ private struct CastCard: View {
             }
           }
         }
-        .frame(width: diameter, height: diameter).clipShape(Circle())
+        .frame(width: diameter, height: diameter).clipShape(.rect(cornerRadius: portraitRadius))
         .overlay(alignment: .bottomTrailing) {
           if liked {
             Image(systemName: "heart.fill").foregroundStyle(Cinema.accent)
@@ -325,8 +332,13 @@ private struct CastCard: View {
               .accessibilityLabel("已收藏")
           }
         }
-      Text(person.name).font(.headline).lineLimit(2)
-      Text(role).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
+      #if os(iOS)
+        Text(person.name).font(.footnote.weight(.medium)).lineLimit(2)
+        Text(role).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+      #else
+        Text(person.name).font(.headline).lineLimit(2)
+        Text(role).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
+      #endif
     }
     .frame(width: diameter + 16).multilineTextAlignment(.center)
     .contentShape(Rectangle()).accessibilityElement(children: .combine)

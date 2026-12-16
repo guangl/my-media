@@ -25,6 +25,38 @@ extension Mymedia_V1_CatalogItem {
       ?? ""
   }
 
+  var episodeCaption: String {
+    let name = detail("episodeTitle")
+    if name.isEmpty { return episode.isEmpty ? title : "第 " + episode + " 集" }
+    return episode.isEmpty ? name : episode + ". " + name
+  }
+
+  var detailScores: [(source: String, value: String)] {
+    let primary = provider.lowercased()
+    var result: [(String, String)] = []
+    for key in [primary] + ["tmdb", "imdb", "bangumi"].filter({ $0 != primary }) {
+      let score =
+        key == primary && !detail("rating").isEmpty ? detail("rating") : detail(key + "Score")
+      guard !score.isEmpty else { continue }
+      let name =
+        ["tmdb": "TMDB", "imdb": "IMDb", "bangumi": "Bangumi", "": "评分"][key] ?? key.uppercased()
+      result.append((name, score))
+    }
+    return result
+  }
+
+  var productionNotes: [String] {
+    let original = detail("original")
+    let origin = ["country", "language", "classification", "status"].map { detail($0) }
+      .filter { !$0.isEmpty }.joined(separator: "  ·  ")
+    let studios = detail("companies")
+    return [
+      original == title || original == series ? "" : original,
+      origin,
+      studios.isEmpty ? "" : "制作  " + studios,
+    ].filter { !$0.isEmpty }
+  }
+
   var episodeLabel: String {
     let number = episode.isEmpty ? "" : "第 " + episode + " 集"
     return [number, detail("episodeTitle")].filter { !$0.isEmpty }.joined(separator: " · ")
@@ -122,9 +154,9 @@ struct EpisodePicker<Controls: View>: View {
   @Binding var selected: Clip?
   let resume: Clip?
   @ViewBuilder let controls: () -> Controls
-  @State private var quick = false
   @State private var centered: String?
   #if os(macOS)
+    @State private var quick = false
     @FocusState private var focus: String?
     @State private var width: CGFloat = 200
   #else
@@ -150,10 +182,10 @@ struct EpisodePicker<Controls: View>: View {
           }
           Text("共 \(rows.count) 集").font(.subheadline).foregroundStyle(.secondary)
           Spacer()
-          if !current.episode.isEmpty {
-            Button("快速选集") { quick = true }
-          }
           #if os(macOS)
+            if !current.episode.isEmpty {
+              Button("快速选集") { quick = true }
+            }
             Button("上一页", systemImage: "chevron.left") { move(-4, rows: rows) }
               .labelStyle(.iconOnly)
             Button("下一页", systemImage: "chevron.right") { move(4, rows: rows) }
@@ -186,7 +218,7 @@ struct EpisodePicker<Controls: View>: View {
           #if os(macOS)
             width = max(140, (space - 56) / 5)
           #else
-            width = max(120, space / 2.18 - 12)
+            width = min(240, max(120, (space - 32) / 2))
           #endif
         }
         .scrollPosition(id: $centered, anchor: .center)
@@ -195,13 +227,15 @@ struct EpisodePicker<Controls: View>: View {
           Button("回到续播集", systemImage: "arrow.uturn.backward") { selected = resume }
         }
       }
-      .sheet(isPresented: $quick) {
-        QuickEpisodes(
-          client: client, episodes: episodes, current: current, playing: false, resume: resume
-        ) {
-          selected = $0
+      #if os(macOS)
+        .sheet(isPresented: $quick) {
+          QuickEpisodes(
+            client: client, episodes: episodes, current: current, playing: false, resume: resume
+          ) {
+            selected = $0
+          }
         }
-      }
+      #endif
     }
   }
 
@@ -218,8 +252,10 @@ struct EpisodePicker<Controls: View>: View {
 
   private func episodeButton(_ row: Clip) -> some View {
     let active = current.id == row.id
-    let title = row.detail("episodeTitle")
-    let number = row.episode.isEmpty ? row.title : "第 " + row.episode + " 集"
+    #if os(macOS)
+      let title = row.detail("episodeTitle")
+      let number = row.episode.isEmpty ? row.title : "第 " + row.episode + " 集"
+    #endif
     return Button {
       selected = row
     } label: {
@@ -228,14 +264,33 @@ struct EpisodePicker<Controls: View>: View {
           .overlay {
             if active { RoundedRectangle(cornerRadius: 10).stroke(.tint, lineWidth: 3) }
           }
-        Text(title.isEmpty ? number : title).bold().lineLimit(1)
-          .foregroundStyle(active ? AnyShapeStyle(.tint) : AnyShapeStyle(.primary))
-        Text(title.isEmpty ? row.episodeDuration : number)
-          .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+        #if os(iOS)
+          Text(row.episodeCaption).font(.subheadline.weight(.medium))
+            .multilineTextAlignment(.leading).lineLimit(2, reservesSpace: true)
+        #else
+          Text(title.isEmpty ? number : title).bold().lineLimit(1)
+            .foregroundStyle(active ? AnyShapeStyle(.tint) : AnyShapeStyle(.primary))
+          Text(title.isEmpty ? row.episodeDuration : number)
+            .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+        #endif
       }.frame(width: width, alignment: .leading)
     }.buttonStyle(.plain)
       .accessibilityAddTraits(active ? .isSelected : [])
       .accessibilityHint(row.episodeBlock ?? "选择后可在顶部播放")
+  }
+
+  private func episodeFallback(_ row: Clip) -> some View {
+    CinemaImage(client: client, item: row, width: 480)
+      #if os(iOS)
+        .overlay(alignment: .bottomLeading) {
+          if !row.episode.isEmpty {
+            Text("第 " + row.episode + " 集").font(.caption.bold()).foregroundStyle(.white)
+            .padding(.horizontal, 8).padding(.vertical, 4)
+            .background(.black.opacity(0.65), in: Capsule()).padding(7)
+            .accessibilityHidden(true)
+          }
+        }
+      #endif
   }
 
   private func still(_ row: Clip, width: CGFloat) -> some View {
@@ -245,11 +300,11 @@ struct EpisodePicker<Controls: View>: View {
           if let image = phase.image {
             image.resizable().scaledToFill()
           } else {
-            CinemaImage(client: client, item: row, width: 480)
+            episodeFallback(row)
           }
         }
       } else {
-        CinemaImage(client: client, item: row, width: 480)
+        episodeFallback(row)
       }
     }.frame(width: width, height: width * 9 / 16)
       .overlay(alignment: .bottom) {
@@ -332,9 +387,11 @@ struct WorkExtras: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 12) {
-      if let address = item.management(client, library: library) {
-        Link("编辑元数据与重新刮削", destination: address)
-      }
+      #if os(macOS)
+        if let address = item.management(client, library: library) {
+          Link("编辑元数据与重新刮削", destination: address)
+        }
+      #endif
       let photos =
         ([item.detail("still")] + item.detail("gallery").components(separatedBy: .newlines))
         .compactMap { item.detailImage($0, client: client) }

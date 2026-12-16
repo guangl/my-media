@@ -124,13 +124,8 @@ extension PlayerScreen {
         #if os(iOS)
           PlayerRoutePicker().frame(width: 44, height: 44)
         #endif
-        if canPickEpisode {
-          Button("快速选集", systemImage: "list.and.film") { quickEpisodes = true }
-            .frame(width: 44, height: 44)
-        } else {
-          Button("添加书签", systemImage: "bookmark") { addBookmark(player) }
-            .disabled(player.marks.saving).frame(width: 44, height: 44)
-        }
+        Button("添加书签", systemImage: "bookmark") { addBookmark(player) }
+          .disabled(player.marks.saving).frame(width: 44, height: 44)
       }.playerGlass()
     }
   }

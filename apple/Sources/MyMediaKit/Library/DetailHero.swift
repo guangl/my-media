@@ -20,8 +20,8 @@ struct DetailHero: View {
       #if os(macOS)
         .padding(.horizontal, 20).frame(minHeight: 42).background(.white, in: Capsule())
       #else
-        .frame(maxWidth: .infinity, minHeight: 46)
-        .background(Cinema.accent, in: .rect(cornerRadius: 14))
+        .frame(maxWidth: .infinity, minHeight: 44)
+        .glassEffect(.regular.tint(.white.opacity(0.85)).interactive(), in: Capsule())
       #endif
     }.disabled(!item.playable).opacity(item.playable ? 1 : 0.5)
   }
@@ -36,13 +36,11 @@ struct DetailHero: View {
         if !item.detail("rating").isEmpty {
           Label(item.detail("rating"), systemImage: "star.fill").foregroundStyle(.yellow)
         }
-      #endif
-      Text(item.series.isEmpty ? item.title : item.series)
-        .font(.system(size: 40, weight: .bold)).lineLimit(2).minimumScaleFactor(0.65)
-      if !item.cinemaMetadata.isEmpty {
-        Text(item.cinemaMetadata).font(.subheadline).lineLimit(2)
-      }
-      #if os(macOS)
+        Text(item.series.isEmpty ? item.title : item.series)
+          .font(.system(size: 40, weight: .bold)).lineLimit(2).minimumScaleFactor(0.65)
+        if !item.cinemaMetadata.isEmpty {
+          Text(item.cinemaMetadata).font(.subheadline).lineLimit(2)
+        }
         if !item.detail("summary").isEmpty {
           Button {
             expanded.toggle()
@@ -66,23 +64,31 @@ struct DetailHero: View {
           actions
         }
       #else
-        HStack {
-          playAction
-          if position != nil {
-            Button("从头播放") {
-              play(true)
-            }.padding(.horizontal, 10).frame(height: 46)
-              .background(.thinMaterial, in: .rect(cornerRadius: 14))
-              .disabled(!item.playable)
+        VStack(spacing: 8) {
+          Text(item.series.isEmpty ? item.title : item.series)
+            .font(.title.bold()).lineLimit(2).minimumScaleFactor(0.75)
+          if !item.detailMetadata.isEmpty {
+            Text(item.detailMetadata).font(.subheadline).foregroundStyle(.white.opacity(0.8))
           }
-        }
+          if !item.detail("genres").isEmpty {
+            Text(item.detail("genres")).font(.subheadline).foregroundStyle(.white.opacity(0.7))
+              .lineLimit(2)
+          }
+          HStack {
+            playAction
+            if position != nil {
+              Button("从头播放") { play(true) }.padding(.horizontal, 12).frame(height: 44)
+                .glassEffect(.regular.interactive(), in: Capsule()).disabled(!item.playable)
+            }
+          }.frame(maxWidth: position == nil ? 300 : 420).padding(.top, 6)
+        }.multilineTextAlignment(.center).frame(maxWidth: .infinity)
       #endif
     }.buttonStyle(.plain).foregroundStyle(.white)
       #if os(macOS)
         .frame(maxWidth: 560, alignment: .leading).padding(38)
         .frame(maxWidth: .infinity, minHeight: 330, alignment: .leading)
       #else
-        .padding(.horizontal, Cinema.inset).padding(.top, 200).padding(.bottom, 12)
+        .padding(.horizontal, Cinema.inset).padding(.top, 224)
         .frame(maxWidth: .infinity, alignment: .leading)
       #endif
       .background {
@@ -95,23 +101,23 @@ struct DetailHero: View {
           #else
             LinearGradient(
               colors: [.clear, Cinema.background.opacity(0.65), Cinema.background],
-              startPoint: .center, endPoint: .bottom)
+              startPoint: .init(x: 0.5, y: 0.28), endPoint: .bottom)
           #endif
         }
       }
       #if os(macOS)
         .clipShape(.rect(cornerRadius: 20)).padding(.horizontal, Cinema.inset)
-      #else
-        .overlay(alignment: .topTrailing) {
-          HStack { actions }.buttonStyle(.plain).foregroundStyle(.white).padding(
-            .trailing, Cinema.inset)
-        }
       #endif
   }
 
 }
 
 extension Clip {
+  var detailMetadata: String {
+    [episodeDuration == "时长未知" ? "" : episodeDuration, detail("date"), detail("resolution")]
+      .filter { !$0.isEmpty }.joined(separator: "  ·  ")
+  }
+
   var episodeDuration: String {
     let fields = technical.split(separator: " ")
     var seconds = progress.duration

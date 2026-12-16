@@ -125,15 +125,17 @@ struct VersionSelector: View {
   @State private var actions = VersionActions()
 
   var body: some View {
-    if let report, report.versions.count > 1 {
-      DisclosureGroup("同剪辑版本 · \(report.versions.count)") {
-        VersionChoices(
-          report: report, currentID: clip.id, rate: $rate, automaticLimit: automaticLimit,
-          select: { await select($0, manual: true) },
-          prefer: { await prefer($0, clear: $1) })
-      }.disabled(actions.busy)
-    }
-    if actions.failed { Button("版本读取或保存失败，重试") { actions.revision += 1 } }
+    #if os(macOS)
+      if let report, report.versions.count > 1 {
+        DisclosureGroup("同剪辑版本 · \(report.versions.count)") {
+          VersionChoices(
+            report: report, currentID: clip.id, rate: $rate, automaticLimit: automaticLimit,
+            select: { await select($0, manual: true) },
+            prefer: { await prefer($0, clear: $1) })
+        }.disabled(actions.busy)
+      }
+      if actions.failed { Button("版本读取或保存失败，重试") { actions.revision += 1 } }
+    #endif
     Color.clear.frame(height: 0).task(id: [clip.id, String(rate), String(actions.revision)]) {
       await load()
     }

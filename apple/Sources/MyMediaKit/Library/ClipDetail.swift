@@ -103,8 +103,10 @@ struct ClipDetail: View {
   }
   private var store: ShelfStore { ShelfStore.shared(client) }
   @State private var panel: DetailPanel?
+  @State private var showTitle = false
   @State private var bookmarks = false
-  @State private var expanded = false
+  @State private var deletion = DeletionFlow()
+  @State private var deletionTarget: Clip?
   @State private var resumeID = ""
 
   enum DetailPanel: String, CaseIterable {
@@ -140,42 +142,53 @@ struct ClipDetail: View {
         }
       }
     } label: {
-      Label("观看状态", systemImage: "checkmark.circle")
+      Label("观看状态", systemImage: item.progress.watched ? "eye.fill" : "eye.slash")
     }.menuIndicator(.hidden)
   }
 
-  private var playbackOptions: some View {
-    VStack(alignment: .leading, spacing: 14) {
-      Text("播放设置").font(.title2.bold())
-      Text(item.technical).foregroundStyle(.secondary)
-      Text(URL(fileURLWithPath: item.path).lastPathComponent).font(.caption)
-      if let entry = resume.records.first {
-        Text(entry.watched ? "已看完" : "上次看到 " + clockText(entry.position)).foregroundStyle(
-          .secondary)
-      }
-      if let entry = resume.records.first, entry.itemID != item.id,
-        let previous = episodes.first(where: { $0.id == entry.itemID && $0.playable })
-      {
-        Button("切换到上次播放的版本") { playback.selected = previous }
-      }
-      Picker("播放方式", selection: $mode) {
-        Text("自动选择").tag("auto")
-        Text("原画直放").tag("direct")
-        Text("仅换封装").tag("remux")
-        Text("仅转音轨").tag("audio")
-      }
-      #if os(iOS)
+  #if os(iOS)
+    private var phoneActions: some View {
+      HStack(spacing: 8) {
         watchMenu
-      #else
+        DownloadButton(client: client, clip: item, episodes: episodes)
+        ShelfActions(client: client, item: item, episodes: episodes, compact: true, detailBar: true)
+        Button("书签", systemImage: "bookmark") { bookmarks = true }
+      }.labelStyle(.iconOnly).buttonStyle(.glass).tint(.primary)
+        .font(.title3).frame(maxWidth: .infinity)
+    }
+  #endif
+
+  #if os(macOS)
+    private var playbackOptions: some View {
+      VStack(alignment: .leading, spacing: 14) {
+        Text("播放设置").font(.title2.bold())
+        Text(item.technical).foregroundStyle(.secondary)
+        Text(URL(fileURLWithPath: item.path).lastPathComponent).font(.caption)
+        if let entry = resume.records.first {
+          Text(entry.watched ? "已看完" : "上次看到 " + clockText(entry.position)).foregroundStyle(
+            .secondary)
+        }
+        if let entry = resume.records.first, entry.itemID != item.id,
+          let previous = episodes.first(where: { $0.id == entry.itemID && $0.playable })
+        {
+          Button("切换到上次播放的版本") { playback.selected = previous }
+        }
+        Picker("播放方式", selection: $mode) {
+          Text("自动选择").tag("auto")
+          Text("原画直放").tag("direct")
+          Text("仅换封装").tag("remux")
+          Text("仅转音轨").tag("audio")
+        }
         if clip.series.isEmpty { watchMenu }
-      #endif
-      Button("观看历史 · \(resume.count) 次") { history = true }
-      NavigationLink("复核深检结果") {
-        DeepReview(client: client, clip: item, mode: mode).id(item.id)
-      }
-      SourceDeletion(client: client, clip: item, episodes: episodes) { dismiss() }.id(item.id)
-    }.buttonStyle(.borderless)
-  }
+        Button("观看历史 · \(resume.count) 次") { history = true }
+        NavigationLink("复核深检结果") {
+          DeepReview(client: client, clip: item, mode: mode).id(item.id)
+        }
+        SourceDeletion(client: client, clip: item, episodes: episodes) { dismiss() }.id(item.id)
+      }.buttonStyle(.borderless)
+    }
+
+  #endif
 
   private var episodeList: some View {
     EpisodePicker(
@@ -282,25 +295,65 @@ extension ClipDetail {
             #if os(macOS)
               panels
             #else
-              HStack {
-                Button("版本与播放", systemImage: "square.3.layers.3d") { expanded.toggle() }
-                Spacer()
-                DownloadButton(client: client, clip: item, episodes: episodes).labelStyle(.iconOnly)
-                Button("书签", systemImage: "bookmark") { bookmarks = true }
-              }.font(.subheadline).buttonStyle(.plain)
-              versions
-              if expanded { playbackOptions }
-              DetailSynopsis(text: item.summary).id(item.id)
-              if !episodes.isEmpty { episodeList }
-              cast
-              DisclosureGroup("作品资料") { details }
+              phoneActions
+              DetailSynopsis(text: item.summary).font(.subheadline).id(item.id)
+              if !item.detailScores.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                  HStack(spacing: 20) {
+                    ForEach(item.detailScores, id: \.source) { score in
+                      HStack(spacing: 6) {
+                        Text(score.source).font(.caption.bold()).padding(4)
+                          .foregroundStyle(.black).background(.yellow, in: .rect(cornerRadius: 4))
+                        Text(score.value).font(.headline.monospacedDigit())
+                      }
+                    }
+                  }
+                }.scrollBounceBehavior(.basedOnSize)
+              }
+              if !episodes.isEmpty && !item.series.isEmpty { episodeList }
+              if !Favorite.people(item).isEmpty
+                || (item.provider == "bangumi" && !item.externalID.isEmpty)
+              {
+                Text("演职员").font(.headline)
+                cast
+              }
+              if !item.detail("summary").isEmpty && item.summary != item.detail("summary") {
+                Text("剧情简介").font(.headline)
+                DetailSynopsis(text: item.detail("summary")).font(.subheadline)
+              }
+              if !item.productionNotes.isEmpty {
+                Text(item.productionNotes.joined(separator: "\n"))
+                  .font(.subheadline).lineSpacing(4).foregroundStyle(.secondary)
+              }
               WorkExtras(client: client, library: library, item: item)
+              VStack(alignment: .leading, spacing: 6) {
+                if !item.path.isEmpty {
+                  Text(URL(fileURLWithPath: item.path).lastPathComponent).textSelection(.enabled)
+                }
+                if !item.technical.isEmpty { Text(item.technical) }
+                versions
+              }.font(.footnote).foregroundStyle(.secondary)
             #endif
           }.padding(.horizontal, Cinema.inset).padding(.bottom, 32)
         }
       }
       #if os(iOS)
+        .onScrollGeometryChange(for: Bool.self) { geometry in
+          geometry.contentOffset.y + geometry.contentInsets.top > 200
+        } action: { _, scrolled in
+          showTitle = scrolled
+        }
+        .navigationTitle(showTitle ? (item.series.isEmpty ? item.title : item.series) : "")
+        .ignoresSafeArea(.container, edges: .top)
         .onChange(of: item.id) { proxy.scrollTo("detailHeader", anchor: .top) }
+        .sheet(isPresented: $deletion.shown, onDismiss: { deletionTarget = nil }) {
+          if let target = deletionTarget {
+            SourceDeletion(
+              client: client, clip: target, episodes: episodes, finished: { dismiss() },
+              model: deletion
+            ).panel
+          }
+        }
         .sheet(isPresented: $bookmarks) { BookmarkLibrary(client: client) }
       #endif
     }.background { Wallpaper() }
@@ -319,6 +372,25 @@ extension ClipDetail {
       }
       #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+          ToolbarItem(placement: .topBarTrailing) {
+            Menu("更多", systemImage: "ellipsis") {
+              Button("从头播放", systemImage: "arrow.counterclockwise") {
+                playback.begin(restart: true)
+              }.disabled(!item.playable)
+              if let address = item.management(client, library: library) {
+                Link("编辑元数据与重新刮削", destination: address)
+              }
+              if let url = item.providerLink { Link("查看来源资料", destination: url) }
+              NavigationLink("观看顺序") { WatchOrder(client: client, clip: item) }
+              Divider()
+              Button("删除源文件…", systemImage: "trash", role: .destructive) {
+                deletionTarget = item
+                deletion.begin(item)
+              }
+            }
+          }
+        }
         .toolbar(.hidden, for: .tabBar)
       #endif
       .navigationDestination(isPresented: $playback.showing) {

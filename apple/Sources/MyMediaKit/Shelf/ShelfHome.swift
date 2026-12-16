@@ -115,7 +115,6 @@ public struct ShelfHome: View {
             do { try await Task.sleep(for: .seconds(120)) } catch { return }
           }
         }
-        .refreshable { await reload() }
         .task {
           guard let mirror = LibraryMirror.shared else { return }
           while !Task.isCancelled {

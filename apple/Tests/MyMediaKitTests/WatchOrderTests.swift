@@ -380,3 +380,38 @@ private func sampleEpisodes() -> [Clip] {
       QuickEpisodes(client: client, episodes: [], current: rows[0], playing: true) { _ in })
   }
 #endif
+
+@Test func detailUsesNumberedEpisodesAndOnlyAvailableRatings() {
+  var episode = sampleEpisodes()[0]
+  #expect(episode.episodeCaption == "1. 灯塔")
+  #expect(sampleEpisodes()[1].episodeCaption == "第 2 集")
+  #expect(episode.detailMetadata == "25 分钟")
+  episode.provider = "tmdb"
+  episode.fields.append(
+    .with {
+      $0.key = "tmdbScore"
+      $0.value = "9.1"
+    })
+  episode.fields.append(
+    .with {
+      $0.key = "imdbScore"
+      $0.value = "7.3"
+    })
+  #expect(episode.detailScores.map(\.source) == ["TMDB", "IMDb"])
+  #expect(episode.detailScores.map(\.value) == ["9.1", "7.3"])
+  #expect(Clip().detailScores.isEmpty)
+  #expect(Clip().detailMetadata.isEmpty)
+}
+
+@Test func productionNotesSkipMissingAndRepeatedTitles() {
+  var episode = sampleEpisodes()[0]
+  #expect(episode.productionNotes.isEmpty)
+  let title = episode.series
+  episode.fields += [("original", title), ("country", "日本"), ("companies", "工作室")].map { key, value in
+    .with {
+      $0.key = key
+      $0.value = value
+    }
+  }
+  #expect(episode.productionNotes == ["日本", "制作  工作室"])
+}
