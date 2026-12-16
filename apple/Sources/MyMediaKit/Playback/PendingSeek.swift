@@ -1,3 +1,5 @@
+import AVFoundation
+
 // A replaced item may report the old time or finish a cancelled seek. Keep the
 // target across retries, then let normal progress drive all subsequent reloads.
 struct PendingSeek {
@@ -59,6 +61,63 @@ struct PlaybackRetries {
       if time - firstTime >= 0.25 { self = PlaybackRetries() }
     } else {
       firstTime = time
+    }
+  }
+}
+
+extension PlayerModel {
+  func seekNative(_ info: SessionInfo, interactive: Bool) {
+    guard let item = native.currentItem else { return }
+    let target = CMTime(seconds: current, preferredTimescale: 600)
+    let prime =
+      interactive && offline == nil && item.status == .readyToPlay && current > 0
+      && PendingSeek.shouldPrime(
+        bitrate: info.bitrate, direct: info.mode == "direct",
+        buffered: item.loadedTimeRanges.contains { $0.timeRangeValue.containsTime(target) })
+    let generation = pendingSeek.begin(current, prime: prime)
+    item.cancelPendingSeeks()
+    guard prime else {
+      finishSeek(target, generation: generation)
+      return
+    }
+
+    // Start a contiguous read at the preceding sync sample, then seek
+    // exactly. The preliminary frame must never be recorded as progress.
+    native.pause()
+    let tolerance = CMTime(seconds: 2, preferredTimescale: 600)
+    native.seek(
+      to: target, toleranceBefore: tolerance, toleranceAfter: .zero
+    ) { [weak self, weak item] completed in
+      Task { @MainActor in
+        guard let item else { return }
+        if completed {
+          let deadline = ContinuousClock.now + .milliseconds(180)
+          while ContinuousClock.now < deadline {
+            guard self?.pendingSeek.isCurrent(generation) == true else { return }
+            if item.loadedTimeRanges.contains(where: { $0.timeRangeValue.containsTime(target) }) {
+              break
+            }
+            try? await Task.sleep(for: .milliseconds(10))
+          }
+        }
+        guard let self, !self.finished, self.native.currentItem === item,
+          self.pendingSeek.isCurrent(generation)
+        else { return }
+        self.finishSeek(target, generation: generation)
+      }
+    }
+  }
+
+  private func finishSeek(_ target: CMTime, generation: Int) {
+    native.seek(
+      to: target, toleranceBefore: .zero, toleranceAfter: .zero
+    ) { [weak self] completed in
+      Task { @MainActor in
+        guard let self, !self.finished, self.pendingSeek.isCurrent(generation) else { return }
+        let restoreRate = self.primingSeek
+        self.pendingSeek.complete(generation, succeeded: completed)
+        if restoreRate { self.native.rate = self.effectiveRate }
+      }
     }
   }
 }
