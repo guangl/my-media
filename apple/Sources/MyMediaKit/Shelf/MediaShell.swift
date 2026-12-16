@@ -132,7 +132,6 @@ public struct MediaShell: View {
         GeometryReader { window in
           TabView(selection: $route) {
             Tab("首页", systemImage: "house", value: MediaRoute.home) { section(.home) }
-            Tab("媒体库", systemImage: "books.vertical", value: MediaRoute.library) { section(.library) }
             Tab("我的", systemImage: "person.crop.circle", value: MediaRoute.personal) {
               section(.personal)
             }

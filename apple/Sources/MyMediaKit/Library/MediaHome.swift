@@ -66,9 +66,11 @@ public struct MediaHome: View {
         } else if let selected = libraries.first(where: { $0.id == library }) {
           #if os(iOS)
             if !searching && search.isEmpty {
-              PhoneCatalog(
-                client: client, libraries: libraries, counts: counts, library: $library,
-                showingAll: $showingAll)
+              ScrollView {
+                PhoneCatalog(
+                  client: client, libraries: libraries, counts: counts, library: $library,
+                  showingAll: $showingAll)
+              }.background { Wallpaper() }
             } else {
               results(selected)
             }

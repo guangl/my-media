@@ -174,7 +174,6 @@ extension Mymedia_V1_CatalogItem {
     let client: PlaybackClient
     let libraries: [Mymedia_V1_Library]
     let counts: LibraryCounts?
-    let select: (String) -> Void
     @Environment(\.dynamicTypeSize) private var type
 
     var body: some View {
@@ -183,8 +182,14 @@ extension Mymedia_V1_CatalogItem {
         spacing: 12
       ) {
         ForEach(libraries, id: \.id) { library in
-          Button {
-            select(library.id)
+          NavigationLink {
+            ScrollView {
+              PhoneCatalogSection(
+                client: client, source: library,
+                count: counts?.libraries.first { $0.id == library.id }?.caption)
+            }
+            .background { Wallpaper() }
+            .navigationBarTitleDisplayMode(.inline)
           } label: {
             tile(library)
           }.buttonStyle(.plain)
@@ -245,19 +250,17 @@ extension Mymedia_V1_CatalogItem {
     let counts: LibraryCounts?
     @Binding var library: String
     @Binding var showingAll: Bool
-    @Environment(\.cinemaStyle) private var style
-    @Environment(\.themeStore) private var theme
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
       VStack(spacing: 0) {
-        if !showingAll && libraries.count > 1 {
+        if libraries.count > 1 {
           ScrollView(.horizontal) {
             HStack(spacing: 4) {
-              category("全部", selected: false) { showingAll = true }
+              category("全部", selected: showingAll) { showingAll = true }
               ForEach(libraries, id: \.id) { source in
                 category(
-                  source.name, selected: library == source.id
+                  source.name, selected: !showingAll && library == source.id
                 ) {
                   showingAll = false
                   library = source.id
@@ -269,31 +272,13 @@ extension Mymedia_V1_CatalogItem {
         // The global catalog RPC requires a search term. Keep each library's
         // ordering and pagination independent when browsing without a query.
         let grouped = showingAll && libraries.count > 1
-        ScrollView {
-          LazyVStack(spacing: 18) {
-            if grouped {
-              LibraryTiles(client: client, libraries: libraries, counts: counts) { id in
-                library = id
-                showingAll = false
-              }.padding(.horizontal, Cinema.inset).padding(.top, 8)
-            }
-            ForEach(libraries.filter { grouped || $0.id == library }, id: \.id) { source in
-              PhoneCatalogSection(client: client, source: source, grouped: grouped)
-            }
+        VStack(spacing: 18) {
+          ForEach(libraries.filter { grouped || $0.id == library }, id: \.id) { source in
+            PhoneCatalogSection(
+              client: client, source: source,
+              count: counts?.libraries.first { $0.id == source.id }?.caption)
           }
         }.id(grouped ? "" : library)
-      }
-      .background { Wallpaper() }
-      .toolbar {
-        if let theme {
-          Button {
-            theme.setCatalogLayout(style.layout == "网格" ? "列表" : "网格")
-          } label: {
-            Label(
-              style.layout == "网格" ? "列表" : "网格",
-              systemImage: style.layout == "网格" ? "list.bullet" : "square.grid.3x3")
-          }
-        }
       }
     }
 
@@ -312,31 +297,26 @@ extension Mymedia_V1_CatalogItem {
   private struct PhoneCatalogSection: View {
     let client: PlaybackClient
     let source: Mymedia_V1_Library
-    let grouped: Bool
+    let count: String?
     @State private var lists: LibraryLists
     @State private var editing = false
 
-    init(client: PlaybackClient, source: Mymedia_V1_Library, grouped: Bool) {
+    init(client: PlaybackClient, source: Mymedia_V1_Library, count: String?) {
       self.client = client
       self.source = source
-      self.grouped = grouped
+      self.count = count
       _lists = State(
         initialValue: LibraryLists.read(LibraryLists.key(client.address, source.id)))
     }
 
     var body: some View {
       let query = CatalogQuery.phoneLibrary(source.id, kind: source.kind, rules: lists.current)
-      VStack(spacing: 0) {
-        if grouped {
-          Text(source.name).font(.headline)
-            .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, Cinema.inset)
-        }
-        CatalogBrowser(
-          client: client, kind: source.kind, query: query,
-          smartList: !editing && lists.saved.values.contains(lists.current),
-          phoneRules: $lists.current, editFilters: { editing = true }
-        ).id(query)
-      }
+      CatalogBrowser(
+        client: client, kind: source.kind, query: query,
+        smartList: !editing && lists.saved.values.contains(lists.current),
+        phoneRules: $lists.current, editFilters: { editing = true },
+        sectionName: source.name, sectionCount: count
+      ).id(query)
       .sheet(isPresented: $editing) { CatalogFilters(lists: $lists) }
       .onChange(of: lists) { lists.write(LibraryLists.key(client.address, source.id)) }
     }

@@ -67,7 +67,20 @@ struct CatalogPages {
     next = ""
   }
 
+  private(set) var batchCount = 1
+  private var loadedCursors = Set<String>()
+
+  mutating func append(_ page: Mymedia_V1_CatalogResponse, after cursor: String) {
+    guard !cursor.isEmpty, cursor == next, loadedCursors.insert(cursor).inserted else { return }
+    var seen = Set(items.map(\.id))
+    items.append(contentsOf: page.items.filter { seen.insert($0.id).inserted })
+    next = loadedCursors.contains(page.next) ? "" : page.next
+    batchCount += 1
+  }
+
   mutating func receive(_ page: Mymedia_V1_CatalogResponse) {
+    batchCount = 1
+    loadedCursors.removeAll()
     literalSearch = page.literalSearch
     items = page.items
     next = page.next

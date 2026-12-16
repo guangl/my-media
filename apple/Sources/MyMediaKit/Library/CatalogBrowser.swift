@@ -16,6 +16,10 @@ struct CatalogBrowser: View {
   var smartList = false
   var phoneRules: Binding<CatalogRules>?
   var editFilters: (() -> Void)?
+  var sectionName: String = ""
+  var sectionCount: String?
+  @State private var moreFailed = false
+  @State private var nextRequest = ""
   private var embedded: Bool { phoneRules != nil }
   private var showsStatus: Bool {
     embedded && layout.fields.contains(.progress) && ["movie", "anime", "series"].contains(kind)
@@ -37,7 +41,13 @@ struct CatalogBrowser: View {
   @Environment(\.cinemaStyle) private var style
   @Environment(\.themeStore) private var theme
   @State private var overrideLayout: String?
-  private var mode: String { overrideLayout ?? style.layout }
+  private var mode: String {
+    #if os(iOS)
+      "网格"
+    #else
+      overrideLayout ?? style.layout
+    #endif
+  }
   private var grid: Bool { mode == "网格" }
   @State var pages = CatalogPages()
   @State private var summaries: [String: WorkSummary] = [:]
@@ -60,7 +70,12 @@ struct CatalogBrowser: View {
     let wall = sets?.wall(pages.items, merge: merged) ?? MovieSets.Wall(clips: pages.items)
     VStack {
       HStack {
-        if pages.number > 1 || !pages.next.isEmpty {
+        if embedded {
+          Text(sectionName).font(.headline)
+          if let sectionCount, query.filter.isEmpty && query.rules.values.isEmpty {
+            Text(sectionCount).font(.subheadline).foregroundStyle(.secondary)
+          }
+        } else if pages.number > 1 || !pages.next.isEmpty {
           Button("上一页", systemImage: "chevron.left") { move(back: true) }.labelStyle(.iconOnly)
             .disabled(loading || pages.number == 1)
           Text("第 \(pages.number) 页").monospacedDigit()
@@ -112,6 +127,22 @@ struct CatalogBrowser: View {
       } else {
         if embedded {
           results(wall)
+          if !pages.next.isEmpty {
+            if moreFailed {
+              Button("加载失败，重试") { moreFailed = false }
+            } else {
+              ProgressView()
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .onGeometryChange(for: Bool.self) { proxy in
+                  // A fast scroll can pass the footer into the next library between frames.
+                  guard let viewport = proxy.bounds(of: .scrollView) else { return false }
+                  return viewport.maxY >= -viewport.height
+                } action: { nearEnd in
+                  if nearEnd { nextRequest = pages.next }
+                }
+                .id(pages.next)
+            }
+          }
         } else {
           ScrollView { results(wall) }.id(pages.cursor)
         }
@@ -132,19 +163,33 @@ struct CatalogBrowser: View {
       guard needsSummaries && !pages.items.isEmpty else {
         return
       }
-      let result = try? await WorkSummary.read(
-        client, library: query.library, ids: pages.items.map(\.id))
-      if !Task.isCancelled { summaries = result ?? [:] }
+      let ids = pages.items.map(\.id)
+      let pending = ids.filter { summaries[$0] == nil }
+      let targets = pending.isEmpty ? ids : pending
+      for start in stride(from: 0, to: targets.count, by: 50) {
+        let batch = Array(targets[start...].prefix(50))
+        let result = try? await WorkSummary.read(client, library: query.library, ids: batch)
+        guard !Task.isCancelled else { return }
+        if let result { summaries.merge(result) { _, latest in latest } }
+      }
+    }
+    .task(id: nextRequest) {
+      let cursor = nextRequest
+      guard embedded, !cursor.isEmpty, cursor == pages.next else { return }
+      do {
+        let page = try await fetch(query.request(after: cursor))
+        pages.append(page, after: cursor)
+      } catch {
+        guard !Task.isCancelled else { return }
+        moreFailed = true
+      }
+      nextRequest = ""
     }
     .onChange(of: layout) { if !query.allLibraries { layout.write(layoutKey) } }
     .task(id: smartList && scenePhase == .active && pages.number == 1 && !loading && !failed) {
       guard smartList, scenePhase == .active, pages.number == 1, !loading, !failed else { return }
       await refreshSmartList {
-        let request = pages.request(query)
-        let page = try await StatusClient.client(client.address).catalog(request: request).result
-          .get()
-        try Task.checkCancellation()
-        if pages.number == 1 && !loading { pages.receive(page) }
+        try await reload()
       }
     }
     .task(id: [pages.number, retry]) {
@@ -155,11 +200,7 @@ struct CatalogBrowser: View {
         if !query.search.isEmpty && pages.number == 1 {
           try await Task.sleep(for: .milliseconds(250))
         }
-        let request = pages.request(query)
-        let result = try await StatusClient.client(client.address).catalog(request: request).result
-          .get()
-        try Task.checkCancellation()
-        pages.receive(result)
+        try await reload()
         failed = false
       } catch {
         guard !Task.isCancelled else { return }
@@ -169,18 +210,39 @@ struct CatalogBrowser: View {
     }
   }
 
+  private func fetch(_ request: Mymedia_V1_CatalogRequest) async throws -> Mymedia_V1_CatalogResponse {
+    let page = try await StatusClient.client(client.address).catalog(request: request).result.get()
+    try Task.checkCancellation()
+    return page
+  }
+
+  private func reload() async throws {
+    // Keep the old wall in place until all previously visible batches are ready.
+    let count = pages.batchCount
+    var updated = pages
+    updated.receive(try await fetch(pages.request(query)))
+    while updated.batchCount < count && !updated.next.isEmpty {
+      let cursor = updated.next
+      let page = try await fetch(query.request(after: cursor))
+      updated.append(page, after: cursor)
+    }
+    if pages.batchCount == count { pages = updated }
+  }
+
   @ViewBuilder private var options: some View {
     if !query.allLibraries {
       Button("本库海报墙", systemImage: "slider.horizontal.3") { editingLayout = true }
         .labelStyle(.iconOnly)
     }
-    Menu("显示布局", systemImage: grid ? "square.grid.2x2" : "list.bullet") {
-      ForEach(["网格", "列表", "详情"], id: \.self) { value in
-        Button(value) {
-          if let theme { theme.setCatalogLayout(value) } else { overrideLayout = value }
+    #if os(macOS)
+      Menu("显示布局", systemImage: grid ? "square.grid.2x2" : "list.bullet") {
+        ForEach(["网格", "列表", "详情"], id: \.self) { value in
+          Button(value) {
+            if let theme { theme.setCatalogLayout(value) } else { overrideLayout = value }
+          }
         }
-      }
-    }.labelStyle(.iconOnly)
+      }.labelStyle(.iconOnly)
+    #endif
   }
 
   @ViewBuilder private func results(_ wall: MovieSets.Wall) -> some View {

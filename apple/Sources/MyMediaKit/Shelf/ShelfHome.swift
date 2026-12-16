@@ -13,6 +13,10 @@ public struct ShelfHome: View {
   private let store: ShelfStore
   @State private var rows: [HomeRow]
   @State private var libraries: [Mymedia_V1_Library] = []
+  #if os(iOS)
+    @State private var libraryCounts: LibraryCounts?
+    @State private var libraryPanel: LibraryPanel?
+  #endif
   @State private var clips: [String: Clip] = [:]
   @Environment(\.themeStore) private var theme
   @State private var styling = false
@@ -135,6 +139,32 @@ public struct ShelfHome: View {
       && rows.first(where: { $0.enabled && hasContent($0) })?.id == .featured
   }
 
+  private var showsLibrary: Bool {
+    #if os(iOS)
+      source == .online && !libraries.isEmpty
+    #else
+      false
+    #endif
+  }
+
+  #if os(iOS)
+    private var homeLibrary: some View {
+      VStack(alignment: .leading, spacing: 8) {
+        HStack {
+          Text("媒体库").font(.title2.bold())
+          Spacer()
+          Menu("媒体库选项", systemImage: "ellipsis.circle") {
+            Button("刷新", systemImage: "arrow.clockwise") { refresh += 1 }
+            Button("本机下载", systemImage: "arrow.down.circle") { libraryPanel = .downloads(.shared) }
+            Button("编辑首页栏目", systemImage: "slider.horizontal.3") { settings = true }
+          }.labelStyle(.iconOnly).font(.title3).frame(width: 44, height: 44)
+        }.padding(.horizontal, Cinema.inset)
+        LibraryTiles(client: client, libraries: libraries, counts: libraryCounts)
+          .padding(.horizontal, Cinema.inset)
+      }.sheet(item: $libraryPanel) { $0.content(client) }
+    }
+  #endif
+
   private var shelves: some View {
     ScrollView {
       LazyVStack(alignment: .leading, spacing: 24) {
@@ -174,10 +204,14 @@ public struct ShelfHome: View {
             }
           }
           #if os(iOS)
-            Button("编辑首页栏目", systemImage: "slider.horizontal.3") { settings = true }
-              .frame(maxWidth: .infinity).padding()
+            if showsLibrary {
+              homeLibrary
+            } else {
+              Button("编辑首页栏目", systemImage: "slider.horizontal.3") { settings = true }
+                .frame(maxWidth: .infinity).padding()
+            }
           #endif
-          if !source.showsCache(hasLocal: !local.isEmpty)
+          if !showsLibrary && !source.showsCache(hasLocal: !local.isEmpty)
             && !rows.contains(where: { $0.enabled && hasContent($0) })
           {
             ContentUnavailableView(
@@ -371,9 +405,21 @@ extension ShelfHome {
       ids.formUnion(
         store.data.favorites.prefix(favorites.limit).filter { $0.kind == "work" }.map(\.itemID))
     }
+    #if os(iOS)
+      async let counts = try? LibraryCounts.load(client.address)
+    #endif
     let page = await store.available(Array(ids))
     guard !Task.isCancelled else { return }
-    if let response { libraries = response.libraries }
+    if let response {
+      #if os(iOS)
+        let summary = await counts
+        guard !Task.isCancelled else { return }
+        libraryCounts = summary ?? libraryCounts
+        libraries = libraryCounts?.visible(response.libraries) ?? response.libraries
+      #else
+        libraries = response.libraries
+      #endif
+    }
     clips = Dictionary(uniqueKeysWithValues: page.map { ($0.id, $0) })
     displayedData = nil
     source = response == nil ? .offline : .online

@@ -22,6 +22,28 @@ import Testing
   #expect(try LibraryCard.page(context, after: "a3").isEmpty)
 }
 
+@Test func continuousCatalogKeepsEarlierPostersAndRejectsStaleResponses() {
+  var pages = CatalogPages()
+  func batch(_ ids: [String], next: String) -> Mymedia_V1_CatalogResponse {
+    var page = Mymedia_V1_CatalogResponse()
+    page.items = ids.map { id in Clip.with { $0.id = id } }
+    page.next = next
+    return page
+  }
+  pages.receive(batch(["a", "b"], next: "first"))
+  pages.append(batch(["b", "c"], next: "second"), after: "first")
+  pages.append(batch(["stale"], next: ""), after: "first")
+  #expect(pages.items.map(\.id) == ["a", "b", "c"])
+  #expect(pages.batchCount == 2 && pages.next == "second")
+  pages.append(batch(["d"], next: "first"), after: "second")
+  #expect(pages.items.map(\.id) == ["a", "b", "c", "d"])
+  #expect(pages.next.isEmpty)
+  pages.receive(batch(["e"], next: "first"))
+  pages.append(batch(["f"], next: ""), after: "first")
+  #expect(pages.items.map(\.id) == ["e", "f"])
+  #expect(pages.batchCount == 2 && pages.next.isEmpty)
+}
+
 @Test func browsePagesKeepOnlyCurrentItems() {
   var pages = CatalogPages()
   pages.move(back: true)
