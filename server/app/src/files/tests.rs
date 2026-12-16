@@ -1,5 +1,6 @@
 use super::{
     Action, Item, Plan,
+    deep::{outcome, record_ebml},
     disk::{apply, check_alias, check_plan, directory, plan, relocate},
     duplicates::{compare_tracks, hash_contents},
 };
@@ -377,4 +378,28 @@ fn checks_playback_between_hash_chunks_and_rejects_short_reads() {
         hash_contents(&[][..], 0, || panic!()).unwrap(),
         blake3::hash(&[])
     );
+}
+
+#[test]
+fn preserves_ebml_evidence_when_decoding_aborts() {
+    let line = "[in#0 @ 0x0] [error] 0x00 at pos 4 (0x4) invalid as first byte of an EBML number";
+    let mut found = Vec::new();
+    assert!(!record_ebml(
+        &line.replace("[error]", "[info]"),
+        0.,
+        &mut found
+    ));
+    assert!(!record_ebml(
+        "[error] unexpected end at pos 4",
+        0.,
+        &mut found
+    ));
+    assert!(record_ebml(line, -0.1, &mut found));
+    assert!(record_ebml(line, 0.5, &mut found));
+    let damage = json!({"kind":"EBML 封装异常","at":0.0,"byteOffset":4});
+    assert_eq!(found, vec![damage.clone()]);
+    found.push(json!({"kind":"解码异常","at":0.0}));
+    assert_eq!(outcome(true, found.clone()), ("done", json!(found)));
+    assert_eq!(outcome(false, found), ("failed", json!([damage])));
+    assert_eq!(outcome(false, vec![]), ("failed", json!([])));
 }

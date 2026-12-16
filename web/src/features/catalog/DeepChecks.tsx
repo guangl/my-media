@@ -16,8 +16,16 @@ type Result = {
   status: keyof typeof labels;
   due: string;
   stale: boolean;
-  findings: { kind: string; at: number; offsetMs?: number }[];
+  findings: { kind: string; at: number; offsetMs?: number; byteOffset?: number }[];
 };
+export function findingLocation(f: Result["findings"][number]): string {
+  // Decoder progress is approximate when the demuxer skips corrupt packets.
+  if (f.byteOffset !== undefined) return "字节偏移 " + f.byteOffset;
+  if (f.offsetMs !== undefined)
+    return "音轨" + (f.offsetMs > 0 ? "延后" : "提前") + Math.abs(f.offsetMs) + " 毫秒";
+  return f.at.toFixed(1) + " 秒";
+}
+
 export function DeepChecks({ library, item }: { library: string; item?: CatalogItem }) {
   const [open, expand] = useState(false);
   const [delay, choose] = useState("0");
@@ -171,11 +179,7 @@ export function DeepChecks({ library, item }: { library: string; item?: CatalogI
           {!r.stale &&
             r.findings.map((f, i) => (
               <span key={i}>
-                {f.kind}{" "}
-                {f.offsetMs !== undefined
-                  ? "音轨" + (f.offsetMs > 0 ? "延后" : "提前") + Math.abs(f.offsetMs) + " 毫秒"
-                  : f.at.toFixed(1) + " 秒"}
-                　
+                {f.kind} {findingLocation(f)}　
               </span>
             ))}
           {!r.stale && r.findings.length >= 500 && <p>仅保留前 500 个时间点</p>}

@@ -83,7 +83,43 @@ pub(super) fn offset(data: &Value) -> Option<i64> {
     let delta = start("audio")? - start("video")?;
     (delta.is_finite() && delta.abs() >= 0.25).then(|| (delta * 1000.).round() as i64)
 }
-async fn inspect(t: &Task, elapsed: &AtomicU64) -> std::io::Result<Vec<Value>> {
+// FFmpeg may report the same damaged element twice while resynchronizing.
+// Keep the byte position, never the original log line or a private file name.
+fn ebml_position(line: &str) -> Option<u64> {
+    if !(line.contains("[error]") || line.contains("[fatal]"))
+        || !line.contains("invalid as first byte of an EBML number")
+    {
+        return None;
+    }
+    line.split_once(" at pos ")?
+        .1
+        .split_whitespace()
+        .next()?
+        .parse()
+        .ok()
+}
+
+pub(super) fn record_ebml(line: &str, position: f64, found: &mut Vec<Value>) -> bool {
+    let Some(byte) = ebml_position(line) else {
+        return false;
+    };
+    if !found.iter().any(|issue| issue["byteOffset"] == byte) {
+        found.push(json!({"kind":"EBML 封装异常","at":position.max(0.),"byteOffset":byte}));
+    }
+    true
+}
+
+pub(super) fn outcome(success: bool, mut found: Vec<Value>) -> (&'static str, Value) {
+    if success {
+        return ("done", Value::Array(found));
+    }
+    // A fatal header error aborts decoding. Preserve specific container
+    // diagnostics without presenting incomplete filter results as a full scan.
+    found.retain(|issue| issue["byteOffset"].is_u64());
+    ("failed", Value::Array(found))
+}
+
+async fn inspect(t: &Task, elapsed: &AtomicU64) -> std::io::Result<(&'static str, Value)> {
     let mut found = Vec::new();
     if let Some(output) = scanner::probe::inspect(&t.path).await
         && output.status.success()
@@ -130,14 +166,17 @@ async fn inspect(t: &Task, elapsed: &AtomicU64) -> std::io::Result<Vec<Value>> {
     .kill_on_drop(true);
     let mut child = cmd.spawn()?;
     let mut lines = BufReader::new(child.stderr.take().unwrap()).lines();
-    let mut position = 0.;
+    let mut position: f64 = 0.;
     while let Some(line) = lines.next_line().await? {
-        if found.len() >= 500 {
-            continue;
-        }
         if let Some(us) = seconds(&line, "out_time_us=") {
             position = us / 1e6;
             elapsed.store(us as u64, Relaxed);
+        }
+        if found.len() >= 500 {
+            continue;
+        }
+        if record_ebml(&line, position, &mut found) {
+            continue;
         }
         let issue = if line.contains("blackdetect") {
             seconds(&line, "black_start:").map(|v| ("黑屏", v))
@@ -159,10 +198,7 @@ async fn inspect(t: &Task, elapsed: &AtomicU64) -> std::io::Result<Vec<Value>> {
             found.push(json!({"kind":kind,"at":at.max(0.)}));
         }
     }
-    if !child.wait().await?.success() {
-        return Err(std::io::Error::other("decode"));
-    }
-    Ok(found)
+    Ok(outcome(child.wait().await?.success(), found))
 }
 
 async fn tick(pool: &db::Db, schedule: bool) -> Result<()> {
@@ -194,7 +230,7 @@ async fn tick(pool: &db::Db, schedule: bool) -> Result<()> {
         loop {
             tokio::select! {
             result=&mut work =>break match result{
-            Ok(Ok(f)) if valid(&task)=>("done",json!(f)),
+            Ok(Ok(f)) if valid(&task)=>f,
             _=>("failed",json!([]))},
             _=sleep(Duration::from_secs(3))=>{
             match background::heartbeat(pool,"deep",&task.lease,AtomicU64::load(&elapsed,Relaxed) as f64/1e6).await? {
