@@ -7,7 +7,7 @@ extension PlayerModel {
       limitMiB: cap, speed: actualSpeed, bitrate: info?.bitrate ?? 0, throughput: throughput)
   }
 
-  var effectiveRate: Float { paused ? 0 : Float(actualSpeed) }
+  var effectiveRate: Float { paused || primingSeek ? 0 : Float(actualSpeed) }
 
   func setRate(_ value: Double, boost: Bool = false) {
     temporary = boost

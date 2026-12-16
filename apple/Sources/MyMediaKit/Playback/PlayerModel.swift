@@ -58,6 +58,7 @@ final class PlayerModel {
   var ended = false
   private var clipID = ""
   private var pendingSeek = PendingSeek()
+  var primingSeek: Bool { pendingSeek.priming }
   var audioTask: Task<Void, Never>?
   var switchingAudio = false
   var trackError = ""
@@ -187,10 +188,10 @@ final class PlayerModel {
   func seek(_ value: Double, fromMarker: Bool = false) {
     retries = PlaybackRetries()
     if !fromMarker { skips.userSeek(value) }
-    move(to: value)
+    move(to: value, interactive: !fromMarker)
   }
 
-  private func move(to value: Double) {
+  private func move(to value: Double, interactive: Bool = false) {
     guard let info else { return }
     endPreload()
     ended = false
@@ -202,14 +203,54 @@ final class PlayerModel {
         return
       }
     #endif
-    let generation = pendingSeek.begin(current)
-    native.currentItem?.cancelPendingSeeks()
-    native.seek(
-      to: CMTime(seconds: current, preferredTimescale: 600), toleranceBefore: .zero,
-      toleranceAfter: .zero
-    ) { [weak self] completed in
+    guard let item = native.currentItem else { return }
+    let target = CMTime(seconds: current, preferredTimescale: 600)
+    let prime =
+      interactive && offline == nil && item.status == .readyToPlay && current > 0
+      && PendingSeek.shouldPrime(
+        bitrate: info.bitrate, direct: info.mode == "direct",
+        buffered: item.loadedTimeRanges.contains { $0.timeRangeValue.containsTime(target) })
+    let generation = pendingSeek.begin(current, prime: prime)
+    item.cancelPendingSeeks()
+    guard prime else {
+      finishSeek(target, generation: generation)
+      return
+    }
+
+    // Start a contiguous read at the preceding sync sample, then seek
+    // exactly. The preliminary frame must never be recorded as progress.
+    native.pause()
+    let tolerance = CMTime(seconds: 2, preferredTimescale: 600)
+    native.seek(to: target, toleranceBefore: tolerance, toleranceAfter: .zero) {
+      [weak self, weak item] completed in
       Task { @MainActor in
-        self?.pendingSeek.complete(generation, succeeded: completed)
+        guard let item else { return }
+        if completed {
+          let deadline = ContinuousClock.now + .milliseconds(180)
+          while ContinuousClock.now < deadline {
+            guard self?.pendingSeek.isCurrent(generation) == true else { return }
+            if item.loadedTimeRanges.contains(where: { $0.timeRangeValue.containsTime(target) }) {
+              break
+            }
+            try? await Task.sleep(for: .milliseconds(10))
+          }
+        }
+        guard let self, !self.finished, self.native.currentItem === item,
+          self.pendingSeek.isCurrent(generation)
+        else { return }
+        self.finishSeek(target, generation: generation)
+      }
+    }
+  }
+
+  private func finishSeek(_ target: CMTime, generation: Int) {
+    self.native.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero) {
+      [weak self] completed in
+      Task { @MainActor in
+        guard let self, !self.finished, self.pendingSeek.isCurrent(generation) else { return }
+        let restoreRate = self.primingSeek
+        self.pendingSeek.complete(generation, succeeded: completed)
+        if restoreRate { self.native.rate = self.effectiveRate }
       }
     }
   }

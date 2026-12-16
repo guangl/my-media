@@ -5,7 +5,22 @@ struct PendingSeek {
   private var generation = 0
   private var completed = false
 
-  mutating func begin(_ time: Double) -> Int {
+  private(set) var priming = false
+
+  // At 20 Mbps half a second of video spans about 19 separate 64 KiB
+  // requests when AVPlayer walks backwards from an exact seek.
+  static func shouldPrime(bitrate: Double, direct: Bool, buffered: Bool) -> Bool {
+    direct && !buffered && bitrate >= 20_000_000
+  }
+
+  func isCurrent(_ id: Int) -> Bool {
+    id == generation && destination != nil
+  }
+
+  mutating func begin(_ time: Double, prime: Bool = false) -> Int {
+    // A buffered follow-up can replace a paused pre-read before its callback.
+    // Keep the rate suppressed until the newest exact seek completes.
+    priming = priming || prime
     generation += 1
     destination = time
     completed = false
@@ -13,7 +28,9 @@ struct PendingSeek {
   }
 
   mutating func complete(_ id: Int, succeeded: Bool) {
-    if id == generation { completed = succeeded }
+    guard isCurrent(id) else { return }
+    priming = false
+    completed = succeeded
   }
 
   mutating func accept(_ time: Double) -> Bool {
