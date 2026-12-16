@@ -63,9 +63,20 @@ final class OfflinePlayback {
     return number - embedded - 1
   }
 
-  func subtitleWindow(_ index: Int) throws -> SubtitleWindow {
+  func sidecarData(_ index: Int) throws -> Data {
     guard session.sidecars.indices.contains(index) else { throw URLError(.badURL) }
-    let data = try Data(contentsOf: store.sidecar(copy, index: index))
+    let file = store.sidecar(copy, index: index)
+    let attributes = try file.resourceValues(forKeys: [
+      .fileSizeKey, .isSymbolicLinkKey, .isRegularFileKey,
+    ])
+    guard attributes.isRegularFile == true, attributes.isSymbolicLink != true,
+      let size = attributes.fileSize, (1...(8 << 20)).contains(size)
+    else { throw URLError(.cannotDecodeContentData) }
+    return try Data(contentsOf: file)
+  }
+
+  func subtitleWindow(_ index: Int) throws -> SubtitleWindow {
+    let data = try sidecarData(index)
     return try Self.decode(data, name: session.sidecars[index])
   }
 

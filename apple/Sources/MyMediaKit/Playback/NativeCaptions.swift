@@ -10,7 +10,9 @@
 
     // Use fixed local names for paired VobSub resources. A server-provided
     // filename is display metadata and never a client filesystem path.
-    @MainActor func installCaption(_ index: Int, ext: String, client: PlaybackClient, mpv: MPV)
+    @MainActor func installCaption(
+      _ index: Int, ext: String, client: PlaybackClient, mpv: MPV, cached: Data? = nil
+    )
       async throws
     {
       guard nativeCaption(index) == ext else { throw URLError(.badURL) }
@@ -18,11 +20,18 @@
       try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
       let file = directory.appending(path: "subtitle." + ext)
       do {
-        let url = try sidecarURL(index, client: client)
-        try await Self.fetchCaption(url, to: file)
-        if ext == "idx" {
-          try await Self.fetchCaption(
-            url.appendingPathExtension("sub"), to: directory.appending(path: "subtitle.sub"))
+        if let cached {
+          guard ["ass", "ssa"].contains(ext), (1...(8 << 20)).contains(cached.count) else {
+            throw URLError(.cannotDecodeContentData)
+          }
+          try cached.write(to: file, options: .atomic)
+        } else {
+          let url = try sidecarURL(index, client: client)
+          try await Self.fetchCaption(url, to: file)
+          if ext == "idx" {
+            try await Self.fetchCaption(
+              url.appendingPathExtension("sub"), to: directory.appending(path: "subtitle.sub"))
+          }
         }
         for _ in 0..<200 where mpv.number("time-pos") < 0 {
           try await Task.sleep(for: .milliseconds(25))

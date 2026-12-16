@@ -157,8 +157,11 @@ extension PlayerScreen {
         if !text.isEmpty { CaptionLabel(text: text) }
       }
     } else if let local = player.offline, let index = local.externalIndex(player.subtitle) {
-      LocalCaptionView(local: local, index: index, time: player.subtitleTime).id(
-        local.session.session + player.subtitle)
+      OnlineCaptions(
+        info: local.session, client: client, index: index, time: player.subtitleTime,
+        player: player, local: local
+      )
+      .id(local.session.session + player.subtitle + "-\(player.captionGeneration)")
     } else if player.offline == nil, let info = player.info,
       let index = info.onlineIndex(player.subtitle)
     {
@@ -175,20 +178,6 @@ extension PlayerScreen {
       )
       .id(info.session + player.subtitle + "-\(player.captionGeneration)")
     }
-  }
-}
-
-private struct LocalCaptionView: View {
-  let local: OfflinePlayback
-  let index: Int
-  let time: Double
-  @State private var window: SubtitleWindow?
-
-  var body: some View {
-    VStack {
-      Spacer()
-      if let text = window?.text(at: time), !text.isEmpty { CaptionLabel(text: text) }
-    }.task { window = try? local.subtitleWindow(index) }
   }
 }
 

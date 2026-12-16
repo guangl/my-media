@@ -59,6 +59,7 @@ struct OnlineCaptions: View {
   let index: Int
   let time: Double
   var player: PlayerModel?
+  var local: OfflinePlayback?
   @State private var window: SubtitleWindow?
   @State private var failure = false
   @State private var attempt = 0
@@ -76,17 +77,25 @@ struct OnlineCaptions: View {
     .task(id: attempt) {
       failure = false
       do {
+        let cached = try local?.sidecarData(index)
         #if os(macOS)
           if let mpv = player?.mpv, let ext = info.nativeCaption(index) {
             do {
-              try await info.installCaption(index, ext: ext, client: client, mpv: mpv)
+              try await info.installCaption(
+                index, ext: ext, client: client, mpv: mpv, cached: cached)
               return
             } catch {
               if ext == "idx" || ext == "sup" || Task.isCancelled { throw error }
             }
           }
         #endif
-        let parsed = try await info.loadSidecar(index, client: client)
+        let parsed: SubtitleWindow
+        if let cached {
+          parsed = try OfflinePlayback.decode(cached, name: info.sidecars[index])
+          guard !parsed.cues.isEmpty else { throw URLError(.cannotDecodeContentData) }
+        } else {
+          parsed = try await info.loadSidecar(index, client: client)
+        }
         try Task.checkCancellation()
         window = parsed
       } catch {

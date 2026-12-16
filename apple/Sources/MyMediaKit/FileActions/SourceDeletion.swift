@@ -151,6 +151,8 @@ struct SourceDeletion: View {
               }
             }
           }
+          Text("硬链接已有扣除。快照、压缩或共享数据块可能使实际释放空间更少。")
+            .font(.caption).foregroundStyle(.secondary)
           TextField("输入“确认永久删除”", text: $flow.phrase)
           Button("永久删除", role: .destructive) { perform() }
             .disabled(model.phrase != DeletePlan.phrase)
