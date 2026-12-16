@@ -84,6 +84,16 @@ def check_global(api, db, root, synced, first, target):
         """UPDATE mymedia.catalog SET added_at=now() - interval '167 hours'
            WHERE library_id=%s AND path='film-3'""", (other,))
     assert recent_titles().count("航海故事1") == 1
+    # Group before the cursor and limit, keeping the newest matching file per work.
+    wall = dict(libraryId=other, searchGroup="work", sort="added_desc")
+    first_page = api("Catalog", wall)
+    second_page = api("Catalog", dict(wall, after=first_page["next"]))
+    cards = first_page["items"] + second_page["items"]
+    assert len(first_page["items"]) == 50 and not second_page.get("next")
+    assert len(cards) == len({card["workKey"] for card in cards}) == 56
+    assert cards[-2]["path"] == "film-3" and cards[-1]["path"] == "film-1"
+    api("Catalog", dict(wall, searchGroup="episode"), 400)
+    api("Catalog", dict(wall, query="孩子"), 400)
     check_rules(api, db, other, rows)
     db.execute("UPDATE mymedia.catalog SET removed=true WHERE library_id=%s", (other,))
     synced()

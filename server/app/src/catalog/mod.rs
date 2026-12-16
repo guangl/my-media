@@ -154,11 +154,11 @@ pub async fn list(
     } else if r.library_id.is_empty() {
         return Err(invalid("请选择媒体库"));
     }
+    let work_wall = r.search_group == "work" && query.is_empty() && r.sort == "added_desc";
     if !r.search_group.is_empty()
-        && (query.is_empty()
+        && ((!work_wall && (query.is_empty() || !r.sort.is_empty()))
             || !r.exact_series.is_empty()
             || !r.contents_id.is_empty()
-            || !r.sort.is_empty()
             || !matches!(
                 r.search_group.as_str(),
                 "work" | "episode" | "person" | "character"

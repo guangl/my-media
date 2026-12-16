@@ -38,6 +38,16 @@ struct WorkSummary: Decodable {
     return watched > 0 || inProgress == true ? .watching : .unwatched
   }
 
+  var posterCaption: String {
+    var parts = [String]()
+    if seasons > 0 { parts.append("\(seasons) 季") }
+    if episodes > 0 { parts.append("\(episodes) 集") }
+    if specials > 0 { parts.append("\(specials) 特别篇") }
+    if versions > 1 { parts.append("\(versions) 版本") }
+    if missing > 0 { parts.append("缺 \(missing) 集") }
+    return parts.joined(separator: " · ")
+  }
+
   var caption: String {
     var parts = [String]()
     if seasons > 0 { parts.append("\(seasons) 季") }

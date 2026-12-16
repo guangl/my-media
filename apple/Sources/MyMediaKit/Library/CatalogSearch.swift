@@ -325,8 +325,7 @@ extension Mymedia_V1_CatalogItem {
     }
 
     var body: some View {
-      let rules = lists.current.phoneLibraryRules
-      let query = CatalogQuery(library: source.id, search: "", filter: rules.state, rules: rules)
+      let query = CatalogQuery.phoneLibrary(source.id, kind: source.kind, rules: lists.current)
       VStack(spacing: 0) {
         if grouped {
           Text(source.name).font(.headline)

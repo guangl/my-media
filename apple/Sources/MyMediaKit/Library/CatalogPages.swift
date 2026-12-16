@@ -8,6 +8,12 @@ struct CatalogQuery: Hashable {
   var group = ""
   var rules = CatalogRules()
 
+  static func phoneLibrary(_ library: String, kind: String, rules: CatalogRules) -> Self {
+    let group = ["anime", "series"].contains(kind) ? "work" : ""
+    return Self(library: library, search: "", filter: rules.state, group: group,
+                rules: rules.phoneLibraryRules)
+  }
+
   func request(after cursor: String) -> Mymedia_V1_CatalogRequest {
     var request = Mymedia_V1_CatalogRequest()
     request.skipStats = true
@@ -16,7 +22,7 @@ struct CatalogQuery: Hashable {
     request.allLibraries = allLibraries
     request.searchGroup = group
     if !allLibraries {
-      if group.isEmpty { request.sort = rules.order }
+      if group.isEmpty || (group == "work" && search.isEmpty) { request.sort = rules.order }
       request.criteria = rules.values.keys.sorted().map { key in
         var field = Mymedia_V1_FieldValue()
         field.key = key

@@ -300,16 +300,18 @@ extension CatalogBrowser {
         Text(clip.summary).lineLimit(4)
         Text(clip.technical).font(.caption)
       }
-      if layout.fields.contains(.episodes), let text = summaries[clip.id]?.caption, !text.isEmpty {
+      if !embedded, layout.fields.contains(.episodes), let text = summaries[clip.id]?.caption, !text.isEmpty {
         Text(text).font(.caption).foregroundStyle(.secondary)
       }
       let details = clip.matchDetails(query.group)
       if !details.isEmpty { Text(details).font(.caption).lineLimit(3) }
-      let extras = [layout.details(clip), embedded ? clip.libraryName : ""].filter { !$0.isEmpty }
+      let counts = embedded && layout.fields.contains(.episodes)
+        ? summaries[clip.id]?.posterCaption : nil
+      let extras = [layout.details(clip), counts ?? ""].filter { !$0.isEmpty }
         .joined(separator: " · ")
       if !extras.isEmpty {
         Text(extras).font(embedded ? .caption : .subheadline).foregroundStyle(.secondary).lineLimit(
-          embedded && grid ? 1 : 3)
+          embedded && grid ? 2 : 3)
       }
       if layout.fields.contains(.progress) && (clip.progress.position > 0 || clip.progress.watched)
         && (!showsStatus || (clip.series.isEmpty && !clip.progress.watched))

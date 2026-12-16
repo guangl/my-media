@@ -353,11 +353,14 @@ import Testing
 @Test func phoneCatalogIgnoresLegacyOrderAndPreservesFilters() {
   for order in ["", "random", "last_watch_asc"] {
     let saved = CatalogRules(values: ["watch": "new"], order: order, state: "ready")
-    let rules = saved.phoneLibraryRules
-    let query = CatalogQuery(library: "series", search: "", filter: rules.state, rules: rules)
-    #expect(query.request(after: "").sort == "added_desc")
-    #expect(rules.state == "ready")
-    #expect(rules["watch"] == "new")
+    for kind in ["anime", "series", "movie"] {
+      let query = CatalogQuery.phoneLibrary("library", kind: kind, rules: saved)
+      let request = query.request(after: "cursor")
+      #expect(request.searchGroup == (kind == "movie" ? "" : "work"))
+      #expect(request.sort == "added_desc" && request.after == "cursor")
+      #expect(request.filter == "ready")
+      #expect(query.rules["watch"] == "new")
+    }
     #expect(saved.order == order)
   }
 }

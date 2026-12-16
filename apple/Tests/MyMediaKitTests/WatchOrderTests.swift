@@ -47,6 +47,7 @@ import Testing
   let report = WorkSummary(
     seasons: 2, episodes: 18, specials: 2, watched: 3, missing: 1,
     upcoming: nil, fresh: true, versions: 2)
+  #expect(report.posterCaption == "2 季 · 18 集 · 2 特别篇 · 2 版本 · 缺 1 集")
   #expect(report.caption == "2 季 · 18 集 · 2 特别篇 · 3 已看 · 17 未看 · 2 版本 · 缺 1 集 · 新集")
 }
 
