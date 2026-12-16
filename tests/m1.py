@@ -154,6 +154,10 @@ with psycopg.connect(url, autocommit=True) as db, tempfile.TemporaryDirectory() 
         (root / "hidden").rename(b)
         time.sleep(2.1)
         assert wait_for(restarted, "cancelled", task)["attempts"] == 1
+        # This fixture issues its own scans. A watcher scan still running when
+        # both peers exit would retain the only slot for a 15-second lease.
+        db.execute("""UPDATE mymedia.library SET rules='{"watch":false}',dirty_at=NULL
+                      WHERE id=%s""", (healthy_id,))
         # Simulate an unmounted nested volume without requiring mount privileges.
         # Its empty mount point is readable and two sibling files remain online.
         volume = healthy / "mounted"

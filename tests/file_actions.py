@@ -62,6 +62,20 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
                 dict(token=plan["token"], confirm=confirm), "/execute", expected
             )
 
+        def wait_for_reconciliation(library):
+            # Even a stopped operation schedules a scan. Execution deliberately
+            # rejects previews while that scan owns the library.
+            for _ in range(350):
+                if db.execute(
+                    """SELECT dirty_at IS NULL AND NOT EXISTS (
+                           SELECT FROM mymedia.scan WHERE library_id=l.id
+                           AND status IN ('queued','running'))
+                       FROM mymedia.library l WHERE id=%s""", (library,),
+                ).fetchone()[0]:
+                    return
+                time.sleep(0.1)
+            raise AssertionError(f"Library {library} did not finish reconciliation")
+
         for action in ("copy", "move", "link", "delete"):
             folder = area / action
             folder.mkdir()
@@ -84,6 +98,8 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
             wait_for(
                 api, "completed", api("ManageTask", dict(action="scan", id=lib))["id"]
             )
+            # Test deliberate file operations without watcher events from fixture edits.
+            db.execute("""UPDATE mymedia.library SET rules='{"watch":false}' WHERE id=%s""", (lib,))
             endpoint = api.base + "/manage/files/" + lib
             entries = api("Catalog", dict(libraryId=lib))["items"]
             item = next(i for i in entries if i["path"] == str(src))
@@ -195,6 +211,7 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
                 run(plan, 400)
                 assert src.is_file()
                 set_limit(1, 1)
+            wait_for_reconciliation(lib)
             assert run(plan)["completed"] == 3
             assert not list(folder.rglob(".mymedia-" + plan["token"]))
             if action == "copy":
@@ -236,6 +253,7 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
                 if action == "copy":
                     assert not target.samefile(src)
                     call(intent, expected=400)
+                wait_for_reconciliation(lib)
                 if action == "move":
                     # Existing successful moves must remain reversible across
                     # an upgrade. Only the fresh preview may bind a directory.
