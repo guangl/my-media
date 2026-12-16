@@ -100,7 +100,7 @@ def server():
             for base in (ROOT / "server", ROOT / "server/crates")
             for path in base.glob("*/src/**/*.rs")
             if path.name != "tests.rs"
-        },
+        } | set((ROOT / "server/disc").glob("*.c")),
     )
 
 

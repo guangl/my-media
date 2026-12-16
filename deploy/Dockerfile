@@ -6,9 +6,18 @@ RUN echo '870ba21409cdf66697dc4db15ebdb13bc67037d76c7cc63756c81471d8f1731a  /tmp
     && cmake -S /src -B /build -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DGGML_NATIVE=OFF -DGGML_AVX=OFF -DGGML_AVX2=OFF -DGGML_FMA=OFF -DGGML_F16C=OFF -DGGML_OPENMP=OFF -DWHISPER_BUILD_TESTS=OFF -DWHISPER_BUILD_SERVER=OFF \
     && cmake --build /build -j3 --target whisper-cli
 
+FROM debian:bookworm-slim AS optical
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl meson ninja-build build-essential pkg-config libdvdnav-dev libdvdread-dev libbluray-dev libpng-dev
+RUN curl -fsSL --retry 3 https://download.videolan.org/pub/videolan/libdvdcss/1.6.0/libdvdcss-1.6.0.tar.xz -o /tmp/css.tar.xz \
+    && echo '7ea556c846b7bfc32d47b41cae56d1863a6b6d5f706bb162778d6f298490977c  /tmp/css.tar.xz' | sha256sum -c - \
+    && mkdir /css && tar -xf /tmp/css.tar.xz -C /css --strip-components=1 \
+    && meson setup /css-build /css --libdir=lib && meson install -C /css-build
+COPY server/disc /src/disc
+RUN sh /src/disc/build.sh /usr/local/bin/mymedia-disc
+
 FROM debian:bookworm-slim AS runtime
 WORKDIR /app
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates btrfs-progs libvips-tools ffmpeg fonts-noto-cjk tesseract-ocr tesseract-ocr-chi-sim tesseract-ocr-chi-tra && rm -rf /var/lib/apt/lists/* \
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates btrfs-progs libvips-tools ffmpeg libdvdnav4 libdvdread8 libbluray2 libbluray-bdj libaacs0 libbdplus0 libpng16-16 openjdk-17-jre-headless fonts-noto-cjk tesseract-ocr tesseract-ocr-chi-sim tesseract-ocr-chi-tra && rm -rf /var/lib/apt/lists/* \
     && install -d -m 0700 -o 65532 -g 65532 /var/lib/mymedia
 
 FROM oven/bun:1.4.5 AS bun
@@ -31,6 +40,10 @@ FROM runtime
 ARG MYMEDIA_REVISION
 ARG MYMEDIA_VERSION
 LABEL org.opencontainers.image.revision="$MYMEDIA_REVISION" org.opencontainers.image.version="$MYMEDIA_VERSION"
+COPY --from=optical /usr/local/lib/libdvdcss.so* /usr/local/lib/
+RUN ldconfig
+COPY --from=optical /usr/local/bin/mymedia-disc /usr/local/bin/mymedia-disc
+ENV MYMEDIA_DISC_HELPER=/usr/local/bin/mymedia-disc
 COPY --from=speech /build/bin/whisper-cli /usr/local/bin/whisper-cli
 COPY --from=backend /src/server/target/release/mymedia ./mymedia
 COPY --from=ui /src/web/dist ./web/dist

@@ -48,6 +48,7 @@ Rust 服务从 [main.rs](server/app/src/main.rs) 启动。每个业务模块以�
 | 播放扩展 | [MPLS](server/app/src/scanner/discs/playlist.rs)、[UDF 布局](server/app/src/scanner/discs/layout.rs)、[外挂音轨](server/app/src/playback/external_audio.rs)、[Apple 选轨](apple/Sources/MyMediaKit/Playback/ExternalAudio.swift)、[原生字幕](apple/Sources/MyMediaKit/Playback/NativeCaptions.swift)、[字幕任务](apple/Sources/MyMediaKit/Playback/CaptionJobs.swift)、[任务测试](apple/Tests/MyMediaKitTests/CaptionJobTests.swift) |
 | 运维与升级 | [诊断报告](server/app/src/metrics/report.rs)、[管理页](web/src/features/overview/DiagnosticReport.tsx)、[迁移](server/migrations)、[收藏时序](server/app/src/shelf/favorite.sql) |
 | 人物档案与同名收藏 | [接口](server/app/src/http/people.rs)、[TMDB 适配](server/app/src/metadata/source/people.rs)、[本地作品匹配](server/app/src/metadata/people)、[Apple 人物页](apple/Sources/MyMediaKit/Shelf/PersonDirectory.swift)、[客户端测试](apple/Tests/MyMediaKitTests/PersonDirectoryTests.swift)、[接口回归](tests/movie_sets.py) |
+| 原盘服务 | [接口与部署](docs/原盘服务.md)、[分段读取](server/app/src/scanner/discs/layout.rs)、[原生库读取](server/app/src/scanner/discs/native.rs)、[导航会话](server/app/src/playback/menu.rs)、[独立进程](server/disc)、[DVD 和 BD-J 联调](tests/optical.py) |
 | 原盘与播放工具 | [UDF 读取](server/app/src/scanner/discs/udf.rs)、[主视频识别](server/app/src/scanner/discs)、[DVD 导航](server/app/src/scanner/discs/dvd.rs)、[原盘回归](tests/discs.py)、[动态 HDR 回归](tests/dynamic_hdr.py)、[调色](apple/Sources/MyMediaKit/Playback/PictureSettings.swift)、[字幕压缩包](apple/Sources/MyMediaKit/Playback/CaptionArchive.swift)、[轨道偏好](apple/Sources/MyMediaKit/Playback/TrackPreferences.swift) |
 | 观看顺序与版本 | [关联查询](server/app/src/catalog/watch_order)、[顺序和统计](apple/Sources/MyMediaKit/WatchOrder)、[版本推荐](apple/Sources/MyMediaKit/Versions) |
 | 设备偏好和文件 | [服务端偏好](server/app/src/appearance)、[外观](apple/Sources/MyMediaKit/Appearance)、[离线已看](apple/Sources/MyMediaKit/Library/OfflineMarks.swift)、[源文件删除](apple/Sources/MyMediaKit/FileActions) |
@@ -200,7 +201,7 @@ CI 的 `coverage` 作业要求项目行覆盖率至少为 **90%**。按 Rust、W
 - Web 使用 Istanbul 统计 Playwright 在 Chrome 中执行的 TS 和 TSX 语句起始行。测试构建单独写入 `coverage/web`，发布构建和 Vitest 仍独立检查。
 - Apple 使用 Xcode 的 llvm-cov 统计 macOS 上编译的 Swift 应用、共享库和 C 播放桥。iOS 专属代码只做构建检查。各端都排除生成代码。
 
-从仓库根目录运行。先按上文安装 Web 依赖并完成常规构建。服务端需要 Docker、Chrome、FFmpeg、libvips 工具、Rust llvm-tools 和 cargo-llvm-cov。Python 环境需要 psycopg 3、testcontainers、redis 和 playwright。Apple 测试需要完整 Xcode、支持 libx264、libx265 和动态 HDR 帧探测的 FFmpeg、libmpv 2 和 psycopg 3。服务端、Apple 播放和人物联调分别使用独立的全新测试库。
+从仓库根目录运行。先按上文安装 Web 依赖并完成常规构建。服务端需要 Docker、Chrome、FFmpeg、libvips 工具、Rust llvm-tools 和 cargo-llvm-cov。原盘覆盖测试另需 Clang、LLVM、[导航开发库及制盘工具](docs/原盘服务.md)。Python 环境需要 psycopg 3、testcontainers、redis 和 playwright。Apple 测试需要完整 Xcode、支持 libx264、libx265 和动态 HDR 帧探测的 FFmpeg、libmpv 2 和 psycopg 3。服务端、Apple 播放和人物联调分别使用独立的全新测试库。
 
 ```sh
 rustup component add llvm-tools-preview

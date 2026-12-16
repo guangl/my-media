@@ -44,7 +44,9 @@ async fn rejects_invalid_and_truncated_mp4_initialization_boxes() {
 #[tokio::test]
 async fn subtitle_headers_distinguish_bitmap_styled_text_and_unavailable_tracks() {
     let session = super::Session {
+        menu: Default::default(),
         disc: None,
+        reader: None,
         sidecars: Vec::new(),
         id: String::new(),
         path: String::new(),

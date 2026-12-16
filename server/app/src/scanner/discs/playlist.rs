@@ -57,7 +57,7 @@ fn parse<'a>(data: &[u8], files: &'a BTreeMap<String, Layout>) -> Option<Playlis
         .get(offset + 4..)?
         .get(..integer(data, offset)? as usize)?;
     let items = count(section, 2)?;
-    if !(1..=128).contains(&items) {
+    if items == 0 || items > section.len().saturating_sub(6) / 34 {
         return None;
     }
     let mut rest = section.get(6..)?;
@@ -177,6 +177,12 @@ pub(super) fn select(
             remaining = remaining.checked_sub(entry.length)?;
             layout.append(&clip.trim(&entry.read(image)?)?)?;
         }
+        layout.main = main.clone();
+        layout.name = if choice.is_empty() {
+            main
+        } else {
+            choice.to_owned()
+        };
         return Some(Title {
             layout,
             angles: best.angles,

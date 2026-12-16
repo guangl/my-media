@@ -1,5 +1,5 @@
 use super::{discs, files::File};
-use crate::metrics;
+use crate::{files::bandwidth::Input, metrics};
 use serde_json::Value;
 use std::io::Read;
 use std::path::Path;
@@ -46,7 +46,15 @@ async fn attempt(f: &File, music: bool) -> (String, String, f64, Value) {
         .unwrap_or_default();
     let container = v["format"]["format_name"].as_str().unwrap_or("");
     let issue = if !out.status.success() || container.is_empty() || !out.stderr.is_empty() {
-        "容器损坏或文件不完整"
+        if discs::image(&f.path)
+            && discs::title(&f.path, 1)
+                .await
+                .is_some_and(|t| t.layout.native.is_some())
+        {
+            "原盘读取失败，请检查导航组件、解密库、授权材料和盘片完整性"
+        } else {
+            "容器损坏或文件不完整"
+        }
     } else if !music && codec("video").is_empty() {
         "缺少视频轨"
     } else if codec("audio").is_empty() {
@@ -156,8 +164,10 @@ pub(crate) async fn inspect(path: &str) -> Option<std::process::Output> {
     metrics::PROBES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let source;
     let path = if discs::image(path) {
-        source = discs::title(path, 1).await?.layout.input(path)?;
-        source.as_str()
+        source = Input::optical(path, discs::title(path, 1).await?.layout.into())
+            .await
+            .ok()?;
+        &source.url
     } else {
         path
     };
@@ -169,7 +179,7 @@ pub(crate) async fn inspect(path: &str) -> Option<std::process::Output> {
         "-v",
         "error",
         "-protocol_whitelist",
-        if path.starts_with("http://127.0.0.1:") {"http,tcp"} else if path.starts_with("concat:") {"file,subfile,concat"} else if path.starts_with("subfile,") {"file,subfile"} else {"file"},
+        if path.starts_with("http://127.0.0.1:") {"http,tcp"} else {"file"},
         "-show_entries",
         "format=start_time,duration,format_name:stream=start_time,codec_type,codec_name,channels,bit_rate,sample_rate,width,height,color_transfer,codec_tag_string,pix_fmt:stream_side_data=side_data_type,dv_profile,dv_bl_signal_compatibility_id:stream_tags=language,title:stream_disposition=attached_pic:chapter=start_time,end_time:chapter_tags=title",
         "-of",
@@ -222,16 +232,20 @@ async fn dynamic_frames(path: &str) -> bool {
     let _permit = PROBES.acquire().await.unwrap();
     let _child = metrics::Counter::enter(&metrics::CHILDREN);
     let mut cmd = tokio::process::Command::new("ffprobe");
+    let source;
     let input = if discs::image(path) {
-        let Some(input) = discs::title(path, 1)
-            .await
-            .and_then(|t| t.layout.input(path))
-        else {
+        let Some(title) = discs::title(path, 1).await else {
             return false;
         };
-        input
+        let Ok(reader) = Input::optical(path, title.layout.into()).await else {
+            return false;
+        };
+        source = reader;
+        limit_network_input(&mut cmd);
+        cmd.env("no_proxy", "127.0.0.1");
+        source.url.as_str()
     } else {
-        path.to_owned()
+        path
     };
     cmd.kill_on_drop(true).args([
         "-v",
@@ -240,7 +254,7 @@ async fn dynamic_frames(path: &str) -> bool {
         "1",
         "-protocol_whitelist",
         if discs::image(path) {
-            "file,subfile,concat"
+            "http,tcp"
         } else {
             "file"
         },
@@ -253,7 +267,7 @@ async fn dynamic_frames(path: &str) -> bool {
         "-of",
         "json",
         "-i",
-        &input,
+        input,
     ]);
     let Ok(Ok(out)) = tokio::time::timeout(Duration::from_secs(5), cmd.output()).await else {
         return false;

@@ -9,6 +9,7 @@ use std::{
 
 mod dvd;
 mod layout;
+pub(crate) mod native;
 mod playlist;
 mod udf;
 
@@ -33,14 +34,6 @@ impl Extent {
         let length = field(10)?;
         (length > 0 && start + length <= size && record[1] == 0 && record.get(26..28)? == [0, 0])
             .then_some(Self { start, length })
-    }
-
-    pub(crate) fn input(self, path: &str) -> String {
-        format!(
-            "subfile,,start,{},end,{},,:{path}",
-            self.start,
-            self.start + self.length
-        )
     }
 }
 
@@ -96,7 +89,7 @@ impl Image {
                 if folders
                     && !matches!(
                         name.as_str(),
-                        "BDMV" | "STREAM" | "VIDEO_TS" | "PLAYLIST" | "CLIPINF"
+                        "AACS" | "AACS2" | "BDMV" | "STREAM" | "VIDEO_TS" | "PLAYLIST" | "CLIPINF"
                     )
                 {
                     continue;
@@ -146,7 +139,12 @@ impl Image {
                 Some(dir) => self.entries(dir, false)?,
                 None => BTreeMap::new(),
             };
-            return playlist::select(self, files, lists, info, angle, choice);
+            let mut title = playlist::select(self, files, lists, info, angle, choice)?;
+            title.layout.bluray(
+                folders.contains_key("AACS") || folders.contains_key("AACS2"),
+                angle,
+            )?;
+            return Some(title);
         }
         let files = self.entries(folders.get("VIDEO_TS")?, false)?;
         dvd_title(self, files, angle, choice)
@@ -204,15 +202,21 @@ fn dvd_title(
     if valid.is_empty() {
         return None;
     }
+    let main = format!("VTS_{:02}", valid[0].0);
     let (set, layout) = valid.swap_remove(index);
     if let Some(ifo) = files.get(&format!("VTS_{set:02}_0.IFO")) {
         let data = ifo.read(image)?;
         let mut selected = dvd::select(image, &data, &layout, angle)?;
         selected.alternatives = alternatives;
+        selected.layout.main = main;
+        selected.layout.dvd(image, set, &layout)?;
         return Some(selected);
     }
+    let mut raw = layout.clone();
+    raw.main = main;
+    raw.dvd(image, set, &layout)?;
     (angle == 1).then_some(Title {
-        layout,
+        layout: raw,
         angles: 1,
         alternatives,
     })

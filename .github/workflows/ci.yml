@@ -52,7 +52,10 @@ jobs:
           TESTCONTAINERS_RYUK_DISABLED: "true"
           MYMEDIA_TEST_DATABASE_URL: postgresql://postgres:test-only@127.0.0.1/mymedia_test
         run: |
-          sudo apt-get update && sudo apt-get install -y ffmpeg webp libvips-tools
+          sudo apt-get update && sudo apt-get install -y ffmpeg webp libvips-tools libdvdread-dev libdvdnav-dev libbluray-dev libbluray-bdj libpng-dev dvdauthor genisoimage openjdk-17-jdk-headless clang llvm
+          export JAVA_HOME="$JAVA_HOME_17_X64"
+          export LIBBLURAY_CP="$(find /usr/share/java -name 'libbluray-j2se-*.jar' -print -quit)"
+          export MYMEDIA_TEST_BDJ=1
           python3 -m venv "$RUNNER_TEMP/pg"
           source "$RUNNER_TEMP/pg/bin/activate"
           pip install 'psycopg[binary]>=3,<4' 'testcontainers>=4,<5' redis playwright

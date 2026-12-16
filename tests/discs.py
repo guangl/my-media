@@ -116,7 +116,7 @@ def iso(video, dvd, *, playlist=False, trim=None, angles=False):
     return image + video + b"unrelated tail"
 
 
-def udf(video, dvd, *, next_block=21, metadata=False):
+def udf(video, dvd, *, next_block=21, metadata=False, many=False):
     """Pure UDF with embedded directories and two video extents."""
     image = bytearray(280 * 2048)
     partition = 260
@@ -138,7 +138,7 @@ def udf(video, dvd, *, next_block=21, metadata=False):
     struct.pack_into("<II", anchor, 16, 3 * 2048, 20)
     put(anchor, 2, 256)
     physical = bytearray(512)
-    struct.pack_into("<II", physical, 188, partition, 22 + len(video)//2048)
+    struct.pack_into("<II", physical, 188, partition, (199 if many else 22) + len(video)//2048)
     put(physical, 5, 20)
     volume = bytearray(446)
     struct.pack_into("<I", volume, 212, 2048)
@@ -179,8 +179,17 @@ def udf(video, dvd, *, next_block=21, metadata=False):
         put(folder + tagged(entry, 257, index), 266, index, partition)
     file = bytearray(216)
     file[27] = 5
-    file[34] = 1
+    file[34] = 0 if many else 1
     struct.pack_into("<Q", file, 56, len(video))
+    if many:
+        count = 180
+        assert len(video) > count * 2048
+        ads = b"".join(struct.pack("<II", 2048 if i < count-1 else len(video)-i*2048,
+                                   20+2*i) for i in range(count))
+        struct.pack_into("<I", file, 212, len(ads))
+        put(file + ads, 266, len(parts)+1, partition)
+        return image + (b"!"*2048).join(
+            video[i*2048:(i+1)*2048] if i < count-1 else video[i*2048:] for i in range(count))
     struct.pack_into("<I", file, 212, 32)
     file += struct.pack("<IIH6x", 2048, 20, 0) + struct.pack("<IIH6x", len(video)-2048, next_block, 0)
     put(file, 266, len(parts)+1, partition)
@@ -232,6 +241,10 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
             fragmented = area / "Metadata.iso"
             fragmented.write_bytes(udf(video, False, next_block=22, metadata=True))
             fixtures[fragmented] = video
+            large = area / "Many|Parts.iso"
+            long_video = video * (1 + 180 * 2048 // len(video))
+            large.write_bytes(udf(long_video, False, many=True))
+            fixtures[large] = long_video
         else:
             split_dvd = area / "FragmentedDVD.iso"
             split_dvd.write_bytes(udf(video, True, next_block=22))
@@ -282,7 +295,7 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
                 api("Playback", dict(itemId=identifier, player="mpv", discAngle=3), 400)
             else:
                 assert session["discAngles"] == 1
-            if image.name in ("Trimmed.iso", "BluRay.iso", "BluRayUDF.iso", "Angles.iso", "Metadata.iso"):
+            if image.name in ("Trimmed.iso", "BluRay.iso", "BluRayUDF.iso", "Angles.iso", "Metadata.iso", "Many|Parts.iso"):
                 apple = api("Playback", dict(itemId=identifier, player="apple"))
                 assert apple["mode"] == "remux"
                 playlist = api.base + apple["url"]

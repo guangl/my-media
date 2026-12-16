@@ -1,10 +1,16 @@
 //! Map file offsets to physical byte ranges without extracting the image.
-use super::{Extent, Image};
+use super::{Extent, Image, native::Native};
+use std::collections::BTreeMap;
 
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Layout {
     pub(crate) parts: Vec<Extent>,
     pub(crate) length: u64,
+    pub(crate) native: Option<Native>,
+    pub(crate) main: String,
+    pub(crate) name: String,
+    physical: BTreeMap<u64, u64>,
+    offsets: Vec<u64>,
 }
 
 impl From<Extent> for Layout {
@@ -12,31 +18,37 @@ impl From<Extent> for Layout {
         Self {
             parts: vec![part],
             length: part.length,
+            physical: BTreeMap::from([(part.start, part.start.saturating_add(part.length))]),
+            offsets: vec![0],
+            ..Self::default()
         }
     }
 }
 
 impl Layout {
     fn push(&mut self, part: Extent) -> Option<()> {
+        let end = part.start.checked_add(part.length)?;
+        let length = self.length.checked_add(part.length)?;
         if part.length == 0
             || self
-                .parts
-                .iter()
-                .any(|p| p.start < part.start + part.length && part.start < p.start + p.length)
+                .physical
+                .range(..end)
+                .next_back()
+                .is_some_and(|(_, &prev)| prev > part.start)
         {
             return None;
         }
-        self.length += part.length;
         if let Some(last) = self.parts.last_mut()
             && last.start + last.length == part.start
         {
             last.length += part.length;
+            self.physical.insert(last.start, end);
         } else {
-            if self.parts.len() >= 128 {
-                return None;
-            }
+            self.physical.insert(part.start, end);
+            self.offsets.push(self.length);
             self.parts.push(part);
         }
+        self.length = length;
         Some(())
     }
 
@@ -52,11 +64,12 @@ impl Layout {
             return None;
         }
         let mut result = Self::default();
-        for part in &self.parts {
-            if start >= part.length {
-                start -= part.length;
-                continue;
-            }
+        let index = self
+            .offsets
+            .partition_point(|&pos| pos <= start)
+            .checked_sub(1)?;
+        start -= self.offsets[index];
+        for part in &self.parts[index..] {
             let take = length.min(part.length - start);
             result.push(Extent {
                 start: part.start + start,
@@ -80,26 +93,5 @@ impl Layout {
             data.extend(image.read(*part)?);
         }
         Some(data)
-    }
-
-    pub(crate) fn input(&self, path: &str) -> Option<String> {
-        if let [part] = self.parts.as_slice() {
-            return Some(part.input(path));
-        }
-        // concat opens one file per range. Never allow a filename to add an input.
-        if self.parts.is_empty()
-            || path.contains('|')
-            || (path.len() + 64) * self.parts.len() > 120_000
-        {
-            return None;
-        }
-        Some(format!(
-            "concat:{}",
-            self.parts
-                .iter()
-                .map(|part| part.input(path))
-                .collect::<Vec<_>>()
-                .join("|")
-        ))
     }
 }

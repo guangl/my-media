@@ -35,7 +35,7 @@ fn shared(library: &str) -> Arc<Clock> {
     clock
 }
 
-pub(super) struct Input {
+pub(crate) struct Input {
     pub url: String,
     listener: JoinHandle<()>,
 }
@@ -91,10 +91,6 @@ impl Input {
         stamp: String,
         mib: u32,
     ) -> io::Result<Self> {
-        let listener = TcpListener::bind(("127.0.0.1", 0)).await?;
-        let route = format!("/{lease}");
-        let url = format!("http://{}{route}", listener.local_addr()?);
-        let clock = shared(library);
         let disc = if discs::image(&path) {
             Some(
                 discs::title(&path, 1)
@@ -105,10 +101,45 @@ impl Input {
         } else {
             None
         };
+        Self::serve(library, lease, path, stamp, mib, disc.map(Arc::new)).await
+    }
+    pub(crate) async fn optical(path: &str, layout: Arc<discs::Layout>) -> io::Result<Self> {
+        let stamp = format!(
+            "{}:",
+            crate::scanner::version(&tokio::fs::metadata(path).await?)
+        );
+        let mut token = [0u8; 32];
+        tokio::io::AsyncReadExt::read_exact(
+            &mut tokio::fs::File::open("/dev/urandom").await?,
+            &mut token,
+        )
+        .await?;
+        Self::serve(
+            "",
+            blake3::hash(&token).to_hex().as_str(),
+            path.to_owned(),
+            stamp,
+            0,
+            Some(layout),
+        )
+        .await
+    }
+    async fn serve(
+        library: &str,
+        lease: &str,
+        path: String,
+        stamp: String,
+        mib: u32,
+        disc: Option<Arc<discs::Layout>>,
+    ) -> io::Result<Self> {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await?;
+        let route = format!("/{lease}");
+        let url = format!("http://{}{route}", listener.local_addr()?);
+        let clock = shared(library);
         let app = Router::new().route(
             &route,
             get(move |request: Request| async move {
-                bounded(request, &path, &stamp, disc.as_ref(), clock, mib).await
+                bounded(request, &path, &stamp, disc.as_deref(), clock, mib).await
             }),
         );
         let listener = tokio::spawn(async move {

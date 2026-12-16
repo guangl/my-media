@@ -9,6 +9,15 @@ for required in initdb pg_ctl createdb psql ffprobe ffmpeg vips; do
 done
 test -x ./mymedia && test -f web/dist/index.html || { echo "请在解压后的服务端目录内启动。" >&2; exit 1; }
 unset PGHOST PGPORT PGUSER PGPASSWORD PGDATABASE PGSERVICE PGOPTIONS MYMEDIA_REDIS_URL
+if [[ -x ./mymedia-disc ]]; then export MYMEDIA_DISC_HELPER="${MYMEDIA_DISC_HELPER:-$PWD/mymedia-disc}"; fi
+if [[ -z "${LIBBLURAY_CP:-}" ]]; then
+  for jar in "$PWD"/libbluray-j2se-*.jar; do
+    if [[ -f "$jar" ]]; then export LIBBLURAY_CP="$jar"; break; fi
+  done
+fi
+if [[ -z "${JAVA_HOME:-}" && -d /opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home ]]; then
+  export JAVA_HOME=/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home
+fi
 export MYMEDIA_BIND=127.0.0.1:8787
 export MYMEDIA_DATA_DIR="$PWD/runtime/data"
 export MYMEDIA_CACHE_DIR="$MYMEDIA_DATA_DIR/cache"

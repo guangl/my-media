@@ -140,7 +140,12 @@ pub(super) fn title(image: &mut Image, angle: u32, choice: &str) -> Option<Title
             Some(dir) => disc.files(*dir)?,
             None => BTreeMap::new(),
         };
-        return playlist::select(disc.image, files, lists, info, angle, choice);
+        let mut title = playlist::select(disc.image, files, lists, info, angle, choice)?;
+        title.layout.bluray(
+            root.contains_key("AACS") || root.contains_key("AACS2"),
+            angle,
+        )?;
+        return Some(title);
     }
     let files = disc.files(*root.get("VIDEO_TS")?)?;
     dvd_title(disc.image, files, angle, choice)
@@ -226,7 +231,7 @@ impl Disc<'_> {
             let wanted = if folders {
                 matches!(
                     name.as_str(),
-                    "BDMV" | "STREAM" | "VIDEO_TS" | "PLAYLIST" | "CLIPINF"
+                    "AACS" | "AACS2" | "BDMV" | "STREAM" | "VIDEO_TS" | "PLAYLIST" | "CLIPINF"
                 )
             } else {
                 bluray_number(&name).is_some()

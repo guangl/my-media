@@ -1,6 +1,7 @@
 use crate::{
     db,
     db::{Result, invalid, offline},
+    files::bandwidth::Input,
     metrics,
     mymedia::v1::{Chapter, PlaybackRequest, PlaybackResponse},
     scanner::{self, discs},
@@ -42,10 +43,13 @@ pub(crate) mod downloads;
 mod external_audio;
 pub(crate) mod live;
 pub(crate) mod matroska;
+pub(crate) mod menu;
 mod subtitles;
 
 struct Session {
-    disc: Option<discs::Layout>,
+    menu: menu::Menu,
+    disc: Option<Arc<discs::Layout>>,
+    reader: Option<Input>,
     id: String,
     path: String,
     fp: String,
@@ -77,13 +81,11 @@ impl Session {
         if absolute {
             cmd.args(["-copyts", "-start_at_zero"]);
         }
-        let source = self.disc.as_ref().and_then(|part| part.input(&self.path));
-        cmd.args([
-            "-ss",
-            &time.to_string(),
-            "-i",
-            source.as_deref().unwrap_or(&self.path),
-        ]);
+        let source = self.reader.as_ref().map(|reader| reader.url.as_str());
+        if source.is_some() {
+            network(cmd);
+        }
+        cmd.args(["-ss", &time.to_string(), "-i", source.unwrap_or(&self.path)]);
         None
     }
     fn feed(&self, child: &mut tokio::process::Child, slice: Option<matroska::Slice>) {
@@ -146,21 +148,28 @@ fn number(v: &Value) -> f64 {
 }
 fn process(tool: &str) -> Command {
     let mut cmd = Command::new(tool);
-    cmd.args([
-        "-v",
-        "error",
-        "-protocol_whitelist",
-        "file,pipe,subfile,concat",
-    ])
-    .stdin(Stdio::null())
-    .stdout(Stdio::piped())
-    .stderr(Stdio::null())
-    .kill_on_drop(true);
+    cmd.args(["-v", "error", "-protocol_whitelist", "file,pipe"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .kill_on_drop(true);
+    cmd
+}
+fn network(cmd: &mut Command) {
+    scanner::probe::limit_network_input(cmd);
+    cmd.env("no_proxy", "127.0.0.1")
+        .args(["-protocol_whitelist", "http,tcp"]);
+}
+fn probe(path: &str) -> Command {
+    let mut cmd = process("ffprobe");
+    if path.starts_with("http://127.0.0.1:") {
+        network(&mut cmd);
+    }
     cmd
 }
 async fn inspect(path: &str) -> Result<Value> {
     let _guard = metrics::Counter::enter(&metrics::CHILDREN);
-    let out=tokio::time::timeout(Duration::from_secs(12),process("ffprobe").args(["-show_entries","format=start_time,duration,bit_rate:stream=codec_type,codec_name,codec_tag_string,avg_frame_rate,width,height,channels,sample_rate,bit_rate:stream_side_data=side_data_type,dv_profile:stream_tags=language,title:stream_disposition=comment,hearing_impaired:chapter=start_time:chapter_tags=title","-of","json","-i",path]).output()).await;
+    let out=tokio::time::timeout(Duration::from_secs(12),probe(path).args(["-show_entries","format=start_time,duration,bit_rate:stream=codec_type,codec_name,codec_tag_string,avg_frame_rate,width,height,channels,sample_rate,bit_rate:stream_side_data=side_data_type,dv_profile:stream_tags=language,title:stream_disposition=comment,hearing_impaired:chapter=start_time:chapter_tags=title","-of","json","-i",path]).output()).await;
     if let Ok(Ok(v)) = out
         && v.status.success()
     {
@@ -185,7 +194,7 @@ async fn boundaries(
         return Ok(points);
     }
     let bad = || invalid("无法读取关键帧索引");
-    let mut child = process("ffprobe")
+    let mut child = probe(path)
         .args([
             "-select_streams",
             "v:0",
@@ -274,16 +283,19 @@ pub async fn start(pool: &db::Db, r: PlaybackRequest, client: String) -> Result<
     if r.disc_angle > disc_angles {
         return Err(invalid("没有所选原盘角度"));
     }
-    let disc = title.map(|title| title.layout);
-    let input = disc
+    let disc = title.map(|t| Arc::new(t.layout));
+    let reader = if let Some(layout) = &disc {
+        Some(
+            Input::optical(&path, layout.clone())
+                .await
+                .map_err(|_| invalid("无法读取原盘分段"))?,
+        )
+    } else {
+        None
+    };
+    let source = reader
         .as_ref()
-        .map(|layout| {
-            layout
-                .input(&path)
-                .ok_or_else(|| invalid("原盘路径或分段过长"))
-        })
-        .transpose()?;
-    let source = input.as_deref().unwrap_or(&path);
+        .map_or(path.as_str(), |input| input.url.as_str());
     let info = inspect(source).await?;
     let streams = info["streams"]
         .as_array()
@@ -379,9 +391,11 @@ pub async fn start(pool: &db::Db, r: PlaybackRequest, client: String) -> Result<
         .collect();
     let external_audio = companions.iter().map(|a| a.label.clone()).collect();
     let session = Session {
+        menu: menu::Menu::default(),
         companions,
         companion,
         disc,
+        reader,
         sidecars,
         id: id.clone(),
         path,
@@ -552,7 +566,7 @@ pub async fn deliver(Path((token, resource)): Path<(String, String)>, req: Reque
             original(&track.path, &track.fingerprint, None, req).await?
         }
         "original" if session.mode == "direct" => {
-            original(&session.path, &session.fp, session.disc.as_ref(), req).await?
+            original(&session.path, &session.fp, session.disc.as_deref(), req).await?
         }
         "index.m3u8" if !session.points.is_empty() => playlist(&session),
         "init.mp4" if session.fmp4 => segment(session, 0, head, true).await?,
@@ -668,6 +682,11 @@ pub(crate) async fn original(
     };
     let body = if req.method() == Method::HEAD {
         Body::empty()
+    } else if let Some(reader) = disc.and_then(|d| d.native.as_ref()) {
+        reader
+            .stream(path, start, len)
+            .await
+            .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
     } else {
         let parts = if let Some(layout) = disc {
             layout.range(start, len).ok_or(StatusCode::GONE)?.parts

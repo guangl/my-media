@@ -1,6 +1,6 @@
 #[cfg(target_os = "macos")]
 use super::title;
-use super::{Extent, Image, Layout, chapter, dvd, dvd_title};
+use super::{Extent, Image, Layout, chapter, dvd, dvd_title, playlist};
 use std::{collections::BTreeMap, io::Write, path::Path};
 #[cfg(target_os = "macos")]
 use std::{
@@ -133,10 +133,48 @@ fn maps_cross_fragment_ranges_without_leaking_gaps() {
             )
             .is_none()
     );
-    assert!(layout.input("/disc/a|b.iso").is_none());
+}
+
+#[test]
+fn seeks_in_large_fragmented_layouts() {
+    let mut layout = Layout::default();
+    for i in 0..20000 {
+        layout
+            .append(
+                &Extent {
+                    start: i * 4096,
+                    length: 2048,
+                }
+                .into(),
+            )
+            .unwrap();
+    }
+    assert_eq!(layout.parts.len(), 20000);
     assert_eq!(
-        layout.input("/disc/movie.iso").unwrap(),
-        "concat:subfile,,start,40,end,46,,:/disc/movie.iso|subfile,,start,10,end,16,,:/disc/movie.iso"
+        layout.range(19999 * 2048 - 1, 2).unwrap().parts[1].start,
+        19999 * 4096
+    );
+    assert!(
+        layout
+            .append(
+                &Extent {
+                    start: 5000 * 4096 - 1,
+                    length: 2
+                }
+                .into()
+            )
+            .is_none()
+    );
+    assert!(
+        layout
+            .append(
+                &Extent {
+                    start: u64::MAX,
+                    length: 2
+                }
+                .into()
+            )
+            .is_none()
     );
 }
 
@@ -241,4 +279,72 @@ fn separates_interleaved_dvd_angles_by_navigation_cell() {
     ifo[2048 + 16 + 259] = 5;
     assert!(dvd::select(&mut image, &ifo, &vobs, 1).is_none());
     assert!(dvd::select(&mut image, &ifo[..2070], &vobs, 1).is_none());
+}
+
+#[test]
+fn maps_large_playlists_without_a_fixed_item_limit() {
+    let mut data = b"MPLS0200".to_vec();
+    data.extend(12u32.to_be_bytes());
+    data.extend((6u32 + 160 * 34).to_be_bytes());
+    data.extend([0, 0, 0, 160, 0, 0]);
+    let mut streams = BTreeMap::new();
+    for i in 0..160u64 {
+        data.extend(32u16.to_be_bytes());
+        let mut item = [0u8; 32];
+        item[..9].copy_from_slice(format!("{i:05}M2TS").as_bytes());
+        item[19] = 1;
+        data.extend(item);
+        streams.insert(
+            format!("{i:05}.M2TS"),
+            Layout::from(Extent {
+                start: 8192 + 4096 * i,
+                length: 192,
+            }),
+        );
+    }
+    let mut file = tempfile().unwrap();
+    file.write_all(&data).unwrap();
+    let lists = BTreeMap::from([(
+        "00001.MPLS".to_owned(),
+        Layout::from(Extent {
+            start: 0,
+            length: data.len() as u64,
+        }),
+    )]);
+    let title = playlist::select(
+        &mut Image {
+            file,
+            size: 1 << 20,
+        },
+        streams,
+        lists,
+        BTreeMap::new(),
+        1,
+        "",
+    )
+    .unwrap();
+    assert_eq!(title.layout.parts.len(), 160);
+    assert_eq!(title.layout.length, 160 * 192);
+}
+
+#[test]
+fn identifies_scrambled_dvd_packs_and_protected_bluray_playlists() {
+    let mut file = tempfile().unwrap();
+    let mut pack = [0; 2048];
+    pack[..4].copy_from_slice(&[0, 0, 1, 0xba]);
+    pack[14..18].copy_from_slice(&[0, 0, 1, 0xe0]);
+    pack[20] = 0xb0;
+    file.write_all(&pack).unwrap();
+    let mut image = Image { file, size: 2048 };
+    let mut dvd = Layout::from(Extent {
+        start: 0,
+        length: 2048,
+    });
+    dvd.dvd(&mut image, 1, &dvd.clone()).unwrap();
+    assert!(dvd.native.is_some());
+    let mut bd = Layout::default();
+    assert!(bd.bluray(true, 1).is_none());
+    bd.name = "00021.MPLS".to_owned();
+    bd.bluray(true, 1).unwrap();
+    assert!(bd.native.is_some());
 }
