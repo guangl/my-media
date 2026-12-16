@@ -37,7 +37,6 @@ struct ShelfActions: View {
   var compact = false
   var detailBar = false
   @State private var adding = false
-  @State private var selected = [String]()
   @State private var workFavorite = false
   private var store: ShelfStore { ShelfStore.shared(client) }
   var body: some View {
@@ -71,14 +70,8 @@ struct ShelfActions: View {
       }
     }
     if !compact { CreditLinks(store: store, item: item) }
-    Menu {
-      Section("加入播放列表") {
-        Button("当前版本") { add([item]) }
-        if !item.episode.isEmpty && episodes.count > 1 {
-          Button("整季") { add(episodes.filter { $0.season == item.season }) }
-        }
-        if episodes.count > 1 { Button("整部作品") { add(episodes) } }
-      }
+    Button {
+      adding = true
     } label: {
       if detailBar {
         Label("加入播放列表", systemImage: "text.badge.plus")
@@ -87,13 +80,11 @@ struct ShelfActions: View {
       } else {
         Text("加入播放列表")
       }
-    }.menuStyle(.button).menuIndicator(.hidden)
-      .sheet(isPresented: $adding) { PlaylistDestination(store: store, items: selected) }
+    }
+    .sheet(isPresented: $adding) {
+      PlaylistDestination(store: store, selection: PlaylistSelection(item: item, episodes: episodes))
+    }
     if !compact && !store.message.isEmpty { Text(store.message).foregroundStyle(.secondary) }
-  }
-  private func add(_ rows: [Clip]) {
-    selected = Self.playlistItems(rows, preferred: item)
-    adding = !selected.isEmpty
   }
 
   static func playlistItems(_ rows: [Clip], preferred: Clip) -> [String] {
@@ -102,37 +93,123 @@ struct ShelfActions: View {
   }
 }
 
+struct PlaylistSelection {
+  let current: [String]
+  var season: [String] = []
+  var series: [String] = []
+
+  init(items: [String]) { current = items }
+
+  @MainActor init(item: Clip, episodes: [Clip]) {
+    current = item.playable && !item.id.isEmpty ? [item.id] : []
+    guard !item.episode.isEmpty else { return }
+    var rows = episodes
+    if !rows.contains(where: { $0.id == item.id }) { rows.append(item) }
+    let ids = ShelfActions.playlistItems(rows, preferred: item)
+    let sameSeason = Set(rows.filter { $0.season == item.season }.map(\.id))
+    season = ids.filter { sameSeason.contains($0) }
+    series = ids
+  }
+}
+
+extension ShelfStore {
+  func addToPlaylist(_ list: Playlist, items: [String]) async -> String {
+    guard !items.isEmpty else { return "没有可加入的播放条目" }
+    let updated = list.appending(items)
+    guard updated.items.count > list.items.count else { return "已在「" + list.title + "」中" }
+    guard updated.valid else { return "请检查片单名称和条目数量，最多可加入 5000 项。" }
+    guard !conflict else { return message }
+    await change("save", list: updated)
+    if conflict { return message }
+    if pending.contains(where: { $0.action == "save" && $0.playlist.id == updated.id }) {
+      return "已保存在本机，等待同步"
+    }
+    guard let saved = data.playlists.first(where: { $0.id == updated.id }),
+      Set(items).isSubset(of: saved.items)
+    else { return "未能确认播放列表已保存，请刷新后重试。" }
+    return "已加入「" + saved.title + "」"
+  }
+}
+
 struct PlaylistDestination: View {
   let store: ShelfStore
-  let items: [String]
+  let selection: PlaylistSelection
+  private enum Scope { case current, season, series }
   @Environment(\.dismiss) private var dismiss
+  @State private var scope = Scope.current
   @State private var name = ""
+  @State private var saving = false
+  @State private var result = ""
+
+  init(store: ShelfStore, selection: PlaylistSelection) {
+    self.store = store
+    self.selection = selection
+  }
+
+  init(store: ShelfStore, items: [String]) {
+    self.init(store: store, selection: PlaylistSelection(items: items))
+  }
+
+  private var items: [String] {
+    switch scope {
+    case .current: selection.current
+    case .season: selection.season
+    case .series: selection.series
+    }
+  }
+
   var body: some View {
     NavigationStack {
       List {
-        Section("新建片单") {
-          TextField("片单名称", text: $name)
-          Button("创建并加入") {
-            var list = Playlist.new(items)
-            list.title = name
-            submit(list)
-          }.disabled(
-            name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || name.utf8.count > 300)
+        if selection.series.count > selection.current.count {
+          Picker("加入范围", selection: $scope) {
+            Text("本集").tag(Scope.current)
+            if selection.season.count > selection.current.count {
+              Text("本季").tag(Scope.season)
+            }
+            Text("整部作品").tag(Scope.series)
+          }.pickerStyle(.segmented)
         }
-        Section("已有片单") {
-          ForEach(store.data.playlists, id: \.id) { list in
-            Button(list.title) { submit(list.appending(items)) }
+        if items.isEmpty {
+          Text("当前条目不可播放，无法加入播放列表。")
+        } else {
+          Section("新建片单") {
+            TextField("片单名称", text: $name)
+            Button("创建并加入") {
+              var list = Playlist.new()
+              list.title = name.trimmingCharacters(in: .whitespacesAndNewlines)
+              submit(list)
+            }.disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || name.utf8.count > 300)
+          }
+          if !store.data.playlists.isEmpty {
+            Section("已有片单") {
+              ForEach(store.data.playlists, id: \.id) { list in
+                Button(list.title) { submit(list) }
+              }
+            }
           }
         }
-      }.navigationTitle("加入 \(items.count) 项")
-        .toolbar { Button("取消") { dismiss() } }
-        .task { await store.sync() }
+      }
+      .disabled(saving)
+      .navigationTitle("加入播放列表（\(items.count) 项）")
+      .toolbar { Button("完成") { dismiss() }.disabled(saving) }
+      .interactiveDismissDisabled(saving)
+      .overlay { if saving { ProgressView() } }
+      .alert(result, isPresented: Binding(get: { !result.isEmpty }, set: { _ in result = "" })) {
+        Button("好") { dismiss() }
+      }
+      .task { await store.sync() }
     }.frame(minWidth: 300, minHeight: 340)
   }
 
   private func submit(_ list: Playlist) {
-    Task { await store.change("save", list: list) }
-    dismiss()
+    guard !saving else { return }
+    saving = true
+    let ids = items
+    Task {
+      result = await store.addToPlaylist(list, items: ids)
+      saving = false
+    }
   }
 }
 

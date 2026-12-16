@@ -141,6 +141,47 @@
     #expect(store.data.favorites.count == 3)
   }
 
+  @Test @MainActor func playlistSelectionKeepsCurrentVersionAndFiltersBySeason() {
+    let first = shelfClip("1")
+    let current = shelfClip("2")
+    var other = shelfClip("1")
+    other.season = "2"
+    var unavailable = shelfClip("3")
+    unavailable.playable = false
+    let selection = PlaylistSelection(
+      item: current, episodes: [first, shelfClip("2"), current, unavailable, other])
+    #expect(selection.current == [current.id])
+    #expect(selection.season == [first.id, current.id])
+    #expect(selection.series == [first.id, current.id, other.id])
+    #expect(PlaylistSelection(item: unavailable, episodes: []).current.isEmpty)
+  }
+
+  @Test @MainActor func playlistAddChecksSavedItemsAndSkipsDuplicates() async throws {
+    var response = ShelfData()
+    var saves = 0
+    let store = ShelfStore(client: shelfEndpoint()) { request in
+      if request.action == "save" {
+        saves += 1
+        response.playlists = [request.playlist]
+      }
+      return response
+    }
+    var list = Playlist.new()
+    list.title = "追番"
+    let first = shelfClip("1")
+    let second = shelfClip("2")
+    #expect(await store.addToPlaylist(list, items: []) == "没有可加入的播放条目")
+    #expect(await store.addToPlaylist(list, items: [first.id]) == "已加入「追番」")
+    list = try #require(store.data.playlists.first)
+    #expect(await store.addToPlaylist(list, items: [first.id]) == "已在「追番」中")
+    #expect(await store.addToPlaylist(list, items: [first.id, second.id]) == "已加入「追番」")
+    #expect(store.data.playlists.first?.items == [first.id, second.id])
+    #expect(saves == 2)
+    let offline = ShelfStore(client: shelfEndpoint()) { _ in throw URLError(.notConnectedToInternet) }
+    #expect(await offline.addToPlaylist(list, items: [second.id]) == "已保存在本机，等待同步")
+    #expect(offline.pending.count == 1)
+  }
+
   @Test @MainActor func playlistEditsKeepPreferredVersionsAndClearRemovedCover() async throws {
     let first = shelfClip("1")
     let alternate = shelfClip("1")
