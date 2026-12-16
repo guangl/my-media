@@ -17,6 +17,12 @@ struct CatalogBrowser: View {
   var phoneRules: Binding<CatalogRules>?
   var editFilters: (() -> Void)?
   private var embedded: Bool { phoneRules != nil }
+  private var showsStatus: Bool {
+    embedded && layout.fields.contains(.progress) && ["movie", "anime", "series"].contains(kind)
+  }
+  private var needsSummaries: Bool {
+    !query.allLibraries && (layout.fields.contains(.episodes) || (showsStatus && kind != "movie"))
+  }
   #if os(iOS)
     @Environment(\.horizontalSizeClass) private var sizeClass
     private var compact: Bool { sizeClass == .compact }
@@ -122,8 +128,8 @@ struct CatalogBrowser: View {
       let result = try? await client.movieSets(query.library)
       if !Task.isCancelled { sets = result }
     }
-    .task(id: layout.fields.contains(.episodes) ? pages.items.map(\.id) : []) {
-      guard !query.allLibraries && !pages.items.isEmpty && layout.fields.contains(.episodes) else {
+    .task(id: needsSummaries ? pages.items.map(\.id) : []) {
+      guard needsSummaries && !pages.items.isEmpty else {
         return
       }
       let result = try? await WorkSummary.read(
@@ -243,13 +249,25 @@ extension CatalogBrowser {
       : AnyLayout(HStackLayout(spacing: 14))
     return stack {
       if grid && layout.above { caption(clip) }
-      if grid {
-        PosterCover(client: client, clip: clip)
-      } else {
-        Thumbnail(client: client, clip: clip, width: 240)
-          .aspectRatio(clip.hasPoster ? PosterLayout.aspect : 16 / 9, contentMode: .fit)
-          .frame(width: clip.hasPoster ? 64 : 112)
-          .clipShape(.rect(cornerRadius: CGFloat(style.radius)))
+      Group {
+        if grid {
+          PosterCover(client: client, clip: clip)
+        } else {
+          Thumbnail(client: client, clip: clip, width: 240)
+            .aspectRatio(clip.hasPoster ? PosterLayout.aspect : 16 / 9, contentMode: .fit)
+            .frame(width: clip.hasPoster ? 64 : 112)
+            .clipShape(.rect(cornerRadius: CGFloat(style.radius)))
+        }
+      }.overlay(alignment: .topTrailing) {
+        if showsStatus, let status = LibraryViewingStatus.status(for: clip, summary: summaries[clip.id]) {
+          Text(status.rawValue)
+            .font(.caption2.weight(.semibold))
+            .foregroundStyle(.white)
+            .padding(.horizontal, 7).padding(.vertical, 4)
+            .background(status == .finished ? Color(red: 0.10, green: 0.38, blue: 0.32)
+              : status == .watching ? .indigo : .black.opacity(0.72), in: Capsule())
+            .padding(6)
+        }
       }
       if !grid || !layout.above { caption(clip) }
     }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
@@ -294,6 +312,7 @@ extension CatalogBrowser {
           embedded && grid ? 1 : 3)
       }
       if layout.fields.contains(.progress) && (clip.progress.position > 0 || clip.progress.watched)
+        && (!showsStatus || (clip.series.isEmpty && !clip.progress.watched))
         && !["music", "novel", "comic"].contains(clip.libraryKind)
       {
         ClipProgress(item: clip)

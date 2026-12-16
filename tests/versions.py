@@ -237,6 +237,12 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
         api("WatchState", dict(mark, scope="series"), 400)
         assert api("WatchState", dict(mark, offlineStarted=0, watched=False))["affected"] == 1
         assert not api("WatchState", mark).get("affected")
+        db.execute("UPDATE mymedia.resume SET position=12 WHERE item_id=%s", (first,))
+        request = Request(endpoint, json.dumps([first]).encode(), {"Content-Type": "application/json"})
+        with urlopen(request) as response:
+            summary = json.load(response)[first]
+            assert summary["watched"] == 0 and summary["inProgress"]
+        db.execute("UPDATE mymedia.resume SET position=0 WHERE item_id=%s", (first,))
         if os.getenv("MYMEDIA_TEST_APPLE_ORDER"):
             subprocess.run(["xcrun", "swift", "test", "--disable-automatic-resolution",
                             *(["--enable-code-coverage", "--skip-build"] if os.getenv("MYMEDIA_APPLE_COVERAGE") else []),

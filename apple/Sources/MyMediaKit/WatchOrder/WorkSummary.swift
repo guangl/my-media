@@ -1,6 +1,24 @@
 import Foundation
 import SwiftUI
 
+enum LibraryViewingStatus: String {
+  case unwatched = "未看"
+  case watching = "观看中"
+  case finished = "已看完"
+
+  static func status(for clip: Clip, summary: WorkSummary?) -> Self? {
+    if !clip.series.isEmpty && !clip.episode.isEmpty {
+      guard let status = summary?.viewingStatus else { return nil }
+      if status == .unwatched && clip.progress.position > 0 && !clip.progress.watched {
+        return .watching
+      }
+      return status
+    }
+    if clip.progress.watched { return .finished }
+    return clip.progress.position > 0 ? .watching : .unwatched
+  }
+}
+
 struct WorkSummary: Decodable {
   let seasons: Int
   let episodes: Int
@@ -11,6 +29,14 @@ struct WorkSummary: Decodable {
   let fresh: Bool
   let versions: Int
   var films: Int?
+  var inProgress: Bool?
+
+  var viewingStatus: LibraryViewingStatus? {
+    let total = episodes + specials
+    guard total > 0 else { return nil }
+    if watched >= total { return .finished }
+    return watched > 0 || inProgress == true ? .watching : .unwatched
+  }
 
   var caption: String {
     var parts = [String]()

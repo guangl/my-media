@@ -4,6 +4,27 @@ import Testing
 
 @testable import MyMediaKit
 
+@Test func libraryStatusUsesTheWholeSeriesAndIndividualMovieProgress() {
+  var clip = Clip()
+  #expect(LibraryViewingStatus.status(for: clip, summary: nil) == .unwatched)
+  clip.progress.position = 42
+  #expect(LibraryViewingStatus.status(for: clip, summary: nil) == .watching)
+  clip.progress.watched = true
+  #expect(LibraryViewingStatus.status(for: clip, summary: nil) == .finished)
+  clip.series = "星河"
+  clip.episode = "1"
+  #expect(LibraryViewingStatus.status(for: clip, summary: nil) == nil)
+  func summary(_ watched: Int, started: Bool = false) -> WorkSummary {
+    WorkSummary(seasons: 1, episodes: 2, specials: 1, watched: watched, missing: 0,
+                upcoming: nil, fresh: false, versions: 2, inProgress: started)
+  }
+  #expect(LibraryViewingStatus.status(for: clip, summary: summary(1)) == .watching)
+  #expect(summary(0).viewingStatus == .unwatched)
+  #expect(summary(0, started: true).viewingStatus == .watching)
+  #expect(summary(2).viewingStatus == .watching)
+  #expect(summary(3).viewingStatus == .finished)
+}
+
 @Test func separatesTimelineFromAirDatesAndSpecials() throws {
   func candidate(_ title: String, _ season: String, _ date: String?) -> WatchCandidate {
     WatchCandidate(
