@@ -713,6 +713,16 @@ with (
             "pools=2:log-level=error:keyint=48:scenecut=0",
             "-c:a", "copy", str(hevc_dir / "Test.mkv"),
         ])
+        # AAC priming can delay the first video frame relative to the MKV
+        # clock. HLS must preserve that offset as well as every frame interval.
+        source = json.loads(subprocess.check_output([
+            "ffprobe", "-v", "error", "-select_streams", "v:0",
+            "-show_entries", "format=start_time:frame=pts_time", "-of", "json",
+            str(hevc_dir / "Test.mkv"),
+        ], timeout=15))
+        origin = float(source["format"]["start_time"])
+        expected_pts = [1 + float(f["pts_time"]) - origin for f in source["frames"]]
+        assert len(expected_pts) == 12 * 24
         # Remove SeekHead and Cues without changing cluster offsets or duration.
         raw = bytearray((hevc_dir / "Test.mkv").read_bytes())
         for marker in ("114d9b74", "1c53bb6b"):
@@ -767,8 +777,10 @@ with (
                 ], input=init + b"".join(fragments), capture_output=True, check=True, timeout=15)
                 assert not decoded.stderr, decoded.stderr
                 pts = [float(f["pts_time"]) for f in json.loads(decoded.stdout)["frames"]]
-                assert len(pts) == 12 * 24
-                assert all(abs(t - 1 - i / 24) < 0.01 for i, t in enumerate(pts)), (item["path"], mode, durations)
+                for i, (actual, expected) in enumerate(zip(pts, expected_pts, strict=True)):
+                    assert abs(actual - expected) < 0.01, (
+                        item["path"], mode, durations, i, actual, expected
+                    )
                 state("close", session=reply["session"])
         check_dynamic_hdr(api, root, media)
         video.touch()
