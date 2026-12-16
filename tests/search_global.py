@@ -69,6 +69,21 @@ def check_global(api, db, root, synced, first, target):
         works = db.execute("SELECT series FROM mymedia.catalog WHERE id=ANY(%s::uuid[]) AND library_id=%s", (home[section], other)).fetchall()
         assert works and len(works) == len(set(works))
     assert hits[0]["id"] not in home["updated"]
+    # Recent arrivals use the last addition per work, independent of metadata edits.
+    db.execute(
+        """UPDATE mymedia.catalog SET added_at=now() - interval '169 hours'
+           WHERE library_id=%s AND path IN ('film-1','film-2','film-3')""", (other,))
+    def recent_titles():
+        recent = api("Shelf", dict(action="home")).get("recent", [])
+        return [row[0] for row in db.execute(
+            "SELECT series FROM mymedia.catalog WHERE library_id=%s AND id=ANY(%s::uuid[])",
+            (other, recent))]
+    titles = recent_titles()
+    assert "航海故事0" not in titles and "航海故事1" not in titles
+    db.execute(
+        """UPDATE mymedia.catalog SET added_at=now() - interval '167 hours'
+           WHERE library_id=%s AND path='film-3'""", (other,))
+    assert recent_titles().count("航海故事1") == 1
     check_rules(api, db, other, rows)
     db.execute("UPDATE mymedia.catalog SET removed=true WHERE library_id=%s", (other,))
     synced()
