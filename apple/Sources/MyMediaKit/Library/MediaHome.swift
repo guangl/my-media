@@ -86,25 +86,30 @@ public struct MediaHome: View {
             EmptyLibrary(client: client)
           }
         }
-      }.navigationTitle(searching ? "搜索" : "媒体库")
-        .searchable(text: $search, prompt: "名称、拼音、首字母、路径或来源 ID")
-        .searchFocused($focused)
-        .onAppear { if searching { focused = true } }
-        .toolbar {
-          Menu("媒体库选项", systemImage: "ellipsis.circle") {
-            Button("刷新", systemImage: "arrow.clockwise", action: reconnect)
-            Button("本机下载", systemImage: "arrow.down.circle") { panel = .downloads(.shared) }
-          }
+      }
+      #if os(macOS)
+        .navigationTitle(searching ? "搜索" : (libraries.first { $0.id == library }?.name ?? "媒体库"))
+      #else
+        .navigationTitle(searching ? "搜索" : "媒体库")
+      #endif
+      .searchable(text: $search, prompt: "搜索媒体库")
+      .searchFocused($focused)
+      .onAppear { if searching { focused = true } }
+      .toolbar {
+        Menu("媒体库选项", systemImage: "ellipsis.circle") {
+          Button("刷新", systemImage: "arrow.clockwise", action: reconnect)
+          Button("本机下载", systemImage: "arrow.down.circle") { panel = .downloads(.shared) }
+        }.menuIndicator(.hidden).tint(.primary)
+      }
+      .sheet(item: $panel) { $0.content(client) }
+      .searchSuggestions {
+        if search.isEmpty && !recent.isEmpty {
+          SearchSuggestions(terms: recent) { recent = searches.clear() }
         }
-        .sheet(item: $panel) { $0.content(client) }
-        .searchSuggestions {
-          if search.isEmpty && !recent.isEmpty {
-            SearchSuggestions(terms: recent) { recent = searches.clear() }
-          }
-        }
-        .onSubmit(of: .search) { recent = searches.remember(search) }
-        .onAppear { recent = searches.values }
-        .task(id: refreshID) { await connect() }
+      }
+      .onSubmit(of: .search) { recent = searches.remember(search) }
+      .onAppear { recent = searches.values }
+      .task(id: refreshID) { await connect() }
     }
   }
 

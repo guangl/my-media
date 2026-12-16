@@ -57,10 +57,8 @@ import Testing
   model.info = SessionInfo.with { $0.duration = 60 }
   model.seekToPoint(mark)
   #expect(model.current == 34.5)
-  #expect(model.loop.start == 34.5 && model.loop.end == 42.5)
   model.seekToPoint(resume)
   #expect(model.current == 24.5)
-  #expect(model.loop.start == nil && model.loop.end == nil)
 }
 
 #if os(macOS)

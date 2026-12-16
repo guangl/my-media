@@ -67,7 +67,7 @@ import Testing
     direct.mode = "direct"
     #expect(screen.transportLabel(direct) == "原画直放")
     try await render(
-      screen.desktopControls(info, showing: .diagnostics).background(.black).preferredColorScheme(
+      screen.desktopControls(info).background(.black).preferredColorScheme(
         .dark),
       snapshot: ProcessInfo.processInfo.environment["MYMEDIA_DIAGNOSTICS_SCREENSHOT"])
     try await render(
@@ -123,7 +123,6 @@ import Testing
     #expect(screen.queue.map(\.id) == ["one", "two"])
     #expect(screen.neighbor(-1)?.id == "two")
     #expect(screen.neighbor(1)?.id == "two")
-    #expect(screen.canPickEpisode)
     let missing = PlayerScreen(client: client, clip: other, episodes: [first], mode: "auto")
     #expect(missing.neighbor(1) == nil)
   }
@@ -160,9 +159,7 @@ import Testing
     model.resetTitle()
     #expect(!model.ended && model.image == nil)
     model.switchingAudio = true
-    for panel in [PlaybackPanel.segment, .picture, .details, .diagnostics] {
-      try await render(screen.desktopControls(info, showing: panel))
-    }
+    try await render(screen.desktopControls(info))
     try await render(screen.shortcutEditor)
     try await render(ZStack { screen.phoneControls }.frame(width: 844, height: 390))
     try await render(screen.phonePanel(info))
@@ -171,25 +168,9 @@ import Testing
   }
 #endif
 
-@Test func segmentLoopRequiresOrderedFiniteBounds() {
-  var segment = SegmentLoop()
-  segment.begin(.nan)
-  segment.finish(30)
-  #expect(segment.start == nil)
-  segment.begin(2)
-  segment.finish(2.2)
-  #expect(segment.end == nil)
-  segment.finish(6)
-  #expect(segment.rewind(at: 5.9, ended: false) == nil)
-  #expect(segment.rewind(at: 6, ended: false) == 2)
-  #expect(segment.rewind(at: 5.9, ended: true) == 2)
-  segment.begin(8)
-  #expect(segment.rewind(at: 12, ended: false) == nil)
-}
-
 #if os(macOS)
   @Test(.enabled(if: ProcessInfo.processInfo.environment["MYMEDIA_BLACK_CLIP"] != nil))
-  @MainActor func replaySegmentAtDoubleSpeed() async throws {
+  @MainActor func continuePastBookmarkAtDoubleSpeed() async throws {
     let path = try #require(ProcessInfo.processInfo.environment["MYMEDIA_BLACK_CLIP"])
     let mpv = try #require(MPV(muted: true))
     let model = PlayerModel(client: PlaybackClient(address: "file:///invalid"), downloads: nil)
@@ -217,18 +198,13 @@ import Testing
     mark.end = 6
     model.seekToPoint(mark)
     #expect(mpv.number("speed") == 2)
-    // Advance the model clock only at B. No server or progress journal is needed.
-    for round in 1...2 {
-      try await awaitPosition(5..<6)
-      try await awaitPosition(6..<7)
-      model.tick(now: start.advanced(by: .seconds(round)))
-      try #require(model.current == 5)
-    }
-    try await awaitPosition(5..<6)
+    try await awaitPosition(6..<8)
+    model.tick(now: start.advanced(by: .seconds(1)))
+    #expect(model.current >= 6)
     mark.start = 10
     mark.end = 0
     model.seekToPoint(mark)
     try await awaitPosition(10..<12)
-    #expect(model.loop.start == nil && model.loop.end == nil)
+
   }
 #endif

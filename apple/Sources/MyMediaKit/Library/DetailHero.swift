@@ -1,20 +1,17 @@
 import SwiftUI
 
-struct DetailHero: View {
+struct DetailHero<Controls: View>: View {
   @Environment(\.colorScheme) private var scheme
   private var ink: Color {
-    #if os(iOS)
-      scheme == .light ? .black : .white
-    #else
-      .white
-    #endif
+    scheme == .light ? .black : .white
   }
   let client: PlaybackClient
   let item: Clip
   let episodes: [Clip]
   let position: Double?
+  var artworkHeight: CGFloat = 480
   let play: (Bool) -> Void
-  @State private var expanded = false
+  @ViewBuilder let controls: () -> Controls
 
   private var playAction: some View {
     Button {
@@ -22,15 +19,19 @@ struct DetailHero: View {
     } label: {
       Group {
         #if os(macOS)
-          Label(item.detailPlayTitle(position: position), systemImage: "play.fill")
+          Label(
+            position.map { "继续播放 · " + clockText($0) } ?? "播放", systemImage: "play.fill")
         #else
           Text(position == nil ? "播放" : item.detailPlayTitle(position: position))
         #endif
       }
       .font(.headline).lineLimit(2).minimumScaleFactor(0.75)
       #if os(macOS)
-        .foregroundStyle(.black).padding(.horizontal, 20).frame(minHeight: 42).background(
-          .white, in: Capsule())
+        .foregroundStyle(scheme == .light ? .white : .black).frame(
+          maxWidth: .infinity,
+          minHeight: 42
+        ).background(
+          ink, in: Capsule())
       #else
         .frame(maxWidth: .infinity, minHeight: 44)
         .foregroundStyle(scheme == .light ? .white : .black)
@@ -39,42 +40,133 @@ struct DetailHero: View {
     }.disabled(!item.playable).opacity(item.playable ? 1 : 0.5)
   }
 
-  private var actions: some View {
-    ShelfActions(client: client, item: item, episodes: episodes, compact: true)
-  }
+  #if os(macOS)
+    @State private var stacked = false
+
+    private var poster: URL? {
+      item.thumbnail.isEmpty
+        ? nil : URL(string: client.address)?.appending(path: item.artwork(width: 960))
+    }
+
+    @ViewBuilder private var artwork: some View {
+      if let url = item.backdrop(client) ?? poster {
+        AsyncImage(url: url) { phase in
+          if let image = phase.image {
+            banner(image, portrait: url == poster)
+          } else if phase.error != nil, let poster, poster != url {
+            AsyncImage(url: poster) { fallback in
+              if let image = fallback.image { banner(image, portrait: true) }
+            }
+          }
+        }
+      }
+    }
+
+    private func banner(_ image: Image, portrait: Bool) -> some View {
+      GeometryReader { proxy in
+        let size = proxy.size
+        let base = Cinema.surface(scheme)
+        image.resizable().aspectRatio(contentMode: portrait ? .fit : .fill)
+          .frame(width: size.width, height: size.height, alignment: .top)
+          .clipped()
+          .overlay {
+            LinearGradient(
+              stops: [
+                .init(color: .clear, location: 0.32),
+                .init(color: base.opacity(0.18), location: 0.52),
+                .init(color: base.opacity(0.80), location: 0.77),
+                .init(color: base, location: 1),
+              ], startPoint: .top, endPoint: .bottom)
+          }
+      }.accessibilityHidden(true).allowsHitTesting(false)
+    }
+
+    private var identity: some View {
+      let title = item.series.isEmpty ? item.title : item.series
+      let fallback = Text(title).font(.system(size: 26, weight: .bold))
+        .multilineTextAlignment(.center).lineLimit(3).minimumScaleFactor(0.68)
+      return VStack(spacing: 16) {
+        if let url = item.detailImage(item.detail("logo"), client: client) {
+          AsyncImage(url: url) { phase in
+            if let image = phase.image {
+              image.resizable().scaledToFit().accessibilityLabel(title)
+                .shadow(color: .black.opacity(0.55), radius: 3, y: 1)
+            } else {
+              fallback
+            }
+          }.frame(height: 110)
+        } else {
+          fallback
+        }
+        playAction
+        HStack(spacing: 14) {
+          controls()
+          DownloadButton(client: client, clip: item, episodes: episodes, compact: true)
+          ShelfActions(client: client, item: item, episodes: episodes, compact: true)
+          if position != nil {
+            Button {
+              play(true)
+            } label: {
+              CinemaCircle(title: "从头播放", icon: "arrow.counterclockwise")
+            }.disabled(!item.playable)
+          }
+        }
+      }.frame(width: 280)
+    }
+
+    private var descriptionBlock: some View {
+      VStack(alignment: .leading, spacing: 14) {
+        if !item.detailEpisodeTitle.isEmpty {
+          Text(item.detailEpisodeTitle).font(.title2.bold()).lineLimit(3)
+        }
+        let metadata = [item.detailMetadata, item.detailTags].filter { !$0.isEmpty }
+        if !metadata.isEmpty {
+          Text(metadata.joined(separator: "   ·   ")).font(.subheadline.weight(.medium))
+            .foregroundStyle(ink.opacity(0.74))
+        }
+        DetailSynopsis(text: item.summary, previewLines: 2).id(item.id)
+        if !item.detailScores.isEmpty {
+          HStack(spacing: 16) {
+            ForEach(item.detailScores, id: \.source) { score in
+              HStack(spacing: 5) {
+                if score.source == "LOCAL" || score.source == "评分" {
+                  Image(systemName: "star.fill").accessibilityLabel("评分")
+                } else {
+                  Text(score.source).font(.caption.bold())
+                }
+                Text(score.value).font(.headline.monospacedDigit())
+              }
+            }
+          }
+        }
+      }.frame(maxWidth: .infinity, alignment: .leading)
+    }
+  #endif
 
   var body: some View {
     VStack(alignment: .leading, spacing: 12) {
       #if os(macOS)
-        if !item.detail("rating").isEmpty {
-          Label(item.detail("rating"), systemImage: "star.fill").foregroundStyle(.yellow)
+        let layout =
+          stacked
+          ? AnyLayout(VStackLayout(spacing: 28))
+          : AnyLayout(HStackLayout(alignment: .bottom, spacing: 48))
+        layout {
+          identity
+          descriptionBlock
         }
-        Text(item.series.isEmpty ? item.title : item.series)
-          .font(.system(size: 40, weight: .bold)).lineLimit(2).minimumScaleFactor(0.65)
-        if !item.cinemaMetadata.isEmpty {
-          Text(item.cinemaMetadata).font(.subheadline).lineLimit(2)
+        .frame(maxWidth: .infinity)
+        .padding(.horizontal, Cinema.inset)
+        .padding(
+          .top,
+          item.backdrop(client) == nil && poster == nil ? 24 : stacked ? 188 : artworkHeight - 182
+        )
+        .background(alignment: .top) {
+          artwork.frame(height: stacked ? 320 : artworkHeight - 12)
         }
-        if !item.detail("summary").isEmpty {
-          Button {
-            expanded.toggle()
-          } label: {
-            Text(item.detail("summary")).lineSpacing(4).lineLimit(expanded ? nil : 2)
-              .multilineTextAlignment(.leading)
-          }.help(expanded ? "收起简介" : "展开简介")
-        }
-        if !item.detail("directors").isEmpty {
-          Text("导演　" + item.detail("directors")).font(.caption).lineLimit(1)
-        }
-        HStack(spacing: 10) {
-          playAction
-          if position != nil {
-            Button("从头播放") {
-              play(true)
-            }
-            .padding(.horizontal, 14).frame(height: 42).background(.thinMaterial, in: Capsule())
-            .disabled(!item.playable)
-          }
-          actions
+        .onGeometryChange(for: Bool.self) {
+          $0.size.width < 648 + Cinema.inset * 2
+        } action: {
+          stacked = $0
         }
       #else
         VStack(spacing: 8) {
@@ -111,21 +203,12 @@ struct DetailHero: View {
         }.multilineTextAlignment(.center).frame(maxWidth: .infinity)
       #endif
     }.buttonStyle(.plain).foregroundStyle(ink)
-      #if os(macOS)
-        .frame(maxWidth: 560, alignment: .leading).padding(38)
-        .frame(maxWidth: .infinity, minHeight: 330, alignment: .leading)
-      #else
+      #if os(iOS)
         .padding(.horizontal, Cinema.inset).padding(.top, 224)
         .frame(maxWidth: .infinity, alignment: .leading)
-      #endif
-      .background {
-        ZStack {
-          CinemaImage(client: client, item: item)
-          #if os(macOS)
-            LinearGradient(
-              colors: [Cinema.background, Cinema.background.opacity(0.76), .clear],
-              startPoint: .leading, endPoint: .trailing)
-          #else
+        .background {
+          ZStack {
+            CinemaImage(client: client, item: item)
             if scheme == .light {
               LightArtworkFade()
             } else {
@@ -133,11 +216,8 @@ struct DetailHero: View {
                 colors: [.clear, Cinema.background.opacity(0.65), Cinema.background],
                 startPoint: .init(x: 0.5, y: 0.28), endPoint: .bottom)
             }
-          #endif
+          }
         }
-      }
-      #if os(macOS)
-        .clipShape(.rect(cornerRadius: 20)).padding(.horizontal, Cinema.inset)
       #endif
   }
 

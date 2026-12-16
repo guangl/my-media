@@ -10,7 +10,6 @@ final class PlayerModel {
   let downloads: DownloadStore?
   var reviewAt: Double?
   var offline: OfflinePlayback?
-  var loop = SegmentLoop()
   var skips = SkipState()
   var undoPosition: Double?
   var undoExpiry: Task<Void, Never>?
@@ -19,11 +18,8 @@ final class PlayerModel {
   var mpv: MPV?
   var image: CGImage?
   var renderPixels: CGSize = .zero
-  #if os(macOS)
-    var floating: NSPanel?
-  #else
-    var floating: AVPictureInPictureController?
-  #endif
+  var floating: AVPictureInPictureController?
+  var scanDirection = 0
   var engine = "apple"
   var info: SessionInfo?
   var error = ""
@@ -110,7 +106,11 @@ final class PlayerModel {
       {
         offline = local
         skips.plan = local.copy.offlineSkips(duration: local.session.duration)
-        let result = preferences.apply(to: local.session, offline: true, native: engine == "apple")
+        let result = preferences.apply(
+          to: local.session, offline: true, native: engine == "apple",
+          forcedAudio: Int(local.session.audio).map {
+            $0 > 0 && $0 <= local.session.embeddedAudioCount ? String($0) : "auto"
+          } ?? "auto")
         try begin(result, fromStart: fromStart)
         if engine == "apple", Int(audio) != nil { selectLocalAudio(audio) }
         return
@@ -327,7 +327,7 @@ extension PlayerModel {
       lastRetry.map({ $0.duration(to: now) > .seconds(5) }) ?? true
     {
       guard retries.begin() else {
-        error = "播放中断，请检查局域网或尝试其他播放方式。"
+        error = "播放中断，请检查网络连接后重试。"
         pause(true)
         return
       }

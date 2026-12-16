@@ -2,8 +2,7 @@ import SwiftUI
 
 extension Clip {
   var cinemaMetadata: String {
-    [String(detail("date").prefix(4)), detail("genres"), episodeLabel].filter { !$0.isEmpty }
-      .joined(separator: "  ·  ")
+    [String(detail("date").prefix(4)), detailTags].filter { !$0.isEmpty }.joined(separator: "  ·  ")
   }
 
   func backdrop(_ client: PlaybackClient) -> URL? {
@@ -36,6 +35,9 @@ struct CinemaImage: View {
                 extended(image, size: size)
               } else {
                 image.resizable().scaledToFill()
+                  #if os(macOS)
+                    .frame(width: size.width, height: size.height, alignment: .top)
+                  #endif
               }
             } else {
               fallback(size)
@@ -88,11 +90,13 @@ struct CinemaImage: View {
 }
 
 struct PlayPill: View {
+  @Environment(\.colorScheme) private var scheme
   let title: String
   var body: some View {
     Label(title, systemImage: "play.fill").font(.headline)
       .padding(.horizontal, 24).frame(minWidth: 118, minHeight: 44)
-      .foregroundStyle(.black).background(.white, in: Capsule())
+      .foregroundStyle(scheme == .light ? .white : .black)
+      .background(scheme == .light ? Color.black : Color.white, in: Capsule())
   }
 }
 
@@ -149,11 +153,7 @@ extension Clip {
 struct FeatureBanner: View {
   @Environment(\.colorScheme) private var scheme
   private var ink: Color {
-    #if os(iOS)
-      scheme == .light ? .black : .white
-    #else
-      .white
-    #endif
+    scheme == .light ? .black : .white
   }
   @Environment(\.cinemaStyle) private var style
   let store: ShelfStore
@@ -198,17 +198,17 @@ struct FeatureBanner: View {
 
   private func move(to target: Int) {
     let animated = style.motion && !reduced
-    #if os(iOS)
-      if animated {
-        withAnimation(.smooth(duration: 0.42)) { page = target }
-        return
-      }
-    #endif
+    if animated {
+      withAnimation(.smooth(duration: 0.42)) { page = target }
+      return
+    }
     page = HomeArtwork.index(target, count: items.count)
   }
 
   @ViewBuilder private func carousel(_ item: Clip) -> some View {
-    #if os(iOS)
+    #if os(macOS)
+      banner(item).homeBannerFrame(expanded: leadingBanner)
+    #else
       if items.count > 1 {
         ScrollView(.horizontal) {
           LazyHStack(spacing: 0) {
@@ -236,110 +236,69 @@ struct FeatureBanner: View {
       } else {
         banner(item).homeBannerFrame(expanded: leadingBanner)
       }
-    #else
-      banner(item)
     #endif
   }
 
-  #if os(macOS)
-    private func banner(_ item: Clip) -> some View {
-      VStack(alignment: .leading, spacing: 14) {
-        if !item.shelfTime.isEmpty {
-          Label("上次观看", systemImage: "clock.arrow.circlepath").font(.headline)
-        }
-        headline(item)
-        if !item.summary.isEmpty {
-          Text(item.summary).font(.system(size: 16)).lineSpacing(5).lineLimit(2)
-        }
-        HStack(spacing: 10) {
-          play(item)
-          details(item)
-          let saved = store.data.favorites.contains { $0.kind == "work" && $0.itemID == item.id }
-          Button {
-            Task { await store.change(saved ? "unfavorite" : "favorite", favorite: .work(item)) }
-          } label: {
-            CinemaCircle(title: saved ? "取消收藏" : "收藏", icon: saved ? "heart.fill" : "heart")
-              .foregroundStyle(saved ? Cinema.accent : Color.white)
-          }
-        }.padding(.top, 6)
+  private func banner(_ item: Clip) -> some View {
+    VStack(alignment: .leading, spacing: 14) {
+      headline(item)
+      HStack(spacing: 10) {
+        play(item)
+        details(item)
       }
-      .frame(maxWidth: 510, alignment: .leading)
-      .padding(.horizontal, 32).padding(.top, 32).padding(.bottom, 56).frame(
-        maxWidth: .infinity, minHeight: 316, alignment: .leading
-      )
-      .background {
-        CinemaImage(client: store.client, item: item)
-          .overlay {
-            LinearGradient(
-              stops: [
-                .init(color: .black.opacity(0.94), location: 0),
-                .init(color: .black.opacity(0.7), location: 0.4),
-                .init(color: .black.opacity(0.08), location: 0.9),
-              ], startPoint: .leading, endPoint: .trailing)
-          }
-      }.clipShape(.rect(cornerRadius: 20))
     }
-  #else
-    private func banner(_ item: Clip) -> some View {
-      VStack(alignment: .leading, spacing: 14) {
-        headline(item)
-        HStack(spacing: 10) {
-          play(item)
-          details(item)
-        }
-      }
-      .padding(.horizontal, Cinema.inset).padding(.bottom, items.count > 1 ? 30 : 12)
-      .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
-      .background {
-        GeometryReader { proxy in
-          let height = proxy.size.height
-          let top = proxy.frame(in: .scrollView(axis: .vertical)).minY
+    #if os(macOS)
+      .frame(maxWidth: 640, alignment: .leading)
+    #endif
+    .padding(.horizontal, Cinema.inset).padding(.bottom, items.count > 1 ? 30 : 12)
+    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+    .background {
+      GeometryReader { proxy in
+        let height = proxy.size.height
+        let top = proxy.frame(in: .scrollView(axis: .vertical)).minY
+        #if os(macOS)
+          let extra: CGFloat = 0
+        #else
           let extra = leadingBanner ? HomeArtwork.extra(height: height) : 0
-          let blend = HomeArtwork.blend(extra: extra, top: top, reduced: reduced || !style.motion)
-          CinemaImage(client: store.client, item: item, extensionHeight: extra, blend: blend)
-            .overlay {
-              if scheme == .light {
-                LinearGradient(
-                  stops: [
-                    .init(color: .clear, location: 0.40),
-                    .init(color: Cinema.surface(.light).opacity(0.32), location: 0.51),
-                    .init(color: Cinema.surface(.light).opacity(0.90), location: 0.66),
-                    .init(color: Cinema.surface(.light), location: 0.86),
-                  ], startPoint: .top, endPoint: .bottom)
-              } else {
-                LinearGradient(
-                  stops: [
-                    .init(color: .black.opacity(0.36), location: 0),
-                    .init(color: .clear, location: 0.32),
-                    .init(color: Cinema.background.opacity(0.68), location: 0.64),
-                    .init(color: Cinema.background, location: 0.9),
-                  ], startPoint: .top, endPoint: .bottom)
-              }
-            }
-            .overlay(alignment: .top) {
+        #endif
+        let blend = HomeArtwork.blend(extra: extra, top: top, reduced: reduced || !style.motion)
+        CinemaImage(client: store.client, item: item, extensionHeight: extra, blend: blend)
+          .overlay {
+            if scheme == .light {
               LinearGradient(
-                colors: [.black.opacity(0.32 * blend), .clear],
-                startPoint: .top, endPoint: .bottom
-              )
-              .frame(height: extra + 52)
+                stops: [
+                  .init(color: .clear, location: 0.40),
+                  .init(color: Cinema.surface(.light).opacity(0.32), location: 0.51),
+                  .init(color: Cinema.surface(.light).opacity(0.90), location: 0.66),
+                  .init(color: Cinema.surface(.light), location: 0.86),
+                ], startPoint: .top, endPoint: .bottom)
+            } else {
+              LinearGradient(
+                stops: [
+                  .init(color: .black.opacity(0.36), location: 0),
+                  .init(color: .clear, location: 0.32),
+                  .init(color: Cinema.background.opacity(0.68), location: 0.64),
+                  .init(color: Cinema.background, location: 0.9),
+                ], startPoint: .top, endPoint: .bottom)
             }
-        }
+          }
+          .overlay(alignment: .top) {
+            LinearGradient(
+              colors: [.black.opacity(0.32 * blend), .clear],
+              startPoint: .top, endPoint: .bottom
+            )
+            .frame(height: extra + 52)
+          }
       }
-
     }
-  #endif
+
+  }
 
   @ViewBuilder private func headline(_ item: Clip) -> some View {
     Text(item.title.isEmpty ? item.display : item.title)
       .font(.largeTitle.bold()).lineLimit(2).minimumScaleFactor(0.7)
     HStack {
-      #if os(iOS)
-        let metadata = [String(item.detail("date").prefix(4)), item.detailTags]
-          .filter { !$0.isEmpty }.joined(separator: "  ·  ")
-        if !metadata.isEmpty { Text(metadata).lineLimit(1) }
-      #else
-        if !item.cinemaMetadata.isEmpty { Text(item.cinemaMetadata).lineLimit(2) }
-      #endif
+      if !item.cinemaMetadata.isEmpty { Text(item.cinemaMetadata).lineLimit(1) }
       if !item.shelfQuality.isEmpty {
         Text(item.shelfQuality).font(.caption.bold()).padding(3)
           .overlay(RoundedRectangle(cornerRadius: 4).stroke(ink.opacity(0.6)))
@@ -351,29 +310,22 @@ struct FeatureBanner: View {
     NavigationLink {
       DirectPlayback(client: store.client, clip: item)
     } label: {
-      #if os(macOS)
-        PlayPill(title: item.shelfPlayTitle).lineLimit(2)
-      #else
-        Label(
-          item.shelfPlayTitle, systemImage: item.playable ? "play.fill" : "exclamationmark.circle"
-        ).font(.headline).lineLimit(2)
-          .minimumScaleFactor(0.75).frame(maxWidth: .infinity, minHeight: 48)
-          .foregroundStyle(scheme == .light ? .white : .black).background(
-            Cinema.tint(scheme), in: .rect(cornerRadius: 14))
-      #endif
+
+      Label(
+        item.shelfPlayTitle, systemImage: item.playable ? "play.fill" : "exclamationmark.circle"
+      ).font(.headline).lineLimit(2)
+        .minimumScaleFactor(0.75).frame(maxWidth: .infinity, minHeight: 48)
+        .foregroundStyle(scheme == .light ? .white : .black).background(
+          Cinema.tint(scheme), in: .rect(cornerRadius: 14))
     }.disabled(!item.playable).opacity(item.playable ? 1 : 0.5)
   }
 
   private func details(_ item: Clip) -> some View {
     NavigationLink {
-      ClipDetail(client: store.client, library: item.libraryID, clip: item)
+      BannerDetail(client: store.client, item: item)
     } label: {
-      #if os(macOS)
-        Text("查看详情").font(.headline).padding(.horizontal, 18).frame(height: 44)
-          .background(.white.opacity(0.15), in: Capsule())
-      #else
-        CinemaCircle(title: "影片详情", icon: "info.circle")
-      #endif
+
+      CinemaCircle(title: "影片详情", icon: "info.circle")
     }
   }
 
@@ -403,11 +355,8 @@ struct FeatureBanner: View {
           }.labelStyle(.iconOnly).frame(width: 32, height: 28)
         }
       }.foregroundStyle(ink).buttonStyle(.plain)
-        #if os(macOS)
-          .padding(14)
-        #else
-          .frame(maxWidth: .infinity)
-        #endif
+
+        .frame(maxWidth: .infinity)
     }
   }
 }
@@ -450,29 +399,32 @@ enum HomeArtwork {
   }
 }
 
-#if os(iOS)
-  extension EnvironmentValues {
-    @Entry var homeWindowHeight: CGFloat = 0
-  }
+extension EnvironmentValues {
+  @Entry var homeWindowHeight: CGFloat = 0
+}
 
-  private struct HomeBannerFrame: ViewModifier {
-    @Environment(\.homeWindowHeight) private var windowHeight
-    let expanded: Bool
+private struct HomeBannerFrame: ViewModifier {
+  @Environment(\.homeWindowHeight) private var windowHeight
+  let expanded: Bool
 
-    func body(content: Content) -> some View {
-      content.containerRelativeFrame(.vertical, alignment: .bottom) { height, _ in
-        HomeArtwork.height(in: windowHeight > 0 ? windowHeight : height, expanded: expanded)
-      }
+  func body(content: Content) -> some View {
+    content.containerRelativeFrame(.vertical, alignment: .bottom) { height, _ in
+      HomeArtwork.height(in: windowHeight > 0 ? windowHeight : height, expanded: expanded)
     }
   }
-#endif
+}
 
 extension View {
   func homeBannerFrame(expanded: Bool = true) -> some View {
-    #if os(iOS)
-      modifier(HomeBannerFrame(expanded: expanded))
-    #else
-      frame(minHeight: 316, alignment: .bottom)
-    #endif
+    modifier(HomeBannerFrame(expanded: expanded))
+  }
+}
+
+// The carousel can advance while its navigation destination remains visible.
+private struct BannerDetail: View {
+  let client: PlaybackClient
+  @State var item: Clip
+  var body: some View {
+    ClipDetail(client: client, library: item.libraryID, clip: item)
   }
 }

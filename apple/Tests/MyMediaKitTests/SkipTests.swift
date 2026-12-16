@@ -3,6 +3,10 @@ import Testing
 
 @testable import MyMediaKit
 
+#if os(macOS)
+  import AVFoundation
+#endif
+
 private func skipReport() throws -> EpisodeSkips {
   let json = """
     {"duration":120,"revision":3,"segments":[
@@ -56,18 +60,11 @@ private func skipReport() throws -> EpisodeSkips {
   #expect(invalid.active(at: 105) == nil)
 }
 
-@Test @MainActor func segmentLoopTakesPriorityOverEpisodeSkip() throws {
+@Test @MainActor func episodeSkipWaitsForReadyPlayer() throws {
   let model = PlayerModel(client: PlaybackClient(address: ""), downloads: nil)
   model.skips.plan = try skipReport()
   model.current = 11
   #expect(model.playbackTarget(ready: false, done: false) == nil)
-  model.loop.begin(10)
-  #expect(model.skipMarker == nil)
-  #expect(model.playbackTarget(ready: true, done: false) == nil)
-  model.loop.finish(12)
-  model.current = 12
-  #expect(model.playbackTarget(ready: true, done: false) == 10)
-  model.loop = SegmentLoop()
   #expect(model.playbackTarget(ready: true, done: false) == 30)
   #expect(model.playbackTarget(ready: true, done: false) == nil)
   #expect(model.skipMarker?.title == "跳过片头")
@@ -104,6 +101,37 @@ private func skipReport() throws -> EpisodeSkips {
 }
 
 #if os(macOS)
+  @Test(.enabled(if: ProcessInfo.processInfo.environment["MYMEDIA_THEME_EPISODE"] != nil))
+  @MainActor func seekDetectedThemesOnNativePlayer() async throws {
+    let env = ProcessInfo.processInfo.environment
+    let client = PlaybackClient(address: try #require(env["MYMEDIA_THEME_SERVER"]))
+    var clip = Clip()
+    clip.id = try #require(env["MYMEDIA_THEME_EPISODE"])
+    clip.episode = "2"
+    let info = try await client.start(clip.id, engine: "apple")
+    defer { Task { await client.close(info.session) } }
+    let plan = try await client.episodeSkips(clip, duration: info.duration)
+    let model = PlayerModel(client: client, downloads: nil)
+    model.skips.plan = plan
+    let player = AVPlayer(url: try client.mediaURL(info))
+    defer { player.replaceCurrentItem(with: nil) }
+    for _ in 0..<200 {
+      if player.status != .unknown { break }
+      try await Task.sleep(for: .milliseconds(50))
+    }
+    try #require(player.status == .readyToPlay)
+    for kind in ["op", "ed"] {
+      let mark = try #require(plan?.segments.first { $0.kind == kind })
+      model.current = mark.start + 0.5
+      let target = try #require(model.playbackTarget(ready: true, done: false))
+      let landed = await player.seek(
+        to: CMTime(seconds: target, preferredTimescale: 600),
+        toleranceBefore: .zero, toleranceAfter: .zero)
+      #expect(landed && abs(player.currentTime().seconds - mark.end) < 0.1)
+      #expect(model.canUndoSkip)
+    }
+  }
+
   @Test(.enabled(if: ProcessInfo.processInfo.environment["MYMEDIA_SKIP_ITEMS"] != nil))
   @MainActor func chapterPolicyFromServerControlsMacPlayback() async throws {
     let env = ProcessInfo.processInfo.environment
@@ -220,6 +248,11 @@ private func skipReport() throws -> EpisodeSkips {
   storage.set(SkipRule.disabled.rawValue, forKey: "skip.ed")
   let model = PlayerModel(client: PlaybackClient(address: "file:///offline"), downloads: nil)
   model.skips.configure(preferences, first: false)
+  model.skips.plan = EpisodeSkips(
+    revision: 3, duration: 120,
+    segments: [.init(kind: "op", start: 10, end: 30, action: "manual")])
+  #expect(model.skips.automaticTarget(at: 11) == nil)
+  #expect(model.skips.active(at: 11)?.title == "跳过片头")
   model.skips.plan = first.plan
   var info = SessionInfo()
   info.duration = 120

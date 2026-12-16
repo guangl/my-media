@@ -310,7 +310,7 @@ async fn segment_list(
     State(s): State<Arc<System>>,
     Path(id): Path<String>,
 ) -> Result<Json<Value>, (StatusCode, String)> {
-    segments::read(&mut s.conn().await.map_err(segment_error)?, &id)
+    segments::read(s.conn().await.map_err(segment_error)?, &id)
         .await
         .map(Json)
         .map_err(segment_error)

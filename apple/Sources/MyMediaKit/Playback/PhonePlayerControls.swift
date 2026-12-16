@@ -1,4 +1,5 @@
 import SwiftUI
+
 #if os(iOS)
   import AVKit
 #endif
@@ -40,8 +41,10 @@ extension PlayerScreen {
         Button("关闭", systemImage: "xmark") { dismiss() }
           .frame(width: 44, height: 44).playerGlass()
         HStack(spacing: 0) {
-          Button(picture.fill ? "适应屏幕" : "填充屏幕",
-            systemImage: picture.fill ? "rectangle.inset.filled" : "rectangle") {
+          Button(
+            picture.fill ? "适应屏幕" : "填充屏幕",
+            systemImage: picture.fill ? "rectangle.inset.filled" : "rectangle"
+          ) {
             picture.fill.toggle()
           }.frame(width: 44, height: 44)
           Button("画中画", systemImage: "pip.enter") { player.toggleWindow() }
@@ -70,16 +73,20 @@ extension PlayerScreen {
               Circle().fill(.white).frame(width: 10, height: 10).shadow(radius: 1)
                 .offset(x: (width - 10) * volume)
             }.frame(height: 44).contentShape(Rectangle())
-              .gesture(DragGesture(minimumDistance: 0).onChanged { value in
-                volume = min(1, max(0, value.location.x / max(1, width)))
-                interaction = Date()
-              })
+              .gesture(
+                DragGesture(minimumDistance: 0).onChanged { value in
+                  volume = min(1, max(0, value.location.x / max(1, width)))
+                  interaction = Date()
+                })
           }.frame(width: 108, height: 44)
-            .accessibilityElement().accessibilityLabel("音量").accessibilityValue(volume.formatted(.percent))
+            .accessibilityElement().accessibilityLabel("音量").accessibilityValue(
+              volume.formatted(.percent)
+            )
             .accessibilityAdjustableAction { direction in
               volume = min(1, max(0, volume + (direction == .increment ? 0.05 : -0.05)))
             }
-          Button(volume == 0 ? "恢复音量" : "静音",
+          Button(
+            volume == 0 ? "恢复音量" : "静音",
             systemImage: volume == 0 ? "speaker.slash.fill" : "speaker.wave.2.fill"
           ) {
             SessionControls.toggleMute(volume: &volume, previous: &previousVolume)
@@ -111,9 +118,11 @@ extension PlayerScreen {
       VStack(alignment: .leading, spacing: 5) {
         if !clip.episode.isEmpty {
           let season = clip.season.isEmpty ? "" : "第 \(clip.season) 季"
-          Text([season, "第 \(clip.episode) 集", clip.detail("episodeTitle")]
-            .filter { !$0.isEmpty }.joined(separator: " · "))
-            .font(.system(size: 12, weight: .semibold))
+          Text(
+            [season, "第 \(clip.episode) 集", clip.detail("episodeTitle")]
+              .filter { !$0.isEmpty }.joined(separator: " · ")
+          )
+          .font(.system(size: 12, weight: .semibold))
         }
         Text(clip.series.isEmpty ? clip.title : clip.series)
           .font(.system(size: 19, weight: .bold))
@@ -138,16 +147,20 @@ extension PlayerScreen {
         ZStack(alignment: .leading) {
           Capsule().fill(.white.opacity(0.42)).frame(height: dragging ? 9 : 6)
           Capsule().fill(.white).frame(width: progress, height: dragging ? 9 : 6)
-          if dragging { Circle().fill(.white).frame(width: 15, height: 15).offset(x: progress - 7.5) }
+          if dragging {
+            Circle().fill(.white).frame(width: 15, height: 15).offset(x: progress - 7.5)
+          }
         }.frame(height: 44).contentShape(Rectangle())
-          .gesture(DragGesture(minimumDistance: 0)
-            .onChanged { value in
-              scrub.move(to: PlayerScrub.seconds(at: value.location.x, width: width, duration: duration))
-            }
-            .onEnded { _ in
-              if let target = scrub.edit(false, current: player.current) { player.seek(target) }
-              interaction = Date()
-            })
+          .gesture(
+            DragGesture(minimumDistance: 0)
+              .onChanged { value in
+                scrub.move(
+                  to: PlayerScrub.seconds(at: value.location.x, width: width, duration: duration))
+              }
+              .onEnded { _ in
+                if let target = scrub.edit(false, current: player.current) { player.seek(target) }
+                interaction = Date()
+              })
       }.frame(height: 44)
         .accessibilityElement(children: .ignore).accessibilityLabel("播放进度")
         .accessibilityValue(Self.playbackTime(position))
@@ -172,16 +185,15 @@ extension PlayerScreen {
         Menu("字幕", systemImage: "captions.bubble") {
           trackPicker(info, "subtitle", "字幕", "sid").pickerStyle(.inline)
         }.disabled(!info.hasSubtitles)
-        Menu("音轨", systemImage: "waveform") {
-          trackPicker(info, "audio", "音轨", "aid").pickerStyle(.inline)
-        }.disabled(player.switchingAudio)
         Menu("播放速度", systemImage: "speedometer") {
-          Picker("播放速度", selection: Binding(
-            get: { player.actualSpeed },
-            set: { rate in
-              sessionControls.rate = rate
-              player.setRate(rate)
-            })
+          Picker(
+            "播放速度",
+            selection: Binding(
+              get: { player.actualSpeed },
+              set: { rate in
+                sessionControls.rate = rate
+                player.setRate(rate)
+              })
           ) {
             ForEach([0.5, 0.75, 1, 1.25, 1.5, 1.75, 2], id: \.self) { rate in
               Text(rate.formatted() + "×").tag(rate)
@@ -190,7 +202,8 @@ extension PlayerScreen {
         }
       }
       Section {
-        Menu(sleep.map { "暂停于 " + $0.formatted(date: .omitted, time: .shortened) } ?? "定时关闭",
+        Menu(
+          sleep.map { "暂停于 " + $0.formatted(date: .omitted, time: .shortened) } ?? "定时关闭",
           systemImage: "timer"
         ) {
           ForEach([15, 30, 45, 60], id: \.self) { minutes in
@@ -199,7 +212,7 @@ extension PlayerScreen {
           if sleep != nil { Button("取消定时") { sleep = nil } }
         }
         Button("锁定屏幕", systemImage: "lock") { locked = true }
-        Button("播放信息与设置", systemImage: "info.circle") { settings = true }
+        Button("播放设置", systemImage: "info.circle") { settings = true }
       }
     } label: {
       Image(systemName: "gearshape.fill").frame(width: 44, height: 44)
@@ -208,8 +221,8 @@ extension PlayerScreen {
   }
 }
 
-private extension View {
-  @ViewBuilder func playerGlass() -> some View {
+extension View {
+  @ViewBuilder fileprivate func playerGlass() -> some View {
     #if os(iOS)
       glassEffect(.regular, in: Capsule())
     #else

@@ -1,5 +1,43 @@
 import SwiftUI
 
+#if os(macOS)
+  import AppKit
+#endif
+
+#if os(macOS)
+  struct WindowAppearance: NSViewRepresentable {
+    let selection: CinemaAppearance
+
+    final class Anchor: NSView {
+      var selection = CinemaAppearance.system {
+        didSet { apply() }
+      }
+
+      override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        apply()
+      }
+
+      private func apply() {
+        guard let window else { return }
+        let name: NSAppearance.Name? =
+          switch selection {
+          case .light: .aqua
+          case .dark: .darkAqua
+          case .system: nil
+          }
+        if window.appearance?.name != name {
+          window.appearance = name.flatMap { NSAppearance(named: $0) }
+        }
+      }
+    }
+
+    func makeNSView(context: Context) -> Anchor { Anchor() }
+    func updateNSView(_ view: Anchor, context: Context) { view.selection = selection }
+    static func dismantleNSView(_ view: Anchor, coordinator: ()) { view.window?.appearance = nil }
+  }
+#endif
+
 enum CinemaAppearance: String, CaseIterable, Codable {
   case dark = "深色"
   case light = "浅色"
@@ -14,23 +52,41 @@ enum CinemaAppearance: String, CaseIterable, Codable {
 }
 
 enum Cinema {
+  static let background = Color(red: 0.043, green: 0.059, blue: 0.078)
+  static let accent = Color(red: 0.56, green: 0.93, blue: 0.85)
   #if os(macOS)
-    static let background = Color(red: 0.059, green: 0.063, blue: 0.078)
-    static let accent = Color(red: 1, green: 0.43, blue: 0.46)
     static let inset: CGFloat = 36
   #else
-    static let background = Color(red: 0.043, green: 0.059, blue: 0.078)
-    static let accent = Color(red: 0.56, green: 0.93, blue: 0.85)
     static let inset: CGFloat = 20
   #endif
   static func surface(_ scheme: ColorScheme) -> Color {
     scheme == .dark ? background : Color(red: 0.976, green: 0.976, blue: 0.985)
   }
   static func tint(_ scheme: ColorScheme) -> Color {
+    scheme == .dark ? accent : Color(red: 0, green: 0.4, blue: 0.34)
+  }
+}
+
+#if os(macOS)
+  private struct PanelTheme: ViewModifier {
+    @Environment(\.cinemaStyle) private var style
+    @Environment(\.colorScheme) private var system
+    func body(content: Content) -> some View {
+      let scheme = style.appearance.scheme ?? system
+      content.preferredColorScheme(scheme)
+        .tint(style.accent ?? Cinema.tint(scheme))
+        .background(Cinema.surface(scheme).ignoresSafeArea())
+        .presentationBackground(Cinema.surface(scheme))
+    }
+  }
+#endif
+
+extension View {
+  func mediaPanelTheme() -> some View {
     #if os(macOS)
-      scheme == .dark ? accent : Color(red: 0.72, green: 0.08, blue: 0.19)
+      modifier(PanelTheme())
     #else
-      scheme == .dark ? accent : Color(red: 0, green: 0.4, blue: 0.34)
+      self
     #endif
   }
 }
@@ -67,8 +123,11 @@ public struct MediaShell: View {
   let client: PlaybackClient
   private var store: ShelfStore { ShelfStore.shared(client) }
   @State private var route: MediaRoute = .home
+  @State private var navigationID = UUID()
+  @State private var visibility: NavigationSplitViewVisibility = .all
   @State private var libraries: [Mymedia_V1_Library] = []
   @State private var editing = false
+  @State private var connection = false
   @State private var styling = false
   @State private var searching = false
   @State private var reviewingProgress = false
@@ -90,10 +149,10 @@ public struct MediaShell: View {
   public var body: some View {
     Group {
       #if os(macOS)
-        NavigationSplitView {
+        NavigationSplitView(columnVisibility: $visibility) {
           sidebar.navigationSplitViewColumnWidth(min: 190, ideal: 218, max: 300)
         } detail: {
-          section(route).id(route)
+          section(route)
             .toolbar {
               if !route.hasSearchField {
                 ToolbarItem(placement: .primaryAction) {
@@ -110,15 +169,28 @@ public struct MediaShell: View {
                 }
               }
             }
-        }.navigationSplitViewStyle(.balanced)
+        }.navigationSplitViewStyle(.balanced).id(route).id(navigationID)
+          .environment(\.playerColumns, $visibility)
+          .environment(\.colorScheme, appearance.scheme ?? scheme)
           .frame(minWidth: 780, minHeight: 540)
           .sheet(isPresented: $searching) {
             searchPanel
           }
-          .sheet(isPresented: $styling) {
-            ViewingSettings(client: client).frame(minWidth: 750, minHeight: 550)
+          .disabled(styling)
+          .accessibilityHidden(styling)
+          .overlay {
+            if styling {
+              SettingsOverlay(client: client) { styling = false }
+                .environment(\.colorScheme, appearance.scheme ?? scheme)
+            }
+          }
+          .sheet(isPresented: $connection) {
+            ConnectionView(compact: true).mediaPanelTheme()
           }
           .sheet(isPresented: $editing) { PlaylistLibrary(store: store) }
+          .onChange(of: store.data.playlists.map(\.id)) { old, new in
+            if case .playlist(let id) = route, old.contains(id), !new.contains(id) { route = .home }
+          }
           .task {
             if let response = try? await StatusClient.client(client.address).listLibraries(
               request: .init()
@@ -140,58 +212,62 @@ public struct MediaShell: View {
             }
           }
           .environment(
-            \.homeWindowHeight, window.size.height + window.safeAreaInsets.top + window.safeAreaInsets.bottom
+            \.homeWindowHeight,
+            window.size.height + window.safeAreaInsets.top + window.safeAreaInsets.bottom
           )
         }
       #endif
-    }.environment(\.colorScheme, appearance.scheme ?? scheme).preferredColorScheme(
-      appearance.scheme
-    ).tint(theme.settings.accent ?? Cinema.tint(appearance.scheme ?? scheme))
-      .environment(\.themeStore, theme)
-      .environment(\.cinemaStyle, theme.settings)
-      .font(theme.settings.bodyFont)
-      .transaction {
-        if !theme.settings.motion {
-          $0.disablesAnimations = true
-          $0.animation = nil
-        }
+    }
+    .preferredColorScheme(appearance.scheme)
+    #if os(macOS)
+      .background(WindowAppearance(selection: appearance))
+    #endif
+    .tint(theme.settings.accent ?? Cinema.tint(appearance.scheme ?? scheme))
+    .environment(\.themeStore, theme)
+    .environment(\.cinemaStyle, theme.settings)
+    .font(theme.settings.bodyFont)
+    .transaction {
+      if !theme.settings.motion {
+        $0.disablesAnimations = true
+        $0.animation = nil
       }
-      .safeAreaInset(edge: .top) {
-        if let count = ProgressJournal.shared.rejected[client.address]?.count, count > 0 {
-          HStack {
-            Text("服务器未接受 \(count) 条播放进度，已保留在本机。请检查时间和媒体来源。")
-            Button("查看") { reviewingProgress = true }
-          }.font(.caption).padding(8).background(.regularMaterial)
-        }
+    }
+    .safeAreaInset(edge: .top) {
+      if let count = ProgressJournal.shared.rejected[client.address]?.count, count > 0 {
+        HStack {
+          Text("服务器未接受 \(count) 条播放进度，已保留在本机。请检查时间和媒体来源。")
+          Button("查看") { reviewingProgress = true }
+        }.font(.caption).padding(8).background(.regularMaterial)
       }
-      .sheet(isPresented: $reviewingProgress) { RejectedProgress(client: client) }
-      .task {
-        while !Task.isCancelled {
-          await ViewingClock.shared.refresh(client)
-          do { try await Task.sleep(for: .seconds(60)) } catch { return }
-        }
+    }
+    .sheet(isPresented: $reviewingProgress) { RejectedProgress(client: client) }
+    .task {
+      while !Task.isCancelled {
+        await ViewingClock.shared.refresh(client)
+        do { try await Task.sleep(for: .seconds(60)) } catch { return }
       }
-      .task(id: theme.enabled) {
-        while theme.enabled && !Task.isCancelled {
-          await theme.sync()
-          do { try await Task.sleep(for: .seconds(60)) } catch { return }
-        }
+    }
+    .task(id: theme.enabled) {
+      while theme.enabled && !Task.isCancelled {
+        await theme.sync()
+        do { try await Task.sleep(for: .seconds(60)) } catch { return }
       }
-      .task {
-        DownloadStore.shared?.resumeQueue()
-        var nextRefresh = ContinuousClock.now
-        while !Task.isCancelled {
-          let replaying = !ProgressJournal.shared.pending(client.address).isEmpty
-          await ProgressJournal.shared.flush(client)
-          await OfflineMarks.shared.flush(client)
-          if !store.pending.isEmpty { await store.sync() }
-          if ContinuousClock.now >= nextRefresh || replaying {
-            try? await DownloadStore.shared?.refreshPositions(client.address, fetch: client.clips)
-            nextRefresh = ContinuousClock.now.advanced(by: .seconds(60))
-          }
-          do { try await Task.sleep(for: .seconds(10)) } catch { return }
+    }
+    .task {
+      DownloadStore.shared?.resumeQueue()
+      var nextRefresh = ContinuousClock.now
+      while !Task.isCancelled {
+        let replaying = !ProgressJournal.shared.pending(client.address).isEmpty
+        await ProgressJournal.shared.flush(client)
+        await OfflineMarks.shared.flush(client)
+        if !store.pending.isEmpty { await store.sync() }
+        if ContinuousClock.now >= nextRefresh || replaying {
+          try? await DownloadStore.shared?.refreshPositions(client.address, fetch: client.clips)
+          nextRefresh = ContinuousClock.now.advanced(by: .seconds(60))
         }
+        do { try await Task.sleep(for: .seconds(10)) } catch { return }
       }
+    }
   }
 
 }
@@ -209,8 +285,7 @@ extension MediaShell {
             if let rules = saved[name] {
               CatalogBrowser(
                 client: client, kind: source.kind,
-                query: CatalogQuery(
-                  library: library, search: "", filter: rules.state, rules: rules),
+                query: CatalogQuery.desktopLibrary(library, kind: source.kind, rules: rules),
                 smartList: true
               ).id(rules).navigationTitle(name)
             } else {
@@ -220,7 +295,8 @@ extension MediaShell {
         }
       }
     case .collection(let id): MediaHome(address: client.address, initialLibrary: id)
-    case .playlist(let id): NavigationStack { PlaylistView(store: store, id: id) }
+    case .playlist(let id):
+      NavigationStack { PlaylistView(store: store, id: id, onDelete: { route = .home }) }
     case .personal, .favorites, .downloads, .settings: personalSection(target)
     }
   }
@@ -251,95 +327,89 @@ extension MediaShell {
         }
     }
 
-    private var sidebarInk: Color {
-      (appearance.scheme ?? scheme) == .dark ? .white : .black
-    }
+    private var sidebarInk: Color { (appearance.scheme ?? scheme) == .dark ? .white : .black }
 
     private func entry(_ target: MediaRoute, _ title: String, _ icon: String) -> some View {
-      let selected = target == route
-      let tint = theme.settings.accent ?? Cinema.tint(appearance.scheme ?? scheme)
+      let selected = route == target
       return Button {
-        route = target
+        if route == target { navigationID = UUID() } else { route = target }
       } label: {
-        HStack(spacing: 10) {
-          Image(systemName: icon).frame(width: 20)
-          Text(title).lineLimit(1).fontWeight(selected ? .semibold : .regular)
-          Spacer(minLength: 0)
-        }.foregroundStyle(selected ? tint : sidebarInk.opacity(0.9))
-          .padding(.horizontal, 12).frame(minHeight: 34)
-          .background(tint.opacity(selected ? 0.14 : 0), in: .rect(cornerRadius: 10))
+        Label(title, systemImage: icon)
+          .lineLimit(1).fontWeight(selected ? .semibold : .regular)
+          .foregroundStyle(sidebarInk)
+          .padding(.horizontal, 8)
+          .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
+          .background(
+            sidebarInk.opacity(selected ? 0.09 : 0), in: RoundedRectangle(cornerRadius: 8)
+          )
           .contentShape(Rectangle())
-      }.buttonStyle(.plain).help(title).accessibilityAddTraits(selected ? .isSelected : [])
-    }
-
-    private func heading(_ name: String) -> some View {
-      Text(name).font(.system(size: 13, weight: .semibold)).foregroundStyle(
-        sidebarInk.opacity(0.68)
-      )
-      .padding(.leading, 12).padding(.top, 22).padding(.bottom, 5)
+      }
+      .buttonStyle(.plain).help(title).listRowSeparator(.hidden)
+      .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     private var sidebar: some View {
-      ScrollView {
-        VStack(alignment: .leading, spacing: 3) {
-          MediaBrand().padding(.leading, 12).padding(.vertical, 19)
-          entry(.home, "首页", "house")
-          let visible = theme.settings.activeSidebar.filter { !theme.settings.hidden.contains($0) }
-          ForEach(visible, id: \.self) { item in
-            if item == .library || visible.first == item && !visible.contains(.library) {
-              if item == .library { entry(.library, item.rawValue, item.symbol) }
-              collections
-              heading("我的")
+      List {
+        entry(.home, "首页", "house")
+        if !libraries.isEmpty {
+          Section {
+            ForEach(libraries, id: \.id) { lib in
+              entry(.collection(lib.id), lib.name, lib.kind == "movie" ? "film" : "tv")
             }
-            if item != .library {
-              entry(item.route, item.rawValue, item.symbol)
+          } header: {
+            Text("资料库").foregroundStyle(sidebarInk.opacity(0.65))
+          }
+        }
+        Section {
+          ForEach(
+            theme.settings.activeSidebar.filter { !theme.settings.hidden.contains($0) }, id: \.self
+          ) { item in
+            entry(item.route, item.rawValue, item.symbol)
+          }
+        } header: {
+          Text("我的").foregroundStyle(sidebarInk.opacity(0.65))
+        }
+        if !store.data.playlists.isEmpty {
+          Section {
+            ForEach(store.data.playlists, id: \.id) { list in
+              entry(.playlist(list.id), list.title, "play.rectangle.on.rectangle")
+            }
+          } header: {
+            HStack {
+              Text("播放列表").foregroundStyle(sidebarInk.opacity(0.65))
+              Spacer()
+              Button("管理播放列表", systemImage: "ellipsis.circle") { editing = true }
+                .buttonStyle(.plain).labelStyle(.iconOnly).help("管理播放列表")
             }
           }
-          if visible.isEmpty { collections }
-          Button {
-            editing = true
-          } label: {
-            Label("播放列表", systemImage: "list.triangle")
-              .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 12)
-              .frame(minHeight: 34).contentShape(Rectangle())
-          }.buttonStyle(.plain)
-          ForEach(store.data.playlists, id: \.id) { list in
-            entry(.playlist(list.id), list.title, "music.note.list")
-          }
-          ForEach(libraries, id: \.id) { lib in
-            SavedFilters(address: client.address, library: lib.id) { saved in
-              if !saved.isEmpty {
-                heading("智能列表 · " + lib.name)
+        }
+        ForEach(libraries, id: \.id) { lib in
+          SavedFilters(address: client.address, library: lib.id) { saved in
+            if !saved.isEmpty {
+              Section {
                 ForEach(saved.keys.sorted(), id: \.self) { name in
                   entry(.smart(library: lib.id, name: name), name, "line.3.horizontal.decrease")
                 }
+              } header: {
+                Text("智能列表 · " + lib.name).foregroundStyle(sidebarInk.opacity(0.65))
               }
             }
           }
-        }.font(.system(size: 15)).foregroundStyle(sidebarInk).padding(.horizontal, 14)
-      }.background(
-        (appearance.scheme ?? scheme) == .dark
-          ? Color(red: 0.102, green: 0.108, blue: 0.126) : Color(white: 0.94)
-      )
+        }
+      }
+      .listStyle(.inset).scrollContentBackground(.hidden).focusEffectDisabled()
+      .environment(\.defaultMinListRowHeight, 34)
+      .safeAreaInset(edge: .top, alignment: .leading) {
+        MediaBrand().padding(.horizontal, 20).padding(.vertical, 12)
+      }
       .safeAreaInset(edge: .bottom) {
         HStack {
-          Button {
-            route = .settings
-          } label: {
-            Label("家庭媒体库", systemImage: "server.rack")
-              .lineLimit(1).truncationMode(.middle)
-          }.help("连接与扫描")
+          Button("家庭媒体库", systemImage: "server.rack") { connection = true }
+            .lineLimit(1).help("连接与扫描")
           Spacer()
           Button("设置", systemImage: "gearshape") { styling = true }
             .labelStyle(.iconOnly).keyboardShortcut(",").help("设置")
-        }.padding().buttonStyle(.plain).overlay(alignment: .top) { Divider() }
-      }
-    }
-
-    @ViewBuilder private var collections: some View {
-      if !libraries.isEmpty { heading("资料库") }
-      ForEach(libraries, id: \.id) { lib in
-        entry(.collection(lib.id), lib.name, lib.kind == "movie" ? "film" : "tv")
+        }.padding().buttonStyle(.plain).background(.bar)
       }
     }
   #endif

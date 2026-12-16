@@ -39,6 +39,8 @@ private func episodeRows() -> [Clip] {
 
 @Test func watchMenuReflectsEachScopeAndCurrentResumeState() {
   var rows = episodeRows()
+  let single = EpisodeWatchStates(rows, current: rows[0], watched: true)
+  #expect(single.season == [true, false] && single.series.isEmpty)
   rows[4].season = "2"
   let current = rows[0]
   var states = EpisodeWatchStates(rows, current: current, watched: false)
@@ -227,7 +229,7 @@ private func episodeRows() -> [Clip] {
       })
     try await render(
       NavigationStack {
-        ClipDetail(client: client, library: item.libraryID, clip: item, panel: .cast)
+        ClipDetail(client: client, library: item.libraryID, clip: item)
       })
     try await render(
       EpisodePicker(
@@ -236,3 +238,40 @@ private func episodeRows() -> [Clip] {
       ) { EmptyView() })
   }
 #endif
+
+#if os(macOS)
+  @Test @MainActor func artworkAdaptsToViewportAndSeasonCountsOnlyVisibleEpisodes() {
+    #expect(ClipDetail.artworkHeight(for: 600) == 480)
+    #expect(ClipDetail.artworkHeight(for: 800) == 512)
+    #expect(ClipDetail.artworkHeight(for: 1100) == 560)
+    var rows = episodeRows()
+    rows[0].progress.watched = true
+    rows.append(rows[0])
+    let visible = EpisodeSection(id: "1", items: rows).representatives(currentID: rows[0].id)
+    #expect(EpisodeSection.progressLabel(for: visible) == "共 5 集 · 已看 1 · 未看 4")
+  }
+#endif
+
+@Test func unseenLibraryWorkStartsWithFirstPlayableRegularEpisode() {
+  let rows = episodeRows()
+  var special = rows[0]
+  special.season = "0"
+  special.id = "special"
+  var unavailable = rows[0]
+  unavailable.playable = false
+  unavailable.id = "missing"
+  var state = DetailPlayback()
+  state.refresh([special, unavailable] + rows, recent: nil, preserveSelection: false)
+  #expect(state.selected == rows.first && state.lastPlayed == nil)
+  state.selected = rows.last
+  state.refresh(rows, recent: nil, preserveSelection: false)
+  #expect(state.selected == rows.last)
+  var exact = DetailPlayback()
+  exact.refresh(rows, recent: nil, preserveSelection: true)
+  #expect(exact.selected == nil)
+  var unseasoned = rows[0]
+  unseasoned.season = ""
+  var single = DetailPlayback()
+  single.refresh([unseasoned], recent: nil, preserveSelection: false)
+  #expect(single.selected == unseasoned)
+}

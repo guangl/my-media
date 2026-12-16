@@ -2,13 +2,15 @@ use super::downloads::Turn;
 use super::live::Transfer;
 use super::{
     ENCODERS, Entry, INTERACTIVE_WINDOW, PREVIEWS, ProbeCache, READ_BLOCK, SESSIONS, Session,
-    acquire_probe, boundaries, close, deliver, inspect, original, preview, range, segment,
+    acquire_probe, boundaries, close, deliver, inspect, original, preview, primary_audio, range,
+    segment,
 };
 use crate::scanner::discs::{Extent, Layout};
 use crate::scanner::version;
 use axum::body::{Body, Bytes, to_bytes};
 use axum::extract::Path;
 use axum::http::{Request, StatusCode, header};
+use serde_json::json;
 use std::io::Write;
 use std::os::unix::fs::symlink;
 use std::sync::Arc;
@@ -421,4 +423,20 @@ fn probe_cache_is_bounded_and_requires_the_same_file_version() {
     }
     assert!(cache.get("a", "v2").is_none());
     assert_eq!(cache.get("31", "v1"), Some(first));
+}
+
+#[test]
+fn primary_audio_prefers_dialogue_over_commentary_and_breaks_ties_by_quality() {
+    let commentary = json!({"tags":{"title":"Director Commentary"}, "disposition":{"default":1}});
+    let english = json!({"tags":{"language":"eng"}});
+    let chinese = json!({"tags":{"language":"chi"},"channels":2});
+    let surround = json!({"tags":{"language":"zho"},"channels":6});
+    let original = json!({"disposition":{"default":1}});
+    assert_eq!(primary_audio(&[&commentary, &english]), 1);
+    assert_eq!(
+        primary_audio(&[&english, &chinese, &surround, &surround]),
+        2
+    );
+    assert_eq!(primary_audio(&[&surround, &original]), 1);
+    assert_eq!(primary_audio(&[]), 0);
 }

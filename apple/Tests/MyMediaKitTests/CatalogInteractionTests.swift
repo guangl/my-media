@@ -23,7 +23,7 @@ import Testing
   #expect(restored && lists.current == recent)
 }
 
-@Test @MainActor func layoutSwitchKeepsSyncPreferenceAndSearchHistoryScoped() throws {
+@Test @MainActor func legacyLayoutKeepsSyncPreferenceAndSearchHistoryScoped() throws {
   let domain = UUID().uuidString
   let storage = try #require(UserDefaults(suiteName: domain))
   defer { storage.removePersistentDomain(forName: domain) }
@@ -31,10 +31,12 @@ import Testing
   var settings = AppearanceSettings()
   settings.radius = 16
   theme.save(settings, enabled: true)
-  theme.setCatalogLayout("列表")
+  settings.layout = "列表"
+  theme.save(settings, enabled: true)
   let restored = ThemeStore("home", storage: storage)
   #expect(restored.enabled && restored.settings.layout == "列表" && restored.settings.radius == 16)
-  restored.setCatalogLayout("invalid")
+  settings.layout = "invalid"
+  restored.save(settings, enabled: true)
   #expect(restored.settings.layout == "列表")
   let recent = RecentSearches(address: "home", storage: storage)
   #expect(recent.remember(" 天空 ") == ["天空"])

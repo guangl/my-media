@@ -43,7 +43,7 @@ struct AppearanceSettings: Codable, Equatable {
   var layout = "网格"
   // Keep older synced theme payloads decodable, including their retired history slot.
   var sidebar = SidebarItem.allCases
-  var activeSidebar: [SidebarItem] { sidebar.filter { $0 != .history } }
+  var activeSidebar: [SidebarItem] { sidebar.filter { $0 != .history && $0 != .library } }
   var hidden = Set<SidebarItem>()
   var motion = true
 

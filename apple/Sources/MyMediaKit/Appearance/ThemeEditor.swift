@@ -10,7 +10,10 @@ struct ThemeEditor: View {
   @Environment(\.self) private var environment
   @Environment(\.dismiss) private var dismiss
 
-  init(store: ThemeStore) {
+  private let embedded: Bool
+
+  init(store: ThemeStore, embedded: Bool = false) {
+    self.embedded = embedded
     self.store = store
     _draft = State(initialValue: store.settings)
     _sync = State(initialValue: store.enabled)
@@ -44,18 +47,28 @@ struct ThemeEditor: View {
         }
         typography
         syncSection
-        Button("恢复默认外观") { draft = AppearanceSettings() }
+        Button {
+          draft = AppearanceSettings()
+        } label: {
+          Text("恢复默认外观").foregroundStyle(.tint)
+            .frame(maxWidth: .infinity, minHeight: 36).contentShape(Rectangle())
+        }.buttonStyle(.plain)
       }.formStyle(.grouped).navigationTitle("外观与主题")
-        .toolbar {
-          ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
-          ToolbarItem(placement: .confirmationAction) {
-            Button("保存") {
-              store.save(draft, enabled: sync)
-              if sync { Task { await store.sync() } }
-              dismiss()
-            }.disabled(store.busy || (sync && store.remote != nil))
+        #if os(macOS)
+          .onChange(of: draft) { applyChanges() }
+          .onChange(of: sync) { applyChanges() }
+          .onChange(of: store.settings) { draft = store.settings }
+          .toolbar {
+            if !embedded {
+              Button("完成") { dismiss() }.keyboardShortcut(.cancelAction)
+            }
           }
-        }
+        #else
+          .toolbar {
+            ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
+            ToolbarItem(placement: .confirmationAction) { saveButton }
+          }
+        #endif
         .fileImporter(isPresented: $picking, allowedContentTypes: [.image]) { result in
           do {
             draft.wallpaper = try AppearanceSettings.compress(result.get())
@@ -65,15 +78,29 @@ struct ThemeEditor: View {
     }.frame(minWidth: 320, minHeight: 440)
   }
 
+  #if os(macOS)
+    private func applyChanges() {
+      guard draft != store.settings || sync != store.enabled else { return }
+      store.save(draft, enabled: sync)
+      if sync { Task { await store.sync() } }
+    }
+  #else
+    private var saveButton: some View {
+      Button("保存") {
+        store.save(draft, enabled: sync)
+        if sync { Task { await store.sync() } }
+        dismiss()
+      }.disabled(store.busy || (sync && store.remote != nil))
+    }
+
+  #endif
+
   @ViewBuilder private var typography: some View {
     Section("文字与海报") {
       Picker("字体", selection: $draft.font) {
         ForEach(["系统", "衬线", "圆体", "等宽"], id: \.self) { Text($0).tag($0) }
       }
       Stepper("正文字号 \(draft.size)", value: $draft.size, in: 12...24)
-      Picker("片库布局", selection: $draft.layout) {
-        ForEach(["网格", "列表", "详情"], id: \.self) { Text($0).tag($0) }
-      }
       Picker("默认海报大小", selection: $draft.posterWidth) {
         Text("适应设备").tag(nil as Int?)
         Text("小").tag(100 as Int?)
@@ -95,7 +122,7 @@ struct ThemeEditor: View {
         }.onMove { source, destination in
           var items = draft.activeSidebar
           items.move(fromOffsets: source, toOffset: destination)
-          draft.sidebar = items + [.history]
+          draft.sidebar = items + draft.sidebar.filter { !items.contains($0) }
         }
       }
     #endif
@@ -113,7 +140,7 @@ struct ThemeEditor: View {
         Button("保留本机外观并上传") { store.resolve(useLocal: true) }
       }
     } footer: {
-      Text("启用后，背景图与外观设置会保存在此服务器，其他可访问服务器的设备也能读取。首页栏目和单库海报设置仍由本机保存。")
+      Text("启用后，背景图与外观设置会保存在此服务器，其他可访问服务器的设备也能读取。首页栏目仍由本机保存。")
     }
   }
 }

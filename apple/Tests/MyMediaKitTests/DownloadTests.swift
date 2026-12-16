@@ -367,3 +367,17 @@ import Testing
   try store.remove(row)
   #expect(files.allSatisfy { !FileManager.default.fileExists(atPath: $0.path) })
 }
+
+@Test @MainActor func downloadedPosterCaptionSeparatesEpisodeFromTitle() {
+  var episode = Clip()
+  episode.series = "长篇剧名"
+  episode.season = "1"
+  episode.episode = "11"
+  let copy = OfflineCopy(server: "home", clip: episode)
+  copy.received = 390_300_000
+  let size = ByteCountFormatter.string(fromByteCount: copy.received, countStyle: .file)
+  #expect(copy.downloadCaption == "S1 E11 · " + size)
+  let movie = OfflineCopy(server: "home", clip: Clip())
+  movie.received = copy.received
+  #expect(movie.downloadCaption == size)
+}

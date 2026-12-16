@@ -23,10 +23,11 @@ extension Favorite {
       return URL(string: "https://bgm.tv/mono_search/")?.appending(component: name).appending(
         queryItems: [URLQueryItem(name: "cat", value: "crt")])
     }
-    return URL(string: "https://www.themoviedb.org/search/person")?.appending(queryItems: [
-      URLQueryItem(name: "query", value: name)
-    ])
+    guard kind == "person", let id = UInt64(tmdbPersonID), id > 0, String(id) == tmdbPersonID
+    else { return nil }
+    return URL(string: "https://www.themoviedb.org/person/")?.appending(component: tmdbPersonID)
   }
+
   static func matches(_ search: String, group: String, clips: [Clip]) -> [Self] {
     guard ["person", "character"].contains(group), !search.isEmpty else { return [] }
     var seen = Set<String>()
@@ -70,6 +71,8 @@ struct CreditProfile: View {
   var fetchPage:
     (@MainActor (Mymedia_V1_CatalogRequest) async throws -> Mymedia_V1_CatalogResponse)?
   @State private var pages = CatalogPages()
+  @State private var filtering = false
+  @State private var loadedFilters: [String] = []
   @State private var role = ""
   @State var year = ""
   @State var minRating = ""
@@ -78,71 +81,92 @@ struct CreditProfile: View {
   @State private var failed = false
   @State private var loading = true
   var body: some View {
-    List {
-      if !person.tmdbPersonID.isEmpty {
-        NavigationLink("查看此人的 TMDB 档案") {
-          PersonDetails(store: store, id: person.tmdbPersonID, name: person.name)
+    ScrollView {
+      VStack(alignment: .leading, spacing: 24) {
+        HStack(spacing: 20) {
+          CastCard(client: store.client, person: person, role: "", liked: false)
+          VStack(alignment: .leading, spacing: 12) {
+            if person.kind == "person" {
+              let liked = store.data.favorites.contains(where: person.matchesIdentity)
+              Button(liked ? "取消收藏" : "收藏演职员", systemImage: liked ? "heart.fill" : "heart") {
+                Task { await store.change(liked ? "unfavorite" : "favorite", favorite: person) }
+              }.buttonStyle(.bordered)
+            }
+            if !person.bangumiCharacterID.isEmpty {
+              NavigationLink("Bangumi 角色档案") {
+                CharacterDetails(store: store, id: person.bangumiCharacterID, name: person.name)
+              }
+            } else if person.kind == "character" {
+              NavigationLink("查询 Bangumi 角色档案") {
+                CharacterSearch(store: store, name: person.name)
+              }
+            }
+            if let url = person.lookupURL {
+              let title =
+                person.kind == "character"
+                ? "在 Bangumi 搜索" : "在 TMDB 查看人物"
+              Link(destination: url) { Label(title, systemImage: "arrow.up.right") }
+                .foregroundStyle(.secondary)
+            }
+          }.buttonStyle(.plain)
         }
-      } else if !person.bangumiCharacterID.isEmpty {
-        NavigationLink("查看此角色的 Bangumi 档案") {
-          CharacterDetails(store: store, id: person.bangumiCharacterID, name: person.name)
-        }
-      } else if person.kind == "character" {
-        NavigationLink("查询 Bangumi 角色档案") {
-          CharacterSearch(store: store, name: person.name)
-        }
-      }
-      if person.kind == "person" {
-        let liked = store.data.favorites.contains(where: person.matchesIdentity)
-        Button(liked ? "取消收藏" : "收藏演职员", systemImage: liked ? "heart.fill" : "heart") {
-          Task { await store.change(liked ? "unfavorite" : "favorite", favorite: person) }
-        }
-        NavigationLink("查询 TMDB 人物档案") {
-          PersonSearch(store: store, name: person.name)
-        }
-        Picker("职务", selection: $role) {
-          Text("全部").tag("")
-          ForEach(Favorite.roles.dropLast(), id: \.self) { key in
-            Text(Favorite.labels[key] ?? key).tag(key)
+        HStack {
+          Text(person.kind == "person" ? "参与作品" : "登场作品").font(.title2.bold())
+          Spacer()
+          if person.kind == "person" {
+            Picker("职务", selection: $role) {
+              Text("全部职务").tag("")
+              ForEach(Favorite.roles.dropLast(), id: \.self) { key in
+                Text(Favorite.labels[key] ?? key).tag(key)
+              }
+            }.labelsHidden().fixedSize()
           }
+          Button("筛选作品", systemImage: "slider.horizontal.3") { filtering.toggle() }
+            .labelStyle(.iconOnly).popover(isPresented: $filtering) {
+              Form {
+                TextField("年份", text: $year, prompt: Text("不限"))
+                Picker("最低评分", selection: $minRating) {
+                  Text("不限").tag("")
+                  ForEach(1...10, id: \.self) { Text("\($0) 分").tag(String($0)) }
+                }
+                Picker("类型", selection: $kind) {
+                  Text("全部").tag("")
+                  Text("电影").tag("movie")
+                  Text("电视剧").tag("series")
+                  Text("番剧").tag("anime")
+                  Text("纪录片").tag("documentary")
+                }
+                Button("清除筛选") {
+                  year = ""
+                  minRating = ""
+                  kind = ""
+                  role = ""
+                }
+              }.formStyle(.grouped).frame(width: 300, height: 250).presentationCompactAdaptation(
+                .popover)
+            }
         }
-      }
-      DisclosureGroup("筛选作品") {
-        TextField("年份（四位数字）", text: $year)
-        Picker("最低评分", selection: $minRating) {
-          Text("不限").tag("")
-          ForEach(1...10, id: \.self) { Text("\($0) 分").tag(String($0)) }
+        if !pages.items.isEmpty || (!loading && !failed) {
+          CreditRows(
+            client: store.client, person: person, role: role,
+            items: pages.items.filter { kind.isEmpty || $0.libraryKind == kind }, loading: loading)
         }
-        Picker("本页类型", selection: $kind) {
-          Text("全部").tag("")
-          Text("电影").tag("movie")
-          Text("电视剧").tag("series")
-          Text("番剧").tag("anime")
-          Text("纪录片").tag("documentary")
-        }
-      }
-      if let url = person.lookupURL { Link("在资料网站查询", destination: url) }
-      Section(person.kind == "person" ? "已收录的参与作品" : "已收录的登场记录") {
         if failed {
           Button("重新加载") { retry += 1 }
         } else if loading {
-          ProgressView()
-        } else {
-          CreditRows(
-            client: store.client, person: person, role: role,
-            items: pages.items.filter { kind.isEmpty || $0.libraryKind == kind })
-          HStack {
-            Button("上一页") { pages.move(back: true) }.disabled(pages.number == 1)
-            Spacer()
-            Text("第 \(pages.number) 页")
-            Spacer()
-            Button("下一页") { pages.move(back: false) }.disabled(pages.next.isEmpty)
-          }.buttonStyle(.borderless)
+          ProgressView().frame(maxWidth: .infinity)
         }
-      }
+      }.padding(24).frame(maxWidth: .infinity, alignment: .leading)
     }.navigationTitle(person.displayName)
-      .onChange(of: [year, minRating]) { pages = CatalogPages() }
-      .task(id: [String(pages.number), String(retry), year, minRating]) {
+      .mediaPanelTheme()
+      .task(id: [String(retry), year, minRating, person.displayName]) {
+        let filters = [year, minRating, person.displayName]
+        if loadedFilters != filters {
+          pages = CatalogPages()
+          loadedFilters = filters
+        } else if !failed && !loading && pages.next.isEmpty {
+          return
+        }
         loading = true
         failed = false
         let query = CatalogQuery(
@@ -155,7 +179,7 @@ struct CreditProfile: View {
           failed = true
           return
         }
-        var request = query.request(after: pages.cursor)
+        var request = query.request(after: "")
         request.criteria = rules.values.map { key, value in
           .with { field in
             field.key = key
@@ -163,16 +187,21 @@ struct CreditProfile: View {
           }
         }
         do {
-          let page: Mymedia_V1_CatalogResponse
-          if let fetchPage {
-            page = try await fetchPage(request)
-          } else {
-            page = try await StatusClient.client(store.client.address).catalog(
-              request: request
-            ).result.get()
-          }
-          try Task.checkCancellation()
-          pages.receive(page)
+          repeat {
+            try Task.checkCancellation()
+            let cursor = pages.next
+            request.after = cursor
+            let page: Mymedia_V1_CatalogResponse
+            if let fetchPage {
+              page = try await fetchPage(request)
+            } else {
+              page = try await StatusClient.client(store.client.address).catalog(
+                request: request
+              ).result.get()
+            }
+            try Task.checkCancellation()
+            if cursor.isEmpty { pages.receive(page) } else { pages.append(page, after: cursor) }
+          } while !pages.next.isEmpty
         } catch {
           if Task.isCancelled { return }
           failed = true
@@ -211,36 +240,71 @@ struct CreditRows: View {
   let person: Favorite
   let role: String
   let items: [Clip]
+  var loading = false
+  static func groups(_ items: [Clip]) -> [[Clip]] {
+    var indices = [String: Int]()
+    var groups = [[Clip]]()
+    for item in items {
+      let key = item.workKey.isEmpty ? "item:" + item.id : "work:" + item.workKey
+      if let index = indices[key] {
+        groups[index].append(item)
+      } else {
+        indices[key] = groups.count
+        groups.append([item])
+      }
+    }
+    return groups
+  }
+
   var body: some View {
     let matches = items.filter { item in
       let roles = person.credits(item)
       return role.isEmpty ? !roles.isEmpty : roles.contains(role)
     }
-    if matches.isEmpty { Text("本页没有符合条件的记录") }
-    ForEach(matches, id: \.id) { item in
+    if matches.isEmpty && !loading {
+      ContentUnavailableView("暂无匹配作品", systemImage: "film")
+    }
+    LazyVGrid(
+      columns: [GridItem(.adaptive(minimum: 145), spacing: 16, alignment: .top)], spacing: 22
+    ) {
+      ForEach(Self.groups(matches), id: \.first?.id) { group in
+        if let item = group.first { tile(item, group: group) }
+      }
+    }
+  }
+
+  private func tile(_ item: Clip, group: [Clip]) -> some View {
+    let labels = Set(group.flatMap { person.credits($0) }.compactMap { Favorite.labels[$0] })
+      .sorted()
+    let others = Set(group.flatMap { person.counterparts($0) }).sorted {
+      $0.displayName < $1.displayName
+    }
+    return VStack(alignment: .leading, spacing: 5) {
       NavigationLink {
         ClipDetail(client: client, library: item.libraryID, clip: item)
       } label: {
-        VStack(alignment: .leading) {
-          Text((item.favorite ? "♥ " : "") + item.title)
+        VStack(alignment: .leading, spacing: 6) {
+          PosterCover(client: client, clip: item).overlay(alignment: .topLeading) {
+            if item.favorite {
+              Image(systemName: "heart.fill").foregroundStyle(.white).padding(8).background(
+                .black.opacity(0.6), in: Circle()
+              ).padding(6)
+            }
+          }
+          Text(item.series.isEmpty ? item.title : item.series).font(.headline).lineLimit(2)
           Text(
-            [String(item.detail("date").prefix(4)), item.detail("rating")].filter { !$0.isEmpty }
-              .joined(separator: " · ")
-          ).font(.caption)
-          Text(
-            ([item.libraryName, item.season, item.episode]
-              + person.credits(item).compactMap { Favorite.labels[$0] }).filter { !$0.isEmpty }
-              .joined(separator: " · ")
-          ).font(.caption)
+            ([String(item.detail("date").prefix(4)), item.detail("rating")] + labels)
+              .filter { !$0.isEmpty }.joined(separator: " · ")
+          ).font(.subheadline).foregroundStyle(.secondary)
         }
-      }
-      ForEach(person.counterparts(item), id: \.self) { other in
+      }.buttonStyle(.plain)
+      ForEach(others, id: \.self) { other in
         NavigationLink {
           CreditProfile(store: ShelfStore.shared(client), person: other)
         } label: {
           Text((other.kind == "character" ? "饰演 · " : "饰演者 · ") + other.displayName)
             .font(.subheadline)
-        }
+        }.buttonStyle(.plain).foregroundStyle(.tint)
       }
     }
   }
@@ -275,7 +339,8 @@ struct CastStrip: View {
             } label: {
               CastCard(
                 client: store.client, person: person, role: person.castRole(item),
-                liked: person.kind == "person" && store.data.favorites.contains(where: person.matchesIdentity))
+                liked: person.kind == "person"
+                  && store.data.favorites.contains(where: person.matchesIdentity))
             }.buttonStyle(.plain)
           }
         }.padding(.vertical, 6)

@@ -21,7 +21,7 @@ extension PlayerModel {
     return warm
   }
   func prefetch(_ clip: Clip?) {
-    guard loop.end == nil, let clip, let info, !waiting else {
+    guard let clip, let info, !waiting else {
       endPreload()
       return
     }

@@ -15,8 +15,9 @@ import Testing
   clip.episode = "1"
   #expect(LibraryViewingStatus.status(for: clip, summary: nil) == nil)
   func summary(_ watched: Int, started: Bool = false) -> WorkSummary {
-    WorkSummary(seasons: 1, episodes: 2, specials: 1, watched: watched, missing: 0,
-                upcoming: nil, fresh: false, versions: 2, inProgress: started)
+    WorkSummary(
+      seasons: 1, episodes: 2, specials: 1, watched: watched, missing: 0,
+      upcoming: nil, fresh: false, versions: 2, inProgress: started)
   }
   #expect(LibraryViewingStatus.status(for: clip, summary: summary(1)) == .watching)
   #expect(summary(0).viewingStatus == .unwatched)
@@ -126,6 +127,11 @@ import Testing
     id: "a", revision: "1", path: "a.mp4", technical: "HEVC",
     bytes: 1_000_000, mbps: 10.2, playable: true)
   #expect(file.summary.hasPrefix("HEVC · ") && file.summary.hasSuffix("10.2 Mbps"))
+  let episode = Versions.File(
+    id: "b", revision: "1", path: "b.mkv", technical: "1421.0 秒 · 1080p",
+    bytes: nil, mbps: 8.3, playable: true, info: .init(resolution: "1080p", video: "h264"))
+  #expect(episode.summary == "1080p · h264 · 8.3 Mbps")
+  #expect(Versions.File.properties("1421.0 秒").isEmpty)
 }
 
 #if os(macOS)
@@ -157,17 +163,27 @@ import Testing
       id: String(index), season: "1", episode: String(index + 1), title: name,
       air: "2026-01-0\(index + 1)", label: "", kind: "anime", primaryWork: true, filename: name)
   }
+  #expect(candidates[0].rowTitle == "S1 E1")
   var selection = WatchSelection(rows: candidates)
+  selection.skipSpecials = true
+  selection.toggleAll()
+  #expect(selection.playlist.items.isEmpty)
+  selection.toggleAll()
+  #expect(selection.playlist.items == ["0", "2", "3", "4"])
+  selection.skipSpecials = false
+  selection.shift("0", by: -1)
+  #expect(selection.ordering == .air)
+  selection.shift("0", by: 1)
+  #expect(selection.ordering == nil && selection.playlist.items.prefix(2) == ["1", "0"])
   selection.title = "连续播放"
-  selection.ordering = "剧情顺序"
-  selection.sortRows()
+  selection.sortRows(by: .story)
   #expect(selection.playlist.items.first == "3")
-  selection.ordering = "播出时间"
-  selection.sortRows()
+  selection.move(IndexSet(integer: 0), to: 2)
+  #expect(selection.ordering == nil && selection.playlist.items[1] == "3")
+  selection.sortRows(by: .air)
   #expect(selection.playlist.items == ["0", "1", "2", "3", "4"])
   selection.move(IndexSet(integer: 4), to: 1)
-  selection.sortRows()
-  #expect(selection.ordering == "自定义")
+  #expect(selection.ordering == nil)
   #expect(selection.playlist.items == ["0", "4", "1", "2", "3"])
   selection.skipRecaps = true
   selection.skipSpecials = true
@@ -252,28 +268,6 @@ import Testing
   #expect(bonus.detailPlayTitle(position: 3720) == "继续播放 · 01:02:00")
 }
 
-@Test func quickPickerKeepsTheCurrentRangeWhenReversingAndRejectsUnknownEpisodes() {
-  let rows = (1...1024).map { numberInSeason in
-    var clip = Clip()
-    clip.id = String(numberInSeason)
-    clip.episode = String(numberInSeason)
-    clip.season = "2"
-    clip.playable = numberInSeason != 513
-    return clip
-  }
-  let pages = EpisodePages(rows: rows)
-  #expect(pages.count == 35)
-  #expect(pages.page(containing: "900") == 29)
-  #expect(pages.range(29) == "871–900 集")
-  #expect(pages.entries(29, reversed: true).first?.id == "900")
-  #expect(pages.entries(29, reversed: false).first?.id == "871")
-  #expect(pages.entries(34, reversed: false).count == 4)
-  #expect(pages.match(" 1024 ") == rows.last)
-  #expect(pages.match("1025") == nil)
-  #expect(pages.match("-1") == nil)
-  #expect(pages.match("513")?.episodeBlock == "暂不可播")
-}
-
 @Test func completedEpisodeDoesNotSkipMissingEpisodesOrInaccessibleFiles() {
   var clip = Clip()
   clip.id = "1"
@@ -352,54 +346,21 @@ private func sampleEpisodes() -> [Clip] {
   #expect(result.last == rows[0])
 }
 
-@Test func pickerAcceptsUnavailableDetailsAndBlocksUnavailablePlayback() {
-  let rows = sampleEpisodes()
-  let pages = EpisodePages(rows: rows)
-  var navigation = EpisodeNavigation(page: 0)
-  func resolve(_ row: Clip?, playing: Bool = true, downloaded: Bool = false) -> Clip? {
-    navigation.resolve(
-      row, in: pages, playing: playing, offline: true, downloaded: { _ in downloaded })
-  }
-  #expect(resolve(nil) == nil)
-  #expect(navigation.error.contains(pages.rangeHint))
-  #expect(resolve(rows[1]) == nil)
-  #expect(navigation.error.contains("等待入库"))
-  #expect(resolve(rows[1], playing: false) == rows[1])
-  #expect(resolve(rows[2]) == nil)
-  #expect(navigation.error.contains("尚未下载"))
-  #expect(resolve(rows[2], downloaded: true) == rows[2])
-  navigation.show(1, highlight: rows[33].id)
-  #expect(navigation.page == 1 && navigation.located == rows[33].id && navigation.error.isEmpty)
-  #expect(pages.range(2).isEmpty && pages.entries(-1, reversed: true).isEmpty)
-}
-
 #if os(macOS)
   @MainActor @Test func detailPanelsAndEpisodeRailsRenderWithoutServer() async throws {
     let rows = sampleEpisodes()
     let client = PlaybackClient(address: "file:///isolated-" + UUID().uuidString)
-    for panel in ClipDetail.DetailPanel.allCases {
-      let item = panel == .playback ? rows[1] : rows[2]
+    for item in [rows[1], rows[2]] {
       try await render(
         NavigationStack {
           ClipDetail(
-            client: client, library: item.libraryID, clip: item, panel: panel, episodes: rows)
+            client: client, library: item.libraryID, clip: item, episodes: rows)
         })
     }
     try await render(
-      DetailHero(client: client, item: rows[2], episodes: rows, position: 150) { _ in })
-  }
-
-  @MainActor @Test func quickEpisodesRenderForBrowsingPlaybackAndEmptySeasons() async throws {
-    let rows = sampleEpisodes()
-    let client = PlaybackClient(address: "file:///isolated-" + UUID().uuidString)
-    for playing in [true, false] {
-      try await render(
-        QuickEpisodes(
-          client: client, episodes: rows, current: rows[2], playing: playing, resume: rows[0]
-        ) { _ in Issue.record("浏览不得启动播放") })
-    }
-    try await render(
-      QuickEpisodes(client: client, episodes: [], current: rows[0], playing: true) { _ in })
+      DetailHero(client: client, item: rows[2], episodes: rows, position: 150, play: { _ in }) {
+        EmptyView()
+      })
   }
 #endif
 
@@ -429,7 +390,8 @@ private func sampleEpisodes() -> [Clip] {
   var episode = sampleEpisodes()[0]
   #expect(episode.productionNotes.isEmpty)
   let title = episode.series
-  episode.fields += [("original", title), ("country", "日本"), ("companies", "工作室")].map { key, value in
+  episode.fields += [("original", title), ("country", "日本"), ("companies", "工作室")].map {
+    key, value in
     .with {
       $0.key = key
       $0.value = value

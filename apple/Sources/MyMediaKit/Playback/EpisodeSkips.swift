@@ -65,7 +65,7 @@ struct SkipState {
   // Rewinding to watch a skipped passage should always allow it to play.
   mutating func automaticTarget(at time: Double) -> Double? {
     guard let marker = active(at: time),
-      rules[marker.kind].map({ $0 == .automatic }) ?? (marker.action == "auto"),
+      marker.action == "auto", rules[marker.kind] == nil || rules[marker.kind] == .automatic,
       consumed.insert(marker.kind).inserted,
       !marker.contains(lastSeek ?? -1)
     else { return nil }
@@ -91,7 +91,7 @@ extension PlaybackClient {
 
 extension PlayerModel {
   var skipMarker: EpisodeSkips.Marker? {
-    guard loop.start == nil, !ended, error.isEmpty else { return nil }
+    guard !ended, error.isEmpty else { return nil }
     return skips.active(at: current)
   }
 
@@ -131,8 +131,8 @@ extension PlayerModel {
 
 extension PlayerModel {
   func playbackTarget(ready: Bool, done: Bool) -> Double? {
-    if let start = loop.rewind(at: current, ended: done) { return start }
-    guard ready, !done, loop.start == nil else { return nil }
+
+    guard ready, !done else { return nil }
     let target = skips.automaticTarget(at: current)
     if target != nil { offerUndo() }
     return target

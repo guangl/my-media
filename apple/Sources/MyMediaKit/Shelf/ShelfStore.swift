@@ -45,7 +45,7 @@ final class ShelfStore {
   private(set) var data = ShelfData()
   private(set) var pending: [ShelfCall] = []
   private(set) var conflict = false
-  private var busy = false
+  private(set) var busy = false
   var message = ""
 
   init(

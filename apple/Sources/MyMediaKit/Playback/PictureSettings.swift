@@ -6,13 +6,8 @@ extension PlayerScreen {
     ZStack {
       Color.clear
       if player.engine == "apple" {
-        #if os(iOS)
-          InlinePlayer(model: player, standardRange: standardRange).id(revision).allowsHitTesting(
-            false)
-        #else
-          VideoPlayer(player: player.native).allowedDynamicRange(standardRange ? .standard : .high)
-            .allowsHitTesting(false)
-        #endif
+        InlinePlayer(model: player, standardRange: standardRange).id(revision).allowsHitTesting(
+          false)
       }
       if player.mpv != nil { PlaybackDisplayLink(model: player).allowsHitTesting(false) }
       if let image = player.image {

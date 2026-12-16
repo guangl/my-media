@@ -10,8 +10,23 @@ struct Versions: Decodable {
     let bytes: Int64?
     let mbps: Double?
     let playable: Bool
+    struct Info: Decodable {
+      let resolution: String?
+      let video: String?
+    }
+    var info: Info?
+
+    static func properties(_ text: String) -> [String] {
+      text.components(separatedBy: "·").map {
+        $0.trimmingCharacters(in: .whitespacesAndNewlines)
+      }.filter { !$0.isEmpty && !$0.hasSuffix(" 秒") }
+    }
+
     var summary: String {
-      var parts = [technical]
+      var parts = Self.properties(technical)
+      for value in [info?.video, info?.resolution].compactMap({ $0 }) where !value.isEmpty {
+        if !technical.localizedCaseInsensitiveContains(value) { parts.append(value) }
+      }
       if let bytes {
         parts.append(ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file))
       }
@@ -135,6 +150,26 @@ struct VersionSelector: View {
         }.disabled(actions.busy)
       }
       if actions.failed { Button("版本读取或保存失败，重试") { actions.revision += 1 } }
+      if !clip.path.isEmpty {
+        let file = report?.versions.first { $0.id == clip.id }
+        let summary =
+          file?.summary ?? Versions.File.properties(clip.technical).joined(separator: " · ")
+        VStack(alignment: .leading, spacing: 6) {
+          Divider().padding(.bottom, 8)
+          if !clip.libraryName.isEmpty { Label(clip.libraryName, systemImage: "externaldrive") }
+          ViewThatFits(in: .horizontal) {
+            HStack(spacing: 24) {
+              Text(verbatim: URL(fileURLWithPath: clip.path).lastPathComponent).fixedSize()
+              Spacer(minLength: 0)
+              Text(summary).fixedSize()
+            }
+            VStack(alignment: .leading, spacing: 6) {
+              Text(verbatim: URL(fileURLWithPath: clip.path).lastPathComponent)
+              if !summary.isEmpty { Text(summary) }
+            }
+          }.textSelection(.enabled)
+        }.font(.footnote).foregroundStyle(.secondary)
+      }
     #endif
     Color.clear.frame(height: 0).task(id: [clip.id, String(rate), String(actions.revision)]) {
       await load()

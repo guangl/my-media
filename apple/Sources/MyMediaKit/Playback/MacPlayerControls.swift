@@ -1,59 +1,147 @@
 import SwiftUI
 
 #if os(macOS)
-  enum PlaybackPanel: String {
-    case diagnostics = "播放诊断"
-    case picture = "画面调整"
-    case details = "影片资料"
-    case segment = "片段循环"
+  struct PlayerRail: View {
+    let value: Double
+    let limit: Double
+    let label: String
+    let step: Double
+    let change: (Double) -> Void
+    let commit: () -> Void
+    @State private var hover = false
+    var body: some View {
+      GeometryReader { proxy in
+        let width = max(1, proxy.size.width - 12)
+        let x = width * min(1, max(0, value / limit))
+        ZStack(alignment: .leading) {
+          Capsule().fill(.white.opacity(0.28)).frame(width: width, height: hover ? 5 : 4).offset(
+            x: 6)
+          Capsule().fill(.white).frame(width: x, height: hover ? 5 : 4).offset(x: 6)
+          Circle().fill(.white).frame(width: 12, height: 12).scaleEffect(hover ? 1.18 : 1).offset(
+            x: x)
+        }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+          .contentShape(Rectangle()).onHover { hover = $0 }
+          .gesture(
+            DragGesture(minimumDistance: 0).onChanged { event in
+              change(PlayerScrub.seconds(at: event.location.x - 6, width: width, duration: limit))
+            }.onEnded { _ in commit() })
+      }.frame(height: 22)
+        .accessibilityElement().accessibilityLabel(label)
+        .accessibilityValue((value / limit).formatted(.percent.precision(.fractionLength(0))))
+        .accessibilityAdjustableAction { direction in
+          change(min(limit, max(0, value + (direction == .increment ? step : -step))))
+          commit()
+        }
+    }
+  }
+
+  struct ControlBarPlacement {
+    let travel: CGSize
+
+    init(canvas: CGSize, bar: CGSize) {
+      travel = CGSize(
+        width: max(0, canvas.width - bar.width), height: max(0, canvas.height - bar.height))
+    }
+
+    func position(anchor: CGPoint, translation: CGSize) -> CGPoint {
+      CGPoint(
+        x: min(travel.width, max(0, anchor.x * travel.width + translation.width)),
+        y: min(travel.height, max(0, anchor.y * travel.height + translation.height)))
+    }
+
+    func anchor(after translation: CGSize, from anchor: CGPoint) -> CGPoint {
+      let point = position(anchor: anchor, translation: translation)
+      return CGPoint(
+        x: travel.width > 0 ? point.x / travel.width : anchor.x,
+        y: travel.height > 0 ? point.y / travel.height : anchor.y)
+    }
+  }
+
+  private struct MovablePlayerBar: ViewModifier {
+    @AppStorage("playerBar.horizontal") private var horizontal = 0.5
+    @AppStorage("playerBar.vertical") private var vertical = 1.0
+    @GestureState private var translation = CGSize.zero
+    @State private var bar = CGSize.zero
+    @Binding var moving: Bool
+
+    func body(content: Content) -> some View {
+      GeometryReader { proxy in
+        let placement = ControlBarPlacement(canvas: proxy.size, bar: bar)
+        let anchor = CGPoint(x: horizontal, y: vertical)
+        let point = placement.position(anchor: anchor, translation: translation)
+        let drag = DragGesture(minimumDistance: 3, coordinateSpace: .global)
+          .updating($translation) { value, state, _ in state = value.translation }
+          .onEnded { value in
+            let next = placement.anchor(after: value.translation, from: anchor)
+            horizontal = next.x
+            vertical = next.y
+          }
+        content
+          .onGeometryChange(for: CGSize.self) {
+            $0.size
+          } action: {
+            bar = $0
+          }
+          .background {
+            // Only the empty material receives this gesture. Sliders and buttons stay independent.
+            RoundedRectangle(cornerRadius: 20).fill(.ultraThinMaterial)
+              .overlay { RoundedRectangle(cornerRadius: 20).fill(.black.opacity(0.34)) }
+              .contentShape(RoundedRectangle(cornerRadius: 20))
+              .gesture(drag)
+              .onTapGesture(count: 2) {
+                horizontal = 0.5
+                vertical = 1
+              }
+              .help("拖动播放栏，双击恢复默认位置")
+          }
+          .overlay(alignment: .top) {
+            Capsule().fill(.white.opacity(0.42)).frame(width: 32, height: 3)
+              .padding(.top, 5).allowsHitTesting(false)
+          }
+          .overlay {
+            RoundedRectangle(cornerRadius: 20).strokeBorder(.white.opacity(0.22)).allowsHitTesting(
+              false)
+          }
+          .shadow(color: .black.opacity(0.22), radius: 14, y: 5)
+          .offset(x: point.x, y: point.y)
+      }
+      .padding(.horizontal, 18).padding(.bottom, 18).padding(.top, 68)
+      .onChange(of: translation != .zero) { _, active in moving = active }
+      .onDisappear { moving = false }
+    }
   }
 
   extension PlayerScreen {
-    func desktopControls(_ info: SessionInfo, showing panel: PlaybackPanel?) -> some View {
-      VStack(spacing: 8) {
-        HStack {
-          Text(clip.display).font(.headline).lineLimit(1)
-          Spacer()
-          Text(transportLabel(info)).font(.callout).foregroundStyle(.secondary).lineLimit(1)
-        }.padding(.horizontal, 20).frame(height: 46).background(.black.opacity(0.8))
-        if let panel {
-          inspector(panel, info).padding(.trailing, 16)
-            .frame(maxWidth: .infinity, alignment: .trailing)
-        } else {
-          Spacer(minLength: 0)
-        }
-        VStack(spacing: 2) {
-          timeline(info).tint(Cinema.accent)
-          ViewThatFits(in: .horizontal) {
-            HStack(spacing: 14) {
-              desktopTransport
-              Spacer()
-              if !player.paused {
-                let end = Date().addingTimeInterval(
-                  max(0, info.duration - player.current) / player.actualSpeed)
-                Text("预计 " + end.formatted(date: .omitted, time: .shortened) + " 结束")
-                  .font(.caption).monospacedDigit().foregroundStyle(.secondary)
-              }
-              desktopTools(info)
-            }
+    func desktopControls(_ info: SessionInfo) -> some View {
+      VStack(spacing: 4) {
+        ViewThatFits(in: .horizontal) {
+          ZStack {
             HStack {
-              desktopTransport
+              volumeControls
               Spacer()
               desktopTools(info)
             }
-            VStack {
-              desktopTransport
-              desktopTools(info)
-            }
-          }.buttonStyle(.plain).font(.system(size: 16))
-        }.padding(.horizontal, 20).padding(.vertical, 8)
-          .background(.black.opacity(0.86))
-          .onHover {
-            hoveringControls = $0
-            interaction = Date()
+            desktopTransport
+          }.frame(minWidth: 580)
+          HStack {
+            desktopTransport
+            Spacer()
+            desktopTools(info)
           }
-          .onDisappear { hoveringControls = false }
-      }.foregroundStyle(.white)
+          VStack {
+            desktopTransport
+            desktopTools(info)
+          }
+        }.buttonStyle(.plain).font(.system(size: 16)).tint(.white)
+        timeline(info)
+      }.padding(.horizontal, 20).padding(.vertical, 11)
+        .frame(maxWidth: 640)
+        .onHover {
+          hoveringControls = $0
+          interaction = Date()
+        }
+        .onDisappear { hoveringControls = false }
+        .modifier(MovablePlayerBar(moving: $repositioning)).foregroundStyle(.white)
     }
 
     private func seekIcon(_ forward: Bool) -> some View {
@@ -61,14 +149,14 @@ import SwiftUI
         .font(.system(size: 28)).overlay {
           Text(String(skip)).font(.system(size: 10, weight: .bold)).offset(y: 2)
         }
-        .frame(width: 50, height: 50).background(.black.opacity(0.58), in: Circle())
+        .frame(width: 50, height: 50)
         .accessibilityLabel((forward ? "前进" : "后退") + String(skip) + "秒")
     }
 
     private var desktopTransport: some View {
-      HStack(spacing: 12) {
+      HStack(spacing: 16) {
         if queue.count > 1 {
-          Button(movieSet ? "上一部" : "上一集", systemImage: "backward.end") {
+          Button(movieSet ? "上一部" : "上一集", systemImage: "backward.end.fill") {
             if let row = neighbor(-1) { select(row) }
           }.disabled(neighbor(-1) == nil)
         }
@@ -80,122 +168,62 @@ import SwiftUI
         Button(player.paused ? "播放" : "暂停", systemImage: player.paused ? "play.fill" : "pause.fill")
         {
           player.pause(!player.paused)
-        }.font(.title).frame(width: 30, height: 32)
+        }.font(.system(size: 24, weight: .medium)).frame(width: 36, height: 36)
         Button {
           player.seek(player.current + Double(skip))
         } label: {
           seekIcon(true).scaleEffect(0.72).frame(width: 30, height: 32)
         }
         if queue.count > 1 {
-          Button(movieSet ? "下一部" : "下一集", systemImage: "forward.end") {
+          Button(movieSet ? "下一部" : "下一集", systemImage: "forward.end.fill") {
             if let row = neighbor(1) { select(row) }
           }.disabled(neighbor(1) == nil)
         }
+      }.labelStyle(.iconOnly)
+    }
+
+    private var volumeControls: some View {
+      HStack(spacing: 8) {
         Button(
           volume == 0 ? "恢复音量" : "静音", systemImage: volume == 0 ? "speaker.slash" : "speaker.wave.2"
         ) {
           SessionControls.toggleMute(volume: &volume, previous: &previousVolume)
         }
-        Slider(value: $volume, in: 0...1).frame(width: 86).tint(Cinema.accent).accessibilityLabel(
-          "音量")
+        PlayerRail(
+          value: volume, limit: 1, label: "音量", step: 0.05, change: { volume = $0 }, commit: {}
+        ).frame(width: 96)
       }.labelStyle(.iconOnly)
     }
 
     private func desktopTools(_ info: SessionInfo) -> some View {
       HStack(spacing: 14) {
-        speedMenu.fixedSize()
-        Menu("选集", systemImage: "list.bullet") {
-          if canPickEpisode { Button("快速选集") { quickEpisodes = true } }
-          Button("上一帧") { player.step(-1) }
-          Button("下一帧") { player.step(1) }
-          if queue.count > 1 && !canPickEpisode {
-            Section("播放列表") {
-              ForEach(queue, id: \.id) { row in
-                Button(row.display) { select(row) }.disabled(row.id == clip.id)
-              }
+
+        if queue.count > 1 {
+          Menu("选集", systemImage: "list.bullet") {
+            ForEach(queue, id: \.id) { row in
+              Button(row.display) { select(row) }.disabled(row.id == clip.id)
             }
-          }
+          }.help("选集")
         }
-        panelButton(.segment, "repeat")
         if info.hasSubtitles {
           Menu("字幕", systemImage: "captions.bubble") {
             trackPicker(info, "subtitle", "字幕", "sid").pickerStyle(.inline)
           }
         }
-        Menu("音轨", systemImage: "waveform") {
-          trackPicker(info, "audio", "音轨", "aid").pickerStyle(.inline)
-        }.disabled(player.switchingAudio)
-        panelButton(.picture, "display")
-        panelButton(.diagnostics, "waveform.path.ecg")
-        Button("播放设置", systemImage: "ellipsis") {
-          panel = nil
+        if player.floating != nil && player.mpv == nil {
+          Button("画中画", systemImage: "pip") { player.toggleWindow() }.help("画中画")
+        }
+        Button(
+          fullscreen ? "退出全屏" : "进入全屏",
+          systemImage: fullscreen ? "arrow.down.right.and.arrow.up.left" : "viewfinder"
+        ) {
+          NSApp.keyWindow?.toggleFullScreen(nil)
+        }.help(fullscreen ? "退出全屏" : "进入全屏")
+        Button("播放设置", systemImage: "gearshape") {
           settings = true
         }.help("播放设置")
       }.labelStyle(.iconOnly).menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
     }
 
-    private func panelButton(_ target: PlaybackPanel, _ icon: String) -> some View {
-      Button(target.rawValue, systemImage: icon) {
-        panel = panel == target ? nil : target
-      }.foregroundStyle(panel == target ? Cinema.accent : .white).help(target.rawValue)
-    }
-
-    private func inspector(_ target: PlaybackPanel, _ info: SessionInfo) -> some View {
-      VStack(alignment: .leading, spacing: 10) {
-        HStack {
-          Text(target.rawValue).font(.title3.bold())
-          Spacer()
-          Button("关闭", systemImage: "xmark") { panel = nil }
-            .buttonStyle(.plain).labelStyle(.iconOnly)
-        }
-        if target == .diagnostics {
-          ScrollView {
-            VStack(alignment: .leading, spacing: 10) {
-              Text(clip.technical).foregroundStyle(.secondary)
-              diagnosticRow("播放方式", playbackMode(info))
-              if !info.reason.isEmpty { diagnosticRow("选择原因", info.reason) }
-              diagnosticRow("播放引擎", player.engine == "mpv" ? "libmpv" : "AVPlayer")
-              if info.bitrate > 0 {
-                diagnosticRow("原片码率", String(format: "%.1f Mbps", info.bitrate / 1e6))
-              }
-              if player.offline == nil {
-                diagnosticRow("传输速度", String(format: "%.1f Mbps", player.throughput / 1e6))
-                diagnosticRow("协商耗时", String(format: "%.0f ms", player.latency))
-              }
-              diagnosticRow("已缓冲", String(format: "%.1f 秒", player.buffer))
-              PlaybackMetrics(player: player, info: info)
-              Divider()
-              PlaybackDiagnostics(player: player, info: info)
-              Button("查看影片资料") { panel = .details }
-            }.monospacedDigit().textSelection(.enabled)
-          }
-        } else {
-          Form {
-            switch target {
-            case .picture: PictureControls(settings: $picture, player: player)
-            case .segment: segmentOptions
-            case .details:
-              Text(clip.display)
-              Text(clip.technical)
-              ClipInfo(item: clip)
-              Button("返回播放诊断") { panel = .diagnostics }
-            case .diagnostics: EmptyView()
-            }
-          }.formStyle(.grouped).scrollContentBackground(.hidden)
-        }
-      }.padding(18).frame(width: target == .diagnostics ? 316 : 410)
-        .background(Color(white: 0.13).opacity(0.97), in: .rect(cornerRadius: 16))
-    }
-
-    private func diagnosticRow(_ name: String, _ value: String) -> some View {
-      VStack(spacing: 8) {
-        Divider()
-        HStack(alignment: .firstTextBaseline) {
-          Text(name).foregroundStyle(.secondary).fixedSize()
-          Spacer()
-          Text(value).multilineTextAlignment(.trailing)
-        }
-      }
-    }
   }
 #endif

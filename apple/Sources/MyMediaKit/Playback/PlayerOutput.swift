@@ -2,6 +2,7 @@ import AVFoundation
 
 extension PlayerModel {
   var actualSpeed: Double {
+    if scanDirection > 0 { return 2 }
     guard temporary else { return speed }
     let rate = UserDefaults.standard.double(forKey: "holdRate")
     return (0.5...2).contains(rate) ? rate : 2
@@ -39,18 +40,6 @@ extension PlayerModel {
   func setVolume(_ value: Double) {
     native.volume = Float(value)
     mpv?.set("volume", String(value * 100))
-  }
-  func step(_ direction: Int) {
-    pause(true)
-    if let mpv {
-      mpv.step(direction)
-      return
-    }
-    if let item = native.currentItem, direction > 0 ? item.canStepForward : item.canStepBackward {
-      item.step(byCount: direction)
-    } else {
-      seek(current + Double(direction) / (info?.fps ?? 24))
-    }
   }
 
 }

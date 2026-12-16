@@ -17,13 +17,23 @@ use std::{path::Path, time::Duration};
 use tokio::time::{sleep, timeout};
 
 pub(super) async fn enqueue(c: &mut db::Conn, id: &str, revision: i64) -> Result<Value> {
+    queue(c, id, revision, false).await
+}
+
+pub(crate) async fn queue(
+    c: &mut db::Conn,
+    id: &str,
+    revision: i64,
+    automatic: bool,
+) -> Result<Value> {
     let n = sql_query(include_str!("enqueue.sql"))
         .bind::<Text, _>(id)
         .bind::<BigInt, _>(revision)
+        .bind::<Bool, _>(automatic)
         .execute(c)
         .await
         .map_err(offline)?;
-    if n == 0 {
+    if n == 0 && !automatic {
         return Err(invalid(
             "需要本季至少两集可用文件，请检查是否已排队或文件已变化",
         ));
@@ -79,7 +89,7 @@ async fn compare(files: [&File; 2], completed: Option<&AtomicU64>) -> Option<Vec
         for visual in [false, true] {
             let mut samples = Vec::new();
             for (file, &(start, length)) in files.iter().zip(&windows) {
-                let Some(sample) = fingerprint::extract(&file.path, start, length, visual).await
+                let Some(sample) = fingerprint::samples(&file.path, start, length, visual).await
                 else {
                     break;
                 };
@@ -89,8 +99,13 @@ async fn compare(files: [&File; 2], completed: Option<&AtomicU64>) -> Option<Vec
                 continue;
             }
             extracted = true;
-            if let Some((start, end, interrupted)) = tokio::task::spawn_blocking(move || {
-                fingerprint::align(&samples[0], &samples[1], visual)
+            if let Some((start, end, interrupted, theme)) = tokio::task::spawn_blocking(move || {
+                if let Some((start, end)) = fingerprint::theme(&samples[0].1, &samples[1].1) {
+                    Some((start, end, false, true))
+                } else {
+                    fingerprint::align(&samples[0].0, &samples[1].0, visual)
+                        .map(|(start, end, manual)| (start, end, manual, false))
+                }
             })
             .await
             .ok()?
@@ -99,6 +114,9 @@ async fn compare(files: [&File; 2], completed: Option<&AtomicU64>) -> Option<Vec
             {
                 let mut candidate =
                     json!({"kind":kind,"start":start+windows[0].0,"end":end+windows[0].0});
+                if theme {
+                    candidate["theme"] = json!(true);
+                }
                 if interrupted {
                     candidate["manualOnly"] = json!(true);
                 }

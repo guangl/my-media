@@ -214,7 +214,6 @@ struct PerformerLinks: View {
       if let url = URL(string: "https://bgm.tv/person/")?.appending(component: id) {
         Link("在 Bangumi 查看 · #" + id, destination: url)
       }
-      NavigationLink("查询 TMDB 人物档案") { PersonSearch(store: store, name: name) }
       NavigationLink("按姓名查看本地作品") {
         CreditProfile(
           store: store,

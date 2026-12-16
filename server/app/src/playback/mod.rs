@@ -5,6 +5,7 @@ use crate::{
     metrics,
     mymedia::v1::{Chapter, PlaybackRequest, PlaybackResponse},
     scanner::{self, discs},
+    segments::analysis,
     viewing::Data,
 };
 use axum::{
@@ -318,6 +319,54 @@ async fn boundaries(
     points.push(duration);
     Ok((points, None))
 }
+// Prefer the main dialogue mix. File order breaks ties deterministically.
+fn primary_audio(streams: &[&Value]) -> usize {
+    streams
+        .iter()
+        .enumerate()
+        .max_by_key(|(index, stream)| {
+            let flags = &stream["disposition"];
+            let title = stream["tags"]["title"]
+                .as_str()
+                .unwrap_or_default()
+                .to_lowercase();
+            let auxiliary = [
+                "comment",
+                "visual_impaired",
+                "hearing_impaired",
+                "descriptions",
+            ]
+            .iter()
+            .any(|name| flags[*name] == 1)
+                || [
+                    "commentary",
+                    "audio description",
+                    "导演评论",
+                    "導演評論",
+                    "解说",
+                    "解說",
+                    "口述影像",
+                ]
+                .iter()
+                .any(|label| title.contains(label));
+            let language = stream["tags"]["language"]
+                .as_str()
+                .unwrap_or_default()
+                .to_lowercase();
+            let chinese = matches!(language.as_str(), "chi" | "zh" | "zho" | "cmn" | "yue");
+            (
+                !auxiliary,
+                flags["default"] == 1,
+                chinese,
+                flags["original"] == 1,
+                number(&stream["channels"]) as u32,
+                number(&stream["bit_rate"]) as u64,
+                std::cmp::Reverse(*index),
+            )
+        })
+        .map_or(0, |(index, _)| index)
+}
+
 pub async fn start(pool: &db::Db, r: PlaybackRequest, client: String) -> Result<PlaybackResponse> {
     if !matches!(r.player.as_str(), "mpv" | "apple")
         || r.device.len() > 128
@@ -341,7 +390,7 @@ pub async fn start(pool: &db::Db, r: PlaybackRequest, client: String) -> Result<
     } else {
         format!(":disc:{}", r.disc_title)
     };
-    let row=sql_query("SELECT json_build_object('path',c.path,'fp',c.fingerprint,'file',f.id,'key',mymedia.cut_key(c.library_id,c.path,c.manual_cut),
+    let row=sql_query("SELECT json_build_object('analyze',c.series<>'' AND c.episode<>'' AND l.kind IN ('anime','series','documentary'),'revision',c.revision,'path',c.path,'fp',c.fingerprint,'file',f.id,'key',mymedia.cut_key(c.library_id,c.path,c.manual_cut),
         'position',CASE WHEN r.watched THEN 0 ELSE r.position END,'speed',r.speed,'audio',r.audio,'subtitle',r.subtitle)::text AS data
         FROM mymedia.catalog c JOIN mymedia.library l ON l.id=c.library_id
         JOIN mymedia.edition e ON e.media_id=c.id JOIN mymedia.media_file f ON f.edition_id=e.id
@@ -416,7 +465,12 @@ pub async fn start(pool: &db::Db, r: PlaybackRequest, client: String) -> Result<
         .iter()
         .filter(|s| s["codec_type"] == "audio")
         .collect();
-    let companion = (r.audio as usize).checked_sub(embedded.len());
+    let audio = if r.audio == 0 {
+        primary_audio(&embedded)
+    } else {
+        r.audio as usize
+    };
+    let companion = audio.checked_sub(embedded.len());
     let codec = |s: &Value| s["codec_name"].as_str().unwrap_or("").to_owned();
     let selected = match companion {
         Some(i) => companions
@@ -424,7 +478,7 @@ pub async fn start(pool: &db::Db, r: PlaybackRequest, client: String) -> Result<
             .ok_or_else(|| invalid("没有所选音轨"))?
             .codec
             .clone(),
-        None => codec(embedded[r.audio as usize]),
+        None => codec(embedded[audio]),
     };
     let native = matches!(codec(video).as_str(), "h264" | "hevc");
     let compatible = matches!(selected.as_str(), "aac" | "ac3" | "eac3" | "mp3");
@@ -449,7 +503,7 @@ pub async fn start(pool: &db::Db, r: PlaybackRequest, client: String) -> Result<
         "direct" => ("direct", "指定原文件直放"),
         _ if r.player == "mpv" => ("direct", "libmpv 在本机解码原文件"),
         _ if !compatible => ("audio", "音频编码不兼容，仅将音轨转换为 AAC"),
-        _ if !direct || r.audio != 0 => ("remux", "容器不兼容，保留原始音视频流"),
+        _ if !direct || (!r.download && audio != 0) => ("remux", "容器不兼容，保留原始音视频流"),
         _ => ("direct", "设备支持原容器和编码"),
     };
     if r.download && (mode != "direct" || (r.player == "apple" && (!direct || !compatible))) {
@@ -508,7 +562,7 @@ pub async fn start(pool: &db::Db, r: PlaybackRequest, client: String) -> Result<
         path,
         fp,
         mode: mode.into(),
-        audio: r.audio as usize,
+        audio,
         duration,
         subtitles: streams
             .iter()
@@ -525,6 +579,17 @@ pub async fn start(pool: &db::Db, r: PlaybackRequest, client: String) -> Result<
         ),
         preview: AtomicU64::new(0),
     };
+    if v["analyze"] == true
+        && let Some(revision) = v["revision"].as_i64()
+    {
+        let pool = pool.clone();
+        let id = r.item_id.clone();
+        tokio::spawn(async move {
+            if let Ok(mut conn) = db::connection(&pool).await {
+                let _ = analysis::queue(&mut conn, &id, revision, true).await;
+            }
+        });
+    }
     let mut store = SESSIONS.lock().unwrap();
     store.retain(|_, e| e.activity().elapsed() < Duration::from_secs(14400));
     if store.len() >= 64 {
@@ -573,7 +638,7 @@ pub async fn start(pool: &db::Db, r: PlaybackRequest, client: String) -> Result<
         duration,
         position: number(&v["position"]).min(duration),
         speed: v["speed"].as_f64().unwrap_or(1.),
-        audio: field("audio"),
+        audio: (audio + 1).to_string(),
         subtitle: field("subtitle"),
         fps,
         bitrate: number(&info["format"]["bit_rate"]),

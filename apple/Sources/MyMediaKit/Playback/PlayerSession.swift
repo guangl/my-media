@@ -18,10 +18,6 @@ extension PlayerScreen {
     }
   }
 
-  var canPickEpisode: Bool {
-    !movieSet && playlistID.isEmpty && !clip.episode.isEmpty && episodes.count > 1
-  }
-
   func neighbor(_ offset: Int) -> Clip? {
     let list = queue
     guard let index = list.firstIndex(where: { $0.id == clip.id }) else { return nil }
@@ -40,7 +36,6 @@ extension PlayerScreen {
   }
 
   func select(_ row: Clip) {
-    quickEpisodes = false
     let local = exactVersion ? nil : DownloadStore.shared?.preferredLocal(client.address, for: row)
     let row = local ?? row
     pendingEpisode = nil
@@ -127,7 +122,7 @@ extension PlayerScreen {
         onPlaying?(clip)
       }
       if !model.ended { handledEnd = false }
-      if model.ended && !quickEpisodes && pendingEpisode == nil && !handledEnd {
+      if model.ended && pendingEpisode == nil && !handledEnd {
         handledEnd = true
         advance(model)
         if model !== player { return }

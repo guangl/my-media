@@ -9,15 +9,27 @@ enum HomeSection: String, Codable, CaseIterable {
   case today = "今日播出"
   case favorites = "我的收藏"
   case smart = "智能列表"
-  #if os(iOS)
-    case libraryCards = "媒体库卡片"
-  #endif
+  case libraryCards = "媒体库卡片"
   case legacyLibraries = "媒体库"
 
   // Decode layouts saved before the three update shelves were combined.
   case legacyAdded = "最近添加"
   case legacyFollowing = "追番更新"
   case legacyUpdated = "最近更新"
+
+  var symbol: String {
+    switch self {
+    case .featured: "rectangle.stack"
+    case .continuing: "play.circle"
+    case .recent, .legacyAdded, .legacyUpdated: "clock"
+    case .next: "forward.end"
+    case .pinned: "list.bullet.rectangle"
+    case .today, .legacyFollowing: "calendar"
+    case .favorites: "heart"
+    case .smart: "line.3.horizontal.decrease"
+    case .libraryCards, .legacyLibraries: "books.vertical"
+    }
+  }
 
   var isLegacy: Bool {
     [.legacyLibraries, .legacyAdded, .legacyFollowing, .legacyUpdated].contains(self)
@@ -30,13 +42,17 @@ struct HomeRow: Identifiable, Codable, Equatable {
   var enabled = true
   var limit = 12
   var grid = false
-  var featuredList: String?
+  // Only editable shelves are persisted. Older layouts may include a movable banner.
+  static func displayed(_ rows: [HomeRow]) -> [HomeRow] {
+    [HomeRow(.featured)] + rows.filter { $0.id != .featured && $0.enabled }
+  }
+
   static func restore(_ bytes: Data) -> [HomeRow] {
     guard let saved = try? JSONDecoder().decode([HomeRow].self, from: bytes),
       Set(saved.map(\.id)).count == saved.count
     else { return standard }
     var rows: [HomeRow] = []
-    for var row in saved where row.id != .legacyLibraries {
+    for var row in saved where row.id != .featured && row.id != .legacyLibraries {
       if row.id.isLegacy {
         if let index = rows.firstIndex(where: { $0.id == .recent }) {
           if row.enabled { rows[index].enabled = true }
@@ -47,9 +63,7 @@ struct HomeRow: Identifiable, Codable, Equatable {
       } else if row.id == .recent && rows.contains(where: { $0.id == .recent }) {
         continue
       }
-      #if os(iOS)
-        if row.id == .pinned && row.title == row.id.rawValue { row.title = "播放列表" }
-      #endif
+      if row.id == .pinned && row.title == row.id.rawValue { row.title = "播放列表" }
       rows.append(row)
     }
     return rows + standard.filter { row in !rows.contains { $0.id == row.id } }
@@ -57,18 +71,18 @@ struct HomeRow: Identifiable, Codable, Equatable {
   init(_ section: HomeSection) {
     id = section
     title = section.rawValue
-    #if os(iOS)
-      if section == .libraryCards { title = "媒体库" }
-      if section == .pinned { title = "播放列表" }
-    #endif
+    if section == .libraryCards { title = "媒体库" }
+    if section == .pinned { title = "播放列表" }
     if section == .featured { limit = 5 }
   }
-  static let standard = HomeSection.allCases.filter { !$0.isLegacy }.map { HomeRow($0) }
+  static let standard = HomeSection.allCases.filter { !$0.isLegacy && $0 != .featured }.map {
+    HomeRow($0)
+  }
   func items(_ data: ShelfData, expanded: Bool = false) -> [String] {
     let ids: [String]
     switch id {
     case .featured:
-      ids = data.playlists.first { $0.id == featuredList }?.items ?? data.updated
+      ids = data.updated
     case .continuing: ids = data.continuing
     case .next: ids = data.nextUp
     case .recent: ids = data.recent
@@ -90,9 +104,7 @@ struct HomeRow: Identifiable, Codable, Equatable {
   }
 
   var hasLimit: Bool {
-    #if os(iOS)
-      if id == .libraryCards { return false }
-    #endif
+    if id == .libraryCards { return false }
     return id != .smart
   }
 
@@ -107,7 +119,6 @@ struct HomeRow: Identifiable, Codable, Equatable {
 
 struct HomeLayout: View {
   @Binding var rows: [HomeRow]
-  var playlists: [Playlist] = []
   #if os(iOS)
     @State private var orderMode: EditMode = .inactive
   #endif
@@ -119,7 +130,8 @@ struct HomeLayout: View {
           Section {
             ForEach($rows) { $row in
               Toggle(row.title.isEmpty ? row.id.rawValue : row.title, isOn: $row.enabled)
-            }.onMove { source, destination in rows.move(fromOffsets: source, toOffset: destination) }
+            }.onMove { source, destination in rows.move(fromOffsets: source, toOffset: destination)
+            }
           } header: {
             Text("显示项目")
           } footer: {
@@ -152,35 +164,57 @@ struct HomeLayout: View {
           }
         }
       #else
-        List {
-          ForEach($rows) { $row in
-            DisclosureGroup {
-              Toggle("显示", isOn: $row.enabled)
-              options($row)
-            } label: {
-              Text(row.id.rawValue)
+        VStack(spacing: 0) {
+          HStack {
+            Text("编辑首页").font(.title2.bold())
+            Spacer()
+            Button("恢复默认") { rows = HomeRow.standard }.buttonStyle(.borderless)
+              .disabled(rows == HomeRow.standard)
+            Button("完成") { dismiss() }.keyboardShortcut(.defaultAction)
+              .buttonStyle(.borderedProminent).controlSize(.large)
+          }.padding(.horizontal, 22).padding(.vertical, 16)
+          Divider()
+          List {
+            ForEach($rows) { $row in
+              HStack(spacing: 14) {
+                Image(systemName: "line.3.horizontal").foregroundStyle(.tertiary)
+                Image(systemName: row.id.symbol).font(.title3).foregroundStyle(.tint).frame(
+                  width: 22)
+                Text(row.title.isEmpty ? row.id.rawValue : row.title).font(.body.weight(.medium))
+                Spacer()
+                Button("栏目选项", systemImage: "slider.horizontal.3") { configuring = row.id }
+                  .buttonStyle(.plain).labelStyle(.iconOnly).foregroundStyle(.secondary)
+                  .help("栏目选项")
+                  .popover(
+                    isPresented: Binding(
+                      get: { configuring == row.id }, set: { if !$0 { configuring = nil } })
+                  ) {
+                    Form { options($row) }.padding(20).frame(width: 320)
+                  }
+                Toggle(row.id.rawValue, isOn: $row.enabled).labelsHidden().toggleStyle(.switch)
+              }.frame(minHeight: 39).padding(.horizontal, 10)
+            }.onMove { source, destination in rows.move(fromOffsets: source, toOffset: destination)
             }
-          }.onMove { source, destination in rows.move(fromOffsets: source, toOffset: destination) }
-          Button("恢复默认") { rows = HomeRow.standard }
-        }.navigationTitle("本机首页")
-          .toolbar {
-            Button("完成") { dismiss() }
-          }
+          }.listStyle(.inset).scrollContentBackground(.hidden).padding(.horizontal, 6)
+          Text("拖动栏目调整顺序。没有内容的栏目会自动隐藏。")
+            .font(.callout).foregroundStyle(.secondary).frame(
+              maxWidth: .infinity, alignment: .leading
+            )
+            .padding(.horizontal, 22).padding(.vertical, 14)
+        }.frame(width: 500, height: 550)
       #endif
-    }.frame(minWidth: 300, minHeight: 380)
+    }.frame(minWidth: 300, minHeight: 380).mediaPanelTheme()
   }
+
+  #if os(macOS)
+    @State private var configuring: HomeSection?
+  #endif
 
   @ViewBuilder private func options(_ binding: Binding<HomeRow>) -> some View {
     let row = binding.wrappedValue
     TextField("名称", text: binding.title)
     if row.hasLimit {
       Stepper("显示 \(row.limit) 项", value: binding.limit, in: 1...50)
-    }
-    if row.id == .featured {
-      Picker("轮播来源", selection: binding.featuredList) {
-        Text("最近更新").tag(nil as String?)
-        ForEach(playlists, id: \.id) { list in Text(list.title).tag(Optional(list.id)) }
-      }
     }
     if [.continuing, .next, .recent, .today].contains(row.id) {
       Toggle("网格布局", isOn: binding.grid)
@@ -214,7 +248,8 @@ struct HomeCards: View {
   #endif
   var body: some View {
     if row.id == .featured {
-      FeatureBanner(store: store, items: items, leadingBanner: leadingBanner, featuredID: featuredID)
+      FeatureBanner(
+        store: store, items: items, leadingBanner: leadingBanner, featuredID: featuredID)
     } else if row.grid {
       LazyVGrid(
         columns: PosterLayout().columns(
@@ -250,10 +285,12 @@ struct HomeCards: View {
         }
       } label: {
         HomeTile(
-          item: clip, client: store.client, resume: resume, arrival: library == nil && row.id == .recent,
+          item: clip, client: store.client, resume: resume,
+          arrival: library == nil && row.id == .recent,
           libraryWork: library != nil,
           summary: summaries[clip.id],
-          status: library == nil ? nil : LibraryViewingStatus.status(for: clip, summary: summaries[clip.id]),
+          status: library == nil
+            ? nil : LibraryViewingStatus.status(for: clip, summary: summaries[clip.id]),
           saved: store.data.favorites.contains { $0.kind == "work" && $0.itemID == clip.id }
         )
         .frame(

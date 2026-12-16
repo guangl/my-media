@@ -107,8 +107,13 @@ struct DirectoryPage<Value: Sendable, Content: View>: View {
       if let value {
         content(value)
       } else if failed {
-        Text("暂时无法获取资料，请检查网络和服务端的 \(source) 配置。")
-        Button("重试") { retry += 1 }
+        ContentUnavailableView {
+          Label("暂时无法获取资料", systemImage: "wifi.exclamationmark")
+        } description: {
+          Text("请检查网络和服务端的 \(source) 配置。")
+        } actions: {
+          Button("重试") { retry += 1 }
+        }
       } else {
         ProgressView("正在查询资料…")
       }

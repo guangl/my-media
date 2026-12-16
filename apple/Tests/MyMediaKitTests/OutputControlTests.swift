@@ -201,10 +201,10 @@
     mark.start = 30
     mark.end = 55
     model.seekToPoint(mark)
-    #expect(model.loop.end == 55 && model.current == 30)
+    #expect(model.current == 30)
     mark.end = 0
     model.seekToPoint(mark)
-    #expect(model.loop.start == nil && model.current == 30)
+    #expect(model.current == 30)
     model.audioDelay = 500
     model.subtitleDelay = -500
     model.resetTiming()

@@ -82,7 +82,8 @@ struct ShelfActions: View {
       }
     }
     .sheet(isPresented: $adding) {
-      PlaylistDestination(store: store, selection: PlaylistSelection(item: item, episodes: episodes))
+      PlaylistDestination(
+        store: store, selection: PlaylistSelection(item: item, episodes: episodes))
     }
     if !compact && !store.message.isEmpty { Text(store.message).foregroundStyle(.secondary) }
   }
@@ -177,7 +178,9 @@ struct PlaylistDestination: View {
             Text("当前条目不可播放，无法加入播放列表。")
           } else {
             ForEach(store.data.playlists, id: \.id) { list in
-              Button { submit(list) } label: {
+              Button {
+                submit(list)
+              } label: {
                 HStack {
                   PlaylistRow(store: store, list: list)
                   let included = Set(items).isSubset(of: list.items)
@@ -195,7 +198,9 @@ struct PlaylistDestination: View {
                   list.title = name.trimmingCharacters(in: .whitespacesAndNewlines)
                   submit(list)
                 }.buttonStyle(.borderedProminent)
-                  .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || name.utf8.count > 300)
+                  .disabled(
+                    name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                      || name.utf8.count > 300)
               }
             } else {
               Button("新建播放列表", systemImage: "plus") { creating = true }
@@ -221,12 +226,12 @@ struct PlaylistDestination: View {
         Button("好") { dismiss() }
       }
       .task { await store.sync() }
-    }.frame(minWidth: 300, minHeight: 340)
-    #if os(iOS)
-      .presentationBackground(Color(uiColor: .systemBackground))
-      .presentationDetents([.medium, .large])
-      .presentationDragIndicator(.visible)
-    #endif
+    }.frame(minWidth: 300, minHeight: 340).mediaPanelTheme()
+      #if os(iOS)
+        .presentationBackground(Color(uiColor: .systemBackground))
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
+      #endif
   }
 
   private func submit(_ list: Playlist) {

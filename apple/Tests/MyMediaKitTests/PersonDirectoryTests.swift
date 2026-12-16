@@ -145,6 +145,7 @@ import Testing
   ]
   let actors = Favorite.matches("晓", group: "person", clips: [clip])
   #expect(actors.map(\.tmdbPersonID) == ["1", "2"])
+  #expect(actors.compactMap { $0.lookupURL?.path } == ["/person/1", "/person/2"])
   let first = try #require(actors.first)
   #expect(first.credits(clip) == ["actors"])
   clip.fields.append(
@@ -257,3 +258,30 @@ import Testing
     try await render(NavigationStack { CreditProfile(store: store, person: role) })
   }
 #endif
+
+@Test @MainActor func creditGroupsKeepSeparateWorksWithTheSameTitle() {
+  var first = Clip()
+  first.id = "1"
+  first.title = "同名"
+  first.workKey = "series"
+  var second = first
+  second.id = "2"
+  var other = first
+  other.id = "3"
+  other.workKey = "movie"
+  #expect(CreditRows.groups([first, other, second]) == [[first, second], [other]])
+}
+
+@Test func personWebsiteRequiresCanonicalTMDBPersonID() {
+  var person = Favorite()
+  person.kind = "person"
+  person.name = "琳恩"
+  for invalid in ["", "../123", "0", "001", "+1", "18446744073709551616"] {
+    person.tmdbPersonID = invalid
+    #expect(person.lookupURL == nil)
+  }
+  person.tmdbPersonID = "123"
+  #expect(person.lookupURL?.absoluteString == "https://www.themoviedb.org/person/123")
+  person.kind = "work"
+  #expect(person.lookupURL == nil)
+}

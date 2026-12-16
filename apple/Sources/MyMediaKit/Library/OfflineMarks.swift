@@ -116,6 +116,7 @@ struct OfflineMarkButton: View {
   let client: PlaybackClient
   let clip: Clip
   var copy: OfflineCopy?
+  var batchAction: (() -> Void)?
   @State private var latest: Bool?
   @State private var batch = false
   private let marks = OfflineMarks.shared
@@ -131,11 +132,13 @@ struct OfflineMarkButton: View {
       Task { await marks.flush(client) }
     }.buttonStyle(.borderless)
     if !clip.workKey.isEmpty && !clip.episode.isEmpty {
-      Button("批量标记", systemImage: "checklist") { batch = true }
-        .buttonStyle(.borderless)
-        .sheet(isPresented: $batch) {
-          BatchMarks(client: client, clip: clip)
-        }
+      Button("批量标记", systemImage: "checklist") {
+        if let batchAction { batchAction() } else { batch = true }
+      }
+      .buttonStyle(.borderless)
+      .sheet(isPresented: $batch) {
+        BatchMarks(client: client, clip: clip)
+      }
     }
     if pending != nil { Text("观看状态已存本机，等待同步").font(.caption) }
     if let warning = marks.warnings[client.address + clip.id] { Text(warning).font(.caption) }

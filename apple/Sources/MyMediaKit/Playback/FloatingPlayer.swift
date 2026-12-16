@@ -26,61 +26,56 @@ import SwiftUI
     }
   }
 
-  extension PlayerModel {
-    func toggleWindow() {
-      guard let floating else { return }
-      if floating.isPictureInPictureActive {
-        floating.stopPictureInPicture()
-      } else if floating.isPictureInPicturePossible {
-        floating.startPictureInPicture()
-      }
-    }
-    func closeWindow() {
-      floating?.stopPictureInPicture()
-      floating = nil
-    }
-  }
 #else
-  private struct MiniPlayer: View {
-    @AppStorage("forceStandardRange") private var standardRange = false
-    let model: PlayerModel
-    var body: some View {
-      ZStack {
-        Color.black
-        if let frame = model.image {
-          Image(decorative: frame, scale: 1)
-            .allowedDynamicRange(standardRange ? .standard : .high).resizable().scaledToFit()
-        } else {
-          VideoPlayer(player: model.native).allowsHitTesting(false)
-        }
-      }.onTapGesture { model.pause(!model.paused) }
+  final class PlaybackSurface: NSView {
+    let video = AVPlayerLayer()
+    init(player: AVPlayer, standardRange: Bool) {
+      super.init(frame: .zero)
+      video.videoGravity = .resizeAspect
+      video.preferredDynamicRange = standardRange ? .standard : .high
+      video.player = player
+      layer = video
+      wantsLayer = true
     }
+    required init?(coder: NSCoder) { nil }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
   }
 
-  extension PlayerModel {
-    func toggleWindow() {
-      if floating?.isVisible == true {
-        closeWindow()
-        return
+  struct InlinePlayer: NSViewRepresentable {
+    let model: PlayerModel
+    var standardRange: Bool
+    func makeNSView(context: Context) -> PlaybackSurface {
+      let view = PlaybackSurface(player: model.native, standardRange: standardRange)
+      if AVPictureInPictureController.isPictureInPictureSupported(),
+        let controller = AVPictureInPictureController(playerLayer: view.video)
+      {
+        Task { @MainActor [weak view] in
+          guard view?.video.player === model.native else { return }
+          model.floating = controller
+        }
       }
-      let panel = NSPanel(
-        contentRect: NSRect(x: 0, y: 0, width: 420, height: 236),
-        styleMask: [.titled, .closable, .resizable, .nonactivatingPanel], backing: .buffered,
-        defer: false)
-      panel.title = "MyMedia"
-      panel.isReleasedWhenClosed = false
-      panel.level = .floating
-      panel.hidesOnDeactivate = false
-      panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-      panel.contentView = NSHostingView(rootView: MiniPlayer(model: self))
-      panel.center()
-      panel.orderFrontRegardless()
-      floating = panel
+      return view
     }
-    func closeWindow() {
-      floating?.contentView = nil
-      floating?.close()
-      floating = nil
+    func updateNSView(_ view: PlaybackSurface, context: Context) {
+      view.video.preferredDynamicRange = standardRange ? .standard : .high
+    }
+    static func dismantleNSView(_ view: PlaybackSurface, coordinator: ()) {
+      view.video.player = nil
     }
   }
 #endif
+
+extension PlayerModel {
+  func toggleWindow() {
+    guard let floating else { return }
+    if floating.isPictureInPictureActive {
+      floating.stopPictureInPicture()
+    } else if floating.isPictureInPicturePossible {
+      floating.startPictureInPicture()
+    }
+  }
+  func closeWindow() {
+    floating?.stopPictureInPicture()
+    floating = nil
+  }
+}

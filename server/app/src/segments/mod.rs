@@ -13,6 +13,7 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashSet};
 
 pub(crate) mod analysis;
+mod community;
 pub(crate) mod fingerprint;
 #[cfg(test)]
 mod tests;
@@ -87,6 +88,10 @@ struct Entry {
     duration: f64,
     episode: String,
     analysis: Option<Value>,
+    #[serde(default)]
+    identity: community::Identity,
+    #[serde(skip)]
+    online: community::Results,
     series: String,
     season: String,
     detected: Marks,
@@ -110,7 +115,44 @@ impl Entry {
     }
     fn report(&self) -> Value {
         let mut segments = Vec::new();
-        let marks = self.effective();
+        let mut marks = self.effective();
+        // Only long, continuous music matches are eligible. Never overwrite
+        // chapters, explicit deletions, edits, or locked ranges.
+        if let Some(data) = &self.analysis
+            && data["status"] == "done"
+            && let Some(candidates) = data["candidates"].as_array()
+        {
+            for candidate in candidates {
+                let (Some(kind @ ("op" | "ed")), Some(start), Some(end)) = (
+                    candidate["kind"].as_str(),
+                    candidate["start"].as_f64(),
+                    candidate["end"].as_f64(),
+                ) else {
+                    continue;
+                };
+                if candidate["theme"] != true
+                    || candidate["manualOnly"] == true
+                    || self.edits.contains_key(kind)
+                    || !(70.0..=151.0).contains(&(end - start))
+                    || !valid_range(start, end, self.duration)
+                {
+                    continue;
+                }
+                marks.entry(kind.into()).or_insert(Mark {
+                    // Leave a margin at story boundaries for imprecise matches.
+                    start: if kind == "ed" { start + 2. } else { start },
+                    end: if kind == "op" || self.duration - end > 1. {
+                        end - 2.
+                    } else {
+                        end
+                    },
+                    source: "fingerprint".into(),
+                    locked: false,
+                    manual_only: false,
+                });
+            }
+        }
+        self.online.merge(self, &mut marks);
         for (kind, m) in &marks {
             let mode = match kind.as_str() {
                 "op" => &self.opening,
@@ -161,8 +203,16 @@ async fn load(c: &mut db::Conn, id: &str, season: bool) -> Result<Vec<Entry>> {
         .map(|r| serde_json::from_str(&r.data).map_err(offline))
         .collect()
 }
-pub(crate) async fn read(c: &mut db::Conn, id: &str) -> Result<Value> {
-    Ok(load(c, id, false).await?[0].report())
+pub(crate) async fn read(mut c: db::Conn, id: &str) -> Result<Value> {
+    let mut entry = load(&mut c, id, false).await?.remove(0);
+    drop(c);
+    entry.online = tokio::time::timeout(
+        std::time::Duration::from_millis(3500),
+        community::lookup(&entry),
+    )
+    .await
+    .unwrap_or_default();
+    Ok(entry.report())
 }
 
 #[derive(Deserialize)]

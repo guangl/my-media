@@ -177,14 +177,14 @@ import Testing
 
 @Test func homeLayoutUpgradePreservesChoiceAndOrder() throws {
   var featured = HomeRow(.featured)
-  let list = Playlist.new(["one", "two"])
-  featured.featuredList = list.id
+  featured.enabled = false
   featured.limit = 1
   var recent = HomeRow(.recent)
   recent.enabled = false
   let saved = try JSONEncoder().encode([recent, featured])
   let rows = HomeRow.restore(saved)
-  #expect(rows.prefix(2).elementsEqual([recent, featured]))
+  #expect(rows.first == recent)
+  #expect(!rows.contains { $0.id == .featured })
   #expect(rows.count == HomeRow.standard.count)
   #expect(HomeRow.restore(Data()) == HomeRow.standard)
   #expect(HomeRow.restore(try JSONEncoder().encode([recent, recent])) == HomeRow.standard)
@@ -192,8 +192,7 @@ import Testing
   data.updated = ["other"]
   data.recent = ["new"]
   #expect(featured.items(data) == ["other"])
-  data.playlists = [list]
-  #expect(featured.items(data) == ["one"])
+  #expect(HomeRow.displayed(rows).first == HomeRow(.featured))
   #expect(HomeRow(.recent).items(data) == ["new"])
 }
 
@@ -380,7 +379,8 @@ import Testing
   let saved = try JSONEncoder().encode([HomeRow(.legacyLibraries), recent, HomeRow(.featured)])
   let rows = HomeRow.restore(saved)
   #expect(!rows.contains { $0.id == .legacyLibraries })
-  #expect(Array(rows.prefix(2)) == [recent, HomeRow(.featured)])
+  #expect(rows.first == recent)
+  #expect(!rows.contains { $0.id == .featured })
 }
 
 @Test func homeCacheRequiresConfirmedOfflineState() {
@@ -416,10 +416,11 @@ import Testing
   let index = try #require(rows.firstIndex { $0.id == .pinned })
   rows.move(fromOffsets: [index], toOffset: 0)
   rows[0].enabled = false
-  #if os(iOS)
-    let library = try #require(rows.firstIndex { $0.id == .libraryCards })
-    rows[library].enabled = false
-  #endif
+  let library = try #require(rows.firstIndex { $0.id == .libraryCards })
+  #expect(rows[library].title == "媒体库")
+  #expect(!rows[library].hasLimit)
+  #expect(rows[0].title == "播放列表")
+  rows[library].enabled = false
   let restored = HomeRow.restore(try JSONEncoder().encode(rows))
   #expect(restored == rows)
   #expect(restored.first?.id == .pinned)
@@ -433,4 +434,31 @@ import Testing
   }
   #expect(data.visibleFavorites.map(\.kind) == ["work", "person"])
   #expect(data.favorites.count == 3)
+}
+
+@Test func carouselAlwaysPrecedesEditableShelves() throws {
+  var banner = HomeRow(.featured)
+  banner.enabled = false
+  banner.limit = 1
+  let library = HomeRow(.libraryCards)
+  let recent = HomeRow(.recent)
+  let saved = try JSONEncoder().encode([library, banner, recent])
+  let editable = HomeRow.restore(saved)
+  #expect(!HomeRow.standard.contains { $0.id == .featured })
+  #expect(Array(HomeRow.displayed(editable).prefix(3)) == [HomeRow(.featured), library, recent])
+  #expect(HomeRow.displayed([recent, banner, library]) == [HomeRow(.featured), recent, library])
+  #expect(HomeRow.displayed([]) == [HomeRow(.featured)])
+}
+
+@Test func playlistOrderControlsRespectEdgesAndPreserveCover() {
+  var list = Playlist.new(["a", "b", "c"])
+  list.coverID = "a"
+  list.shift("a", by: -1)
+  list.shift("c", by: 1)
+  list.shift("missing", by: 1)
+  #expect(list.items == ["a", "b", "c"])
+  list.shift("b", by: -1)
+  list.shift("a", by: 1)
+  #expect(list.items == ["b", "c", "a"])
+  #expect(list.coverID == "a")
 }

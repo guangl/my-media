@@ -2,104 +2,59 @@ import SwiftUI
 
 extension PlayerScreen {
   var options: some View {
-    NavigationStack {
+    VStack(spacing: 0) {
+      HStack {
+        Text("播放设置").font(.title2.bold())
+        Spacer()
+        Button("完成") { settings = false }.buttonStyle(.plain)
+          .foregroundStyle(Cinema.accent).keyboardShortcut(.cancelAction)
+      }.padding(20)
+      Divider()
       Form {
+        preferences
         if let info = player.info {
-          Section("逐帧查看") {
-            HStack {
-              Button("上一帧") {
-                player.step(-1)
-                settings = false
-              }
-              Button("下一帧") {
-                player.step(1)
-                settings = false
-              }
-            }.buttonStyle(.borderless)
-          }
-          segmentOptions
-          Section("当前播放") {
-            Text(clip.display)
-            Text(clip.technical)
-            Text("剩余 " + clockText(info.duration - player.current))
-            if !player.paused {
-              Text(
-                "预计结束 "
-                  + Date().addingTimeInterval((info.duration - player.current) / player.actualSpeed)
-                  .formatted(date: .omitted, time: .shortened))
-            }
-            if queue.count > 1 {
-              Menu("选集") {
-                ForEach(queue, id: \.id) { row in
-                  Button(row.display) {
-                    settings = false
-                    select(row)
-                  }
-                }
-              }
-            }
-          }
-          diagnostics(info)
-          #if os(macOS)
-            if player.engine == "mpv" { LocalOutputControls(player: player) }
-          #endif
-          PictureControls(settings: $picture, player: player)
+          mediaOptions(info)
           CaptionControls(model: player)
           if player.offline == nil { CaptionJobs(client: client, clip: clip).id(clip.id) }
         }
-        preferences
-      }.formStyle(.grouped)
-        .navigationTitle("播放设置").toolbar { Button("完成") { settings = false } }
-    }.frame(minWidth: 300, minHeight: 360)
+      }.formStyle(.grouped).scrollContentBackground(.hidden)
+    }.background(Cinema.background).tint(Cinema.accent).preferredColorScheme(.dark)
+      #if os(macOS)
+        .frame(width: 440, height: 440)
+      #endif
   }
 
   private var preferences: some View {
-    Section("播放偏好") {
-      Toggle("强制软件解码（下次直放生效）", isOn: $forceSoftwareDecode)
-      if forceSoftwareDecode { Text("软件解码使用更多电量，动态 HDR 可能回退到基础画面。").font(.caption) }
-      Slider(value: $volume, in: 0...1) { Text("音量") }
-      #if os(macOS)
-        NavigationLink("自定义快捷键") { shortcutEditor }
-      #endif
-      Picker("片尾操作", selection: $repeatMode) {
+    Section {
+      HStack {
+        Label("播放速度", systemImage: "speedometer")
+        Spacer()
+        speedMenu.fixedSize()
+      }
+      Picker(selection: $repeatMode) {
         Text("连续播放").tag("next")
         Text("播完暂停").tag("stop")
         Text("单集循环").tag("one")
         Text("列表循环").tag("loop")
         Text("随机播放").tag("shuffle")
+      } label: {
+        Label("片尾操作", systemImage: "play.rectangle.on.rectangle")
       }
-      Menu(sleep.map { "暂停于 " + $0.formatted(date: .omitted, time: .shortened) } ?? "定时暂停") {
-        ForEach([15, 30, 45, 60], id: \.self) { minutes in
-          Button("\(minutes) 分钟") { sleep = Date().addingTimeInterval(Double(minutes * 60)) }
-        }
-        Button("取消定时") { sleep = nil }
-      }
-      Stepper("缓存目标 \(limit) MiB", value: $limit, in: 32...1024, step: 32)
-      if player.engine == "mpv" {
-        Picker("缓存策略", selection: $cache) {
-          Text("内存").tag("memory")
-          Text("磁盘").tag("disk")
-          Text("混合").tag("hybrid")
-        }
-      }
-      Text("退出播放时自动释放缓冲，下载的副本会保留。").font(.caption)
-      Button("清空播放缓冲并重新加载") {
-        player.resetBuffer(limit: limit, cache: cache)
-        settings = false
+      HStack {
+        Label("定时暂停", systemImage: "timer")
+        Spacer()
+        Menu(sleep?.formatted(date: .omitted, time: .shortened) ?? "关闭") {
+          ForEach([15, 30, 45, 60], id: \.self) { minutes in
+            Button("\(minutes) 分钟") { sleep = Date().addingTimeInterval(Double(minutes * 60)) }
+          }
+          if sleep != nil { Button("取消定时") { sleep = nil } }
+        }.fixedSize()
       }
     }
   }
 
-  private func diagnostics(_ info: SessionInfo) -> some View {
-    Section("播放信息") {
-      Text(transportLabel(info))
-      Text("引擎　" + (player.engine == "mpv" ? "libmpv" : "AVPlayer"))
-      Text(
-        String(format: "原片 %.1f Mbps · 传输 %.1f Mbps", info.bitrate / 1e6, player.throughput / 1e6))
-      Text(String(format: "协商耗时 %.0f 毫秒 · 已缓冲 %.1f 秒", player.latency, player.buffer))
-      PlaybackMetrics(player: player, info: info)
-      PlaybackDiagnostics(player: player, info: info)
-      trackPicker(info, "audio", "音轨", "aid").disabled(player.switchingAudio)
+  @ViewBuilder private func mediaOptions(_ info: SessionInfo) -> some View {
+    Section {
       if !info.discTitles.isEmpty && player.offline == nil {
         Picker("原盘标题", selection: Binding(get: { info.discTitle }, set: player.switchTitle)) {
           Text("主片").tag("")
@@ -119,8 +74,9 @@ extension PlayerScreen {
       if info.hasSubtitles {
         trackPicker(info, "subtitle", "字幕", "sid")
       }
-      timingControls(info)
-      ForEach(info.tracks.indices, id: \.self) { index in Text(info.tracks[index]).font(.caption) }
+      if player.engine == "mpv" || info.hasSubtitles || player.importedCaptions != nil {
+        DisclosureGroup("声音与字幕同步") { timingControls(info) }
+      }
     }
   }
   @ViewBuilder private func timingControls(_ info: SessionInfo) -> some View {
@@ -138,6 +94,11 @@ extension PlayerScreen {
         model.resetTiming()
       }
     }
+  }
+
+  private func subtitleTitle(_ row: String, index: Int) -> String {
+    let language = TrackPreferences.language(row) ?? "字幕"
+    return "\(language) · \(index + 1)"
   }
 
   func trackPicker(_ info: SessionInfo, _ type: String, _ title: String, _ key: String)
@@ -165,7 +126,7 @@ extension PlayerScreen {
         }
       }
       ForEach(rows.indices, id: \.self) { index in
-        Text("\(index+1) · " + rows[index]).tag(String(index + 1))
+        Text(subtitleTitle(rows[index], index: index)).tag(String(index + 1))
           .disabled(
             key == "sid" && player.engine == "apple" && !SubtitleWindow.supports(rows[index]))
       }
@@ -299,55 +260,6 @@ struct PlaybackPoint {
   var end = 0.0
 }
 
-struct SegmentLoop {
-  private(set) var start: Double?
-  private(set) var end: Double?
-
-  mutating func begin(_ seconds: Double) {
-    guard seconds.isFinite, seconds >= 0 else { return }
-    start = seconds
-    end = nil
-  }
-
-  mutating func finish(_ seconds: Double) {
-    guard let start, seconds.isFinite, seconds >= start + 0.5 else { return }
-    end = seconds
-  }
-
-  func rewind(at position: Double, ended: Bool) -> Double? {
-    guard let end, ended || position >= end else { return nil }
-    return start
-  }
-}
-
-extension PlayerScreen {
-  var segmentOptions: some View {
-    Section("片段循环") {
-      let model = player
-      HStack {
-        Button("设为 A 点") { model.loop.begin(model.current) }
-        Button("设为 B 点") {
-          model.loop.finish(model.current)
-          model.endPreload()
-          if let start = model.loop.start { model.seek(start) }
-        }.disabled(model.loop.start.map { model.current < $0 + 0.5 } ?? true)
-        Button("清除") { model.loop = SegmentLoop() }.disabled(model.loop.start == nil)
-      }.buttonStyle(.borderless)
-      if let start = model.loop.start {
-        Text("A " + clockText(start) + "　B " + (model.loop.end.map(clockText) ?? "待设置"))
-          .monospacedDigit()
-      }
-    }
-  }
-}
-
 extension PlayerModel {
-  func seekToPoint(_ mark: PlaybackPoint) {
-    loop = SegmentLoop()
-    if mark.end > mark.start {
-      loop.begin(mark.start)
-      loop.finish(mark.end)
-    }
-    seek(mark.start)
-  }
+  func seekToPoint(_ mark: PlaybackPoint) { seek(mark.start) }
 }

@@ -18,7 +18,8 @@ let package = Package(
         "PlayerBridge",
         .product(name: "Connect", package: "connect-swift"),
         .product(name: "SwiftProtobuf", package: "swift-protobuf"),
-      ]),
+      ],
+      linkerSettings: [.linkedFramework("AVKit", .when(platforms: [.macOS]))]),
     .executableTarget(name: "MyMedia", dependencies: ["MyMediaKit"]),
     .testTarget(name: "MyMediaKitTests", dependencies: ["MyMediaKit"]),
   ])

@@ -1,5 +1,9 @@
 import SwiftUI
 
+#if os(macOS)
+  import AppKit
+#endif
+
 enum SkipRule: String, CaseIterable {
   case first = "首集保留"
   case automatic = "自动跳过"
@@ -15,6 +19,10 @@ enum ViewingPage: String, CaseIterable, Identifiable {
   case devices = "设备与连接"
   case controls = "操作与快捷键"
   var id: Self { self }
+  func matches(_ query: String) -> Bool {
+    let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+    return term.isEmpty || rawValue.localizedCaseInsensitiveContains(term)
+  }
   var icon: String {
     switch self {
     case .theme: "paintpalette"
@@ -27,10 +35,44 @@ enum ViewingPage: String, CaseIterable, Identifiable {
   }
 }
 
+#if os(macOS)
+  private struct SettingsBackdrop: NSViewRepresentable {
+    let close: () -> Void
+    final class Backdrop: NSView {
+      var close: (() -> Void)?
+      override func mouseDown(with event: NSEvent) { close?() }
+    }
+    func makeNSView(context: Context) -> Backdrop { Backdrop() }
+    func updateNSView(_ view: Backdrop, context: Context) { view.close = close }
+  }
+
+  struct SettingsOverlay: View {
+    let client: PlaybackClient
+    let close: () -> Void
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+      ZStack {
+        SettingsBackdrop(close: close).background(.black.opacity(0.32))
+          .ignoresSafeArea().accessibilityHidden(true)
+        ViewingSettings(client: client)
+          .frame(maxWidth: 750, maxHeight: 612)
+          .background(Cinema.surface(scheme))
+          .clipShape(.rect(cornerRadius: 18))
+          .contentShape(.rect)
+          .shadow(color: .black.opacity(0.24), radius: 24, y: 8)
+          .padding(16)
+          .accessibilityAddTraits(.isModal)
+          .accessibilityAction(.escape, close)
+      }
+      .onExitCommand(perform: close)
+    }
+  }
+#endif
+
 struct ViewingSettings: View {
   let client: PlaybackClient
   @Environment(\.colorScheme) private var scheme
-  @Environment(\.dismiss) private var dismiss
   @Environment(\.themeStore) private var theme
   @State var page = ViewingPage.playback
   @State private var search = ""
@@ -40,6 +82,7 @@ struct ViewingSettings: View {
   @State private var rows = HomeRow.standard
   @AppStorage("completePercent") private var percent = 90
   @AppStorage("resumeBack") private var back = 0
+  @AppStorage("removeWatchedDownloads") private var automaticRemoval = false
   @AppStorage("autoNext") private var autoNext = true
   @AppStorage("defaultRate") private var rate = 1.0
   @AppStorage("holdRate") private var hold = 2.0
@@ -58,10 +101,10 @@ struct ViewingSettings: View {
       #if os(macOS)
         .onAppear { rows = HomeRow.restore(UserDefaults.standard.data(forKey: key) ?? Data()) }
         .sheet(isPresented: $editingHome) {
-          HomeLayout(rows: $rows, playlists: ShelfStore.shared(client).data.playlists)
-            .onChange(of: rows) {
-              UserDefaults.standard.set(try? JSONEncoder().encode(rows), forKey: key)
-            }
+          HomeLayout(rows: $rows)
+          .onChange(of: rows) {
+            UserDefaults.standard.set(try? JSONEncoder().encode(rows), forKey: key)
+          }
         }
       #endif
       .sheet(isPresented: $editingTheme) { if let theme { ThemeEditor(store: theme) } }
@@ -74,38 +117,49 @@ struct ViewingSettings: View {
 
   @ViewBuilder private var pages: some View {
     #if os(macOS)
-      NavigationSplitView {
+      HStack(spacing: 0) {
         ScrollView {
           VStack(alignment: .leading, spacing: 4) {
             Text("设置").foregroundStyle(sidebarInk).font(.title.bold()).padding(.horizontal, 10)
               .padding(.top, 16)
+            HStack(spacing: 6) {
+              Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+              TextField("搜索设置分类", text: $search)
+                .textFieldStyle(.plain).focusEffectDisabled()
+            }
+            .padding(.horizontal, 9).frame(height: 30)
+            .background(.primary.opacity(0.06), in: .rect(cornerRadius: 8))
+            .padding(.horizontal, 8).padding(.vertical, 6)
+            if !ViewingPage.allCases.contains(where: { $0.matches(search) }) {
+              Text("没有匹配的设置分类").foregroundStyle(.secondary).padding(8)
+            }
             group("界面", [.theme, .home])
             group("观看", [.playback, .tracks])
             group("设备", [.devices, .controls])
           }.padding(.horizontal, 10)
-        }.navigationSplitViewColumnWidth(200)
+        }.frame(width: 200)
           .background(scheme == .dark ? Color(white: 0.10) : Color(white: 0.94))
-          .safeAreaInset(edge: .bottom) {
-            Button("返回 MyMedia", systemImage: "chevron.left") { dismiss() }
-              .buttonStyle(.plain).foregroundStyle(sidebarInk).keyboardShortcut(.cancelAction)
-              .padding()
+        Divider()
+        Group {
+          if page == .theme, let theme {
+            ThemeEditor(store: theme, embedded: true)
+          } else {
+            NavigationStack {
+              Form {
+                switch page {
+                case .playback: playback
+                case .tracks: tracks
+                case .controls: controls
+                case .home:
+                  homeButton
+                  library
+                case .theme: Text("外观设置暂不可用")
+                case .devices: ConnectionView(embedded: true)
+                }
+              }.formStyle(.grouped)
+            }.id(page)
           }
-      } detail: {
-        NavigationStack {
-          Form {
-            switch page {
-            case .playback: playback
-            case .tracks: tracks
-            case .controls: controls
-            case .home:
-              homeButton
-              library
-            case .theme: themeButton
-            case .devices: devices
-            }
-          }.formStyle(.grouped).navigationTitle(page.rawValue)
-            .searchable(text: $search, prompt: "搜索设置分类")
-        }.id(page)
+        }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
       }
     #else
       List {
@@ -130,9 +184,7 @@ struct ViewingSettings: View {
   }
 
   @ViewBuilder private func group(_ title: String, _ pages: [ViewingPage]) -> some View {
-    let matches = pages.filter {
-      search.isEmpty || $0.rawValue.localizedCaseInsensitiveContains(search)
-    }
+    let matches = pages.filter { $0.matches(search) }
     if !matches.isEmpty {
       Text(title).font(.caption.bold()).foregroundStyle(sidebarInk.opacity(0.65)).padding(
         .leading, 10
@@ -180,21 +232,11 @@ struct ViewingSettings: View {
   }
 
   @ViewBuilder private var library: some View {
-    if let theme {
-      Picker(
-        "默认布局",
-        selection: Binding(
-          get: { theme.settings.layout },
-          set: { value in
-            var settings = theme.settings
-            settings.layout = value
-            theme.save(settings, enabled: theme.enabled)
-          })
-      ) {
-        ForEach(["网格", "列表", "详情"], id: \.self) { Text($0) }
-      }
-    }
-    Button("媒体资料缓存", systemImage: "internaldrive") { cached = true }
+    Button {
+      cached = true
+    } label: {
+      row("媒体资料缓存", "internaldrive", "")
+    }.buttonStyle(.plain)
   }
 
   @ViewBuilder private var devices: some View {
@@ -220,9 +262,16 @@ struct ViewingSettings: View {
 
   @ViewBuilder private var playback: some View {
     Section("观看进度") {
-      Stepper(back == 0 ? "续播回退 · 关闭" : "续播回退 \(back) 秒", value: $back, in: 0...120)
+      Stepper(back == 0 ? "继续播放时不回退" : "继续播放时回退 \(back) 秒", value: $back, in: 0...120)
       Toggle("自动播放下一集", isOn: $autoNext)
       Stepper("看完 \(percent)% 标记已看", value: $percent, in: 50...100)
+    }
+    Section {
+      Toggle("看完后自动移除本地副本", isOn: $automaticRemoval)
+    } header: {
+      Text("下载")
+    } footer: {
+      Text("仅移除此设备上已看完的下载，保留服务器原片。")
     }
     Section("片头与片尾") {
       Picker("片头", selection: $intro) {
@@ -231,7 +280,7 @@ struct ViewingSettings: View {
       Picker("片尾", selection: $ending) {
         ForEach(SkipRule.allCases, id: \.self) { Text($0.rawValue).tag($0) }
       }
-      Text("仅对有时间标记的影片生效。首集保留时，每季第一集可手动跳过。").font(.caption).foregroundStyle(.secondary)
+      Text("仅对有时间标记的影片生效。「首集保留」表示每季第 1 集手动跳过，后续集自动跳过。").font(.caption).foregroundStyle(.secondary)
     }
     Section("播放控制") {
       ratePicker("默认倍速", $rate)
@@ -261,7 +310,7 @@ struct ViewingSettings: View {
     Stepper("双击快进与快退 \(seek) 秒", value: $seek, in: 1...120)
     ratePicker("长按倍速", $hold)
     #if os(macOS)
-      NavigationLink("自定义快捷键") { ShortcutSettings() }
+      ShortcutSettings().fields
     #endif
   }
 }

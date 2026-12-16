@@ -124,68 +124,50 @@ struct DownloadSelection: View {
   var body: some View {
     let preferred = choices.first { $0.id == version } ?? clip
     let chosen = selection(for: scope, preferred: preferred, custom: selected)
-    NavigationStack {
-      List {
-        Section {
-          Picker("范围", selection: $scope) {
-            Text(clip.episode.isEmpty ? "当前电影" : "当前集").tag(Scope.current)
-            if !clip.episode.isEmpty && !episodes.isEmpty {
-              Text("整季").tag(Scope.season)
-              Text("整部作品").tag(Scope.series)
-            }
-            if rows.count > 1 { Text("自选文件").tag(Scope.custom) }
-          }
-          if scope != .custom {
-            Picker(scope == .current ? "版本" : "当前集版本", selection: $version) {
-              ForEach(choices, id: \.id) { row in
-                Text(URL(fileURLWithPath: row.path).lastPathComponent).tag(row.id)
+    Group {
+      #if os(macOS)
+        desktopSelection(preferred, chosen: chosen)
+      #else
+        NavigationStack {
+          List {
+            Section {
+              scopePicker
+              if scope != .custom { versionPicker }
+            } header: {
+              Text(clip.display)
+            } footer: {
+              Text("自动附带可用字幕、海报和作品资料")
+              if scope == .season || scope == .series {
+                Text("其他集各选一个可播放的原文件，可用自选文件逐项调整。")
               }
             }
-          }
-        } header: {
-          Text(clip.display)
-        } footer: {
-          Text("自动附带可用字幕、海报和作品资料")
-          if scope == .season || scope == .series {
-            Text("其他集各选一个可播放的原文件，可用自选文件逐项调整。")
-          }
-        }
-        if scope == .custom {
-          ForEach(rows, id: \.id) { item in
-            Button {
-              if !selected.insert(item.id).inserted { selected.remove(item.id) }
-            } label: {
-              Label(
-                URL(fileURLWithPath: item.path).lastPathComponent,
-                systemImage: selected.contains(item.id) ? "checkmark.circle.fill" : "circle")
+            if scope == .custom {
+              customRows
+            }
+            Section {
+              LabeledContent("已选择", value: "\(chosen.count) 个视频")
+              if chosen.count == 1, let file = files.first(where: { $0.id == chosen.first?.id }) {
+                Text(file.summary).font(.caption).foregroundStyle(.secondary)
+              }
+              storage
             }
           }
-        }
-        Section {
-          LabeledContent("已选择", value: "\(chosen.count) 个视频")
-          if chosen.count == 1, let file = files.first(where: { $0.id == chosen.first?.id }) {
-            Text(file.summary).font(.caption).foregroundStyle(.secondary)
+          .navigationTitle("下载到" + Versions.device)
+          .toolbar {
+            ToolbarItem(placement: .cancellationAction) {
+              Button("关闭", systemImage: "xmark") { dismiss() }
+            }
           }
-          if let bytes = DownloadStore.shared?.available {
-            LabeledContent(
-              "本机可用", value: ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file))
+          .safeAreaInset(edge: .bottom) {
+            Button {
+              dismiss()
+              submit(chosen)
+            } label: {
+              Text("开始下载").font(.headline).frame(maxWidth: .infinity, minHeight: 40)
+            }.buttonStyle(.borderedProminent).disabled(chosen.isEmpty).padding()
           }
         }
-      }
-      .navigationTitle("下载到" + Versions.device)
-      .toolbar {
-        ToolbarItem(placement: .cancellationAction) {
-          Button("关闭", systemImage: "xmark") { dismiss() }
-        }
-      }
-      .safeAreaInset(edge: .bottom) {
-        Button {
-          dismiss()
-          submit(chosen)
-        } label: {
-          Text("开始下载").font(.headline).frame(maxWidth: .infinity, minHeight: 40)
-        }.buttonStyle(.borderedProminent).disabled(chosen.isEmpty).padding()
-      }
+      #endif
     }
     .onChange(of: scope) { old, new in
       if new == .custom {
@@ -193,11 +175,134 @@ struct DownloadSelection: View {
       }
     }
     .task { await readVersions() }
-    .frame(minWidth: 300, minHeight: 360)
     #if os(iOS)
+      .frame(minWidth: 300, minHeight: 360)
       .presentationDetents([.medium, .large])
     #endif
   }
+  #if os(macOS)
+    private func desktopSelection(_ preferred: Clip, chosen: [Clip]) -> some View {
+      let episodic = !clip.episode.isEmpty
+      let seasons = Set(rows.map(\.season))
+      let distinctEpisodes = Self.versions(rows, preferred: preferred).count
+      let file = files.first { $0.id == preferred.id }
+      return VStack(alignment: .leading, spacing: 20) {
+        HStack(alignment: .top, spacing: 18) {
+          if let client {
+            PosterCover(client: client, clip: clip).frame(width: 86)
+          }
+          VStack(alignment: .leading, spacing: 8) {
+            Label("下载到 Mac", systemImage: "arrow.down.circle").font(.subheadline.weight(.medium))
+              .foregroundStyle(.secondary)
+            Text(clip.series.isEmpty ? clip.title : clip.series)
+              .font(.title2.bold()).lineLimit(3).fixedSize(horizontal: false, vertical: true)
+            if episodic {
+              Text(episodeName(clip)).font(.body.weight(.medium))
+            }
+            if let file, scope == .current {
+              Text(file.summary).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
+            }
+          }.frame(maxWidth: .infinity, alignment: .leading)
+        }
+        if rows.count > 1 {
+          VStack(alignment: .leading, spacing: 9) {
+            Text("下载范围").font(.headline)
+            Picker("下载范围", selection: $scope) {
+              Text(episodic ? "当前集" : "当前电影").tag(Scope.current)
+              if episodic && distinctEpisodes > 1 {
+                Text("本季").tag(Scope.season)
+                if seasons.count > 1 { Text("全剧").tag(Scope.series) }
+              }
+              Text("自选").tag(Scope.custom)
+            }.labelsHidden().pickerStyle(.segmented).controlSize(.large)
+            if scope == .custom {
+              ScrollView {
+                LazyVStack(spacing: 0) {
+                  ForEach(rows, id: \.id) { item in
+                    Toggle(
+                      isOn: Binding(
+                        get: { selected.contains(item.id) },
+                        set: { enabled in
+                          if enabled { selected.insert(item.id) } else { selected.remove(item.id) }
+                        })
+                    ) {
+                      HStack {
+                        if !item.episode.isEmpty { Text(episodeName(item)).fixedSize() }
+                        Text(URL(fileURLWithPath: item.path).lastPathComponent)
+                          .lineLimit(1).truncationMode(.middle).foregroundStyle(.secondary)
+                        Spacer(minLength: 0)
+                      }
+                    }.toggleStyle(.checkbox).padding(.vertical, 8)
+                  }
+                }.padding(.horizontal, 10)
+              }.frame(height: min(165, CGFloat(rows.count) * 36))
+                .background(.primary.opacity(0.045), in: .rect(cornerRadius: 10))
+            } else if choices.count > 1 {
+              versionPicker
+            }
+          }
+        }
+        VStack(alignment: .leading, spacing: 7) {
+          HStack {
+            Text("已选 \(chosen.count) 项").font(.headline)
+            Spacer()
+            storage.fixedSize().foregroundStyle(.secondary)
+          }
+          Text("自动附带可用的字幕、海报和作品资料。").font(.subheadline).foregroundStyle(.secondary)
+        }
+        HStack(spacing: 12) {
+          Button("取消") { dismiss() }.keyboardShortcut(.cancelAction)
+          Button {
+            dismiss()
+            submit(chosen)
+          } label: {
+            Label("开始下载", systemImage: "arrow.down.circle.fill").font(.headline).frame(
+              maxWidth: .infinity)
+          }.buttonStyle(.borderedProminent).disabled(chosen.isEmpty)
+        }.controlSize(.extraLarge)
+      }.padding(24).frame(width: 470).fixedSize(horizontal: false, vertical: true).mediaPanelTheme()
+    }
+
+    private func episodeName(_ item: Clip) -> String {
+      item.season.isEmpty ? "第 \(item.episode) 集" : "第 \(item.season) 季 · 第 \(item.episode) 集"
+    }
+  #endif
+
+  private var scopePicker: some View {
+    Picker("范围", selection: $scope) {
+      Text(clip.episode.isEmpty ? "当前电影" : "当前集").tag(Scope.current)
+      if !clip.episode.isEmpty && !episodes.isEmpty {
+        Text("整季").tag(Scope.season)
+        Text("整部作品").tag(Scope.series)
+      }
+      if rows.count > 1 { Text("自选文件").tag(Scope.custom) }
+    }
+  }
+  private var versionPicker: some View {
+    Picker(scope == .current ? "版本" : "当前集版本", selection: $version) {
+      ForEach(choices, id: \.id) { row in
+        Text(URL(fileURLWithPath: row.path).lastPathComponent).tag(row.id)
+      }
+    }
+  }
+  private var customRows: some View {
+    ForEach(rows, id: \.id) { item in
+      Button {
+        if !selected.insert(item.id).inserted { selected.remove(item.id) }
+      } label: {
+        Label(
+          URL(fileURLWithPath: item.path).lastPathComponent,
+          systemImage: selected.contains(item.id) ? "checkmark.circle.fill" : "circle")
+      }
+    }
+  }
+  @ViewBuilder private var storage: some View {
+    if let bytes = DownloadStore.shared?.available {
+      LabeledContent(
+        "本机可用", value: ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file))
+    }
+  }
+
 }
 
 struct DownloadsView: View {
@@ -208,90 +313,256 @@ struct DownloadsView: View {
   @State private var search = ""
   @State private var offset = 0
   @State private var more = false
+  @State private var batchCopy: OfflineCopy?
   @State private var removing: OfflineCopy?
   @Environment(\.dismiss) private var dismiss
-  @AppStorage("removeWatchedDownloads") private var automatic = false
 
   var body: some View {
     NavigationStack {
-      List {
-        Section {
-          if let free = store.available {
-            Text("本机可用 " + ByteCountFormatter.string(fromByteCount: free, countStyle: .file))
-          }
-          Toggle("看完后自动移除本地副本", isOn: $automatic)
-          if !store.message.isEmpty { Text(store.message).foregroundStyle(.secondary) }
-        }
-        if rows.isEmpty { Text("没有匹配的下载").foregroundStyle(.secondary) }
-        ForEach(rows, id: \.key) { row in
-          VStack(alignment: .leading, spacing: 8) {
-            if let file = store.localFile(row), let clip = row.clip {
-              NavigationLink {
-                PlayerScreen(
-                  client: client, clip: clip,
-                  episodes: queue(for: clip, from: rows), mode: "auto", exactVersion: true)
-              } label: {
-                HStack {
-                  if let data = row.poster,
-                    let image = CGImageSourceCreateWithData(data as CFData, nil),
-                    let poster = CGImageSourceCreateImageAtIndex(image, 0, nil)
-                  {
-                    Image(decorative: poster, scale: 1).resizable().scaledToFit().frame(
-                      width: 64, height: 80)
+      Group {
+        #if os(macOS)
+          desktop
+        #else
+          List {
+
+            if !store.message.isEmpty { Text(store.message).foregroundStyle(.secondary) }
+            ForEach(rows, id: \.key) { row in
+              VStack(alignment: .leading, spacing: 8) {
+                if let file = store.localFile(row), let clip = row.clip {
+                  NavigationLink {
+                    PlayerScreen(
+                      client: client, clip: clip,
+                      episodes: queue(for: clip, from: rows), mode: "auto", exactVersion: true)
+                  } label: {
+                    HStack {
+                      if let data = row.poster,
+                        let image = CGImageSourceCreateWithData(data as CFData, nil),
+                        let poster = CGImageSourceCreateImageAtIndex(image, 0, nil)
+                      {
+                        Image(decorative: poster, scale: 1).resizable().scaledToFit().frame(
+                          width: 64, height: 80)
+                      }
+                      VStack(alignment: .leading) {
+                        Text(row.title)
+                        Text(row.watched ? "已看" : "本地播放 · " + clockText(row.position)).font(
+                          .caption)
+                        Text(clip.summary).lineLimit(2).font(.caption)
+                      }
+                    }.id(file)
                   }
-                  VStack(alignment: .leading) {
-                    Text(row.title)
-                    Text(row.watched ? "已看" : "本地播放 · " + clockText(row.position)).font(.caption)
-                    Text(clip.summary).lineLimit(2).font(.caption)
+                } else {
+                  HStack {
+                    Text(row.title).font(.headline).lineLimit(2)
+                    Spacer()
+                    if row.size > 0 {
+                      Text(
+                        (Double(row.received) / Double(row.size)).formatted(
+                          .percent.precision(.fractionLength(0)))
+                      )
+                      .monospacedDigit().foregroundStyle(.secondary)
+                    }
                   }
-                }.id(file)
-              }
-            } else {
-              Text(row.title)
-              if row.size > 0 { ProgressView(value: Double(row.received), total: Double(row.size)) }
-              if !row.problem.isEmpty {
-                Text(row.problem).font(.caption).foregroundStyle(.secondary)
-              }
+                  if row.size > 0 {
+                    ProgressView(value: Double(row.received), total: Double(row.size))
+                  }
+                  if !row.problem.isEmpty {
+                    Text(row.problem).font(.caption).foregroundStyle(.secondary)
+                  }
+                }
+
+                if let clip = row.clip, store.localFile(row) != nil {
+                  OfflineMarkButton(client: client, clip: clip, copy: row)
+                }
+                controls(row)
+              }.padding(.vertical, 8).help(
+                row.clip.map { URL(fileURLWithPath: $0.path).lastPathComponent } ?? row.title)
             }
-            if let clip = row.clip {
-              Text(URL(fileURLWithPath: clip.path).lastPathComponent).font(.caption)
-            }
-            if let clip = row.clip, store.localFile(row) != nil {
-              OfflineMarkButton(client: client, clip: clip, copy: row)
-            }
-            controls(row)
+            if offset > 0 { Button("上一页") { offset -= 50 } }
+            if more { Button("下一页") { offset += 50 } }
+          }
+          .navigationTitle("下载")
+          .searchable(text: $search, prompt: "搜索本机副本")
+          .toolbar { if !embedded { Button("完成") { dismiss() } } }
+        #endif
+      }
+      .overlay {
+        if rows.isEmpty && store.message.isEmpty {
+          if search.isEmpty {
+            ContentUnavailableView(
+              "暂无下载", systemImage: "arrow.down.circle",
+              description: Text("在影片详情页点下载，即可在这里离线观看。"))
+          } else {
+            ContentUnavailableView.search(text: search)
           }
         }
-        if offset > 0 { Button("上一页") { offset -= 50 } }
-        if more { Button("下一页") { offset += 50 } }
-      }.navigationTitle("下载")
-        .searchable(text: $search, prompt: "搜索本机副本")
-        .toolbar { if !embedded { Button("完成") { dismiss() } } }
-        .onChange(of: search) { offset = 0 }
-        .task(id: [search, String(offset), String(store.revision)]) {
-          do {
-            let page = try store.rows(
-              client.address, search: search, offset: offset, lookAhead: true)
-            let result = Self.visiblePage(page, at: offset)
-            if result.offset != offset {
-              offset = result.offset
-              return
-            }
-            rows = result.rows
-            more = result.more
-          } catch {
-            store.message = "无法读取本机下载"
+      }
+      .onChange(of: search) { offset = 0 }
+      .task(id: [search, String(offset), String(store.revision)]) {
+        do {
+          let page = try store.rows(
+            client.address, search: search, offset: offset, lookAhead: true)
+          let result = Self.visiblePage(page, at: offset)
+          if result.offset != offset {
+            offset = result.offset
+            return
           }
+          rows = result.rows
+          more = result.more
+        } catch {
+          store.message = "无法读取本机下载"
         }
-        .confirmationDialog(
-          "只移除本机文件，NAS 原片保持不变。",
-          isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
-          presenting: removing
-        ) { row in
-          Button("移除本地副本", role: .destructive) { removeCopy(row) }
-        }
-    }.frame(minWidth: 300, minHeight: 400)
+      }
+      .confirmationDialog(
+        "只移除本机文件，NAS 原片保持不变。",
+        isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
+        presenting: removing
+      ) { row in
+        Button("移除本地副本", role: .destructive) { removeCopy(row) }
+      }
+    }
+    #if os(macOS)
+      .frame(width: embedded ? nil : 540, height: embedded ? nil : 420)
+      .mediaPanelTheme()
+    #else
+      .frame(minWidth: 300, minHeight: 400)
+    #endif
   }
+
+  #if os(macOS)
+    @ViewBuilder private var desktop: some View {
+      if embedded {
+        downloadContent.navigationTitle("下载")
+          .searchable(text: $search, placement: .toolbar, prompt: "搜索下载")
+      } else {
+        VStack(spacing: 0) {
+          HStack(spacing: 12) {
+            Button("关闭", systemImage: "xmark") { dismiss() }.labelStyle(.iconOnly)
+              .buttonStyle(.plain).keyboardShortcut(.cancelAction).help("关闭")
+            Text("下载").font(.title2.bold())
+            Spacer()
+            HStack {
+              Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+              TextField("搜索下载", text: $search).textFieldStyle(.plain)
+            }.padding(8).frame(width: 180).background(
+              .primary.opacity(0.06), in: .rect(cornerRadius: 8))
+          }.padding(16)
+          Divider()
+          downloadContent
+        }
+      }
+    }
+
+    private var downloadContent: some View {
+      let available = rows.filter { $0.clip != nil && store.localFile($0) != nil }
+      let keys = Set(available.map(\.key))
+      let pending = rows.filter { !keys.contains($0.key) }
+      return ScrollView {
+        LazyVStack(alignment: .leading, spacing: 18) {
+          if !store.message.isEmpty { Text(store.message).foregroundStyle(.secondary) }
+          if !pending.isEmpty {
+            Text("下载任务").font(.title2.bold())
+            ForEach(pending, id: \.key) { row in
+              VStack(alignment: .leading, spacing: 9) {
+                HStack {
+                  Text(row.title).font(.headline).lineLimit(2)
+                  Spacer()
+                  if row.size > 0 {
+                    Text(
+                      (Double(row.received) / Double(row.size)).formatted(
+                        .percent.precision(.fractionLength(0)))
+                    )
+                    .monospacedDigit()
+                  }
+                }
+                if row.size > 0 {
+                  ProgressView(value: Double(row.received), total: Double(row.size))
+                }
+                if !row.problem.isEmpty {
+                  Text(row.problem).foregroundStyle(.secondary)
+                } else if !row.queued && store.active != row.key {
+                  Text(row.ready ? "本机文件不可用" : "已暂停").foregroundStyle(.secondary)
+                }
+                controls(row)
+              }.padding(16).background(.primary.opacity(0.05), in: .rect(cornerRadius: 14))
+            }
+          }
+          if !available.isEmpty {
+            Text("已下载").font(.title2.bold())
+            LazyVGrid(
+              columns: [
+                GridItem(.adaptive(minimum: embedded ? 158 : 145), spacing: 18, alignment: .top)
+              ], spacing: 22
+            ) {
+              ForEach(available, id: \.key) { row in
+                if let clip = row.clip { downloadTile(row, clip: clip) }
+              }
+            }
+          }
+          HStack {
+            if offset > 0 { Button("上一页") { offset -= 50 } }
+            Spacer()
+            if more { Button("下一页") { offset += 50 } }
+          }
+        }.padding(embedded ? 24 : 16)
+      }.frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func downloadTile(_ row: OfflineCopy, clip: Clip) -> some View {
+      VStack(alignment: .leading, spacing: 7) {
+        NavigationLink {
+          PlayerScreen(
+            client: client, clip: clip, episodes: queue(for: clip, from: rows), mode: "auto",
+            exactVersion: true)
+        } label: {
+          Rectangle().fill(.primary.opacity(0.06)).aspectRatio(2.0 / 3, contentMode: .fit)
+            .overlay {
+              if let data = row.poster,
+                let image = CGImageSourceCreateWithData(data as CFData, nil),
+                let poster = CGImageSourceCreateThumbnailAtIndex(
+                  image, 0,
+                  [
+                    kCGImageSourceCreateThumbnailFromImageAlways: true,
+                    kCGImageSourceThumbnailMaxPixelSize: 720,
+                  ] as CFDictionary)
+              {
+                Image(decorative: poster, scale: 1).resizable().scaledToFill()
+              } else {
+                Image(systemName: "film").font(.largeTitle).foregroundStyle(.secondary)
+              }
+            }.clipped()
+            .overlay(alignment: .bottomLeading) {
+              HStack(spacing: 6) {
+                Image(systemName: row.watched ? "checkmark" : "play.fill")
+                Text(row.watched ? "已看" : row.position > 0 ? clockText(row.position) : "播放")
+              }.font(.caption.bold()).foregroundStyle(.white).padding(.horizontal, 9).padding(
+                .vertical, 6
+              )
+              .background(.black.opacity(0.7), in: Capsule()).padding(9)
+            }.clipShape(.rect(cornerRadius: 12))
+        }.buttonStyle(.plain).accessibilityLabel("播放 " + row.title).help(row.title)
+        HStack(alignment: .top, spacing: 4) {
+          VStack(alignment: .leading, spacing: 4) {
+            Text(clip.series.isEmpty ? row.title : clip.series).font(.headline).lineLimit(2)
+            Text(row.downloadCaption).font(.subheadline).foregroundStyle(.secondary)
+          }.frame(maxWidth: .infinity, alignment: .leading)
+          Menu {
+            OfflineMarkButton(
+              client: client, clip: clip, copy: row, batchAction: { batchCopy = row })
+            Divider()
+            Button("移除本地副本", systemImage: "trash", role: .destructive) { removing = row }
+              .disabled(store.active == row.key)
+          } label: {
+            Label("更多操作", systemImage: "ellipsis.circle").labelStyle(.iconOnly)
+          }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("更多操作")
+        }
+      }.sheet(
+        isPresented: Binding(
+          get: { batchCopy?.key == row.key }, set: { if !$0 { batchCopy = nil } })
+      ) {
+        BatchMarks(client: client, clip: clip).mediaPanelTheme()
+      }
+    }
+  #endif
 
   struct Page {
     let rows: [OfflineCopy]
@@ -342,5 +613,14 @@ struct DownloadsView: View {
       Button(row.ready ? "移除" : "取消", role: .destructive) { removing = row }
         .disabled(store.active == row.key)
     }.buttonStyle(.borderless)
+  }
+}
+
+extension OfflineCopy {
+  var downloadCaption: String {
+    let bytes = ByteCountFormatter.string(fromByteCount: received, countStyle: .file)
+    guard let clip, !clip.episode.isEmpty, !clip.series.isEmpty else { return bytes }
+    let episode = clip.season.isEmpty ? "第 \(clip.episode) 集" : "S\(clip.season) E\(clip.episode)"
+    return episode + " · " + bytes
   }
 }

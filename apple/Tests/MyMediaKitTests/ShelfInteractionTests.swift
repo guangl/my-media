@@ -81,7 +81,10 @@
       store: store, rows: [HomeRow(.continuing)], clips: [clip.id: clip],
       dismissedID: clip.id)
     try await render(LeavingHome(home: home).environment(\.scenePhase, .inactive))
-    try await render(home.connectionPanel)
+    let deadline = ContinuousClock.now.advanced(by: .seconds(3))
+    while (dismissed.isEmpty || !store.data.continuing.isEmpty) && ContinuousClock.now < deadline {
+      try await Task.sleep(for: .milliseconds(25))
+    }
     #expect(dismissed == [clip.id])
     #expect(store.data.continuing.isEmpty)
   }
@@ -103,6 +106,7 @@
         CreditProfile(store: store, person: person, fetchPage: load, year: "2026", minRating: "7")
       })
     let request = try #require(calls.first)
+    #expect(calls.map(\.after) == ["", "next"])
     #expect(request.allLibraries && request.searchGroup == "person")
     #expect(request.query == person.name)
     #expect(
@@ -177,7 +181,8 @@
     #expect(await store.addToPlaylist(list, items: [first.id, second.id]) == "已加入「追番」")
     #expect(store.data.playlists.first?.items == [first.id, second.id])
     #expect(saves == 2)
-    let offline = ShelfStore(client: shelfEndpoint()) { _ in throw URLError(.notConnectedToInternet) }
+    let offline = ShelfStore(client: shelfEndpoint()) { _ in throw URLError(.notConnectedToInternet)
+    }
     #expect(await offline.addToPlaylist(list, items: [second.id]) == "已保存在本机，等待同步")
     #expect(offline.pending.count == 1)
   }
@@ -203,7 +208,7 @@
     try await render(PlaylistEditor(store: store, list: list, marked: selection))
     list.removeSelection(&selection, clips: &clips)
     #expect(list.items == [second.id] && clips == [second])
-    #expect(selection.isEmpty && list.coverID.isEmpty)
+    #expect(selection.isEmpty && list.coverID.isEmpty && list.currentID.isEmpty)
     #expect(store.data.playlists == response.playlists)
   }
 #endif

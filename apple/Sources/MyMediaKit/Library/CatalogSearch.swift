@@ -93,62 +93,63 @@ struct CatalogSearch: View {
     let term = search.trimmingCharacters(in: .whitespacesAndNewlines)
     let all = global && !term.isEmpty
     let filter = all ? $globalState : $lists.current.state
-    let query = phoneSearch && term.isEmpty
-      ? CatalogQuery.phoneLibrary(library, kind: selected.kind, rules: lists.current)
-      : CatalogQuery(
-      library: library, search: term, filter: filter.wrappedValue,
-      allLibraries: all, group: term.isEmpty ? "" : group,
-      rules: all ? CatalogRules() : lists.current)
-    HStack {
-      if !term.isEmpty {
-        Picker("搜索范围", selection: $global) {
-          Text("全部媒体库").tag(true)
-          Text("当前库").tag(false)
-        }
+    let query: CatalogQuery =
+      if term.isEmpty {
+        phoneSearch
+          ? .libraryWall(library, kind: selected.kind, rules: lists.current)
+          : .desktopLibrary(library, kind: selected.kind, rules: lists.current)
+      } else {
+        CatalogQuery(
+          library: library, search: term, filter: filter.wrappedValue,
+          allLibraries: all, group: group, rules: all ? CatalogRules() : lists.current)
       }
-      if !all && !term.isEmpty {
-        Picker("媒体库", selection: $library) {
-          ForEach(libraries, id: \.id) { lib in Text(lib.name).tag(lib.id) }
-        }
-      } else if term.isEmpty {
-        librarySelector
-      }
-      Spacer()
-      if !all {
-        #if os(macOS)
-          if lists.current != CatalogRules() {
-            CatalogSelection(rules: $lists.current, sortedByGroup: !query.group.isEmpty) {
-              refresh = UUID()
-            }
+    if !term.isEmpty || phoneSearch {
+      HStack {
+        if !term.isEmpty {
+          Picker("搜索范围", selection: $global) {
+            Text("全部媒体库").tag(true)
+            Text("当前库").tag(false)
           }
-        #endif
-        Button(
-          "筛选与智能列表",
-          systemImage: lists.current == CatalogRules()
-            ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill"
-        ) {
-          editing = true
-        }.labelStyle(.iconOnly)
-      }
-      Picker("状态", selection: filter) {
-        Text("全部状态").tag("")
-        if all || ["music", "novel", "comic"].contains(selected.kind) {
-          Text("已索引").tag("indexed")
         }
-        if all || !["music", "novel", "comic"].contains(selected.kind) {
-          Text("已匹配").tag("ready")
-          Text("待核对").tag("review")
+        if !all && !term.isEmpty {
+          Picker("媒体库", selection: $library) {
+            ForEach(libraries, id: \.id) { lib in Text(lib.name).tag(lib.id) }
+          }
+        } else if term.isEmpty {
+          librarySelector
         }
-        Text("暂不可用").tag("offline")
-        Text("缺失").tag("missing")
-        Text("异常").tag("error")
-      }
-    }.pickerStyle(.menu).labelsHidden().padding(.horizontal)
-      .onChange(of: storageKey, initial: true) { lists = LibraryLists.read(storageKey) }
-      .onChange(of: lists) { lists.write(storageKey) }
-      .sheet(
-        isPresented: $editing,
-        content: { CatalogFilters(lists: $lists) })
+        Spacer()
+        if !all {
+          #if os(macOS)
+            if lists.current != CatalogRules() {
+              CatalogSelection(rules: $lists.current, sortedByGroup: !query.group.isEmpty) {
+                refresh = UUID()
+              }
+            }
+          #endif
+          Button(
+            "筛选与智能列表",
+            systemImage: lists.current == CatalogRules()
+              ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill"
+          ) {
+            editing = true
+          }.labelStyle(.iconOnly)
+        }
+        Picker("状态", selection: filter) {
+          Text("全部状态").tag("")
+          if all || ["music", "novel", "comic"].contains(selected.kind) {
+            Text("已索引").tag("indexed")
+          }
+          if all || !["music", "novel", "comic"].contains(selected.kind) {
+            Text("已匹配").tag("ready")
+            Text("待核对").tag("review")
+          }
+          Text("暂不可用").tag("offline")
+          Text("缺失").tag("missing")
+          Text("异常").tag("error")
+        }
+      }.pickerStyle(.menu).labelsHidden().padding(.horizontal)
+    }
     if !term.isEmpty {
       Picker("结果分类", selection: $group) {
         if !phoneSearch { Text("全部").tag("") }
@@ -158,12 +159,21 @@ struct CatalogSearch: View {
         Text("分集").tag("episode")
       }.pickerStyle(.segmented).padding(.horizontal)
     }
-    CatalogBrowser(
-      client: client, kind: selected.kind, query: query,
-      smartList: term.isEmpty && !editing
-        && lists.saved.values.contains(lists.current), phoneSearch: phoneSearch
-    )
-    .id(query).id(refresh)
+    Group {
+      CatalogBrowser(
+        client: client, kind: selected.kind, query: query,
+        smartList: term.isEmpty && !editing
+          && lists.saved.values.contains(lists.current),
+        phoneRules: !phoneSearch && term.isEmpty ? $lists.current : nil,
+        editFilters: { editing = true }, phoneSearch: phoneSearch
+      )
+      .id(query).id(refresh)
+    }
+    .onChange(of: storageKey, initial: true) { lists = LibraryLists.read(storageKey) }
+    .onChange(of: lists) { lists.write(storageKey) }
+    .sheet(
+      isPresented: $editing,
+      content: { CatalogFilters(lists: $lists) })
   }
 }
 
@@ -182,77 +192,101 @@ extension Mymedia_V1_CatalogItem {
   }
 }
 
-#if os(iOS)
-  struct LibraryTiles: View {
-    let client: PlaybackClient
-    let libraries: [Mymedia_V1_Library]
-    let counts: LibraryCounts?
-    @Environment(\.dynamicTypeSize) private var type
+struct LibraryTiles: View {
+  let client: PlaybackClient
+  let libraries: [Mymedia_V1_Library]
+  let counts: LibraryCounts?
+  @Environment(\.dynamicTypeSize) private var type
 
-    var body: some View {
-      LazyVGrid(
-        columns: [GridItem(.adaptive(minimum: type.isAccessibilitySize ? 240 : 144), spacing: 12)],
-        spacing: 12
-      ) {
-        ForEach(libraries, id: \.id) { library in
-          NavigationLink {
+  #if os(macOS)
+    private let minimum: CGFloat = 260
+    private let height: CGFloat = 144
+    private let iconSize: CGFloat = 90
+    private let titleFont = Font.title2.bold()
+    private let countFont = Font.body
+    private let gap: CGFloat = 16
+  #else
+    private var minimum: CGFloat { type.isAccessibilitySize ? 240 : 144 }
+    private let height: CGFloat = 86
+    private let iconSize: CGFloat = 58
+    private let titleFont = Font.headline
+    private let countFont = Font.footnote
+    private let gap: CGFloat = 12
+  #endif
+
+  var body: some View {
+    LazyVGrid(
+      columns: [GridItem(.adaptive(minimum: minimum), spacing: gap)],
+      spacing: gap
+    ) {
+      ForEach(libraries, id: \.id) { library in
+        NavigationLink {
+          #if os(iOS)
             PhoneCatalogSection(client: client, source: library, count: nil, expanded: true)
               .background { Wallpaper() }
               .navigationBarTitleDisplayMode(.inline)
-          } label: {
-            tile(library)
-          }.buttonStyle(.plain)
-        }
+          #else
+            CatalogSearch(
+              client: client, selected: library, libraries: [library],
+              library: .constant(library.id), search: ""
+            )
+            .navigationTitle(library.name)
+          #endif
+        } label: {
+          tile(library)
+        }.buttonStyle(.plain)
       }
-    }
-
-    private func artwork(_ library: Mymedia_V1_Library) -> (String, Color) {
-      switch library.kind {
-      case "anime": ("sparkles.tv.fill", .purple)
-      case "series": ("tv.fill", .blue)
-      case "movie" where library.name.contains("剧场"): ("theatermasks.fill", .orange)
-      case "movie": ("film.fill", .teal)
-      case "documentary": ("globe.asia.australia.fill", .green)
-      case "music": ("music.note", .pink)
-      case "novel", "comic": ("book.fill", .indigo)
-      default: ("play.rectangle.fill", .cyan)
-      }
-    }
-
-    private func tile(_ library: Mymedia_V1_Library) -> some View {
-      let (icon, color) = artwork(library)
-      let caption = counts?.libraries.first { $0.id == library.id }?.caption
-      return VStack(alignment: .leading, spacing: 5) {
-        Text(library.name).font(.headline).lineLimit(1)
-        Text(library.unavailable.isEmpty ? caption ?? "" : "部分路径离线")
-          .font(.footnote).foregroundStyle(.white.opacity(0.8)).lineLimit(1, reservesSpace: true)
-      }
-      .foregroundStyle(.white)
-      .padding(.leading, 15).padding(.trailing, 38)
-      .frame(maxWidth: .infinity, minHeight: 86, alignment: .leading)
-      .background {
-        ZStack(alignment: .trailing) {
-          LinearGradient(
-            colors: [color.opacity(0.30), color.opacity(0.72)], startPoint: .bottomLeading,
-            endPoint: .topTrailing
-          )
-          .background(Color.black)
-          Image(systemName: icon).font(.system(size: 58, weight: .medium))
-            .rotationEffect(.degrees(-12)).offset(x: 8, y: 9).foregroundStyle(.white.opacity(0.25))
-          AsyncImage(
-            url: URL(string: client.address)?.appending(path: "manage/cover/" + library.id)
-          ) { phase in
-            if let image = phase.image {
-              image.resizable().scaledToFill().overlay(.black.opacity(0.55))
-            }
-          }
-        }.accessibilityHidden(true)
-      }
-      .clipShape(.rect(cornerRadius: 16))
-      .accessibilityElement(children: .combine)
     }
   }
 
+  private func artwork(_ library: Mymedia_V1_Library) -> (String, Color) {
+    switch library.kind {
+    case "anime": ("sparkles.tv.fill", .purple)
+    case "series": ("tv.fill", .blue)
+    case "movie" where library.name.contains("剧场"): ("theatermasks.fill", .orange)
+    case "movie": ("film.fill", .teal)
+    case "documentary": ("globe.asia.australia.fill", .green)
+    case "music": ("music.note", .pink)
+    case "novel", "comic": ("book.fill", .indigo)
+    default: ("play.rectangle.fill", .cyan)
+    }
+  }
+
+  private func tile(_ library: Mymedia_V1_Library) -> some View {
+    let (icon, color) = artwork(library)
+    let caption = counts?.libraries.first { $0.id == library.id }?.caption
+    return VStack(alignment: .leading, spacing: 5) {
+      Text(library.name).font(titleFont).lineLimit(1)
+      Text(library.unavailable.isEmpty ? caption ?? "" : "部分路径离线")
+        .font(countFont).foregroundStyle(.white.opacity(0.85)).lineLimit(1, reservesSpace: true)
+    }
+    .foregroundStyle(.white)
+    .padding(.leading, height * 0.17).padding(.trailing, iconSize * 0.65)
+    .frame(maxWidth: .infinity, minHeight: height, alignment: .leading)
+    .background {
+      ZStack(alignment: .trailing) {
+        LinearGradient(
+          colors: [color.opacity(0.30), color.opacity(0.72)], startPoint: .bottomLeading,
+          endPoint: .topTrailing
+        )
+        .background(Color.black)
+        Image(systemName: icon).font(.system(size: iconSize, weight: .medium))
+          .rotationEffect(.degrees(-12)).offset(x: 8, y: 9).foregroundStyle(.white.opacity(0.25))
+        AsyncImage(
+          url: URL(string: client.address)?.appending(path: "manage/cover/" + library.id)
+        ) { phase in
+          if let image = phase.image {
+            image.resizable().scaledToFill().overlay(.black.opacity(0.55))
+          }
+        }
+      }.accessibilityHidden(true)
+    }
+    .clipShape(.rect(cornerRadius: 16))
+    .accessibilityElement(children: .combine)
+  }
+}
+
+#if os(iOS)
   struct PhoneCatalog: View {
     let client: PlaybackClient
     let libraries: [Mymedia_V1_Library]
@@ -311,7 +345,8 @@ extension Mymedia_V1_CatalogItem {
     @State private var lists: LibraryLists
     @State private var editing = false
 
-    init(client: PlaybackClient, source: Mymedia_V1_Library, count: String?, expanded: Bool = false) {
+    init(client: PlaybackClient, source: Mymedia_V1_Library, count: String?, expanded: Bool = false)
+    {
       self.expanded = expanded
       self.client = client
       self.source = source
@@ -321,15 +356,15 @@ extension Mymedia_V1_CatalogItem {
     }
 
     var body: some View {
-      let query = CatalogQuery.phoneLibrary(source.id, kind: source.kind, rules: lists.current)
+      let query = CatalogQuery.libraryWall(source.id, kind: source.kind, rules: lists.current)
       CatalogBrowser(
         client: client, kind: source.kind, query: query,
         smartList: !editing && lists.saved.values.contains(lists.current),
         phoneRules: $lists.current, editFilters: { editing = true },
         sectionName: source.name, sectionCount: count, expanded: expanded
       ).id(query)
-      .sheet(isPresented: $editing) { CatalogFilters(lists: $lists) }
-      .onChange(of: lists) { lists.write(LibraryLists.key(client.address, source.id)) }
+        .sheet(isPresented: $editing) { CatalogFilters(lists: $lists) }
+        .onChange(of: lists) { lists.write(LibraryLists.key(client.address, source.id)) }
     }
   }
 #endif

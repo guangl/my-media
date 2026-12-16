@@ -8,10 +8,25 @@ struct CatalogQuery: Hashable {
   var group = ""
   var rules = CatalogRules()
 
-  static func phoneLibrary(_ library: String, kind: String, rules: CatalogRules) -> Self {
+  static func libraryWall(_ library: String, kind: String, rules: CatalogRules) -> Self {
     let group = ["anime", "series"].contains(kind) ? "work" : ""
-    return Self(library: library, search: "", filter: rules.state, group: group,
-                rules: rules.phoneLibraryRules)
+    return Self(
+      library: library, search: "", filter: rules.state, group: group,
+      rules: rules.libraryWallRules)
+  }
+
+  static func desktopLibrary(_ library: String, kind: String, rules: CatalogRules) -> Self {
+    if ["anime", "series"].contains(kind), rules.order.isEmpty || rules.order == "added_desc" {
+      return libraryWall(library, kind: kind, rules: rules)
+    }
+    return Self(library: library, search: "", filter: rules.state, rules: rules)
+  }
+
+  // Custom sorts return individual episodes. Keep the first matching clip in sort order.
+  func wallItems(_ items: [Clip], kind: String) -> [Clip] {
+    guard search.isEmpty, ["anime", "series"].contains(kind) else { return items }
+    var seen = Set<String>()
+    return items.filter { $0.workKey.isEmpty || seen.insert($0.workKey).inserted }
   }
 
   func request(after cursor: String) -> Mymedia_V1_CatalogRequest {

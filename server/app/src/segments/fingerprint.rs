@@ -8,7 +8,7 @@ const FRAME: usize = RATE / FPS;
 
 // A short Haar wavelet packet splits mono PCM into 16 bands. Compare each
 // band's energy with the frame average to tolerate changes in overall gain.
-fn signature(frame: &[u8]) -> u64 {
+fn bands(frame: &[u8]) -> [f64; 16] {
     let mut energy = [0f64; 16];
     for samples in frame.as_chunks::<32>().0 {
         let mut x = [0f64; 16];
@@ -28,6 +28,10 @@ fn signature(frame: &[u8]) -> u64 {
             *e += v * v;
         }
     }
+    energy
+}
+
+fn signature(energy: &[f64; 16]) -> u64 {
     let average = energy.iter().sum::<f64>() / 16.;
     if average < (FRAME * 32 * 32) as f64 {
         return 0;
@@ -42,6 +46,17 @@ fn signature(frame: &[u8]) -> u64 {
 }
 
 pub(crate) async fn extract(path: &str, start: f64, length: f64, visual: bool) -> Option<Vec<u64>> {
+    Some(samples(path, start, length, visual).await?.0)
+}
+
+// The second stream records spectral changes for long themes, independently
+// of the absolute signatures used for file comparison and short clips.
+pub(super) async fn samples(
+    path: &str,
+    start: f64,
+    length: f64,
+    visual: bool,
+) -> Option<(Vec<u64>, Vec<u64>)> {
     let _guard = metrics::background_child(true).await;
     let mut cmd = Command::new("ffmpeg");
     cmd.args([
@@ -95,24 +110,39 @@ pub(crate) async fn extract(path: &str, start: f64, length: f64, visual: bool) -
     }
     tokio::task::spawn_blocking(move || {
         if visual {
-            return output
+            let hashes = output
                 .stdout
                 .as_chunks::<72>()
                 .0
                 .iter()
                 .map(gradient)
-                .collect();
+                .collect::<Vec<_>>();
+            return Some((hashes, Vec::new()));
         }
-        output
+        let energy: Vec<_> = output
             .stdout
             .as_chunks::<{ FRAME * 2 }>()
             .0
             .iter()
-            .map(|frame| signature(frame))
-            .collect()
+            .map(|frame| bands(frame))
+            .collect();
+        let hashes = energy.iter().map(signature).collect();
+        let changes = energy
+            .windows(2)
+            .map(|w| {
+                // Compare log band energy relative to the mean to remove gain changes.
+                let delta: [f64; 16] =
+                    std::array::from_fn(|i| ((w[0][i] + 1e6) / (w[1][i] + 1e6)).ln());
+                let mean = delta.iter().sum::<f64>() / 16.;
+                delta
+                    .iter()
+                    .fold(0u64, |bits, d| (bits << 1) | u64::from(*d > mean))
+            })
+            .collect();
+        Some((hashes, changes))
     })
     .await
-    .ok()
+    .ok()?
 }
 
 // Horizontal difference hash. Ignore weak gradients to avoid matching
@@ -235,4 +265,51 @@ fn related_audio(x: &[u64], y: &[u64]) -> bool {
         }
     }
     matching * 2 >= x.len()
+}
+
+// Local alignment allows a different cold open in each episode. Random
+// signatures differ in about eight bands. Require sustained agreement,
+// diverse samples and a bounded interval before using a match for playback.
+pub(super) fn theme(a: &[u64], b: &[u64]) -> Option<(f64, f64)> {
+    const MIN: usize = 70 * FPS;
+    if a == b {
+        return None;
+    }
+    let mut best = 0..0;
+    let mut peak = 0;
+    for shift in -(b.len() as isize)..a.len() as isize {
+        let offset = shift.max(0) as usize;
+        let peer = (-shift).max(0) as usize;
+        if (a.len() - offset).min(b.len() - peer) < MIN {
+            continue;
+        }
+        let mut first = offset;
+        let mut score = 0;
+        for (index, (&x, &y)) in a[offset..].iter().zip(&b[peer..]).enumerate() {
+            let i = offset + index;
+            score += if x == 0 || y == 0 {
+                -16
+            } else {
+                36 - 5 * (x ^ y).count_ones() as i32
+            };
+            if score <= 0 {
+                score = 0;
+                first = i + 1;
+            } else if score > peak {
+                peak = score;
+                best = first..i + 1;
+            }
+        }
+    }
+    if !(MIN..=150 * FPS).contains(&best.len())
+        || best.len() * 100 >= a.len().min(b.len()) * 95
+        || peak < 7 * best.len() as i32
+        || a[best.clone()].iter().collect::<HashSet<_>>().len() < 100
+    {
+        return None;
+    }
+    Some((
+        best.start as f64 / FPS as f64,
+        (best.end + 1) as f64 / FPS as f64,
+    ))
 }

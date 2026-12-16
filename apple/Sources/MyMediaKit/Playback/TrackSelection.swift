@@ -72,7 +72,7 @@ extension PlayerModel {
   func resetTitle() {
     skipTask?.cancel()
     skips = SkipState()
-    loop = SegmentLoop()
+
     ended = false
     importedCaptions = nil
     image = nil

@@ -2,6 +2,7 @@ import SwiftUI
 
 struct DetailSynopsis: View {
   let text: String
+  var previewLines = 3
   @State private var expanded = false
   @State private var fullHeight: CGFloat = 0
   @State private var previewHeight: CGFloat = 0
@@ -16,7 +17,7 @@ struct DetailSynopsis: View {
   }
 
   private var preview: some View {
-    Text(text).lineSpacing(5).lineLimit(3).fixedSize(horizontal: false, vertical: true)
+    Text(text).lineSpacing(5).lineLimit(previewLines).fixedSize(horizontal: false, vertical: true)
       .frame(maxWidth: .infinity, alignment: .leading)
       .onGeometryChange(for: CGFloat.self) {
         $0.size.height
@@ -46,10 +47,27 @@ struct DetailSynopsis: View {
       } else {
         let truncated = Self.needsExpansion(full: fullHeight, preview: previewHeight)
         preview
-          .overlay(alignment: .bottomTrailing) {
-            if truncated {
-              // Fade only the end of the last line, including over a custom wallpaper.
-              moreLabel.padding(.leading, 28).padding(.top, 3)
+          #if os(macOS)
+            .mask {
+              VStack(spacing: 0) {
+                Color.white
+                if truncated {
+                  HStack(spacing: 0) {
+                    Color.white
+                    LinearGradient(
+                      colors: [.white, .clear], startPoint: .leading, endPoint: .trailing
+                    )
+                    .frame(width: 24)
+                    moreLabel.padding(.leading, 4).padding(.top, 3).hidden()
+                  }.fixedSize(horizontal: false, vertical: true)
+                }
+              }
+            }
+          #else
+            .overlay(alignment: .bottomTrailing) {
+              if truncated {
+                // Fade only the end of the last line, including over a custom wallpaper.
+                moreLabel.padding(.leading, 28).padding(.top, 3)
                 .hidden().background {
                   HStack(spacing: 0) {
                     LinearGradient(
@@ -59,9 +77,10 @@ struct DetailSynopsis: View {
                     Color.black
                   }
                 }.blendMode(.destinationOut).accessibilityHidden(true)
+              }
             }
-          }
-          .compositingGroup()
+            .compositingGroup()
+          #endif
           .overlay(alignment: .bottomTrailing) {
             if truncated {
               Button {
@@ -93,42 +112,43 @@ struct ClipDetail: View {
   @State private var playback = DetailPlayback()
   @State private var episodes: [Clip] = []
   @State private var episodeRevision = 0
+  @State private var resolvingEpisode: Bool
   @State private var resume = WatchReply()
   @State private var message = ""
-  @State private var mode = "auto"
   private var item: Clip { playback.selected ?? clip }
   private var canResume: Bool {
     resumeID == item.id && (resume.records.first.map { !$0.watched && $0.position > 0 } ?? false)
   }
   private var store: ShelfStore { ShelfStore.shared(client) }
-  @State private var panel: DetailPanel?
+  @State private var order = false
   @State private var showTitle = false
+  @State private var heroHeight: CGFloat = 480
+
+  nonisolated static func artworkHeight(for viewportHeight: CGFloat) -> CGFloat {
+    min(560, max(480, (viewportHeight * 0.64).rounded()))
+  }
+
+  private var sectionSpacing: CGFloat {
+    #if os(macOS)
+      32
+    #else
+      14
+    #endif
+  }
   @State private var deletion = DeletionFlow()
   @State private var deletionTarget: Clip?
   @State private var resumeID = ""
 
-  enum DetailPanel: String, CaseIterable {
-    case episodes = "选集"
-    case playback = "播放信息"
-    case cast = "演职员"
-    case info = "作品资料"
-    case extras = "相关作品"
-  }
-
   init(
     client: PlaybackClient, library: String, clip: Clip, exactEpisode: Bool = false,
-    panel: DetailPanel? = nil, episodes: [Clip] = []
+    episodes: [Clip] = []
   ) {
     self.client = client
     self.library = library
     self.clip = clip
     self.exactEpisode = exactEpisode
-    _panel = State(initialValue: panel)
+    _resolvingEpisode = State(initialValue: !exactEpisode && !clip.series.isEmpty)
     _episodes = State(initialValue: episodes)
-  }
-
-  private var activePanel: DetailPanel {
-    panel ?? (clip.series.isEmpty ? .playback : .episodes)
   }
 
   @State private var marking = false
@@ -138,27 +158,36 @@ struct ClipDetail: View {
     return episodes.first(where: { $0.id == item.id })?.progress.watched ?? item.progress.watched
   }
 
-  private var watchMenu: some View {
-    Menu {
-      let states = EpisodeWatchStates(episodes, current: item, watched: watched)
-      Button(watched ? "将本集标记为未观看" : "将本集标记为已观看") { mark("item", !watched) }
-      if states.season.contains(false) {
-        Button("将本季标记为已观看") { mark("season", true) }
-      }
-      if states.season.contains(true) {
-        Button("将本季标记为未观看") { mark("season", false) }
-      }
-      if !states.series.isEmpty {
-        Divider()
-        Menu("整部作品") {
-          if states.series.contains(false) { Button("已看") { mark("series", true) } }
-          if states.series.contains(true) { Button("未看") { mark("series", false) } }
-        }
-      }
-    } label: {
-      Label("标记为…", systemImage: "eye")
-    }.menuIndicator(.hidden).disabled(marking)
+  @ViewBuilder private var watchActions: some View {
+    let states = EpisodeWatchStates(episodes, current: item, watched: watched)
+    Button(watched ? "将本集标记为未观看" : "将本集标记为已观看") { mark("item", !watched) }
+    if states.season.contains(false) {
+      Button("将本季标记为已观看") { mark("season", true) }
+    }
+    if states.season.contains(true) {
+      Button("将本季标记为未观看") { mark("season", false) }
+    }
+    if states.series.contains(false) {
+      Button("将所有季标记为已观看") { mark("series", true) }
+    }
+    if states.series.contains(true) {
+      Button("将所有季标记为未观看") { mark("series", false) }
+    }
   }
+
+  #if os(macOS)
+    private var watchMenu: some View {
+      Menu {
+        watchActions
+      } label: {
+        Label("标记观看状态", systemImage: watched ? "eye.fill" : "eye")
+      }.menuIndicator(.hidden).disabled(marking)
+        .menuStyle(.borderlessButton).labelStyle(.iconOnly).fixedSize()
+        .tint(.primary).frame(width: 44, height: 44)
+        .background(.thinMaterial, in: Circle()).overlay(Circle().stroke(.white.opacity(0.18)))
+        .help("标记观看状态")
+    }
+  #endif
 
   #if os(iOS)
     private var phoneActions: some View {
@@ -173,60 +202,32 @@ struct ClipDetail: View {
     }
   #endif
 
-  #if os(macOS)
-    private var playbackOptions: some View {
-      VStack(alignment: .leading, spacing: 14) {
-        Text("播放设置").font(.title2.bold())
-        Text(item.technical).foregroundStyle(.secondary)
-        Text(URL(fileURLWithPath: item.path).lastPathComponent).font(.caption)
-        if let entry = resume.records.first {
-          Text(entry.watched ? "已看完" : "上次看到 " + clockText(entry.position)).foregroundStyle(
-            .secondary)
-        }
-        if let entry = resume.records.first, entry.itemID != item.id,
-          let previous = episodes.first(where: { $0.id == entry.itemID && $0.playable })
-        {
-          Button("切换到上次播放的版本") { playback.selected = previous }
-        }
-        Picker("播放方式", selection: $mode) {
-          Text("自动选择").tag("auto")
-          Text("原画直放").tag("direct")
-          Text("仅换封装").tag("remux")
-          Text("仅转音轨").tag("audio")
-        }
-        if clip.series.isEmpty { watchMenu }
-        NavigationLink("复核深检结果") {
-          DeepReview(client: client, clip: item, mode: mode).id(item.id)
-        }
-        SourceDeletion(client: client, clip: item, episodes: episodes) { dismiss() }.id(item.id)
-      }.buttonStyle(.borderless)
+  private var moreActions: some View {
+    Menu {
+      Button("从头播放", systemImage: "arrow.counterclockwise") {
+        playback.begin(restart: true)
+      }.disabled(!item.playable || resolvingEpisode)
+      if !item.series.isEmpty {
+        Menu("标记为…", systemImage: "eye") { watchActions }.disabled(marking)
+      }
+      if let url = item.providerLink { Link("查看来源资料", destination: url) }
+      Button("观看顺序") { order = true }
+      Divider()
+      Button("删除源文件…", systemImage: "trash", role: .destructive) {
+        deletionTarget = item
+        deletion.begin(item)
+      }
+    } label: {
+      Label("更多", systemImage: "ellipsis").labelStyle(.iconOnly).foregroundStyle(.primary)
     }
-
-  #endif
+    .menuIndicator(.hidden).tint(.primary).help("更多")
+  }
 
   private var episodeList: some View {
     EpisodePicker(
       client: client, episodes: episodes, current: item, selected: $playback.selected,
       resume: playback.lastPlayed
-    ) {
-      #if os(macOS)
-        watchMenu
-        DownloadButton(client: client, clip: item, episodes: episodes)
-      #endif
-    }
-  }
-
-  private var details: some View {
-    VStack(alignment: .leading, spacing: 14) {
-      #if os(macOS)
-        if !item.summary.isEmpty { Text(item.summary).lineSpacing(5).textSelection(.enabled) }
-      #endif
-      if !item.detail("summary").isEmpty && item.summary != item.detail("summary") {
-        DisclosureGroup("整部简介") { Text(item.detail("summary")) }
-      }
-      ClipInfo(item: item)
-      WorkResources(client: client, clip: item)
-    }
+    ) { EmptyView() }
   }
 
   @ViewBuilder private var cast: some View {
@@ -244,48 +245,19 @@ struct ClipDetail: View {
   }
 
   #if os(macOS)
-    @ViewBuilder private var panels: some View {
-      ScrollView(.horizontal, showsIndicators: false) {
-        HStack(spacing: 12) {
-          ForEach(DetailPanel.allCases, id: \.self) { tab in
-            if tab != .episodes || !clip.series.isEmpty {
-              Button(tab.rawValue) { panel = tab }
-                .padding(.horizontal, 12).frame(height: 36)
-                .foregroundStyle(
-                  activePanel == tab ? AnyShapeStyle(.tint) : AnyShapeStyle(.primary)
-                )
-                .background(
-                  .primary.opacity(activePanel == tab ? 0.08 : 0), in: .rect(cornerRadius: 8)
-                )
-                .accessibilityAddTraits(activePanel == tab ? .isSelected : [])
-            }
-            if tab == .info {
-              NavigationLink("观看顺序") { WatchOrder(client: client, clip: item) }
-            }
+    private var desktopSections: some View {
+      VStack(alignment: .leading, spacing: 24) {
+        if !item.series.isEmpty && !episodes.isEmpty { episodeList }
+        if !Favorite.people(item).isEmpty
+          || (item.provider == "bangumi" && !item.externalID.isEmpty)
+        {
+          VStack(alignment: .leading, spacing: 10) {
+            Text("演职员").font(.headline)
+            cast
           }
-        }.buttonStyle(.plain).font(.headline)
-      }
-      Divider()
-      // Keep automatic version recommendation active even while browsing episodes.
-      VStack { versions }.frame(height: activePanel == .playback ? nil : 0)
-        .clipped().accessibilityHidden(activePanel != .playback)
-        .allowsHitTesting(activePanel == .playback)
-      switch activePanel {
-      case .episodes:
-        if episodes.isEmpty {
-          Text("暂无可选分集").foregroundStyle(.secondary)
-          watchMenu
-          DownloadButton(client: client, clip: item, episodes: episodes)
-        } else {
-          episodeList
-          if !item.summary.isEmpty { Text(item.summary).lineSpacing(5) }
         }
-      case .playback:
-        DownloadButton(client: client, clip: item, episodes: episodes)
-        playbackOptions
-      case .cast: cast
-      case .info: details
-      case .extras: WorkExtras(client: client, library: library, item: item)
+        WorkExtras(client: client, library: library, item: item)
+        versions
       }
     }
   #endif
@@ -294,19 +266,24 @@ struct ClipDetail: View {
 extension ClipDetail {
   var body: some View {
     ScrollView {
-      VStack(alignment: .leading, spacing: 14) {
+      VStack(alignment: .leading, spacing: sectionSpacing) {
         DetailHero(
           client: client, item: item, episodes: episodes,
-          position: canResume ? resume.records.first?.position : nil
-        ) { restart in
-          playback.begin(restart: restart)
+          position: canResume ? resume.records.first?.position : nil,
+          artworkHeight: heroHeight, play: { playback.begin(restart: $0) }
+        ) {
+          #if os(macOS)
+            watchMenu
+          #else
+            EmptyView()
+          #endif
         }
         VStack(alignment: .leading, spacing: 14) {
           if !store.message.isEmpty { Text(store.message).foregroundStyle(.secondary) }
           if !message.isEmpty { Text(message).foregroundStyle(.secondary) }
           if let reason = item.episodeBlock { Text(reason).foregroundStyle(.secondary) }
           #if os(macOS)
-            panels
+            desktopSections
           #else
             phoneActions
             DetailSynopsis(text: item.summary).font(.subheadline).id(item.id)
@@ -355,6 +332,7 @@ extension ClipDetail {
         }.padding(.horizontal, Cinema.inset).padding(.bottom, 32)
       }
     }
+    .disabled(resolvingEpisode)
     #if os(iOS)
       .onScrollGeometryChange(for: Bool.self) { geometry in
         geometry.contentOffset.y + geometry.contentInsets.top > 200
@@ -363,15 +341,24 @@ extension ClipDetail {
       }
       .navigationTitle(showTitle ? (item.series.isEmpty ? item.title : item.series) : "")
       .ignoresSafeArea(.container, edges: .top)
-      .sheet(isPresented: $deletion.shown, onDismiss: { deletionTarget = nil }) {
-        if let target = deletionTarget {
-          SourceDeletion(
-            client: client, clip: target, episodes: episodes, finished: { dismiss() },
-            model: deletion
-          ).panel
-        }
+    #else
+      .onGeometryChange(for: CGFloat.self) {
+        Self.artworkHeight(for: $0.size.height)
+      } action: {
+        heroHeight = $0
       }
+      .navigationTitle(item.series.isEmpty ? item.title : item.series)
+      .toolbar { ToolbarItem(placement: .primaryAction) { moreActions } }
     #endif
+    .navigationDestination(isPresented: $order) { WatchOrder(client: client, clip: item) }
+    .sheet(isPresented: $deletion.shown, onDismiss: { deletionTarget = nil }) {
+      if let target = deletionTarget {
+        SourceDeletion(
+          client: client, clip: target, episodes: episodes, finished: { dismiss() },
+          model: deletion
+        ).panel
+      }
+    }
     .background { Wallpaper() }
     .tint(posterAccent ?? style.accent ?? Cinema.tint(scheme))
     .task(id: style.posterTint ? item.thumbnail : "") {
@@ -389,27 +376,13 @@ extension ClipDetail {
     #if os(iOS)
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {
-        ToolbarItem(placement: .topBarTrailing) {
-          Menu("更多", systemImage: "ellipsis") {
-            Button("从头播放", systemImage: "arrow.counterclockwise") {
-              playback.begin(restart: true)
-            }.disabled(!item.playable)
-            if !item.series.isEmpty { watchMenu }
-            if let url = item.providerLink { Link("查看来源资料", destination: url) }
-            NavigationLink("观看顺序") { WatchOrder(client: client, clip: item) }
-            Divider()
-            Button("删除源文件…", systemImage: "trash", role: .destructive) {
-              deletionTarget = item
-              deletion.begin(item)
-            }
-          }
-        }
+        ToolbarItem(placement: .topBarTrailing) { moreActions }
       }
       .toolbar(.hidden, for: .tabBar)
     #endif
     .navigationDestination(isPresented: $playback.showing) {
       PlayerScreen(
-        client: client, clip: item, episodes: episodes, mode: mode, fromStart: playback.fromStart,
+        client: client, clip: item, episodes: episodes, mode: "auto", fromStart: playback.fromStart,
         exactVersion: manualVersion == item.id,
         onPlaying: { played in
           playback.didPlay(played)
@@ -431,6 +404,7 @@ extension ClipDetail {
   }
 
   private func loadEpisodes() async {
+    defer { if !Task.isCancelled { resolvingEpisode = false } }
     do {
       let result = try await EpisodeSection.load(client: client, library: library, clip: clip)
       episodes = result.rows
@@ -495,6 +469,7 @@ struct EpisodeWatchStates {
       series.insert(state)
       if episode.season == current.season { season.insert(state) }
     }
+    if !episodes.contains(where: { $0.season != current.season }) { series.removeAll() }
   }
 }
 
@@ -526,8 +501,18 @@ struct DetailPlayback {
       selected = EpisodeSection.destination(after: updated, in: episodes)
     } else if !opened {
       lastPlayed = recent
-      if !preserveSelection, let recent {
-        selected = EpisodeSection.destination(after: recent, in: episodes)
+      if !preserveSelection, selected == nil {
+        if let recent {
+          selected = EpisodeSection.destination(after: recent, in: episodes)
+        } else {
+          // The catalog poster represents a work, not a specific episode.
+          // EpisodeSection.load returns numeric season and episode order.
+          selected =
+            episodes.first {
+              $0.playable && ($0.season.isEmpty || (Int($0.season) ?? 0) > 0)
+                && (Int($0.episode) ?? 0) > 0
+            } ?? episodes.first(where: \.playable)
+        }
       }
     }
     opened = true

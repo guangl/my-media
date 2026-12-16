@@ -32,7 +32,7 @@ struct CatalogRules: Codable, Hashable {
     }
   }
 
-  var phoneLibraryRules: Self {
+  var libraryWallRules: Self {
     var rules = self
     rules.order = "added_desc"
     return rules

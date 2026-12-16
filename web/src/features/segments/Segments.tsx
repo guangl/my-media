@@ -34,7 +34,15 @@ const modes = [
   { value: "auto", label: "自动跳过" },
 ];
 const names = { op: "片头", ed: "片尾", recap: "前情回顾", preview: "下集预告" };
-const sources = { chapter: "文件章节", manual: "手动校正", external: "外部导入" };
+const sources = {
+  chapter: "文件章节",
+  manual: "手动校正",
+  external: "外部导入",
+  fingerprint: "本地音频分析",
+  introdb: "IntroDB",
+  theintrodb: "TheIntroDB",
+  community: "IntroDB + TheIntroDB",
+};
 const actions = { off: "保留", manual: "手动", auto: "自动" };
 type Segment = {
   kind: keyof typeof names;

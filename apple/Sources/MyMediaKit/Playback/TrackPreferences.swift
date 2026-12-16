@@ -49,9 +49,15 @@ struct TrackPreferences {
   private static func scriptRank(_ row: String) -> Int {
     let tokens = Set(row.lowercased().components(separatedBy: CharacterSet.alphanumerics.inverted))
     if !tokens.isDisjoint(with: ["chs", "hans", "sc", "gb", "cn"])
-      || row.contains("简") || row.contains("簡") { return 0 }
+      || row.contains("简") || row.contains("簡")
+    {
+      return 0
+    }
     if !tokens.isDisjoint(with: ["cht", "hant", "tc", "big5", "tw"])
-      || row.contains("繁") { return 2 }
+      || row.contains("繁")
+    {
+      return 2
+    }
     return 1
   }
 
@@ -141,25 +147,24 @@ struct TrackPreferences {
 }
 
 struct LanguageOptions: View {
-  @AppStorage("language.aid") private var audio = "自动"
+
   @AppStorage("language.sid") private var subtitle = "自动"
-  @AppStorage("fallback.aid") private var fallbackAudio = "自动"
+
   @AppStorage("fallback.sid") private var fallbackSubtitle = "自动"
   @AppStorage("captionFollowAudio") private var followAudio = false
   @AppStorage("captionGroup") private var group = ""
 
   var body: some View {
     Section {
-      language("首选音轨", $audio)
-      language("备选音轨", $fallbackAudio)
-      Toggle("优先匹配音轨语言的字幕", isOn: $followAudio)
+
+      Toggle("优先匹配对白语言", isOn: $followAudio)
       language("首选字幕", $subtitle)
       language("备选字幕", $fallbackSubtitle)
       TextField("优先字幕组（文件名关键词）", text: $group)
     } header: {
-      Text("跨集选轨")
+      Text("字幕语言")
     } footer: {
-      Text("下次打开影片生效。先按作品记忆选轨，再按设置匹配同语字幕，最后尝试首选和备选语言。同语言优先匹配字幕组。自动模式优先中文字幕和中文音轨。")
+      Text("下次播放时生效。自动模式优先选择中文字幕。")
     }
   }
 
@@ -177,26 +182,12 @@ extension PlaybackClient {
     async throws -> SessionInfo
   {
     let initial = try await start(item, engine: engine, mode: mode)
-    var result = preferences.apply(to: initial, offline: false, native: engine == "apple")
-    guard engine == "apple", let selected = UInt32(result.audio), selected > 1,
-      selected <= result.embeddedAudioCount + result.externalAudio.count
-    else { return result }
-    do {
-      let next = try await start(item, engine: engine, audio: selected - 1)
-      if let index = result.externalIndex(result.audio),
-        !next.externalAudio.indices.contains(index)
-          || result.externalAudio[index] != next.externalAudio[index]
-      {
-        await close(next.session)
-        throw URLError(.resourceUnavailable)
-      }
-      await close(initial.session)
-      result = preferences.apply(
-        to: next, offline: false, native: true, forcedAudio: String(selected))
-    } catch {
-      // An unavailable preferred track must not prevent default playback.
-      result = preferences.apply(to: initial, offline: false, native: true, forcedAudio: "1")
+    // Online playback has already been negotiated for the selected stream.
+    let selected = Int(initial.audio).flatMap {
+      (1..<(initial.embeddedAudioCount + initial.externalAudio.count + 1)).contains($0)
+        ? String($0) : nil
     }
-    return result
+    return preferences.apply(
+      to: initial, offline: false, native: engine == "apple", forcedAudio: selected ?? "auto")
   }
 }

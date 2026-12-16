@@ -1,0 +1,81 @@
+import SwiftUI
+
+extension Clip {
+  @MainActor func downloaded(on client: PlaybackClient) -> Bool {
+    guard let store = DownloadStore.shared else { return false }
+    _ = store.revision
+    guard let copy = try? store.lookup(client.address, item: id) else { return false }
+    return store.localFile(copy) != nil
+  }
+
+  var episodeBlock: String? {
+    playable ? nil : (reason.isEmpty ? "暂不可播" : reason)
+  }
+}
+
+extension EpisodeSection {
+  static func load(client: PlaybackClient, library: String, clip: Clip) async throws
+    -> (rows: [Clip], last: Clip?)
+  {
+    try await load(library: library, clip: clip) { request in
+      try await StatusClient.client(client.address).catalog(request: request).result.get()
+    }
+  }
+
+  static func load(
+    library: String, clip: Clip,
+    fetch: (Mymedia_V1_CatalogRequest) async throws -> Mymedia_V1_CatalogResponse
+  ) async throws -> (rows: [Clip], last: Clip?) {
+    guard !clip.series.isEmpty else { return ([], nil) }
+    var req = Mymedia_V1_CatalogRequest()
+    req.libraryID = library
+    req.skipStats = true
+    req.includeProgress = true
+    req.exactSeries = clip.series
+    req.query = clip.series
+    req.sort = "last_watch_desc"
+    var items: [Clip] = []
+    var seen = Set<String>()
+    repeat {
+      try Task.checkCancellation()
+      let page = try await fetch(req)
+      for row in page.items where row.series == clip.series {
+        guard clip.workKey.isEmpty || row.workKey.isEmpty || row.workKey == clip.workKey,
+          seen.insert(row.id).inserted
+        else { continue }
+        items.append(row)
+      }
+      req.after = page.next
+    } while !req.after.isEmpty
+    try Task.checkCancellation()
+    let recent = items.first { $0.progress.position > 0 || $0.progress.watched }
+    let last = recent.flatMap { anchor in
+      items.first { $0.id == anchor.progress.itemID } ?? anchor
+    }
+    let rows = items.sorted { lhs, rhs in
+      let left = (Int(lhs.season) ?? 0, Int(lhs.episode) ?? 0, lhs.path)
+      let right = (Int(rhs.season) ?? 0, Int(rhs.episode) ?? 0, rhs.path)
+      return left < right
+    }
+    return (rows, last)
+  }
+
+  static func destination(after last: Clip, in rows: [Clip]) -> Clip {
+    guard last.progress.watched, let numberInSeason = Int(last.episode), numberInSeason < Int.max,
+      let index = rows.firstIndex(where: { $0.id == last.id })
+    else { return last }
+    let remainder = rows.dropFirst(index + 1).drop {
+      $0.season == last.season && $0.episode == last.episode
+    }
+    guard let next = remainder.first, let number = Int(next.episode) else { return last }
+    if next.season == last.season {
+      guard number == numberInSeason + 1 else { return last }
+    } else {
+      guard number == 1, let previous = Int(last.season), previous < Int.max,
+        Int(next.season) == previous + 1
+      else { return last }
+    }
+    return remainder.first { $0.season == next.season && $0.episode == next.episode && $0.playable }
+      ?? last
+  }
+}

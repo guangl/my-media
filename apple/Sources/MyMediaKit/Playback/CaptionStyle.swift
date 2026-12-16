@@ -93,10 +93,12 @@ struct CaptionControls: View {
       if model.importedCaptions != nil {
         Button("移除手动字幕") { model.importedCaptions = nil }
       }
-      Stepper(
-        "字幕速度 " + String(format: "%.3f×", model.captionRate),
-        value: $model.captionRate, in: 0.5...2, step: 0.001)
-      Button("恢复原始字幕速度") { model.captionRate = 1 }
+      DisclosureGroup("字幕速度") {
+        Stepper(
+          "字幕速度 " + String(format: "%.3f×", model.captionRate),
+          value: $model.captionRate, in: 0.5...2, step: 0.001)
+        Button("恢复原始字幕速度") { model.captionRate = 1 }
+      }
       DisclosureGroup("文本字幕外观", isExpanded: $expanded) {
         CaptionLabel(text: "精彩画面 · 字幕預覽").frame(maxWidth: .infinity).background(.gray)
         Picker("简繁转换", selection: $script) {
@@ -189,7 +191,8 @@ extension PlayerScreen {
         info: info, client: client, index: index, time: player.subtitleTime, player: player
       )
       .id(info.session + player.subtitle + "-\(player.captionGeneration)")
-    } else if player.engine == "apple" || player.useCaptionOverlay(player.subtitle), let info = player.info,
+    } else if player.engine == "apple" || player.useCaptionOverlay(player.subtitle),
+      let info = player.info,
       let track = Int(player.subtitle), track > 0, let url = try? client.mediaURL(info)
     {
       SubtitleOverlay(
@@ -198,8 +201,10 @@ extension PlayerScreen {
       )
       .id(info.session + player.subtitle + "-\(player.captionGeneration)")
       #if os(iOS)
-        .padding(.bottom, info.plainSubtitle(player.subtitle) && !locked
-          && (visible || player.paused || dragging || keepControls) ? 112 : 0)
+        .padding(
+          .bottom,
+          info.plainSubtitle(player.subtitle) && !locked
+            && (visible || player.paused || dragging || keepControls) ? 112 : 0)
       #endif
     }
   }

@@ -45,7 +45,7 @@ struct PlaybackGestures: ViewModifier {
         }
         .onHover { hovering = $0 }
         .onContinuousHover { state in
-          if case .active = state, !locked {
+          if case .active = state, !locked, model.scanDirection == 0, !model.temporary {
             visible = true
             interaction = Date()
           }
@@ -55,6 +55,7 @@ struct PlaybackGestures: ViewModifier {
 
   func doubleTap(at position: CGFloat, width: CGFloat) {
     guard !locked else { return }
+    visible = false
     model.seek(model.current + Double(seconds) * (position < width / 2 ? -1 : 1))
   }
 
@@ -70,7 +71,10 @@ struct PlaybackGestures: ViewModifier {
       return
     }
     do { try await Task.sleep(for: .milliseconds(320)) } catch { return }
-    if !model.paused { model.setRate(2, boost: true) }
+    if !model.paused {
+      visible = false
+      model.setRate(2, boost: true)
+    }
   }
 
   #if os(macOS)
@@ -145,12 +149,27 @@ extension PlayerScreen {
   // Controls disappear after five seconds. Keep their keyboard actions mounted.
   var playbackCommands: some View {
     HStack {
-      Button("播放或暂停") { player.pause(!player.paused) }
+      #if os(macOS)
+        PlaybackArrowKeys(model: player, seconds: skip) {
+          visible = false
+        }.id(revision)
+      #endif
+      Button("播放或暂停") {
+        visible = true
+        interaction = Date()
+        player.pause(!player.paused)
+      }
         .keyboardShortcut(KeyEquivalent(pauseKey.first ?? " "), modifiers: [])
-      Button("快退") { player.seek(player.current - Double(skip)) }
-        .keyboardShortcut(KeyEquivalent(backKey.first ?? "j"), modifiers: [])
-      Button("快进") { player.seek(player.current + Double(skip)) }
-        .keyboardShortcut(KeyEquivalent(forwardKey.first ?? "l"), modifiers: [])
+      Button("快退") {
+        visible = false
+        player.seek(player.current - Double(skip))
+      }
+      .keyboardShortcut(KeyEquivalent(backKey.first ?? "j"), modifiers: [])
+      Button("快进") {
+        visible = false
+        player.seek(player.current + Double(skip))
+      }
+      .keyboardShortcut(KeyEquivalent(forwardKey.first ?? "l"), modifiers: [])
       Button("上一集") { if let row = neighbor(-1) { select(row) } }
         .keyboardShortcut(KeyEquivalent(previousKey.first ?? "p"), modifiers: [])
       Button("下一集") { if let row = neighbor(1) { select(row) } }
@@ -172,20 +191,29 @@ extension PlayerScreen {
     @AppStorage("forwardKey") private var forwardKey = "l"
 
     var body: some View {
-      Form {
+      Form { fields }.formStyle(.grouped).navigationTitle("自定义快捷键")
+    }
+
+    @ViewBuilder var fields: some View {
+      Section("播放快捷键") {
         shortcut("播放或暂停", key: $pauseKey)
         shortcut("快退", key: $backKey)
         shortcut("快进", key: $forwardKey)
         shortcut("上一集", key: $previousKey)
         shortcut("下一集", key: $nextKey)
-        Button("恢复默认快捷键") {
+      }
+      Section {
+        Button {
           pauseKey = " "
           backKey = "j"
           forwardKey = "l"
           previousKey = "p"
           nextKey = "n"
-        }
-      }.navigationTitle("自定义快捷键")
+        } label: {
+          Text("恢复默认快捷键").foregroundStyle(.tint)
+            .frame(maxWidth: .infinity, minHeight: 36).contentShape(Rectangle())
+        }.buttonStyle(.plain)
+      }
     }
 
     private func shortcut(_ title: String, key: Binding<String>) -> some View {
@@ -198,5 +226,129 @@ extension PlayerScreen {
         }
       }
     }
+  }
+#endif
+
+#if os(macOS)
+  @MainActor final class PlaybackScan {
+    let model: PlayerModel
+    private var timer: Task<Void, Never>?
+    private var direction = 0
+    private var wasPaused = false
+    init(_ model: PlayerModel) { self.model = model }
+
+    private var pressedAt = 0.0
+    private static let threshold = 0.32
+
+    func press(_ sign: Int, at timestamp: Double) {
+      guard direction != sign else { return }
+      cancel()
+      direction = sign
+      pressedAt = timestamp
+      let delay = max(0, timestamp + Self.threshold - ProcessInfo.processInfo.systemUptime)
+      timer = Task { [weak self] in
+        do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+        self?.begin()
+      }
+    }
+
+    func begin() {
+      guard direction != 0, model.scanDirection == 0, !model.finished, !model.ended else { return }
+      timer?.cancel()
+      wasPaused = model.paused
+      model.scanDirection = direction
+      if direction > 0 {
+        model.pause(false)
+      } else {
+        if !wasPaused { model.pause(true) }
+        // Reverse playback isn't supported by every stream. Use wall time to avoid drift.
+        let origin = model.current
+        let start = pressedAt + Self.threshold
+        timer = Task { [weak model] in
+          while !Task.isCancelled, let model, !model.finished {
+            let target = origin - 2 * max(0, ProcessInfo.processInfo.systemUptime - start)
+            model.seek(max(0, target))
+            if target <= 0 { break }
+            do { try await Task.sleep(for: .milliseconds(125)) } catch { return }
+          }
+        }
+      }
+    }
+
+    func release(_ sign: Int, seconds: Int, at timestamp: Double) {
+      guard direction == sign else { return }
+      if model.scanDirection == 0 && !model.finished {
+        let held = timestamp - pressedAt
+        let distance = held < Self.threshold ? Double(seconds) : 2 * (held - Self.threshold)
+        model.seek(model.current + Double(sign) * distance)
+      }
+      cancel()
+    }
+
+    func cancel() {
+      timer?.cancel()
+      timer = nil
+      direction = 0
+      guard model.scanDirection != 0 else { return }
+      model.scanDirection = 0
+      if !model.finished && !model.ended { model.pause(wasPaused) }
+    }
+  }
+
+  private struct PlaybackArrowKeys: NSViewRepresentable {
+    let model: PlayerModel
+    let seconds: Int
+    let onSeek: () -> Void
+
+    final class Monitor: NSView {
+      var token: Any?
+      var scan: PlaybackScan?
+      var seconds = 10
+      var onSeek: (() -> Void)?
+      override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        stop()
+        guard let window else { return }
+        NotificationCenter.default.addObserver(
+          self, selector: #selector(cancelScan),
+          name: NSWindow.didResignKeyNotification, object: window)
+        token = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp]) {
+          [weak self] event in
+          guard let self, let window = self.window, event.window === window,
+            window.isKeyWindow, event.keyCode == 123 || event.keyCode == 124
+          else { return event }
+          let sign = event.keyCode == 123 ? -1 : 1
+          if event.type == .keyUp {
+            self.scan?.release(sign, seconds: self.seconds, at: event.timestamp)
+            return event
+          }
+          guard event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty,
+            !(window.firstResponder is NSTextView)
+          else { return event }
+          if !event.isARepeat {
+            self.onSeek?()
+            self.scan?.press(sign, at: event.timestamp)
+          }
+          return nil
+        }
+      }
+      @objc func cancelScan() { scan?.cancel() }
+      func stop() {
+        cancelScan()
+        NotificationCenter.default.removeObserver(self)
+        if let token { NSEvent.removeMonitor(token) }
+        token = nil
+      }
+    }
+    func makeNSView(context: Context) -> Monitor {
+      let view = Monitor()
+      view.scan = PlaybackScan(model)
+      return view
+    }
+    func updateNSView(_ view: Monitor, context: Context) {
+      view.seconds = seconds
+      view.onSeek = onSeek
+    }
+    static func dismantleNSView(_ view: Monitor, coordinator: ()) { view.stop() }
   }
 #endif

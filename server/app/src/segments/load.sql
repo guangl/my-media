@@ -6,6 +6,11 @@ WITH anchor AS (
 SELECT json_build_object('id',c.id,'version',c.fingerprint,'revision',c.revision,
  'duration',coalesce((c.media_info->>'duration')::float8,0),'episode',c.episode,
  'series',c.series,'season',c.season,
+ 'identity',json_build_object('path',c.path,'root',c.root,
+   'imdb',coalesce(CASE WHEN c.provider='imdb' THEN c.external_id ELSE c.fields->>'imdb' END,''),
+   'tmdb',coalesce(CASE WHEN c.provider='tmdb' THEN c.external_id ELSE c.fields->>'tmdb' END,''),
+   'tvdb',coalesce(CASE WHEN c.provider='tvdb' THEN c.external_id ELSE c.fields->>'tvdb' END,''),
+   'custom_order',coalesce(c.fields->>'groupId','')<>''),
  'analysis',(SELECT json_build_object('status',s.status,'peer',p.episode,'candidates',s.candidates)
     FROM mymedia.segment_analysis s JOIN mymedia.catalog p ON p.id=s.peer_id
     WHERE s.item_id=c.id AND s.version=c.fingerprint AND p.fingerprint=s.peer_version

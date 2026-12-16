@@ -376,7 +376,7 @@ import Testing
   for order in ["", "random", "last_watch_asc"] {
     let saved = CatalogRules(values: ["watch": "new"], order: order, state: "ready")
     for kind in ["anime", "series", "movie"] {
-      let query = CatalogQuery.phoneLibrary("library", kind: kind, rules: saved)
+      let query = CatalogQuery.libraryWall("library", kind: kind, rules: saved)
       let request = query.request(after: "cursor")
       #expect(request.searchGroup == (kind == "movie" ? "" : "work"))
       #expect(request.sort == "added_desc" && request.after == "cursor")
@@ -411,4 +411,24 @@ import Testing
   #expect(custom.count == 4)
   #expect(custom.allSatisfy { $0.alignment == .top })
   #expect(layout.columns(grid: true).first?.alignment == .top)
+}
+
+@Test func desktopAndPhoneShareWorkWallAndKeepEpisodeSearch() {
+  let query = CatalogQuery.desktopLibrary("anime", kind: "anime", rules: CatalogRules())
+  #expect(query == CatalogQuery.libraryWall("anime", kind: "anime", rules: CatalogRules()))
+  var first = Clip()
+  first.id = "1"
+  first.workKey = "series"
+  var other = first
+  other.id = "2"
+  var remake = first
+  remake.id = "3"
+  remake.workKey = "another-year"
+  let items = [first, other, remake]
+  let custom = CatalogQuery.desktopLibrary(
+    "anime", kind: "anime", rules: CatalogRules(order: "random"))
+  #expect(custom.request(after: "").sort == "random")
+  #expect(custom.wallItems(items, kind: "anime").map(\.id) == ["1", "3"])
+  let search = CatalogQuery(library: "anime", search: "test", filter: "", group: "episode")
+  #expect(search.wallItems(items, kind: "anime").count == 3)
 }

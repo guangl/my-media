@@ -122,6 +122,11 @@ extension EpisodeSection {
     return Int(id) == 0 ? "特别篇" : "第 " + id + " 季"
   }
 
+  static func progressLabel(for rows: [Clip]) -> String {
+    let watched = rows.count(where: { $0.progress.watched })
+    return "共 \(rows.count) 集 · 已看 \(watched) · 未看 \(rows.count - watched)"
+  }
+
   // Keep the full version list for downloads and playback. Only collapse the visible rows.
   func representatives(currentID: String) -> [Clip] {
     var indices = [String: Int]()
@@ -156,7 +161,6 @@ struct EpisodePicker<Controls: View>: View {
   @ViewBuilder let controls: () -> Controls
   @State private var centered: String?
   #if os(macOS)
-    @State private var quick = false
     @FocusState private var focus: String?
     @State private var width: CGFloat = 200
   #else
@@ -180,16 +184,14 @@ struct EpisodePicker<Controls: View>: View {
           } else {
             Text(season.title).font(.headline)
           }
-          Text("共 \(rows.count) 集").font(.subheadline).foregroundStyle(.secondary)
+          #if os(macOS)
+            Text(EpisodeSection.progressLabel(for: rows)).font(.subheadline).foregroundStyle(
+              .secondary)
+          #else
+            Text("共 \(rows.count) 集").font(.subheadline).foregroundStyle(.secondary)
+          #endif
           Spacer()
           #if os(macOS)
-            if !current.episode.isEmpty {
-              Button("快速选集") { quick = true }
-            }
-            Button("上一页", systemImage: "chevron.left") { move(-4, rows: rows) }
-              .labelStyle(.iconOnly)
-            Button("下一页", systemImage: "chevron.right") { move(4, rows: rows) }
-              .labelStyle(.iconOnly)
             controls()
           #endif
         }
@@ -227,26 +229,17 @@ struct EpisodePicker<Controls: View>: View {
           Button("回到续播集", systemImage: "arrow.uturn.backward") { selected = resume }
         }
       }
-      #if os(macOS)
-        .sheet(isPresented: $quick) {
-          QuickEpisodes(
-            client: client, episodes: episodes, current: current, playing: false, resume: resume
-          ) {
-            selected = $0
-          }
-        }
-      #endif
     }
   }
 
   #if os(macOS)
-    private func move(_ offset: Int, rows: [Clip], from: String? = nil) {
+    private func move(_ offset: Int, rows: [Clip], from: String) {
       guard
         let target = EpisodeSection.target(
-          in: rows, from: from ?? centered ?? current.id, offset: offset)
+          in: rows, from: from, offset: offset)
       else { return }
       centered = target
-      if from != nil { focus = target }
+      focus = target
     }
   #endif
 

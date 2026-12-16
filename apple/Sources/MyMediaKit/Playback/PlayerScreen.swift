@@ -1,7 +1,14 @@
 import AVKit
 import SwiftUI
+
 #if os(iOS)
   import UIKit
+#endif
+
+#if os(macOS)
+  extension EnvironmentValues {
+    @Entry var playerColumns: Binding<NavigationSplitViewVisibility>? = nil
+  }
 #endif
 
 struct PlayerScreen: View {
@@ -15,7 +22,6 @@ struct PlayerScreen: View {
   let exactVersion: Bool
   let onPlaying: ((Clip) -> Void)?
   @Environment(\.dismiss) var dismiss
-  @State var quickEpisodes = false
   @State var pendingEpisode: Clip?
   @State private var unavailableEpisode = false
   @State private var showDownloads = false
@@ -31,12 +37,26 @@ struct PlayerScreen: View {
   @State var sleep: Date?
   @State var settings = false
   #if os(macOS)
-    @State var panel: PlaybackPanel?
+    @Environment(\.playerColumns) private var columns
+    @State private var previousColumns: NavigationSplitViewVisibility?
+    @State var fullscreen = false
+    @State private var playbackWindow: NSWindow?
+
+    private func immersive(_ active: Bool) {
+      guard fullscreen != active else { return }
+      fullscreen = active
+      interaction = Date()
+      visible = true
+    }
     @State private var openedFullscreen = false
     @State var hoveringControls = false
-    var keepControls: Bool { hoveringControls || panel != nil }
+    var keepControls: Bool { hoveringControls || repositioning }
+    @State var repositioning = false
+    private var showDesktopControls: Bool {
+      (visible || dragging || repositioning) && player.scanDirection == 0 && !player.temporary
+    }
   #else
-    var keepControls: Bool { settings || quickEpisodes }
+    var keepControls: Bool { settings }
   #endif
   @State var revision = UUID()
   @State var locked = false
@@ -80,9 +100,39 @@ struct PlayerScreen: View {
     _player = State(initialValue: model ?? PlayerModel(client: client))
   }
 
-  private var pickerEpisodes: [Clip] {
-    guard !episodes.contains(where: { $0.id == clip.id }) else { return episodes }
-    return episodes + [clip]
+  @ViewBuilder private var skipAction: some View {
+    if !locked && !dragging {
+      if player.canUndoSkip {
+        Button {
+          player.undoSkip()
+        } label: {
+          skipLabel("撤销跳过")
+        }
+      } else if let title = player.skipMarker?.title {
+        Button {
+          player.skipCurrentMarker()
+        } label: {
+          skipLabel(title)
+        }
+      }
+    }
+  }
+
+  private func skipLabel(_ title: String) -> some View {
+    #if os(macOS)
+      HStack(spacing: 7) {
+        Text(title).font(.system(size: 13, weight: .semibold))
+        Image(systemName: player.canUndoSkip ? "arrow.uturn.backward" : "forward.end.fill").font(
+          .system(size: 11))
+      }.padding(.horizontal, 15).frame(height: 36)
+        .background(.white.opacity(0.94), in: Capsule()).foregroundStyle(.black)
+        .shadow(color: .black.opacity(0.18), radius: 8, y: 2)
+    #else
+      Label(title, systemImage: player.canUndoSkip ? "arrow.uturn.backward" : "forward.end.fill")
+        .padding(.horizontal, 16).frame(minHeight: 44)
+        .background(.black.opacity(0.72), in: Capsule())
+        .overlay(Capsule().stroke(.white.opacity(0.28)))
+    #endif
   }
 
   var body: some View {
@@ -92,43 +142,44 @@ struct PlayerScreen: View {
           .background(PlaybackOrientation())
           .ignoresSafeArea().statusBarHidden().persistentSystemOverlays(.hidden)
       #else
-        playbackSurface
+        playbackSurface.ignoresSafeArea()
       #endif
     }
     .background(.black).preferredColorScheme(.dark)
     .background {
-      if !locked && !settings && !quickEpisodes && player.info != nil { playbackCommands }
+      if !locked && !settings && player.info != nil { playbackCommands }
     }
     #if os(iOS)
       .toolbar(.hidden, for: .tabBar)
       .toolbar(.hidden, for: .navigationBar)
     #else
-      .navigationTitle(clip.display)
-      .toolbar {
-        Button(locked ? "解锁" : "锁定", systemImage: locked ? "lock.fill" : "lock.open") {
-          locked.toggle()
-          interaction = Date()
-          visible = true
-        }
-        Button("画中画", systemImage: "pip") { player.toggleWindow() }.disabled(
-          locked || player.info == nil)
-        if player.info == nil {
-          Button("播放设置", systemImage: "slider.horizontal.3") { settings = true }.disabled(locked)
-        }
-        Button("切换全屏", systemImage: "arrow.up.left.and.arrow.down.right") {
-          NSApp.keyWindow?.toggleFullScreen(nil)
-        }.disabled(locked)
-      }
-      .onAppear {
+      .navigationTitle("")
+      .navigationBarBackButtonHidden(true)
+      .toolbar(.hidden, for: .windowToolbar)
+      .task {
+        await Task.yield()
+        guard !Task.isCancelled else { return }
+        if previousColumns == nil { previousColumns = columns?.wrappedValue }
+        columns?.wrappedValue = .detailOnly
+        playbackWindow = NSApp.keyWindow
+        immersive(playbackWindow?.styleMask.contains(.fullScreen) == true)
         guard !openedFullscreen, UserDefaults.standard.bool(forKey: "startFullscreen"),
           let window = NSApp.keyWindow, !window.styleMask.contains(.fullScreen)
         else { return }
         openedFullscreen = true
         window.toggleFullScreen(nil)
       }
-      .onChange(of: locked) { _, _ in panel = nil }
-      .onChange(of: panel) { _, _ in interaction = Date() }
-      .onChange(of: revision) { _, _ in panel = nil }
+      .onReceive(NotificationCenter.default.publisher(for: NSWindow.didEnterFullScreenNotification))
+      { note in
+        if let window = note.object as? NSWindow, window === playbackWindow { immersive(true) }
+      }
+      .onReceive(NotificationCenter.default.publisher(for: NSWindow.willExitFullScreenNotification))
+      { note in
+        if let window = note.object as? NSWindow, window === playbackWindow { immersive(false) }
+      }
+      .onDisappear {
+        if let previousColumns { columns?.wrappedValue = previousColumns }
+      }
     #endif
     .onChange(of: volume) { _, value in player.setVolume(value) }
     .onChange(of: settings) { _, _ in interaction = Date() }
@@ -136,11 +187,6 @@ struct PlayerScreen: View {
     .sheet(isPresented: $settings) { options }
     .sheet(isPresented: $showDownloads) {
       if let store = DownloadStore.shared { DownloadsView(client: client, store: store) }
-    }
-    .sheet(isPresented: $quickEpisodes) {
-      QuickEpisodes(client: client, episodes: pickerEpisodes, current: clip, playing: true) { row in
-        select(row)
-      }
     }
     .task(id: pendingEpisode?.id) {
       guard let row = pendingEpisode else { return }
@@ -202,30 +248,46 @@ extension PlayerScreen {
           PlaybackGestures(
             model: player, locked: locked, seconds: skip, volume: $volume,
             dimming: $dimming, visible: $visible, interaction: $interaction))
-      if !locked, !dragging, player.canUndoSkip || player.skipMarker?.title != nil {
-        VStack {
-          HStack {
-            Spacer()
-            if player.canUndoSkip {
-              Button("撤销跳过") { player.undoSkip() }
-            } else if let title = player.skipMarker?.title {
-              Button(title) { player.skipCurrentMarker() }
-            }
+      #if os(macOS)
+        let showChrome =
+          showDesktopControls || player.info == nil || !player.error.isEmpty
+        HStack(spacing: 12) {
+          if showChrome {
+            Button {
+              dismiss()
+            } label: {
+              Image(systemName: "chevron.left").font(.system(size: 16, weight: .semibold))
+                .frame(width: 36, height: 36).background(.black.opacity(0.35), in: Circle())
+                .overlay(Circle().strokeBorder(.white.opacity(0.2)))
+            }.accessibilityLabel("返回").help("返回")
+            Text(clip.display).font(.system(size: 15, weight: .semibold))
+              .lineLimit(1).truncationMode(.middle).shadow(color: .black.opacity(0.5), radius: 3)
           }
-          Spacer()
-        }.buttonStyle(.plain).font(.headline).foregroundStyle(.white).shadow(radius: 3).padding()
-          #if os(macOS)
-            .padding(.top, 46)
-            .padding(.trailing, panel == nil ? 0 : 430)
-          #else
-            .padding(.top, 150).padding(.trailing, 44)
-          #endif
-      }
-      if let info = player.info, !locked && (visible || player.paused || dragging || keepControls) {
-        #if os(macOS)
-          desktopControls(info, showing: panel)
-        #endif
-      }
+          Spacer(minLength: 8)
+          skipAction.fixedSize()
+        }
+        .buttonStyle(.plain).foregroundStyle(.white)
+        .padding(.horizontal, 22).padding(.top, 18).padding(.bottom, 34)
+        .background {
+          if showChrome {
+            LinearGradient(
+              colors: [.black.opacity(0.65), .clear], startPoint: .top, endPoint: .bottom
+            )
+            .allowsHitTesting(false)
+          }
+        }
+        .frame(maxHeight: .infinity, alignment: .top)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: showChrome)
+      #else
+        skipAction.buttonStyle(.plain).foregroundStyle(.white)
+          .padding(.top, 166).padding(.trailing, 60)
+          .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+      #endif
+      #if os(macOS)
+        if let info = player.info, !locked && showDesktopControls {
+          desktopControls(info)
+        }
+      #endif
       #if os(iOS)
         phoneControls.animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: visible)
       #endif
@@ -261,6 +323,12 @@ extension PlayerScreen {
   @ViewBuilder var overlay: some View {
     if dragging {
       scrub.feedback
+    } else if player.scanDirection != 0 {
+      Label(
+        player.scanDirection < 0 ? "2× 快退" : "2× 快进",
+        systemImage: player.scanDirection < 0 ? "backward.fill" : "forward.fill"
+      )
+      .padding(12).background(.black.opacity(0.7), in: Capsule()).foregroundStyle(.white)
     } else if player.temporary {
       Text("临时 " + player.actualSpeed.formatted() + "×").padding()
     }
@@ -270,17 +338,16 @@ extension PlayerScreen {
     func timeline(_ info: SessionInfo) -> some View {
       HStack {
         Text(Self.playbackTime(scrub.position(current: player.current)))
-        Slider(
-          value: Binding(
-            get: { scrub.position(current: player.current) },
-            set: { scrub.move(to: $0) }), in: 0...max(1, info.duration)
-        ) { active in
-          if let destination = scrub.edit(active, current: player.current) {
-            player.seek(destination)
-          }
-        }.accessibilityLabel("播放进度")
+        PlayerRail(
+          value: scrub.position(current: player.current), limit: max(1, info.duration),
+          label: "播放进度", step: Double(skip), change: { scrub.move(to: $0) },
+          commit: {
+            if let destination = scrub.edit(false, current: player.current) {
+              player.seek(destination)
+            }
+          })
         Text("−" + Self.playbackTime(info.duration - scrub.position(current: player.current)))
-      }.font(.caption.monospacedDigit())
+      }.font(.system(size: 12, weight: .medium).monospacedDigit())
         .task(id: dragging ? Int(scrub.target) : -1) {
           if let url = await scrub.previewURL(client: client, info: info) { scrub.preview = url }
         }
