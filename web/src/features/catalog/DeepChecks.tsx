@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Button, Group, NativeSelect } from "@mantine/core";
+import { Button, Group, NativeSelect, NumberInput, TextInput } from "@mantine/core";
 import type { CatalogItem } from "../../gen/mymedia/v1/system_pb";
 const labels = {
   paused: "已暂停",
@@ -26,7 +26,13 @@ export function findingLocation(f: Result["findings"][number]): string {
   return f.at.toFixed(1) + " 秒";
 }
 
-export function DeepChecks({ library, item }: { library: string; item?: CatalogItem }) {
+export function DeepChecks({
+  library,
+  item,
+}: {
+  library: string;
+  item?: Pick<CatalogItem, "id" | "revision" | "path">;
+}) {
   const [open, expand] = useState(false);
   const [delay, choose] = useState("0");
   const [notice, notify] = useState("");
@@ -37,7 +43,14 @@ export function DeepChecks({ library, item }: { library: string; item?: CatalogI
     refetchInterval: open ? 30000 : false,
     queryFn: async ({
       signal,
-    }): Promise<{ revision: number; rate: number; days: number; due: string | null }> => {
+    }): Promise<{
+      revision: number;
+      rate: number;
+      mibPerSecond: number;
+      cron: string;
+      days: number;
+      due: string | null;
+    }> => {
       const r = await fetch(base + "/schedule", { signal });
       if (!r.ok) throw new Error();
       return r.json();
@@ -46,6 +59,10 @@ export function DeepChecks({ library, item }: { library: string; item?: CatalogI
   const [saving, setSaving] = useState(false);
   async function update(form: FormData) {
     if (!plan.data) return;
+    if (form.get("days") === "cron" && !String(form.get("cron")).trim()) {
+      notify("请输入 Cron 表达式。");
+      return;
+    }
     setSaving(true);
     try {
       const r = await fetch(base + "/schedule", {
@@ -53,7 +70,9 @@ export function DeepChecks({ library, item }: { library: string; item?: CatalogI
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           revision: plan.data.revision,
-          days: Number(form.get("days")),
+          days: form.get("days") === "cron" ? 0 : Number(form.get("days")),
+          cron: form.get("days") === "cron" ? String(form.get("cron")).trim() : "",
+          mibPerSecond: Number(form.get("mibPerSecond")),
           rate: Number(form.get("rate")),
           delay: Number(form.get("delay")),
         }),
@@ -100,8 +119,7 @@ export function DeepChecks({ library, item }: { library: string; item?: CatalogI
     <details onToggle={(e) => expand(e.currentTarget.open)}>
       <summary>全片深检</summary>
       <p>
-        逐个解码首条视频和音频，仅标记可疑片段。播放时让出资源，空闲后从头重检。最多显示近期 100
-        条。
+        解码主视频和全部音轨，仅标记可疑片段。播放时让出资源，空闲后从头重检。最多显示近期 100 条。
       </p>
       {plan.isError && <p role="alert">读取深检计划失败</p>}
       {plan.data && (
@@ -118,15 +136,23 @@ export function DeepChecks({ library, item }: { library: string; item?: CatalogI
             <NativeSelect
               label="全库深检周期"
               name="days"
-              defaultValue={String(plan.data.days)}
+              defaultValue={plan.data.cron ? "cron" : String(plan.data.days)}
               data={[
                 { value: "0", label: "关闭" },
                 { value: "1", label: "每天" },
                 { value: "7", label: "每周" },
+                { value: "cron", label: "自定义 Cron" },
               ]}
             />
+            <TextInput
+              label="自定义 Cron（北京时间）"
+              name="cron"
+              defaultValue={plan.data.cron}
+              placeholder="0 3 * * SUN"
+              maxLength={120}
+            />
             <NativeSelect
-              label="首次检查"
+              label="首次检查（每天或每周）"
               name="delay"
               defaultValue="60"
               data={[
@@ -140,6 +166,16 @@ export function DeepChecks({ library, item }: { library: string; item?: CatalogI
               name="rate"
               defaultValue={String(plan.data.rate)}
               data={[1, 2, 3].map((n) => ({ value: String(n), label: n + " 倍速" }))}
+            />
+            <NumberInput
+              label="全库读取上限（MiB/s）"
+              name="mibPerSecond"
+              description="并发深检共享，0 不限。新任务生效。"
+              min={0}
+              max={1024}
+              allowDecimal={false}
+              required
+              defaultValue={plan.data.mibPerSecond}
             />
             <Button type="submit" loading={saving}>
               保存深检计划

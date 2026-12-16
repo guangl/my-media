@@ -1,5 +1,5 @@
 WITH items AS NOT MATERIALIZED (
-        SELECT c.*,sub.caption_state,l.kind,l.name AS library_name,CASE WHEN c.root=ANY(l.unavailable) THEN 'offline'
+        SELECT c.*,sub.caption_state,ratings.selected_score,ratings.selected_votes,l.kind,l.name AS library_name,CASE WHEN c.root=ANY(l.unavailable) THEN 'offline'
           WHEN c.held THEN 'held' WHEN c.missing_since IS NOT NULL THEN 'missing'
           WHEN c.problem<>'' THEN 'error' WHEN c.claim IS NOT NULL THEN 'running'
           WHEN c.refresh_at<=now() THEN 'queued'
@@ -12,6 +12,15 @@ WITH items AS NOT MATERIALIZED (
             WHEN c.media_info->>'captionReview'='hard' THEN 'hard'
             WHEN c.media_info->>'captionReview'='missing' AND coalesce(c.media_info->>'sidecar','no')='no' THEN 'missing'
             ELSE 'unknown' END AS caption_state) sub
+        -- The primary metadata provider and the rating source are independent.
+        -- Older primary records may only have the generic score/vote pair.
+        CROSS JOIN LATERAL (SELECT $10::jsonb->>'ratingSource' AS source) requested
+        CROSS JOIN LATERAL (SELECT
+          coalesce(nullif(c.fields->>(requested.source||'Score'),''),
+            CASE WHEN requested.source IS NULL OR requested.source=c.provider THEN c.fields->>'rating' END) AS selected_score,
+          coalesce(nullif(c.fields->>(requested.source||'Votes'),''),
+            CASE WHEN requested.source IS NULL OR requested.source=c.provider THEN c.fields->>'votes' END) AS selected_votes
+        ) ratings
         WHERE NOT removed AND ($1='' OR library_id=NULLIF($1,'')::uuid)
         AND (NOT ($10::jsonb ? 'watch') OR COALESCE(
           (SELECT CASE WHEN r.watched THEN 'watched' WHEN r.position>0 THEN 'progress' ELSE 'new' END
@@ -27,7 +36,13 @@ WITH items AS NOT MATERIALIZED (
               SELECT 1 FROM mymedia.catalog other WHERE NOT other.removed
               AND other.library_id=c.library_id AND other.id<>c.id
               AND mymedia.cut_key(other.library_id,other.path,other.manual_cut)=mymedia.cut_key(c.library_id,c.path,c.manual_cut))
-            WHEN 'audio' THEN (c.media_info->'audio') ? lower(f.value)
+            WHEN 'range' THEN CASE f.value
+              WHEN 'dolbyVision' THEN c.media_info->>'range'='Dolby Vision'
+              WHEN 'hdr10plus' THEN c.media_info->>'range'='HDR10+'
+              WHEN 'hlg' THEN c.media_info->>'range'='HLG'
+              WHEN 'pq' THEN c.media_info->>'range'='PQ' END
+            WHEN 'audio' THEN CASE WHEN lower(f.value)='atmos' THEN c.media_info->>'atmos'='yes'
+              ELSE (c.media_info->'audio') ? lower(f.value) END
             WHEN 'video' THEN c.media_info->>'video'=lower(f.value)
             WHEN 'resolution' THEN c.media_info->>'resolution'=f.value
             WHEN 'hdr' THEN c.media_info->>'hdr'=f.value
@@ -45,10 +60,12 @@ WITH items AS NOT MATERIALIZED (
             WHEN 'status' THEN CASE f.value
               WHEN 'ended' THEN lower(c.fields->>'status') IN ('ended','已完结','完结','finished')
               ELSE lower(c.fields->>'status') IN ('returning series','running','in production','连载中','播出中') END
-            WHEN 'minRating' THEN CASE WHEN c.fields->>'rating' ~ '^[0-9]{1,2}([.][0-9]{1,16})?$'
-              THEN (c.fields->>'rating')::float8 BETWEEN f.value::float8 AND 10 END
-            WHEN 'maxRating' THEN CASE WHEN c.fields->>'rating' ~ '^[0-9]{1,2}([.][0-9]{1,16})?$'
-              THEN (c.fields->>'rating')::float8<=f.value::float8 END
+            WHEN 'ratingSource' THEN CASE WHEN ratings.selected_score ~ '^[0-9]{1,2}([.][0-9]{1,16})?$'
+              THEN ratings.selected_score::float8 BETWEEN 0 AND 10 END
+            WHEN 'minRating' THEN CASE WHEN ratings.selected_score ~ '^[0-9]{1,2}([.][0-9]{1,16})?$'
+              THEN ratings.selected_score::float8 BETWEEN f.value::float8 AND 10 END
+            WHEN 'maxRating' THEN CASE WHEN ratings.selected_score ~ '^[0-9]{1,2}([.][0-9]{1,16})?$'
+              THEN ratings.selected_score::float8<=f.value::float8 END
             ELSE strpos(lower(c.fields->>f.key),lower(f.value))>0 END) IS NOT TRUE))
         AND ($5='' OR c.series=$5)
         AND ($7::text[] IS NULL OR c.id=ANY($7::text[]::uuid[]))

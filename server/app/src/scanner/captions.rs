@@ -22,6 +22,35 @@ pub(crate) fn supported(path: &Path) -> bool {
             )
         })
 }
+// Bitmap tracks are not text translation inputs. An unpaired .sub can also
+// be an unrelated file, so never claim it without the matching index.
+pub(crate) fn bitmap(path: &Path) -> bool {
+    let Some(ext) = path.extension().and_then(|s| s.to_str()) else {
+        return false;
+    };
+    let regular = |p: &Path, max: u64| {
+        p.symlink_metadata()
+            .is_ok_and(|m| m.is_file() && (1..=max).contains(&m.len()))
+    };
+    let small = 8 << 20;
+    let large = 128 << 20;
+    match ext.to_ascii_lowercase().as_str() {
+        "sup" | "mks" => regular(path, large),
+        "idx" => {
+            regular(path, small)
+                && ["sub", "SUB"]
+                    .iter()
+                    .any(|e| regular(&path.with_extension(e), large))
+        }
+        "sub" => {
+            regular(path, large)
+                && ["idx", "IDX"]
+                    .iter()
+                    .any(|e| regular(&path.with_extension(e), small))
+        }
+        _ => false,
+    }
+}
 pub(crate) fn belongs_to_sibling(path: &Path, longer: &HashSet<String>) -> bool {
     path.file_name()
         .and_then(|s| s.to_str())

@@ -11,11 +11,13 @@ struct WatchCandidate: Decodable, Identifiable, Equatable {
   let kind: String
   let primaryWork: Bool
   let filename: String
+  var linkedRelation: String?
 
   private var tags: String { (title + " " + label + " " + filename).uppercased() }
 
   var relation: String {
     if ["总集篇", "總集篇", "RECAP"].contains(where: tags.contains) { return "总集篇" }
+    if let linkedRelation, linkedRelation != "关联作品" { return linkedRelation }
     if kind == "movie" || tags.contains("剧场版") || tags.contains("劇場版") { return "剧场版" }
     if ["前传", "前傳"].contains(where: tags.contains) { return "前传" }
     if tags.contains("续作") || tags.contains("續作") { return "续作" }

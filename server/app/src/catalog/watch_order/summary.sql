@@ -1,8 +1,16 @@
 WITH page AS MATERIALIZED (
- SELECT id,library_id,series,year,mymedia.cut_key(library_id,path,manual_cut) cut
+ SELECT id,library_id,series,year,mymedia.subject_id(provider,external_id,fields) subject,mymedia.cut_key(library_id,path,manual_cut) cut
  FROM mymedia.catalog WHERE library_id=$1::uuid AND id=ANY($2::text[]::uuid[]) AND NOT removed
 ), works AS (
  SELECT DISTINCT library_id,series,year FROM page WHERE series<>''
+), films AS (
+ SELECT p.id,count(DISTINCT link.id) AS total FROM page p
+ JOIN mymedia.anime_links link ON link.subject=p.subject
+ JOIN mymedia.catalog m ON mymedia.subject_id(m.provider,m.external_id,m.fields)=link.id
+ JOIN mymedia.library l ON l.id=m.library_id
+ WHERE NOT m.removed AND NOT m.held AND m.problem='' AND m.missing_since IS NULL
+ AND NOT l.retired AND NOT m.root=ANY(l.unavailable) AND (l.kind='movie' OR link.relation='剧场版')
+ GROUP BY p.id
 ), episodes AS (
  SELECT c.library_id,c.series,c.year,c.season,c.episode,bool_or(coalesce(r.watched,false)) watched,
    bool_or(c.added_at >= now()-interval '7 days') fresh
@@ -29,5 +37,5 @@ SELECT coalesce(jsonb_object_agg(p.id,jsonb_build_object(
  'watched',coalesce(s.watched,0),'missing',coalesce(g.missing,0),'upcoming',g.upcoming,
  'fresh',coalesce(s.fresh,false),'versions',(SELECT count(*) FROM mymedia.catalog v
    WHERE v.library_id=p.library_id AND NOT v.removed AND mymedia.cut_key(v.library_id,v.path,v.manual_cut)=p.cut)
-)), '{}')::text data
-FROM page p LEFT JOIN stats s USING(library_id,series,year) LEFT JOIN guide g USING(library_id,series,year)
+) || jsonb_strip_nulls(jsonb_build_object('films',f.total))), '{}')::text data
+FROM page p LEFT JOIN films f ON f.id=p.id LEFT JOIN stats s USING(library_id,series,year) LEFT JOIN guide g USING(library_id,series,year)

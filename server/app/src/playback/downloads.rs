@@ -176,9 +176,9 @@ pub(super) async fn available(video: &str, bitmap: bool) -> Vec<PathBuf> {
                 longer.insert(other.to_owned());
             }
             let pgs = bitmap
-                && file
-                    .extension()
-                    .is_some_and(|v| v.eq_ignore_ascii_case("sup"));
+                && file.extension().is_some_and(|v| {
+                    v.eq_ignore_ascii_case("sup") || v.eq_ignore_ascii_case("mks")
+                });
             if !(captions::supported(&file) || pgs || (bitmap && pair(&file).await.is_some())) {
                 continue;
             }
@@ -220,7 +220,7 @@ pub(super) async fn deliver(session: &Session, key: &str, head: bool) -> Http {
     if data
         || path
             .extension()
-            .is_some_and(|v| v.eq_ignore_ascii_case("sup"))
+            .is_some_and(|v| v.eq_ignore_ascii_case("sup") || v.eq_ignore_ascii_case("mks"))
     {
         if !meta.is_file() || meta.len() > 128 * 1024 * 1024 {
             return Err(StatusCode::GONE);

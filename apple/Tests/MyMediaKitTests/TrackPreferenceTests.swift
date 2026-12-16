@@ -221,6 +221,13 @@ import Testing
     #expect(mpv.text("current-tracks/sub/external") == "yes")
     mpv.removeCaption()
     #expect(mpv.number("sid") < 1)
+    let cached = try await URLSession.shared.data(from: info.sidecarURL(ass, client: client)).0
+    try await info.installCaption(
+      ass, ext: "ass", client: PlaybackClient(address: "http://127.0.0.1:1"), mpv: mpv,
+      cached: cached)
+    #expect(mpv.text("current-tracks/sub/external") == "yes")
+    mpv.removeCaption()
+    #expect(mpv.number("sid") < 1)
     try mpv.audioFiles([])
     await client.close(info.session)
   }

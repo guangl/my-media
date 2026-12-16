@@ -119,10 +119,17 @@ pub(crate) async fn heartbeat(
     progress: f64,
 ) -> Result<Option<bool>> {
     let name = table(kind)?;
+    let affected = if kind == "segment" {
+        "c.id IN (j.item_id,j.peer_id)"
+    } else {
+        "c.id=j.item_id"
+    };
     let sql=format!("UPDATE mymedia.{name} j SET updated=now(),progress=$2
         FROM mymedia.work_limit w WHERE j.lease=$1::uuid AND j.status='running' AND w.kind=$3
-        RETURNING CASE WHEN $4 AND (w.idle OR j.item_id<>(SELECT item_id FROM mymedia.{name}
-        WHERE status='running' AND updated>=now()-interval '1 minute' ORDER BY started,item_id LIMIT 1))
+        RETURNING CASE WHEN EXISTS (SELECT FROM mymedia.catalog c JOIN mymedia.library l ON l.id=c.library_id
+            WHERE {affected} AND NOT c.removed AND c.root=ANY(l.unavailable))
+        OR ($4 AND (w.idle OR j.item_id<>(SELECT item_id FROM mymedia.{name}
+        WHERE status='running' AND updated>=now()-interval '1 minute' ORDER BY started,item_id LIMIT 1)))
         THEN 'yield' ELSE 'continue' END data");
     let rows = sql_query(sql)
         .bind::<Text, _>(lease)

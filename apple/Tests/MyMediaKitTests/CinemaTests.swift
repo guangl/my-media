@@ -188,3 +188,24 @@ import Testing
   #expect(!phone.valid)
   #expect(AppearanceSettings.posterColor(Data()) == nil)
 }
+
+@Test func detailLinksAndSimilarTitlesRespectWorkBoundaries() throws {
+  let client = PlaybackClient(address: "http://127.0.0.1:1/media")
+  var clip = Clip()
+  clip.id = UUID().uuidString
+  clip.series = "同系列"
+  clip.title = "开篇"
+  clip.playable = true
+  let library = UUID().uuidString
+  let url = try #require(clip.management(client, library: library))
+  #expect(url.path == "/media/catalog")
+  #expect(url.query == "library=" + library + "&item=" + clip.id)
+  #expect(clip.detailImage("https://image.tmdb.org.bad/t/p/w500/a", client: client) == nil)
+  var next = clip
+  next.id = "next"
+  next.title = "续集"
+  var other = next
+  other.id = "other"
+  other.series = "另外一部"
+  #expect(Clip.relatedWorks([clip, next, other, other], excluding: clip).map(\.id) == ["other"])
+}

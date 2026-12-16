@@ -35,7 +35,7 @@ struct TrackPreferences {
     let type = kind == "sid" ? "subtitle" : "audio"
     var choices = info.tracks.filter { $0.hasPrefix(type) }
       .enumerated().map { (String($0.offset + 1), $0.element) }
-    if kind == "aid", !offline {
+    if kind == "aid" {
       let count = choices.count
       choices += info.externalAudio.enumerated().map { (String(count + $0.offset + 1), $0.element) }
     }
@@ -99,9 +99,10 @@ struct TrackPreferences {
     -> SessionInfo
   {
     var result = info
+    if offline && native { result.externalAudio = [] }
     result.audio =
-      forcedAudio ?? choose("aid", info: info, offline: offline, native: native)
-      ?? info.restoredAudio(offline: offline)
+      forcedAudio ?? choose("aid", info: result, offline: offline, native: native)
+      ?? info.restoredAudio(offline: offline && (native || info.externalAudio.isEmpty))
     if let subtitle = choose("sid", info: result, offline: offline, native: native) {
       result.subtitle = subtitle
     }

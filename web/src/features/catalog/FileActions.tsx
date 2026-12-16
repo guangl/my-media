@@ -4,9 +4,15 @@ import { useState } from "react";
 import { Button, Drawer, Group, NativeSelect, TextInput } from "@mantine/core";
 import type { CatalogItem, Library } from "../../gen/mymedia/v1/system_pb";
 
-const labels = { copy: "复制", link: "建立硬链接", move: "移动", delete: "永久删除" };
+const labels = {
+  extract: "提取轨道",
+  copy: "复制",
+  link: "建立硬链接",
+  move: "移动",
+  delete: "永久删除",
+};
 const states = { running: "执行中", done: "已完成", stopped: "已停止", interrupted: "中断" };
-type Entry = { path: string; target?: string };
+type Entry = { path: string; target?: string; track?: { convert_text?: boolean } };
 type Job = {
   id: string;
   updated: string;
@@ -22,6 +28,7 @@ type Preview = {
   token: string;
   bytes: number;
   reclaimable: number;
+  exclusive?: boolean;
   files: (Entry & { links: number; bytes: number })[];
 };
 function paths(f: Entry) {
@@ -31,10 +38,16 @@ function paths(f: Entry) {
 export function FileActions({
   lib,
   selection,
+  cleanup = false,
+  onOpenChange,
+  stream,
   done,
 }: {
   lib: Library;
-  selection: CatalogItem[];
+  selection: Pick<CatalogItem, "id" | "revision" | "path">[];
+  cleanup?: boolean;
+  stream?: number;
+  onOpenChange?: (opened: boolean) => void;
   done: () => void;
 }) {
   const [opened, open] = useState(false);
@@ -109,18 +122,22 @@ export function FileActions({
         variant="light"
         onClick={() => {
           open(true);
-          choose("copy");
+          onOpenChange?.(true);
+          choose(stream !== undefined ? "extract" : cleanup ? "delete" : "copy");
           limit("version");
           dest("0");
           void run("");
         }}
       >
-        文件操作
+        {stream !== undefined ? "预览提取轨道" : cleanup ? "核对清理清单" : "文件操作"}
       </Button>
       <Drawer
         opened={opened}
         onClose={() => {
-          if (!busy) open(false);
+          if (!busy) {
+            open(false);
+            onOpenChange?.(false);
+          }
         }}
         title="文件操作"
         size="lg"
@@ -144,17 +161,24 @@ export function FileActions({
                 {labels[plan.action]} · {plan.files.length} 个文件
               </h3>
               <p>
-                总计 {plan.bytes.toLocaleString()} 字节
+                {plan.action === "extract" ? "源文件大小" : "总计"} {plan.bytes.toLocaleString()}{" "}
+                字节
                 {remove && " · 预计可释放 " + plan.reclaimable.toLocaleString() + " 字节"}
               </p>
               {remove && (
-                <small>
-                  按单链接文件的逻辑大小估算。快照、共享块和稀疏文件可能影响实际释放空间。
-                </small>
+                <p>
+                  {plan.exclusive
+                    ? "已排除硬链接和报告的共享数据块，按独占空间估算。"
+                    : "按分配空间和硬链接数估算，未核实共享数据块。"}
+                  快照、稀疏文件或压缩可能影响实际释放量。
+                </p>
               )}
               {plan.files.map((f) => (
                 <article key={f.path}>
                   <p>{paths(f)}</p>
+                  {f.track?.convert_text && (
+                    <p>文本字幕将转为 SRT，可能丢失样式和定位。原轨道保留。</p>
+                  )}
                   <small>
                     {f.bytes.toLocaleString()} 字节 · {f.links} 个硬链接
                   </small>
@@ -188,14 +212,16 @@ export function FileActions({
                 <>
                   <h3>已选 {selection.length} 项</h3>
                   <NativeSelect
-                    disabled={busy}
+                    disabled={busy || cleanup || stream !== undefined}
                     label="操作方式"
                     value={action}
                     onChange={(e) => choose(e.currentTarget.value)}
-                    data={Object.entries(labels).map(([value, label]) => ({ value, label }))}
+                    data={Object.entries(labels)
+                      .filter(([value]) => (value === "extract") === (stream !== undefined))
+                      .map(([value, label]) => ({ value, label }))}
                   />
                   <NativeSelect
-                    disabled={busy}
+                    disabled={busy || cleanup || stream !== undefined}
                     label="操作范围"
                     value={scope}
                     onChange={(e) => limit(e.currentTarget.value)}
@@ -205,7 +231,13 @@ export function FileActions({
                       { value: "work", label: "整部作品" },
                     ]}
                   />
-                  {action !== "delete" && (
+                  {stream !== undefined && (
+                    <p>
+                      从 {selection[0].path} 提取第 {stream + 1} 条音频或字幕轨道，关联到{" "}
+                      {selection[1].path}。请先确认两个版本的时间轴一致。
+                    </p>
+                  )}
+                  {action !== "delete" && stream === undefined && (
                     <NativeSelect
                       disabled={busy}
                       label="目标目录"
@@ -220,6 +252,7 @@ export function FileActions({
                     onClick={() =>
                       void run("", {
                         action,
+                        track: stream,
                         scope,
                         root: Number(root),
                         items: selection.map((i) => ({ id: i.id, revision: Number(i.revision) })),

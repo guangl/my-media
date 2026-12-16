@@ -7,7 +7,10 @@ INSERT INTO mymedia.catalog AS c(library_id,root,path,fingerprint,series,season,
 SELECT $3::uuid,$4,x.path,x.fp,x.title,x.season,x.episode,x.year,x.info,x.problem,v.provider,
     CASE WHEN x.problem='' AND v.kind NOT IN ('music','novel','comic') THEN now() END,x.contents,x.media_info
 FROM valid v CROSS JOIN jsonb_to_recordset($5::jsonb) AS x(path text,fp text,title text,season text,episode text,year text,info text,problem text,contents jsonb,media_info jsonb)
-ON CONFLICT(library_id,path) DO UPDATE SET media_info=excluded.media_info,contents=excluded.contents,fingerprint=excluded.fingerprint,technical=excluded.technical,
+ON CONFLICT(library_id,path) DO UPDATE SET
+    media_info=CASE WHEN c.fingerprint=excluded.fingerprint AND c.media_info ? 'captionReview'
+        THEN excluded.media_info||jsonb_build_object('captionReview',c.media_info->'captionReview')
+        ELSE excluded.media_info END,contents=excluded.contents,fingerprint=excluded.fingerprint,technical=excluded.technical,
     series=CASE WHEN c.fingerprint LIKE '%:kind' AND NOT 'series'=ANY(c.locked) THEN excluded.series ELSE c.series END,
     season=CASE WHEN c.fingerprint LIKE '%:kind' AND NOT 'season'=ANY(c.locked) THEN excluded.season ELSE c.season END,
     episode=CASE WHEN c.fingerprint LIKE '%:kind' AND NOT 'episode'=ANY(c.locked) THEN excluded.episode ELSE c.episode END,
@@ -20,6 +23,6 @@ ON CONFLICT(library_id,path) DO UPDATE SET media_info=excluded.media_info,conten
              CASE WHEN backfill THEN c.note ELSE '' END,
              CASE WHEN backfill THEN c.thumbnail ELSE '' END,
              CASE WHEN backfill THEN c.revision ELSE c.revision+1 END
-      FROM (SELECT c.media_info IS NULL AND c.fingerprint=excluded.fingerprint
+      FROM (SELECT (c.media_info IS NULL OR c.problem='') AND c.fingerprint=excluded.fingerprint
               AND c.problem=excluded.problem AND NOT c.removed AND NOT c.held
               AND c.missing_since IS NULL AS backfill) flags)

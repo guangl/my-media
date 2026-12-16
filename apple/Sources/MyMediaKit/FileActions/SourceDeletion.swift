@@ -26,6 +26,7 @@ struct DeletePlan: Decodable {
   let files: [Entry]
   let action: String
   let reclaimable: Int64
+  var exclusive: Bool?
   static let phrase = "确认永久删除"
 
   static func intent(_ clips: [Clip], library: String, scope: String) throws -> Intent {
@@ -144,8 +145,7 @@ struct SourceDeletion: View {
       Form {
         if let plan = model.plan {
           Section("将永久删除 \(plan.files.count) 个文件，预计释放 \(size(plan.reclaimable))") {
-            Text("按单链接文件的逻辑大小估算。快照、共享块和稀疏文件可能影响实际释放空间。")
-              .font(.footnote).foregroundStyle(.secondary)
+            Text(plan.exclusive == true ? "已扣除报告的共享数据块。" : "未核实共享数据块，实际释放空间可能更少。").font(.caption)
             ForEach(plan.files, id: \.path) { file in
               VStack(alignment: .leading) {
                 Text(verbatim: file.path).textSelection(.enabled)
@@ -153,6 +153,8 @@ struct SourceDeletion: View {
               }
             }
           }
+          Text("已扣除硬链接。快照、压缩或稀疏文件可能影响实际释放空间。")
+            .font(.caption).foregroundStyle(.secondary)
           TextField("输入“确认永久删除”", text: $flow.phrase)
           Button("永久删除", role: .destructive) { perform() }
             .disabled(model.phrase != DeletePlan.phrase)

@@ -1,9 +1,23 @@
+use super::probe::hdr_format;
+use super::tracks::describe;
 use super::{Known, check_missing, version};
+use serde_json::json;
 use std::collections::HashMap;
 use std::fs;
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 use tempfile::tempdir;
+
+#[test]
+fn atmos_requires_an_explicit_audio_label() {
+    for audio in [
+        json!({"codec_type":"audio","profile":"TrueHD + Atmos"}),
+        json!({"codec_type":"audio","tags":{"title":"Dolby ATMOS"}}),
+    ] {
+        assert_eq!(describe(&[audio], 1.)["atmos"], "yes");
+    }
+    assert!(describe(&[json!({"codec_type":"audio","codec_name":"truehd","channels":8,"tags":{"title":"Atmosphere"}}),json!({"codec_type":"subtitle","tags":{"title":"Atmos"}})],1.)["atmos"].is_null());
+}
 
 fn candidate(path: &Path, fingerprint: String) -> HashMap<String, Known> {
     let path = path.to_str().unwrap().to_owned();
@@ -48,4 +62,28 @@ fn accepts_missing_subdirectory_on_original_device() {
     let (ids, held) = check_missing(root, candidate(&path, fp), 10).unwrap();
     assert_eq!(ids, ["episode"]);
     assert!(!held);
+}
+
+#[test]
+fn keeps_pq_distinct_from_verified_dynamic_hdr() {
+    let pq = json!({"color_transfer":"smpte2084"});
+    assert_eq!(hdr_format(&pq), "PQ");
+    for (key, name) in [
+        (json!({"dv_profile":8}), "Dolby Vision"),
+        (
+            json!({"side_data_type":"HDR Dynamic Metadata SMPTE2094-40 (HDR10+)"}),
+            "HDR10+",
+        ),
+    ] {
+        assert_eq!(
+            hdr_format(&json!({"side_data_list":[key],"color_transfer":"smpte2084"})),
+            name
+        );
+    }
+    assert_eq!(
+        hdr_format(&json!({"codec_tag_string":"dvh1"})),
+        "Dolby Vision"
+    );
+    assert_eq!(hdr_format(&json!({"color_transfer":"arib-std-b67"})), "HLG");
+    assert_eq!(hdr_format(&json!({"color_transfer":"bt709"})), "");
 }

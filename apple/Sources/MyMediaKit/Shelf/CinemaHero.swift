@@ -68,6 +68,13 @@ struct CinemaHero<Actions: View>: View {
 
   var body: some View {
     VStack(alignment: wide || detail ? .leading : .center, spacing: 10) {
+      if detail, let logo = item.detailImage(item.detail("logo"), client: client) {
+        AsyncImage(url: logo) { phase in
+          if let image = phase.image {
+            image.resizable().scaledToFit().frame(maxWidth: 240, maxHeight: 80)
+          }
+        }.accessibilityHidden(true)
+      }
       Text(item.title.isEmpty ? item.display : item.title)
         .font(.system(size: wide ? 58 : titleSize, weight: .bold, design: .serif))
         .lineLimit(type.isAccessibilitySize ? nil : 2).minimumScaleFactor(0.62)

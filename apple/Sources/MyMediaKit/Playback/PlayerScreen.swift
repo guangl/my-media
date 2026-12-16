@@ -2,6 +2,7 @@ import AVKit
 import SwiftUI
 
 struct PlayerScreen: View {
+  @AppStorage("forceSoftwareDecode") var forceSoftwareDecode = false
   let client: PlaybackClient
   let episodes: [Clip]
   let mode: String
@@ -343,10 +344,8 @@ extension PlayerScreen {
       {
         visible = false
       }
-      #if os(macOS)
-        model.mpv?.automaticCrop = picture.automaticCrop
-        model.drawWithoutDisplayLink()
-      #endif
+      model.mpv?.automaticCrop = picture.automaticCrop
+      model.drawWithoutDisplayLink()
       model.tick()
       if let sleep, Date() >= sleep {
         model.pause(true)

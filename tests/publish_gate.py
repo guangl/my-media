@@ -13,7 +13,7 @@ needs = publish["needs"]
 assert set(needs) == {"server-web", "apple", "coverage"}
 conditions = publish["if"].split(" && ")
 assert set(conditions) == {
-    "success()", "github.event_name == 'push'", "startsWith(github.ref, 'refs/tags/v')"
+    "success()", "inputs.publish", "github.event_name == 'workflow_dispatch'", "startsWith(github.ref, 'refs/tags/v')"
 }
 assert set(jobs["coverage"]["needs"]) == {"server-web", "apple"}
 for name, job in jobs.items():
@@ -28,18 +28,19 @@ for name, job in jobs.items():
             assert not step.get("continue-on-error")
     assert not job.get("continue-on-error")
 
-# Interpret only these three supported Actions predicates. Changes to the
+# Interpret only these four supported Actions predicates. Changes to the
 # workflow syntax require updating the test; never execute workflow text.
 allowed = []
 for results in itertools.product(["success", "failure", "cancelled", "skipped"], repeat=len(needs)):
-    for event in ("push", "pull_request", "workflow_dispatch"):
+    for event, enabled in itertools.product(("push", "pull_request", "workflow_dispatch"), (False, True)):
         for ref in ("refs/heads/main", "refs/tags/v0.1.0", "refs/tags/other"):
             predicates = {
                 "success()": all(value == "success" for value in results),
-                "github.event_name == 'push'": event == "push",
+                "github.event_name == 'workflow_dispatch'": event == "workflow_dispatch",
+                "inputs.publish": enabled,
                 "startsWith(github.ref, 'refs/tags/v')": ref.startswith("refs/tags/v"),
             }
             if all(predicates[key] for key in conditions):
-                allowed.append((results, event, ref))
-assert allowed == [(("success",) * 3, "push", "refs/tags/v0.1.0")]
-print("Publish gate OK: one permitted case in 576 simulations")
+                allowed.append((results, event, enabled, ref))
+assert allowed == [(("success",) * 3, "workflow_dispatch", True, "refs/tags/v0.1.0")]
+print("Publish gate OK: one permitted case in 1152 simulations")

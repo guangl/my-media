@@ -57,7 +57,7 @@ fn parse<'a>(data: &[u8], files: &'a BTreeMap<String, Layout>) -> Option<Playlis
         .get(offset + 4..)?
         .get(..integer(data, offset)? as usize)?;
     let items = count(section, 2)?;
-    if !(1..=128).contains(&items) {
+    if items == 0 || items > section.len().saturating_sub(6) / 34 {
         return None;
     }
     let mut rest = section.get(6..)?;
@@ -110,9 +110,14 @@ pub(super) fn select(
     lists: BTreeMap<String, Layout>,
     info: BTreeMap<String, Layout>,
     angle: u32,
+    choice: &str,
 ) -> Option<Title> {
     let has_lists = lists.keys().any(|name| name.ends_with(".MPLS"));
     let mut best: Option<Playlist<'_>> = None;
+    let mut alternatives = Vec::new();
+    let mut main = String::new();
+    let mut longest = 0;
+    let mut selected = None;
     let mut budget = 8 << 20;
     for (name, list) in lists
         .into_iter()
@@ -126,15 +131,31 @@ pub(super) fn select(
             continue;
         }
         budget -= list.length;
-        if let Some(candidate) = list.read(image).and_then(|data| parse(&data, &files))
-            && best
-                .as_ref()
-                .is_none_or(|prev| candidate.duration > prev.duration)
-        {
-            best = Some(candidate);
+        if let Some(candidate) = list.read(image).and_then(|data| parse(&data, &files)) {
+            alternatives.push(name.clone());
+            if main.is_empty() || candidate.duration > longest {
+                longest = candidate.duration;
+                main.clone_from(&name);
+                if choice.is_empty() {
+                    best = Some(candidate);
+                    continue;
+                }
+            }
+            if name == choice {
+                selected = Some(candidate)
+            }
         }
     }
-    if let Some(best) = best {
+    if !choice.is_empty() && choice == main {
+        return None;
+    }
+    alternatives.retain(|name| name != &main);
+    let picked = if choice.is_empty() {
+        best
+    } else {
+        Some(selected?)
+    };
+    if let Some(best) = picked {
         if !(1..=best.angles).contains(&angle) {
             return None;
         }
@@ -156,9 +177,16 @@ pub(super) fn select(
             remaining = remaining.checked_sub(entry.length)?;
             layout.append(&clip.trim(&entry.read(image)?)?)?;
         }
+        layout.main = main.clone();
+        layout.name = if choice.is_empty() {
+            main
+        } else {
+            choice.to_owned()
+        };
         return Some(Title {
             layout,
             angles: best.angles,
+            alternatives,
         });
     }
     if angle != 1 || has_lists {
@@ -169,7 +197,11 @@ pub(super) fn select(
         .filter(|(name, _)| bluray_number(name).is_some())
         .map(|(_, v)| v)
         .max_by_key(|v| v.length)?;
-    Some(Title { layout, angles: 1 })
+    Some(Title {
+        layout,
+        angles: 1,
+        alternatives,
+    })
 }
 
 fn section(data: &[u8], pointer: usize) -> Option<&[u8]> {

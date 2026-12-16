@@ -46,6 +46,7 @@ with postgres, redis:
                 conn.execute("CREATE DATABASE mymedia_test_versions")
                 conn.execute("CREATE DATABASE mymedia_test_sets")
                 conn.execute("CREATE DATABASE mymedia_test_discs")
+                conn.execute("CREATE DATABASE mymedia_test_optical")
                 conn.execute("CREATE DATABASE mymedia_test_playback")
                 conn.execute("CREATE DATABASE mymedia_test_local_media")
                 if args.browser:
@@ -73,7 +74,7 @@ with postgres, redis:
     )
     assert result.output.strip() == b"OK"
     readonly = cache.replace("redis://", f"redis://probe:{password}@")
-    for name in ["redis_benchmark", "discs", "operations", "file_actions", "segments", "subtitles", "versions", "movie_sets", "m2", "m3", "local_media", "search", "search_quality", "outbox", "m1"] + (
+    for name in ["redis_benchmark", "discs", *(["optical"] if os.environ.get("MYMEDIA_DISC_HELPER") else []), "operations", "file_actions", "segments", "subtitles", "versions", "movie_sets", "m2", "m3", "local_media", "search", "search_quality", "outbox", "m1"] + (
         ["catalog_paging", "browser", "overview_browser"] if args.browser else []
     ):
         env = dict(
@@ -91,6 +92,7 @@ with postgres, redis:
                 else "/mymedia_test_subtitles" if name == "subtitles"
                 else "/mymedia_test_versions" if name == "versions"
                 else "/mymedia_test_sets" if name == "movie_sets"
+                else "/mymedia_test_optical" if name == "optical"
                 else "/mymedia_test_discs" if name == "discs"
                 else "/mymedia_test_catalog"
                 if name == "m2"
@@ -111,7 +113,7 @@ with postgres, redis:
             MYMEDIA_TEST_REDIS=cache,
             PYTHONDONTWRITEBYTECODE="1",
         )
-        if name in ("segments", "subtitles", "versions", "movie_sets", "m2", "m3", "local_media", "catalog_paging", "search") and args.browser:
+        if name in ("file_actions", "segments", "subtitles", "versions", "movie_sets", "m2", "m3", "local_media", "catalog_paging", "search") and args.browser:
             env["MYMEDIA_TEST_BROWSER"] = "1"
         if name == "overview_browser":
             env["MYMEDIA_LOG_CYCLES"] = "3"

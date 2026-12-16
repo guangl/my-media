@@ -1,4 +1,4 @@
-use super::periodic;
+use super::{bandwidth::Input, periodic};
 use crate::{
     System,
     db::{self, Result, invalid, offline},
@@ -59,6 +59,8 @@ struct Task {
     fingerprint: String,
     lease: String,
     rate: i32,
+    mib: u32,
+    library: String,
 }
 
 fn valid(t: &Task) -> bool {
@@ -120,8 +122,23 @@ pub(super) fn outcome(success: bool, mut found: Vec<Value>) -> (&'static str, Va
 }
 
 async fn inspect(t: &Task, elapsed: &AtomicU64) -> std::io::Result<(&'static str, Value)> {
+    let limited = if t.mib > 0 || scanner::discs::image(&t.path) {
+        Some(
+            Input::start(
+                &t.library,
+                &t.lease,
+                t.path.clone(),
+                t.fingerprint.clone(),
+                t.mib,
+            )
+            .await?,
+        )
+    } else {
+        None
+    };
+    let path = limited.as_ref().map_or(t.path.as_str(), |i| i.url.as_str());
     let mut found = Vec::new();
-    if let Some(output) = scanner::probe::inspect(&t.path).await
+    if let Some(output) = scanner::probe::inspect(path).await
         && output.status.success()
         && let Ok(data) = serde_json::from_slice::<Value>(&output.stdout)
         && let Some(ms) = offset(&data)
@@ -130,6 +147,9 @@ async fn inspect(t: &Task, elapsed: &AtomicU64) -> std::io::Result<(&'static str
     }
     let _guard = metrics::background_child(true).await;
     let mut cmd = Command::new("ffmpeg");
+    if limited.is_some() {
+        scanner::probe::limit_network_input(&mut cmd);
+    }
     cmd.args([
         "-nostdin",
         "-hide_banner",
@@ -137,7 +157,11 @@ async fn inspect(t: &Task, elapsed: &AtomicU64) -> std::io::Result<(&'static str
         "-loglevel",
         "level+info",
         "-protocol_whitelist",
-        "file",
+        if limited.is_some() {
+            "http,tcp"
+        } else {
+            "file"
+        },
         "-threads",
         "1",
         "-filter_threads",
@@ -145,11 +169,11 @@ async fn inspect(t: &Task, elapsed: &AtomicU64) -> std::io::Result<(&'static str
         "-readrate",
         &t.rate.to_string(),
         "-i",
-        &t.path,
+        path,
         "-map",
         "0:V:0",
         "-map",
-        "0:a:0?",
+        "0:a?",
         "-vf",
         "blackdetect=d=2:pix_th=0.10,freezedetect=n=-55dB:d=3",
         "-af",
@@ -160,6 +184,7 @@ async fn inspect(t: &Task, elapsed: &AtomicU64) -> std::io::Result<(&'static str
         "null",
         "-",
     ])
+    .env("no_proxy", "127.0.0.1")
     .stdin(Stdio::null())
     .stdout(Stdio::null())
     .stderr(Stdio::piped())
@@ -211,11 +236,14 @@ async fn tick(pool: &db::Db, schedule: bool) -> Result<()> {
     }
     let rows=sql_query("WITH gate AS MATERIALIZED(SELECT mymedia.work_claim('deep',$1) locked), pick AS (
  SELECT d.item_id FROM mymedia.deep_check d,gate WHERE gate.locked
+ AND NOT EXISTS (SELECT FROM mymedia.catalog c JOIN mymedia.library l ON l.id=c.library_id
+                 WHERE c.id=d.item_id AND NOT c.removed AND c.root=ANY(l.unavailable))
  AND d.due<=now() AND ((d.status='queued' AND (d.retry_at IS NULL OR d.retry_at<=now())) OR (d.status='running' AND d.updated<now()-interval '1 minute'))
  ORDER BY d.priority DESC,(d.status='running') DESC,d.due,d.item_id LIMIT 1 FOR UPDATE OF d SKIP LOCKED)
  UPDATE mymedia.deep_check d SET status='running',updated=now(),lease=gen_random_uuid()
  FROM pick,mymedia.catalog c,mymedia.library l WHERE d.item_id=pick.item_id AND c.id=d.item_id AND l.id=c.library_id
  RETURNING json_build_object('id',c.id,'fingerprint',d.fingerprint,'path',c.path,'lease',d.lease,
+ 'library',l.id,'mib',coalesce((SELECT mib_per_second FROM mymedia.deep_schedule WHERE library_id=l.id),0),
  'rate',coalesce((SELECT rate FROM mymedia.deep_schedule WHERE library_id=l.id),3),
  'root',CASE WHEN NOT c.removed AND NOT c.held AND NOT l.retired AND c.root=ANY(l.roots) AND c.fingerprint=d.fingerprint THEN c.root ELSE '' END)::text data")
  .bind::<Bool,_>(playback::active()).load::<Data>(&mut db::connection(pool).await?).await.map_err(offline)?;

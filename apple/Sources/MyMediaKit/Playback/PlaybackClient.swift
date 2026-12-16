@@ -13,7 +13,7 @@ struct PlaybackClient: Sendable {
 
   func start(
     _ id: String, engine: String, mode: String = "auto", audio: UInt32 = 0, download: Bool = false,
-    angle: UInt32 = 0
+    angle: UInt32 = 0, title: String = ""
   ) async throws
     -> SessionInfo
   {
@@ -29,6 +29,7 @@ struct PlaybackClient: Sendable {
     request.mode = mode
     request.audio = audio
     request.discAngle = angle
+    request.discTitle = title
     #if os(iOS)
       request.device = "iPhone"
     #else

@@ -1,5 +1,5 @@
 use super::{discs, files::File};
-use crate::metrics;
+use crate::{files::bandwidth::Input, metrics};
 use serde_json::Value;
 use std::io::Read;
 use std::path::Path;
@@ -46,7 +46,15 @@ async fn attempt(f: &File, music: bool) -> (String, String, f64, Value) {
         .unwrap_or_default();
     let container = v["format"]["format_name"].as_str().unwrap_or("");
     let issue = if !out.status.success() || container.is_empty() || !out.stderr.is_empty() {
-        "容器损坏或文件不完整"
+        if discs::image(&f.path)
+            && discs::title(&f.path, 1)
+                .await
+                .is_some_and(|t| t.layout.native.is_some())
+        {
+            "原盘读取失败，请检查导航组件、解密库、授权材料和盘片完整性"
+        } else {
+            "容器损坏或文件不完整"
+        }
     } else if !music && codec("video").is_empty() {
         "缺少视频轨"
     } else if codec("audio").is_empty() {
@@ -80,6 +88,20 @@ async fn attempt(f: &File, music: bool) -> (String, String, f64, Value) {
         codec("video"),
         codec("audio")
     );
+    let mut dynamic = "";
+    if let Some(video) = tracks
+        .iter()
+        .find(|s| s["codec_type"] == "video" && s["disposition"]["attached_pic"] != 1)
+    {
+        dynamic = hdr_format(video);
+        if dynamic == "PQ" && dynamic_frames(&f.path).await {
+            dynamic = "HDR10+";
+        }
+        if !dynamic.is_empty() {
+            info.push_str(" · ");
+            info.push_str(dynamic);
+        }
+    }
     if discs::image(&f.path) {
         info = format!("ISO 主视频 · {info}");
     }
@@ -90,6 +112,10 @@ async fn attempt(f: &File, music: bool) -> (String, String, f64, Value) {
     }
     (issue.into(), info, duration, {
         let mut info = super::tracks::describe(tracks, duration);
+        if !dynamic.is_empty() {
+            info["hdr"] = Value::from("yes");
+            info["range"] = Value::from(dynamic);
+        }
         if !music && let Some(marks) = crate::segments::chapters(&v, duration) {
             info["segments"] = marks;
         }
@@ -126,35 +152,132 @@ pub(super) fn below(seconds: f64, min: u32) -> bool {
     seconds > 0. && seconds < f64::from(min)
 }
 
+// The rate-limited reader needs HTTP for seeking, but its input must remain
+// a single video. Exclude playlist and manifest demuxers with nested URLs.
+pub(crate) fn limit_network_input(cmd: &mut tokio::process::Command) {
+    cmd.args(["-format_whitelist", "mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,avi,mpegts,mpeg,mpegvideo,flv,asf,asf_o,xmv,h264,hevc,av1,ivf"]);
+}
+
 pub(crate) async fn inspect(path: &str) -> Option<std::process::Output> {
     let _permit = PROBES.acquire().await.unwrap();
     let _child = metrics::background_child(false).await;
     metrics::PROBES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let source;
     let path = if discs::image(path) {
-        source = discs::title(path, 1).await?.layout.input(path)?;
-        source.as_str()
+        source = Input::optical(path, discs::title(path, 1).await?.layout.into())
+            .await
+            .ok()?;
+        &source.url
     } else {
         path
     };
     let mut cmd = tokio::process::Command::new("ffprobe");
+    if path.starts_with("http://127.0.0.1:") {
+        limit_network_input(&mut cmd);
+    }
     cmd.args([
         "-v",
         "error",
         "-protocol_whitelist",
-        if path.starts_with("concat:") {"file,subfile,concat"} else if path.starts_with("subfile,") {"file,subfile"} else {"file"},
+        if path.starts_with("http://127.0.0.1:") {"http,tcp"} else {"file"},
         "-threads",
         "1",
         "-show_entries",
-        "format=start_time,duration,format_name:stream=start_time,codec_type,codec_name,width,height,color_transfer:stream_tags=language,title:stream_disposition=attached_pic:chapter=start_time,end_time:chapter_tags=title",
+        "format=start_time,duration,format_name:stream=start_time,codec_type,codec_name,profile,channels,bit_rate,sample_rate,width,height,color_transfer,codec_tag_string,pix_fmt:stream_side_data=side_data_type,dv_profile,dv_bl_signal_compatibility_id:stream_tags=language,title:stream_disposition=attached_pic:chapter=start_time,end_time:chapter_tags=title",
         "-of",
         "json",
         "-i",
         path,
     ])
-    .kill_on_drop(true);
+    .env("no_proxy","127.0.0.1").kill_on_drop(true);
     tokio::time::timeout(Duration::from_secs(15), cmd.output())
         .await
         .ok()?
         .ok()
+}
+
+pub(crate) fn vision_profile(video: &Value) -> Option<u64> {
+    video["side_data_list"]
+        .as_array()?
+        .iter()
+        .find_map(|v| v["dv_profile"].as_u64())
+}
+
+pub(super) fn hdr_format(video: &Value) -> &'static str {
+    if vision_profile(video).is_some()
+        || matches!(video["codec_tag_string"].as_str(), Some("dvhe" | "dvh1"))
+    {
+        return "Dolby Vision";
+    }
+    if has_plus(video) {
+        return "HDR10+";
+    }
+    match video["color_transfer"].as_str() {
+        Some("smpte2084") => "PQ",
+        Some("arib-std-b67") => "HLG",
+        _ => "",
+    }
+}
+
+fn has_plus(frame: &Value) -> bool {
+    frame["side_data_list"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|v| v["side_data_type"].as_str())
+        .any(|v| v.contains("HDR10+") || v.contains("2094-40"))
+}
+
+// HEVC may carry ST 2094-40 only in frame SEI. Sample a bounded prefix;
+// an inconclusive sample leaves PQ intact rather than claiming static HDR.
+async fn dynamic_frames(path: &str) -> bool {
+    let _permit = PROBES.acquire().await.unwrap();
+    let _child = metrics::Counter::enter(&metrics::CHILDREN);
+    let mut cmd = tokio::process::Command::new("ffprobe");
+    let source;
+    let input = if discs::image(path) {
+        let Some(title) = discs::title(path, 1).await else {
+            return false;
+        };
+        let Ok(reader) = Input::optical(path, title.layout.into()).await else {
+            return false;
+        };
+        source = reader;
+        limit_network_input(&mut cmd);
+        cmd.env("no_proxy", "127.0.0.1");
+        source.url.as_str()
+    } else {
+        path
+    };
+    cmd.kill_on_drop(true).args([
+        "-v",
+        "error",
+        "-threads",
+        "1",
+        "-protocol_whitelist",
+        if discs::image(path) {
+            "http,tcp"
+        } else {
+            "file"
+        },
+        "-select_streams",
+        "V:0",
+        "-read_intervals",
+        "%+#8",
+        "-show_entries",
+        "frame_side_data=side_data_type",
+        "-of",
+        "json",
+        "-i",
+        input,
+    ]);
+    let Ok(Ok(out)) = tokio::time::timeout(Duration::from_secs(5), cmd.output()).await else {
+        return false;
+    };
+    let Ok(data) = serde_json::from_slice::<Value>(&out.stdout) else {
+        return false;
+    };
+    data["frames"]
+        .as_array()
+        .is_some_and(|frames| frames.iter().any(has_plus))
 }

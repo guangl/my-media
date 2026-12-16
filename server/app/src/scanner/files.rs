@@ -255,10 +255,12 @@ fn collect(root: &str, kind: &str, rules: &Rules, tx: &watch::Sender<i32>) -> Op
             }
             if reason == "类型不匹配"
                 && entry.file_type().is_file()
-                && super::captions::supported(p)
-                && entry
-                    .metadata()
-                    .is_ok_and(|m| (1..=8388608).contains(&m.len()))
+                && ((super::captions::supported(p)
+                    && entry
+                        .metadata()
+                        .is_ok_and(|m| (1..=8388608).contains(&m.len())))
+                    || (!p.extension().is_some_and(|v| v.eq_ignore_ascii_case("sub"))
+                        && super::captions::bitmap(p)))
             {
                 captions.push(p.to_owned());
             }

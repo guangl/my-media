@@ -183,6 +183,31 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
             order = json.load(response)
             assert {item["id"] for item in order} == {first, special, film}, order
             assert len(order) == 3 and not next(i for i in order if i["id"] == film)["primary_work"]
+        other = insert_episode("Distant.S01E01.mp4", "1", "1", "异名新篇")
+        db.execute("UPDATE mymedia.catalog SET provider='bangumi',external_id='42' WHERE library_id=%s AND series='星河'",(anime,))
+        db.execute("UPDATE mymedia.catalog SET provider='bangumi',external_id='43' WHERE id=%s",(other,))
+        db.execute("INSERT INTO mymedia.bangumi_relations(subject,entries) VALUES('42',%s)",
+                   (json.dumps([dict(id="43",relation="续作",title="异名新篇")]),))
+        with urlopen(api.base + "/api/watch-order/" + first) as response:
+            assert other in {item["id"] for item in json.load(response)}
+        with urlopen(api.base + "/manage/episodes/" + anime) as response:
+            assert not any(w["related"] for w in json.load(response))
+        db.execute("UPDATE mymedia.catalog SET provider='tmdb',external_id='901',fields=fields||jsonb_build_object('bangumiId','43') WHERE id=%s",(other,))
+        for anchor, target, rel in [(first,other,"续作"),(other,first,"前传")]:
+            with urlopen(api.base + "/api/watch-order/" + anchor) as response:
+                assert any(item["id"] == target and item["linked_relation"] == rel for item in json.load(response))
+        with urlopen(api.base + "/manage/episodes/" + anime) as response:
+            assert not any(w["related"] for w in json.load(response))
+        db.execute("UPDATE mymedia.catalog SET fields=fields||jsonb_build_object('bangumiId','44') WHERE id=%s",(film,))
+        db.execute("UPDATE mymedia.bangumi_relations SET entries=entries||%s::jsonb WHERE subject='42'",
+                   (json.dumps([dict(id="44",relation="剧场版",title="星河 剧场版")]),))
+        request = Request(api.base + "/api/work-summary/" + anime, json.dumps([first]).encode(), {"Content-Type": "application/json"})
+        with urlopen(request) as response:
+            assert json.load(response)[first]["films"] == 1
+        db.execute("UPDATE mymedia.catalog SET removed=true WHERE id=%s",(other,))
+        with urlopen(api.base + "/manage/episodes/" + anime) as response:
+            assert json.load(response)[0]["related"][0]["id"] == "43"
+        db.execute("UPDATE mymedia.catalog SET provider='tmdb',external_id='777' WHERE library_id=%s AND series='星河'",(anime,))
         endpoint = api.base + "/api/work-summary/" + anime
         for body in [[first, film], [first, first], [], ["bad"]]:
             request = Request(endpoint, json.dumps(body).encode(), {"Content-Type": "application/json"})

@@ -1,6 +1,7 @@
 use crate::{
     db,
     db::{Result, invalid, offline},
+    files::bandwidth::Input,
     metrics,
     mymedia::v1::{Chapter, PlaybackRequest, PlaybackResponse},
     scanner::{self, discs},
@@ -46,11 +47,14 @@ pub(crate) mod downloads;
 mod external_audio;
 pub(crate) mod live;
 pub(crate) mod matroska;
+pub(crate) mod menu;
 mod subtitles;
 
 struct Session {
     download: bool,
-    disc: Option<discs::Layout>,
+    menu: menu::Menu,
+    disc: Option<Arc<discs::Layout>>,
+    reader: Option<Input>,
     id: String,
     path: String,
     fp: String,
@@ -62,6 +66,7 @@ struct Session {
     sidecars: Vec<std::path::PathBuf>,
     duration: f64,
     fmp4: bool,
+    vision: Option<u64>,
     points: Vec<f64>,
     clusters: Option<matroska::Clusters>,
     canvas: (u32, u32),
@@ -81,13 +86,11 @@ impl Session {
         if absolute {
             cmd.args(["-copyts", "-start_at_zero"]);
         }
-        let source = self.disc.as_ref().and_then(|part| part.input(&self.path));
-        cmd.args([
-            "-ss",
-            &time.to_string(),
-            "-i",
-            source.as_deref().unwrap_or(&self.path),
-        ]);
+        let source = self.reader.as_ref().map(|reader| reader.url.as_str());
+        if source.is_some() {
+            network(cmd);
+        }
+        cmd.args(["-ss", &time.to_string(), "-i", source.unwrap_or(&self.path)]);
         None
     }
     fn feed(&self, child: &mut tokio::process::Child, slice: Option<matroska::Slice>) {
@@ -200,16 +203,23 @@ fn number(v: &Value) -> f64 {
 }
 fn process(tool: &str) -> Command {
     let mut cmd = Command::new(tool);
-    cmd.args([
-        "-v",
-        "error",
-        "-protocol_whitelist",
-        "file,pipe,subfile,concat",
-    ])
-    .stdin(Stdio::null())
-    .stdout(Stdio::piped())
-    .stderr(Stdio::null())
-    .kill_on_drop(true);
+    cmd.args(["-v", "error", "-protocol_whitelist", "file,pipe"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .kill_on_drop(true);
+    cmd
+}
+fn network(cmd: &mut Command) {
+    scanner::probe::limit_network_input(cmd);
+    cmd.env("no_proxy", "127.0.0.1")
+        .args(["-protocol_whitelist", "http,tcp"]);
+}
+fn probe(path: &str) -> Command {
+    let mut cmd = process("ffprobe");
+    if path.starts_with("http://127.0.0.1:") {
+        network(&mut cmd);
+    }
     cmd
 }
 // Cache only the embedded metadata of ordinary files. Session authorization,
@@ -249,7 +259,7 @@ async fn inspect(path: &str) -> Result<Value> {
 
 async fn probe_bytes(path: &str) -> Result<Bytes> {
     let _guard = metrics::Counter::enter(&metrics::CHILDREN);
-    let out=tokio::time::timeout(Duration::from_secs(12),process("ffprobe").args(["-show_entries","format=start_time,duration,bit_rate:stream=codec_type,codec_name,avg_frame_rate,width,height,channels,sample_rate,bit_rate:stream_tags=language,title:stream_disposition=comment,hearing_impaired:chapter=start_time:chapter_tags=title","-of","json","-i",path]).output()).await;
+    let out=tokio::time::timeout(Duration::from_secs(12),probe(path).args(["-show_entries","format=start_time,duration,bit_rate:stream=codec_type,codec_name,codec_tag_string,avg_frame_rate,width,height,channels,sample_rate,bit_rate:stream_side_data=side_data_type,dv_profile:stream_tags=language,title:stream_disposition=comment,hearing_impaired:chapter=start_time:chapter_tags=title","-of","json","-i",path]).output()).await;
     if let Ok(Ok(v)) = out
         && v.status.success()
     {
@@ -274,7 +284,7 @@ async fn boundaries(
         return Ok(points);
     }
     let bad = || invalid("无法读取关键帧索引");
-    let mut child = process("ffprobe")
+    let mut child = probe(path)
         .args([
             "-select_streams",
             "v:0",
@@ -311,6 +321,11 @@ async fn boundaries(
 pub async fn start(pool: &db::Db, r: PlaybackRequest, client: String) -> Result<PlaybackResponse> {
     if !matches!(r.player.as_str(), "mpv" | "apple")
         || r.device.len() > 128
+        || r.disc_title.len() > 10
+        || !r
+            .disc_title
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'.')
         || !matches!(r.mode.as_str(), "" | "auto" | "direct" | "remux" | "audio")
     {
         return Err(invalid("播放设备或模式无效"));
@@ -321,13 +336,18 @@ pub async fn start(pool: &db::Db, r: PlaybackRequest, client: String) -> Result<
         prioritize_playback();
     }
     let _permit = acquire_probe(&PROBES, &WAITING, Duration::from_secs(2)).await?;
+    let suffix = if r.disc_title.is_empty() {
+        String::new()
+    } else {
+        format!(":disc:{}", r.disc_title)
+    };
     let row=sql_query("SELECT json_build_object('path',c.path,'fp',c.fingerprint,'file',f.id,'key',mymedia.cut_key(c.library_id,c.path,c.manual_cut),
         'position',CASE WHEN r.watched THEN 0 ELSE r.position END,'speed',r.speed,'audio',r.audio,'subtitle',r.subtitle)::text AS data
         FROM mymedia.catalog c JOIN mymedia.library l ON l.id=c.library_id
         JOIN mymedia.edition e ON e.media_id=c.id JOIN mymedia.media_file f ON f.edition_id=e.id
-        LEFT JOIN mymedia.resume r ON r.watch_key=mymedia.cut_key(c.library_id,c.path,c.manual_cut)
+        LEFT JOIN mymedia.resume r ON r.watch_key=mymedia.cut_key(c.library_id,c.path,c.manual_cut)||$2
         WHERE c.id=$1::uuid AND l.kind NOT IN ('music','novel','comic') AND NOT removed AND problem='' AND missing_since IS NULL AND NOT root=ANY(l.unavailable)")
-        .bind::<Text,_>(&r.item_id).load::<Data>(&mut db::connection(pool).await?).await.map_err(offline)?
+        .bind::<Text,_>(&r.item_id).bind::<Text,_>(&suffix).load::<Data>(&mut db::connection(pool).await?).await.map_err(offline)?
         .pop().ok_or_else(||invalid("条目不可播放"))?;
     let v: Value = serde_json::from_str(&row.data).map_err(offline)?;
     let field = |name: &str| v[name].as_str().unwrap_or_default().to_owned();
@@ -338,27 +358,37 @@ pub async fn start(pool: &db::Db, r: PlaybackRequest, client: String) -> Result<
     }
     let title = if discs::image(&path) {
         Some(
-            discs::title(&path, r.disc_angle)
+            discs::selected_title(&path, r.disc_angle, &r.disc_title)
                 .await
                 .ok_or_else(|| invalid("无法识别原盘主视频、所选角度或蓝光剪辑边界"))?,
         )
     } else {
         None
     };
+    if title.is_none() && !suffix.is_empty() {
+        return Err(invalid("仅支持原盘标题"));
+    }
+    let disc_titles = title
+        .as_ref()
+        .map(|t| t.alternatives.clone())
+        .unwrap_or_default();
     let disc_angles = title.as_ref().map_or(0, |title| title.angles);
     if r.disc_angle > disc_angles {
         return Err(invalid("没有所选原盘角度"));
     }
-    let disc = title.map(|title| title.layout);
-    let input = disc
+    let disc = title.map(|t| Arc::new(t.layout));
+    let reader = if let Some(layout) = &disc {
+        Some(
+            Input::optical(&path, layout.clone())
+                .await
+                .map_err(|_| invalid("无法读取原盘分段"))?,
+        )
+    } else {
+        None
+    };
+    let source = reader
         .as_ref()
-        .map(|layout| {
-            layout
-                .input(&path)
-                .ok_or_else(|| invalid("原盘路径或分段过长"))
-        })
-        .transpose()?;
-    let source = input.as_deref().unwrap_or(&path);
+        .map_or(path.as_str(), |input| input.url.as_str());
     let cached = if disc.is_none() {
         PROBE_CACHE.lock().unwrap().get(&path, &fp)
     } else {
@@ -377,7 +407,7 @@ pub async fn start(pool: &db::Db, r: PlaybackRequest, client: String) -> Result<
         .iter()
         .find(|s| s["codec_type"] == "video")
         .ok_or_else(|| invalid("缺少视频"))?;
-    let companions = if r.download {
+    let companions = if r.download && r.player != "mpv" {
         Vec::new()
     } else {
         external_audio::discover(&path).await
@@ -448,9 +478,9 @@ pub async fn start(pool: &db::Db, r: PlaybackRequest, client: String) -> Result<
     if store_probe {
         PROBE_CACHE.lock().unwrap().insert(&path, &fp, raw);
     }
-    let row=sql_query("INSERT INTO mymedia.play_session(file_id,item_id,device,duration,watch_key) SELECT $1::uuid,id,$3,$4,$5 FROM mymedia.catalog WHERE id=$2::uuid AND NOT removed AND mymedia.cut_key(library_id,path,manual_cut)=$5 FOR SHARE RETURNING json_build_array(id,gen_random_uuid())::text AS data")
+    let row=sql_query("INSERT INTO mymedia.play_session(file_id,item_id,device,duration,watch_key) SELECT $1::uuid,id,$3,$4,$5||$6 FROM mymedia.catalog WHERE id=$2::uuid AND NOT removed AND mymedia.cut_key(library_id,path,manual_cut)=$5 FOR SHARE RETURNING json_build_array(id,gen_random_uuid())::text AS data")
         .bind::<Text,_>(field("file")).bind::<Text,_>(&r.item_id).bind::<Text,_>(&r.device)
-        .bind::<Double,_>(duration).bind::<Text,_>(field("key")).get_result::<Data>(&mut db::connection(pool).await?).await.map_err(offline)?;
+        .bind::<Double,_>(duration).bind::<Text,_>(field("key")).bind::<Text,_>(suffix).get_result::<Data>(&mut db::connection(pool).await?).await.map_err(offline)?;
     let [id, token]: [String; 2] = serde_json::from_str(&row.data).map_err(offline)?;
     let url = format!(
         "/play/{token}/{}",
@@ -460,7 +490,7 @@ pub async fn start(pool: &db::Db, r: PlaybackRequest, client: String) -> Result<
             "index.m3u8"
         }
     );
-    let sidecars = downloads::available(&path, r.player == "mpv" && !r.download).await;
+    let sidecars = downloads::available(&path, r.player == "mpv").await;
     let names = sidecars
         .iter()
         .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
@@ -468,9 +498,11 @@ pub async fn start(pool: &db::Db, r: PlaybackRequest, client: String) -> Result<
     let external_audio = companions.iter().map(|a| a.label.clone()).collect();
     let session = Session {
         download: r.download,
+        menu: menu::Menu::default(),
         companions,
         companion,
         disc,
+        reader,
         sidecars,
         id: id.clone(),
         path,
@@ -483,6 +515,7 @@ pub async fn start(pool: &db::Db, r: PlaybackRequest, client: String) -> Result<
             .filter(|s| s["codec_type"] == "subtitle")
             .map(codec)
             .collect(),
+        vision: scanner::probe::vision_profile(video),
         fmp4: codec(video) == "hevc",
         points,
         clusters,
@@ -521,13 +554,19 @@ pub async fn start(pool: &db::Db, r: PlaybackRequest, client: String) -> Result<
         .unwrap_or(24.);
     Ok(PlaybackResponse {
         disc_angles,
+        disc_titles,
+        disc_title: r.disc_title.clone(),
         external_audio,
         sidecars: names,
         session: id,
         url,
         mode: mode.into(),
         reason: if disc_angles > 0 {
-            format!("ISO 主视频 · {reason}")
+            if r.disc_title.is_empty() {
+                format!("ISO 主视频 · {reason}")
+            } else {
+                format!("ISO {} · {reason}", r.disc_title)
+            }
         } else {
             reason.into()
         },
@@ -650,7 +689,7 @@ pub async fn deliver(Path((token, resource)): Path<(String, String)>, req: Reque
             original(&track.path, &track.fingerprint, None, req).await?
         }
         "original" if session.mode == "direct" => {
-            original(&session.path, &session.fp, session.disc.as_ref(), req).await?
+            original(&session.path, &session.fp, session.disc.as_deref(), req).await?
         }
         "index.m3u8" if !session.points.is_empty() => playlist(&session),
         "init.mp4" if session.fmp4 => segment(session, 0, head, true).await?,
@@ -699,20 +738,52 @@ fn range(s: &str, len: u64) -> Option<(u64, u64)> {
     };
     (start <= end).then_some((start, end))
 }
-async fn original(path: &str, fp: &str, disc: Option<&discs::Layout>, req: Request) -> Http {
-    let path = path.to_owned();
+pub(crate) async fn original(
+    path: &str,
+    fp: &str,
+    disc: Option<&discs::Layout>,
+    req: Request,
+) -> Http {
+    let file = path.to_owned();
     let fp = fp.to_owned();
-    let disc = disc.cloned();
-    // A seek previously bounced through the blocking pool separately for
-    // open, stat, seek and first read. Keep these on a single worker.
-    tokio::task::spawn_blocking(move || open_range(&path, &fp, disc.as_ref(), req))
-        .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+    let layout = disc.cloned();
+    // Keep open, stat, seek and first read on a single worker. Native disc
+    // readers must await their permit and first bytes on the async runtime.
+    let prepared =
+        tokio::task::spawn_blocking(move || open_range(&file, &fp, layout.as_ref(), req))
+            .await
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)??;
+    match prepared {
+        PreparedRange::Ready(response) => Ok(response),
+        PreparedRange::Native(builder, start, len) => {
+            let reader = disc
+                .and_then(|layout| layout.native.as_ref())
+                .ok_or(StatusCode::GONE)?;
+            let body = reader
+                .stream(path, start, len)
+                .await
+                .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+            Ok(builder
+                .header(header::CONTENT_LENGTH, len)
+                .body(body)
+                .unwrap())
+        }
+    }
+}
+
+enum PreparedRange {
+    Ready(axum::response::Response),
+    Native(axum::http::response::Builder, u64, u64),
 }
 
 const READ_BLOCK: usize = 128 * 1024;
 
-fn open_range(path: &str, fp: &str, disc: Option<&discs::Layout>, req: Request) -> Http {
+fn open_range(
+    path: &str,
+    fp: &str,
+    disc: Option<&discs::Layout>,
+    req: Request,
+) -> std::result::Result<PreparedRange, StatusCode> {
     let mut f = OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
@@ -771,11 +842,13 @@ fn open_range(path: &str, fp: &str, disc: Option<&discs::Layout>, req: Request) 
         .header(header::CONTENT_TYPE, mime);
     let (start, len) = if let Some(bytes) = requested {
         let Some((start, end)) = bytes.to_str().ok().and_then(|v| range(v, size)) else {
-            return Ok((
-                StatusCode::RANGE_NOT_SATISFIABLE,
-                [(header::CONTENT_RANGE, format!("bytes */{size}"))],
-            )
-                .into_response());
+            return Ok(PreparedRange::Ready(
+                (
+                    StatusCode::RANGE_NOT_SATISFIABLE,
+                    [(header::CONTENT_RANGE, format!("bytes */{size}"))],
+                )
+                    .into_response(),
+            ));
         };
         builder = builder
             .status(206)
@@ -786,6 +859,8 @@ fn open_range(path: &str, fp: &str, disc: Option<&discs::Layout>, req: Request) 
     };
     let body = if req.method() == Method::HEAD || len == 0 {
         Body::empty()
+    } else if disc.is_some_and(|layout| layout.native.is_some()) {
+        return Ok(PreparedRange::Native(builder, start, len));
     } else {
         let parts = if let Some(layout) = disc {
             layout.range(start, len).ok_or(StatusCode::GONE)?.parts
@@ -830,10 +905,12 @@ fn open_range(path: &str, fp: &str, disc: Option<&discs::Layout>, req: Request) 
             Body::from_stream(ReaderStream::with_capacity(reader, 128 * 1024))
         }
     };
-    Ok(builder
-        .header(header::CONTENT_LENGTH, len)
-        .body(body)
-        .unwrap())
+    Ok(PreparedRange::Ready(
+        builder
+            .header(header::CONTENT_LENGTH, len)
+            .body(body)
+            .unwrap(),
+    ))
 }
 fn playlist(s: &Session) -> axum::response::Response {
     let mut body = String::new();
@@ -954,9 +1031,13 @@ async fn segment(s: Arc<Session>, index: usize, head: bool, init: bool) -> Http 
     if s.fmp4 {
         // Apple HLS needs HEVC in fMP4. frag_discont with edit lists preserves
         // absolute decode timestamps when each seek starts a new muxer.
+        if s.vision.is_some() {
+            // Preserve the Dolby Vision configuration record in the init segment.
+            cmd.args(["-strict", "unofficial"]);
+        }
         cmd.args([
             "-tag:v",
-            "hvc1",
+            if s.vision == Some(5) { "dvh1" } else { "hvc1" },
             "-movflags",
             "+empty_moov+default_base_moof+frag_keyframe+frag_discont+skip_trailer",
             "-use_editlist",

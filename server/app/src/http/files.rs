@@ -82,9 +82,9 @@ async fn report(
 async fn hash_next(
     State(s): State<Arc<System>>,
     Path(id): Path<String>,
-    Json(_): Json<Value>,
+    Json(action): Json<duplicates::Request>,
 ) -> Reply {
-    duplicates::next(s.ready().await.map_err(bad)?, &id)
+    duplicates::next(s.ready().await.map_err(bad)?, &id, action)
         .await
         .map(Json)
         .map_err(bad)

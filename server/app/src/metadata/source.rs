@@ -15,6 +15,7 @@ mod characters;
 mod collection;
 mod guide;
 mod people;
+mod relations;
 
 static HTTP: LazyLock<Client> = LazyLock::new(|| {
     Client::builder()
@@ -243,6 +244,14 @@ impl Source {
             .collect())
     }
 
+    pub(super) async fn subject_rating(&self, id: &str) -> Result<Value> {
+        if self.name != "bangumi" || !valid_id("bangumi", id) {
+            return Err(fail());
+        }
+        let subject = fetch(self.get(&format!("/subjects/{id}"))).await?;
+        Ok(subject["rating"].clone())
+    }
+
     pub(super) async fn detail(
         &self,
         id: &str,
@@ -255,8 +264,13 @@ impl Source {
         }
         let path = match self.name.as_str() {
             "tmdb" => format!(
-                "/{}/{id}?append_to_response=credits,external_ids,images",
-                self.kind
+                "/{}/{id}?append_to_response=credits,external_ids,images,{}&include_image_language=null,en,zh,ja",
+                self.kind,
+                if self.kind == "movie" {
+                    "release_dates"
+                } else {
+                    "content_ratings"
+                }
             ),
             "bangumi" => format!("/subjects/{id}"),
             "tvmaze" => format!("/shows/{id}?embed=cast"),
@@ -283,6 +297,47 @@ impl Source {
                 }
                 fields["rating"] = v["vote_average"].clone();
                 fields["votes"] = v["vote_count"].clone();
+                fields["tmdbScore"] = fields["rating"].clone();
+                fields["tmdbVotes"] = fields["votes"].clone();
+                fields["gallery"] = json!(
+                    v["images"]["backdrops"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .map(|i| tmdb_image(&i["file_path"]))
+                        .filter(|s| !s.is_empty() && s.len() <= 512)
+                        .take(12)
+                        .collect::<Vec<_>>()
+                        .join("\n")
+                );
+                let category = if self.kind == "movie" {
+                    "release_dates"
+                } else {
+                    "content_ratings"
+                };
+                let ratings = v[category]["results"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|row| {
+                        let region = string(&row["iso_3166_1"]);
+                        let label = if self.kind == "movie" {
+                            row["release_dates"]
+                                .as_array()
+                                .into_iter()
+                                .flatten()
+                                .map(|d| string(&d["certification"]))
+                                .find(|s| !s.is_empty())
+                                .unwrap_or_default()
+                        } else {
+                            string(&row["rating"])
+                        };
+                        (!region.is_empty() && !label.is_empty())
+                            .then(|| format!("{region} {label}"))
+                    })
+                    .take(12)
+                    .collect::<Vec<_>>();
+                fields["classification"] = json!(ratings.join(" · "));
                 fields["_seasons"] = v["seasons"].clone();
                 let country = names(&v["production_countries"]);
                 fields["country"] = json!(if country.is_empty() {
@@ -322,6 +377,8 @@ impl Source {
             "bangumi" => {
                 fields["rating"] = v["rating"]["score"].clone();
                 fields["votes"] = v["rating"]["total"].clone();
+                fields["bangumiScore"] = fields["rating"].clone();
+                fields["bangumiVotes"] = fields["votes"].clone();
                 fields["tags"] = json!(names(&v["tags"]));
                 if let Ok(characters) = self.cast(id).await {
                     fields["characters"] = json!(names(&characters));

@@ -20,6 +20,7 @@ function render(changes: Partial<Release>) {
 test("compares the generated Web API major independently from the release tag", () => {
   expect(compatibility(1)).toMatchObject({ webApi: 1, serverApi: 1, compatible: true });
   expect(compatibility().compatible).toBeNull();
+  expect(render({ revision: "0123456789abcdef" })).toContain("提交 0123456789ab");
   expect(render({ api: undefined })).toContain("无法确认服务端 API 版本");
   const html = render({ api: 2, state: "current" });
   expect(html).toContain("当前已是最新版本");

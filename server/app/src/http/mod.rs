@@ -1,7 +1,13 @@
 use crate::{System, db, metrics, playback};
 use axum::body::Body;
 use axum::response::IntoResponse;
-use axum::{Router, extract::Request, http::StatusCode, middleware::Next, routing::get};
+use axum::{
+    Router,
+    extract::Request,
+    http::StatusCode,
+    middleware::Next,
+    routing::{get, post},
+};
 use std::env;
 use std::sync::Arc;
 use std::sync::atomic::Ordering::Relaxed;
@@ -74,6 +80,7 @@ pub async fn router(system: Arc<System>) -> std::io::Result<Router> {
             ServeDir::new(db::data().join("images/catalog")),
         )
         .route("/images/posters/{name}", get(crate::poster::serve))
+        .route("/play/{token}/menu/{action}", post(playback::menu::command))
         .route("/play/{token}/{resource}", get(playback::deliver))
         .route("/metrics", get(metrics::render))
         .route("/healthz", get(|| async { "ok" }))

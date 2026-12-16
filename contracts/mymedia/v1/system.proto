@@ -270,6 +270,7 @@ message Candidate {
 message CandidatesResponse { repeated Candidate matches = 1; }
 
 message PlaybackRequest {
+  string disc_title = 8;
   uint32 disc_angle = 7;
   bool download = 6;
   string item_id = 1;
@@ -279,6 +280,8 @@ message PlaybackRequest {
   uint32 audio = 5;
 }
 message PlaybackResponse {
+  repeated string disc_titles = 17;
+  string disc_title = 18;
   uint32 disc_angles = 15;
   repeated string external_audio = 16;
   repeated string sidecars = 14;

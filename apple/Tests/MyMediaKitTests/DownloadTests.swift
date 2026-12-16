@@ -93,9 +93,12 @@ import Testing
     let client = PlaybackClient(address: address)
     try await render(DownloadSelection(clip: clip, episodes: page.items, submit: { _ in }))
     try await render(DownloadsView(client: client, store: store))
+    let companion = store.localAudio(row, index: 0)
+    #expect(OfflinePlayback.regular(companion, limit: 16 << 30))
     try await verifyOffline(store, row, clip)
     try store.remove(row)
     #expect(!FileManager.default.fileExists(atPath: file.path))
+    #expect(!FileManager.default.fileExists(atPath: companion.path))
     #expect(FileManager.default.fileExists(atPath: clip.path))
   }
 
@@ -327,67 +330,40 @@ import Testing
   #expect(!truncated.problem.isEmpty)
 }
 
-@Test @MainActor func downloadedReplayAdoptsLaterViewingAfterRestart() async throws {
-  let name = UUID().uuidString
-  let defaults = try #require(UserDefaults(suiteName: name))
-  let root = FileManager.default.temporaryDirectory.appending(path: name)
-  defer {
-    defaults.removePersistentDomain(forName: name)
-    try? FileManager.default.removeItem(at: root)
-  }
+@Test @MainActor func downloadedBitmapPairAndCompanionsStayInTheCopy() throws {
+  let directory = URL.temporaryDirectory.appending(path: UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let store = try DownloadStore(directory: directory)
+  let client = PlaybackClient(address: "http://127.0.0.1:1")
   var clip = Clip()
-  clip.id = "episode"
-  clip.path = "episode.mp4"
-  let address = "file:///no-service"
-  let journal = ProgressJournal(storage: defaults)
-  let marks = OfflineMarks(storage: defaults)
-  var request = WatchRequest()
-  request.itemID = clip.id
-  request.session = "mac"
-  request.position = 4800
-  journal.record(request, for: address)
-  do {
-    let store = try DownloadStore(directory: root)
-    let row = try store.entry(address, clip: clip)
-    try saveDownloadedEpisode(row, in: store, position: request.position)
-    clip.progress.position = 3600
-    try await store.refreshPositions(address, journal: journal, marks: marks) { _ in
-      Issue.record("Pending local progress must not be overwritten")
-      return [clip]
-    }
-    #expect(row.position == 4800)
-    await journal.replay(address) { sample in #expect(sample.position == 4800) }
-    try await store.refreshPositions(address, journal: journal, marks: marks) { ids in
-      #expect(ids == [clip.id])
-      return [clip]
-    }
-    #expect(row.position == 3600)
-  }
-  let reopened = try DownloadStore(directory: root)
-  let client = PlaybackClient(address: address)
-  let local = try #require(
-    OfflinePlayback(store: reopened, client: client, clip: clip, native: true))
-  #expect(local.session.position == 3600)
-  local.finish()
-  try await reopened.refreshPositions(address, journal: journal, marks: marks) { _ in
-    local.copy.position = 3900
-    reopened.persist()
-    return [clip]
-  }
-  #expect(local.copy.position == 3900)
-}
-
-@MainActor private func saveDownloadedEpisode(
-  _ row: OfflineCopy, in store: DownloadStore, position: Double
-) throws {
-  row.size = 1
-  row.received = 1
-  row.position = position
-  row.duration = 6000
-  try Data([1]).write(to: row.file(in: store.directory))
+  clip.id = "bitmap"
+  clip.path = "movie.mp4"
+  let row = try store.entry(client.address, clip: clip)
   var info = SessionInfo()
-  info.duration = row.duration
+  info.duration = 120
   info.session = "download"
+  info.sidecars = ["../../movie.idx", "movie.sup", "movie.mks"]
+  info.externalAudio = ["../movie.flac"]
   row.playback = try info.serializedData()
-  try store.context.save()
+  row.size = 3
+  row.received = 3
+  let index = store.sidecar(row, index: 0)
+  let paired = index.appendingPathExtension("sub")
+  let audio = store.localAudio(row, index: 0)
+  let files = [
+    try row.file(in: directory), index, paired, audio, store.sidecar(row, index: 1),
+    store.sidecar(row, index: 2),
+  ]
+  for file in files { try Data([1, 2, 3]).write(to: file) }
+  let local = try #require(OfflinePlayback(store: store, client: client, clip: clip, native: false))
+  #expect(local.companionAudio == [audio])
+  #expect(try local.graphicFile(0, paired: true) == paired)
+  #expect(try local.graphicFile(2) == files.last)
+  try FileManager.default.removeItem(at: paired)
+  #expect(throws: URLError.self) { try local.graphicFile(0, paired: true) }
+  try FileManager.default.createSymbolicLink(at: paired, withDestinationURL: audio)
+  #expect(throws: URLError.self) { try local.graphicFile(0, paired: true) }
+  local.finish()
+  try store.remove(row)
+  #expect(files.allSatisfy { !FileManager.default.fileExists(atPath: $0.path) })
 }

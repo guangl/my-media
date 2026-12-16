@@ -61,7 +61,7 @@ fn reference(bytes: &[u8], offset: usize) -> Option<Address> {
     })
 }
 
-pub(super) fn title(image: &mut Image, angle: u32) -> Option<Title> {
+pub(super) fn title(image: &mut Image, angle: u32, choice: &str) -> Option<Title> {
     let anchor = block(image, 256)?;
     if descriptor(&anchor)? != 2 {
         return None;
@@ -140,9 +140,15 @@ pub(super) fn title(image: &mut Image, angle: u32) -> Option<Title> {
             Some(dir) => disc.files(*dir)?,
             None => BTreeMap::new(),
         };
-        return playlist::select(disc.image, files, lists, info, angle);
+        let mut title = playlist::select(disc.image, files, lists, info, angle, choice)?;
+        title.layout.bluray(
+            root.contains_key("AACS") || root.contains_key("AACS2"),
+            angle,
+        )?;
+        return Some(title);
     }
-    dvd_title(disc.files(*root.get("VIDEO_TS")?)?, angle)
+    let files = disc.files(*root.get("VIDEO_TS")?)?;
+    dvd_title(disc.image, files, angle, choice)
 }
 
 struct Disc<'a> {
@@ -225,11 +231,12 @@ impl Disc<'_> {
             let wanted = if folders {
                 matches!(
                     name.as_str(),
-                    "BDMV" | "STREAM" | "VIDEO_TS" | "PLAYLIST" | "CLIPINF"
+                    "AACS" | "AACS2" | "BDMV" | "STREAM" | "VIDEO_TS" | "PLAYLIST" | "CLIPINF"
                 )
             } else {
                 bluray_number(&name).is_some()
                     || dvd_number(&name).is_some()
+                    || name.ends_with(".IFO")
                     || name.ends_with(".MPLS")
                     || name.ends_with(".CLPI")
             };

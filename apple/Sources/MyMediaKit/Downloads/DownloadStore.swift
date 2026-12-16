@@ -39,9 +39,9 @@ final class OfflineCopy {
 
   func file(in directory: URL) throws -> URL {
     var formats = ["mov", "mp4", "m4v"]
-    #if os(macOS)
-      formats += ["mkv", "avi", "webm", "ts", "m2ts", "mpg", "mpeg", "flv", "wmv"]
-    #endif
+    formats += [
+      "mkv", "avi", "webm", "ts", "m2ts", "mpg", "mpeg", "flv", "wmv", "iso", "m2v", "vob",
+    ]
     guard formats.contains(suffix) else { throw URLError(.unsupportedURL) }
     return directory.appending(path: key.uuidString + "." + suffix)
   }
@@ -117,12 +117,7 @@ final class DownloadStore {
     if FileManager.default.fileExists(atPath: file.path) {
       try FileManager.default.removeItem(at: file)
     }
-    for index in 0..<32 {
-      let subtitle = sidecar(row, index: index)
-      if FileManager.default.fileExists(atPath: subtitle.path) {
-        try FileManager.default.removeItem(at: subtitle)
-      }
-    }
+    try removeCompanions(row)
     context.delete(row)
     try context.save()
     revision += 1
@@ -241,11 +236,7 @@ final class DownloadStore {
 
   func transfer(_ row: OfflineCopy, limit: Int = .max) async throws {
     let client = PlaybackClient(address: row.server)
-    #if os(macOS)
-      let engine = "mpv"
-    #else
-      let engine = "apple"
-    #endif
+    let engine = "mpv"
     let info = try await client.start(row.item, engine: engine, mode: "direct", download: true)
     defer { Task { await client.close(info.session) } }
     let url = try client.mediaURL(info)

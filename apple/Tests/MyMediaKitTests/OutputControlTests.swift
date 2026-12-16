@@ -6,6 +6,19 @@
 
   @testable import MyMediaKit
 
+  @Test @MainActor func outputRespectsBackingPixelsAndSourceAspect() {
+    let uhd = CGSize(width: 3840, height: 2160)
+    let large = CGSize(width: 7680, height: 4320)
+    let (width, height) = MPV.raster(view: uhd, video: large)
+    #expect(width == 3840 && height == 2160)
+    #expect(MPV.raster(view: large, video: large).0 == 7680)
+    #expect(MPV.raster(view: large, video: uhd).0 == 3840)
+    #expect(MPV.raster(view: uhd, video: CGSize(width: 1080, height: 1920)).1 == 1920)
+    let capped = MPV.raster(
+      view: CGSize(width: 16384, height: 16384), video: CGSize(width: 16384, height: 16384))
+    #expect(capped.0 * capped.1 <= 33_177_600)
+  }
+
   private func preferences() throws -> (String, UserDefaults) {
     let name = UUID().uuidString
     return (name, try #require(UserDefaults(suiteName: name)))

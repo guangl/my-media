@@ -232,12 +232,24 @@ async fn flush(
                 .bind::<Text, _>(&l.token)
                 .bind::<Text, _>(&l.library)
                 .bind::<Text, _>(root)
-                .bind::<Text, _>(batch)
+                .bind::<Text, _>(&batch)
                 .bind::<BigInt, _>(rules_version)
                 .execute(conn)
                 .await?;
             if n != rows.len() {
                 return Err(diesel::result::Error::RollbackTransaction);
+            }
+            if std::env::var("MYMEDIA_AUTO_CAPTION_REVIEW").as_deref()==Ok("1") {
+                sql_query("INSERT INTO mymedia.subtitle_job(item_id,version,status,review)
+                  SELECT f.id,f.fingerprint,'queued',true FROM jsonb_to_recordset($2::jsonb) b(path text)
+                  JOIN mymedia.review_file f ON f.library_id=$1::uuid AND f.path=b.path
+                  WHERE f.problem='' AND f.media_info->>'captionReview' IS NULL
+                  AND coalesce(f.media_info->>'chinese','')<>'yes'
+                  AND coalesce(f.media_info->>'sidecar','no')<>'yes'
+                  ORDER BY f.id ON CONFLICT(item_id) DO UPDATE SET status='queued',review=true,
+                   version=excluded.version,updated=now(),lease=NULL,stage='',detail='',digest=NULL,attempt=0
+                  WHERE mymedia.subtitle_job.version<>excluded.version")
+                   .bind::<Text,_>(&l.library).bind::<Text,_>(&batch).execute(conn).await?;
             }
             Ok(n)
         })
@@ -307,7 +319,8 @@ pub async fn scan(pool: &db::Db, l: Lease, root: String, tx: watch::Sender<i32>)
     let cfg = config(pool, &l.library).await?;
     let r = settings(&cfg, &l.library)?;
     let w = walk(&root, &cfg.kind, &r, tx.clone()).await?;
-    let mut known=sql_query("SELECT id::text,path,fingerprint,missing_since IS NOT NULL AS missing,held,(problem=$3 OR media_info IS NULL) AS retry_probe FROM mymedia.catalog WHERE library_id=$1::uuid AND root=$2 AND (NOT removed OR EXISTS(SELECT FROM mymedia.hidden_work h WHERE h.identity=mymedia.work_key(catalog.library_id,series,year,id)))")
+    let mut known=sql_query("SELECT id::text,path,fingerprint,missing_since IS NOT NULL AS missing,held,(problem=$3 OR media_info IS NULL OR
+          (problem='' AND media_info->'tracks' @? '$[*] ? (@.kind == \"audio\" && !exists(@.profile) && (@.codec == \"eac3\" || @.codec == \"truehd\" || @.title like_regex \"atmos\" flag \"i\"))') IS TRUE) AS retry_probe FROM mymedia.catalog WHERE library_id=$1::uuid AND root=$2 AND (NOT removed OR EXISTS(SELECT FROM mymedia.hidden_work h WHERE h.identity=mymedia.work_key(catalog.library_id,series,year,id)))")
         .bind::<Text,_>(&l.library).bind::<Text,_>(&root).bind::<Text,_>(probe::TRANSIENT).load::<Known>(&mut db::connection(pool).await?).await.map_err(offline)?
         .into_iter().map(|k|(k.path.clone(),k)).collect::<HashMap<_,_>>();
     let short = if r.min_seconds > 0 {

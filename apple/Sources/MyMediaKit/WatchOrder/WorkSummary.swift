@@ -10,11 +10,13 @@ struct WorkSummary: Decodable {
   let upcoming: String?
   let fresh: Bool
   let versions: Int
+  var films: Int?
 
   var caption: String {
     var parts = [String]()
     if seasons > 0 { parts.append("\(seasons) 季") }
     if episodes > 0 { parts.append("\(episodes) 集") }
+    if let films, films > 0 { parts.append("\(films) 部剧场版") }
     if specials > 0 { parts.append("\(specials) 特别篇") }
     if episodes + specials > 0 {
       parts.append("\(watched) 已看 · \(max(0, episodes + specials - watched)) 未看")

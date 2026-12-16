@@ -1,6 +1,7 @@
 """All destructive requests here target generated data inside one temporary directory."""
 
 import json
+import os
 import subprocess
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -11,7 +12,7 @@ from urllib.error import HTTPError
 from urllib.request import ProxyHandler, Request, build_opener, urlopen
 
 import psycopg
-from harness import server, url, wait_for
+from harness import collect_coverage, server, url, wait_for
 
 with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
     if (
@@ -99,6 +100,14 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
             if action == "copy":
                 call(dict(intent, root=999), expected=400)
                 dry = call(intent)
+                db.execute("UPDATE mymedia.library SET unavailable=roots WHERE id=%s", (lib,))
+                try:
+                    call(intent, expected=400)
+                    run(dry, expected=400)
+                    assert src.exists() and not Path(dry["files"][0]["target"]).exists()
+                    assert db.execute("SELECT status FROM mymedia.file_plan WHERE id=%s", (dry["token"],)).fetchone()[0] == "preview"
+                finally:
+                    db.execute("UPDATE mymedia.library SET unavailable='{}' WHERE id=%s", (lib,))
                 # Replace the destination directory with a link outside media.
                 target_dir = (
                     Path(dry["files"][0]["target"]).relative_to(folder).parts[0]
@@ -124,6 +133,16 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
                 track.write_text("en")
                 assert str(track) in {f["path"] for f in call(intent)["files"]}
                 track.unlink()
+                pair = [track.with_suffix(ext) for ext in [".idx",".SUB"]]
+                pair[0].write_bytes(b"# VobSub index file")
+                assert str(pair[0]) not in {f["path"] for f in call(intent)["files"]}
+                pair[1].write_bytes(b"VobSub data")
+                graphics = pair + [src.with_suffix(".zh.sup"), src.with_suffix(".ja.mks")]
+                for extra in graphics[2:]:
+                    extra.write_bytes(b"bitmap")
+                assert set(map(str,graphics)) <= {f["path"] for f in call(intent)["files"]}
+                for extra in graphics:
+                    extra.unlink()
             # A language suffix can itself be part of another video's name.
             longer = src.with_suffix(".zh.mkv")
             longer.touch()
@@ -273,6 +292,7 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
         assert result["pending"] == 0 and result["total"] == 2, result
         exact, related = result["groups"]
         assert exact["kind"] == "exact" and len(exact["files"]) == 3
+        assert all(int(f["allocated"]) == Path(f["path"]).stat().st_blocks * 512 for f in exact["files"])
         assert len({f["inode"] for f in exact["files"]}) == 2
         assert related["kind"] == "related" and len(related["files"]) == 2
         assert not json.load(urlopen(endpoint + "?offset=2"))["groups"]
@@ -289,7 +309,111 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
         assert report()["pending"] == 1
         assert not call({})["done"]
         assert len(report()["groups"][0]["files"]) == 2
+        work = related["files"][0]
+        identity = dict(series=work["series"], year=work["year"])
+        call(dict(ignore=True, **identity))
+        assert report()["ignored"] == [identity] and report()["total"] == 0
+        call(dict(ignore=False, **identity))
+        assert report()["total"] == 2
         print("digest OK")
+
+        first_clip = folder / "SampleAlpha.mp4"
+        second_clip = folder / "SampleBeta.mkv"
+        subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i",
+                        "testsrc2=s=320x180:r=24:d=32", "-f", "lavfi", "-i",
+                        "anoisesrc=d=32:seed=42", "-c:v", "mpeg4", "-c:a", "aac", str(first_clip)], check=True)
+        subtitle = root / "test.srt"
+        subtitle.write_text("1\n00:00:01,000 --> 00:00:03,000\n测试字幕\n")
+        subprocess.run(["ffmpeg", "-v", "error", "-i", str(first_clip), "-i", str(subtitle),
+                        "-map", "0", "-map", "1", "-c:s", "srt", "-metadata:s:s:0", "language=zho",
+                        "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "copy", str(second_clip)], check=True)
+        rescan()
+        assert report()["samples"] == 2
+        for _ in range(2):
+            assert call(dict(sample=True))["sampled"]
+        assert call(dict(sample=True))["done"]
+        pair, = [g for g in report()["groups"] if g["kind"] == "sample"]
+        assert {f["path"] for f in pair["files"]} == {str(first_clip), str(second_clip)}
+        assert all(f["info"]["tracks"][0]["codec"] == "aac" for f in pair["files"])
+        if os.getenv("MYMEDIA_TEST_BROWSER"):
+            from playwright.sync_api import sync_playwright
+
+            with sync_playwright() as pw:
+                browser = pw.chromium.launch(channel="chrome", headless=True)
+                page = browser.new_page(viewport={"width": 1440, "height": 1050})
+                page.set_default_timeout(8000)
+                save = collect_coverage(page, "duplicates")
+                target_id = next(i["id"] for i in api("Catalog",dict(libraryId=group))["items"] if i["path"] == str(first_clip))
+                page.goto(api.base + f"/catalog?library={group}&item={target_id}")
+                page.get_by_role("dialog").get_by_text(str(first_clip),exact=True).wait_for()
+                page.goto(api.base + "/catalog")
+                page.get_by_label("当前媒体库").select_option(group)
+                page.get_by_role("button", name="文件查重").click()
+                page.get_by_text("三段指纹相似", exact=False).wait_for()
+                page.get_by_label(str(second_clip), exact=True).check()
+                page.get_by_label(str(first_clip), exact=True).check()
+                page.get_by_text("在两个版本之间保留音轨或字幕").click()
+                page.get_by_label("要保留的轨道").select_option("1")
+                page.get_by_text("预览提取轨道").click()
+                page.get_by_role("button", name="预览文件清单").click()
+                page.get_by_role("button", name="执行提取轨道").wait_for()
+                if dest := os.getenv("MYMEDIA_SCREENSHOT_DIR"):
+                    page.screenshot(path=Path(dest) / "extraction.png")
+                page.keyboard.press("Escape")
+                page.get_by_role("dialog",name="文件操作").wait_for(state="detached")
+                page.get_by_role("button", name="核对清理清单").click()
+                page.get_by_role("button", name="预览文件清单").click()
+                assert page.get_by_role("button", name="执行永久删除").is_disabled()
+                page.keyboard.press("Escape")
+                page.get_by_role("dialog",name="文件操作").wait_for(state="detached")
+                page.get_by_text("在两个版本之间保留音轨或字幕").scroll_into_view_if_needed()
+                if dest := os.getenv("MYMEDIA_SCREENSHOT_DIR"):
+                    page.screenshot(path=Path(dest) / "duplicates.png")
+                if save:
+                    save()
+                browser.close()
+        endpoint = api.base + "/manage/files/" + group
+        # The local metadata worker advances revision on first inspection.
+        # Wait for it before previewing a version-bound extraction plan.
+        for _ in range(200):
+            if not db.execute("""SELECT EXISTS(SELECT FROM mymedia.catalog
+                WHERE library_id=%s AND path IN (%s,%s) AND refresh_at IS NOT NULL)""",
+                (group, str(first_clip), str(second_clip))).fetchone()[0]:
+                break
+            time.sleep(.1)
+        else:
+            raise AssertionError("metadata refresh did not settle")
+        for track in (0, 1):
+            entries = api("Catalog", dict(libraryId=group))["items"]
+            selections = [next(dict(id=i["id"], revision=int(i["revision"])) for i in entries
+                               if i["path"] == str(path)) for path in (second_clip, first_clip)]
+            intent = dict(action="extract", scope="version", items=selections, track=track)
+            call(dict(intent, track=99), expected=400)
+            plan = call(intent)
+            dest = Path(plan["files"][0]["target"])
+            assert dest.name.startswith(first_clip.stem + ".")
+            assert run(plan)["completed"] == 1
+            assert dest.stat().st_size and first_clip.exists() and second_clip.exists()
+            if track:
+                assert "测试字幕" in dest.read_text()
+            else:
+                assert dest.suffix == ".mka"
+                subprocess.run(["ffmpeg","-v","error","-xerror","-i",str(dest),"-f","null","-"],check=True)
+            rescan()
+            call(intent, expected=400)
+            undo = call({}, "/undo/" + plan["token"])
+            assert run(undo)["completed"] == 1
+            assert not dest.exists() and first_clip.exists() and second_clip.exists()
+            rescan()
+        print("track extraction OK")
+        endpoint = api.base + "/manage/duplicates/" + group
+        second_clip.write_bytes(b"changed")
+        rescan()
+        assert not any(g["kind"] == "sample" for g in report()["groups"])
+        first_clip.unlink()
+        second_clip.unlink()
+        rescan()
+        print("sample OK")
         endpoint = api.base + "/manage/events"
 
         def logs(suffix=""):
@@ -373,6 +497,10 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
             )
             return dict(item=item["id"], revision=int(item["revision"]), delay=delay)
 
+        limit=dict(days=0,rate=3,revision=0,delay=0,mibPerSecond=1)
+        call(dict(limit,mibPerSecond=-1),"/schedule",400)
+        call(dict(limit,mibPerSecond=1025),"/schedule",400)
+        assert call(limit,"/schedule")["mibPerSecond"]==1
         call(check_request(clip, -1), expected=400)
         call(check_request(copy, 10))
         call(check_request(copy, 10), expected=400)
@@ -396,10 +524,11 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
         assert any(f["kind"]=="疑似音画不同步" and 550<=f["offsetMs"]<=650
                    for f in tasks[str(clip)]["findings"]), tasks
         plan = json.load(urlopen(endpoint+"/schedule"))
-        assert plan["revision"]==plan["days"]==0 and plan["rate"]==3
-        req=dict(days=7,rate=2,revision=0,delay=0)
+        assert plan["revision"]==1 and plan["days"]==0 and plan["rate"]==3
+        req=dict(days=7,rate=2,revision=1,delay=0)
         call(dict(req,days=2),"/schedule",400)
-        assert call(req,"/schedule")["revision"]==1
+        assert call(req,"/schedule")["revision"]==2
+        assert json.load(urlopen(endpoint+"/schedule"))["mibPerSecond"]==1
         call(req,"/schedule",400)
         for _ in range(80):
             if db.execute("SELECT due>now()+interval '6 days' FROM mymedia.deep_schedule").fetchone()==(True,):
@@ -410,10 +539,23 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
         rows={r["path"]: r for r in json.load(urlopen(endpoint))}
         assert rows[str(clip)]==tasks[str(clip)]
         assert rows[str(variant)]["automatic"]
-        off=call(dict(req,days=0,revision=1),"/schedule")
-        assert off["due"] is None and off["revision"]==2
+        off=call(dict(req,days=0,revision=2),"/schedule")
+        assert off["due"] is None and off["revision"]==3
         assert not db.execute("SELECT count(*) FROM mymedia.deep_check WHERE automatic AND status='queued'").fetchone()[0]
         assert any(r["path"]==str(copy) and r["status"]=="queued" for r in json.load(urlopen(endpoint)))
+        custom = dict(req,days=0,revision=3,cron="0 3 * * SUN")
+        call(dict(custom,cron="invalid"),"/schedule",400)
+        call(dict(custom,days=1),"/schedule",400)
+        saved=call(custom,"/schedule")
+        assert saved["cron"]==custom["cron"] and saved["due"]
+        db.execute("UPDATE mymedia.deep_schedule SET due=now()-interval '1 hour'")
+        for _ in range(80):
+            if db.execute("SELECT due>now() AND extract(hour FROM due AT TIME ZONE 'Asia/Shanghai')=3 FROM mymedia.deep_schedule").fetchone()==(True,):
+                break
+            time.sleep(.25)
+        else:
+            raise AssertionError("cron did not advance")
+        call(dict(req,days=0,revision=4),"/schedule")
         print("deep check and schedule OK")
 
         endpoint = api.base + "/manage/files/" + group

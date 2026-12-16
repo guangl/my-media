@@ -146,7 +146,7 @@ async fn tick(pool: &db::Db) -> Result<()> {
             _=sleep(Duration::from_secs(3))=>{
                 match background::heartbeat(pool,"subtitle",&task.lease,0.).await? {
                     None=>return Ok(()),
-                    Some(false)=>break ("queued","播放中，空闲后重试".into()),
+                    Some(false)=>break ("queued","等待媒体目录在线且有空闲资源".into()),
                     Some(true)=>{}
                 }
             }

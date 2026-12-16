@@ -173,7 +173,13 @@ def background(api, db):
     assert db.execute("SELECT mymedia.work_claim('deep',true)").fetchone()[0]
     # Run real simultaneous FFmpeg jobs and abort them with their current leases.
     change(dict(command, action="retry", tokens=controls()))
-    db.execute("UPDATE mymedia.deep_check SET due=now()")
+    db.execute("UPDATE mymedia.library SET unavailable=roots")
+    try:
+        db.execute("UPDATE mymedia.deep_check SET due=now()")
+        time.sleep(2)
+        assert db.execute("SELECT count(*) FROM mymedia.deep_check WHERE status='queued' AND lease IS NULL").fetchone()[0] == 2
+    finally:
+        db.execute("UPDATE mymedia.library SET unavailable='{}'")
     for _ in range(120):
         rows = [r for r in change()["recent"] if r["kind"] == "deep"]
         if all(r["status"] == "running" and r["progress"] and r["total"] for r in rows) and len(rows) == 2:
@@ -302,7 +308,12 @@ with psycopg.connect(url, autocommit=True) as db, tempfile.TemporaryDirectory() 
             "cron": "15 3 * * MON",
             "idleOnly": True,
         }
-        api("UpdateLibrary", dict(plan, naming="../{title}"), 400)
+        for invalid_name in ["../{title}", "{title}/../file", "{title}/.hidden/file", "{title}/{unknown}"]:
+            api("UpdateLibrary", dict(plan, naming=invalid_name), 400)
+        nested = "{title} ({year})/{title} {tags}"
+        api("UpdateLibrary", dict(plan, naming=nested))
+        assert api("ListLibraries")["libraries"][0]["naming"] == nested
+        assert api("ListLibraries")["libraries"][1]["naming"] == "{title}"
         api("UpdateLibrary", dict(plan, cron="bad"), 400)
         api("UpdateLibrary", plan)
         assert api("ListLibraries")["libraries"][0]["nextScan"]

@@ -19,6 +19,13 @@ server/target/debug/mymedia --check-images
 python3 tests/startup.py
 python3 tests/outbox.py
 python3 tests/m1.py
+optical=$(mktemp -d "$PWD/coverage/optical-XXXXXXXX")
+trap 'rm -r "$optical"' EXIT
+export MYMEDIA_DISC_HELPER="$optical/mymedia-disc"
+CC=clang CFLAGS="$(pkg-config --cflags dvdnav dvdread libbluray libpng) -fprofile-instr-generate=$optical/disc-%p.profraw -fcoverage-mapping" \
+  sh server/disc/build.sh "$MYMEDIA_DISC_HELPER"
 python3 tests/containers.py --browser
 (cd server && cargo llvm-cov report --lcov --output-path ../coverage/server.info)
+llvm-profdata merge -sparse "$optical"/*.profraw -o "$optical/disc.profdata"
+llvm-cov export -format=lcov -instr-profile="$optical/disc.profdata" "$MYMEDIA_DISC_HELPER" >> coverage/server.info
 python3 tests/check_coverage.py server-web

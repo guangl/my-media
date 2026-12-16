@@ -23,7 +23,7 @@ fn refresh_days(fields: &Value, custom: i32, today: NaiveDate) -> i32 {
         return 1;
     }
     let date = match string(&fields["status"]).to_lowercase().as_str() {
-        "ended" | "canceled" | "完结" => string(&fields["ended"]),
+        "ended" | "canceled" | "完结" | "已完结" | "finished" => string(&fields["ended"]),
         "released" => string(&fields["date"]),
         _ => return 1,
     };
@@ -51,7 +51,15 @@ fn merge(old: &mut Value, new: &Value, locks: &[String], force: bool) {
             || string(&old[key]).is_empty()
             || matches!(
                 *key,
-                "rating" | "votes" | "episodeAirDate" | "status" | "ended"
+                "rating"
+                    | "votes"
+                    | "tmdbScore"
+                    | "tmdbVotes"
+                    | "bangumiScore"
+                    | "bangumiVotes"
+                    | "episodeAirDate"
+                    | "status"
+                    | "ended"
             )
         {
             old[key] = json!(v)
@@ -106,7 +114,7 @@ async fn collect(pool: &db::Db, job: &Job) -> Result<Option<(String, Value)>> {
         }
         id = hit.external_id.clone();
     }
-    let fields = src
+    let mut fields = src
         .detail(
             &id,
             &job.season,
@@ -114,6 +122,24 @@ async fn collect(pool: &db::Db, job: &Job) -> Result<Option<(String, Value)>> {
             &string(&job.fields["groupId"]),
         )
         .await?;
+    let mapped = string(&job.fields["bangumiId"]);
+    let relations = if src.name != "bangumi" && super::valid_id("bangumi", &mapped) {
+        match Source::load(pool, "bangumi", &job.language, "tv".into()).await {
+            Ok(secondary) => {
+                if let Ok(rating) = secondary.subject_rating(&mapped).await {
+                    fields["bangumiScore"] = rating["score"].clone();
+                    fields["bangumiVotes"] = rating["total"].clone();
+                }
+                secondary.relations(pool, &mapped).await
+            }
+            Err(error) => Err(error),
+        }
+    } else {
+        src.relations(pool, &id).await
+    };
+    if relations.is_err() {
+        tracing::warn!("关联作品刷新失败，保留上次记录");
+    }
     if src.collection(pool, &fields).await.is_err() {
         tracing::warn!("合集刷新失败，保留已有资料");
     }

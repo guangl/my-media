@@ -2,7 +2,7 @@ WITH selected AS (
  SELECT c.* FROM mymedia.catalog c JOIN jsonb_to_recordset($2::jsonb) q(id uuid,revision bigint)
  USING(id,revision) WHERE NOT removed AND library_id=$1::uuid
 ), targets AS (
- SELECT DISTINCT ON(c.id) c.*,l.roots,l.naming FROM selected s JOIN mymedia.catalog c
+ SELECT DISTINCT ON(c.id) c.*,l.roots,l.naming,l.unavailable FROM selected s JOIN mymedia.catalog c
  ON c.library_id=s.library_id AND NOT c.removed AND
  (c.id=s.id OR ($3='work' AND c.series<>'' AND c.series=s.series AND c.year=s.year)
     OR ($3='episode' AND mymedia.watch_key(s.library_id,s.path)=mymedia.watch_key(c.library_id,c.path)))
@@ -12,5 +12,5 @@ WITH selected AS (
 )
 SELECT json_build_object('id',id,'root',root,'roots',roots,'path',path,'fingerprint',fingerprint,
  'title',coalesce(nullif(fields->>'title',''),series),'year',year,'season',season,'episode',episode,
- 'naming',naming,'quality',coalesce(media_info->>'resolution',''),
- 'valid',root=ANY(roots) AND NOT held AND missing_since IS NULL)::text AS data FROM targets ORDER BY path
+ 'tracks',media_info->'tracks','naming',naming,'quality',coalesce(media_info->>'resolution',''),
+ 'valid',root=ANY(roots) AND NOT root=ANY(unavailable) AND NOT held AND missing_since IS NULL)::text AS data FROM targets ORDER BY path

@@ -1,6 +1,8 @@
 WITH gate AS MATERIALIZED (SELECT mymedia.work_claim('subtitle',$1) locked),
  pick AS (
  SELECT item_id FROM mymedia.subtitle_job,gate WHERE gate.locked
+ AND NOT EXISTS (SELECT FROM mymedia.catalog c JOIN mymedia.library l ON l.id=c.library_id
+                 WHERE c.id=subtitle_job.item_id AND NOT c.removed AND c.root=ANY(l.unavailable))
  AND ((status='queued' AND (retry_at IS NULL OR retry_at<=now())) OR (status='running' AND updated<now()-interval '1 minute'))
  ORDER BY priority DESC,updated,item_id LIMIT 1 FOR UPDATE OF subtitle_job SKIP LOCKED
 ), claimed AS (
