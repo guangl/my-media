@@ -47,22 +47,27 @@ struct CinemaImage: View {
       }.frame(width: size.width, height: size.height).clipped()
     }.accessibilityHidden(true)
   }
-  // Sample the visible top strip of the same decoded image, without another network request.
+  // Diffuse a second, undistorted copy behind the top edge of the full-resolution image.
   private func extended(_ image: Image, size: CGSize) -> some View {
     let height = max(1, size.height - extensionHeight)
-    let picture = image.resizable().scaledToFill()
-      .frame(width: size.width, height: height).clipped()
     return ZStack(alignment: .bottom) {
-      picture.frame(height: 48, alignment: .top).clipped()
-        .scaleEffect(x: 1.2, y: (extensionHeight + 140) / 48)
-        .blur(radius: 28, opaque: true)
-        .frame(height: extensionHeight + 64)
-        .frame(height: size.height, alignment: .top)
-      picture.mask {
-        LinearGradient(
-          colors: [.black.opacity(1 - blend), .black],
-          startPoint: .top, endPoint: UnitPoint(x: 0.5, y: 52 / height))
-      }
+      image.resizable().scaledToFill()
+        .frame(width: size.width, height: size.height, alignment: .top)
+        .clipped().blur(radius: 72, opaque: true)
+        .overlay(
+          LinearGradient(
+            colors: [.black.opacity(0.34), .clear],
+            startPoint: .top, endPoint: .center))
+      image.resizable().scaledToFill()
+        .frame(width: size.width, height: height).clipped()
+        .mask {
+          LinearGradient(
+            stops: [
+              .init(color: .black.opacity(1 - blend), location: 0),
+              .init(color: .black.opacity(1 - 0.56 * blend), location: 0.38),
+              .init(color: .black, location: 1),
+            ], startPoint: .top, endPoint: UnitPoint(x: 0.5, y: 68 / height))
+        }
     }.frame(width: size.width, height: size.height).clipped()
   }
 
@@ -155,7 +160,7 @@ struct FeatureBanner: View {
   let items: [Clip]
   var leadingBanner = false
   var featuredID: Binding<String> = .constant("")
-  @State private var index = 0
+  @State private var page: Int? = 0
   @State private var adding = false
   @State private var stopped = false
   @Environment(\.accessibilityReduceMotion) private var reduced
@@ -167,9 +172,9 @@ struct FeatureBanner: View {
   }
   var body: some View {
     if !items.isEmpty {
-      let current = index % items.count
+      let current = HomeArtwork.index(page ?? 0, count: items.count)
       let item = items[current]
-      banner(item)
+      carousel(item)
         .onChange(of: item.id, initial: true) { featuredID.wrappedValue = item.id }
         .foregroundStyle(ink)
         .buttonStyle(.plain)
@@ -181,14 +186,59 @@ struct FeatureBanner: View {
           }
         }
         .sheet(isPresented: $adding) { PlaylistDestination(store: store, items: [item.id]) }
-        .task(id: rotating) {
+        .task(id: rotating ? items.count : 0) {
           guard rotating else { return }
           while !Task.isCancelled {
             do { try await Task.sleep(for: .seconds(8)) } catch { return }
-            index = (index + 1) % items.count
+            move(to: HomeArtwork.index(page ?? 0, count: items.count) + 1)
           }
         }
     }
+  }
+
+  private func move(to target: Int) {
+    let animated = style.motion && !reduced
+    #if os(iOS)
+      if animated {
+        withAnimation(.smooth(duration: 0.42)) { page = target }
+        return
+      }
+    #endif
+    page = HomeArtwork.index(target, count: items.count)
+  }
+
+  @ViewBuilder private func carousel(_ item: Clip) -> some View {
+    #if os(iOS)
+      if items.count > 1 {
+        ScrollView(.horizontal) {
+          LazyHStack(spacing: 0) {
+            // The two end pages allow paging across the last/first boundary in both directions.
+            ForEach(-1..<(items.count + 1), id: \.self) { pos in
+              banner(items[HomeArtwork.index(pos, count: items.count)])
+                .containerRelativeFrame(.horizontal).id(pos)
+                .accessibilityHidden(pos < 0 || pos == items.count)
+            }
+          }.scrollTargetLayout()
+        }
+        .scrollIndicators(.hidden)
+        .scrollTargetBehavior(.paging)
+        .scrollPosition(id: $page, anchor: .center)
+        .onScrollPhaseChange { _, phase in
+          if phase == .interacting { stopped = true }
+          if phase == .idle, let page, !items.indices.contains(page) {
+            self.page = HomeArtwork.index(page, count: items.count)
+          }
+        }
+        .onChange(of: items.count) {
+          page = HomeArtwork.index(page ?? 0, count: items.count)
+        }
+        .homeBannerFrame(expanded: leadingBanner)
+      } else {
+        banner(item).homeBannerFrame(expanded: leadingBanner)
+      }
+    #else
+      banner(item)
+    #endif
   }
 
   #if os(macOS)
@@ -239,8 +289,7 @@ struct FeatureBanner: View {
         }
       }
       .padding(.horizontal, Cinema.inset).padding(.bottom, items.count > 1 ? 30 : 12)
-      .frame(maxWidth: .infinity, alignment: .leading)
-      .homeBannerFrame(expanded: leadingBanner)
+      .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
       .background {
         GeometryReader { proxy in
           let height = proxy.size.height
@@ -250,7 +299,13 @@ struct FeatureBanner: View {
           CinemaImage(client: store.client, item: item, extensionHeight: extra, blend: blend)
             .overlay {
               if scheme == .light {
-                LightArtworkFade()
+                LinearGradient(
+                  stops: [
+                    .init(color: .clear, location: 0.40),
+                    .init(color: Cinema.surface(.light).opacity(0.32), location: 0.51),
+                    .init(color: Cinema.surface(.light).opacity(0.90), location: 0.66),
+                    .init(color: Cinema.surface(.light), location: 0.86),
+                  ], startPoint: .top, endPoint: .bottom)
               } else {
                 LinearGradient(
                   stops: [
@@ -270,13 +325,7 @@ struct FeatureBanner: View {
             }
         }
       }
-      .simultaneousGesture(
-        DragGesture(minimumDistance: 28).onEnded { value in
-          let offset = value.translation.width
-          guard items.count > 1, abs(offset) > abs(value.translation.height) else { return }
-          stopped = true
-          index = (index + items.count + (offset < 0 ? 1 : -1)) % items.count
-        })
+
     }
   #endif
 
@@ -335,7 +384,7 @@ struct FeatureBanner: View {
           ForEach(items.indices, id: \.self) { pos in
             Button {
               stopped = true
-              index = pos
+              move(to: pos)
             } label: {
               Capsule().fill(ink.opacity(current == pos ? 1 : 0.42))
                 .frame(width: current == pos ? 18 : 5, height: 5)
@@ -345,12 +394,12 @@ struct FeatureBanner: View {
         } else {
           Button("上一张", systemImage: "chevron.left") {
             stopped = true
-            index = (current + items.count - 1) % items.count
+            move(to: current - 1)
           }.labelStyle(.iconOnly).frame(width: 32, height: 28)
           Text("\(current + 1) / \(items.count)").font(.caption.monospacedDigit())
           Button("下一张", systemImage: "chevron.right") {
             stopped = true
-            index = (current + 1) % items.count
+            move(to: current + 1)
           }.labelStyle(.iconOnly).frame(width: 32, height: 28)
         }
       }.foregroundStyle(ink).buttonStyle(.plain)
@@ -379,8 +428,13 @@ struct FeatureBanner: View {
 #endif
 
 enum HomeArtwork {
-  static func height(in viewport: CGFloat, expanded: Bool = true) -> CGFloat {
-    let normal = max(340, viewport * 0.55)
+  static func index(_ page: Int, count: Int) -> Int {
+    guard count > 0 else { return 0 }
+    return (page % count + count) % count
+  }
+
+  static func height(in windowHeight: CGFloat, expanded: Bool = true) -> CGFloat {
+    let normal = max(340, windowHeight * 0.5)
     return expanded ? normal + min(120, normal * 0.13 / 0.55) : normal
   }
 
@@ -396,12 +450,27 @@ enum HomeArtwork {
   }
 }
 
+#if os(iOS)
+  extension EnvironmentValues {
+    @Entry var homeWindowHeight: CGFloat = 0
+  }
+
+  private struct HomeBannerFrame: ViewModifier {
+    @Environment(\.homeWindowHeight) private var windowHeight
+    let expanded: Bool
+
+    func body(content: Content) -> some View {
+      content.containerRelativeFrame(.vertical, alignment: .bottom) { height, _ in
+        HomeArtwork.height(in: windowHeight > 0 ? windowHeight : height, expanded: expanded)
+      }
+    }
+  }
+#endif
+
 extension View {
   func homeBannerFrame(expanded: Bool = true) -> some View {
     #if os(iOS)
-      containerRelativeFrame(.vertical, alignment: .bottom) { height, _ in
-        HomeArtwork.height(in: height, expanded: expanded)
-      }
+      modifier(HomeBannerFrame(expanded: expanded))
     #else
       frame(minHeight: 316, alignment: .bottom)
     #endif

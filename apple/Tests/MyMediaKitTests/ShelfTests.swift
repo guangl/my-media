@@ -399,6 +399,7 @@ import Testing
 }
 
 @Test func homeArtworkReservesOnlyTheGradientAboveTheNormalImage() {
+  #expect(HomeArtwork.height(in: 912, expanded: false) == 456)
   let height = HomeArtwork.height(in: 800)
   let extra = HomeArtwork.extra(height: height)
   #expect(abs(height - extra - HomeArtwork.height(in: 800, expanded: false)) < 0.01)
@@ -408,4 +409,12 @@ import Testing
   #expect(HomeArtwork.blend(extra: extra, top: -extra, reduced: false) == 0)
   #expect(HomeArtwork.blend(extra: extra, top: -extra, reduced: true) == 1)
   #expect(HomeArtwork.blend(extra: 0, top: 0, reduced: false) == 0)
+}
+
+@Test func homeCarouselWrapsInBothDirectionsAndHandlesShrinkingShelves() {
+  #expect(HomeArtwork.index(-1, count: 5) == 4)
+  #expect(HomeArtwork.index(5, count: 5) == 0)
+  #expect(HomeArtwork.index(4, count: 3) == 1)
+  #expect(HomeArtwork.index(-1, count: 1) == 0)
+  #expect(HomeArtwork.index(0, count: 0) == 0)
 }

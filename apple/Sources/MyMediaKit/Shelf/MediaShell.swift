@@ -128,15 +128,21 @@ public struct MediaShell: View {
             }
           }
       #else
-        TabView(selection: $route) {
-          Tab("首页", systemImage: "house", value: MediaRoute.home) { section(.home) }
-          Tab("媒体库", systemImage: "books.vertical", value: MediaRoute.library) { section(.library) }
-          Tab("我的", systemImage: "person.crop.circle", value: MediaRoute.personal) {
-            section(.personal)
+        // Measure outside the tab bar so returning from a full-screen detail keeps the same hero height.
+        GeometryReader { window in
+          TabView(selection: $route) {
+            Tab("首页", systemImage: "house", value: MediaRoute.home) { section(.home) }
+            Tab("媒体库", systemImage: "books.vertical", value: MediaRoute.library) { section(.library) }
+            Tab("我的", systemImage: "person.crop.circle", value: MediaRoute.personal) {
+              section(.personal)
+            }
+            Tab("搜索", systemImage: "magnifyingglass", value: MediaRoute.search) {
+              section(.search)
+            }
           }
-          Tab("搜索", systemImage: "magnifyingglass", value: MediaRoute.search) {
-            section(.search)
-          }
+          .environment(
+            \.homeWindowHeight, window.size.height + window.safeAreaInsets.top + window.safeAreaInsets.bottom
+          )
         }
       #endif
     }.environment(\.colorScheme, appearance.scheme ?? scheme).preferredColorScheme(
