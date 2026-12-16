@@ -284,7 +284,9 @@ with TemporaryDirectory() as tmp, sync_playwright() as playwright:
         wait_for(api, "completed", failed)
         page.context.set_offline(False)
         page.get_by_text("电影样例 · 已完成").wait_for()
-        assert len(api("ListTasks")["tasks"]) == 2
+        tasks = api("ListTasks")["tasks"]
+        # A mount check during the outage may enqueue an extra recovery scan.
+        assert {row["id"] for row in tasks if row.get("trigger") != "recovery"} == {task["id"], failed}
         assert all(r.startswith(api.base + "/") for r in requests)
         page.get_by_role("link", name="概览").click()
         page.get_by_text("我的媒体库").wait_for()
@@ -305,7 +307,14 @@ with TemporaryDirectory() as tmp, sync_playwright() as playwright:
         page.unroute("**/manage/release")
         refresh.click()
         page.get_by_text("未配置更新来源").wait_for()
-        item = api("Catalog", {"libraryId": library})["items"][0]
+        # Root availability is refreshed every 30 seconds, independently of scan completion.
+        deadline = time.monotonic() + 45
+        while True:
+            item = api("Catalog", {"libraryId": library})["items"][0]
+            if item.get("playable"):
+                break
+            assert time.monotonic() < deadline, item
+            time.sleep(0.5)
         sessions = [api("Playback", dict(itemId=item["id"], player="apple", device=device))
                     for device in ("客厅", "书房")]
         page.get_by_text("运行统计与数据库升级记录").click()

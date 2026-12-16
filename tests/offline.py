@@ -86,8 +86,10 @@ def run():
                 assert db.execute(manual).fetchone()[0] == 1
                 assert db.execute("SELECT count(*) FROM mymedia.file_plan").fetchone()[0] == 0
                 assert all((films / name).is_file() for name in names)
-                assert len(api("WatchState", dict(action="bookmarks"))["bookmarks"]) == 1
-                assert len(api("Shelf", dict(action="list"))["playlists"]) == 2
+                shelf = api("Shelf", dict(action="list"))
+                assert len(shelf["favorites"]) == 1
+                assert shelf["favorites"][0]["kind"] == "work"
+                assert len(shelf["playlists"]) == 2
                 print("Offline playlist, replacement, reboot, replay and continuous playback OK")
         finally:
             subprocess.run(["defaults", "delete", domain], check=False, stderr=subprocess.DEVNULL)
