@@ -130,7 +130,6 @@ struct HomeCards: View {
   let row: HomeRow
   let store: ShelfStore
   let items: [Clip]
-  var layout = PosterLayout()
   #if os(iOS)
     @Environment(\.horizontalSizeClass) private var sizeClass
     private var compact: Bool { sizeClass == .compact }
@@ -151,7 +150,7 @@ struct HomeCards: View {
       FeatureBanner(store: store, items: items, featuredID: featuredID)
     } else if row.grid {
       LazyVGrid(
-        columns: layout.columns(
+        columns: PosterLayout().columns(
           grid: true, spacing: CGFloat(style.spacing), themeWidth: style.posterWidth,
           compact: compact && row.id != .continuing),
         spacing: CGFloat(style.spacing)

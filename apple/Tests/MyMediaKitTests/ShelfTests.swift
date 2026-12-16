@@ -360,3 +360,10 @@ import Testing
   #expect(PosterIndex.offset(y: 61, height: 60, count: 4) == 3)
   #expect(PosterIndex.offset(y: 0, height: 0, count: 0) == nil)
 }
+
+@Test func indexPreviewFollowsTheSelectedLetterAndStaysOnScreen() {
+  #expect(PosterIndex.previewOffset(index: 2, count: 5, height: 75, available: 600) == 0)
+  #expect(PosterIndex.previewOffset(index: 3, count: 5, height: 75, available: 600) == 15)
+  #expect(PosterIndex.previewOffset(index: 0, count: 20, height: 200, available: 200) == -38)
+  #expect(PosterIndex.previewOffset(index: 19, count: 20, height: 200, available: 200) == 38)
+}

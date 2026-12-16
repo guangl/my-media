@@ -353,7 +353,6 @@ struct ExpandedShelf: View {
   @State var clips: [String: Clip]
   @State private var loading = true
 
-  @AppStorage("MyMedia.expandedPosterColumns") private var columnCount = 0
   @State private var byTitle = false
   @State private var index = PosterIndex([])
   @State private var position = ScrollPosition(idType: String.self)
@@ -378,10 +377,8 @@ struct ExpandedShelf: View {
     let items = row.visible(store.data, clips: clips, expanded: true)
     let ordered = byTitle ? index.ids.compactMap { clips[$0] } : items
     ScrollView {
-      HomeCards(
-        row: grid, store: store, items: ordered,
-        layout: PosterLayout(count: row.id == .continuing ? 0 : columnCount)
-      ).padding(16).padding(.trailing, showsIndex ? 12 : 0)
+      HomeCards(row: grid, store: store, items: ordered)
+        .padding(16).padding(.trailing, showsIndex ? 12 : 0)
       if loading {
         ProgressView()
       } else if items.isEmpty {
@@ -400,14 +397,6 @@ struct ExpandedShelf: View {
     .navigationTitle(row.title.isEmpty ? row.id.rawValue : row.title)
     .toolbar {
       if row.id != .continuing {
-        Menu {
-          Picker("每行海报", selection: $columnCount) {
-            Text("自动").tag(0)
-            ForEach(2...5, id: \.self) { count in Text("每行 \(count) 张").tag(count) }
-          }
-        } label: {
-          Label("海报布局", systemImage: "square.grid.2x2")
-        }
         Menu {
           Picker(
             "排序",
@@ -458,6 +447,14 @@ struct PosterIndex {
     keys = starts.keys.sorted()
   }
 
+  static func previewOffset(index: Int, count: Int, height: CGFloat, available: CGFloat) -> CGFloat
+  {
+    guard count > 0 else { return 0 }
+    let center = (CGFloat(index) + 0.5) * height / CGFloat(count) - height / 2
+    let limit = max(0, (available - 124) / 2)
+    return min(limit, max(-limit, center))
+  }
+
   static func offset(y: CGFloat, height: CGFloat, count: Int) -> Int? {
     guard count > 0, height > 0 else { return nil }
     return min(count - 1, max(0, Int(y / height * CGFloat(count))))
@@ -467,7 +464,9 @@ struct PosterIndex {
 private struct PosterIndexRail: View {
   let keys: [String]
   let jump: (String) -> Void
-  @State private var selection: String?
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @GestureState private var pressing = false
+  @State private var selection: Int?
 
   var body: some View {
     GeometryReader { proxy in
@@ -475,7 +474,9 @@ private struct PosterIndexRail: View {
       VStack(spacing: 0) {
         ForEach(keys, id: \.self) { key in
           Text(key).font(.system(size: 11, weight: .semibold, design: .rounded))
-            .foregroundStyle(selection == key ? Color.primary : Color.accentColor)
+            .foregroundStyle(
+              selection == keys.firstIndex(of: key) ? Color.primary : Color.accentColor
+            )
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .accessibilityAddTraits(.isButton)
             .accessibilityAction { jump(key) }
@@ -484,23 +485,66 @@ private struct PosterIndexRail: View {
       .frame(height: height)
       .contentShape(Rectangle())
       .gesture(
-        DragGesture(minimumDistance: 0).onChanged { value in
-          guard let i = PosterIndex.offset(y: value.location.y, height: height, count: keys.count),
-            keys[i] != selection
-          else { return }
-          selection = keys[i]
-          jump(keys[i])
-        }.onEnded { _ in selection = nil }
+        DragGesture(minimumDistance: 0)
+          .updating($pressing) { _, active, _ in active = true }
+          .onChanged { value in
+            guard
+              let i = PosterIndex.offset(y: value.location.y, height: height, count: keys.count),
+              i != selection
+            else { return }
+            selection = i
+            jump(keys[i])
+          }.onEnded { _ in selection = nil }
       )
-      .sensoryFeedback(.selection, trigger: selection)
-      .overlay(alignment: .leading) {
-        if let selection {
-          Text(selection).font(.title.bold()).frame(width: 54, height: 54)
-            .background(.regularMaterial, in: .circle).offset(x: -60)
+      .onChange(of: pressing) { if !pressing { selection = nil } }
+      .sensoryFeedback(.selection, trigger: selection) { _, new in new != nil }
+      .overlay(alignment: .trailing) {
+        if let selection, keys.indices.contains(selection) {
+          loupe(selection)
+            .offset(
+              x: -62,
+              y: PosterIndex.previewOffset(
+                index: selection, count: keys.count, height: height, available: proxy.size.height)
+            )
+            .animation(
+              reduceMotion ? nil : .interactiveSpring(duration: 0.13, extraBounce: 0),
+              value: selection
+            )
+            .transition(
+              reduceMotion
+                ? .opacity : .scale(scale: 0.65, anchor: .trailing).combined(with: .opacity)
+            )
             .allowsHitTesting(false)
+            .accessibilityHidden(true)
         }
       }
+      .animation(
+        reduceMotion ? .easeOut(duration: 0.1) : .snappy(duration: 0.18), value: selection != nil
+      )
       .frame(maxHeight: .infinity)
     }.frame(width: 24)
+  }
+
+  private func loupe(_ index: Int) -> some View {
+    VStack(spacing: 4) {
+      neighbor(index - 1)
+      Text(keys[index])
+        .font(.system(size: 32, weight: .bold, design: .rounded))
+        .foregroundStyle(.black)
+        .frame(width: 52, height: 52)
+        .background(Cinema.accent, in: .circle)
+      neighbor(index + 1)
+    }
+    .frame(width: 66, height: 116)
+    .background(.thickMaterial, in: .capsule)
+    .overlay { Capsule().stroke(.primary.opacity(0.15), lineWidth: 0.5) }
+    .shadow(color: .black.opacity(0.25), radius: 10, y: 3)
+    .fixedSize()
+  }
+
+  private func neighbor(_ index: Int) -> some View {
+    Text(keys.indices.contains(index) ? keys[index] : "")
+      .font(.system(size: 15, weight: .semibold, design: .rounded))
+      .foregroundStyle(.secondary).frame(height: 19)
   }
 }
