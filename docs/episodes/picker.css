@@ -208,3 +208,13 @@ article .episodeBar select {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+.pickTools .toSelected,
+.pickTools .toLatest {
+  flex: 1;
+  padding: 0 4px;
+}
+.numbers button:focus {
+  outline: 2px solid var(--tint);
+  outline-offset: 2px;
+}

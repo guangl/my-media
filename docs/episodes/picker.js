@@ -97,8 +97,9 @@ function episodePicker(
   box.innerHTML = `
     <form><input type="text" inputmode="numeric" aria-label="输入集数" placeholder="输入集数 1–${count}" autocomplete="off"><button>直达</button></form>
     <small role="alert"></small>
-    <div class="pickTools"><select aria-label="集数范围"></select><button class="order">正序</button><button class="locate">定位当前集</button></div>
+    <div class="pickTools"><select aria-label="集数范围"></select><button class="order">正序</button><button class="locate">${playing ? '返回播放' : '回到续播集'}</button></div>
     <div class="numbers"></div>
+    ${pages > 1 ? '<div class="pickTools"><button class="toSelected">定位所选 · ' + selected + '</button><button class="toLatest">最新 · ' + count + '</button></div>' : ''}
     <small class="pickHint">${playing ? '选集后立即播放' : '选集后查看详情'} · ✓ 已看　↓ 已下载　— 暂不可播</small>`
   const ranges = box.querySelector('select')
   const grid = box.querySelector('.numbers')
@@ -159,8 +160,16 @@ function episodePicker(
   box.querySelector('.order').onclick = (e) => {
     reverse = !reverse
     e.currentTarget.textContent = reverse ? '倒序' : '正序'
-    page = pages - page - 1
     draw()
+  }
+  function reveal(n) {
+    page = Math.floor((n - 1) / size)
+    draw()
+    grid.querySelector('[data-number="' + n + '"]').focus()
+  }
+  if (pages > 1) {
+    box.querySelector('.toSelected').onclick = () => reveal(selected)
+    box.querySelector('.toLatest').onclick = () => reveal(count)
   }
   box.querySelector('.locate').onclick = locate
   box.querySelector('form').onsubmit = (e) => {
