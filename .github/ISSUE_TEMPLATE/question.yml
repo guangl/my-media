@@ -1,0 +1,12 @@
+name: 使用咨询
+description: 询问安装、配置或操作方法
+title: "[Help] "
+labels: [question]
+body:
+  - type: textarea
+    id: question
+    attributes:
+      label: 想完成什么，卡在哪一步？
+      description: 请写明版本、系统和已尝试的步骤。不要上传私人媒体或凭据。
+    validations:
+      required: true

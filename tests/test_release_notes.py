@@ -10,6 +10,11 @@ spec.loader.exec_module(release)
 
 
 class ReleaseTests(unittest.TestCase):
+    def test_changelog_uses_only_exact_version(self):
+        text = "## 未发布\nnext\n## [0.1.0](url)\n### Added\nvideo\n## [0.0.1](url)\nold"
+        self.assertEqual(release.release_section(text, "0.1.0"), "### Added\nvideo")
+        self.assertEqual(release.release_section(text, "0.1"), "")
+
     def test_stable_tag_and_all_products_must_agree(self):
         with tempfile.TemporaryDirectory() as temp:
             base = Path(temp)

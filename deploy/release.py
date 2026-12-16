@@ -29,8 +29,23 @@ def git(*args):
     return subprocess.check_output(["git", *args], cwd=root, text=True).strip()
 
 
+def release_section(text, current):
+    for section in re.split(r"^## ", text, flags=re.M):
+        title, _, body = section.partition("\n")
+        if title.startswith(f"[{current}]("):
+            return body.strip()
+    return ""
+
+
 def notes(tag):
     current = version(tag)
+    changelog = root / "CHANGELOG.md"
+    if changelog.exists():
+        summary = release_section(changelog.read_text(), current)
+        if summary:
+            link = f"https://github.com/guangl/my-media/blob/{tag}/"
+            return (f"## MyMedia {current}\n\n构建提交 `{git('rev-parse', 'HEAD')}`\n\n"
+                    + summary.replace("](docs/", f"]({link}docs/") + "\n")
     previous = next((t for t in git("tag", "--merged", "HEAD", "--sort=-version:refname").splitlines()
                      if re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", t) and t != tag
                      and tuple(map(int, t[1:].split("."))) < tuple(map(int, current.split(".")))), None)

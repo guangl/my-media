@@ -1,0 +1,28 @@
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      actions:
+        patterns: ["*"]
+  - package-ecosystem: cargo
+    directory: /server
+    schedule:
+      interval: monthly
+    groups:
+      rust:
+        update-types: [minor, patch]
+  - package-ecosystem: bun
+    directory: /web
+    schedule:
+      interval: monthly
+    groups:
+      web:
+        update-types: [minor, patch]
+  - package-ecosystem: swift
+    directory: /apple
+    schedule:
+      interval: monthly
+    open-pull-requests-limit: 2

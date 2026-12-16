@@ -1,0 +1,41 @@
+name: 故障报告
+description: 提供可复现的异常、回归或兼容性问题
+title: "[Bug] "
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: 请使用合成样例并移除个人信息。安全问题请[私下报告](https://github.com/guangl/my-media/security/advisories/new)。
+  - type: dropdown
+    id: area
+    attributes:
+      label: 发生位置
+      multiple: true
+      options: [服务端, Web, macOS, iPhone, 容器部署, 其他]
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: 版本、设备与部署方式
+      placeholder: 服务端标签或提交、客户端版本、系统、浏览器及网络环境
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 最小复现步骤
+      placeholder: 如涉及播放，请补充容器、编码、字幕格式和播放模式。
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: 预期和实际结果
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: 脱敏日志或截图
+      description: 移除个人路径、IP、私有域名、数据库地址、播放链接和令牌。

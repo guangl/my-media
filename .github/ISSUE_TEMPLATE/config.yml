@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 私密报告安全问题
+    url: https://github.com/guangl/my-media/security/advisories/new
+    about: 请不要在公开 Issue 中披露漏洞或敏感数据。
+  - name: 常见问题与部署排查
+    url: https://github.com/guangl/my-media/blob/main/SUPPORT.md
+    about: 首次建库、连接、播放和升级说明。

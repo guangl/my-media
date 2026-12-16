@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="description" content="MyMedia 是为家庭局域网设计的开源影视库。在 NAS 上整理影片，在 Mac 和 iPhone 上接着看。">
+  <title>MyMedia · 家庭影视库</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header>
+    <a class="brand" href="./"><span aria-hidden="true">▶</span> MyMedia</a>
+    <nav aria-label="主导航"><a href="#start">开始使用</a><a href="https://github.com/guangl/my-media/blob/main/README.en.md" lang="en">English</a><a href="https://github.com/guangl/my-media">GitHub ↗</a></nav>
+  </header>
+  <main>
+    <section class="hero">
+      <div>
+        <small>自托管影视库　/　家庭局域网</small>
+        <h1>影片留在家里，<br>换个屏幕继续看。</h1>
+        <p>把 NAS 上的电影和剧集整理成自己的片库。在 Mac 上看到一半，拿起 iPhone 就能从上次的位置继续。</p>
+        <div class="links"><a class="button" href="#start">开始搭建</a><a href="https://github.com/guangl/my-media/releases">查看发布包 ↗</a></div>
+      </div>
+      <figure aria-label="跨设备续播示意图">
+        <svg viewBox="0 0 560 390" aria-hidden="true">
+          <defs>
+            <linearGradient id="sky" x2="0" y2="1">
+              <stop stop-color="#14364b"/><stop offset=".5" stop-color="#ec9d6d"/><stop offset=".65" stop-color="#ffd99d"/><stop offset="1" stop-color="#3b6b78"/>
+            </linearGradient>
+            <linearGradient id="lake" x2="0" y2="1">
+              <stop stop-color="#e8ae7e"/><stop offset="1" stop-color="#092e3a"/>
+            </linearGradient>
+          </defs>
+          <rect width="560" height="390" fill="url(#sky)"/>
+          <circle cx="365" cy="169" r="54" fill="#fff2c9"/>
+          <path fill="#97605c" d="M0 96L67 124L96 110L192 162L237 154L330 193L427 157L462 165L560 97V240H0Z"/>
+          <path fill="#414654" d="M0 116L78 135L137 169L190 177L279 211L359 200L438 182L496 134L560 126V231H0Z"/>
+          <path fill="url(#lake)" d="M0 213H560V390H0Z"/>
+          <path stroke="#ffdfad" opacity=".8" stroke-width="2" d="M326 218h64m-53 6h73m-87 6h34m11 0h17m-45 8h42m-39 10h26m-12 9h48m-79 18h60"/>
+          <path fill="#183644" d="M0 151L84 180L111 204L246 231L127 244L0 240ZM560 173L485 214L406 234L560 253Z"/>
+          <path fill="#0b2632" d="M0 225L93 250L147 283L234 318L332 334L459 275L560 246V390H0Z"/>
+          <path stroke="#233143" stroke-width="2" fill="none" d="M162 101q7 -2 11 5q2 -7 10 -8m17 -16q5 -1 8 4q2 -5 8 -6"/>
+        </svg>
+        <figcaption><strong>暮色山河</strong><span>继续播放　·　42:18</span><i></i></figcaption>
+      </figure>
+    </section>
+    <section id="start">
+      <small>从一个目录开始</small>
+      <h2>搭建你的第一座媒体库</h2>
+      <div class="steps">
+        <article><b>01</b><h3>准备服务端</h3><p>准备专用 PostgreSQL 空库和只读媒体目录，在本机或 NAS 启动服务。</p><a href="https://github.com/guangl/my-media#在本机试用">本机试用 ↗</a>　<a href="https://github.com/guangl/my-media#容器">容器部署 ↗</a></article>
+        <article><b>02</b><h3>在浏览器中建库</h3><p>打开管理页完成初始化，选择电影或剧集目录，查看扫描进度并修正识别结果。</p><a href="https://github.com/guangl/my-media/blob/main/docs/服务端管理.md">管理指南 ↗</a></article>
+        <article><b>03</b><h3>连接 Mac 和 iPhone</h3><p>输入服务器域名或 IP，支持 HTTP 和 HTTPS。iPhone 需使用 Xcode 自行签名。</p><a href="https://github.com/guangl/my-media/blob/main/SUPPORT.md">连接与播放帮助 ↗</a></article>
+      </div>
+      <aside>当前预览版没有登录验证，请仅在可信网络内使用。<a href="https://github.com/guangl/my-media/blob/main/SECURITY.md">安全说明 ↗</a></aside>
+    </section>
+  </main>
+  <footer><strong>MyMedia</strong><a href="https://github.com/guangl/my-media/blob/main/CHANGELOG.md">更新记录</a><a href="https://github.com/guangl/my-media/blob/main/CONTRIBUTING.md">参与贡献</a><a href="https://github.com/guangl/my-media/issues/new/choose">反馈问题</a><a href="https://github.com/guangl/my-media/blob/main/LICENSE">Apache-2.0</a></footer>
+</body>
+</html>

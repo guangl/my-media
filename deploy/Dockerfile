@@ -37,6 +37,7 @@ ARG MYMEDIA_REVISION
 RUN cargo build --locked --release -p mymedia
 
 FROM runtime
+COPY LICENSE NOTICE THIRD_PARTY.md /usr/share/doc/mymedia/
 ARG MYMEDIA_REVISION
 ARG MYMEDIA_VERSION
 LABEL org.opencontainers.image.revision="$MYMEDIA_REVISION" org.opencontainers.image.version="$MYMEDIA_VERSION"

@@ -1,6 +1,25 @@
 # MyMedia
 
-MyMedia 现阶段专注家庭局域网内的影视管理与播放，以 Emby Server 的媒体管理和 Infuse 的播放体验为功能参照。NAS 负责建库、识别和同步，浏览器负责管理，Mac 和 iPhone 负责浏览与播放。典型使用流程是新番下载完成后自动入库，在 Mac 上看半集，随后在 iPhone 上从同一位置继续。
+[![Verify](https://github.com/guangl/my-media/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/guangl/my-media/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/guangl/my-media)](https://github.com/guangl/my-media/releases)
+[![Apache 2.0](https://img.shields.io/badge/license-Apache--2.0-2767bc)](LICENSE)
+
+**在 NAS 上整理电影和剧集，在 Mac 和 iPhone 之间接着看。** MyMedia 是为单人家庭媒体库设计的自托管应用。Rust 服务负责索引和同步，Web 管理页负责建库和纠错，SwiftUI 客户端负责浏览、播放和离线下载。
+
+[项目主页](https://guangl.github.io/my-media/) · [快速开始](#在本机试用) · [容器部署](#容器) · [版本记录](CHANGELOG.md) · [使用帮助](SUPPORT.md) · [参与贡献](CONTRIBUTING.md) · [English](README.en.md)
+
+> [!WARNING]
+> 服务端没有登录或配对验证。请保持默认回环绑定，或限制在可信局域网内。HTTPS 可以加密传输，不能替代访问控制。详见[安全政策](SECURITY.md)。
+
+## 从哪里开始
+
+| 我想… | 从这里开始 |
+| --- | --- |
+| 在电脑上试用 | 准备一个空的 PostgreSQL 数据库，按[本机试用](#在本机试用)构建 Web 和服务端 |
+| 用 NAS 托管 | 阅读[部署配置](deploy/compose.yaml)和[服务端管理](docs/服务端管理.md)，先挂载只读媒体目录 |
+| 在 Mac 或 iPhone 上播放 | 查看[发布包](https://github.com/guangl/my-media/releases)和[播放说明](#播放与续播)。iPhone 需自行签名 |
+| 反馈问题 | [排查常见问题](SUPPORT.md)或[提交报告](https://github.com/guangl/my-media/issues/new/choose) |
+| 了解开发计划 | 查看[开发里程碑](docs/开发里程碑.md)和[功能决策](docs/功能决策.md) |
 
 **V1 处于本地预览阶段。** 参见[58 项功能核对](docs/V1逐项核对.md)、[服务端逐项复核](docs/V1服务端核对.md)、[本轮实测和限制](docs/V1本地验收.md)、[局域网实机验收](docs/V1实机验收.md)、[验收清单](docs/开发里程碑.md)和[服务端管理](docs/服务端管理.md)。浏览器负责配置、扫描和纠错。在 Mac 或 iPhone 打开媒体库，选择影片和版本开始播放。NAS 已用真实番剧验证 Mac AVPlayer 直放、换封装和音轨转换。Mac 和 iPhone Air 已完成双向续播验证，NAS 与 Mac mini 的隔离数据库已通过断连恢复测试。
 
@@ -18,6 +37,16 @@ MyMedia 现阶段专注家庭局域网内的影视管理与播放，以 Emby Ser
 音乐、小说和漫画暂不列入首版验收。已有库可继续浏览和扫描，保留数据结构、接口和本地索引实现。Web 仅提供影视建库入口。服务端默认拒绝新建非影视库，开发回归时可设置 `MYMEDIA_NON_VIDEO=1` 后启动服务，通过 RPC 创建本地测试库。该开关不启用音乐播放或阅读器。
 
 ## 架构与开发顺序
+
+网站源文件位于 [site](site)，由 [Pages](.github/workflows/pages.yml) 单独部署。[社区检查](.github/workflows/community.yml) 校验文档、模板和发布条件。Apple 的视图、模型及测试通过 SwiftPM 自动收集，iPhone 工程链接同一个 MyMediaKit。
+
+| Apple 模块 | 源文件 |
+| --- | --- |
+| 连接与下载 | [欢迎页](apple/Sources/MyMediaKit/Status/WelcomeConnection.swift)、[下载选择](apple/Sources/MyMediaKit/Downloads/DownloadSelection.swift) |
+| 片库与详情 | [卡片](apple/Sources/MyMediaKit/Library/CatalogCard.swift)、[海报](apple/Sources/MyMediaKit/Library/PosterCover.swift)、[简介](apple/Sources/MyMediaKit/Library/DetailSynopsis.swift)、[选集](apple/Sources/MyMediaKit/Library/EpisodePicker.swift)、[播放状态](apple/Sources/MyMediaKit/Library/DetailPlayback.swift) |
+| 首页与片单 | [首页卡片](apple/Sources/MyMediaKit/Shelf/HomeCards.swift)、[横幅](apple/Sources/MyMediaKit/Shelf/HomeArtwork.swift)、[海报墙](apple/Sources/MyMediaKit/Shelf/ShelfPosterGrid.swift)、[主题](apple/Sources/MyMediaKit/Shelf/MediaTheme.swift)、[演员](apple/Sources/MyMediaKit/Shelf/CastStrip.swift)、[片单编辑](apple/Sources/MyMediaKit/Shelf/PlaylistEditor.swift) |
+| 播放和测试 | [播放会话](apple/Sources/MyMediaKit/Playback/PlaybackSession.swift)、[进度拖动](apple/Sources/MyMediaKit/Playback/PlayerScrub.swift)、[自动化测试](apple/Tests/MyMediaKitTests) |
+
 
 | 目录 | 设计与职责 |
 |---|---|
@@ -215,7 +244,7 @@ xcrun xcodebuild -project Phone/MyMedia.xcodeproj -scheme MyMediaPhone -destinat
 
 ## 行覆盖率
 
-每个分支的推送和拉取请求都会运行 CI。`coverage` 作业要求 Rust、Web 和 Apple 的行覆盖率**各自至少达到 90%**。任一端低于门槛时，检查会列出未达标的端和各自还需覆盖的行数。项目加权总计仅供参考。各端直接比较整数，显示时才四舍五入。缺少任一端的结果或手写源文件没有覆盖数据时，检查失败。
+main 推送和拉取请求运行 Verify，纯文档或网站更新仅运行轻量检查。Web、Rust、容器、iPhone、服务端与浏览器覆盖率、macOS 覆盖率六项并行运行。推送标签不会重复执行，正式发布需手动运行。`coverage` 作业要求 Rust、Web 和 Apple 的行覆盖率**各自至少达到 90%**。任一端低于门槛时，检查会列出未达标的端和各自还需覆盖的行数。项目加权总计仅供参考。各端直接比较整数，显示时才四舍五入。缺少任一端的结果或手写源文件没有覆盖数据时，检查失败。
 
 - Rust 使用 cargo-llvm-cov 合并工作区单元测试和 Python 启动的服务进程，统计各 crate 的 `src`，排除 `tests.rs` 和 `#[cfg(test)]` 测试代码。
 - Web 使用 Istanbul 统计 Playwright 在 Chrome 中执行的 TS 和 TSX 语句起始行。测试构建单独写入 `coverage/web`，发布构建和 Vitest 仍独立检查。
@@ -262,3 +291,9 @@ python3 tests/playback_load.py --release --samples 240 --seconds 180 --mixed-sam
 启用预算检查后，首帧和拖动 P95 必须同时满足绝对上限 1,500 / 800 毫秒、相对基线增长不超过 20%，且两阶段均不能有超过 250 毫秒的迟到帧。以解码帧时间和墙钟差值统计迟到，记录最慢请求及目标时间。显示输出、音频和真实网络需另测。CI 在共享机器只检查功能和记录数据。[发布条件测试](tests/publish_gate.py)用 PyYAML 读取工作流，模拟依赖作业结果、触发方式和分支或标签。
 
 手动 Verify 在 macOS 上另用[临时 APFS 卷](tests/mount_recovery.py)验证卸载与重挂载。新增[扫描与恢复](tests/scan_load.py)、[三进程离线重连](tests/offline.py)、[海报与片单](tests/posters.py)及[深检与文件整理](tests/m7.py)。Mac 联调使用 [Apple 深检复核页](apple/Sources/MyMediaKit/FileActions/DeepReview.swift)，复核不会写入观看进度。所有文件操作只针对测试生成的媒体。
+
+## 社区与许可
+
+欢迎提交复现步骤、测试、文档和代码。请先阅读[贡献指南](CONTRIBUTING.md)和[行为准则](CODE_OF_CONDUCT.md)。维护者可参考[发布清单](.github/RELEASING.md)。
+
+MyMedia 原创代码采用 [Apache License 2.0](LICENSE)。第三方库、字体、图标及媒体素材各自保留原许可，详见[第三方说明](THIRD_PARTY.md)。
