@@ -310,7 +310,11 @@ async function longSeries(page) {
     assert.match(await root.locator('.player').innerText(), /第 901 集/)
     if (mobile) await click('[data-a=quick]')
     else {
-      await click('[title="选集与章节"]')
+      await click('.player [title="选集"]')
+      assert.doesNotMatch(
+        await root.locator('.player .rail').innerText(),
+        /章节|跳转时间/,
+      )
       await root
         .locator('.player')
         .getByRole('button', { name: '快速选集', exact: true })
@@ -383,7 +387,10 @@ async function phoneFlows(page) {
   await act('sub')
   await act('set:sub:关闭')
   await act('tools')
-  assert.doesNotMatch(await text('dialog'), /恢复全局|片头与片尾|记住本作品/)
+  assert.doesNotMatch(
+    await text('dialog'),
+    /恢复全局|片头与片尾|记住本作品|章节|跳转|时间（秒）/,
+  )
   await act('dismiss')
   const time = root.locator('input.timeline')
   await time.fill('30')
@@ -466,6 +473,9 @@ async function macFlows(page) {
   await label('移出继续观看')
   await label('撤销')
   await click('[onclick="resumeVideo(1)"]')
+  await click('.player [title="更多控制"]')
+  assert.doesNotMatch(await text('.player .rail'), /章节|跳转|时间（秒）/)
+  await click('[title="关闭面板"]')
   await click('[title="锁定控件"]')
   await page.keyboard.press('n')
   await page.keyboard.press('Shift+ArrowRight')

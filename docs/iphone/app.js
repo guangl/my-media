@@ -827,7 +827,6 @@ function screen(el, index) {
         '</div>' +
         row('bookmarkList', 'bookmark', '我的书签') +
         row('sleep', 'timer', '定时关闭', sleepEnd ? '本集结束' : '') +
-        row('jumpTime', 'history', '跳转时间与章节') +
         row('diagnostics', 'info', '播放信息'),
     )
   }
@@ -1687,30 +1686,6 @@ function screen(el, index) {
           opts.speed[1] +
           '×</p>',
       )
-    if (a === 'jumpTime')
-      return modal(
-        '跳转时间与章节',
-        '<label class=choice>时间（秒）<input aria-label="跳转秒数" type=number min=0 max=' +
-          dur(id) +
-          ' value=' +
-          Math.floor(times[key()]) +
-          '></label>' +
-          B('jump', '跳转', 'network') +
-          ['开场', '中段', '尾声']
-            .map((n, j) =>
-              row(
-                'jump:' + Math.round((j * dur(id)) / 3),
-                'list',
-                n,
-                clock((j * dur(id)) / 3),
-              ),
-            )
-            .join(''),
-      )
-    if (a === 'jump') {
-      scrub(v == null ? Number(get('dialog input').value) || 0 : i)
-      return render(y)
-    }
     if (a === 'sleep')
       return modal(
         '定时关闭',

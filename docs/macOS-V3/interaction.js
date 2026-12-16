@@ -192,14 +192,7 @@ function playbackKey(e) {
     return
   }
   let d = e.code === 'ArrowRight' ? 1 : e.code === 'ArrowLeft' ? -1 : 0
-  if (d && (e.metaKey || e.ctrlKey) && !e.shiftKey) {
-    const chapter = mins[current] * 20
-    sec = Math.max(
-      0,
-      Math.min(mins[current] * 60, (Math.floor(sec / chapter) + d) * chapter),
-    )
-    sync()
-  } else if (d && e.shiftKey) adjacent(d)
+  if (d && e.shiftKey && !e.metaKey && !e.ctrlKey) adjacent(d)
   else if (e.ctrlKey && e.metaKey && e.code === 'KeyF') full()
   else if (e.ctrlKey && e.metaKey && e.code === 'KeyP') mini()
   else if (e.metaKey || e.ctrlKey) return
