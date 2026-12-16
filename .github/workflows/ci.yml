@@ -323,7 +323,18 @@ jobs:
           printf '\nNAS 可下载 `%s` 和同名校验文件。运行 `sha256sum -c %s.sha256`，再执行 `docker load -i %s`，镜像名为 `my-media:m3`。\n' "$archive" "$archive" "$archive" >> notes.md
           gh release create "$tag" --verify-tag --draft --title "MyMedia $tag" --notes-file notes.md "dmg/$asset" "dmg/$asset.sha256" "$archive" "$archive.sha256"
           docker tag my-media:m3 "$image"
-          if echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin && docker push "$image"; then
+          push_release_image() {
+            local delay
+            for delay in 0 10 30; do
+              if (( delay )); then
+                echo "::warning::Retrying GHCR publication in ${delay}s"
+                sleep "$delay"
+              fi
+              docker push "$image" && docker buildx imagetools inspect "$image" && return 0
+            done
+            return 1
+          }
+          if echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin && push_release_image; then
             printf '\nNAS 镜像 `%s`\n' "$image" >> notes.md
           else
             echo "::warning::GHCR mirror unavailable. Use the verified archive in this release."
