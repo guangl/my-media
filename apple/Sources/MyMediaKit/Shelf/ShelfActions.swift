@@ -158,41 +158,63 @@ struct PlaylistDestination: View {
     }
   }
 
+  @State private var creating = false
+
   var body: some View {
     NavigationStack {
-      List {
-        if selection.series.count > selection.current.count {
-          Picker("加入范围", selection: $scope) {
-            Text("本集").tag(Scope.current)
-            if selection.season.count > selection.current.count {
-              Text("本季").tag(Scope.season)
-            }
-            Text("整部作品").tag(Scope.series)
-          }.pickerStyle(.segmented)
-        }
-        if items.isEmpty {
-          Text("当前条目不可播放，无法加入播放列表。")
-        } else {
-          Section("新建片单") {
-            TextField("片单名称", text: $name)
-            Button("创建并加入") {
-              var list = Playlist.new()
-              list.title = name.trimmingCharacters(in: .whitespacesAndNewlines)
-              submit(list)
-            }.disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || name.utf8.count > 300)
-          }
-          if !store.data.playlists.isEmpty {
-            Section("已有片单") {
-              ForEach(store.data.playlists, id: \.id) { list in
-                Button(list.title) { submit(list) }
+      ScrollView {
+        VStack(alignment: .leading, spacing: 18) {
+          if selection.series.count > selection.current.count {
+            Picker("加入范围", selection: $scope) {
+              Text("本集").tag(Scope.current)
+              if selection.season.count > selection.current.count {
+                Text("本季").tag(Scope.season)
               }
+              Text("整部作品").tag(Scope.series)
+            }.pickerStyle(.segmented)
+          }
+          if items.isEmpty {
+            Text("当前条目不可播放，无法加入播放列表。")
+          } else {
+            ForEach(store.data.playlists, id: \.id) { list in
+              Button { submit(list) } label: {
+                HStack {
+                  PlaylistRow(store: store, list: list)
+                  let included = Set(items).isSubset(of: list.items)
+                  Image(systemName: included ? "checkmark.circle.fill" : "plus.circle")
+                    .font(.title2).foregroundStyle(.tint)
+                    .accessibilityLabel(included ? "已加入" : "加入")
+                }
+              }.buttonStyle(.plain)
+            }
+            if creating || store.data.playlists.isEmpty {
+              HStack {
+                TextField("播放列表名称", text: $name).textFieldStyle(.roundedBorder)
+                Button("创建并加入") {
+                  var list = Playlist.new()
+                  list.title = name.trimmingCharacters(in: .whitespacesAndNewlines)
+                  submit(list)
+                }.buttonStyle(.borderedProminent)
+                  .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || name.utf8.count > 300)
+              }
+            } else {
+              Button("新建播放列表", systemImage: "plus") { creating = true }
+                .font(.headline).frame(maxWidth: .infinity, minHeight: 44)
+                .background(.secondary.opacity(0.1), in: Capsule())
             }
           }
-        }
+        }.padding(Cinema.inset)
       }
       .disabled(saving)
-      .navigationTitle("加入播放列表（\(items.count) 项）")
-      .toolbar { Button("完成") { dismiss() }.disabled(saving) }
+      .navigationTitle("加入播放列表")
+      #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+      #endif
+      .toolbar {
+        ToolbarItem(placement: .cancellationAction) {
+          Button("关闭", systemImage: "xmark") { dismiss() }.disabled(saving)
+        }
+      }
       .interactiveDismissDisabled(saving)
       .overlay { if saving { ProgressView() } }
       .alert(result, isPresented: Binding(get: { !result.isEmpty }, set: { _ in result = "" })) {
@@ -200,6 +222,11 @@ struct PlaylistDestination: View {
       }
       .task { await store.sync() }
     }.frame(minWidth: 300, minHeight: 340)
+    #if os(iOS)
+      .presentationBackground(Color(uiColor: .systemBackground))
+      .presentationDetents([.medium, .large])
+      .presentationDragIndicator(.visible)
+    #endif
   }
 
   private func submit(_ list: Playlist) {

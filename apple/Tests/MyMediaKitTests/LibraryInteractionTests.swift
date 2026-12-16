@@ -166,16 +166,13 @@
     #expect(!UserDefaults.standard.bool(forKey: key))
   }
 
-  @Test @MainActor func playlistImportHonorsFileLimitAndRegeneratesIdentity() throws {
-    let path = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
-    defer { try? FileManager.default.removeItem(at: path) }
-    var list = Playlist.new([fixtureClip().id])
-    list.title = "离线片单"
-    try list.jsonUTF8Data().write(to: path)
-    let result = try PlaylistLibrary.read(path)
-    #expect(result.id != list.id && result.items == list.items)
-    try Data(count: 1_000_001).write(to: path)
-    #expect(throws: URLError.self) { try PlaylistLibrary.read(path) }
+  @Test @MainActor func playlistRowsSeparateTitleFromSeasonAndEpisode() {
+    var clip = fixtureClip()
+    clip.season = "2"
+    clip.episode = "11"
+    #expect(Playlist.new().subtitle(clip).hasPrefix("第 2 季 · 第 11 集"))
+    clip.season = "0"
+    #expect(Playlist.new().subtitle(clip).hasPrefix("特别篇 · 第 11 集"))
   }
 
   @Test @MainActor func expandedHomeShowsUnavailableEpisodesAndRetainsOrder() async throws {

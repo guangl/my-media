@@ -5,7 +5,7 @@ import Testing
 
 @testable import MyMediaKit
 
-@Test @MainActor func playlistIdentityAndPortableContents() throws {
+@Test @MainActor func playlistIdentityAndPlaybackOrder() throws {
   let first = UUID().uuidString.lowercased()
   let next = UUID().uuidString.lowercased()
   var list = Playlist.new([first]).appending([first, next, next])
@@ -17,15 +17,7 @@ import Testing
   list.revision = 42
   list.pinned = true
   list.currentID = next
-  let exported = PlaylistFile(list)
-  let copy = try PlaylistFile.decode(exported.playlist.jsonUTF8Data())
-  #expect(copy.id != list.id && copy.items == list.items)
-  #expect(copy.valid && !copy.pinned && copy.currentID.isEmpty && copy.revision == 0)
-  #expect(copy.coverID == first && copy.summary == list.summary)
-  #expect(throws: URLError.self) { try PlaylistFile.decode(Data(count: 1_000_001)) }
-  list.items.append(first)
-  let bytes = try list.jsonUTF8Data()
-  #expect(throws: URLError.self) { try PlaylistFile.decode(bytes) }
+  #expect(list.valid)
   var firstClip = Clip()
   firstClip.id = first
   firstClip.playable = true
@@ -33,7 +25,7 @@ import Testing
   secondClip.id = next
   let player = PlayerScreen(
     client: PlaybackClient(address: ""), clip: firstClip, episodes: [firstClip, secondClip],
-    mode: "auto", playlistID: copy.id)
+    mode: "auto", playlistID: list.id)
   #expect(player.queue.map(\.id) == [first, next])
 }
 
@@ -417,4 +409,19 @@ import Testing
   #expect(HomeArtwork.index(4, count: 3) == 1)
   #expect(HomeArtwork.index(-1, count: 1) == 0)
   #expect(HomeArtwork.index(0, count: 0) == 0)
+}
+
+@Test func homeVisibilityAndReorderingSurviveReload() throws {
+  var rows = HomeRow.standard
+  let index = try #require(rows.firstIndex { $0.id == .pinned })
+  rows.move(fromOffsets: [index], toOffset: 0)
+  rows[0].enabled = false
+  #if os(iOS)
+    let library = try #require(rows.firstIndex { $0.id == .libraryCards })
+    rows[library].enabled = false
+  #endif
+  let restored = HomeRow.restore(try JSONEncoder().encode(rows))
+  #expect(restored == rows)
+  #expect(restored.first?.id == .pinned)
+  #expect(!restored.filter(\.enabled).contains { $0.id == .pinned })
 }

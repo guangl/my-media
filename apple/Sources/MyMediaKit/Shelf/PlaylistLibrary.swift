@@ -1,46 +1,78 @@
 import SwiftUI
-import UniformTypeIdentifiers
+
+struct PlaylistRow: View {
+  let store: ShelfStore
+  let list: Playlist
+  @State private var cover: Clip?
+
+  var body: some View {
+    HStack(spacing: 14) {
+      RoundedRectangle(cornerRadius: 10).fill(.secondary.opacity(0.12))
+        .frame(width: 52, height: 70)
+        .overlay {
+          if let cover {
+            Thumbnail(client: store.client, clip: cover, width: 480, fill: true)
+          } else {
+            Image(systemName: "play.rectangle.on.rectangle").foregroundStyle(.secondary)
+          }
+        }.clipShape(.rect(cornerRadius: 10))
+      VStack(alignment: .leading, spacing: 5) {
+        Text(list.title).font(.headline).lineLimit(2)
+        Text("\(list.items.count) 项").font(.subheadline).foregroundStyle(.secondary)
+      }
+      Spacer()
+      if list.pinned { Image(systemName: "pin.fill").foregroundStyle(.secondary) }
+    }
+    .contentShape(Rectangle())
+    .task(id: list.coverID.isEmpty ? list.items.first : list.coverID) {
+      let id = list.coverID.isEmpty ? list.items.first : list.coverID
+      cover = nil
+      if let id {
+        let item = await store.available([id]).first
+        if !Task.isCancelled { cover = item }
+      }
+    }
+  }
+}
 
 struct PlaylistLibrary: View {
   let store: ShelfStore
   @State private var creating = false
-  @State private var importing = false
-  @State private var error = ""
   @Environment(\.dismiss) private var dismiss
-
-  static func read(_ url: URL) throws -> Playlist {
-
-    let accessed = url.startAccessingSecurityScopedResource()
-    defer { if accessed { url.stopAccessingSecurityScopedResource() } }
-    guard let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize,
-      size <= 1_000_000
-    else { throw URLError(.dataLengthExceedsMaximum) }
-    return try PlaylistFile.decode(Data(contentsOf: url))
-  }
 
   var body: some View {
     NavigationStack {
       List {
-        Button("新建播放列表") { creating = true }
-        Button("从当前服务器的 JSON 片单导入") { importing = true }
-        if !error.isEmpty { Text(error) }
-        if !store.message.isEmpty { Text(store.message) }
+        if !store.message.isEmpty { Text(store.message).foregroundStyle(.secondary) }
         ForEach(store.data.playlists, id: \.id) { list in
-          NavigationLink(list.title + " · \(list.items.count) 项") {
+          NavigationLink {
             PlaylistView(store: store, id: list.id)
+          } label: {
+            PlaylistRow(store: store, list: list)
           }
         }
-      }.navigationTitle("播放列表")
-        .toolbar { Button("完成") { dismiss() } }
-        .sheet(isPresented: $creating) { PlaylistEditor(store: store, list: .new()) }
-        .fileImporter(isPresented: $importing, allowedContentTypes: [.json]) { result in
-          do {
-            let list = try Self.read(result.get())
-            error = ""
-            Task { await store.change("save", list: list) }
-          } catch { self.error = "无法导入，请检查文件格式及条目 ID。" }
+      }
+      .listStyle(.plain)
+      .overlay {
+        if store.data.playlists.isEmpty && store.message.isEmpty {
+          ContentUnavailableView {
+            Label("暂无播放列表", systemImage: "play.rectangle.on.rectangle")
+          } actions: {
+            Button("新建播放列表") { creating = true }.buttonStyle(.borderedProminent)
+          }
         }
-        .task { await store.sync() }
+      }
+      .navigationTitle("播放列表")
+      .toolbar {
+        ToolbarItem(placement: .cancellationAction) {
+          Button("关闭", systemImage: "xmark") { dismiss() }
+        }
+        ToolbarItem(placement: .primaryAction) {
+          Button("新建播放列表", systemImage: "plus") { creating = true }
+        }
+      }
+      .sheet(isPresented: $creating) { PlaylistEditor(store: store, list: .new()) }
+      .task { await store.sync() }
     }.frame(minWidth: 300, minHeight: 380)
   }
 }

@@ -74,6 +74,11 @@ public struct ShelfHome: View {
         #else
           .navigationBarTitleDisplayMode(.inline)
           .toolbarBackground(.hidden, for: .navigationBar)
+          .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+              Button("编辑首页", systemImage: "slider.horizontal.3") { settings = true }
+            }
+          }
           .ignoresSafeArea(.container, edges: leadingBanner ? .top : [])
         #endif
         .safeAreaInset(edge: .bottom) {
@@ -147,24 +152,6 @@ public struct ShelfHome: View {
     #endif
   }
 
-  #if os(iOS)
-    private var homeLibrary: some View {
-      VStack(alignment: .leading, spacing: 8) {
-        HStack {
-          Text("媒体库").font(.title2.bold())
-          Spacer()
-          Menu("媒体库选项", systemImage: "ellipsis.circle") {
-            Button("刷新", systemImage: "arrow.clockwise") { refresh += 1 }
-            Button("本机下载", systemImage: "arrow.down.circle") { libraryPanel = .downloads(.shared) }
-            Button("编辑首页栏目", systemImage: "slider.horizontal.3") { settings = true }
-          }.labelStyle(.iconOnly).font(.title3).frame(width: 44, height: 44)
-        }.padding(.horizontal, Cinema.inset)
-        LibraryTiles(client: client, libraries: libraries, counts: libraryCounts)
-          .padding(.horizontal, Cinema.inset)
-      }.sheet(item: $libraryPanel) { $0.content(client) }
-    }
-  #endif
-
   private var shelves: some View {
     ScrollView {
       LazyVStack(alignment: .leading, spacing: 24) {
@@ -203,15 +190,7 @@ public struct ShelfHome: View {
               section(row)
             }
           }
-          #if os(iOS)
-            if showsLibrary {
-              homeLibrary
-            } else {
-              Button("编辑首页栏目", systemImage: "slider.horizontal.3") { settings = true }
-                .frame(maxWidth: .infinity).padding()
-            }
-          #endif
-          if !showsLibrary && !source.showsCache(hasLocal: !local.isEmpty)
+          if !source.showsCache(hasLocal: !local.isEmpty)
             && !rows.contains(where: { $0.enabled && hasContent($0) })
           {
             ContentUnavailableView(
@@ -228,6 +207,17 @@ public struct ShelfHome: View {
         HStack {
           Text(row.title.isEmpty ? row.id.rawValue : row.title).font(.title2.bold())
           Spacer()
+          #if os(iOS)
+            if row.id == .libraryCards {
+              Menu("媒体库选项", systemImage: "ellipsis.circle") {
+                Button("刷新", systemImage: "arrow.clockwise") { refresh += 1 }
+                Button("本机下载", systemImage: "arrow.down.circle") { libraryPanel = .downloads(.shared) }
+              }.labelStyle(.iconOnly).font(.title3).frame(width: 44, height: 44)
+                .sheet(item: $libraryPanel) { $0.content(client) }
+            } else if row.id == .pinned {
+              Button("查看全部") { playlists = true }.font(.subheadline).foregroundStyle(.secondary)
+            }
+          #endif
           if !row.items(store.data).isEmpty {
             NavigationLink {
               ExpandedShelf(row: row, store: store, clips: clips)
@@ -315,7 +305,12 @@ extension ShelfHome {
 
   private func hasContent(_ row: HomeRow) -> Bool {
     switch row.id {
-    case .pinned: return store.data.playlists.contains(where: { $0.pinned })
+    #if os(iOS)
+      case .libraryCards: return showsLibrary
+      case .pinned: return !store.data.playlists.isEmpty
+    #else
+      case .pinned: return store.data.playlists.contains(where: { $0.pinned })
+    #endif
     case .favorites: return !store.data.favorites.isEmpty
     case .smart:
       return libraries.contains {
@@ -327,10 +322,21 @@ extension ShelfHome {
 
   @ViewBuilder private func content(_ row: HomeRow) -> some View {
     switch row.id {
+    #if os(iOS)
+      case .libraryCards:
+        LibraryTiles(client: client, libraries: libraries, counts: libraryCounts)
+      case .pinned:
+        ForEach(store.data.playlists.prefix(row.limit), id: \.id) { list in
+          NavigationLink { PlaylistView(store: store, id: list.id) } label: {
+            PlaylistRow(store: store, list: list)
+          }.buttonStyle(.plain)
+        }
+    #else
     case .pinned:
       ForEach(store.data.playlists.filter(\.pinned).prefix(row.limit), id: \.id) { list in
         NavigationLink(list.title) { PlaylistView(store: store, id: list.id) }
       }
+    #endif
     case .favorites:
       favorites(row)
     case .smart:

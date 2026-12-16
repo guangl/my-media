@@ -9,6 +9,9 @@ enum HomeSection: String, Codable, CaseIterable {
   case today = "今日播出"
   case favorites = "我的收藏"
   case smart = "智能列表"
+  #if os(iOS)
+    case libraryCards = "媒体库卡片"
+  #endif
   case legacyLibraries = "媒体库"
 
   // Decode layouts saved before the three update shelves were combined.
@@ -44,6 +47,9 @@ struct HomeRow: Identifiable, Codable, Equatable {
       } else if row.id == .recent && rows.contains(where: { $0.id == .recent }) {
         continue
       }
+      #if os(iOS)
+        if row.id == .pinned && row.title == row.id.rawValue { row.title = "播放列表" }
+      #endif
       rows.append(row)
     }
     return rows + standard.filter { row in !rows.contains { $0.id == row.id } }
@@ -51,6 +57,10 @@ struct HomeRow: Identifiable, Codable, Equatable {
   init(_ section: HomeSection) {
     id = section
     title = section.rawValue
+    #if os(iOS)
+      if section == .libraryCards { title = "媒体库" }
+      if section == .pinned { title = "播放列表" }
+    #endif
     if section == .featured { limit = 5 }
   }
   static let standard = HomeSection.allCases.filter { !$0.isLegacy }.map { HomeRow($0) }
@@ -79,6 +89,13 @@ struct HomeRow: Identifiable, Codable, Equatable {
     }
   }
 
+  var hasLimit: Bool {
+    #if os(iOS)
+      if id == .libraryCards { return false }
+    #endif
+    return id != .smart
+  }
+
   func startsPlayback(_ clip: Clip) -> Bool {
     clip.playable && (id == .continuing || id == .next)
   }
@@ -91,37 +108,83 @@ struct HomeRow: Identifiable, Codable, Equatable {
 struct HomeLayout: View {
   @Binding var rows: [HomeRow]
   var playlists: [Playlist] = []
+  #if os(iOS)
+    @State private var orderMode: EditMode = .inactive
+  #endif
   @Environment(\.dismiss) private var dismiss
   var body: some View {
     NavigationStack {
-      List {
-        ForEach($rows) { $row in
-          DisclosureGroup {
-            Toggle("显示", isOn: $row.enabled)
-            TextField("名称", text: $row.title)
-            Stepper("显示 \(row.limit) 项", value: $row.limit, in: 1...50)
-            if row.id == .featured {
-              Picker("轮播来源", selection: $row.featuredList) {
-                Text("最近更新").tag(nil as String?)
-                ForEach(playlists, id: \.id) { list in Text(list.title).tag(Optional(list.id)) }
-              }
-            }
-            if [.continuing, .next, .recent, .today].contains(row.id) {
-              Toggle("网格布局", isOn: $row.grid)
-            }
-          } label: {
-            Text(row.id.rawValue)
+      #if os(iOS)
+        List {
+          Section {
+            ForEach($rows) { $row in
+              Toggle(row.title.isEmpty ? row.id.rawValue : row.title, isOn: $row.enabled)
+            }.onMove { source, destination in rows.move(fromOffsets: source, toOffset: destination) }
+          } header: {
+            Text("显示项目")
+          } footer: {
+            Text("点“排序”后拖动栏目。没有内容的栏目会自动隐藏。")
           }
-        }.onMove { source, destination in rows.move(fromOffsets: source, toOffset: destination) }
-        Button("恢复默认") { rows = HomeRow.standard }
-      }.navigationTitle("本机首页")
-        .toolbar {
-          #if os(iOS)
-            EditButton()
-          #endif
-          Button("完成") { dismiss() }
+          Section {
+            NavigationLink("栏目选项") {
+              List {
+                ForEach($rows) { $row in
+                  DisclosureGroup(row.title.isEmpty ? row.id.rawValue : row.title) {
+                    options($row)
+                  }
+                }
+              }.navigationTitle("栏目选项")
+            }
+            Button("恢复默认") { rows = HomeRow.standard }
+          }
         }
+        .environment(\.editMode, $orderMode)
+        .navigationTitle("编辑首页")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+          ToolbarItem(placement: .cancellationAction) {
+            Button("关闭", systemImage: "xmark") { dismiss() }
+          }
+          ToolbarItem(placement: .primaryAction) {
+            Button(orderMode.isEditing ? "完成" : "排序") {
+              withAnimation { orderMode = orderMode.isEditing ? .inactive : .active }
+            }
+          }
+        }
+      #else
+        List {
+          ForEach($rows) { $row in
+            DisclosureGroup {
+              Toggle("显示", isOn: $row.enabled)
+              options($row)
+            } label: {
+              Text(row.id.rawValue)
+            }
+          }.onMove { source, destination in rows.move(fromOffsets: source, toOffset: destination) }
+          Button("恢复默认") { rows = HomeRow.standard }
+        }.navigationTitle("本机首页")
+          .toolbar {
+            Button("完成") { dismiss() }
+          }
+      #endif
     }.frame(minWidth: 300, minHeight: 380)
+  }
+
+  @ViewBuilder private func options(_ binding: Binding<HomeRow>) -> some View {
+    let row = binding.wrappedValue
+    TextField("名称", text: binding.title)
+    if row.hasLimit {
+      Stepper("显示 \(row.limit) 项", value: binding.limit, in: 1...50)
+    }
+    if row.id == .featured {
+      Picker("轮播来源", selection: binding.featuredList) {
+        Text("最近更新").tag(nil as String?)
+        ForEach(playlists, id: \.id) { list in Text(list.title).tag(Optional(list.id)) }
+      }
+    }
+    if [.continuing, .next, .recent, .today].contains(row.id) {
+      Toggle("网格布局", isOn: binding.grid)
+    }
   }
 }
 

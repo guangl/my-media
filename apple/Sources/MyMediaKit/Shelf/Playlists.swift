@@ -1,34 +1,4 @@
-import SwiftProtobuf
 import SwiftUI
-import UniformTypeIdentifiers
-
-struct PlaylistFile: FileDocument {
-  static let readableContentTypes: [UTType] = [.json]
-  let playlist: Playlist
-  init(_ list: Playlist) { playlist = list }
-  init(configuration: ReadConfiguration) throws {
-    guard let bytes = configuration.file.regularFileContents else { throw URLError(.badURL) }
-    playlist = try Self.decode(bytes)
-  }
-  static func decode(_ bytes: Data) throws -> Playlist {
-    guard bytes.count <= 1_000_000 else { throw URLError(.dataLengthExceedsMaximum) }
-    var list = try Playlist(jsonUTF8Data: bytes)
-    list.items = list.items.map { $0.lowercased() }
-    list.coverID = list.coverID.lowercased()
-    guard list.valid, Set(list.items).count == list.items.count,
-      list.items.allSatisfy({ UUID(uuidString: $0) != nil }),
-      list.coverID.isEmpty || list.items.contains(list.coverID)
-    else { throw URLError(.badServerResponse) }
-    list.id = UUID().uuidString.lowercased()
-    list.revision = 0
-    list.currentID = ""
-    list.pinned = false
-    return list
-  }
-  func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
-    FileWrapper(regularFileWithContents: try playlist.jsonUTF8Data())
-  }
-}
 
 struct PlaylistEditor: View {
   let store: ShelfStore
@@ -49,7 +19,11 @@ struct PlaylistEditor: View {
         Section {
           TextField("片单名称", text: $draft.title)
           TextField("简介", text: $draft.summary, axis: .vertical)
-          Toggle("固定到首页", isOn: $draft.pinned)
+          #if os(iOS)
+            Toggle("置顶播放列表", isOn: $draft.pinned)
+          #else
+            Toggle("固定到首页", isOn: $draft.pinned)
+          #endif
           Picker("封面", selection: $draft.coverID) {
             Text("第一项").tag("")
             ForEach(clips, id: \.id) { Text($0.display).tag($0.id) }
@@ -135,68 +109,135 @@ struct PlaylistView: View {
   @State var clips: [Clip] = []
   @State private var editing = false
   @State private var deleting = false
-  @State private var exporting = false
   @State private var status = ""
+  @State private var loading = true
   @Environment(\.dismiss) private var dismiss
+  @Environment(\.colorScheme) private var scheme
+
   var body: some View {
     if let list = store.data.playlists.first(where: { $0.id == id }) {
-      List {
-        if let cover = clips.first(where: { $0.id == list.coverID }) ?? clips.first {
-          Thumbnail(client: store.client, clip: cover).frame(height: 180)
-        }
-        if !list.summary.isEmpty { Text(list.summary) }
-        if !status.isEmpty { Text(status) }
-        if let current = clips.first(where: { $0.id == list.currentID && $0.playable })
-          ?? clips.first(where: { $0.playable })
-        {
-          play(current, title: list.currentID.isEmpty ? "顺序播放" : "继续播放")
-          if let random = clips.filter(\.playable).randomElement() {
-            play(random, title: "随机播放", mode: "shuffle")
-          }
-          play(current, title: "循环播放", mode: "loop")
-          Button("下载整个片单") {
-            guard let downloads = DownloadStore.shared else {
-              status = "无法打开本机下载，请检查可用空间。"
-              return
+      ScrollView {
+        LazyVStack(alignment: .leading, spacing: 18) {
+          HStack(spacing: 18) {
+            if let cover = clips.first(where: { $0.id == list.coverID }) ?? clips.first {
+              PosterCover(client: store.client, clip: cover).frame(width: 109)
             }
-            downloads.enqueue(clips, server: store.client.address)
-            let unavailable = list.items.count - clips.filter(\.playable).count
-            status = "已处理片单，详情请查看本机下载。"
-            if unavailable > 0 { status += "其中 \(unavailable) 项不可用。" }
-            if !downloads.message.isEmpty { status += downloads.message }
+            VStack(alignment: .leading, spacing: 8) {
+              Text(list.title).font(.title.bold()).lineLimit(3)
+              Text("\(list.items.count) 项").font(.subheadline).foregroundStyle(.secondary)
+              if !list.summary.isEmpty { Text(list.summary).font(.subheadline) }
+            }
+          }
+          if !status.isEmpty { Text(status).foregroundStyle(.secondary) }
+          if let current = clips.first(where: { $0.id == list.currentID && $0.playable })
+            ?? clips.first(where: \.playable)
+          {
+            HStack(spacing: 12) {
+              NavigationLink {
+                player(current, mode: "next")
+              } label: {
+                Label(list.currentID.isEmpty ? "顺序播放" : "继续播放", systemImage: "play.fill")
+                  .font(.headline).frame(maxWidth: .infinity, minHeight: 48)
+                  .foregroundStyle(scheme == .dark ? Color.black : .white)
+                  .background(Cinema.tint(scheme), in: Capsule())
+              }
+              NavigationLink {
+                player(clips.filter(\.playable).randomElement() ?? current, mode: "shuffle")
+              } label: { action("随机播放", icon: "shuffle") }
+              NavigationLink {
+                player(current, mode: "loop")
+              } label: { action("循环播放", icon: "repeat") }
+            }.buttonStyle(.plain)
+          }
+          if loading {
+            ProgressView().frame(maxWidth: .infinity)
+          } else if list.items.isEmpty {
+            ContentUnavailableView("暂无影片", systemImage: "film",
+              description: Text("在影片详情页点“加入播放列表”即可添加。"))
+          } else if clips.count < list.items.count {
+            Text("部分条目不可用或尚未下载。").foregroundStyle(.secondary)
+          }
+          ForEach(clips, id: \.id) { item in
+            NavigationLink {
+              player(item, mode: "next")
+            } label: {
+              HStack(spacing: 13) {
+                CinemaImage(client: store.client, item: item, width: 320)
+                  .frame(width: 104, height: 62).clipShape(.rect(cornerRadius: 10))
+                VStack(alignment: .leading, spacing: 5) {
+                  Text(item.series.isEmpty ? (item.title.isEmpty ? item.display : item.title) : item.series)
+                    .font(.subheadline.weight(.semibold)).lineLimit(2)
+                  Text(list.subtitle(item)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                }
+                Spacer(minLength: 0)
+                Image(systemName: item.playable ? "play.fill" : "icloud.slash")
+                  .font(.footnote).foregroundStyle(.secondary)
+              }.contentShape(Rectangle())
+            }.buttonStyle(.plain).disabled(!item.playable)
+          }
+        }.padding(Cinema.inset)
+      }
+      .background { Wallpaper() }
+      #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+      #endif
+      .toolbar {
+        ToolbarItem(placement: .primaryAction) {
+          Menu("播放列表选项", systemImage: "ellipsis") {
+            Button("编辑播放列表", systemImage: "pencil") { editing = true }
+            Button("全部下载", systemImage: "arrow.down.circle") { download(list) }
+              .disabled(!clips.contains(where: \.playable))
+            Button("删除播放列表", systemImage: "trash", role: .destructive) { deleting = true }
           }
         }
-        if clips.count < list.items.count { Text("有条目不可用或尚未下载。").foregroundStyle(.secondary) }
-        ForEach(clips, id: \.id) { item in play(item, title: item.display).disabled(!item.playable)
+      }
+      .task(id: list.items) {
+        loading = true
+        let available = await store.available(list.items)
+        guard !Task.isCancelled else { return }
+        let lookup = Dictionary(available.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        clips = list.items.compactMap { lookup[$0] }
+        loading = false
+      }
+      .sheet(isPresented: $editing) { PlaylistEditor(store: store, list: list) }
+      .confirmationDialog("删除播放列表？原始文件不受影响。", isPresented: $deleting) {
+        Button("删除", role: .destructive) {
+          dismiss()
+          Task { await store.change("delete", list: list) }
         }
-        Button("编辑片单") { editing = true }
-        Button("导出 JSON") { exporting = true }
-        Button("删除片单", role: .destructive) { deleting = true }
-      }.navigationTitle(list.title)
-        .task(id: list.items) { clips = await store.available(list.items) }
-        .sheet(isPresented: $editing) { PlaylistEditor(store: store, list: list) }
-        .fileExporter(
-          isPresented: $exporting, document: PlaylistFile(list), contentType: .json,
-          defaultFilename: list.title
-        ) { result in
-          if case .failure = result { status = "导出失败" }
-        }
-        .confirmationDialog("删除片单？原始文件不受影响。", isPresented: $deleting) {
-          Button("删除", role: .destructive) {
-            dismiss()
-            Task { await store.change("delete", list: list) }
-          }
-        }
+      }
     } else {
-      Text("片单已删除")
+      Text("播放列表已删除")
     }
   }
 
-  private func play(_ item: Clip, title: String, mode: String = "next") -> some View {
-    NavigationLink(title) {
-      PlayerScreen(
-        client: store.client, clip: item, episodes: clips, mode: "auto", playlistID: id,
-        playMode: mode)
+  private func action(_ title: String, icon: String) -> some View {
+    Label(title, systemImage: icon).labelStyle(.iconOnly).font(.headline)
+      .frame(width: 48, height: 48).background(.secondary.opacity(0.14), in: Circle())
+  }
+
+  private func player(_ item: Clip, mode: String) -> some View {
+    PlayerScreen(client: store.client, clip: item, episodes: clips, mode: "auto",
+      playlistID: id, playMode: mode)
+  }
+
+  private func download(_ list: Playlist) {
+    guard let downloads = DownloadStore.shared else {
+      status = "无法打开本机下载，请检查可用空间。"
+      return
     }
+    downloads.enqueue(clips, server: store.client.address)
+    status = "请在本机下载中查看进度。"
+    let unavailable = list.items.count - clips.filter(\.playable).count
+    if unavailable > 0 { status += "其中 \(unavailable) 项不可用。" }
+    if !downloads.message.isEmpty { status += downloads.message }
+  }
+}
+
+extension Playlist {
+  func subtitle(_ item: Clip) -> String {
+    let season = item.season.isEmpty ? "" : (item.season == "0" ? "特别篇" : "第 \(item.season) 季")
+    let episode = item.episode.isEmpty ? String(item.detail("date").prefix(4)) : "第 \(item.episode) 集"
+    return [season, episode, item.shelfQuality].filter { !$0.isEmpty }.joined(separator: " · ")
   }
 }
