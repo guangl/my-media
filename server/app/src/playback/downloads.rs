@@ -1,22 +1,57 @@
 use super::{Http, INTERACTIVE_UNTIL, INTERACTIVE_WINDOW, Session};
 use crate::scanner::{captions, video_extension};
 use axum::{
-    body::Body,
+    body::{Body, BodyDataStream, Bytes},
     http::{StatusCode, header},
     response::IntoResponse,
 };
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::pin::Pin;
+use std::task::{Context, Poll, ready};
 use std::time::{Duration, Instant};
 use tokio::{fs, io::AsyncReadExt};
-use tokio_stream::StreamExt;
+use tokio_stream::{Stream, StreamExt};
 use tokio_util::io::ReaderStream;
+
+pub(super) const SMOOTH_FOR: Duration = Duration::from_secs(3);
+const SLICE: usize = 16 * 1024;
+const BYTES_PER_SECOND: u32 = 1024 * 1024;
+
+// Split only the current buffer. No producer task or queue can read ahead
+// when the client is slow, and idle downloads keep their original chunks.
+struct Chunks {
+    body: BodyDataStream,
+    pending: Bytes,
+}
+
+impl Stream for Chunks {
+    type Item = Result<(Bytes, Instant), axum::Error>;
+
+    fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        if self.pending.is_empty() {
+            self.pending = match ready!(Pin::new(&mut self.body).poll_next(cx)) {
+                Some(Ok(bytes)) => bytes,
+                Some(Err(err)) => return Poll::Ready(Some(Err(err))),
+                None => return Poll::Ready(None),
+            };
+        }
+        let until = *INTERACTIVE_UNTIL.lock().unwrap();
+        let bytes = if Instant::now() < until + SMOOTH_FOR && self.pending.len() > SLICE {
+            self.pending.split_to(SLICE)
+        } else {
+            std::mem::take(&mut self.pending)
+        };
+        Poll::Ready(Some(Ok((bytes, until))))
+    }
+}
 
 // Each response carries its own deadline across the initial open and the
 // subsequent body polls. Renewed seeks cannot postpone an in-flight chunk.
 #[derive(Default)]
 pub(super) struct Turn {
     protected_until: Option<Instant>,
+    next_send: Option<Instant>,
 }
 
 impl Turn {
@@ -42,16 +77,33 @@ impl Turn {
         }
     }
 
+    pub(super) fn interval(&mut self, now: Instant, until: Instant, bytes: usize) -> Duration {
+        if now >= until + SMOOTH_FOR {
+            self.next_send = None;
+            return Duration::ZERO;
+        }
+        let priority = self.reserve(now, until);
+        let due = self.next_send.unwrap_or(now).max(now + priority);
+        // Never bank unused bandwidth or send catch-up bursts after a pause.
+        self.next_send = Some(due + Duration::from_secs(bytes as u64) / BYTES_PER_SECOND);
+        due.duration_since(now)
+    }
+
     pub(super) fn pace(mut self, body: Body) -> Body {
-        // No producer task or extra queue. Cancellation drops a pending sleep
-        // and the buffered chunk before transfer accounting or another read.
-        Body::from_stream(body.into_data_stream().then(move |chunk| {
-            let pause = chunk.is_ok().then(|| self.wait());
+        let chunks = Chunks {
+            body: body.into_data_stream(),
+            pending: Bytes::new(),
+        };
+        Body::from_stream(chunks.then(move |chunk| {
+            let delay = match &chunk {
+                Ok((bytes, until)) => self.interval(Instant::now(), *until, bytes.len()),
+                Err(_) => Duration::ZERO,
+            };
             async move {
-                if let Some(wait) = pause {
-                    wait.await;
+                if !delay.is_zero() {
+                    tokio::time::sleep(delay).await;
                 }
-                chunk
+                chunk.map(|(bytes, _)| bytes)
             }
         }))
     }

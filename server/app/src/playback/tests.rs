@@ -371,3 +371,32 @@ async fn paced_download_preserves_data_and_propagates_read_errors() {
     ))]));
     assert!(to_bytes(Turn::default().pace(failure), 11).await.is_err());
 }
+
+#[test]
+fn download_pacing_is_per_response_and_expires_without_storing_credit() {
+    let mut turn = Turn::default();
+    let start = Instant::now();
+    let until = start + INTERACTIVE_WINDOW;
+    let bytes = 16 * 1024;
+    let spacing = Duration::from_micros(15_625);
+    assert_eq!(turn.interval(start, until, bytes), INTERACTIVE_WINDOW);
+    assert_eq!(turn.interval(until, until, bytes), spacing);
+    assert_eq!(
+        Turn::default().interval(until, until, bytes),
+        Duration::ZERO
+    );
+    let later = until + Duration::from_secs(2);
+    assert_eq!(turn.interval(later, until, bytes), Duration::ZERO);
+    assert_eq!(turn.interval(later, until, bytes), spacing);
+    let edge = until + Duration::from_secs(3);
+    assert_eq!(
+        turn.interval(edge - Duration::from_millis(1), until, bytes),
+        Duration::ZERO
+    );
+    assert_eq!(turn.interval(edge, until, bytes), Duration::ZERO);
+    assert_eq!(turn.interval(edge, until, bytes), Duration::ZERO);
+    assert_eq!(
+        turn.interval(edge, edge + INTERACTIVE_WINDOW, bytes),
+        INTERACTIVE_WINDOW
+    );
+}

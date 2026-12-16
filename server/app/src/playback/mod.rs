@@ -141,7 +141,8 @@ async fn acquire_probe<'a>(
 
 // Short, non-accumulating window. A background operation waits only once
 // per work unit so continuous seeks cannot starve it.
-static INTERACTIVE_UNTIL: LazyLock<Mutex<Instant>> = LazyLock::new(|| Mutex::new(Instant::now()));
+static INTERACTIVE_UNTIL: LazyLock<Mutex<Instant>> =
+    LazyLock::new(|| Mutex::new(Instant::now() - downloads::SMOOTH_FOR));
 const INTERACTIVE_WINDOW: Duration = Duration::from_millis(120);
 
 fn prioritize_playback() {
