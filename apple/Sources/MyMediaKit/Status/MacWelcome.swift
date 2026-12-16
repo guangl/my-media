@@ -22,7 +22,7 @@
         VStack(alignment: .leading, spacing: 20) {
           MediaBrand().padding(.bottom, 12)
           Text("连接你的媒体库").font(.largeTitle.bold())
-          Text("在这台 Mac 上运行服务端时，可以直接使用下方地址。也可以填写局域网内的 MyMedia 服务地址。")
+          Text("本机服务可直接使用下方地址。也可输入域名或 IP，例如 https://media.example.com。省略协议时使用 HTTP。")
             .foregroundStyle(.secondary).lineSpacing(4).fixedSize(horizontal: false, vertical: true)
           VStack(alignment: .leading, spacing: 8) {
             Text("服务器地址").font(.headline)

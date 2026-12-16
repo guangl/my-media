@@ -58,7 +58,7 @@ import Testing
   @Test @MainActor func welcomeValidatesBeforeStoringAddress() async {
     let state = WelcomeConnection()
     let url = "http://127.0.0.1:8787/server/"
-    #expect(await state.check("invalid") == nil)
+    #expect(await state.check("bad host") == nil)
     #expect(!state.message.isEmpty && !state.busy)
     let failed = await state.check(url) { _ in throw URLError(.timedOut) }
     #expect(failed == nil && !state.message.isEmpty)
@@ -441,9 +441,30 @@ import Testing
   }
 #endif
 
+@Test @MainActor func serverAddressesPreserveProtocolPortAndPlaybackPrefix() throws {
+  for (input, expected) in [
+    ("media.example.com", "http://media.example.com"),
+    ("http://media.example.com:8080/", "http://media.example.com:8080"),
+    (" HTTPS://nas.example.com:8443/media/// ", "https://nas.example.com:8443/media"),
+    ("[::1]:8787", "http://[::1]:8787"),
+  ] {
+    let server = try WelcomeConnection.endpoint(input)
+    #expect(server == expected)
+    let playback = PlaybackClient(address: server)
+    let media = try playback.mediaURL(.with { $0.url = "/play/session/movie" })
+    #expect(media.absoluteString == expected + "/play/session/movie")
+  }
+  for invalid in [
+    "", "https://", "ftp://nas", "https:/nas", "http://bad host", "nas:0", "nas:65536",
+    "nas:", "nas:999999999999999999999", "nas:abc", "user:pass@nas", "https://nas?key=1", "nas#fragment",
+  ] {
+    #expect(throws: URLError.self) { try WelcomeConnection.endpoint(invalid) }
+  }
+}
+
 @Test @MainActor func phoneWelcomeChecksTheAddressBeforeEnteringTheLibrary() async throws {
   let connection = WelcomeConnection()
-  let input = WelcomeConnection.phoneAddress(" 192.168.1.10:8787/ ")
+  let input = " 192.168.1.10:8787/ "
   let result = await connection.check(input) { endpoint in
     #expect(endpoint == "http://192.168.1.10:8787")
     return ServiceStatus(
@@ -453,8 +474,8 @@ import Testing
       })
   }
   #expect(result == "http://192.168.1.10:8787")
-  #expect(WelcomeConnection.phoneAddress("https://nas.local") == "https://nas.local")
-  #expect(await connection.check(WelcomeConnection.phoneAddress("file:///tmp")) == nil)
+  #expect(try WelcomeConnection.endpoint("https://nas.local") == "https://nas.local")
+  #expect(await connection.check("file:///tmp") == nil)
 }
 
 #if os(macOS)

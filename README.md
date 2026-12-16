@@ -124,7 +124,7 @@ MYMEDIA_MEDIA_ROOT="$(cd deploy/media && pwd -P)" cargo run --locked --manifest-
 2. 选择媒体类型、名称和语言，填写服务端看到的绝对路径，例如页面所示媒体根目录下的 movies 子目录。每行一个路径，禁止越界、符号链接及同库嵌套目录。
 3. 选择“创建并扫描”。在 /tasks 查看任务，点击库名进入详情。勾选多条任务可以批量暂停、继续、取消或重试。操作中有一项不符合条件时整批回滚。任务页展示最近 100 条。
 4. 展开“系统设置与服务连接”，可修改服务器名称、缓存上限、扫描并发数。TMDB、Bangumi、Sublarr、ANI-RSS 和 qBittorrent 可以分别保存或测试连接，暂时不配置也能扫描。仅在服务地址和用户名都不变时，留空才会复用已保存的密钥。
-5. 在 Mac 上用 Xcode 27.2，执行 `cd apple && DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer xcrun swift run MyMedia`。iPhone 工程位于 [apple/Phone](apple/Phone)，需在 Xcode 中选定开发团队并完成签名。客户端会记住输入的服务地址并订阅最近扫描状态。
+5. 在 Mac 上用 Xcode 27.2，执行 `cd apple && DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer xcrun swift run MyMedia`。iPhone 工程位于 [apple/Phone](apple/Phone)，需在 Xcode 中选定开发团队并完成签名。客户端会记住输入的服务地址并订阅最近扫描状态。Mac 和 iPhone 均可填写域名或 IP，例如 `https://media.example.com`、`http://nas.local:8787` 或 `192.168.1.10:8787`。省略协议时使用 HTTP，非标准端口需显式填写。反向代理可保留路径前缀，如 `https://media.example.com/mymedia`。为支持用户指定的 HTTP 域名，两端打包时放宽了应用级 ATS 限制。HTTP 明文传输仅建议用于可信网络，HTTPS 请使用系统信任的证书。服务端默认无认证，请勿直接暴露到公网。
 
 ## 播放与续播
 

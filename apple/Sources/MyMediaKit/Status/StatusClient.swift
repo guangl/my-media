@@ -2,16 +2,26 @@ import Connect
 import Foundation
 
 public enum StatusClient {
+  static func endpoint(_ address: String) throws -> String {
+    guard var parts = URLComponents(string: address),
+      let scheme = parts.scheme?.lowercased(), ["http", "https"].contains(scheme),
+      let host = parts.host, !host.isEmpty, !host.contains(where: { $0.isWhitespace }),
+      parts.user == nil, parts.password == nil, parts.query == nil, parts.fragment == nil
+    else { throw URLError(.badURL) }
+    // Foundation also returns nil for an empty port or an integer overflow.
+    if parts.rangeOfHost?.upperBound != parts.rangeOfPath?.lowerBound {
+      guard let port = parts.port, (1...65535).contains(port) else { throw URLError(.badURL) }
+    }
+    parts.scheme = scheme
+    guard var url = parts.url?.absoluteString else { throw URLError(.badURL) }
+    while url.hasSuffix("/") { url.removeLast() }
+    return url
+  }
+
   static func client(_ address: String, streaming: Bool = false) throws
     -> Mymedia_V1_SystemServiceClient
   {
-    guard let base = URL(string: address),
-      ["http", "https"].contains(base.scheme?.lowercased() ?? ""),
-      let host = base.host, !host.isEmpty, base.user == nil, base.password == nil,
-      base.query == nil, base.fragment == nil
-    else { throw URLError(.badURL) }
-    var url = base.absoluteString
-    while url.hasSuffix("/") { url.removeLast() }
+    let url = try endpoint(address)
     let config = ProtocolClientConfig(host: url, codec: ProtoCodec(), timeout: streaming ? nil : 5)
     return Mymedia_V1_SystemServiceClient(client: ProtocolClient(config: config))
   }

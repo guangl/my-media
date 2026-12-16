@@ -12,7 +12,7 @@ public struct ConnectionView: View {
 
   @AppStorage("server") private var address = ""
   @State private var input = ""
-  @State private var message = "输入局域网服务地址"
+  @State private var message = "输入服务器地址"
   @State private var editingAddress = false
   @State private var validation = WelcomeConnection()
   @State private var online = false
@@ -65,7 +65,7 @@ public struct ConnectionView: View {
   #if os(macOS)
     private func verifyAddress() {
       Task {
-        if let target = await validation.check(WelcomeConnection.phoneAddress(input)),
+        if let target = await validation.check(input),
           !Task.isCancelled
         {
           address = target
@@ -94,10 +94,11 @@ public struct ConnectionView: View {
         Divider()
         if editingAddress || address.isEmpty {
           Text("服务器地址").font(.subheadline).foregroundStyle(.secondary)
-          TextField("主机名或 IP 地址和端口", text: $input)
+          TextField("https://media.example.com", text: $input)
             .labelsHidden().textFieldStyle(.plain).padding(10)
             .background(.primary.opacity(0.06), in: .rect(cornerRadius: 8))
             .disabled(validation.busy).onSubmit { verifyAddress() }
+          Text("可填写域名或 IP 和端口，省略协议时使用 HTTP。").font(.caption).foregroundStyle(.secondary)
           if !validation.message.isEmpty { Text(validation.message).foregroundStyle(.secondary) }
           HStack {
             Spacer()
@@ -171,16 +172,17 @@ public struct ConnectionView: View {
           NavigationStack {
             Form {
               Section("服务器地址") {
-                TextField("主机名或 IP 地址和端口", text: $input)
-                .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
-                .disabled(validation.busy)
+                TextField("https://media.example.com", text: $input)
+                  .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
+                  .disabled(validation.busy)
+                Text("可填写域名或 IP 和端口，省略协议时使用 HTTP。").font(.caption).foregroundStyle(.secondary)
               }
               if !validation.message.isEmpty {
                 Text(validation.message).foregroundStyle(.secondary)
               }
               Button(validation.busy ? "正在连接…" : "连接并保存") {
                 Task {
-                  if let target = await validation.check(WelcomeConnection.phoneAddress(input)),
+                  if let target = await validation.check(input),
                     editingAddress
                   {
                     address = target
@@ -258,24 +260,13 @@ public struct ConnectionView: View {
       do { try await Task.sleep(for: .seconds(3)) } catch { return }
     }
   }
-  func connect() {
-    address = input.trimmingCharacters(in: .whitespacesAndNewlines)
-    request = UUID()
-    message = "正在连接…"
-  }
 }
 
 @Observable @MainActor final class WelcomeConnection {
-  static func phoneAddress(_ input: String) -> String {
-    let value = input.trimmingCharacters(in: .whitespacesAndNewlines)
-    return value.isEmpty || value.contains("://") ? value : "http://" + value
-  }
-
   static func endpoint(_ text: String) throws -> String {
-    var value = text.trimmingCharacters(in: .whitespacesAndNewlines)
-    _ = try StatusClient.client(value)
-    while value.hasSuffix("/") { value.removeLast() }
-    return value
+    let input = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    let address = input.contains("://") ? input : "http://" + input
+    return try StatusClient.endpoint(address)
   }
 
   private(set) var busy = false
@@ -306,7 +297,7 @@ public struct ConnectionView: View {
         return nil
       }
       return target
-    } catch URLError.badURL { message = "请输入完整的 http 或 https 地址。" } catch {
+    } catch URLError.badURL { message = "请输入有效的域名或 IP 地址，仅支持 HTTP 和 HTTPS。" } catch {
       message = "无法连接。请确认服务端已启动，再检查地址和端口。"
     }
     return nil
@@ -336,7 +327,7 @@ public struct ConnectionView: View {
             Spacer(minLength: compact ? 30 : 200)
             VStack(alignment: .leading, spacing: 12) {
               Text("连接你的媒体库").font(.largeTitle.bold())
-              Text("请让 iPhone 和媒体服务器连接同一局域网。")
+              Text("输入域名或 IP 地址。省略协议时使用 HTTP，建议填写完整的 HTTPS 地址。")
                 .foregroundStyle(.secondary).lineSpacing(3).fixedSize(
                   horizontal: false, vertical: true)
             }
@@ -345,7 +336,7 @@ public struct ConnectionView: View {
               HStack(spacing: 12) {
                 Image(systemName: "server.rack").foregroundStyle(.secondary).accessibilityHidden(
                   true)
-                TextField("192.168.1.10:8787", text: $input)
+                TextField("https://media.example.com", text: $input)
                   .accessibilityLabel("服务器地址").keyboardType(.URL)
                   .textInputAutocapitalization(.never).autocorrectionDisabled()
                   .focused($editing).submitLabel(.go).onSubmit(connect)
@@ -392,7 +383,7 @@ public struct ConnectionView: View {
           Button("知道了", role: .cancel) {}
         } message: {
           Text(
-            "在电脑上打开 MyMedia 管理页，复制地址栏中的局域网 IP 和端口，例如 192.168.1.10:8787。如果显示 localhost 或 127.0.0.1，请换成电脑的局域网 IP。"
+            "填写服务器根地址，例如 https://media.example.com 或 http://192.168.1.10:8787。使用局域网地址时，请连接同一网络。localhost 和 127.0.0.1 指向 iPhone 本机。"
           )
         }
     }
@@ -404,7 +395,7 @@ public struct ConnectionView: View {
       }
       editing = false
       Task {
-        if let endpoint = await connection.check(WelcomeConnection.phoneAddress(input)) {
+        if let endpoint = await connection.check(input) {
           address = endpoint
         }
       }

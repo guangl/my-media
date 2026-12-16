@@ -35,7 +35,7 @@ field MyMediaBuildTime "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 field LSMinimumSystemVersion 27.2
 field NSLocalNetworkUsageDescription "连接你填写的局域网媒体服务器，浏览片库并播放视频。"
 plutil -insert NSAppTransportSecurity -dictionary "$plist"
-plutil -insert NSAppTransportSecurity.NSAllowsLocalNetworking -bool true "$plist"
+plutil -insert NSAppTransportSecurity.NSAllowsArbitraryLoads -bool true "$plist"
 plutil -lint "$plist"
 codesign --force --sign "${MYMEDIA_MAC_SIGN_IDENTITY:--}" --options runtime "$app"
 codesign --verify --strict --deep "$app"
