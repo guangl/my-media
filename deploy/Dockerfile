@@ -29,8 +29,23 @@ RUN bun install --frozen-lockfile
 COPY web/ ./
 RUN bun run build
 
+# CI overrides this stage with the tested dist directory via --build-context.
+FROM scratch AS web-assets
+COPY --from=ui /src/web/dist/ /
+
 FROM rust:slim-bookworm AS backend
 WORKDIR /src/server
+# Cache third-party release dependencies independently of source and revision.
+COPY server/Cargo.toml server/Cargo.lock ./
+COPY server/app/Cargo.toml app/
+COPY server/crates/core/Cargo.toml crates/core/
+RUN mkdir -p app/src crates/core/src \
+    && echo 'fn main() {}' > app/src/main.rs \
+    && echo 'fn main() {}' > app/build.rs \
+    && touch crates/core/src/lib.rs \
+    && cargo build --locked --release -p mymedia \
+    && cargo clean --release -p mymedia -p mymedia-core \
+    && rm app/src/main.rs app/build.rs crates/core/src/lib.rs
 COPY contracts/ /src/contracts/
 COPY server/ ./
 ARG MYMEDIA_REVISION
@@ -47,7 +62,7 @@ COPY --from=optical /usr/local/bin/mymedia-disc /usr/local/bin/mymedia-disc
 ENV MYMEDIA_DISC_HELPER=/usr/local/bin/mymedia-disc
 COPY --from=speech /build/bin/whisper-cli /usr/local/bin/whisper-cli
 COPY --from=backend /src/server/target/release/mymedia ./mymedia
-COPY --from=ui /src/web/dist ./web/dist
+COPY --from=web-assets / ./web/dist
 ENV MYMEDIA_BIND=0.0.0.0:8787 MYMEDIA_DATA_DIR=/var/lib/mymedia
 EXPOSE 8787
 USER 65532:65532

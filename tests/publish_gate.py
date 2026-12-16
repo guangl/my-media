@@ -17,6 +17,24 @@ assert set(conditions) == {
 }
 assert set(needs) == set(jobs) - {"publish"}
 assert set(jobs["coverage"]["needs"]) == {"server-web", "apple"}
+# Both consumers must use the current run's tested UI, including on release.
+assert [name for name, job in jobs.items() for step in job["steps"]
+        if "bun run build" in step.get("run", "")] == ["web"]
+upload = jobs["web"]["steps"][-1]
+assert upload["uses"].startswith("actions/upload-artifact@")
+assert upload["with"]["name"] == "web-dist"
+assert upload["with"]["path"] == "web/dist/"
+for consumer in ("image", "server-web"):
+    assert jobs[consumer]["needs"] == "web"
+    assert any(step.get("uses", "").startswith("actions/download-artifact@")
+               and step["with"] == {"name": "web-dist", "path": "web/dist"}
+               for step in jobs[consumer]["steps"])
+build, = [step["with"] for step in jobs["image"]["steps"]
+          if step.get("uses", "").startswith("docker/build-push-action@")]
+assert build["build-contexts"] == "web-assets=./web/dist"
+assert build["load"] and not build.get("push")
+assert "COPY --from=web-assets / ./web/dist" in (workflow.parents[2] / "deploy/Dockerfile").read_text()
+
 for name, job in jobs.items():
     for step in job["steps"]:
         script = step.get("run", "")
