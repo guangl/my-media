@@ -140,19 +140,19 @@ struct ClipDetail: View {
 
   private var watchMenu: some View {
     Menu {
-      #if os(iOS)
-        Button(watched ? "将本集标记为未观看" : "将本集标记为已观看") { mark("item", !watched) }
+      let states = EpisodeWatchStates(episodes, current: item, watched: watched)
+      Button(watched ? "将本集标记为未观看" : "将本集标记为已观看") { mark("item", !watched) }
+      if states.season.contains(false) {
         Button("将本季标记为已观看") { mark("season", true) }
+      }
+      if states.season.contains(true) {
         Button("将本季标记为未观看") { mark("season", false) }
+      }
+      if !states.series.isEmpty {
         Divider()
-        let scopes = ["before", "series"]
-      #else
-        let scopes = ["item", "season", "before", "series"]
-      #endif
-      ForEach(scopes, id: \.self) { scope in
-        Menu(["item": "当前条目", "season": "本季", "before": "之前的集", "series": "整部作品"][scope] ?? "") {
-          Button("已看") { mark(scope, true) }
-          Button("未看") { mark(scope, false) }
+        Menu("整部作品") {
+          if states.series.contains(false) { Button("已看") { mark("series", true) } }
+          if states.series.contains(true) { Button("未看") { mark("series", false) } }
         }
       }
     } label: {
@@ -293,143 +293,141 @@ struct ClipDetail: View {
 
 extension ClipDetail {
   var body: some View {
-    ScrollViewReader { proxy in
-      ScrollView {
+    ScrollView {
+      VStack(alignment: .leading, spacing: 14) {
+        DetailHero(
+          client: client, item: item, episodes: episodes,
+          position: canResume ? resume.records.first?.position : nil
+        ) { restart in
+          playback.begin(restart: restart)
+        }
         VStack(alignment: .leading, spacing: 14) {
-          DetailHero(
-            client: client, item: item, episodes: episodes,
-            position: canResume ? resume.records.first?.position : nil
-          ) { restart in
-            playback.begin(restart: restart)
-          }.id("detailHeader")
-          VStack(alignment: .leading, spacing: 14) {
-            if !store.message.isEmpty { Text(store.message).foregroundStyle(.secondary) }
-            if !message.isEmpty { Text(message).foregroundStyle(.secondary) }
-            if let reason = item.episodeBlock { Text(reason).foregroundStyle(.secondary) }
-            #if os(macOS)
-              panels
-            #else
-              phoneActions
-              DetailSynopsis(text: item.summary).font(.subheadline).id(item.id)
-              if !item.detailScores.isEmpty {
-                ScrollView(.horizontal, showsIndicators: false) {
-                  HStack(spacing: 20) {
-                    ForEach(item.detailScores, id: \.source) { score in
-                      HStack(spacing: 6) {
-                        if score.source == "LOCAL" || score.source == "评分" {
-                          Image(systemName: "star.fill").foregroundStyle(.yellow)
-                            .accessibilityLabel("评分")
-                        } else {
-                          Text(score.source).font(.caption.bold()).padding(4)
-                            .foregroundStyle(.black).background(.yellow, in: .rect(cornerRadius: 4))
-                        }
-                        Text(score.value).font(.headline.monospacedDigit())
+          if !store.message.isEmpty { Text(store.message).foregroundStyle(.secondary) }
+          if !message.isEmpty { Text(message).foregroundStyle(.secondary) }
+          if let reason = item.episodeBlock { Text(reason).foregroundStyle(.secondary) }
+          #if os(macOS)
+            panels
+          #else
+            phoneActions
+            DetailSynopsis(text: item.summary).font(.subheadline).id(item.id)
+            if !item.detailScores.isEmpty {
+              ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 20) {
+                  ForEach(item.detailScores, id: \.source) { score in
+                    HStack(spacing: 6) {
+                      if score.source == "LOCAL" || score.source == "评分" {
+                        Image(systemName: "star.fill").foregroundStyle(.yellow)
+                          .accessibilityLabel("评分")
+                      } else {
+                        Text(score.source).font(.caption.bold()).padding(4)
+                          .foregroundStyle(.black).background(.yellow, in: .rect(cornerRadius: 4))
                       }
+                      Text(score.value).font(.headline.monospacedDigit())
                     }
                   }
-                }.defaultScrollAnchor(.center, for: .alignment).scrollBounceBehavior(.basedOnSize)
-              }
-              if !episodes.isEmpty && !item.series.isEmpty { episodeList }
-              if !Favorite.people(item).isEmpty
-                || (item.provider == "bangumi" && !item.externalID.isEmpty)
-              {
-                Text("演职员").font(.headline)
-                cast
-              }
-              if !item.detail("summary").isEmpty && item.summary != item.detail("summary") {
-                Text("剧情简介").font(.headline)
-                DetailSynopsis(text: item.detail("summary")).font(.subheadline)
-              }
-              if !item.productionNotes.isEmpty {
-                Text(item.productionNotes.joined(separator: "\n"))
-                  .font(.subheadline).lineSpacing(4).foregroundStyle(.secondary)
-              }
-              WorkExtras(client: client, library: library, item: item)
-              VStack(alignment: .leading, spacing: 6) {
-                if !item.path.isEmpty {
-                  Text(URL(fileURLWithPath: item.path).lastPathComponent).textSelection(.enabled)
                 }
-                if !item.technical.isEmpty { Text(item.technical) }
-                versions
-              }.font(.footnote).foregroundStyle(.secondary)
-            #endif
-          }.padding(.horizontal, Cinema.inset).padding(.bottom, 32)
-        }
-      }
-      #if os(iOS)
-        .onScrollGeometryChange(for: Bool.self) { geometry in
-          geometry.contentOffset.y + geometry.contentInsets.top > 200
-        } action: { _, scrolled in
-          showTitle = scrolled
-        }
-        .navigationTitle(showTitle ? (item.series.isEmpty ? item.title : item.series) : "")
-        .ignoresSafeArea(.container, edges: .top)
-        .onChange(of: item.id) { proxy.scrollTo("detailHeader", anchor: .top) }
-        .sheet(isPresented: $deletion.shown, onDismiss: { deletionTarget = nil }) {
-          if let target = deletionTarget {
-            SourceDeletion(
-              client: client, clip: target, episodes: episodes, finished: { dismiss() },
-              model: deletion
-            ).panel
-          }
-        }
-      #endif
-    }.background { Wallpaper() }
-      .tint(posterAccent ?? style.accent ?? Cinema.tint(scheme))
-      .task(id: style.posterTint ? item.thumbnail : "") {
-        posterAccent = nil
-        guard style.posterTint, item.thumbnail.hasPrefix("/images/"),
-          let url = URL(string: client.address)?.appending(path: item.artwork(width: 240))
-        else { return }
-        let cached = try? await LibraryMirror.shared?.image(client.address, path: item.thumbnail)
-        if let cached {
-          posterAccent = AppearanceSettings.posterColor(cached)
-        } else if let (data, _) = try? await URLSession.shared.data(from: url), !Task.isCancelled {
-          posterAccent = AppearanceSettings.posterColor(data)
-        }
-      }
-      #if os(iOS)
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-          ToolbarItem(placement: .topBarTrailing) {
-            Menu("更多", systemImage: "ellipsis") {
-              Button("从头播放", systemImage: "arrow.counterclockwise") {
-                playback.begin(restart: true)
-              }.disabled(!item.playable)
-              if !item.series.isEmpty { watchMenu }
-              if let url = item.providerLink { Link("查看来源资料", destination: url) }
-              NavigationLink("观看顺序") { WatchOrder(client: client, clip: item) }
-              Divider()
-              Button("删除源文件…", systemImage: "trash", role: .destructive) {
-                deletionTarget = item
-                deletion.begin(item)
+              }.defaultScrollAnchor(.center, for: .alignment).scrollBounceBehavior(.basedOnSize)
+            }
+            if !episodes.isEmpty && !item.series.isEmpty { episodeList }
+            if !Favorite.people(item).isEmpty
+              || (item.provider == "bangumi" && !item.externalID.isEmpty)
+            {
+              Text("演职员").font(.headline)
+              cast
+            }
+            if !item.detail("summary").isEmpty && item.summary != item.detail("summary") {
+              Text("剧情简介").font(.headline)
+              DetailSynopsis(text: item.detail("summary")).font(.subheadline)
+            }
+            if !item.productionNotes.isEmpty {
+              Text(item.productionNotes.joined(separator: "\n"))
+                .font(.subheadline).lineSpacing(4).foregroundStyle(.secondary)
+            }
+            WorkExtras(client: client, library: library, item: item)
+            VStack(alignment: .leading, spacing: 6) {
+              if !item.path.isEmpty {
+                Text(URL(fileURLWithPath: item.path).lastPathComponent).textSelection(.enabled)
               }
+              if !item.technical.isEmpty { Text(item.technical) }
+              versions
+            }.font(.footnote).foregroundStyle(.secondary)
+          #endif
+        }.padding(.horizontal, Cinema.inset).padding(.bottom, 32)
+      }
+    }
+    #if os(iOS)
+      .onScrollGeometryChange(for: Bool.self) { geometry in
+        geometry.contentOffset.y + geometry.contentInsets.top > 200
+      } action: { _, scrolled in
+        showTitle = scrolled
+      }
+      .navigationTitle(showTitle ? (item.series.isEmpty ? item.title : item.series) : "")
+      .ignoresSafeArea(.container, edges: .top)
+      .sheet(isPresented: $deletion.shown, onDismiss: { deletionTarget = nil }) {
+        if let target = deletionTarget {
+          SourceDeletion(
+            client: client, clip: target, episodes: episodes, finished: { dismiss() },
+            model: deletion
+          ).panel
+        }
+      }
+    #endif
+    .background { Wallpaper() }
+    .tint(posterAccent ?? style.accent ?? Cinema.tint(scheme))
+    .task(id: style.posterTint ? item.thumbnail : "") {
+      posterAccent = nil
+      guard style.posterTint, item.thumbnail.hasPrefix("/images/"),
+        let url = URL(string: client.address)?.appending(path: item.artwork(width: 240))
+      else { return }
+      let cached = try? await LibraryMirror.shared?.image(client.address, path: item.thumbnail)
+      if let cached {
+        posterAccent = AppearanceSettings.posterColor(cached)
+      } else if let (data, _) = try? await URLSession.shared.data(from: url), !Task.isCancelled {
+        posterAccent = AppearanceSettings.posterColor(data)
+      }
+    }
+    #if os(iOS)
+      .navigationBarTitleDisplayMode(.inline)
+      .toolbar {
+        ToolbarItem(placement: .topBarTrailing) {
+          Menu("更多", systemImage: "ellipsis") {
+            Button("从头播放", systemImage: "arrow.counterclockwise") {
+              playback.begin(restart: true)
+            }.disabled(!item.playable)
+            if !item.series.isEmpty { watchMenu }
+            if let url = item.providerLink { Link("查看来源资料", destination: url) }
+            NavigationLink("观看顺序") { WatchOrder(client: client, clip: item) }
+            Divider()
+            Button("删除源文件…", systemImage: "trash", role: .destructive) {
+              deletionTarget = item
+              deletion.begin(item)
             }
           }
         }
-        .toolbar(.hidden, for: .tabBar)
-      #endif
-      .navigationDestination(isPresented: $playback.showing) {
-        PlayerScreen(
-          client: client, clip: item, episodes: episodes, mode: mode, fromStart: playback.fromStart,
-          exactVersion: manualVersion == item.id,
-          onPlaying: { played in
-            playback.didPlay(played)
-          })
       }
-      .task(id: item.id) {
-        resume = WatchReply()
-        await refresh()
-      }
-      .onChange(of: playback.showing) { _, visible in
-        if !visible {
-          Task {
-            await refresh()
-            episodeRevision += 1
-          }
+      .toolbar(.hidden, for: .tabBar)
+    #endif
+    .navigationDestination(isPresented: $playback.showing) {
+      PlayerScreen(
+        client: client, clip: item, episodes: episodes, mode: mode, fromStart: playback.fromStart,
+        exactVersion: manualVersion == item.id,
+        onPlaying: { played in
+          playback.didPlay(played)
+        })
+    }
+    .task(id: item.id) {
+      resume = WatchReply()
+      await refresh()
+    }
+    .onChange(of: playback.showing) { _, visible in
+      if !visible {
+        Task {
+          await refresh()
+          episodeRevision += 1
         }
       }
-      .task(id: episodeRevision) { await loadEpisodes() }
+    }
+    .task(id: episodeRevision) { await loadEpisodes() }
   }
 
   private func loadEpisodes() async {
@@ -482,6 +480,20 @@ extension ClipDetail {
         episodeRevision += 1
         await refresh()
       } catch { message = "未能更新观看状态" }
+    }
+  }
+}
+
+struct EpisodeWatchStates {
+  private(set) var season: Set<Bool> = []
+  private(set) var series: Set<Bool> = []
+
+  init(_ episodes: [Clip], current: Clip, watched: Bool) {
+    guard !current.series.isEmpty else { return }
+    for episode in episodes {
+      let state = episode.id == current.id ? watched : episode.progress.watched
+      series.insert(state)
+      if episode.season == current.season { season.insert(state) }
     }
   }
 }

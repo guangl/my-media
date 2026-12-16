@@ -28,6 +28,33 @@ private func episodeRows() -> [Clip] {
   }
 }
 
+@Test func changingEpisodesKeepsRelatedWorksLoaded() {
+  var rows = episodeRows()
+  #expect(rows[0].relatedWorkKey == rows[1].relatedWorkKey)
+  rows[0].workKey = "separate-work"
+  #expect(rows[0].relatedWorkKey != rows[1].relatedWorkKey)
+  rows[1].series = ""
+  #expect(rows[1].relatedWorkKey == rows[1].id)
+}
+
+@Test func watchMenuReflectsEachScopeAndCurrentResumeState() {
+  var rows = episodeRows()
+  rows[4].season = "2"
+  let current = rows[0]
+  var states = EpisodeWatchStates(rows, current: current, watched: false)
+  #expect(states.season == [false] && states.series == [false])
+  rows[4].progress.watched = true
+  states = EpisodeWatchStates(rows, current: current, watched: false)
+  #expect(states.season == [false] && states.series == [true, false])
+  states = EpisodeWatchStates(rows, current: current, watched: true)
+  #expect(states.season == [false, true])
+  for i in rows.indices { rows[i].progress.watched = true }
+  states = EpisodeWatchStates(rows, current: current, watched: true)
+  #expect(states.season == [true] && states.series == [true])
+  states = EpisodeWatchStates([], current: current, watched: false)
+  #expect(states.season.isEmpty && states.series.isEmpty)
+}
+
 @Test func playbackTracksRealStartsAndRetainsBrowsingAcrossRefreshes() {
   var rows = episodeRows()
   var state = DetailPlayback()

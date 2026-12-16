@@ -362,6 +362,12 @@ extension Clip {
     return URL(string: path)
   }
 
+  // Clearing the rail between episodes briefly shortens the detail scroll view.
+  var relatedWorkKey: String {
+    if !workKey.isEmpty { return workKey }
+    return series.isEmpty ? id : series
+  }
+
   static func relatedWorks(_ candidates: [Clip], excluding item: Clip) -> [Clip] {
     var seen = Set<String>()
     let interests = Set(item.detailTags.components(separatedBy: "、")).subtracting([""])
@@ -430,7 +436,7 @@ struct WorkExtras: View {
           }.scrollTargetLayout().padding(.vertical, 4)
         }.scrollTargetBehavior(.viewAligned)
       }
-    }.task(id: item.id) {
+    }.task(id: item.relatedWorkKey) {
       related = []
       let key = item.detail("genres").isEmpty ? "tags" : "genres"
       guard
