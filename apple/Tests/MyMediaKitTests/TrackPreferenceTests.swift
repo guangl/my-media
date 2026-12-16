@@ -423,3 +423,11 @@ import Testing
   #expect(restored.subtitle == "no")
   #expect(restored.audio == "1")
 }
+
+@Test func defaultCaptionsHaveClearBackgroundAndScaleTheirOutline() {
+  #expect(CaptionAppearance.backgroundOpacity == 0)
+  #expect(!CaptionAppearance.shadow)
+  #expect(CaptionAppearance.outlineWidth(for: 12) == 1)
+  #expect(CaptionAppearance.outlineWidth(for: CaptionAppearance.size) > 1)
+  #expect(CaptionAppearance.outlineWidth(for: 40) == 2 * CaptionAppearance.outlineWidth(for: 20))
+}

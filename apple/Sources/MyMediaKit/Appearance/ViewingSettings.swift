@@ -91,7 +91,7 @@ struct ViewingSettings: View {
   @AppStorage("startFullscreen") private var fullscreen = false
   @AppStorage("skip.op") private var intro = SkipRule.first
   @AppStorage("skip.ed") private var ending = SkipRule.first
-  @AppStorage("captionSize") private var size = 20.0
+  @AppStorage("captionSize") private var size = CaptionAppearance.size
   @AppStorage("captionScript") private var script = CaptionScript.original
   @AppStorage("language.sid") private var language = "自动"
   private var key: String { "MyMedia.home." + client.address }
