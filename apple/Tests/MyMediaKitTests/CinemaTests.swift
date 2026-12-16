@@ -39,8 +39,15 @@ import Testing
   #expect(card.caption == "剩余 3 分钟")
   #expect(HomeTile(item: item, client: client, resume: false).caption == "2026")
   item.episode = "4"
+  item.season = "2"
   let arrival = HomeTile(item: item, client: client, resume: false, arrival: true)
-  #expect(arrival.caption == "更新至第 4 集")
+  #expect(arrival.caption == "第 2 季 第 4 集")
+  var work = HomeTile(item: item, client: client, resume: false, arrival: true, libraryWork: true)
+  #expect(work.caption.isEmpty)
+  work.summary = WorkSummary(
+    seasons: 2, episodes: 23, specials: 0, watched: 0, missing: 0, upcoming: nil,
+    fresh: false, versions: 1)
+  #expect(work.caption == "2 季 · 23 集")
 }
 
 #if os(macOS)

@@ -136,6 +136,9 @@ struct HomeCards: View {
   #else
     private var compact: Bool { false }
   #endif
+  var library: String?
+  var summaries: [String: WorkSummary] = [:]
+  var groups: [MovieSet] = []
   var leadingBanner = false
   var featuredID: Binding<String> = .constant("")
   var onDismiss: ((Clip) -> Void)?
@@ -164,7 +167,14 @@ struct HomeCards: View {
     }
   }
   private var posterWidth: CGFloat { style.posterWidth.map { CGFloat($0) } ?? portrait }
-  private var cards: some View {
+  @ViewBuilder private var cards: some View {
+    ForEach(groups) { group in
+      NavigationLink {
+        MovieSetView(client: store.client, group: group)
+      } label: {
+        MovieSetCard(group: group, grid: true)
+      }.buttonStyle(.plain)
+    }
     ForEach(items, id: \.id) { clip in
       let resume = row.id == .continuing
       NavigationLink {
@@ -172,12 +182,15 @@ struct HomeCards: View {
           DirectPlayback(client: store.client, clip: clip)
         } else {
           ClipDetail(
-            client: store.client, library: clip.libraryID, clip: clip,
-            exactEpisode: row.exactEpisode)
+            client: store.client, library: library ?? clip.libraryID, clip: clip,
+            exactEpisode: library == nil && row.exactEpisode)
         }
       } label: {
         HomeTile(
           item: clip, client: store.client, resume: resume, arrival: row.id == .recent,
+          libraryWork: library != nil && !clip.episode.isEmpty,
+          summary: summaries[clip.id],
+          status: library == nil ? nil : LibraryViewingStatus.status(for: clip, summary: summaries[clip.id]),
           saved: store.data.favorites.contains { $0.kind == "work" && $0.itemID == clip.id }
         )
         .frame(
@@ -205,6 +218,9 @@ struct HomeTile: View {
   let client: PlaybackClient
   let resume: Bool
   var arrival = false
+  var libraryWork = false
+  var summary: WorkSummary?
+  var status: LibraryViewingStatus?
   var saved = false
   var caption: String {
     if resume {
@@ -214,7 +230,12 @@ struct HomeTile: View {
       }
       return ClipProgress(item: item).label
     }
-    if arrival && !item.episode.isEmpty { return "更新至第 " + item.episode + " 集" }
+    // A grouped work can be represented by any episode, including a backfill.
+    if libraryWork { return summary?.posterCaption ?? "" }
+    if arrival && !item.episode.isEmpty {
+      let season = item.season.isEmpty ? "" : (item.season == "0" ? "特别篇 " : "第 \(item.season) 季 ")
+      return season + "第 \(item.episode) 集"
+    }
     return item.episode.isEmpty ? String(item.detail("date").prefix(4)) : item.episodeLabel
   }
   var body: some View {
@@ -242,6 +263,8 @@ struct HomeTile: View {
           badge(item.shelfUnavailable)
         } else if resume {
           badge(caption)
+        } else if let status {
+          badge(status.rawValue)
         }
       }
       .overlay(alignment: .bottomLeading) {

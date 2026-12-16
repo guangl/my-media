@@ -183,13 +183,9 @@ extension Mymedia_V1_CatalogItem {
       ) {
         ForEach(libraries, id: \.id) { library in
           NavigationLink {
-            ScrollView {
-              PhoneCatalogSection(
-                client: client, source: library,
-                count: counts?.libraries.first { $0.id == library.id }?.caption)
-            }
-            .background { Wallpaper() }
-            .navigationBarTitleDisplayMode(.inline)
+            PhoneCatalogSection(client: client, source: library, count: nil, expanded: true)
+              .background { Wallpaper() }
+              .navigationBarTitleDisplayMode(.inline)
           } label: {
             tile(library)
           }.buttonStyle(.plain)
@@ -298,10 +294,12 @@ extension Mymedia_V1_CatalogItem {
     let client: PlaybackClient
     let source: Mymedia_V1_Library
     let count: String?
+    let expanded: Bool
     @State private var lists: LibraryLists
     @State private var editing = false
 
-    init(client: PlaybackClient, source: Mymedia_V1_Library, count: String?) {
+    init(client: PlaybackClient, source: Mymedia_V1_Library, count: String?, expanded: Bool = false) {
+      self.expanded = expanded
       self.client = client
       self.source = source
       self.count = count
@@ -315,7 +313,7 @@ extension Mymedia_V1_CatalogItem {
         client: client, kind: source.kind, query: query,
         smartList: !editing && lists.saved.values.contains(lists.current),
         phoneRules: $lists.current, editFilters: { editing = true },
-        sectionName: source.name, sectionCount: count
+        sectionName: source.name, sectionCount: count, expanded: expanded
       ).id(query)
       .sheet(isPresented: $editing) { CatalogFilters(lists: $lists) }
       .onChange(of: lists) { lists.write(LibraryLists.key(client.address, source.id)) }

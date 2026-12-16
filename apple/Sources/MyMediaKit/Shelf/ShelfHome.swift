@@ -432,6 +432,28 @@ struct ExpandedShelf: View {
   @State var clips: [String: Clip]
   @State private var loading = true
 
+  var body: some View {
+    ShelfPosterGrid(
+      row: row, store: store, items: row.visible(store.data, clips: clips, expanded: true),
+      loading: loading)
+    .task {
+      let missing = row.items(store.data, expanded: true).filter { clips[$0] == nil }
+      for clip in await store.available(missing) { clips[clip.id] = clip }
+      loading = false
+    }
+  }
+}
+
+struct ShelfPosterGrid: View {
+  let row: HomeRow
+  let store: ShelfStore
+  let items: [Clip]
+  let loading: Bool
+  var library: String?
+  var summaries: [String: WorkSummary] = [:]
+  var groups: [MovieSet] = []
+  var retry: (() -> Void)?
+
   @State private var byTitle = false
   @State private var index = PosterIndex([])
   @State private var position = ScrollPosition(idType: String.self)
@@ -453,14 +475,18 @@ struct ExpandedShelf: View {
   }
 
   var body: some View {
-    let items = row.visible(store.data, clips: clips, expanded: true)
+    let clips = Dictionary(items.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
     let ordered = byTitle ? index.ids.compactMap { clips[$0] } : items
     ScrollView {
-      HomeCards(row: grid, store: store, items: ordered)
+      HomeCards(
+        row: grid, store: store, items: ordered, library: library, summaries: summaries,
+        groups: groups)
         .padding(16).padding(.trailing, showsIndex ? 12 : 0)
-      if loading {
+      if let retry {
+        Button("读取片库失败，重试", action: retry)
+      } else if loading {
         ProgressView()
-      } else if items.isEmpty {
+      } else if items.isEmpty && groups.isEmpty {
         ContentUnavailableView("暂无可用内容", systemImage: "film.stack")
       }
     }
@@ -471,11 +497,14 @@ struct ExpandedShelf: View {
       }
     }
     .onChange(of: items.map(\.id), initial: true) {
-      if row.id != .continuing { index = PosterIndex(items) }
+      if row.id != .continuing && !loading { index = PosterIndex(items) }
+    }
+    .onChange(of: loading) {
+      if !loading && row.id != .continuing { index = PosterIndex(items) }
     }
     .navigationTitle(row.title.isEmpty ? row.id.rawValue : row.title)
     .toolbar {
-      if row.id != .continuing {
+      if row.id != .continuing && library == nil {
         Menu {
           Picker(
             "排序",
@@ -493,11 +522,6 @@ struct ExpandedShelf: View {
           Label("排序", systemImage: "ellipsis")
         }
       }
-    }
-    .task {
-      let missing = row.items(store.data, expanded: true).filter { clips[$0] == nil }
-      for clip in await store.available(missing) { clips[clip.id] = clip }
-      loading = false
     }
   }
 }

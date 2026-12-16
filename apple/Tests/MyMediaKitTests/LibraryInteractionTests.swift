@@ -215,6 +215,23 @@
       NavigationStack { ExpandedShelf(row: HomeRow(.next), store: store, clips: [:]) })
   }
 
+  @Test @MainActor func libraryGridUsesAllWorksWithoutRecentShelfData() async throws {
+    let store = ShelfStore(client: PlaybackClient(address: "file:///offline-" + UUID().uuidString))
+    var row = HomeRow(.recent)
+    row.title = "番剧"
+    let items = (1...55).map { number in
+      var clip = fixtureClip()
+      clip.id = String(number)
+      clip.title = number == 55 ? "Zebra" : "Anime \(number)"
+      return clip
+    }
+    #expect(PosterIndex(items).first["Z"] == "55")
+    try await render(
+      NavigationStack {
+        ShelfPosterGrid(row: row, store: store, items: items, loading: false, library: "anime")
+      })
+  }
+
   @Test @MainActor func carouselHandlesLargeAndEmptyPlaylists() async throws {
     let client = PlaybackClient(address: "file:///offline-" + UUID().uuidString)
     let store = ShelfStore(client: client)

@@ -18,6 +18,7 @@ struct CatalogBrowser: View {
   var editFilters: (() -> Void)?
   var sectionName: String = ""
   var sectionCount: String?
+  var expanded = false
   @State private var moreFailed = false
   @State private var nextRequest = ""
   private var embedded: Bool { phoneRules != nil }
@@ -25,7 +26,8 @@ struct CatalogBrowser: View {
     embedded && layout.fields.contains(.progress) && ["movie", "anime", "series"].contains(kind)
   }
   private var needsSummaries: Bool {
-    !query.allLibraries && (layout.fields.contains(.episodes) || (showsStatus && kind != "movie"))
+    if expanded && query.group == "work" { return true }
+    return !query.allLibraries && (layout.fields.contains(.episodes) || (showsStatus && kind != "movie"))
   }
   #if os(iOS)
     @Environment(\.horizontalSizeClass) private var sizeClass
@@ -68,84 +70,13 @@ struct CatalogBrowser: View {
 
   var body: some View {
     let wall = sets?.wall(pages.items, merge: merged) ?? MovieSets.Wall(clips: pages.items)
-    VStack {
-      HStack {
-        if embedded {
-          Text(sectionName).font(.headline)
-          if let sectionCount, query.filter.isEmpty && query.rules.values.isEmpty {
-            Text(sectionCount).font(.subheadline).foregroundStyle(.secondary)
-          }
-        } else if pages.number > 1 || !pages.next.isEmpty {
-          Button("上一页", systemImage: "chevron.left") { move(back: true) }.labelStyle(.iconOnly)
-            .disabled(loading || pages.number == 1)
-          Text("第 \(pages.number) 页").monospacedDigit()
-          Button("下一页", systemImage: "chevron.right") { move(back: false) }.labelStyle(.iconOnly)
-            .disabled(pages.next.isEmpty)
-        } else if !loading && !failed {
-          Text("共 \(wall.count) 项").font(.subheadline).foregroundStyle(.secondary)
-        }
-        Spacer()
-        if let sets, !sets.visible.isEmpty {
-          MovieSetMenu(client: client, sets: sets, key: mergeKey, override: $mergeSets)
-        }
-        if let phoneRules {
-          Menu("显示与筛选", systemImage: "slider.horizontal.3") {
-            Button("筛选与智能列表") { editFilters?() }
-            Picker("状态", selection: phoneRules.state) {
-              Text("全部状态").tag("")
-              if ["music", "novel", "comic"].contains(kind) {
-                Text("已索引").tag("indexed")
-              } else {
-                Text("已匹配").tag("ready")
-                Text("待核对").tag("review")
-              }
-              Text("暂不可用").tag("offline")
-              Text("缺失").tag("missing")
-              Text("异常").tag("error")
-            }
-            options
-          }.labelStyle(.iconOnly)
-        } else {
-          options
-        }
-      }.padding(.horizontal).buttonStyle(.borderless).frame(minHeight: 44)
-      if !loading && !failed && pages.literalSearch {
-        Text("当前仅按原文匹配。可缩小搜索范围，或稍后再试拼音搜索。")
-          .font(.caption).foregroundStyle(.secondary)
-      }
-      if loading {
-        ProgressView().frame(maxHeight: .infinity)
-      } else if failed {
-        Button("读取片库失败，重试") {
-          loading = true
-          retry += 1
-        }.frame(maxHeight: .infinity)
-      } else if pages.items.isEmpty {
-        ContentUnavailableView(
-          "暂无匹配条目", systemImage: "film.stack",
-          description: Text("请检查扫描结果，或更换搜索词和状态。"))
+    Group {
+      if expanded && !["music", "novel", "comic"].contains(kind) {
+        libraryGrid(wall)
+      } else if expanded {
+        ScrollView { browser(wall) }
       } else {
-        if embedded {
-          results(wall)
-          if !pages.next.isEmpty {
-            if moreFailed {
-              Button("加载失败，重试") { moreFailed = false }
-            } else {
-              ProgressView()
-                .frame(maxWidth: .infinity, minHeight: 44)
-                .onGeometryChange(for: Bool.self) { proxy in
-                  // A fast scroll can pass the footer into the next library between frames.
-                  guard let viewport = proxy.bounds(of: .scrollView) else { return false }
-                  return viewport.maxY >= -viewport.height
-                } action: { nearEnd in
-                  if nearEnd { nextRequest = pages.next }
-                }
-                .id(pages.next)
-            }
-          }
-        } else {
-          ScrollView { results(wall) }.id(pages.cursor)
-        }
+        browser(wall)
       }
     }
     .background { if !embedded { Wallpaper() } }
@@ -207,6 +138,125 @@ struct CatalogBrowser: View {
         failed = !background
       }
       loading = false
+    }
+  }
+
+  private func libraryGrid(_ wall: MovieSets.Wall) -> some View {
+    var row = HomeRow(.recent)
+    row.title = sectionName
+    let items = wall.clips.map { clip in
+      var item = clip
+      if query.group == "work" && !item.series.isEmpty { item.title = item.series }
+      return item
+    }
+    let retryAction: (() -> Void)? = (failed || moreFailed) ? { retryLibrary() } : nil
+    let grid = ShelfPosterGrid(
+      row: row, store: ShelfStore.shared(client), items: items,
+      loading: loading || !pages.next.isEmpty, library: query.library,
+      summaries: summaries, groups: wall.groups,
+      retry: retryAction
+    )
+    return grid.toolbar { ToolbarItem(placement: .primaryAction) { HStack { controls } } }
+    // Build the alphabetical index across the entire library, including later batches.
+    .onChange(of: pages.next, initial: true) {
+      if !pages.next.isEmpty { nextRequest = pages.next }
+    }
+  }
+
+  private func retryLibrary() {
+    if moreFailed {
+      moreFailed = false
+      nextRequest = pages.next
+    } else {
+      loading = true
+      retry += 1
+    }
+  }
+
+  @ViewBuilder private var controls: some View {
+    if let sets, !sets.visible.isEmpty {
+      MovieSetMenu(client: client, sets: sets, key: mergeKey, override: $mergeSets)
+    }
+    if let phoneRules {
+      Menu("显示与筛选", systemImage: "slider.horizontal.3") {
+        Button("筛选与智能列表") { editFilters?() }
+        Picker("状态", selection: phoneRules.state) {
+          Text("全部状态").tag("")
+          if ["music", "novel", "comic"].contains(kind) {
+            Text("已索引").tag("indexed")
+          } else {
+            Text("已匹配").tag("ready")
+            Text("待核对").tag("review")
+          }
+          Text("暂不可用").tag("offline")
+          Text("缺失").tag("missing")
+          Text("异常").tag("error")
+        }
+        if !expanded { options }
+      }.labelStyle(.iconOnly)
+    } else {
+      options
+    }
+  }
+
+  private func browser(_ wall: MovieSets.Wall) -> some View {
+    VStack {
+      HStack {
+        if embedded {
+          Text(sectionName).font(.headline)
+          if let sectionCount, query.filter.isEmpty && query.rules.values.isEmpty {
+            Text(sectionCount).font(.subheadline).foregroundStyle(.secondary)
+          }
+        } else if pages.number > 1 || !pages.next.isEmpty {
+          Button("上一页", systemImage: "chevron.left") { move(back: true) }.labelStyle(.iconOnly)
+            .disabled(loading || pages.number == 1)
+          Text("第 \(pages.number) 页").monospacedDigit()
+          Button("下一页", systemImage: "chevron.right") { move(back: false) }.labelStyle(.iconOnly)
+            .disabled(pages.next.isEmpty)
+        } else if !loading && !failed {
+          Text("共 \(wall.count) 项").font(.subheadline).foregroundStyle(.secondary)
+        }
+        Spacer()
+        controls
+      }.padding(.horizontal).buttonStyle(.borderless).frame(minHeight: 44)
+      if !loading && !failed && pages.literalSearch {
+        Text("当前仅按原文匹配。可缩小搜索范围，或稍后再试拼音搜索。")
+          .font(.caption).foregroundStyle(.secondary)
+      }
+      if loading {
+        ProgressView().frame(maxHeight: .infinity)
+      } else if failed {
+        Button("读取片库失败，重试") {
+          loading = true
+          retry += 1
+        }.frame(maxHeight: .infinity)
+      } else if pages.items.isEmpty {
+        ContentUnavailableView(
+          "暂无匹配条目", systemImage: "film.stack",
+          description: Text("请检查扫描结果，或更换搜索词和状态。"))
+      } else {
+        if embedded {
+          results(wall)
+          if !pages.next.isEmpty {
+            if moreFailed {
+              Button("加载失败，重试") { moreFailed = false }
+            } else {
+              ProgressView()
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .onGeometryChange(for: Bool.self) { proxy in
+                  // A fast scroll can pass the footer into the next library between frames.
+                  guard let viewport = proxy.bounds(of: .scrollView) else { return false }
+                  return viewport.maxY >= -viewport.height
+                } action: { nearEnd in
+                  if nearEnd { nextRequest = pages.next }
+                }
+                .id(pages.next)
+            }
+          }
+        } else {
+          ScrollView { results(wall) }.id(pages.cursor)
+        }
+      }
     }
   }
 
