@@ -4,7 +4,7 @@ use crate::shelf::uuid;
 use crate::viewing::Data;
 use diesel::sql_query;
 use diesel::sql_types::{Array, Bool, Integer, Text};
-use diesel_async::RunQueryDsl;
+use diesel_async::{RunQueryDsl, SimpleAsyncConnection};
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -15,6 +15,7 @@ pub(crate) struct Query {
     kind: String,
     favorites: bool,
     item: String,
+    work: String,
     offset: i32,
 }
 
@@ -27,6 +28,7 @@ impl Query {
                 "" | "movie" | "anime" | "series" | "documentary"
             )
             && (self.item.is_empty() || uuid(&self.item))
+            && (self.work.is_empty() || uuid(&self.work))
             && self.offset >= 0
     }
 }
@@ -37,6 +39,7 @@ pub(crate) async fn read(pool: &db::Db, search: &Search, q: Query) -> Option<Val
         .await
         .unwrap_or_default();
     let mut c = db::connection(pool).await.ok()?;
+    c.batch_execute("SELECT mymedia.sync_works()").await.ok()?;
     let row = sql_query(include_str!("read.sql"))
         .bind::<Text, _>(q.search.trim())
         .bind::<Text, _>(q.kind)
@@ -44,6 +47,7 @@ pub(crate) async fn read(pool: &db::Db, search: &Search, q: Query) -> Option<Val
         .bind::<Text, _>(q.item)
         .bind::<Integer, _>(q.offset)
         .bind::<Array<Text>, _>(matches)
+        .bind::<Text, _>(q.work)
         .get_result::<Data>(&mut c)
         .await
         .ok()?;
@@ -54,6 +58,10 @@ pub(crate) async fn read(pool: &db::Db, search: &Search, q: Query) -> Option<Val
 #[serde(tag = "action", rename_all = "lowercase")]
 pub(crate) enum Edit {
     Assign { name: String },
+    Join { work: String },
+    Rename { name: String },
+    Save,
+    Unsave,
     Separate,
     Reset,
 }
@@ -61,7 +69,8 @@ pub(crate) enum Edit {
 impl Edit {
     pub(crate) fn valid(&self) -> bool {
         match self {
-            Self::Assign { name } => {
+            Self::Join { work } => uuid(work),
+            Self::Assign { name } | Self::Rename { name } => {
                 (1..=160).contains(&name.trim().chars().count())
                     && !name.chars().any(char::is_control)
             }
@@ -71,29 +80,36 @@ impl Edit {
 }
 
 pub(crate) async fn edit(c: &mut Conn, id: String, edit: Edit) -> Option<bool> {
-    let name = match edit {
-        Edit::Assign { name } => name.trim().to_owned(),
-        Edit::Separate => String::new(),
-        Edit::Reset => {
-            return sql_query(
-                "DELETE FROM mymedia.work_group_override o USING mymedia.catalog c
-                 WHERE c.id=$1::uuid AND o.identity=mymedia.work_key(c.library_id,c.series,c.year,c.id)",
-            )
-            .bind::<Text, _>(id)
-            .execute(c)
-            .await
-            .ok()
-            .map(|_| true);
+    c.batch_execute("SELECT mymedia.sync_works()").await.ok()?;
+    let (action, name, work) = match &edit {
+        Edit::Assign { name } => ("assign", name.trim(), ""),
+        Edit::Separate => ("separate", "", ""),
+        Edit::Reset => ("reset", "", ""),
+        Edit::Join { work } => ("join", "", work.as_str()),
+        Edit::Rename { name } => {
+            return sql_query("UPDATE mymedia.work SET title=$2,renamed=true WHERE id=$1::uuid")
+                .bind::<Text, _>(id)
+                .bind::<Text, _>(name.trim())
+                .execute(c)
+                .await
+                .ok()
+                .map(|n| n == 1);
+        }
+        Edit::Save | Edit::Unsave => {
+            return sql_query("UPDATE mymedia.work SET saved=$2 WHERE id=$1::uuid")
+                .bind::<Text, _>(id)
+                .bind::<Bool, _>(matches!(edit, Edit::Save))
+                .execute(c)
+                .await
+                .ok()
+                .map(|n| n == 1);
         }
     };
-    let statement = "INSERT INTO mymedia.work_group_override(identity,library_id,name)
-        SELECT mymedia.work_key(c.library_id,c.series,c.year,c.id),c.library_id,$2
-        FROM mymedia.catalog c JOIN mymedia.library l ON l.id=c.library_id
-        WHERE c.id=$1::uuid AND NOT c.removed AND NOT l.retired AND l.kind IN ('movie','series','anime','documentary')
-        ON CONFLICT(identity) DO UPDATE SET name=excluded.name";
-    sql_query(statement)
+    sql_query(include_str!("edit.sql"))
         .bind::<Text, _>(id)
+        .bind::<Text, _>(action)
         .bind::<Text, _>(name)
+        .bind::<Text, _>(work)
         .execute(c)
         .await
         .ok()

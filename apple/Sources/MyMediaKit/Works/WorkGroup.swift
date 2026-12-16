@@ -5,22 +5,21 @@ struct WorkGroup: Identifiable, Decodable {
     let id, title, year, kind: String
     let files: Int
     let edited, saved: Bool
+    var basis: String?
   }
 
   let id, title: String
   let items: [Member]
+  var saved: Bool?
 
   static let kinds = ["movie", "series", "anime", "documentary"]
   static let labels = ["movie": "电影", "series": "剧集", "anime": "番剧", "documentary": "纪录片"]
 
   var kinds: [String] { Self.kinds.filter { kind in items.contains { $0.kind == kind } } }
-  var display: String {
-    if items.count == 1, let member = items.first, !member.edited { return member.title }
-    return title
-  }
-
+  var display: String { title }
   var subtitle: String {
-    kinds.compactMap { Self.labels[$0] }.joined(separator: " · ")
+    if items.isEmpty { return "暂无可用片源" }
+    return kinds.compactMap { Self.labels[$0] }.joined(separator: " · ")
       + (items.count > 1 ? " · \(items.count) 部" : "")
   }
 
@@ -32,6 +31,10 @@ struct WorkGroup: Identifiable, Decodable {
 struct WorkPage: Decodable {
   let groups: [WorkGroup]
   let more: Bool
+  var suggestions: [Suggestion] = []
+  struct Suggestion: Decodable, Identifiable {
+    let id, title, kind, year: String
+  }
 }
 
 struct WorkQuery: Encodable, Equatable {
@@ -39,6 +42,7 @@ struct WorkQuery: Encodable, Equatable {
   var kind = ""
   var favorites = false
   var item = ""
+  var work = ""
   var offset = 0
 }
 
@@ -63,8 +67,9 @@ extension PlaybackClient {
     return try JSONDecoder().decode(WorkPage.self, from: data)
   }
 
-  func editWork(_ id: String, action: String, name: String) async throws {
+  func editWork(_ id: String, action: String, name: String = "", work: String = "") async throws {
     guard UUID(uuidString: id) != nil else { throw URLError(.badURL) }
-    _ = try await workRequest("api/works/" + id, ["action": action, "name": name], status: 204)
+    _ = try await workRequest(
+      "api/works/" + id, ["action": action, "name": name, "work": work], status: 204)
   }
 }

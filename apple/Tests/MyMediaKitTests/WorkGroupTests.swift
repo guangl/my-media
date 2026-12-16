@@ -22,6 +22,13 @@ import Testing
   #expect(work.cover(kind: "", favorites: false)?.id == "series")
 }
 
+@Test func savedWorkSurvivesMissingMedia() {
+  let work = WorkGroup(id: UUID().uuidString, title: "星港", items: [], saved: true)
+  #expect(work.display == "星港")
+  #expect(work.subtitle == "暂无可用片源")
+  #expect(work.cover(kind: "", favorites: true) == nil)
+}
+
 #if os(macOS)
   @Test @MainActor func workScreensHandleUnavailableServer() async throws {
     let client = PlaybackClient(address: "file:///offline")
@@ -34,10 +41,10 @@ import Testing
     let env = ProcessInfo.processInfo.environment
     let client = PlaybackClient(address: try #require(env["MYMEDIA_WORKS_URL"]))
     let page = try await client.works(WorkQuery(search: "蜘蛛侠"))
-    let group = try #require(page.groups.first)
+    let group = try #require(page.groups.first { $0.title == "蜘蛛侠" })
     #expect(group.kinds == ["movie", "series", "anime"])
-    let item = try #require(group.items.first)
-    let detail = try await client.works(WorkQuery(item: item.id))
+    _ = try #require(UUID(uuidString: group.id))
+    let detail = try await client.works(WorkQuery(work: group.id))
     #expect(detail.groups.first?.id == group.id)
     let clips = try await client.clips(group.items.map(\.id))
     #expect(clips.count == 3)
@@ -46,7 +53,7 @@ import Testing
       NavigationStack { WorkBrowser(client: client) },
       snapshot: folder.map { $0 + "/works.png" })
     try await render(
-      NavigationStack { WorkDetail(client: client, item: item.id) },
+      NavigationStack { WorkDetail(client: client, work: group.id) },
       snapshot: folder.map { $0 + "/detail.png" })
   }
 #endif

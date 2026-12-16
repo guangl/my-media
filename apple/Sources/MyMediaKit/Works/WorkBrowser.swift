@@ -44,7 +44,7 @@ struct WorkBrowser: View {
     .onChange(of: term) { offset = 0 }
     .task { if searching { focused = true } }
     .toolbar {
-      Button("高级搜索与媒体库", systemImage: "slider.horizontal.3") { advanced = true }
+      Button("高级筛选与来源", systemImage: "slider.horizontal.3") { advanced = true }
     }
     .sheet(isPresented: $advanced) {
       MediaHome(address: client.address, searching: !term.isEmpty, initialSearch: term)
@@ -119,24 +119,24 @@ struct WorkWall: View {
 
   @ViewBuilder private func cards(_ page: WorkPage) -> some View {
     ForEach(page.groups.prefix(limit ?? 40)) { work in
-      if let member = work.cover(kind: query.kind, favorites: query.favorites) {
-        NavigationLink {
-          WorkDetail(client: client, item: member.id)
-        } label: {
-          VStack(alignment: .leading, spacing: 6) {
-            Color.secondary.opacity(0.12).aspectRatio(2 / 3, contentMode: .fit)
-              .overlay {
-                WorkArtwork(
-                  client: client, clip: covers[member.id], title: work.display, kind: member.kind)
-              }
-              .clipShape(.rect(cornerRadius: CGFloat(style.radius)))
-            Text(work.display).font(
-              .headline
-            ).lineLimit(1)
-            Text(work.subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-          }.frame(width: grid ? nil : CGFloat(style.posterWidth ?? 150), alignment: .leading)
-        }.buttonStyle(.plain)
-      }
+      let member = work.cover(kind: query.kind, favorites: query.favorites)
+      NavigationLink {
+        WorkDetail(client: client, work: work.id)
+      } label: {
+        VStack(alignment: .leading, spacing: 6) {
+          Color.secondary.opacity(0.12).aspectRatio(2 / 3, contentMode: .fit)
+            .overlay {
+              WorkArtwork(
+                client: client, clip: covers[member?.id ?? ""], title: work.display,
+                kind: member?.kind ?? "")
+            }
+            .clipShape(.rect(cornerRadius: CGFloat(style.radius)))
+          Text(work.display).font(
+            .headline
+          ).lineLimit(1)
+          Text(work.subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+        }.frame(width: grid ? nil : CGFloat(style.posterWidth ?? 150), alignment: .leading)
+      }.buttonStyle(.plain)
     }
   }
 

@@ -15,8 +15,7 @@ struct FavoriteLibrary: View {
       List {
         if !store.message.isEmpty { Text(store.message) }
         let favorites = store.data.visibleFavorites
-        if favorites.isEmpty { ContentUnavailableView("暂无收藏", systemImage: "heart") }
-        if favorites.contains(where: { $0.kind == "work" }) {
+        Section("作品") {
           WorkWall(
             client: store.client, query: WorkQuery(favorites: true), offset: .constant(0),
             limit: 10, grid: false

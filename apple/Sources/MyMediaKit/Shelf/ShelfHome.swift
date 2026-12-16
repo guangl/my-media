@@ -27,6 +27,7 @@ public struct ShelfHome: View {
   @State private var connection = false
   @State private var playlists = false
   @State private var refresh = 0
+  @State private var hasSavedWorks = false
   @Environment(\.scenePhase) private var phase
   @State private var loading = false
   @State private var displayedData: ShelfData?
@@ -317,7 +318,7 @@ extension ShelfHome {
     #else
       case .pinned: return store.data.playlists.contains(where: { $0.pinned })
     #endif
-    case .favorites: return !store.data.visibleFavorites.isEmpty
+    case .favorites: return hasSavedWorks || !store.data.visibleFavorites.isEmpty
     case .smart:
       return libraries.contains {
         !LibraryLists.read(LibraryLists.key(client.address, $0.id)).saved.isEmpty
@@ -400,14 +401,14 @@ extension ShelfHome {
   #endif
 
   @ViewBuilder private func favorites(_ row: HomeRow) -> some View {
-    if source == .online && store.data.visibleFavorites.contains(where: { $0.kind == "work" }) {
+    if source == .online && hasSavedWorks {
       WorkWall(
         client: client, query: WorkQuery(favorites: true), offset: .constant(0),
         limit: row.limit, grid: row.grid
       ).id(store.data.favorites)
     }
     ForEach(
-      store.data.visibleFavorites.filter { source != .online || $0.kind != "work" }.prefix(
+      store.data.visibleFavorites.filter { !hasSavedWorks || $0.kind != "work" }.prefix(
         row.limit), id: \.self
     ) { favorite in
       NavigationLink {
@@ -454,6 +455,13 @@ extension ShelfHome {
     #if os(iOS)
       async let counts = try? LibraryCounts.load(client.address)
     #endif
+    if response != nil && enabled.contains(where: { $0.id == .favorites }) {
+      let favorites = try? await client.works(WorkQuery(favorites: true))
+      guard !Task.isCancelled else { return }
+      hasSavedWorks = favorites?.groups.isEmpty == false
+    } else {
+      hasSavedWorks = false
+    }
     let page = await store.available(Array(ids))
     guard !Task.isCancelled else { return }
     if let response {

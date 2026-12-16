@@ -290,14 +290,12 @@ extension MediaShell {
           ForEach(visible, id: \.self) { item in
             if item == .library || visible.first == item && !visible.contains(.library) {
               if item == .library { entry(.library, "作品", "film.stack") }
-              collections
               heading("我的")
             }
             if item != .library {
               entry(item.route, item.rawValue, item.symbol)
             }
           }
-          if visible.isEmpty { collections }
           Button {
             editing = true
           } label: {
@@ -338,15 +336,6 @@ extension MediaShell {
       }
     }
 
-    @ViewBuilder private var collections: some View {
-      if !libraries.isEmpty {
-        DisclosureGroup("按来源浏览") {
-          ForEach(libraries, id: \.id) { lib in
-            entry(.collection(lib.id), lib.name, lib.kind == "movie" ? "film" : "tv")
-          }
-        }.padding(.horizontal, 12)
-      }
-    }
   #endif
 }
 
