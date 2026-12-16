@@ -26,31 +26,51 @@ enum CaptionScript: String, CaseIterable {
   }
 }
 
+enum CaptionAppearance {
+  #if os(macOS)
+    static let size = 24.0
+  #else
+    static let size = 20.0
+  #endif
+  static let shadow = false
+  static let backgroundOpacity = 0.0
+
+  static func outlineWidth(for size: Double) -> Double {
+    max(1, size * 0.06)
+  }
+}
+
 struct CaptionLabel: View {
   let text: String
   @AppStorage("captionScript") private var script = CaptionScript.original
-  @AppStorage("captionSize") private var size = 20.0
+  @AppStorage("captionSize") private var size = CaptionAppearance.size
   @AppStorage("captionInset") private var inset = 12.0
   @AppStorage("captionColor") private var color = "白色"
   @AppStorage("captionFont") private var font = "默认"
   @AppStorage("captionStroke") private var stroke = true
-  @AppStorage("captionShadow") private var shadow = true
-  @AppStorage("captionOpacity") private var opacity = 0.65
+  @AppStorage("captionShadow") private var shadow = CaptionAppearance.shadow
+  @AppStorage("captionOpacity") private var opacity = CaptionAppearance.backgroundOpacity
 
   var body: some View {
     let label = Text(verbatim: script.convert(text))
     ZStack {
       if stroke {
-        ForEach(0..<8, id: \.self) { step in
-          let angle = Double(step) * .pi / 4
-          label.foregroundStyle(.black).offset(x: cos(angle), y: sin(angle))
+        let width = CaptionAppearance.outlineWidth(for: size)
+        ForEach(0..<12, id: \.self) { step in
+          let angle = Double(step) * .pi / 6
+          label.foregroundStyle(.black).offset(x: width * cos(angle), y: width * sin(angle))
             .accessibilityHidden(true)
         }
       }
       label.foregroundStyle(color == "黄色" ? Color.yellow : color == "青色" ? .cyan : .white)
     }
-    .font(.system(size: size, design: font == "衬线" ? .serif : font == "圆体" ? .rounded : .default))
+    .font(
+      .system(
+        size: size,
+        design: font == "衬线" ? .serif : font == "圆体" ? .rounded : .default))
+    .tracking(size * 0.04)
     .multilineTextAlignment(.center)
+    .compositingGroup()
     .shadow(color: .black.opacity(shadow ? 0.9 : 0), radius: shadow ? 2 : 0, y: shadow ? 2 : 0)
     .padding(4).background(.black.opacity(opacity)).padding(.bottom, inset)
     .allowsHitTesting(false)
@@ -63,13 +83,13 @@ struct CaptionControls: View {
   @AppStorage("captionExpanded") private var expanded = false
   @State var importer = CaptionImport()
   @AppStorage("captionScript") private var script = CaptionScript.original
-  @AppStorage("captionSize") private var size = 20.0
+  @AppStorage("captionSize") private var size = CaptionAppearance.size
   @AppStorage("captionInset") private var inset = 12.0
   @AppStorage("captionColor") private var color = "白色"
   @AppStorage("captionFont") private var font = "默认"
   @AppStorage("captionStroke") private var stroke = true
-  @AppStorage("captionShadow") private var shadow = true
-  @AppStorage("captionOpacity") private var opacity = 0.65
+  @AppStorage("captionShadow") private var shadow = CaptionAppearance.shadow
+  @AppStorage("captionOpacity") private var opacity = CaptionAppearance.backgroundOpacity
 
   @ViewBuilder private var importControls: some View {
     Button("从文件加载字幕") { importing = true }
