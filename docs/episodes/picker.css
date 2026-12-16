@@ -218,3 +218,69 @@ article .episodeBar select {
   outline: 2px solid var(--tint);
   outline-offset: 2px;
 }
+
+.castRail {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scroll-snap-type: x proximity;
+  scrollbar-width: none;
+  padding: 6px 0 10px;
+}
+.castRail .castMember {
+  flex: 0 0 148px;
+  min-width: 0;
+  padding: 0;
+  text-align: center;
+  scroll-snap-align: start;
+  display: block;
+}
+.castRail .castMember > button:first-child {
+  width: 100%;
+  padding: 0;
+  display: block;
+}
+.castRail .castMember :is(img, .portraitFallback) {
+  width: 98px;
+  aspect-ratio: 1;
+  margin: 0 auto 9px;
+  border-radius: 50%;
+  object-fit: cover;
+  display: grid;
+  place-items: center;
+  font-size: 30px;
+  font-weight: 500;
+  color: white;
+  background: linear-gradient(140deg, #59958f, #245560);
+}
+.castRail .castMember:nth-child(4n + 2) .portraitFallback {
+  background: linear-gradient(140deg, #b88b79, #84485a);
+}
+.castRail .castMember:nth-child(4n + 3) .portraitFallback {
+  background: linear-gradient(140deg, #849abb, #3b5076);
+}
+.castRail .castMember:nth-child(4n + 4) .portraitFallback {
+  background: linear-gradient(140deg, #ab96bf, #654b79);
+}
+.castRail b,
+.castRail small,
+.castRail .castRole {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 15px;
+}
+.castRail small,
+.castRail .castRole {
+  color: var(--muted);
+  font-size: 13px;
+  margin: 4px auto 0;
+  padding: 0;
+  max-width: 100%;
+}
+.castRail .castRole:hover {
+  color: var(--red);
+}

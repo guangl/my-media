@@ -24,6 +24,20 @@ async function phone(page) {
       .click()
   const text = (selector) => app.locator(selector).innerText()
   await click('open:0')
+  assert.equal(await text('.epgrid .selected b'), '灯塔以南')
+  assert.equal(await text('.epgrid .selected small'), '第 4 集')
+  assert.ok(
+    await app
+      .locator('.castRail')
+      .evaluate(
+        (r) =>
+          r.scrollWidth > r.clientWidth &&
+          r.firstElementChild.offsetTop === r.lastElementChild.offsetTop,
+      ),
+  )
+  await click('person:5')
+  assert.match(await text('dialog'), /赵远.*编剧/s)
+  await click('dismiss')
   await app.locator('[data-episode="5"]').click()
   assert.match(await text('.primary'), /播放 第 5 集/)
   assert.equal(await app.locator('.player').count(), 0)
@@ -161,6 +175,8 @@ async function mac(page) {
   await close()
   await page.goto(home + '#series')
   await page.waitForSelector('.epgrid')
+  assert.equal(await text('.epgrid .selected b'), '葬送的芙莉莲')
+  assert.equal(await text('.epgrid .selected small'), '第 8 集')
   await page.locator('[data-episode="9"]').click()
   assert.match(await text('.primary'), /播放 第 9 集/)
   assert.equal(await page.locator('.player').count(), 0)
@@ -398,6 +414,8 @@ async function phoneFlows(page) {
   assert.match(await text('.primary'), /第 900 集/)
   await act('back')
   assert.equal(await search.inputValue(), '潮汐来信 900')
+  await search.fill('顾岚')
+  assert.match(await text('.results'), /许棠/)
   await search.fill('星野晴')
   assert.match(await text('.results'), /人物/)
   await act('tab:0')
@@ -558,6 +576,18 @@ async function macFlows(page) {
   for (let j = 0; j < 6; j++) await page.clock.fastForward(3500)
   await click('aside [onclick*="下载"]')
   assert.match(await text('article'), /第 900 集.*本机可播/)
+  await page.goto(url('macOS-V3/index.html') + '#cast')
+  assert.ok(
+    await page
+      .locator('.castRail')
+      .evaluate(
+        (r) =>
+          r.children.length > 1 &&
+          r.firstElementChild.offsetTop === r.lastElementChild.offsetTop,
+      ),
+  )
+  await page.locator('.castMember button').first().click()
+  assert.match(await text('article .face h1'), /种崎敦美/)
 }
 
 async function run() {

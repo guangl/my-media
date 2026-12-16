@@ -236,9 +236,8 @@ function screen(el, index) {
           ? '未下载'
           : ''
       return {
-        title:
-          titlesByEpisode[id]?.[j - 1] ||
-          types[k[id]] + ' · ' + dur(id) / 60 + ' 分钟',
+        title: titlesByEpisode[id]?.[j - 1],
+        duration: dur(id) / 60,
         image: images[id],
         watched,
         downloaded,
@@ -375,28 +374,86 @@ function screen(el, index) {
       { name: '周末放映', ids: [2, 3] },
       { name: '正在追番', ids: [1, 5] },
     ]
-  const cast = [
-    '陈舟',
-    '星野晴',
-    '何青',
-    '陈舟',
-    '苏雪',
-    '星野晴',
-    '赵远',
-    '苏雪',
-    '何青',
+  // The phone demo uses fictional credits and locally rendered initials.
+  const credits = [
+    [
+      ['陈舟', '饰 林遥'],
+      ['许棠', '饰 顾岚'],
+      ['周屿', '饰 林川'],
+      ['何青', '饰 沈宁'],
+      ['苏雪', '导演'],
+      ['赵远', '编剧'],
+    ],
+    [
+      ['星野晴', '配音 遥香'],
+      ['川岛遥', '配音 葵'],
+      ['藤原澪', '配音 真奈'],
+      ['浅野彻', '导演'],
+    ],
+    [
+      ['何青', '饰 沈航'],
+      ['赵远', '饰 江辰'],
+      ['许棠', '饰 苏亦'],
+      ['梁青', '导演'],
+    ],
+    [
+      ['陈舟', '饰 阿远'],
+      ['周屿', '饰 老吴'],
+      ['苏雪', '饰 小满'],
+      ['宋宁', '导演'],
+    ],
+    [
+      ['苏雪', '巡护员 林夏'],
+      ['许棠', '旁白'],
+      ['何青', '摄影'],
+      ['梁青', '导演'],
+    ],
+    [
+      ['星野晴', '配音 小凛'],
+      ['藤原澪', '配音 悠'],
+      ['浅野彻', '导演'],
+      ['川岛遥', '编剧'],
+    ],
+    [
+      ['赵远', '饰 周一'],
+      ['苏雪', '饰 江雨'],
+      ['陈舟', '饰 阿南'],
+      ['宋宁', '导演'],
+    ],
+    [
+      ['苏雪', '海洋向导'],
+      ['何青', '摄影'],
+      ['周屿', '旁白'],
+      ['梁青', '导演'],
+    ],
+    [
+      ['何青', '饰 记者'],
+      ['陈舟', '饰 侦探'],
+      ['许棠', '饰 叶青'],
+      ['赵远', '导演'],
+    ],
   ]
-  const roles = [
-    '林遥',
-    '遥香',
-    '沈航',
-    '阿远',
-    '林夏',
-    '小凛',
-    '周一',
-    '海洋向导',
-    '记者',
-  ]
+  function castRail() {
+    return (
+      '<div class="castRail" role="group" aria-label="演职员">' +
+      credits[id]
+        .map(([name, part], index) =>
+          B(
+            'person:' + index,
+            '<span class="portraitFallback" aria-hidden="true">' +
+              name[0] +
+              '</span><b>' +
+              name +
+              '</b><small>' +
+              part +
+              '</small>',
+            'castMember',
+          ),
+        )
+        .join('') +
+      '</div>'
+    )
+  }
   const filters = ['全部状态', '未看', '已下载', '中文字幕', '收藏']
   let facet = Math.max(0, filters.indexOf(pref.defaultFilter)),
     recent = [],
@@ -605,8 +662,14 @@ function screen(el, index) {
           if (name.includes(t)) episodes.push([m, n + 1])
         })
     }
-    const people = all.filter((m) => cast[m].includes(t))
-    const characters = all.filter((m) => roles[m].includes(t))
+    const castMatches = credits.flatMap((members, m) =>
+      members.map(([name, part]) => ({ m, name, part })),
+    )
+    const people = castMatches.filter(({ name }) => name.includes(t))
+    const characters = castMatches.filter(
+      ({ part }) =>
+        part.includes(t) && !['导演', '编剧', '摄影', '旁白'].includes(part),
+    )
     const sets = lists.filter((l) => l.name.includes(t))
     return (
       category('作品', works.length ? grid(works) : '') +
@@ -626,20 +689,20 @@ function screen(el, index) {
         category(
           '人物',
           people
-            .map((m) =>
-              row('open:' + m, 'users', cast[m], titles[m] + ' · ' + roles[m]),
+            .map(({ m, name, part }) =>
+              row('open:' + m, 'users', name, titles[m] + ' · ' + part),
             )
             .join(''),
         ) +
         category(
           '角色',
           characters
-            .map((m) =>
+            .map(({ m, name, part }) =>
               row(
                 'open:' + m,
                 'circle-user-round',
-                roles[m],
-                cast[m] + ' · ' + titles[m],
+                part.replace(/^(饰|配音) /, ''),
+                name + ' · ' + titles[m],
               ),
             )
             .join(''),
@@ -1343,7 +1406,7 @@ function screen(el, index) {
         '</p>' +
         (k[id] === 1 ? '' : seasonRow()) +
         '<h2>演职员</h2>' +
-        row('person', 'users', cast[id], '饰 ' + roles[id]) +
+        castRail() +
         rail(
           '相似作品',
           all.filter((i) => i != id && k[i] == k[id]),
@@ -1911,14 +1974,19 @@ function screen(el, index) {
       )
       return
     }
-    if (a === 'person')
+    if (a === 'person') {
+      const [person] = credits[id][i]
       return modal(
-        cast[id],
-        all
-          .filter((m) => cast[m] === cast[id])
-          .map((m) => row('open:' + m, 'film', titles[m], '饰 ' + roles[m]))
+        person,
+        credits
+          .flatMap((members, m) =>
+            members
+              .filter(([name]) => name === person)
+              .map(([, part]) => row('open:' + m, 'film', titles[m], part)),
+          )
           .join(''),
       )
+    }
     if (a === 'connectionInfo')
       return modal(
         '家庭媒体库',

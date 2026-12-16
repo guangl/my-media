@@ -258,9 +258,13 @@ function seasonCount(i,s){
   if(i===4)return 1024
   return s===3?5:12
 }
-function episodeText(i,n,s){
+function episodeSample(i,n,s){
   const sample=stories[i][n-stories[i][0]+3]
-  if(s===initial(i)&&typeof sample==='string')return sample.split('｜')
+  return s===initial(i)&&typeof sample==='string'?sample:null
+}
+function episodeText(i,n,s){
+  const sample=episodeSample(i,n,s)
+  if(sample)return sample.split('｜')
   return [(s===3?'特别篇':names[i])+' · '+n,'第 '+s+' 季 · 第 '+n+' 集　'+mins[i]+' 分钟 · 暂无分集简介']
 }
 function changeSeason(s){
@@ -276,7 +280,7 @@ function macEpisodes(i,s,selected,inPlayer=false){
     const blocked=pending(x)||(!playable(x)?'未下载':'')
     const watched=epMarks[x.key]??((s===initial(i)&&n<stories[i][0])||seen.includes(i))
     const downloaded=copies.has(x.file)
-    return {title:episodeText(i,n,s)[0],image:images[i+'e'+n]||images[i+'b'],
+    return {title:episodeSample(i,n,s)?.split('｜')[0],duration:mins[i],image:images[i+'e'+n]||images[i+'b'],
       progress:100*offset(x)/(60*mins[i]),watched,blocked,downloaded,
       status:blocked||[watched?'已看':'',downloaded?'已下载':''].filter(Boolean).join(' · ')}
   }
@@ -316,7 +320,15 @@ if(tab==='观看顺序')t+='<div class="strip">'+sel('顺序',['剧情顺序','�
 if(tab==='相关作品')t+=(s?'<h3>系列关联</h3>'+line('前传 · 特别篇 · 剧场版','待收录'):'')+'<h2>同类作品</h2>'+grid(all.filter(j=>j!==i&&type(j)===type(i)).slice(0,6))
 return h+t}
 function mediaInfo(i){let x=selectedVideo(i);return '<div class="strip"><b>'+version(i)+'</b>'+space+B('字幕管理','subtitles()','captions')+B(copies.has(selectedVideo(i).file)?'已下载':'下载',copies.has(selectedVideo(i).file)?"go('下载')":'download([workId])','download')+'</div>'+block(pick('播放版本','自动|原盘|兼容版|导演剪辑版',x.auto?'自动':x.v,"track(workId).v=this.value;content()")+line('当前版本',x.v+' · '+(copies.has(x.file)?'本机':offline?'未下载':'局域网'))+line('音轨偏好',workPrefs[i]?.track||pref.首选音轨)+line('字幕偏好',workPrefs[i]?.sub||pref.首选字幕)+line('视频规格',x.v==='兼容版'?'1080p · AVC · 8 Mbps':quality(i)+' · HEVC · '+(eps[i]?12:42)+' Mbps')+line('字幕状态',missing(i)?'待核实 · 检查硬字幕':'可切换中文 · 内封 ASS / 外挂 SRT')+line('文件大小',copySize(x).toFixed(1)+' GB')+line('路径',filename(i)))+'<p class="copy">相同剪辑的不同画质共享进度，独立剪辑单独记录。</p>'}
-function cast(i){return '<div class="list">'+info[i][3].split('、').map((t,k)=>rowItem(i,t,k?'主演':'饰演 / 配音 · '+roles[i],k?'':B(roles[i],"go('角色',workId)",'user'),"actor="+k+";go('人物',workId)",i+'c'+k,'portrait')).join('')+'</div>'}
+function cast(i){
+  const members=info[i][3].split('、').map((name,k)=>{
+    const src=images[i+'c'+k]
+    const face=src?'<img alt="" src="'+src+'">':'<span aria-hidden="true" class="portraitFallback">'+esc(name[0])+'</span>'
+    const role=!k&&roles[i]?B(roles[i],"go('角色',workId)",'','castRole'):'<small>'+(type(i)==='番剧'?'声优':'主演')+'</small>'
+    return `<div class="castMember"><button title="${esc(name)}" onclick="actor=${k};go('人物',workId)">${face}<b>${esc(name)}</b></button>${role}</div>`
+  })
+  return '<div class="castRail" role="group" aria-label="演职员">'+members.join('')+'</div>'
+}
 function person(){let i=workId,r=route==='角色',n=r?roles[i]:info[i][3].split('、')[actor]||info[i][3].split('、')[0],a=r?characters:people
 let alt=r?characterNames[i]:actor===0?identities[i]:null
 return '<div class="face"><img alt="" src="'+(images[r?i+'b':i+'c'+actor]||images[i+'b'])+'"><div><h1>'+n+'</h1><small>'+(alt?alt+'　·　':'')+names[i]+' · '+(r?'角色':type(i)==='番剧'?'声优':'演员')+'</small><p>'+(r?info[i][4]:n+'参与了《'+names[i]+'》的演出。')+'</p><div class="row">'+B(a.includes(i)?'已收藏':'收藏',"flip("+(r?'characters':'people')+",workId);content()",'heart')+B(r?'饰演者 / 声优':'角色资料',"actor=0;go('"+(r?'人物':'角色')+"',workId)")+'<a target="_blank" rel="noreferrer" href="https://www.themoviedb.org/search?query='+encodeURIComponent(n)+'">外部资料 ↗</a></div></div></div>'+(r?block(line('所属作品',names[i])+line('配音或饰演者',info[i][3].split('、')[0])):block(line('出生日期与地点','资料待补充')+line('职业',type(i)==='番剧'?'声优':'演员')))+'<h2>'+(r?'登场记录':'参与作品')+'</h2><div class="strip">'+sel('年份',['全部年份',years[i]])+sel('类型',['全部类型',type(i)])+sel('评分',['按评分','按年份'])+'</div><div class="list">'+rowItem(i,names[i],'已收录 · '+years[i]+' · ★ '+info[i][1])+(i===0?rowItem(16,'沙丘','已收录 · 2021'):'')+'</div>'+(r?line('关联角色',i===0?'契妮 · 杰西卡':'暂无更多资料'):line('未收录作品',i===0&&actor===0?'旺卡 · 2023':'暂无记录'))}

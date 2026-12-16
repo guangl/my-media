@@ -431,3 +431,10 @@ article[data-wide] .player .timeline:active::-webkit-slider-thumb {
     background: none;
   }
 }
+article .castRail .castMember {
+  flex-basis: 84px;
+}
+article .castRail .castMember .portraitFallback {
+  width: 72px;
+  font-size: 24px;
+}

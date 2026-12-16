@@ -24,7 +24,7 @@ function mountEpisodes(
     }
     for (let n = first; n <= last; n++) {
       if (cards.has(n)) continue
-      const { title, image, status, progress } = describe(n)
+      const { title, duration, image, status, progress } = describe(n)
       const card = document.createElement('button')
       card.className = 'card' + (n === selected ? ' selected' : '')
       card.dataset.episode = n
@@ -34,11 +34,13 @@ function mountEpisodes(
         '<span class="epStill"><img alt="">' +
         (status ? '<span>' + status + '</span>' : '') +
         (progress ? '<i style="width:' + progress + '%"></i>' : '') +
-        '</span><b>第 ' +
-        n +
-        ' 集</b><small>' +
-        title +
-        '</small>'
+        '</span><b></b><small></small>'
+      const number = '第 ' + n + ' 集'
+      card.querySelector('b').textContent = title || number
+      card.querySelector('small').textContent = title
+        ? number
+        : duration + ' 分钟'
+      card.title = title ? title + ' · ' + number : number
       card.querySelector('img').src = image
       card.onclick = () => choose(n)
       cards.set(n, card)
