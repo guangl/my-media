@@ -1,4 +1,4 @@
-"""Count distinct executable source lines and enforce the combined project budget."""
+"""Count distinct executable source lines and enforce line coverage on each platform."""
 
 import json
 import os
@@ -92,8 +92,13 @@ def check(server, web, apple):
     covered = sum(hit for hit, _ in counts)
     total = sum(size for _, size in counts)
     print(f"Project: {covered}/{total} ({covered / total:.2%})")
-    if 10 * covered < 9 * total:
-        raise SystemExit("Project line coverage below 90%")
+    failures = [
+        f"{name} ({hit}/{size}, missing {(9 * size + 9) // 10 - hit} lines)"
+        for name, (hit, size) in zip(("server", "web", "apple"), counts, strict=True)
+        if 10 * hit < 9 * size
+    ]
+    if failures:
+        raise SystemExit("Line coverage below 90%: " + ", ".join(failures))
 
 
 def server():

@@ -55,6 +55,15 @@ import Testing
   flow.selected.removeAll()
   await flow.perform(client: client, clip: clip, episodes: [clip]) { finished = true }
   #expect(flow.plan == nil && !finished && !flow.message.isEmpty)
+  #if os(macOS)
+    var second = clip
+    second.id = UUID().uuidString
+    second.path = "/other/alternate.mp4"
+    let batch = SourceDeletion(
+      client: client, clip: clip, episodes: [clip, second], finished: {}, model: flow)
+    try await render(batch.panel)
+    #expect(flow.selected.isEmpty && !flow.message.isEmpty)
+  #endif
   flow.selected.insert(clip.id)
   await flow.perform(client: client, clip: clip, episodes: [clip]) { finished = true }
   let plan = try #require(flow.plan)
@@ -136,6 +145,21 @@ import Testing
     let clip = try #require(try await client.clips([id]).first)
     #expect(try await client.deepResult(for: clip) == nil)
     try await render(NavigationStack { DeepReview(client: client, clip: clip, mode: "auto") })
+    let alternate = try #require(env["MYMEDIA_ALT"])
+    let cut = try #require(env["MYMEDIA_CUT"])
+    let versions = try await client.clips([alternate, cut])
+    try #require(versions.count == 2)
+    for version in versions {
+      let result = try #require(try await client.deepResult(for: version))
+      let points = result.reviewPoints(for: version)
+      if version.id == alternate {
+        #expect(points.map(\.seconds) == [2, 3.5])
+        #expect(points.first?.offsetMs == 80)
+      } else {
+        #expect(result.stale && points.isEmpty)
+      }
+      try await render(NavigationStack { DeepReview(client: client, clip: version, mode: "auto") })
+    }
     try await render(Form { CaptionJobs(client: client, clip: clip, expanded: true) })
     var invalid = clip
     invalid.libraryID = ""

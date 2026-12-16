@@ -24,23 +24,12 @@ struct PlaybackGestures: ViewModifier {
         size = $0
       }
       .onTapGesture(count: 2) { point in
-        if !locked {
-          model.seek(model.current + Double(seconds) * (point.x < size.width / 2 ? -1 : 1))
-        }
+        doubleTap(at: point.x, width: size.width)
       }
-      .onTapGesture {
-        guard !locked else { return }
-        interaction = Date()
-        visible.toggle()
-      }
+      .onTapGesture(perform: toggleVisibility)
       .simultaneousGesture(drag)
       .task(id: holding && !locked) {
-        guard holding && !locked else {
-          if model.temporary { model.setRate(model.speed) }
-          return
-        }
-        do { try await Task.sleep(for: .milliseconds(320)) } catch { return }
-        if !model.paused { model.setRate(2, boost: true) }
+        await updateHold(holding)
       }
       .onDisappear {
         if model.temporary { model.setRate(model.speed) }
@@ -60,6 +49,26 @@ struct PlaybackGestures: ViewModifier {
           }
         }
       #endif
+  }
+
+  func doubleTap(at position: CGFloat, width: CGFloat) {
+    guard !locked else { return }
+    model.seek(model.current + Double(seconds) * (position < width / 2 ? -1 : 1))
+  }
+
+  func toggleVisibility() {
+    guard !locked else { return }
+    interaction = Date()
+    visible.toggle()
+  }
+
+  func updateHold(_ active: Bool) async {
+    guard active && !locked else {
+      if model.temporary { model.setRate(model.speed) }
+      return
+    }
+    do { try await Task.sleep(for: .milliseconds(320)) } catch { return }
+    if !model.paused { model.setRate(2, boost: true) }
   }
 
   #if os(macOS)

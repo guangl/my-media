@@ -48,6 +48,9 @@ struct WorkSummary: Decodable {
 struct EpisodeSummary: View {
   let client: PlaybackClient
   let clip: Clip
+  var fetch: @MainActor (PlaybackClient, String, [String]) async throws -> [String: WorkSummary] = {
+    try await WorkSummary.read($0, library: $1, ids: $2)
+  }
   @State private var summary: WorkSummary?
   var body: some View {
     VStack(alignment: .leading) {
@@ -57,7 +60,7 @@ struct EpisodeSummary: View {
       }
       NavigationLink("观看顺序与关联作品") { WatchOrder(client: client, clip: clip) }
     }.task(id: clip.id) {
-      summary = try? await WorkSummary.read(client, library: clip.libraryID, ids: [clip.id])[
+      summary = try? await fetch(client, clip.libraryID, [clip.id])[
         clip.id]
     }
   }

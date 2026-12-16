@@ -12,15 +12,32 @@ struct RecentSearches {
 
   var values: [String] { storage.stringArray(forKey: key) ?? [] }
 
-  func remember(_ input: String) {
+  @discardableResult func remember(_ input: String) -> [String] {
     let term = input.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !term.isEmpty, term.count <= 96 else { return }
+    guard !term.isEmpty, term.count <= 96 else { return values }
     var recent = values.filter { $0.lowercased() != term.lowercased() }
     recent.insert(term, at: 0)
-    storage.set(Array(recent.prefix(20)), forKey: key)
+    let terms = Array(recent.prefix(20))
+    storage.set(terms, forKey: key)
+    return terms
   }
 
-  func clear() { storage.removeObject(forKey: key) }
+  @discardableResult func clear() -> [String] {
+    storage.removeObject(forKey: key)
+    return []
+  }
+}
+
+struct SearchSuggestions: View {
+  let terms: [String]
+  let clear: () -> Void
+
+  var body: some View {
+    ForEach(terms, id: \.self) { term in
+      Label(term, systemImage: "clock").searchCompletion(term)
+    }
+    Button("清空搜索历史", action: clear)
+  }
 }
 
 struct CatalogSearch: View {
@@ -34,7 +51,7 @@ struct CatalogSearch: View {
   @State private var editing = false
   @State private var refresh = UUID()
   private var storageKey: String { LibraryLists.key(client.address, library) }
-  @State private var global = true
+  @State var global = true
   @State private var group = ""
 
   private var librarySelector: some View {
@@ -194,9 +211,7 @@ extension Mymedia_V1_CatalogItem {
       .toolbar {
         if let theme {
           Button {
-            var settings = theme.settings
-            settings.layout = style.layout == "网格" ? "列表" : "网格"
-            theme.save(settings, enabled: theme.enabled)
+            theme.setCatalogLayout(style.layout == "网格" ? "列表" : "网格")
           } label: {
             Label(
               style.layout == "网格" ? "列表" : "网格",

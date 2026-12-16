@@ -40,14 +40,20 @@ final class OfflineMarks {
   }
 
   func flush(_ client: PlaybackClient) async {
-    let address = client.address
+    await flush(client.address, send: client.watch, fetch: client.clips)
+  }
+
+  func flush(
+    _ address: String, send: @MainActor (WatchRequest) async throws -> WatchReply,
+    fetch: @MainActor ([String]) async throws -> [Clip]
+  ) async {
     await replay(address) { request in
-      let result = try await client.watch(request)
+      let result = try await send(request)
       guard self.value(address, item: request.itemID)?.timestamp == request.offlineStarted else {
         return
       }
       if result.affected == 0 {
-        guard let item = try await client.clips([request.itemID]).first else {
+        guard let item = try await fetch([request.itemID]).first else {
           self.warnings[address + request.itemID] = "原条目已移除，无法更新观看状态。"
           return
         }
@@ -89,8 +95,16 @@ final class OfflineMarks {
     }
   }
 
-  func apply(_ address: String, item: String, watched: Bool, position: Double) {
-    if let store = DownloadStore.shared, let copy = try? store.lookup(address, item: item) {
+  func markCopies(_ rows: [Clip], address: String, watched: Bool, store: DownloadStore? = .shared) {
+    record(address, items: Set(rows.map(\.id)), watched: watched)
+    for row in rows { apply(address, item: row.id, watched: watched, position: 0, store: store) }
+  }
+
+  func apply(
+    _ address: String, item: String, watched: Bool, position: Double,
+    store: DownloadStore? = .shared
+  ) {
+    if let store, let copy = try? store.lookup(address, item: item) {
       copy.watched = watched
       copy.position = position
       store.persist()
@@ -113,8 +127,7 @@ struct OfflineMarkButton: View {
       ?? clip.progress.watched
     Button(watched ? "标为未看" : "标为已看", systemImage: watched ? "eye.slash" : "eye") {
       latest = !watched
-      marks.record(client.address, item: clip.id, watched: !watched)
-      marks.apply(client.address, item: clip.id, watched: !watched, position: 0)
+      marks.markCopies([clip], address: client.address, watched: !watched)
       Task { await marks.flush(client) }
     }.buttonStyle(.borderless)
     if !clip.workKey.isEmpty && !clip.episode.isEmpty {
@@ -201,34 +214,37 @@ struct BatchMarks: View {
 
   private func load() async {
     do {
-      var all = [clip.id: clip]
-      if let mirror = LibraryMirror.shared {
-        for row in try await mirror.episodes(client.address, relativeTo: clip) { all[row.id] = row }
-      }
-      if let store = DownloadStore.shared {
-        var offset = 0
-        while true {
-          let page = try store.rows(client.address, offset: offset)
-          for row in page where row.ready {
-            if let entry = row.clip, OfflineScope.series.includes(entry, relativeTo: clip) {
-              all[entry.id] = entry
-            }
-          }
-          if page.count < 50 { break }
-          offset += 50
-          await Task.yield()
-          try Task.checkCancellation()
-        }
-      }
-      rows = all.values.sorted { $0.path.localizedStandardCompare($1.path) == .orderedAscending }
+      rows = try await candidates(store: DownloadStore.shared)
       ready = true
     } catch { failed = true }
   }
 
+  func candidates(store: DownloadStore?) async throws -> [Clip] {
+    var all = [clip.id: clip]
+    if let mirror = LibraryMirror.shared {
+      for row in try await mirror.episodes(client.address, relativeTo: clip) { all[row.id] = row }
+    }
+    if let store {
+      var offset = 0
+      while true {
+        let page = try store.rows(client.address, offset: offset)
+        for row in page where row.ready {
+          if let entry = row.clip, OfflineScope.series.includes(entry, relativeTo: clip) {
+            all[entry.id] = entry
+          }
+        }
+        if page.count < 50 { break }
+        offset += 50
+        await Task.yield()
+        try Task.checkCancellation()
+      }
+    }
+    return all.values.sorted { $0.path.localizedStandardCompare($1.path) == .orderedAscending }
+  }
+
   private func save(_ rows: [Clip]) {
     let marks = OfflineMarks.shared
-    marks.record(client.address, items: Set(rows.map(\.id)), watched: watched)
-    for row in rows { marks.apply(client.address, item: row.id, watched: watched, position: 0) }
+    marks.markCopies(rows, address: client.address, watched: watched)
     dismiss()
     Task { await marks.flush(client) }
   }

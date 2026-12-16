@@ -82,6 +82,12 @@ public struct MediaShell: View {
     _theme = State(initialValue: ThemeStore(address))
   }
 
+  init(address: String, libraries: [Mymedia_V1_Library], route: MediaRoute) {
+    self.init(address: address)
+    _libraries = State(initialValue: libraries)
+    _route = State(initialValue: route)
+  }
+
   public var body: some View {
     Group {
       #if os(macOS)
@@ -108,13 +114,7 @@ public struct MediaShell: View {
         }.navigationSplitViewStyle(.balanced)
           .frame(minWidth: 780, minHeight: 540)
           .sheet(isPresented: $searching) {
-            section(.search).frame(minWidth: 700, minHeight: 480)
-              .safeAreaInset(edge: .bottom) {
-                HStack {
-                  Spacer()
-                  Button("完成") { searching = false }.keyboardShortcut(.cancelAction)
-                }.padding()
-              }
+            searchPanel
           }
           .sheet(isPresented: $styling) {
             ViewingSettings(client: client).frame(minWidth: 750, minHeight: 550)
@@ -239,6 +239,16 @@ extension MediaShell {
   }
 
   #if os(macOS)
+    var searchPanel: some View {
+      section(.search).frame(minWidth: 700, minHeight: 480)
+        .safeAreaInset(edge: .bottom) {
+          HStack {
+            Spacer()
+            Button("完成") { searching = false }.keyboardShortcut(.cancelAction)
+          }.padding()
+        }
+    }
+
     private var sidebarInk: Color {
       (appearance.scheme ?? scheme) == .dark ? .white : .black
     }

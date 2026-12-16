@@ -72,6 +72,47 @@ struct Versions: Decodable {
   }
 }
 
+struct VersionChoices: View {
+  let report: Versions
+  let currentID: String
+  @Binding var rate: Int
+  let automaticLimit: Int?
+  let select: @MainActor (String) async -> Void
+  let prefer: @MainActor (Versions.File, Bool) async -> Void
+
+  var body: some View {
+    Picker("本机局域网码率上限", selection: $rate) {
+      Text("自动测速").tag(-1)
+      Text("不限").tag(0)
+      ForEach([10, 25, 50, 100], id: \.self) { Text("\($0) Mbps").tag($0) }
+    }
+    if rate == -1 {
+      if let limit = automaticLimit {
+        Text("按近期测速留出余量，推荐上限 \(limit) Mbps").font(.caption)
+      } else {
+        Text("暂无测速结果，按设备能力推荐").font(.caption)
+      }
+    }
+    ForEach(report.versions) { file in
+      VStack(alignment: .leading) {
+        Text(URL(fileURLWithPath: file.path).lastPathComponent)
+        Text(file.summary).font(.caption).foregroundStyle(.secondary)
+        HStack {
+          if file.id == currentID { Text("当前") }
+          if file.id == report.recommended { Text("推荐") }
+          if file.id == report.preferred { Text("本机首选") }
+          Button("切换") { Task { await select(file.id) } }.disabled(
+            !file.playable || file.id == currentID)
+          let preferred = file.id == report.preferred
+          Button(preferred ? "取消首选" : "设为首选") {
+            Task { await prefer(file, preferred) }
+          }
+        }.font(.caption)
+      }
+    }
+  }
+}
+
 struct VersionSelector: View {
   let client: PlaybackClient
   let library: String
@@ -81,52 +122,25 @@ struct VersionSelector: View {
   @AppStorage("versionRate") private var rate = -1
   @State private var automaticLimit: Int?
   @State private var report: Versions?
-  @State private var busy = false
-  @State private var failed = false
-  @State private var revision = 0
+  @State private var actions = VersionActions()
 
   var body: some View {
     if let report, report.versions.count > 1 {
       DisclosureGroup("同剪辑版本 · \(report.versions.count)") {
-        Picker("本机局域网码率上限", selection: $rate) {
-          Text("自动测速").tag(-1)
-          Text("不限").tag(0)
-          ForEach([10, 25, 50, 100], id: \.self) { Text("\($0) Mbps").tag($0) }
-        }
-        if rate == -1 {
-          if let limit = automaticLimit {
-            Text("按近期测速留出余量，推荐上限 \(limit) Mbps").font(.caption)
-          } else {
-            Text("暂无测速结果，按设备能力推荐").font(.caption)
-          }
-        }
-        ForEach(report.versions) { file in
-          VStack(alignment: .leading) {
-            Text(URL(fileURLWithPath: file.path).lastPathComponent)
-            Text(file.summary).font(.caption).foregroundStyle(.secondary)
-            HStack {
-              if file.id == clip.id { Text("当前") }
-              if file.id == report.recommended { Text("推荐") }
-              if file.id == report.preferred { Text("本机首选") }
-              Button("切换") { Task { await select(file.id, manual: true) } }.disabled(
-                !file.playable || file.id == clip.id)
-              let preferred = file.id == report.preferred
-              Button(preferred ? "取消首选" : "设为首选") {
-                Task { await prefer(file, clear: preferred) }
-              }
-            }.font(.caption)
-          }
-        }
-      }.disabled(busy)
+        VersionChoices(
+          report: report, currentID: clip.id, rate: $rate, automaticLimit: automaticLimit,
+          select: { await select($0, manual: true) },
+          prefer: { await prefer($0, clear: $1) })
+      }.disabled(actions.busy)
     }
-    if failed { Button("版本读取或保存失败，重试") { revision += 1 } }
-    Color.clear.frame(height: 0).task(id: [clip.id, String(rate), String(revision)]) {
+    if actions.failed { Button("版本读取或保存失败，重试") { actions.revision += 1 } }
+    Color.clear.frame(height: 0).task(id: [clip.id, String(rate), String(actions.revision)]) {
       await load()
     }
   }
 
   private func load() async {
-    failed = false
+    actions.failed = false
     report = nil
     let anchor = clip.id
     do {
@@ -153,28 +167,44 @@ struct VersionSelector: View {
         }
         if let id = automatic, id != anchor { await select(id) }
       }
-    } catch { failed = !Task.isCancelled }
+    } catch { actions.failed = !Task.isCancelled }
   }
 
   private func select(_ id: String, manual: Bool = false) async {
-    busy = true
-    defer { busy = false }
-    if let item = try? await client.clips([id]).first, !Task.isCancelled, item.id == id,
-      item.playable
-    {
+    if let item = await actions.select(id, fetch: { try await client.clips([$0]).first }) {
       if manual { onManual?(item) }
       selected = item
-    } else if !Task.isCancelled {
-      failed = true
     }
   }
 
   private func prefer(_ file: Versions.File, clear: Bool) async {
+    await actions.prefer {
+      try await Versions.prefer(
+        file, at: client.address, library: library, rate: rate, clear: clear)
+    }
+  }
+}
+
+@MainActor @Observable final class VersionActions {
+  private(set) var busy = false
+  var failed = false
+  var revision = 0
+
+  func select(_ id: String, fetch: (String) async throws -> Clip?) async -> Clip? {
+    busy = true
+    defer { busy = false }
+    guard let item = try? await fetch(id), !Task.isCancelled, item.id == id, item.playable else {
+      if !Task.isCancelled { failed = true }
+      return nil
+    }
+    return item
+  }
+
+  func prefer(save: () async throws -> Void) async {
     busy = true
     defer { busy = false }
     do {
-      try await Versions.prefer(
-        file, at: client.address, library: library, rate: rate, clear: clear)
+      try await save()
       revision += 1
     } catch { failed = true }
   }

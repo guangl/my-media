@@ -29,7 +29,7 @@ public struct ShelfHome: View {
 
   init(
     store: ShelfStore, rows: [HomeRow]? = nil, libraries: [Mymedia_V1_Library] = [],
-    clips: [String: Clip] = [:], local: [Clip] = []
+    clips: [String: Clip] = [:], local: [Clip] = [], dismissedID: String? = nil
   ) {
     self.store = store
     let layoutKey = "MyMedia.home." + store.client.address
@@ -39,6 +39,7 @@ public struct ShelfHome: View {
     _libraries = State(initialValue: libraries)
     _clips = State(initialValue: clips)
     _local = State(initialValue: local)
+    _dismissedID = State(initialValue: dismissedID)
     _offline = State(initialValue: !local.isEmpty)
   }
 
@@ -88,21 +89,12 @@ public struct ShelfHome: View {
         }
         .onDisappear { commitDismissal() }
         .sheet(isPresented: $downloads) {
-          if let store = DownloadStore.shared {
-            DownloadsView(client: client, store: store)
-          } else {
-            Text("无法打开下载目录")
-          }
+          downloadPanel
         }
         .sheet(isPresented: $history) { HistoryView(client: client) }
         .sheet(isPresented: $styling) { if let theme { ThemeEditor(store: theme) } }
         .sheet(isPresented: $connection) {
-          NavigationStack {
-            ConnectionView().navigationTitle("连接与扫描").toolbar {
-              Button("完成") { connection = false }
-            }
-          }
-          .frame(minWidth: 300, minHeight: 420)
+          connectionPanel
         }
         .sheet(
           isPresented: $settings, onDismiss: { refresh += 1 },
@@ -214,6 +206,23 @@ public struct ShelfHome: View {
 }
 
 extension ShelfHome {
+  @ViewBuilder var connectionPanel: some View {
+    NavigationStack {
+      ConnectionView().navigationTitle("连接与扫描").toolbar {
+        Button("完成") { connection = false }
+      }
+    }
+    .frame(minWidth: 300, minHeight: 420)
+  }
+
+  @ViewBuilder var downloadPanel: some View {
+    if let store = DownloadStore.shared {
+      DownloadsView(client: client, store: store)
+    } else {
+      Text("无法打开下载目录")
+    }
+  }
+
   private func visibleItems(_ row: HomeRow) -> [Clip] {
     row.visible(store.data, clips: clips, excluding: featuredID).filter {
       row.id != .continuing || $0.id != dismissedID

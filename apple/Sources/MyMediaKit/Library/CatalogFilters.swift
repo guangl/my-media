@@ -63,6 +63,19 @@ struct LibraryLists: Codable, Equatable {
   var current = CatalogRules()
   var saved: [String: CatalogRules] = [:]
 
+  mutating func select(_ title: String) -> Bool {
+    guard let rules = saved[title] else { return false }
+    current = rules
+    return true
+  }
+
+  mutating func apply(_ rules: CatalogRules, title: String) -> Bool {
+    guard rules.valid, saved[title] == nil else { return false }
+    current = rules
+    if !title.isEmpty { saved[title] = rules }
+    return true
+  }
+
   static func key(_ address: String, _ library: String) -> String {
     "MyMedia.filters." + address + "/" + library
   }
@@ -127,10 +140,7 @@ struct CatalogFilters: View {
             ForEach(lists.saved.keys.sorted(), id: \.self) { key in
               HStack {
                 Button(key) {
-                  if let rules = lists.saved[key] {
-                    lists.current = rules
-                    dismiss()
-                  }
+                  if lists.select(key) { dismiss() }
                 }
                 Spacer()
                 Button("删除", systemImage: "trash", role: .destructive) {
@@ -171,9 +181,7 @@ struct CatalogFilters: View {
           ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
           ToolbarItem(placement: .confirmationAction) {
             Button(title.isEmpty ? "应用" : "保存并应用") {
-              lists.current = draft
-              if !title.isEmpty { lists.saved[title] = draft }
-              dismiss()
+              if lists.apply(draft, title: title) { dismiss() }
             }.disabled(!draft.valid || lists.saved[title] != nil)
           }
         }

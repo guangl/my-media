@@ -31,12 +31,7 @@ extension PlayerScreen {
                 volume == 0 ? "恢复音量" : "静音",
                 systemImage: volume == 0 ? "speaker.slash" : "speaker.wave.2.fill"
               ) {
-                if volume == 0 {
-                  volume = previousVolume
-                } else {
-                  previousVolume = volume
-                  volume = 0
-                }
+                SessionControls.toggleMute(volume: &volume, previous: &previousVolume)
               }.frame(width: 40, height: 44)
             }.padding(.leading, 14).background(.ultraThinMaterial, in: Capsule())
           }

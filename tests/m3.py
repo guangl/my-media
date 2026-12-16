@@ -630,6 +630,16 @@ with (
             # The shelf picks the latest addition per series. A bulk import can
             # otherwise tie all versions and use a random UUID as the tiebreaker.
             db.execute("UPDATE mymedia.catalog SET added_at=now() WHERE id=%s", (ids[video],))
+            # Exercise the detail panel with completed and stale checks.
+            db.execute(
+                """INSERT INTO mymedia.deep_check(item_id, fingerprint, due, status, findings)
+                   SELECT id, fingerprint, now(), 'done',
+                     '[{"kind":"冻结","at":3.5},{"kind":"音画不同步","at":2,"offsetMs":80}]'
+                   FROM mymedia.catalog WHERE id=%s""", (ids[alt],))
+            db.execute(
+                """INSERT INTO mymedia.deep_check(item_id, fingerprint, due, status)
+                   SELECT id, fingerprint || '-old', now(), 'done'
+                   FROM mymedia.catalog WHERE id=%s""", (ids[cut],))
             coverage = os.getenv("MYMEDIA_APPLE_COVERAGE")
             options = (
                 [

@@ -67,10 +67,12 @@ extension Favorite {
 struct CreditProfile: View {
   let store: ShelfStore
   let person: Favorite
+  var fetchPage:
+    (@MainActor (Mymedia_V1_CatalogRequest) async throws -> Mymedia_V1_CatalogResponse)?
   @State private var pages = CatalogPages()
   @State private var role = ""
-  @State private var year = ""
-  @State private var minRating = ""
+  @State var year = ""
+  @State var minRating = ""
   @State private var kind = ""
   @State private var retry = 0
   @State private var failed = false
@@ -161,9 +163,14 @@ struct CreditProfile: View {
           }
         }
         do {
-          let page = try await StatusClient.client(store.client.address).catalog(
-            request: request
-          ).result.get()
+          let page: Mymedia_V1_CatalogResponse
+          if let fetchPage {
+            page = try await fetchPage(request)
+          } else {
+            page = try await StatusClient.client(store.client.address).catalog(
+              request: request
+            ).result.get()
+          }
           try Task.checkCancellation()
           pages.receive(page)
         } catch {

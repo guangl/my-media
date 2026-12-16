@@ -92,9 +92,13 @@ struct ShelfActions: View {
     if !compact && !store.message.isEmpty { Text(store.message).foregroundStyle(.secondary) }
   }
   private func add(_ rows: [Clip]) {
-    let versions = DownloadSelection.versions(rows, preferred: item)
-    selected = rows.map(\.id).filter { versions.contains($0) }
+    selected = Self.playlistItems(rows, preferred: item)
     adding = !selected.isEmpty
+  }
+
+  static func playlistItems(_ rows: [Clip], preferred: Clip) -> [String] {
+    let versions = DownloadSelection.versions(rows, preferred: preferred)
+    return rows.map(\.id).filter { versions.contains($0) }
   }
 }
 
@@ -135,10 +139,11 @@ struct PlaylistDestination: View {
 struct CreditLinks: View {
   let store: ShelfStore
   let item: Clip
+  @State var expanded = false
   var body: some View {
     let people = Favorite.people(item)
     if !people.isEmpty || (item.provider == "bangumi" && !item.externalID.isEmpty) {
-      DisclosureGroup("人物与角色") {
+      DisclosureGroup("人物与角色", isExpanded: $expanded) {
         if item.provider == "bangumi" && !item.externalID.isEmpty {
           NavigationLink("查看 Bangumi 角色与声优") {
             CharacterCast(store: store, id: item.externalID, title: item.title)

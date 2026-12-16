@@ -67,7 +67,7 @@ struct HistoryView: View {
   var embedded = false
   @Environment(\.dismiss) private var dismiss
   @State private var result = WatchReply()
-  @State private var day = HistoryDay()
+  @State var day = HistoryDay()
   @State private var loadedDay: HistoryDay?
   @State private var loading = false
   @State private var requestID = UUID()

@@ -157,7 +157,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - name: Require 90% project line coverage
+      - name: Require at least 90% line coverage for each of server, Web and Apple
         env:
           SERVER: ${{ needs.server-web.outputs.server }}
           WEB: ${{ needs.server-web.outputs.web }}

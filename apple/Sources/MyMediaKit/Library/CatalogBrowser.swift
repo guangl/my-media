@@ -1,5 +1,13 @@
 import SwiftUI
 
+extension ThemeStore {
+  func setCatalogLayout(_ value: String) {
+    var updated = settings
+    updated.layout = value
+    save(updated, enabled: enabled)
+  }
+}
+
 struct CatalogBrowser: View {
   @Environment(\.colorScheme) private var scheme
   let client: PlaybackClient
@@ -30,7 +38,7 @@ struct CatalogBrowser: View {
   @State private var failed = false
   @State var loading = true
   @State private var retry = 0
-  @State private var sets: MovieSets?
+  @State var sets: MovieSets?
   @State private var mergeSets: Bool?
   private var showsSets: Bool {
     kind == "movie" && !query.allLibraries && query.search.isEmpty && query.filter.isEmpty
@@ -182,13 +190,7 @@ struct CatalogBrowser: View {
     Menu("显示布局", systemImage: grid ? "square.grid.2x2" : "list.bullet") {
       ForEach(["网格", "列表", "详情"], id: \.self) { value in
         Button(value) {
-          if let theme {
-            var settings = theme.settings
-            settings.layout = value
-            theme.save(settings, enabled: theme.enabled)
-          } else {
-            overrideLayout = value
-          }
+          if let theme { theme.setCatalogLayout(value) } else { overrideLayout = value }
         }
       }
     }.labelStyle(.iconOnly)

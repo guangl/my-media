@@ -210,7 +210,7 @@ struct CharacterCast: View {
   }
 }
 
-private struct PerformerLinks: View {
+struct PerformerLinks: View {
   let store: ShelfStore
   let name, id: String
   var body: some View {

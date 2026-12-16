@@ -33,11 +33,12 @@ struct PlaylistFile: FileDocument {
 struct PlaylistEditor: View {
   let store: ShelfStore
   @State private var draft: Playlist
-  @State private var clips: [Clip] = []
+  @State var clips: [Clip] = []
   @State private var marked = Set<String>()
   @Environment(\.dismiss) private var dismiss
 
-  init(store: ShelfStore, list: Playlist) {
+  init(store: ShelfStore, list: Playlist, marked: Set<String> = []) {
+    _marked = State(initialValue: marked)
     self.store = store
     _draft = State(initialValue: list)
   }
@@ -66,10 +67,7 @@ struct PlaylistEditor: View {
           }.onMove { indices, target in draft.items.move(fromOffsets: indices, toOffset: target) }
           if !marked.isEmpty {
             Button("移除所选（\(marked.count)）", role: .destructive) {
-              draft.items.removeAll { marked.contains($0) }
-              clips.removeAll { marked.contains($0.id) }
-              if marked.contains(draft.coverID) { draft.coverID = "" }
-              marked = []
+              draft.removeSelection(&marked, clips: &clips)
             }
           }
         }
@@ -93,6 +91,13 @@ struct PlaylistEditor: View {
 }
 
 extension Playlist {
+  mutating func removeSelection(_ marked: inout Set<String>, clips: inout [Clip]) {
+    items.removeAll { marked.contains($0) }
+    clips.removeAll { marked.contains($0.id) }
+    if marked.contains(coverID) { coverID = "" }
+    marked = []
+  }
+
   static func new(_ ids: [String] = []) -> Self {
     var list = Self()
     list.id = UUID().uuidString.lowercased()
@@ -127,7 +132,7 @@ extension ShelfStore {
 struct PlaylistView: View {
   let store: ShelfStore
   let id: String
-  @State private var clips: [Clip] = []
+  @State var clips: [Clip] = []
   @State private var editing = false
   @State private var deleting = false
   @State private var exporting = false

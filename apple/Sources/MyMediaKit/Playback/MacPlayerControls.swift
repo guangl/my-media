@@ -94,12 +94,7 @@ import SwiftUI
         Button(
           volume == 0 ? "恢复音量" : "静音", systemImage: volume == 0 ? "speaker.slash" : "speaker.wave.2"
         ) {
-          if volume == 0 {
-            volume = previousVolume
-          } else {
-            previousVolume = volume
-            volume = 0
-          }
+          SessionControls.toggleMute(volume: &volume, previous: &previousVolume)
         }
         Slider(value: $volume, in: 0...1).frame(width: 86).tint(Cinema.accent).accessibilityLabel(
           "音量")

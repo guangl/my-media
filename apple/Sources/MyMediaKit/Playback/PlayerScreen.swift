@@ -21,12 +21,11 @@ struct PlayerScreen: View {
   @State var restartOnce: Bool
   @State var clip: Clip
   @State var player: PlayerModel
-  @State var dragging = false
-  @State var target = 0.0
+  @State var scrub = PlayerScrub()
+  var dragging: Bool { scrub.dragging }
   @State var picture = PictureSettings()
   @State var repeatMode = "next"
   @State var sleep: Date?
-  @State var preview: URL?
   @State var settings = false
   @State var controlPanel = false
   #if os(macOS)
@@ -266,16 +265,7 @@ extension PlayerScreen {
 
   @ViewBuilder var overlay: some View {
     if dragging {
-      VStack {
-        if let preview {
-          AsyncImage(url: preview) { image in
-            image.resizable().scaledToFit()
-          } placeholder: {
-            ProgressView()
-          }.frame(width: 180, height: 102)
-        }
-        Text(clockText(target)).monospacedDigit()
-      }.padding(8).background(.ultraThinMaterial, in: .rect(cornerRadius: 12))
+      scrub.feedback
     } else if player.temporary {
       Text("临时 " + player.actualSpeed.formatted() + "×").padding()
     }
@@ -289,37 +279,29 @@ extension PlayerScreen {
     #endif
     return layout {
       #if os(macOS)
-        Text(Self.playbackTime(dragging ? target : player.current))
+        Text(Self.playbackTime(scrub.position(current: player.current)))
       #endif
       Slider(
         value: Binding(
-          get: { dragging ? target : player.current },
-          set: {
-            target = $0
-            dragging = true
-          }), in: 0...max(1, info.duration)
+          get: { scrub.position(current: player.current) },
+          set: { scrub.move(to: $0) }), in: 0...max(1, info.duration)
       ) { active in
-        if active && !dragging { target = player.current }
-        dragging = active
-        if !active {
-          player.seek(target)
-          preview = nil
+        if let destination = scrub.edit(active, current: player.current) {
+          player.seek(destination)
         }
       }.accessibilityLabel("播放进度").overlay { markers(duration: info.duration) }
       #if os(iOS)
         HStack {
-          Text(Self.playbackTime(dragging ? target : player.current))
+          Text(Self.playbackTime(scrub.position(current: player.current)))
           Spacer()
-          Text("−" + Self.playbackTime(info.duration - (dragging ? target : player.current)))
+          Text("−" + Self.playbackTime(info.duration - (scrub.position(current: player.current))))
         }
       #else
-        Text("−" + Self.playbackTime(info.duration - (dragging ? target : player.current)))
+        Text("−" + Self.playbackTime(info.duration - (scrub.position(current: player.current))))
       #endif
     }.font(.caption.monospacedDigit())
-      .task(id: dragging ? Int(target) : -1) {
-        guard dragging, let url = try? client.mediaURL(info) else { return }
-        do { try await Task.sleep(for: .milliseconds(140)) } catch { return }
-        preview = url.deletingLastPathComponent().appending(path: "\(Int(target)).jpg")
+      .task(id: dragging ? Int(scrub.target) : -1) {
+        if let url = await scrub.previewURL(client: client, info: info) { scrub.preview = url }
       }
   }
 
@@ -349,4 +331,44 @@ extension PlayerScreen {
     ["direct": "原画直放", "remux": "仅换封装", "audio": "仅转音轨"][info.mode] ?? info.mode
   }
 
+}
+
+struct PlayerScrub {
+  private(set) var dragging = false
+  private(set) var target = 0.0
+  var preview: URL?
+
+  func position(current: Double) -> Double { dragging ? target : current }
+
+  mutating func move(to value: Double) {
+    target = value
+    dragging = true
+  }
+
+  mutating func edit(_ active: Bool, current: Double) -> Double? {
+    if active && !dragging { target = current }
+    dragging = active
+    if active { return nil }
+    preview = nil
+    return target
+  }
+
+  func previewURL(client: PlaybackClient, info: SessionInfo) async -> URL? {
+    guard dragging, let url = try? client.mediaURL(info) else { return nil }
+    do { try await Task.sleep(for: .milliseconds(140)) } catch { return nil }
+    return url.deletingLastPathComponent().appending(path: "\(Int(target)).jpg")
+  }
+
+  @MainActor var feedback: some View {
+    VStack {
+      if let preview {
+        AsyncImage(url: preview) { image in
+          image.resizable().scaledToFit()
+        } placeholder: {
+          ProgressView()
+        }.frame(width: 180, height: 102)
+      }
+      Text(clockText(target)).monospacedDigit()
+    }.padding(8).background(.ultraThinMaterial, in: .rect(cornerRadius: 12))
+  }
 }

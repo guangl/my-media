@@ -10,19 +10,14 @@ struct ClipDetail: View {
   let clip: Clip
   let exactEpisode: Bool
   @State private var manualVersion = ""
-  @State private var lastPlayed: Clip?
-  @State private var followingPlayback = false
-  @State private var opened = false
+  @State private var playback = DetailPlayback()
   @State private var episodes: [Clip] = []
   @State private var episodeRevision = 0
   @State private var resume = WatchReply()
   @State private var message = ""
-  @State private var showing = false
-  @State private var fromStart = false
   @State private var history = false
   @State private var mode = "auto"
-  @State private var selected: Clip?
-  private var item: Clip { selected ?? clip }
+  private var item: Clip { playback.selected ?? clip }
   private var canResume: Bool {
     resumeID == item.id && (resume.records.first.map { !$0.watched && $0.position > 0 } ?? false)
   }
@@ -81,7 +76,7 @@ struct ClipDetail: View {
       if let entry = resume.records.first, entry.itemID != item.id,
         let previous = episodes.first(where: { $0.id == entry.itemID && $0.playable })
       {
-        Button("切换到上次播放的版本") { selected = previous }
+        Button("切换到上次播放的版本") { playback.selected = previous }
       }
       Picker("播放方式", selection: $mode) {
         Text("自动选择").tag("auto")
@@ -104,7 +99,8 @@ struct ClipDetail: View {
 
   private var episodeList: some View {
     EpisodePicker(
-      client: client, episodes: episodes, current: item, selected: $selected, resume: lastPlayed
+      client: client, episodes: episodes, current: item, selected: $playback.selected,
+      resume: playback.lastPlayed
     ) {
       #if os(macOS)
         watchMenu
@@ -134,7 +130,7 @@ struct ClipDetail: View {
 
   private var versions: some View {
     VersionSelector(
-      client: client, library: library, clip: item, selected: $selected,
+      client: client, library: library, clip: item, selected: $playback.selected,
       onManual: { manualVersion = $0.id })
   }
 
@@ -195,8 +191,7 @@ extension ClipDetail {
             client: client, item: item, episodes: episodes,
             position: canResume ? resume.records.first?.position : nil
           ) { restart in
-            fromStart = restart
-            showing = true
+            playback.begin(restart: restart)
           }.id("detailHeader")
           VStack(alignment: .leading, spacing: 14) {
             if !store.message.isEmpty { Text(store.message).foregroundStyle(.secondary) }
@@ -244,14 +239,12 @@ extension ClipDetail {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.hidden, for: .tabBar)
       #endif
-      .navigationDestination(isPresented: $showing) {
+      .navigationDestination(isPresented: $playback.showing) {
         PlayerScreen(
-          client: client, clip: item, episodes: episodes, mode: mode, fromStart: fromStart,
+          client: client, clip: item, episodes: episodes, mode: mode, fromStart: playback.fromStart,
           exactVersion: manualVersion == item.id,
           onPlaying: { played in
-            selected = played
-            lastPlayed = played
-            followingPlayback = true
+            playback.didPlay(played)
           })
       }
       .sheet(
@@ -262,7 +255,7 @@ extension ClipDetail {
         resume = WatchReply()
         await refresh()
       }
-      .onChange(of: showing) { _, visible in
+      .onChange(of: playback.showing) { _, visible in
         if !visible {
           Task {
             await refresh()
@@ -277,19 +270,8 @@ extension ClipDetail {
     do {
       let result = try await EpisodeSection.load(client: client, library: library, clip: clip)
       episodes = result.rows
-      guard !showing else { return }
-      if followingPlayback, let played = lastPlayed {
-        followingPlayback = false
-        let updated = episodes.first { $0.id == played.id } ?? played
-        lastPlayed = updated
-        selected = EpisodeSection.destination(after: updated, in: episodes)
-      } else if !opened {
-        lastPlayed = result.last
-        if !exactEpisode, manualVersion.isEmpty, let last = result.last {
-          selected = EpisodeSection.destination(after: last, in: episodes)
-        }
-      }
-      opened = true
+      playback.refresh(
+        episodes, recent: result.last, preserveSelection: exactEpisode || !manualVersion.isEmpty)
     } catch { if !Task.isCancelled { message = "选集加载失败" } }
   }
 
@@ -306,17 +288,62 @@ extension ClipDetail {
   }
   func mark(_ scope: String, _ watched: Bool) {
     Task {
-      var req = WatchRequest()
-      req.action = "mark"
-      req.itemID = item.id
-      req.scope = scope
-      req.watched = watched
       do {
-        let reply = try await client.watch(req)
+        message = try await DetailPlayback.mark(item, scope: scope, watched: watched) {
+          try await client.watch($0)
+        }
         episodeRevision += 1
-        message = "更新了 \(reply.affected) 条观看状态"
         await refresh()
       } catch { message = "未能更新观看状态" }
     }
+  }
+}
+
+struct DetailPlayback {
+  var selected: Clip?
+  var showing = false
+  private(set) var lastPlayed: Clip?
+  private(set) var fromStart = false
+  private var followingPlayback = false
+  private var opened = false
+
+  mutating func begin(restart: Bool) {
+    fromStart = restart
+    showing = true
+  }
+
+  mutating func didPlay(_ played: Clip) {
+    selected = played
+    lastPlayed = played
+    followingPlayback = true
+  }
+
+  mutating func refresh(_ episodes: [Clip], recent: Clip?, preserveSelection: Bool) {
+    guard !showing else { return }
+    if followingPlayback, let played = lastPlayed {
+      followingPlayback = false
+      let updated = episodes.first { $0.id == played.id } ?? played
+      lastPlayed = updated
+      selected = EpisodeSection.destination(after: updated, in: episodes)
+    } else if !opened {
+      lastPlayed = recent
+      if !preserveSelection, let recent {
+        selected = EpisodeSection.destination(after: recent, in: episodes)
+      }
+    }
+    opened = true
+  }
+
+  @MainActor static func mark(
+    _ item: Clip, scope: String, watched: Bool,
+    send: (WatchRequest) async throws -> WatchReply
+  ) async throws -> String {
+    var req = WatchRequest()
+    req.action = "mark"
+    req.itemID = item.id
+    req.scope = scope
+    req.watched = watched
+    let reply = try await send(req)
+    return "更新了 \(reply.affected) 条观看状态"
   }
 }

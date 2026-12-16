@@ -1,18 +1,34 @@
 import ImageIO
 import SwiftUI
 
+struct DownloadFlow {
+  var selecting = false
+  var managing = false
+  private var submitted = false
+
+  mutating func open() { selecting = true }
+
+  mutating func submit(_ clips: [Clip], enqueue: ([Clip]) -> Void) {
+    enqueue(clips)
+    submitted = true
+  }
+
+  mutating func closeSelection() {
+    managing = submitted
+    submitted = false
+  }
+}
+
 struct DownloadButton: View {
   let client: PlaybackClient
   let clip: Clip
   let episodes: [Clip]
   var compact = false
-  @State private var selecting = false
-  @State private var managing = false
-  @State private var submitted = false
+  @State private var flow = DownloadFlow()
   var body: some View {
     if let store = DownloadStore.shared {
       Button {
-        selecting = true
+        flow.open()
       } label: {
         if compact {
           CinemaCircle(title: "下载到本机", icon: "arrow.down.to.line")
@@ -22,19 +38,15 @@ struct DownloadButton: View {
       }
       .disabled(!clip.playable)
       .sheet(
-        isPresented: $selecting,
-        onDismiss: {
-          managing = submitted
-          submitted = false
-        },
+        isPresented: $flow.selecting,
+        onDismiss: { flow.closeSelection() },
         content: {
           DownloadSelection(clip: clip, episodes: episodes, client: client) { selected in
-            store.enqueue(selected, server: client.address)
-            submitted = true
+            flow.submit(selected) { store.enqueue($0, server: client.address) }
           }
         }
       )
-      .sheet(isPresented: $managing) { DownloadsView(client: client, store: store) }
+      .sheet(isPresented: $flow.managing) { DownloadsView(client: client, store: store) }
     }
   }
 }
@@ -260,12 +272,13 @@ struct DownloadsView: View {
           do {
             let page = try store.rows(
               client.address, search: search, offset: offset, lookAhead: true)
-            if page.isEmpty && offset > 0 {
-              offset -= 50
+            let result = Self.visiblePage(page, at: offset)
+            if result.offset != offset {
+              offset = result.offset
               return
             }
-            rows = Array(page.prefix(50))
-            more = page.count > 50
+            rows = result.rows
+            more = result.more
           } catch {
             store.message = "无法读取本机下载"
           }
@@ -275,11 +288,24 @@ struct DownloadsView: View {
           isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
           presenting: removing
         ) { row in
-          Button("移除本地副本", role: .destructive) {
-            do { try store.remove(row) } catch { store.message = "请停止播放或暂停下载后再移除" }
-          }
+          Button("移除本地副本", role: .destructive) { removeCopy(row) }
         }
     }.frame(minWidth: 300, minHeight: 400)
+  }
+
+  struct Page {
+    let rows: [OfflineCopy]
+    let more: Bool
+    let offset: Int
+  }
+
+  static func visiblePage(_ page: [OfflineCopy], at offset: Int) -> Page {
+    let start = page.isEmpty ? max(0, offset - 50) : offset
+    return Page(rows: Array(page.prefix(50)), more: page.count > 50, offset: start)
+  }
+
+  func removeCopy(_ row: OfflineCopy) {
+    do { try store.remove(row) } catch { store.message = "请停止播放或暂停下载后再移除" }
   }
 
   func queue(for clip: Clip, from rows: [OfflineCopy]) -> [Clip] {

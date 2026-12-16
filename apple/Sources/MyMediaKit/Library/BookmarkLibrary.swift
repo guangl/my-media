@@ -6,7 +6,7 @@ struct BookmarkLibrary: View {
   @Environment(\.dismiss) private var dismiss
   @State private var discardID = ""
   @State private var editing: VideoMark?
-  @State private var store = BookmarkStore()
+  @State var store = BookmarkStore()
 
   var body: some View {
     NavigationStack {
@@ -25,23 +25,14 @@ struct BookmarkLibrary: View {
                     BookmarkEditor(mark: change.bookmark, client: client, item: "", store: store)
                   }
                   Button("将本机修改另存为新书签") {
-                    Task {
-                      do {
-                        try BookmarkJournal.shared.duplicate(change, address: client.address)
-                        await BookmarkJournal.shared.flush(client)
-                        await store.load(client)
-                      } catch { store.error = "书签正在同步或已变更，请刷新后重试。" }
-                    }
+                    Task { await store.saveAsNew(change, client: client) }
                   }.buttonStyle(.borderless)
                 }
                 Button("放弃本机修改", role: .destructive) { discardID = change.bookmark.id }
               }
             }
             Button("重新同步") {
-              Task {
-                await BookmarkJournal.shared.flush(client)
-                await store.load(client)
-              }
+              Task { await store.retryBookmarks(client) }
             }
           }
         }
@@ -84,8 +75,7 @@ struct BookmarkLibrary: View {
         ), presenting: discardID
       ) { identifier in
         Button("放弃修改", role: .destructive) {
-          BookmarkJournal.shared.discard(identifier, address: client.address)
-          Task { await store.load(client) }
+          store.discardBookmark(identifier, client: client)
         }
       }
       .navigationDestination(item: $editing) { mark in
@@ -98,5 +88,25 @@ struct BookmarkLibrary: View {
       }
       .task { if store.rows.isEmpty { await store.load(client) } }
     }.frame(minWidth: 300, minHeight: 360)
+  }
+}
+
+extension BookmarkStore {
+  func retryBookmarks(_ client: PlaybackClient) async {
+    await BookmarkJournal.shared.flush(client)
+    await load(client)
+  }
+
+  func saveAsNew(_ change: WatchRequest, client: PlaybackClient) async {
+    do {
+      try BookmarkJournal.shared.duplicate(change, address: client.address)
+      await retryBookmarks(client)
+    } catch { self.error = "书签正在同步或已变更，请刷新后重试。" }
+  }
+
+  @discardableResult
+  func discardBookmark(_ identifier: String, client: PlaybackClient) -> Task<Void, Never> {
+    BookmarkJournal.shared.discard(identifier, address: client.address)
+    return Task { await load(client) }
   }
 }

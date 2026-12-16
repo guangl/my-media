@@ -8,8 +8,6 @@ from unittest.mock import patch
 
 import check_coverage
 
-from check_coverage import check
-
 
 class CoverageTests(unittest.TestCase):
     def test_browser_suites_merge_distinct_lines_without_double_counting(self):
@@ -36,15 +34,27 @@ class CoverageTests(unittest.TestCase):
                     check_coverage.web()
 
     def test_exact_threshold_passes(self):
-        check("8/10", "9/10", "10/10")
+        check_coverage.check("9/10", "90/100", "900/1000")
 
-    def test_weighted_total_below_threshold_fails_even_when_rounded_to_90(self):
+    def test_other_platforms_cannot_compensate_for_a_shortfall(self):
+        for i, platform in enumerate(("server", "web", "apple")):
+            with self.subTest(platform=platform):
+                counts = ["1000/1000"] * 3
+                counts[i] = "8/10"
+                with self.assertRaisesRegex(SystemExit, platform):
+                    check_coverage.check(*counts)
+
+    def test_reports_all_failing_platforms(self):
+        with self.assertRaisesRegex(SystemExit, "web .*apple "):
+            check_coverage.check("10/10", "5/10", "6/10")
+
+    def test_platform_below_threshold_fails_even_when_rounded_to_90(self):
         with self.assertRaisesRegex(SystemExit, "below 90%"):
-            check("89999/100000", "1/1", "1/1")
+            check_coverage.check("89999/100000", "1/1", "1/1")
 
     def test_missing_report_cannot_pass(self):
         with self.assertRaisesRegex(SystemExit, "Missing"):
-            check("100/100", "100/100", "")
+            check_coverage.check("100/100", "100/100", "")
 
 
 if __name__ == "__main__":

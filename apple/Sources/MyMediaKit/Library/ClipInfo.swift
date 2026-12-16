@@ -71,6 +71,11 @@ struct EpisodeSection: Identifiable {
   let id: String
   let items: [Clip]
 
+  static func target(in rows: [Clip], from id: String, offset: Int) -> String? {
+    guard let index = rows.firstIndex(where: { $0.id == id }) else { return nil }
+    return rows[max(0, min(rows.count - 1, index + offset))].id
+  }
+
   static func group(_ sorted: [Clip]) -> [Self] {
     let seasons = Dictionary(grouping: sorted, by: \.season)
     return seasons.keys.sorted { (Int($0) ?? -1, $0) < (Int($1) ?? -1, $1) }.map {
@@ -202,10 +207,10 @@ struct EpisodePicker<Controls: View>: View {
 
   #if os(macOS)
     private func move(_ offset: Int, rows: [Clip], from: String? = nil) {
-      guard let index = rows.firstIndex(where: { $0.id == (from ?? centered ?? current.id) }) else {
-        return
-      }
-      let target = rows[max(0, min(rows.count - 1, index + offset))].id
+      guard
+        let target = EpisodeSection.target(
+          in: rows, from: from ?? centered ?? current.id, offset: offset)
+      else { return }
       centered = target
       if from != nil { focus = target }
     }
@@ -319,6 +324,10 @@ struct WorkExtras: View {
   let client: PlaybackClient
   let library: String
   let item: Clip
+  var fetch:
+    @MainActor (String, Mymedia_V1_CatalogRequest) async throws -> Mymedia_V1_CatalogResponse = {
+      try await StatusClient.client($0).catalog(request: $1).result.get()
+    }
   @State private var related: [Clip] = []
 
   var body: some View {
@@ -366,8 +375,7 @@ struct WorkExtras: View {
       var candidates = [Clip]()
       for _ in 0..<4 {
         guard
-          let page = try? await StatusClient.client(client.address).catalog(request: request).result
-            .get(), !Task.isCancelled
+          let page = try? await fetch(client.address, request), !Task.isCancelled
         else { return }
         candidates.append(contentsOf: page.items)
         related = Clip.relatedWorks(candidates, excluding: item)

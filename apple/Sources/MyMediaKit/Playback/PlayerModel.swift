@@ -142,7 +142,7 @@ extension PlayerModel {
     try load(result)
   }
 
-  private func retryWithSoftware(_ session: SessionInfo) {
+  func retryWithSoftware(_ session: SessionInfo) {
     guard engine == "apple", let decoder = MPV() else {
       error = "系统解码失败，未找到软件解码器"
       return

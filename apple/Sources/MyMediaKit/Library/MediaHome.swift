@@ -16,10 +16,7 @@ public struct MediaHome: View {
   @State private var refreshID = UUID()
   @State private var error = ""
   @State private var connecting = true
-  @State private var showHistory = false
-  @State private var showBookmarks = false
-  @State private var downloads = false
-  @State private var cached = false
+  @State private var panel: LibraryPanel?
   private let searching: Bool
   @FocusState private var focused: Bool
   public init(address: String, initialLibrary: String = "", searching: Bool = false) {
@@ -47,10 +44,7 @@ public struct MediaHome: View {
           ProgressView()
         } else if !error.isEmpty {
           Text(error).foregroundStyle(.secondary)
-          Button("重新连接") {
-            connecting = true
-            refreshID = UUID()
-          }
+          Button("重新连接", action: reconnect)
         } else if let selected = libraries.first(where: { $0.id == library }) {
           #if os(iOS)
             if !searching && search.isEmpty {
@@ -63,14 +57,7 @@ public struct MediaHome: View {
             results(selected)
           #endif
         } else {
-          ContentUnavailableView(
-            "暂无媒体库", systemImage: "film.stack",
-            description: Text("请先在 Web 后台建库和扫描。"))
-          #if os(macOS)
-            if let url = URL(string: client.address)?.appending(path: "setup") {
-              Link("打开媒体库管理", destination: url).padding(.bottom, 30)
-            }
-          #endif
+          EmptyLibrary(client: client)
         }
       }.navigationTitle(searching ? "搜索" : "媒体库")
         .searchable(text: $search, prompt: "名称、拼音、首字母、路径或来源 ID")
@@ -78,50 +65,28 @@ public struct MediaHome: View {
         .onAppear { if searching { focused = true } }
         .toolbar {
           Menu("媒体库选项", systemImage: "ellipsis.circle") {
-            Button("刷新", systemImage: "arrow.clockwise") {
-              connecting = true
-              refreshID = UUID()
-            }
-            Button("离线片库", systemImage: "internaldrive") { cached = true }
-            Button("本机下载", systemImage: "arrow.down.circle") { downloads = true }
-            Button("所有书签", systemImage: "bookmark") { showBookmarks = true }
-            Button("观看历史", systemImage: "clock.arrow.circlepath") { showHistory = true }
+            Button("刷新", systemImage: "arrow.clockwise", action: reconnect)
+            Button("离线片库", systemImage: "internaldrive") { panel = .cached(.shared) }
+            Button("本机下载", systemImage: "arrow.down.circle") { panel = .downloads(.shared) }
+            Button("所有书签", systemImage: "bookmark") { panel = .bookmarks }
+            Button("观看历史", systemImage: "clock.arrow.circlepath") { panel = .history }
           }
         }
-        .sheet(isPresented: $cached) {
-          if let mirror = LibraryMirror.shared {
-            CachedLibrary(client: client, mirror: mirror)
-          } else {
-            Text("无法打开离线片库")
-          }
-        }
-        .sheet(isPresented: $downloads) {
-          if let store = DownloadStore.shared {
-            DownloadsView(client: client, store: store)
-          } else {
-            Text("无法打开下载目录")
-          }
-        }
-        .sheet(isPresented: $showBookmarks) { BookmarkLibrary(client: client) }
-        .sheet(isPresented: $showHistory) { HistoryView(client: client) }
+        .sheet(item: $panel) { $0.content(client) }
         .searchSuggestions {
           if search.isEmpty && !recent.isEmpty {
-            ForEach(recent, id: \.self) { term in
-              Label(term, systemImage: "clock").searchCompletion(term)
-            }
-            Button("清空搜索历史") {
-              searches.clear()
-              recent = []
-            }
+            SearchSuggestions(terms: recent) { recent = searches.clear() }
           }
         }
-        .onSubmit(of: .search) {
-          searches.remember(search)
-          recent = searches.values
-        }
+        .onSubmit(of: .search) { recent = searches.remember(search) }
         .onAppear { recent = searches.values }
         .task(id: refreshID) { await connect() }
     }
+  }
+
+  private func reconnect() {
+    connecting = true
+    refreshID = UUID()
   }
 
   private func results(_ selected: Mymedia_V1_Library) -> some View {
@@ -144,6 +109,54 @@ public struct MediaHome: View {
       error = ""
     } catch {
       if !Task.isCancelled { self.error = "请检查服务地址、网络和数据库连接。" }
+    }
+  }
+}
+
+struct EmptyLibrary: View {
+  let client: PlaybackClient
+
+  var body: some View {
+    ContentUnavailableView(
+      "暂无媒体库", systemImage: "film.stack",
+      description: Text("请先在 Web 后台建库和扫描。"))
+    #if os(macOS)
+      if let url = URL(string: client.address)?.appending(path: "setup") {
+        Link("打开媒体库管理", destination: url).padding(.bottom, 30)
+      }
+    #endif
+  }
+}
+
+enum LibraryPanel: Identifiable {
+  case cached(LibraryMirror?)
+  case downloads(DownloadStore?)
+  case bookmarks, history
+  var id: String {
+    switch self {
+    case .cached: "cached"
+    case .downloads: "downloads"
+    case .bookmarks: "bookmarks"
+    case .history: "history"
+    }
+  }
+
+  @MainActor @ViewBuilder func content(_ client: PlaybackClient) -> some View {
+    switch self {
+    case .cached(let mirror):
+      if let mirror {
+        CachedLibrary(client: client, mirror: mirror)
+      } else {
+        Text("无法打开离线片库")
+      }
+    case .downloads(let store):
+      if let store {
+        DownloadsView(client: client, store: store)
+      } else {
+        Text("无法打开下载目录")
+      }
+    case .bookmarks: BookmarkLibrary(client: client)
+    case .history: HistoryView(client: client)
     }
   }
 }

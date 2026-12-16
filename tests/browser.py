@@ -12,6 +12,49 @@ from playwright.sync_api import sync_playwright
 from psycopg.conninfo import conninfo_to_dict
 
 
+def check_job_controls(page, address):
+    # Freeze task progress while checking selection eligibility and mutation payloads.
+    rows = [
+        dict(kind="subtitle", source=title, control=token, status=status, detail="字幕翻译",
+             updated="2026-01-01T00:00:00Z", elapsed=10, progress=progress, total=100,
+             priority=0, retry_at=None, failures=0)
+        for title, token, status, progress in [
+            ("片头", "opening", "running", 20), ("片尾", "ending", "running", None),
+            ("预告", "trailer", "queued", None), ("正片", "feature", "done", 100),
+        ]
+    ]
+    actions = []
+
+    def background(route):
+        if route.request.method == "POST":
+            actions.append(route.request.post_data_json)
+        route.fulfill(json={"limits": [], "recent": rows})
+
+    pattern = "**/manage/background"
+    page.route(pattern, background)
+    page.goto(address + "/tasks?status=bogus")
+    panel = page.locator("section.panel").filter(has=page.get_by_role("heading", name="后台任务"))
+    panel.get_by_text("20% · 2.00 段/秒 · 预计还需 40 秒").wait_for()
+    panel.get_by_text("已执行 10 秒").wait_for()
+    assert panel.get_by_label("选择 正片").count() == 0
+    select_all = panel.get_by_text("全选未完成")
+    select_all.click()
+    assert panel.get_by_text("设定优先级").is_disabled()
+    panel.get_by_text("清空选择 (3)").click()
+    panel.get_by_label("选择 片头").check()
+    panel.get_by_label("选择 片头").uncheck()
+    panel.get_by_label("选择 预告").check()
+    panel.get_by_label("优先级", exact=True).select_option("4")
+    panel.get_by_text("设定优先级").click()
+    select_all.wait_for()
+    assert actions == [dict(kind="subtitle", tokens=["trailer"], action="priority", priority=4)]
+    select_all.click()
+    panel.get_by_role("button", name="暂停", exact=True).click()
+    select_all.wait_for()
+    assert actions[1] == dict(kind="subtitle", tokens=["opening", "ending", "trailer"], action="pause")
+    page.unroute(pattern, background)
+
+
 def check_live_logs(page):
     # Replace the complete live page while a reader is partway down it.
     sequence = 0
@@ -214,7 +257,7 @@ with TemporaryDirectory() as tmp, sync_playwright() as playwright:
         page.get_by_text("返回列表").click()
         assert "status=completed" in page.url
         assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
-        page.goto(api.base + "/tasks?status=bogus")
+        check_job_controls(page, api.base)
         page.get_by_role("link", name="电影样例").wait_for()
         assert page.get_by_label("任务状态").input_value() == "all"
         page.get_by_label("任务状态").select_option("completed")
@@ -307,7 +350,18 @@ with TemporaryDirectory() as tmp, sync_playwright() as playwright:
         page.get_by_role("button", name="管理本库").click()
         assert page.get_by_label("库名称").input_value()=="电影样例"
         page.get_by_text("移除媒体库",exact=True).click()
-        assert page.get_by_role("button",name="确认移除配置").is_disabled()
+        remove = page.get_by_role("button", name="确认移除配置")
+        confirmation = page.get_by_label("输入库名「电影样例」确认")
+        assert remove.is_disabled()
+        confirmation.fill("电影样例")
+        assert remove.is_enabled()
+        confirmation.fill("电影")
+        assert remove.is_disabled()
+        page.locator('input[type=file]').first.set_input_files({
+            "name": "oversized.png", "mimeType": "image/png", "buffer": bytes(900 * 1024 + 1)
+        })
+        page.get_by_role("button", name="保存媒体库设置").click()
+        page.get_by_text("封面不能超过 900 KiB。").wait_for()
         page.locator('input[type=file]').first.set_input_files({"name":"bad.png","mimeType":"image/png","buffer":b"bad"})
         page.get_by_role("button",name="保存媒体库设置").click()
         page.get_by_text("请使用 900 KiB",exact=False).wait_for()
@@ -321,7 +375,20 @@ with TemporaryDirectory() as tmp, sync_playwright() as playwright:
         selected=page.locator('[aria-label^="选择 "][type=checkbox]').first
         selected.check()
         page.get_by_role("button", name="文件操作").click()
+        findings = [
+            dict(kind="解码异常", byteOffset=2048), dict(kind="冻结", at=3.25),
+            dict(kind="不同步", offsetMs=-150), dict(kind="不同步", offsetMs=80),
+        ]
+        page.route("**/manage/deep/" + library, lambda route: route.fulfill(json=[
+            dict(id="checked", path="test.mp4", status="done", stale=False,
+                 due="2026-01-01T00:00:00Z", findings=findings)
+        ]), times=1)
         page.get_by_text("全片深检",exact=True).click()
+        for label in ["字节偏移 2048", "冻结 3.3 秒", "音轨提前150 毫秒", "音轨延后80 毫秒"]:
+            page.get_by_text(label, exact=False).wait_for()
+        page.get_by_label("全库深检周期").select_option("cron")
+        page.get_by_role("button", name="保存深检计划").click()
+        page.get_by_text("请输入 Cron 表达式。").wait_for()
         page.get_by_label("全库深检周期").select_option("7")
         page.get_by_label("全库解码速率上限").select_option("1")
         page.get_by_role("button",name="保存深检计划").click()

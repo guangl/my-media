@@ -60,7 +60,7 @@ extension PlayerScreen {
     old.close()
     clip = row
     revision = UUID()
-    dragging = false
+    scrub = PlayerScrub()
   }
 
   private func applyInitialMark(_ model: PlayerModel) {
@@ -166,6 +166,17 @@ struct SessionControls {
       {
         model.track(kind, value: value)
       }
+    }
+  }
+}
+
+extension SessionControls {
+  static func toggleMute(volume: inout Double, previous: inout Double) {
+    if volume == 0 {
+      volume = previous
+    } else {
+      previous = volume
+      volume = 0
     }
   }
 }
