@@ -29,7 +29,7 @@ MyMedia 现阶段专注家庭局域网内的影视管理与播放，以 Emby Ser
 
 ### 客户端设计预览
 
-[Apple 双端交互规范](docs/Apple双端交互规范.md) · [iPhone V1 交互原型](docs/iPhone-V1.html) · [macOS V3 交互原型与验收清单](docs/macOS-V3/README.md) · [iPhone V1 预览](docs/iPhone-V1-prototype.png)
+[Apple 双端交互规范](docs/Apple双端交互规范.md) · [iPhone V2 交互原型](docs/iPhone-V1.html) · [macOS V3 交互原型与验收清单](docs/macOS-V3/README.md) · [iPhone V2 预览](docs/iPhone-V1-prototype.png)
 
 ### 源码导航
 
