@@ -467,7 +467,7 @@ if __name__ == "__main__":
     parser.add_argument(
         "--check-budget",
         action="store_true",
-        help="Fail above 20% P95 regression or absolute limits",
+        help="Fail above 20%% P95 regression or absolute limits",
     )
     args = parser.parse_args()
     if args.mixed_samples is None:
