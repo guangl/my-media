@@ -1,7 +1,11 @@
 import AVFoundation
 
 extension PlayerModel {
-  var actualSpeed: Double { temporary ? 2 : speed }
+  var actualSpeed: Double {
+    guard temporary else { return speed }
+    let rate = UserDefaults.standard.double(forKey: "holdRate")
+    return (0.5...2).contains(rate) ? rate : 2
+  }
   var policy: BufferPolicy {
     BufferPolicy(
       limitMiB: cap, speed: actualSpeed, bitrate: info?.bitrate ?? 0, throughput: throughput)

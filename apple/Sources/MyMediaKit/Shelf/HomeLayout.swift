@@ -3,11 +3,11 @@ import SwiftUI
 enum HomeSection: String, Codable, CaseIterable {
   case featured = "轮播"
   case continuing = "继续观看"
+  case recent = "最近添加"
   case next = "接下来观看"
   case pinned = "固定片单"
   case today = "今日播出"
   case following = "追番更新"
-  case recent = "最近添加"
   case updated = "最近更新"
   case favorites = "我的收藏"
   case smart = "智能列表"
@@ -33,7 +33,7 @@ struct HomeRow: Identifiable, Codable, Equatable {
     if section == .featured { limit = 5 }
   }
   static let standard = HomeSection.allCases.map { HomeRow($0) }
-  func items(_ data: ShelfData) -> [String] {
+  func items(_ data: ShelfData, expanded: Bool = false) -> [String] {
     let ids: [String]
     switch id {
     case .featured:
@@ -46,7 +46,26 @@ struct HomeRow: Identifiable, Codable, Equatable {
     case .today: ids = data.today
     default: return []
     }
-    return Array(ids.prefix(max(0, limit)))
+    return expanded ? ids : Array(ids.prefix(max(0, limit)))
+  }
+
+  func visible(
+    _ data: ShelfData, clips: [String: Clip], expanded: Bool = false,
+    excluding featuredID: String = ""
+  ) -> [Clip] {
+    let session = clips[featuredID]?.progress.session ?? ""
+    return items(data, expanded: expanded).compactMap { clips[$0] }.filter {
+      guard id == .continuing, !featuredID.isEmpty else { return true }
+      return $0.id != featuredID && (session.isEmpty || session != $0.progress.session)
+    }
+  }
+
+  func startsPlayback(_ clip: Clip) -> Bool {
+    clip.playable && (id == .continuing || id == .next)
+  }
+
+  var exactEpisode: Bool {
+    [.today, .following, .next, .continuing].contains(id)
   }
 }
 
@@ -92,16 +111,18 @@ struct HomeCards: View {
   let row: HomeRow
   let store: ShelfStore
   let items: [Clip]
+  var featuredID: Binding<String> = .constant("")
+  var onDismiss: ((Clip) -> Void)?
   #if os(macOS)
     private let landscape: CGFloat = 254
     private let portrait: CGFloat = 162
   #else
-    private let landscape: CGFloat = 184
-    private let portrait: CGFloat = 118
+    private let landscape: CGFloat = 194
+    private let portrait: CGFloat = 110
   #endif
   var body: some View {
     if row.id == .featured {
-      FeatureBanner(store: store, items: items)
+      FeatureBanner(store: store, items: items, featuredID: featuredID)
     } else if row.grid {
       LazyVGrid(
         columns: [
@@ -122,20 +143,31 @@ struct HomeCards: View {
     ForEach(items, id: \.id) { clip in
       let resume = row.id == .continuing
       NavigationLink {
-        if resume && clip.playable {
-          PlayerScreen(client: store.client, clip: clip, episodes: [clip], mode: "auto")
+        if row.startsPlayback(clip) {
+          DirectPlayback(client: store.client, clip: clip)
         } else {
-          ClipDetail(client: store.client, library: clip.libraryID, clip: clip)
+          ClipDetail(
+            client: store.client, library: clip.libraryID, clip: clip,
+            exactEpisode: row.exactEpisode)
         }
       } label: {
-        HomeTile(item: clip, client: store.client, resume: resume)
-          .frame(
-            width: row.grid ? nil : (resume || !clip.hasPoster ? landscape : posterWidth),
-            alignment: .leading)
+        HomeTile(
+          item: clip, client: store.client, resume: resume,
+          saved: store.data.favorites.contains { $0.kind == "work" && $0.itemID == clip.id }
+        )
+        .frame(
+          width: row.grid ? nil : (resume || !clip.hasPoster ? landscape : posterWidth),
+          alignment: .leading)
       }.buttonStyle(.plain)
         .contextMenu {
           if resume {
-            Button("移出继续观看，保留历史") { Task { await store.change("dismiss", item: clip.id) } }
+            Button("移出继续观看，保留历史") {
+              if let onDismiss {
+                onDismiss(clip)
+              } else {
+                Task { await store.change("dismiss", item: clip.id) }
+              }
+            }
           }
         }
     }
@@ -147,6 +179,7 @@ struct HomeTile: View {
   let item: Clip
   let client: PlaybackClient
   let resume: Bool
+  var saved = false
   var caption: String {
     if resume {
       let remaining = item.progress.duration - item.progress.position
@@ -169,20 +202,77 @@ struct HomeTile: View {
           Thumbnail(client: client, clip: item, width: 480, fill: item.hasPoster)
         }
       }
+      .overlay(alignment: .topLeading) {
+        if saved && !resume {
+          Image(systemName: "heart.fill").foregroundStyle(Cinema.accent)
+            .accessibilityLabel("已收藏").font(.caption).padding(5)
+            .background(.black.opacity(0.7), in: .rect(cornerRadius: 5)).padding(7)
+        }
+      }
+      .overlay(alignment: .topTrailing) {
+        if !resume && !item.shelfQuality.isEmpty { badge(item.shelfQuality) }
+      }
+      .overlay(alignment: .bottomTrailing) {
+        if !item.playable {
+          badge(item.shelfUnavailable)
+        } else if resume {
+          badge(caption)
+        }
+      }
       .overlay(alignment: .bottomLeading) {
-        if resume {
-          Image(systemName: "play.fill").font(.caption).padding(8).background(
-            .black.opacity(0.52), in: Circle()
-          ).padding(12)
-          if let fraction = ClipProgress(item: item).fraction {
-            ProgressView(value: fraction).tint(Cinema.accent).accessibilityLabel("观看进度")
-          }
+        if resume, let fraction = ClipProgress(item: item).fraction {
+          GeometryReader { proxy in
+            Rectangle().fill(Cinema.accent).frame(width: proxy.size.width * fraction)
+          }.frame(height: 4).background(.white.opacity(0.28))
+            .accessibilityLabel("观看进度").accessibilityValue(fraction.formatted(.percent))
         }
       }.clipShape(.rect(cornerRadius: CGFloat(style.radius)))
       Text(item.title.isEmpty ? item.display : item.title).font(.headline).lineLimit(2)
-      if !caption.isEmpty {
-        Text(caption).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+      let subtitle =
+        resume
+        ? [item.episodeLabel, item.shelfTime].filter { !$0.isEmpty }.joined(separator: " · ")
+        : caption
+      if !subtitle.isEmpty {
+        Text(subtitle).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
       }
     }.contentShape(Rectangle())
+  }
+
+  private func badge(_ title: String) -> some View {
+    Text(title).font(.caption.bold()).foregroundStyle(.white)
+      .lineLimit(1).padding(.horizontal, 6).padding(.vertical, 3)
+      .background(.black.opacity(0.72), in: .rect(cornerRadius: 5)).padding(7)
+  }
+}
+
+// Start the selected item without waiting for a long series to finish paging.
+struct DirectPlayback: View {
+  let client: PlaybackClient
+  let clip: Clip
+  var initialMark: VideoMark?
+  @State private var episodes: [Clip] = []
+
+  var body: some View {
+    PlayerScreen(
+      client: client, clip: clip, episodes: episodes.isEmpty ? [clip] : episodes,
+      mode: "auto", initialMark: initialMark
+    )
+    .task(id: clip.id) {
+      guard !clip.series.isEmpty else { return }
+      do {
+        let rows = try await EpisodeSection.load(
+          client: client, library: clip.libraryID, clip: clip
+        ).rows
+        if !Task.isCancelled { episodes = rows }
+      } catch {
+        guard !Task.isCancelled, let mirror = LibraryMirror.shared else { return }
+        if let rows = try? await mirror.episodes(client.address, relativeTo: clip) {
+          episodes = rows.sorted { lhs, rhs in
+            (Int(lhs.season) ?? 0, Int(lhs.episode) ?? 0, lhs.path)
+              < (Int(rhs.season) ?? 0, Int(rhs.episode) ?? 0, rhs.path)
+          }
+        }
+      }
+    }
   }
 }

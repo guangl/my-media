@@ -5,13 +5,7 @@ extension PlayerScreen {
     NavigationStack {
       Form {
         if let info = player.info {
-          Section("定位") {
-            HStack {
-              TextField("秒数或时:分:秒", text: $jump)
-              Button("跳转") {
-                if player.jump(to: jump) { settings = false }
-              }
-            }
+          Section("逐帧查看") {
             HStack {
               Button("上一帧") {
                 player.step(-1)
@@ -22,13 +16,6 @@ extension PlayerScreen {
                 settings = false
               }
             }.buttonStyle(.borderless)
-            ForEach(info.chapters.indices, id: \.self) { index in
-              let chapter = info.chapters[index]
-              Button(clockText(chapter.seconds) + "　" + chapter.title) {
-                player.seek(chapter.seconds)
-                settings = false
-              }
-            }
           }
           bookmarkOptions
           Section("当前播放") {
@@ -59,7 +46,6 @@ extension PlayerScreen {
           PictureControls(settings: $picture, player: player)
           CaptionControls(model: player)
           if player.offline == nil { CaptionJobs(client: client, clip: clip).id(clip.id) }
-          LanguageOptions(preferences: player.trackPreferences) { player.endPreload() }
         }
         preferences
       }.formStyle(.grouped)
@@ -88,9 +74,6 @@ extension PlayerScreen {
         }
         Button("取消定时") { sleep = nil }
       }
-      Stepper("快进与快退 \(skip) 秒", value: $skip, in: 1...120)
-      Stepper("续播回退 \(back) 秒", value: $back, in: 0...120)
-      Stepper("看完 \(percent)% 标记已看", value: $percent, in: 50...100)
       Stepper("缓存目标 \(limit) MiB", value: $limit, in: 32...1024, step: 32)
       if player.engine == "mpv" {
         Picker("缓存策略", selection: $cache) {
@@ -157,7 +140,7 @@ extension PlayerScreen {
     }
   }
 
-  private func trackPicker(_ info: SessionInfo, _ type: String, _ title: String, _ key: String)
+  func trackPicker(_ info: SessionInfo, _ type: String, _ title: String, _ key: String)
     -> some View
   {
     let rows =
@@ -167,7 +150,12 @@ extension PlayerScreen {
       title,
       selection: Binding(
         get: { key == "aid" ? player.audio : player.subtitle },
-        set: { player.selectTrack(key, value: $0) })
+        set: { value in
+          sessionTracks[key] = SessionTrack(
+            key, value: value, info: info, offline: player.offline != nil)
+          player.endPreload()
+          player.track(key, value: value)
+        })
     ) {
       Text(key == "sid" && player.engine == "apple" ? "默认（关闭）" : "自动").tag("auto")
       Text("关闭").tag("no")
@@ -215,7 +203,7 @@ extension PlayerModel {
   }
 }
 
-private struct PlaybackDiagnostics: View {
+struct PlaybackDiagnostics: View {
   let player: PlayerModel
   let info: SessionInfo
   @State private var measurement = ""
@@ -267,5 +255,39 @@ private struct PlaybackDiagnostics: View {
     {
       Text(reason)
     }
+  }
+}
+
+// Match a temporary selection by description or language when the next file reorders its tracks.
+struct SessionTrack {
+  private let value: String
+  private let label: String?
+
+  init(_ kind: String, value: String, info: SessionInfo, offline: Bool) {
+    self.value = value
+    label = Self.tracks(kind, info, offline).first { $0.0 == value }?.1
+  }
+
+  private static func tracks(_ kind: String, _ info: SessionInfo, _ offline: Bool) -> [(
+    String, String
+  )] {
+    let type = kind == "sid" ? "subtitle" : "audio"
+    let rows = info.tracks.filter { $0.hasPrefix(type) } + (kind == "aid" ? info.externalAudio : [])
+    var result = rows.enumerated().map { (String($0.offset + 1), $0.element) }
+    if kind == "sid", !offline {
+      result += info.sidecars.indices.map { (info.sidecarKey($0), info.sidecars[$0]) }
+    }
+    return result
+  }
+
+  func resolve(_ kind: String, info: SessionInfo, offline: Bool, native: Bool) -> String? {
+    if value == "no" || value == "auto" { return value }
+    guard let label else { return nil }
+    let tracks = Self.tracks(kind, info, offline).filter { key, row in
+      kind != "sid" || !native || Int(key) == nil || SubtitleWindow.supports(row)
+    }
+    if let match = tracks.first(where: { $0.1 == label }) { return match.0 }
+    guard let language = TrackPreferences.language(label) else { return nil }
+    return tracks.first { TrackPreferences.language($0.1) == language }?.0
   }
 }

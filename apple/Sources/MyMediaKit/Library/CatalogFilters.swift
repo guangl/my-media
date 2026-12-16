@@ -32,6 +32,12 @@ struct CatalogRules: Codable, Hashable {
     }
   }
 
+  var orderTitle: String {
+    if order == "added_desc" { return "最近添加" }
+    if order == "random" { return "随机" }
+    return Self.fields.first { $0.0 == sortField }?.1 ?? "默认排序"
+  }
+
   var ascending: Bool {
     get { order.hasSuffix("_asc") }
     set {
@@ -61,10 +67,12 @@ struct LibraryLists: Codable, Equatable {
     "MyMedia.filters." + address + "/" + library
   }
 
-  static func read(_ key: String, from storage: UserDefaults = .standard) -> Self {
+  static func read(
+    _ key: String, from storage: UserDefaults = .standard, defaultOrder: String = ""
+  ) -> Self {
     guard let data = storage.data(forKey: key),
       let lists = try? JSONDecoder().decode(Self.self, from: data)
-    else { return Self() }
+    else { return Self(current: CatalogRules(order: defaultOrder)) }
     return lists
   }
 

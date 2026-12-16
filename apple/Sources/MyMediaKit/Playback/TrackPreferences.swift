@@ -8,7 +8,26 @@ struct TrackPreferences {
   init(_ clip: Clip, server: String, defaults: UserDefaults = .standard) {
     self.defaults = defaults
     let identifiers = [server, clip.libraryID, clip.series, clip.detail("year")]
-    scope = clip.series.isEmpty ? nil : identifiers.map { "\($0.utf8.count):\($0)" }.joined()
+    let movie = clip.workKey.isEmpty ? clip.id : clip.workKey
+    let components =
+      clip.series.isEmpty ? [server, clip.libraryID, "film", movie, ""] : identifiers
+    scope =
+      clip.series.isEmpty && movie.isEmpty
+      ? nil : components.map { "\($0.utf8.count):\($0)" }.joined()
+  }
+
+  var rate: Double {
+    let local = scope.map { defaults.double(forKey: "rate." + $0) } ?? 0
+    let global = defaults.double(forKey: "defaultRate")
+    if (0.5...2).contains(local) { return local }
+    return (0.5...2).contains(global) ? global : 1
+  }
+
+  func rule(_ kind: String) -> SkipRule {
+    let key = "skip." + kind
+    let local = scope.flatMap { defaults.string(forKey: key + "." + $0) }
+    return local.flatMap(SkipRule.init) ?? defaults.string(forKey: key).flatMap(SkipRule.init)
+      ?? .first
   }
 
   static func language(_ row: String) -> String? {
@@ -70,7 +89,7 @@ struct TrackPreferences {
     }
     priorities.append(defaults.string(forKey: "language.\(kind)"))
     priorities.append(defaults.string(forKey: "fallback.\(kind)"))
-    let languages = priorities.compactMap { $0 }.filter { $0 != "自动" }
+    let languages = priorities.compactMap { $0 }.filter { !$0.isEmpty && $0 != "自动" }
     let group = kind == "sid" ? (defaults.string(forKey: "captionGroup") ?? "") : ""
     guard !languages.isEmpty || !group.isEmpty else { return nil }
     let matches = rows(kind, info: info, offline: offline).filter { key, row in

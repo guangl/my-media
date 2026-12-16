@@ -151,3 +151,105 @@ extension Mymedia_V1_CatalogItem {
     }.joined(separator: "　")
   }
 }
+
+#if os(iOS)
+  struct PhoneCatalog: View {
+    let client: PlaybackClient
+    let libraries: [Mymedia_V1_Library]
+    @Binding var library: String
+    @Binding var showingAll: Bool
+    @Environment(\.cinemaStyle) private var style
+    @Environment(\.themeStore) private var theme
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+      VStack(spacing: 0) {
+        ScrollView(.horizontal) {
+          HStack(spacing: 4) {
+            if libraries.count > 1 {
+              category("全部", selected: showingAll) { showingAll = true }
+            }
+            ForEach(libraries, id: \.id) { source in
+              category(
+                source.name, selected: libraries.count == 1 || (!showingAll && library == source.id)
+              ) {
+                showingAll = false
+                library = source.id
+              }
+            }
+          }.padding(.horizontal, Cinema.inset)
+        }.scrollIndicators(.hidden)
+        // The global catalog RPC requires a search term. Keep each library's
+        // ordering and pagination independent when browsing without a query.
+        let grouped = showingAll && libraries.count > 1
+        ScrollView {
+          LazyVStack(spacing: 18) {
+            ForEach(libraries.filter { grouped || $0.id == library }, id: \.id) { source in
+              PhoneCatalogSection(client: client, source: source, grouped: grouped)
+            }
+          }
+        }.id(grouped ? "" : library)
+      }
+      .background { Wallpaper() }
+      .toolbar {
+        if let theme {
+          Button {
+            var settings = theme.settings
+            settings.layout = style.layout == "网格" ? "列表" : "网格"
+            theme.save(settings, enabled: theme.enabled)
+          } label: {
+            Label(
+              style.layout == "网格" ? "列表" : "网格",
+              systemImage: style.layout == "网格" ? "list.bullet" : "square.grid.3x3")
+          }
+        }
+      }
+    }
+
+    private func category(_ name: String, selected: Bool, action: @escaping () -> Void) -> some View
+    {
+      Button(action: action) {
+        Text(name).font(.subheadline.bold()).lineLimit(1)
+          .padding(.horizontal, 12).padding(.vertical, 10)
+          .foregroundStyle(selected ? (scheme == .dark ? Color.black : .white) : .primary)
+          .background(selected ? Cinema.tint(scheme) : Color.clear, in: Capsule())
+          .frame(minHeight: 44).contentShape(Rectangle())
+      }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
+    }
+  }
+
+  private struct PhoneCatalogSection: View {
+    let client: PlaybackClient
+    let source: Mymedia_V1_Library
+    let grouped: Bool
+    @State private var lists: LibraryLists
+    @State private var editing = false
+
+    init(client: PlaybackClient, source: Mymedia_V1_Library, grouped: Bool) {
+      self.client = client
+      self.source = source
+      self.grouped = grouped
+      _lists = State(
+        initialValue: LibraryLists.read(
+          LibraryLists.key(client.address, source.id), defaultOrder: "added_desc"))
+    }
+
+    var body: some View {
+      let rules = lists.current
+      let query = CatalogQuery(library: source.id, search: "", filter: rules.state, rules: rules)
+      VStack(spacing: 0) {
+        if grouped {
+          Text(source.name).font(.headline)
+            .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, Cinema.inset)
+        }
+        CatalogBrowser(
+          client: client, kind: source.kind, query: query,
+          smartList: !editing && lists.saved.values.contains(rules),
+          phoneRules: $lists.current, editFilters: { editing = true }
+        ).id(query)
+      }
+      .sheet(isPresented: $editing) { CatalogFilters(lists: $lists) }
+      .onChange(of: lists) { lists.write(LibraryLists.key(client.address, source.id)) }
+    }
+  }
+#endif

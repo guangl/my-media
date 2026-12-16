@@ -148,7 +148,19 @@ extension PlayerScreen {
   }
 
   #if os(macOS)
-    var shortcutEditor: some View {
+    var shortcutEditor: some View { ShortcutSettings() }
+  #endif
+}
+
+#if os(macOS)
+  struct ShortcutSettings: View {
+    @AppStorage("pauseKey") private var pauseKey = " "
+    @AppStorage("previousKey") private var previousKey = "p"
+    @AppStorage("nextKey") private var nextKey = "n"
+    @AppStorage("backKey") private var backKey = "j"
+    @AppStorage("forwardKey") private var forwardKey = "l"
+
+    var body: some View {
       Form {
         shortcut("播放或暂停", key: $pauseKey)
         shortcut("快退", key: $backKey)
@@ -175,5 +187,5 @@ extension PlayerScreen {
         }
       }
     }
-  #endif
-}
+  }
+#endif

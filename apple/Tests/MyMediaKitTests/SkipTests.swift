@@ -193,3 +193,41 @@ private func skipReport() throws -> EpisodeSkips {
   model.skipCurrentMarker()
   #expect(model.current == 55)
 }
+
+@Test @MainActor func workRulesInheritDefaultsAndUndoDoesNotSkipTwice() throws {
+  let suite = UUID().uuidString
+  let storage = try #require(UserDefaults(suiteName: suite))
+  defer { storage.removePersistentDomain(forName: suite) }
+  var clip = Clip()
+  clip.libraryID = "library"
+  clip.series = "星河"
+  let preferences = TrackPreferences(clip, server: "local", defaults: storage)
+  let scope = try #require(preferences.scope)
+  storage.set(1.25, forKey: "defaultRate")
+  #expect(preferences.rate == 1.25)
+  storage.set(1.5, forKey: "rate." + scope)
+  #expect(preferences.rate == 1.5)
+  #expect(TrackPreferences(clip, server: "other", defaults: storage).rate == 1.25)
+  storage.set(0, forKey: "rate." + scope)
+  #expect(preferences.rate == 1.25)
+  var first = SkipState()
+  first.configure(preferences, first: true)
+  first.plan = try skipReport()
+  #expect(first.automaticTarget(at: 11) == nil)
+  #expect(first.active(at: 11)?.kind == "op")
+  storage.set(SkipRule.disabled.rawValue, forKey: "skip.ed." + scope)
+  let model = PlayerModel(client: PlaybackClient(address: "file:///offline"), downloads: nil)
+  model.skips.configure(preferences, first: false)
+  model.skips.plan = first.plan
+  var info = SessionInfo()
+  info.duration = 120
+  model.info = info
+  model.current = 11
+  #expect(model.playbackTarget(ready: true, done: false) == 30)
+  #expect(model.canUndoSkip)
+  model.current = 30
+  model.undoSkip()
+  #expect(!model.canUndoSkip && model.current == 11)
+  #expect(model.playbackTarget(ready: true, done: false) == nil)
+  #expect(model.skips.active(at: 81) == nil)
+}

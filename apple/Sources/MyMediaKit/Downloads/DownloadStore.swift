@@ -20,6 +20,8 @@ final class OfflineCopy {
   var metadata = Data()
   var playback = Data()
   var skipSnapshot: Data?
+  // Server-confirmed alternate file IDs and revisions for this particular cut.
+  var alternateVersions: Data?
   @Attribute(.externalStorage) var poster: Data?
   var clip: Clip? { try? Clip(serializedBytes: metadata) }
   var info: SessionInfo? { try? SessionInfo(serializedBytes: playback) }
@@ -265,6 +267,7 @@ final class DownloadStore {
       row.received = 0
       row.tag = tag
       row.skipSnapshot = nil
+      row.alternateVersions = nil
       row.size = size
       row.position = info.position
       row.duration = info.duration

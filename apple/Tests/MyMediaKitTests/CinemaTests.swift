@@ -209,3 +209,135 @@ import Testing
   other.series = "另外一部"
   #expect(Clip.relatedWorks([clip, next, other, other], excluding: clip).map(\.id) == ["other"])
 }
+
+@Test func homeBannerReflectsRealProgressAndQuality() {
+  var clip = Clip()
+  clip.playable = true
+  clip.episode = "4"
+  clip.technical = "HEVC · 3840 × 2160 · HDR10"
+  #expect(clip.shelfQuality == "4K HDR")
+  #expect(clip.shelfPlayTitle == "播放 第 4 集")
+  clip.progress.position = 1102
+  #expect(clip.shelfPlayTitle == "继续播放 第 4 集 · 18:22")
+  clip.progress.position = 3719
+  #expect(clip.shelfTime == "01:01:59")
+  clip.progress.watched = true
+  #expect(clip.shelfTime.isEmpty)
+  clip.episode = ""
+  clip.technical = "HEVC · 3840.0 秒"
+  #expect(clip.shelfPlayTitle == "播放")
+  #expect(clip.shelfQuality.isEmpty)
+}
+
+@Test func expandedShelfHonorsAvailabilityOrderAndDismissals() {
+  var data = ShelfData()
+  data.following = ["b", "missing", "unavailable", "a"]
+  let first = Clip.with {
+    $0.id = "b"
+    $0.playable = true
+  }
+  let last = Clip.with {
+    $0.id = "a"
+    $0.playable = true
+  }
+  let unavailable = Clip.with { $0.id = "unavailable" }
+  let clips = ["b": first, "a": last, "unavailable": unavailable]
+  var row = HomeRow(.following)
+  row.limit = 1
+  #expect(row.visible(data, clips: clips) == [first])
+  #expect(row.visible(data, clips: clips, expanded: true) == [first, unavailable, last])
+  data.following.removeFirst()
+  #expect(row.visible(data, clips: clips, expanded: true) == [unavailable, last])
+}
+
+@Test func libraryRoutesUseTheirOwnSearchField() {
+  #expect(MediaRoute.library.hasSearchField)
+  #expect(MediaRoute.collection("电影").hasSearchField)
+  #expect(MediaRoute.search.hasSearchField)
+  #expect(!MediaRoute.bookmarks.hasSearchField)
+  #expect(!MediaRoute.home.hasSearchField)
+  #expect(!MediaRoute.smart(library: "电影", name: "高分").hasSearchField)
+}
+
+#if os(macOS)
+  @Test(.enabled(if: ProcessInfo.processInfo.environment["MYMEDIA_UI_PREVIEW_URL"] != nil))
+  @MainActor func previewLibraryNavigation() async throws {
+    let env = ProcessInfo.processInfo.environment
+    let address = try #require(env["MYMEDIA_UI_PREVIEW_URL"])
+    let client = PlaybackClient(address: address)
+    let id = try #require(env["MYMEDIA_UI_PREVIEW_ITEM"])
+    let clip = try #require(try await client.clips([id]).first)
+    let shell = MediaShell(address: address)
+    try await render(
+      shell.environment(\.scenePhase, .active).environment(\.colorScheme, .dark),
+      snapshot: env["MYMEDIA_HOME_PROOF"])
+    try await render(
+      NavigationStack { ClipDetail(client: client, library: clip.libraryID, clip: clip) }
+        .environment(\.colorScheme, .dark).tint(Cinema.accent),
+      snapshot: env["MYMEDIA_DETAIL_PROOF"])
+    try await render(shell.section(.bookmarks))
+    let episodes = try await EpisodeSection.load(
+      client: client, library: clip.libraryID, clip: clip)
+    try await render(
+      QuickEpisodes(client: client, episodes: episodes.rows, current: clip, playing: false) { _ in }
+        .environment(\.colorScheme, .dark).tint(Cinema.accent).background(Cinema.background),
+      snapshot: env["MYMEDIA_QUICK_PROOF"])
+    try await render(
+      ViewingSettings(client: client).environment(\.colorScheme, .dark).tint(Cinema.accent),
+      snapshot: env["MYMEDIA_SETTINGS_PROOF"])
+  }
+#endif
+
+@Test func homeRoutesDistinguishExactEpisodesAndResuming() {
+  var clip = Clip()
+  clip.reason = "等待入库"
+  #expect(clip.shelfPlayTitle == "等待入库")
+  #expect(!HomeRow(.next).startsPlayback(clip))
+  clip.playable = true
+  #expect(HomeRow(.next).startsPlayback(clip))
+  #expect(HomeRow(.continuing).startsPlayback(clip))
+  #expect(!HomeRow(.today).startsPlayback(clip))
+  #expect(HomeRow(.following).exactEpisode)
+  #expect(!HomeRow(.recent).exactEpisode)
+  var data = ShelfData()
+  data.continuing = ["a", "b", "c"]
+  clip.id = "a"
+  clip.progress.session = "shared"
+  var copy = clip
+  copy.id = "b"
+  var other = clip
+  other.id = "c"
+  other.progress.session = "another"
+  let clips = ["a": clip, "b": copy, "c": other]
+  let row = HomeRow(.continuing)
+  #expect(row.visible(data, clips: clips, excluding: "a") == [other])
+  #expect(row.visible(data, clips: clips, excluding: "") == [clip, copy, other])
+}
+
+@Test @MainActor func castStripLabelsUseVerifiedRoles() async throws {
+  var item = Clip()
+  item.provider = "tmdb"
+  item.fields = [
+    .with {
+      $0.key = "actors"
+      $0.value = "陈舟"
+    },
+    .with {
+      $0.key = "characters"
+      $0.value = "林遥"
+    },
+    .with {
+      $0.key = "_credits"
+      $0.value = #"[{"id":"42","name":"陈舟","role":"actors","character":"林遥"}]"#
+    },
+  ]
+  let person = try #require(Favorite.people(item).first)
+  #expect(person.castInitial == "陈")
+  #expect(person.castRole(item) == "饰 林遥")
+  #if os(macOS)
+    let store = ShelfStore(client: PlaybackClient(address: "file:///cast-fixture"))
+    try await render(NavigationStack { CastStrip(store: store, item: item) })
+  #endif
+  item.locked = ["characters"]
+  #expect(person.castRole(item) == "演员")
+}

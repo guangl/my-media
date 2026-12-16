@@ -11,6 +11,11 @@ public struct ShelfHome: View {
   @Environment(\.themeStore) private var theme
   @State private var styling = false
   @State private var settings = false
+  @State private var history = false
+  @State private var downloads = false
+  @State private var featuredID = ""
+  @State private var dismissedID: String?
+  @AppStorage private var savedRows: Data?
   @State private var connection = false
   @State private var playlists = false
   @State private var refresh = 0
@@ -31,6 +36,7 @@ public struct ShelfHome: View {
   ) {
     self.store = store
     layoutKey = "MyMedia.home." + store.client.address
+    _savedRows = AppStorage(layoutKey)
     let bytes = UserDefaults.standard.data(forKey: layoutKey) ?? Data()
     _rows = State(initialValue: rows ?? HomeRow.restore(bytes))
     _libraries = State(initialValue: libraries)
@@ -68,32 +74,90 @@ public struct ShelfHome: View {
             if hasContent(row) {
               VStack(alignment: .leading, spacing: 14) {
                 if row.id != .featured {
-                  Text(row.title.isEmpty ? row.id.rawValue : row.title).font(.title2.bold())
+                  HStack {
+                    Text(row.title.isEmpty ? row.id.rawValue : row.title).font(.title2.bold())
+                    Spacer()
+                    if !row.items(store.data).isEmpty {
+                      NavigationLink {
+                        ExpandedShelf(row: row, store: store, clips: clips)
+                      } label: {
+                        HStack(spacing: 4) {
+                          Text("查看全部")
+                          Image(systemName: "chevron.right")
+                        }.font(.subheadline).foregroundStyle(.secondary)
+                      }.buttonStyle(.plain)
+                    }
+                  }
                 }
                 content(row)
-              }.padding(.horizontal, row.id == .featured ? 0 : Cinema.inset)
+              }
+              #if os(macOS)
+                .padding(.horizontal, Cinema.inset)
+              #else
+                .padding(.horizontal, row.id == .featured ? 0 : Cinema.inset)
+              #endif
             }
           }
+          #if os(iOS)
+            Button("编辑首页栏目", systemImage: "slider.horizontal.3") { settings = true }
+              .frame(maxWidth: .infinity).padding()
+          #endif
           if !loading && !rows.contains(where: { $0.enabled && hasContent($0) }) {
             ContentUnavailableView(
               "暂无首页内容", systemImage: "film.stack", description: Text("请检查媒体库和首页显示设置。"))
           }
         }.padding(.bottom, 36)
       }.background { Wallpaper() }
+        #if os(macOS)
+          .navigationTitle("首页")
+        #else
+          .navigationBarTitleDisplayMode(.inline)
+        #endif
         .toolbar {
           #if os(iOS)
-            ToolbarItem(placement: .topBarLeading) { MediaBrand() }
-          #endif
-          ToolbarItem {
-            Menu("首页选项", systemImage: "slider.horizontal.3") {
-              Button("刷新", systemImage: "arrow.clockwise") { refresh += 1 }
-              Button("播放列表", systemImage: "list.bullet.rectangle") { playlists = true }
-              Button("外观与主题", systemImage: "paintpalette") { styling = true }
-              Button("设置首页", systemImage: "slider.horizontal.3") { settings = true }
-              Button("连接与扫描", systemImage: "server.rack") { connection = true }
+            ToolbarItem(placement: .topBarLeading) {
+              Text("MyMedia").font(.title2.bold())
             }
+            ToolbarItem(placement: .topBarTrailing) {
+              Button("下载", systemImage: "arrow.down.circle") { downloads = true }
+            }
+            ToolbarItem(placement: .topBarTrailing) {
+              Button("观看历史", systemImage: "clock.arrow.circlepath") { history = true }
+            }
+          #endif
+          #if os(macOS)
+            ToolbarItem {
+              Menu("首页选项", systemImage: "slider.horizontal.3") {
+                Button("刷新", systemImage: "arrow.clockwise") { refresh += 1 }
+                Button("播放列表", systemImage: "list.bullet.rectangle") { playlists = true }
+                Button("外观与主题", systemImage: "paintpalette") { styling = true }
+                Button("设置首页", systemImage: "slider.horizontal.3") { settings = true }
+                Button("连接与扫描", systemImage: "server.rack") { connection = true }
+              }
+            }
+          #endif
+        }
+        .safeAreaInset(edge: .bottom) {
+          if let dismissedID {
+            HStack {
+              Text("已移出继续观看，历史记录已保留")
+              Button("撤销") { self.dismissedID = nil }
+            }.padding().background(.regularMaterial, in: Capsule())
+              .task(id: dismissedID) {
+                do { try await Task.sleep(for: .seconds(5)) } catch { return }
+                commitDismissal()
+              }
           }
         }
+        .onDisappear { commitDismissal() }
+        .sheet(isPresented: $downloads) {
+          if let store = DownloadStore.shared {
+            DownloadsView(client: client, store: store)
+          } else {
+            Text("无法打开下载目录")
+          }
+        }
+        .sheet(isPresented: $history) { HistoryView(client: client) }
         .sheet(isPresented: $styling) { if let theme { ThemeEditor(store: theme) } }
         .sheet(isPresented: $connection) {
           NavigationStack {
@@ -112,7 +176,15 @@ public struct ShelfHome: View {
           content: { PlaylistLibrary(store: store) }
         )
         .onChange(of: rows) {
-          UserDefaults.standard.set(try? JSONEncoder().encode(rows), forKey: layoutKey)
+          savedRows = try? JSONEncoder().encode(rows)
+          if !rows.contains(where: { $0.enabled && $0.id == .featured }) { featuredID = "" }
+        }
+        .onChange(of: savedRows) {
+          let restored = HomeRow.restore(savedRows ?? Data())
+          if restored != rows {
+            rows = restored
+            refresh += 1
+          }
         }
         .task(id: [String(refresh), String(phase == .active)]) {
           while phase == .active && !Task.isCancelled {
@@ -135,6 +207,18 @@ public struct ShelfHome: View {
     }
   }
 
+  private func visibleItems(_ row: HomeRow) -> [Clip] {
+    row.visible(store.data, clips: clips, excluding: featuredID).filter {
+      row.id != .continuing || $0.id != dismissedID
+    }
+  }
+
+  private func commitDismissal() {
+    guard let id = dismissedID else { return }
+    dismissedID = nil
+    Task { await store.change("dismiss", item: id) }
+  }
+
   private func hasContent(_ row: HomeRow) -> Bool {
     switch row.id {
     case .pinned: return store.data.playlists.contains(where: { $0.pinned })
@@ -144,7 +228,7 @@ public struct ShelfHome: View {
         !LibraryLists.read(LibraryLists.key(client.address, $0.id)).saved.isEmpty
       }
     case .libraries: return !libraries.isEmpty
-    default: return row.items(store.data).contains { clips[$0] != nil }
+    default: return !visibleItems(row).isEmpty
     }
   }
 
@@ -179,10 +263,15 @@ public struct ShelfHome: View {
         }
       }
     default:
-      let items = row.items(store.data).compactMap { clips[$0] }.filter {
-        ![.today, .following, .next].contains(row.id) || $0.playable
+      let items = visibleItems(row)
+      if !items.isEmpty {
+        HomeCards(
+          row: row, store: store, items: items, featuredID: $featuredID,
+          onDismiss: { clip in
+            commitDismissal()
+            dismissedID = clip.id
+          })
       }
-      if !items.isEmpty { HomeCards(row: row, store: store, items: items) }
     }
   }
 
@@ -210,7 +299,11 @@ public struct ShelfHome: View {
   }
 
   private func reload() async {
-    guard !loading else { return }
+    // A new SwiftUI task can arrive before the cancelled request has unwound.
+    while loading {
+      do { try await Task.sleep(for: .milliseconds(50)) } catch { return }
+    }
+    guard !Task.isCancelled else { return }
     loading = true
     defer { loading = false }
     await store.sync(home: true)
@@ -231,6 +324,37 @@ public struct ShelfHome: View {
     }
     let page = await store.available(Array(ids))
     if !Task.isCancelled { clips = Dictionary(uniqueKeysWithValues: page.map { ($0.id, $0) }) }
+  }
+}
+
+private struct ExpandedShelf: View {
+  let row: HomeRow
+  let store: ShelfStore
+  @State var clips: [String: Clip]
+  @State private var loading = true
+
+  private var grid: HomeRow {
+    var value = row
+    value.grid = true
+    return value
+  }
+
+  var body: some View {
+    ScrollView {
+      let items = row.visible(store.data, clips: clips, expanded: true)
+      HomeCards(row: grid, store: store, items: items).padding(Cinema.inset)
+      if loading {
+        ProgressView()
+      } else if items.isEmpty {
+        ContentUnavailableView("暂无可用内容", systemImage: "film.stack")
+      }
+    }
+    .navigationTitle(row.title.isEmpty ? row.id.rawValue : row.title)
+    .task {
+      let missing = row.items(store.data, expanded: true).filter { clips[$0] == nil }
+      for clip in await store.available(missing) { clips[clip.id] = clip }
+      loading = false
+    }
   }
 }
 

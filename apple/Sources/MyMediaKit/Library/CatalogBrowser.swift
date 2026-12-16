@@ -74,6 +74,16 @@ struct CatalogBrowser: View {
   let kind: String
   let query: CatalogQuery
   var smartList = false
+  var phoneRules: Binding<CatalogRules>?
+  var editFilters: (() -> Void)?
+  private var embedded: Bool { phoneRules != nil }
+  private var spacing: CGFloat { CGFloat(embedded && style.spacing == 16 ? 10 : style.spacing) }
+  private var columns: [GridItem] {
+    if embedded && grid && layout.count == 0 && layout.width == 0 && style.posterWidth == nil {
+      return Array(repeating: GridItem(.flexible(), spacing: spacing, alignment: .top), count: 3)
+    }
+    return layout.columns(grid: grid, spacing: spacing, themeWidth: style.posterWidth)
+  }
   @Environment(\.scenePhase) private var scenePhase
   @Environment(\.cinemaStyle) private var style
   @Environment(\.themeStore) private var theme
@@ -114,23 +124,27 @@ struct CatalogBrowser: View {
         if let sets, !sets.visible.isEmpty {
           MovieSetMenu(client: client, sets: sets, key: mergeKey, override: $mergeSets)
         }
-        if !query.allLibraries {
-          Button("本库海报墙", systemImage: "slider.horizontal.3") { editingLayout = true }
-            .labelStyle(.iconOnly)
-        }
-        Menu("显示布局", systemImage: grid ? "square.grid.2x2" : "list.bullet") {
-          ForEach(["网格", "列表", "详情"], id: \.self) { value in
-            Button(value) {
-              if let theme {
-                var settings = theme.settings
-                settings.layout = value
-                theme.save(settings, enabled: theme.enabled)
+        if let phoneRules {
+          sortMenu(phoneRules)
+          Menu("显示与筛选", systemImage: "slider.horizontal.3") {
+            Button("筛选与智能列表") { editFilters?() }
+            Picker("状态", selection: phoneRules.state) {
+              Text("全部状态").tag("")
+              if ["music", "novel", "comic"].contains(kind) {
+                Text("已索引").tag("indexed")
               } else {
-                overrideLayout = value
+                Text("已匹配").tag("ready")
+                Text("待核对").tag("review")
               }
+              Text("暂不可用").tag("offline")
+              Text("缺失").tag("missing")
+              Text("异常").tag("error")
             }
-          }
-        }.labelStyle(.iconOnly)
+            options
+          }.labelStyle(.iconOnly)
+        } else {
+          options
+        }
       }.padding(.horizontal).buttonStyle(.borderless).frame(minHeight: 44)
       if !loading && !failed && pages.literalSearch {
         Text("当前仅按原文匹配。可缩小搜索范围，或稍后再试拼音搜索。")
@@ -148,58 +162,14 @@ struct CatalogBrowser: View {
           "暂无匹配条目", systemImage: "film.stack",
           description: Text("请检查扫描结果，或更换搜索词和状态。"))
       } else {
-        ScrollView {
-          let profiles = Favorite.matches(query.search, group: query.group, clips: pages.items)
-          if !profiles.isEmpty {
-            ScrollView(.horizontal) {
-              HStack {
-                ForEach(profiles, id: \.self) { person in
-                  NavigationLink {
-                    CreditProfile(store: ShelfStore.shared(client), person: person)
-                  } label: {
-                    Label(
-                      person.displayName,
-                      systemImage: person.kind == "person" ? "person.crop.circle" : "theatermasks")
-                  }.buttonStyle(.bordered)
-                }
-              }.padding(.horizontal)
-            }
-          }
-          if wall.count == 0, let sets {
-            NavigationLink("本页影片已并入其他页的合集，查看全部合集") {
-              MovieSetDirectory(client: client, groups: sets.visible)
-            }.padding()
-          }
-          LazyVGrid(
-            columns: layout.columns(
-              grid: grid, spacing: CGFloat(style.spacing), themeWidth: style.posterWidth),
-            spacing: CGFloat(style.spacing)
-          ) {
-            ForEach(wall.groups) { group in
-              NavigationLink {
-                MovieSetView(client: client, group: group)
-              } label: {
-                MovieSetCard(group: group, grid: grid)
-              }.buttonStyle(.plain)
-            }
-            ForEach(wall.clips, id: \.id) { clip in
-              NavigationLink {
-                let source = clip.libraryID.isEmpty ? query.library : clip.libraryID
-                let type = clip.libraryKind.isEmpty ? kind : clip.libraryKind
-                if ["music", "novel", "comic"].contains(type) {
-                  LocalIndex(client: client, library: source, item: clip, kind: type)
-                } else {
-                  ClipDetail(client: client, library: source, clip: clip)
-                }
-              } label: {
-                card(clip)
-              }.buttonStyle(.plain)
-            }
-          }.padding()
-        }.id(pages.cursor)
+        if embedded {
+          results(wall)
+        } else {
+          ScrollView { results(wall) }.id(pages.cursor)
+        }
       }
     }
-    .background { Wallpaper() }
+    .background { if !embedded { Wallpaper() } }
     .sheet(isPresented: $editingLayout) { PosterSettings(layout: $layout) }
     .onAppear {
       if !query.allLibraries { layout = PosterLayout.read(layoutKey) }
@@ -251,6 +221,97 @@ struct CatalogBrowser: View {
     }
   }
 
+  private func sortMenu(_ rules: Binding<CatalogRules>) -> some View {
+    Menu {
+      Picker("排序", selection: rules.sortField) {
+        Text("默认").tag("")
+        ForEach(CatalogRules.fields, id: \.0) { key, title in
+          Text(title).tag(key)
+        }
+        Text("随机").tag("random")
+      }
+      if !query.rules.order.isEmpty && query.rules.order != "random" {
+        Picker("顺序", selection: rules.ascending) {
+          Text("升序").tag(true)
+          Text("降序").tag(false)
+        }.pickerStyle(.inline)
+      }
+    } label: {
+      Label(query.rules.orderTitle, systemImage: query.rules.ascending ? "arrow.up" : "arrow.down")
+        .font(.subheadline.weight(.medium)).foregroundStyle(.primary)
+    }
+  }
+
+  @ViewBuilder private var options: some View {
+    if !query.allLibraries {
+      Button("本库海报墙", systemImage: "slider.horizontal.3") { editingLayout = true }
+        .labelStyle(.iconOnly)
+    }
+    Menu("显示布局", systemImage: grid ? "square.grid.2x2" : "list.bullet") {
+      ForEach(["网格", "列表", "详情"], id: \.self) { value in
+        Button(value) {
+          if let theme {
+            var settings = theme.settings
+            settings.layout = value
+            theme.save(settings, enabled: theme.enabled)
+          } else {
+            overrideLayout = value
+          }
+        }
+      }
+    }.labelStyle(.iconOnly)
+  }
+
+  @ViewBuilder private func results(_ wall: MovieSets.Wall) -> some View {
+    let profiles = Favorite.matches(query.search, group: query.group, clips: pages.items)
+    if !profiles.isEmpty {
+      ScrollView(.horizontal) {
+        HStack {
+          ForEach(profiles, id: \.self) { person in
+            NavigationLink {
+              CreditProfile(store: ShelfStore.shared(client), person: person)
+            } label: {
+              Label(
+                person.displayName,
+                systemImage: person.kind == "person" ? "person.crop.circle" : "theatermasks")
+            }.buttonStyle(.bordered)
+          }
+        }.padding(.horizontal)
+      }
+    }
+    if wall.count == 0, let sets {
+      NavigationLink("本页影片已并入其他页的合集，查看全部合集") {
+        MovieSetDirectory(client: client, groups: sets.visible)
+      }.padding()
+    }
+    LazyVGrid(
+      columns: columns,
+      spacing: CGFloat(style.spacing)
+    ) {
+      ForEach(wall.groups) { group in
+        NavigationLink {
+          MovieSetView(client: client, group: group)
+        } label: {
+          MovieSetCard(group: group, grid: grid)
+        }.buttonStyle(.plain)
+      }
+      ForEach(wall.clips, id: \.id) { clip in
+        NavigationLink {
+          let source = clip.libraryID.isEmpty ? query.library : clip.libraryID
+          let type = clip.libraryKind.isEmpty ? kind : clip.libraryKind
+          if ["music", "novel", "comic"].contains(type) {
+            LocalIndex(client: client, library: source, item: clip, kind: type)
+          } else {
+            ClipDetail(
+              client: client, library: source, clip: clip, exactEpisode: query.group == "episode")
+          }
+        } label: {
+          card(clip)
+        }.buttonStyle(.plain)
+      }
+    }.padding(.horizontal, embedded ? Cinema.inset : 16).padding(.vertical, embedded ? 0 : 16)
+  }
+
   private func move(back: Bool) {
     pages.move(back: back)
     loading = true
@@ -261,8 +322,8 @@ struct CatalogBrowser: View {
       grid ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout(spacing: 14))
     return stack {
       if grid && layout.above { caption(clip) }
-      Thumbnail(client: client, clip: clip, width: grid ? 480 : 240)
-        .aspectRatio(clip.hasPoster ? 2 / 3 : 16 / 9, contentMode: .fit)
+      Thumbnail(client: client, clip: clip, width: grid ? 480 : 240, fill: embedded && grid)
+        .aspectRatio((clip.hasPoster || (embedded && grid)) ? 2 / 3 : 16 / 9, contentMode: .fit)
         .frame(width: grid ? nil : (clip.hasPoster ? 64 : 112)).clipShape(
           .rect(cornerRadius: CGFloat(style.radius)))
       if !grid || !layout.above { caption(clip) }
@@ -290,7 +351,8 @@ struct CatalogBrowser: View {
       quality(clip)
       if layout.fields.contains(.title) {
         Text(query.group == "work" && !clip.series.isEmpty ? clip.series : clip.display)
-          .font(.headline).lineLimit(2)
+          .font(embedded && grid ? .subheadline.bold() : .headline).lineLimit(
+            embedded && grid ? 1 : 2)
       }
       if mode == "详情" {
         Text(clip.summary).lineLimit(4)
@@ -301,9 +363,11 @@ struct CatalogBrowser: View {
       }
       let details = clip.matchDetails(query.group)
       if !details.isEmpty { Text(details).font(.caption).lineLimit(3) }
-      let extras = layout.details(clip)
+      let extras = [layout.details(clip), embedded ? clip.libraryName : ""].filter { !$0.isEmpty }
+        .joined(separator: " · ")
       if !extras.isEmpty {
-        Text(extras).font(.subheadline).foregroundStyle(.secondary).lineLimit(3)
+        Text(extras).font(embedded ? .caption : .subheadline).foregroundStyle(.secondary).lineLimit(
+          embedded && grid ? 1 : 3)
       }
       if layout.fields.contains(.progress) && (clip.progress.position > 0 || clip.progress.watched)
         && !["music", "novel", "comic"].contains(clip.libraryKind)

@@ -2,8 +2,10 @@ import SwiftUI
 
 struct BookmarkLibrary: View {
   let client: PlaybackClient
+  var embedded = false
   @Environment(\.dismiss) private var dismiss
   @State private var discardID = ""
+  @State private var editing: VideoMark?
   @State private var store = BookmarkStore()
 
   var body: some View {
@@ -44,22 +46,24 @@ struct BookmarkLibrary: View {
           }
         }
         ForEach(store.rows, id: \.id) { mark in
-          NavigationLink {
-            VStack {
-              NavigationLink("从书签播放") {
-                PlayerScreen(
-                  client: client, clip: clip(mark), episodes: [], mode: "auto", initialMark: mark)
+          HStack {
+            NavigationLink {
+              RecordedPlayback(client: client, mark: mark)
+            } label: {
+              VStack(alignment: .leading, spacing: 4) {
+                Text(mark.title).font(.headline)
+                Text(
+                  [mark.name, historyTime(mark.start)].filter { !$0.isEmpty }.joined(
+                    separator: " · "))
+                if !mark.note.isEmpty { Text(mark.note).foregroundStyle(.secondary) }
               }
-              BookmarkEditor(mark: mark, client: client, item: "", store: store)
             }
-          } label: {
-            VStack(alignment: .leading, spacing: 4) {
-              Text(mark.title).font(.headline)
-              Text(
-                mark.name.isEmpty
-                  ? clockText(mark.start) : mark.name + " · " + clockText(mark.start))
-              if !mark.note.isEmpty { Text(mark.note).foregroundStyle(.secondary) }
-            }
+            Button {
+              editing = mark
+            } label: {
+              Label("编辑书签", systemImage: "pencil").labelStyle(.iconOnly).frame(
+                width: 44, height: 44)
+            }.buttonStyle(.borderless)
           }
         }
         if !store.next.isEmpty {
@@ -84,19 +88,15 @@ struct BookmarkLibrary: View {
           Task { await store.load(client) }
         }
       }
-      .navigationTitle("所有书签")
+      .navigationDestination(item: $editing) { mark in
+        BookmarkEditor(mark: mark, client: client, item: "", store: store)
+      }
+      .navigationTitle("我的书签")
       .toolbar {
         Button("刷新", systemImage: "arrow.clockwise") { Task { await store.load(client) } }
-        Button("完成") { dismiss() }
+        if !embedded { Button("完成") { dismiss() } }
       }
-      .task { await store.load(client) }
+      .task { if store.rows.isEmpty { await store.load(client) } }
     }.frame(minWidth: 300, minHeight: 360)
-  }
-
-  private func clip(_ mark: VideoMark) -> Clip {
-    var item = Clip()
-    item.id = mark.itemID
-    item.title = mark.title
-    return item
   }
 }

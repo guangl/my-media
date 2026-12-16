@@ -348,3 +348,32 @@ import Testing
         client: PlaybackClient(address: "file:///offline"), kind: "series", query: query))
   }
 #endif
+
+@Test func phoneCatalogUsesRecentOrderOnlyForNewLibraries() throws {
+  let domain = UUID().uuidString
+  let storage = try #require(UserDefaults(suiteName: domain))
+  defer { storage.removePersistentDomain(forName: domain) }
+  let key = LibraryLists.key("http://localhost", "series")
+  var lists = LibraryLists.read(key, from: storage, defaultOrder: "added_desc")
+  #expect(lists.current.orderTitle == "最近添加")
+  #expect(LibraryLists.read(key, from: storage).current.order == "")
+  lists.current.sortField = "last_watch"
+  lists.current.ascending = true
+  lists.write(key, to: storage)
+  let restored = LibraryLists.read(key, from: storage, defaultOrder: "added_desc")
+  #expect(restored.current.orderTitle == "上次观看")
+  let query = CatalogQuery(library: "series", search: "", filter: "", rules: restored.current)
+  #expect(query.request(after: "").sort == "last_watch_asc")
+}
+
+@Test func personalLibraryKeepsLatestSessionPerItem() {
+  let rows = ["a", "", "b", "a", "c", "d"].enumerated().map { index, id in
+    var row = Mymedia_V1_Viewing()
+    row.itemID = id
+    row.session = String(index)
+    return row
+  }
+  #expect(recentRecords(rows).map(\.session) == ["0", "2", "4"])
+  #expect(historyTime(754) == "12:34")
+  #expect(historyTime(3601) == "01:00:01")
+}

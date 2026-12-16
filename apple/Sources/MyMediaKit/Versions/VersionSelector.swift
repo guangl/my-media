@@ -72,6 +72,7 @@ struct VersionSelector: View {
   let library: String
   let clip: Clip
   @Binding var selected: Clip?
+  var onManual: ((Clip) -> Void)? = nil
   @AppStorage("versionRate") private var rate = -1
   @State private var automaticLimit: Int?
   @State private var report: Versions?
@@ -102,7 +103,7 @@ struct VersionSelector: View {
               if file.id == clip.id { Text("当前") }
               if file.id == report.recommended { Text("推荐") }
               if file.id == report.preferred { Text("本机首选") }
-              Button("切换") { Task { await select(file.id) } }.disabled(
+              Button("切换") { Task { await select(file.id, manual: true) } }.disabled(
                 !file.playable || file.id == clip.id)
               let preferred = file.id == report.preferred
               Button(preferred ? "取消首选" : "设为首选") {
@@ -141,16 +142,22 @@ struct VersionSelector: View {
       }
       try Task.checkCancellation()
       report = value
-      if selected == nil, let id = value.recommended, id != anchor { await select(id) }
+      if selected == nil {
+        let local = value.versions.first {
+          DownloadStore.shared?.isDownloaded(client.address, item: $0.id) == true
+        }
+        if let id = local?.id ?? value.recommended, id != anchor { await select(id) }
+      }
     } catch { failed = !Task.isCancelled }
   }
 
-  private func select(_ id: String) async {
+  private func select(_ id: String, manual: Bool = false) async {
     busy = true
     defer { busy = false }
     if let item = try? await client.clips([id]).first, !Task.isCancelled, item.id == id,
       item.playable
     {
+      if manual { onManual?(item) }
       selected = item
     } else if !Task.isCancelled {
       failed = true

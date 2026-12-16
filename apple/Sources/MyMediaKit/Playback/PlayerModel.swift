@@ -13,6 +13,8 @@ final class PlayerModel {
   let marks = BookmarkStore()
   var loop = SegmentLoop()
   var skips = SkipState()
+  var undoPosition: Double?
+  var undoExpiry: Task<Void, Never>?
   var skipTask: Task<Void, Never>?
   let native = AVPlayer()
   var mpv: MPV?
@@ -93,6 +95,7 @@ final class PlayerModel {
     clipID = clip.id
     let preferences = TrackPreferences(clip, server: client.address)
     trackPreferences = preferences
+    skips.configure(preferences, first: Int(clip.episode) == 1)
     let software = UserDefaults.standard.bool(forKey: "forceSoftwareDecode")
     let localCopy =
       (try? downloads?.lookup(client.address, item: clip.id)).flatMap { downloads?.localFile($0) }
@@ -129,7 +132,7 @@ final class PlayerModel {
 extension PlayerModel {
   private func begin(_ result: SessionInfo, fromStart: Bool) throws {
     info = result
-    speed = result.speed
+    speed = trackPreferences?.rate ?? result.speed
     audio = result.audio.isEmpty ? "auto" : result.audio
     subtitle = result.selectedSubtitle()
     current = Self.startPosition(
@@ -209,7 +212,10 @@ extension PlayerModel {
 
   func seek(_ value: Double, fromMarker: Bool = false) {
     retries = PlaybackRetries()
-    if !fromMarker { skips.userSeek(value) }
+    if !fromMarker {
+      undoPosition = nil
+      skips.userSeek(value)
+    }
     move(to: value, interactive: !fromMarker)
   }
 
@@ -239,7 +245,7 @@ extension PlayerModel {
     req.audio = info.savedAudio(audio)
     if importedCaptions == nil { req.subtitle = subtitle }
     let percent = UserDefaults.standard.integer(forKey: "completePercent")
-    req.watched = ended || current / info.duration * 100 >= Double(percent == 0 ? 95 : percent)
+    req.watched = ended || current / info.duration * 100 >= Double(percent == 0 ? 90 : percent)
     offline?.checkpoint(&req)
     ProgressJournal.shared.record(req, for: client.address)
     lastSample = ContinuousClock.now

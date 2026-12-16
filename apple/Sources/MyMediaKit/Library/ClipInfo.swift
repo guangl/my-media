@@ -79,40 +79,187 @@ struct EpisodeSection: Identifiable {
   }
 }
 
-struct EpisodePicker: View {
+extension EpisodeSection {
+  var title: String {
+    if id.isEmpty { return "选集" }
+    return Int(id) == 0 ? "特别篇" : "第 " + id + " 季"
+  }
+
+  // Keep the full version list for downloads and playback. Only collapse the visible rows.
+  func representatives(currentID: String) -> [Clip] {
+    var indices = [String: Int]()
+    var rows = [Clip]()
+    for item in items {
+      guard !item.episode.isEmpty else {
+        rows.append(item)
+        continue
+      }
+      if let index = indices[item.episode] {
+        let previous = rows[index]
+        if item.id == currentID
+          || (previous.id != currentID && !previous.playable && item.playable)
+        {
+          rows[index] = item
+        }
+      } else {
+        indices[item.episode] = rows.count
+        rows.append(item)
+      }
+    }
+    return rows
+  }
+}
+
+struct EpisodePicker<Controls: View>: View {
   let client: PlaybackClient
   let episodes: [Clip]
-  let currentID: String
+  let current: Clip
   @Binding var selected: Clip?
+  let resume: Clip?
+  @ViewBuilder let controls: () -> Controls
+  @State private var quick = false
+  @State private var centered: String?
+  #if os(macOS)
+    @FocusState private var focus: String?
+    @State private var width: CGFloat = 200
+  #else
+    @State private var width: CGFloat = 154
+  #endif
 
   var body: some View {
-    ForEach(EpisodeSection.group(episodes)) { season in
-      Section(season.id.isEmpty ? "选集与版本" : "第 " + season.id + " 季") {
-        ForEach(season.items, id: \.id) { row in
-          Button {
-            selected = row
-          } label: {
-            HStack {
-              Image(systemName: currentID == row.id ? "checkmark.circle.fill" : "circle")
-              if !row.thumbnail.isEmpty {
-                Thumbnail(client: client, clip: row, width: 240)
-                  .frame(width: 84, height: 54).clipShape(.rect(cornerRadius: 5))
-              }
-              VStack(alignment: .leading, spacing: 4) {
-                if !row.episodeLabel.isEmpty { Text(row.episodeLabel).bold() }
-                Text(URL(fileURLWithPath: row.path).lastPathComponent).font(.caption)
-                  .lineLimit(2)
-                ClipProgress(item: row)
-                let summary = row.detail("episodeSummary")
-                if !summary.isEmpty {
-                  Text(summary).font(.caption).foregroundStyle(.secondary).lineLimit(3)
+    let groups = EpisodeSection.group(episodes)
+    if let season = groups.first(where: { $0.id == current.season }) ?? groups.first {
+      let rows = season.representatives(currentID: current.id)
+      VStack(alignment: .leading, spacing: 14) {
+        HStack {
+          if groups.count > 1 {
+            Menu(season.title) {
+              ForEach(groups) { group in
+                Button(group.title) {
+                  selected = group.id == resume?.season ? resume : group.items.first
                 }
               }
+            }.fixedSize()
+          } else {
+            Text(season.title).font(.headline)
+          }
+          Text("共 \(rows.count) 集").font(.subheadline).foregroundStyle(.secondary)
+          Spacer()
+          if !current.episode.isEmpty {
+            Button("快速选集") { quick = true }
+          }
+          #if os(macOS)
+            Button("上一页", systemImage: "chevron.left") { move(-4, rows: rows) }
+              .labelStyle(.iconOnly)
+            Button("下一页", systemImage: "chevron.right") { move(4, rows: rows) }
+              .labelStyle(.iconOnly)
+            controls()
+          #endif
+        }
+        ScrollView(.horizontal, showsIndicators: false) {
+          LazyHStack(alignment: .top, spacing: 12) {
+            ForEach(rows, id: \.id) { row in
+              episodeButton(row)
+                #if os(macOS)
+                  .focused($focus, equals: row.id)
+                  .onKeyPress(.leftArrow) {
+                    move(-1, rows: rows, from: row.id)
+                    return .handled
+                  }
+                  .onKeyPress(.rightArrow) {
+                    move(1, rows: rows, from: row.id)
+                    return .handled
+                  }
+                #endif
+                .id(row.id)
             }
-          }.disabled(!row.playable)
+          }.scrollTargetLayout().padding(4)
+        }
+        .onGeometryChange(for: CGFloat.self) {
+          $0.size.width
+        } action: { space in
+          #if os(macOS)
+            width = max(140, (space - 56) / 5)
+          #else
+            width = max(120, space / 2.18 - 12)
+          #endif
+        }
+        .scrollPosition(id: $centered, anchor: .center)
+        .onChange(of: current.id, initial: true) { centered = current.id }
+        if let resume, resume.id != current.id {
+          Button("回到续播集", systemImage: "arrow.uturn.backward") { selected = resume }
+        }
+      }
+      .sheet(isPresented: $quick) {
+        QuickEpisodes(
+          client: client, episodes: episodes, current: current, playing: false, resume: resume
+        ) {
+          selected = $0
         }
       }
     }
+  }
+
+  #if os(macOS)
+    private func move(_ offset: Int, rows: [Clip], from: String? = nil) {
+      guard let index = rows.firstIndex(where: { $0.id == (from ?? centered ?? current.id) }) else {
+        return
+      }
+      let target = rows[max(0, min(rows.count - 1, index + offset))].id
+      centered = target
+      if from != nil { focus = target }
+    }
+  #endif
+
+  private func episodeButton(_ row: Clip) -> some View {
+    let active = current.id == row.id
+    let title = row.detail("episodeTitle")
+    let number = row.episode.isEmpty ? row.title : "第 " + row.episode + " 集"
+    return Button {
+      selected = row
+    } label: {
+      VStack(alignment: .leading, spacing: 8) {
+        still(row, width: width)
+          .overlay {
+            if active { RoundedRectangle(cornerRadius: 10).stroke(.tint, lineWidth: 3) }
+          }
+        Text(title.isEmpty ? number : title).bold().lineLimit(1)
+          .foregroundStyle(active ? AnyShapeStyle(.tint) : AnyShapeStyle(.primary))
+        Text(title.isEmpty ? row.episodeDuration : number)
+          .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+      }.frame(width: width, alignment: .leading)
+    }.buttonStyle(.plain)
+      .accessibilityAddTraits(active ? .isSelected : [])
+      .accessibilityHint(row.episodeBlock ?? "选择后可在顶部播放")
+  }
+
+  private func still(_ row: Clip, width: CGFloat) -> some View {
+    Group {
+      if let url = row.detailImage(row.detail("still"), client: client) {
+        AsyncImage(url: url) { phase in
+          if let image = phase.image {
+            image.resizable().scaledToFill()
+          } else {
+            CinemaImage(client: client, item: row, width: 480)
+          }
+        }
+      } else {
+        CinemaImage(client: client, item: row, width: 480)
+      }
+    }.frame(width: width, height: width * 9 / 16)
+      .overlay(alignment: .bottom) {
+        if let progress = ClipProgress(item: row).fraction {
+          ProgressView(value: progress).progressViewStyle(.linear)
+        }
+      }
+      .overlay(alignment: .topTrailing) {
+        let local = row.downloaded(on: client)
+        if row.progress.watched || !row.playable || local {
+          Text(row.playable ? (row.progress.watched ? "已看" : "") + (local ? " 已下载" : "") : "不可播放")
+            .font(.caption.bold()).foregroundStyle(.white)
+            .padding(5).background(.black.opacity(0.7), in: .rect(cornerRadius: 5)).padding(5)
+        }
+      }.clipShape(.rect(cornerRadius: 10))
   }
 }
 
@@ -228,5 +375,29 @@ struct WorkExtras: View {
         request.after = page.next
       }
     }
+  }
+}
+
+extension Clip {
+  var episodeDuration: String {
+    let fields = technical.split(separator: " ")
+    var seconds = progress.duration
+    if seconds <= 0, let index = fields.firstIndex(of: "秒"), index > 0 {
+      seconds = Double(fields[index - 1]) ?? 0
+    }
+    guard seconds > 0, seconds.isFinite else { return "时长未知" }
+    return String(max(1, Int(min(seconds, 31_536_000) / 60))) + " 分钟"
+  }
+
+  func detailPlayTitle(position: Double?) -> String {
+    var title = position == nil ? "播放" : "继续播放"
+    if !episode.isEmpty { title += " 第 " + episode + " 集" }
+    if let position {
+      let timestamp = clockText(position)
+      let hours = timestamp.prefix(while: { $0 != ":" })
+      let full = hours.count == 1 ? "0" + timestamp : timestamp
+      title += " · " + (timestamp.hasPrefix("0:") ? String(timestamp.dropFirst(2)) : full)
+    }
+    return title
   }
 }

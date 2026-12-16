@@ -24,7 +24,7 @@ extension PlayerScreen {
 }
 
 struct PictureSettings: Equatable {
-  var fill = false
+  var fill = UserDefaults.standard.bool(forKey: "videoFill")
   var automaticCrop = false
   var angle = 0
   var zoom = 1.0

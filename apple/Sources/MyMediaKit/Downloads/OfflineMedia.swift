@@ -1,7 +1,22 @@
 import Foundation
+import SwiftData
 import SwiftProtobuf
 
 extension OfflineCopy {
+  func cacheVersions(_ report: Versions, anchor: Clip) {
+    guard item == anchor.id, !anchor.revision.isEmpty,
+      report.versions.contains(where: { $0.id == item && $0.revision == anchor.revision })
+    else {
+      alternateVersions = nil
+      return
+    }
+    var revisions = [String: String]()
+    for file in report.versions where file.id != item && !file.revision.isEmpty {
+      revisions[file.id] = file.revision
+    }
+    alternateVersions = revisions.isEmpty ? nil : try? JSONEncoder().encode(revisions)
+  }
+
   func offlineSkips(duration: Double) -> EpisodeSkips? {
     guard let skipSnapshot, let clip, clip.id == item,
       let plan = try? JSONDecoder().decode(EpisodeSkips.self, from: skipSnapshot),
@@ -16,6 +31,34 @@ extension OfflineCopy {
 }
 
 extension DownloadStore {
+  func isDownloaded(_ server: String, item: String) -> Bool {
+    guard let row = try? lookup(server, item: item), let info = row.info,
+      !info.session.isEmpty, info.duration > 0
+    else { return false }
+    return localFile(row) != nil
+  }
+
+  func preferredLocal(_ server: String, for clip: Clip) -> Clip? {
+    if isDownloaded(server, item: clip.id) { return clip }
+    // A series/work key alone cannot distinguish different edits of one episode.
+    guard !clip.libraryID.isEmpty, !clip.revision.isEmpty else { return nil }
+    let request = FetchDescriptor<OfflineCopy>(
+      predicate: #Predicate { $0.server == server && $0.alternateVersions != nil },
+      sortBy: [SortDescriptor(\.size, order: .reverse), SortDescriptor(\.item)])
+    guard let copies = try? context.fetch(request) else { return nil }
+    for copy in copies {
+      guard let bytes = copy.alternateVersions,
+        let revisions = try? JSONDecoder().decode([String: String].self, from: bytes),
+        revisions[clip.id] == clip.revision, let other = copy.clip,
+        other.libraryID == clip.libraryID, other.season == clip.season,
+        other.episode == clip.episode,
+        isDownloaded(server, item: copy.item)
+      else { continue }
+      return other
+    }
+    return nil
+  }
+
   func removeCompanions(_ row: OfflineCopy) throws {
     for index in 0..<32 {
       let subtitle = sidecar(row, index: index)
@@ -106,6 +149,12 @@ extension DownloadStore {
     }
     // A transient failure on resume must not discard the same file's snapshot.
     row.saveSkips(await skips)
+    if let clip, !clip.revision.isEmpty,
+      let versions = try? await Versions.read(
+        address, library: clip.libraryID, item: clip.id, rate: 0)
+    {
+      row.cacheVersions(versions, anchor: clip)
+    }
     var saved = info
     saved.url = ""
     row.playback = try saved.serializedData()

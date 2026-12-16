@@ -14,37 +14,54 @@ enum CinemaAppearance: String, CaseIterable, Codable {
 }
 
 enum Cinema {
-  static let background = Color(red: 0.055, green: 0.059, blue: 0.071)
+  #if os(macOS)
+    static let background = Color(red: 0.059, green: 0.063, blue: 0.078)
+    static let accent = Color(red: 1, green: 0.43, blue: 0.46)
+    static let inset: CGFloat = 36
+  #else
+    static let background = Color(red: 0.043, green: 0.059, blue: 0.078)
+    static let accent = Color(red: 0.56, green: 0.93, blue: 0.85)
+    static let inset: CGFloat = 20
+  #endif
   static func surface(_ scheme: ColorScheme) -> Color {
     scheme == .dark ? background : Color(red: 0.976, green: 0.976, blue: 0.985)
   }
   static func tint(_ scheme: ColorScheme) -> Color {
-    scheme == .dark ? accent : Color(red: 0.72, green: 0.08, blue: 0.19)
+    #if os(macOS)
+      scheme == .dark ? accent : Color(red: 0.72, green: 0.08, blue: 0.19)
+    #else
+      scheme == .dark ? accent : Color(red: 0, green: 0.4, blue: 0.34)
+    #endif
   }
-  static let accent = Color(red: 1, green: 0.43, blue: 0.46)
-  #if os(macOS)
-    static let inset: CGFloat = 36
-  #else
-    static let inset: CGFloat = 20
-  #endif
 }
 
 struct MediaBrand: View {
   var body: some View {
     HStack(spacing: 7) {
-      ZStack {
-        Image(systemName: "play.fill").foregroundStyle(Cinema.accent).offset(x: -4)
-        Image(systemName: "play.fill").foregroundStyle(.white.opacity(0.55)).offset(x: 4)
-      }.accessibilityHidden(true)
+      #if os(macOS)
+        ZStack {
+          Image(systemName: "play.fill").foregroundStyle(Cinema.accent).offset(x: -4)
+          Image(systemName: "play.fill").foregroundStyle(.white.opacity(0.55)).offset(x: 4)
+        }.accessibilityHidden(true)
+      #endif
       Text("MyMedia").kerning(-0.7)
     }.font(.title2.bold()).foregroundStyle(.primary)
   }
 }
 
 enum MediaRoute: Hashable {
-  case home, library, favorites, downloads, history, search, settings
+  case home, library, personal, favorites, downloads, history, search, settings
   case collection(String)
   case playlist(String)
+  case bookmarks
+  case smart(library: String, name: String)
+
+  var hasSearchField: Bool {
+    switch self {
+    case .library, .collection, .search: true
+    default: false
+    }
+  }
 }
 
 public struct MediaShell: View {
@@ -53,6 +70,8 @@ public struct MediaShell: View {
   @State private var route: MediaRoute = .home
   @State private var libraries: [Mymedia_V1_Library] = []
   @State private var editing = false
+  @State private var styling = false
+  @State private var searching = false
   @State private var reviewingProgress = false
   @State private var theme: ThemeStore
   private var appearance: CinemaAppearance { theme.settings.appearance }
@@ -70,8 +89,36 @@ public struct MediaShell: View {
           sidebar.navigationSplitViewColumnWidth(min: 190, ideal: 218, max: 300)
         } detail: {
           section(route).id(route)
+            .toolbar {
+              if !route.hasSearchField {
+                ToolbarItem(placement: .primaryAction) {
+                  Button {
+                    searching = true
+                  } label: {
+                    HStack {
+                      Image(systemName: "magnifyingglass")
+                      Text("搜索媒体库")
+                      Spacer(minLength: 12)
+                      Text("⌘F").font(.caption)
+                    }.frame(idealWidth: 190, maxWidth: 230).foregroundStyle(.secondary)
+                  }.keyboardShortcut("f").help("搜索媒体库")
+                }
+              }
+            }
         }.navigationSplitViewStyle(.balanced)
           .frame(minWidth: 780, minHeight: 540)
+          .sheet(isPresented: $searching) {
+            section(.search).frame(minWidth: 700, minHeight: 480)
+              .safeAreaInset(edge: .bottom) {
+                HStack {
+                  Spacer()
+                  Button("完成") { searching = false }.keyboardShortcut(.cancelAction)
+                }.padding()
+              }
+          }
+          .sheet(isPresented: $styling) {
+            ViewingSettings(client: client).frame(minWidth: 750, minHeight: 550)
+          }
           .sheet(isPresented: $editing) { PlaylistLibrary(store: store) }
           .task {
             if let response = try? await StatusClient.client(client.address).listLibraries(
@@ -84,11 +131,10 @@ public struct MediaShell: View {
         TabView(selection: $route) {
           Tab("首页", systemImage: "house", value: MediaRoute.home) { section(.home) }
           Tab("媒体库", systemImage: "books.vertical", value: MediaRoute.library) { section(.library) }
-          Tab("收藏", systemImage: "heart", value: MediaRoute.favorites) { section(.favorites) }
-          Tab("下载", systemImage: "arrow.down.circle", value: MediaRoute.downloads) {
-            section(.downloads)
+          Tab("我的", systemImage: "person.crop.circle", value: MediaRoute.personal) {
+            section(.personal)
           }
-          Tab("搜索", systemImage: "magnifyingglass", value: MediaRoute.search, role: .search) {
+          Tab("搜索", systemImage: "magnifyingglass", value: MediaRoute.search) {
             section(.search)
           }
         }
@@ -146,6 +192,12 @@ public struct MediaShell: View {
 
   @ViewBuilder func section(_ target: MediaRoute) -> some View {
     switch target {
+    case .personal:
+      #if os(iOS)
+        PersonalLibrary(client: client)
+      #else
+        FavoriteLibrary(store: store)
+      #endif
     case .home: ShelfHome(address: client.address)
     case .library: MediaHome(address: client.address)
     case .search: MediaHome(address: client.address, searching: true)
@@ -157,7 +209,25 @@ public struct MediaShell: View {
         ContentUnavailableView("无法打开下载目录", systemImage: "externaldrive.badge.xmark")
       }
     case .history: HistoryView(client: client, embedded: true)
-    case .settings: ConnectionView()
+    case .settings: ConnectionView().navigationTitle("连接与扫描")
+    case .bookmarks: BookmarkLibrary(client: client, embedded: true)
+    case .smart(let library, let name):
+      NavigationStack {
+        if let source = libraries.first(where: { $0.id == library }) {
+          SavedFilters(address: client.address, library: library) { saved in
+            if let rules = saved[name] {
+              CatalogBrowser(
+                client: client, kind: source.kind,
+                query: CatalogQuery(
+                  library: library, search: "", filter: rules.state, rules: rules),
+                smartList: true
+              ).id(rules).navigationTitle(name)
+            } else {
+              ContentUnavailableView("智能列表已移除", systemImage: "line.3.horizontal.decrease")
+            }
+          }
+        }
+      }
     case .collection(let id): MediaHome(address: client.address, initialLibrary: id)
     case .playlist(let id): NavigationStack { PlaylistView(store: store, id: id) }
     }
@@ -170,18 +240,17 @@ public struct MediaShell: View {
 
     private func entry(_ target: MediaRoute, _ title: String, _ icon: String) -> some View {
       let selected = target == route
+      let tint = theme.settings.accent ?? Cinema.tint(appearance.scheme ?? scheme)
       return Button {
         route = target
       } label: {
-        HStack(spacing: 12) {
-          Image(systemName: icon).frame(width: 20).foregroundStyle(
-            selected
-              ? (theme.settings.accent ?? Cinema.tint(appearance.scheme ?? scheme))
-              : sidebarInk.opacity(0.85))
+        HStack(spacing: 10) {
+          Image(systemName: icon).frame(width: 20)
           Text(title).lineLimit(1).fontWeight(selected ? .semibold : .regular)
           Spacer(minLength: 0)
-        }.padding(.horizontal, 12).frame(minHeight: 39)
-          .background(sidebarInk.opacity(selected ? 0.1 : 0), in: .rect(cornerRadius: 10))
+        }.foregroundStyle(selected ? tint : sidebarInk.opacity(0.9))
+          .padding(.horizontal, 12).frame(minHeight: 34)
+          .background(tint.opacity(selected ? 0.14 : 0), in: .rect(cornerRadius: 10))
           .contentShape(Rectangle())
       }.buttonStyle(.plain).help(title).accessibilityAddTraits(selected ? .isSelected : [])
     }
@@ -197,53 +266,85 @@ public struct MediaShell: View {
       ScrollView {
         VStack(alignment: .leading, spacing: 3) {
           MediaBrand().padding(.leading, 12).padding(.vertical, 19)
-          Button {
-            route = .search
-          } label: {
-            HStack {
-              Image(systemName: "magnifyingglass")
-              Text("搜索")
-              Spacer()
-              Text("⌘ K").font(.caption)
-            }
-            .foregroundStyle(sidebarInk.opacity(0.8))
-            .padding(.horizontal, 11).frame(height: 35)
-            .background(sidebarInk.opacity(0.065), in: .rect(cornerRadius: 9))
-            .overlay(RoundedRectangle(cornerRadius: 9).stroke(sidebarInk.opacity(0.1)))
-          }.buttonStyle(.plain).keyboardShortcut("k").padding(.bottom, 14)
           entry(.home, "首页", "house")
-          ForEach(theme.settings.sidebar.filter { !theme.settings.hidden.contains($0) }, id: \.self)
-          { item in
-            entry(item.route, item.rawValue, item.symbol)
+          let visible = theme.settings.sidebar.filter { !theme.settings.hidden.contains($0) }
+          ForEach(visible, id: \.self) { item in
+            if item == .library || visible.first == item && !visible.contains(.library) {
+              if item == .library { entry(.library, item.rawValue, item.symbol) }
+              collections
+              heading("我的")
+            }
+            if item != .library {
+              entry(item.route, item.rawValue, item.symbol)
+            }
           }
-          if !libraries.isEmpty { heading("我的媒体库") }
-          ForEach(libraries, id: \.id) { lib in
-            entry(.collection(lib.id), lib.name, lib.kind == "movie" ? "film" : "tv")
-          }
-          heading("播放列表")
+          if visible.isEmpty { collections }
+          entry(.bookmarks, "我的书签", "bookmark")
+          Button {
+            editing = true
+          } label: {
+            Label("播放列表", systemImage: "list.triangle")
+              .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 12)
+              .frame(minHeight: 34).contentShape(Rectangle())
+          }.buttonStyle(.plain)
           ForEach(store.data.playlists, id: \.id) { list in
-            entry(.playlist(list.id), list.title, "list.triangle")
+            entry(.playlist(list.id), list.title, "music.note.list")
           }
-          Button("管理片单", systemImage: "plus") { editing = true }.buttonStyle(.plain).padding(12)
+          ForEach(libraries, id: \.id) { lib in
+            SavedFilters(address: client.address, library: lib.id) { saved in
+              if !saved.isEmpty {
+                heading("智能列表 · " + lib.name)
+                ForEach(saved.keys.sorted(), id: \.self) { name in
+                  entry(.smart(library: lib.id, name: name), name, "line.3.horizontal.decrease")
+                }
+              }
+            }
+          }
         }.font(.system(size: 15)).foregroundStyle(sidebarInk).padding(.horizontal, 14)
       }.background(
         (appearance.scheme ?? scheme) == .dark
           ? Color(red: 0.102, green: 0.108, blue: 0.126) : Color(white: 0.94)
       )
       .safeAreaInset(edge: .bottom) {
-        Button {
-          route = .settings
-        } label: {
-          HStack {
-            Label("连接与扫描", systemImage: "server.rack")
-            Spacer()
-            Image(systemName: "gearshape")
-          }
-          .padding().contentShape(Rectangle())
-        }.buttonStyle(.plain)
+        HStack {
+          Button {
+            route = .settings
+          } label: {
+            Label("家庭媒体库", systemImage: "server.rack")
+              .lineLimit(1).truncationMode(.middle)
+          }.help("连接与扫描")
+          Spacer()
+          Button("设置", systemImage: "gearshape") { styling = true }
+            .labelStyle(.iconOnly).keyboardShortcut(",").help("设置")
+        }.padding().buttonStyle(.plain).overlay(alignment: .top) { Divider() }
+      }
+    }
+
+    @ViewBuilder private var collections: some View {
+      if !libraries.isEmpty { heading("资料库") }
+      ForEach(libraries, id: \.id) { lib in
+        entry(.collection(lib.id), lib.name, lib.kind == "movie" ? "film" : "tv")
       }
     }
   #endif
+}
+
+private struct SavedFilters<Content: View>: View {
+  @AppStorage private var data: Data?
+  let content: ([String: CatalogRules]) -> Content
+
+  init(
+    address: String, library: String,
+    @ViewBuilder content: @escaping ([String: CatalogRules]) -> Content
+  ) {
+    _data = AppStorage(LibraryLists.key(address, library))
+    self.content = content
+  }
+
+  var body: some View {
+    let lists = data.flatMap { try? JSONDecoder().decode(LibraryLists.self, from: $0) }
+    content(lists?.saved ?? [:])
+  }
 }
 
 struct FavoriteLibrary: View {

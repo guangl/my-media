@@ -21,6 +21,7 @@ struct HistoryView: View {
   @Environment(\.dismiss) private var dismiss
   @State private var result = WatchReply()
   @State private var day = HistoryDay()
+  @State private var loadedDay: HistoryDay?
   @State private var loading = false
   @State private var requestID = UUID()
   @State private var chosen = Set<String>()
@@ -44,18 +45,23 @@ struct HistoryView: View {
         }
         if !error.isEmpty { Text(error) }
         ForEach(result.records, id: \.session) { row in
-          Button {
-            if !chosen.insert(row.session).inserted { chosen.remove(row.session) }
-          } label: {
-            HStack {
+          HStack {
+            Button {
+              if !chosen.insert(row.session).inserted { chosen.remove(row.session) }
+            } label: {
               Image(systemName: chosen.contains(row.session) ? "checkmark.circle.fill" : "circle")
+                .frame(width: 36, height: 44)
+            }.buttonStyle(.borderless).accessibilityLabel(
+              chosen.contains(row.session) ? "取消选择" : "选择")
+            NavigationLink {
+              HistoryPlayback(client: client, record: row)
+            } label: {
               VStack(alignment: .leading) {
                 Text(row.title)
-                Text(
-                  HistoryDay.time(row.startedUnix, fallback: row.started) + " · " + row.device
-                    + " · "
-                    + clockText(row.elapsed)
-                ).font(.caption)
+                Text(HistoryDay.time(row.startedUnix, fallback: row.started) + " · " + row.device)
+                  .font(.caption)
+                Text("进度 " + historyTime(row.position) + " · 已看 " + historyTime(row.elapsed))
+                  .font(.caption).foregroundStyle(.secondary)
               }
             }
           }
@@ -85,7 +91,9 @@ struct HistoryView: View {
           }
         }
         .task(id: day) {
+          if loadedDay == day { return }
           chosen = []
+          loadedDay = nil
           result = WatchReply()
           await load("")
         }
@@ -103,6 +111,7 @@ struct HistoryView: View {
       guard requestID == token, !Task.isCancelled else { return }
       if !after.isEmpty { page.records = result.records + page.records }
       result = page
+      loadedDay = day
     } catch { if requestID == token && !Task.isCancelled { self.error = "无法读取观看历史" } }
   }
 }
@@ -165,5 +174,57 @@ struct RejectedProgress: View {
           }
         }
     }.frame(minWidth: 310, minHeight: 380)
+  }
+}
+
+func historyTime(_ seconds: Double) -> String {
+  let time = clockText(seconds)
+  if time.hasPrefix("0:") { return String(time.dropFirst(2)) }
+  return time.count == 7 ? "0" + time : time
+}
+
+func recentRecords(_ records: [Mymedia_V1_Viewing]) -> [Mymedia_V1_Viewing] {
+  var seen = Set<String>()
+  return Array(records.filter { !$0.itemID.isEmpty && seen.insert($0.itemID).inserted }.prefix(3))
+}
+
+struct HistoryPlayback: View {
+  let client: PlaybackClient
+  let record: Mymedia_V1_Viewing
+  var clip: Clip?
+  @AppStorage("resumeBack") private var back = 0
+
+  var body: some View {
+    var mark = VideoMark()
+    mark.itemID = record.itemID
+    mark.title = record.title
+    mark.start = max(0, record.position - Double(back))
+    return RecordedPlayback(client: client, mark: mark, clip: clip)
+  }
+}
+
+struct RecordedPlayback: View {
+  let client: PlaybackClient
+  let mark: VideoMark
+  var clip: Clip?
+  @State private var resolved: Clip?
+  @State private var failed = false
+
+  var body: some View {
+    Group {
+      if let item = clip ?? resolved {
+        DirectPlayback(client: client, clip: item, initialMark: mark)
+      } else if failed {
+        ContentUnavailableView("此记录对应的版本暂不可用", systemImage: "film.stack")
+      } else {
+        ProgressView()
+      }
+    }.task {
+      guard clip == nil, resolved == nil else { return }
+      let rows = await ShelfStore.shared(client).available([mark.itemID])
+      guard !Task.isCancelled else { return }
+      resolved = rows.first
+      failed = resolved == nil
+    }
   }
 }

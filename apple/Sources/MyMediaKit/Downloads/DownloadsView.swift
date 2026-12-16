@@ -28,7 +28,7 @@ struct DownloadButton: View {
           submitted = false
         },
         content: {
-          DownloadSelection(clip: clip, episodes: episodes) { selected in
+          DownloadSelection(clip: clip, episodes: episodes, client: client) { selected in
             store.enqueue(selected, server: client.address)
             submitted = true
           }
@@ -42,10 +42,60 @@ struct DownloadButton: View {
 struct DownloadSelection: View {
   let clip: Clip
   let episodes: [Clip]
+  let client: PlaybackClient?
   let submit: ([Clip]) -> Void
   @Environment(\.dismiss) private var dismiss
   @State private var selected = Set<String>()
-  var rows: [Clip] { (episodes.isEmpty ? [clip] : episodes).filter(\.playable) }
+  @State private var scope = "当前"
+  @State private var version = ""
+  @State private var alternatives = [Clip]()
+  @State private var files: [Versions.File] = []
+
+  init(
+    clip: Clip, episodes: [Clip], client: PlaybackClient? = nil, submit: @escaping ([Clip]) -> Void
+  ) {
+    self.clip = clip
+    self.episodes = episodes
+    self.client = client
+    self.submit = submit
+    _version = State(initialValue: clip.id)
+  }
+
+  var rows: [Clip] {
+    var seen = Set<String>()
+    return ([clip] + episodes + alternatives).filter {
+      $0.playable && seen.insert($0.id).inserted
+    }
+  }
+
+  private var choices: [Clip] {
+    rows.filter { row in row.id == clip.id || files.contains { $0.id == row.id } }
+  }
+
+  private func selection(for scope: String) -> [Clip] {
+    let preferred = choices.first { $0.id == version } ?? clip
+    switch scope {
+    case "当前": return [preferred]
+    case "自选": return rows.filter { selected.contains($0.id) }
+    default:
+      let candidates = rows.filter { scope == "整部作品" || $0.season == clip.season }
+      let ids = Self.versions(candidates, preferred: preferred)
+      return candidates.filter { ids.contains($0.id) }
+    }
+  }
+
+  private func readVersions() async {
+    guard let client,
+      let report = try? await Versions.read(
+        client.address, library: clip.libraryID, item: clip.id, rate: 0)
+    else { return }
+    let ids = report.versions.filter(\.playable).map(\.id)
+    let missing = Set(ids).subtracting(rows.map(\.id))
+    let clips = (try? await client.clips(Array(missing))) ?? []
+    guard !Task.isCancelled else { return }
+    files = report.versions
+    alternatives = clips.filter { missing.contains($0.id) && $0.libraryID == clip.libraryID }
+  }
 
   static func versions(_ rows: [Clip], preferred: Clip) -> Set<String> {
     var seen = Set<String>()
@@ -58,43 +108,78 @@ struct DownloadSelection: View {
   }
 
   var body: some View {
+    let chosen = selection(for: scope)
     NavigationStack {
       List {
         Section {
-          Button("仅当前版本") { selected = [clip.id] }
-          if !clip.episode.isEmpty && !episodes.isEmpty {
-            Button("整季") {
-              selected = Self.versions(rows.filter { $0.season == clip.season }, preferred: clip)
+          Picker("范围", selection: $scope) {
+            Text(clip.episode.isEmpty ? "当前电影" : "当前集").tag("当前")
+            if !clip.episode.isEmpty && !episodes.isEmpty {
+              Text("整季").tag("整季")
+              Text("整部作品").tag("整部作品")
+            }
+            if rows.count > 1 { Text("自选文件").tag("自选") }
+          }
+          if scope != "自选" {
+            Picker(scope == "当前" ? "版本" : "当前集版本", selection: $version) {
+              ForEach(choices, id: \.id) { row in
+                Text(URL(fileURLWithPath: row.path).lastPathComponent).tag(row.id)
+              }
             }
           }
-          if rows.count > 1 {
-            Button("整部作品") { selected = Self.versions(rows, preferred: clip) }
-          }
+        } header: {
+          Text(clip.display)
         } footer: {
-          if !clip.episode.isEmpty && episodes.isEmpty { Text("尚未取得分集列表，暂时只能下载当前版本。") }
-          Text("批量选择默认每集一个版本。可逐项调整，只下载能在本机直接播放的原文件。")
-        }
-        ForEach(rows, id: \.id) { item in
-          Button {
-            if !selected.insert(item.id).inserted { selected.remove(item.id) }
-          } label: {
-            Label(
-              URL(fileURLWithPath: item.path).lastPathComponent,
-              systemImage: selected.contains(item.id) ? "checkmark.circle.fill" : "circle")
+          Text("自动附带可用字幕、海报和作品资料")
+          if scope == "整季" || scope == "整部作品" {
+            Text("其他集各选一个可播放的原文件，可用自选文件逐项调整。")
           }
         }
-      }.navigationTitle("选择下载版本")
-        .toolbar {
-          ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
-          ToolbarItem(placement: .confirmationAction) {
-            Button("下载（\(selected.count)）") {
-              let clips = rows.filter { selected.contains($0.id) }
-              dismiss()
-              submit(clips)
-            }.disabled(selected.isEmpty)
+        if scope == "自选" {
+          ForEach(rows, id: \.id) { item in
+            Button {
+              if !selected.insert(item.id).inserted { selected.remove(item.id) }
+            } label: {
+              Label(
+                URL(fileURLWithPath: item.path).lastPathComponent,
+                systemImage: selected.contains(item.id) ? "checkmark.circle.fill" : "circle")
+            }
           }
         }
-    }.onAppear { selected = [clip.id] }.frame(minWidth: 300, minHeight: 360)
+        Section {
+          LabeledContent("已选择", value: "\(chosen.count) 个视频")
+          if chosen.count == 1, let file = files.first(where: { $0.id == chosen.first?.id }) {
+            Text(file.summary).font(.caption).foregroundStyle(.secondary)
+          }
+          if let bytes = DownloadStore.shared?.available {
+            LabeledContent(
+              "本机可用", value: ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file))
+          }
+        }
+      }
+      .navigationTitle("下载到" + Versions.device)
+      .toolbar {
+        ToolbarItem(placement: .cancellationAction) {
+          Button("关闭", systemImage: "xmark") { dismiss() }
+        }
+      }
+      .safeAreaInset(edge: .bottom) {
+        Button {
+          dismiss()
+          submit(chosen)
+        } label: {
+          Text("开始下载").font(.headline).frame(maxWidth: .infinity, minHeight: 40)
+        }.buttonStyle(.borderedProminent).disabled(chosen.isEmpty).padding()
+      }
+    }
+    .onChange(of: scope) { old, new in
+      if new == "自选" { selected = Set(selection(for: old).map(\.id)) }
+    }
+    .task { await readVersions() }
+    .frame(minWidth: 300, minHeight: 360)
+    #if os(iOS)
+      .presentationDetents([.medium, .large])
+    #endif
   }
 }
 
@@ -127,10 +212,7 @@ struct DownloadsView: View {
               NavigationLink {
                 PlayerScreen(
                   client: client, clip: clip,
-                  episodes: rows.filter {
-                    store.localFile($0) != nil && $0.clip?.series == clip.series
-                      && $0.clip?.libraryID == clip.libraryID
-                  }.compactMap(\.clip), mode: "auto")
+                  episodes: queue(for: clip), mode: "auto", exactVersion: true)
               } label: {
                 HStack {
                   if let data = row.poster,
@@ -165,7 +247,7 @@ struct DownloadsView: View {
         }
         if offset > 0 { Button("上一页") { offset -= 50 } }
         if more { Button("下一页") { offset += 50 } }
-      }.navigationTitle("本机下载")
+      }.navigationTitle("下载")
         .searchable(text: $search, prompt: "搜索本机副本")
         .toolbar { if !embedded { Button("完成") { dismiss() } } }
         .onChange(of: search) { offset = 0 }
@@ -193,6 +275,20 @@ struct DownloadsView: View {
           }
         }
     }.frame(minWidth: 300, minHeight: 400)
+  }
+
+  private func queue(for clip: Clip) -> [Clip] {
+    guard !clip.series.isEmpty else { return [clip] }
+    return rows.compactMap { copy -> Clip? in
+      guard let item = copy.clip, item.libraryID == clip.libraryID,
+        item.series == clip.series, item.workKey == clip.workKey, store.localFile(copy) != nil
+      else { return nil }
+      return item
+    }.sorted { a, b in
+      let left = (Int(a.season) ?? 0, Int(a.episode) ?? 0)
+      let right = (Int(b.season) ?? 0, Int(b.episode) ?? 0)
+      return left < right
+    }
   }
 
   private func controls(_ row: OfflineCopy) -> some View {

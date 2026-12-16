@@ -44,6 +44,19 @@ struct SkipState {
   var plan: EpisodeSkips?
   private var consumed = Set<String>()
   private var lastSeek: Double?
+  private var rules: [String: SkipRule] = [:]
+
+  mutating func configure(_ preferences: TrackPreferences, first: Bool) {
+    for kind in ["op", "ed"] {
+      let rule = preferences.rule(kind)
+      rules[kind] = rule == .first ? (first ? .manual : .automatic) : rule
+    }
+  }
+
+  func active(at time: Double) -> EpisodeSkips.Marker? {
+    guard let marker = plan?.active(at: time), rules[marker.kind] != .disabled else { return nil }
+    return marker
+  }
 
   mutating func userSeek(_ time: Double) {
     lastSeek = time
@@ -51,7 +64,8 @@ struct SkipState {
 
   // Rewinding to watch a skipped passage should always allow it to play.
   mutating func automaticTarget(at time: Double) -> Double? {
-    guard let marker = plan?.active(at: time), marker.action == "auto",
+    guard let marker = active(at: time),
+      rules[marker.kind].map({ $0 == .automatic }) ?? (marker.action == "auto"),
       consumed.insert(marker.kind).inserted,
       !marker.contains(lastSeek ?? -1)
     else { return nil }
@@ -78,12 +92,30 @@ extension PlaybackClient {
 extension PlayerModel {
   var skipMarker: EpisodeSkips.Marker? {
     guard loop.start == nil, !ended, error.isEmpty else { return nil }
-    return skips.plan?.active(at: current)
+    return skips.active(at: current)
+  }
+
+  var canUndoSkip: Bool { undoPosition != nil }
+
+  private func offerUndo() {
+    undoExpiry?.cancel()
+    undoPosition = current
+    undoExpiry = Task { [weak self] in
+      do { try await Task.sleep(for: .seconds(5)) } catch { return }
+      self?.undoPosition = nil
+    }
+  }
+
+  func undoSkip() {
+    guard let position = undoPosition else { return }
+    undoExpiry?.cancel()
+    seek(position)
   }
 
   func skipCurrentMarker() {
     guard let marker = skipMarker else { return }
     // Skipping a recap is not a scrub into an adjacent opening.
+    offerUndo()
     seek(marker.end, fromMarker: true)
   }
 
@@ -101,6 +133,8 @@ extension PlayerModel {
   func playbackTarget(ready: Bool, done: Bool) -> Double? {
     if let start = loop.rewind(at: current, ended: done) { return start }
     guard ready, !done, loop.start == nil else { return nil }
-    return skips.automaticTarget(at: current)
+    let target = skips.automaticTarget(at: current)
+    if target != nil { offerUndo() }
+    return target
   }
 }

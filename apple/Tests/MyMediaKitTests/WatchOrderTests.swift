@@ -204,3 +204,74 @@ import Testing
   #expect(NetworkSample.budget(seconds: .nan) == nil)
   #expect(await NetworkSample.shared.limit("file:///offline") == nil)
 }
+
+@Test func episodeStripKeepsSelectedVersionAndDistinguishesUnnumberedItems() {
+  var unavailable = Clip()
+  unavailable.id = "old"
+  unavailable.season = "1"
+  unavailable.episode = "3"
+  var available = unavailable
+  available.id = "available"
+  available.playable = true
+  var selected = available
+  selected.id = "selected"
+  var bonus = available
+  bonus.id = "bonus"
+  bonus.episode = ""
+  var trailer = bonus
+  trailer.id = "trailer"
+  let group = EpisodeSection(id: "1", items: [unavailable, available, selected, bonus, trailer])
+  #expect(group.title == "第 1 季")
+  #expect(group.representatives(currentID: "other") == [available, bonus, trailer])
+  #expect(group.representatives(currentID: selected.id) == [selected, bonus, trailer])
+  #expect(EpisodeSection(id: "0", items: []).title == "特别篇")
+  #expect(selected.detailPlayTitle(position: nil) == "播放 第 3 集")
+  #expect(selected.detailPlayTitle(position: 823) == "继续播放 第 3 集 · 13:43")
+  #expect(bonus.detailPlayTitle(position: 3720) == "继续播放 · 01:02:00")
+}
+
+@Test func quickPickerKeepsTheCurrentRangeWhenReversingAndRejectsUnknownEpisodes() {
+  let rows = (1...1024).map { n in
+    var clip = Clip()
+    clip.id = String(n)
+    clip.episode = String(n)
+    clip.season = "2"
+    clip.playable = n != 513
+    return clip
+  }
+  let pages = EpisodePages(rows: rows)
+  #expect(pages.count == 35)
+  #expect(pages.page(containing: "900") == 29)
+  #expect(pages.range(29) == "871–900 集")
+  #expect(pages.entries(29, reversed: true).first?.id == "900")
+  #expect(pages.entries(29, reversed: false).first?.id == "871")
+  #expect(pages.entries(34, reversed: false).count == 4)
+  #expect(pages.match(" 1024 ") == rows.last)
+  #expect(pages.match("1025") == nil)
+  #expect(pages.match("-1") == nil)
+  #expect(pages.match("513")?.episodeBlock == "暂不可播")
+}
+
+@Test func completedEpisodeDoesNotSkipMissingEpisodesOrInaccessibleFiles() {
+  var clip = Clip()
+  clip.id = "1"
+  clip.season = "1"
+  clip.episode = "1"
+  clip.playable = true
+  clip.technical = "mp4 · H264 / AAC · 1440.0 秒"
+  #expect(clip.episodeDuration == "24 分钟")
+  var next = clip
+  next.id = "2"
+  next.episode = "2"
+  #expect(EpisodeSection.destination(after: clip, in: [clip, next]) == clip)
+  clip.progress.watched = true
+  #expect(EpisodeSection.destination(after: clip, in: [clip, next]) == next)
+  next.playable = false
+  #expect(EpisodeSection.destination(after: clip, in: [clip, next]) == clip)
+  next.playable = true
+  next.episode = "3"
+  #expect(EpisodeSection.destination(after: clip, in: [clip, next]) == clip)
+  next.season = "2"
+  next.episode = "1"
+  #expect(EpisodeSection.destination(after: clip, in: [clip, next]) == next)
+}
