@@ -130,6 +130,13 @@ struct HomeCards: View {
   let row: HomeRow
   let store: ShelfStore
   let items: [Clip]
+  var layout = PosterLayout()
+  #if os(iOS)
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    private var compact: Bool { sizeClass == .compact }
+  #else
+    private var compact: Bool { false }
+  #endif
   var featuredID: Binding<String> = .constant("")
   var onDismiss: ((Clip) -> Void)?
   #if os(macOS)
@@ -144,12 +151,11 @@ struct HomeCards: View {
       FeatureBanner(store: store, items: items, featuredID: featuredID)
     } else if row.grid {
       LazyVGrid(
-        columns: [
-          GridItem(
-            .adaptive(minimum: CGFloat(style.posterWidth ?? 140)), spacing: CGFloat(style.spacing))
-        ],
+        columns: layout.columns(
+          grid: true, spacing: CGFloat(style.spacing), themeWidth: style.posterWidth,
+          compact: compact && row.id != .continuing),
         spacing: CGFloat(style.spacing)
-      ) { cards }
+      ) { cards }.scrollTargetLayout()
     } else {
       ScrollView(.horizontal) {
         LazyHStack(alignment: .top, spacing: CGFloat(style.spacing)) { cards }
@@ -175,9 +181,9 @@ struct HomeCards: View {
           saved: store.data.favorites.contains { $0.kind == "work" && $0.itemID == clip.id }
         )
         .frame(
-          width: row.grid ? nil : (resume || !clip.hasPoster ? landscape : posterWidth),
+          width: row.grid ? nil : (resume ? landscape : posterWidth),
           alignment: .leading)
-      }.buttonStyle(.plain)
+      }.buttonStyle(.plain).id(clip.id)
         .contextMenu {
           if resume {
             Button("移出继续观看，保留历史") {
@@ -212,15 +218,13 @@ struct HomeTile: View {
     return item.episode.isEmpty ? String(item.detail("date").prefix(4)) : item.episodeLabel
   }
   var body: some View {
-    VStack(alignment: .leading, spacing: 6) {
-      Rectangle().fill(.primary.opacity(0.06)).aspectRatio(
-        resume || !item.hasPoster ? 16 / 9 : 0.705, contentMode: .fit
-      )
-      .overlay {
+    VStack(alignment: .leading, spacing: 7) {
+      Group {
         if resume {
-          CinemaImage(client: client, item: item, width: 480)
+          Rectangle().fill(.primary.opacity(0.06)).aspectRatio(16 / 9, contentMode: .fit)
+            .overlay { CinemaImage(client: client, item: item, width: 480) }
         } else {
-          Thumbnail(client: client, clip: item, width: 480, fill: item.hasPoster)
+          PosterCover(client: client, clip: item)
         }
       }
       .overlay(alignment: .topLeading) {
@@ -247,14 +251,18 @@ struct HomeTile: View {
           }.frame(height: 4).background(.white.opacity(0.28))
             .accessibilityLabel("观看进度").accessibilityValue(fraction.formatted(.percent))
         }
-      }.clipShape(.rect(cornerRadius: CGFloat(style.radius)))
-      Text(item.title.isEmpty ? item.display : item.title).font(.headline).lineLimit(2)
-      let subtitle =
-        resume
-        ? [item.episodeLabel, item.shelfTime].filter { !$0.isEmpty }.joined(separator: " · ")
-        : caption
-      if !subtitle.isEmpty {
-        Text(subtitle).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+      }
+      .clipShape(.rect(cornerRadius: CGFloat(style.radius)))
+      .shadow(color: .black.opacity(resume ? 0 : 0.14), radius: 5, y: 2)
+      VStack(alignment: .leading, spacing: 2) {
+        Text(item.title.isEmpty ? item.display : item.title)
+          .font(resume ? .headline : .subheadline.weight(.semibold)).lineLimit(resume ? 2 : 1)
+        let subtitle =
+          resume
+          ? [item.episodeLabel, item.shelfTime].filter { !$0.isEmpty }.joined(separator: " · ")
+          : caption
+        Text(subtitle).font(resume ? .subheadline : .footnote)
+          .foregroundStyle(.secondary).lineLimit(1, reservesSpace: true)
       }
     }.contentShape(Rectangle())
   }

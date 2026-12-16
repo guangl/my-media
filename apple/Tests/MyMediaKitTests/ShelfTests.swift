@@ -343,3 +343,20 @@ import Testing
   #expect(try !restore()[0].enabled)
   #expect(HomeRow.restore(try JSONEncoder().encode(rows)) == rows)
 }
+
+@Test func posterIndexGroupsPinyinAndSkipsTitlePunctuation() {
+  let clips = ["转生", "【我推的孩子】", "4 个人", "阿宅", "A10", "A2", "…"].map { title in
+    Clip.with {
+      $0.title = title
+      $0.id = title
+    }
+  }
+  let index = PosterIndex(clips)
+  #expect(index.keys == ["#", "A", "W", "Z"])
+  #expect(index.first["W"] == "【我推的孩子】")
+  #expect(index.ids.filter { $0.hasPrefix("A") } == ["A2", "A10"])
+  #expect(PosterIndex.offset(y: -4, height: 60, count: 4) == 0)
+  #expect(PosterIndex.offset(y: 32, height: 60, count: 4) == 2)
+  #expect(PosterIndex.offset(y: 61, height: 60, count: 4) == 3)
+  #expect(PosterIndex.offset(y: 0, height: 0, count: 0) == nil)
+}

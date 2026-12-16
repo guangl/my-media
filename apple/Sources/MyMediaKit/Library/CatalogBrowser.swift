@@ -17,12 +17,15 @@ struct CatalogBrowser: View {
   var phoneRules: Binding<CatalogRules>?
   var editFilters: (() -> Void)?
   private var embedded: Bool { phoneRules != nil }
-  private var spacing: CGFloat { CGFloat(embedded && style.spacing == 16 ? 10 : style.spacing) }
+  #if os(iOS)
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    private var compact: Bool { sizeClass == .compact }
+  #else
+    private var compact: Bool { false }
+  #endif
   private var columns: [GridItem] {
-    if embedded && grid && layout.count == 0 && layout.width == 0 && style.posterWidth == nil {
-      return Array(repeating: GridItem(.flexible(), spacing: spacing, alignment: .top), count: 3)
-    }
-    return layout.columns(grid: grid, spacing: spacing, themeWidth: style.posterWidth)
+    layout.columns(
+      grid: grid, spacing: CGFloat(style.spacing), themeWidth: style.posterWidth, compact: compact)
   }
   @Environment(\.scenePhase) private var scenePhase
   @Environment(\.cinemaStyle) private var style
@@ -243,7 +246,8 @@ struct CatalogBrowser: View {
           card(clip)
         }.buttonStyle(.plain)
       }
-    }.padding(.horizontal, embedded ? Cinema.inset : 16).padding(.vertical, embedded ? 0 : 16)
+    }.padding(.horizontal, embedded && !compact ? Cinema.inset : 16).padding(
+      .vertical, embedded ? 0 : 16)
   }
 
   private func move(back: Bool) {
@@ -256,13 +260,19 @@ struct CatalogBrowser: View {
 extension CatalogBrowser {
   fileprivate func card(_ clip: Clip) -> some View {
     let stack =
-      grid ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout(spacing: 14))
+      grid
+      ? AnyLayout(VStackLayout(alignment: .leading, spacing: 7))
+      : AnyLayout(HStackLayout(spacing: 14))
     return stack {
       if grid && layout.above { caption(clip) }
-      Thumbnail(client: client, clip: clip, width: grid ? 480 : 240, fill: embedded && grid)
-        .aspectRatio((clip.hasPoster || (embedded && grid)) ? 2 / 3 : 16 / 9, contentMode: .fit)
-        .frame(width: grid ? nil : (clip.hasPoster ? 64 : 112)).clipShape(
-          .rect(cornerRadius: CGFloat(style.radius)))
+      if grid {
+        PosterCover(client: client, clip: clip)
+      } else {
+        Thumbnail(client: client, clip: clip, width: 240)
+          .aspectRatio(clip.hasPoster ? PosterLayout.aspect : 16 / 9, contentMode: .fit)
+          .frame(width: clip.hasPoster ? 64 : 112)
+          .clipShape(.rect(cornerRadius: CGFloat(style.radius)))
+      }
       if !grid || !layout.above { caption(clip) }
     }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
   }
@@ -288,8 +298,7 @@ extension CatalogBrowser {
       quality(clip)
       if layout.fields.contains(.title) {
         Text(query.group == "work" && !clip.series.isEmpty ? clip.series : clip.display)
-          .font(embedded && grid ? .subheadline.bold() : .headline).lineLimit(
-            embedded && grid ? 1 : 2)
+          .font(grid ? .subheadline.weight(.semibold) : .headline).lineLimit(grid ? 1 : 2)
       }
       if mode == "详情" {
         Text(clip.summary).lineLimit(4)
@@ -316,6 +325,20 @@ extension CatalogBrowser {
           .font(.caption).foregroundStyle(.secondary).lineLimit(2)
       }
     }
+  }
+}
+
+struct PosterCover: View {
+  @Environment(\.cinemaStyle) private var style
+  let client: PlaybackClient
+  let clip: Clip
+
+  var body: some View {
+    Rectangle().fill(.primary.opacity(0.06))
+      .aspectRatio(PosterLayout.aspect, contentMode: .fit)
+      .overlay { Thumbnail(client: client, clip: clip, width: 480, fill: true) }
+      .clipShape(.rect(cornerRadius: CGFloat(style.radius)))
+      .shadow(color: .black.opacity(0.14), radius: 5, y: 2)
   }
 }
 

@@ -1,5 +1,6 @@
 import Foundation
 import SwiftData
+import SwiftUI
 import Testing
 
 @testable import MyMediaKit
@@ -376,4 +377,18 @@ import Testing
   #expect(recentRecords(rows).map(\.session) == ["0", "2", "4"])
   #expect(historyTime(754) == "12:34")
   #expect(historyTime(3601) == "01:00:01")
+}
+
+@Test func compactPosterWallUsesThreeTopAlignedColumns() {
+  let layout = PosterLayout()
+  let columns = layout.columns(grid: true, compact: true)
+  #expect(columns.count == 3)
+  #expect(columns.allSatisfy { $0.alignment == .top && $0.spacing == 16 })
+  #expect(abs(114 / PosterLayout.aspect - 171) < 0.001)
+  #expect(layout.columns(grid: true, themeWidth: 220, compact: true).count == 1)
+  #expect(layout.columns(grid: false, compact: true).count == 1)
+  let custom = PosterLayout(count: 4).columns(grid: true, compact: true)
+  #expect(custom.count == 4)
+  #expect(custom.allSatisfy { $0.alignment == .top })
+  #expect(layout.columns(grid: true).first?.alignment == .top)
 }

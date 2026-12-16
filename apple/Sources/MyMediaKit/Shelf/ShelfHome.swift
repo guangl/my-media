@@ -353,6 +353,21 @@ struct ExpandedShelf: View {
   @State var clips: [String: Clip]
   @State private var loading = true
 
+  @AppStorage("MyMedia.expandedPosterColumns") private var columnCount = 0
+  @State private var byTitle = false
+  @State private var index = PosterIndex([])
+  @State private var position = ScrollPosition(idType: String.self)
+
+  private var showsIndex: Bool {
+    row.id != .continuing && index.keys.count > 1
+  }
+
+  private func jump(to key: String) {
+    guard let id = index.first[key] else { return }
+    byTitle = true
+    position.scrollTo(id: id, anchor: .top)
+  }
+
   private var grid: HomeRow {
     var value = row
     value.grid = true
@@ -360,20 +375,132 @@ struct ExpandedShelf: View {
   }
 
   var body: some View {
+    let items = row.visible(store.data, clips: clips, expanded: true)
+    let ordered = byTitle ? index.ids.compactMap { clips[$0] } : items
     ScrollView {
-      let items = row.visible(store.data, clips: clips, expanded: true)
-      HomeCards(row: grid, store: store, items: items).padding(Cinema.inset)
+      HomeCards(
+        row: grid, store: store, items: ordered,
+        layout: PosterLayout(count: row.id == .continuing ? 0 : columnCount)
+      ).padding(16).padding(.trailing, showsIndex ? 12 : 0)
       if loading {
         ProgressView()
       } else if items.isEmpty {
         ContentUnavailableView("暂无可用内容", systemImage: "film.stack")
       }
     }
+    .scrollPosition($position)
+    .overlay(alignment: .trailing) {
+      if showsIndex {
+        PosterIndexRail(keys: index.keys, jump: jump)
+      }
+    }
+    .onChange(of: items.map(\.id), initial: true) {
+      if row.id != .continuing { index = PosterIndex(items) }
+    }
     .navigationTitle(row.title.isEmpty ? row.id.rawValue : row.title)
+    .toolbar {
+      if row.id != .continuing {
+        Menu {
+          Picker("每行海报", selection: $columnCount) {
+            Text("自动").tag(0)
+            ForEach(2...5, id: \.self) { count in Text("每行 \(count) 张").tag(count) }
+          }
+        } label: {
+          Label("海报布局", systemImage: "square.grid.2x2")
+        }
+        Menu {
+          Picker(
+            "排序",
+            selection: Binding(
+              get: { byTitle },
+              set: {
+                byTitle = $0
+                position.scrollTo(edge: .top)
+              })
+          ) {
+            Text(row.id == .recent ? "最近入库" : "默认顺序").tag(false)
+            Text("按名称").tag(true)
+          }
+        } label: {
+          Label("排序", systemImage: "ellipsis")
+        }
+      }
+    }
     .task {
       let missing = row.items(store.data, expanded: true).filter { clips[$0] == nil }
       for clip in await store.available(missing) { clips[clip.id] = clip }
       loading = false
     }
+  }
+}
+
+struct PosterIndex {
+  let ids: [String]
+  let keys: [String]
+  let first: [String: String]
+
+  init(_ clips: [Clip]) {
+    let entries = clips.map { clip in
+      let title = clip.title.isEmpty ? clip.series : clip.title
+      let latin = title.applyingTransform(.toLatin, reverse: false) ?? title
+      let name = latin.folding(options: [.diacriticInsensitive, .widthInsensitive], locale: nil)
+        .uppercased().drop(while: { !$0.isLetter && !$0.isNumber })
+      let key = name.first.flatMap { $0.isASCII && $0.isLetter ? String($0) : nil } ?? "#"
+      return (id: clip.id, key: key, name: String(name))
+    }.sorted { left, right in
+      if left.key != right.key { return left.key < right.key }
+      return left.name.localizedStandardCompare(right.name) == .orderedAscending
+    }
+    ids = entries.map(\.id)
+    var starts: [String: String] = [:]
+    for entry in entries where starts[entry.key] == nil { starts[entry.key] = entry.id }
+    first = starts
+    keys = starts.keys.sorted()
+  }
+
+  static func offset(y: CGFloat, height: CGFloat, count: Int) -> Int? {
+    guard count > 0, height > 0 else { return nil }
+    return min(count - 1, max(0, Int(y / height * CGFloat(count))))
+  }
+}
+
+private struct PosterIndexRail: View {
+  let keys: [String]
+  let jump: (String) -> Void
+  @State private var selection: String?
+
+  var body: some View {
+    GeometryReader { proxy in
+      let height = min(proxy.size.height, CGFloat(keys.count) * 15)
+      VStack(spacing: 0) {
+        ForEach(keys, id: \.self) { key in
+          Text(key).font(.system(size: 11, weight: .semibold, design: .rounded))
+            .foregroundStyle(selection == key ? Color.primary : Color.accentColor)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction { jump(key) }
+        }
+      }
+      .frame(height: height)
+      .contentShape(Rectangle())
+      .gesture(
+        DragGesture(minimumDistance: 0).onChanged { value in
+          guard let i = PosterIndex.offset(y: value.location.y, height: height, count: keys.count),
+            keys[i] != selection
+          else { return }
+          selection = keys[i]
+          jump(keys[i])
+        }.onEnded { _ in selection = nil }
+      )
+      .sensoryFeedback(.selection, trigger: selection)
+      .overlay(alignment: .leading) {
+        if let selection {
+          Text(selection).font(.title.bold()).frame(width: 54, height: 54)
+            .background(.regularMaterial, in: .circle).offset(x: -60)
+            .allowsHitTesting(false)
+        }
+      }
+      .frame(maxHeight: .infinity)
+    }.frame(width: 24)
   }
 }

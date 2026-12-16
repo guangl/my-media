@@ -52,12 +52,21 @@ struct PosterLayout: Codable, Equatable {
       .map { $0.text(clip) }.filter { !$0.isEmpty }.joined(separator: " · ")
   }
 
-  func columns(grid: Bool, spacing: CGFloat = 16, themeWidth: Int? = nil) -> [GridItem] {
+  static let aspect: CGFloat = 2.0 / 3.0
+
+  func columns(
+    grid: Bool, spacing: CGFloat = 16, themeWidth: Int? = nil, compact: Bool = false
+  ) -> [GridItem] {
     if !grid { return [GridItem(.flexible())] }
-    if (1...8).contains(count) {
-      return Array(repeating: GridItem(.flexible(), spacing: spacing), count: count)
+    let fixed = compact && count == 0 && width == 0 && themeWidth == nil ? 3 : count
+    if (1...8).contains(fixed) {
+      return Array(
+        repeating: GridItem(.flexible(), spacing: spacing, alignment: .top), count: fixed)
     }
-    return [GridItem(.adaptive(minimum: CGFloat(preferredWidth(themeWidth))), spacing: spacing)]
+    return [
+      GridItem(
+        .adaptive(minimum: CGFloat(preferredWidth(themeWidth))), spacing: spacing, alignment: .top)
+    ]
   }
 
   static func key(_ address: String, library: String) -> String {
