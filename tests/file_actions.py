@@ -273,6 +273,13 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
             dict(name="查重", roots=[str(folder)], kind="series", language="zh-CN"),
         )["id"]
 
+        # Only scan completed fixtures. A watcher can otherwise start a scan
+        # while FFmpeg is still writing and coalesce the explicit rescan.
+        db.execute(
+            """UPDATE mymedia.library SET rules='{"watch":false}', dirty_at=NULL
+               WHERE id=%s""", (group,)
+        )
+
         def rescan():
             wait_for(
                 api, "completed", api("ManageTask", dict(action="scan", id=group))["id"]
@@ -328,7 +335,8 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
                         "-map", "0", "-map", "1", "-c:s", "srt", "-metadata:s:s:0", "language=zho",
                         "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "copy", str(second_clip)], check=True)
         rescan()
-        assert report()["samples"] == 2
+        result = report()
+        assert result["samples"] == 2, result
         for _ in range(2):
             assert call(dict(sample=True))["sampled"]
         assert call(dict(sample=True))["done"]
