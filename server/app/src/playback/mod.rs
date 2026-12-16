@@ -57,6 +57,7 @@ struct Session {
     sidecars: Vec<std::path::PathBuf>,
     duration: f64,
     fmp4: bool,
+    vision: Option<u64>,
     points: Vec<f64>,
     clusters: Option<matroska::Clusters>,
     canvas: (u32, u32),
@@ -159,7 +160,7 @@ fn process(tool: &str) -> Command {
 }
 async fn inspect(path: &str) -> Result<Value> {
     let _guard = metrics::Counter::enter(&metrics::CHILDREN);
-    let out=tokio::time::timeout(Duration::from_secs(12),process("ffprobe").args(["-show_entries","format=start_time,duration,bit_rate:stream=codec_type,codec_name,avg_frame_rate,width,height,channels,sample_rate,bit_rate:stream_tags=language,title:stream_disposition=comment,hearing_impaired:chapter=start_time:chapter_tags=title","-of","json","-i",path]).output()).await;
+    let out=tokio::time::timeout(Duration::from_secs(12),process("ffprobe").args(["-show_entries","format=start_time,duration,bit_rate:stream=codec_type,codec_name,codec_tag_string,avg_frame_rate,width,height,channels,sample_rate,bit_rate:stream_side_data=side_data_type,dv_profile:stream_tags=language,title:stream_disposition=comment,hearing_impaired:chapter=start_time:chapter_tags=title","-of","json","-i",path]).output()).await;
     if let Ok(Ok(v)) = out
         && v.status.success()
     {
@@ -221,6 +222,11 @@ async fn boundaries(
 pub async fn start(pool: &db::Db, r: PlaybackRequest, client: String) -> Result<PlaybackResponse> {
     if !matches!(r.player.as_str(), "mpv" | "apple")
         || r.device.len() > 128
+        || r.disc_title.len() > 10
+        || !r
+            .disc_title
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'.')
         || !matches!(r.mode.as_str(), "" | "auto" | "direct" | "remux" | "audio")
     {
         return Err(invalid("播放设备或模式无效"));
@@ -228,13 +234,18 @@ pub async fn start(pool: &db::Db, r: PlaybackRequest, client: String) -> Result<
     let _permit = PROBES
         .try_acquire()
         .map_err(|_| invalid("正在打开其他影片，请稍后再试"))?;
+    let suffix = if r.disc_title.is_empty() {
+        String::new()
+    } else {
+        format!(":disc:{}", r.disc_title)
+    };
     let row=sql_query("SELECT json_build_object('path',c.path,'fp',c.fingerprint,'file',f.id,'key',mymedia.cut_key(c.library_id,c.path,c.manual_cut),
         'position',CASE WHEN r.watched THEN 0 ELSE r.position END,'speed',r.speed,'audio',r.audio,'subtitle',r.subtitle)::text AS data
         FROM mymedia.catalog c JOIN mymedia.library l ON l.id=c.library_id
         JOIN mymedia.edition e ON e.media_id=c.id JOIN mymedia.media_file f ON f.edition_id=e.id
-        LEFT JOIN mymedia.resume r ON r.watch_key=mymedia.cut_key(c.library_id,c.path,c.manual_cut)
+        LEFT JOIN mymedia.resume r ON r.watch_key=mymedia.cut_key(c.library_id,c.path,c.manual_cut)||$2
         WHERE c.id=$1::uuid AND l.kind NOT IN ('music','novel','comic') AND NOT removed AND problem='' AND missing_since IS NULL AND NOT root=ANY(l.unavailable)")
-        .bind::<Text,_>(&r.item_id).load::<Data>(&mut db::connection(pool).await?).await.map_err(offline)?
+        .bind::<Text,_>(&r.item_id).bind::<Text,_>(&suffix).load::<Data>(&mut db::connection(pool).await?).await.map_err(offline)?
         .pop().ok_or_else(||invalid("条目不可播放"))?;
     let v: Value = serde_json::from_str(&row.data).map_err(offline)?;
     let field = |name: &str| v[name].as_str().unwrap_or_default().to_owned();
@@ -245,13 +256,20 @@ pub async fn start(pool: &db::Db, r: PlaybackRequest, client: String) -> Result<
     }
     let title = if discs::image(&path) {
         Some(
-            discs::title(&path, r.disc_angle)
+            discs::selected_title(&path, r.disc_angle, &r.disc_title)
                 .await
                 .ok_or_else(|| invalid("无法识别原盘主视频、所选角度或蓝光剪辑边界"))?,
         )
     } else {
         None
     };
+    if title.is_none() && !suffix.is_empty() {
+        return Err(invalid("仅支持原盘标题"));
+    }
+    let disc_titles = title
+        .as_ref()
+        .map(|t| t.alternatives.clone())
+        .unwrap_or_default();
     let disc_angles = title.as_ref().map_or(0, |title| title.angles);
     if r.disc_angle > disc_angles {
         return Err(invalid("没有所选原盘角度"));
@@ -342,9 +360,9 @@ pub async fn start(pool: &db::Db, r: PlaybackRequest, client: String) -> Result<
     if !now_valid(&path, &fp) {
         return Err(invalid("文件版本已变化"));
     }
-    let row=sql_query("INSERT INTO mymedia.play_session(file_id,item_id,device,duration,watch_key) SELECT $1::uuid,id,$3,$4,$5 FROM mymedia.catalog WHERE id=$2::uuid AND NOT removed AND mymedia.cut_key(library_id,path,manual_cut)=$5 FOR SHARE RETURNING json_build_array(id,gen_random_uuid())::text AS data")
+    let row=sql_query("INSERT INTO mymedia.play_session(file_id,item_id,device,duration,watch_key) SELECT $1::uuid,id,$3,$4,$5||$6 FROM mymedia.catalog WHERE id=$2::uuid AND NOT removed AND mymedia.cut_key(library_id,path,manual_cut)=$5 FOR SHARE RETURNING json_build_array(id,gen_random_uuid())::text AS data")
         .bind::<Text,_>(field("file")).bind::<Text,_>(&r.item_id).bind::<Text,_>(&r.device)
-        .bind::<Double,_>(duration).bind::<Text,_>(field("key")).get_result::<Data>(&mut db::connection(pool).await?).await.map_err(offline)?;
+        .bind::<Double,_>(duration).bind::<Text,_>(field("key")).bind::<Text,_>(suffix).get_result::<Data>(&mut db::connection(pool).await?).await.map_err(offline)?;
     let [id, token]: [String; 2] = serde_json::from_str(&row.data).map_err(offline)?;
     let url = format!(
         "/play/{token}/{}",
@@ -376,6 +394,7 @@ pub async fn start(pool: &db::Db, r: PlaybackRequest, client: String) -> Result<
             .filter(|s| s["codec_type"] == "subtitle")
             .map(codec)
             .collect(),
+        vision: scanner::probe::vision_profile(video),
         fmp4: codec(video) == "hevc",
         points,
         clusters,
@@ -409,13 +428,19 @@ pub async fn start(pool: &db::Db, r: PlaybackRequest, client: String) -> Result<
         .unwrap_or(24.);
     Ok(PlaybackResponse {
         disc_angles,
+        disc_titles,
+        disc_title: r.disc_title.clone(),
         external_audio,
         sidecars: names,
         session: id,
         url,
         mode: mode.into(),
         reason: if disc_angles > 0 {
-            format!("ISO 主视频 · {reason}")
+            if r.disc_title.is_empty() {
+                format!("ISO 主视频 · {reason}")
+            } else {
+                format!("ISO {} · {reason}", r.disc_title)
+            }
         } else {
             reason.into()
         },
@@ -798,9 +823,13 @@ async fn segment(s: Arc<Session>, index: usize, head: bool, init: bool) -> Http 
     if s.fmp4 {
         // Apple HLS needs HEVC in fMP4. frag_discont with edit lists preserves
         // absolute decode timestamps when each seek starts a new muxer.
+        if s.vision.is_some() {
+            // Preserve the Dolby Vision configuration record in the init segment.
+            cmd.args(["-strict", "unofficial"]);
+        }
         cmd.args([
             "-tag:v",
-            "hvc1",
+            if s.vision == Some(5) { "dvh1" } else { "hvc1" },
             "-movflags",
             "+empty_moov+default_base_moof+frag_keyframe+frag_discont+skip_trailer",
             "-use_editlist",

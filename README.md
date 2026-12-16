@@ -24,7 +24,7 @@ MyMedia 现阶段专注家庭局域网内的影视管理与播放，以 Emby Ser
 | [server](server) | Rust、Tokio、Diesel 和 diesel-async。复用 Mac mini 上的 PostgreSQL，持久化任务与变更事件。使用 FFprobe 检查媒体，FFmpeg 和 libvips 生成缩略图。内嵌 Tantivy 支持库内和跨库中文与拼音搜索 |
 | [contracts](contracts) | ConnectRPC 与 Protobuf 统一三端接口，任务进度使用服务端流 |
 | [web](web) | Bun、TypeScript、React、Mantine、TanStack Router 和 Query。只提供管理后台 |
-| [apple](apple) | SwiftUI 原生客户端，支持[下载与本地播放](apple/Sources/MyMediaKit/Downloads)。Mac 可用 libmpv，系统播放器使用 AVPlayer |
+| [apple](apple) | SwiftUI 原生客户端，支持[下载与本地播放](apple/Sources/MyMediaKit/Downloads)。iPhone 内置 MPVKit，Mac 可加载 libmpv，两端均可用 AVPlayer |
 | [deploy](deploy) | NAS Docker 部署，Prometheus 与 Grafana 监控。[Redis 外部候选缓存](server/app/src/cache/candidates)默认关闭，见[本机对照测试](docs/开发里程碑.md#本机-redis-对照) |
 
 ### 源码导航
@@ -48,7 +48,7 @@ Rust 服务从 [main.rs](server/app/src/main.rs) 启动。每个业务模块以�
 | 播放扩展 | [MPLS](server/app/src/scanner/discs/playlist.rs)、[UDF 布局](server/app/src/scanner/discs/layout.rs)、[外挂音轨](server/app/src/playback/external_audio.rs)、[Apple 选轨](apple/Sources/MyMediaKit/Playback/ExternalAudio.swift)、[原生字幕](apple/Sources/MyMediaKit/Playback/NativeCaptions.swift)、[字幕任务](apple/Sources/MyMediaKit/Playback/CaptionJobs.swift)、[任务测试](apple/Tests/MyMediaKitTests/CaptionJobTests.swift) |
 | 运维与升级 | [诊断报告](server/app/src/metrics/report.rs)、[管理页](web/src/features/overview/DiagnosticReport.tsx)、[迁移](server/migrations)、[收藏时序](server/app/src/shelf/favorite.sql) |
 | 人物档案与同名收藏 | [接口](server/app/src/http/people.rs)、[TMDB 适配](server/app/src/metadata/source/people.rs)、[本地作品匹配](server/app/src/metadata/people)、[Apple 人物页](apple/Sources/MyMediaKit/Shelf/PersonDirectory.swift)、[客户端测试](apple/Tests/MyMediaKitTests/PersonDirectoryTests.swift)、[接口回归](tests/movie_sets.py) |
-| 原盘与播放工具 | [UDF 读取](server/app/src/scanner/discs/udf.rs)、[主视频识别](server/app/src/scanner/discs)、[原盘回归](tests/discs.py)、[调色](apple/Sources/MyMediaKit/Playback/PictureSettings.swift)、[字幕压缩包](apple/Sources/MyMediaKit/Playback/CaptionArchive.swift)、[轨道偏好](apple/Sources/MyMediaKit/Playback/TrackPreferences.swift) |
+| 原盘与播放工具 | [UDF 读取](server/app/src/scanner/discs/udf.rs)、[主视频识别](server/app/src/scanner/discs)、[DVD 导航](server/app/src/scanner/discs/dvd.rs)、[原盘回归](tests/discs.py)、[动态 HDR 回归](tests/dynamic_hdr.py)、[调色](apple/Sources/MyMediaKit/Playback/PictureSettings.swift)、[字幕压缩包](apple/Sources/MyMediaKit/Playback/CaptionArchive.swift)、[轨道偏好](apple/Sources/MyMediaKit/Playback/TrackPreferences.swift) |
 | 观看顺序与版本 | [关联查询](server/app/src/catalog/watch_order)、[顺序和统计](apple/Sources/MyMediaKit/WatchOrder)、[版本推荐](apple/Sources/MyMediaKit/Versions) |
 | 设备偏好和文件 | [服务端偏好](server/app/src/appearance)、[外观](apple/Sources/MyMediaKit/Appearance)、[离线已看](apple/Sources/MyMediaKit/Library/OfflineMarks.swift)、[源文件删除](apple/Sources/MyMediaKit/FileActions) |
 | 多版本管理 | [分组与推荐](server/app/src/catalog/versions)、[管理页](web/src/features/versions)、[集成测试](tests/versions.py) |
@@ -111,9 +111,10 @@ MYMEDIA_MEDIA_ROOT="$(cd deploy/media && pwd -P)" cargo run --locked --manifest-
 
 - 在 Apple 客户端的“连接与扫描”中检测服务地址。切到“媒体库”，选库、[设置海报墙](apple/Sources/MyMediaKit/Library/PosterSettings.swift)、[保存筛选为智能列表](apple/Sources/MyMediaKit/Library/CatalogFilters.swift)、[跨库搜索](apple/Sources/MyMediaKit/Library/CatalogSearch.swift)、[查看详情和分季选集](apple/Sources/MyMediaKit/Library/ClipInfo.swift)，可播放、继续观看或从头播放。可[按日期查看观看历史](apple/Sources/MyMediaKit/Library/HistoryView.swift)。局域网设备需要能访问服务器的地址，手机上的 127.0.0.1 指向手机自身。当前服务没有用户认证，只在可信网络使用。
 - Mac 的单库页面可按片名拼音、评分、最近观看等排序，按国家或地区、语言、画质和音轨组合筛选。详见[筛选与排序说明](docs/M4进展.md#macos-单库排序和版本筛选)。
-- macOS 优先查找 `MYMEDIA_LIBMPV` 指定的绝对路径、应用 Frameworks 和 Homebrew 的 `libmpv.2.dylib`。需要可独立加载全部依赖的 ABI 2 库。仓库不分发该二进制。未能加载时和 iPhone 一样使用 AVPlayer。系统播放器优先尝试 H.264 或 HEVC，必要时换封装或仅将音轨转为 AAC。
+- iPhone 通过 SwiftPM 引入 MPVKit 1.1.1，首次解析会下载二进制依赖。两端可在播放设置中选择“强制软件解码”，下次直放生效。要保留动态 HDR，请优先用自动模式。ISO 播放时可切换可用标题和角度。详见[播放器验证](docs/播放器验证.md)。
+- macOS 优先查找 `MYMEDIA_LIBMPV` 指定的绝对路径、应用 Frameworks 和 Homebrew 的 `libmpv.2.dylib`。需要可独立加载全部依赖的 ABI 2 库。仓库不分发该二进制。未能加载时仅使用 AVPlayer。系统播放器优先尝试 H.264 或 HEVC，必要时换封装或仅将音轨转为 AAC。
 - MKV 缺失或无法使用 Cues 时，扫描器读取簇头和视频关键帧信息，将索引按文件版本写入派生缓存。首次入库可能较慢。清除缓存后需重建，原文件保持不变。
-- 在“播放设置 → 播放信息”中选择音轨、内嵌字幕或外挂字幕，并调整字幕延迟。在线和离线外挂均支持 UTF-8 的 SRT、VTT、ASS 和 SSA，Mac 使用 libmpv 时可在线或离线加载原样 ASS/SSA，在线和离线还支持 SUP、MKS、配对的 IDX/SUB 和外挂音轨。其他路径的外挂 ASS/SSA 显示文字。在线还可发起中文核实、匹配与翻译任务。影片同目录同名前缀的独立音轨可在播放时切换。AVPlayer 切换音轨时会重新取流并保持进度。内嵌 ASS/SSA 由服务端 FFmpeg 的 subtitles 滤镜使用 libass 渲染，按每秒 8 帧叠加透明图层，保留定位、描边、颜色和运动。容器内置 Noto CJK 字体。本地 FFmpeg 缺少该滤镜时回退到 WebVTT 文字。其他文字字幕按 WebVTT 展示。PGS 和 DVD 位图字幕按每秒两帧叠加，画中画不含应用内字幕层。
+- 在“播放设置 → 播放信息”中选择音轨、内嵌字幕或外挂字幕，并调整字幕延迟。在线和离线外挂均支持 UTF-8 的 SRT、VTT、ASS 和 SSA，使用 libmpv 时可在线或离线加载原样 ASS/SSA，在线和离线还支持 SUP、MKS、配对的 IDX/SUB 和外挂音轨。其他路径的外挂 ASS/SSA 显示文字。在线还可发起中文核实、匹配与翻译任务。影片同目录同名前缀的独立音轨可在播放时切换。AVPlayer 切换音轨时会重新取流并保持进度。内嵌 ASS/SSA 由服务端 FFmpeg 的 subtitles 滤镜使用 libass 渲染，按每秒 8 帧叠加透明图层，保留定位、描边、颜色和运动。容器内置 Noto CJK 字体。本地 FFmpeg 缺少该滤镜时回退到 WebVTT 文字。其他文字字幕按 WebVTT 展示。PGS 和 DVD 位图字幕按每秒两帧叠加，画中画不含应用内字幕层。
 - 拖动进度条预览，双击画面两侧跳转，长按临时 2 倍速。播放设置中有章节、逐帧、定时暂停、缓存和传输诊断。默认播放到 95% 标为已看，可修改。详情支持按单集、本季、之前各集或整部标记，删除观看记录会保留续播位置。
 - 进度按服务地址暂存在客户端，播放中约每 3 秒更新，暂停和退出播放页也会记录。断线后自动重试。已有会话在数据库重启期间仍能读取原片。服务进程重启后需重新打开影片。离开局域网前可[下载到本机](docs/M6进展.md)。
 
@@ -187,7 +188,7 @@ xcrun xcodebuild -project Phone/MyMedia.xcodeproj -scheme MyMediaPhone -destinat
 (cd contracts && PATH="$PWD/../apple/.build/debug:$PATH" ../web/node_modules/.bin/buf generate --template buf.swift.gen.yaml)
 ```
 
-集成测试需安装 psycopg 3。Apple 覆盖率使用额外的独立空库 `PEOPLE_TEST_URL`，以便合并人物、角色实测和播放测试。将 MYMEDIA_TEST_DATABASE_URL 设为含主机、端口、用户和数据库名的完整 PostgreSQL URL，必须使用名为 mymedia_test 开头的全新隔离库。先执行 `python3 tests/outbox.py`，再执行 `python3 tests/m1.py` 验证空库并发初始化和旧开发库拒绝逻辑。测试会写入数据库，每次准备新库，禁止指向正式数据。在另一个全新的测试库上执行 `python3 tests/m2.py`，会用 FFmpeg 生成视频并在回环地址模拟来源。另建空库执行 `python3 tests/m3.py` 验证播放与续播，测试需要支持 libx264 的 FFmpeg。另建空库执行 `python3 tests/local_media.py` 验证四类本地媒体索引、分页和移动。服务运行无需 Python。
+集成测试需安装 psycopg 3。Apple 覆盖率使用额外的独立空库 `PEOPLE_TEST_URL`，以便合并人物、角色实测和播放测试。将 MYMEDIA_TEST_DATABASE_URL 设为含主机、端口、用户和数据库名的完整 PostgreSQL URL，必须使用名为 mymedia_test 开头的全新隔离库。先执行 `python3 tests/outbox.py`，再执行 `python3 tests/m1.py` 验证空库并发初始化和旧开发库拒绝逻辑。测试会写入数据库，每次准备新库，禁止指向正式数据。在另一个全新的测试库上执行 `python3 tests/m2.py`，会用 FFmpeg 生成视频并在回环地址模拟来源。另建空库执行 `python3 tests/m3.py` 验证播放与续播，测试需要支持 libx264、libx265 和动态 HDR 帧探测的 FFmpeg。另建空库执行 `python3 tests/local_media.py` 验证四类本地媒体索引、分页和移动。服务运行无需 Python。
 
 设置 MYMEDIA_TEST_URL 和 MYMEDIA_TEST_TASK 为运行中的测试服务地址和真实任务 ID 后执行 swift test，可核对状态、单条任务与服务端流。GET /healthz 返回进程存活状态，GET /metrics 提供 Prometheus 文本指标。
 
@@ -199,7 +200,7 @@ CI 的 `coverage` 作业要求项目行覆盖率至少为 **90%**。按 Rust、W
 - Web 使用 Istanbul 统计 Playwright 在 Chrome 中执行的 TS 和 TSX 语句起始行。测试构建单独写入 `coverage/web`，发布构建和 Vitest 仍独立检查。
 - Apple 使用 Xcode 的 llvm-cov 统计 macOS 上编译的 Swift 应用、共享库和 C 播放桥。iOS 专属代码只做构建检查。各端都排除生成代码。
 
-从仓库根目录运行。先按上文安装 Web 依赖并完成常规构建。服务端需要 Docker、Chrome、FFmpeg、libvips 工具、Rust llvm-tools 和 cargo-llvm-cov。Python 环境需要 psycopg 3、testcontainers、redis 和 playwright。Apple 测试需要完整 Xcode、支持 libx264 的 FFmpeg、libmpv 2 和 psycopg 3。服务端、Apple 播放和人物联调分别使用独立的全新测试库。
+从仓库根目录运行。先按上文安装 Web 依赖并完成常规构建。服务端需要 Docker、Chrome、FFmpeg、libvips 工具、Rust llvm-tools 和 cargo-llvm-cov。Python 环境需要 psycopg 3、testcontainers、redis 和 playwright。Apple 测试需要完整 Xcode、支持 libx264、libx265 和动态 HDR 帧探测的 FFmpeg、libmpv 2 和 psycopg 3。服务端、Apple 播放和人物联调分别使用独立的全新测试库。
 
 ```sh
 rustup component add llvm-tools-preview

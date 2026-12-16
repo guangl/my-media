@@ -6,15 +6,16 @@ let package = Package(
   platforms: [.macOS("27.2"), .iOS("27.2")],
   products: [.library(name: "MyMediaKit", targets: ["MyMediaKit"])],
   dependencies: [
+    .package(url: "https://github.com/mpvkit/MPVKit.git", exact: "1.1.1"),
     .package(url: "https://github.com/connectrpc/connect-swift.git", exact: "1.2.3"),
     .package(url: "https://github.com/apple/swift-protobuf.git", exact: "1.43.0"),
   ],
   targets: [
-    .target(name: "PlayerBridge"),
+    .target(name: "PlayerBridge", dependencies: [.product(name: "MPVKit", package: "MPVKit", condition: .when(platforms: [.iOS]))]),
     .target(
       name: "MyMediaKit",
       dependencies: [
-        .target(name: "PlayerBridge", condition: .when(platforms: [.macOS])),
+        "PlayerBridge",
         .product(name: "Connect", package: "connect-swift"),
         .product(name: "SwiftProtobuf", package: "swift-protobuf"),
       ]),

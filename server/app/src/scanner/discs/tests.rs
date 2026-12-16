@@ -1,7 +1,7 @@
 #[cfg(target_os = "macos")]
 use super::title;
-use super::{Extent, Layout, chapter, dvd_title};
-use std::{collections::BTreeMap, path::Path};
+use super::{Extent, Image, Layout, chapter, dvd, dvd_title};
+use std::{collections::BTreeMap, io::Write, path::Path};
 #[cfg(target_os = "macos")]
 use std::{
     fs::{create_dir_all, read, write},
@@ -9,6 +9,7 @@ use std::{
 };
 #[cfg(target_os = "macos")]
 use tempfile::tempdir;
+use tempfile::tempfile;
 
 #[test]
 fn excludes_menus_and_unrelated_files_from_disc_order() {
@@ -148,13 +149,33 @@ fn selects_largest_complete_dvd_title_even_when_larger_sets_are_broken() {
         vec![vob("VTS_01_1.VOB", 0, 10), vob("VTS_01_2.VOB", 9, 10)],
     ] {
         let mut files = BTreeMap::from_iter(broken);
-        assert!(dvd_title(files.clone(), 1).is_none());
+        assert!(
+            dvd_title(
+                &mut Image {
+                    file: tempfile().unwrap(),
+                    size: 0
+                },
+                files.clone(),
+                1,
+                ""
+            )
+            .is_none()
+        );
         files.extend([
             vob("VTS_02_1.VOB", 40, 6),
             vob("VTS_02_2.VOB", 30, 6),
             vob("VTS_03_1.VOB", 50, 10),
         ]);
-        let title = dvd_title(files, 1).unwrap();
+        let title = dvd_title(
+            &mut Image {
+                file: tempfile().unwrap(),
+                size: 0,
+            },
+            files,
+            1,
+            "",
+        )
+        .unwrap();
         assert_eq!(title.layout.length, 12);
         assert_eq!(
             title.layout.parts,
@@ -170,4 +191,54 @@ fn selects_largest_complete_dvd_title_even_when_larger_sets_are_broken() {
             ]
         );
     }
+}
+
+#[test]
+fn separates_interleaved_dvd_angles_by_navigation_cell() {
+    let mut ifo = vec![0u8; 4096];
+    ifo[..12].copy_from_slice(b"DVDVIDEO-VTS");
+    ifo[0xcf] = 1;
+    let table = &mut ifo[2048..];
+    table[1] = 1;
+    table[4..8].copy_from_slice(&2047u32.to_be_bytes());
+    table[15] = 16;
+    let pgc = &mut table[16..];
+    pgc[2] = 1;
+    pgc[3] = 2;
+    pgc[232..234].copy_from_slice(&236u16.to_be_bytes());
+    pgc[234..236].copy_from_slice(&284u16.to_be_bytes());
+    for (i, flags) in [0x54, 0xd4].into_iter().enumerate() {
+        pgc[236 + i * 24] = flags;
+        pgc[259 + i * 24] = 3;
+        pgc[285 + i * 4] = 1;
+        pgc[287 + i * 4] = (i + 1) as u8;
+    }
+    let mut file = tempfile().unwrap();
+    for id in [1, 2, 1, 2] {
+        let mut sector = [0; 2048];
+        sector[1024..1028].copy_from_slice(&[0, 0, 1, 0xbf]);
+        sector[1030] = 1;
+        sector[1056] = 1;
+        sector[1058] = id;
+        file.write_all(&sector).unwrap();
+    }
+    let mut image = Image { file, size: 8192 };
+    let vobs = Layout::from(Extent {
+        start: 0,
+        length: 8192,
+    });
+    for angle in 1..=2 {
+        let title = dvd::select(&mut image, &ifo, &vobs, angle).unwrap();
+        assert_eq!(title.angles, 2);
+        assert_eq!(title.layout.length, 4096);
+        assert_eq!(title.layout.parts[0].start, u64::from(angle - 1) * 2048);
+        assert_eq!(
+            title.layout.parts[1].start,
+            title.layout.parts[0].start + 4096
+        );
+    }
+    assert!(dvd::select(&mut image, &ifo, &vobs, 3).is_none());
+    ifo[2048 + 16 + 259] = 5;
+    assert!(dvd::select(&mut image, &ifo, &vobs, 1).is_none());
+    assert!(dvd::select(&mut image, &ifo[..2070], &vobs, 1).is_none());
 }

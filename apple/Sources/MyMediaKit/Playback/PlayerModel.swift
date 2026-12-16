@@ -14,11 +14,11 @@ final class PlayerModel {
   var skips = SkipState()
   var skipTask: Task<Void, Never>?
   let native = AVPlayer()
+  var mpv: MPV?
+  var image: CGImage?
+  var renderPixels: CGSize = .zero
   #if os(macOS)
     var floating: NSPanel?
-    var mpv: MPV?
-    var image: CGImage?
-    var renderPixels: CGSize = .zero
   #else
     var floating: AVPictureInPictureController?
   #endif
@@ -40,9 +40,7 @@ final class PlayerModel {
   var importedCaptions: SubtitleWindow?
   var captionRate = 1.0 {
     didSet {
-      #if os(macOS)
-        mpv?.set("sub-speed", String(1 / captionRate))
-      #endif
+      mpv?.set("sub-speed", String(1 / captionRate))
     }
   }
   var subtitleDelay = 0 {
@@ -56,7 +54,7 @@ final class PlayerModel {
   var cache = "memory"
   var pending = false
   var ended = false
-  private var clipID = ""
+  private(set) var clipID = ""
   private var pendingSeek = PendingSeek()
   var audioTask: Task<Void, Never>?
   var switchingAudio = false
@@ -70,10 +68,10 @@ final class PlayerModel {
   private var lastMotion = ContinuousClock.now
   private var lastRetry: ContinuousClock.Instant?
   private var retries = PlaybackRetries()
-  private var measured: ContinuousClock.Instant?
+  var measured: ContinuousClock.Instant?
   private var lastTime = 0.0
-  private var finished = false
-  private var ready = false
+  private(set) var finished = false
+  var ready = false
   var warmTask: Task<Void, Never>?
   var nextID = ""
   var warm: PlayerModel?
@@ -93,10 +91,14 @@ final class PlayerModel {
     clipID = clip.id
     let preferences = TrackPreferences(clip, server: client.address)
     trackPreferences = preferences
-    #if os(macOS)
-      mpv = MPV()
-      if mpv != nil { engine = "mpv" }
-    #endif
+    let software = UserDefaults.standard.bool(forKey: "forceSoftwareDecode")
+    let localCopy =
+      (try? downloads?.lookup(client.address, item: clip.id)).flatMap { downloads?.localFile($0) }
+      != nil
+    mpv =
+      Self.useSystem(clip, mode: localCopy ? "direct" : mode, software: software, local: localCopy)
+      ? nil : MPV()
+    engine = mpv == nil ? "apple" : "mpv"
     do {
       let start = ContinuousClock.now
       if let local = OfflinePlayback(
@@ -110,8 +112,7 @@ final class PlayerModel {
         return
       }
       await ProgressJournal.shared.flush(client)
-      let result = try await client.startPreferred(
-        clip.id, engine: engine, mode: mode, preferences: preferences)
+      let result = try await negotiate(clip, mode: mode, preferences: preferences)
       if Task.isCancelled || finished {
         await client.close(result.session)
         return
@@ -121,7 +122,9 @@ final class PlayerModel {
       fetchSkips(clip, duration: result.duration)
     } catch { self.error = error.localizedDescription }
   }
+}
 
+extension PlayerModel {
   private func begin(_ result: SessionInfo, fromStart: Bool) throws {
     info = result
     speed = result.speed
@@ -133,21 +136,29 @@ final class PlayerModel {
     try load(result)
   }
 
+  private func retryWithSoftware(_ session: SessionInfo) {
+    guard engine == "apple", let decoder = MPV() else {
+      error = "系统解码失败，未找到软件解码器"
+      return
+    }
+    closeWindow()
+    native.pause()
+    native.replaceCurrentItem(with: nil)
+    pendingSeek = PendingSeek()
+    engine = "mpv"
+    mpv = decoder
+    decoder.set("hwdec", "no")
+    if offline == nil && session.mode != "direct" {
+      switchOnlineAudio(audio, recovering: true)
+    } else {
+      do { try load(session) } catch { self.error = error.localizedDescription }
+    }
+  }
+
   private func load(_ result: SessionInfo) throws {
     let url = try offline?.file ?? client.mediaURL(result)
     lastMotion = ContinuousClock.now
     ready = false
-    #if os(macOS)
-      if let mpv {
-        if !result.externalAudio.isEmpty || info?.externalAudio.isEmpty == false {
-          try mpv.audioFiles(offline?.companionAudio ?? result.companionURLs(for: url))
-        }
-        configureMPV(mpv)
-        try mpv.load(url, start: current)
-        captionGeneration += 1
-        return
-      }
-    #endif
     #if os(iOS)
       native.audiovisualBackgroundPlaybackPolicy = .continuesIfPossible
       if !UIApplication.shared.isProtectedDataAvailable { paused = true }
@@ -156,7 +167,17 @@ final class PlayerModel {
         try? AVAudioSession.sharedInstance().setSupportsMultichannelContent(true)
       }
     #endif
+    if let mpv {
+      if !result.externalAudio.isEmpty || info?.externalAudio.isEmpty == false {
+        try mpv.audioFiles(offline?.companionAudio ?? result.companionURLs(for: url))
+      }
+      configureMPV(mpv)
+      try mpv.load(url, start: current)
+      captionGeneration += 1
+      return
+    }
     let item = AVPlayerItem(url: url)
+    item.appliesPerFrameHDRDisplayMetadata = true
     item.audioTimePitchAlgorithm = .spectral
     item.preferredForwardBufferDuration = policy.forwardSeconds
     native.replaceCurrentItem(with: item)
@@ -195,12 +216,10 @@ final class PlayerModel {
     ended = false
     current = max(0, min(info.duration, value))
     lastMotion = ContinuousClock.now
-    #if os(macOS)
-      if let mpv {
-        mpv.seek(current)
-        return
-      }
-    #endif
+    if let mpv {
+      mpv.seek(current)
+      return
+    }
     let generation = pendingSeek.begin(current)
     native.currentItem?.cancelPendingSeeks()
     native.seek(
@@ -245,39 +264,15 @@ final class PlayerModel {
     pause(true)
     closeWindow()
     native.replaceCurrentItem(with: nil)
-    #if os(macOS)
-      mpv = nil
-      image = nil
-    #endif
+    mpv = nil
+    image = nil
     if let offline {
       offline.finish()
     } else if let info {
       Task { await client.close(info.session) }
     }
   }
-}
 
-extension PlayerModel {
-  private func updateNative(_ item: AVPlayerItem, time: Double, now: ContinuousClock.Instant) {
-    if let range = item.loadedTimeRanges.first(where: {
-      $0.timeRangeValue.containsTime(item.currentTime())
-    }) {
-      buffer = max(0, range.timeRangeValue.end.seconds - time)
-    } else {
-      buffer = 0
-    }
-    if measured.map({ $0.duration(to: now) > .seconds(1) }) ?? true {
-      measured = now
-      Task {
-        let log = await item.accessLog
-        if item === native.currentItem {
-          throughput = max(0, log?.events.last?.observedBitrate ?? 0)
-        }
-      }
-    }
-    if item.status == .readyToPlay { ready = true }
-    item.preferredForwardBufferDuration = policy.forwardSeconds
-  }
   func tick(now: ContinuousClock.Instant = .now) {
     guard let info, !finished, error.isEmpty else { return }
     let delta = lastUpdate.duration(to: now) / .seconds(1)
@@ -286,19 +281,14 @@ extension PlayerModel {
     var time = native.currentTime().seconds
     var done = false
     if let item = native.currentItem {
+      if item.status == .failed {
+        retryWithSoftware(info)
+        return
+      }
       updateNative(item, time: time, now: now)
       done = ready && time >= info.duration - 0.08
     }
-    #if os(macOS)
-      if let mpv {
-        time = mpv.number("time-pos")
-        buffer = max(0, mpv.number("demuxer-cache-duration"))
-        throughput = max(0, mpv.number("cache-speed") * 8)
-        if time >= 0 && image != nil { ready = true }
-        done = mpv.number("eof-reached") == 1 || time >= info.duration - 0.05
-        mpv.set("cache-secs", String(policy.forwardSeconds))
-      }
-    #endif
+    if let mpv { (time, done) = updateSoftwareOutput(mpv, duration: info.duration) }
     if pendingSeek.destination != nil {
       guard ready, pendingSeek.accept(time) else {
         checkStall(now)
@@ -347,9 +337,9 @@ extension PlayerModel {
     }
   }
 
-  var hasClip: Bool { !clipID.isEmpty }
-
-  func switchOnlineAudio(_ value: String, angle: UInt32? = nil) {
+  func switchOnlineAudio(
+    _ value: String, angle: UInt32? = nil, title: String? = nil, recovering: Bool = false
+  ) {
     let selected = UInt32(value) ?? 1
     guard selected > 0, let old = info else { return }
     switchingAudio = true
@@ -358,7 +348,7 @@ extension PlayerModel {
       do {
         let next = try await client.start(
           clipID, engine: engine, audio: engine == "mpv" ? 0 : selected - 1,
-          angle: angle ?? discAngle)
+          angle: angle ?? discAngle, title: title ?? old.discTitle)
         guard !Task.isCancelled, !finished else {
           await client.close(next.session)
           return
@@ -370,11 +360,21 @@ extension PlayerModel {
           await client.close(next.session)
           throw URLError(.resourceUnavailable)
         }
+        let previous = (current, audio, subtitle)
+        if title != nil {
+          sample()
+          pendingSeek = PendingSeek()
+          current = next.position
+          audio = "auto"
+          subtitle = next.selectedSubtitle()
+        }
         do { try load(next) } catch {
+          (current, audio, subtitle) = previous
           await client.close(next.session)
           throw error
         }
         if let angle { discAngle = angle }
+        if title != nil { resetTitle() }
         sequence = 0
         elapsed = 0
         info = next
@@ -382,7 +382,8 @@ extension PlayerModel {
         native.isMuted = value == "no"
         await client.close(old.session)
       } catch {
-        trackError = (angle == nil ? "音轨切换失败：" : "角度切换失败：") + error.localizedDescription
+        trackError = "播放切换失败：" + error.localizedDescription
+        if recovering { self.error = trackError }
       }
     }
   }

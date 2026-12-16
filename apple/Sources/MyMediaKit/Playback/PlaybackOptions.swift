@@ -69,6 +69,8 @@ extension PlayerScreen {
 
   private var preferences: some View {
     Section("播放偏好") {
+      Toggle("强制软件解码（下次直放生效）", isOn: $forceSoftwareDecode)
+      if forceSoftwareDecode { Text("软件解码使用更多电量，动态 HDR 可能回退到基础画面。").font(.caption) }
       Slider(value: $volume, in: 0...1) { Text("音量") }
       #if os(macOS)
         NavigationLink("自定义快捷键") { shortcutEditor }
@@ -115,6 +117,12 @@ extension PlayerScreen {
       PlaybackMetrics(player: player, info: info)
       PlaybackDiagnostics(player: player, info: info)
       trackPicker(info, "audio", "音轨", "aid").disabled(player.switchingAudio)
+      if !info.discTitles.isEmpty && player.offline == nil {
+        Picker("原盘标题", selection: Binding(get: { info.discTitle }, set: player.switchTitle)) {
+          Text("主片").tag("")
+          ForEach(info.discTitles, id: \.self) { title in Text(verbatim: title).tag(title) }
+        }.disabled(player.switchingAudio)
+      }
       if info.discAngles > 1 && player.offline == nil {
         Picker("原盘角度", selection: Binding(get: { player.discAngle }, set: player.switchAngle)) {
           Text("自动").tag(UInt32(0))

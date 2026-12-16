@@ -63,6 +63,7 @@ async fn subtitle_headers_distinguish_bitmap_styled_text_and_unavailable_tracks(
         .map(String::from)
         .into(),
         duration: 16.,
+        vision: None,
         fmp4: false,
         points: vec![],
         clusters: None,

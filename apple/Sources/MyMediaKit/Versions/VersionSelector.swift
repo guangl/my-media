@@ -32,13 +32,10 @@ struct Versions: Decodable {
     guard let base = URL(string: address), UUID(uuidString: library) != nil else {
       throw URLError(.badURL)
     }
-    var query = [
+    let query = [
       URLQueryItem(name: "item", value: item), URLQueryItem(name: "device", value: device),
       URLQueryItem(name: "maxMbps", value: String(rate)),
     ]
-    #if os(iOS)
-      query.append(URLQueryItem(name: "codecs", value: "h264,hevc,av1"))
-    #endif
     return base.appending(path: "manage/versions/" + library).appending(queryItems: query)
   }
 

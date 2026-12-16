@@ -7,13 +7,17 @@ struct BlackBars: Equatable {
 
   // Ignore dark scenes and require both sides to be black. Keep a small
   // safety margin for compression noise at the boundary.
-  static func measure(_ data: Data, width: Int, height: Int) -> BlackBars? {
+  static func measure(_ data: Data, width: Int, height: Int, wide: Bool = false) -> BlackBars? {
     guard (64...8192).contains(width), (64...8192).contains(height),
-      data.count == width * height * 4
+      data.count == width * height * (wide ? 8 : 4)
     else { return nil }
     return data.withUnsafeBytes { bytes -> BlackBars? in
       let pixels = bytes.bindMemory(to: UInt8.self)
       func bright(_ column: Int, _ row: Int) -> Bool {
+        if wide {
+          let start = 8 * (row * width + column)
+          return pixels[start + 1] > 24 || pixels[start + 3] > 24 || pixels[start + 5] > 24
+        }
         let pos = 4 * (row * width + column)
         return pixels[pos] > 24 || pixels[pos + 1] > 24 || pixels[pos + 2] > 24
       }

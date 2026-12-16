@@ -12,6 +12,7 @@ from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 import psycopg
+from dynamic_hdr import check_dynamic_hdr
 from harness import collect_coverage, server, url, wait_for
 
 
@@ -725,6 +726,7 @@ with (
                 assert len(pts) == 12 * 24
                 assert all(abs(t - 1 - i / 24) < 0.01 for i, t in enumerate(pts)), (item["path"], mode, durations)
                 state("close", session=reply["session"])
+        check_dynamic_hdr(api, root, media)
         video.touch()
         api("Playback", {"itemId": ids[video], "player": "apple"}, 400)
         fetch(route, expected=410)

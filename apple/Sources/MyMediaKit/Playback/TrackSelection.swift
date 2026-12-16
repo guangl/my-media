@@ -1,6 +1,8 @@
 import AVFoundation
 
 extension PlayerModel {
+  var hasClip: Bool { !clipID.isEmpty }
+
   func switchAngle(_ angle: UInt32) {
     guard let info, offline == nil, !switchingAudio, angle != discAngle, angle <= info.discAngles
     else { return }
@@ -12,9 +14,7 @@ extension PlayerModel {
   var subtitleTime: Double { (current - Double(subtitleDelay) / 1000) * captionRate }
 
   func adjustDelay(_ key: String, milliseconds: Int) {
-    #if os(macOS)
-      mpv?.set(key, String(Double(milliseconds) / 1000))
-    #endif
+    mpv?.set(key, String(Double(milliseconds) / 1000))
   }
 
   func selectTrack(_ kind: String, value: String) {
@@ -28,24 +28,18 @@ extension PlayerModel {
   func track(_ kind: String, value: String) {
     if kind == "sid" {
       importedCaptions = nil
-      #if os(macOS)
-        mpv?.removeCaption()
-      #endif
+      mpv?.removeCaption()
     }
     if kind == "sid", externalSubtitle(value) {
       subtitle = value
-      #if os(macOS)
-        mpv?.set("sid", "no")
-      #endif
+      mpv?.set("sid", "no")
       return
     }
-    #if os(macOS)
-      if let mpv {
-        if kind == "aid" { audio = value } else { subtitle = value }
-        mpv.set(kind, value)
-        return
-      }
-    #endif
+    if let mpv {
+      if kind == "aid" { audio = value } else { subtitle = value }
+      mpv.set(kind, value)
+      return
+    }
     if kind == "sid" {
       subtitle = value
       return
@@ -62,5 +56,24 @@ extension PlayerModel {
       return
     }
     switchOnlineAudio(value)
+  }
+}
+
+extension PlayerModel {
+  func switchTitle(_ title: String) {
+    guard let info, offline == nil, !switchingAudio, title != info.discTitle,
+      title.isEmpty || info.discTitles.contains(title)
+    else { return }
+    endPreload()
+    trackError = ""
+    switchOnlineAudio("auto", angle: 0, title: title)
+  }
+  func resetTitle() {
+    skipTask?.cancel()
+    skips = SkipState()
+    loop = SegmentLoop()
+    ended = false
+    importedCaptions = nil
+    image = nil
   }
 }

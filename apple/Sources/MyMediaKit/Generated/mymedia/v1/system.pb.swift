@@ -874,6 +874,8 @@ nonisolated struct Mymedia_V1_PlaybackRequest: Sendable {
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
+  var discTitle: String = String()
+
   var discAngle: UInt32 = 0
 
   var download: Bool = false
@@ -893,46 +895,106 @@ nonisolated struct Mymedia_V1_PlaybackRequest: Sendable {
   init() {}
 }
 
-nonisolated struct Mymedia_V1_PlaybackResponse: Sendable {
+nonisolated struct Mymedia_V1_PlaybackResponse: @unchecked Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
-  var discAngles: UInt32 = 0
+  var discTitles: [String] {
+    get {_storage._discTitles}
+    set {_uniqueStorage()._discTitles = newValue}
+  }
 
-  var externalAudio: [String] = []
+  var discTitle: String {
+    get {_storage._discTitle}
+    set {_uniqueStorage()._discTitle = newValue}
+  }
 
-  var sidecars: [String] = []
+  var discAngles: UInt32 {
+    get {_storage._discAngles}
+    set {_uniqueStorage()._discAngles = newValue}
+  }
 
-  var session: String = String()
+  var externalAudio: [String] {
+    get {_storage._externalAudio}
+    set {_uniqueStorage()._externalAudio = newValue}
+  }
 
-  var url: String = String()
+  var sidecars: [String] {
+    get {_storage._sidecars}
+    set {_uniqueStorage()._sidecars = newValue}
+  }
 
-  var mode: String = String()
+  var session: String {
+    get {_storage._session}
+    set {_uniqueStorage()._session = newValue}
+  }
 
-  var reason: String = String()
+  var url: String {
+    get {_storage._url}
+    set {_uniqueStorage()._url = newValue}
+  }
 
-  var duration: Double = 0
+  var mode: String {
+    get {_storage._mode}
+    set {_uniqueStorage()._mode = newValue}
+  }
 
-  var position: Double = 0
+  var reason: String {
+    get {_storage._reason}
+    set {_uniqueStorage()._reason = newValue}
+  }
 
-  var chapters: [Mymedia_V1_Chapter] = []
+  var duration: Double {
+    get {_storage._duration}
+    set {_uniqueStorage()._duration = newValue}
+  }
 
-  var tracks: [String] = []
+  var position: Double {
+    get {_storage._position}
+    set {_uniqueStorage()._position = newValue}
+  }
 
-  var bitrate: Double = 0
+  var chapters: [Mymedia_V1_Chapter] {
+    get {_storage._chapters}
+    set {_uniqueStorage()._chapters = newValue}
+  }
 
-  var fps: Double = 0
+  var tracks: [String] {
+    get {_storage._tracks}
+    set {_uniqueStorage()._tracks = newValue}
+  }
 
-  var speed: Double = 0
+  var bitrate: Double {
+    get {_storage._bitrate}
+    set {_uniqueStorage()._bitrate = newValue}
+  }
 
-  var audio: String = String()
+  var fps: Double {
+    get {_storage._fps}
+    set {_uniqueStorage()._fps = newValue}
+  }
 
-  var subtitle: String = String()
+  var speed: Double {
+    get {_storage._speed}
+    set {_uniqueStorage()._speed = newValue}
+  }
+
+  var audio: String {
+    get {_storage._audio}
+    set {_uniqueStorage()._audio = newValue}
+  }
+
+  var subtitle: String {
+    get {_storage._subtitle}
+    set {_uniqueStorage()._subtitle = newValue}
+  }
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
 
   init() {}
+
+  fileprivate var _storage = _StorageClass.defaultInstance
 }
 
 nonisolated struct Mymedia_V1_Chapter: Sendable {
@@ -3211,7 +3273,7 @@ nonisolated extension Mymedia_V1_CandidatesResponse: SwiftProtobuf.Message, Swif
 
 nonisolated extension Mymedia_V1_PlaybackRequest: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   static let protoMessageName: String = _protobuf_package + ".PlaybackRequest"
-  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}item_id\0\u{1}player\0\u{1}device\0\u{1}mode\0\u{1}audio\0\u{1}download\0\u{3}disc_angle\0")
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}item_id\0\u{1}player\0\u{1}device\0\u{1}mode\0\u{1}audio\0\u{1}download\0\u{3}disc_angle\0\u{3}disc_title\0")
 
   mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -3226,6 +3288,7 @@ nonisolated extension Mymedia_V1_PlaybackRequest: SwiftProtobuf.Message, SwiftPr
       case 5: try { try decoder.decodeSingularUInt32Field(value: &self.audio) }()
       case 6: try { try decoder.decodeSingularBoolField(value: &self.download) }()
       case 7: try { try decoder.decodeSingularUInt32Field(value: &self.discAngle) }()
+      case 8: try { try decoder.decodeSingularStringField(value: &self.discTitle) }()
       default: break
       }
     }
@@ -3253,10 +3316,14 @@ nonisolated extension Mymedia_V1_PlaybackRequest: SwiftProtobuf.Message, SwiftPr
     if self.discAngle != 0 {
       try visitor.visitSingularUInt32Field(value: self.discAngle, fieldNumber: 7)
     }
+    if !self.discTitle.isEmpty {
+      try visitor.visitSingularStringField(value: self.discTitle, fieldNumber: 8)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
   static func ==(lhs: Mymedia_V1_PlaybackRequest, rhs: Mymedia_V1_PlaybackRequest) -> Bool {
+    if lhs.discTitle != rhs.discTitle {return false}
     if lhs.discAngle != rhs.discAngle {return false}
     if lhs.download != rhs.download {return false}
     if lhs.itemID != rhs.itemID {return false}
@@ -3271,104 +3338,184 @@ nonisolated extension Mymedia_V1_PlaybackRequest: SwiftProtobuf.Message, SwiftPr
 
 nonisolated extension Mymedia_V1_PlaybackResponse: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   static let protoMessageName: String = _protobuf_package + ".PlaybackResponse"
-  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}session\0\u{1}url\0\u{1}mode\0\u{1}reason\0\u{1}duration\0\u{1}position\0\u{1}chapters\0\u{1}tracks\0\u{1}bitrate\0\u{1}fps\0\u{1}speed\0\u{1}audio\0\u{1}subtitle\0\u{1}sidecars\0\u{3}disc_angles\0\u{3}external_audio\0")
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}session\0\u{1}url\0\u{1}mode\0\u{1}reason\0\u{1}duration\0\u{1}position\0\u{1}chapters\0\u{1}tracks\0\u{1}bitrate\0\u{1}fps\0\u{1}speed\0\u{1}audio\0\u{1}subtitle\0\u{1}sidecars\0\u{3}disc_angles\0\u{3}external_audio\0\u{3}disc_titles\0\u{3}disc_title\0")
+
+  fileprivate class _StorageClass {
+    var _discTitles: [String] = []
+    var _discTitle: String = String()
+    var _discAngles: UInt32 = 0
+    var _externalAudio: [String] = []
+    var _sidecars: [String] = []
+    var _session: String = String()
+    var _url: String = String()
+    var _mode: String = String()
+    var _reason: String = String()
+    var _duration: Double = 0
+    var _position: Double = 0
+    var _chapters: [Mymedia_V1_Chapter] = []
+    var _tracks: [String] = []
+    var _bitrate: Double = 0
+    var _fps: Double = 0
+    var _speed: Double = 0
+    var _audio: String = String()
+    var _subtitle: String = String()
+
+      // This property is used as the initial default value for new instances of the type.
+      // The type itself is protecting the reference to its storage via CoW semantics.
+      // This will force a copy to be made of this reference when the first mutation occurs;
+      // hence, it is safe to mark this as `nonisolated(unsafe)`.
+      static nonisolated(unsafe) let defaultInstance = _StorageClass()
+
+    private init() {}
+
+    init(copying source: _StorageClass) {
+      _discTitles = source._discTitles
+      _discTitle = source._discTitle
+      _discAngles = source._discAngles
+      _externalAudio = source._externalAudio
+      _sidecars = source._sidecars
+      _session = source._session
+      _url = source._url
+      _mode = source._mode
+      _reason = source._reason
+      _duration = source._duration
+      _position = source._position
+      _chapters = source._chapters
+      _tracks = source._tracks
+      _bitrate = source._bitrate
+      _fps = source._fps
+      _speed = source._speed
+      _audio = source._audio
+      _subtitle = source._subtitle
+    }
+  }
+
+  fileprivate mutating func _uniqueStorage() -> _StorageClass {
+    if !isKnownUniquelyReferenced(&_storage) {
+      _storage = _StorageClass(copying: _storage)
+    }
+    return _storage
+  }
 
   mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
-    while let fieldNumber = try decoder.nextFieldNumber() {
-      // The use of inline closures is to circumvent an issue where the compiler
-      // allocates stack space for every case branch when no optimizations are
-      // enabled. https://github.com/apple/swift-protobuf/issues/1034
-      switch fieldNumber {
-      case 1: try { try decoder.decodeSingularStringField(value: &self.session) }()
-      case 2: try { try decoder.decodeSingularStringField(value: &self.url) }()
-      case 3: try { try decoder.decodeSingularStringField(value: &self.mode) }()
-      case 4: try { try decoder.decodeSingularStringField(value: &self.reason) }()
-      case 5: try { try decoder.decodeSingularDoubleField(value: &self.duration) }()
-      case 6: try { try decoder.decodeSingularDoubleField(value: &self.position) }()
-      case 7: try { try decoder.decodeRepeatedMessageField(value: &self.chapters) }()
-      case 8: try { try decoder.decodeRepeatedStringField(value: &self.tracks) }()
-      case 9: try { try decoder.decodeSingularDoubleField(value: &self.bitrate) }()
-      case 10: try { try decoder.decodeSingularDoubleField(value: &self.fps) }()
-      case 11: try { try decoder.decodeSingularDoubleField(value: &self.speed) }()
-      case 12: try { try decoder.decodeSingularStringField(value: &self.audio) }()
-      case 13: try { try decoder.decodeSingularStringField(value: &self.subtitle) }()
-      case 14: try { try decoder.decodeRepeatedStringField(value: &self.sidecars) }()
-      case 15: try { try decoder.decodeSingularUInt32Field(value: &self.discAngles) }()
-      case 16: try { try decoder.decodeRepeatedStringField(value: &self.externalAudio) }()
-      default: break
+    _ = _uniqueStorage()
+    try withExtendedLifetime(_storage) { (_storage: _StorageClass) in
+      while let fieldNumber = try decoder.nextFieldNumber() {
+        // The use of inline closures is to circumvent an issue where the compiler
+        // allocates stack space for every case branch when no optimizations are
+        // enabled. https://github.com/apple/swift-protobuf/issues/1034
+        switch fieldNumber {
+        case 1: try { try decoder.decodeSingularStringField(value: &_storage._session) }()
+        case 2: try { try decoder.decodeSingularStringField(value: &_storage._url) }()
+        case 3: try { try decoder.decodeSingularStringField(value: &_storage._mode) }()
+        case 4: try { try decoder.decodeSingularStringField(value: &_storage._reason) }()
+        case 5: try { try decoder.decodeSingularDoubleField(value: &_storage._duration) }()
+        case 6: try { try decoder.decodeSingularDoubleField(value: &_storage._position) }()
+        case 7: try { try decoder.decodeRepeatedMessageField(value: &_storage._chapters) }()
+        case 8: try { try decoder.decodeRepeatedStringField(value: &_storage._tracks) }()
+        case 9: try { try decoder.decodeSingularDoubleField(value: &_storage._bitrate) }()
+        case 10: try { try decoder.decodeSingularDoubleField(value: &_storage._fps) }()
+        case 11: try { try decoder.decodeSingularDoubleField(value: &_storage._speed) }()
+        case 12: try { try decoder.decodeSingularStringField(value: &_storage._audio) }()
+        case 13: try { try decoder.decodeSingularStringField(value: &_storage._subtitle) }()
+        case 14: try { try decoder.decodeRepeatedStringField(value: &_storage._sidecars) }()
+        case 15: try { try decoder.decodeSingularUInt32Field(value: &_storage._discAngles) }()
+        case 16: try { try decoder.decodeRepeatedStringField(value: &_storage._externalAudio) }()
+        case 17: try { try decoder.decodeRepeatedStringField(value: &_storage._discTitles) }()
+        case 18: try { try decoder.decodeSingularStringField(value: &_storage._discTitle) }()
+        default: break
+        }
       }
     }
   }
 
   func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
-    if !self.session.isEmpty {
-      try visitor.visitSingularStringField(value: self.session, fieldNumber: 1)
-    }
-    if !self.url.isEmpty {
-      try visitor.visitSingularStringField(value: self.url, fieldNumber: 2)
-    }
-    if !self.mode.isEmpty {
-      try visitor.visitSingularStringField(value: self.mode, fieldNumber: 3)
-    }
-    if !self.reason.isEmpty {
-      try visitor.visitSingularStringField(value: self.reason, fieldNumber: 4)
-    }
-    if self.duration.bitPattern != 0 {
-      try visitor.visitSingularDoubleField(value: self.duration, fieldNumber: 5)
-    }
-    if self.position.bitPattern != 0 {
-      try visitor.visitSingularDoubleField(value: self.position, fieldNumber: 6)
-    }
-    if !self.chapters.isEmpty {
-      try visitor.visitRepeatedMessageField(value: self.chapters, fieldNumber: 7)
-    }
-    if !self.tracks.isEmpty {
-      try visitor.visitRepeatedStringField(value: self.tracks, fieldNumber: 8)
-    }
-    if self.bitrate.bitPattern != 0 {
-      try visitor.visitSingularDoubleField(value: self.bitrate, fieldNumber: 9)
-    }
-    if self.fps.bitPattern != 0 {
-      try visitor.visitSingularDoubleField(value: self.fps, fieldNumber: 10)
-    }
-    if self.speed.bitPattern != 0 {
-      try visitor.visitSingularDoubleField(value: self.speed, fieldNumber: 11)
-    }
-    if !self.audio.isEmpty {
-      try visitor.visitSingularStringField(value: self.audio, fieldNumber: 12)
-    }
-    if !self.subtitle.isEmpty {
-      try visitor.visitSingularStringField(value: self.subtitle, fieldNumber: 13)
-    }
-    if !self.sidecars.isEmpty {
-      try visitor.visitRepeatedStringField(value: self.sidecars, fieldNumber: 14)
-    }
-    if self.discAngles != 0 {
-      try visitor.visitSingularUInt32Field(value: self.discAngles, fieldNumber: 15)
-    }
-    if !self.externalAudio.isEmpty {
-      try visitor.visitRepeatedStringField(value: self.externalAudio, fieldNumber: 16)
+    try withExtendedLifetime(_storage) { (_storage: _StorageClass) in
+      if !_storage._session.isEmpty {
+        try visitor.visitSingularStringField(value: _storage._session, fieldNumber: 1)
+      }
+      if !_storage._url.isEmpty {
+        try visitor.visitSingularStringField(value: _storage._url, fieldNumber: 2)
+      }
+      if !_storage._mode.isEmpty {
+        try visitor.visitSingularStringField(value: _storage._mode, fieldNumber: 3)
+      }
+      if !_storage._reason.isEmpty {
+        try visitor.visitSingularStringField(value: _storage._reason, fieldNumber: 4)
+      }
+      if _storage._duration.bitPattern != 0 {
+        try visitor.visitSingularDoubleField(value: _storage._duration, fieldNumber: 5)
+      }
+      if _storage._position.bitPattern != 0 {
+        try visitor.visitSingularDoubleField(value: _storage._position, fieldNumber: 6)
+      }
+      if !_storage._chapters.isEmpty {
+        try visitor.visitRepeatedMessageField(value: _storage._chapters, fieldNumber: 7)
+      }
+      if !_storage._tracks.isEmpty {
+        try visitor.visitRepeatedStringField(value: _storage._tracks, fieldNumber: 8)
+      }
+      if _storage._bitrate.bitPattern != 0 {
+        try visitor.visitSingularDoubleField(value: _storage._bitrate, fieldNumber: 9)
+      }
+      if _storage._fps.bitPattern != 0 {
+        try visitor.visitSingularDoubleField(value: _storage._fps, fieldNumber: 10)
+      }
+      if _storage._speed.bitPattern != 0 {
+        try visitor.visitSingularDoubleField(value: _storage._speed, fieldNumber: 11)
+      }
+      if !_storage._audio.isEmpty {
+        try visitor.visitSingularStringField(value: _storage._audio, fieldNumber: 12)
+      }
+      if !_storage._subtitle.isEmpty {
+        try visitor.visitSingularStringField(value: _storage._subtitle, fieldNumber: 13)
+      }
+      if !_storage._sidecars.isEmpty {
+        try visitor.visitRepeatedStringField(value: _storage._sidecars, fieldNumber: 14)
+      }
+      if _storage._discAngles != 0 {
+        try visitor.visitSingularUInt32Field(value: _storage._discAngles, fieldNumber: 15)
+      }
+      if !_storage._externalAudio.isEmpty {
+        try visitor.visitRepeatedStringField(value: _storage._externalAudio, fieldNumber: 16)
+      }
+      if !_storage._discTitles.isEmpty {
+        try visitor.visitRepeatedStringField(value: _storage._discTitles, fieldNumber: 17)
+      }
+      if !_storage._discTitle.isEmpty {
+        try visitor.visitSingularStringField(value: _storage._discTitle, fieldNumber: 18)
+      }
     }
     try unknownFields.traverse(visitor: &visitor)
   }
 
   static func ==(lhs: Mymedia_V1_PlaybackResponse, rhs: Mymedia_V1_PlaybackResponse) -> Bool {
-    if lhs.discAngles != rhs.discAngles {return false}
-    if lhs.externalAudio != rhs.externalAudio {return false}
-    if lhs.sidecars != rhs.sidecars {return false}
-    if lhs.session != rhs.session {return false}
-    if lhs.url != rhs.url {return false}
-    if lhs.mode != rhs.mode {return false}
-    if lhs.reason != rhs.reason {return false}
-    if lhs.duration != rhs.duration {return false}
-    if lhs.position != rhs.position {return false}
-    if lhs.chapters != rhs.chapters {return false}
-    if lhs.tracks != rhs.tracks {return false}
-    if lhs.bitrate != rhs.bitrate {return false}
-    if lhs.fps != rhs.fps {return false}
-    if lhs.speed != rhs.speed {return false}
-    if lhs.audio != rhs.audio {return false}
-    if lhs.subtitle != rhs.subtitle {return false}
+    if lhs._storage !== rhs._storage {
+      let storagesAreEqual: Bool = withExtendedLifetime((lhs._storage, rhs._storage)) { (_args: (_StorageClass, _StorageClass)) in
+        let _storage = _args.0
+        let rhs_storage = _args.1
+        if _storage._discTitles != rhs_storage._discTitles {return false}
+        if _storage._discTitle != rhs_storage._discTitle {return false}
+        if _storage._discAngles != rhs_storage._discAngles {return false}
+        if _storage._externalAudio != rhs_storage._externalAudio {return false}
+        if _storage._sidecars != rhs_storage._sidecars {return false}
+        if _storage._session != rhs_storage._session {return false}
+        if _storage._url != rhs_storage._url {return false}
+        if _storage._mode != rhs_storage._mode {return false}
+        if _storage._reason != rhs_storage._reason {return false}
+        if _storage._duration != rhs_storage._duration {return false}
+        if _storage._position != rhs_storage._position {return false}
+        if _storage._chapters != rhs_storage._chapters {return false}
+        if _storage._tracks != rhs_storage._tracks {return false}
+        if _storage._bitrate != rhs_storage._bitrate {return false}
+        if _storage._fps != rhs_storage._fps {return false}
+        if _storage._speed != rhs_storage._speed {return false}
+        if _storage._audio != rhs_storage._audio {return false}
+        if _storage._subtitle != rhs_storage._subtitle {return false}
+        return true
+      }
+      if !storagesAreEqual {return false}
+    }
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

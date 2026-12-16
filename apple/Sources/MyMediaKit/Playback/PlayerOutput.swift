@@ -12,46 +12,36 @@ extension PlayerModel {
   func setRate(_ value: Double, boost: Bool = false) {
     temporary = boost
     if !boost { speed = min(2, max(0.5, value)) }
-    #if os(macOS)
-      if let mpv {
-        mpv.set("speed", String(actualSpeed))
-        return
-      }
-    #endif
+    if let mpv {
+      mpv.set("speed", String(actualSpeed))
+      return
+    }
     native.rate = effectiveRate
   }
 
   func updatePauseOutput() {
-    #if os(macOS)
-      if let mpv {
-        mpv.set("pause", paused ? "yes" : "no")
-        mpv.set("speed", String(actualSpeed))
-        return
-      }
-    #endif
+    if let mpv {
+      mpv.set("pause", paused ? "yes" : "no")
+      mpv.set("speed", String(actualSpeed))
+      return
+    }
     native.rate = effectiveRate
   }
 
   func draw() {
-    #if os(macOS)
-      if let frame = mpv?.frame(view: renderPixels) { image = frame }
-    #endif
+    if let frame = mpv?.frame(view: renderPixels) { image = frame }
   }
 
   func setVolume(_ value: Double) {
     native.volume = Float(value)
-    #if os(macOS)
-      mpv?.set("volume", String(value * 100))
-    #endif
+    mpv?.set("volume", String(value * 100))
   }
   func step(_ direction: Int) {
     pause(true)
-    #if os(macOS)
-      if let mpv {
-        mpv.step(direction)
-        return
-      }
-    #endif
+    if let mpv {
+      mpv.step(direction)
+      return
+    }
     if let item = native.currentItem, direction > 0 ? item.canStepForward : item.canStepBackward {
       item.step(byCount: direction)
     } else {
@@ -61,29 +51,83 @@ extension PlayerModel {
 
 }
 
-#if os(macOS)
-  extension PlayerModel {
-    func drawWithoutDisplayLink() {
-      // Display callbacks may stop when the source window is hidden or minimised.
-      if let tick = mpv?.lastDisplayTick, !paused, tick.duration(to: .now) < .milliseconds(120) {
-        return
-      }
-      draw()
+extension PlayerModel {
+  func drawWithoutDisplayLink() {
+    // Display callbacks may stop when the source window is hidden or minimised.
+    if let tick = mpv?.lastDisplayTick, !paused, tick.duration(to: .now) < .milliseconds(120) {
+      return
+    }
+    draw()
+  }
+
+  func configureMPV(_ mpv: MPV) {
+    #if os(macOS)
+      OutputPreferences().apply(to: mpv)
+    #endif
+    if UserDefaults.standard.bool(forKey: "forceSoftwareDecode") { mpv.set("hwdec", "no") }
+    mpv.set("demuxer-cache-dir", URL.cachesDirectory.path)
+    mpv.set("demuxer-cache-unlink-files", "immediate")
+    mpv.set("cache-on-disk", cache == "memory" ? "no" : "yes")
+    mpv.set("demuxer-max-bytes", "\(cap*8/10)MiB")
+    mpv.set("demuxer-max-back-bytes", "\(cache=="disk" ? 1 : cap/5)MiB")
+    mpv.set("cache-secs", String(policy.forwardSeconds))
+    mpv.set("speed", String(actualSpeed))
+    mpv.set("aid", audio)
+    mpv.set("sid", externalSubtitle(subtitle) ? "no" : subtitle)
+    mpv.set("audio-pitch-correction", "yes")
+    mpv.set("pause", paused ? "yes" : "no")
+  }
+}
+
+extension PlayerModel {
+  func negotiate(_ clip: Clip, mode: String, preferences: TrackPreferences) async throws
+    -> SessionInfo
+  {
+    let result: SessionInfo
+    do {
+      result = try await client.startPreferred(
+        clip.id, engine: engine, mode: mode, preferences: preferences)
+    } catch {
+      guard !Task.isCancelled, !finished, mode == "auto", engine == "apple", let decoder = MPV()
+      else { throw error }
+      mpv = decoder
+      engine = "mpv"
+      result = try await client.startPreferred(
+        clip.id, engine: engine, mode: "direct", preferences: preferences)
     }
 
-    func configureMPV(_ mpv: MPV) {
-      OutputPreferences().apply(to: mpv)
-      mpv.set("demuxer-cache-dir", URL.cachesDirectory.path)
-      mpv.set("demuxer-cache-unlink-files", "immediate")
-      mpv.set("cache-on-disk", cache == "memory" ? "no" : "yes")
-      mpv.set("demuxer-max-bytes", "\(cap*8/10)MiB")
-      mpv.set("demuxer-max-back-bytes", "\(cache=="disk" ? 1 : cap/5)MiB")
-      mpv.set("cache-secs", String(policy.forwardSeconds))
-      mpv.set("speed", String(actualSpeed))
-      mpv.set("aid", audio)
-      mpv.set("sid", externalSubtitle(subtitle) ? "no" : subtitle)
-      mpv.set("audio-pitch-correction", "yes")
-      mpv.set("pause", paused ? "yes" : "no")
-    }
+    return result
   }
-#endif
+  func updateNative(_ item: AVPlayerItem, time: Double, now: ContinuousClock.Instant) {
+    if let range = item.loadedTimeRanges.first(where: {
+      $0.timeRangeValue.containsTime(item.currentTime())
+    }) {
+      buffer = max(0, range.timeRangeValue.end.seconds - time)
+    } else {
+      buffer = 0
+    }
+    if measured.map({ $0.duration(to: now) > .seconds(1) }) ?? true {
+      measured = now
+      Task {
+        let log = await item.accessLog
+        if item === native.currentItem {
+          throughput = max(0, log?.events.last?.observedBitrate ?? 0)
+        }
+      }
+    }
+    if item.status == .readyToPlay { ready = true }
+    item.preferredForwardBufferDuration = policy.forwardSeconds
+  }
+}
+
+extension PlayerModel {
+  func updateSoftwareOutput(_ mpv: MPV, duration: Double) -> (Double, Bool) {
+    let time = mpv.number("time-pos")
+    buffer = max(0, mpv.number("demuxer-cache-duration"))
+    throughput = max(0, mpv.number("cache-speed") * 8)
+    if time >= 0 && image != nil { ready = true }
+    let done = mpv.number("eof-reached") == 1 || time >= duration - 0.05
+    mpv.set("cache-secs", String(policy.forwardSeconds))
+    return (time, done)
+  }
+}

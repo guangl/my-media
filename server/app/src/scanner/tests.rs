@@ -1,4 +1,6 @@
+use super::probe::hdr_format;
 use super::{Known, check_missing, version};
+use serde_json::json;
 use std::collections::HashMap;
 use std::fs;
 use std::os::unix::fs::MetadataExt;
@@ -48,4 +50,28 @@ fn accepts_missing_subdirectory_on_original_device() {
     let (ids, held) = check_missing(root, candidate(&path, fp), 10).unwrap();
     assert_eq!(ids, ["episode"]);
     assert!(!held);
+}
+
+#[test]
+fn keeps_pq_distinct_from_verified_dynamic_hdr() {
+    let pq = json!({"color_transfer":"smpte2084"});
+    assert_eq!(hdr_format(&pq), "PQ");
+    for (key, name) in [
+        (json!({"dv_profile":8}), "Dolby Vision"),
+        (
+            json!({"side_data_type":"HDR Dynamic Metadata SMPTE2094-40 (HDR10+)"}),
+            "HDR10+",
+        ),
+    ] {
+        assert_eq!(
+            hdr_format(&json!({"side_data_list":[key],"color_transfer":"smpte2084"})),
+            name
+        );
+    }
+    assert_eq!(
+        hdr_format(&json!({"codec_tag_string":"dvh1"})),
+        "Dolby Vision"
+    );
+    assert_eq!(hdr_format(&json!({"color_transfer":"arib-std-b67"})), "HLG");
+    assert_eq!(hdr_format(&json!({"color_transfer":"bt709"})), "");
 }

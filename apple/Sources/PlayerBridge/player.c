@@ -1,4 +1,5 @@
 #include "PlayerBridge.h"
+#include <TargetConditionals.h>
 #include <dlfcn.h>
 #include <stdatomic.h>
 #include <stdio.h>
@@ -53,6 +54,14 @@ MMPlayer *mm_create(const char *path, int mute) {
   if (!p)
     return NULL;
   atomic_init(&p->dirty, 0);
+#if TARGET_OS_IOS
+  // Statically linked SwiftPM frameworks need direct references so that
+  // dead stripping cannot discard the entry points used by the bridge.
+  extern unsigned long mpv_client_api_version(void);
+  if ((mpv_client_api_version() >> 16) != 2)
+    goto fail;
+#define SYM(f) do { extern __typeof__(*p->f) mpv_##f; p->f = mpv_##f; } while (0)
+#else
   p->library = dlopen(path, RTLD_NOW | RTLD_LOCAL | RTLD_NODELETE);
   if (!p->library)
     goto fail;
@@ -62,6 +71,7 @@ MMPlayer *mm_create(const char *path, int mute) {
 #define SYM(f)                                                                 \
   if (!(p->f = dlsym(p->library, "mpv_" #f)))                                  \
   goto fail
+#endif
   SYM(create);
   SYM(initialize);
   SYM(terminate_destroy);
@@ -155,10 +165,10 @@ int mm_dirty(MMPlayer *p) {
   return atomic_exchange(&p->dirty, 0) &&
          (p->render_context_update(p->renderer) & 1);
 }
-int mm_render(MMPlayer *p, int w, int h, void *buffer) {
+int mm_render(MMPlayer *p, int w, int h, int wide, void *buffer) {
   int size[] = {w, h}, wait = 0;
-  size_t stride = w * 4;
-  Param params[] = {{17, size},   {18, "rgb0"}, {19, &stride},
+  size_t stride = (size_t)w * (wide ? 8 : 4);
+  Param params[] = {{17, size},   {18, wide ? "rgba64le" : "rgb0"}, {19, &stride},
                     {20, buffer}, {12, &wait},  {0, NULL}};
   return p->render_context_render(p->renderer, params);
 }

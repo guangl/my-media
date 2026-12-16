@@ -10,16 +10,15 @@ extension PlayerScreen {
           InlinePlayer(model: player, standardRange: standardRange).id(revision).allowsHitTesting(
             false)
         #else
-          VideoPlayer(player: player.native).allowsHitTesting(false)
+          VideoPlayer(player: player.native).allowedDynamicRange(standardRange ? .standard : .high)
+            .allowsHitTesting(false)
         #endif
       }
-      #if os(macOS)
-        if player.mpv != nil { PlaybackDisplayLink(model: player).allowsHitTesting(false) }
-        if let image = player.image {
-          Image(decorative: image, scale: 1)
-            .allowedDynamicRange(standardRange ? .standard : .high).resizable().scaledToFit()
-        }
-      #endif
+      if player.mpv != nil { PlaybackDisplayLink(model: player).allowsHitTesting(false) }
+      if let image = player.image {
+        Image(decorative: image, scale: 1)
+          .allowedDynamicRange(standardRange ? .standard : .high).resizable().scaledToFit()
+      }
     }
   }
 }
@@ -59,9 +58,7 @@ struct PictureEffect: ViewModifier {
   }
 
   private var videoSize: CGSize {
-    #if os(macOS)
-      if let image = player.image { return CGSize(width: image.width, height: image.height) }
-    #endif
+    if let image = player.image { return CGSize(width: image.width, height: image.height) }
     return player.native.currentItem?.presentationSize ?? .zero
   }
 
@@ -74,11 +71,9 @@ struct PictureEffect: ViewModifier {
         .brightness(settings.brightness)
         .contrast(settings.contrast)
         .saturation(settings.saturation)
-        #if os(macOS)
-          .onChange(of: pixelSize(proxy.size), initial: true) { _, size in
-            player.renderPixels = size
-          }
-        #endif
+        .onChange(of: pixelSize(proxy.size), initial: true) { _, size in
+          player.renderPixels = size
+        }
     }.clipped()
   }
 }
@@ -128,36 +123,38 @@ struct PlaybackMetrics: View {
 
   var body: some View {
     if info.fps > 0 { Text(String(format: "片源 %.2f fps", info.fps)) }
-    #if os(macOS)
-      if let mpv = player.mpv {
-        TimelineView(.periodic(from: .now, by: 1)) { _ in
-          VStack(alignment: .leading) {
+    if let mpv = player.mpv {
+      TimelineView(.periodic(from: .now, by: 1)) { _ in
+        VStack(alignment: .leading) {
+          if let depth = player.image?.bitsPerComponent { Text("渲染精度　\(depth) 位 / 通道") }
+          #if os(macOS)
             if let route = AudioRoute.current() {
               Text("系统输出　\(route.name) · \(route.channels) 声道")
             }
-            if let transfer = mpv.text("video-out-params/gamma"),
-              let primaries = mpv.text("video-out-params/primaries")
-            {
-              Text("色彩　" + primaries + " · " + transfer.uppercased())
-            }
-            let decoded = mpv.number("estimated-vf-fps")
-            if decoded > 0 { Text(String(format: "解码输出 %.2f fps", decoded)) }
-            if let decoder = mpv.text("video-codec") { Text("解码器　" + decoder) }
-            if let hardware = mpv.text("hwdec-current") {
-              Text(hardware == "no" ? "软件解码" : "硬件解码　" + hardware)
-            }
-            let dropped = mpv.number("frame-drop-count")
-            if dropped >= 0 { Text("显示丢帧　\(Int(dropped))") }
-            if let channels = mpv.text("audio-out-params/hr-channels"),
-              let rate = mpv.text("audio-out-params/samplerate")
-            {
-              let format = mpv.text("audio-out-params/format") ?? ""
-              Text("音频输出　\(channels) · \(rate) Hz · \(format)")
-            }
+          #endif
+          if let transfer = mpv.text("video-out-params/gamma"),
+            let primaries = mpv.text("video-out-params/primaries")
+          {
+            Text("色彩　" + primaries + " · " + transfer.uppercased())
+          }
+          let decoded = mpv.number("estimated-vf-fps")
+          if decoded > 0 { Text(String(format: "解码输出 %.2f fps", decoded)) }
+          if let decoder = mpv.text("video-codec") { Text("解码器　" + decoder) }
+          if let hardware = mpv.text("hwdec-current") {
+            Text(hardware == "no" ? "软件解码" : "硬件解码　" + hardware)
+          }
+          let dropped = mpv.number("frame-drop-count")
+          if dropped >= 0 { Text("显示丢帧　\(Int(dropped))") }
+          if let channels = mpv.text("audio-out-params/hr-channels"),
+            let rate = mpv.text("audio-out-params/samplerate")
+          {
+            let format = mpv.text("audio-out-params/format") ?? ""
+            Text("音频输出　\(channels) · \(rate) Hz · \(format)")
           }
         }
       }
-    #else
+    }
+    #if os(iOS)
       TimelineView(.periodic(from: .now, by: 1)) { _ in
         let audio = AVAudioSession.sharedInstance()
         let routes = audio.currentRoute.outputs
