@@ -212,7 +212,7 @@ with (
             "-f",
             "lavfi",
             "-i",
-            "color=c=blue:s=160x90:d=2",
+            "color=c=blue:s=160x90:d=2,drawbox=color=black:t=fill:enable=lt(t\\,0.4)",
             "-f",
             "lavfi",
             "-i",
@@ -305,6 +305,13 @@ with (
             row["title"] == "Show zh-CN 10"
             and urlopen(api.base + row["thumbnail"]).read(4) == b"RIFF"
         )
+        # A two-second clip starts black and has no frame at the preferred seek time.
+        rgb = subprocess.check_output(
+            ["ffmpeg", "-v", "error", "-i", "pipe:0", "-vf", "scale=1:1",
+             "-frames:v", "1", "-pix_fmt", "rgb24", "-f", "rawvideo", "-"],
+            input=urlopen(api.base + row["thumbnail"]).read(), timeout=10,
+        )
+        assert len(rgb) == 3 and rgb[2] > 160, rgb
         info = {f["key"]: f.get("value") for f in row["fields"]}
         assert (info["tmdbScore"],info["tmdbVotes"],info["classification"]) == ("8.3","391","US TV-PG")
         assert info["gallery"].endswith("/scene.jpg")

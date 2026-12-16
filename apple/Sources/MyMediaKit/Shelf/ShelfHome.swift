@@ -54,8 +54,12 @@ public struct ShelfHome: View {
         .toolbar {
           #if os(iOS)
             ToolbarItem(placement: .topBarLeading) {
-              Text("MyMedia").font(.title2.bold())
-            }
+              HStack(spacing: 7) {
+                Image(systemName: "play.square.stack.fill").foregroundStyle(.tint)
+                  .accessibilityHidden(true)
+                MediaBrand()
+              }.fixedSize(horizontal: true, vertical: false)
+            }.sharedBackgroundVisibility(.hidden)
             ToolbarItem(placement: .topBarTrailing) {
               Button("下载", systemImage: "arrow.down.circle") { downloads = true }
             }

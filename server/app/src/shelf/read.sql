@@ -4,8 +4,12 @@ WITH aired AS MATERIALIZED (
  WHERE $1 AND e.air=(now() AT TIME ZONE 'Asia/Shanghai')::date
 ), additions AS MATERIALIZED (
  SELECT DISTINCT ON (library_id,series,year,single_id) id, added_at AS latest,
-   min(added_at) OVER work AS first_added,count(*) OVER work AS copies
- FROM (SELECT id,library_id,series,year,added_at,CASE WHEN series='' THEN id END single_id
+   first_value(id) OVER (work ORDER BY
+     CASE WHEN season ~ '^[0-9]{1,6}$' THEN season::int END DESC NULLS LAST,
+     CASE WHEN episode ~ '^[0-9]{1,6}$' THEN episode::int END DESC NULLS LAST,
+     added_at DESC,id) AS newest_episode,
+   count(*) OVER work AS copies
+ FROM (SELECT id,library_id,series,year,season,episode,added_at,CASE WHEN series='' THEN id END single_id
        FROM mymedia.catalog WHERE $1 AND NOT removed) entries
  WINDOW work AS (PARTITION BY library_id,series,year,single_id)
  ORDER BY library_id,series,year,single_id,added_at DESC,id
@@ -54,7 +58,7 @@ SELECT jsonb_build_object(
    ORDER BY r.updated DESC LIMIT 50),
  'following',ARRAY(SELECT id FROM new_episodes ORDER BY added_at DESC,id LIMIT 50),
  'nextUp',ARRAY(SELECT id FROM following ORDER BY updated DESC LIMIT 50),
- 'recent',ARRAY(SELECT id FROM additions ORDER BY first_added DESC,id LIMIT 50),
+ 'recent',ARRAY(SELECT newest_episode FROM additions ORDER BY latest DESC,id LIMIT 50),
  'updated',ARRAY(SELECT id FROM additions WHERE copies>1 ORDER BY latest DESC,id LIMIT 50),
  'today',ARRAY(SELECT id FROM (
    SELECT DISTINCT ON (c.library_id,c.series,c.year,c.season,c.episode) c.id,c.changed_at

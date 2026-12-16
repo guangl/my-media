@@ -193,16 +193,16 @@ import Testing
   let saved = try JSONEncoder().encode([recent, featured])
   let rows = HomeRow.restore(saved)
   #expect(rows.prefix(2).elementsEqual([recent, featured]))
-  #expect(rows.count == HomeSection.allCases.count)
+  #expect(rows.count == HomeRow.standard.count)
   #expect(HomeRow.restore(Data()) == HomeRow.standard)
   #expect(HomeRow.restore(try JSONEncoder().encode([recent, recent])) == HomeRow.standard)
   var data = ShelfData()
   data.updated = ["other"]
-  data.following = ["new"]
+  data.recent = ["new"]
   #expect(featured.items(data) == ["other"])
   data.playlists = [list]
   #expect(featured.items(data) == ["one"])
-  #expect(HomeRow(.following).items(data) == ["new"])
+  #expect(HomeRow(.recent).items(data) == ["new"])
 }
 
 #if os(macOS)
@@ -320,4 +320,26 @@ import Testing
   #expect(!store.conflict && store.pending.isEmpty)
   local.title = "本机标题"
   #expect(local.merging(base: base, remote: remote) == nil)
+}
+
+@Test func oldUpdateShelvesCollapseAtFirstPosition() throws {
+  var added = HomeRow(.legacyAdded)
+  added.enabled = false
+  added.grid = true
+  added.limit = 7
+  var followed = HomeRow(.legacyFollowing)
+  followed.enabled = false
+  var updated = HomeRow(.legacyUpdated)
+  func restore() throws -> [HomeRow] {
+    HomeRow.restore(try JSONEncoder().encode([added, HomeRow(.next), followed, updated]))
+  }
+  let rows = try restore()
+  #expect(rows.prefix(2).map(\.id) == [.recent, .next])
+  #expect(rows.filter { $0.id == .recent }.count == 1)
+  #expect(!rows.contains { $0.id.isLegacy })
+  #expect(rows[0].enabled && rows[0].grid && rows[0].limit == 7)
+  #expect(rows[0].title == "最近入库")
+  updated.enabled = false
+  #expect(try !restore()[0].enabled)
+  #expect(HomeRow.restore(try JSONEncoder().encode(rows)) == rows)
 }

@@ -89,7 +89,7 @@
     unavailable.id = UUID().uuidString
     unavailable.playable = false
     let response = ShelfData.with {
-      $0.following = [clip.id, unavailable.id]
+      $0.recent = [clip.id, unavailable.id]
       $0.continuing = [clip.id]
       $0.today = [clip.id]
       $0.favorites = [.work(clip)]
@@ -97,10 +97,10 @@
     let store = ShelfStore(client: client, storage: storage) { _ in response }
     await store.sync(home: true)
     let restored = ShelfStore(client: client, storage: storage)
-    #expect(restored.data.following == response.following)
+    #expect(restored.data.recent == response.recent)
     let home = ShelfHome(
       store: restored,
-      rows: [HomeRow(.following), HomeRow(.today), HomeRow(.continuing)],
+      rows: [HomeRow(.recent), HomeRow(.today), HomeRow(.continuing)],
       clips: [clip.id: clip, unavailable.id: unavailable])
     try await render(home.environment(\.scenePhase, .inactive))
     try await render(FavoriteLibrary(store: restored, cards: [clip.id: clip]))
@@ -193,14 +193,14 @@
     second.state = "offline"
     let response = ShelfData.with {
       $0.updated = [first.id, second.id]
-      $0.following = [second.id, first.id, "missing"]
+      $0.recent = [second.id, first.id, "missing"]
       $0.continuing = [first.id]
       $0.favorites = [.work(first)]
     }
     let store = ShelfStore(client: client, storage: storage) { _ in response }
     await store.sync(home: true)
     let clips = [first.id: first, second.id: second]
-    var row = HomeRow(.following)
+    var row = HomeRow(.recent)
     row.title = ""
     row.limit = 1
     #expect(row.visible(response, clips: clips) == [second])

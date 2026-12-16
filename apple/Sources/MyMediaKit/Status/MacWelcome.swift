@@ -8,10 +8,7 @@
     public init() {}
 
     static func endpoint(_ text: String) throws -> String {
-      var value = text.trimmingCharacters(in: .whitespacesAndNewlines)
-      _ = try StatusClient.client(value)
-      while value.hasSuffix("/") { value.removeLast() }
-      return value
+      try WelcomeConnection.endpoint(text)
     }
 
     public var body: some View {
@@ -54,42 +51,6 @@
       Task {
         if let target = await connection.check(input) { address = target }
       }
-    }
-  }
-
-  @Observable @MainActor final class WelcomeConnection {
-    private(set) var busy = false
-    private(set) var setup: URL?
-    private(set) var message = ""
-    func reset() {
-      setup = nil
-      message = ""
-    }
-    func check(
-      _ input: String,
-      fetch: (String) async throws -> ServiceStatus = { try await StatusClient.fetch($0) }
-    ) async -> String? {
-      guard !busy else { return nil }
-      reset()
-      busy = true
-      defer { busy = false }
-      do {
-        let target = try MacWelcome.endpoint(input)
-        let result = try await fetch(target)
-        guard result.initialized else {
-          if ["connected", "unconfigured"].contains(result.database) {
-            setup = URL(string: target)?.appending(path: "setup")
-            message = "服务器尚未完成初始化。"
-          } else {
-            message = "数据库暂不可用，请检查服务端。"
-          }
-          return nil
-        }
-        return target
-      } catch URLError.badURL { message = "请输入完整的 http 或 https 地址。" } catch {
-        message = "无法连接。请确认服务端已启动，再检查地址和端口。"
-      }
-      return nil
     }
   }
 #endif

@@ -38,6 +38,9 @@ import Testing
   let card = HomeTile(item: item, client: client, resume: true)
   #expect(card.caption == "剩余 3 分钟")
   #expect(HomeTile(item: item, client: client, resume: false).caption == "2026")
+  item.episode = "4"
+  let arrival = HomeTile(item: item, client: client, resume: false, arrival: true)
+  #expect(arrival.caption == "更新至第 4 集")
 }
 
 #if os(macOS)
@@ -231,7 +234,7 @@ import Testing
 
 @Test func expandedShelfHonorsAvailabilityOrderAndDismissals() {
   var data = ShelfData()
-  data.following = ["b", "missing", "unavailable", "a"]
+  data.recent = ["b", "missing", "unavailable", "a"]
   let first = Clip.with {
     $0.id = "b"
     $0.playable = true
@@ -242,11 +245,11 @@ import Testing
   }
   let unavailable = Clip.with { $0.id = "unavailable" }
   let clips = ["b": first, "a": last, "unavailable": unavailable]
-  var row = HomeRow(.following)
+  var row = HomeRow(.recent)
   row.limit = 1
   #expect(row.visible(data, clips: clips) == [first])
   #expect(row.visible(data, clips: clips, expanded: true) == [first, unavailable, last])
-  data.following.removeFirst()
+  data.recent.removeFirst()
   #expect(row.visible(data, clips: clips, expanded: true) == [unavailable, last])
 }
 
@@ -304,8 +307,8 @@ import Testing
   #expect(HomeRow(.next).startsPlayback(clip))
   #expect(HomeRow(.continuing).startsPlayback(clip))
   #expect(!HomeRow(.today).startsPlayback(clip))
-  #expect(HomeRow(.following).exactEpisode)
-  #expect(!HomeRow(.recent).exactEpisode)
+  #expect(HomeRow(.recent).exactEpisode)
+  #expect(!HomeRow(.favorites).exactEpisode)
   var data = ShelfData()
   data.continuing = ["a", "b", "c"]
   clip.id = "a"
@@ -372,3 +375,18 @@ import Testing
     #expect(storage.object(forKey: "rate." + scope) == nil)
   }
 #endif
+
+@Test @MainActor func phoneWelcomeChecksTheAddressBeforeEnteringTheLibrary() async throws {
+  let connection = WelcomeConnection()
+  let input = WelcomeConnection.phoneAddress(" 192.168.1.10:8787/ ")
+  let result = await connection.check(input) { endpoint in
+    #expect(endpoint == "http://192.168.1.10:8787")
+    return ServiceStatus(.with {
+      $0.initialized = true
+      $0.database = "connected"
+    })
+  }
+  #expect(result == "http://192.168.1.10:8787")
+  #expect(WelcomeConnection.phoneAddress("https://nas.local") == "https://nas.local")
+  #expect(await connection.check(WelcomeConnection.phoneAddress("file:///tmp")) == nil)
+}

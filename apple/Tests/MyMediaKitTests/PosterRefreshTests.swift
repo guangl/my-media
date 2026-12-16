@@ -80,7 +80,7 @@
       phone.removePersistentDomain(forName: devices[1])
     }
     let layoutKey = "MyMedia.home." + address
-    var custom = HomeRow(.following)
+    var custom = HomeRow(.recent)
     custom.grid = true
     mac.set(try JSONEncoder().encode([custom]), forKey: layoutKey)
     #expect(HomeRow.restore(mac.data(forKey: layoutKey) ?? Data()).first == custom)

@@ -3,15 +3,22 @@ import SwiftUI
 enum HomeSection: String, Codable, CaseIterable {
   case featured = "轮播"
   case continuing = "继续观看"
-  case recent = "最近添加"
+  case recent = "最近入库"
   case next = "接下来观看"
   case pinned = "固定片单"
   case today = "今日播出"
-  case following = "追番更新"
-  case updated = "最近更新"
   case favorites = "我的收藏"
   case smart = "智能列表"
   case libraries = "媒体库"
+
+  // Decode layouts saved before the three update shelves were combined.
+  case legacyAdded = "最近添加"
+  case legacyFollowing = "追番更新"
+  case legacyUpdated = "最近更新"
+
+  var isLegacy: Bool {
+    [.legacyAdded, .legacyFollowing, .legacyUpdated].contains(self)
+  }
 }
 
 struct HomeRow: Identifiable, Codable, Equatable {
@@ -25,24 +32,36 @@ struct HomeRow: Identifiable, Codable, Equatable {
     guard let saved = try? JSONDecoder().decode([HomeRow].self, from: bytes),
       Set(saved.map(\.id)).count == saved.count
     else { return standard }
-    return saved + standard.filter { row in !saved.contains { $0.id == row.id } }
+    var rows: [HomeRow] = []
+    for var row in saved {
+      if row.id.isLegacy {
+        if let index = rows.firstIndex(where: { $0.id == .recent }) {
+          if row.enabled { rows[index].enabled = true }
+          continue
+        }
+        if row.title == row.id.rawValue { row.title = HomeSection.recent.rawValue }
+        row.id = .recent
+      } else if row.id == .recent && rows.contains(where: { $0.id == .recent }) {
+        continue
+      }
+      rows.append(row)
+    }
+    return rows + standard.filter { row in !rows.contains { $0.id == row.id } }
   }
   init(_ section: HomeSection) {
     id = section
     title = section.rawValue
     if section == .featured { limit = 5 }
   }
-  static let standard = HomeSection.allCases.map { HomeRow($0) }
+  static let standard = HomeSection.allCases.filter { !$0.isLegacy }.map { HomeRow($0) }
   func items(_ data: ShelfData, expanded: Bool = false) -> [String] {
     let ids: [String]
     switch id {
     case .featured:
       ids = data.playlists.first { $0.id == featuredList }?.items ?? data.updated
-    case .following: ids = data.following
     case .continuing: ids = data.continuing
     case .next: ids = data.nextUp
     case .recent: ids = data.recent
-    case .updated: ids = data.updated
     case .today: ids = data.today
     default: return []
     }
@@ -65,7 +84,7 @@ struct HomeRow: Identifiable, Codable, Equatable {
   }
 
   var exactEpisode: Bool {
-    [.today, .following, .next, .continuing].contains(id)
+    [.today, .recent, .next, .continuing].contains(id)
   }
 }
 
@@ -87,7 +106,7 @@ struct HomeLayout: View {
                 ForEach(playlists, id: \.id) { list in Text(list.title).tag(Optional(list.id)) }
               }
             }
-            if [.following, .continuing, .next, .recent, .updated, .today].contains(row.id) {
+            if [.continuing, .next, .recent, .today].contains(row.id) {
               Toggle("网格布局", isOn: $row.grid)
             }
           } label: {
@@ -152,7 +171,7 @@ struct HomeCards: View {
         }
       } label: {
         HomeTile(
-          item: clip, client: store.client, resume: resume,
+          item: clip, client: store.client, resume: resume, arrival: row.id == .recent,
           saved: store.data.favorites.contains { $0.kind == "work" && $0.itemID == clip.id }
         )
         .frame(
@@ -179,6 +198,7 @@ struct HomeTile: View {
   let item: Clip
   let client: PlaybackClient
   let resume: Bool
+  var arrival = false
   var saved = false
   var caption: String {
     if resume {
@@ -188,6 +208,7 @@ struct HomeTile: View {
       }
       return ClipProgress(item: item).label
     }
+    if arrival && !item.episode.isEmpty { return "更新至第 " + item.episode + " 集" }
     return item.episode.isEmpty ? String(item.detail("date").prefix(4)) : item.episodeLabel
   }
   var body: some View {

@@ -537,6 +537,8 @@ with (
         assert ids[films / "Orbit.S02E01.mp4"] in home["nextUp"]
         assert ids[films / "Orbit.S02E01.mp4"] in home["following"]
         assert ids[alt] not in home["following"]
+        orbit = {item for path, item in ids.items() if path.name.startswith("Orbit.")}
+        assert [i for i in home["recent"] if i in orbit] == [ids[films / "Orbit.S02E01.mp4"]]
         assert not state("resume", itemId=ids[films / "Orbit.S02E01.mp4"]).get(
             "records"
         )

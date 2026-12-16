@@ -12,7 +12,7 @@ import SwiftUI
         #if os(macOS)
           MacWelcome()
         #else
-          ConnectionView()
+          PhoneWelcome()
         #endif
       } else {
         #if os(iOS) && DEBUG
