@@ -463,10 +463,10 @@ extension ClipDetail {
     Task {
       defer { marking = false }
       do {
-        let result = try await DetailPlayback.mark(target, scope: scope, watched: watched) {
+        try await DetailPlayback.mark(target, scope: scope, watched: watched) {
           try await client.watch($0)
         }
-        message = scope == "item" ? "" : result
+        message = ""
         if scope == "item", target.id == item.id {
           var updated = target
           updated.progress.watched = watched
@@ -536,13 +536,12 @@ struct DetailPlayback {
   @MainActor static func mark(
     _ item: Clip, scope: String, watched: Bool,
     send: (WatchRequest) async throws -> WatchReply
-  ) async throws -> String {
+  ) async throws {
     var req = WatchRequest()
     req.action = "mark"
     req.itemID = item.id
     req.scope = scope
     req.watched = watched
-    let reply = try await send(req)
-    return "更新了 \(reply.affected) 条观看状态"
+    _ = try await send(req)
   }
 }

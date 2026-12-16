@@ -98,7 +98,7 @@ private func episodeRows() -> [Clip] {
   let item = episodeRows()[1]
   for watched in [true, false] {
     var calls = 0
-    _ = try await DetailPlayback.mark(item, scope: "item", watched: watched) { request in
+    try await DetailPlayback.mark(item, scope: "item", watched: watched) { request in
       calls += 1
       #expect(request.action == "mark")
       #expect(request.itemID == item.id)
@@ -112,17 +112,16 @@ private func episodeRows() -> [Clip] {
 
 @Test @MainActor func seasonMarkSendsSelectedEpisodeAndPropagatesErrors() async throws {
   let item = episodeRows()[1]
-  let message = try await DetailPlayback.mark(item, scope: "season", watched: true) { request in
+  try await DetailPlayback.mark(item, scope: "season", watched: true) { request in
     #expect(request.action == "mark" && request.itemID == item.id)
     #expect(request.scope == "season" && request.watched)
     var response = WatchReply()
     response.affected = 12
     return response
   }
-  #expect(message == "更新了 12 条观看状态")
   do {
-    _ = try await DetailPlayback.mark(item, scope: "before", watched: false) { request in
-      #expect(request.scope == "before" && !request.watched)
+    try await DetailPlayback.mark(item, scope: "series", watched: false) { request in
+      #expect(request.scope == "series" && !request.watched)
       throw URLError(.notConnectedToInternet)
     }
     Issue.record("断网时不应报告标记成功")
