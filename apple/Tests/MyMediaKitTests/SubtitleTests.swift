@@ -252,7 +252,7 @@ func livePlaybackOnlineSidecar() async throws {
     }
     try player.addCaption(file, directory: folder)
     if !paused { player.set("pause", "no") }
-    for time in [2, 8, 10] {
+    for time in (paused ? [2, 8, 2, 8, 10] : [2, 8, 10]) {
       player.seek(Double(time))
       var matched = false
       for _ in 0..<200 {

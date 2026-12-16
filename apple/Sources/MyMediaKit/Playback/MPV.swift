@@ -7,6 +7,7 @@ final class MPV {
   private let handle: OpaquePointer
   private var detector = BarDetector()
   private var pausedRedraw: ContinuousClock.Instant?
+  private var remainingRedraws = 0
   private var measured = Date.distantPast
   var automaticCrop = false
   var lastDisplayTick: ContinuousClock.Instant?
@@ -76,6 +77,8 @@ final class MPV {
   func seek(_ time: Double) {
     mm_seek(handle, time)
     // libass can finish drawing the overlay after the final paused frame notification.
+    // Keep a bounded fallback for late subtitle rasterization on loaded machines.
+    remainingRedraws = 3
     pausedRedraw = text("pause") == "yes" ? .now + .milliseconds(100) : nil
   }
   func step(_ direction: Int) { mm_step(handle, Int32(direction)) }
@@ -107,8 +110,12 @@ final class MPV {
       if pausedRedraw != nil { pausedRedraw = .now + .milliseconds(100) }
     } else {
       guard let deadline = pausedRedraw, .now >= deadline else { return nil }
-      pausedRedraw = nil
-      guard text("pause") == "yes" else { return nil }
+      guard text("pause") == "yes" else {
+        pausedRedraw = nil
+        return nil
+      }
+      remainingRedraws -= 1
+      pausedRedraw = remainingRedraws > 0 ? .now + .milliseconds(300) : nil
     }
     let (width, height) = Self.raster(
       view: view, video: CGSize(width: number("dwidth"), height: number("dheight")))
