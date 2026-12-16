@@ -367,3 +367,26 @@ import Testing
   #expect(PosterIndex.previewOffset(index: 0, count: 20, height: 200, available: 200) == -38)
   #expect(PosterIndex.previewOffset(index: 19, count: 20, height: 200, available: 200) == 38)
 }
+
+@Test func libraryDirectoryHidesOnlyConfirmedEmptySources() throws {
+  let data = Data(
+    #"{"libraries":[{"id":"anime","works":192,"files":5166},{"id":"tv","files":0},{"id":"other","files":7}]}"#
+      .utf8)
+  let counts = try JSONDecoder().decode(LibraryCounts.self, from: data)
+  let sources = ["anime", "tv", "other", "unknown"].map { id in
+    Mymedia_V1_Library.with { $0.id = id }
+  }
+  #expect(counts.visible(sources).map(\.id) == ["anime", "other", "unknown"])
+  #expect(counts.visible([sources[1]]).isEmpty)
+  #expect(counts.libraries.first?.caption == "192 部")
+  #expect(counts.libraries.last?.caption == "7 个文件")
+}
+
+@Test func restoredHomeDropsLibraryDirectoryWithoutChangingOtherRows() throws {
+  var recent = HomeRow(.recent)
+  recent.enabled = false
+  let saved = try JSONEncoder().encode([HomeRow(.legacyLibraries), recent, HomeRow(.featured)])
+  let rows = HomeRow.restore(saved)
+  #expect(!rows.contains { $0.id == .legacyLibraries })
+  #expect(Array(rows.prefix(2)) == [recent, HomeRow(.featured)])
+}

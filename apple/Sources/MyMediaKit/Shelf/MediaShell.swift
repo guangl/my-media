@@ -124,7 +124,8 @@ public struct MediaShell: View {
             if let response = try? await StatusClient.client(client.address).listLibraries(
               request: .init()
             ).result.get() {
-              libraries = response.libraries
+              let counts = try? await LibraryCounts.load(client.address)
+              libraries = counts?.visible(response.libraries) ?? response.libraries
             }
           }
       #else

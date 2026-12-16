@@ -12,6 +12,7 @@ public struct MediaHome: View {
   #endif
   let client: PlaybackClient
   @State private var libraries: [Mymedia_V1_Library] = []
+  @State private var counts: LibraryCounts?
   @State private var library = ""
   @State private var showingAll: Bool
   @State private var search = ""
@@ -38,9 +39,10 @@ public struct MediaHome: View {
           } else {
             ProgressView().task(id: clip.id) {
               let item = (try? await client.clips([clip.id]).first) ?? clip
-              probeEpisodes = (try? await EpisodeSection.load(
-                client: client, library: item.libraryID, clip: item
-              ).rows) ?? []
+              probeEpisodes =
+                (try? await EpisodeSection.load(
+                  client: client, library: item.libraryID, clip: item
+                ).rows) ?? []
               probeClip = item
             }
           }
@@ -65,7 +67,8 @@ public struct MediaHome: View {
           #if os(iOS)
             if !searching && search.isEmpty {
               PhoneCatalog(
-                client: client, libraries: libraries, library: $library, showingAll: $showingAll)
+                client: client, libraries: libraries, counts: counts, library: $library,
+                showingAll: $showingAll)
             } else {
               results(selected)
             }
@@ -73,7 +76,13 @@ public struct MediaHome: View {
             results(selected)
           #endif
         } else {
-          EmptyLibrary(client: client)
+          if counts?.libraries.isEmpty == false {
+            ContentUnavailableView(
+              "暂无作品", systemImage: "film.stack",
+              description: Text("媒体库扫描到内容后会自动显示。"))
+          } else {
+            EmptyLibrary(client: client)
+          }
         }
       }.navigationTitle(searching ? "搜索" : "媒体库")
         .searchable(text: $search, prompt: "名称、拼音、首字母、路径或来源 ID")
@@ -118,7 +127,10 @@ public struct MediaHome: View {
       let response = try await StatusClient.client(client.address).listLibraries(request: .init())
         .result.get()
       guard !Task.isCancelled else { return }
-      libraries = response.libraries
+      let summary = try? await LibraryCounts.load(client.address)
+      guard !Task.isCancelled else { return }
+      counts = summary
+      libraries = summary?.visible(response.libraries) ?? response.libraries
       if !libraries.contains(where: { $0.id == library }) {
         library = libraries.first?.id ?? ""
       }
@@ -232,5 +244,38 @@ struct LocalIndex: View {
       units.append(contentsOf: page.contents)
       failed = false
     } catch { failed = true }
+  }
+}
+
+struct LibraryCounts: Decodable {
+  struct Entry: Decodable {
+    let id: String
+    let files: Int
+    let works: Int?
+
+    var caption: String {
+      if let works, works > 0 { return "\(works) 部" }
+      return "\(files) 个文件"
+    }
+  }
+
+  let libraries: [Entry]
+
+  func visible(_ sources: [Mymedia_V1_Library]) -> [Mymedia_V1_Library] {
+    let empty = Set(libraries.filter { $0.files == 0 && ($0.works ?? 0) == 0 }.map(\.id))
+    return sources.filter { !empty.contains($0.id) }
+  }
+
+  static func load(_ address: String) async throws -> Self {
+    guard let url = URL(string: address)?.appending(path: "manage/summary") else {
+      throw URLError(.badURL)
+    }
+    let request = URLRequest(
+      url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 5)
+    let (data, response) = try await URLSession.shared.data(for: request)
+    guard (response as? HTTPURLResponse)?.statusCode == 200 else {
+      throw URLError(.badServerResponse)
+    }
+    return try JSONDecoder().decode(Self.self, from: data)
   }
 }

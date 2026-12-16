@@ -170,9 +170,79 @@ extension Mymedia_V1_CatalogItem {
 }
 
 #if os(iOS)
+  struct LibraryTiles: View {
+    let client: PlaybackClient
+    let libraries: [Mymedia_V1_Library]
+    let counts: LibraryCounts?
+    let select: (String) -> Void
+    @Environment(\.dynamicTypeSize) private var type
+
+    var body: some View {
+      LazyVGrid(
+        columns: [GridItem(.adaptive(minimum: type.isAccessibilitySize ? 240 : 144), spacing: 12)],
+        spacing: 12
+      ) {
+        ForEach(libraries, id: \.id) { library in
+          Button {
+            select(library.id)
+          } label: {
+            tile(library)
+          }.buttonStyle(.plain)
+        }
+      }
+    }
+
+    private func artwork(_ library: Mymedia_V1_Library) -> (String, Color) {
+      switch library.kind {
+      case "anime": ("sparkles.tv.fill", .purple)
+      case "series": ("tv.fill", .blue)
+      case "movie" where library.name.contains("剧场"): ("theatermasks.fill", .orange)
+      case "movie": ("film.fill", .teal)
+      case "documentary": ("globe.asia.australia.fill", .green)
+      case "music": ("music.note", .pink)
+      case "novel", "comic": ("book.fill", .indigo)
+      default: ("play.rectangle.fill", .cyan)
+      }
+    }
+
+    private func tile(_ library: Mymedia_V1_Library) -> some View {
+      let (icon, color) = artwork(library)
+      let caption = counts?.libraries.first { $0.id == library.id }?.caption
+      return VStack(alignment: .leading, spacing: 5) {
+        Text(library.name).font(.headline).lineLimit(1)
+        Text(library.unavailable.isEmpty ? caption ?? "" : "部分路径离线")
+          .font(.footnote).foregroundStyle(.white.opacity(0.8)).lineLimit(1, reservesSpace: true)
+      }
+      .foregroundStyle(.white)
+      .padding(.leading, 15).padding(.trailing, 38)
+      .frame(maxWidth: .infinity, minHeight: 86, alignment: .leading)
+      .background {
+        ZStack(alignment: .trailing) {
+          LinearGradient(
+            colors: [color.opacity(0.30), color.opacity(0.72)], startPoint: .bottomLeading,
+            endPoint: .topTrailing
+          )
+          .background(Color.black)
+          Image(systemName: icon).font(.system(size: 58, weight: .medium))
+            .rotationEffect(.degrees(-12)).offset(x: 8, y: 9).foregroundStyle(.white.opacity(0.25))
+          AsyncImage(
+            url: URL(string: client.address)?.appending(path: "manage/cover/" + library.id)
+          ) { phase in
+            if let image = phase.image {
+              image.resizable().scaledToFill().overlay(.black.opacity(0.55))
+            }
+          }
+        }.accessibilityHidden(true)
+      }
+      .clipShape(.rect(cornerRadius: 16))
+      .accessibilityElement(children: .combine)
+    }
+  }
+
   struct PhoneCatalog: View {
     let client: PlaybackClient
     let libraries: [Mymedia_V1_Library]
+    let counts: LibraryCounts?
     @Binding var library: String
     @Binding var showingAll: Bool
     @Environment(\.cinemaStyle) private var style
@@ -181,26 +251,32 @@ extension Mymedia_V1_CatalogItem {
 
     var body: some View {
       VStack(spacing: 0) {
-        ScrollView(.horizontal) {
-          HStack(spacing: 4) {
-            if libraries.count > 1 {
-              category("全部", selected: showingAll) { showingAll = true }
-            }
-            ForEach(libraries, id: \.id) { source in
-              category(
-                source.name, selected: libraries.count == 1 || (!showingAll && library == source.id)
-              ) {
-                showingAll = false
-                library = source.id
+        if !showingAll && libraries.count > 1 {
+          ScrollView(.horizontal) {
+            HStack(spacing: 4) {
+              category("全部", selected: false) { showingAll = true }
+              ForEach(libraries, id: \.id) { source in
+                category(
+                  source.name, selected: library == source.id
+                ) {
+                  showingAll = false
+                  library = source.id
+                }
               }
-            }
-          }.padding(.horizontal, Cinema.inset)
-        }.scrollIndicators(.hidden)
+            }.padding(.horizontal, Cinema.inset)
+          }.scrollIndicators(.hidden)
+        }
         // The global catalog RPC requires a search term. Keep each library's
         // ordering and pagination independent when browsing without a query.
         let grouped = showingAll && libraries.count > 1
         ScrollView {
           LazyVStack(spacing: 18) {
+            if grouped {
+              LibraryTiles(client: client, libraries: libraries, counts: counts) { id in
+                library = id
+                showingAll = false
+              }.padding(.horizontal, Cinema.inset).padding(.top, 8)
+            }
             ForEach(libraries.filter { grouped || $0.id == library }, id: \.id) { source in
               PhoneCatalogSection(client: client, source: source, grouped: grouped)
             }

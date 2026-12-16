@@ -9,7 +9,7 @@ enum HomeSection: String, Codable, CaseIterable {
   case today = "今日播出"
   case favorites = "我的收藏"
   case smart = "智能列表"
-  case libraries = "媒体库"
+  case legacyLibraries = "媒体库"
 
   // Decode layouts saved before the three update shelves were combined.
   case legacyAdded = "最近添加"
@@ -17,7 +17,7 @@ enum HomeSection: String, Codable, CaseIterable {
   case legacyUpdated = "最近更新"
 
   var isLegacy: Bool {
-    [.legacyAdded, .legacyFollowing, .legacyUpdated].contains(self)
+    [.legacyLibraries, .legacyAdded, .legacyFollowing, .legacyUpdated].contains(self)
   }
 }
 
@@ -33,7 +33,7 @@ struct HomeRow: Identifiable, Codable, Equatable {
       Set(saved.map(\.id)).count == saved.count
     else { return standard }
     var rows: [HomeRow] = []
-    for var row in saved {
+    for var row in saved where row.id != .legacyLibraries {
       if row.id.isLegacy {
         if let index = rows.firstIndex(where: { $0.id == .recent }) {
           if row.enabled { rows[index].enabled = true }

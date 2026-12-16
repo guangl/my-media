@@ -8,7 +8,6 @@ public struct ShelfHome: View {
   @Environment(\.themeStore) private var theme
   @State private var styling = false
   @State private var settings = false
-  @State private var history = false
   @State private var downloads = false
   @State private var featuredID = ""
   @State private var dismissedID: String?
@@ -50,21 +49,13 @@ public struct ShelfHome: View {
           .navigationTitle("首页")
         #else
           .navigationBarTitleDisplayMode(.inline)
+          .toolbarBackground(.hidden, for: .navigationBar)
+          .ignoresSafeArea(.container, edges: leadingBanner ? .top : [])
         #endif
         .toolbar {
           #if os(iOS)
-            ToolbarItem(placement: .topBarLeading) {
-              HStack(spacing: 7) {
-                Image(systemName: "play.square.stack.fill").foregroundStyle(.tint)
-                  .accessibilityHidden(true)
-                MediaBrand()
-              }.fixedSize(horizontal: true, vertical: false)
-            }.sharedBackgroundVisibility(.hidden)
             ToolbarItem(placement: .topBarTrailing) {
               Button("下载", systemImage: "arrow.down.circle") { downloads = true }
-            }
-            ToolbarItem(placement: .topBarTrailing) {
-              Button("观看历史", systemImage: "clock.arrow.circlepath") { history = true }
             }
           #endif
           #if os(macOS)
@@ -95,7 +86,6 @@ public struct ShelfHome: View {
         .sheet(isPresented: $downloads) {
           downloadPanel
         }
-        .sheet(isPresented: $history) { HistoryView(client: client) }
         .sheet(isPresented: $styling) { if let theme { ThemeEditor(store: theme) } }
         .sheet(isPresented: $connection) {
           connectionPanel
@@ -138,6 +128,12 @@ public struct ShelfHome: View {
           }
         }
     }
+  }
+
+  private var leadingBanner: Bool {
+    !clips.isEmpty && !offline && !(loading && !local.isEmpty)
+      && store.message.isEmpty && !store.conflict && theme?.remote == nil
+      && rows.first(where: { $0.enabled && hasContent($0) })?.id == .featured
   }
 
   private var shelves: some View {
@@ -247,7 +243,6 @@ extension ShelfHome {
       return libraries.contains {
         !LibraryLists.read(LibraryLists.key(client.address, $0.id)).saved.isEmpty
       }
-    case .libraries: return !libraries.isEmpty
     default: return !visibleItems(row).isEmpty
     }
   }
@@ -272,14 +267,6 @@ extension ShelfHome {
                 smartList: true)
             }
           }
-        }
-      }
-    case .libraries:
-      ForEach(libraries.prefix(row.limit), id: \.id) { lib in
-        NavigationLink(lib.name) {
-          CatalogBrowser(
-            client: client, kind: lib.kind,
-            query: CatalogQuery(library: lib.id, search: "", filter: ""))
         }
       }
     default:

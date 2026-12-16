@@ -202,7 +202,10 @@ struct FeatureBanner: View {
         }
       }
       .padding(.horizontal, Cinema.inset).padding(.bottom, items.count > 1 ? 30 : 12)
-      .padding(.top, 170).frame(maxWidth: .infinity, minHeight: 366, alignment: .bottomLeading)
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .containerRelativeFrame(.vertical, alignment: .bottom) { height, _ in
+        max(340, height * 0.55)
+      }
       .background {
         CinemaImage(client: store.client, item: item)
           .overlay {
@@ -213,7 +216,7 @@ struct FeatureBanner: View {
                 .init(color: Cinema.background.opacity(0.68), location: 0.64),
                 .init(color: Cinema.background, location: 0.9),
               ], startPoint: .top, endPoint: .bottom)
-          }.ignoresSafeArea(edges: .top)
+          }
       }
       .simultaneousGesture(
         DragGesture(minimumDistance: 28).onEnded { value in
