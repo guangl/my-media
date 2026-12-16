@@ -1,5 +1,14 @@
 import SwiftUI
 
+// Refreshing an existing page must not change its layout or expose the offline list.
+enum HomeSource {
+  case initial, online, offline
+
+  func showsCache(hasLocal: Bool) -> Bool {
+    self == .offline && hasLocal
+  }
+}
+
 public struct ShelfHome: View {
   private let store: ShelfStore
   @State private var rows: [HomeRow]
@@ -17,9 +26,10 @@ public struct ShelfHome: View {
   @State private var refresh = 0
   @Environment(\.scenePhase) private var phase
   @State private var loading = false
+  @State private var displayedData: ShelfData?
   @AppStorage("mirrorLimitMiB") private var capacity = 512
   @State private var local: [Clip] = []
-  @State private var offline = false
+  @State private var source: HomeSource
   private var client: PlaybackClient { store.client }
 
   public init(address: String) {
@@ -39,7 +49,7 @@ public struct ShelfHome: View {
     _clips = State(initialValue: clips)
     _local = State(initialValue: local)
     _dismissedID = State(initialValue: dismissedID)
-    _offline = State(initialValue: !local.isEmpty)
+    _source = State(initialValue: !local.isEmpty ? .offline : (clips.isEmpty ? .initial : .online))
   }
 
   public var body: some View {
@@ -130,7 +140,8 @@ public struct ShelfHome: View {
   }
 
   private var leadingBanner: Bool {
-    !clips.isEmpty && !offline && !(loading && !local.isEmpty)
+    if source == .initial { return rows.first(where: \.enabled)?.id == .featured }
+    return !clips.isEmpty && source == .online
       && store.message.isEmpty && !store.conflict && theme?.remote == nil
       && rows.first(where: { $0.enabled && hasContent($0) })?.id == .featured
   }
@@ -138,39 +149,51 @@ public struct ShelfHome: View {
   private var shelves: some View {
     ScrollView {
       LazyVStack(alignment: .leading, spacing: 24) {
-        if loading && clips.isEmpty { ProgressView().frame(maxWidth: .infinity) }
-        if (offline || loading) && !local.isEmpty {
-          Section("本机缓存") {
-            ForEach(local, id: \.id) { clip in CachedEntry(client: client, clip: clip) }
+        if source == .initial {
+          HomePlaceholder(banner: leadingBanner)
+        } else {
+          if source.showsCache(hasLocal: !local.isEmpty) {
+            VStack(alignment: .leading, spacing: 14) {
+              Text("本机缓存").font(.title2.bold())
+              ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(alignment: .top, spacing: 16) {
+                  ForEach(local, id: \.id) { clip in
+                    CachedEntry(client: client, clip: clip).posterCard
+                  }
+                }
+              }
+            }.padding(.horizontal, Cinema.inset)
           }
-        }
-        if theme?.remote != nil { Button("外观同步冲突，选择保留的版本") { styling = true } }
-        if !store.message.isEmpty { Text(store.message).foregroundStyle(.secondary) }
-        if store.conflict {
-          Section("待同步操作") {
-            if store.pending.first?.action == "save" {
-              Button("将本机修改另存为新片单") { Task { await store.resolve(duplicate: true) } }
+          if theme?.remote != nil { Button("外观同步冲突，选择保留的版本") { styling = true } }
+          if !store.message.isEmpty { Text(store.message).foregroundStyle(.secondary) }
+          if store.conflict {
+            Section("待同步操作") {
+              if store.pending.first?.action == "save" {
+                Button("将本机修改另存为新片单") { Task { await store.resolve(duplicate: true) } }
+              }
+              Button(
+                store.pending.first?.action == "save" ? "放弃该片单的全部本机修改，读取服务器版本" : "放弃这次操作，读取服务器版本",
+                role: .destructive
+              ) {
+                Task { await store.resolve(duplicate: false) }
+              }
             }
-            Button(
-              store.pending.first?.action == "save" ? "放弃该片单的全部本机修改，读取服务器版本" : "放弃这次操作，读取服务器版本",
-              role: .destructive
-            ) {
-              Task { await store.resolve(duplicate: false) }
+          }
+          ForEach(rows.filter(\.enabled)) { row in
+            if hasContent(row) {
+              section(row)
             }
           }
-        }
-        ForEach(rows.filter(\.enabled)) { row in
-          if hasContent(row) {
-            section(row)
+          #if os(iOS)
+            Button("编辑首页栏目", systemImage: "slider.horizontal.3") { settings = true }
+              .frame(maxWidth: .infinity).padding()
+          #endif
+          if !source.showsCache(hasLocal: !local.isEmpty)
+            && !rows.contains(where: { $0.enabled && hasContent($0) })
+          {
+            ContentUnavailableView(
+              "暂无首页内容", systemImage: "film.stack", description: Text("请检查媒体库和首页显示设置。"))
           }
-        }
-        #if os(iOS)
-          Button("编辑首页栏目", systemImage: "slider.horizontal.3") { settings = true }
-            .frame(maxWidth: .infinity).padding()
-        #endif
-        if !loading && !rows.contains(where: { $0.enabled && hasContent($0) }) {
-          ContentUnavailableView(
-            "暂无首页内容", systemImage: "film.stack", description: Text("请检查媒体库和首页显示设置。"))
         }
       }.padding(.bottom, 36)
     }.background { Wallpaper() }
@@ -204,6 +227,47 @@ public struct ShelfHome: View {
   }
 }
 
+private struct HomePlaceholder: View {
+  let banner: Bool
+  @Environment(\.cinemaStyle) private var style
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 24) {
+      if banner {
+        VStack(alignment: .leading, spacing: 14) {
+          Text("本周精选 · 影片标题").font(.largeTitle.bold())
+          Text("影片年份和类型").font(.subheadline)
+          RoundedRectangle(cornerRadius: 14).fill(.primary.opacity(0.08)).frame(height: 48)
+        }
+        .padding(.horizontal, Cinema.inset).padding(.bottom, 30)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .homeBannerFrame()
+        .background(
+          LinearGradient(
+            colors: [.primary.opacity(0.12), .clear],
+            startPoint: .top, endPoint: .bottom))
+      }
+      VStack(alignment: .leading, spacing: 14) {
+        Text("最近入库").font(.title2.bold())
+        ScrollView(.horizontal, showsIndicators: false) {
+          LazyHStack(spacing: CGFloat(style.spacing)) {
+            ForEach(0..<10, id: \.self) { _ in
+              VStack(alignment: .leading, spacing: 7) {
+                RoundedRectangle(cornerRadius: CGFloat(style.radius))
+                  .fill(.primary.opacity(0.08)).aspectRatio(PosterLayout.aspect, contentMode: .fit)
+                Text("影片名称").font(.subheadline)
+                Text("更新集数").font(.footnote)
+              }.frame(width: CGFloat(style.posterWidth ?? 110), alignment: .leading)
+            }
+          }
+        }
+      }.padding(.horizontal, Cinema.inset)
+    }
+    .redacted(reason: .placeholder).allowsHitTesting(false)
+    .accessibilityElement(children: .ignore).accessibilityLabel("正在加载首页")
+  }
+}
+
 extension ShelfHome {
   @ViewBuilder var connectionPanel: some View {
     NavigationStack {
@@ -223,7 +287,7 @@ extension ShelfHome {
   }
 
   private func visibleItems(_ row: HomeRow) -> [Clip] {
-    row.visible(store.data, clips: clips, excluding: featuredID).filter {
+    row.visible(displayedData ?? store.data, clips: clips, excluding: featuredID).filter {
       row.id != .continuing || $0.id != dismissedID
     }
   }
@@ -311,17 +375,14 @@ extension ShelfHome {
     }
     guard !Task.isCancelled else { return }
     loading = true
+    // Keep the previous IDs paired with their posters until the new clips arrive.
+    if displayedData == nil { displayedData = store.data }
     defer { loading = false }
     await store.sync(home: true)
     if Task.isCancelled { return }
-    if let response = try? await StatusClient.client(client.address).listLibraries(request: .init())
+    let response = try? await StatusClient.client(client.address).listLibraries(request: .init())
       .result.get()
-    {
-      libraries = response.libraries
-      offline = false
-    } else {
-      offline = true
-    }
+    guard !Task.isCancelled else { return }
     let enabled = rows.filter(\.enabled)
     var ids = Set(enabled.flatMap { $0.items(store.data) })
     if let favorites = enabled.first(where: { $0.id == .favorites }) {
@@ -329,7 +390,11 @@ extension ShelfHome {
         store.data.favorites.prefix(favorites.limit).filter { $0.kind == "work" }.map(\.itemID))
     }
     let page = await store.available(Array(ids))
-    if !Task.isCancelled { clips = Dictionary(uniqueKeysWithValues: page.map { ($0.id, $0) }) }
+    guard !Task.isCancelled else { return }
+    if let response { libraries = response.libraries }
+    clips = Dictionary(uniqueKeysWithValues: page.map { ($0.id, $0) })
+    displayedData = nil
+    source = response == nil ? .offline : .online
   }
 }
 

@@ -210,9 +210,7 @@ struct FeatureBanner: View {
       }
       .padding(.horizontal, Cinema.inset).padding(.bottom, items.count > 1 ? 30 : 12)
       .frame(maxWidth: .infinity, alignment: .leading)
-      .containerRelativeFrame(.vertical, alignment: .bottom) { height, _ in
-        max(340, height * 0.55)
-      }
+      .homeBannerFrame()
       .background {
         CinemaImage(client: store.client, item: item)
           .overlay {
@@ -336,3 +334,15 @@ struct FeatureBanner: View {
     }
   }
 #endif
+
+extension View {
+  func homeBannerFrame() -> some View {
+    #if os(iOS)
+      containerRelativeFrame(.vertical, alignment: .bottom) { height, _ in
+        max(340, height * 0.55)
+      }
+    #else
+      frame(minHeight: 316, alignment: .bottom)
+    #endif
+  }
+}

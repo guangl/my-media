@@ -154,6 +154,26 @@ struct CachedEntry: View {
     }.navigationTitle(clip.libraryName)
   }
 
+  var posterCard: some View {
+    NavigationLink {
+      detail
+    } label: {
+      VStack(alignment: .leading, spacing: 7) {
+        Rectangle().fill(.primary.opacity(0.08)).aspectRatio(PosterLayout.aspect, contentMode: .fit)
+          .overlay {
+            Image(systemName: "film").foregroundStyle(.secondary)
+            CachedImage(mirror: mirror, server: client.address, path: clip.thumbnail, width: 110)
+          }.clipShape(.rect(cornerRadius: 12))
+        Text(clip.title).font(.subheadline.weight(.semibold)).lineLimit(1)
+        Text(
+          [clip.episode.isEmpty ? "" : "第 " + clip.episode + " 集", downloaded ? "已下载" : "仅资料"]
+            .filter { !$0.isEmpty }.joined(separator: " · ")
+        )
+        .font(.footnote).foregroundStyle(.secondary).lineLimit(1)
+      }.frame(width: 110, alignment: .leading)
+    }.buttonStyle(.plain)
+  }
+
   var body: some View {
     let available = downloaded
     NavigationLink {

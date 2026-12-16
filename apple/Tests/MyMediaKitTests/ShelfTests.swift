@@ -390,3 +390,10 @@ import Testing
   #expect(!rows.contains { $0.id == .legacyLibraries })
   #expect(Array(rows.prefix(2)) == [recent, HomeRow(.featured)])
 }
+
+@Test func homeCacheRequiresConfirmedOfflineState() {
+  #expect(!HomeSource.initial.showsCache(hasLocal: true))
+  #expect(!HomeSource.online.showsCache(hasLocal: true))
+  #expect(!HomeSource.offline.showsCache(hasLocal: false))
+  #expect(HomeSource.offline.showsCache(hasLocal: true))
+}
