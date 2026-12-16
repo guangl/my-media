@@ -85,6 +85,7 @@ async function phone(page) {
   await settings()
   await click('page:播放')
   await click('auto')
+  assert.doesNotMatch(await text('.scroll'), /观看完成比例/)
   assert.equal(await text('.bar h2'), '播放')
   await app.getByLabel('默认倍速').selectOption('1.5')
   await click('back')
@@ -214,6 +215,8 @@ async function mac(page) {
     .locator('dialog select[aria-label="版本"]')
     .selectOption({ label: '兼容版' })
 
+  assert.equal(await page.locator('dialog input[type=checkbox]').count(), 0)
+  assert.match(await text('dialog'), /自动附带/)
   await label('开始下载')
   for (let tick = 0; tick < 5; tick++) await page.clock.fastForward(3500)
   assert.match(await text('article'), /第 9 集 · 兼容版/)
@@ -227,6 +230,9 @@ async function mac(page) {
   await click('aside [onclick*="首页"]')
   await click('[onclick="showEpisode(1,9)"]')
   await label('播放信息')
+  assert.match(await text('article'), /兼容版 · 本机/)
+  await page.getByLabel('播放版本').selectOption({ label: '导演剪辑版' })
+  assert.match(await text('.primary'), /未下载/)
   await page
     .locator('select[aria-label="播放版本"]')
     .selectOption({ label: '原盘' })
@@ -238,7 +244,21 @@ async function mac(page) {
   assert.match(await text('.player'), /本机/)
   await close()
   await click('aside [onclick*="设置"]')
-  await label('播放')
+  for (const pane of [
+    '外观与主题',
+    '首页与媒体库',
+    '字幕与音频',
+    '设备与连接',
+    '操作与快捷键',
+    '播放',
+  ]) {
+    await page.locator('aside').getByText(pane, { exact: true }).click()
+    assert.equal(await page.locator('article .prefs').count(), 1)
+    assert.doesNotMatch(
+      await text('article'),
+      /观看完成比例|硬件加速|内存缓冲上限|自动匹配帧率|同时下载任务数|排除评论音轨/,
+    )
+  }
   await click('[aria-label="自动播放下一集"]')
   await label('返回 MyMedia')
   await click('aside [onclick*="下载"]')
@@ -446,6 +466,8 @@ async function phoneFlows(page) {
   await act('open:0')
   assert.match(await text('.primary'), /第 5 集/)
   await act('download')
+  assert.equal(await root.locator('dialog input[type=checkbox]').count(), 0)
+  assert.match(await text('dialog'), /自动附带/)
   await root.getByLabel('下载范围').selectOption({ label: '整季' })
   await root.getByLabel('下载版本').selectOption({ label: '兼容版' })
   await act('save')
@@ -458,7 +480,11 @@ async function phoneFlows(page) {
   await act('tab:1')
   await act('open:0')
   await root.locator('.primary').click()
-  await act('fallback:兼容版')
+  assert.equal(await root.locator('dialog[open]').count(), 0)
+  await act('tools')
+  await act('diagnostics')
+  assert.match(await text('dialog'), /兼容版.*本机/)
+  await act('dismiss')
   assert.match(await text('.player'), /本机/)
   await act('close')
 }

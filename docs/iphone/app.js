@@ -58,7 +58,6 @@ function screen(el, index) {
     track: '原声',
     skip: 10,
     hidden: [],
-    threshold: '90%',
     rewind: 0,
     works: {},
     rules: {},
@@ -69,8 +68,6 @@ function screen(el, index) {
     order: [0, 1, 2, 3, 4, 5, 6],
     gestures: true,
     hideControls: true,
-    downloadSubs: true,
-    downloadVersion: '原盘',
     defaultFilter: '全部状态',
     fontSize: '标准',
     accent: '薄荷',
@@ -127,8 +124,8 @@ function screen(el, index) {
   theme.addEventListener('change', applyTheme)
   const positions = [0, 0, 0, 0]
   const edition = (s = key()) => versions[s] || '自动',
-    file = (s = key()) =>
-      s + '/' + (edition(s) === '自动' ? '原盘' : edition(s)),
+    file = (s = key(), choice = edition(s)) =>
+      s + '/' + playbackVersion(choice, (v) => saved.has(s + '/' + v)),
     local = (s = key()) => saved.has(file(s)),
     available = (s) => !offline || local(s)
   const summary = [
@@ -429,7 +426,7 @@ function screen(el, index) {
     const s = key(),
       t = times[s]
     stops[s] = t
-    if (finishedAt(t, dur(id), pref.threshold)) {
+    if (finishedAt(t, dur(id))) {
       finished.add(s)
       times[s] = 0
     }
@@ -466,7 +463,7 @@ function screen(el, index) {
           finished.has(s) ? '已看' : '标记本集、此前分集或整季',
         ) +
         row('addList', 'list-video', '加入播放列表') +
-        row('getCopy', 'download', '下载选项', '版本、字幕与批量下载') +
+        row('getCopy', 'download', '下载选项', '版本与批量下载') +
         row(
           'workPrefs',
           'monitor',
@@ -676,16 +673,12 @@ function screen(el, index) {
             scope.map((v) => '<option>' + v + '</option>').join('') +
             '</select></label>',
           '<label class=choice>版本<select aria-label="下载版本"><option>原盘</option><option>兼容版</option></select></label>',
-          '<label class=choice>附带外挂字幕<input type=checkbox aria-label="附带外挂字幕" ' +
-            (pref.downloadSubs ? 'checked' : '') +
-            '></label>',
         ) +
+        '<small>自动附带可用字幕、海报和作品资料</small>' +
         '<p class=estimate></p>' +
         B('save', '开始下载', 'network'),
     )
-    const v = edition(key(m, j))
-    get('dialog [aria-label="下载版本"]').value =
-      v === '自动' ? pref.downloadVersion : v
+    get('dialog [aria-label="下载版本"]').value = file(key(m, j)).split('/')[1]
     estimate()
   }
   function downloadPlan() {
@@ -727,6 +720,7 @@ function screen(el, index) {
     get('dialog [data-a=save]').disabled = !jobs.length || size > space
   }
   function jobsView() {
+    const running = [...queue.values()].filter((j) => !j.paused).slice(0, 2)
     return queue.size
       ? '<h2>下载队列</h2>' +
           [...queue]
@@ -740,9 +734,14 @@ function screen(el, index) {
                 episode(m, n) +
                 '<small>' +
                 v +
-                (job.sub ? ' · 含字幕' : '') +
                 ' · ' +
-                (offline ? '等待连接' : job.percent + '%') +
+                (job.paused
+                  ? '已暂停'
+                  : offline
+                    ? '等待连接'
+                    : running.includes(job)
+                      ? job.percent + '%'
+                      : '排队中') +
                 '</small></strong>' +
                 B('holdJob:' + f, job.paused ? '继续' : '暂停', 'accent') +
                 R('cancelJob:' + f, 'x', '取消下载') +
@@ -1110,13 +1109,12 @@ function screen(el, index) {
         ) +
         '<div class=caption>设备</div>' +
         group(
-          entry('下载与缓存', 'download', pref.downloadVersion),
           entry('家庭媒体库', 'server', offline ? '离线' : '已连接'),
           entry('关于与诊断', 'info', 'V3'),
         ) +
         '<small class=foot>' +
         (persisted
-          ? '偏好自动保存在本机。播放中可为单部作品单独保存。'
+          ? '偏好自动保存在本机。可在作品详情中单独调整。'
           : '本次打开期间有效，浏览器不允许持久化。') +
         '</small>'
       )
@@ -1129,7 +1127,6 @@ function screen(el, index) {
           select('片尾', '片尾', skipModes),
           select('默认倍速', 'speed', opts.speed.slice(2)),
           select('续播回退', 'rewind', [0, 5, 10, 30]),
-          select('观看完成比例', 'threshold', ['85%', '90%', '95%', '100%']),
         ) +
         '<small class=foot>首集保留会从每季第 2 集起自动跳过。关闭连播后，看完本集会选中下一集，等待手动播放。</small>'
       )
@@ -1163,15 +1160,6 @@ function screen(el, index) {
       )
     if (page === '媒体库设置')
       return head + group(select('默认筛选', 'defaultFilter', filters))
-    if (page === '下载与缓存')
-      return (
-        head +
-        group(
-          select('下载版本', 'downloadVersion', ['原盘', '兼容版']),
-          toggle('pref:downloadSubs', '附带外挂字幕', pref.downloadSubs),
-          entry('下载', 'download', saved.size + ' 个视频'),
-        )
-      )
     if (page === '关于与诊断')
       return (
         head +
@@ -1324,7 +1312,14 @@ function screen(el, index) {
       return (
         hero(id, true) +
         '<div class=line>' +
-        B('version', I('layers') + '版本 · ' + edition()) +
+        B(
+          'version',
+          I('layers') +
+            '版本 · ' +
+            (edition() === '自动' && local()
+              ? '本机' + file().split('/')[1]
+              : edition()),
+        ) +
         G +
         B(
           local() ? 'local' : 'download',
@@ -1605,13 +1600,7 @@ function screen(el, index) {
   function start(m, j, offset = null, version) {
     if (missingEpisode(m, j)) return modal('缺集', '<p>本集尚未入库。</p>')
     const s = key(m, j)
-    if (
-      offline &&
-      !saved.has(
-        version ? s + '/' + (version === '自动' ? '原盘' : version) : file(s),
-      )
-    )
-      return unavailable(m, j)
+    if (offline && !saved.has(file(s, version))) return unavailable(m, j)
     if (player) record()
     if (version) versions[s] = version
     hiddenResume.delete(m)
@@ -1674,7 +1663,8 @@ function screen(el, index) {
           titles[id] +
           ' · ' +
           episode(id) +
-          '</p><p>4K HDR · ' +
+          '</p><p>' +
+          (file().endsWith('/兼容版') ? '1080p · ' : '4K HDR · ') +
           file().split('/')[1] +
           ' · ' +
           (local() ? '本机' : '局域网直放') +
@@ -1738,7 +1728,6 @@ function screen(el, index) {
         queue.set(f, {
           percent: 0,
           paused: false,
-          sub: get('dialog input').checked,
         })
       render(y)
       return feedback(
@@ -2003,7 +1992,7 @@ function screen(el, index) {
       return modal(
         t,
         (a === 'version'
-          ? '<p>自动优先原盘。同剪辑版本共享进度，离线可改用本机副本。</p>'
+          ? '<p>自动优先同剪辑的本机副本，没有副本时优先原盘。</p>'
           : '') +
           choices
             .map((o) =>

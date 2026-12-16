@@ -1,6 +1,11 @@
 // Both local demos keep completion independent of the last stop time.
-function finishedAt(seconds, duration, percent) {
-  return seconds >= (duration * parseInt(percent, 10)) / 100
+function finishedAt(seconds, duration) {
+  return seconds >= duration * 0.9
+}
+// Automatic selection stays within the standard cut. Explicit choices win.
+function playbackVersion(choice, hasLocal) {
+  if (choice && !choice.startsWith('自动')) return choice
+  return !hasLocal('原盘') && hasLocal('兼容版') ? '兼容版' : '原盘'
 }
 function episodeQuery(query) {
   const match = query

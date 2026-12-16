@@ -290,10 +290,7 @@ function planDownloads() {
 }
 function estimateDownloads() {
   const jobs = planDownloads()
-  const gb = jobs.reduce(
-    (sum, x) => sum + Number(weight(x.i)) * (x.v === '兼容版' ? 0.35 : 1),
-    0,
-  )
+  const gb = jobs.reduce((sum, x) => sum + copySize(x), 0)
   $('#estimate').textContent =
     jobs.length +
     ' 个新视频 · 预计 ' +
@@ -308,4 +305,36 @@ function playHistory(k) {
     sec = t
     sync()
   }
+}
+
+function automaticSummary(pane) {
+  if (pane === '设备与连接')
+    return (
+      block(
+        line('家庭媒体库', offline ? '已离线' : '已连接') +
+          line(
+            '播放来源',
+            offline ? '本机副本' : '本机优先，未下载时使用家庭媒体库',
+          ),
+      ) +
+      '<p class="copy">下载会附带可用字幕、海报和作品资料。清理缓存会保留已下载的视频。</p>'
+    )
+  if (pane === '播放')
+    return '<p class="copy">根据视频和显示器匹配解码方式、帧率和动态范围。网络缓冲自动调整。</p>'
+  if (pane === '字幕与音频')
+    return '<p class="copy">按语言偏好匹配字幕和音轨，跟随系统选择输出声道。播放时可临时切换。</p>'
+  return ''
+}
+function downloadStatus(index) {
+  if (!down[index][2]) return '已暂停'
+  if (offline) return '等待连接'
+  return down
+    .filter((job) => job[2])
+    .slice(0, 2)
+    .includes(down[index])
+    ? '18.6 MB/s'
+    : '排队中'
+}
+function copySize(x) {
+  return Number(weight(x.i)) * (x.v === '兼容版' ? 0.35 : 1)
 }
