@@ -20,7 +20,7 @@ use diesel::{
 use diesel_async::RunQueryDsl;
 use serde_json::Value;
 use std::{
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     fs::OpenOptions,
     io::{Read, Seek, SeekFrom},
     os::unix::fs::OpenOptionsExt,
@@ -212,13 +212,48 @@ fn process(tool: &str) -> Command {
     .kill_on_drop(true);
     cmd
 }
+// Cache only the embedded metadata of ordinary files. Session authorization,
+// file identity and external tracks are checked afresh on every open.
+#[derive(Default)]
+struct ProbeCache {
+    entries: VecDeque<(String, String, Bytes)>,
+}
+
+impl ProbeCache {
+    fn get(&self, path: &str, fp: &str) -> Option<Bytes> {
+        self.entries
+            .iter()
+            .find(|(p, f, _)| p == path && f == fp)
+            .map(|(_, _, data)| data.clone())
+    }
+
+    fn insert(&mut self, path: &str, fp: &str, data: Bytes) {
+        // Keep at most 2 MiB of probe output, even for chapter-heavy movies.
+        if data.len() > 64 * 1024 {
+            return;
+        }
+        self.entries.retain(|(p, _, _)| p != path);
+        if self.entries.len() >= 32 {
+            self.entries.pop_front();
+        }
+        self.entries
+            .push_back((path.to_owned(), fp.to_owned(), data));
+    }
+}
+
+static PROBE_CACHE: LazyLock<Mutex<ProbeCache>> = LazyLock::new(Mutex::default);
+
 async fn inspect(path: &str) -> Result<Value> {
+    serde_json::from_slice(&probe_bytes(path).await?).map_err(|_| invalid("无法读取轨道"))
+}
+
+async fn probe_bytes(path: &str) -> Result<Bytes> {
     let _guard = metrics::Counter::enter(&metrics::CHILDREN);
     let out=tokio::time::timeout(Duration::from_secs(12),process("ffprobe").args(["-show_entries","format=start_time,duration,bit_rate:stream=codec_type,codec_name,avg_frame_rate,width,height,channels,sample_rate,bit_rate:stream_tags=language,title:stream_disposition=comment,hearing_impaired:chapter=start_time:chapter_tags=title","-of","json","-i",path]).output()).await;
     if let Ok(Ok(v)) = out
         && v.status.success()
     {
-        return serde_json::from_slice(&v.stdout).map_err(|_| invalid("无法读取轨道"));
+        return Ok(Bytes::from(v.stdout));
     }
     Err(invalid("无法打开视频或探测超时"))
 }
@@ -324,7 +359,17 @@ pub async fn start(pool: &db::Db, r: PlaybackRequest, client: String) -> Result<
         })
         .transpose()?;
     let source = input.as_deref().unwrap_or(&path);
-    let info = inspect(source).await?;
+    let cached = if disc.is_none() {
+        PROBE_CACHE.lock().unwrap().get(&path, &fp)
+    } else {
+        None
+    };
+    let store_probe = disc.is_none() && cached.is_none();
+    let raw = match cached {
+        Some(data) => data,
+        None => probe_bytes(source).await?,
+    };
+    let info: Value = serde_json::from_slice(&raw).map_err(|_| invalid("无法读取轨道"))?;
     let streams = info["streams"]
         .as_array()
         .ok_or_else(|| invalid("没有媒体轨道"))?;
@@ -399,6 +444,9 @@ pub async fn start(pool: &db::Db, r: PlaybackRequest, client: String) -> Result<
     };
     if !now_valid(&path, &fp) {
         return Err(invalid("文件版本已变化"));
+    }
+    if store_probe {
+        PROBE_CACHE.lock().unwrap().insert(&path, &fp, raw);
     }
     let row=sql_query("INSERT INTO mymedia.play_session(file_id,item_id,device,duration,watch_key) SELECT $1::uuid,id,$3,$4,$5 FROM mymedia.catalog WHERE id=$2::uuid AND NOT removed AND mymedia.cut_key(library_id,path,manual_cut)=$5 FOR SHARE RETURNING json_build_array(id,gen_random_uuid())::text AS data")
         .bind::<Text,_>(field("file")).bind::<Text,_>(&r.item_id).bind::<Text,_>(&r.device)

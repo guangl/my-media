@@ -1,12 +1,12 @@
 use super::downloads::Turn;
 use super::live::Transfer;
 use super::{
-    ENCODERS, Entry, INTERACTIVE_WINDOW, PREVIEWS, READ_BLOCK, SESSIONS, Session, acquire_probe,
-    boundaries, close, deliver, inspect, original, preview, range, segment,
+    ENCODERS, Entry, INTERACTIVE_WINDOW, PREVIEWS, ProbeCache, READ_BLOCK, SESSIONS, Session,
+    acquire_probe, boundaries, close, deliver, inspect, original, preview, range, segment,
 };
 use crate::scanner::discs::{Extent, Layout};
 use crate::scanner::version;
-use axum::body::{Body, to_bytes};
+use axum::body::{Body, Bytes, to_bytes};
 use axum::extract::Path;
 use axum::http::{Request, StatusCode, header};
 use std::io::Write;
@@ -399,4 +399,23 @@ fn download_pacing_is_per_response_and_expires_without_storing_credit() {
         turn.interval(edge, edge + INTERACTIVE_WINDOW, bytes),
         INTERACTIVE_WINDOW
     );
+}
+
+#[test]
+fn probe_cache_is_bounded_and_requires_the_same_file_version() {
+    let mut cache = ProbeCache::default();
+    let first = Bytes::from_static(b"first");
+    cache.insert("a", "v1", first.clone());
+    assert_eq!(cache.get("a", "v1"), Some(first.clone()));
+    assert!(cache.get("a", "v2").is_none());
+    assert!(cache.get("b", "v1").is_none());
+    cache.insert("a", "v2", Bytes::from_static(b"second"));
+    assert!(cache.get("a", "v1").is_none());
+    cache.insert("large", "v1", Bytes::from(vec![0; 65537]));
+    assert!(cache.get("large", "v1").is_none());
+    for i in 0..32 {
+        cache.insert(&i.to_string(), "v1", first.clone());
+    }
+    assert!(cache.get("a", "v2").is_none());
+    assert_eq!(cache.get("31", "v1"), Some(first));
 }
