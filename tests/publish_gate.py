@@ -10,11 +10,12 @@ workflow = Path(__file__).resolve().parents[1] / ".github/workflows/ci.yml"
 jobs = yaml.safe_load(workflow.read_text())["jobs"]
 publish = jobs["publish"]
 needs = publish["needs"]
-assert set(needs) == {"server-web", "apple", "coverage"}
+assert set(needs) == {"web", "rust", "image", "iphone", "server-web", "apple", "coverage"}
 conditions = publish["if"].split(" && ")
 assert set(conditions) == {
     "success()", "inputs.publish", "github.event_name == 'workflow_dispatch'", "startsWith(github.ref, 'refs/tags/v')"
 }
+assert set(needs) == set(jobs) - {"publish"}
 assert set(jobs["coverage"]["needs"]) == {"server-web", "apple"}
 for name, job in jobs.items():
     for step in job["steps"]:
@@ -42,5 +43,5 @@ for results in itertools.product(["success", "failure", "cancelled", "skipped"],
             }
             if all(predicates[key] for key in conditions):
                 allowed.append((results, event, enabled, ref))
-assert allowed == [(("success",) * 3, "workflow_dispatch", True, "refs/tags/v0.1.0")]
-print("Publish gate OK: one permitted case in 1152 simulations")
+assert allowed == [(("success",) * len(needs), "workflow_dispatch", True, "refs/tags/v0.1.0")]
+print(f"Publish gate OK: one permitted case in {18 * 4 ** len(needs)} simulations")
