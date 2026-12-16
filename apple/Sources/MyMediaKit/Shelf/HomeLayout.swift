@@ -187,8 +187,8 @@ struct HomeCards: View {
         }
       } label: {
         HomeTile(
-          item: clip, client: store.client, resume: resume, arrival: row.id == .recent,
-          libraryWork: library != nil && !clip.episode.isEmpty,
+          item: clip, client: store.client, resume: resume, arrival: library == nil && row.id == .recent,
+          libraryWork: library != nil,
           summary: summaries[clip.id],
           status: library == nil ? nil : LibraryViewingStatus.status(for: clip, summary: summaries[clip.id]),
           saved: store.data.favorites.contains { $0.kind == "work" && $0.itemID == clip.id }
@@ -230,13 +230,17 @@ struct HomeTile: View {
       }
       return ClipProgress(item: item).label
     }
-    // A grouped work can be represented by any episode, including a backfill.
-    if libraryWork { return summary?.posterCaption ?? "" }
-    if arrival && !item.episode.isEmpty {
-      let season = item.season.isEmpty ? "" : (item.season == "0" ? "特别篇 " : "第 \(item.season) 季 ")
-      return season + "第 \(item.episode) 集"
+    let year = String(item.detail("date").prefix(4))
+    if libraryWork {
+      var parts = year.isEmpty ? [] : [year]
+      if let summary {
+        if summary.seasons > 0 { parts.append("\(summary.seasons) 季") }
+        if summary.episodes > 0 { parts.append("\(summary.episodes) 集") }
+      }
+      return parts.joined(separator: " · ")
     }
-    return item.episode.isEmpty ? String(item.detail("date").prefix(4)) : item.episodeLabel
+    if arrival && !item.episode.isEmpty { return "更新至第 " + item.episode + " 集" }
+    return item.episode.isEmpty ? year : item.episodeLabel
   }
   var body: some View {
     VStack(alignment: .leading, spacing: 7) {
@@ -284,7 +288,8 @@ struct HomeTile: View {
           resume
           ? [item.episodeLabel, item.shelfTime].filter { !$0.isEmpty }.joined(separator: " · ")
           : caption
-        Text(subtitle).font(resume ? .subheadline : .footnote)
+        Text(subtitle).font(resume ? .subheadline : (libraryWork ? .caption : .footnote))
+          .minimumScaleFactor(libraryWork ? 0.8 : 1)
           .foregroundStyle(.secondary).lineLimit(1, reservesSpace: true)
       }
     }.contentShape(Rectangle())

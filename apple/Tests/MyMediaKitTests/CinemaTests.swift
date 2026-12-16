@@ -41,13 +41,13 @@ import Testing
   item.episode = "4"
   item.season = "2"
   let arrival = HomeTile(item: item, client: client, resume: false, arrival: true)
-  #expect(arrival.caption == "第 2 季 第 4 集")
-  var work = HomeTile(item: item, client: client, resume: false, arrival: true, libraryWork: true)
-  #expect(work.caption.isEmpty)
+  #expect(arrival.caption == "更新至第 4 集")
+  var work = HomeTile(item: item, client: client, resume: false, libraryWork: true)
+  #expect(work.caption == "2026")
   work.summary = WorkSummary(
-    seasons: 2, episodes: 23, specials: 0, watched: 0, missing: 0, upcoming: nil,
+    seasons: 2, episodes: 23, specials: 2, watched: 4, missing: 1, upcoming: nil,
     fresh: false, versions: 1)
-  #expect(work.caption == "2 季 · 23 集")
+  #expect(work.caption == "2026 · 2 季 · 23 集")
 }
 
 #if os(macOS)
