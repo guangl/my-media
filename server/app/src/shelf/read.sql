@@ -58,7 +58,7 @@ SELECT jsonb_build_object(
    ORDER BY r.updated DESC LIMIT 50),
  'following',ARRAY(SELECT id FROM new_episodes ORDER BY added_at DESC,id LIMIT 50),
  'nextUp',ARRAY(SELECT id FROM following ORDER BY updated DESC LIMIT 50),
- 'recent',ARRAY(SELECT newest_episode FROM additions ORDER BY latest DESC,id LIMIT 50),
+ 'recent',ARRAY(SELECT newest_episode FROM additions ORDER BY latest DESC,id),
  'updated',ARRAY(SELECT id FROM additions WHERE copies>1 ORDER BY latest DESC,id LIMIT 50),
  'today',ARRAY(SELECT id FROM (
    SELECT DISTINCT ON (c.library_id,c.series,c.year,c.season,c.episode) c.id,c.changed_at

@@ -2,13 +2,11 @@ use super::Job;
 use crate::{db, metrics};
 
 pub(super) async fn frame(job: &Job) -> String {
-    if let Some(url) = crate::poster::import(&job.path, &job.claim).await {
+    if let Some(url) = crate::poster::import(&job.path, &job.root, &job.claim).await {
         return url;
     }
     if job.thumbnail.starts_with("/images/catalog/v2-")
-        || (!job.thumbnail.is_empty()
-            && !job.thumbnail.starts_with("/images/catalog/")
-            && !crate::poster::is_poster(&job.thumbnail))
+        || (!job.thumbnail.is_empty() && !job.thumbnail.starts_with("/images/catalog/"))
     {
         return job.thumbnail.clone();
     }

@@ -226,6 +226,13 @@ async fn refresh(pool: &db::Db) -> Result<bool> {
             Err(_) => (j.external_id.clone(), "采集失败", -1),
         }
     };
+    if !j.locked.iter().any(|key| key == "backdrop")
+        && (string(&j.fields["backdrop"]).is_empty()
+            || crate::poster::is_poster(&string(&j.fields["backdrop"])))
+        && let Some(url) = crate::poster::backdrop(&j.path, &j.root, &j.claim).await
+    {
+        j.fields["backdrop"] = json!(url);
+    }
     let n = if fresh() {
         sql_query("UPDATE mymedia.catalog SET external_id=$4,fields=$5::jsonb,thumbnail=$7,
         note=CASE WHEN $8>=0 THEN $6 WHEN refresh_failures>=w.retries THEN $6||'，请手动重试'

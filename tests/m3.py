@@ -975,3 +975,41 @@ with (
         part = next(s for s in fetch(playlist).decode().splitlines() if s.endswith(".ts"))
         assert fetch(playlist.rsplit("/", 1)[0] + "/" + part).startswith(b"\x47")
         print("Session eviction and audio track compatibility OK")
+
+        # A shared work folder owns its artwork even with nested seasons.
+        art_root = root / "media" / "artwork"
+        work = art_root / "Series"
+        season = work / "Season 1"
+        season.mkdir(parents=True)
+        shutil.copyfile(movie, season / "Series.S01E01.mp4")
+        for name, color in (("poster.jpg", "red"), ("fanart.jpg", "blue")):
+            media(["-f", "lavfi", "-i", f"color={color}:size=160x90", "-frames:v", "1", str(work / name)])
+        originals = {p: p.read_bytes() for p in work.glob("*.jpg")}
+        art = api("CreateLibrary", dict(name="海报", roots=[str(art_root)],
+                                       provider="local", kind="series", language="zh-CN"))["id"]
+        wait_for(api, "completed")
+        for _ in range(100):
+            row = api("Catalog", dict(libraryId=art))["items"][0]
+            if row.get("thumbnail"):
+                break
+            time.sleep(0.1)
+        backdrop = next(f["value"] for f in row["fields"] if f["key"] == "backdrop")
+        assert row["thumbnail"] != backdrop
+        assert originals == {p: p.read_bytes() for p in work.glob("*.jpg")}
+        for path in originals:
+            path.unlink()
+        for url_path in (row["thumbnail"], backdrop):
+            assert url_path.startswith("/images/posters/")
+            assert fetch(api.base + url_path).startswith(b"RIFF")
+        print("Independent poster and backdrop storage OK")
+        # Check the home RPC beyond its former 50-work cutoff.
+        with db.cursor() as cursor:
+            cursor.execute(
+                """INSERT INTO mymedia.catalog
+                   (library_id,root,path,fingerprint,series,season,episode,year,technical,problem,provider)
+                   SELECT %s,%s,%s||'/'||n||'.mp4','test','Film '||n,'','','','','','local'
+                   FROM generate_series(1,51) n RETURNING id::text""",
+                (art, str(art_root), str(art_root)),
+            )
+            films_in_shelf = {record[0] for record in cursor.fetchall()}
+        assert films_in_shelf.issubset(api("Shelf", {"action": "home"})["recent"])

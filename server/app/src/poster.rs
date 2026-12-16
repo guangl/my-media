@@ -37,17 +37,68 @@ fn parse(name: &str) -> Option<(&str, &str)> {
     .then_some((digest, size))
 }
 
-pub async fn import(video: &str, claim: &str) -> Option<String> {
-    for extension in ["poster.jpg", "poster.png"] {
-        let path = FilePath::new(video).with_extension(extension);
-        if let Some(url) = ingest(&path, claim).await {
-            return Some(url);
+// Only search inside the work directory. A shared library root may contain unrelated titles.
+fn work_directory<'a>(video: &'a str, root: &str) -> Option<&'a FilePath> {
+    let root = FilePath::new(root);
+    let parent = FilePath::new(video).parent()?;
+    if !parent.starts_with(root) || parent == root {
+        return None;
+    }
+    let name = parent.file_name()?.to_str()?.to_ascii_lowercase();
+    if (name.starts_with("season ") || name == "extras") && parent.parent()? != root {
+        return parent.parent();
+    }
+    Some(parent)
+}
+
+pub async fn backdrop(video: &str, root: &str, claim: &str) -> Option<String> {
+    artwork(
+        video,
+        root,
+        claim,
+        &["fanart.jpg", "backdrop.jpg", "landscape.jpg"],
+        "960",
+    )
+    .await
+}
+
+pub async fn import(video: &str, root: &str, claim: &str) -> Option<String> {
+    artwork(video, root, claim, &["poster.jpg", "poster.png"], "480").await
+}
+
+async fn artwork(
+    video: &str,
+    root: &str,
+    claim: &str,
+    names: &[&str],
+    size: &str,
+) -> Option<String> {
+    let path = FilePath::new(video);
+    let stem = path.file_stem()?.to_str()?;
+    for name in names {
+        for separator in [".", "-"] {
+            let sidecar = path.with_file_name(format!("{stem}{separator}{name}"));
+            if let Some(url) = ingest(&sidecar, claim, size).await {
+                return Some(url);
+            }
+        }
+    }
+    let dir = work_directory(video, root)?;
+    let parent = path.parent()?;
+    for folder in [dir, parent] {
+        for name in names {
+            if let Some(url) = ingest(&folder.join(name), claim, size).await {
+                return Some(url);
+            }
+        }
+        if dir == parent {
+            break;
         }
     }
     None
 }
 
-async fn ingest(path: &FilePath, claim: &str) -> Option<String> {
+async fn ingest(path: &FilePath, claim: &str, size: &str) -> Option<String> {
     let file = fs::OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
@@ -63,10 +114,14 @@ async fn ingest(path: &FilePath, claim: &str) -> Option<String> {
         .read_to_end(&mut bytes)
         .await
         .ok()?;
-    import_bytes(bytes, claim).await
+    store(bytes, claim, size).await
 }
 
 pub(crate) async fn import_bytes(bytes: Vec<u8>, claim: &str) -> Option<String> {
+    store(bytes, claim, "480").await
+}
+
+async fn store(bytes: Vec<u8>, claim: &str, size: &str) -> Option<String> {
     if bytes.len() > MAX_BYTES as usize
         || !(bytes.starts_with(b"\xff\xd8\xff") || bytes.starts_with(b"\x89PNG\r\n\x1a\n"))
     {
@@ -89,8 +144,8 @@ pub(crate) async fn import_bytes(bytes: Vec<u8>, claim: &str) -> Option<String> 
         fs::write(&temp, bytes).await.ok()?;
         fs::rename(temp, dest).await.ok()?;
     }
-    render(&digest, "480").await?;
-    Some(format!("{PREFIX}{}", key(&digest, "480")))
+    render(&digest, size).await?;
+    Some(format!("{PREFIX}{}", key(&digest, size)))
 }
 
 pub fn is_poster(url: &str) -> bool {
@@ -198,7 +253,27 @@ pub async fn serve(Path(name): Path<String>, headers: HeaderMap) -> Response {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{key, parse, work_directory};
+    use std::path::Path;
+
+    #[test]
+    fn keeps_artwork_within_the_work_folder() {
+        let root = "/media";
+        for path in [
+            "/media/show/Season 2/a.mkv",
+            "/media/show/a.mkv",
+            "/media/show/Extras/a.mp4",
+        ] {
+            assert_eq!(work_directory(path, root), Some(Path::new("/media/show")));
+        }
+        assert_eq!(work_directory("/media/file.mp4", root), None);
+        assert_eq!(work_directory("/media2/show/file.mp4", root), None);
+        assert_eq!(
+            work_directory("/media/Season 1/a.mkv", root),
+            Some(Path::new("/media/Season 1"))
+        );
+    }
+
     #[test]
     fn only_known_variants_are_public() {
         let id = "a".repeat(64);
