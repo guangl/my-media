@@ -97,8 +97,9 @@ final class MPV {
 
   static func needsWidePixels(format: String, transfer: String?) -> Bool {
     if transfer == "pq" || transfer == "hlg" { return true }
-    // NV12 stores 8-bit components. Its name describes the chroma layout.
-    return format != "nv12" && ["10", "12", "14", "16"].contains(where: format.contains)
+    // NV12 and NV16 describe 8-bit chroma layouts, not component depths.
+    if ["nv12", "nv16"].contains(format) { return false }
+    return ["10", "12", "14", "16"].contains(where: format.contains)
   }
 
   func frame(view: CGSize = .zero) -> CGImage? {

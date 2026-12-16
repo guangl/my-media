@@ -114,7 +114,9 @@ import Testing
     #expect(!store.conflict && store.pending.isEmpty)
     await store.change("favorite", favorite: .work(clips[0]))
     await store.sync(home: true)
-    #expect(store.data.recent.contains(ids[0]))
+    // Recent additions show one representative per series across all versions.
+    let series = Set(try #require(env["MYMEDIA_SERIES_IDS"]).components(separatedBy: ","))
+    #expect(store.data.recent.filter(series.contains).count == 1)
     try await renderShelf(store, clips)
     await store.change("unfavorite", favorite: .work(clips[0]))
     for row in store.data.playlists { await store.change("delete", list: row) }

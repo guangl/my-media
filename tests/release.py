@@ -273,7 +273,9 @@ with ExitStack() as stack:
     eventually(lambda: call("GetStatus", {})["database"], "connected")
     assert sql("SELECT server_name FROM mymedia.settings") == "Existing"
     assert sql("SELECT identity FROM mymedia.favorite_clock") == "alex"
-    assert sql("SELECT target FROM mymedia.upgrade_log ORDER BY id").splitlines() == ["1","2","3"]
+    targets = [int(path.name.split("_", 1)[0]) for path in sorted(baseline.parent.glob("*.sql"))]
+    assert int(sql("SELECT version FROM mymedia.schema_version")) == targets[-1]
+    assert list(map(int, sql("SELECT target FROM mymedia.upgrade_log ORDER BY id").splitlines())) == targets
     app = original
     assert read_range() == before
     print("Upgrade OK: rollback, retained favorites, original instance still streaming")

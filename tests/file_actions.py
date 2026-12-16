@@ -273,10 +273,30 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
             dict(name="查重", roots=[str(folder)], kind="series", language="zh-CN"),
         )["id"]
 
+        # Only scan completed fixtures. A watcher can otherwise start a scan
+        # while FFmpeg is still writing and coalesce the explicit rescan.
+        db.execute(
+            """UPDATE mymedia.library SET rules='{"watch":false}', dirty_at=NULL
+               WHERE id=%s""", (group,)
+        )
+
         def rescan():
             wait_for(
                 api, "completed", api("ManageTask", dict(action="scan", id=group))["id"]
             )
+            # First inspection (including after restore) changes the revision
+            # used by deep checks and file plans after the scan has completed.
+            for _ in range(200):
+                pending = db.execute(
+                    """SELECT path FROM mymedia.catalog
+                       WHERE library_id=%s AND NOT removed AND missing_since IS NULL
+                         AND problem='' AND refresh_at IS NOT NULL""",
+                    (group,),
+                ).fetchall()
+                if not pending:
+                    return
+                time.sleep(0.1)
+            raise AssertionError(f"Metadata refresh did not settle for {pending}")
 
         rescan()
         endpoint = api.base + "/manage/duplicates/" + group
@@ -328,7 +348,8 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
                         "-map", "0", "-map", "1", "-c:s", "srt", "-metadata:s:s:0", "language=zho",
                         "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "copy", str(second_clip)], check=True)
         rescan()
-        assert report()["samples"] == 2
+        result = report()
+        assert result["samples"] == 2, result
         for _ in range(2):
             assert call(dict(sample=True))["sampled"]
         assert call(dict(sample=True))["done"]
@@ -373,16 +394,6 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
                     save()
                 browser.close()
         endpoint = api.base + "/manage/files/" + group
-        # The local metadata worker advances revision on first inspection.
-        # Wait for it before previewing a version-bound extraction plan.
-        for _ in range(200):
-            if not db.execute("""SELECT EXISTS(SELECT FROM mymedia.catalog
-                WHERE library_id=%s AND path IN (%s,%s) AND refresh_at IS NOT NULL)""",
-                (group, str(first_clip), str(second_clip))).fetchone()[0]:
-                break
-            time.sleep(.1)
-        else:
-            raise AssertionError("metadata refresh did not settle")
         for track in (0, 1):
             entries = api("Catalog", dict(libraryId=group))["items"]
             selections = [next(dict(id=i["id"], revision=int(i["revision"])) for i in entries
