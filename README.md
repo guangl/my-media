@@ -27,6 +27,10 @@ MyMedia 现阶段专注家庭局域网内的影视管理与播放，以 Emby Ser
 | [apple](apple) | SwiftUI 原生客户端，支持[下载与本地播放](apple/Sources/MyMediaKit/Downloads)。iPhone 内置 MPVKit，Mac 可加载 libmpv，两端均可用 AVPlayer |
 | [deploy](deploy) | NAS Docker 部署，Prometheus 与 Grafana 监控。[Redis 外部候选缓存](server/app/src/cache/candidates)默认关闭，见[本机对照测试](docs/开发里程碑.md#本机-redis-对照) |
 
+### 客户端设计预览
+
+[macOS V3 交互原型与验收清单](docs/macOS-V3/README.md) · [iPhone V1 预览](docs/iPhone-V1-prototype.png)
+
 ### 源码导航
 
 Rust 服务从 [main.rs](server/app/src/main.rs) 启动。每个业务模块以目录下的 `mod.rs` 为入口，内部实现按职责分文件，单元测试放在同目录的 `tests.rs`。导入集中在文件顶部，显式列出用到的符号。
