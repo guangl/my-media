@@ -11,6 +11,11 @@ jobs = yaml.safe_load(workflow.read_text())["jobs"]
 publish = jobs["publish"]
 needs = publish["needs"]
 assert set(needs) == {"web", "rust", "image", "iphone", "server-web", "apple", "coverage"}
+release = publish["steps"][-1]["run"]
+assert 'sha256sum "$archive" > "$archive.sha256"' in release
+assert '"$archive" "$archive.sha256"' in release
+assert release.index("sha256sum -c image.tar.gz.sha256") < release.index("gh release create")
+assert release.index("gh release create") < release.index("docker push") < release.index("--draft=false")
 conditions = publish["if"].split(" && ")
 assert set(conditions) == {
     "success()", "inputs.publish", "github.event_name == 'workflow_dispatch'", "startsWith(github.ref, 'refs/tags/v')"

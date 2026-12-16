@@ -13,7 +13,7 @@ on:
   workflow_dispatch:
     inputs:
       publish:
-        description: Publish the selected stable tag to GHCR and GitHub Releases
+        description: Publish verified archives to GitHub Releases and mirror to GHCR
         type: boolean
         default: false
 concurrency:
@@ -317,9 +317,15 @@ jobs:
           test "$(docker inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' my-media:m3)" = "$GITHUB_SHA"
           test "$(docker inspect -f '{{index .Config.Labels "org.opencontainers.image.version"}}' my-media:m3)" = "${tag#v}"
           image="ghcr.io/${GITHUB_REPOSITORY,,}:$tag"
-          printf '\nNAS 镜像 `%s`\n' "$image" >> notes.md
-          gh release create "$tag" --verify-tag --draft --title "MyMedia $tag" --notes-file notes.md "dmg/$asset" "dmg/$asset.sha256"
-          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          archive="MyMedia-${tag#v}-linux-amd64.tar.gz"
+          mv image/image.tar.gz "$archive"
+          sha256sum "$archive" > "$archive.sha256"
+          printf '\nNAS 可下载 `%s` 和同名校验文件。运行 `sha256sum -c %s.sha256`，再执行 `docker load -i %s`，镜像名为 `my-media:m3`。\n' "$archive" "$archive" "$archive" >> notes.md
+          gh release create "$tag" --verify-tag --draft --title "MyMedia $tag" --notes-file notes.md "dmg/$asset" "dmg/$asset.sha256" "$archive" "$archive.sha256"
           docker tag my-media:m3 "$image"
-          docker push "$image"
-          gh release edit "$tag" --draft=false
+          if echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin && docker push "$image"; then
+            printf '\nNAS 镜像 `%s`\n' "$image" >> notes.md
+          else
+            echo "::warning::GHCR mirror unavailable. Use the verified archive in this release."
+          fi
+          gh release edit "$tag" --notes-file notes.md --draft=false
