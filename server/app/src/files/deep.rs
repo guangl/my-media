@@ -111,6 +111,9 @@ async fn inspect(t: &Task, elapsed: &AtomicU64) -> std::io::Result<Vec<Value>> {
         found.push(json!({"kind":"疑似音画不同步","at":0,"offsetMs":ms}));
     }
     let mut cmd = Command::new("ffmpeg");
+    if limited.is_some() {
+        scanner::probe::limit_network_input(&mut cmd);
+    }
     cmd.args([
         "-nostdin",
         "-hide_banner",
@@ -154,12 +157,12 @@ async fn inspect(t: &Task, elapsed: &AtomicU64) -> std::io::Result<Vec<Value>> {
     let mut lines = BufReader::new(child.stderr.take().unwrap()).lines();
     let mut position = 0.;
     while let Some(line) = lines.next_line().await? {
-        if found.len() >= 500 {
-            continue;
-        }
         if let Some(us) = seconds(&line, "out_time_us=") {
             position = us / 1e6;
             elapsed.store(us as u64, Relaxed);
+        }
+        if found.len() >= 500 {
+            continue;
         }
         let issue = if line.contains("blackdetect") {
             seconds(&line, "black_start:").map(|v| ("黑屏", v))

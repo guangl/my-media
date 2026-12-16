@@ -126,6 +126,12 @@ pub(super) fn below(seconds: f64, min: u32) -> bool {
     seconds > 0. && seconds < f64::from(min)
 }
 
+// The rate-limited reader needs HTTP for seeking, but its input must remain
+// a single video. Exclude playlist and manifest demuxers with nested URLs.
+pub(crate) fn limit_network_input(cmd: &mut tokio::process::Command) {
+    cmd.args(["-format_whitelist", "mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,avi,mpegts,mpeg,mpegvideo,flv,asf,asf_o,xmv,h264,hevc,av1,ivf"]);
+}
+
 pub(crate) async fn inspect(path: &str) -> Option<std::process::Output> {
     let _permit = PROBES.acquire().await.unwrap();
     let _child = metrics::Counter::enter(&metrics::CHILDREN);
@@ -138,6 +144,9 @@ pub(crate) async fn inspect(path: &str) -> Option<std::process::Output> {
         path
     };
     let mut cmd = tokio::process::Command::new("ffprobe");
+    if path.starts_with("http://127.0.0.1:") {
+        limit_network_input(&mut cmd);
+    }
     cmd.args([
         "-v",
         "error",
