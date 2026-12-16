@@ -112,7 +112,7 @@ import Testing
     clip.title = "轨道"
     try await render(shell, snapshot: env["MYMEDIA_HOME_PROOF"])
     for section in [
-      MediaRoute.library, .favorites, .history, .search, .downloads, .settings,
+      MediaRoute.library, .favorites, .search, .downloads, .settings,
       .collection(clip.libraryID), .playlist("missing"),
     ] {
       try await render(shell.section(section))

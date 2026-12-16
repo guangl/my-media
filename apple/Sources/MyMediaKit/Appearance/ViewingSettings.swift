@@ -64,11 +64,7 @@ struct ViewingSettings: View {
           }
       }
       .sheet(isPresented: $cached) {
-        if let mirror = LibraryMirror.shared {
-          CachedLibrary(client: client, mirror: mirror)
-        } else {
-          Text("无法打开离线片库")
-        }
+        LibraryPanel.cached(.shared).content(client)
       }
   }
 
@@ -202,7 +198,7 @@ struct ViewingSettings: View {
         ForEach(["网格", "列表", "详情"], id: \.self) { Text($0) }
       }
     }
-    Button("离线片库与缓存", systemImage: "internaldrive") { cached = true }
+    Button("媒体资料缓存", systemImage: "internaldrive") { cached = true }
   }
 
   @ViewBuilder private var devices: some View {
@@ -218,7 +214,7 @@ struct ViewingSettings: View {
           value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
             ?? "开发版")
         LabeledContent("服务器", value: client.address)
-        Button("离线片库与缓存") { cached = true }
+        Button("媒体资料缓存") { cached = true }
         NavigationLink("检测连接与查看扫描任务") { ConnectionView() }
       }.navigationTitle("关于与诊断")
     } label: {

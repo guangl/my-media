@@ -50,7 +50,7 @@ struct MediaBrand: View {
 }
 
 enum MediaRoute: Hashable {
-  case home, library, personal, favorites, downloads, history, search, settings
+  case home, library, personal, favorites, downloads, search, settings
   case collection(String)
   case playlist(String)
   case smart(library: String, name: String)
@@ -216,7 +216,7 @@ extension MediaShell {
       }
     case .collection(let id): MediaHome(address: client.address, initialLibrary: id)
     case .playlist(let id): NavigationStack { PlaylistView(store: store, id: id) }
-    case .personal, .favorites, .downloads, .history, .settings: personalSection(target)
+    case .personal, .favorites, .downloads, .settings: personalSection(target)
     }
   }
 
@@ -230,7 +230,6 @@ extension MediaShell {
       } else {
         ContentUnavailableView("无法打开下载目录", systemImage: "externaldrive.badge.xmark")
       }
-    case .history: HistoryView(client: client, embedded: true)
     case .settings: ConnectionView().navigationTitle("连接与扫描")
     default: EmptyView()
     }
@@ -280,7 +279,7 @@ extension MediaShell {
         VStack(alignment: .leading, spacing: 3) {
           MediaBrand().padding(.leading, 12).padding(.vertical, 19)
           entry(.home, "首页", "house")
-          let visible = theme.settings.sidebar.filter { !theme.settings.hidden.contains($0) }
+          let visible = theme.settings.activeSidebar.filter { !theme.settings.hidden.contains($0) }
           ForEach(visible, id: \.self) { item in
             if item == .library || visible.first == item && !visible.contains(.library) {
               if item == .library { entry(.library, item.rawValue, item.symbol) }

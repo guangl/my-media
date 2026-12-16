@@ -42,6 +42,7 @@ private func compressedWallpaper() throws -> Data {
   #expect(Set(theme.sidebar.map(\.symbol)).count == 4)
   store.save(theme, enabled: true)
   var invalid = theme
+  #expect(theme.activeSidebar == [.library, .favorites, .downloads])
   invalid.sidebar.append(.history)
   store.save(invalid, enabled: false)
   #expect(store.settings == theme && store.enabled)

@@ -136,6 +136,7 @@ struct HomeCards: View {
   #else
     private var compact: Bool { false }
   #endif
+  var leadingBanner = false
   var featuredID: Binding<String> = .constant("")
   var onDismiss: ((Clip) -> Void)?
   #if os(macOS)
@@ -147,7 +148,7 @@ struct HomeCards: View {
   #endif
   var body: some View {
     if row.id == .featured {
-      FeatureBanner(store: store, items: items, featuredID: featuredID)
+      FeatureBanner(store: store, items: items, leadingBanner: leadingBanner, featuredID: featuredID)
     } else if row.grid {
       LazyVGrid(
         columns: PosterLayout().columns(

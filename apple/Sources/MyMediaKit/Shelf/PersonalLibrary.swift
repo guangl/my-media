@@ -5,14 +5,12 @@ struct PersonalLibrary: View {
   let client: PlaybackClient
   private var store: ShelfStore { ShelfStore.shared(client) }
   @State private var panel: Panel?
-  @State private var history: WatchReply?
-  @State private var recent: [Clip] = []
   @State private var connection = "正在连接"
   @State private var downloaded: Int?
   @Environment(\.colorScheme) private var scheme
 
   enum Panel: String, Identifiable, CaseIterable {
-    case favorites, downloads, history, playlists
+    case favorites, downloads, playlists
     var id: String { rawValue }
   }
 
@@ -40,24 +38,10 @@ struct PersonalLibrary: View {
             tile(
               .downloads, "下载", "arrow.down.circle", Cinema.tint(scheme),
               downloaded.map { String($0) } ?? "—")
-            tile(
-              .history, "观看历史", "clock.arrow.circlepath", .blue,
-              history.map { String($0.count) } ?? "—")
-            tile(.playlists, "播放列表", "music.note.list", .orange, String(store.data.playlists.count))
           }
-          Text("最近观看").font(.title2.bold()).padding(.top, 12)
-          if recent.isEmpty {
-            Text(history == nil ? (connection == "未连接" ? "暂时无法读取观看历史" : "正在读取观看历史") : "暂无观看记录")
-              .foregroundStyle(.secondary)
-          }
-          ForEach(recent, id: \.id) { item in
-            NavigationLink {
-              HistoryPlayback(client: client, record: item.progress, clip: item)
-            } label: {
-              recentRow(item)
-            }.buttonStyle(.plain)
-            Divider()
-          }
+          Button { panel = .playlists } label: {
+            row("播放列表", "music.note.list", String(store.data.playlists.count))
+          }.buttonStyle(.plain)
           Text("设备与连接").font(.title2.bold()).padding(.top, 12)
           NavigationLink {
             ConnectionView().navigationTitle("家庭媒体库")
@@ -87,7 +71,6 @@ struct PersonalLibrary: View {
   @ViewBuilder func destination(_ panel: Panel) -> some View {
     switch panel {
     case .favorites: FavoriteLibrary(store: store).presentationDragIndicator(.visible)
-    case .history: HistoryView(client: client)
     case .playlists: PlaylistLibrary(store: store)
     case .downloads:
       if let downloads = DownloadStore.shared {
@@ -125,50 +108,12 @@ struct PersonalLibrary: View {
     }.padding(16).background(card, in: .rect(cornerRadius: 18))
   }
 
-  private func recentRow(_ item: Clip) -> some View {
-    HStack(spacing: 12) {
-      Thumbnail(client: client, clip: item, width: 240, fill: true)
-        .frame(width: 112, height: 63).clipped()
-        .overlay(alignment: .bottom) {
-          if let fraction = ClipProgress(item: item).fraction { ProgressView(value: fraction) }
-        }.clipShape(.rect(cornerRadius: 10))
-      VStack(alignment: .leading, spacing: 5) {
-        Text(item.series.isEmpty ? item.title : item.series).font(.headline).lineLimit(1)
-        Text(detail(item)).font(.caption).foregroundStyle(.secondary)
-      }
-      Spacer(minLength: 0)
-      Image(systemName: "play.circle").font(.title3)
-    }.contentShape(Rectangle())
-  }
-
-  private func detail(_ item: Clip) -> String {
-    var parts = [
-      item.episode.isEmpty ? item.libraryName : "第 \(item.episode) 集",
-      "进度 " + historyTime(item.progress.position),
-    ]
-    if item.downloaded(on: client) {
-      parts.append("已下载")
-    }
-    return parts.filter { !$0.isEmpty }.joined(separator: " · ")
-  }
-
   private func refresh() async {
-    let client = self.client
-    async let records = try? client.records("history")
+    let endpoint = client.address
+    async let status = try? StatusClient.fetch(endpoint)
     await store.sync()
-    if let page = await records, !Task.isCancelled {
-      connection = "已连接"
-      history = page
-      let rows = recentRecords(page.records)
-      let items = await store.available(rows.map(\.itemID))
-      guard !Task.isCancelled else { return }
-      recent = rows.compactMap { row in
-        guard var item = items.first(where: { $0.id == row.itemID }) else { return nil }
-        item.progress = row
-        return item
-      }
-    } else if !Task.isCancelled {
-      connection = "未连接"
-    }
+    let connected = await status?.initialized == true
+    guard !Task.isCancelled else { return }
+    connection = connected ? "已连接" : "未连接"
   }
 }

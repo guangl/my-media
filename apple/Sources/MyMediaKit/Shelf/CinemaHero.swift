@@ -20,6 +20,8 @@ struct CinemaImage: View {
   let client: PlaybackClient
   let item: Clip
   var width = 960
+  var extensionHeight: CGFloat = 0
+  var blend: CGFloat = 0
   var body: some View {
     GeometryReader { space in
       let size = space.size
@@ -29,7 +31,15 @@ struct CinemaImage: View {
           endPoint: .bottomLeading)
         if let url = item.backdrop(client) {
           AsyncImage(url: url) { phase in
-            if let image = phase.image { image.resizable().scaledToFill() } else { fallback(size) }
+            if let image = phase.image {
+              if extensionHeight > 0 {
+                extended(image, size: size)
+              } else {
+                image.resizable().scaledToFill()
+              }
+            } else {
+              fallback(size)
+            }
           }
         } else {
           fallback(size)
@@ -37,6 +47,25 @@ struct CinemaImage: View {
       }.frame(width: size.width, height: size.height).clipped()
     }.accessibilityHidden(true)
   }
+  // Sample the visible top strip of the same decoded image, without another network request.
+  private func extended(_ image: Image, size: CGSize) -> some View {
+    let height = max(1, size.height - extensionHeight)
+    let picture = image.resizable().scaledToFill()
+      .frame(width: size.width, height: height).clipped()
+    return ZStack(alignment: .bottom) {
+      picture.frame(height: 48, alignment: .top).clipped()
+        .scaleEffect(x: 1.2, y: (extensionHeight + 140) / 48)
+        .blur(radius: 28, opaque: true)
+        .frame(height: extensionHeight + 64)
+        .frame(height: size.height, alignment: .top)
+      picture.mask {
+        LinearGradient(
+          colors: [.black.opacity(1 - blend), .black],
+          startPoint: .top, endPoint: UnitPoint(x: 0.5, y: 52 / height))
+      }
+    }.frame(width: size.width, height: size.height).clipped()
+  }
+
   @ViewBuilder private func fallback(_ size: CGSize) -> some View {
     if item.thumbnail.isEmpty {
       Image(systemName: "film").font(.largeTitle).foregroundStyle(.secondary)
@@ -124,6 +153,7 @@ struct FeatureBanner: View {
   @Environment(\.cinemaStyle) private var style
   let store: ShelfStore
   let items: [Clip]
+  var leadingBanner = false
   var featuredID: Binding<String> = .constant("")
   @State private var index = 0
   @State private var adding = false
@@ -210,22 +240,35 @@ struct FeatureBanner: View {
       }
       .padding(.horizontal, Cinema.inset).padding(.bottom, items.count > 1 ? 30 : 12)
       .frame(maxWidth: .infinity, alignment: .leading)
-      .homeBannerFrame()
+      .homeBannerFrame(expanded: leadingBanner)
       .background {
-        CinemaImage(client: store.client, item: item)
-          .overlay {
-            if scheme == .light {
-              LightArtworkFade()
-            } else {
-              LinearGradient(
-                stops: [
-                  .init(color: .black.opacity(0.36), location: 0),
-                  .init(color: .clear, location: 0.32),
-                  .init(color: Cinema.background.opacity(0.68), location: 0.64),
-                  .init(color: Cinema.background, location: 0.9),
-                ], startPoint: .top, endPoint: .bottom)
+        GeometryReader { proxy in
+          let height = proxy.size.height
+          let top = proxy.frame(in: .scrollView(axis: .vertical)).minY
+          let extra = leadingBanner ? HomeArtwork.extra(height: height) : 0
+          let blend = HomeArtwork.blend(extra: extra, top: top, reduced: reduced || !style.motion)
+          CinemaImage(client: store.client, item: item, extensionHeight: extra, blend: blend)
+            .overlay {
+              if scheme == .light {
+                LightArtworkFade()
+              } else {
+                LinearGradient(
+                  stops: [
+                    .init(color: .black.opacity(0.36), location: 0),
+                    .init(color: .clear, location: 0.32),
+                    .init(color: Cinema.background.opacity(0.68), location: 0.64),
+                    .init(color: Cinema.background, location: 0.9),
+                  ], startPoint: .top, endPoint: .bottom)
+              }
             }
-          }
+            .overlay(alignment: .top) {
+              LinearGradient(
+                colors: [.black.opacity(0.32 * blend), .clear],
+                startPoint: .top, endPoint: .bottom
+              )
+              .frame(height: extra + 52)
+            }
+        }
       }
       .simultaneousGesture(
         DragGesture(minimumDistance: 28).onEnded { value in
@@ -335,11 +378,29 @@ struct FeatureBanner: View {
   }
 #endif
 
+enum HomeArtwork {
+  static func height(in viewport: CGFloat, expanded: Bool = true) -> CGFloat {
+    let normal = max(340, viewport * 0.55)
+    return expanded ? normal + min(120, normal * 0.13 / 0.55) : normal
+  }
+
+  static func extra(height: CGFloat) -> CGFloat {
+    min(120, height * 0.13 / 0.68)
+  }
+
+  static func blend(extra: CGFloat, top: CGFloat, reduced: Bool) -> CGFloat {
+    guard extra > 0 else { return 0 }
+    if reduced { return 1 }
+    let fraction = max(0, min(1, 1 + top / extra))
+    return fraction * fraction * (3 - 2 * fraction)
+  }
+}
+
 extension View {
-  func homeBannerFrame() -> some View {
+  func homeBannerFrame(expanded: Bool = true) -> some View {
     #if os(iOS)
       containerRelativeFrame(.vertical, alignment: .bottom) { height, _ in
-        max(340, height * 0.55)
+        HomeArtwork.height(in: height, expanded: expanded)
       }
     #else
       frame(minHeight: 316, alignment: .bottom)

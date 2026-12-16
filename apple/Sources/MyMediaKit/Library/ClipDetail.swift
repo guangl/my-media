@@ -95,7 +95,6 @@ struct ClipDetail: View {
   @State private var episodeRevision = 0
   @State private var resume = WatchReply()
   @State private var message = ""
-  @State private var history = false
   @State private var mode = "auto"
   private var item: Clip { playback.selected ?? clip }
   private var canResume: Bool {
@@ -196,7 +195,6 @@ struct ClipDetail: View {
           Text("仅转音轨").tag("audio")
         }
         if clip.series.isEmpty { watchMenu }
-        Button("观看历史 · \(resume.count) 次") { history = true }
         NavigationLink("复核深检结果") {
           DeepReview(client: client, clip: item, mode: mode).id(item.id)
         }
@@ -419,10 +417,6 @@ extension ClipDetail {
             playback.didPlay(played)
           })
       }
-      .sheet(
-        isPresented: $history, onDismiss: { Task { await refresh() } },
-        content: { HistoryView(client: client, item: item.id) }
-      )
       .task(id: item.id) {
         resume = WatchReply()
         await refresh()

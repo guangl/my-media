@@ -397,3 +397,15 @@ import Testing
   #expect(!HomeSource.offline.showsCache(hasLocal: false))
   #expect(HomeSource.offline.showsCache(hasLocal: true))
 }
+
+@Test func homeArtworkReservesOnlyTheGradientAboveTheNormalImage() {
+  let height = HomeArtwork.height(in: 800)
+  let extra = HomeArtwork.extra(height: height)
+  #expect(abs(height - extra - HomeArtwork.height(in: 800, expanded: false)) < 0.01)
+  #expect(HomeArtwork.extra(height: HomeArtwork.height(in: 1200)) == 120)
+  #expect(HomeArtwork.blend(extra: extra, top: 50, reduced: false) == 1)
+  #expect(HomeArtwork.blend(extra: extra, top: -extra / 2, reduced: false) == 0.5)
+  #expect(HomeArtwork.blend(extra: extra, top: -extra, reduced: false) == 0)
+  #expect(HomeArtwork.blend(extra: extra, top: -extra, reduced: true) == 1)
+  #expect(HomeArtwork.blend(extra: 0, top: 0, reduced: false) == 0)
+}

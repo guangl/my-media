@@ -86,14 +86,16 @@ struct ThemeEditor: View {
     }
     #if os(macOS)
       Section("侧边栏 · 拖动排序") {
-        ForEach(draft.sidebar, id: \.self) { item in
+        ForEach(draft.activeSidebar, id: \.self) { item in
           Toggle(
             item.rawValue,
             isOn: Binding(
               get: { !draft.hidden.contains(item) },
               set: { if $0 { draft.hidden.remove(item) } else { draft.hidden.insert(item) } }))
         }.onMove { source, destination in
-          draft.sidebar.move(fromOffsets: source, toOffset: destination)
+          var items = draft.activeSidebar
+          items.move(fromOffsets: source, toOffset: destination)
+          draft.sidebar = items + [.history]
         }
       }
     #endif

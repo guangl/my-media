@@ -61,7 +61,7 @@ struct CachedLibrary: View {
           Spacer()
           Button("下一页") { offset += 50 }.disabled(rows.count <= 50)
         }.buttonStyle(.borderless)
-      }.navigationTitle("离线片库")
+      }.navigationTitle("媒体资料缓存")
         .searchable(text: $query, prompt: "片名、演员、简介或路径")
         .onChange(of: imageCapacity, initial: true) {
           // Finish the disk update even when the user closes this sheet.
@@ -69,7 +69,7 @@ struct CachedLibrary: View {
             do {
               try await mirror.trimImages(limit: imageCapacity << 20)
               revision += 1
-            } catch { message = "无法回收缓存图片，请重新打开离线片库重试。" }
+            } catch { message = "无法回收缓存图片，请重新打开媒体资料缓存重试。" }
           }
         }
         .onChange(of: query) { offset = 0 }

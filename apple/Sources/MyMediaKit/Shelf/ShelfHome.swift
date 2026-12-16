@@ -336,7 +336,8 @@ extension ShelfHome {
       let items = visibleItems(row)
       if !items.isEmpty {
         HomeCards(
-          row: row, store: store, items: items, featuredID: $featuredID,
+          row: row, store: store, items: items, leadingBanner: row.id == .featured && leadingBanner,
+          featuredID: $featuredID,
           onDismiss: { clip in
             commitDismissal()
             dismissedID = clip.id

@@ -91,9 +91,7 @@ public struct MediaHome: View {
         .toolbar {
           Menu("媒体库选项", systemImage: "ellipsis.circle") {
             Button("刷新", systemImage: "arrow.clockwise", action: reconnect)
-            Button("离线片库", systemImage: "internaldrive") { panel = .cached(.shared) }
             Button("本机下载", systemImage: "arrow.down.circle") { panel = .downloads(.shared) }
-            Button("观看历史", systemImage: "clock.arrow.circlepath") { panel = .history }
           }
         }
         .sheet(item: $panel) { $0.content(client) }
@@ -158,12 +156,10 @@ struct EmptyLibrary: View {
 enum LibraryPanel: Identifiable {
   case cached(LibraryMirror?)
   case downloads(DownloadStore?)
-  case history
   var id: String {
     switch self {
     case .cached: "cached"
     case .downloads: "downloads"
-    case .history: "history"
     }
   }
 
@@ -173,7 +169,7 @@ enum LibraryPanel: Identifiable {
       if let mirror {
         CachedLibrary(client: client, mirror: mirror)
       } else {
-        Text("无法打开离线片库")
+        Text("无法打开媒体资料缓存")
       }
     case .downloads(let store):
       if let store {
@@ -181,7 +177,6 @@ enum LibraryPanel: Identifiable {
       } else {
         Text("无法打开下载目录")
       }
-    case .history: HistoryView(client: client)
     }
   }
 }
