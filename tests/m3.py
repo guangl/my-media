@@ -663,6 +663,7 @@ with (
                     MYMEDIA_DELETION_SAMPLE=str(disposable),
                     MYMEDIA_PLAYBACK_URL=api.base,
                     MYMEDIA_BLACK_CLIP=str(black),
+                    MYMEDIA_SERIES_IDS=",".join(ids.values()),
                     MYMEDIA_ITEM=ids[video],
                     MYMEDIA_ALT=ids[alt],
                     MYMEDIA_CUT=ids[cut],
