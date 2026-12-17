@@ -22,7 +22,32 @@ concurrency:
 permissions:
   contents: read
 jobs:
+  changes:
+    runs-on: ubuntu-latest
+    env:
+      BASE: ${{ github.event.pull_request.base.sha || github.event.before || '' }}
+    outputs:
+      scope: ${{ steps.plan.outputs.scope }}
+      server: ${{ steps.plan.outputs.server }}
+      web: ${{ steps.plan.outputs.web }}
+      apple: ${{ steps.plan.outputs.apple }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+      - uses: actions/cache/restore@v6
+        id: baseline
+        if: github.event_name != 'workflow_dispatch' && env.BASE != ''
+        with:
+          path: ${{ runner.temp }}/verify-counts.json
+          key: verify-counts-v1-${{ env.BASE }}
+      - id: plan
+        env:
+          HIT: ${{ steps.baseline.outputs.cache-hit }}
+        run: python3 tests/ci_scope.py plan
   web:
+    needs: changes
+    if: needs.changes.outputs.scope != 'apple'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -49,6 +74,8 @@ jobs:
           retention-days: 1
           overwrite: true
   rust:
+    needs: changes
+    if: needs.changes.outputs.scope == 'full'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -209,6 +236,8 @@ jobs:
           if-no-files-found: error
           retention-days: 1
   iphone:
+    needs: changes
+    if: needs.changes.outputs.scope != 'web'
     runs-on: xcode-27
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
@@ -227,6 +256,8 @@ jobs:
         working-directory: apple
         run: xcodebuild -project Phone/MyMedia.xcodeproj -scheme MyMediaPhone -destination 'generic/platform=iOS' -disableAutomaticPackageResolution CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO build
   apple:
+    needs: changes
+    if: needs.changes.outputs.scope != 'web'
     runs-on: xcode-27
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
@@ -334,23 +365,26 @@ jobs:
           if-no-files-found: error
           retention-days: 1
   coverage:
-    needs: [server-web, apple]
+    needs: [changes, web, rust, image, iphone, server-web, apple]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - name: Require at least 90% line coverage for each of server, Web and Apple
         env:
-          SERVER: ${{ needs.server-web.outputs.server }}
-          WEB: ${{ needs.server-web.outputs.web }}
-          APPLE: ${{ needs.apple.outputs.apple }}
+          JOBS: ${{ toJSON(needs) }}
         run: |
           python3 -m venv "$RUNNER_TEMP/gate"
           "$RUNNER_TEMP/gate/bin/pip" install 'pyyaml>=6,<7'
           "$RUNNER_TEMP/gate/bin/python" tests/publish_gate.py
           python3 tests/release_metadata.py
           python3 tests/test_coverage.py
-          python3 tests/check_coverage.py "$SERVER" "$WEB" "$APPLE"
+          python3 tests/ci_scope.py verify
+      - uses: actions/cache/save@v6
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        with:
+          path: ${{ runner.temp }}/verify-counts.json
+          key: verify-counts-v1-${{ github.sha }}
 
   publish:
     needs: [web, rust, image, iphone, server-web, apple, coverage]

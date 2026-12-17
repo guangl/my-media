@@ -7,6 +7,62 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 import check_coverage
+import ci_scope
+
+
+class ScopeTests(unittest.TestCase):
+    def test_only_isolated_client_changes_are_eligible(self):
+        self.assertEqual(ci_scope.scope(["web/src/app.ts", "web/public/icon.svg"]), "web")
+        self.assertEqual(ci_scope.scope(["apple/Sources/App.swift", "apple/Phone/a"]), "apple")
+        for path in ("contracts/system.bin", "server/app/src/a.rs", "tests/m3.py", "deploy/Dockerfile",
+                     ".github/workflows/ci.yml", "web/package.json", "apple/Phone/App.xcconfig", "new/file"):
+            self.assertEqual(ci_scope.scope(["web/src/x", path]), "full")
+        self.assertEqual(ci_scope.scope(["apple/old", "web/new"]), "full")
+        self.assertEqual(ci_scope.scope([]), "full")
+
+    def test_requires_exact_passing_baseline_and_never_skips_manual_checks(self):
+        sha = "a" * 40
+        with (
+            TemporaryDirectory() as directory,
+            patch("ci_scope.subprocess.check_output") as diff,
+            patch("ci_scope.subprocess.run") as git,
+        ):
+            git.return_value.returncode = 0
+            diff.return_value = b"web/src/a.ts\0"
+            record = Path(directory) / "counts.json"
+            counts = dict(server="9/10", web="10/10", apple="91/100")
+            record.write_text(json.dumps(dict(sha=sha, **counts)))
+            for event in ("push", "pull_request"):
+                self.assertEqual(ci_scope.plan(event, sha, True, record), ("web", counts))
+            self.assertEqual(ci_scope.plan("workflow_dispatch", sha, True, record), ("full", {}))
+            self.assertEqual(ci_scope.plan("push", sha, False, record), ("full", {}))
+            self.assertEqual(ci_scope.plan("push", "b" * 40, True, record), ("full", {}))
+            for invalid in ("{}", "bad json", json.dumps(dict(counts, sha=sha, apple="89/100"))):
+                record.write_text(invalid)
+                self.assertEqual(ci_scope.plan("push", sha, True, record), ("full", {}))
+
+    def test_partial_runs_cannot_mask_failed_jobs_or_missing_fresh_counts(self):
+        for selected, active in (("web", ci_scope.WEB_JOBS), ("apple", ci_scope.APPLE_JOBS),
+                                 ("full", ci_scope.ALL_JOBS)):
+            jobs = {name: dict(result="success" if name in active else "skipped", outputs={})
+                    for name in ci_scope.ALL_JOBS}
+            jobs["changes"] = dict(result="success", outputs=dict(scope=selected))
+            for platform in ci_scope.PLATFORMS:
+                owner = "apple" if platform == "apple" else "server-web"
+                jobs[owner if owner in active else "changes"]["outputs"][platform] = "9/10"
+            self.assertEqual(ci_scope.verify(jobs, "push"), dict.fromkeys(ci_scope.PLATFORMS, "9/10"))
+            if selected != "full":
+                with self.assertRaises(SystemExit):
+                    ci_scope.verify(jobs, "workflow_dispatch")
+            for job in ci_scope.ALL_JOBS:
+                with patch.dict(jobs[job], result="failure"), self.assertRaises(SystemExit):
+                    ci_scope.verify(jobs, "push")
+            for platform in ci_scope.PLATFORMS:
+                owner = "apple" if platform == "apple" else "server-web"
+                source = owner if owner in active else "changes"
+                for value in ("", "899/1000"):
+                    with patch.dict(jobs[source]["outputs"], {platform: value}), self.assertRaises(SystemExit):
+                        ci_scope.verify(jobs, "push")
 
 
 class CoverageTests(unittest.TestCase):

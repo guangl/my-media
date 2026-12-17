@@ -34,8 +34,17 @@ conditions = publish["if"].split(" && ")
 assert set(conditions) == {
     "success()", "inputs.publish", "github.event_name == 'workflow_dispatch'", "startsWith(github.ref, 'refs/tags/v')"
 }
-assert set(needs) == set(jobs) - {"publish"}
-assert set(jobs["coverage"]["needs"]) == {"server-web", "apple"}
+assert set(needs) == set(jobs) - {"publish", "changes"}
+assert set(jobs["coverage"]["needs"]) == set(jobs) - {"publish", "coverage"}
+assert jobs["coverage"]["if"] == "${{ !cancelled() }}"
+assert jobs["coverage"]["steps"][-1]["if"] == "github.event_name == 'push' && github.ref == 'refs/heads/main'"
+assert any("python3 tests/ci_scope.py verify" in step.get("run", "") and "if" not in step
+           for step in jobs["coverage"]["steps"])
+for name, condition in {
+    "rust": "== 'full'", "web": "!= 'apple'", "iphone": "!= 'web'", "apple": "!= 'web'",
+}.items():
+    assert jobs[name]["needs"] == "changes"
+    assert jobs[name]["if"] == f"needs.changes.outputs.scope {condition}"
 # Both consumers must use the current run's tested UI, including on release.
 assert [name for name, job in jobs.items() for step in job["steps"]
         if "bun run build" in step.get("run", "")] == ["web"]
@@ -67,7 +76,7 @@ assert all(part in restore_tests["with"]["key"] for part in (
     "runner.arch", "steps.xcode.outputs.build", "apple/Package.*", "apple/Sources/**", "apple/Tests/**",
 ))
 assert "if" not in measure and "bash tests/apple-coverage.sh" in measure["run"]
-assert "if" not in jobs["server-web"] and "if" not in jobs["apple"]
+assert "if" not in jobs["server-web"] and "if" not in jobs["image"]
 
 for name, job in jobs.items():
     for step in job["steps"]:
