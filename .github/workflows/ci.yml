@@ -423,9 +423,8 @@ jobs:
           image="ghcr.io/${GITHUB_REPOSITORY,,}:$tag"
           archive="MyMedia-${tag#v}-linux-amd64.tar.gz"
           mv image/image.tar.gz "$archive"
-          sha256sum "$archive" > "$archive.sha256"
-          printf '\nNAS 可下载 `%s` 和同名校验文件。运行 `sha256sum -c %s.sha256`，再执行 `docker load -i %s`，镜像名为 `my-media:m3`。\n' "$archive" "$archive" "$archive" >> notes.md
-          gh release create "$tag" --verify-tag --draft --title "MyMedia $tag" --notes-file notes.md "dmg/$asset" "dmg/$asset.sha256" "$archive" "$archive.sha256"
+          printf '\nNAS 下载 `%s` 后，运行 `sha256sum %s`，将结果与 GitHub Release 中该附件的 SHA-256 摘要核对。一致后执行 `docker load -i %s`，镜像名为 `my-media:m3`。\n' "$archive" "$archive" "$archive" >> notes.md
+          gh release create "$tag" --verify-tag --draft --title "MyMedia $tag" --notes-file notes.md "dmg/$asset" "$archive"
           docker tag my-media:m3 "$image"
           push_release_image() {
             local delay

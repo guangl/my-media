@@ -35,9 +35,8 @@ jobs:
           digest=$(jq -er --arg archive "$archive" 'select(.draft == false and .prerelease == false) | .assets[] | select(.name == $archive) | .digest' "$RUNNER_TEMP/release.json")
           [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
           cd "$RUNNER_TEMP"
-          gh release download "$TAG" -R "$GITHUB_REPOSITORY" -p "$archive" -p "$archive.sha256"
+          gh release download "$TAG" -R "$GITHUB_REPOSITORY" -p "$archive"
           echo "${digest#sha256:}  $archive" | sha256sum -c -
-          test "$(cut -d ' ' -f1 "$archive.sha256")" = "${digest#sha256:}"
           docker load -i "$archive"
           test "$(docker inspect -f '{{.Os}}/{{.Architecture}}' my-media:m3)" = linux/amd64
           test "$(docker inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' my-media:m3)" = "$revision"
