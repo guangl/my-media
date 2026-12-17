@@ -11,6 +11,7 @@ from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
 import psycopg
+from coverage_suites import run_swift_tests
 from harness import collect_coverage, server, url, wait_for
 
 with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
@@ -244,9 +245,12 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
             assert summary["watched"] == 0 and summary["inProgress"]
         db.execute("UPDATE mymedia.resume SET position=0 WHERE item_id=%s", (first,))
         if os.getenv("MYMEDIA_TEST_APPLE_ORDER"):
-            subprocess.run(["xcrun", "swift", "test", "--disable-automatic-resolution",
-                            *(["--enable-code-coverage", "--skip-build"] if os.getenv("MYMEDIA_APPLE_COVERAGE") else []),
-                            "--filter", "watchOrderAndThemesAgainstIsolatedNASFixture"],
-                           cwd="apple", check=True,
-                           env=dict(os.environ, MYMEDIA_WATCH_BASE=api.base, MYMEDIA_WATCH_ID=first))
+            run_swift_tests(
+                "order",
+                ["xcrun", "swift", "test", "--disable-automatic-resolution",
+                 *(["--enable-code-coverage", "--skip-build"] if os.getenv("MYMEDIA_APPLE_COVERAGE") else []),
+                 "--filter", "watchOrderAndThemesAgainstIsolatedNASFixture"],
+                cwd="apple", check=True,
+                env=dict(os.environ, MYMEDIA_WATCH_BASE=api.base, MYMEDIA_WATCH_ID=first),
+            )
         print("Watch order and work summaries OK")

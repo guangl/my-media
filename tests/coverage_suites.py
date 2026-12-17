@@ -1,20 +1,40 @@
-"""Schedule isolated Testcontainers groups. Keep dependent tests in the same group."""
+"""Schedule isolated integration suites and protect shared coverage outputs."""
 
 import argparse
 import os
+import shutil
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from time import monotonic
 
+if os.name == "posix":
+    import fcntl
+
+COVERAGE = Path(__file__).resolve().parents[1] / "coverage"
 GROUPS = {
-    "catalog": ("m2", "harvest", "search", "search_quality", "overview_browser"),
-    "media": ("file_actions", "segments", "subtitles", "m3"),
-    "library": ("catalog_paging", "local_media", "versions", "movie_sets", "discs", "optical"),
-    "storage": ("redis_benchmark", "operations", "outbox", "m1", "browser"),
+    "paging": ("catalog_paging",),
+    "catalog": ("m2", "overview_browser"),
+    "media": ("file_actions", "segments"),
+    "library": ("m3", "local_media", "versions", "movie_sets", "discs", "optical"),
+    "storage": ("outbox", "m1", "harvest", "search", "search_quality", "subtitles"),
+    "cache": ("redis_benchmark", "operations", "browser"),
 }
+
 BROWSER_ONLY = {"catalog_paging", "browser", "overview_browser"}
+
+
+# Only the migration pair shares the default database.
+def database(name):
+    if name in ("outbox", "m1"):
+        return "mymedia_test"
+    suffix = {
+        "file_actions": "files", "operations": "ops", "m2": "catalog",
+        "movie_sets": "sets", "m3": "playback", "catalog_paging": "paging",
+        "overview_browser": "overview", "browser": "web",
+    }.get(name, name)
+    return f"mymedia_test_{suffix}"
 
 
 def suites(group, browser, optical):
@@ -23,6 +43,22 @@ def suites(group, browser, optical):
         name for names in groups for name in names
         if (browser or name not in BROWSER_ONLY) and (optical or name != "optical")
     ]
+
+
+def run_swift_tests(batch, command, **kwargs):
+    profile = os.getenv("MYMEDIA_SWIFT_PROFILE")
+    if not profile:
+        return subprocess.run(command, **kwargs)
+    # SwiftPM replaces default.profdata on every run. Keep the copy inside
+    # the same lock, while each fixture runs its Python checks independently.
+    with (COVERAGE / "swift.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if Path(profile).name != "default.profdata":
+            raise ValueError("Expected the SwiftPM default profile")
+        Path(profile).unlink(missing_ok=True)
+        result = subprocess.run(command, **kwargs)
+        shutil.copyfile(profile, COVERAGE / f"{batch}.profdata")
+        return result
 
 
 def run_migrations():

@@ -13,6 +13,7 @@ from urllib.parse import parse_qs, urlparse
 from urllib.request import Request, urlopen
 from urllib.error import HTTPError
 import psycopg
+from coverage_suites import run_swift_tests
 from harness import collect_coverage, server, url, wait_for
 
 
@@ -237,7 +238,8 @@ with (
         marked = json.load(urlopen(people + "/51", timeout=5))
         assert [w["favorite"] for w in marked["works"]] == [True, False, True]
         if os.getenv("MYMEDIA_TEST_APPLE_PEOPLE"):
-            subprocess.run(
+            run_swift_tests(
+                "people",
                 ["xcrun", "swift", "test", "--disable-automatic-resolution",
                  *(["--enable-code-coverage", "--skip-build"] if os.getenv("MYMEDIA_APPLE_COVERAGE") else []),
                  "--filter", "livePersonDirectory"],

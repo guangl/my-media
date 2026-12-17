@@ -1,9 +1,13 @@
+import os
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from threading import Barrier
+from time import sleep
 from unittest.mock import Mock, patch
 
-from coverage_suites import GROUPS, main, run_migrations, suites
+from coverage_suites import GROUPS, database, main, run_migrations, run_swift_tests, suites
 
 
 class CoverageSuites(unittest.TestCase):
@@ -23,11 +27,44 @@ class CoverageSuites(unittest.TestCase):
                     wanted.remove("optical")
                 self.assertCountEqual(names, wanted)
                 self.assertEqual(names, suites(None, browser, optical))
-        self.assertEqual(len(GROUPS), 4)
+        self.assertEqual(len(GROUPS), 6)
         self.assertNotIn("catalog_paging", GROUPS["catalog"])
         self.assertNotIn("local_media", GROUPS["media"])
         storage = GROUPS["storage"]
         self.assertEqual(storage[storage.index("outbox") + 1], "m1")
+
+    def test_only_migration_suites_share_a_database(self):
+        names = suites(None, True, True)
+        self.assertEqual([n for n in names if database(n) == "mymedia_test"], ["outbox", "m1"])
+        self.assertEqual(len({database(n) for n in names}), len(names) - 1)
+        self.assertEqual(GROUPS["paging"], ("catalog_paging",))
+
+    @unittest.skipUnless(os.name == "posix", "SwiftPM coverage runs on macOS")
+    def test_swift_profiles_are_saved_before_the_next_batch_and_must_be_fresh(self):
+        with TemporaryDirectory() as tmp:
+            output = Path(tmp)
+            profile = output / "default.profdata"
+            batches = ("live", "offline", "people", "order")
+            ready = Barrier(len(batches), timeout=5)
+
+            def produce(batch):
+                profile.write_text(batch)
+                sleep(0.02)
+
+            def run(batch):
+                ready.wait()
+                run_swift_tests(batch, batch)
+
+            with patch("coverage_suites.COVERAGE", output), patch.dict(
+                os.environ, MYMEDIA_SWIFT_PROFILE=str(profile)
+            ), patch("coverage_suites.subprocess.run", side_effect=produce) as swift:
+                with ThreadPoolExecutor(len(batches)) as pool:
+                    list(pool.map(run, batches))
+                for batch in batches:
+                    self.assertEqual((output / f"{batch}.profdata").read_text(), batch)
+                swift.side_effect = None
+                with self.assertRaises(FileNotFoundError):
+                    run_swift_tests("live", "missing")
 
     @patch.dict("os.environ", {"MYMEDIA_TEST_DATABASE_URL": "standalone", "MYMEDIA_DISC_HELPER": "disc"})
     def test_migrations_share_the_standalone_database_in_order(self):
@@ -42,9 +79,9 @@ class CoverageSuites(unittest.TestCase):
             run.assert_called_once()
 
     @patch.dict("os.environ", {"GITHUB_STEP_SUMMARY": ""})
-    @patch("sys.argv", ["coverage_suites.py", "--workers", "4", "--with-migrations"])
+    @patch("sys.argv", ["coverage_suites.py", "--workers", "6", "--with-migrations"])
     def test_migrations_overlap_all_groups_and_block_coverage_on_failure(self):
-        ready = Barrier(5, timeout=5)
+        ready = Barrier(7, timeout=5)
 
         def run(name="migrations"):
             ready.wait()
@@ -56,9 +93,9 @@ class CoverageSuites(unittest.TestCase):
             main()
 
     @patch.dict("os.environ", {"GITHUB_STEP_SUMMARY": ""})
-    @patch("sys.argv", ["coverage_suites.py", "--workers", "4"])
-    def test_all_four_groups_can_start_before_any_group_finishes(self):
-        ready = Barrier(4, timeout=5)
+    @patch("sys.argv", ["coverage_suites.py", "--workers", "6"])
+    def test_all_six_groups_can_start_before_any_group_finishes(self):
+        ready = Barrier(6, timeout=5)
 
         def run(group):
             ready.wait()

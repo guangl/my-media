@@ -246,7 +246,7 @@ xcrun xcodebuild -project Phone/MyMedia.xcodeproj -scheme MyMediaPhone -destinat
 
 ## 行覆盖率
 
-CI 用 [分组调度器](tests/coverage_suites.py) 将容器集成测试分为目录、媒体、媒体库和存储四组。每组单独启动 PostgreSQL 与 Redis，组内串行，同一数据库上的 outbox 先于 m1。独立的 PostgreSQL 服务同时按顺序运行 outbox 和 m1，验证另一版本的数据库。全部任务结束后才汇总覆盖率，失败组会显示在 Actions 作业摘要。可用 [分组测试](tests/test_coverage_suites.py) 检查测试列表。默认本地顺序执行，在下方命令前设置 `MYMEDIA_COVERAGE_WORKERS=4` 可复现 CI 的并行方式。
+CI 用 [分组调度器](tests/coverage_suites.py) 将容器集成测试分为分页、目录、媒体、媒体库、存储和缓存六组。每组单独启动 PostgreSQL 与 Redis，组内串行，同一数据库上的 outbox 先于 m1。独立的 PostgreSQL 服务同时按顺序运行 outbox 和 m1，验证另一版本的数据库。全部任务结束后才汇总覆盖率，失败组会显示在 Actions 作业摘要。可用 [分组测试](tests/test_coverage_suites.py) 检查测试列表。默认本地顺序执行，在下方命令前设置 `MYMEDIA_COVERAGE_WORKERS=6` 可复现 CI 的并行方式。
 
 macOS 在检出后开始安装媒体依赖，同时恢复缓存、准备 Rust 测试服务和构建 Swift 测试包。依赖安装和构建均成功后才启动联测。SwiftPM 下载缓存按平台和依赖锁文件隔离，覆盖率测试包按 Xcode 构建版本、架构、源码、测试和构建配置精确匹配。只缓存构建产物，每次重新运行测试并采集覆盖率。播放联测结束后，独立的 Swift 离线测试与后续 Python 播放检查并行。两批 Swift 测试使用互补的筛选条件，各自串行运行，最后与人物、观看顺序测试合并覆盖率。iPhone 检查不生成 IDE 索引。
 
@@ -290,7 +290,7 @@ NAS 需要手动更换镜像。移动和删除源文件依赖文件系统支持�
 
 ### 补充验收
 
-- [本地预览验收记录](docs/V1本地验收.md)区分本机、隔离容器和实机范围。运行 `tests/apple-coverage.sh` 时，除 `MYMEDIA_TEST_DATABASE_URL` 外，可将 `MYMEDIA_PEOPLE_TEST_DATABASE_URL` 和 `MYMEDIA_ORDER_TEST_DATABASE_URL` 分别指向独立的空测试库，追加人物、合集及观看顺序联调。库名均以 `mymedia_test` 开头。
+- [本地预览验收记录](docs/V1本地验收.md)区分本机、隔离容器和实机范围。运行 `tests/apple-coverage.sh` 时，除 `MYMEDIA_TEST_DATABASE_URL` 外，可将 `MYMEDIA_PEOPLE_TEST_DATABASE_URL` 和 `MYMEDIA_ORDER_TEST_DATABASE_URL` 分别指向独立的空测试库，追加人物、合集及观看顺序联调。CI 预编译后并行运行三个数据库套件，Swift 测试和各批次覆盖率保存共用一把锁，最后合并四份覆盖率数据。库名均以 `mymedia_test` 开头。
 - `tests/release.py` 默认测试本地镜像 `my-media:m3`。可用 `MYMEDIA_TEST_IMAGE` 指定新镜像，`MYMEDIA_PREVIOUS_IMAGE` 指定可用的旧版镜像，在隔离环境建库、记录进度并换用新版。省略旧版时从头到尾使用待测镜像。测试不连接现有实例。
 - 手动运行 Verify 工作流会追加万条片库、实时日志及直放混合负载测试。本机长测见[播放负载与恢复验收](#播放负载与恢复验收)。
 

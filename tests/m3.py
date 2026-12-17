@@ -12,6 +12,7 @@ from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 import psycopg
+from coverage_suites import run_swift_tests
 from dynamic_hdr import check_dynamic_hdr
 from harness import collect_coverage, server, url, wait_for
 
@@ -680,7 +681,8 @@ with (
                 if coverage
                 else ["--no-parallel", "--filter", "livePlayback|downloadResumeAndOfflinePlayback"]
             )
-            subprocess.run(
+            run_swift_tests(
+                "live",
                 [
                     "xcrun",
                     "swift",
@@ -713,9 +715,8 @@ with (
             )
             if swift_profile:
                 repo = Path(__file__).resolve().parents[1]
-                shutil.copyfile(swift_profile, repo / "coverage/live.profdata")
                 offline_run = swift_worker.submit(
-                    subprocess.run,
+                    run_swift_tests, "offline",
                     ["xcrun", "swift", "test", "--disable-automatic-resolution",
                      "--enable-code-coverage", "--skip-build", "--no-parallel",
                      "--filter", offline_filter],

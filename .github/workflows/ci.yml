@@ -159,11 +159,11 @@ jobs:
           python3 tests/test_playback_lan.py
           python3 tests/profile_browser.py
           wait "$packages_pid"
-      - name: Run server and browser tests in four isolated groups
+      - name: Run server and browser tests in six isolated groups
         id: integration
         env:
           MYMEDIA_SERVER_CACHE: ${{ runner.temp }}/mymedia
-          MYMEDIA_COVERAGE_WORKERS: "4"
+          MYMEDIA_COVERAGE_WORKERS: "6"
           MYMEDIA_TEST_CHROME: "1"
           TESTCONTAINERS_RYUK_DISABLED: "true"
           MYMEDIA_TEST_DATABASE_URL: postgresql://postgres:test-only@127.0.0.1/mymedia_test
