@@ -31,21 +31,8 @@ impl Failure {
 }
 
 async fn request(client: &Client, url: &Url, accept: &str) -> Result<String, Failure> {
-    request_with_auth(client, url, accept, None).await
-}
-
-async fn request_with_auth(
-    client: &Client,
-    url: &Url,
-    accept: &str,
-    authorization: Option<&header::HeaderValue>,
-) -> Result<String, Failure> {
     request_text(url, |current| {
-        let mut request = client.get(current).header(header::ACCEPT, accept);
-        if let Some(value) = authorization {
-            request = request.header(header::AUTHORIZATION, value.clone());
-        }
-        request
+        client.get(current).header(header::ACCEPT, accept)
     })
     .await
 }
@@ -103,6 +90,11 @@ async fn request_text(url: &Url, build: impl Fn(Url) -> RequestBuilder) -> Resul
         }
         match status {
             StatusCode::NOT_FOUND => return Err(Failure::NotFound),
+            StatusCode::UNAUTHORIZED if provider == "TMDB" => {
+                return Err(Failure::Unavailable(
+                    "TMDB 凭据无效或已过期（HTTP 401），请更新 API Key 或读取令牌。".into(),
+                ));
+            }
             StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => {
                 return Err(Failure::Unavailable(format!(
                     "来源限制访问（HTTP {status}）。"

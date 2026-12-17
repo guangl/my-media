@@ -1,4 +1,17 @@
 use crate::db::{Result, invalid};
+use reqwest::RequestBuilder;
+
+/// TMDB v3 accepts API keys as query parameters and read tokens as Bearer credentials.
+pub(crate) fn tmdb_auth(request: RequestBuilder, secret: &str) -> RequestBuilder {
+    let secret = secret.trim();
+    if secret.len() == 32 && secret.bytes().all(|b| b.is_ascii_hexdigit()) {
+        request.query(&[("api_key", secret)])
+    } else if secret.is_empty() {
+        request
+    } else {
+        request.bearer_auth(secret)
+    }
+}
 
 pub fn provider(s: &str) -> Result<()> {
     if matches!(s, "local" | "tmdb" | "bangumi" | "tvmaze" | "wikidata") {

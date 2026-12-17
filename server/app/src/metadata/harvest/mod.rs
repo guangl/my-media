@@ -26,6 +26,8 @@ mod folder;
 mod providers;
 mod ratings;
 
+const CAST_FIELDS: [&str; 5] = ["cast", "voice_actors", "actresses", "actors", "other_cast"];
+
 static CLIENT: LazyLock<Client> = LazyLock::new(|| {
     Client::builder()
         .user_agent("MyMedia/0.1 (home media library)")
@@ -308,8 +310,25 @@ async fn run(pool: &Db, request: Value) -> std::result::Result<Value, String> {
         identity = json!({"provider":provider,"id":id});
         engine.gather_media(item.kind, provider, &id).await?
     };
+    let note = result.record["sources"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|s| {
+            Some(format!(
+                "{}：{}",
+                s["provider"].as_str()?,
+                s["note"].as_str()?
+            ))
+        })
+        .collect::<Vec<_>>()
+        .join(" ");
     if !result.has_fields() {
-        return Err("未取得有效资料，请检查来源、凭据和作品编号".into());
+        return Err(if note.is_empty() {
+            "未取得有效资料，请检查来源、凭据和作品编号".into()
+        } else {
+            note
+        });
     }
     let mut record = result.record;
     ratings::add(&mut record).await;
@@ -318,13 +337,6 @@ async fn run(pool: &Db, request: Value) -> std::result::Result<Value, String> {
     if record.to_string().len() > 24 * 1024 * 1024 {
         return Err("单条资料超过 24 MiB".into());
     }
-    let note = record["sources"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|s| s["note"].as_str())
-        .collect::<Vec<_>>()
-        .join(" ");
     Ok(json!({"status":"done","record":record,"note":note}))
 }
 

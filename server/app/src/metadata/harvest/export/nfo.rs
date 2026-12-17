@@ -10,6 +10,7 @@ use regex::Regex;
 use serde_json::Value;
 
 use super::{OutputFile, OutputOptions, media};
+use crate::metadata::harvest::CAST_FIELDS;
 
 pub(super) fn work_xml(record: &Value, options: &OutputOptions, files: &[OutputFile]) -> String {
     let fields = &record["fields"];
@@ -134,13 +135,7 @@ pub(super) fn work_xml(record: &Value, options: &OutputOptions, files: &[OutputF
     }
     tag(&mut body, "num", dvd_id);
 
-    let actors = || {
-        unique(
-            ["cast", "voice_actors", "actresses", "actors", "other_cast"]
-                .into_iter()
-                .flat_map(|key| texts(&fields[key])),
-        )
-    };
+    let actors = || unique(CAST_FIELDS.into_iter().flat_map(|key| texts(&fields[key])));
     if options.credits {
         for (key, name) in [("directors", "director"), ("writers", "credits")] {
             for value in unique(texts(&fields[key])) {

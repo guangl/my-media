@@ -1,4 +1,4 @@
-use super::{CLIENT, DETAIL, query, string};
+use super::{CAST_FIELDS, CLIENT, DETAIL, query, string};
 use crate::db::{self, Db, Result, invalid, offline};
 use futures_util::{StreamExt, stream};
 use serde::{Deserialize, Serialize};
@@ -189,15 +189,17 @@ async fn build(pool: &Db, v: &Value) -> Result<Vec<u8>> {
 
         if let Some(fields) = record["fields"].as_object_mut() {
             for (enabled, keys) in [
-                (options.synopsis, &["description", "tagline"][..]),
+                (
+                    options.synopsis,
+                    &["description", "description_original", "tagline"][..],
+                ),
+                (options.credits, &CAST_FIELDS[..]),
                 (
                     options.credits,
                     &[
-                        "cast",
                         "directors",
                         "writers",
                         "producers",
-                        "actors",
                         "voices",
                         "credits",
                         "crew",
@@ -221,12 +223,18 @@ async fn build(pool: &Db, v: &Value) -> Result<Vec<u8>> {
             for fields in episodes.iter_mut().filter_map(Value::as_object_mut) {
                 if !options.synopsis {
                     fields.remove("description");
+                    fields.remove("description_original");
                 }
                 if !options.ratings {
                     fields.remove("rating");
                 }
                 if !options.credits {
-                    for key in ["cast", "crew", "directors", "writers", "guest_stars"] {
+                    for key in CAST_FIELDS.into_iter().chain([
+                        "crew",
+                        "directors",
+                        "writers",
+                        "guest_stars",
+                    ]) {
                         fields.remove(key);
                     }
                 }

@@ -1,6 +1,6 @@
 use crate::db::{Result, invalid, offline};
 use crate::mymedia::v1::{ServiceConfig, ServicesRequest, ServicesResponse};
-use crate::{cache, db};
+use crate::{cache, db, metadata::tmdb_auth};
 use connectrpc::ConnectError;
 use diesel::sql_types::Text;
 use diesel::{QueryableByName, sql_query};
@@ -145,9 +145,7 @@ async fn probe(r: &ServicesRequest) -> Result<String> {
         .map_err(|_| bad())?;
     let url = &r.endpoint;
     let request = match r.provider.as_str() {
-        "tmdb" => client
-            .get(format!("{url}/3/authentication"))
-            .bearer_auth(&r.secret),
+        "tmdb" => tmdb_auth(client.get(format!("{url}/3/authentication")), &r.secret),
         "bangumi" if !r.secret.is_empty() => {
             client.get(format!("{url}/v0/me")).bearer_auth(&r.secret)
         }
@@ -168,6 +166,11 @@ async fn probe(r: &ServicesRequest) -> Result<String> {
         .send()
         .await
         .map_err(|error| connection_error(error, bad()))?;
+    if r.provider == "tmdb" && response.status() == reqwest::StatusCode::UNAUTHORIZED {
+        return Err(invalid(
+            "TMDB 凭据无效或已过期（HTTP 401），请更新 API Key 或读取令牌",
+        ));
+    }
     if !response.status().is_success()
         || response
             .headers()

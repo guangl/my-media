@@ -1,6 +1,7 @@
 // Adapted for MyMedia from guangl/collect-metadata 4552833 (Apache-2.0).
+use crate::metadata::tmdb_auth;
 use futures_util::{StreamExt, stream};
-use reqwest::header::HeaderValue;
+use reqwest::header::ACCEPT;
 use serde_json::json;
 use tokio::sync::Semaphore;
 
@@ -8,7 +9,7 @@ use super::{Candidate, Failure, MediaKind, MediaProvider, year};
 use crate::metadata::harvest::collect::Source;
 use crate::metadata::harvest::{
     collect::Fields,
-    providers::{field_map, request_with_auth},
+    providers::{field_map, request_text},
 };
 use reqwest::{Client, Url};
 use serde_json::Value;
@@ -18,13 +19,8 @@ const COMMON: &str = "alternative_titles,external_ids,images,keywords,recommenda
 
 pub(crate) struct Tmdb {
     api_root: Url,
-    credential: Credential,
+    credential: String,
     requests: Semaphore,
-}
-
-enum Credential {
-    ApiKey(String),
-    Bearer(HeaderValue),
 }
 
 impl Tmdb {
@@ -38,17 +34,9 @@ impl Tmdb {
         {
             return None;
         }
-        let credential = if token.len() == 32 && token.bytes().all(|byte| byte.is_ascii_hexdigit())
-        {
-            Credential::ApiKey(token.to_owned())
-        } else {
-            let mut authorization = HeaderValue::from_str(&format!("Bearer {token}")).ok()?;
-            authorization.set_sensitive(true);
-            Credential::Bearer(authorization)
-        };
         Some(Self {
             api_root: Url::parse("https://api.themoviedb.org/3/").unwrap(),
-            credential,
+            credential: token.to_owned(),
             requests: Semaphore::new(4),
         })
     }
@@ -74,16 +62,13 @@ impl Tmdb {
             .acquire()
             .await
             .expect("TMDB semaphore is open");
-        let body = match &self.credential {
-            Credential::ApiKey(key) => {
-                let mut endpoint = endpoint.clone();
-                endpoint.query_pairs_mut().append_pair("api_key", key);
-                request_with_auth(client, &endpoint, "application/json", None).await?
-            }
-            Credential::Bearer(authorization) => {
-                request_with_auth(client, endpoint, "application/json", Some(authorization)).await?
-            }
-        };
+        let body = request_text(endpoint, |url| {
+            tmdb_auth(
+                client.get(url).header(ACCEPT, "application/json"),
+                &self.credential,
+            )
+        })
+        .await?;
         serde_json::from_str(&body).map_err(|_| Failure::format_changed())
     }
 

@@ -60,6 +60,9 @@ class Sources(BaseHTTPRequestHandler):
                     for i in (12, 13)
                 ]
             }
+        elif path == "/TMDB/3/movie/401":
+            self.send_error(401)
+            return
         elif path == "/TMDB/3/authentication":
             data = {"success": True}
         elif path.startswith("/TMDB/3/movie/") and path.split("/")[-1].isdigit():
@@ -134,7 +137,14 @@ class Sources(BaseHTTPRequestHandler):
         elif path == "/TVmaze/shows/5/episodes":
             data = [dict(id=51, number=1, season=1, name="First")]
         elif path.startswith("/R18.dev/"):
-            data = dict(dvd_id="ABC-123", content_id="abc123", title_en="Sample")
+            data = dict(
+                dvd_id="ABC-123",
+                content_id="abc123",
+                title_en="Sample",
+                actresses=[{"name": "Alex"}],
+                actors=[{"name": "Alex"}, {"name": "Lee"}],
+                comment_ja="Original",
+            )
         elif path.startswith("/JAVDatabase/"):
             data = '<div class="movietable"><p class="mb-1"><b>DVD ID:</b> ABC-123</p></div>'
         elif path == "/JavDB/search":
@@ -358,6 +368,35 @@ with (
             assert z.testzip() is None and any(
                 p.endswith(".png") for p in z.namelist()
             ), (z.namelist(), calls)
+        av = rows["ABC-123"]["id"]
+        data = call("export", ids=[av], options=dict(metadata=True))
+        with zipfile.ZipFile(io.BytesIO(data)) as z:
+            fields = json.loads(
+                z.read(next(p for p in z.namelist() if p.endswith("metadata.json")))
+            )["fields"]
+            assert not {
+                "actors",
+                "actresses",
+                "other_cast",
+                "description_original",
+                "description",
+            }.intersection(fields)
+        (entry,) = call("library")
+        assert (
+            call(
+                "apply",
+                id=av,
+                targets=[dict(id=entry["id"], revision=entry["revision"])],
+                replace=True,
+            )["count"]
+            == 1
+        )
+        assert db.execute(
+            "SELECT fields->>'actors' FROM mymedia.catalog WHERE id=%s", (target,)
+        ).fetchone() == ("Alex、Lee",)
+        denied = call("submit", items=[dict(kind="movie", query="tmdb:401")])["batch"]
+        assert "TMDB" in wait(denied, ["failed"])["tmdb:401"]["note"]
+        assert "HTTP 401" in call("list", batch=denied)[0]["note"]
         bad = call("submit", items=[dict(kind="series", query="tvmaze:99")])["batch"]
         wait(bad, ["failed"])
         assert call("retry", batch=bad)["count"] == 1

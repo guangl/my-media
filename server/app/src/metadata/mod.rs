@@ -3,6 +3,7 @@ use crate::mymedia::v1::{CandidatesRequest, CandidatesResponse};
 use diesel::sql_types::Text;
 use diesel::{QueryableByName, sql_query};
 use diesel_async::RunQueryDsl;
+pub(crate) use provider::tmdb_auth;
 pub use provider::{provider, valid_id};
 pub use refresh::worker;
 use serde_json::Value;

@@ -1,4 +1,4 @@
-use super::{Data, string, valid_id};
+use super::{Data, string, tmdb_auth, valid_id};
 use crate::cache::candidates::Cache;
 use crate::db::{self, Result, invalid, offline};
 use crate::mymedia::v1::Candidate;
@@ -112,7 +112,7 @@ impl Source {
         .map_err(offline)?
         .data;
         if name == "tmdb" && key.is_empty() {
-            return Err(invalid("请先保存 TMDB 读取令牌"));
+            return Err(invalid("请先保存 TMDB API Key 或读取令牌"));
         }
         // Only debug builds accept a loopback fixture, without production credentials.
         #[cfg(debug_assertions)]
@@ -139,9 +139,9 @@ impl Source {
     fn get(&self, path: &str) -> RequestBuilder {
         let mut req = HTTP.get(format!("{}{path}", self.base));
         if self.name == "tmdb" {
-            req = req.query(&[("language", &self.lang)]);
+            return tmdb_auth(req.query(&[("language", &self.lang)]), &self.key);
         }
-        if !self.key.is_empty() && matches!(self.name.as_str(), "tmdb" | "bangumi") {
+        if !self.key.is_empty() && self.name == "bangumi" {
             req = req.bearer_auth(&self.key)
         }
         req

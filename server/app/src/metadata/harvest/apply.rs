@@ -1,4 +1,4 @@
-use super::{Data, Target, string};
+use super::{CAST_FIELDS, Data, Target, string};
 use crate::db::{self, Db, Result, invalid};
 use diesel::{
     result::Error,
@@ -7,6 +7,7 @@ use diesel::{
 };
 use diesel_async::{AsyncConnection, RunQueryDsl};
 use serde_json::{Value, json};
+use std::collections::HashSet;
 
 fn patch(record: &Value, season: &str, episode: &str) -> Value {
     let f = &record["fields"];
@@ -21,7 +22,6 @@ fn patch(record: &Value, season: &str, episode: &str) -> Value {
         ("ended", "end_date"),
         ("country", "countries"),
         ("language", "original_languages"),
-        ("actors", "cast"),
         ("directors", "directors"),
         ("companies", "studio"),
         ("tags", "tags"),
@@ -48,6 +48,25 @@ fn patch(record: &Value, season: &str, episode: &str) -> Value {
         if !text.is_empty() && text.len() <= 16384 && out[key].is_null() {
             out[key] = json!(text);
         }
+    }
+    let mut seen = HashSet::new();
+    let actors = CAST_FIELDS
+        .into_iter()
+        .flat_map(|key| {
+            f[key].as_str().into_iter().chain(
+                f[key]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str),
+            )
+        })
+        .map(str::trim)
+        .filter(|name| !name.is_empty() && seen.insert(*name))
+        .collect::<Vec<_>>()
+        .join("、");
+    if !actors.is_empty() && actors.len() <= 16384 {
+        out["actors"] = json!(actors);
     }
     for (key, value) in [("rating", "value"), ("votes", "count")] {
         let text = string(&f["rating"][value]);

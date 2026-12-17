@@ -69,6 +69,13 @@ impl Bangumi {
     }
 
     pub(crate) async fn validate(&self, client: &Client) -> Result<(), String> {
+        if self.authorization.is_none() {
+            return self
+                .subject(client, 253)
+                .await
+                .map(|_| ())
+                .map_err(|e| format!("Bangumi 公开条目测试失败。{}", e.description()));
+        }
         let user = self
             .api(client, "me", None)
             .await
