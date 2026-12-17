@@ -25,6 +25,22 @@ def suites(group, browser, optical):
     ]
 
 
+def run_migrations():
+    # Use the workflow's PostgreSQL service, never a container group's database.
+    start = monotonic()
+    env = os.environ.copy()
+    env.pop("MYMEDIA_DISC_HELPER", None)
+    for suite in ("outbox", "m1"):
+        print(f"Starting {suite} on the standalone database", flush=True)
+        result = subprocess.run(
+            [sys.executable, str(Path(__file__).with_name(f"{suite}.py"))],
+            env=env, check=False,
+        )
+        if result.returncode:
+            break
+    return "migrations", round(monotonic() - start), result.returncode
+
+
 def run_group(group):
     start = monotonic()
     print(f"Starting {group}", flush=True)
@@ -38,9 +54,14 @@ def run_group(group):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--workers", type=int, choices=range(1, len(GROUPS) + 1), default=len(GROUPS))
+    parser.add_argument("--with-migrations", action="store_true",
+                        help="Also test MYMEDIA_TEST_DATABASE_URL on a separate worker")
     args = parser.parse_args()
-    with ThreadPoolExecutor(max_workers=args.workers) as pool:
+    with ThreadPoolExecutor(max_workers=args.workers + int(args.with_migrations)) as pool:
+        migrations = pool.submit(run_migrations) if args.with_migrations else None
         results = list(pool.map(run_group, GROUPS))
+        if migrations is not None:
+            results.append(migrations.result())
     if summary := os.getenv("GITHUB_STEP_SUMMARY"):
         with open(summary, "a") as report:
             report.write("### Integration tests\n\n| Group | Seconds | Exit code |\n|---|---:|---:|\n")

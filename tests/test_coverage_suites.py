@@ -1,8 +1,9 @@
 import unittest
+from pathlib import Path
 from threading import Barrier
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
-from coverage_suites import GROUPS, main, suites
+from coverage_suites import GROUPS, main, run_migrations, suites
 
 
 class CoverageSuites(unittest.TestCase):
@@ -27,6 +28,32 @@ class CoverageSuites(unittest.TestCase):
         self.assertNotIn("local_media", GROUPS["media"])
         storage = GROUPS["storage"]
         self.assertEqual(storage[storage.index("outbox") + 1], "m1")
+
+    @patch.dict("os.environ", {"MYMEDIA_TEST_DATABASE_URL": "standalone", "MYMEDIA_DISC_HELPER": "disc"})
+    def test_migrations_share_the_standalone_database_in_order(self):
+        with patch("coverage_suites.subprocess.run", return_value=Mock(returncode=0)) as run:
+            self.assertEqual(run_migrations()[2], 0)
+            self.assertEqual([Path(c.args[0][1]).stem for c in run.call_args_list], ["outbox", "m1"])
+            for call in run.call_args_list:
+                self.assertEqual(call.kwargs["env"]["MYMEDIA_TEST_DATABASE_URL"], "standalone")
+                self.assertNotIn("MYMEDIA_DISC_HELPER", call.kwargs["env"])
+        with patch("coverage_suites.subprocess.run", return_value=Mock(returncode=1)) as run:
+            self.assertEqual(run_migrations()[2], 1)
+            run.assert_called_once()
+
+    @patch.dict("os.environ", {"GITHUB_STEP_SUMMARY": ""})
+    @patch("sys.argv", ["coverage_suites.py", "--workers", "4", "--with-migrations"])
+    def test_migrations_overlap_all_groups_and_block_coverage_on_failure(self):
+        ready = Barrier(5, timeout=5)
+
+        def run(name="migrations"):
+            ready.wait()
+            return name, 1, int(name == "migrations")
+
+        with patch("coverage_suites.run_group", side_effect=run), patch(
+            "coverage_suites.run_migrations", side_effect=run
+        ), self.assertRaisesRegex(SystemExit, "migrations"):
+            main()
 
     @patch.dict("os.environ", {"GITHUB_STEP_SUMMARY": ""})
     @patch("sys.argv", ["coverage_suites.py", "--workers", "4"])

@@ -25,8 +25,10 @@ fi
 cd ..
 server/target/debug/mymedia --check-images
 python3 tests/startup.py
-python3 tests/outbox.py
-python3 tests/m1.py
+if [[ "${MYMEDIA_COVERAGE_WORKERS:-1}" == 1 ]]; then
+  python3 tests/outbox.py
+  python3 tests/m1.py
+fi
 optical=$(mktemp -d "$PWD/coverage/optical-XXXXXXXX")
 trap 'rm -r "$optical"' EXIT
 export MYMEDIA_DISC_HELPER="$optical/mymedia-disc"
@@ -49,7 +51,7 @@ PY
 if [[ "${MYMEDIA_COVERAGE_WORKERS:-1}" == 1 ]]; then
   python3 tests/containers.py --browser
 else
-  python3 tests/coverage_suites.py --workers "$MYMEDIA_COVERAGE_WORKERS"
+  python3 tests/coverage_suites.py --with-migrations --workers "$MYMEDIA_COVERAGE_WORKERS"
 fi
 (cd server && cargo llvm-cov report --lcov --output-path ../coverage/server.info)
 llvm-profdata merge -sparse "$optical"/*.profraw -o "$optical/disc.profdata"

@@ -246,9 +246,9 @@ xcrun xcodebuild -project Phone/MyMedia.xcodeproj -scheme MyMediaPhone -destinat
 
 ## 行覆盖率
 
-CI 用 [分组调度器](tests/coverage_suites.py) 将容器集成测试分为目录、媒体、媒体库和存储四组。每组单独启动 PostgreSQL 与 Redis，组内串行，同一数据库上的 outbox 先于 m1。四组均结束后才汇总覆盖率，失败组会显示在 Actions 作业摘要。可用 [分组测试](tests/test_coverage_suites.py) 检查测试列表。默认本地顺序执行，在下方命令前设置 `MYMEDIA_COVERAGE_WORKERS=4` 可复现 CI 的并行方式。
+CI 用 [分组调度器](tests/coverage_suites.py) 将容器集成测试分为目录、媒体、媒体库和存储四组。每组单独启动 PostgreSQL 与 Redis，组内串行，同一数据库上的 outbox 先于 m1。独立的 PostgreSQL 服务同时按顺序运行 outbox 和 m1，验证另一版本的数据库。全部任务结束后才汇总覆盖率，失败组会显示在 Actions 作业摘要。可用 [分组测试](tests/test_coverage_suites.py) 检查测试列表。默认本地顺序执行，在下方命令前设置 `MYMEDIA_COVERAGE_WORKERS=4` 可复现 CI 的并行方式。
 
-macOS 并行安装媒体依赖、准备 Rust 测试服务和构建 Swift 测试包。SwiftPM 下载缓存按平台和依赖锁文件隔离，覆盖率测试包按 Xcode 构建版本、架构、源码、测试和构建配置精确匹配。只缓存构建产物，每次重新运行测试并采集覆盖率。播放联测结束后，独立的 Swift 离线测试与后续 Python 播放检查并行。两批 Swift 测试使用互补的筛选条件，各自串行运行，最后与人物、观看顺序测试合并覆盖率。iPhone 检查不生成 IDE 索引。
+macOS 在检出后开始安装媒体依赖，同时恢复缓存、准备 Rust 测试服务和构建 Swift 测试包。依赖安装和构建均成功后才启动联测。SwiftPM 下载缓存按平台和依赖锁文件隔离，覆盖率测试包按 Xcode 构建版本、架构、源码、测试和构建配置精确匹配。只缓存构建产物，每次重新运行测试并采集覆盖率。播放联测结束后，独立的 Swift 离线测试与后续 Python 播放检查并行。两批 Swift 测试使用互补的筛选条件，各自串行运行，最后与人物、观看顺序测试合并覆盖率。iPhone 检查不生成 IDE 索引。
 
 Linux 和 macOS 分别缓存 pip 下载的依赖包。浏览器测试通过 Playwright 使用 Runner 的 Chrome。Rust 测试服务按平台、编译器、源码、协议、迁移和构建配置精确匹配，Linux 覆盖率版本与 macOS 版本分开缓存。
 

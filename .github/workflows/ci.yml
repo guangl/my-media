@@ -149,7 +149,8 @@ jobs:
           key: pip-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.github/workflows/ci.yml') }}
       - name: Prepare browser and media dependencies
         run: |
-          sudo apt-get update && sudo apt-get install -y ffmpeg webp libvips-tools libdvdread-dev libdvdnav-dev libbluray-dev libbluray-bdj libpng-dev dvdauthor genisoimage openjdk-17-jdk-headless clang llvm
+          (sudo apt-get update && sudo apt-get install -y ffmpeg webp libvips-tools libdvdread-dev libdvdnav-dev libbluray-dev libbluray-bdj libpng-dev dvdauthor genisoimage openjdk-17-jdk-headless clang llvm) &
+          packages_pid=$!
           python3 -m venv "$RUNNER_TEMP/pg"
           source "$RUNNER_TEMP/pg/bin/activate"
           pip install 'psycopg[binary]>=3,<4' 'testcontainers>=4,<5' redis playwright
@@ -157,6 +158,7 @@ jobs:
           python3 tests/test_playback_report.py
           python3 tests/test_playback_lan.py
           python3 tests/profile_browser.py
+          wait "$packages_pid"
       - name: Run server and browser tests in four isolated groups
         id: integration
         env:
@@ -266,6 +268,18 @@ jobs:
       apple: ${{ steps.measure.outputs.apple }}
     steps:
       - uses: actions/checkout@v7
+      - name: Start macOS dependencies before restoring build caches
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+        run: |
+          # The join step runs in a different shell. Publish the exit code atomically.
+          (
+            status=0
+            brew install postgresql@17 mpv ffmpeg || status=$?
+            echo "$status" > "$RUNNER_TEMP/brew.status.tmp"
+            mv "$RUNNER_TEMP/brew.status.tmp" "$RUNNER_TEMP/brew.status"
+          ) </dev/null > "$RUNNER_TEMP/brew.log" 2>&1 &
+          echo "$!" > "$RUNNER_TEMP/brew.pid"
       - *server-toolchain
       - *server-cache
       - if: steps.server.outputs.cache-hit != 'true'
@@ -317,9 +331,19 @@ jobs:
             cp server/target/debug/mymedia "$RUNNER_TEMP/mymedia"
           fi &
           server_pid=$!
-          brew install postgresql@17 mpv ffmpeg
+          python3 -m venv "$RUNNER_TEMP/python"
+          "$RUNNER_TEMP/python/bin/pip" install 'psycopg[binary]>=3,<4'
           wait "$server_pid"
           wait "$swift_pid"
+      - name: Check macOS dependency installation
+        timeout-minutes: 10
+        run: |
+          pid=$(cat "$RUNNER_TEMP/brew.pid")
+          while [[ ! -f "$RUNNER_TEMP/brew.status" ]] && kill -0 "$pid" 2>/dev/null; do
+            sleep 1
+          done
+          cat "$RUNNER_TEMP/brew.log"
+          test "$(cat "$RUNNER_TEMP/brew.status")" = 0
       # Manual acceptance suites can later rebuild the same products without coverage.
       - uses: actions/cache/save@v6
         if: steps.swift.outputs.cache-hit != 'true'
@@ -341,9 +365,7 @@ jobs:
           createdb -h 127.0.0.1 -p 55432 -U postgres mymedia_test_order
           export MYMEDIA_ORDER_TEST_DATABASE_URL="${MYMEDIA_TEST_DATABASE_URL}_order"
           export MYMEDIA_PEOPLE_TEST_DATABASE_URL="${MYMEDIA_TEST_DATABASE_URL}_people"
-          python3 -m venv "$RUNNER_TEMP/python"
           source "$RUNNER_TEMP/python/bin/activate"
-          pip install 'psycopg[binary]>=3,<4'
           MYMEDIA_SERVER_BUILT=1 MYMEDIA_SWIFT_BUILT=1 bash tests/apple-coverage.sh
           if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
             pip install av
