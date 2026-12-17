@@ -62,7 +62,16 @@ def samples(media):
     return video, cue
 
 
-def check_posters(api, media):
+def wait_for_initial_scan(api, db, library_id):
+    # Watcher jobs from earlier libraries can appear first in ListTasks.
+    (task,) = db.execute(
+        "SELECT id::text FROM mymedia.scan WHERE library_id=%s AND trigger_kind='initial'",
+        (library_id,),
+    ).fetchone()
+    wait_for(api, "completed", task)
+
+
+def check_posters(api, db, media):
     # Two titles share the same artwork. A truncated image with plausible
     # dimensions must not prevent the second extension from being tried.
     folder = media / "posters"
@@ -85,7 +94,7 @@ def check_posters(api, media):
     lib = api("CreateLibrary", {
         "kind": "movie", "name": "Artwork", "language": "zh-CN", "roots": [str(folder)],
     })["id"]
-    wait_for(api, "completed")
+    wait_for_initial_scan(api, db, lib)
     for _ in range(150):
         rows = api("Catalog", {"libraryId": lib}).get("items", [])
         images = {Path(i["path"]).stem: i.get("thumbnail") for i in rows}
@@ -128,7 +137,7 @@ def check_posters(api, media):
     print("Posters OK: fallback, reuse, concurrent variants and ETags")
 
 
-def check_tracks(api, media):
+def check_tracks(api, db, media):
     folder = media / "tracks"
     folder.mkdir()
     video = media / "movie/Moved/Harbor.mkv"
@@ -139,7 +148,7 @@ def check_tracks(api, media):
     lib = api("CreateLibrary", {
         "kind": "movie", "name": "Tracks", "language": "zh-CN", "roots": [str(folder)],
     })["id"]
-    wait_for(api, "completed")
+    wait_for_initial_scan(api, db, lib)
     rows = api("Catalog", {"libraryId": lib})["items"]
     items = {Path(row["path"]).stem: row for row in rows}
     for name, reason in (("Silent", "缺少音频轨"), ("Audio", "缺少视频轨")):
@@ -193,7 +202,7 @@ with (
             if kind != "movie":
                 api("CreateLibrary", dict(req, provider="tmdb"), 400)
             lib = api("CreateLibrary", req)["id"]
-            wait_for(api, "completed")
+            wait_for_initial_scan(api, db, lib)
 
             (row,) = items(lib)
             key = row["id"]
@@ -335,7 +344,7 @@ with (
                 "roots": [str(shows)],
             },
         )["id"]
-        wait_for(api, "completed")
+        wait_for_initial_scan(api, db, lib)
         (original,) = items(lib)
         api(
             "ChangeItems",
@@ -359,5 +368,5 @@ with (
         print(
             "Animation OK: moved episode 6, added episode 7, locked season, two scans"
         )
-        check_posters(api, media)
-        check_tracks(api, media)
+        check_posters(api, db, media)
+        check_tracks(api, db, media)
