@@ -428,12 +428,16 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
             else:
                 assert dest.suffix == ".mka"
                 subprocess.run(["ffmpeg","-v","error","-xerror","-i",str(dest),"-f","null","-"],check=True)
+            # Extraction and undo each schedule a separate background scan
+            # that can still own the library after the explicit scan finishes.
             rescan()
+            wait_for_reconciliation(group)
             call(intent, expected=400)
             undo = call({}, "/undo/" + plan["token"])
             assert run(undo)["completed"] == 1
             assert not dest.exists() and first_clip.exists() and second_clip.exists()
             rescan()
+            wait_for_reconciliation(group)
         print("track extraction OK")
         endpoint = api.base + "/manage/duplicates/" + group
         second_clip.write_bytes(b"changed")
