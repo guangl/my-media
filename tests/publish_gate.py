@@ -14,7 +14,8 @@ assert mirror["if"] == "github.ref == 'refs/heads/main'"
 verify, push = [step["run"] for step in mirror["steps"] if "run" in step]
 for script in (verify, push):
     subprocess.run(["bash", "-n"], input=script, text=True, check=True)
-assert "sha256sum -c -" in verify and "org.opencontainers.image.revision" in verify
+assert ".sha256" not in verify and "org.opencontainers.image.revision" in verify
+assert verify.index("| .digest") < verify.index('echo "${digest#sha256:}  $archive" | sha256sum -c -') < verify.index("docker load")
 assert "git merge-base --is-ancestor" in verify and "gh release download" in verify
 assert push.index("imagetools inspect") < push.index("docker push")
 assert "docker build " not in verify + push
@@ -24,8 +25,10 @@ publish = jobs["publish"]
 needs = publish["needs"]
 assert set(needs) == {"web", "rust", "image", "iphone", "server-web", "apple", "coverage"}
 release = publish["steps"][-1]["run"]
-assert 'sha256sum "$archive" > "$archive.sha256"' in release
-assert '"$archive" "$archive.sha256"' in release
+create = next(line for line in release.splitlines() if line.startswith("gh release create "))
+assert create.endswith('--notes-file notes.md "dmg/$asset" "$archive"')
+assert "$archive.sha256" not in release
+assert release.index('sha256sum -c "$asset.sha256"') < release.index("gh release create")
 assert release.index("sha256sum -c image.tar.gz.sha256") < release.index("gh release create")
 assert release.index("gh release create") < release.index("docker push") < release.index("--draft=false")
 assert "for delay in 0 10 30" in release
