@@ -17,6 +17,7 @@ use tower_http::services::{ServeDir, ServeFile};
 
 mod characters;
 mod files;
+mod harvest;
 mod manage;
 mod people;
 mod subtitles;
@@ -71,6 +72,7 @@ pub async fn router(system: Arc<System>) -> std::io::Result<Router> {
     let app = Router::new()
         .merge(characters::routes(system.clone()))
         .merge(files::routes(system.clone()))
+        .merge(harvest::routes(system.clone()))
         .merge(people::routes(system.clone()))
         .merge(subtitles::routes(system.clone()))
         .merge(watch_order::routes(system.clone()))

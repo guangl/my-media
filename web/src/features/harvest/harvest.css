@@ -1,0 +1,63 @@
+.harvest {
+  overflow-wrap: anywhere;
+}
+.harvest article {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--mantine-color-default-border);
+}
+.harvest section,
+.harvest pre {
+  max-height: 42vh;
+  overflow: auto;
+}
+.harvest pre {
+  white-space: pre-wrap;
+}
+.harvest .job {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+.harvest small {
+  display: block;
+  color: var(--mantine-color-dimmed);
+}
+.harvest summary,
+.harvest .folder {
+  color: var(--mantine-primary-color-filled);
+  cursor: pointer;
+  font-weight: 600;
+}
+.harvest .folder input {
+  display: block;
+  max-width: 220px;
+}
+.harvest [role="status"] {
+  padding: 10px;
+  background: var(--mantine-color-default-hover);
+  border-radius: 6px;
+}
+.harvest .fieldName {
+  width: 135px;
+  max-width: 40%;
+}
+.harvest .snapshot {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+.harvest .snapshot small {
+  margin-top: 8px;
+}
+.harvest .snapshot img {
+  border-radius: 6px;
+}
+.harvest article b::before {
+  display: none;
+}
+.harvest details[open] > summary {
+  margin-bottom: 10px;
+}

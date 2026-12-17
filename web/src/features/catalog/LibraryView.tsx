@@ -1,3 +1,4 @@
+import { Harvest } from "../harvest/Harvest";
 import { SubtitleJobs } from "../subtitles/SubtitleJobs";
 import { Segments } from "../segments/Segments";
 import { Versions } from "../versions/Versions";
@@ -156,6 +157,16 @@ export function LibraryView({ lib, initial }: { lib: Library; initial?: CatalogI
               <Duplicates
                 key={lib.id}
                 lib={lib}
+                done={() => {
+                  reset();
+                  void data.refetch();
+                }}
+              />
+            )}
+            {!local && (
+              <Harvest
+                lib={lib}
+                selection={selection}
                 done={() => {
                   reset();
                   void data.refetch();

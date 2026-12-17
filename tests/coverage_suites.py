@@ -9,7 +9,7 @@ from pathlib import Path
 from time import monotonic
 
 GROUPS = {
-    "catalog": ("m2", "search", "search_quality", "catalog_paging", "overview_browser"),
+    "catalog": ("m2", "harvest", "search", "search_quality", "catalog_paging", "overview_browser"),
     "media": ("file_actions", "segments", "subtitles", "versions", "movie_sets", "m3", "local_media"),
     "storage": ("redis_benchmark", "discs", "optical", "operations", "outbox", "m1", "browser"),
 }

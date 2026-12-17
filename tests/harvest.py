@@ -1,0 +1,416 @@
+"""Run native collection with local source fixtures and a fresh PostgreSQL database."""
+
+import base64
+import io
+import json
+import os
+import tempfile
+import time
+import zipfile
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from threading import Thread
+from urllib.error import HTTPError
+from urllib.parse import urlparse
+from urllib.request import Request, urlopen
+
+import psycopg
+from harness import collect_coverage, server, url
+
+calls = []
+
+
+class Sources(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def do_GET(self):
+        path = urlparse(self.path).path
+        calls.append(path)
+        if path.startswith("/images/"):
+            image = base64.b64decode(
+                "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/aX8AAAAASUVORK5CYII="
+            )
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(image)))
+            self.end_headers()
+            self.wfile.write(image)
+            return
+        body = json.loads(
+            self.rfile.read(int(self.headers.get("content-length", 0))) or b"{}"
+        )
+        if path == "/translate":
+            assert self.headers["Authorization"] == "Bearer local"
+            data = {"translations": ["译文" + v for v in body["texts"]]}
+        elif path == "/match":
+            assert "targets" not in str(body) and "source_files" not in str(body)
+            data = {
+                "choices": [
+                    {
+                        "message": {
+                            "content": json.dumps({"confident": True, "index": 0})
+                        }
+                    }
+                ]
+            }
+        elif path == "/TMDB/3/search/movie":
+            data = {
+                "results": [
+                    dict(id=i, title="Orbit", release_date="2020-02-02")
+                    for i in (12, 13)
+                ]
+            }
+        elif path == "/TMDB/3/authentication":
+            data = {"success": True}
+        elif path.startswith("/TMDB/3/movie/") and path.split("/")[-1].isdigit():
+            data = dict(
+                id=int(path.split("/")[-1]),
+                title="Orbit",
+                original_title="Orbit",
+                imdb_id="tt1234567",
+                poster_path="/poster.png" if path.endswith("/13") else None,
+                original_language="en",
+                overview="A journey",
+                vote_average=8,
+                vote_count=20,
+                release_date="2020-02-02",
+                translations={
+                    "translations": [
+                        {
+                            "iso_639_1": "zh",
+                            "iso_3166_1": "CN",
+                            "data": {"title": "轨道"},
+                        }
+                    ]
+                },
+            )
+        elif path == "/Bangumi/v0/me":
+            data = {"id": 1}
+        elif path == "/Bangumi/v0/subjects/42":
+            data = dict(
+                id=42,
+                type=2,
+                platform="TV",
+                name="Demo",
+                name_cn="星辰",
+                summary="作品简介",
+            )
+        elif path == "/Bangumi/v0/episodes":
+            data = {
+                "data": [
+                    dict(id=53, type=0, sort=1, ep=1, name_cn="相遇", desc="剧情")
+                ],
+                "offset": 0,
+                "total": 1,
+            }
+        elif path.startswith("/Bangumi/v0/subjects/42/"):
+            data = []
+        elif path == "/Bangumi/v0/search/subjects":
+            data = {"data": []}
+        elif path == "/Wikidata/w/api.php":
+            data = {"query": {"search": []}, "entities": {}}
+        elif path == "/Wikidata/wiki/Special:EntityData/Q7.json":
+            claims = {
+                k: [{"mainsnak": {"datavalue": {"value": v}}}]
+                for k, v in [
+                    ("P31", {"id": "Q5398426"}),
+                    ("P8600", "5"),
+                    ("P5732", "42"),
+                ]
+            }
+            data = {
+                "entities": {
+                    "Q7": {
+                        "id": "Q7",
+                        "claims": claims,
+                        "labels": {"en": {"value": "Demo"}},
+                    }
+                }
+            }
+        elif path == "/TVmaze/shows/5":
+            data = dict(
+                id=5, name="Demo", language="English", summary="<p>Synopsis</p>"
+            )
+        elif path == "/TVmaze/shows/5/episodes":
+            data = [dict(id=51, number=1, season=1, name="First")]
+        elif path.startswith("/R18.dev/"):
+            data = dict(dvd_id="ABC-123", content_id="abc123", title_en="Sample")
+        elif path.startswith("/JAVDatabase/"):
+            data = '<div class="movietable"><p class="mb-1"><b>DVD ID:</b> ABC-123</p></div>'
+        elif path == "/JavDB/search":
+            data = '<div class="movie-list"><a class="box" href="/v/item"><div class="video-title"><strong>ABC-123</strong></div></a></div>'
+        elif path == "/JavDB/v/item":
+            data = '<div class="movie-panel-info"><div class="first-block"><span class="value">ABC-123</span></div></div>'
+        else:
+            self.send_error(404)
+            return
+        blob = (data if isinstance(data, str) else json.dumps(data)).encode()
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(blob)))
+        self.end_headers()
+        self.wfile.write(blob)
+
+    do_POST = do_GET
+
+
+with (
+    psycopg.connect(url, autocommit=True) as db,
+    tempfile.TemporaryDirectory() as tmp,
+    ThreadingHTTPServer(("127.0.0.1", 0), Sources) as src,
+):
+    if (
+        not __debug__
+        or not db.info.dbname.startswith("mymedia_test")
+        or db.execute("SELECT to_regclass('mymedia.library')").fetchone()[0]
+    ):
+        raise RuntimeError("Requires a fresh disposable database")
+    Thread(target=src.serve_forever, daemon=True).start()
+    root = Path(tmp).resolve()
+    folder = root / "media" / "movies"
+    folder.mkdir(parents=True)
+    base = f"http://127.0.0.1:{src.server_port}"
+    env = dict(
+        MYMEDIA_FIXTURE_PORT=str(src.server_port),
+        MYMEDIA_METADATA_TRANSLATION_URL=base + "/translate",
+        MYMEDIA_METADATA_TRANSLATION_TOKEN="local",
+        MYMEDIA_METADATA_AI_URL=base + "/match",
+        MYMEDIA_METADATA_AI_MODEL="test",
+        MYMEDIA_METADATA_AI_API_KEY="",
+    )
+
+    def call(action, expected=200, **kwargs):
+        req = Request(
+            api.base + "/manage/harvest",
+            json.dumps(dict(action=action, library=lib, **kwargs)).encode(),
+            {"Content-Type": "application/json"},
+        )
+        try:
+            with urlopen(req, timeout=10) as response:
+                assert response.status == expected
+                return response.read() if action == "export" else json.load(response)
+        except HTTPError as e:
+            assert e.code == expected, (action, e.read())
+
+    def wait(batch, states):
+        for _ in range(150):
+            rows = call("list", batch=batch)
+            if sorted(i["status"] for i in rows) == sorted(states):
+                return {i["request"]["query"]: i for i in rows}
+            time.sleep(0.2)
+        raise AssertionError((rows, calls))
+
+    with server(root, 1, **env) as api:
+        (root / "1" / "imdb-ratings.json").write_text(
+            '{"tt1234567":{"value":8.1,"count":370}}'
+        )
+        api("Configure", dict(serverName="Collections", cacheGib=1, apply=True))
+        lib = api(
+            "CreateLibrary",
+            dict(name="Movies", kind="movie", language="zh-CN", roots=[str(folder)]),
+        )["id"]
+        assert call("settings") == dict(ai=True, translation=True)
+        call("preview", paths=["../x.mp4"], expected=400)
+        preview = call(
+            "preview",
+            paths=[
+                "Shows/Dark (2017)/Season 01/S01E01.mkv",
+                "Shows/Dark (2017)/Season 01/S01E02.mp4",
+                "Shows/trailer.mp4",
+            ],
+        )
+        assert len(preview["works"]) == 1 and preview["files"] == 2, preview
+        call(
+            "submit",
+            items=[dict(query="Test", kind="movie", languages=["wrong"])],
+            expected=400,
+        )
+        db.execute(
+            "UPDATE mymedia.work_limit SET slots=0,retries=0 WHERE kind='metadata'"
+        )
+        batch = call(
+            "submit",
+            items=[
+                dict(query="Orbit", kind="movie", languages=["zh-CN", "ja"]),
+                dict(query="Q7", kind="series"),
+                dict(query="ABC-123", kind="av"),
+                dict(query="Other", kind="movie", ai=True),
+                dict(query="tvmaze:5", kind="series"),
+            ],
+        )["batch"]
+        assert call("pause", batch=batch)["count"] == 5
+        assert len(call("list", status="paused")) == 5
+    with server(root, 1, **env) as api:
+        assert call("resume", batch=batch)["count"] == 5
+        db.execute("UPDATE mymedia.work_limit SET slots=2 WHERE kind='metadata'")
+        rows = wait(batch, ["done"] * 4 + ["review"])
+        assert len(rows["Orbit"]["candidates"]) == 2 and "/match" in calls
+        movie = rows["Orbit"]["id"]
+        assert call("correct", id=movie, provider="tmdb", external="12")["count"] == 1
+        wait(batch, ["done"] * 5)
+        detail = call("detail", id=movie)
+        assert (
+            detail["fields"]["title"] == "轨道"
+            and detail["field_sources"]["title"] == "TMDB"
+        ), detail
+        assert detail["localized_metadata"]["ja"]["description"] == "译文A journey", (
+            detail
+        )
+        assert len(call("list", language="en", q="Orbit", kind="movie")) >= 1
+        for query, expected in [
+            ("Q7", ["Bangumi", "Wikidata", "TVmaze"]),
+            ("ABC-123", ["R18.dev", "JAVDatabase", "JavDB"]),
+        ]:
+            sources = call("detail", id=rows[query]["id"])["sources"]
+            assert [
+                s["provider"] for s in sources if s["status"] == "ok"
+            ] == expected, sources
+        opts = dict(
+            metadata=True,
+            nfo=True,
+            raw=True,
+            episodes=True,
+            synopsis=True,
+            credits=True,
+            ratings=True,
+            directory="{title}",
+            prefix="{title} S{seasonFormat}E{episodeFormat}",
+        )
+        data = call("export", ids=[movie, rows["tvmaze:5"]["id"]], options=opts)
+        with zipfile.ZipFile(io.BytesIO(data)) as z:
+            assert z.testzip() is None
+            assert any(p.endswith("S01E01-metadata.json") for p in z.namelist())
+            assert b'name="imdb"' in z.read(
+                next(p for p in z.namelist() if p.endswith("movie.nfo"))
+            )
+            assert all(
+                any(p.endswith(k) for p in z.namelist())
+                for k in [
+                    "movie.nfo",
+                    "tvshow.nfo",
+                    "S01E01.nfo",
+                    "metadata.json",
+                    "sources.json",
+                    "files.json",
+                ]
+            ), z.namelist()
+        target = db.execute(
+            """INSERT INTO mymedia.catalog(library_id,root,path,fingerprint,series,season,episode,year,technical,problem,provider,fields,locked)
+          VALUES(%s,%s,%s,'one','Orbit','','','2020','','','local','{"title":"自定"}','{title}') RETURNING id""",
+            (lib, str(folder), str(folder / "Orbit.mp4")),
+        ).fetchone()[0]
+        targets = [dict(id=str(target), revision="1")]
+        assert call("apply", id=movie, targets=targets, replace=True)["count"] == 1
+        call("apply", id=movie, targets=targets, replace=True, expected=400)
+        saved = db.execute(
+            "SELECT fields,external_id FROM mymedia.catalog WHERE id=%s", (target,)
+        ).fetchone()
+        assert (
+            saved[0]["title"] == "自定" and saved[0]["summary"] and saved[1] == "12"
+        ), saved
+        assert (
+            call("correct", ids=[movie], provider="tmdb", external="13")["count"] == 1
+        )
+        wait(batch, ["done"] * 6)
+        assert call("detail", id=movie)["identity"]["id"] == "12"
+        rerun = call("submit", items=[dict(kind="movie", query="Orbit")])["batch"]
+        assert wait(rerun, ["done"])["Orbit"]["request"]["external"] == "13"
+        for provider in ("tmdb", "bangumi"):
+            assert call("validate", provider=provider)["ok"]
+        assert (
+            len(
+                call(
+                    "search",
+                    item=dict(query="Orbit", kind="movie", provider="tmdb", year=2020),
+                )["candidates"]
+            )
+            == 2
+        )
+        assert not call("library", missing="summary")
+        (entry,) = call("library", missing="poster")
+        assert entry["id"] == str(target)
+        job = dict(
+            query="tmdb:12",
+            kind="movie",
+            targets=[dict(id=entry["id"], revision=entry["revision"])],
+        )
+        again = call("submit", items=[job])["batch"]
+        ready = wait(again, ["done"])["tmdb:12"]["id"]
+        call("apply", ids=[ready, movie], expected=400)
+        assert call("apply", ids=[ready])["count"] == 1
+        auto = call(
+            "submit",
+            items=[
+                dict(
+                    kind="movie",
+                    query="tmdb:13",
+                    export=dict(metadata=True, poster=True),
+                )
+            ],
+        )["batch"]
+        wait(auto, ["done"])
+        for _ in range(100):
+            output = call("list", batch=auto)[0]["output"]
+            if output != "pending":
+                break
+            time.sleep(0.2)
+        assert output.startswith("metadata/exports/"), output
+        with zipfile.ZipFile(root / "1" / output) as z:
+            assert z.testzip() is None and any(
+                p.endswith(".png") for p in z.namelist()
+            ), (z.namelist(), calls)
+        bad = call("submit", items=[dict(kind="series", query="tvmaze:99")])["batch"]
+        wait(bad, ["failed"])
+        assert call("retry", batch=bad)["count"] == 1
+        assert call("cancel", batch=bad)["count"] == 1
+        wait(bad, ["cancelled"])
+        if os.getenv("MYMEDIA_TEST_BROWSER"):
+            from playwright.sync_api import sync_playwright
+
+            with sync_playwright() as pw:
+                browser = pw.chromium.launch(
+                    channel="chrome" if os.getenv("MYMEDIA_TEST_CHROME") else None
+                )
+                page = browser.new_page(viewport={"width": 1280, "height": 820})
+                page.route("https://**/*", lambda route: route.abort())
+                save = collect_coverage(page, "harvest")
+                page.goto(api.base + "/catalog?library=" + lib)
+
+                def click(name):
+                    page.get_by_role("button", name=name, exact=True).first.click(
+                        timeout=5000
+                    )
+
+                click("元数据采集")
+                page.get_by_label("影视来源").select_option("tmdb")
+                click("验证来源凭据")
+                page.get_by_text("已验证保存的凭据").wait_for(timeout=5000)
+                page.get_by_label("从当前媒体库筛选").select_option("poster")
+                click("预览片库")
+                page.get_by_text("找到 1 部作品，共 1 个文件").wait_for(timeout=5000)
+                page.get_by_label("每行一部作品").fill("电影：tmdb:12")
+                click("预览清单")
+                click("开始采集")
+                click("查看结果")
+                page.get_by_text("轨道", exact=True).first.wait_for(timeout=5000)
+                page.get_by_text("IMDb 评分", exact=True).first.wait_for(timeout=5000)
+                if dest := os.getenv("MYMEDIA_SCREENSHOT_DIR"):
+                    page.screenshot(path=str(Path(dest) / "harvest.png"))
+                with page.expect_download() as download:
+                    click("下载此作品")
+                assert download.value.suggested_filename == "MyMedia.zip"
+                page.set_viewport_size({"width": 390, "height": 844})
+                page.get_by_label("片名或来源编号").fill("Orbit")
+                click("搜索候选")
+                click("选用")
+                page.get_by_text("已更新 1 条").wait_for(timeout=5000)
+                click("全部批次")
+                page.get_by_placeholder("搜索历史").fill("Orbit")
+                click("查看批次")
+                assert page.locator('[role="dialog"]').evaluate(
+                    "el=>el.scrollWidth<=el.clientWidth"
+                )
+                if save:
+                    save()
+                browser.close()
+    src.shutdown()
+    print("Harvest OK")

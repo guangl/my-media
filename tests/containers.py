@@ -44,6 +44,7 @@ with postgres, redis:
                 conn.execute("CREATE DATABASE mymedia_test_search")
                 conn.execute("CREATE DATABASE mymedia_test_search_quality")
                 conn.execute("CREATE DATABASE mymedia_test_catalog")
+                conn.execute("CREATE DATABASE mymedia_test_harvest")
                 conn.execute("CREATE DATABASE mymedia_test_segments")
                 conn.execute("CREATE DATABASE mymedia_test_subtitles")
                 conn.execute("CREATE DATABASE mymedia_test_versions")
@@ -84,6 +85,7 @@ with postgres, redis:
             os.environ,
             MYMEDIA_TEST_DATABASE_URL=base
             + (
+                "/mymedia_test_harvest" if name == "harvest" else
                 "/mymedia_test_redis_benchmark" if name == "redis_benchmark" else
                 "/mymedia_test_files" if name=="file_actions" else "/mymedia_test_ops"
                 if name == "operations"
@@ -116,7 +118,7 @@ with postgres, redis:
             MYMEDIA_TEST_REDIS=cache,
             PYTHONDONTWRITEBYTECODE="1",
         )
-        if name in ("file_actions", "segments", "subtitles", "versions", "movie_sets", "m2", "m3", "local_media", "catalog_paging", "search") and args.browser:
+        if name in ("file_actions", "segments", "subtitles", "versions", "movie_sets", "m2", "harvest", "m3", "local_media", "catalog_paging", "search") and args.browser:
             env["MYMEDIA_TEST_BROWSER"] = "1"
         if name == "overview_browser":
             env["MYMEDIA_LOG_CYCLES"] = "3"

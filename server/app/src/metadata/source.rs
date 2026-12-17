@@ -26,7 +26,7 @@ static HTTP: LazyLock<Client> = LazyLock::new(|| {
         .build()
         .unwrap()
 });
-static NETWORK: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(3);
+pub(super) static NETWORK: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(3);
 pub(super) struct Source {
     pub(super) name: String,
     base: String,

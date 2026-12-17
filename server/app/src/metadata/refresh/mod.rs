@@ -265,6 +265,7 @@ pub async fn worker(system: Arc<System>, shutdown: watch::Receiver<()>) {
         let mut stop = shutdown.clone();
         workers.spawn(async move {
             let mut delay = lane * 300;
+            let mut manual_first = lane % 2 == 0;
             loop {
                 tokio::select! {
                     biased;
@@ -273,8 +274,25 @@ pub async fn worker(system: Arc<System>, shutdown: watch::Receiver<()>) {
                 }
                 delay = if let Ok(pool) = system.ready().await
                     && stop.has_changed().is_ok()
-                    && matches!(refresh(pool).await, Ok(true))
-                {
+                    && {
+                        manual_first = !manual_first;
+                        let mut claimed = false;
+                        for manual in [manual_first, !manual_first] {
+                            let result = if manual {
+                                super::harvest::step(pool).await
+                            } else {
+                                refresh(pool).await
+                            };
+                            if matches!(result, Ok(true)) {
+                                claimed = true;
+                                break;
+                            }
+                            if result.is_err() {
+                                tracing::warn!(manual, "元数据任务领取或提交失败");
+                            }
+                        }
+                        claimed
+                    } {
                     if playback::active() { 2000 } else { 100 }
                 } else {
                     1500
