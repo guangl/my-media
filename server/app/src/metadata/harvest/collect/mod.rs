@@ -4,11 +4,10 @@ use super::providers::{
     media::{self, MediaKind, MediaProvider, SearchResult, Tmdb, bangumi::Bangumi},
 };
 pub(crate) use identifier::Identifier;
-use model::Lookup;
+use model::make_lookup;
 pub(crate) use model::{Fields, Source};
 use reqwest::Client;
 use serde_json::Value;
-use std::collections::BTreeMap;
 mod identifier;
 pub(super) mod localization;
 mod model;
@@ -135,34 +134,6 @@ impl Collector {
         )
         .await
     }
-}
-
-fn make_lookup(
-    media_type: MediaKind,
-    query: &str,
-    work_id: Option<&str>,
-    sources: Vec<Source>,
-) -> Result<LookupResponse, String> {
-    let mut fields = Fields::new();
-    let mut field_sources = BTreeMap::new();
-    for source in &sources {
-        for (&key, value) in &source.fields {
-            fields.entry(key).or_insert_with(|| value.clone());
-            field_sources.entry(key).or_insert(source.provider);
-        }
-    }
-
-    let record = serde_json::to_value(Lookup {
-        schema_version: 2,
-        media_type,
-        query,
-        work_id,
-        fields,
-        field_sources,
-        sources,
-    })
-    .map_err(|error| error.to_string())?;
-    Ok(LookupResponse { record })
 }
 
 #[cfg(test)]

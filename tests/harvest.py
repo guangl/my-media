@@ -97,6 +97,13 @@ class Sources(BaseHTTPRequestHandler):
                 name="Demo",
                 name_cn="星辰",
                 summary="作品简介",
+                infobox=[
+                    dict(key="单集片长", value="24分钟"),
+                    dict(key="语言", value="日语、英语、日语"),
+                    dict(key="别名", value=[dict(v="Demo TV")]),
+                ],
+                tags=[dict(name="科幻")],
+                images=dict(small="https://lain.bgm.tv/pic/cover/s/42.png"),
             )
         elif path == "/Bangumi/v0/episodes":
             data = {
@@ -109,7 +116,14 @@ class Sources(BaseHTTPRequestHandler):
         elif path.startswith("/Bangumi/v0/subjects/42/"):
             data = []
         elif path == "/Bangumi/v0/search/subjects":
-            data = {"data": []}
+            data = {"data": [
+                dict(id=42, type=2, platform="TV", name="Demo", name_cn="星辰"),
+                dict(id=43, type=2, platform="电影", name="Demo Movie"),
+            ] if body.get("keyword") == "Demo" else []}
+        elif path == "/TVmaze/search/shows":
+            data = [dict(show=dict(id=5, name="Demo", premiered="2020-01-01",
+                                   language="English", image=dict(medium="https://static.tvmaze.com/demo.png"))),
+                    dict(show=dict(name="No ID"))]
         elif path == "/Wikidata/w/api.php":
             data = {"query": {"search": []}, "entities": {}}
         elif path == "/Wikidata/wiki/Special:EntityData/Q7.json":
@@ -335,6 +349,22 @@ with (
             )
             == 2
         )
+        # Source-specific lookups must honor the requested kind and year.
+        def search(query, **options):
+            return call("search", item=dict(query=query, **options))
+
+        (show,) = search("Demo", kind="series", provider="tvmaze", year=2020)["candidates"]
+        assert (show["id"], show["original_languages"]) == ("5", ["en"])
+        assert not search("Demo", kind="series", provider="tvmaze", year=2021)["candidates"]
+        assert search("Demo", kind="movie", provider="tvmaze")["notes"]
+        (animated,) = search("Demo", kind="series", provider="bangumi")["candidates"]
+        assert animated["id"] == "42" and animated["title"] == "星辰"
+        (direct,) = search("bangumi:42", kind="series")["candidates"]
+        assert direct["original_languages"] == ["ja", "en"]
+        assert "Demo TV" in direct["match_titles"] and direct["cover_url"].endswith("/42.png")
+        assert search("bangumi:42", kind="movie")["notes"]
+        (film,) = search("tmdb:12", kind="movie")["candidates"]
+        assert film["id"] == "12"
         assert not call("library", missing="summary")
         (entry,) = call("library", missing="poster")
         assert entry["id"] == str(target)
@@ -415,11 +445,30 @@ with (
                 page.goto(api.base + "/catalog?library=" + lib)
 
                 def click(name):
-                    page.get_by_role("button", name=name, exact=True).first.click(
+                    panel = page if name == "元数据采集" else page.get_by_role("dialog")
+                    panel.get_by_role("button", name=name, exact=True).first.click(
                         timeout=5000
                     )
 
                 click("元数据采集")
+                click("批次与历史")
+                click("新增采集")
+                page.get_by_label("默认类型").select_option("series")
+                page.get_by_label("默认类型").select_option("movie")
+                page.get_by_label("语言（首项优先）").fill("zh-CN, en")
+                upload = root / "preview"
+                upload.mkdir()
+                for name in ("Orbit.2025.mp4", "River.2024.mkv"):
+                    (upload / name).touch()
+                page.locator("input[webkitdirectory]").set_input_files(upload)
+                page.get_by_text("已选 2 / 2 部").wait_for(timeout=5000)
+                page.get_by_placeholder("查找片名或文件").fill("Orbit")
+                click("仅选当前结果")
+                page.get_by_text("已选 1 / 2 部").wait_for(timeout=5000)
+                page.locator(".harvest article input[type=checkbox]").first.uncheck()
+                page.get_by_text("已选 0 / 2 部").wait_for(timeout=5000)
+                click("全选")
+                page.get_by_text("已选 2 / 2 部").wait_for(timeout=5000)
                 page.get_by_label("影视来源").select_option("tmdb")
                 click("验证来源凭据")
                 page.get_by_text("已验证保存的凭据").wait_for(timeout=5000)
@@ -429,6 +478,26 @@ with (
                 page.get_by_label("每行一部作品").fill("电影：tmdb:12")
                 click("预览清单")
                 click("开始采集")
+                page.get_by_role("button", name="查看结果", exact=True).first.wait_for(timeout=10000)
+                page.get_by_label("任务状态").select_option("done")
+                page.get_by_label("作品类型").select_option("movie")
+                page.get_by_placeholder("原始语言，如 ja").fill("zz")
+                page.get_by_text("暂无匹配记录").wait_for(timeout=5000)
+                page.get_by_placeholder("原始语言，如 ja").clear()
+                click("选择本页")
+                click("清空 (1)")
+                page.locator(".harvest article input[type=checkbox]").first.check()
+                page.get_by_text("统一纠正所选作品", exact=True).click()
+                page.get_by_label("指定来源").select_option("tmdb")
+                page.get_by_label("外部 ID").fill("12")
+                page.get_by_text("导出内容与命名", exact=True).click()
+                page.get_by_label("作品目录", exact=True).fill("{title}")
+                page.get_by_label("文件名前缀", exact=True).fill("batch")
+                with page.expect_download() as batch_download:
+                    click("导出所选作品")
+                assert batch_download.value.suggested_filename == "MyMedia.zip"
+                click("查看结果")
+                click("返回列表")
                 click("查看结果")
                 page.get_by_text("轨道", exact=True).first.wait_for(timeout=5000)
                 page.get_by_text("IMDb 评分", exact=True).first.wait_for(timeout=5000)

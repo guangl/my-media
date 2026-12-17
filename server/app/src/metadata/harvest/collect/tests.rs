@@ -1,5 +1,44 @@
 // Adapted for MyMedia from guangl/collect-metadata 4552833 (Apache-2.0).
-use super::Identifier;
+use serde_json::json;
+
+use super::identifier::Identifier;
+use super::model::{Source, make_lookup};
+use crate::metadata::harvest::providers::media::MediaKind;
+
+#[test]
+fn preserves_first_provider_for_each_field_and_retains_all_sources() {
+    let source = |provider, fields| Source {
+        provider,
+        url: String::new(),
+        status: "ok",
+        note: None,
+        fields,
+        data: json!(null),
+    };
+    let sources = vec![
+        source("first", [("title", json!("Orbit"))].into()),
+        source(
+            "second",
+            [("title", json!("Other")), ("year", json!(2026))].into(),
+        ),
+    ];
+    let result = make_lookup(MediaKind::Movie, "Orbit", Some("movie-1"), sources).unwrap();
+    assert_eq!(
+        result.record["fields"],
+        json!({"title":"Orbit","year":2026})
+    );
+    assert_eq!(
+        result.record["field_sources"],
+        json!({"title":"first","year":"second"})
+    );
+    assert_eq!(result.record["sources"][1]["fields"]["title"], "Other");
+    assert_eq!(result.record["work_id"], "movie-1");
+
+    let empty = make_lookup(MediaKind::Movie, "unknown", None, vec![]).unwrap();
+    assert!(!empty.has_fields());
+    assert!(empty.record.get("work_id").is_none());
+}
+
 #[test]
 fn accepts_compact_and_multi_part_codes_without_merging_distinct_ids() {
     let id = Identifier::parse("  abC－001 ").unwrap();
