@@ -3,7 +3,9 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 mkdir -p coverage
-cargo build --locked --manifest-path server/Cargo.toml -p mymedia
+if [[ "${MYMEDIA_SERVER_BUILT:-}" != 1 || ! -x server/target/debug/mymedia ]]; then
+  cargo build --locked --manifest-path server/Cargo.toml -p mymedia
+fi
 export MYMEDIA_SWIFT_PROBE=1 MYMEDIA_APPLE_COVERAGE=1
 python3 tests/m3.py
 report=$(cd apple && swift test --show-codecov-path --disable-automatic-resolution)

@@ -13,7 +13,15 @@ source ../coverage/cargo-env.sh
 cargo clean --profile dev -p mymedia -p mymedia-core
 cargo llvm-cov clean --profraw-only
 cargo test --locked --workspace
-cargo build --locked -p mymedia
+# Keep the cached binary outside target until the clean and unit tests finish.
+if [[ -n "${MYMEDIA_SERVER_CACHE:-}" && -x "$MYMEDIA_SERVER_CACHE" ]]; then
+  cp "$MYMEDIA_SERVER_CACHE" target/debug/mymedia
+else
+  cargo build --locked -p mymedia
+  if [[ -n "${MYMEDIA_SERVER_CACHE:-}" ]]; then
+    cp target/debug/mymedia "$MYMEDIA_SERVER_CACHE"
+  fi
+fi
 cd ..
 server/target/debug/mymedia --check-images
 python3 tests/startup.py

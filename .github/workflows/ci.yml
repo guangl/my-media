@@ -87,6 +87,21 @@ jobs:
           bun-version: 1.4.5
       - working-directory: web
         run: bun install --frozen-lockfile
+      # Only reuse an exact match. The Linux server includes LLVM coverage instrumentation.
+      - &server-toolchain
+        id: toolchain
+        working-directory: server
+        run: echo "rustc=$(rustc -Vv | shasum -a 256 | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - &server-cache
+        id: server
+        uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}/mymedia
+          key: >-
+            test-server-${{ github.job }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.rustc }}-${{ hashFiles(
+              'server/Cargo.*', 'server/app/**', 'server/crates/**', 'server/migrations/**',
+              'contracts/**', '.cargo/**', 'server/.cargo/**', '.github/workflows/ci.yml',
+              'tests/server-coverage.sh', 'tests/apple-coverage.sh') }}
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: server
@@ -111,6 +126,7 @@ jobs:
       - name: Run server and browser tests in three isolated groups
         id: integration
         env:
+          MYMEDIA_SERVER_CACHE: ${{ runner.temp }}/mymedia
           MYMEDIA_COVERAGE_WORKERS: "3"
           TESTCONTAINERS_RYUK_DISABLED: "true"
           MYMEDIA_TEST_DATABASE_URL: postgresql://postgres:test-only@127.0.0.1/mymedia_test
@@ -210,7 +226,10 @@ jobs:
       apple: ${{ steps.measure.outputs.apple }}
     steps:
       - uses: actions/checkout@v7
-      - uses: Swatinem/rust-cache@v2
+      - *server-toolchain
+      - *server-cache
+      - if: steps.server.outputs.cache-hit != 'true'
+        uses: Swatinem/rust-cache@v2
         with:
           workspaces: server
       - uses: actions/cache@v6
@@ -221,7 +240,13 @@ jobs:
         env:
           HOMEBREW_NO_AUTO_UPDATE: "1"
         run: |
-          cargo build --locked --manifest-path server/Cargo.toml -p mymedia &
+          if [[ -x "$RUNNER_TEMP/mymedia" ]]; then
+            mkdir -p server/target/debug
+            cp "$RUNNER_TEMP/mymedia" server/target/debug/
+          else
+            cargo build --locked --manifest-path server/Cargo.toml -p mymedia
+            cp server/target/debug/mymedia "$RUNNER_TEMP/mymedia"
+          fi &
           server_pid=$!
           brew install postgresql@17 mpv ffmpeg
           wait "$server_pid"
@@ -243,7 +268,7 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/python"
           source "$RUNNER_TEMP/python/bin/activate"
           pip install 'psycopg[binary]>=3,<4'
-          bash tests/apple-coverage.sh
+          MYMEDIA_SERVER_BUILT=1 bash tests/apple-coverage.sh
           if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
             pip install av
             export MYMEDIA_SCAN_SWIFT=1 MYMEDIA_POSTER_SWIFT=1 MYMEDIA_M7_SWIFT=1 MYMEDIA_TEST_MAC=1
