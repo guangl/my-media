@@ -1,8 +1,10 @@
 """Exercise the checked-in publish conditions locally, without GitHub credentials."""
 
 import itertools
+import os
 import subprocess
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import yaml
 
@@ -44,7 +46,7 @@ assert jobs["coverage"]["steps"][-1]["if"] == "github.event_name == 'push' && gi
 assert any("python3 tests/ci_scope.py verify" in step.get("run", "") and "if" not in step
            for step in jobs["coverage"]["steps"])
 for name, condition in {
-    "rust": "== 'full'", "web": "!= 'apple'", "iphone": "!= 'web'", "apple": "!= 'web'",
+    "server-web": "!= 'apple'", "rust": "== 'full'", "web": "!= 'apple'", "iphone": "!= 'web'", "apple": "!= 'web'",
 }.items():
     assert jobs[name]["needs"] == "changes"
     assert jobs[name]["if"] == f"needs.changes.outputs.scope {condition}"
@@ -55,11 +57,26 @@ upload = jobs["web"]["steps"][-1]
 assert upload["uses"].startswith("actions/upload-artifact@")
 assert upload["with"]["name"] == "web-dist"
 assert upload["with"]["path"] == "web/dist/"
+assert jobs["image"]["needs"] == "web"
 for consumer in ("image", "server-web"):
-    assert jobs[consumer]["needs"] == "web"
-    assert any(step.get("uses", "").startswith("actions/download-artifact@")
-               and step["with"] == {"name": "web-dist", "path": "web/dist"}
-               for step in jobs[consumer]["steps"])
+    steps = jobs[consumer]["steps"]
+    download, = [step for step in steps if step.get("uses", "").startswith("actions/download-artifact@")]
+    assert download["with"] == {"name": "web-dist", "path": "web/dist"}
+    if consumer == "image":
+        assert "if" not in download
+    else:
+        integration, = [step for step in steps if step.get("id") == "integration"]
+        load, = [step for step in steps if "catalog_load" in step.get("run", "")]
+        assert "if" not in integration
+        wait, = [step for step in steps if "GITHUB_RUN_ATTEMPT" in step.get("run", "")]
+        assert wait["if"] == download["if"] == load["if"] == "github.event_name == 'workflow_dispatch'"
+        assert steps.index(integration) < steps.index(wait) < steps.index(download) < steps.index(load)
+        setup, = [step for step in steps if "ci-deps.sh start postgres" in step.get("run", "")]
+        ready, = [step for step in steps if "ci-deps.sh wait packages" in step.get("run", "")]
+        assert steps.index(setup) < steps.index(ready) < steps.index(integration)
+        assert "pg_isready -h 127.0.0.1" in ready["run"]
+        assert "if" not in setup and "if" not in ready
+        assert "bash tests/server-coverage.sh" in integration["run"]
 build, = [step["with"] for step in jobs["image"]["steps"]
           if step.get("uses", "").startswith("docker/build-push-action@")]
 assert build["build-contexts"] == "web-assets=./web/dist"
@@ -79,7 +96,19 @@ assert all(part in restore_tests["with"]["key"] for part in (
     "runner.arch", "steps.xcode.outputs.build", "apple/Package.*", "apple/Sources/**", "apple/Tests/**",
 ))
 assert "if" not in measure and "bash tests/apple-coverage.sh" in measure["run"]
-assert "if" not in jobs["server-web"] and "if" not in jobs["image"]
+assert "if" not in jobs["image"]
+
+# A setup failure must survive the shell boundary even if the last install succeeds.
+helper = workflow.parents[2] / "tests/ci-deps.sh"
+with TemporaryDirectory() as tmp:
+    env = dict(os.environ, RUNNER_TEMP=tmp)
+    for name, command in (("first", "false"), ("second", "true")):
+        subprocess.run(["bash", helper, "start", name, command], env=env, check=True)
+    result = subprocess.run(["bash", helper, "wait", "first", "second"], env=env,
+                            capture_output=True, text=True, timeout=10)
+    assert result.returncode == 1 and "first setup failed" in result.stdout
+    subprocess.run(["bash", helper, "wait", "second"], env=env, check=True, timeout=10)
+
 
 for name, job in jobs.items():
     for step in job["steps"]:
