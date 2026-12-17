@@ -98,22 +98,12 @@ async fn collect(pool: &db::Db, job: &Job) -> Result<Option<(String, Value)>> {
         kind(&job.kind, &job.season, &string(&job.fields["mediaType"])),
     )
     .await?;
-    let mut id = job.external_id.clone();
-    if id.is_empty() {
-        let hits = src.candidates(&job.series, &job.year).await?;
-        let title = job.series.to_lowercase();
-        let mut matching = hits.iter().filter(|h| {
-            (h.title.to_lowercase() == title || h.original.to_lowercase() == title)
-                && (job.year.is_empty() || h.year == job.year)
-        });
-        let Some(hit) = matching.next() else {
-            return Ok(None);
-        };
-        if matching.next().is_some() || src.name == "wikidata" {
-            return Ok(None);
-        }
-        id = hit.external_id.clone();
-    }
+    let Some(id) = src
+        .resolve(&job.external_id, &job.series, &job.year)
+        .await?
+    else {
+        return Ok(None);
+    };
     let mut fields = src
         .detail(
             &id,
@@ -126,9 +116,12 @@ async fn collect(pool: &db::Db, job: &Job) -> Result<Option<(String, Value)>> {
     let relations = if src.name != "bangumi" && super::valid_id("bangumi", &mapped) {
         match Source::load(pool, "bangumi", &job.language, "tv".into()).await {
             Ok(secondary) => {
-                if let Ok(rating) = secondary.subject_rating(&mapped).await {
-                    fields["bangumiScore"] = rating["score"].clone();
-                    fields["bangumiVotes"] = rating["total"].clone();
+                if secondary
+                    .supplement(&mapped, &job.season, &job.episode, &mut fields)
+                    .await
+                    .is_err()
+                {
+                    tracing::warn!("Bangumi 补充资料不可用或分集不唯一，保留主来源资料");
                 }
                 secondary.relations(pool, &mapped).await
             }

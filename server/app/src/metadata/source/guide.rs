@@ -107,24 +107,12 @@ impl Source {
             }
             "bangumi" => {
                 let s = season.parse::<u64>().map_err(|_| fail())?;
-                for kind in [0, 1] {
-                    for offset in (0..10000).step_by(100) {
-                        let page = fetch(self.get(&format!(
-                            "/episodes?subject_id={id}&type={kind}&limit=100&offset={offset}"
-                        )))
-                        .await?;
-                        let data = page["data"].as_array().ok_or_else(fail)?;
-                        for ep in data {
-                            if let Some(e) = ep["sort"].as_f64().filter(|e| e.fract() == 0.) {
-                                add(&mut rows, if kind == 1 { 0 } else { s }, e as u64, ep)
-                            }
-                        }
-                        if data.len() < 100
-                            || page["total"].as_u64().is_some_and(|n| offset + 100 >= n)
-                        {
-                            break;
-                        }
-                    }
+                for special in [false, true] {
+                    self.visit_episodes(id, special, |number, ep| {
+                        add(&mut rows, if special { 0 } else { s }, number, ep);
+                        Ok(())
+                    })
+                    .await?;
                 }
             }
             _ => {

@@ -13,6 +13,7 @@ use std::time::Duration;
 
 mod characters;
 mod collection;
+mod collector;
 mod guide;
 mod people;
 mod relations;
@@ -244,14 +245,6 @@ impl Source {
             .collect())
     }
 
-    pub(super) async fn subject_rating(&self, id: &str) -> Result<Value> {
-        if self.name != "bangumi" || !valid_id("bangumi", id) {
-            return Err(fail());
-        }
-        let subject = fetch(self.get(&format!("/subjects/{id}"))).await?;
-        Ok(subject["rating"].clone())
-    }
-
     pub(super) async fn detail(
         &self,
         id: &str,
@@ -264,7 +257,7 @@ impl Source {
         }
         let path = match self.name.as_str() {
             "tmdb" => format!(
-                "/{}/{id}?append_to_response=credits,external_ids,images,{}&include_image_language=null,en,zh,ja",
+                "/{}/{id}?append_to_response=credits,external_ids,images,translations,alternative_titles,{}&include_image_language=null,en,zh,ja",
                 self.kind,
                 if self.kind == "movie" {
                     "release_dates"
@@ -285,12 +278,13 @@ impl Source {
             );
         }
         let c = self.candidate(&v);
-        if c.title.is_empty() {
+        if !c.external_id.is_empty() && c.external_id != id {
             return Err(fail());
         }
         let mut fields = json!({"title":c.title,"original":c.original,"date":first(&v,&["release_date","first_air_date","date","premiered"]),"summary":c.summary,"poster":c.poster,"genres":names(&v["genres"]),"status":v["status"],"ended":first(&v,&["last_air_date","ended"]),"mediaType":self.kind});
         match self.name.as_str() {
             "tmdb" => {
+                collector::tmdb_work(&v, &mut fields, &self.lang, self.kind == "movie");
                 if self.kind == "movie" && v.get("belongs_to_collection").is_some() {
                     fields["_setId"] = json!(string(&v["belongs_to_collection"]["id"]));
                     fields["_setMovie"] = json!(id);
@@ -411,6 +405,9 @@ impl Source {
                 );
             }
         }
+        if string(&fields["title"]).is_empty() {
+            return Err(fail());
+        }
         if self.kind == "tv"
             && let (Ok(s), Ok(e)) = (season.parse::<u32>(), episode.parse::<u32>())
         {
@@ -432,20 +429,13 @@ impl Source {
                         .cloned()
                         .ok_or_else(fail)?
                 }
-                "tmdb" => fetch(self.get(&format!("/tv/{id}/season/{s}/episode/{e}"))).await?,
-                "bangumi" => {
-                    let page = fetch(self.get(&format!(
-                        "/episodes?subject_id={id}&type={}&limit=100&offset={}",
-                        u8::from(s == 0),
-                        e.saturating_sub(1) / 100 * 100
+                "tmdb" => {
+                    fetch(self.get(&format!(
+                        "/tv/{id}/season/{s}/episode/{e}?append_to_response=translations"
                     )))
-                    .await?;
-                    page["data"]
-                        .as_array()
-                        .and_then(|a| a.iter().find(|i| i["sort"].as_f64() == Some(f64::from(e))))
-                        .cloned()
-                        .ok_or_else(fail)?
+                    .await?
                 }
+                "bangumi" => self.bangumi_episode(id, s, e).await?,
                 _ => {
                     fetch(self.get(&format!(
                         "/shows/{id}/episodebynumber?season={s}&number={e}"
@@ -460,6 +450,9 @@ impl Source {
                 first(&ep, &["name", "name_cn"])
             });
             fields["episodeSummary"] = json!(first(&ep, &["overview", "desc", "summary"]));
+            if self.name == "tmdb" {
+                collector::tmdb_episode(&ep, &mut fields, &self.lang);
+            }
             fields["still"] = json!(tmdb_image(&ep["still_path"]));
         }
         Ok(fields)

@@ -1,0 +1,144 @@
+use super::{number, tmdb_episode, tmdb_work, unique_match, verified};
+use crate::metadata::source::Source;
+use crate::mymedia::v1::Candidate;
+use axum::{
+    Json, Router,
+    routing::{get, post},
+};
+use serde_json::json;
+use tokio::net::TcpListener;
+
+#[test]
+fn uses_regional_text_per_field_and_skips_numbered_titles() {
+    let mut ep = json!({"name":"Episode 7","translations":{"translations":[
+        {"iso_639_1":"zh","iso_3166_1":"TW","data":{"name":"重逢","overview":"其他"}},
+        {"iso_639_1":"zh","iso_3166_1":"CN","data":{"name":"第 ７ 話","overview":"简介"}},
+        {"iso_639_1":"ja","data":{"name":"再会"}},
+        {"iso_639_1":"en","data":{"name":"Reunion"}}
+    ]}});
+    let mut fields = json!({"language":"ja"});
+    tmdb_episode(&ep, &mut fields, "zh-CN");
+    assert_eq!(fields["episodeTitle"], "重逢");
+    assert_eq!(fields["episodeSummary"], "简介");
+    ep["translations"]["translations"][0]["data"]["name"] = json!("第7集");
+    tmdb_episode(&ep, &mut fields, "zh-CN");
+    assert_eq!(fields["episodeTitle"], "再会");
+    tmdb_episode(&ep, &mut fields, "en-US");
+    assert_eq!(fields["episodeTitle"], "Reunion");
+    tmdb_episode(&json!({"name":"Episode 7"}), &mut fields, "zh-CN");
+    assert_eq!(fields["episodeTitle"], "");
+}
+
+#[test]
+fn preserves_numeric_movie_titles_and_deduplicates_aliases() {
+    let mut fields = json!({"original":"Original"});
+    tmdb_work(
+        &json!({"title":"1917","alternative_titles":{"titles":[
+            {"title":"1917"},{"title":"Original"},{"title":"别名"},{"title":" 别名 "}
+        ]}}),
+        &mut fields,
+        "zh-CN",
+        true,
+    );
+    assert_eq!(fields["title"], "1917");
+    assert_eq!(fields["aliases"], "别名");
+}
+
+#[test]
+fn separates_specials_and_fractional_episodes_from_season_numbers() {
+    let ep = json!({"ep":3.0,"sort":15});
+    assert_eq!(number(&ep, false), Some(3));
+    assert_eq!(number(&ep, true), Some(15));
+    assert_eq!(number(&json!({"ep":0,"sort":9}), false), Some(9));
+    assert_eq!(number(&json!({"ep":3.5,"sort":3}), false), None);
+}
+
+#[test]
+fn conflicting_dates_veto_even_equal_titles_and_later_seasons_require_dates() {
+    let mut fields = json!({"episodeTitle":"重逢"});
+    let ep = json!({"name_cn":"重逢","airdate":"2026-03-01"});
+    assert!(verified(&fields, &ep, 1));
+    assert!(!verified(&fields, &ep, 2));
+    fields["episodeAirDate"] = json!("2026-03-02");
+    assert!(!verified(&fields, &ep, 1));
+    fields["episodeAirDate"] = json!("2026-03-01");
+    assert!(verified(&fields, &ep, 2));
+    assert!(!verified(
+        &json!({"episodeTitle":"第3集"}),
+        &json!({"name":"第3集"}),
+        1
+    ));
+}
+
+#[test]
+fn requires_one_distinct_identity_and_preserves_year_constraints() {
+    let candidate = |id: &str, year: &str| Candidate {
+        original: "The  Show".into(),
+        external_id: id.into(),
+        year: year.into(),
+        ..Default::default()
+    };
+    let hits = [
+        candidate("7", "2020"),
+        candidate("7", "2020"),
+        candidate("8", "2021"),
+    ];
+    assert_eq!(
+        unique_match(&hits, "the show", "2020").as_deref(),
+        Some("7")
+    );
+    assert_eq!(unique_match(&hits, "The Show", ""), None);
+    assert_eq!(unique_match(&hits, "The Show", "2022"), None);
+    assert_eq!(unique_match(&hits, " ", "2020"), None);
+}
+
+#[tokio::test]
+async fn collects_only_verified_missing_fields_and_rejects_duplicate_numbers() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mut src = Source {
+        name: "bangumi".into(),
+        base: format!("http://{}", listener.local_addr().unwrap()),
+        key: String::new(),
+        lang: "zh-CN".into(),
+        kind: "tv".into(),
+    };
+    let app = Router::new()
+        .route("/search/subjects",post(||async {Json(json!({"data":[{"name":"Show","id":42}]}))}))
+        .route("/subjects/42",get(||async {Json(json!({"id":42,"summary":"简介","rating":{"score":8},"tags":[{"name":"科幻"}]}))}))
+        .route("/episodes",get(||async {Json(json!({"data":[
+            {"subject_id":42,"type":0,"ep":3,"airdate":"2026-01-01","name_cn":"重逢","desc":"第三集剧情"},
+            {"subject_id":43,"type":0,"ep":3},
+            {"subject_id":42,"type":1,"sort":3},
+            {"ep":4},{"ep":4}
+        ]}))}));
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    assert_eq!(
+        src.resolve("12", "Show", "").await.unwrap().as_deref(),
+        Some("12")
+    );
+    assert_eq!(
+        src.resolve("", "Show", "").await.unwrap().as_deref(),
+        Some("42")
+    );
+    let mut fields = json!({"title":"主来源","episodeAirDate":"2026-01-01"});
+    src.supplement("42", "2", "3", &mut fields).await.unwrap();
+    assert_eq!(
+        fields,
+        json!({"title":"主来源","episodeAirDate":"2026-01-01","summary":"简介","tags":"科幻",
+        "episodeTitle":"重逢","episodeSummary":"第三集剧情","bangumiScore":8,"bangumiVotes":null})
+    );
+    assert!(src.bangumi_episode("42", 2, 4).await.is_err());
+    let mut other = json!({"episodeAirDate":"2026-01-02","summary":"已有简介"});
+    src.supplement("42", "2", "3", &mut other).await.unwrap();
+    assert_eq!(other["summary"], "已有简介");
+    assert!(other.get("episodeTitle").is_none());
+    src.lang = "en-US".into();
+    let mut english = json!({});
+    src.supplement("42", "2", "3", &mut english).await.unwrap();
+    assert_eq!(english["bangumiScore"], 8);
+    assert!(english.get("summary").is_none());
+    src.name = "wikidata".into();
+    assert!(src.resolve("", "Show", "").await.unwrap().is_none());
+    assert!(src.supplement("42", "2", "3", &mut english).await.is_err());
+    server.abort();
+}

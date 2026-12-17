@@ -74,7 +74,16 @@ class Provider(BaseHTTPRequestHandler):
         elif path.path == "/bangumi/characters/55/persons":
             data = [dict(id=72, name="叶", subject_id=42, subject_name="Show", staff="国语配音")]
         elif path.path == "/bangumi/episodes":
-            data = {"data": [{"sort": 3, "name_cn": "第三集"}]}
+            if query["type"] == ["1"]:
+                data = {"data": []}
+            elif query["offset"] == ["0"]:
+                data = {"total": 101, "data": [{"sort": n} for n in range(4, 104)]}
+            else:
+                assert query["offset"] == ["100"]
+                data = {"total": 101, "data": [{
+                    "sort": 104, "ep": 3, "name_cn": "第三集",
+                    "airdate": "2020-02-03", "desc": "确认后的分集简介",
+                }]}
         elif path.path == "/tvmaze/search/shows":
             data = [
                 {"show": {"id": 5, "name": query["q"][0], "premiered": "2020-01-01"}}
@@ -103,7 +112,7 @@ class Provider(BaseHTTPRequestHandler):
                     {
                         "order": 2,
                         "name": "Part II",
-                        "episodes": [{"order": 2, "name": "Alternate"}],
+                        "episodes": [{"order": 2, "name": "Alternate", "air_date": "2020-02-03"}],
                     }
                 ]
             }
@@ -125,6 +134,9 @@ class Provider(BaseHTTPRequestHandler):
             data = {
                 "name": "Episode " + path.path.split("/")[-1],
                 "overview": "details",
+                "translations": {"translations": [
+                    {"iso_639_1": "zh", "iso_3166_1": "CN", "data": {"name": "重逢"}}
+                ]},
             }
         else:
             if parallel_languages.is_set() and path.path.endswith("/10"):
@@ -146,6 +158,7 @@ class Provider(BaseHTTPRequestHandler):
                 gate.wait(6)
             data = {
                 "name": "Show " + lang + " " + path.path.split("/")[-1],
+                "alternative_titles": {"results": [{"title": "另一片名"}]},
                 "backdrop_path": "/show.jpg",
                 "seasons": [{"season_number": n} for n in (0, 1, 2)],
                 "credits": {
@@ -314,6 +327,7 @@ with (
         assert len(rgb) == 3 and rgb[2] > 160, rgb
         info = {f["key"]: f.get("value") for f in row["fields"]}
         assert (info["tmdbScore"],info["tmdbVotes"],info["classification"]) == ("8.3","391","US TV-PG")
+        assert info["aliases"] == "另一片名" and info["episodeTitle"] == "重逢"
         assert info["gallery"].endswith("/scene.jpg")
         assert (info["country"], info["language"], info["votes"]) == ("中国", "zh", "391")
         assert "外挂字幕异常" in row["technical"]
@@ -430,13 +444,14 @@ with (
             "match",
             provider="tmdb",
             externalId="10",
-            fields=[{"key": "groupId", "value": "group-1"}],
+            fields=[{"key": "groupId", "value": "group-1"}, {"key": "bangumiId", "value": "42"}],
         )
         row = until(get_ready)
         assert {f["key"]: f.get("value") for f in row["fields"]}[
             "episodeTitle"
         ] == "Alternate"
-        change(row, "match", provider="tmdb", externalId="21", unlock=["groupId"])
+        assert {f["key"]: f.get("value") for f in row["fields"]}["episodeSummary"] == "确认后的分集简介"
+        change(row, "match", provider="tmdb", externalId="21", unlock=["groupId", "bangumiId"])
         assert started.wait(6)
         updated = items()[0]
         change(
