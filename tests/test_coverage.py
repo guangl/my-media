@@ -21,17 +21,30 @@ class CoverageTests(unittest.TestCase):
                 "versions", "movie-sets", "m2", "catalog-10000", "catalog-100000",
             ):
                 (root / f"{suite}.json").write_text("[]")
-            for suite, hits in (("duplicates", [1, 1, 0, 0]), ("local_media", [1, 0, 1, 0])):
+            for suite, hits in (
+                ("duplicates", [1, 1, 0, 0]),
+                ("local_media", [1, 0, 1, 0]),
+                ("harvest", [0, 0, 1, 1]),
+            ):
                 data = {
                     "statementMap": {i: {"start": {"line": i + 1}} for i in range(4)},
                     "s": dict(enumerate(hits)),
                 }
                 (root / f"{suite}.json").write_text(json.dumps([{"src/catalog.ts": data}]))
             with patch.multiple(check_coverage, ROOT=root, REPORTS=root):
+                harvest = root / "harvest.json"
+                report_with_hits = harvest.read_text()
+                harvest.write_text("[]")
                 self.assertEqual(check_coverage.web(), "3/4")
-                (root / "duplicates.json").unlink()
-                with self.assertRaises(FileNotFoundError):
-                    check_coverage.web()
+                harvest.write_text(report_with_hits)
+                self.assertEqual(check_coverage.web(), "4/4")
+                for suite in ("duplicates", "harvest"):
+                    report = root / f"{suite}.json"
+                    data = report.read_text()
+                    report.unlink()
+                    with self.assertRaises(FileNotFoundError):
+                        check_coverage.web()
+                    report.write_text(data)
 
     def test_exact_threshold_passes(self):
         check_coverage.check("9/10", "90/100", "900/1000")

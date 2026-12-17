@@ -9,9 +9,10 @@ from pathlib import Path
 from time import monotonic
 
 GROUPS = {
-    "catalog": ("m2", "harvest", "search", "search_quality", "catalog_paging", "overview_browser"),
-    "media": ("file_actions", "segments", "subtitles", "versions", "movie_sets", "m3", "local_media"),
-    "storage": ("redis_benchmark", "discs", "optical", "operations", "outbox", "m1", "browser"),
+    "catalog": ("m2", "harvest", "search", "search_quality", "overview_browser"),
+    "media": ("file_actions", "segments", "subtitles", "m3"),
+    "library": ("catalog_paging", "local_media", "versions", "movie_sets", "discs", "optical"),
+    "storage": ("redis_benchmark", "operations", "outbox", "m1", "browser"),
 }
 BROWSER_ONLY = {"catalog_paging", "browser", "overview_browser"}
 
@@ -36,7 +37,7 @@ def run_group(group):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--workers", type=int, choices=range(1, len(GROUPS) + 1), default=3)
+    parser.add_argument("--workers", type=int, choices=range(1, len(GROUPS) + 1), default=len(GROUPS))
     args = parser.parse_args()
     with ThreadPoolExecutor(max_workers=args.workers) as pool:
         results = list(pool.map(run_group, GROUPS))

@@ -54,6 +54,21 @@ assert build["build-contexts"] == "web-assets=./web/dist"
 assert build["load"] and not build.get("push")
 assert "COPY --from=web-assets / ./web/dist" in (workflow.parents[2] / "deploy/Dockerfile").read_text()
 
+# Manual release checks may rebuild the Swift tests without instrumentation.
+# Save only the coverage products and always execute the measurement on cache hits.
+apple_steps = jobs["apple"]["steps"]
+restore_tests, = [step for step in apple_steps if step.get("id") == "swift"]
+save_tests, = [step for step in apple_steps if step.get("uses", "").startswith("actions/cache/save@")]
+measure, = [step for step in apple_steps if step.get("id") == "measure"]
+assert apple_steps.index(restore_tests) < apple_steps.index(save_tests) < apple_steps.index(measure)
+assert save_tests["with"]["path"] == restore_tests["with"]["path"]
+assert "restore-keys" not in restore_tests["with"]
+assert all(part in restore_tests["with"]["key"] for part in (
+    "runner.arch", "steps.xcode.outputs.build", "apple/Package.*", "apple/Sources/**", "apple/Tests/**",
+))
+assert "if" not in measure and "bash tests/apple-coverage.sh" in measure["run"]
+assert "if" not in jobs["server-web"] and "if" not in jobs["apple"]
+
 for name, job in jobs.items():
     for step in job["steps"]:
         script = step.get("run", "")

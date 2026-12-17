@@ -1,4 +1,5 @@
 import unittest
+from threading import Barrier
 from unittest.mock import patch
 
 from coverage_suites import GROUPS, main, suites
@@ -21,8 +22,24 @@ class CoverageSuites(unittest.TestCase):
                     wanted.remove("optical")
                 self.assertCountEqual(names, wanted)
                 self.assertEqual(names, suites(None, browser, optical))
+        self.assertEqual(len(GROUPS), 4)
+        self.assertNotIn("catalog_paging", GROUPS["catalog"])
+        self.assertNotIn("local_media", GROUPS["media"])
         storage = GROUPS["storage"]
         self.assertEqual(storage[storage.index("outbox") + 1], "m1")
+
+    @patch.dict("os.environ", {"GITHUB_STEP_SUMMARY": ""})
+    @patch("sys.argv", ["coverage_suites.py", "--workers", "4"])
+    def test_all_four_groups_can_start_before_any_group_finishes(self):
+        ready = Barrier(4, timeout=5)
+
+        def run(group):
+            ready.wait()
+            return group, 1, 0
+
+        with patch("coverage_suites.run_group", side_effect=run) as launch:
+            main()
+            self.assertCountEqual([call.args[0] for call in launch.call_args_list], GROUPS)
 
     @patch.dict("os.environ", {"GITHUB_STEP_SUMMARY": ""})
     @patch("sys.argv", ["coverage_suites.py", "--workers", "2"])

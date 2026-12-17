@@ -246,9 +246,11 @@ xcrun xcodebuild -project Phone/MyMedia.xcodeproj -scheme MyMediaPhone -destinat
 
 ## 行覆盖率
 
-CI 用 [分组调度器](tests/coverage_suites.py) 将容器集成测试分为目录、媒体和存储三组。每组单独启动 PostgreSQL 与 Redis，组内串行，同一数据库上的 outbox 先于 m1。三组均结束后才汇总覆盖率，失败组会显示在 Actions 作业摘要。可用 [分组测试](tests/test_coverage_suites.py) 检查测试列表。默认本地顺序执行，在下方命令前设置 `MYMEDIA_COVERAGE_WORKERS=3` 可复现 CI 的并行方式。
+CI 用 [分组调度器](tests/coverage_suites.py) 将容器集成测试分为目录、媒体、媒体库和存储四组。每组单独启动 PostgreSQL 与 Redis，组内串行，同一数据库上的 outbox 先于 m1。四组均结束后才汇总覆盖率，失败组会显示在 Actions 作业摘要。可用 [分组测试](tests/test_coverage_suites.py) 检查测试列表。默认本地顺序执行，在下方命令前设置 `MYMEDIA_COVERAGE_WORKERS=4` 可复现 CI 的并行方式。
 
-macOS 在安装媒体依赖时并行构建测试服务。SwiftPM 下载缓存按平台和依赖锁文件隔离，iPhone 检查不生成 IDE 索引。
+macOS 并行安装媒体依赖、准备 Rust 测试服务和构建 Swift 测试包。SwiftPM 下载缓存按平台和依赖锁文件隔离，覆盖率测试包按 Xcode 构建版本、架构、源码、测试和构建配置精确匹配。只缓存构建产物，每次重新运行测试并采集覆盖率。播放联测结束后，独立的 Swift 离线测试与后续 Python 播放检查并行。两批 Swift 测试使用互补的筛选条件，各自串行运行，最后与人物、观看顺序测试合并覆盖率。iPhone 检查不生成 IDE 索引。
+
+Linux 和 macOS 分别缓存 pip 下载的依赖包。浏览器测试通过 Playwright 使用 Runner 的 Chrome。Rust 测试服务按平台、编译器、源码、协议、迁移和构建配置精确匹配，Linux 覆盖率版本与 macOS 版本分开缓存。
 
 main 推送和拉取请求运行 Verify，纯文档或网站更新仅运行轻量检查。Web、Rust、iPhone 和 macOS 并行启动。Web 检查通过后，镜像和服务端集成测试下载同一轮的生产包（保留一天），浏览器覆盖率另行插桩。BuildKit 跨轮复用镜像层，Rust 发布依赖按 Cargo 清单、锁文件和基础镜像缓存，每次提交重新编译项目代码。其他 Rust 作业各自缓存依赖。普通 Docker 构建仍从源码编译 Web。推送标签不会重复执行，正式发布需手动运行。`coverage` 作业要求 Rust、Web 和 Apple 的行覆盖率**各自至少达到 90%**。任一端低于门槛时，检查会列出未达标的端和各自还需覆盖的行数。项目加权总计仅供参考。各端直接比较整数，显示时才四舍五入。缺少任一端的结果或手写源文件没有覆盖数据时，检查失败。
 
@@ -261,7 +263,7 @@ main 推送和拉取请求运行 Verify，纯文档或网站更新仅运行轻�
 ```sh
 rustup component add llvm-tools-preview
 cargo install cargo-llvm-cov --locked --version 0.8.7
-MYMEDIA_TEST_DATABASE_URL="$SERVER_TEST_URL" MYMEDIA_TEST_BDJ=1 bash tests/server-coverage.sh
+MYMEDIA_TEST_DATABASE_URL="$SERVER_TEST_URL" MYMEDIA_TEST_CHROME=1 MYMEDIA_TEST_BDJ=1 bash tests/server-coverage.sh
 MYMEDIA_TEST_DATABASE_URL="$APPLE_TEST_URL" MYMEDIA_PEOPLE_TEST_DATABASE_URL="$PEOPLE_TEST_URL" \
   MYMEDIA_ORDER_TEST_DATABASE_URL="$ORDER_TEST_URL" \
   MYMEDIA_LIBMPV="$(brew --prefix mpv)/lib/libmpv.2.dylib" bash tests/apple-coverage.sh

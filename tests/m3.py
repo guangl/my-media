@@ -37,7 +37,28 @@ def fetch(url, byte_range=None, expected=200):
         return b""
 
 
+# These tests use local fixtures. Keep AppKit serial, but overlap this batch
+# with the Python playback checks after the live Swift tests release the player.
+OFFLINE_TESTS = (
+    "onlyPrimeUnbufferedHighBitrateDirectSeeks",
+    "intermediateFrameAndCancelledSeekCannotFinishNewSeek",
+    "bufferedReplacementsKeepRateSuppressedUntilFinalSeek",
+    "customAppearanceRendersAndRejectsDamagedPreferences",
+    "offlineCacheControlsAndDetails",
+    "historyDestinationsRenderWithoutServer",
+    "playbackSettingsRenderWithoutAConnectedServer",
+    "downloadPanelsRenderWithoutAServer",
+    "detailPanelsAndEpisodeRailsRenderWithoutServer",
+    "disconnectedDetailPanels",
+    "movieSetViews",
+    "identifiedCastNavigationRows",
+    "embeddedCatalogRendersCardsAndSortingOffline",
+    "libraryOptionsUseIsolatedStoresAndHandleMissingStorage",
+)
+offline_filter = "|".join(OFFLINE_TESTS)
+offline_run = None
 with (
+    ThreadPoolExecutor(max_workers=1) as swift_worker,
     psycopg.connect(url, autocommit=True) as db,
     tempfile.TemporaryDirectory() as folder,
 ):
@@ -643,9 +664,12 @@ with (
                    SELECT id, fingerprint || '-old', now(), 'done'
                    FROM mymedia.catalog WHERE id=%s""", (ids[cut],))
             coverage = os.getenv("MYMEDIA_APPLE_COVERAGE")
+            swift_profile = coverage and os.getenv("MYMEDIA_SWIFT_PROFILE")
             options = (
                 [
                     "--enable-code-coverage",
+                    *(["--skip-build"] if os.getenv("MYMEDIA_SWIFT_BUILT") == "1" else []),
+                    *(["--skip", offline_filter] if swift_profile else []),
                     # These live tests share AppKit, video decoders and one playback database.
                     "--no-parallel",
                     "-Xlinker",
@@ -687,6 +711,17 @@ with (
                 ),
                 check=True,
             )
+            if swift_profile:
+                repo = Path(__file__).resolve().parents[1]
+                shutil.copyfile(swift_profile, repo / "coverage/live.profdata")
+                offline_run = swift_worker.submit(
+                    subprocess.run,
+                    ["xcrun", "swift", "test", "--disable-automatic-resolution",
+                     "--enable-code-coverage", "--skip-build", "--no-parallel",
+                     "--filter", offline_filter],
+                    cwd=repo / "apple",
+                    check=True,
+                )
             extra.unlink()
             styled_sidecar.unlink()
             assert not disposable.exists() and video.is_file()
@@ -1013,3 +1048,6 @@ with (
             )
             films_in_shelf = {record[0] for record in cursor.fetchall()}
         assert films_in_shelf.issubset(api("Shelf", {"action": "home"})["recent"])
+
+if offline_run is not None:
+    offline_run.result()

@@ -62,6 +62,8 @@ jobs:
   server-web:
     needs: web
     runs-on: ubuntu-latest
+    env:
+      PIP_CACHE_DIR: ${{ github.workspace }}/.pip-cache
     outputs:
       server: ${{ steps.integration.outputs.server }}
       web: ${{ steps.integration.outputs.web }}
@@ -113,6 +115,11 @@ jobs:
         run: |
           rustup component add llvm-tools-preview
           command -v cargo-llvm-cov || cargo install cargo-llvm-cov --locked --version 0.8.7
+      - &python-cache
+        uses: actions/cache@v6
+        with:
+          path: .pip-cache
+          key: pip-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.github/workflows/ci.yml') }}
       - name: Prepare browser and media dependencies
         run: |
           sudo apt-get update && sudo apt-get install -y ffmpeg webp libvips-tools libdvdread-dev libdvdnav-dev libbluray-dev libbluray-bdj libpng-dev dvdauthor genisoimage openjdk-17-jdk-headless clang llvm
@@ -123,11 +130,12 @@ jobs:
           python3 tests/test_playback_report.py
           python3 tests/test_playback_lan.py
           python3 tests/profile_browser.py
-      - name: Run server and browser tests in three isolated groups
+      - name: Run server and browser tests in four isolated groups
         id: integration
         env:
           MYMEDIA_SERVER_CACHE: ${{ runner.temp }}/mymedia
-          MYMEDIA_COVERAGE_WORKERS: "3"
+          MYMEDIA_COVERAGE_WORKERS: "4"
+          MYMEDIA_TEST_CHROME: "1"
           TESTCONTAINERS_RYUK_DISABLED: "true"
           MYMEDIA_TEST_DATABASE_URL: postgresql://postgres:test-only@127.0.0.1/mymedia_test
         run: |
@@ -222,6 +230,7 @@ jobs:
     runs-on: xcode-27
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+      PIP_CACHE_DIR: ${{ github.workspace }}/.pip-cache
     outputs:
       apple: ${{ steps.measure.outputs.apple }}
     steps:
@@ -236,10 +245,39 @@ jobs:
         with:
           path: ~/Library/Caches/org.swift.swiftpm
           key: swiftpm-mac-${{ runner.arch }}-${{ hashFiles('apple/Package.resolved') }}
-      - name: Build the test server while installing macOS dependencies
+      - *python-cache
+      - id: xcode
+        run: echo "build=$(xcodebuild -version | awk '/Build version/ {print $3}')" >> "$GITHUB_OUTPUT"
+      # Reuse only the executable products of this exact coverage build, never profiles.
+      - uses: actions/cache/restore@v6
+        id: swift
+        with:
+          path: &swift-products |
+            apple/.build/.buildSystem_debug
+            apple/.build/out/Products/Debug/*.xctest
+            apple/.build/out/Products/Debug/MyMedia
+            apple/.build/out/Products/Debug/*.bundle
+            apple/.build/out/Products/Debug/PackageFrameworks
+          key: >-
+            swift-tests-${{ runner.arch }}-${{ steps.xcode.outputs.build }}-${{ hashFiles(
+              'apple/Package.*', 'apple/Sources/**', 'apple/Tests/**', '.github/workflows/ci.yml') }}
+      - name: Prepare Swift tests, Rust server and macOS dependencies in parallel
         env:
           HOMEBREW_NO_AUTO_UPDATE: "1"
+          SWIFT_CACHE_HIT: ${{ steps.swift.outputs.cache-hit }}
         run: |
+          (
+            cd apple
+            if [[ "$SWIFT_CACHE_HIT" == true && -x .build/out/Products/Debug/MyMedia ]] &&
+               compgen -G '.build/out/Products/Debug/*.xctest' >/dev/null; then
+              swift package --disable-automatic-resolution resolve
+            else
+              swift build --build-tests --enable-code-coverage --disable-automatic-resolution \
+                -Xlinker -rpath -Xlinker "$(brew --prefix)/opt/mpv/lib" \
+                -Xlinker -framework -Xlinker AVKit
+            fi
+          ) &
+          swift_pid=$!
           if [[ -x "$RUNNER_TEMP/mymedia" ]]; then
             mkdir -p server/target/debug
             cp "$RUNNER_TEMP/mymedia" server/target/debug/
@@ -250,6 +288,13 @@ jobs:
           server_pid=$!
           brew install postgresql@17 mpv ffmpeg
           wait "$server_pid"
+          wait "$swift_pid"
+      # Manual acceptance suites can later rebuild the same products without coverage.
+      - uses: actions/cache/save@v6
+        if: steps.swift.outputs.cache-hit != 'true'
+        with:
+          path: *swift-products
+          key: ${{ steps.swift.outputs.cache-primary-key }}
       - name: Measure Apple coverage against disposable PostgreSQL
         id: measure
         run: |
@@ -268,7 +313,7 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/python"
           source "$RUNNER_TEMP/python/bin/activate"
           pip install 'psycopg[binary]>=3,<4'
-          MYMEDIA_SERVER_BUILT=1 bash tests/apple-coverage.sh
+          MYMEDIA_SERVER_BUILT=1 MYMEDIA_SWIFT_BUILT=1 bash tests/apple-coverage.sh
           if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
             pip install av
             export MYMEDIA_SCAN_SWIFT=1 MYMEDIA_POSTER_SWIFT=1 MYMEDIA_M7_SWIFT=1 MYMEDIA_TEST_MAC=1

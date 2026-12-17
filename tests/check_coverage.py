@@ -50,7 +50,7 @@ def web():
     lines = defaultdict(dict)
     for suite in (
         "browser", "overview-browser", "captions", "subtitles", "segments",
-        "versions", "movie-sets", "m2", "duplicates", "local_media",
+        "versions", "movie-sets", "m2", "harvest", "duplicates", "local_media",
         "catalog-10000", "catalog-100000",
     ):
         for run in json.loads((REPORTS / f"{suite}.json").read_text()):
