@@ -199,7 +199,9 @@
     window.contentView = host
     defer { window.contentView = nil }
     host.layoutSubtreeIfNeeded()
-    try await Task.sleep(for: .milliseconds(850))
+    // Allow snapshots to settle and playlist queries to pass their 250 ms debounce.
+    let wait = snapshot != nil || view is PlaylistSearch ? 850 : 200
+    try await Task.sleep(for: .milliseconds(wait))
     host.layoutSubtreeIfNeeded()
     let image = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
     host.cacheDisplay(in: host.bounds, to: image)

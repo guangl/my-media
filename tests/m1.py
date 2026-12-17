@@ -211,6 +211,20 @@ with psycopg.connect(url, autocommit=True) as db, tempfile.TemporaryDirectory() 
         assert db.execute(
             "SELECT id FROM mymedia.catalog WHERE path=%s AND NOT removed", (str(film),)
         ).fetchone() == (item,)
+        # Editing the kind marks the library dirty even with watch disabled.
+        # Retire both fixtures before stopping the peers so a background scan
+        # cannot keep the only slot leased across the next server restart.
+        for library_id, name in ((library, "Film"), (healthy_id, "Healthy")):
+            address = peer.base + "/manage/library/" + library_id
+            with urlopen(address) as response:
+                version = json.load(response)["version"]
+            remove = dict(action="remove", version=version, confirm=name)
+            with urlopen(Request(address, data=json.dumps(remove).encode(),
+                                 headers={"Content-Type": "application/json"})) as response:
+                assert response.status == 204
+        assert not db.execute(
+            "SELECT id FROM mymedia.scan WHERE status IN ('running', 'queued')"
+        ).fetchall()
     # The two-second stability check outlives a one-second attempt budget.
     # A fresh library with no files can still complete during retry backoff.
     slow = root / "media/slow"
