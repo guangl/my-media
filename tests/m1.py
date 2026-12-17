@@ -88,6 +88,10 @@ with psycopg.connect(url, autocommit=True) as db, tempfile.TemporaryDirectory() 
             first("CreateLibrary", dict(lib, kind=kind), 400)
         library = first("CreateLibrary", lib)["id"]
         assert wait_for(second, "completed")["files"] == 2
+        # Root renames below drive explicit retries. A watcher-triggered scan
+        # could take the unique active slot before we simulate an expired lease.
+        db.execute("""UPDATE mymedia.library SET rules='{"watch":false}',dirty_at=NULL
+                      WHERE id=%s""", (library,))
         b.rename(root / "hidden")
         task = first("ManageTask", {"id": library, "action": "scan"})["id"]
         queued = wait_for(first, "queued", task, retry=True)
