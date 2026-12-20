@@ -200,3 +200,99 @@ private func episode(_ id: String, season: String = "1", number: String = "1") -
     Issue.record("No decoded frame from the local Matroska file")
   }
 #endif
+
+@Test @MainActor func offlineQueueIgnoresPageAndSearchBoundaries() throws {
+  let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: root) }
+  let store = try DownloadStore(directory: root)
+  let client = PlaybackClient(address: "home")
+  let screen = DownloadsView(client: client, store: store)
+  let first = episode("1")
+  for n in 1...105 {
+    let clip = episode(String(n), number: String(n))
+    let row = try store.entry("home", clip: clip)
+    row.size = 1
+    row.received = 1
+    try Data([1]).write(to: row.file(in: root))
+  }
+  let page = try store.rows("home", offset: 50)
+  #expect(page.count == 50)
+  let queue = screen.queue(for: first, from: page)
+  #expect(queue.map(\.id) == (1...105).map(String.init))
+  #expect(screen.queue(for: first, from: []).count == 105)
+}
+
+@Test @MainActor func smartQueueRespectsSeasonGapsVersionsAndWatchedState() {
+  let first = episode("1")
+  var watched = episode("2", number: "2")
+  watched.progress.watched = true
+  let third = episode("3", number: "3")
+  let rows = [
+    episode("other", season: "2", number: "2"), watched, third,
+    episode("alt", number: "3"), episode("5", number: "5"),
+  ]
+  #expect(DownloadStore.upcoming(after: first, rows: rows, count: 5) == [third])
+  #expect(DownloadStore.upcoming(after: first, rows: rows, count: 0).isEmpty)
+  #expect(DownloadStore.upcoming(after: first, rows: rows, count: 1).isEmpty)
+}
+
+@Test @MainActor func downloadRangeRejectsStaleOffsetsAndProtectsPlayingCopies() throws {
+  let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: root) }
+  let store = try DownloadStore(directory: root)
+  let row = try store.entry("home", clip: episode("1"))
+  let file = try row.file(in: root)
+  try Data().write(to: file)
+  row.size = 4
+  row.tag = "\"version\""
+  row.queued = true
+  func response(_ start: Int) throws -> HTTPURLResponse {
+    try #require(
+      HTTPURLResponse(
+        url: file, statusCode: 206, httpVersion: nil,
+        headerFields: ["ETag": "\"version\"", "Content-Range": "bytes \(start)-\(start+1)/4"]))
+  }
+  try store.commitRange(row, bytes: Data([1, 2]), response: response(0))
+  #expect(throws: URLError.self) {
+    try store.commitRange(row, bytes: Data([1, 2]), response: response(0))
+  }
+  #expect(row.received == 2 && row.queued)
+  try store.commitRange(row, bytes: Data([3, 4]), response: response(2))
+  #expect(try Data(contentsOf: file) == Data([1, 2, 3, 4]))
+  #expect(!row.queued && !store.removable(row))
+  row.watched = true
+  #expect(store.removable(row))
+  store.playing[row.key] = 1
+  #expect(!store.removable(row))
+}
+
+@Test @MainActor func backgroundRangesOnlyPublishTheContiguousPrefix() throws {
+  let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: root) }
+  let store = try DownloadStore(directory: root)
+  let row = try store.entry("home", clip: episode("1"))
+  let file = try row.file(in: root)
+  row.size = 5
+  row.tag = "\"v\""
+  row.queued = true
+  try Data([0, 0, 0, 0, 0, 0]).write(to: file)
+  let requests = DownloadStore.ranges(
+    url: file, tag: row.tag, start: 0, size: row.size, block: 2, limit: 128)
+  #expect(
+    requests.compactMap { $0.value(forHTTPHeaderField: "Range") } == [
+      "bytes=0-1", "bytes=2-3", "bytes=4-4",
+    ])
+  for index in [2, 0, 1] {
+    let header = try #require(requests[index].value(forHTTPHeaderField: "Range"))
+    let response = try #require(
+      HTTPURLResponse(
+        url: file, statusCode: 206, httpVersion: nil,
+        headerFields: ["ETag": row.tag, "Content-Range": "bytes " + header.dropFirst(6) + "/5"]))
+    try store.commitRange(
+      row, bytes: Data([[1, 2], [3, 4], [5]][index]), response: response, offset: Int64(index * 2))
+    if index == 2 { #expect(row.received == 0 && !row.ready) }
+    if index == 0 { #expect(row.received == 2 && row.queued) }
+  }
+  #expect(row.ready && !row.queued)
+  #expect(try Data(contentsOf: file) == Data([1, 2, 3, 4, 5]))
+}

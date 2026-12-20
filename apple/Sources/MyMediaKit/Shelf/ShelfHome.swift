@@ -63,7 +63,7 @@ public struct ShelfHome: View {
         .safeAreaInset(edge: .bottom) {
           if let dismissedID {
             HStack {
-              Text("已移出继续观看，历史记录已保留")
+              Text("已移出继续观看")
               Button("撤销") { self.dismissedID = nil }
             }.padding().background(.regularMaterial, in: Capsule())
               .task(id: dismissedID) {
@@ -107,6 +107,11 @@ public struct ShelfHome: View {
               ((try? await mirror.page(client.address, query: "", offset: 0)) ?? []).prefix(12))
             if !UserDefaults.standard.bool(forKey: "MyMedia.pauseMirror." + client.address) {
               try? await mirror.sync(client.address, limit: capacity << 20)
+              #if os(iOS)
+                await mirror.updateSpotlight(
+                  client.address,
+                  enabled: UserDefaults.standard.object(forKey: "indexSpotlight") as? Bool ?? true)
+              #endif
             }
             do { try await Task.sleep(for: .seconds(60)) } catch { return }
           }

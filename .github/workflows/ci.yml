@@ -297,7 +297,9 @@ jobs:
         run: |
           if ! command -v swiftlint >/dev/null; then brew install swiftlint; fi
           swiftlint lint --strict
-          xcrun swift-format lint --strict --recursive Sources/MyMedia Sources/MyMediaUI Sources/MyMediaKit/{Appearance,Downloads,FileActions,Library,MovieSets,Playback,Shelf,Status,Tasks,Versions,WatchOrder} Tests
+          xcrun swift-format lint --strict --recursive Sources/MyMedia Sources/MyMediaUI Sources/MyMediaKit/{Appearance,Downloads,FileActions,Library,MovieSets,Phone,Playback,Shelf,Status,Tasks,Versions,WatchOrder} Phone/Live Phone/PhoneIntents.swift Tests
+      - name: Verify shared macOS icon
+        run: bash deploy/compile-macos-icon.sh "$RUNNER_TEMP/mymedia-icon"
       - name: Build iPhone client
         working-directory: apple
         run: xcodebuild -project Phone/MyMedia.xcodeproj -scheme MyMediaPhone -destination 'generic/platform=iOS' -disableAutomaticPackageResolution CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO build

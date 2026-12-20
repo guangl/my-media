@@ -10,6 +10,7 @@ struct DownloadsView: View {
   @State private var offset = 0
   @State private var more = false
   @State private var batchCopy: OfflineCopy?
+  @State private var storage = false
   @State private var removing: OfflineCopy?
   @Environment(\.dismiss) private var dismiss
 
@@ -78,7 +79,11 @@ struct DownloadsView: View {
           }
           .mediaPage().navigationTitle("下载")
           .searchable(text: $search, prompt: "搜索本机副本")
-          .toolbar { if !embedded { Button("完成") { dismiss() } } }
+          .toolbar {
+            Button("存储管理", systemImage: "internaldrive") { storage = true }
+            if !embedded { Button("完成") { dismiss() } }
+          }
+          .sheet(isPresented: $storage) { DownloadStorage(store: store, server: client.address) }
         #endif
       }
       .overlay {
@@ -181,7 +186,7 @@ extension DownloadsView {
                 }
                 if !row.problem.isEmpty {
                   Text(row.problem).foregroundStyle(.secondary)
-                } else if !row.queued && store.active != row.key {
+                } else if !row.queued && !store.running(row) {
                   Text(row.ready ? "本机文件不可用" : "已暂停").foregroundStyle(.secondary)
                 }
                 controls(row)
@@ -261,17 +266,17 @@ extension DownloadsView {
             client: client, clip: clip, copy: row, batchAction: { batchCopy = row })
           Divider()
           Button("移除本地副本", systemImage: "trash", role: .destructive) { removing = row }
-            .disabled(store.active == row.key)
+            .disabled(store.running(row))
         } label: {
           Label("更多操作", systemImage: "ellipsis.circle").labelStyle(.iconOnly)
         }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("更多操作")
       }.padding(12).background(.primary.opacity(0.045), in: .rect(cornerRadius: 14))
-      .sheet(
-        isPresented: Binding(
-          get: { batchCopy?.key == row.key }, set: { if !$0 { batchCopy = nil } })
-      ) {
-        BatchMarks(client: client, clip: clip).mediaPanelTheme()
-      }
+        .sheet(
+          isPresented: Binding(
+            get: { batchCopy?.key == row.key }, set: { if !$0 { batchCopy = nil } })
+        ) {
+          BatchMarks(client: client, clip: clip).mediaPanelTheme()
+        }
     }
   #endif
 
@@ -292,11 +297,17 @@ extension DownloadsView {
 
   func queue(for clip: Clip, from rows: [OfflineCopy]) -> [Clip] {
     guard !clip.series.isEmpty else { return [clip] }
-    return rows.compactMap { copy -> Clip? in
+    let all = (try? store.allCopies(client.address)) ?? rows
+    return all.compactMap { copy -> Clip? in
       guard let item = copy.clip, item.libraryID == clip.libraryID,
         item.series == clip.series, item.workKey == clip.workKey, store.localFile(copy) != nil
       else { return nil }
-      return item
+      var result = item
+      if copy.watched || copy.position > 0 {
+        result.progress.watched = copy.watched
+        result.progress.position = copy.position
+      }
+      return result
     }.sorted { lhs, rhs in
       let left = (Int(lhs.season) ?? 0, Int(lhs.episode) ?? 0)
       let right = (Int(rhs.season) ?? 0, Int(rhs.episode) ?? 0)
@@ -307,13 +318,13 @@ extension DownloadsView {
   private func controls(_ row: OfflineCopy) -> some View {
     HStack {
       Text(ByteCountFormatter.string(fromByteCount: row.received, countStyle: .file)).font(.caption)
-      if store.active == row.key {
+      if store.running(row) {
         Text(
-          ByteCountFormatter.string(fromByteCount: Int64(store.bytesPerSecond), countStyle: .file)
+          ByteCountFormatter.string(fromByteCount: Int64(store.speed(row)), countStyle: .file)
             + "/s"
         ).font(.caption)
       } else if row.queued {
-        Text("排队中").font(.caption)
+        Button(row.priority > 0 ? "已优先" : "优先下载") { store.prioritize(row) }.font(.caption)
       }
       Spacer()
       if row.queued {
@@ -322,7 +333,7 @@ extension DownloadsView {
         Button("继续") { store.enqueue([clip], server: client.address) }
       }
       Button(row.ready ? "移除" : "取消", role: .destructive) { removing = row }
-        .disabled(store.active == row.key)
+        .disabled(store.running(row))
     }.buttonStyle(.borderless)
   }
 }

@@ -26,6 +26,26 @@ struct EpisodeSkips: Codable {
   let duration: Double
   let segments: [Marker]
 
+  func configured(episode: String, defaults: UserDefaults = .standard) -> Self {
+    let markers = segments.map { marker -> Marker in
+      guard ["op", "ed"].contains(marker.kind),
+        let mode = defaults.string(forKey: "skipMode." + marker.kind)
+      else { return marker }
+      let action: String
+      switch mode {
+      case "off": action = "off"
+      case "first" where (Int(episode) ?? 0) <= 1: action = "off"
+      case "manual": action = "manual"
+      case "auto", "first":
+        // An off/manual response does not attest that it is safe to skip automatically.
+        action = marker.action == "auto" ? "auto" : "manual"
+      default: return marker
+      }
+      return Marker(kind: marker.kind, start: marker.start, end: marker.end, action: action)
+    }
+    return Self(revision: revision, duration: duration, segments: markers)
+  }
+
   func matches(_ clip: Clip, duration seconds: Double) -> Bool {
     (clip.revision.isEmpty || clip.revision == String(revision)) && duration > 0
       && abs(duration - seconds) < 0.1
@@ -114,7 +134,7 @@ extension PlayerModel {
     skipTask = Task { [weak self, client] in
       let plan = try? await client.episodeSkips(clip, duration: duration)
       guard !Task.isCancelled else { return }
-      self?.skips.plan = plan
+      self?.skips.plan = plan?.configured(episode: clip.episode)
     }
   }
 }

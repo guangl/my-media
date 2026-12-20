@@ -109,6 +109,8 @@ Rust 服务从 [main.rs](server/app/src/main.rs) 启动。每个业务模块以�
 | Apple 影视界面 | [首页与导航](apple/Sources/MyMediaKit/Shelf/MediaShell.swift)、[iPhone 我的](apple/Sources/MyMediaKit/Shelf/PersonalLibrary.swift)、[观看设置](apple/Sources/MyMediaKit/Appearance/ViewingSettings.swift)、[分集加载](apple/Sources/MyMediaKit/Library/EpisodeLoading.swift)、[界面测试](apple/Tests/MyMediaKitTests/CinemaTests.swift) |
 | 影视浏览与离线 | [媒体库分页](apple/Sources/MyMediaKit/Library/CatalogPages.swift)、[详情](apple/Sources/MyMediaKit/Library/ClipDetail.swift)、[详情头图](apple/Sources/MyMediaKit/Library/DetailHero.swift)、[收藏](apple/Sources/MyMediaKit/Shelf/FavoriteLibrary.swift)、[播放列表](apple/Sources/MyMediaKit/Shelf/PlaylistLibrary.swift)、[浏览测试](apple/Tests/MyMediaKitTests/CatalogPresentationTests.swift)、[下载测试](apple/Tests/MyMediaKitTests/DownloadSelectionTests.swift) |
 | 影视交互测试 | [首页和收藏](apple/Tests/MyMediaKitTests/ShelfInteractionTests.swift)、[影视库](apple/Tests/MyMediaKitTests/CatalogInteractionTests.swift)、[详情和版本](apple/Tests/MyMediaKitTests/DetailInteractionTests.swift)、[离线队列](apple/Tests/MyMediaKitTests/OfflineInteractionTests.swift)、[播放器](apple/Tests/MyMediaKitTests/PlayerInteractionTests.swift) |
+| iPhone 系统集成 | [主屏幕小组件、控制中心、实时活动与灵动岛](apple/Phone/Live/Widget.swift)、[Spotlight 与离线索引](apple/Sources/MyMediaKit/Library/LibraryMirror.swift)、[活动管理](apple/Phone/Live/MediaActivity.swift)、[Siri 与快捷指令](apple/Phone/PhoneIntents.swift)、[客户端操作](apple/Sources/MyMediaKit/Phone/PhoneActions.swift)、[本机简介摘要](apple/Sources/MyMediaKit/Phone/MediaIntelligence.swift) |
+| 播放与下载队列 | [选集和播放诊断](apple/Sources/MyMediaKit/Playback/PlaybackQueueView.swift)、[后台分段传输](apple/Sources/MyMediaKit/Downloads/BackgroundTransfer.swift)、[智能下载和存储管理](apple/Sources/MyMediaKit/Downloads/DownloadStorage.swift)、[下载回归](apple/Tests/MyMediaKitTests/DownloadSelectionTests.swift) |
 | 影视播放控制 | [播放会话](apple/Sources/MyMediaKit/Playback/PlayerSession.swift)、[Mac 控件](apple/Sources/MyMediaKit/Playback/MacPlayerControls.swift)、[iPhone 控件](apple/Sources/MyMediaKit/Playback/PhonePlayerControls.swift)、[会话测试](apple/Tests/MyMediaKitTests/PlayerSessionTests.swift) |
 | Apple 播放工具 | [跳过策略](apple/Sources/MyMediaKit/Playback/EpisodeSkips.swift)、[跳过测试](apple/Tests/MyMediaKitTests/SkipTests.swift)、[选轨](apple/Sources/MyMediaKit/Playback/TrackSelection.swift)、[在线外挂](apple/Sources/MyMediaKit/Playback/OnlineCaptions.swift) |
 | 电影合集 | [来源](server/app/src/metadata/source/collection.rs)、[归组与排序](server/app/src/catalog/collections)、[Apple 合集](apple/Sources/MyMediaKit/MovieSets)、[验证记录](docs/M4合集.md)、[管理页](web/src/features/collections)、[集成测试](tests/movie_sets.py) |
@@ -132,7 +134,7 @@ Apple 端的 [ConnectionView](apple/Sources/MyMediaKit/Status/ConnectionView.swi
 
 在 `apple/` 执行 `swift test --disable-automatic-resolution --no-parallel --filter measureMediaNavigationAndWarmLibraryLayout`，可查看 100 次缓存读取、片目去重和 SwiftUI 布局更新的耗时分布及超过 15 ms 的次数。该测试不包括屏幕呈现和网络。要单独测量实际片库请求、海报解码和缓存复用，请将 `MYMEDIA_UI_PROBE` 设为服务地址，`MYMEDIA_UI_QUERY` 设为能搜到海报的片名，改用过滤器 `measureCatalogAndPosterReuse`。可选的 `MYMEDIA_UI_OUTPUT` 指向已有目录，测试会将浅色和深色预览写入其中。详见 [MediaUITests](apple/Tests/MyMediaKitTests/MediaUITests.swift)。
 
-执行 `bash deploy/package-macos.sh /path/to/output` 生成带 [macOS 应用图标](apple/MyMedia.icns) 的客户端 DMG。执行 [package-local-server.sh](deploy/package-local-server.sh) 并传入同一输出目录生成本机服务端 ZIP。解压后使用 [start-local-macos.command](deploy/start-local-macos.command) 启动。环境要求和数据目录见[本机预览](deploy/local-macos.md)。
+执行 `bash deploy/package-macos.sh /path/to/output` 生成客户端 DMG。Mac 与 iPhone 共用 [Icon Composer 图标](apple/AppIcon.icon)，[Mac 图标编译脚本](deploy/compile-macos-icon.sh) 生成 Finder 小图标和分层资源并验证外观。执行 [package-local-server.sh](deploy/package-local-server.sh) 并传入同一输出目录生成本机服务端 ZIP。解压后使用 [start-local-macos.command](deploy/start-local-macos.command) 启动。环境要求和数据目录见[本机预览](deploy/local-macos.md)。
 
 ### 开发顺序
 
@@ -173,16 +175,25 @@ MYMEDIA_MEDIA_ROOT="$(cd deploy/media && pwd -P)" cargo run --locked --manifest-
 
 ## 播放与续播
 
-- 在 Apple 客户端的“连接与扫描”中检测服务地址。切到“媒体库”，选库、[设置海报墙](apple/Sources/MyMediaKit/Library/PosterSettings.swift)、[保存筛选为智能列表](apple/Sources/MyMediaKit/Library/CatalogFilters.swift)、[跨库搜索](apple/Sources/MyMediaKit/Library/CatalogSearch.swift)、[查看详情和分季选集](apple/Sources/MyMediaKit/Library/ClipInfo.swift)，可播放、继续观看或从头播放。可[按日期查看观看历史](apple/Sources/MyMediaKit/Library/HistoryView.swift)。局域网设备需要能访问服务器的地址，手机上的 127.0.0.1 指向手机自身。当前服务没有用户认证，只在可信网络使用。
+- 在 Apple 客户端的“连接与扫描”中检测服务地址。从首页选择媒体库、[设置海报墙](apple/Sources/MyMediaKit/Library/PosterSettings.swift)、[保存筛选为智能列表](apple/Sources/MyMediaKit/Library/CatalogFilters.swift)、[跨库搜索](apple/Sources/MyMediaKit/Library/CatalogSearch.swift)、[查看详情和分季选集](apple/Sources/MyMediaKit/Library/ClipInfo.swift)，可播放、继续观看或从头播放。局域网设备需要能访问服务器的地址，手机上的 127.0.0.1 指向手机自身。当前服务没有用户认证，只在可信网络使用。
 - Mac 的单库页面可按片名拼音、评分、最近观看等排序，按国家或地区、语言、画质和音轨组合筛选。详见[筛选与排序说明](docs/M4进展.md#macos-单库排序和版本筛选)。
 - iPhone 和 Mac 通过 SwiftPM 引入 MPVKit 1.1.1，首次解析会下载二进制依赖。两端可在播放设置中选择“强制软件解码”，下次直放生效。要保留动态 HDR，请优先用自动模式。ISO 播放时可切换可用标题和角度。详见[播放器验证](docs/播放器验证.md)。
 - macOS 用 ⌘K 搜索，⌘1、⌘2、⌘3 分别打开首页、收藏和下载。可在 MyMedia 菜单检查更新，版本信息来自已连接的服务器。
 - Mac 无需安装 Homebrew 播放库。下载后可离线拖动预览。系统和软件解码均可使用画中画，软件解码在系统画中画不可用时提供置顶小窗。系统解码可校准单音轨延迟，多音轨校准可切换至软件解码。全屏刷新率匹配默认关闭，开启后仅在显示器有同分辨率兼容模式时切换。系统播放器优先尝试 H.264 或 HEVC，必要时换封装或仅将音轨转为 AAC。
 - MKV 缺失或无法使用 Cues 时，扫描器读取簇头和视频关键帧信息，将索引按文件版本写入派生缓存。首次入库可能较慢。清除缓存后需重建，原文件保持不变。
 - 在“播放设置 → 播放信息”中选择音轨、内嵌字幕或外挂字幕，并调整字幕延迟。在线和离线外挂均支持 UTF-8 的 SRT、VTT、ASS 和 SSA，使用 libmpv 时可在线或离线加载原样 ASS/SSA，在线和离线还支持 SUP、MKS、配对的 IDX/SUB 和外挂音轨。其他路径的外挂 ASS/SSA 显示文字。在线还可发起中文核实、匹配与翻译任务。影片同目录同名前缀的独立音轨可在播放时切换。AVPlayer 切换音轨时会重新取流并保持进度。内嵌 ASS/SSA 由服务端 FFmpeg 的 subtitles 滤镜使用 libass 渲染，按每秒 8 帧叠加透明图层，保留定位、描边、颜色和运动。容器内置 Noto CJK 字体。本地 FFmpeg 缺少该滤镜时回退到 WebVTT 文字。其他文字字幕按 WebVTT 展示。PGS 和 DVD 位图字幕按每秒两帧叠加，画中画不含应用内字幕层。
-- iPhone 从「我的」进入设置，Mac 使用侧栏底部齿轮或 ⌘,。在详情页点「更多 → 作品播放偏好」可单独设置倍速、音轨和字幕。片头片尾规则由 Web 管理端统一设置。详情页选集后点主按钮播放，播放中可切换上一集、下一集。
-- 拖动进度条预览，双击画面两侧跳转，长按临时加速（默认 2 倍）。播放设置支持逐帧、定时暂停、缓存和传输诊断。默认播放到 90% 标为已看，可在设置中修改。详情支持按单集、本季、之前各集或整部标记，删除观看记录会保留续播位置。
-- 进度按服务地址暂存在客户端，播放中约每 3 秒更新，暂停和退出播放页也会记录。断线后自动重试。已有会话在数据库重启期间仍能读取原片。服务进程重启后需重新打开影片。离开局域网前可[下载到本机](docs/M6进展.md)。
+- iPhone 从「我的」进入设置，Mac 使用侧栏底部齿轮或 ⌘,。在详情页点「更多 → 作品播放偏好」可单独设置倍速、音轨和字幕。片头片尾规则由 Web 管理端统一设置。详情页选集后点主按钮播放，播放中可切换上一集、下一集，也可按季直接选集。
+- 拖动进度条预览，双击画面两侧跳转，长按临时加速（默认 2 倍）。播放设置支持逐帧、定时退出、缓存和传输诊断。默认播放到 90% 标为已看，可在设置中修改。详情支持按单集、本季、之前各集或整部标记。
+- 进度按服务地址暂存在客户端，播放中约每 3 秒更新，暂停和退出播放页也会记录。断线后自动重试。已有会话在数据库重启期间仍能读取原片。普通视频持续卡顿时尝试重建会话并保留当前位置，重试耗尽后可手动重新连接。离开局域网前可[下载到本机](docs/M6进展.md)。
+
+### iPhone 播放、下载与系统功能
+
+- 底栏为首页、我的、搜索。从「我的 → 下载」管理本机副本。下载页可优先安排等待中的任务，存储管理按作品列出本机视频大小。清理前会确认，正在播放或下载的副本会保留。连播队列覆盖同一作品的全部本机分集。
+- 在「我的 → 设置 → 播放」选择看完后自动下载同季后续 1、2、3 或 5 集。默认关闭。看完自动移除本地副本是独立开关。iPhone 同时传输两项，视频分段由系统后台会话处理，准备附件和开始后续任务仍需应用获得运行时间。强制退出后重新打开应用可从已确认的连续位置继续。
+- 横屏双击两侧分别快退、快进，左右滑动定位，左侧上下滑动调暗或调亮画面，右侧调音量。支持 MPV 画中画。「播放设置 → 播放诊断」显示播放器、媒体码率、缓冲时长和丢帧。缺少采样数据时显示暂无数据。
+- 在「设置 → 播放 → 锁屏与灵动岛」管理实时活动和片名显示。展开播放活动可暂停或继续，下载活动可打开队列。系统需要允许实时活动。设备锁屏时仍按原规则暂停。
+- Siri 与快捷指令提供「继续观看」「搜索媒体库」「查看下载」。作品详情的「智能摘要与提问」仅将当前片名、简介和问题交给设备端 Apple 智能模型。模型不可用时可在本机按关键词查找原文。
+- 真机签名时给 MyMediaPhone 和 MyMediaLive 选择同一开发团队。应用图标使用 [Icon Composer](apple/AppIcon.icon) 的两层矢量播放键，分别渲染默认、深色、透明和着色外观。通过 App.xcconfig 的 MYMEDIA_BUNDLE_ID 配置主应用标识，扩展自动追加 .live。
 
 ## 自动入库与纠错
 

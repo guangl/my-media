@@ -108,6 +108,7 @@ private func offlineEpisode(_ number: Int) -> Clip {
     pending.queued = true
     try store.context.save()
     try await render(DownloadsView(client: client, store: store))
+    try await render(DownloadStorage(store: store, server: client.address))
     try await render(
       DownloadButton(client: client, clip: offlineEpisode(1), episodes: [], compact: true))
     current.alternateVersions = Data([1])

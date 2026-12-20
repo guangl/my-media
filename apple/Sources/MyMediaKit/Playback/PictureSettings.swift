@@ -13,9 +13,9 @@ struct VideoSurface: View {
         InlinePlayer(model: player, standardRange: standardRange).id(revision).allowsHitTesting(
           false)
       }
-      #if os(macOS)
-        if player.mpv != nil { SoftwarePipSurface(model: player).allowsHitTesting(false) }
-      #endif
+      if player.mpv != nil {
+        SoftwarePipSurface(model: player).id(revision).allowsHitTesting(false)
+      }
       if player.mpv != nil { PlaybackDisplayLink(model: player).allowsHitTesting(false) }
       if let image = player.image {
         Image(decorative: image, scale: 1)

@@ -36,6 +36,7 @@ final class OfflineCopy {
   var tag = ""
   var size: Int64 = 0
   var received: Int64 = 0
+  var priority = 0.0
   var queued = false
   var problem = ""
   var metadata = Data()
@@ -78,7 +79,17 @@ final class DownloadStore {
   let context: ModelContext
   private let chunk: Int64
   private var waiting = Set<String>()
-  private var task: Task<Void, Never>?
+  private var transfers: [UUID: Task<Void, Never>] = [:]
+  var completedRanges: [UUID: [Int64: Int64]] = [:]
+  private var speeds: [UUID: Double] = [:]
+  func running(_ row: OfflineCopy) -> Bool { active == row.key || transfers[row.key] != nil }
+  func speed(_ row: OfflineCopy) -> Double { speeds[row.key] ?? bytesPerSecond }
+  func prioritize(_ row: OfflineCopy) {
+    guard row.queued, !running(row) else { return }
+    row.priority = Date().timeIntervalSince1970
+    persist()
+    resumeQueue()
+  }
   var playing = [UUID: Int]()
   var active: UUID?
   var message = ""
@@ -107,7 +118,11 @@ final class DownloadStore {
     var request = FetchDescriptor<OfflineCopy>(
       predicate: #Predicate {
         $0.server == server && (search.isEmpty || $0.title.localizedStandardContains(search))
-      }, sortBy: [SortDescriptor(\.title), SortDescriptor(\.item)])
+      },
+      sortBy: [
+        SortDescriptor(\.priority, order: .reverse), SortDescriptor(\.title),
+        SortDescriptor(\.item),
+      ])
     request.fetchLimit = lookAhead ? 51 : 50
     request.fetchOffset = offset
     return try context.fetch(request)
@@ -133,7 +148,7 @@ final class DownloadStore {
   }
 
   func remove(_ row: OfflineCopy) throws {
-    guard active != row.key && playing[row.key] == nil else {
+    guard !running(row) && playing[row.key] == nil else {
       throw URLError(.resourceUnavailable)
     }
     let file = try row.file(in: directory)
@@ -141,6 +156,7 @@ final class DownloadStore {
       try FileManager.default.removeItem(at: file)
     }
     try removeCompanions(row)
+    completedRanges[row.key] = nil
     context.delete(row)
     try context.save()
     revision += 1
@@ -149,7 +165,11 @@ final class DownloadStore {
   func pause(_ row: OfflineCopy) {
     row.queued = false
     row.problem = ""
-    if row.key == active { task?.cancel() }
+    transfers[row.key]?.cancel()
+    PhoneActions.shared.downloads(self)
+    #if os(iOS)
+      if self === Self.shared { BackgroundTransfer.shared.cancel(row.key) }
+    #endif
     persist()
     #if os(macOS)
       updateDock()
@@ -225,7 +245,7 @@ final class DownloadStore {
   }
 
   #if os(macOS)
-    private func updateDock(_ row: OfflineCopy? = nil) {
+    func updateDock(_ row: OfflineCopy? = nil) {
       guard self === Self.shared, let app = NSApp else { return }
       let dock = app.dockTile
       if let row {
@@ -250,24 +270,44 @@ final class DownloadStore {
   #endif
 
   func resumeQueue() {
+    #if os(iOS)
+      defer { PhoneActions.shared.downloads(self) }
+    #endif
     #if os(macOS)
       updateDock()
     #endif
-    guard active == nil else { return }
+    #if os(iOS)
+      if self === Self.shared && !BackgroundTransfer.shared.ready { return }
+      let capacity = 2
+    #else
+      let capacity = 1
+    #endif
+    guard transfers.count < capacity else { return }
     let blocked = Array(waiting)
     var request = FetchDescriptor<OfflineCopy>(
       predicate: #Predicate { $0.queued == true && !blocked.contains($0.server) },
-      sortBy: [SortDescriptor(\.title), SortDescriptor(\.item)])
-    request.fetchLimit = 1
-    guard let row = try? context.fetch(request).first else { return }
+      sortBy: [
+        SortDescriptor(\.priority, order: .reverse), SortDescriptor(\.title),
+        SortDescriptor(\.item),
+      ])
+    request.fetchLimit = capacity
+    guard let pending = try? context.fetch(request) else { return }
+    for row in pending where !running(row) && transfers.count < capacity {
+      launch(row)
+    }
+  }
+
+  private func launch(_ row: OfflineCopy) {
     row.problem = ""
-    active = row.key
-    bytesPerSecond = 0
-    task = Task {
+    if active == nil { active = row.key }
+    speeds[row.key] = 0
+    transfers[row.key] = Task {
       var retry = false
       defer {
-        active = nil
-        task = nil
+        transfers[row.key] = nil
+        speeds[row.key] = nil
+        active = transfers.keys.first
+        if !retry { row.priority = 0 }
         if !Task.isCancelled { row.queued = retry }
         persist()
         resumeQueue()
@@ -328,45 +368,62 @@ final class DownloadStore {
     }
     if let free = available, free < size - row.received { throw URLError(.cannotWriteToFile) }
     try await companions(row, info: info, url: url)
-    try await writeChunks(row, file: file, url: url, limit: limit)
+    try await writeChunks(row, url: url, limit: limit)
   }
 
-  private func writeChunks(_ row: OfflineCopy, file: URL, url: URL, limit: Int) async throws {
+  private func writeChunks(_ row: OfflineCopy, url: URL, limit: Int) async throws {
     let size = row.size
+    completedRanges[row.key] = nil
+    defer { completedRanges[row.key] = nil }
     let tag = row.tag
-    let handle = try FileHandle(forWritingTo: file)
-    defer { try? handle.close() }
-    try handle.truncate(atOffset: UInt64(row.received))
-    try handle.seekToEnd()
+    #if os(iOS)
+      let background = self === Self.shared
+      let block = background ? max(Int64(32 << 20), size / 120) : chunk
+    #else
+      let block = chunk
+    #endif
     let began = Date()
     let initial = row.received
     var remaining = limit
     while row.received < size && remaining > 0 {
       try Task.checkCancellation()
-      let end = row.received + min(size - row.received, chunk) - 1
-      var part = URLRequest(url: url)
-      part.setValue(tag, forHTTPHeaderField: "If-Match")
-      part.setValue("bytes=\(row.received)-\(end)", forHTTPHeaderField: "Range")
-      let (bytes, reply) = try await URLSession.shared.data(for: part)
-      let http = try Self.checkedResponse(reply, status: 206)
-      guard http.value(forHTTPHeaderField: "ETag") == tag,
-        http.value(forHTTPHeaderField: "Content-Range") == "bytes \(row.received)-\(end)/\(size)",
-        bytes.count == end - row.received + 1
-      else { throw URLError(.badServerResponse) }
-      try Task.checkCancellation()
-      try handle.write(contentsOf: bytes)
-      try handle.synchronize()
-      row.received = end + 1
-      #if os(macOS)
-        updateDock(row)
+      #if os(iOS)
+        if background {
+          let parts = Self.ranges(
+            url: url, tag: tag, start: row.received, size: size, block: block,
+            limit: min(128, remaining))
+          let key = row.key
+          try await withThrowingTaskGroup(of: Void.self) { group in
+            for request in parts {
+              group.addTask { try await BackgroundTransfer.shared.fetch(request, key: key) }
+            }
+            for try await _ in group {
+              speeds[key] =
+                Double(row.received - initial) / max(0.001, Date().timeIntervalSince(began))
+            }
+          }
+          remaining -= parts.count
+          continue
+        }
       #endif
-      // Persist the final offset and queue completion in one transaction.
-      if row.ready { row.queued = false }
-      try context.save()
+      let parts = Self.ranges(
+        url: url, tag: tag, start: row.received, size: size, block: block, limit: 1)
+      guard let part = parts.first else { throw URLError(.badURL) }
+      try await foregroundPart(part, row: row)
       bytesPerSecond = Double(row.received - initial) / max(0.001, Date().timeIntervalSince(began))
-
+      speeds[row.key] = bytesPerSecond
       remaining -= 1
     }
   }
 
+  private func foregroundPart(_ part: URLRequest, row: OfflineCopy) async throws {
+    let (bytes, reply) = try await URLSession.shared.data(for: part)
+    try Task.checkCancellation()
+    _ = try Self.checkedResponse(reply, status: 206)
+    guard
+      part.value(forHTTPHeaderField: "Range")
+        == "bytes=\(row.received)-\(row.received + Int64(bytes.count) - 1)"
+    else { throw URLError(.badServerResponse) }
+    try commitRange(row, bytes: bytes, response: reply)
+  }
 }

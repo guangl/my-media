@@ -197,6 +197,11 @@ import Testing
     try await render(screen.shortcutEditor)
     try await render(ZStack { screen.phoneControls }.frame(width: 844, height: 390))
     try await render(screen.phonePanel(info))
+    second.season = "2"
+    second.progress.position = 30
+    try await render(
+      PlaybackQueueView(client: client, rows: [first, second], current: second.id) { _ in })
+    try await render(Form { PlaybackDiagnostics(player: model) })
     model.info = nil
     model.close()
   }
@@ -287,4 +292,54 @@ import Testing
   #expect(PlayerModel.mediaRate(video: 0, audio: 128_000) == 0)
   #expect(PlayerModel.mediaRate(video: 4_000_000, audio: .nan) == 4_000_000)
   #expect(PlayerModel.mediaRate(video: 4_000_000, audio: 128_000) == 4_128_000)
+}
+
+@Test @MainActor func liveActivityStopsOnlyForItsOwnPlayerAndIgnoresReviews() {
+  let actions = PhoneActions()
+  let client = PlaybackClient(address: "file:///offline")
+  let model = PlayerModel(client: client, downloads: nil)
+  var clip = Clip()
+  clip.title = "第 3 集"
+  var info = SessionInfo()
+  info.duration = 100
+  model.info = info
+  model.ready = true
+  model.current = 25
+  var changes = [PhoneActions.Status?]()
+  actions.publish = { download, state in
+    #expect(!download)
+    changes.append(state)
+  }
+  model.reviewAt = 0
+  actions.playback(model, clip: clip)
+  #expect(changes.isEmpty)
+  model.reviewAt = nil
+  actions.playback(model, clip: clip)
+  #expect(changes.count == 1)
+  #expect(changes.first??.progress == 0.25)
+  actions.stop(PlayerModel(client: client, downloads: nil))
+  #expect(changes.count == 1)
+  model.ready = false
+  actions.togglePlayback()
+  #expect(!model.paused)
+  actions.stop(model)
+  #expect(changes.count == 2 && changes[1] == nil)
+  actions.open(.search("星空"))
+  #expect(actions.destination?.id == "search:星空")
+  #expect(PhoneActions.Status("a", detail: "", position: 60, total: 12).progress == 1)
+  #expect(PhoneActions.Status("a", detail: "", position: .nan, total: 0).progress == 0)
+  model.info = nil
+  model.close()
+}
+
+@Test func mediaSummaryBoundsLocalPromptAndIncludesOnlySelectedText() {
+  #expect(MediaIntelligence.excerpt("  简介  ", keyword: "") == "简介")
+  #expect(MediaIntelligence.excerpt("导演 Alice", keyword: "alice") == "导演 Alice")
+  #expect(MediaIntelligence.excerpt("片名", keyword: "地点").contains("没有找到"))
+  let prompt = MediaIntelligence.prompt(
+    title: "名称", synopsis: String(repeating: "故", count: 2000) + "尾部", question: "  ")
+  #expect(!prompt.contains("尾部"))
+  #expect(prompt.contains("避免透露结局"))
+  #expect(
+    MediaIntelligence.prompt(title: "名称", synopsis: "地点", question: "  发生在哪？ ").contains("发生在哪？"))
 }

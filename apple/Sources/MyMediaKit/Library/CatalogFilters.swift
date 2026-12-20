@@ -32,12 +32,6 @@ struct CatalogRules: Codable, Hashable {
     }
   }
 
-  var libraryWallRules: Self {
-    var rules = self
-    rules.order = "added_desc"
-    return rules
-  }
-
   var ascending: Bool {
     get { order.hasSuffix("_asc") }
     set {
@@ -94,42 +88,38 @@ struct LibraryLists: Codable, Equatable {
   }
 }
 
-#if os(macOS)
-  enum FilterPanel: Hashable {
-    case viewing, tracks, metadata
+enum FilterPanel: Hashable {
+  case viewing, tracks, metadata
 
-    init(_ rules: CatalogRules) {
-      let keys = Set(rules.values.keys)
-      if !rules.valid {
-        self = .metadata
-      } else if !keys.isDisjoint(with: [
-        "resolution", "versions", "hdr", "mandarin", "sidecar", "video", "audio",
-      ]) {
-        self = .tracks
-      } else if keys.isSubset(of: ["watch", "favorite", "status", "provider", "gaps", "chinese"]) {
-        self = .viewing
-      } else {
-        self = .metadata
-      }
+  init(_ rules: CatalogRules) {
+    let keys = Set(rules.values.keys)
+    if !rules.valid {
+      self = .metadata
+    } else if !keys.isDisjoint(with: [
+      "resolution", "versions", "hdr", "mandarin", "sidecar", "video", "audio",
+    ]) {
+      self = .tracks
+    } else if keys.isSubset(of: ["watch", "favorite", "status", "provider", "gaps", "chinese"]) {
+      self = .viewing
+    } else {
+      self = .metadata
     }
   }
-#endif
+}
 
 struct CatalogFilters: View {
   @Binding var lists: LibraryLists
+  let searching: Bool
   @Environment(\.dismiss) private var dismiss
   @State private var draft: CatalogRules
   @State private var name = ""
-  #if os(macOS)
-    @State private var panel: FilterPanel
-  #endif
+  @State private var panel: FilterPanel
 
-  init(lists: Binding<LibraryLists>) {
+  init(lists: Binding<LibraryLists>, searching: Bool = false) {
+    self.searching = searching
     _lists = lists
     _draft = State(initialValue: lists.wrappedValue.current)
-    #if os(macOS)
-      _panel = State(initialValue: FilterPanel(lists.wrappedValue.current))
-    #endif
+    _panel = State(initialValue: FilterPanel(lists.wrappedValue.current))
   }
 
   var body: some View {
@@ -150,37 +140,29 @@ struct CatalogFilters: View {
             }
           }
         }
-        #if os(macOS)
-          Picker("条件分组", selection: $panel) {
-            Text("排序与观看").tag(FilterPanel.viewing)
-            Text("版本与音视频").tag(FilterPanel.tracks)
-            Text("作品资料").tag(FilterPanel.metadata)
-          }.pickerStyle(.segmented).labelsHidden()
-          switch panel {
-          case .viewing: viewing
-          case .tracks: tracks
-          case .metadata: metadata
+        Picker("条件分组", selection: $panel) {
+          Text(searching ? "观看" : "排序与观看").tag(FilterPanel.viewing)
+          Text("版本与音视频").tag(FilterPanel.tracks)
+          Text("作品资料").tag(FilterPanel.metadata)
+        }.pickerStyle(.segmented).labelsHidden()
+        switch panel {
+        case .viewing: viewing
+        case .tracks: tracks
+        case .metadata: metadata
+        }
+        if !draft.valid && panel != .metadata {
+          Text("请检查作品资料中的评分和年份，或缩短输入内容。").foregroundStyle(.red)
+        }
+        if !searching {
+          Section("保存当前条件为智能列表") {
+            TextField("列表名称（可选）", text: $name)
+            Text("只保存本库的筛选条件。每次打开时重新查询，搜索词不会保存。")
+              .font(.caption)
+            if lists.saved[title] != nil { Text("名称已存在，请换一个名称。") }
           }
-          if !draft.valid && panel != .metadata {
-            Text("请检查作品资料中的评分和年份，或缩短输入内容。").foregroundStyle(.red)
-          }
-        #else
-          viewing
-          tracks
-          metadata
-        #endif
-        Section("保存当前条件为智能列表") {
-          TextField("列表名称（可选）", text: $name)
-          Text("只保存本库的筛选条件。每次打开时重新查询，搜索词不会保存。")
-            .font(.caption)
-          if lists.saved[title] != nil { Text("名称已存在，请换一个名称。") }
         }
       }.formStyle(.grouped)
-        #if os(macOS)
-          .navigationTitle("筛选与排序")
-        #else
-          .navigationTitle("筛选")
-        #endif
+        .navigationTitle(searching ? "筛选搜索结果" : "筛选与排序")
         .toolbar {
           ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
           ToolbarItem(placement: .confirmationAction) {
@@ -200,7 +182,7 @@ struct CatalogFilters: View {
   private var viewing: some View {
     Section {
       Button("重置全部条件") { draft = CatalogRules() }
-      #if os(macOS)
+      if !searching {
         Picker("排序", selection: $draft.sortField) {
           Text("默认 / 搜索相关度").tag("")
           ForEach(CatalogRules.fields, id: \.0) { option in
@@ -214,7 +196,7 @@ struct CatalogFilters: View {
             Text("降序").tag(false)
           }.pickerStyle(.segmented)
         }
-      #endif
+      }
       Picker("作品收藏", selection: $draft["favorite"]) {
         Text("全部").tag("")
         Text("已收藏").tag("yes")
@@ -285,10 +267,8 @@ struct CatalogFilters: View {
       TextField("年份，如 2025", text: $draft["year"])
       TextField("年代，如 2020", text: $draft["decade"])
       if !draft.valid { Text("请检查评分范围、四位年份、年代和输入长度。").foregroundStyle(.red) }
-      #if os(macOS)
-        TextField("国家或地区", text: $draft["country"])
-        TextField("原始语言，如 zh", text: $draft["language"])
-      #endif
+      TextField("国家或地区", text: $draft["country"])
+      TextField("原始语言，如 zh", text: $draft["language"])
       TextField("类型", text: $draft["genres"])
       TextField("标签", text: $draft["tags"])
       TextField("发行公司", text: $draft["distributors"])

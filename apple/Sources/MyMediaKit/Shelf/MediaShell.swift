@@ -19,39 +19,37 @@ enum MediaRoute: Hashable {
   }
 }
 
-#if os(macOS)
-  @MainActor final class CatalogLocations {
-    struct Location {
-      let y: CGFloat
-      let batches: Int
-    }
-    private var storage: [CatalogQuery: Location] = [:]
-    func save(_ query: CatalogQuery, y: CGFloat, batches: Int) {
-      guard query.search.isEmpty, query.rules.order != "random", y.isFinite else { return }
-      if y <= 0 {
-        storage.removeValue(forKey: query)
-        return
-      }
-      if storage.count >= 32, storage[query] == nil, let key = storage.keys.first {
-        storage.removeValue(forKey: key)
-      }
-      storage[query] = Location(y: y, batches: batches)
-    }
-    func read(_ query: CatalogQuery) -> Location? { storage[query] }
+@MainActor final class CatalogLocations {
+  struct Location {
+    let y: CGFloat
+    let batches: Int
+    let byTitle: Bool
   }
-  extension EnvironmentValues {
-    @Entry var catalogLocations: CatalogLocations?
+  private var storage: [CatalogQuery: Location] = [:]
+  func save(_ query: CatalogQuery, y: CGFloat, batches: Int, byTitle: Bool = false) {
+    guard query.search.isEmpty, query.rules.order != "random", y.isFinite else { return }
+    if y <= 0 && !byTitle {
+      storage.removeValue(forKey: query)
+      return
+    }
+    if storage.count >= 32, storage[query] == nil, let key = storage.keys.first {
+      storage.removeValue(forKey: key)
+    }
+    storage[query] = Location(y: max(0, y), batches: batches, byTitle: byTitle)
   }
-#endif
+  func read(_ query: CatalogQuery) -> Location? { storage[query] }
+}
+extension EnvironmentValues {
+  @Entry var catalogLocations: CatalogLocations?
+}
 
 public struct MediaShell: View {
-  #if os(macOS)
-    @State private var locations = CatalogLocations()
-  #endif
+  @State private var locations = CatalogLocations()
   let client: PlaybackClient
   private var store: ShelfStore { ShelfStore.shared(client) }
   @State private var route: MediaRoute = .home
   @State private var navigationID = UUID()
+  @AppStorage("indexSpotlight") private var indexSpotlight = true
   @State private var playing = false
   @State private var narrowWindow = false
   @State private var narrowColumns: NavigationSplitViewVisibility = .detailOnly
@@ -158,7 +156,7 @@ public struct MediaShell: View {
             \.homeWindowHeight,
             window.size.height + window.safeAreaInsets.top + window.safeAreaInsets.bottom
           )
-        }
+        }.environment(\.catalogLocations, locations)
       #endif
     }
     #if os(macOS)
@@ -179,6 +177,12 @@ public struct MediaShell: View {
       )
     #else
       .preferredColorScheme(appearance.scheme)
+      .task(id: indexSpotlight) {
+        await LibraryMirror.shared?.updateSpotlight(client.address, enabled: indexSpotlight)
+      }
+      .sheet(item: Bindable(PhoneActions.shared).destination) { target in
+        PhoneDestination(client: client, target: target)
+      }
     #endif
     .tint(theme.settings.accent ?? Cinema.tint(appearance.scheme ?? scheme))
     .environment(\.themeStore, theme)

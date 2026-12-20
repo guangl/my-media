@@ -26,6 +26,18 @@ import SwiftUI
 #if os(iOS)
 
   @MainActor public final class PlaybackAppDelegate: NSObject, UIApplicationDelegate {
+    public func application(
+      _ application: UIApplication,
+      handleEventsForBackgroundURLSession identifier: String,
+      completionHandler: @escaping () -> Void
+    ) {
+      guard identifier == BackgroundTransfer.identifier else {
+        completionHandler()
+        return
+      }
+      BackgroundTransfer.shared.restore(completion: completionHandler)
+    }
+
     fileprivate static let playing = NSHashTable<UIWindowScene>.weakObjects()
 
     public func application(

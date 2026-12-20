@@ -84,6 +84,11 @@ struct ViewingSettings: View {
   @AppStorage("autoNext") private var autoNext = true
   @AppStorage("defaultRate") private var rate = 1.0
   @AppStorage("holdRate") private var hold = 2.0
+  @AppStorage("rewindSeconds") private var rewind: Int?
+  @AppStorage("indexSpotlight") private var indexSpotlight = true
+  @AppStorage("liveActivities") private var live = true
+  @AppStorage("hideLiveTitles") private var hideTitles = false
+  @AppStorage("smartDownloadCount") private var ahead = 0
   @AppStorage("skipSeconds") private var seek = 10
   @AppStorage("videoFill") private var fill = false
   @AppStorage("startFullscreen") private var fullscreen = false
@@ -195,6 +200,11 @@ struct ViewingSettings: View {
       List {
         Section("观看") {
           NavigationLink {
+            Form { controls }.navigationTitle("手势与控制")
+          } label: {
+            row("手势与控制", "hand.tap", "快退 \(rewind ?? seek) 秒 · 快进 \(seek) 秒")
+          }
+          NavigationLink {
             Form { playback }.navigationTitle("播放")
           } label: {
             row("播放", "play.circle", rate.formatted() + "× · " + (autoNext ? "自动连播" : "播完停止"))
@@ -206,6 +216,7 @@ struct ViewingSettings: View {
           }
         }
         Section("浏览") {
+          Toggle("在 Spotlight 中搜索片库", isOn: $indexSpotlight)
           themeButton
         }
         Section("设备") { devices }
@@ -289,12 +300,32 @@ extension ViewingSettings {
   }
 
   @ViewBuilder private var playback: some View {
+    #if os(iOS)
+      Section("锁屏与灵动岛") {
+        Toggle("播放和下载实时活动", isOn: $live)
+        Toggle("隐藏片名", isOn: $hideTitles).disabled(!live)
+      }
+    #endif
+    #if os(iOS)
+      Section {
+        SkipModePicker(title: "片头", key: "op")
+        SkipModePicker(title: "片尾", key: "ed")
+      } header: {
+        Text("跳过片段")
+      } footer: {
+        Text("从下次播放生效。仅自动跳过服务器确认安全的片段，其余可手动跳过。")
+      }
+    #endif
     Section("观看进度") {
       SettingAmount("续播回退", $back, 0...120, "秒", [0, 5, 10, 15, 30])
       Toggle("自动播放下一集", isOn: $autoNext)
       SettingAmount("标记为已看", $percent, 50...100, "%", [75, 80, 90, 95, 100])
     }
     Section {
+      Picker("看完后自动下载", selection: $ahead) {
+        Text("关闭").tag(0)
+        ForEach([1, 2, 3, 5], id: \.self) { Text("后续 \($0) 集").tag($0) }
+      }
       Toggle("看完后自动移除本地副本", isOn: $automaticRemoval)
     } header: {
       Text("下载")
@@ -324,12 +355,26 @@ extension ViewingSettings {
 
   @ViewBuilder private var controls: some View {
     Section {
-      SettingAmount("快进与快退", $seek, 1...120, "秒", [5, 10, 15, 30, 60])
+      #if os(iOS)
+        SettingAmount(
+          "快退", Binding(get: { rewind ?? seek }, set: { rewind = $0 }), 1...120, "秒",
+          [5, 10, 15, 30, 60])
+        SettingAmount(
+          "快进",
+          Binding(
+            get: { seek },
+            set: {
+              rewind = rewind ?? seek
+              seek = $0
+            }), 1...120, "秒", [5, 10, 15, 30, 60])
+      #else
+        SettingAmount("快进与快退", $seek, 1...120, "秒", [5, 10, 15, 30, 60])
+      #endif
       ratePicker("长按倍速", $hold)
     } header: {
       Text("播放操作")
     } footer: {
-      Text("双击画面左侧快退，右侧快进。播放按钮和快捷键也使用这一时长。")
+      Text("双击画面左侧快退，右侧快进。")
     }
     #if os(macOS)
       ShortcutSettings().fields
@@ -399,3 +444,23 @@ struct SettingAmount: View {
     }
   }
 }
+
+#if os(iOS)
+  private struct SkipModePicker: View {
+    let title: String
+    @AppStorage private var mode: String
+    init(title: String, key: String) {
+      self.title = title
+      _mode = AppStorage(wrappedValue: "server", "skipMode." + key)
+    }
+    var body: some View {
+      Picker(title, selection: $mode) {
+        Text("跟随媒体库").tag("server")
+        Text("关闭").tag("off")
+        Text("手动跳过").tag("manual")
+        Text("自动跳过").tag("auto")
+        Text("首集保留").tag("first")
+      }
+    }
+  }
+#endif

@@ -236,6 +236,9 @@ extension ClipDetail {
           #else
             phoneActions
             DetailSynopsis(text: item.summary).font(.subheadline).id(item.id)
+            if !item.summary.isEmpty {
+              IntelligencePanel(title: item.display, synopsis: item.summary).id(item.id)
+            }
             if !item.detailScores.isEmpty {
               ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 20) {

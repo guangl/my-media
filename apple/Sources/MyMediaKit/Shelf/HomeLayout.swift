@@ -131,15 +131,6 @@ struct HomeLayout: View {
             Text("点“排序”后拖动栏目。没有内容的栏目会自动隐藏。")
           }
           Section {
-            NavigationLink("栏目选项") {
-              List {
-                ForEach($rows) { $row in
-                  DisclosureGroup(row.title.isEmpty ? row.id.rawValue : row.title) {
-                    options($row)
-                  }
-                }
-              }.navigationTitle("栏目选项")
-            }
             Button("恢复默认") { rows = HomeRow.standard }
           }
         }
@@ -231,15 +222,4 @@ struct HomeLayout: View {
   #if os(macOS)
     @State private var configuring: HomeSection? = .continuing
   #endif
-
-  @ViewBuilder private func options(_ binding: Binding<HomeRow>) -> some View {
-    let row = binding.wrappedValue
-    TextField("名称", text: binding.title)
-    if row.hasLimit {
-      Stepper("显示 \(row.limit) 项", value: binding.limit, in: 1...50)
-    }
-    if [.continuing, .next, .recent, .today].contains(row.id) {
-      Toggle("网格布局", isOn: binding.grid)
-    }
-  }
 }

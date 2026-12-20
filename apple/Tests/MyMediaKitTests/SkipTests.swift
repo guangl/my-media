@@ -258,3 +258,23 @@ private func skipReport() throws -> EpisodeSkips {
   #expect(model.playbackTarget(ready: true, done: false) == nil)
   #expect(model.skips.automaticTarget(at: 81) == 100)
 }
+
+@Test func openingAndEndingOverridesRespectUnsafeSegments() throws {
+  let name = UUID().uuidString
+  let defaults = try #require(UserDefaults(suiteName: name))
+  defer { defaults.removePersistentDomain(forName: name) }
+  let plan = try skipReport()
+  #expect(plan.configured(episode: "1", defaults: defaults).active(at: 11)?.action == "auto")
+  defaults.set("first", forKey: "skipMode.op")
+  defaults.set("manual", forKey: "skipMode.ed")
+  let first = plan.configured(episode: "01", defaults: defaults)
+  #expect(first.active(at: 11) == nil)
+  #expect(first.active(at: 85)?.action == "manual")
+  #expect(plan.configured(episode: "2", defaults: defaults).active(at: 11)?.action == "auto")
+  defaults.set("auto", forKey: "skipMode.ed")
+  defaults.set("off", forKey: "skipMode.op")
+  let guarded = first.configured(episode: "2", defaults: defaults)
+  #expect(guarded.active(at: 11) == nil)
+  #expect(guarded.active(at: 85)?.action == "manual")
+  #expect(guarded.active(at: 5)?.action == "manual")
+}

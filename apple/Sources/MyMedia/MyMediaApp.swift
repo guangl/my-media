@@ -1,6 +1,10 @@
 import MyMediaKit
 import SwiftUI
 
+#if os(iOS)
+  import CoreSpotlight
+#endif
+
 #if os(macOS)
   import AppKit
 
@@ -25,6 +29,10 @@ import SwiftUI
 
 @main struct MyMediaApp: App {
   #if os(iOS)
+    @State private var activities = ActivityPresenter()
+    @Environment(\.scenePhase) private var phase
+    @AppStorage("liveActivities") private var live = true
+    @AppStorage("hideLiveTitles") private var hideTitles = false
     @UIApplicationDelegateAdaptor(PlaybackAppDelegate.self) private var appDelegate
   #else
     @NSApplicationDelegateAdaptor(MacAppDelegate.self) private var appDelegate
@@ -53,6 +61,26 @@ import SwiftUI
       }
       #if os(macOS)
         .focusEffectDisabled()
+      #else
+        .onAppear { activities.start() }
+        .onChange(of: phase) { if phase == .active { activities.activate() } }
+        .onChange(of: live) { activities.activate() }
+        .onChange(of: hideTitles) { activities.activate() }
+        .onContinueUserActivity(CSSearchableItemActionType) { activity in
+          if let id = activity.userInfo?[CSSearchableItemActivityIdentifier] as? String,
+            UUID(uuidString: id) != nil
+          {
+            PhoneActions.shared.open(.item(id))
+          }
+        }
+        .onOpenURL { url in
+          if url.scheme == "mymedia", url.host == "search" {
+            PhoneActions.shared.open(.search(""))
+          }
+          if url.scheme == "mymedia", url.host == "downloads" {
+            PhoneActions.shared.open(.downloads)
+          }
+        }
       #endif
     }
     #if os(macOS)

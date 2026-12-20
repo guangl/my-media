@@ -20,12 +20,13 @@ final class PlayerModel {
   var renderPixels: CGSize = .zero
   #if os(macOS)
     @ObservationIgnored var miniWindow: NSPanel?
-    @ObservationIgnored var syncTask: Task<Void, Never>?
-    @ObservationIgnored var syncSource: AVURLAsset?
-    var syncProblem = false
-    var pipCaption = ""
-    @ObservationIgnored weak var softwarePip: SoftwarePip?
   #endif
+  @ObservationIgnored var syncTask: Task<Void, Never>?
+  @ObservationIgnored var syncSource: AVURLAsset?
+  var syncProblem = false
+  var pipCaption = ""
+  @ObservationIgnored weak var softwarePip: SoftwarePip?
+  var nativeDrops: Int?
   var floating: AVPictureInPictureController?
   var scanDirection = 0
   var engine = "apple"
@@ -54,9 +55,7 @@ final class PlayerModel {
   var audioDelay = 0 {
     didSet {
       adjustDelay("audio-delay", milliseconds: audioDelay)
-      #if os(macOS)
-        if audioDelay != oldValue, engine == "apple" { alignNativeAudio() }
-      #endif
+      if audioDelay != oldValue, engine == "apple" { alignNativeAudio() }
     }
   }
   var waiting = false
@@ -65,6 +64,7 @@ final class PlayerModel {
   var pending = false
   var ended = false
   private(set) var clipID = ""
+  private var smartCandidate: Clip?
   var pendingSeek = PendingSeek()
   var primingSeek: Bool { pendingSeek.priming }
   var audioTask: Task<Void, Never>?
@@ -100,6 +100,7 @@ final class PlayerModel {
     paused = preload
     discAngle = 0
     clipID = clip.id
+    smartCandidate = clip
     let preferences = TrackPreferences(clip, server: client.address)
     trackPreferences = preferences
     skips = SkipState()
@@ -117,7 +118,8 @@ final class PlayerModel {
         store: downloads, client: client, clip: clip, native: engine == "apple")
       {
         offline = local
-        skips.plan = local.copy.offlineSkips(duration: local.session.duration)
+        skips.plan = local.copy.offlineSkips(duration: local.session.duration)?.configured(
+          episode: clip.episode)
         let result = preferences.apply(
           to: local.session, offline: true, native: engine == "apple",
           forcedAudio: Int(local.session.audio).map {
@@ -207,11 +209,9 @@ extension PlayerModel {
       captionGeneration += 1
       return
     }
-    #if os(macOS)
-      syncTask?.cancel()
-      syncSource = nil
-      syncProblem = false
-    #endif
+    syncTask?.cancel()
+    syncSource = nil
+    syncProblem = false
     let item = AVPlayerItem(url: url)
     item.appliesPerFrameHDRDisplayMetadata = true
     item.audioTimePitchAlgorithm = .spectral
@@ -224,9 +224,7 @@ extension PlayerModel {
     }
     native.isMuted = audio == "no" || native.isMuted
     native.rate = effectiveRate
-    #if os(macOS)
-      if audioDelay != 0 { alignNativeAudio() }
-    #endif
+    if audioDelay != 0 { alignNativeAudio() }
   }
 
   func pause(_ value: Bool) {
@@ -279,6 +277,10 @@ extension PlayerModel {
     if importedCaptions == nil { req.subtitle = subtitle }
     let percent = UserDefaults.standard.integer(forKey: "completePercent")
     req.watched = ended || current / info.duration * 100 >= Double(percent == 0 ? 90 : percent)
+    if req.watched, let candidate = smartCandidate {
+      smartCandidate = nil
+      downloads?.scheduleNext(candidate, server: client.address)
+    }
     offline?.checkpoint(&req)
     ProgressJournal.shared.record(req, for: client.address)
     lastSample = ContinuousClock.now
@@ -291,9 +293,7 @@ extension PlayerModel {
   func close() {
     guard !finished else { return }
     finished = true
-    #if os(macOS)
-      syncTask?.cancel()
-    #endif
+    syncTask?.cancel()
     audioTask?.cancel()
     skipTask?.cancel()
     endPreload()
@@ -375,7 +375,7 @@ extension PlayerModel {
     guard let info else { return }
     let stalled = lastMotion.duration(to: now)
     waiting = !paused && stalled > .milliseconds(1500)
-    if waiting && stalled > .seconds(7),
+    if waiting && !switchingAudio && stalled > .seconds(7),
       lastRetry.map({ $0.duration(to: now) > .seconds(5) }) ?? true
     {
       guard retries.begin() else {
@@ -384,7 +384,13 @@ extension PlayerModel {
         pause(true)
         return
       }
+      let renew = lastRetry != nil && offline == nil && info.discTitle.isEmpty
       lastRetry = now
+      if renew {
+        // A NAS restart invalidates session URLs. Retain position and selected tracks.
+        switchOnlineAudio(audio)
+        return
+      }
       do { try load(info) } catch { self.error = error.localizedDescription }
     }
   }

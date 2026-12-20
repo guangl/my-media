@@ -8,19 +8,23 @@ struct CatalogQuery: Hashable {
   var allLibraries = false
   var group = ""
   var rules = CatalogRules()
+  var globalCriteria = false
 
   static func libraryWall(_ library: String, kind: String, rules: CatalogRules) -> Self {
-    let group = ["anime", "series"].contains(kind) ? "work" : ""
-    return Self(
-      library: library, search: "", filter: rules.state, group: group,
-      rules: rules.libraryWallRules)
+    var effective = rules
+    if effective.order.isEmpty { effective.order = "added_desc" }
+    return desktopLibrary(library, kind: kind, rules: effective)
   }
 
   static func desktopLibrary(_ library: String, kind: String, rules: CatalogRules) -> Self {
-    if ["anime", "series"].contains(kind), rules.order.isEmpty || rules.order == "added_desc" {
-      return libraryWall(library, kind: kind, rules: rules)
-    }
-    return Self(library: library, search: "", filter: rules.state, rules: rules)
+    var effective = rules
+    let grouped =
+      ["anime", "series"].contains(kind)
+      && (rules.order.isEmpty || rules.order == "added_desc")
+    if grouped { effective.order = "added_desc" }
+    return Self(
+      library: library, search: "", filter: rules.state,
+      group: grouped ? "work" : "", rules: effective)
   }
 
   // Custom sorts return individual episodes. Keep the first matching clip in sort order.
@@ -39,6 +43,8 @@ struct CatalogQuery: Hashable {
     request.searchGroup = group
     if !allLibraries {
       if group.isEmpty || (group == "work" && search.isEmpty) { request.sort = rules.order }
+    }
+    if !allLibraries || globalCriteria {
       request.criteria = rules.values.keys.sorted().map { key in
         var field = Mymedia_V1_FieldValue()
         field.key = key
@@ -207,5 +213,27 @@ func refreshSmartList(every interval: Duration = .seconds(30), update: () async 
     } catch {
       continue
     }
+  }
+}
+
+// Appending another page must not change the identity of an in-flight summary request.
+struct WallSummaryQueue {
+  private var attempted: Set<String> = []
+  private(set) var failed: Set<String> = []
+
+  var waitingForFirstBatch: Bool { attempted.isEmpty }
+
+  func pending(_ items: [Clip]) -> [String] {
+    Array(items.lazy.map(\.id).filter { !attempted.contains($0) }.prefix(50))
+  }
+
+  mutating func finish(_ ids: [String], success: Bool) {
+    attempted.formUnion(ids)
+    if !success { failed.formUnion(ids) }
+  }
+
+  mutating func retry() {
+    attempted.subtract(failed)
+    failed.removeAll()
   }
 }

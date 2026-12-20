@@ -155,6 +155,8 @@ extension PlayerScreen {
       model.pause(true)
       #if os(macOS)
         returnFromPlayer()
+      #else
+        dismiss()
       #endif
     }
   }
@@ -189,7 +191,7 @@ extension PlayerScreen {
       #if os(macOS)
         returnFromPlayer()
       #else
-        break
+        if repeatMode == "exit" { dismiss() }
       #endif
     }
   }
@@ -211,6 +213,8 @@ extension PlayerScreen {
     #if os(macOS)
       let keys = MediaKeys(model, skip: skip)
       defer { keys.stop() }
+    #else
+      defer { PhoneActions.shared.stop(model) }
     #endif
     var last = Date.distantPast
     while !Task.isCancelled {
@@ -231,6 +235,8 @@ extension PlayerScreen {
       if Date().timeIntervalSince(last) > 1 {
         #if os(macOS)
           keys.update(clip.display)
+        #else
+          PhoneActions.shared.playback(model, clip: clip)
         #endif
         model.prefetch(["next", "loop"].contains(repeatMode) ? neighbor(1) : nil)
         last = Date()

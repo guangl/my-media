@@ -13,11 +13,12 @@ struct CatalogBrowser: View {
   var sectionCount: String?
   var expanded = false
   var phoneSearch = false
+  @State private var refreshed = false
   @State private var previewFailed = false
   @State private var moreFailed = false
   @State private var nextRequest = ""
+  @Environment(\.catalogLocations) private var locations
   #if os(macOS)
-    @Environment(\.catalogLocations) private var locations
     @State private var position = ScrollPosition(idType: String.self)
     @State private var restored = false
   #endif
@@ -33,7 +34,7 @@ struct CatalogBrowser: View {
   }
   private var needsSummaries: Bool {
     if phoneSearch { return query.group != "episode" }
-    if expanded && query.group == "work" { return true }
+    if workWall { return true }
     return !query.allLibraries
       && (layout.fields.contains(.episodes) || (showsStatus && kind != "movie"))
   }
@@ -50,6 +51,8 @@ struct CatalogBrowser: View {
   @Environment(\.scenePhase) private var scenePhase
   @Environment(\.cinemaStyle) private var style
   @State var pages = CatalogPages()
+  @State private var summaryQueue = WallSummaryQueue()
+  private var workWall: Bool { expanded && ["anime", "series"].contains(kind) }
   @State private(set) var summaries: [String: WorkSummary] = [:]
   var layout = PosterLayout()
   @State private var failed = false
@@ -66,6 +69,7 @@ struct CatalogBrowser: View {
 
   var body: some View {
     let items = query.wallItems(pages.items, kind: kind)
+    let batch = workWall ? summaryQueue.pending(items) : []
     let wall = sets?.wall(items, merge: merged) ?? MovieSets.Wall(clips: items)
     Group {
       if expanded && !["music", "novel", "comic"].contains(kind) {
@@ -87,8 +91,15 @@ struct CatalogBrowser: View {
       let result = try? await client.movieSets(query.library)
       if !Task.isCancelled { sets = result }
     }
-    .task(id: needsSummaries ? pages.items.map(\.id) : []) {
-      guard needsSummaries && !pages.items.isEmpty else {
+    .task(id: batch.first) {
+      guard !batch.isEmpty else { return }
+      let result = try? await WorkSummary.read(client, library: query.library, ids: batch)
+      guard !Task.isCancelled else { return }
+      if let result { summaries.merge(result) { _, latest in latest } }
+      summaryQueue.finish(batch, success: result != nil)
+    }
+    .task(id: needsSummaries && !workWall ? pages.items.map(\.id) : []) {
+      guard !workWall && needsSummaries && !pages.items.isEmpty else {
         return
       }
       let targets = items.filter { !phoneSearch || !$0.episode.isEmpty }
@@ -163,20 +174,37 @@ struct CatalogBrowser: View {
     row.title = sectionName
     let items = wall.clips.map { clip in
       var item = clip
-      if query.group == "work" && !item.series.isEmpty { item.title = item.series }
+      if ["anime", "series"].contains(kind) && !item.series.isEmpty { item.title = item.series }
       return item
     }
     let retryAction: (() -> Void)? = (failed || moreFailed) ? { retryLibrary() } : nil
+    let indexed = query.rules.order == "added_desc"
+    let waiting =
+      workWall && (loading || !items.isEmpty) && summaries.isEmpty
+      && summaryQueue.waitingForFirstBatch
     let grid = ShelfPosterGrid(
       row: row, store: ShelfStore.shared(client), items: items,
       loading: loading || !pages.next.isEmpty, library: query.library,
       summaries: summaries, groups: wall.groups,
-      retry: retryAction
+      retry: retryAction, allowsIndex: indexed,
+      more: indexed || pages.next.isEmpty ? nil : { nextRequest = pages.next },
+      cursor: pages.next, query: query, batches: pages.batchCount, refreshed: refreshed
     )
-    return grid.toolbar { ToolbarItem(placement: .primaryAction) { HStack { controls } } }
+    return
+      grid
+      .opacity(waiting ? 0 : 1)
+      .allowsHitTesting(!waiting)
+      .overlay { if waiting { catalogPlaceholder.padding(.trailing, indexed ? 12 : 0) } }
+      .safeAreaInset(edge: .top) {
+        if !summaryQueue.failed.isEmpty {
+          Button("季集数和观看状态加载失败，重试") { summaryQueue.retry() }
+            .font(.footnote).padding(8).background(.regularMaterial, in: Capsule())
+        }
+      }
+      .toolbar { ToolbarItem(placement: .primaryAction) { HStack { controls } } }
       // Build the alphabetical index across the entire library, including later batches.
       .onChange(of: pages.next, initial: true) {
-        if !pages.next.isEmpty { nextRequest = pages.next }
+        if indexed && !pages.next.isEmpty { nextRequest = pages.next }
       }
   }
 
@@ -195,20 +223,12 @@ struct CatalogBrowser: View {
       MovieSetMenu(client: client, sets: sets, key: mergeKey, override: $mergeSets)
     }
     if let phoneRules {
-      Menu("筛选", systemImage: "slider.horizontal.3") {
-        Button("筛选与智能列表") { editFilters?() }
-        Picker("状态", selection: phoneRules.state) {
-          Text("全部状态").tag("")
-          if ["music", "novel", "comic"].contains(kind) {
-            Text("已索引").tag("indexed")
-          } else {
-            Text("已匹配").tag("ready")
-            Text("待核对").tag("review")
-          }
-          Text("暂不可用").tag("offline")
-          Text("缺失").tag("missing")
-          Text("异常").tag("error")
-        }
+      Button(
+        "筛选与排序",
+        systemImage: phoneRules.wrappedValue == CatalogRules()
+          ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill"
+      ) {
+        editFilters?()
       }.labelStyle(.iconOnly)
     }
   }
@@ -250,12 +270,14 @@ extension CatalogBrowser {
         Text("当前仅按原文匹配。可缩小搜索范围，或稍后再试拼音搜索。")
           .font(.caption).foregroundStyle(.secondary)
       }
-      if loading || failed, query.allLibraries, !query.search.isEmpty,
-        query.filter.isEmpty, query.group.isEmpty, let mirror = LibraryMirror.shared
+      if loading || failed, query.allLibraries || phoneSearch, !query.search.isEmpty,
+        query.filter.isEmpty, query.rules.values.isEmpty, query.group.isEmpty || phoneSearch,
+        let mirror = LibraryMirror.shared
       {
         MirrorResults(
           client: client, mirror: mirror, term: query.search,
-          reconnect: failed ? { retryLibrary() } : nil)
+          reconnect: failed ? { retryLibrary() } : nil,
+          library: query.allLibraries ? nil : query.library, group: query.group)
       } else if loading {
         catalogPlaceholder
       } else if failed {
@@ -266,7 +288,7 @@ extension CatalogBrowser {
       } else if pages.items.isEmpty {
         ContentUnavailableView(
           "暂无匹配条目", systemImage: "film.stack",
-          description: Text("请检查扫描结果，或更换搜索词和状态。"))
+          description: Text("请检查扫描结果，或更换搜索词和筛选条件。"))
       } else {
         if embedded {
           results(wall)
@@ -341,6 +363,10 @@ extension CatalogBrowser {
     var target = count
     #if os(macOS)
       if !restored, let saved = locations?.read(query) { target = max(target, saved.batches) }
+    #else
+      if expanded, !refreshed, let saved = locations?.read(query) {
+        target = max(target, saved.batches)
+      }
     #endif
     while updated.batchCount < target && !updated.next.isEmpty {
       let cursor = updated.next
@@ -348,7 +374,9 @@ extension CatalogBrowser {
       updated.append(page, after: cursor)
     }
     if pages.batchCount == count {
+      if workWall { summaryQueue = WallSummaryQueue() }
       pages = updated
+      refreshed = true
       #if os(macOS)
         if !restored, let saved = locations?.read(query),
           updated.batchCount >= saved.batches || updated.next.isEmpty

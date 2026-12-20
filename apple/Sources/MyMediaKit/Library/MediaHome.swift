@@ -16,6 +16,7 @@ public struct MediaHome: View {
   @State private var library = ""
   @State private var showingAll: Bool
   @State private var search = ""
+  @State private var offlineGroup = "work"
   @State private var recent: [String] = []
   private var searches: RecentSearches { RecentSearches(address: client.address) }
   @State private var refreshID = UUID()
@@ -24,11 +25,14 @@ public struct MediaHome: View {
   @State private var panel: LibraryPanel?
   private let searching: Bool
   @FocusState private var focused: Bool
-  public init(address: String, initialLibrary: String = "", searching: Bool = false) {
+  public init(
+    address: String, initialLibrary: String = "", searching: Bool = false, term: String = ""
+  ) {
     client = PlaybackClient(address: address)
     _library = State(initialValue: initialLibrary)
     _showingAll = State(initialValue: initialLibrary.isEmpty)
     self.searching = searching
+    _search = State(initialValue: term)
   }
   // The sidebar has already fetched and filtered this list. Start the catalog immediately.
   init(address: String, selectedID: String, visibleLibraries: [Mymedia_V1_Library]) {
@@ -70,9 +74,26 @@ public struct MediaHome: View {
         if connecting || !error.isEmpty, let mirror = LibraryMirror.shared,
           searching || !search.isEmpty
         {
-          MirrorResults(
-            client: client, mirror: mirror, term: search,
-            reconnect: connecting ? nil : { reconnect() })
+          #if os(iOS)
+            if !connecting && !search.isEmpty {
+              Picker("本机结果分类", selection: $offlineGroup) {
+                Text("作品").tag("work")
+                Text("演职员").tag("person")
+                Text("角色").tag("character")
+                Text("分集").tag("episode")
+              }.pickerStyle(.segmented).padding(.horizontal)
+            }
+            MirrorResults(
+              client: client, mirror: mirror, term: search,
+              reconnect: connecting ? nil : { reconnect() },
+              group: search.isEmpty ? "" : offlineGroup
+            )
+            .id(offlineGroup)
+          #else
+            MirrorResults(
+              client: client, mirror: mirror, term: search,
+              reconnect: connecting ? nil : { reconnect() })
+          #endif
         } else if connecting {
           ProgressView()
         } else if !error.isEmpty {

@@ -47,6 +47,7 @@ struct CatalogSearch: View {
   @Binding var library: String
   let search: String
   @State private var lists = LibraryLists()
+  @State private var searchFilters = LibraryLists()
   @State private var globalState = ""
   @State private var editing = false
   @State private var refresh = UUID()
@@ -91,6 +92,7 @@ struct CatalogSearch: View {
     let term = search.trimmingCharacters(in: .whitespacesAndNewlines)
     let all = global && !term.isEmpty
     let filter = all ? $globalState : $lists.current.state
+    let filteringSearch = phoneSearch && !term.isEmpty
     let query: CatalogQuery =
       if term.isEmpty {
         if phoneSearch {
@@ -100,8 +102,10 @@ struct CatalogSearch: View {
         }
       } else {
         CatalogQuery(
-          library: library, search: term, filter: filter.wrappedValue,
-          allLibraries: all, group: group, rules: all ? CatalogRules() : lists.current)
+          library: library, search: term, filter: filteringSearch ? "" : filter.wrappedValue,
+          allLibraries: all, group: group,
+          rules: filteringSearch ? searchFilters.current : (all ? CatalogRules() : lists.current),
+          globalCriteria: filteringSearch && all)
       }
     if !term.isEmpty || phoneSearch {
       HStack {
@@ -119,7 +123,15 @@ struct CatalogSearch: View {
           librarySelector
         }
         Spacer()
-        if !all {
+        if filteringSearch {
+          Button(
+            "筛选搜索结果",
+            systemImage: searchFilters.current.values.isEmpty
+              ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill"
+          ) {
+            editing = true
+          }.labelStyle(.iconOnly)
+        } else if !all {
           #if os(macOS)
             if lists.current != CatalogRules() {
               CatalogSelection(rules: $lists.current, sortedByGroup: !query.group.isEmpty) {
@@ -128,25 +140,27 @@ struct CatalogSearch: View {
             }
           #endif
           Button(
-            "筛选与智能列表",
+            "筛选与排序",
             systemImage: lists.current == CatalogRules()
               ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill"
           ) {
             editing = true
           }.labelStyle(.iconOnly)
         }
-        Picker("状态", selection: filter) {
-          Text("全部状态").tag("")
-          if all || ["music", "novel", "comic"].contains(selected.kind) {
-            Text("已索引").tag("indexed")
+        if !phoneSearch {
+          Picker("状态", selection: filter) {
+            Text("全部状态").tag("")
+            if all || ["music", "novel", "comic"].contains(selected.kind) {
+              Text("已索引").tag("indexed")
+            }
+            if all || !["music", "novel", "comic"].contains(selected.kind) {
+              Text("已匹配").tag("ready")
+              Text("待核对").tag("review")
+            }
+            Text("暂不可用").tag("offline")
+            Text("缺失").tag("missing")
+            Text("异常").tag("error")
           }
-          if all || !["music", "novel", "comic"].contains(selected.kind) {
-            Text("已匹配").tag("ready")
-            Text("待核对").tag("review")
-          }
-          Text("暂不可用").tag("offline")
-          Text("缺失").tag("missing")
-          Text("异常").tag("error")
         }
       }.pickerStyle(.menu).labelsHidden().padding(.horizontal)
     }
@@ -173,7 +187,9 @@ struct CatalogSearch: View {
     .onChange(of: lists) { lists.write(storageKey) }
     .sheet(
       isPresented: $editing,
-      content: { CatalogFilters(lists: $lists) })
+      content: {
+        CatalogFilters(lists: filteringSearch ? $searchFilters : $lists, searching: filteringSearch)
+      })
   }
 }
 

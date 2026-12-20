@@ -2,6 +2,11 @@ import Foundation
 import SwiftData
 import SwiftProtobuf
 
+#if os(iOS)
+  import CoreSpotlight
+  import UniformTypeIdentifiers
+#endif
+
 typealias LibraryDelta = Mymedia_V1_LibraryChangesResponse
 
 @Model final class MirroredItem {
@@ -69,6 +74,64 @@ actor LibraryMirror {
     context.autosaveEnabled = false
   }
 
+  func cachedItem(_ server: String, id: String) throws -> Clip? {
+    var request = FetchDescriptor<MirroredItem>(
+      predicate: #Predicate {
+        $0.server == server && $0.item == id
+      })
+    request.fetchLimit = 1
+    guard let item = try context.fetch(request).first else { return nil }
+    return try Clip(serializedBytes: item.payload)
+  }
+
+  #if os(iOS)
+    private var indexing = false
+    private var pendingIndex: (String, Bool)?
+
+    func updateSpotlight(_ server: String, enabled: Bool) async {
+      pendingIndex = (server, enabled)
+      guard !indexing else { return }
+      indexing = true
+      defer { indexing = false }
+      while let (address, include) = pendingIndex {
+        pendingIndex = nil
+        do {
+          let key = "MyMedia.spotlight.snapshot"
+          let version = include ? [address, try checkpoint(address).cursor] : []
+          if UserDefaults.standard.stringArray(forKey: key) == version { continue }
+          let index = CSSearchableIndex.default()
+          UserDefaults.standard.removeObject(forKey: key)
+          try await index.deleteSearchableItems(withDomainIdentifiers: ["MyMedia.Library"])
+          if include {
+            var offset = 0
+            var seen = Set<String>()
+            while pendingIndex == nil {
+              try Task.checkCancellation()
+              let clips = try page(address, query: "", offset: offset)
+              let entries = clips.prefix(50).compactMap { clip -> CSSearchableItem? in
+                let work = clip.workKey.isEmpty ? clip.id : clip.workKey
+                guard seen.insert(clip.libraryID + "/" + work).inserted else { return nil }
+                let fields = CSSearchableItemAttributeSet(contentType: .movie)
+                fields.title = clip.series.isEmpty ? clip.title : clip.series
+                fields.contentDescription = String(clip.summary.prefix(240))
+                fields.keywords = [clip.title, clip.libraryName, clip.detail("genres")]
+                let entry = CSSearchableItem(
+                  uniqueIdentifier: clip.id, domainIdentifier: "MyMedia.Library",
+                  attributeSet: fields)
+                entry.expirationDate = .distantFuture
+                return entry
+              }
+              if !entries.isEmpty { try await index.indexSearchableItems(entries) }
+              if clips.count <= 50 { break }
+              offset += 50
+            }
+          }
+          if pendingIndex == nil { UserDefaults.standard.set(version, forKey: key) }
+        } catch { continue }
+      }
+    }
+  #endif
+
   private func checkpoint(_ server: String) throws -> MirrorCheckpoint {
     var query = FetchDescriptor<MirrorCheckpoint>(predicate: #Predicate { $0.server == server })
     query.fetchLimit = 1
@@ -100,6 +163,54 @@ actor LibraryMirror {
     request.fetchOffset = max(0, offset)
     request.fetchLimit = 51
     return try context.fetch(request).map { try Clip(serializedBytes: $0.payload) }
+  }
+
+  func searchPage(_ server: String, query: String, library: String?, group: String, offset: Int)
+    throws -> [Clip]
+  {
+    if library == nil && group.isEmpty { return try page(server, query: query, offset: offset) }
+    var seen = Set<String>()
+    var hits = [Clip]()
+    var skip = offset
+    let candidates = searchIndex?.candidates(server: server, query: query)
+    if candidates?.isEmpty == true { return [] }
+    var request = FetchDescriptor<MirroredItem>(
+      predicate: #Predicate {
+        $0.server == server && (query.isEmpty || $0.terms.localizedStandardContains(query))
+      }, sortBy: [SortDescriptor(\.title), SortDescriptor(\.item)])
+    if let candidates {
+      request.predicate = #Predicate { $0.server == server && candidates.contains($0.item) }
+    }
+    request.includePendingChanges = false
+    for row in try context.fetch(request, batchSize: 100) {
+      try Task.checkCancellation()
+      if candidates != nil && !row.terms.localizedStandardContains(query) { continue }
+      let clip = try Clip(serializedBytes: row.payload)
+      guard library == nil || clip.libraryID == library else { continue }
+      switch group {
+      case "episode": guard !clip.episode.isEmpty else { continue }
+      case "person", "character":
+        let keys = group == "person" ? ["actors", "directors", "voices"] : ["characters"]
+        guard
+          clip.fields.contains(where: {
+            keys.contains($0.key) && $0.value.localizedStandardContains(query)
+          })
+        else { continue }
+      default: break
+      }
+      if group != "episode", !clip.workKey.isEmpty,
+        !seen.insert(clip.libraryID + "/" + clip.workKey).inserted
+      {
+        continue
+      }
+      if skip > 0 {
+        skip -= 1
+        continue
+      }
+      hits.append(clip)
+      if hits.count == 51 { return hits }
+    }
+    return hits
   }
 
   private func invalidateIndex(_ server: String) {

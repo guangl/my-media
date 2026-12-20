@@ -3,6 +3,7 @@ import MyMediaUI
 import SwiftUI
 
 #if os(iOS)
+  import AVFoundation
   import UIKit
 #endif
 
@@ -102,6 +103,8 @@ struct PlayerScreen: View {
   @AppStorage("backKey") var backKey = "j"
   @AppStorage("forwardKey") var forwardKey = "l"
   @Environment(\.scenePhase) var phase
+  @State var choosingEpisode = false
+  @AppStorage("rewindSeconds") var rewind: Int?
   @AppStorage("skipSeconds") var skip = 10
   @AppStorage("resumeBack") var back = 0
   @AppStorage("forceStandardRange") var standardRange = false
@@ -248,6 +251,12 @@ extension PlayerScreen {
     .onChange(of: volume) { _, value in player.setVolume(value) }
     .onChange(of: settings) { _, _ in interaction = Date() }
     .onChange(of: dragging) { _, _ in interaction = Date() }
+    .sheet(isPresented: $choosingEpisode) {
+      PlaybackQueueView(client: client, rows: queue, current: clip.id) { row in
+        choosingEpisode = false
+        if row.id != clip.id { select(row) }
+      }
+    }
     .sheet(isPresented: $settings) { options }
     .sheet(isPresented: $showDownloads) {
       if let store = DownloadStore.shared { DownloadsView(client: client, store: store) }
@@ -274,6 +283,17 @@ extension PlayerScreen {
         NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)
       ) { _ in
         player.endPreload()
+      }
+      .onReceive(
+        NotificationCenter.default.publisher(for: AVAudioSession.didBecomeInactiveNotification)
+      ) { _ in player.pause(true) }
+      .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.routeChangeNotification))
+      { event in
+        if let reason = event.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt,
+          reason == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue
+        {
+          player.pause(true)
+        }
       }
       .onChange(of: phase) { _, value in
         if value == .background && !UIApplication.shared.isProtectedDataAvailable {
@@ -307,7 +327,7 @@ extension PlayerScreen {
         .contentShape(Rectangle())
         .modifier(
           PlaybackGestures(
-            model: player, locked: locked, seconds: skip, volume: $volume,
+            model: player, locked: locked, seconds: skip, backward: rewind, volume: $volume,
             dimming: $dimming, visible: $visible, interaction: $interaction))
       #if os(macOS)
         let showChrome =
@@ -404,9 +424,7 @@ extension PlayerScreen {
       VideoSurface(player: player, standardRange: limitRange, revision: revision)
         .modifier(PictureEffect(settings: picture, player: player))
       captions
-        #if os(macOS)
-          .onPreferenceChange(PlayingCaption.self) { player.pipCaption = $0 }
-        #endif
+        .onPreferenceChange(PlayingCaption.self) { player.pipCaption = $0 }
       if !player.error.isEmpty {
         VStack {
           Text(player.error)

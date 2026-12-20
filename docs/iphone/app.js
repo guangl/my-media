@@ -6,7 +6,7 @@ const titles =
   k = [2, 3, 1, 1, 4, 3, 2, 4, 1],
   years = [2026, 2025, 2026, 2024, 2025, 2026, 2024, 2023, 2025],
   all = titles.map((_, i) => i),
-  pages = ['首页', '媒体库', '我的', '搜索']
+  pages = ['首页', '我的', '搜索']
 const I = (n) => icons[n],
   B = (a, t, c = '', l = '') =>
     `<button data-a="${a}" class="${c}" ${l ? 'aria-label="' + l + '"' : ''}>${t}</button>`,
@@ -24,7 +24,7 @@ const I = (n) => icons[n],
     ),
   clock = (t) => new Date(t * 1000).toISOString().slice(t >= 3600 ? 11 : 14, 19)
 function screen(el, index) {
-  let tab = index ? 2 : 0,
+  let tab = index ? 1 : 0,
     id = index == 2 ? 1 : 0,
     detail = false,
     player = false,
@@ -122,7 +122,7 @@ function screen(el, index) {
     )
   }
   theme.addEventListener('change', applyTheme)
-  const positions = [0, 0, 0, 0]
+  const positions = [0, 0, 0]
   const edition = (s = key()) => versions[s] || '自动',
     file = (s = key(), choice = edition(s)) =>
       s + '/' + playbackVersion(choice, (v) => saved.has(s + '/' + v)),
@@ -302,7 +302,7 @@ function screen(el, index) {
       t = times[key(i, j)],
       can = available(key(i, j)),
       missing = missingEpisode(i, j)
-    return `<div class=hero ${bg(i)}><div class=bar>${d ? R('back', 'chevron-left', '返回') : 'MyMedia'}${G}${d ? R('like', 'heart', likes.has(id) ? '取消收藏' : '收藏', likes.has(id) ? 'fill' : '') + R('more', 'ellipsis', '更多操作') : R('local', 'circle-arrow-down', '下载') + R('page:观看历史', 'history', '观看历史')}</div>${G}<h1>${titles[i]}</h1><div class=meta>${years[i]}　·　${types[k[i]]}　·　${k[i] == 1 ? '1 小时 46 分钟' : (i === 0 ? '第 ' + (j > 6 ? 2 : 1) + ' 季 · ' : '') + '全 ' + seasonSize(j) + ' 集'}　·　4K HDR</div><div class=actions>${missing ? '<button class="primary" disabled>缺集 · 暂不可播</button>' : B(can ? 'play:' + i : 'unavailable:' + key(i, j), I(can ? 'play' : 'wifi-off') + (can ? (finished.has(key(i, j)) ? '重新播放' : t ? '继续播放' : '播放') + (k[i] == 1 ? '' : ' 第 ' + (j - seasonBase(j)) + ' 集') + (t ? ' · ' + clock(t) : '') : '未下载 · 查看下载'), 'primary fill')}${d ? (can && t && !missing ? B('restart', '从头播放', 'restart') : '') : R('open:' + i, 'info', '查看详情')}</div></div>`
+    return `<div class=hero ${bg(i)}><div class=bar>${d ? R('back', 'chevron-left', '返回') : 'MyMedia'}${G}${d ? R('like', 'heart', likes.has(id) ? '取消收藏' : '收藏', likes.has(id) ? 'fill' : '') + R('more', 'ellipsis', '更多操作') : ''}</div>${G}<h1>${titles[i]}</h1><div class=meta>${years[i]}　·　${types[k[i]]}　·　${k[i] == 1 ? '1 小时 46 分钟' : (i === 0 ? '第 ' + (j > 6 ? 2 : 1) + ' 季 · ' : '') + '全 ' + seasonSize(j) + ' 集'}　·　4K HDR</div><div class=actions>${missing ? '<button class="primary" disabled>缺集 · 暂不可播</button>' : B(can ? 'play:' + i : 'unavailable:' + key(i, j), I(can ? 'play' : 'wifi-off') + (can ? (finished.has(key(i, j)) ? '重新播放' : t ? '继续播放' : '播放') + (k[i] == 1 ? '' : ' 第 ' + (j - seasonBase(j)) + ' 集') + (t ? ' · ' + clock(t) : '') : '未下载 · 查看下载'), 'primary fill')}${d ? (can && t && !missing ? B('restart', '从头播放', 'restart') : '') : R('open:' + i, 'info', '查看详情')}</div></div>`
   }
   const group = (...rows) => '<div class=group>' + rows.join('') + '</div>'
   const entry = (title, icon, caption = '', action = 'page:' + title) =>
@@ -528,7 +528,7 @@ function screen(el, index) {
           k[m] === 1 ? '倍速、音轨与字幕' : '倍速、音轨、字幕与片头片尾',
         ) +
         (times[key(m, latest[m])] && !hiddenResume.has(m)
-          ? row('hideResume', 'x', '移出继续观看', '保留历史记录')
+          ? row('hideResume', 'x', '移出继续观看', '保留观看进度')
           : ''),
     )
   }
@@ -828,7 +828,7 @@ function screen(el, index) {
     if (player || get('dialog[open]') || get('.results')) return
     if (
       (!detail && page === '下载') ||
-      (changed && (!tab || tab === 2 || detail))
+      (changed && (!tab || tab === 1 || detail))
     )
       render(get('.scroll').scrollTop)
   }, 1000)
@@ -1116,7 +1116,6 @@ function screen(el, index) {
     const shelves = [
       ['我的收藏', 'heart', likes.size],
       ['下载', 'circle-arrow-down', saved.size],
-      ['观看历史', 'history', history.length],
       ['我的书签', 'bookmark', marks.length],
     ]
     return (
@@ -1134,14 +1133,38 @@ function screen(el, index) {
         .join('') +
       '</div>' +
       group(entry('播放列表', 'list-video', lists.length + ' 个片单')) +
-      '<h2>最近观看</h2>' +
-      items(history.slice(0, 3)) +
       '<h2>设备与连接</h2>' +
       group(link)
     )
   }
   function subpage() {
     const head = heading(page)
+    if (page === '媒体库') {
+      let ids = all.filter(
+        (i) => (!filter || k[i] === filter) && matchFilter(i),
+      )
+      if (sort) ids.sort((i, j) => years[j] - years[i])
+      return (
+        head + R('layout', list ? 'grid-2x2' : 'list', '切换布局') +
+        `<div class=chips>${types.map((t, j) => B('filter:' + j, t, j === filter ? 'on' : '')).join('')}</div>` +
+        line(
+          B(
+            'facet',
+            I('sliders-horizontal') +
+              (facet ? filters[facet] : '筛选') +
+              ' · ' +
+              ids.length,
+          ),
+          B(
+            'sort',
+            I('arrow-down-wide-narrow') + (sort ? '上映年份' : '最近添加'),
+          ),
+        ) +
+        (list
+          ? ids.map((i) => item(i, eps[i], 'open:' + i)).join('')
+          : grid(ids))
+      )
+    }
     if (page === '播放列表') return head + listPage()
     if (page === '设置')
       return (
@@ -1275,22 +1298,6 @@ function screen(el, index) {
         (likes.size
           ? grid([...likes])
           : '<p>点作品详情右上角的爱心，即可在这里找到它。</p>')
-      )
-    if (page === '观看历史')
-      return (
-        head +
-        (history.length
-          ? B('clearHistory', '清除历史', 'accent') +
-            history
-              .map(
-                (s) =>
-                  '<div class=copy>' +
-                  item(...s.split('-').map(Number), 'localPlay:' + s) +
-                  R('deleteHistory:' + s, 'x', '删除记录') +
-                  '</div>',
-              )
-              .join('')
-          : '<p>还没有观看历史</p>')
       )
     if (page === '我的书签')
       return (
@@ -1444,6 +1451,7 @@ function screen(el, index) {
       ]
       return (
         hero(top, false) +
+        row('page:媒体库', 'library', '媒体库') +
         (offline
           ? row('page:家庭媒体库', 'wifi-off', '离线浏览', '查看连接与本机下载')
           : '') +
@@ -1464,49 +1472,18 @@ function screen(el, index) {
         B('page:首页栏目', I('sliders-horizontal') + '编辑首页栏目', 'editHome')
       )
     }
-    if (tab === 2) return personal()
+    if (tab === 1) return personal()
     const head =
       '<div class=bar><h1>' +
       pages[tab] +
       '</h1>' +
-      (tab === 1 ? R('layout', list ? 'grid-2x2' : 'list', '切换布局') : '') +
       '</div>'
-    if (tab == 1) {
-      let ids = all.filter(
-        (i) => (!filter || k[i] === filter) && matchFilter(i),
-      )
-      if (sort) ids.sort((i, j) => years[j] - years[i])
-      return (
-        head +
-        `<div class=chips>${types.map((t, j) => B('filter:' + j, t, j === filter ? 'on' : '')).join('')}</div>` +
-        line(
-          B(
-            'facet',
-            I('sliders-horizontal') +
-              (facet ? filters[facet] : '筛选') +
-              ' · ' +
-              ids.length,
-          ),
-          B(
-            'sort',
-            I('arrow-down-wide-narrow') + (sort ? '上映年份' : '最近添加'),
-          ),
-        ) +
-        (list
-          ? ids.map((i) => item(i, eps[i], 'open:' + i)).join('')
-          : grid(ids))
-      )
-    }
     return (
       head +
       '<input type=search aria-label="搜索本地片库" placeholder="片名、集号、角色或拼音"><div class=results></div>'
     )
   }
-  const items = (keys) =>
-      keys
-        .map((s) => item(...s.split('-').map(Number), 'localPlay:' + s))
-        .join(''),
-    get = (x) => el.querySelector(x)
+  const get = (x) => el.querySelector(x)
   function results() {
     let aliases = [
       'chaoxilaixin cxlx',
@@ -1540,7 +1517,7 @@ function screen(el, index) {
       (player || detail || page
         ? ''
         : '<nav><div>' +
-          ['house', 'library', 'circle-user-round', 'search']
+          ['house', 'circle-user-round', 'search']
             .map((n, j) =>
               B('tab:' + j, I(n) + pages[j], tab === j ? 'on' : ''),
             )
@@ -1780,7 +1757,7 @@ function screen(el, index) {
     if (a === 'hideResume') {
       hiddenResume.add(targetId)
       render(y)
-      return feedback('已移出，保留观看历史', 'undoResume:' + targetId)
+      return feedback('已移出继续观看', 'undoResume:' + targetId)
     }
     if (a === 'undoResume') hiddenResume.delete(i)
     if (a === 'getCopy') return downloadDialog(targetId, targetEp)
@@ -1875,22 +1852,6 @@ function screen(el, index) {
       q = ''
     }
     if (a === 'recent') q = recent[i]
-    if (a === 'localPlay' && page === '观看历史' && !detail) {
-      const [m, n] = v.split('-').map(Number)
-      return start(
-        m,
-        n,
-        stops[v] && stops[v] < dur(m) ? stops[v] : null,
-        playedVersions[v],
-      )
-    }
-    if (a === 'deleteHistory') history = history.filter((s) => s !== v)
-    if (a === 'clearHistory')
-      return modal(
-        '清除观看历史',
-        row('eraseHistory', 'trash-2', '确认清除', '保留观看进度和书签'),
-      )
-    if (a === 'eraseHistory') history = []
     if (a === 'fallback') return start(targetId, targetEp, null, v)
     if (a === 'prev' && eps[id] > 1) return start(id, eps[id] - 1)
     if (a === 'page' || a === 'focus' || a === 'open') {
@@ -1908,7 +1869,7 @@ function screen(el, index) {
       positions[tab] = y
       tab = i
       render(positions[i])
-      if (tab === 3) get('input').focus({ preventScroll: true })
+      if (tab === 2) get('input').focus({ preventScroll: true })
       return
     }
     if (a === 'page' || a === 'local' || a === 'open' || a === 'focus') {

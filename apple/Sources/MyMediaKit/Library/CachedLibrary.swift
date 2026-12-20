@@ -231,8 +231,16 @@ struct CachedLibrary: View {
       if action != "同步" { offset = 0 }
       if action == "清理缓存" {
         try await mirror.clear(client.address)
+        #if os(iOS)
+          await mirror.updateSpotlight(client.address, enabled: false)
+        #endif
       } else {
         try await mirror.sync(client.address, limit: capacity << 20, rebuild: action == "重建索引")
+        #if os(iOS)
+          await mirror.updateSpotlight(
+            client.address,
+            enabled: UserDefaults.standard.object(forKey: "indexSpotlight") as? Bool ?? true)
+        #endif
       }
     } catch URLError.dataLengthExceedsMaximum { message = "资料达到上限，请调高上限后继续。" } catch {
       message = "同步中断，已保留最后成功的批次。"
@@ -335,6 +343,8 @@ struct MirrorResults: View {
   let mirror: LibraryMirror
   let term: String
   let reconnect: (() -> Void)?
+  var library: String?
+  var group = ""
   @State private var items: [Clip] = []
   @State private var page = 0
   @State private var more = false
@@ -375,7 +385,8 @@ struct MirrorResults: View {
         failed = false
         do {
           if page == 0 { try await Task.sleep(for: .milliseconds(65)) }
-          let rows = try await mirror.page(client.address, query: query, offset: page * 50)
+          let rows = try await mirror.searchPage(
+            client.address, query: query, library: library, group: group, offset: page * 50)
           try Task.checkCancellation()
           var seen = Set(page == 0 ? [] : items.map(\.id))
           if page == 0 { items = [] }

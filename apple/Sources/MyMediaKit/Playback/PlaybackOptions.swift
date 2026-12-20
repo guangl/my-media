@@ -17,6 +17,7 @@ extension PlayerScreen {
       Form {
         preferences
         if let info = player.info {
+          PlaybackDiagnostics(player: player)
           mediaOptions(info)
           #if os(macOS)
             Section("音频输出") { CurrentOutput(player: player) }
@@ -41,9 +42,7 @@ extension PlayerScreen {
       Picker(selection: $repeatMode) {
         Text("连续播放").tag("next")
         Text("播完暂停").tag("stop")
-        #if os(macOS)
-          Text("本集播完退出").tag("exit")
-        #endif
+        Text("本集播完退出").tag("exit")
         Text("单集循环").tag("one")
         Text("列表循环").tag("loop")
         Text("随机播放").tag("shuffle")
@@ -51,11 +50,7 @@ extension PlayerScreen {
         Label("片尾操作", systemImage: "play.rectangle.on.rectangle")
       }
       HStack {
-        #if os(macOS)
-          Label("定时退出", systemImage: "timer")
-        #else
-          Label("定时暂停", systemImage: "timer")
-        #endif
+        Label("定时退出", systemImage: "timer")
         Spacer()
         Menu(sleep?.formatted(date: .omitted, time: .shortened) ?? "关闭") {
           ForEach([15, 30, 45, 60], id: \.self) { minutes in
@@ -88,33 +83,17 @@ extension PlayerScreen {
       if info.hasSubtitles {
         trackPicker(info, "subtitle", "字幕", "sid")
       }
-      #if os(macOS)
-        let supportsAudioSync = true
-      #else
-        let supportsAudioSync = player.engine == "mpv"
-      #endif
-      if supportsAudioSync || info.hasSubtitles || player.importedCaptions != nil {
-        DisclosureGroup("声音与字幕同步") { timingControls(info) }
-      }
+      DisclosureGroup("声音与字幕同步") { timingControls(info) }
     }
   }
   @ViewBuilder private func timingControls(_ info: SessionInfo) -> some View {
     @Bindable var model = player
-    #if os(macOS)
-      let canAdjust = true
-    #else
-      let canAdjust = player.engine == "mpv"
-    #endif
-    if canAdjust {
-      Stepper("音频延迟 \(model.audioDelay) 毫秒", value: $model.audioDelay, in: -5000...5000, step: 50)
+    Stepper("音频延迟 \(model.audioDelay) 毫秒", value: $model.audioDelay, in: -5000...5000, step: 50)
+    if player.engine == "apple" && player.syncProblem {
+      Text("当前音轨无法直接校时，偏移尚未应用。").font(.caption)
+      Button("切换到软件解码并应用偏移") { player.retryWithSoftware(info) }
+        .disabled(player.switchingAudio || !player.ready)
     }
-    #if os(macOS)
-      if player.engine == "apple" && player.syncProblem {
-        Text("当前音轨无法直接校时，偏移尚未应用。").font(.caption)
-        Button("切换到软件解码并应用偏移") { player.retryWithSoftware(info) }
-          .disabled(player.switchingAudio || !player.ready)
-      }
-    #endif
     if info.hasSubtitles || model.importedCaptions != nil {
       Stepper(
         "字幕延迟 \(model.subtitleDelay) 毫秒", value: $model.subtitleDelay, in: -30000...30000, step: 100

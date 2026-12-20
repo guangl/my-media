@@ -37,9 +37,9 @@ extension PlayerScreen {
 
   private var phoneHeader: some View {
     HStack(spacing: 8) {
+      Button("关闭", systemImage: "xmark") { dismiss() }
+        .frame(width: 44, height: 44).playerGlass()
       if !locked {
-        Button("关闭", systemImage: "xmark") { dismiss() }
-          .frame(width: 44, height: 44).playerGlass()
         HStack(spacing: 0) {
           Button(
             picture.fill ? "适应屏幕" : "填充屏幕",
@@ -50,11 +50,28 @@ extension PlayerScreen {
           Button("画中画", systemImage: "pip.enter") { player.toggleWindow() }
             .frame(width: 44, height: 44)
             #if os(iOS)
-              .disabled(player.floating == nil || player.mpv != nil)
+              .disabled(
+                player.mpv == nil
+                  ? player.floating == nil
+                  : player.image == nil
+                    || !AVPictureInPictureController.isPictureInPictureSupported())
             #endif
         }.playerGlass()
       }
       Spacer(minLength: 0)
+      if !locked, let info = player.info {
+        TimelineView(.everyMinute) { clock in
+          VStack(spacing: 2) {
+            Text(clock.date, style: .time)
+            if !player.paused && info.duration > player.current {
+              let end = clock.date.addingTimeInterval(
+                (info.duration - player.current) / max(0.1, player.actualSpeed))
+              Text("预计 \(end.formatted(date: .omitted, time: .shortened)) 结束")
+            }
+          }.font(.caption.monospacedDigit()).shadow(radius: 2)
+        }
+        Spacer(minLength: 0)
+      }
       if locked {
         Button("解锁", systemImage: "lock.fill") {
           locked = false
@@ -129,6 +146,10 @@ extension PlayerScreen {
       }.lineLimit(1).shadow(color: .black.opacity(0.55), radius: 3, y: 1)
       Spacer(minLength: 0)
       HStack(spacing: 0) {
+        if episodes.count > 1 {
+          Button("选集", systemImage: "list.bullet") { choosingEpisode = true }.frame(
+            width: 44, height: 44)
+        }
         phonePanel(info)
         #if os(iOS)
           PlayerRoutePicker().frame(width: 44, height: 44)
@@ -165,7 +186,7 @@ extension PlayerScreen {
         .accessibilityElement(children: .ignore).accessibilityLabel("播放进度")
         .accessibilityValue(Self.playbackTime(position))
         .accessibilityAdjustableAction { direction in
-          player.seek(position + Double(direction == .increment ? skip : -skip))
+          player.seek(position + Double(direction == .increment ? skip : -(rewind ?? skip)))
           interaction = Date()
         }
       HStack {
@@ -175,7 +196,15 @@ extension PlayerScreen {
       }.foregroundStyle(.white.opacity(0.78)).allowsHitTesting(false)
     }.font(.system(size: 13, weight: .medium).monospacedDigit())
       .task(id: dragging ? Int(scrub.target) : -1) {
-        if let url = await scrub.previewURL(client: client, info: info) { scrub.preview = url }
+        if let file = player.offline?.file {
+          guard dragging else { return }
+          do { try await Task.sleep(for: .milliseconds(150)) } catch { return }
+          let frame = await LocalPreview.shared.frame(file, at: scrub.target)
+          guard !Task.isCancelled, dragging else { return }
+          scrub.localFrame = frame
+        } else if let url = await scrub.previewURL(client: client, info: info), !Task.isCancelled {
+          scrub.preview = url
+        }
       }
   }
 
@@ -202,7 +231,7 @@ extension PlayerScreen {
       }
       Section {
         Menu(
-          sleep.map { "暂停于 " + $0.formatted(date: .omitted, time: .shortened) } ?? "定时关闭",
+          sleep.map { "退出于 " + $0.formatted(date: .omitted, time: .shortened) } ?? "定时关闭",
           systemImage: "timer"
         ) {
           ForEach([15, 30, 45, 60], id: \.self) { minutes in

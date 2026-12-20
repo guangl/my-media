@@ -93,14 +93,18 @@ import Testing
   }
 #endif
 
-@Test func phoneCatalogIgnoresLegacyOrderAndPreservesFilters() {
-  for order in ["", "random", "last_watch_asc"] {
+@Test func phoneCatalogUsesSelectedOrderAndPreservesFilters() {
+  for order in ["", "added_desc", "random", "last_watch_asc", "pinyin_desc"] {
     let saved = CatalogRules(values: ["watch": "new"], order: order, state: "ready")
     for kind in ["anime", "series", "movie"] {
       let query = CatalogQuery.libraryWall("library", kind: kind, rules: saved)
       let request = query.request(after: "cursor")
-      #expect(request.searchGroup == (kind == "movie" ? "" : "work"))
-      #expect(request.sort == "added_desc" && request.after == "cursor")
+      let sort = order.isEmpty ? "added_desc" : order
+      #expect(request.searchGroup == (kind != "movie" && sort == "added_desc" ? "work" : ""))
+      #expect(request.sort == sort && request.after == "cursor")
+      if kind != "movie" {
+        #expect(query == CatalogQuery.desktopLibrary("library", kind: kind, rules: saved))
+      }
       #expect(request.filter == "ready")
       #expect(query.rules["watch"] == "new")
     }
@@ -152,4 +156,55 @@ import Testing
   #expect(custom.wallItems(items, kind: "anime").map(\.id) == ["1", "3"])
   let search = CatalogQuery(library: "anime", search: "test", filter: "", group: "episode")
   #expect(search.wallItems(items, kind: "anime").count == 3)
+}
+
+@Test func wallSummaryRequestSurvivesPageAppendsAndRetriesOnlyFailures() {
+  var queue = WallSummaryQueue()
+  let items = (0..<105).map { index -> Clip in
+    var item = Clip()
+    item.id = String(index)
+    return item
+  }
+  #expect(queue.waitingForFirstBatch)
+  let first = queue.pending(Array(items.prefix(50)))
+  #expect(first.count == 50)
+  #expect(queue.pending(items) == first)
+  queue.finish(first, success: true)
+  #expect(!queue.waitingForFirstBatch)
+  let second = queue.pending(items)
+  #expect(second.first == "50")
+  queue.finish(second, success: false)
+  let last = queue.pending(items)
+  #expect(last.count == 5)
+  queue.finish(last, success: true)
+  #expect(queue.pending(items).isEmpty)
+  queue.retry()
+  #expect(queue.pending(items) == second)
+}
+
+@Test @MainActor func phoneRestoresLibraryPaginationAndIndexOrderSeparately() {
+  let locations = CatalogLocations()
+  let query = CatalogQuery.libraryWall("a", kind: "anime", rules: CatalogRules())
+  locations.save(query, y: 742, batches: 3, byTitle: true)
+  #expect(locations.read(query)?.batches == 3)
+  #expect(locations.read(query)?.y == 742)
+  #expect(locations.read(query)?.byTitle == true)
+  var sorted = query
+  sorted.rules.order = "rating_desc"
+  #expect(locations.read(sorted) == nil)
+  sorted.rules.order = "random"
+  locations.save(sorted, y: 101, batches: 2)
+  #expect(locations.read(sorted) == nil)
+  locations.save(query, y: 0, batches: 1)
+  #expect(locations.read(query) == nil)
+}
+
+@Test func phoneSearchSendsOnlyExplicitGlobalFilters() {
+  let query = CatalogQuery(
+    library: "a", search: "夜樱", filter: "", allLibraries: true,
+    group: "work", rules: CatalogRules(values: ["year": "2024"], order: "rating_desc"),
+    globalCriteria: true)
+  let request = query.request(after: "next")
+  #expect(request.libraryID.isEmpty && request.sort.isEmpty && request.filter.isEmpty)
+  #expect(request.criteria.first?.value == "2024" && request.after == "next")
 }

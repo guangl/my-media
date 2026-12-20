@@ -19,7 +19,8 @@ mkdir -p "$contents/MacOS" "$contents/Resources"
 (cd apple && xcrun swift build --disable-automatic-resolution -c release)
 bin=$(cd apple && xcrun swift build --disable-automatic-resolution -c release --show-bin-path)
 install -m 644 LICENSE NOTICE THIRD_PARTY.md "$contents/Resources/"
-install -m 644 apple/MyMedia.icns "$contents/Resources/MyMedia.icns"
+bash deploy/compile-macos-icon.sh "$stage/icon"
+install -m 644 "$stage/icon/AppIcon.icns" "$stage/icon/Assets.car" "$contents/Resources/"
 install -m 755 "$bin/MyMedia" "$contents/MacOS/MyMedia"
 for bundle in "$bin"/*.bundle; do
   if test -d "$bundle"; then ditto "$bundle" "$contents/Resources/$(basename "$bundle")"; fi
@@ -29,7 +30,8 @@ plutil -create xml1 "$plist"
 field() { plutil -insert "$1" -string "$2" "$plist"; }
 field CFBundleIdentifier local.mymedia.mac
 field CFBundleName MyMedia
-field CFBundleIconFile MyMedia.icns
+field CFBundleIconFile "$(plutil -extract CFBundleIconFile raw "$stage/icon/icons.plist")"
+field CFBundleIconName "$(plutil -extract CFBundleIconName raw "$stage/icon/icons.plist")"
 field CFBundleExecutable MyMedia
 field CFBundlePackageType APPL
 field CFBundleShortVersionString "$version"
@@ -41,11 +43,6 @@ field NSLocalNetworkUsageDescription "连接你填写的局域网媒体服务器
 plutil -insert NSAppTransportSecurity -dictionary "$plist"
 plutil -insert NSAppTransportSecurity.NSAllowsArbitraryLoads -bool true "$plist"
 plutil -lint "$plist"
-# Check both Finder's smallest image and the Retina master before signing.
-iconutil -c iconset "$contents/Resources/$(plutil -extract CFBundleIconFile raw "$plist")" -o "$stage/check.iconset"
-test -s "$stage/check.iconset/icon_16x16.png"
-test -s "$stage/check.iconset/icon_512x512@2x.png"
-
 codesign --force --sign "${MYMEDIA_MAC_SIGN_IDENTITY:--}" --options runtime "$app"
 codesign --verify --strict --deep "$app"
 ln -s /Applications "$stage/disk/Applications"

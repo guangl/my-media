@@ -4,6 +4,7 @@ struct PlaybackGestures: ViewModifier {
   let model: PlayerModel
   let locked: Bool
   let seconds: Int
+  var backward: Int? = nil
   @Binding var volume: Double
   @Binding var dimming: Double
   @Binding var visible: Bool
@@ -12,31 +13,29 @@ struct PlaybackGestures: ViewModifier {
   @State private var adjustment = PlaybackDrag()
 
   func body(content: Content) -> some View {
-    #if os(iOS)
-      content.onTapGesture(perform: toggleVisibility)
-    #else
-      content.overlay { Color.black.opacity(dimming).allowsHitTesting(false) }
-        .overlay {
-          if let destination = adjustment.destination {
-            Text(clockText(destination)).padding().background(.regularMaterial, in: .capsule)
-          }
+    content.overlay { Color.black.opacity(dimming).allowsHitTesting(false) }
+      .overlay {
+        if let destination = adjustment.destination {
+          Text(clockText(destination)).padding().background(.regularMaterial, in: .capsule)
         }
-        .onGeometryChange(for: CGSize.self) {
-          $0.size
-        } action: {
-          size = $0
-        }
-        .onTapGesture(count: 2) { point in
-          doubleTap(at: point.x, width: size.width)
-        }
-        .onTapGesture(perform: toggleVisibility)
-        .simultaneousGesture(drag)
-        .task(id: holding && !locked) {
-          await updateHold(holding)
-        }
-        .onDisappear {
-          if model.temporary { model.setRate(model.speed) }
-        }
+      }
+      .onGeometryChange(for: CGSize.self) {
+        $0.size
+      } action: {
+        size = $0
+      }
+      .onTapGesture(count: 2) { point in
+        doubleTap(at: point.x, width: size.width)
+      }
+      .onTapGesture(perform: toggleVisibility)
+      .simultaneousGesture(drag)
+      .task(id: holding && !locked) {
+        await updateHold(holding)
+      }
+      .onDisappear {
+        if model.temporary { model.setRate(model.speed) }
+      }
+      #if os(macOS)
         .onAppear(perform: installWheel)
         .onChange(of: locked) { controlsLocked = locked }
         .onDisappear {
@@ -52,13 +51,13 @@ struct PlaybackGestures: ViewModifier {
             interaction = now
           }
         }
-    #endif
+      #endif
   }
 
   func doubleTap(at position: CGFloat, width: CGFloat) {
     guard !locked else { return }
     visible = false
-    model.seek(model.current + Double(seconds) * (position < width / 2 ? -1 : 1))
+    model.seek(model.current + Double(position < width / 2 ? -(backward ?? seconds) : seconds))
   }
 
   func toggleVisibility() {
@@ -166,7 +165,7 @@ extension PlayerScreen {
       .keyboardShortcut(KeyEquivalent(pauseKey.first ?? " "), modifiers: [])
       Button("快退") {
         visible = false
-        player.seek(player.current - Double(skip))
+        player.seek(player.current - Double(rewind ?? skip))
       }
       .keyboardShortcut(KeyEquivalent(backKey.first ?? "j"), modifiers: [])
       Button("快进") {

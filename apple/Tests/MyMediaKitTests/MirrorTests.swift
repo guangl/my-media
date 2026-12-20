@@ -37,6 +37,17 @@ private func mirrorBatch(_ range: Range<Int>, cursor: String, reset: Bool = fals
   let cache = try LibraryMirror(directory: directory)
   let state = try await cache.status("a")
   #expect(state.cursor == "first" && state.count == 50)
+  #expect(try await cache.cachedItem("a", id: "item-0")?.title == "剧集 000000")
+  #expect(try await cache.cachedItem("unrelated", id: "item-0") == nil)
+  #expect(
+    try await cache.searchPage("a", query: "小明", library: nil, group: "person", offset: 0).count
+      == 50)
+  #expect(
+    try await cache.searchPage("a", query: "小明", library: nil, group: "character", offset: 0)
+      .isEmpty)
+  #expect(
+    try await cache.searchPage("a", query: "小明", library: "other", group: "work", offset: 0).isEmpty
+  )
   let next = mirrorBatch(50..<60, cursor: "next")
   do {
     try await cache.apply(next, server: "a", limit: state.size)

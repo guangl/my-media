@@ -276,7 +276,8 @@ struct DownloadSelection: View {
             submit(chosen)
           } label: {
             Label("开始下载", systemImage: "arrow.down.to.line").padding(.horizontal, 6)
-          }.buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction).disabled(chosen.isEmpty)
+          }.buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
+            .disabled(chosen.isEmpty)
         }.controlSize(.large)
       }
       .padding(22)

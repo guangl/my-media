@@ -70,6 +70,14 @@ struct ShelfPosterGrid: View {
   var summaries: [String: WorkSummary] = [:]
   var groups: [MovieSet] = []
   var retry: (() -> Void)?
+  var allowsIndex = true
+  var more: (() -> Void)?
+  var cursor = ""
+  var query: CatalogQuery?
+  var batches = 1
+  var refreshed = true
+  @Environment(\.catalogLocations) private var locations
+  @State private var restored = false
 
   @State private var byTitle = false
   @State private var index = PosterIndex([])
@@ -81,6 +89,7 @@ struct ShelfPosterGrid: View {
 
   private func jump(to key: String) {
     guard let id = index.first[key] else { return }
+    restored = true
     byTitle = true
     position.scrollTo(id: id, anchor: .top)
   }
@@ -99,22 +108,49 @@ struct ShelfPosterGrid: View {
   }
 
   var body: some View {
-    let titles = loading || row.id == .continuing ? [] : items.map(PosterIndex.Title.init)
+    let titles =
+      !allowsIndex || loading || row.id == .continuing ? [] : items.map(PosterIndex.Title.init)
     ScrollView {
       HomeCards(
         row: grid, store: store, items: ordered, library: library, summaries: summaries,
         groups: groups
       )
-      .padding(16).padding(.trailing, showsIndex ? 12 : 0)
+      .padding(16).padding(.trailing, showsIndex || (library != nil && allowsIndex) ? 12 : 0)
       if let retry {
         Button("读取片库失败，重试", action: retry)
       } else if loading {
         ProgressView()
+          .onGeometryChange(for: Bool.self) { proxy in
+            guard let viewport = proxy.bounds(of: .scrollView) else { return false }
+            return viewport.maxY >= -viewport.height
+          } action: { nearEnd in
+            if nearEnd { more?() }
+          }
+          .id(cursor)
       } else if items.isEmpty && groups.isEmpty {
         ContentUnavailableView("暂无可用内容", systemImage: "film.stack")
       }
     }
     .scrollPosition($position)
+    .onChange(of: [refreshed, showsIndex, byTitle], initial: true) {
+      guard refreshed, !restored, let query, let saved = locations?.read(query) else { return }
+      if saved.byTitle && !byTitle && showsIndex {
+        byTitle = true
+        return
+      }
+      guard !saved.byTitle || byTitle || (!loading && !index.ids.isEmpty) else { return }
+      restored = true
+      position.scrollTo(y: saved.y)
+    }
+    .onScrollPhaseChange { _, phase, context in
+      guard let query, refreshed else { return }
+      if phase == .tracking || phase == .interacting { restored = true }
+      if phase == .idle, restored {
+        locations?.save(
+          query, y: context.geometry.contentOffset.y + context.geometry.contentInsets.top,
+          batches: batches, byTitle: byTitle)
+      }
+    }
     .task(id: items.first?.id, priority: .utility) {
       guard let base = URL(string: store.client.address), row.id != .continuing else { return }
       let posters = items.prefix(18).compactMap { item -> URL? in
