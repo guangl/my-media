@@ -44,18 +44,8 @@ struct SkipState {
   var plan: EpisodeSkips?
   private var consumed = Set<String>()
   private var lastSeek: Double?
-  private var rules: [String: SkipRule] = [:]
-
-  mutating func configure(_ preferences: TrackPreferences, first: Bool) {
-    for kind in ["op", "ed"] {
-      let rule = preferences.rule(kind)
-      rules[kind] = rule == .first ? (first ? .manual : .automatic) : rule
-    }
-  }
-
   func active(at time: Double) -> EpisodeSkips.Marker? {
-    guard let marker = plan?.active(at: time), rules[marker.kind] != .disabled else { return nil }
-    return marker
+    plan?.active(at: time)
   }
 
   mutating func userSeek(_ time: Double) {
@@ -65,7 +55,7 @@ struct SkipState {
   // Rewinding to watch a skipped passage should always allow it to play.
   mutating func automaticTarget(at time: Double) -> Double? {
     guard let marker = active(at: time),
-      marker.action == "auto", rules[marker.kind] == nil || rules[marker.kind] == .automatic,
+      marker.action == "auto",
       consumed.insert(marker.kind).inserted,
       !marker.contains(lastSeek ?? -1)
     else { return nil }

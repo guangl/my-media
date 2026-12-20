@@ -37,6 +37,7 @@ private func movie(_ id: String) -> Clip {
 @Test func movieSetWallPreservesIndependentFilmsAcrossPages() throws {
   let sets = try movieReport()
   #expect(sets.visible.count == 1)
+  #expect(sets.visible.first?.coverIDs == ["c", "a2"])
   let clips = ["a", "a2", "c", "c2", "d"].map(movie)
   #expect(sets.wall(clips, merge: false).clips == clips)
   let first = sets.wall(Array(clips.prefix(2)), merge: true)

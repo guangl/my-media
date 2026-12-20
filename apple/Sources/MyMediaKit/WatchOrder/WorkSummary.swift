@@ -6,6 +6,12 @@ enum LibraryViewingStatus: String {
   case watching = "观看中"
   case finished = "已看完"
 
+  func badge(summary: WorkSummary?) -> String {
+    guard self != .finished, let summary else { return rawValue }
+    let remaining = summary.episodes + summary.specials - summary.watched
+    return remaining > 0 ? "\(remaining) 集未看" : rawValue
+  }
+
   static func status(for clip: Clip, summary: WorkSummary?) -> Self? {
     if !clip.series.isEmpty && !clip.episode.isEmpty {
       guard let status = summary?.viewingStatus else { return nil }

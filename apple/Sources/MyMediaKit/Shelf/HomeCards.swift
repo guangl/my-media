@@ -48,7 +48,7 @@ struct HomeCards: View {
       NavigationLink {
         MovieSetView(client: store.client, group: group)
       } label: {
-        MovieSetCard(group: group, grid: true)
+        MovieSetCard(group: group, client: store.client, grid: true)
       }.buttonStyle(.plain)
     }
     ForEach(items, id: \.id) { clip in

@@ -12,10 +12,6 @@ struct DetailSynopsis: View {
     preview > 0 && full > preview + 0.5
   }
 
-  private var moreLabel: some View {
-    Text("显示全部").font(.subheadline.weight(.semibold)).fixedSize()
-  }
-
   private var preview: some View {
     Text(text).lineSpacing(5).lineLimit(previewLines).fixedSize(horizontal: false, vertical: true)
       .frame(maxWidth: .infinity, alignment: .leading)
@@ -37,59 +33,21 @@ struct DetailSynopsis: View {
 
   var body: some View {
     if !text.isEmpty {
-      if expanded {
-        VStack(alignment: .trailing, spacing: 0) {
+      VStack(alignment: .leading, spacing: 6) {
+        if Self.needsExpansion(full: fullHeight, preview: previewHeight) {
+          Button(action: toggle) {
+            Label(expanded ? "收起" : "显示全部", systemImage: expanded ? "chevron.up" : "chevron.down")
+              .font(.subheadline.weight(.semibold)).foregroundStyle(.tint)
+              .frame(minWidth: 90, minHeight: 24, alignment: .leading).contentShape(Rectangle())
+          }.buttonStyle(.plain)
+        }
+        if expanded {
           Text(text).lineSpacing(5).lineLimit(nil).fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
-          Button("收起") { toggle() }.font(.subheadline.weight(.semibold))
-            .frame(minHeight: 36).buttonStyle(.borderless)
+            .background { preview.hidden().accessibilityHidden(true) }
+        } else {
+          preview
         }
-      } else {
-        let truncated = Self.needsExpansion(full: fullHeight, preview: previewHeight)
-        preview
-          #if os(macOS)
-            .mask {
-              VStack(spacing: 0) {
-                Color.white
-                if truncated {
-                  HStack(spacing: 0) {
-                    Color.white
-                    LinearGradient(
-                      colors: [.white, .clear], startPoint: .leading, endPoint: .trailing
-                    )
-                    .frame(width: 24)
-                    moreLabel.padding(.leading, 4).padding(.top, 3).hidden()
-                  }.fixedSize(horizontal: false, vertical: true)
-                }
-              }
-            }
-          #else
-            .overlay(alignment: .bottomTrailing) {
-              if truncated {
-                // Fade only the end of the last line, including over a custom wallpaper.
-                moreLabel.padding(.leading, 28).padding(.top, 3)
-                .hidden().background {
-                  HStack(spacing: 0) {
-                    LinearGradient(
-                      colors: [.clear, .black], startPoint: .leading, endPoint: .trailing
-                    )
-                    .frame(width: 24)
-                    Color.black
-                  }
-                }.blendMode(.destinationOut).accessibilityHidden(true)
-              }
-            }
-            .compositingGroup()
-          #endif
-          .overlay(alignment: .bottomTrailing) {
-            if truncated {
-              Button {
-                toggle()
-              } label: {
-                moreLabel.foregroundStyle(.tint).padding(.top, 20).contentShape(Rectangle())
-              }.buttonStyle(.plain)
-            }
-          }
       }
     }
   }

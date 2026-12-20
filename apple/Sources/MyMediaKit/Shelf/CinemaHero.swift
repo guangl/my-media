@@ -7,11 +7,16 @@ extension Clip {
 
   func backdrop(_ client: PlaybackClient) -> URL? {
     let path = detail("backdrop")
-    if path.hasPrefix("/images/") { return URL(string: client.address)?.appending(path: path) }
+
     if path.hasPrefix("https://image.tmdb.org/t/p/w500/") {
       return URL(string: path.replacingOccurrences(of: "/w500/", with: "/w1280/"))
     }
-    return nil
+    return detailImage(path, client: client)
+  }
+
+  func availableBackdrop(_ client: PlaybackClient, failed: Set<URL>) -> URL? {
+    [backdrop(client), detailImage(detail("backdrop"), client: client)]
+      .compactMap { $0 }.first { !failed.contains($0) }
   }
 }
 
@@ -21,6 +26,8 @@ struct CinemaImage: View {
   var width = 960
   var extensionHeight: CGFloat = 0
   var blend: CGFloat = 0
+  var onFailure: ((URL) -> Void)?
+  @State private var failed = Set<URL>()
   var body: some View {
     GeometryReader { space in
       let size = space.size
@@ -28,7 +35,7 @@ struct CinemaImage: View {
         LinearGradient(
           colors: [Color.indigo.opacity(0.42), Cinema.background], startPoint: .topTrailing,
           endPoint: .bottomLeading)
-        if let url = item.backdrop(client) {
+        if let url = item.availableBackdrop(client, failed: failed) {
           AsyncImage(url: url) { phase in
             if let image = phase.image {
               if extensionHeight > 0 {
@@ -40,7 +47,16 @@ struct CinemaImage: View {
                   #endif
               }
             } else {
-              fallback(size)
+              if phase.error != nil {
+                fallback(size).onAppear {
+                  failed.insert(url)
+                  if item.availableBackdrop(client, failed: failed) == nil,
+                    let original = item.backdrop(client)
+                  {
+                    onFailure?(original)
+                  }
+                }
+              }
             }
           }
         } else {
@@ -77,14 +93,8 @@ struct CinemaImage: View {
     if item.thumbnail.isEmpty {
       Image(systemName: "film").font(.largeTitle).foregroundStyle(.secondary)
     } else {
-      Thumbnail(client: client, clip: item, width: width, fill: true)
-        .frame(width: size.width, height: size.height)
-        .blur(radius: item.hasPoster ? 32 : 0)
-      if item.hasPoster {
-        Thumbnail(client: client, clip: item, width: width)
-          .frame(width: min(size.width, size.height * 0.67), height: size.height * 0.94)
-          .frame(maxWidth: .infinity, alignment: size.width > size.height ? .trailing : .center)
-      }
+      Thumbnail(client: client, clip: item, width: width, fill: !item.hasPoster)
+        .frame(width: size.width, height: size.height).clipped()
     }
   }
 }
@@ -162,6 +172,7 @@ struct FeatureBanner: View {
   var featuredID: Binding<String> = .constant("")
   @State private var page: Int? = 0
   @State private var adding = false
+  @State private var unavailable = Set<URL>()
   @State private var stopped = false
   @Environment(\.accessibilityReduceMotion) private var reduced
   @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
@@ -207,7 +218,30 @@ struct FeatureBanner: View {
 
   @ViewBuilder private func carousel(_ item: Clip) -> some View {
     #if os(macOS)
-      banner(item).homeBannerFrame(expanded: leadingBanner)
+      Group {
+        if let url = item.backdrop(store.client), !unavailable.contains(url) {
+          banner(item)
+        } else {
+          GeometryReader { box in
+            HStack(spacing: 32) {
+              PosterCover(client: store.client, clip: item)
+                .frame(width: min(box.size.height * 0.50, box.size.width * 0.29))
+              VStack(alignment: .leading, spacing: 16) {
+                headline(item)
+                if !item.summary.isEmpty && box.size.width > 650 {
+                  Text(item.summary).lineLimit(3).lineSpacing(4).foregroundStyle(.secondary)
+                }
+                bannerActions(item).frame(maxWidth: 300)
+              }.frame(maxWidth: .infinity, alignment: .leading)
+            }.padding(.horizontal, Cinema.inset).padding(.bottom, 24)
+              .frame(maxWidth: 940).frame(maxWidth: .infinity, maxHeight: .infinity)
+          }.background(
+            LinearGradient(
+              colors: [
+                (style.accent ?? Cinema.tint(scheme)).opacity(0.13), Cinema.surface(scheme),
+              ], startPoint: .topLeading, endPoint: .bottom))
+        }
+      }.id(item.id).transition(.opacity).homeBannerFrame(expanded: leadingBanner)
     #else
       if items.count > 1 {
         ScrollView(.horizontal) {
@@ -265,33 +299,36 @@ struct FeatureBanner: View {
           let extra = leadingBanner ? HomeArtwork.extra(height: height) : 0
         #endif
         let blend = HomeArtwork.blend(extra: extra, top: top, reduced: reduced || !style.motion)
-        CinemaImage(client: store.client, item: item, extensionHeight: extra, blend: blend)
-          .overlay {
-            if scheme == .light {
-              LinearGradient(
-                stops: [
-                  .init(color: .clear, location: 0.40),
-                  .init(color: Cinema.surface(.light).opacity(0.32), location: 0.51),
-                  .init(color: Cinema.surface(.light).opacity(0.90), location: 0.66),
-                  .init(color: Cinema.surface(.light), location: 0.86),
-                ], startPoint: .top, endPoint: .bottom)
-            } else {
-              LinearGradient(
-                stops: [
-                  .init(color: .black.opacity(0.36), location: 0),
-                  .init(color: .clear, location: 0.32),
-                  .init(color: Cinema.background.opacity(0.68), location: 0.64),
-                  .init(color: Cinema.background, location: 0.9),
-                ], startPoint: .top, endPoint: .bottom)
-            }
-          }
-          .overlay(alignment: .top) {
+        CinemaImage(
+          client: store.client, item: item, extensionHeight: extra, blend: blend,
+          onFailure: { unavailable.insert($0) }
+        )
+        .overlay {
+          if scheme == .light {
             LinearGradient(
-              colors: [.black.opacity(0.32 * blend), .clear],
-              startPoint: .top, endPoint: .bottom
-            )
-            .frame(height: extra + 52)
+              stops: [
+                .init(color: .clear, location: 0.40),
+                .init(color: Cinema.surface(.light).opacity(0.32), location: 0.51),
+                .init(color: Cinema.surface(.light).opacity(0.90), location: 0.66),
+                .init(color: Cinema.surface(.light), location: 0.86),
+              ], startPoint: .top, endPoint: .bottom)
+          } else {
+            LinearGradient(
+              stops: [
+                .init(color: .black.opacity(0.36), location: 0),
+                .init(color: .clear, location: 0.32),
+                .init(color: Cinema.background.opacity(0.68), location: 0.64),
+                .init(color: Cinema.background, location: 0.9),
+              ], startPoint: .top, endPoint: .bottom)
           }
+        }
+        .overlay(alignment: .top) {
+          LinearGradient(
+            colors: [.black.opacity(0.32 * blend), .clear],
+            startPoint: .top, endPoint: .bottom
+          )
+          .frame(height: extra + 52)
+        }
       }
     }
 
@@ -319,7 +356,7 @@ struct FeatureBanner: View {
       ).font(.headline).lineLimit(2)
         .minimumScaleFactor(0.75).frame(maxWidth: .infinity, minHeight: 48)
         .foregroundStyle(scheme == .light ? .white : .black).background(
-          Cinema.tint(scheme), in: .rect(cornerRadius: 14))
+          style.accent ?? Cinema.tint(scheme), in: .rect(cornerRadius: 14))
     }.disabled(!item.playable).opacity(item.playable ? 1 : 0.5)
   }
 

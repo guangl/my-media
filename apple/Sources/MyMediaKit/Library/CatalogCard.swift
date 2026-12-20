@@ -8,7 +8,7 @@ extension CatalogBrowser {
         if showsStatus,
           let status = LibraryViewingStatus.status(for: clip, summary: summaries[clip.id])
         {
-          Text(status.rawValue)
+          Text(status.badge(summary: summaries[clip.id]))
             .font(.caption2.weight(.semibold))
             .foregroundStyle(.white)
             .padding(.horizontal, 7).padding(.vertical, 4)
@@ -65,8 +65,8 @@ extension CatalogBrowser {
         Text(extras).font(embedded ? .caption : .subheadline).foregroundStyle(.secondary).lineLimit(
           embedded ? 2 : 3)
       }
-      if !clip.reason.isEmpty || layout.fields.contains(.technical) {
-        Text(clip.reason.isEmpty ? clip.technical : clip.reason)
+      if layout.fields.contains(.technical), !clip.technical.isEmpty {
+        Text(clip.technical)
           .font(.caption).foregroundStyle(.secondary).lineLimit(2)
       }
     }

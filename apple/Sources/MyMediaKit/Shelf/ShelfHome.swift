@@ -102,7 +102,9 @@ public struct ShelfHome: View {
         .task(id: [String(refresh), String(phase == .active)]) {
           while phase == .active && !Task.isCancelled {
             await reload()
-            do { try await Task.sleep(for: .seconds(120)) } catch { return }
+            do {
+              try await Task.sleep(for: .seconds(source == .offline && !store.conflict ? 10 : 120))
+            } catch { return }
           }
         }
         .task {
@@ -127,7 +129,7 @@ public struct ShelfHome: View {
   }
 
   private var showsLibrary: Bool {
-    source == .online && !libraries.isEmpty
+    !libraries.isEmpty
   }
 
   private var shelves: some View {
@@ -149,7 +151,14 @@ public struct ShelfHome: View {
             }.padding(.horizontal, Cinema.inset)
           }
           if theme?.remote != nil { Button("外观同步冲突，选择保留的版本") { styling = true } }
-          if !store.message.isEmpty { Text(store.message).foregroundStyle(.secondary) }
+          if !store.message.isEmpty || source == .offline {
+            HStack {
+              Text(store.message.isEmpty ? "未能加载媒体库。" : store.message).foregroundStyle(.secondary)
+              if !store.conflict {
+                Button("重试") { refresh += 1 }.disabled(loading)
+              }
+            }.padding(.horizontal, Cinema.inset)
+          }
           if store.conflict {
             Section("待同步操作") {
               if store.pending.first?.action == "save" {
@@ -171,8 +180,22 @@ public struct ShelfHome: View {
           if !source.showsCache(hasLocal: !local.isEmpty)
             && !HomeRow.displayed(rows).contains(where: { hasContent($0) })
           {
-            ContentUnavailableView(
-              "暂无首页内容", systemImage: "film.stack", description: Text("请检查媒体库和首页显示设置。"))
+            if source == .online {
+              ContentUnavailableView(
+                "暂无首页内容", systemImage: "film.stack", description: Text("请检查媒体库和首页显示设置。")
+              )
+              .frame(maxWidth: .infinity).containerRelativeFrame(.vertical) { height, _ in
+                height * 0.8
+              }
+            } else {
+              ContentUnavailableView(
+                "首页加载失败", systemImage: "arrow.triangle.2.circlepath",
+                description: Text("请检查服务器连接，稍后将自动重试。")
+              )
+              .frame(maxWidth: .infinity).containerRelativeFrame(.vertical) { height, _ in
+                height * 0.8
+              }
+            }
           }
         }
       }.padding(.bottom, 36)
@@ -183,7 +206,7 @@ public struct ShelfHome: View {
     VStack(alignment: .leading, spacing: 14) {
       if row.id != .featured {
         HStack {
-          Text(row.title.isEmpty ? row.id.rawValue : row.title).font(.title2.bold())
+          Text(row.title.isEmpty ? HomeRow(row.id).title : row.title).font(.title2.bold())
           Spacer()
           if row.id == .libraryCards {
             Menu("媒体库选项", systemImage: "ellipsis.circle") {
@@ -374,6 +397,6 @@ extension ShelfHome {
     }
     clips = Dictionary(uniqueKeysWithValues: page.map { ($0.id, $0) })
     displayedData = nil
-    source = response == nil ? .offline : .online
+    source = response == nil || (store.syncFailed && !store.conflict) ? .offline : .online
   }
 }

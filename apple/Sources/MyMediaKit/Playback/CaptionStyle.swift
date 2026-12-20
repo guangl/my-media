@@ -32,6 +32,7 @@ enum CaptionAppearance {
   #else
     static let size = 20.0
   #endif
+  static let sizeRange = 12...60
   static let shadow = false
   static let backgroundOpacity = 0.0
 
@@ -42,6 +43,7 @@ enum CaptionAppearance {
 
 struct CaptionLabel: View {
   let text: String
+  var preview = false
   @AppStorage("captionScript") private var script = CaptionScript.original
   @AppStorage("captionSize") private var size = CaptionAppearance.size
   @AppStorage("captionInset") private var inset = 12.0
@@ -73,16 +75,32 @@ struct CaptionLabel: View {
     .multilineTextAlignment(.center)
     .compositingGroup()
     .shadow(color: .black.opacity(shadow ? 0.9 : 0), radius: shadow ? 2 : 0, y: shadow ? 2 : 0)
-    .padding(4).background(.black.opacity(opacity)).padding(.bottom, inset)
+    .padding(4).background(.black.opacity(opacity)).padding(.bottom, preview ? 0 : inset)
     .allowsHitTesting(false)
   }
 }
 
-struct CaptionControls: View {
-  @Bindable var model: PlayerModel
-  @State private var importing = false
-  @AppStorage("captionExpanded") private var expanded = false
-  @State var importer = CaptionImport()
+struct CaptionPreview: View {
+  var body: some View {
+    CaptionLabel(text: "字幕預覽", preview: true)
+      .frame(maxWidth: .infinity, minHeight: 90)
+      .background(
+        LinearGradient(
+          colors: [.indigo.opacity(0.8), .black], startPoint: .topLeading, endPoint: .bottomTrailing
+        ), in: .rect(cornerRadius: 10))
+  }
+}
+
+struct CaptionSizeSetting: View {
+  @Binding var size: Double
+  var body: some View {
+    SettingAmount(
+      "字幕字号", Binding(get: { Int(size) }, set: { size = Double($0) }),
+      CaptionAppearance.sizeRange, "pt", [12, 16, 20, 24, 28, 32, 40, 48, 60])
+  }
+}
+
+struct CaptionSettings: View {
   @AppStorage("captionScript") private var script = CaptionScript.original
   @AppStorage("captionSize") private var size = CaptionAppearance.size
   @AppStorage("captionInset") private var inset = 12.0
@@ -92,6 +110,48 @@ struct CaptionControls: View {
   @AppStorage("captionShadow") private var shadow = CaptionAppearance.shadow
   @AppStorage("captionOpacity") private var opacity = CaptionAppearance.backgroundOpacity
 
+  @AppStorage("captionRate") private var rate = 1.0
+  var body: some View {
+    Section("字幕外观") {
+      CaptionPreview()
+      Picker("简繁转换", selection: $script) {
+        ForEach(CaptionScript.allCases, id: \.self) { option in Text(option.rawValue).tag(option)
+        }
+      }
+      Picker("字体", selection: $font) {
+        ForEach(["默认", "衬线", "圆体"], id: \.self) { Text($0) }
+      }
+      Picker("颜色", selection: $color) {
+        ForEach(["白色", "黄色", "青色"], id: \.self) { Text($0) }
+      }
+      CaptionSizeSetting(size: $size)
+      SettingAmount(
+        "距底部", Binding(get: { Int(inset) }, set: { inset = Double($0) }), 0...180, "pt",
+        [0, 12, 24, 36, 48, 72])
+      Toggle("描边", isOn: $stroke)
+      Toggle("阴影", isOn: $shadow)
+      LabeledContent("背景不透明度") { Slider(value: $opacity, in: 0...1) }
+    }
+    Section("字幕速度") {
+      HStack {
+        Slider(value: $rate, in: 0.5...2, step: 0.001) { Text("字幕速度") }.labelsHidden()
+        TextField("倍率", value: $rate, format: .number.precision(.fractionLength(3)))
+          .frame(width: 70).multilineTextAlignment(.trailing)
+          .onChange(of: rate) { _, value in rate = Self.validRate(value) }
+        Text("×")
+        Button("还原") { rate = 1 }.disabled(rate == 1)
+      }
+    }
+  }
+  static func validRate(_ value: Double) -> Double {
+    value.isFinite ? min(2, max(0.5, value)) : 1
+  }
+}
+
+struct CaptionControls: View {
+  @Bindable var model: PlayerModel
+  @State private var importing = false
+  @State var importer = CaptionImport()
   @ViewBuilder private var importControls: some View {
     Button("从文件加载字幕") { importing = true }
       .fileImporter(isPresented: $importing, allowedContentTypes: [.data]) { result in
@@ -113,30 +173,6 @@ struct CaptionControls: View {
       if !importer.failure.isEmpty { Text(importer.failure).foregroundStyle(.red) }
       if model.importedCaptions != nil {
         Button("移除手动字幕") { model.importedCaptions = nil }
-      }
-      DisclosureGroup("字幕速度") {
-        Stepper(
-          "字幕速度 " + String(format: "%.3f×", model.captionRate),
-          value: $model.captionRate, in: 0.5...2, step: 0.001)
-        Button("恢复原始字幕速度") { model.captionRate = 1 }
-      }
-      DisclosureGroup("文本字幕外观", isExpanded: $expanded) {
-        CaptionLabel(text: "精彩画面 · 字幕預覽").frame(maxWidth: .infinity).background(.gray)
-        Picker("简繁转换", selection: $script) {
-          ForEach(CaptionScript.allCases, id: \.self) { option in Text(option.rawValue).tag(option)
-          }
-        }
-        Picker("字体", selection: $font) {
-          ForEach(["默认", "衬线", "圆体"], id: \.self) { Text($0) }
-        }
-        Picker("颜色", selection: $color) {
-          ForEach(["白色", "黄色", "青色"], id: \.self) { Text($0) }
-        }
-        Stepper("字号 \(Int(size))", value: $size, in: 12...60)
-        Stepper("距底部 \(Int(inset))", value: $inset, in: 0...180, step: 4)
-        Toggle("描边", isOn: $stroke)
-        Toggle("阴影", isOn: $shadow)
-        LabeledContent("背景不透明度") { Slider(value: $opacity, in: 0...1) }
       }
     } header: {
       Text("字幕")

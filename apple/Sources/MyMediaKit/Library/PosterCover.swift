@@ -1,5 +1,9 @@
 import SwiftUI
 
+extension Clip {
+  var usesJacket: Bool { provider == "av" && hasPoster }
+}
+
 struct PosterCover: View {
   @Environment(\.cinemaStyle) private var style
   let client: PlaybackClient
@@ -25,7 +29,16 @@ struct Thumbnail: View {
       if !clip.thumbnail.isEmpty {
         let url = URL(string: client.address)?.appending(path: clip.artwork(width: width))
         AsyncImage(url: url) { image in
-          image.resizable().aspectRatio(contentMode: fill ? .fill : .fit)
+          if fill && clip.usesJacket {
+            // A full jacket has the front cover on the right. Keep portrait sources intact.
+            GeometryReader { box in
+              image.resizable().scaledToFill()
+                .frame(width: box.size.width, height: box.size.height, alignment: .trailing)
+                .clipped()
+            }
+          } else {
+            image.resizable().aspectRatio(contentMode: fill ? .fill : .fit)
+          }
         } placeholder: {
           Image(systemName: "film")
         }

@@ -48,6 +48,11 @@ extension Favorite {
       .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
   }
 
+  func availableRoles(in items: [Clip]) -> [String] {
+    let present = Set(items.flatMap { credits($0) })
+    return Self.roles.filter { present.contains($0) }
+  }
+
   func credits(_ item: Clip) -> [String] {
     let linked = !tmdbPersonID.isEmpty || !bangumiCharacterID.isEmpty
     let rows = linked ? item.creditLinks : []
@@ -81,6 +86,9 @@ struct CreditProfile: View {
   @State private var failed = false
   @State private var loading = true
   var body: some View {
+    let items = pages.items.filter { kind.isEmpty || $0.libraryKind == kind }
+    let roles = person.availableRoles(in: items)
+    let selectedRole = roles.count > 1 && roles.contains(role) ? role : ""
     ScrollView {
       VStack(alignment: .leading, spacing: 24) {
         HStack(spacing: 20) {
@@ -113,10 +121,10 @@ struct CreditProfile: View {
         HStack {
           Text(person.kind == "person" ? "参与作品" : "登场作品").font(.title2.bold())
           Spacer()
-          if person.kind == "person" {
-            Picker("职务", selection: $role) {
+          if person.kind == "person" && roles.count > 1 {
+            Picker("职务", selection: Binding(get: { selectedRole }, set: { role = $0 })) {
               Text("全部职务").tag("")
-              ForEach(Favorite.roles.dropLast(), id: \.self) { key in
+              ForEach(roles, id: \.self) { key in
                 Text(Favorite.labels[key] ?? key).tag(key)
               }
             }.labelsHidden().fixedSize()
@@ -148,8 +156,8 @@ struct CreditProfile: View {
         }
         if !pages.items.isEmpty || (!loading && !failed) {
           CreditRows(
-            client: store.client, person: person, role: role,
-            items: pages.items.filter { kind.isEmpty || $0.libraryKind == kind }, loading: loading)
+            client: store.client, person: person, role: selectedRole,
+            items: items, loading: loading)
         }
         if failed {
           Button("重新加载") { retry += 1 }
@@ -157,11 +165,12 @@ struct CreditProfile: View {
           ProgressView().frame(maxWidth: .infinity)
         }
       }.padding(24).frame(maxWidth: .infinity, alignment: .leading)
-    }.navigationTitle(person.displayName)
+    }.onChange(of: kind) { role = "" }.navigationTitle(person.displayName)
       .mediaPanelTheme()
       .task(id: [String(retry), year, minRating, person.displayName]) {
         let filters = [year, minRating, person.displayName]
         if loadedFilters != filters {
+          role = ""
           pages = CatalogPages()
           loadedFilters = filters
         } else if !failed && !loading && pages.next.isEmpty {
@@ -262,7 +271,7 @@ struct CreditRows: View {
       return role.isEmpty ? !roles.isEmpty : roles.contains(role)
     }
     if matches.isEmpty && !loading {
-      ContentUnavailableView("暂无匹配作品", systemImage: "film")
+      ContentUnavailableView("暂无匹配作品", systemImage: "film").frame(maxWidth: .infinity)
     }
     LazyVGrid(
       columns: [GridItem(.adaptive(minimum: 145), spacing: 16, alignment: .top)], spacing: 22

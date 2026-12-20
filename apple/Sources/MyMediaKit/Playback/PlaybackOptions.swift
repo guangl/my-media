@@ -7,7 +7,7 @@ extension PlayerScreen {
         Text("播放设置").font(.title2.bold())
         Spacer()
         Button("完成") { settings = false }.buttonStyle(.plain)
-          .foregroundStyle(Cinema.accent).keyboardShortcut(.cancelAction)
+          .foregroundStyle(.tint).keyboardShortcut(.cancelAction)
       }.padding(20)
       Divider()
       Form {
@@ -18,7 +18,7 @@ extension PlayerScreen {
           if player.offline == nil { CaptionJobs(client: client, clip: clip).id(clip.id) }
         }
       }.formStyle(.grouped).scrollContentBackground(.hidden)
-    }.background(Cinema.background).tint(Cinema.accent).preferredColorScheme(.dark)
+    }.mediaPanelTheme()
       #if os(macOS)
         .frame(width: 440, height: 440)
       #endif

@@ -154,6 +154,7 @@ import Testing
     let person = try #require(entries.first)
     let character = try #require(entries.last)
     #expect(person.credits(film) == ["actors", "voices"])
+    #expect(person.availableRoles(in: [film]) == ["actors", "voices"])
     #expect(character.credits(film) == ["characters"])
     #expect(entries[2].credits(film) == ["actors", "voices"])
     var other = film
@@ -311,4 +312,24 @@ import Testing
   #expect(!store.conflict && store.pending.isEmpty)
   local.title = "本机标题"
   #expect(local.merging(base: base, remote: remote) == nil)
+}
+
+@Test @MainActor func homeRecoversAfterAnInitialConnectionFailure() async throws {
+  let suite = UUID().uuidString
+  let defaults = try #require(UserDefaults(suiteName: suite))
+  defer { defaults.removePersistentDomain(forName: suite) }
+  var calls = 0
+  let store = ShelfStore(client: PlaybackClient(address: "file:///offline"), storage: defaults) {
+    request in
+    #expect(request.action == "home")
+    calls += 1
+    if calls == 1 { throw URLError(.notConnectedToInternet) }
+    return ShelfData.with { $0.recent = ["new"] }
+  }
+  await store.sync(home: true)
+  #expect(store.syncFailed)
+  #expect(!store.message.contains("正在显示本机记录"))
+  await store.sync(home: true)
+  #expect(!store.syncFailed && store.message.isEmpty)
+  #expect(store.data.recent == ["new"])
 }

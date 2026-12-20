@@ -137,6 +137,11 @@ struct ClipDetail: View {
     .menuIndicator(.hidden).tint(.primary).help("更多")
   }
 
+  private var showsEpisodes: Bool {
+    !item.series.isEmpty && !episodes.isEmpty
+      && (episodes.count > 1 || !item.episode.isEmpty || !item.season.isEmpty)
+  }
+
   private var episodeList: some View {
     EpisodePicker(
       client: client, episodes: episodes, current: item, selected: $playback.selected,
@@ -161,7 +166,7 @@ struct ClipDetail: View {
   #if os(macOS)
     private var desktopSections: some View {
       VStack(alignment: .leading, spacing: 24) {
-        if !item.series.isEmpty && !episodes.isEmpty { episodeList }
+        if showsEpisodes { episodeList }
         if !Favorite.people(item).isEmpty
           || (item.provider == "bangumi" && !item.externalID.isEmpty)
         {
@@ -219,7 +224,7 @@ extension ClipDetail {
                 }
               }.defaultScrollAnchor(.center, for: .alignment).scrollBounceBehavior(.basedOnSize)
             }
-            if !episodes.isEmpty && !item.series.isEmpty { episodeList }
+            if showsEpisodes { episodeList }
             if !Favorite.people(item).isEmpty
               || (item.provider == "bangumi" && !item.externalID.isEmpty)
             {
@@ -302,6 +307,7 @@ extension ClipDetail {
       PlayerScreen(
         client: client, clip: item, episodes: episodes, mode: "auto", fromStart: playback.fromStart,
         exactVersion: manualVersion == item.id,
+        onReturn: { playback.showing = false },
         onPlaying: { played in
           playback.didPlay(played)
         })

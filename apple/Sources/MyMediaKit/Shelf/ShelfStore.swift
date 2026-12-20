@@ -46,6 +46,7 @@ final class ShelfStore {
   private(set) var pending: [ShelfCall] = []
   private(set) var conflict = false
   private(set) var busy = false
+  private(set) var syncFailed = false
   var message = ""
 
   init(
@@ -163,18 +164,21 @@ final class ShelfStore {
         }
         data = reply
         storage.set(try reply.serializedData(), forKey: key)
+        syncFailed = false
         message = ""
         return
       }
     } catch {
+      guard !Task.isCancelled else { return }
       restore()
+      syncFailed = true
       if let code = (error as? ConnectError)?.code, [.aborted, .invalidArgument].contains(code),
         !pending.isEmpty
       {
         conflict = true
         message = "服务器内容已变化或条目无效。请处理待同步操作。"
-      } else if !Task.isCancelled {
-        message = pending.isEmpty ? "离线，正在显示本机记录。" : "已保存在本机，重连后同步。"
+      } else {
+        message = pending.isEmpty ? "未能同步媒体库。" : "已保存在本机，重连后同步。"
       }
     }
   }

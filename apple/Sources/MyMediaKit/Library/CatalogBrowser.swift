@@ -22,7 +22,7 @@ struct CatalogBrowser: View {
     #endif
   }
   var showsStatus: Bool {
-    embedded && layout.fields.contains(.progress) && ["movie", "anime", "series"].contains(kind)
+    layout.fields.contains(.progress) && ["movie", "anime", "series"].contains(kind)
   }
   private var needsSummaries: Bool {
     if phoneSearch { return query.group != "episode" }
@@ -314,7 +314,7 @@ extension CatalogBrowser {
         NavigationLink {
           MovieSetView(client: client, group: group)
         } label: {
-          MovieSetCard(group: group, grid: true)
+          MovieSetCard(group: group, client: client, grid: true)
         }.buttonStyle(.plain)
       }
       ForEach(wall.clips, id: \.id) { clip in

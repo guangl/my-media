@@ -29,7 +29,9 @@ struct ThemeEditor: View {
           ColorPicker(
             "主题色",
             selection: Binding(
-              get: { draft.accent ?? Cinema.accent },
+              get: {
+                draft.accent ?? Cinema.tint(draft.appearance.scheme ?? environment.colorScheme)
+              },
               set: {
                 let color = $0.resolve(in: environment)
                 draft.tint = [Double(color.red), Double(color.green), Double(color.blue)].map {
@@ -100,15 +102,15 @@ struct ThemeEditor: View {
       Picker("字体", selection: $draft.font) {
         ForEach(["系统", "衬线", "圆体", "等宽"], id: \.self) { Text($0).tag($0) }
       }
-      Stepper("正文字号 \(draft.size)", value: $draft.size, in: 12...24)
+      SettingAmount("正文字号", $draft.size, 12...24, "pt", [12, 14, 16, 18, 20, 24])
       Picker("默认海报大小", selection: $draft.posterWidth) {
         Text("适应设备").tag(nil as Int?)
         Text("小").tag(100 as Int?)
         Text("中").tag(150 as Int?)
         Text("大").tag(220 as Int?)
       }
-      Stepper("海报圆角 \(draft.radius)", value: $draft.radius, in: 0...32)
-      Stepper("海报间距 \(draft.spacing)", value: $draft.spacing, in: 4...36)
+      SettingAmount("海报圆角", $draft.radius, 0...32, "pt", [0, 6, 12, 16, 24, 32])
+      SettingAmount("海报间距", $draft.spacing, 4...36, "pt", [4, 8, 12, 16, 24, 36])
       Toggle("过渡动画与自动轮播", isOn: $draft.motion)
     }
     #if os(macOS)

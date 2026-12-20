@@ -203,7 +203,6 @@ struct LocalIndex: View {
       Section {
         Text(item.technical)
         if !item.summary.isEmpty { Text(item.summary) }
-        if !item.reason.isEmpty { Text(item.reason).foregroundStyle(.secondary) }
       }
       Section(kind == "music" ? "曲目" : kind == "comic" ? "页面" : "目录") {
         ForEach(units.indices, id: \.self) { index in

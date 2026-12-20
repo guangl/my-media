@@ -91,6 +91,9 @@ import Testing
   #expect(clip.artwork(width: 240) == clip.thumbnail)
   clip.thumbnail = "/images/posters/abc-480-q82-v1.webp"
   #expect(clip.hasPoster)
+  #expect(!clip.usesJacket)
+  clip.provider = "av"
+  #expect(clip.usesJacket)
   #expect(clip.artwork(width: 240) == "/images/posters/abc-240-q82-v1.webp")
   #expect(clip.artwork(width: 960) == "/images/posters/abc-960-q82-v1.webp")
   clip.thumbnail = "/images/posters/def-480-q82-v1.webp"

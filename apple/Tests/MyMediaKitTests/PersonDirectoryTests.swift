@@ -28,6 +28,9 @@ import Testing
       [{"id":"1","name":"叶青","original":"叶青","knownFor":"山间","photo":""},
       {"id":"2","name":"叶青","original":"Ye Qing","knownFor":"海上","photo":""}]
       """.utf8))
+  #expect(PersonCandidate.uniqueID("叶青", in: candidates) == nil)
+  #expect(PersonCandidate.uniqueID("yeqing", in: candidates) == "2")
+  #expect(PersonCandidate.uniqueID("叶", in: candidates) == nil)
   #expect(candidates[0].subtitle == "山间 · TMDB #1")
   #expect(candidates[1].subtitle == "Ye Qing · 海上 · TMDB #2")
 }
@@ -148,6 +151,7 @@ import Testing
   #expect(actors.compactMap { $0.lookupURL?.path } == ["/person/1", "/person/2"])
   let first = try #require(actors.first)
   #expect(first.credits(clip) == ["actors"])
+  #expect(first.availableRoles(in: [clip, clip]) == ["actors"])
   clip.fields.append(
     .with {
       $0.key = "characters"

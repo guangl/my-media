@@ -4,13 +4,6 @@ import SwiftUI
   import AppKit
 #endif
 
-enum SkipRule: String, CaseIterable {
-  case first = "首集保留"
-  case automatic = "自动跳过"
-  case manual = "手动跳过"
-  case disabled = "不跳过"
-}
-
 enum ViewingPage: String, CaseIterable, Identifiable {
   case theme = "外观与主题"
   case home = "首页与媒体库"
@@ -58,6 +51,12 @@ enum ViewingPage: String, CaseIterable, Identifiable {
         ViewingSettings(client: client)
           .frame(maxWidth: 750, maxHeight: 612)
           .background(Cinema.surface(scheme))
+          .overlay(alignment: .topLeading) {
+            Button("关闭设置", systemImage: "xmark.circle.fill", action: close)
+              .labelStyle(.iconOnly).buttonStyle(.plain).foregroundStyle(.secondary)
+              .font(.title2).keyboardShortcut(.cancelAction).help("关闭设置")
+              .padding(.leading, 160).padding(.top, 18)
+          }
           .clipShape(.rect(cornerRadius: 18))
           .contentShape(.rect)
           .shadow(color: .black.opacity(0.24), radius: 24, y: 8)
@@ -89,10 +88,7 @@ struct ViewingSettings: View {
   @AppStorage("skipSeconds") private var seek = 10
   @AppStorage("videoFill") private var fill = false
   @AppStorage("startFullscreen") private var fullscreen = false
-  @AppStorage("skip.op") private var intro = SkipRule.first
-  @AppStorage("skip.ed") private var ending = SkipRule.first
-  @AppStorage("captionSize") private var size = CaptionAppearance.size
-  @AppStorage("captionScript") private var script = CaptionScript.original
+
   @AppStorage("language.sid") private var language = "自动"
   private var key: String { "MyMedia.home." + client.address }
 
@@ -159,8 +155,9 @@ struct ViewingSettings: View {
               }.formStyle(.grouped)
             }.id(page)
           }
-        }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-      }
+        }.id(page).transition(.opacity).frame(
+          maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+      }.animation(.smooth(duration: 0.22), value: page)
     #else
       List {
         Section("观看") {
@@ -262,9 +259,9 @@ struct ViewingSettings: View {
 
   @ViewBuilder private var playback: some View {
     Section("观看进度") {
-      Stepper(back == 0 ? "继续播放时不回退" : "继续播放时回退 \(back) 秒", value: $back, in: 0...120)
+      SettingAmount("续播回退", $back, 0...120, "秒", [0, 5, 10, 15, 30])
       Toggle("自动播放下一集", isOn: $autoNext)
-      Stepper("看完 \(percent)% 标记已看", value: $percent, in: 50...100)
+      SettingAmount("标记为已看", $percent, 50...100, "%", [75, 80, 90, 95, 100])
     }
     Section {
       Toggle("看完后自动移除本地副本", isOn: $automaticRemoval)
@@ -273,18 +270,8 @@ struct ViewingSettings: View {
     } footer: {
       Text("仅移除此设备上已看完的下载，保留服务器原片。")
     }
-    Section("片头与片尾") {
-      Picker("片头", selection: $intro) {
-        ForEach(SkipRule.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-      }
-      Picker("片尾", selection: $ending) {
-        ForEach(SkipRule.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-      }
-      Text("仅对有时间标记的影片生效。「首集保留」表示每季第 1 集手动跳过，后续集自动跳过。").font(.caption).foregroundStyle(.secondary)
-    }
     Section("播放控制") {
       ratePicker("默认倍速", $rate)
-      Stepper("快进与快退 \(seek) 秒", value: $seek, in: 1...120)
       Picker("画面比例", selection: $fill) {
         Text("保持原比例").tag(false)
         Text("填满屏幕").tag(true)
@@ -297,18 +284,18 @@ struct ViewingSettings: View {
 
   @ViewBuilder private var tracks: some View {
     LanguageOptions()
-    Section("字幕外观") {
-      CaptionLabel(text: "精彩画面 · 字幕預覽").frame(maxWidth: .infinity).background(.gray)
-      Stepper("字号 \(Int(size))", value: $size, in: 12...48)
-      Picker("简繁转换", selection: $script) {
-        ForEach(CaptionScript.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-      }
-    }
+    CaptionSettings()
   }
 
   @ViewBuilder private var controls: some View {
-    Stepper("双击快进与快退 \(seek) 秒", value: $seek, in: 1...120)
-    ratePicker("长按倍速", $hold)
+    Section {
+      SettingAmount("快进与快退", $seek, 1...120, "秒", [5, 10, 15, 30, 60])
+      ratePicker("长按倍速", $hold)
+    } header: {
+      Text("播放操作")
+    } footer: {
+      Text("双击画面左侧快退，右侧快进。播放按钮和快捷键也使用这一时长。")
+    }
     #if os(macOS)
       ShortcutSettings().fields
     #endif
@@ -321,6 +308,51 @@ private func ratePicker(_ label: String, _ value: Binding<Double>)
   Picker(label, selection: value) {
     ForEach([0.5, 0.75, 1, 1.25, 1.5, 1.75, 2], id: \.self) { speed in
       Text(speed.formatted() + "×").tag(speed)
+    }
+  }
+}
+
+struct SettingAmount: View {
+  let title: String
+  @Binding var value: Int
+  let range: ClosedRange<Int>
+  let unit: String
+  let choices: [Int]
+
+  init(
+    _ title: String, _ value: Binding<Int>, _ range: ClosedRange<Int>, _ unit: String,
+    _ choices: [Int]
+  ) {
+    self.title = title
+    _value = value
+    self.range = range
+    self.unit = unit
+    self.choices = choices
+  }
+
+  private func adjust(_ delta: Int) -> some View {
+    let next = value + delta
+    return Button {
+      value = next
+    } label: {
+      Image(systemName: delta > 0 ? "plus" : "minus").frame(width: 22, height: 20)
+    }.disabled(!range.contains(next))
+      .accessibilityLabel((delta > 0 ? "增加" : "减少") + title)
+  }
+
+  var body: some View {
+    LabeledContent(title) {
+      HStack(spacing: 6) {
+        adjust(-1)
+        Menu {
+          ForEach(choices, id: \.self) { amount in
+            Button("\(amount) \(unit)") { value = amount }
+          }
+        } label: {
+          Text("\(value) \(unit)").monospacedDigit().frame(minWidth: 54)
+        }.fixedSize().accessibilityLabel(title + "常用值").accessibilityValue("\(value) \(unit)")
+        adjust(1)
+      }.buttonStyle(.bordered).controlSize(.regular)
     }
   }
 }

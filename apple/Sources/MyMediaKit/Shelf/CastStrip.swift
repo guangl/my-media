@@ -14,6 +14,16 @@ extension Favorite {
   }
 }
 
+extension PersonCandidate {
+  static func uniqueID(_ name: String, in candidates: [PersonCandidate]) -> String? {
+    func key(_ value: String) -> String { value.filter { !$0.isWhitespace }.lowercased() }
+    let target = key(name)
+    guard !target.isEmpty else { return nil }
+    let matches = candidates.filter { key($0.name) == target || key($0.original) == target }
+    return matches.count == 1 ? matches.first?.id : nil
+  }
+}
+
 struct CastStrip: View {
   let store: ShelfStore
   let item: Clip
@@ -66,35 +76,38 @@ struct CastCard: View {
     #if os(iOS)
       return .white.opacity(0.1)
     #else
-      let colors: [Color] = [.teal, .pink, .indigo, .purple, .blue]
-      return colors[Int(person.name.unicodeScalars.first?.value ?? 0) % colors.count]
+      return .secondary.opacity(0.12)
     #endif
   }
   var body: some View {
     VStack(spacing: 8) {
-      RoundedRectangle(cornerRadius: portraitRadius).fill(tint.gradient)
-        .overlay {
-          #if os(iOS)
-            Image(systemName: "movieclapper").font(.title).foregroundStyle(.secondary)
-          #else
-            Text(person.castInitial).font(.title.bold()).foregroundStyle(.white)
-          #endif
-          if let photo {
-            AsyncImage(url: photo) { phase in
-              if let image = phase.image {
-                image.resizable().scaledToFill()
+      if photo != nil || !person.tmdbPersonID.isEmpty || !person.bangumiCharacterID.isEmpty {
+        RoundedRectangle(cornerRadius: portraitRadius).fill(tint.gradient)
+          .overlay {
+            #if os(iOS)
+              Image(systemName: "movieclapper").font(.title).foregroundStyle(.secondary)
+            #else
+              Text(person.castInitial).font(.title.weight(.medium)).foregroundStyle(.secondary)
+            #endif
+            if let photo {
+              AsyncImage(url: photo) { phase in
+                if let image = phase.image {
+                  image.resizable().scaledToFill()
+                }
               }
             }
           }
-        }
-        .frame(width: diameter, height: diameter).clipShape(.rect(cornerRadius: portraitRadius))
-        .overlay(alignment: .bottomTrailing) {
-          if liked {
-            Image(systemName: "heart.fill").foregroundStyle(Cinema.accent)
-              .padding(4).background(.regularMaterial, in: Circle())
-              .accessibilityLabel("已收藏")
+          .frame(width: diameter, height: diameter).clipShape(.rect(cornerRadius: portraitRadius))
+          .overlay(alignment: .bottomTrailing) {
+            if liked {
+              Image(systemName: "heart.fill").foregroundStyle(Cinema.accent)
+                .padding(4).background(.regularMaterial, in: Circle())
+                .accessibilityLabel("已收藏")
+            }
           }
-        }
+      } else if liked {
+        Image(systemName: "heart.fill").foregroundStyle(.tint)
+      }
       #if os(iOS)
         Text(person.name).font(.footnote.weight(.medium)).lineLimit(2)
         Text(role).font(.caption).foregroundStyle(.secondary).lineLimit(2)
@@ -107,8 +120,15 @@ struct CastCard: View {
     .contentShape(Rectangle()).accessibilityElement(children: .combine)
     .task(id: person) {
       let character = !person.bangumiCharacterID.isEmpty
-      let id = character ? person.bangumiCharacterID : person.tmdbPersonID
-      guard !id.isEmpty, photo == nil else { return }
+      var id = character ? person.bangumiCharacterID : person.tmdbPersonID
+      photo = nil
+      if id.isEmpty && person.kind == "person" && !person.name.isEmpty {
+        guard let matches: [PersonCandidate] = try? await client.directory(name: person.name),
+          let match = PersonCandidate.uniqueID(person.name, in: matches)
+        else { return }
+        id = match
+      }
+      guard !id.isEmpty, !Task.isCancelled else { return }
       let record: PortraitRecord? = try? await client.directory(
         id: id, resource: character ? .characters : .people)
       if let record, !Task.isCancelled { photo = client.portraitURL(record.photo) }

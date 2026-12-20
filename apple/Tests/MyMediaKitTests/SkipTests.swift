@@ -222,7 +222,7 @@ private func skipReport() throws -> EpisodeSkips {
   #expect(model.current == 55)
 }
 
-@Test @MainActor func globalRulesIgnoreLegacyOverridesAndUndoDoesNotSkipTwice() throws {
+@Test @MainActor func serverRulesIgnoreLegacyOverridesAndUndoDoesNotSkipTwice() throws {
   let suite = UUID().uuidString
   let storage = try #require(UserDefaults(suiteName: suite))
   defer { storage.removePersistentDomain(forName: suite) }
@@ -238,22 +238,14 @@ private func skipReport() throws -> EpisodeSkips {
   #expect(TrackPreferences(clip, server: "other", defaults: storage).rate == 1.25)
   storage.set(0, forKey: "rate." + scope)
   #expect(preferences.rate == 1.25)
-  var first = SkipState()
-  first.configure(preferences, first: true)
-  first.plan = try skipReport()
-  #expect(first.automaticTarget(at: 11) == nil)
-  #expect(first.active(at: 11)?.kind == "op")
-  storage.set(SkipRule.disabled.rawValue, forKey: "skip.ed." + scope)
-  #expect(preferences.rule("ed") == .first)
-  storage.set(SkipRule.disabled.rawValue, forKey: "skip.ed")
+  storage.set("不跳过", forKey: "skip.ed")
   let model = PlayerModel(client: PlaybackClient(address: "file:///offline"), downloads: nil)
-  model.skips.configure(preferences, first: false)
   model.skips.plan = EpisodeSkips(
     revision: 3, duration: 120,
     segments: [.init(kind: "op", start: 10, end: 30, action: "manual")])
   #expect(model.skips.automaticTarget(at: 11) == nil)
   #expect(model.skips.active(at: 11)?.title == "跳过片头")
-  model.skips.plan = first.plan
+  model.skips.plan = try skipReport()
   var info = SessionInfo()
   info.duration = 120
   model.info = info
@@ -264,5 +256,5 @@ private func skipReport() throws -> EpisodeSkips {
   model.undoSkip()
   #expect(!model.canUndoSkip && model.current == 11)
   #expect(model.playbackTarget(ready: true, done: false) == nil)
-  #expect(model.skips.active(at: 81) == nil)
+  #expect(model.skips.automaticTarget(at: 81) == 100)
 }

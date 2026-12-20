@@ -27,6 +27,8 @@ struct MovieSet: Identifiable, Decodable {
   let owned, missing: Int
   let items: [Film]
 
+  var coverIDs: [String] { items.compactMap { $0.selected([:])?.id } }
+
   var counts: String { "已收录 \(owned) 部 · 缺失 \(missing) 部" }
 
   static func artwork(_ path: String) -> URL? {

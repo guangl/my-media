@@ -30,6 +30,7 @@ public struct MediaShell: View {
   @State private var styling = false
   @State private var searching = false
   @State private var reviewingProgress = false
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @State private var theme: ThemeStore
   private var appearance: CinemaAppearance { theme.settings.appearance }
   @Environment(\.colorScheme) private var scheme
@@ -52,6 +53,7 @@ public struct MediaShell: View {
           sidebar.navigationSplitViewColumnWidth(min: 190, ideal: 218, max: 300)
         } detail: {
           section(route)
+            .modifier(DetailEntrance(animated: theme.settings.motion && !reduceMotion))
             .toolbar {
               if !route.hasSearchField {
                 ToolbarItem(placement: .primaryAction) {
@@ -68,7 +70,9 @@ public struct MediaShell: View {
                 }
               }
             }
-        }.navigationSplitViewStyle(.balanced).id(route).id(navigationID)
+        }.navigationSplitViewStyle(.balanced)
+          // macOS retains pushed destinations in the split view, above the detail root.
+          .id(route).id(navigationID)
           .environment(\.playerColumns, $visibility)
           .environment(\.colorScheme, appearance.scheme ?? scheme)
           .frame(minWidth: 780, minHeight: 540)
@@ -80,23 +84,17 @@ public struct MediaShell: View {
           .overlay {
             if styling {
               SettingsOverlay(client: client) { styling = false }
+                .transition(.opacity)
                 .environment(\.colorScheme, appearance.scheme ?? scheme)
             }
           }
+          .animation(.smooth(duration: 0.24), value: styling)
           .sheet(isPresented: $connection) {
             ConnectionView(compact: true).mediaPanelTheme()
           }
           .sheet(isPresented: $editing) { PlaylistLibrary(store: store) }
           .onChange(of: store.data.playlists.map(\.id)) { old, new in
             if case .playlist(let id) = route, old.contains(id), !new.contains(id) { route = .home }
-          }
-          .task {
-            if let response = try? await StatusClient.client(client.address).listLibraries(
-              request: .init()
-            ).result.get() {
-              let counts = try? await LibraryCounts.load(client.address)
-              libraries = counts?.visible(response.libraries) ?? response.libraries
-            }
           }
       #else
         // Measure outside the tab bar so returning from a full-screen detail keeps the same hero height.
@@ -117,16 +115,34 @@ public struct MediaShell: View {
         }
       #endif
     }
-    .preferredColorScheme(appearance.scheme)
     #if os(macOS)
-      .background(WindowAppearance(selection: appearance))
+      .background(
+        WindowAppearance(selection: appearance)
+          .task {
+            while !Task.isCancelled {
+              let response = try? await StatusClient.client(client.address).listLibraries(
+                request: .init()
+              ).result.get()
+              if let response {
+                let counts = try? await LibraryCounts.load(client.address)
+                guard !Task.isCancelled else { return }
+                libraries = counts?.visible(response.libraries) ?? response.libraries
+              }
+              do { try await Task.sleep(for: .seconds(response == nil ? 10 : 120)) } catch {
+                return
+              }
+            }
+          }
+      )
+    #else
+      .preferredColorScheme(appearance.scheme)
     #endif
     .tint(theme.settings.accent ?? Cinema.tint(appearance.scheme ?? scheme))
     .environment(\.themeStore, theme)
     .environment(\.cinemaStyle, theme.settings)
     .font(theme.settings.bodyFont)
     .transaction {
-      if !theme.settings.motion {
+      if reduceMotion || !theme.settings.motion {
         $0.disablesAnimations = true
         $0.animation = nil
       }
@@ -313,6 +329,20 @@ extension MediaShell {
     }
   #endif
 }
+
+#if os(macOS)
+  private struct DetailEntrance: ViewModifier {
+    let animated: Bool
+    @State private var visible = false
+
+    func body(content: Content) -> some View {
+      content.opacity(visible || !animated ? 1 : 0.65)
+        .onAppear {
+          withAnimation(animated ? .easeOut(duration: 0.22) : nil) { visible = true }
+        }
+    }
+  }
+#endif
 
 private struct SavedFilters<Content: View>: View {
   @AppStorage private var data: Data?

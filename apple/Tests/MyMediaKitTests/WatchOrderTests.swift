@@ -24,6 +24,9 @@ import Testing
   #expect(summary(0, started: true).viewingStatus == .watching)
   #expect(summary(2).viewingStatus == .watching)
   #expect(summary(3).viewingStatus == .finished)
+  #expect(LibraryViewingStatus.watching.badge(summary: summary(1)) == "2 集未看")
+  #expect(LibraryViewingStatus.finished.badge(summary: summary(3)) == "已看完")
+  #expect(LibraryViewingStatus.unwatched.badge(summary: nil) == "未看")
 }
 
 @Test func separatesTimelineFromAirDatesAndSpecials() throws {

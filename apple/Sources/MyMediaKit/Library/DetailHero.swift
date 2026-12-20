@@ -43,30 +43,28 @@ struct DetailHero<Controls: View>: View {
   #if os(macOS)
     @State private var stacked = false
 
-    private var poster: URL? {
-      item.thumbnail.isEmpty
-        ? nil : URL(string: client.address)?.appending(path: item.artwork(width: 960))
+    @State private var failedBackdrops = Set<URL>()
+    private var backdrop: URL? {
+      item.availableBackdrop(client, failed: failedBackdrops)
     }
 
     @ViewBuilder private var artwork: some View {
-      if let url = item.backdrop(client) ?? poster {
+      if let url = backdrop {
         AsyncImage(url: url) { phase in
           if let image = phase.image {
-            banner(image, portrait: url == poster)
-          } else if phase.error != nil, let poster, poster != url {
-            AsyncImage(url: poster) { fallback in
-              if let image = fallback.image { banner(image, portrait: true) }
-            }
+            banner(image)
+          } else if phase.error != nil {
+            Color.clear.onAppear { failedBackdrops.insert(url) }
           }
         }
       }
     }
 
-    private func banner(_ image: Image, portrait: Bool) -> some View {
+    private func banner(_ image: Image) -> some View {
       GeometryReader { proxy in
         let size = proxy.size
         let base = Cinema.surface(scheme)
-        image.resizable().aspectRatio(contentMode: portrait ? .fit : .fill)
+        image.resizable().scaledToFill()
           .frame(width: size.width, height: size.height, alignment: .top)
           .clipped()
           .overlay {
@@ -86,6 +84,14 @@ struct DetailHero<Controls: View>: View {
       let fallback = Text(title).font(.system(size: 26, weight: .bold))
         .multilineTextAlignment(.center).lineLimit(3).minimumScaleFactor(0.68)
       return VStack(spacing: 16) {
+        if backdrop == nil && item.hasPoster {
+          if item.usesJacket {
+            Thumbnail(client: client, clip: item, width: 960)
+              .aspectRatio(1.48, contentMode: .fit).clipShape(.rect(cornerRadius: 12))
+          } else {
+            PosterCover(client: client, clip: item).frame(width: 210)
+          }
+        }
         if let url = item.detailImage(item.detail("logo"), client: client) {
           AsyncImage(url: url) { phase in
             if let image = phase.image {
@@ -111,7 +117,7 @@ struct DetailHero<Controls: View>: View {
             }.disabled(!item.playable)
           }
         }
-      }.frame(width: 280)
+      }.frame(width: item.usesJacket && backdrop == nil && !stacked ? 340 : 280)
     }
 
     private var descriptionBlock: some View {
@@ -124,7 +130,7 @@ struct DetailHero<Controls: View>: View {
           Text(metadata.joined(separator: "   ·   ")).font(.subheadline.weight(.medium))
             .foregroundStyle(ink.opacity(0.74))
         }
-        DetailSynopsis(text: item.summary, previewLines: 2).id(item.id)
+        DetailSynopsis(text: item.summary, previewLines: backdrop == nil ? 5 : 2).id(item.id)
         if !item.detailScores.isEmpty {
           HStack(spacing: 16) {
             ForEach(item.detailScores, id: \.source) { score in
@@ -149,7 +155,7 @@ struct DetailHero<Controls: View>: View {
         let layout =
           stacked
           ? AnyLayout(VStackLayout(spacing: 28))
-          : AnyLayout(HStackLayout(alignment: .bottom, spacing: 48))
+          : AnyLayout(HStackLayout(alignment: .top, spacing: 36))
         layout {
           identity
           descriptionBlock
@@ -158,10 +164,16 @@ struct DetailHero<Controls: View>: View {
         .padding(.horizontal, Cinema.inset)
         .padding(
           .top,
-          item.backdrop(client) == nil && poster == nil ? 24 : stacked ? 188 : artworkHeight - 182
+          backdrop == nil ? 24 : stacked ? 188 : artworkHeight - 182
         )
         .background(alignment: .top) {
-          artwork.frame(height: stacked ? 320 : artworkHeight - 12)
+          if backdrop == nil {
+            LinearGradient(
+              colors: [Color.accentColor.opacity(0.09), .clear], startPoint: .topLeading,
+              endPoint: .bottom)
+          } else {
+            artwork.frame(height: stacked ? 320 : artworkHeight - 12)
+          }
         }
         .onGeometryChange(for: Bool.self) {
           $0.size.width < 648 + Cinema.inset * 2
@@ -234,7 +246,7 @@ extension Clip {
   var detailMetadata: String {
     let duration = episodeDuration
     return [
-      duration == "时长未知" ? "" : duration, detailDate, detail("classification"), detailResolution,
+      duration == "时长未知" ? "" : duration, detailDate, detailResolution,
     ]
     .filter { !$0.isEmpty }.joined(separator: "  ·  ")
   }

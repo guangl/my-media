@@ -13,6 +13,7 @@ import SwiftUI
 
 struct PlayerScreen: View {
   @AppStorage("forceSoftwareDecode") var forceSoftwareDecode = false
+  let onReturn: (() -> Void)?
   let client: PlaybackClient
   let episodes: [Clip]
   let mode: String
@@ -54,7 +55,8 @@ struct PlayerScreen: View {
     }
     @State private var openedFullscreen = false
     @State var hoveringControls = false
-    var keepControls: Bool { hoveringControls || repositioning }
+    @State private var hoveringBack = false
+    var keepControls: Bool { hoveringControls || hoveringBack || repositioning }
     @State var repositioning = false
     private var showDesktopControls: Bool {
       (visible || dragging || repositioning) && player.scanDirection == 0 && !player.temporary
@@ -85,8 +87,9 @@ struct PlayerScreen: View {
     client: PlaybackClient, clip: Clip, episodes: [Clip], mode: String, model: PlayerModel? = nil,
     initialMark: PlaybackPoint? = nil, fromStart: Bool = false, playlistID: String = "",
     playMode: String = "next", movieSet: Bool = false, exactVersion: Bool = false,
-    onPlaying: ((Clip) -> Void)? = nil
+    onReturn: (() -> Void)? = nil, onPlaying: ((Clip) -> Void)? = nil
   ) {
+    self.onReturn = onReturn
     self.client = client
     self.episodes = episodes
     self.mode = mode
@@ -149,7 +152,7 @@ struct PlayerScreen: View {
         playbackSurface.ignoresSafeArea()
       #endif
     }
-    .background(.black).preferredColorScheme(.dark)
+    .background(.black)
     .background {
       if !locked && !settings && player.info != nil { playbackCommands }
     }
@@ -258,12 +261,18 @@ extension PlayerScreen {
         HStack(spacing: 12) {
           if showChrome {
             Button {
-              dismiss()
+              if let onReturn { onReturn() } else { dismiss() }
             } label: {
               Image(systemName: "chevron.left").font(.system(size: 16, weight: .semibold))
                 .frame(width: 36, height: 36).background(.black.opacity(0.35), in: Circle())
                 .overlay(Circle().strokeBorder(.white.opacity(0.2)))
+                .contentShape(Rectangle())
             }.accessibilityLabel("返回").help("返回")
+              .onHover {
+                hoveringBack = $0
+                interaction = Date()
+              }
+              .onDisappear { hoveringBack = false }
             Text(clip.display).font(.system(size: 15, weight: .semibold))
               .lineLimit(1).truncationMode(.middle).shadow(color: .black.opacity(0.5), radius: 3)
           }
@@ -280,7 +289,7 @@ extension PlayerScreen {
             .allowsHitTesting(false)
           }
         }
-        .frame(maxHeight: .infinity, alignment: .top)
+        .frame(maxHeight: .infinity, alignment: .top).zIndex(1)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: showChrome)
       #else
         skipAction.buttonStyle(.plain).foregroundStyle(.white)

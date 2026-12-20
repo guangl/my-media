@@ -129,6 +129,12 @@ private func sampleEpisodes() -> [Clip] {
   var episode = sampleEpisodes()[0]
   #expect(episode.episodeCaption == "1. 灯塔")
   #expect(sampleEpisodes()[1].episodeCaption == "第 2 集")
+  episode.fields.append(
+    .with {
+      $0.key = "classification"
+      $0.value = "BR 14 · US TV-14"
+    })
+  #expect(!episode.productionNotes.joined().contains("TV-14"))
   #expect(episode.detailMetadata == "25 分钟")
   episode.provider = "tmdb"
   episode.fields.append(

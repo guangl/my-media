@@ -124,8 +124,8 @@ struct HomeLayout: View {
   #endif
   @Environment(\.dismiss) private var dismiss
   var body: some View {
-    NavigationStack {
-      #if os(iOS)
+    #if os(iOS)
+      NavigationStack {
         List {
           Section {
             ForEach($rows) { $row in
@@ -163,51 +163,77 @@ struct HomeLayout: View {
             }
           }
         }
-      #else
-        VStack(spacing: 0) {
-          HStack {
-            Text("编辑首页").font(.title2.bold())
-            Spacer()
-            Button("恢复默认") { rows = HomeRow.standard }.buttonStyle(.borderless)
-              .disabled(rows == HomeRow.standard)
-            Button("完成") { dismiss() }.keyboardShortcut(.defaultAction)
-              .buttonStyle(.borderedProminent).controlSize(.large)
-          }.padding(.horizontal, 22).padding(.vertical, 16)
-          Divider()
-          List {
+      }.frame(minWidth: 300, minHeight: 380)
+    #else
+      VStack(spacing: 0) {
+        HStack {
+          Text("编辑首页").font(.title2.bold())
+          Spacer()
+          Text("已启用 \(rows.filter(\.enabled).count) / \(rows.count)").foregroundStyle(.secondary)
+        }.padding(20)
+        Divider()
+        HStack(spacing: 0) {
+          List(selection: $configuring) {
             ForEach($rows) { $row in
-              HStack(spacing: 14) {
-                Image(systemName: "line.3.horizontal").foregroundStyle(.tertiary)
-                Image(systemName: row.id.symbol).font(.title3).foregroundStyle(.tint).frame(
-                  width: 22)
-                Text(row.title.isEmpty ? row.id.rawValue : row.title).font(.body.weight(.medium))
+              HStack(spacing: 10) {
+                Image(systemName: "line.3.horizontal").foregroundStyle(.secondary)
+                Image(systemName: row.id.symbol).frame(width: 20)
+                Text(row.title.isEmpty ? HomeRow(row.id).title : row.title).lineLimit(1)
                 Spacer()
-                Button("栏目选项", systemImage: "slider.horizontal.3") { configuring = row.id }
-                  .buttonStyle(.plain).labelStyle(.iconOnly).foregroundStyle(.secondary)
-                  .help("栏目选项")
-                  .popover(
-                    isPresented: Binding(
-                      get: { configuring == row.id }, set: { if !$0 { configuring = nil } })
-                  ) {
-                    Form { options($row) }.padding(20).frame(width: 320)
-                  }
-                Toggle(row.id.rawValue, isOn: $row.enabled).labelsHidden().toggleStyle(.switch)
-              }.frame(minHeight: 39).padding(.horizontal, 10)
-            }.onMove { source, destination in rows.move(fromOffsets: source, toOffset: destination)
+                Toggle(row.id.rawValue, isOn: $row.enabled).labelsHidden()
+                  .toggleStyle(.switch).controlSize(.small)
+              }.frame(minHeight: 34).contentShape(Rectangle()).tag(row.id)
+            }.onMove { rows.move(fromOffsets: $0, toOffset: $1) }
+          }.listStyle(.inset).scrollContentBackground(.hidden).frame(width: 304)
+          Divider()
+          VStack(alignment: .leading, spacing: 18) {
+            if let index = rows.firstIndex(where: { $0.id == configuring }) {
+              let row = rows[index]
+              Label(HomeRow(row.id).title, systemImage: row.id.symbol).font(.headline)
+              VStack(alignment: .leading, spacing: 8) {
+                Text("栏目名称").foregroundStyle(.secondary)
+                TextField(HomeRow(row.id).title, text: $rows[index].title).textFieldStyle(
+                  .roundedBorder)
+              }
+              if row.hasLimit {
+                SettingAmount("显示数量", $rows[index].limit, 1...50, "项", [6, 12, 18, 24, 36, 50])
+              }
+              if [.continuing, .next, .recent, .today].contains(row.id) {
+                Picker("排列方式", selection: $rows[index].grid) {
+                  Text("横向滚动").tag(false)
+                  Text("网格").tag(true)
+                }.pickerStyle(.segmented)
+              }
+              Divider()
+              HStack {
+                Button("上移", systemImage: "arrow.up") { rows.swapAt(index, index - 1) }.disabled(
+                  index == 0)
+                Button("下移", systemImage: "arrow.down") { rows.swapAt(index, index + 1) }
+                  .disabled(index + 1 >= rows.count)
+              }
+              Spacer()
+              Text("拖动左侧栏目可调整顺序。没有内容的栏目会自动隐藏。").font(.callout).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            } else {
+              Text("在左侧选择要编辑的栏目").foregroundStyle(.secondary)
             }
-          }.listStyle(.inset).scrollContentBackground(.hidden).padding(.horizontal, 6)
-          Text("拖动栏目调整顺序。没有内容的栏目会自动隐藏。")
-            .font(.callout).foregroundStyle(.secondary).frame(
-              maxWidth: .infinity, alignment: .leading
-            )
-            .padding(.horizontal, 22).padding(.vertical, 14)
-        }.frame(width: 500, height: 550)
-      #endif
-    }.frame(minWidth: 300, minHeight: 380).mediaPanelTheme()
+          }.id(configuring).transition(.opacity).padding(22).frame(
+            maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        }.animation(.smooth(duration: 0.22), value: configuring)
+          .animation(.smooth(duration: 0.25), value: rows.map(\.id))
+        Divider()
+        HStack {
+          Button("恢复默认") { rows = HomeRow.standard }.disabled(rows == HomeRow.standard)
+          Spacer()
+          Button("完成") { dismiss() }.keyboardShortcut(.defaultAction).buttonStyle(
+            .borderedProminent)
+        }.padding(.horizontal, 20).padding(.vertical, 14)
+      }.frame(width: 666, height: 510).mediaPanelTheme().presentationSizing(.fitted)
+    #endif
   }
 
   #if os(macOS)
-    @State private var configuring: HomeSection?
+    @State private var configuring: HomeSection? = .continuing
   #endif
 
   @ViewBuilder private func options(_ binding: Binding<HomeRow>) -> some View {

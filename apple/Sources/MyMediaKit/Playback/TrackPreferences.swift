@@ -30,11 +30,6 @@ struct TrackPreferences {
     defaults.set(rate, forKey: "lastPlaybackRate." + scope)
   }
 
-  func rule(_ kind: String) -> SkipRule {
-    let key = "skip." + kind
-    return defaults.string(forKey: key).flatMap(SkipRule.init) ?? .first
-  }
-
   static func language(_ row: String) -> String? {
     let tokens = Set(row.lowercased().components(separatedBy: CharacterSet.alphanumerics.inverted))
     for (language, codes) in [

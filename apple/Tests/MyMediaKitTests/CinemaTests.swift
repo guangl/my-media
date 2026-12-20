@@ -37,6 +37,10 @@ import Testing
   #expect(item.backdrop(client) == nil)
   item.fields[2].value = "https://image.tmdb.org/t/p/w500/example.jpg"
   #expect(item.backdrop(client)?.path == "/t/p/w1280/example.jpg")
+  let high = try #require(item.backdrop(client))
+  let original = try #require(item.availableBackdrop(client, failed: [high]))
+  #expect(original.path == "/t/p/w500/example.jpg")
+  #expect(item.availableBackdrop(client, failed: [high, original]) == nil)
   item.progress.position = 3
   item.progress.duration = 124
   let card = HomeTile(item: item, client: client, resume: true)

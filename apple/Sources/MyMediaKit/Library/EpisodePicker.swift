@@ -122,23 +122,23 @@ struct EpisodePicker<Controls: View>: View {
   }
 
   private func episodeFallback(_ row: Clip) -> some View {
-    CinemaImage(client: client, item: row, width: 480)
-      #if os(iOS)
-        .overlay(alignment: .bottomLeading) {
-          if !row.episode.isEmpty {
-            Text("第 " + row.episode + " 集").font(.caption.bold()).foregroundStyle(.white)
-            .padding(.horizontal, 8).padding(.vertical, 4)
-            .background(.black.opacity(0.65), in: Capsule()).padding(7)
-            .accessibilityHidden(true)
-          }
-        }
-      #endif
+    ZStack {
+      LinearGradient(
+        colors: [Color.secondary.opacity(0.14), Color.secondary.opacity(0.05)],
+        startPoint: .topLeading, endPoint: .bottomTrailing)
+      if row.episode.isEmpty {
+        Image(systemName: "film").font(.title)
+      } else {
+        Text("第 \(row.episode) 集").font(.headline.monospacedDigit())
+      }
+    }.foregroundStyle(.secondary).accessibilityHidden(true)
   }
 
   private func still(_ row: Clip, width: CGFloat) -> some View {
     Group {
       if let url = row.detailImage(row.detail("still"), client: client) {
-        AsyncImage(url: url) { phase in
+        AsyncImage(url: url, transaction: Transaction(animation: .easeOut(duration: 0.2))) {
+          phase in
           if let image = phase.image {
             image.resizable().scaledToFill()
           } else {

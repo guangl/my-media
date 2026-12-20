@@ -37,7 +37,9 @@ final class PlayerModel {
   private(set) var captionGeneration = 0
   var trackPreferences: TrackPreferences?
   var importedCaptions: SubtitleWindow?
-  var captionRate = 1.0 {
+  var captionRate = CaptionSettings.validRate(
+    UserDefaults.standard.object(forKey: "captionRate") as? Double ?? 1)
+  {
     didSet {
       mpv?.set("sub-speed", String(1 / captionRate))
     }
@@ -91,7 +93,7 @@ final class PlayerModel {
     clipID = clip.id
     let preferences = TrackPreferences(clip, server: client.address)
     trackPreferences = preferences
-    skips.configure(preferences, first: Int(clip.episode) == 1)
+    skips = SkipState()
     let software = UserDefaults.standard.bool(forKey: "forceSoftwareDecode")
     let localCopy =
       (try? downloads?.lookup(client.address, item: clip.id)).flatMap { downloads?.localFile($0) }

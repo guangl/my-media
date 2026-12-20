@@ -69,6 +69,7 @@ extension PlayerModel {
   }
 
   func configureMPV(_ mpv: MPV) {
+    mpv.set("sub-speed", String(1 / captionRate))
     #if os(macOS)
       OutputPreferences().apply(to: mpv)
     #endif
