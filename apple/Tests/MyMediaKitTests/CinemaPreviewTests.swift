@@ -317,14 +317,14 @@ import Testing
     let client = PlaybackClient(address: address)
     let path = try #require(env["MYMEDIA_WALL_PROOF"])
     let service = try StatusClient.client(address)
-    let libraries = try await service.listLibraries(request: .init()).result.get().libraries
+    let libraries = try await service.listLibraries(request: .init()).libraries
     let library = try #require(libraries.first { ["anime", "series"].contains($0.kind) })
     let query = CatalogQuery.desktopLibrary(library.id, kind: library.kind, rules: CatalogRules())
     var pages = CatalogPages()
-    pages.receive(try await service.catalog(request: pages.request(query)).result.get())
+    pages.receive(try await service.catalog(request: pages.request(query)))
     while !pages.next.isEmpty {
       let cursor = pages.next
-      let batch = try await service.catalog(request: query.request(after: cursor)).result.get()
+      let batch = try await service.catalog(request: query.request(after: cursor))
       pages.append(batch, after: cursor)
     }
     let works = query.wallItems(pages.items, kind: library.kind)

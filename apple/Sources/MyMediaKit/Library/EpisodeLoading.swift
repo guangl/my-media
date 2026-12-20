@@ -18,7 +18,7 @@ extension EpisodeSection {
     -> (rows: [Clip], last: Clip?)
   {
     try await load(library: library, clip: clip) { request in
-      try await StatusClient.client(client.address).catalog(request: request).result.get()
+      try await StatusClient.client(client.address).catalog(request: request)
     }
   }
 

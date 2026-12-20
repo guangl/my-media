@@ -110,7 +110,6 @@
     let model = PlayerModel(client: client)
     await model.open(Clip())
     #expect(!model.error.isEmpty)
-    model.mpv = nil
     var info = SessionInfo()
     info.duration = 20
     info.fps = 25
@@ -150,7 +149,6 @@
     model.track("sid", value: "1")
     model.track("aid", value: "1")
     #expect(model.subtitle == "1" && model.audio == "1")
-    model.mpv = nil
     model.engine = "apple"
     model.native.volume = 0
     model.track("aid", value: "no")
@@ -219,7 +217,7 @@
     let client = PlaybackClient(address: address)
     var query = Mymedia_V1_CatalogRequest()
     query.libraryID = try #require(env["MYMEDIA_LIBRARY"])
-    let catalog = try await StatusClient.client(address).catalog(request: query).result.get()
+    let catalog = try await StatusClient.client(address).catalog(request: query)
     let clip = try #require(catalog.items.first { $0.season == "2" })
     let name = UUID().uuidString
     let defaults = try #require(UserDefaults(suiteName: name))
@@ -231,11 +229,11 @@
     try await render(MediaHome(address: "file:///offline"))
     try await render(MediaHome(address: address))
     let libraries = try await StatusClient.client(address).listLibraries(request: .init())
-      .result.get().libraries
+      .libraries
     let source = try #require(libraries.first { $0.id == query.libraryID })
     let search = CatalogQuery(library: source.id, search: "Orbit", filter: "", allLibraries: true)
     let found = try await StatusClient.client(address).catalog(request: search.request(after: ""))
-      .result.get()
+
     #expect(found.items.contains { $0.libraryID == source.id && $0.libraryName == source.name })
     try await render(
       CatalogSearch(
@@ -248,7 +246,7 @@
     let missingRating = try await StatusClient.client(address).catalog(
       request: filtered.request(after: "")
     )
-    .result.get()
+
     #expect(missingRating.items.isEmpty)
     try await render(Thumbnail(client: client, clip: clip))
     try await verifyDetails(client, clip, query.libraryID)
@@ -269,7 +267,7 @@
     let versions = CatalogQuery(library: library, search: "", filter: "", rules: tracks)
     let response = try await StatusClient.client(address).catalog(
       request: versions.request(after: "")
-    ).result.get()
+    )
     let alternate = try #require(env["MYMEDIA_ALT"])
     #expect(response.items.map(\.id) == [alternate])
     try await render(CatalogSelection(rules: .constant(tracks), sortedByGroup: false) {})
@@ -314,7 +312,6 @@
     model.setRate(1.5)
     model.pause(true)
     model.seek(4)
-    model.draw()
     model.tick()
     model.reload()
     try await verifyNative(model, clip, info)
@@ -328,7 +325,6 @@
   @MainActor private func verifyNative(_ model: PlayerModel, _ clip: Clip, _ info: SessionInfo)
     async throws
   {
-    model.mpv = nil
     model.native.isMuted = true
     model.reload()
     model.pause(false)

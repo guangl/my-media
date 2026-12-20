@@ -405,7 +405,7 @@ actor LibraryMirror {
     try await sync(server, limit: limit, rebuild: rebuild) { cursor in
       var request = Mymedia_V1_LibraryChangesRequest()
       request.cursor = cursor
-      return try await client.libraryChanges(request: request).result.get()
+      return try await client.libraryChanges(request: request)
     }
   }
 

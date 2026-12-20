@@ -212,7 +212,7 @@ struct WorkExtras: View {
   let item: Clip
   var fetch:
     @MainActor (String, Mymedia_V1_CatalogRequest) async throws -> Mymedia_V1_CatalogResponse = {
-      try await StatusClient.client($0).catalog(request: $1).result.get()
+      try await StatusClient.client($0).catalog(request: $1)
     }
   @State private var related: [Clip] = []
 

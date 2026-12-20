@@ -1,3 +1,4 @@
+import AVFoundation
 import Foundation
 import Testing
 
@@ -44,22 +45,24 @@ import Testing
     let env = ProcessInfo.processInfo.environment
     let client = PlaybackClient(address: try #require(env["MYMEDIA_PLAYBACK_URL"]))
     let id = try #require(env["MYMEDIA_FAILED_TRANSLATION"])
-    let info = try await client.start(id, engine: "mpv")
+    let info = try await client.start(id, engine: "apple")
     try #require(info.sidecars == ["Failure.en.srt"])
     let original = try await info.loadSidecar(0, client: client)
-    let player = try #require(MPV(muted: true))
-    try player.load(client.mediaURL(info), start: 1)
+    let player = AVPlayer(url: try client.mediaURL(info))
+    player.isMuted = true
+    await player.seek(to: CMTime(seconds: 1, preferredTimescale: 600))
+    player.play()
     var frames = 0
     for _ in 0..<250 {
-      if player.frame() != nil { frames += 1 }
-      let time = player.number("time-pos")
+      if player.currentItem?.status == .readyToPlay { frames += 1 }
+      let time = player.currentTime().seconds
       if frames >= 2, time >= 1.1 {
         #expect(original.text(at: time) == "fail")
         break
       }
       try await Task.sleep(for: .milliseconds(10))
     }
-    #expect(frames >= 2 && player.number("time-pos") >= 1.1)
+    #expect(frames >= 2 && player.currentTime().seconds >= 1.1)
     await client.close(info.session)
   }
 #endif

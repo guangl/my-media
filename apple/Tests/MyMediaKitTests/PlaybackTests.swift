@@ -1,4 +1,3 @@
-import Connect
 import Darwin
 import Foundation
 import Testing
@@ -40,10 +39,11 @@ import Testing
     let env = ProcessInfo.processInfo.environment
     guard let address = env["MYMEDIA_PLAYBACK_URL"], let id = env["MYMEDIA_ITEM"] else { return }
     let client = PlaybackClient(address: address)
-    let player = try #require(MPV(muted: true))
-    let info = try await client.start(id, engine: "mpv")
+    let info = try await client.start(id, engine: "apple")
     let url = try client.mediaURL(info)
-    try await exercise(player, url, client, info, env["MYMEDIA_FRAME_PATH"])
+    let generator = AVAssetImageGenerator(asset: AVURLAsset(url: url))
+    let frame = try await generator.image(at: .zero).image
+    #expect(frame.width > 0)
     var sample = WatchRequest()
     sample.session = info.session
     sample.action = "progress"
@@ -60,87 +60,6 @@ import Testing
     for case let item? in [env["MYMEDIA_ITEM"], env["MYMEDIA_ALT"], env["MYMEDIA_CUT"]] {
       try await nativePlayback(client, item)
     }
-  }
-
-  @MainActor private func exercise(
-    _ player: MPV, _ url: URL, _ client: PlaybackClient, _ info: SessionInfo, _ output: String?
-  ) async throws {
-    let start = Date()
-    try player.load(url, start: 0)
-    var image: CGImage?
-    var frames = 0
-    for _ in 0..<300 {
-      if let frame = player.frame() {
-        image = frame
-        frames += 1
-      }
-      if frames >= 3 && player.number("time-pos") > 0 { break }
-      try await Task.sleep(for: .milliseconds(12))
-    }
-    print("mpv frames", frames, "startup", Date().timeIntervalSince(start))
-    try #require(frames >= 3)
-    player.set("pause", "yes")
-    player.set("speed", "1.5")
-    #expect(player.number("speed") == 1.5)
-    for target in [9.0, 2.0, 6.0] {
-      image = try await seek(player, to: target)
-    }
-    if let path = output {
-      try await Task.sleep(for: .milliseconds(150))
-      try capture(client, info, player.frame() ?? image, path)
-    }
-    player.step(1)
-    for _ in 0..<100 {
-      _ = player.frame()
-      if player.number("time-pos") > 6.02 { break }
-      try await Task.sleep(for: .milliseconds(15))
-    }
-    let stepped = player.number("time-pos")
-    #expect(abs(stepped - 6 - 1 / 24.0) < 0.02, "Frame step ended at \(stepped)")
-  }
-  @MainActor private func seek(_ player: MPV, to target: Double) async throws -> CGImage {
-    var image: CGImage?
-    player.seek(target)
-    // Wait for a rendered frame and a settled playhead before sending the next command.
-    var stable = 0
-    for _ in 0..<150 {
-      // A paused seek can publish its only frame before the time-pos event.
-      // Require both a post-command frame and five consecutive position samples.
-      if let frame = player.frame() { image = frame }
-      if abs(player.number("time-pos") - target) >= 0.02 {
-        stable = 0
-      } else if image != nil {
-        stable += 1
-        if stable >= 5 { break }
-      }
-      try await Task.sleep(for: .milliseconds(15))
-    }
-    try #require(stable >= 5, "Seek to \(target) stopped at \(player.number("time-pos"))")
-    return try #require(image)
-  }
-
-  @MainActor private func capture(
-    _ client: PlaybackClient, _ info: SessionInfo, _ frame: CGImage?, _ path: String
-  ) throws {
-    let model = PlayerModel(client: client)
-    model.info = info
-    model.engine = "mpv"
-    model.image = frame
-    model.current = 6
-    model.speed = 1.5
-    var clip = Clip()
-    clip.title = "Orbit"
-    let view = PlayerScreen(
-      client: client, clip: clip, episodes: [clip], mode: "auto", model: model
-    ).frame(width: 960, height: 680).environment(\.colorScheme, .dark)
-    let host = NSHostingView(rootView: view)
-    host.frame = NSRect(x: 0, y: 0, width: 960, height: 680)
-    host.appearance = NSAppearance(named: .darkAqua)
-    host.layoutSubtreeIfNeeded()
-    let rep = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
-    host.cacheDisplay(in: host.bounds, to: rep)
-    let bytes = try #require(rep.representation(using: .png, properties: [:]))
-    try bytes.write(to: URL(filePath: path))
   }
 
   @MainActor private func nativePlayback(_ client: PlaybackClient, _ id: String) async throws {
@@ -384,4 +303,34 @@ import Testing
   #expect(pages == [47, 2])
   #expect(copies.prefix(4).allSatisfy { $0.position == 4800 })
   #expect(copies.dropFirst(4).allSatisfy { $0.position == 3600 })
+}
+
+@Test(.enabled(if: ProcessInfo.processInfo.environment["MYMEDIA_CUT"] != nil))
+@MainActor func livePlaybackNativeOffsetAfterAudioRemux() async throws {
+  let env = ProcessInfo.processInfo.environment
+  let client = PlaybackClient(address: try #require(env["MYMEDIA_PLAYBACK_URL"]))
+  let model = PlayerModel.review(client, at: 2)
+  defer { model.close() }
+  var clip = Clip()
+  clip.id = try #require(env["MYMEDIA_CUT"])
+  await model.open(clip, preload: true)
+  try #require(model.info?.mode == "audio")
+  model.native.isMuted = true
+  model.audioDelay = 150
+  for _ in 0..<500 {
+    if model.native.currentItem?.asset is AVComposition { break }
+    try await Task.sleep(for: .milliseconds(30))
+  }
+  let asset = try #require(model.native.currentItem?.asset as? AVComposition)
+  let audio = try #require(asset.tracks.first(where: { $0.mediaType == .audio }))
+  let segments = audio.segments
+  let first = try #require(segments.first(where: { !$0.isEmpty }))
+  #expect(abs(first.timeMapping.target.start.seconds - 0.15) < 0.05)
+  model.pause(false)
+  for _ in 0..<150 {
+    model.tick()
+    if model.native.currentTime().seconds > 2.25 { break }
+    try await Task.sleep(for: .milliseconds(30))
+  }
+  #expect(model.native.currentTime().seconds > 2.25 && !model.syncProblem)
 }

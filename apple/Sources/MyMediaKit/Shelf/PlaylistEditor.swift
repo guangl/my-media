@@ -369,7 +369,7 @@ extension PlaylistEditor {
           allLibraries: true)
         let page = try await StatusClient.client(store.client.address).catalog(
           request: query.request(after: cursor)
-        ).result.get()
+        )
         guard !Task.isCancelled, term == text else { return }
         if cursor.isEmpty { pages.receive(page) } else { pages.append(page, after: cursor) }
       } catch {

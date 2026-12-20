@@ -147,7 +147,6 @@ import Testing
       player.setVolume(0)
       player.pause(false)
       for _ in 0..<150 where player.current < 0.6 {
-        player.draw()
         player.tick()
         try await Task.sleep(for: .milliseconds(25))
       }
@@ -170,7 +169,7 @@ import Testing
       var scan = Mymedia_V1_ManageTaskRequest()
       scan.action = "scan"
       scan.id = first.libraryID
-      if case .success = await rpc.manageTask(request: scan).result {
+      if (try? await rpc.manageTask(request: scan)) != nil {
         Issue.record("Disconnected scan must not succeed")
       }
     }
@@ -224,8 +223,7 @@ import Testing
           guard cursor == original else { throw URLError(.networkConnectionLost) }
           var request = Mymedia_V1_LibraryChangesRequest()
           request.cursor = cursor
-          let page = try await StatusClient.client(address).libraryChanges(request: request).result
-            .get()
+          let page = try await StatusClient.client(address).libraryChanges(request: request)
           #expect(page.more && !page.reset)
           return page
         }
@@ -280,6 +278,8 @@ import Testing
       let window = NSWindow(
         contentRect: NSRect(x: 0, y: 0, width: 800, height: 600), styleMask: .borderless,
         backing: .buffered, defer: false)
+      // Playback dismisses its window at the end of the queue. ARC owns this test host.
+      window.isReleasedWhenClosed = false
       window.contentView = host
       defer { window.contentView = nil }
       host.layoutSubtreeIfNeeded()

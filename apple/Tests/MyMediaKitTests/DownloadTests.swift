@@ -63,7 +63,7 @@ import Testing
     let item = try #require(env["MYMEDIA_ITEM"])
     let library = try #require(env["MYMEDIA_LIBRARY"])
     let request = CatalogQuery(library: library, search: "", filter: "").request(after: "")
-    let page = try await StatusClient.client(address).catalog(request: request).result.get()
+    let page = try await StatusClient.client(address).catalog(request: request)
     let clip = try #require(page.items.first { $0.id == item })
     let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: directory) }
@@ -88,13 +88,15 @@ import Testing
     store.enqueue([clip], server: address)
     for _ in 0..<300 where store.active != nil { try await Task.sleep(for: .milliseconds(50)) }
     let file = try #require(store.localFile(row))
-    #expect(try Data(contentsOf: file) == Data(contentsOf: URL(fileURLWithPath: clip.path)))
+    let audioTracks = try await AVURLAsset(url: file).loadTracks(withMediaType: .audio)
+    #expect(audioTracks.count == 2)
+    #expect(row.info?.embeddedAudioCount == audioTracks.count)
     #expect(row.clip?.title == clip.title)
     let client = PlaybackClient(address: address)
     try await render(DownloadSelection(clip: clip, episodes: page.items, submit: { _ in }))
     try await render(DownloadsView(client: client, store: store))
     let companion = store.localAudio(row, index: 0)
-    #expect(OfflinePlayback.regular(companion, limit: 16 << 30))
+    #expect(!FileManager.default.fileExists(atPath: companion.path))
     try await verifyOffline(store, row, clip)
     try store.remove(row)
     #expect(!FileManager.default.fileExists(atPath: file.path))
@@ -144,7 +146,6 @@ import Testing
     player.setVolume(0)
     player.pause(false)
     for _ in 0..<120 where player.current < 0.6 {
-      player.draw()
       player.tick()
       try await Task.sleep(for: .milliseconds(30))
     }

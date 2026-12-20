@@ -13,10 +13,6 @@ extension PlayerModel {
 
   var subtitleTime: Double { (current - Double(subtitleDelay) / 1000) * captionRate }
 
-  func adjustDelay(_ key: String, milliseconds: Int) {
-    mpv?.set(key, String(Double(milliseconds) / 1000))
-  }
-
   func selectTrack(_ kind: String, value: String) {
     if let info {
       trackPreferences?.remember(kind, value: value, info: info, offline: offline != nil)
@@ -29,19 +25,7 @@ extension PlayerModel {
     if kind == "sid", subtitle == value, externalSubtitle(value) { return }
     if kind == "sid" {
       importedCaptions = nil
-      mpv?.removeCaption()
-    }
-    if kind == "sid", externalSubtitle(value) {
-      subtitle = value
-      mpv?.set("sid", "no")
-      return
-    }
-    if let mpv {
-      if kind == "aid" { audio = value } else { subtitle = value }
-      mpv.set(kind, kind == "sid" && useCaptionOverlay(value) ? "no" : value)
-      return
-    }
-    if kind == "sid" {
+
       subtitle = value
       return
     }
@@ -75,6 +59,5 @@ extension PlayerModel {
 
     ended = false
     importedCaptions = nil
-    image = nil
   }
 }

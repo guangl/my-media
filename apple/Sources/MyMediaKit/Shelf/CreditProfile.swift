@@ -206,7 +206,7 @@ struct CreditProfile: View {
             } else {
               page = try await StatusClient.client(store.client.address).catalog(
                 request: request
-              ).result.get()
+              )
             }
             try Task.checkCancellation()
             if cursor.isEmpty { pages.receive(page) } else { pages.append(page, after: cursor) }

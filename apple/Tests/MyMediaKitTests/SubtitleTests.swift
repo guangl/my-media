@@ -124,15 +124,6 @@ func livePlaybackOnlineSidecar() async throws {
 }
 
 #if os(macOS)
-  private let squareASS = """
-    [Script Info]
-    ScriptType: v4.00+
-    PlayResX: 320
-    PlayResY: 180
-    [Events]
-    Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
-    Dialogue: 0,0:00:01.00,0:00:14.00,Default,,0,0,0,,{\\an7\\pos(128,74)\\p1}m 0 0 l 64 0 64 32 0 32
-    """
 
   // One opaque rectangle at the centre of a 320 × 180 black frame.
   private func writeBitmapCaptions(in directory: URL) throws {
@@ -176,109 +167,31 @@ func livePlaybackOnlineSidecar() async throws {
     try Data(index.utf8).write(to: directory.appending(path: "square.idx"))
   }
 
-  @Test(.enabled(if: ProcessInfo.processInfo.environment["MYMEDIA_BLACK_CLIP"] != nil))
-  @MainActor func renderExternalCaptions() async throws {
-    let path = try #require(ProcessInfo.processInfo.environment["MYMEDIA_BLACK_CLIP"])
-    let mpv = try #require(MPV(muted: true))
-    let model = PlayerModel(client: PlaybackClient(address: "file:///invalid"), downloads: nil)
-    model.mpv = mpv
-    var info = SessionInfo()
-    info.sidecars = ["square.sup", "square.idx", "square.ass"]
-    model.info = info
-    try mpv.load(URL(fileURLWithPath: path), start: 2)
-    for _ in 0..<200 where mpv.number("time-pos") < 1 {
-      _ = mpv.frame()
-      try await Task.sleep(for: .milliseconds(20))
-    }
-    try #require(mpv.number("time-pos") >= 1)
-    for index in info.sidecars.indices {
-      let directory = URL.temporaryDirectory.appending(path: UUID().uuidString)
-      try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
-      defer { try? FileManager.default.removeItem(at: directory) }
-      try writeBitmapCaptions(in: directory)
-      try Data(squareASS.utf8).write(to: directory.appending(path: "square.ass"))
-      let name = info.sidecars[index]
-      let key = info.sidecarKey(index)
-      model.track("sid", value: key)
-      try mpv.addCaption(directory.appending(path: name), directory: directory)
-      model.track("sid", value: key)
-      for delay: Int? in [0, 20_000, 0, nil] {
-        if let delay { model.subtitleDelay = delay } else { model.track("sid", value: "no") }
-        let visible = delay == 0
-        var matched = false
-        for _ in 0..<100 {
-          try await Task.sleep(for: .milliseconds(20))
-          guard let frame = mpv.frame(), let data = frame.dataProvider?.data,
-            let bytes = CFDataGetBytePtr(data)
-          else { continue }
-          let centre = bytes[frame.bytesPerRow * (frame.height / 2) + frame.width * 2]
-          if visible ? centre > 180 : centre < 20 {
-            matched = true
-            break
-          }
-        }
-        try #require(matched, "\(name) visible=\(visible)")
-      }
+  @Test func nativeBitmapTimelineHandlesSeekingAndTruncatedFiles() throws {
+    let directory = URL.temporaryDirectory.appending(path: UUID().uuidString)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    try writeBitmapCaptions(in: directory)
+    for ext in ["sup", "idx"] {
+      let file = directory.appending(path: "square." + ext)
+      let pair = ext == "idx" ? directory.appending(path: "square.sub") : nil
+      var captions = try BitmapCaptions(file: file, pair: pair)
+      #expect((captions.frame(at: 0.5)) == nil)
+      let decoded = captions.frame(at: 2)
+      let frame = try #require(decoded)
+      #expect(frame.width == 320 && frame.height == 180)
+      let raw = try #require(frame.dataProvider?.data)
+      let pixels = try #require(CFDataGetBytePtr(raw))
+      #expect(pixels[90 * frame.bytesPerRow + 160 * 4 + 3] == 255)
+      #expect(pixels[3] == 0)
+      #expect((captions.frame(at: 0.5)) == nil)
+      #expect((captions.frame(at: 2)) != nil)
+      try Data([0, 1]).write(to: pair ?? file)
+      #expect(throws: URLError.self) { try BitmapCaptions(file: file, pair: pair) }
+      #expect(SubtitleWindow.supports("subtitle · " + ext + " square." + ext))
     }
   }
-#endif
 
-#if os(macOS)
-  @Test(
-    .enabled(if: ProcessInfo.processInfo.environment["MYMEDIA_BLACK_CLIP"] != nil),
-    arguments: [true, false])
-  @MainActor func movingAssTextChangesSidesAndDisappears(paused: Bool) async throws {
-    let path = try #require(ProcessInfo.processInfo.environment["MYMEDIA_BLACK_CLIP"])
-    let player = try #require(MPV(muted: true))
-    let folder = URL.temporaryDirectory.appending(path: UUID().uuidString)
-    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
-    defer { try? FileManager.default.removeItem(at: folder) }
-    let file = folder.appending(path: "motion.ass")
-    let script = """
-      [Script Info]
-      ScriptType: v4.00+
-      PlayResX: 320
-      PlayResY: 180
-      [Events]
-      Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
-      Dialogue: 0,0:00:01.00,0:00:09.00,Default,,0,0,0,,{\\an5\\fnPingFang SC\\fs18\\move(60,90,260,90)}测试 ABC
-      """
-    try Data(script.utf8).write(to: file)
-    player.set("pause", "yes")
-    try player.load(URL(filePath: path), start: 0)
-    for _ in 0..<200 where player.number("time-pos") < 0 {
-      _ = player.frame()
-      try await Task.sleep(for: .milliseconds(20))
-    }
-    try player.addCaption(file, directory: folder)
-    if !paused { player.set("pause", "no") }
-    for time in (paused ? [2, 8, 2, 8, 10] : [2, 8, 10]) {
-      player.seek(Double(time))
-      var matched = false
-      for _ in 0..<200 {
-        try await Task.sleep(for: .milliseconds(10))
-        guard let frame = player.frame(), abs(player.number("time-pos") - Double(time)) < 0.6,
-          let data = frame.dataProvider?.data, let bytes = CFDataGetBytePtr(data)
-        else { continue }
-        var count = [0, 0]
-        for row in stride(from: 0, to: frame.height, by: 4) {
-          for column in stride(from: 0, to: frame.width, by: 4)
-          where bytes[row * frame.bytesPerRow + column * 4] > 150 {
-            count[column * 2 / frame.width] += 1
-          }
-        }
-        matched =
-          (time == 2 && count[0] > 30 && count[1] == 0)
-          || (time == 8 && count[0] == 0 && count[1] > 30) || (time == 10 && count == [0, 0])
-        if matched { break }
-      }
-      try #require(matched, "Missing expected text position at \(time)s")
-      if paused {
-        #expect(player.text("pause") == "yes")
-        #expect(abs(player.number("time-pos") - Double(time)) < 0.01)
-      }
-    }
-  }
 #endif
 
 @Test func embeddedTextTracksUseSubtitleIndexesAndRespectDialogueGaps() throws {
@@ -293,4 +206,24 @@ func livePlaybackOnlineSidecar() async throws {
   #expect(window.text(at: 52) == "第一句")
   #expect(window.text(at: 54).isEmpty)
   #expect(window.text(at: 57) == "第二句")
+}
+
+@Test func styledCaptionsFollowScriptCoordinatesAcrossSeeks() throws {
+  let raw = #"""
+    [Script Info]
+    PlayResX: 320
+    PlayResY: 180
+    [V4+ Styles]
+    Format: Name, Fontsize, PrimaryColour, Alignment
+    Style: Default,26,&H000000FF,5
+    [Events]
+    Dialogue: 0,0:00:01.00,0:00:09.00,Default,,0,0,0,,{\an5\b1\move(60,90,260,90)}测试 ABC
+    """#
+  let window = try OfflinePlayback.decode(Data(raw.utf8), name: "movie.ass")
+  let cue = try #require(window.cues.first)
+  let style = try #require(cue.style)
+  #expect(cue.text == "测试 ABC" && style.bold && style.color == 255 && style.size == 26)
+  #expect(style.point(at: 7, duration: 8).x == 235)
+  #expect(style.point(at: 1, duration: 8).x == 85)
+  #expect(window.text(at: 9).isEmpty)
 }

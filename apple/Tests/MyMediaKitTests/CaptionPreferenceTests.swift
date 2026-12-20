@@ -163,10 +163,10 @@ import Testing
     model.prefetch(next)
     await model.warmTask?.value
     let staged = try #require(model.warm)
-    try #require(staged.paused && staged.info != nil && staged.mpv != nil)
+    try #require(staged.paused && staged.info != nil && staged.native.currentItem != nil)
     model.throughput = 6_000_000
     model.prefetch(next)
-    #expect(model.warm == nil && staged.mpv == nil)
+    #expect(model.warm == nil && staged.native.currentItem == nil)
   }
 #endif
 

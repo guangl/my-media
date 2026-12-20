@@ -71,7 +71,9 @@ extension PlayerScreen {
   }
 
   func playbackMode(_ info: SessionInfo) -> String {
-    ["direct": "原画直放", "remux": "仅换封装", "audio": "仅转音轨"][info.mode] ?? info.mode
+    if player.offline != nil { return "本地播放" }
+    if info.url.hasSuffix("/compatible.mp4") { return "兼容播放" }
+    return ["direct": "原画直放", "remux": "仅换封装", "audio": "仅转音轨"][info.mode] ?? info.mode
   }
 
   var queue: [Clip] {
@@ -219,8 +221,6 @@ extension PlayerScreen {
     var last = Date.distantPast
     while !Task.isCancelled {
       refreshControls(model)
-      model.mpv?.automaticCrop = picture.automaticCrop
-      model.drawWithoutDisplayLink()
       model.tick()
       if !reported && model.ready && !model.paused && model.error.isEmpty {
         reported = true

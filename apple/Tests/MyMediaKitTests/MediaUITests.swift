@@ -135,7 +135,7 @@ import Testing
     var items: [Clip] = []
     for _ in 0..<6 {
       let start = ContinuousClock.now
-      let response = try await StatusClient.client(address).catalog(request: request).result.get()
+      let response = try await StatusClient.client(address).catalog(request: request)
       print("Catalog RPC", start.duration(to: .now), response.items.count)
       items = response.items
     }
@@ -150,8 +150,7 @@ import Testing
     let reused = try await ArtworkStore.shared.load(poster)
     print("Decoded poster reuse", warm.duration(to: .now))
     #expect(image === reused)
-    let libraries = try await StatusClient.client(address).listLibraries(request: .init()).result
-      .get().libraries
+    let libraries = try await StatusClient.client(address).listLibraries(request: .init()).libraries
     let library = try #require(libraries.first(where: { $0.id == clip.libraryID }))
     let previews = CatalogPreviewStore.shared
     await previews.prepareSidebar([library], address: address)

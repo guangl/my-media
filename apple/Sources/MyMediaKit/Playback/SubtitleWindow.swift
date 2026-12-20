@@ -7,6 +7,7 @@ struct SubtitleWindow: Sendable {
   struct Cue: Sendable {
     let range: Range<Double>
     let text: String
+    var style: ScriptStyle?
   }
   let start: Int
   let cues: [Cue]
@@ -17,7 +18,7 @@ struct SubtitleWindow: Sendable {
     let fields = row.split(separator: " ")
     return fields.count >= 3
       && [
-        "hdmv_pgs_subtitle", "dvd_subtitle", "subrip", "ass", "ssa",
+        "hdmv_pgs_subtitle", "dvd_subtitle", "sup", "idx", "subrip", "ass", "ssa",
         "webvtt", "text", "mov_text",
       ].contains(String(fields[2]))
   }

@@ -13,14 +13,6 @@ struct VideoSurface: View {
         InlinePlayer(model: player, standardRange: standardRange).id(revision).allowsHitTesting(
           false)
       }
-      if player.mpv != nil {
-        SoftwarePipSurface(model: player).id(revision).allowsHitTesting(false)
-      }
-      if player.mpv != nil { PlaybackDisplayLink(model: player).allowsHitTesting(false) }
-      if let image = player.image {
-        Image(decorative: image, scale: 1)
-          .allowedDynamicRange(standardRange ? .standard : .high).resizable().scaledToFit()
-      }
     }
   }
 }
@@ -60,7 +52,6 @@ struct PictureEffect: ViewModifier {
   }
 
   private var videoSize: CGSize {
-    if let image = player.image { return CGSize(width: image.width, height: image.height) }
     return player.native.currentItem?.presentationSize ?? .zero
   }
 
@@ -73,9 +64,6 @@ struct PictureEffect: ViewModifier {
         .brightness(settings.brightness)
         .contrast(settings.contrast)
         .saturation(settings.saturation)
-        .onChange(of: pixelSize(proxy.size), initial: true) { _, size in
-          player.renderPixels = size
-        }
     }.clipped()
   }
 }

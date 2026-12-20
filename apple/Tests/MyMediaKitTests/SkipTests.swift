@@ -142,7 +142,7 @@ private func skipReport() throws -> EpisodeSkips {
       var clip = Clip()
       clip.id = String(item)
       clip.episode = String(index + 1)
-      let info = try await client.start(clip.id, engine: "mpv")
+      let info = try await client.start(clip.id, engine: "apple")
       let report = try await client.episodeSkips(clip, duration: info.duration)
       let plan = try #require(report)
       let actions =
@@ -158,19 +158,20 @@ private func skipReport() throws -> EpisodeSkips {
   @MainActor private func exerciseChapters(
     _ client: PlaybackClient, _ info: SessionInfo, _ plan: EpisodeSkips
   ) async throws {
-    let player = try #require(MPV(muted: true))
+
     let model = PlayerModel(client: client, downloads: nil)
     model.info = info
-    model.mpv = player
+    let player = model.native
     model.skips.plan = plan
-    player.set("pause", "yes")
-    try player.load(client.mediaURL(info), start: 0)
+    player.isMuted = true
+    player.replaceCurrentItem(with: AVPlayerItem(url: try client.mediaURL(info)))
     try await waitForFrame(player, at: 0)
     for marker in plan.segments {
       let position = marker.start + 0.5
-      player.seek(position)
+      // Advance the playback clock without recording a user scrub into the marker.
+      model.seek(position, fromMarker: true)
       try await waitForFrame(player, at: position)
-      model.current = player.number("time-pos")
+      model.current = player.currentTime().seconds
       let automatic = model.playbackTarget(ready: true, done: false)
       if marker.action == "off" {
         #expect(model.skipMarker == nil && automatic == nil)
@@ -185,24 +186,25 @@ private func skipReport() throws -> EpisodeSkips {
         model.skipCurrentMarker()
       } else {
         #expect(automatic == marker.end)
-        player.seek(try #require(automatic))
+        model.seek(try #require(automatic), fromMarker: true)
       }
       try await waitForFrame(player, at: marker.end)
       if marker.kind == "ed" {
-        model.current = player.number("time-pos")
+        model.current = player.currentTime().seconds
         #expect(model.skipMarker == nil && model.current < 10)
       }
     }
   }
 
-  @MainActor private func waitForFrame(_ player: MPV, at seconds: Double) async throws {
-    var rendered = false
+  @MainActor private func waitForFrame(_ player: AVPlayer, at seconds: Double) async throws {
     for _ in 0..<250 {
-      if player.frame() != nil { rendered = true }
-      if rendered, abs(player.number("time-pos") - seconds) < 0.05 { return }
+      if player.currentItem?.status == .readyToPlay,
+        abs(player.currentTime().seconds - seconds) < 0.05
+      {
+        return
+      }
       try await Task.sleep(for: .milliseconds(20))
     }
-    Issue.record("Requested \(seconds), got \(player.number("time-pos"))")
     throw URLError(.timedOut)
   }
 #endif

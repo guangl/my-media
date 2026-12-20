@@ -1,3 +1,4 @@
+import AVFoundation
 import Foundation
 import SwiftData
 import SwiftProtobuf
@@ -163,41 +164,40 @@ private func episode(_ id: String, season: String = "1", number: String = "1") -
 #if os(macOS)
   @Test(.enabled(if: ProcessInfo.processInfo.environment["MYMEDIA_OFFLINE_MKV"] != nil))
   @MainActor func downloadedMatroskaDecodesWithoutServer() async throws {
-    let path = try #require(ProcessInfo.processInfo.environment["MYMEDIA_OFFLINE_MKV"])
-    let source = URL(fileURLWithPath: path)
+    let env = ProcessInfo.processInfo.environment
+    let address = try #require(env["MYMEDIA_PLAYBACK_URL"])
+    let id = try #require(env["MYMEDIA_ALT"])
     let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: root) }
     let store = try DownloadStore(directory: root)
-    let client = PlaybackClient(address: "file:///offline")
-    var clip = episode("one")
+    let client = PlaybackClient(address: address)
+    var clip = episode(id)
     clip.path = "one.mkv"
     let copy = try store.entry(client.address, clip: clip)
-    try FileManager.default.copyItem(at: source, to: copy.file(in: root))
-    copy.size = try Int64(#require(source.resourceValues(forKeys: [.fileSizeKey]).fileSize))
-    copy.received = copy.size
-    copy.playback = try SessionInfo.with {
-      $0.session = "fixture"
-      $0.duration = 60
-    }.serializedData()
-    let native = PlayerModel.useSystem(clip, mode: "direct", software: false, local: true)
-    #expect(!native)
+    let previous = try copy.file(in: root)
+    try Data([0, 1, 2]).write(to: previous)
+    copy.size = 3
+    copy.received = 3
+    #expect(store.localFile(copy) == nil)
+    try await store.transfer(copy)
+    #expect(!FileManager.default.fileExists(atPath: previous.path))
     let playback = try #require(
-      OfflinePlayback(store: store, client: client, clip: clip, native: native))
+      OfflinePlayback(store: store, client: client, clip: clip, native: true))
+    defer { playback.finish() }
+    #expect(playback.file.pathExtension == "mp4")
+    let embedded = try #require(
+      playback.session.sidecars.firstIndex(where: { $0.hasSuffix("zho.srt") }))
+    #expect(try playback.subtitleWindow(embedded).text(at: 2) == "字幕测试")
     let preview = try #require(await LocalPreview.shared.frame(playback.file, at: 0.5))
-    #expect(preview.width == 320 && preview.height == 180)
-    let decoder = try #require(MPV(muted: true))
-    decoder.set("hwdec", "no")
-    try decoder.load(playback.file, start: 0)
-    for _ in 0..<250 {
-      if decoder.number("time-pos") > 0,
-        let frame = decoder.frame(view: CGSize(width: 640, height: 360)),
-        frame.width > 0 && frame.height > 0
-      {
-        return
-      }
-      try await Task.sleep(for: .milliseconds(16))
+    #expect(preview.width > 0 && preview.height > 0)
+    let player = AVPlayer(url: playback.file)
+    player.isMuted = true
+    player.play()
+    for _ in 0..<200 where !(player.currentTime().seconds > 0.1) {
+      try await Task.sleep(for: .milliseconds(25))
     }
-    Issue.record("No decoded frame from the local Matroska file")
+    #expect(player.currentTime().seconds > 0.1)
+    player.pause()
   }
 #endif
 

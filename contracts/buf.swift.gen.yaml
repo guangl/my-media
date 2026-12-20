@@ -3,8 +3,3 @@ plugins:
   - local: protoc-gen-swift
     out: ../apple/Sources/MyMediaKit/Generated
     opt: Visibility=Internal
-  - local: protoc-gen-connect-swift
-    out: ../apple/Sources/MyMediaKit/Generated
-    opt:
-      - GenerateServiceMetadata=false
-      - Visibility=Internal

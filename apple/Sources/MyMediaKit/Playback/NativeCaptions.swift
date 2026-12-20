@@ -7,51 +7,27 @@ extension SessionInfo {
     return ["ass", "ssa", "sup", "idx", "mks"].contains(ext) ? ext : nil
   }
 
-  // Use fixed local names for paired VobSub resources. A server-provided
-  // filename is display metadata and never a client filesystem path.
-  @MainActor func installCaption(
-    _ index: Int, ext: String, client: PlaybackClient, mpv: MPV, cached: Data? = nil,
-    local: OfflinePlayback? = nil
-  )
-    async throws
+  @MainActor func bitmapCaption(_ index: Int, client: PlaybackClient, local: OfflinePlayback?)
+    async throws -> BitmapCaptions
   {
-    guard nativeCaption(index) == ext else { throw URLError(.badURL) }
+    let paired = nativeCaption(index) == "idx"
     let directory = URL.temporaryDirectory.appending(path: UUID().uuidString)
-    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
-    let file = directory.appending(path: "subtitle." + ext)
-    do {
-      if let local {
-        let source = try local.graphicFile(index)
-        let pair = ext == "idx" ? try local.graphicFile(index, paired: true) : nil
-        try await Task.detached {
-          try FileManager.default.copyItem(at: source, to: file)
-          if let pair {
-            try FileManager.default.copyItem(
-              at: pair, to: directory.appending(path: "subtitle.sub"))
-          }
-        }.value
-      } else if let cached {
-        guard ["ass", "ssa"].contains(ext), (1...(8 << 20)).contains(cached.count) else {
-          throw URLError(.cannotDecodeContentData)
-        }
-        try cached.write(to: file, options: .atomic)
-      } else {
-        let url = try sidecarURL(index, client: client)
-        try await Self.fetchCaption(url, to: file)
-        if ext == "idx" {
-          try await Self.fetchCaption(
-            url.appendingPathExtension("sub"), to: directory.appending(path: "subtitle.sub"))
-        }
-      }
-      for _ in 0..<200 where mpv.number("time-pos") < 0 {
-        try await Task.sleep(for: .milliseconds(25))
-      }
-      try Task.checkCancellation()
-      try mpv.addCaption(file, directory: directory)
-    } catch {
-      try? FileManager.default.removeItem(at: directory)
-      throw error
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let file: URL
+    let pair: URL?
+    if let local {
+      file = try local.graphicFile(index)
+      pair = paired ? try local.graphicFile(index, paired: true) : nil
+    } else {
+      try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+      file = directory.appending(path: "caption")
+      pair = paired ? directory.appending(path: "caption.sub") : nil
+      let url = try sidecarURL(index, client: client)
+      try await Self.fetchCaption(url, to: file)
+      if let pair { try await Self.fetchCaption(url.appendingPathExtension("sub"), to: pair) }
     }
+    try Task.checkCancellation()
+    return try await BitmapCaptions.load(file: file, pair: pair)
   }
 
   private static func fetchCaption(_ url: URL, to file: URL) async throws {

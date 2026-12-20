@@ -346,7 +346,7 @@ extension CatalogBrowser {
   private func fetch(_ request: Mymedia_V1_CatalogRequest) async throws
     -> Mymedia_V1_CatalogResponse
   {
-    let page = try await StatusClient.client(client.address).catalog(request: request).result.get()
+    let page = try await StatusClient.client(client.address).catalog(request: request)
     try Task.checkCancellation()
     return page
   }

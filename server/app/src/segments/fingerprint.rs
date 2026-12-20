@@ -277,6 +277,7 @@ pub(super) fn theme(a: &[u64], b: &[u64]) -> Option<(f64, f64)> {
     }
     let mut best = 0..0;
     let mut peak = 0;
+    let mut best_shift = 0;
     for shift in -(b.len() as isize)..a.len() as isize {
         let offset = shift.max(0) as usize;
         let peer = (-shift).max(0) as usize;
@@ -297,9 +298,24 @@ pub(super) fn theme(a: &[u64], b: &[u64]) -> Option<(f64, f64)> {
                 first = i + 1;
             } else if score > peak {
                 peak = score;
+                best_shift = shift;
                 best = first..i + 1;
             }
         }
+    }
+    // The cumulative score can include unrelated dialogue on either side of a
+    // song. Require sustained local agreement at both boundaries independently.
+    let strong = |i: usize| {
+        let j = (i as isize - best_shift) as usize;
+        a[i] != 0 && b[j] != 0 && (a[i] ^ b[j]).count_ones() <= 4
+    };
+    const WINDOW: usize = 3 * FPS;
+    let supported = |start: usize| (start..start + WINDOW).filter(|&i| strong(i)).count() >= 9;
+    while best.len() >= MIN && (!strong(best.start) || !supported(best.start)) {
+        best.start += 1;
+    }
+    while best.len() >= MIN && (!strong(best.end - 1) || !supported(best.end - WINDOW)) {
+        best.end -= 1;
     }
     if !(MIN..=150 * FPS).contains(&best.len())
         || best.len() * 100 >= a.len().min(b.len()) * 95

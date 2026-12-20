@@ -306,7 +306,7 @@ import SwiftUI
             trackPicker(info, "subtitle", "字幕", "sid").pickerStyle(.inline)
           }
         }
-        if player.floating != nil || player.mpv != nil {
+        if player.floating != nil {
           Button("画中画", systemImage: "pip") { player.toggleWindow() }.help(
             "画中画")
         }

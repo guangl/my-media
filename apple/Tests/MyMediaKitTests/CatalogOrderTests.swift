@@ -78,13 +78,13 @@ import Testing
     var query = CatalogQuery(library: library, search: "", filter: "")
     query.rules = CatalogRules(values: ["resolution": "sd"], order: "random")
     let first = CatalogPages().request(query)
-    let rows = try await StatusClient.client(address).catalog(request: first).result.get().items
+    let rows = try await StatusClient.client(address).catalog(request: first).items
     #expect(!rows.isEmpty)
     try await render(CatalogBrowser(client: client, kind: "series", query: query, smartList: true))
     query.rules["resolution"] = "4k"
     let empty = try await StatusClient.client(address).catalog(
       request: CatalogPages().request(query)
-    ).result.get().items
+    ).items
     #expect(empty.isEmpty)
     try await render(CatalogBrowser(client: client, kind: "series", query: query))
     try await render(

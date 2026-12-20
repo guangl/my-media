@@ -3,10 +3,7 @@ import AVFoundation
 extension PlayerModel {
   func playbackSample(_ request: WatchRequest) -> PlaybackSample? {
     guard offline == nil else { return nil }
-    let rate =
-      mpv.map {
-        Self.mediaRate(video: $0.number("video-bitrate"), audio: $0.number("audio-bitrate"))
-      } ?? mediaBitrate
+    let rate = mediaBitrate
     return PlaybackSample(
       session: request.session, sequence: request.sequence, buffer: buffer, bitrate: rate)
   }
@@ -32,89 +29,24 @@ extension PlayerModel {
   func setRate(_ value: Double, boost: Bool = false) {
     temporary = boost
     if !boost { speed = min(2, max(0.5, value)) }
-    if let mpv {
-      mpv.set("speed", String(actualSpeed))
-      return
-    }
     native.rate = effectiveRate
   }
 
   func updatePauseOutput() {
-    if let mpv {
-      mpv.set("pause", paused ? "yes" : "no")
-      mpv.set("speed", String(actualSpeed))
-      return
-    }
     native.rate = effectiveRate
-  }
-
-  func draw() {
-    if let frame = mpv?.frame(view: renderPixels) {
-      image = frame
-      softwarePip?.submit(frame)
-    }
   }
 
   func setVolume(_ value: Double) {
     native.volume = Float(value)
-    mpv?.set("volume", String(value * 100))
   }
 
-}
-
-extension PlayerModel {
-  func drawWithoutDisplayLink() {
-    // Display callbacks may stop when the source window is hidden or minimised.
-    if let tick = mpv?.lastDisplayTick, !paused, tick.duration(to: .now) < .milliseconds(120) {
-      return
-    }
-    draw()
-  }
-
-  func configureBuffer(_ mpv: MPV) {
-    mpv.set("demuxer-cache-dir", URL.cachesDirectory.path)
-    mpv.set("demuxer-cache-unlink-files", "immediate")
-    mpv.set("cache-on-disk", cache == "memory" ? "no" : "yes")
-    mpv.set("demuxer-max-bytes", "\(policy.forwardMiB)MiB")
-    mpv.set("demuxer-max-back-bytes", "\(cache=="disk" ? 1 : cap/5)MiB")
-    mpv.set("cache-secs", String(policy.forwardSeconds))
-  }
-
-  func configureMPV(_ mpv: MPV) {
-    mpv.set("sub-speed", String(1 / captionRate))
-    adjustDelay("audio-delay", milliseconds: audioDelay)
-    adjustDelay("sub-delay", milliseconds: subtitleDelay)
-    #if os(macOS)
-      OutputPreferences().apply(to: mpv)
-    #endif
-    if UserDefaults.standard.bool(forKey: "forceSoftwareDecode") { mpv.set("hwdec", "no") }
-    configureBuffer(mpv)
-    mpv.set("speed", String(actualSpeed))
-    mpv.set("aid", audio)
-    mpv.set("sid", externalSubtitle(subtitle) || useCaptionOverlay(subtitle) ? "no" : subtitle)
-    mpv.set("audio-pitch-correction", "yes")
-    mpv.set("pause", paused ? "yes" : "no")
-  }
 }
 
 extension PlayerModel {
   func negotiate(_ clip: Clip, mode: String, preferences: TrackPreferences) async throws
     -> SessionInfo
   {
-    let result: SessionInfo
-    do {
-      result = try await client.startPreferred(
-        clip.id, engine: engine, mode: mode, preferences: preferences)
-    } catch {
-      guard !Task.isCancelled, !finished, mode == "auto", engine == "apple", let decoder = MPV()
-      else { throw error }
-      mpv = decoder
-      engine = "mpv"
-      result = try await client.startPreferred(
-        clip.id, engine: engine, mode: "direct", preferences: preferences)
-    }
-
-    return result
+    try await client.startPreferred(clip.id, engine: "apple", mode: mode, preferences: preferences)
   }
   func updateNative(_ item: AVPlayerItem, time: Double, now: ContinuousClock.Instant) {
     if let range = item.loadedTimeRanges.first(where: {
@@ -143,28 +75,17 @@ extension PlayerModel {
 }
 
 extension PlayerModel {
-  func updateSoftwareOutput(_ mpv: MPV, duration: Double) -> (Double, Bool) {
-    let time = mpv.number("time-pos")
-    buffer = max(0, mpv.number("demuxer-cache-duration"))
-    throughput = max(0, mpv.number("cache-speed") * 8)
-    if time >= 0 && image != nil { ready = true }
-    let done = mpv.number("eof-reached") == 1 || time >= duration - 0.05
-    mpv.set("cache-secs", String(policy.forwardSeconds))
-    return (time, done)
-  }
-}
-
-extension PlayerModel {
   // Keep the original video samples. Shift only the selected audio track,
   // clipping to the video timeline so end-of-episode detection stays intact.
-  static func alignedAsset(_ source: AVAsset, milliseconds: Int) async throws
+  static func alignedAsset(_ source: AVAsset, milliseconds: Int, selection: Int = 1) async throws
     -> AVMutableComposition
   {
     let duration = try await source.load(.duration)
     let audio = try await source.loadTracks(withMediaType: .audio)
-    guard duration.isNumeric, audio.count == 1, let track = audio.first else {
+    guard duration.isNumeric, audio.indices.contains(selection - 1) else {
       throw URLError(.unsupportedURL)
     }
+    let track = audio[selection - 1]
     let shift = CMTime(value: Int64(milliseconds), timescale: 1000)
     let span = try await track.load(.timeRange)
     let start = max(span.start, .zero - shift)
@@ -194,6 +115,7 @@ extension PlayerModel {
     else { return }
     syncSource = source
     let delay = audioDelay
+    let selection = offline != nil ? Int(audio) ?? 1 : 1
     syncTask = Task { [weak self] in
       do {
         try await Task.sleep(for: .milliseconds(220))
@@ -201,7 +123,7 @@ extension PlayerModel {
         if delay == 0 {
           asset = source
         } else {
-          asset = try await Self.alignedAsset(source, milliseconds: delay)
+          asset = try await Self.alignedAsset(source, milliseconds: delay, selection: selection)
         }
         guard !Task.isCancelled, let self, native.currentItem === original, let info else {
           return
@@ -217,7 +139,13 @@ extension PlayerModel {
         native.rate = effectiveRate
         syncProblem = false
       } catch {
-        if !Task.isCancelled, self?.native.currentItem === original { self?.syncProblem = true }
+        guard !Task.isCancelled, let self, native.currentItem === original else { return }
+        syncProblem = true
+        // HLS has no editable AVAsset tracks. Request a seekable MP4 of the
+        // selected stream and apply the same AVComposition on that timeline.
+        if offline == nil, delay != 0, info?.url.hasSuffix("/index.m3u8") == true, !switchingAudio {
+          switchOnlineAudio(audio, compatible: true)
+        }
       }
     }
   }

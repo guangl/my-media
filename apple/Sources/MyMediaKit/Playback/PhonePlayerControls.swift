@@ -51,10 +51,8 @@ extension PlayerScreen {
             .frame(width: 44, height: 44)
             #if os(iOS)
               .disabled(
-                player.mpv == nil
-                  ? player.floating == nil
-                  : player.image == nil
-                    || !AVPictureInPictureController.isPictureInPictureSupported())
+                player.floating == nil
+                  || !AVPictureInPictureController.isPictureInPictureSupported())
             #endif
         }.playerGlass()
       }

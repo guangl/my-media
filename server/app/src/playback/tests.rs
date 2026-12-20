@@ -89,6 +89,7 @@ async fn rejects_invalid_and_truncated_mp4_initialization_boxes() {
 
 fn sample_session() -> Session {
     Session {
+        assets: Default::default(),
         download: false,
         menu: Default::default(),
         disc: None,

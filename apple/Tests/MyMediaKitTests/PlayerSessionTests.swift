@@ -9,17 +9,6 @@ import Testing
 #endif
 
 #if os(macOS)
-  @Test @MainActor func videoToolboxSDRAndHighBitDepthFramesUseMatchingPixelWidths() {
-    for format in ["nv12", "yuv420p"] {
-      #expect(!MPV.needsWidePixels(format: format, transfer: "bt.1886"))
-    }
-    for format in ["p010", "yuv420p12le", "p016le", "yuv444p14le"] {
-      #expect(MPV.needsWidePixels(format: format, transfer: nil))
-    }
-    for transfer in ["pq", "hlg"] {
-      #expect(MPV.needsWidePixels(format: "nv12", transfer: transfer))
-    }
-  }
 
   @Test @MainActor func completedPlaybackLeavesOnlyAtQueueEnd() {
     let client = PlaybackClient(address: "file:///test")
@@ -100,6 +89,8 @@ import Testing
     var direct = SessionInfo()
     direct.mode = "direct"
     #expect(screen.transportLabel(direct) == "原画直放")
+    direct.url = "/play/token/compatible.mp4"
+    #expect(screen.transportLabel(direct) == "兼容播放")
     try await render(
       screen.desktopControls(info).background(.black).preferredColorScheme(
         .dark),
@@ -191,7 +182,7 @@ import Testing
     #expect(model.trackError == "原盘标题不可用" && !model.switchingAudio)
     model.ended = true
     model.resetTitle()
-    #expect(!model.ended && model.image == nil)
+    #expect(!model.ended && model.native.currentItem == nil)
     model.switchingAudio = true
     try await render(screen.desktopControls(info))
     try await render(screen.shortcutEditor)
@@ -201,7 +192,7 @@ import Testing
     second.progress.position = 30
     try await render(
       PlaybackQueueView(client: client, rows: [first, second], current: second.id) { _ in })
-    try await render(Form { PlaybackDiagnostics(player: model) })
+    try await render(Form { PlaybackDiagnostics(player: model, transport: screen.transportLabel(info)) })
     model.info = nil
     model.close()
   }
@@ -211,19 +202,22 @@ import Testing
   @Test(.enabled(if: ProcessInfo.processInfo.environment["MYMEDIA_BLACK_CLIP"] != nil))
   @MainActor func continuePastBookmarkAtDoubleSpeed() async throws {
     let path = try #require(ProcessInfo.processInfo.environment["MYMEDIA_BLACK_CLIP"])
-    let mpv = try #require(MPV(muted: true))
+
     let model = PlayerModel(client: PlaybackClient(address: "file:///invalid"), downloads: nil)
     let start = ContinuousClock.now
-    model.mpv = mpv
+    let player = model.native
+    player.isMuted = true
     var info = SessionInfo()
     info.duration = 15
     model.info = info
-    try mpv.load(URL(fileURLWithPath: path), start: 0)
+    player.replaceCurrentItem(with: AVPlayerItem(url: URL(fileURLWithPath: path)))
 
     func awaitPosition(_ range: Range<Double>) async throws {
       for _ in 0..<150 {
-        model.draw()
-        if model.image != nil, range.contains(mpv.number("time-pos")) { return }
+        if player.currentItem?.status == .readyToPlay, range.contains(player.currentTime().seconds)
+        {
+          return
+        }
         try await Task.sleep(for: .milliseconds(20))
       }
       throw URLError(.timedOut)
@@ -236,7 +230,7 @@ import Testing
     mark.start = 5
     mark.end = 6
     model.seekToPoint(mark)
-    #expect(mpv.number("speed") == 2)
+    #expect(model.actualSpeed == 2)
     try await awaitPosition(6..<8)
     model.tick(now: start.advanced(by: .seconds(1)))
     #expect(model.current >= 6)

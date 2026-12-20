@@ -24,7 +24,6 @@
     model.setVolume(0)
     model.pause(false)
     for _ in 0..<160 where model.current < phone.position + 1 {
-      model.draw()
       model.tick()
       try await Task.sleep(for: .milliseconds(25))
     }

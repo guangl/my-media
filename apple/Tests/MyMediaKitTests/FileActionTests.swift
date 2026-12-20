@@ -40,7 +40,7 @@ import Testing
   let client = PlaybackClient(address: address)
   var req = Mymedia_V1_CatalogRequest()
   req.libraryID = library
-  let rows = try await StatusClient.client(address).catalog(request: req).result.get().items
+  let rows = try await StatusClient.client(address).catalog(request: req).items
   let clip = try #require(rows.first { $0.path == sample })
   let flow = DeletionFlow()
   flow.begin(clip)
@@ -110,7 +110,7 @@ import Testing
   let client = PlaybackClient(address: address)
   var req = Mymedia_V1_CatalogRequest()
   req.libraryID = library
-  let rows = try await StatusClient.client(address).catalog(request: req).result.get().items
+  let rows = try await StatusClient.client(address).catalog(request: req).items
   let clip = try #require(rows.first { $0.id == clipID })
   let result = try #require(try await client.deepResult(for: clip))
   let point = try #require(result.reviewPoints(for: clip).last { $0.kind == "冻结" })
@@ -124,7 +124,6 @@ import Testing
   for _ in 0..<80 {
     try await Task.sleep(for: .milliseconds(50))
     #if os(macOS)
-      model.draw()
     #endif
     model.tick()
     if model.current > point.seconds + 0.25 { break }

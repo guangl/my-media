@@ -100,7 +100,7 @@ extension DownloadStore {
   }
 
   func localFile(_ row: OfflineCopy) -> URL? {
-    guard row.ready, let file = try? row.file(in: directory),
+    guard row.ready, !row.needsConversion, let file = try? row.file(in: directory),
       let disk = try? file.resourceValues(forKeys: [
         .fileSizeKey, .isSymbolicLinkKey, .isRegularFileKey,
       ]),

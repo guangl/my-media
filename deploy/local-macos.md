@@ -1,6 +1,6 @@
 # MyMedia 本机预览
 
-适用于 Apple 芯片 Mac。服务端需要 PostgreSQL 的 initdb、pg_ctl、createdb、psql，另需 FFmpeg、FFprobe 和 libvips 的 vips 命令。客户端需要 macOS 27.2 或以上。Mac 客户端已内置 MPVKit。
+适用于 Apple 芯片 Mac。服务端需要 PostgreSQL 的 initdb、pg_ctl、createdb、psql，另需 FFmpeg、FFprobe 和 libvips 的 vips 命令。客户端需要 macOS 27.2 或以上。Mac 客户端使用系统 AVPlayer。
 
 1. 把服务端 ZIP 解压到可长期写入的本机目录。保留 MyMedia-Server 文件夹。将测试电影放入其中的 media/movies 子目录。
 2. 双击 start-local-macos.command。首次启动会在 runtime 中创建独立的 PostgreSQL 实例和空片库。数据库仅通过当前用户的专用 Unix 套接字连接。服务端只监听本机 127.0.0.1 的 8787 端口。

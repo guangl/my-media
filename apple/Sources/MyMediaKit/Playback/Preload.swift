@@ -29,7 +29,6 @@ extension PlayerModel {
     nextID = ""
     if let info = warm.info, warm.offline == nil {
       warm.applyCachePolicy(info, preload: false)
-      if let engine = warm.mpv { warm.configureBuffer(engine) }
     }
     warm.pause(false)
     return warm

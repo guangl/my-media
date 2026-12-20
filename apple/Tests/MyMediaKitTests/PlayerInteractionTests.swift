@@ -143,53 +143,18 @@
     #expect(try local.subtitleWindow(0).text(at: 2) == "本机字幕")
     let screen = PlayerScreen(client: client, clip: clip, episodes: [], mode: "auto", model: model)
     try await render(screen.captions)
-    if let decoder = MPV(muted: true) {
-      model.mpv = decoder
-      model.subtitle = "2"
-      try await render(screen.captions)
-      #expect(throws: URLError.self) { try local.graphicFile(1, paired: true) }
-    }
+
+    model.subtitle = "2"
+    try await render(screen.captions)
+    #expect(throws: URLError.self) { try local.graphicFile(1, paired: true) }
+
   }
 
   @Observable private final class PlaybackVisibility {
     var visible = true
   }
 
-  @Test @MainActor func decoderFallbackRejectsInvalidSourceAndStopsRetryingSoftware() async {
-    let client = PlaybackClient(address: "http://127.0.0.1:1")
-    let model = PlayerModel(client: client, downloads: nil)
-    defer {
-      model.info = nil
-      model.close()
-    }
-    var info = SessionInfo()
-    info.mode = "direct"
-    info.url = "/untrusted"
-    info.duration = 120
-    model.info = info
-    _ = model.pendingSeek.begin(40, prime: true)
-    model.retryWithSoftware(info)
-    #expect(!model.error.isEmpty)
-    if model.mpv != nil {
-      #expect(model.engine == "mpv" && !model.primingSeek)
-      model.error = ""
-      model.retryWithSoftware(info)
-      #expect(!model.error.isEmpty)
-    }
-    let remux = PlayerModel(client: client, downloads: nil)
-    defer {
-      remux.info = nil
-      remux.close()
-    }
-    info.mode = "remux"
-    remux.info = info
-    remux.retryWithSoftware(info)
-    await remux.audioTask?.value
-    #expect(!remux.error.isEmpty && !remux.switchingAudio)
-    if remux.mpv != nil { #expect(remux.error == remux.trackError) }
-  }
-
-  @Test @MainActor func unavailableServiceFallsBackOnlyInAutomaticMode() async {
+  @Test @MainActor func unavailableServiceReportsFailureInBothModes() async {
     let client = PlaybackClient(address: "http://127.0.0.1:1")
     let model = PlayerModel(client: client, downloads: nil)
     defer { model.close() }
@@ -200,8 +165,7 @@
         _ = try await model.negotiate(clip, mode: mode, preferences: preferences)
         Issue.record("Unexpected session from unavailable service")
       } catch {
-        if mode == "direct" { #expect(model.engine == "apple") }
-        if model.mpv != nil { #expect(model.engine == "mpv") }
+        #expect(model.engine == "apple")
       }
     }
   }

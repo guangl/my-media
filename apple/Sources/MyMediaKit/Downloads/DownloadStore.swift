@@ -1,4 +1,3 @@
-import Connect
 import Foundation
 import Observation
 import SwiftData
@@ -59,6 +58,18 @@ final class OfflineCopy {
     item = clip.id
     title = clip.display
     suffix = URL(fileURLWithPath: clip.path).pathExtension.lowercased()
+  }
+
+  var needsConversion: Bool { !["mov", "m4v", "mp4"].contains(suffix) }
+
+  // A partial replacement must not discard the user's previous offline copy.
+  func previousContainer(in directory: URL) -> URL? {
+    guard suffix == "mp4", let clip else { return nil }
+    let old = URL(fileURLWithPath: clip.path).pathExtension.lowercased()
+    guard !old.isEmpty, old != suffix, old.count <= 8,
+      old.allSatisfy({ $0.isLetter || $0.isNumber })
+    else { return nil }
+    return directory.appending(path: key.uuidString + "." + old)
   }
 
   func file(in directory: URL) throws -> URL {
@@ -154,6 +165,11 @@ final class DownloadStore {
     let file = try row.file(in: directory)
     if FileManager.default.fileExists(atPath: file.path) {
       try FileManager.default.removeItem(at: file)
+    }
+    if let previous = row.previousContainer(in: directory),
+      FileManager.default.fileExists(atPath: previous.path)
+    {
+      try FileManager.default.removeItem(at: previous)
     }
     try removeCompanions(row)
     completedRanges[row.key] = nil
@@ -330,8 +346,8 @@ final class DownloadStore {
 
   func transfer(_ row: OfflineCopy, limit: Int = .max) async throws {
     let client = PlaybackClient(address: row.server)
-    let engine = "mpv"
-    let info = try await client.start(row.item, engine: engine, mode: "direct", download: true)
+    let info = try await client.start(row.item, engine: "apple", mode: "auto", download: true)
+
     defer { Task { await client.close(info.session) } }
     let url = try client.mediaURL(info)
     var request = URLRequest(url: url)
@@ -342,6 +358,7 @@ final class DownloadStore {
       tag.hasSuffix("\""),
       head.expectedContentLength > 0
     else { throw URLError(.badServerResponse) }
+    if info.url.hasSuffix("/compatible.mp4") { row.suffix = "mp4" }
     let size = head.expectedContentLength
     let file = try row.file(in: directory)
     let disk = try? file.resourceValues(forKeys: [
@@ -369,6 +386,9 @@ final class DownloadStore {
     if let free = available, free < size - row.received { throw URLError(.cannotWriteToFile) }
     try await companions(row, info: info, url: url)
     try await writeChunks(row, url: url, limit: limit)
+    if localFile(row) != nil, let previous = row.previousContainer(in: directory) {
+      try? FileManager.default.removeItem(at: previous)
+    }
   }
 
   private func writeChunks(_ row: OfflineCopy, url: URL, limit: Int) async throws {

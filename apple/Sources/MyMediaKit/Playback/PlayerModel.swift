@@ -15,9 +15,6 @@ final class PlayerModel {
   var undoExpiry: Task<Void, Never>?
   var skipTask: Task<Void, Never>?
   let native = AVPlayer()
-  var mpv: MPV?
-  var image: CGImage?
-  var renderPixels: CGSize = .zero
   #if os(macOS)
     @ObservationIgnored var miniWindow: NSPanel?
   #endif
@@ -25,7 +22,6 @@ final class PlayerModel {
   @ObservationIgnored var syncSource: AVURLAsset?
   var syncProblem = false
   var pipCaption = ""
-  @ObservationIgnored weak var softwarePip: SoftwarePip?
   var nativeDrops: Int?
   var floating: AVPictureInPictureController?
   var scanDirection = 0
@@ -46,15 +42,10 @@ final class PlayerModel {
   private(set) var captionGeneration = 0
   var trackPreferences: TrackPreferences?
   var importedCaptions: SubtitleWindow?
-  var captionRate = CaptionSettings.savedRate {
-    didSet { mpv?.set("sub-speed", String(1 / captionRate)) }
-  }
-  var subtitleDelay = 0 {
-    didSet { adjustDelay("sub-delay", milliseconds: subtitleDelay) }
-  }
+  var captionRate = CaptionSettings.savedRate
+  var subtitleDelay = 0
   var audioDelay = 0 {
     didSet {
-      adjustDelay("audio-delay", milliseconds: audioDelay)
       if audioDelay != oldValue, engine == "apple" { alignNativeAudio() }
     }
   }
@@ -104,14 +95,6 @@ final class PlayerModel {
     let preferences = TrackPreferences(clip, server: client.address)
     trackPreferences = preferences
     skips = SkipState()
-    let software = UserDefaults.standard.bool(forKey: "forceSoftwareDecode")
-    let localCopy =
-      (try? downloads?.lookup(client.address, item: clip.id)).flatMap { downloads?.localFile($0) }
-      != nil
-    mpv =
-      Self.useSystem(clip, mode: localCopy ? "direct" : mode, software: software, local: localCopy)
-      ? nil : MPV()
-    engine = mpv == nil ? "apple" : "mpv"
     do {
       let start = ContinuousClock.now
       if let local = OfflinePlayback(
@@ -154,7 +137,7 @@ extension PlayerModel {
       fromStart: fromStart)
     if let reviewAt { current = min(result.duration, max(0, reviewAt)) }
     do { try load(result) } catch {
-      reportFault(engine == "mpv" ? .software : .native)
+      reportFault(.native)
       throw error
     }
   }
@@ -162,30 +145,6 @@ extension PlayerModel {
   private func reportFault(_ fault: PlaybackClient.Fault) {
     guard offline == nil, let session = info?.session, !session.isEmpty else { return }
     Task { [client] in await client.report(fault, session: session) }
-  }
-
-  func retryWithSoftware(_ session: SessionInfo) {
-    guard engine == "apple", let decoder = MPV() else {
-      reportFault(.decoder)
-      native.replaceCurrentItem(with: nil)
-      error = "系统解码失败，未找到软件解码器"
-      return
-    }
-    closeWindow()
-    native.pause()
-    native.replaceCurrentItem(with: nil)
-    pendingSeek = PendingSeek()
-    engine = "mpv"
-    mpv = decoder
-    decoder.set("hwdec", "no")
-    if offline == nil && session.mode != "direct" {
-      switchOnlineAudio(audio, recovering: true)
-    } else {
-      do { try load(session) } catch {
-        reportFault(.software)
-        self.error = error.localizedDescription
-      }
-    }
   }
 
   private func load(_ result: SessionInfo) throws {
@@ -200,15 +159,6 @@ extension PlayerModel {
         try? AVAudioSession.sharedInstance().setSupportsMultichannelContent(true)
       }
     #endif
-    if let mpv {
-      if !result.externalAudio.isEmpty || info?.externalAudio.isEmpty == false {
-        try mpv.audioFiles(offline?.companionAudio ?? result.companionURLs(for: url))
-      }
-      configureMPV(mpv)
-      try mpv.load(url, start: current)
-      captionGeneration += 1
-      return
-    }
     syncTask?.cancel()
     syncSource = nil
     syncProblem = false
@@ -256,10 +206,6 @@ extension PlayerModel {
     ended = false
     current = max(0, min(info.duration, value))
     lastMotion = ContinuousClock.now
-    if let mpv {
-      mpv.seek(current)
-      return
-    }
     seekNative(info, interactive: interactive)
   }
 
@@ -300,8 +246,6 @@ extension PlayerModel {
     pause(true)
     closeWindow()
     native.replaceCurrentItem(with: nil)
-    mpv = nil
-    image = nil
     if let offline {
       offline.finish()
     } else if let info {
@@ -314,31 +258,16 @@ extension PlayerModel {
     let delta = lastUpdate.duration(to: now) / .seconds(1)
     guard delta >= 0.2 else { return }
     lastUpdate = now
-    var time = native.currentTime().seconds
+    let time = native.currentTime().seconds
     var done = false
     if let item = native.currentItem {
       if item.status == .failed {
         reportFault(.native)
-        retryWithSoftware(info)
+        error = item.error?.localizedDescription ?? "系统播放器无法播放此视频"
         return
       }
       updateNative(item, time: time, now: now)
       done = ready && time >= info.duration - 0.08
-    }
-    if let mpv {
-      let code = mpv.takeFailure()
-      if code < 0 {
-        let fault: PlaybackClient.Fault =
-          switch code {
-          case -13: .loading
-          case -14: .audioOutput
-          case -15: .videoOutput
-          case -16, -17, -18: .format
-          default: .software
-          }
-        reportFault(fault)
-      }
-      (time, done) = updateSoftwareOutput(mpv, duration: info.duration)
     }
     if pendingSeek.destination != nil {
       guard ready, pendingSeek.accept(time) else {
@@ -396,7 +325,7 @@ extension PlayerModel {
   }
 
   func switchOnlineAudio(
-    _ value: String, angle: UInt32? = nil, title: String? = nil, recovering: Bool = false
+    _ value: String, angle: UInt32? = nil, title: String? = nil, compatible: Bool = false
   ) {
     let selected = UInt32(value) ?? 1
     guard selected > 0, let old = info else { return }
@@ -405,9 +334,13 @@ extension PlayerModel {
       defer { switchingAudio = false }
       do {
         let next = try await client.start(
-          clipID, engine: engine, audio: engine == "mpv" ? 0 : selected - 1,
+          clipID, engine: engine, mode: compatible ? "compatible" : "auto", audio: selected - 1,
           angle: angle ?? discAngle, title: title ?? old.discTitle)
         guard !Task.isCancelled, !finished else {
+          await client.close(next.session)
+          return
+        }
+        if compatible && audioDelay == 0 {
           await client.close(next.session)
           return
         }
@@ -441,7 +374,7 @@ extension PlayerModel {
         await client.close(old.session)
       } catch {
         trackError = "播放切换失败：" + error.localizedDescription
-        if recovering { self.error = trackError }
+        if compatible { syncProblem = true }
       }
     }
   }

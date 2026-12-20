@@ -270,8 +270,7 @@ struct LocalIndex: View {
     request.contentsID = item.id
     request.offset = UInt32(units.count)
     do {
-      let page = try await StatusClient.client(client.address).catalog(request: request).result
-        .get()
+      let page = try await StatusClient.client(client.address).catalog(request: request)
       total = Int(page.total)
       units.append(contentsOf: page.contents)
       failed = false
@@ -299,8 +298,7 @@ final class LibraryDirectory {
   convenience init(address: String) {
     self.init {
       async let counts = try? LibraryCounts.load(address)
-      let listing = try await StatusClient.client(address).listLibraries(request: .init()).result
-        .get()
+      let listing = try await StatusClient.client(address).listLibraries(request: .init())
       return await Snapshot(libraries: listing.libraries, counts: counts)
     }
   }

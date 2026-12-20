@@ -44,6 +44,7 @@ use tokio::{
 use tokio_stream::StreamExt;
 use tokio_util::io::ReaderStream;
 
+mod apple;
 pub(crate) mod downloads;
 mod external_audio;
 pub(crate) mod live;
@@ -52,6 +53,7 @@ pub(crate) mod menu;
 mod subtitles;
 
 struct Session {
+    assets: apple::Assets,
     download: bool,
     menu: menu::Menu,
     disc: Option<Arc<discs::Layout>>,
@@ -296,7 +298,7 @@ async fn inspect(path: &str) -> Result<Value> {
 
 async fn probe_bytes(path: &str) -> Result<Bytes> {
     let _guard = metrics::Counter::enter(&metrics::CHILDREN);
-    let out=tokio::time::timeout(Duration::from_secs(12),probe(path).args(["-show_entries","format=start_time,duration,bit_rate:stream=codec_type,codec_name,codec_tag_string,avg_frame_rate,width,height,channels,sample_rate,bit_rate:stream_side_data=side_data_type,dv_profile:stream_tags=language,title:stream_disposition=comment,hearing_impaired:chapter=start_time:chapter_tags=title","-of","json","-i",path]).output()).await;
+    let out=tokio::time::timeout(Duration::from_secs(12),probe(path).args(["-show_entries","format=start_time,duration,bit_rate:stream=codec_type,codec_name,pix_fmt,codec_tag_string,avg_frame_rate,width,height,channels,sample_rate,bit_rate:stream_side_data=side_data_type,dv_profile:stream_tags=language,title:stream_disposition=comment,hearing_impaired:chapter=start_time:chapter_tags=title","-of","json","-i",path]).output()).await;
     if let Ok(Ok(v)) = out
         && v.status.success()
     {
@@ -411,9 +413,15 @@ pub async fn start(pool: &db::Db, r: PlaybackRequest, client: String) -> Result<
             .disc_title
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'.')
-        || !matches!(r.mode.as_str(), "" | "auto" | "direct" | "remux" | "audio")
+        || !matches!(
+            r.mode.as_str(),
+            "" | "auto" | "direct" | "remux" | "audio" | "compatible"
+        )
     {
         return Err(invalid("播放设备或模式无效"));
+    }
+    if r.mode == "compatible" && (r.player != "apple" || r.download) {
+        return Err(invalid("兼容音轨模式仅用于 Apple 在线播放"));
     }
     if r.download {
         yield_to_playback().await;
@@ -492,7 +500,7 @@ pub async fn start(pool: &db::Db, r: PlaybackRequest, client: String) -> Result<
         .iter()
         .find(|s| s["codec_type"] == "video")
         .ok_or_else(|| invalid("缺少视频"))?;
-    let companions = if r.download && r.player != "mpv" {
+    let companions = if r.download && r.player != "mpv" && r.mode != "auto" {
         Vec::new()
     } else {
         external_audio::discover(&path).await
@@ -516,7 +524,13 @@ pub async fn start(pool: &db::Db, r: PlaybackRequest, client: String) -> Result<
             .clone(),
         None => codec(embedded[audio]),
     };
-    let native = matches!(codec(video).as_str(), "h264" | "hevc");
+    let native = matches!(
+        (codec(video).as_str(), video["pix_fmt"].as_str()),
+        (
+            "h264" | "hevc",
+            None | Some("yuv420p" | "yuvj420p" | "nv12")
+        ) | ("hevc", Some("yuv420p10le" | "p010le" | "yuv420p12le"))
+    );
     let compatible = matches!(selected.as_str(), "aac" | "ac3" | "eac3" | "mp3");
     let direct = matches!(
         std::path::Path::new(&path)
@@ -526,7 +540,19 @@ pub async fn start(pool: &db::Db, r: PlaybackRequest, client: String) -> Result<
             .to_str(),
         Some("mov" | "mp4" | "m4v")
     );
+    let prepare = r.player == "apple"
+        && (r.mode == "compatible"
+            || (r.mode == "auto"
+                && (!native
+                    || (r.download
+                        && (!direct
+                            || !compatible
+                            || !companions.is_empty()
+                            || embedded.iter().any(|s| {
+                                !matches!(codec(s).as_str(), "aac" | "ac3" | "eac3" | "mp3")
+                            }))))));
     let (mode, reason) = match r.mode.as_str() {
+        _ if prepare => ("direct", "Apple 兼容 MP4 副本"),
         _ if companion.is_some() && r.player == "apple" => {
             if compatible {
                 ("remux", "合并外挂音轨，保留原始音视频流")
@@ -542,15 +568,51 @@ pub async fn start(pool: &db::Db, r: PlaybackRequest, client: String) -> Result<
         _ if !direct || (!r.download && audio != 0) => ("remux", "容器不兼容，保留原始音视频流"),
         _ => ("direct", "设备支持原容器和编码"),
     };
-    if r.download && (mode != "direct" || (r.player == "apple" && (!direct || !compatible))) {
+    if !prepare
+        && r.download
+        && (mode != "direct" || (r.player == "apple" && (!direct || !compatible)))
+    {
         return Err(invalid("此版本无法在设备上离线直放，请选择兼容版本"));
     }
-    if !native && (mode != "direct" || r.player == "apple") {
+    if !prepare && !native && (mode != "direct" || r.player == "apple") {
         return Err(invalid("请使用支持原始视频编码的客户端，服务端不转码视频"));
     }
     let duration = number(&info["format"]["duration"]);
     if duration <= 0. {
         return Err(invalid("无有效时长"));
+    }
+    let mut assets = apple::Assets::default();
+    if prepare {
+        let (selected, extra) = if r.download {
+            (apple::Audio::All, companions.as_slice())
+        } else if let Some(index) = companion {
+            (apple::Audio::External, &companions[index..=index])
+        } else {
+            (apple::Audio::Embedded(audio), &companions[..0])
+        };
+        assets
+            .prepare(
+                source,
+                if native {
+                    video["codec_name"].as_str().unwrap_or_default()
+                } else {
+                    "convert"
+                },
+                selected,
+                extra,
+                duration,
+            )
+            .await?;
+    }
+    let mut sidecars = downloads::available(&path, &field("file"), true).await;
+    if r.player == "apple" {
+        assets
+            .captions(
+                &mut sidecars,
+                (r.download && r.mode == "auto" && disc.is_none())
+                    .then_some((source, streams.as_slice())),
+            )
+            .await;
     }
     let (points, clusters) = if mode == "direct" {
         (vec![], None)
@@ -574,19 +636,26 @@ pub async fn start(pool: &db::Db, r: PlaybackRequest, client: String) -> Result<
     let [id, token]: [String; 2] = serde_json::from_str(&row.data).map_err(offline)?;
     let url = format!(
         "/play/{token}/{}",
-        if mode == "direct" {
+        if prepare {
+            "compatible.mp4"
+        } else if mode == "direct" {
             "original"
         } else {
             "index.m3u8"
         }
     );
-    let sidecars = downloads::available(&path, &field("file"), r.player == "mpv").await;
     let names = sidecars
         .iter()
         .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
         .collect();
-    let external_audio = companions.iter().map(|a| a.label.clone()).collect();
+    let mut external_audio: Vec<_> = companions.iter().map(|a| a.label.clone()).collect();
+    let bundled = if prepare && r.download {
+        std::mem::take(&mut external_audio)
+    } else {
+        Vec::new()
+    };
     let session = Session {
+        assets,
         download: r.download,
         menu: menu::Menu::default(),
         companions,
@@ -719,6 +788,11 @@ pub async fn start(pool: &db::Db, r: PlaybackRequest, client: String) -> Result<
                 }
                 label
             })
+            .chain(
+                bundled
+                    .into_iter()
+                    .map(|label| format!("audio · aac {label}")),
+            )
             .collect(),
         chapters: info["chapters"]
             .as_array()
@@ -793,7 +867,10 @@ pub async fn deliver(Path((token, resource)): Path<(String, String)>, req: Reque
             }
             original(&track.path, &track.fingerprint, None, req).await?
         }
-        "original" if session.mode == "direct" => {
+        "compatible.mp4" if let Some((file, tag)) = &session.assets.video => {
+            original(file, tag, None, req).await?
+        }
+        "original" if session.mode == "direct" && session.assets.video.is_none() => {
             original(&session.path, &session.fp, session.disc.as_deref(), req).await?
         }
         "index.m3u8" if !session.points.is_empty() => playlist(&session),
@@ -901,7 +978,11 @@ fn open_range(
     let size = disc.map_or(m.len(), |layout| layout.length);
     // Different angles share an image fingerprint but not the response bytes.
     let mut digest = blake3::Hasher::new();
-    digest.update(fp.as_bytes());
+    digest.update(
+        fp.split_once(":prepared:")
+            .map_or(fp, |(_, hash)| hash)
+            .as_bytes(),
+    );
     if let Some(layout) = disc {
         for part in &layout.parts {
             if part

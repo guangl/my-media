@@ -30,7 +30,7 @@
 - **单人使用**。在可信局域网内手动填写服务器地址，无账号和配对流程。首版只验收 MacBook Air（M4，24 GB）和 iPhone Air，界面使用简体中文。暂缓 iPad、Apple TV、公网访问和 iCloud。
 - **独立建库**。开放电影、电视剧、番剧和纪录片四类媒体库。重新扫描指定目录，不迁移 Emby 的条目、收藏和观看历史。结构化资料存入 PostgreSQL，图片集中放在应用数据目录，视频旁不新增 NFO 或海报。重新扫描无法找回个人记录。
 - **入库与追番**。首版通过目录接收已下载的文件。外部搜索、订阅和质量升级留待后续开发。保留既有的影视服务连接配置。
-- **播放与同步**。优先原文件直放，必要时只换封装或转换音轨，服务端不转码视频。同一剪辑的不同画质共用进度，不同剪辑各自记录。离线可浏览缓存资料，只能播放已下载内容，回到局域网后由 NAS 合并记录。
+- **播放与同步**。优先原文件直放，必要时换封装、转换音轨或准备兼容副本。同一剪辑的不同画质共用进度，不同剪辑各自记录。离线可浏览缓存资料，只能播放已下载内容，回到局域网后由 NAS 合并记录。
 
 ### 预留的媒体类型
 
@@ -46,7 +46,7 @@
 | 连接与下载 | [欢迎页](apple/Sources/MyMediaKit/Status/WelcomeConnection.swift)、[下载选择](apple/Sources/MyMediaKit/Downloads/DownloadSelection.swift) |
 | 片库与详情 | [卡片](apple/Sources/MyMediaKit/Library/CatalogCard.swift)、[海报](apple/Sources/MyMediaKit/Library/PosterCover.swift)、[简介](apple/Sources/MyMediaKit/Library/DetailSynopsis.swift)、[选集](apple/Sources/MyMediaKit/Library/EpisodePicker.swift)、[播放状态](apple/Sources/MyMediaKit/Library/DetailPlayback.swift) |
 | 首页与片单 | [首页卡片](apple/Sources/MyMediaKit/Shelf/HomeCards.swift)、[横幅](apple/Sources/MyMediaKit/Shelf/HomeArtwork.swift)、[海报墙](apple/Sources/MyMediaKit/Shelf/ShelfPosterGrid.swift)、[主题](apple/Sources/MyMediaKit/Shelf/MediaTheme.swift)、[演员](apple/Sources/MyMediaKit/Shelf/CastStrip.swift)、[片单编辑](apple/Sources/MyMediaKit/Shelf/PlaylistEditor.swift) |
-| 播放和测试 | [播放会话](apple/Sources/MyMediaKit/Playback/PlaybackSession.swift)、[进度拖动](apple/Sources/MyMediaKit/Playback/PlayerScrub.swift)、[自动化测试](apple/Tests/MyMediaKitTests) |
+| 播放和测试 | [播放会话](apple/Sources/MyMediaKit/Playback/PlaybackSession.swift)、[图形字幕时间轴](apple/Sources/MyMediaKit/Playback/BitmapCaptions.swift)、[图形字幕解码](apple/Sources/MyMediaKit/Playback/BitmapDecoding.swift)、[进度拖动](apple/Sources/MyMediaKit/Playback/PlayerScrub.swift)、[自动化测试](apple/Tests/MyMediaKitTests) |
 
 
 | 目录 | 设计与职责 |
@@ -54,7 +54,7 @@
 | [server](server) | Rust、Tokio、Diesel 和 diesel-async。复用 Mac mini 上的 PostgreSQL，持久化任务与变更事件。使用 FFprobe 检查媒体，FFmpeg 和 libvips 生成缩略图。内嵌 Tantivy 支持库内和跨库中文与拼音搜索 |
 | [contracts](contracts) | ConnectRPC 与 Protobuf 统一三端接口，任务进度使用服务端流 |
 | [web](web) | Bun、TypeScript、React、Mantine、TanStack Router 和 Query。只提供管理后台 |
-| [apple](apple) | SwiftUI 原生客户端，支持[下载与本地播放](apple/Sources/MyMediaKit/Downloads)。iPhone 与 Mac 均内置 MPVKit，两端均可用 AVPlayer |
+| [apple](apple) | SwiftUI 原生客户端，支持[下载与本地播放](apple/Sources/MyMediaKit/Downloads)。iPhone 与 Mac 统一使用 AVPlayer |
 | [deploy](deploy) | NAS Docker 部署，Prometheus 与 Grafana 监控。[Redis 外部候选缓存](server/app/src/cache/candidates)默认关闭，见[本机对照测试](docs/开发里程碑.md#本机-redis-对照) |
 
 ### 客户端设计预览
@@ -177,21 +177,22 @@ MYMEDIA_MEDIA_ROOT="$(cd deploy/media && pwd -P)" cargo run --locked --manifest-
 
 - 在 Apple 客户端的“连接与扫描”中检测服务地址。从首页选择媒体库、[设置海报墙](apple/Sources/MyMediaKit/Library/PosterSettings.swift)、[保存筛选为智能列表](apple/Sources/MyMediaKit/Library/CatalogFilters.swift)、[跨库搜索](apple/Sources/MyMediaKit/Library/CatalogSearch.swift)、[查看详情和分季选集](apple/Sources/MyMediaKit/Library/ClipInfo.swift)，可播放、继续观看或从头播放。局域网设备需要能访问服务器的地址，手机上的 127.0.0.1 指向手机自身。当前服务没有用户认证，只在可信网络使用。
 - Mac 的单库页面可按片名拼音、评分、最近观看等排序，按国家或地区、语言、画质和音轨组合筛选。详见[筛选与排序说明](docs/M4进展.md#macos-单库排序和版本筛选)。
-- iPhone 和 Mac 通过 SwiftPM 引入 MPVKit 1.1.1，首次解析会下载二进制依赖。两端可在播放设置中选择“强制软件解码”，下次直放生效。要保留动态 HDR，请优先用自动模式。ISO 播放时可切换可用标题和角度。详见[播放器验证](docs/播放器验证.md)。
+- iPhone 和 Mac 使用 AVPlayer、AVKit 和 AVFoundation。SwiftPM 只解析 Apple 的 SwiftProtobuf。网络调用由 [URLSession 客户端](apple/Sources/MyMediaKit/Status/SystemRPC.swift)处理，不需要额外安装播放库。ISO 播放可切换可用标题和角度。详见[播放器验证](docs/播放器验证.md)。
 - macOS 用 ⌘K 搜索，⌘1、⌘2、⌘3 分别打开首页、收藏和下载。可在 MyMedia 菜单检查更新，版本信息来自已连接的服务器。
-- Mac 无需安装 Homebrew 播放库。下载后可离线拖动预览。系统和软件解码均可使用画中画，软件解码在系统画中画不可用时提供置顶小窗。系统解码可校准单音轨延迟，多音轨校准可切换至软件解码。全屏刷新率匹配默认关闭，开启后仅在显示器有同分辨率兼容模式时切换。系统播放器优先尝试 H.264 或 HEVC，必要时换封装或仅将音轨转为 AAC。
+- MKV 在线播放优先换封装，音轨不兼容时转 AAC。下载、转流校时或遇到系统不支持的视频时，服务端用现有 FFmpeg [生成临时 MP4](server/app/src/playback/apple.rs)。H.264 和 HEVC 的常见配置保留视频轨，其余格式可能转为 H.264。生成整片需要额外空间，单次转换最多 540 秒，关闭会话后清理。旧的 MKV 下载需联网，在下载页选择「更新为兼容副本」。原片不变。
+- Mac 支持画中画、离线拖动预览与单轨校时。全屏刷新率匹配默认关闭，开启后仅在显示器有同分辨率兼容模式时切换。
 - MKV 缺失或无法使用 Cues 时，扫描器读取簇头和视频关键帧信息，将索引按文件版本写入派生缓存。首次入库可能较慢。清除缓存后需重建，原文件保持不变。
 - 集中外挂字幕放在 `MYMEDIA_DATA_DIR/sub/<媒体文件 ID>/`，例如 `zh-Hans.ass`、`en.srt`。默认监听集中字幕目录，变化后自动扫描所属媒体库。在线播放和离线下载也会保留视频旁及其字幕子目录中的同名外挂。参见[集中存放外挂字幕](docs/服务端管理.md#集中存放外挂字幕)。
-- 在“播放设置 → 播放信息”中选择音轨、内嵌字幕或外挂字幕，并调整字幕延迟。在线和离线外挂均支持 UTF-8 的 SRT、VTT、ASS 和 SSA，使用 libmpv 时可在线或离线加载原样 ASS/SSA，在线和离线还支持 SUP、MKS、配对的 IDX/SUB 和外挂音轨。其他路径的外挂 ASS/SSA 显示文字。在线还可发起中文核实、匹配与翻译任务。影片同目录同名前缀的独立音轨可在播放时切换。AVPlayer 切换音轨时会重新取流并保持进度。内嵌 ASS/SSA 由服务端 FFmpeg 的 subtitles 滤镜使用 libass 渲染，按每秒 8 帧叠加透明图层，保留定位、描边、颜色和运动。容器内置 Noto CJK 字体。本地 FFmpeg 缺少该滤镜时回退到 WebVTT 文字。其他文字字幕按 WebVTT 展示。PGS 和 DVD 位图字幕按每秒两帧叠加，画中画不含应用内字幕层。
+- 在“播放设置 → 播放信息”中选择音轨、内嵌字幕或外挂字幕，并调整字幕延迟。在线和离线外挂均支持 UTF-8 的 SRT、VTT、ASS 和 SSA。客户端用 [SwiftUI 绘制 ASS/SSA 常见样式](apple/Sources/MyMediaKit/Playback/StyledCaptions.swift)，支持字号、颜色、粗斜体、定位和移动，不完整支持卡拉 OK、矢量绘图和逐字特效。图形字幕支持 SUP 和配对的 IDX/SUB。MKS 由服务端提取支持的字幕轨。在线还可发起中文核实、匹配与翻译任务。影片同目录同名前缀的独立音轨可在播放时切换。AVPlayer 切换音轨时会重新取流并保持进度。内嵌 ASS/SSA 由服务端 FFmpeg 的 subtitles 滤镜使用 libass 渲染，按每秒 8 帧叠加透明图层，保留定位、描边、颜色和运动。容器内置 Noto CJK 字体。本地 FFmpeg 缺少该滤镜时回退到 WebVTT 文字。其他文字字幕按 WebVTT 展示。PGS 和 DVD 位图字幕按每秒两帧叠加，画中画不含应用内字幕层。
 - iPhone 从「我的」进入设置，Mac 使用侧栏底部齿轮或 ⌘,。在详情页点「更多 → 作品播放偏好」可单独设置倍速、音轨和字幕。片头片尾规则由 Web 管理端统一设置。详情页选集后点主按钮播放，播放中可切换上一集、下一集，也可按季直接选集。
-- 拖动进度条预览，双击画面两侧跳转，长按临时加速（默认 2 倍）。播放设置支持逐帧、定时退出、缓存和传输诊断。默认播放到 90% 标为已看，可在设置中修改。详情支持按单集、本季、之前各集或整部标记。
+- 拖动进度条预览，双击画面两侧跳转，长按临时加速（默认 2 倍）。播放设置支持定时退出、缓存和传输诊断。默认播放到 90% 标为已看，可在设置中修改。详情支持按单集、本季、之前各集或整部标记。
 - 进度按服务地址暂存在客户端，播放中约每 3 秒更新，暂停和退出播放页也会记录。断线后自动重试。已有会话在数据库重启期间仍能读取原片。普通视频持续卡顿时尝试重建会话并保留当前位置，重试耗尽后可手动重新连接。离开局域网前可[下载到本机](docs/M6进展.md)。
 
 ### iPhone 播放、下载与系统功能
 
 - 底栏为首页、我的、搜索。从「我的 → 下载」管理本机副本。下载页可优先安排等待中的任务，存储管理按作品列出本机视频大小。清理前会确认，正在播放或下载的副本会保留。连播队列覆盖同一作品的全部本机分集。
 - 在「我的 → 设置 → 播放」选择看完后自动下载同季后续 1、2、3 或 5 集。默认关闭。看完自动移除本地副本是独立开关。iPhone 同时传输两项，视频分段由系统后台会话处理，准备附件和开始后续任务仍需应用获得运行时间。强制退出后重新打开应用可从已确认的连续位置继续。
-- 横屏双击两侧分别快退、快进，左右滑动定位，左侧上下滑动调暗或调亮画面，右侧调音量。支持 MPV 画中画。「播放设置 → 播放诊断」显示播放器、媒体码率、缓冲时长和丢帧。缺少采样数据时显示暂无数据。
+- 横屏双击两侧分别快退、快进，左右滑动定位，左侧上下滑动调暗或调亮画面，右侧调音量。支持系统画中画。「播放设置 → 播放诊断」显示播放器、媒体码率、缓冲时长和丢帧。缺少采样数据时显示暂无数据。
 - 在「设置 → 播放 → 锁屏与灵动岛」管理实时活动和片名显示。展开播放活动可暂停或继续，下载活动可打开队列。系统需要允许实时活动。设备锁屏时仍按原规则暂停。
 - Siri 与快捷指令提供「继续观看」「搜索媒体库」「查看下载」。作品详情的「智能摘要与提问」仅将当前片名、简介和问题交给设备端 Apple 智能模型。模型不可用时可在本机按关键词查找原文。
 - 真机签名时给 MyMediaPhone 和 MyMediaLive 选择同一开发团队。应用图标使用 [Icon Composer](apple/AppIcon.icon) 的两层矢量播放键，分别渲染默认、深色、透明和着色外观。通过 App.xcconfig 的 MYMEDIA_BUNDLE_ID 配置主应用标识，扩展自动追加 .live。
@@ -270,7 +271,7 @@ xcrun xcodebuild -project Phone/MyMedia.xcodeproj -scheme MyMediaPhone -destinat
 修改 contracts 下的 proto 后，除了在 web 执行 generate，还需生成 Swift 客户端。Rust 构建会读取 system.bin。三端生成结果随仓库提交。
 
 ```sh
-(cd apple && swift build --product protoc-gen-connect-swift && swift build --product protoc-gen-swift)
+(cd apple && swift build --product protoc-gen-swift)
 (cd contracts && PATH="$PWD/../apple/.build/debug:$PATH" ../web/node_modules/.bin/buf generate --template buf.swift.gen.yaml)
 ```
 

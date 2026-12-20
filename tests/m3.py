@@ -295,6 +295,11 @@ with (
         offline_graphic = api("Playback", dict(itemId=ids[video],player="mpv",mode="direct",download=True))
         assert offline_graphic["sidecars"]==[pgs.name,index.name]
         state("close",session=offline_graphic["session"])
+        apple_graphic = start(video, "apple")
+        assert apple_graphic["sidecars"] == [pgs.name, index.name]
+        apple_dir = (api.base + apple_graphic["url"]).rsplit("/", 1)[0]
+        assert fetch(apple_dir+"/sidecar-1.sub") == b"VobSub data"
+        state("close", session=apple_graphic["session"])
         graphic = start(video, "mpv")
         assert graphic["sidecars"] == [pgs.name, index.name]
         directory = (api.base + graphic["url"]).rsplit("/", 1)[0]
@@ -375,6 +380,15 @@ with (
         review("captionMissing", 400)
         bitmap.unlink()
         index.unlink()
+        package = video.with_suffix(".zh.mks")
+        media(["-i", str(captions), "-c:s", "srt", "-f", "matroska", str(package)])
+        for download in (False, True):
+            native = api("Playback", dict(itemId=ids[video], player="apple", mode="auto", download=download))
+            assert native["sidecars"][0].endswith(".srt")
+            directory = (api.base + native["url"]).rsplit("/", 1)[0]
+            assert "字幕测试" in fetch(directory + "/sidecar-0").decode()
+            state("close", session=native["session"])
+        package.unlink()
         for extension in [".zh.sup", ".zh.mks"]:
             graphic_file = video.with_suffix(extension)
             graphic_file.write_bytes(b"bitmap")
@@ -721,7 +735,7 @@ with (
                     "AVKit",
                 ]
                 if coverage
-                else ["--no-parallel", "--filter", "livePlayback|downloadResumeAndOfflinePlayback"]
+                else ["--no-parallel", "--filter", "liveStatus|liveTasks|livePlayback|downloadResumeAndOfflinePlayback|downloadedMatroskaDecodesWithoutServer|nativeTimingKeepsVideoAndOffsetsOnlyAudio"]
             )
             run_swift_tests(
                 "live",
@@ -1029,6 +1043,11 @@ with (
         samples.mkdir()
         labelled = samples / "Labels.2025.mkv"
         legacy = samples / "Legacy.2025.mp4"
+        deep = samples / "HighDepth.2025.mkv"
+        if os.getenv("MYMEDIA_DECODE_MATRIX") == "1":
+            media(["-i", str(movie), "-t", "3", "-pix_fmt", "yuv420p12le",
+                   "-c:v", "libx265", "-preset", "ultrafast", "-x265-params",
+                   "pools=2:frame-threads=1:log-level=error", "-c:a", "copy", str(deep)])
         title = "解说\n" + "长" * 140
         media(["-i", str(movie), "-t", "8", "-map", "0:v", "-map", "0:a",
                "-c", "copy", "-metadata:s:a:0", "title=" + title,
@@ -1042,6 +1061,28 @@ with (
         items = {Path(i["path"]): i["id"] for i in api("Catalog", dict(libraryId=tracks))["items"]}
         api("Playback", dict(itemId=items[labelled], player="mpv", discAngle=1), 400)
         api("Playback", dict(itemId=items[legacy], player="apple"), 400)
+        converted = api("Playback", dict(itemId=items[legacy], player="apple", mode="auto"))
+        assert converted["url"].endswith("/compatible.mp4")
+        assert fetch(api.base + converted["url"], "4-7", 206) == b"ftyp"
+        state("close", session=converted["session"])
+        fetch(api.base + converted["url"], expected=404)
+        if deep.exists():
+            for download in (False, True):
+                reply = api("Playback", dict(itemId=items[deep], player="apple", mode="auto", download=download))
+                endpoint = api.base + reply["url"]
+                if download:
+                    assert endpoint.endswith("/compatible.mp4")
+                    data = fetch(endpoint)
+                else:
+                    playlist = fetch(endpoint).decode()
+                    base = endpoint.rsplit("/", 1)[0] + "/"
+                    part = next(line for line in playlist.splitlines() if line.endswith(".m4s"))
+                    data = fetch(base + "init.mp4") + fetch(base + part)
+                assert subprocess.check_output(["ffprobe", "-v", "error", "-select_streams", "v:0",
+                    "-show_entries", "stream=codec_name,pix_fmt", "-of", "csv=p=0", "-"],
+                    input=data, timeout=15).strip() == b"hevc,yuv420p12le"
+                state("close", session=reply["session"])
+            print("12-bit HEVC preserved in HLS and offline MP4")
         original = api("Playback", dict(itemId=items[legacy], player="mpv"))
         assert original["mode"] == "direct"
         chosen = api("Playback", dict(itemId=items[labelled], player="apple", audio=1))

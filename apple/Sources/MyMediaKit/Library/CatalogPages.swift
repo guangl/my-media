@@ -83,8 +83,7 @@ final class CatalogPreviewStore {
       let rules = LibraryLists.read(LibraryLists.key(address, source.id)).current
       let query = CatalogQuery.desktopLibrary(source.id, kind: source.kind, rules: rules)
       await warm(endpoint: address, query: query) {
-        try await StatusClient.client(address).catalog(request: query.request(after: "")).result
-          .get()
+        try await StatusClient.client(address).catalog(request: query.request(after: ""))
       }
       if let page = read(endpoint: address, query: query) {
         let items = query.wallItems(page.items, kind: source.kind)

@@ -1,4 +1,3 @@
-import Connect
 import Foundation
 import Observation
 import SwiftProtobuf
@@ -10,7 +9,7 @@ typealias Favorite = Mymedia_V1_Favorite
 
 extension PlaybackClient {
   func shelf(_ request: ShelfCall) async throws -> ShelfData {
-    try await StatusClient.client(address).shelf(request: request).result.get()
+    try await StatusClient.client(address).shelf(request: request)
   }
 
   func clips(_ ids: [String]) async throws -> [Clip] {
@@ -21,7 +20,7 @@ extension PlaybackClient {
       request.includeProgress = true
       request.skipStats = true
       request.itemIds = Array(ids[offset..<min(ids.count, offset + 50)])
-      let page = try await StatusClient.client(address).catalog(request: request).result.get()
+      let page = try await StatusClient.client(address).catalog(request: request)
       result += page.items
     }
     return result

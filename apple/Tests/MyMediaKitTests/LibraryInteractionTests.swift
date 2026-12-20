@@ -1,5 +1,4 @@
 #if os(macOS)
-  import Connect
   import Foundation
   import SwiftUI
   import Testing

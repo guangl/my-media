@@ -14,7 +14,6 @@ import SwiftUI
 #endif
 
 struct PlayerScreen: View {
-  @AppStorage("forceSoftwareDecode") var forceSoftwareDecode = false
   let onReturn: (() -> Void)?
   let client: PlaybackClient
   let episodes: [Clip]

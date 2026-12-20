@@ -81,14 +81,6 @@ import Testing
   #expect(picture.scale(view: .zero, video: .zero) == 2)
 }
 
-#if os(macOS)
-  @Test @MainActor func bridgeReadsPropertyAndRejectsMissingKeys() {
-    guard let engine = MPV(muted: true) else { return }
-    #expect(engine.text("mpv-version")?.isEmpty == false)
-    #expect(engine.text("unknown-mymedia-property") == nil)
-  }
-#endif
-
 @Test @MainActor func selectsStoredAndDeflatedCaptionsWithoutExtractingFiles() async throws {
   // Two SRT members (deflate and store) plus an ignored cover.
   let bytes = try #require(
@@ -197,38 +189,19 @@ import Testing
     let address = try #require(env["MYMEDIA_PLAYBACK_URL"])
     let item = try #require(env["MYMEDIA_ITEM"])
     let client = PlaybackClient(address: address)
-    let info = try await client.start(item, engine: "mpv")
-    let mpv = try #require(MPV(muted: true))
-    let video = try client.mediaURL(info)
+    let info = try await client.start(item, engine: "apple", audio: 1)
     try #require(info.externalAudio.count == 1)
-    try mpv.audioFiles(info.companionURLs(for: video))
-    mpv.set("aid", "2")
-    try mpv.load(video, start: 0)
-    for _ in 0..<200 {
-      _ = mpv.frame()
-      if mpv.text("audio-codec-name") == "flac" { break }
-      try await Task.sleep(for: .milliseconds(25))
+    let player = AVPlayer(url: try client.mediaURL(info))
+    player.isMuted = true
+    player.play()
+    for _ in 0..<200 where !(player.currentTime().seconds > 0.1) {
+      try await Task.sleep(for: .milliseconds(30))
     }
-    #expect(mpv.text("audio-codec-name") == "flac")
-    #expect(mpv.number("aid") == 2)
-    mpv.set("aid", "1")
-    #expect(mpv.number("aid") == 1)
+    #expect(player.currentTime().seconds > 0)
+    player.pause()
     let ass = try #require(info.sidecars.firstIndex(where: { $0.hasSuffix(".ass") }))
-    #expect(info.nativeCaption(ass) == "ass")
-    #expect(info.nativeCaption(99) == nil)
-    try await info.installCaption(ass, ext: "ass", client: client, mpv: mpv)
-    #expect(mpv.number("sid") > 0)
-    #expect(mpv.text("current-tracks/sub/external") == "yes")
-    mpv.removeCaption()
-    #expect(mpv.number("sid") < 1)
-    let cached = try await URLSession.shared.data(from: info.sidecarURL(ass, client: client)).0
-    try await info.installCaption(
-      ass, ext: "ass", client: PlaybackClient(address: "http://127.0.0.1:1"), mpv: mpv,
-      cached: cached)
-    #expect(mpv.text("current-tracks/sub/external") == "yes")
-    mpv.removeCaption()
-    #expect(mpv.number("sid") < 1)
-    try mpv.audioFiles([])
+    let window = try await info.loadSidecar(ass, client: client)
+    #expect(!window.cues.isEmpty)
     await client.close(info.session)
   }
 #endif

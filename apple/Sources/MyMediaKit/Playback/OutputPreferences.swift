@@ -41,68 +41,6 @@
     }
   }
 
-  struct OutputPreferences: Equatable {
-    enum Channels: String, CaseIterable {
-      case automatic = "自动协商"
-      case stereo = "立体声"
-      case surround = "保留多声道"
-
-      var setting: String {
-        switch self {
-        case .automatic: "auto-safe"
-        case .stereo: "stereo"
-        case .surround: "auto"
-        }
-      }
-    }
-
-    let channels: Channels
-    let passthrough: Bool
-
-    init(defaults: UserDefaults = .standard) {
-      channels = Channels(rawValue: defaults.string(forKey: "localChannels") ?? "") ?? .automatic
-      passthrough = defaults.bool(forKey: "localPassthrough")
-    }
-
-    var bitstream: String {
-      passthrough && channels != .stereo ? "ac3,eac3,dts,dts-hd,truehd" : ""
-    }
-
-    @MainActor func apply(to engine: MPV) {
-      engine.set("audio-channels", channels.setting)
-      engine.set("audio-spdif", bitstream)
-    }
-  }
-
-  struct LocalOutputControls: View {
-    @AppStorage("localChannels") private var channels = OutputPreferences.Channels.automatic
-    @AppStorage("localPassthrough") private var passthrough = false
-    @State private var route: AudioRoute?
-
-    var body: some View {
-      Section {
-        if let route {
-          LabeledContent("系统输出", value: "\(route.name) · \(route.channels) 声道")
-        }
-        Picker("声道", selection: $channels) {
-          ForEach(OutputPreferences.Channels.allCases, id: \.self) { mode in
-            Text(mode.rawValue).tag(mode)
-          }
-        }
-        Toggle(
-          "尝试音频源码直通",
-          isOn: Binding(
-            get: { channels != .stereo && passthrough }, set: { passthrough = $0 }
-          )
-        ).disabled(channels == .stereo)
-      } header: {
-        Text("家庭影院")
-      } footer: {
-        Text("仅此 Mac 生效。下次使用 libmpv 播放时应用，系统播放器遵循系统输出。源码直通需要兼容的音响，可能限制音量和倍速。")
-      }
-      .task { route = AudioRoute.current() }
-    }
-  }
 #endif
 
 #if os(macOS)
@@ -110,25 +48,14 @@
     let player: PlayerModel
     @State private var route = ""
     @State private var format = ""
-    @State private var stream = ""
     var body: some View {
       Group {
         LabeledContent("设备", value: route)
         LabeledContent("系统输出", value: format)
-        if !stream.isEmpty { LabeledContent("播放器输出", value: stream) }
       }.task {
         while !Task.isCancelled {
           route = AudioRoute.current()?.name ?? "系统默认"
           format = Self.deviceFormat() ?? "由系统管理"
-          if let mpv = player.mpv {
-            stream = [
-              mpv.text("audio-out-params/hr-channels"),
-              mpv.text("audio-out-params/samplerate").map { $0 + " Hz" },
-              mpv.text("audio-out-params/format"),
-            ].compactMap { $0 }.joined(separator: " · ")
-          } else {
-            stream = ""
-          }
           try? await Task.sleep(for: .seconds(2))
         }
       }

@@ -117,6 +117,7 @@ async fn compare(files: [&File; 2], completed: Option<&AtomicU64>) -> Option<Vec
                     json!({"kind":kind,"start":start+windows[0].0,"end":end+windows[0].0});
                 if theme {
                     candidate["theme"] = json!(true);
+                    candidate["bounded"] = json!(true);
                 }
                 if interrupted {
                     candidate["manualOnly"] = json!(true);
@@ -153,28 +154,36 @@ async fn analyze<'a>(task: &'a Task, completed: &AtomicU64) -> Option<(&'a File,
     // Compare the edges to the story of the chronological neighbour, never
     // to another opening or ending. A theme change may have selected a different peer.
     if current.duration >= 300. {
-        for reference in [Some(next), task.previous.as_ref()].into_iter().flatten() {
-            let (Ok(a), Ok(b)) = (
-                current.number.parse::<i64>(),
-                reference.number.parse::<i64>(),
-            ) else {
-                continue;
-            };
-            if (a - b).abs() != 1 || reference.duration < 300. || !reference.valid() {
-                continue;
+        // Never let optional recaps or preview scans discard the main result.
+        // A full single-thread HEVC decode can exceed the job lease by itself.
+        let _ = timeout(Duration::from_secs(40), async {
+            for reference in [Some(next), task.previous.as_ref()].into_iter().flatten() {
+                let (Ok(a), Ok(b)) = (
+                    current.number.parse::<i64>(),
+                    reference.number.parse::<i64>(),
+                ) else {
+                    continue;
+                };
+                if (a - b).abs() != 1 || reference.duration < 300. || !reference.valid() {
+                    continue;
+                }
+                if let Some(mark) = story_match(current, reference, a > b, &best.1).await
+                    && reference.valid()
+                {
+                    best.1.push(mark);
+                }
             }
-            if let Some(mark) = story_match(current, reference, a > b, &best.1).await
-                && reference.valid()
-            {
-                best.1.push(mark);
-            }
-        }
+        })
+        .await;
         if let Some(ed) = best
             .1
             .iter_mut()
             .find(|v| v["kind"] == "ed" && v["theme"] == true)
+            && timeout(Duration::from_secs(45), protect_tail(current, best.0, ed))
+                .await
+                .is_err()
         {
-            protect_tail(current, best.0, ed).await;
+            ed["manualOnly"] = json!(true);
         }
     }
     (current.valid() && best.0.valid()).then_some(best)
@@ -241,7 +250,7 @@ async fn protect_tail(current: &File, peer: &File, ed: &mut Value) {
             ed["end"] = json!(start + right);
         }
     }
-    if !confirmed && current.duration - end < 4. {
+    if !confirmed {
         ed["manualOnly"] = json!(true);
     }
 }

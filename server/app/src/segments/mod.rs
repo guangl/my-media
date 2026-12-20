@@ -159,7 +159,7 @@ impl Entry {
                 }
                 marks.entry(kind.into()).or_insert(Mark {
                     // Leave a margin at story boundaries for imprecise matches.
-                    start: if kind == "ed" { start + 2. } else { start },
+                    start: start + 2.,
                     end: if kind == "op" || self.duration - end > 1. {
                         end - 2.
                     } else {
@@ -167,7 +167,7 @@ impl Entry {
                     },
                     source: "fingerprint".into(),
                     locked: false,
-                    manual_only: false,
+                    manual_only: candidate["bounded"] != true,
                 });
             }
         }

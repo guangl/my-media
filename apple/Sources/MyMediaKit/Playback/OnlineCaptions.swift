@@ -1,3 +1,4 @@
+import AVFoundation
 import CryptoKit
 import Foundation
 import SwiftUI
@@ -61,15 +62,26 @@ struct OnlineCaptions: View {
   var player: PlayerModel?
   var local: OfflinePlayback?
   @State private var window: SubtitleWindow?
+  @State private var bitmap: BitmapRenderer?
   @State private var failure = false
   @State private var attempt = 0
 
   var body: some View {
     VStack {
-      Spacer()
+      if bitmap == nil && window?.cues.first?.style == nil { Spacer() }
       if failure {
         Button("外挂字幕读取失败，重试") { attempt += 1 }
           .buttonStyle(.borderedProminent)
+      } else if let bitmap {
+        ZStack {
+          Color.clear
+          if let image = bitmap.frame(at: time) {
+            Image(decorative: image, scale: 1).resizable().scaledToFit()
+          }
+        }.allowsHitTesting(false)
+      } else if let window, window.cues.first?.style != nil {
+        ScriptCaptions(
+          window: window, time: time, video: player?.native.currentItem?.presentationSize ?? .zero)
       } else if let text = window?.text(at: time), !text.isEmpty {
         CaptionLabel(text: text)
       }
@@ -77,14 +89,9 @@ struct OnlineCaptions: View {
     .task(id: attempt) {
       failure = false
       do {
-        if let mpv = player?.mpv, let ext = info.nativeCaption(index) {
-          do {
-            try await info.installCaption(
-              index, ext: ext, client: client, mpv: mpv, local: local)
-            return
-          } catch {
-            if ["idx", "sup", "mks"].contains(ext) || Task.isCancelled { throw error }
-          }
+        if let ext = info.nativeCaption(index), ["sup", "idx"].contains(ext) {
+          bitmap = BitmapRenderer(try await info.bitmapCaption(index, client: client, local: local))
+          return
         }
         let parsed: SubtitleWindow
         if let cached = try local?.sidecarData(index) {

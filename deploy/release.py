@@ -51,7 +51,7 @@ def notes(tag):
                      and tuple(map(int, t[1:].split("."))) < tuple(map(int, current.split(".")))), None)
     changes = git("log", "--no-merges", "--format=- %s (%h)", f"{previous}..HEAD" if previous else "HEAD")
     return (f"## MyMedia {current}\n\n构建提交 `{git('rev-parse', 'HEAD')}`\n\n"
-            "手动替换 NAS 镜像前请备份数据库和应用数据。macOS 磁盘映像采用本地签名，未公证，内置 MPVKit。\n\n"
+            "手动替换 NAS 镜像前请备份数据库和应用数据。macOS 磁盘映像采用本地签名，未公证，使用系统播放器。\n\n"
             f"### 更新记录\n\n{changes[:90000]}\n")
 
 

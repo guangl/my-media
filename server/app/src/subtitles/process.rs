@@ -344,7 +344,8 @@ async fn review(pool: &db::Db, t: &Task) -> Work<(String, bool)> {
         let _guard = metrics::background_child(true).await;
         let mut capture = tool("ffmpeg");
         // Stack luminance and a red-ink mask for coloured text on light backgrounds.
-        let filter = if i <= 24 {
+        // Even a short clip needs three wide samples to confirm three distinct lines.
+        let filter = if i <= limit - (limit / 3).max(3) {
             concat!(
                 "crop=iw*0.78:ih*0.095:iw*0.11:ih*0.89,scale=1280:180:force_original_aspect_ratio=decrease,",
                 "format=yuv444p,split[a][b];[a]extractplanes=y[y];",

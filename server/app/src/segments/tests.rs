@@ -112,6 +112,14 @@ fn finds_long_theme_after_different_cold_opens_and_ignores_noise() {
     let mut b = vec![0; 444];
     b.extend(theme.iter().map(|v| v ^ 0x1011));
     assert_eq!(fingerprint::theme(&a, &b), Some((17., 107.25)));
+    // Weakly correlated dialogue used to extend a theme by ten seconds.
+    let mut padded = b.clone();
+    let mut lead = a.clone();
+    for i in 28..68 {
+        lead[i] = theme[i];
+        padded[i + 376] = theme[i] ^ 0x3f;
+    }
+    assert_eq!(fingerprint::theme(&lead, &padded), Some((17., 107.25)));
     assert_eq!(fingerprint::theme(&a, &a), None);
     assert_eq!(fingerprint::theme(&a, &[0; 500]), None);
     assert_eq!(fingerprint::theme(&a, &b[..560]), None);
@@ -125,14 +133,17 @@ fn long_themes_respect_edits_and_policy_and_leave_postcredits() {
 "id":"test","version":"v","revision":1,"duration":1420,"episode":"11","series":"Example","season":"1","generation":0,
 "opening":"first","ending":"first","detected":{},"edits":{},
 "analysis":{"status":"done","candidates":[
-{"kind":"op","start":17,"end":108,"theme":true},
-{"kind":"ed","start":1328,"end":1415,"theme":true}]}
+{"kind":"op","start":17,"end":108,"theme":true,"bounded":true},
+{"kind":"ed","start":1328,"end":1415,"theme":true,"bounded":true}]}
 })).unwrap();
     let report = entry.report();
     assert_eq!(report["segments"][0]["action"], "auto");
     assert_eq!(report["segments"][0]["end"], 106.);
     assert_eq!(report["segments"][1]["start"], 1330.);
     assert_eq!(report["segments"][1]["end"], 1413.);
+    assert_eq!(report["segments"][0]["start"], 19.);
+    entry.analysis.as_mut().unwrap()["candidates"][0]["bounded"] = json!(null);
+    assert_eq!(entry.report()["segments"][0]["action"], "manual");
     entry.edits.insert("op".into(), None);
     entry.ending = "manual".into();
     let report = entry.report();
@@ -200,7 +211,7 @@ fn recognizes_reordered_shots_only_at_story_boundaries() {
 fn protects_epilogue_and_offers_manual_recap() {
     let entry:Entry=serde_json::from_value(json!({"id":"test","version":"v","revision":1,"duration":1300,"episode":"3","series":"test","season":"1","generation":0,
     "opening":"auto","ending":"auto","detected":{},"edits":{},"analysis":{"status":"done","candidates":[
-    {"kind":"recap","start":0,"end":10},{"kind":"ed","start":1200,"end":1300,"theme":true,"protectedFrom":1280}]}})).unwrap();
+    {"kind":"recap","start":0,"end":10},{"kind":"ed","start":1200,"end":1300,"theme":true,"bounded":true,"protectedFrom":1280}]}})).unwrap();
     let report = entry.report();
     assert_eq!(report["segments"][0]["action"], "manual");
     assert_eq!(report["segments"][1]["end"], 1278.);

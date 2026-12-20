@@ -76,6 +76,9 @@ calls = Path(__file__).with_name("frames")
 with calls.open("a") as log:
     log.write(str(image) + "\n")
 index = len(calls.read_text().splitlines())
+# The initial 128x80 fixture must include three wider, raised-caption samples.
+if 4 <= index <= 6:
+    assert height * 7 > width, (index, width, height)
 if Path(__file__).with_name("dialogue").exists():
     print(["你今天怎么来了", "我們明天再見吧", "这到底是怎么回事"][index % 3])
 else:

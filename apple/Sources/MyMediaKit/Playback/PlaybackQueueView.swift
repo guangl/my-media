@@ -54,21 +54,16 @@ struct PlaybackQueueView: View {
 
 struct PlaybackDiagnostics: View {
   let player: PlayerModel
+  let transport: String
 
   var body: some View {
     Section("播放诊断") {
       TimelineView(.periodic(from: .now, by: 1)) { _ in
-        let mpv = player.mpv
-        let rate =
-          mpv.map {
-            PlayerModel.mediaRate(
-              video: $0.number("video-bitrate"), audio: $0.number("audio-bitrate"))
-          } ?? player.mediaBitrate
-        let drops =
-          mpv.map { $0.number("frame-drop-count") } ?? player.nativeDrops.map(Double.init) ?? -1
+        let rate = player.mediaBitrate
+        let drops = player.nativeDrops.map(Double.init) ?? -1
         VStack(spacing: 8) {
-          LabeledContent(
-            "解码", value: mpv.map { "MPV · " + ($0.text("hwdec-current") ?? "未知") } ?? "AVPlayer")
+          LabeledContent("播放方式", value: transport)
+          LabeledContent("解码", value: "AVPlayer")
           LabeledContent("媒体码率", value: rate > 0 ? String(format: "%.2f Mbps", rate / 1e6) : "暂无数据")
           LabeledContent("已缓冲", value: String(format: "%.1f 秒", player.buffer))
           LabeledContent(

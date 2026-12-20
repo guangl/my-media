@@ -1,11 +1,6 @@
-import Connect
 import Foundation
 
 public enum StatusClient {
-  // Reuse connections across RPCs without letting long-lived streams occupy the unary pool.
-  private static let requests = URLSessionHTTPClient()
-  private static let streams = URLSessionHTTPClient()
-
   static func endpoint(_ address: String) throws -> String {
     guard var parts = URLComponents(string: address),
       let scheme = parts.scheme?.lowercased(), ["http", "https"].contains(scheme),
@@ -22,47 +17,30 @@ public enum StatusClient {
     return url
   }
 
-  static func client(_ address: String, streaming: Bool = false) throws
-    -> Mymedia_V1_SystemServiceClient
-  {
-    let url = try endpoint(address)
-    let config = ProtocolClientConfig(host: url, codec: ProtoCodec(), timeout: streaming ? nil : 5)
-    return Mymedia_V1_SystemServiceClient(
-      client: ProtocolClient(httpClient: streaming ? streams : requests, config: config))
+  static func client(_ address: String) throws -> SystemRPC {
+    try SystemRPC(endpoint: endpoint(address))
   }
   public static func fetch(_ address: String) async throws -> ServiceStatus {
-    let data = try await client(address).getStatus(request: .init()).result.get()
+    let data = try await client(address).getStatus(request: .init())
     return ServiceStatus(data)
   }
   public static func tasks(_ address: String, id: String = "") async throws -> [ScanTask] {
     var req = Mymedia_V1_ListTasksRequest()
     req.id = id
-    return try await client(address).listTasks(request: req).result.get().tasks.map(ScanTask.init)
+    return try await client(address).listTasks(request: req).tasks.map(ScanTask.init)
   }
   public static func watch(_ address: String) throws -> AsyncThrowingStream<[ScanTask], Error> {
-    let service = try client(address, streaming: true)
-    let stream = service.watchTasks()
+    let service = try client(address)
     return AsyncThrowingStream(bufferingPolicy: .bufferingNewest(1)) { sink in
       let worker = Task {
-        defer { withExtendedLifetime(service) {} }
         do {
-          try stream.send(.init())
-          for await event in stream.results() {
-            switch event {
-            case .headers: continue
-            case .message(let snapshot): sink.yield(snapshot.tasks.map(ScanTask.init))
-            case .complete(_, let error, _):
-              sink.finish(throwing: error)
-              return
-            }
+          try await service.watchTasks { snapshot in
+            sink.yield(snapshot.tasks.map(ScanTask.init))
           }
           sink.finish()
         } catch { sink.finish(throwing: error) }
       }
-      sink.onTermination = { _ in
-        worker.cancel()
-        stream.cancel()
-      }
+      sink.onTermination = { _ in worker.cancel() }
     }
   }
 }

@@ -348,7 +348,7 @@ extension ViewingSettings {
   @ViewBuilder private var tracks: some View {
     LanguageOptions()
     #if os(macOS)
-      LocalOutputControls()
+      Text("音频输出由系统管理。")
     #endif
     CaptionSettings()
   }

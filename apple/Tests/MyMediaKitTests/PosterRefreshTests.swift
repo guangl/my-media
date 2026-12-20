@@ -16,7 +16,7 @@
     let saved = try savedRules(address: address, library: library)
     var query = CatalogQuery(library: library, search: "", filter: "", rules: saved)
     func fetch() async throws -> [Clip] {
-      try await StatusClient.client(address).catalog(request: query.request(after: "")).result.get()
+      try await StatusClient.client(address).catalog(request: query.request(after: ""))
         .items
     }
     query.rules["resolution"] = "4k"

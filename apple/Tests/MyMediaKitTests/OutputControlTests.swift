@@ -6,94 +6,24 @@
 
   @testable import MyMediaKit
 
-  @Test @MainActor func outputRespectsBackingPixelsAndSourceAspect() {
-    let uhd = CGSize(width: 3840, height: 2160)
-    let large = CGSize(width: 7680, height: 4320)
-    let (width, height) = MPV.raster(view: uhd, video: large)
-    #expect(width == 3840 && height == 2160)
-    #expect(MPV.raster(view: large, video: large).0 == 7680)
-    #expect(MPV.raster(view: large, video: uhd).0 == 3840)
-    #expect(MPV.raster(view: uhd, video: CGSize(width: 1080, height: 1920)).1 == 1920)
-    let capped = MPV.raster(
-      view: CGSize(width: 16384, height: 16384), video: CGSize(width: 16384, height: 16384))
-    #expect(capped.0 * capped.1 <= 33_177_600)
-  }
-
-  @Test @MainActor func softwareDecodeReportsMissingInputOnce() async throws {
-    let player = try #require(MPV(muted: true))
-    let missing = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-    try player.load(missing, start: 0)
-    for _ in 0..<100 {
-      _ = player.frame()
-      if player.takeFailure() < 0 {
-        #expect(player.takeFailure() == 0)
-        return
-      }
-      try await Task.sleep(for: .milliseconds(20))
-    }
-    Issue.record("Missing playback failure")
-  }
-
   private func preferences() throws -> (String, UserDefaults) {
     let name = UUID().uuidString
     return (name, try #require(UserDefaults(suiteName: name)))
   }
 
-  @Test func outputControlsKeepPassthroughExplicitAndLocal() throws {
-    let (name, defaults) = try preferences()
-    defer { defaults.removePersistentDomain(forName: name) }
-    let baseline = OutputPreferences(defaults: defaults)
-    #expect(baseline.channels.setting == "auto-safe")
-    #expect(baseline.bitstream.isEmpty)
-    defaults.set("保留多声道", forKey: "localChannels")
-    defaults.set(true, forKey: "localPassthrough")
-    let surround = OutputPreferences(defaults: defaults)
-    #expect(surround.channels.setting == "auto")
-    #expect(surround.bitstream.contains("truehd"))
-    defaults.set("立体声", forKey: "localChannels")
-    let stereo = OutputPreferences(defaults: defaults)
-    #expect(stereo.channels.setting == "stereo" && stereo.bitstream.isEmpty)
-    let (other, separate) = try preferences()
-    defer { separate.removePersistentDomain(forName: other) }
-    #expect(OutputPreferences(defaults: separate) == baseline)
-  }
-
-  @Test @MainActor func outputControlsApplyMPVTimingAndKeepExternalTrackExclusive() async throws {
-    guard let mpv = MPV(muted: true) else { return }
-    let client = PlaybackClient(address: "http://127.0.0.1:1")
-    let model = PlayerModel(client: client, downloads: nil)
-    model.engine = "mpv"
-    model.mpv = mpv
-    model.cache = "disk"
-    model.configureMPV(mpv)
-    model.audioDelay = 350
-    model.subtitleDelay = -250
-    model.captionRate = 1.25
+  @Test @MainActor func outputControlsUseNativeVolumeSpeedAndSubtitleClock() {
+    let model = PlayerModel(client: PlaybackClient(address: "file:///test"), downloads: nil)
     model.setVolume(0.32)
-    #expect(abs(mpv.number("volume") - 32) < 0.01)
-    #expect(abs(mpv.number("audio-delay") - 0.35) < 0.001)
-    #expect(abs(mpv.number("sub-delay") + 0.25) < 0.001)
-    #expect(abs(mpv.number("sub-speed") - 0.8) < 0.001)
-    #expect(mpv.text("audio-pitch-correction") == "yes")
+    #expect(abs(model.native.volume - 0.32) < 0.001)
+    model.current = 2
+    model.captionRate = 1.25
+    model.subtitleDelay = -250
+    #expect(model.subtitleTime == 2.8125)
     model.setRate(1.25)
     model.setRate(2, boost: true)
-    #expect(mpv.number("speed") == 2 && model.speed == 1.25)
-    model.pause(true)
-    #expect(mpv.number("speed") == 1.25)
-    var info = SessionInfo()
-    info.tracks = ["audio · aac eng", "subtitle · srt eng"]
-    info.sidecars = ["Movie.chs.srt"]
-    model.info = info
-    model.nextID = "warm"
-    model.selectTrack("sid", value: info.sidecarKey(0))
-    #expect(model.nextID.isEmpty && model.externalSubtitle(model.subtitle))
-    #expect(mpv.text("sid") == "no")
-    model.track("aid", value: "no")
-    #expect(model.audio == "no")
-    model.track("sid", value: "auto")
-    #expect(!model.externalSubtitle(model.subtitle))
+    #expect(model.actualSpeed == 2 && model.speed == 1.25)
+    model.close()
   }
-
   @Test @MainActor func outputControlsRenderExpandedSettingsAndBilingualCaption() async throws {
     let (name, defaults) = try preferences()
     defer { defaults.removePersistentDomain(forName: name) }
@@ -105,7 +35,6 @@
     defaults.set(32.0, forKey: "captionSize")
     let client = PlaybackClient(address: "http://127.0.0.1:1")
     let model = PlayerModel(client: client, downloads: nil)
-    model.engine = "mpv"
     var clip = Clip()
     clip.series = "双语"
     model.trackPreferences = TrackPreferences(clip, server: client.address, defaults: defaults)
@@ -119,7 +48,7 @@
     try await render(
       Form {
         CurrentOutput(player: model)
-        LocalOutputControls()
+
       }.defaultAppStorage(defaults))
     try await render(
       Form { LanguageOptions() }.defaultAppStorage(defaults))
@@ -138,58 +67,6 @@
     let image = try #require(renderer.cgImage)
     let bitmap = NSBitmapImageRep(cgImage: image)
     return try #require(bitmap.representation(using: .png, properties: [:]))
-  }
-#endif
-
-#if os(macOS)
-  @Test @MainActor func outputControlsDecodePaddedPictureAndReportAudioFormat() async throws {
-    guard let mpv = MPV(muted: true) else { return }
-    let file = URL.temporaryDirectory.appending(path: UUID().uuidString + ".mkv")
-    defer { try? FileManager.default.removeItem(at: file) }
-    let command = Process()
-    command.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-    command.arguments = [
-      "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=white:s=320x120:r=24:d=8",
-      "-f", "lavfi", "-i", "sine=sample_rate=48000:duration=8", "-vf", "pad=320:180:0:30:black",
-      "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac", "-ac", "2", file.path,
-    ]
-    try command.run()
-    command.waitUntilExit()
-    if command.terminationStatus == 127 { return }
-    try #require(command.terminationStatus == 0)
-    let (name, defaults) = try preferences()
-    defer { defaults.removePersistentDomain(forName: name) }
-    defaults.set(true, forKey: "localSharpen")
-    defaults.set(true, forKey: "localDenoise")
-    defaults.set(true, forKey: "localDeinterlace")
-    defaults.set("立体声", forKey: "localChannels")
-    OutputPreferences(defaults: defaults).apply(to: mpv)
-    mpv.automaticCrop = true
-    let model = PlayerModel(client: PlaybackClient(address: ""), downloads: nil)
-    model.engine = "mpv"
-    model.mpv = mpv
-    try mpv.load(file, start: 0)
-    for _ in 0..<250 {
-      model.draw()
-      if let image = model.image, image.height < 720 { break }
-      try await Task.sleep(for: .milliseconds(16))
-    }
-    let frame = try #require(model.image)
-    #expect(frame.width == 1280 && (470...500).contains(frame.height))
-    let filters = mpv.text("vf") ?? ""
-    #expect(!filters.contains("unsharp") && !filters.contains("hqdn3d"))
-    #expect(mpv.text("audio-out-params/samplerate") == "48000")
-    #expect(mpv.text("audio-out-params/hr-channels") != nil)
-    #expect(mpv.number("frame-drop-count") >= 0)
-    try await render(CurrentOutput(player: model))
-    let pip = try #require(await PipRenderer().render(frame, caption: "字幕 01"))
-    #expect(pip.presentationTimeStamp.isNumeric)
-    mpv.automaticCrop = false
-    for _ in 0..<60 where model.image?.height != 720 {
-      model.draw()
-      try await Task.sleep(for: .milliseconds(16))
-    }
-    #expect(model.image?.height == 720)
   }
 #endif
 
@@ -249,11 +126,9 @@
     next.episode = "2"
     for mode in ["one", "shuffle", "loop"] {
       let current = PlayerModel(client: client, downloads: nil)
-      current.engine = "mpv"
       current.info = info
       current.ended = true
       let warm = PlayerModel(client: client, downloads: nil)
-      warm.engine = "mpv"
       warm.info = info
       current.warm = warm
       current.nextID = next.id
@@ -293,7 +168,6 @@
     info.sidecars = ["字幕.srt"]
     let model = PlayerModel(client: client, downloads: nil)
     model.info = info
-    model.engine = "mpv"
     model.skips.plan = EpisodeSkips(
       revision: 1, duration: 120,
       segments: [.init(kind: "recap", start: 0, end: 12, action: "manual")])
@@ -312,12 +186,7 @@
 #endif
 
 #if os(macOS)
-  @Test func outputControlsChooseCadenceWithinDisplayLimits() {
-    #expect(FrameCadence.preferred(fps: 24, speed: 1, maximum: 120) == 120)
-    #expect(FrameCadence.preferred(fps: 24, speed: 1, maximum: 60) == 48)
-    #expect(FrameCadence.preferred(fps: 25, speed: 2, maximum: 60) == 50)
-    #expect(FrameCadence.preferred(fps: .nan, speed: 1, maximum: 60) == 60)
-    #expect(FrameCadence.preferred(fps: 60, speed: 2, maximum: 60) == 60)
+  @Test func outputControlsReadSystemAudioRoute() {
     if let route = AudioRoute.current() {
       #expect(!route.name.isEmpty && route.channels > 0)
     }
@@ -325,72 +194,16 @@
 #endif
 
 #if os(macOS)
-  @Test @MainActor func displayLinkRebindsAndReleasesHiddenSurface() async throws {
-    let client = PlaybackClient(address: "file:///offline")
-    let model = PlayerModel(client: client, downloads: nil)
-    guard let mpv = MPV(muted: true) else { return }
-    model.mpv = mpv
-    model.engine = "mpv"
-    var info = SessionInfo()
-    info.fps = 24
-    info.duration = 60
-    model.info = info
-    let surface = PlaybackDisplayLink.Surface()
-    surface.bind(model, fps: 24, speed: 1)
-    let window = NSWindow(
-      contentRect: NSRect(x: 0, y: 0, width: 320, height: 180),
-      styleMask: .borderless, backing: .buffered, defer: false)
-    window.contentView = surface
-    surface.bind(model, fps: 30, speed: 1.5)
-    mpv.lastDisplayTick = .now
-    model.paused = false
-    model.drawWithoutDisplayLink()
-    window.contentView = nil
-    #expect(mpv.lastDisplayTick == nil)
-    model.paused = true
-    try await render(PlaybackDisplayLink(model: model))
-    let screen = PlayerScreen(
-      client: client, clip: Clip(), episodes: [], mode: "auto", model: model)
-    try await render(screen.shortcutEditor)
-    #expect(await client.measureNetwork(info) == "无法完成测速")
-  }
 
   @Test(.enabled(if: ProcessInfo.processInfo.environment["MYMEDIA_PLAYBACK_URL"] != nil))
   @MainActor func playbackServiceProbeMeasuresBytesAndRoundTrip() async throws {
     let env = ProcessInfo.processInfo.environment
     let client = PlaybackClient(address: try #require(env["MYMEDIA_PLAYBACK_URL"]))
-    let info = try await client.start(try #require(env["MYMEDIA_ITEM"]), engine: "mpv")
+    let info = try await client.start(try #require(env["MYMEDIA_ITEM"]), engine: "apple")
     let sample = try await client.probe(info, head: true)
     #expect(sample.bytes == 0 && sample.seconds > 0)
     #expect(await client.measureNetwork(info).contains("Mbps"))
     await client.close(info.session)
-  }
-#endif
-
-#if os(macOS)
-  @Test @MainActor func libmpvCacheRespectsByteLimitsAsThroughputChanges() throws {
-    guard let player = MPV(muted: true) else { return }
-    let model = PlayerModel(client: PlaybackClient(address: "file:///invalid"), downloads: nil)
-    var info = SessionInfo()
-    info.bitrate = 8_000_000
-    model.info = info
-    model.limit = 32
-    model.mpv = player
-    for mode in ["memory", "disk", "hybrid"] {
-      model.cache = mode
-      for (mbps, speed, target) in [(40, 1.0, 18.0), (6, 1.0, 26.2144), (40, 0.5, 9.0)] {
-        model.throughput = Double(mbps) * 1_000_000
-        model.setRate(speed)
-        model.configureMPV(player)
-        let forward = player.number("demuxer-max-bytes")
-        let back = player.number("demuxer-max-back-bytes")
-        #expect(forward == 25 * 1_048_576)
-        #expect(back == Double(mode == "disk" ? 1 : 6) * 1_048_576)
-        #expect(forward + back <= 32 * 1_048_576)
-        #expect(player.text("cache-on-disk") == (mode == "memory" ? "no" : "yes"))
-        #expect(abs(player.number("cache-secs") - target) < 0.001)
-      }
-    }
   }
 #endif
 

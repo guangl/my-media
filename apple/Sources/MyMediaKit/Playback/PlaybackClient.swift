@@ -1,4 +1,3 @@
-import Connect
 import Foundation
 import Observation
 import SwiftProtobuf
@@ -17,11 +16,7 @@ struct PlaybackClient: Sendable {
   ) async throws
     -> SessionInfo
   {
-    _ = try StatusClient.client(address)
-    let config = ProtocolClientConfig(
-      host: address.trimmingCharacters(in: CharacterSet(charactersIn: "/")), codec: ProtoCodec(),
-      timeout: 110)
-    let service = Mymedia_V1_SystemServiceClient(client: ProtocolClient(config: config))
+    let service = try StatusClient.client(address)
     var request = Mymedia_V1_PlaybackRequest()
     request.itemID = id
     request.player = engine
@@ -35,7 +30,7 @@ struct PlaybackClient: Sendable {
     #else
       request.device = "Mac"
     #endif
-    return try await service.playback(request: request).result.get()
+    return try await service.playback(request: request)
   }
 
   func watch(_ request: WatchRequest) async throws -> WatchReply {
@@ -43,8 +38,7 @@ struct PlaybackClient: Sendable {
   }
 
   fileprivate func watch(_ request: WatchRequest, headers: Headers) async throws -> WatchReply {
-    try await StatusClient.client(address).watchState(request: request, headers: headers).result
-      .get()
+    try await StatusClient.client(address).watchState(request: request, headers: headers)
   }
 
   func records(

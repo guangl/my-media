@@ -91,8 +91,7 @@ private func movie(_ id: String) -> Clip {
   @MainActor func livePersonDirectoryMovieSets() async throws {
     let address = try #require(ProcessInfo.processInfo.environment["MYMEDIA_PEOPLE_URL"])
     let client = PlaybackClient(address: address)
-    let response = try await StatusClient.client(address).listLibraries(request: .init()).result
-      .get()
+    let response = try await StatusClient.client(address).listLibraries(request: .init())
     let library = try #require(response.libraries.first { $0.kind == "movie" })
     let sets = try await client.movieSets(library.id)
     let group = try #require(sets.visible.first)

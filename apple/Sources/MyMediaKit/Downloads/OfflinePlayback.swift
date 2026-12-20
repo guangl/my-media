@@ -114,16 +114,7 @@ final class OfflinePlayback {
       text = text.replacingOccurrences(
         of: "(\\d{2}),(\\d{3})", with: "$1.$2", options: .regularExpression)
     } else if ["ssa", "ass"].contains(ext) {
-      text = text.components(separatedBy: .newlines).compactMap { line -> String? in
-        guard line.hasPrefix("Dialogue:") else { return nil }
-        let parts = line.split(separator: ",", maxSplits: 9, omittingEmptySubsequences: false)
-        guard parts.count == 10 else { return nil }
-        let body = String(parts[9]).replacingOccurrences(
-          of: "\\{[^}]*\\}", with: "", options: .regularExpression
-        )
-        .replacingOccurrences(of: "\\N", with: "\n")
-        return "\(parts[1]) --> \(parts[2])\n\(body)"
-      }.joined(separator: "\n\n")
+      return ScriptStyle.parse(text)
     }
     return SubtitleWindow(start: 0, cues: SubtitleWindow.parse(text), frames: [])
   }

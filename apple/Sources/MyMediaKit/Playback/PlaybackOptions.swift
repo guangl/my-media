@@ -17,7 +17,7 @@ extension PlayerScreen {
       Form {
         preferences
         if let info = player.info {
-          PlaybackDiagnostics(player: player)
+          PlaybackDiagnostics(player: player, transport: transportLabel(info))
           mediaOptions(info)
           #if os(macOS)
             Section("音频输出") { CurrentOutput(player: player) }
@@ -90,9 +90,8 @@ extension PlayerScreen {
     @Bindable var model = player
     Stepper("音频延迟 \(model.audioDelay) 毫秒", value: $model.audioDelay, in: -5000...5000, step: 50)
     if player.engine == "apple" && player.syncProblem {
-      Text("当前音轨无法直接校时，偏移尚未应用。").font(.caption)
-      Button("切换到软件解码并应用偏移") { player.retryWithSoftware(info) }
-        .disabled(player.switchingAudio || !player.ready)
+      Text(player.switchingAudio ? "正在准备可校时的音轨…" : "当前音轨无法直接校时，偏移尚未应用。").font(.caption)
+
     }
     if info.hasSubtitles || model.importedCaptions != nil {
       Stepper(

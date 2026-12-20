@@ -330,7 +330,9 @@ extension DownloadsView {
       if row.queued {
         Button("暂停") { store.pause(row) }
       } else if let clip = row.clip, store.localFile(row) == nil {
-        Button("继续") { store.enqueue([clip], server: client.address) }
+        Button(row.ready && row.needsConversion ? "更新为兼容副本" : "继续") {
+          store.enqueue([clip], server: client.address)
+        }
       }
       Button(row.ready ? "移除" : "取消", role: .destructive) { removing = row }
         .disabled(store.running(row))
