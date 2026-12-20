@@ -6,7 +6,7 @@ import subprocess
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Thread
-from urllib.parse import parse_qs
+from urllib.parse import parse_qs, urlsplit
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -463,9 +463,11 @@ with TemporaryDirectory() as tmp, sync_playwright() as playwright:
         library = api("ListLibraries")["libraries"][0]["id"]
         failed = api("ManageTask", {"action": "scan", "id": library})["id"]
         wait_for(api, "failed", failed)
-        # File watcher events can create another failed scan with the same library name.
-        failed_link = page.locator(f'a[href*="id={failed}"]').filter(has_text="电影样例")
-        failed_check = page.locator(".line").filter(has=failed_link).get_by_label("选择 电影样例")
+        # Only the latest failure can be retried. A watcher scan may supersede
+        # the manual one while we reload, so always use the selectable row.
+        manual_failure = failed
+        failed_check = page.get_by_label("选择 电影样例", exact=True)
+        failed_link = page.locator(".line").filter(has=failed_check).get_by_role("link", name="电影样例")
         page.goto(api.base + "/tasks?status=failed")
         failed_link.click()
         page.reload()
@@ -486,6 +488,8 @@ with TemporaryDirectory() as tmp, sync_playwright() as playwright:
         all_tasks.uncheck()
         assert not failed_check.is_checked()
         failed_link.click()
+        page.get_by_text("重试", exact=True).wait_for()
+        failed = parse_qs(urlsplit(page.url).query)["id"][0]
         (root / "gone").rename(a)
         # Drop the subscription while the server completes the retry.
         page.context.set_offline(True)
@@ -496,7 +500,7 @@ with TemporaryDirectory() as tmp, sync_playwright() as playwright:
         tasks = api("ListTasks")["tasks"]
         # Renaming the root may trigger either the file watcher or a mount recovery.
         # Retrying must update the original task, never add another manual scan.
-        expected = {task["id"], failed}
+        expected = {task["id"], manual_failure, failed}
         assert expected <= {row["id"] for row in tasks}, tasks
         assert all(row["id"] in expected or row.get("trigger") in ("event", "recovery", "reconcile", "cron")
                    for row in tasks), tasks
