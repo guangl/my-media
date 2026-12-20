@@ -139,7 +139,8 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
                         return page.get_by_role("button", name=name, exact=True).first
 
                     def select(label, option):
-                        page.get_by_role("combobox", name=label).click()
+                        control = page.get_by_role("combobox", name=label)
+                        control.press("ArrowDown")
                         page.get_by_role("option", name=option, exact=True).click()
 
                     components = api.base + "/component-test.html?library=" + lib
@@ -150,6 +151,7 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
                     assert len(read()["versions"]) == 2
                     page.goto(components + "&versions&item=" + low)
                     button("管理版本").click()
+                    button("拆出此版本").wait_for()
                     select("可用带宽", "25 Mbps")
                     select("最高分辨率", "720p")
                     select("支持编码", "H.264")

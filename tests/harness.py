@@ -125,7 +125,8 @@ def collect_coverage(page, name):
         runs = page.evaluate(
             '() => [JSON.parse(sessionStorage.getItem("coverage") || "{}"), window.__coverage__]'
         )
-        if not all(runs):
+        # A suite that never navigated only has counters for the current page.
+        if not runs[-1]:
             raise RuntimeError("Build Web with coverage.config.mjs first")
         Path(directory, name + ".json").write_text(json.dumps(runs))
 
