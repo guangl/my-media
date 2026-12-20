@@ -302,13 +302,21 @@ with (
                 def click(label, index=0):
                     page.get_by_role("button", name=label, exact=True).nth(index).click()
 
+                assert page.locator(".mediaGrid .posterFrame img").first.evaluate("""img => {
+                    const box = img.getBoundingClientRect();
+                    return getComputedStyle(img).objectFit === "contain" && Math.abs(box.height - 1.5 * box.width) < 1;
+                }""")
+                def manage_set(label):
+                    click("管理合集")
+                    page.get_by_role("menuitem", name=label, exact=True).click()
+
                 click("电影合集")
                 page.get_by_text("已收录 2 部 · 缺失 1 部").wait_for()
                 click("合并展示系列")
                 click("展开各部影片")
                 choose(page.get_by_role("combobox", name="North 播放版本"), index=1)
                 click("下移")
-                click("按上映时间")
+                manage_set("按上映时间")
                 click("按当前顺序保存播放列表")
                 page.get_by_text("已保存播放列表", exact=False).wait_for()
                 playlist = api("Shelf", dict(action="list"))["playlists"][0]
@@ -316,11 +324,11 @@ with (
                 click("移出", 1)
                 page.get_by_text("已收录 2 部 · 缺失 0 部").wait_for()
                 page.on("dialog", lambda dialog: dialog.accept("改名") if dialog.type=="prompt" else dialog.accept())
-                click("恢复自动合集")
+                manage_set("恢复自动合集")
                 page.get_by_text("已收录 2 部 · 缺失 1 部").wait_for()
-                click("重命名")
+                manage_set("重命名")
                 page.get_by_text("改名", exact=True).wait_for()
-                click("拆分合集")
+                manage_set("拆分合集")
                 page.get_by_text("已拆分", exact=True).wait_for()
                 click("恢复自动合集")
                 page.get_by_text("航行", exact=True).wait_for()

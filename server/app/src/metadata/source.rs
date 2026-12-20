@@ -115,11 +115,7 @@ impl Source {
         .await
         .map_err(offline)?
         .data;
-        let key = if name == "tmdb" {
-            crate::services::managed_tmdb().unwrap_or(key)
-        } else {
-            key
-        };
+        let key = crate::services::managed_key(name).unwrap_or(key);
         if name == "tmdb" && key.is_empty() {
             return Err(invalid("请先保存 TMDB API Key 或读取令牌"));
         }

@@ -1,4 +1,5 @@
 use super::{number, tmdb_episode, tmdb_work, unique_match, verified};
+use crate::metadata::chinese_field;
 use crate::metadata::source::Source;
 use crate::mymedia::v1::Candidate;
 use axum::{
@@ -149,4 +150,16 @@ async fn collects_only_verified_missing_fields_and_rejects_duplicate_numbers() {
     assert!(src.resolve("", "Show", "", false).await.unwrap().is_none());
     assert!(src.supplement("42", "2", "3", &mut english).await.is_err());
     server.abort();
+}
+
+#[test]
+fn trusts_tagged_chinese_with_a_katakana_name_but_not_japanese_fallbacks() {
+    let mut fields = json!({"language":"ja"});
+    let ep = json!({"translations":{"translations":[
+        {"iso_639_1":"zh","iso_3166_1":"CN","data":{"overview":"主角遇到了ポウ。"}},
+        {"iso_639_1":"ja","data":{"name":"夏の海"}}
+    ]}});
+    tmdb_episode(&ep, &mut fields, "zh-CN");
+    assert!(chinese_field(&fields, "episodeSummary"));
+    assert!(!chinese_field(&fields, "episodeTitle"));
 }

@@ -107,19 +107,24 @@ pub async fn downloads(pool: &db::Db) -> Result<Vec<std::path::PathBuf>> {
     torrents(pool, "incomplete").await
 }
 pub(crate) async fn torrents(pool: &db::Db, filter: &str) -> Result<Vec<std::path::PathBuf>> {
-    let Some(row) = sql_query("SELECT * FROM mymedia.services WHERE provider='qbittorrent'")
-        .load::<Row>(&mut db::connection(pool).await?)
-        .await
-        .map_err(offline)?
-        .pop()
-    else {
-        return Ok(vec![]);
-    };
-    let r = ServicesRequest {
-        endpoint: row.endpoint,
-        username: row.username,
-        secret: row.secret,
-        ..Default::default()
+    let r = if let Some(mut request) = managed_request("qbittorrent") {
+        request.endpoint = validate(&request)?;
+        request
+    } else {
+        let Some(row) = sql_query("SELECT * FROM mymedia.services WHERE provider='qbittorrent'")
+            .load::<Row>(&mut db::connection(pool).await?)
+            .await
+            .map_err(offline)?
+            .pop()
+        else {
+            return Ok(vec![]);
+        };
+        ServicesRequest {
+            endpoint: row.endpoint,
+            username: row.username,
+            secret: row.secret,
+            ..Default::default()
+        }
     };
     let client = Client::builder()
         .redirect(reqwest::redirect::Policy::none())
@@ -300,11 +305,48 @@ async fn probe(r: &ServicesRequest) -> Result<String> {
     Ok(format!("接口可达（HTTP {status}）"))
 }
 
-pub(crate) fn managed_tmdb() -> Option<String> {
-    std::env::var("MYMEDIA_TMDB_API_KEY")
+fn setting(name: &str) -> Option<String> {
+    std::env::var(name)
         .ok()
         .map(|v| v.trim().to_owned())
         .filter(|v| !v.is_empty())
+}
+
+pub(crate) fn managed_key(provider: &str) -> Option<String> {
+    match provider {
+        "tmdb" => setting("MYMEDIA_TMDB_API_KEY"),
+        "bangumi" => setting("MYMEDIA_BANGUMI_TOKEN"),
+        _ => None,
+    }
+}
+
+fn managed_request(provider: &str) -> Option<ServicesRequest> {
+    let mut request = ServicesRequest {
+        provider: provider.into(),
+        ..Default::default()
+    };
+    if provider == "qbittorrent" {
+        request.endpoint = setting("MYMEDIA_QBITTORRENT_URL")?;
+        request.username = setting("MYMEDIA_QBITTORRENT_USERNAME").unwrap_or_default();
+        request.secret = std::env::var("MYMEDIA_QBITTORRENT_PASSWORD").unwrap_or_default();
+    } else {
+        request.secret = managed_key(provider)?;
+    }
+    Some(request)
+}
+
+pub(crate) fn managed_services() -> impl Iterator<Item = ServiceConfig> {
+    ["tmdb", "bangumi", "qbittorrent"]
+        .into_iter()
+        .filter_map(|provider| {
+            let request = managed_request(provider)?;
+            // An empty endpoint marks a read-only connection without exposing its credentials.
+            Some(ServiceConfig {
+                provider: request.provider,
+                has_secret: !request.secret.is_empty(),
+                ..Default::default()
+            })
+        })
 }
 
 pub async fn handle(pool: &db::Db, mut r: ServicesRequest) -> Result<ServicesResponse> {
@@ -318,13 +360,16 @@ pub async fn handle(pool: &db::Db, mut r: ServicesRequest) -> Result<ServicesRes
         if r.provider == "redis" && managed_redis().is_some() {
             return Err(invalid("Redis 由服务端环境变量管理"));
         }
-        if r.provider == "tmdb"
-            && let Some(key) = managed_tmdb()
-        {
+        let managed = managed_request(&r.provider);
+        let use_saved_secret = managed.is_none() && r.secret.is_empty();
+        if let Some(request) = managed {
             if r.action != "test" {
-                return Err(invalid("TMDB 由 MYMEDIA_TMDB_API_KEY 管理"));
+                return Err(invalid("该服务由服务端环境变量管理"));
             }
-            r.secret = key;
+            r = ServicesRequest {
+                action: r.action,
+                ..request
+            };
         }
         r.endpoint = validate(&r)?;
         let mut c = db::connection(pool).await?;
@@ -338,7 +383,7 @@ pub async fn handle(pool: &db::Db, mut r: ServicesRequest) -> Result<ServicesRes
                 result = "配置已移除".into();
             }
             "save" | "verify_save" | "test" => {
-                if r.secret.is_empty() {
+                if use_saved_secret {
                     let previous=sql_query("SELECT * FROM mymedia.services WHERE provider=$1 AND endpoint=$2 AND username=$3")
                         .bind::<Text,_>(&r.provider).bind::<Text,_>(&r.endpoint).bind::<Text,_>(&r.username).load::<Row>(&mut c).await.map_err(offline)?;
                     if let Some(row) = previous.into_iter().next() {
@@ -370,14 +415,9 @@ pub async fn handle(pool: &db::Db, mut r: ServicesRequest) -> Result<ServicesRes
     let mut c = db::connection(pool).await?;
     let mut services:Vec<_>=sql_query("SELECT provider,endpoint,username,CASE WHEN secret='' THEN '' ELSE '*' END AS secret FROM mymedia.services ORDER BY provider")
         .load::<Row>(&mut c).await.map_err(offline)?.into_iter().map(|r|ServiceConfig{provider:r.provider,endpoint:r.endpoint,username:r.username,has_secret:!r.secret.is_empty(),..Default::default()}).collect();
-    if managed_tmdb().is_some() {
-        services.retain(|v| v.provider != "tmdb");
-        // A managed key has no editable endpoint or credentials.
-        services.push(ServiceConfig {
-            provider: "tmdb".into(),
-            has_secret: true,
-            ..Default::default()
-        });
+    for service in managed_services() {
+        services.retain(|v| v.provider != service.provider);
+        services.push(service);
     }
     Ok(ServicesResponse {
         services,

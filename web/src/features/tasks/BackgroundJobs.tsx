@@ -5,7 +5,7 @@ import { useState } from "react";
 
 const names = {
   metadata: "元数据刷新",
-  subtitle: "字幕处理",
+  subtitle: "画面核查与字幕处理",
   segment: "片段分析",
   deep: "深度检查",
   file: "文件整理",
@@ -160,12 +160,13 @@ export function BackgroundJobs() {
       <div className="jobOptions">
         <Select
           label="后台类型"
+          allowDeselect={false}
           value={kind}
           data={Object.entries(names).map(([value, label]) => ({ value, label }))}
           onChange={(next) => {
             setSelected([]);
             setPages([]);
-            setKind((next ?? "") as Kind);
+            if (next) setKind(next as Kind);
           }}
         />
         {limit && (
@@ -187,7 +188,13 @@ export function BackgroundJobs() {
                 mutation.mutate({ ...limit, slots: limit.slots ? 0 : -1 });
               }}
             >
-              {limit.slots ? "暂停接单" : "恢复接单"}
+              {kind === "file"
+                ? limit.slots
+                  ? "暂停新操作"
+                  : "允许新操作"
+                : limit.slots
+                  ? "暂停接单"
+                  : "恢复接单"}
             </Button>
             {kind !== "file" && (
               <>
@@ -228,7 +235,10 @@ export function BackgroundJobs() {
           </>
         )}
       </div>
-      {kind === "file" && <p>文件整理每次只执行一项，不支持播放时限速和自动重试。</p>}
+      {kind === "file" && <p>文件整理每次只执行一项。暂停后，正在执行的操作会继续完成。</p>}
+      {kind === "deep" && (
+        <p>全片解码，检查黑屏、画面冻结、静音、音画起始时间偏差，以及封装、时间戳和解码异常。</p>
+      )}
       {kind !== "file" && !!selectable?.length && (
         <Group gap="xs">
           <Button
@@ -273,7 +283,13 @@ export function BackgroundJobs() {
       )}
       {query.isError && <p className="warn">无法刷新后台任务</p>}
       {mutation.isError && <p className="warn">更改未完成。</p>}
-      {rows?.length === 0 && <p>暂无{names[kind]}记录</p>}
+      {rows?.length === 0 && (
+        <p>
+          {kind === "file"
+            ? "暂无文件整理记录。确认执行后才会显示，预览不计入记录。"
+            : `暂无${names[kind]}记录`}
+        </p>
+      )}
       {groups.map(([key, title]) => {
         const items = rows?.filter((row) => bucket(row.status) === key);
         if (!items?.length) return null;

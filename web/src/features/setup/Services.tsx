@@ -6,6 +6,13 @@ import type { ServiceConfig } from "../../gen/mymedia/v1/system_pb";
 import { useAction } from "./useAction";
 import { message } from "./message";
 
+const environment: Record<string, string> = {
+  tmdb: "MYMEDIA_TMDB_API_KEY",
+  bangumi: "MYMEDIA_BANGUMI_TOKEN",
+  qbittorrent:
+    "MYMEDIA_QBITTORRENT_URL、MYMEDIA_QBITTORRENT_USERNAME 和 MYMEDIA_QBITTORRENT_PASSWORD",
+};
+
 const services = [
   [
     "tmdb",
@@ -64,7 +71,13 @@ export function Services() {
             <span className="serviceDescription">{description}</span>
           </span>
           <span className="serviceState">
-            {managed ? "环境变量" : !query.data ? "" : row ? "已配置" : "配置"}
+            {managed || row?.endpoint === ""
+              ? "环境变量"
+              : !query.data
+                ? ""
+                : row
+                  ? "已配置"
+                  : "配置"}
           </span>
         </summary>
         {managed ? (
@@ -181,7 +194,7 @@ function Service({
   refresh: () => void;
 }) {
   const tmdb = provider === "tmdb";
-  const managedKey = tmdb && row?.endpoint === "";
+  const managed = row?.endpoint === "";
   const [endpoint, setEndpoint] = useState(row?.endpoint ?? "");
   const [username, setUser] = useState(row?.username ?? "");
   const [secret, setSecret] = useState("");
@@ -217,7 +230,7 @@ function Service({
   return (
     <fieldset disabled={busy} onChange={() => report(undefined)}>
       <Stack>
-        {!["tmdb", "bangumi"].includes(provider) && (
+        {!managed && !["tmdb", "bangumi"].includes(provider) && (
           <TextInput
             label={provider === "redis" ? "Redis 地址" : "服务根地址"}
             placeholder={provider === "redis" ? "redis://主机:6379/0" : "http://主机:端口"}
@@ -226,7 +239,7 @@ function Service({
             onChange={(e) => setEndpoint(e.target.value)}
           />
         )}
-        {["qbittorrent", "redis"].includes(provider) && (
+        {!managed && ["qbittorrent", "redis"].includes(provider) && (
           <TextInput
             label={provider === "redis" ? "Redis 用户名（可选）" : "用户名"}
             autoComplete="off"
@@ -234,8 +247,8 @@ function Service({
             onChange={(e) => setUser(e.target.value)}
           />
         )}
-        {managedKey ? (
-          <p>由 Docker Compose 环境变量 MYMEDIA_TMDB_API_KEY 管理</p>
+        {managed ? (
+          <p>由 Docker Compose 环境变量 {environment[provider]} 管理</p>
         ) : tmdb ? (
           <TextInput
             label="访问令牌或 API Key"
@@ -243,7 +256,7 @@ function Service({
             placeholder={row?.hasSecret ? "已保存，留空沿用当前密钥" : "输入 TMDB 密钥"}
             value={secret}
             onChange={(e) => setSecret(e.target.value)}
-            description="也可通过 MYMEDIA_TMDB_API_KEY 配置"
+            description={`也可通过 ${environment[provider]} 配置`}
           />
         ) : (
           <PasswordInput
@@ -265,7 +278,7 @@ function Service({
           />
         )}
         <Group>
-          {!managedKey && (
+          {!managed && (
             <Button color="cyan" onClick={() => submit("verify_save")}>
               验证并保存
             </Button>
@@ -273,7 +286,7 @@ function Service({
           <Button variant="light" onClick={() => submit("test")}>
             测试接口
           </Button>
-          {row && !managedKey && (
+          {row && !managed && (
             <Button color="red" variant="subtle" onClick={() => submit("remove")}>
               移除配置
             </Button>

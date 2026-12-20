@@ -197,7 +197,25 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp, T
         assert manage(dict(all=True, items=[]))["queued"] == count
     (area / "Collision.mymedia.zh.srt").write_text("preserve")
     db.execute("UPDATE mymedia.subtitle_job SET status='running',lease=gen_random_uuid(),updated=now()-interval '2 minutes'")
+    # A restart must recover every expired lease even when new work is disabled.
+    slots = db.execute("SELECT slots FROM mymedia.work_limit WHERE kind='subtitle'").fetchone()[0]
+    db.execute("UPDATE mymedia.work_limit SET slots=0 WHERE kind='subtitle'")
+    active, lease = db.execute("""UPDATE mymedia.subtitle_job SET updated=now()
+        WHERE item_id=(SELECT min(item_id::text)::uuid FROM mymedia.subtitle_job)
+        RETURNING item_id,lease""").fetchone()
     with server(root, 1, **env) as api:
+        for _ in range(60):
+            if db.execute("SELECT count(*) FROM mymedia.subtitle_job WHERE status='queued'").fetchone()[0] == count - 1:
+                break
+            time.sleep(.2)
+        assert db.execute("""SELECT count(*) FROM mymedia.subtitle_job WHERE status='queued'
+            AND lease IS NULL AND started IS NULL AND stage='' AND failures=0""").fetchone() == (count - 1,)
+        assert db.execute("SELECT item_id,lease FROM mymedia.subtitle_job WHERE status='running'").fetchall() == [(active, lease)]
+        dashboard = json.load(urlopen(api.base + "/manage/background?kind=subtitle"))
+        assert sum(j["status"] == "running" for j in dashboard["recent"]) == 1
+        assert sum(j["status"] == "queued" for j in manage()["jobs"]) == count - 1
+        db.execute("UPDATE mymedia.subtitle_job SET updated=now()-interval '2 minutes' WHERE item_id=%s", (active,))
+        db.execute("UPDATE mymedia.work_limit SET slots=%s WHERE kind='subtitle'", (slots,))
         def settle():
             for _ in range(500):
                 jobs = {Path(i["path"]).stem: i for i in manage()["jobs"]}

@@ -204,6 +204,28 @@ async fn tick(pool: &db::Db) -> Result<()> {
     Ok(())
 }
 
+// Match work_claim's one-minute heartbeat window. Recovery must run even when
+// all lanes are occupied or paused. Keep the digest for interrupted sidecar writes.
+async fn recover_expired(pool: &db::Db) -> Result<()> {
+    let count = sql_query(
+        "WITH expired AS (
+            SELECT item_id FROM mymedia.subtitle_job
+            WHERE status='running' AND updated<now()-interval '1 minute'
+            ORDER BY item_id FOR UPDATE SKIP LOCKED
+        )
+        UPDATE mymedia.subtitle_job j SET status='queued',lease=NULL,started=NULL,
+            progress=0,stage='',detail='上次执行中断，等待重新处理',updated=now()
+        FROM expired WHERE j.item_id=expired.item_id",
+    )
+    .execute(&mut db::connection(pool).await?)
+    .await
+    .map_err(offline)?;
+    if count > 0 {
+        tracing::info!(count, "requeued expired subtitle jobs");
+    }
+    Ok(())
+}
+
 pub(crate) async fn worker(system: Arc<System>) {
     let mut workers = tokio::task::JoinSet::new();
     for lane in 0..4 {
@@ -240,5 +262,15 @@ pub(crate) async fn worker(system: Arc<System>) {
             }
         });
     }
+    workers.spawn(async move {
+        loop {
+            if let Ok(pool) = system.ready().await
+                && recover_expired(pool).await.is_err()
+            {
+                tracing::warn!("subtitle lease recovery unavailable");
+            }
+            sleep(Duration::from_secs(5)).await;
+        }
+    });
     while workers.join_next().await.is_some() {}
 }

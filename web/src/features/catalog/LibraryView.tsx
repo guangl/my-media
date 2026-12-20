@@ -5,9 +5,25 @@ import { Duplicates } from "./Duplicates";
 
 import { useQuery, useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronDown, LayoutGrid, List, Search, RefreshCw } from "lucide-react";
-import { CopyButton, Menu, Modal, Tabs, Button, Group, Select, TextInput } from "@mantine/core";
+import {
+  CopyButton,
+  Tooltip,
+  Menu,
+  Modal,
+  Tabs,
+  Button,
+  Group,
+  Select,
+  TextInput,
+} from "@mantine/core";
 import { useTable, functionalUpdate, type SortingState } from "@tanstack/react-table";
-import { CatalogRows, catalogFeatures, catalogImage, isPrivateMovie } from "./CatalogRows";
+import {
+  CatalogRows,
+  catalogFeatures,
+  catalogImage,
+  isPrivateMovie,
+  usesMoviePoster,
+} from "./CatalogRows";
 import { useEffect, useState, useMemo } from "react";
 import { api } from "../../api/client";
 import { localOnly } from "./options";
@@ -65,6 +81,12 @@ export function LibraryView({
   const [busy, setBusy] = useState(false);
   const client = useQueryClient();
   const [scanId, setScanId] = useState("");
+  const [scanTip, setScanTip] = useState(false);
+  useEffect(() => {
+    if (!scanTip) return;
+    const timer = window.setTimeout(() => setScanTip(false), 3000);
+    return () => window.clearTimeout(timer);
+  }, [scanTip, scanId]);
   const scan = useQuery({
     queryKey: ["catalogScan", lib.id, scanId],
     enabled: !!scanId,
@@ -84,8 +106,10 @@ export function LibraryView({
     void client.invalidateQueries({ queryKey: ["catalogFilters", lib.id] });
     if (scan.data?.status === "completed") {
       setSelection([]);
-      setNotice("");
-    } else if (scan.data?.reason) setNotice(scan.data.reason);
+    } else if (scan.data?.reason) {
+      setScanTip(false);
+      setNotice(scan.data.reason);
+    }
   }, [scan.data, scanId, lib.id, client]);
   const [sorting, setSorting] = useState<SortingState>([]);
   const sort = sorting.length ? (sorting[0].desc ? "path_desc" : "path_asc") : "";
@@ -434,25 +458,34 @@ export function LibraryView({
             <Button type="submit" variant="filled" color="cyan">
               查询
             </Button>
-            <Button
-              leftSection={<RefreshCw size={15} aria-hidden />}
-              variant="default"
-              disabled={busy}
-              onClick={async () => {
-                try {
-                  const task = await api.manageTask({
-                    action: "scan",
-                    id: lib.id,
-                  });
-                  setScanId(task.id);
-                  setNotice("扫描已提交，可在任务页查看。");
-                } catch (e) {
-                  setNotice(errorText(e));
-                }
-              }}
+            <Tooltip
+              opened={scanTip}
+              label={<span role="status">扫描已提交，可在任务页查看。</span>}
+              withArrow
+              position="top"
             >
-              重新扫描
-            </Button>
+              <Button
+                leftSection={<RefreshCw size={15} aria-hidden />}
+                variant="default"
+                disabled={busy}
+                onClick={async () => {
+                  try {
+                    const task = await api.manageTask({
+                      action: "scan",
+                      id: lib.id,
+                    });
+                    setScanId(task.id);
+                    setNotice("");
+                    setScanTip(true);
+                  } catch (e) {
+                    setScanTip(false);
+                    setNotice(errorText(e));
+                  }
+                }}
+              >
+                重新扫描
+              </Button>
+            </Tooltip>
             {!grouped && (
               <Select
                 aria-label="排序方式"
@@ -590,7 +623,10 @@ export function LibraryView({
                     <Tabs.Panel value="overview" className="mediaOverview">
                       {single && (
                         <div className="mediaSummary">
-                          <div className="mediaHero">
+                          <div
+                            className="mediaHero"
+                            data-poster={usesMoviePoster(item, lib.kind) || undefined}
+                          >
                             <img
                               className="still"
                               data-jacket={isPrivateMovie(item) || undefined}
@@ -765,7 +801,9 @@ export function LibraryView({
           data.isPending ? (
             <div
               role="status"
-              className={grouped && grid ? "loadTiles workGrid" : "loadTiles"}
+              className={
+                (grouped || lib.kind === "movie") && grid ? "loadTiles workGrid" : "loadTiles"
+              }
               aria-label="正在读取"
             >
               {[1, 2, 3, 4].map((k) => (

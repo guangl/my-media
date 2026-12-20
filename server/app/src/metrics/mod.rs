@@ -336,6 +336,14 @@ pub(crate) async fn summary(c: &mut db::Conn) -> db::Result<Value> {
         })
         .await
         .map_err(db::offline)??;
+    if let Some(providers) = report["providers"].as_array_mut() {
+        for service in crate::services::managed_services() {
+            let name = Value::String(service.provider);
+            if !providers.contains(&name) {
+                providers.push(name);
+            }
+        }
+    }
     report["runtime"] = runtime().await;
     report["release"] = crate::updates::report();
     Ok(report)

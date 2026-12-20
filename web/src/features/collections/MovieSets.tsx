@@ -1,4 +1,15 @@
-import { Button, Card, Drawer, Group, Select, Stack, Text, TextInput } from "@mantine/core";
+import {
+  ActionIcon,
+  Button,
+  Menu,
+  Drawer,
+  Group,
+  Select,
+  Stack,
+  Text,
+  TextInput,
+} from "@mantine/core";
+import { ArrowDown, ArrowUp, Film as FilmIcon, ListMusic, MoreHorizontal, X } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { api } from "../../api/client";
@@ -26,11 +37,25 @@ type Collection = {
 };
 type Report = { revision: number; collapsed: boolean; groups: Collection[] };
 
-function artwork(src: string, width: number) {
+function artwork(src: string) {
   return (
-    src.startsWith("https://image.tmdb.org/") && (
-      <img src={src} alt="" width={width} loading="lazy" referrerPolicy="no-referrer" />
-    )
+    <span className="setPoster">
+      <FilmIcon size={20} aria-hidden />
+      {src.startsWith("https://image.tmdb.org/") && (
+        <img
+          src={src}
+          alt=""
+          loading="lazy"
+          referrerPolicy="no-referrer"
+          onError={(e) => {
+            e.currentTarget.hidden = true;
+          }}
+          onLoad={(e) => {
+            e.currentTarget.hidden = false;
+          }}
+        />
+      )}
+    </span>
   );
 }
 
@@ -124,31 +149,37 @@ export function MovieSets({ library, selection }: { library: string; selection: 
           {message && <Text role="status">{message}</Text>}
           {report && (
             <>
-              <Group align="end">
-                <TextInput
-                  label="新合集名称"
-                  maxLength={120}
-                  value={title}
-                  onChange={(e) => setTitle(e.currentTarget.value)}
-                />
+              <Group justify="space-between" gap="xs">
+                <Text size="sm" c="dimmed">
+                  {items.length
+                    ? `已选择 ${items.length} 部影片`
+                    : "在片库勾选影片后，可创建合集或加入现有合集。"}
+                </Text>
                 <Button
-                  disabled={busy || !title.trim() || !items.length}
-                  onClick={() => change("create", { title, items })}
-                >
-                  用所选影片创建 ({items.length})
-                </Button>
-                <Button
-                  variant="light"
+                  variant="subtle"
+                  size="compact-sm"
                   disabled={busy}
                   onClick={() => change("display", { collapsed: !report.collapsed })}
                 >
                   {report.collapsed ? "展开各部影片" : "合并展示系列"}
                 </Button>
               </Group>
-              {!items.length && (
-                <Text size="sm" c="dimmed">
-                  在片库勾选影片后，可创建合集或加入现有合集。
-                </Text>
+              {!!items.length && (
+                <Group align="end" gap="xs">
+                  <TextInput
+                    style={{ flex: "1 1 150px" }}
+                    label="新合集名称"
+                    maxLength={120}
+                    value={title}
+                    onChange={(e) => setTitle(e.currentTarget.value)}
+                  />
+                  <Button
+                    disabled={busy || !title.trim()}
+                    onClick={() => change("create", { title, items })}
+                  >
+                    用所选影片创建 ({items.length})
+                  </Button>
+                </Group>
               )}
               {!report.groups.length && <Text>暂无电影合集</Text>}
               {report.groups.map((g) => {
@@ -159,149 +190,182 @@ export function MovieSets({ library, selection }: { library: string; selection: 
                   order.splice(index + step, 0, ...order.splice(index, 1));
                   return change("order", { id, keys: order });
                 }
-                return (
-                  <Card key={id} withBorder>
-                    <Group>
-                      {!g.hidden && artwork(g.poster, 70)}
+                if (g.hidden)
+                  return (
+                    <Group key={id} className="movieSet" justify="space-between" p="md">
                       <div>
-                        <Text fw={600}>{g.title}</Text>
-                        <Text size="sm">
-                          {g.hidden
-                            ? "已拆分"
-                            : "已收录 " + g.owned + " 部 · 缺失 " + g.missing + " 部"}
+                        <strong>{g.title}</strong>
+                        <Text size="sm" c="dimmed">
+                          已拆分
                         </Text>
                       </div>
                       {id.startsWith("tmdb:") && (
                         <Button
+                          variant="light"
                           disabled={busy}
-                          variant="subtle"
-                          onClick={() => {
-                            if (g.hidden || window.confirm("恢复自动合集并清除手动调整？"))
-                              void change("reset", { id });
-                          }}
+                          onClick={() => change("reset", { id })}
                         >
                           恢复自动合集
                         </Button>
                       )}
                     </Group>
-                    {!g.hidden && (
-                      <details key={String(report.collapsed)} open={!report.collapsed}>
-                        <summary>影片与排序</summary>
-                        <Stack mt="sm">
-                          <Group>
-                            {artwork(g.backdrop, 160)}
-                            <Text size="sm">{g.summary}</Text>
-                          </Group>
-                          <Group gap="xs">
-                            <Button
-                              disabled={busy || !items.length}
-                              onClick={() => change("add", { id, items })}
-                            >
-                              加入所选影片
-                            </Button>
-                            <Button
-                              variant="default"
-                              disabled={busy}
+                  );
+                return (
+                  <details
+                    className="movieSet"
+                    key={id + report.collapsed}
+                    open={!report.collapsed}
+                  >
+                    <summary>
+                      {artwork(g.poster || g.items[0]?.poster || "")}
+                      <span>
+                        <strong>{g.title}</strong>
+                        <small>
+                          已收录 {g.owned} 部 · 缺失 {g.missing} 部
+                        </small>
+                      </span>
+                    </summary>
+                    {g.summary && <p className="setSummary">{g.summary}</p>}
+                    <div className="setTools">
+                      <strong>影片与排序</strong>
+                      {!!items.length && (
+                        <Button
+                          size="compact-sm"
+                          variant="light"
+                          disabled={busy}
+                          onClick={() => change("add", { id, items })}
+                        >
+                          加入所选影片
+                        </Button>
+                      )}
+                      <Menu position="bottom-end" shadow="md">
+                        <Menu.Target>
+                          <ActionIcon
+                            variant="subtle"
+                            size="lg"
+                            aria-label="管理合集"
+                            disabled={busy}
+                          >
+                            <MoreHorizontal size={20} />
+                          </ActionIcon>
+                        </Menu.Target>
+                        <Menu.Dropdown>
+                          <Menu.Item
+                            onClick={() => {
+                              const name = window.prompt("合集名称", g.title);
+                              if (name?.trim()) void change("rename", { id, title: name });
+                            }}
+                          >
+                            重命名
+                          </Menu.Item>
+                          <Menu.Item
+                            disabled={!g.custom}
+                            onClick={() => change("order", { id, keys: [] })}
+                          >
+                            按上映时间
+                          </Menu.Item>
+                          {id.startsWith("tmdb:") && (
+                            <Menu.Item
                               onClick={() => {
-                                const name = window.prompt("合集名称", g.title);
-                                if (name?.trim()) void change("rename", { id, title: name });
+                                if (window.confirm("恢复自动合集并清除手动调整？"))
+                                  void change("reset", { id });
                               }}
                             >
-                              重命名
-                            </Button>
-                            <Button
-                              variant="default"
-                              disabled={busy || !g.custom}
-                              onClick={() => change("order", { id, keys: [] })}
-                            >
-                              按上映时间
-                            </Button>
-                            <Button
-                              variant="subtle"
-                              color="red"
-                              disabled={busy}
-                              onClick={() => {
-                                if (window.confirm("拆分合集？影片、进度和已有播放列表都会保留。"))
-                                  void change("split", { id });
-                              }}
-                            >
-                              拆分合集
-                            </Button>
-                          </Group>
-                          {g.items.map((f, i) => {
-                            const version = selected(f);
-                            return (
-                              <Group key={f.key} wrap="nowrap">
-                                {artwork(f.poster, 44)}
-                                <div style={{ flex: 1, minWidth: 0 }}>
-                                  <Text fw={500}>{f.title}</Text>
-                                  <Text size="sm" c="dimmed">
-                                    {f.date || "上映日期未知"} ·{" "}
-                                    {f.versions.length
-                                      ? version
-                                        ? f.versions.length + " 个版本"
-                                        : "暂不可播放"
+                              恢复自动合集
+                            </Menu.Item>
+                          )}
+                          <Menu.Divider />
+                          <Menu.Item
+                            color="red"
+                            onClick={() => {
+                              if (window.confirm("拆分合集？影片、进度和已有播放列表都会保留。"))
+                                void change("split", { id });
+                            }}
+                          >
+                            拆分合集
+                          </Menu.Item>
+                        </Menu.Dropdown>
+                      </Menu>
+                    </div>
+                    <ol className="setFilms">
+                      {g.items.map((f, i) => {
+                        const version = selected(f);
+                        return (
+                          <li key={f.key}>
+                            {artwork(f.poster)}
+                            <div className="setFilmInfo">
+                              <strong>{f.title}</strong>
+                              <small>
+                                {f.date || "上映日期未知"}
+                                <span data-available={!!version}>
+                                  {version
+                                    ? f.versions.length + " 个版本"
+                                    : f.versions.length
+                                      ? "暂不可播放"
                                       : f.future
                                         ? "未上映"
                                         : f.date
                                           ? "缺失"
-                                          : "上映日期未知"}
-                                  </Text>
-                                  {version && f.versions.length > 1 && (
-                                    <Select
-                                      aria-label={f.title + " 播放版本"}
-                                      value={version.id}
-                                      data={f.versions.map((v) => ({
-                                        value: v.id,
-                                        label: v.path,
-                                        disabled: !v.playable,
-                                      }))}
-                                      onChange={(next) =>
-                                        choose({ ...choices, [f.key]: next ?? "" })
-                                      }
-                                    />
-                                  )}
-                                </div>
-                                <Group gap={2}>
-                                  <Button
-                                    size="xs"
-                                    variant="subtle"
-                                    disabled={busy || i === 0}
-                                    onClick={() => move(i, -1)}
-                                  >
-                                    上移
-                                  </Button>
-                                  <Button
-                                    size="xs"
-                                    variant="subtle"
-                                    disabled={busy || i === keys.length - 1}
-                                    onClick={() => move(i, 1)}
-                                  >
-                                    下移
-                                  </Button>
-                                  <Button
-                                    size="xs"
-                                    variant="subtle"
-                                    color="red"
-                                    disabled={busy}
-                                    onClick={() => change("remove", { id, key: f.key })}
-                                  >
-                                    移出
-                                  </Button>
-                                </Group>
-                              </Group>
-                            );
-                          })}
-                          <Button
-                            disabled={busy || !g.items.some(selected)}
-                            onClick={() => save(g)}
-                          >
-                            按当前顺序保存播放列表
-                          </Button>
-                        </Stack>
-                      </details>
-                    )}
-                  </Card>
+                                          : "待定"}
+                                </span>
+                              </small>
+                              {version && f.versions.length > 1 && (
+                                <Select
+                                  aria-label={f.title + " 播放版本"}
+                                  value={version.id}
+                                  data={f.versions.map((v) => ({
+                                    value: v.id,
+                                    label: v.path,
+                                    disabled: !v.playable,
+                                  }))}
+                                  onChange={(next) => choose({ ...choices, [f.key]: next ?? "" })}
+                                />
+                              )}
+                            </div>
+                            <div className="setActions">
+                              <ActionIcon
+                                variant="subtle"
+                                aria-label="上移"
+                                title="上移"
+                                disabled={busy || i === 0}
+                                onClick={() => move(i, -1)}
+                              >
+                                <ArrowUp size={16} />
+                              </ActionIcon>
+                              <ActionIcon
+                                variant="subtle"
+                                aria-label="下移"
+                                title="下移"
+                                disabled={busy || i === keys.length - 1}
+                                onClick={() => move(i, 1)}
+                              >
+                                <ArrowDown size={16} />
+                              </ActionIcon>
+                              <ActionIcon
+                                variant="subtle"
+                                aria-label="移出"
+                                title="移出"
+                                disabled={busy}
+                                onClick={() => change("remove", { id, key: f.key })}
+                              >
+                                <X size={16} />
+                              </ActionIcon>
+                            </div>
+                          </li>
+                        );
+                      })}
+                    </ol>
+                    <Group justify="flex-end" p="sm">
+                      <Button
+                        variant="light"
+                        leftSection={<ListMusic size={16} />}
+                        disabled={busy || !g.items.some(selected)}
+                        onClick={() => save(g)}
+                      >
+                        按当前顺序保存播放列表
+                      </Button>
+                    </Group>
+                  </details>
                 );
               })}
             </>

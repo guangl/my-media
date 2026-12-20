@@ -181,7 +181,7 @@ MYMEDIA_MEDIA_ROOT="$(cd deploy/media && pwd -P)" cargo run --locked --manifest-
 
 ## 自动入库与纠错
 
-1. 在“设置”的“外部服务”可保存 TMDB API Key 或读取令牌。Web 新建视频库自动按字段补全资料。片名、年份可能发送给 TMDB、Bangumi 或 TVmaze。公开资料可免凭据查询，电影未配置 TMDB 时保留本地识别。
+1. 在“设置”的“外部服务”可保存 TMDB API Key 或读取令牌。Web 新建视频库自动按字段补全资料。自动匹配时，媒体库内的目录或文件名可用 `[tmdbid=810693]` 指定 TMDB 编号。路径中有多个不同编号时忽略这些标记。中文库优先采用匹配来源中的中文片名、简介、分集标题和分集简介，各字段独立回退，保留手动锁定的内容。片名、年份可能发送给 TMDB、Bangumi 或 TVmaze。公开资料可免凭据查询，电影未配置 TMDB 时保留本地识别。
 2. 在“概览”点击媒体库封面，或打开 /catalog。展开“实时监听与扫描规则”，预览纳入与排除结果后再保存。规则按库生效，每行一项。最小时长和大小默认不限。
 3. 在网格和列表间切换，按片名、文件路径、来源 ID 或状态筛选。点击条目可搜索候选、填写来源 ID、调整季集编号或编辑资料。勾选多个文件后用“编辑所选”统一纠正。单条可重刮本集、本季或整部，手改字段自动锁定。
 4. 在“待核实缺失”中核对挂载和排除规则，恢复文件后重新扫描。确认缺失只隐藏记录，源视频始终保留。
@@ -204,6 +204,10 @@ MYMEDIA_MEDIA_ROOT="$(cd deploy/media && pwd -P)" cargo run --locked --manifest-
 | MYMEDIA_DATA_DIR | 默认 data，保存 database.conf、cache、metadata、images |
 | MYMEDIA_CACHE_DIR | 默认数据目录下的 cache。只清理其 mymedia-derived 子目录下的普通文件。容器内需使用独立可写路径 |
 | MYMEDIA_TMDB_API_KEY | TMDB API Key 或读取令牌。非空时由容器管理，优先于网页配置。留空并重建容器可恢复原配置。 |
+| MYMEDIA_BANGUMI_TOKEN | Bangumi 个人访问令牌。非空时优先于网页配置。公开资料无需令牌。 |
+| MYMEDIA_QBITTORRENT_URL | qBittorrent Web UI 根地址。非空时下载保护只使用环境变量中的地址和凭据，不沿用网页密码。 |
+| MYMEDIA_QBITTORRENT_USERNAME | qBittorrent 用户名。允许免登录访问时，用户名和密码均留空。 |
+| MYMEDIA_QBITTORRENT_PASSWORD | qBittorrent 登录密码。清空根地址并重建容器可恢复网页配置。 |
 | MYMEDIA_REDIS_URL | 默认关闭。仅供手动探测带 30 秒过期时间的专用键，不参与调度或片库读写 |
 | MYMEDIA_DATABASE_URL | 可选 PostgreSQL 连接串，优先于 database.conf。建议使用专用数据库和角色 |
 | MYMEDIA_SCAN_TIMEOUT_SECONDS | 每次扫描尝试的总时限，默认 3600 秒，范围 1–86400 秒 |

@@ -1,4 +1,4 @@
-use super::{combine, merge, refresh_days, thumbnail::original_url};
+use super::{combine, merge, refresh_days, thumbnail::original_url, tmdb_hint};
 use chrono::NaiveDate;
 use serde_json::json;
 
@@ -18,6 +18,7 @@ fn refresh_schedule_and_locks() {
         &json!({"summary":"","title":"新值","rating":8.9}),
         &["title".into()],
         true,
+        "zh-CN",
     );
     assert_eq!(f["title"], "自定");
     assert_eq!(f["summary"], "简介");
@@ -30,7 +31,9 @@ fn combines_independent_fields_only_for_consistent_works() {
     assert!(combine(
         &mut fields,
         &json!({"title":"其他","voices":"配音","summary":"简介"}),
-        "bangumi"
+        "bangumi",
+        "zh-CN",
+        false
     ));
     assert_eq!(fields["title"], "标题");
     assert_eq!(fields["voices"], "配音");
@@ -38,12 +41,16 @@ fn combines_independent_fields_only_for_consistent_works() {
     assert!(!combine(
         &mut fields,
         &json!({"imdb":"tt2","poster":"错误"}),
-        "tvmaze"
+        "tvmaze",
+        "zh-CN",
+        false
     ));
     assert!(!combine(
         &mut fields,
         &json!({"date":"2026-03-01","poster":"错误"}),
-        "tmdb"
+        "tmdb",
+        "zh-CN",
+        false
     ));
     assert!(fields.get("poster").is_none());
 }
@@ -54,7 +61,9 @@ fn conflicting_episode_dates_do_not_mix_synopses() {
     assert!(combine(
         &mut fields,
         &json!({"episodeAirDate":"2021-01-01","episodeSummary":"错误","actors":"演员"}),
-        "tvmaze"
+        "tvmaze",
+        "zh-CN",
+        false
     ));
     assert_eq!(fields["episodeAirDate"], "2020-01-01");
     assert!(fields.get("episodeSummary").is_none());
@@ -87,4 +96,58 @@ fn prefers_original_poster_urls_on_known_hosts_only() {
     ] {
         assert!(original_url(bad).is_none());
     }
+}
+
+#[test]
+fn chinese_episode_text_beats_original_only_for_verified_broadcast_offsets() {
+    let primary = json!({"original":"同じ作品","date":"2022-10-15","episodeAirDate":"2022-10-22",
+        "episodeTitle":"文化节","episodeSummary":"千代さんが三徹して"});
+    let mut other = json!({"original":"同じ作品","date":"2022-10-16","episodeAirDate":"2022-10-23",
+        "episodeTitle":"文化祭","episodeSummary":"・千代熬了三个通宵","still":"wrong"});
+    let mut combined = primary.clone();
+    assert!(combine(&mut combined, &other, "tmdb", "zh-CN", true));
+    assert_eq!(combined["episodeSummary"], other["episodeSummary"]);
+    assert_eq!(combined["episodeTitle"], primary["episodeTitle"]);
+    assert!(combined.get("still").is_none());
+    let mut stored = primary.clone();
+    merge(
+        &mut stored,
+        &combined,
+        &["episodeSummary".into()],
+        false,
+        "zh-CN",
+    );
+    assert_eq!(stored, primary);
+    merge(&mut stored, &combined, &[], false, "zh-CN");
+    assert_eq!(stored, combined);
+    merge(&mut stored, &primary, &[], true, "zh-CN");
+    assert_eq!(stored, combined);
+    for (lang, shift) in [("ja-JP", true), ("zh-CN", false)] {
+        let mut fields = primary.clone();
+        combine(&mut fields, &other, "tmdb", lang, shift);
+        assert_eq!(fields, primary);
+    }
+    other["original"] = json!("別の作品");
+    let mut fields = primary.clone();
+    combine(&mut fields, &other, "tmdb", "zh-CN", true);
+    assert_eq!(fields, primary);
+    other["episodeAirDate"] = primary["episodeAirDate"].clone();
+    combine(&mut fields, &other, "tmdb", "zh-CN", false);
+    assert_eq!(fields["episodeSummary"], other["episodeSummary"]);
+}
+
+#[test]
+fn only_use_unambiguous_tmdb_tags_below_library_root() {
+    assert_eq!(
+        tmdb_hint("/tv/Show [tmdbid=93256]/Season 1/E01.mkv", "/tv"),
+        Some("93256")
+    );
+    assert_eq!(
+        tmdb_hint("/movies/[TMDBID=42]/a [tmdbid=42].mp4", "/movies"),
+        Some("42")
+    );
+    assert_eq!(tmdb_hint("/tv/[tmdbid=1]/[tmdbid=2]", "/tv"), None);
+    assert_eq!(tmdb_hint("/tv/[tmdbid=0]", "/tv"), None);
+    assert_eq!(tmdb_hint("/tv/[tmdbid=1]/a", "/tv/[tmdbid=1]"), None);
+    assert_eq!(tmdb_hint("/tv2/[tmdbid=1]", "/tv"), None);
 }

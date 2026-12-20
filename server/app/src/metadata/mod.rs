@@ -30,6 +30,30 @@ fn string(v: &Value) -> String {
     }
 }
 
+// Bangumi descriptions and TMDB fallback text can be untagged. Only promote
+// Han text without kana or Hangul when the library requests Chinese.
+fn chinese_text(value: &str) -> bool {
+    let mut han = false;
+    for c in value.chars() {
+        match c {
+            'ぁ'..='ゖ' | 'ァ'..='ヺ' | 'ｦ'..='ﾟ' | '가'..='힣' => return false,
+            '㐀'..='鿿' => han = true,
+            _ => {}
+        }
+    }
+    han
+}
+
+// The translation marker is internal to a collection pass, never a catalog field.
+fn chinese_field(fields: &Value, key: &str) -> bool {
+    fields["_zh"][key] == true || chinese_text(&string(&fields[key]))
+}
+
+fn localized_field(language: &str, key: &str) -> bool {
+    (language == "zh" || language.starts_with("zh-"))
+        && matches!(key, "title" | "summary" | "episodeTitle" | "episodeSummary")
+}
+
 fn kind(category: &str, season: &str, requested: &str) -> String {
     if matches!(requested, "movie" | "tv") {
         return requested.into();

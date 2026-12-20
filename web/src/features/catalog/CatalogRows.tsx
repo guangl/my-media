@@ -1,4 +1,4 @@
-import { info } from "./Works";
+import { info, Poster } from "./Works";
 import { Checkbox } from "@mantine/core";
 import {
   tableFeatures,
@@ -20,6 +20,10 @@ export const catalogFeatures = tableFeatures({
 });
 export function isPrivateMovie(item: CatalogItem) {
   return item.provider === "av" || item.path.startsWith("/media/.private-video/");
+}
+
+export function usesMoviePoster(item: CatalogItem, kind: string) {
+  return kind === "movie" && !item.episode && !isPrivateMovie(item);
 }
 
 export function catalogImage(item: CatalogItem, kind: string) {
@@ -95,7 +99,9 @@ export function CatalogRows({
           checked={row.getIsSelected()}
           onChange={row.getToggleSelectedHandler()}
         />
-        {privateMovie && picture.src.startsWith("/art/") ? (
+        {grid && usesMoviePoster(i, kind) ? (
+          <Poster {...picture} />
+        ) : privateMovie && picture.src.startsWith("/art/") ? (
           <div className="thumb episodeTile">{number || "暂无封面"}</div>
         ) : episode && picture.src.startsWith("/art/") ? (
           <div className="thumb episodeTile">{episode}</div>
@@ -132,7 +138,15 @@ export function CatalogRows({
   if (grid)
     return (
       <>
-        <div className="mediaGrid">{rows.map((row) => render(row))}</div>
+        <div
+          className={
+            kind === "movie" && !rows.some((row) => isPrivateMovie(row.original))
+              ? "mediaGrid workGrid"
+              : "mediaGrid"
+          }
+        >
+          {rows.map((row) => render(row))}
+        </div>
         {more}
       </>
     );

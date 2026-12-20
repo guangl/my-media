@@ -1,4 +1,4 @@
-use super::{Data, Source, kind, string};
+use super::{Data, Source, chinese_field, chinese_text, kind, localized_field, string};
 use crate::db::{Result, offline};
 use crate::{System, catalog, db, library, playback, scanner};
 use chrono::{NaiveDate, Utc};
@@ -7,8 +7,10 @@ use diesel::OptionalExtension;
 use diesel::sql_query;
 use diesel::sql_types::{BigInt, Bool, Integer, Text};
 use diesel_async::RunQueryDsl;
+use regex::Regex;
 use serde_json::{Value, json};
-use std::sync::Arc;
+use std::path::Path;
+use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 use thumbnail::frame;
 use tokio::sync::watch;
@@ -34,7 +36,7 @@ fn refresh_days(fields: &Value, custom: i32, today: NaiveDate) -> i32 {
     }
 }
 
-fn merge(old: &mut Value, new: &Value, locks: &[String], force: bool) {
+fn merge(old: &mut Value, new: &Value, locks: &[String], force: bool, language: &str) {
     if let Some(rows) = new["_credits"].as_array().filter(|rows| !rows.is_empty()) {
         old["_credits"] = json!(rows);
     }
@@ -47,8 +49,14 @@ fn merge(old: &mut Value, new: &Value, locks: &[String], force: bool) {
         if v.is_empty() || locks.iter().any(|s| s == key) {
             continue;
         }
+        let previous = string(&old[key]);
+        let localized = localized_field(language, key);
+        if localized && chinese_text(&previous) && !chinese_field(new, key) {
+            continue;
+        }
         if force
-            || string(&old[key]).is_empty()
+            || previous.is_empty()
+            || (localized && !chinese_text(&previous) && chinese_field(new, key))
             || matches!(
                 *key,
                 "rating"
@@ -91,7 +99,26 @@ struct Job {
     thumbnail: String,
 }
 
-fn combine(fields: &mut Value, other: &Value, provider: &str) -> bool {
+// Late-night anime may be indexed by broadcast day or calendar day. Only
+// accept that offset for text when both premieres have the same offset.
+fn shifted_episode(fields: &Value, other: &Value) -> bool {
+    let delta = |key: &str| {
+        let date = |v: &Value| NaiveDate::parse_from_str(&string(&v[key]), "%Y-%m-%d").ok();
+        Some((date(fields)? - date(other)?).num_days())
+    };
+    !string(&fields["original"]).is_empty()
+        && fields["original"] == other["original"]
+        && matches!(delta("date"), Some(-1 | 1))
+        && delta("date") == delta("episodeAirDate")
+}
+
+fn combine(
+    fields: &mut Value,
+    other: &Value,
+    provider: &str,
+    language: &str,
+    allow_shift: bool,
+) -> bool {
     for key in ["imdb", "date"] {
         let a = string(&fields[key]);
         let b = string(&other[key]);
@@ -112,8 +139,14 @@ fn combine(fields: &mut Value, other: &Value, provider: &str) -> bool {
         let title = string(&fields["episodeTitle"]);
         !title.is_empty() && title == string(&other["episodeTitle"])
     };
+    let shifted = !same_episode && allow_shift && shifted_episode(fields, other);
     for &key in catalog::FIELDS {
+        let candidate = string(&other[key]);
+        let promote = localized_field(language, key)
+            && chinese_field(other, key)
+            && !chinese_field(fields, key);
         if !same_episode
+            && !(shifted && promote)
             && matches!(
                 key,
                 "episodeTitle" | "episodeAirDate" | "episodeSummary" | "still"
@@ -133,11 +166,24 @@ fn combine(fields: &mut Value, other: &Value, provider: &str) -> bool {
             ),
             _ => false,
         };
-        if !string(&other[key]).is_empty() && (preferred || string(&fields[key]).is_empty()) {
+        if !candidate.is_empty() && (preferred || promote || string(&fields[key]).is_empty()) {
             fields[key] = other[key].clone();
+            if other["_zh"][key] == true {
+                fields["_zh"][key] = json!(true);
+            }
         }
     }
     true
+}
+
+fn tmdb_hint<'a>(path: &'a str, root: &str) -> Option<&'a str> {
+    static TAG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\[tmdbid=([0-9]+)\]").unwrap());
+    let relative = Path::new(path).strip_prefix(root).ok()?.to_str()?;
+    let mut ids = TAG
+        .captures_iter(relative)
+        .map(|m| m.get(1).unwrap().as_str());
+    let first = ids.next()?;
+    (super::valid_id("tmdb", first) && ids.all(|id| id == first)).then_some(first)
 }
 
 async fn collect(
@@ -175,6 +221,8 @@ async fn collect(
         let mapped = string(&job.fields["bangumiId"]);
         let existing = if name == job.provider {
             &job.external_id
+        } else if name == "tmdb" && string(&job.fields["groupId"]).is_empty() {
+            tmdb_hint(&job.path, &job.root).unwrap_or("")
         } else if name == "bangumi" {
             &mapped
         } else {
@@ -185,9 +233,16 @@ async fn collect(
                 if name == "bangumi" {
                     data["bangumiId"] = json!(id);
                 }
-                if let Some((_, _, fields)) = &mut result {
+                if let Some((primary, _, fields)) = &mut result {
                     let previous = string(&fields["poster"]);
-                    if combine(fields, &data, name) {
+                    let allow_shift = job.kind == "anime"
+                        && job.season == "1"
+                        && string(&job.fields["groupId"]).is_empty()
+                        && matches!(
+                            (primary.as_str(), name),
+                            ("bangumi", "tmdb") | ("tmdb", "bangumi")
+                        );
+                    if combine(fields, &data, name, &job.language, allow_shift) {
                         covers.extend([previous, string(&data["poster"])]);
                     }
                 } else {
@@ -198,7 +253,7 @@ async fn collect(
             Err(e)
                 if e.code == ErrorCode::InvalidArgument
                     && name == "tmdb"
-                    && existing.is_empty() =>
+                    && job.provider != "tmdb" =>
             {
                 if !tv && job.kind != "anime" && string(&job.fields["bangumiId"]).is_empty() {
                     return Ok(Some(("auto".into(), String::new(), json!({}))));
@@ -352,7 +407,7 @@ async fn refresh(pool: &db::Db) -> Result<bool> {
                     j.fields["_automatic"] = json!(true);
                 }
                 covers.push(string(&new["poster"]));
-                merge(&mut j.fields, &new, &j.locked, j.force_refresh);
+                merge(&mut j.fields, &new, &j.locked, j.force_refresh, &j.language);
                 if j.provider == "av"
                     && !j.locked.iter().any(|f| f == "poster")
                     && crate::poster::is_poster(&string(&new["poster"]))

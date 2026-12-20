@@ -6,6 +6,7 @@ import subprocess
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Thread
+from urllib.parse import parse_qs
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -24,6 +25,16 @@ class NotificationFixture(BaseHTTPRequestHandler):
 
 
 class DownloadFixture(BaseHTTPRequestHandler):
+    def do_POST(self):
+        assert self.path == "/api/v2/auth/login"
+        fields = parse_qs(self.rfile.read(int(self.headers["Content-Length"])).decode())
+        assert fields == {"username": ["fixture-user"], "password": [" fixture-password "]}
+        self.server.logged_in = True
+        self.send_response(200)
+        self.send_header("Content-Length", "3")
+        self.end_headers()
+        self.wfile.write(b"Ok.")
+
     def do_GET(self):
         assert self.path == "/api/v2/torrents/info?filter=incomplete"
         self.send_response(200)
@@ -341,15 +352,29 @@ with TemporaryDirectory() as tmp, sync_playwright() as playwright:
             review.screenshot(path=dest)
         page.get_by_role("link",name="媒体库",exact=True).click()
         page.get_by_text("扫描计划").click()
+        page.get_by_text("每周",exact=True).click()
+        page.get_by_role("combobox",name="星期",exact=True).wait_for()
+        assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
         page.get_by_text("每天",exact=True).click()
         page.get_by_label("北京时间").fill("03:00")
-        page.get_by_label("定时任务仅在没有其他扫描时启动").click()
+        page.get_by_label("仅在没有其他扫描任务时启动").click()
         page.get_by_text("保存计划", exact=True).click()
         page.get_by_text("扫描计划已保存").wait_for()
         assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
         page.goto(api.base + "/tasks?status=completed")
-        page.get_by_text("暂无字幕处理记录").wait_for()
+        page.get_by_text("暂无画面核查与字幕处理记录").wait_for()
+        kind = page.get_by_role("combobox", name="后台类型")
+        assert kind.input_value() == "画面核查与字幕处理"
+        choose(kind, "file")
+        page.get_by_text("暂无文件整理记录", exact=False).wait_for()
+        page.get_by_text("暂停新操作").click()
+        page.get_by_text("允许新操作").wait_for()
+        with psycopg.connect(url) as check_db:
+            assert not check_db.execute("SELECT mymedia.work_ready('file')").fetchone()[0]
+        page.get_by_text("允许新操作").click()
+        page.get_by_text("暂停新操作").wait_for()
         choose(page.get_by_role("combobox", name="后台类型"), "deep")
+        page.get_by_text("全片解码", exact=False).wait_for()
         for label, value in [("播放期间", "slow"), ("失败重试", "1"), ("重试间隔","30")]:
             with page.expect_response(lambda r: r.url.endswith("/manage/background") and r.request.method=="POST") as updated:
                 choose(page.get_by_role("combobox", name=label, exact=True), value)
@@ -507,6 +532,8 @@ with TemporaryDirectory() as tmp, sync_playwright() as playwright:
         with page.expect_response("**/mymedia.v1.SystemService/ManageTask") as submitted:
             page.get_by_role("button", name="重新扫描").click()
         assert submitted.value.ok
+        page.get_by_role("tooltip").get_by_text("扫描已提交，可在任务页查看。").wait_for()
+        assert not page.locator(".results .warn").filter(has_text="扫描已提交").count()
         wait_for(api, "completed")
         page.get_by_text("扫描已提交，可在任务页查看。").wait_for(state="hidden")
         assert library in page.url
@@ -540,14 +567,47 @@ with TemporaryDirectory() as tmp, sync_playwright() as playwright:
             "Browser OK: settings, permissions, schedules, stream sharing, filters, mobile width"
         )
 
-    with server(root, 2, MYMEDIA_TMDB_API_KEY="  fixture-managed  ") as api:
-        services = api("Services", {"action":"list"})["services"]
-        entries = [s for s in services if s["provider"] == "tmdb"]
-        assert len(entries) == 1 and entries[0]["hasSecret"] and not entries[0].get("endpoint")
-        assert "fixture-managed" not in str(services)
-        for action in ("remove","save","verify_save"):
-            api("Services", dict(action=action,provider="tmdb",secret="override"),400)
-    with server(root, 3, MYMEDIA_TMDB_API_KEY=" ") as api:
+        api("Services", dict(action="save", provider="bangumi", secret="saved-token"))
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), DownloadFixture) as qb:
+        qb.login_page = qb.logged_in = False
+        Thread(target=qb.serve_forever, daemon=True).start()
+        with server(root, 2, MYMEDIA_TMDB_API_KEY="  fixture-managed  ",
+                    MYMEDIA_BANGUMI_TOKEN="fixture-token",
+                    MYMEDIA_QBITTORRENT_URL=f"http://127.0.0.1:{qb.server_port}/",
+                    MYMEDIA_QBITTORRENT_USERNAME="fixture-user",
+                    MYMEDIA_QBITTORRENT_PASSWORD=" fixture-password ") as api:
+            services = api("Services", {"action":"list"})["services"]
+            for provider in ("tmdb", "bangumi", "qbittorrent"):
+                entries = [s for s in services if s["provider"] == provider]
+                assert len(entries) == 1 and entries[0]["hasSecret"] and not entries[0].get("endpoint")
+                for action in ("remove","save","verify_save"):
+                    api("Services", dict(action=action,provider=provider,secret="override"),400)
+            assert "fixture-" not in str(services)
+            api("Services", dict(action="test", provider="qbittorrent",
+                                 endpoint="http://127.0.0.1:1", username="override", secret="wrong"))
+            assert qb.logged_in
+            browser = playwright.chromium.launch(channel="chrome", headless=True)
+            page = browser.new_page(viewport={"width": 390, "height": 850})
+            page.set_default_timeout(8000)
+            page.goto(api.base + "/setup")
+            page.get_by_role("link",name="设置",exact=True).click()
+            for title in ("Bangumi", "qBittorrent"):
+                card = page.locator("details.serviceCard").filter(has_text=title)
+                card.locator("summary").click()
+                card.get_by_text("环境变量", exact=True).wait_for()
+                assert not card.locator("input").count()
+                assert card.get_by_text("测试接口").is_visible()
+            card.get_by_text("测试接口").click()
+            card.get_by_text("可读取下载列表", exact=False).wait_for()
+            assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
+            browser.close()
+        qb.shutdown()
+    with server(root, 3, MYMEDIA_TMDB_API_KEY=" ", MYMEDIA_BANGUMI_TOKEN=" ",
+                MYMEDIA_QBITTORRENT_URL=" ", MYMEDIA_QBITTORRENT_PASSWORD="unused") as api:
         services = api("Services", {"action":"list"}).get("services",[])
-        assert not any(s["provider"]=="tmdb" for s in services)
-        print("TMDB environment override and fallback OK")
+        assert not any(s["provider"] in ("tmdb", "qbittorrent") for s in services)
+        assert any(s["provider"] == "bangumi" and s.get("endpoint") for s in services)
+        with psycopg.connect(url) as check_db:
+            assert check_db.execute("SELECT secret FROM mymedia.services WHERE provider='bangumi'").fetchone() == ("saved-token",)
+        print("Service environment overrides and fallback OK")

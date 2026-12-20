@@ -70,18 +70,22 @@ export function Schedule({ library: l, refresh }: { library: Library; refresh: (
         <span>扫描计划</span> · {parse(l.cron).summary}
       </Button>
       {open && (
-        <Stack className="scheduleEdit" gap="sm">
-          <Group align="end">
-            <SegmentedControl
-              aria-label="扫描周期"
-              data={["关闭", "每天", "每周", "自定义"]}
-              value={mode}
-              onChange={(mode) => setPlan({ ...plan, mode })}
-            />
+        <Stack className="scheduleEdit" gap="md">
+          <div className="scheduleFields">
+            <div className="schedulePeriod">
+              <span>扫描周期</span>
+              <SegmentedControl
+                fullWidth
+                color="cyan"
+                aria-label="扫描周期"
+                data={["关闭", "每天", "每周", "自定义"]}
+                value={mode}
+                onChange={(mode) => setPlan({ ...plan, mode })}
+              />
+            </div>
             {mode === "每周" && (
               <Select
-                w={115}
-                aria-label="星期"
+                label="星期"
                 allowDeselect={false}
                 data={days.map((value, i) => ({ value, label: "周" + "一二三四五六日"[i] }))}
                 value={day}
@@ -99,30 +103,40 @@ export function Schedule({ library: l, refresh }: { library: Library; refresh: (
             {mode === "自定义" && (
               <TextInput
                 label="Cron（北京时间）"
-                description="分 时 日 月 星期，星期用 MON–SUN 或 *。"
+
                 placeholder="0 3 * * *"
                 value={custom}
                 onChange={(e) => setCustom(e.target.value)}
               />
             )}
-            {l.nextScan && cron === l.cron && (
-              <span>
-                下次扫描 ·{" "}
-                {new Date(l.nextScan).toLocaleString("zh-CN", { timeZone: "Asia/Shanghai" })}
-              </span>
-            )}
-          </Group>
-          <Group>
-            {mode !== "关闭" && (
-              <Checkbox
-                label="定时任务仅在没有其他扫描时启动"
-                checked={idleOnly}
-                onChange={(e) => setIdle(e.target.checked)}
-              />
-            )}
+          </div>
+          {mode === "自定义" && (
+            <small>从左到右填写分、时、日、月、星期。星期用 MON–SUN 或 *。</small>
+          )}
+          {mode !== "关闭" && (
+            <Checkbox
+              label="仅在没有其他扫描任务时启动"
+              checked={idleOnly}
+              onChange={(e) => setIdle(e.target.checked)}
+            />
+          )}
+          <div className="scheduleFooter">
+            <small>
+              {l.nextScan && cron === l.cron
+                ? "下次扫描 · " +
+                  new Date(l.nextScan).toLocaleString("zh-CN", {
+                    timeZone: "Asia/Shanghai",
+                    month: "long",
+                    day: "numeric",
+                    hour: "2-digit",
+                    minute: "2-digit",
+                    hour12: false,
+                  })
+                : mode === "关闭"
+                  ? "关闭后仍可手动扫描"
+                  : "按北京时间执行"}
+            </small>
             <Button
-              color="cyan"
-              variant="light"
               disabled={
                 busy ||
                 (mode !== "关闭" && !cron.trim()) ||
@@ -142,7 +156,7 @@ export function Schedule({ library: l, refresh }: { library: Library; refresh: (
             >
               保存计划
             </Button>
-          </Group>
+          </div>
 
           {parents.length > 0 && (
             <Select

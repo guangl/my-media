@@ -147,8 +147,10 @@ async fn collector(pool: &Db, targets: Vec<String>) -> Result<Collector> {
     .await
     .map_err(offline)?;
     let mut keys: Value = serde_json::from_str(&row.data).map_err(offline)?;
-    if let Some(key) = crate::services::managed_tmdb() {
-        keys["tmdb"] = Value::String(key);
+    for provider in ["tmdb", "bangumi"] {
+        if let Some(key) = crate::services::managed_key(provider) {
+            keys[provider] = Value::String(key);
+        }
     }
     #[cfg(debug_assertions)]
     let keys = if fixture_port().is_some() {

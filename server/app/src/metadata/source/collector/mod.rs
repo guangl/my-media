@@ -1,5 +1,6 @@
 use super::{Source, fail, fetch, first, string, valid_id};
 use crate::db::Result;
+use crate::metadata::{chinese_field, chinese_text};
 use crate::mymedia::v1::Candidate;
 use chrono::NaiveDate;
 use serde_json::{Value, json};
@@ -17,14 +18,20 @@ fn usable(title: &str) -> bool {
                 .and_then(|s| s.strip_suffix(['集', '话', '話', '回']))
         })
         .unwrap_or(&lower);
-    !compact.is_empty()
+    let numbered = compact.starts_with('第')
+        && number.len() < compact.len()
+        && number
+            .chars()
+            .all(|c| "零〇一二三四五六七八九十百千万两".contains(c));
+    !numbered
+        && !compact.is_empty()
         && !number
             .chars()
             .all(|c| c.is_ascii_digit() || ('０'..='９').contains(&c))
 }
 
 // Choose each field independently. A translated title need not have a synopsis.
-fn localized(data: &Value, key: &str, lang: &str, original: &str, episode: bool) -> String {
+fn localized(data: &Value, key: &str, lang: &str, original: &str, episode: bool) -> (String, bool) {
     let (language, region) = lang.split_once('-').unwrap_or((lang, ""));
     let accept = |s: &String| !s.is_empty() && (!episode || key != "name" || usable(s));
     let translation = |code: &str, country: Option<&str>| {
@@ -40,12 +47,16 @@ fn localized(data: &Value, key: &str, lang: &str, original: &str, episode: bool)
             .map(|row| string(&row["data"][key]))
             .find(accept)
     };
-    translation(language, Some(region))
-        .or_else(|| translation(language, None))
-        .or_else(|| Some(string(&data[key])).filter(accept))
+    if let Some(text) = translation(language, Some(region)).or_else(|| translation(language, None))
+    {
+        return (text, language == "zh");
+    }
+    let text = Some(string(&data[key]))
+        .filter(accept)
         .or_else(|| translation(original, None))
         .or_else(|| translation("en", None))
-        .unwrap_or_default()
+        .unwrap_or_default();
+    (text, false)
 }
 
 pub(super) fn tmdb_work(v: &Value, fields: &mut Value, language: &str, movie: bool) {
@@ -54,7 +65,10 @@ pub(super) fn tmdb_work(v: &Value, fields: &mut Value, language: &str, movie: bo
         (if movie { "title" } else { "name" }, "title"),
         ("overview", "summary"),
     ] {
-        let text = localized(v, key, language, &original, false);
+        let (text, translated) = localized(v, key, language, &original, false);
+        if translated {
+            fields["_zh"][field] = json!(true);
+        }
         if !text.is_empty() {
             fields[field] = json!(text);
         }
@@ -80,8 +94,11 @@ pub(super) fn tmdb_work(v: &Value, fields: &mut Value, language: &str, movie: bo
 
 pub(super) fn tmdb_episode(ep: &Value, fields: &mut Value, language: &str) {
     let original = string(&fields["language"]);
-    fields["episodeTitle"] = json!(localized(ep, "name", language, &original, true));
-    fields["episodeSummary"] = json!(localized(ep, "overview", language, &original, true));
+    for (key, field) in [("name", "episodeTitle"), ("overview", "episodeSummary")] {
+        let (text, translated) = localized(ep, key, language, &original, true);
+        fields[field] = json!(text);
+        fields["_zh"][field] = json!(translated);
+    }
 }
 
 pub(super) fn number(ep: &Value, special: bool) -> Option<u64> {
@@ -228,22 +245,27 @@ impl Source {
             ("summary", string(&subject["summary"])),
             ("tags", super::names(&subject["tags"])),
         ] {
-            if string(&fields[key]).is_empty() && !value.is_empty() {
+            if !value.is_empty()
+                && (string(&fields[key]).is_empty()
+                    || (key != "tags" && !chinese_field(fields, key) && chinese_text(&value)))
+            {
                 fields[key] = json!(value);
             }
         }
         if let (Ok(s), Ok(e)) = (season.parse::<u32>(), episode.parse::<u32>())
             && s > 0
             && e > 0
-            && (string(&fields["episodeSummary"]).is_empty()
-                || string(&fields["episodeTitle"]).is_empty())
+            && (!chinese_field(fields, "episodeSummary") || !chinese_field(fields, "episodeTitle"))
         {
             let ep = self.bangumi_episode(id, s, e).await?;
             if verified(fields, &ep, s) {
-                if string(&fields["episodeSummary"]).is_empty() {
-                    fields["episodeSummary"] = json!(first(&ep, &["desc", "summary"]));
+                let summary = first(&ep, &["desc", "summary"]);
+                if string(&fields["episodeSummary"]).is_empty()
+                    || (!chinese_field(fields, "episodeSummary") && chinese_text(&summary))
+                {
+                    fields["episodeSummary"] = json!(summary);
                 }
-                if string(&fields["episodeTitle"]).is_empty() && usable(&string(&ep["name_cn"])) {
+                if !chinese_field(fields, "episodeTitle") && usable(&string(&ep["name_cn"])) {
                     fields["episodeTitle"] = ep["name_cn"].clone();
                 }
             }

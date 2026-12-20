@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import type { CSSProperties } from "react";
+import type { CSSProperties, SyntheticEvent } from "react";
 import type { CatalogItem } from "../../gen/mymedia/v1/system_pb";
 
 export function info(work: CatalogItem, key: string) {
@@ -11,6 +11,33 @@ export function seasons(work: CatalogItem) {
     .filter(Boolean)
     .sort((a, b) => Number(a) - Number(b));
 }
+export function Poster({
+  src,
+  onError,
+}: {
+  src: string;
+  onError?: (event: SyntheticEvent<HTMLImageElement>) => void;
+}) {
+  return (
+    <span className="posterFrame">
+      <img
+        className="thumb"
+        src={src}
+        onError={onError}
+        alt=""
+        loading="lazy"
+        onLoad={({ currentTarget: img }) => {
+          const frame = img.parentElement;
+          if (!frame) return;
+          if (Math.abs(img.naturalWidth * 3 - img.naturalHeight * 2) > 3)
+            frame.style.setProperty("--poster", "url(" + JSON.stringify(img.currentSrc) + ")");
+          else frame.style.removeProperty("--poster");
+        }}
+      />
+    </span>
+  );
+}
+
 export function Works({
   items,
   grid,
@@ -37,24 +64,7 @@ export function Works({
         return (
           <button type="button" key={w.workKey} className="workCard" onClick={() => enter(w)}>
             {w.thumbnail ? (
-              <span className="posterFrame">
-                <img
-                  className="thumb"
-                  src={w.thumbnail}
-                  alt=""
-                  loading="lazy"
-                  onLoad={({ currentTarget: img }) => {
-                    const frame = img.parentElement;
-                    if (!frame) return;
-                    if (Math.abs(img.naturalWidth * 3 - img.naturalHeight * 2) > 3)
-                      frame.style.setProperty(
-                        "--poster",
-                        "url(" + JSON.stringify(img.currentSrc) + ")",
-                      );
-                    else frame.style.removeProperty("--poster");
-                  }}
-                />
-              </span>
+              <Poster src={w.thumbnail} />
             ) : (
               <span
                 className="workPlaceholder"
