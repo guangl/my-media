@@ -210,9 +210,9 @@ extension PlayerScreen {
     var handledEnd = false
     rememberPlaylist(model)
     applyInitialMark(model)
-    model.setVolume(volume)
     interaction = Date()
     #if os(macOS)
+      model.setVolume(volume)
       let keys = MediaKeys(model, skip: skip)
       defer { keys.stop() }
     #else

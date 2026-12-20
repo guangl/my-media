@@ -2,6 +2,7 @@ import SwiftUI
 
 #if os(iOS)
   import AVKit
+  import MediaPlayer
 #endif
 
 extension PlayerScreen {
@@ -77,36 +78,9 @@ extension PlayerScreen {
           interaction = Date()
         }.frame(width: 44, height: 44).playerGlass()
       } else {
-        HStack(spacing: 0) {
-          Text(volume.formatted(.percent.precision(.fractionLength(0))))
-            .font(.system(size: 16).monospacedDigit()).frame(width: 56)
-          GeometryReader { proxy in
-            let width = proxy.size.width
-            ZStack(alignment: .leading) {
-              Capsule().fill(.white.opacity(0.24)).frame(height: 5)
-              Capsule().fill(.white).frame(width: width * volume, height: 5)
-              Circle().fill(.white).frame(width: 10, height: 10).shadow(radius: 1)
-                .offset(x: (width - 10) * volume)
-            }.frame(height: 44).contentShape(Rectangle())
-              .gesture(
-                DragGesture(minimumDistance: 0).onChanged { value in
-                  volume = min(1, max(0, value.location.x / max(1, width)))
-                  interaction = Date()
-                })
-          }.frame(width: 108, height: 44)
-            .accessibilityElement().accessibilityLabel("音量").accessibilityValue(
-              volume.formatted(.percent)
-            )
-            .accessibilityAdjustableAction { direction in
-              volume = min(1, max(0, volume + (direction == .increment ? 0.05 : -0.05)))
-            }
-          Button(
-            volume == 0 ? "恢复音量" : "静音",
-            systemImage: volume == 0 ? "speaker.slash.fill" : "speaker.wave.2.fill"
-          ) {
-            SessionControls.toggleMute(volume: &volume, previous: &previousVolume)
-          }.frame(width: 44, height: 44)
-        }.playerGlass()
+        #if os(iOS)
+          PhoneOutputVolume(model: player, interaction: $interaction).playerGlass()
+        #endif
       }
     }
   }
@@ -268,5 +242,42 @@ extension View {
     }
 
     func updateUIView(_ view: AVRoutePickerView, context: Context) {}
+  }
+#endif
+
+#if os(iOS)
+  private struct PhoneOutputVolume: View {
+    let model: PlayerModel
+    @Binding var interaction: Date
+    @State private var muted = false
+    @State private var level = AVAudioSession.sharedInstance().outputVolume
+
+    var body: some View {
+      HStack(spacing: 0) {
+        Text(level.formatted(.percent.precision(.fractionLength(0))))
+          .font(.system(size: 16).monospacedDigit()).frame(width: 56)
+        SystemVolumeSlider().frame(width: 108, height: 30)
+        Button(
+          muted ? "取消播放器静音" : "播放器静音",
+          systemImage: muted || level == 0 ? "speaker.slash.fill" : "speaker.wave.2.fill"
+        ) {
+          model.native.isMuted.toggle()
+          interaction = Date()
+        }.frame(width: 44, height: 44).disabled(model.audio == "no")
+      }
+      .onReceive(model.native.publisher(for: \.isMuted)) { muted = $0 }
+      .onChange(of: level) { _, _ in interaction = Date() }
+      .onReceive(AVAudioSession.sharedInstance().publisher(for: \.outputVolume)) { level = $0 }
+    }
+  }
+
+  private struct SystemVolumeSlider: UIViewRepresentable {
+    func makeUIView(context: Context) -> MPVolumeView {
+      let slider = MPVolumeView()
+      slider.tintColor = .white
+      return slider
+    }
+
+    func updateUIView(_ uiView: MPVolumeView, context: Context) {}
   }
 #endif

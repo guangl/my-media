@@ -102,6 +102,17 @@ struct PlaybackGestures: ViewModifier {
       }
       .onChanged { value in
         guard !locked, let info = model.info else { return }
+        #if os(iOS)
+          if value.startLocation.x >= size.width / 2,
+            abs(value.translation.height) >= 12,
+            abs(value.translation.height) > abs(value.translation.width),
+            adjustment.destination == nil
+          {
+            visible = true
+            interaction = Date()
+            return
+          }
+        #endif
         adjustment.update(
           .init(translation: value.translation, startX: value.startLocation.x, size: size),
           current: model.current, duration: info.duration, volume: &volume, dimming: &dimming)

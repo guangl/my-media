@@ -246,8 +246,8 @@ extension PlayerScreen {
         }
       }
       .onDisappear { restoreWindow() }
+      .onChange(of: volume) { _, value in player.setVolume(value) }
     #endif
-    .onChange(of: volume) { _, value in player.setVolume(value) }
     .onChange(of: settings) { _, _ in interaction = Date() }
     .onChange(of: dragging) { _, _ in interaction = Date() }
     .sheet(isPresented: $choosingEpisode) {

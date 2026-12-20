@@ -74,7 +74,10 @@
       let scan = PlaybackScan(model)
       defer { scan.cancel() }
       scan.press(-1, at: ProcessInfo.processInfo.systemUptime - 1)
-      try await Task.sleep(for: .milliseconds(250))
+      let deadline = ContinuousClock.now + .seconds(3)
+      while model.current >= 50 && ContinuousClock.now < deadline {
+        try await Task.sleep(for: .milliseconds(25))
+      }
       #expect(model.current < 50)
       scan.release(-1, seconds: 10, at: ProcessInfo.processInfo.systemUptime)
       #expect(model.scanDirection == 0 && model.paused)

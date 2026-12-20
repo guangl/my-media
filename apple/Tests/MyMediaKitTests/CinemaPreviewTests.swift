@@ -226,6 +226,24 @@ import Testing
   }
 }
 
+@Test @MainActor func welcomeRetriesTransientLookupAndExplainsTLSFailure() async {
+  let connection = WelcomeConnection()
+  var calls = 0
+  let endpoint = "https://nas.example"
+  let result = await connection.check(endpoint) { target in
+    calls += 1
+    #expect(target == endpoint)
+    if calls == 1 { throw URLError(.cannotFindHost) }
+    return ServiceStatus(.with { $0.initialized = true })
+  }
+  #expect(result == endpoint && calls == 2 && connection.message.isEmpty)
+  let rejected = await connection.check(endpoint) { _ in
+    calls += 1
+    throw URLError(.serverCertificateUntrusted)
+  }
+  #expect(rejected == nil && calls == 3 && connection.message.contains("证书"))
+}
+
 @Test @MainActor func phoneWelcomeChecksTheAddressBeforeEnteringTheLibrary() async throws {
   let connection = WelcomeConnection()
   let input = " 192.168.1.10:8787/ "

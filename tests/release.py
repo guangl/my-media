@@ -17,6 +17,29 @@ image = os.getenv("MYMEDIA_TEST_IMAGE", "my-media:m3")
 password = secrets.token_hex(20)
 
 
+def check_segment_clock():
+    # A valid TS container and AAC stream alone can mask a completely black picture.
+    script = """
+        set -eu
+        ffmpeg -v error -f lavfi -i testsrc2=size=160x90:rate=24:duration=12 \
+            -f lavfi -i sine=duration=12 -c:v libx264 -g 96 -sc_threshold 0 -c:a flac /tmp/source.mkv
+        ffmpeg -v error -copyts -start_at_zero -ss 4 -i /tmp/source.mkv -to 8 \
+            -bsf:v "noise=drop='lt(pts*tb,3.99999)+gte(pts*tb,7.99999)'" \
+            -map 0:v:0 -map 0:a:0 -c:v copy -c:a aac -af atrim=start=4 \
+            -avoid_negative_ts disabled -output_ts_offset 1 -muxdelay 0 -f mpegts /tmp/sample.ts
+        ffprobe -v error -select_streams v:0 -count_frames -show_entries stream=nb_read_frames \
+            -of csv=p=0 /tmp/sample.ts
+    """
+    frames = client.containers.run(
+        image, ["-ec", script], entrypoint="sh", network="none", read_only=True,
+        tmpfs={"/tmp": "size=32m"}, remove=True,
+    )
+    assert frames.strip().splitlines()[0] == b"96", frames
+
+
+check_segment_clock()
+
+
 def eventually(query, expected):
     for _ in range(90):
         try:

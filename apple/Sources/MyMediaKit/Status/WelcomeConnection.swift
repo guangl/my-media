@@ -24,7 +24,16 @@ import SwiftUI
     defer { busy = false }
     do {
       let target = try Self.endpoint(input)
-      let result = try await fetch(target)
+      let result: ServiceStatus
+      do {
+        result = try await fetch(target)
+      } catch let error as URLError
+        where [.cannotFindHost, .dnsLookupFailed, .networkConnectionLost, .timedOut].contains(
+          error.code)
+      {
+        try await Task.sleep(for: .milliseconds(500))
+        result = try await fetch(target)
+      }
       guard result.initialized else {
         if ["connected", "unconfigured"].contains(result.database) {
           setup = URL(string: target)?.appending(path: "setup")
@@ -35,10 +44,28 @@ import SwiftUI
         return nil
       }
       return target
-    } catch URLError.badURL { message = "请输入有效的域名或 IP 地址，仅支持 HTTP 和 HTTPS。" } catch {
+    } catch let error as URLError {
+      message = Self.explanation(error)
+    } catch {
       message = "无法连接。请确认服务端已启动，再检查地址和端口。"
     }
     return nil
+  }
+
+  private static func explanation(_ error: URLError) -> String {
+    switch error.code {
+    case .badURL:
+      return "请输入有效的域名或 IP 地址，仅支持 HTTP 和 HTTPS。"
+    case .cannotFindHost, .dnsLookupFailed:
+      return "无法解析服务器域名。请检查当前 Wi-Fi 的 DNS 和域名拼写。"
+    case .serverCertificateUntrusted, .serverCertificateHasBadDate,
+      .serverCertificateHasUnknownRoot, .secureConnectionFailed:
+      return "HTTPS 验证失败。请检查服务器证书、有效期和域名。"
+    case .notConnectedToInternet, .cannotConnectToHost, .timedOut:
+      return "无法连接服务器。请检查当前网络、局域网权限和服务端口。"
+    default:
+      return error.localizedDescription
+    }
   }
 }
 

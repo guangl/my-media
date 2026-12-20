@@ -15,9 +15,11 @@ RUN curl -fsSL --retry 3 https://download.videolan.org/pub/videolan/libdvdcss/1.
 COPY server/disc /src/disc
 RUN sh /src/disc/build.sh /usr/local/bin/mymedia-disc
 
-FROM debian:bookworm-slim AS runtime
+# FFmpeg 5.1 evaluates stream-copy bitstream filters against the wrong
+# time base after remuxing Matroska packets into MPEG-TS.
+FROM debian:trixie-slim AS runtime
 WORKDIR /app
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates btrfs-progs libvips-tools ffmpeg libdvdnav4 libdvdread8 libbluray2 libbluray-bdj libaacs0 libbdplus0 libpng16-16 openjdk-17-jre-headless fonts-noto-cjk tesseract-ocr tesseract-ocr-chi-sim tesseract-ocr-chi-tra && rm -rf /var/lib/apt/lists/* \
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates btrfs-progs libvips-tools ffmpeg libdvdnav4 libdvdread8t64 libbluray2 libbluray-bdj libaacs0 libbdplus0 libpng16-16t64 openjdk-21-jre-headless fonts-noto-cjk tesseract-ocr tesseract-ocr-chi-sim tesseract-ocr-chi-tra && rm -rf /var/lib/apt/lists/* \
     && install -d -m 0700 -o 65532 -g 65532 /var/lib/mymedia
 
 FROM oven/bun:1.4.5 AS bun
