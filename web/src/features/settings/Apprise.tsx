@@ -88,7 +88,7 @@ function Preferences({ initial }: { initial: Config }) {
             onChange={(e) => set({ ...data, tag: e.target.value })}
           />
         </div>
-        <Group>
+        <Group align="flex-start">
           <Checkbox
             label="扫描完成"
             checked={data.success}

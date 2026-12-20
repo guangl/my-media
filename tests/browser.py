@@ -336,6 +336,18 @@ with TemporaryDirectory() as tmp, sync_playwright() as playwright:
         assert notifications.messages[-1]["tag"]=="test"
         notices.get_by_text("保存通知设置").click()
         notices.get_by_text("通知设置已保存").wait_for()
+        page.emulate_media(color_scheme="light")
+        notices.get_by_text("移除通知配置").wait_for()
+        for width in (1440, 390):
+            page.set_viewport_size({"width": width, "height": 850})
+            assert notices.evaluate("el => el.scrollWidth <= el.clientWidth")
+            if width == 1440:
+                tops = notices.get_by_role("checkbox").evaluate_all(
+                    "boxes => boxes.map(box => box.getBoundingClientRect().top)"
+                )
+                assert len(tops) == 3 and max(tops) - min(tops) < 1, tops
+            if dest := os.getenv("MYMEDIA_SCREENSHOT_DIR"):
+                notices.screenshot(animations="disabled", path=Path(dest) / f"notifications-{width}.png")
         assert "local-test" not in page.request.get(api.base+"/manage/apprise").text()
         review.get_by_role("heading", name="媒体中心", exact=True).wait_for()
         review.get_by_text("PostgreSQL 已连接").wait_for()
