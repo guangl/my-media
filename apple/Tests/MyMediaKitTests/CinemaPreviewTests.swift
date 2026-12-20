@@ -127,6 +127,10 @@ import Testing
   #expect(!HomeRow(.today).startsPlayback(clip))
   #expect(HomeRow(.recent).exactEpisode)
   #expect(!HomeRow(.favorites).exactEpisode)
+}
+
+@Test func continuingKeepsFeaturedEpisodesAndServerOrder() {
+  var clip = Clip()
   var data = ShelfData()
   data.continuing = ["a", "b", "c"]
   clip.id = "a"
@@ -138,8 +142,13 @@ import Testing
   other.progress.session = "another"
   let clips = ["a": clip, "b": copy, "c": other]
   let row = HomeRow(.continuing)
-  #expect(row.visible(data, clips: clips, excluding: "a") == [other])
-  #expect(row.visible(data, clips: clips, excluding: "") == [clip, copy, other])
+  data.updated = ["a", "c"]
+  #expect(HomeRow(.featured).visible(data, clips: clips) == [clip, other])
+  #expect(row.visible(data, clips: clips) == [clip, copy, other])
+  data.updated.reverse()
+  #expect(row.visible(data, clips: clips) == row.visible(data, clips: clips, expanded: true))
+  data.continuing = ["a"]
+  #expect(row.visible(data, clips: clips) == [clip])
 }
 
 @Test @MainActor func castStripLabelsUseVerifiedRoles() async throws {
@@ -161,21 +170,21 @@ import Testing
   ]
   let person = try #require(Favorite.people(item).first)
   #expect(person.castInitial == "陈")
-  #expect(person.castRole(item) == "饰 林遥")
-  #expect(Favorite.castMembers(item) == [person])
+  #expect(CreditIndex(item).castRole(person) == "饰 林遥")
+  #expect(CreditIndex(item).cast == [person])
   var dubbed = item
   dubbed.fields[1].value = "Lent (voice)"
   dubbed.fields[2].value = #"[{"id":"42","name":"陈舟","role":"actors","character":"Lent (voice)"}]"#
-  #expect(Favorite.castMembers(dubbed) == [person])
-  #expect(person.castRole(dubbed) == "配音 · Lent")
+  #expect(CreditIndex(dubbed).cast == [person])
+  #expect(CreditIndex(dubbed).castRole(person) == "配音 · Lent")
   dubbed.fields.removeFirst()
-  #expect(Favorite.castMembers(dubbed).isEmpty)
+  #expect(CreditIndex(dubbed).cast.isEmpty)
   #if os(macOS)
     let store = ShelfStore(client: PlaybackClient(address: "file:///cast-fixture"))
     try await render(NavigationStack { CastStrip(store: store, item: item) })
   #endif
   item.locked = ["characters"]
-  #expect(person.castRole(item) == "演员")
+  #expect(CreditIndex(item).castRole(person) == "演员")
 }
 
 #if os(macOS)

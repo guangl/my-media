@@ -60,6 +60,7 @@ final class ShelfStore {
   }
 
   let client: PlaybackClient
+  let directory: LibraryDirectory
   private let send: @MainActor (ShelfCall) async throws -> ShelfData
   private let storage: UserDefaults
   private let key: String
@@ -76,6 +77,7 @@ final class ShelfStore {
   ) {
     self.send = send ?? client.shelf
     self.client = client
+    directory = LibraryDirectory(address: client.address)
     self.storage = storage
     key = "MyMedia.shelf." + client.address
     pending = (storage.array(forKey: key + ".queue") as? [Data] ?? []).compactMap {

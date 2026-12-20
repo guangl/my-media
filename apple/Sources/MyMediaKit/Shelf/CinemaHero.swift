@@ -96,7 +96,6 @@ struct FeatureBanner: View {
   let store: ShelfStore
   let items: [Clip]
   var leadingBanner = false
-  var featuredID: Binding<String> = .constant("")
   @State private var page: Int? = 0
   @State private var adding = false
   @State private var unavailable = Set<URL>()
@@ -113,7 +112,6 @@ struct FeatureBanner: View {
       let current = HomeArtwork.index(page ?? 0, count: items.count)
       let item = items[current]
       carousel(item)
-        .onChange(of: item.id, initial: true) { featuredID.wrappedValue = item.id }
         .foregroundStyle(ink)
         .buttonStyle(.plain)
         .overlay(alignment: .bottomTrailing) {

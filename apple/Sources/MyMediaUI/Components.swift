@@ -126,6 +126,28 @@ public struct ArtworkFrame<Content: View>: View {
   }
 }
 
+public struct MediaSettingRow<Controls: View>: View {
+  private let title: String
+  private let controls: Controls
+  public init(_ title: String, @ViewBuilder controls: () -> Controls) {
+    self.title = title
+    self.controls = controls()
+  }
+  public var body: some View {
+    ViewThatFits(in: .horizontal) {
+      HStack(alignment: .center, spacing: 12) {
+        Text(title).fixedSize()
+        Spacer(minLength: 0)
+        controls.fixedSize()
+      }
+      VStack(alignment: .leading, spacing: 8) {
+        Text(title)
+        controls
+      }
+    }.frame(maxWidth: .infinity, alignment: .leading)
+  }
+}
+
 public struct MediaHeading: View {
   private let title: String
   public init(_ title: String) { self.title = title }

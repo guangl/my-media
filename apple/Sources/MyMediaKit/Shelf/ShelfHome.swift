@@ -11,7 +11,6 @@ public struct ShelfHome: View {
   @Environment(\.themeStore) private var theme
   @State private var styling = false
   @State private var settings = false
-  @State private var featuredID = ""
   @State private var dismissedID: String?
   @AppStorage private var savedRows: Data?
   @State private var playlists = false
@@ -226,7 +225,7 @@ public struct ShelfHome: View {
 
 extension ShelfHome {
   private func visibleItems(_ row: HomeRow) -> [Clip] {
-    row.visible(displayedData ?? store.data, clips: clips, excluding: featuredID).filter {
+    row.visible(displayedData ?? store.data, clips: clips).filter {
       row.id != .continuing || $0.id != dismissedID
     }
   }
@@ -291,7 +290,6 @@ extension ShelfHome {
       if !items.isEmpty {
         HomeCards(
           row: row, store: store, items: items, leadingBanner: row.id == .featured && leadingBanner,
-          featuredID: $featuredID,
           onDismiss: { clip in
             commitDismissal()
             dismissedID = clip.id
@@ -360,10 +358,7 @@ extension ShelfHome {
     // Keep the previous IDs paired with their posters until the new clips arrive.
     if displayedData == nil { displayedData = store.data }
     defer { loading = false }
-    let address = client.address
-    async let counts = try? LibraryCounts.load(address)
-    async let listing = try? StatusClient.client(address).listLibraries(request: .init()).result
-      .get()
+    async let listing = try? store.directory.load()
     await store.sync(home: true)
     guard !Task.isCancelled else { return }
     let enabled = HomeRow.displayed(rows)
@@ -376,10 +371,9 @@ extension ShelfHome {
     let page = await store.available(Array(ids))
     guard !Task.isCancelled else { return }
     let response = await listing
+    guard !Task.isCancelled else { return }
     if let response {
-      let summary = await counts
-      guard !Task.isCancelled else { return }
-      libraryCounts = summary ?? libraryCounts
+      libraryCounts = response.counts ?? libraryCounts
       libraries = libraryCounts?.visible(response.libraries) ?? response.libraries
     }
     clips = Dictionary(uniqueKeysWithValues: page.map { ($0.id, $0) })

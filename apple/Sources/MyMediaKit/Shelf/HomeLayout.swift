@@ -92,15 +92,8 @@ struct HomeRow: Identifiable, Codable, Equatable {
     return expanded ? ids : Array(ids.prefix(max(0, limit)))
   }
 
-  func visible(
-    _ data: ShelfData, clips: [String: Clip], expanded: Bool = false,
-    excluding featuredID: String = ""
-  ) -> [Clip] {
-    let session = clips[featuredID]?.progress.session ?? ""
-    return items(data, expanded: expanded).compactMap { clips[$0] }.filter {
-      guard id == .continuing, !featuredID.isEmpty else { return true }
-      return $0.id != featuredID && (session.isEmpty || session != $0.progress.session)
-    }
+  func visible(_ data: ShelfData, clips: [String: Clip], expanded: Bool = false) -> [Clip] {
+    items(data, expanded: expanded).compactMap { clips[$0] }
   }
 
   var hasLimit: Bool {

@@ -216,3 +216,97 @@ import Testing
     #expect(presses == 1)
   }
 #endif
+
+@Test func measureCastAndPosterPreparation() async throws {
+  let names = (1...40).map { "演员\($0)" }
+  let characters = (1...40).map { "角色\($0) (voice)" }
+  let rows = names.indices.map { index in
+    [
+      "id": String(index + 1), "role": "actors", "name": names[index],
+      "character": characters[index],
+    ]
+  }
+  let data = try JSONSerialization.data(withJSONObject: rows)
+  let json = try #require(String(data: data, encoding: .utf8))
+  var clip = Clip()
+  clip.provider = "tmdb"
+  clip.fields = [
+    .with {
+      $0.key = "actors"
+      $0.value = names.joined(separator: "、")
+    },
+    .with {
+      $0.key = "characters"
+      $0.value = characters.joined(separator: "、")
+    },
+    .with {
+      $0.key = "_credits"
+      $0.value = json
+    },
+  ]
+  let clips = (1...500).map { index in
+    Clip.with {
+      $0.id = String(index)
+      $0.title = "星河物语 第\(index)集"
+    }
+  }
+  let cache = PosterIndexCache()
+  for _ in 0..<3 {
+    let start = ContinuousClock.now
+    let credits = CreditIndex(clip)
+    let roles = credits.cast.map(credits.castRole)
+    let middle = ContinuousClock.now
+    let index = await cache.index(for: clips.map(PosterIndex.Title.init))
+    let end = ContinuousClock.now
+    print("Preparation cast=\(start.duration(to: middle)) index=\(middle.duration(to: end))")
+    #expect(roles.count == 40)
+    #expect(roles.last == "配音 · 角色40")
+    #expect(index.ids == clips.map(\.id))
+  }
+}
+
+@Test @MainActor func libraryDirectorySharesOnlyInflightReads() async throws {
+  var calls = 0
+  let directory = LibraryDirectory {
+    calls += 1
+    try await Task.sleep(for: .milliseconds(30))
+    return LibraryDirectory.Snapshot(
+      libraries: [.with { $0.id = "empty" }, .with { $0.id = "visible" }],
+      counts: LibraryCounts(libraries: [.init(id: "empty", files: 0, works: nil)]))
+  }
+  async let home = directory.load()
+  async let sidebar = directory.load()
+  let (first, second) = try await (home, sidebar)
+  #expect(first.visible.map(\.id) == ["visible"])
+  #expect(second.visible == first.visible)
+  #expect(calls == 1)
+  _ = try await directory.load()
+  #expect(calls == 2)
+}
+
+@Test func renamedTitlesInvalidateThePosterIndex() async {
+  let cache = PosterIndexCache()
+  var clip = Clip()
+  clip.id = "1"
+  clip.title = "Alpha"
+  let first = await cache.index(for: [.init(clip)])
+  clip.title = "Beta"
+  let second = await cache.index(for: [.init(clip)])
+  #expect(first.keys == ["A"])
+  #expect(second.keys == ["B"])
+}
+
+#if os(macOS)
+  @Test @MainActor func centeredViewingSettingsRows() async throws {
+    let output = ProcessInfo.processInfo.environment["MYMEDIA_UI_OUTPUT"]
+    try await render(
+      Form {
+        Section("观看进度") {
+          SettingAmount("续播回退", .constant(0), 0...120, "秒", [0, 5, 10])
+          Toggle("自动播放下一集", isOn: .constant(true))
+          SettingAmount("标记为已看", .constant(90), 50...100, "%", [75, 90, 95])
+        }
+      }.formStyle(.grouped).frame(width: 550, height: 200).environment(\.colorScheme, .light),
+      snapshot: output.map { $0 + "/viewing-settings.png" })
+  }
+#endif

@@ -331,14 +331,17 @@ struct SettingAmount: View {
     return Button {
       value = next
     } label: {
-      Image(systemName: delta > 0 ? "plus" : "minus").frame(width: 22, height: 20)
+      Image(systemName: delta > 0 ? "plus" : "minus")
+        .font(.body.weight(.medium)).frame(width: 30, height: 28)
+        .background(.tint.opacity(0.08), in: .rect(cornerRadius: 8))
+        .contentShape(Rectangle())
     }.disabled(!range.contains(next))
       .accessibilityLabel((delta > 0 ? "增加" : "减少") + title)
   }
 
   var body: some View {
-    LabeledContent(title) {
-      HStack(spacing: 6) {
+    MediaSettingRow(title) {
+      HStack(alignment: .center, spacing: 6) {
         adjust(-1)
         Menu {
           ForEach(choices, id: \.self) { amount in
@@ -346,9 +349,14 @@ struct SettingAmount: View {
           }
         } label: {
           Text("\(value) \(unit)").monospacedDigit().frame(minWidth: 54)
-        }.fixedSize().accessibilityLabel(title + "常用值").accessibilityValue("\(value) \(unit)")
+            .padding(.horizontal, 17).frame(height: 28)
+            .overlay(alignment: .trailing) {
+              Image(systemName: "chevron.down").font(.caption2.bold()).padding(.trailing, 4)
+            }.contentShape(Rectangle())
+        }.menuIndicator(.hidden).fixedSize().accessibilityLabel(title + "常用值").accessibilityValue(
+          "\(value) \(unit)")
         adjust(1)
-      }.buttonStyle(.bordered).controlSize(.regular)
+      }.buttonStyle(.plain).foregroundStyle(.tint)
     }
   }
 }

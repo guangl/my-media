@@ -16,7 +16,6 @@ struct HomeCards: View {
   var summaries: [String: WorkSummary] = [:]
   var groups: [MovieSet] = []
   var leadingBanner = false
-  var featuredID: Binding<String> = .constant("")
   var onDismiss: ((Clip) -> Void)?
   #if os(macOS)
     private let landscape: CGFloat = 254
@@ -28,7 +27,7 @@ struct HomeCards: View {
   var body: some View {
     if row.id == .featured {
       FeatureBanner(
-        store: store, items: items, leadingBanner: leadingBanner, featuredID: featuredID)
+        store: store, items: items, leadingBanner: leadingBanner)
     } else if row.grid {
       LazyVGrid(
         columns: PosterLayout().columns(

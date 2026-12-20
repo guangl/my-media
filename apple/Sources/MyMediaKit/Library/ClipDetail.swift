@@ -74,7 +74,6 @@ struct ClipDetail: View {
 
   @ViewBuilder private var watchActions: some View {
     let states = EpisodeWatchStates(episodes, current: item, watched: watched)
-    Button(watched ? "将本集标记为未观看" : "将本集标记为已观看") { mark("item", !watched) }
     if states.season.contains(false) {
       Button("将本季标记为已观看") { mark("season", true) }
     }
@@ -90,16 +89,15 @@ struct ClipDetail: View {
   }
 
   #if os(macOS)
-    private var watchMenu: some View {
-      Menu {
-        watchActions
+    private var watchButton: some View {
+      let subject = item.series.isEmpty ? "影片" : "本集"
+      let title = "将" + subject + (watched ? "标记为未观看" : "标记为已观看")
+      return Button {
+        mark("item", !watched)
       } label: {
-        Label("标记观看状态", systemImage: watched ? "eye.fill" : "eye")
-      }.menuIndicator(.hidden).disabled(marking)
-        .menuStyle(.borderlessButton).labelStyle(.iconOnly).fixedSize()
-        .tint(.primary).frame(width: 44, height: 44)
-        .background(.thinMaterial, in: Circle()).overlay(Circle().stroke(.white.opacity(0.18)))
-        .help("标记观看状态")
+        CinemaCircle(title: title, icon: watched ? "eye.fill" : "eye")
+          .foregroundStyle(watched ? AnyShapeStyle(.tint) : AnyShapeStyle(.primary))
+      }.buttonStyle(.plain).disabled(marking).accessibilityValue(item.episodeLabel)
     }
   #endif
 
@@ -121,10 +119,9 @@ struct ClipDetail: View {
       Button("从头播放", systemImage: "arrow.counterclockwise") {
         playback.begin(restart: true)
       }.disabled(!item.playable || resolvingEpisode)
-      if !item.series.isEmpty {
-        Menu("标记为…", systemImage: "eye") { watchActions }.disabled(marking)
+      if !item.series.isEmpty && episodes.count > 1 {
+        Menu("批量标记观看状态", systemImage: "eye") { watchActions }.disabled(marking)
       }
-      if let url = item.providerLink { Link("查看来源资料", destination: url) }
       Button("观看顺序") { order = true }
       Divider()
       Button("删除源文件…", systemImage: "trash", role: .destructive) {
@@ -189,7 +186,7 @@ extension ClipDetail {
           artworkHeight: heroHeight, play: { playback.begin(restart: $0) },
           controls: {
             #if os(macOS)
-              watchMenu
+              watchButton
             #else
               EmptyView()
             #endif

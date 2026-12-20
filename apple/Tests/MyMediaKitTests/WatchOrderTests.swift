@@ -55,7 +55,7 @@ import Testing
   #expect(report.caption == "2 季 · 18 集 · 2 特别篇 · 3 已看 · 17 未看 · 2 版本 · 缺 1 集 · 新集")
 }
 
-@Test func versionsMatchDeviceAndUseOnlyKnownSourceLinks() throws {
+@Test func versionsMatchDeviceAndValidateLibraryPath() throws {
   let address = "http://127.0.0.1:8787/media"
   let lib = UUID().uuidString
   let url = try Versions.url(address, library: lib, item: "abc", rate: 50)
@@ -63,14 +63,6 @@ import Testing
   #expect(url.query?.contains("maxMbps=50") == true)
   #expect(url.query?.contains("device=" + Versions.device) == true)
   #expect(throws: URLError.self) { try Versions.url(address, library: "../", item: "abc", rate: 0) }
-  var item = Clip()
-  item.externalID = "777"
-  item.provider = "tmdb"
-  #expect(item.providerLink?.path == "/movie/777")
-  item.series = "星河"
-  #expect(item.providerLink?.path == "/tv/777")
-  item.provider = "unknown"
-  #expect(item.providerLink == nil)
 }
 
 #if os(macOS)
@@ -115,16 +107,6 @@ import Testing
       id: name, season: "1", episode: "1", title: name, air: nil, label: "",
       kind: "anime", primaryWork: false, filename: name)
     #expect(item.relation == relation)
-  }
-  var clip = Clip()
-  #expect(clip.providerLink == nil)
-  clip.externalID = "123"
-  for (source, host) in [
-    ("tvmaze", "www.tvmaze.com"), ("imdb", "www.imdb.com"), ("bangumi", "bgm.tv"),
-    ("wikidata", "www.wikidata.org"),
-  ] {
-    clip.provider = source
-    #expect(clip.providerLink?.host == host)
   }
   let file = Versions.File(
     id: "a", revision: "1", path: "a.mp4", technical: "HEVC",

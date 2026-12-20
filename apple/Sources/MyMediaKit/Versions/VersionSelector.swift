@@ -253,28 +253,11 @@ struct WorkResources: View {
   let clip: Clip
   var body: some View {
     EpisodeSummary(client: client, clip: clip)
-    if let url = clip.providerLink { Link("查看来源资料", destination: url) }
     Text(clip.path).font(.caption).textSelection(.enabled)
     if let state = ["track": "可切换", "hard": "硬字幕", "missing": "缺失", "unknown": "待核实"][
       clip.chineseSubtitles]
     {
       Text("中文字幕 · " + state).font(.caption)
     }
-  }
-}
-
-extension Clip {
-  var providerLink: URL? {
-    guard !externalID.isEmpty else { return nil }
-    let prefix: String
-    switch provider.lowercased() {
-    case "bangumi": prefix = "https://bgm.tv/subject/"
-    case "tmdb": prefix = "https://www.themoviedb.org/" + (series.isEmpty ? "movie/" : "tv/")
-    case "imdb": prefix = "https://www.imdb.com/title/"
-    case "tvmaze": prefix = "https://www.tvmaze.com/shows/"
-    case "wikidata": prefix = "https://www.wikidata.org/wiki/"
-    default: return nil
-    }
-    return URL(string: prefix)?.appending(component: externalID)
   }
 }

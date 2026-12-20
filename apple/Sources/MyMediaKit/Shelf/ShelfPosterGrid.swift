@@ -91,9 +91,15 @@ struct ShelfPosterGrid: View {
     return value
   }
 
-  var body: some View {
+  private var ordered: [Clip] {
+    guard byTitle, index.ids.count == items.count else { return items }
     let clips = Dictionary(items.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-    let ordered = byTitle ? index.ids.compactMap { clips[$0] } : items
+    let sorted = index.ids.compactMap { clips[$0] }
+    return sorted.count == items.count ? sorted : items
+  }
+
+  var body: some View {
+    let titles = loading || row.id == .continuing ? [] : items.map(PosterIndex.Title.init)
     ScrollView {
       HomeCards(
         row: grid, store: store, items: ordered, library: library, summaries: summaries,
@@ -114,11 +120,13 @@ struct ShelfPosterGrid: View {
         PosterIndexRail(keys: index.keys, jump: jump)
       }
     }
-    .onChange(of: items.map(\.id), initial: true) {
-      if row.id != .continuing && !loading { index = PosterIndex(items) }
-    }
-    .onChange(of: loading) {
-      if !loading && row.id != .continuing { index = PosterIndex(items) }
+    .task(id: titles) {
+      guard !titles.isEmpty else {
+        index = PosterIndex([])
+        return
+      }
+      let result = await PosterIndexCache.shared.index(for: titles)
+      if !Task.isCancelled { index = result }
     }
     .mediaPage().navigationTitle(row.title.isEmpty ? row.id.rawValue : row.title)
     .toolbar {
@@ -144,14 +152,45 @@ struct ShelfPosterGrid: View {
   }
 }
 
-struct PosterIndex {
+// Keep only IDs and titles here. Updated progress and artwork still come from the live page.
+actor PosterIndexCache {
+  static let shared = PosterIndexCache()
+  private var recent: [(titles: [PosterIndex.Title], index: PosterIndex)] = []
+
+  func index(for titles: [PosterIndex.Title]) -> PosterIndex {
+    if let hit = recent.first(where: { $0.titles == titles }) { return hit.index }
+    guard !Task.isCancelled else { return PosterIndex([]) }
+    let result = PosterIndex(titles: titles)
+    if titles.count <= 5000 {
+      if recent.count == 3 { recent.removeFirst() }
+      recent.append((titles, result))
+    }
+    return result
+  }
+}
+
+struct PosterIndex: Sendable {
+  struct Title: Equatable, Sendable {
+    let id: String
+    let text: String
+
+    init(_ clip: Clip) {
+      id = clip.id
+      text = clip.title.isEmpty ? clip.series : clip.title
+    }
+  }
+
   let ids: [String]
   let keys: [String]
   let first: [String: String]
 
   init(_ clips: [Clip]) {
-    let entries = clips.map { clip in
-      let title = clip.title.isEmpty ? clip.series : clip.title
+    self.init(titles: clips.map(Title.init))
+  }
+
+  init(titles: [Title]) {
+    let entries = titles.map { clip in
+      let title = clip.text
       let latin = title.applyingTransform(.toLatin, reverse: false) ?? title
       let name = latin.folding(options: [.diacriticInsensitive, .widthInsensitive], locale: nil)
         .uppercased().drop(while: { !$0.isLetter && !$0.isNumber })

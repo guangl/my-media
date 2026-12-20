@@ -120,14 +120,9 @@ public struct MediaShell: View {
         WindowAppearance(selection: appearance)
           .task {
             while !Task.isCancelled {
-              let response = try? await StatusClient.client(client.address).listLibraries(
-                request: .init()
-              ).result.get()
-              if let response {
-                let counts = try? await LibraryCounts.load(client.address)
-                guard !Task.isCancelled else { return }
-                libraries = counts?.visible(response.libraries) ?? response.libraries
-              }
+              let response = try? await store.directory.load()
+              guard !Task.isCancelled else { return }
+              if let response { libraries = response.visible }
               do { try await Task.sleep(for: .seconds(response == nil ? 10 : 120)) } catch {
                 return
               }

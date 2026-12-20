@@ -138,14 +138,10 @@ public struct MediaHome: View {
     guard connecting else { return }
     defer { if !Task.isCancelled { connecting = false } }
     do {
-      async let pendingCounts = try? LibraryCounts.load(client.address)
-      let response = try await StatusClient.client(client.address).listLibraries(request: .init())
-        .result.get()
+      let snapshot = try await ShelfStore.shared(client).directory.load()
       guard !Task.isCancelled else { return }
-      let summary = await pendingCounts
-      guard !Task.isCancelled else { return }
-      counts = summary
-      libraries = summary?.visible(response.libraries) ?? response.libraries
+      counts = snapshot.counts
+      libraries = snapshot.visible
       if !libraries.contains(where: { $0.id == library }) {
         library = libraries.first?.id ?? ""
       }
@@ -256,7 +252,45 @@ struct LocalIndex: View {
   }
 }
 
-struct LibraryCounts: Decodable {
+/// Shared by the sidebar, home and library browser for one server.
+/// Only overlapping requests share a result. A manual refresh always starts fresh after completion.
+@MainActor
+final class LibraryDirectory {
+  struct Snapshot: Sendable {
+    let libraries: [Mymedia_V1_Library]
+    let counts: LibraryCounts?
+    var visible: [Mymedia_V1_Library] { counts?.visible(libraries) ?? libraries }
+  }
+
+  private let fetch: @MainActor () async throws -> Snapshot
+  private var pending: Task<Snapshot, Error>?
+
+  init(fetch: @escaping @MainActor () async throws -> Snapshot) {
+    self.fetch = fetch
+  }
+
+  convenience init(address: String) {
+    self.init {
+      async let counts = try? LibraryCounts.load(address)
+      let listing = try await StatusClient.client(address).listLibraries(request: .init()).result
+        .get()
+      return await Snapshot(libraries: listing.libraries, counts: counts)
+    }
+  }
+
+  func load() async throws -> Snapshot {
+    try Task.checkCancellation()
+    if let pending { return try await pending.value }
+    let task = Task {
+      defer { pending = nil }
+      return try await fetch()
+    }
+    pending = task
+    return try await task.value
+  }
+}
+
+struct LibraryCounts: Decodable, Sendable {
   struct Entry: Decodable {
     let id: String
     let files: Int

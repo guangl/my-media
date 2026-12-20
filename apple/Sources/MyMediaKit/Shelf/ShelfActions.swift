@@ -10,23 +10,7 @@ extension Favorite {
   }
 
   static func people(_ item: Clip) -> [Self] {
-    var result: [Self] = []
-    let links = item.creditLinks
-    for key in roles {
-      for name in names(item, key) {
-        var value = Self()
-        value.kind = key == "characters" ? "character" : "person"
-        value.name = name
-        let identified = links.filter {
-          $0.field == key && $0.name == name && !item.locked.contains(key)
-        }.map(\.target)
-        for candidate in (identified.isEmpty ? [value] : identified)
-        where !result.contains(where: candidate.matchesIdentity) {
-          result.append(candidate)
-        }
-      }
-    }
-    return result
+    CreditIndex(item).people
   }
 }
 
@@ -250,7 +234,8 @@ struct CreditLinks: View {
   let item: Clip
   @State var expanded = false
   var body: some View {
-    let people = Favorite.people(item)
+    let index = CreditIndex(item)
+    let people = index.people
     if !people.isEmpty || (item.provider == "bangumi" && !item.externalID.isEmpty) {
       DisclosureGroup("人物与角色", isExpanded: $expanded) {
         if item.provider == "bangumi" && !item.externalID.isEmpty {
@@ -264,7 +249,7 @@ struct CreditLinks: View {
           } label: {
             Label(
               person.displayName + " · "
-                + person.credits(item).compactMap { Favorite.labels[$0] }.joined(separator: " / "),
+                + index.label(for: person),
               systemImage: store.data.favorites.contains(where: person.matchesIdentity)
                 ? "heart.fill" : "person")
           }

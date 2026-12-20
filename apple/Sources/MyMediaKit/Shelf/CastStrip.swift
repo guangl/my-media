@@ -6,13 +6,73 @@ extension Favorite {
     String(name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(1))
   }
 
-  static func castMembers(_ item: Clip) -> [Self] {
-    people(item).filter { $0.kind == "person" }
+}
+
+// Resolve the source links once for the entire strip, including actors with multiple roles.
+struct CreditIndex {
+  private struct FieldName: Hashable {
+    let field: String
+    let name: String
+  }
+  private struct Identity: Hashable {
+    let kind: String
+    let id: String
+    let fallback: String
+
+    init(_ person: Favorite) {
+      kind = person.kind
+      id = kind == "character" ? person.bangumiCharacterID : person.tmdbPersonID
+      fallback = id.isEmpty ? person.name.lowercased() : ""
+    }
   }
 
-  func castRole(_ item: Clip) -> String {
-    let characters = counterparts(item).map(\.name)
-    if kind == "person" && !characters.isEmpty {
+  private(set) var people: [Favorite] = []
+  private var fields: [Identity: [String]] = [:]
+  private var parts: [String: [String]] = [:]
+  var cast: [Favorite] { people.filter { $0.kind == "person" } }
+
+  init(_ item: Clip) {
+    let names = Favorite.roles.map { ($0, Favorite.names(item, $0)) }
+    let links = item.creditLinks.filter { !item.locked.contains($0.field) }
+    let lookup = Dictionary(grouping: links) { FieldName(field: $0.field, name: $0.name) }
+    for (field, values) in names {
+      for name in values {
+        let key = FieldName(field: field, name: name)
+        if let matches = lookup[key] {
+          for match in matches { add(match.target, field: field) }
+        } else {
+          var entry = Favorite()
+          entry.kind = field == "characters" ? "character" : "person"
+          entry.name = name
+          add(entry, field: field)
+        }
+      }
+    }
+    guard item.provider == "tmdb", !item.locked.contains("characters") else { return }
+    let values = Dictionary(uniqueKeysWithValues: names)
+    let actors = Set(values["actors"] ?? [])
+    let characters = Set(values["characters"] ?? [])
+    for row in links where row.field == "actors" && actors.contains(row.name) {
+      guard let part = row.character, characters.contains(part),
+        parts[row.id]?.contains(part) != true
+      else { continue }
+      parts[row.id, default: []].append(part)
+    }
+  }
+
+  private mutating func add(_ person: Favorite, field: String) {
+    let key = Identity(person)
+    if fields[key] == nil { people.append(person) }
+    if fields[key]?.last != field { fields[key, default: []].append(field) }
+  }
+
+  func label(for person: Favorite) -> String {
+    fields[Identity(person), default: []].compactMap { Favorite.labels[$0] }.joined(
+      separator: " / ")
+  }
+
+  func castRole(_ person: Favorite) -> String {
+    if let characters = parts[person.tmdbPersonID] {
       let suffix = "(voice)"
       return characters.map { character in
         let title = character.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -21,7 +81,7 @@ extension Favorite {
         return role.isEmpty ? "配音" : "配音 · " + role
       }.joined(separator: "、")
     }
-    return credits(item).compactMap { Self.labels[$0] }.joined(separator: " / ")
+    return label(for: person)
   }
 }
 
@@ -40,7 +100,8 @@ struct CastStrip: View {
   let item: Clip
 
   var body: some View {
-    let people = Favorite.castMembers(item)
+    let index = CreditIndex(item)
+    let people = index.cast
     if !people.isEmpty {
       ScrollView(.horizontal, showsIndicators: false) {
         LazyHStack(alignment: .top, spacing: 14) {
@@ -49,7 +110,7 @@ struct CastStrip: View {
               CreditProfile(store: store, person: person)
             } label: {
               CastCard(
-                client: store.client, person: person, role: person.castRole(item),
+                client: store.client, person: person, role: index.castRole(person),
                 liked: store.data.favorites.contains(where: person.matchesIdentity))
             }.buttonStyle(.plain)
           }

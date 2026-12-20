@@ -1,4 +1,5 @@
 import Foundation
+import MyMediaUI
 import Observation
 import SwiftUI
 import UniformTypeIdentifiers
@@ -167,7 +168,7 @@ struct CaptionRateField: View {
   }
 
   var body: some View {
-    LabeledContent("倍率") {
+    MediaSettingRow("倍率") {
       HStack(spacing: 12) {
         HStack(spacing: 5) {
           TextField("倍率", text: $draft)
