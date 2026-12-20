@@ -165,7 +165,7 @@ struct CreditProfile: View {
           ProgressView().frame(maxWidth: .infinity)
         }
       }.padding(24).frame(maxWidth: .infinity, alignment: .leading)
-    }.onChange(of: kind) { role = "" }.navigationTitle(person.displayName)
+    }.onChange(of: kind) { role = "" }.mediaPage().navigationTitle(person.displayName)
       .mediaPanelTheme()
       .task(id: [String(retry), year, minRating, person.displayName]) {
         let filters = [year, minRating, person.displayName]

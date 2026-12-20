@@ -1,4 +1,5 @@
 import AVKit
+import MyMediaUI
 import SwiftUI
 
 #if os(iOS)
@@ -66,6 +67,7 @@ struct PlayerScreen: View {
   #endif
   @State var revision = UUID()
   @State var locked = false
+  @Environment(\.cinemaStyle) private var style
   @Environment(\.accessibilityReduceMotion) var reduceMotion
   @State var visible = true
   @State var interaction = Date()
@@ -149,7 +151,7 @@ struct PlayerScreen: View {
           .background(PlaybackOrientation())
           .ignoresSafeArea().statusBarHidden().persistentSystemOverlays(.hidden)
       #else
-        playbackSurface.ignoresSafeArea()
+        playbackSurface.mediaPage()
       #endif
     }
     .background(.black)
@@ -260,19 +262,29 @@ extension PlayerScreen {
           showDesktopControls || player.info == nil || !player.error.isEmpty
         HStack(spacing: 12) {
           if showChrome {
-            Button {
-              if let onReturn { onReturn() } else { dismiss() }
-            } label: {
-              Image(systemName: "chevron.left").font(.system(size: 16, weight: .semibold))
-                .frame(width: 36, height: 36).background(.black.opacity(0.35), in: Circle())
-                .overlay(Circle().strokeBorder(.white.opacity(0.2)))
-                .contentShape(Rectangle())
-            }.accessibilityLabel("返回").help("返回")
-              .onHover {
-                hoveringBack = $0
-                interaction = Date()
+            MediaReturnButton {
+              withAnimation(reduceMotion || !style.motion ? nil : .smooth(duration: 0.22)) {
+                if let onReturn { onReturn() } else { dismiss() }
               }
-              .onDisappear { hoveringBack = false }
+            }
+            .frame(width: 84, height: 40)
+            .background(.black.opacity(hoveringBack ? 0.84 : 0.54), in: Capsule())
+            .overlay(
+              Capsule().strokeBorder(.white.opacity(hoveringBack ? 0.6 : 0.24)).allowsHitTesting(
+                false)
+            )
+            .overlay {
+              Label("返回", systemImage: "chevron.backward")
+                .font(.system(size: 14, weight: .semibold))
+                .labelStyle(.titleAndIcon).foregroundStyle(.white)
+                .allowsHitTesting(false).accessibilityHidden(true)
+            }
+            .help("返回")
+            .onHover {
+              hoveringBack = $0
+              interaction = Date()
+            }
+            .onDisappear { hoveringBack = false }
             Text(clip.display).font(.system(size: 15, weight: .semibold))
               .lineLimit(1).truncationMode(.middle).shadow(color: .black.opacity(0.5), radius: 3)
           }
@@ -289,7 +301,7 @@ extension PlayerScreen {
             .allowsHitTesting(false)
           }
         }
-        .frame(maxHeight: .infinity, alignment: .top).zIndex(1)
+        .frame(maxHeight: .infinity, alignment: .top).zIndex(2)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: showChrome)
       #else
         skipAction.buttonStyle(.plain).foregroundStyle(.white)
@@ -310,7 +322,7 @@ extension PlayerScreen {
   @ViewBuilder var screen: some View {
     ZStack {
       Color.black
-      videoSurface
+      VideoSurface(player: player, standardRange: standardRange, revision: revision)
         .modifier(PictureEffect(settings: picture, player: player))
       captions
       if !player.error.isEmpty {
@@ -346,26 +358,6 @@ extension PlayerScreen {
       Text("临时 " + player.actualSpeed.formatted() + "×").padding()
     }
   }
-
-  #if os(macOS)
-    func timeline(_ info: SessionInfo) -> some View {
-      HStack {
-        Text(Self.playbackTime(scrub.position(current: player.current)))
-        PlayerRail(
-          value: scrub.position(current: player.current), limit: max(1, info.duration),
-          label: "播放进度", step: Double(skip), change: { scrub.move(to: $0) },
-          commit: {
-            if let destination = scrub.edit(false, current: player.current) {
-              player.seek(destination)
-            }
-          })
-        Text("−" + Self.playbackTime(info.duration - scrub.position(current: player.current)))
-      }.font(.system(size: 12, weight: .medium).monospacedDigit())
-        .task(id: dragging ? Int(scrub.target) : -1) {
-          if let url = await scrub.previewURL(client: client, info: info) { scrub.preview = url }
-        }
-    }
-  #endif
 
   static func playbackTime(_ seconds: Double) -> String {
     let time = clockText(seconds)

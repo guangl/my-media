@@ -28,8 +28,29 @@ extension PlaybackClient {
   }
 }
 
+// Refreshing an existing page must not change its layout or expose the offline list.
+enum HomeSource {
+  case initial, online, offline
+
+  func showsCache(hasLocal: Bool) -> Bool {
+    self == .offline && hasLocal
+  }
+}
+
+struct HomePreview {
+  let libraries: [Mymedia_V1_Library]
+  let counts: LibraryCounts?
+  let clips: [String: Clip]
+  let created = ContinuousClock.now
+
+  func valid(at now: ContinuousClock.Instant = .now) -> Bool {
+    created.duration(to: now) < .seconds(120)
+  }
+}
+
 @MainActor @Observable
 final class ShelfStore {
+  @ObservationIgnored var preview: HomePreview?
   private static var endpoints: [String: ShelfStore] = [:]
   static func shared(_ client: PlaybackClient) -> ShelfStore {
     if let value = endpoints[client.address] { return value }

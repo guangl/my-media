@@ -96,7 +96,7 @@ struct CharacterSearch: View {
           }
         }
       }
-    }.navigationTitle(name)
+    }.mediaPage().navigationTitle(name)
   }
 }
 
@@ -111,7 +111,7 @@ struct CharacterDetails: View {
   var body: some View {
     DirectoryPage(source: "Bangumi", load: load) { profile in
       CharacterRecord(store: store, profile: profile)
-    }.navigationTitle(name)
+    }.mediaPage().navigationTitle(name)
   }
 }
 
@@ -202,7 +202,7 @@ struct CharacterCast: View {
           }
         }
       }
-    }.navigationTitle(title)
+    }.mediaPage().navigationTitle(title)
   }
 }
 
@@ -222,6 +222,6 @@ struct PerformerLinks: View {
             $0.name = name
           })
       }
-    }.navigationTitle(name)
+    }.mediaPage().navigationTitle(name)
   }
 }

@@ -1,3 +1,4 @@
+import MyMediaUI
 import SwiftUI
 
 struct CatalogBrowser: View {
@@ -12,6 +13,7 @@ struct CatalogBrowser: View {
   var sectionCount: String?
   var expanded = false
   var phoneSearch = false
+  @State private var previewFailed = false
   @State private var moreFailed = false
   @State private var nextRequest = ""
   var embedded: Bool {
@@ -70,7 +72,7 @@ struct CatalogBrowser: View {
       }
     }
     #if os(macOS)
-      .background(.background)
+      .background(Cinema.surface(scheme))
     #else
       .background { if !embedded { Wallpaper() } }
     #endif
@@ -120,7 +122,14 @@ struct CatalogBrowser: View {
     }
     .task(id: [pages.number, retry]) {
       // Re-read the current page when returning from details or playback.
+      if loading, pages.number == 1, pages.items.isEmpty,
+        let cached = CatalogPreviewStore.shared.read(endpoint: client.address, query: query)
+      {
+        pages.receive(cached)
+        loading = false
+      }
       let background = !loading
+      previewFailed = false
       guard !failed || loading else { return }
       do {
         if !query.search.isEmpty && pages.number == 1 {
@@ -131,6 +140,7 @@ struct CatalogBrowser: View {
       } catch {
         guard !Task.isCancelled else { return }
         failed = !background
+        previewFailed = background && !pages.items.isEmpty
       }
       loading = false
     }
@@ -194,6 +204,21 @@ struct CatalogBrowser: View {
 }
 
 extension CatalogBrowser {
+  private var catalogPlaceholder: some View {
+    ScrollView {
+      LazyVGrid(columns: columns, spacing: CGFloat(style.spacing)) {
+        ForEach(0..<18, id: \.self) { _ in
+          VStack(alignment: .leading, spacing: 8) {
+            RoundedRectangle(cornerRadius: CGFloat(style.radius))
+              .aspectRatio(PosterLayout.aspect, contentMode: .fit)
+            Capsule().frame(height: 11).padding(.trailing, 22)
+            Capsule().frame(width: 48, height: 9)
+          }.foregroundStyle(.primary.opacity(0.085))
+        }
+      }.padding().modifier(LoadingPulse(enabled: style.motion))
+    }.accessibilityElement(children: .ignore).accessibilityLabel("正在加载媒体库")
+  }
+
   private func browser(_ wall: MovieSets.Wall) -> some View {
     VStack {
       if embedded && !phoneSearch {
@@ -206,12 +231,15 @@ extension CatalogBrowser {
           controls
         }.padding(.horizontal).buttonStyle(.borderless).frame(minHeight: 38).tint(.primary)
       }
+      if previewFailed {
+        Button("暂时显示上次内容，点击重试") { retry += 1 }.buttonStyle(.borderless)
+      }
       if !loading && !failed && pages.literalSearch {
         Text("当前仅按原文匹配。可缩小搜索范围，或稍后再试拼音搜索。")
           .font(.caption).foregroundStyle(.secondary)
       }
       if loading {
-        ProgressView().frame(maxHeight: .infinity)
+        catalogPlaceholder
       } else if failed {
         Button("读取片库失败，重试") {
           loading = true
@@ -271,7 +299,11 @@ extension CatalogBrowser {
     // Keep the old wall in place until all previously visible batches are ready.
     let count = pages.batchCount
     var updated = pages
-    updated.receive(try await fetch(pages.request(query)))
+    let first = try await fetch(pages.request(query))
+    if pages.number == 1 {
+      CatalogPreviewStore.shared.save(first, endpoint: client.address, query: query)
+    }
+    updated.receive(first)
     while updated.batchCount < count && !updated.next.isEmpty {
       let cursor = updated.next
       let page = try await fetch(query.request(after: cursor))
@@ -338,7 +370,7 @@ extension CatalogBrowser {
           }
         }.buttonStyle(.plain)
       }
-    }.padding(.horizontal, embedded && !compact ? Cinema.inset : 16).padding(
+    }.padding(.horizontal, compact ? 16 : Cinema.inset).padding(
       .vertical, embedded ? 0 : 6)
   }
 

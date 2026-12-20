@@ -1,3 +1,4 @@
+import MyMediaUI
 import SwiftUI
 
 struct DetailHero<Controls: View>: View {
@@ -50,7 +51,7 @@ struct DetailHero<Controls: View>: View {
 
     @ViewBuilder private var artwork: some View {
       if let url = backdrop {
-        AsyncImage(url: url) { phase in
+        MediaArtwork(url: url, pixels: 1920) { phase in
           if let image = phase.image {
             banner(image)
           } else if phase.error != nil {

@@ -1,6 +1,25 @@
 import SwiftUI
 
 #if os(macOS)
+  private struct TransportStyle: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    @Environment(\.isEnabled) private var enabled
+    @State private var hover = false
+    var primary = false
+
+    func makeBody(configuration: Configuration) -> some View {
+      configuration.label
+        .frame(width: primary ? 40 : 34, height: primary ? 40 : 34)
+        .foregroundStyle(primary ? Color.black : Color.white)
+        .background(.white.opacity(primary ? 0.96 : (hover ? 0.17 : 0)), in: Circle())
+        .opacity(enabled ? (configuration.isPressed ? 0.68 : 1) : 0.36)
+        .contentShape(Rectangle())
+        .onHover { hover = $0 }
+        .scaleEffect(!reduced && configuration.isPressed ? 0.94 : 1)
+        .animation(reduced ? nil : .easeOut(duration: 0.12), value: configuration.isPressed)
+    }
+  }
+
   struct PlayerRail: View {
     let value: Double
     let limit: Double
@@ -112,6 +131,24 @@ import SwiftUI
   }
 
   extension PlayerScreen {
+    func timeline(_ info: SessionInfo) -> some View {
+      HStack {
+        Text(Self.playbackTime(scrub.position(current: player.current)))
+        PlayerRail(
+          value: scrub.position(current: player.current), limit: max(1, info.duration),
+          label: "播放进度", step: Double(skip), change: { scrub.move(to: $0) },
+          commit: {
+            if let destination = scrub.edit(false, current: player.current) {
+              player.seek(destination)
+            }
+          })
+        Text("−" + Self.playbackTime(info.duration - scrub.position(current: player.current)))
+      }.font(.system(size: 12, weight: .medium).monospacedDigit())
+        .task(id: dragging ? Int(scrub.target) : -1) {
+          if let url = await scrub.previewURL(client: client, info: info) { scrub.preview = url }
+        }
+    }
+
     func desktopControls(_ info: SessionInfo) -> some View {
       VStack(spacing: 4) {
         ViewThatFits(in: .horizontal) {
@@ -154,7 +191,7 @@ import SwiftUI
     }
 
     private var desktopTransport: some View {
-      HStack(spacing: 16) {
+      HStack(spacing: 8) {
         if queue.count > 1 {
           Button(movieSet ? "上一部" : "上一集", systemImage: "backward.end.fill") {
             if let row = neighbor(-1) { select(row) }
@@ -168,7 +205,7 @@ import SwiftUI
         Button(player.paused ? "播放" : "暂停", systemImage: player.paused ? "play.fill" : "pause.fill")
         {
           player.pause(!player.paused)
-        }.font(.system(size: 24, weight: .medium)).frame(width: 36, height: 36)
+        }.font(.system(size: 18, weight: .semibold)).buttonStyle(TransportStyle(primary: true))
         Button {
           player.seek(player.current + Double(skip))
         } label: {
@@ -179,7 +216,7 @@ import SwiftUI
             if let row = neighbor(1) { select(row) }
           }.disabled(neighbor(1) == nil)
         }
-      }.labelStyle(.iconOnly)
+      }.labelStyle(.iconOnly).buttonStyle(TransportStyle())
     }
 
     private var volumeControls: some View {

@@ -30,6 +30,15 @@ public struct MediaHome: View {
     _showingAll = State(initialValue: initialLibrary.isEmpty)
     self.searching = searching
   }
+  // The sidebar has already fetched and filtered this list. Start the catalog immediately.
+  init(address: String, selectedID: String, visibleLibraries: [Mymedia_V1_Library]) {
+    self.init(address: address, initialLibrary: selectedID)
+    if visibleLibraries.contains(where: { $0.id == selectedID }) {
+      _libraries = State(initialValue: visibleLibraries)
+      _connecting = State(initialValue: false)
+    }
+  }
+
   public var body: some View {
     #if os(iOS) && DEBUG
       if let clip = client.handsetProbe {
@@ -88,6 +97,7 @@ public struct MediaHome: View {
         }
       }
       #if os(macOS)
+        .mediaPage()
         .navigationTitle(searching ? "搜索" : (libraries.first { $0.id == library }?.name ?? "媒体库"))
       #else
         .navigationTitle(searching ? "搜索" : "媒体库")
@@ -128,10 +138,11 @@ public struct MediaHome: View {
     guard connecting else { return }
     defer { if !Task.isCancelled { connecting = false } }
     do {
+      async let pendingCounts = try? LibraryCounts.load(client.address)
       let response = try await StatusClient.client(client.address).listLibraries(request: .init())
         .result.get()
       guard !Task.isCancelled else { return }
-      let summary = try? await LibraryCounts.load(client.address)
+      let summary = await pendingCounts
       guard !Task.isCancelled else { return }
       counts = summary
       libraries = summary?.visible(response.libraries) ?? response.libraries

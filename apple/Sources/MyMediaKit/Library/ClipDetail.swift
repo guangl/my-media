@@ -149,13 +149,12 @@ struct ClipDetail: View {
     ) { EmptyView() }
   }
 
-  @ViewBuilder private var cast: some View {
-    if Favorite.people(item).isEmpty && !(item.provider == "bangumi" && !item.externalID.isEmpty) {
-      Text("暂无演职员资料").foregroundStyle(.secondary)
-    } else {
-      CastStrip(store: store, item: item)
-    }
+  private var hasCast: Bool {
+    (item.provider == "bangumi" && !item.externalID.isEmpty)
+      || Favorite.roles.contains { $0 != "characters" && !Favorite.names(item, $0).isEmpty }
   }
+
+  private var cast: some View { CastStrip(store: store, item: item) }
 
   private var versions: some View {
     VersionSelector(
@@ -167,9 +166,7 @@ struct ClipDetail: View {
     private var desktopSections: some View {
       VStack(alignment: .leading, spacing: 24) {
         if showsEpisodes { episodeList }
-        if !Favorite.people(item).isEmpty
-          || (item.provider == "bangumi" && !item.externalID.isEmpty)
-        {
+        if hasCast {
           VStack(alignment: .leading, spacing: 10) {
             Text("演职员").font(.headline)
             cast
@@ -225,9 +222,7 @@ extension ClipDetail {
               }.defaultScrollAnchor(.center, for: .alignment).scrollBounceBehavior(.basedOnSize)
             }
             if showsEpisodes { episodeList }
-            if !Favorite.people(item).isEmpty
-              || (item.provider == "bangumi" && !item.externalID.isEmpty)
-            {
+            if hasCast {
               Text("演职员").font(.headline)
               cast
             }
@@ -266,6 +261,7 @@ extension ClipDetail {
       } action: {
         heroHeight = $0
       }
+      .mediaPage()
       .navigationTitle(item.series.isEmpty ? item.title : item.series)
       .toolbar { ToolbarItem(placement: .primaryAction) { moreActions } }
     #endif

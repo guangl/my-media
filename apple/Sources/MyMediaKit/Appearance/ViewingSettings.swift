@@ -1,3 +1,4 @@
+import MyMediaUI
 import SwiftUI
 
 #if os(macOS)
@@ -155,9 +156,9 @@ struct ViewingSettings: View {
               }.formStyle(.grouped)
             }.id(page)
           }
-        }.id(page).transition(.opacity).frame(
+        }.id(page).mediaPage().frame(
           maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-      }.animation(.smooth(duration: 0.22), value: page)
+      }
     #else
       List {
         Section("观看") {
@@ -193,12 +194,7 @@ struct ViewingSettings: View {
         Button {
           page = item
         } label: {
-          Label(item.rawValue, systemImage: item.icon)
-            .frame(maxWidth: .infinity, minHeight: 34, alignment: .leading)
-            .padding(.horizontal, 10)
-            .foregroundStyle(selected ? tint : sidebarInk)
-            .background(tint.opacity(selected ? 0.15 : 0), in: .rect(cornerRadius: 9))
-            .contentShape(Rectangle())
+          MediaNavigationLabel(item.rawValue, icon: item.icon, selected: selected, tint: tint)
         }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
       }
     }

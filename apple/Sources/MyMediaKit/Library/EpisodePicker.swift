@@ -1,3 +1,4 @@
+import MyMediaUI
 import SwiftUI
 
 struct EpisodePicker<Controls: View>: View {
@@ -137,8 +138,7 @@ struct EpisodePicker<Controls: View>: View {
   private func still(_ row: Clip, width: CGFloat) -> some View {
     Group {
       if let url = row.detailImage(row.detail("still"), client: client) {
-        AsyncImage(url: url, transaction: Transaction(animation: .easeOut(duration: 0.2))) {
-          phase in
+        MediaArtwork(url: url, pixels: 640) { phase in
           if let image = phase.image {
             image.resizable().scaledToFill()
           } else {
@@ -155,19 +155,35 @@ struct EpisodePicker<Controls: View>: View {
         }
       }
       .overlay(alignment: .topTrailing) {
-        let local = row.downloaded(on: client)
-        if !row.playable || local {
-          Text(row.playable ? "已下载" : "不可播放")
-            .font(.caption.bold()).foregroundStyle(.white)
-            .padding(5).background(.black.opacity(0.7), in: .rect(cornerRadius: 5)).padding(5)
-        } else if !row.progress.watched && row.progress.position <= 0 {
-          Path { path in
-            path.move(to: .zero)
-            path.addLine(to: CGPoint(x: 22, y: 0))
-            path.addLine(to: CGPoint(x: 22, y: 22))
-            path.closeSubpath()
-          }.fill(.orange).frame(width: 22, height: 22)
-        }
+        EpisodeStatus(row: row, client: client).id([client.address, row.id])
       }.clipShape(.rect(cornerRadius: 10))
+  }
+}
+
+private struct EpisodeStatus: View {
+  let row: Clip
+  let client: PlaybackClient
+  @State private var local = false
+
+  var body: some View {
+    ZStack(alignment: .topTrailing) {
+      Color.clear.frame(width: 1, height: 1)
+      if !row.playable || local {
+        Text(row.playable ? "已下载" : "不可播放")
+          .font(.caption.bold()).foregroundStyle(.white)
+          .padding(5).background(.black.opacity(0.7), in: .rect(cornerRadius: 5)).padding(5)
+      } else if !row.progress.watched && row.progress.position <= 0 {
+        Path { path in
+          path.move(to: .zero)
+          path.addLine(to: CGPoint(x: 22, y: 0))
+          path.addLine(to: CGPoint(x: 22, y: 22))
+          path.closeSubpath()
+        }.fill(.orange).frame(width: 22, height: 22)
+      }
+
+    }.task(id: DownloadStore.shared?.revision) {
+      guard row.playable, !Task.isCancelled else { return }
+      local = row.downloaded(on: client)
+    }
   }
 }

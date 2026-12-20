@@ -200,10 +200,10 @@ struct LibraryTiles: View {
 
   #if os(macOS)
     private let minimum: CGFloat = 260
-    private let height: CGFloat = 144
-    private let iconSize: CGFloat = 90
-    private let titleFont = Font.title2.bold()
-    private let countFont = Font.body
+    private let height: CGFloat = 108
+    private let iconSize: CGFloat = 54
+    private let titleFont = Font.title3.bold()
+    private let countFont = Font.subheadline
     private let gap: CGFloat = 16
   #else
     private var minimum: CGFloat { type.isAccessibilitySize ? 240 : 144 }
@@ -241,9 +241,10 @@ struct LibraryTiles: View {
 
   private func artwork(_ library: Mymedia_V1_Library) -> (String, Color) {
     switch library.kind {
-    case "anime": ("sparkles.tv.fill", .purple)
+    case "anime": ("sparkles.tv.fill", Color(red: 0.42, green: 0.38, blue: 0.78))
     case "series": ("tv.fill", .blue)
-    case "movie" where library.name.contains("剧场"): ("theatermasks.fill", .orange)
+    case "movie" where library.name.contains("剧场") || library.name.contains("动画"):
+      ("theatermasks.fill", Color(red: 0.76, green: 0.37, blue: 0.27))
     case "movie": ("film.fill", .teal)
     case "documentary": ("globe.asia.australia.fill", .green)
     case "music": ("music.note", .pink)
@@ -261,7 +262,7 @@ struct LibraryTiles: View {
         .font(countFont).foregroundStyle(.white.opacity(0.85)).lineLimit(1, reservesSpace: true)
     }
     .foregroundStyle(.white)
-    .padding(.leading, height * 0.17).padding(.trailing, iconSize * 0.65)
+    .padding(.leading, height * 0.17).padding(.trailing, iconSize + 16)
     .frame(maxWidth: .infinity, minHeight: height, alignment: .leading)
     .background {
       ZStack(alignment: .trailing) {
@@ -271,7 +272,7 @@ struct LibraryTiles: View {
         )
         .background(Color.black)
         Image(systemName: icon).font(.system(size: iconSize, weight: .medium))
-          .rotationEffect(.degrees(-12)).offset(x: 8, y: 9).foregroundStyle(.white.opacity(0.25))
+          .foregroundStyle(.white.opacity(0.32)).padding(.trailing, 14)
         AsyncImage(
           url: URL(string: client.address)?.appending(path: "manage/cover/" + library.id)
         ) { phase in

@@ -1,3 +1,4 @@
+import MyMediaUI
 import SwiftUI
 
 extension Favorite {
@@ -5,10 +6,20 @@ extension Favorite {
     String(name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(1))
   }
 
+  static func castMembers(_ item: Clip) -> [Self] {
+    people(item).filter { $0.kind == "person" }
+  }
+
   func castRole(_ item: Clip) -> String {
     let characters = counterparts(item).map(\.name)
     if kind == "person" && !characters.isEmpty {
-      return "饰 " + characters.joined(separator: "、")
+      let suffix = "(voice)"
+      return characters.map { character in
+        let title = character.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard title.lowercased().hasSuffix(suffix) else { return "饰 " + title }
+        let role = title.dropLast(suffix.count).trimmingCharacters(in: .whitespaces)
+        return role.isEmpty ? "配音" : "配音 · " + role
+      }.joined(separator: "、")
     }
     return credits(item).compactMap { Self.labels[$0] }.joined(separator: " / ")
   }
@@ -29,7 +40,7 @@ struct CastStrip: View {
   let item: Clip
 
   var body: some View {
-    let people = Favorite.people(item)
+    let people = Favorite.castMembers(item)
     if !people.isEmpty {
       ScrollView(.horizontal, showsIndicators: false) {
         LazyHStack(alignment: .top, spacing: 14) {
@@ -39,8 +50,7 @@ struct CastStrip: View {
             } label: {
               CastCard(
                 client: store.client, person: person, role: person.castRole(item),
-                liked: person.kind == "person"
-                  && store.data.favorites.contains(where: person.matchesIdentity))
+                liked: store.data.favorites.contains(where: person.matchesIdentity))
             }.buttonStyle(.plain)
           }
         }.padding(.vertical, 6)
@@ -81,33 +91,29 @@ struct CastCard: View {
   }
   var body: some View {
     VStack(spacing: 8) {
-      if photo != nil || !person.tmdbPersonID.isEmpty || !person.bangumiCharacterID.isEmpty {
-        RoundedRectangle(cornerRadius: portraitRadius).fill(tint.gradient)
-          .overlay {
-            #if os(iOS)
-              Image(systemName: "movieclapper").font(.title).foregroundStyle(.secondary)
-            #else
-              Text(person.castInitial).font(.title.weight(.medium)).foregroundStyle(.secondary)
-            #endif
-            if let photo {
-              AsyncImage(url: photo) { phase in
-                if let image = phase.image {
-                  image.resizable().scaledToFill()
-                }
+      RoundedRectangle(cornerRadius: portraitRadius).fill(tint.gradient)
+        .overlay {
+          #if os(iOS)
+            Image(systemName: "movieclapper").font(.title).foregroundStyle(.secondary)
+          #else
+            Text(person.castInitial).font(.title.weight(.medium)).foregroundStyle(.secondary)
+          #endif
+          if let photo {
+            MediaArtwork(url: photo, pixels: 256) { phase in
+              if let image = phase.image {
+                image.resizable().scaledToFill()
               }
             }
           }
-          .frame(width: diameter, height: diameter).clipShape(.rect(cornerRadius: portraitRadius))
-          .overlay(alignment: .bottomTrailing) {
-            if liked {
-              Image(systemName: "heart.fill").foregroundStyle(Cinema.accent)
-                .padding(4).background(.regularMaterial, in: Circle())
-                .accessibilityLabel("已收藏")
-            }
+        }
+        .frame(width: diameter, height: diameter).clipShape(.rect(cornerRadius: portraitRadius))
+        .overlay(alignment: .bottomTrailing) {
+          if liked {
+            Image(systemName: "heart.fill").foregroundStyle(Cinema.accent)
+              .padding(4).background(.regularMaterial, in: Circle())
+              .accessibilityLabel("已收藏")
           }
-      } else if liked {
-        Image(systemName: "heart.fill").foregroundStyle(.tint)
-      }
+        }
       #if os(iOS)
         Text(person.name).font(.footnote.weight(.medium)).lineLimit(2)
         Text(role).font(.caption).foregroundStyle(.secondary).lineLimit(2)

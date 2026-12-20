@@ -42,6 +42,7 @@
 
 | Apple 模块 | 源文件 |
 | --- | --- |
+| Apple 组件库 | [MyMediaUI](apple/Sources/MyMediaUI) 提供导航、海报、徽标、标题与图片缓存。Mac 和 iPhone 通过 MyMediaKit 共享组件。 |
 | 连接与下载 | [欢迎页](apple/Sources/MyMediaKit/Status/WelcomeConnection.swift)、[下载选择](apple/Sources/MyMediaKit/Downloads/DownloadSelection.swift) |
 | 片库与详情 | [卡片](apple/Sources/MyMediaKit/Library/CatalogCard.swift)、[海报](apple/Sources/MyMediaKit/Library/PosterCover.swift)、[简介](apple/Sources/MyMediaKit/Library/DetailSynopsis.swift)、[选集](apple/Sources/MyMediaKit/Library/EpisodePicker.swift)、[播放状态](apple/Sources/MyMediaKit/Library/DetailPlayback.swift) |
 | 首页与片单 | [首页卡片](apple/Sources/MyMediaKit/Shelf/HomeCards.swift)、[横幅](apple/Sources/MyMediaKit/Shelf/HomeArtwork.swift)、[海报墙](apple/Sources/MyMediaKit/Shelf/ShelfPosterGrid.swift)、[主题](apple/Sources/MyMediaKit/Shelf/MediaTheme.swift)、[演员](apple/Sources/MyMediaKit/Shelf/CastStrip.swift)、[片单编辑](apple/Sources/MyMediaKit/Shelf/PlaylistEditor.swift) |
@@ -128,6 +129,8 @@ Mac 通过 [MacWelcome](apple/Sources/MyMediaKit/Status/MacWelcome.swift) 连接
 Apple 端的 [ConnectionView](apple/Sources/MyMediaKit/Status/ConnectionView.swift) 负责连接界面。[MyMediaKit](apple/Sources/MyMediaKit) 中的 `Library/`、`Status/` 和 `Tasks/` 分别存放媒体库模型、服务状态与客户端、扫描任务模型。播放器位于 `Playback/`。观看历史续播和 A–B 循环使用 [PlaybackOptions](apple/Sources/MyMediaKit/Playback/PlaybackOptions.swift) 中的播放位置和循环区间。
 
 ### Mac 本地预览
+
+在 `apple/` 执行 `swift test --disable-automatic-resolution --no-parallel --filter measureMediaNavigationAndWarmLibraryLayout`，可查看 100 次缓存读取、片目去重和 SwiftUI 布局更新的耗时分布及超过 15 ms 的次数。该测试不包括屏幕呈现和网络。要单独测量实际片库请求、海报解码和缓存复用，请将 `MYMEDIA_UI_PROBE` 设为服务地址，`MYMEDIA_UI_QUERY` 设为能搜到海报的片名，改用过滤器 `measureCatalogAndPosterReuse`。可选的 `MYMEDIA_UI_OUTPUT` 指向已有目录，测试会将浅色和深色预览写入其中。详见 [MediaUITests](apple/Tests/MyMediaKitTests/MediaUITests.swift)。
 
 执行 `bash deploy/package-macos.sh /path/to/output` 生成客户端 DMG。执行 [package-local-server.sh](deploy/package-local-server.sh) 并传入同一输出目录生成本机服务端 ZIP。解压后使用 [start-local-macos.command](deploy/start-local-macos.command) 启动。环境要求和数据目录见[本机预览](deploy/local-macos.md)。
 

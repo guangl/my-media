@@ -1,3 +1,4 @@
+import MyMediaUI
 import SwiftUI
 
 #if os(macOS)
@@ -53,7 +54,6 @@ public struct MediaShell: View {
           sidebar.navigationSplitViewColumnWidth(min: 190, ideal: 218, max: 300)
         } detail: {
           section(route)
-            .modifier(DetailEntrance(animated: theme.settings.motion && !reduceMotion))
             .toolbar {
               if !route.hasSearchField {
                 ToolbarItem(placement: .primaryAction) {
@@ -84,7 +84,7 @@ public struct MediaShell: View {
           .overlay {
             if styling {
               SettingsOverlay(client: client) { styling = false }
-                .transition(.opacity)
+                .transition(.opacity.combined(with: .scale(scale: 0.985)))
                 .environment(\.colorScheme, appearance.scheme ?? scheme)
             }
           }
@@ -202,16 +202,19 @@ extension MediaShell {
                 client: client, kind: source.kind,
                 query: CatalogQuery.desktopLibrary(library, kind: source.kind, rules: rules),
                 smartList: true
-              ).id(rules).navigationTitle(name)
+              ).id(rules).mediaPage().navigationTitle(name)
             } else {
               ContentUnavailableView("智能列表已移除", systemImage: "line.3.horizontal.decrease")
             }
           }
         }
       }
-    case .collection(let id): MediaHome(address: client.address, initialLibrary: id)
+    case .collection(let id):
+      MediaHome(address: client.address, selectedID: id, visibleLibraries: libraries)
     case .playlist(let id):
-      NavigationStack { PlaylistView(store: store, id: id, onDelete: { route = .home }) }
+      NavigationStack {
+        PlaylistView(store: store, id: id, onDelete: { route = .home }).mediaPage()
+      }
     case .personal, .favorites, .downloads, .settings: personalSection(target)
     }
   }
@@ -249,15 +252,9 @@ extension MediaShell {
       return Button {
         if route == target { navigationID = UUID() } else { route = target }
       } label: {
-        Label(title, systemImage: icon)
-          .lineLimit(1).fontWeight(selected ? .semibold : .regular)
-          .foregroundStyle(sidebarInk)
-          .padding(.horizontal, 8)
-          .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
-          .background(
-            sidebarInk.opacity(selected ? 0.09 : 0), in: RoundedRectangle(cornerRadius: 8)
-          )
-          .contentShape(Rectangle())
+        MediaNavigationLabel(
+          title, icon: icon, selected: selected,
+          tint: theme.settings.accent ?? Cinema.tint(appearance.scheme ?? scheme))
       }
       .buttonStyle(.plain).help(title).listRowSeparator(.hidden)
       .accessibilityAddTraits(selected ? .isSelected : [])
@@ -331,17 +328,6 @@ extension MediaShell {
 }
 
 #if os(macOS)
-  private struct DetailEntrance: ViewModifier {
-    let animated: Bool
-    @State private var visible = false
-
-    func body(content: Content) -> some View {
-      content.opacity(visible || !animated ? 1 : 0.65)
-        .onAppear {
-          withAnimation(animated ? .easeOut(duration: 0.22) : nil) { visible = true }
-        }
-    }
-  }
 #endif
 
 private struct SavedFilters<Content: View>: View {
@@ -361,3 +347,31 @@ private struct SavedFilters<Content: View>: View {
     content(lists?.saved ?? [:])
   }
 }
+
+extension View {
+  @ViewBuilder func mediaPage() -> some View {
+    #if os(macOS)
+      modifier(MediaPageEntrance())
+    #else
+      self
+    #endif
+  }
+}
+
+#if os(macOS)
+  private struct MediaPageEntrance: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    @Environment(\.cinemaStyle) private var style
+    @State private var entered = false
+
+    func body(content: Content) -> some View {
+      let moving = style.motion && !reduced && !entered
+      content.opacity(moving ? 0.72 : 1)
+        .offset(y: moving ? 7 : 0)
+        .onAppear {
+          withAnimation(moving ? .smooth(duration: 0.21) : nil) { entered = true }
+        }
+        .onDisappear { entered = false }
+    }
+  }
+#endif

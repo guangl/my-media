@@ -37,12 +37,8 @@ final class PlayerModel {
   private(set) var captionGeneration = 0
   var trackPreferences: TrackPreferences?
   var importedCaptions: SubtitleWindow?
-  var captionRate = CaptionSettings.validRate(
-    UserDefaults.standard.object(forKey: "captionRate") as? Double ?? 1)
-  {
-    didSet {
-      mpv?.set("sub-speed", String(1 / captionRate))
-    }
+  var captionRate = CaptionSettings.savedRate {
+    didSet { mpv?.set("sub-speed", String(1 / captionRate)) }
   }
   var subtitleDelay = 0 {
     didSet { adjustDelay("sub-delay", milliseconds: subtitleDelay) }

@@ -1,3 +1,4 @@
+import MyMediaUI
 import SwiftUI
 
 struct HomePlaceholder: View {
@@ -10,7 +11,7 @@ struct HomePlaceholder: View {
         VStack(alignment: .leading, spacing: 14) {
           Text("本周精选 · 影片标题").font(.largeTitle.bold())
           Text("影片年份和类型").font(.subheadline)
-          RoundedRectangle(cornerRadius: 14).fill(.primary.opacity(0.08)).frame(height: 48)
+          Capsule().fill(.primary.opacity(0.1)).frame(width: 150, height: 42)
         }
         .padding(.horizontal, Cinema.inset).padding(.bottom, 30)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -36,7 +37,7 @@ struct HomePlaceholder: View {
         }
       }.padding(.horizontal, Cinema.inset)
     }
-    .redacted(reason: .placeholder).allowsHitTesting(false)
+    .redacted(reason: .placeholder).modifier(LoadingPulse(enabled: style.motion))
     .accessibilityElement(children: .ignore).accessibilityLabel("正在加载首页")
   }
 }
@@ -119,7 +120,7 @@ struct ShelfPosterGrid: View {
     .onChange(of: loading) {
       if !loading && row.id != .continuing { index = PosterIndex(items) }
     }
-    .navigationTitle(row.title.isEmpty ? row.id.rawValue : row.title)
+    .mediaPage().navigationTitle(row.title.isEmpty ? row.id.rawValue : row.title)
     .toolbar {
       if row.id != .continuing && library == nil {
         Menu {

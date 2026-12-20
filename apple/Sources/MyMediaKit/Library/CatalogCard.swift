@@ -1,3 +1,4 @@
+import MyMediaUI
 import SwiftUI
 
 extension CatalogBrowser {
@@ -8,16 +9,13 @@ extension CatalogBrowser {
         if showsStatus,
           let status = LibraryViewingStatus.status(for: clip, summary: summaries[clip.id])
         {
-          Text(status.badge(summary: summaries[clip.id]))
-            .font(.caption2.weight(.semibold))
-            .foregroundStyle(.white)
-            .padding(.horizontal, 7).padding(.vertical, 4)
-            .background(
-              status == .finished
-                ? Color(red: 0.10, green: 0.38, blue: 0.32)
-                : status == .watching ? .indigo : .black.opacity(0.72), in: Capsule()
-            )
-            .padding(6)
+          MediaBadge(
+            status.badge(summary: summaries[clip.id]),
+            symbol: status == .finished ? "checkmark" : nil,
+            color: status == .finished
+              ? Color(red: 0.04, green: 0.36, blue: 0.30)
+              : status == .watching
+                ? Color(red: 0.24, green: 0.23, blue: 0.62) : .black.opacity(0.76))
         }
       }
       if !layout.above { caption(clip) }
@@ -26,8 +24,9 @@ extension CatalogBrowser {
 
   @ViewBuilder private func quality(_ clip: Clip) -> some View {
     if layout.fields.contains(.technical), !clip.technical.isEmpty {
+      let technical = clip.technical.uppercased()
       let badges = ["8K", "4K", "2160P", "1080P", "HDR", "DOLBY VISION"].filter {
-        clip.technical.uppercased().contains($0)
+        technical.contains($0)
       }
       if !badges.isEmpty {
         Text(badges.joined(separator: " · ")).font(.caption.bold()).padding(4)
@@ -47,7 +46,7 @@ extension CatalogBrowser {
         let workTitle =
           query.group == "work" || (query.search.isEmpty && ["anime", "series"].contains(kind))
         Text(workTitle && !clip.series.isEmpty ? clip.series : clip.display)
-          .font(.subheadline.weight(.semibold)).lineLimit(1)
+          .font(.body.weight(.semibold)).lineLimit(1)
       }
       if !embedded, layout.fields.contains(.episodes), let text = summaries[clip.id]?.posterCaption,
         !text.isEmpty

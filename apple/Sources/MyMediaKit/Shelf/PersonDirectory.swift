@@ -162,7 +162,7 @@ struct PersonSearch: View {
           }
         }
       }
-    }.navigationTitle(name)
+    }.mediaPage().navigationTitle(name)
   }
 }
 
@@ -177,7 +177,7 @@ struct PersonDetails: View {
   var body: some View {
     DirectoryPage(load: loadProfile) {
       PersonFilmography(store: store, person: $0)
-    }.navigationTitle(name)
+    }.mediaPage().navigationTitle(name)
   }
 }
 

@@ -1,3 +1,4 @@
+import MyMediaUI
 import SwiftUI
 
 #if os(iOS)
@@ -48,7 +49,11 @@ private struct HomeBannerFrame: ViewModifier {
 
   func body(content: Content) -> some View {
     content.containerRelativeFrame(.vertical, alignment: .bottom) { height, _ in
-      HomeArtwork.height(in: windowHeight > 0 ? windowHeight : height, expanded: expanded)
+      #if os(macOS)
+        min(450, max(320, (windowHeight > 0 ? windowHeight : height) * 0.46))
+      #else
+        HomeArtwork.height(in: windowHeight > 0 ? windowHeight : height, expanded: expanded)
+      #endif
     }
   }
 }
@@ -56,5 +61,99 @@ private struct HomeBannerFrame: ViewModifier {
 extension View {
   func homeBannerFrame(expanded: Bool = true) -> some View {
     modifier(HomeBannerFrame(expanded: expanded))
+  }
+}
+
+struct CinemaImage: View {
+  let client: PlaybackClient
+  let item: Clip
+  var width = 960
+  var extensionHeight: CGFloat = 0
+  var blend: CGFloat = 0
+  var onFailure: ((URL) -> Void)?
+  @State private var failed = Set<URL>()
+  private var source: URL? {
+    if width <= 480, let still = item.detailImage(item.detail("still"), client: client),
+      !failed.contains(still)
+    {
+      return still
+    }
+    return item.availableBackdrop(client, failed: failed)
+  }
+  var body: some View {
+    GeometryReader { space in
+      let size = space.size
+      ZStack {
+        LinearGradient(
+          colors: [Color.indigo.opacity(0.42), Cinema.background], startPoint: .topTrailing,
+          endPoint: .bottomLeading)
+        if let url = source {
+          MediaArtwork(url: url, pixels: width > 480 ? 1920 : 640) { phase in
+            if let image = phase.image {
+              if extensionHeight > 0 {
+                extended(image, size: size)
+              } else {
+                image.resizable().scaledToFill()
+                  #if os(macOS)
+                    .frame(width: size.width, height: size.height, alignment: .top)
+                  #endif
+              }
+            } else {
+              if phase.error != nil {
+                Color.clear.onAppear {
+                  failed.insert(url)
+                  if item.availableBackdrop(client, failed: failed) == nil,
+                    let original = item.backdrop(client)
+                  {
+                    onFailure?(original)
+                  }
+                }
+              } else if onFailure != nil && item.hasPoster {
+                PosterCover(client: client, clip: item)
+                  .frame(width: min(size.height * 0.48, size.width * 0.4))
+                  .padding(.trailing, size.width * 0.10).padding(.bottom, 18)
+                  .frame(width: size.width, height: size.height, alignment: .trailing)
+              } else {
+                fallback(size)
+              }
+            }
+          }
+        } else {
+          fallback(size)
+        }
+      }.frame(width: size.width, height: size.height).clipped()
+    }.accessibilityHidden(true)
+  }
+  // Diffuse a second, undistorted copy behind the top edge of the full-resolution image.
+  func extended(_ image: Image, size: CGSize) -> some View {
+    let height = max(1, size.height - extensionHeight)
+    return ZStack(alignment: .bottom) {
+      image.resizable().scaledToFill()
+        .frame(width: size.width, height: size.height, alignment: .top)
+        .clipped().blur(radius: 72, opaque: true)
+        .overlay(
+          LinearGradient(
+            colors: [.black.opacity(0.34), .clear],
+            startPoint: .top, endPoint: .center))
+      image.resizable().scaledToFill()
+        .frame(width: size.width, height: height).clipped()
+        .mask {
+          LinearGradient(
+            stops: [
+              .init(color: .black.opacity(1 - blend), location: 0),
+              .init(color: .black.opacity(1 - 0.56 * blend), location: 0.38),
+              .init(color: .black, location: 1),
+            ], startPoint: .top, endPoint: UnitPoint(x: 0.5, y: 68 / height))
+        }
+    }.frame(width: size.width, height: size.height).clipped()
+  }
+
+  @ViewBuilder private func fallback(_ size: CGSize) -> some View {
+    if item.thumbnail.isEmpty {
+      Image(systemName: "film").font(.largeTitle).foregroundStyle(.secondary)
+    } else {
+      Thumbnail(client: client, clip: item, width: width, fill: !item.hasPoster)
+        .frame(width: size.width, height: size.height).clipped()
+    }
   }
 }

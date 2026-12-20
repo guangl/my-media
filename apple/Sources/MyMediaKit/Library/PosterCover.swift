@@ -1,3 +1,4 @@
+import MyMediaUI
 import SwiftUI
 
 extension Clip {
@@ -10,11 +11,9 @@ struct PosterCover: View {
   let clip: Clip
 
   var body: some View {
-    Rectangle().fill(.primary.opacity(0.06))
-      .aspectRatio(PosterLayout.aspect, contentMode: .fit)
-      .overlay { Thumbnail(client: client, clip: clip, width: 480, fill: true) }
-      .clipShape(.rect(cornerRadius: CGFloat(style.radius)))
-      .shadow(color: .black.opacity(0.14), radius: 5, y: 2)
+    ArtworkFrame(aspect: PosterLayout.aspect, radius: CGFloat(style.radius)) {
+      Thumbnail(client: client, clip: clip, width: 480, fill: true)
+    }
   }
 }
 
@@ -25,22 +24,24 @@ struct Thumbnail: View {
   var fill = false
   var body: some View {
     ZStack {
-      Color.indigo.opacity(0.2)
+      Color.secondary.opacity(0.07)
       if !clip.thumbnail.isEmpty {
         let url = URL(string: client.address)?.appending(path: clip.artwork(width: width))
-        AsyncImage(url: url) { image in
-          if fill && clip.usesJacket {
-            // A full jacket has the front cover on the right. Keep portrait sources intact.
-            GeometryReader { box in
-              image.resizable().scaledToFill()
-                .frame(width: box.size.width, height: box.size.height, alignment: .trailing)
-                .clipped()
+        MediaArtwork(url: url, pixels: width * 3 / 2) { phase in
+          if let image = phase.image {
+            if fill && clip.usesJacket {
+              // A full jacket has the front cover on the right. Keep portrait sources intact.
+              GeometryReader { box in
+                image.resizable().scaledToFill()
+                  .frame(width: box.size.width, height: box.size.height, alignment: .trailing)
+                  .clipped()
+              }
+            } else {
+              image.resizable().aspectRatio(contentMode: fill ? .fill : .fit)
             }
           } else {
-            image.resizable().aspectRatio(contentMode: fill ? .fill : .fit)
+            Image(systemName: "film").foregroundStyle(.tertiary)
           }
-        } placeholder: {
-          Image(systemName: "film")
         }
       } else {
         Image(systemName: "film").font(.title2)

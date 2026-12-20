@@ -1,3 +1,4 @@
+import MyMediaUI
 import SwiftUI
 
 struct HomeCards: View {
@@ -48,7 +49,8 @@ struct HomeCards: View {
       NavigationLink {
         MovieSetView(client: store.client, group: group)
       } label: {
-        MovieSetCard(group: group, client: store.client, grid: true)
+        MovieSetCard(group: group, client: store.client, grid: true).frame(
+          width: row.grid ? nil : posterWidth)
       }.buttonStyle(.plain)
     }
     ForEach(items, id: \.id) { clip in
@@ -158,10 +160,10 @@ struct HomeTile: View {
         }
       }
       .clipShape(.rect(cornerRadius: CGFloat(style.radius)))
-      .shadow(color: .black.opacity(resume ? 0 : 0.14), radius: 5, y: 2)
+
       VStack(alignment: .leading, spacing: 2) {
         Text(item.title.isEmpty ? item.display : item.title)
-          .font(resume ? .headline : .subheadline.weight(.semibold)).lineLimit(resume ? 2 : 1)
+          .font(resume ? .headline : .body.weight(.semibold)).lineLimit(resume ? 2 : 1)
         let subtitle =
           resume
           ? [item.episodeLabel, item.shelfTime].filter { !$0.isEmpty }.joined(separator: " · ")
@@ -174,9 +176,7 @@ struct HomeTile: View {
   }
 
   private func badge(_ title: String) -> some View {
-    Text(title).font(.caption.bold()).foregroundStyle(.white)
-      .lineLimit(1).padding(.horizontal, 6).padding(.vertical, 3)
-      .background(.black.opacity(0.72), in: .rect(cornerRadius: 5)).padding(7)
+    MediaBadge(title)
   }
 }
 

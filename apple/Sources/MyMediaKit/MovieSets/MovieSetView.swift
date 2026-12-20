@@ -1,4 +1,5 @@
 import Foundation
+import MyMediaUI
 import SwiftUI
 
 private struct MovieSetPoster: View {
@@ -11,7 +12,7 @@ private struct MovieSetPoster: View {
     Rectangle().fill(.secondary.opacity(0.08))
       .aspectRatio(PosterLayout.aspect, contentMode: .fit)
       .overlay {
-        AsyncImage(url: MovieSet.artwork(group.poster)) { phase in
+        MediaArtwork(url: MovieSet.artwork(group.poster), pixels: 720) { phase in
           if let image = phase.image {
             image.resizable().scaledToFill()
           } else if let local {
@@ -43,9 +44,7 @@ struct MovieSetCard: View {
       MovieSetPoster(group: group, client: client, width: grid ? nil : 64)
         .overlay(alignment: .topTrailing) {
           if grid {
-            Label("合集", systemImage: "film.stack").font(.caption.bold())
-              .foregroundStyle(.white).padding(.horizontal, 7).padding(.vertical, 4)
-              .background(.black.opacity(0.7), in: Capsule()).padding(6)
+            MediaBadge("合集", symbol: "film.stack")
           }
         }
       VStack(alignment: .leading, spacing: 4) {
@@ -66,7 +65,7 @@ struct MovieSetDirectory: View {
       } label: {
         MovieSetCard(group: group, client: client)
       }
-    }.navigationTitle("电影合集")
+    }.mediaPage().navigationTitle("电影合集")
   }
 }
 
@@ -170,7 +169,7 @@ struct MovieSetContent: View {
           }.padding(12).background(.secondary.opacity(0.06), in: .rect(cornerRadius: 12))
         }
       }.frame(maxWidth: 960).padding(20).frame(maxWidth: .infinity)
-    }.navigationTitle(group.title)
+    }.mediaPage().navigationTitle(group.title)
   }
 }
 

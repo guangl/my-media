@@ -1,0 +1,136 @@
+import SwiftUI
+
+#if os(macOS)
+  import AppKit
+
+  public struct MediaReturnButton: NSViewRepresentable {
+    private let action: () -> Void
+    public init(action: @escaping () -> Void) { self.action = action }
+
+    public final class Control: NSButton {
+      var invoke: (() -> Void)?
+      public override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+      public override var mouseDownCanMoveWindow: Bool { false }
+      @objc func activateReturn() { invoke?() }
+    }
+
+    public func makeNSView(context: Context) -> Control {
+      let button = Control(frame: .zero)
+      button.isBordered = false
+      button.title = ""
+      button.setAccessibilityLabel("返回")
+      button.target = button
+      button.action = #selector(Control.activateReturn)
+      button.invoke = action
+      return button
+    }
+    public func updateNSView(_ button: Control, context: Context) { button.invoke = action }
+  }
+#endif
+
+public struct LoadingPulse: ViewModifier {
+  @Environment(\.accessibilityReduceMotion) private var reduced
+  @State private var dim = false
+  let enabled: Bool
+  public init(enabled: Bool) { self.enabled = enabled }
+  public func body(content: Content) -> some View {
+    content.opacity(dim && enabled && !reduced ? 0.64 : 1)
+      .onAppear {
+        guard enabled && !reduced else { return }
+        withAnimation(.easeInOut(duration: 0.85).repeatCount(6, autoreverses: true)) {
+          dim = true
+        }
+      }.allowsHitTesting(false)
+  }
+}
+
+public struct MediaNavigationLabel: View {
+  private let title: String
+  private let icon: String
+  private let selected: Bool
+  private let tint: Color
+  @State private var hovered = false
+
+  public init(_ title: String, icon: String, selected: Bool, tint: Color) {
+    self.title = title
+    self.icon = icon
+    self.selected = selected
+    self.tint = tint
+  }
+
+  public var body: some View {
+    HStack(spacing: 10) {
+      Image(systemName: icon).font(.system(size: 15, weight: .medium))
+        .frame(width: 22).foregroundStyle(selected ? tint : .secondary)
+        .accessibilityHidden(true)
+      Text(title).lineLimit(1).font(.body.weight(selected ? .semibold : .regular))
+      Spacer(minLength: 0)
+      if selected { Capsule().fill(tint).frame(width: 3, height: 14) }
+    }
+    .padding(.horizontal, 10).frame(minHeight: 36)
+    .background(
+      selected ? tint.opacity(0.13) : Color.primary.opacity(hovered ? 0.055 : 0),
+      in: .rect(cornerRadius: 10)
+    )
+    .contentShape(Rectangle()).onHover { hovered = $0 }
+  }
+}
+
+public struct MediaBadge: View {
+  private let title: String
+  private let symbol: String?
+  private let color: Color
+
+  public init(_ title: String, symbol: String? = nil, color: Color = .black.opacity(0.76)) {
+    self.title = title
+    self.symbol = symbol
+    self.color = color
+  }
+
+  public var body: some View {
+    HStack(spacing: 4) {
+      if let symbol { Image(systemName: symbol).accessibilityHidden(true) }
+      Text(title).lineLimit(1)
+    }.font(.caption.weight(.semibold)).monospacedDigit().foregroundStyle(.white)
+      .padding(.horizontal, 7).padding(.vertical, 4)
+      .background(color, in: .rect(cornerRadius: 7))
+      .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(.white.opacity(0.14)))
+      .padding(7)
+  }
+}
+
+public struct ArtworkFrame<Content: View>: View {
+  private let aspect: CGFloat
+  private let radius: CGFloat
+  private let content: Content
+  @State private var hovered = false
+  @Environment(\.accessibilityReduceMotion) private var reduced
+  public init(aspect: CGFloat, radius: CGFloat, @ViewBuilder content: () -> Content) {
+    self.aspect = aspect
+    self.radius = radius
+    self.content = content()
+  }
+  public var body: some View {
+    let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+    Rectangle().fill(.secondary.opacity(0.09)).aspectRatio(aspect, contentMode: .fit)
+      .overlay { content }.clipShape(shape)
+      .overlay {
+        shape.strokeBorder(
+          hovered ? AnyShapeStyle(.tint) : AnyShapeStyle(.primary.opacity(0.09)),
+          lineWidth: hovered ? 2 : 1
+        ).allowsHitTesting(false)
+      }
+      .shadow(color: .black.opacity(hovered ? 0.18 : 0.09), radius: 5, y: 3)
+      .onHover { hovered = $0 }
+      .animation(reduced ? nil : .easeOut(duration: 0.13), value: hovered)
+  }
+}
+
+public struct MediaHeading: View {
+  private let title: String
+  public init(_ title: String) { self.title = title }
+  public var body: some View {
+    Text(title).font(.title2.weight(.bold)).tracking(-0.3)
+      .accessibilityAddTraits(.isHeader)
+  }
+}

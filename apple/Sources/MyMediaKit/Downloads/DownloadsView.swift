@@ -76,7 +76,7 @@ struct DownloadsView: View {
             if offset > 0 { Button("上一页") { offset -= 50 } }
             if more { Button("下一页") { offset += 50 } }
           }
-          .navigationTitle("下载")
+          .mediaPage().navigationTitle("下载")
           .searchable(text: $search, prompt: "搜索本机副本")
           .toolbar { if !embedded { Button("完成") { dismiss() } } }
         #endif
@@ -130,7 +130,7 @@ extension DownloadsView {
   #if os(macOS)
     @ViewBuilder private var desktop: some View {
       if embedded {
-        downloadContent.navigationTitle("下载")
+        downloadContent.mediaPage().navigationTitle("下载")
           .searchable(text: $search, placement: .toolbar, prompt: "搜索下载")
       } else {
         VStack(spacing: 0) {

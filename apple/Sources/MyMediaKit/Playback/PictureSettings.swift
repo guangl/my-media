@@ -1,8 +1,12 @@
 import AVKit
 import SwiftUI
 
-extension PlayerScreen {
-  @ViewBuilder var videoSurface: some View {
+struct VideoSurface: View {
+  let player: PlayerModel
+  let standardRange: Bool
+  let revision: UUID
+
+  var body: some View {
     ZStack {
       Color.clear
       if player.engine == "apple" {

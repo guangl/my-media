@@ -52,6 +52,58 @@ struct CatalogQuery: Hashable {
   }
 }
 
+/// Small first-page snapshots for back navigation. Always revalidate with the server.
+@MainActor
+final class CatalogPreviewStore {
+  private struct Key: Hashable {
+    let endpoint: String
+    let query: CatalogQuery
+  }
+
+  private struct Entry {
+    let page: Mymedia_V1_CatalogResponse
+    let created: ContinuousClock.Instant
+  }
+
+  static let shared = CatalogPreviewStore()
+  private var entries: [Key: Entry] = [:]
+
+  func save(
+    _ page: Mymedia_V1_CatalogResponse, endpoint: String, query: CatalogQuery,
+    now: ContinuousClock.Instant = .now
+  ) {
+    guard !query.library.isEmpty, !query.allLibraries, query.search.isEmpty,
+      query.rules.order != "random"
+    else { return }
+    let key = Key(endpoint: endpoint, query: query)
+    guard !page.items.isEmpty else {
+      entries[key] = nil
+      return
+    }
+    if entries.count >= 6, entries[key] == nil,
+      let oldest = entries.min(by: { $0.value.created < $1.value.created })
+    {
+      entries[oldest.key] = nil
+    }
+    entries[key] = Entry(page: page, created: now)
+  }
+
+  func read(endpoint: String, query: CatalogQuery, now: ContinuousClock.Instant = .now)
+    -> Mymedia_V1_CatalogResponse?
+  {
+    let key = Key(endpoint: endpoint, query: query)
+    guard let entry = entries[key] else { return nil }
+    guard entry.created.duration(to: now) < .seconds(45) else {
+      entries[key] = nil
+      return nil
+    }
+    // A cursor from a previous snapshot must never drive pagination.
+    var preview = entry.page
+    preview.next = ""
+    return preview
+  }
+}
+
 struct CatalogPages {
   private var cursors = [""]
   // Reuse the same permutation on back navigation and after playback.

@@ -58,7 +58,7 @@ struct FavoriteLibrary: View {
               description: Text("在影片或演职员详情页点爱心，即可添加到这里。"))
           }
         }
-      }.navigationTitle("我的收藏")
+      }.mediaPage().navigationTitle("我的收藏")
       #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {

@@ -162,6 +162,14 @@ import Testing
   let person = try #require(Favorite.people(item).first)
   #expect(person.castInitial == "陈")
   #expect(person.castRole(item) == "饰 林遥")
+  #expect(Favorite.castMembers(item) == [person])
+  var dubbed = item
+  dubbed.fields[1].value = "Lent (voice)"
+  dubbed.fields[2].value = #"[{"id":"42","name":"陈舟","role":"actors","character":"Lent (voice)"}]"#
+  #expect(Favorite.castMembers(dubbed) == [person])
+  #expect(person.castRole(dubbed) == "配音 · Lent")
+  dubbed.fields.removeFirst()
+  #expect(Favorite.castMembers(dubbed).isEmpty)
   #if os(macOS)
     let store = ShelfStore(client: PlaybackClient(address: "file:///cast-fixture"))
     try await render(NavigationStack { CastStrip(store: store, item: item) })

@@ -133,18 +133,78 @@ struct CaptionSettings: View {
       LabeledContent("背景不透明度") { Slider(value: $opacity, in: 0...1) }
     }
     Section("字幕速度") {
-      HStack {
-        Slider(value: $rate, in: 0.5...2, step: 0.001) { Text("字幕速度") }.labelsHidden()
-        TextField("倍率", value: $rate, format: .number.precision(.fractionLength(3)))
-          .frame(width: 70).multilineTextAlignment(.trailing)
-          .onChange(of: rate) { _, value in rate = Self.validRate(value) }
-        Text("×")
-        Button("还原") { rate = 1 }.disabled(rate == 1)
-      }
+      CaptionRateField(rate: $rate)
     }
   }
+  static var savedRate: Double {
+    validRate(UserDefaults.standard.object(forKey: "captionRate") as? Double ?? 1)
+  }
+
   static func validRate(_ value: Double) -> Double {
     value.isFinite ? min(2, max(0.5, value)) : 1
+  }
+}
+
+struct CaptionRateField: View {
+  @Binding var rate: Double
+  @State private var draft = ""
+  @FocusState private var focused: Bool
+
+  static func parse(_ text: String) -> Double? {
+    let normalized = text.trimmingCharacters(in: .whitespacesAndNewlines)
+      .replacingOccurrences(of: ",", with: ".")
+    guard let value = Double(normalized), value.isFinite else { return nil }
+    return (CaptionSettings.validRate(value) * 1000).rounded() / 1000
+  }
+
+  private var formatted: String {
+    rate.formatted(.number.precision(.fractionLength(3)))
+  }
+
+  private func commit() {
+    if draft != formatted, let value = Self.parse(draft) { rate = value }
+    draft = formatted
+  }
+
+  var body: some View {
+    LabeledContent("倍率") {
+      HStack(spacing: 12) {
+        HStack(spacing: 5) {
+          TextField("倍率", text: $draft)
+            .labelsHidden().textFieldStyle(.plain).multilineTextAlignment(.trailing)
+            .monospacedDigit().frame(width: 56).focused($focused)
+            .onSubmit {
+              commit()
+              focused = false
+            }
+            .onChange(of: focused) { _, active in if !active { commit() } }
+            .onChange(of: rate, initial: true) { _, _ in draft = formatted }
+          Text("×").foregroundStyle(.secondary)
+          Menu {
+            ForEach([0.5, 0.75, 0.96, 1, 1.042, 1.25, 1.5, 2], id: \.self) { value in
+              Button(value.formatted() + "×") {
+                focused = false
+                rate = value
+                draft = formatted
+              }
+            }
+          } label: {
+            Image(systemName: "chevron.down").font(.caption.bold())
+          }.menuIndicator(.hidden).buttonStyle(.plain).accessibilityLabel("常用倍率")
+        }.padding(.horizontal, 10).frame(minHeight: 32)
+          .background(.primary.opacity(0.055), in: .rect(cornerRadius: 9))
+          .overlay(
+            RoundedRectangle(cornerRadius: 9).strokeBorder(.tint.opacity(focused ? 0.8 : 0))
+              .allowsHitTesting(false))
+        Button {
+          focused = false
+          rate = 1
+          draft = formatted
+        } label: {
+          Label("还原", systemImage: "arrow.counterclockwise")
+        }.buttonStyle(.borderless).disabled(rate == 1 && draft == formatted)
+      }
+    }
   }
 }
 

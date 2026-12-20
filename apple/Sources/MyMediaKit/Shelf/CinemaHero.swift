@@ -1,3 +1,4 @@
+import MyMediaUI
 import SwiftUI
 
 extension Clip {
@@ -20,85 +21,6 @@ extension Clip {
   }
 }
 
-struct CinemaImage: View {
-  let client: PlaybackClient
-  let item: Clip
-  var width = 960
-  var extensionHeight: CGFloat = 0
-  var blend: CGFloat = 0
-  var onFailure: ((URL) -> Void)?
-  @State private var failed = Set<URL>()
-  var body: some View {
-    GeometryReader { space in
-      let size = space.size
-      ZStack {
-        LinearGradient(
-          colors: [Color.indigo.opacity(0.42), Cinema.background], startPoint: .topTrailing,
-          endPoint: .bottomLeading)
-        if let url = item.availableBackdrop(client, failed: failed) {
-          AsyncImage(url: url) { phase in
-            if let image = phase.image {
-              if extensionHeight > 0 {
-                extended(image, size: size)
-              } else {
-                image.resizable().scaledToFill()
-                  #if os(macOS)
-                    .frame(width: size.width, height: size.height, alignment: .top)
-                  #endif
-              }
-            } else {
-              if phase.error != nil {
-                fallback(size).onAppear {
-                  failed.insert(url)
-                  if item.availableBackdrop(client, failed: failed) == nil,
-                    let original = item.backdrop(client)
-                  {
-                    onFailure?(original)
-                  }
-                }
-              }
-            }
-          }
-        } else {
-          fallback(size)
-        }
-      }.frame(width: size.width, height: size.height).clipped()
-    }.accessibilityHidden(true)
-  }
-  // Diffuse a second, undistorted copy behind the top edge of the full-resolution image.
-  func extended(_ image: Image, size: CGSize) -> some View {
-    let height = max(1, size.height - extensionHeight)
-    return ZStack(alignment: .bottom) {
-      image.resizable().scaledToFill()
-        .frame(width: size.width, height: size.height, alignment: .top)
-        .clipped().blur(radius: 72, opaque: true)
-        .overlay(
-          LinearGradient(
-            colors: [.black.opacity(0.34), .clear],
-            startPoint: .top, endPoint: .center))
-      image.resizable().scaledToFill()
-        .frame(width: size.width, height: height).clipped()
-        .mask {
-          LinearGradient(
-            stops: [
-              .init(color: .black.opacity(1 - blend), location: 0),
-              .init(color: .black.opacity(1 - 0.56 * blend), location: 0.38),
-              .init(color: .black, location: 1),
-            ], startPoint: .top, endPoint: UnitPoint(x: 0.5, y: 68 / height))
-        }
-    }.frame(width: size.width, height: size.height).clipped()
-  }
-
-  @ViewBuilder private func fallback(_ size: CGSize) -> some View {
-    if item.thumbnail.isEmpty {
-      Image(systemName: "film").font(.largeTitle).foregroundStyle(.secondary)
-    } else {
-      Thumbnail(client: client, clip: item, width: width, fill: !item.hasPoster)
-        .frame(width: size.width, height: size.height).clipped()
-    }
-  }
-}
-
 struct PlayPill: View {
   @Environment(\.colorScheme) private var scheme
   let title: String
@@ -113,10 +35,15 @@ struct PlayPill: View {
 struct CinemaCircle: View {
   let title: String
   let icon: String
+  @State private var hovered = false
+  @Environment(\.accessibilityReduceMotion) private var reduced
   var body: some View {
-    Label(title, systemImage: icon).labelStyle(.iconOnly).font(.title3)
+    Label(title, systemImage: icon).labelStyle(.iconOnly).font(.title3.weight(.medium))
       .frame(width: 44, height: 44).background(.thinMaterial, in: Circle())
-      .overlay(Circle().stroke(.white.opacity(0.18))).help(title)
+      .overlay(Circle().strokeBorder(.primary.opacity(hovered ? 0.32 : 0.08)))
+      .contentShape(Circle()).onHover { hovered = $0 }
+      .scaleEffect(hovered && !reduced ? 1.05 : 1)
+      .animation(reduced ? nil : .easeOut(duration: 0.14), value: hovered).help(title)
   }
 }
 
@@ -189,7 +116,13 @@ struct FeatureBanner: View {
         .onChange(of: item.id, initial: true) { featuredID.wrappedValue = item.id }
         .foregroundStyle(ink)
         .buttonStyle(.plain)
-        .overlay(alignment: .bottomTrailing) { controls(current) }
+        .overlay(alignment: .bottomTrailing) {
+          #if os(macOS)
+            controls(current).padding(.trailing, Cinema.inset + 16).padding(.bottom, 14)
+          #else
+            controls(current)
+          #endif
+        }
         .contextMenu {
           Button("加入片单", systemImage: "plus") { adding = true }
           if style.motion && items.count > 1 && !reduced && !voiceOver {
@@ -218,30 +151,8 @@ struct FeatureBanner: View {
 
   @ViewBuilder private func carousel(_ item: Clip) -> some View {
     #if os(macOS)
-      Group {
-        if let url = item.backdrop(store.client), !unavailable.contains(url) {
-          banner(item)
-        } else {
-          GeometryReader { box in
-            HStack(spacing: 32) {
-              PosterCover(client: store.client, clip: item)
-                .frame(width: min(box.size.height * 0.50, box.size.width * 0.29))
-              VStack(alignment: .leading, spacing: 16) {
-                headline(item)
-                if !item.summary.isEmpty && box.size.width > 650 {
-                  Text(item.summary).lineLimit(3).lineSpacing(4).foregroundStyle(.secondary)
-                }
-                bannerActions(item).frame(maxWidth: 300)
-              }.frame(maxWidth: .infinity, alignment: .leading)
-            }.padding(.horizontal, Cinema.inset).padding(.bottom, 24)
-              .frame(maxWidth: 940).frame(maxWidth: .infinity, maxHeight: .infinity)
-          }.background(
-            LinearGradient(
-              colors: [
-                (style.accent ?? Cinema.tint(scheme)).opacity(0.13), Cinema.surface(scheme),
-              ], startPoint: .topLeading, endPoint: .bottom))
-        }
-      }.id(item.id).transition(.opacity).homeBannerFrame(expanded: leadingBanner)
+      spotlight(item).id(item.id).transition(.opacity)
+        .homeBannerFrame(expanded: leadingBanner)
     #else
       if items.count > 1 {
         ScrollView(.horizontal) {
@@ -273,66 +184,120 @@ struct FeatureBanner: View {
     #endif
   }
 
+  #if os(macOS)
+    private func spotlight(_ item: Clip) -> some View {
+      let base = Cinema.surface(scheme)
+      let tint = style.accent ?? Cinema.tint(scheme)
+      let wide = item.backdrop(store.client).map { !unavailable.contains($0) } ?? false
+      return GeometryReader { box in
+        let inset: CGFloat = box.size.width < 680 ? 20 : 36
+        let artWidth = box.size.width * 0.74
+        ZStack(alignment: .leading) {
+          LinearGradient(
+            colors: [tint.opacity(0.08), tint.opacity(0.19)], startPoint: .topLeading,
+            endPoint: .bottomTrailing
+          )
+          .background(base)
+          if wide {
+            CinemaImage(client: store.client, item: item, onFailure: { unavailable.insert($0) })
+              .frame(width: artWidth, height: box.size.height)
+              .overlay(
+                LinearGradient(
+                  stops: [
+                    .init(color: base, location: 0),
+                    .init(color: base.opacity(0.92), location: 0.24),
+                    .init(color: base.opacity(0.09), location: 0.67),
+                    .init(color: .clear, location: 1),
+                  ], startPoint: .leading, endPoint: .trailing)
+              )
+              .frame(maxWidth: .infinity, alignment: .trailing)
+              .background(base)
+          } else {
+            PosterCover(client: store.client, clip: item)
+              .frame(width: min(box.size.height * 0.48, box.size.width * 0.32))
+              .padding(.trailing, box.size.width * 0.08).padding(.bottom, 18)
+              .frame(maxWidth: .infinity, alignment: .trailing)
+          }
+          VStack(alignment: .leading, spacing: 15) {
+            if !item.libraryName.isEmpty {
+              Label(item.libraryName, systemImage: "play.rectangle.on.rectangle.fill")
+                .font(.headline).foregroundStyle(tint).lineLimit(1)
+            }
+            headline(item)
+            if !item.summary.isEmpty && box.size.width > 630 && box.size.height > 325 {
+              Text(item.summary).font(.body).lineSpacing(4).lineLimit(2)
+                .foregroundStyle(ink.opacity(0.78))
+            }
+            bannerActions(item).frame(maxWidth: 240).padding(.top, 6)
+          }
+          .frame(width: max(180, box.size.width * (wide ? 0.41 : 0.49)), alignment: .leading)
+          .padding(.leading, inset)
+        }.frame(width: box.size.width, height: box.size.height)
+          .clipShape(.rect(cornerRadius: 22))
+          .overlay(RoundedRectangle(cornerRadius: 22).strokeBorder(ink.opacity(0.07)))
+      }.padding(.horizontal, Cinema.inset).padding(.top, 12)
+    }
+  #endif
+
   private func bannerActions(_ item: Clip) -> some View {
     HStack(spacing: 10) {
       play(item)
       details(item)
     }
   }
-  private func banner(_ item: Clip) -> some View {
-    VStack(alignment: .leading, spacing: 14) {
-      headline(item)
-      bannerActions(item)
-    }
-    #if os(macOS)
-      .frame(maxWidth: 640, alignment: .leading)
-    #endif
-    .padding(.horizontal, Cinema.inset).padding(.bottom, items.count > 1 ? 30 : 12)
-    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
-    .background {
-      GeometryReader { proxy in
-        let height = proxy.size.height
-        let top = proxy.frame(in: .scrollView(axis: .vertical)).minY
-        #if os(macOS)
-          let extra: CGFloat = 0
-        #else
+}
+
+extension FeatureBanner {
+  #if os(iOS)
+    private func banner(_ item: Clip) -> some View {
+      VStack(alignment: .leading, spacing: 14) {
+        headline(item)
+        bannerActions(item)
+      }
+      .padding(.horizontal, Cinema.inset).padding(.bottom, items.count > 1 ? 30 : 12)
+      .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+      .background {
+        GeometryReader { proxy in
+          let height = proxy.size.height
+          let top = proxy.frame(in: .scrollView(axis: .vertical)).minY
           let extra = leadingBanner ? HomeArtwork.extra(height: height) : 0
-        #endif
-        let blend = HomeArtwork.blend(extra: extra, top: top, reduced: reduced || !style.motion)
-        CinemaImage(
-          client: store.client, item: item, extensionHeight: extra, blend: blend,
-          onFailure: { unavailable.insert($0) }
-        )
-        .overlay {
-          if scheme == .light {
+          let blend = HomeArtwork.blend(extra: extra, top: top, reduced: reduced || !style.motion)
+          CinemaImage(
+            client: store.client, item: item, extensionHeight: extra, blend: blend,
+            onFailure: { unavailable.insert($0) }
+          )
+          .overlay {
+            if scheme == .light {
+              LinearGradient(
+                stops: [
+                  .init(color: .clear, location: 0.40),
+                  .init(color: Cinema.surface(.light).opacity(0.32), location: 0.51),
+                  .init(color: Cinema.surface(.light).opacity(0.90), location: 0.66),
+                  .init(color: Cinema.surface(.light), location: 0.86),
+                ], startPoint: .top, endPoint: .bottom)
+            } else {
+              LinearGradient(
+                stops: [
+                  .init(color: .black.opacity(0.36), location: 0),
+                  .init(color: .clear, location: 0.32),
+                  .init(color: Cinema.background.opacity(0.68), location: 0.64),
+                  .init(color: Cinema.background, location: 0.9),
+                ], startPoint: .top, endPoint: .bottom)
+            }
+          }
+          .overlay(alignment: .top) {
             LinearGradient(
-              stops: [
-                .init(color: .clear, location: 0.40),
-                .init(color: Cinema.surface(.light).opacity(0.32), location: 0.51),
-                .init(color: Cinema.surface(.light).opacity(0.90), location: 0.66),
-                .init(color: Cinema.surface(.light), location: 0.86),
-              ], startPoint: .top, endPoint: .bottom)
-          } else {
-            LinearGradient(
-              stops: [
-                .init(color: .black.opacity(0.36), location: 0),
-                .init(color: .clear, location: 0.32),
-                .init(color: Cinema.background.opacity(0.68), location: 0.64),
-                .init(color: Cinema.background, location: 0.9),
-              ], startPoint: .top, endPoint: .bottom)
+              colors: [.black.opacity(0.32 * blend), .clear],
+              startPoint: .top, endPoint: .bottom
+            )
+            .frame(height: extra + 52)
           }
         }
-        .overlay(alignment: .top) {
-          LinearGradient(
-            colors: [.black.opacity(0.32 * blend), .clear],
-            startPoint: .top, endPoint: .bottom
-          )
-          .frame(height: extra + 52)
-        }
       }
+
     }
 
-  }
+  #endif
 
   @ViewBuilder private func headline(_ item: Clip) -> some View {
     Text(item.title.isEmpty ? item.display : item.title)
@@ -396,7 +361,11 @@ struct FeatureBanner: View {
         }
       }.foregroundStyle(ink).buttonStyle(.plain)
 
-        .frame(maxWidth: .infinity)
+        #if os(macOS)
+          .padding(.horizontal, 6).background(Cinema.surface(scheme).opacity(0.93), in: Capsule())
+        #else
+          .frame(maxWidth: .infinity)
+        #endif
     }
   }
 }

@@ -124,8 +124,8 @@ struct CachedLibrary: View {
           ScrollView {
             VStack(alignment: .leading, spacing: 18) {
               Text("当前服务器").font(.headline)
-              usage("媒体资料", "film", status?.count, status?.size, $capacity, 4096)
-              usage("图片", "photo", status?.imageCount, status?.imageBytes, $imageCapacity, 8192)
+              usage("媒体资料", "film", (status?.count, status?.size), $capacity, 4096)
+              usage("图片", "photo", (status?.imageCount, status?.imageBytes), $imageCapacity, 8192)
               Text("每次同步最多补充 24 张图片。降低图片上限会移除旧图，资料超限时暂停同步。")
                 .font(.callout).foregroundStyle(.secondary).fixedSize(
                   horizontal: false, vertical: true)
@@ -159,10 +159,11 @@ struct CachedLibrary: View {
     }
 
     private func usage(
-      _ title: String, _ icon: String, _ count: Int?, _ bytes: Int?, _ limit: Binding<Int>,
+      _ title: String, _ icon: String, _ stats: (Int?, Int?), _ limit: Binding<Int>,
       _ maximum: Int
     ) -> some View {
-      VStack(alignment: .leading, spacing: 10) {
+      let (count, bytes) = stats
+      return VStack(alignment: .leading, spacing: 10) {
         HStack {
           Label(title, systemImage: icon).font(.headline)
           Spacer()

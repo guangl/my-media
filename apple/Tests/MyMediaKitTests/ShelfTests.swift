@@ -319,8 +319,8 @@ import Testing
   let defaults = try #require(UserDefaults(suiteName: suite))
   defer { defaults.removePersistentDomain(forName: suite) }
   var calls = 0
-  let store = ShelfStore(client: PlaybackClient(address: "file:///offline"), storage: defaults) {
-    request in
+  let client = PlaybackClient(address: "file:///offline")
+  let store = ShelfStore(client: client, storage: defaults) { request in
     #expect(request.action == "home")
     calls += 1
     if calls == 1 { throw URLError(.notConnectedToInternet) }

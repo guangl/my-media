@@ -46,8 +46,10 @@ struct PlaybackGestures: ViewModifier {
         .onHover { hovering = $0 }
         .onContinuousHover { state in
           if case .active = state, !locked, model.scanDirection == 0, !model.temporary {
+            let now = Date()
+            guard !visible || now.timeIntervalSince(interaction) >= 0.25 else { return }
             visible = true
-            interaction = Date()
+            interaction = now
           }
         }
     #endif

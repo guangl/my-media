@@ -1,13 +1,5 @@
+import MyMediaUI
 import SwiftUI
-
-// Refreshing an existing page must not change its layout or expose the offline list.
-enum HomeSource {
-  case initial, online, offline
-
-  func showsCache(hasLocal: Bool) -> Bool {
-    self == .offline && hasLocal
-  }
-}
 
 public struct ShelfHome: View {
   @Environment(\.cinemaStyle) private var style
@@ -15,7 +7,6 @@ public struct ShelfHome: View {
   @State private var rows: [HomeRow]
   @State private var libraries: [Mymedia_V1_Library] = []
   @State private var libraryCounts: LibraryCounts?
-  @State private var libraryPanel: LibraryPanel?
   @State private var clips: [String: Clip] = [:]
   @Environment(\.themeStore) private var theme
   @State private var styling = false
@@ -34,7 +25,10 @@ public struct ShelfHome: View {
   private var client: PlaybackClient { store.client }
 
   public init(address: String) {
-    self.init(store: ShelfStore.shared(PlaybackClient(address: address)))
+    let store = ShelfStore.shared(PlaybackClient(address: address))
+    let preview = store.preview.flatMap { $0.valid() ? $0 : nil }
+    self.init(store: store, libraries: preview?.libraries ?? [], clips: preview?.clips ?? [:])
+    _libraryCounts = State(initialValue: preview?.counts)
   }
 
   init(
@@ -55,7 +49,7 @@ public struct ShelfHome: View {
 
   public var body: some View {
     NavigationStack {
-      shelves
+      shelves.mediaPage()
         .toolbar {
           ToolbarItem(placement: .primaryAction) {
             Button("编辑首页", systemImage: "slider.horizontal.3") { settings = true }
@@ -206,17 +200,9 @@ public struct ShelfHome: View {
     VStack(alignment: .leading, spacing: 14) {
       if row.id != .featured {
         HStack {
-          Text(row.title.isEmpty ? HomeRow(row.id).title : row.title).font(.title2.bold())
+          MediaHeading(row.title.isEmpty ? HomeRow(row.id).title : row.title)
           Spacer()
-          if row.id == .libraryCards {
-            Menu("媒体库选项", systemImage: "ellipsis.circle") {
-              Button("刷新", systemImage: "arrow.clockwise") { refresh += 1 }
-              Button("本机下载", systemImage: "arrow.down.circle") {
-                libraryPanel = .downloads(.shared)
-              }
-            }.labelStyle(.iconOnly).font(.title3).frame(width: 44, height: 44)
-              .sheet(item: $libraryPanel) { $0.content(client) }
-          } else if row.id == .pinned {
+          if row.id == .pinned {
             Button("查看全部") { playlists = true }.font(.subheadline).foregroundStyle(.secondary)
           }
           if !row.items(store.data).isEmpty {
@@ -226,7 +212,7 @@ public struct ShelfHome: View {
               HStack(spacing: 4) {
                 Text("查看全部")
                 Image(systemName: "chevron.right")
-              }.font(.subheadline).foregroundStyle(.secondary)
+              }.font(.subheadline.weight(.medium)).foregroundStyle(.tint)
             }.buttonStyle(.plain)
           }
         }
@@ -374,10 +360,11 @@ extension ShelfHome {
     // Keep the previous IDs paired with their posters until the new clips arrive.
     if displayedData == nil { displayedData = store.data }
     defer { loading = false }
+    let address = client.address
+    async let counts = try? LibraryCounts.load(address)
+    async let listing = try? StatusClient.client(address).listLibraries(request: .init()).result
+      .get()
     await store.sync(home: true)
-    if Task.isCancelled { return }
-    let response = try? await StatusClient.client(client.address).listLibraries(request: .init())
-      .result.get()
     guard !Task.isCancelled else { return }
     let enabled = HomeRow.displayed(rows)
     var ids = Set(enabled.flatMap { $0.items(store.data) })
@@ -386,9 +373,9 @@ extension ShelfHome {
         store.data.visibleFavorites.prefix(favorites.limit).filter { $0.kind == "work" }.map(
           \.itemID))
     }
-    async let counts = try? LibraryCounts.load(client.address)
     let page = await store.available(Array(ids))
     guard !Task.isCancelled else { return }
+    let response = await listing
     if let response {
       let summary = await counts
       guard !Task.isCancelled else { return }
@@ -398,5 +385,8 @@ extension ShelfHome {
     clips = Dictionary(uniqueKeysWithValues: page.map { ($0.id, $0) })
     displayedData = nil
     source = response == nil || (store.syncFailed && !store.conflict) ? .offline : .online
+    if source == .online {
+      store.preview = HomePreview(libraries: libraries, counts: libraryCounts, clips: clips)
+    }
   }
 }
