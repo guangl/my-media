@@ -183,13 +183,18 @@ private func episode(_ id: String, season: String = "1", number: String = "1") -
     #expect(!native)
     let playback = try #require(
       OfflinePlayback(store: store, client: client, clip: clip, native: native))
+    let preview = try #require(await LocalPreview.shared.frame(playback.file, at: 0.5))
+    #expect(preview.width == 320 && preview.height == 180)
     let decoder = try #require(MPV(muted: true))
     decoder.set("hwdec", "no")
     try decoder.load(playback.file, start: 0)
     for _ in 0..<250 {
       if decoder.number("time-pos") > 0,
         let frame = decoder.frame(view: CGSize(width: 640, height: 360)),
-        frame.width > 0 && frame.height > 0 { return }
+        frame.width > 0 && frame.height > 0
+      {
+        return
+      }
       try await Task.sleep(for: .milliseconds(16))
     }
     Issue.record("No decoded frame from the local Matroska file")

@@ -104,3 +104,71 @@
     }
   }
 #endif
+
+#if os(macOS)
+  struct CurrentOutput: View {
+    let player: PlayerModel
+    @State private var route = ""
+    @State private var format = ""
+    @State private var stream = ""
+    var body: some View {
+      Group {
+        LabeledContent("设备", value: route)
+        LabeledContent("系统输出", value: format)
+        if !stream.isEmpty { LabeledContent("播放器输出", value: stream) }
+      }.task {
+        while !Task.isCancelled {
+          route = AudioRoute.current()?.name ?? "系统默认"
+          format = Self.deviceFormat() ?? "由系统管理"
+          if let mpv = player.mpv {
+            stream = [
+              mpv.text("audio-out-params/hr-channels"),
+              mpv.text("audio-out-params/samplerate").map { $0 + " Hz" },
+              mpv.text("audio-out-params/format"),
+            ].compactMap { $0 }.joined(separator: " · ")
+          } else {
+            stream = ""
+          }
+          try? await Task.sleep(for: .seconds(2))
+        }
+      }
+    }
+
+    static func deviceFormat() -> String? {
+      var address = AudioObjectPropertyAddress(
+        mSelector: kAudioHardwarePropertyDefaultOutputDevice,
+        mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+      var device = AudioDeviceID()
+      var size = UInt32(MemoryLayout<AudioDeviceID>.size)
+      guard
+        AudioObjectGetPropertyData(
+          AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &size, &device) == noErr
+      else { return nil }
+      address.mSelector = kAudioDevicePropertyStreams
+      address.mScope = kAudioObjectPropertyScopeOutput
+      guard AudioObjectGetPropertyDataSize(device, &address, 0, nil, &size) == noErr, size > 0
+      else { return nil }
+      var streams = [AudioStreamID](
+        repeating: 0, count: Int(size) / MemoryLayout<AudioStreamID>.stride)
+      guard AudioObjectGetPropertyData(device, &address, 0, nil, &size, &streams) == noErr else {
+        return nil
+      }
+      address.mSelector = kAudioStreamPropertyPhysicalFormat
+      address.mScope = kAudioObjectPropertyScopeGlobal
+      let descriptions = streams.compactMap { id -> String? in
+        var value = AudioStreamBasicDescription()
+        var length = UInt32(MemoryLayout<AudioStreamBasicDescription>.size)
+        guard AudioObjectGetPropertyData(id, &address, 0, nil, &length, &value) == noErr,
+          value.mSampleRate.isFinite, value.mSampleRate > 0
+        else { return nil }
+        let code = withUnsafeBytes(of: value.mFormatID.bigEndian) {
+          String(decoding: $0, as: UTF8.self)
+        }
+        let detail =
+          value.mFormatID == kAudioFormatLinearPCM ? "PCM \(value.mBitsPerChannel) bit" : code
+        return "\(value.mChannelsPerFrame) 声道 · \(Int(value.mSampleRate)) Hz · \(detail)"
+      }
+      return descriptions.isEmpty ? nil : descriptions.joined(separator: "\n")
+    }
+  }
+#endif

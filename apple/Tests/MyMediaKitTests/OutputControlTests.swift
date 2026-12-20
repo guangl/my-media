@@ -103,7 +103,7 @@
     try await render(Form { CaptionControls(model: model) }.defaultAppStorage(defaults))
     try await render(
       Form {
-        PictureControls(settings: .constant(PictureSettings()), player: model)
+        CurrentOutput(player: model)
         LocalOutputControls()
       }.defaultAppStorage(defaults))
     try await render(
@@ -166,9 +166,9 @@
     #expect(mpv.text("audio-out-params/samplerate") == "48000")
     #expect(mpv.text("audio-out-params/hr-channels") != nil)
     #expect(mpv.number("frame-drop-count") >= 0)
-    var info = SessionInfo()
-    info.fps = 24
-    try await render(PlaybackMetrics(player: model, info: info))
+    try await render(CurrentOutput(player: model))
+    let pip = try #require(await PipRenderer().render(frame, caption: "字幕 01"))
+    #expect(pip.presentationTimeStamp.isNumeric)
     mpv.automaticCrop = false
     for _ in 0..<60 where model.image?.height != 720 {
       model.draw()
@@ -375,6 +375,26 @@
         #expect(player.text("cache-on-disk") == (mode == "memory" ? "no" : "yes"))
         #expect(abs(player.number("cache-secs") - target) < 0.001)
       }
+    }
+  }
+#endif
+
+#if os(macOS)
+  @Test(.enabled(if: ProcessInfo.processInfo.environment["MYMEDIA_SYNC_MP4"] != nil))
+  @MainActor func nativeTimingKeepsVideoAndOffsetsOnlyAudio() async throws {
+    let path = try #require(ProcessInfo.processInfo.environment["MYMEDIA_SYNC_MP4"])
+    let expected = try await AVURLAsset(url: URL(fileURLWithPath: path)).load(.duration)
+    for delay in [-250, 250] {
+      let asset = try await PlayerModel.alignedAsset(
+        AVURLAsset(url: URL(fileURLWithPath: path)), milliseconds: delay)
+      let item = AVPlayerItem(asset: asset)
+      let audio = try await item.asset.loadTracks(withMediaType: .audio)
+      let first = try #require(audio.first)
+      let segments = try await first.load(.segments)
+      let start = try #require(segments.first(where: { !$0.isEmpty })?.timeMapping)
+      #expect(abs(start.target.start.seconds - Double(max(0, delay)) / 1000) < 0.03)
+      let duration = try await item.asset.load(.duration)
+      #expect(abs(duration.seconds - expected.seconds) < 0.04)
     }
   }
 #endif

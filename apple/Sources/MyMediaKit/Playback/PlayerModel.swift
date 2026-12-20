@@ -18,6 +18,14 @@ final class PlayerModel {
   var mpv: MPV?
   var image: CGImage?
   var renderPixels: CGSize = .zero
+  #if os(macOS)
+    @ObservationIgnored var miniWindow: NSPanel?
+    @ObservationIgnored var syncTask: Task<Void, Never>?
+    @ObservationIgnored var syncSource: AVURLAsset?
+    var syncProblem = false
+    var pipCaption = ""
+    @ObservationIgnored weak var softwarePip: SoftwarePip?
+  #endif
   var floating: AVPictureInPictureController?
   var scanDirection = 0
   var engine = "apple"
@@ -44,7 +52,12 @@ final class PlayerModel {
     didSet { adjustDelay("sub-delay", milliseconds: subtitleDelay) }
   }
   var audioDelay = 0 {
-    didSet { adjustDelay("audio-delay", milliseconds: audioDelay) }
+    didSet {
+      adjustDelay("audio-delay", milliseconds: audioDelay)
+      #if os(macOS)
+        if audioDelay != oldValue, engine == "apple" { alignNativeAudio() }
+      #endif
+    }
   }
   var waiting = false
   var limit = 128
@@ -181,6 +194,11 @@ extension PlayerModel {
       captionGeneration += 1
       return
     }
+    #if os(macOS)
+      syncTask?.cancel()
+      syncSource = nil
+      syncProblem = false
+    #endif
     let item = AVPlayerItem(url: url)
     item.appliesPerFrameHDRDisplayMetadata = true
     item.audioTimePitchAlgorithm = .spectral
@@ -193,6 +211,9 @@ extension PlayerModel {
     }
     native.isMuted = audio == "no" || native.isMuted
     native.rate = effectiveRate
+    #if os(macOS)
+      if audioDelay != 0 { alignNativeAudio() }
+    #endif
   }
 
   func pause(_ value: Bool) {
@@ -257,6 +278,9 @@ extension PlayerModel {
   func close() {
     guard !finished else { return }
     finished = true
+    #if os(macOS)
+      syncTask?.cancel()
+    #endif
     audioTask?.cancel()
     skipTask?.cancel()
     endPreload()

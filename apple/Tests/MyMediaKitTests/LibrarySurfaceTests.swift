@@ -112,10 +112,6 @@
     let clips = libraryClips()
     let player = PlayerModel(client: client, downloads: nil)
     defer { player.close() }
-    let info = SessionInfo.with {
-      $0.mode = "direct"
-      $0.url = "/play/example/video"
-    }
     let selection = DownloadSelection(
       clip: clips[0], episodes: clips, client: client, scope: .custom
     ) { _ in }
@@ -123,7 +119,7 @@
     #expect(items.map(\.id) == [clips[1].id])
     try await render(
       VStack {
-        PlaybackDiagnostics(player: player, info: info)
+        CurrentOutput(player: player)
         selection
       })
     #expect(player.info == nil)

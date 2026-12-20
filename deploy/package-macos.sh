@@ -46,16 +46,7 @@ iconutil -c iconset "$contents/Resources/$(plutil -extract CFBundleIconFile raw 
 test -s "$stage/check.iconset/icon_16x16.png"
 test -s "$stage/check.iconset/icon_512x512@2x.png"
 
-# Local ad-hoc builds use an optional independently signed Homebrew libmpv.
-identity=${MYMEDIA_MAC_SIGN_IDENTITY:--}
-if [[ "$identity" == "-" ]]; then
-  entitlements="$stage/local.plist"
-  plutil -create xml1 "$entitlements"
-  /usr/libexec/PlistBuddy -c 'Add :com.apple.security.cs.disable-library-validation bool true' "$entitlements"
-  codesign --force --sign - --options runtime --entitlements "$entitlements" "$app"
-else
-  codesign --force --sign "$identity" --options runtime "$app"
-fi
+codesign --force --sign "${MYMEDIA_MAC_SIGN_IDENTITY:--}" --options runtime "$app"
 codesign --verify --strict --deep "$app"
 ln -s /Applications "$stage/disk/Applications"
 image="$dest/MyMedia-$version-${revision:0:12}.dmg"

@@ -318,7 +318,7 @@ jobs:
           HOMEBREW_DISPLAY_INSTALL_TIMES: "1"
           HOMEBREW_NO_AUTO_UPDATE: "1"
         run: |
-          bash tests/ci-deps.sh start brew brew install postgresql@17 mpv ffmpeg
+          bash tests/ci-deps.sh start brew brew install postgresql@17 ffmpeg
       - *server-toolchain
       - *server-cache
       - if: steps.server.outputs.cache-hit != 'true'
@@ -357,7 +357,6 @@ jobs:
               swift package --disable-automatic-resolution resolve
             else
               swift build --build-tests --enable-code-coverage --disable-automatic-resolution \
-                -Xlinker -rpath -Xlinker "$(brew --prefix)/opt/mpv/lib" \
                 -Xlinker -framework -Xlinker AVKit
             fi
           ) &
@@ -387,7 +386,6 @@ jobs:
         id: measure
         run: |
           export PATH="$(brew --prefix postgresql@17)/bin:$PATH"
-          export MYMEDIA_LIBMPV="$(brew --prefix mpv)/lib/libmpv.2.dylib"
           export MYMEDIA_TEST_DATABASE_URL=postgresql://postgres:test-only@127.0.0.1:55432/mymedia_test
           pgdata="$RUNNER_TEMP/coverage-pg"
           initdb -D "$pgdata" -U postgres -A trust

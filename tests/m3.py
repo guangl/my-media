@@ -46,7 +46,7 @@ OFFLINE_TESTS = (
     "bufferedReplacementsKeepRateSuppressedUntilFinalSeek",
     "customAppearanceRendersAndRejectsDamagedPreferences",
     "offlineCacheControlsAndDetails",
-    "historyDestinationsRenderWithoutServer",
+    "mirrorResultsRenderWithoutServer",
     "playbackSettingsRenderWithoutAConnectedServer",
     "downloadPanelsRenderWithoutAServer",
     "detailPanelsAndEpisodeRailsRenderWithoutServer",
@@ -658,7 +658,7 @@ with (
             deletion_library = api("CreateLibrary", dict(
                 kind="movie", roots=[str(disposable.parent)], language="zh-CN", name="删除验收"
             ))["id"]
-            wait_for(api, "completed")
+            wait_for(api, "completed", api("ManageTask", dict(action="scan", id=deletion_library))["id"])
             media(["-f","lavfi","-i","sine=frequency=880:duration=12","-c:a","flac",str(extra)])
             styled_sidecar = video.with_suffix(".zz.ass")
             media(["-i", str(captions), "-c:s", "ass", str(styled_sidecar)])
@@ -700,10 +700,6 @@ with (
                     "xcrun",
                     "swift",
                     "test",
-                    "-Xlinker",
-                    "-rpath",
-                    "-Xlinker",
-                    str(Path(os.environ["MYMEDIA_LIBMPV"]).parent),
                     "--disable-automatic-resolution",
                     *options,
                 ],
@@ -711,6 +707,8 @@ with (
                 env=dict(
                     os.environ,
                     MYMEDIA_TEST_URL=api.base,
+                    MYMEDIA_OFFLINE_MKV=str(alt),
+                    MYMEDIA_SYNC_MP4=str(video),
                     MYMEDIA_TEST_TASK=api("ListTasks")["tasks"][0]["id"],
                     MYMEDIA_LIBRARY=lib,
                     MYMEDIA_DELETION_LIBRARY=deletion_library,
@@ -802,7 +800,7 @@ with (
             "kind": "movie", "name": "HEVC", "language": "zh-CN",
             "roots": [str(hevc_dir)],
         })["id"]
-        wait_for(api, "completed")
+        wait_for(api, "completed", api("ManageTask", dict(action="scan", id=hevc_lib))["id"])
         items = api("Catalog", {"libraryId": hevc_lib})["items"]
         assert len(items) == 2
         assert not list(root.rglob("*.clusters"))
@@ -1011,7 +1009,7 @@ with (
                str(labelled.with_suffix(".eng.m4a"))])
         tracks = api("CreateLibrary", dict(name="音轨", roots=[str(samples)],
                                             provider="local", kind="movie", language="zh-CN"))["id"]
-        wait_for(api, "completed")
+        wait_for(api, "completed", api("ManageTask", dict(action="scan", id=tracks))["id"])
         items = {Path(i["path"]): i["id"] for i in api("Catalog", dict(libraryId=tracks))["items"]}
         api("Playback", dict(itemId=items[labelled], player="mpv", discAngle=1), 400)
         api("Playback", dict(itemId=items[legacy], player="apple"), 400)
@@ -1037,7 +1035,7 @@ with (
         originals = {p: p.read_bytes() for p in work.glob("*.jpg")}
         art = api("CreateLibrary", dict(name="海报", roots=[str(art_root)],
                                        provider="local", kind="series", language="zh-CN"))["id"]
-        wait_for(api, "completed")
+        wait_for(api, "completed", api("ManageTask", dict(action="scan", id=art))["id"])
         for _ in range(100):
             row = api("Catalog", dict(libraryId=art))["items"][0]
             if row.get("thumbnail"):

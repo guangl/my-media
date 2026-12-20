@@ -95,7 +95,7 @@ import Testing
         LibraryPanel.downloads(nil).content(client)
         SearchSuggestions(terms: ["星河", "星辰"]) {}
       })
-    try await render(HistoryView(client: client, day: HistoryDay(enabled: true)))
+    try await render(RejectedProgress(client: client))
   }
 
   @Test @MainActor func scopedSearchRestoresLibraryFilters() async throws {

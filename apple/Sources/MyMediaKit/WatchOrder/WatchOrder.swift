@@ -134,7 +134,7 @@ struct WatchOrder: View {
   var body: some View {
     Group {
       #if os(macOS)
-        desktop.navigationTitle("观看顺序")
+        desktop.mediaPage().navigationTitle("观看顺序")
       #else
         phone
       #endif

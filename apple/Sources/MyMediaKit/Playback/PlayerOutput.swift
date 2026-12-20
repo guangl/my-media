@@ -49,7 +49,12 @@ extension PlayerModel {
   }
 
   func draw() {
-    if let frame = mpv?.frame(view: renderPixels) { image = frame }
+    if let frame = mpv?.frame(view: renderPixels) {
+      image = frame
+      #if os(macOS)
+        softwarePip?.submit(frame)
+      #endif
+    }
   }
 
   func setVolume(_ value: Double) {
@@ -79,6 +84,8 @@ extension PlayerModel {
 
   func configureMPV(_ mpv: MPV) {
     mpv.set("sub-speed", String(1 / captionRate))
+    adjustDelay("audio-delay", milliseconds: audioDelay)
+    adjustDelay("sub-delay", milliseconds: subtitleDelay)
     #if os(macOS)
       OutputPreferences().apply(to: mpv)
     #endif
@@ -147,3 +154,74 @@ extension PlayerModel {
     return (time, done)
   }
 }
+
+#if os(macOS)
+  extension PlayerModel {
+    // Keep the original video samples. Shift only the selected audio track,
+    // clipping to the video timeline so end-of-episode detection stays intact.
+    static func alignedAsset(_ source: AVAsset, milliseconds: Int) async throws
+      -> AVMutableComposition
+    {
+      let duration = try await source.load(.duration)
+      let audio = try await source.loadTracks(withMediaType: .audio)
+      guard duration.isNumeric, audio.count == 1, let track = audio.first else {
+        throw URLError(.unsupportedURL)
+      }
+      let shift = CMTime(value: Int64(milliseconds), timescale: 1000)
+      let span = try await track.load(.timeRange)
+      let start = max(span.start, .zero - shift)
+      let end = min(span.end, duration - shift)
+      guard end > start else { throw URLError(.badServerResponse) }
+      let asset = AVMutableComposition()
+      let videos = try await source.loadTracks(withMediaType: .video)
+      guard videos.count == 1, let video = videos.first,
+        let visual = asset.addMutableTrack(
+          withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid)
+      else { throw URLError(.unsupportedURL) }
+      let videoRange = try await video.load(.timeRange)
+      visual.preferredTransform = try await video.load(.preferredTransform)
+      try visual.insertTimeRange(videoRange, of: video, at: videoRange.start)
+      guard
+        let output = asset.addMutableTrack(
+          withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid)
+      else { throw URLError(.cannotCreateFile) }
+      try output.insertTimeRange(CMTimeRange(start: start, end: end), of: track, at: start + shift)
+      return asset
+    }
+
+    func alignNativeAudio() {
+      syncTask?.cancel()
+      guard let original = native.currentItem,
+        let source = syncSource ?? original.asset as? AVURLAsset
+      else { return }
+      syncSource = source
+      let delay = audioDelay
+      syncTask = Task { [weak self] in
+        do {
+          try await Task.sleep(for: .milliseconds(220))
+          let asset: AVAsset
+          if delay == 0 {
+            asset = source
+          } else {
+            asset = try await Self.alignedAsset(source, milliseconds: delay)
+          }
+          guard !Task.isCancelled, let self, native.currentItem === original, let info else {
+            return
+          }
+          let item = AVPlayerItem(asset: asset)
+          item.appliesPerFrameHDRDisplayMetadata = true
+          item.audioTimePitchAlgorithm = .spectral
+          item.preferredForwardBufferDuration = original.preferredForwardBufferDuration
+          pendingSeek = PendingSeek()
+          ready = false
+          native.replaceCurrentItem(with: item)
+          seekNative(info, interactive: false)
+          native.rate = effectiveRate
+          syncProblem = false
+        } catch {
+          if !Task.isCancelled, self?.native.currentItem === original { self?.syncProblem = true }
+        }
+      }
+    }
+  }
+#endif

@@ -13,6 +13,9 @@ struct VideoSurface: View {
         InlinePlayer(model: player, standardRange: standardRange).id(revision).allowsHitTesting(
           false)
       }
+      #if os(macOS)
+        if player.mpv != nil { SoftwarePipSurface(model: player).allowsHitTesting(false) }
+      #endif
       if player.mpv != nil { PlaybackDisplayLink(model: player).allowsHitTesting(false) }
       if let image = player.image {
         Image(decorative: image, scale: 1)
@@ -74,96 +77,5 @@ struct PictureEffect: ViewModifier {
           player.renderPixels = size
         }
     }.clipped()
-  }
-}
-
-struct PictureControls: View {
-  @Binding var settings: PictureSettings
-  @AppStorage("forceStandardRange") private var standardRange = false
-  @AppStorage("pictureExpanded") private var expanded = false
-  let player: PlayerModel
-
-  var body: some View {
-    Section {
-      DisclosureGroup("画面调整", isExpanded: $expanded) {
-        Toggle("限制为 SDR 动态范围", isOn: $standardRange)
-        Toggle("填充屏幕", isOn: $settings.fill)
-        if player.engine == "mpv" {
-          Toggle("自动裁剪黑边", isOn: $settings.automaticCrop)
-        }
-        Picker("旋转", selection: $settings.angle) {
-          ForEach([0, 90, 180, 270], id: \.self) { Text("\($0)°") }
-        }
-        adjust("缩放", $settings.zoom, 0.5...3)
-        adjust("水平移动", $settings.horizontal, -0.5...0.5)
-        adjust("垂直移动", $settings.vertical, -0.5...0.5)
-        adjust("亮度", $settings.brightness, -0.5...0.5)
-        adjust("对比度", $settings.contrast, 0.5...2)
-        adjust("饱和度", $settings.saturation, 0...2)
-        Button("恢复原始画面") { settings = PictureSettings() }
-      }
-    }
-  }
-
-  private func adjust(_ title: String, _ value: Binding<Double>, _ range: ClosedRange<Double>)
-    -> some View
-  {
-    LabeledContent(title) {
-      Slider(value: value, in: range)
-      Text(value.wrappedValue.formatted(.percent.precision(.fractionLength(0))))
-        .monospacedDigit().frame(minWidth: 55)
-    }
-  }
-}
-
-struct PlaybackMetrics: View {
-  let player: PlayerModel
-  let info: SessionInfo
-
-  var body: some View {
-    if info.fps > 0 { Text(String(format: "片源 %.2f fps", info.fps)) }
-    if let mpv = player.mpv {
-      TimelineView(.periodic(from: .now, by: 1)) { _ in
-        VStack(alignment: .leading) {
-          if let depth = player.image?.bitsPerComponent { Text("渲染精度　\(depth) 位 / 通道") }
-          #if os(macOS)
-            if let route = AudioRoute.current() {
-              Text("系统输出　\(route.name) · \(route.channels) 声道")
-            }
-          #endif
-          if let transfer = mpv.text("video-out-params/gamma"),
-            let primaries = mpv.text("video-out-params/primaries")
-          {
-            Text("色彩　" + primaries + " · " + transfer.uppercased())
-          }
-          let decoded = mpv.number("estimated-vf-fps")
-          if decoded > 0 { Text(String(format: "解码输出 %.2f fps", decoded)) }
-          if let decoder = mpv.text("video-codec") { Text("解码器　" + decoder) }
-          if let hardware = mpv.text("hwdec-current") {
-            Text(hardware == "no" ? "软件解码" : "硬件解码　" + hardware)
-          }
-          let dropped = mpv.number("frame-drop-count")
-          if dropped >= 0 { Text("显示丢帧　\(Int(dropped))") }
-          if let channels = mpv.text("audio-out-params/hr-channels"),
-            let rate = mpv.text("audio-out-params/samplerate")
-          {
-            let format = mpv.text("audio-out-params/format") ?? ""
-            Text("音频输出　\(channels) · \(rate) Hz · \(format)")
-          }
-        }
-      }
-    }
-    #if os(iOS)
-      TimelineView(.periodic(from: .now, by: 1)) { _ in
-        let audio = AVAudioSession.sharedInstance()
-        let routes = audio.currentRoute.outputs
-        let output = routes.map(\.portName).joined(separator: "、")
-        if !output.isEmpty {
-          Text("音频输出　\(output) · \(audio.outputNumberOfChannels) 声道 · \(Int(audio.sampleRate)) Hz")
-          Text("输出上限　\(audio.maximumOutputNumberOfChannels) 声道")
-          Text(routes.contains(where: \.isSpatialAudioEnabled) ? "空间音频已开启" : "当前未启用空间音频")
-        }
-      }
-    #endif
   }
 }

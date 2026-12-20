@@ -34,6 +34,7 @@ import Testing
     let start = PlayerScreen(client: client, clip: first, episodes: rows, mode: "auto")
     let end = PlayerScreen(client: client, clip: last, episodes: rows, mode: "auto")
     #expect(start.completionAction(mode: "next") == .next(last))
+    #expect(start.completionAction(mode: "exit") == .exit)
     #expect(end.completionAction(mode: "next") == .exit)
     #expect(end.completionAction(mode: "one") == .replay)
     #expect(end.completionAction(mode: "loop") == .next(first))

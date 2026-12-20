@@ -55,6 +55,9 @@ import SwiftUI
         .focusEffectDisabled()
       #endif
     }
+    #if os(macOS)
+      .commands { MediaCommands() }
+    #endif
   }
   private var tabs: some View {
     MediaShell(address: server).id(server)

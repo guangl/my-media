@@ -12,23 +12,8 @@ final class MPV {
   var automaticCrop = false
   var lastDisplayTick: ContinuousClock.Instant?
   init?(muted: Bool = false) {
-    #if os(iOS)
-      guard let ptr = mm_create("", muted ? 1 : 0) else { return nil }
-      handle = ptr
-    #else
-      let options: [String?] = [
-        ProcessInfo.processInfo.environment["MYMEDIA_LIBMPV"],
-        Bundle.main.privateFrameworksURL?.appending(path: "libmpv.2.dylib").path,
-        "/opt/homebrew/lib/libmpv.2.dylib", "/usr/local/lib/libmpv.2.dylib",
-      ]
-      for case let path? in options where path.hasPrefix("/") {
-        if let ptr = mm_create(path, muted ? 1 : 0) {
-          handle = ptr
-          return
-        }
-      }
-      return nil
-    #endif
+    guard let ptr = mm_create(muted ? 1 : 0) else { return nil }
+    handle = ptr
   }
   private var captionDirectory: URL?
   private var captionTrack: String?

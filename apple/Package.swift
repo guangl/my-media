@@ -12,7 +12,7 @@ let package = Package(
   ],
   targets: [
     .target(name: "MyMediaUI"),
-    .target(name: "PlayerBridge", dependencies: [.product(name: "MPVKit", package: "MPVKit", condition: .when(platforms: [.iOS]))]),
+    .target(name: "PlayerBridge", dependencies: [.product(name: "MPVKit", package: "MPVKit")]),
     .target(
       name: "MyMediaKit",
       dependencies: [

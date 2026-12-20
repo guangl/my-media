@@ -10,4 +10,4 @@
 | 容器和原盘工具 | [Dockerfile](deploy/Dockerfile) 与[构建脚本](server/disc/build.sh)，包括 FFmpeg、DVD 和 Blu-ray 组件、whisper.cpp 与字体 |
 | 设计原型 | [Lucide 图标许可](docs/macOS-V3/Lucide-LICENSE.txt)；外部海报、剧照及示例媒体的权利归各自权利人 |
 
-Mac DMG 不随附 libmpv。iPhone 构建使用 MPVKit，实际链接的组件取决于构建配置。再分发前请按具体产物核对许可证、署名、对应源代码及其他分发要求。提交测试样例时请使用自行生成或有权再分发的文件。
+Mac 和 iPhone 构建都使用 MPVKit，实际链接的组件取决于构建配置。再分发前请按具体产物核对许可证、署名、对应源代码及其他分发要求。提交测试样例时请使用自行生成或有权再分发的文件。

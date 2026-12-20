@@ -48,6 +48,9 @@ actor LibraryMirror {
   nonisolated private let directory: URL
   private let context: ModelContext
   private var active = Set<String>()
+  private var searchIndex: MirrorSearchIndex?
+  private var buildingIndex = false
+  private var searchGeneration = 0
   private var imageRevision = 0
   private var generation = [String: Int]()
 
@@ -80,16 +83,59 @@ actor LibraryMirror {
   }
 
   func page(_ server: String, query: String, offset: Int) throws -> [Clip] {
+    let candidates = searchIndex?.candidates(server: server, query: query)
+    if candidates?.isEmpty == true { return [] }
     var request = FetchDescriptor<MirroredItem>(
       predicate: #Predicate {
         $0.server == server && (query.isEmpty || $0.terms.localizedStandardContains(query))
       }, sortBy: [SortDescriptor(\.title), SortDescriptor(\.item)])
+    if let candidates {
+      // Recheck the original predicate for hash collisions and locale-specific matches.
+      request.predicate = #Predicate {
+        $0.server == server && candidates.contains($0.item)
+      }
+      return try context.fetch(request).lazy.filter { $0.terms.localizedStandardContains(query) }
+        .dropFirst(max(0, offset)).prefix(51).map { try Clip(serializedBytes: $0.payload) }
+    }
     request.fetchOffset = max(0, offset)
     request.fetchLimit = 51
     return try context.fetch(request).map { try Clip(serializedBytes: $0.payload) }
   }
 
+  private func invalidateIndex(_ server: String) {
+    searchGeneration &+= 1
+    if searchIndex?.server == server { searchIndex = nil }
+  }
+
+  func isIndexed(_ server: String) -> Bool { searchIndex?.server == server }
+
+  func prepareIndex(_ server: String) async {
+    guard !buildingIndex, searchIndex?.server != server,
+      let state = try? checkpoint(server), state.count > 0
+    else { return }
+    buildingIndex = true
+    defer { buildingIndex = false }
+    let generation = searchGeneration
+    var request = FetchDescriptor<MirroredItem>(predicate: #Predicate { $0.server == server })
+    // Batch reads require committed rows. apply() saves each delta before invalidating the index.
+    request.includePendingChanges = false
+    guard let rows = try? context.fetch(request, batchSize: 128), rows.count == state.count else {
+      return
+    }
+    var index = MirrorSearchIndex(server: server, count: rows.count)
+    for position in rows.indices {
+      if position % 128 == 0 {
+        await Task.yield()
+        guard !Task.isCancelled, generation == searchGeneration else { return }
+      }
+      let row = rows[position]
+      index.append(row.item, terms: row.terms)
+    }
+    searchIndex = index
+  }
+
   func clear(_ server: String) throws {
+    invalidateIndex(server)
     generation[server, default: 0] += 1
     try context.delete(model: MirroredItem.self, where: #Predicate { $0.server == server })
     try context.delete(model: MirrorImage.self, where: #Predicate { $0.server == server })
@@ -141,6 +187,7 @@ actor LibraryMirror {
       state.size = size
       state.cursor = batch.cursor
       try context.save()
+      if batch.reset || !ids.isEmpty { invalidateIndex(server) }
     } catch {
       context.rollback()
       throw error
@@ -285,6 +332,7 @@ actor LibraryMirror {
       }
       if delta.reset { checkingTail = false }
       if !advanced || (!delta.more && checkingTail) {
+        await prepareIndex(server)
         try await fillImages(server, limit: MirrorImage.budget)
         return
       }
@@ -355,5 +403,72 @@ extension LibraryMirror {
       if rows.count < 100 { return result }
       request.fetchOffset = (request.fetchOffset ?? 0) + 100
     }
+  }
+}
+
+// One bit per item in each hashed character bucket. Cap at 16 MiB per
+// active mirror and fall back to the original query for broad matches.
+struct MirrorSearchIndex {
+  let server: String
+  private let locale = Locale.current
+  private var ids = [String]()
+  private var bits = [UInt64]()
+  private let width: Int
+
+  init(server: String, count: Int = 0) {
+    self.server = server
+    let blocks = max(1, (count + 63) / 64)
+    var size = 8192
+    while size > 1 && size > (16 << 20) / 8 / blocks { size /= 2 }
+    width = size
+    bits.reserveCapacity(blocks * size)
+    ids.reserveCapacity(count)
+  }
+
+  private static func grams(_ text: String, locale: Locale, visit: (Int) -> Void) {
+    let normalized = text.folding(
+      options: [.caseInsensitive, .widthInsensitive, .diacriticInsensitive], locale: locale)
+    var previousPair: UInt32?
+    var last: UInt32?
+    for scalar in normalized.unicodeScalars {
+      if let last {
+        let pair = (last &* 16_777_619) ^ scalar.value
+        visit(Int(pair))
+        if let previousPair { visit(Int((previousPair &* 16_777_619) ^ scalar.value)) }
+        previousPair = pair
+      }
+      last = scalar.value
+    }
+  }
+
+  mutating func append(_ id: String, terms: String) {
+    let bit = ids.count % 64
+    if bit == 0 { bits.append(contentsOf: repeatElement(0, count: width)) }
+    let base = bits.count - width
+    let mask = UInt64(1) << bit
+    let bucketMask = width - 1
+    Self.grams(terms, locale: locale) { bits[base + ($0 & bucketMask)] |= mask }
+    ids.append(id)
+  }
+
+  func candidates(server: String, query: String) -> [String]? {
+    guard self.server == server, !query.isEmpty, locale == .current else { return nil }
+    var buckets = Set<Int>()
+    Self.grams(query, locale: locale) { buckets.insert($0 & (width - 1)) }
+    guard !buckets.isEmpty else { return nil }
+    var matches = [String]()
+    for base in stride(from: 0, to: bits.count, by: width) {
+      var mask = UInt64.max
+      for bucket in buckets {
+        mask &= bits[base + bucket]
+        if mask == 0 { break }
+      }
+      while mask != 0 {
+        matches.append(ids[base / width * 64 + mask.trailingZeroBitCount])
+        if matches.count > 400 { return nil }
+        mask &= mask - 1
+      }
+    }
+    return matches
   }
 }

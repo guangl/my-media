@@ -1,6 +1,7 @@
 import Connect
 import Darwin
 import Foundation
+import SwiftUI
 import Testing
 
 @testable import MyMediaKit
@@ -43,6 +44,7 @@ private func mirrorBatch(_ range: Range<Int>, cursor: String, reset: Bool = fals
   } catch URLError.dataLengthExceedsMaximum {}
   #expect(try await cache.status("a") == state)
   try await cache.apply(next, server: "a", limit: limit)
+  await cache.prepareIndex("a")
   #expect(try await cache.page("a", query: "小明", offset: 0).count == 51)
   #expect(try await cache.page("a", query: "", offset: 50).count == 10)
   var delta = mirrorBatch(1..<2, cursor: "third")
@@ -227,6 +229,13 @@ private func mirrorBatch(_ range: Range<Int>, cursor: String, reset: Bool = fals
     )
     let restored = try LibraryMirror(directory: directory)
     #expect(try await restored.status(server).count == 100_000)
+    let buildStart = ContinuousClock.now
+    await restored.prepareIndex(server)
+    #expect(await restored.isIndexed(server))
+    let queryStart = ContinuousClock.now
+    #expect(try await restored.page(server, query: "099999", offset: 0).first?.id == "item-99999")
+    print(
+      "mirror index=\(buildStart.duration(to: queryStart)) query=\(queryStart.duration(to: .now))")
     #expect(try await restored.page(server, query: "已更新", offset: 0).count == 2)
     #expect(try await restored.page(server, query: "000050", offset: 0).isEmpty)
     #expect(try await restored.page(server, query: "100050", offset: 0).first?.id == "item-100050")
@@ -378,5 +387,53 @@ private func mirrorBatch(_ range: Range<Int>, cursor: String, reset: Bool = fals
     try await render(OfflineMarkButton(client: client, clip: row))
     try await render(BatchMarks(client: client, clip: row))
     #expect(OfflineMarks.shared.value(client.address, item: row.id) == nil)
+  }
+#endif
+
+@Test func localIndexNarrowsSearchWithoutCrossingServers() {
+  var index = MirrorSearchIndex(server: "a", count: 33000)
+  for n in 0..<33000 {
+    index.append(String(n), terms: n == 32515 ? "小明与Ｃafé" : "影片 \(n)")
+  }
+  #expect(index.candidates(server: "a", query: "小明")?.contains("32515") == true)
+  #expect(index.candidates(server: "a", query: "cafe")?.contains("32515") == true)
+  #expect(index.candidates(server: "b", query: "小明") == nil)
+  #expect(index.candidates(server: "a", query: "小") == nil)
+  #expect(index.candidates(server: "a", query: "影片") == nil)
+}
+
+#if os(macOS)
+  @Test func macUpdateComparesTheInstalledClientIndependently() {
+    #expect(MacRelease(state: "current", tag: "v1.10.0").message(installed: "1.9.0").contains("发现"))
+    #expect(
+      MacRelease(state: "available", tag: "v1.1.0").message(installed: "1.2.0").contains("最新"))
+    #expect(MacRelease(state: "disabled", tag: nil).message(installed: "1.1.0").contains("未开启"))
+  }
+#endif
+
+#if os(macOS)
+  @Test @MainActor func mirrorResultsRenderWithoutServer() async throws {
+    let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let mirror = try LibraryMirror(directory: root)
+    let client = PlaybackClient(address: "file:///unreachable")
+    for n in 0..<4 {
+      try await mirror.apply(
+        mirrorBatch((50 * n)..<(50 * n + 50), cursor: String(n), reset: n == 0),
+        server: client.address, limit: 1 << 22)
+    }
+    #expect(try await mirror.status(client.address).count == 200)
+    let before = try await mirror.page(client.address, query: "小明", offset: 150)
+    #expect(before.count == 50)
+    await mirror.prepareIndex(client.address)
+    #expect(await mirror.isIndexed(client.address))
+    #expect(
+      try await mirror.page(client.address, query: "000199", offset: 0).first?.id == "item-199")
+    #expect(try await mirror.page(client.address, query: "小明", offset: 150).count == 50)
+    try await render(
+      NavigationStack {
+        MirrorResults(client: client, mirror: mirror, term: "小明", reconnect: {}).frame(
+          width: 450, height: 380)
+      })
   }
 #endif

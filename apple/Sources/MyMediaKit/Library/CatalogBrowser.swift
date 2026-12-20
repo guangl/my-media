@@ -16,6 +16,11 @@ struct CatalogBrowser: View {
   @State private var previewFailed = false
   @State private var moreFailed = false
   @State private var nextRequest = ""
+  #if os(macOS)
+    @Environment(\.catalogLocations) private var locations
+    @State private var position = ScrollPosition(idType: String.self)
+    @State private var restored = false
+  #endif
   var embedded: Bool {
     #if os(macOS)
       false
@@ -119,6 +124,13 @@ struct CatalogBrowser: View {
       await refreshSmartList {
         try await reload()
       }
+    }
+    .task(id: pages.items.first?.id, priority: .utility) {
+      guard !expanded, let base = URL(string: client.address), query.search.isEmpty else { return }
+      let urls = items.prefix(18).filter { !$0.thumbnail.isEmpty }.map {
+        base.appending(path: $0.artwork(width: 480))
+      }
+      await prefetchArtwork(urls, pixels: 720)
     }
     .task(id: [pages.number, retry]) {
       // Re-read the current page when returning from details or playback.
@@ -238,7 +250,13 @@ extension CatalogBrowser {
         Text("当前仅按原文匹配。可缩小搜索范围，或稍后再试拼音搜索。")
           .font(.caption).foregroundStyle(.secondary)
       }
-      if loading {
+      if loading || failed, query.allLibraries, !query.search.isEmpty,
+        query.filter.isEmpty, query.group.isEmpty, let mirror = LibraryMirror.shared
+      {
+        MirrorResults(
+          client: client, mirror: mirror, term: query.search,
+          reconnect: failed ? { retryLibrary() } : nil)
+      } else if loading {
         catalogPlaceholder
       } else if failed {
         Button("读取片库失败，重试") {
@@ -258,6 +276,22 @@ extension CatalogBrowser {
             results(wall)
             moreResults
           }.scrollDismissesKeyboard(.immediately)
+            #if os(macOS)
+              .scrollPosition($position)
+              .onScrollPhaseChange { _, phase, context in
+                guard phase == .idle, query.search.isEmpty else { return }
+                locations?.save(
+                  query, y: context.geometry.contentOffset.y + context.geometry.contentInsets.top,
+                  batches: pages.batchCount)
+              }
+              .onChange(of: pages.batchCount, initial: true) {
+                guard !restored, let saved = locations?.read(query),
+                  pages.batchCount >= saved.batches
+                else { return }
+                position.scrollTo(y: saved.y)
+                restored = true
+              }
+            #endif
         }
       }
     }
@@ -304,12 +338,26 @@ extension CatalogBrowser {
       CatalogPreviewStore.shared.save(first, endpoint: client.address, query: query)
     }
     updated.receive(first)
-    while updated.batchCount < count && !updated.next.isEmpty {
+    var target = count
+    #if os(macOS)
+      if !restored, let saved = locations?.read(query) { target = max(target, saved.batches) }
+    #endif
+    while updated.batchCount < target && !updated.next.isEmpty {
       let cursor = updated.next
       let page = try await fetch(query.request(after: cursor))
       updated.append(page, after: cursor)
     }
-    if pages.batchCount == count { pages = updated }
+    if pages.batchCount == count {
+      pages = updated
+      #if os(macOS)
+        if !restored, let saved = locations?.read(query),
+          updated.batchCount >= saved.batches || updated.next.isEmpty
+        {
+          position.scrollTo(y: saved.y)
+          restored = true
+        }
+      #endif
+    }
   }
 
   @ViewBuilder private var profileResults: some View {

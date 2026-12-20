@@ -24,22 +24,6 @@ import Testing
   #expect(query.request(after: "").sort == "added_asc")
 }
 
-@Test func historyRemovalOnlyTargetsSelectedSessions() throws {
-  var selection = HistorySelection()
-  #expect(selection.removal == nil)
-  selection.toggle("b")
-  selection.toggle("a")
-  let request = try #require(selection.removal)
-  #expect(request.action == "remove")
-  #expect(request.sessions == ["a", "b"])
-  selection.toggle("a")
-  #expect(selection.removal?.sessions == ["b"])
-  for index in 1...99 { selection.toggle(String(index)) }
-  #expect(selection.removal?.sessions.count == 100)
-  selection.toggle("overflow")
-  #expect(selection.removal == nil)
-}
-
 @Test @MainActor func historyRewindsOnceWhileSegmentsPreserveExactLoopBounds() {
   let row = Mymedia_V1_Viewing.with {
     $0.itemID = "episode-4"
@@ -101,30 +85,4 @@ import Testing
     try await render(NavigationStack { browser.environment(\.cinemaStyle, detailStyle) })
   }
 
-  @Test @MainActor func historyDestinationsRenderWithoutServer() async throws {
-    let client = PlaybackClient(address: "file:///offline-" + UUID().uuidString)
-    let row = Mymedia_V1_Viewing.with {
-      $0.itemID = UUID().uuidString
-      $0.session = UUID().uuidString
-      $0.title = "星河"
-      $0.startedUnix = 1_700_000_000
-      $0.device = "iPhone"
-      $0.elapsed = 15
-      $0.position = 120
-    }
-    var selected = HistorySelection()
-    selected.toggle(row.session)
-    let chosen = selected
-    try await render(
-      NavigationStack {
-        List {
-          HistoryRecordRow(client: client, row: row, selection: .constant(chosen))
-          HistoryRecordRow(client: client, row: row, selection: .constant(HistorySelection()))
-        }
-      })
-    try await render(HistoryView(client: client, embedded: true))
-    try await render(HistoryPlayback(client: client, record: row))
-    let mark = row.resumeMark(back: 0)
-    try await render(RecordedPlayback(client: client, mark: mark))
-  }
 #endif

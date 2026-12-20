@@ -1,7 +1,7 @@
 #pragma once
 #include <stdint.h>
 typedef struct MMPlayer MMPlayer;
-MMPlayer *mm_create(const char *path, int mute);
+MMPlayer *mm_create(int mute);
 void mm_destroy(MMPlayer *p);
 int mm_caption(MMPlayer *p, const char *path);
 int mm_audio_file(MMPlayer *p, const char *url);

@@ -87,6 +87,7 @@ struct ViewingSettings: View {
   @AppStorage("skipSeconds") private var seek = 10
   @AppStorage("videoFill") private var fill = false
   @AppStorage("startFullscreen") private var fullscreen = false
+  @AppStorage("matchCinemaDisplay") private var matchCinemaDisplay = false
 
   @AppStorage("language.sid") private var language = "自动"
   private var key: String { "MyMedia.home." + client.address }
@@ -308,6 +309,7 @@ extension ViewingSettings {
       }
       #if os(macOS)
         Toggle("全屏启动", isOn: $fullscreen)
+        Toggle("全屏时匹配影片刷新率", isOn: $matchCinemaDisplay).help("仅切换同分辨率的兼容刷新率，退出后还原。切换时屏幕可能短暂变黑。")
       #endif
     }
   }

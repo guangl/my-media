@@ -181,7 +181,16 @@ import SwiftUI
         Text("−" + Self.playbackTime(info.duration - scrub.position(current: player.current)))
       }.font(.system(size: 12, weight: .medium).monospacedDigit())
         .task(id: dragging ? Int(scrub.target) : -1) {
-          if let url = await scrub.previewURL(client: client, info: info) { scrub.preview = url }
+          if let file = player.offline?.file {
+            guard dragging else { return }
+            do { try await Task.sleep(for: .milliseconds(150)) } catch { return }
+            let frame = await LocalPreview.shared.frame(file, at: scrub.target)
+            guard !Task.isCancelled, dragging else { return }
+            scrub.localFrame = frame
+          } else if let url = await scrub.previewURL(client: client, info: info), !Task.isCancelled
+          {
+            scrub.preview = url
+          }
         }
     }
 
@@ -297,8 +306,9 @@ import SwiftUI
             trackPicker(info, "subtitle", "字幕", "sid").pickerStyle(.inline)
           }
         }
-        if player.floating != nil && player.mpv == nil {
-          Button("画中画", systemImage: "pip") { player.toggleWindow() }.help("画中画")
+        if player.floating != nil || player.mpv != nil {
+          Button("画中画", systemImage: "pip") { player.toggleWindow() }.help(
+            "画中画")
         }
         Button(
           fullscreen ? "退出全屏" : "进入全屏",

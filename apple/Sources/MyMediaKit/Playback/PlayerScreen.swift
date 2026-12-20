@@ -47,6 +47,7 @@ struct PlayerScreen: View {
     @State var fullscreen = false
     @State var playbackWindow: NSWindow?
     @State private var returning = false
+    @State private var displaySDR = false
 
     private func immersive(_ active: Bool) {
       guard fullscreen != active else { return }
@@ -174,7 +175,7 @@ extension PlayerScreen {
           .background(PlaybackOrientation())
           .ignoresSafeArea().statusBarHidden().persistentSystemOverlays(.hidden)
       #else
-        playbackSurface.mediaPage()
+        playbackSurface
       #endif
     }
     .background(.black)
@@ -185,6 +186,19 @@ extension PlayerScreen {
       .toolbar(.hidden, for: .tabBar)
       .toolbar(.hidden, for: .navigationBar)
     #else
+      .focusedSceneValue(
+        \.mediaTransport,
+        locked || settings
+          ? nil
+          : MacTransport(
+            toggle: { player.pause(!player.paused) },
+            skip: { player.seek(player.current + Double($0 * skip)) }, back: returnFromPlayer)
+      )
+      .background { if !locked && !settings { BackSwipe(back: returnFromPlayer) } }
+      .modifier(
+        DisplayAdaptation(
+          window: playbackWindow, fullscreen: fullscreen, model: player, sdr: $displaySDR)
+      )
       .navigationTitle("")
       .navigationBarBackButtonHidden(true)
       .toolbar(.hidden, for: .windowToolbar)
@@ -297,7 +311,7 @@ extension PlayerScreen {
             dimming: $dimming, visible: $visible, interaction: $interaction))
       #if os(macOS)
         let showChrome =
-          showDesktopControls || player.info == nil || !player.error.isEmpty
+          (!locked && showDesktopControls) || player.info == nil || !player.error.isEmpty
         HStack(spacing: 12) {
           if showChrome {
             MediaReturnButton { returnFromPlayer() }
@@ -323,7 +337,33 @@ extension PlayerScreen {
               .lineLimit(1).truncationMode(.middle).shadow(color: .black.opacity(0.5), radius: 3)
           }
           Spacer(minLength: 8)
+          if showChrome {
+            TimelineView(.everyMinute) { clock in
+              Text(clock.date, style: .time).monospacedDigit().fixedSize()
+            }
+          }
+          if showChrome, let info = player.info, !player.paused, info.duration > player.current {
+            let seconds = (info.duration - player.current) / max(0.1, player.actualSpeed)
+            ViewThatFits(in: .horizontal) {
+              Text(
+                "预计 \(Date().addingTimeInterval(seconds).formatted(date: .omitted, time: .shortened)) 结束"
+              )
+              .font(.caption).monospacedDigit().fixedSize()
+              Color.clear.frame(width: 0, height: 0)
+            }
+          }
           skipAction.fixedSize()
+          if (showChrome || (locked && visible)) && player.info != nil && player.error.isEmpty {
+            Button {
+              locked.toggle()
+              visible = true
+              interaction = Date()
+            } label: {
+              Image(systemName: locked ? "lock.fill" : "lock.open")
+                .frame(width: 34, height: 34).background(.black.opacity(0.5), in: Circle())
+            }.help(locked ? "解锁控件" : "锁定控件")
+              .accessibilityLabel(locked ? "解锁控件" : "锁定控件")
+          }
         }
         .buttonStyle(.plain).foregroundStyle(.white)
         .padding(.horizontal, 22).padding(.top, 18).padding(.bottom, 34)
@@ -356,9 +396,17 @@ extension PlayerScreen {
   @ViewBuilder var screen: some View {
     ZStack {
       Color.black
-      VideoSurface(player: player, standardRange: standardRange, revision: revision)
+      #if os(macOS)
+        let limitRange = standardRange || displaySDR
+      #else
+        let limitRange = standardRange
+      #endif
+      VideoSurface(player: player, standardRange: limitRange, revision: revision)
         .modifier(PictureEffect(settings: picture, player: player))
       captions
+        #if os(macOS)
+          .onPreferenceChange(PlayingCaption.self) { player.pipCaption = $0 }
+        #endif
       if !player.error.isEmpty {
         VStack {
           Text(player.error)

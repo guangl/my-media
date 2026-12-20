@@ -6,6 +6,13 @@ import Testing
 
 #if os(macOS)
 
+  @Test @MainActor func matchesOnlyIntegralCadences() {
+    #expect(CinemaDisplay.cadenceError(120, fps: 24) == 0)
+    #expect(CinemaDisplay.cadenceError(60, fps: 24) > 1)
+    #expect(CinemaDisplay.cadenceError(60, fps: 0).isInfinite)
+    #expect(CinemaDisplay.cadenceError(119.88, fps: 23.976) < 0.01)
+  }
+
   @Test @MainActor func separatesChromaLayoutFromBitDepth() {
     for format in ["nv12", "nv16", "yuv420p"] {
       #expect(!MPV.needsWidePixels(format: format, transfer: "bt.1886"))
@@ -97,8 +104,12 @@ import Testing
       guard let image = player.frame(), let data = image.dataProvider?.data,
         let bytes = CFDataGetBytePtr(data)
       else { continue }
-      let centre = image.bytesPerRow * (image.height / 2) + image.width * 2
-      let difference = Int(bytes[centre]) - Int(bytes[centre + 2])
+      // The renderer returns either RGB0 or little-endian RGBA64. Compare
+      // the high bytes of red and blue at the same pixel for both formats.
+      let stride = image.bitsPerComponent / 8
+      let centre =
+        image.bytesPerRow * (image.height / 2) + image.width / 2 * 4 * stride + stride - 1
+      let difference = Int(bytes[centre]) - Int(bytes[centre + 2 * stride])
       if red ? difference > 60 : difference < -60 { return image }
     }
     throw URLError(.timedOut)
@@ -159,6 +170,9 @@ import Testing
   @Test(.enabled(if: ProcessInfo.processInfo.environment["MYMEDIA_DECODE_MATRIX"] == "1"))
   @MainActor func decodeHEVCAndSeekWithoutAudioDevice() async throws {
     for sample in [
+      DecoderSample(
+        name: "4K", size: "3840x2160", format: "yuv420p10le", transfer: "bt709", audio: "ac3",
+        channels: 6),
       DecoderSample(
         name: "8K", size: "7680x4320", format: "yuv420p", transfer: "bt709", audio: "ac3",
         channels: 6),

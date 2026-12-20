@@ -45,7 +45,7 @@ struct PlaybackGestures: ViewModifier {
         }
         .onHover { hovering = $0 }
         .onContinuousHover { state in
-          if case .active = state, !locked, model.scanDirection == 0, !model.temporary {
+          if case .active = state, model.scanDirection == 0, !model.temporary {
             let now = Date()
             guard !visible || now.timeIntervalSince(interaction) >= 0.25 else { return }
             visible = true
@@ -83,7 +83,9 @@ struct PlaybackGestures: ViewModifier {
     private func installWheel() {
       controlsLocked = locked
       wheel = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { event in
-        guard hovering, !controlsLocked, event.window?.isKeyWindow == true else { return event }
+        guard hovering, abs(event.scrollingDeltaY) > abs(event.scrollingDeltaX), !controlsLocked,
+          event.window?.isKeyWindow == true
+        else { return event }
         volume = min(1, max(0, volume + event.scrollingDeltaY / 100))
         return nil
       }

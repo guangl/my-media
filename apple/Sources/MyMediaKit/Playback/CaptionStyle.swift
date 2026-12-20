@@ -42,6 +42,14 @@ enum CaptionAppearance {
   }
 }
 
+struct PlayingCaption: PreferenceKey {
+  static let defaultValue = ""
+  static func reduce(value: inout String, nextValue: () -> String) {
+    let next = nextValue()
+    if !next.isEmpty { value = next }
+  }
+}
+
 struct CaptionLabel: View {
   let text: String
   var preview = false
@@ -72,6 +80,7 @@ struct CaptionLabel: View {
         size: size,
         design: font == "衬线" ? .serif : font == "圆体" ? .rounded : .default)
     )
+    .preference(key: PlayingCaption.self, value: preview ? "" : script.convert(text))
     .tracking(size * 0.04)
     .multilineTextAlignment(.center)
     .compositingGroup()

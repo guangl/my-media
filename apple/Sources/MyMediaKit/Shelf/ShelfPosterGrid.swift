@@ -115,6 +115,14 @@ struct ShelfPosterGrid: View {
       }
     }
     .scrollPosition($position)
+    .task(id: items.first?.id, priority: .utility) {
+      guard let base = URL(string: store.client.address), row.id != .continuing else { return }
+      let posters = items.prefix(18).compactMap { item -> URL? in
+        let path = item.artwork(width: 480)
+        return path.isEmpty ? nil : base.appending(path: path)
+      }
+      await prefetchArtwork(posters, pixels: 720)
+    }
     .overlay(alignment: .trailing) {
       if showsIndex {
         PosterIndexRail(keys: index.keys, jump: jump)
@@ -157,10 +165,28 @@ actor PosterIndexCache {
   static let shared = PosterIndexCache()
   private var recent: [(titles: [PosterIndex.Title], index: PosterIndex)] = []
 
-  func index(for titles: [PosterIndex.Title]) -> PosterIndex {
+  func index(for titles: [PosterIndex.Title]) async -> PosterIndex {
     if let hit = recent.first(where: { $0.titles == titles }) { return hit.index }
     guard !Task.isCancelled else { return PosterIndex([]) }
-    let result = PosterIndex(titles: titles)
+    let result: PosterIndex
+    if titles.count < 256 {
+      result = PosterIndex(titles: titles)
+    } else {
+      // Keep conversion bounded and assemble chunks in input order for equal titles.
+      let size = (titles.count + 3) / 4
+      let names = await withTaskGroup(of: (Int, [String]).self) { group in
+        for start in stride(from: 0, to: titles.count, by: size) {
+          group.addTask {
+            (start, PosterIndex.transliterate(titles[start..<min(start + size, titles.count)]))
+          }
+        }
+        var chunks = [[String]](repeating: [], count: 4)
+        for await (start, values) in group { chunks[start / size] = values }
+        return chunks.flatMap { $0 }
+      }
+      guard !Task.isCancelled else { return PosterIndex([]) }
+      result = PosterIndex(titles: titles, names: names)
+    }
     if titles.count <= 5000 {
       if recent.count == 3 { recent.removeFirst() }
       recent.append((titles, result))
@@ -188,10 +214,20 @@ struct PosterIndex: Sendable {
     self.init(titles: clips.map(Title.init))
   }
 
-  init(titles: [Title]) {
-    let entries = titles.map { clip in
-      let title = clip.text
-      let latin = title.applyingTransform(.toLatin, reverse: false) ?? title
+  static func transliterate(_ titles: ArraySlice<Title>) -> [String] {
+    // Amortize ICU setup while keeping each title's word boundaries intact.
+    let texts = titles.map(\.text)
+    let converted = texts.joined(separator: "\n").applyingTransform(.toLatin, reverse: false)?
+      .components(separatedBy: "\n")
+    if let converted, converted.count == titles.count {
+      return converted
+    } else {
+      return texts.map { $0.applyingTransform(.toLatin, reverse: false) ?? $0 }
+    }
+  }
+
+  init(titles: [Title], names: [String]? = nil) {
+    let entries = zip(titles, names ?? Self.transliterate(titles[...])).map { clip, latin in
       let name = latin.folding(options: [.diacriticInsensitive, .widthInsensitive], locale: nil)
         .uppercased().drop(while: { !$0.isLetter && !$0.isNumber })
       let key = name.first.flatMap { $0.isASCII && $0.isLetter ? String($0) : nil } ?? "#"

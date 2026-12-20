@@ -67,7 +67,13 @@ public struct MediaHome: View {
   private var libraryView: some View {
     NavigationStack {
       VStack(spacing: 0) {
-        if connecting {
+        if connecting || !error.isEmpty, let mirror = LibraryMirror.shared,
+          searching || !search.isEmpty
+        {
+          MirrorResults(
+            client: client, mirror: mirror, term: search,
+            reconnect: connecting ? nil : { reconnect() })
+        } else if connecting {
           ProgressView()
         } else if !error.isEmpty {
           Text(error).foregroundStyle(.secondary)

@@ -7,9 +7,38 @@ private struct DetailDismissal: View {
   let sourceDeleted: Bool
 
   var body: some View {
-    Color.clear.onChange(of: sourceDeleted) { _, deleted in
-      if deleted { dismiss() }
+    Color.clear
+      .onChange(of: sourceDeleted) { _, deleted in
+        if deleted { dismiss() }
+      }
+  }
+}
+
+@MainActor private final class RecentEpisodes {
+  static let shared = RecentEpisodes()
+  private struct Key: Hashable {
+    let server: String
+    let library: String
+    let work: String
+  }
+  private struct Preview {
+    let rows: [Clip]
+    let saved: ContinuousClock.Instant
+  }
+  private var pages: [Key: Preview] = [:]
+  func remember(_ rows: [Clip], client: PlaybackClient, library: String, clip: Clip) {
+    guard !clip.workKey.isEmpty, !rows.isEmpty, rows.count <= 250 else { return }
+    if pages.count >= 8, let oldest = pages.min(by: { $0.value.saved < $1.value.saved }) {
+      pages.removeValue(forKey: oldest.key)
     }
+    pages[Key(server: client.address, library: library, work: clip.workKey)] = Preview(
+      rows: rows, saved: .now)
+  }
+  func read(_ client: PlaybackClient, library: String, clip: Clip) -> [Clip] {
+    guard let hit = pages[Key(server: client.address, library: library, work: clip.workKey)],
+      hit.saved.duration(to: .now) < .seconds(45)
+    else { return [] }
+    return hit.rows
   }
 }
 
@@ -62,7 +91,9 @@ struct ClipDetail: View {
     self.clip = clip
     self.exactEpisode = exactEpisode
     _resolvingEpisode = State(initialValue: !exactEpisode && !clip.series.isEmpty)
-    _episodes = State(initialValue: episodes)
+    _episodes = State(
+      initialValue: episodes.isEmpty
+        ? RecentEpisodes.shared.read(client, library: library, clip: clip) : episodes)
   }
 
   @State private var marking = false
@@ -329,6 +360,8 @@ extension ClipDetail {
     defer { if !Task.isCancelled { resolvingEpisode = false } }
     do {
       let result = try await EpisodeSection.load(client: client, library: library, clip: clip)
+      try Task.checkCancellation()
+      RecentEpisodes.shared.remember(result.rows, client: client, library: library, clip: clip)
       episodes = result.rows
       if resumeID == item.id, let index = episodes.firstIndex(where: { $0.id == item.id }) {
         episodes[index].progress = resume.records.first ?? .init()

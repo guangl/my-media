@@ -63,6 +63,12 @@ struct EpisodePicker<Controls: View>: View {
             }
           }.scrollTargetLayout().padding(4)
         }
+        .task(id: current.id, priority: .utility) {
+          guard let index = rows.firstIndex(where: { $0.id == current.id }) else { return }
+          let nearby = rows[max(0, index - 2)..<min(rows.count, index + 9)]
+          await prefetchArtwork(
+            nearby.compactMap { $0.detailImage($0.detail("still"), client: client) }, pixels: 640)
+        }
         .onGeometryChange(for: CGFloat.self) {
           $0.size.width
         } action: { space in

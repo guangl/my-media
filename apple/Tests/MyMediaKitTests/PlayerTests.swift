@@ -255,7 +255,7 @@
     let earlier = DateInterval(start: Date(timeIntervalSince1970: 1), duration: 86400)
     let past = try await client.records("history", interval: earlier)
     #expect(past.records.isEmpty && past.count == 0 && past.elapsed == 0)
-    try await render(HistoryView(client: client))
+    try await render(RejectedProgress(client: client))
     try await verifyPlayer(client, clip, catalog.items)
   }
 

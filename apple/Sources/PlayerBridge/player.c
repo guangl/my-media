@@ -1,18 +1,16 @@
 #include "PlayerBridge.h"
 #include <TargetConditionals.h>
-#include <dlfcn.h>
 #include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 
-// libmpv client ABI 2 and the software render API. Keep the library optional
-// so a clean build and AVFoundation playback require no external binaries.
+// libmpv client ABI 2 and the software render API.
 typedef struct {
   int type;
   void *data;
 } Param;
 struct MMPlayer {
-  void *library, *core, *renderer;
+  void *core, *renderer;
   atomic_bool dirty;
   void *(*create)(void);
   int (*initialize)(void *);
@@ -44,34 +42,19 @@ void mm_destroy(MMPlayer *p) {
   }
   if (p->core)
     p->terminate_destroy(p->core);
-  // macOS frameworks used by codecs cannot safely be unloaded.
-  if (p->library)
-    dlclose(p->library); // RTLD_NODELETE keeps the image mapped.
   free(p);
 }
-MMPlayer *mm_create(const char *path, int mute) {
+MMPlayer *mm_create(int mute) {
   MMPlayer *p = calloc(1, sizeof(*p));
   if (!p)
     return NULL;
   atomic_init(&p->dirty, 0);
-#if TARGET_OS_IOS
   // Statically linked SwiftPM frameworks need direct references so that
   // dead stripping cannot discard the entry points used by the bridge.
   extern unsigned long mpv_client_api_version(void);
   if ((mpv_client_api_version() >> 16) != 2)
     goto fail;
 #define SYM(f) do { extern __typeof__(*p->f) mpv_##f; p->f = mpv_##f; } while (0)
-#else
-  p->library = dlopen(path, RTLD_NOW | RTLD_LOCAL | RTLD_NODELETE);
-  if (!p->library)
-    goto fail;
-  unsigned long (*version)(void) = dlsym(p->library, "mpv_client_api_version");
-  if (!version || (version() >> 16) != 2)
-    goto fail;
-#define SYM(f)                                                                 \
-  if (!(p->f = dlsym(p->library, "mpv_" #f)))                                  \
-  goto fail
-#endif
   SYM(create);
   SYM(initialize);
   SYM(terminate_destroy);

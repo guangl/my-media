@@ -1,5 +1,58 @@
 import SwiftUI
 
+#if os(macOS)
+  import MediaPlayer
+
+  @MainActor
+  private final class MediaKeys {
+    private static weak var owner: MediaKeys?
+    private var targets: [(MPRemoteCommand, Any)] = []
+
+    init(_ model: PlayerModel, skip: Int) {
+      Self.owner?.stop()
+      Self.owner = self
+      let center = MPRemoteCommandCenter.shared()
+      func bind(_ command: MPRemoteCommand, _ apply: @escaping @MainActor (PlayerModel) -> Void) {
+        let token = command.addTarget { [weak model] _ in
+          Task { @MainActor in
+            if let model, model === Self.owner?.model { apply(model) }
+          }
+          return .success
+        }
+        targets.append((command, token))
+      }
+      self.model = model
+      bind(center.playCommand) { $0.pause(false) }
+      bind(center.pauseCommand) { $0.pause(true) }
+      bind(center.togglePlayPauseCommand) { $0.pause(!$0.paused) }
+      center.skipForwardCommand.preferredIntervals = [NSNumber(value: skip)]
+      center.skipBackwardCommand.preferredIntervals = [NSNumber(value: skip)]
+      bind(center.skipForwardCommand) { $0.seek($0.current + Double(skip)) }
+      bind(center.skipBackwardCommand) { $0.seek($0.current - Double(skip)) }
+    }
+    private weak var model: PlayerModel?
+    func update(_ title: String) {
+      guard Self.owner === self, let model, let info = model.info else { return }
+      let center = MPNowPlayingInfoCenter.default()
+      center.nowPlayingInfo = [
+        MPMediaItemPropertyTitle: title, MPMediaItemPropertyPlaybackDuration: info.duration,
+        MPNowPlayingInfoPropertyElapsedPlaybackTime: model.current,
+        MPNowPlayingInfoPropertyPlaybackRate: model.paused ? 0 : model.speed,
+      ]
+      center.playbackState = model.paused ? .paused : .playing
+    }
+    func stop() {
+      for (command, token) in targets { command.removeTarget(token) }
+      targets.removeAll()
+      if Self.owner === self {
+        Self.owner = nil
+        MPNowPlayingInfoCenter.default().playbackState = .stopped
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+      }
+    }
+  }
+#endif
+
 extension PlayerScreen {
   var speedMenu: some View {
     Menu {
@@ -98,8 +151,11 @@ extension PlayerScreen {
       visible = false
     }
     if let sleep, now >= sleep {
-      model.pause(true)
       self.sleep = nil
+      model.pause(true)
+      #if os(macOS)
+        returnFromPlayer()
+      #endif
     }
   }
 
@@ -113,6 +169,7 @@ extension PlayerScreen {
     switch mode {
     case "one": return .replay
     case "stop": return .pause
+    case "exit": return .exit
     case "shuffle":
       return queue.filter { $0.id != clip.id }.randomElement().map(EndAction.next) ?? .replay
     case "loop":
@@ -151,6 +208,10 @@ extension PlayerScreen {
     applyInitialMark(model)
     model.setVolume(volume)
     interaction = Date()
+    #if os(macOS)
+      let keys = MediaKeys(model, skip: skip)
+      defer { keys.stop() }
+    #endif
     var last = Date.distantPast
     while !Task.isCancelled {
       refreshControls(model)
@@ -168,6 +229,9 @@ extension PlayerScreen {
         if model !== player { return }
       }
       if Date().timeIntervalSince(last) > 1 {
+        #if os(macOS)
+          keys.update(clip.display)
+        #endif
         model.prefetch(["next", "loop"].contains(repeatMode) ? neighbor(1) : nil)
         last = Date()
       }
