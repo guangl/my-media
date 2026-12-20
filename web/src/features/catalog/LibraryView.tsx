@@ -508,7 +508,11 @@ export function LibraryView({ lib, initial }: { lib: Library; initial?: CatalogI
               <p className="warn">读取失败，请检查数据库连接。</p>
             ) : !items.length ? (
               data.isPending ? (
-                <div role="status" className="loadTiles" aria-label="正在读取">
+                <div
+                  role="status"
+                  className={grouped && grid ? "loadTiles workGrid" : "loadTiles"}
+                  aria-label="正在读取"
+                >
                   {[1, 2, 3, 4].map((k) => (
                     <i key={k} />
                   ))}

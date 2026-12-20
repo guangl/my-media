@@ -1,3 +1,12 @@
+import {
+  ArrowUpRight,
+  Server,
+  HardDrive,
+  Plug,
+  FolderCheck,
+  CircleAlert,
+  ListChecks,
+} from "lucide-react";
 import { languageOptions } from "./languages";
 import { DirectoryPicker } from "./DirectoryPicker";
 import type { GetStatusResponse, Library } from "../../gen/mymedia/v1/system_pb";
@@ -196,7 +205,7 @@ export function Review({ data, libraries }: { data: GetStatusResponse; libraries
             provider === "auto"
               ? "按字段自动补全"
               : (providers.find((p) => p.value === provider)?.label ?? provider),
-          scan: task ? labels[task.status] : "暂无近期记录",
+          status: task?.status,
           problems,
         });
       }
@@ -206,30 +215,33 @@ export function Review({ data, libraries }: { data: GetStatusResponse; libraries
   const offline = libraries.filter((l) => l.unavailable.length).length;
   return (
     <section className="panel" aria-label="配置汇总" id="review">
-      <Stack gap="md">
-        <Group justify="space-between">
-          <h2>配置汇总</h2>
-          <Link to="/tasks" search={{ status: "all" }}>
-            查看扫描进度
-          </Link>
-        </Group>
-        <div className="pair">
-          <div>
-            <h3>{data.serverName} · PostgreSQL 已连接</h3>
-            <p>{data.hardware}</p>
-            <p className={data.diagnostics.includes("未检测到") ? "warn" : undefined}>
-              {data.diagnostics}
-            </p>
-          </div>
-          <div>
-            <h3>缓存上限 {data.cacheGib} GiB</h3>
-            <p>{data.cacheDir}</p>
-          </div>
+      <div className="panelHead">
+        <h2>
+          <ListChecks aria-hidden />
+          配置汇总
+        </h2>
+        <Link to="/tasks" search={{ status: "all" }}>
+          查看扫描进度 <ArrowUpRight size={16} aria-hidden />
+        </Link>
+      </div>
+      <div className="systemFacts">
+        <div>
+          <Server aria-hidden />
+          <h3>{data.serverName}</h3>
+          <p className="ok">PostgreSQL 已连接</p>
+          <p>{data.hardware}</p>
+          <p className={data.diagnostics.includes("未检测到") ? "warn" : undefined}>
+            {data.diagnostics}
+          </p>
         </div>
         <div>
-          <h3>{libraries.length} 个媒体库</h3>
-          {!libraries.length && <p>可在媒体库页面添加第一个媒体库。</p>}
-          {!!offline && <p className="warn">{offline} 个库有目录不可用，请核对挂载。</p>}
+          <HardDrive aria-hidden />
+          <h3>缓存上限 {data.cacheGib} GiB</h3>
+          <p>{data.cacheDir}</p>
+        </div>
+        <div>
+          <Plug aria-hidden />
+          <h3>外部服务</h3>
           {services.isError ? (
             <p className="warn">读取服务配置失败，请刷新页面后重试。</p>
           ) : (
@@ -242,46 +254,60 @@ export function Review({ data, libraries }: { data: GetStatusResponse; libraries
             </p>
           )}
         </div>
+      </div>
+      <div className="reviewHead">
+        <div>
+          <h3>媒体库检查 · {libraries.length}</h3>
+          <p>
+            {libraries.length
+              ? "核对目录权限、采集来源和最近一次扫描，不连接外部服务。"
+              : "可在媒体库页面添加第一个媒体库。"}
+          </p>
+          {!!offline && <p className="warn">{offline} 个库有目录不可用，请核对挂载。</p>}
+        </div>
         {!!libraries.length && (
-          <>
-            <Group>
-              <Button
-                color="cyan"
-                variant="light"
-                disabled={!services.isSuccess}
-                loading={review.isFetching}
-                onClick={() => void review.refetch()}
-              >
-                核对媒体库配置
-              </Button>
-              <p>检查目录权限、采集来源和最近扫描，不连接外部服务。</p>
-            </Group>
-            {review.isError && (
-              <p role="alert" className="warn">
-                无法核对配置，请检查连接后重试。
-              </p>
-            )}
-            {review.isSuccess &&
-              !review.isFetching &&
-              review.data.map((row) => (
-                <div key={row.library.id}>
-                  <h3>
-                    {row.library.name} · {row.provider} · {row.library.language}
-                  </h3>
-                  <p>上次核对时的扫描状态 · {row.scan}</p>
-                  {row.paths.map((path) => (
-                    <p key={path}>{path}</p>
-                  ))}
-                  {row.problems.map((problem) => (
-                    <p key={problem} className="warn">
-                      {problem}
-                    </p>
-                  ))}
+          <Button
+            variant="default"
+            leftSection={<FolderCheck size={17} aria-hidden />}
+            disabled={!services.isSuccess}
+            loading={review.isFetching}
+            onClick={() => void review.refetch()}
+          >
+            核对媒体库配置
+          </Button>
+        )}
+      </div>
+      {review.isError && (
+        <p role="alert" className="warn">
+          无法核对配置，请检查连接后重试。
+        </p>
+      )}
+      {review.isSuccess && !review.isFetching && (
+        <div aria-live="polite">
+          {review.data.map((row) => (
+            <div key={row.library.id} className="reviewRow">
+              <div>
+                <h3>{row.library.name}</h3>
+                {row.paths.map((path) => (
+                  <p key={path}>{path}</p>
+                ))}
+              </div>
+              <div className="reviewSource">
+                {row.provider ?? "来源未知"} · {row.library.language}
+              </div>
+              <span title="上次核对时的扫描状态" className="reviewStatus" data-status={row.status}>
+                {row.status ? labels[row.status] : "暂无近期记录"}
+              </span>
+              {row.problems.map((problem) => (
+                <div key={problem} className="reviewProblem" role="alert">
+                  <CircleAlert size={16} aria-hidden />
+                  {problem}
                 </div>
               ))}
-          </>
-        )}
-      </Stack>
+            </div>
+          ))}
+        </div>
+      )}
     </section>
   );
 }

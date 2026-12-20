@@ -1,4 +1,6 @@
-import { useState } from "react";
+import { FilePenLine, Folder, FileVideo, Check } from "lucide-react";
+import { useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { Select, TextInput, Group } from "@mantine/core";
 import type { Library } from "../../gen/mymedia/v1/system_pb";
 import { useAction } from "../setup/useAction";
@@ -101,15 +103,21 @@ function Templates({ libraries, refresh }: { libraries: Library[]; refresh: () =
   const lib = libraries.find((l) => l.id === id) ?? libraries[0];
   return (
     <section className="panel" id="naming">
-      <Group justify="space-between">
-        <h2>文件命名</h2>
+      <div className="panelHead">
+        <div>
+          <h2>
+            <FilePenLine aria-hidden />
+            文件命名
+          </h2>
+          <p>仅在整理文件时生效，扫描不会改名。</p>
+        </div>
         <Select
           aria-label="命名媒体库"
           value={lib.id}
           data={libraries.map((l) => ({ label: l.name, value: l.id }))}
           onChange={(v) => choose(v ?? "")}
         />
-      </Group>
+      </div>
       <Template key={lib.id} lib={lib} refresh={refresh} />
     </section>
   );
@@ -130,45 +138,105 @@ function Template({ lib, refresh }: { lib: Library; refresh: () => void }) {
     group: "Group",
     tags: "HEVC",
   };
+  const input = useRef<HTMLInputElement>(null);
+  const selection = useRef<[number, number] | null>(null);
+  const autoEpisode = episodic && !value.split("/").at(-1)?.includes("{episode}");
   const preview =
     (value.includes("/") ? "" : "{title}/" + (episodic ? "Season {season}/" : "")) +
     value +
-    (episodic && !value.split("/").at(-1)?.includes("{episode}") ? ".S01E02" : "");
+    (autoEpisode ? ".S01E02" : "");
+  const parts = preview
+    .replace(/\{(\w+)\}/g, (raw, k) => (k === "clean" ? "" : (sample[k] ?? raw)))
+    .split("/");
+  const filename = parts.pop();
+  const fields: Record<string, string> = {
+    title: "片名",
+    year: "年份",
+    quality: "画质",
+    ...(episodic ? { season: "季", episode: "集" } : {}),
+    group: "字幕组",
+    tags: "编码标签",
+    clean: "去除标签",
+  };
+  function insert(key: string) {
+    const el = input.current;
+    if (!el) return;
+    const [start, end] = selection.current ?? [value.length, value.length];
+    const token = "{" + key + "}";
+    flushSync(() => set(value.slice(0, start) + token + value.slice(end)));
+    el.focus();
+    el.setSelectionRange(start + token.length, start + token.length);
+  }
   return (
     <div className="nameOptions">
-      <p>仅在执行文件整理时使用。扫描不会更改文件名。</p>
-      <Group gap="xs">
+      <div className="presets">
         {[
           [episodic ? "按季归档" : "片名与年份", base],
           ["添加画质", base + " {quality}"],
           ["简洁", "{title}"],
         ].map(([label, pattern]) => (
-          <Button
+          <button
+            type="button"
             key={label}
             aria-pressed={value === pattern}
-            variant={value === pattern ? "light" : "default"}
-            onClick={() => set(pattern)}
+            onClick={() => {
+              selection.current = null;
+              set(pattern);
+            }}
           >
+            {value === pattern && <Check size={15} aria-hidden />}
             {label}
-          </Button>
+          </button>
         ))}
-      </Group>
-      <TextInput label="命名模板" value={value} onChange={(e) => set(e.currentTarget.value)} />
-      <p>
-        示例　
-        <code>
-          {preview.replace(/\{(\w+)\}/g, (raw, k) => (k === "clean" ? "" : (sample[k] ?? raw)))}.mkv
-        </code>
-      </p>
+      </div>
+      <TextInput
+        ref={input}
+        onBlur={(e) => {
+          const el = e.currentTarget;
+          selection.current = [el.selectionStart ?? value.length, el.selectionEnd ?? value.length];
+        }}
+        label="命名模板"
+        value={value}
+        onChange={(e) => set(e.currentTarget.value)}
+      />
+      <div className="namePreview" aria-live="polite">
+        <h3>整理预览</h3>
+        {value.trim() ? (
+          <>
+            <div>
+              <Folder size={17} aria-hidden />
+              <span>{parts.join(" / ")}</span>
+            </div>
+            <div>
+              <FileVideo size={17} aria-hidden />
+              <strong>{filename}.mkv</strong>
+            </div>
+            <p>
+              {!value.includes("/") && (episodic ? "自动创建片名和季目录。" : "自动创建片名目录。")}
+              {autoEpisode && "自动补齐季集号。"}
+            </p>
+          </>
+        ) : (
+          <p>输入命名模板后查看示例。</p>
+        )}
+      </div>
       <details>
         <summary>可用字段</summary>
+        <p>点击字段插入模板，用 / 分隔目录。必须包含片名。</p>
+        <div className="templateFields">
+          {Object.entries(fields).map(([key, label]) => (
+            <button type="button" key={key} onClick={() => insert(key)}>
+              {label} <code>{"{" + key + "}"}</code>
+            </button>
+          ))}
+        </div>
         <p>
-          {"{title} 片名 · {year} 年份 · {quality} 画质"}
-          {episodic && " · {season} 季 · {episode} 集"}。用 / 分隔目录。默认保留字幕组及编码标签，
-          {"{group}、{tags}"} 可单独保留，{"{clean}"} 均不保留。
+          默认保留字幕组和编码标签。指定 {"{group}"} 或 {"{tags}"} 时只保留所选内容，使用{" "}
+          {"{clean}"} 可取消自动保留。
         </p>
       </details>
-      <Group>
+      <Group justify="flex-end">
+        {feedback}
         <Button
           loading={busy}
           disabled={!value.trim() || value === lib.naming}
@@ -191,7 +259,6 @@ function Template({ lib, refresh }: { lib: Library; refresh: () => void }) {
         >
           保存命名模板
         </Button>
-        {feedback}
       </Group>
     </div>
   );

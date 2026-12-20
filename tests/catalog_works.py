@@ -72,6 +72,10 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
             cards.nth(49).scroll_into_view_if_needed()
             cards.nth(64).wait_for()
             assert cards.first.locator("img").get_attribute("src") == "/art/anime.svg"
+            assert cards.first.locator("img").evaluate("""img => {
+                const {width, height} = img.getBoundingClientRect();
+                return getComputedStyle(img).objectFit === 'contain' && Math.abs(height - width * 1.5) < 1;
+            }""")
             cards.first.click()
             row = page.locator("[data-item-id]").first
             row.wait_for()
@@ -113,6 +117,17 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
             page.locator(".jobGroup.done .jobEntry").nth(100).wait_for()
             page.goto(api.base+"/settings")
             page.get_by_role("link",name="文件命名").click()
+            page.get_by_role("button", name="简洁", exact=True).click()
+            preview = page.locator(".namePreview")
+            preview.get_by_text("星际漫游.S01E02.mkv").wait_for()
+            page.get_by_text("可用字段", exact=True).click()
+            template = page.get_by_label("命名模板", exact=True)
+            page.get_by_role("button", name="画质 {quality}").click()
+            assert template.input_value() == "{title}{quality}"
+            preview.get_by_text("星际漫游1080p.S01E02.mkv").wait_for()
+            template.evaluate("el => el.setSelectionRange(7, 16)")
+            page.get_by_role("button", name="年份 {year}").click()
+            assert template.input_value() == "{title}{year}"
             page.get_by_role("button",name="按季归档").click()
             page.get_by_role("button",name="保存命名模板").click()
             page.get_by_text("命名模板已保存").wait_for()

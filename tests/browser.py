@@ -294,7 +294,8 @@ with TemporaryDirectory() as tmp, sync_playwright() as playwright:
         assert api("Catalog", {"libraryId": library})["provider"] == "auto"
         assert api("ListLibraries")["libraries"][0]["language"]=="ja-JP"
         page.goto(api.base + "/settings")
-        review.get_by_text("媒体中心 · PostgreSQL 已连接").wait_for()
+        review.get_by_role("heading", name="媒体中心", exact=True).wait_for()
+        review.get_by_text("PostgreSQL 已连接").wait_for()
         review.get_by_text("缓存上限 12 GiB").wait_for()
         check = review.get_by_role("button", name="核对媒体库配置")
         page.route("**/CheckPaths", lambda r: r.fulfill(status=503), times=1)
@@ -302,7 +303,7 @@ with TemporaryDirectory() as tmp, sync_playwright() as playwright:
         review.get_by_text("目录检查失败", exact=False).wait_for()
         check.click()
         review.get_by_text("具备写权限", exact=False).wait_for()
-        review.get_by_text("上次核对时的扫描状态 · 已完成").wait_for()
+        review.get_by_title("上次核对时的扫描状态").filter(has_text="已完成").wait_for()
         review.get_by_text("按字段自动补全", exact=False).wait_for()
         assert "目录检查失败" not in review.inner_text()
         assert len(api("ListTasks")["tasks"]) == 1
