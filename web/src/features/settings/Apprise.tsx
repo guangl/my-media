@@ -10,6 +10,7 @@ type Config = {
   enabled: boolean;
   success: boolean;
   failure: boolean;
+  metadataFailure: boolean;
   tag: string;
 };
 export function Apprise() {
@@ -45,11 +46,11 @@ function Preferences({ initial }: { initial: Config }) {
   const ready = !!key.trim() || data.configured;
   function submit(action: string) {
     void run(async () => {
-      const { enabled, success, failure, tag } = data;
+      const { enabled, success, failure, metadataFailure, tag } = data;
       const res = await fetch("/manage/apprise", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action, key, enabled, success, failure, tag }),
+        body: JSON.stringify({ action, key, enabled, success, failure, metadataFailure, tag }),
       });
       if (!res.ok) return await res.text();
       if (action === "test") return "Apprise 已接受测试通知";
@@ -97,6 +98,12 @@ function Preferences({ initial }: { initial: Config }) {
             label="扫描失败"
             checked={data.failure}
             onChange={(e) => set({ ...data, failure: e.target.checked })}
+          />
+          <Checkbox
+            label="元数据采集失败"
+            description="同一媒体库 15 秒内的失败合并通知，自动重试时不重复提醒。"
+            checked={data.metadataFailure}
+            onChange={(e) => set({ ...data, metadataFailure: e.target.checked })}
           />
         </Group>
         <Group>

@@ -33,6 +33,7 @@ def server(root, number, *, port=0, release=False, **overrides):
         MYMEDIA_DATABASE_URL=url,
         MYMEDIA_BIND=bind,
         MYMEDIA_RELEASE_URL="",
+        MYMEDIA_ANIME_SYNC="0",
         MYMEDIA_SCAN_RETRIES="1",
         MYMEDIA_SCAN_RETRY_SECONDS="2",
     )

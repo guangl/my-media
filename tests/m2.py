@@ -1,5 +1,6 @@
 """Exercise ingest using genuine media, isolated PostgreSQL and a local provider."""
 
+import hashlib
 import json
 import os
 import shutil
@@ -18,6 +19,7 @@ from harness import choose, collect_coverage, server, url, wait_for
 
 gate = Event()
 started = Event()
+notices = []
 calls = []
 downloads = []
 slow = Event()
@@ -29,11 +31,35 @@ chinese_received = Event()
 overlap = Event()
 
 
+def snapshot_assets(broken=False):
+    target = dict(type="tv", id=10, season=0, episode=1)
+    assets = {
+        "subjects.json": dict(schemaVersion=1, subjects=[dict(bangumiId=42, targets=[target])]),
+        "episodes.json": dict(schemaVersion=1, episodes=[dict(bangumiId=42, bangumiEpisodeId=555, targets=[target])]),
+    }
+    assets["manifest.json"] = dict(
+        schemaVersion=1, sourceDirty=False, sourceCommit=("b" if broken else "a") * 40,
+        generatedAt="2026-03-02T00:00:00Z" if broken else "2026-03-01T00:00:00Z",
+        counts=dict(subjects=1, episodes=2 if broken else 1),
+        files={k: dict(sha256=hashlib.sha256(json.dumps(v).encode()).hexdigest())
+               for k, v in assets.items()},
+    )
+    return assets
+
+
+assets = snapshot_assets()
+
+
 class Provider(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
     def do_POST(self):
+        if self.path == "/notify/local-test":
+            notices.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
+            self.send_response(200)
+            self.end_headers()
+            return
         if self.path.endswith("/login"):
             self.send_response(200)
             self.send_header("Content-Length", "3")
@@ -48,6 +74,13 @@ class Provider(BaseHTTPRequestHandler):
         query = parse_qs(path.query)
         lang = query.get("language", [""])[0]
         calls.append(self.path)
+        if path.path.startswith(("/latest/download/", "/download/data-")):
+            payload = json.dumps(assets[path.path.split("/")[-1]]).encode()
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+            return
         if path.path.endswith(("/health", "/listAni")):
             assert self.headers["X-Api-Key"] == "dummy"
             data = {"code": 200}
@@ -73,6 +106,13 @@ class Provider(BaseHTTPRequestHandler):
             data = [dict(id=42, name="Show", staff="主角", eps="3,5")]
         elif path.path == "/bangumi/characters/55/persons":
             data = [dict(id=72, name="叶", subject_id=42, subject_name="Show", staff="国语配音")]
+        elif path.path == "/bangumi/episodes/555":
+            data = dict(id=555, subject_id=42, airdate="2020-02-03", name_cn="第三集", desc="核实后的剧情")
+        elif path.path == "/tmdb/tv/10/season/0/episode/1":
+            data = dict(season_number=0, episode_number=1, air_date="2020-02-03", name="OVA")
+        elif path.path == "/tmdb/tv/10/season/2/episode/99":
+            self.send_error(404, "fixture-secret")
+            return
         elif path.path == "/bangumi/episodes":
             if query["type"] == ["1"]:
                 data = {"data": []}
@@ -335,7 +375,7 @@ with (
         assert probes(api) == 1
         endpoint = api.base + "/manage/episodes/" + lib
         summary = json.load(urlopen(api.base + "/manage/summary"))
-        assert summary["runtime"]["schema"] == 9 and summary["upgrades"][0]["target"] == 9
+        assert summary["runtime"]["schema"] == 10 and summary["upgrades"][0]["target"] == 10
         assert summary["libraries"][0]["episodes"] == 1 and summary["libraries"][0]["bytes"] > 0
 
         def report():
@@ -773,10 +813,16 @@ with (
         assert retry_state()[0] == "running"
         print("Direct playback during slow metadata request (ms)",
               round((time.monotonic() - started_at) * 1000, 1))
-        until(lambda: target_row().get("reason") == "采集失败，来源响应超时，稍后重试")
+        until(lambda: target_row().get("reason") == "TMDB 读取详情失败，元数据来源响应超时，稍后重试")
         assert target_row()["playable"] and retry_state() == ("queued", 1, True)
         slow.clear()
-    with server(root, 1, MYMEDIA_FIXTURE_PORT=str(http.server_port)) as api:
+    with server(root, 1, MYMEDIA_FIXTURE_PORT=str(http.server_port),
+                MYMEDIA_APPRISE_URL=f"http://127.0.0.1:{http.server_port}") as api:
+        settings = dict(action="save", key="local-test", tag="", enabled=True,
+                        success=False, failure=False, metadataFailure=True)
+        with urlopen(Request(api.base + "/manage/apprise", json.dumps(settings).encode(),
+                             {"Content-Type": "application/json"})) as response:
+            assert json.load(response)["metadataFailure"]
         until(lambda: target_row().get("reason") == "已采集")
         recovered = target_row()
         assert recovered["state"] == "ready" and recovered["externalId"] == "99"
@@ -786,7 +832,7 @@ with (
         db.execute("UPDATE mymedia.work_limit SET retries=0 WHERE kind='metadata'")
         unavailable.set()
         change(recovered, "refresh")
-        until(lambda: target_row().get("reason") == "采集失败")
+        until(lambda: target_row().get("reason") == "TMDB 读取详情失败，来源服务异常（HTTP 503）")
         failed = target_row()
         assert failed["playable"] and failed["fields"] == recovered["fields"]
         assert retry_state() == ("failed", 1, False)
@@ -871,6 +917,9 @@ with (
             "SELECT fields->>'episodeTitle',fields->>'episodeSummary' FROM mymedia.catalog WHERE library_id=%s AND episode='4'",
             (automatic,),
         ).fetchone() == ("归途", "剧情")
+        until(lambda: notices)
+        assert notices[0]["type"] == "failure" and "HTTP 503" in notices[0]["body"]
+        assert "fixture-secret" not in str(notices) and target["path"] not in str(notices)
         print("Automatic field merge and shared series requests OK")
         # Disconnect the root while a provider response is in flight. Neither
         # an older copy preview nor the provider may alter the offline item.
@@ -930,11 +979,43 @@ with (
         assert not list(sibling.iterdir()) and (detached / src.name).is_file()
         sibling.rename(root / "other-disconnected")
 
+    link = dict(library_id=automatic, season=2, episode=13, tmdb=10, tmdb_season=0,
+                tmdb_episode=1, bangumi=42, bangumi_episode=555, air="2020-02-03")
+    (root / "1/episode-map.json").write_text(json.dumps([link]))
+
     def offline_roots():
         return next(l for l in api("ListLibraries")["libraries"] if l["id"] == protected).get("unavailable", [])
 
-    with server(root, 1, MYMEDIA_FIXTURE_PORT=str(http.server_port)) as api:
+    sync_env = dict(MYMEDIA_FIXTURE_PORT=str(http.server_port), MYMEDIA_ANIME_SYNC="1",
+                    MYMEDIA_MAPPING_FIXTURE_PORT=str(http.server_port))
+    with server(root, 1, **sync_env) as api:
         until(lambda: len(offline_roots()) == 2)
+        assert until(lambda: db.execute("SELECT revision FROM mymedia.anime_mapping_release").fetchone()) == ("a"*40,)
+        tagged = auto_dir / "Mapped [tmdbid=10]"
+        tagged.mkdir()
+        for number in (13, 99):
+            shutil.copyfile(original, tagged / f"Mapped.S02E{number}.mp4")
+        def mapped_row(number):
+            return db.execute(
+                """SELECT fields->>'episodeTitle', fields->>'episodeSummary', note
+                   FROM mymedia.catalog WHERE library_id=%s AND season='2' AND episode=%s
+                   AND refreshed_at IS NOT NULL""", (automatic, str(number)),
+            ).fetchone()
+        assert until(lambda: mapped_row(13)) == ("第三集", "核实后的剧情", "已采集")
+        missing = until(lambda: mapped_row(99))[2]
+        assert "TMDB" in missing and "S02E99" in missing and "HTTP 404" in missing
+        assert "fixture-secret" not in missing
+        db.execute("""INSERT INTO mymedia.anime_identification
+                   SELECT id,fingerprint,555,'2020-02-03' FROM mymedia.catalog WHERE library_id=%s AND episode='99'""", (automatic,))
+        def refresh_missing():
+            item, rev = db.execute("SELECT id,revision FROM mymedia.catalog WHERE library_id=%s AND episode='99'", (automatic,)).fetchone()
+            api("ChangeItems", dict(libraryId=automatic, ids=[str(item)], revisions=[str(rev)], action="refresh"))
+        refresh_missing()
+        until(lambda: mapped_row(99) == ("第三集", "核实后的剧情", "已采集"))
+        db.execute("UPDATE mymedia.anime_identification SET fingerprint='replaced'")
+        refresh_missing()
+        until(lambda: "HTTP 404" in mapped_row(99)[2])
+        print("Verified Bangumi and TMDB episode mapping and missing episode reason OK")
         assert snapshot() == baseline
         try:
             plan(dict(token=preview["token"], confirm="确认执行"), "/execute")
@@ -951,8 +1032,10 @@ with (
         assert snapshot() == baseline
     detached.rename(primary)
     shutil.copyfile(src, primary / "Show.S02E06.mp4")
-    with server(root, 1, MYMEDIA_FIXTURE_PORT=str(http.server_port)) as api:
+    assets = snapshot_assets(broken=True)
+    with server(root, 1, **sync_env) as api:
         until(lambda: offline_roots() == [str(sibling)])
+        until(lambda: any("b"*40 + "/episodes.json" in path for path in calls))
         until(lambda: len(items(protected)) == 2)
         until(lambda: all(i["state"] == "ready" for i in items(protected)))
         restored = next(i for i in items(protected) if i["id"] == ident)
@@ -972,6 +1055,8 @@ with (
         release = Timer(0.35, gate.set)
         release.start()
     release.join()
+    assert db.execute("SELECT revision FROM mymedia.anime_mapping_release").fetchone() == ("a"*40,)
+    assert db.execute("SELECT bangumi_episode FROM mymedia.anime_episode").fetchall() == [(555,)]
     assert db.execute(
         """SELECT claim IS NULL,refresh_at>now(),note FROM mymedia.catalog WHERE id=%s""",
         (ident,),

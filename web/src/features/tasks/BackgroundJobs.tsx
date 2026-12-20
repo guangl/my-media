@@ -1,6 +1,6 @@
 import { More } from "../catalog/Works";
 import { useQueries, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Button, Checkbox, Group, Select, Progress, Text } from "@mantine/core";
+import { Button, Checkbox, Group, Select, Progress, Text, Stack } from "@mantine/core";
 import { useState } from "react";
 
 const names = {
@@ -348,7 +348,11 @@ export function BackgroundJobs() {
                       <span>文件路径</span>
                       <code>{row.source}</code>
                     </div>
-                    {key !== "attention" && key !== "running" && <p>{row.detail}</p>}
+                    {key !== "attention" &&
+                      key !== "running" &&
+                      !(kind === "metadata" && row.retry_at && row.status === "queued") && (
+                        <p>{row.detail}</p>
+                      )}
                   </details>
                   {key === "attention" && (
                     <span className="warn">
@@ -358,7 +362,16 @@ export function BackgroundJobs() {
                   {row.scanning && <small>扫描结束后核查画面</small>}
 
                   {row.retry_at && row.status === "queued" && (
-                    <> {new Date(row.retry_at).toLocaleString()} 自动重试</>
+                    <Stack gap={3}>
+                      {kind === "metadata" && row.detail && (
+                        <Text size="sm" className="warn">
+                          {row.detail}
+                        </Text>
+                      )}
+                      <Text size="sm" c="dimmed">
+                        {new Date(row.retry_at).toLocaleString("zh-CN")} 自动重试
+                      </Text>
+                    </Stack>
                   )}
                 </div>
               </div>

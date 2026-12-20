@@ -11,6 +11,7 @@ use source::Source;
 
 pub(crate) mod characters;
 pub(crate) mod harvest;
+pub(crate) mod mapping_sync;
 pub(crate) mod people;
 mod provider;
 mod refresh;

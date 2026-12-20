@@ -1,3 +1,4 @@
+use super::mapping::{clear_previous_episode, parse};
 use super::{combine, merge, refresh_days, thumbnail::original_url, tmdb_hint};
 use chrono::NaiveDate;
 use serde_json::json;
@@ -165,4 +166,32 @@ fn aligns_unpadded_episode_dates_without_accepting_invalid_dates() {
         combine(&mut primary, &other, "tmdb", "zh-CN", false);
         assert_eq!(primary.get("episodeSummary").is_some(), matched);
     }
+}
+
+#[test]
+fn episode_links_require_unambiguous_local_keys_and_valid_dates() {
+    let mut link = json!({"library_id":"anime","tmdb":10,"season":2,"episode":13,"tmdb_season":0,"tmdb_episode":1,"bangumi":55,"bangumi_episode":1234,"air":"2023-03-29"});
+    let read = |rows: serde_json::Value| parse(rows.to_string().as_bytes());
+    assert!(
+        read(json!([link]))
+            .unwrap()
+            .contains_key(&("anime".into(), 10, 2, 13))
+    );
+    let original = link.clone();
+    link["tmdb_episode"] = json!(2);
+    assert!(read(json!([original, link])).is_none());
+    link["library_id"] = json!("other");
+    assert_eq!(read(json!([original, link])).unwrap().len(), 2);
+    link["air"] = json!("2023-02-29");
+    assert!(read(json!([link])).is_none());
+}
+
+#[test]
+fn remapping_respects_manual_fields_and_drops_unrelated_episode_text() {
+    let mut fields =
+        json!({"title":"系列","episodeTitle":"人工标题","episodeSummary":"第一季","bangumiId":"1"});
+    clear_previous_episode(&mut fields, &["episodeTitle".into()]);
+    assert_eq!(fields["title"], "系列");
+    assert_eq!(fields["episodeTitle"], "人工标题");
+    assert!(fields["episodeSummary"].is_null() && fields["bangumiId"].is_null());
 }

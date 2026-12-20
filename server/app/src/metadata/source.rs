@@ -38,7 +38,7 @@ pub(super) struct Source {
 }
 
 fn fail() -> ConnectError {
-    invalid("来源不可用，请检查服务凭据或稍后再试")
+    ConnectError::failed_precondition("来源资料不完整或与请求不符")
 }
 
 fn first(v: &Value, keys: &[&str]) -> String {
@@ -71,14 +71,25 @@ pub(super) async fn cover_bytes(url: &str) -> Option<Vec<u8>> {
 }
 
 async fn fetch(request: RequestBuilder) -> Result<Value> {
-    serde_json::from_slice(&fetch_bytes(request).await?).map_err(|_| fail())
+    serde_json::from_slice(&fetch_bytes(request).await?)
+        .map_err(|_| ConnectError::data_loss("来源返回的 JSON 无法解析"))
 }
 
 fn request_error(error: reqwest::Error) -> ConnectError {
     if error.is_timeout() {
         ConnectError::deadline_exceeded("元数据来源响应超时")
+    } else if let Some(status) = error.status() {
+        let code = status.as_u16();
+        let reason = match code {
+            401 | 403 => "访问被拒绝，请检查凭据或权限",
+            404 => return ConnectError::not_found("未找到资料，请核对来源编号（HTTP 404）"),
+            429 => "请求过于频繁，请稍后重试",
+            500..=599 => "来源服务异常",
+            _ => "来源拒绝请求",
+        };
+        ConnectError::unavailable(format!("{reason}（HTTP {code}）"))
     } else {
-        fail()
+        ConnectError::unavailable("无法连接来源或读取响应")
     }
 }
 
@@ -89,7 +100,7 @@ async fn fetch_bytes(request: RequestBuilder) -> Result<Vec<u8>> {
         .await
         .map_err(request_error)?
         .error_for_status()
-        .map_err(|_| fail())?;
+        .map_err(request_error)?;
     let mut buf = vec![];
     while let Some(part) = res.chunk().await.map_err(request_error)? {
         if buf.len() + part.len() > 8 * 1024 * 1024 {
@@ -101,6 +112,27 @@ async fn fetch_bytes(request: RequestBuilder) -> Result<Vec<u8>> {
 }
 
 impl Source {
+    pub(super) async fn linked_episode(
+        &self,
+        subject: u32,
+        episode: u32,
+        air: chrono::NaiveDate,
+    ) -> Result<Value> {
+        let ep = fetch(self.get(&format!("/episodes/{episode}"))).await?;
+        if ep["subject_id"] != subject
+            || ep["id"] != episode
+            || string(&ep["airdate"])
+                .parse::<chrono::NaiveDate>()
+                .ok()
+                .is_none_or(|day| (day - air).num_days().abs() > 1)
+        {
+            return Err(ConnectError::failed_precondition(
+                "条目、分集或播出日期与映射不符",
+            ));
+        }
+        Ok(ep)
+    }
+
     pub(super) async fn load(pool: &db::Db, name: &str, lang: &str, kind: String) -> Result<Self> {
         let base = match name {
             "tmdb" => "https://api.themoviedb.org/3",
@@ -473,10 +505,25 @@ impl Source {
                         } else {
                             format!("/shows/{id}/episodebynumber?season={s}&number={e}")
                         };
-                        fetch(self.get(&path)).await?
+                        fetch(self.get(&path)).await.map_err(|error| {
+                            if error.code == connectrpc::ErrorCode::NotFound {
+                                ConnectError::not_found(format!(
+                                    "未找到 S{s:02}E{e:02}（HTTP 404），请核对分季和集号"
+                                ))
+                            } else {
+                                error
+                            }
+                        })?
                     }
                 },
             };
+            if self.name == "tmdb"
+                && group.is_empty()
+                && (ep.get("season_number").is_some_and(|n| n != s)
+                    || ep.get("episode_number").is_some_and(|n| n != e))
+            {
+                return Err(fail());
+            }
             fields["episodeAirDate"] = json!(first(&ep, &["air_date", "airdate"]));
             fields["episodeTitle"] = json!(if self.lang.starts_with("zh") {
                 first(&ep, &["name_cn", "name"])

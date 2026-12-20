@@ -79,6 +79,7 @@ async fn run(workers: &Handle) -> std::io::Result<()> {
         });
     }
     workers.spawn(updates::monitor());
+    workers.spawn(metadata::mapping_sync::monitor(system.clone()));
     workers.spawn(system.clone().worker(policy));
     workers.spawn(system.clone().broadcast());
     workers.spawn(files::duplicates::worker(system.clone()));

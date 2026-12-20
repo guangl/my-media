@@ -79,7 +79,7 @@ Rust 服务从 [main.rs](server/app/src/main.rs) 启动。每个业务模块以�
 | 任务管理、订阅、领取与重试 | [jobs](server/app/src/jobs)、[jobs/worker](server/app/src/jobs/worker) |
 | 文件遍历、命名识别、探测和监听 | [scanner](server/app/src/scanner) 下的 `files.rs`、`identify/`、`probe.rs`、`monitor.rs`、[挂载保护测试](server/app/src/scanner/tests.rs)和[扫描、任务恢复与慢订阅验收](tests/scan_load.py) |
 | 资料来源、候选查询与后台刷新 | [metadata](server/app/src/metadata) 下的 `provider.rs`、`source.rs`、`refresh/` |
-| 内置元数据采集 | [候选匹配、语言回退与分集核验](server/app/src/metadata/source/collector)、[来源请求](server/app/src/metadata/source.rs)、[同批分集共享请求](server/app/src/metadata/source/shared)、[刷新与字段锁](server/app/src/metadata/refresh)、[入库回归](tests/m2.py) |
+| 内置元数据采集 | [候选匹配、语言回退与分集核验](server/app/src/metadata/source/collector)、[来源请求](server/app/src/metadata/source.rs)、[同批分集共享请求](server/app/src/metadata/source/shared)、[刷新与字段锁](server/app/src/metadata/refresh)、[番剧分集映射](server/app/src/metadata/refresh/mapping.rs)、[自动同步](server/app/src/metadata/mapping_sync)、[映射表](server/migrations/0010_anime_mapping.sql)、[入库回归](tests/m2.py) |
 | 采集批次与历史 | [采集、翻译、纠错和导出](server/app/src/metadata/harvest)、[管理接口](server/app/src/http/harvest.rs)、[Web 工作台](web/src/features/harvest)、[数据库升级](server/migrations/0006_harvest.sql)、[使用说明](docs/服务端管理.md#采集批次与历史)、[联调测试](tests/harvest.py) |
 | 作品海报 | [原图与派生图](server/app/src/poster.rs)、[分辨率选择](server/app/src/metadata/refresh/thumbnail.rs)、[封套测试](server/app/src/metadata/harvest/tests.rs) |
 | 作品列表 | [分组与分页](server/app/src/catalog/cards.rs)、[缺集计算](server/app/src/catalog/inventory/rollup.rs)、[媒体库统计](server/app/src/metrics/library.rs)、[目录读取表与索引](server/migrations/0007_catalog_read.sql) |
@@ -204,6 +204,7 @@ MYMEDIA_MEDIA_ROOT="$(cd deploy/media && pwd -P)" cargo run --locked --manifest-
 | MYMEDIA_DATA_DIR | 默认 data，保存 database.conf、cache、metadata、images |
 | MYMEDIA_CACHE_DIR | 默认数据目录下的 cache。只清理其 mymedia-derived 子目录下的普通文件。容器内需使用独立可写路径 |
 | MYMEDIA_TMDB_API_KEY | TMDB API Key 或读取令牌。非空时由容器管理，优先于网页配置。留空并重建容器可恢复原配置。 |
+| MYMEDIA_ANIME_SYNC | 默认 1。启动后每 24 小时检查一次 Bangumi 与 TMDB 的公开映射，设为 0 停止联网同步并保留已有数据。 |
 | MYMEDIA_BANGUMI_TOKEN | Bangumi 个人访问令牌。非空时优先于网页配置。公开资料无需令牌。 |
 | MYMEDIA_QBITTORRENT_URL | qBittorrent Web UI 根地址。非空时下载保护只使用环境变量中的地址和凭据，不沿用网页密码。 |
 | MYMEDIA_QBITTORRENT_USERNAME | qBittorrent 用户名。允许免登录访问时，用户名和密码均留空。 |

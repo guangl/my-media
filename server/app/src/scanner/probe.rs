@@ -1,5 +1,6 @@
 use super::{discs, files::File};
 use crate::{files::bandwidth::Input, metrics};
+use regex::Regex;
 use serde_json::Value;
 use std::io::Read;
 use std::path::Path;
@@ -26,6 +27,20 @@ pub(super) async fn probe(f: &File, music: bool) -> (String, String, f64, Value)
     }
     tokio::time::sleep(Duration::from_millis(500)).await;
     attempt(f, music, false).await
+}
+
+// Type 5 carries optional unregistered user data. A truncated encoder
+// annotation alone does not imply a truncated container or video slice.
+pub(super) fn probe_error(stderr: &[u8], video: &str) -> bool {
+    static SEI: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"^\[h264 @ 0x[0-9a-fA-F]+\] SEI type 5 size [0-9]+ truncated at [0-9]+$")
+            .unwrap()
+    });
+    !stderr.is_empty()
+        && (video != "h264"
+            || String::from_utf8_lossy(stderr)
+                .lines()
+                .any(|line| !SEI.is_match(line)))
 }
 
 async fn attempt(f: &File, music: bool, quick: bool) -> (String, String, f64, Value) {
@@ -57,7 +72,10 @@ async fn attempt(f: &File, music: bool, quick: bool) -> (String, String, f64, Va
         .and_then(|n| n.parse::<f64>().ok())
         .unwrap_or_default();
     let container = v["format"]["format_name"].as_str().unwrap_or("");
-    let issue = if !out.status.success() || container.is_empty() || !out.stderr.is_empty() {
+    let issue = if !out.status.success()
+        || container.is_empty()
+        || probe_error(&out.stderr, codec("video"))
+    {
         if discs::image(&f.path)
             && discs::title(&f.path, 1)
                 .await

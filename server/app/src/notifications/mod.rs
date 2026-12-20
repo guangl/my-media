@@ -2,7 +2,7 @@ use crate::db;
 use reqwest::{Client, Url, redirect::Policy};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::{env, io::ErrorKind, time::Duration};
+use std::{collections::BTreeMap, env, io::ErrorKind, time::Duration};
 use tokio::{fs, io::AsyncWriteExt, sync::Mutex};
 
 #[cfg(test)]
@@ -15,6 +15,8 @@ struct Config {
     tag: String,
     success: bool,
     failure: bool,
+    #[serde(default, rename = "metadataFailure")]
+    metadata_failure: Option<bool>,
     enabled: bool,
 }
 #[derive(Deserialize)]
@@ -25,6 +27,8 @@ pub(crate) struct Change {
     tag: String,
     success: bool,
     failure: bool,
+    #[serde(default, rename = "metadataFailure")]
+    metadata_failure: Option<bool>,
     enabled: bool,
 }
 type Result<T> = std::result::Result<T, &'static str>;
@@ -112,16 +116,22 @@ pub(crate) async fn manage(change: Option<Change>) -> Result<Value> {
             c.enabled = r.enabled;
             c.success = r.success;
             c.failure = r.failure;
+            c.metadata_failure = r.metadata_failure.or(c.metadata_failure);
             match r.action.as_str() {
                 "test" => send(&c, "info", "MyMedia 通知测试").await?,
-                "save" if c.enabled && !(c.success || c.failure) => return Err("请选择通知事件"),
+                "save"
+                    if c.enabled
+                        && !(c.success || c.failure || c.metadata_failure.unwrap_or(false)) =>
+                {
+                    return Err("请选择通知事件");
+                }
                 "save" => store(&c).await?,
                 _ => return Err("无效操作"),
             }
         }
     }
     Ok(
-        json!({"base":c.base,"configured":!c.key.is_empty(),"tag":c.tag,"enabled":c.enabled,"success":c.success,"failure":c.failure}),
+        json!({"base":c.base,"configured":!c.key.is_empty(),"tag":c.tag,"enabled":c.enabled,"success":c.success,"failure":c.failure,"metadataFailure":c.metadata_failure.unwrap_or(c.failure)}),
     )
 }
 
@@ -168,6 +178,47 @@ pub(crate) fn scan(name: String, files: i32, failed: bool, partial: bool) {
         };
         if let Err(error) = send(&c, kind, &body).await {
             tracing::warn!(error, "Apprise delivery failed");
+        }
+    });
+}
+
+// One summary per library per burst. Never send a file path, title or credential.
+pub(crate) fn metadata_failure(library: String, reason: String) {
+    static PENDING: Mutex<BTreeMap<String, BTreeMap<String, usize>>> =
+        Mutex::const_new(BTreeMap::new());
+    tokio::spawn(async move {
+        {
+            let mut pending = PENDING.lock().await;
+            let batch = pending.entry(library.clone()).or_default();
+            let first = batch.is_empty();
+            *batch.entry(reason).or_default() += 1;
+            if !first {
+                return;
+            }
+        }
+        tokio::time::sleep(Duration::from_secs(15)).await;
+        let Some(batch) = PENDING.lock().await.remove(&library) else {
+            return;
+        };
+        let Ok(c) = load().await else {
+            tracing::warn!("cannot read Apprise config");
+            return;
+        };
+        if !c.enabled || !c.metadata_failure.unwrap_or(c.failure) {
+            return;
+        }
+        let count: usize = batch.values().sum();
+        let samples = batch
+            .iter()
+            .take(3)
+            .map(|(reason, n)| format!("{n} 项 · {reason}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let body = format!(
+            "{library} 元数据采集失败，共 {count} 项\n{samples}\n请在后台任务的元数据刷新中查看详情。"
+        );
+        if let Err(error) = send(&c, "failure", &body).await {
+            tracing::warn!(error, "Apprise metadata delivery failed");
         }
     });
 }

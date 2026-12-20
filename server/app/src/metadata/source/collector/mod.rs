@@ -3,6 +3,7 @@ use crate::db::Result;
 use crate::metadata::{chinese_field, chinese_text};
 use crate::mymedia::v1::Candidate;
 use chrono::NaiveDate;
+use connectrpc::ConnectError;
 use serde_json::{Value, json};
 use std::time::Duration;
 
@@ -260,7 +261,9 @@ impl Source {
         let scan = self.visit_episodes(id, season == 0, |index, ep| {
             if index == u64::from(episode) {
                 if hit.is_some() {
-                    return Err(fail());
+                    return Err(ConnectError::failed_precondition(
+                        "分集编号重复，无法唯一匹配",
+                    ));
                 }
                 hit = Some(ep.clone());
             }
@@ -268,8 +271,10 @@ impl Source {
         });
         tokio::time::timeout(Duration::from_secs(24), scan)
             .await
-            .map_err(|_| fail())??;
-        hit.ok_or_else(fail)
+            .map_err(|_| ConnectError::deadline_exceeded("分集列表响应超时"))??;
+        hit.ok_or_else(|| {
+            ConnectError::not_found(format!("分集表中没有第 {episode} 集，请核对条目和集号"))
+        })
     }
 
     pub(in crate::metadata) async fn supplement(

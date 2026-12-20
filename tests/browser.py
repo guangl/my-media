@@ -329,6 +329,7 @@ with TemporaryDirectory() as tmp, sync_playwright() as playwright:
         notices.get_by_role("switch",name="启用通知").check()
         notices.get_by_text("扫描完成",exact=True).click()
         notices.get_by_text("扫描失败",exact=True).click()
+        notices.get_by_text("元数据采集失败",exact=True).click()
         notices.get_by_text("发送测试通知").click()
         notices.get_by_text("Apprise 已接受测试通知").wait_for()
         assert notifications.messages[-1]["tag"]=="test"

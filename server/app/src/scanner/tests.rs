@@ -1,6 +1,6 @@
 use super::files::read_error;
 use super::monitor::permission_failure;
-use super::probe::hdr_format;
+use super::probe::{hdr_format, probe_error};
 use super::tracks::describe;
 use super::{Known, check_missing, version};
 use serde_json::json;
@@ -130,4 +130,20 @@ fn rechecks_deleted_extras_separately_from_existing_exclusions() {
     assert_eq!(missing.protected, ["episode"]);
     let mass = check_missing(root, candidate(&root.join("gone.mp4"), fp), 2).unwrap();
     assert_eq!(mass.protected, ["episode"]);
+}
+
+#[test]
+fn ignores_only_optional_h264_user_data_truncation() {
+    let sei = "[h264 @ 0x5613c1bd8740] SEI type 5 size 5640 truncated at 4024\n";
+    assert!(!probe_error(sei.repeat(2).as_bytes(), "h264"));
+    assert!(probe_error(sei.as_bytes(), "hevc"));
+    assert!(probe_error(
+        sei.replace("type 5", "type 1").as_bytes(),
+        "h264"
+    ));
+    assert!(probe_error(
+        format!("{sei}moov atom not found\n").as_bytes(),
+        "h264"
+    ));
+    assert!(!probe_error(b"", "h264"));
 }
