@@ -394,17 +394,19 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
                 boxes.nth(1).check()
                 page.get_by_role("button", name="轨道与版本对比").click()
                 page.get_by_text("三段指纹相似", exact=False).wait_for()
+                ignore = page.get_by_role("button", name="忽略作品").first
+                page.route("**/manage/duplicates/*", lambda route: route.fulfill(status=409, body="已变化"), times=1)
+                ignore.click()
+                page.get_by_text("Error: 已变化", exact=True).wait_for()
+                ignore.click()
+                page.get_by_text("已忽略 1 部作品").click()
+                page.get_by_role("button", name="恢复 ").first.click()
+                page.get_by_text("已忽略 1 部作品").wait_for(state="hidden")
+                assert not report()["ignored"]
                 page.get_by_label(str(second_clip), exact=True).check()
                 page.get_by_label(str(first_clip), exact=True).check()
                 page.get_by_text("在两个版本之间保留音轨或字幕").click()
                 choose(page.get_by_role("combobox", name="要保留的轨道"), "1")
-                page.get_by_text("预览提取轨道").click()
-                page.get_by_role("button", name="预览文件清单").click()
-                page.get_by_role("button", name="执行提取轨道").wait_for()
-                if dest := os.getenv("MYMEDIA_SCREENSHOT_DIR"):
-                    page.screenshot(path=Path(dest) / "extraction.png")
-                page.keyboard.press("Escape")
-                page.get_by_role("dialog",name="文件操作").wait_for(state="detached")
                 page.get_by_role("button", name="核对清理清单").click()
                 page.get_by_role("button", name="预览文件清单").click()
                 assert page.get_by_role("button", name="执行永久删除").is_disabled()
@@ -413,6 +415,20 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
                 page.get_by_text("在两个版本之间保留音轨或字幕").scroll_into_view_if_needed()
                 if dest := os.getenv("MYMEDIA_SCREENSHOT_DIR"):
                     page.screenshot(path=Path(dest) / "duplicates.png")
+                page.get_by_text("预览提取轨道").click()
+                page.get_by_role("button", name="预览文件清单").click()
+                page.get_by_role("button", name="执行提取轨道").wait_for()
+                if dest := os.getenv("MYMEDIA_SCREENSHOT_DIR"):
+                    page.screenshot(path=Path(dest) / "extraction.png")
+                # A lost response must be reconciled against history, never auto-retried.
+                page.route("**/manage/files/*/execute", lambda route: route.abort())
+                page.get_by_label("请输入“确认执行”").fill("确认执行")
+                page.get_by_role("button", name="执行提取轨道").click()
+                page.get_by_text("无法确认本次操作结果", exact=False).wait_for()
+                page.unroute("**/manage/files/*/execute")
+                page.keyboard.press("Escape")
+                page.get_by_role("dialog",name="文件操作").wait_for(state="detached")
+                page.get_by_role("dialog", name="轨道与版本对比").wait_for(state="detached")
                 if save:
                     save()
                 browser.close()

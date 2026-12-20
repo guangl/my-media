@@ -73,12 +73,12 @@ export function Duplicates({ lib, done }: { lib: Library; done: () => void }) {
     if (!value && completed) {
       select([]);
       finish(false);
-      void query.refetch();
+      done();
     }
   }
   function applied() {
+    // Clearing the catalog selection unmounts the drawer and its operation report.
     finish(true);
-    done();
   }
   const data = query.data;
   const from = checked.find((f) => f.id === source) ?? checked[0];
