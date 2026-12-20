@@ -39,6 +39,14 @@ WITH recent(kind,item,library,status,updated,detail,control,priority,started,pro
  FROM page r LEFT JOIN LATERAL (SELECT * FROM mymedia.catalog WHERE id=r.item LIMIT 1) c ON true LEFT JOIN mymedia.library l ON l.id=r.library
 )
 SELECT json_build_object(
+ 'playing',$4::boolean,
+ 'cooldownLeft',(SELECT greatest(0,ceil(extract(epoch FROM (
+  CASE w.kind
+    WHEN 'metadata' THEN greatest((SELECT max(refreshed_at) FROM mymedia.catalog),(SELECT max(finished) FROM mymedia.harvest))
+    WHEN 'file' THEN (SELECT max(updated) FROM mymedia.file_plan WHERE status NOT IN ('running','preview'))
+    ELSE (SELECT max(updated) FROM grouped WHERE status IN ('done','failed'))
+  END + make_interval(secs=>w.cooldown)-now()))))
+ FROM mymedia.work_limit w WHERE w.kind=$1 AND w.cooldown>0),
  'speed',(SELECT count(*) FROM grouped WHERE bucket='done' AND updated>now()-interval '5 minutes')/5.0,
  'pending',(SELECT count(*) FROM grouped WHERE bucket IN ('queued','running')),
  'windows',(SELECT json_agg(json_build_object('kind',kind,'cron',cron,'minutes',minutes,'due',due,'open',mymedia.in_window(kind))) FROM mymedia.work_limit WHERE kind<>'deep'),

@@ -245,6 +245,7 @@ pub(crate) async fn dashboard(c: &mut Conn, change: Option<Policy>, page: Page) 
         .bind::<Text, _>(page.kind)
         .bind::<Text, _>(page.bucket)
         .bind::<Integer, _>(page.offset.clamp(0, i32::MAX - 100))
+        .bind::<Bool, _>(playback::active())
         .get_result::<Data>(c)
         .await
         .map_err(offline)?;

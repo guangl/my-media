@@ -185,6 +185,9 @@ def background(api, db):
         assert db.execute("SELECT count(*) FROM mymedia.deep_check WHERE status=%s AND failures=1", (status,)).fetchone()[0] == 2
         if status == "queued":
             assert all(r["retry_at"] for r in change()["recent"] if r["kind"] == "deep")
+    db.execute("UPDATE mymedia.work_limit SET cooldown=30 WHERE kind='deep'")
+    timed = json.load(urlopen(endpoint + "?kind=deep"))
+    assert 0 < timed["cooldownLeft"] <= 30 and not db.execute("SELECT mymedia.work_ready('deep')").fetchone()[0]
     policy = dict(policy, revision=policy["revision"] + 1, idle=False)
     change(policy)
     assert db.execute("SELECT mymedia.work_claim('deep',true)").fetchone()[0]

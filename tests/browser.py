@@ -67,7 +67,8 @@ def check_job_controls(page, address):
     page.goto(address + "/tasks?status=bogus")
     panel = page.locator("section.panel").filter(has=page.get_by_role("heading", name="后台任务"))
     panel.get_by_text("20%",exact=True).wait_for()
-    assert panel.get_by_text("已用 10 秒").count()==2
+    assert panel.get_by_text("已用 10 秒").count() == 1
+    assert panel.get_by_text("预计剩余 40 秒").count() == 1
     assert panel.get_by_label("选择 正片").count() == 0
     assert not panel.locator(".jobGroup.done strong").is_visible()
     panel.locator(".jobGroup.done > summary").click()
@@ -423,6 +424,10 @@ with TemporaryDirectory() as tmp, sync_playwright() as playwright:
         page.get_by_text("暂停新操作").wait_for()
         choose(page.get_by_role("combobox", name="后台类型"), "deep")
         page.get_by_text("全片解码", exact=False).wait_for()
+        settings = page.get_by_role("button", name="调度设置")
+        assert settings.get_attribute("aria-expanded") == "false"
+        settings.click()
+        assert page.get_by_role("combobox", name="任务间隔").is_visible()
         for label, value in [("播放期间", "slow"), ("失败重试", "1"), ("重试间隔","30")]:
             with page.expect_response(lambda r: r.url.endswith("/manage/background") and r.request.method=="POST") as updated:
                 choose(page.get_by_role("combobox", name=label, exact=True), value)

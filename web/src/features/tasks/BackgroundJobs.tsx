@@ -11,7 +11,8 @@ import {
   Text,
   Stack,
 } from "@mantine/core";
-import { useState } from "react";
+import { Activity, Clock3, Layers3, Pause, Play, SlidersHorizontal, Timer } from "lucide-react";
+import { useEffect, useState } from "react";
 
 const names = {
   metadata: "元数据刷新",
@@ -60,6 +61,8 @@ type Row = {
 };
 type WindowPlan = { kind: Kind; minutes: number; cron: string; due: string | null; open: boolean };
 type Snapshot = {
+  cooldownLeft?: number | null;
+  playing?: boolean;
   windows?: WindowPlan[];
   speed?: number;
   pending?: number;
@@ -120,6 +123,17 @@ function WorkProgress({ row }: { row: Row }) {
     </span>
   );
 }
+function QueueWait({ seconds, sampled }: { seconds: number; sampled: number }) {
+  const [now, setNow] = useState(Date.now);
+  const left = Math.ceil(seconds - (Math.max(now, sampled) - sampled) / 1000);
+  useEffect(() => {
+    if (left <= 0) return;
+    const id = setTimeout(() => setNow(Date.now()), 1000);
+    return () => clearTimeout(id);
+  }, [left, sampled, now]);
+  return <span>{left > 0 ? "任务间隔中，" + left + " 秒后可领取新任务" : "等待调度"}</span>;
+}
+
 const queryKey = ["background-jobs"];
 
 async function read(change?: Change, signal?: AbortSignal, suffix = ""): Promise<Snapshot> {
@@ -138,6 +152,7 @@ async function read(change?: Change, signal?: AbortSignal, suffix = ""): Promise
 }
 
 export function BackgroundJobs() {
+  const [expanded, setExpanded] = useState(false);
   const cache = useQueryClient();
   const [kind, setKind] = useState<Kind>("subtitle");
   const [selected, setSelected] = useState<string[]>([]);
@@ -162,7 +177,15 @@ export function BackgroundJobs() {
     onSuccess: (data) => {
       setSelected([]);
       setPages([]);
-      cache.setQueryData([...queryKey, kind], data);
+      cache.setQueryData<Snapshot>(
+        [...queryKey, kind],
+        (old) =>
+          old && {
+            ...old,
+            limits: data.limits,
+            windows: data.windows,
+          },
+      );
     },
     onSettled: () => cache.invalidateQueries({ queryKey }),
   });
@@ -182,47 +205,45 @@ export function BackgroundJobs() {
   const current = chosen.length > 0 && chosen.length === selected.length;
   const eligible = (statuses: readonly string[]) =>
     !busy && current && chosen.every((row) => statuses.includes(row.status));
+  const pending = query.data?.pending ?? 0;
+  const speed = query.data?.speed ?? 0;
+  const waiting = plan?.cron && !plan.open;
+  const paused = limit?.slots === 0;
+  const idle = !rows?.some((row) => row.status === "running") && pending > 0;
+  const reason = paused
+    ? "已暂停接单"
+    : waiting
+      ? "等待接单时段"
+      : limit?.idle && query.data?.playing
+        ? "等待播放结束"
+        : null;
   return (
-    <section className="panel">
-      <Group justify="space-between">
-        <h2>后台任务</h2>
-        {query.data && (
-          <Text size="sm" c="dimmed">
-            {pace(query.data.speed ?? 0, query.data.pending ?? 0)}
-          </Text>
-        )}
-        {limit?.slots === 0 && (
-          <Text size="sm" c="orange">
-            已暂停接单
-          </Text>
-        )}
-      </Group>
-      <div className="jobOptions">
-        <Select
-          label="后台类型"
-          allowDeselect={false}
-          value={kind}
-          data={Object.entries(names).map(([value, label]) => ({ value, label }))}
-          onChange={(next) => {
-            setSelected([]);
-            setPages([]);
-            if (next) setKind(next as Kind);
-          }}
-        />
-        {limit && (
-          <>
-            <Select
-              label="任务间隔"
-              value={String(limit.cooldown)}
-              disabled={mutation.isPending || query.isError}
-              data={[...new Set([0, 30, 60, 300, 1800, 3600, limit.cooldown])].map((n) => ({
-                value: String(n),
-                label: n ? "间隔 " + n + " 秒" : "无额外间隔",
-              }))}
-              onChange={(next) => mutation.mutate({ ...limit, cooldown: Number(next ?? "") })}
-            />
+    <section className="panel jobPanel">
+      <div className="queueHeader">
+        <Group gap="sm">
+          <h2>后台任务</h2>
+          {limit && (
+            <span className="queueStatus" data-waiting={!!reason || idle}>
+              {reason ?? (idle ? "等待调度" : pending ? "运行中" : "空闲")}
+            </span>
+          )}
+        </Group>
+        <Group gap="xs">
+          <Button
+            variant={expanded ? "light" : "default"}
+            size="sm"
+            leftSection={<SlidersHorizontal size={16} />}
+            aria-expanded={expanded}
+            aria-controls="queueSettings"
+            onClick={() => setExpanded(!expanded)}
+          >
+            调度设置
+          </Button>
+          {limit && (
             <Button
               variant="light"
+              size="sm"
+              leftSection={limit.slots ? <Pause size={15} /> : <Play size={15} />}
               disabled={busy}
               onClick={() => {
                 mutation.mutate({ ...limit, slots: limit.slots ? 0 : -1 });
@@ -236,141 +257,227 @@ export function BackgroundJobs() {
                   ? "暂停接单"
                   : "恢复接单"}
             </Button>
-            {kind !== "file" && (
-              <>
-                <Select
-                  label="播放期间"
-                  disabled={busy}
-                  value={limit.idle ? "idle" : "slow"}
-                  data={[
-                    { label: "仅空闲时执行", value: "idle" },
-                    { label: "播放时降至一项", value: "slow" },
-                  ]}
-                  onChange={(next) => mutation.mutate({ ...limit, idle: (next ?? "") === "idle" })}
-                />
-                <Select
-                  label="失败重试"
-                  disabled={busy}
-                  value={String(limit.retries)}
-                  data={[0, 1, 2, 3, 4, 5].map((n) => ({
-                    label: n ? "重试 " + n + " 次" : "不自动重试",
-                    value: String(n),
-                  }))}
-                  onChange={(next) => mutation.mutate({ ...limit, retries: Number(next ?? "") })}
-                />
-                {limit.delay && !!limit.retries && (
+          )}
+        </Group>
+      </div>
+      <div className="queueStrip">
+        <div className="queueKind">
+          <span>任务类型</span>
+          <Select
+            aria-label="后台类型"
+            disabled={busy}
+            allowDeselect={false}
+            value={kind}
+            data={Object.entries(names).map(([value, label]) => ({ value, label }))}
+            onChange={(next) => {
+              setSelected([]);
+              mutation.reset();
+              setPages([]);
+              if (next) setKind(next as Kind);
+            }}
+          />
+        </div>
+        <div>
+          <span>
+            <Layers3 />
+            待完成
+          </span>
+          <strong>{query.data ? pending.toLocaleString("zh-CN") : "—"}</strong>
+        </div>
+        <div>
+          <span>
+            <Activity />近 5 分钟
+          </span>
+          <strong>{query.data ? speed.toFixed(1) : "—"}</strong> 项/分钟
+        </div>
+        <div>
+          <span>
+            <Timer />
+            预计剩余
+          </span>
+          <strong>{paused || waiting ? "—" : pace(speed, pending) || "—"}</strong>
+        </div>
+      </div>
+      <div id="queueSettings" hidden={!expanded}>
+        <div className="jobOptions">
+          {limit && (
+            <>
+              <Select
+                label="任务间隔"
+                value={String(limit.cooldown)}
+                allowDeselect={false}
+                disabled={busy}
+                data={[...new Set([0, 30, 60, 300, 1800, 3600, limit.cooldown])].map((n) => ({
+                  value: String(n),
+                  label: n ? "间隔 " + n + " 秒" : "无额外间隔",
+                }))}
+                onChange={(next) => mutation.mutate({ ...limit, cooldown: Number(next ?? "") })}
+              />
+              {kind !== "file" && (
+                <>
                   <Select
-                    label="重试间隔"
+                    allowDeselect={false}
+                    label="播放期间"
                     disabled={busy}
-                    value={String(limit.delay)}
-                    data={[...new Set([5, 30, 60, 300, 900, 1800, 3600, limit.delay])].map((n) => ({
-                      label: n + " 秒后重试",
+                    value={limit.idle ? "idle" : "slow"}
+                    data={[
+                      { label: "仅空闲时执行", value: "idle" },
+                      { label: "播放时降至一项", value: "slow" },
+                    ]}
+                    onChange={(next) =>
+                      mutation.mutate({ ...limit, idle: (next ?? "") === "idle" })
+                    }
+                  />
+                  <Select
+                    allowDeselect={false}
+                    label="失败重试"
+                    disabled={busy}
+                    value={String(limit.retries)}
+                    data={[0, 1, 2, 3, 4, 5].map((n) => ({
+                      label: n ? "重试 " + n + " 次" : "不自动重试",
                       value: String(n),
                     }))}
-                    onChange={(next) => mutation.mutate({ ...limit, delay: Number(next ?? "") })}
+                    onChange={(next) => mutation.mutate({ ...limit, retries: Number(next ?? "") })}
                   />
-                )}
-              </>
-            )}
-          </>
-        )}
-      </div>
-      {plan && limit && (
-        <form
-          key={kind + ":" + limit.revision}
-          onSubmit={(e) => {
-            e.preventDefault();
-            const data = new FormData(e.currentTarget);
-            mutation.mutate({
-              kind,
-              revision: limit.revision,
-              cron: String(data.get("cron") ?? "").trim(),
-              minutes: Number(data.get("minutes")),
-            });
-          }}
-        >
-          <Group align="end" gap="sm">
-            <TextInput
-              name="cron"
-              label="接单时段 · 北京时间"
-              placeholder="如 0 2 * * *"
-              defaultValue={plan.cron}
-              maxLength={120}
-            />
-            <NumberInput
-              name="minutes"
-              label="持续分钟"
-              min={1}
-              max={1440}
-              allowDecimal={false}
-              required
-              defaultValue={plan.minutes}
-              w={110}
-            />
-            <Button variant="light" type="submit" disabled={busy}>
-              保存时段
-            </Button>
-            <Text size="sm" c="dimmed">
-              {plan.cron
-                ? (plan.open ? "时段内" : "等待时段") +
-                  (plan.due
-                    ? " · 下次 " +
-                      new Date(plan.due).toLocaleString("zh-CN", { timeZone: "Asia/Shanghai" })
-                    : "")
-                : "全天接单"}
-            </Text>
-          </Group>
-          <Text size="xs" c="dimmed" mt={6}>
-            五段 Cron，留空恢复全天。仅限制{kind === "file" ? "自动整理" : "新任务领取"}
-            ，已启动任务继续运行。
-          </Text>
-        </form>
-      )}
-      {kind === "file" && <p>文件整理每次只执行一项。暂停后，正在执行的操作会继续完成。</p>}
-      {kind === "deep" && (
-        <p>全片解码，检查黑屏、画面冻结、静音、音画起始时间偏差，以及封装、时间戳和解码异常。</p>
-      )}
-      {kind !== "file" && !!selectable?.length && (
-        <Group gap="xs">
-          <Button
-            size="xs"
-            variant="subtle"
-            onClick={() =>
-              setSelected(
-                selected.length
-                  ? []
-                  : selectable
-                      .slice(0, 100)
-                      .flatMap((row) =>
-                        row.control && row.status !== "done" ? [row.control] : [],
-                      ),
-              )
-            }
-          >
-            {selected.length
-              ? "清空选择 (" + selected.length + ")"
-              : selectable.length > 100 ||
-                  rows?.some((r) => bucket(r.status) !== "done" && (r.available ?? 0) > 100)
-                ? "选择前 100 项"
-                : "全选未完成"}
-          </Button>
-          {!!selected.length && (
-            <>
-              {actions.map(([action, label, statuses]) => (
-                <Button
-                  key={action}
-                  size="xs"
-                  variant="light"
-                  disabled={!eligible(statuses)}
-                  onClick={() => mutation.mutate({ kind, tokens: selected, action })}
-                >
-                  {label}
-                </Button>
-              ))}
+                  {limit.delay && !!limit.retries && (
+                    <Select
+                      allowDeselect={false}
+                      label="重试间隔"
+                      disabled={busy}
+                      value={String(limit.delay)}
+                      data={[...new Set([5, 30, 60, 300, 900, 1800, 3600, limit.delay])].map(
+                        (n) => ({
+                          label: n + " 秒后重试",
+                          value: String(n),
+                        }),
+                      )}
+                      onChange={(next) => mutation.mutate({ ...limit, delay: Number(next ?? "") })}
+                    />
+                  )}
+                </>
+              )}
             </>
           )}
-          {!!selected.length && !current && <Text size="sm">任务状态已变化。</Text>}
-        </Group>
+        </div>
+        {plan && limit && (
+          <form
+            className="queueWindow"
+            key={JSON.stringify([kind, plan.cron, plan.minutes])}
+            onSubmit={(e) => {
+              e.preventDefault();
+              const data = new FormData(e.currentTarget);
+              mutation.mutate({
+                kind,
+                revision: limit.revision,
+                cron: String(data.get("cron") ?? "").trim(),
+                minutes: Number(data.get("minutes")),
+              });
+            }}
+          >
+            <div className="windowTitle">
+              <Clock3 size={16} />
+              接单时段
+              <span>
+                北京时间
+                {plan.cron && plan.due
+                  ? " · 下次 " +
+                    new Date(plan.due).toLocaleString("zh-CN", { timeZone: "Asia/Shanghai" })
+                  : ""}
+              </span>
+            </div>
+            <div className="windowFields">
+              <TextInput
+                name="cron"
+                label="Cron 表达式"
+                placeholder="留空表示全天接单"
+                defaultValue={plan.cron}
+                maxLength={120}
+              />
+              <NumberInput
+                name="minutes"
+                label="持续时间（分钟）"
+                min={1}
+                max={1440}
+                allowDecimal={false}
+                required
+                defaultValue={plan.minutes}
+                hideControls
+              />
+              <Button variant="light" type="submit" disabled={busy}>
+                保存时段
+              </Button>
+            </div>
+            <small>
+              例如 0 2 * * * 表示每天 02:00 开始。时段只限制
+              {kind === "file" ? "自动整理" : "新任务领取"}，进行中的任务会继续执行。
+            </small>
+          </form>
+        )}
+      </div>
+      <div className="queueTools">
+        <small hidden={expanded && kind !== "file" && kind !== "deep"}>
+          {kind === "file"
+            ? "文件整理每次执行一项，暂停后当前操作会继续完成。"
+            : kind === "deep"
+              ? "全片解码，检查黑屏、冻结、静音、音画同步和解码异常。"
+              : limit
+                ? [
+                    limit.cooldown ? "间隔 " + limit.cooldown + " 秒" : "无额外间隔",
+                    limit.idle ? "仅空闲时执行" : "播放时降至一项",
+                    limit.retries ? "失败重试 " + limit.retries + " 次" : "不自动重试",
+                  ].join("　·　")
+                : "正在读取队列…"}
+        </small>
+        {kind !== "file" && !!selectable?.length && (
+          <Group gap="xs">
+            <Button
+              size="xs"
+              variant="subtle"
+              onClick={() =>
+                setSelected(
+                  selected.length
+                    ? []
+                    : selectable
+                        .slice(0, 100)
+                        .flatMap((row) =>
+                          row.control && row.status !== "done" ? [row.control] : [],
+                        ),
+                )
+              }
+            >
+              {selected.length
+                ? "清空选择 (" + selected.length + ")"
+                : selectable.length > 100 ||
+                    rows?.some((r) => bucket(r.status) !== "done" && (r.available ?? 0) > 100)
+                  ? "选择前 100 项"
+                  : "全选未完成"}
+            </Button>
+            {!!selected.length && (
+              <>
+                {actions.map(([action, label, statuses]) => (
+                  <Button
+                    key={action}
+                    size="xs"
+                    variant="light"
+                    disabled={!eligible(statuses)}
+                    onClick={() => mutation.mutate({ kind, tokens: selected, action })}
+                  >
+                    {label}
+                  </Button>
+                ))}
+              </>
+            )}
+            {!!selected.length && !current && <Text size="sm">任务状态已变化。</Text>}
+          </Group>
+        )}
+      </div>
+      {idle && !query.isError && (
+        <div className="queueWait">
+          <Clock3 size={16} />
+          {reason ?? (
+            <QueueWait seconds={query.data?.cooldownLeft ?? 0} sampled={query.dataUpdatedAt} />
+          )}
+        </div>
       )}
       {query.isError && <p className="warn">无法刷新后台任务</p>}
       {mutation.isError && <p className="warn">更改未完成。</p>}
@@ -492,12 +599,9 @@ export function BackgroundJobs() {
 
 export function pace(speed: number, pending: number) {
   if (!pending) return "";
-  if (speed <= 0) return "等待完成首项后估算速度";
-  return (
-    "近 5 分钟平均 " +
-    speed.toFixed(1) +
-    " 项/分钟 · 预计还需 " +
-    Math.ceil(pending / speed) +
-    " 分钟"
-  );
+  if (speed <= 0) return "等待估算";
+  const minutes = Math.ceil(pending / speed);
+  if (minutes < 60) return minutes + " 分钟";
+  const rest = minutes % 60;
+  return Math.floor(minutes / 60) + " 小时" + (rest ? " " + rest + " 分钟" : "");
 }
