@@ -1,3 +1,4 @@
+import { Maintenance } from "./Maintenance";
 import { BackgroundJobs } from "./BackgroundJobs";
 import { mergeSnapshot, updateSelection } from "./snapshots";
 import { Link } from "@tanstack/react-router";
@@ -74,6 +75,7 @@ export function Tasks({
   return (
     <main className="tasks">
       {!id && <BackgroundJobs />}
+      {!id && <Maintenance />}
       <div className="heading">
         <div>
           <h1>扫描任务</h1>

@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{path::PathBuf, sync::Arc};
 
+pub(crate) mod auto;
 pub(crate) mod bandwidth;
 mod comparison;
 pub(crate) mod deep;

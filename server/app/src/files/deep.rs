@@ -235,7 +235,7 @@ async fn tick(pool: &db::Db, schedule: bool) -> Result<()> {
      .execute(&mut db::connection(pool).await?).await.map_err(offline)?;
     }
     let rows=sql_query("WITH gate AS MATERIALIZED(SELECT mymedia.work_claim('deep',$1) locked), pick AS (
- SELECT d.item_id FROM mymedia.deep_check d,gate WHERE gate.locked
+ SELECT d.item_id FROM mymedia.deep_check d,gate WHERE gate.locked AND mymedia.dependencies_ready(d.item_id,'deep')
  AND NOT EXISTS (SELECT FROM mymedia.catalog c JOIN mymedia.library l ON l.id=c.library_id
                  WHERE c.id=d.item_id AND NOT c.removed AND c.root=ANY(l.unavailable))
  AND d.due<=now() AND ((d.status='queued' AND (d.retry_at IS NULL OR d.retry_at<=now())) OR (d.status='running' AND d.updated<now()-interval '1 minute'))

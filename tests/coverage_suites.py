@@ -18,7 +18,7 @@ GROUPS = {
     "catalog": ("m2", "overview_browser"),
     "media": ("file_actions", "segments"),
     "library": ("m3", "local_media", "versions", "movie_sets", "discs", "optical"),
-    "storage": ("outbox", "m1", "harvest", "search", "search_quality", "subtitles"),
+    "storage": ("outbox", "m1", "maintenance", "harvest", "search", "search_quality", "subtitles"),
     "cache": ("redis_benchmark", "operations", "browser"),
 }
 

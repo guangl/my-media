@@ -1,4 +1,4 @@
-use super::mapping::{clear_previous_episode, parse};
+use super::mapping::{clear_previous_episode, enrich, parse, sidecar};
 use super::{combine, merge, refresh_days, thumbnail::original_url, tmdb_hint};
 use chrono::NaiveDate;
 use serde_json::json;
@@ -194,4 +194,66 @@ fn remapping_respects_manual_fields_and_drops_unrelated_episode_text() {
     assert_eq!(fields["title"], "系列");
     assert_eq!(fields["episodeTitle"], "人工标题");
     assert!(fields["episodeSummary"].is_null() && fields["bangumiId"].is_null());
+}
+#[test]
+fn requires_one_episode_tvdb_id() {
+    let id = r#"<uniqueid type="tvdb">123</uniqueid>"#;
+    assert_eq!(
+        sidecar(&format!("<episodedetails>{id}</episodedetails>")),
+        Some(123)
+    );
+    assert_eq!(
+        sidecar(&format!("<episodedetails>{id}{id}</episodedetails>")),
+        None
+    );
+    assert_eq!(sidecar(&format!("<tvshow>{id}</tvshow>")), None);
+    let mut fields = json!({"episodeTitle":"中文标题"});
+    merge(
+        &mut fields,
+        &json!({"episodeTitle":"スタート","_zh":{"episodeTitle":true}}),
+        &[],
+        true,
+        "zh-CN",
+    );
+    assert_eq!(fields["episodeTitle"], "中文标题");
+}
+
+#[test]
+fn prefers_chinese_across_sources_and_preserves_original_episode_names() {
+    let mut f = json!({"episodeTitle":"星の夜","episodeSummary":"夜空下的约定"});
+    enrich(
+        &mut f,
+        &json!({"name_cn":"星夜","name":"星の夜","desc":"彼らの約束"}),
+        7,
+        "zh-CN",
+    );
+    assert_eq!(f["episodeTitle"], "星夜");
+    assert_eq!(f["episodeSummary"], "夜空下的约定");
+    let mut empty = json!({});
+    enrich(
+        &mut empty,
+        &json!({"name":"第13話","desc":"空を見上げる"}),
+        7,
+        "zh-CN",
+    );
+    assert_eq!(empty["episodeTitle"], "第13話");
+    assert_eq!(empty["episodeSummary"], "空を見上げる");
+    merge(
+        &mut empty,
+        &json!({"episodeTitle":"星空","episodeSummary":"仰望天空"}),
+        &[],
+        false,
+        "zh-CN",
+    );
+    assert_eq!(empty["episodeTitle"], "星空");
+    assert_eq!(empty["episodeSummary"], "仰望天空");
+    merge(
+        &mut empty,
+        &json!({"episodeTitle":"第13話","episodeSummary":"空を見上げる"}),
+        &[],
+        true,
+        "zh-CN",
+    );
+    assert_eq!(empty["episodeTitle"], "星空");
+    assert_eq!(empty["episodeSummary"], "仰望天空");
 }

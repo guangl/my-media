@@ -46,11 +46,22 @@ fn localized(data: &Value, key: &str, lang: &str, original: &str, episode: bool)
                     && country.is_none_or(|r| row["iso_3166_1"] == r)
             })
             .map(|row| string(&row["data"][key]))
-            .find(accept)
+            .find(|s| accept(s) && (code != "zh" || !crate::metadata::foreign_script(s)))
     };
     if let Some(text) = translation(language, Some(region)).or_else(|| translation(language, None))
     {
         return (text, language == "zh");
+    }
+    // Some locale responses contain English even when Japanese is available.
+    // Check the untagged Chinese value before trying the original language.
+    if language == "zh" && episode {
+        let direct = string(&data[key]);
+        if accept(&direct) && chinese_text(&direct) {
+            return (direct, true);
+        }
+        if let Some(text) = translation("ja", None) {
+            return (text, false);
+        }
     }
     let text = Some(string(&data[key]))
         .filter(accept)

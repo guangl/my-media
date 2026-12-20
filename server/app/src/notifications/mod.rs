@@ -1,8 +1,11 @@
-use crate::db;
+use crate::{System, db, metrics, viewing::Data};
+use diesel::{OptionalExtension, sql_query, sql_types::Text};
+use diesel_async::RunQueryDsl;
 use reqwest::{Client, Url, redirect::Policy};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::{collections::BTreeMap, env, io::ErrorKind, time::Duration};
+use std::sync::Arc;
+use std::{env, io::ErrorKind, time::Duration};
 use tokio::{fs, io::AsyncWriteExt, sync::Mutex};
 
 #[cfg(test)]
@@ -157,68 +160,85 @@ async fn send(c: &Config, kind: &str, body: &str) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn scan(name: String, files: i32, failed: bool, partial: bool) {
-    tokio::spawn(async move {
-        let Ok(c) = load().await else {
-            tracing::warn!("cannot read Apprise config");
-            return;
-        };
-        if !c.enabled || !(if failed { c.failure } else { c.success }) {
-            return;
-        }
-        let (kind, body) = if failed {
-            ("failure", format!("{name} 扫描失败，详情见扫描任务"))
-        } else if partial {
-            (
-                "warning",
-                format!("{name} 已扫描 {files} 个文件，已跳过离线目录"),
-            )
-        } else {
-            ("success", format!("{name} 扫描完成，共 {files} 个文件"))
-        };
-        if let Err(error) = send(&c, kind, &body).await {
-            tracing::warn!(error, "Apprise delivery failed");
-        }
-    });
-}
-
-// One summary per library per burst. Never send a file path, title or credential.
-pub(crate) fn metadata_failure(library: String, reason: String) {
-    static PENDING: Mutex<BTreeMap<String, BTreeMap<String, usize>>> =
-        Mutex::const_new(BTreeMap::new());
-    tokio::spawn(async move {
-        {
-            let mut pending = PENDING.lock().await;
-            let batch = pending.entry(library.clone()).or_default();
-            let first = batch.is_empty();
-            *batch.entry(reason).or_default() += 1;
-            if !first {
-                return;
+// A short lease also recovers deliveries interrupted by service upgrades.
+async fn deliver(pool: &db::Db) -> db::Result<bool> {
+    let batch=sql_query("WITH first AS (SELECT * FROM mymedia.notice WHERE due<=now() ORDER BY due LIMIT 1 FOR UPDATE SKIP LOCKED),
+ picked AS (SELECT n.id FROM mymedia.notice n JOIN first f USING(category,library)
+ WHERE n.due<=now() OR (n.attempts=0 AND n.created<=now() AND n.category NOT LIKE '%扫描%')
+ ORDER BY n.due LIMIT 500 FOR UPDATE OF n SKIP LOCKED),
+ leased AS (UPDATE mymedia.notice SET due=now()+interval '1 minute',attempts=attempts+1,status='发送中'
+ WHERE id IN (SELECT id FROM picked) RETURNING *)
+ SELECT json_build_array(category,library,array_to_string((array_agg(DISTINCT reason))[1:3],E'\\n'),json_agg(id))::text data FROM leased GROUP BY category,library")
+ .get_result::<Data>(&mut db::connection(pool).await?).await.optional().map_err(db::offline)?;
+    let Some(row) = batch else { return Ok(false) };
+    let (category, library, reason, ids): (String, String, String, Vec<i64>) =
+        serde_json::from_str(&row.data).map_err(db::offline)?;
+    let result = match load().await {
+        Ok(c) => {
+            let (enabled, kind) = match category.as_str() {
+                "扫描完成" => (c.success, "success"),
+                "部分扫描" => (c.success, "warning"),
+                "元数据采集失败" | "映射冲突" | "未匹配" => {
+                    (c.metadata_failure.unwrap_or(c.failure), "failure")
+                }
+                _ => (c.failure, "failure"),
+            };
+            if c.enabled && enabled {
+                let body = if category.contains("扫描") {
+                    format!("{library} {reason}")
+                } else {
+                    format!(
+                        "{library} {category}，共 {} 项\n{reason}\n详情见后台任务",
+                        ids.len()
+                    )
+                };
+                send(&c, kind, &body).await.map(|_| "已发送")
+            } else {
+                Ok("未启用")
             }
         }
-        tokio::time::sleep(Duration::from_secs(15)).await;
-        let Some(batch) = PENDING.lock().await.remove(&library) else {
-            return;
-        };
-        let Ok(c) = load().await else {
-            tracing::warn!("cannot read Apprise config");
-            return;
-        };
-        if !c.enabled || !c.metadata_failure.unwrap_or(c.failure) {
-            return;
+        Err(_) => Err("读取通知配置失败"),
+    };
+    let (state, error) = match result {
+        Ok(s) => (s, ""),
+        Err(e) => ("等待重试", e),
+    };
+    sql_query("UPDATE mymedia.notice SET status=CASE WHEN $2<>'' AND attempts>=6 THEN '发送失败' ELSE $1 END,error=$2,
+ due=CASE WHEN $2<>'' AND attempts<6 THEN now()+interval '30 seconds'*power(3,attempts-1) END
+ WHERE status='发送中' AND id IN (SELECT json_array_elements_text($3::json)::bigint)")
+ .bind::<Text,_>(state).bind::<Text,_>(error).bind::<Text,_>(json!(ids).to_string()).execute(&mut db::connection(pool).await?).await.map_err(db::offline)?;
+    Ok(true)
+}
+
+async fn disk(pool: &db::Db) -> db::Result<()> {
+    let space = metrics::report::storage().await;
+    if let (Some(free), Some(total)) = (space["free"].as_u64(), space["total"].as_u64())
+        && free < total / 20
+    {
+        sql_query("INSERT INTO mymedia.notice(category,library,reason) SELECT '磁盘容量告警','MyMedia','数据目录剩余空间不足 5%' WHERE NOT EXISTS (SELECT FROM mymedia.notice WHERE category='磁盘容量告警' AND created>now()-interval '1 day')").execute(&mut db::connection(pool).await?).await.map_err(db::offline)?;
+    }
+    sql_query("DELETE FROM mymedia.notice WHERE due IS NULL AND created<now()-interval '90 days'")
+        .execute(&mut db::connection(pool).await?)
+        .await
+        .map_err(db::offline)?;
+    Ok(())
+}
+pub(crate) async fn monitor(system: Arc<System>) {
+    let mut next = tokio::time::Instant::now();
+    loop {
+        if let Ok(pool) = system.ready().await {
+            if tokio::time::Instant::now() >= next {
+                if disk(pool).await.is_err() {
+                    tracing::warn!("disk check failed");
+                }
+                next = tokio::time::Instant::now() + Duration::from_secs(1800);
+            }
+            match deliver(pool).await {
+                Ok(true) => continue,
+                Err(_) => tracing::warn!("notification queue unavailable"),
+                _ => (),
+            }
         }
-        let count: usize = batch.values().sum();
-        let samples = batch
-            .iter()
-            .take(3)
-            .map(|(reason, n)| format!("{n} 项 · {reason}"))
-            .collect::<Vec<_>>()
-            .join("\n");
-        let body = format!(
-            "{library} 元数据采集失败，共 {count} 项\n{samples}\n请在后台任务的元数据刷新中查看详情。"
-        );
-        if let Err(error) = send(&c, "failure", &body).await {
-            tracing::warn!(error, "Apprise metadata delivery failed");
-        }
-    });
+        tokio::time::sleep(Duration::from_secs(2)).await;
+    }
 }

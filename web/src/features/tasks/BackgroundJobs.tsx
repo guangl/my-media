@@ -33,6 +33,7 @@ type Limit = {
 type Row = {
   available?: number;
   scanning?: boolean;
+  blocked?: boolean;
   kind: Kind;
   updated: string;
   status: string;
@@ -46,7 +47,7 @@ type Row = {
   total: number | null;
   elapsed: number | null;
 };
-type Snapshot = { limits: Limit[]; recent: Row[] };
+type Snapshot = { speed?: number; pending?: number; limits: Limit[]; recent: Row[] };
 type Change = Limit | { kind: Kind; action: string; tokens: string[] };
 const groups = [
   ["running", "执行中"],
@@ -151,6 +152,11 @@ export function BackgroundJobs() {
     <section className="panel">
       <Group justify="space-between">
         <h2>后台任务</h2>
+        {query.data && (
+          <Text size="sm" c="dimmed">
+            {pace(query.data.speed ?? 0, query.data.pending ?? 0)}
+          </Text>
+        )}
         {limit?.slots === 0 && (
           <Text size="sm" c="orange">
             已暂停接单
@@ -359,6 +365,7 @@ export function BackgroundJobs() {
                       {states[row.status] ?? row.status} · {row.detail}
                     </span>
                   )}
+                  {row.blocked && <small>等待前置任务完成</small>}
                   {row.scanning && <small>扫描结束后核查画面</small>}
 
                   {row.retry_at && row.status === "queued" && (
@@ -395,5 +402,17 @@ export function BackgroundJobs() {
         );
       })}
     </section>
+  );
+}
+
+export function pace(speed: number, pending: number) {
+  if (!pending) return "";
+  if (speed <= 0) return "等待完成首项后估算速度";
+  return (
+    "近 5 分钟平均 " +
+    speed.toFixed(1) +
+    " 项/分钟 · 预计还需 " +
+    Math.ceil(pending / speed) +
+    " 分钟"
   );
 }

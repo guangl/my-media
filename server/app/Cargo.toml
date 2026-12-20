@@ -5,6 +5,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+flate2 = "1"
 sha2 = "0.11"
 tempfile = "3"
 walkdir="3"

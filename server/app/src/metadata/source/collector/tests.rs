@@ -195,3 +195,19 @@ fn requires_unique_localized_season_entries_before_skipping_episode_requests() {
     );
     assert_eq!(listed_episode(&json!([maze, maze]), false, "5", 2, 4), None);
 }
+
+#[test]
+fn japanese_precedes_english_only_after_chinese_episode_fields_are_exhausted() {
+    let episode = json!({"name":"Night","overview":"Night sky","translations":{"translations":[
+    {"iso_639_1":"zh","iso_3166_1":"CN","data":{"name":"星夜","overview":"夜の空"}},
+    {"iso_639_1":"ja","data":{"name":"星の夜","overview":"夜の空"}}
+    ]}});
+    let mut fields = json!({"language":"ja"});
+    tmdb_episode(&episode, &mut fields, "zh-CN");
+    assert_eq!(fields["episodeTitle"], "星夜");
+    assert_eq!(fields["episodeSummary"], "夜の空");
+    let mut chinese = episode;
+    chinese["overview"] = json!("他去了白帆之都（ホワイトセイルズ）。");
+    tmdb_episode(&chinese, &mut fields, "zh-CN");
+    assert_eq!(fields["episodeSummary"], chinese["overview"]);
+}

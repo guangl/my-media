@@ -178,6 +178,23 @@ pub(super) async fn frame(job: &Job) -> String {
     }
 }
 
+pub(super) async fn episode_frame(job: &Job) -> Option<String> {
+    let temp = db::data()
+        .join("images/catalog")
+        .join(format!("episode-{}.png", job.claim));
+    let path = temp.to_str()?;
+    let bytes = if extract(&job.path, path, "90", SAMPLE).await
+        || extract(&job.path, path, "24", SAMPLE).await
+        || extract(&job.path, path, "0", SAMPLE).await
+    {
+        tokio::fs::read(&temp).await.ok()
+    } else {
+        None
+    };
+    let _ = tokio::fs::remove_file(&temp).await;
+    poster::import_bytes(bytes?, &job.claim).await
+}
+
 const SAMPLE: &str = "scale=640:-2,blackframe=amount=0:threshold=32,metadata=mode=select:key=lavfi.blackframe.pblack:value=90:function=less";
 
 async fn extract(path: &str, temp: &str, start: &str, filter: &str) -> bool {

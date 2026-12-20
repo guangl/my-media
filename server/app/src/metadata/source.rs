@@ -112,20 +112,45 @@ async fn fetch_bytes(request: RequestBuilder) -> Result<Vec<u8>> {
 }
 
 impl Source {
+    pub(super) async fn find_episode(&self, tvdb: u32) -> Result<Value> {
+        fetch(
+            self.get(&format!("/find/{tvdb}"))
+                .query(&[("external_source", "tvdb_id")]),
+        )
+        .await
+    }
+
     pub(super) async fn linked_episode(
         &self,
         subject: u32,
         episode: u32,
         air: chrono::NaiveDate,
+        verified_number: Option<u32>,
     ) -> Result<Value> {
-        let ep = fetch(self.get(&format!("/episodes/{episode}"))).await?;
-        if ep["subject_id"] != subject
-            || ep["id"] != episode
-            || string(&ep["airdate"])
-                .parse::<chrono::NaiveDate>()
-                .ok()
-                .is_none_or(|day| (day - air).num_days().abs() > 1)
+        // Bound the wait even when a previous caller's shared request failed.
+        if self.batch.is_some()
+            && verified_number.is_none_or(|n| n <= 100)
+            && let Ok(Ok(page)) = tokio::time::timeout(
+                Duration::from_secs(12),
+                self.shared(
+                    self.get(&format!(
+                        "/episodes?subject_id={subject}&type=0&limit=100&offset=0"
+                    ))
+                    .timeout(Duration::from_secs(12)),
+                ),
+            )
+            .await
+            && let Some(ep) = listed_link(&page, subject, episode)
+            && matches_broadcast(ep, subject, episode, air, verified_number)
         {
+            return Ok(ep.clone());
+        }
+        let ep = fetch(
+            self.get(&format!("/episodes/{episode}"))
+                .timeout(Duration::from_secs(15)),
+        )
+        .await?;
+        if !matches_broadcast(&ep, subject, episode, air, verified_number) {
             return Err(ConnectError::failed_precondition(
                 "条目、分集或播出日期与映射不符",
             ));
@@ -538,4 +563,46 @@ impl Source {
         }
         Ok(fields)
     }
+}
+
+// Streaming and broadcast releases may be a week apart. A date offset on its
+// own never establishes identity. Only independently confirmed regular episodes
+// with the same ordinal and both matching Bangumi IDs get the wider window.
+pub(super) fn listed_link(page: &Value, subject: u32, episode: u32) -> Option<&Value> {
+    let mut rows = page["data"]
+        .as_array()?
+        .iter()
+        .filter(|row| row["id"] == episode);
+    let row = rows.next()?;
+    (rows.next().is_none()
+        && row["subject_id"] == subject
+        && row["type"] == 0
+        && row["name"].is_string()
+        && row["name_cn"].is_string()
+        && row["desc"].is_string())
+    .then_some(row)
+}
+
+pub(super) fn matches_broadcast(
+    ep: &Value,
+    subject: u32,
+    episode: u32,
+    air: chrono::NaiveDate,
+    verified_number: Option<u32>,
+) -> bool {
+    if ep["subject_id"] != subject || ep["id"] != episode {
+        return false;
+    }
+    let raw = string(&ep["airdate"]);
+    let Ok(day) = chrono::NaiveDate::parse_from_str(
+        raw.trim_matches(['\u{200b}', '\u{feff}']).trim(),
+        "%Y-%m-%d",
+    ) else {
+        return false;
+    };
+    let days = (day - air).num_days().abs();
+    days <= 1
+        || (days <= 8
+            && ep["type"] == 0
+            && verified_number.is_some_and(|n| n > 0 && ep["sort"].as_f64() == Some(f64::from(n))))
 }

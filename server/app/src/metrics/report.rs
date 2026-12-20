@@ -13,7 +13,7 @@ use tokio::time::timeout;
 static REPORT: Semaphore = Semaphore::const_new(1);
 static STORAGE: Semaphore = Semaphore::const_new(1);
 
-pub(super) async fn storage() -> Value {
+pub(crate) async fn storage() -> Value {
     let Ok(permit) = STORAGE.try_acquire() else {
         return Value::Null;
     };

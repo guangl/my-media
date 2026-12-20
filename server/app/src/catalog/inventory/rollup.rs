@@ -135,7 +135,7 @@ pub(crate) async fn files(c: &mut AsyncPgConnection, lib: &str) -> db::Result<Ve
         "SELECT series,year,season,episode,coalesce(tag,'') tag,provider,external_id,
       CASE WHEN provider='bangumi' THEN season ELSE mapping END AS mapping,
       held OR missing_since IS NOT NULL AS unavailable,broken
-      FROM mymedia.catalog_card WHERE library_id=$1::uuid",
+      FROM mymedia.inventory_card WHERE library_id=$1::uuid",
     )
     .bind::<Text, _>(lib)
     .load(c)

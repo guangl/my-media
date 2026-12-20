@@ -6,8 +6,10 @@ use diesel_async::RunQueryDsl;
 pub(crate) use provider::tmdb_auth;
 pub use provider::{provider, valid_id};
 pub use refresh::worker;
+use regex::Regex;
 use serde_json::Value;
 use source::Source;
+use std::sync::LazyLock;
 
 pub(crate) mod characters;
 pub(crate) mod harvest;
@@ -33,7 +35,36 @@ fn string(v: &Value) -> String {
 
 // Bangumi descriptions and TMDB fallback text can be untagged. Only promote
 // Han text without kana or Hangul when the library requests Chinese.
+fn without_readings(value: &str) -> std::borrow::Cow<'_, str> {
+    static READINGS: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"[（(][^()（）]{0,80}[ぁ-ヺ][^()（）]{0,80}[）)]").unwrap());
+    READINGS.replace_all(value, "")
+}
+
+fn japanese(value: &str) -> bool {
+    value
+        .chars()
+        .any(|c| matches!(c,'ぁ'..='ゖ'|'ァ'..='ヺ'|'ｦ'..='ﾟ'))
+}
+
+fn foreign_script(value: &str) -> bool {
+    let value = without_readings(value);
+
+    // A translated Chinese sentence may preserve a katakana proper name.
+    let mut han = 0;
+    let mut katakana = 0;
+    for c in value.chars() {
+        match c {
+            'ぁ'..='ゖ' | '가'..='힣' => return true,
+            'ァ'..='ヺ' | 'ｦ'..='ﾟ' => katakana += 1,
+            '㐀'..='鿿' => han += 1,
+            _ => (),
+        }
+    }
+    katakana > 0 && katakana * 2 > han
+}
 fn chinese_text(value: &str) -> bool {
+    let value = without_readings(value);
     let mut han = false;
     for c in value.chars() {
         match c {
@@ -47,7 +78,8 @@ fn chinese_text(value: &str) -> bool {
 
 // The translation marker is internal to a collection pass, never a catalog field.
 fn chinese_field(fields: &Value, key: &str) -> bool {
-    fields["_zh"][key] == true || chinese_text(&string(&fields[key]))
+    (fields["_zh"][key] == true && !foreign_script(&string(&fields[key])))
+        || chinese_text(&string(&fields[key]))
 }
 
 fn localized_field(language: &str, key: &str) -> bool {

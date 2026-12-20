@@ -8,6 +8,7 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{sync::Arc, time::Duration};
 
+mod ratings;
 #[cfg(test)]
 mod tests;
 
@@ -133,6 +134,24 @@ async fn sync(pool: &db::Db, base: &str) -> Result<()> {
             ALTER TABLE new_subject ADD PRIMARY KEY(bangumi);
             ALTER TABLE new_episode ADD PRIMARY KEY(bangumi_episode);
             ANALYZE new_subject; ANALYZE new_episode;
+            UPDATE mymedia.catalog c SET refresh_at=now(),force_refresh=true
+            FROM mymedia.anime_identification i LEFT JOIN mymedia.anime_episode old USING(bangumi_episode)
+            LEFT JOIN new_episode fresh ON fresh.bangumi_episode=i.bangumi_episode
+            WHERE c.id=i.item_id AND c.fingerprint=i.fingerprint AND NOT c.removed AND NOT c.held
+            AND c.claim IS NULL AND c.refresh_hold IS NULL AND c.fields->>'_automatic'='true'
+            AND coalesce(c.fields->>'groupId','')='' AND cardinality(c.locked)=0
+            AND (old.bangumi,old.targets) IS DISTINCT FROM (fresh.bangumi,fresh.targets);
+            WITH unique_links AS (
+                SELECT item_id,min(n.bangumi_episode) bid FROM mymedia.anime_identification i
+                JOIN new_episode n ON n.targets=jsonb_build_array(i.verified_target)
+                WHERE i.bangumi_episode IS NULL GROUP BY item_id HAVING count(*)=1
+            ), linked AS (
+                UPDATE mymedia.anime_identification i SET bangumi_episode=u.bid FROM unique_links u
+                WHERE i.item_id=u.item_id AND i.bangumi_episode IS NULL RETURNING i.item_id,i.fingerprint
+            )
+            UPDATE mymedia.catalog c SET refresh_at=now(),force_refresh=true FROM linked
+            WHERE c.id=linked.item_id AND c.fingerprint=linked.fingerprint AND c.claim IS NULL AND NOT c.held AND NOT c.removed
+            AND c.refresh_hold IS NULL AND c.fields->>'_automatic'='true' AND cardinality(c.locked)=0;
             INSERT INTO mymedia.anime_subject AS old SELECT * FROM new_subject
               ON CONFLICT(bangumi) DO UPDATE SET targets=excluded.targets WHERE old.targets<>excluded.targets;
             INSERT INTO mymedia.anime_episode AS old SELECT * FROM new_episode
@@ -161,17 +180,52 @@ pub(crate) async fn monitor(system: Arc<System>) {
     let base = BASE;
     #[cfg(debug_assertions)]
     let base = fixture.as_deref().unwrap_or(base);
+    let mut first = true;
     loop {
-        let delay = match system.ready().await {
-            Err(_) => 15,
-            Ok(pool) => match sync(pool, base).await {
-                Ok(()) => 86400,
-                Err(reason) => {
+        if let Ok(pool) = system.ready().await
+            && let Ok(mut conn) = db::connection(pool).await
+        {
+            let due=sql_query("UPDATE mymedia.maintenance SET sync_due=now()+interval '15 minutes' WHERE sync_due<=now() OR $1::boolean")
+                .bind::<Text,_>(first.to_string()).execute(&mut conn).await;
+            drop(conn);
+            if matches!(due, Ok(1)) {
+                first = false;
+                let result = sync(pool, base).await;
+                if let Err(reason) = result {
                     tracing::warn!(reason, "anime mapping sync failed; retry in 15 minutes");
-                    900
                 }
-            },
-        };
-        tokio::time::sleep(Duration::from_secs(delay)).await;
+                record(pool, "Bangumi", result).await;
+            }
+        }
+        tokio::time::sleep(Duration::from_secs(10)).await;
+    }
+}
+
+async fn record(pool: &db::Db, source: &str, result: Result<()>) {
+    let Ok(mut conn) = db::connection(pool).await else {
+        return;
+    };
+    if sql_query("WITH history AS (INSERT INTO mymedia.sync_log(source,result,revision)
+        SELECT $1,$2,CASE WHEN $1='Bangumi' THEN (SELECT revision FROM mymedia.anime_mapping_release) END)
+        UPDATE mymedia.maintenance SET
+        sync_due=CASE WHEN $1='Bangumi' AND sync_due>now() AND $2='成功' THEN now()+interval '1 day' ELSE sync_due END,
+        ratings_due=CASE WHEN $1='IMDb' AND ratings_due>now() AND $2='成功' THEN now()+interval '7 days' ELSE ratings_due END")
+        .bind::<Text,_>(source).bind::<Text,_>(result.err().unwrap_or("成功")).execute(&mut conn).await.is_err(){tracing::warn!("sync log unavailable");}
+}
+pub(crate) async fn imdb(system: Arc<System>) {
+    if std::env::var("MYMEDIA_IMDB_SYNC").as_deref() == Ok("0") {
+        return;
+    }
+    loop {
+        if let Ok(pool) = system.ready().await
+            && let Ok(mut conn) = db::connection(pool).await
+        {
+            let due=sql_query("UPDATE mymedia.maintenance SET ratings_due=now()+interval '1 hour' WHERE ratings_due<=now() AND EXISTS (SELECT FROM mymedia.catalog WHERE NOT removed AND root NOT LIKE '%/.private-video' AND fields->>'imdb' ~ '^tt[0-9]+$')").execute(&mut conn).await;
+            drop(conn);
+            if matches!(due, Ok(1)) {
+                record(pool, "IMDb", ratings::refresh(pool).await).await;
+            }
+        }
+        tokio::time::sleep(Duration::from_secs(30)).await;
     }
 }

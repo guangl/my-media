@@ -106,6 +106,8 @@ class Provider(BaseHTTPRequestHandler):
             data = [dict(id=42, name="Show", staff="主角", eps="3,5")]
         elif path.path == "/bangumi/characters/55/persons":
             data = [dict(id=72, name="叶", subject_id=42, subject_name="Show", staff="国语配音")]
+        elif path.path == "/tmdb/find/31415":
+            data = dict(tv_episode_results=[dict(show_id=10, season_number=0, episode_number=1, air_date="2020-02-03")])
         elif path.path == "/bangumi/episodes/555":
             data = dict(id=555, subject_id=42, airdate="2020-02-03", name_cn="第三集", desc="核实后的剧情")
         elif path.path == "/tmdb/tv/10/season/0/episode/1":
@@ -375,7 +377,7 @@ with (
         assert probes(api) == 1
         endpoint = api.base + "/manage/episodes/" + lib
         summary = json.load(urlopen(api.base + "/manage/summary"))
-        assert summary["runtime"]["schema"] == 10 and summary["upgrades"][0]["target"] == 10
+        assert summary["runtime"]["schema"] == 12 and summary["upgrades"][0]["target"] == 12
         assert summary["libraries"][0]["episodes"] == 1 and summary["libraries"][0]["bytes"] > 0
 
         def report():
@@ -993,7 +995,8 @@ with (
         assert until(lambda: db.execute("SELECT revision FROM mymedia.anime_mapping_release").fetchone()) == ("a"*40,)
         tagged = auto_dir / "Mapped [tmdbid=10]"
         tagged.mkdir()
-        for number in (13, 99):
+        (tagged / "Mapped.S02E14.nfo").write_text('<episodedetails><uniqueid type="tvdb">31415</uniqueid></episodedetails>')
+        for number in (13, 14, 99):
             shutil.copyfile(original, tagged / f"Mapped.S02E{number}.mp4")
         def mapped_row(number):
             return db.execute(
@@ -1002,6 +1005,11 @@ with (
                    AND refreshed_at IS NOT NULL""", (automatic, str(number)),
             ).fetchone()
         assert until(lambda: mapped_row(13)) == ("第三集", "核实后的剧情", "已采集")
+        assert until(lambda: mapped_row(14)) == ("第三集", "核实后的剧情", "已采集")
+        assert db.execute("""SELECT i.bangumi_episode, i.verified_target->>'season'
+            FROM mymedia.anime_identification i JOIN mymedia.catalog c
+            ON c.id=i.item_id AND c.fingerprint=i.fingerprint
+            WHERE library_id=%s AND episode='14'""", (automatic,)).fetchone() == (555, "0")
         missing = until(lambda: mapped_row(99))[2]
         assert "TMDB" in missing and "S02E99" in missing and "HTTP 404" in missing
         assert "fixture-secret" not in missing

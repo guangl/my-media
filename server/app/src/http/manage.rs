@@ -24,6 +24,10 @@ use tokio_stream::wrappers::ReceiverStream;
 
 pub(super) fn routes(system: Arc<System>) -> Router {
     Router::new()
+        .route(
+            "/manage/maintenance",
+            get(super::maintenance::read).post(super::maintenance::write),
+        )
         .route("/manage/apprise", get(read_apprise).post(write_apprise))
         .route(
             "/manage/background",

@@ -18,6 +18,7 @@ use tower_http::services::{ServeDir, ServeFile};
 mod characters;
 mod files;
 mod harvest;
+mod maintenance;
 mod manage;
 mod people;
 mod subtitles;

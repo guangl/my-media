@@ -18,7 +18,7 @@ WITH recent(kind,item,library,status,updated,detail,control,priority,started,pro
  UNION ALL
  (SELECT 'file',NULL,library_id,status,updated,
   concat_ws(' · ',manifest->>'action',jsonb_array_length(completed)||'/'||jsonb_array_length(manifest->'files'),nullif(message,'')),
-  NULL,NULL,NULL,NULL,NULL,NULL
+  NULL,NULL,created,jsonb_array_length(completed),NULL,NULL
   FROM mymedia.file_plan WHERE status<>'preview')
 ), grouped AS (
  SELECT *, CASE WHEN status IN ('running','queued','paused','done','cancelled') THEN status
@@ -32,11 +32,14 @@ WITH recent(kind,item,library,status,updated,detail,control,priority,started,pro
  SELECT r.available,r.pos,r.kind,r.updated,r.detail,r.status,coalesce(c.path,l.name) AS source,CASE WHEN r.kind='metadata' THEN (md5(concat_ws(':',c.id,c.revision,c.claim,c.refresh_at,c.refresh_hold,c.refresh_priority)))::uuid ELSE r.control END AS control,r.priority,r.failures,r.retry_at,
  CASE WHEN r.status='running' THEN extract(epoch FROM now()-r.started) END AS elapsed,
  CASE WHEN r.status='running' THEN r.progress END AS progress,
- CASE r.kind WHEN 'deep' THEN (c.media_info->>'duration')::float8 WHEN 'segment' THEN 4 END AS total,
+ (r.status='queued' AND r.kind IN ('subtitle','segment','deep') AND NOT mymedia.dependencies_ready(r.item,r.kind)) AS blocked,
+ CASE r.kind WHEN 'file' THEN nullif(split_part(split_part(r.detail,' · ',2),'/',2),'')::float8 WHEN 'deep' THEN (c.media_info->>'duration')::float8 WHEN 'segment' THEN 4 END AS total,
  (r.kind='subtitle' AND r.status='queued' AND r.priority<=0 AND EXISTS(SELECT FROM mymedia.subtitle_job j JOIN mymedia.scan s ON s.library_id=c.library_id WHERE j.item_id=r.item AND j.review AND s.status='running' AND s.expires>now())) AS scanning
  FROM page r LEFT JOIN LATERAL (SELECT * FROM mymedia.catalog WHERE id=r.item LIMIT 1) c ON true LEFT JOIN mymedia.library l ON l.id=r.library
 )
 SELECT json_build_object(
+ 'speed',(SELECT count(*) FROM grouped WHERE bucket='done' AND updated>now()-interval '5 minutes')/5.0,
+ 'pending',(SELECT count(*) FROM grouped WHERE bucket IN ('queued','running')),
  'limits',(SELECT json_agg(CASE WHEN kind='file' THEN to_jsonb(w)-'idle'-'retries'-'delay' ELSE to_jsonb(w) END ORDER BY kind) FROM mymedia.work_limit w),
  'recent',coalesce((SELECT json_agg(r ORDER BY updated DESC,pos) FROM rows r),'[]')
 )::text AS data

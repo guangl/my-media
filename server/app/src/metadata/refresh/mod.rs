@@ -38,6 +38,12 @@ fn refresh_days(fields: &Value, custom: i32, today: NaiveDate) -> i32 {
     }
 }
 
+fn ordinal(text: &str) -> bool {
+    text.strip_prefix('第')
+        .and_then(|s| s.strip_suffix(['話', '话', '集', '回']))
+        .is_some_and(|n| n.trim().parse::<u32>().is_ok())
+}
+
 fn merge(old: &mut Value, new: &Value, locks: &[String], force: bool, language: &str) {
     if let Some(rows) = new["_credits"].as_array().filter(|rows| !rows.is_empty()) {
         old["_credits"] = json!(rows);
@@ -53,11 +59,20 @@ fn merge(old: &mut Value, new: &Value, locks: &[String], force: bool, language: 
         }
         let previous = string(&old[key]);
         let localized = localized_field(language, key);
-        if localized && chinese_text(&previous) && !chinese_field(new, key) {
+        let replace_number = key == &"episodeTitle" && ordinal(&previous) && !ordinal(&v);
+        if key == &"episodeTitle" && ordinal(&v) && !previous.is_empty() && !ordinal(&previous) {
+            continue;
+        }
+        if localized && !replace_number && chinese_text(&previous) && !chinese_field(new, key) {
             continue;
         }
         if force
+            || replace_number
             || previous.is_empty()
+            || (localized
+                && key.starts_with("episode")
+                && !super::japanese(&previous)
+                && super::japanese(&v))
             || (localized && !chinese_text(&previous) && chinese_field(new, key))
             || matches!(
                 *key,
@@ -82,9 +97,6 @@ struct Job {
     id: String,
     claim: String,
     library_id: String,
-    library_name: String,
-    refresh_failures: i32,
-    note: String,
     queued_ms: u64,
     #[serde(skip, default = "Instant::now")]
     claimed: Instant,
@@ -211,7 +223,17 @@ async fn collect(
             .await;
     }
     if let Some(link) = mapping::lookup(job)? {
-        return link.collect(pool, job).await.map(Some);
+        let verified = job.automatic
+            && job
+                .identification
+                .as_ref()
+                .is_some_and(|i| !i["verified"].is_null());
+        return link.collect(pool, job, verified).await.map(Some);
+    }
+    if let Some(link) = mapping::discover(pool, job).await? {
+        let (provider, id, mut fields) = link.collect(pool, job, true).await?;
+        fields["_identification"] = link.identity();
+        return Ok(Some((provider, id, fields)));
     }
     if !job.automatic {
         return collect_one(pool, job, &job.provider, &job.external_id)
@@ -455,8 +477,8 @@ async fn refresh(pool: &db::Db, gate: &Mutex<()>) -> Result<bool> {
       ORDER BY refresh_priority DESC,refresh_at,c.id LIMIT 1 FOR UPDATE OF c SKIP LOCKED)
       UPDATE mymedia.catalog c SET claim=gen_random_uuid(),claimed_until=now()+interval '2 minutes'
       FROM due,mymedia.library l WHERE c.id=due.id AND l.id=c.library_id
-      RETURNING (to_jsonb(c)||jsonb_build_object('library_name',l.name,
-      'identification',(SELECT jsonb_build_object('bangumi',e.bangumi,'bangumi_episode',a.bangumi_episode,'targets',e.targets,'air',a.air)
+      RETURNING (to_jsonb(c)||jsonb_build_object(
+      'identification',(SELECT jsonb_build_object('bangumi',coalesce(e.bangumi,0),'bangumi_episode',coalesce(a.bangumi_episode,0),'targets',CASE WHEN a.bangumi_episode IS NULL THEN jsonb_build_array(a.verified_target) ELSE e.targets END,'air',a.air,'verified',a.verified_target)
         FROM mymedia.anime_identification a LEFT JOIN mymedia.anime_episode e USING(bangumi_episode)
         WHERE a.item_id=c.id AND a.fingerprint=c.fingerprint),'queued_ms',floor(greatest(0,extract(epoch from (now()-c.refresh_at))*1000))::bigint,'kind',l.kind,'automatic',l.provider='auto' AND (c.provider='auto' OR coalesce(c.fields->>'_automatic','')='true'),'language',l.language,'days',COALESCE((l.rules->>'refreshDays')::int,0)))::text AS data")
       .bind::<Bool,_>(playback::active()).get_result::<Data>(&mut db::connection(pool).await?).await.optional().map_err(offline)?;
@@ -475,6 +497,7 @@ async fn refresh(pool: &db::Db, gate: &Mutex<()>) -> Result<bool> {
         frame(&j).await
     };
     let mut covers = Vec::new();
+    let mut identification = Value::Null;
     let failure_note;
     let (id, note, days) = if j.provider == "local" {
         (String::new(), "等待指定来源", 0)
@@ -489,12 +512,33 @@ async fn refresh(pool: &db::Db, gate: &Mutex<()>) -> Result<bool> {
                 {
                     mapping::clear_previous_episode(&mut j.fields, &j.locked);
                 }
+                identification = new["_identification"].clone();
                 j.provider = provider;
                 if j.automatic {
                     j.fields["_automatic"] = json!(true);
                 }
                 covers.push(string(&new["poster"]));
                 merge(&mut j.fields, &new, &j.locked, j.force_refresh, &j.language);
+                if j.kind == "anime"
+                    && j.language.starts_with("zh")
+                    && !j.episode.is_empty()
+                    && !private
+                {
+                    let text = ["episodeTitle", "episodeSummary"].map(|k| string(&j.fields[k]));
+                    let has_ja = text.iter().any(|v| super::japanese(v));
+                    let original = text
+                        .iter()
+                        .any(|v| super::japanese(v) && super::foreign_script(v));
+                    j.fields["_episodeFallback"] = if has_ja
+                        && !text
+                            .iter()
+                            .any(|v| v.chars().any(|c| matches!(c, '가'..='힣')))
+                    {
+                        json!(if original { "ja" } else { "zh" })
+                    } else {
+                        Value::Null
+                    };
+                }
                 if j.provider == "av"
                     && !j.locked.iter().any(|f| f == "poster")
                     && crate::poster::is_poster(&string(&new["poster"]))
@@ -503,8 +547,37 @@ async fn refresh(pool: &db::Db, gate: &Mutex<()>) -> Result<bool> {
                 }
                 (
                     id,
-                    "已采集",
-                    refresh_days(&j.fields, j.days, Utc::now().date_naive()),
+                    if new["_mappingConflict"] == true {
+                        "已采集 TMDB，Bangumi 映射冲突"
+                    } else if new["_pendingBangumi"] == true {
+                        "已采集 TMDB，等待补查 Bangumi"
+                    } else {
+                        "已采集"
+                    },
+                    if new["_pendingBangumi"] == true
+                        || j.days == 0
+                            && !j.episode.is_empty()
+                            && ["episodeTitle", "episodeSummary", "still"].iter().any(|k| {
+                                !j.locked.iter().any(|s| s == k)
+                                    && (string(&j.fields[k]).is_empty()
+                                        || (localized_field(&j.language, k)
+                                            && j.fields["_episodeFallback"] != "ja"
+                                            && super::foreign_script(&string(&j.fields[k]))))
+                            })
+                    {
+                        1
+                    } else {
+                        let days = refresh_days(&j.fields, j.days, Utc::now().date_naive());
+                        if j.days == 0
+                            && (j.fields["_episodeFallback"] == "ja"
+                                || ordinal(&string(&j.fields["episodeTitle"]))
+                                || new["_mappingConflict"] == true)
+                        {
+                            days.min(7)
+                        } else {
+                            days
+                        }
+                    },
                 )
             }
             Ok(None) if private => (String::new(), "未识别到番号", 0),
@@ -534,10 +607,18 @@ async fn refresh(pool: &db::Db, gate: &Mutex<()>) -> Result<bool> {
         };
         if let Some(url) = image {
             j.fields[key] = json!(url);
+        } else if key == "still"
+            && current.is_empty()
+            && days >= 0
+            && !j.episode.is_empty()
+            && matches!(j.kind.as_str(), "series" | "anime")
+            && let Some(url) = thumbnail::episode_frame(&j).await
+        {
+            j.fields[key] = json!(url);
         }
     }
     let n = if fresh() {
-        sql_query("UPDATE mymedia.catalog SET provider=$9,external_id=$4,fields=$5::jsonb,thumbnail=$7,
+        sql_query("WITH saved AS (UPDATE mymedia.catalog SET provider=$9,external_id=$4,fields=$5::jsonb,thumbnail=$7,
         note=CASE WHEN $8>=0 OR w.retries=0 THEN $6 WHEN refresh_failures>=w.retries THEN $6||'，次日自动重试'
                   ELSE $6||'，稍后重试' END,
         claim=NULL,claimed_until=NULL,revision=revision+1,force_refresh=force_refresh AND $8<0,
@@ -545,17 +626,18 @@ async fn refresh(pool: &db::Db, gate: &Mutex<()>) -> Result<bool> {
         refresh_at=CASE WHEN $8=0 OR ($8<0 AND w.retries=0) THEN NULL WHEN $8<0 AND refresh_failures>=w.retries THEN now()+interval '1 day'
          WHEN $8<0 THEN now()+make_interval(secs=>w.delay) ELSE now()+make_interval(days=>$8) END
         FROM (SELECT retries,delay FROM mymedia.work_limit WHERE kind='metadata') w
-        WHERE id=$1::uuid AND claim=$2::uuid AND revision=$3 AND claimed_until>now() AND NOT removed")
+        WHERE id=$1::uuid AND claim=$2::uuid AND revision=$3 AND claimed_until>now() AND NOT removed RETURNING id,fingerprint),
+        linked AS (INSERT INTO mymedia.anime_identification AS a(item_id,fingerprint,bangumi_episode,air,verified_target)
+        SELECT id,fingerprint,nullif(($10::jsonb->>'bid')::int,0),($10::jsonb->>'air')::date,$10::jsonb->'target' FROM saved WHERE $10::jsonb->>'bid' IS NOT NULL
+        ON CONFLICT(item_id) DO UPDATE SET fingerprint=excluded.fingerprint,bangumi_episode=excluded.bangumi_episode,air=excluded.air,verified_target=excluded.verified_target WHERE a.fingerprint<>excluded.fingerprint)
+        SELECT id FROM saved")
         .bind::<Text,_>(&j.id).bind::<Text,_>(&j.claim).bind::<BigInt,_>(j.revision).bind::<Text,_>(id)
-        .bind::<Text,_>(j.fields.to_string()).bind::<Text,_>(note).bind::<Text,_>(&thumbnail).bind::<Integer,_>(days).bind::<Text,_>(&j.provider)
+        .bind::<Text,_>(j.fields.to_string()).bind::<Text,_>(note).bind::<Text,_>(&thumbnail).bind::<Integer,_>(days).bind::<Text,_>(&j.provider).bind::<Text,_>(identification.to_string())
         .execute(&mut db::connection(pool).await?).await.map_err(offline)?
     } else {
         stale(pool, &j).await?;
         0
     };
-    if n == 1 && days < 0 && (j.refresh_failures == 0 || j.note.starts_with("采集失败，")) {
-        crate::notifications::metadata_failure(j.library_name, note.to_owned());
-    }
     if n == 0 && thumbnail != j.thumbnail && thumbnail.starts_with("/images/catalog/") {
         let _ = tokio::fs::remove_file(db::data().join(thumbnail.trim_start_matches('/'))).await;
     }
