@@ -140,7 +140,7 @@ struct ShelfPosterGrid: View {
       }
       guard !saved.byTitle || byTitle || (!loading && !index.ids.isEmpty) else { return }
       restored = true
-      position.scrollTo(y: saved.y)
+      position.scrollTo(y: saved.offset)
     }
     .onScrollPhaseChange { _, phase, context in
       guard let query, refreshed else { return }

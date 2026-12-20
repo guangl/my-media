@@ -111,9 +111,12 @@ import Foundation
 #endif
 
 extension DownloadStore {
-  static func ranges(url: URL, tag: String, start: Int64, size: Int64, block: Int64, limit: Int)
+  static func ranges(
+    url: URL, tag: String, remaining: (start: Int64, size: Int64), block: Int64, limit: Int
+  )
     -> [URLRequest]
   {
+    let (start, size) = remaining
     var offset = start
     var parts = [URLRequest]()
     while block > 0 && offset >= 0 && offset < size && parts.count < limit {

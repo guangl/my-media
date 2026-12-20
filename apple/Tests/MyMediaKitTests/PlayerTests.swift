@@ -148,6 +148,7 @@
     let original = try #require(model.info)
     model.track("sid", value: "1")
     model.track("aid", value: "1")
+    try await waitForSwitch(model)
     #expect(model.subtitle == "1" && model.audio == "1")
     model.engine = "apple"
     model.native.volume = 0

@@ -40,16 +40,16 @@ struct CatalogBrowser: View {
   }
   #if os(iOS)
     @Environment(\.horizontalSizeClass) private var sizeClass
-    private var compact: Bool { sizeClass == .compact }
+    var compact: Bool { sizeClass == .compact }
   #else
-    private var compact: Bool { false }
+    var compact: Bool { false }
   #endif
-  private var columns: [GridItem] {
+  var columns: [GridItem] {
     (phoneSearch ? PosterLayout() : layout).columns(
       grid: true, spacing: CGFloat(style.spacing), themeWidth: style.posterWidth, compact: compact)
   }
   @Environment(\.scenePhase) private var scenePhase
-  @Environment(\.cinemaStyle) private var style
+  @Environment(\.cinemaStyle) var style
   @State var pages = CatalogPages()
   @State private var summaryQueue = WallSummaryQueue()
   private var workWall: Bool { expanded && ["anime", "series"].contains(kind) }
@@ -253,23 +253,7 @@ extension CatalogBrowser {
 
   private func browser(_ wall: MovieSets.Wall) -> some View {
     VStack {
-      if embedded && !phoneSearch {
-        HStack {
-          Text(sectionName).font(.headline)
-          if let sectionCount, query.filter.isEmpty && query.rules.values.isEmpty {
-            Text(sectionCount).font(.subheadline).foregroundStyle(.secondary)
-          }
-          Spacer()
-          controls
-        }.padding(.horizontal).buttonStyle(.borderless).frame(minHeight: 38).tint(.primary)
-      }
-      if previewFailed {
-        Button("暂时显示上次内容，点击重试") { retry += 1 }.buttonStyle(.borderless)
-      }
-      if !loading && !failed && pages.literalSearch {
-        Text("当前仅按原文匹配。可缩小搜索范围，或稍后再试拼音搜索。")
-          .font(.caption).foregroundStyle(.secondary)
-      }
+      browserHeader
       if loading || failed, query.allLibraries || phoneSearch, !query.search.isEmpty,
         query.filter.isEmpty, query.rules.values.isEmpty, query.group.isEmpty || phoneSearch,
         let mirror = LibraryMirror.shared
@@ -290,31 +274,7 @@ extension CatalogBrowser {
           "暂无匹配条目", systemImage: "film.stack",
           description: Text("请检查扫描结果，或更换搜索词和筛选条件。"))
       } else {
-        if embedded {
-          results(wall)
-          moreResults
-        } else {
-          ScrollView {
-            results(wall)
-            moreResults
-          }.scrollDismissesKeyboard(.immediately)
-            #if os(macOS)
-              .scrollPosition($position)
-              .onScrollPhaseChange { _, phase, context in
-                guard phase == .idle, query.search.isEmpty else { return }
-                locations?.save(
-                  query, y: context.geometry.contentOffset.y + context.geometry.contentInsets.top,
-                  batches: pages.batchCount)
-              }
-              .onChange(of: pages.batchCount, initial: true) {
-                guard !restored, let saved = locations?.read(query),
-                  pages.batchCount >= saved.batches
-                else { return }
-                position.scrollTo(y: saved.y)
-                restored = true
-              }
-            #endif
-        }
+        browserResults(wall)
       }
     }
     .toolbar {
@@ -381,83 +341,57 @@ extension CatalogBrowser {
         if !restored, let saved = locations?.read(query),
           updated.batchCount >= saved.batches || updated.next.isEmpty
         {
-          position.scrollTo(y: saved.y)
+          position.scrollTo(y: saved.offset)
           restored = true
         }
       #endif
     }
   }
 
-  @ViewBuilder private var profileResults: some View {
-
-    let profiles = Favorite.matches(query.search, group: query.group, clips: pages.items)
-    if !profiles.isEmpty {
-      ScrollView(.horizontal) {
-        HStack {
-          ForEach(profiles, id: \.self) { person in
-            NavigationLink {
-              CreditProfile(store: ShelfStore.shared(client), person: person)
-            } label: {
-              Label(
-                person.displayName,
-                systemImage: person.kind == "person" ? "person.crop.circle" : "theatermasks")
-            }.buttonStyle(.bordered)
-          }
-        }.padding(.horizontal)
-      }
+  @ViewBuilder private var browserHeader: some View {
+    if embedded && !phoneSearch {
+      HStack {
+        Text(sectionName).font(.headline)
+        if let sectionCount, query.filter.isEmpty && query.rules.values.isEmpty {
+          Text(sectionCount).font(.subheadline).foregroundStyle(.secondary)
+        }
+        Spacer()
+        controls
+      }.padding(.horizontal).buttonStyle(.borderless).frame(minHeight: 38).tint(.primary)
+    }
+    if previewFailed {
+      Button("暂时显示上次内容，点击重试") { retry += 1 }.buttonStyle(.borderless)
+    }
+    if !loading && !failed && pages.literalSearch {
+      Text("当前仅按原文匹配。可缩小搜索范围，或稍后再试拼音搜索。")
+        .font(.caption).foregroundStyle(.secondary)
     }
   }
-  @ViewBuilder private func results(_ wall: MovieSets.Wall) -> some View {
-    profileResults
-    if wall.count == 0, let sets {
-      NavigationLink("查看全部合集") {
-        MovieSetDirectory(client: client, groups: sets.visible)
-      }.padding()
+  @ViewBuilder private func browserResults(_ wall: MovieSets.Wall) -> some View {
+    if embedded {
+      results(wall)
+      moreResults
+    } else {
+      ScrollView {
+        results(wall)
+        moreResults
+      }.scrollDismissesKeyboard(.immediately)
+        #if os(macOS)
+          .scrollPosition($position)
+          .onScrollPhaseChange { _, phase, context in
+            guard phase == .idle, query.search.isEmpty else { return }
+            locations?.save(
+              query, y: context.geometry.contentOffset.y + context.geometry.contentInsets.top,
+              batches: pages.batchCount)
+          }
+          .onChange(of: pages.batchCount, initial: true) {
+            guard !restored, let saved = locations?.read(query),
+              pages.batchCount >= saved.batches
+            else { return }
+            position.scrollTo(y: saved.offset)
+            restored = true
+          }
+        #endif
     }
-    LazyVGrid(
-      columns: columns,
-      spacing: CGFloat(style.spacing)
-    ) {
-      ForEach(wall.groups) { group in
-        NavigationLink {
-          MovieSetView(client: client, group: group)
-        } label: {
-          MovieSetCard(group: group, client: client, grid: true)
-        }.buttonStyle(.plain)
-      }
-      ForEach(wall.clips, id: \.id) { clip in
-        NavigationLink {
-          let source = clip.libraryID.isEmpty ? query.library : clip.libraryID
-          let type = clip.libraryKind.isEmpty ? kind : clip.libraryKind
-          if ["music", "novel", "comic"].contains(type) {
-            LocalIndex(client: client, library: source, item: clip, kind: type)
-          } else {
-            ClipDetail(
-              client: client, library: source, clip: clip, exactEpisode: query.group == "episode")
-          }
-        } label: {
-          if phoneSearch
-            && !["music", "novel", "comic"].contains(
-              clip.libraryKind.isEmpty ? kind : clip.libraryKind)
-          {
-            searchPoster(clip)
-          } else {
-            card(clip)
-          }
-        }.buttonStyle(.plain)
-      }
-    }.padding(.horizontal, compact ? 16 : Cinema.inset).padding(
-      .vertical, embedded ? 0 : 6)
   }
-
-  private func searchPoster(_ clip: Clip) -> some View {
-    var item = clip
-    if !item.series.isEmpty { item.title = item.series }
-    let summary = summaries[item.id]
-    return HomeTile(
-      item: item, client: client, resume: false, libraryWork: query.group != "episode",
-      summary: summary, status: LibraryViewingStatus.status(for: item, summary: summary),
-      saved: item.favorite)
-  }
-
 }

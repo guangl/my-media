@@ -187,7 +187,7 @@ import Testing
   let query = CatalogQuery.libraryWall("a", kind: "anime", rules: CatalogRules())
   locations.save(query, y: 742, batches: 3, byTitle: true)
   #expect(locations.read(query)?.batches == 3)
-  #expect(locations.read(query)?.y == 742)
+  #expect(locations.read(query)?.offset == 742)
   #expect(locations.read(query)?.byTitle == true)
   var sorted = query
   sorted.rules.order = "rating_desc"

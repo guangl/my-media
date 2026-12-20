@@ -4,7 +4,7 @@ struct PlaybackGestures: ViewModifier {
   let model: PlayerModel
   let locked: Bool
   let seconds: Int
-  var backward: Int? = nil
+  var backward: Int?
   @Binding var volume: Double
   @Binding var dimming: Double
   @Binding var visible: Bool

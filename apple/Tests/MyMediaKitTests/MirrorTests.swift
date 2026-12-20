@@ -5,7 +5,7 @@ import Testing
 
 @testable import MyMediaKit
 
-private func mirrorBatch(_ range: Range<Int>, cursor: String, reset: Bool = false) -> LibraryDelta {
+func mirrorBatch(_ range: Range<Int>, cursor: String, reset: Bool = false) -> LibraryDelta {
   var batch = LibraryDelta()
   batch.reset = reset
   batch.cursor = cursor
@@ -189,69 +189,6 @@ private func mirrorBatch(_ range: Range<Int>, cursor: String, reset: Bool = fals
   #expect(try await cache.page("a", query: "", offset: 0).map(\.id) == ["item-1", "item-2"])
 }
 
-#if os(macOS)
-  @Test(.enabled(if: ProcessInfo.processInfo.environment["MYMEDIA_MIRROR_BENCH"] != nil))
-  func mirrorLargeSnapshotAndReplay() async throws {
-    let root = try #require(ProcessInfo.processInfo.environment["MYMEDIA_MIRROR_BENCH"])
-    let directory = URL(filePath: root).appending(path: UUID().uuidString)
-    defer { try? FileManager.default.removeItem(at: directory) }
-    let cache = try LibraryMirror(directory: directory)
-    let limit = 512 << 20
-    let server = "benchmark"
-    var bytes = 0
-    let start = Date()
-    for offset in stride(from: 0, to: 100_000, by: 50) {
-      var batch = mirrorBatch(offset..<(offset + 50), cursor: String(offset), reset: offset == 0)
-      for index in batch.items.indices {
-        batch.items[index].thumbnail = "/images/posters/\((offset + index) / 10)-480-q82-v1.webp"
-      }
-      batch.more = offset < 99950
-      bytes += try batch.serializedData().count
-      try await cache.apply(batch, server: server, limit: limit)
-    }
-    let duration = Date().timeIntervalSince(start)
-    #expect(try await cache.status(server).count == 100_000)
-    let read = Date()
-    let first = try await cache.page(server, query: "", offset: 0)
-    let deep = Date()
-    let last = try await cache.page(server, query: "", offset: 99950)
-    let replay = Date()
-    #expect(first.first?.id == "item-0" && last.last?.id == "item-99999")
-    var incremental = 0
-    for offset in [0, 50] {
-      var batch = mirrorBatch((offset + 1)..<(offset + 49), cursor: "delta-\(offset)")
-      batch.items[0].title = "已更新\(offset)"
-      batch.items.append(
-        contentsOf: mirrorBatch((offset + 100_000)..<(offset + 100_001), cursor: "").items)
-      batch.removed = ["item-\(offset)"]
-      incremental += try batch.serializedData().count
-      try await cache.apply(batch, server: server, limit: limit)
-    }
-    var usage = rusage()
-    getrusage(RUSAGE_SELF, &usage)
-    let firstTime = deep.timeIntervalSince(read)
-    let deepTime = replay.timeIntervalSince(deep)
-    print(
-      "mirror snapshot=\(duration)s bytes=\(bytes) first=\(firstTime)s deep=\(deepTime)s"
-    )
-    print(
-      "mirror replay=\(Date().timeIntervalSince(replay))s bytes=\(incremental) peak=\(usage.ru_maxrss)"
-    )
-    let restored = try LibraryMirror(directory: directory)
-    #expect(try await restored.status(server).count == 100_000)
-    let buildStart = ContinuousClock.now
-    await restored.prepareIndex(server)
-    #expect(await restored.isIndexed(server))
-    let queryStart = ContinuousClock.now
-    #expect(try await restored.page(server, query: "099999", offset: 0).first?.id == "item-99999")
-    print(
-      "mirror index=\(buildStart.duration(to: queryStart)) query=\(queryStart.duration(to: .now))")
-    #expect(try await restored.page(server, query: "已更新", offset: 0).count == 2)
-    #expect(try await restored.page(server, query: "000050", offset: 0).isEmpty)
-    #expect(try await restored.page(server, query: "100050", offset: 0).first?.id == "item-100050")
-  }
-#endif
-
 @Test @MainActor func offlineMarksAreDurableAndPreserveNewerChanges() async throws {
   let name = UUID().uuidString
   let storage = try #require(UserDefaults(suiteName: name))
@@ -402,8 +339,8 @@ private func mirrorBatch(_ range: Range<Int>, cursor: String, reset: Bool = fals
 
 @Test func localIndexNarrowsSearchWithoutCrossingServers() {
   var index = MirrorSearchIndex(server: "a", count: 33000)
-  for n in 0..<33000 {
-    index.append(String(n), terms: n == 32515 ? "小明与Ｃafé" : "影片 \(n)")
+  for indexValue in 0..<33000 {
+    index.append(String(indexValue), terms: indexValue == 32515 ? "小明与Ｃafé" : "影片 \(indexValue)")
   }
   #expect(index.candidates(server: "a", query: "小明")?.contains("32515") == true)
   #expect(index.candidates(server: "a", query: "cafe")?.contains("32515") == true)
@@ -427,9 +364,11 @@ private func mirrorBatch(_ range: Range<Int>, cursor: String, reset: Bool = fals
     defer { try? FileManager.default.removeItem(at: root) }
     let mirror = try LibraryMirror(directory: root)
     let client = PlaybackClient(address: "file:///unreachable")
-    for n in 0..<4 {
+    for indexValue in 0..<4 {
       try await mirror.apply(
-        mirrorBatch((50 * n)..<(50 * n + 50), cursor: String(n), reset: n == 0),
+        mirrorBatch(
+          (50 * indexValue)..<(50 * indexValue + 50), cursor: String(indexValue),
+          reset: indexValue == 0),
         server: client.address, limit: 1 << 22)
     }
     #expect(try await mirror.status(client.address).count == 200)

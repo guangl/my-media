@@ -192,7 +192,8 @@ import Testing
     second.progress.position = 30
     try await render(
       PlaybackQueueView(client: client, rows: [first, second], current: second.id) { _ in })
-    try await render(Form { PlaybackDiagnostics(player: model, transport: screen.transportLabel(info)) })
+    try await render(
+      Form { PlaybackDiagnostics(player: model, transport: screen.transportLabel(info)) })
     model.info = nil
     model.close()
   }

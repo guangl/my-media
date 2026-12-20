@@ -208,8 +208,8 @@ private func episode(_ id: String, season: String = "1", number: String = "1") -
   let client = PlaybackClient(address: "home")
   let screen = DownloadsView(client: client, store: store)
   let first = episode("1")
-  for n in 1...105 {
-    let clip = episode(String(n), number: String(n))
+  for number in 1...105 {
+    let clip = episode(String(number), number: String(number))
     let row = try store.entry("home", clip: clip)
     row.size = 1
     row.received = 1
@@ -277,7 +277,7 @@ private func episode(_ id: String, season: String = "1", number: String = "1") -
   row.queued = true
   try Data([0, 0, 0, 0, 0, 0]).write(to: file)
   let requests = DownloadStore.ranges(
-    url: file, tag: row.tag, start: 0, size: row.size, block: 2, limit: 128)
+    url: file, tag: row.tag, remaining: (0, row.size), block: 2, limit: 128)
   #expect(
     requests.compactMap { $0.value(forHTTPHeaderField: "Range") } == [
       "bytes=0-1", "bytes=2-3", "bytes=4-4",

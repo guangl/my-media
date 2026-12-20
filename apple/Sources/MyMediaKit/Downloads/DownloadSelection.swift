@@ -180,6 +180,9 @@ struct DownloadSelection: View {
       .presentationDetents([.medium, .large])
     #endif
   }
+}
+
+extension DownloadSelection {
   #if os(macOS)
     @ViewBuilder private func desktopScope(_ preferred: Clip) -> some View {
       let episodic = !clip.episode.isEmpty

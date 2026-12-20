@@ -14,34 +14,6 @@ private struct DetailDismissal: View {
   }
 }
 
-@MainActor private final class RecentEpisodes {
-  static let shared = RecentEpisodes()
-  private struct Key: Hashable {
-    let server: String
-    let library: String
-    let work: String
-  }
-  private struct Preview {
-    let rows: [Clip]
-    let saved: ContinuousClock.Instant
-  }
-  private var pages: [Key: Preview] = [:]
-  func remember(_ rows: [Clip], client: PlaybackClient, library: String, clip: Clip) {
-    guard !clip.workKey.isEmpty, !rows.isEmpty, rows.count <= 250 else { return }
-    if pages.count >= 8, let oldest = pages.min(by: { $0.value.saved < $1.value.saved }) {
-      pages.removeValue(forKey: oldest.key)
-    }
-    pages[Key(server: client.address, library: library, work: clip.workKey)] = Preview(
-      rows: rows, saved: .now)
-  }
-  func read(_ client: PlaybackClient, library: String, clip: Clip) -> [Clip] {
-    guard let hit = pages[Key(server: client.address, library: library, work: clip.workKey)],
-      hit.saved.duration(to: .now) < .seconds(45)
-    else { return [] }
-    return hit.rows
-  }
-}
-
 struct ClipDetail: View {
   @State private var sourceDeleted = false
   @Environment(\.cinemaStyle) private var style

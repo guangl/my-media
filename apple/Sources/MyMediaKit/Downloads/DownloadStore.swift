@@ -24,64 +24,6 @@ import SwiftProtobuf
   }
 #endif
 
-@Model
-final class OfflineCopy {
-  #Index<OfflineCopy>([\.server, \.item], [\.server, \.title])
-  @Attribute(.unique) var key: UUID
-  var server: String
-  var item: String
-  var title: String
-  var suffix: String
-  var tag = ""
-  var size: Int64 = 0
-  var received: Int64 = 0
-  var priority = 0.0
-  var queued = false
-  var problem = ""
-  var metadata = Data()
-  var playback = Data()
-  var skipSnapshot: Data?
-  // Server-confirmed alternate file IDs and revisions for this particular cut.
-  var alternateVersions: Data?
-  @Attribute(.externalStorage) var poster: Data?
-  var clip: Clip? { try? Clip(serializedBytes: metadata) }
-  var info: SessionInfo? { try? SessionInfo(serializedBytes: playback) }
-  var watched = false
-  var position = 0.0
-  var duration = 0.0
-  var ready: Bool { size > 0 && received == size }
-
-  init(server: String, clip: Clip) {
-    key = UUID()
-    self.server = server
-    metadata = (try? clip.serializedData()) ?? Data()
-    item = clip.id
-    title = clip.display
-    suffix = URL(fileURLWithPath: clip.path).pathExtension.lowercased()
-  }
-
-  var needsConversion: Bool { !["mov", "m4v", "mp4"].contains(suffix) }
-
-  // A partial replacement must not discard the user's previous offline copy.
-  func previousContainer(in directory: URL) -> URL? {
-    guard suffix == "mp4", let clip else { return nil }
-    let old = URL(fileURLWithPath: clip.path).pathExtension.lowercased()
-    guard !old.isEmpty, old != suffix, old.count <= 8,
-      old.allSatisfy({ $0.isLetter || $0.isNumber })
-    else { return nil }
-    return directory.appending(path: key.uuidString + "." + old)
-  }
-
-  func file(in directory: URL) throws -> URL {
-    var formats = ["mov", "mp4", "m4v"]
-    formats += [
-      "mkv", "avi", "webm", "ts", "m2ts", "mpg", "mpeg", "flv", "wmv", "iso", "m2v", "vob",
-    ]
-    guard formats.contains(suffix) else { throw URLError(.unsupportedURL) }
-    return directory.appending(path: key.uuidString + "." + suffix)
-  }
-}
-
 @MainActor @Observable
 final class DownloadStore {
   static let shared = try? DownloadStore(
@@ -344,6 +286,9 @@ final class DownloadStore {
     }
   }
 
+}
+
+extension DownloadStore {
   func transfer(_ row: OfflineCopy, limit: Int = .max) async throws {
     let client = PlaybackClient(address: row.server)
     let info = try await client.start(row.item, engine: "apple", mode: "auto", download: true)
@@ -410,7 +355,7 @@ final class DownloadStore {
       #if os(iOS)
         if background {
           let parts = Self.ranges(
-            url: url, tag: tag, start: row.received, size: size, block: block,
+            url: url, tag: tag, remaining: (row.received, size), block: block,
             limit: min(128, remaining))
           let key = row.key
           try await withThrowingTaskGroup(of: Void.self) { group in
@@ -427,7 +372,7 @@ final class DownloadStore {
         }
       #endif
       let parts = Self.ranges(
-        url: url, tag: tag, start: row.received, size: size, block: block, limit: 1)
+        url: url, tag: tag, remaining: (row.received, size), block: block, limit: 1)
       guard let part = parts.first else { throw URLError(.badURL) }
       try await foregroundPart(part, row: row)
       bytesPerSecond = Double(row.received - initial) / max(0.001, Date().timeIntervalSince(began))

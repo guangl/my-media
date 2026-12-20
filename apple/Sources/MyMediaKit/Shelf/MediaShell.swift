@@ -21,21 +21,21 @@ enum MediaRoute: Hashable {
 
 @MainActor final class CatalogLocations {
   struct Location {
-    let y: CGFloat
+    let offset: CGFloat
     let batches: Int
     let byTitle: Bool
   }
   private var storage: [CatalogQuery: Location] = [:]
-  func save(_ query: CatalogQuery, y: CGFloat, batches: Int, byTitle: Bool = false) {
-    guard query.search.isEmpty, query.rules.order != "random", y.isFinite else { return }
-    if y <= 0 && !byTitle {
+  func save(_ query: CatalogQuery, y offset: CGFloat, batches: Int, byTitle: Bool = false) {
+    guard query.search.isEmpty, query.rules.order != "random", offset.isFinite else { return }
+    if offset <= 0 && !byTitle {
       storage.removeValue(forKey: query)
       return
     }
     if storage.count >= 32, storage[query] == nil, let key = storage.keys.first {
       storage.removeValue(forKey: key)
     }
-    storage[query] = Location(y: max(0, y), batches: batches, byTitle: byTitle)
+    storage[query] = Location(offset: max(0, offset), batches: batches, byTitle: byTitle)
   }
   func read(_ query: CatalogQuery) -> Location? { storage[query] }
 }
@@ -388,218 +388,3 @@ extension MediaShell {
     }
   #endif
 }
-
-#if os(macOS)
-#endif
-
-private struct SavedFilters<Content: View>: View {
-  @AppStorage private var data: Data?
-  let content: ([String: CatalogRules]) -> Content
-
-  init(
-    address: String, library: String,
-    @ViewBuilder content: @escaping ([String: CatalogRules]) -> Content
-  ) {
-    _data = AppStorage(LibraryLists.key(address, library))
-    self.content = content
-  }
-
-  var body: some View {
-    let lists = data.flatMap { try? JSONDecoder().decode(LibraryLists.self, from: $0) }
-    content(lists?.saved ?? [:])
-  }
-}
-
-extension View {
-  @ViewBuilder func mediaPage() -> some View {
-    #if os(macOS)
-      modifier(MediaPageEntrance())
-    #else
-      self
-    #endif
-  }
-}
-
-#if os(macOS)
-  struct BackSwipe: NSViewRepresentable {
-    let back: () -> Void
-    func makeNSView(context: Context) -> Sensor { Sensor() }
-    func updateNSView(_ view: Sensor, context: Context) { view.back = back }
-    static func dismantleNSView(_ view: Sensor, coordinator: ()) { view.stop() }
-
-    final class Sensor: NSView {
-      var back: (() -> Void)?
-      private var monitor: Any?
-      private var distance: CGFloat?
-      override func hitTest(_ point: NSPoint) -> NSView? { nil }
-      func stop() {
-        if let monitor { NSEvent.removeMonitor(monitor) }
-        monitor = nil
-        distance = nil
-        back = nil
-      }
-      override func viewDidMoveToWindow() {
-        if let monitor { NSEvent.removeMonitor(monitor) }
-        guard window != nil else {
-          monitor = nil
-          return
-        }
-        monitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
-          guard let self, let window = self.window, window === event.window, window.isKeyWindow,
-            !self.isHiddenOrHasHiddenAncestor, event.hasPreciseScrollingDeltas,
-            self.visibleRect.contains(self.convert(event.locationInWindow, from: nil))
-          else { return event }
-          if event.phase == .began {
-            self.distance = nil
-            var hit = window.contentView?.superview?.hitTest(event.locationInWindow)
-            while let view = hit {
-              if let scroll = view as? NSScrollView,
-                (scroll.documentView?.bounds.width ?? 0) > scroll.contentSize.width + 1
-              {
-                return event
-              }
-              hit = view.superview
-            }
-            self.distance = 0
-          }
-          guard let distance = self.distance, event.phase == .began || event.phase == .changed
-          else { return event }
-          let dx = event.scrollingDeltaX * (event.isDirectionInvertedFromDevice ? 1 : -1)
-          if abs(event.scrollingDeltaY) > abs(dx) || dx < 0 {
-            self.distance = nil
-            return event
-          }
-          self.distance = distance + dx
-          if distance + dx > 90 {
-            self.distance = nil
-            self.back?()
-            return nil
-          }
-          return event
-        }
-      }
-    }
-  }
-
-  private struct PageReturn: View {
-    @Environment(\.dismiss) private var dismiss
-    @Environment(\.isPresented) private var presented
-    @Environment(\.playerActive) private var playing
-
-    var body: some View {
-      if presented && playing?.wrappedValue != true {
-        BackSwipe { dismiss() }
-      }
-    }
-  }
-
-  private struct MediaPageEntrance: ViewModifier {
-    @Environment(\.accessibilityReduceMotion) private var reduced
-    @Environment(\.cinemaStyle) private var style
-    @State private var entered = false
-
-    func body(content: Content) -> some View {
-      let moving = style.motion && !reduced && !entered
-      content.opacity(moving ? 0.72 : 1)
-        .background { if entered { PageReturn() } }
-        .offset(y: moving ? 7 : 0)
-        .onAppear {
-          withAnimation(moving ? .smooth(duration: 0.21) : nil) { entered = true }
-        }
-        .onDisappear { entered = false }
-    }
-  }
-#endif
-
-#if os(macOS)
-  struct MacNavigation {
-    let select: (MediaRoute) -> Void
-    let updates: () -> Void
-  }
-
-  struct MacTransport {
-    let toggle: () -> Void
-    let skip: (Int) -> Void
-    let back: () -> Void
-  }
-
-  extension FocusedValues {
-    @Entry var mediaNavigation: MacNavigation?
-    @Entry var mediaTransport: MacTransport?
-  }
-
-  public struct MediaCommands: Commands {
-    public init() {}
-    @FocusedValue(\.mediaNavigation) private var navigation
-    @FocusedValue(\.mediaTransport) private var transport
-    public var body: some Commands {
-      CommandGroup(after: .appInfo) {
-        Button("检查更新…") { navigation?.updates() }.disabled(navigation == nil)
-      }
-      CommandMenu("导航") {
-        Group {
-          Button("搜索媒体库") { navigation?.select(.search) }.keyboardShortcut("k")
-          Divider()
-          Button("首页") { navigation?.select(.home) }.keyboardShortcut("1")
-          Button("收藏") { navigation?.select(.favorites) }.keyboardShortcut("2")
-          Button("下载") { navigation?.select(.downloads) }.keyboardShortcut("3")
-        }.disabled(navigation == nil)
-      }
-      CommandMenu("播放") {
-        Group {
-          Button("播放或暂停") { transport?.toggle() }
-          Button("快退") { transport?.skip(-1) }
-          Button("快进") { transport?.skip(1) }
-          Divider()
-          Button("退出播放") { transport?.back() }.keyboardShortcut("[")
-        }.disabled(transport == nil)
-      }
-    }
-  }
-
-  struct MacRelease: Decodable {
-    let state: String
-    let tag: String?
-    func message(installed: String) -> String {
-      if state == "disabled" { return "服务器未开启版本检查，可在发布页手动查看。" }
-      guard ["available", "current"].contains(state), let tag else { return "暂时无法获取版本信息。" }
-      let version = tag.hasPrefix("v") ? String(tag.dropFirst()) : tag
-      return version.compare(installed, options: .numeric) == .orderedDescending
-        ? "发现新版本 \(tag)" : "当前版本已是最新或更高版本。"
-    }
-  }
-
-  private struct UpdatePanel: View {
-    let server: String
-    @Environment(\.dismiss) private var dismiss
-    @State private var result: String?
-    private var version: String {
-      Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
-    }
-    var body: some View {
-      VStack(spacing: 16) {
-        Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 72, height: 72)
-        Text("MyMedia \(version)").font(.title2.bold())
-        if let result {
-          Text(result).foregroundStyle(.secondary)
-        } else {
-          ProgressView("正在读取服务器版本信息")
-        }
-        HStack(spacing: 20) {
-          Link("查看发布页", destination: URL(string: "https://github.com/guangl/my-media/releases")!)
-          Button("完成") { dismiss() }.keyboardShortcut(.defaultAction)
-        }
-      }.padding(28).frame(minWidth: 320)
-        .task {
-          do {
-            guard let url = URL(string: server)?.appending(path: "manage/release"), !version.isEmpty
-            else { throw URLError(.badURL) }
-            let (data, _) = try await URLSession.shared.data(
-              for: URLRequest(url: url, timeoutInterval: 6))
-            result = try JSONDecoder().decode(MacRelease.self, from: data).message(
-              installed: version)
-          } catch { result = "无法获取版本信息，可在发布页手动查看。" }
-        }
-    }
-  }
-#endif

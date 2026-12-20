@@ -89,7 +89,7 @@
           value.mSampleRate.isFinite, value.mSampleRate > 0
         else { return nil }
         let code = withUnsafeBytes(of: value.mFormatID.bigEndian) {
-          String(decoding: $0, as: UTF8.self)
+          String(bytes: $0, encoding: .utf8) ?? "未知"
         }
         let detail =
           value.mFormatID == kAudioFormatLinearPCM ? "PCM \(value.mBitsPerChannel) bit" : code

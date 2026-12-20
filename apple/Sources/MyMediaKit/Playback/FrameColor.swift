@@ -10,7 +10,12 @@ import SwiftUI
 
 #if os(macOS)
   @MainActor final class CinemaDisplay {
-    private var original: (id: CGDirectDisplayID, mode: CGDisplayMode, applied: Int32)?
+    private struct DisplayChange {
+      let id: CGDirectDisplayID
+      let mode: CGDisplayMode
+      let applied: Int32
+    }
+    private var original: DisplayChange?
     static func cadenceError(_ rate: Double, fps: Double) -> Double {
       guard rate.isFinite, fps.isFinite, rate > 0, fps >= 1 else { return .infinity }
       return abs(rate - max(1, (rate / fps).rounded()) * fps)
@@ -48,7 +53,8 @@ import SwiftUI
         return
       }
       if CGDisplaySetDisplayMode(id, target, nil) == .success {
-        original = (id, original?.mode ?? current, target.ioDisplayModeID)
+        original = DisplayChange(
+          id: id, mode: original?.mode ?? current, applied: target.ioDisplayModeID)
       }
     }
     func restore() {
