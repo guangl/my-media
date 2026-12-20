@@ -14,7 +14,7 @@ class CoverageSuites(unittest.TestCase):
     def test_partition_preserves_every_suite_and_orders_database_migrations(self):
         expected = """
             redis_benchmark discs optical operations file_actions segments subtitles versions
-            movie_sets m2 harvest m3 local_media search search_quality outbox m1 maintenance catalog_paging browser
+            movie_sets m2 harvest m3 local_media search search_quality outbox m1 maintenance catalog_works catalog_paging browser
             overview_browser
         """.split()
         for browser in (True, False):
@@ -22,7 +22,7 @@ class CoverageSuites(unittest.TestCase):
                 names = [name for group in GROUPS for name in suites(group, browser, optical)]
                 wanted = expected.copy()
                 if not browser:
-                    wanted = wanted[:-3]
+                    wanted = wanted[:-4]
                 if not optical:
                     wanted.remove("optical")
                 self.assertCountEqual(names, wanted)

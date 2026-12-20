@@ -135,6 +135,47 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
                 page.get_by_text("已选 2 项",exact=True).wait_for()
                 assert not page.get_by_role("button", name="管理版本").count()
                 if save:
+                    def button(name):
+                        return page.get_by_role("button", name=name, exact=True).first
+
+                    def select(label, option):
+                        page.get_by_role("combobox", name=label).click()
+                        page.get_by_role("option", name=option, exact=True).click()
+
+                    components = api.base + "/component-test.html?library=" + lib
+                    page.goto(components + "&versions")
+                    button("管理版本").click()
+                    with page.expect_event("load"):
+                        button("合并为同一剪辑").click()
+                    assert len(read()["versions"]) == 2
+                    page.goto(components + "&versions&item=" + low)
+                    button("管理版本").click()
+                    select("可用带宽", "25 Mbps")
+                    select("最高分辨率", "720p")
+                    select("支持编码", "H.264")
+                    select("播放设备", "iPhone")
+                    button("设为首选").click()
+                    button("取消首选").wait_for()
+                    assert read(device="iPhone")["preferred"]
+                    button("取消首选").click()
+                    button("取消首选").wait_for(state="hidden")
+                    with page.expect_event("load"):
+                        button("拆出此版本").click()
+                    assert len(read()["versions"]) == 1
+
+                    page.goto(components + "&files&item=" + low)
+                    button("文件操作").click()
+                    page.get_by_text("全片深检", exact=True).click()
+                    select("全库深检周期", "自定义 Cron")
+                    button("保存深检计划").click()
+                    page.get_by_text("请输入 Cron 表达式。").wait_for()
+                    select("全库深检周期", "每周")
+                    page.get_by_label("全库读取上限", exact=False).fill("4")
+                    button("保存深检计划").click()
+                    page.get_by_text("已保存深检计划。").wait_for()
+                    select("深检时间", "1 小时后")
+                    button("提交深检").click()
+                    page.get_by_text("已加入深检队列。").wait_for()
                     save()
                 browser.close()
         print("Versions OK")

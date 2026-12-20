@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>媒体库组件测试</title>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module">
+      import { createElement } from "react";
+      import { createRoot } from "react-dom/client";
+      import { MantineProvider } from "@mantine/core";
+      import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+      import { api } from "./src/api/client";
+      import { Harvest } from "./src/features/harvest/Harvest";
+      import { Versions } from "./src/features/versions/Versions";
+      import { FileActions } from "./src/features/catalog/FileActions";
+      import "@mantine/core/styles.css";
+      import "./src/style.css";
+
+      const params = new URLSearchParams(location.search);
+      const id = params.get("library");
+      const lib = (await api.listLibraries({})).libraries.find((row) => row.id === id);
+      const client = new QueryClient();
+      const done = () => client.invalidateQueries();
+      const item = params.get("item");
+      const { items } = await api.catalog({ libraryId: id });
+      const selection = item ? items.filter((row) => row.id === item) : items;
+      const component = params.has("versions")
+        ? createElement(Versions, { library: id, selection, done: () => location.reload() })
+        : params.has("files")
+          ? createElement(FileActions, { lib, selection, done })
+          : createElement(Harvest, { lib, selection: [], done });
+      createRoot(document.getElementById("root")).render(
+        createElement(
+          MantineProvider,
+          null,
+          createElement(
+            QueryClientProvider,
+            { client },
+            component,
+          ),
+        ),
+      );
+    </script>
+  </body>
+</html>

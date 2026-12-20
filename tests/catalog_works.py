@@ -8,7 +8,7 @@ from urllib.request import urlopen
 
 import psycopg
 from playwright.sync_api import sync_playwright
-from harness import server, url, wait_for
+from harness import collect_coverage, server, url, wait_for
 
 with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
     if not db.info.dbname.startswith("mymedia_test") or db.execute(
@@ -69,7 +69,8 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
         with sync_playwright() as pw:
             browser = pw.chromium.launch(channel="chrome")
             page = browser.new_page()
-            page.set_default_timeout(6000)
+            save = collect_coverage(page, "catalog-works")
+            page.set_default_timeout(10000)
             page.route("**/images/posters/*", lambda route: route.fulfill(
                 content_type="image/svg+xml", body='<svg xmlns="http://www.w3.org/2000/svg" width="32" height="18"/>'))
             still = "https://image.tmdb.org/t/p/w500/episode.jpg"
@@ -198,5 +199,7 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
             page.get_by_role("button",name="保存命名模板").click()
             page.get_by_text("命名模板已保存").wait_for()
             assert "Season {season}" in api("ListLibraries")["libraries"][0]["naming"]
+            if save:
+                save()
             browser.close()
         print("work pagination and selection passed")

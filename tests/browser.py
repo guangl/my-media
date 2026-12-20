@@ -234,6 +234,32 @@ with TemporaryDirectory() as tmp, sync_playwright() as playwright:
         page.get_by_text("跟随系统",exact=True).click()
         page.emulate_media(color_scheme="dark")
         page.locator('html[data-mantine-color-scheme="dark"]').wait_for()
+        # Exercise native validity, focus and accessible feedback on the settings page.
+        page.evaluate("""() => {
+            const form = document.createElement('form');
+            form.id = 'constraints';
+            form.innerHTML = '<label for="size">容量</label><input id="size" type="number" required min="2" max="10" step="2" aria-describedby="unit"><span id="unit">GB</span>';
+            document.body.append(form);
+        }""")
+        field = page.locator("#size")
+        hint = page.locator("#constraints [role=alert]")
+        assert not field.evaluate("el => el.reportValidity()")
+        assert hint.inner_text() == "请填写容量"
+        assert field.evaluate("el => el === document.activeElement")
+        assert field.get_attribute("aria-describedby") == "unit " + hint.get_attribute("id")
+        for value, expected in [("1", "最小值为 2"), ("12", "最大值为 10"), ("3", "请输入符合步长的数值")]:
+            field.fill(value)
+            assert hint.inner_text() == expected
+            assert not field.evaluate("el => el.checkValidity()")
+        field.fill("4")
+        assert not hint.count() and field.get_attribute("aria-describedby") == "unit"
+        assert field.get_attribute("aria-invalid") is None
+        field.evaluate("el => {el.type='email'; el.value='bad'; el.setAttribute('aria-invalid','false')}")
+        assert not field.evaluate("el => el.checkValidity()")
+        assert hint.inner_text() == "请输入有效的邮箱地址"
+        field.evaluate("el => el.form.reset()")
+        assert not hint.count() and field.get_attribute("aria-invalid") == "false"
+        page.locator("#constraints").evaluate("el => el.remove()")
         page.get_by_label("服务器名称").fill("媒体中心")
         assert not page.get_by_label("同时扫描的媒体库上限").count()
         page.get_by_label("缓存上限（GiB）").fill("12")
@@ -431,6 +457,17 @@ with TemporaryDirectory() as tmp, sync_playwright() as playwright:
         assert "status=failed" in page.url
         page.get_by_role("link", name="电影样例").click()
         page.get_by_text("重试", exact=True).wait_for()
+        page.route("**/ManageTask", lambda route: route.fulfill(status=409), times=2)
+        page.get_by_text("重试", exact=True).click()
+        page.get_by_text("任务状态已变化或连接中断", exact=False).wait_for()
+        page.get_by_text("返回列表").click()
+        page.get_by_label("选择 电影样例").check()
+        with page.expect_response("**/ManageTask") as rejected:
+            page.get_by_role("button", name="批量重试").click()
+        assert rejected.value.status == 409
+        page.get_by_label("全选可操作任务", exact=False).uncheck()
+        assert not page.get_by_label("选择 电影样例").is_checked()
+        page.get_by_role("link", name="电影样例").click()
         (root / "gone").rename(a)
         # Drop the subscription while the server completes the retry.
         page.context.set_offline(True)

@@ -74,7 +74,7 @@ class CoverageTests(unittest.TestCase):
             source.touch()
             for suite in (
                 "browser", "overview-browser", "captions", "subtitles", "segments",
-                "versions", "movie-sets", "m2", "catalog-10000", "catalog-100000",
+                "versions", "movie-sets", "m2", "catalog-works", "catalog-10000", "catalog-100000",
             ):
                 (root / f"{suite}.json").write_text("[]")
             for suite, hits in (

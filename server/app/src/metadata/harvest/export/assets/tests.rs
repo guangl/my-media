@@ -78,3 +78,31 @@ fn matches_portable_bangumi_portraits_without_accepting_arbitrary_hosts() {
         ]
     );
 }
+
+#[test]
+fn classifies_tmdb_aggregate_credits_and_deduplicates_roles() {
+    let record = json!({"sources":[{"provider":"TMDB","data":{
+        "aggregate_credits":{
+            "cast":[
+                {"name":"演员","profile_path":"/face.jpg","character":"主角"},
+                {"name":"声优","profile_path":"/voice.png","roles":[{"character":"Cat (Voice)"}]},
+                {"name":"无效","profile_path":"/nested/path.jpg"}
+            ],
+            "crew":[{"name":"主创","profile_path":"/crew.png","jobs":[
+                {"job":"Series Director"},{"job":"Director"},{"job":"Story"},{"job":"Camera"}
+            ]}]
+        }
+    }}]});
+    let options =
+        serde_json::from_value(json!({"portraits":["actor","voice","director","writer","crew"]}))
+            .unwrap();
+    let assets = selected_assets(&record, &options);
+    assert_eq!(
+        assets.iter().map(|a| a.kind).collect::<Vec<_>>(),
+        ["actor", "voice", "director", "writer", "crew"]
+    );
+    assert_eq!(
+        assets[0].url.as_str(),
+        "https://image.tmdb.org/t/p/w185/face.jpg"
+    );
+}

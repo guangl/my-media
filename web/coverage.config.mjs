@@ -6,6 +6,8 @@ import react from "@vitejs/plugin-react";
 // Instrument original TS/JSX before Vite lowers it. Use the generated route
 // tree from the normal build without splitting route components into virtual files.
 export default defineConfig({
+  // The collection desk is exercised independently of the production catalog.
+  build: { rolldownOptions: { input: ["index.html", "component-test.html"] } },
   plugins: [
     {
       name: "browser-coverage",

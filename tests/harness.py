@@ -109,15 +109,21 @@ def collect_coverage(page, name):
         return
     page.add_init_script("""
         window.addEventListener("pagehide", () => {
-            const runs = JSON.parse(sessionStorage.getItem("runs") || "[]");
-            runs.push(window.__coverage__);
-            sessionStorage.setItem("runs", JSON.stringify(runs));
+            // A full statement map per navigation can exhaust Chrome's storage quota.
+            const merged = JSON.parse(sessionStorage.getItem("coverage") || "{}");
+            for (const [file, {statementMap, s}] of Object.entries(window.__coverage__)) {
+                const counters = (merged[file] ??= {statementMap, s: {}}).s;
+                for (const [key, hits] of Object.entries(s)) {
+                    counters[key] = (counters[key] || 0) + hits;
+                }
+            }
+            sessionStorage.setItem("coverage", JSON.stringify(merged));
         });
     """)
 
     def save():
         runs = page.evaluate(
-            '() => [...JSON.parse(sessionStorage.getItem("runs") || "[]"), window.__coverage__]'
+            '() => [JSON.parse(sessionStorage.getItem("coverage") || "{}"), window.__coverage__]'
         )
         if not all(runs):
             raise RuntimeError("Build Web with coverage.config.mjs first")

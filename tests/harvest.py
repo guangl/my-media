@@ -4,6 +4,7 @@ import base64
 import io
 import json
 import os
+import subprocess
 import tempfile
 import time
 import zipfile
@@ -11,11 +12,11 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Thread
 from urllib.error import HTTPError
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 from urllib.request import Request, urlopen
 
 import psycopg
-from harness import collect_coverage, server, url
+from harness import collect_coverage, server, url, wait_for
 
 calls = []
 
@@ -31,6 +32,8 @@ class Sources(BaseHTTPRequestHandler):
             image = base64.b64decode(
                 "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/aX8AAAAASUVORK5CYII="
             )
+            if path.startswith("/images/digital/video/"):
+                image = jacket.read_bytes()
             self.send_response(200)
             self.send_header("Content-Length", str(len(image)))
             self.end_headers()
@@ -125,7 +128,11 @@ class Sources(BaseHTTPRequestHandler):
                                    language="English", image=dict(medium="https://static.tvmaze.com/demo.png"))),
                     dict(show=dict(name="No ID"))]
         elif path == "/Wikidata/w/api.php":
-            data = {"query": {"search": []}, "entities": {}}
+            term = parse_qs(urlparse(self.path).query).get("srsearch", [""])[0]
+            hits = [{"title": "Q7"}, {"title": "invalid"}] if "Starlight" in term else []
+            data = {"query": {"search": hits}, "entities": {
+                "Q9": {"labels": {"zh": {"value": "导演甲"}}},
+            }}
         elif path == "/Wikidata/wiki/Special:EntityData/Q7.json":
             claims = {
                 k: [{"mainsnak": {"datavalue": {"value": v}}}]
@@ -133,6 +140,13 @@ class Sources(BaseHTTPRequestHandler):
                     ("P31", {"id": "Q5398426"}),
                     ("P8600", "5"),
                     ("P5732", "42"),
+                    ("P364", {"id": "Q1860"}),
+                    ("P1476", {"language": "en", "text": "Starlight"}),
+                    ("P577", {"time": "+2020-01-02T00:00:00Z", "precision": 11}),
+                    ("P582", {"time": "+2022-10-01T00:00:00Z", "precision": 10}),
+                    ("P2047", {"amount": "+1440", "unit": "http://www.wikidata.org/entity/Q11574"}),
+                    ("P57", {"id": "Q9"}),
+                    ("P18", "Star light.jpg"),
                 ]
             }
             data = {
@@ -141,6 +155,7 @@ class Sources(BaseHTTPRequestHandler):
                         "id": "Q7",
                         "claims": claims,
                         "labels": {"en": {"value": "Demo"}},
+                        "aliases": {"en": [{"value": "Stars"}]},
                     }
                 }
             }
@@ -363,6 +378,13 @@ with (
         assert direct["original_languages"] == ["ja", "en"]
         assert "Demo TV" in direct["match_titles"] and direct["cover_url"].endswith("/42.png")
         assert search("bangumi:42", kind="movie")["notes"]
+        (wiki,) = search("Starlight", kind="series", provider="wikidata", year=2020)["candidates"]
+        assert wiki["id"] == "Q7" and wiki["original_languages"] == ["en"], wiki
+        assert {"Stars", "Starlight"} <= set(wiki["match_titles"])
+        assert "Star%20light.jpg" in wiki["cover_url"]
+        assert not search("Starlight", kind="movie", provider="wikidata")["candidates"]
+        call("search", item=dict(query="tmdb:bad", kind="movie"), expected=400)
+        call("search", item=dict(query="bangumi:bad", kind="series"), expected=400)
         (film,) = search("tmdb:12", kind="movie")["candidates"]
         assert film["id"] == "12"
         assert not call("library", missing="summary")
@@ -447,7 +469,112 @@ with (
                 page.get_by_role("button", name="查询", exact=True).wait_for()
                 assert not page.get_by_role("button", name="元数据采集").count()
                 if save:
+                    page.goto(api.base + "/component-test.html?library=" + lib)
+
+                    def select(label, option):
+                        page.get_by_role("combobox", name=label).click()
+                        page.get_by_role("option", name=option, exact=True).click()
+
+                    def click(name):
+                        panel = page if name == "元数据采集" else page.get_by_role("dialog")
+                        panel.get_by_role("button", name=name, exact=True).first.click(
+                            timeout=5000
+                        )
+
+                    click("元数据采集")
+                    click("批次与历史")
+                    click("新增采集")
+                    select("默认类型", "剧集")
+                    select("默认类型", "电影")
+                    page.get_by_label("语言（首项优先）").fill("zh-CN, en")
+                    upload = root / "preview"
+                    upload.mkdir()
+                    for name in ("Orbit.2025.mp4", "River.2024.mkv"):
+                        (upload / name).touch()
+                    page.locator("input[webkitdirectory]").set_input_files(upload)
+                    page.get_by_text("已选 2 / 2 部").wait_for(timeout=5000)
+                    page.get_by_placeholder("查找片名或文件").fill("Orbit")
+                    click("仅选当前结果")
+                    page.get_by_text("已选 1 / 2 部").wait_for(timeout=5000)
+                    page.locator(".harvest article input[type=checkbox]").first.uncheck()
+                    page.get_by_text("已选 0 / 2 部").wait_for(timeout=5000)
+                    click("全选")
+                    page.get_by_text("已选 2 / 2 部").wait_for(timeout=5000)
+                    select("影视来源", "TMDB")
+                    click("验证来源凭据")
+                    page.get_by_text("已验证保存的凭据").wait_for(timeout=5000)
+                    select("从当前媒体库筛选", "缺少海报")
+                    click("预览片库")
+                    page.get_by_text("找到 1 部作品，共 1 个文件").wait_for(timeout=5000)
+                    page.get_by_label("每行一部作品").fill("电影：tmdb:12")
+                    click("预览清单")
+                    click("开始采集")
+                    page.get_by_role("button", name="查看结果", exact=True).first.wait_for(timeout=10000)
+                    select("任务状态", "已完成")
+                    select("作品类型", "电影")
+                    page.get_by_placeholder("原始语言，如 ja").fill("zz")
+                    page.get_by_text("暂无匹配记录").wait_for(timeout=5000)
+                    page.get_by_placeholder("原始语言，如 ja").clear()
+                    click("选择本页")
+                    click("清空 (1)")
+                    page.locator(".harvest article input[type=checkbox]").first.check()
+                    page.get_by_text("统一纠正所选作品", exact=True).click()
+                    select("指定来源", "TMDB")
+                    page.get_by_label("外部 ID").fill("12")
+                    page.get_by_text("导出内容与命名", exact=True).click()
+                    page.get_by_label("作品目录", exact=True).fill("{title}")
+                    page.get_by_label("文件名前缀", exact=True).fill("batch")
+                    with page.expect_download() as batch_download:
+                        click("导出所选作品")
+                    assert batch_download.value.suggested_filename == "MyMedia.zip"
+                    click("查看结果")
+                    click("返回列表")
+                    click("查看结果")
+                    page.get_by_text("轨道", exact=True).first.wait_for(timeout=5000)
+                    page.get_by_text("IMDb 评分", exact=True).first.wait_for(timeout=5000)
+                    if dest := os.getenv("MYMEDIA_SCREENSHOT_DIR"):
+                        page.screenshot(path=str(Path(dest) / "harvest.png"))
+                    with page.expect_download() as download:
+                        click("下载此作品")
+                    assert download.value.suggested_filename == "MyMedia.zip"
+                    page.set_viewport_size({"width": 390, "height": 844})
+                    page.get_by_label("片名或来源编号").fill("Orbit")
+                    click("搜索候选")
+                    click("选用")
+                    page.get_by_text("已更新 1 条").wait_for(timeout=5000)
+                    click("全部批次")
+                    page.get_by_placeholder("搜索历史").fill("Orbit")
+                    click("查看批次")
+                    assert page.locator('[role="dialog"]').evaluate(
+                        "el=>el.scrollWidth<=el.clientWidth"
+                    )
+
                     save()
                 browser.close()
+        # A private scan must use only the normalized identifier, even for folder matches.
+        private = root / "media/.private-video"
+        subdir = private / "ABC-123"
+        subdir.mkdir(parents=True)
+        jacket = root / "jacket.png"
+        subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=blue:s=800x538",
+                        "-frames:v", "1", str(jacket)], check=True)
+        subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=s=160x90:d=1",
+                        "-f", "lavfi", "-i", "sine=duration=1", "-c:v", "mpeg4", "-c:a", "aac",
+                        str(subdir / "confidential.mp4")], check=True)
+        calls.clear()
+        private_id = api("CreateLibrary", dict(name="Private", kind="movie", language="zh-CN",
+                                               provider="auto", roots=[str(private)]))["id"]
+        wait_for(api, "completed")
+        for _ in range(100):
+            row = db.execute("""SELECT provider,external_id,fields->>'actors',thumbnail,note
+                FROM mymedia.catalog WHERE library_id=%s AND refreshed_at IS NOT NULL""",
+                (private_id,)).fetchone()
+            if row:
+                break
+            time.sleep(0.1)
+        assert row and row[:3] == ("av", "ABC-123", "Alex、Lee"), (row, calls)
+        assert row[3].endswith("-1440-q90-v1.webp"), row
+        assert "/images/digital/video/abc00123/abc00123pl.jpg" in calls
+        assert not any("confidential" in path or ".private-video" in path for path in calls)
     src.shutdown()
     print("Harvest OK")

@@ -463,6 +463,13 @@ async fn private_poster(address: &str) -> Option<(usize, Vec<u8>)> {
     {
         return None;
     }
+    #[cfg(debug_assertions)]
+    let url = match fixture_port() {
+        Some(port) => {
+            reqwest::Url::parse(&format!("http://127.0.0.1:{port}/images{}", url.path())).ok()?
+        }
+        None => url,
+    };
     let mut response = CLIENT.get(url).send().await.ok()?;
     const LIMIT: u64 = 8 * 1024 * 1024;
     if !response.status().is_success() || response.content_length().unwrap_or(0) > LIMIT {

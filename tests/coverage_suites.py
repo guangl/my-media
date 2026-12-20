@@ -15,14 +15,14 @@ if os.name == "posix":
 COVERAGE = Path(__file__).resolve().parents[1] / "coverage"
 GROUPS = {
     "paging": ("catalog_paging",),
-    "catalog": ("m2", "overview_browser"),
+    "catalog": ("m2", "catalog_works", "overview_browser"),
     "media": ("file_actions", "segments"),
     "library": ("m3", "local_media", "versions", "movie_sets", "discs", "optical"),
     "storage": ("outbox", "m1", "maintenance", "harvest", "search", "search_quality", "subtitles"),
     "cache": ("redis_benchmark", "operations", "browser"),
 }
 
-BROWSER_ONLY = {"catalog_paging", "browser", "overview_browser"}
+BROWSER_ONLY = {"catalog_paging", "catalog_works", "browser", "overview_browser"}
 
 
 # Only the migration pair shares the default database.

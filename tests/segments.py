@@ -232,6 +232,9 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
         change(1, "set", kind="op", start=2, end=3, locked=True)
         change(2, "analyze", 400, season=True)
         change(3, "set", kind="op", start=3, end=20, locked=True)
+    # Check that edits survive a clean restart before simulating a crash.
+    with server(root, 1) as api:
+        assert mark(3)["locked"] and mark(3)["start"] == 3
         assert change(3, "analyze", season=True)["applied"] == 2
         for _ in range(1000):
             # Hold completion until the process is stopped, even on fast machines.
