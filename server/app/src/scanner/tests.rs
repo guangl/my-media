@@ -1,9 +1,12 @@
+use super::files::read_error;
+use super::monitor::permission_failure;
 use super::probe::hdr_format;
 use super::tracks::describe;
 use super::{Known, check_missing, version};
 use serde_json::json;
 use std::collections::HashMap;
 use std::fs;
+use std::io::ErrorKind;
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 use tempfile::tempdir;
@@ -26,7 +29,6 @@ fn candidate(path: &Path, fingerprint: String) -> HashMap<String, Known> {
         path: path.clone(),
         fingerprint,
         missing: false,
-        held: false,
         retry_probe: false,
     };
     HashMap::from([(path, item)])
@@ -46,7 +48,12 @@ fn rejects_missing_episode_on_detached_submount_but_allows_remount() {
     fs::create_dir(mount.join("season")).unwrap();
     fs::write(&path, b"restored").unwrap();
     // A present file excluded by a rule still requires manual confirmation.
-    assert!(check_missing(root, candidate(&path, fp), 10).unwrap().1);
+    assert_eq!(
+        check_missing(root, candidate(&path, fp), 10)
+            .unwrap()
+            .protected,
+        ["episode"]
+    );
 }
 
 #[test]
@@ -59,9 +66,9 @@ fn accepts_missing_subdirectory_on_original_device() {
     fs::write(&path, b"episode").unwrap();
     let fp = format!("{}:0", version(&path.metadata().unwrap()));
     fs::remove_dir_all(season).unwrap();
-    let (ids, held) = check_missing(root, candidate(&path, fp), 10).unwrap();
-    assert_eq!(ids, ["episode"]);
-    assert!(!held);
+    let missing = check_missing(root, candidate(&path, fp), 10).unwrap();
+    assert_eq!(missing.absent, ["episode"]);
+    assert!(missing.protected.is_empty());
 }
 
 #[test]
@@ -86,4 +93,41 @@ fn keeps_pq_distinct_from_verified_dynamic_hdr() {
     );
     assert_eq!(hdr_format(&json!({"color_transfer":"arib-std-b67"})), "HLG");
     assert_eq!(hdr_format(&json!({"color_transfer":"bt709"})), "");
+}
+
+#[test]
+fn denied_watch_does_not_trigger_global_rescan() {
+    let path = Path::new("/media/library/private");
+    let denied = notify::Error::io(ErrorKind::PermissionDenied.into()).add_path(path.into());
+    assert!(permission_failure(&denied));
+    assert!(!permission_failure(&notify::Error::io(
+        ErrorKind::Other.into()
+    )));
+    assert_eq!(
+        read_error(path, ErrorKind::PermissionDenied),
+        "无权读取 /media/library/private，请检查媒体目录权限"
+    );
+}
+
+#[test]
+fn rechecks_deleted_extras_separately_from_existing_exclusions() {
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    let fp = format!("{}:0", version(&root.metadata().unwrap()));
+    let excluded = root.join("skip.mp4");
+    fs::write(&excluded, b"still here").unwrap();
+    let mut known = candidate(&excluded, fp.clone());
+    for n in 0..14 {
+        let mut extra = candidate(&root.join(format!("Extras/{n}.mp4")), fp.clone());
+        for row in extra.values_mut() {
+            row.missing = true;
+            row.id = n.to_string();
+        }
+        known.extend(extra);
+    }
+    let missing = check_missing(root, known, 5174).unwrap();
+    assert_eq!(missing.absent.len(), 14);
+    assert_eq!(missing.protected, ["episode"]);
+    let mass = check_missing(root, candidate(&root.join("gone.mp4"), fp), 2).unwrap();
+    assert_eq!(mass.protected, ["episode"]);
 }

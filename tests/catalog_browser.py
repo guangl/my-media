@@ -14,7 +14,7 @@ def check_table(api, db, count):
         page.set_default_timeout(8000)
         save = collect_coverage(page, f"catalog-{count}")
         page.goto(api.base + "/catalog")
-        page.get_by_role("button", name="文件", exact=True).click()
+        page.goto(api.base+"/catalog?files=1")
         page.get_by_text(f"库内文件 · {count}").wait_for()
         page.get_by_role("button", name="列表显示").click()
         region = page.get_by_role("region", name="媒体文件")
@@ -53,19 +53,19 @@ def check_table(api, db, count):
         assert len(selected) == 2
         choose(page.get_by_role("combobox", name="排序方式"), "path_desc")
         region.locator('[title="episode-' + str(count - 1) + '"]').wait_for()
-        edit = page.get_by_role("button", name="编辑所选 (2)")
+        edit = page.get_by_text("已选 2 项",exact=True)
         edit.wait_for()
         if dest := os.getenv("MYMEDIA_SCREENSHOT_DIR"):
             page.screenshot(path=Path(dest) / f"rows-{count}.png")
         choose(page.get_by_role("combobox", name="排序方式"), "")
         region.locator('[title="episode-1"]').wait_for()
         assert rows.first.get_by_role("checkbox").is_checked()
-        edit.click()
+        assert not page.get_by_role("dialog").count()
         page.get_by_text("已选 2 项").wait_for()
         assert not page.get_by_text("记录已更新，请重新选择后再提交。").count()
         if count == 100000:
-            page.get_by_role("button", name="重刮所选").click()
-            page.get_by_text("已更新 2 条记录。").first.wait_for()
+            page.get_by_role("button", name="刷新所选资料").click()
+            page.get_by_text("已安排刷新 2 项资料。").first.wait_for()
             changed = db.execute(
                 "SELECT id::text FROM mymedia.catalog WHERE revision > 1"
             ).fetchall()
@@ -74,7 +74,7 @@ def check_table(api, db, count):
             page.keyboard.press("Escape")
             page.get_by_role("button", name="清空选择").click()
             page.get_by_role("button", name="选择已加载").click()
-            page.get_by_role("button", name="编辑所选 (100)").wait_for()
+            page.get_by_text("已选 100 项",exact=True).wait_for()
             region.evaluate("el => el.scrollTop=el.scrollHeight")
             page.wait_for_function("document.querySelector('.mediaList').scrollHeight>15000")
             region.evaluate("el => el.scrollTop=100*128")

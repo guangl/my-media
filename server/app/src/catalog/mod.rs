@@ -122,10 +122,34 @@ fn criteria(r: &CatalogRequest) -> Result<String> {
     Ok(Value::Object(rules).to_string())
 }
 
+pub(crate) async fn filters(
+    pool: &db::Db,
+    search: &crate::search::Search,
+    request: CatalogRequest,
+) -> Result<Vec<Value>> {
+    if !crate::shelf::uuid(&request.library_id) {
+        return Err(invalid("请选择媒体库"));
+    }
+    let rules = criteria(&request)?;
+    let query = request.query.trim();
+    let candidates = search.candidates(pool, &request.library_id, query).await;
+    sql_query(order::filter_sql())
+        .bind::<Text, _>(&request.library_id)
+        .bind::<Nullable<Array<Text>>, _>(candidates)
+        .bind::<Text, _>(query)
+        .bind::<Text, _>(rules)
+        .load::<Item>(&mut db::connection(pool).await?)
+        .await
+        .map_err(offline)?
+        .into_iter()
+        .map(|row| serde_json::from_str(&row.data).map_err(offline))
+        .collect()
+}
+
 pub async fn list(
     pool: &db::Db,
     search: &crate::search::Search,
-    r: CatalogRequest,
+    mut r: CatalogRequest,
 ) -> Result<CatalogResponse> {
     let rules = criteria(&r)?;
     let query = r.query.trim();
@@ -213,6 +237,14 @@ pub async fn list(
         return cards::list(&mut c, &r.library_id, &r.after).await;
     }
     if series_view {
+        // Match the reconciled inventory before pagination, including series aliases.
+        let gaps = if let Some(index) = r.criteria.iter().position(|f| f.key == "gaps") {
+            let include = r.criteria.remove(index).value.trim() == "yes";
+            Some(inventory::missing(&mut c, &r.library_id, include).await?)
+        } else {
+            None
+        };
+        let rules = criteria(&r)?;
         let row = sql_query(order::series_sql())
             .bind::<Text, _>(&r.library_id)
             .bind::<Text, _>(&r.after)
@@ -224,6 +256,7 @@ pub async fn list(
             .bind::<Text, _>(&r.search_group)
             .bind::<Text, _>(crate::search::folded_query(query))
             .bind::<Text, _>(rules)
+            .bind::<Nullable<Text>, _>(gaps)
             .get_result::<Item>(&mut c)
             .await
             .map_err(offline)?;

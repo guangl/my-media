@@ -18,7 +18,7 @@ export const catalogFeatures = tableFeatures({
   rowSortingFeature,
   rowPaginationFeature,
 });
-function isPrivateMovie(item: CatalogItem) {
+export function isPrivateMovie(item: CatalogItem) {
   return item.provider === "av" || item.path.startsWith("/media/.private-video/");
 }
 
@@ -77,13 +77,7 @@ export function CatalogRows({
       info(i, "episodeAirDate"),
       i.technical.match(/1080p|720p|4k|\bsd\b/i)?.[0],
       duration ? Math.round(duration / 60) + " 分钟" : "",
-      i.state === "queued"
-        ? "等待采集"
-        : i.state === "running"
-          ? "正在采集"
-          : i.state === "review"
-            ? i.reason || "待确认"
-            : "",
+      i.state === "queued" ? "等待采集" : i.state === "running" ? "正在采集" : "",
     ]
       .filter(Boolean)
       .join(" · ");
@@ -102,7 +96,7 @@ export function CatalogRows({
           onChange={row.getToggleSelectedHandler()}
         />
         {privateMovie && picture.src.startsWith("/art/") ? (
-          <div className="thumb episodeTile">{number || "待匹配"}</div>
+          <div className="thumb episodeTile">{number || "暂无封面"}</div>
         ) : episode && picture.src.startsWith("/art/") ? (
           <div className="thumb episodeTile">{episode}</div>
         ) : (

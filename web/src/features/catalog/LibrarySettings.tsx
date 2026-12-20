@@ -1,8 +1,10 @@
+import { LibraryArtwork } from "../setup/LibraryArtwork";
+import { Link } from "@tanstack/react-router";
 import { languageOptions } from "../setup/languages";
 import { DirectoryPicker } from "../setup/DirectoryPicker";
 import { useEffect, useState } from "react";
 import { Button, FileInput, Group, Select, TextInput } from "@mantine/core";
-import type { CatalogItem, Library } from "../../gen/mymedia/v1/system_pb";
+import type { Library } from "../../gen/mymedia/v1/system_pb";
 
 type Settings = {
   version: number;
@@ -14,7 +16,7 @@ type Settings = {
   hidden: { identity: string; title: string }[];
 };
 
-export function LibrarySettings({ lib, item }: { lib: Library; item?: CatalogItem }) {
+export function LibrarySettings({ lib }: { lib: Library }) {
   const [roots, setRoots] = useState<string[]>([]);
   const [settings, set] = useState<Settings>();
   const [busy, lock] = useState(false);
@@ -78,24 +80,11 @@ export function LibrarySettings({ lib, item }: { lib: Library; item?: CatalogIte
   }
   return (
     <>
-      <section className="inlineTools">
-        <h3>管理媒体库 · {lib.name}</h3>
+      <section>
         {!settings && <p>{error || "正在读取…"}</p>}
         {settings && (
           <fieldset disabled={busy}>
             {error && <p role="alert">{error}</p>}
-            {item && (
-              <section className="inventory">
-                <strong>{item.title}</strong>
-                <p>隐藏后整部作品及后续分集不再显示，保留源文件。</p>
-                <Button
-                  variant="light"
-                  onClick={() => save("hide", { item: item.id, revision: Number(item.revision) })}
-                >
-                  隐藏整部作品
-                </Button>
-              </section>
-            )}
             {settings.hidden.map((h) => (
               <Group key={h.identity} justify="space-between">
                 <span>{h.title}</span>
@@ -116,39 +105,9 @@ export function LibrarySettings({ lib, item }: { lib: Library; item?: CatalogIte
                 });
               }}
             >
-              <div className="shelfFields">
-                <TextInput
-                  label="库名称"
-                  required
-                  autoComplete="off"
-                  name="library-title"
-                  defaultValue={settings.name}
-                />
-                <Select
-                  label="媒体类型"
-                  name="kind"
-                  data={[
-                    { value: "movie", label: "电影" },
-                    { value: "series", label: "电视剧" },
-                    { value: "anime", label: "番剧" },
-                    { value: "documentary", label: "纪录片" },
-                  ]}
-                  defaultValue={settings.kind}
-                />
-                <Select
-                  data={languageOptions(settings.language)}
-
-                  label="元数据语言"
-                  name="language"
-                  required
-                  defaultValue={settings.language}
-                />
-              </div>
-              <div className="shelfSources">
-                <div>
-                  <DirectoryPicker value={roots} onChange={setRoots} />
-                </div>
-                <div>
+              <div className="shelfEdit">
+                <aside>
+                  <LibraryArtwork lib={lib} preview={cover} />
                   <FileInput
                     label="自定义封面"
                     description="JPEG 或 PNG，最大 900 KiB"
@@ -162,23 +121,63 @@ export function LibrarySettings({ lib, item }: { lib: Library; item?: CatalogIte
                       恢复默认封面
                     </Button>
                   )}
+                </aside>
+                <div>
+                  <div className="shelfFields">
+                    <TextInput
+                      label="库名称"
+                      required
+                      autoComplete="off"
+                      name="library-title"
+                      defaultValue={settings.name}
+                    />
+                    <Select
+                      label="媒体类型"
+                      name="kind"
+                      data={[
+                        { value: "movie", label: "电影" },
+                        { value: "series", label: "电视剧" },
+                        { value: "anime", label: "番剧" },
+                        { value: "documentary", label: "纪录片" },
+                      ]}
+                      defaultValue={settings.kind}
+                    />
+                    <Select
+                      data={languageOptions(settings.language)}
+
+                      label="元数据语言"
+                      name="language"
+                      required
+                      defaultValue={settings.language}
+                    />
+                  </div>
+                  <div className="shelfFolders">
+                    <DirectoryPicker value={roots} onChange={setRoots} />
+                  </div>
+                  <Link to="/catalog" search={{ library: lib.id, files: "1" }}>
+                    库内文件与扫描规则
+                  </Link>
                 </div>
               </div>
-              <p>
-                请在扫描结束后保存。更换类型或语言会重新采集未锁定的资料。移除目录不会删除源文件。
-              </p>
               <Group justify="space-between" className="shelfActions">
-                <Button type="submit">保存媒体库设置</Button>
                 <Button
                   type="button"
                   className="removeLibrary"
                   color="red"
                   variant="subtle"
                   title="仅移除本库配置，保留磁盘文件"
-                  onClick={() => save("remove", { confirm: settings.name })}
+                  onClick={() => {
+                    if (
+                      confirm(
+                        "移除媒体库「" + settings.name + "」？此操作会停用整个库，保留磁盘文件。",
+                      )
+                    )
+                      void save("remove", { confirm: settings.name });
+                  }}
                 >
                   移除媒体库
                 </Button>
+                <Button type="submit">保存媒体库设置</Button>
               </Group>
             </form>
           </fieldset>

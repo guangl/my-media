@@ -226,8 +226,17 @@ pub(super) struct Walk {
     pub(super) skip: Vec<(String, String)>,
 }
 
-fn collect(root: &str, kind: &str, rules: &Rules, tx: &watch::Sender<(i32, i32)>) -> Option<Walk> {
-    let base = library::check_root(root)?;
+pub(super) fn read_error(path: &Path, kind: ErrorKind) -> String {
+    if kind == ErrorKind::PermissionDenied {
+        format!("无权读取 {}，请检查媒体目录权限", path.display())
+    } else {
+        format!("目录无法完整读取 · {}", path.display())
+    }
+}
+
+fn collect(root: &str, kind: &str, rules: &Rules, tx: &watch::Sender<(i32, i32)>) -> Result<Walk> {
+    let incomplete = || invalid("目录无法完整读取");
+    let base = library::check_root(root).ok_or_else(incomplete)?;
     let mut walk = Walk::default();
     let mut captions = vec![];
     let mut it = walkdir::WalkDir::new(&base)
@@ -236,15 +245,24 @@ fn collect(root: &str, kind: &str, rules: &Rules, tx: &watch::Sender<(i32, i32)>
         .into_iter();
     while let Some(entry) = it.next() {
         if tx.is_closed() {
-            return None;
+            return Err(incomplete());
         }
-        let entry = entry.ok()?;
+        let entry = entry.map_err(|e| {
+            invalid(&read_error(
+                e.path().unwrap_or(&base),
+                e.io_error().map_or(ErrorKind::Other, |err| err.kind()),
+            ))
+        })?;
         let p = entry.path();
-        let rel = p.strip_prefix(&base).ok()?;
+        let rel = p.strip_prefix(&base).map_err(|_| incomplete())?;
         let dir = entry.file_type().is_dir();
         let reason = if entry.file_type().is_symlink() {
             Some("符号链接")
-        } else if dir && p.join(".ignore").try_exists().ok()? {
+        } else if dir
+            && p.join(".ignore")
+                .try_exists()
+                .map_err(|e| invalid(&read_error(p, e.kind())))?
+        {
             Some(".ignore 标记")
         } else {
             rules.skip(rel, dir, kind)
@@ -265,23 +283,29 @@ fn collect(root: &str, kind: &str, rules: &Rules, tx: &watch::Sender<(i32, i32)>
                 captions.push(p.to_owned());
             }
             if reason != "类型不匹配" {
-                walk.skip.push((p.to_str()?.into(), reason.into()))
+                walk.skip
+                    .push((p.to_str().ok_or_else(incomplete)?.into(), reason.into()))
             }
             continue;
         }
         if !entry.file_type().is_file() {
             continue;
         }
-        let m = p.symlink_metadata().ok()?;
+        let m = p
+            .symlink_metadata()
+            .map_err(|e| invalid(&read_error(p, e.kind())))?;
         if !m.is_file() {
             continue;
         }
         if m.len() < rules.min {
-            walk.skip.push((p.to_str()?.into(), "低于最小大小".into()));
+            walk.skip.push((
+                p.to_str().ok_or_else(incomplete)?.into(),
+                "低于最小大小".into(),
+            ));
             continue;
         }
         walk.files.push(File {
-            path: p.to_str()?.into(),
+            path: p.to_str().ok_or_else(incomplete)?.into(),
             version: file_version(p, &m),
             bytes: m.len(),
         });
@@ -289,7 +313,7 @@ fn collect(root: &str, kind: &str, rules: &Rules, tx: &watch::Sender<(i32, i32)>
     if !captions.is_empty() {
         walk.captions = super::captions::index(&walk.files, captions);
     }
-    Some(walk)
+    Ok(walk)
 }
 
 pub(super) async fn walk(
@@ -304,5 +328,4 @@ pub(super) async fn walk(
     tokio::task::spawn_blocking(move || collect(&path, &kind, &rules, &tx))
         .await
         .map_err(offline)?
-        .ok_or_else(|| invalid("目录无法完整读取"))
 }

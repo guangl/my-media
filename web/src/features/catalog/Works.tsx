@@ -37,7 +37,24 @@ export function Works({
         return (
           <button type="button" key={w.workKey} className="workCard" onClick={() => enter(w)}>
             {w.thumbnail ? (
-              <img className="thumb" src={w.thumbnail} alt="" loading="lazy" />
+              <span className="posterFrame">
+                <img
+                  className="thumb"
+                  src={w.thumbnail}
+                  alt=""
+                  loading="lazy"
+                  onLoad={({ currentTarget: img }) => {
+                    const frame = img.parentElement;
+                    if (!frame) return;
+                    if (Math.abs(img.naturalWidth * 3 - img.naturalHeight * 2) > 3)
+                      frame.style.setProperty(
+                        "--poster",
+                        "url(" + JSON.stringify(img.currentSrc) + ")",
+                      );
+                    else frame.style.removeProperty("--poster");
+                  }}
+                />
+              </span>
             ) : (
               <span
                 className="workPlaceholder"
@@ -52,8 +69,13 @@ export function Works({
             <span>
               <strong title={w.title}>{w.title}</strong>
               <small>{summary}</small>
+              {info(w, "missing") && (
+                <small className="warn missingEpisodes" title={info(w, "missing")}>
+                  缺 {info(w, "missing")}
+                </small>
+              )}
               {Number(info(w, "issues")) > 0 && (
-                <small className="warn">{info(w, "issues")} 个文件需检查</small>
+                <small className="warn">{info(w, "issues")} 个文件异常</small>
               )}
             </span>
           </button>

@@ -17,10 +17,11 @@ SELECT json_build_object('id',c.id,'version',c.fingerprint,'revision',c.revision
     AND NOT p.removed AND p.library_id=c.library_id AND p.series=c.series AND p.year=c.year
     AND p.season=c.season AND p.episode<>c.episode),
  'detected',coalesce(c.media_info->'segments','{}'),'edits',coalesce(m.marks,'{}'),
- 'opening',coalesce(p.opening,'first'),'ending',coalesce(p.ending,'first'),
+ 'opening',coalesce(p.opening,d.opening,'first'),'ending',coalesce(p.ending,d.ending,'first'),
  'generation',coalesce(p.revision,0))::text data
 FROM anchor a JOIN mymedia.catalog c ON c.library_id=a.library_id AND c.series=a.series
  AND c.year=a.year AND c.season=a.season AND NOT c.removed
+LEFT JOIN mymedia.settings d ON d.singleton
 LEFT JOIN mymedia.skip_policy p ON p.library_id=c.library_id AND p.series=c.series AND p.year=c.year
 LEFT JOIN mymedia.skip_marks m ON m.item_id=c.id AND m.version=c.fingerprint
 WHERE c.id=a.id OR ($2 AND a.season<>'' AND c.episode<>'' AND NOT c.held AND c.missing_since IS NULL)

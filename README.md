@@ -90,7 +90,7 @@ Rust 服务从 [main.rs](server/app/src/main.rs) 启动。每个业务模块以�
 | Web 渲染与断流 | [Profiler 环境](web/profile.mjs)、[浏览器验收](tests/profile_browser.py)、[万条片库对照](tests/catalog_load.py)、[日志与会话](tests/overview_browser.py) |
 | 发布核验 | [版本与更新日志](deploy/release-metadata.py)、[标签测试](tests/release_metadata.py)、[容器验收](tests/release.py) |
 | 文件操作与查重 | [文件系统要求与中断处理](docs/M7进展.md)、[混合负载](tests/playback_load.py)、[局域网驱动](tests/playback_lan.py)及[文件保护测试](tests/test_playback_lan.py)、[验收报告](tests/playback_report.py)及[判定测试](tests/test_playback_report.py)、[操作计划、校验与执行](server/app/src/files)、[查重](server/app/src/files/duplicates.rs)、[深检](server/app/src/files/deep.rs)、[HTTP 接口](server/app/src/http/files.rs)、[硬链接测试](server/app/src/files/tests.rs)、[中断恢复测试](tests/file_actions.py)、[操作结果核对](web/src/features/catalog/fileOutcome.ts)和[对应测试](web/src/features/catalog/fileOutcome.test.ts) |
-| 媒体库与设置 | [表单校验](web/src/validation.ts)、[只读目录浏览](server/app/src/library/paths.rs)、[目录选择器](web/src/features/setup/DirectoryPicker.tsx)、[元数据语言](web/src/features/setup/languages.ts)、[设置页](web/src/features/settings/SettingsPage.tsx)、[设置路由](web/src/routes/settings.tsx)、[浏览器回归](tests/browser.py) |
+| 媒体库与设置 | [媒体库封面](web/src/features/setup/LibraryArtwork.tsx)、[扫描计划](web/src/features/setup/Schedule.tsx)、[通知设置](web/src/features/settings/Apprise.tsx)、[Apprise 投递](server/app/src/notifications)、[表单校验](web/src/validation.ts)、[只读目录浏览](server/app/src/library/paths.rs)、[目录选择器](web/src/features/setup/DirectoryPicker.tsx)、[元数据语言](web/src/features/setup/languages.ts)、[设置页](web/src/features/settings/SettingsPage.tsx)、[设置路由](web/src/routes/settings.tsx)、[浏览器回归](tests/browser.py) |
 | 后台任务与监控 | [限额与记录](server/app/src/jobs/background)、[任务页](web/src/features/tasks/BackgroundJobs.tsx)、[仪表盘](deploy/monitoring/dashboard.json)、[隔离验收](tests/monitoring.py) |
 | 角色与配音 | [接口](server/app/src/http/characters.rs)、[资料匹配](server/app/src/metadata/characters)、[Bangumi](server/app/src/metadata/source/characters.rs)、[角色档案](apple/Sources/MyMediaKit/Shelf/CharacterDirectory.swift) |
 | 播放扩展 | [MPLS](server/app/src/scanner/discs/playlist.rs)、[UDF 布局](server/app/src/scanner/discs/layout.rs)、[外挂音轨](server/app/src/playback/external_audio.rs)、[Apple 选轨](apple/Sources/MyMediaKit/Playback/ExternalAudio.swift)、[原生字幕](apple/Sources/MyMediaKit/Playback/NativeCaptions.swift)、[字幕任务](apple/Sources/MyMediaKit/Playback/CaptionJobs.swift)、[任务测试](apple/Tests/MyMediaKitTests/CaptionJobTests.swift) |
@@ -101,8 +101,8 @@ Rust 服务从 [main.rs](server/app/src/main.rs) 启动。每个业务模块以�
 | 观看顺序与版本 | [关联查询](server/app/src/catalog/watch_order)、[顺序和统计](apple/Sources/MyMediaKit/WatchOrder)、[版本推荐](apple/Sources/MyMediaKit/Versions) |
 | 设备偏好和文件 | [服务端偏好](server/app/src/appearance)、[外观](apple/Sources/MyMediaKit/Appearance)、[离线已看](apple/Sources/MyMediaKit/Library/OfflineMarks.swift)、[源文件删除](apple/Sources/MyMediaKit/FileActions) |
 | 多版本管理 | [分组与推荐](server/app/src/catalog/versions)、[局域网带宽估算](apple/Sources/MyMediaKit/Versions/NetworkSample.swift)、[管理页](web/src/features/versions)、[集成测试](tests/versions.py) |
-| 中文字幕核查与补全 | [任务、校时及服务适配](server/app/src/subtitles)、[管理入口](server/app/src/http/subtitles.rs)、[管理页](web/src/features/subtitles)、[测试](tests/subtitles.py)、[操作说明](docs/服务端管理.md#核实中文字幕) |
-| 跳过片段 | [章节识别与策略](server/app/src/segments)、[IntroDB 和 TheIntroDB](server/app/src/segments/community.rs)、[管理页](web/src/features/segments)、[集成测试](tests/segments.py) |
+| 中文字幕核查与补全 | [任务、校时及服务适配](server/app/src/subtitles)、[画面核查版本](server/migrations/0009_caption_review.sql)、[管理入口](server/app/src/http/subtitles.rs)、[管理页](web/src/features/subtitles)、[测试](tests/subtitles.py)、[操作说明](docs/服务端管理.md#核实中文字幕) |
+| 跳过片段 | [章节识别与策略](server/app/src/segments)、[IntroDB 和 TheIntroDB](server/app/src/segments/community.rs)、[全局设置](web/src/features/segments)、[跳过模式默认值](server/migrations/0008_skip_defaults.sql)、[集成测试](tests/segments.py) |
 | 跨集音视频分析 | [队列](server/app/src/segments/analysis.rs)、[入队](server/app/src/segments/enqueue.sql)、[领取](server/app/src/segments/claim.sql)、[指纹](server/app/src/segments/fingerprint.rs)、[对齐测试](server/app/src/segments/tests.rs) |
 | Apple 影视界面 | [首页与导航](apple/Sources/MyMediaKit/Shelf/MediaShell.swift)、[iPhone 我的](apple/Sources/MyMediaKit/Shelf/PersonalLibrary.swift)、[观看设置](apple/Sources/MyMediaKit/Appearance/ViewingSettings.swift)、[分集加载](apple/Sources/MyMediaKit/Library/EpisodeLoading.swift)、[界面测试](apple/Tests/MyMediaKitTests/CinemaTests.swift) |
 | 影视浏览与离线 | [媒体库分页](apple/Sources/MyMediaKit/Library/CatalogPages.swift)、[详情](apple/Sources/MyMediaKit/Library/ClipDetail.swift)、[详情头图](apple/Sources/MyMediaKit/Library/DetailHero.swift)、[收藏](apple/Sources/MyMediaKit/Shelf/FavoriteLibrary.swift)、[播放列表](apple/Sources/MyMediaKit/Shelf/PlaylistLibrary.swift)、[浏览测试](apple/Tests/MyMediaKitTests/CatalogPresentationTests.swift)、[下载测试](apple/Tests/MyMediaKitTests/DownloadSelectionTests.swift) |
@@ -120,7 +120,7 @@ Rust 服务从 [main.rs](server/app/src/main.rs) 启动。每个业务模块以�
 | 媒体播放、观看进度与书签 | [playback](server/app/src/playback)、[viewing](server/app/src/viewing) |
 | 数据库、缓存和监控 | [db](server/app/src/db)、[cache](server/app/src/cache)、[metrics](server/app/src/metrics) |
 
-Web 的 [routes](web/src/routes) 负责路由和 URL 参数，页面组件、辅助函数与测试放在 [features](web/src/features) 的 `overview/`、`setup/`、`catalog/`、`inventory/`、`collections/` 和 `tasks/`。三端共用的接口定义位于 [contracts](contracts)，生成代码保持在原目录。
+Web 的 [routes](web/src/routes) 负责路由和 URL 参数，页面组件、辅助函数与测试放在 [features](web/src/features) 的 `overview/`、`setup/`、`catalog/`、`collections/` 和 `tasks/`。三端共用的接口定义位于 [contracts](contracts)，生成代码保持在原目录。
 
 Mac 通过 [MacWelcome](apple/Sources/MyMediaKit/Status/MacWelcome.swift) 连接服务器。[MediaShell](apple/Sources/MyMediaKit/Shelf/MediaShell.swift) 管理导航，[CinemaHero](apple/Sources/MyMediaKit/Shelf/CinemaHero.swift) 绘制首页和详情页主图。
 
@@ -161,6 +161,12 @@ MYMEDIA_MEDIA_ROOT="$(cd deploy/media && pwd -P)" cargo run --locked --manifest-
 4. 进入“设置”可选择跟随系统、浅色或深色，并修改服务器名称和缓存上限。并发数由服务端根据可用 CPU 自动设置。可查看 PostgreSQL 的配置位置和测试连接。Redis、TMDB、Bangumi 和 qBittorrent 在保存前会测试连接，暂时不配置也能扫描。仅在服务地址和用户名都不变时，留空才会复用已保存的密钥。
 5. 在 Mac 上用 Xcode 27.2，执行 `cd apple && DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer xcrun swift run MyMedia`。iPhone 工程位于 [apple/Phone](apple/Phone)，需在 Xcode 中选定开发团队并完成签名。客户端会记住输入的服务地址并订阅最近扫描状态。Mac 和 iPhone 均可填写域名或 IP，例如 `https://media.example.com`、`http://nas.local:8787` 或 `192.168.1.10:8787`。省略协议时使用 HTTP，非标准端口需显式填写。反向代理可保留路径前缀，如 `https://media.example.com/mymedia`。为支持用户指定的 HTTP 域名，两端打包时放宽了应用级 ATS 限制。HTTP 明文传输仅建议用于可信网络，HTTPS 请使用系统信任的证书。服务端默认无认证，请勿直接暴露到公网。
 
+## Apprise 通知
+
+在 Docker Compose 中用 `MYMEDIA_APPRISE_URL` 指定 Apprise API 根地址，默认值为 `http://apprise:8000`。确保两个服务网络互通。在“设置 → 通知管理”填写 Apprise 中已有的配置密钥和可选的单个标签。测试按钮会向该渠道发送真实消息，无需先保存。更换服务地址后需要重新配置密钥。
+
+通知默认关闭。可分别订阅扫描完成和最终失败。消息只包含媒体库名、结果和文件统计，跳过离线目录时会注明。投递失败仅记录日志，不阻塞扫描，也不补发。配置保存在数据目录的 `apprise.json`，只允许服务用户读写。请仅在可信内网使用管理界面。
+
 ## 播放与续播
 
 - 在 Apple 客户端的“连接与扫描”中检测服务地址。切到“媒体库”，选库、[设置海报墙](apple/Sources/MyMediaKit/Library/PosterSettings.swift)、[保存筛选为智能列表](apple/Sources/MyMediaKit/Library/CatalogFilters.swift)、[跨库搜索](apple/Sources/MyMediaKit/Library/CatalogSearch.swift)、[查看详情和分季选集](apple/Sources/MyMediaKit/Library/ClipInfo.swift)，可播放、继续观看或从头播放。可[按日期查看观看历史](apple/Sources/MyMediaKit/Library/HistoryView.swift)。局域网设备需要能访问服务器的地址，手机上的 127.0.0.1 指向手机自身。当前服务没有用户认证，只在可信网络使用。
@@ -185,7 +191,7 @@ MYMEDIA_MEDIA_ROOT="$(cd deploy/media && pwd -P)" cargo run --locked --manifest-
 ## 扫描与故障恢复
 
 - 在媒体库的“扫描计划与命名”中设置北京时间五段 Cron。例如 `0 3 * * *` 表示每天凌晨三点，`30 8 * * MON-FRI` 表示工作日早上八点半。星期使用英文缩写或星号。清空并保存即可停用。服务停机期间错过的多次触发合并为一次。只在空闲时启动的计划会等待其他扫描结束。
-- 手动扫描可指定其他库的前置任务，前置成功后才开始。优先级从 −10 到 10，大数优先。默认同时扫描一个库，可调到四个。任务按库去重。速度按本次运行计数估算，剩余时间参考上次完整扫描，首扫没有估计值。
+- 手动扫描可指定其他库的前置任务，前置成功后才开始。扫描页仅对可操作的任务显示复选框，批量操作只影响按钮标注的相应任务。任务按库去重。速度按本次运行计数估算，剩余时间参考上次完整扫描，首扫没有估计值。
 - 暂停、租约过期和自动重试时复用任务 ID 和已完成目录的计数，从未完成目录开头继续。默认至少等待 10、20、40 秒再重试，实际启动还受队列影响。手动重试失败任务时从头计数。
 - 大约每 30 秒检查目录可读性。离线期间保留记录，检测到全部目录恢复后自动补扫，已暂停和取消的任务不会被自动恢复。空挂载点如果仍可读，单凭目录检查无法判定掉盘。扫描只读。命名模板在管理页主动预览整理时使用。详见[文件与媒体库管理](docs/服务端管理.md)。
 
@@ -197,6 +203,7 @@ MYMEDIA_MEDIA_ROOT="$(cd deploy/media && pwd -P)" cargo run --locked --manifest-
 | MYMEDIA_WEB_DIR | 默认 web/dist，禁止覆盖数据目录 |
 | MYMEDIA_DATA_DIR | 默认 data，保存 database.conf、cache、metadata、images |
 | MYMEDIA_CACHE_DIR | 默认数据目录下的 cache。只清理其 mymedia-derived 子目录下的普通文件。容器内需使用独立可写路径 |
+| MYMEDIA_TMDB_API_KEY | TMDB API Key 或读取令牌。非空时由容器管理，优先于网页配置。留空并重建容器可恢复原配置。 |
 | MYMEDIA_REDIS_URL | 默认关闭。仅供手动探测带 30 秒过期时间的专用键，不参与调度或片库读写 |
 | MYMEDIA_DATABASE_URL | 可选 PostgreSQL 连接串，优先于 database.conf。建议使用专用数据库和角色 |
 | MYMEDIA_SCAN_TIMEOUT_SECONDS | 每次扫描尝试的总时限，默认 3600 秒，范围 1–86400 秒 |

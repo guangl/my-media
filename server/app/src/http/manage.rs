@@ -1,6 +1,7 @@
 use crate::jobs::background;
 use crate::library::manage;
 use crate::metrics::events;
+use crate::mymedia::v1::{CatalogRequest, FieldValue};
 use crate::playback::live;
 use crate::{
     System, appearance,
@@ -15,6 +16,7 @@ use axum::{
     response::{IntoResponse, Redirect, Response},
     routing::get,
 };
+use serde::Deserialize;
 use serde_json::Value;
 use std::sync::Arc;
 use tokio::sync::mpsc;
@@ -22,6 +24,7 @@ use tokio_stream::wrappers::ReceiverStream;
 
 pub(super) fn routes(system: Arc<System>) -> Router {
     Router::new()
+        .route("/manage/apprise", get(read_apprise).post(write_apprise))
         .route(
             "/manage/background",
             get(background_tasks).post(update_limit),
@@ -55,6 +58,11 @@ pub(super) fn routes(system: Arc<System>) -> Router {
             get(async || Json(metrics::runtime().await)),
         )
         .route("/manage/summary", get(summary))
+        .route(
+            "/manage/skip-defaults",
+            get(skip_defaults).post(save_skip_defaults),
+        )
+        .route("/manage/catalog-filters/{library}", get(catalog_filters))
         .route("/manage/episodes/{library}", get(episodes).post(correct))
         .with_state(system)
 }
@@ -90,6 +98,44 @@ async fn summary(State(system): State<Arc<System>>) -> Result<Json<Value>, Statu
         .map(Json)
         .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)
 }
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct FilterScope {
+    query: String,
+    work: String,
+    season: String,
+}
+
+async fn catalog_filters(
+    State(system): State<Arc<System>>,
+    Path(library_id): Path<String>,
+    Query(scope): Query<FilterScope>,
+) -> Result<Json<Vec<Value>>, (StatusCode, String)> {
+    let criteria = [("workKey", scope.work), ("season", scope.season)]
+        .into_iter()
+        .filter(|(_, value)| !value.is_empty())
+        .map(|(key, value)| FieldValue {
+            key: key.into(),
+            value,
+            ..Default::default()
+        })
+        .collect();
+    let request = CatalogRequest {
+        library_id,
+        query: scope.query,
+        criteria,
+        ..Default::default()
+    };
+    crate::catalog::filters(
+        system.ready().await.map_err(segment_error)?,
+        &system.search,
+        request,
+    )
+    .await
+    .map(Json)
+    .map_err(segment_error)
+}
+
 async fn episodes(
     State(system): State<Arc<System>>,
     Path(lib): Path<String>,
@@ -313,6 +359,22 @@ async fn edit_collection(
     Ok(StatusCode::NO_CONTENT)
 }
 
+async fn skip_defaults(State(s): State<Arc<System>>) -> Result<Json<Value>, (StatusCode, String)> {
+    segments::defaults(&mut s.conn().await.map_err(segment_error)?, None)
+        .await
+        .map(Json)
+        .map_err(segment_error)
+}
+async fn save_skip_defaults(
+    State(s): State<Arc<System>>,
+    Json(policy): Json<segments::Defaults>,
+) -> Result<Json<Value>, (StatusCode, String)> {
+    segments::defaults(&mut s.conn().await.map_err(segment_error)?, Some(policy))
+        .await
+        .map(Json)
+        .map_err(segment_error)
+}
+
 async fn segment_list(
     State(s): State<Arc<System>>,
     Path(id): Path<String>,
@@ -427,4 +489,28 @@ async fn connections(State(system): State<Arc<System>>) -> Result<impl IntoRespo
         .await
         .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
     Ok(([(header::CACHE_CONTROL, "private, no-store")], Json(info)))
+}
+
+async fn read_apprise(
+    State(system): State<Arc<System>>,
+) -> Result<Json<Value>, (StatusCode, &'static str)> {
+    apprise(system, None).await
+}
+async fn write_apprise(
+    State(system): State<Arc<System>>,
+    Json(change): Json<crate::notifications::Change>,
+) -> Result<Json<Value>, (StatusCode, &'static str)> {
+    apprise(system, Some(change)).await
+}
+async fn apprise(
+    system: Arc<System>,
+    change: Option<crate::notifications::Change>,
+) -> Result<Json<Value>, (StatusCode, &'static str)> {
+    if system.pool.get().is_none() {
+        return Err((StatusCode::SERVICE_UNAVAILABLE, "服务未初始化"));
+    }
+    crate::notifications::manage(change)
+        .await
+        .map(Json)
+        .map_err(|msg| (StatusCode::BAD_REQUEST, msg))
 }

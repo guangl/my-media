@@ -8,6 +8,7 @@ type Job = {
   revision: string;
   path: string;
   stale: boolean;
+  automatic: boolean;
   review: boolean;
   status: "paused" | "cancelled" | "queued" | "running" | "failed" | "done";
   stage: string;
@@ -29,6 +30,46 @@ const labels = {
   failed: "失败",
   done: "已完成",
 };
+
+export function CaptionEvidence({ library, item }: { library: string; item: CatalogItem }) {
+  const query = useQuery<Report>({
+    queryKey: ["captionEvidence", library, item.id, item.revision],
+    queryFn: async ({ signal }) => {
+      const response = await fetch("/manage/subtitles/" + library + "?item=" + item.id, { signal });
+      if (!response.ok) throw new Error();
+      return response.json();
+    },
+    refetchInterval: (q) =>
+      ["running", "queued"].includes(q.state.data?.jobs[0]?.status ?? "") ? 4000 : false,
+  });
+  const job = query.data?.jobs[0];
+  if (query.isError) return <p className="warn">无法读取画面核查结果</p>;
+  if (
+    !job?.review ||
+    job.status !== "done" ||
+    job.stale ||
+    (item.chineseSubtitles === "hard" && !job.automatic)
+  )
+    return null;
+  const times = Array.from(job.detail.matchAll(/(\d+(?:\.\d+)?) 秒/g), ([, raw]) => {
+    const seconds = Math.round(Number(raw));
+    const parts = [Math.floor(seconds / 60) % 60, seconds % 60];
+    if (seconds >= 3600) parts.unshift(Math.floor(seconds / 3600));
+    return parts.map((n) => String(n).padStart(2, "0")).join(":");
+  });
+  if (times.length)
+    return (
+      <div className="captionEvidence">
+        {job.automatic ? "自动识别到中文硬字幕" : "自动检测完成，未识别到足够的中文对白"}
+        <div>
+          {times.map((time, index) => (
+            <span key={index}>{time}</span>
+          ))}
+        </div>
+      </div>
+    );
+  return job.detail ? <p className="captionEvidence">{job.detail}</p> : null;
+}
 
 export function SubtitleJobs({
   library,
@@ -146,10 +187,10 @@ export function SubtitleJobs({
                       disabled={busy || !selection.length}
                       onClick={() => submit(selection, false, true)}
                     >
-                      抽查所选画面
+                      重新检测所选
                     </Button>
                     <Button variant="subtle" disabled={busy} onClick={() => submit([], true, true)}>
-                      抽查{scope}待核实画面
+                      重新检测{scope}未检出项
                     </Button>
                   </Group>
                 </div>

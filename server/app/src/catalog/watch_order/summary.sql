@@ -29,7 +29,7 @@ WITH page AS MATERIALIZED (
  count(*) FILTER (WHERE watched) watched, bool_or(fresh AND NOT watched) fresh
  FROM episodes GROUP BY library_id,series,year
 ), guide AS (
- SELECT g.library_id,g.series,g.year,count(*) FILTER (WHERE state='missing') missing,
+ SELECT g.library_id,g.series,g.year,count(*) FILTER (WHERE g.season > 0 AND state='missing') missing,
  min(air) FILTER (WHERE state='upcoming') upcoming
  FROM mymedia.episode_inventory g JOIN works USING(library_id,series,year)
  WHERE g.library_id=$1::uuid GROUP BY g.library_id,g.series,g.year

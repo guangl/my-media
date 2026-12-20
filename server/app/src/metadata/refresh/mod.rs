@@ -232,7 +232,10 @@ async fn collect_one(
         kind(&job.kind, &job.season, &string(&job.fields["mediaType"])),
     )
     .await?;
-    let Some(id) = src.resolve(existing, &job.series, &job.year).await? else {
+    let Some(id) = src
+        .resolve(existing, &job.series, &job.year, job.kind == "anime")
+        .await?
+    else {
         return Ok(None);
     };
     let mut fields = src
@@ -363,7 +366,7 @@ async fn refresh(pool: &db::Db) -> Result<bool> {
                 )
             }
             Ok(None) if private => (String::new(), "未识别到番号", 0),
-            Ok(None) => (String::new(), "无唯一匹配，请确认", 1),
+            Ok(None) => (String::new(), "未找到唯一匹配", 1),
             Err(_) if private => (j.external_id.clone(), "番号来源暂无有效资料", -1),
             Err(error) if error.code == ErrorCode::DeadlineExceeded => {
                 (j.external_id.clone(), "采集失败，来源响应超时", -1)
@@ -393,11 +396,11 @@ async fn refresh(pool: &db::Db) -> Result<bool> {
     }
     let n = if fresh() {
         sql_query("UPDATE mymedia.catalog SET provider=$9,external_id=$4,fields=$5::jsonb,thumbnail=$7,
-        note=CASE WHEN $8>=0 THEN $6 WHEN refresh_failures>=w.retries THEN $6||'，请手动重试'
+        note=CASE WHEN $8>=0 OR w.retries=0 THEN $6 WHEN refresh_failures>=w.retries THEN $6||'，次日自动重试'
                   ELSE $6||'，稍后重试' END,
         claim=NULL,claimed_until=NULL,revision=revision+1,force_refresh=force_refresh AND $8<0,
         refreshed_at=now(),refresh_failures=CASE WHEN $8<0 THEN refresh_failures+1 ELSE 0 END,
-        refresh_at=CASE WHEN $8=0 THEN NULL WHEN $8<0 AND refresh_failures>=w.retries THEN NULL
+        refresh_at=CASE WHEN $8=0 OR ($8<0 AND w.retries=0) THEN NULL WHEN $8<0 AND refresh_failures>=w.retries THEN now()+interval '1 day'
          WHEN $8<0 THEN now()+make_interval(secs=>w.delay) ELSE now()+make_interval(days=>$8) END
         FROM (SELECT retries,delay FROM mymedia.work_limit WHERE kind='metadata') w
         WHERE id=$1::uuid AND claim=$2::uuid AND revision=$3 AND claimed_until>now() AND NOT removed")

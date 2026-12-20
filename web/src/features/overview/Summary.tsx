@@ -164,11 +164,11 @@ export function Summary({ showRelease }: { showRelease: boolean }) {
                 {Object.entries(lib.pixels ?? {})
                   .map(([k, v]) => k + " × " + v)
                   .join("　")}
-                　HDR {lib.hdr || 0}　缺集 {lib.gaps}　确认缺中文 {lib.no_chinese || 0}
+                　HDR {lib.hdr || 0}　缺中文字幕 {lib.no_chinese || 0}
                 　未匹配资料 {lib.unmatched || 0}
               </p>
               <p>
-                最近 24 小时新增 {lib.recent || 0}　离线目录 {lib.offline}　缺失或待核实{" "}
+                最近 24 小时新增 {lib.recent || 0}　离线目录 {lib.offline}　不可用{" "}
                 {lib.unavailable || 0}　异常 {lib.problems || 0}　已校验重复副本 {lib.duplicates}
               </p>
             </article>

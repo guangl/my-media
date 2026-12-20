@@ -1,3 +1,5 @@
+import { Apprise } from "./Apprise";
+import { Segments } from "../segments/Segments";
 import { FilePenLine, Folder, FileVideo, Check } from "lucide-react";
 import { useRef, useState } from "react";
 import { flushSync } from "react-dom";
@@ -33,6 +35,8 @@ export function SettingsPage() {
             ["runtime", "运行设置"],
             ["database", "数据库与缓存"],
             ["services", "外部服务"],
+            ["notifications", "通知管理"],
+            ["skipping", "片头片尾"],
             ["naming", "文件命名"],
             ["review", "配置汇总"],
           ]
@@ -75,6 +79,8 @@ export function SettingsPage() {
           ) : (
             <>
               <Settings data={data} refresh={() => void status.refetch()} />
+              <Apprise />
+              <Segments />
               {libs.isError ? (
                 <p role="alert">无法读取媒体库配置</p>
               ) : (

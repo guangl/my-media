@@ -67,7 +67,7 @@ def measure(browser, api, library, completed):
         }
     """)
     page.goto(api.base + "/catalog?library=" + library)
-    page.get_by_role("button", name="文件", exact=True).click()
+    page.goto(api.base+"/catalog?library="+library+"&files=1")
     page.get_by_text("库内文件 · 10000").wait_for()
     page.get_by_role("button", name="列表显示").click()
     with page.expect_response("**/Catalog"):

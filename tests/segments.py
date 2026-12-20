@@ -176,6 +176,13 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
             for kind, start in [("recap", 0), ("op", 2), ("ed", 6), ("preview", 10)]:
                 chapter = mark(i, kind)
                 assert chapter["start"] == start and chapter["end"] == start + 2
+        defaults = api.base + "/manage/skip-defaults"
+        def set_defaults(opening):
+            return json.load(urlopen(Request(defaults, json.dumps(dict(opening=opening,ending="first")).encode(), {"Content-Type":"application/json"})))
+        assert json.load(urlopen(defaults)) == {"opening":"first","ending":"first"}
+        assert set_defaults("manual")["opening"] == "manual"
+        assert mark(1)["action"] == "manual"
+        set_defaults("first")
         for kind in ("op", "ed"):
             assert mark(0, kind)["action"] == "off" and mark(1, kind)["action"] == "auto"
         for kind in ("recap", "preview"):
@@ -343,47 +350,22 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
                 page.set_default_timeout(7000)
                 save = collect_coverage(page, "segments")
                 page.goto(api.base + "/catalog")
-                page.get_by_role("button", name="文件", exact=True).click()
+                page.goto(api.base+"/catalog?files=1")
                 page.locator(f'[data-item-id="{items[0]["id"]}"] input[type=checkbox]').check()
 
                 def click(name):
                     page.get_by_role("button", name=name, exact=True).click()
 
-                click("片头片尾")
+                assert not page.get_by_role("button", name="片头片尾").count()
+                page.goto(api.base + "/settings#skipping")
                 choose(page.get_by_role("combobox", name="片头模式"), "manual")
-                click("保存作品设置")
-                page.get_by_text("已保存作品设置").wait_for()
-                choose(page.get_by_role("combobox", name="编辑片段"), "ed")
-                page.get_by_label("结束秒数").fill("7.5")
-                page.get_by_label("锁定标记，防止覆盖").check()
-                click("保存标记")
-                click("解锁此标记")
-                click("停用此标记")
-                page.get_by_role("button",name="停用此标记").wait_for(state="hidden")
-                click("恢复文件章节")
-                page.get_by_role("button",name="停用此标记").wait_for()
-                page.get_by_text("从外部数据库导入本季标记").click()
-                external = page.get_by_label("本季标记 JSON")
-                external.fill("[]")
-                click("导入本季标记")
-                page.get_by_text("请检查 JSON", exact=False).wait_for()
-                page.once("dialog", lambda dialog: dialog.accept())
-                external.fill(json.dumps([dict(episode=1, kind="ed", start=6, end=7)]))
-                click("导入本季标记")
-                page.get_by_text("已更新 1 个标记，跳过 0 个锁定标记。").wait_for()
-                assert mark(0, "ed")["source"] == "external"
-                page.goto(api.base + "/catalog")
-                page.get_by_role("button", name="文件", exact=True).click()
-                page.locator(f'[data-item-id="{items[4]["id"]}"] input[type=checkbox]').check()
-                click("片头片尾")
-                page.get_by_text("分析完成", exact=True).wait_for()
+                click("保存跳过设置")
+                page.get_by_text("已保存跳过设置").wait_for()
+                page.reload()
+                page.locator('input[value="手动跳过"]').wait_for()
+                assert read(0)["opening"] == "auto"
                 if screenshot := os.getenv("MYMEDIA_SEGMENTS_SCREENSHOT"):
-                    page.get_by_role("button", name="确认并锁定").first.hover()
-                    page.screenshot(path=screenshot, animations="disabled")
-                page.once("dialog", lambda dialog: dialog.accept())
-                page.get_by_role("button", name="确认并锁定").first.click()
-                page.get_by_role("button", name="解锁此标记").wait_for()
-                assert mark(4)["locked"] and mark(4)["start"] == 8
+                    page.locator("#skipping").screenshot(path=screenshot)
                 if save:
                     save()
                 browser.close()

@@ -124,3 +124,15 @@ pub(super) fn series_sql() -> String {
         .expect("catalog filters");
     format!("{filtered} {}", include_str!("series.sql"))
 }
+
+// Reuse the catalogue's state and search rules, before pagination or either dropdown.
+pub(super) fn filter_sql() -> String {
+    let (items, _) = PAGE.split_once(", filtered AS").expect("catalog items");
+    let items = items
+        .replace("$10", "$4")
+        .replace("$7", "$2")
+        .replace("$5", "''");
+    format!(
+        "{items} SELECT DISTINCT jsonb_build_object('state',state,'caption',caption_state)::text AS data FROM items"
+    )
+}

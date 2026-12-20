@@ -300,6 +300,13 @@ async fn probe(r: &ServicesRequest) -> Result<String> {
     Ok(format!("接口可达（HTTP {status}）"))
 }
 
+pub(crate) fn managed_tmdb() -> Option<String> {
+    std::env::var("MYMEDIA_TMDB_API_KEY")
+        .ok()
+        .map(|v| v.trim().to_owned())
+        .filter(|v| !v.is_empty())
+}
+
 pub async fn handle(pool: &db::Db, mut r: ServicesRequest) -> Result<ServicesResponse> {
     let mut result = String::new();
     if r.action == "redis" {
@@ -310,6 +317,14 @@ pub async fn handle(pool: &db::Db, mut r: ServicesRequest) -> Result<ServicesRes
     } else if r.action != "list" {
         if r.provider == "redis" && managed_redis().is_some() {
             return Err(invalid("Redis 由服务端环境变量管理"));
+        }
+        if r.provider == "tmdb"
+            && let Some(key) = managed_tmdb()
+        {
+            if r.action != "test" {
+                return Err(invalid("TMDB 由 MYMEDIA_TMDB_API_KEY 管理"));
+            }
+            r.secret = key;
         }
         r.endpoint = validate(&r)?;
         let mut c = db::connection(pool).await?;
@@ -353,8 +368,17 @@ pub async fn handle(pool: &db::Db, mut r: ServicesRequest) -> Result<ServicesRes
         }
     }
     let mut c = db::connection(pool).await?;
-    let services=sql_query("SELECT provider,endpoint,username,CASE WHEN secret='' THEN '' ELSE '*' END AS secret FROM mymedia.services ORDER BY provider")
+    let mut services:Vec<_>=sql_query("SELECT provider,endpoint,username,CASE WHEN secret='' THEN '' ELSE '*' END AS secret FROM mymedia.services ORDER BY provider")
         .load::<Row>(&mut c).await.map_err(offline)?.into_iter().map(|r|ServiceConfig{provider:r.provider,endpoint:r.endpoint,username:r.username,has_secret:!r.secret.is_empty(),..Default::default()}).collect();
+    if managed_tmdb().is_some() {
+        services.retain(|v| v.provider != "tmdb");
+        // A managed key has no editable endpoint or credentials.
+        services.push(ServiceConfig {
+            provider: "tmdb".into(),
+            has_secret: true,
+            ..Default::default()
+        });
+    }
     Ok(ServicesResponse {
         services,
         result,

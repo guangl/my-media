@@ -76,7 +76,10 @@ calls = Path(__file__).with_name("frames")
 with calls.open("a") as log:
     log.write(str(image) + "\n")
 index = len(calls.read_text().splitlines())
-print("字幕示例" if index in (2, 4) else "AB 中文")
+if Path(__file__).with_name("dialogue").exists():
+    print(["你今天怎么来了", "我們明天再見吧", "这到底是怎么回事"][index % 3])
+else:
+    print("字幕示例" if index in (2, 4) else "AB 中文")
 """
 
 
@@ -270,7 +273,7 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp, T
             assert len(frames) == 6 and all(not Path(f).exists() for f in frames)
             assert review["detail"].endswith("4.0 秒、8.0 秒")
             assert manage(dict(all=True, items=[], review=True))["queued"] == 1
-            assert "仍需人工核查" in settle()["Unknown"]["detail"]
+            assert "未检出中文硬字幕" in settle()["Unknown"]["detail"]
         assert not list((root / "1").rglob("audio.wav"))
         # Simulate a crash after the atomic write but before reporting success.
         src = area / "Local.mymedia.zh.srt"
@@ -278,7 +281,19 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp, T
         db.execute("UPDATE mymedia.subtitle_job SET status='running',lease=gen_random_uuid(),updated=now()-interval '2 minutes' WHERE item_id=%s", (items()["Local"]["id"],))
         assert settle()["Local"]["detail"] == "恢复已写入的字幕"
         assert before == src.stat().st_ino
+    if not image:
+        # Simulate a legacy review, without requesting another scan of this file.
+        db.execute("UPDATE mymedia.subtitle_job SET review_version=0 WHERE review")
+        (tools / "dialogue").touch()
     with server(root, 1, MYMEDIA_AUTO_CAPTION_REVIEW="1", **env) as api:
+        if not image:
+            for _ in range(150):
+                if items()["Unknown"]["chineseSubtitles"] == "hard":
+                    break
+                time.sleep(.2)
+            assert settle()["Unknown"]["automatic"]
+            assert items()["Hard"]["chineseSubtitles"] == "hard"
+
         shutil.copyfile(clip, area / "Auto.mp4")
         shutil.copyfile(clip, area / "WithChinese.mp4")
         (area/"WithChinese.zh.srt").write_text(chinese)
@@ -286,6 +301,36 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp, T
         count += 1
         automatic = settle()
         assert automatic["Auto"]["review"] and "WithChinese" not in automatic
-        assert items()["Auto"]["chineseSubtitles"] == "unknown"
+        assert items()["Auto"]["chineseSubtitles"] == ("unknown" if image else "hard")
+        if not image:
+            assert automatic["Auto"]["automatic"] and "抽样 3 帧" in automatic["Auto"]["detail"]
+            assert db.execute("SELECT count(*) FROM mymedia.subtitle_job WHERE review AND review_version=2").fetchone() == (2,)
+            assert not (area / "Auto.mymedia.zh.srt").exists()
+            if os.environ.get("MYMEDIA_TEST_BROWSER"):
+                with sync_playwright() as pw:
+                    browser = pw.chromium.launch(channel="chrome", headless=True)
+                    page = browser.new_page(viewport={"width": 390, "height": 844})
+                    page.set_default_timeout(8000)
+                    page.goto(api.base + "/catalog?library=" + lib)
+                    page.locator('[data-item-id="' + items()["Auto"]["id"] + '"] .itemName').click()
+                    panel = page.get_by_role("dialog")
+                    panel.get_by_text("自动识别到中文硬字幕", exact=False).wait_for()
+                    assert panel.locator(".captionEvidence span").all_text_contents() == ["00:02", "00:04", "00:06"]
+                    if shot := os.getenv("MYMEDIA_REVIEW_SCREENSHOT"):
+                        page.screenshot(path=shot, animations="disabled")
+                    browser.close()
+            # Both corrections must survive a restart. Force a legacy job on
+            # the manually marked item so the precedence guard is exercised.
+            for name, action in [("Auto", "captionMissing"), ("Unknown", "captionReset")]:
+                item = items()[name]
+                api("ChangeItems", dict(libraryId=lib, ids=[item["id"]], revisions=[item["revision"]], action=action))
+            db.execute("UPDATE mymedia.subtitle_job SET review_version=0 WHERE item_id=%s", (items()["Auto"]["id"],))
+            recorded = db.execute("SELECT item_id,updated FROM mymedia.subtitle_job WHERE review ORDER BY item_id").fetchall()
+    if not image:
+        with server(root, 1, MYMEDIA_AUTO_CAPTION_REVIEW="1", **env) as api:
+            time.sleep(4)
+            assert items()["Auto"]["chineseSubtitles"] == "missing"
+            assert items()["Unknown"]["chineseSubtitles"] == "unknown"
+            assert db.execute("SELECT item_id,updated FROM mymedia.subtitle_job WHERE review ORDER BY item_id").fetchall() == recorded
     fixture.shutdown()
     print("Subtitle jobs OK")

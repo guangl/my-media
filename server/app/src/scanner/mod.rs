@@ -68,8 +68,6 @@ struct Known {
     #[diesel(sql_type=Bool)]
     missing: bool,
     #[diesel(sql_type=Bool)]
-    held: bool,
-    #[diesel(sql_type=Bool)]
     retry_probe: bool,
 }
 
@@ -268,52 +266,59 @@ async fn flush(
     Ok(())
 }
 
-fn check_missing(
-    root: &Path,
-    known: HashMap<String, Known>,
-    total: usize,
-) -> Result<(Vec<String>, bool)> {
-    let mut missing = vec![];
-    let mut hold = false;
+#[derive(Default)]
+struct Missing {
+    absent: Vec<String>,
+    protected: Vec<String>,
+}
+
+fn check_missing(root: &Path, known: HashMap<String, Known>, total: usize) -> Result<Missing> {
+    let mut missing = Missing::default();
     for (path, k) in known {
-        if k.held {
-            hold = true
-        }
+        // Recheck every path, including previously held records. A rule
+        // exclusion must not put unrelated, genuinely absent files on hold.
         if checked_exists(root, Path::new(&path), &k.fingerprint)? {
-            // Existing files filtered by a changed rule are hidden, never unlinked.
-            if !k.missing {
-                hold = true
-            }
+            missing.protected.push(k.id);
+        } else {
+            missing.absent.push(k.id);
         }
-        missing.push(k.id);
     }
-    hold |= !missing.is_empty() && missing.len() * 2 >= total;
-    Ok((missing, hold))
+    // A detached or unexpectedly empty root must not clear the library.
+    if missing.absent.len() * 2 >= total {
+        missing.protected.append(&mut missing.absent);
+    }
+    Ok(missing)
 }
 
 async fn reconcile(
     pool: &db::Db,
     l: &Lease,
     cfg: &Config,
-    missing: Vec<String>,
-    held: bool,
+    missing: Missing,
     again: bool,
 ) -> Result<()> {
-    let mass = held || missing.len() >= 5;
+    // Manual scans have already verified absence on the original device.
+    // Watch events still need a grace period for moves and partial copies.
     sql_query("WITH valid AS (
-        SELECT s.library_id FROM mymedia.scan s JOIN mymedia.library l ON l.id=s.library_id
+        SELECT s.library_id,s.trigger_kind='manual' AS manual FROM mymedia.scan s JOIN mymedia.library l ON l.id=s.library_id
         WHERE s.id=$1::uuid AND s.lease=$2::uuid AND s.status='running' AND s.expires>now() AND l.rules_version=$3 FOR UPDATE OF s
+    ), candidates AS (
+        SELECT unnest($4::text[])::uuid AS id,false AS protect
+        UNION ALL SELECT unnest($5::text[])::uuid,true
     ), gone AS (
-        UPDATE mymedia.catalog c SET missing_since=COALESCE(missing_since,now()),held=$5,
-          removed=NOT $5 AND missing_since IS NOT NULL AND missing_since<now()-interval '30 seconds',claim=NULL,revision=revision+1
-        WHERE library_id IN (SELECT library_id FROM valid) AND id::text=ANY($4) AND NOT removed
-          AND (missing_since IS NULL OR held<>$5 OR (NOT held AND missing_since<now()-interval '30 seconds'))
-        RETURNING removed
+        UPDATE mymedia.catalog c SET missing_since=COALESCE(c.missing_since,now()),held=x.protect,
+          removed=NOT x.protect AND (v.manual OR coalesce(c.missing_since<now()-interval '30 seconds',false)),
+          claim=NULL,revision=c.revision+1
+        FROM valid v,candidates x
+        WHERE c.library_id=v.library_id AND c.id=x.id AND NOT c.removed
+          AND (c.missing_since IS NULL OR c.held<>x.protect OR
+               (NOT x.protect AND (v.manual OR c.missing_since<now()-interval '30 seconds')))
+        RETURNING c.removed,c.held
     )
     UPDATE mymedia.library SET dirty_at=LEAST(dirty_at,now()+CASE WHEN $6 THEN interval '5 seconds' ELSE interval '35 seconds' END)
-    WHERE id IN(SELECT library_id FROM valid) AND ($6 OR (NOT $5 AND EXISTS(SELECT FROM gone WHERE NOT removed)))")
+    WHERE id IN(SELECT library_id FROM valid) AND ($6 OR EXISTS(SELECT FROM gone WHERE NOT removed AND NOT held))")
         .bind::<Text,_>(&l.id).bind::<Text,_>(&l.token).bind::<BigInt,_>(cfg.rules_version)
-        .bind::<Array<Text>,_>(missing).bind::<Bool,_>(mass).bind::<Bool,_>(again)
+        .bind::<Array<Text>,_>(missing.absent).bind::<Array<Text>,_>(missing.protected).bind::<Bool,_>(again)
         .execute(&mut db::connection(pool).await?).await.map_err(offline)?;
     Ok(())
 }
@@ -327,7 +332,7 @@ pub async fn scan(
     let cfg = config(pool, &l.library).await?;
     let r = settings(&cfg, &l.library)?;
     let w = walk(&root, &cfg.kind, &r, tx.clone()).await?;
-    let mut known=sql_query("SELECT id::text,path,fingerprint,missing_since IS NOT NULL AS missing,held,(problem=$3 OR media_info IS NULL OR
+    let mut known=sql_query("SELECT id::text,path,fingerprint,missing_since IS NOT NULL AS missing,(problem=$3 OR media_info IS NULL OR
           (problem='' AND media_info->'tracks' @? '$[*] ? (@.kind == \"audio\" && !exists(@.profile) && (@.codec == \"eac3\" || @.codec == \"truehd\" || @.title like_regex \"atmos\" flag \"i\"))') IS TRUE) AS retry_probe FROM mymedia.catalog WHERE library_id=$1::uuid AND root=$2 AND (NOT removed OR EXISTS(SELECT FROM mymedia.hidden_work h WHERE h.identity=mymedia.work_key(catalog.library_id,series,year,id)))")
         .bind::<Text,_>(&l.library).bind::<Text,_>(&root).bind::<Text,_>(probe::TRANSIENT).load::<Known>(&mut db::connection(pool).await?).await.map_err(offline)?
         .into_iter().map(|k|(k.path.clone(),k)).collect::<HashMap<_,_>>();
@@ -470,7 +475,7 @@ pub async fn scan(
         return Err(invalid("目录已离线"));
     }
     let scan_root = root.clone();
-    let (missing, hold) =
+    let missing =
         tokio::task::spawn_blocking(move || check_missing(Path::new(&scan_root), known, total))
             .await
             .map_err(offline)??;
@@ -487,6 +492,6 @@ pub async fn scan(
           .bind::<Text,_>(&root).bind::<Text,_>(json!(w.captions).to_string()).bind::<BigInt,_>(cfg.rules_version)
           .execute(&mut db::connection(pool).await?).await.map_err(offline)?;
     }
-    reconcile(pool, &l, &cfg, missing, hold, again).await?;
+    reconcile(pool, &l, &cfg, missing, again).await?;
     Ok(count)
 }

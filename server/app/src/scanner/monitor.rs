@@ -4,10 +4,17 @@ use diesel::{QueryableByName, sql_query};
 use diesel_async::RunQueryDsl;
 use notify::{RecursiveMode, Watcher};
 use std::collections::HashSet;
+use std::io::ErrorKind;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::time::Duration;
+
+// Recursive watch registration can report unreadable children at every startup.
+// This is not an event queue overflow. Real changes and periodic scans still run.
+pub(super) fn permission_failure(error: &notify::Error) -> bool {
+    matches!(&error.kind, notify::ErrorKind::Io(e) if e.kind() == ErrorKind::PermissionDenied)
+}
 
 pub async fn monitor(system: Arc<System>) {
     let (tx, mut rx) = tokio::sync::mpsc::channel::<PathBuf>(4096);
@@ -23,6 +30,9 @@ pub async fn monitor(system: Arc<System>) {
                         }
                     }
                 }
+            }
+            Err(error) if permission_failure(&error) => {
+                tracing::warn!("媒体子目录无读取权限，部分文件变化无法监听");
             }
             _ => flag.store(true, Relaxed),
         })

@@ -133,6 +133,7 @@ impl Source {
         existing: &str,
         title: &str,
         year: &str,
+        anime: bool,
     ) -> Result<Option<String>> {
         if !existing.is_empty() {
             return Ok(Some(existing.to_owned()));
@@ -140,7 +141,7 @@ impl Source {
         if self.name == "wikidata" {
             return Ok(None);
         }
-        let hits = self.candidates(title, year).await?;
+        let hits = self.candidates(title, year, anime).await?;
         Ok(unique_match(&hits, title, year))
     }
 

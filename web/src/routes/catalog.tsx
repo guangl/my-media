@@ -3,23 +3,45 @@ import { Catalog } from "../features/catalog/Catalog";
 
 export const Route = createFileRoute("/catalog")({
   component: CatalogRoute,
-  validateSearch: (v: Record<string, unknown>): { library?: string; item?: string } =>
+  validateSearch: (
+    v: Record<string, unknown>,
+  ): {
+    library?: string;
+    files?: string | undefined;
+    work?: string | undefined;
+    season?: string | undefined;
+    item?: string | undefined;
+  } =>
     typeof v.library === "string"
       ? {
+          files: String(v.files) === "1" ? "1" : undefined,
           library: v.library,
+          work:
+            typeof v.work === "string" && v.work.startsWith(v.library + "/") ? v.work : undefined,
+          season: /^\d{1,5}$/.test(String(v.season)) ? String(v.season) : undefined,
           item: typeof v.item === "string" && /^[a-f0-9-]{36}$/i.test(v.item) ? v.item : undefined,
         }
-      : {},
+      : { files: String(v.files) === "1" ? "1" : undefined },
 });
 
 function CatalogRoute() {
-  const { library: lib, item } = Route.useSearch();
+  const { library: lib, files, item, work, season } = Route.useSearch();
   const navigate = Route.useNavigate();
   return (
     <Catalog
+      files={!!files}
       item={item}
+      work={work}
+      season={season ?? ""}
+      position={(library, work, season, item) =>
+        void navigate({
+          replace: true,
+          resetScroll: false,
+          search: { library, files, work, season: season || undefined, item },
+        })
+      }
       lib={lib}
-      onLibraryChange={(library) => void navigate({ search: { library } })}
+      onLibraryChange={(library) => void navigate({ search: { library, files } })}
     />
   );
 }

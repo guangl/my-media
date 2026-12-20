@@ -271,6 +271,29 @@ enum Change {
     },
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Defaults {
+    opening: String,
+    ending: String,
+}
+
+pub(crate) async fn defaults(c: &mut db::Conn, update: Option<Defaults>) -> Result<Value> {
+    let row = if let Some(policy) = update {
+        if !mode(&policy.opening) || !mode(&policy.ending) {
+            return Err(invalid("无效的跳过模式"));
+        }
+        sql_query("UPDATE mymedia.settings SET opening=$1, ending=$2 WHERE singleton
+            RETURNING json_build_object('opening',opening,'ending',ending)::text data")
+            .bind::<Text,_>(policy.opening).bind::<Text,_>(policy.ending)
+            .get_result::<Data>(c).await
+    } else {
+        sql_query("SELECT json_build_object('opening',opening,'ending',ending)::text data FROM mymedia.settings WHERE singleton")
+            .get_result::<Data>(c).await
+    }.map_err(offline)?;
+    serde_json::from_str(&row.data).map_err(offline)
+}
+
 fn mode(s: &str) -> bool {
     matches!(s, "off" | "manual" | "auto" | "first")
 }

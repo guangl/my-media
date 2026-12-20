@@ -204,6 +204,17 @@ def compare(api, db, media, reports):
             after["resident_bytes"],
             after["peak_resident_bytes"],
         )
+    # Legacy scans held every batch of five missing files indefinitely.
+    db.execute("""INSERT INTO mymedia.catalog
+                  (library_id,root,path,fingerprint,series,season,episode,year,technical,problem,provider,missing_since,held)
+                  SELECT library_id,root,root||'/Extras/'||n||'.mp4',fingerprint,
+                         series,season,episode,year,technical,problem,provider,now(),true
+                  FROM (SELECT * FROM mymedia.catalog WHERE library_id=%s LIMIT 1) c,
+                       generate_series(1,5) n""", (library,))
+    task = api("ManageTask", {"id": library, "action": "scan"})["id"]
+    wait_for(api, "completed", task)
+    assert len(api("Catalog", {"libraryId": library})["items"]) == 6
+    assert db.execute("SELECT count(*) FROM mymedia.catalog WHERE library_id=%s AND removed AND NOT held", (library,)).fetchone() == (5,)
     # More than one grace period must not confirm a mass disappearance.
     for movie in movies[1:]:
         movie.unlink()

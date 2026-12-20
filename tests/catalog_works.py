@@ -37,7 +37,7 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
             series=CASE WHEN season='2' THEN 'Translated' ELSE series END,
             provider='tvmaze',external_id='42' WHERE series='系列1'""")
         guide = [dict(season=season, episode=episode, air="2020-01-01")
-                 for season, episode in [(1, 2), (1, 10), (2, 2), (2, 3)]]
+                 for season, episode in [(0, 8), (1, 2), (1, 10), (2, 2), (2, 3)]]
         db.execute("INSERT INTO mymedia.guide(provider,external_id,language,mapping,entries) VALUES('tvmaze','42','zh-CN','',%s)", (json.dumps(guide),))
         with urlopen(api.base + "/manage/episodes/" + lib) as response:
             inventory = json.load(response)
@@ -52,6 +52,11 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
         assert len(first["items"]) == 50 and len(second["items"]) == 15
         assert len({w["workKey"] for w in first["items"]+second["items"]}) == 65
         work = next(w for w in first["items"] if w["workKey"].endswith("/tmdb-123"))
+        filters = api.base + "/manage/catalog-filters/" + lib
+        with urlopen(filters) as response:
+            assert {pair["state"] for pair in json.load(response)} == {"review", "ready"}
+        with urlopen(filters + "?" + urlencode(dict(work=work["workKey"],season="1"))) as response:
+            assert json.load(response) == [{"state":"ready","caption":"unknown"}]
         scope = urlencode(dict(work=work["workKey"],season="1"))
         with urlopen(api.base + "/manage/subtitles/" + lib + "?" + scope) as response:
             assert len(json.load(response)["jobs"]) == 3
@@ -69,6 +74,16 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
             page.wait_for_url("**/catalog?library=" + lib)
             cards = page.locator(".workCard")
             cards.first.wait_for()
+            assert not page.get_by_role("combobox",name="处理状态").count()
+            scope = page.get_by_role("combobox",name="作品范围")
+            scope.click()
+            page.get_by_role("option",name="缺集",exact=True).click()
+            page.get_by_text("缺 S02E03", exact=True).wait_for()
+            assert cards.count() == 1
+            scope.click()
+            page.get_by_role("option",name="全部作品").click()
+            cards.nth(49).wait_for()
+            assert not page.get_by_role("combobox",name="中文字幕",exact=True).count()
             cards.nth(49).scroll_into_view_if_needed()
             cards.nth(64).wait_for()
             assert cards.first.locator("img").get_attribute("src") == "/art/anime.svg"
@@ -76,9 +91,13 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
                 const {width, height} = img.getBoundingClientRect();
                 return getComputedStyle(img).objectFit === 'contain' && Math.abs(height - width * 1.5) < 1;
             }""")
-            cards.first.click()
+            with page.expect_response("**/manage/catalog-filters/**") as option_response:
+                cards.first.click()
+            option_response.value.finished()
             row = page.locator("[data-item-id]").first
             row.wait_for()
+            assert not page.get_by_role("combobox", name="处理状态").count()
+            assert not page.get_by_role("combobox", name="中文字幕",exact=True).count()
             for n in (0,1):
                 card = page.locator("[data-item-id]").nth(n)
                 assert card.locator("img").get_attribute("src") == "/images/posters/" + card.get_attribute("data-item-id")
@@ -96,21 +115,54 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
                 return true;
             }""")
             y = row.bounding_box()["y"]
+            db.execute("""UPDATE mymedia.subtitle_job SET version='fixture', review=true,
+                       detail='疑似汉字，需人工核查硬字幕 · 601.7 秒、802.3 秒' WHERE item_id=%s""",
+                       (row.get_attribute("data-item-id"),))
+            row.locator(".itemName").click()
+            detail = page.get_by_role("dialog")
+            assert not page.get_by_role("button",name="文件",exact=True).count()
+            detail.get_by_text("10:02", exact=True).wait_for()
+            detail.get_by_text("13:22", exact=True).wait_for()
+            assert not detail.get_by_text("本季重刮").is_visible()
+            detail.get_by_role("tab", name="文件").click()
+            detail.get_by_text(row.locator("p[title]").get_attribute("title"),exact=True).wait_for()
+            page.wait_for_url("**item=*")
+            page.reload()
+            detail.get_by_role("tab",name="概览").wait_for()
+            # Concurrent metadata writes may advance the revision between reading and submitting.
+            submissions=[]
+            def race(route):
+                submissions.append(route.request.url)
+                if len(submissions)==1:
+                    db.execute("UPDATE mymedia.catalog SET revision=revision+1 WHERE id=%s",(episode_id,))
+                route.continue_()
+            episode_id=row.get_attribute("data-item-id")
+            page.route("**/ChangeItems",race)
+            with page.expect_response(lambda r:r.url.endswith("/ChangeItems") and r.ok):
+                detail.get_by_role("button",name="刷新本集资料").click()
+            assert len(submissions)==2
+            db.execute("""UPDATE mymedia.catalog SET revision=revision+1,refresh_at=NULL,
+                 fields=fields||'{"episodeTitle":"最新分集标题"}'::jsonb WHERE id=%s""",(episode_id,))
+            detail.get_by_text("最新分集标题",exact=False).first.wait_for(timeout=10000)
+            page.mouse.click(10,10)
+            detail.wait_for(state="detached")
+            page.get_by_role("button",name="返回作品").wait_for()
+            assert "work=" in page.url and "item=" not in page.url
+            for index in (1, 0):
+                page.locator("[data-item-id]").nth(index).locator(".itemName").click()
+                detail.get_by_role("tab", name="概览").wait_for()
+                assert detail.get_by_role("tab").all_text_contents() == ["概览", "匹配", "资料", "文件"]
+                assert detail.locator('[role="tabpanel"]').count() == 4
+                assert detail.evaluate("el => Math.abs(el.getBoundingClientRect().left + el.offsetWidth/2 - innerWidth/2) < 12")
+                page.keyboard.press("Escape")
+                page.wait_for_timeout(300)
+                assert detail.is_visible()
+                detail.get_by_role("button",name="关闭").click()
+                detail.wait_for(state="detached")
             row.get_by_role("checkbox").check()
             assert row.bounding_box()["y"] == y
             assert not page.get_by_text("管理版本").count()
-            page.get_by_role("button", name="缺集", exact=True).click()
-            page.locator(".inventoryPage").wait_for()
-            assert not page.get_by_text("分集表读取失败。").count()
-            entry = page.locator(".episodeEntry").first
-            entry.wait_for(state="attached")
-            entry.locator("xpath=ancestor::details").evaluate_all("(nodes)=>nodes.forEach(d=>d.open=true)")
-            entry.get_by_role("button").click()
-            entry.get_by_text("请填写集号",exact=True).wait_for(timeout=3000)
-            episode = entry.get_by_label("集号",exact=False)
-            assert episode.get_attribute("aria-invalid")=="true"
-            episode.fill("4")
-            assert entry.locator(".fieldFeedback").count()==0
+            assert not page.get_by_role("button", name="缺集", exact=True).count()
             page.goto(api.base+"/tasks")
             page.locator(".jobGroup.done > summary").filter(has_text="260").click()
             page.locator(".jobGroup.done .jobEntry").nth(99).scroll_into_view_if_needed()

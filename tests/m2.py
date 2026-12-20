@@ -57,7 +57,7 @@ class Provider(BaseHTTPRequestHandler):
         elif path.path == "/bangumi/search/subjects":
             body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             assert body["keyword"] == "Show"
-            data = {"data": [{"id": 42, "name": "Show", "name_cn": "剧集"}]}
+            data = {"data": [{"id": 42, "type": 2, "name": "Show", "name_cn": "剧集"}]}
         elif path.path == "/bangumi/subjects/42":
             data = {"name": "Show", "name_cn": "剧集", "tags": [{"name": "科幻"}]}
         elif path.path == "/bangumi/subjects/42/subjects":
@@ -334,7 +334,7 @@ with (
         assert probes(api) == 1
         endpoint = api.base + "/manage/episodes/" + lib
         summary = json.load(urlopen(api.base + "/manage/summary"))
-        assert summary["runtime"]["schema"] == 7 and summary["upgrades"][0]["target"] == 7
+        assert summary["runtime"]["schema"] == 9 and summary["upgrades"][0]["target"] == 9
         assert summary["libraries"][0]["episodes"] == 1 and summary["libraries"][0]["bytes"] > 0
 
         def report():
@@ -345,9 +345,9 @@ with (
             req = Request(endpoint, data=json.dumps(value).encode(), headers={"Content-Type":"application/json"})
             assert urlopen(req).status == 204
 
-        assert report()["missing"] == 4 and report()["present"] == 1, report()
+        assert report()["missing"] == 3 and report()["present"] == 1, report()
         assert report()["upcoming"] == "2099-05-01"
-        assert report()["seasons"][2]["unknown"] == 1
+        assert report()["seasons"][1]["unknown"] == 1
         assert api("Catalog",dict(libraryId=lib,criteria=[dict(key="gaps",value="yes")]))["items"][0]["id"] == row["id"]
         correct(0, 0, "ignore")
         assert report()["missing"] == 3
@@ -359,7 +359,7 @@ with (
         assert report()["missing"] == 0
         for season, episode in [(-1,0), (0,0), (2,1), (2,6)]:
             correct(season,episode,"reset")
-        assert report()["missing"] == 4
+        assert report()["missing"] == 3
         previous = len(calls)
         start = time.perf_counter()
         scan()
@@ -485,22 +485,14 @@ with (
                 errors = []
                 page.on("pageerror", lambda e: errors.append(str(e)))
                 page.goto(api.base + "/catalog")
-                page.get_by_role("button", name="缺集", exact=True).click()
-                choose(page.get_by_role("combobox", name="缺失类型"), "all")
-                page.locator("summary").filter(has_text="分季明细与修正").first.click()
-                page.locator("summary").filter(has_text="特别篇").first.wait_for()
-                page.get_by_role("button",name="忽略作品").first.click()
-                page.get_by_role("button",name="恢复核对").first.click()
-                page.get_by_role("button",name="忽略作品").first.wait_for()
-                with page.expect_download() as exported:
-                    page.get_by_role("button",name="导出缺集清单").click()
-                assert json.loads(exported.value.path().read_text())
-                page.get_by_role("button", name="文件", exact=True).click()
+                page.get_by_role("combobox", name="作品范围").wait_for()
+                assert not page.get_by_role("button", name="缺集", exact=True).count()
+                page.goto(api.base+"/catalog?files=1")
                 page.get_by_role("button", name="锁定标题").click()
-                page.get_by_text("编辑资料与锁定字段").wait_for()
+                page.get_by_role("tab", name="概览").wait_for()
                 if dest := os.getenv("MYMEDIA_SCREENSHOT_DIR"):
                     page.screenshot(path=Path(dest) / "catalog.png", full_page=True)
-                page.get_by_text("搜索候选与纠正匹配").click()
+                page.get_by_role("tab", name="匹配").click()
                 source = page.get_by_role("combobox",name="来源", exact=True)
                 choose(source, "tvmaze")
                 choose(source, "tmdb")
@@ -512,26 +504,27 @@ with (
                 page.get_by_role("button", name="搜索候选").click()
                 page.get_by_text("使用此匹配").first.wait_for()
                 page.get_by_label("直接指定来源 ID").fill("22")
-                page.keyboard.press("Escape")
+                page.get_by_role("dialog").get_by_role("button", name="关闭").click()
                 page.get_by_role("button", name="列表显示").click()
                 page.get_by_label("选择 锁定标题").uncheck()
                 page.get_by_role("button", name="选择已加载").click()
-                page.get_by_role("button", name="编辑所选").click()
-                page.get_by_text("编辑资料与锁定字段").click()
+                assert not page.get_by_role("button", name="编辑所选").count()
+                page.locator("[data-item-id] .itemName").first.click()
+                page.get_by_role("tab", name="资料").click()
                 page.set_viewport_size({"width": 375, "height": 840})
                 assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
                 page.get_by_label("显示名称", exact=True).fill("更改草稿")
-                page.keyboard.press("Escape")
+                page.get_by_role("dialog").get_by_role("button", name="关闭").click()
                 page.get_by_text("实时监听与扫描规则").click()
                 page.get_by_role("button", name="预览规则").click()
                 page.get_by_text("纳入 1 · 排除", exact=False).wait_for()
                 page.get_by_role("button", name="下一页", exact=True).first.click()
                 page.get_by_role("button", name="网格显示").click()
-                choose(page.get_by_role("combobox", name="处理状态"), "ready")
+                assert not page.get_by_role("combobox", name="处理状态").count()
                 page.get_by_label("查找").fill("锁定标题")
                 page.get_by_role("button", name="查询", exact=True).click()
                 page.get_by_role("button", name="锁定标题").click()
-                page.get_by_text("编辑资料与锁定字段").click()
+                page.get_by_role("tab", name="资料").click()
                 page.get_by_label("别名", exact=True).fill("测试别名")
                 page.get_by_role("button", name="保存修改").click()
                 page.get_by_text("已更新 1 条记录。").wait_for()
@@ -792,7 +785,7 @@ with (
         db.execute("UPDATE mymedia.work_limit SET retries=0 WHERE kind='metadata'")
         unavailable.set()
         change(recovered, "refresh")
-        until(lambda: target_row().get("reason") == "采集失败，请手动重试")
+        until(lambda: target_row().get("reason") == "采集失败")
         failed = target_row()
         assert failed["playable"] and failed["fields"] == recovered["fields"]
         assert retry_state() == ("failed", 1, False)

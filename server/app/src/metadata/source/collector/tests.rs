@@ -103,7 +103,7 @@ async fn collects_only_verified_missing_fields_and_rejects_duplicate_numbers() {
         kind: "tv".into(),
     };
     let app = Router::new()
-        .route("/search/subjects",post(||async {Json(json!({"data":[{"name":"Show","id":42}]}))}))
+        .route("/search/subjects",post(||async {Json(json!({"data":[{"name":"Show","id":42,"type":6},{"name":"Anime","id":43,"type":2}]}))}))
         .route("/subjects/42",get(||async {Json(json!({"id":42,"summary":"简介","rating":{"score":8},"tags":[{"name":"科幻"}]}))}))
         .route("/episodes",get(||async {Json(json!({"data":[
             {"subject_id":42,"type":0,"ep":3,"airdate":"2026-01-01","name_cn":"重逢","desc":"第三集剧情"},
@@ -113,12 +113,20 @@ async fn collects_only_verified_missing_fields_and_rejects_duplicate_numbers() {
         ]}))}));
     let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
     assert_eq!(
-        src.resolve("12", "Show", "").await.unwrap().as_deref(),
+        src.resolve("12", "Show", "", false)
+            .await
+            .unwrap()
+            .as_deref(),
         Some("12")
     );
     assert_eq!(
-        src.resolve("", "Show", "").await.unwrap().as_deref(),
+        src.resolve("", "Show", "", false).await.unwrap().as_deref(),
         Some("42")
+    );
+    assert_eq!(src.resolve("", "Show", "", true).await.unwrap(), None);
+    assert_eq!(
+        src.resolve("", "Anime", "", true).await.unwrap().as_deref(),
+        Some("43")
     );
     let mut fields = json!({"title":"主来源","episodeAirDate":"2026-01-01"});
     src.supplement("42", "2", "3", &mut fields).await.unwrap();
@@ -138,7 +146,7 @@ async fn collects_only_verified_missing_fields_and_rejects_duplicate_numbers() {
     assert_eq!(english["bangumiScore"], 8);
     assert!(english.get("summary").is_none());
     src.name = "wikidata".into();
-    assert!(src.resolve("", "Show", "").await.unwrap().is_none());
+    assert!(src.resolve("", "Show", "", false).await.unwrap().is_none());
     assert!(src.supplement("42", "2", "3", &mut english).await.is_err());
     server.abort();
 }

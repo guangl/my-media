@@ -16,6 +16,7 @@ mod jobs;
 mod library;
 mod metadata;
 mod metrics;
+mod notifications;
 mod playback;
 mod poster;
 mod rpc;

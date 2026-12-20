@@ -180,6 +180,8 @@ function Service({
   row?: ServiceConfig;
   refresh: () => void;
 }) {
+  const tmdb = provider === "tmdb";
+  const managedKey = tmdb && row?.endpoint === "";
   const [endpoint, setEndpoint] = useState(row?.endpoint ?? "");
   const [username, setUser] = useState(row?.username ?? "");
   const [secret, setSecret] = useState("");
@@ -198,7 +200,7 @@ function Service({
         secret,
       });
       if (action !== "test") {
-        setSecret("");
+        if (!tmdb || action === "remove") setSecret("");
         if (action === "remove") {
           setEndpoint("");
           setUser("");
@@ -232,31 +234,46 @@ function Service({
             onChange={(e) => setUser(e.target.value)}
           />
         )}
-        <PasswordInput
-          label={
-            provider === "qbittorrent"
-              ? "密码"
-              : provider === "redis"
-                ? "Redis 密码（可选）"
-                : "访问令牌或 API Key"
-          }
-          autoComplete="new-password"
-          value={secret}
-          onChange={(e) => setSecret(e.target.value)}
-          description={
-            row?.hasSecret
-              ? "地址和用户名不变时，留空沿用已保存的凭据"
-              : "凭据保存在服务端，建议使用专用密钥。"
-          }
-        />
+        {managedKey ? (
+          <p>由 Docker Compose 环境变量 MYMEDIA_TMDB_API_KEY 管理</p>
+        ) : tmdb ? (
+          <TextInput
+            label="访问令牌或 API Key"
+            autoComplete="off"
+            placeholder={row?.hasSecret ? "已保存，留空沿用当前密钥" : "输入 TMDB 密钥"}
+            value={secret}
+            onChange={(e) => setSecret(e.target.value)}
+            description="也可通过 MYMEDIA_TMDB_API_KEY 配置"
+          />
+        ) : (
+          <PasswordInput
+            label={
+              provider === "qbittorrent"
+                ? "密码"
+                : provider === "redis"
+                  ? "Redis 密码（可选）"
+                  : "访问令牌或 API Key"
+            }
+            autoComplete="new-password"
+            value={secret}
+            onChange={(e) => setSecret(e.target.value)}
+            description={
+              row?.hasSecret
+                ? "地址和用户名不变时，留空沿用已保存的凭据"
+                : "凭据保存在服务端，建议使用专用密钥。"
+            }
+          />
+        )}
         <Group>
-          <Button color="cyan" onClick={() => submit("verify_save")}>
-            验证并保存
-          </Button>
+          {!managedKey && (
+            <Button color="cyan" onClick={() => submit("verify_save")}>
+              验证并保存
+            </Button>
+          )}
           <Button variant="light" onClick={() => submit("test")}>
             测试接口
           </Button>
-          {row && (
+          {row && !managedKey && (
             <Button color="red" variant="subtle" onClick={() => submit("remove")}>
               移除配置
             </Button>

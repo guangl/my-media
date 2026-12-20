@@ -256,6 +256,9 @@ pub(crate) async fn compute(
     let mut gaps = 0;
     for (key, (_, ep)) in plan {
         let (name, s, e) = &key;
+        if *s == 0 {
+            continue;
+        }
         let action = actions.get(&key).cloned();
         let muted = actions.contains_key(&(name.clone(), -1, 0));
         let ignored = actions.contains_key(&(name.clone(), *s, 0));

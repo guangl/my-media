@@ -1,7 +1,7 @@
 import { memo } from "react";
 import { Link } from "@tanstack/react-router";
 import type { Task } from "../../gen/mymedia/v1/system_pb";
-import { labels } from "./taskLabels";
+import { labels, triggers } from "./taskLabels";
 
 export const StackDetail = memo(function StackDetail({ task }: { task?: Task }) {
   return task ? (
@@ -11,19 +11,7 @@ export const StackDetail = memo(function StackDetail({ task }: { task?: Task }) 
       </h2>
       <p>已统计 {task.files} 个视频文件</p>
       <p>
-        目录 {task.completedRoots} / {task.totalRoots} · 优先级 {task.priority} ·{" "}
-        {
-          (
-            {
-              initial: "首次扫描",
-              manual: "手动",
-              recovery: "目录恢复",
-              cron: "定时",
-              event: "文件变化",
-              reconcile: "周期核对",
-            } as Record<string, string>
-          )[task.trigger]
-        }
+        目录 {task.completedRoots} / {task.totalRoots} · {triggers[task.trigger] ?? task.trigger}
       </p>
       {task.status === "running" && (
         <p>
@@ -37,7 +25,12 @@ export const StackDetail = memo(function StackDetail({ task }: { task?: Task }) 
         </Link>
       )}
       {task.retryAt && <p>最早重试时间 · {new Date(task.retryAt).toLocaleString("zh-CN")}</p>}
-      <p>{task.updated}</p>
+      <p>
+        更新于{" "}
+        {new Date(task.updated.replace(" ", "T").replace(/([+-]\d{2})$/, "$1:00")).toLocaleString(
+          "zh-CN",
+        )}
+      </p>
       <p className="warn">{task.reason}</p>
     </>
   ) : (

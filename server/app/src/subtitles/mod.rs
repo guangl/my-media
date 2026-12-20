@@ -74,10 +74,10 @@ pub(crate) async fn queue(
         .map_err(offline)?;
     if count == 0 {
         if request.review {
-            return Err(invalid("没有符合条件的待核实影片，或任务已在排队"));
+            return Err(invalid("没有需要检测的影片，或任务已在排队"));
         }
         return Err(invalid(
-            "没有可补全的文件。请先核实画面并确认缺中文，检查版本是否变化或已在排队",
+            "没有可补全的文件。未检测到适合补全的文件，或任务已在排队",
         ));
     }
     Ok(json!({"queued":count}))
@@ -99,6 +99,7 @@ pub(crate) async fn list(
     }
     let row=sql_query("SELECT coalesce(json_agg(r),'[]')::text data FROM (
         SELECT f.id,f.revision::text revision,f.path,j.review,j.status,j.stage,j.detail,j.attempt,j.updated,
+        coalesce(f.media_info->>'captionReview'='autoHard',false) AS automatic,
         f.fingerprint<>j.version AS stale FROM mymedia.subtitle_job j JOIN mymedia.catalog f ON j.item_id=f.id
         WHERE f.library_id=$1::uuid AND NOT f.removed AND ($2='' OR f.id=nullif($2,'')::uuid)
         AND ($3='' OR EXISTS(SELECT FROM mymedia.catalog_card x WHERE x.id=f.id AND x.identity=$3 AND ($4='' OR x.season=$4)))
@@ -131,12 +132,22 @@ impl Task {
             && scanner::same(&self.path, &self.version)
     }
     async fn stage(&self, pool: &db::Db, stage: &str) -> Work<()> {
+        // Only retry checkout, never replay a subtitle operation or an uncertain write.
+        let mut conn = match db::connection(pool).await {
+            Ok(conn) => conn,
+            Err(_) => {
+                sleep(Duration::from_millis(250)).await;
+                db::connection(pool)
+                    .await
+                    .map_err(|_| "未能获取数据库连接，请稍后重试")?
+            }
+        };
         let n = sql_query(
             "UPDATE mymedia.subtitle_job SET updated=now(),stage=$2 WHERE lease=$1::uuid",
         )
         .bind::<Text, _>(&self.lease)
         .bind::<Text, _>(stage)
-        .execute(&mut db::connection(pool).await.map_err(|_| "数据库暂不可用")?)
+        .execute(&mut conn)
         .await
         .map_err(|_| "更新进度失败")?;
         if n != 1 {
@@ -159,24 +170,36 @@ async fn tick(pool: &db::Db) -> Result<()> {
     let task: Task = serde_json::from_str(&row.data).map_err(offline)?;
     let work = timeout(Duration::from_secs(7200), process::run(pool, &task));
     tokio::pin!(work);
-    let (state, detail) = loop {
+    let (state, detail, hard) = loop {
         tokio::select! {
             result=&mut work=>break match result {
-                Ok(Ok(message))=>("done",message),
-                Ok(Err(message))=>("failed",message.to_owned()),
-                _=>("failed","处理超时".into()),
+                Ok(Ok((message, hard)))=>("done",message,hard),
+                Ok(Err(message))=>("failed",message.to_owned(),false),
+                _=>("failed","处理超时".into(),false),
             },
             _=sleep(Duration::from_secs(3))=>{
                 match background::heartbeat(pool,"subtitle",&task.lease,0.).await? {
                     None=>return Ok(()),
-                    Some(false)=>break ("queued","等待媒体目录在线且有空闲资源".into()),
+                    Some(false)=>break ("queued","等待媒体目录在线且有空闲资源".into(),false),
                     Some(true)=>{}
                 }
             }
         }
     };
-    sql_query("UPDATE mymedia.subtitle_job SET status=$2,detail=$3,updated=now(),lease=NULL WHERE lease=$1::uuid")
-        .bind::<Text,_>(&task.lease).bind::<Text,_>(state).bind::<Text,_>(detail)
+    // A cancelled lease, replacement file or concurrent manual decision wins.
+    sql_query("WITH finished AS (
+        UPDATE mymedia.subtitle_job SET status=$2,detail=$3,updated=now(),lease=NULL,
+        stage=CASE WHEN review AND $2='done' THEN '' ELSE stage END,
+        review_version=CASE WHEN review AND $2 IN ('done','failed') THEN 2 ELSE review_version END
+        WHERE lease=$1::uuid AND status='running' RETURNING item_id,version,review)
+        UPDATE mymedia.catalog c SET revision=c.revision+1,
+          media_info=c.media_info||jsonb_build_object('captionReview','autoHard')
+        FROM finished j WHERE $4 AND j.review AND c.id=j.item_id AND c.fingerprint=j.version
+          AND c.path=$5 AND NOT c.removed AND NOT c.held AND c.missing_since IS NULL AND c.problem=''
+          AND c.media_info->>'captionReview' IS NULL
+          AND coalesce(c.media_info->>'chinese','')<>'yes'
+          AND coalesce(c.media_info->>'sidecar','no')<>'yes'")
+        .bind::<Text,_>(&task.lease).bind::<Text,_>(state).bind::<Text,_>(detail).bind::<Bool,_>(hard).bind::<Text,_>(&task.path)
         .execute(&mut db::connection(pool).await?).await.map_err(offline)?;
     Ok(())
 }
@@ -187,8 +210,28 @@ pub(crate) async fn worker(system: Arc<System>) {
         let system = system.clone();
         workers.spawn(async move {
             sleep(Duration::from_millis(lane * 400)).await;
+            let mut backfill = lane == 0 && setting("MYMEDIA_AUTO_CAPTION_REVIEW").as_deref() == Some("1");
             loop {
                 sleep(Duration::from_secs(3)).await;
+                if backfill
+                    && let Ok(pool) = system.ready().await
+                    && let Ok(mut conn) = db::connection(pool).await
+                {
+                    // Include old files without a job, but leave paused and cancelled jobs alone.
+                    backfill = sql_query("INSERT INTO mymedia.subtitle_job AS j(item_id,version,status,review)
+                        SELECT f.id,f.fingerprint,'queued',true FROM mymedia.review_file f
+                        LEFT JOIN mymedia.subtitle_job old ON old.item_id=f.id
+                        WHERE (old.item_id IS NULL OR (old.review AND old.status IN ('done','failed')
+                          AND old.review_version<2 AND old.version=f.fingerprint))
+                          AND f.problem='' AND f.media_info IS NOT NULL AND f.media_info->>'captionReview' IS NULL
+                          AND coalesce(f.media_info->>'chinese','')<>'yes'
+                          AND coalesce(f.media_info->>'sidecar','no')<>'yes'
+                        ORDER BY f.id ON CONFLICT(item_id) DO UPDATE SET status='queued',updated=now(),
+                          stage='',detail='',attempt=0,retry_at=NULL,review_version=2
+                        WHERE j.review AND j.status IN ('done','failed') AND j.review_version<2 AND j.version=excluded.version")
+                        .execute(&mut conn).await.is_err();
+                    if backfill { tracing::warn!("caption review backfill unavailable"); }
+                }
                 if let Ok(pool) = system.ready().await
                     && tick(pool).await.is_err()
                 {

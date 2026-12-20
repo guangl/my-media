@@ -1,19 +1,16 @@
 import { Works, More, info, seasons } from "./Works";
-import { SubtitleJobs } from "../subtitles/SubtitleJobs";
-import { Segments } from "../segments/Segments";
+import { CaptionEvidence, SubtitleJobs } from "../subtitles/SubtitleJobs";
 import { MovieSets } from "../collections/MovieSets";
 import { Duplicates } from "./Duplicates";
-import { FileActions } from "./FileActions";
-import { LibrarySettings } from "./LibrarySettings";
-import { Inventory } from "../inventory/Inventory";
-import { useQuery, useInfiniteQuery } from "@tanstack/react-query";
+
+import { useQuery, useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronDown, LayoutGrid, List, Search, RefreshCw } from "lucide-react";
-import { Drawer, Button, Group, Select, TextInput } from "@mantine/core";
+import { CopyButton, Menu, Modal, Tabs, Button, Group, Select, TextInput } from "@mantine/core";
 import { useTable, functionalUpdate, type SortingState } from "@tanstack/react-table";
-import { CatalogRows, catalogFeatures, catalogImage } from "./CatalogRows";
-import { useState, useMemo } from "react";
+import { CatalogRows, catalogFeatures, catalogImage, isPrivateMovie } from "./CatalogRows";
+import { useEffect, useState, useMemo } from "react";
 import { api } from "../../api/client";
-import { states, localOnly } from "./options";
+import { localOnly } from "./options";
 import type { CatalogItem, Library } from "../../gen/mymedia/v1/system_pb";
 import { errorText } from "./errorText";
 import { Editor } from "./Editor";
@@ -22,7 +19,21 @@ import { Rules } from "./Rules";
 const columns = [{ accessorKey: "path" }];
 const emptyPage: CatalogItem[] = [];
 
-export function LibraryView({ lib, initial }: { lib: Library; initial?: CatalogItem | undefined }) {
+export function LibraryView({
+  work,
+  season,
+  position,
+  files,
+  lib,
+  initial,
+}: {
+  work: CatalogItem | undefined;
+  season: string;
+  position: (library: string, work?: string, season?: string, item?: string) => void;
+  files: boolean;
+  lib: Library;
+  initial?: CatalogItem | undefined;
+}) {
   const [panel, showPanel] = useState("");
   function toggle(name: string) {
     return (
@@ -41,21 +52,46 @@ export function LibraryView({ lib, initial }: { lib: Library; initial?: CatalogI
   const [search, setSearch] = useState("");
   const [query, setQuery] = useState("");
   const [caption, setCaption] = useState("");
-  const [filter, setFilter] = useState("");
+  const [missingOnly, setMissingOnly] = useState(false);
   const episodic = ["anime", "series", "documentary"].includes(lib.kind);
-  const [view, setView] = useState(episodic && !initial ? "works" : "files");
-  const [work, enter] = useState<CatalogItem>();
-  const [season, setSeason] = useState("");
+  const view = episodic && !files ? "works" : "files";
+  function locate(item?: CatalogItem) {
+    if (item) client.setQueryData(["catalog-target", item.id], item);
+    position(lib.id, work?.workKey, season, item?.id);
+  }
   const grouped = view === "works" && !work;
   const [selection, setSelection] = useState<CatalogItem[]>(initial ? [initial] : []);
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
+  const client = useQueryClient();
+  const [scanId, setScanId] = useState("");
+  const scan = useQuery({
+    queryKey: ["catalogScan", lib.id, scanId],
+    enabled: !!scanId,
+    refetchInterval: 2000,
+    queryFn: async ({ signal }) =>
+      (await api.listTasks({ id: scanId }, { signal })).tasks[0] ?? null,
+  });
+  useEffect(() => {
+    if (
+      !scanId ||
+      scan.data === undefined ||
+      (scan.data && ["running", "queued", "paused"].includes(scan.data.status))
+    )
+      return;
+    setScanId("");
+    void client.invalidateQueries({ queryKey: ["catalog", lib.id] });
+    void client.invalidateQueries({ queryKey: ["catalogFilters", lib.id] });
+    if (scan.data?.status === "completed") {
+      setSelection([]);
+      setNotice("");
+    } else if (scan.data?.reason) setNotice(scan.data.reason);
+  }, [scan.data, scanId, lib.id, client]);
   const [sorting, setSorting] = useState<SortingState>([]);
   const sort = sorting.length ? (sorting[0].desc ? "path_desc" : "path_asc") : "";
-  const key = [lib.id, view, work?.workKey, season, filter, query, sort, caption];
+  const key = [lib.id, view, work?.workKey, season, grouped && missingOnly, query, sort, caption];
   const data = useInfiniteQuery({
     queryKey: ["catalog", ...key],
-    enabled: view !== "inventory",
     initialPageParam: "",
     queryFn: ({ signal, pageParam }) =>
       api.catalog(
@@ -63,11 +99,11 @@ export function LibraryView({ lib, initial }: { lib: Library; initial?: CatalogI
           libraryId: lib.id,
           after: pageParam,
           skipStats: !!work,
-          filter,
           query,
           searchGroup: grouped ? "series" : "",
           sort: grouped ? "" : sort || (work ? "episode_asc" : ""),
           criteria: [
+            ...(grouped && missingOnly ? [{ key: "gaps", value: "yes" }] : []),
             ...(caption ? [{ key: "chinese", value: caption }] : []),
             ...(work ? [{ key: "workKey", value: work.workKey }] : []),
             ...(work && season ? [{ key: "season", value: season }] : []),
@@ -78,8 +114,35 @@ export function LibraryView({ lib, initial }: { lib: Library; initial?: CatalogI
     getNextPageParam: (last, _, __, params) =>
       last.next && !params.includes(last.next) ? last.next : undefined,
     gcTime: 30000,
-    refetchInterval: (q) => (q.state.data?.pages.length === 1 ? 5000 : false),
+    refetchInterval: (q) =>
+      q.state.data?.pages.length === 1 ? (grouped && missingOnly ? 60000 : 5000) : false,
   });
+  const scope = new URLSearchParams({
+    query,
+    work: work?.workKey ?? "",
+    season: work ? season : "",
+  });
+  const options = useQuery<{ state: string; caption: string }[]>({
+    queryKey: ["catalogFilters", lib.id, scope.toString()],
+    refetchInterval: 15000,
+    queryFn: async ({ signal }) => {
+      const response = await fetch("/manage/catalog-filters/" + lib.id + "?" + scope, { signal });
+      if (!response.ok) throw new Error();
+      return response.json();
+    },
+  });
+  const available = options.data;
+  const captionChoices = [
+    { value: "track", label: "可切换中文" },
+    { value: "hard", label: "仅中文硬字幕" },
+    { value: "no", label: "缺中文字幕" },
+    { value: "unknown", label: "尚未检出中文" },
+  ].filter(
+    ({ value }) =>
+      value === caption ||
+      options.isError ||
+      available?.some((pair) => pair.caption === (value === "no" ? "missing" : value)),
+  );
   const first = data.data?.pages[0];
   const more = data.hasNextPage ? (
     <More
@@ -147,21 +210,62 @@ export function LibraryView({ lib, initial }: { lib: Library; initial?: CatalogI
       fields?: { key: string; value: string }[];
     } = {},
   ) {
-    if (action === "confirm" && !confirm("确认从片库隐藏所选缺失记录？不会删除磁盘文件。")) return;
     setBusy(true);
     setNotice("");
     try {
-      const result = await api.changeItems({
-        libraryId: lib.id,
-        action,
-        ids: selection.map((i) => i.id),
-        revisions: selection.map((i) => i.revision),
-        ...extra,
+      const submit = (rows: CatalogItem[]) =>
+        api.changeItems({
+          libraryId: lib.id,
+          action,
+          ids: rows.map((i) => i.id),
+          revisions: rows.map((i) => i.revision),
+          ...extra,
+        });
+      const reload = action === "refresh" || action === "recheck";
+      const targets = reload && single && item ? [item] : selection;
+      const result = await submit(targets).catch(async (e) => {
+        // Only replay a rejected refresh, never an edit or an ambiguous network failure.
+        if (!reload || !errorText(e).includes("整批未提交")) throw e;
+        const latest = new Map<string, CatalogItem>();
+        for (let n = 0; n < targets.length; n += 50) {
+          const page = await api.catalog({
+            itemIds: targets.slice(n, n + 50).map((t) => t.id),
+            skipStats: true,
+          });
+          for (const t of page.items) latest.set(t.id, t);
+        }
+        const rows = targets.map((t) => {
+          const fresh = latest.get(t.id);
+          if (
+            !fresh ||
+            fresh.libraryId !== lib.id ||
+            fresh.path !== t.path ||
+            fresh.workKey !== t.workKey ||
+            fresh.season !== t.season
+          )
+            throw e;
+          return fresh;
+        });
+        if (rows.every((t, n) => t.revision === targets[n].revision)) throw e;
+        return submit(rows);
       });
-      setNotice("已更新 " + result.affected + " 条记录。");
+      if (single && opened && item && (reload || action === "match")) {
+        setNotice("");
+        await client.invalidateQueries({ queryKey: ["catalog-target", item.id] });
+        void data.refetch();
+        return;
+      }
+      setNotice(
+        action === "recheck"
+          ? "已安排重新读取文件信息。"
+          : action === "refresh"
+            ? "已安排刷新 " + result.affected + " 项资料。"
+            : "已更新 " + result.affected + " 条记录。",
+      );
       setSelection([]);
       open(false);
-      await data.refetch();
+      locate();
+      await Promise.all([data.refetch(), options.refetch()]);
     } catch (e) {
       setNotice(errorText(e));
     } finally {
@@ -169,394 +273,545 @@ export function LibraryView({ lib, initial }: { lib: Library; initial?: CatalogI
     }
   }
   const local = localOnly(lib.kind);
-  const item = selection[0];
+  const item = opened && initial && initial.id === selection[0]?.id ? initial : selection[0];
+  const changed =
+    initial && initial.id === selection[0]?.id && initial.revision !== selection[0].revision;
+  useEffect(() => {
+    if (changed) void client.invalidateQueries({ queryKey: ["catalog", lib.id] });
+  }, [changed, initial?.revision, client, lib.id]);
+  const single = selection.length === 1;
+  const standalone = single && item && (!item.episode || isPrivateMovie(item));
+  const duration = Number(item?.technical.match(/([0-9.]+) 秒/)?.[1]);
   return (
     <>
-      {episodic && (
-        <Group className="catalogTabs" gap="xs">
-          {[
-            ["works", "作品"],
-            ["inventory", "缺集"],
-            ["files", "文件"],
-          ].map(([id, label]) => (
-            <Button
-              key={id}
-              variant={view === id ? "filled" : "subtle"}
-              aria-pressed={view === id}
-              onClick={() => {
-                setView(id);
-                enter(undefined);
-                showPanel("");
-                setSeason("");
-                setSorting([]);
-                reset();
-              }}
-            >
-              {label}
-            </Button>
-          ))}
-        </Group>
+      {view === "files" && rules.data?.rules && (
+        <Rules
+          kind={lib.kind}
+          initial={rules.data.rules}
+          refresh={() => {
+            void rules.refetch();
+            void data.refetch();
+          }}
+        />
       )}
-      {view === "inventory" ? (
-        <Inventory lib={lib} />
-      ) : (
-        <>
-          {view === "files" && rules.data?.rules && (
-            <Rules
-              kind={lib.kind}
-              initial={rules.data.rules}
-              refresh={() => {
-                void rules.refetch();
-                void data.refetch();
-              }}
-            />
-          )}
-          {rules.isError && <p className="warn">读取扫描规则失败</p>}
-          <section className="results">
-            <Group justify="space-between">
-              {work ? (
-                <Group>
-                  <Button
-                    variant="subtle"
-                    onClick={() => {
-                      enter(undefined);
-                      showPanel("");
-                      setSeason("");
-                      setSorting([]);
-                      reset();
-                    }}
-                  >
-                    返回作品
-                  </Button>
-                  <h2>{work.title}</h2>
-                  {seasons(work).length > 0 && (
-                    <Select
-                      aria-label="选择季"
-                      value={season}
-                      data={[
-                        { value: "", label: "全部季" },
-                        ...seasons(work).map((value) => ({
-                          value,
-                          label: value === "0" ? "特别篇" : "第 " + value + " 季",
-                        })),
-                      ]}
-                      onChange={(v) => {
-                        setSeason(v ?? "");
-                        reset();
-                      }}
-                    />
-                  )}
-                </Group>
-              ) : (
-                <h2>
-                  {grouped ? "库内作品" : "库内文件"} · {first?.total ?? 0}
-                </h2>
-              )}
-              <Group gap={6}>
-                {!local && !grouped && (
-                  <FileActions
-                    lib={lib}
-                    selection={selection}
-                    done={() => {
-                      reset();
-                      void data.refetch();
-                    }}
-                  />
-                )}
-                {lib.kind === "movie" && <MovieSets library={lib.id} selection={selection} />}
-                {!local && !grouped && !work && selection.length >= 2 && (
-                  <Duplicates
-                    key={lib.id}
-                    lib={lib}
-                    done={() => {
-                      reset();
-                      void data.refetch();
-                    }}
-                  />
-                )}
-                {!local && !grouped && toggle("字幕补全")}
-                {!local && toggle("管理本库")}
-                <Button
-                  aria-label="网格显示"
-                  aria-pressed={grid}
-                  variant={grid ? "light" : "subtle"}
-                  onClick={() => setGrid(true)}
-                >
-                  <LayoutGrid size={19} />
-                </Button>
-                <Button
-                  aria-label="列表显示"
-                  aria-pressed={!grid}
-                  variant={grid ? "subtle" : "light"}
-                  onClick={() => setGrid(false)}
-                >
-                  <List size={19} />
-                </Button>
-              </Group>
-            </Group>
-            {panel === "字幕补全" && !grouped && (
-              <SubtitleJobs
-                key={JSON.stringify([lib.id, work?.workKey, season])}
-                library={lib.id}
-                selection={selection}
-                work={work}
-                season={season}
-              />
-            )}
-            {panel === "管理本库" && (
-              <LibrarySettings lib={lib} item={selection.length === 1 ? item : undefined} />
-            )}
-            <form
-              className="filters"
-              onSubmit={(e) => {
-                e.preventDefault();
-                reset();
-                setQuery(search.trim());
-              }}
-            >
-              <div className="pair">
-                <TextInput
-                  aria-label="查找"
-                  leftSection={<Search size={16} aria-hidden />}
-                  value={search}
-                  placeholder="名称、拼音、首字母、路径或来源 ID"
-                  onChange={(e) => setSearch(e.target.value)}
-                />
-                <Select
-                  aria-label="处理状态"
-                  value={filter}
-                  data={[
-                    { value: "", label: "全部" },
-                    ...Object.entries(states).map(([value, label]) => ({ value, label })),
-                  ]}
-                  onChange={(next) => {
-                    setFilter(next ?? "");
-                    reset();
-                  }}
-                />
-              </div>
-              {!local && (
-                <Select
-                  aria-label="中文字幕"
-                  value={caption}
-                  data={[
-                    { value: "", label: "全部字幕状态" },
-                    { value: "track", label: "可切换中文" },
-                    { value: "hard", label: "仅中文硬字幕" },
-                    { value: "no", label: "确认缺中文" },
-                    { value: "unknown", label: "中文字幕待核实" },
-                  ]}
-                  onChange={(next) => {
-                    setCaption(next ?? "");
-                    reset();
-                  }}
-                />
-              )}
-              <Group gap={6}>
-                <Button type="submit" variant="filled" color="cyan">
-                  查询
-                </Button>
-                <Button
-                  leftSection={<RefreshCw size={15} aria-hidden />}
-                  variant="default"
-                  disabled={busy}
-                  onClick={async () => {
-                    try {
-                      await api.manageTask({ action: "scan", id: lib.id, priority: 1 });
-                      setNotice("扫描已提交，可在任务页查看。");
-                    } catch (e) {
-                      setNotice(errorText(e));
-                    }
-                  }}
-                >
-                  重新扫描
-                </Button>
-                {!grouped && (
-                  <Select
-                    aria-label="排序方式"
-                    value={sort}
-                    data={[
-                      { value: "", label: "默认排序" },
-                      { value: "path_asc", label: "路径升序" },
-                      { value: "path_desc", label: "路径降序" },
-                    ]}
-                    onChange={(next) => {
-                      const value = next ?? "";
-                      table.setSorting(value ? [{ id: "path", desc: value === "path_desc" }] : []);
-                    }}
-                  />
-                )}
-              </Group>
-            </form>
-            {!grouped && (
-              <div className="batchActions">
-                <Button
-                  type="button"
-                  variant="subtle"
-                  disabled={!items.length}
-                  onClick={() => table.toggleAllPageRowsSelected()}
-                >
-                  {table.getIsAllPageRowsSelected() ? "取消全选" : "选择已加载"}
-                </Button>
-                {selection.length > 0 && (
-                  <Button variant="subtle" onClick={() => table.resetRowSelection(true)}>
-                    清空选择
-                  </Button>
-                )}
-                {item &&
-                  selection.length === 1 &&
-                  ["anime", "series", "documentary"].includes(lib.kind) && (
-                    <Segments key={item.id} id={item.id} />
-                  )}
-                {selection.length > 0 && (
-                  <Button onClick={() => open(true)}>编辑所选 ({selection.length})</Button>
-                )}
-              </div>
-            )}
-            {first?.literalSearch && (
-              <p role="status">当前仅按原文匹配。可缩小搜索范围，或稍后再试拼音搜索。</p>
-            )}
-            {notice && (
-              <p role="status" className="warn">
-                {notice}
-              </p>
-            )}
-            {item && (
-              <Drawer
-                size="lg"
-                position="right"
-                opened={opened}
-                onClose={() => open(false)}
-                title={selection.length > 1 ? "已选 " + selection.length + " 项" : item.title}
-                closeButtonProps={{ "aria-label": "关闭" }}
+      {rules.isError && <p className="warn">读取扫描规则失败</p>}
+      <section className="results">
+        <Group justify="space-between">
+          {work ? (
+            <Group>
+              <Button
+                variant="subtle"
+                onClick={() => {
+                  position(lib.id);
+                  showPanel("");
+
+                  setSorting([]);
+                  reset();
+                }}
               >
-                <fieldset disabled={busy}>
-                  <div className="edit">
-                    {notice && (
-                      <p className="warn" role="status">
-                        {notice}
-                      </p>
-                    )}
-                    {selection.length === 1 && (
-                      <>
-                        <img
-                          className="still"
-                          data-jacket={item.provider === "av" || undefined}
-                          {...catalogImage(item, lib.kind)}
-                          alt=""
-                        />
-                        <p>{item.path}</p>
-                        <p>
-                          {item.technical} {item.reason}
-                        </p>
-                        {local && item.state === "indexed" && (
-                          <Contents key={item.id + item.revision} lib={lib} item={item} />
-                        )}
-                      </>
-                    )}
-                    {selection.some((old) =>
-                      items.some((i) => i.id === old.id && i.revision !== old.revision),
-                    ) && <p className="warn">记录已更新，请重新选择后再提交。</p>}
-                    <Group my="sm">
-                      {!local && (
-                        <>
-                          {" "}
-                          <Button variant="light" onClick={() => act("refresh")}>
-                            重刮所选
-                          </Button>
-                          {selection.length === 1 && (
-                            <>
-                              <Button
-                                variant="light"
-                                onClick={() => act("refresh", { scope: "series" })}
-                              >
-                                整部重刮
-                              </Button>
-                              {item.season && (
-                                <Button
-                                  variant="light"
-                                  onClick={() => act("refresh", { scope: "season" })}
-                                >
-                                  本季重刮
-                                </Button>
-                              )}
-                            </>
-                          )}
-                        </>
-                      )}
-                      <Button variant="light" onClick={() => act("recheck")}>
-                        重新检测
-                      </Button>
-                      {selection.every((i) => i.state === "held") && (
-                        <Button color="orange" onClick={() => act("confirm")}>
-                          确认缺失
-                        </Button>
-                      )}
-                    </Group>
-                    <Editor
-                      key={selection.map((s) => s.id).join(",")}
-                      item={item}
-                      single={selection.length === 1}
-                      lib={lib}
-                      act={act}
-                    />
-                  </div>
-                </fieldset>
-              </Drawer>
-            )}
-            {data.isError && !items.length ? (
-              <p className="warn">读取失败，请检查数据库连接。</p>
-            ) : !items.length ? (
-              data.isPending ? (
-                <div
-                  role="status"
-                  className={grouped && grid ? "loadTiles workGrid" : "loadTiles"}
-                  aria-label="正在读取"
-                >
-                  {[1, 2, 3, 4].map((k) => (
-                    <i key={k} />
-                  ))}
-                </div>
-              ) : (
-                <p>没有符合条件的记录。</p>
-              )
-            ) : grouped ? (
-              <>
-                <Works
-                  items={items}
-                  grid={grid}
-                  enter={(w) => {
+                返回作品
+              </Button>
+              <h2>{work.title}</h2>
+              {seasons(work).length > 1 && (
+                <Select
+                  aria-label="选择季"
+                  value={season}
+                  data={[
+                    { value: "", label: "全部季" },
+                    ...seasons(work).map((value) => ({
+                      value,
+                      label: value === "0" ? "特别篇" : "第 " + value + " 季",
+                    })),
+                  ]}
+                  onChange={(v) => {
+                    position(lib.id, work.workKey, v ?? "");
                     reset();
-                    enter(w);
-                    showPanel("");
-                    if (Number(info(w, "pending")) > 0)
-                      void fetch("/manage/prioritize/" + lib.id, {
-                        method: "POST",
-                        headers: { "Content-Type": "application/json" },
-                        body: JSON.stringify(w.workKey),
-                      }).catch(() => {});
-                    window.scrollTo(0, 0);
                   }}
                 />
-                {more}
-              </>
-            ) : (
-              <CatalogRows
-                more={more}
-                key={JSON.stringify(key)}
-                grid={grid}
-                rows={table.getRowModel().rows}
-                kind={lib.kind}
-                edit={(i) => {
-                  setSelection([i]);
-                  setNotice("");
-                  open(true);
+              )}
+            </Group>
+          ) : (
+            <h2>
+              {grouped ? "库内作品" : "库内文件"} · {first?.total ?? 0}
+            </h2>
+          )}
+          <Group gap={6}>
+            {lib.kind === "movie" && <MovieSets library={lib.id} selection={selection} />}
+            {!local && !grouped && !work && selection.length >= 2 && (
+              <Duplicates
+                key={lib.id}
+                lib={lib}
+                done={() => {
+                  reset();
+                  void data.refetch();
                 }}
               />
             )}
-          </section>
-        </>
-      )}
+            {!local && !grouped && toggle("字幕补全")}
+            <Button
+              aria-label="网格显示"
+              aria-pressed={grid}
+              variant={grid ? "light" : "subtle"}
+              onClick={() => setGrid(true)}
+            >
+              <LayoutGrid size={19} />
+            </Button>
+            <Button
+              aria-label="列表显示"
+              aria-pressed={!grid}
+              variant={grid ? "subtle" : "light"}
+              onClick={() => setGrid(false)}
+            >
+              <List size={19} />
+            </Button>
+          </Group>
+        </Group>
+        {panel === "字幕补全" && !grouped && (
+          <SubtitleJobs
+            key={JSON.stringify([lib.id, work?.workKey, season])}
+            library={lib.id}
+            selection={selection}
+            work={work}
+            season={season}
+          />
+        )}
+        <form
+          className="filters"
+          onSubmit={(e) => {
+            e.preventDefault();
+            reset();
+            setQuery(search.trim());
+          }}
+        >
+          <div className="pair">
+            <TextInput
+              aria-label="查找"
+              leftSection={<Search size={16} aria-hidden />}
+              value={search}
+              placeholder="名称、拼音、首字母、路径或来源 ID"
+              onChange={(e) => setSearch(e.target.value)}
+            />
+            {grouped && (
+              <Select
+                aria-label="作品范围"
+                value={missingOnly ? "gaps" : "all"}
+                data={[
+                  { value: "all", label: "全部作品" },
+                  { value: "gaps", label: "缺集" },
+                ]}
+                onChange={(next) => {
+                  setMissingOnly(next === "gaps");
+                  reset();
+                }}
+              />
+            )}
+          </div>
+          {!local &&
+            (captionChoices.length > 1 ? (
+              <Select
+                aria-label="中文字幕"
+                value={caption}
+                data={[{ value: "", label: "全部字幕状态" }, ...captionChoices]}
+                onChange={(next) => {
+                  setCaption(next ?? "");
+                  reset();
+                }}
+              />
+            ) : (
+              caption && (
+                <Button
+                  variant="subtle"
+                  onClick={() => {
+                    setCaption("");
+                    reset();
+                  }}
+                >
+                  清除筛选 · {captionChoices[0]?.label}
+                </Button>
+              )
+            ))}
+          <Group gap={6}>
+            <Button type="submit" variant="filled" color="cyan">
+              查询
+            </Button>
+            <Button
+              leftSection={<RefreshCw size={15} aria-hidden />}
+              variant="default"
+              disabled={busy}
+              onClick={async () => {
+                try {
+                  const task = await api.manageTask({
+                    action: "scan",
+                    id: lib.id,
+                  });
+                  setScanId(task.id);
+                  setNotice("扫描已提交，可在任务页查看。");
+                } catch (e) {
+                  setNotice(errorText(e));
+                }
+              }}
+            >
+              重新扫描
+            </Button>
+            {!grouped && (
+              <Select
+                aria-label="排序方式"
+                value={sort}
+                data={[
+                  { value: "", label: "默认排序" },
+                  { value: "path_asc", label: "路径升序" },
+                  { value: "path_desc", label: "路径降序" },
+                ]}
+                onChange={(next) => {
+                  const value = next ?? "";
+                  table.setSorting(value ? [{ id: "path", desc: value === "path_desc" }] : []);
+                }}
+              />
+            )}
+          </Group>
+        </form>
+        {!grouped && (
+          <div className="batchActions">
+            <Button
+              type="button"
+              variant="subtle"
+              disabled={!items.length}
+              onClick={() => table.toggleAllPageRowsSelected()}
+            >
+              {table.getIsAllPageRowsSelected() ? "取消全选" : "选择已加载"}
+            </Button>
+            {selection.length > 0 && (
+              <Button variant="subtle" onClick={() => table.resetRowSelection(true)}>
+                清空选择
+              </Button>
+            )}
+            {selection.length > 1 && (
+              <>
+                <strong>已选 {selection.length} 项</strong>
+                {!local && (
+                  <Button disabled={busy} onClick={() => act("refresh")}>
+                    刷新所选资料
+                  </Button>
+                )}
+                <Button disabled={busy} variant="default" onClick={() => act("recheck")}>
+                  重新读取文件信息
+                </Button>
+                {!local && !selection.some(isPrivateMovie) && (
+                  <Button disabled={busy} variant="subtle" onClick={() => open(true)}>
+                    批量匹配
+                  </Button>
+                )}
+              </>
+            )}
+          </div>
+        )}
+        {first?.literalSearch && (
+          <p role="status">当前仅按原文匹配。可缩小搜索范围，或稍后再试拼音搜索。</p>
+        )}
+        {!opened && notice && (
+          <p role="status" className="warn">
+            {notice}
+          </p>
+        )}
+        {item && (
+          <Modal
+            centered
+            size="min(1160px, 92vw)"
+            closeOnEscape={false}
+            closeOnClickOutside
+            radius="lg"
+            padding="xl"
+            classNames={{ content: "mediaDialog" }}
+            overlayProps={{ backgroundOpacity: 0.45, blur: 4 }}
+            opened={opened}
+            onClose={() => {
+              open(false);
+              locate();
+              setNotice("");
+            }}
+            title={
+              selection.length > 1 ? (
+                "批量匹配 · 已选 " + selection.length + " 项"
+              ) : standalone ? (
+                <span className="episodeHeading" data-autofocus tabIndex={-1}>
+                  <small>{lib.name}</small>
+                  <span>
+                    {isPrivateMovie(item)
+                      ? item.externalId || item.path.split("/").pop()
+                      : item.title}
+                  </span>
+                </span>
+              ) : item.episode ? (
+                <span className="episodeHeading" data-autofocus tabIndex={-1}>
+                  <small>{item.series || item.title}</small>
+                  <span>
+                    S{(item.season || "1").padStart(2, "0")} E{item.episode.padStart(2, "0")}
+                    {" · "}
+                    {info(item, "episodeTitle") || "第 " + item.episode + " 集"}
+                  </span>
+                </span>
+              ) : (
+                item.title
+              )
+            }
+            closeButtonProps={{ "aria-label": "关闭" }}
+          >
+            <fieldset disabled={busy}>
+              <div className="edit">
+                {notice && (
+                  <p className="warn" role="status">
+                    {notice}
+                  </p>
+                )}
+                {single && ["queued", "running"].includes(item.state) && (
+                  <p role="status">正在更新资料…</p>
+                )}
+                {single && item.reason.includes("采集失败") && (
+                  <p role="status" className="warn">
+                    {item.reason}
+                  </p>
+                )}
+                <Tabs
+                  key={JSON.stringify(selection.map((s) => s.id))}
+                  onChange={(tab) => {
+                    if (tab === "edit" && single && changed) setSelection([item]);
+                  }}
+                  defaultValue={single ? "overview" : "match"}
+                >
+                  {single && (
+                    <Tabs.List aria-label="媒体详情">
+                      <Tabs.Tab value="overview">概览</Tabs.Tab>
+                      {!local && !isPrivateMovie(item) && <Tabs.Tab value="match">匹配</Tabs.Tab>}
+                      {single && <Tabs.Tab value="edit">资料</Tabs.Tab>}
+                      {single && <Tabs.Tab value="file">文件</Tabs.Tab>}
+                    </Tabs.List>
+                  )}
+                  {single && (
+                    <Tabs.Panel value="overview" className="mediaOverview">
+                      {single && (
+                        <div className="mediaSummary">
+                          <div className="mediaHero">
+                            <img
+                              className="still"
+                              data-jacket={isPrivateMovie(item) || undefined}
+                              {...catalogImage(item, lib.kind)}
+                              alt=""
+                            />
+                            <div>
+                              <h3>
+                                {standalone && isPrivateMovie(item) ? item.title : "媒体信息"}
+                              </h3>
+                              <dl className="mediaFacts">
+                                {[
+                                  [
+                                    standalone ? "上映日期" : "播出日期",
+                                    info(item, standalone ? "date" : "episodeAirDate"),
+                                  ],
+                                  ["时长", duration ? Math.round(duration / 60) + " 分钟" : ""],
+                                  [
+                                    "画质",
+                                    item.technical
+                                      .match(/2160p|1080p|720p|4k|\bsd\b/i)?.[0]
+                                      ?.toUpperCase(),
+                                  ],
+                                  [
+                                    "中文字幕",
+                                    (
+                                      {
+                                        track: "可切换",
+                                        hard: "内嵌画面",
+                                        missing: "缺失",
+                                      } as Record<string, string>
+                                    )[item.chineseSubtitles],
+                                  ],
+                                  ["类型", info(item, "genres")],
+                                  ["演员", info(item, "actors")],
+                                  ["制作公司", info(item, "companies")],
+                                ].map(
+                                  ([label, value]) =>
+                                    value && (
+                                      <div key={label}>
+                                        <dt>{label}</dt>
+                                        <dd>{value}</dd>
+                                      </div>
+                                    ),
+                                )}
+                              </dl>
+                              {!local && ["unknown", "hard"].includes(item.chineseSubtitles) && (
+                                <CaptionEvidence library={lib.id} item={item} />
+                              )}
+                              {item.reason &&
+                                ["held", "error", "missing", "offline"].includes(item.state) && (
+                                  <p className="warn">{item.reason}</p>
+                                )}
+                            </div>
+                          </div>
+                          {info(item, standalone ? "summary" : "episodeSummary") && (
+                            <div className="mediaSynopsis">
+                              <h3>简介</h3>
+                              <p>{info(item, standalone ? "summary" : "episodeSummary")}</p>
+                            </div>
+                          )}
+                          {local && item.state === "indexed" && (
+                            <Contents key={item.id + item.revision} lib={lib} item={item} />
+                          )}
+                        </div>
+                      )}
+                      <Group className="mediaActions" gap="xs">
+                        {!local && (
+                          <>
+                            <Button onClick={() => act("refresh")}>
+                              {standalone ? "刷新影片资料" : "刷新本集资料"}
+                            </Button>
+                            {single && !standalone && item.series && item.season && (
+                              <Menu position="bottom-start">
+                                <Menu.Target>
+                                  <Button
+                                    variant="default"
+                                    rightSection={<ChevronDown size={15} />}
+                                  >
+                                    批量刷新资料
+                                  </Button>
+                                </Menu.Target>
+                                <Menu.Dropdown>
+                                  {item.season && (
+                                    <Menu.Item onClick={() => act("refresh", { scope: "season" })}>
+                                      刷新本季资料
+                                    </Menu.Item>
+                                  )}
+                                  <Menu.Item onClick={() => act("refresh", { scope: "series" })}>
+                                    刷新全部季资料
+                                  </Menu.Item>
+                                </Menu.Dropdown>
+                              </Menu>
+                            )}
+                          </>
+                        )}
+                        <Button variant="light" onClick={() => act("recheck")}>
+                          重新读取文件信息
+                        </Button>
+                      </Group>
+                    </Tabs.Panel>
+                  )}
+                  {single && (
+                    <Tabs.Panel value="file">
+                      <Group justify="space-between">
+                        <strong>{item.path.split("/").pop()}</strong>
+                        <CopyButton value={item.path}>
+                          {({ copied, copy }) => (
+                            <Button size="xs" variant="subtle" onClick={copy}>
+                              {copied ? "已复制" : "复制路径"}
+                            </Button>
+                          )}
+                        </CopyButton>
+                      </Group>
+                      <p className="filePath">{item.path}</p>
+                      <dl className="fileFacts">
+                        {item.technical
+                          .split(" · ")
+                          .filter(Boolean)
+                          .map((part, index) => (
+                            <div key={index}>
+                              <dt>
+                                {part.endsWith("秒")
+                                  ? "时长"
+                                  : /^(\d+p|4k|sd)$/i.test(part)
+                                    ? "分辨率"
+                                    : part.includes(" / ")
+                                      ? "视频 / 音频编码"
+                                      : index === 0
+                                        ? "封装格式"
+                                        : "媒体参数"}
+                              </dt>
+                              <dd>
+                                {part.endsWith("秒") && duration
+                                  ? [
+                                      Math.floor(duration / 3600),
+                                      Math.floor(duration / 60) % 60,
+                                      Math.floor(duration) % 60,
+                                    ]
+                                      .map((v) => String(v).padStart(2, "0"))
+                                      .join(":")
+                                  : index === 0 && part.includes(",") && item.path.includes(".")
+                                    ? item.path.split(".").pop()?.toUpperCase()
+                                    : part}
+                              </dd>
+                            </div>
+                          ))}
+                        {item.nextRefresh && (
+                          <div>
+                            <dt>下次资料刷新</dt>
+                            <dd>{new Date(item.nextRefresh).toLocaleString("zh-CN")}</dd>
+                          </div>
+                        )}
+                      </dl>
+                    </Tabs.Panel>
+                  )}
+                  <Editor
+                    key={selection[0].revision}
+                    item={selection[0]}
+                    single={selection.length === 1}
+                    lib={lib}
+                    act={act}
+                  />
+                </Tabs>
+              </div>
+            </fieldset>
+          </Modal>
+        )}
+        {data.isError && !items.length ? (
+          <p className="warn">读取失败，请检查数据库连接。</p>
+        ) : !items.length ? (
+          data.isPending ? (
+            <div
+              role="status"
+              className={grouped && grid ? "loadTiles workGrid" : "loadTiles"}
+              aria-label="正在读取"
+            >
+              {[1, 2, 3, 4].map((k) => (
+                <i key={k} />
+              ))}
+            </div>
+          ) : (
+            <p>没有符合条件的记录。</p>
+          )
+        ) : grouped ? (
+          <>
+            <Works
+              items={items}
+              grid={grid}
+              enter={(w) => {
+                reset();
+                client.setQueryData(["catalog-work", w.workKey], w);
+                position(lib.id, w.workKey);
+                showPanel("");
+                if (Number(info(w, "pending")) > 0)
+                  void fetch("/manage/prioritize/" + lib.id, {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify(w.workKey),
+                  }).catch(() => {});
+                window.scrollTo(0, 0);
+              }}
+            />
+            {more}
+          </>
+        ) : (
+          <CatalogRows
+            more={more}
+            key={JSON.stringify(key)}
+            grid={grid}
+            rows={table.getRowModel().rows}
+            kind={lib.kind}
+            edit={(i) => {
+              locate(i);
+              setSelection([i]);
+              setNotice("");
+              open(true);
+            }}
+          />
+        )}
+      </section>
     </>
   );
 }

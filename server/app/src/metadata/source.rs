@@ -115,6 +115,11 @@ impl Source {
         .await
         .map_err(offline)?
         .data;
+        let key = if name == "tmdb" {
+            crate::services::managed_tmdb().unwrap_or(key)
+        } else {
+            key
+        };
         if name == "tmdb" && key.is_empty() {
             return Err(invalid("请先保存 TMDB API Key 或读取令牌"));
         }
@@ -194,17 +199,22 @@ impl Source {
         )
         .await
         else {
-            return self.candidates(title, year).await;
+            return self.candidates(title, year, false).await;
         };
         if let Some(rows) = cache.read().await {
             return Ok(rows);
         }
-        let rows = self.candidates(title, year).await?;
+        let rows = self.candidates(title, year, false).await?;
         cache.fill(&rows).await;
         Ok(rows)
     }
 
-    pub(super) async fn candidates(&self, title: &str, year: &str) -> Result<Vec<Candidate>> {
+    pub(super) async fn candidates(
+        &self,
+        title: &str,
+        year: &str,
+        anime: bool,
+    ) -> Result<Vec<Candidate>> {
         let (req, key) = match self.name.as_str() {
             "tmdb" => {
                 let mut q = self
@@ -223,9 +233,10 @@ impl Source {
                 (q, "results")
             }
             "bangumi" => {
+                let types = if anime { vec![2] } else { vec![2, 6] };
                 let mut q = HTTP
                     .post(format!("{}/search/subjects?limit=12", self.base))
-                    .json(&json!({"keyword":title,"filter":{"type":[2,6]}}));
+                    .json(&json!({"keyword":title,"filter":{"type":types}}));
                 if !self.key.is_empty() {
                     q = q.bearer_auth(&self.key)
                 }
@@ -248,6 +259,8 @@ impl Source {
             .as_array()
             .ok_or_else(fail)?
             .iter()
+            // A live-action namesake can have a single episode numbered 1.
+            .filter(|i| !anime || self.name != "bangumi" || i["type"] == 2)
             .take(20)
             .map(|i| self.candidate(if self.name == "tvmaze" { &i["show"] } else { i }))
             .filter(|c| {

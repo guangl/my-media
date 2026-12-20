@@ -5,7 +5,7 @@ use diesel::{
 };
 use diesel_async::RunQueryDsl;
 use serde::Deserialize;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 pub(crate) mod rollup;
 #[derive(Deserialize)]
@@ -68,4 +68,30 @@ pub(crate) async fn read(c: &mut db::Conn, library: &str) -> db::Result<Value> {
         })
         .await
         .map_err(db::offline)?
+}
+
+pub(super) async fn missing(c: &mut db::Conn, library: &str, include: bool) -> db::Result<String> {
+    let report = read(c, library).await?;
+    let mut works = Vec::new();
+    for work in report.as_array().into_iter().flatten() {
+        let mut episodes = Vec::new();
+        for season in work["seasons"].as_array().into_iter().flatten() {
+            let Some(s) = season["season"].as_u64() else {
+                continue;
+            };
+            for ep in season["details"].as_array().into_iter().flatten() {
+                if ep["state"] == "missing"
+                    && let Some(e) = ep["episode"].as_u64()
+                {
+                    episodes.push(format!("S{s:02}E{e:02}"));
+                }
+            }
+        }
+        if !episodes.is_empty() {
+            works.push(
+                json!({"series":work["series"],"year":work["year"],"episodes":episodes.join("、")}),
+            );
+        }
+    }
+    Ok(json!({"include":include,"works":works}).to_string())
 }

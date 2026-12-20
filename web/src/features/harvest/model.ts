@@ -44,7 +44,7 @@ export const kinds = { movie: "电影", series: "剧集", av: "番号" };
 export const states: Record<string, string> = {
   queued: "排队中",
   running: "采集中",
-  review: "待确认",
+  review: "未匹配",
   done: "已完成",
   failed: "失败",
   paused: "已暂停",

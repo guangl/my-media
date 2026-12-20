@@ -39,7 +39,7 @@ type Row = {
   detail: string;
   source: string;
   control: string | null;
-  priority: number;
+
   failures: number;
   retry_at: string | null;
   progress: number | null;
@@ -47,7 +47,7 @@ type Row = {
   elapsed: number | null;
 };
 type Snapshot = { limits: Limit[]; recent: Row[] };
-type Change = Limit | { kind: Kind; action: string; tokens: string[]; priority?: number };
+type Change = Limit | { kind: Kind; action: string; tokens: string[] };
 const groups = [
   ["running", "执行中"],
   ["queued", "等待中"],
@@ -67,25 +67,23 @@ const actions = [
   ["retry", "重试", ["failed", "cancelled"]],
 ] as const;
 function WorkProgress({ row }: { row: Row }) {
-  if (row.status !== "running" || !row.elapsed) return null;
-  const elapsed = Math.floor(row.elapsed);
-  if (!row.total || !row.progress)
-    return (
-      <Text size="sm" c="dimmed">
-        已执行 {elapsed} 秒
-      </Text>
-    );
-  const rate = row.progress / row.elapsed;
-  const percent = Math.min(100, Math.floor((row.progress * 100) / row.total));
+  const frames = row.detail.match(/^画面核查\s*(\d+)\s*\/\s*(\d+)$/);
+  const done = frames ? Number(frames[1]) : (row.progress ?? 0);
+  const total = frames ? Number(frames[2]) : (row.total ?? 0);
+  const percent = total > 0 ? Math.min(100, Math.floor((100 * done) / total)) : null;
   return (
-    <>
-      <Progress value={percent} aria-label="处理进度" />
-      <Text size="sm" c="dimmed">
-        {percent}% · {rate.toFixed(2)}
-        {row.kind === "deep" ? " 倍速" : " 段/秒"} · 预计还需{" "}
-        {Math.max(0, Math.ceil((row.total - row.progress) / rate))} 秒
-      </Text>
-    </>
+    <span className="jobMetrics">
+      <span className="jobPhase">{frames ? "画面核查" : row.detail || "处理中"}</span>
+      {percent !== null && (
+        <>
+          <Progress value={percent} aria-label="处理进度" />
+          <b>{frames ? done + " / " + total : percent + "%"}</b>
+        </>
+      )}
+      <span className="jobClock">
+        {row.elapsed != null ? "已用 " + Math.floor(row.elapsed) + " 秒" : "刚开始"}
+      </span>
+    </span>
   );
 }
 const queryKey = ["background-jobs"];
@@ -109,7 +107,7 @@ export function BackgroundJobs() {
   const cache = useQueryClient();
   const [kind, setKind] = useState<Kind>("subtitle");
   const [selected, setSelected] = useState<string[]>([]);
-  const [priority, setPriority] = useState(0);
+
   const [pages, setPages] = useState<{ group: string; offset: number }[]>([]);
   const extra = useQueries({
     queries: pages.map(({ group, offset }) => ({
@@ -230,6 +228,7 @@ export function BackgroundJobs() {
           </>
         )}
       </div>
+      {kind === "file" && <p>文件整理每次只执行一项，不支持播放时限速和自动重试。</p>}
       {kind !== "file" && !!selectable?.length && (
         <Group gap="xs">
           <Button
@@ -267,32 +266,13 @@ export function BackgroundJobs() {
                   {label}
                 </Button>
               ))}
-              <Select
-                aria-label="优先级"
-                value={String(priority)}
-                data={Array.from({ length: 21 }, (_, i) => ({
-                  value: String(10 - i),
-                  label: "优先级 " + (10 - i),
-                }))}
-                onChange={(next) => setPriority(Number(next ?? ""))}
-              />
-              <Button
-                size="xs"
-                variant="light"
-                disabled={!eligible(["queued", "paused"])}
-                onClick={() =>
-                  mutation.mutate({ kind, tokens: selected, action: "priority", priority })
-                }
-              >
-                设定优先级
-              </Button>
             </>
           )}
-          {!!selected.length && !current && <Text size="sm">任务状态已变化，请重新选择。</Text>}
+          {!!selected.length && !current && <Text size="sm">任务状态已变化。</Text>}
         </Group>
       )}
       {query.isError && <p className="warn">无法刷新后台任务</p>}
-      {mutation.isError && <p className="warn">修改未确认，请核对最新设置。</p>}
+      {mutation.isError && <p className="warn">更改未完成。</p>}
       {rows?.length === 0 && <p>暂无{names[kind]}记录</p>}
       {groups.map(([key, title]) => {
         const items = rows?.filter((row) => bucket(row.status) === key);
@@ -335,17 +315,24 @@ export function BackgroundJobs() {
                   <details className="jobDetail">
                     <summary>
                       <strong>{row.source?.split("/").pop() || names[kind]}</strong>
-                      <time dateTime={row.updated}>
-                        {new Date(row.updated).toLocaleString("zh-CN", {
-                          month: "2-digit",
-                          day: "2-digit",
-                          hour: "2-digit",
-                          minute: "2-digit",
-                        })}
-                      </time>
+                      {key === "running" ? (
+                        <WorkProgress row={row} />
+                      ) : (
+                        <time dateTime={row.updated}>
+                          {new Date(row.updated).toLocaleString("zh-CN", {
+                            month: "2-digit",
+                            day: "2-digit",
+                            hour: "2-digit",
+                            minute: "2-digit",
+                          })}
+                        </time>
+                      )}
                     </summary>
-                    <p>{row.source}</p>
-                    <p>{row.detail}</p>
+                    <div className="jobPath">
+                      <span>文件路径</span>
+                      <code>{row.source}</code>
+                    </div>
+                    {key !== "attention" && key !== "running" && <p>{row.detail}</p>}
                   </details>
                   {key === "attention" && (
                     <span className="warn">
@@ -353,14 +340,10 @@ export function BackgroundJobs() {
                     </span>
                   )}
                   {row.scanning && <small>扫描结束后核查画面</small>}
-                  {key === "running" && <small>{row.detail?.split(" · ")[0]}</small>}
+
                   {row.retry_at && row.status === "queued" && (
-                    <>
-                      {" "}
-                      · 第 {row.failures} 次重试 {new Date(row.retry_at).toLocaleString()}
-                    </>
+                    <> {new Date(row.retry_at).toLocaleString()} 自动重试</>
                   )}
-                  <WorkProgress row={row} />
                 </div>
               </div>
             ))}

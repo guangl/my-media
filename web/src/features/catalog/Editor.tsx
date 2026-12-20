@@ -1,4 +1,5 @@
-import { Button, Checkbox, Group, Select, Stack, Textarea, TextInput } from "@mantine/core";
+import { isPrivateMovie } from "./CatalogRows";
+import { Button, Checkbox, Select, Tabs, Textarea, TextInput } from "@mantine/core";
 import { useState } from "react";
 import { api } from "../../api/client";
 import { providers, fields, localOnly } from "./options";
@@ -22,6 +23,7 @@ export function Editor({
   lib: Library;
   act: (action: string, extra: EditOptions) => Promise<void>;
 }) {
+  const [section, setSection] = useState("基本资料");
   const initial: Record<string, string> = {
     ...Object.fromEntries(item.fields.map((f) => [f.key, f.value])),
     series: item.series,
@@ -62,159 +64,193 @@ export function Editor({
   }
   const match = (id: string) =>
     act("match", { provider, externalId: id, fields: [{ key: "mediaType", value: mediaType }] });
+  const groups: Record<string, string[]> = {
+    基本资料: ["title", "original", "aliases", "date", "genres", "tags", "summary"],
+    分集信息: [
+      "series",
+      "season",
+      "episode",
+      "episodeTitle",
+      "seasonTitle",
+      "episodeAirDate",
+      "episodeSummary",
+      "status",
+      "ended",
+    ],
+    演职人员: ["actors", "directors", "voices", "characters", "companies", "distributors"],
+    地区与评分: [
+      "country",
+      "language",
+      "classification",
+      "rating",
+      "votes",
+      "tmdbScore",
+      "tmdbVotes",
+      "bangumiScore",
+      "bangumiVotes",
+      "imdbScore",
+      "imdbVotes",
+    ],
+    图片与来源: [
+      "poster",
+      "backdrop",
+      "logo",
+      "still",
+      "gallery",
+      "bangumiId",
+      "imdb",
+      "wikidata",
+      "groupId",
+    ],
+  };
+  const visible = (k: string) =>
+    !localOnly(lib.kind) ||
+    ["title", "original", "aliases", "series", "summary", "genres", "tags", "date"].includes(k);
   return (
     <>
-      {single && !localOnly(lib.kind) && item.chineseSubtitles && (
-        <details>
-          <summary>
-            中文字幕 ·{" "}
-            {
-              (
-                {
-                  track: "可切换",
-                  hard: "仅硬字幕",
-                  missing: "确认缺中文",
-                  unknown: "待核实",
-                } as Record<string, string>
-              )[item.chineseSubtitles]
-            }
-          </summary>
-          <p>请核对画面及字幕轨。标记后可在「字幕补全」中处理本片，换片后重新核实。</p>
-          <Group>
-            {item.chineseSubtitles !== "track" && (
-              <>
-                <Button variant="light" onClick={() => act("captionHard", {})}>
-                  确认仅有中文硬字幕
-                </Button>
-                <Button variant="light" onClick={() => act("captionMissing", {})}>
-                  确认缺中文
-                </Button>
-              </>
-            )}
-            <Button variant="default" onClick={() => act("captionReset", {})}>
-              清除人工标记
-            </Button>
-          </Group>
-        </details>
-      )}
-      {item.provider === "av" || item.path.startsWith("/media/.private-video/") ? (
-        <section>
-          <h3>番号匹配</h3>
-          <p>
-            {item.externalId || "自动识别番号"} · {item.reason}
-          </p>
-          <p>按文件名或上级目录提取番号，仅用番号查询 R18.dev、JAVDatabase 和 JavDB。</p>
-        </section>
-      ) : (
-        !localOnly(lib.kind) && (
-          <details>
-            <summary>搜索候选与纠正匹配</summary>
-            <fieldset disabled={searching}>
-              <Stack mt="md">
-                <div className="pair">
-                  <Select
-                    label="来源"
-                    data={providers.slice(1)}
-                    value={provider}
-                    onChange={(next) => {
-                      setProvider(next ?? "");
-                      setMatches([]);
-                      setId("");
-                    }}
-                  />
-                  <Select
-                    label="类型"
-                    value={mediaType}
-                    data={[
-                      { value: "movie", label: "电影" },
-                      { value: "tv", label: "剧集" },
-                    ]}
-                    onChange={(next) => {
-                      setType(next ?? "");
-                      setMatches([]);
-                    }}
-                  />
-                  <TextInput
-                    label="中文名或原名"
-                    value={title}
-                    onChange={(e) => setTitle(e.target.value)}
-                  />
-                  <TextInput label="年份" value={year} onChange={(e) => setYear(e.target.value)} />
-                </div>
-                <Group>
-                  <Button variant="light" onClick={search}>
-                    搜索候选
-                  </Button>
-                  {message}
-                </Group>
-                {matches.map((c) => (
-                  <div className="line" key={c.externalId}>
+      {!localOnly(lib.kind) && !isPrivateMovie(item) && (
+        <Tabs.Panel value="match" className="matchPanel">
+          <fieldset disabled={searching}>
+            <div className="matchSearch">
+              <Select
+                label="来源"
+                data={providers.slice(1)}
+                value={provider}
+                onChange={(next) => {
+                  setProvider(next ?? "");
+                  setMatches([]);
+                  setId("");
+                }}
+              />
+              <Select
+                label="类型"
+                value={mediaType}
+                data={[
+                  { value: "movie", label: "电影" },
+                  { value: "tv", label: "剧集" },
+                ]}
+                onChange={(next) => {
+                  setType(next ?? "");
+                  setMatches([]);
+                }}
+              />
+              <TextInput
+                label="中文名或原名"
+                value={title}
+                onChange={(e) => {
+                  setTitle(e.target.value);
+                  setMatches([]);
+                }}
+              />
+              <TextInput
+                label="年份"
+                value={year}
+                onChange={(e) => {
+                  setYear(e.target.value);
+                  setMatches([]);
+                }}
+              />
+
+              <Button variant="light" onClick={search}>
+                搜索候选
+              </Button>
+            </div>
+            <div className="matchResults">
+              {!matches.length && (
+                <p role="status">{message || "输入名称搜索，或在下方直接填写来源 ID"}</p>
+              )}
+              {matches.map((c) => (
+                <div className="matchResult" key={c.externalId}>
+                  <span className="candidateArt" aria-hidden="true">
+                    {c.title.slice(0, 2)}
                     {c.poster.startsWith("https://") && (
                       <img
-                        className="poster"
                         src={c.poster}
                         referrerPolicy="no-referrer"
-                        alt="候选海报"
+                        alt=""
+                        onError={(e) => {
+                          e.currentTarget.hidden = true;
+                        }}
                       />
                     )}
-                    <div>
-                      <h2>
-                        {c.title} {c.year}
-                      </h2>
-                      <p>
-                        {c.original} · {c.externalId}
-                      </p>
-                      <p>{c.summary.slice(0, 180)}</p>
-                      <Button color="cyan" onClick={() => match(c.externalId)}>
-                        使用此匹配
-                      </Button>
-                    </div>
+                  </span>
+                  <div>
+                    <h3>
+                      {c.title} <small>{c.year}</small>
+                    </h3>
+                    <p>
+                      {[c.original, provider.toUpperCase() + " " + c.externalId]
+                        .filter(Boolean)
+                        .join(" · ")}
+                    </p>
+                    <p title={c.summary}>{c.summary}</p>
+                    <Button color="cyan" onClick={() => match(c.externalId)}>
+                      使用此匹配
+                    </Button>
                   </div>
-                ))}
-                <TextInput
-                  label="直接指定来源 ID"
-                  value={externalId}
-                  onChange={(e) => setId(e.target.value)}
-                  description="所选文件将共用此来源。不同季可分别绑定 Bangumi 条目。"
-                />
-                <Button disabled={!externalId.trim()} onClick={() => match(externalId.trim())}>
-                  应用来源 ID
-                </Button>
-              </Stack>
-            </fieldset>
-          </details>
-        )
+                </div>
+              ))}
+            </div>
+            <div className="matchDirect">
+              <TextInput
+                label="直接指定来源 ID"
+                value={externalId}
+                onChange={(e) => setId(e.target.value)}
+              />
+              <Button disabled={!externalId.trim()} onClick={() => match(externalId.trim())}>
+                应用来源 ID
+              </Button>
+            </div>
+          </fieldset>
+        </Tabs.Panel>
       )}
       {single && (
-        <details>
-          <summary>编辑资料与锁定字段</summary>
-          <p>修改后自动锁定，重刮时保留。解除锁定后可再次从来源刷新。</p>
-          <div className="pair">
-            {Object.entries(fields)
-              .filter(
-                ([k]) =>
-                  !localOnly(lib.kind) ||
-                  [
-                    "title",
-                    "original",
-                    "aliases",
-                    "series",
-                    "summary",
-                    "genres",
-                    "tags",
-                    "date",
-                  ].includes(k),
-              )
-              .map(([k, label]) => (
+        <Tabs.Panel value="edit" className="metadataEditor">
+          <div className="editorColumns">
+            <div className="editorSections" role="group" aria-label="资料分组">
+              {Object.entries(groups)
+                .filter(
+                  ([name, keys]) =>
+                    keys.some(visible) && !(name === "分集信息" && isPrivateMovie(item)),
+                )
+                .map(([name, keys]) => (
+                  <Button
+                    key={name}
+                    variant={section === name ? "light" : "subtle"}
+                    aria-pressed={section === name}
+                    onClick={() => setSection(name)}
+                  >
+                    {name}
+                    {keys.some((k) => changes.some((f) => f.key === k) || unlock.includes(k))
+                      ? " ·"
+                      : ""}
+                  </Button>
+                ))}
+            </div>
+            <div className="editorFields" key={section}>
+              {groups[section].filter(visible).map((k) => (
                 <div
                   key={k}
                   className={
-                    ["summary", "episodeSummary", "series"].includes(k) ? "wide" : undefined
+                    [
+                      "title",
+                      "original",
+                      "summary",
+                      "episodeSummary",
+                      "series",
+                      "gallery",
+                      "aliases",
+                      "tags",
+                    ].includes(k)
+                      ? "wide"
+                      : undefined
                   }
                 >
                   <Textarea
                     autosize
-                    label={label}
+                    label={fields[k]}
+                    minRows={k.endsWith("ummary") ? 4 : 1}
+                    maxRows={8}
                     value={values[k] ?? ""}
                     disabled={unlock.includes(k)}
                     onChange={(e) => setValues({ ...values, [k]: e.target.value })}
@@ -231,8 +267,14 @@ export function Editor({
                   )}
                 </div>
               ))}
+            </div>
           </div>
-          <div className="save">
+          <div className="editFooter">
+            <span>
+              {changes.length + unlock.length
+                ? "已修改 " + (changes.length + unlock.length) + " 项"
+                : "手动修改的字段会自动锁定，刷新资料时保留。"}
+            </span>
             <Button
               color="cyan"
               disabled={!changes.length && !unlock.length}
@@ -241,10 +283,7 @@ export function Editor({
               保存修改
             </Button>
           </div>
-        </details>
-      )}
-      {single && item.nextRefresh && (
-        <p>下次刷新 · {new Date(item.nextRefresh).toLocaleString("zh-CN")}</p>
+        </Tabs.Panel>
       )}
     </>
   );

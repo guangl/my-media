@@ -15,6 +15,8 @@ use std::time::Duration;
 struct Job {
     #[diesel(sql_type=Text)]
     library: String,
+    #[diesel(sql_type=Text)]
+    name: String,
     #[diesel(sql_type=Integer)]
     completed_roots: i32,
     #[diesel(sql_type=Integer)]
@@ -57,7 +59,7 @@ async fn claim(mut c: Conn) -> Result<Option<Job>> {
             expires=now()+interval '15 seconds',updated=now(),attempts=s.attempts+1,files=s.checkpoint_files,
             expected=COALESCE((SELECT files FROM mymedia.scan old WHERE old.library_id=s.library_id AND old.status='completed' ORDER BY created_at DESC LIMIT 1),0)
         FROM next,mymedia.library l WHERE s.id=next.id AND l.id=s.library_id
-        RETURNING s.id::text,s.lease::text,s.library_id::text AS library,s.retries,l.roots,
+        RETURNING s.id::text,s.lease::text,s.library_id::text AS library,l.name,s.retries,l.roots,
             CASE WHEN s.trigger_kind IN ('event','cron','reconcile','recovery') THEN l.unavailable ELSE '{}' END AS unavailable,
             s.completed_roots,s.checkpoint_files,
             GREATEST(0,extract(epoch FROM (now()-next.updated))*1000)::bigint AS wait_ms")
@@ -90,6 +92,14 @@ async fn progress(
     .execute(&mut c)
     .await
     .map_err(offline)?;
+    if n == 1 && matches!(status, "completed" | "failed") {
+        crate::notifications::scan(
+            job.name.clone(),
+            files,
+            status == "failed",
+            !job.unavailable.is_empty(),
+        );
+    }
     Ok(n == 1)
 }
 

@@ -245,7 +245,7 @@ export function MovieSets({ library, selection }: { library: string; selection: 
                                         ? "未上映"
                                         : f.date
                                           ? "缺失"
-                                          : "待确认"}
+                                          : "上映日期未知"}
                                   </Text>
                                   {version && f.versions.length > 1 && (
                                     <Select

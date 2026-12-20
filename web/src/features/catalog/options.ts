@@ -55,9 +55,9 @@ export const fields: Record<string, string> = {
 export const states: Record<string, string> = {
   indexed: "已索引",
   ready: "已匹配",
-  review: "待确认",
-  error: "检查异常",
-  held: "待核实缺失",
+  review: "未匹配",
+  error: "文件异常",
+  held: "路径不可用",
   offline: "目录离线",
   missing: "暂时缺失",
   queued: "待采集",

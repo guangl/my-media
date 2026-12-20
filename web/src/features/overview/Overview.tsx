@@ -1,3 +1,4 @@
+import { LibraryArtwork } from "../setup/LibraryArtwork";
 import { Events } from "./Events";
 import { Playing } from "./Playing";
 import type { Report } from "./Summary";
@@ -124,7 +125,7 @@ export function Overview() {
                 <div className="shelves">
                   {libs.map((l) => (
                     <Link key={l.id} className="cover" to="/catalog" search={{ library: l.id }}>
-                      <img alt="" src={"/manage/cover/" + l.id} />
+                      <LibraryArtwork lib={l} />
                       <ArrowUpRight aria-hidden size={20} />
                       <span>
                         {l.name}

@@ -1,5 +1,9 @@
+import { LibraryArtwork } from "./LibraryArtwork";
 import {
   ArrowUpRight,
+  Folder,
+  Settings2,
+  ScanLine,
   Server,
   HardDrive,
   Plug,
@@ -11,11 +15,12 @@ import { languageOptions } from "./languages";
 import { DirectoryPicker } from "./DirectoryPicker";
 import type { GetStatusResponse, Library } from "../../gen/mymedia/v1/system_pb";
 import { labels } from "../tasks/taskLabels";
-import { providers } from "../catalog/options";
+import { LibrarySettings } from "../catalog/LibrarySettings";
+import { localOnly, providers } from "../catalog/options";
 import { Schedule } from "./Schedule";
 import { Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
-import { Button, TextInput, Select, Group, Stack } from "@mantine/core";
+import { Button, Modal, TextInput, Select, Group, Stack } from "@mantine/core";
 import { useForm } from "@mantine/form";
 import { useState } from "react";
 import { api } from "../../api/client";
@@ -33,6 +38,7 @@ const kinds = [
   { value: "documentary", label: "纪录片" },
 ];
 export function Libraries() {
+  const [editing, setEditing] = useState<Library>();
   const [roots, setRoots] = useState<string[]>([]);
   const state = useQuery({
     queryKey: ["libraries"],
@@ -53,7 +59,7 @@ export function Libraries() {
   async function scan(id: string) {
     try {
       setError("");
-      await api.manageTask({ action: "scan", id, priority: 1 });
+      await api.manageTask({ action: "scan", id });
       setNotice("扫描已提交，可在任务页查看进度。");
     } catch (e) {
       setError(message(e));
@@ -65,34 +71,67 @@ export function Libraries() {
       {!!state.data?.libraries.length && (
         <div className="libraryList">
           {state.data.libraries.map((l) => (
-            <section key={l.id} className="library">
-              <Link to="/catalog" search={{ library: l.id }} className="cover">
-                <img src={"/art/" + l.kind + ".svg"} alt="" />
-                <span>{l.name}</span>
-              </Link>
-              <div className="line">
+            <section key={l.id} className="libraryTile">
+              <Link
+                to="/catalog"
+                aria-label={l.name}
+                search={{ library: l.id }}
+                className="shelfLink"
+              >
+                <LibraryArtwork lib={l} />
                 <div>
+                  <h2>{l.name}</h2>
                   <p>
-                    {[...kinds, ...reservedKinds].find((k) => k.value === l.kind)?.label} ·{" "}
-                    {l.language}
+                    {[
+                      [...kinds, ...reservedKinds].find((k) => k.value === l.kind)?.label,
+                      languageOptions(l.language)
+                        .find((k) => k.value === l.language)
+                        ?.label.split("（")[0],
+                    ]
+                      .filter((x) => x && x !== l.name)
+                      .join(" · ")}
                   </p>
                   {l.roots.map((r) => (
                     <p key={r} title={r}>
-                      {r}
-                      {l.unavailable.includes(r) && (
-                        <span className="warn"> · 目录不可用，等待恢复</span>
-                      )}
+                      <Folder size={15} /> {r}
+                      {l.unavailable.includes(r) && <span className="warn"> · 目录不可用</span>}
                     </p>
                   ))}
                 </div>
-                <Button color="cyan" variant="light" onClick={() => void scan(l.id)}>
+              </Link>
+              <Schedule library={l} refresh={() => void state.refetch()} />
+              <Group gap="xs">
+                {!localOnly(l.kind) && (
+                  <Button
+                    variant="default"
+                    leftSection={<Settings2 size={16} />}
+                    onClick={() => setEditing(l)}
+                  >
+                    管理本库
+                  </Button>
+                )}
+                <Button leftSection={<ScanLine size={16} />} onClick={() => void scan(l.id)}>
                   扫描
                 </Button>
-              </div>
-              <Schedule library={l} refresh={() => void state.refetch()} />
+              </Group>
             </section>
           ))}
         </div>
+      )}
+      {editing && (
+        <Modal
+          opened
+          centered
+          closeOnEscape={false}
+          radius="lg"
+          padding="xl"
+          size="min(1040px, 94vw)"
+          onClose={() => setEditing(undefined)}
+          title={<strong style={{ fontSize: 21 }}>管理媒体库 · {editing.name}</strong>}
+          closeButtonProps={{ "aria-label": "关闭" }}
+        >
+          <LibrarySettings key={editing.id} lib={editing} />
+        </Modal>
       )}
       {notice && (
         <p className="ok" role="status">

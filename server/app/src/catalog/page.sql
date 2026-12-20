@@ -9,7 +9,7 @@ WITH items AS NOT MATERIALIZED (
         CROSS JOIN LATERAL (SELECT CASE
             WHEN l.kind IN ('music','novel','comic') THEN ''
             WHEN c.media_info->>'sidecar'='yes' OR c.media_info->>'chinese'='yes' THEN 'track'
-            WHEN c.media_info->>'captionReview'='hard' THEN 'hard'
+            WHEN c.media_info->>'captionReview' IN ('hard','autoHard') THEN 'hard'
             WHEN c.media_info->>'captionReview'='missing' AND coalesce(c.media_info->>'sidecar','no')='no' THEN 'missing'
             ELSE 'unknown' END AS caption_state) sub
         -- The primary metadata provider and the rating source are independent.
@@ -32,9 +32,9 @@ WITH items AS NOT MATERIALIZED (
         AND (($10::jsonb-'workKey'-'season')='{}' OR NOT EXISTS (
           SELECT 1 FROM jsonb_each_text($10::jsonb-'workKey'-'season') f WHERE (CASE f.key
             WHEN 'watch' THEN true
-            WHEN 'gaps' THEN (f.value='yes')=EXISTS (
-                SELECT 1 FROM mymedia.episode_inventory g WHERE g.library_id=c.library_id
-                 AND g.series=c.series AND g.year=c.year AND g.state='missing')
+            WHEN 'gaps' THEN (f.value='yes')=((c.library_id,c.series,c.year) IN (
+                SELECT g.library_id,g.series,g.year FROM mymedia.episode_inventory g
+                WHERE ($1='' OR g.library_id=nullif($1,'')::uuid) AND g.season > 0 AND g.state='missing'))
             WHEN 'sidecar' THEN (f.value='yes')=coalesce(c.media_info ? 'sidecar',false)
             WHEN 'versions' THEN (f.value='yes')=EXISTS (
               SELECT 1 FROM mymedia.catalog other WHERE NOT other.removed
@@ -97,7 +97,7 @@ WITH items AS NOT MATERIALIZED (
          ORDER BY library_id,coalesce(nullif(series,''),id::text),year,relevance,
            CASE WHEN $6='added_desc' THEN added_at END DESC,id)
     ) /* custom order */ SELECT jsonb_build_object('libraryId',library_id,'libraryName',library_name,'libraryKind',kind,'id',id,'path',path,'title',COALESCE(NULLIF(fields->>'title',''),series),
-        'state',state,'reason',CASE WHEN state='offline' THEN '文件暂不可用' WHEN held THEN '批量缺失或已被排除，请核对' WHEN problem<>'' THEN problem ELSE note END,
+        'state',state,'reason',CASE WHEN state='offline' THEN '文件暂不可用' WHEN held THEN '路径不可用或已被扫描规则排除' WHEN problem<>'' THEN problem ELSE replace(replace(note,'无唯一匹配，请确认','未找到唯一匹配'),'，请手动重试','') END,
         'provider',provider,'externalId',external_id,'fields',COALESCE((SELECT jsonb_agg(jsonb_build_object('key',key,'value',value)) FROM jsonb_each_text(fields)),'[]'),
         'locked',locked,'nextRefresh',COALESCE(refresh_at::text,''),'revision',revision::text,
         'chineseSubtitles',caption_state,'playable',kind NOT IN ('music','novel','comic') AND problem='' AND missing_since IS NULL AND state<>'offline','technical',

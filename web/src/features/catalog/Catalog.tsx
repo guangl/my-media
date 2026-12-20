@@ -5,10 +5,18 @@ import { api } from "../../api/client";
 import { LibraryView } from "./LibraryView";
 
 export function Catalog({
+  work,
+  season,
+  position,
+  files,
   lib,
   item,
   onLibraryChange,
 }: {
+  work: string | undefined;
+  season: string;
+  position: (library: string, work?: string, season?: string, item?: string) => void;
+  files: boolean;
   lib?: string;
   item?: string | undefined;
   onLibraryChange: (value: string) => void;
@@ -16,12 +24,32 @@ export function Catalog({
   const libs = useQuery({ queryKey: ["libraries"], queryFn: () => api.listLibraries({}) });
   const target = useQuery({
     queryKey: ["catalog-target", item],
-    queryFn: () => api.catalog({ itemIds: item ? [item] : [], skipStats: true }),
+    queryFn: async ({ signal }) =>
+      (await api.catalog({ itemIds: item ? [item] : [], skipStats: true }, { signal })).items[0] ??
+      null,
+    refetchInterval: (q) =>
+      ["queued", "running"].includes(q.state.data?.state ?? "") ? 1500 : 6000,
     enabled: !!item,
     retry: false,
     refetchOnWindowFocus: false,
   });
-  const initial = target.data?.items.find((row) => row.id === item && row.libraryId === lib);
+  const initial = target.data?.libraryId === lib ? (target.data ?? undefined) : undefined;
+  const series = useQuery({
+    queryKey: ["catalog-work", work],
+    enabled: !!work && !!lib,
+    queryFn: async ({ signal }) =>
+      (
+        await api.catalog(
+          {
+            libraryId: lib,
+            searchGroup: "series",
+            criteria: [{ key: "workKey", value: work ?? "" }],
+          },
+          { signal },
+        )
+      ).items[0] ?? null,
+    staleTime: 30000,
+  });
   const list = libs.data?.libraries ?? [];
   const selected = list.find((l) => l.id === lib) ?? list[0];
   return (
@@ -39,12 +67,20 @@ export function Catalog({
             value={selected.id}
             onChange={(next) => onLibraryChange(next ?? "")}
           />
-          {item && target.isPending ? (
+          {(item && target.isPending) || (work && series.isPending) ? (
             <p>正在加载条目…</p>
           ) : (
             <>
-              {item && !initial && <p>无法打开指定条目，请核对媒体库和文件状态。</p>}
-              <LibraryView key={selected.id + (item ?? "")} lib={selected} initial={initial} />
+              {item && !initial && <p>当前条目已不可用。</p>}
+              <LibraryView
+                files={files}
+                key={String(files) + selected.id}
+                work={series.data ?? undefined}
+                season={season}
+                position={position}
+                lib={selected}
+                initial={initial}
+              />
             </>
           )}
         </>

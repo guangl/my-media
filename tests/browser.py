@@ -1,5 +1,6 @@
 """Run against a new disposable database after building the Web UI."""
 
+import json
 import os
 import subprocess
 import time
@@ -12,6 +13,14 @@ import psycopg
 from harness import choose, collect_coverage, server, url, wait_for
 from playwright.sync_api import sync_playwright
 from psycopg.conninfo import conninfo_to_dict
+
+
+class NotificationFixture(BaseHTTPRequestHandler):
+    def do_POST(self):
+        assert self.path == "/notify/local-test"
+        self.server.messages.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
+        self.send_response(200)
+        self.end_headers()
 
 
 class DownloadFixture(BaseHTTPRequestHandler):
@@ -33,6 +42,8 @@ def check_job_controls(page, address):
             ("预告", "trailer", "queued", None), ("正片", "feature", "done", 100),
         ]
     ]
+    rows.append(dict(rows[0], source="/media/失败样例.mkv", control=None,
+                     status="failed",detail="画面核查 2/6 · 数据库暂不可用"))
     actions = []
 
     def background(route):
@@ -44,27 +55,31 @@ def check_job_controls(page, address):
     page.route(pattern, background)
     page.goto(address + "/tasks?status=bogus")
     panel = page.locator("section.panel").filter(has=page.get_by_role("heading", name="后台任务"))
-    panel.get_by_text("20% · 2.00 段/秒 · 预计还需 40 秒").wait_for()
-    panel.get_by_text("已执行 10 秒").wait_for()
+    panel.get_by_text("20%",exact=True).wait_for()
+    assert panel.get_by_text("已用 10 秒").count()==2
     assert panel.get_by_label("选择 正片").count() == 0
     assert not panel.locator(".jobGroup.done strong").is_visible()
     panel.locator(".jobGroup.done > summary").click()
     panel.locator(".jobGroup.done strong").wait_for()
+    opening = panel.locator(".jobEntry").filter(has_text="片头").first
+    opening.locator("summary").click()
+    assert opening.inner_text().count("字幕翻译") == 1
+    failed = panel.locator(".jobGroup.attention .jobEntry").first
+    failed.locator("summary").click()
+    assert failed.inner_text().count("数据库暂不可用") == 1
+    assert "/media/失败样例.mkv" in failed.inner_text()
     select_all = panel.get_by_text("全选未完成")
     select_all.click()
-    assert panel.get_by_text("设定优先级").is_disabled()
+    assert not panel.get_by_text("设定优先级").count()
     panel.get_by_text("清空选择 (3)").click()
     panel.get_by_label("选择 片头").check()
     panel.get_by_label("选择 片头").uncheck()
     panel.get_by_label("选择 预告").check()
-    choose(panel.get_by_role("combobox", name="优先级", exact=True), "4")
-    panel.get_by_text("设定优先级").click()
-    select_all.wait_for()
-    assert actions == [dict(kind="subtitle", tokens=["trailer"], action="priority", priority=4)]
+    panel.get_by_label("选择 预告").uncheck()
     select_all.click()
     panel.get_by_role("button", name="暂停", exact=True).click()
     select_all.wait_for()
-    assert actions[1] == dict(kind="subtitle", tokens=["opening", "ending", "trailer"], action="pause")
+    assert actions[0] == dict(kind="subtitle", tokens=["opening", "ending", "trailer"], action="pause")
     page.unroute(pattern, background)
 
 
@@ -119,7 +134,10 @@ with TemporaryDirectory() as tmp, sync_playwright() as playwright:
         "-f","lavfi","-i","sine=duration=3","-c:v","libx264","-c:a","aac",
         str(a / "test.mp4")
     ], check=True)
-    with server(root, 1, MYMEDIA_DATABASE_URL="", MYMEDIA_SCAN_RETRIES="0") as api:
+    notifications = ThreadingHTTPServer(("127.0.0.1", 0), NotificationFixture)
+    notifications.messages = []
+    Thread(target=notifications.serve_forever, daemon=True).start()
+    with server(root, 1, MYMEDIA_APPRISE_URL=f"http://127.0.0.1:{notifications.server_port}", MYMEDIA_DATABASE_URL="", MYMEDIA_SCAN_RETRIES="0") as api:
         browser = playwright.chromium.launch(channel="chrome", headless=True)
         page = browser.new_page(viewport={"width": 390, "height": 850})
         page.set_default_timeout(8000)
@@ -294,6 +312,18 @@ with TemporaryDirectory() as tmp, sync_playwright() as playwright:
         assert api("Catalog", {"libraryId": library})["provider"] == "auto"
         assert api("ListLibraries")["libraries"][0]["language"]=="ja-JP"
         page.goto(api.base + "/settings")
+        notices=page.locator("#notifications")
+        notices.get_by_label("配置密钥").fill("local-test")
+        notices.get_by_label("通知标签（可选）").fill("test")
+        notices.get_by_role("switch",name="启用通知").check()
+        notices.get_by_text("扫描完成",exact=True).click()
+        notices.get_by_text("扫描失败",exact=True).click()
+        notices.get_by_text("发送测试通知").click()
+        notices.get_by_text("Apprise 已接受测试通知").wait_for()
+        assert notifications.messages[-1]["tag"]=="test"
+        notices.get_by_text("保存通知设置").click()
+        notices.get_by_text("通知设置已保存").wait_for()
+        assert "local-test" not in page.request.get(api.base+"/manage/apprise").text()
         review.get_by_role("heading", name="媒体中心", exact=True).wait_for()
         review.get_by_text("PostgreSQL 已连接").wait_for()
         review.get_by_text("缓存上限 12 GiB").wait_for()
@@ -311,7 +341,8 @@ with TemporaryDirectory() as tmp, sync_playwright() as playwright:
             review.screenshot(path=dest)
         page.get_by_role("link",name="媒体库",exact=True).click()
         page.get_by_text("扫描计划").click()
-        page.get_by_label("Cron（北京时间）").fill("0 3 * * *")
+        page.get_by_text("每天",exact=True).click()
+        page.get_by_label("北京时间").fill("03:00")
         page.get_by_label("定时任务仅在没有其他扫描时启动").click()
         page.get_by_text("保存计划", exact=True).click()
         page.get_by_text("扫描计划已保存").wait_for()
@@ -343,12 +374,13 @@ with TemporaryDirectory() as tmp, sync_playwright() as playwright:
         check_job_controls(page, api.base)
         page.get_by_role("link", name="电影样例").wait_for()
         assert page.get_by_role("combobox",name="任务状态").input_value() == "全部状态"
+        choose(page.get_by_role("combobox", name="任务状态"), "running")
+        page.get_by_text("当前没有「扫描中」",exact=False).wait_for()
+        page.get_by_role("button",name="查看全部扫描").click()
+        page.get_by_role("link",name="电影样例").wait_for()
         choose(page.get_by_role("combobox", name="任务状态"), "completed")
-        page.get_by_label("选择 电影样例").check()
-        page.get_by_text("批量重试").click()
-        page.get_by_role("alert").wait_for()
-        page.get_by_label("全选当前列表").uncheck()
-        assert not page.get_by_text("批量重试").is_visible()
+        assert not page.get_by_label("选择 电影样例").count()
+        assert not page.get_by_text("批量重试").count()
         a.rename(root / "gone")
         library = api("ListLibraries")["libraries"][0]["id"]
         failed = api("ManageTask", {"action": "scan", "id": library})["id"]
@@ -443,12 +475,16 @@ with TemporaryDirectory() as tmp, sync_playwright() as playwright:
         page.get_by_role("button", name="重新检测").click()
         page.get_by_role("link", name="电影样例").first.click()
         page.get_by_label("查找").wait_for()
+        assert not page.get_by_role("button", name="管理本库").count()
+        page.goto(api.base + "/setup")
         page.get_by_role("button", name="管理本库").click()
         assert page.get_by_label("库名称").input_value()=="电影样例"
         assert page.locator(".shelfFields input:visible").evaluate_all("els=>new Set(els.map(e=>Math.round(e.getBoundingClientRect().left))).size") == 1
         page.set_viewport_size({"width":1280,"height":900})
         assert page.locator(".shelfFields input:visible").evaluate_all("els=>new Set(els.map(e=>Math.round(e.getBoundingClientRect().top))).size") == 1
         page.set_viewport_size({"width":390,"height":850})
+        page.keyboard.press("Escape")
+        assert page.get_by_role("dialog").is_visible()
         assert page.get_by_role("button", name="移除媒体库").is_enabled()
         assert not page.get_by_label("输入库名", exact=False).count()
         page.locator('input[type=file]').first.set_input_files({
@@ -462,79 +498,17 @@ with TemporaryDirectory() as tmp, sync_playwright() as playwright:
         page.get_by_role("button",name="恢复默认封面").click()
         with page.expect_navigation():
             page.get_by_role("button",name="保存媒体库设置").click()
+        page.get_by_role("link", name="电影样例").first.click()
         assert not page.get_by_role("button",name="文件查重").count()
         selected=page.locator('[aria-label^="选择 "][type=checkbox]').first
         selected.check()
-        page.get_by_role("button", name="文件操作").click()
-        findings = [
-            dict(kind="解码异常", byteOffset=2048), dict(kind="冻结", at=3.25),
-            dict(kind="不同步", offsetMs=-150), dict(kind="不同步", offsetMs=80),
-        ]
-        page.route("**/manage/deep/" + library, lambda route: route.fulfill(json=[
-            dict(id="checked", path="test.mp4", status="done", stale=False,
-                 due="2026-01-01T00:00:00Z", findings=findings)
-        ]), times=1)
-        page.get_by_text("全片深检",exact=True).click()
-        for label in ["字节偏移 2048", "冻结 3.3 秒", "音轨提前150 毫秒", "音轨延后80 毫秒"]:
-            page.get_by_text(label, exact=False).wait_for()
-        choose(page.get_by_role("combobox", name="全库深检周期"), "cron")
-        page.get_by_role("button", name="保存深检计划").click()
-        page.get_by_text("请输入 Cron 表达式。").wait_for()
-        choose(page.get_by_role("combobox", name="全库深检周期"), "7")
-        choose(page.get_by_role("combobox", name="全库解码速率上限"), "1")
-        page.get_by_role("button",name="保存深检计划").click()
-        page.get_by_text("下次检查",exact=False).first.wait_for()
-        choose(page.get_by_role("combobox", name="深检时间"), "60")
-        page.get_by_role("button",name="提交深检").click()
-        page.get_by_text("已加入深检队列。").wait_for()
-        page.get_by_text("全片深检",exact=True).click()
-        choose(page.get_by_role("combobox", name="操作范围"), "work")
-        choose(page.get_by_role("combobox", name="操作方式"), "delete")
-        page.get_by_role("button", name="预览文件清单").click()
-        page.get_by_text("永久删除 · 1 个文件").wait_for()
-        assert page.get_by_role("button",name="执行永久删除").is_disabled()
-        page.get_by_role("button",name="取消预览").click()
-        choose(page.get_by_role("combobox", name="操作范围"), "version")
-        choose(page.get_by_role("combobox", name="操作方式"), "copy")
-        page.get_by_role("button",name="预览文件清单").click()
-        page.get_by_label("请输入“确认执行”").fill("确认执行")
-        # Complete the real copy but lose its response. Only the journal
-        # can tell the UI whether the server committed the operation.
-        def lose_response(route):
-            assert route.fetch().ok
-            route.abort("connectionreset")
-
-        page.route("**/manage/files/*/execute", lose_response, times=1)
-        page.get_by_role("button",name="执行复制").click()
-        page.get_by_text("未收到服务器响应。", exact=True).wait_for()
-        page.get_by_text("近期操作显示本次已完成，共处理 1 个文件，无需重试。").wait_for()
-        assert not selected.is_checked()
-        assert sum(r.endswith("/execute") for r in requests) == 1
-        if dest := os.getenv("MYMEDIA_SCREENSHOT_DIR"):
-            page.screenshot(path=Path(dest) / "file-recovery.png")
-        # Copy schedules a rescan. A running scan intentionally blocks undo.
-        with psycopg.connect(url, autocommit=True) as db:
-            for _ in range(150):
-                if db.execute(
-                    """SELECT dirty_at IS NULL AND NOT EXISTS (
-                       SELECT FROM mymedia.scan WHERE library_id=l.id
-                       AND status IN ('queued','running'))
-                       FROM mymedia.library l WHERE id=%s""", (library,)
-                ).fetchone()[0]:
-                    break
-                time.sleep(0.1)
-            else:
-                raise AssertionError("Copy rescan did not finish")
-        page.get_by_text("复制 · 已完成",exact=False).click()
-        page.get_by_role("button",name="预览撤销").click()
-        page.get_by_label("请输入“确认永久删除”").fill("确认永久删除")
-        page.get_by_role("button",name="执行永久删除").click()
-        page.get_by_text("永久删除 · 已完成",exact=False).wait_for()
-        assert list(a.rglob("*.mp4")) == [a / "test.mp4"]
-        page.keyboard.press("Escape")
-        page.get_by_role("button", name="重新扫描").click()
-        page.get_by_text("扫描已提交，可在任务页查看。").wait_for()
+        assert not page.get_by_role("button", name="文件操作").count()
+        selected.uncheck()
+        with page.expect_response("**/mymedia.v1.SystemService/ManageTask") as submitted:
+            page.get_by_role("button", name="重新扫描").click()
+        assert submitted.value.ok
         wait_for(api, "completed")
+        page.get_by_text("扫描已提交，可在任务页查看。").wait_for(state="hidden")
         assert library in page.url
         page.get_by_text("实时监听与扫描规则").click()
         page.get_by_label("通配符").fill("*.tmp")
@@ -546,13 +520,18 @@ with TemporaryDirectory() as tmp, sync_playwright() as playwright:
         page.get_by_text("保存并核对").click()
         page.get_by_text("已保存，系统将按新规则核对目录。").wait_for()
         page.goto(api.base + "/setup")
-        page.get_by_text("扫描计划").click()
-        page.get_by_label("优先级（-10 至 10）").fill("3")
-        page.get_by_text("按条件扫描").click()
-        page.get_by_text("任务已提交").wait_for()
-        wait_for(api, "completed")
+        with page.expect_response("**/mymedia.v1.SystemService/ListTasks") as response:
+            page.get_by_text("扫描计划").click()
+        response.value.finished()
+        assert not page.get_by_text("优先级",exact=False).count()
+        assert not page.get_by_text("手动扫描的前置任务").count()
+        assert not page.get_by_text("按条件扫描").count()
         page.get_by_role("button", name="扫描", exact=True).click()
         page.get_by_text("扫描已提交，可在任务页查看进度。").wait_for()
+        assert {"success","failure"} <= {m["type"] for m in notifications.messages}, notifications.messages
+        assert all(str(a) not in m["body"] for m in notifications.messages)
+        notifications.shutdown()
+        notifications.server_close()
         assert not errors, errors
         if save:
             save()
@@ -560,3 +539,15 @@ with TemporaryDirectory() as tmp, sync_playwright() as playwright:
         print(
             "Browser OK: settings, permissions, schedules, stream sharing, filters, mobile width"
         )
+
+    with server(root, 2, MYMEDIA_TMDB_API_KEY="  fixture-managed  ") as api:
+        services = api("Services", {"action":"list"})["services"]
+        entries = [s for s in services if s["provider"] == "tmdb"]
+        assert len(entries) == 1 and entries[0]["hasSecret"] and not entries[0].get("endpoint")
+        assert "fixture-managed" not in str(services)
+        for action in ("remove","save","verify_save"):
+            api("Services", dict(action=action,provider="tmdb",secret="override"),400)
+    with server(root, 3, MYMEDIA_TMDB_API_KEY=" ") as api:
+        services = api("Services", {"action":"list"}).get("services",[])
+        assert not any(s["provider"]=="tmdb" for s in services)
+        print("TMDB environment override and fallback OK")
