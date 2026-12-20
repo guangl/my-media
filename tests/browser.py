@@ -463,24 +463,29 @@ with TemporaryDirectory() as tmp, sync_playwright() as playwright:
         library = api("ListLibraries")["libraries"][0]["id"]
         failed = api("ManageTask", {"action": "scan", "id": library})["id"]
         wait_for(api, "failed", failed)
+        # File watcher events can create another failed scan with the same library name.
+        failed_link = page.locator(f'a[href*="id={failed}"]').filter(has_text="电影样例")
+        failed_check = page.locator(".line").filter(has=failed_link).get_by_label("选择 电影样例")
         page.goto(api.base + "/tasks?status=failed")
-        page.get_by_role("link", name="电影样例").click()
+        failed_link.click()
         page.reload()
         page.get_by_text("返回列表").click()
         assert "status=failed" in page.url
-        page.get_by_role("link", name="电影样例").click()
+        failed_link.click()
         page.get_by_text("重试", exact=True).wait_for()
         page.route("**/ManageTask", lambda route: route.fulfill(status=409), times=2)
         page.get_by_text("重试", exact=True).click()
         page.get_by_text("任务状态已变化或连接中断", exact=False).wait_for()
         page.get_by_text("返回列表").click()
-        page.get_by_label("选择 电影样例").check()
+        failed_check.check()
         with page.expect_response("**/ManageTask") as rejected:
             page.get_by_role("button", name="批量重试").click()
         assert rejected.value.status == 409
-        page.get_by_label("全选可操作任务", exact=False).uncheck()
-        assert not page.get_by_label("选择 电影样例").is_checked()
-        page.get_by_role("link", name="电影样例").click()
+        all_tasks = page.get_by_label("全选可操作任务", exact=False)
+        all_tasks.check()
+        all_tasks.uncheck()
+        assert not failed_check.is_checked()
+        failed_link.click()
         (root / "gone").rename(a)
         # Drop the subscription while the server completes the retry.
         page.context.set_offline(True)

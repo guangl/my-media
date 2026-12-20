@@ -409,6 +409,9 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
                 choose(page.get_by_role("combobox", name="要保留的轨道"), "1")
                 page.get_by_role("button", name="核对清理清单").click()
                 page.get_by_role("button", name="预览文件清单").click()
+                # A disabled execute button alone does not mean preview has finished.
+                # Wait until the dialog is dismissible before sending Escape.
+                page.locator('button:enabled').filter(has_text="取消预览").focus()
                 assert page.get_by_role("button", name="执行永久删除").is_disabled()
                 page.keyboard.press("Escape")
                 page.get_by_role("dialog",name="文件操作").wait_for(state="detached")
