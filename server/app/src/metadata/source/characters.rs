@@ -36,7 +36,9 @@ fn identity(row: &Value) -> Option<(String, String)> {
 
 impl Source {
     pub(in crate::metadata) async fn cast(&self, id: &str) -> Result<Value> {
-        let rows = fetch(self.get(&format!("/subjects/{id}/characters"))).await?;
+        let rows = self
+            .shared(self.get(&format!("/subjects/{id}/characters")))
+            .await?;
         let mut cast = Vec::new();
         for row in rows.as_array().ok_or_else(fail)?.iter().take(32) {
             let Some((id, name)) = identity(row) else {

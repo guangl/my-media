@@ -29,9 +29,18 @@ export function usesMoviePoster(item: CatalogItem, kind: string) {
 export function catalogImage(item: CatalogItem, kind: string) {
   const privateMovie = isPrivateMovie(item);
   const artwork = privateMovie ? info(item, "poster") : item.episode ? info(item, "still") : "";
-  const preferred = artwork.startsWith("/images/posters/") ? artwork : "";
-  const fallback = (!privateMovie && item.thumbnail) || "/art/" + kind + ".svg";
+  const episode = !privateMovie && !!item.episode;
+  const remoteStill =
+    episode &&
+    /^https:\/\/image\.tmdb\.org\/t\/p\/(?:w\d+|original)\/[\w-]+\.(?:jpe?g|png|webp)$/i.test(
+      artwork,
+    );
+  const preferred = artwork.startsWith("/images/posters/") || remoteStill ? artwork : "";
+  // A series poster is not an episode still. Only fall back to an extracted frame.
+  const thumbnail = episode && !item.thumbnail.startsWith("/images/catalog/") ? "" : item.thumbnail;
+  const fallback = (!privateMovie && thumbnail) || "/art/" + kind + ".svg";
   return {
+    referrerPolicy: "no-referrer" as const,
     src: preferred || fallback,
     onError: (event: SyntheticEvent<HTMLImageElement>) => {
       const image = event.currentTarget;

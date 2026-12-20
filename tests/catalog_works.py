@@ -32,6 +32,8 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
           FROM generate_series(1,65) i,generate_series(1,4) n""", (lib, str(area)))
         db.execute("""UPDATE mymedia.catalog SET thumbnail='/art/anime.svg',
                    fields=jsonb_build_object('still','/images/posters/'||id::text)""")
+        db.execute("""UPDATE mymedia.catalog SET fields=jsonb_build_object('still','https://image.tmdb.org/t/p/w500/episode.jpg')
+                   WHERE series='系列1' AND episode='10'""")
         # Two translated names with the same explicit folder ID are a single work.
         db.execute("""UPDATE mymedia.catalog SET path='[tmdbid=123]/'||path,
             series=CASE WHEN season='2' THEN 'Translated' ELSE series END,
@@ -70,6 +72,9 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
             page.set_default_timeout(6000)
             page.route("**/images/posters/*", lambda route: route.fulfill(
                 content_type="image/svg+xml", body='<svg xmlns="http://www.w3.org/2000/svg" width="32" height="18"/>'))
+            still = "https://image.tmdb.org/t/p/w500/episode.jpg"
+            page.route(still, lambda route: route.fulfill(
+                content_type="image/svg+xml", body='<svg xmlns="http://www.w3.org/2000/svg" width="500" height="281"/>'))
             page.goto(api.base + "/options?library=" + lib)
             page.wait_for_url("**/catalog?library=" + lib)
             cards = page.locator(".workCard")
@@ -101,6 +106,15 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
             for n in (0,1):
                 card = page.locator("[data-item-id]").nth(n)
                 assert card.locator("img").get_attribute("src") == "/images/posters/" + card.get_attribute("data-item-id")
+            episode_card = page.locator("[data-item-id]").nth(2)
+            assert episode_card.locator("img").get_attribute("src") == still
+            episode_card.locator(".itemName").click()
+            hero = page.locator(".mediaHero img.still")
+            hero.wait_for()
+            assert hero.get_attribute("src") == still
+            assert hero.get_attribute("referrerpolicy") == "no-referrer"
+            page.get_by_role("dialog").get_by_role("button", name="关闭").click()
+            hero.wait_for(state="hidden")
             # The caption is below the cover. Hover must not shrink the clickable overlay.
             caption = row.locator("p:not([title])").first
             caption.hover(force=True)  # The button overlay receives the pointer.

@@ -1,4 +1,4 @@
-use super::{number, tmdb_episode, tmdb_work, unique_match, verified};
+use super::{listed_episode, number, tmdb_episode, tmdb_work, unique_match, verified};
 use crate::metadata::chinese_field;
 use crate::metadata::source::Source;
 use crate::mymedia::v1::Candidate;
@@ -97,6 +97,7 @@ fn requires_one_distinct_identity_and_preserves_year_constraints() {
 async fn collects_only_verified_missing_fields_and_rejects_duplicate_numbers() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let mut src = Source {
+        batch: None,
         name: "bangumi".into(),
         base: format!("http://{}", listener.local_addr().unwrap()),
         key: String::new(),
@@ -162,4 +163,35 @@ fn trusts_tagged_chinese_with_a_katakana_name_but_not_japanese_fallbacks() {
     tmdb_episode(&ep, &mut fields, "zh-CN");
     assert!(chinese_field(&fields, "episodeSummary"));
     assert!(!chinese_field(&fields, "episodeTitle"));
+}
+
+#[test]
+fn requires_unique_localized_season_entries_before_skipping_episode_requests() {
+    let row = json!({"show_id":10,"season_number":2,"episode_number":4,"air_date":"2020-02-03",
+        "name":"重逢","overview":"久别重逢","still_path":"/frame.jpg"});
+    let season = |r: &serde_json::Value| json!({"season_number":2,"episodes":[r]});
+    assert_eq!(
+        listed_episode(&season(&row), true, "10", 2, 4),
+        Some(row.clone())
+    );
+    for (key, value) in [
+        ("name", json!("第4集")),
+        ("overview", json!("見つけた")),
+        ("overview", json!("")),
+        ("season_number", json!(1)),
+        ("episode_number", json!(5)),
+        ("show_id", json!(11)),
+        ("still_path", json!(null)),
+        ("air_date", json!("2020-02-31")),
+    ] {
+        let mut bad = row.clone();
+        bad[key] = value;
+        assert_eq!(listed_episode(&season(&bad), true, "10", 2, 4), None);
+    }
+    let maze = json!({"season":2,"number":4,"name":"One","airdate":"2020-02-03"});
+    assert_eq!(
+        listed_episode(&json!([maze]), false, "5", 2, 4),
+        Some(maze.clone())
+    );
+    assert_eq!(listed_episode(&json!([maze, maze]), false, "5", 2, 4), None);
 }

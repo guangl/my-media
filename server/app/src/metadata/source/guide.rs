@@ -1,4 +1,4 @@
-use super::{Source, fail, fetch, first};
+use super::{Source, fail, first};
 use crate::db::{self, Result, offline};
 use crate::viewing::Data;
 use chrono::NaiveDate;
@@ -97,7 +97,9 @@ impl Source {
                     let Some(s) = entry["season_number"].as_u64() else {
                         continue;
                     };
-                    let data = fetch(self.get(&format!("/tv/{id}/season/{s}"))).await?;
+                    let data = self
+                        .shared(self.get(&format!("/tv/{id}/season/{s}")))
+                        .await?;
                     for ep in data["episodes"].as_array().ok_or_else(fail)? {
                         if let Some(e) = ep["episode_number"].as_u64() {
                             add(&mut rows, s, e, ep)
@@ -116,7 +118,9 @@ impl Source {
                 }
             }
             _ => {
-                let data = fetch(self.get(&format!("/shows/{id}/episodes?specials=1"))).await?;
+                let data = self
+                    .shared(self.get(&format!("/shows/{id}/episodes?specials=1")))
+                    .await?;
                 for ep in data.as_array().ok_or_else(fail)? {
                     if let (Some(s), Some(e)) = (ep["season"].as_u64(), ep["number"].as_u64()) {
                         add(&mut rows, s, e, ep)

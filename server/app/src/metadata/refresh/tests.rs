@@ -151,3 +151,18 @@ fn only_use_unambiguous_tmdb_tags_below_library_root() {
     assert_eq!(tmdb_hint("/tv/[tmdbid=1]/a", "/tv/[tmdbid=1]"), None);
     assert_eq!(tmdb_hint("/tv2/[tmdbid=1]", "/tv"), None);
 }
+
+#[test]
+fn aligns_unpadded_episode_dates_without_accepting_invalid_dates() {
+    for (a, b, matched) in [
+        ("2011-1-8", "2011-01-08", true),
+        ("2011-01-08", "2011-1-8", true),
+        ("2011-1-8", "2011-01-09", false),
+        ("2011-02-30", "2011-02-30", false),
+    ] {
+        let mut primary = json!({"episodeAirDate":a});
+        let other = json!({"episodeAirDate":b,"episodeSummary":"分集简介"});
+        combine(&mut primary, &other, "tmdb", "zh-CN", false);
+        assert_eq!(primary.get("episodeSummary").is_some(), matched);
+    }
+}

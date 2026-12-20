@@ -144,7 +144,57 @@ fn unique_match(hits: &[Candidate], title: &str, year: &str) -> Option<String> {
         .then(|| first.external_id.clone())
 }
 
+// A season response can replace an episode lookup only when it identifies a
+// single regular episode. Leave translation fallback to the detail endpoint.
+fn listed_episode(data: &Value, tmdb: bool, id: &str, season: u32, episode: u32) -> Option<Value> {
+    let (rows, s, e, date) = if tmdb {
+        if data["season_number"] != season {
+            return None;
+        }
+        (
+            &data["episodes"],
+            "season_number",
+            "episode_number",
+            "air_date",
+        )
+    } else {
+        (data, "season", "number", "airdate")
+    };
+    let mut matches = rows
+        .as_array()?
+        .iter()
+        .filter(|row| row[s] == season && row[e] == episode);
+    let row = matches.next()?;
+    if matches.next().is_some() || string(&row["name"]).is_empty() {
+        return None;
+    }
+    NaiveDate::parse_from_str(row[date].as_str()?, "%Y-%m-%d").ok()?;
+    if tmdb
+        && (string(&row["show_id"]) != id
+            || !usable(row["name"].as_str()?)
+            || !chinese_text(row["name"].as_str()?)
+            || !chinese_text(row["overview"].as_str()?)
+            || !row["still_path"].as_str()?.starts_with('/'))
+    {
+        return None;
+    }
+    Some(row.clone())
+}
+
 impl Source {
+    pub(super) async fn batch_episode(&self, id: &str, season: u32, episode: u32) -> Option<Value> {
+        if self.batch.is_none() || season == 0 || episode == 0 {
+            return None;
+        }
+        let path = match self.name.as_str() {
+            "tmdb" if self.lang == "zh-CN" => format!("/tv/{id}/season/{season}"),
+            "tvmaze" => format!("/shows/{id}/episodes?specials=1"),
+            _ => return None,
+        };
+        let data = self.shared(self.get(&path)).await.ok()?;
+        listed_episode(&data, self.name == "tmdb", id, season, episode)
+    }
+
     pub(in crate::metadata) async fn resolve(
         &self,
         existing: &str,
@@ -172,10 +222,11 @@ impl Source {
     ) -> Result<()> {
         let kind = u8::from(special);
         for offset in (0..10000_u64).step_by(100) {
-            let page = fetch(self.get(&format!(
-                "/episodes?subject_id={id}&type={kind}&limit=100&offset={offset}"
-            )))
-            .await?;
+            let page = self
+                .shared(self.get(&format!(
+                    "/episodes?subject_id={id}&type={kind}&limit=100&offset={offset}"
+                )))
+                .await?;
             let data = page["data"].as_array().ok_or_else(fail)?;
             for ep in data {
                 if ep.get("type").is_none_or(|t| *t == kind)

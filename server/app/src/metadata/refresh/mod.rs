@@ -7,13 +7,14 @@ use diesel::OptionalExtension;
 use diesel::sql_query;
 use diesel::sql_types::{BigInt, Bool, Integer, Text};
 use diesel_async::RunQueryDsl;
+use futures_util::future::join_all;
 use regex::Regex;
 use serde_json::{Value, json};
 use std::path::Path;
 use std::sync::{Arc, LazyLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use thumbnail::frame;
-use tokio::sync::watch;
+use tokio::sync::{Mutex, watch};
 
 mod thumbnail;
 
@@ -79,6 +80,10 @@ fn merge(old: &mut Value, new: &Value, locks: &[String], force: bool, language: 
 struct Job {
     id: String,
     claim: String,
+    library_id: String,
+    queued_ms: u64,
+    #[serde(skip, default = "Instant::now")]
+    claimed: Instant,
     revision: i64,
     path: String,
     root: String,
@@ -134,7 +139,9 @@ fn combine(
     let air = string(&fields["episodeAirDate"]);
     let other_air = string(&other["episodeAirDate"]);
     let same_episode = if !air.is_empty() && !other_air.is_empty() {
-        air == other_air && NaiveDate::parse_from_str(&air, "%Y-%m-%d").is_ok()
+        // Bangumi sometimes omits leading zeros in month and day.
+        NaiveDate::parse_from_str(&air, "%Y-%m-%d")
+            .is_ok_and(|date| NaiveDate::parse_from_str(&other_air, "%Y-%m-%d") == Ok(date))
     } else {
         let title = string(&fields["episodeTitle"]);
         !title.is_empty() && title == string(&other["episodeTitle"])
@@ -213,11 +220,7 @@ async fn collect(
     if tv {
         providers.push("tvmaze");
     }
-    if job.provider != "auto" {
-        providers.retain(|p| *p != job.provider);
-        providers.insert(0, &job.provider);
-    }
-    for name in providers {
+    let request = |name| async move {
         let mapped = string(&job.fields["bangumiId"]);
         let existing = if name == job.provider {
             &job.external_id
@@ -228,7 +231,22 @@ async fn collect(
         } else {
             ""
         };
-        match collect_one(pool, job, name, existing).await {
+        (name, collect_one(pool, job, name, existing).await)
+    };
+    // Resolve an established identity before asking supplementary sources.
+    // join_all preserves merge order even if the fastest source changes.
+    let mut responses = Vec::new();
+    if job.provider != "auto" {
+        providers.retain(|p| *p != job.provider);
+        let (name, response) = request(job.provider.as_str()).await;
+        let Some(primary) = response? else {
+            return Ok(None);
+        };
+        responses.push((name, Ok(Some(primary))));
+    }
+    responses.extend(join_all(providers.into_iter().map(request)).await);
+    for (name, response) in responses {
+        match response {
             Ok(Some((id, mut data))) => {
                 if name == "bangumi" {
                     data["bangumiId"] = json!(id);
@@ -261,10 +279,6 @@ async fn collect(
             }
             Err(e) => failure = Some(e),
         }
-        // A previously identified work keeps its identity through outages.
-        if name == job.provider && result.is_none() {
-            break;
-        }
     }
     if result.is_none()
         && let Some(error) = failure
@@ -280,13 +294,21 @@ async fn collect_one(
     provider: &str,
     existing: &str,
 ) -> Result<Option<(String, Value)>> {
-    let src = Source::load(
+    let mut src = Source::load(
         pool,
         provider,
         &job.language,
         kind(&job.kind, &job.season, &string(&job.fields["mediaType"])),
     )
     .await?;
+    if job.automatic && !job.season.is_empty() {
+        src.batch = Some((
+            job.library_id.clone(),
+            job.claimed
+                .checked_sub(Duration::from_millis(job.queued_ms))
+                .unwrap_or(job.claimed),
+        ));
+    }
     let Some(id) = src
         .resolve(existing, &job.series, &job.year, job.kind == "anime")
         .await?
@@ -372,7 +394,8 @@ async fn stale(pool: &db::Db, job: &Job) -> Result<()> {
     Ok(())
 }
 
-async fn refresh(pool: &db::Db) -> Result<bool> {
+async fn refresh(pool: &db::Db, gate: &Mutex<()>) -> Result<bool> {
+    let guard = gate.lock().await;
     let row=sql_query("WITH gate AS MATERIALIZED (SELECT mymedia.work_claim('metadata',$1) locked), due AS (
       SELECT c.id FROM mymedia.catalog c JOIN mymedia.library l ON l.id=c.library_id,gate
       WHERE gate.locked AND NOT removed AND missing_since IS NULL AND problem='' AND NOT (root=ANY(l.unavailable))
@@ -380,8 +403,9 @@ async fn refresh(pool: &db::Db) -> Result<bool> {
       ORDER BY refresh_priority DESC,refresh_at,c.id LIMIT 1 FOR UPDATE OF c SKIP LOCKED)
       UPDATE mymedia.catalog c SET claim=gen_random_uuid(),claimed_until=now()+interval '2 minutes'
       FROM due,mymedia.library l WHERE c.id=due.id AND l.id=c.library_id
-      RETURNING (to_jsonb(c)||jsonb_build_object('kind',l.kind,'automatic',l.provider='auto' AND (c.provider='auto' OR coalesce(c.fields->>'_automatic','')='true'),'language',l.language,'days',COALESCE((l.rules->>'refreshDays')::int,0)))::text AS data")
+      RETURNING (to_jsonb(c)||jsonb_build_object('queued_ms',floor(greatest(0,extract(epoch from (now()-c.refresh_at))*1000))::bigint,'kind',l.kind,'automatic',l.provider='auto' AND (c.provider='auto' OR coalesce(c.fields->>'_automatic','')='true'),'language',l.language,'days',COALESCE((l.rules->>'refreshDays')::int,0)))::text AS data")
       .bind::<Bool,_>(playback::active()).get_result::<Data>(&mut db::connection(pool).await?).await.optional().map_err(offline)?;
+    drop(guard);
     let Some(row) = row else { return Ok(false) };
     let mut j: Job = serde_json::from_str(&row.data).map_err(offline)?;
     let fresh = || scanner::same(&j.path, &j.fingerprint) && library::check_root(&j.root).is_some();
@@ -474,7 +498,11 @@ async fn refresh(pool: &db::Db) -> Result<bool> {
 
 pub async fn worker(system: Arc<System>, shutdown: watch::Receiver<()>) {
     let mut workers = tokio::task::JoinSet::new();
+    // Both queues use the same nonblocking PostgreSQL advisory lock. Avoid
+    // treating contention between our own workers as an empty queue.
+    let claim_gate = Arc::new(Mutex::new(()));
     for lane in 0..4 {
+        let gate = claim_gate.clone();
         let system = system.clone();
         let mut stop = shutdown.clone();
         workers.spawn(async move {
@@ -493,9 +521,9 @@ pub async fn worker(system: Arc<System>, shutdown: watch::Receiver<()>) {
                         let mut claimed = false;
                         for manual in [manual_first, !manual_first] {
                             let result = if manual {
-                                super::harvest::step(pool).await
+                                super::harvest::step(pool, &gate).await
                             } else {
-                                refresh(pool).await
+                                refresh(pool, &gate).await
                             };
                             if matches!(result, Ok(true)) {
                                 claimed = true;
@@ -507,7 +535,7 @@ pub async fn worker(system: Arc<System>, shutdown: watch::Receiver<()>) {
                         }
                         claimed
                     } {
-                    if playback::active() { 2000 } else { 100 }
+                    if playback::active() { 2000 } else { 10 }
                 } else {
                     1500
                 };

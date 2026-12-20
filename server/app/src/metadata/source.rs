@@ -9,7 +9,7 @@ use diesel_async::RunQueryDsl;
 use reqwest::{Client, RequestBuilder};
 use serde_json::{Value, json};
 use std::sync::LazyLock;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 mod characters;
 mod collection;
@@ -17,6 +17,7 @@ mod collector;
 mod guide;
 mod people;
 mod relations;
+mod shared;
 
 static HTTP: LazyLock<Client> = LazyLock::new(|| {
     Client::builder()
@@ -29,6 +30,7 @@ static HTTP: LazyLock<Client> = LazyLock::new(|| {
 pub(super) static NETWORK: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(3);
 pub(super) struct Source {
     pub(super) name: String,
+    pub(super) batch: Option<(String, Instant)>,
     base: String,
     key: String,
     lang: String,
@@ -126,6 +128,7 @@ impl Source {
         {
             return Ok(Self {
                 name: name.into(),
+                batch: None,
                 base: format!("http://127.0.0.1:{p}/{name}"),
                 key: String::new(),
                 lang: lang.into(),
@@ -134,6 +137,7 @@ impl Source {
         }
         Ok(Self {
             name: name.into(),
+            batch: None,
             base: base.into(),
             key,
             lang: lang.into(),
@@ -249,8 +253,8 @@ impl Source {
                 "search",
             ),
         };
-        let v = fetch(req).await?;
-        let list = if key.is_empty() { &v } else { &v[key] };
+        let v = self.shared(req).await?;
+        let list = if key.is_empty() { v.as_ref() } else { &v[key] };
         Ok(list
             .as_array()
             .ok_or_else(fail)?
@@ -290,7 +294,7 @@ impl Source {
             "tvmaze" => format!("/shows/{id}?embed=cast"),
             _ => format!("/wiki/Special:EntityData/{id}.json"),
         };
-        let v = fetch(self.get(&path)).await?;
+        let v = self.shared(self.get(&path)).await?;
         if self.name == "wikidata" {
             let entity = &v["entities"][id];
             let lang = self.lang.split('-').next().unwrap_or("zh");
@@ -440,7 +444,9 @@ impl Source {
         {
             let ep = match self.name.as_str() {
                 "tmdb" if !group.is_empty() => {
-                    let groups = fetch(self.get(&format!("/tv/episode_group/{group}"))).await?;
+                    let groups = self
+                        .shared(self.get(&format!("/tv/episode_group/{group}")))
+                        .await?;
                     fields["_groups"] = groups["groups"].clone();
                     let season = groups["groups"]
                         .as_array()
@@ -456,19 +462,20 @@ impl Source {
                         .cloned()
                         .ok_or_else(fail)?
                 }
-                "tmdb" => {
-                    fetch(self.get(&format!(
-                        "/tv/{id}/season/{s}/episode/{e}?append_to_response=translations"
-                    )))
-                    .await?
-                }
                 "bangumi" => self.bangumi_episode(id, s, e).await?,
-                _ => {
-                    fetch(self.get(&format!(
-                        "/shows/{id}/episodebynumber?season={s}&number={e}"
-                    )))
-                    .await?
-                }
+                _ => match self.batch_episode(id, s, e).await {
+                    Some(row) => row,
+                    None => {
+                        let path = if self.name == "tmdb" {
+                            format!(
+                                "/tv/{id}/season/{s}/episode/{e}?append_to_response=translations"
+                            )
+                        } else {
+                            format!("/shows/{id}/episodebynumber?season={s}&number={e}")
+                        };
+                        fetch(self.get(&path)).await?
+                    }
+                },
             };
             fields["episodeAirDate"] = json!(first(&ep, &["air_date", "airdate"]));
             fields["episodeTitle"] = json!(if self.lang.starts_with("zh") {

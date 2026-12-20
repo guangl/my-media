@@ -125,8 +125,9 @@ class Provider(BaseHTTPRequestHandler):
                 data["results"].append({"id": 11, "name": title})
         elif "/season/" in path.path and "/episode/" not in path.path:
             season = int(path.path.split("/")[-1])
-            data = {"episodes": [
-                {"episode_number": n, "name": f"第{n}集", "overview": "剧情",
+            data = {"season_number": season, "episodes": [
+                {"episode_number": n, "show_id": 10, "season_number": season,
+                 "name": "归途" if n == 4 else f"第{n}集", "overview": "剧情", "still_path": "/frame.jpg",
                  "air_date": "2099-05-01" if n == 4 else None if n == 5 else "2020-01-01"}
                 for n in range(1, 6 if season == 2 else 2)
             ]}
@@ -837,14 +838,16 @@ with (
         print("Continuous directory activity OK")
         auto_dir = root / "media/automatic"
         auto_dir.mkdir()
-        shutil.copyfile(original, auto_dir / "Show.S02E03.mp4")
+        for episode in range(3, 7):
+            shutil.copyfile(original, auto_dir / f"Show.S02E{episode:02}.mp4")
+        batch_start = len(calls)
         automatic = api("CreateLibrary", dict(
             name="Automatic", kind="anime", language="zh-CN",
             roots=[str(auto_dir)], provider="auto",
         ))["id"]
         def merged_fields():
             row = db.execute(
-                "SELECT provider,external_id,fields FROM mymedia.catalog WHERE library_id=%s AND note='已采集'",
+                "SELECT provider,external_id,fields FROM mymedia.catalog WHERE library_id=%s AND episode='3' AND note='已采集'",
                 (automatic,),
             ).fetchone()
             return row
@@ -853,7 +856,22 @@ with (
         assert auto_fields["tmdbScore"] == "8.3" and auto_fields["voices"] == "叶", auto_fields
         assert auto_fields["episodeTitle"] == "重逢"
         assert auto_fields["bangumiId"] == "42"
-        print("Automatic field merge OK")
+        until(lambda: db.execute(
+            "SELECT count(*) FROM mymedia.catalog WHERE library_id=%s AND note='已采集'",
+            (automatic,),
+        ).fetchone()[0] == 4)
+        paths = [urlparse(p).path for p in calls[batch_start:]]
+        for path in ("/tmdb/tv/10", "/bangumi/subjects/42/characters", "/tvmaze/shows/5"):
+            assert paths.count(path) == 1, paths
+        assert paths.count("/tmdb/tv/10/season/2") == 1, paths
+        assert paths.count("/tvmaze/shows/5/episodebynumber") == 3, paths
+        for n in range(3, 7):
+            assert paths.count(f"/tmdb/tv/10/season/2/episode/{n}") == (0 if n == 4 else 1), paths
+        assert db.execute(
+            "SELECT fields->>'episodeTitle',fields->>'episodeSummary' FROM mymedia.catalog WHERE library_id=%s AND episode='4'",
+            (automatic,),
+        ).fetchone() == ("归途", "剧情")
+        print("Automatic field merge and shared series requests OK")
         # Disconnect the root while a provider response is in flight. Neither
         # an older copy preview nor the provider may alter the offline item.
         primary, sibling = root / "media/primary", root / "media/sibling"

@@ -1,4 +1,4 @@
-use super::{Source, fail, fetch, first};
+use super::{Source, fail, first};
 use crate::{
     db::{self, Result, offline},
     viewing::Data,
@@ -18,7 +18,9 @@ impl Source {
         if fresh.data == "true" {
             return Ok(());
         }
-        let response = fetch(self.get(&format!("/subjects/{id}/subjects"))).await?;
+        let response = self
+            .shared(self.get(&format!("/subjects/{id}/subjects")))
+            .await?;
         let mut entries = BTreeMap::new();
         for row in response.as_array().ok_or_else(fail)? {
             let Some(key) = row["id"].as_u64().filter(|n| *n > 0) else {

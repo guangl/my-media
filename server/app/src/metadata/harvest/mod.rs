@@ -17,6 +17,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{collections::HashSet, path::Path, sync::LazyLock, time::Duration};
 
+use tokio::sync::Mutex;
+
 mod ai;
 mod apply;
 mod collect;
@@ -347,13 +349,15 @@ async fn run(pool: &Db, request: Value) -> std::result::Result<Value, String> {
     Ok(json!({"status":"done","record":record,"note":note}))
 }
 
-pub(in crate::metadata) async fn step(pool: &Db) -> Result<bool> {
+pub(in crate::metadata) async fn step(pool: &Db, gate: &Mutex<()>) -> Result<bool> {
+    let guard = gate.lock().await;
     let row = sql_query(include_str!("claim.sql"))
         .bind::<Bool, _>(playback::active())
         .get_result::<Data>(&mut db::connection(pool).await?)
         .await
         .optional()
         .map_err(offline)?;
+    drop(guard);
     let Some(row) = row else { return Ok(false) };
     let mut job: Value = serde_json::from_str(&row.data).map_err(offline)?;
     if job["output"] == "pending" {
