@@ -74,8 +74,10 @@
       let scan = PlaybackScan(model)
       defer { scan.cancel() }
       scan.press(-1, at: ProcessInfo.processInfo.systemUptime - 1)
-      let deadline = ContinuousClock.now + .seconds(3)
-      while model.current >= 50 && ContinuousClock.now < deadline {
+      // AppKit rendering in parallel tests may monopolize the main actor.
+      // Give both the hold timer and the reverse seek task a chance to run.
+      for _ in 0..<60 {
+        if model.current < 50 { break }
         try await Task.sleep(for: .milliseconds(25))
       }
       #expect(model.current < 50)
