@@ -85,6 +85,30 @@ struct CreditProfile: View {
   @State private var retry = 0
   @State private var failed = false
   @State private var loading = true
+  var filterForm: some View {
+    Form {
+      TextField("年份", text: $year, prompt: Text("不限"))
+      Picker("最低评分", selection: $minRating) {
+        Text("不限").tag("")
+        ForEach(1...10, id: \.self) { Text("\($0) 分").tag(String($0)) }
+      }
+      Picker("类型", selection: $kind) {
+        Text("全部").tag("")
+        Text("电影").tag("movie")
+        Text("电视剧").tag("series")
+        Text("番剧").tag("anime")
+        Text("纪录片").tag("documentary")
+      }
+      Button("清除筛选") {
+        year = ""
+        minRating = ""
+        kind = ""
+        role = ""
+      }
+    }.formStyle(.grouped).frame(width: 300, height: 250).presentationCompactAdaptation(
+      .popover)
+  }
+
   var body: some View {
     let items = pages.items.filter { kind.isEmpty || $0.libraryKind == kind }
     let roles = person.availableRoles(in: items)
@@ -131,27 +155,7 @@ struct CreditProfile: View {
           }
           Button("筛选作品", systemImage: "slider.horizontal.3") { filtering.toggle() }
             .labelStyle(.iconOnly).popover(isPresented: $filtering) {
-              Form {
-                TextField("年份", text: $year, prompt: Text("不限"))
-                Picker("最低评分", selection: $minRating) {
-                  Text("不限").tag("")
-                  ForEach(1...10, id: \.self) { Text("\($0) 分").tag(String($0)) }
-                }
-                Picker("类型", selection: $kind) {
-                  Text("全部").tag("")
-                  Text("电影").tag("movie")
-                  Text("电视剧").tag("series")
-                  Text("番剧").tag("anime")
-                  Text("纪录片").tag("documentary")
-                }
-                Button("清除筛选") {
-                  year = ""
-                  minRating = ""
-                  kind = ""
-                  role = ""
-                }
-              }.formStyle(.grouped).frame(width: 300, height: 250).presentationCompactAdaptation(
-                .popover)
+              filterForm
             }
         }
         if !pages.items.isEmpty || (!loading && !failed) {

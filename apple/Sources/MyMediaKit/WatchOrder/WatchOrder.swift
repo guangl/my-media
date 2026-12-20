@@ -125,6 +125,9 @@ struct WatchSelection: Equatable {
 struct WatchOrder: View {
   let client: PlaybackClient
   let clip: Clip
+  var fetchCandidates: (PlaybackClient, String) async throws -> [WatchCandidate] = { client, id in
+    try await WatchCandidate.fetch(client, item: id)
+  }
   @State private var selection = WatchSelection()
   @State private var failed = false
   @State private var loading = true
@@ -376,7 +379,7 @@ extension WatchOrder {
     loading = true
     defer { loading = false }
     do {
-      selection.rows = try await WatchCandidate.fetch(client, item: clip.id)
+      selection.rows = try await fetchCandidates(client, clip.id)
       let name = clip.series.isEmpty ? clip.title : clip.series
       selection.title = name + (selection.rows.count > 1 ? " · 观看顺序" : "")
       failed = false

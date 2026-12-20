@@ -64,6 +64,10 @@ import SwiftUI
   func downloads(_ store: DownloadStore) {
     guard publish != nil, store === DownloadStore.shared else { return }
     let server = UserDefaults.standard.string(forKey: "server") ?? ""
+    publishDownloads(store, server: server)
+  }
+
+  func publishDownloads(_ store: DownloadStore, server: String) {
     let request = FetchDescriptor<OfflineCopy>(
       predicate: #Predicate { $0.server == server && $0.queued == true })
     guard let pending = try? store.context.fetch(request), !pending.isEmpty else {

@@ -157,15 +157,18 @@ static void argb(void *ctx, const BD_ARGB_OVERLAY *o) {
   pthread_mutex_lock(&lock);
   if (!o || o->cmd == BD_ARGB_OVERLAY_CLOSE)
     init(0, 0);
-  else if (o->cmd == BD_ARGB_OVERLAY_INIT)
+  else if (o->cmd == BD_ARGB_OVERLAY_INIT) {
     init(o->w, o->h);
-  else if (o->cmd == BD_ARGB_OVERLAY_DRAW && pixels && o->argb &&
+    // The Java scene is painted asynchronously after allocating the plane.
+    changed = 0;
+  } else if (o->cmd == BD_ARGB_OVERLAY_DRAW && pixels && o->argb &&
            o->stride >= o->w && o->x + o->w <= width && o->y + o->h <= height) {
     for (unsigned i = 0; i < o->h; i++)
       memcpy(&pixels[(i + o->y) * width + o->x],
              o->argb + (size_t)i * o->stride, 4 * o->w);
-  } else if (o->cmd == BD_ARGB_OVERLAY_FLUSH)
+  } else if (o->cmd == BD_ARGB_OVERLAY_FLUSH) {
     changed = 1;
+  }
   pthread_mutex_unlock(&lock);
 }
 static unsigned clamp(int v) { return v < 0 ? 0 : v > 255 ? 255 : (unsigned)v; }
@@ -232,6 +235,7 @@ static int bluray_menu(const char *path) {
   if (!bd_play(bd))
     return 5;
   int key, menu = 0, playlist = -1;
+  int awaiting_scene = info->bdj_detected;
   while (scanf("%d", &key) == 1) {
     if (key == 10)
       bd_menu_call(bd, -1);
@@ -258,7 +262,18 @@ static int bluray_menu(const char *path) {
       if (!n && (!e.event || e.event == BD_EVENT_IDLE))
         usleep(5000);
       pthread_mutex_lock(&lock);
-      int ready = changed;
+      // A blank flush can precede the Xlet's first frame. Wait within the
+      // existing read budget, but allow later transparent menus to clear.
+      if (awaiting_scene && changed && pixels) {
+        for (unsigned j = 0; j < width * height; j++)
+          if (pixels[j] >> 24) {
+            awaiting_scene = 0;
+            break;
+          }
+        if (awaiting_scene)
+          changed = 0;
+      }
+      int ready = changed && !awaiting_scene;
       pthread_mutex_unlock(&lock);
       if (i > 24 && ready && (used >= 61440 || !n))
         break;

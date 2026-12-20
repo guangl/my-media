@@ -489,8 +489,12 @@ with TemporaryDirectory() as tmp, sync_playwright() as playwright:
         page.context.set_offline(False)
         page.get_by_text("电影样例 · 已完成").wait_for()
         tasks = api("ListTasks")["tasks"]
-        # A mount check during the outage may enqueue an extra recovery scan.
-        assert {row["id"] for row in tasks if row.get("trigger") != "recovery"} == {task["id"], failed}
+        # Renaming the root may trigger either the file watcher or a mount recovery.
+        # Retrying must update the original task, never add another manual scan.
+        expected = {task["id"], failed}
+        assert expected <= {row["id"] for row in tasks}, tasks
+        assert all(row["id"] in expected or row.get("trigger") in ("event", "recovery", "reconcile", "cron")
+                   for row in tasks), tasks
         assert all(r.startswith(api.base + "/") for r in requests)
         page.get_by_role("link", name="概览").click()
         page.get_by_text("我的媒体库").wait_for()

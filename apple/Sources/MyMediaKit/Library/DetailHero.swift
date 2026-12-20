@@ -61,7 +61,7 @@ struct DetailHero<Controls: View>: View {
       }
     }
 
-    private func banner(_ image: Image) -> some View {
+    func banner(_ image: Image) -> some View {
       GeometryReader { proxy in
         let size = proxy.size
         let base = Cinema.surface(scheme)

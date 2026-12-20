@@ -128,45 +128,7 @@ struct DownloadSelection: View {
       #if os(macOS)
         desktopSelection(preferred, chosen: chosen)
       #else
-        NavigationStack {
-          List {
-            Section {
-              scopePicker
-              if scope != .custom { versionPicker }
-            } header: {
-              Text(clip.display)
-            } footer: {
-              Text("自动附带可用字幕、海报和作品资料")
-              if scope == .season || scope == .series {
-                Text("其他集各选一个可播放的原文件，可用自选文件逐项调整。")
-              }
-            }
-            if scope == .custom {
-              customRows
-            }
-            Section {
-              LabeledContent("已选择", value: "\(chosen.count) 个视频")
-              if chosen.count == 1, let file = files.first(where: { $0.id == chosen.first?.id }) {
-                Text(file.summary).font(.caption).foregroundStyle(.secondary)
-              }
-              storage
-            }
-          }
-          .navigationTitle("下载到" + Versions.device)
-          .toolbar {
-            ToolbarItem(placement: .cancellationAction) {
-              Button("关闭", systemImage: "xmark") { dismiss() }
-            }
-          }
-          .safeAreaInset(edge: .bottom) {
-            Button {
-              dismiss()
-              submit(chosen)
-            } label: {
-              Text("开始下载").font(.headline).frame(maxWidth: .infinity, minHeight: 40)
-            }.buttonStyle(.borderedProminent).disabled(chosen.isEmpty).padding()
-          }
-        }
+        compactSelection(chosen)
       #endif
     }
     .onChange(of: scope) { old, new in
@@ -295,6 +257,47 @@ extension DownloadSelection {
     }
   #endif
 
+  func compactSelection(_ chosen: [Clip]) -> some View {
+    NavigationStack {
+      List {
+        Section {
+          scopePicker
+          if scope != .custom { versionPicker }
+        } header: {
+          Text(clip.display)
+        } footer: {
+          Text("自动附带可用字幕、海报和作品资料")
+          if scope == .season || scope == .series {
+            Text("其他集各选一个可播放的原文件，可用自选文件逐项调整。")
+          }
+        }
+        if scope == .custom {
+          customRows
+        }
+        Section {
+          LabeledContent("已选择", value: "\(chosen.count) 个视频")
+          if chosen.count == 1, let file = files.first(where: { $0.id == chosen.first?.id }) {
+            Text(file.summary).font(.caption).foregroundStyle(.secondary)
+          }
+          storage
+        }
+      }
+      .navigationTitle("下载到" + Versions.device)
+      .toolbar {
+        ToolbarItem(placement: .cancellationAction) {
+          Button("关闭", systemImage: "xmark") { dismiss() }
+        }
+      }
+      .safeAreaInset(edge: .bottom) {
+        Button {
+          dismiss()
+          submit(chosen)
+        } label: {
+          Text("开始下载").font(.headline).frame(maxWidth: .infinity, minHeight: 40)
+        }.buttonStyle(.borderedProminent).disabled(chosen.isEmpty).padding()
+      }
+    }
+  }
   private var scopePicker: some View {
     Picker("范围", selection: $scope) {
       Text(clip.episode.isEmpty ? "当前电影" : "当前集").tag(Scope.current)

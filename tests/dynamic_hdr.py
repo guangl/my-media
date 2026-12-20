@@ -66,7 +66,7 @@ def check_dynamic_hdr(api, root, media):
             vision_record(output)
     library = api("CreateLibrary", dict(kind="movie", name="动态 HDR", language="zh-CN",
                                         roots=[str(area)]))["id"]
-    wait_for(api, "completed")
+    wait_for(api, "completed", api("ManageTask", dict(action="scan", id=library))["id"])
     rows = api("Catalog", dict(libraryId=library))["items"]
     assert len(rows) == 2
     for item in rows:

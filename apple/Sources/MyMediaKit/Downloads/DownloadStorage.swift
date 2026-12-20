@@ -47,15 +47,19 @@ extension DownloadStore {
       guard UserDefaults.standard.integer(forKey: "smartDownloadCount") == count,
         let existing = try? allCopies(server)
       else { return }
-      let pending = Self.upcoming(after: clip, rows: rows, count: count).filter { next in
-        !existing.contains { copy in
-          guard let item = copy.clip else { return false }
-          return item.libraryID == next.libraryID && item.workKey == next.workKey
-            && item.series == next.series && item.season == next.season
-            && item.episode == next.episode
-        }
-      }
+      let pending = Self.missing(after: clip, rows: rows, count: count, existing: existing)
       if !pending.isEmpty { enqueue(pending, server: server) }
+    }
+  }
+  static func missing(after clip: Clip, rows: [Clip], count: Int, existing: [OfflineCopy]) -> [Clip]
+  {
+    Self.upcoming(after: clip, rows: rows, count: count).filter { next in
+      !existing.contains { copy in
+        guard let item = copy.clip else { return false }
+        return item.libraryID == next.libraryID && item.workKey == next.workKey
+          && item.series == next.series && item.season == next.season
+          && item.episode == next.episode
+      }
     }
   }
 }

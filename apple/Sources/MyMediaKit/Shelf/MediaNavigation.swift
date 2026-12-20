@@ -62,35 +62,44 @@ extension View {
             !self.isHiddenOrHasHiddenAncestor, event.hasPreciseScrollingDeltas,
             self.visibleRect.contains(self.convert(event.locationInWindow, from: nil))
           else { return event }
-          if event.phase == .began {
-            self.distance = nil
-            var hit = window.contentView?.superview?.hitTest(event.locationInWindow)
-            while let view = hit {
-              if let scroll = view as? NSScrollView,
-                (scroll.documentView?.bounds.width ?? 0) > scroll.contentSize.width + 1
-              {
-                return event
-              }
-              hit = view.superview
-            }
-            self.distance = 0
-          }
-          guard let distance = self.distance, event.phase == .began || event.phase == .changed
-          else { return event }
-          let horizontalDelta =
-            event.scrollingDeltaX * (event.isDirectionInvertedFromDevice ? 1 : -1)
-          if abs(event.scrollingDeltaY) > abs(horizontalDelta) || horizontalDelta < 0 {
-            self.distance = nil
-            return event
-          }
-          self.distance = distance + horizontalDelta
-          if distance + horizontalDelta > 90 {
-            self.distance = nil
-            self.back?()
-            return nil
-          }
-          return event
+          let delta = CGSize(
+            width: event.scrollingDeltaX * (event.isDirectionInvertedFromDevice ? 1 : -1),
+            height: event.scrollingDeltaY)
+          return self.consume(
+            phase: event.phase, point: event.locationInWindow, delta: delta, window: window)
+            ? nil : event
         }
+      }
+
+      func consume(phase: NSEvent.Phase, point: CGPoint, delta: CGSize, window: NSWindow) -> Bool {
+        if phase == .began {
+          self.distance = nil
+          var hit = window.contentView?.superview?.hitTest(point)
+          while let view = hit {
+            if let scroll = view as? NSScrollView,
+              (scroll.documentView?.bounds.width ?? 0) > scroll.contentSize.width + 1
+            {
+              return false
+            }
+            hit = view.superview
+          }
+          self.distance = 0
+        }
+        guard let distance = self.distance, phase == .began || phase == .changed
+        else { return false }
+        let horizontalDelta =
+          delta.width
+        if abs(delta.height) > abs(horizontalDelta) || horizontalDelta < 0 {
+          self.distance = nil
+          return false
+        }
+        self.distance = distance + horizontalDelta
+        if distance + horizontalDelta > 90 {
+          self.distance = nil
+          self.back?()
+          return true
+        }
+        return false
       }
     }
   }

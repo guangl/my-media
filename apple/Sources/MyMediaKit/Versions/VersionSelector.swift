@@ -136,6 +136,30 @@ struct VersionSelector: View {
   @State private var report: Versions?
   @State private var actions = VersionActions()
 
+  #if os(macOS)
+    func fileInformation(_ summary: String) -> some View {
+      VStack(alignment: .leading, spacing: 12) {
+        Text("文件信息").font(.headline)
+        Text(verbatim: clip.path).font(.body.monospaced()).textSelection(.enabled)
+          .fixedSize(horizontal: false, vertical: true)
+        if !summary.isEmpty {
+          Text(summary).foregroundStyle(.secondary).textSelection(.enabled)
+        }
+        if !clip.chineseSubtitles.isEmpty {
+          Text(
+            "中文字幕 · "
+              + (["track": "可切换", "hard": "硬字幕", "missing": "缺失"][clip.chineseSubtitles]
+                ?? "待核实"))
+        }
+        Button("复制路径", systemImage: "doc.on.doc") {
+          NSPasteboard.general.clearContents()
+          NSPasteboard.general.setString(clip.path, forType: .string)
+          showingFile = false
+        }
+      }.padding(20).frame(width: 420)
+    }
+
+  #endif
   var body: some View {
     #if os(macOS)
       if let report, report.versions.count > 1 {
@@ -159,25 +183,7 @@ struct VersionSelector: View {
             Button("文件信息", systemImage: "info.circle") { showingFile = true }
               .buttonStyle(.borderless)
               .popover(isPresented: $showingFile) {
-                VStack(alignment: .leading, spacing: 12) {
-                  Text("文件信息").font(.headline)
-                  Text(verbatim: clip.path).font(.body.monospaced()).textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true)
-                  if !summary.isEmpty {
-                    Text(summary).foregroundStyle(.secondary).textSelection(.enabled)
-                  }
-                  if !clip.chineseSubtitles.isEmpty {
-                    Text(
-                      "中文字幕 · "
-                        + (["track": "可切换", "hard": "硬字幕", "missing": "缺失"][clip.chineseSubtitles]
-                          ?? "待核实"))
-                  }
-                  Button("复制路径", systemImage: "doc.on.doc") {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(clip.path, forType: .string)
-                    showingFile = false
-                  }
-                }.padding(20).frame(width: 420)
+                fileInformation(summary)
               }
           }
           ViewThatFits(in: .horizontal) {

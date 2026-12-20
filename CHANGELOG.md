@@ -4,7 +4,7 @@
 
 ## 未发布
 
-## [1.0.0-rc.1](https://github.com/guangl/my-media/tree/v1.0.0-rc.1) · 2026-12-20
+## [1.0.0-rc.1](https://github.com/guangl/my-media/tree/v1.0.0-rc.1) · 2026-12-21
 
 V1 首个候选版，供升级前试用。请同时更新服务端与 Apple 客户端。
 
