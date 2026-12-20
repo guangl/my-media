@@ -191,7 +191,7 @@ struct CatalogFilters: View {
         }
     }
     #if os(macOS)
-      .frame(minWidth: 460, minHeight: 560)
+      .mediaPanelSize(460, 560)
     #endif
   }
 

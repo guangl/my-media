@@ -1,6 +1,10 @@
 import Foundation
 import SwiftUI
 
+#if os(macOS)
+  import AppKit
+#endif
+
 struct Versions: Decodable {
   struct Info: Decodable {
     let resolution: String?
@@ -92,22 +96,14 @@ struct VersionChoices: View {
   let report: Versions
   let currentID: String
   @Binding var rate: Int
-  let automaticLimit: Int?
   let select: @MainActor (String) async -> Void
   let prefer: @MainActor (Versions.File, Bool) async -> Void
 
   var body: some View {
     Picker("本机局域网码率上限", selection: $rate) {
-      Text("自动测速").tag(-1)
+      Text("按设备能力").tag(-1)
       Text("不限").tag(0)
       ForEach([10, 25, 50, 100], id: \.self) { Text("\($0) Mbps").tag($0) }
-    }
-    if rate == -1 {
-      if let limit = automaticLimit {
-        Text("按近期测速留出余量，推荐上限 \(limit) Mbps").font(.caption)
-      } else {
-        Text("暂无测速结果，按设备能力推荐").font(.caption)
-      }
     }
     ForEach(report.versions) { file in
       VStack(alignment: .leading) {
@@ -136,7 +132,7 @@ struct VersionSelector: View {
   @Binding var selected: Clip?
   var onManual: ((Clip) -> Void)?
   @AppStorage("versionRate") private var rate = -1
-  @State private var automaticLimit: Int?
+  @State private var showingFile = false
   @State private var report: Versions?
   @State private var actions = VersionActions()
 
@@ -145,7 +141,7 @@ struct VersionSelector: View {
       if let report, report.versions.count > 1 {
         DisclosureGroup("同剪辑版本 · \(report.versions.count)") {
           VersionChoices(
-            report: report, currentID: clip.id, rate: $rate, automaticLimit: automaticLimit,
+            report: report, currentID: clip.id, rate: $rate,
             select: { await select($0, manual: true) },
             prefer: { await prefer($0, clear: $1) })
         }.disabled(actions.busy)
@@ -157,7 +153,33 @@ struct VersionSelector: View {
           file?.summary ?? Versions.File.properties(clip.technical).joined(separator: " · ")
         VStack(alignment: .leading, spacing: 6) {
           Divider().padding(.bottom, 8)
-          if !clip.libraryName.isEmpty { Label(clip.libraryName, systemImage: "externaldrive") }
+          HStack {
+            if !clip.libraryName.isEmpty { Label(clip.libraryName, systemImage: "externaldrive") }
+            Spacer()
+            Button("文件信息", systemImage: "info.circle") { showingFile = true }
+              .buttonStyle(.borderless)
+              .popover(isPresented: $showingFile) {
+                VStack(alignment: .leading, spacing: 12) {
+                  Text("文件信息").font(.headline)
+                  Text(verbatim: clip.path).font(.body.monospaced()).textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+                  if !summary.isEmpty {
+                    Text(summary).foregroundStyle(.secondary).textSelection(.enabled)
+                  }
+                  if !clip.chineseSubtitles.isEmpty {
+                    Text(
+                      "中文字幕 · "
+                        + (["track": "可切换", "hard": "硬字幕", "missing": "缺失"][clip.chineseSubtitles]
+                          ?? "待核实"))
+                  }
+                  Button("复制路径", systemImage: "doc.on.doc") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(clip.path, forType: .string)
+                    showingFile = false
+                  }
+                }.padding(20).frame(width: 420)
+              }
+          }
           ViewThatFits(in: .horizontal) {
             HStack(spacing: 24) {
               Text(verbatim: URL(fileURLWithPath: clip.path).lastPathComponent).fixedSize()
@@ -182,21 +204,8 @@ struct VersionSelector: View {
     report = nil
     let anchor = clip.id
     do {
-      var value = try await Versions.read(
+      let value = try await Versions.read(
         client.address, library: library, item: anchor, rate: rate)
-      try Task.checkCancellation()
-      automaticLimit = nil
-      if rate == -1, value.versions.filter(\.playable).count > 1,
-        let limit = await NetworkSample.shared.limit(client.address)
-      {
-        try Task.checkCancellation()
-        if let measured = try? await Versions.read(
-          client.address, library: library, item: anchor, rate: limit)
-        {
-          automaticLimit = limit
-          value = measured
-        }
-      }
       try Task.checkCancellation()
       report = value
       if selected == nil {

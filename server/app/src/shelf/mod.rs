@@ -152,8 +152,19 @@ pub async fn handle(pool: &db::Db, r: ShelfRequest) -> Result<ShelfResponse> {
     if r.action == "play" {
         return Ok(ShelfResponse::default());
     }
-    let row = sql_query(include_str!("read.sql"))
-        .bind::<Bool, _>(r.action == "home")
+    // Keep the home feed out of the query planner for ordinary playlist operations.
+    let query = if r.action == "home" {
+        concat!(
+            "SELECT (",
+            include_str!("lists.sql"),
+            " || (",
+            include_str!("read.sql"),
+            "))::text AS data"
+        )
+    } else {
+        concat!("SELECT ", include_str!("lists.sql"), "::text AS data")
+    };
+    let row = sql_query(query)
         .get_result::<Data>(&mut conn)
         .await
         .map_err(offline)?;

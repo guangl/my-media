@@ -82,7 +82,7 @@ Rust 服务从 [main.rs](server/app/src/main.rs) 启动。每个业务模块以�
 | 资料来源、候选查询与后台刷新 | [metadata](server/app/src/metadata) 下的 `provider.rs`、`source.rs`、`refresh/` |
 | 内置元数据采集 | [候选匹配、语言回退与分集核验](server/app/src/metadata/source/collector)、[来源请求](server/app/src/metadata/source.rs)、[同批分集共享请求](server/app/src/metadata/source/shared)、[刷新与字段锁](server/app/src/metadata/refresh)、[番剧分集映射](server/app/src/metadata/refresh/mapping.rs)、[自动同步](server/app/src/metadata/mapping_sync)、[映射表](server/migrations/0010_anime_mapping.sql)、[入库回归](tests/m2.py) |
 | 采集批次与历史 | [采集、翻译、纠错和导出](server/app/src/metadata/harvest)、[管理接口](server/app/src/http/harvest.rs)、[采集组件](web/src/features/harvest)、[独立测试页（仅覆盖率构建）](web/component-test.html)、[数据库升级](server/migrations/0006_harvest.sql)、[使用说明](docs/服务端管理.md#采集批次与历史)、[联调测试](tests/harvest.py) |
-| 服务维护 | [管理接口](server/app/src/http/maintenance.rs)、[映射与评分](server/app/src/metadata/mapping_sync)、[通知](server/app/src/notifications)、[自动整理](server/app/src/files/auto.rs)、[数据库升级](server/migrations/0011_maintenance.sql)、[分集原文与复查](server/migrations/0012_original_episodes.sql)、[联测](tests/maintenance.py) |
+| 服务维护 | [管理接口](server/app/src/http/maintenance.rs)、[映射与评分](server/app/src/metadata/mapping_sync)、[通知](server/app/src/notifications)、[自动整理](server/app/src/files/auto.rs)、[数据库升级](server/migrations/0011_maintenance.sql)、[分集原文与复查](server/migrations/0012_original_episodes.sql)、[播放缓存策略](server/migrations/0013_playback_cache.sql)、[联测](tests/maintenance.py) |
 | 作品海报 | [原图与派生图](server/app/src/poster.rs)、[分辨率选择](server/app/src/metadata/refresh/thumbnail.rs)、[封套测试](server/app/src/metadata/harvest/tests.rs) |
 | 作品列表 | [分组与分页](server/app/src/catalog/cards.rs)、[缺集计算](server/app/src/catalog/inventory/rollup.rs)、[媒体库统计](server/app/src/metrics/library.rs)、[目录读取表与索引](server/migrations/0007_catalog_read.sql) |
 | 媒体库、集表和缺集核对 | [库管理](server/app/src/library/manage.rs)、[分集来源](server/app/src/metadata/source/guide.rs)、[核对与修正](server/app/src/catalog/inventory)、[字幕发现](server/app/src/scanner/captions.rs) |
@@ -117,7 +117,7 @@ Rust 服务从 [main.rs](server/app/src/main.rs) 启动。每个业务模块以�
 | 作品与分集 | [作品聚合](server/app/src/catalog/series.sql)、[作品浏览](web/src/features/catalog/Works.tsx)、[旧链接跳转](web/src/routes/options.tsx)、[分页与选择验收](tests/catalog_works.py) |
 | 管理概览 | [管理接口](server/app/src/http/manage.rs)、[统计](server/app/src/metrics/summary.sql)、[运行日志](server/app/src/metrics/events.rs)、[版本检查](server/app/src/updates)、[版本与兼容性提示](web/src/features/overview/Release.tsx)、[会话](server/app/src/playback/live.rs)、[数据库 v1](server/migrations/0001_initial.sql) |
 | 离线片库 | [增量查询](server/app/src/catalog/changes.rs)、[SwiftData 缓存](apple/Sources/MyMediaKit/Library/LibraryMirror.swift)、[离线浏览](apple/Sources/MyMediaKit/Library/CachedLibrary.swift)、[图片回收](apple/Sources/MyMediaKit/Library/MirrorImage.swift) |
-| 首页、收藏与播放列表 | [服务端](server/app/src/shelf)、[Apple 界面与离线队列](apple/Sources/MyMediaKit/Shelf)、[海报和追番联测](tests/posters.py)、[Mac 图片与智能列表](apple/Tests/MyMediaKitTests/PosterRefreshTests.swift) |
+| 首页、收藏与播放列表 | [服务端](server/app/src/shelf)、[收藏和片单查询](server/app/src/shelf/lists.sql)、[页面缓存](server/app/src/cache/reads)、[写入失效机制](server/migrations/0014_read_revision.sql)、[首页与目录索引](server/migrations/0015_catalog_reads.sql)、[Apple 界面与离线队列](apple/Sources/MyMediaKit/Shelf)、[海报和追番联测](tests/posters.py)、[Mac 图片与智能列表](apple/Tests/MyMediaKitTests/PosterRefreshTests.swift) |
 | 入库查询与编辑、外部服务配置 | [catalog](server/app/src/catalog)、[services](server/app/src/services) |
 | 媒体播放、观看进度与书签 | [playback](server/app/src/playback)、[viewing](server/app/src/viewing) |
 | 数据库、缓存和监控 | [db](server/app/src/db)、[cache](server/app/src/cache)、[metrics](server/app/src/metrics) |
@@ -132,7 +132,7 @@ Apple 端的 [ConnectionView](apple/Sources/MyMediaKit/Status/ConnectionView.swi
 
 在 `apple/` 执行 `swift test --disable-automatic-resolution --no-parallel --filter measureMediaNavigationAndWarmLibraryLayout`，可查看 100 次缓存读取、片目去重和 SwiftUI 布局更新的耗时分布及超过 15 ms 的次数。该测试不包括屏幕呈现和网络。要单独测量实际片库请求、海报解码和缓存复用，请将 `MYMEDIA_UI_PROBE` 设为服务地址，`MYMEDIA_UI_QUERY` 设为能搜到海报的片名，改用过滤器 `measureCatalogAndPosterReuse`。可选的 `MYMEDIA_UI_OUTPUT` 指向已有目录，测试会将浅色和深色预览写入其中。详见 [MediaUITests](apple/Tests/MyMediaKitTests/MediaUITests.swift)。
 
-执行 `bash deploy/package-macos.sh /path/to/output` 生成客户端 DMG。执行 [package-local-server.sh](deploy/package-local-server.sh) 并传入同一输出目录生成本机服务端 ZIP。解压后使用 [start-local-macos.command](deploy/start-local-macos.command) 启动。环境要求和数据目录见[本机预览](deploy/local-macos.md)。
+执行 `bash deploy/package-macos.sh /path/to/output` 生成带 [macOS 应用图标](apple/MyMedia.icns) 的客户端 DMG。执行 [package-local-server.sh](deploy/package-local-server.sh) 并传入同一输出目录生成本机服务端 ZIP。解压后使用 [start-local-macos.command](deploy/start-local-macos.command) 启动。环境要求和数据目录见[本机预览](deploy/local-macos.md)。
 
 ### 开发顺序
 
@@ -176,7 +176,7 @@ MYMEDIA_MEDIA_ROOT="$(cd deploy/media && pwd -P)" cargo run --locked --manifest-
 - 在 Apple 客户端的“连接与扫描”中检测服务地址。切到“媒体库”，选库、[设置海报墙](apple/Sources/MyMediaKit/Library/PosterSettings.swift)、[保存筛选为智能列表](apple/Sources/MyMediaKit/Library/CatalogFilters.swift)、[跨库搜索](apple/Sources/MyMediaKit/Library/CatalogSearch.swift)、[查看详情和分季选集](apple/Sources/MyMediaKit/Library/ClipInfo.swift)，可播放、继续观看或从头播放。可[按日期查看观看历史](apple/Sources/MyMediaKit/Library/HistoryView.swift)。局域网设备需要能访问服务器的地址，手机上的 127.0.0.1 指向手机自身。当前服务没有用户认证，只在可信网络使用。
 - Mac 的单库页面可按片名拼音、评分、最近观看等排序，按国家或地区、语言、画质和音轨组合筛选。详见[筛选与排序说明](docs/M4进展.md#macos-单库排序和版本筛选)。
 - iPhone 通过 SwiftPM 引入 MPVKit 1.1.1，首次解析会下载二进制依赖。两端可在播放设置中选择“强制软件解码”，下次直放生效。要保留动态 HDR，请优先用自动模式。ISO 播放时可切换可用标题和角度。详见[播放器验证](docs/播放器验证.md)。
-- macOS 优先查找 `MYMEDIA_LIBMPV` 指定的绝对路径、应用 Frameworks 和 Homebrew 的 `libmpv.2.dylib`。需要可独立加载全部依赖的 ABI 2 库。仓库不分发该二进制。未能加载时仅使用 AVPlayer。系统播放器优先尝试 H.264 或 HEVC，必要时换封装或仅将音轨转为 AAC。
+- macOS 优先查找 `MYMEDIA_LIBMPV` 指定的绝对路径、应用 Frameworks 和 Homebrew 的 `libmpv.2.dylib`。需要可独立加载全部依赖的 ABI 2 库。仓库不分发该二进制。本地临时签名包允许加载其他签名的动态库，以支持 Homebrew 的 libmpv。请只使用可信的本机库。指定正式签名身份时保留系统库验证。未能加载时仅使用 AVPlayer。系统播放器优先尝试 H.264 或 HEVC，必要时换封装或仅将音轨转为 AAC。
 - MKV 缺失或无法使用 Cues 时，扫描器读取簇头和视频关键帧信息，将索引按文件版本写入派生缓存。首次入库可能较慢。清除缓存后需重建，原文件保持不变。
 - 在“播放设置 → 播放信息”中选择音轨、内嵌字幕或外挂字幕，并调整字幕延迟。在线和离线外挂均支持 UTF-8 的 SRT、VTT、ASS 和 SSA，使用 libmpv 时可在线或离线加载原样 ASS/SSA，在线和离线还支持 SUP、MKS、配对的 IDX/SUB 和外挂音轨。其他路径的外挂 ASS/SSA 显示文字。在线还可发起中文核实、匹配与翻译任务。影片同目录同名前缀的独立音轨可在播放时切换。AVPlayer 切换音轨时会重新取流并保持进度。内嵌 ASS/SSA 由服务端 FFmpeg 的 subtitles 滤镜使用 libass 渲染，按每秒 8 帧叠加透明图层，保留定位、描边、颜色和运动。容器内置 Noto CJK 字体。本地 FFmpeg 缺少该滤镜时回退到 WebVTT 文字。其他文字字幕按 WebVTT 展示。PGS 和 DVD 位图字幕按每秒两帧叠加，画中画不含应用内字幕层。
 - iPhone 从「我的」进入设置，Mac 使用侧栏底部齿轮或 ⌘,。在详情页点「更多 → 作品播放偏好」可单独设置倍速、音轨和字幕。片头片尾规则由 Web 管理端统一设置。详情页选集后点主按钮播放，播放中可切换上一集、下一集。

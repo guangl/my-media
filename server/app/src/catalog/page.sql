@@ -110,8 +110,10 @@ WITH items AS NOT MATERIALIZED (
         'progress',CASE WHEN $11 THEN (
            SELECT jsonb_build_object('itemId',r.item_id,'position',r.position,'watched',r.watched,
                                      'duration',coalesce(s.duration,0))
-           FROM mymedia.resume r LEFT JOIN mymedia.play_session s ON s.id=r.session
-           WHERE r.watch_key=mymedia.cut_key(results.library_id,results.path,results.manual_cut)) END,
+           -- Evaluate path normalization once per result, even for a small resume table.
+           FROM (SELECT mymedia.cut_key(results.library_id,results.path,results.manual_cut) AS key OFFSET 0) k
+           JOIN mymedia.resume r ON r.watch_key=k.key
+           LEFT JOIN mymedia.play_session s ON s.id=r.session) END,
         'series',series,'season',season,'episode',episode,'thumbnail',thumbnail)::text AS data FROM results
         /* default cursor */ WHERE $2='' OR CASE
           WHEN $6='path_asc' THEN path > $2

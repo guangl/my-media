@@ -180,8 +180,7 @@ private func episodeRows() -> [Clip] {
       VStack {
         ForEach([0, 80], id: \.self) { speed in
           VersionChoices(
-            report: report, currentID: "mobile", rate: .constant(-1),
-            automaticLimit: speed == 0 ? nil : speed,
+            report: report, currentID: "mobile", rate: .constant(speed),
             select: { _ in Issue.record("查看版本不应切换") },
             prefer: { _, _ in Issue.record("查看版本不应保存偏好") })
         }

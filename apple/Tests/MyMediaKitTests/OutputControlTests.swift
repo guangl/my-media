@@ -29,19 +29,15 @@
     defer { defaults.removePersistentDomain(forName: name) }
     let baseline = OutputPreferences(defaults: defaults)
     #expect(baseline.channels.setting == "auto-safe")
-    #expect(baseline.filters.isEmpty && baseline.bitstream.isEmpty)
+    #expect(baseline.bitstream.isEmpty)
     defaults.set("保留多声道", forKey: "localChannels")
     defaults.set(true, forKey: "localPassthrough")
-    defaults.set(true, forKey: "localSharpen")
     let surround = OutputPreferences(defaults: defaults)
     #expect(surround.channels.setting == "auto")
     #expect(surround.bitstream.contains("truehd"))
-    #expect(surround.filters.contains("unsharp") && !surround.filters.contains("hqdn3d"))
     defaults.set("立体声", forKey: "localChannels")
-    defaults.set(true, forKey: "localDenoise")
     let stereo = OutputPreferences(defaults: defaults)
     #expect(stereo.channels.setting == "stereo" && stereo.bitstream.isEmpty)
-    #expect(stereo.filters.contains("hqdn3d") && stereo.filters.contains("unsharp"))
     let (other, separate) = try preferences()
     defer { separate.removePersistentDomain(forName: other) }
     #expect(OutputPreferences(defaults: separate) == baseline)
@@ -108,7 +104,7 @@
     try await render(
       Form {
         PictureControls(settings: .constant(PictureSettings()), player: model)
-        LocalOutputControls(player: model)
+        LocalOutputControls()
       }.defaultAppStorage(defaults))
     try await render(
       Form { LanguageOptions() }.defaultAppStorage(defaults))
@@ -165,7 +161,8 @@
     }
     let frame = try #require(model.image)
     #expect(frame.width == 1280 && (470...500).contains(frame.height))
-    #expect(mpv.text("vf")?.contains("unsharp") == true)
+    let filters = mpv.text("vf") ?? ""
+    #expect(!filters.contains("unsharp") && !filters.contains("hqdn3d"))
     #expect(mpv.text("audio-out-params/samplerate") == "48000")
     #expect(mpv.text("audio-out-params/hr-channels") != nil)
     #expect(mpv.number("frame-drop-count") >= 0)

@@ -53,7 +53,7 @@ public struct ConnectionView: View {
               ScrollView { VStack(alignment: .leading, spacing: 10) { scans } }
                 .frame(height: min(240, CGFloat(rows.count) * 72))
             }
-          }.padding(24).frame(width: 480)
+          }.padding(24).frame(minWidth: 360, idealWidth: 480, maxWidth: .infinity)
         } else {
           settings
         }

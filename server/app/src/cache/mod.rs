@@ -9,6 +9,7 @@ use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::time::Duration;
 
 pub(crate) mod candidates;
+pub(crate) mod reads;
 
 pub static SIZE: AtomicU64 = AtomicU64::new(0);
 static LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
@@ -62,6 +63,15 @@ pub async fn save(mut c: db::Conn, r: UpdateSettingsRequest) -> Result<()> {
         drop(c);
         return trim(0).await;
     }
+    // Clients predating the playback policy omit both fields. Preserve the current pair.
+    if !(r.playback_cache_mode.is_empty() && r.playback_cache_mib == 0)
+        && (!matches!(r.playback_cache_mode.as_str(), "memory" | "disk" | "hybrid")
+            || !(16..=2048).contains(&r.playback_cache_mib))
+    {
+        return Err(invalid(
+            "请选择有效的播放缓存模式，容量范围为 16 到 2048 MiB",
+        ));
+    }
     if r.server_name.trim().is_empty()
         || r.server_name.len() > 160
         || !(1..=65536).contains(&r.cache_gib)
@@ -70,11 +80,15 @@ pub async fn save(mut c: db::Conn, r: UpdateSettingsRequest) -> Result<()> {
         return Err(invalid("请检查服务器名称、缓存上限和扫描并发数"));
     }
     sql_query(
-        "UPDATE mymedia.settings SET server_name=$1,cache_gib=$2,scan_limit=$3 WHERE singleton",
+        "UPDATE mymedia.settings SET server_name=$1,cache_gib=$2,scan_limit=$3,
+         playback_cache_mode=coalesce(nullif($4,''),playback_cache_mode),
+         playback_cache_mib=coalesce(nullif($5,0),playback_cache_mib) WHERE singleton",
     )
     .bind::<Text, _>(r.server_name.trim())
     .bind::<Integer, _>(r.cache_gib as i32)
     .bind::<Integer, _>(r.scan_limit as i32)
+    .bind::<Text, _>(r.playback_cache_mode)
+    .bind::<Integer, _>(r.playback_cache_mib as i32)
     .execute(&mut c)
     .await
     .map_err(offline)?;

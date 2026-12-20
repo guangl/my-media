@@ -21,6 +21,39 @@ import Testing
     }
   }
 
+  @Test @MainActor func completedPlaybackLeavesOnlyAtQueueEnd() {
+    let client = PlaybackClient(address: "file:///test")
+    var first = Clip()
+    first.id = "first"
+    first.episode = "1"
+    first.playable = true
+    var last = first
+    last.id = "last"
+    last.episode = "2"
+    let rows = [first, last]
+    let start = PlayerScreen(client: client, clip: first, episodes: rows, mode: "auto")
+    let end = PlayerScreen(client: client, clip: last, episodes: rows, mode: "auto")
+    #expect(start.completionAction(mode: "next") == .next(last))
+    #expect(end.completionAction(mode: "next") == .exit)
+    #expect(end.completionAction(mode: "one") == .replay)
+    #expect(end.completionAction(mode: "loop") == .next(first))
+    #expect(end.completionAction(mode: "stop") == .pause)
+    let movie = PlayerScreen(client: client, clip: Clip(), episodes: [], mode: "auto")
+    #expect(movie.completionAction(mode: "next") == .exit)
+  }
+
+  @Test @MainActor func playerRestoresOriginalWindowModeOnlyWhenItChanged() {
+    final class Window: NSWindow {
+      var toggles = 0
+      override func toggleFullScreen(_ sender: Any?) { toggles += 1 }
+    }
+    let window = Window(contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: true)
+    PlaybackWindowRestore.restore(window, initial: false, changing: false)
+    #expect(window.toggles == 0)
+    PlaybackWindowRestore.restore(window, initial: true, changing: false)
+    #expect(window.toggles == 1)
+  }
+
   @Test @MainActor func sessionControlsRespectGapsAndTrackOrder() {
     let client = PlaybackClient(address: "http://127.0.0.1:1")
     var first = Clip()

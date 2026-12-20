@@ -231,6 +231,8 @@ with (
         ]:
             api("WatchState", bad, 400)
         # Two devices start watching while a download requests the same file.
+        api("UpdateSettings", dict(serverName="Test", cacheGib=10, scanLimit=2,
+                                   playbackCacheMode="disk", playbackCacheMib=192))
         def open_session(index):
             return api("Playback", dict(itemId=ids[video], player="apple",
                                         device=f"Burst {index}", download=index == 0))
@@ -239,8 +241,16 @@ with (
             opened = list(clients.map(open_session, range(3)))
         assert len({entry["session"] for entry in opened}) == 3
         for entry in opened:
+            assert (entry["playbackCacheMode"], entry["playbackCacheMib"]) == ("disk", 192)
             assert fetch(api.base + entry["url"], "0-31", 206) == video.read_bytes()[:32]
             state("close", session=entry["session"])
+        state("close", session=opened[1]["session"])
+        for index, entry in enumerate(opened):
+            rows = db.execute("SELECT message FROM mymedia.event_log WHERE category='playback' AND subject=%s AND message LIKE '播放结束%%'",
+                              (entry["session"],)).fetchall()
+            assert len(rows) == (0 if index == 0 else 1)
+            if rows:
+                assert "32 字节" in rows[0][0] and str(video) not in rows[0][0]
         # A sidecar is scoped to its video and session. Do not follow links or
         # expose a different file if the NAS replaces it mid-playback.
         extra = video.with_suffix(".yue.flac")

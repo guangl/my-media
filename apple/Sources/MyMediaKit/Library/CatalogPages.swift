@@ -1,4 +1,5 @@
 import Foundation
+import MyMediaUI
 
 struct CatalogQuery: Hashable {
   let library: String
@@ -67,6 +68,43 @@ final class CatalogPreviewStore {
 
   static let shared = CatalogPreviewStore()
   private var entries: [Key: Entry] = [:]
+
+  func prepareSidebar(_ libraries: [Mymedia_V1_Library], address: String) async {
+    guard let endpoint = URL(string: address) else { return }
+    var posters: [URL] = []
+    for source in libraries.prefix(3) {
+      guard !Task.isCancelled else { return }
+      let rules = LibraryLists.read(LibraryLists.key(address, source.id)).current
+      let query = CatalogQuery.desktopLibrary(source.id, kind: source.kind, rules: rules)
+      await warm(endpoint: address, query: query) {
+        try await StatusClient.client(address).catalog(request: query.request(after: "")).result
+          .get()
+      }
+      if let page = read(endpoint: address, query: query) {
+        let items = query.wallItems(page.items, kind: source.kind)
+        for item in items.prefix(10) where !item.thumbnail.isEmpty {
+          posters.append(endpoint.appending(path: item.artwork(width: 480)))
+        }
+      }
+    }
+    await prefetchArtwork(posters, pixels: 720)
+  }
+
+  // Warm one page at a time. Never replace a newer foreground response or evict
+  // a page the user actually opened to make room for speculative work.
+  func warm(
+    endpoint: String, query: CatalogQuery,
+    fetch: () async throws -> Mymedia_V1_CatalogResponse
+  ) async {
+    guard query.search.isEmpty, !query.library.isEmpty, !query.allLibraries,
+      query.rules.order != "random", read(endpoint: endpoint, query: query) == nil
+    else { return }
+    entries = entries.filter { $0.value.created.duration(to: .now) < .seconds(45) }
+    guard entries.count < 6, !Task.isCancelled, let page = try? await fetch(),
+      !Task.isCancelled, entries.count < 6, entries[Key(endpoint: endpoint, query: query)] == nil
+    else { return }
+    save(page, endpoint: endpoint, query: query)
+  }
 
   func save(
     _ page: Mymedia_V1_CatalogResponse, endpoint: String, query: CatalogQuery,

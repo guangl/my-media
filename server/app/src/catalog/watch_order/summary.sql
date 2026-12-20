@@ -30,7 +30,7 @@ WITH page AS MATERIALIZED (
  FROM episodes GROUP BY library_id,series,year
 ), guide AS (
  SELECT g.library_id,g.series,g.year,count(*) FILTER (WHERE g.season > 0 AND state='missing') missing,
- min(air) FILTER (WHERE state='upcoming') upcoming
+ min(air) FILTER (WHERE g.season > 0 AND state='upcoming') upcoming
  FROM mymedia.episode_inventory g JOIN works USING(library_id,series,year)
  WHERE g.library_id=$1::uuid GROUP BY g.library_id,g.series,g.year
 )

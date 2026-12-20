@@ -68,18 +68,22 @@ extension PlayerModel {
     draw()
   }
 
-  func configureMPV(_ mpv: MPV) {
-    mpv.set("sub-speed", String(1 / captionRate))
-    #if os(macOS)
-      OutputPreferences().apply(to: mpv)
-    #endif
-    if UserDefaults.standard.bool(forKey: "forceSoftwareDecode") { mpv.set("hwdec", "no") }
+  func configureBuffer(_ mpv: MPV) {
     mpv.set("demuxer-cache-dir", URL.cachesDirectory.path)
     mpv.set("demuxer-cache-unlink-files", "immediate")
     mpv.set("cache-on-disk", cache == "memory" ? "no" : "yes")
     mpv.set("demuxer-max-bytes", "\(policy.forwardMiB)MiB")
     mpv.set("demuxer-max-back-bytes", "\(cache=="disk" ? 1 : cap/5)MiB")
     mpv.set("cache-secs", String(policy.forwardSeconds))
+  }
+
+  func configureMPV(_ mpv: MPV) {
+    mpv.set("sub-speed", String(1 / captionRate))
+    #if os(macOS)
+      OutputPreferences().apply(to: mpv)
+    #endif
+    if UserDefaults.standard.bool(forKey: "forceSoftwareDecode") { mpv.set("hwdec", "no") }
+    configureBuffer(mpv)
     mpv.set("speed", String(actualSpeed))
     mpv.set("aid", audio)
     mpv.set("sid", externalSubtitle(subtitle) || useCaptionOverlay(subtitle) ? "no" : subtitle)

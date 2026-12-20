@@ -115,6 +115,23 @@ def new_episode(media, first):
     )
     home = api("Shelf", {"action": "home"})
     assert home["following"] == home["nextUp"] == home["today"] == [item], home
+    # An explicit date, even a malformed one, must take precedence over the guide.
+    db.execute(
+        """INSERT INTO mymedia.guide(provider,external_id,language,mapping,entries)
+        SELECT c.provider,c.external_id,l.language,coalesce(c.fields->>'groupId',''),
+          jsonb_build_array(jsonb_build_object('season',c.season,'episode',c.episode,
+            'air',(now() AT TIME ZONE 'Asia/Shanghai')::date))
+        FROM mymedia.catalog c JOIN mymedia.library l ON l.id=c.library_id WHERE c.id=%s""",
+        (item,),
+    )
+    db.execute(
+        """UPDATE mymedia.catalog SET fields=fields||jsonb_build_object(
+        'episodeAirDate',(fields->>'episodeAirDate')||'x') WHERE id=%s""",
+        (item,),
+    )
+    assert not api("Shelf", {"action": "home"}).get("today")
+    db.execute("UPDATE mymedia.catalog SET fields=fields-'episodeAirDate' WHERE id=%s", (item,))
+    assert api("Shelf", {"action": "home"})["today"] == [item]
     saved = api(
         "Shelf",
         {

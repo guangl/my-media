@@ -2,6 +2,10 @@ import Connect
 import Foundation
 
 public enum StatusClient {
+  // Reuse connections across RPCs without letting long-lived streams occupy the unary pool.
+  private static let requests = URLSessionHTTPClient()
+  private static let streams = URLSessionHTTPClient()
+
   static func endpoint(_ address: String) throws -> String {
     guard var parts = URLComponents(string: address),
       let scheme = parts.scheme?.lowercased(), ["http", "https"].contains(scheme),
@@ -23,7 +27,8 @@ public enum StatusClient {
   {
     let url = try endpoint(address)
     let config = ProtocolClientConfig(host: url, codec: ProtoCodec(), timeout: streaming ? nil : 5)
-    return Mymedia_V1_SystemServiceClient(client: ProtocolClient(config: config))
+    return Mymedia_V1_SystemServiceClient(
+      client: ProtocolClient(httpClient: streaming ? streams : requests, config: config))
   }
   public static func fetch(_ address: String) async throws -> ServiceStatus {
     let data = try await client(address).getStatus(request: .init()).result.get()

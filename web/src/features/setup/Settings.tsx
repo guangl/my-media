@@ -1,4 +1,4 @@
-import { Button, TextInput, Group, Stack } from "@mantine/core";
+import { Button, Select, TextInput, Group, Stack } from "@mantine/core";
 import { useState } from "react";
 import { api } from "../../api/client";
 import type { GetStatusResponse } from "../../gen/mymedia/v1/system_pb";
@@ -9,6 +9,10 @@ export function Settings({ data, refresh }: { data: GetStatusResponse; refresh: 
   const [name, setName] = useState(data.serverName);
   const [capacity, setCapacity] = useState(String(data.cacheGib));
 
+  const [mode, setMode] = useState(data.playbackCacheMode || "memory");
+  const [budget, setBudget] = useState(String(data.playbackCacheMib || 128));
+  const validBudget =
+    Number.isInteger(Number(budget)) && Number(budget) >= 16 && Number(budget) <= 2048;
   const { run, busy, feedback } = useAction();
   return (
     <>
@@ -35,9 +39,38 @@ export function Settings({ data, refresh }: { data: GetStatusResponse; refresh: 
             可重新生成的缓存 · {data.cacheMib.toFixed(1)} MiB
             <p>清空缓存不会删除原视频。缓存目录为 {data.cacheDir}</p>
           </div>
+          {data.playbackCacheMode && (
+            <>
+              <div className="pair">
+                <Select
+                  label="播放缓存模式"
+                  value={mode}
+                  allowDeselect={false}
+                  onChange={(value) => value && setMode(value)}
+                  data={[
+                    { value: "memory", label: "内存" },
+                    { value: "hybrid", label: "混合（保留回退缓存）" },
+                    { value: "disk", label: "磁盘优先" },
+                  ]}
+                />
+                <TextInput
+                  type="number"
+                  min={16}
+                  max={2048}
+                  label="每路播放缓存预算（MiB）"
+                  value={budget}
+                  onChange={(e) => setBudget(e.target.value)}
+                  error={!validBudget && "请输入 16 到 2048 之间的整数"}
+                />
+              </div>
+              <p>
+                新播放会话生效。播放器在设备上缓冲，系统播放器只按预算调整预缓冲时长，存储方式由系统管理。
+              </p>
+            </>
+          )}
           <Group>
             <Button
-              disabled={busy}
+              disabled={busy || !validBudget}
               color="cyan"
               onClick={() =>
                 run(async () => {
@@ -45,6 +78,10 @@ export function Settings({ data, refresh }: { data: GetStatusResponse; refresh: 
                     serverName: name,
                     cacheGib: Number(capacity),
                     scanLimit: data.scanLimit,
+                    ...(data.playbackCacheMode && {
+                      playbackCacheMode: mode,
+                      playbackCacheMib: Number(budget),
+                    }),
                   });
                   refresh();
                   return "设置已保存";

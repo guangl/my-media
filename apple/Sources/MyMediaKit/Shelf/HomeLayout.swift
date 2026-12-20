@@ -177,41 +177,44 @@ struct HomeLayout: View {
                   .toggleStyle(.switch).controlSize(.small)
               }.frame(minHeight: 34).contentShape(Rectangle()).tag(row.id)
             }.onMove { rows.move(fromOffsets: $0, toOffset: $1) }
-          }.listStyle(.inset).scrollContentBackground(.hidden).frame(width: 304)
+          }.listStyle(.inset).scrollContentBackground(.hidden).frame(
+            minWidth: 208, idealWidth: 276, maxWidth: 320)
           Divider()
-          VStack(alignment: .leading, spacing: 18) {
-            if let index = rows.firstIndex(where: { $0.id == configuring }) {
-              let row = rows[index]
-              Label(HomeRow(row.id).title, systemImage: row.id.symbol).font(.headline)
-              VStack(alignment: .leading, spacing: 8) {
-                Text("栏目名称").foregroundStyle(.secondary)
-                TextField(HomeRow(row.id).title, text: $rows[index].title).textFieldStyle(
-                  .roundedBorder)
+          ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+              if let index = rows.firstIndex(where: { $0.id == configuring }) {
+                let row = rows[index]
+                Label(HomeRow(row.id).title, systemImage: row.id.symbol).font(.headline)
+                VStack(alignment: .leading, spacing: 8) {
+                  Text("栏目名称").foregroundStyle(.secondary)
+                  TextField(HomeRow(row.id).title, text: $rows[index].title).textFieldStyle(
+                    .roundedBorder)
+                }
+                if row.hasLimit {
+                  SettingAmount("显示数量", $rows[index].limit, 1...50, "项", [6, 12, 18, 24, 36, 50])
+                }
+                if [.continuing, .next, .recent, .today].contains(row.id) {
+                  Picker("排列方式", selection: $rows[index].grid) {
+                    Text("横向滚动").tag(false)
+                    Text("网格").tag(true)
+                  }.pickerStyle(.segmented)
+                }
+                Divider()
+                HStack {
+                  Button("上移", systemImage: "arrow.up") { rows.swapAt(index, index - 1) }.disabled(
+                    index == 0)
+                  Button("下移", systemImage: "arrow.down") { rows.swapAt(index, index + 1) }
+                    .disabled(index + 1 >= rows.count)
+                }
+                Spacer()
+                Text("拖动左侧栏目可调整顺序。没有内容的栏目会自动隐藏。").font(.callout).foregroundStyle(.secondary)
+                  .fixedSize(horizontal: false, vertical: true)
+              } else {
+                Text("在左侧选择要编辑的栏目").foregroundStyle(.secondary)
               }
-              if row.hasLimit {
-                SettingAmount("显示数量", $rows[index].limit, 1...50, "项", [6, 12, 18, 24, 36, 50])
-              }
-              if [.continuing, .next, .recent, .today].contains(row.id) {
-                Picker("排列方式", selection: $rows[index].grid) {
-                  Text("横向滚动").tag(false)
-                  Text("网格").tag(true)
-                }.pickerStyle(.segmented)
-              }
-              Divider()
-              HStack {
-                Button("上移", systemImage: "arrow.up") { rows.swapAt(index, index - 1) }.disabled(
-                  index == 0)
-                Button("下移", systemImage: "arrow.down") { rows.swapAt(index, index + 1) }
-                  .disabled(index + 1 >= rows.count)
-              }
-              Spacer()
-              Text("拖动左侧栏目可调整顺序。没有内容的栏目会自动隐藏。").font(.callout).foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-            } else {
-              Text("在左侧选择要编辑的栏目").foregroundStyle(.secondary)
-            }
-          }.id(configuring).transition(.opacity).padding(22).frame(
-            maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            }.id(configuring).transition(.opacity).padding(22).frame(
+              maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+          }.frame(minWidth: 260)
         }.animation(.smooth(duration: 0.22), value: configuring)
           .animation(.smooth(duration: 0.25), value: rows.map(\.id))
         Divider()
@@ -221,7 +224,7 @@ struct HomeLayout: View {
           Button("完成") { dismiss() }.keyboardShortcut(.defaultAction).buttonStyle(
             .borderedProminent)
         }.padding(.horizontal, 20).padding(.vertical, 14)
-      }.frame(width: 666, height: 510).mediaPanelTheme().presentationSizing(.fitted)
+      }.mediaPanelSize(666, 510, minimum: 500).mediaPanelTheme()
     #endif
   }
 

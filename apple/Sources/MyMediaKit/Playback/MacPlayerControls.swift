@@ -1,6 +1,42 @@
 import SwiftUI
 
 #if os(macOS)
+  @MainActor
+  enum PlaybackWindowRestore {
+    // AppKit ignores a second toggle during a space transition. Wait for the
+    // matching window to settle, even if the player has already disappeared.
+    static func restore(_ window: NSWindow, initial: Bool, changing: Bool) {
+      if !changing {
+        if window.styleMask.contains(.fullScreen) != initial { window.toggleFullScreen(nil) }
+        return
+      }
+      let center = NotificationCenter.default
+      let event =
+        initial ? NSWindow.didExitFullScreenNotification : NSWindow.didEnterFullScreenNotification
+      let observer = FullscreenObserver()
+      observer.token = center.addObserver(
+        forName: event, object: window, queue: .main
+      ) { [weak window] _ in
+        Task { @MainActor in
+          observer.cancel()
+          guard let window, window.isVisible else { return }
+          restore(window, initial: initial, changing: false)
+        }
+      }
+      Task {
+        try? await Task.sleep(for: .seconds(3))
+        observer.cancel()
+      }
+    }
+    @MainActor private final class FullscreenObserver {
+      var token: NSObjectProtocol?
+      func cancel() {
+        if let token { NotificationCenter.default.removeObserver(token) }
+        token = nil
+      }
+    }
+  }
+
   private struct TransportStyle: ButtonStyle {
     @Environment(\.accessibilityReduceMotion) private var reduced
     @Environment(\.isEnabled) private var enabled
@@ -161,13 +197,18 @@ import SwiftUI
             desktopTransport
           }.frame(minWidth: 580)
           HStack {
+            compactVolume
+            Spacer()
             desktopTransport
             Spacer()
             desktopTools(info)
           }
           VStack {
             desktopTransport
-            desktopTools(info)
+            HStack(spacing: 14) {
+              compactVolume
+              desktopTools(info)
+            }
           }
         }.buttonStyle(.plain).font(.system(size: 16)).tint(.white)
         timeline(info)
@@ -219,6 +260,15 @@ import SwiftUI
       }.labelStyle(.iconOnly).buttonStyle(TransportStyle())
     }
 
+    private var compactVolume: some View {
+      Button("音量", systemImage: volume == 0 ? "speaker.slash" : "speaker.wave.2") {
+        showingVolume.toggle()
+      }.labelStyle(.iconOnly).help("音量")
+        .popover(isPresented: $showingVolume) {
+          volumeControls.padding().foregroundStyle(.white).background(.black.opacity(0.75))
+        }
+    }
+
     private var volumeControls: some View {
       HStack(spacing: 8) {
         Button(
@@ -254,7 +304,7 @@ import SwiftUI
           fullscreen ? "退出全屏" : "进入全屏",
           systemImage: fullscreen ? "arrow.down.right.and.arrow.up.left" : "viewfinder"
         ) {
-          NSApp.keyWindow?.toggleFullScreen(nil)
+          playbackWindow?.toggleFullScreen(nil)
         }.help(fullscreen ? "退出全屏" : "进入全屏")
         Button("播放设置", systemImage: "gearshape") {
           settings = true

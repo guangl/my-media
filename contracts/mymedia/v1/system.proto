@@ -40,6 +40,8 @@ message GetStatusResponse {
   uint32 scan_limit = 12;
   double cache_mib = 13;
   string diagnostics = 14;
+  string playback_cache_mode = 15;
+  uint32 playback_cache_mib = 16;
 }
 
 message ConfigureRequest {
@@ -110,6 +112,8 @@ message UpdateSettingsRequest {
   uint32 cache_gib = 2;
   uint32 scan_limit = 3;
   bool clear_cache = 4;
+  string playback_cache_mode = 5;
+  uint32 playback_cache_mib = 6;
 }
 message UpdateSettingsResponse {}
 message UpdateLibraryRequest {
@@ -298,6 +302,8 @@ message PlaybackResponse {
   double speed = 11;
   string audio = 12;
   string subtitle = 13;
+  string playback_cache_mode = 19;
+  uint32 playback_cache_mib = 20;
 }
 message Chapter {
   double seconds = 1;

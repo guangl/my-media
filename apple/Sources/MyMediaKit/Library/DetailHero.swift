@@ -118,7 +118,7 @@ struct DetailHero<Controls: View>: View {
             }.disabled(!item.playable)
           }
         }
-      }.frame(width: item.usesJacket && backdrop == nil && !stacked ? 340 : 280)
+      }.frame(maxWidth: item.usesJacket && backdrop == nil && !stacked ? 340 : 280)
     }
 
     private var descriptionBlock: some View {

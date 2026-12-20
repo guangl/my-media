@@ -33,16 +33,26 @@ def check_shelf(api, movie, series):
     api("Shelf",dict(action="save",playlist=playlist),409)
     favorites = [dict(kind="work", itemId=series),dict(kind="person",name="花泽香菜"),
                  dict(kind="character",name="星河")]
+    preview = dict(itemIds=[series], skipStats=True, includeProgress=True)
+    assert not api("Catalog", preview)["items"][0].get("favorite")
+    assert not shelf("home").get("favorites")
     for fav in favorites:
         shelf("favorite",favorite=fav)
         shelf("favorite",favorite=fav)
+    assert api("Catalog", preview)["items"][0]["favorite"]
     home = shelf("home")
     assert len(home["favorites"]) == 3 and home["recent"]
+    saved = shelf("list")
+    assert saved["favorites"] == home["favorites"]
+    assert saved.get("playlists", []) == home.get("playlists", [])
+    assert not any(saved.get(key) for key in ("recent", "continuing", "following", "nextUp", "today", "updated"))
     selected = api("Catalog", dict(itemIds=ids, criteria=[dict(key="favorite",value="yes")]))
     assert len(selected["items"]) == 1 and selected["items"][0]["favorite"]
     for fav in favorites:
         shelf("unfavorite",favorite=fav)
     assert not shelf("list").get("favorites")
+    assert not shelf("home").get("favorites")
+    assert not api("Catalog", preview)["items"][0].get("favorite")
     api("Shelf",dict(action="favorite", favorite=dict(kind="studio",name="a")),400)
     now = api("WatchState", dict(action="clock"))["latestUnix"]
     for fav in [*favorites, dict(kind="character",name="星河",bangumiCharacterId="42")]:

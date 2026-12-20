@@ -20,7 +20,7 @@ extension PlayerScreen {
       }.formStyle(.grouped).scrollContentBackground(.hidden)
     }.mediaPanelTheme()
       #if os(macOS)
-        .frame(width: 440, height: 440)
+        .mediaPanelSize(440, 440)
       #endif
   }
 

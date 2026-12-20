@@ -129,3 +129,69 @@ private func episode(_ id: String, season: String = "1", number: String = "1") -
     try await render(DownloadButton(client: client, clip: first, episodes: episodes))
   }
 #endif
+
+#if os(macOS)
+  @Test @MainActor func compactDownloadPanelsFitNarrowWindows() async throws {
+    let client = PlaybackClient(address: "file:///offline")
+    let items = (1...12).map { episode("part-\($0)", number: String($0)) }
+    let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let store = try DownloadStore(directory: root)
+    let copy = try store.entry(client.address, clip: items[0])
+    copy.size = 1
+    copy.received = 1
+    try Data([1]).write(to: copy.file(in: root))
+    let output = ProcessInfo.processInfo.environment["MYMEDIA_DOWNLOAD_PROOF"]
+    for scope in [DownloadSelection.Scope.current, .custom] {
+      let panel = DownloadSelection(
+        clip: items[0], episodes: items, client: client, scope: scope
+      ) { _ in }
+      let host = NSHostingView(rootView: panel.frame(width: 380))
+      let size = host.fittingSize
+      #expect(size.width <= 380)
+      #expect(size.height < (scope == .current ? 370 : 560))
+      if let output {
+        try await render(panel.frame(width: 380), snapshot: output + "/\(scope).png")
+      }
+    }
+    try await render(
+      DownloadsView(client: client, store: store).frame(width: 400, height: 340),
+      snapshot: output.map { $0 + "/downloads.png" })
+  }
+#endif
+
+#if os(macOS)
+  @Test(.enabled(if: ProcessInfo.processInfo.environment["MYMEDIA_OFFLINE_MKV"] != nil))
+  @MainActor func downloadedMatroskaDecodesWithoutServer() async throws {
+    let path = try #require(ProcessInfo.processInfo.environment["MYMEDIA_OFFLINE_MKV"])
+    let source = URL(fileURLWithPath: path)
+    let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let store = try DownloadStore(directory: root)
+    let client = PlaybackClient(address: "file:///offline")
+    var clip = episode("one")
+    clip.path = "one.mkv"
+    let copy = try store.entry(client.address, clip: clip)
+    try FileManager.default.copyItem(at: source, to: copy.file(in: root))
+    copy.size = try Int64(#require(source.resourceValues(forKeys: [.fileSizeKey]).fileSize))
+    copy.received = copy.size
+    copy.playback = try SessionInfo.with {
+      $0.session = "fixture"
+      $0.duration = 60
+    }.serializedData()
+    let native = PlayerModel.useSystem(clip, mode: "direct", software: false, local: true)
+    #expect(!native)
+    let playback = try #require(
+      OfflinePlayback(store: store, client: client, clip: clip, native: native))
+    let decoder = try #require(MPV(muted: true))
+    decoder.set("hwdec", "no")
+    try decoder.load(playback.file, start: 0)
+    for _ in 0..<250 {
+      if decoder.number("time-pos") > 0,
+        let frame = decoder.frame(view: CGSize(width: 640, height: 360)),
+        frame.width > 0 && frame.height > 0 { return }
+      try await Task.sleep(for: .milliseconds(16))
+    }
+    Issue.record("No decoded frame from the local Matroska file")
+  }
+#endif

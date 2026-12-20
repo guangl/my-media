@@ -128,3 +128,17 @@ public struct MediaArtwork<Content: View>: View {
     }
   }
 }
+
+@MainActor
+public func prefetchArtwork(_ urls: [URL], pixels: Int) async {
+  // Limit speculative reads so visible posters can still use the connection pool.
+  await withTaskGroup(of: Void.self) { group in
+    for (index, url) in urls.enumerated() {
+      if index >= 2 { await group.next() }
+      guard !Task.isCancelled else { break }
+      group.addTask(priority: .utility) {
+        _ = try? await ArtworkStore.shared.load(ArtworkRequest(url: url, pixels: pixels))
+      }
+    }
+  }
+}

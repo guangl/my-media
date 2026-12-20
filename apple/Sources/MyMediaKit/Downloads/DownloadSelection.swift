@@ -187,15 +187,16 @@ struct DownloadSelection: View {
       let distinctEpisodes = Self.versions(rows, preferred: preferred).count
       if rows.count > 1 {
         VStack(alignment: .leading, spacing: 9) {
-          Text("下载范围").font(.headline)
-          Picker("下载范围", selection: $scope) {
-            Text(episodic ? "当前集" : "当前电影").tag(Scope.current)
+          HStack(spacing: 4) {
+            scopeButton(episodic ? "当前集" : "当前电影", .current)
             if episodic && distinctEpisodes > 1 {
-              Text("本季").tag(Scope.season)
-              if seasons.count > 1 { Text("全剧").tag(Scope.series) }
+              scopeButton("本季", .season)
+              if seasons.count > 1 { scopeButton("全剧", .series) }
             }
-            Text("自选").tag(Scope.custom)
-          }.labelsHidden().pickerStyle(.segmented).controlSize(.large)
+            scopeButton("自选", .custom)
+          }
+          .padding(4).background(.primary.opacity(0.06), in: .rect(cornerRadius: 12))
+          .accessibilityElement(children: .contain).accessibilityLabel("下载范围")
           if scope == .custom {
             ScrollView {
               LazyVStack(spacing: 0) {
@@ -225,47 +226,64 @@ struct DownloadSelection: View {
       }
 
     }
+    private func scopeButton(_ title: String, _ value: Scope) -> some View {
+      Button {
+        scope = value
+      } label: {
+        Text(title).font(.body.weight(.medium))
+          .foregroundStyle(scope == value ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
+          .frame(maxWidth: .infinity, minHeight: 30)
+          .background(.tint.opacity(scope == value ? 0.14 : 0), in: .rect(cornerRadius: 9))
+          .contentShape(Rectangle())
+      }.buttonStyle(.plain).accessibilityAddTraits(scope == value ? .isSelected : [])
+    }
+
     private func desktopSelection(_ preferred: Clip, chosen: [Clip]) -> some View {
-      let episodic = !clip.episode.isEmpty
       let file = files.first { $0.id == preferred.id }
-      return VStack(alignment: .leading, spacing: 20) {
-        HStack(alignment: .top, spacing: 18) {
+      return VStack(alignment: .leading, spacing: 16) {
+        HStack(spacing: 16) {
           if let client {
-            PosterCover(client: client, clip: clip).frame(width: 86)
+            PosterCover(client: client, clip: clip).frame(width: 64, height: 96)
           }
-          VStack(alignment: .leading, spacing: 8) {
-            Label("下载到 Mac", systemImage: "arrow.down.circle").font(.subheadline.weight(.medium))
-              .foregroundStyle(.secondary)
+          VStack(alignment: .leading, spacing: 6) {
+            Label("下载到 Mac", systemImage: "arrow.down.circle")
+              .font(.subheadline.weight(.medium)).foregroundStyle(.tint)
             Text(clip.series.isEmpty ? clip.title : clip.series)
-              .font(.title2.bold()).lineLimit(3).fixedSize(horizontal: false, vertical: true)
-            if episodic {
-              Text(episodeName(clip)).font(.body.weight(.medium))
+              .font(.title2.bold()).lineLimit(2)
+            if !clip.episode.isEmpty {
+              Text(episodeName(clip)).foregroundStyle(.secondary)
             }
             if let file, scope == .current {
-              Text(file.summary).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
+              Text(file.summary).font(.caption).foregroundStyle(.secondary).lineLimit(2)
             }
           }.frame(maxWidth: .infinity, alignment: .leading)
         }
         desktopScope(preferred)
-        VStack(alignment: .leading, spacing: 7) {
+        VStack(alignment: .leading, spacing: 6) {
           HStack {
-            Text("已选 \(chosen.count) 项").font(.headline)
+            Text("已选 \(chosen.count) 项").font(.headline).monospacedDigit()
             Spacer()
             storage.fixedSize().foregroundStyle(.secondary)
           }
-          Text("自动附带可用的字幕、海报和作品资料。").font(.subheadline).foregroundStyle(.secondary)
+          Text("包含可用的字幕、海报和作品资料").font(.subheadline).foregroundStyle(.secondary)
         }
-        HStack(spacing: 12) {
+        Divider()
+        HStack(spacing: 10) {
+          Spacer()
           Button("取消") { dismiss() }.keyboardShortcut(.cancelAction)
           Button {
             dismiss()
             submit(chosen)
           } label: {
-            Label("开始下载", systemImage: "arrow.down.circle.fill").font(.headline).frame(
-              maxWidth: .infinity)
-          }.buttonStyle(.borderedProminent).disabled(chosen.isEmpty)
-        }.controlSize(.extraLarge)
-      }.padding(24).frame(width: 470).fixedSize(horizontal: false, vertical: true).mediaPanelTheme()
+            Label("开始下载", systemImage: "arrow.down.to.line").padding(.horizontal, 6)
+          }.buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction).disabled(chosen.isEmpty)
+        }.controlSize(.large)
+      }
+      .padding(22)
+      .frame(minWidth: 360, idealWidth: 440, maxWidth: 560)
+      .fixedSize(horizontal: false, vertical: true)
+      .presentationSizing(.fitted)
+      .mediaPanelTheme()
     }
 
     private func episodeName(_ item: Clip) -> String {

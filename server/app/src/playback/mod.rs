@@ -192,8 +192,12 @@ pub fn touch(id: &str, buffer: Option<u32>, media_bitrate: Option<u32>) {
             .map(|rate| (entry.last, rate));
     }
 }
-pub fn close(id: &str) {
-    SESSIONS.lock().unwrap().retain(|_, e| e.session.id != id)
+pub fn close(id: &str) -> Option<String> {
+    let mut sessions = SESSIONS.lock().unwrap();
+    let key = sessions.iter().find(|(_, e)| e.session.id == id)?.0.clone();
+    let entry = sessions.remove(&key)?;
+    drop(sessions);
+    (!entry.session.download).then(|| entry.diagnostics())
 }
 fn now_valid(path: &str, fp: &str) -> bool {
     scanner::same(path, fp)
@@ -396,9 +400,9 @@ pub async fn start(pool: &db::Db, r: PlaybackRequest, client: String) -> Result<
         format!(":disc:{}", r.disc_title)
     };
     let row=sql_query("SELECT json_build_object('analyze',c.series<>'' AND c.episode<>'' AND l.kind IN ('anime','series','documentary'),'revision',c.revision,'path',c.path,'fp',c.fingerprint,'file',f.id,'key',mymedia.cut_key(c.library_id,c.path,c.manual_cut),
-        'position',CASE WHEN r.watched THEN 0 ELSE r.position END,'speed',r.speed,'audio',r.audio,'subtitle',r.subtitle)::text AS data
+        'cacheMode',cfg.playback_cache_mode,'cacheMiB',cfg.playback_cache_mib,'position',CASE WHEN r.watched THEN 0 ELSE r.position END,'speed',r.speed,'audio',r.audio,'subtitle',r.subtitle)::text AS data
         FROM mymedia.catalog c JOIN mymedia.library l ON l.id=c.library_id
-        JOIN mymedia.edition e ON e.media_id=c.id JOIN mymedia.media_file f ON f.edition_id=e.id
+        CROSS JOIN mymedia.settings cfg JOIN mymedia.edition e ON e.media_id=c.id JOIN mymedia.media_file f ON f.edition_id=e.id
         LEFT JOIN mymedia.resume r ON r.watch_key=mymedia.cut_key(c.library_id,c.path,c.manual_cut)||$2
         WHERE c.id=$1::uuid AND l.kind NOT IN ('music','novel','comic') AND NOT removed AND problem='' AND missing_since IS NULL AND NOT root=ANY(l.unavailable)")
         .bind::<Text,_>(&r.item_id).bind::<Text,_>(&suffix).load::<Data>(&mut db::connection(pool).await?).await.map_err(offline)?
@@ -625,6 +629,8 @@ pub async fn start(pool: &db::Db, r: PlaybackRequest, client: String) -> Result<
         .filter(|v| v.is_finite() && *v > 0.)
         .unwrap_or(24.);
     Ok(PlaybackResponse {
+        playback_cache_mode: field("cacheMode"),
+        playback_cache_mib: v["cacheMiB"].as_u64().unwrap_or(128) as u32,
         disc_angles,
         disc_titles,
         disc_title: r.disc_title.clone(),

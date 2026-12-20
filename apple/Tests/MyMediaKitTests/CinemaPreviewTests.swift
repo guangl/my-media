@@ -288,7 +288,7 @@ import Testing
       let bytes = try #require(image.representation(using: .png, properties: [:]))
       try bytes.write(to: URL(fileURLWithPath: path))
     }
-    for horizontal in [160, 40] {
+    for horizontal in [160, 20] {
       for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
         let event = try #require(
           NSEvent.mouseEvent(
@@ -346,5 +346,18 @@ import Testing
       MediaHome(address: address, initialLibrary: library.id)
         .environment(\.colorScheme, .light).environment(\.scenePhase, .active),
       snapshot: path + "/wall.png")
+  }
+#endif
+
+#if os(macOS)
+  @Test @MainActor func adaptiveSettings() async throws {
+    let client = PlaybackClient(address: "file:///adaptive-settings")
+    for (width, height) in [(560, 410), (960, 760)] {
+      try await render(
+        SettingsOverlay(client: client, close: {})
+          .frame(width: CGFloat(width), height: CGFloat(height))
+          .environment(\.colorScheme, .light),
+        snapshot: ProcessInfo.processInfo.environment["MYMEDIA_SETTINGS_\(width)"])
+    }
   }
 #endif

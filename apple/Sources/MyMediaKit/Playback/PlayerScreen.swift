@@ -8,7 +8,7 @@ import SwiftUI
 
 #if os(macOS)
   extension EnvironmentValues {
-    @Entry var playerColumns: Binding<NavigationSplitViewVisibility>?
+    @Entry var playerActive: Binding<Bool>?
   }
 #endif
 
@@ -43,10 +43,10 @@ struct PlayerScreen: View {
   @State var sleep: Date?
   @State var settings = false
   #if os(macOS)
-    @Environment(\.playerColumns) private var columns
-    @State private var previousColumns: NavigationSplitViewVisibility?
+    @Environment(\.playerActive) private var playerActive
     @State var fullscreen = false
-    @State private var playbackWindow: NSWindow?
+    @State var playbackWindow: NSWindow?
+    @State private var returning = false
 
     private func immersive(_ active: Bool) {
       guard fullscreen != active else { return }
@@ -54,10 +54,32 @@ struct PlayerScreen: View {
       interaction = Date()
       visible = true
     }
-    @State private var openedFullscreen = false
+    @State private var initialFullscreen: Bool?
+    @State private var changingFullscreen = false
     @State var hoveringControls = false
+    @State var showingVolume = false
     @State private var hoveringBack = false
-    var keepControls: Bool { hoveringControls || hoveringBack || repositioning }
+    private func restoreWindow() {
+      playerActive?.wrappedValue = false
+      if let window = playbackWindow, let initialFullscreen {
+        PlaybackWindowRestore.restore(
+          window, initial: initialFullscreen, changing: changingFullscreen)
+      }
+      initialFullscreen = nil
+      playbackWindow = nil
+    }
+
+    func returnFromPlayer() {
+      guard !returning else { return }
+      returning = true
+      settings = false
+      withAnimation(reduceMotion || !style.motion ? nil : .smooth(duration: 0.22)) {
+        restoreWindow()
+        if let onReturn { onReturn() } else { dismiss() }
+      }
+    }
+
+    var keepControls: Bool { hoveringControls || hoveringBack || repositioning || showingVolume }
     @State var repositioning = false
     private var showDesktopControls: Bool {
       (visible || dragging || repositioning) && player.scanDirection == 0 && !player.temporary
@@ -81,9 +103,7 @@ struct PlayerScreen: View {
   @Environment(\.scenePhase) var phase
   @AppStorage("skipSeconds") var skip = 10
   @AppStorage("resumeBack") var back = 0
-  @AppStorage("cacheMiB") var limit = 128
   @AppStorage("forceStandardRange") var standardRange = false
-  @AppStorage("cacheMode") var cache = "memory"
 
   init(
     client: PlaybackClient, clip: Clip, episodes: [Clip], mode: String, model: PlayerModel? = nil,
@@ -109,6 +129,9 @@ struct PlayerScreen: View {
     _session = State(initialValue: PlaybackSession(client: client, model: model))
   }
 
+}
+
+extension PlayerScreen {
   @ViewBuilder private var skipAction: some View {
     if !locked && !dragging {
       if player.canUndoSkip {
@@ -167,28 +190,46 @@ struct PlayerScreen: View {
       .toolbar(.hidden, for: .windowToolbar)
       .task {
         await Task.yield()
-        guard !Task.isCancelled else { return }
-        if previousColumns == nil { previousColumns = columns?.wrappedValue }
-        columns?.wrappedValue = .detailOnly
-        playbackWindow = NSApp.keyWindow
-        immersive(playbackWindow?.styleMask.contains(.fullScreen) == true)
-        guard !openedFullscreen, UserDefaults.standard.bool(forKey: "startFullscreen"),
-          let window = NSApp.keyWindow, !window.styleMask.contains(.fullScreen)
-        else { return }
-        openedFullscreen = true
-        window.toggleFullScreen(nil)
+        guard !Task.isCancelled, !returning else { return }
+        playerActive?.wrappedValue = true
+        guard initialFullscreen == nil, let window = NSApp.keyWindow else { return }
+        playbackWindow = window
+        let active = window.styleMask.contains(.fullScreen)
+        initialFullscreen = active
+        immersive(active)
+        if !active && UserDefaults.standard.bool(forKey: "startFullscreen") {
+          changingFullscreen = true
+          window.toggleFullScreen(nil)
+        }
+      }
+      .onReceive(
+        NotificationCenter.default.publisher(for: NSWindow.willEnterFullScreenNotification)
+      ) { note in
+        if let window = note.object as? NSWindow, window === playbackWindow {
+          changingFullscreen = true
+        }
       }
       .onReceive(NotificationCenter.default.publisher(for: NSWindow.didEnterFullScreenNotification))
       { note in
-        if let window = note.object as? NSWindow, window === playbackWindow { immersive(true) }
+        if let window = note.object as? NSWindow, window === playbackWindow {
+          changingFullscreen = false
+          immersive(true)
+        }
       }
       .onReceive(NotificationCenter.default.publisher(for: NSWindow.willExitFullScreenNotification))
       { note in
-        if let window = note.object as? NSWindow, window === playbackWindow { immersive(false) }
+        if let window = note.object as? NSWindow, window === playbackWindow {
+          changingFullscreen = true
+        }
       }
-      .onDisappear {
-        if let previousColumns { columns?.wrappedValue = previousColumns }
+      .onReceive(NotificationCenter.default.publisher(for: NSWindow.didExitFullScreenNotification))
+      { note in
+        if let window = note.object as? NSWindow, window === playbackWindow {
+          changingFullscreen = false
+          immersive(false)
+        }
       }
+      .onDisappear { restoreWindow() }
     #endif
     .onChange(of: volume) { _, value in player.setVolume(value) }
     .onChange(of: settings) { _, _ in interaction = Date() }
@@ -245,12 +286,9 @@ extension PlayerScreen {
   private var playbackSurface: some View {
     ZStack {
       screen
-        .overlay(alignment: .bottom) {
-          #if os(macOS)
-            overlay.padding(.bottom, 94)
-          #else
-            overlay.padding(.bottom, 96)
-          #endif
+        .overlay(alignment: dragging ? .bottom : .top) {
+          overlay.padding(dragging ? .bottom : .top, dragging ? 96 : 20)
+            .allowsHitTesting(false)
         }
         .contentShape(Rectangle())
         .modifier(
@@ -262,29 +300,25 @@ extension PlayerScreen {
           showDesktopControls || player.info == nil || !player.error.isEmpty
         HStack(spacing: 12) {
           if showChrome {
-            MediaReturnButton {
-              withAnimation(reduceMotion || !style.motion ? nil : .smooth(duration: 0.22)) {
-                if let onReturn { onReturn() } else { dismiss() }
+            MediaReturnButton { returnFromPlayer() }
+              .frame(width: 84, height: 40)
+              .background(.black.opacity(hoveringBack ? 0.84 : 0.54), in: Capsule())
+              .overlay(
+                Capsule().strokeBorder(.white.opacity(hoveringBack ? 0.6 : 0.24)).allowsHitTesting(
+                  false)
+              )
+              .overlay {
+                Label("返回", systemImage: "chevron.backward")
+                  .font(.system(size: 14, weight: .semibold))
+                  .labelStyle(.titleAndIcon).foregroundStyle(.white)
+                  .allowsHitTesting(false).accessibilityHidden(true)
               }
-            }
-            .frame(width: 84, height: 40)
-            .background(.black.opacity(hoveringBack ? 0.84 : 0.54), in: Capsule())
-            .overlay(
-              Capsule().strokeBorder(.white.opacity(hoveringBack ? 0.6 : 0.24)).allowsHitTesting(
-                false)
-            )
-            .overlay {
-              Label("返回", systemImage: "chevron.backward")
-                .font(.system(size: 14, weight: .semibold))
-                .labelStyle(.titleAndIcon).foregroundStyle(.white)
-                .allowsHitTesting(false).accessibilityHidden(true)
-            }
-            .help("返回")
-            .onHover {
-              hoveringBack = $0
-              interaction = Date()
-            }
-            .onDisappear { hoveringBack = false }
+              .help("返回")
+              .onHover {
+                hoveringBack = $0
+                interaction = Date()
+              }
+              .onDisappear { hoveringBack = false }
             Text(clip.display).font(.system(size: 15, weight: .semibold))
               .lineLimit(1).truncationMode(.middle).shadow(color: .black.opacity(0.5), radius: 3)
           }
@@ -355,33 +389,8 @@ extension PlayerScreen {
       )
       .padding(12).background(.black.opacity(0.7), in: Capsule()).foregroundStyle(.white)
     } else if player.temporary {
-      Text("临时 " + player.actualSpeed.formatted() + "×").padding()
+      Text("临时 " + player.actualSpeed.formatted() + "×")
+        .padding(12).background(.black.opacity(0.7), in: Capsule()).foregroundStyle(.white)
     }
   }
-
-  static func playbackTime(_ seconds: Double) -> String {
-    let time = clockText(seconds)
-    return time.hasPrefix("0:") ? String(time.dropFirst(2)) : time
-  }
-
-  var speedMenu: some View {
-    Menu {
-      ForEach([0.5, 0.75, 1, 1.25, 1.5, 1.75, 2], id: \.self) { rate in
-        Button(rate.formatted() + "×") {
-          sessionControls.chooseRate(rate, for: player)
-        }
-      }
-    } label: {
-      Text(player.actualSpeed.formatted() + "×").frame(minWidth: 54, minHeight: 44)
-    }
-  }
-  func transportLabel(_ info: SessionInfo) -> String {
-    [playbackMode(info), info.reason, player.pending ? "进度待同步" : ""]
-      .filter { !$0.isEmpty }.joined(separator: " · ")
-  }
-
-  func playbackMode(_ info: SessionInfo) -> String {
-    ["direct": "原画直放", "remux": "仅换封装", "audio": "仅转音轨"][info.mode] ?? info.mode
-  }
-
 }

@@ -263,10 +263,18 @@ with TemporaryDirectory() as tmp, sync_playwright() as playwright:
         page.get_by_label("服务器名称").fill("媒体中心")
         assert not page.get_by_label("同时扫描的媒体库上限").count()
         page.get_by_label("缓存上限（GiB）").fill("12")
+        budget = page.get_by_label("每路播放缓存预算（MiB）")
+        budget.fill("15")
+        assert page.get_by_text("保存系统设置").is_disabled()
+        budget.fill("320")
+        page.get_by_role("combobox", name="播放缓存模式").click()
+        page.get_by_role("option", name="混合（保留回退缓存）").click()
         page.get_by_text("保存系统设置").click()
         page.get_by_text("设置已保存").wait_for()
         assert 1 <= api("GetStatus")["scanLimit"] <= 4
         assert api("GetStatus")["cacheGib"] == 12
+        assert api("GetStatus")["playbackCacheMib"] == 320
+        assert api("GetStatus")["playbackCacheMode"] == "hybrid"
         page.once("dialog", lambda dialog: dialog.accept())
         page.get_by_text("清空缓存", exact=True).click()
         page.get_by_text("缓存已清空").wait_for()

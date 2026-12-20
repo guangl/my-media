@@ -58,23 +58,10 @@
 
     let channels: Channels
     let passthrough: Bool
-    let deinterlace: Bool
-    let sharpen: Bool
-    let denoise: Bool
 
     init(defaults: UserDefaults = .standard) {
       channels = Channels(rawValue: defaults.string(forKey: "localChannels") ?? "") ?? .automatic
       passthrough = defaults.bool(forKey: "localPassthrough")
-      deinterlace = defaults.bool(forKey: "localDeinterlace")
-      sharpen = defaults.bool(forKey: "localSharpen")
-      denoise = defaults.bool(forKey: "localDenoise")
-    }
-
-    var filters: String {
-      var filters = [String]()
-      if denoise { filters.append("hqdn3d=2:1.5:3:2.25") }
-      if sharpen { filters.append("unsharp=5:5:0.6:5:5:0") }
-      return filters.isEmpty ? "" : "lavfi=[" + filters.joined(separator: ",") + "]"
     }
 
     var bitstream: String {
@@ -84,39 +71,36 @@
     @MainActor func apply(to engine: MPV) {
       engine.set("audio-channels", channels.setting)
       engine.set("audio-spdif", bitstream)
-      engine.set("deinterlace", deinterlace ? "auto" : "no")
-      engine.set("vf", filters)
     }
   }
 
   struct LocalOutputControls: View {
     @AppStorage("localChannels") private var channels = OutputPreferences.Channels.automatic
     @AppStorage("localPassthrough") private var passthrough = false
-    @AppStorage("localDeinterlace") private var deinterlace = false
-    @AppStorage("localSharpen") private var sharpen = false
-    @AppStorage("localDenoise") private var denoise = false
-    let player: PlayerModel
+    @State private var route: AudioRoute?
 
     var body: some View {
       Section {
+        if let route {
+          LabeledContent("系统输出", value: "\(route.name) · \(route.channels) 声道")
+        }
         Picker("声道", selection: $channels) {
           ForEach(OutputPreferences.Channels.allCases, id: \.self) { mode in
             Text(mode.rawValue).tag(mode)
           }
         }
-        Toggle("尝试音频源码直通", isOn: $passthrough).disabled(channels == .stereo)
-        Toggle("自动反交错", isOn: $deinterlace)
-        Toggle("轻度锐化", isOn: $sharpen)
-        Toggle("轻度降噪", isOn: $denoise)
-        Button("重新加载并应用") {
-          player.endPreload()
-          player.reload()
-        }
+        Toggle(
+          "尝试音频源码直通",
+          isOn: Binding(
+            get: { channels != .stereo && passthrough }, set: { passthrough = $0 }
+          )
+        ).disabled(channels == .stereo)
       } header: {
-        Text("此 Mac 的音画输出")
+        Text("家庭影院")
       } footer: {
-        Text("重新加载或下次打开时生效。直通需要兼容的音响和连接，可能限制音量和倍速控制。滤镜会增加解码负担。")
+        Text("仅此 Mac 生效。下次使用 libmpv 播放时应用，系统播放器遵循系统输出。源码直通需要兼容的音响，可能限制音量和倍速。")
       }
+      .task { route = AudioRoute.current() }
     }
   }
 #endif

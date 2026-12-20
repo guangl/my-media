@@ -183,6 +183,20 @@ struct FeatureBanner: View {
   }
 
   #if os(macOS)
+    private func spotlightText(_ item: Clip, tint: Color, size: CGSize) -> some View {
+      VStack(alignment: .leading, spacing: 15) {
+        if !item.libraryName.isEmpty {
+          Label(item.libraryName, systemImage: "play.rectangle.on.rectangle.fill")
+            .font(.headline).foregroundStyle(tint).lineLimit(1)
+        }
+        headline(item)
+        if !item.summary.isEmpty && size.width > 630 && size.height > 325 {
+          Text(item.summary).font(.body).lineSpacing(4).lineLimit(2)
+            .foregroundStyle(ink.opacity(0.78))
+        }
+        bannerActions(item).frame(maxWidth: 240).padding(.top, 6)
+      }
+    }
     private func spotlight(_ item: Clip) -> some View {
       let base = Cinema.surface(scheme)
       let tint = style.accent ?? Cinema.tint(scheme)
@@ -216,20 +230,13 @@ struct FeatureBanner: View {
               .padding(.trailing, box.size.width * 0.08).padding(.bottom, 18)
               .frame(maxWidth: .infinity, alignment: .trailing)
           }
-          VStack(alignment: .leading, spacing: 15) {
-            if !item.libraryName.isEmpty {
-              Label(item.libraryName, systemImage: "play.rectangle.on.rectangle.fill")
-                .font(.headline).foregroundStyle(tint).lineLimit(1)
-            }
-            headline(item)
-            if !item.summary.isEmpty && box.size.width > 630 && box.size.height > 325 {
-              Text(item.summary).font(.body).lineSpacing(4).lineLimit(2)
-                .foregroundStyle(ink.opacity(0.78))
-            }
-            bannerActions(item).frame(maxWidth: 240).padding(.top, 6)
-          }
-          .frame(width: max(180, box.size.width * (wide ? 0.41 : 0.49)), alignment: .leading)
-          .padding(.leading, inset)
+          spotlightText(item, tint: tint, size: box.size)
+            .frame(
+              width: min(
+                box.size.width - inset * 2, max(230, box.size.width * (wide ? 0.41 : 0.49))),
+              alignment: .leading
+            )
+            .padding(.leading, inset)
         }.frame(width: box.size.width, height: box.size.height)
           .clipShape(.rect(cornerRadius: 22))
           .overlay(RoundedRectangle(cornerRadius: 22).strokeBorder(ink.opacity(0.07)))

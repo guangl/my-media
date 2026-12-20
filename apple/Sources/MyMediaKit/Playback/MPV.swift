@@ -32,9 +32,24 @@ final class MPV {
   }
   private var captionDirectory: URL?
   private var captionTrack: String?
+  // The last owner hands off the handle exactly once. Codec shutdown can block
+  // while network reads finish, so keep it off the navigation animation path.
+  private struct Shutdown: @unchecked Sendable {
+    let handle: OpaquePointer
+    let directory: URL?
+    func run() {
+      mm_destroy(handle)
+      if let directory { try? FileManager.default.removeItem(at: directory) }
+    }
+  }
+
   isolated deinit {
-    mm_destroy(handle)
-    if let captionDirectory { try? FileManager.default.removeItem(at: captionDirectory) }
+    let shutdown = Shutdown(handle: handle, directory: captionDirectory)
+    #if os(macOS)
+      DispatchQueue.global(qos: .utility).async { shutdown.run() }
+    #else
+      shutdown.run()
+    #endif
   }
 
   func removeCaption() {

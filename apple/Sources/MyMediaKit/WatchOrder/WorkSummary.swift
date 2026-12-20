@@ -95,15 +95,20 @@ struct EpisodeSummary: View {
   }
   @State private var summary: WorkSummary?
   var body: some View {
-    VStack(alignment: .leading) {
-      if let summary {
-        if !summary.caption.isEmpty { Text(summary.caption) }
-        if let date = summary.upcoming { Text("下一集播出 · " + date) }
+    HStack(spacing: 14) {
+      if let summary, summary.missing > 0 {
+        Label("全剧缺 \(summary.missing) 集", systemImage: "exclamationmark.circle")
+          .foregroundStyle(.orange)
       }
-      NavigationLink("观看顺序与关联作品") { WatchOrder(client: client, clip: clip) }
-    }.task(id: clip.id) {
-      summary = try? await fetch(client, clip.libraryID, [clip.id])[
-        clip.id]
-    }
+      if let date = summary?.upcoming, !date.isEmpty {
+        Label("下一集播出 · " + date, systemImage: "calendar")
+      }
+    }.font(.subheadline).foregroundStyle(.secondary)
+      .task(id: [clip.libraryID, clip.workKey, clip.series]) {
+        summary = nil
+        guard !clip.series.isEmpty else { return }
+        let value = try? await fetch(client, clip.libraryID, [clip.id])[clip.id]
+        if !Task.isCancelled { summary = value }
+      }
   }
 }

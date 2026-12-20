@@ -205,6 +205,7 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
             INSERT INTO mymedia.guide(provider,external_id,language,mapping,entries)
             VALUES('tmdb','777','zh-CN','',%s)
             """, (json.dumps([{"season": 1, "episode": 2, "air": "2000-01-01"},
+                              {"season": 0, "episode": 2, "air": "2098-01-01"},
                               {"season": 1, "episode": 3, "air": "2099-01-01"}]),))
         with urlopen(api.base + "/api/watch-order/" + first, timeout=5) as response:
             order = json.load(response)

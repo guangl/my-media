@@ -77,7 +77,7 @@ struct ThemeEditor: View {
             issue = ""
           } catch { issue = "无法读取图片或压缩后超过 700 KB，请换一张图片。" }
         }
-    }.frame(minWidth: 320, minHeight: 440)
+    }.frame(minWidth: 320, minHeight: embedded ? nil : 440)
   }
 
   #if os(macOS)

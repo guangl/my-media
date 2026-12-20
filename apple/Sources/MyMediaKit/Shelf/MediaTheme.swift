@@ -82,6 +82,15 @@ enum Cinema {
 #endif
 
 extension View {
+  #if os(macOS)
+    // Keep the preferred size on roomy screens and allow native sheets to resize.
+    func mediaPanelSize(_ width: CGFloat, _ height: CGFloat, minimum: CGFloat = 380) -> some View {
+      frame(
+        minWidth: minimum, idealWidth: width, maxWidth: .infinity,
+        minHeight: min(height, 320), idealHeight: height, maxHeight: .infinity)
+    }
+  #endif
+
   func mediaPanelTheme() -> some View {
     #if os(macOS)
       modifier(PanelTheme())

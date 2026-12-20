@@ -120,6 +120,7 @@ final class PlayerModel {
         await client.close(result.session)
         return
       }
+      applyCachePolicy(result, preload: preload)
       latency = start.duration(to: .now) / .milliseconds(1)
       try begin(result, fromStart: fromStart)
       if reviewAt == nil { fetchSkips(clip, duration: result.duration) }

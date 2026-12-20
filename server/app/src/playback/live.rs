@@ -1,4 +1,4 @@
-use super::SESSIONS;
+use super::{Entry, SESSIONS};
 use crate::{db, viewing::Data};
 use axum::body::Body;
 use diesel::{sql_query, sql_types::Text};
@@ -24,6 +24,26 @@ struct Sample {
     latest: Instant,
     bytes: u64,
 }
+impl Entry {
+    pub(super) fn diagnostics(&self) -> String {
+        let buffer = self
+            .buffer
+            .map_or_else(|| "未上报".to_owned(), |s| format!("{s} 秒"));
+        let bitrate = self.media_bitrate.map_or_else(
+            || "未上报".to_owned(),
+            |(_, bps)| format!("{} kbps", bps / 1000),
+        );
+        format!(
+            "播放结束 · {} · 传输 {} 字节 · 结束时速率 {} B/s · 最近上报缓冲 {} · 媒体码率 {}",
+            self.session.mode,
+            self.transfer.bytes.load(Relaxed),
+            self.transfer.speed(),
+            buffer,
+            bitrate
+        )
+    }
+}
+
 impl Transfer {
     pub(super) fn track(self: Arc<Self>, body: Body) -> Body {
         Body::from_stream(body.into_data_stream().take_while(move |chunk| {

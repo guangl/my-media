@@ -40,7 +40,11 @@ impl SystemService for System {
         _: RequestContext,
         r: ServiceRequest<'_, ShelfRequest>,
     ) -> ServiceResult<ShelfResponse> {
-        Response::ok(crate::shelf::handle(self.ready().await?, r.to_owned_message()).await?)
+        Response::ok(
+            self.reads
+                .shelf(self.ready().await?, r.to_owned_message())
+                .await?,
+        )
     }
 
     async fn playback(
@@ -79,7 +83,11 @@ impl SystemService for System {
     ) -> ServiceResult<WatchStateResponse> {
         let r = r.to_owned_message();
         if r.action == "close" {
-            playback::close(&r.session);
+            if let Some(message) = playback::close(&r.session)
+                && let Ok(pool) = self.ready().await
+            {
+                metrics::events::playback_summary(pool, &r.session, message).await;
+            }
             return Response::ok(WatchStateResponse::default());
         }
         if r.action == "progress" {
@@ -127,7 +135,11 @@ impl SystemService for System {
         _: RequestContext,
         r: ServiceRequest<'_, CatalogRequest>,
     ) -> ServiceResult<CatalogResponse> {
-        Response::ok(catalog::list(self.ready().await?, &self.search, r.to_owned_message()).await?)
+        Response::ok(
+            self.reads
+                .catalog(self.ready().await?, &self.search, r.to_owned_message())
+                .await?,
+        )
     }
 
     async fn update_settings(
@@ -194,6 +206,11 @@ impl SystemService for System {
                 .map(|s| s.server_name.clone())
                 .unwrap_or_default(),
             scan_limit: limit as u32,
+            playback_cache_mode: settings
+                .as_ref()
+                .map(|s| s.playback_cache_mode.clone())
+                .unwrap_or_default(),
+            playback_cache_mib: settings.as_ref().map_or(0, |s| s.playback_cache_mib as u32),
             diagnostics: self.diagnostics.status().await,
             cache_dir: cache::path().display().to_string(),
             cache_mib: std::sync::atomic::AtomicU64::load(

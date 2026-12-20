@@ -162,7 +162,12 @@ struct ClipDetail: View {
   #if os(macOS)
     private var desktopSections: some View {
       VStack(alignment: .leading, spacing: 24) {
-        if showsEpisodes { episodeList }
+        if showsEpisodes {
+          VStack(alignment: .leading, spacing: 8) {
+            EpisodeSummary(client: client, clip: item)
+            episodeList
+          }
+        }
         if hasCast {
           VStack(alignment: .leading, spacing: 10) {
             Text("演职员").font(.headline)

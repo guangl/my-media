@@ -1,6 +1,26 @@
 import SwiftUI
 
 extension PlayerScreen {
+  var speedMenu: some View {
+    Menu {
+      ForEach([0.5, 0.75, 1, 1.25, 1.5, 1.75, 2], id: \.self) { rate in
+        Button(rate.formatted() + "×") {
+          sessionControls.chooseRate(rate, for: player)
+        }
+      }
+    } label: {
+      Text(player.actualSpeed.formatted() + "×").frame(minWidth: 54, minHeight: 44)
+    }
+  }
+  func transportLabel(_ info: SessionInfo) -> String {
+    [playbackMode(info), info.reason, player.pending ? "进度待同步" : ""]
+      .filter { !$0.isEmpty }.joined(separator: " · ")
+  }
+
+  func playbackMode(_ info: SessionInfo) -> String {
+    ["direct": "原画直放", "remux": "仅换封装", "audio": "仅转音轨"][info.mode] ?? info.mode
+  }
+
   var queue: [Clip] {
     if movieSet || !playlistID.isEmpty { return episodes.filter(\.playable) }
     if let folder = clip.discFolder {
@@ -83,21 +103,41 @@ extension PlayerScreen {
     }
   }
 
+  enum EndAction: Equatable {
+    case replay
+    case next(Clip)
+    case pause, exit
+  }
+
+  func completionAction(mode: String) -> EndAction {
+    switch mode {
+    case "one": return .replay
+    case "stop": return .pause
+    case "shuffle":
+      return queue.filter { $0.id != clip.id }.randomElement().map(EndAction.next) ?? .replay
+    case "loop":
+      guard let row = queue.first, queue.count > 1 else { return .replay }
+      return .next(neighbor(1) ?? row)
+    default:
+      return neighbor(1).map(EndAction.next) ?? .exit
+    }
+  }
+
   private func advance(_ model: PlayerModel) {
-    if repeatMode == "one" {
-      model.pause(false)
-    } else if repeatMode == "shuffle",
-      let next = queue.filter({ $0.id != clip.id }).randomElement()
-    {
-      select(next)
-    } else if ["next", "loop"].contains(repeatMode), let next = neighbor(1) {
-      select(next)
+    switch completionAction(mode: repeatMode) {
+    case .replay: model.pause(false)
+    case .next(let row): select(row)
+    case .pause: break
+    case .exit:
+      #if os(macOS)
+        returnFromPlayer()
+      #else
+        break
+      #endif
     }
   }
 
   func run(_ model: PlayerModel) async {
-    model.limit = limit
-    model.cache = cache
     if model.info == nil {
       let restart = restartOnce
       restartOnce = false
@@ -177,4 +217,12 @@ extension SessionControls {
       volume = 0
     }
   }
+}
+
+extension PlayerScreen {
+  static func playbackTime(_ seconds: Double) -> String {
+    let time = clockText(seconds)
+    return time.hasPrefix("0:") ? String(time.dropFirst(2)) : time
+  }
+
 }

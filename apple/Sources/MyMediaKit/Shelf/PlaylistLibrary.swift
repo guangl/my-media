@@ -129,6 +129,7 @@ struct PlaylistLibrary: View {
     var initialID: String?
     @Environment(\.dismiss) private var dismiss
     @State private var selection: String?
+    @State private var compact = false
     @State private var creation: Playlist?
     @State private var pending: Playlist?
     @State private var dirty = false
@@ -143,30 +144,44 @@ struct PlaylistLibrary: View {
     var body: some View {
       NavigationStack {
         if let list = current {
-          HStack(spacing: 0) {
-            VStack(alignment: .leading, spacing: 12) {
+          let layout =
+            compact ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))
+          layout {
+            if compact {
               HStack {
-                Text("播放列表").font(.title2.bold())
-                Spacer()
-              }.padding(.horizontal, 18).padding(.top, 20)
-              ScrollView {
-                LazyVStack(spacing: 4) {
-                  ForEach(store.data.playlists, id: \.id) { list in
-                    let active = current?.id == list.id
-                    Button {
-                      select(list)
-                    } label: {
-                      PlaylistRow(store: store, list: list)
-                        .padding(10).background(
-                          .primary.opacity(active ? 0.09 : 0), in: .rect(cornerRadius: 12))
-                    }.buttonStyle(.plain).accessibilityAddTraits(active ? .isSelected : [])
+                Menu(list.title.isEmpty ? "播放列表" : list.title) {
+                  ForEach(store.data.playlists, id: \.id) { row in
+                    Button(row.title) { select(row) }
                   }
-                }.padding(.horizontal, 8)
-              }
-              Button("新建播放列表", systemImage: "plus.circle") { select(.new()) }
-                .buttonStyle(.plain).padding(18).keyboardShortcut(
-                  "n", modifiers: [.command, .shift])
-            }.frame(width: 206).background(.primary.opacity(0.035))
+                }.lineLimit(1)
+                Spacer()
+                Button("新建播放列表", systemImage: "plus.circle") { select(.new()) }
+              }.padding(12)
+            } else {
+              VStack(alignment: .leading, spacing: 12) {
+                HStack {
+                  Text("播放列表").font(.title2.bold())
+                  Spacer()
+                }.padding(.horizontal, 18).padding(.top, 20)
+                ScrollView {
+                  LazyVStack(spacing: 4) {
+                    ForEach(store.data.playlists, id: \.id) { list in
+                      let active = current?.id == list.id
+                      Button {
+                        select(list)
+                      } label: {
+                        PlaylistRow(store: store, list: list)
+                          .padding(10).background(
+                            .primary.opacity(active ? 0.09 : 0), in: .rect(cornerRadius: 12))
+                      }.buttonStyle(.plain).accessibilityAddTraits(active ? .isSelected : [])
+                    }
+                  }.padding(.horizontal, 8)
+                }
+                Button("新建播放列表", systemImage: "plus.circle") { select(.new()) }
+                  .buttonStyle(.plain).padding(18).keyboardShortcut(
+                    "n", modifiers: [.command, .shift])
+              }.frame(width: 206).background(.primary.opacity(0.035))
+            }
             Divider()
             PlaylistEditor(
               store: store, list: list, changed: $dirty,
@@ -203,7 +218,14 @@ struct PlaylistLibrary: View {
           }
         }
       }
-      .frame(width: current == nil ? 420 : 760, height: current == nil ? 270 : 500)
+      .mediaPanelSize(
+        current == nil ? 420 : 760, current == nil ? 270 : 500, minimum: current == nil ? 360 : 500
+      )
+      .onGeometryChange(for: Bool.self) {
+        $0.size.width < 710
+      } action: {
+        compact = $0
+      }
       .mediaPanelTheme()
       .interactiveDismissDisabled(dirty)
       .onAppear { if selection == nil { selection = initialID } }

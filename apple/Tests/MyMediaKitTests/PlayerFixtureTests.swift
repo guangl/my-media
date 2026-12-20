@@ -5,23 +5,45 @@
 
   @testable import MyMediaKit
 
+  @Test @MainActor func serverControlsPlaybackCacheBudget() {
+    let model = PlayerModel(client: PlaybackClient(address: ""), downloads: nil)
+    var session = SessionInfo()
+    session.playbackCacheMode = "disk"
+    session.playbackCacheMib = 256
+    model.applyCachePolicy(session, preload: true)
+    #expect(model.limit == 32 && model.cache == "disk")
+    model.applyCachePolicy(session, preload: false)
+    #expect(model.limit == 256 && model.cache == "disk")
+    for mode in ["memory", "hybrid"] {
+      session.playbackCacheMode = mode
+      session.playbackCacheMib = 16
+      model.applyCachePolicy(session, preload: true)
+      #expect(model.limit == 16 && model.cache == mode)
+    }
+    session.playbackCacheMib = .max
+    model.applyCachePolicy(session, preload: false)
+    #expect(model.limit == 128 && model.cache == "memory")
+    model.applyCachePolicy(SessionInfo(), preload: false)
+    #expect(model.limit == 128 && model.cache == "memory")
+  }
+
   @MainActor private final class Visibility { var hidden = false }
   private struct Fixture: View {
     let visibility: Visibility
     let screen: PlayerScreen
-    @State private var columns: NavigationSplitViewVisibility = .all
+    @State private var active = false
     @State private var play = false
     var body: some View {
-      NavigationSplitView(columnVisibility: $columns) {
+      NavigationSplitView(columnVisibility: .constant(active ? .detailOnly : .all)) {
         Text("资料库")
       } detail: {
         NavigationStack {
           Text("详情").navigationDestination(isPresented: $play) { screen }
         }
-      }.navigationSplitViewStyle(.balanced).environment(\.playerColumns, $columns).task {
+      }.navigationSplitViewStyle(.balanced).environment(\.playerActive, $active).task {
         play = true
       }
-      .onChange(of: columns) { _, value in visibility.hidden = value == .detailOnly }
+      .onChange(of: active) { _, value in visibility.hidden = value }
     }
   }
   @Test(.enabled(if: ProcessInfo.processInfo.environment["MYMEDIA_PLAYER_FIXTURE"] != nil))

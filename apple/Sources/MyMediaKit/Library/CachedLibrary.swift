@@ -16,6 +16,8 @@ struct CachedLibrary: View {
   @State private var confirmation = ""
   @State private var message = ""
   @State private var busy = false
+  @State private var compact = false
+  @State private var showUsage = false
   var body: some View {
     Group {
       #if os(macOS)
@@ -120,31 +122,42 @@ struct CachedLibrary: View {
           }
         }.padding(20)
         Divider()
+        if compact {
+          Picker("缓存内容", selection: $showUsage) {
+            Text("缓存列表").tag(false)
+            Text("空间管理").tag(true)
+          }.labelsHidden().pickerStyle(.segmented).padding(.horizontal, 20).padding(.top, 8)
+        }
         HStack(spacing: 0) {
-          ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-              Text("当前服务器").font(.headline)
-              usage("媒体资料", "film", (status?.count, status?.size), $capacity, 4096)
-              usage("图片", "photo", (status?.imageCount, status?.imageBytes), $imageCapacity, 8192)
-              Text("每次同步最多补充 24 张图片。降低图片上限会移除旧图，资料超限时暂停同步。")
-                .font(.callout).foregroundStyle(.secondary).fixedSize(
-                  horizontal: false, vertical: true)
-              if let status, status.size > capacity << 20 {
-                Text("资料超出上限，请调高上限或清理缓存。").foregroundStyle(.orange)
-              }
-              if !message.isEmpty { Text(message) }
-            }.padding(20)
-          }.frame(width: 286)
-          Divider()
-          NavigationStack {
-            VStack(spacing: 12) {
-              TextField("搜索片名、演员、简介或路径", text: $query)
-                .textFieldStyle(.roundedBorder).controlSize(.large).padding(.horizontal, 12)
-              List { entries }.listStyle(.inset).scrollContentBackground(.hidden)
-              pager.padding(.horizontal, 16)
-            }.padding(.vertical, 14)
+          if !compact || showUsage {
+            ScrollView {
+              VStack(alignment: .leading, spacing: 18) {
+                Text("当前服务器").font(.headline)
+                usage("媒体资料", "film", (status?.count, status?.size), $capacity, 4096)
+                usage("图片", "photo", (status?.imageCount, status?.imageBytes), $imageCapacity, 8192)
+                Text("每次同步最多补充 24 张图片。降低图片上限会移除旧图，资料超限时暂停同步。")
+                  .font(.callout).foregroundStyle(.secondary).fixedSize(
+                    horizontal: false, vertical: true)
+                if let status, status.size > capacity << 20 {
+                  Text("资料超出上限，请调高上限或清理缓存。").foregroundStyle(.orange)
+                }
+                if !message.isEmpty { Text(message) }
+              }.padding(20)
+            }.frame(width: compact ? nil : 286)
+          }
+          if !compact { Divider() }
+          if !compact || !showUsage {
+            NavigationStack {
+              VStack(spacing: 12) {
+                TextField("搜索片名、演员、简介或路径", text: $query)
+                  .textFieldStyle(.roundedBorder).controlSize(.large).padding(.horizontal, 12)
+                List { entries }.listStyle(.inset).scrollContentBackground(.hidden)
+                pager.padding(.horizontal, 16)
+              }.padding(.vertical, 14)
+            }
           }
         }
+        if compact && !showUsage && !message.isEmpty { Text(message).font(.callout) }
         Divider()
         HStack(spacing: 12) {
           Button("同步", systemImage: "arrow.triangle.2.circlepath") { action = "同步" }
@@ -155,7 +168,12 @@ struct CachedLibrary: View {
           Button("完成") { dismiss() }.buttonStyle(.borderedProminent).keyboardShortcut(
             .defaultAction)
         }.disabled(busy).padding(16)
-      }.frame(width: 750, height: 540)
+      }.mediaPanelSize(750, 540, minimum: 460)
+        .onGeometryChange(for: Bool.self) {
+          $0.size.width < 665
+        } action: {
+          compact = $0
+        }
     }
 
     private func usage(

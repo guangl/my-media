@@ -5,6 +5,16 @@ extension PlayerModel {
     fromStart ? 0 : max(0, position - Double(max(0, back)))
   }
 
+  func applyCachePolicy(_ session: SessionInfo, preload: Bool) {
+    let budget = Int(session.playbackCacheMib)
+    let valid =
+      (16...2048).contains(budget)
+      && ["memory", "disk", "hybrid"].contains(session.playbackCacheMode)
+    cache = valid ? session.playbackCacheMode : "memory"
+    limit = valid ? budget : 128
+    if preload { limit = min(32, limit) }
+  }
+
   func endPreload() {
     warmTask?.cancel()
     warmTask = nil
@@ -17,6 +27,10 @@ extension PlayerModel {
     warmTask = nil
     self.warm = nil
     nextID = ""
+    if let info = warm.info, warm.offline == nil {
+      warm.applyCachePolicy(info, preload: false)
+      if let engine = warm.mpv { warm.configureBuffer(engine) }
+    }
     warm.pause(false)
     return warm
   }

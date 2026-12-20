@@ -49,15 +49,9 @@ enum ViewingPage: String, CaseIterable, Identifiable {
       ZStack {
         SettingsBackdrop(close: close).background(.black.opacity(0.32))
           .ignoresSafeArea().accessibilityHidden(true)
-        ViewingSettings(client: client)
-          .frame(maxWidth: 750, maxHeight: 612)
+        ViewingSettings(client: client, closeSettings: close)
+          .frame(maxWidth: 880, maxHeight: 680)
           .background(Cinema.surface(scheme))
-          .overlay(alignment: .topLeading) {
-            Button("关闭设置", systemImage: "xmark.circle.fill", action: close)
-              .labelStyle(.iconOnly).buttonStyle(.plain).foregroundStyle(.secondary)
-              .font(.title2).keyboardShortcut(.cancelAction).help("关闭设置")
-              .padding(.leading, 160).padding(.top, 18)
-          }
           .clipShape(.rect(cornerRadius: 18))
           .contentShape(.rect)
           .shadow(color: .black.opacity(0.24), radius: 24, y: 8)
@@ -72,6 +66,10 @@ enum ViewingPage: String, CaseIterable, Identifiable {
 
 struct ViewingSettings: View {
   let client: PlaybackClient
+  #if os(macOS)
+    var closeSettings: (() -> Void)?
+    @State private var compact = false
+  #endif
   @Environment(\.colorScheme) private var scheme
   @Environment(\.themeStore) private var theme
   @State var page = ViewingPage.playback
@@ -112,52 +110,85 @@ struct ViewingSettings: View {
 
   private var sidebarInk: Color { scheme == .dark ? .white : .black }
 
+  #if os(macOS)
+    private var settingsSidebar: some View {
+      ScrollView {
+        VStack(alignment: .leading, spacing: 4) {
+          HStack(spacing: 6) {
+            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+            TextField("搜索设置分类", text: $search)
+              .textFieldStyle(.plain).focusEffectDisabled()
+          }
+          .padding(.horizontal, 9).frame(height: 30)
+          .background(.primary.opacity(0.06), in: .rect(cornerRadius: 8))
+          .padding(.horizontal, 8).padding(.vertical, 6)
+          if !ViewingPage.allCases.contains(where: { $0.matches(search) }) {
+            Text("没有匹配的设置分类").foregroundStyle(.secondary).padding(8)
+          }
+          group("界面", [.theme, .home])
+          group("观看", [.playback, .tracks])
+          group("设备", [.devices, .controls])
+        }.padding(10)
+      }.frame(width: 200)
+        .background(scheme == .dark ? Color(white: 0.10) : Color(white: 0.94))
+    }
+  #endif
+
   @ViewBuilder private var pages: some View {
     #if os(macOS)
-      HStack(spacing: 0) {
-        ScrollView {
-          VStack(alignment: .leading, spacing: 4) {
-            Text("设置").foregroundStyle(sidebarInk).font(.title.bold()).padding(.horizontal, 10)
-              .padding(.top, 16)
-            HStack(spacing: 6) {
-              Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-              TextField("搜索设置分类", text: $search)
-                .textFieldStyle(.plain).focusEffectDisabled()
-            }
-            .padding(.horizontal, 9).frame(height: 30)
-            .background(.primary.opacity(0.06), in: .rect(cornerRadius: 8))
-            .padding(.horizontal, 8).padding(.vertical, 6)
-            if !ViewingPage.allCases.contains(where: { $0.matches(search) }) {
-              Text("没有匹配的设置分类").foregroundStyle(.secondary).padding(8)
-            }
-            group("界面", [.theme, .home])
-            group("观看", [.playback, .tracks])
-            group("设备", [.devices, .controls])
-          }.padding(.horizontal, 10)
-        }.frame(width: 200)
-          .background(scheme == .dark ? Color(white: 0.10) : Color(white: 0.94))
-        Divider()
-        Group {
-          if page == .theme, let theme {
-            ThemeEditor(store: theme, embedded: true)
+      VStack(spacing: 0) {
+        HStack(spacing: 12) {
+          Text("设置").font(.title2.bold())
+          Divider().frame(height: 16)
+          if compact {
+            Picker("设置分类", selection: $page) {
+              ForEach(ViewingPage.allCases) { Text($0.rawValue).tag($0) }
+            }.labelsHidden().fixedSize()
           } else {
-            NavigationStack {
-              Form {
-                switch page {
-                case .playback: playback
-                case .tracks: tracks
-                case .controls: controls
-                case .home:
-                  homeButton
-                  library
-                case .theme: Text("外观设置暂不可用")
-                case .devices: ConnectionView(embedded: true)
-                }
-              }.formStyle(.grouped)
-            }.id(page)
+            Text(page.rawValue).font(.headline).foregroundStyle(.secondary)
           }
-        }.id(page).mediaPage().frame(
-          maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+          Spacer()
+          if let closeSettings {
+            Button(action: closeSettings) {
+              Image(systemName: "xmark").font(.system(size: 12, weight: .semibold))
+                .frame(width: 28, height: 28).background(.primary.opacity(0.07), in: Circle())
+                .contentShape(Circle())
+            }.buttonStyle(.plain).keyboardShortcut(.cancelAction)
+              .accessibilityLabel("关闭设置").help("关闭设置")
+          }
+        }.padding(.leading, 20).padding(.trailing, 14).frame(height: 54)
+        Divider()
+        HStack(spacing: 0) {
+          if !compact {
+            settingsSidebar
+            Divider()
+          }
+          Group {
+            if page == .theme, let theme {
+              ThemeEditor(store: theme, embedded: true)
+            } else {
+              NavigationStack {
+                Form {
+                  switch page {
+                  case .playback: playback
+                  case .tracks: tracks
+                  case .controls: controls
+                  case .home:
+                    homeButton
+                    library
+                  case .theme: Text("外观设置暂不可用")
+                  case .devices: ConnectionView(embedded: true)
+                  }
+                }.formStyle(.grouped)
+              }.id(page)
+            }
+          }.id(page).mediaPage().frame(
+            maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        }
+      }.onGeometryChange(for: Bool.self) {
+        $0.size.width < 660
+      } action: {
+        compact = $0
       }
     #else
       List {
@@ -200,6 +231,9 @@ struct ViewingSettings: View {
     }
   }
 
+}
+
+extension ViewingSettings {
   private func row(_ name: String, _ icon: String, _ value: String = "") -> some View {
     HStack {
       Label(name, systemImage: icon).foregroundStyle(.primary, .tint)
@@ -280,6 +314,9 @@ struct ViewingSettings: View {
 
   @ViewBuilder private var tracks: some View {
     LanguageOptions()
+    #if os(macOS)
+      LocalOutputControls()
+    #endif
     CaptionSettings()
   }
 

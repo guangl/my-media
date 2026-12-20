@@ -1,0 +1,130 @@
+use crate::db::{self, Result, offline};
+use crate::mymedia::v1::{CatalogRequest, CatalogResponse, ShelfRequest, ShelfResponse};
+use crate::{catalog, search, shelf};
+use buffa::Message;
+use diesel::{QueryableByName, sql_query, sql_types::Text};
+use diesel_async::RunQueryDsl;
+use std::collections::VecDeque;
+use std::sync::{Mutex, atomic::Ordering};
+use std::time::{Duration, Instant};
+
+#[derive(Default)]
+pub(crate) struct Reads {
+    pages: Mutex<VecDeque<Entry<CatalogResponse>>>,
+    home: Mutex<VecDeque<Entry<ShelfResponse>>>,
+}
+
+struct Entry<T> {
+    key: Vec<u8>,
+    version: String,
+    created: Instant,
+    value: T,
+}
+
+#[derive(QueryableByName)]
+struct Stamp {
+    #[diesel(sql_type = Text)]
+    version: String,
+}
+
+async fn version(pool: &db::Db) -> Result<String> {
+    let row = sql_query(
+        "SELECT (now() AT TIME ZONE 'Asia/Shanghai')::date::text || ':' ||
+        coalesce(string_agg(revision::text, ',' ORDER BY writer),'') AS version
+        FROM mymedia.read_revision",
+    )
+    .get_result::<Stamp>(&mut db::connection(pool).await?)
+    .await
+    .map_err(offline)?;
+    Ok(row.version)
+}
+
+fn lookup<T: Clone>(entries: &Mutex<VecDeque<Entry<T>>>, key: &[u8], version: &str) -> Option<T> {
+    let mut entries = entries.lock().ok()?;
+    entries.retain(|entry| entry.created.elapsed() < Duration::from_secs(20));
+    entries
+        .iter()
+        .find(|e| e.key == key && e.version == version)
+        .map(|e| e.value.clone())
+}
+
+fn save<T: Message>(entries: &Mutex<VecDeque<Entry<T>>>, entry: Entry<T>, limit: usize) {
+    if entry.value.encoded_len() > 768 * 1024 || entry.key.len() > 4096 {
+        return;
+    }
+    if let Ok(mut entries) = entries.lock() {
+        entries.retain(|e| e.key != entry.key);
+        entries.push_front(entry);
+        entries.truncate(limit);
+    }
+}
+
+impl Reads {
+    pub(crate) async fn shelf(
+        &self,
+        pool: &db::Db,
+        request: ShelfRequest,
+    ) -> Result<ShelfResponse> {
+        if request.action != "home" {
+            return shelf::handle(pool, request).await;
+        }
+        let version = version(pool).await?;
+        if let Some(hit) = lookup(&self.home, &[], &version) {
+            return Ok(hit);
+        }
+        let value = shelf::handle(pool, request).await?;
+        save(
+            &self.home,
+            Entry {
+                key: Vec::new(),
+                version,
+                created: Instant::now(),
+                value: value.clone(),
+            },
+            1,
+        );
+        Ok(value)
+    }
+
+    pub(crate) async fn catalog(
+        &self,
+        pool: &db::Db,
+        index: &search::Search,
+        request: CatalogRequest,
+    ) -> Result<CatalogResponse> {
+        // Only cache browsing responses. Administrative counts, random orders,
+        // pagination and state filters must always be computed from live data.
+        if !request.skip_stats
+            || !request.after.is_empty()
+            || !request.contents_id.is_empty()
+            || !request.filter.is_empty()
+            || !request.criteria.is_empty()
+            || !matches!(request.sort.as_str(), "" | "added_desc")
+            || request.search_group == "series"
+        {
+            return catalog::list(pool, index, request).await;
+        }
+        let key = request.encode_to_vec();
+        let mut version = version(pool).await?;
+        if !request.query.is_empty() {
+            version.push_str(&format!(":{}", search::POSITION.load(Ordering::Relaxed)));
+        }
+        if let Some(hit) = lookup(&self.pages, &key, &version) {
+            return Ok(hit);
+        }
+        let value = catalog::list(pool, index, request).await?;
+        if !value.literal_search {
+            save(
+                &self.pages,
+                Entry {
+                    key,
+                    version,
+                    created: Instant::now(),
+                    value: value.clone(),
+                },
+                32,
+            );
+        }
+        Ok(value)
+    }
+}

@@ -117,7 +117,10 @@ struct DownloadsView: View {
       }
     }
     #if os(macOS)
-      .frame(width: embedded ? nil : 540, height: embedded ? nil : 420)
+      .frame(
+        minWidth: embedded ? nil : 380, idealWidth: embedded ? nil : 540, maxWidth: .infinity,
+        minHeight: embedded ? nil : 280, idealHeight: embedded ? nil : 320, maxHeight: .infinity
+      )
       .mediaPanelTheme()
     #else
       .frame(minWidth: 300, minHeight: 400)
@@ -186,15 +189,20 @@ extension DownloadsView {
             }
           }
           if !available.isEmpty {
-            Text("已下载").font(.title2.bold())
-            LazyVGrid(
-              columns: [
-                GridItem(.adaptive(minimum: embedded ? 158 : 145), spacing: 18, alignment: .top)
-              ], spacing: 22
-            ) {
-              ForEach(available, id: \.key) { row in
-                if let clip = row.clip { downloadTile(row, clip: clip) }
+            HStack(spacing: 8) {
+              Text("已下载").font(.headline)
+              if offset == 0 && !more {
+                Text(available.count.formatted()).foregroundStyle(.secondary).monospacedDigit()
               }
+            }
+            if embedded {
+              LazyVGrid(
+                columns: [GridItem(.adaptive(minimum: 300), spacing: 14)], spacing: 14
+              ) {
+                downloadedRows(available)
+              }
+            } else {
+              downloadedRows(available)
             }
           }
           HStack {
@@ -213,7 +221,7 @@ extension DownloadsView {
           image, 0,
           [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
-            kCGImageSourceThumbnailMaxPixelSize: 720,
+            kCGImageSourceThumbnailMaxPixelSize: 192,
           ] as CFDictionary)
       {
         Image(decorative: poster, scale: 1).resizable().scaledToFill()
@@ -222,43 +230,43 @@ extension DownloadsView {
       }
 
     }
+    private func downloadedRows(_ available: [OfflineCopy]) -> some View {
+      ForEach(available, id: \.key) { row in
+        if let clip = row.clip { downloadTile(row, clip: clip) }
+      }
+    }
+
     private func downloadTile(_ row: OfflineCopy, clip: Clip) -> some View {
-      VStack(alignment: .leading, spacing: 7) {
+      HStack(spacing: 10) {
         NavigationLink {
           PlayerScreen(
             client: client, clip: clip, episodes: queue(for: clip, from: rows), mode: "auto",
             exactVersion: true)
         } label: {
-          Rectangle().fill(.primary.opacity(0.06)).aspectRatio(2.0 / 3, contentMode: .fit)
-            .overlay {
-              downloadPoster(row)
-            }.clipped()
-            .overlay(alignment: .bottomLeading) {
-              HStack(spacing: 6) {
-                Image(systemName: row.watched ? "checkmark" : "play.fill")
-                Text(row.watched ? "已看" : row.position > 0 ? clockText(row.position) : "播放")
-              }.font(.caption.bold()).foregroundStyle(.white).padding(.horizontal, 9).padding(
-                .vertical, 6
-              )
-              .background(.black.opacity(0.7), in: Capsule()).padding(9)
-            }.clipShape(.rect(cornerRadius: 12))
+          HStack(spacing: 12) {
+            Rectangle().fill(.primary.opacity(0.06)).frame(width: 56, height: 84)
+              .overlay { downloadPoster(row) }.clipShape(.rect(cornerRadius: 8))
+            VStack(alignment: .leading, spacing: 5) {
+              Text(clip.series.isEmpty ? row.title : clip.series).font(.headline).lineLimit(2)
+              Text(row.downloadCaption).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+              Text(row.watched ? "已看" : row.position > 0 ? "已播放 " + clockText(row.position) : "未看")
+                .font(.caption).foregroundStyle(.secondary)
+            }.frame(maxWidth: .infinity, alignment: .leading)
+            Image(systemName: "play.fill").foregroundStyle(.tint)
+              .frame(width: 32, height: 32).background(.tint.opacity(0.12), in: Circle())
+          }.contentShape(Rectangle())
         }.buttonStyle(.plain).accessibilityLabel("播放 " + row.title).help(row.title)
-        HStack(alignment: .top, spacing: 4) {
-          VStack(alignment: .leading, spacing: 4) {
-            Text(clip.series.isEmpty ? row.title : clip.series).font(.headline).lineLimit(2)
-            Text(row.downloadCaption).font(.subheadline).foregroundStyle(.secondary)
-          }.frame(maxWidth: .infinity, alignment: .leading)
-          Menu {
-            OfflineMarkButton(
-              client: client, clip: clip, copy: row, batchAction: { batchCopy = row })
-            Divider()
-            Button("移除本地副本", systemImage: "trash", role: .destructive) { removing = row }
-              .disabled(store.active == row.key)
-          } label: {
-            Label("更多操作", systemImage: "ellipsis.circle").labelStyle(.iconOnly)
-          }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("更多操作")
-        }
-      }.sheet(
+        Menu {
+          OfflineMarkButton(
+            client: client, clip: clip, copy: row, batchAction: { batchCopy = row })
+          Divider()
+          Button("移除本地副本", systemImage: "trash", role: .destructive) { removing = row }
+            .disabled(store.active == row.key)
+        } label: {
+          Label("更多操作", systemImage: "ellipsis.circle").labelStyle(.iconOnly)
+        }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("更多操作")
+      }.padding(12).background(.primary.opacity(0.045), in: .rect(cornerRadius: 14))
+      .sheet(
         isPresented: Binding(
           get: { batchCopy?.key == row.key }, set: { if !$0 { batchCopy = nil } })
       ) {

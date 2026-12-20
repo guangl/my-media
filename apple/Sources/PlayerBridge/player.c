@@ -95,6 +95,19 @@ MMPlayer *mm_create(const char *path, int mute) {
   OPT("vo", "libmpv");
   OPT("hwdec", "videotoolbox-copy");
   OPT("load-scripts", "no");
+#if TARGET_OS_OSX
+  // load-scripts only covers user scripts. The native controls replace mpv's
+  // built-in Lua overlays, whose JIT cannot run in a hardened Mac process.
+  OPT("osc", "no");
+  OPT("ytdl", "no");
+  OPT("load-auto-profiles", "no");
+  OPT("load-commands", "no");
+  OPT("load-console", "no");
+  OPT("load-context-menu", "no");
+  OPT("load-positioning", "no");
+  OPT("load-select", "no");
+  OPT("load-stats-overlay", "no");
+#endif
   OPT("keep-open", "yes");
   OPT("cache", "yes");
   OPT("network-timeout", "8");

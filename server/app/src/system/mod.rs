@@ -7,6 +7,7 @@ use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 pub(crate) struct System {
+    pub(crate) reads: crate::cache::reads::Reads,
     tuned: tokio::sync::OnceCell<()>,
     pub(crate) search: crate::search::Search,
     pub(crate) pool: OnceLock<db::Db>,
@@ -25,6 +26,7 @@ impl System {
             let _ = pool.set(db::pool(url));
         }
         Self {
+            reads: Default::default(),
             tuned: Default::default(),
             pool,
             search: Default::default(),

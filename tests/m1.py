@@ -46,7 +46,7 @@ with psycopg.connect(url, autocommit=True) as db, tempfile.TemporaryDirectory() 
             assert node("GetStatus")["initialized"]
         assert db.execute("SELECT server_name FROM mymedia.settings").fetchone() == ("Original",)
         assert db.execute("SELECT identity FROM mymedia.favorite_clock").fetchall() == [("alex",)]
-        assert db.execute("SELECT previous,target FROM mymedia.upgrade_log ORDER BY id").fetchall() == [(0, 1), (1, 2), (2, 3), (3, 4), (4, 5), (5, 6), (6, 7), (7, 8), (8, 9), (9, 10), (10, 11), (11, 12)]
+        assert db.execute("SELECT previous,target FROM mymedia.upgrade_log ORDER BY id").fetchall() == [(0, 1), (1, 2), (2, 3), (3, 4), (4, 5), (5, 6), (6, 7), (7, 8), (8, 9), (9, 10), (10, 11), (11, 12), (12, 13), (13, 14), (14, 15)]
     db.execute("DROP SCHEMA mymedia CASCADE")
     with server(root, 1) as first, server(root, 2) as second:
         first("Configure", config, 403, "https://example.invalid")
@@ -67,15 +67,17 @@ with psycopg.connect(url, autocommit=True) as db, tempfile.TemporaryDirectory() 
             results = list(ex.map(lambda f: f("Configure", config), [first, second]))
         assert all(r["applied"] for r in results)
         assert db.execute("select count(*) from mymedia.settings").fetchone() == (1,)
-        assert db.execute("SELECT version FROM mymedia.schema_version").fetchone() == (12,)
-        assert db.execute("SELECT previous,target FROM mymedia.upgrade_log ORDER BY id").fetchall() == [(0, 1), (1, 2), (2, 3), (3, 4), (4, 5), (5, 6), (6, 7), (7, 8), (8, 9), (9, 10), (10, 11), (11, 12)]
-        for version in (0, *range(13, 16), 99):
+        assert db.execute("SELECT version FROM mymedia.schema_version").fetchone() == (15,)
+        assert db.execute("SELECT previous,target FROM mymedia.upgrade_log ORDER BY id").fetchall() == [(0, 1), (1, 2), (2, 3), (3, 4), (4, 5), (5, 6), (6, 7), (7, 8), (8, 9), (9, 10), (10, 11), (11, 12), (12, 13), (13, 14), (14, 15)]
+        assert db.execute("""SELECT count(*) FROM pg_indexes WHERE schemaname='mymedia'
+            AND indexname IN ('catalog_air_day','catalog_home_work','catalog_work_added')""").fetchone() == (3,)
+        for version in (0, *range(16, 19), 99):
             db.execute("UPDATE mymedia.schema_version SET version=%s", (version,))
             assert first("GetStatus")["database"] == "incompatible"
             first("Configure", config, 400)
             first("ListLibraries", {}, 400)
             assert db.execute("SELECT version FROM mymedia.schema_version").fetchone() == (version,)
-        db.execute("UPDATE mymedia.schema_version SET version=12")
+        db.execute("UPDATE mymedia.schema_version SET version=15")
         lib = {
             "name": "Film",
             "kind": "movie",
@@ -285,7 +287,14 @@ with psycopg.connect(url, autocommit=True) as db, tempfile.TemporaryDirectory() 
     # Two services share one admission limit. All four initial scans must
     # pass the two-second quiet interval before probing their files.
     with server(root, 4) as first, server(root, 5) as second:
-        first("UpdateSettings", dict(serverName="Test", cacheGib=10, scanLimit=2))
+        original = dict(serverName="Test", cacheGib=10, scanLimit=2)
+        assert first("GetStatus")["playbackCacheMib"] == 128
+        for mode, limit in [("other", 128), ("disk", 15), ("memory", 2049), ("", 64)]:
+            first("UpdateSettings", dict(original, playbackCacheMode=mode, playbackCacheMib=limit), 400)
+        first("UpdateSettings", dict(original, playbackCacheMode="hybrid", playbackCacheMib=256))
+        first("UpdateSettings", original)
+        saved = first("GetStatus")
+        assert (saved["playbackCacheMode"], saved["playbackCacheMib"]) == ("hybrid", 256)
 
         kinds = ["movie", "series", "anime", "documentary"]
         extra = root / "media/additional"

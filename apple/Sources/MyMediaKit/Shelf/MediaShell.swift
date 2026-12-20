@@ -24,6 +24,9 @@ public struct MediaShell: View {
   private var store: ShelfStore { ShelfStore.shared(client) }
   @State private var route: MediaRoute = .home
   @State private var navigationID = UUID()
+  @State private var playing = false
+  @State private var narrowWindow = false
+  @State private var narrowColumns: NavigationSplitViewVisibility = .detailOnly
   @State private var visibility: NavigationSplitViewVisibility = .all
   @State private var libraries: [Mymedia_V1_Library] = []
   @State private var editing = false
@@ -50,7 +53,10 @@ public struct MediaShell: View {
   public var body: some View {
     Group {
       #if os(macOS)
-        NavigationSplitView(columnVisibility: $visibility) {
+        NavigationSplitView(
+          columnVisibility: playing
+            ? .constant(.detailOnly) : (narrowWindow ? $narrowColumns : $visibility)
+        ) {
           sidebar.navigationSplitViewColumnWidth(min: 190, ideal: 218, max: 300)
         } detail: {
           section(route)
@@ -73,9 +79,19 @@ public struct MediaShell: View {
         }.navigationSplitViewStyle(.balanced)
           // macOS retains pushed destinations in the split view, above the detail root.
           .id(route).id(navigationID)
-          .environment(\.playerColumns, $visibility)
+          .environment(\.playerActive, $playing)
           .environment(\.colorScheme, appearance.scheme ?? scheme)
-          .frame(minWidth: 780, minHeight: 540)
+          .frame(minWidth: 560, minHeight: 410)
+          .onGeometryChange(for: Bool.self) {
+            $0.size.width < 760
+          } action: { narrow in
+            narrowWindow = narrow
+          }
+          .task(id: route == .home && !playing && !searching ? libraries.map(\.id) : []) {
+            guard route == .home, !playing, !searching, !libraries.isEmpty else { return }
+            do { try await Task.sleep(for: .seconds(1)) } catch { return }
+            await CatalogPreviewStore.shared.prepareSidebar(libraries, address: client.address)
+          }
           .sheet(isPresented: $searching) {
             searchPanel
           }
@@ -231,7 +247,7 @@ extension MediaShell {
 
   #if os(macOS)
     var searchPanel: some View {
-      section(.search).frame(minWidth: 700, minHeight: 480)
+      section(.search).mediaPanelSize(700, 480, minimum: 450)
         .safeAreaInset(edge: .bottom) {
           HStack {
             Spacer()
@@ -245,6 +261,7 @@ extension MediaShell {
     private func entry(_ target: MediaRoute, _ title: String, _ icon: String) -> some View {
       let selected = route == target
       return Button {
+        if narrowWindow { narrowColumns = .detailOnly }
         if route == target { navigationID = UUID() } else { route = target }
       } label: {
         MediaNavigationLabel(

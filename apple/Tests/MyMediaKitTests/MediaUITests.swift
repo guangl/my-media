@@ -150,6 +150,19 @@ import Testing
     let reused = try await ArtworkStore.shared.load(poster)
     print("Decoded poster reuse", warm.duration(to: .now))
     #expect(image === reused)
+    let libraries = try await StatusClient.client(address).listLibraries(request: .init()).result
+      .get().libraries
+    let library = try #require(libraries.first(where: { $0.id == clip.libraryID }))
+    let previews = CatalogPreviewStore.shared
+    await previews.prepareSidebar([library], address: address)
+    let rules = LibraryLists.read(LibraryLists.key(address, library.id)).current
+    let query = CatalogQuery.desktopLibrary(library.id, kind: library.kind, rules: rules)
+    if query.rules.order != "random", let page = previews.read(endpoint: address, query: query) {
+      let first = try #require(page.items.first { $0.hasPoster })
+      let asset = ArtworkRequest(
+        url: endpoint.appending(path: first.artwork(width: 480)), pixels: 720)
+      #expect(ArtworkStore.shared.cached(asset) != nil)
+    }
     guard let path = env["MYMEDIA_UI_OUTPUT"] else { return }
     try await captureArtwork(client: client, items: items, path: path)
   }
@@ -310,3 +323,23 @@ import Testing
       snapshot: output.map { $0 + "/viewing-settings.png" })
   }
 #endif
+
+@Test @MainActor func prefetchPreservesNewerForegroundResults() async throws {
+  let cache = CatalogPreviewStore()
+  let query = CatalogQuery.desktopLibrary("a", kind: "anime", rules: CatalogRules())
+  var fresh = Mymedia_V1_CatalogResponse()
+  fresh.items = [.with { $0.id = "fresh" }]
+  var old = fresh
+  old.items[0].id = "old"
+  await cache.warm(endpoint: "server", query: query) {
+    cache.save(fresh, endpoint: "server", query: query)
+    return old
+  }
+  await cache.warm(endpoint: "server", query: query) {
+    Issue.record("Already cached")
+    return old
+  }
+  #expect(cache.read(endpoint: "server", query: query)?.items == fresh.items)
+  await cache.warm(endpoint: "other", query: query) { old }
+  #expect(cache.read(endpoint: "other", query: query)?.items == old.items)
+}

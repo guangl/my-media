@@ -131,3 +131,16 @@ pub(crate) async fn playback_failure(pool: &db::Db, item: &str) {
         .await;
     }
 }
+
+pub(crate) async fn playback_summary(pool: &db::Db, session: &str, message: String) {
+    if let Ok(mut c) = db::connection(pool).await {
+        let _ = sql_query(
+            "INSERT INTO mymedia.event_log(category,subject,message,warning)
+             VALUES ('playback',$1::uuid,$2,false)",
+        )
+        .bind::<Text, _>(session)
+        .bind::<Text, _>(message)
+        .execute(&mut c)
+        .await;
+    }
+}

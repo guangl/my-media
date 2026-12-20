@@ -63,6 +63,10 @@ nonisolated struct Mymedia_V1_GetStatusResponse: Sendable {
 
   var diagnostics: String = String()
 
+  var playbackCacheMode: String = String()
+
+  var playbackCacheMib: UInt32 = 0
+
   var unknownFields = SwiftProtobuf.UnknownStorage()
 
   init() {}
@@ -320,6 +324,10 @@ nonisolated struct Mymedia_V1_UpdateSettingsRequest: Sendable {
   var scanLimit: UInt32 = 0
 
   var clearCache_p: Bool = false
+
+  var playbackCacheMode: String = String()
+
+  var playbackCacheMib: UInt32 = 0
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
 
@@ -990,6 +998,16 @@ nonisolated struct Mymedia_V1_PlaybackResponse: @unchecked Sendable {
     set {_uniqueStorage()._subtitle = newValue}
   }
 
+  var playbackCacheMode: String {
+    get {_storage._playbackCacheMode}
+    set {_uniqueStorage()._playbackCacheMode = newValue}
+  }
+
+  var playbackCacheMib: UInt32 {
+    get {_storage._playbackCacheMib}
+    set {_uniqueStorage()._playbackCacheMib = newValue}
+  }
+
   var unknownFields = SwiftProtobuf.UnknownStorage()
 
   init() {}
@@ -1347,7 +1365,7 @@ nonisolated extension Mymedia_V1_GetStatusRequest: SwiftProtobuf.Message, SwiftP
 
 nonisolated extension Mymedia_V1_GetStatusResponse: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   static let protoMessageName: String = _protobuf_package + ".GetStatusResponse"
-  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}version\0\u{1}database\0\u{3}foreground_slots\0\u{3}background_slots\0\u{3}media_root\0\u{3}server_name\0\u{3}cache_gib\0\u{1}hardware\0\u{1}initialized\0\u{3}managed_connection\0\u{3}cache_dir\0\u{3}scan_limit\0\u{3}cache_mib\0\u{1}diagnostics\0")
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}version\0\u{1}database\0\u{3}foreground_slots\0\u{3}background_slots\0\u{3}media_root\0\u{3}server_name\0\u{3}cache_gib\0\u{1}hardware\0\u{1}initialized\0\u{3}managed_connection\0\u{3}cache_dir\0\u{3}scan_limit\0\u{3}cache_mib\0\u{1}diagnostics\0\u{3}playback_cache_mode\0\u{3}playback_cache_mib\0")
 
   mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -1369,6 +1387,8 @@ nonisolated extension Mymedia_V1_GetStatusResponse: SwiftProtobuf.Message, Swift
       case 12: try { try decoder.decodeSingularUInt32Field(value: &self.scanLimit) }()
       case 13: try { try decoder.decodeSingularDoubleField(value: &self.cacheMib) }()
       case 14: try { try decoder.decodeSingularStringField(value: &self.diagnostics) }()
+      case 15: try { try decoder.decodeSingularStringField(value: &self.playbackCacheMode) }()
+      case 16: try { try decoder.decodeSingularUInt32Field(value: &self.playbackCacheMib) }()
       default: break
       }
     }
@@ -1417,6 +1437,12 @@ nonisolated extension Mymedia_V1_GetStatusResponse: SwiftProtobuf.Message, Swift
     if !self.diagnostics.isEmpty {
       try visitor.visitSingularStringField(value: self.diagnostics, fieldNumber: 14)
     }
+    if !self.playbackCacheMode.isEmpty {
+      try visitor.visitSingularStringField(value: self.playbackCacheMode, fieldNumber: 15)
+    }
+    if self.playbackCacheMib != 0 {
+      try visitor.visitSingularUInt32Field(value: self.playbackCacheMib, fieldNumber: 16)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -1435,6 +1461,8 @@ nonisolated extension Mymedia_V1_GetStatusResponse: SwiftProtobuf.Message, Swift
     if lhs.scanLimit != rhs.scanLimit {return false}
     if lhs.cacheMib != rhs.cacheMib {return false}
     if lhs.diagnostics != rhs.diagnostics {return false}
+    if lhs.playbackCacheMode != rhs.playbackCacheMode {return false}
+    if lhs.playbackCacheMib != rhs.playbackCacheMib {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }
@@ -2030,7 +2058,7 @@ nonisolated extension Mymedia_V1_WatchTasksResponse: SwiftProtobuf.Message, Swif
 
 nonisolated extension Mymedia_V1_UpdateSettingsRequest: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   static let protoMessageName: String = _protobuf_package + ".UpdateSettingsRequest"
-  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}server_name\0\u{3}cache_gib\0\u{3}scan_limit\0\u{3}clear_cache\0")
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}server_name\0\u{3}cache_gib\0\u{3}scan_limit\0\u{3}clear_cache\0\u{3}playback_cache_mode\0\u{3}playback_cache_mib\0")
 
   mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -2042,6 +2070,8 @@ nonisolated extension Mymedia_V1_UpdateSettingsRequest: SwiftProtobuf.Message, S
       case 2: try { try decoder.decodeSingularUInt32Field(value: &self.cacheGib) }()
       case 3: try { try decoder.decodeSingularUInt32Field(value: &self.scanLimit) }()
       case 4: try { try decoder.decodeSingularBoolField(value: &self.clearCache_p) }()
+      case 5: try { try decoder.decodeSingularStringField(value: &self.playbackCacheMode) }()
+      case 6: try { try decoder.decodeSingularUInt32Field(value: &self.playbackCacheMib) }()
       default: break
       }
     }
@@ -2060,6 +2090,12 @@ nonisolated extension Mymedia_V1_UpdateSettingsRequest: SwiftProtobuf.Message, S
     if self.clearCache_p != false {
       try visitor.visitSingularBoolField(value: self.clearCache_p, fieldNumber: 4)
     }
+    if !self.playbackCacheMode.isEmpty {
+      try visitor.visitSingularStringField(value: self.playbackCacheMode, fieldNumber: 5)
+    }
+    if self.playbackCacheMib != 0 {
+      try visitor.visitSingularUInt32Field(value: self.playbackCacheMib, fieldNumber: 6)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -2068,6 +2104,8 @@ nonisolated extension Mymedia_V1_UpdateSettingsRequest: SwiftProtobuf.Message, S
     if lhs.cacheGib != rhs.cacheGib {return false}
     if lhs.scanLimit != rhs.scanLimit {return false}
     if lhs.clearCache_p != rhs.clearCache_p {return false}
+    if lhs.playbackCacheMode != rhs.playbackCacheMode {return false}
+    if lhs.playbackCacheMib != rhs.playbackCacheMib {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }
@@ -3338,7 +3376,7 @@ nonisolated extension Mymedia_V1_PlaybackRequest: SwiftProtobuf.Message, SwiftPr
 
 nonisolated extension Mymedia_V1_PlaybackResponse: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   static let protoMessageName: String = _protobuf_package + ".PlaybackResponse"
-  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}session\0\u{1}url\0\u{1}mode\0\u{1}reason\0\u{1}duration\0\u{1}position\0\u{1}chapters\0\u{1}tracks\0\u{1}bitrate\0\u{1}fps\0\u{1}speed\0\u{1}audio\0\u{1}subtitle\0\u{1}sidecars\0\u{3}disc_angles\0\u{3}external_audio\0\u{3}disc_titles\0\u{3}disc_title\0")
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}session\0\u{1}url\0\u{1}mode\0\u{1}reason\0\u{1}duration\0\u{1}position\0\u{1}chapters\0\u{1}tracks\0\u{1}bitrate\0\u{1}fps\0\u{1}speed\0\u{1}audio\0\u{1}subtitle\0\u{1}sidecars\0\u{3}disc_angles\0\u{3}external_audio\0\u{3}disc_titles\0\u{3}disc_title\0\u{3}playback_cache_mode\0\u{3}playback_cache_mib\0")
 
   fileprivate class _StorageClass {
     var _discTitles: [String] = []
@@ -3359,6 +3397,8 @@ nonisolated extension Mymedia_V1_PlaybackResponse: SwiftProtobuf.Message, SwiftP
     var _speed: Double = 0
     var _audio: String = String()
     var _subtitle: String = String()
+    var _playbackCacheMode: String = String()
+    var _playbackCacheMib: UInt32 = 0
 
       // This property is used as the initial default value for new instances of the type.
       // The type itself is protecting the reference to its storage via CoW semantics.
@@ -3387,6 +3427,8 @@ nonisolated extension Mymedia_V1_PlaybackResponse: SwiftProtobuf.Message, SwiftP
       _speed = source._speed
       _audio = source._audio
       _subtitle = source._subtitle
+      _playbackCacheMode = source._playbackCacheMode
+      _playbackCacheMib = source._playbackCacheMib
     }
   }
 
@@ -3423,6 +3465,8 @@ nonisolated extension Mymedia_V1_PlaybackResponse: SwiftProtobuf.Message, SwiftP
         case 16: try { try decoder.decodeRepeatedStringField(value: &_storage._externalAudio) }()
         case 17: try { try decoder.decodeRepeatedStringField(value: &_storage._discTitles) }()
         case 18: try { try decoder.decodeSingularStringField(value: &_storage._discTitle) }()
+        case 19: try { try decoder.decodeSingularStringField(value: &_storage._playbackCacheMode) }()
+        case 20: try { try decoder.decodeSingularUInt32Field(value: &_storage._playbackCacheMib) }()
         default: break
         }
       }
@@ -3485,6 +3529,12 @@ nonisolated extension Mymedia_V1_PlaybackResponse: SwiftProtobuf.Message, SwiftP
       if !_storage._discTitle.isEmpty {
         try visitor.visitSingularStringField(value: _storage._discTitle, fieldNumber: 18)
       }
+      if !_storage._playbackCacheMode.isEmpty {
+        try visitor.visitSingularStringField(value: _storage._playbackCacheMode, fieldNumber: 19)
+      }
+      if _storage._playbackCacheMib != 0 {
+        try visitor.visitSingularUInt32Field(value: _storage._playbackCacheMib, fieldNumber: 20)
+      }
     }
     try unknownFields.traverse(visitor: &visitor)
   }
@@ -3512,6 +3562,8 @@ nonisolated extension Mymedia_V1_PlaybackResponse: SwiftProtobuf.Message, SwiftP
         if _storage._speed != rhs_storage._speed {return false}
         if _storage._audio != rhs_storage._audio {return false}
         if _storage._subtitle != rhs_storage._subtitle {return false}
+        if _storage._playbackCacheMode != rhs_storage._playbackCacheMode {return false}
+        if _storage._playbackCacheMib != rhs_storage._playbackCacheMib {return false}
         return true
       }
       if !storagesAreEqual {return false}

@@ -172,7 +172,7 @@ struct SourceDeletion: View {
         }
     }.interactiveDismissDisabled(model.busy)
       #if os(macOS)
-        .frame(minWidth: 520, minHeight: 460)
+        .mediaPanelSize(520, 460, minimum: 420)
       #endif
   }
 
