@@ -60,6 +60,8 @@ fn settings(cfg: &Config, id: &str) -> Result<ScanRulesRequest> {
 #[derive(QueryableByName)]
 struct Known {
     #[diesel(sql_type=Text)]
+    file_id: String,
+    #[diesel(sql_type=Text)]
     id: String,
     #[diesel(sql_type=Text)]
     path: String,
@@ -331,9 +333,11 @@ pub async fn scan(
 ) -> Result<i32> {
     let cfg = config(pool, &l.library).await?;
     let r = settings(&cfg, &l.library)?;
-    let w = walk(&root, &cfg.kind, &r, tx.clone()).await?;
-    let mut known=sql_query("SELECT id::text,path,fingerprint,missing_since IS NOT NULL AS missing,(problem=$3 OR media_info IS NULL OR
-          (problem='' AND media_info->'tracks' @? '$[*] ? (@.kind == \"audio\" && !exists(@.profile) && (@.codec == \"eac3\" || @.codec == \"truehd\" || @.title like_regex \"atmos\" flag \"i\"))') IS TRUE) AS retry_probe FROM mymedia.catalog WHERE library_id=$1::uuid AND root=$2 AND (NOT removed OR EXISTS(SELECT FROM mymedia.hidden_work h WHERE h.identity=mymedia.work_key(catalog.library_id,series,year,id)))")
+    let mut w = walk(&root, &cfg.kind, &r, tx.clone()).await?;
+    let mut known=sql_query("SELECT id::text,coalesce(files.file_id,'') AS file_id,path,fingerprint,missing_since IS NOT NULL AS missing,(problem=$3 OR media_info IS NULL OR
+          (problem='' AND media_info->'tracks' @? '$[*] ? (@.kind == \"audio\" && !exists(@.profile) && (@.codec == \"eac3\" || @.codec == \"truehd\" || @.title like_regex \"atmos\" flag \"i\"))') IS TRUE) AS retry_probe FROM mymedia.catalog
+          LEFT JOIN (SELECT e.media_id,f.id::text AS file_id FROM mymedia.edition e JOIN mymedia.media_file f ON f.edition_id=e.id) files ON files.media_id=catalog.id
+          WHERE library_id=$1::uuid AND root=$2 AND (NOT removed OR EXISTS(SELECT FROM mymedia.hidden_work h WHERE h.identity=mymedia.work_key(catalog.library_id,series,year,id)))")
         .bind::<Text,_>(&l.library).bind::<Text,_>(&root).bind::<Text,_>(probe::TRANSIENT).load::<Known>(&mut db::connection(pool).await?).await.map_err(offline)?
         .into_iter().map(|k|(k.path.clone(),k)).collect::<HashMap<_,_>>();
     let short = if r.min_seconds > 0 {
@@ -352,6 +356,29 @@ pub async fn scan(
         HashMap::new()
     };
     let moves = relocations(&known, &w.files);
+    if !library::local_only(&cfg.kind)
+        && let Some(base) = captions::managed_root(false)
+    {
+        let mut status = w.captions;
+        let ids: Vec<_> = w
+            .files
+            .iter()
+            .filter_map(|f| {
+                let old = known.get(moves.get(&f.path).unwrap_or(&f.path))?;
+                Some((f.path.clone(), old.file_id.clone()))
+            })
+            .collect();
+        w.captions = tokio::task::spawn_blocking(move || {
+            for (path, id) in ids {
+                if let Some(dir) = captions::managed_dir(&base, &id, false) {
+                    captions::merge_managed(&mut status, &path, &dir);
+                }
+            }
+            status
+        })
+        .await
+        .map_err(offline)?;
+    }
     let total = known.len();
     let mut count = 0;
     let mut rows = vec![];

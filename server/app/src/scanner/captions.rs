@@ -1,5 +1,7 @@
 use super::files::File;
+use crate::{db, shelf::uuid};
 use std::collections::{HashMap, HashSet};
+use std::fs;
 use std::path::{Path, PathBuf};
 
 pub(crate) fn folder(path: &Path) -> bool {
@@ -157,4 +159,54 @@ pub(super) fn index(files: &[File], captions: Vec<PathBuf>) -> HashMap<String, &
         }
     }
     result
+}
+
+// Resolve the configured data root once per operation. Neither sub nor the
+// per-file directory may redirect reads or writes outside the data root.
+pub(crate) fn managed_root(create: bool) -> Option<PathBuf> {
+    let root = db::data().canonicalize().ok()?;
+    directory(root.join("sub"), create)
+}
+
+fn directory(path: PathBuf, create: bool) -> Option<PathBuf> {
+    if create
+        && let Err(error) = fs::create_dir(&path)
+        && error.kind() != std::io::ErrorKind::AlreadyExists
+    {
+        return None;
+    }
+    path.symlink_metadata().ok()?.is_dir().then_some(path)
+}
+
+pub(crate) fn managed_dir(root: &Path, id: &str, create: bool) -> Option<PathBuf> {
+    if !uuid(id) {
+        return None;
+    }
+    directory(root.join(id), create)
+}
+
+pub(super) fn merge_managed(status: &mut HashMap<String, &'static str>, path: &str, dir: &Path) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let file = entry.path();
+        let text = supported(&file)
+            && file
+                .symlink_metadata()
+                .is_ok_and(|m| m.is_file() && (1..=8 << 20).contains(&m.len()));
+        if !text && !bitmap(&file) {
+            continue;
+        }
+        if let Some(name) = file.file_name().and_then(|n| n.to_str()) {
+            let language = chinese(name);
+            let previous = status.entry(path.to_owned()).or_insert("no");
+            if language == "yes" || *previous == "no" {
+                *previous = language;
+            }
+            if *previous == "yes" {
+                break;
+            }
+        }
+    }
 }

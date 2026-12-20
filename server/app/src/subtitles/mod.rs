@@ -116,6 +116,7 @@ pub(crate) async fn list(
 type Work<T> = std::result::Result<T, &'static str>;
 #[derive(Deserialize)]
 struct Task {
+    file_id: String,
     review: bool,
     path: String,
     root: String,

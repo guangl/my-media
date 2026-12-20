@@ -1,5 +1,6 @@
+use super::captions::{managed_dir, merge_managed};
 use super::files::read_error;
-use super::monitor::permission_failure;
+use super::monitor::{managed_id, permission_failure};
 use super::probe::{hdr_format, probe_error};
 use super::tracks::describe;
 use super::{Known, check_missing, version};
@@ -7,7 +8,7 @@ use serde_json::json;
 use std::collections::HashMap;
 use std::fs;
 use std::io::ErrorKind;
-use std::os::unix::fs::MetadataExt;
+use std::os::unix::fs::{MetadataExt, symlink};
 use std::path::Path;
 use tempfile::tempdir;
 
@@ -25,6 +26,7 @@ fn atmos_requires_an_explicit_audio_label() {
 fn candidate(path: &Path, fingerprint: String) -> HashMap<String, Known> {
     let path = path.to_str().unwrap().to_owned();
     let item = Known {
+        file_id: String::new(),
         id: "episode".into(),
         path: path.clone(),
         fingerprint,
@@ -146,4 +148,42 @@ fn ignores_only_optional_h264_user_data_truncation() {
         "h264"
     ));
     assert!(!probe_error(b"", "h264"));
+}
+
+#[test]
+fn managed_subtitles_require_real_file_directories_and_preserve_chinese() {
+    let root = tempdir().unwrap();
+    let id = "00000000-0000-0000-0000-000000000001";
+    assert!(managed_dir(root.path(), "../outside", true).is_none());
+    let other = tempdir().unwrap();
+    symlink(other.path(), root.path().join(id)).unwrap();
+    assert!(managed_dir(root.path(), id, false).is_none());
+    assert!(managed_dir(root.path(), id, true).is_none());
+    let dir = managed_dir(root.path(), "00000000-0000-0000-0000-000000000002", true).unwrap();
+    let mut status = HashMap::new();
+    fs::write(dir.join("en.srt"), "English").unwrap();
+    fs::write(dir.join("zh.srt"), "").unwrap();
+    symlink(dir.join("en.srt"), dir.join("zh.ass")).unwrap();
+    merge_managed(&mut status, "show", &dir);
+    assert_eq!(status["show"], "no");
+    fs::write(dir.join("zh-Hant.ass"), "中文").unwrap();
+    merge_managed(&mut status, "show", &dir);
+    assert_eq!(status["show"], "yes");
+    fs::remove_file(dir.join("zh-Hant.ass")).unwrap();
+    merge_managed(&mut status, "show", &dir);
+    assert_eq!(status["show"], "yes");
+}
+
+#[test]
+fn routes_managed_directory_and_file_events_without_requiring_the_path_to_exist() {
+    let root = Path::new("/data/sub");
+    let id = "00000000-0000-0000-0000-000000000001";
+    assert_eq!(managed_id(root, &root.join(id)), Some(id));
+    assert_eq!(managed_id(root, &root.join(id).join("zh.ass")), Some(id));
+    assert_eq!(managed_id(root, &root.join("zh.ass")), None);
+    assert_eq!(
+        managed_id(root, &Path::new("/data/subtitles").join(id)),
+        None
+    );
+    assert_eq!(managed_id(root, root), None);
 }

@@ -580,7 +580,7 @@ pub async fn start(pool: &db::Db, r: PlaybackRequest, client: String) -> Result<
             "index.m3u8"
         }
     );
-    let sidecars = downloads::available(&path, r.player == "mpv").await;
+    let sidecars = downloads::available(&path, &field("file"), r.player == "mpv").await;
     let names = sidecars
         .iter()
         .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())

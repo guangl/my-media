@@ -328,7 +328,27 @@ with (
         assert session["sidecars"] == [subtitle.name]
         assert fetch(api.base + session["url"].rsplit("/", 1)[0] + "/sidecar-0") == subtitle.read_bytes()
         state("close", session=session["session"])
+        file_id = db.execute("SELECT id FROM mymedia.media_file WHERE path=%s", (str(video),)).fetchone()[0]
+        central = root / "1" / "sub" / str(file_id)
+        central.mkdir(parents=True)
+        managed = central / "zh-Hans.srt"
+        managed.write_bytes(captions.read_bytes() + b"\n")
+        (central / "linked.srt").symlink_to(subtitle)
+        for player in ("apple", "mpv"):
+            for download in (False, True):
+                both = api("Playback", dict(itemId=ids[video], player=player, mode="direct", download=download))
+                assert both["sidecars"] == [managed.name, subtitle.name]
+                endpoint = api.base + both["url"].rsplit("/", 1)[0]
+                assert fetch(endpoint + "/sidecar-0") == managed.read_bytes()
+                assert fetch(endpoint + "/sidecar-1") == subtitle.read_bytes()
+                state("close", session=both["session"])
+        other = start(alt)
+        assert managed.name not in other.get("sidecars", [])
+        state("close", session=other["session"])
         subtitle.unlink()
+        rescan()
+        assert matching(sidecar="yes") == {video}
+        managed.unlink()
         rescan()
         assert matching(chinese="yes") == {alt}
         assert not matching(sidecar="yes")
@@ -667,6 +687,8 @@ with (
             ))["id"]
             wait_for(api, "completed", api("ManageTask", dict(action="scan", id=deletion_library))["id"])
             media(["-f","lavfi","-i","sine=frequency=880:duration=12","-c:a","flac",str(extra)])
+            # Exercise the real Apple online and offline clients with managed SRT.
+            caption.rename(managed)
             styled_sidecar = video.with_suffix(".zz.ass")
             media(["-i", str(captions), "-c:s", "ass", str(styled_sidecar)])
             black = root / "black.mp4"

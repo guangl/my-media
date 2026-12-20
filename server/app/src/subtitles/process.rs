@@ -134,15 +134,19 @@ async fn produce(pool: &db::Db, t: &Task) -> Work<(String, String)> {
     } else {
         t.stage(pool, "检查外语字幕").await?;
         let mut tracks = None;
-        for sidecar in downloads::discover(&t.path).await {
+        let managed = scanner::captions::managed_root(false)
+            .and_then(|root| scanner::captions::managed_dir(&root, &t.file_id, false));
+        for sidecar in downloads::discover(&t.path, &t.file_id).await {
             if !t.valid() {
                 return Err("文件已变化");
             }
-            let Some(suffix) = sidecar
-                .file_name()
-                .and_then(|n| n.to_str())
-                .and_then(|n| n.strip_prefix(path.file_stem()?.to_str()?))
-            else {
+            let Some(suffix) = sidecar.file_name().and_then(|n| n.to_str()).and_then(|n| {
+                if sidecar.parent() == managed.as_deref() {
+                    Some(n)
+                } else {
+                    n.strip_prefix(path.file_stem()?.to_str()?)
+                }
+            }) else {
                 continue;
             };
             if scanner::captions::chinese(suffix) != "no"
@@ -204,34 +208,6 @@ async fn produce(pool: &db::Db, t: &Task) -> Work<(String, String)> {
     ))
 }
 
-// A sidecar named "Film.mymedia.zh.srt" belongs to the longest matching
-// stem and would also attach to every same-stem video in this directory.
-async fn ensure_unique(path: &Path, target: &Path) -> Work<()> {
-    let bad = "目录变化或同名视频使外挂归属不明确，请人工核查";
-    let name = target.file_name().and_then(|s| s.to_str()).ok_or(bad)?;
-    let stem = path.file_stem().and_then(|s| s.to_str()).ok_or(bad)?;
-    let mut files = tokio::fs::read_dir(path.parent().ok_or(bad)?)
-        .await
-        .map_err(|_| bad)?;
-    while let Some(file) = files.next_entry().await.map_err(|_| bad)? {
-        let other = file.path();
-        if other != path
-            && other
-                .extension()
-                .and_then(|s| s.to_str())
-                .is_some_and(|ext| scanner::video_extension(&ext.to_ascii_lowercase()))
-            && let Some(candidate) = other.file_stem().and_then(|s| s.to_str())
-            && candidate.len() >= stem.len()
-            && name
-                .strip_prefix(candidate)
-                .is_some_and(|tail| tail.starts_with('.'))
-        {
-            return Err(bad);
-        }
-    }
-    Ok(())
-}
-
 pub(super) async fn run(pool: &db::Db, t: &Task) -> Work<(String, bool)> {
     if !t.valid() {
         return Err("文件已变化、状态不符或超过 6 小时");
@@ -240,8 +216,15 @@ pub(super) async fn run(pool: &db::Db, t: &Task) -> Work<(String, bool)> {
     if t.review {
         return review(pool, t).await;
     }
-    let target = path.with_extension("mymedia.zh.srt");
-    ensure_unique(path, &target).await?;
+    let bad = "无法写入独立外挂，请检查数据目录 sub 的权限或文件冲突";
+    let root = scanner::captions::managed_root(true).ok_or(bad)?;
+    let dir = scanner::captions::managed_dir(&root, &t.file_id, true).ok_or(bad)?;
+    let mut target = dir.join("mymedia.zh.srt");
+    // A job interrupted before upgrading may already have published its sibling.
+    let legacy = path.with_extension("mymedia.zh.srt");
+    if legacy.symlink_metadata().is_ok() && !target.try_exists().map_err(|_| bad)? {
+        target = legacy;
+    }
     let db_error = "更新字幕索引失败";
     let mut message = String::from("恢复已写入的字幕");
     if target.symlink_metadata().is_ok() {
@@ -266,18 +249,23 @@ pub(super) async fn run(pool: &db::Db, t: &Task) -> Work<(String, bool)> {
         if n != 1 || !t.valid() {
             return Err("文件或核查状态变化，已停止写入");
         }
-        ensure_unique(path, &target).await?;
-        let bad = "无法写入独立外挂，请检查媒体目录写权限或文件冲突";
-        let mut staged =
-            tempfile::NamedTempFile::new_in(path.parent().ok_or(bad)?).map_err(|_| bad)?;
+        if dir.canonicalize().ok().as_ref() != Some(&dir) || target.parent() != Some(dir.as_path())
+        {
+            return Err(bad);
+        }
+        let mut staged = tempfile::NamedTempFile::new_in(&dir).map_err(|_| bad)?;
         staged.write_all(content.as_bytes()).map_err(|_| bad)?;
         staged.as_file().sync_all().map_err(|_| bad)?;
-        if !t.valid() {
+        if !t.valid() || dir.canonicalize().ok().as_ref() != Some(&dir) {
             return Err("写入前文件已变化");
         }
         staged.persist_noclobber(&target).map_err(|_| bad)?;
     }
-    if !t.valid() || !downloads::discover(&t.path).await.contains(&target) {
+    if !t.valid()
+        || !downloads::discover(&t.path, &t.file_id)
+            .await
+            .contains(&target)
+    {
         return Err("外挂已保存，未能匹配本片，请人工复核");
     }
     let n=sql_query("UPDATE mymedia.catalog f SET revision=revision+1,claim=NULL,claimed_until=NULL,

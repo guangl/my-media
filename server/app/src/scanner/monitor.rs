@@ -1,11 +1,13 @@
-use crate::{System, db, library};
+use super::captions::managed_root;
+use crate::{System, db, library, shelf::uuid};
 use diesel::sql_types::{Array, Text};
 use diesel::{QueryableByName, sql_query};
 use diesel_async::RunQueryDsl;
-use notify::{RecursiveMode, Watcher};
+use notify::{Config, RecommendedWatcher, RecursiveMode, Watcher};
 use std::collections::HashSet;
 use std::io::ErrorKind;
-use std::path::PathBuf;
+use std::os::unix::fs::MetadataExt;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::time::Duration;
@@ -16,12 +18,19 @@ pub(super) fn permission_failure(error: &notify::Error) -> bool {
     matches!(&error.kind, notify::ErrorKind::Io(e) if e.kind() == ErrorKind::PermissionDenied)
 }
 
+// A directory creation can be the only event when a populated folder is
+// moved into sub. Removed paths must work without a filesystem lookup too.
+pub(super) fn managed_id<'a>(root: &Path, event: &'a Path) -> Option<&'a str> {
+    let id = event.strip_prefix(root).ok()?.iter().next()?.to_str()?;
+    uuid(id).then_some(id)
+}
+
 pub async fn monitor(system: Arc<System>) {
     let (tx, mut rx) = tokio::sync::mpsc::channel::<PathBuf>(4096);
     let overflow = Arc::new(AtomicBool::new(false));
     let flag = overflow.clone();
-    let mut watcher =
-        notify::recommended_watcher(move |event: notify::Result<notify::Event>| match event {
+    let mut watcher = RecommendedWatcher::new(
+        move |event: notify::Result<notify::Event>| match event {
             Ok(e) if !e.need_rescan() => {
                 if !e.kind.is_access() {
                     for path in e.paths {
@@ -35,10 +44,14 @@ pub async fn monitor(system: Arc<System>) {
                 tracing::warn!("媒体子目录无读取权限，部分文件变化无法监听");
             }
             _ => flag.store(true, Relaxed),
-        })
-        .ok();
+        },
+        Config::default().with_follow_symlinks(false),
+    )
+    .ok();
     let mut watching = HashSet::new();
     let mut pending = HashSet::new();
+    let mut pending_files = HashSet::<String>::new();
+    let mut managed_watch = None;
     let mut interval = tokio::time::interval(Duration::from_secs(2));
     interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     loop {
@@ -64,7 +77,36 @@ pub async fn monitor(system: Arc<System>) {
         {
             events.insert(path);
         }
-        let all = overflow.swap(false, Relaxed);
+        let mut all = overflow.swap(false, Relaxed);
+        // Watch only sub, never the database configuration, caches or images.
+        let current = managed_root(false)
+            .or_else(|| managed_root(true))
+            .and_then(|root| {
+                let meta = root.symlink_metadata().ok()?;
+                meta.is_dir().then_some((root, meta.dev(), meta.ino()))
+            });
+        if current != managed_watch {
+            if let Some((old, _, _)) = managed_watch.take() {
+                if let Some(w) = &mut watcher {
+                    let _ = w.unwatch(&old);
+                }
+                // A replaced root can lose delete events for its old children.
+                all = true;
+            }
+            if let Some((root, dev, ino)) = current
+                && let Some(w) = &mut watcher
+                && w.watch(&root, RecursiveMode::Recursive).is_ok()
+            {
+                managed_watch = Some((root, dev, ino));
+            }
+        }
+        if let Some((root, _, _)) = &managed_watch {
+            pending_files.extend(
+                events
+                    .iter()
+                    .filter_map(|path| managed_id(root, path).map(str::to_owned)),
+            );
+        }
         let mut valid = HashSet::new();
         for row in roots {
             for dir in row.roots {
@@ -95,8 +137,25 @@ pub async fn monitor(system: Arc<System>) {
             continue;
         };
         // Repeated notifications must not postpone a pending scan indefinitely.
-        if !pending.is_empty() && sql_query("UPDATE mymedia.library SET dirty_at=LEAST(dirty_at,now()+interval '2 seconds') WHERE id::text=ANY($1)")
-            .bind::<Array<Text>,_>(pending.iter().collect::<Vec<_>>()).execute(&mut c).await.is_ok(){pending.clear()}
+        if (!pending.is_empty() || !pending_files.is_empty())
+            && sql_query(
+                "UPDATE mymedia.library SET dirty_at=LEAST(dirty_at,now()+interval '2 seconds')
+             WHERE NOT retired AND (rules='{}' OR rules->>'watch'='true')
+             AND (id::text=ANY($1) OR id IN (
+                SELECT c.library_id FROM mymedia.media_file f
+                JOIN mymedia.edition e ON e.id=f.edition_id
+                JOIN mymedia.catalog c ON c.id=e.media_id
+                WHERE f.id=ANY($2::text[]::uuid[]) AND NOT c.removed))",
+            )
+            .bind::<Array<Text>, _>(pending.iter().collect::<Vec<_>>())
+            .bind::<Array<Text>, _>(pending_files.iter().collect::<Vec<_>>())
+            .execute(&mut c)
+            .await
+            .is_ok()
+        {
+            pending.clear();
+            pending_files.clear();
+        }
         let n=sql_query("WITH due AS (
            SELECT id,CASE WHEN dirty_at IS NOT NULL THEN 'event' ELSE 'reconcile' END AS cause FROM mymedia.library
            WHERE NOT retired AND NOT (roots <@ unavailable) AND (dirty_at<=now() OR reconcile_at<=now()) FOR UPDATE SKIP LOCKED

@@ -195,7 +195,15 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp, T
         queue("Hard", 400)
         count = 7
         assert manage(dict(all=True, items=[]))["queued"] == count
-    (area / "Collision.mymedia.zh.srt").write_text("preserve")
+    def managed(name):
+        file_id = db.execute("SELECT id FROM mymedia.media_file WHERE path=%s",
+                             (str(area / (name + (".mkv" if name == "Embedded" else ".mp4"))),)).fetchone()[0]
+        return root / "1" / "sub" / str(file_id) / "mymedia.zh.srt"
+
+    managed("Collision").parent.mkdir(parents=True)
+    managed("Collision").write_text("preserve")
+    managed("Foreign").parent.mkdir(parents=True)
+    (area / "Foreign.[eng].srt").rename(managed("Foreign").with_name("en.srt"))
     db.execute("UPDATE mymedia.subtitle_job SET status='running',lease=gen_random_uuid(),updated=now()-interval '2 minutes'")
     # A restart must recover every expired lease even when new work is disabled.
     slots = db.execute("SELECT slots FROM mymedia.work_limit WHERE kind='subtitle'").fetchone()[0]
@@ -229,22 +237,22 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp, T
         manage(query="?item=invalid", status=400)
         print({k: j["detail"] for k, j in jobs.items()})
         assert set(k for k, j in jobs.items() if j["status"] == "failed") == {"Collision", "Failure"}
-        assert (area / "Collision.mymedia.zh.srt").read_text() == "preserve"
-        assert (area / "Foreign.[eng].srt").read_text() == foreign
+        assert managed("Collision").read_text() == "preserve"
+        assert managed("Foreign").with_name("en.srt").read_text() == foreign
         assert "字幕翻译" in jobs["Foreign"]["detail"]
-        assert not (area / "Bilingual.mymedia.zh.srt").exists()
+        assert not managed("Bilingual").exists()
         assert "/mirror/Local.mp4.zh.srt" not in requests
-        assert not (area / "Failure.mymedia.zh.srt").exists()
+        assert not managed("Failure").exists()
         assert items()["Local"]["chineseSubtitles"] == "track"
         assert items()["Hard"]["chineseSubtitles"] == "hard"
         assert items()["Unknown"]["chineseSubtitles"] == "unknown"
-        assert "翻译样例" in (area / "Embedded.mymedia.zh.srt").read_text()
+        assert "翻译样例" in managed("Embedded").read_text()
         if speech:
             print("Local Whisper:", [r for r in requests if isinstance(r, list) and r not in (["Hello"], ["fail"])])
         else:
             print("Whisper CLI fixture verified WAV and translated cues")
             assert ["Fixture audio", "Second line"] in requests
-            output = (area / "Speech.mymedia.zh.srt").read_text()
+            output = managed("Speech").read_text()
             assert output.count("翻译样例") == 2 and "00:00:01,250 --> 00:00:02,500" in output
         assert "转写翻译" in jobs["Speech"]["detail"]
         if os.getenv("MYMEDIA_TEST_MAC") == "1":
@@ -294,7 +302,8 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp, T
             assert "未检出中文硬字幕" in settle()["Unknown"]["detail"]
         assert not list((root / "1").rglob("audio.wav"))
         # Simulate a crash after the atomic write but before reporting success.
-        src = area / "Local.mymedia.zh.srt"
+        src = managed("Local")
+        assert not list(area.glob("*.mymedia.zh.srt"))
         before = src.stat().st_ino
         db.execute("UPDATE mymedia.subtitle_job SET status='running',lease=gen_random_uuid(),updated=now()-interval '2 minutes' WHERE item_id=%s", (items()["Local"]["id"],))
         assert settle()["Local"]["detail"] == "恢复已写入的字幕"
@@ -316,6 +325,7 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp, T
         shutil.copyfile(clip, area / "WithChinese.mp4")
         (area/"WithChinese.zh.srt").write_text(chinese)
         wait_for(api, "completed", api("ManageTask", dict(action="scan", id=lib))["id"])
+        assert items()["Local"]["chineseSubtitles"] == "track"
         count += 1
         automatic = settle()
         assert automatic["Auto"]["review"] and "WithChinese" not in automatic
@@ -323,7 +333,7 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp, T
         if not image:
             assert automatic["Auto"]["automatic"] and "抽样 3 帧" in automatic["Auto"]["detail"]
             assert db.execute("SELECT count(*) FROM mymedia.subtitle_job WHERE review AND review_version=2").fetchone() == (2,)
-            assert not (area / "Auto.mymedia.zh.srt").exists()
+            assert not managed("Auto").exists()
             if os.environ.get("MYMEDIA_TEST_BROWSER"):
                 with sync_playwright() as pw:
                     browser = pw.chromium.launch(channel="chrome", headless=True)
@@ -350,5 +360,26 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp, T
             assert items()["Auto"]["chineseSubtitles"] == "missing"
             assert items()["Unknown"]["chineseSubtitles"] == "unknown"
             assert db.execute("SELECT item_id,updated FROM mymedia.subtitle_job WHERE review ORDER BY item_id").fetchall() == recorded
+    # Change only the managed directory, without touching the media root or
+    # explicitly requesting a scan. Include a populated directory move.
+    with server(root, 1, **env) as api:
+        time.sleep(3)
+        def wait_track(expected):
+            for _ in range(100):
+                if (items()["Local"]["chineseSubtitles"] == "track") == expected:
+                    return
+                time.sleep(.2)
+            raise AssertionError(items()["Local"])
+
+        wait_track(True)
+        saved = root / "saved-captions"
+        src.parent.rename(saved)
+        wait_track(False)
+        saved.rename(src.parent)
+        wait_track(True)
+        src.unlink()
+        wait_track(False)
+        src.with_name("zh-Hans.srt").write_text(chinese)
+        wait_track(True)
     fixture.shutdown()
     print("Subtitle jobs OK")

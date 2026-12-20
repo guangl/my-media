@@ -112,8 +112,8 @@ impl Turn {
 const MAX_BYTES: u64 = 8 * 1024 * 1024;
 
 // Resolve sibling files on the server. Clients only receive session-local indices.
-pub(crate) async fn discover(video: &str) -> Vec<PathBuf> {
-    available(video, false).await
+pub(crate) async fn discover(video: &str, file_id: &str) -> Vec<PathBuf> {
+    available(video, file_id, false).await
 }
 
 fn is_index(path: &Path) -> bool {
@@ -137,7 +137,7 @@ async fn pair(path: &Path) -> Option<PathBuf> {
     None
 }
 
-pub(super) async fn available(video: &str, bitmap: bool) -> Vec<PathBuf> {
+pub(super) async fn available(video: &str, file_id: &str, bitmap: bool) -> Vec<PathBuf> {
     let path = Path::new(video);
     let mut result = Vec::new();
     let (Some(parent), Some(stem)) = (path.parent(), path.file_stem().and_then(|v| v.to_str()))
@@ -145,7 +145,10 @@ pub(super) async fn available(video: &str, bitmap: bool) -> Vec<PathBuf> {
         return result;
     };
     let mut longer = HashSet::new();
+    let managed =
+        captions::managed_root(false).and_then(|root| captions::managed_dir(&root, file_id, false));
     let mut dirs = vec![parent.to_owned()];
+    dirs.extend(managed.iter().cloned());
     while let Some(dir) = dirs.pop() {
         let Ok(mut files) = fs::read_dir(&dir).await else {
             continue;
@@ -165,7 +168,9 @@ pub(super) async fn available(video: &str, bitmap: bool) -> Vec<PathBuf> {
             let Some(name) = file.file_name().and_then(|s| s.to_str()) else {
                 continue;
             };
-            if !name.strip_prefix(stem).is_some_and(|v| v.starts_with('.')) {
+            if managed.as_ref() != Some(&dir)
+                && !name.strip_prefix(stem).is_some_and(|v| v.starts_with('.'))
+            {
                 continue;
             }
             if dir == parent
@@ -190,8 +195,12 @@ pub(super) async fn available(video: &str, bitmap: bool) -> Vec<PathBuf> {
         }
     }
     // Match the longest sibling video stem, just as the scanner does.
-    result.retain(|file| !captions::belongs_to_sibling(file, &longer));
-    result.sort();
+    result.retain(|file| {
+        file.parent() == managed.as_deref() || !captions::belongs_to_sibling(file, &longer)
+    });
+    result.sort_by(|a, b| {
+        (a.parent() != managed.as_deref(), a).cmp(&(b.parent() != managed.as_deref(), b))
+    });
     result.truncate(32);
     result
 }

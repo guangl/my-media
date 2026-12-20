@@ -14,6 +14,7 @@ WITH gate AS MATERIALIZED (SELECT mymedia.in_window('subtitle') AND mymedia.work
  updated=now(),stage='核对版本',detail='' FROM pick WHERE pick.item_id=j.item_id RETURNING j.*
 )
 SELECT json_build_object('review',j.review,'lease',j.lease,'version',j.version,'digest',j.digest,
+ 'file_id',coalesce((SELECT mf.id::text FROM mymedia.edition e JOIN mymedia.media_file mf ON mf.edition_id=e.id WHERE e.media_id=j.item_id),''),
  'root',coalesce(f.root,''),'path',coalesce(f.path,''),
  'duration',coalesce((f.media_info->>'duration')::float8,0))::text data
 FROM claimed j LEFT JOIN mymedia.review_file f ON f.id=j.item_id AND f.fingerprint=j.version
