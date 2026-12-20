@@ -1,5 +1,6 @@
 """Run with Chrome and Playwright after bun install in web/. No database required."""
 
+import re
 from collections import Counter
 from pathlib import Path
 from subprocess import PIPE, Popen
@@ -44,8 +45,11 @@ def exercise(page, base):
     film = page.locator(".line").filter(has_text="电影")
     detail = page.locator(".tasks .panel")
 
+    def check_files(row, count):
+        expect(row).to_contain_text(re.compile(rf"视频文件 {count}(?!\d)"))
+
     def check(count, state):
-        expect(film).to_contain_text(f"视频文件 {count} ·")
+        check_files(film, count)
         expect(film).to_contain_text(state)
         expect(detail).to_contain_text(f"已统计 {count} 个视频文件")
         expect(detail).to_contain_text(state)
@@ -64,9 +68,7 @@ def exercise(page, base):
         "detail.render": 20,
     }
     send("21/running/2")
-    expect(page.locator(".line").filter(has_text="番剧")).to_contain_text(
-        "视频文件 2 ·"
-    )
+    check_files(page.locator(".line").filter(has_text="番剧"), 2)
     print("unrelated", unrelated := counters())
     assert unrelated == {"row:b": 1, "row:b.render": 1}
     assert requests["WatchTasks"] == 1
@@ -78,9 +80,7 @@ def exercise(page, base):
     check(22, "已完成")
     # Advance the second row to ensure the late snapshot reached React.
     send("20/running/3")
-    expect(page.locator(".line").filter(has_text="番剧")).to_contain_text(
-        "视频文件 3 ·"
-    )
+    check_files(page.locator(".line").filter(has_text="番剧"), 3)
     check(22, "已完成")
     assert (
         requests["WatchTasks"] == 2
