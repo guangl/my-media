@@ -1,6 +1,6 @@
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 use super::render;
-use super::{Availability, ToolCheck, background_child, linux_resident_bytes};
+use super::{Availability, ToolCheck, background_child, linux_resident_bytes, runtime};
 use std::time::{Duration, Instant};
 use tokio::time::timeout;
 
@@ -63,4 +63,13 @@ async fn retries_cold_tool_once_after_cooldown_and_keeps_success() {
             .check(async { panic!("rechecking a known tool") })
             .await
     );
+}
+
+#[tokio::test]
+async fn overview_runtime_does_not_require_a_database_or_load_libraries() {
+    let sample = runtime().await;
+    assert!(sample["uptime"].is_i64());
+    assert!(sample["activeScans"].is_u64());
+    assert!(sample.get("disk").is_some());
+    assert!(sample.get("libraries").is_none());
 }

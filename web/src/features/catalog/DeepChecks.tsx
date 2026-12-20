@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Button, Group, NativeSelect, NumberInput, TextInput } from "@mantine/core";
+import { Button, Group, Select, NumberInput, TextInput } from "@mantine/core";
 import type { CatalogItem } from "../../gen/mymedia/v1/system_pb";
 const labels = {
   paused: "已暂停",
@@ -133,7 +133,7 @@ export function DeepChecks({
           <p>全库定时检查仅处理新增、变化和上次失败的影片。关闭计划会撤销尚未开始的自动任务。</p>
           {plan.data.due && <p>下次检查 {new Date(plan.data.due).toLocaleString()}</p>}
           <Group align="end">
-            <NativeSelect
+            <Select
               label="全库深检周期"
               name="days"
               defaultValue={plan.data.cron ? "cron" : String(plan.data.days)}
@@ -151,7 +151,7 @@ export function DeepChecks({
               placeholder="0 3 * * SUN"
               maxLength={120}
             />
-            <NativeSelect
+            <Select
               label="首次检查（每天或每周）"
               name="delay"
               defaultValue="60"
@@ -161,7 +161,7 @@ export function DeepChecks({
                 { value: "360", label: "6 小时后" },
               ]}
             />
-            <NativeSelect
+            <Select
               label="全库解码速率上限"
               name="rate"
               defaultValue={String(plan.data.rate)}
@@ -187,7 +187,7 @@ export function DeepChecks({
         <>
           <p>{item.path}</p>
           <Group align="end">
-            <NativeSelect
+            <Select
               label="深检时间"
               data={[
                 { value: "0", label: "空闲时" },
@@ -195,7 +195,7 @@ export function DeepChecks({
                 { value: "360", label: "6 小时后" },
               ]}
               value={delay}
-              onChange={(e) => choose(e.currentTarget.value)}
+              onChange={(next) => choose(next ?? "")}
             />
             <Button variant="light" onClick={() => void schedule()}>
               提交深检

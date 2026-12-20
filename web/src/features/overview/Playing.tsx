@@ -1,6 +1,8 @@
+import { MonitorPlay, Radio } from "lucide-react";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Button, Group, Progress } from "@mantine/core";
+import { mediaRate } from "./status";
 
 type Stream = {
   id: string;
@@ -14,6 +16,8 @@ type Stream = {
   idle: number;
   bytes: number;
   rate: number;
+  mediaBitrate?: number | null;
+  sourceBitrate?: number;
   episode: string;
   season: string;
 };
@@ -45,15 +49,24 @@ export function Playing() {
     }
   }
   return (
-    <section>
-      <h3>播放会话</h3>
+    <section className="streams">
+      <div className="panelHead">
+        <h2>
+          <Radio aria-hidden />
+          播放会话
+        </h2>
+        {sessions.isSuccess && <span className="tally">{sessions.data.length}</span>}
+      </div>
       {error && <p role="alert">终止操作失败，请重试。</p>}
       {sessions.isError ? (
         <p>播放状态不可用</p>
       ) : sessions.isPending ? (
         <p>正在读取…</p>
       ) : !sessions.data.length ? (
-        <p>暂无播放会话</p>
+        <div className="idle">
+          <MonitorPlay aria-hidden />
+          <p>暂无播放会话</p>
+        </div>
       ) : (
         sessions.data.map((s) => (
           <article key={s.id}>
@@ -66,15 +79,24 @@ export function Playing() {
                 终止播放
               </Button>
             </Group>
-            <p>
-              {s.client || "客户端版本未上报"}　{labels[s.mode] ?? s.mode}　
-              {s.idle > 45 ? "空闲 " + s.idle + " 秒" : "近期活跃"}
+            <p className="playbackStats">
+              <span>{s.client || "客户端版本未上报"}</span>
+              <span>{labels[s.mode] ?? s.mode}</span>
+              <span>{s.idle > 45 ? "空闲 " + s.idle + " 秒" : "近期活跃"}</span>
             </p>
-            <Progress value={s.duration > 0 ? (100 * s.position) / s.duration : 0} color="cyan" />
-            <p>
-              {Math.floor(s.position)} / {Math.floor(s.duration)} 秒　
-              {(s.bytes / 1048576).toFixed(1)} MiB　{((s.rate * 8) / 1e6).toFixed(2)} Mbps　缓冲{" "}
-              {s.buffer === null ? "未上报" : s.buffer + " 秒"}
+            <Progress
+              aria-label={s.title + " 播放进度"}
+              value={s.duration > 0 ? (100 * s.position) / s.duration : 0}
+              color="cyan"
+            />
+            <p className="playbackStats">
+              <span>
+                {Math.floor(s.position)} / {Math.floor(s.duration)} 秒
+              </span>
+              <span>{mediaRate(s.mediaBitrate, s.sourceBitrate)}</span>
+              <span>传输速度 {((s.rate * 8) / 1e6).toFixed(2)} Mbps</span>
+              <span>已传输 {(s.bytes / 1048576).toFixed(1)} MiB</span>
+              <span>缓冲 {s.buffer === null ? "未上报" : s.buffer + " 秒"}</span>
             </p>
           </article>
         ))

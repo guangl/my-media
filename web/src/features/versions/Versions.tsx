@@ -1,4 +1,4 @@
-import { Button, Card, Drawer, Group, NativeSelect, Stack, Text } from "@mantine/core";
+import { Button, Card, Drawer, Group, Select, Stack, Text } from "@mantine/core";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import type { CatalogItem } from "../../gen/mymedia/v1/system_pb";
@@ -158,25 +158,25 @@ export function Versions({
                 勾选多个文件可手动归组。设备首选只在符合下方条件时生效。码率为全片平均值。
               </Text>
               <Group>
-                <NativeSelect
+                <Select
                   label="播放设备"
                   value={device}
-                  onChange={(e) => selectDevice(e.currentTarget.value)}
+                  onChange={(next) => selectDevice(next ?? "")}
                   data={["Mac", "iPhone"]}
                 />
-                <NativeSelect
+                <Select
                   label="最高分辨率"
                   value={maxHeight}
-                  onChange={(e) => height(e.currentTarget.value)}
+                  onChange={(next) => height(next ?? "")}
                   data={[
                     { value: "0", label: "不限" },
                     ...["720", "1080", "2160"].map((v) => ({ value: v, label: v + "p" })),
                   ]}
                 />
-                <NativeSelect
+                <Select
                   label="可用带宽"
                   value={maxMbps}
-                  onChange={(e) => rate(e.currentTarget.value)}
+                  onChange={(next) => rate(next ?? "")}
                   data={[
                     { value: "0", label: "不限" },
                     ...["5", "10", "25", "50", "100"].map((v) => ({
@@ -185,10 +185,10 @@ export function Versions({
                     })),
                   ]}
                 />
-                <NativeSelect
+                <Select
                   label="支持编码"
                   value={codecs}
-                  onChange={(e) => codec(e.currentTarget.value)}
+                  onChange={(next) => codec(next ?? "")}
                   data={[
                     { value: "", label: "不限" },
                     { value: "h264,hevc", label: "H.264 / HEVC" },

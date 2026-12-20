@@ -14,7 +14,7 @@ from urllib.request import Request, urlopen
 from urllib.error import HTTPError
 import psycopg
 from coverage_suites import run_swift_tests
-from harness import collect_coverage, server, url, wait_for
+from harness import choose, collect_coverage, server, url, wait_for
 
 
 class Catalog(BaseHTTPRequestHandler):
@@ -306,7 +306,7 @@ with (
                 page.get_by_text("已收录 2 部 · 缺失 1 部").wait_for()
                 click("合并展示系列")
                 click("展开各部影片")
-                page.get_by_label("North 播放版本").select_option(index=1)
+                choose(page.get_by_role("combobox", name="North 播放版本"), index=1)
                 click("下移")
                 click("按上映时间")
                 click("按当前顺序保存播放列表")

@@ -85,7 +85,9 @@ pub(crate) fn terminate(id: &str) -> bool {
 pub(crate) async fn list(c: &mut db::Conn) -> db::Result<Value> {
     let active:Vec<_>=SESSIONS.lock().unwrap().values().filter(|e|e.activity().elapsed().as_secs()<14400).map(|e|{
   json!({"id":e.session.id,"mode":e.session.mode,"client":e.client,"idle":e.activity().elapsed().as_secs(),
-         "bytes":e.transfer.bytes.load(Relaxed),"rate":e.transfer.speed(),"buffer":e.buffer})
+         "bytes":e.transfer.bytes.load(Relaxed),"rate":e.transfer.speed(),"buffer":e.buffer,
+         "sourceBitrate":e.source_bitrate,
+         "mediaBitrate":e.media_bitrate.filter(|(at,_)| at.elapsed().as_secs() < 10).map(|(_,bps)| bps)})
  }).collect();
     let query=sql_query("SELECT coalesce(jsonb_agg(a||jsonb_build_object('title',coalesce(nullif(c.fields->>'title',''),c.series),'season',c.season,'episode',c.episode,
     'device',p.device,'duration',p.duration,'position',p.position,'started',p.started_at) ORDER BY p.started_at DESC),'[]')::text AS data

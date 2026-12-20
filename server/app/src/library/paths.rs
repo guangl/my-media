@@ -22,8 +22,11 @@ pub(super) fn validate(roots: Vec<String>) -> Result<Vec<String>> {
     }
     let mut paths: Vec<PathBuf> = vec![];
     for raw in roots {
-        let p = check_root(raw.trim()).ok_or_else(|| {
-            invalid("请使用媒体根目录下可读的绝对路径，不能包含符号链接或应用数据")
+        let p = check_root(&raw).ok_or_else(|| {
+            invalid(&format!(
+                "无法读取目录 {}，请检查挂载和读取权限，不能包含符号链接或应用数据",
+                raw
+            ))
         })?;
         if paths
             .iter()
@@ -60,6 +63,30 @@ pub async fn check_paths(roots: Vec<String>) -> Result<Vec<String>> {
                 })
                 .collect()
         })
+    })
+    .await
+    .map_err(db::offline)?
+}
+
+pub async fn directories(path: Option<String>) -> Result<serde_json::Value> {
+    tokio::task::spawn_blocking(move || {
+        let denied = || invalid("目录不可读，请检查服务端挂载和读取权限");
+        let root = db::media().canonicalize().map_err(|_| denied())?;
+        let current = path.map_or_else(|| root.clone(), PathBuf::from);
+        let dir = check_root(current.to_str().ok_or_else(denied)?).ok_or_else(denied)?;
+        let mut children = Vec::new();
+        for entry in std::fs::read_dir(&dir).map_err(|_| denied())? {
+            let entry = entry.map_err(|_| denied())?;
+            if entry.file_type().map_err(|_| denied())?.is_dir()
+                && let Ok(name) = entry.file_name().into_string()
+            {
+                children.push(name);
+            }
+        }
+        children.sort();
+        Ok(serde_json::json!({
+            "path":dir, "parent":dir.parent().filter(|p| p.starts_with(&root)), "children":children
+        }))
     })
     .await
     .map_err(db::offline)?

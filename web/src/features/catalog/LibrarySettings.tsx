@@ -1,5 +1,7 @@
-import { useState } from "react";
-import { Button, Drawer, FileInput, Group, NativeSelect, TextInput, Textarea } from "@mantine/core";
+import { languageOptions } from "../setup/languages";
+import { DirectoryPicker } from "../setup/DirectoryPicker";
+import { useEffect, useState } from "react";
+import { Button, FileInput, Group, Select, TextInput } from "@mantine/core";
 import type { CatalogItem, Library } from "../../gen/mymedia/v1/system_pb";
 
 type Settings = {
@@ -13,27 +15,33 @@ type Settings = {
 };
 
 export function LibrarySettings({ lib, item }: { lib: Library; item?: CatalogItem }) {
+  const [roots, setRoots] = useState<string[]>([]);
   const [settings, set] = useState<Settings>();
   const [busy, lock] = useState(false);
   const [error, notify] = useState("");
-  const [confirmName, confirm] = useState("");
+
   const [cover, setCover] = useState<File | null>();
   const endpoint = "/manage/library/" + lib.id;
-  async function load() {
-    lock(true);
-    notify("");
-    confirm("");
-    setCover(undefined);
-    try {
-      const res = await fetch(endpoint);
-      if (!res.ok) throw new Error();
-      set(await res.json());
-    } catch {
-      notify("无法读取媒体库设置。");
-    } finally {
-      lock(false);
+  useEffect(() => {
+    async function load() {
+      lock(true);
+      notify("");
+
+      setCover(undefined);
+      try {
+        const res = await fetch(endpoint);
+        if (!res.ok) throw new Error();
+        const data: Settings = await res.json();
+        set(data);
+        setRoots(data.roots);
+      } catch {
+        notify("无法读取媒体库设置。");
+      } finally {
+        lock(false);
+      }
     }
-  }
+    void load();
+  }, [endpoint]);
   async function save(action: string, extra: Record<string, unknown>) {
     if (!settings) return;
     lock(true);
@@ -70,16 +78,9 @@ export function LibrarySettings({ lib, item }: { lib: Library; item?: CatalogIte
   }
   return (
     <>
-      <Button variant="default" disabled={busy} onClick={load}>
-        管理本库
-      </Button>
-      {!settings && error && <span role="alert">{error}</span>}
-      <Drawer
-        opened={!!settings}
-        onClose={() => set(undefined)}
-        position="right"
-        title={"管理媒体库 · " + lib.name}
-      >
+      <section className="inlineTools">
+        <h3>管理媒体库 · {lib.name}</h3>
+        {!settings && <p>{error || "正在读取…"}</p>}
         {settings && (
           <fieldset disabled={busy}>
             {error && <p role="alert">{error}</p>}
@@ -108,84 +109,81 @@ export function LibrarySettings({ lib, item }: { lib: Library; item?: CatalogIte
                 e.preventDefault();
                 const form = new FormData(e.currentTarget);
                 void save("edit", {
-                  name: form.get("name"),
+                  name: form.get("library-title"),
                   language: form.get("language"),
                   kind: form.get("kind"),
-                  roots: String(form.get("roots"))
-                    .split("\n")
-                    .map((v) => v.trim())
-                    .filter(Boolean),
+                  roots,
                 });
               }}
             >
-              <TextInput label="库名称" required name="name" defaultValue={settings.name} />
-              <NativeSelect
-                mt="sm"
-                label="媒体类型"
-                name="kind"
-                data={[
-                  { value: "movie", label: "电影" },
-                  { value: "series", label: "电视剧" },
-                  { value: "anime", label: "番剧" },
-                  { value: "documentary", label: "纪录片" },
-                ]}
-                defaultValue={settings.kind}
-              />
-              <TextInput
-                mt="sm"
-                label="资料语言"
-                name="language"
-                required
-                defaultValue={settings.language}
-              />
-              <Textarea
-                mt="sm"
-                required
-                label="媒体目录，每行一个绝对路径"
-                name="roots"
-                autosize
-                minRows={2}
-                defaultValue={settings.roots.join("\n")}
-              />
-              <FileInput
-                mt="sm"
-                label="自定义封面"
-                description="JPEG 或 PNG，最大 900 KiB"
-                accept="image/jpeg,image/png"
-                value={cover ?? null}
-                onChange={setCover}
-                placeholder={cover === null ? "将使用默认封面" : "选择图片"}
-              />
-              {(settings.hasCover || cover) && (
-                <Button variant="subtle" onClick={() => setCover(null)}>
-                  恢复默认封面
-                </Button>
-              )}
+              <div className="shelfFields">
+                <TextInput
+                  label="库名称"
+                  required
+                  autoComplete="off"
+                  name="library-title"
+                  defaultValue={settings.name}
+                />
+                <Select
+                  label="媒体类型"
+                  name="kind"
+                  data={[
+                    { value: "movie", label: "电影" },
+                    { value: "series", label: "电视剧" },
+                    { value: "anime", label: "番剧" },
+                    { value: "documentary", label: "纪录片" },
+                  ]}
+                  defaultValue={settings.kind}
+                />
+                <Select
+                  data={languageOptions(settings.language)}
+
+                  label="元数据语言"
+                  name="language"
+                  required
+                  defaultValue={settings.language}
+                />
+              </div>
+              <div className="shelfSources">
+                <div>
+                  <DirectoryPicker value={roots} onChange={setRoots} />
+                </div>
+                <div>
+                  <FileInput
+                    label="自定义封面"
+                    description="JPEG 或 PNG，最大 900 KiB"
+                    accept="image/jpeg,image/png"
+                    value={cover ?? null}
+                    onChange={setCover}
+                    placeholder={cover === null ? "将使用默认封面" : "选择图片"}
+                  />
+                  {(settings.hasCover || cover) && (
+                    <Button variant="subtle" onClick={() => setCover(null)}>
+                      恢复默认封面
+                    </Button>
+                  )}
+                </div>
+              </div>
               <p>
                 请在扫描结束后保存。更换类型或语言会重新采集未锁定的资料。移除目录不会删除源文件。
               </p>
-              <Button type="submit">保存媒体库设置</Button>
+              <Group justify="space-between" className="shelfActions">
+                <Button type="submit">保存媒体库设置</Button>
+                <Button
+                  type="button"
+                  className="removeLibrary"
+                  color="red"
+                  variant="subtle"
+                  title="仅移除本库配置，保留磁盘文件"
+                  onClick={() => save("remove", { confirm: settings.name })}
+                >
+                  移除媒体库
+                </Button>
+              </Group>
             </form>
-            <details className="inventory">
-              <summary>移除媒体库</summary>
-              <p>将停止扫描并移除本库配置。保留磁盘文件，重新建库不会自动关联旧记录。</p>
-              <TextInput
-                label={"输入库名「" + lib.name + "」确认"}
-                value={confirmName}
-                onChange={(e) => confirm(e.currentTarget.value)}
-              />
-              <Button
-                mt="sm"
-                color="red"
-                disabled={confirmName !== lib.name}
-                onClick={() => save("remove", { confirm: confirmName })}
-              >
-                确认移除配置
-              </Button>
-            </details>
           </fieldset>
         )}
-      </Drawer>
+      </section>
     </>
   );
 }

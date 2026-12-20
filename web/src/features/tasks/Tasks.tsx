@@ -2,7 +2,7 @@ import { BackgroundJobs } from "./BackgroundJobs";
 import { mergeSnapshot, updateSelection } from "./snapshots";
 import { Link } from "@tanstack/react-router";
 import { useCallback, useEffect, useState } from "react";
-import { Button, Group, NativeSelect, Checkbox } from "@mantine/core";
+import { Button, Group, Select, Checkbox } from "@mantine/core";
 import { api } from "../../api/client";
 import type { Task } from "../../gen/mymedia/v1/system_pb";
 import { labels } from "./taskLabels";
@@ -73,11 +73,11 @@ export function Tasks({
       {!id && <BackgroundJobs />}
       <div className="heading">
         <h1>扫描任务</h1>
-        <NativeSelect
+        <Select
           aria-label="任务状态"
           value={status}
           data={Object.entries(labels).map(([value, label]) => ({ value, label }))}
-          onChange={(e) => onStatusChange(e.currentTarget.value)}
+          onChange={(next) => onStatusChange(next ?? "")}
         />
       </div>
       {offline && <p className="warn">无法获取最新状态，正在重连。请检查配置及数据库连接。</p>}

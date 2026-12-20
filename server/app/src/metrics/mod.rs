@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 use tokio::sync::{Mutex, Semaphore, SemaphorePermit};
 
 pub(crate) mod events;
+mod library;
 pub(crate) mod report;
 #[cfg(test)]
 mod tests;
@@ -26,9 +27,22 @@ pub static WAIT: AtomicU64 = AtomicU64::new(0);
 pub static CHECKOUTS: AtomicU64 = AtomicU64::new(0);
 pub static CLAIMS: AtomicU64 = AtomicU64::new(0);
 pub static QUEUE_MS: AtomicU64 = AtomicU64::new(0);
-pub fn instrument(e: InstrumentationEvent<'_>) {
-    if matches!(e, InstrumentationEvent::StartQuery { .. }) {
-        SQL.fetch_add(1, Relaxed);
+static SLOW_SQL: AtomicU64 = AtomicU64::new(0);
+pub fn instrument() -> impl FnMut(InstrumentationEvent<'_>) + Send + 'static {
+    let mut started = None;
+    move |e| match e {
+        InstrumentationEvent::StartQuery { .. } => {
+            SQL.fetch_add(1, Relaxed);
+            started = Some(Instant::now());
+        }
+        InstrumentationEvent::FinishQuery { .. }
+            if started
+                .take()
+                .is_some_and(|at| at.elapsed().as_micros() > 15_000) =>
+        {
+            SLOW_SQL.fetch_add(1, Relaxed);
+        }
+        _ => {}
     }
 }
 
@@ -39,6 +53,7 @@ pub async fn render() -> String {
         ("rpc_headers_microseconds", &RPC_US),
         ("playback_bytes", &MEDIA_BYTES),
         ("sql_queries", &SQL),
+        ("sql_over_15ms", &SLOW_SQL),
         ("search_rebuilds", &crate::search::COMPLETED),
         ("indexed_searches", &crate::search::QUERIES),
         ("file_probes", &PROBES),
@@ -298,19 +313,50 @@ pub async fn check_images() -> std::io::Result<()> {
 }
 
 pub(crate) async fn summary(c: &mut db::Conn) -> db::Result<Value> {
-    let data =
-        diesel_async::RunQueryDsl::get_result::<Data>(sql_query(include_str!("summary.sql")), c)
-            .await
-            .map_err(db::offline)?;
-    let mut report: Value = serde_json::from_str(&data.data).map_err(db::offline)?;
-    let resident = resident_bytes().await;
-    let (cpu, peak) = usage();
-    report["runtime"] = json!({"started":STARTED.to_rfc3339(),"uptime":(chrono::Utc::now()-*STARTED).num_seconds(),"cpuSeconds":cpu,"peakBytes":peak,"children":CHILDREN.load(Relaxed),
- "cacheBytes":crate::cache::SIZE.load(Relaxed),"activeScans":ACTIVE.load(Relaxed),
- "version":env!("CARGO_PKG_VERSION"),"schema":db::CURRENT});
-    report["runtime"]["residentBytes"] = json!(resident);
-    report["runtime"]["mediaBytes"] = json!(MEDIA_BYTES.load(Relaxed));
-    report["runtime"]["disk"] = report::storage().await;
+    let mut report = c
+        .build_transaction()
+        .read_only()
+        .repeatable_read()
+        .run::<_, diesel::result::Error, _>(async |c| {
+            let data = diesel_async::RunQueryDsl::get_result::<Data>(
+                sql_query(include_str!("summary.sql")),
+                c,
+            )
+            .await?;
+            Ok(async {
+                let mut report: Value = serde_json::from_str(&data.data).map_err(db::offline)?;
+                if let Some(rows) = report["libraries"].as_array_mut() {
+                    for row in rows {
+                        library::fill(c, row).await?;
+                    }
+                }
+                Ok::<_, connectrpc::ConnectError>(report)
+            }
+            .await)
+        })
+        .await
+        .map_err(db::offline)??;
+    report["runtime"] = runtime().await;
     report["release"] = crate::updates::report();
     Ok(report)
+}
+
+// The overview polls process and volume counters without aggregating the catalog.
+pub(crate) async fn runtime() -> Value {
+    let resident = resident_bytes().await;
+    let (cpu, peak) = usage();
+    json!({
+        "started": STARTED.to_rfc3339(),
+        "uptime": (chrono::Utc::now() - *STARTED).num_seconds(),
+        "cpuSeconds": cpu,
+        "peakBytes": peak,
+        "children": CHILDREN.load(Relaxed),
+        "cacheBytes": crate::cache::SIZE.load(Relaxed),
+        "activeScans": ACTIVE.load(Relaxed),
+        "version": env!("CARGO_PKG_VERSION"),
+        "schema": db::CURRENT,
+        "residentBytes": resident,
+        "mediaBytes": MEDIA_BYTES.load(Relaxed),
+        "disk": report::storage().await,
+    })
 }

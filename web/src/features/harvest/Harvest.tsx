@@ -6,7 +6,7 @@ import {
   Checkbox,
   Drawer,
   Group,
-  NativeSelect,
+  Select,
   Stack,
   Textarea,
   TextInput,
@@ -227,11 +227,11 @@ function Desk({ lib, selection, done }: Props) {
   );
   const corrections = (
     <Group align="end">
-      <NativeSelect
+      <Select
         label="指定来源"
         data={providers.slice(1)}
         value={provider}
-        onChange={(e) => setProvider(e.target.value)}
+        onChange={(next) => setProvider(next ?? "")}
       />
       <TextInput label="外部 ID" value={external} onChange={(e) => setExternal(e.target.value)} />
       <Button
@@ -290,16 +290,16 @@ function Desk({ lib, selection, done }: Props) {
       {tab === "新增采集" ? (
         <>
           <Group grow align="end">
-            <NativeSelect
+            <Select
               label="默认类型"
               value={kind}
               data={Object.entries(kinds).map(([value, label]) => ({ value, label }))}
-              onChange={(e) => setKind(e.target.value as Kind)}
+              onChange={(next) => setKind((next ?? "") as Kind)}
             />
-            <NativeSelect
+            <Select
               label="影视来源"
               value={source}
-              onChange={(e) => setSource(e.target.value)}
+              onChange={(next) => setSource(next ?? "")}
               data={[{ value: "", label: "全部来源" }, ...providers.slice(1)]}
             />
             <TextInput
@@ -339,10 +339,10 @@ function Desk({ lib, selection, done }: Props) {
             )}
           </Group>
           <Group align="end">
-            <NativeSelect
+            <Select
               label="从当前媒体库筛选"
               value={missing}
-              onChange={(e) => setMissing(e.target.value)}
+              onChange={(next) => setMissing(next ?? "")}
               data={[
                 { value: "", label: "所有可用文件" },
                 { value: "unmatched", label: "未匹配" },
@@ -618,27 +618,27 @@ function Desk({ lib, selection, done }: Props) {
                 setOffset(0);
               }}
             />
-            <NativeSelect
+            <Select
               aria-label="任务状态"
               value={status}
               data={[
                 { label: "全部状态", value: "" },
                 ...Object.entries(states).map(([value, label]) => ({ value, label })),
               ]}
-              onChange={(e) => {
-                setStatus(e.target.value);
+              onChange={(next) => {
+                setStatus(next ?? "");
                 setOffset(0);
               }}
             />
-            <NativeSelect
+            <Select
               aria-label="作品类型"
               value={type}
               data={[
                 { label: "全部类型", value: "" },
                 ...Object.entries(kinds).map(([value, label]) => ({ value, label })),
               ]}
-              onChange={(e) => {
-                setType(e.target.value);
+              onChange={(next) => {
+                setType(next ?? "");
                 setOffset(0);
               }}
             />

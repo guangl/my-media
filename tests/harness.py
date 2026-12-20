@@ -122,3 +122,13 @@ def collect_coverage(page, name):
         Path(directory, name + ".json").write_text(json.dumps(runs))
 
     return save
+
+
+def choose(control, value=None, *, index=None):
+    """Select an option in the visible Mantine popup, including portalled menus."""
+    control.click()
+    options = control.page.locator('[role="listbox"]:visible .choice')
+    if index is not None:
+        options.nth(index).click()
+    else:
+        control.page.locator(f'[role="listbox"]:visible .choice[data-value={json.dumps(value, ensure_ascii=False)}]').click()

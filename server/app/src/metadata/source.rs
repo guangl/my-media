@@ -64,6 +64,10 @@ fn tmdb_image(value: &Value) -> String {
         .unwrap_or_default()
 }
 
+pub(super) async fn cover_bytes(url: &str) -> Option<Vec<u8>> {
+    fetch_bytes(HTTP.get(url)).await.ok()
+}
+
 async fn fetch(request: RequestBuilder) -> Result<Value> {
     serde_json::from_slice(&fetch_bytes(request).await?).map_err(|_| fail())
 }
@@ -176,10 +180,18 @@ impl Source {
         c
     }
 
-    pub(super) async fn lookup(&self, title: &str, year: &str) -> Result<Vec<Candidate>> {
-        let Some(mut cache) = Cache::open(&[
-            &self.name, &self.base, &self.key, &self.lang, &self.kind, title, year,
-        ])
+    pub(super) async fn lookup(
+        &self,
+        pool: &db::Db,
+        title: &str,
+        year: &str,
+    ) -> Result<Vec<Candidate>> {
+        let Some(mut cache) = Cache::open(
+            pool,
+            &[
+                &self.name, &self.base, &self.key, &self.lang, &self.kind, title, year,
+            ],
+        )
         .await
         else {
             return self.candidates(title, year).await;
@@ -281,7 +293,13 @@ impl Source {
         if !c.external_id.is_empty() && c.external_id != id {
             return Err(fail());
         }
-        let mut fields = json!({"title":c.title,"original":c.original,"date":first(&v,&["release_date","first_air_date","date","premiered"]),"summary":c.summary,"poster":c.poster,"genres":names(&v["genres"]),"status":v["status"],"ended":first(&v,&["last_air_date","ended"]),"mediaType":self.kind});
+        let poster = match self.name.as_str() {
+            "tmdb" => c.poster.replacen("/t/p/w500/", "/t/p/original/", 1),
+            "bangumi" => first(&v["images"], &["large", "common", "medium"]),
+            "tvmaze" => first(&v["image"], &["original", "medium"]),
+            _ => c.poster,
+        };
+        let mut fields = json!({"title":c.title,"original":c.original,"date":first(&v,&["release_date","first_air_date","date","premiered"]),"summary":c.summary,"poster":poster,"genres":names(&v["genres"]),"status":v["status"],"ended":first(&v,&["last_air_date","ended"]),"mediaType":self.kind});
         match self.name.as_str() {
             "tmdb" => {
                 collector::tmdb_work(&v, &mut fields, &self.lang, self.kind == "movie");

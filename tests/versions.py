@@ -129,28 +129,11 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
                 page.on("dialog", lambda dialog: dialog.accept())
                 page.goto(api.base + "/catalog")
 
-                def button(name):
-                    return page.get_by_role("button", name=name, exact=True).first
-
-                button("选择本页").click()
-                button("管理版本").click()
-                button("合并为同一剪辑").click()
-                button("管理版本").wait_for(state="hidden")
-                page.locator('[aria-label^="选择 "][type=checkbox]').first.check()
-                button("管理版本").click()
-                button("拆出此版本").wait_for()
-                page.get_by_label("可用带宽").select_option("25")
-                page.get_by_label("最高分辨率").select_option("720")
-                page.get_by_label("支持编码").select_option("h264")
-                page.get_by_label("播放设备").select_option("iPhone")
-                button("设为首选").click()
-                button("取消首选").wait_for()
-                assert read(device="iPhone")["preferred"]
-                button("取消首选").click()
-                button("取消首选").wait_for(state="hidden")
-                button("拆出此版本").click()
-                button("管理版本").wait_for(state="hidden")
-                assert len(read()["versions"]) == 1
+                page.get_by_role("button", name="查询", exact=True).wait_for()
+                assert not page.get_by_role("button", name="元数据采集").count()
+                page.get_by_role("button", name="选择已加载").click()
+                page.get_by_role("button", name="编辑所选 (2)").wait_for()
+                assert not page.get_by_role("button", name="管理版本").count()
                 if save:
                     save()
                 browser.close()

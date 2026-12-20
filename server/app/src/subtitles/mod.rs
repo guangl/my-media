@@ -37,8 +37,22 @@ pub(crate) struct Request {
     review: bool,
     items: Vec<Item>,
 }
-pub(crate) async fn queue(c: &mut db::Conn, lib: &str, request: Request) -> Result<Value> {
+fn valid_scope(lib: &str, work: &str, season: &str) -> bool {
+    (work.is_empty() && season.is_empty())
+        || (work.starts_with(&format!("{lib}/"))
+            && work.len() <= 128
+            && season.len() <= 5
+            && season.bytes().all(|n| n.is_ascii_digit()))
+}
+pub(crate) async fn queue(
+    c: &mut db::Conn,
+    lib: &str,
+    request: Request,
+    work: &str,
+    season: &str,
+) -> Result<Value> {
     if !uuid(lib)
+        || !valid_scope(lib, work, season)
         || request.all != request.items.is_empty()
         || request.items.len() > 100
         || request
@@ -53,6 +67,8 @@ pub(crate) async fn queue(c: &mut db::Conn, lib: &str, request: Request) -> Resu
         .bind::<Text, _>(json!(request.items).to_string())
         .bind::<Bool, _>(request.all)
         .bind::<Bool, _>(request.review)
+        .bind::<Text, _>(work)
+        .bind::<Text, _>(season)
         .execute(c)
         .await
         .map_err(offline)?;
@@ -71,16 +87,23 @@ fn setting(key: &str) -> Option<String> {
     env::var(key).ok().filter(|s| !s.trim().is_empty())
 }
 
-pub(crate) async fn list(c: &mut db::Conn, lib: &str, item: Option<&str>) -> Result<Value> {
-    if !uuid(lib) || item.is_some_and(|id| !uuid(id)) {
+pub(crate) async fn list(
+    c: &mut db::Conn,
+    lib: &str,
+    item: Option<&str>,
+    work: &str,
+    season: &str,
+) -> Result<Value> {
+    if !uuid(lib) || !valid_scope(lib, work, season) || item.is_some_and(|id| !uuid(id)) {
         return Err(invalid("无效媒体库"));
     }
     let row=sql_query("SELECT coalesce(json_agg(r),'[]')::text data FROM (
         SELECT f.id,f.revision::text revision,f.path,j.review,j.status,j.stage,j.detail,j.attempt,j.updated,
         f.fingerprint<>j.version AS stale FROM mymedia.subtitle_job j JOIN mymedia.catalog f ON j.item_id=f.id
         WHERE f.library_id=$1::uuid AND NOT f.removed AND ($2='' OR f.id=nullif($2,'')::uuid)
+        AND ($3='' OR EXISTS(SELECT FROM mymedia.catalog_card x WHERE x.id=f.id AND x.identity=$3 AND ($4='' OR x.season=$4)))
         ORDER BY (j.status='running') DESC,j.updated DESC LIMIT 100) r")
-        .bind::<Text,_>(lib).bind::<Text,_>(item.unwrap_or_default()).get_result::<Data>(c).await.map_err(offline)?;
+        .bind::<Text,_>(lib).bind::<Text,_>(item.unwrap_or_default()).bind::<Text,_>(work).bind::<Text,_>(season).get_result::<Data>(c).await.map_err(offline)?;
     let jobs: Value = serde_json::from_str(&row.data).map_err(offline)?;
     Ok(json!({"jobs":jobs,
         "inbox":setting("MYMEDIA_SUBTITLE_INBOX").is_some(),

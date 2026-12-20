@@ -12,7 +12,7 @@ from urllib.error import HTTPError
 from urllib.request import ProxyHandler, Request, build_opener, urlopen
 
 import psycopg
-from harness import collect_coverage, server, url, wait_for
+from harness import choose, collect_coverage, server, url, wait_for
 
 with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
     if (
@@ -386,13 +386,17 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
                 page.goto(api.base + f"/catalog?library={group}&item={target_id}")
                 page.get_by_role("dialog").get_by_text(str(first_clip),exact=True).wait_for()
                 page.goto(api.base + "/catalog")
-                page.get_by_label("当前媒体库").select_option(group)
-                page.get_by_role("button", name="文件查重").click()
+                choose(page.get_by_role("combobox", name="当前媒体库"), group)
+                page.get_by_role("button", name="文件", exact=True).click()
+                boxes=page.locator("[data-item-id] input[type=checkbox]")
+                boxes.nth(0).check()
+                boxes.nth(1).check()
+                page.get_by_role("button", name="轨道与版本对比").click()
                 page.get_by_text("三段指纹相似", exact=False).wait_for()
                 page.get_by_label(str(second_clip), exact=True).check()
                 page.get_by_label(str(first_clip), exact=True).check()
                 page.get_by_text("在两个版本之间保留音轨或字幕").click()
-                page.get_by_label("要保留的轨道").select_option("1")
+                choose(page.get_by_role("combobox", name="要保留的轨道"), "1")
                 page.get_by_text("预览提取轨道").click()
                 page.get_by_role("button", name="预览文件清单").click()
                 page.get_by_role("button", name="执行提取轨道").wait_for()

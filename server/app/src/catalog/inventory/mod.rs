@@ -7,6 +7,7 @@ use diesel_async::RunQueryDsl;
 use serde::Deserialize;
 use serde_json::Value;
 
+pub(crate) mod rollup;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Correction {
@@ -55,10 +56,16 @@ pub(crate) async fn read(c: &mut db::Conn, library: &str) -> db::Result<Value> {
     if !shelf::uuid(library) {
         return Err(db::invalid("请选择媒体库"));
     }
-    let row = sql_query(include_str!("report.sql"))
-        .bind::<Text, _>(library)
-        .get_result::<Data>(c)
+    c.build_transaction()
+        .read_only()
+        .repeatable_read()
+        .run::<_, diesel::result::Error, _>(async |c| {
+            Ok(async {
+                let files = rollup::files(c, library).await?;
+                Ok(rollup::compute(c, library, &files, true).await?.1)
+            }
+            .await)
+        })
         .await
-        .map_err(db::offline)?;
-    serde_json::from_str(&row.data).map_err(db::offline)
+        .map_err(db::offline)?
 }

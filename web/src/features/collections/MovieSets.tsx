@@ -1,4 +1,4 @@
-import { Button, Card, Drawer, Group, NativeSelect, Stack, Text, TextInput } from "@mantine/core";
+import { Button, Card, Drawer, Group, Select, Stack, Text, TextInput } from "@mantine/core";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { api } from "../../api/client";
@@ -248,7 +248,7 @@ export function MovieSets({ library, selection }: { library: string; selection: 
                                           : "待确认"}
                                   </Text>
                                   {version && f.versions.length > 1 && (
-                                    <NativeSelect
+                                    <Select
                                       aria-label={f.title + " 播放版本"}
                                       value={version.id}
                                       data={f.versions.map((v) => ({
@@ -256,8 +256,8 @@ export function MovieSets({ library, selection }: { library: string; selection: 
                                         label: v.path,
                                         disabled: !v.playable,
                                       }))}
-                                      onChange={(e) =>
-                                        choose({ ...choices, [f.key]: e.currentTarget.value })
+                                      onChange={(next) =>
+                                        choose({ ...choices, [f.key]: next ?? "" })
                                       }
                                     />
                                   )}

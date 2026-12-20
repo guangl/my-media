@@ -88,6 +88,9 @@ impl SystemService for System {
                 context
                     .header("x-mymedia-buffer-seconds")
                     .and_then(|s| s.to_str().ok()?.parse().ok()),
+                context
+                    .header("x-mymedia-media-bps")
+                    .and_then(|s| s.to_str().ok()?.parse().ok()),
             );
         }
         Response::ok(viewing::handle(self.ready().await?, r).await?)

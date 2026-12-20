@@ -82,8 +82,8 @@ pub async fn save(mut c: db::Conn, r: UpdateSettingsRequest) -> Result<()> {
     trim(r.cache_gib as i32).await
 }
 // Exercise a single short-lived key. Never enumerate or purge the shared instance.
-pub async fn redis_probe() -> &'static str {
-    let Some(url) = env::var("MYMEDIA_REDIS_URL").ok().filter(|x| !x.is_empty()) else {
+pub async fn redis_probe(url: Option<String>) -> &'static str {
+    let Some(url) = url else {
         return "未启用";
     };
     let probe = async {

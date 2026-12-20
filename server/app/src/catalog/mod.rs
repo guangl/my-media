@@ -9,6 +9,7 @@ use diesel_async::AsyncConnection;
 use diesel_async::RunQueryDsl;
 use serde_json::{Value, json};
 
+mod cards;
 pub mod changes;
 pub(crate) mod collections;
 pub(crate) mod inventory;
@@ -82,6 +83,8 @@ fn criteria(r: &CatalogRequest) -> Result<String> {
     for field in &r.criteria {
         let v = field.value.trim();
         let valid = match field.key.as_str() {
+            "workKey" => v.starts_with(&format!("{}/", r.library_id)) && !r.library_id.is_empty(),
+            "season" => v.parse::<u16>().is_ok(),
             "year" => v.len() == 4 && v.bytes().all(|b| b.is_ascii_digit()),
             "decade" => v.len() == 4 && v.ends_with('0') && v.bytes().all(|b| b.is_ascii_digit()),
             "ratingSource" => matches!(v, "bangumi" | "tmdb" | "imdb"),
@@ -154,8 +157,14 @@ pub async fn list(
     } else if r.library_id.is_empty() {
         return Err(invalid("请选择媒体库"));
     }
+    let series_view = r.search_group == "series"
+        && !r.library_id.is_empty()
+        && r.sort.is_empty()
+        && r.contents_id.is_empty()
+        && r.exact_series.is_empty();
     let work_wall = r.search_group == "work" && query.is_empty() && r.sort == "added_desc";
-    if !r.search_group.is_empty()
+    if !series_view
+        && !r.search_group.is_empty()
         && ((!work_wall && (query.is_empty() || !r.sort.is_empty()))
             || !r.exact_series.is_empty()
             || !r.contents_id.is_empty()
@@ -180,7 +189,7 @@ pub async fn list(
     let candidates = if by_ids {
         Some(r.item_ids.iter().map(|v| v.to_ascii_lowercase()).collect())
     } else if r.exact_series.is_empty()
-        && (r.after.is_empty() || ranked_after.is_some() || !r.sort.is_empty())
+        && (series_view || r.after.is_empty() || ranked_after.is_some() || !r.sort.is_empty())
     {
         search.candidates(pool, &r.library_id, r.query.trim()).await
     } else {
@@ -200,6 +209,28 @@ pub async fn list(
         candidates.is_none() && !r.query.trim().is_empty() && r.exact_series.is_empty();
     let ranked = candidates.is_some() && r.sort.is_empty();
     let mut c = db::connection(pool).await?;
+    if series_view && query.is_empty() && r.filter.is_empty() && rules == "{}" {
+        return cards::list(&mut c, &r.library_id, &r.after).await;
+    }
+    if series_view {
+        let row = sql_query(order::series_sql())
+            .bind::<Text, _>(&r.library_id)
+            .bind::<Text, _>(&r.after)
+            .bind::<Text, _>(query)
+            .bind::<Text, _>(&r.filter)
+            .bind::<Text, _>(&r.exact_series)
+            .bind::<Text, _>(&r.sort)
+            .bind::<Nullable<Array<Text>>, _>(candidates)
+            .bind::<Text, _>(&r.search_group)
+            .bind::<Text, _>(crate::search::folded_query(query))
+            .bind::<Text, _>(rules)
+            .get_result::<Item>(&mut c)
+            .await
+            .map_err(offline)?;
+        let mut response: CatalogResponse = serde_json::from_str(&row.data).map_err(offline)?;
+        response.literal_search = literal_search;
+        return Ok(response);
+    }
     let stats_sql = if r.all_libraries || by_ids {
         "SELECT $1::text AS provider,0 AS total,0 AS pending"
     } else if r.skip_stats {
@@ -422,4 +453,21 @@ pub async fn change(pool: &db::Db, r: ChangeItemsRequest) -> Result<ChangeItemsR
         affected: n as u32,
         ..Default::default()
     })
+}
+
+/// Prioritize an already queued first import. Never schedule a refresh on a read.
+pub(crate) async fn prioritize(c: &mut db::Conn, lib: &str, key: &str) -> Result<usize> {
+    if !crate::shelf::uuid(lib) || !key.starts_with(&format!("{lib}/")) || key.len() > 128 {
+        return Err(invalid("作品无效"));
+    }
+    sql_query(r"WITH pending AS (
+        SELECT id FROM mymedia.catalog c WHERE library_id=$1::uuid AND NOT removed
+        AND provider='auto' AND external_id='' AND refreshed_at IS NULL AND refresh_at<=now()
+        AND refresh_hold IS NULL AND refresh_failures=0 AND refresh_priority=0 AND claim IS NULL AND problem=''
+        AND missing_since IS NULL AND NOT held
+        AND coalesce(library_id::text||'/tmdb-'||substring(path from '(?i)\[tmdbid=([0-9]+)\]'),
+            mymedia.work_key(library_id,series,year,id))=$2
+        ORDER BY season,episode,id LIMIT 50 FOR UPDATE SKIP LOCKED)
+        UPDATE mymedia.catalog SET refresh_at=now()-interval '1 day' WHERE id IN (SELECT id FROM pending)")
+    .bind::<Text,_>(lib).bind::<Text,_>(key).execute(c).await.map_err(offline)
 }

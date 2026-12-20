@@ -3,7 +3,7 @@ import {
   Checkbox,
   Drawer,
   Group,
-  NativeSelect,
+  Select,
   Stack,
   Text,
   TextInput,
@@ -165,18 +165,8 @@ export function Segments({ id }: { id: string }) {
               }}
             >
               <Group align="end">
-                <NativeSelect
-                  name="opening"
-                  label="片头模式"
-                  data={modes}
-                  defaultValue={data.opening}
-                />
-                <NativeSelect
-                  name="ending"
-                  label="片尾模式"
-                  data={modes}
-                  defaultValue={data.ending}
-                />
+                <Select name="opening" label="片头模式" data={modes} defaultValue={data.opening} />
+                <Select name="ending" label="片尾模式" data={modes} defaultValue={data.ending} />
                 <Button disabled={busy} type="submit">
                   保存作品设置
                 </Button>
@@ -260,11 +250,11 @@ export function Segments({ id }: { id: string }) {
                 })}
               </>
             )}
-            <NativeSelect
+            <Select
               label="编辑片段"
               data={Object.entries(names).map(([value, label]) => ({ value, label }))}
               value={kind}
-              onChange={(e) => select(e.currentTarget.value)}
+              onChange={(next) => select(next ?? "")}
             />
             {mark?.locked ? (
               <Button variant="default" disabled={busy} onClick={() => save("unlock", { kind })}>

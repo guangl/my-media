@@ -9,7 +9,7 @@ use diesel_async::{AsyncConnection, RunQueryDsl};
 use serde_json::{Value, json};
 use std::collections::HashSet;
 
-fn patch(record: &Value, season: &str, episode: &str) -> Value {
+pub(super) fn patch(record: &Value, season: &str, episode: &str) -> Value {
     let f = &record["fields"];
     let mut out = json!({});
     for (key, source) in [

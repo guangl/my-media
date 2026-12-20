@@ -1,4 +1,4 @@
-import { NativeSelect } from "@mantine/core";
+import { Select } from "@mantine/core";
 import { useState } from "react";
 import type { Snapshot } from "./model";
 
@@ -89,10 +89,10 @@ export function SnapshotView({ record }: { record: Snapshot }) {
           <img width="84" alt="作品封面" referrerPolicy="no-referrer" src={cover} />
         )}
         <div className="job">
-          <NativeSelect
+          <Select
             label="查看语言"
             value={lang}
-            onChange={(e) => setLang(e.target.value)}
+            onChange={(next) => setLang(next ?? "")}
             data={[
               { label: "首选资料", value: "" },
               ...Object.keys(record.localized_metadata).map((value) => ({ value, label: value })),

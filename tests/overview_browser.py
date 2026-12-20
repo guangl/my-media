@@ -13,7 +13,7 @@ from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 import psycopg
-from harness import collect_coverage, server, url, wait_for
+from harness import choose, collect_coverage, server, url, wait_for
 from playwright.sync_api import sync_playwright
 
 
@@ -129,8 +129,8 @@ def logs(page, db):
 
     ids = write(4000)
     toggle.click()
-    page.get_by_label("日志类别").select_option("scan")
-    page.get_by_label("日志级别").select_option("error")
+    choose(page.get_by_role("combobox", name="日志类别"), "scan")
+    choose(page.get_by_role("combobox", name="日志级别"), "error")
     page.get_by_label("按事件或编号搜索").fill("Fixture")
     region.wait_for()
     assert region.locator("p").count() == 100

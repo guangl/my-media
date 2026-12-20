@@ -530,7 +530,7 @@ fn fields(kind: MediaKind, id: u32, data: &Value, language: &str) -> Fields {
                     .map(|id| id.to_string())
             ),
         ),
-        ("cover_url", json!(image(&data["poster_path"], "w500"))),
+        ("cover_url", json!(image(&data["poster_path"], "original"))),
         (
             "backdrop_url",
             json!(

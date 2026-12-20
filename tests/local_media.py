@@ -310,9 +310,9 @@ with (
                     page.set_default_timeout(8000)
                     save = collect_coverage(page, "local_media")
                     page.goto(api.base + "/setup")
-                    kinds = page.get_by_label("媒体类型", exact=True)
-                    kinds.wait_for()
-                    assert kinds.locator("option").all_text_contents() == [
+                    kinds = page.get_by_role("combobox", name="媒体类型", exact=True)
+                    kinds.click()
+                    assert page.locator('[role="listbox"]:visible .choice').all_text_contents() == [
                         "电影", "电视剧", "番剧", "纪录片"
                     ]
                     page.goto(api.base + "/catalog?library=" + lib)

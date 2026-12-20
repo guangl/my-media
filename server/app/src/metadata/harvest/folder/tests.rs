@@ -1,3 +1,5 @@
+use super::super::private_code;
+use std::path::Path;
 // Adapted for MyMedia from guangl/collect-metadata 4552833 (Apache-2.0).
 use super::{DirectoryName, classify_paths, preview_folder};
 use crate::metadata::harvest::providers::media::MediaKind;
@@ -141,4 +143,17 @@ fn keeps_the_title_in_bracketed_animated_movie_releases() {
         assert_eq!(item.kind, MediaKind::Movie);
         assert_eq!(item.source_files.len(), files);
     }
+}
+
+#[test]
+fn sends_only_the_private_identifier() {
+    assert_eq!(
+        private_code(Path::new("/videos/XYZ-432/snos-489-CD1.mp4")).as_deref(),
+        Some("SNOS-489")
+    );
+    assert_eq!(
+        private_code(Path::new("/videos/XYZ-432/part.mkv")).as_deref(),
+        Some("XYZ-432")
+    );
+    assert_eq!(private_code(Path::new("/videos/Title-2025.mp4")), None);
 }

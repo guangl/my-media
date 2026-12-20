@@ -1,4 +1,3 @@
-import { Settings } from "./Settings";
 import { Button } from "@mantine/core";
 import { describe } from "../overview/status";
 import { Link } from "@tanstack/react-router";
@@ -39,10 +38,7 @@ export function Setup() {
       ) : !data ? (
         <p>正在检查服务…</p>
       ) : data.initialized ? (
-        <>
-          <Settings data={data} refresh={() => void state.refetch()} />
-          <Libraries data={data} />
-        </>
+        <Libraries />
       ) : (
         <Connection managed={data.managedConnection} refresh={() => void state.refetch()} />
       )}

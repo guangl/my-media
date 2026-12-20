@@ -41,6 +41,9 @@ impl<'a> Order<'a> {
                 "CASE WHEN fields->>'date' ~ '^[0-9]{4}(-[0-9]{2}-[0-9]{2})?$' THEN fields->>'date' WHEN year ~ '^[0-9]{4}$' THEN year END"
             }
             "added" => "added_at",
+            "episode" => {
+                "ARRAY[CASE WHEN season ~ '^[0-9]{1,5}$' THEN season::int END,CASE WHEN episode ~ '^[0-9]{1,5}$' THEN episode::int END]"
+            }
             "updated" => "changed_at",
             "rating" => {
                 "CASE WHEN selected_score ~ '^[0-9]{1,2}([.][0-9]{1,16})?$' THEN (selected_score)::float8 END"
@@ -98,6 +101,12 @@ impl<'a> Order<'a> {
           WHERE $2='' OR ordinal>(SELECT ordinal FROM ordered WHERE id=nullif($2,'')::uuid)
           ORDER BY ordinal LIMIT 51)"
         );
+        // The ordered IDs and projected rows must share the filtered episode set.
+        let projection = if field == "episode" {
+            projection.replace("results AS NOT MATERIALIZED", "results AS MATERIALIZED")
+        } else {
+            projection.to_owned()
+        };
         let sql = projection.replace("/* custom order */", &ranked)
             + " JOIN selected USING(id) ORDER BY selected.ordinal";
         Ok(Self {
@@ -107,4 +116,11 @@ impl<'a> Order<'a> {
             custom: true,
         })
     }
+}
+
+pub(super) fn series_sql() -> String {
+    let (filtered, _) = PAGE
+        .split_once("/* filtered end */")
+        .expect("catalog filters");
+    format!("{filtered} {}", include_str!("series.sql"))
 }

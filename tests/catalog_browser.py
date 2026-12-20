@@ -3,7 +3,7 @@
 import os
 from pathlib import Path
 
-from harness import collect_coverage
+from harness import choose, collect_coverage
 from playwright.sync_api import sync_playwright
 
 
@@ -14,9 +14,10 @@ def check_table(api, db, count):
         page.set_default_timeout(8000)
         save = collect_coverage(page, f"catalog-{count}")
         page.goto(api.base + "/catalog")
+        page.get_by_role("button", name="文件", exact=True).click()
         page.get_by_text(f"库内文件 · {count}").wait_for()
         page.get_by_role("button", name="列表显示").click()
-        region = page.get_by_role("region", name="本页媒体")
+        region = page.get_by_role("region", name="媒体文件")
         rows = region.locator("[data-item-id]")
         rows.first.wait_for()
         region.scroll_into_view_if_needed()
@@ -26,7 +27,7 @@ def check_table(api, db, count):
           let peak = 0;
           let last = await tick();
           for(let i=0; i<120; ++i) {
-            el.scrollTop = (el.scrollHeight-el.clientHeight) * Math.abs(i-60)/60;
+            el.scrollTop = (el.scrollHeight-el.clientHeight-500) * Math.abs(i-60)/60;
             const now = await tick();
             times.push(now-last);
             last = now;
@@ -42,18 +43,21 @@ def check_table(api, db, count):
         region.locator('[title="episode-1"]').wait_for()
         rows.first.get_by_role("checkbox").check()
         selected = {rows.first.get_attribute("data-item-id")}
-        page.get_by_role("button", name="下一页", exact=True).click()
-        region.locator('[title="episode-51"]').wait_for()
-        rows.first.get_by_role("checkbox").check()
-        selected.add(rows.first.get_attribute("data-item-id"))
+        region.evaluate("el => el.scrollTop=el.scrollHeight")
+        next_row = rows.filter(has=page.locator('[title="episode-51"]'))
+        page.wait_for_function("document.querySelector('.mediaList').scrollHeight>10000")
+        region.evaluate("el => el.scrollTop=50*128")
+        next_row.get_by_role("checkbox").check()
+        selected.add(next_row.get_attribute("data-item-id"))
+        region.evaluate("el => el.scrollTop=0")
         assert len(selected) == 2
-        page.get_by_label("排序方式").select_option("path_desc")
+        choose(page.get_by_role("combobox", name="排序方式"), "path_desc")
         region.locator('[title="episode-' + str(count - 1) + '"]').wait_for()
         edit = page.get_by_role("button", name="编辑所选 (2)")
         edit.wait_for()
         if dest := os.getenv("MYMEDIA_SCREENSHOT_DIR"):
             page.screenshot(path=Path(dest) / f"rows-{count}.png")
-        page.get_by_label("排序方式").select_option("")
+        choose(page.get_by_role("combobox", name="排序方式"), "")
         region.locator('[title="episode-1"]').wait_for()
         assert rows.first.get_by_role("checkbox").is_checked()
         edit.click()
@@ -69,17 +73,15 @@ def check_table(api, db, count):
         else:
             page.keyboard.press("Escape")
             page.get_by_role("button", name="清空选择").click()
-            page.get_by_role("button", name="选择本页").click()
-            page.get_by_role("button", name="编辑所选 (50)").wait_for()
-            page.get_by_role("button", name="下一页", exact=True).click()
-            region.locator('[title="episode-51"]').wait_for()
-            page.get_by_role("button", name="选择本页").click()
+            page.get_by_role("button", name="选择已加载").click()
             page.get_by_role("button", name="编辑所选 (100)").wait_for()
-            page.get_by_role("button", name="下一页", exact=True).click()
-            region.locator('[title="episode-101"]').wait_for()
-            rows.first.get_by_role("checkbox").click()
+            region.evaluate("el => el.scrollTop=el.scrollHeight")
+            page.wait_for_function("document.querySelector('.mediaList').scrollHeight>15000")
+            region.evaluate("el => el.scrollTop=100*128")
+            extra = rows.filter(has=page.locator('[title="episode-101"]'))
+            extra.get_by_role("checkbox").click()
             page.get_by_text("一次最多选择 100 项", exact=False).wait_for()
-            assert not rows.first.get_by_role("checkbox").is_checked()
+            assert not extra.get_by_role("checkbox").is_checked()
         if save:
             save()
         browser.close()

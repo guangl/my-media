@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { Button, Drawer, Group, Checkbox, Badge, NativeSelect } from "@mantine/core";
+import { Button, Drawer, Group, Checkbox, Badge, Select } from "@mantine/core";
 import { useQuery } from "@tanstack/react-query";
 
 import { FileActions } from "./FileActions";
@@ -93,11 +93,11 @@ export function Duplicates({ lib, done }: { lib: Library; done: () => void }) {
           open(true);
         }}
       >
-        文件查重
+        轨道与版本对比
       </Button>
       <Drawer
         position="right"
-        title="文件查重"
+        title="轨道与版本对比"
         closeOnEscape={!nested}
         trapFocus={!nested}
         size="xl"
@@ -108,39 +108,13 @@ export function Duplicates({ lib, done }: { lib: Library; done: () => void }) {
         }}
       >
         <div className="inventory">
-          <p>
-            按最近一次扫描的文件版本核对。全片读取会占用磁盘带宽，关闭面板后将在当前文件完成时暂停。不会自动删除。
-          </p>
+          <p>本库候选文件按最近扫描结果分组。系统不会自动删除文件。</p>
           <p>轨道按编码、语言和标题比较，不能确认内容是否相同。删除前请核对外挂文件与不同剪辑。</p>
           {(query.isError || error) && <p role="alert">{error || "无法读取查重结果"}</p>}
           {data && (
             <>
               <Group justify="space-between">
-                <b>
-                  待校验 {data.pending} 个 · 候选 {data.total} 组
-                </b>
-                {busy ? (
-                  <Button
-                    onClick={() => {
-                      stop.current = true;
-                    }}
-                  >
-                    暂停校验
-                  </Button>
-                ) : (
-                  <Group>
-                    <Button
-                      variant="light"
-                      disabled={!data.samples}
-                      onClick={() => void next({ sample: true })}
-                    >
-                      比对音视频指纹（{data.samples}）
-                    </Button>
-                    <Button disabled={!data.pending} onClick={() => void next()}>
-                      校验完整文件
-                    </Button>
-                  </Group>
-                )}
+                <b>候选 {data.total} 组</b>
               </Group>
               <p>
                 指纹仅抽查时长至少 30
@@ -165,11 +139,11 @@ export function Duplicates({ lib, done }: { lib: Library; done: () => void }) {
               {checked.length === 2 && to && (
                 <details>
                   <summary>在两个版本之间保留音轨或字幕</summary>
-                  <NativeSelect
+                  <Select
                     label="提取来源"
                     value={from.id}
-                    onChange={(e) => {
-                      setSource(e.currentTarget.value);
+                    onChange={(next) => {
+                      setSource(next ?? "");
                       setStream("0");
                     }}
                     data={checked.map((f) => ({ value: f.id, label: f.path }))}
@@ -177,10 +151,10 @@ export function Duplicates({ lib, done }: { lib: Library; done: () => void }) {
                   <p>外挂关联到 {to.path}</p>
                   {from.info?.tracks?.length ? (
                     <>
-                      <NativeSelect
+                      <Select
                         label="要保留的轨道"
                         value={stream}
-                        onChange={(e) => setStream(e.currentTarget.value)}
+                        onChange={(next) => setStream(next ?? "")}
                         data={from.info.tracks.map((t, i) => ({
                           value: String(i),
                           label:

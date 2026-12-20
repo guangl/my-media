@@ -12,6 +12,7 @@ use tokio::{
     sync::{Mutex, Semaphore},
 };
 
+const HD: &str = "1440";
 const MAX_BYTES: u64 = 16 * 1024 * 1024;
 const PREFIX: &str = "/images/posters/";
 static LOCKS: [Mutex<()>; 64] = [const { Mutex::const_new(()) }; 64];
@@ -23,17 +24,24 @@ fn original(digest: &str) -> PathBuf {
 }
 
 fn key(digest: &str, size: &str) -> String {
+    if size == HD {
+        return format!("{digest}-1440-q90-v1.webp");
+    }
     format!("{digest}-{size}-q82-v1.webp")
 }
 
 fn parse(name: &str) -> Option<(&str, &str)> {
     let (digest, suffix) = name.split_once('-')?;
-    let size = suffix.strip_suffix("-q82-v1.webp")?;
+    let size = if suffix == "1440-q90-v1.webp" {
+        HD
+    } else {
+        suffix.strip_suffix("-q82-v1.webp").filter(|v| *v != HD)?
+    };
     (digest.len() == 64
         && digest
             .bytes()
             .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
-        && matches!(size, "240" | "480" | "960"))
+        && matches!(size, "240" | "480" | "960" | HD))
     .then_some((digest, size))
 }
 
@@ -63,7 +71,7 @@ pub async fn backdrop(video: &str, root: &str, claim: &str) -> Option<String> {
 }
 
 pub async fn import(video: &str, root: &str, claim: &str) -> Option<String> {
-    artwork(video, root, claim, &["poster.jpg", "poster.png"], "480").await
+    artwork(video, root, claim, &["poster.jpg", "poster.png"], HD).await
 }
 
 pub async fn logo(video: &str, root: &str, claim: &str) -> Option<String> {
@@ -133,13 +141,40 @@ async fn ingest(path: &FilePath, claim: &str, size: &str) -> Option<String> {
     store(bytes, claim, size).await
 }
 
+pub(crate) async fn import_cover(bytes: Vec<u8>, claim: &str) -> Option<String> {
+    store(bytes, claim, HD).await
+}
+
+async fn dimensions(digest: &str) -> Option<imagesize::ImageSize> {
+    let input = original(digest);
+    tokio::task::spawn_blocking(move || imagesize::size(input).ok())
+        .await
+        .ok()?
+}
+
+pub(crate) async fn cover_size(url: &str) -> (usize, usize) {
+    let Some((digest, _)) = url.strip_prefix(PREFIX).and_then(parse) else {
+        return (0, 0);
+    };
+    dimensions(digest)
+        .await
+        .map_or((0, 0), |d| (d.width, d.height))
+}
+
+pub(crate) async fn cover_width(url: &str) -> usize {
+    let (w, h) = cover_size(url).await;
+    w.min(h)
+}
+
 pub(crate) async fn import_bytes(bytes: Vec<u8>, claim: &str) -> Option<String> {
     store(bytes, claim, "480").await
 }
 
 async fn store(bytes: Vec<u8>, claim: &str, size: &str) -> Option<String> {
     if bytes.len() > MAX_BYTES as usize
-        || !(bytes.starts_with(b"\xff\xd8\xff") || bytes.starts_with(b"\x89PNG\r\n\x1a\n"))
+        || !(bytes.starts_with(b"\xff\xd8\xff")
+            || (bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP"))
+            || bytes.starts_with(b"\x89PNG\r\n\x1a\n"))
     {
         return None;
     }
@@ -187,12 +222,20 @@ async fn render(digest: &str, size: &str) -> Option<Vec<u8>> {
     let _ = fs::remove_file(&temp).await;
     let source = input.to_str()?;
     let target = temp.to_str()?;
+    let quality = if size == HD { "90" } else { "82" };
+    // Preserve native detail without upscaling small originals.
+    let width = if size == HD {
+        dimensions(digest).await?.width.min(1440).to_string()
+    } else {
+        size.to_owned()
+    };
+    let size = width.as_str();
     let ok = metrics::tool(
         "vips",
         &[
             "thumbnail",
             source,
-            &format!("{target}[Q=82]"),
+            &format!("{target}[Q={quality}]"),
             size,
             "--height",
             "2880",
@@ -202,7 +245,7 @@ async fn render(digest: &str, size: &str) -> Option<Vec<u8>> {
         || metrics::tool(
             "cwebp",
             &[
-                "-quiet", "-q", "82", "-resize", size, "0", source, "-o", target,
+                "-quiet", "-q", quality, "-resize", size, "0", source, "-o", target,
             ],
         )
         .await
@@ -224,7 +267,7 @@ async fn render(digest: &str, size: &str) -> Option<Vec<u8>> {
                 "-vf",
                 &format!("scale={size}:-2"),
                 "-quality",
-                "82",
+                quality,
                 "-threads",
                 "1",
                 target,
@@ -293,7 +336,7 @@ mod tests {
     #[test]
     fn only_known_variants_are_public() {
         let id = "a".repeat(64);
-        for width in ["240", "480", "960"] {
+        for width in ["240", "480", "960", "1440"] {
             assert_eq!(parse(&key(&id, width)), Some((id.as_str(), width)));
         }
         for bad in [

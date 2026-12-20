@@ -81,6 +81,8 @@ Rust 服务从 [main.rs](server/app/src/main.rs) 启动。每个业务模块以�
 | 资料来源、候选查询与后台刷新 | [metadata](server/app/src/metadata) 下的 `provider.rs`、`source.rs`、`refresh/` |
 | 内置元数据采集 | [候选匹配、语言回退与分集核验](server/app/src/metadata/source/collector)、[来源请求](server/app/src/metadata/source.rs)、[刷新与字段锁](server/app/src/metadata/refresh)、[入库回归](tests/m2.py) |
 | 采集批次与历史 | [采集、翻译、纠错和导出](server/app/src/metadata/harvest)、[管理接口](server/app/src/http/harvest.rs)、[Web 工作台](web/src/features/harvest)、[数据库升级](server/migrations/0006_harvest.sql)、[使用说明](docs/服务端管理.md#采集批次与历史)、[联调测试](tests/harvest.py) |
+| 作品海报 | [原图与派生图](server/app/src/poster.rs)、[分辨率选择](server/app/src/metadata/refresh/thumbnail.rs)、[封套测试](server/app/src/metadata/harvest/tests.rs) |
+| 作品列表 | [分组与分页](server/app/src/catalog/cards.rs)、[缺集计算](server/app/src/catalog/inventory/rollup.rs)、[媒体库统计](server/app/src/metrics/library.rs)、[目录读取表与索引](server/migrations/0007_catalog_read.sql) |
 | 媒体库、集表和缺集核对 | [库管理](server/app/src/library/manage.rs)、[分集来源](server/app/src/metadata/source/guide.rs)、[核对与修正](server/app/src/catalog/inventory)、[字幕发现](server/app/src/scanner/captions.rs) |
 | 关联作品与缺集 | [Bangumi 关联](server/app/src/metadata/source/relations.rs)、[跨库核对](server/app/src/catalog/inventory/report.sql)、[观看顺序](server/app/src/catalog/watch_order/order.sql)、[映射测试](tests/versions.py) |
 | 版本比对 | [指纹取样](server/app/src/files/comparison.rs)、[轨道提取](server/app/src/files/extraction.rs)、[保留建议](web/src/features/catalog/duplicateQuality.ts)、[建议测试](web/src/features/catalog/duplicateQuality.test.ts)、[管理页](web/src/features/catalog/Duplicates.tsx)、[结构升级](server/migrations/0004_review.sql) |
@@ -88,6 +90,7 @@ Rust 服务从 [main.rs](server/app/src/main.rs) 启动。每个业务模块以�
 | Web 渲染与断流 | [Profiler 环境](web/profile.mjs)、[浏览器验收](tests/profile_browser.py)、[万条片库对照](tests/catalog_load.py)、[日志与会话](tests/overview_browser.py) |
 | 发布核验 | [版本与更新日志](deploy/release-metadata.py)、[标签测试](tests/release_metadata.py)、[容器验收](tests/release.py) |
 | 文件操作与查重 | [文件系统要求与中断处理](docs/M7进展.md)、[混合负载](tests/playback_load.py)、[局域网驱动](tests/playback_lan.py)及[文件保护测试](tests/test_playback_lan.py)、[验收报告](tests/playback_report.py)及[判定测试](tests/test_playback_report.py)、[操作计划、校验与执行](server/app/src/files)、[查重](server/app/src/files/duplicates.rs)、[深检](server/app/src/files/deep.rs)、[HTTP 接口](server/app/src/http/files.rs)、[硬链接测试](server/app/src/files/tests.rs)、[中断恢复测试](tests/file_actions.py)、[操作结果核对](web/src/features/catalog/fileOutcome.ts)和[对应测试](web/src/features/catalog/fileOutcome.test.ts) |
+| 媒体库与设置 | [表单校验](web/src/validation.ts)、[只读目录浏览](server/app/src/library/paths.rs)、[目录选择器](web/src/features/setup/DirectoryPicker.tsx)、[元数据语言](web/src/features/setup/languages.ts)、[设置页](web/src/features/settings/SettingsPage.tsx)、[设置路由](web/src/routes/settings.tsx)、[浏览器回归](tests/browser.py) |
 | 后台任务与监控 | [限额与记录](server/app/src/jobs/background)、[任务页](web/src/features/tasks/BackgroundJobs.tsx)、[仪表盘](deploy/monitoring/dashboard.json)、[隔离验收](tests/monitoring.py) |
 | 角色与配音 | [接口](server/app/src/http/characters.rs)、[资料匹配](server/app/src/metadata/characters)、[Bangumi](server/app/src/metadata/source/characters.rs)、[角色档案](apple/Sources/MyMediaKit/Shelf/CharacterDirectory.swift) |
 | 播放扩展 | [MPLS](server/app/src/scanner/discs/playlist.rs)、[UDF 布局](server/app/src/scanner/discs/layout.rs)、[外挂音轨](server/app/src/playback/external_audio.rs)、[Apple 选轨](apple/Sources/MyMediaKit/Playback/ExternalAudio.swift)、[原生字幕](apple/Sources/MyMediaKit/Playback/NativeCaptions.swift)、[字幕任务](apple/Sources/MyMediaKit/Playback/CaptionJobs.swift)、[任务测试](apple/Tests/MyMediaKitTests/CaptionJobTests.swift) |
@@ -109,6 +112,7 @@ Rust 服务从 [main.rs](server/app/src/main.rs) 启动。每个业务模块以�
 | 电影合集 | [来源](server/app/src/metadata/source/collection.rs)、[归组与排序](server/app/src/catalog/collections)、[Apple 合集](apple/Sources/MyMediaKit/MovieSets)、[验证记录](docs/M4合集.md)、[管理页](web/src/features/collections)、[集成测试](tests/movie_sets.py) |
 | 删除空间 | [共享区间估算](server/app/src/files/space.rs)、[估算与限速测试](server/app/src/files/tests.rs) |
 | 全片深检 | [按库共享带宽](server/app/src/files/bandwidth.rs)、[结构升级](server/migrations/0005_review_limits.sql)、[周期计划](server/app/src/files/periodic.rs)、[解码与音画检查](server/app/src/files/deep.rs)、[管理页](web/src/features/catalog/DeepChecks.tsx)、[位置显示测试](web/src/features/catalog/DeepChecks.test.ts)、[集成测试](tests/file_actions.py) |
+| 作品与分集 | [作品聚合](server/app/src/catalog/series.sql)、[作品浏览](web/src/features/catalog/Works.tsx)、[旧链接跳转](web/src/routes/options.tsx)、[分页与选择验收](tests/catalog_works.py) |
 | 管理概览 | [管理接口](server/app/src/http/manage.rs)、[统计](server/app/src/metrics/summary.sql)、[运行日志](server/app/src/metrics/events.rs)、[版本检查](server/app/src/updates)、[版本与兼容性提示](web/src/features/overview/Release.tsx)、[会话](server/app/src/playback/live.rs)、[数据库 v1](server/migrations/0001_initial.sql) |
 | 离线片库 | [增量查询](server/app/src/catalog/changes.rs)、[SwiftData 缓存](apple/Sources/MyMediaKit/Library/LibraryMirror.swift)、[离线浏览](apple/Sources/MyMediaKit/Library/CachedLibrary.swift)、[图片回收](apple/Sources/MyMediaKit/Library/MirrorImage.swift) |
 | 首页、收藏与播放列表 | [服务端](server/app/src/shelf)、[Apple 界面与离线队列](apple/Sources/MyMediaKit/Shelf)、[海报和追番联测](tests/posters.py)、[Mac 图片与智能列表](apple/Tests/MyMediaKitTests/PosterRefreshTests.swift) |
@@ -152,9 +156,9 @@ MYMEDIA_MEDIA_ROOT="$(cd deploy/media && pwd -P)" cargo run --locked --manifest-
 ```
 
 1. 打开 http://127.0.0.1:8787/setup ，填写 PostgreSQL 连接信息。测试连接只读取版本信息。选择“初始化专用库”后才执行迁移并保存配置。已有配置由服务端管理。
-2. 选择媒体类型、名称和语言，填写服务端看到的绝对路径，例如页面所示媒体根目录下的 movies 子目录。每行一个路径，禁止越界、符号链接及同库嵌套目录。
+2. 填写媒体库标题，选择媒体类型和元数据语言。点击“选择目录”浏览服务端挂载，勾选 1 至 32 个可读目录。禁止越界、符号链接及同库嵌套目录。
 3. 选择“创建并扫描”。在 /tasks 查看任务，点击库名进入详情。勾选多条任务可以批量暂停、继续、取消或重试。操作中有一项不符合条件时整批回滚。任务页展示最近 100 条。
-4. 展开“系统设置与服务连接”，可修改服务器名称、缓存上限、扫描并发数。TMDB、Bangumi、Sublarr、ANI-RSS 和 qBittorrent 可以分别保存或测试连接，暂时不配置也能扫描。仅在服务地址和用户名都不变时，留空才会复用已保存的密钥。
+4. 进入“设置”可选择跟随系统、浅色或深色，并修改服务器名称和缓存上限。并发数由服务端根据可用 CPU 自动设置。可查看 PostgreSQL 的配置位置和测试连接。Redis、TMDB、Bangumi 和 qBittorrent 在保存前会测试连接，暂时不配置也能扫描。仅在服务地址和用户名都不变时，留空才会复用已保存的密钥。
 5. 在 Mac 上用 Xcode 27.2，执行 `cd apple && DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer xcrun swift run MyMedia`。iPhone 工程位于 [apple/Phone](apple/Phone)，需在 Xcode 中选定开发团队并完成签名。客户端会记住输入的服务地址并订阅最近扫描状态。Mac 和 iPhone 均可填写域名或 IP，例如 `https://media.example.com`、`http://nas.local:8787` 或 `192.168.1.10:8787`。省略协议时使用 HTTP，非标准端口需显式填写。反向代理可保留路径前缀，如 `https://media.example.com/mymedia`。为支持用户指定的 HTTP 域名，两端打包时放宽了应用级 ATS 限制。HTTP 明文传输仅建议用于可信网络，HTTPS 请使用系统信任的证书。服务端默认无认证，请勿直接暴露到公网。
 
 ## 播放与续播
@@ -171,8 +175,8 @@ MYMEDIA_MEDIA_ROOT="$(cd deploy/media && pwd -P)" cargo run --locked --manifest-
 
 ## 自动入库与纠错
 
-1. 在“媒体库”展开“系统设置与服务连接”保存凭据。TMDB 需要读取令牌。创建媒体库时选择语言和采集来源。默认“仅本地识别”不请求在线来源。
-2. 在“概览”点击媒体库封面，或打开 /catalog。展开“来源、实时监听与扫描规则”，预览纳入与排除结果后再保存。规则按库生效，每行一项。最小时长和大小默认不限。
+1. 在“设置”的“外部服务”可保存 TMDB API Key 或读取令牌。Web 新建视频库自动按字段补全资料。片名、年份可能发送给 TMDB、Bangumi 或 TVmaze。公开资料可免凭据查询，电影未配置 TMDB 时保留本地识别。
+2. 在“概览”点击媒体库封面，或打开 /catalog。展开“实时监听与扫描规则”，预览纳入与排除结果后再保存。规则按库生效，每行一项。最小时长和大小默认不限。
 3. 在网格和列表间切换，按片名、文件路径、来源 ID 或状态筛选。点击条目可搜索候选、填写来源 ID、调整季集编号或编辑资料。勾选多个文件后用“编辑所选”统一纠正。单条可重刮本集、本季或整部，手改字段自动锁定。
 4. 在“待核实缺失”中核对挂载和排除规则，恢复文件后重新扫描。确认缺失只隐藏记录，源视频始终保留。
 

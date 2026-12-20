@@ -1,8 +1,128 @@
 use super::Job;
-use crate::{db, metrics};
+use crate::{db, metadata::source::cover_bytes, metrics, poster};
+use reqwest::Url;
+use std::{
+    collections::HashMap,
+    sync::LazyLock,
+    time::{Duration, Instant},
+};
+use tokio::sync::Mutex;
+
+struct Entry {
+    cached: Instant,
+    image: Option<(usize, String)>,
+}
+type Covers = Mutex<HashMap<String, Entry>>;
+// Serialize identical requests across episode workers, including failed downloads.
+static COVERS: LazyLock<[Covers; 16]> =
+    LazyLock::new(|| std::array::from_fn(|_| Mutex::new(HashMap::new())));
+
+pub(super) fn original_url(address: &str) -> Option<String> {
+    let mut url = Url::parse(address).ok()?;
+    if url.scheme() != "https"
+        || url.port().is_some()
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.query().is_some()
+        || url.fragment().is_some()
+    {
+        return None;
+    }
+    let path = url.path();
+    let original = match url.host_str()? {
+        "image.tmdb.org" => format!(
+            "/t/p/original/{}",
+            path.strip_prefix("/t/p/")?.split_once('/')?.1
+        ),
+        "lain.bgm.tv" => format!(
+            "/pic/cover/l/{}",
+            path.split_once("/pic/cover/")?.1.split_once('/')?.1
+        ),
+        "static.tvmaze.com" if path.starts_with("/uploads/images/") => {
+            path.replace("/medium_portrait/", "/original_untouched/")
+        }
+        _ => return None,
+    };
+    url.set_path(&original);
+    Some(url.to_string())
+}
+
+async fn remote(url: &str, claim: &str) -> Option<(usize, String)> {
+    let key = blake3::hash(url.as_bytes()).as_bytes()[0] as usize % COVERS.len();
+    let mut cache = COVERS[key].lock().await;
+    if let Some(entry) = cache.get(url)
+        && entry.cached.elapsed()
+            < Duration::from_secs(if entry.image.is_some() { 21600 } else { 300 })
+    {
+        return entry.image.clone();
+    }
+    let image = async {
+        let bytes = cover_bytes(url).await?;
+        let d = imagesize::blob_size(&bytes).ok()?;
+        let image = poster::import_cover(bytes, claim).await?;
+        Some((d.width.min(d.height), image))
+    }
+    .await;
+    if cache.len() >= 64 {
+        cache.clear();
+    }
+    cache.insert(
+        url.to_owned(),
+        Entry {
+            cached: Instant::now(),
+            image: image.clone(),
+        },
+    );
+    image
+}
+
+pub(super) async fn best(job: &Job, mut local: String, mut covers: Vec<String>) -> String {
+    if job.root.ends_with("/.private-video") || job.provider == "av" {
+        return job.fields["poster"]
+            .as_str()
+            .filter(|s| poster::is_poster(s))
+            .map_or(local, str::to_owned);
+    }
+    if job.locked.iter().any(|key| key == "poster") {
+        return job.thumbnail.clone();
+    }
+    let mut width = poster::cover_width(&local).await;
+    if job.thumbnail != local && job.thumbnail.ends_with("-1440-q90-v1.webp") {
+        let previous = poster::cover_width(&job.thumbnail).await;
+        if previous > width {
+            width = previous;
+            local = job.thumbnail.clone();
+        }
+    }
+    if width >= 1440 {
+        return local;
+    }
+    if let Some(current) = job.fields["poster"].as_str() {
+        covers.push(current.to_owned());
+    }
+    let mut tried = Vec::new();
+    for url in covers.iter().filter_map(|s| original_url(s)) {
+        if tried.contains(&url) {
+            continue;
+        }
+        if let Some((remote_width, image)) = remote(&url, &job.claim).await
+            && remote_width > width
+        {
+            width = remote_width;
+            local = image;
+            if width >= 1440 {
+                break;
+            }
+        }
+        tried.push(url);
+    }
+    local
+}
 
 pub(super) async fn frame(job: &Job) -> String {
-    if let Some(url) = crate::poster::import(&job.path, &job.root, &job.claim).await {
+    if !job.root.ends_with("/.private-video")
+        && let Some(url) = crate::poster::import(&job.path, &job.root, &job.claim).await
+    {
         return url;
     }
     if job.thumbnail.starts_with("/images/catalog/v2-")

@@ -1,3 +1,4 @@
+import { Stethoscope } from "lucide-react";
 import { useState } from "react";
 import { Button, Group } from "@mantine/core";
 import { compatibility, releaseOptions } from "./Release";
@@ -67,7 +68,10 @@ export function DiagnosticReport() {
   }
   return (
     <details className="inventory">
-      <summary>连接与目录诊断</summary>
+      <summary>
+        <Stethoscope size={20} aria-hidden />
+        连接与目录诊断
+      </summary>
       <p>
         检查浏览器连接、数据库、媒体目录权限及已配置的第三方接口。报告包含目录路径与最近 100
         条原始日志，分享前请检查内容。

@@ -1,8 +1,8 @@
 import { SlidersHorizontal } from "lucide-react";
-import { Button, Checkbox, Group, NativeSelect, Stack, Textarea, TextInput } from "@mantine/core";
+import { Button, Checkbox, Group, Stack, Textarea, TextInput } from "@mantine/core";
 import { useState } from "react";
 import { api } from "../../api/client";
-import { localOnly, providers } from "./options";
+import { localOnly } from "./options";
 import type { ScanRulesRequest, ScanRulesResponse } from "../../gen/mymedia/v1/system_pb";
 import { errorText } from "./errorText";
 
@@ -41,18 +41,12 @@ export function Rules({
       <details>
         <summary>
           <SlidersHorizontal size={18} aria-hidden />
-          来源、实时监听与扫描规则
+          实时监听与扫描规则
         </summary>
         <fieldset disabled={busy}>
           <Stack mt="lg">
             {!localOnly(kind) && (
               <div className="pair">
-                <NativeSelect
-                  label="默认采集来源"
-                  value={r.provider}
-                  data={providers}
-                  onChange={(e) => set({ ...r, provider: e.target.value })}
-                />
                 <TextInput
                   type="number"
                   min={0}

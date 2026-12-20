@@ -22,6 +22,10 @@ fn error(e: connectrpc::ConnectError) -> (StatusCode, String) {
 #[derive(Deserialize)]
 struct Filter {
     item: Option<String>,
+    #[serde(default)]
+    work: String,
+    #[serde(default)]
+    season: String,
 }
 
 async fn list(
@@ -33,6 +37,8 @@ async fn list(
         &mut system.conn().await.map_err(error)?,
         &id,
         filter.item.as_deref(),
+        &filter.work,
+        &filter.season,
     )
     .await
     .map(Json)
@@ -41,10 +47,17 @@ async fn list(
 async fn queue(
     State(system): State<Arc<System>>,
     Path(id): Path<String>,
+    Query(filter): Query<Filter>,
     Json(r): Json<subtitles::Request>,
 ) -> Response {
-    subtitles::queue(&mut system.conn().await.map_err(error)?, &id, r)
-        .await
-        .map(Json)
-        .map_err(error)
+    subtitles::queue(
+        &mut system.conn().await.map_err(error)?,
+        &id,
+        r,
+        &filter.work,
+        &filter.season,
+    )
+    .await
+    .map(Json)
+    .map_err(error)
 }

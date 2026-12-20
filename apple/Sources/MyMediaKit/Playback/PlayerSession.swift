@@ -149,6 +149,12 @@ struct SessionControls {
   var rate: Double?
   var tracks = [String: SessionTrack]()
 
+  @MainActor mutating func chooseRate(_ value: Double, for model: PlayerModel) {
+    rate = value
+    model.trackPreferences?.rememberRate(value)
+    model.setRate(value)
+  }
+
   @MainActor func apply(to model: PlayerModel) {
     if let rate { model.setRate(rate) }
     guard let info = model.info else { return }

@@ -208,6 +208,8 @@ async fn rejects_expired_playback_tokens_without_reviving_them() {
             transfer: Arc::default(),
             client: "test".into(),
             buffer: None,
+            source_bitrate: 0.,
+            media_bitrate: None,
             last,
         },
     );

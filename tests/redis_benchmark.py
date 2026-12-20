@@ -244,6 +244,26 @@ with psycopg.connect(url, autocommit=True) as db, tempfile.TemporaryDirectory() 
               FROM generate_series(1,1000) i
             """, (libs[0], str(areas[0])))
             db.execute("ANALYZE mymedia.catalog")
+            target = urlsplit(address)
+            settings = dict(provider="redis", endpoint=f"redis://127.0.0.1:{target.port}/0")
+            secret = target.password or ""
+            result = api("Services", dict(settings, action="verify_save", secret=secret))
+            assert "读写正常" in result["result"]
+            assert not secret or secret not in json.dumps(result)
+            api("Services", dict(settings, action="verify_save", endpoint="redis://127.0.0.1:1"), 400)
+            api("Services", dict(settings, action="verify_save", endpoint="redis://user:password@localhost"), 400)
+        with server(root, 1, MYMEDIA_FIXTURE_PORT=str(http.server_port), MYMEDIA_REDIS_URL="") as api:
+            assert "读写正常" in api("Services", {"action":"redis"})["result"]
+            req = dict(libraryId=libs[0], provider="tmdb", title="Saved")
+            before = Source.requests
+            for _ in range(2):
+                assert api("Candidates", req)["matches"][0]["title"] == "Saved"
+            assert Source.requests == before + 1
+            api("Services", dict(settings, action="remove"))
+            assert "未启用" in api("Services", {"action":"redis"})["result"]
+            api("Candidates", req)
+            assert Source.requests == before + 2
+            print("Redis settings, persistence, cache hits, failure preservation and removal OK")
         pages = [dict(libraryId=libs[0], skipStats=True)] * 1000
         titles = [dict(libraryId=libs[0], provider="tmdb", title=f"Test{i%20}") for i in range(1000)]
         for enabled in [False, True]:

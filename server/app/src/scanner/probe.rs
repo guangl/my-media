@@ -3,24 +3,36 @@ use crate::{files::bandwidth::Input, metrics};
 use serde_json::Value;
 use std::io::Read;
 use std::path::Path;
+use std::sync::LazyLock;
 use std::time::Duration;
 
 pub(super) const TRANSIENT: &str = "探测失败或超时";
-static PROBES: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+pub(super) static LANES: LazyLock<usize> = LazyLock::new(|| {
+    std::thread::available_parallelism()
+        .map_or(1, usize::from)
+        .div_ceil(2)
+        .clamp(1, 4)
+});
+static PROBES: LazyLock<tokio::sync::Semaphore> =
+    LazyLock::new(|| tokio::sync::Semaphore::new(*LANES));
 pub(super) async fn probe(f: &File, music: bool) -> (String, String, f64, Value) {
-    let first = attempt(f, music).await;
+    let quick = f.path.to_ascii_lowercase().ends_with(".mp4");
+    let first = attempt(f, music, quick).await;
+    if quick && !first.0.is_empty() {
+        return attempt(f, music, false).await;
+    }
     if first.0 != TRANSIENT {
         return first;
     }
     tokio::time::sleep(Duration::from_millis(500)).await;
-    attempt(f, music).await
+    attempt(f, music, false).await
 }
 
-async fn attempt(f: &File, music: bool) -> (String, String, f64, Value) {
+async fn attempt(f: &File, music: bool, quick: bool) -> (String, String, f64, Value) {
     if f.bytes == 0 {
         return ("空文件".into(), String::new(), 0., serde_json::json!({}));
     }
-    let Some(out) = inspect(&f.path).await else {
+    let Some(out) = inspect_with_budget(&f.path, quick).await else {
         let reason = if discs::image(&f.path) {
             "无法识别原盘主视频，请使用 ISO 9660 或 UDF 镜像或原盘目录"
         } else {
@@ -70,19 +82,8 @@ async fn attempt(f: &File, music: bool) -> (String, String, f64, Value) {
     } else {
         ""
     };
-    if issue.is_empty() && !music && container.contains("matroska") {
-        let origin = v["format"]["start_time"]
-            .as_str()
-            .and_then(|s| s.parse::<f64>().ok())
-            .filter(|v| v.is_finite())
-            .unwrap_or_default();
-        let path = f.path.clone();
-        let version = f.version.clone();
-        let _ = tokio::task::spawn_blocking(move || {
-            crate::playback::matroska::lookup(&path, &version, duration, origin)
-        })
-        .await;
-    }
+    // Playback builds missing cluster indexes on demand. Rebuilding them
+    // here can require thousands of disk seeks per episode on a NAS.
     let mut info = format!(
         "{container} · {} / {} · {duration:.1} 秒",
         codec("video"),
@@ -159,6 +160,10 @@ pub(crate) fn limit_network_input(cmd: &mut tokio::process::Command) {
 }
 
 pub(crate) async fn inspect(path: &str) -> Option<std::process::Output> {
+    inspect_with_budget(path, false).await
+}
+
+async fn inspect_with_budget(path: &str, quick: bool) -> Option<std::process::Output> {
     let _permit = PROBES.acquire().await.unwrap();
     let _child = metrics::background_child(false).await;
     metrics::PROBES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -174,6 +179,17 @@ pub(crate) async fn inspect(path: &str) -> Option<std::process::Output> {
     let mut cmd = tokio::process::Command::new("ffprobe");
     if path.starts_with("http://127.0.0.1:") {
         limit_network_input(&mut cmd);
+    }
+    if quick {
+        // MP4 has a sample table. Avoid reading seconds of payload for FPS estimation.
+        cmd.args([
+            "-probesize",
+            "131072",
+            "-analyzeduration",
+            "100000",
+            "-fpsprobesize",
+            "0",
+        ]);
     }
     cmd.args([
         "-v",
@@ -232,7 +248,7 @@ fn has_plus(frame: &Value) -> bool {
 // an inconclusive sample leaves PQ intact rather than claiming static HDR.
 async fn dynamic_frames(path: &str) -> bool {
     let _permit = PROBES.acquire().await.unwrap();
-    let _child = metrics::Counter::enter(&metrics::CHILDREN);
+    let _child = metrics::background_child(false).await;
     let mut cmd = tokio::process::Command::new("ffprobe");
     let source;
     let input = if discs::image(path) {

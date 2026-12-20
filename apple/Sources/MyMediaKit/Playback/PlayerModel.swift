@@ -29,6 +29,7 @@ final class PlayerModel {
   var paused = true
   var buffer = 0.0
   var throughput = 0.0
+  var mediaBitrate = 0.0
   var latency = 0.0
   var discAngle: UInt32 = 0
   var audio = "auto"
@@ -248,8 +249,8 @@ extension PlayerModel {
     offline?.checkpoint(&req)
     ProgressJournal.shared.record(req, for: client.address)
     lastSample = ContinuousClock.now
-    Task {
-      await ProgressJournal.shared.flush(client)
+    Task { [sample = playbackSample(req)] in
+      await ProgressJournal.shared.flush(client, sample: sample)
       pending = !ProgressJournal.shared.pending(client.address).isEmpty
     }
   }
@@ -391,6 +392,7 @@ extension PlayerModel {
     guard let info else { return }
     buffer = 0
     throughput = 0
+    mediaBitrate = 0
     retries = PlaybackRetries()
     error = ""
     do { try load(info) } catch { self.error = error.localizedDescription }

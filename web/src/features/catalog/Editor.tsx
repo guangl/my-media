@@ -1,4 +1,4 @@
-import { Button, Checkbox, Group, NativeSelect, Stack, Textarea, TextInput } from "@mantine/core";
+import { Button, Checkbox, Group, Select, Stack, Textarea, TextInput } from "@mantine/core";
 import { useState } from "react";
 import { api } from "../../api/client";
 import { providers, fields, localOnly } from "./options";
@@ -30,7 +30,9 @@ export function Editor({
   };
   const [values, setValues] = useState(initial);
   const [unlock, setUnlock] = useState<string[]>([]);
-  const [provider, setProvider] = useState(item.provider === "local" ? "tmdb" : item.provider);
+  const [provider, setProvider] = useState(
+    ["local", "auto"].includes(item.provider) ? "tmdb" : item.provider,
+  );
   const [externalId, setId] = useState(single ? item.externalId : "");
   const [title, setTitle] = useState(item.series);
   const [year, setYear] = useState("");
@@ -95,83 +97,93 @@ export function Editor({
           </Group>
         </details>
       )}
-      {!localOnly(lib.kind) && (
-        <details>
-          <summary>搜索候选与纠正匹配</summary>
-          <fieldset disabled={searching}>
-            <Stack mt="md">
-              <div className="pair">
-                <NativeSelect
-                  label="来源"
-                  data={providers.slice(1)}
-                  value={provider}
-                  onChange={(e) => {
-                    setProvider(e.target.value);
-                    setMatches([]);
-                    setId("");
-                  }}
-                />
-                <NativeSelect
-                  label="类型"
-                  value={mediaType}
-                  data={[
-                    { value: "movie", label: "电影" },
-                    { value: "tv", label: "剧集" },
-                  ]}
-                  onChange={(e) => {
-                    setType(e.target.value);
-                    setMatches([]);
-                  }}
-                />
-                <TextInput
-                  label="中文名或原名"
-                  value={title}
-                  onChange={(e) => setTitle(e.target.value)}
-                />
-                <TextInput label="年份" value={year} onChange={(e) => setYear(e.target.value)} />
-              </div>
-              <Group>
-                <Button variant="light" onClick={search}>
-                  搜索候选
-                </Button>
-                {message}
-              </Group>
-              {matches.map((c) => (
-                <div className="line" key={c.externalId}>
-                  {c.poster.startsWith("https://") && (
-                    <img
-                      className="poster"
-                      src={c.poster}
-                      referrerPolicy="no-referrer"
-                      alt="候选海报"
-                    />
-                  )}
-                  <div>
-                    <h2>
-                      {c.title} {c.year}
-                    </h2>
-                    <p>
-                      {c.original} · {c.externalId}
-                    </p>
-                    <p>{c.summary.slice(0, 180)}</p>
-                    <Button color="cyan" onClick={() => match(c.externalId)}>
-                      使用此匹配
-                    </Button>
-                  </div>
+      {item.provider === "av" || item.path.startsWith("/media/.private-video/") ? (
+        <section>
+          <h3>番号匹配</h3>
+          <p>
+            {item.externalId || "自动识别番号"} · {item.reason}
+          </p>
+          <p>按文件名或上级目录提取番号，仅用番号查询 R18.dev、JAVDatabase 和 JavDB。</p>
+        </section>
+      ) : (
+        !localOnly(lib.kind) && (
+          <details>
+            <summary>搜索候选与纠正匹配</summary>
+            <fieldset disabled={searching}>
+              <Stack mt="md">
+                <div className="pair">
+                  <Select
+                    label="来源"
+                    data={providers.slice(1)}
+                    value={provider}
+                    onChange={(next) => {
+                      setProvider(next ?? "");
+                      setMatches([]);
+                      setId("");
+                    }}
+                  />
+                  <Select
+                    label="类型"
+                    value={mediaType}
+                    data={[
+                      { value: "movie", label: "电影" },
+                      { value: "tv", label: "剧集" },
+                    ]}
+                    onChange={(next) => {
+                      setType(next ?? "");
+                      setMatches([]);
+                    }}
+                  />
+                  <TextInput
+                    label="中文名或原名"
+                    value={title}
+                    onChange={(e) => setTitle(e.target.value)}
+                  />
+                  <TextInput label="年份" value={year} onChange={(e) => setYear(e.target.value)} />
                 </div>
-              ))}
-              <TextInput
-                label="直接指定来源 ID"
-                value={externalId}
-                onChange={(e) => setId(e.target.value)}
-                description="所选文件将共用此来源。不同季可分别绑定 Bangumi 条目。"
-              />
-              <Button disabled={!externalId.trim()} onClick={() => match(externalId.trim())}>
-                应用来源 ID
-              </Button>
-            </Stack>
-          </fieldset>
-        </details>
+                <Group>
+                  <Button variant="light" onClick={search}>
+                    搜索候选
+                  </Button>
+                  {message}
+                </Group>
+                {matches.map((c) => (
+                  <div className="line" key={c.externalId}>
+                    {c.poster.startsWith("https://") && (
+                      <img
+                        className="poster"
+                        src={c.poster}
+                        referrerPolicy="no-referrer"
+                        alt="候选海报"
+                      />
+                    )}
+                    <div>
+                      <h2>
+                        {c.title} {c.year}
+                      </h2>
+                      <p>
+                        {c.original} · {c.externalId}
+                      </p>
+                      <p>{c.summary.slice(0, 180)}</p>
+                      <Button color="cyan" onClick={() => match(c.externalId)}>
+                        使用此匹配
+                      </Button>
+                    </div>
+                  </div>
+                ))}
+                <TextInput
+                  label="直接指定来源 ID"
+                  value={externalId}
+                  onChange={(e) => setId(e.target.value)}
+                  description="所选文件将共用此来源。不同季可分别绑定 Bangumi 条目。"
+                />
+                <Button disabled={!externalId.trim()} onClick={() => match(externalId.trim())}>
+                  应用来源 ID
+                </Button>
+              </Stack>
+            </fieldset>
+          </details>
+        )
       )}
       {single && (
         <details>

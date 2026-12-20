@@ -10,7 +10,7 @@ use crate::{
 use axum::{
     Json, Router,
     body::Body,
-    extract::{Path, State},
+    extract::{Path, Query, State},
     http::{StatusCode, header},
     response::{IntoResponse, Redirect, Response},
     routing::get,
@@ -39,6 +39,9 @@ pub(super) fn routes(system: Arc<System>) -> Router {
             get(collections_list).post(edit_collection),
         )
         .route("/api/network-sample", get(network_sample))
+        .route("/manage/connections", get(connections))
+        .route("/manage/prioritize/{lib}", axum::routing::post(prioritize))
+        .route("/manage/directories", get(directories))
         .route("/manage/playback", get(playing))
         .route("/manage/playback/{session}/stop", axum::routing::post(stop))
         .route("/manage/library/{library}", get(library).post(modify))
@@ -47,6 +50,10 @@ pub(super) fn routes(system: Arc<System>) -> Router {
         .route("/manage/events/export", get(export))
         .route("/manage/diagnostics", axum::routing::post(diagnose))
         .route("/manage/release", get(release))
+        .route(
+            "/manage/runtime",
+            get(async || Json(metrics::runtime().await)),
+        )
         .route("/manage/summary", get(summary))
         .route("/manage/episodes/{library}", get(episodes).post(correct))
         .with_state(system)
@@ -356,10 +363,21 @@ async fn appearance_response(
     Ok(([(header::CACHE_CONTROL, "no-store")], Json(result)).into_response())
 }
 
+async fn prioritize(
+    State(s): State<Arc<System>>,
+    Path(lib): Path<String>,
+    Json(key): Json<String>,
+) -> Result<Json<usize>, (StatusCode, String)> {
+    crate::catalog::prioritize(&mut s.conn().await.map_err(segment_error)?, &lib, &key)
+        .await
+        .map(Json)
+        .map_err(segment_error)
+}
 async fn background_tasks(
+    Query(page): Query<background::Page>,
     State(s): State<Arc<System>>,
 ) -> Result<Json<Value>, (StatusCode, String)> {
-    background::dashboard(&mut s.conn().await.map_err(segment_error)?, None)
+    background::dashboard(&mut s.conn().await.map_err(segment_error)?, None, page)
         .await
         .map(Json)
         .map_err(segment_error)
@@ -368,8 +386,45 @@ async fn update_limit(
     State(s): State<Arc<System>>,
     Json(policy): Json<background::Policy>,
 ) -> Result<Json<Value>, (StatusCode, String)> {
-    background::dashboard(&mut s.conn().await.map_err(segment_error)?, Some(policy))
+    background::dashboard(
+        &mut s.conn().await.map_err(segment_error)?,
+        Some(policy),
+        background::Page::default(),
+    )
+    .await
+    .map(Json)
+    .map_err(segment_error)
+}
+
+#[derive(serde::Deserialize)]
+struct DirectoryRequest {
+    path: Option<String>,
+}
+
+async fn directories(
+    State(system): State<Arc<System>>,
+    Query(request): Query<DirectoryRequest>,
+) -> Result<impl IntoResponse, StatusCode> {
+    system
+        .ready()
         .await
-        .map(Json)
-        .map_err(segment_error)
+        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+    let listing = crate::library::directories(request.path)
+        .await
+        .map_err(|_| StatusCode::FORBIDDEN)?;
+    Ok((
+        [(header::CACHE_CONTROL, "private, no-store")],
+        Json(listing),
+    ))
+}
+
+async fn connections(State(system): State<Arc<System>>) -> Result<impl IntoResponse, StatusCode> {
+    let mut conn = system
+        .conn()
+        .await
+        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+    let info = crate::db::connection_info(&mut conn)
+        .await
+        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+    Ok(([(header::CACHE_CONTROL, "private, no-store")], Json(info)))
 }

@@ -58,7 +58,7 @@ fn maps_tmdb_movies_and_series_without_confusing_localized_and_original_fields()
     assert_eq!(movie_fields["directors"][0], "Bong Joon Ho");
     assert_eq!(
         movie_fields["cover_url"],
-        "https://image.tmdb.org/t/p/w500/test.jpg"
+        "https://image.tmdb.org/t/p/original/test.jpg"
     );
 
     let show = json!({

@@ -191,8 +191,7 @@ extension PlayerScreen {
             selection: Binding(
               get: { player.actualSpeed },
               set: { rate in
-                sessionControls.rate = rate
-                player.setRate(rate)
+                sessionControls.chooseRate(rate, for: player)
               })
           ) {
             ForEach([0.5, 0.75, 1, 1.25, 1.5, 1.75, 2], id: \.self) { rate in

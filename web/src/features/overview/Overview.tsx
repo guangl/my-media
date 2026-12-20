@@ -1,3 +1,6 @@
+import { Events } from "./Events";
+import { Playing } from "./Playing";
+import type { Report } from "./Summary";
 import { DiagnosticReport } from "./DiagnosticReport";
 import { releaseOptions, ReleaseStatus } from "./Release";
 import { Summary } from "./Summary";
@@ -7,16 +10,17 @@ import { Button } from "@mantine/core";
 import {
   ArrowUpRight,
   ChevronRight,
-  Database,
   RefreshCw,
   Server,
   HardDrive,
-  Activity,
-  FolderPlus,
+  Plus,
   ScanLine,
-  Package,
+  LibraryBig,
+  ListChecks,
+  ListVideo,
+  TriangleAlert,
 } from "lucide-react";
-import { describe } from "./status";
+import { describe, diskUsage, capacity } from "./status";
 import { api, statusOptions } from "../../api/client";
 import { labels } from "../tasks/taskLabels";
 
@@ -30,6 +34,7 @@ export function Overview() {
     queryKey: ["libraries"],
     queryFn: () => api.listLibraries({}),
     enabled,
+    refetchInterval: 30000,
   });
   const recent = useQuery({
     queryKey: ["recentTasks"],
@@ -40,189 +45,285 @@ export function Overview() {
   });
   const libs = libraries.data?.libraries ?? [];
   const tasks = recent.data?.tasks.slice(0, 5) ?? [];
+  const runtime = useQuery({
+    queryKey: ["runtime"],
+    enabled,
+    refetchInterval: 30000,
+    queryFn: async ({ signal }) => {
+      const res = await fetch("/manage/runtime", { signal });
+      if (!res.ok) throw new Error();
+      return (await res.json()) as Report["runtime"];
+    },
+  });
+  const stats = runtime.isError ? undefined : runtime.data;
+  const disk = diskUsage(stats?.disk);
+  const unavailable = libs.filter((l) => l.unavailable.length);
   return (
-    <main>
+    <main className="overview">
       <div className="heading">
-        <h1>控制台</h1>
-        <Button
-          variant="default"
-          leftSection={<RefreshCw size={16} aria-hidden />}
-          loading={state.isFetching}
-          onClick={() => {
-            void state.refetch();
-            void release.refetch();
-            if (enabled) {
-              void libraries.refetch();
-              void recent.refetch();
+        <h1>服务概览</h1>
+        <div className="refresh">
+          {data && (
+            <time>
+              更新于 {new Date(state.dataUpdatedAt).toLocaleTimeString("zh-CN", { hour12: false })}
+            </time>
+          )}
+          <Button
+            variant="default"
+            leftSection={<RefreshCw size={16} aria-hidden />}
+            loading={
+              state.isFetching || runtime.isFetching || libraries.isFetching || recent.isFetching
             }
-          }}
-        >
-          重新检测
-        </Button>
+            onClick={() => {
+              void state.refetch();
+              void release.refetch();
+              if (enabled) {
+                void libraries.refetch();
+                void recent.refetch();
+                void runtime.refetch();
+              }
+            }}
+          >
+            重新检测
+          </Button>
+        </div>
       </div>
-      {enabled && libs.length > 0 ? (
-        <>
-          <div className="sectionTitle">
-            <h2>我的媒体库</h2>
-            <Link to="/setup">
-              管理媒体库 <ChevronRight aria-hidden size={16} />
-            </Link>
-          </div>
-          <div className="shelves">
-            {libs.map((l) => (
-              <Link key={l.id} className="cover" to="/catalog" search={{ library: l.id }}>
-                <img alt="" src={"/manage/cover/" + l.id} />
-                <ArrowUpRight aria-hidden size={20} />
-                <span>
-                  {l.name}
-                  <small>
-                    {l.unavailable.length
-                      ? "目录不可用"
-                      : l.language + "　·　" + l.roots.length + " 个目录"}
-                  </small>
-                </span>
-              </Link>
-            ))}
-          </div>
-        </>
-      ) : data && !libraries.isPending && libraries.isError ? (
-        <p className="warn">读取媒体库失败，请重新检测。</p>
+      {state.isError ? (
+        <p role="alert" className="warn">
+          无法连接服务器，请检查网络后重新检测。
+        </p>
+      ) : state.isPending ? (
+        <p role="status">正在连接服务器…</p>
       ) : (
-        data &&
-        (!enabled || !libraries.isPending) && (
-          <section className="welcome">
-            <h2>{enabled ? "添加第一个媒体库" : "设置你的媒体服务器"}</h2>
-            <p>{enabled ? "选择媒体目录，开始扫描与识别。" : hint}</p>
-            <Link to="/setup">
-              <FolderPlus size={19} aria-hidden />
-              {enabled ? "添加媒体库" : "开始配置"}
-            </Link>
-          </section>
-        )
-      )}
-      <div className="dashboard">
-        <div>
-          <div className="sectionTitle">
-            <h2>服务器状态</h2>
-          </div>
-          <section aria-live="polite">
-            <div className="line">
-              <Server aria-hidden />
-              <div>
-                <h3>{data?.serverName || "媒体服务"}</h3>
-                <p>{location.host}</p>
-              </div>
-              <b className={data ? "ok" : "warn"}>
-                {data ? "运行中" : state.isPending ? "检测中" : "无法连接"}
-              </b>
-            </div>
-            <div className="line">
-              <Database aria-hidden />
-              <div>
-                <h3>PostgreSQL</h3>
-                <p>{data ? hint : "等待连接"}</p>
-              </div>
-              <b className={data?.database === "connected" ? "ok" : "warn"}>
-                {data ? db : "待检测"}
-              </b>
-            </div>
-            {enabled && (
+        <div className="overviewGrid">
+          <div className="libraryFocus">
+            {enabled && libraries.isPending ? (
+              <p role="status">正在读取媒体库…</p>
+            ) : enabled && libraries.isError ? (
+              <p role="alert" className="warn">
+                读取媒体库失败，请重新检测。
+              </p>
+            ) : enabled && libs.length ? (
               <>
-                <div className="line">
-                  <HardDrive aria-hidden />
-                  <div>
-                    <h3>派生缓存</h3>
-                    <p>
-                      已用 {data.cacheMib.toFixed(1)} MiB · 上限 {data.cacheGib} GiB
-                    </p>
-                    <progress
-                      aria-label="缓存使用量"
-                      max={data.cacheGib * 1024}
-                      value={data.cacheMib}
-                    />
-                  </div>
+                <div className="panelHead">
+                  <h2>
+                    <LibraryBig aria-hidden />
+                    我的媒体库
+                  </h2>
+                  <Link to="/setup">
+                    管理媒体库
+                    <ChevronRight aria-hidden size={16} />
+                  </Link>
                 </div>
-                <div className="line">
-                  <Activity aria-hidden />
-                  <div>
-                    <h3>可用请求名额</h3>
-                    <p>
-                      前台 {data.foregroundSlots}　·　后台约 {data.backgroundSlots}
-                    </p>
-                  </div>
+                {unavailable.length > 0 && (
+                  <Link className="warn pathAlert" to="/setup">
+                    <TriangleAlert size={18} aria-hidden />
+                    {unavailable.map((l) => l.name).join("、")} 有目录不可用，检查路径
+                  </Link>
+                )}
+                <div className="shelves">
+                  {libs.map((l) => (
+                    <Link key={l.id} className="cover" to="/catalog" search={{ library: l.id }}>
+                      <img alt="" src={"/manage/cover/" + l.id} />
+                      <ArrowUpRight aria-hidden size={20} />
+                      <span>
+                        {l.name}
+                        <small>
+                          {l.unavailable.length ? "目录不可用" : l.roots.length + " 个目录"}
+                        </small>
+                      </span>
+                    </Link>
+                  ))}
                 </div>
               </>
-            )}
-            {release.isError ? (
-              <p className="warn">暂时无法获取服务端版本信息。</p>
             ) : (
-              release.data && (
-                <div className="line">
-                  <Package aria-hidden />
-                  <div>
-                    <ReleaseStatus release={release.data} />
-                  </div>
+              <section className="welcome">
+                <div className="posterStack" aria-hidden="true">
+                  <img src="/art/series.svg" alt="" />
+                  <img src="/art/movie.svg" alt="" />
+                  <img src="/art/anime.svg" alt="" />
                 </div>
-              )
-            )}
-          </section>
-        </div>
-        {enabled && (
-          <div>
-            <div className="sectionTitle">
-              <h2>最近任务</h2>
-              <Link to="/tasks">
-                查看全部 <ChevronRight size={16} aria-hidden />
-              </Link>
-            </div>
-            <section>
-              {tasks.map((t) => (
-                <Link className="line" key={t.id} to="/tasks" search={{ id: t.id, status: "all" }}>
-                  <ScanLine aria-hidden />
-                  <div>
-                    <h3>{t.library}</h3>
-                    <p>
-                      {t.files} 个文件　·　
-                      {new Date(t.updated).toLocaleString("zh-CN", {
-                        month: "numeric",
-                        day: "numeric",
-                        hour: "2-digit",
-                        minute: "2-digit",
-                      })}
-                    </p>
-                  </div>
-                  <b
-                    className={
-                      t.status === "completed" ? "ok" : t.status === "failed" ? "warn" : ""
-                    }
-                  >
-                    {labels[t.status]}
-                  </b>
+                <h2>{enabled ? "添加第一个媒体库" : "设置你的媒体服务器"}</h2>
+                <p>{enabled ? "选择媒体目录，自动扫描影片并整理资料。" : hint}</p>
+                <Link to="/setup" hash={enabled ? "new-library" : undefined}>
+                  <Plus size={19} aria-hidden />
+                  {enabled ? "添加媒体库" : "开始配置"}
                 </Link>
-              ))}
-              {!tasks.length && (
-                <div className="line">
-                  {recent.isError
-                    ? "无法读取任务"
-                    : recent.isPending
-                      ? "正在查询…"
-                      : "暂无扫描任务"}
+              </section>
+            )}
+          </div>
+          {enabled && (
+            <section className="volume">
+              <div className="panelHead">
+                <h2>
+                  <HardDrive aria-hidden />
+                  存储空间
+                </h2>
+                <small>数据盘</small>
+              </div>
+              {disk ? (
+                <div className="usage">
+                  <div className="dial">
+                    <svg viewBox="0 0 112 112" aria-hidden="true">
+                      <circle cx="56" cy="56" r="49" />
+                      <circle
+                        cx="56"
+                        cy="56"
+                        r="49"
+                        pathLength="100"
+                        strokeDasharray={disk.percent + " 100"}
+                        stroke={disk.percent >= 90 ? "var(--amber)" : "var(--accent)"}
+                      />
+                    </svg>
+                    <strong>{disk.percent}%</strong>
+                    <small>已用</small>
+                  </div>
+                  <dl>
+                    <div>
+                      <dt>已用</dt>
+                      <dd>{disk.used}</dd>
+                    </div>
+                    <div>
+                      <dt>可用</dt>
+                      <dd>{disk.free}</dd>
+                    </div>
+                    <div>
+                      <dt>总计</dt>
+                      <dd>{disk.total}</dd>
+                    </div>
+                  </dl>
+                </div>
+              ) : (
+                <p>{runtime.isPending ? "正在读取容量…" : "暂时无法读取磁盘容量"}</p>
+              )}
+              {data && (
+                <div className="cache">
+                  <small>派生缓存</small>
+                  <span>
+                    {capacity(data.cacheMib * 2 ** 20)} / {data.cacheGib} GiB
+                  </span>
+                  <progress
+                    aria-label="缓存使用量"
+                    max={data.cacheGib * 1024}
+                    value={data.cacheMib}
+                  />
                 </div>
               )}
             </section>
-          </div>
-        )}
-      </div>
-      {enabled && <Summary showRelease={!release.data || release.isError} />}
-      <DiagnosticReport />
-      {data && (
-        <footer>
-          <span>
-            MyMedia v{data.version}　·　{data.hardware}　·　{data.diagnostics}
-          </span>
-          <span>检测于 {new Date(state.dataUpdatedAt).toLocaleTimeString("zh-CN")}</span>
-        </footer>
+          )}
+          {enabled && (
+            <>
+              <Playing />
+              <section className="scans">
+                <div className="panelHead">
+                  <h2>
+                    <ListChecks aria-hidden />
+                    最近任务
+                  </h2>
+                  <Link to="/tasks">
+                    查看全部
+                    <ChevronRight aria-hidden size={16} />
+                  </Link>
+                </div>
+                {recent.isError ? (
+                  <p className="warn">无法读取任务，请重新检测。</p>
+                ) : recent.isPending ? (
+                  <p>正在查询…</p>
+                ) : tasks.length ? (
+                  tasks.map((t) => (
+                    <Link
+                      className="scanRow"
+                      key={t.id}
+                      to="/tasks"
+                      search={{ id: t.id, status: "all" }}
+                    >
+                      <ScanLine size={18} aria-hidden />
+                      <div>
+                        <h3>{t.library}</h3>
+                        <p>
+                          {t.files} 个文件 ·{" "}
+                          {new Date(t.updated).toLocaleString("zh-CN", {
+                            month: "numeric",
+                            day: "numeric",
+                            hour: "2-digit",
+                            minute: "2-digit",
+                          })}
+                        </p>
+                      </div>
+                      <b
+                        className={
+                          t.status === "completed" ? "ok" : t.status === "failed" ? "warn" : ""
+                        }
+                      >
+                        {labels[t.status] ?? t.status}
+                      </b>
+                    </Link>
+                  ))
+                ) : (
+                  <div className="idle">
+                    <ListVideo aria-hidden />
+                    <p>暂无扫描任务</p>
+                  </div>
+                )}
+              </section>
+            </>
+          )}
+          <section className="health">
+            <div className="panelHead">
+              <h2>
+                <Server aria-hidden />
+                服务器状态
+              </h2>
+              <b className="ok">运行中</b>
+            </div>
+            <dl>
+              <div>
+                <dt>服务地址</dt>
+                <dd>{location.host}</dd>
+              </div>
+              <div>
+                <dt>PostgreSQL</dt>
+                <dd className={data?.database === "connected" ? "ok" : "warn"}>{db}</dd>
+              </div>
+              {stats && (
+                <div>
+                  <dt>当前内存</dt>
+                  <dd>{stats.residentBytes == null ? "未知" : capacity(stats.residentBytes)}</dd>
+                </div>
+              )}
+              {data && enabled && (
+                <div>
+                  <dt>可用请求名额</dt>
+                  <dd>
+                    前台 {data.foregroundSlots} · 后台约 {data.backgroundSlots}
+                  </dd>
+                </div>
+              )}
+            </dl>
+          </section>
+        </div>
       )}
+      <div className="inspection">
+        {enabled && (
+          <>
+            <Summary showRelease={!release.data || release.isError} />
+            <Events />
+          </>
+        )}
+        <DiagnosticReport />
+      </div>
+      <footer>
+        <div>
+          {data?.hardware}　{data?.diagnostics}
+        </div>
+        <div>
+          {release.isError ? (
+            <span className="warn">暂时无法获取服务端版本信息。</span>
+          ) : (
+            release.data && <ReleaseStatus release={release.data} />
+          )}
+        </div>
+      </footer>
     </main>
   );
 }

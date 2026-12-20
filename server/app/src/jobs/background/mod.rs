@@ -142,10 +142,54 @@ pub(crate) async fn heartbeat(
     Ok(rows.into_iter().next().map(|row| row.data == "continue"))
 }
 
-pub(crate) async fn dashboard(c: &mut Conn, change: Option<Policy>) -> Result<Value> {
+pub(super) fn capacity(kind: &str, cpus: usize) -> i32 {
+    match kind {
+        "metadata" => cpus.clamp(1, 4) as i32,
+        "file" => 1,
+        "scan" => (cpus / 2).clamp(1, 4) as i32,
+        _ => (cpus / 4).clamp(1, 4) as i32,
+    }
+}
+
+fn cpus() -> usize {
+    std::thread::available_parallelism().map_or(1, usize::from)
+}
+
+// Recalculate at startup, preserving paused queues and playback policies.
+pub(crate) async fn tune(c: &mut Conn) -> Result<()> {
+    let count = cpus();
+    sql_query(
+        "WITH limits AS (
+        SELECT kind, CASE kind WHEN 'metadata' THEN $1 WHEN 'file' THEN 1 ELSE $2 END AS target
+        FROM mymedia.work_limit
+    ), tuned AS (
+        UPDATE mymedia.work_limit w SET slots=l.target, revision=revision+1 FROM limits l
+        WHERE w.kind=l.kind AND w.slots>0 AND w.slots<>l.target
+    ) UPDATE mymedia.settings SET scan_limit=$3 WHERE singleton AND scan_limit<>$3",
+    )
+    .bind::<Integer, _>(capacity("metadata", count))
+    .bind::<Integer, _>(capacity("deep", count))
+    .bind::<Integer, _>(capacity("scan", count))
+    .execute(c)
+    .await
+    .map_err(offline)?;
+    Ok(())
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+pub(crate) struct Page {
+    kind: String,
+    bucket: String,
+    offset: i32,
+}
+pub(crate) async fn dashboard(c: &mut Conn, change: Option<Policy>, page: Page) -> Result<Value> {
     match change {
         Some(Policy::Control(command)) => control(c, command).await?,
-        Some(Policy::Limit(policy)) => {
+        Some(Policy::Limit(mut policy)) => {
+            if policy.slots == -1 {
+                policy.slots = capacity(&policy.kind, cpus());
+            }
             let max = if policy.kind == "file" { 1 } else { 4 };
             if !(0..=max).contains(&policy.slots)
                 || !(0..=3600).contains(&policy.cooldown)
@@ -171,6 +215,9 @@ pub(crate) async fn dashboard(c: &mut Conn, change: Option<Policy>) -> Result<Va
         None => {}
     }
     let row = sql_query(include_str!("dashboard.sql"))
+        .bind::<Text, _>(page.kind)
+        .bind::<Text, _>(page.bucket)
+        .bind::<Integer, _>(page.offset.clamp(0, i32::MAX - 100))
         .get_result::<Data>(c)
         .await
         .map_err(offline)?;

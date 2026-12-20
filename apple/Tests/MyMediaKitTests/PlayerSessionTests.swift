@@ -208,3 +208,49 @@ import Testing
 
   }
 #endif
+
+@Test @MainActor func manualRateIsLocalToWorkAndBoostDoesNotOverwriteIt() throws {
+  let suite = UUID().uuidString
+  let storage = try #require(UserDefaults(suiteName: suite))
+  defer { storage.removePersistentDomain(forName: suite) }
+  storage.set(1.25, forKey: "defaultRate")
+  var clip = Clip()
+  clip.series = "星河"
+  clip.libraryID = "one"
+  clip.id = "episode1"
+  let model = PlayerModel(client: PlaybackClient(address: "http://127.0.0.1:1"), downloads: nil)
+  model.trackPreferences = TrackPreferences(clip, server: "local", defaults: storage)
+  var controls = SessionControls()
+  controls.chooseRate(1.75, for: model)
+  model.setRate(2, boost: true)
+  clip.id = "episode2"
+  #expect(TrackPreferences(clip, server: "local", defaults: storage).rate == 1.75)
+  #expect(TrackPreferences(clip, server: "other", defaults: storage).rate == 1.25)
+  clip.libraryID = "two"
+  model.trackPreferences = TrackPreferences(clip, server: "local", defaults: storage)
+  controls.apply(to: model)
+  #expect(model.trackPreferences?.rate == 1.25)
+  #expect(model.speed == 1.75)
+}
+
+@Test func playbackMeasurementsOnlyAccompanyTheirOwnCheckpoint() {
+  var request = WatchRequest()
+  request.session = "current"
+  request.sequence = 2
+  let sample = PlaybackSample(session: "current", sequence: 2, buffer: 8.6, bitrate: 4_123_456)
+  #expect(sample.headers(for: request)["x-mymedia-buffer-seconds"] == ["8"])
+  #expect(sample.headers(for: request)["x-mymedia-media-bps"] == ["4123456"])
+  let invalid = PlaybackSample(session: "current", sequence: 2, buffer: .nan, bitrate: .infinity)
+  #expect(invalid.headers(for: request).isEmpty)
+  request.sequence = 3
+  #expect(sample.headers(for: request).isEmpty)
+  request.sequence = 2
+  request.session = "other"
+  #expect(sample.headers(for: request).isEmpty)
+}
+
+@Test @MainActor func playerRequiresVideoBeforeReportingMediaRate() {
+  #expect(PlayerModel.mediaRate(video: 0, audio: 128_000) == 0)
+  #expect(PlayerModel.mediaRate(video: 4_000_000, audio: .nan) == 4_000_000)
+  #expect(PlayerModel.mediaRate(video: 4_000_000, audio: 128_000) == 4_128_000)
+}

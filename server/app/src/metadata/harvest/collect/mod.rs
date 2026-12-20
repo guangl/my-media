@@ -4,7 +4,7 @@ use super::providers::{
     media::{self, MediaKind, MediaProvider, SearchResult, Tmdb, bangumi::Bangumi},
 };
 pub(crate) use identifier::Identifier;
-use model::make_lookup;
+pub(super) use model::make_lookup;
 pub(crate) use model::{Fields, Source};
 use reqwest::Client;
 use serde_json::Value;

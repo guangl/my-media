@@ -1,11 +1,11 @@
-import { Events, names } from "./Events";
+import { names } from "./Events";
 import { ReleaseStatus } from "./Release";
 import type { Release } from "./Release";
-import { Playing } from "./Playing";
+import { ChartNoAxesCombined } from "lucide-react";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 
-type Report = {
+export type Report = {
   release?: Release;
   runtime: {
     schema: number;
@@ -73,7 +73,10 @@ export function Summary({ showRelease }: { showRelease: boolean }) {
   const r = data.data?.runtime;
   return (
     <details className="inventory" onToggle={(e) => setOpened(e.currentTarget.open)}>
-      <summary>运行统计与数据库升级记录</summary>
+      <summary>
+        <ChartNoAxesCombined aria-hidden size={20} />
+        运行统计与数据库升级记录
+      </summary>
       {data.isError ? (
         <p>暂时无法获取运行统计。</p>
       ) : data.data && r ? (
@@ -83,8 +86,6 @@ export function Summary({ showRelease }: { showRelease: boolean }) {
               <ReleaseStatus release={data.data.release} />
             </article>
           )}
-          {opened && <Playing />}
-          {opened && <Events />}
           <p>
             启动于 {new Date(r.started).toLocaleString("zh-CN")}　运行 {Math.floor(r.uptime / 60)}{" "}
             分钟　待扫描 {data.data.waiting}　数据库{" "}

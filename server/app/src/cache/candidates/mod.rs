@@ -1,6 +1,6 @@
 use crate::mymedia::v1::Candidate;
+use crate::{db, services};
 use redis::{Client, aio::MultiplexedConnection, cmd};
-use std::env;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::time::Duration;
 use tokio::time::timeout;
@@ -22,11 +22,11 @@ pub(crate) struct Cache {
 // Direct mapping bounds payloads to 256 * 16 KiB even across restarts.
 // The full digest in each value keeps slot collisions from returning unrelated hits.
 impl Cache {
-    pub(crate) async fn open(fields: &[&str]) -> Option<Self> {
-        if env::var("MYMEDIA_CACHE_CANDIDATES").as_deref() != Ok("1") {
-            return None;
-        }
-        let url = env::var("MYMEDIA_REDIS_URL").ok()?;
+    pub(crate) async fn open(pool: &db::Db, fields: &[&str]) -> Option<Self> {
+        let url = timeout(DEADLINE, services::redis_connection(pool, false))
+            .await
+            .ok()?
+            .ok()??;
         let connection = timeout(
             DEADLINE,
             Client::open(url).ok()?.get_multiplexed_async_connection(),
@@ -81,7 +81,10 @@ impl Cache {
                 .query_async::<String>(&mut connection)
                 .await
                 .ok()?;
-            if !headroom(&info) {
+            let budget = std::env::var("MYMEDIA_REDIS_MEMORY_BUDGET")
+                .ok()
+                .and_then(|v| v.parse().ok());
+            if !headroom(&info, budget) {
                 return None;
             }
             cmd("SET")
@@ -97,10 +100,15 @@ impl Cache {
     }
 }
 
-fn headroom(info: &str) -> bool {
+fn headroom(info: &str, budget: Option<u64>) -> bool {
     let value = |name: &str| info.lines().find_map(|line| line.strip_prefix(name));
     let memory = |name: &str| value(name)?.parse::<u64>().ok();
-    matches!((value("maxmemory_policy:"),memory("used_memory:"),memory("maxmemory:")),
+    let limit = match (memory("maxmemory:"), budget) {
+        (Some(0), Some(bytes)) => Some(bytes),
+        (Some(n), Some(bytes)) => Some(n.min(bytes)),
+        (n, _) => n,
+    };
+    matches!((value("maxmemory_policy:"),memory("used_memory:"),limit),
         (Some("noeviction"),Some(used),Some(limit)) if used.saturating_add(1024*1024) < limit - limit/5)
 }
 

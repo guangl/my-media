@@ -15,7 +15,7 @@ use providers::media::{MediaKind, MediaProvider};
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::{sync::LazyLock, time::Duration};
+use std::{collections::HashSet, path::Path, sync::LazyLock, time::Duration};
 
 mod ai;
 mod apply;
@@ -25,6 +25,8 @@ mod export;
 mod folder;
 mod providers;
 mod ratings;
+#[cfg(test)]
+mod tests;
 
 const CAST_FIELDS: [&str; 5] = ["cast", "voice_actors", "actresses", "actors", "other_cast"];
 
@@ -411,4 +413,143 @@ async fn submit(pool: &Db, library: String, mut v: Value) -> Result<Value> {
     })
     .await
     .map_err(|_| invalid("提交失败，请重新选择最新条目"))
+}
+
+// Keep private paths and filenames out of all provider requests.
+fn private_code(path: &Path) -> Option<String> {
+    path.file_stem()
+        .and_then(|n| n.to_str())
+        .and_then(folder::av_code)
+        .or_else(|| folder::av_code(path.parent()?.file_name()?.to_str()?))
+}
+
+// Wide jackets contain front and back. Measure the usable front, not the full spread.
+fn front_width(width: usize, height: usize) -> usize {
+    if width > height { width / 2 } else { width }
+}
+
+fn jacket_url(number: &str) -> Option<String> {
+    let (prefix, n) = number.split_once('-')?;
+    if prefix.is_empty()
+        || n.is_empty()
+        || !prefix.chars().all(|c| c.is_ascii_alphabetic())
+        || !n.chars().all(|c| c.is_ascii_digit())
+    {
+        return None;
+    }
+    let id = format!("{}{n:0>5}", prefix.to_ascii_lowercase());
+    Some(format!(
+        "https://pics.dmm.co.jp/digital/video/{id}/{id}pl.jpg"
+    ))
+}
+
+async fn private_poster(address: &str) -> Option<(usize, Vec<u8>)> {
+    let url = reqwest::Url::parse(address).ok()?;
+    if url.scheme() != "https"
+        || !matches!(url.host_str()?, "pics.dmm.co.jp" | "www.javdatabase.com")
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.port().is_some()
+        || url.query().is_some()
+    {
+        return None;
+    }
+    let mut response = CLIENT.get(url).send().await.ok()?;
+    const LIMIT: u64 = 8 * 1024 * 1024;
+    if !response.status().is_success() || response.content_length().unwrap_or(0) > LIMIT {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response.chunk().await.ok()? {
+        if bytes.len() + chunk.len() > LIMIT as usize {
+            return None;
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    let dimensions = imagesize::blob_size(&bytes).ok()?;
+    Some((front_width(dimensions.width, dimensions.height), bytes))
+}
+
+pub(super) async fn private_movie(
+    path: &str,
+    claim: &str,
+    old: &Value,
+    language: &str,
+) -> Result<Option<(String, String, Value)>> {
+    let Some(number) = private_code(Path::new(path)) else {
+        return Ok(None);
+    };
+    let code = Identifier::parse(&number).map_err(|_| invalid("番号格式无效"))?;
+    let sources = providers::av::collect(&CLIENT, &code).await;
+    let localized = sources.iter().find_map(|s| {
+        s.data["chinese_metadata"]["title"]
+            .as_str()
+            .map(str::trim)
+            .filter(|t| !t.is_empty())
+            .map(str::to_owned)
+    });
+    let result = collect::make_lookup(MediaKind::Av, &code.formatted, None, sources)
+        .map_err(|_| invalid("番号资料解析失败"))?;
+    let mut data = apply::patch(&result.record, "", "");
+    let fields = &result.record["fields"];
+    if let Some(original) = [
+        &fields["title_original"],
+        &fields["title_ja"],
+        &old["original"],
+    ]
+    .into_iter()
+    .map(string)
+    .find(|s| !s.is_empty())
+    {
+        data["original"] = json!(original);
+        data["title"] = json!(original);
+    }
+    if let Some(title) = localized.filter(|_| language.starts_with("zh")) {
+        data["title"] = json!(title);
+    }
+    let previous = string(&old["poster"]);
+    let mut poster = None;
+    let mut preview = None;
+    let (w, h) = crate::poster::cover_size(&previous).await;
+    let mut best = front_width(w, h);
+    let mut seen = HashSet::new();
+    for address in [
+        string(&data["poster"]),
+        jacket_url(&number).unwrap_or_default(),
+        string(&fields["poster_url"]),
+        previous.clone(),
+    ] {
+        if address.is_empty() || !seen.insert(address.clone()) {
+            continue;
+        }
+        let Some((width, bytes)) = private_poster(&address).await else {
+            continue;
+        };
+        if width < best {
+            continue;
+        }
+        if width >= 320 {
+            poster = crate::poster::import_cover(bytes, claim).await;
+            if poster.is_some() {
+                break;
+            }
+        } else if width > best {
+            best = width;
+            preview = Some(bytes);
+        }
+    }
+    if poster.is_none()
+        && !crate::poster::is_poster(&previous)
+        && let Some(bytes) = preview
+    {
+        poster = crate::poster::import_cover(bytes, claim).await;
+    }
+    data["poster"] = json!(poster);
+    if string(&data["title"]).is_empty()
+        && string(&data["summary"]).is_empty()
+        && string(&data["actors"]).is_empty()
+    {
+        return Err(invalid("番号来源暂无有效资料"));
+    }
+    Ok(Some(("av".into(), number, data)))
 }

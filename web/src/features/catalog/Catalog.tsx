@@ -1,6 +1,6 @@
 import { Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
-import { NativeSelect } from "@mantine/core";
+import { Select } from "@mantine/core";
 import { api } from "../../api/client";
 import { LibraryView } from "./LibraryView";
 
@@ -32,12 +32,12 @@ export function Catalog({
       </div>
       {selected ? (
         <>
-          <NativeSelect
+          <Select
             className="libraryPicker"
             aria-label="当前媒体库"
             data={list.map((l) => ({ value: l.id, label: l.name + " · " + l.language }))}
             value={selected.id}
-            onChange={(e) => onLibraryChange(e.target.value)}
+            onChange={(next) => onLibraryChange(next ?? "")}
           />
           {item && target.isPending ? (
             <p>正在加载条目…</p>

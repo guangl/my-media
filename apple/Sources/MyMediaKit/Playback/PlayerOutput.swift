@@ -1,6 +1,21 @@
 import AVFoundation
 
 extension PlayerModel {
+  func playbackSample(_ request: WatchRequest) -> PlaybackSample? {
+    guard offline == nil else { return nil }
+    let rate =
+      mpv.map {
+        Self.mediaRate(video: $0.number("video-bitrate"), audio: $0.number("audio-bitrate"))
+      } ?? mediaBitrate
+    return PlaybackSample(
+      session: request.session, sequence: request.sequence, buffer: buffer, bitrate: rate)
+  }
+
+  static func mediaRate(video: Double, audio: Double) -> Double {
+    guard video.isFinite, video > 0 else { return 0 }
+    return video + (audio.isFinite && audio > 0 ? audio : 0)
+  }
+
   var actualSpeed: Double {
     if scanDirection > 0 { return 2 }
     guard temporary else { return speed }
@@ -104,7 +119,10 @@ extension PlayerModel {
       Task {
         let log = await item.accessLog
         if item === native.currentItem {
-          throughput = max(0, log?.events.last?.observedBitrate ?? 0)
+          let event = log?.events.last
+          throughput = max(0, event?.observedBitrate ?? 0)
+          mediaBitrate = Self.mediaRate(
+            video: event?.averageVideoBitrate ?? 0, audio: event?.averageAudioBitrate ?? 0)
         }
       }
     }

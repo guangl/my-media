@@ -14,7 +14,7 @@ from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 import psycopg
-from harness import collect_coverage, server, url, wait_for
+from harness import choose, collect_coverage, server, url, wait_for
 
 
 with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
@@ -343,16 +343,17 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
                 page.set_default_timeout(7000)
                 save = collect_coverage(page, "segments")
                 page.goto(api.base + "/catalog")
+                page.get_by_role("button", name="文件", exact=True).click()
                 page.locator(f'[data-item-id="{items[0]["id"]}"] input[type=checkbox]').check()
 
                 def click(name):
                     page.get_by_role("button", name=name, exact=True).click()
 
                 click("片头片尾")
-                page.get_by_label("片头模式").select_option("manual")
+                choose(page.get_by_role("combobox", name="片头模式"), "manual")
                 click("保存作品设置")
                 page.get_by_text("已保存作品设置").wait_for()
-                page.get_by_label("编辑片段").select_option("ed")
+                choose(page.get_by_role("combobox", name="编辑片段"), "ed")
                 page.get_by_label("结束秒数").fill("7.5")
                 page.get_by_label("锁定标记，防止覆盖").check()
                 click("保存标记")
@@ -372,6 +373,7 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
                 page.get_by_text("已更新 1 个标记，跳过 0 个锁定标记。").wait_for()
                 assert mark(0, "ed")["source"] == "external"
                 page.goto(api.base + "/catalog")
+                page.get_by_role("button", name="文件", exact=True).click()
                 page.locator(f'[data-item-id="{items[4]["id"]}"] input[type=checkbox]').check()
                 click("片头片尾")
                 page.get_by_text("分析完成", exact=True).wait_for()

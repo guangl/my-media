@@ -32,6 +32,27 @@ fn validate(r: &ServicesRequest) -> Result<String> {
     match r.provider.as_str() {
         "tmdb" => return Ok("https://api.themoviedb.org".into()),
         "bangumi" => return Ok("https://api.bgm.tv".into()),
+        "redis" => {
+            let u = Url::parse(r.endpoint.trim()).map_err(|_| bad())?;
+            if u.scheme() != "redis"
+                || !u.has_host()
+                || u.password().is_some()
+                || !u.username().is_empty()
+                || u.query().is_some()
+                || u.fragment().is_some()
+                || u.port() == Some(0)
+                || !matches!(u.path(), "" | "/")
+                    && u.path()
+                        .strip_prefix('/')
+                        .and_then(|v| v.parse::<u32>().ok())
+                        .is_none()
+            {
+                return Err(invalid(
+                    "请使用 redis://主机:6379/0，用户名和密码请分开填写",
+                ));
+            }
+            return Ok(u.to_string());
+        }
         "qbittorrent" | "sublarr" | "ani-rss" => {}
         _ => return Err(invalid("未知服务")),
     }
@@ -106,16 +127,33 @@ pub(crate) async fn torrents(pool: &db::Db, filter: &str) -> Result<Vec<std::pat
         .timeout(Duration::from_secs(5))
         .build()
         .map_err(offline)?;
-    login(&client, &r).await?;
+    read_torrents(&client, &r, filter).await
+}
+
+async fn read_torrents(
+    client: &Client,
+    r: &ServicesRequest,
+    filter: &str,
+) -> Result<Vec<std::path::PathBuf>> {
+    login(client, r).await?;
     let mut response = client
         .get(format!("{}/api/v2/torrents/info", r.endpoint))
         .query(&[("filter", filter)])
         .send()
         .await
-        .and_then(|v| v.error_for_status())
-        .map_err(offline)?;
+        .map_err(|e| connection_error(e, invalid("无法连接 qBittorrent，请检查地址和网络")))?;
+    if !response.status().is_success() {
+        return Err(invalid(&format!(
+            "无法读取下载列表（HTTP {}），请检查地址和登录权限",
+            response.status().as_u16()
+        )));
+    }
     let mut body = Vec::new();
-    while let Some(part) = response.chunk().await.map_err(offline)? {
+    while let Some(part) = response
+        .chunk()
+        .await
+        .map_err(|e| connection_error(e, invalid("读取下载列表失败")))?
+    {
         if body.len() + part.len() > 16 * 1024 * 1024 {
             return Err(invalid("下载列表过大"));
         }
@@ -126,12 +164,45 @@ pub(crate) async fn torrents(pool: &db::Db, filter: &str) -> Result<Vec<std::pat
     struct Torrent {
         content_path: std::path::PathBuf,
     }
-    let list: Vec<Torrent> = serde_json::from_slice(&body).map_err(offline)?;
+    let list: Vec<Torrent> = serde_json::from_slice(&body)
+        .map_err(|_| invalid("未收到有效的下载列表，请确认地址指向 qBittorrent Web API"))?;
     Ok(list
         .into_iter()
         .map(|t| t.content_path)
         .filter(|p| p.is_absolute())
         .collect())
+}
+
+pub(crate) fn managed_redis() -> Option<String> {
+    std::env::var("MYMEDIA_REDIS_URL")
+        .ok()
+        .filter(|v| !v.is_empty())
+}
+
+fn redis_url(endpoint: &str, username: &str, secret: &str) -> Result<String> {
+    let bad = || invalid("Redis 地址无效");
+    let mut url = Url::parse(endpoint).map_err(|_| bad())?;
+    url.set_username(username).map_err(|_| bad())?;
+    if !secret.is_empty() {
+        url.set_password(Some(secret)).map_err(|_| bad())?;
+    }
+    Ok(url.into())
+}
+
+pub(crate) async fn redis_connection(pool: &db::Db, check: bool) -> Result<Option<String>> {
+    if let Some(url) = managed_redis() {
+        return Ok(
+            (check || std::env::var("MYMEDIA_CACHE_CANDIDATES").as_deref() == Ok("1"))
+                .then_some(url),
+        );
+    }
+    let row = sql_query("SELECT * FROM mymedia.services WHERE provider='redis'")
+        .load::<Row>(&mut db::connection(pool).await?)
+        .await
+        .map_err(offline)?
+        .pop();
+    row.map(|v| redis_url(&v.endpoint, &v.username, &v.secret))
+        .transpose()
 }
 
 async fn probe(r: &ServicesRequest) -> Result<String> {
@@ -151,8 +222,16 @@ async fn probe(r: &ServicesRequest) -> Result<String> {
         }
         "bangumi" => client.get(format!("{url}/v0/subjects/1")),
         "qbittorrent" => {
-            login(&client, r).await?;
-            client.get(format!("{url}/api/v2/app/version"))
+            read_torrents(&client, r, "incomplete").await?;
+            return Ok("qBittorrent 连接成功，可读取下载列表".into());
+        }
+        "redis" => {
+            let url = redis_url(url, &r.username, &r.secret)?;
+            return if cache::redis_probe(Some(url)).await == "读写正常" {
+                Ok("Redis 读写正常".into())
+            } else {
+                Err(invalid("Redis 读写失败，请检查地址、凭据及读写权限"))
+            };
         }
         "sublarr" => client
             .get(format!("{url}/api/v1/health"))
@@ -180,6 +259,27 @@ async fn probe(r: &ServicesRequest) -> Result<String> {
         return Err(bad());
     }
     let status = response.status().as_u16();
+    if matches!(r.provider.as_str(), "tmdb" | "bangumi") {
+        let mut response = response;
+        let mut body = Vec::new();
+        while let Some(chunk) = response
+            .chunk()
+            .await
+            .map_err(|e| connection_error(e, bad()))?
+        {
+            if body.len() + chunk.len() > 1024 * 1024 {
+                return Err(bad());
+            }
+            body.extend_from_slice(&chunk);
+        }
+        let data: serde_json::Value = serde_json::from_slice(&body).map_err(|_| bad())?;
+        if (r.provider == "tmdb" && data["success"] != true)
+            || (r.provider == "bangumi" && data["id"].as_u64().is_none())
+        {
+            return Err(bad());
+        }
+        return Ok("接口验证成功".into());
+    }
     if r.provider == "ani-rss" {
         let mut response = response;
         let mut data = Vec::new();
@@ -203,8 +303,14 @@ async fn probe(r: &ServicesRequest) -> Result<String> {
 pub async fn handle(pool: &db::Db, mut r: ServicesRequest) -> Result<ServicesResponse> {
     let mut result = String::new();
     if r.action == "redis" {
-        result = format!("Redis · {}", cache::redis_probe().await);
+        result = format!(
+            "Redis · {}",
+            cache::redis_probe(redis_connection(pool, true).await?).await
+        );
     } else if r.action != "list" {
+        if r.provider == "redis" && managed_redis().is_some() {
+            return Err(invalid("Redis 由服务端环境变量管理"));
+        }
         r.endpoint = validate(&r)?;
         let mut c = db::connection(pool).await?;
         match r.action.as_str() {
@@ -216,7 +322,7 @@ pub async fn handle(pool: &db::Db, mut r: ServicesRequest) -> Result<ServicesRes
                     .map_err(offline)?;
                 result = "配置已移除".into();
             }
-            "save" | "test" => {
+            "save" | "verify_save" | "test" => {
                 if r.secret.is_empty() {
                     let previous=sql_query("SELECT * FROM mymedia.services WHERE provider=$1 AND endpoint=$2 AND username=$3")
                         .bind::<Text,_>(&r.provider).bind::<Text,_>(&r.endpoint).bind::<Text,_>(&r.username).load::<Row>(&mut c).await.map_err(offline)?;
@@ -224,15 +330,23 @@ pub async fn handle(pool: &db::Db, mut r: ServicesRequest) -> Result<ServicesRes
                         r.secret = row.secret;
                     }
                 }
-                if r.action == "test" {
-                    drop(c);
-                    result = probe(&r).await?
-                } else {
+                drop(c);
+                let verify =
+                    r.action != "save" || matches!(r.provider.as_str(), "qbittorrent" | "redis");
+                if verify {
+                    result = probe(&r).await?;
+                }
+                if r.action != "test" {
+                    let mut c = db::connection(pool).await?;
                     sql_query("INSERT INTO mymedia.services(provider,endpoint,username,secret) VALUES($1,$2,$3,$4)
                         ON CONFLICT(provider) DO UPDATE SET endpoint=excluded.endpoint,username=excluded.username,secret=excluded.secret")
                     .bind::<Text,_>(r.provider).bind::<Text,_>(r.endpoint).bind::<Text,_>(r.username).bind::<Text,_>(r.secret)
                     .execute(&mut c).await.map_err(offline)?;
-                    result = "配置已保存".into();
+                    result = if verify {
+                        format!("{result}，配置已保存")
+                    } else {
+                        "配置已保存".into()
+                    };
                 }
             }
             _ => return Err(invalid("未知操作")),

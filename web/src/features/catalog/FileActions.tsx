@@ -1,7 +1,7 @@
 import { fileOutcome } from "./fileOutcome";
 import { DeepChecks } from "./DeepChecks";
 import { useState } from "react";
-import { Button, Drawer, Group, NativeSelect, TextInput } from "@mantine/core";
+import { Button, Drawer, Group, Select, TextInput } from "@mantine/core";
 import type { CatalogItem, Library } from "../../gen/mymedia/v1/system_pb";
 
 const labels = {
@@ -211,20 +211,20 @@ export function FileActions({
               {selection.length ? (
                 <>
                   <h3>已选 {selection.length} 项</h3>
-                  <NativeSelect
+                  <Select
                     disabled={busy || cleanup || stream !== undefined}
                     label="操作方式"
                     value={action}
-                    onChange={(e) => choose(e.currentTarget.value)}
+                    onChange={(next) => choose(next ?? "")}
                     data={Object.entries(labels)
                       .filter(([value]) => (value === "extract") === (stream !== undefined))
                       .map(([value, label]) => ({ value, label }))}
                   />
-                  <NativeSelect
+                  <Select
                     disabled={busy || cleanup || stream !== undefined}
                     label="操作范围"
                     value={scope}
-                    onChange={(e) => limit(e.currentTarget.value)}
+                    onChange={(next) => limit(next ?? "")}
                     data={[
                       { value: "version", label: "仅所选版本" },
                       { value: "episode", label: "本集所有版本" },
@@ -238,11 +238,11 @@ export function FileActions({
                     </p>
                   )}
                   {action !== "delete" && stream === undefined && (
-                    <NativeSelect
+                    <Select
                       disabled={busy}
                       label="目标目录"
                       value={root}
-                      onChange={(e) => dest(e.currentTarget.value)}
+                      onChange={(next) => dest(next ?? "")}
                       data={lib.roots.map((label, i) => ({ label, value: String(i) }))}
                     />
                   )}

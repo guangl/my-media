@@ -21,6 +21,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/0004_review.sql"),
     include_str!("../../../migrations/0005_review_limits.sql"),
     include_str!("../../../migrations/0006_harvest.sql"),
+    include_str!("../../../migrations/0007_catalog_read.sql"),
 ];
 pub const CURRENT: i32 = MIGRATIONS.len() as i32;
 pub type Db = Pool<AsyncPgConnection>;
@@ -62,7 +63,7 @@ pub async fn connection(pool: &Db) -> Result<Conn> {
         metrics::events::connection_failure();
         offline(error)
     })?;
-    conn.set_instrumentation(metrics::instrument);
+    conn.set_instrumentation(metrics::instrument());
     Ok(conn)
 }
 
@@ -292,4 +293,32 @@ impl System {
         }
         Ok(())
     }
+}
+
+pub(crate) async fn connection_info(conn: &mut Conn) -> Result<serde_json::Value> {
+    #[derive(QueryableByName)]
+    struct Details {
+        #[diesel(sql_type=Text)]
+        host: String,
+        #[diesel(sql_type=Integer)]
+        port: i32,
+        #[diesel(sql_type=Text)]
+        username: String,
+        #[diesel(sql_type=Text)]
+        database: String,
+    }
+    let row=sql_query("SELECT coalesce(host(inet_server_addr()),'Unix socket') AS host, coalesce(inet_server_port(),current_setting('port')::int) AS port, current_user::text AS username, current_database() AS database")
+        .get_result::<Details>(conn).await.map_err(offline)?;
+    let managed = env::var("MYMEDIA_DATABASE_URL")
+        .ok()
+        .filter(|s| !s.is_empty());
+    let uri = managed.as_deref().and_then(|s| reqwest::Url::parse(s).ok());
+    Ok(serde_json::json!({
+        "host":uri.as_ref().and_then(|u|u.host_str()).unwrap_or(&row.host),
+        "port":uri.as_ref().and_then(|u|u.port()).map_or(row.port,i32::from),
+        "user":row.username, "database":row.database,
+        "source":if managed.is_some() {"MYMEDIA_DATABASE_URL".to_owned()}else{data().join("database.conf").display().to_string()},
+        "redisManaged":crate::services::managed_redis().is_some(),
+        "redisEnabled":env::var("MYMEDIA_CACHE_CANDIDATES").as_deref()==Ok("1")
+    }))
 }

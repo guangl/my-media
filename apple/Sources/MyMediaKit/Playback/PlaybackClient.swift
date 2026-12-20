@@ -39,7 +39,12 @@ struct PlaybackClient: Sendable {
   }
 
   func watch(_ request: WatchRequest) async throws -> WatchReply {
-    try await StatusClient.client(address).watchState(request: request).result.get()
+    try await watch(request, headers: [:])
+  }
+
+  fileprivate func watch(_ request: WatchRequest, headers: Headers) async throws -> WatchReply {
+    try await StatusClient.client(address).watchState(request: request, headers: headers).result
+      .get()
   }
 
   func records(
@@ -67,6 +72,26 @@ struct PlaybackClient: Sendable {
     guard let url = URL(string: address), info.url.hasPrefix("/play/"), !info.url.contains("..")
     else { throw URLError(.badURL) }
     return url.appending(path: String(info.url.dropFirst()))
+  }
+}
+
+// Only the current progress update carries live measurements. Never persist them for replay.
+struct PlaybackSample {
+  let session: String
+  let sequence: UInt32
+  let buffer: Double
+  let bitrate: Double
+
+  func headers(for request: WatchRequest) -> Headers {
+    guard request.session == session, request.sequence == sequence else { return [:] }
+    var headers: Headers = [:]
+    if let seconds = UInt32(exactly: buffer.rounded(.down)) {
+      headers["x-mymedia-buffer-seconds"] = [String(seconds)]
+    }
+    if let bps = UInt32(exactly: bitrate.rounded()), bps > 0 {
+      headers["x-mymedia-media-bps"] = [String(bps)]
+    }
+    return headers
   }
 }
 
@@ -133,8 +158,10 @@ final class ProgressJournal {
     rejected[address]?.remove(req.session)
     storage.set(pending, forKey: key(address))
   }
-  func flush(_ client: PlaybackClient) async {
-    await replay(client.address) { request in _ = try await client.watch(request) }
+  func flush(_ client: PlaybackClient, sample: PlaybackSample? = nil) async {
+    await replay(client.address) { request in
+      _ = try await client.watch(request, headers: sample?.headers(for: request) ?? [:])
+    }
   }
 
   func discardRejected(_ address: String, session: String, matching bytes: Data) {

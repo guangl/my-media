@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { Button, TextInput, NativeSelect, Group, Stack, Checkbox } from "@mantine/core";
+import { Button, TextInput, Select, Group, Stack, Checkbox } from "@mantine/core";
 import { useState } from "react";
 import { api } from "../../api/client";
 import type { Library } from "../../gen/mymedia/v1/system_pb";
@@ -7,7 +7,7 @@ import { useAction } from "./useAction";
 
 export function Schedule({ library: l, refresh }: { library: Library; refresh: () => void }) {
   const [cron, setCron] = useState(l.cron);
-  const [naming, setNaming] = useState(l.naming);
+
   const [idleOnly, setIdle] = useState(l.idleOnly);
   const [priority, setPriority] = useState("1");
   const [dependsOn, setParent] = useState("");
@@ -21,7 +21,7 @@ export function Schedule({ library: l, refresh }: { library: Library; refresh: (
   return (
     <>
       <details onToggle={(e) => setOpen(e.currentTarget.open)}>
-        <summary>扫描计划与命名</summary>
+        <summary>扫描计划</summary>
         <Stack mt="md">
           <TextInput
             label="Cron（北京时间）"
@@ -36,12 +36,6 @@ export function Schedule({ library: l, refresh }: { library: Library; refresh: (
             checked={idleOnly}
             onChange={(e) => setIdle(e.target.checked)}
           />
-          <TextInput
-            label="命名模板"
-            description="用 / 分隔目录和文件名，例如 {title} ({year})/S{season}/E{episode} {quality}。省略目录时按作品和季归档。默认保留字幕组和画质编码标签，写入 {group} 或 {tags} 可只保留指定项，{clean} 两项都不保留。扫描不会改名。"
-            value={naming}
-            onChange={(e) => setNaming(e.target.value)}
-          />
           <Group>
             <Button
               color="cyan"
@@ -49,9 +43,13 @@ export function Schedule({ library: l, refresh }: { library: Library; refresh: (
               disabled={busy}
               onClick={() =>
                 run(async () => {
-                  await api.updateLibrary({ id: l.id, cron, naming, idleOnly });
+                  const latest = (await api.listLibraries({})).libraries.find(
+                    (row) => row.id === l.id,
+                  );
+                  if (!latest) return "媒体库不存在";
+                  await api.updateLibrary({ id: l.id, cron, naming: latest.naming, idleOnly });
                   refresh();
-                  return "计划和命名模板已保存";
+                  return "扫描计划已保存";
                 })
               }
             >
@@ -59,10 +57,10 @@ export function Schedule({ library: l, refresh }: { library: Library; refresh: (
             </Button>
           </Group>
           <div className="pair">
-            <NativeSelect
+            <Select
               label="手动扫描的前置任务"
               value={dependsOn}
-              onChange={(e) => setParent(e.target.value)}
+              onChange={(next) => setParent(next ?? "")}
               data={[
                 { value: "", label: "无" },
                 ...(tasks.data?.tasks ?? [])

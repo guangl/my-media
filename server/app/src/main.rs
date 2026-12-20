@@ -80,6 +80,7 @@ async fn run(workers: &Handle) -> std::io::Result<()> {
     workers.spawn(updates::monitor());
     workers.spawn(system.clone().worker(policy));
     workers.spawn(system.clone().broadcast());
+    workers.spawn(files::duplicates::worker(system.clone()));
     workers.spawn(files::deep::worker(system.clone()));
     workers.spawn(subtitles::worker(system.clone()));
     workers.spawn(schedule::monitor(system.clone()));

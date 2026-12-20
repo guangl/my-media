@@ -14,7 +14,7 @@ from urllib.request import Request, urlopen
 import psycopg
 from coverage_suites import run_swift_tests
 from dynamic_hdr import check_dynamic_hdr
-from harness import collect_coverage, server, url, wait_for
+from harness import choose, collect_coverage, server, url, wait_for
 
 
 def media(args):
@@ -180,7 +180,8 @@ with (
                 page = browser.new_page(viewport={"width": 1440, "height": 1000})
                 save = collect_coverage(page, "captions")
                 page.goto(api.base + "/catalog")
-                page.get_by_label("中文字幕", exact=True).select_option("unknown")
+                page.get_by_role("button",name="文件",exact=True).click()
+                choose(page.get_by_role("combobox", name="中文字幕", exact=True), "unknown")
                 row = page.locator(f'[data-item-id="{ids[video]}"]')
                 row.locator(".itemName").click()
                 page.locator("summary").filter(has_text="待核实").click()
@@ -188,7 +189,7 @@ with (
                     page.screenshot(path=Path(dest) / "captions.png", animations="disabled")
                 page.get_by_text("确认仅有中文硬字幕", exact=True).click()
                 row.wait_for(state="detached")
-                page.get_by_label("中文字幕", exact=True).select_option("hard")
+                choose(page.get_by_role("combobox", name="中文字幕", exact=True), "hard")
                 row.wait_for()
                 assert matching(chinese="hard") == {video}
                 if save: save()
@@ -384,6 +385,9 @@ with (
         records=json.load(urlopen(sessions))
         active=next(r for r in records if r["id"]==test_session["session"])
         assert active["device"]=="测试设备" and active["bytes"]==32 and active["mode"]=="direct"
+        assert active["sourceBitrate"] == test_session["bitrate"] > 0
+        assert active["mediaBitrate"] is None and active["buffer"] is None
+        assert active["rate"] <= 32
         assert test_session["url"].split("/")[2] not in json.dumps(records)
         close=Request(sessions+"/"+active["id"]+"/stop",data=b"{}",headers={"Content-Type":"application/json"})
         assert urlopen(close).status==204
@@ -420,17 +424,16 @@ with (
         fetch(route.rsplit("/", 1)[0] + "/unknown", expected=404)
         fetch(route, str(len(data)) + "-", 416)
         assert fetch(route.rsplit("/", 1)[0] + "/4.jpg").startswith(b"\xff\xd8")
-        assert (
-            state(
-                "progress",
-                session=a["session"],
-                sequence=2,
-                position=7,
-                elapsed=4,
-                speed=1.5,
-            )["affected"]
-            == 1
+        sample = Request(
+            api.base + "/mymedia.v1.SystemService/WatchState",
+            data=json.dumps(dict(action="progress", session=a["session"], sequence=2,
+                                 position=7, elapsed=4, speed=1.5)).encode(),
+            headers={"Content-Type": "application/json", "Connect-Protocol-Version": "1",
+                     "X-MyMedia-Buffer-Seconds": "8", "X-MyMedia-Media-Bps": "4123456"},
         )
+        assert json.load(urlopen(sample))["affected"] == 1
+        measured = next(r for r in json.load(urlopen(sessions)) if r["id"] == a["session"])
+        assert measured["buffer"] == 8 and measured["mediaBitrate"] == 4123456
         for seq in [2, 1]:
             assert not state(
                 "progress", session=a["session"], sequence=seq, position=2
@@ -792,7 +795,7 @@ with (
         wait_for(api, "completed")
         items = api("Catalog", {"libraryId": hevc_lib})["items"]
         assert len(items) == 2
-        assert list(root.rglob("*.clusters"))
+        assert not list(root.rglob("*.clusters"))
         styled = b" subtitles " in media(["-filters"])
         for item in items:
             for mode in ("remux", "audio"):
@@ -836,6 +839,7 @@ with (
                         item["path"], mode, durations, i, actual, expected
                     )
                 state("close", session=reply["session"])
+        assert list(root.rglob("*.clusters"))
         check_dynamic_hdr(api, root, media)
         video.touch()
         api("Playback", {"itemId": ids[video], "player": "apple"}, 400)
@@ -1031,6 +1035,11 @@ with (
             time.sleep(0.1)
         backdrop = next(f["value"] for f in row["fields"] if f["key"] == "backdrop")
         assert row["thumbnail"] != backdrop
+        assert row["thumbnail"].endswith("-1440-q90-v1.webp")
+        dimensions = subprocess.check_output(
+            ["ffprobe","-v","error","-show_entries","stream=width,height","-of","csv=p=0","pipe:0"],
+            input=fetch(api.base + row["thumbnail"]),timeout=10)
+        assert dimensions.strip()==b"160,90", dimensions
         assert originals == {p: p.read_bytes() for p in work.glob("*.jpg")}
         for path in originals:
             path.unlink()

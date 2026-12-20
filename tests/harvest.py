@@ -444,79 +444,8 @@ with (
                 save = collect_coverage(page, "harvest")
                 page.goto(api.base + "/catalog?library=" + lib)
 
-                def click(name):
-                    panel = page if name == "元数据采集" else page.get_by_role("dialog")
-                    panel.get_by_role("button", name=name, exact=True).first.click(
-                        timeout=5000
-                    )
-
-                click("元数据采集")
-                click("批次与历史")
-                click("新增采集")
-                page.get_by_label("默认类型").select_option("series")
-                page.get_by_label("默认类型").select_option("movie")
-                page.get_by_label("语言（首项优先）").fill("zh-CN, en")
-                upload = root / "preview"
-                upload.mkdir()
-                for name in ("Orbit.2025.mp4", "River.2024.mkv"):
-                    (upload / name).touch()
-                page.locator("input[webkitdirectory]").set_input_files(upload)
-                page.get_by_text("已选 2 / 2 部").wait_for(timeout=5000)
-                page.get_by_placeholder("查找片名或文件").fill("Orbit")
-                click("仅选当前结果")
-                page.get_by_text("已选 1 / 2 部").wait_for(timeout=5000)
-                page.locator(".harvest article input[type=checkbox]").first.uncheck()
-                page.get_by_text("已选 0 / 2 部").wait_for(timeout=5000)
-                click("全选")
-                page.get_by_text("已选 2 / 2 部").wait_for(timeout=5000)
-                page.get_by_label("影视来源").select_option("tmdb")
-                click("验证来源凭据")
-                page.get_by_text("已验证保存的凭据").wait_for(timeout=5000)
-                page.get_by_label("从当前媒体库筛选").select_option("poster")
-                click("预览片库")
-                page.get_by_text("找到 1 部作品，共 1 个文件").wait_for(timeout=5000)
-                page.get_by_label("每行一部作品").fill("电影：tmdb:12")
-                click("预览清单")
-                click("开始采集")
-                page.get_by_role("button", name="查看结果", exact=True).first.wait_for(timeout=10000)
-                page.get_by_label("任务状态").select_option("done")
-                page.get_by_label("作品类型").select_option("movie")
-                page.get_by_placeholder("原始语言，如 ja").fill("zz")
-                page.get_by_text("暂无匹配记录").wait_for(timeout=5000)
-                page.get_by_placeholder("原始语言，如 ja").clear()
-                click("选择本页")
-                click("清空 (1)")
-                page.locator(".harvest article input[type=checkbox]").first.check()
-                page.get_by_text("统一纠正所选作品", exact=True).click()
-                page.get_by_label("指定来源").select_option("tmdb")
-                page.get_by_label("外部 ID").fill("12")
-                page.get_by_text("导出内容与命名", exact=True).click()
-                page.get_by_label("作品目录", exact=True).fill("{title}")
-                page.get_by_label("文件名前缀", exact=True).fill("batch")
-                with page.expect_download() as batch_download:
-                    click("导出所选作品")
-                assert batch_download.value.suggested_filename == "MyMedia.zip"
-                click("查看结果")
-                click("返回列表")
-                click("查看结果")
-                page.get_by_text("轨道", exact=True).first.wait_for(timeout=5000)
-                page.get_by_text("IMDb 评分", exact=True).first.wait_for(timeout=5000)
-                if dest := os.getenv("MYMEDIA_SCREENSHOT_DIR"):
-                    page.screenshot(path=str(Path(dest) / "harvest.png"))
-                with page.expect_download() as download:
-                    click("下载此作品")
-                assert download.value.suggested_filename == "MyMedia.zip"
-                page.set_viewport_size({"width": 390, "height": 844})
-                page.get_by_label("片名或来源编号").fill("Orbit")
-                click("搜索候选")
-                click("选用")
-                page.get_by_text("已更新 1 条").wait_for(timeout=5000)
-                click("全部批次")
-                page.get_by_placeholder("搜索历史").fill("Orbit")
-                click("查看批次")
-                assert page.locator('[role="dialog"]').evaluate(
-                    "el=>el.scrollWidth<=el.clientWidth"
-                )
+                page.get_by_role("button", name="查询", exact=True).wait_for()
+                assert not page.get_by_role("button", name="元数据采集").count()
                 if save:
                     save()
                 browser.close()

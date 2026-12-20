@@ -33,7 +33,7 @@ zip = { version = "9", default-features = false, features = ["deflate"] }
 roxmltree = "0.21"
 encoding_rs = "0.8"
 blake3 = "1"
-imagesize = {version="0.15",default-features=false,features=["jpeg","png"]}
+imagesize = {version="0.15",default-features=false,features=["jpeg","png","webp"]}
 tantivy = { version = "0.25", default-features = false, features = ["mmap", "lz4-compression"] }
 pinyin = {version="0.11",default-features=false,features=["plain"]}
 ferrous-opencc = { version = "0.4", default-features = false, features = ["t2s-conversion"] }

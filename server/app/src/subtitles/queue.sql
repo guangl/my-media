@@ -3,7 +3,8 @@ WITH selected AS (
 ), eligible AS (
  SELECT f.id,f.fingerprint FROM mymedia.review_file f
  LEFT JOIN selected ON selected.id=f.id AND selected.revision=f.revision
- WHERE f.library_id=$1::uuid AND f.problem='' AND ($3 OR selected.id IS NOT NULL)
+ WHERE f.library_id=$1::uuid AND f.problem=''
+ AND ($5='' OR EXISTS(SELECT FROM mymedia.catalog_card x WHERE x.id=f.id AND x.identity=$5 AND ($6='' OR x.season=$6))) AND ($3 OR selected.id IS NOT NULL)
  AND CASE WHEN $4 THEN f.media_info->>'captionReview' IS NULL ELSE f.media_info->>'captionReview'='missing' END
  AND coalesce(f.media_info->>'chinese','')<>'yes'
  AND coalesce(f.media_info->>'sidecar','no')<>'yes'

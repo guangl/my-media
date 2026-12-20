@@ -17,8 +17,17 @@ struct TrackPreferences {
   }
 
   var rate: Double {
+    if let scope {
+      let saved = defaults.double(forKey: "lastPlaybackRate." + scope)
+      if (0.5...2).contains(saved) { return saved }
+    }
     let global = defaults.double(forKey: "defaultRate")
     return (0.5...2).contains(global) ? global : 1
+  }
+
+  func rememberRate(_ rate: Double) {
+    guard let scope, (0.5...2).contains(rate) else { return }
+    defaults.set(rate, forKey: "lastPlaybackRate." + scope)
   }
 
   func rule(_ kind: String) -> SkipRule {

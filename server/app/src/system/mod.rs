@@ -7,6 +7,7 @@ use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 pub(crate) struct System {
+    tuned: tokio::sync::OnceCell<()>,
     pub(crate) search: crate::search::Search,
     pub(crate) pool: OnceLock<db::Db>,
     pub(crate) wake: tokio::sync::Notify,
@@ -24,6 +25,7 @@ impl System {
             let _ = pool.set(db::pool(url));
         }
         Self {
+            tuned: Default::default(),
             pool,
             search: Default::default(),
             budget: Budget::new(2, 1),
@@ -41,6 +43,9 @@ impl System {
             .ok_or_else(|| db::invalid("尚未配置数据库"))?;
         let mut c = db::connection(pool).await?;
         db::require_current(&mut c).await?;
+        self.tuned
+            .get_or_try_init(|| crate::jobs::background::tune(&mut c))
+            .await?;
         Ok(pool)
     }
     pub(crate) async fn conn(&self) -> db::Result<db::Conn> {
@@ -50,6 +55,9 @@ impl System {
             .ok_or_else(|| db::invalid("请先配置数据库"))?;
         let mut c = db::connection(pool).await?;
         db::require_current(&mut c).await?;
+        self.tuned
+            .get_or_try_init(|| crate::jobs::background::tune(&mut c))
+            .await?;
         Ok(c)
     }
     pub(crate) async fn probe(&self) -> (&'static str, Option<db::Settings>) {

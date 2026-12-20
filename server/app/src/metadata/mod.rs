@@ -52,7 +52,7 @@ pub async fn search(pool: &db::Db, r: CandidatesRequest) -> Result<CandidatesRes
     let [lang, category]: [String; 2] = serde_json::from_str(&row.data).map_err(offline)?;
     let src = Source::load(pool, &r.provider, &lang, kind(&category, "", &r.media_type)).await?;
     Ok(CandidatesResponse {
-        matches: src.lookup(r.title.trim(), &r.year).await?,
+        matches: src.lookup(pool, r.title.trim(), &r.year).await?,
         ..Default::default()
     })
 }

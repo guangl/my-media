@@ -7,6 +7,7 @@ use diesel_async::{AsyncConnection, RunQueryDsl};
 pub(crate) use files::video_extension;
 use files::{Rules, checked_exists, current, walk};
 pub use files::{same, version};
+use futures_util::{StreamExt, stream};
 use identify::identify;
 pub use monitor::monitor;
 use probe::{below, probe};
@@ -92,7 +93,9 @@ pub async fn rules(pool: &db::Db, mut r: ScanRulesRequest) -> Result<ScanRulesRe
                 return Err(invalid("此媒体库仅支持本地识别"));
             }
             Rules::parse(&r)?;
-            metadata::provider(&r.provider)?;
+            if r.provider != "auto" {
+                metadata::provider(&r.provider)?;
+            }
             r.action.clear();
             r.after.clear();
             let mut c = db::connection(pool).await?;
@@ -107,7 +110,7 @@ pub async fn rules(pool: &db::Db, mut r: ScanRulesRequest) -> Result<ScanRulesRe
             let downloading = services::downloads(pool).await?;
             let mut rows = Vec::new();
             for root in cfg.roots {
-                let (tx, _rx) = watch::channel(0);
+                let (tx, _rx) = watch::channel((0, 0));
                 let w = walk(&root, &cfg.kind, &r, tx).await?;
                 reply.excluded += w.skip.len() as u32;
                 rows.extend(w.skip);
@@ -315,7 +318,12 @@ async fn reconcile(
     Ok(())
 }
 
-pub async fn scan(pool: &db::Db, l: Lease, root: String, tx: watch::Sender<i32>) -> Result<i32> {
+pub async fn scan(
+    pool: &db::Db,
+    l: Lease,
+    root: String,
+    tx: watch::Sender<(i32, i32)>,
+) -> Result<i32> {
     let cfg = config(pool, &l.library).await?;
     let r = settings(&cfg, &l.library)?;
     let w = walk(&root, &cfg.kind, &r, tx.clone()).await?;
@@ -361,7 +369,8 @@ pub async fn scan(pool: &db::Db, l: Lease, root: String, tx: watch::Sender<i32>)
             changed.push(f)
         }
     }
-    tx.send_replace(count);
+    let unchanged = count;
+    tx.send_replace((count, unchanged));
     // Two observations across a quiet interval, shared by the whole batch.
     if changed.iter().any(|f| f.bytes != 0) {
         tokio::time::sleep(Duration::from_secs(2)).await;
@@ -374,25 +383,41 @@ pub async fn scan(pool: &db::Db, l: Lease, root: String, tx: watch::Sender<i32>)
             .map_err(|_| invalid("下载器不可用，暂缓检查新文件"))?
     };
     let mut again = false;
-    for f in changed {
-        if playback::active() {
-            tokio::time::sleep(Duration::from_millis(150)).await;
-        }
-        if downloading
-            .iter()
-            .any(|p| Path::new(&f.path).starts_with(p))
-        {
+    // Probe ahead within one root. Keep catalog commits in traversal order.
+    static DURING_PLAYBACK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let kind = &cfg.kind;
+    let lanes = if library::local_only(kind) {
+        1
+    } else {
+        *probe::LANES
+    };
+    let downloading = &downloading;
+    let mut inspections = stream::iter(changed)
+        .map(|f| async move {
+            let _guard = if playback::active() {
+                let guard = DURING_PLAYBACK.lock().await;
+                tokio::time::sleep(Duration::from_millis(150)).await;
+                Some(guard)
+            } else {
+                None
+            };
+            if downloading
+                .iter()
+                .any(|p| Path::new(&f.path).starts_with(p))
+                || !current(&f)
+            {
+                return (f, None);
+            }
+            let result = contents::inspect(&f, kind).await;
+            (f, Some(result))
+        })
+        .buffered(lanes);
+    while let Some((f, inspected)) = inspections.next().await {
+        let Some((problem, info, seconds, contents, mut media_info)) = inspected else {
             known.remove(&f.path);
             again = true;
             continue;
-        }
-        if !current(&f) {
-            known.remove(&f.path);
-            again = true;
-            continue;
-        }
-        let (problem, info, seconds, contents, mut media_info) =
-            contents::inspect(&f, &cfg.kind).await;
+        };
         // New files and probe backfills must publish the track inventory in
         // the same write. Only standalone sidecar changes need another revision.
         if !library::local_only(&cfg.kind)
@@ -435,7 +460,7 @@ pub async fn scan(pool: &db::Db, l: Lease, root: String, tx: watch::Sender<i32>)
         let large = contents.len() > 100;
         rows.push(json!({"previous":previous,"previous_fp":previous_fp,"path":f.path,"fp":format!("{}:{}",f.version,r.min_seconds),"title":title,"season":season,"episode":episode,"year":year,"problem":problem,"info":info,"contents":contents,"media_info":media_info}));
         count += 1;
-        tx.send_replace(count);
+        tx.send_replace((count, unchanged));
         if rows.len() >= 64 || count == 1 || large {
             flush(pool, &l, &root, cfg.rules_version, &mut rows).await?
         }

@@ -112,6 +112,8 @@ struct Entry {
     transfer: Arc<live::Transfer>,
     client: String,
     buffer: Option<u32>,
+    source_bitrate: f64,
+    media_bitrate: Option<(Instant, u32)>,
     session: Arc<Session>,
     last: Instant,
 }
@@ -176,7 +178,7 @@ pub fn active() -> bool {
         .values()
         .any(|e| e.activity().elapsed().as_secs() < 45)
 }
-pub fn touch(id: &str, buffer: Option<u32>) {
+pub fn touch(id: &str, buffer: Option<u32>, media_bitrate: Option<u32>) {
     if let Some(entry) = SESSIONS
         .lock()
         .unwrap()
@@ -185,6 +187,9 @@ pub fn touch(id: &str, buffer: Option<u32>) {
     {
         entry.last = Instant::now();
         entry.buffer = buffer;
+        entry.media_bitrate = media_bitrate
+            .filter(|rate| *rate > 0)
+            .map(|rate| (entry.last, rate));
     }
 }
 pub fn close(id: &str) {
@@ -607,6 +612,8 @@ pub async fn start(pool: &db::Db, r: PlaybackRequest, client: String) -> Result<
             session: Arc::new(session),
             client,
             buffer: None,
+            source_bitrate: number(&info["format"]["bit_rate"]),
+            media_bitrate: None,
             transfer: Arc::default(),
             last: Instant::now(),
         },

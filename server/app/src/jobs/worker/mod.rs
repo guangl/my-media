@@ -180,7 +180,7 @@ async fn run(pool: &db::Db, job: Job, policy: &RetryPolicy) -> Result<()> {
     metrics::QUEUE_MS.fetch_add(job.wait_ms as u64, Relaxed);
     let mut job = job;
     let start = std::time::Instant::now();
-    let base = job.checkpoint_files;
+    let mut base = job.checkpoint_files;
     let deadline = tokio::time::sleep(policy.timeout);
     tokio::pin!(deadline);
     let mut first_failure = None;
@@ -196,8 +196,10 @@ async fn run(pool: &db::Db, job: Job, policy: &RetryPolicy) -> Result<()> {
             }
             continue;
         }
-        let (tx, rx) = tokio::sync::watch::channel(0);
-        let speed = |n: i32| (n - base) as f64 / start.elapsed().as_secs_f64().max(0.001);
+        let (tx, rx) = tokio::sync::watch::channel((0, 0));
+        let speed = |n: i32| {
+            (n - base - rx.borrow().1).max(0) as f64 / start.elapsed().as_secs_f64().max(0.001)
+        };
         // A flush may hold the scan row while awaiting COMMIT. Keep polling it
         // even when the heartbeat is waiting to update the same row.
         let result = {
@@ -214,7 +216,7 @@ async fn run(pool: &db::Db, job: Job, policy: &RetryPolicy) -> Result<()> {
             let heartbeat = async {
                 loop {
                     tokio::time::sleep(Duration::from_secs(1)).await;
-                    let n = job.checkpoint_files + *rx.borrow();
+                    let n = job.checkpoint_files + rx.borrow().0;
                     if !progress(pool, &job, n, "running", "", speed(n), job.completed_roots)
                         .await?
                     {
@@ -229,7 +231,7 @@ async fn run(pool: &db::Db, job: Job, policy: &RetryPolicy) -> Result<()> {
             }
         };
         let Some(result) = result else {
-            let n = job.checkpoint_files + *rx.borrow();
+            let n = job.checkpoint_files + rx.borrow().0;
             return policy.fail(pool, &job, n, "扫描超时").await;
         };
         let n = match result {
@@ -257,6 +259,7 @@ async fn run(pool: &db::Db, job: Job, policy: &RetryPolicy) -> Result<()> {
         {
             return Ok(());
         }
+        base += rx.borrow().1;
     }
     if let Some(error) = first_failure {
         return policy

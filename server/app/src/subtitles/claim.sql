@@ -3,6 +3,10 @@ WITH gate AS MATERIALIZED (SELECT mymedia.work_claim('subtitle',$1) locked),
  SELECT item_id FROM mymedia.subtitle_job,gate WHERE gate.locked
  AND NOT EXISTS (SELECT FROM mymedia.catalog c JOIN mymedia.library l ON l.id=c.library_id
                  WHERE c.id=subtitle_job.item_id AND NOT c.removed AND c.root=ANY(l.unavailable))
+ -- Queue frame sampling behind the same library's initial disk reads.
+ AND NOT (review AND status='queued' AND priority<=0 AND EXISTS (
+    SELECT FROM mymedia.scan sc JOIN mymedia.catalog f ON f.library_id=sc.library_id
+    WHERE f.id=subtitle_job.item_id AND sc.status='running' AND sc.expires>now()))
  AND ((status='queued' AND (retry_at IS NULL OR retry_at<=now())) OR (status='running' AND updated<now()-interval '1 minute'))
  ORDER BY priority DESC,updated,item_id LIMIT 1 FOR UPDATE OF subtitle_job SKIP LOCKED
 ), claimed AS (

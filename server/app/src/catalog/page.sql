@@ -25,8 +25,12 @@ WITH items AS NOT MATERIALIZED (
         AND (NOT ($10::jsonb ? 'watch') OR COALESCE(
           (SELECT CASE WHEN r.watched THEN 'watched' WHEN r.position>0 THEN 'progress' ELSE 'new' END
             FROM mymedia.resume r WHERE r.watch_key=mymedia.cut_key(c.library_id,c.path,c.manual_cut)), 'new')=$10::jsonb->>'watch')
-        AND ($10::jsonb='{}' OR NOT EXISTS (
-          SELECT 1 FROM jsonb_each_text($10::jsonb) f WHERE (CASE f.key
+        AND (NOT ($10::jsonb ? 'workKey') OR
+          coalesce(c.library_id::text||'/tmdb-'||substring(c.path from '(?i)\[tmdbid=([0-9]+)\]'),
+                   mymedia.work_key(c.library_id,c.series,c.year,c.id))=$10::jsonb->>'workKey')
+        AND (NOT ($10::jsonb ? 'season') OR c.season=$10::jsonb->>'season')
+        AND (($10::jsonb-'workKey'-'season')='{}' OR NOT EXISTS (
+          SELECT 1 FROM jsonb_each_text($10::jsonb-'workKey'-'season') f WHERE (CASE f.key
             WHEN 'watch' THEN true
             WHEN 'gaps' THEN (f.value='yes')=EXISTS (
                 SELECT 1 FROM mymedia.episode_inventory g WHERE g.library_id=c.library_id
@@ -86,7 +90,7 @@ WITH items AS NOT MATERIALIZED (
             WHEN 'character' THEN strpos(lower(fields->>'characters'),lower($3))>0
               OR strpos(lower(fields->>'characters'),$9)>0
             ELSE true END
-    ), results AS NOT MATERIALIZED (
+    ) /* filtered end */, results AS NOT MATERIALIZED (
         SELECT * FROM filtered WHERE $8<>'work' OR id IN
         (SELECT DISTINCT ON (library_id,coalesce(nullif(series,''),id::text),year) id
          FROM filtered

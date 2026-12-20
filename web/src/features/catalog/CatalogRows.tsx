@@ -1,3 +1,4 @@
+import { info } from "./Works";
 import { Checkbox } from "@mantine/core";
 import {
   tableFeatures,
@@ -7,6 +8,7 @@ import {
 } from "@tanstack/react-table";
 import type { Row } from "@tanstack/react-table";
 import { useVirtualizer } from "@tanstack/react-virtual";
+import type { SyntheticEvent } from "react";
 import { useRef } from "react";
 import type { CatalogItem } from "../../gen/mymedia/v1/system_pb";
 import { states } from "./options";
@@ -16,13 +18,33 @@ export const catalogFeatures = tableFeatures({
   rowSortingFeature,
   rowPaginationFeature,
 });
+function isPrivateMovie(item: CatalogItem) {
+  return item.provider === "av" || item.path.startsWith("/media/.private-video/");
+}
+
+export function catalogImage(item: CatalogItem, kind: string) {
+  const privateMovie = isPrivateMovie(item);
+  const artwork = privateMovie ? info(item, "poster") : item.episode ? info(item, "still") : "";
+  const preferred = artwork.startsWith("/images/posters/") ? artwork : "";
+  const fallback = (!privateMovie && item.thumbnail) || "/art/" + kind + ".svg";
+  return {
+    src: preferred || fallback,
+    onError: (event: SyntheticEvent<HTMLImageElement>) => {
+      const image = event.currentTarget;
+      if (image.getAttribute("src") !== fallback) image.src = fallback;
+    },
+  };
+}
+
 const rowHeight = 128;
 export function CatalogRows({
+  more,
   rows,
   grid,
   kind,
   edit,
 }: {
+  more: React.ReactNode;
   rows: Row<typeof catalogFeatures, CatalogItem>[];
   grid: boolean;
   kind: string;
@@ -40,9 +62,34 @@ export function CatalogRows({
 
   function render(row: Row<typeof catalogFeatures, CatalogItem>, top?: number) {
     const i = row.original;
+    const privateMovie = isPrivateMovie(i);
+    const picture = catalogImage(i, kind);
+    const number = privateMovie ? i.externalId : "";
+    const title =
+      number && !i.title.toUpperCase().startsWith(number.toUpperCase())
+        ? number + " " + i.title
+        : i.title;
+    const year = info(i, "date").match(/(?:19|20)\d{2}/)?.[0];
+    const episode =
+      i.episode && "S" + (i.season || "1").padStart(2, "0") + " E" + i.episode.padStart(2, "0");
+    const duration = Number(i.technical.match(/([0-9.]+) 秒/)?.[1]);
+    const caption = [
+      info(i, "episodeAirDate"),
+      i.technical.match(/1080p|720p|4k|\bsd\b/i)?.[0],
+      duration ? Math.round(duration / 60) + " 分钟" : "",
+      i.state === "queued"
+        ? "等待采集"
+        : i.state === "running"
+          ? "正在采集"
+          : i.state === "review"
+            ? i.reason || "待确认"
+            : "",
+    ]
+      .filter(Boolean)
+      .join(" · ");
     return (
       <div
-        className="line media"
+        className={privateMovie ? "line media jacket" : "line media"}
         key={row.id}
         data-item-id={row.id}
         style={
@@ -54,29 +101,53 @@ export function CatalogRows({
           checked={row.getIsSelected()}
           onChange={row.getToggleSelectedHandler()}
         />
-        <img className="thumb" alt="" loading="lazy" src={i.thumbnail || "/art/" + kind + ".svg"} />
+        {privateMovie && picture.src.startsWith("/art/") ? (
+          <div className="thumb episodeTile">{number || "待匹配"}</div>
+        ) : episode && picture.src.startsWith("/art/") ? (
+          <div className="thumb episodeTile">{episode}</div>
+        ) : (
+          <img className="thumb" alt="" loading="lazy" {...picture} />
+        )}
         <div style={{ flex: 1 }}>
-          <button className="itemName" onClick={() => edit(i)}>
-            {i.title} {i.season && "S" + i.season} {i.episode && "E" + i.episode}
+          <button
+            className="itemName"
+            aria-label={[i.title, episode, info(i, "episodeTitle")].filter(Boolean).join(" ")}
+            onClick={() => edit(i)}
+          >
+            <span>{episode ? episode + "　" + (info(i, "episodeTitle") || i.title) : title}</span>
           </button>
           <p title={i.path}>{i.path}</p>
           <p>
-            {i.technical} {i.externalId && i.provider + " · " + i.externalId}
+            {privateMovie
+              ? year || caption
+              : caption || i.externalId || i.technical.split(" · ")[1]}
           </p>
-          <span className={i.playable || i.state === "indexed" ? "ok" : "warn"}>
-            {states[i.state]}{" "}
-            {i.state === "indexed" ? "" : i.playable ? "通过快速检查" : "暂不可用"} {i.reason}
-          </span>
+          {grid && info(i, "episodeSummary") && (
+            <p className="episodeIntro">{info(i, "episodeSummary")}</p>
+          )}
+          {(["error", "held", "missing", "offline"].includes(i.state) ||
+            (!i.playable && i.state !== "indexed")) && (
+            <span className="warn">
+              {states[i.state]} {i.reason}
+            </span>
+          )}
         </div>
       </div>
     );
   }
-  if (grid) return <div className="mediaGrid">{rows.map((row) => render(row))}</div>;
+  if (grid)
+    return (
+      <>
+        <div className="mediaGrid">{rows.map((row) => render(row))}</div>
+        {more}
+      </>
+    );
   return (
-    <div className="mediaList" ref={viewport} role="region" aria-label="本页媒体" tabIndex={0}>
+    <div className="mediaList" ref={viewport} role="region" aria-label="媒体文件" tabIndex={0}>
       <div style={{ height: virtual.getTotalSize(), position: "relative" }}>
         {virtual.getVirtualItems().map((item) => render(rows[item.index], item.start))}
       </div>
+      {more}
     </div>
   );
 }

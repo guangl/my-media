@@ -1,10 +1,12 @@
+import { languageOptions } from "./languages";
+import { DirectoryPicker } from "./DirectoryPicker";
 import type { GetStatusResponse, Library } from "../../gen/mymedia/v1/system_pb";
 import { labels } from "../tasks/taskLabels";
 import { providers } from "../catalog/options";
 import { Schedule } from "./Schedule";
 import { Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
-import { Button, TextInput, NativeSelect, Textarea, Group, Stack } from "@mantine/core";
+import { Button, TextInput, Select, Group, Stack } from "@mantine/core";
 import { useForm } from "@mantine/form";
 import { useState } from "react";
 import { api } from "../../api/client";
@@ -21,8 +23,8 @@ const kinds = [
   { value: "anime", label: "番剧" },
   { value: "documentary", label: "纪录片" },
 ];
-export function Libraries({ data }: { data: GetStatusResponse }) {
-  const root = data.mediaRoot;
+export function Libraries() {
+  const [roots, setRoots] = useState<string[]>([]);
   const state = useQuery({
     queryKey: ["libraries"],
     queryFn: () => api.listLibraries({}),
@@ -33,10 +35,9 @@ export function Libraries({ data }: { data: GetStatusResponse }) {
   const [notice, setNotice] = useState("");
   const form = useForm({
     mode: "uncontrolled",
-    initialValues: { name: "", kind: "movie", provider: "local", language: "zh-CN", roots: "" },
+    initialValues: { name: "", kind: "movie", provider: "auto", language: "zh-CN" },
     validate: {
       name: (v) => (v.trim() ? null : "请输入名称"),
-      roots: (v) => (v.trim() ? null : "请填写目录"),
       language: (v) => (v.trim() ? null : "请填写语言"),
     },
   });
@@ -51,16 +52,12 @@ export function Libraries({ data }: { data: GetStatusResponse }) {
   }
   return (
     <>
-      {state.isError ? (
-        <p className="warn">读取媒体库失败，请检查数据库连接。</p>
-      ) : (
-        state.data && <Review data={data} libraries={state.data.libraries} />
-      )}
+      {state.isError && <p className="warn">读取媒体库失败，请检查数据库连接。</p>}
       {!!state.data?.libraries.length && (
         <div className="libraryList">
           {state.data.libraries.map((l) => (
             <section key={l.id} className="library">
-              <Link to="/options" search={{ library: l.id }} className="cover">
+              <Link to="/catalog" search={{ library: l.id }} className="cover">
                 <img src={"/art/" + l.kind + ".svg"} alt="" />
                 <span>{l.name}</span>
               </Link>
@@ -102,12 +99,10 @@ export function Libraries({ data }: { data: GetStatusResponse }) {
             try {
               await api.createLibrary({
                 ...v,
-                roots: v.roots
-                  .split("\n")
-                  .map((x) => x.trim())
-                  .filter(Boolean),
+                roots,
               });
               form.reset();
+              setRoots([]);
               await state.refetch();
               setNotice("媒体库已创建，首次扫描已排队。");
             } catch (e) {
@@ -118,71 +113,38 @@ export function Libraries({ data }: { data: GetStatusResponse }) {
           })}
         >
           <Stack>
-            <h2>{state.data?.libraries.length ? "添加媒体库" : "02　创建媒体库"}</h2>
-            <TextInput key={form.key("name")} label="媒体库名称" {...form.getInputProps("name")} />
+            <h2>{state.data?.libraries.length ? "添加媒体库" : "创建媒体库"}</h2>
+            <TextInput
+              key={form.key("name")}
+              label="媒体库标题"
+              {...form.getInputProps("name")}
+              id="media-library-title"
+              name="media-library-title"
+              autoComplete="off"
+            />
             <div className="pair">
-              <NativeSelect
+              <Select
                 key={form.key("kind")}
                 label="媒体类型"
                 data={kinds}
                 {...form.getInputProps("kind")}
               />
-              <TextInput
+              <Select
+                data={languageOptions("zh-CN")}
                 key={form.key("language")}
                 label="元数据语言"
                 {...form.getInputProps("language")}
               />
             </div>
-            <NativeSelect
-              key={form.key("provider")}
-              label="采集来源"
-              data={providers}
-              description="可在入库管理中调整来源和排除规则。"
-              {...form.getInputProps("provider")}
-            />
-            <Textarea
-              key={form.key("roots")}
-              label="媒体目录"
-              autosize
-              minRows={2}
-              description={
-                "每行一个服务端绝对路径，限于 " + root + " 下的可读目录。扫描只读，不会改动源文件。"
-              }
-              {...form.getInputProps("roots")}
-            />
+            <DirectoryPicker value={roots} onChange={setRoots} />
             {error && (
               <p role="alert" className="warn">
                 {error}
               </p>
             )}
             <Group>
-              <Button type="submit" color="cyan" loading={busy}>
+              <Button type="submit" disabled={!roots.length} color="cyan" loading={busy}>
                 创建并扫描
-              </Button>
-              <Button
-                variant="light"
-                disabled={busy}
-                onClick={async () => {
-                  setBusy(true);
-                  setError("");
-                  setNotice("");
-                  try {
-                    const reply = await api.checkPaths({
-                      roots: form
-                        .getValues()
-                        .roots.split("\n")
-                        .map((x) => x.trim())
-                        .filter(Boolean),
-                    });
-                    setNotice(reply.results.join(" / "));
-                  } catch (e) {
-                    setError(message(e));
-                  } finally {
-                    setBusy(false);
-                  }
-                }}
-              >
-                检查目录权限
               </Button>
             </Group>
           </Stack>
@@ -192,12 +154,13 @@ export function Libraries({ data }: { data: GetStatusResponse }) {
   );
 }
 
-function Review({ data, libraries }: { data: GetStatusResponse; libraries: Library[] }) {
+export function Review({ data, libraries }: { data: GetStatusResponse; libraries: Library[] }) {
   const services = useQuery({
     queryKey: ["services"],
     queryFn: () => api.services({ action: "list" }),
   });
-  const saved = services.data?.services ?? [];
+  const saved =
+    services.data?.services.filter((s) => !["sublarr", "ani-rss"].includes(s.provider)) ?? [];
   const review = useQuery({
     queryKey: [
       "setupCheck",
@@ -224,12 +187,15 @@ function Review({ data, libraries }: { data: GetStatusResponse; libraries: Libra
         if (paths.status === "rejected") problems.push("目录检查失败，请核对挂载和读取权限。");
         if (!provider) problems.push("无法读取采集来源，请重试。");
         if (provider === "tmdb" && !saved.some((s) => s.provider === "tmdb" && s.hasSecret))
-          problems.push("缺少 TMDB 凭据，请在服务连接中填写或改用本地识别。");
+          problems.push("缺少 TMDB 凭据，请在服务连接中填写。");
         if (task?.status === "failed") problems.push(task.reason || "请在任务页查看失败原因。");
         rows.push({
           library,
           paths: paths.status === "fulfilled" ? paths.value.results : [],
-          provider: providers.find((p) => p.value === provider)?.label ?? provider,
+          provider:
+            provider === "auto"
+              ? "按字段自动补全"
+              : (providers.find((p) => p.value === provider)?.label ?? provider),
           scan: task ? labels[task.status] : "暂无近期记录",
           problems,
         });
@@ -239,7 +205,7 @@ function Review({ data, libraries }: { data: GetStatusResponse; libraries: Libra
   });
   const offline = libraries.filter((l) => l.unavailable.length).length;
   return (
-    <section className="panel" aria-label="配置汇总">
+    <section className="panel" aria-label="配置汇总" id="review">
       <Stack gap="md">
         <Group justify="space-between">
           <h2>配置汇总</h2>
@@ -261,12 +227,8 @@ function Review({ data, libraries }: { data: GetStatusResponse; libraries: Libra
           </div>
         </div>
         <div>
-          <h3>
-            {libraries.length} 个媒体库 · 最多同时扫描 {data.scanLimit} 个库
-          </h3>
-          {!libraries.length && (
-            <p>在下方添加第一个媒体库。创建后自动扫描并采集资料，其他服务可稍后配置。</p>
-          )}
+          <h3>{libraries.length} 个媒体库</h3>
+          {!libraries.length && <p>可在媒体库页面添加第一个媒体库。</p>}
           {!!offline && <p className="warn">{offline} 个库有目录不可用，请核对挂载。</p>}
           {services.isError ? (
             <p className="warn">读取服务配置失败，请刷新页面后重试。</p>
@@ -276,7 +238,7 @@ function Review({ data, libraries }: { data: GetStatusResponse; libraries: Libra
                 ? "正在读取服务配置…"
                 : saved.length
                   ? "已保存服务 · " + saved.map((s) => s.provider).join("、")
-                  : "尚未配置外部服务，可使用本地识别。"}
+                  : "未保存外部服务凭据，公开资料仍可自动匹配。"}
             </p>
           )}
         </div>

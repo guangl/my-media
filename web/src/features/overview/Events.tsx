@@ -1,5 +1,6 @@
+import { ScrollText } from "lucide-react";
 import { useMemo, useRef, useState } from "react";
-import { Button, Group, NativeSelect, TextInput } from "@mantine/core";
+import { Button, Group, Select, TextInput } from "@mantine/core";
 import { queryOptions, useQuery } from "@tanstack/react-query";
 
 export const names: Record<string, string> = {
@@ -60,14 +61,17 @@ export function Events() {
     until: until ? new Date(until).toISOString() : "",
   });
   return (
-    <details onToggle={(e) => expand(e.currentTarget.open)}>
-      <summary>运行日志</summary>
+    <details className="inventory" onToggle={(e) => expand(e.currentTarget.open)}>
+      <summary>
+        <ScrollText size={20} aria-hidden />
+        运行日志
+      </summary>
       <Group>
-        <NativeSelect
+        <Select
           label="日志类别"
           value={category}
-          onChange={(e) => {
-            choose(e.currentTarget.value);
+          onChange={(next) => {
+            choose(next ?? "");
             cursor(0);
           }}
           data={[
@@ -84,15 +88,15 @@ export function Events() {
             cursor(0);
           }}
         />
-        <NativeSelect
+        <Select
           label="日志级别"
           value={level}
           data={[
             { label: "全部", value: "" },
             ...Object.entries(levels).map(([value, label]) => ({ label, value })),
           ]}
-          onChange={(e) => {
-            filter(e.currentTarget.value);
+          onChange={(next) => {
+            filter(next ?? "");
             cursor(0);
           }}
         />

@@ -17,10 +17,11 @@ use std::{
     io::{self, Read},
     os::unix::fs::{MetadataExt, OpenOptionsExt},
     path::Path,
-    sync::atomic::Ordering::Relaxed,
+    sync::{Arc, atomic::Ordering::Relaxed},
     thread,
+    time::Duration,
 };
-use tokio::sync::Semaphore;
+use tokio::sync::{Semaphore, SemaphorePermit};
 
 static HASHER: Semaphore = Semaphore::const_new(1);
 #[derive(Deserialize)]
@@ -115,14 +116,14 @@ pub(super) fn hash_contents(
     Ok(hasher.finalize())
 }
 
-fn digest(file: &Pending) -> Option<(String, i64, i64)> {
+fn digest(file: &Pending, background: bool) -> Option<(String, i64, i64)> {
     let path = Path::new(&file.path);
     if !path.starts_with(library::check_root(&file.root)?)
         || !scanner::same(&file.path, &file.fingerprint)
     {
         return None;
     }
-    let mut reader = OpenOptions::new()
+    let reader = OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NOFOLLOW)
         .open(path)
@@ -132,15 +133,20 @@ fn digest(file: &Pending) -> Option<(String, i64, i64)> {
         return None;
     }
     metrics::HASHES.fetch_add(1, Relaxed);
+    let mut reader = IdleReader(reader, background);
     let hash = hash_contents(&mut reader, before.len(), || {
-        let delay = playback::interactive_delay();
+        let delay = if background {
+            Duration::from_millis(12)
+        } else {
+            playback::interactive_delay()
+        };
         if !delay.is_zero() {
             thread::sleep(delay);
         }
     })
     .ok()?;
     if !scanner::same(&file.path, &file.fingerprint)
-        || scanner::version(&reader.metadata().ok()?) != scanner::version(&before)
+        || scanner::version(&reader.0.metadata().ok()?) != scanner::version(&before)
     {
         return None;
     }
@@ -194,10 +200,84 @@ pub(crate) async fn next(pool: &db::Db, id: &str, request: Request) -> Result<Va
     let Some(row) = pending.into_iter().next() else {
         return Ok(json!({"done":true}));
     };
-    let file: Pending = serde_json::from_str(&row.data).map_err(offline)?;
+    verify(
+        pool,
+        lease,
+        serde_json::from_str(&row.data).map_err(offline)?,
+        false,
+    )
+    .await
+}
+
+pub(crate) async fn worker(system: Arc<crate::System>) {
+    let mut cursor = String::new();
+    loop {
+        tokio::time::sleep(Duration::from_secs(if cursor.is_empty() { 60 } else { 5 })).await;
+        if busy() {
+            continue;
+        }
+        let Ok(pool) = system.ready().await else {
+            continue;
+        };
+        let Ok(lease) = HASHER.try_acquire() else {
+            continue;
+        };
+        let Ok(mut conn) = db::connection(pool).await else {
+            continue;
+        };
+        // Bound each pass even when no files share a size. Resume after a failed read too.
+        let pending=sql_query("WITH batch AS MATERIALIZED (
+ SELECT id,library_id,split_part(fingerprint,':',3) AS bytes FROM mymedia.catalog
+ WHERE NOT removed AND NOT held AND missing_since IS NULL AND id>coalesce(nullif($1,'')::uuid,'00000000-0000-0000-0000-000000000000'::uuid) ORDER BY id LIMIT 128
+), matches AS MATERIALIZED (
+ SELECT b.id FROM batch b CROSS JOIN LATERAL (SELECT 1 FROM mymedia.catalog x WHERE x.library_id=b.library_id AND x.id<>b.id AND NOT x.removed AND NOT x.held AND x.missing_since IS NULL AND split_part(x.fingerprint,':',3)=b.bytes LIMIT 1) other)
+SELECT json_build_object('last',(SELECT id FROM batch ORDER BY id DESC LIMIT 1),'file',(SELECT row_to_json(file) FROM matches m CROSS JOIN LATERAL (SELECT f.id,f.root,f.path,f.fingerprint FROM mymedia.review_file f JOIN mymedia.library l ON l.id=f.library_id WHERE f.id=m.id AND f.digest IS NULL AND f.problem='' AND NOT(f.root=ANY(l.unavailable)) LIMIT 1) file ORDER BY m.id LIMIT 1))::text data").bind::<Text,_>(&cursor).get_result::<Data>(&mut conn).await;
+        drop(conn);
+        cursor.clear();
+        let Some(batch) = pending
+            .ok()
+            .and_then(|r| serde_json::from_str::<Candidates>(&r.data).ok())
+        else {
+            continue;
+        };
+        let Some(file) = batch.file else {
+            cursor = batch.last.unwrap_or_default();
+            continue;
+        };
+        cursor.clone_from(&file.id);
+        let _ = verify(pool, lease, file, true).await;
+    }
+}
+
+#[derive(Deserialize)]
+struct Candidates {
+    last: Option<String>,
+    file: Option<Pending>,
+}
+
+fn busy() -> bool {
+    playback::active() || metrics::ACTIVE.load(Relaxed) > 0
+}
+
+struct IdleReader(std::fs::File, bool);
+impl Read for IdleReader {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if self.1 && busy() {
+            return Err(io::Error::other("media in use"));
+        }
+        self.0.read(buf)
+    }
+}
+
+async fn verify(
+    pool: &db::Db,
+    lease: SemaphorePermit<'static>,
+    file: Pending,
+    background: bool,
+) -> Result<Value> {
     let (file, result) = tokio::task::spawn_blocking(move || {
         let _lease = lease;
-        let result = digest(&file);
+        let result = digest(&file, background);
         (file, result)
     })
     .await

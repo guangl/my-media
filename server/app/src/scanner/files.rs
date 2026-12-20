@@ -226,7 +226,7 @@ pub(super) struct Walk {
     pub(super) skip: Vec<(String, String)>,
 }
 
-fn collect(root: &str, kind: &str, rules: &Rules, tx: &watch::Sender<i32>) -> Option<Walk> {
+fn collect(root: &str, kind: &str, rules: &Rules, tx: &watch::Sender<(i32, i32)>) -> Option<Walk> {
     let base = library::check_root(root)?;
     let mut walk = Walk::default();
     let mut captions = vec![];
@@ -296,7 +296,7 @@ pub(super) async fn walk(
     root: &str,
     kind: &str,
     r: &ScanRulesRequest,
-    tx: watch::Sender<i32>,
+    tx: watch::Sender<(i32, i32)>,
 ) -> Result<Walk> {
     let rules = Rules::parse(r)?;
     let path = root.to_owned();

@@ -6,7 +6,7 @@ use diesel::sql_types::{Array, Bool, Text};
 use diesel::{QueryableByName, sql_query};
 use diesel_async::RunQueryDsl;
 use paths::validate;
-pub use paths::{check_paths, check_root};
+pub use paths::{check_paths, check_root, directories};
 
 pub(crate) mod manage;
 mod paths;
@@ -69,7 +69,9 @@ pub async fn create(db: &db::Db, r: CreateLibraryRequest) -> Result<String> {
     if local_only(&r.kind) && source != "local" {
         return Err(invalid("音乐、小说和漫画仅支持本地识别"));
     }
-    metadata::provider(source)?;
+    if source != "auto" {
+        metadata::provider(source)?;
+    }
     let paths = tokio::task::spawn_blocking(move || validate(r.roots))
         .await
         .map_err(offline)??;

@@ -88,7 +88,9 @@ pub async fn router(system: Arc<System>) -> std::io::Result<Router> {
         .route("/healthz", get(|| async { "ok" }))
         .route_service("/mymedia.v1.SystemService/{method}", rpc)
         .route_service("/catalog", page.clone())
+        .route_service("/options", page.clone())
         .route_service("/tasks", page.clone())
+        .route_service("/settings", page.clone())
         .route_service("/setup", page)
         .fallback_service(ServeDir::new(root))
         .layer(axum::middleware::from_fn(protect));

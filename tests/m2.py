@@ -14,7 +14,7 @@ from urllib.parse import parse_qs, urlparse
 from urllib.request import Request, urlopen
 
 import psycopg
-from harness import collect_coverage, server, url, wait_for
+from harness import choose, collect_coverage, server, url, wait_for
 
 gate = Event()
 started = Event()
@@ -334,7 +334,7 @@ with (
         assert probes(api) == 1
         endpoint = api.base + "/manage/episodes/" + lib
         summary = json.load(urlopen(api.base + "/manage/summary"))
-        assert summary["runtime"]["schema"] == 6 and summary["upgrades"][0]["target"] == 6
+        assert summary["runtime"]["schema"] == 7 and summary["upgrades"][0]["target"] == 7
         assert summary["libraries"][0]["episodes"] == 1 and summary["libraries"][0]["bytes"] > 0
 
         def report():
@@ -485,8 +485,9 @@ with (
                 errors = []
                 page.on("pageerror", lambda e: errors.append(str(e)))
                 page.goto(api.base + "/catalog")
-                page.get_by_role("button", name="缺集核对").click()
-                page.get_by_label("缺失类型").select_option("all")
+                page.get_by_role("button", name="缺集", exact=True).click()
+                choose(page.get_by_role("combobox", name="缺失类型"), "all")
+                page.locator("summary").filter(has_text="分季明细与修正").first.click()
                 page.locator("summary").filter(has_text="特别篇").first.wait_for()
                 page.get_by_role("button",name="忽略作品").first.click()
                 page.get_by_role("button",name="恢复核对").first.click()
@@ -494,18 +495,18 @@ with (
                 with page.expect_download() as exported:
                     page.get_by_role("button",name="导出缺集清单").click()
                 assert json.loads(exported.value.path().read_text())
-                page.keyboard.press("Escape")
+                page.get_by_role("button", name="文件", exact=True).click()
                 page.get_by_role("button", name="锁定标题").click()
                 page.get_by_text("编辑资料与锁定字段").wait_for()
                 if dest := os.getenv("MYMEDIA_SCREENSHOT_DIR"):
                     page.screenshot(path=Path(dest) / "catalog.png", full_page=True)
                 page.get_by_text("搜索候选与纠正匹配").click()
-                source = page.get_by_label("来源", exact=True)
-                source.select_option("tvmaze")
-                source.select_option("tmdb")
+                source = page.get_by_role("combobox",name="来源", exact=True)
+                choose(source, "tvmaze")
+                choose(source, "tmdb")
                 kind = page.get_by_role("combobox", name="类型", exact=True)
-                kind.select_option("movie")
-                kind.select_option("tv")
+                choose(kind, "movie")
+                choose(kind, "tv")
                 page.get_by_label("中文名或原名").fill("Ambiguous")
                 page.get_by_label("年份").fill("2020")
                 page.get_by_role("button", name="搜索候选").click()
@@ -514,19 +515,19 @@ with (
                 page.keyboard.press("Escape")
                 page.get_by_role("button", name="列表显示").click()
                 page.get_by_label("选择 锁定标题").uncheck()
-                page.get_by_role("button", name="选择本页").click()
+                page.get_by_role("button", name="选择已加载").click()
                 page.get_by_role("button", name="编辑所选").click()
                 page.get_by_text("编辑资料与锁定字段").click()
                 page.set_viewport_size({"width": 375, "height": 840})
                 assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
                 page.get_by_label("显示名称", exact=True).fill("更改草稿")
                 page.keyboard.press("Escape")
-                page.get_by_text("来源、实时监听与扫描规则").click()
+                page.get_by_text("实时监听与扫描规则").click()
                 page.get_by_role("button", name="预览规则").click()
                 page.get_by_text("纳入 1 · 排除", exact=False).wait_for()
                 page.get_by_role("button", name="下一页", exact=True).first.click()
                 page.get_by_role("button", name="网格显示").click()
-                page.get_by_label("处理状态").select_option("ready")
+                choose(page.get_by_role("combobox", name="处理状态"), "ready")
                 page.get_by_label("查找").fill("锁定标题")
                 page.get_by_role("button", name="查询", exact=True).click()
                 page.get_by_role("button", name="锁定标题").click()
@@ -841,6 +842,25 @@ with (
             (busy_id,),
         ).fetchone()[0] >= 1
         print("Continuous directory activity OK")
+        auto_dir = root / "media/automatic"
+        auto_dir.mkdir()
+        shutil.copyfile(original, auto_dir / "Show.S02E03.mp4")
+        automatic = api("CreateLibrary", dict(
+            name="Automatic", kind="anime", language="zh-CN",
+            roots=[str(auto_dir)], provider="auto",
+        ))["id"]
+        def merged_fields():
+            row = db.execute(
+                "SELECT provider,external_id,fields FROM mymedia.catalog WHERE library_id=%s AND note='已采集'",
+                (automatic,),
+            ).fetchone()
+            return row
+        source_name, external_id, auto_fields = until(merged_fields)
+        assert (source_name, external_id) == ("tmdb", "10")
+        assert auto_fields["tmdbScore"] == "8.3" and auto_fields["voices"] == "叶", auto_fields
+        assert auto_fields["episodeTitle"] == "重逢"
+        assert auto_fields["bangumiId"] == "42"
+        print("Automatic field merge OK")
         # Disconnect the root while a provider response is in flight. Neither
         # an older copy preview nor the provider may alter the offline item.
         primary, sibling = root / "media/primary", root / "media/sibling"

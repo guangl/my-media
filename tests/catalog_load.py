@@ -12,7 +12,7 @@ from urllib.parse import parse_qs, urlparse
 from urllib.request import urlopen
 
 import psycopg
-from harness import server, url, wait_for
+from harness import choose, server, url, wait_for
 from playwright.sync_api import sync_playwright
 
 
@@ -61,16 +61,17 @@ def measure(browser, api, library, completed):
             Map.prototype.set = set
             const cache = new WeakRef(this)
             window.pages = () => Array.from(cache.deref().values())
-              .filter(q => q.queryKey[0] === "catalog").map(q => q.state.data?.items.length)
+              .filter(q => q.queryKey[0] === "catalog" && q.queryKey[2] === "files").flatMap(q => q.state.data?.pages.map(p => p.items.length) ?? [])
           }
           return set.call(this, key, value)
         }
     """)
     page.goto(api.base + "/catalog?library=" + library)
+    page.get_by_role("button", name="文件", exact=True).click()
     page.get_by_text("库内文件 · 10000").wait_for()
     page.get_by_role("button", name="列表显示").click()
     with page.expect_response("**/Catalog"):
-        page.get_by_label("排序方式").select_option("path_asc")
+        choose(page.get_by_role("combobox", name="排序方式"), "path_asc")
     page.locator('[title="episode-00001"]').wait_for()
     search = page.get_by_label("查找", exact=True)
     samples = {"search": [], "next": [], "return": []}
@@ -84,7 +85,8 @@ def measure(browser, api, library, completed):
 
     def action(key, button, first):
         # Start at the click, stop one frame after the new row enters the DOM.
-        duration = page.get_by_role("button", name=button, exact=True).evaluate(
+        target = page.locator(".mediaList") if key == "next" else page.get_by_role("button", name=button, exact=True)
+        duration = target.evaluate(
             """(button, first) => new Promise((resolve, reject) => {
               const selector = '[title="episode-' + String(first).padStart(5, '0') + '"]'
               if (button.disabled || document.querySelector(selector)) return reject("invalid start")
@@ -96,7 +98,8 @@ def measure(browser, api, library, completed):
                 } else requestAnimationFrame(frame)
               }
               const start = performance.now()
-              button.click()
+              if(button.matches(".mediaList")) button.scrollTop=button.scrollHeight
+              else button.click()
               requestAnimationFrame(frame)
             })""",
             first,
@@ -109,7 +112,8 @@ def measure(browser, api, library, completed):
     for n in range(20):
         search.fill(f"剧目{n + 10}")
         action("search", "查询", 100 * (n + 10) + 1)
-        action("next", "下一页", 100 * (n + 10) + 51)
+        action("next", "", 100 * (n + 10) + 51)
+        page.locator(".mediaList").evaluate("el => el.scrollTop=0")
         search.fill("")
         action("return", "查询", 1)
         if n in (9, 19):

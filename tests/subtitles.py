@@ -249,7 +249,6 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp, T
                 if shot := os.getenv("MYMEDIA_SUBTITLE_SCREENSHOT"):
                     page.get_by_role("button", name="补全整库缺失字幕").hover()
                     page.screenshot(path=shot, animations="disabled")
-                page.once("dialog", lambda dialog: dialog.accept())
                 failed = page.locator(f'[data-subtitle-item="{jobs["Failure"]["id"]}"]')
                 failed.get_by_role("button", name="重试").click()
                 page.get_by_text("已加入 1 个任务", exact=False).wait_for()

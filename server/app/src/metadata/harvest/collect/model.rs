@@ -31,7 +31,7 @@ pub(crate) struct Source {
     pub(crate) data: Value,
 }
 
-pub(super) fn make_lookup(
+pub(in crate::metadata::harvest) fn make_lookup(
     media_type: MediaKind,
     query: &str,
     work_id: Option<&str>,
