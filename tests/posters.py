@@ -220,7 +220,7 @@ with psycopg.connect(url, autocommit=True) as db, tempfile.TemporaryDirectory() 
             results = list(workers.map(get, [url1] * 12))
         assert results == [(first, tag)] * 12 and count.read_text() == "1\n"
         for width in ["240", "960"]:
-            assert get(url1.replace("-480-", f"-{width}-"))[0] != first
+            assert get(url1.replace("-1440-q90-", f"-{width}-q82-"))[0] != first
         with ThreadPoolExecutor(1) as workers:
             probe = None
             if os.getenv("MYMEDIA_POSTER_SWIFT"):

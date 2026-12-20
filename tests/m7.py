@@ -183,8 +183,10 @@ def exercise(root, db, api, season, qb):
     deep = base + "deep/" + lib
     segment = base + "segments/" + first_id
     hashes = base + "duplicates/" + lib
+    limits = request(base + "background")["limits"]
+    revision = next(row["revision"] for row in limits if row["kind"] == "deep")
     request(
-        base + "background", {"kind": "deep", "slots": 2, "cooldown": 0, "revision": 0}
+        base + "background", {"kind": "deep", "slots": 2, "cooldown": 0, "revision": revision}
     )
     state = request(segment)
     assert (

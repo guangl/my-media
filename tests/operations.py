@@ -130,7 +130,9 @@ def background(api, db):
     def controls():
         return [r["control"] for r in change()["recent"] if r["kind"] == "deep"]
 
-    metadata = dict(kind="metadata", slots=0, cooldown=0, revision=0, idle=True, retries=2, delay=30)
+    # Startup tunes concurrency for the host and may advance each revision.
+    revisions = {row["kind"]: row["revision"] for row in change()["limits"]}
+    metadata = dict(kind="metadata", slots=0, cooldown=0, revision=revisions["metadata"], idle=True, retries=2, delay=30)
     change(metadata)
     db.execute("UPDATE mymedia.catalog SET refresh_at=now(),claim=NULL,claimed_until=NULL")
     for action, expected in [("pause","paused"),("priority","paused"),("resume","queued"),("cancel","cancelled"),("retry","queued")]:
@@ -138,11 +140,11 @@ def background(api, db):
         assert len(rows)==2
         snapshot=change(dict(kind="metadata",action=action,tokens=[r["control"] for r in rows],priority=4 if action=="priority" else None))
         assert all(r["status"]==expected for r in snapshot["recent"] if r["kind"]=="metadata")
-    change(dict(metadata,revision=1,slots=2))
-    policy = dict(kind="deep", slots=2, cooldown=0, revision=0, idle=True, retries=1, delay=30)
+    change(dict(metadata, revision=metadata["revision"] + 1, slots=2))
+    policy = dict(kind="deep", slots=2, cooldown=0, revision=revisions["deep"], idle=True, retries=1, delay=30)
     change(dict(policy, slots=5), 400)
     change(dict(policy, delay=1), 400)
-    assert dict(policy, revision=1) in change(policy)["limits"]
+    assert dict(policy, revision=policy["revision"] + 1) in change(policy)["limits"]
     change(policy, 400)
     db.execute("""INSERT INTO mymedia.deep_check(item_id,fingerprint,due)
         SELECT id,fingerprint,now()+interval '1 hour' FROM mymedia.catalog""")
@@ -168,7 +170,7 @@ def background(api, db):
         assert db.execute("SELECT count(*) FROM mymedia.deep_check WHERE status=%s AND failures=1", (status,)).fetchone()[0] == 2
         if status == "queued":
             assert all(r["retry_at"] for r in change()["recent"] if r["kind"] == "deep")
-    policy = dict(policy, revision=1, idle=False)
+    policy = dict(policy, revision=policy["revision"] + 1, idle=False)
     change(policy)
     assert db.execute("SELECT mymedia.work_claim('deep',true)").fetchone()[0]
     # Run real simultaneous FFmpeg jobs and abort them with their current leases.

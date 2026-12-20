@@ -104,15 +104,16 @@ def check_posters(api, db, media):
     else:
         raise AssertionError(images)
     fields = {Path(i["path"]).stem: {f["key"]: f.get("value") for f in i.get("fields", [])} for i in rows}
-    assert fields["North"]["still"] == fields["North"]["logo"] == images["North"]
+    assert images["North"].endswith("-1440-q90-v1.webp")
+    digest = images["North"].removesuffix("-1440-q90-v1.webp")
+    assert fields["North"]["still"] == fields["North"]["logo"] == digest + "-480-q82-v1.webp"
     assert not fields["South"].get("still")
     assert images["North"] == images["South"]
     assert images["North"].startswith("/images/posters/")
     assert all(images[k].startswith("/images/catalog/") for k in ("East", "West"))
-    original = api.base + images["North"]
 
     def fetch_width(width):
-        address = original.replace("-480-", f"-{width}-")
+        address = api.base + digest + f"-{width}-q82-v1.webp"
         with urlopen(address, timeout=10) as response:
             assert response.headers["Content-Type"] == "image/webp"
             assert "immutable" in response.headers["Cache-Control"]

@@ -54,6 +54,8 @@ with psycopg.connect(url, autocommit=True) as db, tempfile.TemporaryDirectory() 
         with urlopen(Request(api.base + "/manage/apprise", json.dumps(config).encode(),
                              {"Content-Type": "application/json"})) as response:
             assert json.load(response)["enabled"]
+        # The fixture supplies collected metadata. A concurrent refresh can overwrite it.
+        db.execute("UPDATE mymedia.work_limit SET slots=0 WHERE kind='metadata'")
         library = api("CreateLibrary", dict(name="Movies", kind="movie", language="zh-CN",
                                             roots=[str(source), str(target)]))["id"]
         wait_for(api, "completed")
