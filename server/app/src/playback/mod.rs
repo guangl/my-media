@@ -192,6 +192,33 @@ pub fn touch(id: &str, buffer: Option<u32>, media_bitrate: Option<u32>) {
             .map(|rate| (entry.last, rate));
     }
 }
+// One event per category and live session, including a successful fallback.
+// Do not accept paths, decoder messages or other free-form client data.
+pub(crate) fn playback_fault(id: &str, code: &str) -> Option<String> {
+    let (bit, reason) = match code {
+        "native" => (1, "系统播放器加载或解码失败"),
+        "decoder" => (2, "软件解码器初始化失败"),
+        "software" => (4, "软件播放器加载或解码失败"),
+        "loading" => (16, "软件播放器打开媒体失败"),
+        "audioOutput" => (32, "音频输出初始化失败"),
+        "videoOutput" => (64, "视频输出初始化失败"),
+        "format" => (128, "媒体格式无法识别或不受支持"),
+        "stall" => (8, "播放停滞，重试已耗尽"),
+        _ => return None,
+    };
+    let sessions = SESSIONS.lock().unwrap();
+    let entry = sessions
+        .values()
+        .find(|e| e.session.id == id && !e.session.download)?;
+    (entry
+        .transfer
+        .faults
+        .fetch_or(bit, std::sync::atomic::Ordering::Relaxed)
+        & bit
+        == 0)
+        .then(|| format!("{reason} · {}", entry.session.mode))
+}
+
 pub fn close(id: &str) -> Option<String> {
     let mut sessions = SESSIONS.lock().unwrap();
     let key = sessions.iter().find(|(_, e)| e.session.id == id)?.0.clone();

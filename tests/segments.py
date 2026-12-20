@@ -88,6 +88,18 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
             str(area / f"Stars.S05E0{episode}.mkv")
         ], check=True)
 
+    # The middle episode opens with the previous story and ends with the next.
+    for episode, padding in enumerate([
+        "tpad=start_duration=120:stop_duration=192",
+        "split[a][b];[a]tpad=stop_duration=304[x];[x][b]concat=n=2:v=1:a=0",
+        "tpad=start_duration=120:stop_duration=192",
+    ], 1):
+        subprocess.run([
+            "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=160x90:d=8:r=4",
+            "-filter_complex", padding, "-c:v", "libx264", "-crf", "0",
+            str(area / f"Stars.S09E0{episode}.mkv")
+        ], check=True)
+
     # Optional spoken scene over shared opening and credits music. Mark the whole scene
     # as protected story content regardless of the music candidate returned.
     dialogue = os.getenv("MYMEDIA_TEST_DIALOGUE")
@@ -405,4 +417,14 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
                 assert mark(14, kind)["action"] == "manual"
         assert mark(3)["locked"] and mark(3)["start"] == 3 and mark(3)["end"] == 20
         print("Replaced file used new chapter marks and retained work-level preferences")
+        assert change(-2, "analyze", season=True)["applied"] == 3
+        for _ in range(300):
+            story = read(-2)
+            if story["analysis"]["status"] == "done":
+                break
+            time.sleep(.1)
+        assert mark(-2, "recap")["action"] == "manual", story
+        assert mark(-2, "preview")["action"] == "manual", story
+        assert abs(mark(-2, "recap")["end"] - 8) <= .5
+        assert abs(mark(-2, "preview")["start"] - 312) <= .5
         print("Segments OK")

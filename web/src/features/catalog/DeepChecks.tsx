@@ -46,6 +46,7 @@ export function DeepChecks({
     }): Promise<{
       revision: number;
       rate: number;
+      cpuPercent: number;
       mibPerSecond: number;
       cron: string;
       days: number;
@@ -72,6 +73,7 @@ export function DeepChecks({
           revision: plan.data.revision,
           days: form.get("days") === "cron" ? 0 : Number(form.get("days")),
           cron: form.get("days") === "cron" ? String(form.get("cron")).trim() : "",
+          cpuPercent: Number(form.get("cpuPercent")),
           mibPerSecond: Number(form.get("mibPerSecond")),
           rate: Number(form.get("rate")),
           delay: Number(form.get("delay")),
@@ -166,6 +168,16 @@ export function DeepChecks({
               name="rate"
               defaultValue={String(plan.data.rate)}
               data={[1, 2, 3].map((n) => ({ value: String(n), label: n + " 倍速" }))}
+            />
+            <NumberInput
+              label="每项深检 CPU 上限（%）"
+              name="cpuPercent"
+              description="按单核平均用量限速，100 表示不限。新任务生效。"
+              min={1}
+              max={100}
+              allowDecimal={false}
+              required
+              defaultValue={plan.data.cpuPercent ?? 100}
             />
             <NumberInput
               label="全库读取上限（MiB/s）"

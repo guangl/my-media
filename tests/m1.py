@@ -1,5 +1,6 @@
 """Smoke-test two server processes against a disposable empty database."""
 
+import os
 import json
 import tempfile
 import time
@@ -46,7 +47,7 @@ with psycopg.connect(url, autocommit=True) as db, tempfile.TemporaryDirectory() 
             assert node("GetStatus")["initialized"]
         assert db.execute("SELECT server_name FROM mymedia.settings").fetchone() == ("Original",)
         assert db.execute("SELECT identity FROM mymedia.favorite_clock").fetchall() == [("alex",)]
-        assert db.execute("SELECT previous,target FROM mymedia.upgrade_log ORDER BY id").fetchall() == [(0, 1), (1, 2), (2, 3), (3, 4), (4, 5), (5, 6), (6, 7), (7, 8), (8, 9), (9, 10), (10, 11), (11, 12), (12, 13), (13, 14), (14, 15)]
+        assert db.execute("SELECT previous,target FROM mymedia.upgrade_log ORDER BY id").fetchall() == [(0, 1), (1, 2), (2, 3), (3, 4), (4, 5), (5, 6), (6, 7), (7, 8), (8, 9), (9, 10), (10, 11), (11, 12), (12, 13), (13, 14), (14, 15), (15, 16)]
     db.execute("DROP SCHEMA mymedia CASCADE")
     with server(root, 1) as first, server(root, 2) as second:
         first("Configure", config, 403, "https://example.invalid")
@@ -67,23 +68,31 @@ with psycopg.connect(url, autocommit=True) as db, tempfile.TemporaryDirectory() 
             results = list(ex.map(lambda f: f("Configure", config), [first, second]))
         assert all(r["applied"] for r in results)
         assert db.execute("select count(*) from mymedia.settings").fetchone() == (1,)
-        assert db.execute("SELECT version FROM mymedia.schema_version").fetchone() == (15,)
-        assert db.execute("SELECT previous,target FROM mymedia.upgrade_log ORDER BY id").fetchall() == [(0, 1), (1, 2), (2, 3), (3, 4), (4, 5), (5, 6), (6, 7), (7, 8), (8, 9), (9, 10), (10, 11), (11, 12), (12, 13), (13, 14), (14, 15)]
+        assert db.execute("SELECT version FROM mymedia.schema_version").fetchone() == (16,)
+        assert db.execute("SELECT previous,target FROM mymedia.upgrade_log ORDER BY id").fetchall() == [(0, 1), (1, 2), (2, 3), (3, 4), (4, 5), (5, 6), (6, 7), (7, 8), (8, 9), (9, 10), (10, 11), (11, 12), (12, 13), (13, 14), (14, 15), (15, 16)]
         assert db.execute("""SELECT count(*) FROM pg_indexes WHERE schemaname='mymedia'
             AND indexname IN ('catalog_air_day','catalog_home_work','catalog_work_added')""").fetchone() == (3,)
-        for version in (0, *range(16, 19), 99):
+        for version in (0, *range(17, 20), 99):
             db.execute("UPDATE mymedia.schema_version SET version=%s", (version,))
             assert first("GetStatus")["database"] == "incompatible"
             first("Configure", config, 400)
             first("ListLibraries", {}, 400)
             assert db.execute("SELECT version FROM mymedia.schema_version").fetchone() == (version,)
-        db.execute("UPDATE mymedia.schema_version SET version=15")
+        db.execute("UPDATE mymedia.schema_version SET version=16")
         lib = {
             "name": "Film",
             "kind": "movie",
             "language": "zh-CN",
             "roots": [str(a), str(b)],
         }
+        if os.geteuid() != 0:
+            original_mode = a.stat().st_mode
+            try:
+                a.chmod(0o555)
+                first("CheckPaths", {"roots": [str(a)]}, 400)
+                first("CreateLibrary", dict(lib, roots=[str(a)]), 400)
+            finally:
+                a.chmod(original_mode)
         for paths in [[str(root)], [str(a), str(a)], [str(a / "link")]]:
             first("CreateLibrary", dict(lib, roots=paths), 400)
         for kind in ("music", "novel", "comic"):
@@ -333,6 +342,28 @@ with psycopg.connect(url, autocommit=True) as db, tempfile.TemporaryDirectory() 
             if index == 0:
                 roots.append(str(extra))
             assert sorted(saved[library]["roots"]) == sorted(roots)
+    if os.geteuid() != 0:
+        def check_access(warning):
+            with server(root, 4):
+                for _ in range(450):
+                    if db.execute("""
+                        SELECT FROM mymedia.event_log e JOIN mymedia.library l ON l.id=e.subject
+                        WHERE e.category='scan' AND e.subject=%s AND e.warning=%s
+                          AND strpos(e.message,%s)>0 AND (%s=ANY(l.unavailable))=%s
+                          AND (%s OR EXISTS(SELECT FROM mymedia.scan
+                              WHERE library_id=l.id AND trigger_kind='recovery'))
+                    """, (libraries[0], warning, str(extra), str(extra), warning, warning)).fetchone() is not None:
+                        return
+                    time.sleep(0.1)
+                raise AssertionError(("directory permission transition", warning))
+
+        mode = extra.stat().st_mode
+        try:
+            extra.chmod(0o555)
+            check_access(True)
+        finally:
+            extra.chmod(mode)
+        check_access(False)
     print(
         "M1 OK: schema lock, version guard, roots, scans, offline retry, deduplication and restart"
     )

@@ -16,6 +16,7 @@ use tokio_stream::StreamExt;
 pub(super) struct Transfer {
     stopped: AtomicBool,
     bytes: AtomicU64,
+    pub(super) faults: AtomicU64,
     recent: std::sync::Mutex<Option<Sample>>,
 }
 

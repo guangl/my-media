@@ -61,6 +61,17 @@ struct PlaybackClient: Sendable {
     return try await watch(req)
   }
 
+  enum Fault: String, Sendable {
+    case native, decoder, software, stall, audioOutput, videoOutput, format, loading
+  }
+
+  func report(_ fault: Fault, session: String) async {
+    var req = WatchRequest()
+    req.action = "fault"
+    req.session = session
+    _ = try? await watch(req, headers: ["x-mymedia-playback-fault": [fault.rawValue]])
+  }
+
   func close(_ session: String) async {
     var req = WatchRequest()
     req.action = "close"

@@ -41,7 +41,7 @@ services:
       - type: bind
         source: ${MYMEDIA_MEDIA_PATH:-./media}
         target: /media
-        read_only: ${MYMEDIA_MEDIA_READ_ONLY:-true}
+        read_only: ${MYMEDIA_MEDIA_READ_ONLY:-false}
         bind:
           create_host_path: false
     read_only: true

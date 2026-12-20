@@ -30,6 +30,7 @@ WITH recent(kind,item,library,status,updated,detail,control,priority,started,pro
  WINDOW w AS (PARTITION BY kind,bucket ORDER BY updated DESC,item,library,control ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING)
 ), page AS MATERIALIZED (SELECT * FROM ranked WHERE pos>$3 AND pos<=$3+100), rows AS (
  SELECT r.available,r.pos,r.kind,r.updated,r.detail,r.status,coalesce(c.path,l.name) AS source,CASE WHEN r.kind='metadata' THEN (md5(concat_ws(':',c.id,c.revision,c.claim,c.refresh_at,c.refresh_hold,c.refresh_priority)))::uuid ELSE r.control END AS control,r.priority,r.failures,r.retry_at,
+ (SELECT seconds FROM mymedia.job_duration WHERE kind=r.kind) AS typical,
  CASE WHEN r.status='running' THEN extract(epoch FROM now()-r.started) END AS elapsed,
  CASE WHEN r.status='running' THEN r.progress END AS progress,
  (r.status='queued' AND r.kind IN ('subtitle','segment','deep') AND NOT mymedia.dependencies_ready(r.item,r.kind)) AS blocked,
@@ -40,6 +41,7 @@ WITH recent(kind,item,library,status,updated,detail,control,priority,started,pro
 SELECT json_build_object(
  'speed',(SELECT count(*) FROM grouped WHERE bucket='done' AND updated>now()-interval '5 minutes')/5.0,
  'pending',(SELECT count(*) FROM grouped WHERE bucket IN ('queued','running')),
- 'limits',(SELECT json_agg(CASE WHEN kind='file' THEN to_jsonb(w)-'idle'-'retries'-'delay' ELSE to_jsonb(w) END ORDER BY kind) FROM mymedia.work_limit w),
+ 'windows',(SELECT json_agg(json_build_object('kind',kind,'cron',cron,'minutes',minutes,'due',due,'open',mymedia.in_window(kind))) FROM mymedia.work_limit WHERE kind<>'deep'),
+ 'limits',(SELECT json_agg(CASE WHEN kind='file' THEN (to_jsonb(w)-ARRAY['cron','minutes','due','opened_until'])-'idle'-'retries'-'delay' ELSE (to_jsonb(w)-ARRAY['cron','minutes','due','opened_until']) END ORDER BY kind) FROM mymedia.work_limit w),
  'recent',coalesce((SELECT json_agg(r ORDER BY updated DESC,pos) FROM rows r),'[]')
 )::text AS data

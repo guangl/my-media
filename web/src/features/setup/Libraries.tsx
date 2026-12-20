@@ -302,7 +302,7 @@ export function Review({ data, libraries }: { data: GetStatusResponse; libraries
               ? "核对目录权限、采集来源和最近一次扫描，不连接外部服务。"
               : "可在媒体库页面添加第一个媒体库。"}
           </p>
-          {!!offline && <p className="warn">{offline} 个库有目录不可用，请核对挂载。</p>}
+          {!!offline && <p className="warn">{offline} 个库有目录不可用，请核对挂载和读写权限。</p>}
         </div>
         {!!libraries.length && (
           <Button

@@ -14,7 +14,7 @@ async fn tick(pool: &db::Db) -> db::Result<()> {
  AND c.refresh_hold IS NULL AND r.source=ANY(l.roots) AND r.target=ANY(l.roots) AND cardinality(l.unavailable)=0
  AND (a.item_id IS NULL OR (a.result='等待复查' AND a.updated<now()-interval '30 minutes'))
  AND NOT EXISTS(SELECT FROM mymedia.scan WHERE library_id=l.id AND status='running')
- AND mymedia.work_ready('file') ORDER BY c.added_at LIMIT 1 FOR UPDATE OF c SKIP LOCKED),
+ AND mymedia.in_window('file') AND mymedia.work_ready('file') ORDER BY c.added_at LIMIT 1 FOR UPDATE OF c SKIP LOCKED),
  reserved AS (INSERT INTO mymedia.organize_attempt(item_id,fingerprint,result) SELECT id,fingerprint,'等待复查' FROM candidate
  ON CONFLICT(item_id,fingerprint) DO UPDATE SET updated=now() RETURNING *)
  SELECT json_build_array(c.library_id,c.id,c.fingerprint,c.since,json_build_object('action',action,'scope','version','root',dest,

@@ -20,12 +20,14 @@ pub(crate) struct Schedule {
     delay: i32,
     #[serde(default, rename = "mibPerSecond")]
     mib_per_second: Option<i32>,
+    #[serde(default, rename = "cpuPercent")]
+    cpu_percent: Option<i32>,
 }
 
 pub(crate) async fn get(c: &mut db::Conn, id: &str) -> Result<Value> {
     let row = sql_query(
         "SELECT json_build_object('cron',coalesce(s.cron,''),'days',coalesce(s.days,0),'due',s.due,
-        'mibPerSecond',coalesce(s.mib_per_second,0),'rate',coalesce(s.rate,3),'revision',coalesce(s.revision,0))::text data
+        'cpuPercent',coalesce(s.cpu_percent,100),'mibPerSecond',coalesce(s.mib_per_second,0),'rate',coalesce(s.rate,3),'revision',coalesce(s.revision,0))::text data
         FROM mymedia.library l LEFT JOIN mymedia.deep_schedule s ON s.library_id=l.id
         WHERE l.id=$1::uuid AND NOT retired AND kind IN ('movie','series','anime','documentary')",
     )
@@ -37,7 +39,8 @@ pub(crate) async fn get(c: &mut db::Conn, id: &str) -> Result<Value> {
 }
 
 pub(crate) async fn save(c: &mut db::Conn, id: &str, s: Schedule) -> Result<Value> {
-    if !(0..=1024).contains(&s.mib_per_second.unwrap_or(0))
+    if !(1..=100).contains(&s.cpu_percent.unwrap_or(100))
+        || !(0..=1024).contains(&s.mib_per_second.unwrap_or(0))
         || !matches!(s.days, 0 | 1 | 7)
         || !(1..=3).contains(&s.rate)
         || !(0..=10080).contains(&s.delay)
@@ -50,12 +53,12 @@ pub(crate) async fn save(c: &mut db::Conn, id: &str, s: Schedule) -> Result<Valu
         return Err(invalid("请选择一种深检计划"));
     }
     let row=sql_query("WITH saved AS (
-        INSERT INTO mymedia.deep_schedule(library_id,days,rate,due,mib_per_second,cron)
-        SELECT l.id,$2,$3,CASE WHEN $7<>'' THEN NULLIF($8,'')::timestamptz WHEN $2<>0 THEN now()+make_interval(mins=>$4) END,coalesce($6,old.mib_per_second,0),$7
+        INSERT INTO mymedia.deep_schedule(library_id,days,rate,due,mib_per_second,cron,cpu_percent)
+        SELECT l.id,$2,$3,CASE WHEN $7<>'' THEN NULLIF($8,'')::timestamptz WHEN $2<>0 THEN now()+make_interval(mins=>$4) END,coalesce($6,old.mib_per_second,0),$7,coalesce($9,old.cpu_percent,100)
         FROM mymedia.library l LEFT JOIN mymedia.deep_schedule old ON old.library_id=l.id
         WHERE l.id=$1::uuid AND NOT retired AND kind IN ('movie','series','anime','documentary')
         AND coalesce(old.revision,0)=$5
-        ON CONFLICT(library_id) DO UPDATE SET cron=excluded.cron,mib_per_second=excluded.mib_per_second,days=excluded.days,rate=excluded.rate,due=excluded.due,
+        ON CONFLICT(library_id) DO UPDATE SET cpu_percent=excluded.cpu_percent,cron=excluded.cron,mib_per_second=excluded.mib_per_second,days=excluded.days,rate=excluded.rate,due=excluded.due,
         revision=mymedia.deep_schedule.revision+1 WHERE mymedia.deep_schedule.revision=$5
         RETURNING library_id,days,cron
     ), cancelled AS (
@@ -64,7 +67,7 @@ pub(crate) async fn save(c: &mut db::Conn, id: &str, s: Schedule) -> Result<Valu
     ) SELECT library_id::text data FROM saved")
         .bind::<Text,_>(id).bind::<Integer,_>(s.days).bind::<Integer,_>(s.rate)
         .bind::<Integer,_>(s.delay).bind::<BigInt,_>(s.revision).bind::<Nullable<Integer>,_>(s.mib_per_second)
-        .bind::<Text,_>(cron).bind::<Text,_>(when).load::<Data>(c).await.map_err(offline)?;
+        .bind::<Text,_>(cron).bind::<Text,_>(when).bind::<Nullable<Integer>,_>(s.cpu_percent).load::<Data>(c).await.map_err(offline)?;
     if row.is_empty() {
         return Err(invalid("计划已变化，请刷新后重试"));
     }

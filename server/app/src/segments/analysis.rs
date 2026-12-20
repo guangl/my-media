@@ -55,6 +55,7 @@ struct File {
     path: String,
     version: String,
     duration: f64,
+    number: String,
 }
 impl File {
     fn valid(&self) -> bool {
@@ -141,14 +142,108 @@ async fn analyze<'a>(task: &'a Task, completed: &AtomicU64) -> Option<(&'a File,
         return None;
     };
     let primary = compare([current, next], Some(completed)).await?;
-    if primary.len() < 2
+    let mut best = (next, primary);
+    if best.1.len() < 2
         && let Some(previous) = &task.previous
         && let Some(other) = compare([current, previous], None).await
-        && other.len() > primary.len()
+        && other.len() > best.1.len()
     {
-        return Some((previous, other));
+        best = (previous, other);
     }
-    Some((next, primary))
+    // Compare the edges to the story of the chronological neighbour, never
+    // to another opening or ending. A theme change may have selected a different peer.
+    if current.duration >= 300. {
+        for reference in [Some(next), task.previous.as_ref()].into_iter().flatten() {
+            let (Ok(a), Ok(b)) = (
+                current.number.parse::<i64>(),
+                reference.number.parse::<i64>(),
+            ) else {
+                continue;
+            };
+            if (a - b).abs() != 1 || reference.duration < 300. || !reference.valid() {
+                continue;
+            }
+            if let Some(mark) = story_match(current, reference, a > b, &best.1).await
+                && reference.valid()
+            {
+                best.1.push(mark);
+            }
+        }
+        if let Some(ed) = best
+            .1
+            .iter_mut()
+            .find(|v| v["kind"] == "ed" && v["theme"] == true)
+        {
+            protect_tail(current, best.0, ed).await;
+        }
+    }
+    (current.valid() && best.0.valid()).then_some(best)
+}
+
+async fn story_match(current: &File, peer: &File, recap: bool, marks: &[Value]) -> Option<Value> {
+    let boundary = marks
+        .iter()
+        .find(|m| m["kind"] == if recap { "op" } else { "ed" });
+    let length = if recap {
+        boundary
+            .and_then(|v| v["start"].as_f64())
+            .unwrap_or(90.)
+            .min(90.)
+    } else {
+        (current.duration - boundary.and_then(|v| v["end"].as_f64()).unwrap_or(0.)).min(60.)
+    };
+    if length < 4. {
+        return None;
+    }
+    let offset = if recap { 0. } else { current.duration - length };
+    let edge = fingerprint::extract(&current.path, offset, length, true).await?;
+    let margin = (peer.duration / 5.).min(150.);
+    let body = (peer.duration - 2. * margin).min(3600.);
+    let from = if recap {
+        peer.duration - margin - body
+    } else {
+        margin
+    };
+    let story = fingerprint::extract(&peer.path, from, body, true).await?;
+    let (start, end) =
+        tokio::task::spawn_blocking(move || fingerprint::montage(&edge, &story, recap))
+            .await
+            .ok()??;
+    Some(
+        json!({"kind":if recap{"recap"}else{"preview"},"start":offset+start,"end":offset+end,
+        "manualOnly":true,"reference":peer.id,"referenceVersion":peer.version,"referenceEpisode":peer.number}),
+    )
+}
+
+// Music may continue over a unique epilogue. Require a matching visual ending
+// before trusting a theme that would skip all the way to EOF.
+async fn protect_tail(current: &File, peer: &File, ed: &mut Value) {
+    let Some(end) = ed["end"].as_f64() else {
+        return;
+    };
+    let start = ed["start"].as_f64().unwrap_or(0.);
+    let length = end - start;
+    if length < 70. {
+        return;
+    }
+    let window = (peer.duration / 2.).min(240.);
+    let mut confirmed = false;
+    if let Some(a) = fingerprint::extract(&current.path, start, length, true).await
+        && let Some(b) =
+            fingerprint::extract(&peer.path, peer.duration - window, window, true).await
+        && let Some((left, right, _)) = fingerprint::align(&a, &b, true)
+        && left < 5.
+        && right >= length * 0.6
+    {
+        confirmed = true;
+        if right + 3. < length {
+            ed["protectedFrom"] = json!(start + right);
+            ed["end"] = json!(start + right);
+        }
+    }
+    if !confirmed && current.duration - end < 4. {
+        ed["manualOnly"] = json!(true);
+    }
 }
 
 // Called by the deep-check worker only when idle. Both queues share the

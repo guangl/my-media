@@ -470,7 +470,7 @@ async fn stale(pool: &db::Db, job: &Job) -> Result<()> {
 
 async fn refresh(pool: &db::Db, gate: &Mutex<()>) -> Result<bool> {
     let guard = gate.lock().await;
-    let row=sql_query("WITH gate AS MATERIALIZED (SELECT mymedia.work_claim('metadata',$1) locked), due AS (
+    let row=sql_query("WITH gate AS MATERIALIZED (SELECT mymedia.in_window('metadata') AND mymedia.work_claim('metadata',$1) locked), due AS (
       SELECT c.id FROM mymedia.catalog c JOIN mymedia.library l ON l.id=c.library_id,gate
       WHERE gate.locked AND NOT removed AND missing_since IS NULL AND problem='' AND NOT (root=ANY(l.unavailable))
       AND refresh_at<=now() AND (claim IS NULL OR claimed_until<now())

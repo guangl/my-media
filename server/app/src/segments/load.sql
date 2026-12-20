@@ -11,7 +11,13 @@ SELECT json_build_object('id',c.id,'version',c.fingerprint,'revision',c.revision
    'tmdb',coalesce(CASE WHEN c.provider='tmdb' THEN c.external_id ELSE c.fields->>'tmdb' END,''),
    'tvdb',coalesce(CASE WHEN c.provider='tvdb' THEN c.external_id ELSE c.fields->>'tvdb' END,''),
    'custom_order',coalesce(c.fields->>'groupId','')<>''),
- 'analysis',(SELECT json_build_object('status',s.status,'peer',p.episode,'candidates',s.candidates)
+ 'analysis',(SELECT json_build_object('status',s.status,'peer',p.episode,'candidates',(
+     SELECT coalesce(jsonb_agg(v ORDER BY ord),'[]') FROM jsonb_array_elements(s.candidates) WITH ORDINALITY AS parts(v,ord)
+     WHERE NOT (v ? 'reference') OR EXISTS (
+       SELECT FROM mymedia.catalog ref WHERE ref.id=(v->>'reference')::uuid AND ref.fingerprint=v->>'referenceVersion'
+       AND NOT ref.removed AND ref.library_id=c.library_id AND ref.series=c.series AND ref.season=c.season
+       AND ref.year=c.year AND ref.episode=v->>'referenceEpisode'
+     )))
     FROM mymedia.segment_analysis s JOIN mymedia.catalog p ON p.id=s.peer_id
     WHERE s.item_id=c.id AND s.version=c.fingerprint AND p.fingerprint=s.peer_version
     AND NOT p.removed AND p.library_id=c.library_id AND p.series=c.series AND p.year=c.year

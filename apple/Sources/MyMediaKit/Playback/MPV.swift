@@ -62,6 +62,7 @@ final class MPV {
       buffer.baseAddress.flatMap { String(validatingCString: $0) }
     }
   }
+  func takeFailure() -> Int32 { mm_take_error(handle) }
   func number(_ key: String) -> Double { mm_get(handle, key) }
   func audioFiles(_ urls: [URL]) throws {
     guard mm_audio_file(handle, nil) >= 0 else { throw URLError(.cannotOpenFile) }

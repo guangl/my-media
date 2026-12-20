@@ -123,6 +123,25 @@ impl Entry {
             && let Some(candidates) = data["candidates"].as_array()
         {
             for candidate in candidates {
+                if let (Some(kind @ ("recap" | "preview")), Some(start), Some(end)) = (
+                    candidate["kind"].as_str(),
+                    candidate["start"].as_f64(),
+                    candidate["end"].as_f64(),
+                ) {
+                    if valid_range(start, end, self.duration)
+                        && !self.edits.contains_key(kind)
+                        && !marks.values().any(|m| start < m.end && end > m.start)
+                    {
+                        marks.entry(kind.into()).or_insert(Mark {
+                            start,
+                            end,
+                            source: "fingerprint".into(),
+                            locked: false,
+                            manual_only: true,
+                        });
+                    }
+                    continue;
+                }
                 let (Some(kind @ ("op" | "ed")), Some(start), Some(end)) = (
                     candidate["kind"].as_str(),
                     candidate["start"].as_f64(),
@@ -153,6 +172,26 @@ impl Entry {
             }
         }
         self.online.merge(self, &mut marks);
+        // Apply this guard after community enrichment, without changing explicit edits.
+        if !self.edits.contains_key("ed")
+            && let Some(ed) = marks.get_mut("ed")
+        {
+            if let Some(boundary) = self
+                .analysis
+                .as_ref()
+                .filter(|v| v["status"] == "done")
+                .and_then(|v| v["candidates"].as_array())
+                .and_then(|items| items.iter().find(|v| v["kind"] == "ed"))
+                .and_then(|v| v["protectedFrom"].as_f64())
+                && boundary > ed.start + 2.
+                && boundary < ed.end
+            {
+                ed.end = boundary - 2.;
+            }
+            if self.duration - ed.end < 1. {
+                ed.manual_only = true;
+            }
+        }
         for (kind, m) in &marks {
             let mode = match kind.as_str() {
                 "op" => &self.opening,

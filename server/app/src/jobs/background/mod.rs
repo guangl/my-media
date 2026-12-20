@@ -15,8 +15,18 @@ use serde_json::Value;
 #[derive(Deserialize)]
 #[serde(untagged)]
 pub(crate) enum Policy {
+    Schedule(Window),
     Limit(Limit),
     Control(Control),
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Window {
+    kind: String,
+    revision: i64,
+    cron: String,
+    minutes: i32,
 }
 
 #[derive(Deserialize)]
@@ -185,6 +195,23 @@ pub(crate) struct Page {
 }
 pub(crate) async fn dashboard(c: &mut Conn, change: Option<Policy>, page: Page) -> Result<Value> {
     match change {
+        Some(Policy::Schedule(window)) => {
+            if !matches!(
+                window.kind.as_str(),
+                "metadata" | "subtitle" | "segment" | "file"
+            ) || !(1..=1440).contains(&window.minutes)
+            {
+                return Err(invalid("请检查定时任务类型和执行时段"));
+            }
+            let cron = window.cron.trim();
+            let due = crate::schedule::next(cron)?;
+            let changed=sql_query("UPDATE mymedia.work_limit SET cron=$1,minutes=$2,due=nullif($3,'')::timestamptz,opened_until=NULL,revision=revision+1 WHERE kind=$4 AND revision=$5")
+                .bind::<Text,_>(cron).bind::<Integer,_>(window.minutes).bind::<Text,_>(due)
+                .bind::<Text,_>(window.kind).bind::<BigInt,_>(window.revision).execute(c).await.map_err(offline)?;
+            if changed != 1 {
+                return Err(invalid("计划已变化，请刷新"));
+            }
+        }
         Some(Policy::Control(command)) => control(c, command).await?,
         Some(Policy::Limit(mut policy)) => {
             if policy.slots == -1 {

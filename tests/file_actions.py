@@ -551,10 +551,12 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
             )
             return dict(item=item["id"], revision=int(item["revision"]), delay=delay)
 
-        limit=dict(days=0,rate=3,revision=0,delay=0,mibPerSecond=1)
+        limit=dict(days=0,rate=3,revision=0,delay=0,mibPerSecond=1,cpuPercent=65)
+        for invalid_cpu in (0,101):
+            call(dict(limit,cpuPercent=invalid_cpu),"/schedule",400)
         call(dict(limit,mibPerSecond=-1),"/schedule",400)
         call(dict(limit,mibPerSecond=1025),"/schedule",400)
-        assert call(limit,"/schedule")["mibPerSecond"]==1
+        assert call(limit,"/schedule")["cpuPercent"]==65
         call(check_request(clip, -1), expected=400)
         call(check_request(copy, 10))
         call(check_request(copy, 10), expected=400)

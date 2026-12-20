@@ -1,4 +1,4 @@
-WITH gate AS MATERIALIZED (SELECT mymedia.work_claim('metadata',$1) locked), due AS (
+WITH gate AS MATERIALIZED (SELECT mymedia.in_window('metadata') AND mymedia.work_claim('metadata',$1) locked), due AS (
  SELECT h.id FROM mymedia.harvest h,gate WHERE gate.locked AND h.due<=now() AND (status IN ('queued','running') OR output='pending')
  ORDER BY h.due,h.created,h.id LIMIT 1 FOR UPDATE OF h SKIP LOCKED
 )

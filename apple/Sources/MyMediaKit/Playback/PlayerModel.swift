@@ -151,11 +151,21 @@ extension PlayerModel {
       result.position, back: UserDefaults.standard.integer(forKey: "resumeBack"),
       fromStart: fromStart)
     if let reviewAt { current = min(result.duration, max(0, reviewAt)) }
-    try load(result)
+    do { try load(result) } catch {
+      reportFault(engine == "mpv" ? .software : .native)
+      throw error
+    }
+  }
+
+  private func reportFault(_ fault: PlaybackClient.Fault) {
+    guard offline == nil, let session = info?.session, !session.isEmpty else { return }
+    Task { [client] in await client.report(fault, session: session) }
   }
 
   func retryWithSoftware(_ session: SessionInfo) {
     guard engine == "apple", let decoder = MPV() else {
+      reportFault(.decoder)
+      native.replaceCurrentItem(with: nil)
       error = "系统解码失败，未找到软件解码器"
       return
     }
@@ -169,7 +179,10 @@ extension PlayerModel {
     if offline == nil && session.mode != "direct" {
       switchOnlineAudio(audio, recovering: true)
     } else {
-      do { try load(session) } catch { self.error = error.localizedDescription }
+      do { try load(session) } catch {
+        reportFault(.software)
+        self.error = error.localizedDescription
+      }
     }
   }
 
@@ -305,13 +318,28 @@ extension PlayerModel {
     var done = false
     if let item = native.currentItem {
       if item.status == .failed {
+        reportFault(.native)
         retryWithSoftware(info)
         return
       }
       updateNative(item, time: time, now: now)
       done = ready && time >= info.duration - 0.08
     }
-    if let mpv { (time, done) = updateSoftwareOutput(mpv, duration: info.duration) }
+    if let mpv {
+      let code = mpv.takeFailure()
+      if code < 0 {
+        let fault: PlaybackClient.Fault =
+          switch code {
+          case -13: .loading
+          case -14: .audioOutput
+          case -15: .videoOutput
+          case -16, -17, -18: .format
+          default: .software
+          }
+        reportFault(fault)
+      }
+      (time, done) = updateSoftwareOutput(mpv, duration: info.duration)
+    }
     if pendingSeek.destination != nil {
       guard ready, pendingSeek.accept(time) else {
         checkStall(now)
@@ -351,6 +379,7 @@ extension PlayerModel {
       lastRetry.map({ $0.duration(to: now) > .seconds(5) }) ?? true
     {
       guard retries.begin() else {
+        reportFault(.stall)
         error = "播放中断，请检查网络连接后重试。"
         pause(true)
         return

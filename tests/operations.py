@@ -130,6 +130,21 @@ def background(api, db):
     def controls():
         return [r["control"] for r in change()["recent"] if r["kind"] == "deep"]
 
+    current = next(r for r in change()["limits"] if r["kind"]=="segment")
+    schedule = dict(kind="segment", cron="15 2 * * *", minutes=30, revision=current["revision"])
+    change(dict(schedule, minutes=0),400)
+    change(dict(schedule, cron="broken"),400)
+    window = next(w for w in change(schedule)["windows"] if w["kind"]=="segment")
+    assert window["due"] and not window["open"]
+    change(schedule,400)
+    db.execute("UPDATE mymedia.work_limit SET due=now() WHERE kind='segment'")
+    for _ in range(130):
+        if db.execute("SELECT mymedia.in_window('segment')").fetchone()[0]:
+            break
+        time.sleep(.1)
+    else:
+        raise AssertionError("segment schedule did not open")
+    change(dict(schedule,revision=current["revision"]+1,cron=""))
     # Startup tunes concurrency for the host and may advance each revision.
     revisions = {row["kind"]: row["revision"] for row in change()["limits"]}
     metadata = dict(kind="metadata", slots=0, cooldown=0, revision=revisions["metadata"], idle=True, retries=2, delay=30)

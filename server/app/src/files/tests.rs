@@ -1,7 +1,7 @@
 use super::{
     Action, Item, Plan,
     bandwidth::Input,
-    deep::{outcome, record_ebml},
+    deep::{cpu_pause, outcome, record_ebml},
     disk::{
         apply, check_alias, check_plan, destination, directory, extracted, plan, relocate,
         validate_template,
@@ -21,6 +21,13 @@ use std::process::Command;
 use std::thread;
 use std::time::{Duration, Instant};
 use tempfile::{tempdir, tempdir_in};
+
+#[test]
+fn deep_cpu_accounts_for_idle_time_and_low_quotas() {
+    assert_eq!(cpu_pause(0.1, 0.2, 50).as_millis(), 0);
+    assert_eq!(cpu_pause(0.2, 0.2, 50).as_millis(), 200);
+    assert_eq!(cpu_pause(0.5, 0.2, 1).as_millis(), 49_800);
+}
 
 #[test]
 fn rejects_aliases_before_changing_a_shared_inode() {

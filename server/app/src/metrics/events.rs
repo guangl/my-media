@@ -132,14 +132,15 @@ pub(crate) async fn playback_failure(pool: &db::Db, item: &str) {
     }
 }
 
-pub(crate) async fn playback_summary(pool: &db::Db, session: &str, message: String) {
+pub(crate) async fn playback_summary(pool: &db::Db, session: &str, message: String, warning: bool) {
     if let Ok(mut c) = db::connection(pool).await {
         let _ = sql_query(
             "INSERT INTO mymedia.event_log(category,subject,message,warning)
-             VALUES ('playback',$1::uuid,$2,false)",
+             VALUES ('playback',$1::uuid,$2,$3)",
         )
         .bind::<Text, _>(session)
         .bind::<Text, _>(message)
+        .bind::<diesel::sql_types::Bool, _>(warning)
         .execute(&mut c)
         .await;
     }

@@ -19,6 +19,21 @@
     #expect(capped.0 * capped.1 <= 33_177_600)
   }
 
+  @Test @MainActor func softwareDecodeReportsMissingInputOnce() async throws {
+    let player = try #require(MPV(muted: true))
+    let missing = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try player.load(missing, start: 0)
+    for _ in 0..<100 {
+      _ = player.frame()
+      if player.takeFailure() < 0 {
+        #expect(player.takeFailure() == 0)
+        return
+      }
+      try await Task.sleep(for: .milliseconds(20))
+    }
+    Issue.record("Missing playback failure")
+  }
+
   private func preferences() throws -> (String, UserDefaults) {
     let name = UUID().uuidString
     return (name, try #require(UserDefaults(suiteName: name)))

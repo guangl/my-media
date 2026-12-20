@@ -60,6 +60,7 @@ struct Task {
     lease: String,
     rate: i32,
     mib: u32,
+    cpu: u64,
     library: String,
 }
 
@@ -119,6 +120,50 @@ pub(super) fn outcome(success: bool, mut found: Vec<Value>) -> (&'static str, Va
     // diagnostics without presenting incomplete filter results as a full scan.
     found.retain(|issue| issue["byteOffset"].is_u64());
     ("failed", Value::Array(found))
+}
+
+// Account for all FFmpeg threads. Keep the child unreaped until the final
+// SIGCONT so its PID cannot be reused. Dropping inspect kills even a stopped child.
+#[cfg(target_os = "linux")]
+async fn cpu_time(pid: i32) -> Option<f64> {
+    let stat = tokio::fs::read_to_string(format!("/proc/{pid}/stat"))
+        .await
+        .ok()?;
+    let mut fields = stat.rsplit_once(')')?.1.split_whitespace();
+    let user = fields.nth(11)?.parse::<u64>().ok()?;
+    let system = fields.next()?.parse::<u64>().ok()?;
+    // SAFETY: sysconf takes a constant, no pointers.
+    let hz = unsafe { libc::sysconf(libc::_SC_CLK_TCK) };
+    (hz > 0).then(|| (user + system) as f64 / hz as f64)
+}
+#[cfg(target_os = "macos")]
+#[allow(deprecated)] // libc exports the system timebase conversion on Darwin.
+async fn cpu_time(pid: i32) -> Option<f64> {
+    let mut usage = std::mem::MaybeUninit::<libc::rusage_info_v2>::uninit();
+    // SAFETY: the buffer matches RUSAGE_INFO_V2 and is read only on success.
+    unsafe {
+        if libc::proc_pid_rusage(pid, libc::RUSAGE_INFO_V2, usage.as_mut_ptr().cast()) != 0 {
+            return None;
+        }
+        let data = usage.assume_init();
+        let mut scale = std::mem::zeroed();
+        if libc::mach_timebase_info(&mut scale) != 0 || scale.denom == 0 {
+            return None;
+        }
+        Some(
+            (data.ri_user_time + data.ri_system_time) as f64 * scale.numer as f64
+                / scale.denom as f64
+                / 1e9,
+        )
+    }
+}
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+async fn cpu_time(_: i32) -> Option<f64> {
+    None
+}
+
+pub(super) fn cpu_pause(used: f64, wall: f64, percent: u64) -> Duration {
+    Duration::from_secs_f64((used * 100. / percent as f64 - wall).max(0.))
 }
 
 async fn inspect(t: &Task, elapsed: &AtomicU64) -> std::io::Result<(&'static str, Value)> {
@@ -192,7 +237,33 @@ async fn inspect(t: &Task, elapsed: &AtomicU64) -> std::io::Result<(&'static str
     let mut child = cmd.spawn()?;
     let mut lines = BufReader::new(child.stderr.take().unwrap()).lines();
     let mut position: f64 = 0.;
-    while let Some(line) = lines.next_line().await? {
+    let pid = child
+        .id()
+        .ok_or_else(|| std::io::Error::other("missing child"))? as i32;
+    let mut last = tokio::time::Instant::now();
+    let mut previous = 0.;
+    loop {
+        let line = tokio::select! {
+            line=lines.next_line()=>match line? {Some(line)=>line,None=>break},
+            _=tokio::time::sleep_until(last+Duration::from_millis(150)), if t.cpu<100=>{
+                let reading=cpu_time(pid).await;
+                let wall=last.elapsed().as_secs_f64();
+                let used=reading.map_or(wall,|total|(total-previous).max(0.));
+                previous=reading.unwrap_or(previous+wall);
+                // The outer lease heartbeat remains live during long pauses at low quotas.
+                let pause=cpu_pause(used,wall,t.cpu);
+                if !pause.is_zero(){
+                    // SAFETY: pid belongs to the live, unreaped child above.
+                    if unsafe{libc::kill(pid,libc::SIGSTOP)}==0 {
+                        sleep(pause).await;
+                        // SAFETY: this task still owns the same child.
+                        if unsafe{libc::kill(pid,libc::SIGCONT)}!=0{return Err(std::io::Error::last_os_error());}
+                    }
+                }
+                last=tokio::time::Instant::now();
+                continue;
+            }
+        };
         if let Some(us) = seconds(&line, "out_time_us=") {
             position = us / 1e6;
             elapsed.store(us as u64, Relaxed);
@@ -231,7 +302,7 @@ async fn tick(pool: &db::Db, schedule: bool) -> Result<()> {
         periodic::enqueue(pool).await?;
         // Playback can return a running auto check to the queue after its plan was disabled.
         sql_query("DELETE FROM mymedia.deep_check d USING mymedia.catalog c, mymedia.deep_schedule s
-     WHERE d.automatic AND d.status='queued' AND d.item_id=c.id AND s.library_id=c.library_id AND s.days=0")
+     WHERE d.automatic AND d.status='queued' AND d.item_id=c.id AND s.library_id=c.library_id AND s.days=0 AND s.cron=''")
      .execute(&mut db::connection(pool).await?).await.map_err(offline)?;
     }
     let rows=sql_query("WITH gate AS MATERIALIZED(SELECT mymedia.work_claim('deep',$1) locked), pick AS (
@@ -243,7 +314,7 @@ async fn tick(pool: &db::Db, schedule: bool) -> Result<()> {
  UPDATE mymedia.deep_check d SET status='running',updated=now(),lease=gen_random_uuid()
  FROM pick,mymedia.catalog c,mymedia.library l WHERE d.item_id=pick.item_id AND c.id=d.item_id AND l.id=c.library_id
  RETURNING json_build_object('id',c.id,'fingerprint',d.fingerprint,'path',c.path,'lease',d.lease,
- 'library',l.id,'mib',coalesce((SELECT mib_per_second FROM mymedia.deep_schedule WHERE library_id=l.id),0),
+ 'library',l.id,'cpu',coalesce((SELECT cpu_percent FROM mymedia.deep_schedule WHERE library_id=l.id),100),'mib',coalesce((SELECT mib_per_second FROM mymedia.deep_schedule WHERE library_id=l.id),0),
  'rate',coalesce((SELECT rate FROM mymedia.deep_schedule WHERE library_id=l.id),3),
  'root',CASE WHEN NOT c.removed AND NOT c.held AND NOT l.retired AND c.root=ANY(l.roots) AND c.fingerprint=d.fingerprint THEN c.root ELSE '' END)::text data")
  .bind::<Bool,_>(playback::active()).load::<Data>(&mut db::connection(pool).await?).await.map_err(offline)?;

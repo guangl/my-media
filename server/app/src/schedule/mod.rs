@@ -58,6 +58,17 @@ async fn tick(system: &System, pool: &db::Db, check: bool) -> Result<()> {
         crate::files::recover(pool).await?;
         crate::metrics::events::trim(&mut db::connection(pool).await?).await?;
     }
+    let windows = sql_query("SELECT kind AS id, cron FROM mymedia.work_limit WHERE due<=now()")
+        .load::<Due>(&mut db::connection(pool).await?)
+        .await
+        .map_err(offline)?;
+    for window in windows {
+        let following = next(&window.cron)?;
+        sql_query("UPDATE mymedia.work_limit SET opened_until=due+make_interval(mins=>minutes),due=$3::timestamptz
+          WHERE kind=$1 AND cron=$2 AND due<=now()")
+          .bind::<Text,_>(window.id).bind::<Text,_>(window.cron).bind::<Text,_>(following)
+          .execute(&mut db::connection(pool).await?).await.map_err(offline)?;
+    }
     let due = sql_query("SELECT id::text,cron FROM mymedia.library WHERE next_scan<=now() AND NOT (roots <@ unavailable)")
         .load::<Due>(&mut db::connection(pool).await?)
         .await

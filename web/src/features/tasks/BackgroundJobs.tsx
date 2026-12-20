@@ -1,6 +1,16 @@
 import { More } from "../catalog/Works";
 import { useQueries, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Button, Checkbox, Group, Select, Progress, Text, Stack } from "@mantine/core";
+import {
+  Button,
+  Checkbox,
+  TextInput,
+  NumberInput,
+  Group,
+  Select,
+  Progress,
+  Text,
+  Stack,
+} from "@mantine/core";
 import { useState } from "react";
 
 const names = {
@@ -46,9 +56,20 @@ type Row = {
   progress: number | null;
   total: number | null;
   elapsed: number | null;
+  typical?: number | null;
 };
-type Snapshot = { speed?: number; pending?: number; limits: Limit[]; recent: Row[] };
-type Change = Limit | { kind: Kind; action: string; tokens: string[] };
+type WindowPlan = { kind: Kind; minutes: number; cron: string; due: string | null; open: boolean };
+type Snapshot = {
+  windows?: WindowPlan[];
+  speed?: number;
+  pending?: number;
+  limits: Limit[];
+  recent: Row[];
+};
+type Change =
+  | Limit
+  | (Pick<WindowPlan, "kind" | "minutes" | "cron"> & { revision: number })
+  | { kind: Kind; action: string; tokens: string[] };
 const groups = [
   ["running", "执行中"],
   ["queued", "等待中"],
@@ -67,10 +88,18 @@ const actions = [
   ["cancel", "取消任务", ["queued", "running", "paused"]],
   ["retry", "重试", ["failed", "cancelled"]],
 ] as const;
+export function remaining(elapsed: number, done: number, total: number, typical?: number | null) {
+  if (elapsed <= 0) return null;
+  if (total > 0 && done > 0)
+    return done < total ? Math.ceil((elapsed * (total - done)) / done) : null;
+  return typical && typical > elapsed ? Math.ceil(typical - elapsed) : null;
+}
+
 function WorkProgress({ row }: { row: Row }) {
   const frames = row.detail.match(/^画面核查\s*(\d+)\s*\/\s*(\d+)$/);
   const done = frames ? Number(frames[1]) : (row.progress ?? 0);
   const total = frames ? Number(frames[2]) : (row.total ?? 0);
+  const eta = remaining(row.elapsed ?? 0, done, total, row.typical);
   const percent = total > 0 ? Math.min(100, Math.floor((100 * done) / total)) : null;
   return (
     <span className="jobMetrics">
@@ -82,7 +111,11 @@ function WorkProgress({ row }: { row: Row }) {
         </>
       )}
       <span className="jobClock">
-        {row.elapsed != null ? "已用 " + Math.floor(row.elapsed) + " 秒" : "刚开始"}
+        {eta !== null
+          ? (done && total ? "预计剩余 " : "按历史估算剩余 ") + eta + " 秒"
+          : row.elapsed != null
+            ? "已用 " + Math.floor(row.elapsed) + " 秒"
+            : "刚开始"}
       </span>
     </span>
   );
@@ -134,6 +167,7 @@ export function BackgroundJobs() {
     onSettled: () => cache.invalidateQueries({ queryKey }),
   });
   const limit = query.data?.limits.find((row) => row.kind === kind);
+  const plan = query.data?.windows?.find((w) => w.kind === kind);
   const seen = new Set<string>();
   const rows =
     query.data &&
@@ -241,6 +275,57 @@ export function BackgroundJobs() {
           </>
         )}
       </div>
+      {plan && limit && (
+        <form
+          key={kind + ":" + limit.revision}
+          onSubmit={(e) => {
+            e.preventDefault();
+            const data = new FormData(e.currentTarget);
+            mutation.mutate({
+              kind,
+              revision: limit.revision,
+              cron: String(data.get("cron") ?? "").trim(),
+              minutes: Number(data.get("minutes")),
+            });
+          }}
+        >
+          <Group align="end" gap="sm">
+            <TextInput
+              name="cron"
+              label="接单时段 · 北京时间"
+              placeholder="如 0 2 * * *"
+              defaultValue={plan.cron}
+              maxLength={120}
+            />
+            <NumberInput
+              name="minutes"
+              label="持续分钟"
+              min={1}
+              max={1440}
+              allowDecimal={false}
+              required
+              defaultValue={plan.minutes}
+              w={110}
+            />
+            <Button variant="light" type="submit" disabled={busy}>
+              保存时段
+            </Button>
+            <Text size="sm" c="dimmed">
+              {plan.cron
+                ? (plan.open ? "时段内" : "等待时段") +
+                  (plan.due
+                    ? " · 下次 " +
+                      new Date(plan.due).toLocaleString("zh-CN", { timeZone: "Asia/Shanghai" })
+                    : "")
+                : "全天接单"}
+            </Text>
+          </Group>
+          <Text size="xs" c="dimmed" mt={6}>
+            五段 Cron，留空恢复全天。仅限制{kind === "file" ? "自动整理" : "新任务领取"}
+            ，已启动任务继续运行。
+          </Text>
+        </form>
+      )}
       {kind === "file" && <p>文件整理每次只执行一项。暂停后，正在执行的操作会继续完成。</p>}
       {kind === "deep" && (
         <p>全片解码，检查黑屏、画面冻结、静音、音画起始时间偏差，以及封装、时间戳和解码异常。</p>

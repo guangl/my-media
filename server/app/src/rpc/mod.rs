@@ -82,11 +82,22 @@ impl SystemService for System {
         r: ServiceRequest<'_, WatchStateRequest>,
     ) -> ServiceResult<WatchStateResponse> {
         let r = r.to_owned_message();
+        if r.action == "fault" {
+            if let Some(message) = context
+                .header("x-mymedia-playback-fault")
+                .and_then(|s| s.to_str().ok())
+                .and_then(|code| playback::playback_fault(&r.session, code))
+                && let Ok(pool) = self.ready().await
+            {
+                metrics::events::playback_summary(pool, &r.session, message, true).await;
+            }
+            return Response::ok(WatchStateResponse::default());
+        }
         if r.action == "close" {
             if let Some(message) = playback::close(&r.session)
                 && let Ok(pool) = self.ready().await
             {
-                metrics::events::playback_summary(pool, &r.session, message).await;
+                metrics::events::playback_summary(pool, &r.session, message, false).await;
             }
             return Response::ok(WatchStateResponse::default());
         }

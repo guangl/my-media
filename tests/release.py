@@ -46,7 +46,7 @@ with ExitStack() as stack:
         image,
         [
             "-ec",
-            "mkdir /media/films && ffmpeg -v error -f lavfi -i testsrc2=size=160x90:duration=2 -f lavfi -i sine=duration=2 -c:v mpeg4 -c:a aac /media/films/film.mp4 && chmod -R a+rX /media",
+            "mkdir /media/films && ffmpeg -v error -f lavfi -i testsrc2=size=160x90:duration=2 -f lavfi -i sine=duration=2 -c:v mpeg4 -c:a aac /media/films/film.mp4 && chown -R 65532:65532 /media/films && chmod 750 /media/films",
         ],
         user="0",
         entrypoint="sh",
@@ -74,7 +74,7 @@ with ExitStack() as stack:
             environment={
                 "MYMEDIA_DATABASE_URL": f"postgresql://postgres:{password}@{pg.name}:5432/{database}"
             },
-            volumes={media.name: {"bind": "/media", "mode": "ro"}},
+            volumes={media.name: {"bind": "/media", "mode": "rw"}},
             tmpfs={
                 "/tmp": "size=64m",
                 "/var/lib/mymedia": "size=64m,uid=65532,gid=65532,mode=0700",
@@ -136,7 +136,7 @@ with ExitStack() as stack:
         ])
         assert code == 0, (path, result[:200])
     call("Configure", {"apply": True, "serverName": "Docker", "cacheGib": 1})
-    assert "只读" in call("CheckPaths", {"roots": ["/media/films"]})["results"][0]
+    assert "具备写权限" in call("CheckPaths", {"roots": ["/media/films"]})["results"][0]
     library = call(
         "CreateLibrary",
         {
@@ -239,11 +239,11 @@ with ExitStack() as stack:
     assert read_range() == before
     print("No collector: restart, rescan, local diagnostics, logs and playback OK")
     print(
-        "Release OK: isolated network, read-only mount, offline Range, database restart, progress replay"
+        "Release OK: isolated network, read-write media mount, offline Range, database restart, progress replay"
     )
 
     # Recreate the container against a second database with the original v1
-    # schema. The first database and the read-only media volume are untouched.
+    # schema. The first database and the media volume are untouched.
     upgrade = "mymedia_test_upgrade"
     code, result = pg.exec_run(["createdb", "-U", "postgres", upgrade])
     assert code == 0, result

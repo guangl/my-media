@@ -239,6 +239,13 @@ with (
 
         with ThreadPoolExecutor(3) as clients:
             opened = list(clients.map(open_session, range(3)))
+        fault_session = opened[1]["session"]
+        for code in ("native","native","unexpected"):
+            with urlopen(Request(api.base+"/mymedia.v1.SystemService/WatchState",
+                    json.dumps(dict(session=fault_session,action="fault")).encode(),
+                    {"Content-Type":"application/json","Connect-Protocol-Version":"1","x-mymedia-playback-fault":code})) as response:
+                assert response.status==200
+        assert db.execute("SELECT count(*) FROM mymedia.event_log WHERE category='playback' AND subject=%s AND warning",(fault_session,)).fetchone()[0]==1
         assert len({entry["session"] for entry in opened}) == 3
         for entry in opened:
             assert (entry["playbackCacheMode"], entry["playbackCacheMib"]) == ("disk", 192)

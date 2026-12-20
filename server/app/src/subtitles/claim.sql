@@ -1,4 +1,4 @@
-WITH gate AS MATERIALIZED (SELECT mymedia.work_claim('subtitle',$1) locked),
+WITH gate AS MATERIALIZED (SELECT mymedia.in_window('subtitle') AND mymedia.work_claim('subtitle',$1) locked),
  pick AS (
  SELECT item_id FROM mymedia.subtitle_job,gate WHERE gate.locked AND mymedia.dependencies_ready(subtitle_job.item_id,'subtitle')
  AND NOT EXISTS (SELECT FROM mymedia.catalog c JOIN mymedia.library l ON l.id=c.library_id

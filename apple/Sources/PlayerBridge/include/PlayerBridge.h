@@ -11,5 +11,6 @@ int mm_text(MMPlayer *p, const char *name, char *buffer, int size);
 double mm_get(MMPlayer *p, const char *name);
 void mm_seek(MMPlayer *p, double time);
 void mm_step(MMPlayer *p, int direction);
+int mm_take_error(MMPlayer *p);
 int mm_dirty(MMPlayer *p);
 int mm_render(MMPlayer *p, int width, int height, int wide, void *buffer);

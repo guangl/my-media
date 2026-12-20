@@ -175,10 +175,10 @@ def check_container(args):
     if (
         len(media) != 1
         or media[0]["Destination"] != "/media"
-        or media[0]["RW"]
+        or not media[0]["RW"]
         or media[0]["Source"] != args.root + "/media"
     ):
-        raise ValueError("Expected one read-only test media mount")
+        raise ValueError("Expected one read-write test media mount")
     return pid
 
 

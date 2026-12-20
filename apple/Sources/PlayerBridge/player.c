@@ -12,6 +12,7 @@ typedef struct {
 struct MMPlayer {
   void *core, *renderer;
   atomic_bool dirty;
+  atomic_int failure;
   void *(*create)(void);
   int (*initialize)(void *);
   void (*terminate_destroy)(void *);
@@ -49,6 +50,7 @@ MMPlayer *mm_create(int mute) {
   if (!p)
     return NULL;
   atomic_init(&p->dirty, 0);
+  atomic_init(&p->failure, 0);
   // Statically linked SwiftPM frameworks need direct references so that
   // dead stripping cannot discard the entry points used by the bridge.
   extern unsigned long mpv_client_api_version(void);
@@ -125,6 +127,7 @@ int mm_audio_file(MMPlayer *p, const char *url) {
 int mm_open(MMPlayer *p, const char *url, double start) {
   char value[48];
   snprintf(value, sizeof(value), "%.6f", start);
+  atomic_store(&p->failure, 0);
   mm_set(p, "start", value);
   return command(p, (const char *[]){"loadfile", url, "replace", NULL});
 }
@@ -152,11 +155,26 @@ void mm_step(MMPlayer *p, int direction) {
   command(p, (const char *[]){direction < 0 ? "frame-back-step" : "frame-step",
                               NULL});
 }
+// libmpv ABI 2, mpv_event and the leading fields of mpv_event_end_file.
+typedef struct {
+  int id, error;
+  uint64_t reply;
+  void *data;
+} MMEvent;
+typedef struct { int reason, error; } MMEndFile;
+
+int mm_take_error(MMPlayer *p) { return atomic_exchange(&p->failure, 0); }
+
 int mm_dirty(MMPlayer *p) {
   for (int i = 0; i < 32; i++) {
-    const int *event = p->wait_event(p->core, 0);
-    if (!event || !*event)
+    const MMEvent *event = p->wait_event(p->core, 0);
+    if (!event || !event->id)
       break;
+    if (event->id == 7 && event->data) {
+      const MMEndFile *end = event->data;
+      if (end->reason == 4)
+        atomic_store(&p->failure, end->error);
+    }
   }
   return atomic_exchange(&p->dirty, 0) &&
          (p->render_context_update(p->renderer) & 1);

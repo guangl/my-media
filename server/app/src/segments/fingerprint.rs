@@ -313,3 +313,60 @@ pub(super) fn theme(a: &[u64], b: &[u64]) -> Option<(f64, f64)> {
         (best.end + 1) as f64 / FPS as f64,
     ))
 }
+
+// Match short shots independently so cuts and reordered clips are allowed.
+// Discard blank frames, static logos and single accidental frame matches.
+pub(super) fn montage(edge: &[u64], story: &[u64], recap: bool) -> Option<(f64, f64)> {
+    const SHOT: usize = 8;
+    let mut span: Option<Range<usize>> = None;
+    let mut supported = 0;
+    for (i, clip) in edge.windows(SHOT).enumerate() {
+        if clip[0] == 0
+            || clip[SHOT - 1] == 0
+            || clip
+                .iter()
+                .copied()
+                .filter(|&v| v != 0)
+                .collect::<HashSet<_>>()
+                .len()
+                < 4
+        {
+            continue;
+        }
+        if !story.windows(SHOT).any(|scene| {
+            scene[0] != 0
+                && scene[SHOT - 1] != 0
+                && (scene[0] ^ clip[0]).count_ones() <= 6
+                && (scene[SHOT - 1] ^ clip[SHOT - 1]).count_ones() <= 6
+                && scene
+                    .iter()
+                    .zip(clip)
+                    .filter(|&(a, b)| *a != 0 && *b != 0 && (a ^ b).count_ones() <= 6)
+                    .count()
+                    >= 7
+        }) {
+            continue;
+        }
+        match &mut span {
+            Some(range) if i <= range.end + 2 * FPS => {
+                supported += (i + SHOT - range.end).min(SHOT);
+                range.end = i + SHOT;
+            }
+            Some(_) if recap => break,
+            _ => {
+                span = Some(i..i + SHOT);
+                supported = SHOT
+            }
+        }
+    }
+    let range = span?;
+    let gap = if recap {
+        range.start
+    } else {
+        edge.len() - range.end
+    };
+    (gap <= 6 * FPS && supported >= 4 * FPS && supported * 2 >= range.len()).then_some((
+        range.start as f64 / FPS as f64,
+        range.end as f64 / FPS as f64,
+    ))
+}

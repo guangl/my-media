@@ -174,3 +174,34 @@ fn community_skips_require_matching_bounds_and_respect_local_choices() {
     entry.edits.insert("op".into(), None);
     assert_eq!(entry.report()["segments"], json!([]));
 }
+
+#[test]
+fn recognizes_reordered_shots_only_at_story_boundaries() {
+    let story: Vec<_> = (1..=130u64)
+        .map(|i| i.wrapping_mul(0x9876543210abcdef))
+        .collect();
+    let mut clips = story[60..72].to_vec();
+    clips.extend([0; 4]);
+    clips.extend(&story[10..22]);
+    let mut opening = clips.clone();
+    opening.extend([0; 40]);
+    assert_eq!(fingerprint::montage(&opening, &story, true), Some((0., 7.)));
+    assert_eq!(fingerprint::montage(&opening, &story, false), None);
+    let mut preview = vec![0; 40];
+    preview.extend(clips);
+    assert_eq!(
+        fingerprint::montage(&preview, &story, false),
+        Some((10., 17.))
+    );
+    assert_eq!(fingerprint::montage(&[3; 60], &[3; 90], true), None);
+}
+
+#[test]
+fn protects_epilogue_and_offers_manual_recap() {
+    let entry:Entry=serde_json::from_value(json!({"id":"test","version":"v","revision":1,"duration":1300,"episode":"3","series":"test","season":"1","generation":0,
+    "opening":"auto","ending":"auto","detected":{},"edits":{},"analysis":{"status":"done","candidates":[
+    {"kind":"recap","start":0,"end":10},{"kind":"ed","start":1200,"end":1300,"theme":true,"protectedFrom":1280}]}})).unwrap();
+    let report = entry.report();
+    assert_eq!(report["segments"][0]["action"], "manual");
+    assert_eq!(report["segments"][1]["end"], 1278.);
+}

@@ -72,7 +72,7 @@ export function DirectoryPicker({
           </Button>
         </div>
       ))}
-      <p>可多选，扫描只读取文件。系统会从可用的资料库按字段补全信息。</p>
+      <p>可多选。目录必须可读写，扫描只读取文件。系统会从可用的资料库按字段补全信息。</p>
       <Modal
         opened={!!draft}
         onClose={() => setDraft(undefined)}
