@@ -148,7 +148,8 @@ with TemporaryDirectory() as tmp, sync_playwright() as playwright:
     notifications = ThreadingHTTPServer(("127.0.0.1", 0), NotificationFixture)
     notifications.messages = []
     Thread(target=notifications.serve_forever, daemon=True).start()
-    with server(root, 1, MYMEDIA_APPRISE_URL=f"http://127.0.0.1:{notifications.server_port}", MYMEDIA_DATABASE_URL="", MYMEDIA_SCAN_RETRIES="0") as api:
+    # Exercise the editable Redis form even when CI supplies a managed cache.
+    with server(root, 1, MYMEDIA_REDIS_URL="", MYMEDIA_APPRISE_URL=f"http://127.0.0.1:{notifications.server_port}", MYMEDIA_DATABASE_URL="", MYMEDIA_SCAN_RETRIES="0") as api:
         browser = playwright.chromium.launch(channel="chrome", headless=True)
         page = browser.new_page(viewport={"width": 390, "height": 850})
         page.set_default_timeout(8000)
