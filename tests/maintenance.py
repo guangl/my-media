@@ -1,6 +1,7 @@
 """Exercise maintenance policies against a disposable PostgreSQL service."""
 
 import json
+import os
 import subprocess
 import tempfile
 import time
@@ -80,7 +81,7 @@ with psycopg.connect(url, autocommit=True) as db, tempfile.TemporaryDirectory() 
         assert db.execute("SELECT count(*) FROM mymedia.notice WHERE category='扫描完成'").fetchone()[0]
         assert db.execute("SELECT count(*) FROM mymedia.notice WHERE status='等待重试' AND attempts=1").fetchone()[0]
     db.execute("UPDATE mymedia.notice SET due=now() WHERE status='等待重试'")
-    with server(root, 1, **settings):
+    with server(root, 1, **settings) as api:
         for _ in range(10):
             if db.execute("SELECT count(*) FROM mymedia.notice WHERE status='已发送' AND attempts=2").fetchone()[0]:
                 break
@@ -88,6 +89,43 @@ with psycopg.connect(url, autocommit=True) as db, tempfile.TemporaryDirectory() 
         else:
             raise AssertionError("Delivery did not survive restart")
         assert len(endpoint.messages) >= 2 and str(movie) not in str(endpoint.messages)
+        if os.getenv("MYMEDIA_TEST_BROWSER"):
+            from playwright.sync_api import sync_playwright
+
+            with sync_playwright() as pw:
+                browser = pw.chromium.launch(channel="chrome", headless=True)
+                page = browser.new_page(viewport={"width": 1280, "height": 850})
+                page.set_default_timeout(8000)
+                requests = []
+                page.on("request", lambda request: requests.append(request.url))
+                page.goto(api.base + "/tasks")
+                for heading in ["后台任务", "扫描任务"]:
+                    page.get_by_role("heading", name=heading, exact=True).wait_for()
+                assert not page.get_by_text("服务维护", exact=True).count()
+                assert not any("/manage/maintenance" in path for path in requests)
+                assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+                browser.close()
+        # A missing or differing air date alone must never enter the review list.
+        db.execute("UPDATE mymedia.work_limit SET slots=0 WHERE kind='metadata'")
+        db.execute("UPDATE mymedia.library SET kind='anime' WHERE id=%s", (library,))
+        item, revision = db.execute("""INSERT INTO mymedia.catalog
+            (library_id,root,path,fingerprint,series,season,episode,year,technical,problem,provider,fields)
+            VALUES(%s,%s,%s,'fixture','Example','1','2','','','','tmdb',
+                   '{"_automatic":true,"episodeTitle":"标题","episodeSummary":"简介","still":"image"}')
+            RETURNING id,revision""", (library, str(source), str(source / '[tmdbid=42] S01E02.mp4'))).fetchone()
+        assert manage(api)["count"] == 0
+        db.execute("""INSERT INTO mymedia.anime_subject VALUES (10,'[{"id":42}]');
+            INSERT INTO mymedia.anime_episode VALUES(11,10,'[{"type":"tv","id":42,"season":1,"episode":2}]');
+            INSERT INTO mymedia.guide(provider,external_id,language,mapping,entries)
+              VALUES('tmdb','42','zh-CN','','[{"season":1,"episode":2,"air":"2025-01-01"}]')""")
+        assert manage(api, action="identify", id=str(item), revision=revision, bid="11")
+        assert db.execute("SELECT air::text FROM mymedia.anime_identification WHERE item_id=%s",
+                          (item,)).fetchone()[0] == "2025-01-01"
+        db.execute("""UPDATE mymedia.catalog SET fields=fields || '{"episodeAirDate":"2025-01-03"}'
+                      WHERE id=%s""", (item,))
+        assert manage(api)["count"] == 0
+        db.execute("UPDATE mymedia.catalog SET fields=fields-'still' WHERE id=%s", (item,))
+        assert manage(api)["quality"][0]["issues"] == "缺剧照"
     endpoint.shutdown()
     endpoint.server_close()
     print("Maintenance OK: dependencies, notification recovery, explicit hard-link rule and disable")

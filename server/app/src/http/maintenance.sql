@@ -5,8 +5,12 @@ WITH originals AS MATERIALIZED (
  LEFT JOIN mymedia.anime_episode e USING(bangumi_episode)
  WHERE NOT c.removed AND NOT l.retired AND l.kind='anime' AND l.language LIKE 'zh%'
  AND c.fields->>'_episodeFallback'='ja'
+), actionable AS (
+ SELECT id,series,season,episode,revision,bangumi_episode,targets,
+   array_to_string(array_remove(array_remove(string_to_array(issues,'、'),'日期不符'),'缺播出日期'),'、') issues
+ FROM mymedia.metadata_quality
 ), quality AS MATERIALIZED (
- SELECT * FROM mymedia.metadata_quality WHERE $2<>'日文原文' AND strpos(issues,$2)>0
+ SELECT * FROM actionable WHERE issues<>'' AND $2<>'日文原文' AND strpos(issues,$2)>0
  UNION ALL SELECT * FROM originals WHERE $2='日文原文'
 )
 SELECT json_build_object(

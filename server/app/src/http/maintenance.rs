@@ -46,14 +46,21 @@ pub(super) async fn write(State(s): State<Arc<System>>, Json(input): Json<Value>
  ON CONFLICT(library_id) DO UPDATE SET source=excluded.source,target=excluded.target,action=excluded.action,since=now()",
  Some("disable")=>"DELETE FROM mymedia.organize_rule WHERE library_id=($1::json->>'id')::uuid",
  Some("refresh")|Some("identify")=>"WITH selected AS (
- SELECT c.id,c.fingerprint,c.library_id,j FROM mymedia.catalog c JOIN mymedia.library l ON l.id=c.library_id,
+ SELECT c.id,c.fingerprint,c.library_id,l.language,j FROM mymedia.catalog c JOIN mymedia.library l ON l.id=c.library_id,
  (SELECT $1::json j) args WHERE c.id=(j->>'id')::uuid AND c.revision=(j->>'revision')::bigint AND NOT c.removed AND NOT c.held
  AND NOT l.retired AND l.kind IN ('anime','series') AND c.refresh_hold IS NULL AND c.claim IS NULL AND c.missing_since IS NULL
  AND c.fields->>'_automatic'='true' AND cardinality(c.locked)=0 AND coalesce(c.fields->>'groupId','')=''
  AND (j->>'action'='refresh' OR EXISTS(SELECT FROM mymedia.anime_episode e WHERE e.bangumi_episode=(j->>'bid')::integer
  AND jsonb_array_length(targets)=1 AND targets->0->>'type'='tv' AND targets->0->>'id'=substring(c.path from '(?i)\\[tmdbid=([0-9]+)\\]'))) FOR UPDATE OF c),
  mapped AS (INSERT INTO mymedia.anime_identification(item_id,fingerprint,bangumi_episode,air)
- SELECT id,fingerprint,(j->>'bid')::int,(j->>'air')::date FROM selected WHERE j->>'action'='identify'
+ SELECT id,fingerprint,(j->>'bid')::int,coalesce(nullif(j->>'air','')::date,(
+   SELECT (ep->>'air')::date FROM mymedia.anime_episode e
+   JOIN mymedia.guide g ON g.provider='tmdb' AND g.mapping='' AND g.language=selected.language
+     AND g.external_id=e.targets->0->>'id'
+   CROSS JOIN LATERAL jsonb_array_elements(g.entries) ep
+   WHERE e.bangumi_episode=(j->>'bid')::int AND ep->>'season'=e.targets->0->>'season'
+     AND ep->>'episode'=e.targets->0->>'episode'
+ )) FROM selected WHERE j->>'action'='identify'
  ON CONFLICT(item_id) DO UPDATE SET fingerprint=excluded.fingerprint,bangumi_episode=excluded.bangumi_episode,air=excluded.air,verified_target=NULL)
  UPDATE mymedia.catalog c SET refresh_at=now(),force_refresh=true,revision=revision+1 FROM selected WHERE c.id=selected.id",
  _=>return Err(error(db::invalid("操作不可用或同步已关闭")))
@@ -62,7 +69,13 @@ pub(super) async fn write(State(s): State<Arc<System>>, Json(input): Json<Value>
         .bind::<Text, _>(input.to_string())
         .execute(&mut s.conn().await.map_err(error)?)
         .await
-        .map_err(|_| error(db::invalid("请检查编号、日期和根目录")))?;
+        .map_err(|_| {
+            error(db::invalid(if input["action"] == "identify" {
+                "无法核实目标分集，请检查分集编号并重新采集"
+            } else {
+                "请检查编号和根目录"
+            }))
+        })?;
     if n == 0 {
         return Err(error(db::invalid(
             "记录不可用、已锁定或已变化，请刷新后重试",
