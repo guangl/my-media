@@ -1,4 +1,4 @@
-"""Check stable tags against all three products and write local release notes."""
+"""Check stable and RC tags against all three products and write local release notes."""
 
 import json
 import re
@@ -15,11 +15,11 @@ def git(*args):
 
 def validate(tag, revision):
     version = json.loads((ROOT / "web/package.json").read_text())["version"]
-    if not re.fullmatch(r"v(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}", tag) or tag != "v" + version:
-        raise ValueError("Expected stable release tag v" + version)
+    if not re.fullmatch(r"v(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}(?:-rc\.[1-9][0-9]*)?", tag) or tag != "v" + version:
+        raise ValueError("Expected release tag v" + version)
     if f'version = "{version}"' not in (ROOT / "server/Cargo.toml").read_text().splitlines():
         raise ValueError("Server version mismatch")
-    if f"MARKETING_VERSION = {version}" not in (ROOT / "apple/Phone/App.xcconfig").read_text().splitlines():
+    if f"MARKETING_VERSION = {version.split('-')[0]}" not in (ROOT / "apple/Phone/App.xcconfig").read_text().splitlines():
         raise ValueError("Apple version mismatch")
     if git("rev-parse", "HEAD") != revision:
         raise ValueError("Commit mismatch")

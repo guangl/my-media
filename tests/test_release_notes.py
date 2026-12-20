@@ -28,6 +28,13 @@ class ReleaseTests(unittest.TestCase):
             for tag in ["main", "v1.2.4", "v1.2.3-beta", "1.2.3", "v01.2.3"]:
                 with self.assertRaises(ValueError):
                     release.version(tag, base)
+            for name in ("server/Cargo.toml", "web/package.json"):
+                path = base / name
+                path.write_text(path.read_text().replace("1.2.3", "1.2.3-rc.1"))
+            self.assertEqual(release.version("v1.2.3-rc.1", base), "1.2.3-rc.1")
+            for invalid in ("v1.2.3", "v1.2.3-rc.0", "v1.2.3-rc.01", "v1.2.3-rc.2"):
+                with self.assertRaises(ValueError):
+                    release.version(invalid, base)
             apple.write_text("MARKETING_VERSION = 1.0.0\n")
             with self.assertRaises(ValueError):
                 release.version("v1.2.3", base)

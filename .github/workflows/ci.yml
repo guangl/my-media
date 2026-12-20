@@ -302,7 +302,25 @@ jobs:
         run: bash deploy/compile-macos-icon.sh "$RUNNER_TEMP/mymedia-icon"
       - name: Build iPhone client
         working-directory: apple
-        run: xcodebuild -project Phone/MyMedia.xcodeproj -scheme MyMediaPhone -destination 'generic/platform=iOS' -disableAutomaticPackageResolution CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO build
+        run: xcodebuild -project Phone/MyMedia.xcodeproj -scheme MyMediaPhone -destination 'generic/platform=iOS' -disableAutomaticPackageResolution -configuration Release CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO CONFIGURATION_BUILD_DIR="$RUNNER_TEMP/phone-build" build
+      - name: Package unsigned iPhone app
+        if: github.event_name == 'workflow_dispatch' && inputs.publish && startsWith(github.ref, 'refs/tags/v')
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/phone/Payload"
+          cd "$RUNNER_TEMP/phone"
+          test -x ../phone-build/MyMedia.app/PlugIns/MyMediaLive.appex/MyMediaLive
+          ditto ../phone-build/MyMedia.app Payload/MyMedia.app
+          asset="MyMedia-${GITHUB_REF_NAME#v}-${GITHUB_SHA:0:12}-unsigned.ipa"
+          ditto -c -k --keepParent Payload "$asset"
+          shasum -a 256 "$asset" > "$asset.sha256"
+      - uses: actions/upload-artifact@v7
+        if: github.event_name == 'workflow_dispatch' && inputs.publish && startsWith(github.ref, 'refs/tags/v')
+        with:
+          name: verified-phone
+          path: ${{ runner.temp }}/phone/*.ipa*
+          if-no-files-found: error
+          retention-days: 1
   apple:
     needs: changes
     if: needs.changes.outputs.scope != 'web'
@@ -461,6 +479,10 @@ jobs:
         with:
           name: verified-dmg
           path: dmg
+      - uses: actions/download-artifact@v8
+        with:
+          name: verified-phone
+          path: phone
       - name: Verify artifacts and publish the exact tested build
         env:
           GH_TOKEN: ${{ github.token }}
@@ -470,6 +492,8 @@ jobs:
           python3 deploy/release.py "$tag" > notes.md
           test "$(git rev-parse "refs/tags/$tag^{commit}")" = "$GITHUB_SHA"
           asset="MyMedia-${tag#v}-${GITHUB_SHA:0:12}.dmg"
+          phone="MyMedia-${tag#v}-${GITHUB_SHA:0:12}-unsigned.ipa"
+          (cd phone && sha256sum -c "$phone.sha256")
           (cd dmg && sha256sum -c "$asset.sha256")
           (cd image && sha256sum -c image.tar.gz.sha256)
           docker load -i image/image.tar.gz
@@ -479,7 +503,11 @@ jobs:
           archive="MyMedia-${tag#v}-linux-amd64.tar.gz"
           mv image/image.tar.gz "$archive"
           printf '\nNAS 下载 `%s` 后，运行 `sha256sum %s`，将结果与 GitHub Release 中该附件的 SHA-256 摘要核对。一致后执行 `docker load -i %s`，镜像名为 `my-media:m3`。\n' "$archive" "$archive" "$archive" >> notes.md
-          gh release create "$tag" --verify-tag --draft --title "MyMedia $tag" --notes-file notes.md "dmg/$asset" "$archive"
+          flags=()
+          if [[ "$tag" == *-rc.* ]]; then
+            flags=(--prerelease --latest=false)
+          fi
+          gh release create "$tag" --verify-tag --draft "${flags[@]}" --title "MyMedia $tag" --notes-file notes.md "dmg/$asset" "phone/$phone" "$archive"
           docker tag my-media:m3 "$image"
           push_release_image() {
             local delay

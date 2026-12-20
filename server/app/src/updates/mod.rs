@@ -24,6 +24,15 @@ fn version(s: &str) -> Option<[u32; 3]> {
     fields.next().is_none().then_some(numbers)
 }
 
+fn newer_stable(tag: &str, running: &str) -> Option<bool> {
+    let (base, candidate) = running
+        .split_once("-rc.")
+        .map_or((running, false), |(base, _)| (base, true));
+    let target = version(tag)?;
+    let current = version(base)?;
+    Some(target > current || (candidate && target == current))
+}
+
 async fn latest(endpoint: &str) -> Option<Value> {
     let mut reply = reqwest::Client::builder()
         .timeout(Duration::from_secs(8))
@@ -50,7 +59,7 @@ async fn latest(endpoint: &str) -> Option<Value> {
         return None;
     }
     let tag = release["tag_name"].as_str()?;
-    let newer = version(tag)? > version(VERSION)?;
+    let newer = newer_stable(tag, VERSION)?;
     let notes: String = release["body"]
         .as_str()
         .unwrap_or("")

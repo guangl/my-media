@@ -28,7 +28,9 @@ needs = publish["needs"]
 assert set(needs) == {"web", "rust", "image", "iphone", "server-web", "apple", "coverage"}
 release = publish["steps"][-1]["run"]
 create = next(line for line in release.splitlines() if line.startswith("gh release create "))
-assert create.endswith('--notes-file notes.md "dmg/$asset" "$archive"')
+assert 'flags=(--prerelease --latest=false)' in release and '"${flags[@]}"' in create
+assert create.endswith('--notes-file notes.md "dmg/$asset" "phone/$phone" "$archive"')
+assert release.index('sha256sum -c "$phone.sha256"') < release.index("gh release create")
 assert "$archive.sha256" not in release
 assert release.index('sha256sum -c "$asset.sha256"') < release.index("gh release create")
 assert release.index("sha256sum -c image.tar.gz.sha256") < release.index("gh release create")

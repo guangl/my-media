@@ -6,7 +6,7 @@ dest=${1:?usage: package-macos.sh OUTPUT_DIRECTORY}
 mkdir -p "$dest"
 dest=$(cd "$dest" && pwd -P)
 version=$(awk -F'"' '/^version = / {print $2; exit}' server/Cargo.toml)
-grep -Fxq "MARKETING_VERSION = $version" apple/Phone/App.xcconfig
+grep -Fxq "MARKETING_VERSION = ${version%%-*}" apple/Phone/App.xcconfig
 test "$(node -p "require('./web/package.json').version")" = "$version"
 revision=$(git rev-parse HEAD)
 git diff --quiet HEAD -- apple
@@ -34,7 +34,8 @@ field CFBundleIconFile "$(plutil -extract CFBundleIconFile raw "$stage/icon/icon
 field CFBundleIconName "$(plutil -extract CFBundleIconName raw "$stage/icon/icons.plist")"
 field CFBundleExecutable MyMedia
 field CFBundlePackageType APPL
-field CFBundleShortVersionString "$version"
+field CFBundleShortVersionString "${version%%-*}"
+field MyMediaVersion "$version"
 field CFBundleVersion "$(git rev-list --count HEAD)"
 field MyMediaRevision "$revision"
 field MyMediaBuildTime "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
