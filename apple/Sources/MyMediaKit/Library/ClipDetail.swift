@@ -1,20 +1,6 @@
 import MyMediaUI
 import SwiftUI
 
-// Keep dismissal out of the view that registers the player destination.
-// On macOS a push can invalidate dismiss repeatedly while rebuilding that destination.
-private struct DetailDismissal: View {
-  @Environment(\.dismiss) private var dismiss
-  let sourceDeleted: Bool
-
-  var body: some View {
-    Color.clear
-      .onChange(of: sourceDeleted) { _, deleted in
-        if deleted { dismiss() }
-      }
-  }
-}
-
 struct ClipDetail: View {
   @State private var sourceDeleted = false
   @Environment(\.cinemaStyle) private var style
@@ -43,10 +29,6 @@ struct ClipDetail: View {
   @State private var order = false
   @State private var showTitle = false
   @State private var heroHeight: CGFloat = 480
-
-  nonisolated static func artworkHeight(for viewportHeight: CGFloat) -> CGFloat {
-    min(560, max(480, (viewportHeight * 0.64).rounded()))
-  }
 
   private var sectionSpacing: CGFloat {
     #if os(macOS)

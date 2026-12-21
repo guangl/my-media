@@ -220,7 +220,9 @@ private func sampleEpisodes() -> [Clip] {
   let changes = ViewingChanges()
   let rows = sampleEpisodes()
   let clip = rows[0]
-  let summary = WorkSummary(seasons: 2, episodes: 36, specials: 0, watched: 1, missing: 0, upcoming: nil, fresh: false, versions: 1)
+  let summary = WorkSummary(
+    seasons: 2, episodes: 36, specials: 0, watched: 1, missing: 0, upcoming: nil, fresh: false,
+    versions: 1)
   let old = changes.stage("nas", target: clip, rows: rows, scope: "series", watched: true)
   changes.confirm("nas", items: rows, summaries: [clip.id: summary])
   #expect(changes.summary("nas", rows[35], summary)?.watched == 36)

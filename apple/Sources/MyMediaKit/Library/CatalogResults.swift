@@ -75,3 +75,20 @@ extension CatalogBrowser {
   }
 
 }
+
+extension CatalogBrowser {
+  var embedded: Bool {
+    #if os(macOS)
+      false
+    #else
+      phoneRules != nil
+    #endif
+  }
+  var showsStatus: Bool {
+    layout.fields.contains(.progress) && ["movie", "anime", "series"].contains(kind)
+  }
+  var columns: [GridItem] {
+    (phoneSearch ? PosterLayout() : layout).columns(
+      grid: true, spacing: CGFloat(style.spacing), themeWidth: style.posterWidth, compact: compact)
+  }
+}

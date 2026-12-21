@@ -22,16 +22,6 @@ struct CatalogBrowser: View {
     @State private var position = ScrollPosition(idType: String.self)
     @State private var restored = false
   #endif
-  var embedded: Bool {
-    #if os(macOS)
-      false
-    #else
-      phoneRules != nil
-    #endif
-  }
-  var showsStatus: Bool {
-    layout.fields.contains(.progress) && ["movie", "anime", "series"].contains(kind)
-  }
   private var needsSummaries: Bool {
     if phoneSearch { return query.group != "episode" }
     if workWall { return true }
@@ -44,10 +34,6 @@ struct CatalogBrowser: View {
   #else
     var compact: Bool { false }
   #endif
-  var columns: [GridItem] {
-    (phoneSearch ? PosterLayout() : layout).columns(
-      grid: true, spacing: CGFloat(style.spacing), themeWidth: style.posterWidth, compact: compact)
-  }
   @Environment(\.scenePhase) private var scenePhase
   @Environment(\.cinemaStyle) var style
   @State var pages = CatalogPages()

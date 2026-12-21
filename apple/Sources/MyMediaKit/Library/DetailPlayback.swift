@@ -85,3 +85,17 @@ struct DetailPlayback {
     _ = try await send(req)
   }
 }
+
+// Keep dismissal out of the view that registers the player destination.
+// On macOS a push can invalidate dismiss repeatedly while rebuilding that destination.
+struct DetailDismissal: View {
+  @Environment(\.dismiss) private var dismiss
+  let sourceDeleted: Bool
+
+  var body: some View {
+    Color.clear
+      .onChange(of: sourceDeleted) { _, deleted in
+        if deleted { dismiss() }
+      }
+  }
+}

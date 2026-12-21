@@ -320,3 +320,9 @@ extension Clip {
     return title
   }
 }
+
+extension ClipDetail {
+  nonisolated static func artworkHeight(for viewportHeight: CGFloat) -> CGFloat {
+    min(560, max(480, (viewportHeight * 0.64).rounded()))
+  }
+}

@@ -92,7 +92,9 @@ public struct ShelfHome: View {
             refresh += 1
           }
         }
-        .task(id: [String(refresh), String(phase == .active), String(ViewingChanges.shared.revision)]) {
+        .task(id: [
+          String(refresh), String(phase == .active), String(ViewingChanges.shared.revision),
+        ]) {
           while phase == .active && !Task.isCancelled {
             await reload()
             do {
