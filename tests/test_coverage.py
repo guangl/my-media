@@ -46,14 +46,19 @@ class ScopeTests(unittest.TestCase):
                                  ("full", ci_scope.ALL_JOBS)):
             jobs = {name: dict(result="success" if name in active else "skipped", outputs={})
                     for name in ci_scope.ALL_JOBS}
+            jobs["acceptance"] = dict(result="skipped")
             jobs["changes"] = dict(result="success", outputs=dict(scope=selected))
             for platform in ci_scope.PLATFORMS:
                 owner = "apple" if platform == "apple" else "server-web"
                 jobs[owner if owner in active else "changes"]["outputs"][platform] = "9/10"
             self.assertEqual(ci_scope.verify(jobs, "push"), dict.fromkeys(ci_scope.PLATFORMS, "9/10"))
-            if selected != "full":
-                with self.assertRaises(SystemExit):
-                    ci_scope.verify(jobs, "workflow_dispatch")
+            for result in ("skipped", "failure", "cancelled", "success"):
+                with patch.dict(jobs["acceptance"], result=result):
+                    if selected == "full" and result == "success":
+                        ci_scope.verify(jobs, "workflow_dispatch")
+                    else:
+                        with self.assertRaises(SystemExit):
+                            ci_scope.verify(jobs, "workflow_dispatch")
             for job in ci_scope.ALL_JOBS:
                 with patch.dict(jobs[job], result="failure"), self.assertRaises(SystemExit):
                     ci_scope.verify(jobs, "push")

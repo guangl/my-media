@@ -25,7 +25,7 @@ assert "docker build " not in verify + push
 jobs = yaml.safe_load(workflow.read_text())["jobs"]
 publish = jobs["publish"]
 needs = publish["needs"]
-assert set(needs) == {"web", "rust", "image", "iphone", "server-web", "apple", "coverage"}
+assert set(needs) == {"web", "rust", "image", "iphone", "server-web", "acceptance", "apple", "dmg", "coverage"}
 release = publish["steps"][-1]["run"]
 create = next(line for line in release.splitlines() if line.startswith("gh release create "))
 assert 'flags=(--prerelease --latest=false)' in release and '"${flags[@]}"' in create
@@ -42,7 +42,12 @@ assert set(conditions) == {
     "success()", "inputs.publish", "github.event_name == 'workflow_dispatch'", "startsWith(github.ref, 'refs/tags/v')"
 }
 assert set(needs) == set(jobs) - {"publish", "changes"}
-assert set(jobs["coverage"]["needs"]) == set(jobs) - {"publish", "coverage"}
+assert set(jobs["coverage"]["needs"]) == set(jobs) - {"publish", "coverage", "dmg"}
+dmg = jobs["dmg"]
+assert dmg["if"] == publish["if"].removeprefix("success() && ")
+assert dmg["steps"][0]["with"]["fetch-depth"] == 0
+assert "deploy/package-macos.sh" in dmg["steps"][-2]["run"]
+assert dmg["steps"][-1]["with"]["name"] == "verified-dmg"
 assert jobs["coverage"]["if"] == "${{ !cancelled() }}"
 assert jobs["coverage"]["steps"][-1]["if"] == "github.event_name == 'push' && github.ref == 'refs/heads/main'"
 assert any("python3 tests/ci_scope.py verify" in step.get("run", "") and "if" not in step
@@ -59,26 +64,35 @@ upload = jobs["web"]["steps"][-1]
 assert upload["uses"].startswith("actions/upload-artifact@")
 assert upload["with"]["name"] == "web-dist"
 assert upload["with"]["path"] == "web/dist/"
-assert jobs["image"]["needs"] == "web"
-for consumer in ("image", "server-web"):
+for consumer in ("image", "acceptance"):
+    assert jobs[consumer]["needs"] == "web"
     steps = jobs[consumer]["steps"]
     download, = [step for step in steps if step.get("uses", "").startswith("actions/download-artifact@")]
     assert download["with"] == {"name": "web-dist", "path": "web/dist"}
-    if consumer == "image":
-        assert "if" not in download
-    else:
-        integration, = [step for step in steps if step.get("id") == "integration"]
-        load, = [step for step in steps if "catalog_load" in step.get("run", "")]
-        assert "if" not in integration
-        wait, = [step for step in steps if "GITHUB_RUN_ATTEMPT" in step.get("run", "")]
-        assert wait["if"] == download["if"] == load["if"] == "github.event_name == 'workflow_dispatch'"
-        assert steps.index(integration) < steps.index(wait) < steps.index(download) < steps.index(load)
-        setup, = [step for step in steps if "ci-deps.sh start postgres" in step.get("run", "")]
-        ready, = [step for step in steps if "ci-deps.sh wait packages" in step.get("run", "")]
-        assert steps.index(setup) < steps.index(ready) < steps.index(integration)
-        assert "pg_isready -h 127.0.0.1" in ready["run"]
-        assert "if" not in setup and "if" not in ready
-        assert "bash tests/server-coverage.sh" in integration["run"]
+    assert "if" not in download
+
+acceptance = jobs["acceptance"]
+assert acceptance["if"] == "github.event_name == 'workflow_dispatch'"
+groups = acceptance["strategy"]["matrix"]["include"]
+assert len(groups) == 2
+assert sorted(suite for group in groups for suite in group["suites"].split()) == sorted(
+    "catalog_load overview_browser playback_load playback_paths scan_load m7 posters".split()
+)
+load = acceptance["steps"][-1]
+assert "if" not in load and load["env"]["SUITES"] == "${{ matrix.suites }}"
+assert "for suite in $SUITES" in load["run"] and 'python3 "tests/$suite.py"' in load["run"]
+assert "ci-deps.sh wait packages python" in load["run"]
+
+steps = jobs["server-web"]["steps"]
+integration, = [step for step in steps if step.get("id") == "integration"]
+setup, = [step for step in steps if "ci-deps.sh start postgres" in step.get("run", "")]
+browser, = [step for step in steps if "ci-deps.sh start browser" in step.get("run", "")]
+ready, = [step for step in steps if "ci-deps.sh wait packages" in step.get("run", "")]
+assert steps.index(setup) < steps.index(browser) < steps.index(ready) < steps.index(integration)
+assert "pg_isready -h 127.0.0.1" in ready["run"]
+assert "ci-deps.sh wait packages postgres pg-image redis-image browser" in ready["run"]
+assert all("if" not in step for step in (setup, browser, ready, integration))
+assert "bash tests/server-coverage.sh" in integration["run"]
 build, = [step["with"] for step in jobs["image"]["steps"]
           if step.get("uses", "").startswith("docker/build-push-action@")]
 assert build["build-contexts"] == "web-assets=./web/dist"
@@ -128,10 +142,12 @@ for name, job in jobs.items():
 # workflow syntax require updating the test; never execute workflow text.
 allowed = []
 for results in itertools.product(["success", "failure", "cancelled", "skipped"], repeat=len(needs)):
+    # The job outcomes affect only success(), independent of event and ref.
+    succeeded = all(value == "success" for value in results)
     for event, enabled in itertools.product(("push", "pull_request", "workflow_dispatch"), (False, True)):
         for ref in ("refs/heads/main", "refs/tags/v0.1.0", "refs/tags/other"):
             predicates = {
-                "success()": all(value == "success" for value in results),
+                "success()": succeeded,
                 "github.event_name == 'workflow_dispatch'": event == "workflow_dispatch",
                 "inputs.publish": enabled,
                 "startsWith(github.ref, 'refs/tags/v')": ref.startswith("refs/tags/v"),

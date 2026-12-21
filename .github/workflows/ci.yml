@@ -90,9 +90,6 @@ jobs:
     needs: changes
     if: needs.changes.outputs.scope != 'apple'
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      actions: read
     env:
       PIP_CACHE_DIR: ${{ github.workspace }}/.pip-cache
     outputs:
@@ -119,6 +116,22 @@ jobs:
           bun-version: 1.4.5
       - working-directory: web
         run: bun install --frozen-lockfile
+      - &python-cache
+        uses: actions/cache@v6
+        with:
+          path: .pip-cache
+          key: pip-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.github/workflows/ci.yml') }}
+      - name: Prepare browser and Python tests
+        run: |
+          bash tests/ci-deps.sh start browser bash -ec '
+            python3 -m venv "$RUNNER_TEMP/pg"
+            source "$RUNNER_TEMP/pg/bin/activate"
+            pip install "psycopg[binary]>=3,<4" "testcontainers>=4,<5" redis playwright
+            python3 tests/test_coverage_suites.py
+            python3 tests/test_playback_report.py
+            python3 tests/test_playback_lan.py
+            python3 tests/profile_browser.py
+          '
       # Only reuse an exact match. The Linux server includes LLVM coverage instrumentation.
       - &server-toolchain
         id: toolchain
@@ -145,24 +158,10 @@ jobs:
         run: |
           rustup component add llvm-tools-preview
           command -v cargo-llvm-cov || cargo install cargo-llvm-cov --locked --version 0.8.7
-      - &python-cache
-        uses: actions/cache@v6
-        with:
-          path: .pip-cache
-          key: pip-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.github/workflows/ci.yml') }}
-      - name: Prepare browser and Python tests
-        run: |
-          python3 -m venv "$RUNNER_TEMP/pg"
-          source "$RUNNER_TEMP/pg/bin/activate"
-          pip install 'psycopg[binary]>=3,<4' 'testcontainers>=4,<5' redis playwright
-          python3 tests/test_coverage_suites.py
-          python3 tests/test_playback_report.py
-          python3 tests/test_playback_lan.py
-          python3 tests/profile_browser.py
-      - name: Check system packages and PostgreSQL readiness
+      - name: Check browser tests, system packages and PostgreSQL readiness
         timeout-minutes: 10
         run: |
-          bash tests/ci-deps.sh wait packages postgres pg-image redis-image
+          bash tests/ci-deps.sh wait packages postgres pg-image redis-image browser
           # The initial database bootstrap listens only on a Unix socket.
           for attempt in {1..50}; do
             if docker exec mymedia-postgres pg_isready -h 127.0.0.1 -U postgres -d mymedia_test; then
@@ -186,51 +185,73 @@ jobs:
           export LIBBLURAY_CP="$(find /usr/share/java -name 'libbluray-j2se-*.jar' -print -quit)"
           export MYMEDIA_TEST_BDJ=1
           bash tests/server-coverage.sh
-      # Normal browser tests use coverage/web. A queued Web job may still be
-      # producing web/dist when manual acceptance tests need it.
-      - name: Wait for the production Web artifact on manual runs
-        if: github.event_name == 'workflow_dispatch'
-        timeout-minutes: 10
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          jobs="repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs"
-          while true; do
-            web=$(gh api "$jobs" --jq '.jobs[] | select(.name == "web") | (.conclusion // .status)')
-            case "$web" in
-              success) break ;;
-              # Rerunning only failed jobs can reuse a previous successful Web upload.
-              "") if [[ "$GITHUB_RUN_ATTEMPT" -gt 1 ]]; then break; fi ;;
-              queued|waiting|pending|requested|in_progress) ;;
-              *) echo "::error::Web job ended with $web"; exit 1 ;;
-            esac
-            sleep 5
-          done
-      - uses: actions/download-artifact@v8
-        if: github.event_name == 'workflow_dispatch'
-        with:
-          name: web-dist
-          path: web/dist
-      - name: Measure production UI and mixed playback load
-        if: github.event_name == 'workflow_dispatch'
-        env:
-          PGHOST: 127.0.0.1
-          PGUSER: postgres
-          PGPASSWORD: test-only
-        run: |
-          source "$RUNNER_TEMP/pg/bin/activate"
-          pip install av psutil
-          for suite in catalog_load overview_browser playback_load playback_paths scan_load m7 posters; do
-            createdb "mymedia_test_$suite"
-            export MYMEDIA_TEST_DATABASE_URL="postgresql://postgres:test-only@127.0.0.1/mymedia_test_$suite"
-            python3 "tests/$suite.py"
-          done
       - name: Stop standalone PostgreSQL
         if: always()
         run: |
           if docker inspect mymedia-postgres >/dev/null 2>&1; then
             docker rm -f mymedia-postgres
           fi
+  acceptance:
+    needs: web
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - group: browser
+            suites: catalog_load overview_browser
+          - group: media
+            suites: playback_load playback_paths scan_load m7 posters
+    name: acceptance (${{ matrix.group }})
+    env:
+      PIP_CACHE_DIR: ${{ github.workspace }}/.pip-cache
+      PGHOST: 127.0.0.1
+      PGUSER: postgres
+      PGPASSWORD: test-only
+    services:
+      postgres:
+        image: postgres:19
+        env:
+          POSTGRES_PASSWORD: test-only
+        ports:
+          - 127.0.0.1:5432:5432
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U postgres"
+          --health-interval 2s --health-timeout 5s --health-retries 30
+    steps:
+      - uses: actions/checkout@v7
+      - run: |
+          bash tests/ci-deps.sh start packages bash -ec '
+            sudo apt-get update
+            sudo apt-get install -y ffmpeg webp libvips-tools postgresql-client
+          '
+      - uses: actions/download-artifact@v8
+        with:
+          name: web-dist
+          path: web/dist
+      - *python-cache
+      - run: |
+          bash tests/ci-deps.sh start python bash -ec '
+            python3 -m venv "$RUNNER_TEMP/pg"
+            "$RUNNER_TEMP/pg/bin/pip" install "psycopg[binary]>=3,<4" playwright av psutil
+          '
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: server
+          shared-key: acceptance
+      - run: cargo build --locked --manifest-path server/Cargo.toml -p mymedia
+      - name: Measure production UI and mixed playback load
+        env:
+          SUITES: ${{ matrix.suites }}
+        run: |
+          bash tests/ci-deps.sh wait packages python
+          source "$RUNNER_TEMP/pg/bin/activate"
+          for suite in $SUITES; do
+            createdb "mymedia_test_$suite"
+            export MYMEDIA_TEST_DATABASE_URL="postgresql://postgres:test-only@127.0.0.1/mymedia_test_$suite"
+            python3 "tests/$suite.py"
+          done
   image:
     needs: web
     runs-on: ubuntu-latest
@@ -345,7 +366,8 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: server
-      - uses: actions/cache@v6
+      - &mac-packages
+        uses: actions/cache@v6
         with:
           path: ~/Library/Caches/org.swift.swiftpm
           key: swiftpm-mac-${{ runner.arch }}-${{ hashFiles('apple/Package.resolved') }}
@@ -426,19 +448,26 @@ jobs:
               MYMEDIA_TEST_DATABASE_URL="postgresql://postgres:test-only@127.0.0.1:55432/mymedia_test_$suite" python3 "tests/$suite.py"
             done
           fi
-      - if: github.event_name == 'workflow_dispatch' && inputs.publish && startsWith(github.ref, 'refs/tags/v')
-        run: |
-          git fetch --unshallow
-          bash deploy/package-macos.sh "$RUNNER_TEMP/dmg"
+  dmg:
+    if: github.event_name == 'workflow_dispatch' && inputs.publish && startsWith(github.ref, 'refs/tags/v')
+    runs-on: xcode-27
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    steps:
+      # The bundle version uses the commit count of the release tag.
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - *mac-packages
+      - run: bash deploy/package-macos.sh "$RUNNER_TEMP/dmg"
       - uses: actions/upload-artifact@v7
-        if: github.event_name == 'workflow_dispatch' && inputs.publish && startsWith(github.ref, 'refs/tags/v')
         with:
           name: verified-dmg
           path: ${{ runner.temp }}/dmg/
           if-no-files-found: error
           retention-days: 1
   coverage:
-    needs: [changes, web, rust, image, iphone, server-web, apple]
+    needs: [changes, web, rust, image, iphone, server-web, acceptance, apple]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     steps:
@@ -460,7 +489,7 @@ jobs:
           key: verify-counts-v1-${{ github.sha }}
 
   publish:
-    needs: [web, rust, image, iphone, server-web, apple, coverage]
+    needs: [web, rust, image, iphone, server-web, acceptance, apple, dmg, coverage]
     if: success() && github.event_name == 'workflow_dispatch' && inputs.publish && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     concurrency: release-${{ github.ref }}

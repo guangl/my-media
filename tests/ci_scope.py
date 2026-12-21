@@ -58,7 +58,9 @@ def verify(jobs, event):
     if selection["result"] != "success" or (event == "workflow_dispatch" and selected != "full"):
         raise SystemExit("Invalid Verify selection")
     required = {"full": ALL_JOBS, "web": WEB_JOBS, "apple": APPLE_JOBS}[selected]
-    for name in ALL_JOBS:
+    if event == "workflow_dispatch":
+        required = required | {"acceptance"}
+    for name in ALL_JOBS | {"acceptance"}:
         expected = "success" if name in required else "skipped"
         if jobs[name]["result"] != expected:
             raise SystemExit(f"{name} must be {expected}, got {jobs[name]['result']}")
