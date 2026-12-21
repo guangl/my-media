@@ -116,6 +116,7 @@ struct Entry {
     buffer: Option<u32>,
     source_bitrate: f64,
     media_bitrate: Option<(Instant, u32)>,
+    health: live::Health,
     session: Arc<Session>,
     last: Instant,
 }
@@ -180,24 +181,29 @@ pub fn active() -> bool {
         .values()
         .any(|e| e.activity().elapsed().as_secs() < 45)
 }
-pub fn touch(id: &str, buffer: Option<u32>, media_bitrate: Option<u32>) {
-    if let Some(entry) = SESSIONS
-        .lock()
-        .unwrap()
+pub(crate) fn touch(id: &str, position: f64, reading: live::Reading) -> Option<String> {
+    let mut sessions = SESSIONS.lock().unwrap();
+    let entry = sessions
         .values_mut()
-        .find(|e| e.session.id == id)
-    {
-        entry.last = Instant::now();
-        entry.buffer = buffer;
-        entry.media_bitrate = media_bitrate
-            .filter(|rate| *rate > 0)
-            .map(|rate| (entry.last, rate));
-    }
+        .find(|e| e.session.id == id && !e.session.download)?;
+    let now = Instant::now();
+    entry.last = now;
+    entry.buffer = reading.buffer;
+    entry.media_bitrate = reading
+        .bitrate
+        .filter(|rate| *rate > 0)
+        .map(|rate| (now, rate));
+    let reason = entry
+        .health
+        .observe(now, &reading, entry.session.duration - position)?;
+    Some(entry.diagnostic_snapshot(reason))
 }
+
 // One event per category and live session, including a successful fallback.
 // Do not accept paths, decoder messages or other free-form client data.
 pub(crate) fn playback_fault(id: &str, code: &str) -> Option<String> {
     let (bit, reason) = match code {
+        "buffer" => (256, "预缓冲失败，已切回原始播放地址"),
         "native" => (1, "系统播放器加载或解码失败"),
         "decoder" => (2, "软件解码器初始化失败"),
         "software" => (4, "软件播放器加载或解码失败"),
@@ -218,7 +224,7 @@ pub(crate) fn playback_fault(id: &str, code: &str) -> Option<String> {
         .fetch_or(bit, std::sync::atomic::Ordering::Relaxed)
         & bit
         == 0)
-        .then(|| format!("{reason} · {}", entry.session.mode))
+        .then(|| entry.diagnostic_snapshot(reason))
 }
 
 pub fn close(id: &str) -> Option<String> {
@@ -714,6 +720,7 @@ pub async fn start(pool: &db::Db, r: PlaybackRequest, client: String) -> Result<
             buffer: None,
             source_bitrate: number(&info["format"]["bit_rate"]),
             media_bitrate: None,
+            health: Default::default(),
             transfer: Arc::default(),
             last: Instant::now(),
         },
@@ -1209,7 +1216,8 @@ async fn segment(s: Arc<Session>, index: usize, head: bool, init: bool) -> Http 
             "-ac",
             "2",
             "-af",
-            &format!("atrim=start={start}"),
+            // Preserve the shared PTS origin. Never pad each seek back to time zero.
+            &format!("aresample=async=1000,atrim=start={start}"),
         ]);
     } else {
         cmd.args(["-bsf:a", &trim]);

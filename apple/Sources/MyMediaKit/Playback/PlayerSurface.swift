@@ -8,6 +8,19 @@ import SwiftUI
 #endif
 
 extension PlayerScreen {
+  var screenLock: some View {
+    Button {
+      locked.toggle()
+      visible = true
+      interaction = Date()
+    } label: {
+      Label(locked ? "解锁" : "锁定屏幕", systemImage: locked ? "lock.fill" : "lock.open.fill")
+        .frame(width: 44, height: 44).contentShape(Circle())
+    }
+    .buttonStyle(.plain).labelStyle(.iconOnly).foregroundStyle(.white)
+    .font(.system(size: 19, weight: .medium)).playerGlass()
+  }
+
   var playbackSurface: some View {
     ZStack {
       screen
@@ -22,30 +35,22 @@ extension PlayerScreen {
             dimming: $dimming, visible: $visible, interaction: $interaction))
       #if os(macOS)
         let showChrome =
-          showDesktopControls || player.info == nil || !player.error.isEmpty
+          !locked && (showDesktopControls || player.info == nil || !player.error.isEmpty)
         HStack(spacing: 12) {
           HStack(spacing: 12) {
             if showChrome {
-              MediaReturnButton { returnFromPlayer() }
+              Label("返回", systemImage: "chevron.backward")
+                .font(.system(size: 14, weight: .semibold))
+                .labelStyle(.titleAndIcon).foregroundStyle(.white)
                 .frame(width: 84, height: 40)
-                .background(.black.opacity(hoveringBack ? 0.84 : 0.54), in: Capsule())
-                .overlay(
-                  Capsule().strokeBorder(.white.opacity(hoveringBack ? 0.6 : 0.24))
-                    .allowsHitTesting(
-                      false)
-                )
-                .overlay {
-                  Label("返回", systemImage: "chevron.backward")
-                    .font(.system(size: 14, weight: .semibold))
-                    .labelStyle(.titleAndIcon).foregroundStyle(.white)
-                    .allowsHitTesting(false).accessibilityHidden(true)
-                }
-                .help("返回")
+                .playerGlass()
+                .accessibilityHidden(true)
                 .onHover {
                   hoveringBack = $0
                   interaction = Date()
                 }
                 .onDisappear { hoveringBack = false }
+                .overlay { MediaReturnButton { returnFromPlayer() } }
               Text(clip.display).font(.system(size: 15, weight: .semibold))
                 .lineLimit(1).truncationMode(.middle).shadow(color: .black.opacity(0.5), radius: 3)
             }
@@ -56,7 +61,8 @@ extension PlayerScreen {
             .frame(minWidth: 0, maxWidth: .infinity, alignment: .trailing)
         }
         .buttonStyle(.plain).foregroundStyle(.white)
-        .padding(.horizontal, 22).padding(.top, 18).padding(.bottom, 34)
+        .frame(height: 52)
+        .padding(.horizontal, 16).padding(.bottom, 34)
         .background {
           if showChrome {
             LinearGradient(
@@ -65,7 +71,8 @@ extension PlayerScreen {
             .allowsHitTesting(false)
           }
         }
-        .frame(maxHeight: .infinity, alignment: .top).zIndex(2)
+        .frame(maxHeight: .infinity, alignment: .top)
+        .zIndex(2)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: showChrome)
       #else
         skipAction.buttonStyle(.plain).foregroundStyle(.white)
@@ -75,6 +82,14 @@ extension PlayerScreen {
       #if os(macOS)
         if let info = player.info, !locked && showDesktopControls {
           desktopControls(info)
+        }
+        if locked
+          || (showDesktopControls && !dragging && player.info != nil && player.error.isEmpty)
+        {
+          screenLock
+            .help(locked ? "解锁" : "锁定屏幕")
+            .padding(.leading, 16)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         }
       #endif
       #if os(iOS)
@@ -128,7 +143,7 @@ extension PlayerScreen {
         player.scanDirection < 0 ? "2× 快退" : "2× 快进",
         systemImage: player.scanDirection < 0 ? "backward.fill" : "forward.fill"
       )
-      .padding(12).background(.black.opacity(0.7), in: Capsule()).foregroundStyle(.white)
+      .padding(12).playerGlass().foregroundStyle(.white)
     } else if player.temporary {
       PlaybackSpeedIndicator()
     }
@@ -154,7 +169,7 @@ struct PlaybackSpeedIndicator: View {
     }
     .foregroundStyle(.white)
     .padding(.horizontal, 16).frame(height: 34)
-    .background(Color(white: 0.12).opacity(0.88), in: .rect(cornerRadius: 4))
+    .playerGlass(in: .rect(cornerRadius: 4))
     .allowsHitTesting(false)
   }
 
@@ -167,3 +182,128 @@ struct PlaybackSpeedIndicator: View {
     }.accessibilityHidden(true)
   }
 }
+
+#if os(macOS)
+  @MainActor final class PlaybackScan {
+    let model: PlayerModel
+    private var timer: Task<Void, Never>?
+    private var direction = 0
+    private var wasPaused = false
+    init(_ model: PlayerModel) { self.model = model }
+
+    private var pressedAt = 0.0
+    private static let threshold = 0.32
+
+    func press(_ sign: Int, at timestamp: Double) {
+      guard direction != sign else { return }
+      cancel()
+      direction = sign
+      pressedAt = timestamp
+      let delay = max(0, timestamp + Self.threshold - ProcessInfo.processInfo.systemUptime)
+      timer = Task { [weak self] in
+        do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+        self?.begin()
+      }
+    }
+
+    func begin() {
+      guard direction != 0, model.scanDirection == 0, !model.finished, !model.ended else { return }
+      timer?.cancel()
+      wasPaused = model.paused
+      model.scanDirection = direction
+      if direction > 0 {
+        model.pause(false)
+      } else {
+        if !wasPaused { model.pause(true) }
+        // Reverse playback isn't supported by every stream. Use wall time to avoid drift.
+        let origin = model.current
+        let start = pressedAt + Self.threshold
+        timer = Task { [weak model] in
+          while !Task.isCancelled, let model, !model.finished {
+            let target = origin - 2 * max(0, ProcessInfo.processInfo.systemUptime - start)
+            model.seek(max(0, target))
+            if target <= 0 { break }
+            do { try await Task.sleep(for: .milliseconds(125)) } catch { return }
+          }
+        }
+      }
+    }
+
+    func release(_ sign: Int, seconds: Int, at timestamp: Double) {
+      guard direction == sign else { return }
+      if model.scanDirection == 0 && !model.finished {
+        let held = timestamp - pressedAt
+        let distance = held < Self.threshold ? Double(seconds) : 2 * (held - Self.threshold)
+        model.seek(model.current + Double(sign) * distance)
+      }
+      cancel()
+    }
+
+    func cancel() {
+      timer?.cancel()
+      timer = nil
+      direction = 0
+      guard model.scanDirection != 0 else { return }
+      model.scanDirection = 0
+      if !model.finished && !model.ended { model.pause(wasPaused) }
+    }
+  }
+
+  struct PlaybackArrowKeys: NSViewRepresentable {
+    let model: PlayerModel
+    let seconds: Int
+    let onSeek: () -> Void
+
+    final class Monitor: NSView {
+      var token: Any?
+      var scan: PlaybackScan?
+      var seconds = 10
+      var onSeek: (() -> Void)?
+      override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        stop()
+        guard let window else { return }
+        NotificationCenter.default.addObserver(
+          self, selector: #selector(cancelScan),
+          name: NSWindow.didResignKeyNotification, object: window)
+        let events: NSEvent.EventTypeMask = [.keyDown, .keyUp]
+        token = NSEvent.addLocalMonitorForEvents(matching: events) { [weak self] event in
+          guard let self, let window = self.window, event.window === window,
+            window.isKeyWindow, event.keyCode == 123 || event.keyCode == 124
+          else { return event }
+          let sign = event.keyCode == 123 ? -1 : 1
+          if event.type == .keyUp {
+            self.scan?.release(sign, seconds: self.seconds, at: event.timestamp)
+            return event
+          }
+          guard event.modifierFlags.isDisjoint(with: [.command, .control, .option, .shift]),
+            !(window.firstResponder is NSTextView)
+          else { return event }
+          if !event.isARepeat {
+            self.onSeek?()
+            self.scan?.press(sign, at: event.timestamp)
+          }
+          return nil
+        }
+      }
+      @objc func cancelScan() { scan?.cancel() }
+      func stop() {
+        cancelScan()
+        NotificationCenter.default.removeObserver(
+          self, name: NSWindow.didResignKeyNotification, object: nil)
+        if let token { NSEvent.removeMonitor(token) }
+        token = nil
+      }
+    }
+    func makeNSView(context: Context) -> Monitor {
+      let view = Monitor()
+      view.scan = PlaybackScan(model)
+      return view
+    }
+    func updateNSView(_ view: Monitor, context: Context) {
+      view.seconds = seconds
+      view.onSeek = onSeek
+    }
+    static func dismantleNSView(_ view: Monitor, coordinator: ()) { view.stop() }
+  }
+#endif

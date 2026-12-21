@@ -8,7 +8,7 @@ extension PlayerScreen {
   var options: some View {
     VStack(spacing: 0) {
       HStack {
-        Text("播放信息").font(.title2.bold())
+        Text(player.hasDiscOptions ? "原盘与输出" : "音频输出").font(.title2.bold())
         Spacer()
         Button("完成") { settings = false }.buttonStyle(.plain)
           .foregroundStyle(.tint).keyboardShortcut(.cancelAction)
@@ -16,8 +16,7 @@ extension PlayerScreen {
       Divider()
       Form {
         if let info = player.info {
-          PlaybackDiagnostics(player: player, transport: transportLabel(info))
-          mediaOptions(info)
+          if player.hasDiscOptions { mediaOptions(info) }
           #if os(macOS)
             Section("音频输出") { CurrentOutput(player: player) }
           #endif
@@ -47,26 +46,16 @@ extension PlayerScreen {
       }
       if player.switchingAudio { ProgressView("正在切换播放轨道") }
       if !player.trackError.isEmpty { Text(player.trackError).foregroundStyle(.red) }
-      DisclosureGroup("音频同步") { timingControls }
     }
   }
-  @ViewBuilder private var timingControls: some View {
-    @Bindable var model = player
-    Stepper("音频延迟 \(model.audioDelay) 毫秒", value: $model.audioDelay, in: -5000...5000, step: 50)
-    if player.engine == "apple" && player.syncProblem {
-      Text(player.switchingAudio ? "正在准备可校时的音轨…" : "当前音轨无法直接校时，偏移尚未应用。").font(.caption)
-
-    }
-    if model.audioDelay != 0 {
-      Button("重置本集同步偏移") {
-        model.resetTiming()
-      }
-    }
-  }
-
 }
 
 extension PlayerModel {
+  var hasDiscOptions: Bool {
+    guard let info, offline == nil else { return false }
+    return !info.discTitles.isEmpty || info.discAngles > 1
+  }
+
   func jump(to input: String) -> Bool {
     let parts = input.trimmingCharacters(in: .whitespaces).split(
       separator: ":", omittingEmptySubsequences: false)
@@ -90,10 +79,6 @@ extension PlayerModel {
     reload()
   }
 
-  func resetTiming() {
-    audioDelay = 0
-    subtitleDelay = 0
-  }
 }
 
 // Match a temporary selection by description or language when the next file reorders its tracks.

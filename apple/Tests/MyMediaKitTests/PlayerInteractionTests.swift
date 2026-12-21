@@ -6,6 +6,61 @@
 
   @testable import MyMediaKit
 
+  @Test func dragThresholdAndLimits() {
+    var drag = PlaybackDrag()
+    var volume = 0.5
+    var dimming = 0.0
+    func move(_ width: CGFloat, _ height: CGFloat, from start: CGFloat = 0) {
+      drag.update(
+        .init(
+          translation: CGSize(width: width, height: height), startX: start,
+          size: CGSize(width: 100, height: 100)), current: 30, duration: 240,
+        volume: &volume, dimming: &dimming)
+    }
+    move(5, 5)
+    #expect(drag.destination == nil && dimming == 0)
+    move(50, 0)
+    #expect(drag.destination == 120)
+    move(-100, 0)
+    #expect(drag.destination == 0)
+    move(0, 80)
+    #expect(dimming == 0)
+    drag = PlaybackDrag()
+    move(0, 100)
+    #expect(dimming == 0.85)
+    move(0, 25)
+    #expect(dimming == 0.25)
+    drag = PlaybackDrag()
+    move(0, -90, from: 80)
+    #expect(volume == 1)
+    move(0, 90, from: 80)
+    #expect(volume == 0)
+  }
+
+  @Test func verticalSwipesStayOnTheirStartingSideAndReturnToBaseline() {
+    var drag = PlaybackDrag()
+    var volume = 0.75
+    var dimming = 0.5
+    func swipe(_ width: CGFloat, _ height: CGFloat, from start: CGFloat) {
+      drag.update(
+        .init(
+          translation: CGSize(width: width, height: height), startX: start,
+          size: CGSize(width: 200, height: 100)),
+        current: 30, duration: 240, volume: &volume, dimming: &dimming, maximumDimming: 1)
+    }
+    swipe(0, -25, from: 30)
+    #expect(drag.adjustingBrightness == true && dimming == 0.25 && volume == 0.75)
+    swipe(150, 80, from: 30)
+    #expect(dimming == 1 && drag.destination == nil)
+    swipe(0, 0, from: 30)
+    #expect(dimming == 0.5)
+    drag = PlaybackDrag()
+    swipe(0, 25, from: 175)
+    #expect(drag.adjustingBrightness == false && volume == 0.5 && dimming == 0.5)
+    swipe(-160, -25, from: 175)
+    #expect(volume == 1 && drag.destination == nil)
+  }
+
   @Test @MainActor func playerScrubKeepsInitialPositionUntilMovementAndClearsPreview() async throws
   {
     let client = PlaybackClient(address: "http://127.0.0.1:1")

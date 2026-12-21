@@ -18,6 +18,9 @@ type Stream = {
   rate: number;
   mediaBitrate?: number | null;
   sourceBitrate?: number;
+  prefetchedBytes?: number | null;
+  diagnosis?: string | null;
+  drops?: number | null;
   episode: string;
   season: string;
 };
@@ -97,6 +100,15 @@ export function Playing() {
               <span>传输速度 {((s.rate * 8) / 1e6).toFixed(2)} Mbps</span>
               <span>已传输 {(s.bytes / 1048576).toFixed(1)} MiB</span>
               <span>缓冲 {s.buffer === null ? "未上报" : s.buffer + " 秒"}</span>
+              {!!s.prefetchedBytes && (
+                <span>额外预取 {(s.prefetchedBytes / 1048576).toFixed(1)} MiB</span>
+              )}
+              {s.diagnosis && (
+                <span role="status">
+                  {s.diagnosis}
+                  {s.drops != null && ` · 累计丢帧 ${s.drops}`}
+                </span>
+              )}
             </p>
           </article>
         ))

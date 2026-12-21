@@ -6,6 +6,33 @@
 
   @testable import MyMediaKit
 
+  @Test func playbackMeasurementsOnlyAccompanyTheirOwnCheckpoint() {
+    var request = WatchRequest()
+    request.session = "current"
+    request.sequence = 2
+    let sample = PlaybackSample(
+      session: "current", sequence: 2, buffer: 8.6, bitrate: 4_123_456, drops: 3, prefetched: 1024,
+      state: "waiting")
+    #expect(sample.headers(for: request)["x-mymedia-playback-state"] == ["waiting"])
+    #expect(sample.headers(for: request)["x-mymedia-dropped-frames"] == ["3"])
+    #expect(sample.headers(for: request)["x-mymedia-prefetched-bytes"] == ["1024"])
+    #expect(sample.headers(for: request)["x-mymedia-buffer-seconds"] == ["8"])
+    #expect(sample.headers(for: request)["x-mymedia-media-bps"] == ["4123456"])
+    let invalid = PlaybackSample(session: "current", sequence: 2, buffer: .nan, bitrate: .infinity)
+    #expect(invalid.headers(for: request).isEmpty)
+    request.sequence = 3
+    #expect(sample.headers(for: request).isEmpty)
+    request.sequence = 2
+    request.session = "other"
+    #expect(sample.headers(for: request).isEmpty)
+  }
+
+  @Test @MainActor func playerRequiresVideoBeforeReportingMediaRate() {
+    #expect(PlayerModel.mediaRate(video: 0, audio: 128_000) == 0)
+    #expect(PlayerModel.mediaRate(video: 4_000_000, audio: .nan) == 4_000_000)
+    #expect(PlayerModel.mediaRate(video: 4_000_000, audio: 128_000) == 4_128_000)
+  }
+
   private func preferences() throws -> (String, UserDefaults) {
     let name = UUID().uuidString
     return (name, try #require(UserDefaults(suiteName: name)))
@@ -42,7 +69,6 @@
     model.importedCaptions = SubtitleWindow(
       start: 0, cues: [.init(range: 0..<2, text: text)], frames: [])
     model.captionRate = 1.25
-    model.audioDelay = 50
     model.subtitleDelay = -100
     try await render(Form { CaptionControls(model: model) }.defaultAppStorage(defaults))
     try await render(
@@ -94,10 +120,6 @@
     mark.end = 0
     model.seekToPoint(mark)
     #expect(model.current == 30)
-    model.audioDelay = 500
-    model.subtitleDelay = -500
-    model.resetTiming()
-    #expect(model.audioDelay == 0 && model.subtitleDelay == 0)
     model.nextID = "stale"
     model.info = nil
     model.resetBuffer(limit: 320, cache: "hybrid")
@@ -205,25 +227,5 @@
     #expect(sample.bytes == 0 && sample.seconds > 0)
     #expect(await client.measureNetwork(info).contains("Mbps"))
     await client.close(info.session)
-  }
-#endif
-
-#if os(macOS)
-  @Test(.enabled(if: ProcessInfo.processInfo.environment["MYMEDIA_SYNC_MP4"] != nil))
-  @MainActor func nativeTimingKeepsVideoAndOffsetsOnlyAudio() async throws {
-    let path = try #require(ProcessInfo.processInfo.environment["MYMEDIA_SYNC_MP4"])
-    let expected = try await AVURLAsset(url: URL(fileURLWithPath: path)).load(.duration)
-    for delay in [-250, 250] {
-      let asset = try await PlayerModel.alignedAsset(
-        AVURLAsset(url: URL(fileURLWithPath: path)), milliseconds: delay)
-      let item = AVPlayerItem(asset: asset)
-      let audio = try await item.asset.loadTracks(withMediaType: .audio)
-      let first = try #require(audio.first)
-      let segments = try await first.load(.segments)
-      let start = try #require(segments.first(where: { !$0.isEmpty })?.timeMapping)
-      #expect(abs(start.target.start.seconds - Double(max(0, delay)) / 1000) < 0.03)
-      let duration = try await item.asset.load(.duration)
-      #expect(abs(duration.seconds - expected.seconds) < 0.04)
-    }
   }
 #endif

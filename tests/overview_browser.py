@@ -87,6 +87,19 @@ def playback(page, api, db, media, port):
     page.get_by_text("服务累计 CPU", exact=False).wait_for()
     page.get_by_text("峰值内存", exact=False).wait_for()
     living = page.locator("article").filter(has_text="客厅")
+    sample = Request(
+        api.base + "/mymedia.v1.SystemService/WatchState",
+        data=json.dumps(dict(action="progress", session=a["session"], sequence=1,
+                             position=7, elapsed=4, speed=1)).encode(),
+        headers={"Content-Type": "application/json", "Connect-Protocol-Version": "1",
+                 "X-MyMedia-Playback-State": "waiting", "X-MyMedia-Dropped-Frames": "4",
+                 "X-MyMedia-Prefetched-Bytes": "1048576"},
+    )
+    assert json.load(urlopen(sample, timeout=5))["affected"] == 1
+    living.get_by_text("播放停滞 · 累计丢帧 4", exact=True).wait_for()
+    living.get_by_text("额外预取 1.0 MiB", exact=True).wait_for()
+    study = page.locator("article").filter(has_text="书房")
+    assert study.get_by_role("status").count() == 0
     page.once("dialog", lambda dialog: dialog.accept())
     living.get_by_role("button", name="终止播放").click()
     living.wait_for(state="detached")

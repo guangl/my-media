@@ -50,31 +50,38 @@ extension PlayerScreen {
         let inset = max(48, min(80, proxy.size.width * 0.088))
         let vertical = min(26, proxy.size.height * 0.06)
         ZStack {
-          LinearGradient(
-            stops: [
-              .init(color: .black.opacity(0.48), location: 0),
-              .init(color: .clear, location: 0.32),
-              .init(color: .clear, location: 0.57),
-              .init(color: .black.opacity(0.38), location: 1),
-            ], startPoint: .top, endPoint: .bottom
-          ).allowsHitTesting(false)
-          VStack(spacing: 0) {
-            phoneHeader(PhoneHeaderLayout(width: proxy.size.width - 2 * inset))
-            Spacer(minLength: 0)
-            if !locked, let info = player.info {
-              VStack(spacing: vertical) {
-                phoneDetails(info)
-                phoneTimeline(info)
+          if !locked {
+            LinearGradient(
+              stops: [
+                .init(color: .black.opacity(0.48), location: 0),
+                .init(color: .clear, location: 0.32),
+                .init(color: .clear, location: 0.57),
+                .init(color: .black.opacity(0.38), location: 1),
+              ], startPoint: .top, endPoint: .bottom
+            ).allowsHitTesting(false)
+            VStack(spacing: 0) {
+              phoneHeader(PhoneHeaderLayout(width: proxy.size.width - 2 * inset))
+              Spacer(minLength: 0)
+              if let info = player.info {
+                VStack(spacing: vertical) {
+                  phoneDetails(info)
+                  phoneTimeline(info)
+                }
+                .onGeometryChange(for: CGFloat.self) {
+                  $0.size.height + 6
+                } action: {
+                  phoneFooterHeight = $0
+                }
               }
-              .onGeometryChange(for: CGFloat.self) {
-                $0.size.height + 6
-              } action: {
-                phoneFooterHeight = $0
-              }
+            }.padding(.horizontal, inset).padding(.top, vertical)
+            if !dragging && player.info != nil && !player.waiting && player.error.isEmpty {
+              phoneTransport
             }
-          }.padding(.horizontal, inset).padding(.top, vertical)
-          if !locked && !dragging && player.info != nil && !player.waiting && player.error.isEmpty {
-            phoneTransport
+          }
+          if locked || (!dragging && player.info != nil && player.error.isEmpty) {
+            screenLock
+              .padding(.leading, inset)
+              .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
           }
         }
       }
@@ -88,37 +95,27 @@ extension PlayerScreen {
     HStack(spacing: 8) {
       Button("关闭", systemImage: "xmark") { dismiss() }
         .frame(width: 44, height: 44).playerGlass()
-      if !locked {
-        HStack(spacing: 0) {
-          Button(
-            picture.fill ? "适应屏幕" : "填充屏幕",
-            systemImage: picture.fill ? "rectangle.inset.filled" : "rectangle"
-          ) {
-            picture.fill.toggle()
-          }.frame(width: 44, height: 44)
-          Button("画中画", systemImage: "pip.enter") { player.toggleWindow() }
-            .frame(width: 44, height: 44)
-            #if os(iOS)
-              .disabled(
-                player.floating == nil
-                  || !AVPictureInPictureController.isPictureInPictureSupported())
-            #endif
-        }.playerGlass()
-      }
+      HStack(spacing: 0) {
+        Button(
+          picture.fill ? "适应屏幕" : "填充屏幕",
+          systemImage: picture.fill ? "rectangle.inset.filled" : "rectangle"
+        ) {
+          picture.fill.toggle()
+        }.frame(width: 44, height: 44)
+        Button("画中画", systemImage: "pip.enter") { player.toggleWindow() }
+          .frame(width: 44, height: 44)
+          #if os(iOS)
+            .disabled(
+              player.floating == nil
+                || !AVPictureInPictureController.isPictureInPictureSupported())
+          #endif
+      }.playerGlass()
       Spacer(minLength: 0)
-      if locked {
-        Button("解锁", systemImage: "lock.fill") {
-          locked = false
-          visible = true
-          interaction = Date()
-        }.frame(width: 44, height: 44).playerGlass()
-      } else {
-        #if os(iOS)
-          PhoneOutputVolume(model: player, layout: layout, interaction: $interaction).playerGlass()
-        #endif
-      }
+      #if os(iOS)
+        PhoneOutputVolume(model: player, layout: layout, interaction: $interaction).playerGlass()
+      #endif
     }.overlay {
-      if layout.showsClock, !locked, let info = player.info {
+      if layout.showsClock, let info = player.info {
         playbackClock(info)
       }
     }
@@ -226,6 +223,12 @@ extension PlayerScreen {
       }
   }
 
+  private func panelRow(_ title: String, icon: String) -> some View {
+    Label(title, systemImage: icon)
+      .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+      .contentShape(Rectangle())
+  }
+
   func phonePanel(_ info: SessionInfo) -> some View {
     Button {
       playbackMenuOpen = true
@@ -235,43 +238,43 @@ extension PlayerScreen {
     }
     .popover(isPresented: $playbackMenuOpen) {
       VStack(alignment: .leading, spacing: 0) {
-        Menu("播放速度", systemImage: "speedometer") {
+        Menu {
           speedMenu
-        }.frame(minHeight: 44)
+        } label: {
+          panelRow("播放速度", icon: "speedometer")
+        }
         Divider()
-        Menu(
-          sleep.map { "退出于 " + $0.formatted(date: .omitted, time: .shortened) } ?? "定时关闭",
-          systemImage: "timer"
-        ) {
+        Menu {
           ForEach([15, 30, 45, 60], id: \.self) { minutes in
             Button("\(minutes) 分钟") { sleep = Date().addingTimeInterval(Double(minutes * 60)) }
           }
           if sleep != nil { Button("取消定时") { sleep = nil } }
-        }.frame(minHeight: 44)
-        Button("锁定屏幕", systemImage: "lock") {
-          playbackMenuOpen = false
-          locked = true
-        }.frame(minHeight: 44)
-        Button("播放信息", systemImage: "info.circle") {
-          playbackMenuOpen = false
-          settings = true
-        }.frame(minHeight: 44)
+        } label: {
+          panelRow(
+            sleep.map { "退出于 " + $0.formatted(date: .omitted, time: .shortened) } ?? "定时关闭",
+            icon: "timer")
+        }
+        if player.hasDiscOptions {
+          Divider()
+          Button {
+            playbackMenuOpen = false
+            settings = true
+          } label: {
+            panelRow("原盘选项", icon: "opticaldisc")
+          }
+        }
       }
       .buttonStyle(.borderless).labelStyle(.titleAndIcon)
       .font(.body).foregroundStyle(.primary).tint(.primary)
-      .frame(minWidth: 190, minHeight: 176).padding(12)
+      .frame(width: 200).padding(12)
       .presentationCompactAdaptation(.popover)
     }
   }
 }
 
 extension View {
-  @ViewBuilder fileprivate func playerGlass() -> some View {
-    #if os(iOS)
-      glassEffect(.regular, in: Capsule())
-    #else
-      background(.ultraThinMaterial, in: Capsule())
-    #endif
+  @ViewBuilder func playerGlass<S: Shape>(in shape: S = Capsule()) -> some View {
+    glassEffect(.regular, in: shape).environment(\.colorScheme, .dark)
   }
 }
 

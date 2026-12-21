@@ -75,6 +75,45 @@ import Testing
     }
   }
 
+  @Test(.enabled(if: ProcessInfo.processInfo.environment["MYMEDIA_BUFFER_ITEM"] != nil))
+  @MainActor func livePlaybackDirectBufferCoversFiveMinutesAndSeeks() async throws {
+    let env = ProcessInfo.processInfo.environment
+    let client = PlaybackClient(address: try #require(env["MYMEDIA_PLAYBACK_URL"]))
+    let model = PlayerModel.review(client, at: 0)
+    defer { model.close() }
+    model.native.isMuted = true
+    var clip = Clip()
+    clip.id = try #require(env["MYMEDIA_BUFFER_ITEM"])
+    await model.open(clip, fromStart: true)
+    model.pause(false)
+    let item = try #require(model.native.currentItem)
+    let output = AVPlayerItemVideoOutput(pixelBufferAttributes: .init())
+    item.add(output)
+    var decoded = false
+    for _ in 0..<100 {
+      try await Task.sleep(for: .milliseconds(200))
+      model.tick()
+      if output.pixelBufferAndDisplayTime(forItemTime: item.currentTime()).pixelBuffer != nil {
+        decoded = true
+      }
+      if model.buffer >= 300 && model.current > 1 && decoded { break }
+      if model.directBuffer == nil { break }
+    }
+    print(
+      "Direct buffer", model.buffer, model.directBuffer?.ahead ?? 0, model.current,
+      item.error?.localizedDescription ?? model.error)
+    try #require(model.directBuffer != nil && decoded && model.current > 1 && model.buffer >= 300)
+    for target in [330.0, 7.0] {
+      model.seek(target)
+      for _ in 0..<50 {
+        try await Task.sleep(for: .milliseconds(100))
+        model.tick()
+        if abs(item.currentTime().seconds - target) < 0.5 { break }
+      }
+      #expect(abs(item.currentTime().seconds - target) < 0.5)
+    }
+  }
+
   @MainActor private func nativePlayback(_ client: PlaybackClient, _ id: String) async throws {
     let info = try await client.start(id, engine: "apple")
     let item = AVPlayerItem(url: try client.mediaURL(info))
@@ -319,7 +358,7 @@ import Testing
 }
 
 @Test(.enabled(if: ProcessInfo.processInfo.environment["MYMEDIA_CUT"] != nil))
-@MainActor func livePlaybackNativeOffsetAfterAudioRemux() async throws {
+@MainActor func livePlaybackUsesServerAudioTimeline() async throws {
   let env = ProcessInfo.processInfo.environment
   let client = PlaybackClient(address: try #require(env["MYMEDIA_PLAYBACK_URL"]))
   let model = PlayerModel.review(client, at: 2)
@@ -329,21 +368,12 @@ import Testing
   await model.open(clip, preload: true)
   try #require(model.info?.mode == "audio")
   model.native.isMuted = true
-  model.audioDelay = 150
-  for _ in 0..<500 {
-    if model.native.currentItem?.asset is AVComposition { break }
-    try await Task.sleep(for: .milliseconds(30))
-  }
-  let asset = try #require(model.native.currentItem?.asset as? AVComposition)
-  let audio = try #require(asset.tracks.first(where: { $0.mediaType == .audio }))
-  let segments = audio.segments
-  let first = try #require(segments.first(where: { !$0.isEmpty }))
-  #expect(abs(first.timeMapping.target.start.seconds - 0.15) < 0.05)
+  #expect(model.native.currentItem?.asset is AVURLAsset)
   model.pause(false)
   for _ in 0..<150 {
     model.tick()
     if model.native.currentTime().seconds > 2.25 { break }
     try await Task.sleep(for: .milliseconds(30))
   }
-  #expect(model.native.currentTime().seconds > 2.25 && !model.syncProblem)
+  #expect(model.native.currentTime().seconds > 2.25 && model.error.isEmpty)
 }

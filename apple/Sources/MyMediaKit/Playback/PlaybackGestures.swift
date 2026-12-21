@@ -52,8 +52,7 @@ struct PlaybackIndicator: View {
       Text(text).font(.system(size: 14, weight: .semibold, design: .rounded)).monospacedDigit()
     }
     .foregroundStyle(.white).padding(.horizontal, 12).frame(height: 32)
-    .background(.black.opacity(0.55), in: Capsule())
-    .overlay { Capsule().strokeBorder(.white.opacity(0.16)) }
+    .playerGlass()
     .allowsHitTesting(false)
   }
 }
@@ -75,6 +74,23 @@ struct PlaybackGestures: ViewModifier {
     @State private var levels = PhoneLevels()
   #endif
 
+  @ViewBuilder private var feedback: some View {
+    Group {
+      if let destination = adjustment.destination, let info = model.info {
+        PlaybackIndicator(
+          symbol: destination < model.current ? "backward.fill" : "forward.fill",
+          text: PlayerScreen.playbackTime(destination) + " / "
+            + PlayerScreen.playbackTime(info.duration))
+      } else if let left = adjustment.adjustingBrightness {
+        let level = left ? 1 - dimming : volume
+        PlaybackIndicator(
+          symbol: left
+            ? "sun.max.fill" : (level == 0 ? "speaker.slash.fill" : "speaker.wave.2.fill"),
+          text: level.formatted(.percent.precision(.fractionLength(0))), progress: level)
+      }
+    }.padding(.top, visible || model.paused ? 78 : 20)
+  }
+
   func body(content: Content) -> some View {
     content
       #if os(iOS)
@@ -87,22 +103,7 @@ struct PlaybackGestures: ViewModifier {
       #else
         .overlay { Color.black.opacity(dimming).allowsHitTesting(false) }
       #endif
-      .overlay(alignment: .top) {
-        Group {
-          if let destination = adjustment.destination, let info = model.info {
-            PlaybackIndicator(
-              symbol: destination < model.current ? "backward.fill" : "forward.fill",
-              text: PlayerScreen.playbackTime(destination) + " / "
-                + PlayerScreen.playbackTime(info.duration))
-          } else if let left = adjustment.adjustingBrightness {
-            let level = left ? 1 - dimming : volume
-            PlaybackIndicator(
-              symbol: left
-                ? "sun.max.fill" : (level == 0 ? "speaker.slash.fill" : "speaker.wave.2.fill"),
-              text: level.formatted(.percent.precision(.fractionLength(0))), progress: level)
-          }
-        }.padding(.top, visible || model.paused ? 78 : 20)
-      }
+      .overlay(alignment: .top) { feedback }
       .onGeometryChange(for: CGSize.self) {
         $0.size
       } action: {
@@ -342,130 +343,5 @@ extension PlayerScreen {
         }
       }
     }
-  }
-#endif
-
-#if os(macOS)
-  @MainActor final class PlaybackScan {
-    let model: PlayerModel
-    private var timer: Task<Void, Never>?
-    private var direction = 0
-    private var wasPaused = false
-    init(_ model: PlayerModel) { self.model = model }
-
-    private var pressedAt = 0.0
-    private static let threshold = 0.32
-
-    func press(_ sign: Int, at timestamp: Double) {
-      guard direction != sign else { return }
-      cancel()
-      direction = sign
-      pressedAt = timestamp
-      let delay = max(0, timestamp + Self.threshold - ProcessInfo.processInfo.systemUptime)
-      timer = Task { [weak self] in
-        do { try await Task.sleep(for: .seconds(delay)) } catch { return }
-        self?.begin()
-      }
-    }
-
-    func begin() {
-      guard direction != 0, model.scanDirection == 0, !model.finished, !model.ended else { return }
-      timer?.cancel()
-      wasPaused = model.paused
-      model.scanDirection = direction
-      if direction > 0 {
-        model.pause(false)
-      } else {
-        if !wasPaused { model.pause(true) }
-        // Reverse playback isn't supported by every stream. Use wall time to avoid drift.
-        let origin = model.current
-        let start = pressedAt + Self.threshold
-        timer = Task { [weak model] in
-          while !Task.isCancelled, let model, !model.finished {
-            let target = origin - 2 * max(0, ProcessInfo.processInfo.systemUptime - start)
-            model.seek(max(0, target))
-            if target <= 0 { break }
-            do { try await Task.sleep(for: .milliseconds(125)) } catch { return }
-          }
-        }
-      }
-    }
-
-    func release(_ sign: Int, seconds: Int, at timestamp: Double) {
-      guard direction == sign else { return }
-      if model.scanDirection == 0 && !model.finished {
-        let held = timestamp - pressedAt
-        let distance = held < Self.threshold ? Double(seconds) : 2 * (held - Self.threshold)
-        model.seek(model.current + Double(sign) * distance)
-      }
-      cancel()
-    }
-
-    func cancel() {
-      timer?.cancel()
-      timer = nil
-      direction = 0
-      guard model.scanDirection != 0 else { return }
-      model.scanDirection = 0
-      if !model.finished && !model.ended { model.pause(wasPaused) }
-    }
-  }
-
-  private struct PlaybackArrowKeys: NSViewRepresentable {
-    let model: PlayerModel
-    let seconds: Int
-    let onSeek: () -> Void
-
-    final class Monitor: NSView {
-      var token: Any?
-      var scan: PlaybackScan?
-      var seconds = 10
-      var onSeek: (() -> Void)?
-      override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
-        stop()
-        guard let window else { return }
-        NotificationCenter.default.addObserver(
-          self, selector: #selector(cancelScan),
-          name: NSWindow.didResignKeyNotification, object: window)
-        let events: NSEvent.EventTypeMask = [.keyDown, .keyUp]
-        token = NSEvent.addLocalMonitorForEvents(matching: events) { [weak self] event in
-          guard let self, let window = self.window, event.window === window,
-            window.isKeyWindow, event.keyCode == 123 || event.keyCode == 124
-          else { return event }
-          let sign = event.keyCode == 123 ? -1 : 1
-          if event.type == .keyUp {
-            self.scan?.release(sign, seconds: self.seconds, at: event.timestamp)
-            return event
-          }
-          guard event.modifierFlags.isDisjoint(with: [.command, .control, .option, .shift]),
-            !(window.firstResponder is NSTextView)
-          else { return event }
-          if !event.isARepeat {
-            self.onSeek?()
-            self.scan?.press(sign, at: event.timestamp)
-          }
-          return nil
-        }
-      }
-      @objc func cancelScan() { scan?.cancel() }
-      func stop() {
-        cancelScan()
-        NotificationCenter.default.removeObserver(
-          self, name: NSWindow.didResignKeyNotification, object: nil)
-        if let token { NSEvent.removeMonitor(token) }
-        token = nil
-      }
-    }
-    func makeNSView(context: Context) -> Monitor {
-      let view = Monitor()
-      view.scan = PlaybackScan(model)
-      return view
-    }
-    func updateNSView(_ view: Monitor, context: Context) {
-      view.seconds = seconds
-      view.onSeek = onSeek
-    }
-    static func dismantleNSView(_ view: Monitor, coordinator: ()) { view.stop() }
   }
 #endif

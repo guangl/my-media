@@ -133,6 +133,7 @@ import Testing
     clip.title = "示例影片"
     clip.technical = "HEVC · 3840 × 2160"
     let screen = PlayerScreen(client: client, clip: clip, episodes: [], mode: "auto", model: model)
+    #expect(!model.hasDiscOptions)
     #expect(screen.transportLabel(info) == "仅转音轨 · 仅将音轨转换为 AAC")
     var direct = SessionInfo()
     direct.mode = "direct"
@@ -247,8 +248,8 @@ import Testing
     second.progress.position = 30
     try await render(
       PlaybackQueueView(client: client, rows: [first, second], current: second.id) { _ in })
-    try await render(
-      Form { PlaybackDiagnostics(player: model, transport: screen.transportLabel(info)) })
+    #expect(model.hasDiscOptions)
+    try await render(screen.options)
     model.info = nil
     model.close()
   }
@@ -320,28 +321,6 @@ import Testing
   controls.apply(to: model)
   #expect(model.trackPreferences?.rate == 1.25)
   #expect(model.speed == 1.75)
-}
-
-@Test func playbackMeasurementsOnlyAccompanyTheirOwnCheckpoint() {
-  var request = WatchRequest()
-  request.session = "current"
-  request.sequence = 2
-  let sample = PlaybackSample(session: "current", sequence: 2, buffer: 8.6, bitrate: 4_123_456)
-  #expect(sample.headers(for: request)["x-mymedia-buffer-seconds"] == ["8"])
-  #expect(sample.headers(for: request)["x-mymedia-media-bps"] == ["4123456"])
-  let invalid = PlaybackSample(session: "current", sequence: 2, buffer: .nan, bitrate: .infinity)
-  #expect(invalid.headers(for: request).isEmpty)
-  request.sequence = 3
-  #expect(sample.headers(for: request).isEmpty)
-  request.sequence = 2
-  request.session = "other"
-  #expect(sample.headers(for: request).isEmpty)
-}
-
-@Test @MainActor func playerRequiresVideoBeforeReportingMediaRate() {
-  #expect(PlayerModel.mediaRate(video: 0, audio: 128_000) == 0)
-  #expect(PlayerModel.mediaRate(video: 4_000_000, audio: .nan) == 4_000_000)
-  #expect(PlayerModel.mediaRate(video: 4_000_000, audio: 128_000) == 4_128_000)
 }
 
 @Test @MainActor func liveActivityStopsOnlyForItsOwnPlayerAndIgnoresReviews() {

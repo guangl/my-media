@@ -102,15 +102,29 @@ impl SystemService for System {
             return Response::ok(WatchStateResponse::default());
         }
         if r.action == "progress" {
-            playback::touch(
-                &r.session,
-                context
-                    .header("x-mymedia-buffer-seconds")
-                    .and_then(|s| s.to_str().ok()?.parse().ok()),
-                context
-                    .header("x-mymedia-media-bps")
-                    .and_then(|s| s.to_str().ok()?.parse().ok()),
-            );
+            let number =
+                |key: &'static str| context.header(key)?.to_str().ok()?.parse::<u32>().ok();
+            let state = context
+                .header("x-mymedia-playback-state")
+                .and_then(|v| v.to_str().ok());
+            let reading = playback::live::Reading {
+                buffer: number("x-mymedia-buffer-seconds"),
+                bitrate: number("x-mymedia-media-bps"),
+                drops: number("x-mymedia-dropped-frames"),
+                prefetched: number("x-mymedia-prefetched-bytes"),
+                waiting: state == Some("waiting"),
+                playing: state == Some("playing"),
+            };
+            let pool = self.ready().await?;
+            let session = r.session.clone();
+            let position = r.position;
+            let response = viewing::handle(pool, r).await?;
+            if response.affected > 0
+                && let Some(message) = playback::touch(&session, position, reading)
+            {
+                metrics::events::playback_summary(pool, &session, message, true).await;
+            }
+            return Response::ok(response);
         }
         Response::ok(viewing::handle(self.ready().await?, r).await?)
     }

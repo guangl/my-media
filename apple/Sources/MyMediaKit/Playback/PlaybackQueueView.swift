@@ -51,25 +51,3 @@ struct PlaybackQueueView: View {
     }
   }
 }
-
-struct PlaybackDiagnostics: View {
-  let player: PlayerModel
-  let transport: String
-
-  var body: some View {
-    Section("播放诊断") {
-      TimelineView(.periodic(from: .now, by: 1)) { _ in
-        let rate = player.mediaBitrate
-        let drops = player.nativeDrops.map(Double.init) ?? -1
-        VStack(spacing: 8) {
-          LabeledContent("播放方式", value: transport)
-          LabeledContent("解码", value: "AVPlayer")
-          LabeledContent("媒体码率", value: rate > 0 ? String(format: "%.2f Mbps", rate / 1e6) : "暂无数据")
-          LabeledContent("已缓冲", value: String(format: "%.1f 秒", player.buffer))
-          LabeledContent(
-            "丢帧", value: drops.isFinite && drops >= 0 ? String(format: "%.0f", drops) : "暂无数据")
-        }.monospacedDigit()
-      }
-    }
-  }
-}

@@ -107,6 +107,9 @@ impl Assets {
             "aac",
             "-b:a",
             "192k",
+            // Reconcile discontinuities against source timestamps without shifting intentional offsets.
+            "-af",
+            "aresample=async=1000",
             "-t",
             &duration.to_string(),
             "-movflags",

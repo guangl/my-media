@@ -20,12 +20,87 @@ pub(super) struct Transfer {
     recent: std::sync::Mutex<Option<Sample>>,
 }
 
+#[derive(Default)]
+pub(crate) struct Reading {
+    pub buffer: Option<u32>,
+    pub bitrate: Option<u32>,
+    pub drops: Option<u32>,
+    pub prefetched: Option<u32>,
+    pub waiting: bool,
+    pub playing: bool,
+}
+
+#[derive(Default)]
+pub(super) struct Health {
+    drops: Option<u32>,
+    prefetched: Option<u32>,
+    low: bool,
+    incident: Option<(Instant, &'static str)>,
+}
+
+impl Health {
+    fn active(&self, now: Instant) -> Option<&'static str> {
+        self.incident
+            .filter(|(at, _)| now.saturating_duration_since(*at).as_secs() < 30)
+            .map(|(_, reason)| reason)
+    }
+
+    // Only contiguous live samples count. Queued progress replays carry no readings.
+    pub(super) fn observe(
+        &mut self,
+        now: Instant,
+        reading: &Reading,
+        remaining: f64,
+    ) -> Option<&'static str> {
+        let dropped = reading
+            .drops
+            .zip(self.drops)
+            .is_some_and(|(new, old)| new.saturating_sub(old) >= 3);
+        self.drops = reading.drops;
+        self.prefetched = reading.prefetched;
+        let low = reading.playing && remaining > 10. && reading.buffer.is_some_and(|s| s < 2);
+        let sustained = low && self.low;
+        self.low = low;
+        let reason = if reading.waiting {
+            "播放停滞"
+        } else if reading.playing && dropped {
+            "连续丢帧"
+        } else if sustained {
+            "连续低缓冲"
+        } else {
+            return None;
+        };
+        let fresh = self.active(now) != Some(reason);
+        self.incident = Some((now, reason));
+        fresh.then_some(reason)
+    }
+}
+
 struct Sample {
     start: Instant,
     latest: Instant,
     bytes: u64,
 }
 impl Entry {
+    pub(super) fn diagnostic_snapshot(&self, reason: &str) -> String {
+        let drops = self
+            .health
+            .drops
+            .map_or_else(|| "未上报".to_owned(), |n| n.to_string());
+        let bitrate = self
+            .media_bitrate
+            .map_or(self.source_bitrate, |(_, bps)| f64::from(bps));
+        let buffer = self
+            .buffer
+            .map_or_else(|| "未上报".to_owned(), |n| format!("{n} 秒"));
+        format!(
+            "{reason} · {} · 缓冲 {buffer} · 丢帧 {drops} · 码率 {:.0} kbps · 传输 {} B/s",
+            self.session.mode,
+            bitrate / 1000.,
+            self.transfer.speed()
+        )
+    }
+
     pub(super) fn diagnostics(&self) -> String {
         let buffer = self
             .buffer
@@ -107,7 +182,8 @@ pub(crate) async fn list(c: &mut db::Conn) -> db::Result<Value> {
     let active:Vec<_>=SESSIONS.lock().unwrap().values().filter(|e|e.activity().elapsed().as_secs()<14400).map(|e|{
   json!({"id":e.session.id,"mode":e.session.mode,"client":e.client,"idle":e.activity().elapsed().as_secs(),
          "bytes":e.transfer.bytes.load(Relaxed),"rate":e.transfer.speed(),"buffer":e.buffer,
-         "sourceBitrate":e.source_bitrate,
+         "sourceBitrate":e.source_bitrate,"prefetchedBytes":e.health.prefetched,
+         "diagnosis":e.health.active(Instant::now()),"drops":e.health.drops,
          "mediaBitrate":e.media_bitrate.filter(|(at,_)| at.elapsed().as_secs() < 10).map(|(_,bps)| bps)})
  }).collect();
     let query=sql_query("SELECT coalesce(jsonb_agg(a||jsonb_build_object('title',coalesce(nullif(c.fields->>'title',''),c.series),'season',c.season,'episode',c.episode,

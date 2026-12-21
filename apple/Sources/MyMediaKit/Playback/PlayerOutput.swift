@@ -1,6 +1,26 @@
 import AVFoundation
 
 extension PlayerModel {
+  func handlePlaybackFailure(_ item: AVPlayerItem) -> Bool {
+    if directBuffer != nil && (item.status == .failed || native.isExternalPlaybackActive) {
+      bypassDirectBuffer = true
+      if item.status == .failed { reportFault(.buffer) }
+      reload()
+      return true
+    }
+    if hlsBuffer != nil && (item.status == .failed || native.isExternalPlaybackActive) {
+      stopHLSBuffer()
+      reload()
+      return true
+    }
+    if item.status == .failed {
+      reportFault(.native)
+      error = item.error?.localizedDescription ?? "系统播放器无法播放此视频"
+      return true
+    }
+    return false
+  }
+
   func reportFault(_ fault: PlaybackClient.Fault) {
     guard offline == nil, let session = info?.session, !session.isEmpty else { return }
     Task { [client] in await client.report(fault, session: session) }
@@ -10,7 +30,9 @@ extension PlayerModel {
     guard offline == nil else { return nil }
     let rate = mediaBitrate
     return PlaybackSample(
-      session: request.session, sequence: request.sequence, buffer: buffer, bitrate: rate)
+      session: request.session, sequence: request.sequence, buffer: buffer, bitrate: rate,
+      drops: nativeDrops, prefetched: directBuffer?.ahead,
+      state: paused ? "paused" : waiting ? "waiting" : "playing")
   }
 
   static func mediaRate(video: Double, audio: Double) -> Double {
@@ -32,7 +54,8 @@ extension PlayerModel {
   }
 
   var nativeBufferSeconds: Double {
-    hlsBuffer == nil ? policy.forwardSeconds : min(18 * actualSpeed, policy.forwardSeconds)
+    hlsBuffer == nil && directBuffer == nil
+      ? policy.forwardSeconds : min(18 * actualSpeed, policy.forwardSeconds)
   }
 
   var effectiveRate: Float { paused || primingSeek ? 0 : Float(actualSpeed) }
@@ -82,87 +105,15 @@ extension PlayerModel {
     }
     if item.status == .readyToPlay { ready = true }
     item.preferredForwardBufferDuration = nativeBufferSeconds
+    if let directBuffer {
+      buffer = directBuffer.update(
+        time: time, seconds: 300 * actualSpeed, native: buffer,
+        playing: !paused && pendingSeek.destination == nil && buffer >= 3)
+    }
     if let hlsBuffer, pendingSeek.destination == nil {
       let cached = hlsBuffer.update(
         time: time, seconds: policy.forwardSeconds, playing: !paused && buffer >= 5)
       buffer = max(buffer, cached)
-    }
-  }
-}
-
-extension PlayerModel {
-  // Keep the original video samples. Shift only the selected audio track,
-  // clipping to the video timeline so end-of-episode detection stays intact.
-  static func alignedAsset(_ source: AVAsset, milliseconds: Int, selection: Int = 1) async throws
-    -> AVMutableComposition
-  {
-    let duration = try await source.load(.duration)
-    let audio = try await source.loadTracks(withMediaType: .audio)
-    guard duration.isNumeric, audio.indices.contains(selection - 1) else {
-      throw URLError(.unsupportedURL)
-    }
-    let track = audio[selection - 1]
-    let shift = CMTime(value: Int64(milliseconds), timescale: 1000)
-    let span = try await track.load(.timeRange)
-    let start = max(span.start, .zero - shift)
-    let end = min(span.end, duration - shift)
-    guard end > start else { throw URLError(.badServerResponse) }
-    let asset = AVMutableComposition()
-    let videos = try await source.loadTracks(withMediaType: .video)
-    guard videos.count == 1, let video = videos.first,
-      let visual = asset.addMutableTrack(
-        withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid)
-    else { throw URLError(.unsupportedURL) }
-    let videoRange = try await video.load(.timeRange)
-    visual.preferredTransform = try await video.load(.preferredTransform)
-    try visual.insertTimeRange(videoRange, of: video, at: videoRange.start)
-    guard
-      let output = asset.addMutableTrack(
-        withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid)
-    else { throw URLError(.cannotCreateFile) }
-    try output.insertTimeRange(CMTimeRange(start: start, end: end), of: track, at: start + shift)
-    return asset
-  }
-
-  func alignNativeAudio() {
-    syncTask?.cancel()
-    guard let original = native.currentItem,
-      let source = syncSource ?? original.asset as? AVURLAsset
-    else { return }
-    syncSource = source
-    let delay = audioDelay
-    let selection = offline != nil ? Int(audio) ?? 1 : 1
-    syncTask = Task { [weak self] in
-      do {
-        try await Task.sleep(for: .milliseconds(220))
-        let asset: AVAsset
-        if delay == 0 {
-          asset = source
-        } else {
-          asset = try await Self.alignedAsset(source, milliseconds: delay, selection: selection)
-        }
-        guard !Task.isCancelled, let self, native.currentItem === original, let info else {
-          return
-        }
-        let item = AVPlayerItem(asset: asset)
-        item.appliesPerFrameHDRDisplayMetadata = true
-        item.audioTimePitchAlgorithm = .spectral
-        item.preferredForwardBufferDuration = original.preferredForwardBufferDuration
-        pendingSeek = PendingSeek()
-        ready = false
-        native.replaceCurrentItem(with: item)
-        seekNative(info, interactive: false)
-        native.rate = effectiveRate
-        syncProblem = false
-      } catch {
-        guard !Task.isCancelled, let self, native.currentItem === original else { return }
-        syncProblem = true
-        // HLS has no editable AVAsset tracks. Request a seekable MP4 of the
-        // selected stream and apply the same AVComposition on that timeline.
-        if offline == nil, delay != 0, info?.url.hasSuffix("/index.m3u8") == true, !switchingAudio {
-          switchOnlineAudio(audio, compatible: true)
-        }
-      }
     }
   }
 }

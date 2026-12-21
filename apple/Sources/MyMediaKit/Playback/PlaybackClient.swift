@@ -56,7 +56,7 @@ struct PlaybackClient: Sendable {
   }
 
   enum Fault: String, Sendable {
-    case native, decoder, software, stall, audioOutput, videoOutput, format, loading
+    case native, buffer, decoder, software, stall, audioOutput, videoOutput, format, loading
   }
 
   func report(_ fault: Fault, session: String) async {
@@ -86,10 +86,16 @@ struct PlaybackSample {
   let sequence: UInt32
   let buffer: Double
   let bitrate: Double
+  var drops: Int?
+  var prefetched: Int?
+  var state: String?
 
   func headers(for request: WatchRequest) -> Headers {
     guard request.session == session, request.sequence == sequence else { return [:] }
     var headers: Headers = [:]
+    if let drops, drops >= 0 { headers["x-mymedia-dropped-frames"] = [String(drops)] }
+    if let prefetched { headers["x-mymedia-prefetched-bytes"] = [String(prefetched)] }
+    if let state { headers["x-mymedia-playback-state"] = [state] }
     if let seconds = UInt32(exactly: buffer.rounded(.down)) {
       headers["x-mymedia-buffer-seconds"] = [String(seconds)]
     }

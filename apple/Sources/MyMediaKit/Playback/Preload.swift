@@ -6,6 +6,10 @@ extension PlayerModel {
     fromStart ? 0 : max(0, position - Double(max(0, back)))
   }
 
+  var directCapacity: Int {
+    (cache == "memory" ? min(512, cap) : cap) * 1_048_576 * 8 / 10
+  }
+
   func applyCachePolicy(_ session: SessionInfo, preload: Bool) {
     let budget = Int(session.playbackCacheMib)
     let valid =
@@ -50,6 +54,7 @@ extension PlayerModel {
     nextID = ""
     if let info = warm.info, warm.offline == nil {
       warm.applyCachePolicy(info, preload: false)
+      warm.directBuffer?.promote(capacity: warm.directCapacity)
     }
     warm.pause(false)
     return warm

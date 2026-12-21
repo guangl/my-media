@@ -18,9 +18,6 @@ final class PlayerModel {
   #if os(macOS)
     @ObservationIgnored var miniWindow: NSPanel?
   #endif
-  @ObservationIgnored var syncTask: Task<Void, Never>?
-  @ObservationIgnored var syncSource: AVURLAsset?
-  var syncProblem = false
   var pipCaption = ""
   var nativeDrops: Int?
   var floating: AVPictureInPictureController?
@@ -34,6 +31,8 @@ final class PlayerModel {
   var paused = true
   var buffer = 0.0
   var hlsBuffer: HLSBuffer?
+  var directBuffer: DirectBuffer?
+  var bypassDirectBuffer = false
   var throughput = 0.0
   var mediaBitrate = 0.0
   var latency = 0.0
@@ -45,11 +44,6 @@ final class PlayerModel {
   var importedCaptions: SubtitleWindow?
   var captionRate = 1.0
   var subtitleDelay = 0
-  var audioDelay = 0 {
-    didSet {
-      if audioDelay != oldValue, engine == "apple" { alignNativeAudio() }
-    }
-  }
   var waiting = false
   var limit = 128
   var cache = "memory"
@@ -157,10 +151,17 @@ extension PlayerModel {
         try? AVAudioSession.sharedInstance().setSupportsMultichannelContent(true)
       }
     #endif
-    syncTask?.cancel()
-    syncSource = nil
-    syncProblem = false
-    let item = AVPlayerItem(url: url)
+    directBuffer?.stop()
+    directBuffer = nil
+    if offline == nil, result.mode == "direct", !native.isExternalPlaybackActive,
+      !bypassDirectBuffer, ["memory", "disk", "hybrid"].contains(result.playbackCacheMode),
+      (16...2048).contains(result.playbackCacheMib), ["http", "https"].contains(url.scheme)
+    {
+      directBuffer = DirectBuffer(
+        origin: url, duration: result.duration,
+        capacity: directCapacity, mode: cache)
+    }
+    let item = directBuffer?.item() ?? AVPlayerItem(url: url)
     item.appliesPerFrameHDRDisplayMetadata = true
     item.audioTimePitchAlgorithm = .spectral
     item.preferredForwardBufferDuration = nativeBufferSeconds
@@ -172,7 +173,6 @@ extension PlayerModel {
     }
     native.isMuted = audio == "no" || native.isMuted
     native.rate = effectiveRate
-    if audioDelay != 0 { alignNativeAudio() }
   }
 
   func pause(_ value: Bool) {
@@ -180,7 +180,10 @@ extension PlayerModel {
       if !value && !UIApplication.shared.isProtectedDataAvailable { return }
     #endif
     if !value && ended { seek(0) }
-    if value { hlsBuffer?.suspend() }
+    if value {
+      hlsBuffer?.suspend()
+      directBuffer?.suspend()
+    }
     paused = value
     lastMotion = ContinuousClock.now
     if value {
@@ -204,6 +207,7 @@ extension PlayerModel {
     endPreload()
     ended = false
     hlsBuffer?.suspend()
+    directBuffer?.suspend()
     current = max(0, min(info.duration, value))
     lastMotion = ContinuousClock.now
     seekNative(info, interactive: interactive)
@@ -239,8 +243,9 @@ extension PlayerModel {
   func close() {
     guard !finished else { return }
     finished = true
+    directBuffer?.stop()
+    directBuffer = nil
     stopHLSBuffer()
-    syncTask?.cancel()
     audioTask?.cancel()
     skipTask?.cancel()
     endPreload()
@@ -262,16 +267,7 @@ extension PlayerModel {
     let time = native.currentTime().seconds
     var done = false
     if let item = native.currentItem {
-      if hlsBuffer != nil && (item.status == .failed || native.isExternalPlaybackActive) {
-        stopHLSBuffer()
-        reload()
-        return
-      }
-      if item.status == .failed {
-        reportFault(.native)
-        error = item.error?.localizedDescription ?? "系统播放器无法播放此视频"
-        return
-      }
+      if handlePlaybackFailure(item) { return }
       updateNative(item, time: time, now: now)
       done = ready && time >= info.duration - 0.08
     }
@@ -319,6 +315,12 @@ extension PlayerModel {
         pause(true)
         return
       }
+      if directBuffer != nil {
+        bypassDirectBuffer = true
+        reportFault(.buffer)
+        reload()
+        return
+      }
       let renew = lastRetry != nil && offline == nil && info.discTitle.isEmpty
       lastRetry = now
       if renew {
@@ -331,7 +333,7 @@ extension PlayerModel {
   }
 
   func switchOnlineAudio(
-    _ value: String, angle: UInt32? = nil, title: String? = nil, compatible: Bool = false
+    _ value: String, angle: UInt32? = nil, title: String? = nil
   ) {
     let selected = UInt32(value) ?? 1
     guard selected > 0, let old = info else { return }
@@ -340,13 +342,9 @@ extension PlayerModel {
       defer { switchingAudio = false }
       do {
         let next = try await client.start(
-          clipID, engine: engine, mode: compatible ? "compatible" : "auto", audio: selected - 1,
+          clipID, engine: engine, mode: "auto", audio: selected - 1,
           angle: angle ?? discAngle, title: title ?? old.discTitle)
         guard !Task.isCancelled, !finished else {
-          await client.close(next.session)
-          return
-        }
-        if compatible && audioDelay == 0 {
           await client.close(next.session)
           return
         }
@@ -365,7 +363,9 @@ extension PlayerModel {
           audio = "auto"
           subtitle = next.selectedSubtitle()
         }
+        applyCachePolicy(next, preload: false)
         do { try load(next) } catch {
+          applyCachePolicy(old, preload: false)
           (current, audio, subtitle) = previous
           await client.close(next.session)
           throw error
@@ -380,7 +380,6 @@ extension PlayerModel {
         await client.close(old.session)
       } catch {
         trackError = "播放切换失败：" + error.localizedDescription
-        if compatible { syncProblem = true }
       }
     }
   }

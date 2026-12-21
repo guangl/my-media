@@ -145,14 +145,14 @@ import SwiftUI
           }
           .background {
             // Only the empty material receives this gesture. Sliders and buttons stay independent.
-            RoundedRectangle(cornerRadius: 20).fill(.ultraThinMaterial)
-              .overlay { RoundedRectangle(cornerRadius: 20).fill(.black.opacity(0.34)) }
+            Color.clear.playerGlass(in: .rect(cornerRadius: 20))
               .contentShape(RoundedRectangle(cornerRadius: 20))
               .gesture(drag)
               .onTapGesture(count: 2) {
                 horizontal = 0.5
                 vertical = 1
               }
+              .allowsWindowActivationEvents()
               .help("拖动播放栏，双击恢复默认位置")
           }
           .overlay(alignment: .top) {
@@ -282,7 +282,7 @@ import SwiftUI
         showingVolume.toggle()
       }.labelStyle(.iconOnly).help("音量")
         .popover(isPresented: $showingVolume) {
-          volumeControls.padding().foregroundStyle(.white).background(.black.opacity(0.75))
+          volumeControls.padding().foregroundStyle(.white).playerGlass(in: .rect(cornerRadius: 14))
         }
     }
 
@@ -330,7 +330,7 @@ import SwiftUI
             }
             if sleep != nil { Button("取消定时") { sleep = nil } }
           }
-          Button("播放信息") { settings = true }
+          Button(player.hasDiscOptions ? "原盘与输出" : "音频输出") { settings = true }
         }.help("播放控制")
       }.labelStyle(.iconOnly).menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
     }

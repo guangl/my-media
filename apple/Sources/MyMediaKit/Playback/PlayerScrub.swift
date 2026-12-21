@@ -47,7 +47,7 @@ struct PlayerScrub {
         }.frame(width: 180, height: 102)
       }
       Text(clockText(target)).monospacedDigit()
-    }.padding(8).background(.ultraThinMaterial, in: .rect(cornerRadius: 12))
+    }.padding(8).playerGlass(in: .rect(cornerRadius: 12))
   }
 }
 

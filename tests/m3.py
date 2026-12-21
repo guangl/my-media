@@ -127,6 +127,8 @@ with (
             "copy",
             "-c:a",
             "flac",
+            # A timestamp gap must not move the following audio earlier than the video.
+            "-af", "aselect='not(between(t,1.4,2.0))'",
             str(cut),
         ]
     )
@@ -480,7 +482,9 @@ with (
             data=json.dumps(dict(action="progress", session=a["session"], sequence=2,
                                  position=7, elapsed=4, speed=1.5)).encode(),
             headers={"Content-Type": "application/json", "Connect-Protocol-Version": "1",
-                     "X-MyMedia-Buffer-Seconds": "8", "X-MyMedia-Media-Bps": "4123456"},
+                     "X-MyMedia-Buffer-Seconds": "8", "X-MyMedia-Media-Bps": "4123456",
+                     "X-MyMedia-Playback-State": "waiting", "X-MyMedia-Dropped-Frames": "4",
+                     "X-MyMedia-Prefetched-Bytes": "1048576"},
         )
         assert json.load(urlopen(sample))["affected"] == 1
         measured = next(r for r in json.load(urlopen(sessions)) if r["id"] == a["session"])
@@ -489,6 +493,13 @@ with (
             assert not state(
                 "progress", session=a["session"], sequence=seq, position=2
             ).get("affected")
+        measured = next(r for r in json.load(urlopen(sessions)) if r["id"] == a["session"])
+        assert measured["diagnosis"] == "播放停滞" and measured["drops"] == 4
+        assert measured["prefetchedBytes"] == 1048576 and measured["buffer"] == 8
+        notices = db.execute(
+            "SELECT message FROM mymedia.event_log WHERE category='playback' AND subject=%s AND warning",
+            (a["session"],)).fetchall()
+        assert len(notices) == 1 and "播放停滞" in notices[0][0] and str(video) not in notices[0][0]
         mark = dict(id="00000000-0000-4000-8000-000000000001", itemId=ids[video],
                     start=1, end=3, name="开场", note="试播")
         assert state("saveBookmark", bookmark=mark)["affected"] == 1
@@ -530,6 +541,15 @@ with (
             for part in [parts[-1], parts[0], parts[1]]:
                 payload = fetch(endpoint.rsplit("/", 1)[0] + "/" + part)
                 assert payload[0] == 71
+                if reply is c and part == parts[0]:
+                    pcm = subprocess.check_output(
+                        ["ffmpeg", "-v", "error", "-i", "-", "-map", "0:a:0",
+                         "-f", "s16le", "-ar", "8000", "-ac", "1", "-"],
+                        input=payload, timeout=10)
+                    samples = memoryview(pcm).cast("h")
+                    assert abs(len(samples) / 8000 - 4) < 0.12, len(samples)
+                    assert max(map(abs, samples[13200:14400])) < 100
+                    assert max(map(abs, samples[20000:24000])) > 500
                 # A demuxer seeking to the previous GOP must not replay it.
                 timestamps = subprocess.check_output(
                     [
@@ -720,6 +740,17 @@ with (
                 """INSERT INTO mymedia.deep_check(item_id, fingerprint, due, status)
                    SELECT id, fingerprint || '-old', now(), 'done'
                    FROM mymedia.catalog WHERE id=%s""", (ids[cut],))
+            long_video = root / "media" / "buffer-probe" / "Forward.mp4"
+            long_video.parent.mkdir()
+            media(["-stream_loop", "30", "-i", str(video), "-map", "0:v:0", "-map", "0:a:0",
+                   "-map_chapters", "-1", "-c", "copy", "-movflags", "+faststart", str(long_video)])
+            buffer_library = api("CreateLibrary", dict(
+                kind="movie", roots=[str(long_video.parent)], language="zh-CN", name="缓冲验收"
+            ))["id"]
+            wait_for(api, "completed", api("ManageTask", dict(action="scan", id=buffer_library))["id"])
+            buffer_item = api("Catalog", {"libraryId": buffer_library})["items"][0]["id"]
+            api("UpdateSettings", dict(serverName="Test", cacheGib=10, scanLimit=2,
+                                       playbackCacheMode="memory", playbackCacheMib=128))
             coverage = os.getenv("MYMEDIA_APPLE_COVERAGE")
             swift_profile = coverage and os.getenv("MYMEDIA_SWIFT_PROFILE")
             options = (
@@ -735,7 +766,7 @@ with (
                     "AVKit",
                 ]
                 if coverage
-                else ["--no-parallel", "--filter", "liveStatus|liveTasks|livePlayback|downloadResumeAndOfflinePlayback|downloadedMatroskaDecodesWithoutServer|nativeTimingKeepsVideoAndOffsetsOnlyAudio"]
+                else ["--no-parallel", "--filter", "liveStatus|liveTasks|livePlayback|downloadResumeAndOfflinePlayback|downloadedMatroskaDecodesWithoutServer"]
             )
             run_swift_tests(
                 "live",
@@ -751,7 +782,6 @@ with (
                     os.environ,
                     MYMEDIA_TEST_URL=api.base,
                     MYMEDIA_OFFLINE_MKV=str(alt),
-                    MYMEDIA_SYNC_MP4=str(video),
                     MYMEDIA_TEST_TASK=api("ListTasks")["tasks"][0]["id"],
                     MYMEDIA_LIBRARY=lib,
                     MYMEDIA_DELETION_LIBRARY=deletion_library,
@@ -762,6 +792,7 @@ with (
                     MYMEDIA_BLACK_CLIP=str(black),
                     MYMEDIA_SERIES_IDS=",".join(ids.values()),
                     MYMEDIA_ITEM=ids[video],
+                    MYMEDIA_BUFFER_ITEM=buffer_item,
                     MYMEDIA_ALT=ids[alt],
                     MYMEDIA_CUT=ids[cut],
                 ),

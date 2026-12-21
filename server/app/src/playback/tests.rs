@@ -1,5 +1,5 @@
 use super::downloads::Turn;
-use super::live::Transfer;
+use super::live::{Health, Reading, Transfer};
 use super::subtitles::automatic;
 use super::{
     ENCODERS, Entry, INTERACTIVE_WINDOW, PREVIEWS, ProbeCache, READ_BLOCK, SESSIONS, Session,
@@ -212,6 +212,7 @@ async fn rejects_expired_playback_tokens_without_reviving_them() {
             buffer: None,
             source_bitrate: 0.,
             media_bitrate: None,
+            health: Default::default(),
             last,
         },
     );
@@ -458,5 +459,37 @@ fn selects_chinese_subtitles_by_script_and_preserves_stream_ordinals() {
     assert_eq!(
         automatic("zh", &["episode.zh-CN.ass".into()], &streams),
         "external-0-reVgSh4JvO1791D/wcSJIKjdRdSrlGVqnQ3VUANEP+U="
+    );
+}
+
+#[test]
+fn automatic_diagnostics_ignore_pauses_and_tail_and_rearm_after_recovery() {
+    let now = Instant::now();
+    let mut health = Health::default();
+    let mut reading = Reading {
+        buffer: Some(1),
+        drops: Some(0),
+        ..Default::default()
+    };
+    for _ in 0..3 {
+        assert_eq!(health.observe(now, &reading, 100.), None);
+    }
+    reading.playing = true;
+    for _ in 0..3 {
+        assert_eq!(health.observe(now, &reading, 4.), None);
+    }
+    assert_eq!(health.observe(now, &reading, 100.), None);
+    assert_eq!(health.observe(now, &reading, 100.), Some("连续低缓冲"));
+    assert_eq!(health.observe(now, &reading, 100.), None);
+    reading.buffer = Some(90);
+    reading.drops = Some(4);
+    assert_eq!(health.observe(now, &reading, 100.), Some("连续丢帧"));
+    assert_eq!(health.observe(now, &reading, 100.), None);
+    reading.waiting = true;
+    assert_eq!(health.observe(now, &reading, 100.), Some("播放停滞"));
+    assert_eq!(health.observe(now, &reading, 100.), None);
+    assert_eq!(
+        health.observe(now + Duration::from_secs(31), &reading, 100.),
+        Some("播放停滞")
     );
 }

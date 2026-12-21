@@ -1,5 +1,6 @@
 #if os(macOS)
   import AVKit
+  import MyMediaUI
   import SwiftUI
   import Testing
 
@@ -46,8 +47,10 @@
       .onChange(of: active) { _, value in visibility.hidden = value }
     }
   }
-  @Test(.enabled(if: ProcessInfo.processInfo.environment["MYMEDIA_PLAYER_FIXTURE"] != nil))
-  @MainActor func nativePlayerWindowControls() async throws {
+  @Test(
+    .serialized, .enabled(if: ProcessInfo.processInfo.environment["MYMEDIA_PLAYER_FIXTURE"] != nil),
+    arguments: [false, true])
+  @MainActor func nativePlayerWindowControls(titled: Bool) async throws {
     let path = try #require(ProcessInfo.processInfo.environment["MYMEDIA_PLAYER_FIXTURE"])
     let client = PlaybackClient(address: "http://127.0.0.1:1")
     let model = PlayerModel(client: client, downloads: nil)
@@ -74,7 +77,8 @@
     }
     let window = FixtureWindow(
       contentRect: NSRect(x: 0, y: 0, width: 960, height: 540),
-      styleMask: [.borderless, .resizable], backing: .buffered,
+      styleMask: titled ? [.titled, .fullSizeContentView, .resizable] : [.borderless, .resizable],
+      backing: .buffered,
       defer: false)
     window.isReleasedWhenClosed = false
     window.title = "MyMedia Player Fixture"
@@ -94,9 +98,45 @@
     }
     try await Task.sleep(for: .seconds(2))
     #expect(visibility.hidden)
-    window.toolbar?.isVisible = false
+    try await verifyControls(
+      window, visibility: visibility, model: model, defaults: defaults, titled: titled)
+  }
+
+  @MainActor private func verifyControls(
+    _ window: NSWindow, visibility: Visibility, model: PlayerModel, defaults: UserDefaults,
+    titled: Bool
+  ) async throws {
+    func returnControl(_ view: NSView) -> MediaReturnButton.Control? {
+      if let button = view as? MediaReturnButton.Control { return button }
+      for child in view.subviews {
+        if let button = returnControl(child) { return button }
+      }
+      return nil
+    }
+    let content = try #require(window.contentView)
+    let button = try #require(returnControl(content))
+    let rect = button.convert(button.bounds, to: nil)
+    #expect(rect.maxY <= window.contentLayoutRect.maxY)
+    #expect(rect.height >= 40)
+    let root = try #require(content.superview)
+    // Hit-test from the window frame so title bar overlap fails the test too.
+    for horizontal in [rect.minX + 12, rect.midX, rect.maxX - 12] {
+      for vertical in [rect.minY + 8, rect.midY, rect.maxY - 8] {
+        let hit = root.hitTest(NSPoint(x: horizontal, y: vertical))
+        let matched = hit === button
+        try #require(
+          matched, "Unexpected hit at \(horizontal), \(vertical): \(String(describing: hit))")
+      }
+    }
     try await checkDrag(window, defaults: defaults)
-    try await checkArrowKeys(window, model: model)
+    if !titled {
+      try await checkArrowKeys(window, model: model)
+      return
+    }
+    button.performClick(nil)
+    try await Task.sleep(for: .milliseconds(500))
+    #expect(!visibility.hidden)
+    #expect(returnControl(content) == nil)
   }
 
   @MainActor private func checkDrag(_ window: NSWindow, defaults: UserDefaults) async throws {

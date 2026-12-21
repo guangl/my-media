@@ -246,21 +246,6 @@ struct CatalogBrowser: View {
 }
 
 extension CatalogBrowser {
-  private var catalogPlaceholder: some View {
-    ScrollView {
-      LazyVGrid(columns: columns, spacing: CGFloat(style.spacing)) {
-        ForEach(0..<18, id: \.self) { _ in
-          VStack(alignment: .leading, spacing: 8) {
-            RoundedRectangle(cornerRadius: CGFloat(style.radius))
-              .aspectRatio(PosterLayout.aspect, contentMode: .fit)
-            Capsule().frame(height: 11).padding(.trailing, 22)
-            Capsule().frame(width: 48, height: 9)
-          }.foregroundStyle(.primary.opacity(0.085))
-        }
-      }.padding().modifier(LoadingPulse(enabled: style.motion))
-    }.accessibilityElement(children: .ignore).accessibilityLabel("正在加载媒体库")
-  }
-
   private func browser(_ wall: MovieSets.Wall) -> some View {
     VStack {
       browserHeader
