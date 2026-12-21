@@ -459,12 +459,16 @@ with TemporaryDirectory() as tmp, sync_playwright() as playwright:
         choose(page.get_by_role("combobox", name="任务状态"), "completed")
         assert not page.get_by_label("选择 电影样例").count()
         assert not page.get_by_text("批量重试").count()
-        a.rename(root / "gone")
+        # A watcher scan triggered by the rename would supersede the manual
+        # failure while we exercise the retry controls on its detail page.
         library = api("ListLibraries")["libraries"][0]["id"]
+        with psycopg.connect(url) as db:
+            rules, = db.execute("SELECT rules::text FROM mymedia.library WHERE id=%s", (library,)).fetchone()
+            db.execute("""UPDATE mymedia.library SET rules=rules || '{"watch":false}'::jsonb,
+                          dirty_at=NULL WHERE id=%s""", (library,))
+        a.rename(root / "gone")
         failed = api("ManageTask", {"action": "scan", "id": library})["id"]
         wait_for(api, "failed", failed)
-        # Only the latest failure can be retried. A watcher scan may supersede
-        # the manual one while we reload, so always use the selectable row.
         manual_failure = failed
         failed_check = page.get_by_label("选择 电影样例", exact=True)
         failed_link = page.locator(".line").filter(has=failed_check).get_by_role("link", name="电影样例")
@@ -498,7 +502,9 @@ with TemporaryDirectory() as tmp, sync_playwright() as playwright:
         page.context.set_offline(False)
         page.get_by_text("电影样例 · 已完成").wait_for()
         tasks = api("ListTasks")["tasks"]
-        # Renaming the root may trigger either the file watcher or a mount recovery.
+        with psycopg.connect(url) as db:
+            db.execute("UPDATE mymedia.library SET rules=%s::jsonb WHERE id=%s", (rules, library))
+        # Restoring the root may trigger mount recovery.
         # Retrying must update the original task, never add another manual scan.
         expected = {task["id"], manual_failure, failed}
         assert expected <= {row["id"] for row in tasks}, tasks
