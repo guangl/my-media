@@ -62,6 +62,7 @@ def swift_probe(marker):
 
 
 def new_episode(media, first):
+    assert first in api("Shelf", {"action": "home"})["unwatched"]
     # A completed download is not visible until it reaches the monitored directory.
     pending = media.parent / "Show.S01E02.mp4"
     subprocess.run(
@@ -90,6 +91,7 @@ def new_episode(media, first):
         {"action": "mark", "scope": "item", "watched": True, "itemId": first},
     )
     home = api("Shelf", {"action": "home"})
+    assert not home.get("unwatched")
     assert (
         not home.get("following") and not home.get("nextUp") and not home.get("today")
     )
@@ -114,6 +116,11 @@ def new_episode(media, first):
         (item,),
     )
     home = api("Shelf", {"action": "home"})
+    index = api("Catalog", {"libraryId": library, "exactSeries": "Show", "sort": "last_watch_desc",
+                            "episodeIndex": True, "includeProgress": True})
+    assert {entry["id"] for entry in index["items"]} == {first, item}, index
+    assert next(row for row in index["items"] if row["id"] == first)["progress"]["watched"]
+    assert home["unwatched"] == [item], home
     assert home["following"] == home["nextUp"] == home["today"] == [item], home
     # An explicit date, even a malformed one, must take precedence over the guide.
     db.execute(
@@ -154,6 +161,7 @@ def new_episode(media, first):
     api("WatchState", {"action": "close", "session": session})
     home = api("Shelf", {"action": "home"})
     assert not home.get("following") and not home.get("nextUp")
+    assert home["unwatched"] == [item]
     current = home["playlists"][0]["currentId"]
     assert current == item and home["continuing"] == [item]
     assert (

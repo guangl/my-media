@@ -6,11 +6,12 @@ extension CatalogBrowser {
     VStack(alignment: .leading, spacing: 7) {
       if layout.above { caption(clip) }
       PosterCover(client: client, clip: clip).overlay(alignment: .topTrailing) {
+        let summary = ViewingChanges.shared.summary(client.address, clip, summaries[clip.id])
         if showsStatus,
-          let status = LibraryViewingStatus.status(for: clip, summary: summaries[clip.id])
+          let status = ViewingChanges.shared.status(client.address, clip, summary)
         {
           MediaBadge(
-            status.badge(summary: summaries[clip.id]),
+            status.badge(summary: summary),
             symbol: status == .finished ? "checkmark" : nil,
             color: status == .finished
               ? Color(red: 0.04, green: 0.36, blue: 0.30)

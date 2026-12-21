@@ -1,6 +1,11 @@
 import AVFoundation
 
 extension PlayerModel {
+  func reportFault(_ fault: PlaybackClient.Fault) {
+    guard offline == nil, let session = info?.session, !session.isEmpty else { return }
+    Task { [client] in await client.report(fault, session: session) }
+  }
+
   func playbackSample(_ request: WatchRequest) -> PlaybackSample? {
     guard offline == nil else { return nil }
     let rate = mediaBitrate
@@ -20,8 +25,14 @@ extension PlayerModel {
     return (0.5...2).contains(rate) ? rate : 2
   }
   var policy: BufferPolicy {
-    BufferPolicy(
-      limitMiB: cap, speed: actualSpeed, bitrate: info?.bitrate ?? 0, throughput: throughput)
+    let source = info?.bitrate ?? 0
+    return BufferPolicy(
+      limitMiB: cap, speed: actualSpeed, bitrate: source > 0 ? source : mediaBitrate,
+      throughput: throughput)
+  }
+
+  var nativeBufferSeconds: Double {
+    hlsBuffer == nil ? policy.forwardSeconds : min(18 * actualSpeed, policy.forwardSeconds)
   }
 
   var effectiveRate: Float { paused || primingSeek ? 0 : Float(actualSpeed) }
@@ -70,7 +81,12 @@ extension PlayerModel {
       }
     }
     if item.status == .readyToPlay { ready = true }
-    item.preferredForwardBufferDuration = policy.forwardSeconds
+    item.preferredForwardBufferDuration = nativeBufferSeconds
+    if let hlsBuffer, pendingSeek.destination == nil {
+      let cached = hlsBuffer.update(
+        time: time, seconds: policy.forwardSeconds, playing: !paused && buffer >= 5)
+      buffer = max(buffer, cached)
+    }
   }
 }
 

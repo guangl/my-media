@@ -30,46 +30,106 @@ nonisolated struct Mymedia_V1_GetStatusRequest: Sendable {
   init() {}
 }
 
-nonisolated struct Mymedia_V1_GetStatusResponse: Sendable {
+nonisolated struct Mymedia_V1_GetStatusResponse: @unchecked Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
-  var version: String = String()
+  var version: String {
+    get {_storage._version}
+    set {_uniqueStorage()._version = newValue}
+  }
 
-  var database: String = String()
+  var database: String {
+    get {_storage._database}
+    set {_uniqueStorage()._database = newValue}
+  }
 
-  var foregroundSlots: UInt32 = 0
+  var foregroundSlots: UInt32 {
+    get {_storage._foregroundSlots}
+    set {_uniqueStorage()._foregroundSlots = newValue}
+  }
 
-  var backgroundSlots: UInt32 = 0
+  var backgroundSlots: UInt32 {
+    get {_storage._backgroundSlots}
+    set {_uniqueStorage()._backgroundSlots = newValue}
+  }
 
-  var mediaRoot: String = String()
+  var mediaRoot: String {
+    get {_storage._mediaRoot}
+    set {_uniqueStorage()._mediaRoot = newValue}
+  }
 
-  var serverName: String = String()
+  var serverName: String {
+    get {_storage._serverName}
+    set {_uniqueStorage()._serverName = newValue}
+  }
 
-  var cacheGib: UInt32 = 0
+  var cacheGib: UInt32 {
+    get {_storage._cacheGib}
+    set {_uniqueStorage()._cacheGib = newValue}
+  }
 
-  var hardware: String = String()
+  var hardware: String {
+    get {_storage._hardware}
+    set {_uniqueStorage()._hardware = newValue}
+  }
 
-  var initialized: Bool = false
+  var initialized: Bool {
+    get {_storage._initialized}
+    set {_uniqueStorage()._initialized = newValue}
+  }
 
-  var managedConnection: Bool = false
+  var managedConnection: Bool {
+    get {_storage._managedConnection}
+    set {_uniqueStorage()._managedConnection = newValue}
+  }
 
-  var cacheDir: String = String()
+  var cacheDir: String {
+    get {_storage._cacheDir}
+    set {_uniqueStorage()._cacheDir = newValue}
+  }
 
-  var scanLimit: UInt32 = 0
+  var scanLimit: UInt32 {
+    get {_storage._scanLimit}
+    set {_uniqueStorage()._scanLimit = newValue}
+  }
 
-  var cacheMib: Double = 0
+  var cacheMib: Double {
+    get {_storage._cacheMib}
+    set {_uniqueStorage()._cacheMib = newValue}
+  }
 
-  var diagnostics: String = String()
+  var diagnostics: String {
+    get {_storage._diagnostics}
+    set {_uniqueStorage()._diagnostics = newValue}
+  }
 
-  var playbackCacheMode: String = String()
+  var playbackCacheMode: String {
+    get {_storage._playbackCacheMode}
+    set {_uniqueStorage()._playbackCacheMode = newValue}
+  }
 
-  var playbackCacheMib: UInt32 = 0
+  var playbackCacheMib: UInt32 {
+    get {_storage._playbackCacheMib}
+    set {_uniqueStorage()._playbackCacheMib = newValue}
+  }
+
+  var completionMode: String {
+    get {_storage._completionMode}
+    set {_uniqueStorage()._completionMode = newValue}
+  }
+
+  var subtitleMode: String {
+    get {_storage._subtitleMode}
+    set {_uniqueStorage()._subtitleMode = newValue}
+  }
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
 
   init() {}
+
+  fileprivate var _storage = _StorageClass.defaultInstance
 }
 
 nonisolated struct Mymedia_V1_ConfigureRequest: Sendable {
@@ -329,6 +389,10 @@ nonisolated struct Mymedia_V1_UpdateSettingsRequest: Sendable {
 
   var playbackCacheMib: UInt32 = 0
 
+  var completionMode: String = String()
+
+  var subtitleMode: String = String()
+
   var unknownFields = SwiftProtobuf.UnknownStorage()
 
   init() {}
@@ -484,6 +548,9 @@ nonisolated struct Mymedia_V1_CatalogRequest: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
+
+  /// Compact season navigation. Fetch full metadata for visible items by ID.
+  var episodeIndex: Bool = false
 
   var itemIds: [String] = []
 
@@ -1008,6 +1075,16 @@ nonisolated struct Mymedia_V1_PlaybackResponse: @unchecked Sendable {
     set {_uniqueStorage()._playbackCacheMib = newValue}
   }
 
+  var completionMode: String {
+    get {_storage._completionMode}
+    set {_uniqueStorage()._completionMode = newValue}
+  }
+
+  var subtitleMode: String {
+    get {_storage._subtitleMode}
+    set {_uniqueStorage()._subtitleMode = newValue}
+  }
+
   var unknownFields = SwiftProtobuf.UnknownStorage()
 
   init() {}
@@ -1335,6 +1412,8 @@ nonisolated struct Mymedia_V1_ShelfResponse: Sendable {
 
   var following: [String] = []
 
+  var unwatched: [String] = []
+
   var unknownFields = SwiftProtobuf.UnknownStorage()
 
   init() {}
@@ -1365,104 +1444,184 @@ nonisolated extension Mymedia_V1_GetStatusRequest: SwiftProtobuf.Message, SwiftP
 
 nonisolated extension Mymedia_V1_GetStatusResponse: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   static let protoMessageName: String = _protobuf_package + ".GetStatusResponse"
-  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}version\0\u{1}database\0\u{3}foreground_slots\0\u{3}background_slots\0\u{3}media_root\0\u{3}server_name\0\u{3}cache_gib\0\u{1}hardware\0\u{1}initialized\0\u{3}managed_connection\0\u{3}cache_dir\0\u{3}scan_limit\0\u{3}cache_mib\0\u{1}diagnostics\0\u{3}playback_cache_mode\0\u{3}playback_cache_mib\0")
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}version\0\u{1}database\0\u{3}foreground_slots\0\u{3}background_slots\0\u{3}media_root\0\u{3}server_name\0\u{3}cache_gib\0\u{1}hardware\0\u{1}initialized\0\u{3}managed_connection\0\u{3}cache_dir\0\u{3}scan_limit\0\u{3}cache_mib\0\u{1}diagnostics\0\u{3}playback_cache_mode\0\u{3}playback_cache_mib\0\u{3}completion_mode\0\u{3}subtitle_mode\0")
+
+  fileprivate class _StorageClass {
+    var _version: String = String()
+    var _database: String = String()
+    var _foregroundSlots: UInt32 = 0
+    var _backgroundSlots: UInt32 = 0
+    var _mediaRoot: String = String()
+    var _serverName: String = String()
+    var _cacheGib: UInt32 = 0
+    var _hardware: String = String()
+    var _initialized: Bool = false
+    var _managedConnection: Bool = false
+    var _cacheDir: String = String()
+    var _scanLimit: UInt32 = 0
+    var _cacheMib: Double = 0
+    var _diagnostics: String = String()
+    var _playbackCacheMode: String = String()
+    var _playbackCacheMib: UInt32 = 0
+    var _completionMode: String = String()
+    var _subtitleMode: String = String()
+
+      // This property is used as the initial default value for new instances of the type.
+      // The type itself is protecting the reference to its storage via CoW semantics.
+      // This will force a copy to be made of this reference when the first mutation occurs;
+      // hence, it is safe to mark this as `nonisolated(unsafe)`.
+      static nonisolated(unsafe) let defaultInstance = _StorageClass()
+
+    private init() {}
+
+    init(copying source: _StorageClass) {
+      _version = source._version
+      _database = source._database
+      _foregroundSlots = source._foregroundSlots
+      _backgroundSlots = source._backgroundSlots
+      _mediaRoot = source._mediaRoot
+      _serverName = source._serverName
+      _cacheGib = source._cacheGib
+      _hardware = source._hardware
+      _initialized = source._initialized
+      _managedConnection = source._managedConnection
+      _cacheDir = source._cacheDir
+      _scanLimit = source._scanLimit
+      _cacheMib = source._cacheMib
+      _diagnostics = source._diagnostics
+      _playbackCacheMode = source._playbackCacheMode
+      _playbackCacheMib = source._playbackCacheMib
+      _completionMode = source._completionMode
+      _subtitleMode = source._subtitleMode
+    }
+  }
+
+  fileprivate mutating func _uniqueStorage() -> _StorageClass {
+    if !isKnownUniquelyReferenced(&_storage) {
+      _storage = _StorageClass(copying: _storage)
+    }
+    return _storage
+  }
 
   mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
-    while let fieldNumber = try decoder.nextFieldNumber() {
-      // The use of inline closures is to circumvent an issue where the compiler
-      // allocates stack space for every case branch when no optimizations are
-      // enabled. https://github.com/apple/swift-protobuf/issues/1034
-      switch fieldNumber {
-      case 1: try { try decoder.decodeSingularStringField(value: &self.version) }()
-      case 2: try { try decoder.decodeSingularStringField(value: &self.database) }()
-      case 3: try { try decoder.decodeSingularUInt32Field(value: &self.foregroundSlots) }()
-      case 4: try { try decoder.decodeSingularUInt32Field(value: &self.backgroundSlots) }()
-      case 5: try { try decoder.decodeSingularStringField(value: &self.mediaRoot) }()
-      case 6: try { try decoder.decodeSingularStringField(value: &self.serverName) }()
-      case 7: try { try decoder.decodeSingularUInt32Field(value: &self.cacheGib) }()
-      case 8: try { try decoder.decodeSingularStringField(value: &self.hardware) }()
-      case 9: try { try decoder.decodeSingularBoolField(value: &self.initialized) }()
-      case 10: try { try decoder.decodeSingularBoolField(value: &self.managedConnection) }()
-      case 11: try { try decoder.decodeSingularStringField(value: &self.cacheDir) }()
-      case 12: try { try decoder.decodeSingularUInt32Field(value: &self.scanLimit) }()
-      case 13: try { try decoder.decodeSingularDoubleField(value: &self.cacheMib) }()
-      case 14: try { try decoder.decodeSingularStringField(value: &self.diagnostics) }()
-      case 15: try { try decoder.decodeSingularStringField(value: &self.playbackCacheMode) }()
-      case 16: try { try decoder.decodeSingularUInt32Field(value: &self.playbackCacheMib) }()
-      default: break
+    _ = _uniqueStorage()
+    try withExtendedLifetime(_storage) { (_storage: _StorageClass) in
+      while let fieldNumber = try decoder.nextFieldNumber() {
+        // The use of inline closures is to circumvent an issue where the compiler
+        // allocates stack space for every case branch when no optimizations are
+        // enabled. https://github.com/apple/swift-protobuf/issues/1034
+        switch fieldNumber {
+        case 1: try { try decoder.decodeSingularStringField(value: &_storage._version) }()
+        case 2: try { try decoder.decodeSingularStringField(value: &_storage._database) }()
+        case 3: try { try decoder.decodeSingularUInt32Field(value: &_storage._foregroundSlots) }()
+        case 4: try { try decoder.decodeSingularUInt32Field(value: &_storage._backgroundSlots) }()
+        case 5: try { try decoder.decodeSingularStringField(value: &_storage._mediaRoot) }()
+        case 6: try { try decoder.decodeSingularStringField(value: &_storage._serverName) }()
+        case 7: try { try decoder.decodeSingularUInt32Field(value: &_storage._cacheGib) }()
+        case 8: try { try decoder.decodeSingularStringField(value: &_storage._hardware) }()
+        case 9: try { try decoder.decodeSingularBoolField(value: &_storage._initialized) }()
+        case 10: try { try decoder.decodeSingularBoolField(value: &_storage._managedConnection) }()
+        case 11: try { try decoder.decodeSingularStringField(value: &_storage._cacheDir) }()
+        case 12: try { try decoder.decodeSingularUInt32Field(value: &_storage._scanLimit) }()
+        case 13: try { try decoder.decodeSingularDoubleField(value: &_storage._cacheMib) }()
+        case 14: try { try decoder.decodeSingularStringField(value: &_storage._diagnostics) }()
+        case 15: try { try decoder.decodeSingularStringField(value: &_storage._playbackCacheMode) }()
+        case 16: try { try decoder.decodeSingularUInt32Field(value: &_storage._playbackCacheMib) }()
+        case 17: try { try decoder.decodeSingularStringField(value: &_storage._completionMode) }()
+        case 18: try { try decoder.decodeSingularStringField(value: &_storage._subtitleMode) }()
+        default: break
+        }
       }
     }
   }
 
   func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
-    if !self.version.isEmpty {
-      try visitor.visitSingularStringField(value: self.version, fieldNumber: 1)
-    }
-    if !self.database.isEmpty {
-      try visitor.visitSingularStringField(value: self.database, fieldNumber: 2)
-    }
-    if self.foregroundSlots != 0 {
-      try visitor.visitSingularUInt32Field(value: self.foregroundSlots, fieldNumber: 3)
-    }
-    if self.backgroundSlots != 0 {
-      try visitor.visitSingularUInt32Field(value: self.backgroundSlots, fieldNumber: 4)
-    }
-    if !self.mediaRoot.isEmpty {
-      try visitor.visitSingularStringField(value: self.mediaRoot, fieldNumber: 5)
-    }
-    if !self.serverName.isEmpty {
-      try visitor.visitSingularStringField(value: self.serverName, fieldNumber: 6)
-    }
-    if self.cacheGib != 0 {
-      try visitor.visitSingularUInt32Field(value: self.cacheGib, fieldNumber: 7)
-    }
-    if !self.hardware.isEmpty {
-      try visitor.visitSingularStringField(value: self.hardware, fieldNumber: 8)
-    }
-    if self.initialized != false {
-      try visitor.visitSingularBoolField(value: self.initialized, fieldNumber: 9)
-    }
-    if self.managedConnection != false {
-      try visitor.visitSingularBoolField(value: self.managedConnection, fieldNumber: 10)
-    }
-    if !self.cacheDir.isEmpty {
-      try visitor.visitSingularStringField(value: self.cacheDir, fieldNumber: 11)
-    }
-    if self.scanLimit != 0 {
-      try visitor.visitSingularUInt32Field(value: self.scanLimit, fieldNumber: 12)
-    }
-    if self.cacheMib.bitPattern != 0 {
-      try visitor.visitSingularDoubleField(value: self.cacheMib, fieldNumber: 13)
-    }
-    if !self.diagnostics.isEmpty {
-      try visitor.visitSingularStringField(value: self.diagnostics, fieldNumber: 14)
-    }
-    if !self.playbackCacheMode.isEmpty {
-      try visitor.visitSingularStringField(value: self.playbackCacheMode, fieldNumber: 15)
-    }
-    if self.playbackCacheMib != 0 {
-      try visitor.visitSingularUInt32Field(value: self.playbackCacheMib, fieldNumber: 16)
+    try withExtendedLifetime(_storage) { (_storage: _StorageClass) in
+      if !_storage._version.isEmpty {
+        try visitor.visitSingularStringField(value: _storage._version, fieldNumber: 1)
+      }
+      if !_storage._database.isEmpty {
+        try visitor.visitSingularStringField(value: _storage._database, fieldNumber: 2)
+      }
+      if _storage._foregroundSlots != 0 {
+        try visitor.visitSingularUInt32Field(value: _storage._foregroundSlots, fieldNumber: 3)
+      }
+      if _storage._backgroundSlots != 0 {
+        try visitor.visitSingularUInt32Field(value: _storage._backgroundSlots, fieldNumber: 4)
+      }
+      if !_storage._mediaRoot.isEmpty {
+        try visitor.visitSingularStringField(value: _storage._mediaRoot, fieldNumber: 5)
+      }
+      if !_storage._serverName.isEmpty {
+        try visitor.visitSingularStringField(value: _storage._serverName, fieldNumber: 6)
+      }
+      if _storage._cacheGib != 0 {
+        try visitor.visitSingularUInt32Field(value: _storage._cacheGib, fieldNumber: 7)
+      }
+      if !_storage._hardware.isEmpty {
+        try visitor.visitSingularStringField(value: _storage._hardware, fieldNumber: 8)
+      }
+      if _storage._initialized != false {
+        try visitor.visitSingularBoolField(value: _storage._initialized, fieldNumber: 9)
+      }
+      if _storage._managedConnection != false {
+        try visitor.visitSingularBoolField(value: _storage._managedConnection, fieldNumber: 10)
+      }
+      if !_storage._cacheDir.isEmpty {
+        try visitor.visitSingularStringField(value: _storage._cacheDir, fieldNumber: 11)
+      }
+      if _storage._scanLimit != 0 {
+        try visitor.visitSingularUInt32Field(value: _storage._scanLimit, fieldNumber: 12)
+      }
+      if _storage._cacheMib.bitPattern != 0 {
+        try visitor.visitSingularDoubleField(value: _storage._cacheMib, fieldNumber: 13)
+      }
+      if !_storage._diagnostics.isEmpty {
+        try visitor.visitSingularStringField(value: _storage._diagnostics, fieldNumber: 14)
+      }
+      if !_storage._playbackCacheMode.isEmpty {
+        try visitor.visitSingularStringField(value: _storage._playbackCacheMode, fieldNumber: 15)
+      }
+      if _storage._playbackCacheMib != 0 {
+        try visitor.visitSingularUInt32Field(value: _storage._playbackCacheMib, fieldNumber: 16)
+      }
+      if !_storage._completionMode.isEmpty {
+        try visitor.visitSingularStringField(value: _storage._completionMode, fieldNumber: 17)
+      }
+      if !_storage._subtitleMode.isEmpty {
+        try visitor.visitSingularStringField(value: _storage._subtitleMode, fieldNumber: 18)
+      }
     }
     try unknownFields.traverse(visitor: &visitor)
   }
 
   static func ==(lhs: Mymedia_V1_GetStatusResponse, rhs: Mymedia_V1_GetStatusResponse) -> Bool {
-    if lhs.version != rhs.version {return false}
-    if lhs.database != rhs.database {return false}
-    if lhs.foregroundSlots != rhs.foregroundSlots {return false}
-    if lhs.backgroundSlots != rhs.backgroundSlots {return false}
-    if lhs.mediaRoot != rhs.mediaRoot {return false}
-    if lhs.serverName != rhs.serverName {return false}
-    if lhs.cacheGib != rhs.cacheGib {return false}
-    if lhs.hardware != rhs.hardware {return false}
-    if lhs.initialized != rhs.initialized {return false}
-    if lhs.managedConnection != rhs.managedConnection {return false}
-    if lhs.cacheDir != rhs.cacheDir {return false}
-    if lhs.scanLimit != rhs.scanLimit {return false}
-    if lhs.cacheMib != rhs.cacheMib {return false}
-    if lhs.diagnostics != rhs.diagnostics {return false}
-    if lhs.playbackCacheMode != rhs.playbackCacheMode {return false}
-    if lhs.playbackCacheMib != rhs.playbackCacheMib {return false}
+    if lhs._storage !== rhs._storage {
+      let storagesAreEqual: Bool = withExtendedLifetime((lhs._storage, rhs._storage)) { (_args: (_StorageClass, _StorageClass)) in
+        let _storage = _args.0
+        let rhs_storage = _args.1
+        if _storage._version != rhs_storage._version {return false}
+        if _storage._database != rhs_storage._database {return false}
+        if _storage._foregroundSlots != rhs_storage._foregroundSlots {return false}
+        if _storage._backgroundSlots != rhs_storage._backgroundSlots {return false}
+        if _storage._mediaRoot != rhs_storage._mediaRoot {return false}
+        if _storage._serverName != rhs_storage._serverName {return false}
+        if _storage._cacheGib != rhs_storage._cacheGib {return false}
+        if _storage._hardware != rhs_storage._hardware {return false}
+        if _storage._initialized != rhs_storage._initialized {return false}
+        if _storage._managedConnection != rhs_storage._managedConnection {return false}
+        if _storage._cacheDir != rhs_storage._cacheDir {return false}
+        if _storage._scanLimit != rhs_storage._scanLimit {return false}
+        if _storage._cacheMib != rhs_storage._cacheMib {return false}
+        if _storage._diagnostics != rhs_storage._diagnostics {return false}
+        if _storage._playbackCacheMode != rhs_storage._playbackCacheMode {return false}
+        if _storage._playbackCacheMib != rhs_storage._playbackCacheMib {return false}
+        if _storage._completionMode != rhs_storage._completionMode {return false}
+        if _storage._subtitleMode != rhs_storage._subtitleMode {return false}
+        return true
+      }
+      if !storagesAreEqual {return false}
+    }
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }
@@ -2058,7 +2217,7 @@ nonisolated extension Mymedia_V1_WatchTasksResponse: SwiftProtobuf.Message, Swif
 
 nonisolated extension Mymedia_V1_UpdateSettingsRequest: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   static let protoMessageName: String = _protobuf_package + ".UpdateSettingsRequest"
-  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}server_name\0\u{3}cache_gib\0\u{3}scan_limit\0\u{3}clear_cache\0\u{3}playback_cache_mode\0\u{3}playback_cache_mib\0")
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}server_name\0\u{3}cache_gib\0\u{3}scan_limit\0\u{3}clear_cache\0\u{3}playback_cache_mode\0\u{3}playback_cache_mib\0\u{3}completion_mode\0\u{3}subtitle_mode\0")
 
   mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -2072,6 +2231,8 @@ nonisolated extension Mymedia_V1_UpdateSettingsRequest: SwiftProtobuf.Message, S
       case 4: try { try decoder.decodeSingularBoolField(value: &self.clearCache_p) }()
       case 5: try { try decoder.decodeSingularStringField(value: &self.playbackCacheMode) }()
       case 6: try { try decoder.decodeSingularUInt32Field(value: &self.playbackCacheMib) }()
+      case 7: try { try decoder.decodeSingularStringField(value: &self.completionMode) }()
+      case 8: try { try decoder.decodeSingularStringField(value: &self.subtitleMode) }()
       default: break
       }
     }
@@ -2096,6 +2257,12 @@ nonisolated extension Mymedia_V1_UpdateSettingsRequest: SwiftProtobuf.Message, S
     if self.playbackCacheMib != 0 {
       try visitor.visitSingularUInt32Field(value: self.playbackCacheMib, fieldNumber: 6)
     }
+    if !self.completionMode.isEmpty {
+      try visitor.visitSingularStringField(value: self.completionMode, fieldNumber: 7)
+    }
+    if !self.subtitleMode.isEmpty {
+      try visitor.visitSingularStringField(value: self.subtitleMode, fieldNumber: 8)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -2106,6 +2273,8 @@ nonisolated extension Mymedia_V1_UpdateSettingsRequest: SwiftProtobuf.Message, S
     if lhs.clearCache_p != rhs.clearCache_p {return false}
     if lhs.playbackCacheMode != rhs.playbackCacheMode {return false}
     if lhs.playbackCacheMib != rhs.playbackCacheMib {return false}
+    if lhs.completionMode != rhs.completionMode {return false}
+    if lhs.subtitleMode != rhs.subtitleMode {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }
@@ -2466,7 +2635,7 @@ nonisolated extension Mymedia_V1_LibraryChangesResponse: SwiftProtobuf.Message, 
 
 nonisolated extension Mymedia_V1_CatalogRequest: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   static let protoMessageName: String = _protobuf_package + ".CatalogRequest"
-  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}library_id\0\u{1}after\0\u{1}filter\0\u{1}query\0\u{3}contents_id\0\u{1}offset\0\u{3}skip_stats\0\u{3}exact_series\0\u{1}sort\0\u{3}all_libraries\0\u{3}search_group\0\u{1}criteria\0\u{3}include_progress\0\u{3}item_ids\0")
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}library_id\0\u{1}after\0\u{1}filter\0\u{1}query\0\u{3}contents_id\0\u{1}offset\0\u{3}skip_stats\0\u{3}exact_series\0\u{1}sort\0\u{3}all_libraries\0\u{3}search_group\0\u{1}criteria\0\u{3}include_progress\0\u{3}item_ids\0\u{3}episode_index\0")
 
   mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -2488,6 +2657,7 @@ nonisolated extension Mymedia_V1_CatalogRequest: SwiftProtobuf.Message, SwiftPro
       case 12: try { try decoder.decodeRepeatedMessageField(value: &self.criteria) }()
       case 13: try { try decoder.decodeSingularBoolField(value: &self.includeProgress) }()
       case 14: try { try decoder.decodeRepeatedStringField(value: &self.itemIds) }()
+      case 15: try { try decoder.decodeSingularBoolField(value: &self.episodeIndex) }()
       default: break
       }
     }
@@ -2536,10 +2706,14 @@ nonisolated extension Mymedia_V1_CatalogRequest: SwiftProtobuf.Message, SwiftPro
     if !self.itemIds.isEmpty {
       try visitor.visitRepeatedStringField(value: self.itemIds, fieldNumber: 14)
     }
+    if self.episodeIndex != false {
+      try visitor.visitSingularBoolField(value: self.episodeIndex, fieldNumber: 15)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
   static func ==(lhs: Mymedia_V1_CatalogRequest, rhs: Mymedia_V1_CatalogRequest) -> Bool {
+    if lhs.episodeIndex != rhs.episodeIndex {return false}
     if lhs.itemIds != rhs.itemIds {return false}
     if lhs.includeProgress != rhs.includeProgress {return false}
     if lhs.criteria != rhs.criteria {return false}
@@ -3376,7 +3550,7 @@ nonisolated extension Mymedia_V1_PlaybackRequest: SwiftProtobuf.Message, SwiftPr
 
 nonisolated extension Mymedia_V1_PlaybackResponse: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   static let protoMessageName: String = _protobuf_package + ".PlaybackResponse"
-  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}session\0\u{1}url\0\u{1}mode\0\u{1}reason\0\u{1}duration\0\u{1}position\0\u{1}chapters\0\u{1}tracks\0\u{1}bitrate\0\u{1}fps\0\u{1}speed\0\u{1}audio\0\u{1}subtitle\0\u{1}sidecars\0\u{3}disc_angles\0\u{3}external_audio\0\u{3}disc_titles\0\u{3}disc_title\0\u{3}playback_cache_mode\0\u{3}playback_cache_mib\0")
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}session\0\u{1}url\0\u{1}mode\0\u{1}reason\0\u{1}duration\0\u{1}position\0\u{1}chapters\0\u{1}tracks\0\u{1}bitrate\0\u{1}fps\0\u{1}speed\0\u{1}audio\0\u{1}subtitle\0\u{1}sidecars\0\u{3}disc_angles\0\u{3}external_audio\0\u{3}disc_titles\0\u{3}disc_title\0\u{3}playback_cache_mode\0\u{3}playback_cache_mib\0\u{3}completion_mode\0\u{3}subtitle_mode\0")
 
   fileprivate class _StorageClass {
     var _discTitles: [String] = []
@@ -3399,6 +3573,8 @@ nonisolated extension Mymedia_V1_PlaybackResponse: SwiftProtobuf.Message, SwiftP
     var _subtitle: String = String()
     var _playbackCacheMode: String = String()
     var _playbackCacheMib: UInt32 = 0
+    var _completionMode: String = String()
+    var _subtitleMode: String = String()
 
       // This property is used as the initial default value for new instances of the type.
       // The type itself is protecting the reference to its storage via CoW semantics.
@@ -3429,6 +3605,8 @@ nonisolated extension Mymedia_V1_PlaybackResponse: SwiftProtobuf.Message, SwiftP
       _subtitle = source._subtitle
       _playbackCacheMode = source._playbackCacheMode
       _playbackCacheMib = source._playbackCacheMib
+      _completionMode = source._completionMode
+      _subtitleMode = source._subtitleMode
     }
   }
 
@@ -3467,6 +3645,8 @@ nonisolated extension Mymedia_V1_PlaybackResponse: SwiftProtobuf.Message, SwiftP
         case 18: try { try decoder.decodeSingularStringField(value: &_storage._discTitle) }()
         case 19: try { try decoder.decodeSingularStringField(value: &_storage._playbackCacheMode) }()
         case 20: try { try decoder.decodeSingularUInt32Field(value: &_storage._playbackCacheMib) }()
+        case 21: try { try decoder.decodeSingularStringField(value: &_storage._completionMode) }()
+        case 22: try { try decoder.decodeSingularStringField(value: &_storage._subtitleMode) }()
         default: break
         }
       }
@@ -3535,6 +3715,12 @@ nonisolated extension Mymedia_V1_PlaybackResponse: SwiftProtobuf.Message, SwiftP
       if _storage._playbackCacheMib != 0 {
         try visitor.visitSingularUInt32Field(value: _storage._playbackCacheMib, fieldNumber: 20)
       }
+      if !_storage._completionMode.isEmpty {
+        try visitor.visitSingularStringField(value: _storage._completionMode, fieldNumber: 21)
+      }
+      if !_storage._subtitleMode.isEmpty {
+        try visitor.visitSingularStringField(value: _storage._subtitleMode, fieldNumber: 22)
+      }
     }
     try unknownFields.traverse(visitor: &visitor)
   }
@@ -3564,6 +3750,8 @@ nonisolated extension Mymedia_V1_PlaybackResponse: SwiftProtobuf.Message, SwiftP
         if _storage._subtitle != rhs_storage._subtitle {return false}
         if _storage._playbackCacheMode != rhs_storage._playbackCacheMode {return false}
         if _storage._playbackCacheMib != rhs_storage._playbackCacheMib {return false}
+        if _storage._completionMode != rhs_storage._completionMode {return false}
+        if _storage._subtitleMode != rhs_storage._subtitleMode {return false}
         return true
       }
       if !storagesAreEqual {return false}
@@ -4203,7 +4391,7 @@ nonisolated extension Mymedia_V1_ShelfRequest: SwiftProtobuf.Message, SwiftProto
 
 nonisolated extension Mymedia_V1_ShelfResponse: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   static let protoMessageName: String = _protobuf_package + ".ShelfResponse"
-  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}playlists\0\u{1}favorites\0\u{1}continuing\0\u{3}next_up\0\u{1}recent\0\u{1}updated\0\u{1}today\0\u{1}following\0")
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}playlists\0\u{1}favorites\0\u{1}continuing\0\u{3}next_up\0\u{1}recent\0\u{1}updated\0\u{1}today\0\u{1}following\0\u{1}unwatched\0")
 
   mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -4219,6 +4407,7 @@ nonisolated extension Mymedia_V1_ShelfResponse: SwiftProtobuf.Message, SwiftProt
       case 6: try { try decoder.decodeRepeatedStringField(value: &self.updated) }()
       case 7: try { try decoder.decodeRepeatedStringField(value: &self.today) }()
       case 8: try { try decoder.decodeRepeatedStringField(value: &self.following) }()
+      case 9: try { try decoder.decodeRepeatedStringField(value: &self.unwatched) }()
       default: break
       }
     }
@@ -4249,6 +4438,9 @@ nonisolated extension Mymedia_V1_ShelfResponse: SwiftProtobuf.Message, SwiftProt
     if !self.following.isEmpty {
       try visitor.visitRepeatedStringField(value: self.following, fieldNumber: 8)
     }
+    if !self.unwatched.isEmpty {
+      try visitor.visitRepeatedStringField(value: self.unwatched, fieldNumber: 9)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -4261,6 +4453,7 @@ nonisolated extension Mymedia_V1_ShelfResponse: SwiftProtobuf.Message, SwiftProt
     if lhs.updated != rhs.updated {return false}
     if lhs.today != rhs.today {return false}
     if lhs.following != rhs.following {return false}
+    if lhs.unwatched != rhs.unwatched {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

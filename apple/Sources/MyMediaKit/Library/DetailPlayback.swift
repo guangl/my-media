@@ -60,6 +60,19 @@ struct DetailPlayback {
     opened = true
   }
 
+  static func marking(_ rows: [Clip], target: Clip, scope: String, watched: Bool) -> [Clip] {
+    rows.map { row in
+      guard
+        row.id == target.id || scope == "series"
+          || (scope == "season" && row.season == target.season)
+      else { return row }
+      var changed = row
+      changed.progress.watched = watched
+      changed.progress.position = 0
+      return changed
+    }
+  }
+
   @MainActor static func mark(
     _ item: Clip, scope: String, watched: Bool,
     send: (WatchRequest) async throws -> WatchReply

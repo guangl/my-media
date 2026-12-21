@@ -5,20 +5,6 @@ extension Clip {
   var cinemaMetadata: String {
     [String(detail("date").prefix(4)), detailTags].filter { !$0.isEmpty }.joined(separator: "  ·  ")
   }
-
-  func backdrop(_ client: PlaybackClient) -> URL? {
-    let path = detail("backdrop")
-
-    if path.hasPrefix("https://image.tmdb.org/t/p/w500/") {
-      return URL(string: path.replacingOccurrences(of: "/w500/", with: "/w1280/"))
-    }
-    return detailImage(path, client: client)
-  }
-
-  func availableBackdrop(_ client: PlaybackClient, failed: Set<URL>) -> URL? {
-    [backdrop(client), detailImage(detail("backdrop"), client: client)]
-      .compactMap { $0 }.first { !failed.contains($0) }
-  }
 }
 
 struct PlayPill: View {
@@ -96,6 +82,9 @@ struct FeatureBanner: View {
   let store: ShelfStore
   let items: [Clip]
   var leadingBanner = false
+  #if os(iOS)
+    @Environment(\.verticalSizeClass) private var verticalSize
+  #endif
   @State private var page: Int? = 0
   @State private var adding = false
   @State private var unavailable = Set<URL>()
@@ -128,6 +117,9 @@ struct FeatureBanner: View {
           }
         }
         .sheet(isPresented: $adding) { PlaylistDestination(store: store, items: [item.id]) }
+        .task(id: item.id, priority: .utility) {
+          await RecentEpisodes.shared.prepareFeatured(item, client: store.client)
+        }
         .task(id: rotating ? items.count : 0) {
           guard rotating else { return }
           while !Task.isCancelled {
@@ -139,6 +131,9 @@ struct FeatureBanner: View {
   }
 
   private func move(to target: Int) {
+    #if os(iOS)
+      let target = verticalSize == .compact ? HomeArtwork.index(target, count: items.count) : target
+    #endif
     let animated = style.motion && !reduced
     if animated {
       withAnimation(.smooth(duration: 0.42)) { page = target }
@@ -152,7 +147,24 @@ struct FeatureBanner: View {
       spotlight(item).id(item.id).transition(.opacity)
         .homeBannerFrame(expanded: leadingBanner)
     #else
-      if items.count > 1 {
+      if items.count > 1 && verticalSize == .compact {
+        // Landscape safe-area margins can shift a paged scroll view after rotation.
+        banner(item).id(item.id).transition(.opacity)
+          .homeBannerFrame(expanded: leadingBanner)
+          .contentShape(Rectangle())
+          .simultaneousGesture(
+            DragGesture(minimumDistance: 20).onEnded { gesture in
+              let delta = gesture.translation
+              guard abs(delta.width) > abs(delta.height) else { return }
+              stopped = true
+              move(to: (page ?? 0) + (delta.width < 0 ? 1 : -1))
+            }
+          )
+          .accessibilityAdjustableAction { direction in
+            stopped = true
+            move(to: (page ?? 0) + (direction == .increment ? 1 : -1))
+          }
+      } else if items.count > 1 {
         ScrollView(.horizontal) {
           LazyHStack(spacing: 0) {
             // The two end pages allow paging across the last/first boundary in both directions.

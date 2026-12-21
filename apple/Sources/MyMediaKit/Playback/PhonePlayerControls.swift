@@ -5,26 +5,55 @@ import SwiftUI
   import MediaPlayer
 #endif
 
+struct PhoneHeaderLayout {
+  let width: CGFloat
+  // Leave room for the clock and a gap on each side.
+  var sideWidth: CGFloat { max(0, (width - 144) / 2) }
+  var showsClock: Bool { sideWidth >= 140 }
+  var showsPercent: Bool { sideWidth >= 164 }
+  var sliderWidth: CGFloat {
+    min(108, max(64, sideWidth - 44 - (showsPercent ? 56 : 0)))
+  }
+
+  static func centeredTrack(_ track: CGRect, in bounds: CGRect) -> CGRect {
+    track.offsetBy(dx: 0, dy: bounds.midY - track.midY)
+  }
+}
+
 extension PlayerScreen {
+  var showsPhoneControls: Bool {
+    locked || visible || player.paused || dragging || keepControls || player.info == nil
+  }
+
   @ViewBuilder var phoneControls: some View {
-    if locked || visible || player.paused || dragging || keepControls || player.info == nil {
+    if showsPhoneControls {
       GeometryReader { proxy in
         let inset = max(48, min(80, proxy.size.width * 0.088))
+        let vertical = min(26, proxy.size.height * 0.06)
         ZStack {
           LinearGradient(
             stops: [
+              .init(color: .black.opacity(0.48), location: 0),
+              .init(color: .clear, location: 0.32),
               .init(color: .clear, location: 0.57),
               .init(color: .black.opacity(0.38), location: 1),
             ], startPoint: .top, endPoint: .bottom
           ).allowsHitTesting(false)
           VStack(spacing: 0) {
-            phoneHeader
+            phoneHeader(PhoneHeaderLayout(width: proxy.size.width - 2 * inset))
             Spacer(minLength: 0)
             if !locked, let info = player.info {
-              phoneDetails(info)
-              phoneTimeline(info)
+              VStack(spacing: vertical) {
+                phoneDetails(info)
+                phoneTimeline(info)
+              }
+              .onGeometryChange(for: CGFloat.self) {
+                $0.size.height + 6
+              } action: {
+                phoneFooterHeight = $0
+              }
             }
-          }.padding(.horizontal, inset).padding(.vertical, min(26, proxy.size.height * 0.06))
+          }.padding(.horizontal, inset).padding(.top, vertical)
           if !locked && !dragging && player.info != nil && !player.waiting && player.error.isEmpty {
             phoneTransport
           }
@@ -36,7 +65,7 @@ extension PlayerScreen {
     }
   }
 
-  private var phoneHeader: some View {
+  private func phoneHeader(_ layout: PhoneHeaderLayout) -> some View {
     HStack(spacing: 8) {
       Button("关闭", systemImage: "xmark") { dismiss() }
         .frame(width: 44, height: 44).playerGlass()
@@ -58,19 +87,6 @@ extension PlayerScreen {
         }.playerGlass()
       }
       Spacer(minLength: 0)
-      if !locked, let info = player.info {
-        TimelineView(.everyMinute) { clock in
-          VStack(spacing: 2) {
-            Text(clock.date, style: .time)
-            if !player.paused && info.duration > player.current {
-              let end = clock.date.addingTimeInterval(
-                (info.duration - player.current) / max(0.1, player.actualSpeed))
-              Text("预计 \(end.formatted(date: .omitted, time: .shortened)) 结束")
-            }
-          }.font(.caption.monospacedDigit()).shadow(radius: 2)
-        }
-        Spacer(minLength: 0)
-      }
       if locked {
         Button("解锁", systemImage: "lock.fill") {
           locked = false
@@ -79,10 +95,28 @@ extension PlayerScreen {
         }.frame(width: 44, height: 44).playerGlass()
       } else {
         #if os(iOS)
-          PhoneOutputVolume(model: player, interaction: $interaction).playerGlass()
+          PhoneOutputVolume(model: player, layout: layout, interaction: $interaction).playerGlass()
         #endif
       }
+    }.overlay {
+      if layout.showsClock, !locked, let info = player.info {
+        playbackClock(info)
+      }
     }
+  }
+
+  func playbackClock(_ info: SessionInfo) -> some View {
+    TimelineView(.everyMinute) { clock in
+      VStack(spacing: 2) {
+        Text(clock.date, style: .time)
+        if !player.paused && info.duration > player.current {
+          let end = clock.date.addingTimeInterval(
+            (info.duration - player.current) / max(0.1, player.actualSpeed))
+          Text("预计 \(end.formatted(date: .omitted, time: .shortened)) 结束")
+        }
+      }.font(.caption.monospacedDigit()).shadow(radius: 2)
+    }
+    .frame(width: 128).lineLimit(1).minimumScaleFactor(0.75).allowsHitTesting(false)
   }
 
   private var phoneTransport: some View {
@@ -133,7 +167,9 @@ extension PlayerScreen {
   private func phoneTimeline(_ info: SessionInfo) -> some View {
     let duration = max(1, info.duration)
     let position = min(duration, max(0, scrub.position(current: player.current)))
-    return VStack(spacing: -10) {
+    // Keep the track below bottom-aligned subtitles rendered into the video.
+    return HStack(spacing: 12) {
+      Text(Self.playbackTime(position)).fixedSize()
       GeometryReader { proxy in
         let width = proxy.size.width
         let progress = width * (position / duration)
@@ -161,11 +197,7 @@ extension PlayerScreen {
           player.seek(position + Double(direction == .increment ? skip : -(rewind ?? skip)))
           interaction = Date()
         }
-      HStack {
-        Text(Self.playbackTime(position))
-        Spacer()
-        Text("−" + Self.playbackTime(duration - position))
-      }.foregroundStyle(.white.opacity(0.78)).allowsHitTesting(false)
+      Text("−" + Self.playbackTime(duration - position)).fixedSize()
     }.font(.system(size: 13, weight: .medium).monospacedDigit())
       .task(id: dragging ? Int(scrub.target) : -1) {
         if let file = player.offline?.file {
@@ -181,27 +213,18 @@ extension PlayerScreen {
   }
 
   func phonePanel(_ info: SessionInfo) -> some View {
-    Menu {
-      Section {
-        Menu("字幕", systemImage: "captions.bubble") {
-          trackPicker(info, "subtitle", "字幕", "sid").pickerStyle(.inline)
-        }.disabled(!info.hasSubtitles)
+    Button {
+      playbackMenuOpen = true
+    } label: {
+      Image(systemName: "gearshape.fill").frame(width: 44, height: 44)
+        .contentShape(Rectangle()).accessibilityLabel("播放控制")
+    }
+    .popover(isPresented: $playbackMenuOpen) {
+      VStack(alignment: .leading, spacing: 0) {
         Menu("播放速度", systemImage: "speedometer") {
-          Picker(
-            "播放速度",
-            selection: Binding(
-              get: { player.actualSpeed },
-              set: { rate in
-                sessionControls.chooseRate(rate, for: player)
-              })
-          ) {
-            ForEach([0.5, 0.75, 1, 1.25, 1.5, 1.75, 2], id: \.self) { rate in
-              Text(rate.formatted() + "×").tag(rate)
-            }
-          }.pickerStyle(.inline)
-        }
-      }
-      Section {
+          speedMenu
+        }.frame(minHeight: 44)
+        Divider()
         Menu(
           sleep.map { "退出于 " + $0.formatted(date: .omitted, time: .shortened) } ?? "定时关闭",
           systemImage: "timer"
@@ -210,14 +233,21 @@ extension PlayerScreen {
             Button("\(minutes) 分钟") { sleep = Date().addingTimeInterval(Double(minutes * 60)) }
           }
           if sleep != nil { Button("取消定时") { sleep = nil } }
-        }
-        Button("锁定屏幕", systemImage: "lock") { locked = true }
-        Button("播放设置", systemImage: "info.circle") { settings = true }
+        }.frame(minHeight: 44)
+        Button("锁定屏幕", systemImage: "lock") {
+          playbackMenuOpen = false
+          locked = true
+        }.frame(minHeight: 44)
+        Button("播放信息", systemImage: "info.circle") {
+          playbackMenuOpen = false
+          settings = true
+        }.frame(minHeight: 44)
       }
-    } label: {
-      Image(systemName: "gearshape.fill").frame(width: 44, height: 44)
-        .contentShape(Rectangle()).accessibilityLabel("播放控制")
-    }.menuOrder(.fixed)
+      .buttonStyle(.borderless).labelStyle(.titleAndIcon)
+      .font(.body).foregroundStyle(.primary).tint(.primary)
+      .frame(minWidth: 190, minHeight: 176).padding(12)
+      .presentationCompactAdaptation(.popover)
+    }
   }
 }
 
@@ -248,15 +278,18 @@ extension View {
 #if os(iOS)
   private struct PhoneOutputVolume: View {
     let model: PlayerModel
+    let layout: PhoneHeaderLayout
     @Binding var interaction: Date
     @State private var muted = false
     @State private var level = AVAudioSession.sharedInstance().outputVolume
 
     var body: some View {
       HStack(spacing: 0) {
-        Text(level.formatted(.percent.precision(.fractionLength(0))))
-          .font(.system(size: 16).monospacedDigit()).frame(width: 56)
-        SystemVolumeSlider().frame(width: 108, height: 30)
+        if layout.showsPercent {
+          Text(level.formatted(.percent.precision(.fractionLength(0))))
+            .font(.system(size: 16).monospacedDigit()).frame(width: 56)
+        }
+        SystemVolumeSlider().frame(width: layout.sliderWidth, height: 44)
         Button(
           muted ? "取消播放器静音" : "播放器静音",
           systemImage: muted || level == 0 ? "speaker.slash.fill" : "speaker.wave.2.fill"
@@ -271,10 +304,20 @@ extension View {
     }
   }
 
+  private final class CenteredVolumeView: MPVolumeView {
+    override func volumeSliderRect(forBounds bounds: CGRect) -> CGRect {
+      PhoneHeaderLayout.centeredTrack(super.volumeSliderRect(forBounds: bounds), in: bounds)
+    }
+  }
+
   private struct SystemVolumeSlider: UIViewRepresentable {
     func makeUIView(context: Context) -> MPVolumeView {
-      let slider = MPVolumeView()
+      let slider = CenteredVolumeView()
       slider.tintColor = .white
+      // Keep the system volume gesture and show only the filled track.
+      let clearThumb = UIGraphicsImageRenderer(size: CGSize(width: 1, height: 1)).image { _ in }
+      slider.setVolumeThumbImage(clearThumb, for: .normal)
+      slider.setVolumeThumbImage(clearThumb, for: .highlighted)
       return slider
     }
 

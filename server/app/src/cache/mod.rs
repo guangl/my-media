@@ -72,6 +72,13 @@ pub async fn save(mut c: db::Conn, r: UpdateSettingsRequest) -> Result<()> {
             "请选择有效的播放缓存模式，容量范围为 16 到 2048 MiB",
         ));
     }
+    if !matches!(
+        r.completion_mode.as_str(),
+        "" | "next" | "stop" | "exit" | "one" | "loop" | "shuffle"
+    ) || !matches!(r.subtitle_mode.as_str(), "" | "zh" | "off")
+    {
+        return Err(invalid("请检查片尾操作和字幕模式"));
+    }
     if r.server_name.trim().is_empty()
         || r.server_name.len() > 160
         || !(1..=65536).contains(&r.cache_gib)
@@ -82,13 +89,17 @@ pub async fn save(mut c: db::Conn, r: UpdateSettingsRequest) -> Result<()> {
     sql_query(
         "UPDATE mymedia.settings SET server_name=$1,cache_gib=$2,scan_limit=$3,
          playback_cache_mode=coalesce(nullif($4,''),playback_cache_mode),
-         playback_cache_mib=coalesce(nullif($5,0),playback_cache_mib) WHERE singleton",
+         playback_cache_mib=coalesce(nullif($5,0),playback_cache_mib),
+         completion_mode=coalesce(nullif($6,''),completion_mode),
+         subtitle_mode=coalesce(nullif($7,''),subtitle_mode) WHERE singleton",
     )
     .bind::<Text, _>(r.server_name.trim())
     .bind::<Integer, _>(r.cache_gib as i32)
     .bind::<Integer, _>(r.scan_limit as i32)
     .bind::<Text, _>(r.playback_cache_mode)
     .bind::<Integer, _>(r.playback_cache_mib as i32)
+    .bind::<Text, _>(r.completion_mode)
+    .bind::<Text, _>(r.subtitle_mode)
     .execute(&mut c)
     .await
     .map_err(offline)?;

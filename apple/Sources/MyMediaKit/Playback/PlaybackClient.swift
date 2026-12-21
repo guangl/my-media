@@ -230,9 +230,10 @@ struct BufferPolicy {
   var throughput: Double
   var forwardMiB: Int { limitMiB * 8 / 10 }
   var forwardSeconds: Double {
-    let demand = max(1, bitrate * speed)
-    let budget = Double(forwardMiB) * 1_048_576 * 8 / max(1, bitrate)
-    return min(budget, (throughput > 0 && throughput < demand * 1.3 ? 45 : 18) * speed)
+    // AVPlayer measures media time. Keep five minutes of viewing within the server budget.
+    guard bitrate.isFinite, bitrate > 0 else { return 18 * speed }
+    let budget = Double(forwardMiB) * 1_048_576 * 8 / bitrate
+    return min(budget, 300 * speed)
   }
   func diagnosis(waiting: Bool, offline: Bool, buffer: Double, reachable: Bool?) -> String? {
     guard waiting else { return nil }

@@ -11,6 +11,13 @@ enum MediaRoute: Hashable {
   case playlist(String)
   case smart(library: String, name: String)
 
+  var searchLibrary: String? {
+    switch self {
+    case .collection(let id), .smart(let id, _): id
+    default: nil
+    }
+  }
+
   var hasSearchField: Bool {
     switch self {
     case .library, .collection, .search: true
@@ -59,7 +66,7 @@ public struct MediaShell: View {
   @State private var connection = false
   @State private var styling = false
   @State private var updates = false
-  @State private var searching = false
+  @State private var previousRoute: MediaRoute = .home
   @State private var reviewingProgress = false
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @State private var theme: ThemeStore
@@ -91,7 +98,7 @@ public struct MediaShell: View {
               if !route.hasSearchField {
                 ToolbarItem(placement: .primaryAction) {
                   Button {
-                    searching = true
+                    selectRoute(.search)
                   } label: {
                     HStack {
                       Image(systemName: "magnifyingglass")
@@ -115,13 +122,10 @@ public struct MediaShell: View {
           } action: { narrow in
             narrowWindow = narrow
           }
-          .task(id: route == .home && !playing && !searching ? libraries.map(\.id) : []) {
-            guard route == .home, !playing, !searching, !libraries.isEmpty else { return }
+          .task(id: route == .home && !playing ? libraries.map(\.id) : []) {
+            guard route == .home, !playing, !libraries.isEmpty else { return }
             do { try await Task.sleep(for: .seconds(1)) } catch { return }
             await CatalogPreviewStore.shared.prepareSidebar(libraries, address: client.address)
-          }
-          .sheet(isPresented: $searching) {
-            searchPanel
           }
           .disabled(styling)
           .accessibilityHidden(styling)
@@ -239,7 +243,12 @@ extension MediaShell {
     switch target {
     case .home: ShelfHome(address: client.address)
     case .library: MediaHome(address: client.address)
-    case .search: MediaHome(address: client.address, searching: true)
+    case .search:
+      #if os(macOS)
+        searchPanel
+      #else
+        MediaHome(address: client.address, searching: true)
+      #endif
     case .smart(let library, let name):
       NavigationStack {
         if let source = libraries.first(where: { $0.id == library }) {
@@ -283,28 +292,23 @@ extension MediaShell {
 
   #if os(macOS)
     var searchPanel: some View {
-      section(.search).mediaPanelSize(700, 480, minimum: 450)
-        .safeAreaInset(edge: .bottom) {
-          HStack {
-            Spacer()
-            Button("完成") { searching = false }.keyboardShortcut(.cancelAction)
-          }.padding()
-        }
+      MediaHome(
+        address: client.address, initialLibrary: previousRoute.searchLibrary ?? "", searching: true,
+        closeSearch: {
+          selectRoute(previousRoute)
+        })
     }
 
     private var sidebarInk: Color { (appearance.scheme ?? scheme) == .dark ? .white : .black }
 
     private var navigation: MacNavigation? {
-      guard !playing, !styling, !searching, !connection, !editing, !updates, !reviewingProgress
+      guard !playing, !styling, !connection, !editing, !updates, !reviewingProgress
       else { return nil }
       return MacNavigation(select: selectRoute, updates: { updates = true })
     }
 
     private func selectRoute(_ target: MediaRoute) {
-      if target == .search {
-        searching = true
-        return
-      }
+      if target == .search && route != .search { previousRoute = route }
       if narrowWindow { narrowColumns = .detailOnly }
       if route == target { navigationID = UUID() } else { route = target }
     }

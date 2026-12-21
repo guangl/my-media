@@ -10,6 +10,11 @@ struct CatalogQuery: Hashable {
   var rules = CatalogRules()
   var globalCriteria = false
 
+  static func workSearch(_ term: String, library: String?) -> Self {
+    Self(
+      library: library ?? "", search: term, filter: "", allLibraries: library == nil, group: "work")
+  }
+
   static func libraryWall(_ library: String, kind: String, rules: CatalogRules) -> Self {
     var effective = rules
     if effective.order.isEmpty { effective.order = "added_desc" }
@@ -29,7 +34,9 @@ struct CatalogQuery: Hashable {
 
   // Custom sorts return individual episodes. Keep the first matching clip in sort order.
   func wallItems(_ items: [Clip], kind: String) -> [Clip] {
-    guard search.isEmpty, ["anime", "series"].contains(kind) else { return items }
+    guard group == "work" || (search.isEmpty && ["anime", "series"].contains(kind)) else {
+      return items
+    }
     var seen = Set<String>()
     return items.filter { $0.workKey.isEmpty || seen.insert($0.workKey).inserted }
   }

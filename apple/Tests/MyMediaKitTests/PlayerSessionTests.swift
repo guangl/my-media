@@ -10,6 +10,31 @@ import Testing
 
 #if os(macOS)
 
+  @Test @MainActor func openPlaybackMenuPreventsIdleDismissal() {
+    #expect(!PlayerScreen.shouldHideControls(idle: 30, interacting: true, paused: false))
+    #expect(!PlayerScreen.shouldHideControls(idle: 1, interacting: false, paused: false))
+    #expect(PlayerScreen.shouldHideControls(idle: 6, interacting: false, paused: false))
+  }
+
+  @Test func phoneHeaderReservesBothSidesOfTheClockAndCentersSystemVolume() {
+    for width: CGFloat in [468, 550, 696, 752] {
+      let layout = PhoneHeaderLayout(width: width)
+      let volumeWidth = layout.sliderWidth + 44 + (layout.showsPercent ? 56 : 0)
+      #expect(layout.showsClock)
+      #expect(max(140, volumeWidth) + 8 <= width / 2 - 64)
+    }
+    #expect(!PhoneHeaderLayout(width: 294).showsClock)
+    #expect(!PhoneHeaderLayout(width: 468).showsPercent)
+    #expect(PhoneHeaderLayout(width: 752).sliderWidth == 108)
+    let bounds = CGRect(x: 0, y: 0, width: 108, height: 44)
+    for origin: CGFloat in [0, 7, 14] {
+      let track = CGRect(x: 2, y: origin, width: 104, height: 18)
+      let centered = PhoneHeaderLayout.centeredTrack(track, in: bounds)
+      #expect(centered.midY == bounds.midY)
+      #expect(centered.minX == track.minX && centered.size == track.size)
+    }
+  }
+
   @Test @MainActor func completedPlaybackLeavesOnlyAtQueueEnd() {
     let client = PlaybackClient(address: "file:///test")
     var first = Clip()
@@ -142,9 +167,11 @@ import Testing
     var other = first
     other.path = "/other/VIDEO_TS/03.VOB"
     other.id = "other"
+    let model = PlayerModel(client: client, downloads: nil)
+    model.info = .with { $0.completionMode = "loop" }
     let screen = PlayerScreen(
       client: client, clip: first, episodes: [second, other, first],
-      mode: "auto", playMode: "loop", exactVersion: true)
+      mode: "auto", model: model, exactVersion: true)
     #expect(screen.queue.map(\.id) == ["one", "two"])
     #expect(screen.neighbor(-1)?.id == "two")
     #expect(screen.neighbor(1)?.id == "two")
@@ -185,8 +212,13 @@ import Testing
     #expect(!model.ended && model.native.currentItem == nil)
     model.switchingAudio = true
     try await render(screen.desktopControls(info))
+    if let path = ProcessInfo.processInfo.environment["MYMEDIA_MAC_CONTROLS_PROOF"] {
+      try await render(screen.playbackSurface.frame(width: 900, height: 500), snapshot: path)
+    }
     try await render(screen.shortcutEditor)
-    try await render(ZStack { screen.phoneControls }.frame(width: 844, height: 390))
+    try await render(
+      ZStack { screen.phoneControls }.frame(width: 844, height: 390).background(.black),
+      snapshot: ProcessInfo.processInfo.environment["MYMEDIA_PHONE_CONTROLS_PROOF"])
     try await render(screen.phonePanel(info))
     second.season = "2"
     second.progress.position = 30

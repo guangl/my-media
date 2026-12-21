@@ -36,12 +36,18 @@ struct PlayerScreen: View {
     get { session.resolve() }
     nonmutating set { session = PlaybackSession(client: client, model: newValue) }
   }
+  @State var phoneFooterHeight: CGFloat = 0
   @State var scrub = PlayerScrub()
   var dragging: Bool { scrub.dragging }
   @State var picture = PictureSettings()
-  @State var repeatMode = "next"
+  var repeatMode: String {
+    guard let mode = player.info?.completionMode, !mode.isEmpty else { return "next" }
+    return mode
+  }
   @State var sleep: Date?
   @State var settings = false
+  @State var playbackMenuOpen = false
+  @State var desktopClearance: CGFloat = 0
   #if os(macOS)
     @Environment(\.playerActive) private var playerActive
     @State var fullscreen = false
@@ -80,13 +86,15 @@ struct PlayerScreen: View {
       }
     }
 
-    var keepControls: Bool { hoveringControls || hoveringBack || repositioning || showingVolume }
+    var keepControls: Bool {
+      hoveringControls || hoveringBack || repositioning || showingVolume || playbackMenuOpen
+    }
     @State var repositioning = false
     var showDesktopControls: Bool {
       (visible || dragging || repositioning) && player.scanDirection == 0 && !player.temporary
     }
   #else
-    var keepControls: Bool { settings }
+    var keepControls: Bool { settings || playbackMenuOpen || choosingEpisode }
   #endif
   @State var revision = UUID()
   @State var locked = false
@@ -111,7 +119,7 @@ struct PlayerScreen: View {
   init(
     client: PlaybackClient, clip: Clip, episodes: [Clip], mode: String, model: PlayerModel? = nil,
     initialMark: PlaybackPoint? = nil, fromStart: Bool = false, playlistID: String = "",
-    playMode: String = "next", movieSet: Bool = false, exactVersion: Bool = false,
+    movieSet: Bool = false, exactVersion: Bool = false,
     onReturn: (() -> Void)? = nil, onPlaying: ((Clip) -> Void)? = nil
   ) {
     self.onReturn = onReturn
@@ -122,8 +130,6 @@ struct PlayerScreen: View {
     self.movieSet = movieSet
     self.exactVersion = exactVersion || initialMark != nil
     self.onPlaying = onPlaying
-    let autoNext = UserDefaults.standard.object(forKey: "autoNext") as? Bool ?? true
-    _repeatMode = State(initialValue: !autoNext && playMode == "next" ? "stop" : playMode)
     self.initialMark = initialMark
     _restartOnce = State(initialValue: fromStart)
     let local =
@@ -171,7 +177,10 @@ extension PlayerScreen {
   }
 
   var body: some View {
-    Group {
+    #if os(macOS)
+      let center = NotificationCenter.default
+    #endif
+    return Group {
       #if os(iOS)
         playbackSurface
           .background(PlaybackOrientation())
@@ -188,6 +197,12 @@ extension PlayerScreen {
       .toolbar(.hidden, for: .tabBar)
       .toolbar(.hidden, for: .navigationBar)
     #else
+      .onReceive(center.publisher(for: NSMenu.didBeginTrackingNotification)) { _ in
+        if showDesktopControls { playbackMenuOpen = true }
+      }
+      .onReceive(center.publisher(for: NSMenu.didEndTrackingNotification)) { _ in
+        playbackMenuOpen = false
+      }
       .focusedSceneValue(
         \.mediaTransport,
         locked || settings
@@ -248,6 +263,8 @@ extension PlayerScreen {
       .onDisappear { restoreWindow() }
       .onChange(of: volume) { _, value in player.setVolume(value) }
     #endif
+    .onChange(of: playbackMenuOpen) { _, _ in interaction = Date() }
+    .onChange(of: choosingEpisode) { _, _ in interaction = Date() }
     .onChange(of: settings) { _, _ in interaction = Date() }
     .onChange(of: dragging) { _, _ in interaction = Date() }
     .sheet(isPresented: $choosingEpisode) {

@@ -98,7 +98,8 @@ WITH items AS NOT MATERIALIZED (
            CASE WHEN $6='added_desc' THEN added_at END DESC,id)
     ) /* custom order */ SELECT jsonb_build_object('libraryId',library_id,'libraryName',library_name,'libraryKind',kind,'id',id,'path',path,'title',COALESCE(NULLIF(fields->>'title',''),series),
         'state',state,'reason',CASE WHEN state='offline' THEN '文件暂不可用' WHEN held THEN '路径不可用或已被扫描规则排除' WHEN problem<>'' THEN problem ELSE replace(replace(note,'无唯一匹配，请确认','未找到唯一匹配'),'，请手动重试','') END,
-        'provider',provider,'externalId',external_id,'fields',COALESCE((SELECT jsonb_agg(jsonb_build_object('key',key,'value',value)) FROM jsonb_each_text(fields)),'[]'),
+        'provider',provider,'externalId',external_id,'fields',COALESCE((SELECT jsonb_agg(jsonb_build_object('key',key,'value',value)) FROM jsonb_each_text(fields)
+          WHERE NOT $12 OR key IN ('episodeTitle','episodeAirDate','episodeSummary','still','duration','runtime','year','resolution')),'[]'),
         'locked',locked,'nextRefresh',COALESCE(refresh_at::text,''),'revision',revision::text,
         'chineseSubtitles',caption_state,'playable',kind NOT IN ('music','novel','comic') AND problem='' AND missing_since IS NULL AND state<>'offline','technical',
           CASE WHEN media_info->>'resolution' IN ('4k','1080p','720p','sd')

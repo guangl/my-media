@@ -7,6 +7,7 @@ struct EpisodePicker<Controls: View>: View {
   let current: Clip
   @Binding var selected: Clip?
   let resume: Clip?
+  var loadPage: ([String]) async -> Void = { _ in }
   @ViewBuilder let controls: () -> Controls
   @State private var centered: String?
   #if os(macOS)
@@ -46,7 +47,7 @@ struct EpisodePicker<Controls: View>: View {
         }
         ScrollView(.horizontal, showsIndicators: false) {
           LazyHStack(alignment: .top, spacing: 12) {
-            ForEach(rows, id: \.id) { row in
+            ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
               episodeButton(row)
                 #if os(macOS)
                   .focused($focus, equals: row.id)
@@ -60,14 +61,26 @@ struct EpisodePicker<Controls: View>: View {
                   }
                 #endif
                 .id(row.id)
+                .task(id: row.id) {
+                  let start = index / 12 * 12
+                  if index == start || row.id == current.id {
+                    await loadPage(Array(rows.dropFirst(start).prefix(12).map(\.id)))
+                  }
+                }
+                #if os(macOS)
+                  .onHover { inside in
+                    if inside && index % 12 == 10 {
+                      let ids = rows.dropFirst(index + 2).prefix(12).map(\.id)
+                      Task { await loadPage(ids) }
+                    }
+                  }
+                #endif
             }
           }.scrollTargetLayout().padding(4)
         }
         .task(id: current.id, priority: .utility) {
-          guard let index = rows.firstIndex(where: { $0.id == current.id }) else { return }
-          let nearby = rows[max(0, index - 2)..<min(rows.count, index + 9)]
           await prefetchArtwork(
-            nearby.compactMap { $0.detailImage($0.detail("still"), client: client) }, pixels: 640)
+            EpisodeSection.nearbyStills(rows, current: current, client: client), pixels: 640)
         }
         .onGeometryChange(for: CGFloat.self) {
           $0.size.width

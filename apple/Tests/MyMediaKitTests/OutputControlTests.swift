@@ -125,6 +125,7 @@
     next.id = "second"
     next.episode = "2"
     for mode in ["one", "shuffle", "loop"] {
+      info.completionMode = mode
       let current = PlayerModel(client: client, downloads: nil)
       current.info = info
       current.ended = true
@@ -134,7 +135,7 @@
       current.nextID = next.id
       let screen = PlayerScreen(
         client: client, clip: clip, episodes: [clip, next], mode: "auto",
-        model: current, playMode: mode)
+        model: current)
       try await render(screen)
       if mode == "one" {
         #expect(!current.ended && current.current == 0)

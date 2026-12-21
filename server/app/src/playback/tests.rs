@@ -1,5 +1,6 @@
 use super::downloads::Turn;
 use super::live::Transfer;
+use super::subtitles::automatic;
 use super::{
     ENCODERS, Entry, INTERACTIVE_WINDOW, PREVIEWS, ProbeCache, READ_BLOCK, SESSIONS, Session,
     acquire_probe, boundaries, close, deliver, inspect, original, preview, primary_audio, range,
@@ -442,4 +443,20 @@ fn primary_audio_prefers_dialogue_over_commentary_and_breaks_ties_by_quality() {
     );
     assert_eq!(primary_audio(&[&surround, &original]), 1);
     assert_eq!(primary_audio(&[]), 0);
+}
+
+#[test]
+fn selects_chinese_subtitles_by_script_and_preserves_stream_ordinals() {
+    let streams = [
+        json!({"codec_type":"subtitle","codec_name":"ass","tags":{"language":"eng"}}),
+        json!({"codec_type":"subtitle","codec_name":"ass","tags":{"language":"chs"}}),
+    ];
+    let names = ["episode.cht.ass".into(), "episode.chs.sdh.srt".into()];
+    assert_eq!(automatic("zh", &names, &streams), "2");
+    assert_eq!(automatic("off", &names, &streams), "no");
+    assert_eq!(automatic("zh", &[], &streams[..1]), "no");
+    assert_eq!(
+        automatic("zh", &["episode.zh-CN.ass".into()], &streams),
+        "external-0-reVgSh4JvO1791D/wcSJIKjdRdSrlGVqnQ3VUANEP+U="
+    );
 }

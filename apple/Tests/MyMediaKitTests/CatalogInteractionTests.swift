@@ -115,7 +115,7 @@ import Testing
         VStack {
           CatalogSearch(
             client: client, selected: library, libraries: [library],
-            library: .constant(library.id), search: "星河", global: false)
+            library: .constant(library.id), search: "星河")
         }
       })
     #expect(LibraryLists.read(key) == lists)

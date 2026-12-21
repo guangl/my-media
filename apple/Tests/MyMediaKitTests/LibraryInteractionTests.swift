@@ -73,7 +73,7 @@
     LibraryLists(saved: ["未看": CatalogRules(values: ["watch": "new"])]).write(key)
     let store = ShelfStore.shared(PlaybackClient(address: address))
     let home = ShelfHome(
-      store: store, rows: [HomeRow(.smart)], libraries: [library])
+      store: store, rows: [HomeRow(.unwatched)], libraries: [library])
     try await render(home.environment(\.scenePhase, .active))
     #expect(!store.message.isEmpty)
   }

@@ -22,59 +22,38 @@ extension PlayerScreen {
             dimming: $dimming, visible: $visible, interaction: $interaction))
       #if os(macOS)
         let showChrome =
-          (!locked && showDesktopControls) || player.info == nil || !player.error.isEmpty
+          showDesktopControls || player.info == nil || !player.error.isEmpty
         HStack(spacing: 12) {
-          if showChrome {
-            MediaReturnButton { returnFromPlayer() }
-              .frame(width: 84, height: 40)
-              .background(.black.opacity(hoveringBack ? 0.84 : 0.54), in: Capsule())
-              .overlay(
-                Capsule().strokeBorder(.white.opacity(hoveringBack ? 0.6 : 0.24)).allowsHitTesting(
-                  false)
-              )
-              .overlay {
-                Label("返回", systemImage: "chevron.backward")
-                  .font(.system(size: 14, weight: .semibold))
-                  .labelStyle(.titleAndIcon).foregroundStyle(.white)
-                  .allowsHitTesting(false).accessibilityHidden(true)
-              }
-              .help("返回")
-              .onHover {
-                hoveringBack = $0
-                interaction = Date()
-              }
-              .onDisappear { hoveringBack = false }
-            Text(clip.display).font(.system(size: 15, weight: .semibold))
-              .lineLimit(1).truncationMode(.middle).shadow(color: .black.opacity(0.5), radius: 3)
-          }
-          Spacer(minLength: 8)
-          if showChrome {
-            TimelineView(.everyMinute) { clock in
-              Text(clock.date, style: .time).monospacedDigit().fixedSize()
+          HStack(spacing: 12) {
+            if showChrome {
+              MediaReturnButton { returnFromPlayer() }
+                .frame(width: 84, height: 40)
+                .background(.black.opacity(hoveringBack ? 0.84 : 0.54), in: Capsule())
+                .overlay(
+                  Capsule().strokeBorder(.white.opacity(hoveringBack ? 0.6 : 0.24))
+                    .allowsHitTesting(
+                      false)
+                )
+                .overlay {
+                  Label("返回", systemImage: "chevron.backward")
+                    .font(.system(size: 14, weight: .semibold))
+                    .labelStyle(.titleAndIcon).foregroundStyle(.white)
+                    .allowsHitTesting(false).accessibilityHidden(true)
+                }
+                .help("返回")
+                .onHover {
+                  hoveringBack = $0
+                  interaction = Date()
+                }
+                .onDisappear { hoveringBack = false }
+              Text(clip.display).font(.system(size: 15, weight: .semibold))
+                .lineLimit(1).truncationMode(.middle).shadow(color: .black.opacity(0.5), radius: 3)
             }
+            Spacer(minLength: 8)
           }
-          if showChrome, let info = player.info, !player.paused, info.duration > player.current {
-            let seconds = (info.duration - player.current) / max(0.1, player.actualSpeed)
-            ViewThatFits(in: .horizontal) {
-              Text(
-                "预计 \(Date().addingTimeInterval(seconds).formatted(date: .omitted, time: .shortened)) 结束"
-              )
-              .font(.caption).monospacedDigit().fixedSize()
-              Color.clear.frame(width: 0, height: 0)
-            }
-          }
+          .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
           skipAction.fixedSize()
-          if (showChrome || (locked && visible)) && player.info != nil && player.error.isEmpty {
-            Button {
-              locked.toggle()
-              visible = true
-              interaction = Date()
-            } label: {
-              Image(systemName: locked ? "lock.fill" : "lock.open")
-                .frame(width: 34, height: 34).background(.black.opacity(0.5), in: Circle())
-            }.help(locked ? "解锁控件" : "锁定控件")
-              .accessibilityLabel(locked ? "解锁控件" : "锁定控件")
-          }
+            .frame(minWidth: 0, maxWidth: .infinity, alignment: .trailing)
         }
         .buttonStyle(.plain).foregroundStyle(.white)
         .padding(.horizontal, 22).padding(.top, 18).padding(.bottom, 34)
@@ -115,6 +94,11 @@ extension PlayerScreen {
       VideoSurface(player: player, standardRange: limitRange, revision: revision)
         .modifier(PictureEffect(settings: picture, player: player))
       captions
+        #if os(iOS)
+          .environment(\.captionClearance, showsPhoneControls && !locked ? phoneFooterHeight : 0)
+        #else
+          .environment(\.captionClearance, showDesktopControls && !locked ? desktopClearance : 0)
+        #endif
         .onPreferenceChange(PlayingCaption.self) { player.pipCaption = $0 }
       if !player.error.isEmpty {
         VStack {

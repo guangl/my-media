@@ -1797,6 +1797,7 @@ name = "mymedia"
 version = "1.0.0-rc.2"
 dependencies = [
  "axum",
+ "base64 0.22.1",
  "blake3",
  "buffa",
  "chrono",

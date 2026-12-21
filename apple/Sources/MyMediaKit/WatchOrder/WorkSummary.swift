@@ -29,7 +29,7 @@ struct WorkSummary: Decodable {
   let seasons: Int
   let episodes: Int
   let specials: Int
-  let watched: Int
+  var watched: Int
   let missing: Int
   let upcoming: String?
   let fresh: Bool
@@ -110,5 +110,67 @@ struct EpisodeSummary: View {
         let value = try? await fetch(client, clip.libraryID, [clip.id])[clip.id]
         if !Task.isCancelled { summary = value }
       }
+  }
+}
+
+// Keep pending marks visible across navigation until a fresh server summary arrives.
+@MainActor @Observable final class ViewingChanges {
+  static let shared = ViewingChanges()
+  private struct Key: Hashable {
+    let server: String
+    let work: String
+    init(_ server: String, _ clip: Clip) {
+      self.server = server
+      work = clip.workKey.isEmpty ? clip.id : clip.workKey
+    }
+  }
+  private struct Change {
+    let id: UUID
+    let count: Int
+    let all: Bool?
+    let progress: Bool
+    var saving = true
+  }
+  private var changes: [Key: Change] = [:]
+  private(set) var revision = 0
+
+  func stage(_ server: String, target: Clip, rows: [Clip], scope: String, watched: Bool) -> UUID {
+    let id = UUID()
+    let episodes = EpisodeSection.group(rows).flatMap { $0.representatives(currentID: target.id) }
+    changes[Key(server, target)] = Change(
+      id: id, count: episodes.count(where: { $0.progress.watched }),
+      all: scope == "series" || target.series.isEmpty ? watched : nil,
+      progress: episodes.contains { !$0.progress.watched && $0.progress.position > 0 })
+    return id
+  }
+
+  func finish(_ server: String, target: Clip, id: UUID, success: Bool) {
+    let key = Key(server, target)
+    guard changes[key]?.id == id else { return }
+    if success { changes[key]?.saving = false } else { changes[key] = nil }
+    revision += 1
+  }
+
+  func summary(_ server: String, _ clip: Clip, _ original: WorkSummary?) -> WorkSummary? {
+    guard var value = original, let change = changes[Key(server, clip)] else { return original }
+    let total = value.episodes + value.specials
+    value.watched = change.all.map { $0 ? total : 0 } ?? min(change.count, total)
+    value.inProgress = change.progress
+    return value
+  }
+
+  func status(_ server: String, _ clip: Clip, _ summary: WorkSummary?) -> LibraryViewingStatus? {
+    if let change = changes[Key(server, clip)] {
+      if let watched = change.all { return watched ? .finished : .unwatched }
+      return summary?.viewingStatus
+    }
+    return LibraryViewingStatus.status(for: clip, summary: summary)
+  }
+
+  func confirm(_ server: String, items: [Clip], summaries: [String: WorkSummary]) {
+    for clip in items where summaries[clip.id] != nil {
+      let key = Key(server, clip)
+      if changes[key]?.saving == false { changes[key] = nil }
+    }
   }
 }

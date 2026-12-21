@@ -8,7 +8,8 @@ enum HomeSection: String, Codable, CaseIterable {
   case pinned = "固定片单"
   case today = "今日播出"
   case favorites = "我的收藏"
-  case smart = "智能列表"
+  case unwatched = "未观看"
+  case legacySmart = "智能列表"
   case libraryCards = "媒体库卡片"
   case legacyLibraries = "媒体库"
 
@@ -26,13 +27,13 @@ enum HomeSection: String, Codable, CaseIterable {
     case .pinned: "list.bullet.rectangle"
     case .today, .legacyFollowing: "calendar"
     case .favorites: "heart"
-    case .smart: "line.3.horizontal.decrease"
+    case .unwatched, .legacySmart: "eye.slash"
     case .libraryCards, .legacyLibraries: "books.vertical"
     }
   }
 
   var isLegacy: Bool {
-    [.legacyLibraries, .legacyAdded, .legacyFollowing, .legacyUpdated].contains(self)
+    [.legacySmart, .legacyLibraries, .legacyAdded, .legacyFollowing, .legacyUpdated].contains(self)
   }
 }
 
@@ -53,6 +54,11 @@ struct HomeRow: Identifiable, Codable, Equatable {
     else { return standard }
     var rows: [HomeRow] = []
     for var row in saved where row.id != .featured && row.id != .legacyLibraries {
+      if row.id == .legacySmart {
+        row.id = .unwatched
+        row.title = row.id.rawValue
+      }
+      if row.id == .unwatched && rows.contains(where: { $0.id == .unwatched }) { continue }
       if row.id.isLegacy {
         if let index = rows.firstIndex(where: { $0.id == .recent }) {
           if row.enabled { rows[index].enabled = true }
@@ -85,6 +91,7 @@ struct HomeRow: Identifiable, Codable, Equatable {
       ids = data.updated
     case .continuing: ids = data.continuing
     case .next: ids = data.nextUp
+    case .unwatched: ids = data.unwatched
     case .recent: ids = data.recent
     case .today: ids = data.today
     default: return []
@@ -97,8 +104,7 @@ struct HomeRow: Identifiable, Codable, Equatable {
   }
 
   var hasLimit: Bool {
-    if id == .libraryCards { return false }
-    return id != .smart
+    id != .libraryCards
   }
 
   func startsPlayback(_ clip: Clip) -> Bool {
@@ -106,7 +112,7 @@ struct HomeRow: Identifiable, Codable, Equatable {
   }
 
   var exactEpisode: Bool {
-    [.today, .recent, .next, .continuing].contains(id)
+    [.today, .recent, .next, .continuing, .unwatched].contains(id)
   }
 }
 

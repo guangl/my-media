@@ -67,10 +67,10 @@ extension CatalogBrowser {
   private func searchPoster(_ clip: Clip) -> some View {
     var item = clip
     if !item.series.isEmpty { item.title = item.series }
-    let summary = summaries[item.id]
+    let summary = ViewingChanges.shared.summary(client.address, item, summaries[item.id])
     return HomeTile(
       item: item, client: client, resume: false, libraryWork: query.group != "episode",
-      summary: summary, status: LibraryViewingStatus.status(for: item, summary: summary),
+      summary: summary, status: ViewingChanges.shared.status(client.address, item, summary),
       saved: item.favorite)
   }
 

@@ -96,23 +96,30 @@ extension PersonCandidate {
 }
 
 struct CastStrip: View {
+  @State private var limit = 12
   let store: ShelfStore
   let item: Clip
 
   var body: some View {
-    let index = CreditIndex(item)
-    let people = index.cast
+    let credits = CreditIndex(item)
+    let people = credits.cast
     if !people.isEmpty {
       ScrollView(.horizontal, showsIndicators: false) {
         LazyHStack(alignment: .top, spacing: 14) {
-          ForEach(people, id: \.self) { person in
+          ForEach(Array(people.prefix(limit).enumerated()), id: \.element) { index, person in
             NavigationLink {
               CreditProfile(store: store, person: person)
             } label: {
               CastCard(
-                client: store.client, person: person, role: index.castRole(person),
+                client: store.client, person: person, role: credits.castRole(person),
                 liked: store.data.favorites.contains(where: person.matchesIdentity))
             }.buttonStyle(.plain)
+              .onAppear { if index >= limit - 2 && limit < people.count { limit += 12 } }
+              #if os(macOS)
+                .onHover { inside in
+                  if inside && index >= limit - 3 && limit < people.count { limit += 12 }
+                }
+              #endif
           }
         }.padding(.vertical, 6)
       }

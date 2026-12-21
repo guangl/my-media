@@ -342,3 +342,46 @@ import Testing
   await cache.warm(endpoint: "other", query: query) { old }
   #expect(cache.read(endpoint: "other", query: query)?.items == old.items)
 }
+
+@Test func nearbyEpisodeImagesFavorTheSelectedEpisodeAndSameSeason() {
+  let client = PlaybackClient(address: "http://127.0.0.1:1")
+  let rows: [Clip] = (1...5).map { number in
+    var row = Clip()
+    row.id = String(number)
+    row.season = number == 5 ? "2" : "1"
+    row.fields = [
+      .with {
+        $0.key = "still"
+        $0.value = "https://image.tmdb.org/t/p/w500/\(number).jpg"
+      }
+    ]
+    return row
+  }
+  let urls = EpisodeSection.nearbyStills(rows, current: rows[2], client: client)
+  #expect(urls.map(\.lastPathComponent) == ["3.jpg", "2.jpg", "4.jpg", "1.jpg"])
+  #expect(urls.allSatisfy { ArtworkRequest(url: $0, pixels: 640).isTMDBImage })
+  #expect(EpisodeSection.nearbyStills(rows, current: Clip(), client: client).isEmpty)
+}
+
+@Test(.enabled(if: ProcessInfo.processInfo.environment["MYMEDIA_EPISODE_IMAGE_CHECK"] == "1"))
+@MainActor func featuredEpisodeImageReuse() async throws {
+  let env = ProcessInfo.processInfo.environment
+  let client = PlaybackClient(address: try #require(env["MYMEDIA_PROBE_URL"]))
+  let item = try #require(env["MYMEDIA_PROBE_ITEM"])
+  let clip = try #require(try await client.clips([item]).first)
+  let start = ContinuousClock.now
+  await RecentEpisodes.shared.prepareFeatured(clip, client: client)
+  let warm = ContinuousClock.now
+  let rows = RecentEpisodes.shared.read(client, library: clip.libraryID, clip: clip)
+  let urls = EpisodeSection.nearbyStills(rows, current: clip, client: client)
+  try #require(urls.count >= 2)
+  for url in urls.prefix(2) {
+    let request = ArtworkRequest(url: url, pixels: 640)
+    let cached = try #require(ArtworkStore.shared.cached(request))
+    let image = try await ArtworkStore.shared.load(request)
+    #expect(cached === image)
+  }
+  print(
+    "Episode artwork", rows.count, "preparation", start.duration(to: warm),
+    "reuse", warm.duration(to: .now))
+}

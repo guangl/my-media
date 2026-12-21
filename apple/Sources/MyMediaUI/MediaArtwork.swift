@@ -20,8 +20,23 @@ struct ArtworkRequest: Hashable, Sendable {
     return result
   }
 
+  // TMDB uses immutable image paths. Keep local artwork on its existing refresh schedule.
+  var isTMDBImage: Bool {
+    url.scheme == "https" && url.host == "image.tmdb.org" && url.path.hasPrefix("/t/p/")
+  }
+
+  private static let artworkSession: URLSession = {
+    let config = URLSessionConfiguration.default
+    config.urlCache = URLCache(
+      memoryCapacity: 8 << 20, diskCapacity: 128 << 20,
+      directory:
+        URL.cachesDirectory.appending(path: "MyMediaArtwork"))
+    return URLSession(configuration: config)
+  }()
+
   func fetch() async throws -> CGImage {
-    let (data, response) = try await URLSession.shared.data(from: url)
+    let session = isTMDBImage ? Self.artworkSession : URLSession.shared
+    let (data, response) = try await session.data(from: url)
     guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
       throw URLError(.badServerResponse)
     }
@@ -56,7 +71,7 @@ final class ArtworkStore {
 
   func cached(_ request: ArtworkRequest) -> CGImage? {
     guard let entry = cache.object(forKey: request.key),
-      entry.created.duration(to: .now) < .seconds(60)
+      request.isTMDBImage || entry.created.duration(to: .now) < .seconds(60)
     else { return nil }
     return entry.image
   }

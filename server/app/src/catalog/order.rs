@@ -99,7 +99,7 @@ impl<'a> Order<'a> {
           FROM results {history} WHERE $6::text<>''), selected AS (
           SELECT id,ordinal FROM ordered
           WHERE $2='' OR ordinal>(SELECT ordinal FROM ordered WHERE id=nullif($2,'')::uuid)
-          ORDER BY ordinal LIMIT 51)"
+          ORDER BY ordinal LIMIT CASE WHEN $12 THEN 501 ELSE 51 END)"
         );
         // The ordered IDs and projected rows must share the filtered episode set.
         let projection = if field == "episode" {

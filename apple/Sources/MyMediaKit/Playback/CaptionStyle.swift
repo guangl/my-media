@@ -50,17 +50,22 @@ struct PlayingCaption: PreferenceKey {
   }
 }
 
+extension EnvironmentValues {
+  @Entry var captionClearance: CGFloat = 0
+}
+
 struct CaptionLabel: View {
+  @Environment(\.captionClearance) private var clearance
   let text: String
   var preview = false
-  @AppStorage("captionScript") private var script = CaptionScript.original
-  @AppStorage("captionSize") private var size = CaptionAppearance.size
-  @AppStorage("captionInset") private var inset = 12.0
-  @AppStorage("captionColor") private var color = "白色"
-  @AppStorage("captionFont") private var font = "默认"
-  @AppStorage("captionStroke") private var stroke = true
-  @AppStorage("captionShadow") private var shadow = CaptionAppearance.shadow
-  @AppStorage("captionOpacity") private var opacity = CaptionAppearance.backgroundOpacity
+  private let script = CaptionScript.original
+  private let size = CaptionAppearance.size
+  private let inset = 12.0
+  private let color = "白色"
+  private let font = "默认"
+  private let stroke = true
+  private let shadow = CaptionAppearance.shadow
+  private let opacity = CaptionAppearance.backgroundOpacity
 
   var body: some View {
     let label = Text(verbatim: script.convert(text))
@@ -85,7 +90,9 @@ struct CaptionLabel: View {
     .multilineTextAlignment(.center)
     .compositingGroup()
     .shadow(color: .black.opacity(shadow ? 0.9 : 0), radius: shadow ? 2 : 0, y: shadow ? 2 : 0)
-    .padding(4).background(.black.opacity(opacity)).padding(.bottom, preview ? 0 : inset)
+    .padding(4).background(.black.opacity(opacity)).padding(
+      .bottom, preview ? 0 : max(inset, clearance)
+    )
     .allowsHitTesting(false)
   }
 }
@@ -327,12 +334,6 @@ extension PlayerScreen {
         delay: player.subtitleDelay, rate: player.captionRate
       )
       .id(info.session + player.subtitle + "-\(player.captionGeneration)")
-      #if os(iOS)
-        .padding(
-          .bottom,
-          info.plainSubtitle(player.subtitle) && !locked
-            && (visible || player.paused || dragging || keepControls) ? 112 : 0)
-      #endif
     }
   }
 }

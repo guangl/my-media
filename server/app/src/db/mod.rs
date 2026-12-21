@@ -31,6 +31,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/0014_read_revision.sql"),
     include_str!("../../../migrations/0015_catalog_reads.sql"),
     include_str!("../../../migrations/0016_background.sql"),
+    include_str!("../../../migrations/0017_playback_defaults.sql"),
 ];
 pub const CURRENT: i32 = MIGRATIONS.len() as i32;
 pub type Db = Pool<AsyncPgConnection>;
@@ -94,10 +95,14 @@ pub struct Settings {
     pub playback_cache_mode: String,
     #[diesel(sql_type=Integer)]
     pub playback_cache_mib: i32,
+    #[diesel(sql_type=Text)]
+    pub completion_mode: String,
+    #[diesel(sql_type=Text)]
+    pub subtitle_mode: String,
 }
 
 pub async fn settings(c: &mut AsyncPgConnection) -> Result<Settings> {
-    sql_query("SELECT server_name, cache_gib, scan_limit, playback_cache_mode, playback_cache_mib FROM mymedia.settings WHERE singleton")
+    sql_query("SELECT server_name, cache_gib, scan_limit, playback_cache_mode, playback_cache_mib, completion_mode, subtitle_mode FROM mymedia.settings WHERE singleton")
         .get_result(c)
         .await
         .map_err(offline)

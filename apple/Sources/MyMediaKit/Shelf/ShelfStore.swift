@@ -183,6 +183,7 @@ final class ShelfStore {
           reply.following = data.following
           reply.continuing = data.continuing
           reply.nextUp = data.nextUp
+          reply.unwatched = data.unwatched
         }
         data = reply
         storage.set(try reply.serializedData(), forKey: key)

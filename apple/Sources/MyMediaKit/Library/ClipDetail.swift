@@ -1,3 +1,4 @@
+import MyMediaUI
 import SwiftUI
 
 // Keep dismissal out of the view that registers the player destination.
@@ -30,7 +31,11 @@ struct ClipDetail: View {
   @State private var resolvingEpisode: Bool
   @State private var resume = WatchReply()
   @State private var message = ""
-  private var item: Clip { playback.selected ?? clip }
+  @State private var metadata: [String: Clip] = [:]
+  private var item: Clip {
+    let selected = playback.selected ?? clip
+    return metadata[selected.id] ?? (selected.id == clip.id ? clip : selected)
+  }
   private var canResume: Bool {
     resumeID == item.id && (resume.records.first.map { !$0.watched && $0.position > 0 } ?? false)
   }
@@ -134,7 +139,7 @@ struct ClipDetail: View {
     } label: {
       Label("更多", systemImage: "ellipsis").labelStyle(.iconOnly).foregroundStyle(.primary)
     }
-    .menuIndicator(.hidden).tint(.primary).help("更多")
+    .menuIndicator(.hidden).tint(.primary).help("更多").disabled(resolvingEpisode)
   }
 
   private var showsEpisodes: Bool {
@@ -145,7 +150,7 @@ struct ClipDetail: View {
   private var episodeList: some View {
     EpisodePicker(
       client: client, episodes: episodes, current: item, selected: $playback.selected,
-      resume: playback.lastPlayed
+      resume: playback.lastPlayed, loadPage: loadMetadata
     ) { EmptyView() }
   }
 
@@ -198,7 +203,8 @@ extension ClipDetail {
             #else
               EmptyView()
             #endif
-          })
+          }
+        ).disabled(resolvingEpisode)
         VStack(alignment: .leading, spacing: 14) {
           if !store.message.isEmpty { Text(store.message).foregroundStyle(.secondary) }
           if !message.isEmpty { Text(message).foregroundStyle(.secondary) }
@@ -206,7 +212,7 @@ extension ClipDetail {
           #if os(macOS)
             desktopSections
           #else
-            phoneActions
+            phoneActions.disabled(resolvingEpisode)
             DetailSynopsis(text: item.summary).font(.subheadline).id(item.id)
             if !item.summary.isEmpty {
               IntelligencePanel(title: item.display, synopsis: item.summary).id(item.id)
@@ -254,7 +260,10 @@ extension ClipDetail {
         }.padding(.horizontal, Cinema.inset).padding(.bottom, 32)
       }
     }
-    .disabled(resolvingEpisode)
+    .task(id: clip.id, priority: .utility) {
+      guard let url = clip.detailImage(clip.detail("still"), client: client) else { return }
+      await prefetchArtwork([url], pixels: 640)
+    }
     #if os(iOS)
       .onScrollGeometryChange(for: Bool.self) { geometry in
         geometry.contentOffset.y + geometry.contentInsets.top > 200
@@ -331,10 +340,19 @@ extension ClipDetail {
     .task(id: episodeRevision) { await loadEpisodes() }
   }
 
+  private func loadMetadata(_ ids: [String]) async {
+    let pending = ids.filter { metadata[$0] == nil && $0 != clip.id }
+    guard !pending.isEmpty, let details = try? await client.clips(pending), !Task.isCancelled else {
+      return
+    }
+    for detail in details { metadata[detail.id] = detail }
+  }
+
   private func loadEpisodes() async {
     defer { if !Task.isCancelled { resolvingEpisode = false } }
     do {
-      let result = try await EpisodeSection.load(client: client, library: library, clip: clip)
+      let result = try await EpisodeSection.load(
+        client: client, library: library, clip: clip, compact: true)
       try Task.checkCancellation()
       RecentEpisodes.shared.remember(result.rows, client: client, library: library, clip: clip)
       episodes = result.rows
@@ -351,7 +369,7 @@ extension ClipDetail {
       let anchor = item.id
       await ProgressJournal.shared.flush(client)
       let result = try await client.records("resume", item: anchor)
-      if !Task.isCancelled, item.id == anchor {
+      if !Task.isCancelled, !marking, item.id == anchor {
         resumeID = anchor
         resume = result
         if let index = episodes.firstIndex(where: { $0.id == anchor }) {
@@ -363,7 +381,16 @@ extension ClipDetail {
   func mark(_ scope: String, _ watched: Bool) {
     guard !marking else { return }
     let target = item
+    let previous = episodes
+    let previousResume = resume
+    let previousID = resumeID
     marking = true
+    episodes = DetailPlayback.marking(episodes, target: target, scope: scope, watched: watched)
+    let change = ViewingChanges.shared.stage(
+      client.address, target: target, rows: episodes, scope: scope, watched: watched)
+    RecentEpisodes.shared.remember(episodes, client: client, library: library, clip: clip)
+    resumeID = target.id
+    resume.records = [.with { $0.watched = watched }]
     Task {
       defer { marking = false }
       do {
@@ -371,19 +398,18 @@ extension ClipDetail {
           try await client.watch($0)
         }
         message = ""
-        if scope == "item", target.id == item.id {
-          var updated = target
-          updated.progress.watched = watched
-          updated.progress.position = 0
-          playback.selected = updated
-          resumeID = ""
-          if let index = episodes.firstIndex(where: { $0.id == target.id }) {
-            episodes[index].progress = updated.progress
-          }
+        RecentEpisodes.shared.remember(episodes, client: client, library: library, clip: clip)
+        ViewingChanges.shared.finish(client.address, target: target, id: change, success: true)
+      } catch {
+        ViewingChanges.shared.finish(client.address, target: target, id: change, success: false)
+        RecentEpisodes.shared.remember(previous, client: client, library: library, clip: clip)
+        episodes = previous
+        if item.id == target.id {
+          resume = previousResume
+          resumeID = previousID
         }
-        episodeRevision += 1
-        await refresh()
-      } catch { message = "未能更新观看状态" }
+        message = "未能更新观看状态"
+      }
     }
   }
 }

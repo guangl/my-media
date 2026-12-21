@@ -221,6 +221,14 @@ impl SystemService for System {
                 .as_ref()
                 .map(|s| s.playback_cache_mode.clone())
                 .unwrap_or_default(),
+            completion_mode: settings
+                .as_ref()
+                .map(|s| s.completion_mode.clone())
+                .unwrap_or_default(),
+            subtitle_mode: settings
+                .as_ref()
+                .map(|s| s.subtitle_mode.clone())
+                .unwrap_or_default(),
             playback_cache_mib: settings.as_ref().map_or(0, |s| s.playback_cache_mib as u32),
             diagnostics: self.diagnostics.status().await,
             cache_dir: cache::path().display().to_string(),

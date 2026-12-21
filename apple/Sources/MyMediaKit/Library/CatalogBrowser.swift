@@ -81,24 +81,35 @@ struct CatalogBrowser: View {
       }
     }
     #if os(macOS)
+      .frame(maxWidth: .infinity, maxHeight: embedded ? nil : .infinity, alignment: .top)
       .background(Cinema.surface(scheme))
     #else
       .background { if !embedded { Wallpaper() } }
     #endif
+    .onChange(of: ViewingChanges.shared.revision) {
+      summaryQueue = WallSummaryQueue()
+      retry += 1
+    }
     .task(id: showsSets) {
       guard showsSets else { return }
       mergeSets = UserDefaults.standard.object(forKey: mergeKey) as? Bool
       let result = try? await client.movieSets(query.library)
       if !Task.isCancelled { sets = result }
     }
-    .task(id: batch.first) {
+    .task(id: [batch.first ?? "", String(ViewingChanges.shared.revision)]) {
       guard !batch.isEmpty else { return }
       let result = try? await WorkSummary.read(client, library: query.library, ids: batch)
       guard !Task.isCancelled else { return }
-      if let result { summaries.merge(result) { _, latest in latest } }
+      if let result {
+        summaries.merge(result) { _, latest in latest }
+        ViewingChanges.shared.confirm(client.address, items: items, summaries: result)
+      }
       summaryQueue.finish(batch, success: result != nil)
     }
-    .task(id: needsSummaries && !workWall ? pages.items.map(\.id) : []) {
+    .task(
+      id: needsSummaries && !workWall
+        ? pages.items.map(\.id) + [String(ViewingChanges.shared.revision)] : []
+    ) {
       guard !workWall && needsSummaries && !pages.items.isEmpty else {
         return
       }
@@ -114,7 +125,10 @@ struct CatalogBrowser: View {
           let batch = Array(batchIDs[start...].prefix(50))
           let result = try? await WorkSummary.read(client, library: library, ids: batch)
           guard !Task.isCancelled else { return }
-          if let result { summaries.merge(result) { _, latest in latest } }
+          if let result {
+            summaries.merge(result) { _, latest in latest }
+            ViewingChanges.shared.confirm(client.address, items: items, summaries: result)
+          }
         }
       }
     }
@@ -271,8 +285,10 @@ extension CatalogBrowser {
         }.frame(maxHeight: .infinity)
       } else if pages.items.isEmpty {
         ContentUnavailableView(
-          "暂无匹配条目", systemImage: "film.stack",
-          description: Text("请检查扫描结果，或更换搜索词和筛选条件。"))
+          query.search.isEmpty ? "暂无匹配条目" : "没有找到相关内容",
+          systemImage: query.search.isEmpty ? "film.stack" : "magnifyingglass",
+          description: Text(query.search.isEmpty ? "请检查扫描结果或更换筛选条件。" : "换个关键词或搜索范围试试。")
+        ).frame(maxWidth: .infinity, maxHeight: .infinity)
       } else {
         browserResults(wall)
       }

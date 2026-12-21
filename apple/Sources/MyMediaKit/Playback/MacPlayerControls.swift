@@ -63,6 +63,7 @@ import SwiftUI
     let step: Double
     let change: (Double) -> Void
     let commit: () -> Void
+    var showsThumb = true
     @State private var hover = false
     var body: some View {
       GeometryReader { proxy in
@@ -72,8 +73,10 @@ import SwiftUI
           Capsule().fill(.white.opacity(0.28)).frame(width: width, height: hover ? 5 : 4).offset(
             x: 6)
           Capsule().fill(.white).frame(width: played, height: hover ? 5 : 4).offset(x: 6)
-          Circle().fill(.white).frame(width: 12, height: 12).scaleEffect(hover ? 1.18 : 1).offset(
-            x: played)
+          if showsThumb {
+            Circle().fill(.white).frame(width: 12, height: 12).scaleEffect(hover ? 1.18 : 1)
+              .offset(x: played)
+          }
         }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
           .contentShape(Rectangle()).onHover { hover = $0 }
           .gesture(
@@ -118,12 +121,15 @@ import SwiftUI
     @GestureState private var translation = CGSize.zero
     @State private var bar = CGSize.zero
     @Binding var moving: Bool
+    @Binding var clearance: CGFloat
 
     func body(content: Content) -> some View {
       GeometryReader { proxy in
         let placement = ControlBarPlacement(canvas: proxy.size, bar: bar)
         let anchor = CGPoint(x: horizontal, y: vertical)
         let point = placement.position(anchor: anchor, translation: translation)
+        let distance = proxy.size.height - point.y
+        let bottomInset = distance <= bar.height + 100 ? distance + 24 : 0
         let drag = DragGesture(minimumDistance: 3, coordinateSpace: .global)
           .updating($translation) { value, state, _ in state = value.translation }
           .onEnded { value in
@@ -159,6 +165,7 @@ import SwiftUI
           }
           .shadow(color: .black.opacity(0.22), radius: 14, y: 5)
           .offset(x: point.x, y: point.y)
+          .onChange(of: bottomInset, initial: true) { _, inset in clearance = inset }
       }
       .padding(.horizontal, 18).padding(.bottom, 18).padding(.top, 68)
       .onChange(of: translation != .zero) { _, active in moving = active }
@@ -228,7 +235,8 @@ import SwiftUI
           interaction = Date()
         }
         .onDisappear { hoveringControls = false }
-        .modifier(MovablePlayerBar(moving: $repositioning)).foregroundStyle(.white)
+        .modifier(MovablePlayerBar(moving: $repositioning, clearance: $desktopClearance))
+        .foregroundStyle(.white)
     }
 
     private func seekIcon(_ forward: Bool) -> some View {
@@ -279,15 +287,18 @@ import SwiftUI
     }
 
     private var volumeControls: some View {
-      HStack(spacing: 8) {
+      HStack(spacing: 4) {
+        Text(volume.formatted(.percent.precision(.fractionLength(0))))
+          .font(.callout.monospacedDigit()).frame(width: 44)
+        PlayerRail(
+          value: volume, limit: 1, label: "音量", step: 0.05, change: { volume = $0 }, commit: {},
+          showsThumb: false
+        ).frame(width: 92)
         Button(
           volume == 0 ? "恢复音量" : "静音", systemImage: volume == 0 ? "speaker.slash" : "speaker.wave.2"
         ) {
           SessionControls.toggleMute(volume: &volume, previous: &previousVolume)
         }
-        PlayerRail(
-          value: volume, limit: 1, label: "音量", step: 0.05, change: { volume = $0 }, commit: {}
-        ).frame(width: 96)
       }.labelStyle(.iconOnly)
     }
 
@@ -301,11 +312,6 @@ import SwiftUI
             }
           }.help("选集")
         }
-        if info.hasSubtitles {
-          Menu("字幕", systemImage: "captions.bubble") {
-            trackPicker(info, "subtitle", "字幕", "sid").pickerStyle(.inline)
-          }
-        }
         if player.floating != nil {
           Button("画中画", systemImage: "pip") { player.toggleWindow() }.help(
             "画中画")
@@ -316,9 +322,16 @@ import SwiftUI
         ) {
           playbackWindow?.toggleFullScreen(nil)
         }.help(fullscreen ? "退出全屏" : "进入全屏")
-        Button("播放设置", systemImage: "gearshape") {
-          settings = true
-        }.help("播放设置")
+        Menu("播放控制", systemImage: "gearshape") {
+          Menu("播放速度") { speedMenu }
+          Menu("定时退出") {
+            ForEach([15, 30, 45, 60], id: \.self) { minutes in
+              Button("\(minutes) 分钟") { sleep = Date().addingTimeInterval(Double(minutes * 60)) }
+            }
+            if sleep != nil { Button("取消定时") { sleep = nil } }
+          }
+          Button("播放信息") { settings = true }
+        }.help("播放控制")
       }.labelStyle(.iconOnly).menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
     }
 

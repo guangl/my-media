@@ -55,16 +55,19 @@ import SwiftUI
 
 extension PlayerScreen {
   var speedMenu: some View {
-    Menu {
+    Picker(
+      "播放速度",
+      selection: Binding(
+        get: { player.actualSpeed },
+        set: { sessionControls.chooseRate($0, for: player) }
+      )
+    ) {
       ForEach([0.5, 0.75, 1, 1.25, 1.5, 1.75, 2], id: \.self) { rate in
-        Button(rate.formatted() + "×") {
-          sessionControls.chooseRate(rate, for: player)
-        }
+        Text(rate.formatted() + "×").tag(rate)
       }
-    } label: {
-      Text(player.actualSpeed.formatted() + "×").frame(minWidth: 54, minHeight: 44)
-    }
+    }.pickerStyle(.inline)
   }
+
   func transportLabel(_ info: SessionInfo) -> String {
     [playbackMode(info), info.reason, player.pending ? "进度待同步" : ""]
       .filter { !$0.isEmpty }.joined(separator: " · ")
@@ -145,10 +148,16 @@ extension PlayerScreen {
     }
   }
 
+  static func shouldHideControls(idle: TimeInterval, interacting: Bool, paused: Bool) -> Bool {
+    idle > 5 && !interacting && !paused
+  }
+
   private func refreshControls(_ model: PlayerModel) {
     let now = Date()
-    if visible && !keepControls && !dragging && !settings && !model.paused
-      && now.timeIntervalSince(interaction) > 5
+    if visible
+      && Self.shouldHideControls(
+        idle: now.timeIntervalSince(interaction), interacting: keepControls || dragging || settings,
+        paused: model.paused)
     {
       visible = false
     }

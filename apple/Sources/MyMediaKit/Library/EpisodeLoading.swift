@@ -1,3 +1,4 @@
+import MyMediaUI
 import SwiftUI
 
 extension Clip {
@@ -14,11 +15,19 @@ extension Clip {
 }
 
 extension EpisodeSection {
-  static func load(client: PlaybackClient, library: String, clip: Clip) async throws
+  static func load(
+    client: PlaybackClient, library: String, clip: Clip, firstPageOnly: Bool = false,
+    compact: Bool = false
+  )
+    async throws
     -> (rows: [Clip], last: Clip?)
   {
-    try await load(library: library, clip: clip) { request in
-      try await StatusClient.client(client.address).catalog(request: request)
+    try await load(library: library, clip: clip) { original in
+      var request = original
+      request.episodeIndex = compact || firstPageOnly
+      var page = try await StatusClient.client(client.address).catalog(request: request)
+      if firstPageOnly { page.next = "" }
+      return page
     }
   }
 
@@ -60,6 +69,18 @@ extension EpisodeSection {
     return (rows, last)
   }
 
+  static func nearbyStills(_ rows: [Clip], current: Clip, client: PlaybackClient) -> [URL] {
+    guard let index = rows.firstIndex(where: { $0.id == current.id }) else { return [] }
+    return [0, -1, 1, -2, 2].compactMap { offset in
+      let position = index + offset
+      guard rows.indices.contains(position), rows[position].season == current.season else {
+        return nil
+      }
+      let row = rows[position]
+      return row.detailImage(row.detail("still"), client: client)
+    }
+  }
+
   static func destination(after last: Clip, in rows: [Clip]) -> Clip {
     guard last.progress.watched, let numberInSeason = Int(last.episode), numberInSeason < Int.max,
       let index = rows.firstIndex(where: { $0.id == last.id })
@@ -92,6 +113,26 @@ extension EpisodeSection {
     let saved: ContinuousClock.Instant
   }
   private var pages: [Key: Preview] = [:]
+  func prepareFeatured(_ clip: Clip, client: PlaybackClient) async {
+    guard !clip.series.isEmpty, !clip.workKey.isEmpty, !clip.libraryID.isEmpty else { return }
+    do {
+      try await Task.sleep(for: .milliseconds(300))
+      var rows = read(client, library: clip.libraryID, clip: clip)
+      if rows.isEmpty {
+        // A banner should never page through an entire long-running series.
+        let result = try await EpisodeSection.load(
+          client: client, library: clip.libraryID, clip: clip, firstPageOnly: true)
+        try Task.checkCancellation()
+        rows = result.rows
+        if read(client, library: clip.libraryID, clip: clip).isEmpty {
+          remember(rows, client: client, library: clip.libraryID, clip: clip)
+        }
+      }
+      let urls = EpisodeSection.nearbyStills(rows, current: clip, client: client)
+      await prefetchArtwork(Array(urls.prefix(3)), pixels: 640)
+    } catch { return }
+  }
+
   func remember(_ rows: [Clip], client: PlaybackClient, library: String, clip: Clip) {
     guard !clip.workKey.isEmpty, !rows.isEmpty, rows.count <= 250 else { return }
     if pages.count >= 8, let oldest = pages.min(by: { $0.value.saved < $1.value.saved }) {

@@ -46,18 +46,10 @@ struct CatalogSearch: View {
   let libraries: [Mymedia_V1_Library]
   @Binding var library: String
   let search: String
+  var allLibraries = false
   @State private var lists = LibraryLists()
-  @State private var searchFilters = LibraryLists()
-  @State private var globalState = ""
   @State private var editing = false
-  @State private var refresh = UUID()
   private var storageKey: String { LibraryLists.key(client.address, library) }
-  @State var global = true
-  #if os(iOS)
-    @State private var group = "work"
-  #else
-    @State private var group = ""
-  #endif
   #if os(iOS)
     var phoneSearch = true
   #else
@@ -90,9 +82,6 @@ struct CatalogSearch: View {
 
   var body: some View {
     let term = search.trimmingCharacters(in: .whitespacesAndNewlines)
-    let all = global && !term.isEmpty
-    let filter = all ? $globalState : $lists.current.state
-    let filteringSearch = phoneSearch && !term.isEmpty
     let query: CatalogQuery =
       if term.isEmpty {
         if phoneSearch {
@@ -101,77 +90,19 @@ struct CatalogSearch: View {
           CatalogQuery.desktopLibrary(library, kind: selected.kind, rules: lists.current)
         }
       } else {
-        CatalogQuery(
-          library: library, search: term, filter: filteringSearch ? "" : filter.wrappedValue,
-          allLibraries: all, group: group,
-          rules: filteringSearch ? searchFilters.current : (all ? CatalogRules() : lists.current),
-          globalCriteria: filteringSearch && all)
+        CatalogQuery.workSearch(term, library: allLibraries ? nil : library)
       }
-    if !term.isEmpty || phoneSearch {
+    if term.isEmpty && phoneSearch {
       HStack {
-        if !term.isEmpty {
-          Picker("搜索范围", selection: $global) {
-            Text("全部媒体库").tag(true)
-            Text("当前库").tag(false)
-          }
-        }
-        if !all && !term.isEmpty {
-          Picker("媒体库", selection: $library) {
-            ForEach(libraries, id: \.id) { lib in Text(lib.name).tag(lib.id) }
-          }
-        } else if term.isEmpty {
-          librarySelector
-        }
-        Spacer()
-        if filteringSearch {
-          Button(
-            "筛选搜索结果",
-            systemImage: searchFilters.current.values.isEmpty
-              ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill"
-          ) {
-            editing = true
-          }.labelStyle(.iconOnly)
-        } else if !all {
-          #if os(macOS)
-            if lists.current != CatalogRules() {
-              CatalogSelection(rules: $lists.current, sortedByGroup: !query.group.isEmpty) {
-                refresh = UUID()
-              }
-            }
-          #endif
-          Button(
-            "筛选与排序",
-            systemImage: lists.current == CatalogRules()
-              ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill"
-          ) {
-            editing = true
-          }.labelStyle(.iconOnly)
-        }
-        if !phoneSearch {
-          Picker("状态", selection: filter) {
-            Text("全部状态").tag("")
-            if all || ["music", "novel", "comic"].contains(selected.kind) {
-              Text("已索引").tag("indexed")
-            }
-            if all || !["music", "novel", "comic"].contains(selected.kind) {
-              Text("已匹配").tag("ready")
-              Text("待核对").tag("review")
-            }
-            Text("暂不可用").tag("offline")
-            Text("缺失").tag("missing")
-            Text("异常").tag("error")
-          }
-        }
-      }.pickerStyle(.menu).labelsHidden().padding(.horizontal)
-    }
-    if !term.isEmpty {
-      Picker("结果分类", selection: $group) {
-        if !phoneSearch { Text("全部").tag("") }
-        Text("作品").tag("work")
-        Text("演职员").tag("person")
-        Text("角色").tag("character")
-        Text("分集").tag("episode")
-      }.pickerStyle(.segmented).padding(.horizontal)
+        librarySelector
+        Button(
+          "筛选与排序",
+          systemImage: lists.current == CatalogRules()
+            ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill"
+        ) {
+          editing = true
+        }.labelStyle(.iconOnly)
+      }.padding(.horizontal)
     }
     Group {
       CatalogBrowser(
@@ -179,16 +110,16 @@ struct CatalogSearch: View {
         smartList: term.isEmpty && !editing
           && lists.saved.values.contains(lists.current),
         phoneRules: !phoneSearch && term.isEmpty ? $lists.current : nil,
-        editFilters: { editing = true }, phoneSearch: phoneSearch
+        editFilters: { editing = true }, phoneSearch: phoneSearch || !term.isEmpty
       )
-      .id(query).id(refresh)
+      .id(query)
     }
     .onChange(of: storageKey, initial: true) { lists = LibraryLists.read(storageKey) }
     .onChange(of: lists) { lists.write(storageKey) }
     .sheet(
       isPresented: $editing,
       content: {
-        CatalogFilters(lists: filteringSearch ? $searchFilters : $lists, searching: filteringSearch)
+        CatalogFilters(lists: $lists)
       })
   }
 }

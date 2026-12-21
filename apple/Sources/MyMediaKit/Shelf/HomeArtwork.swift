@@ -23,6 +23,9 @@ enum HomeArtwork {
   }
 
   static func height(in windowHeight: CGFloat, expanded: Bool = true) -> CGFloat {
+    if windowHeight > 0 && windowHeight <= 480 {
+      return max(260, windowHeight * 0.76)
+    }
     let normal = max(340, windowHeight * 0.5)
     return expanded ? normal + min(120, normal * 0.13 / 0.55) : normal
   }
@@ -155,5 +158,21 @@ struct CinemaImage: View {
       Thumbnail(client: client, clip: item, width: width, fill: !item.hasPoster)
         .frame(width: size.width, height: size.height).clipped()
     }
+  }
+}
+
+extension Clip {
+  func backdrop(_ client: PlaybackClient) -> URL? {
+    let path = detail("backdrop")
+
+    if path.hasPrefix("https://image.tmdb.org/t/p/w500/") {
+      return URL(string: path.replacingOccurrences(of: "/w500/", with: "/w1280/"))
+    }
+    return detailImage(path, client: client)
+  }
+
+  func availableBackdrop(_ client: PlaybackClient, failed: Set<URL>) -> URL? {
+    [backdrop(client), detailImage(detail("backdrop"), client: client)]
+      .compactMap { $0 }.first { !failed.contains($0) }
   }
 }

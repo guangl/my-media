@@ -213,3 +213,22 @@ import Testing
   #expect(CaptionAppearance.outlineWidth(for: CaptionAppearance.size) > 1)
   #expect(CaptionAppearance.outlineWidth(for: 40) == 2 * CaptionAppearance.outlineWidth(for: 20))
 }
+
+@Test func managedSubtitleIgnoresSavedClientChoices() throws {
+  let name = UUID().uuidString
+  let defaults = try #require(UserDefaults(suiteName: name))
+  defer { defaults.removePersistentDomain(forName: name) }
+  let prefs = TrackPreferences(Clip(), server: "test", defaults: defaults)
+  defaults.set("英语", forKey: "language.sid")
+  var info = SessionInfo()
+  info.tracks = ["subtitle · ass eng", "subtitle · ass chs"]
+  info.sidecars = ["episode.zh-CN.ass"]
+  info.subtitleMode = "zh"
+  info.subtitle = info.sidecarKey(0)
+  #expect(info.subtitle == "external-0-reVgSh4JvO1791D/wcSJIKjdRdSrlGVqnQ3VUANEP+U=")
+  #expect(prefs.apply(to: info, offline: false, native: true).subtitle == info.subtitle)
+  info.subtitle = "2"
+  #expect(prefs.apply(to: info, offline: true, native: false).subtitle == "2")
+  info.subtitleMode = "off"
+  #expect(prefs.apply(to: info, offline: false, native: true).subtitle == "no")
+}

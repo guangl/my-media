@@ -154,7 +154,7 @@ extension PlaylistEditor {
                 PlayerScreen(
                   client: store.client, clip: first,
                   episodes: draft.items.compactMap { lookup[$0] },
-                  mode: "auto", playlistID: draft.id, playMode: "next")
+                  mode: "auto", playlistID: draft.id)
               } label: {
                 Label("顺序播放", systemImage: "play.fill")
               }.buttonStyle(.bordered).disabled(draft != original)

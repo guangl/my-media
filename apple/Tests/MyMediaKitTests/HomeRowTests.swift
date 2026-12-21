@@ -82,6 +82,9 @@ import Testing
 }
 
 @Test func homeArtworkReservesOnlyTheGradientAboveTheNormalImage() {
+  for height: CGFloat in [320, 375, 420, 440] {
+    #expect(HomeArtwork.height(in: height) <= height - 60)
+  }
   #expect(HomeArtwork.height(in: 912, expanded: false) == 456)
   let height = HomeArtwork.height(in: 800)
   let extra = HomeArtwork.extra(height: height)
@@ -152,4 +155,36 @@ import Testing
   list.shift("a", by: 1)
   #expect(list.items == ["b", "c", "a"])
   #expect(list.coverID == "a")
+}
+
+@Test func unwatchedReplacesSmartShelfInPlace() throws {
+  var saved = HomeRow(.legacySmart)
+  saved.enabled = false
+  saved.limit = 1
+  let rows = HomeRow.restore(try JSONEncoder().encode([HomeRow(.next), saved]))
+  #expect(rows[1].id == .unwatched && rows[1].title == "未观看")
+  #expect(!rows[1].enabled && rows.filter { $0.id == .unwatched }.count == 1)
+  let data = ShelfData.with { $0.unwatched = ["a", "b"] }
+  #expect(rows[1].exactEpisode)
+  #expect(rows[1].items(data) == ["a"])
+  #expect(rows[1].items(data, expanded: true) == ["a", "b"])
+}
+
+@Test func searchShowsOnePosterPerWorkAcrossLibraries() {
+  let query = CatalogQuery.workSearch("你好", library: MediaRoute.home.searchLibrary)
+  let request = query.request(after: "next")
+  #expect(request.allLibraries && request.libraryID.isEmpty)
+  #expect(request.query == "你好" && request.searchGroup == "work")
+  #expect(request.filter.isEmpty && request.criteria.isEmpty && request.after == "next")
+  let clips = ["a", "a", "b"].map { key in Clip.with { $0.workKey = key } }
+  #expect(query.wallItems(clips, kind: "movie").map(\.workKey) == ["a", "b"])
+}
+
+@Test func librarySearchKeepsCurrentScopeWhenSwitchingLibraries() {
+  for id in ["anime", "movies"] {
+    let query = CatalogQuery.workSearch("你好", library: MediaRoute.collection(id).searchLibrary)
+    let request = query.request(after: "")
+    #expect(!request.allLibraries && request.libraryID == id)
+    #expect(request.searchGroup == "work")
+  }
 }

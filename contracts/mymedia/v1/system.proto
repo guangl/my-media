@@ -42,6 +42,8 @@ message GetStatusResponse {
   string diagnostics = 14;
   string playback_cache_mode = 15;
   uint32 playback_cache_mib = 16;
+  string completion_mode = 17;
+  string subtitle_mode = 18;
 }
 
 message ConfigureRequest {
@@ -114,6 +116,8 @@ message UpdateSettingsRequest {
   bool clear_cache = 4;
   string playback_cache_mode = 5;
   uint32 playback_cache_mib = 6;
+  string completion_mode = 7;
+  string subtitle_mode = 8;
 }
 message UpdateSettingsResponse {}
 message UpdateLibraryRequest {
@@ -154,6 +158,8 @@ message LibraryChangesResponse {
   repeated string removed = 5;
 }
 message CatalogRequest {
+  // Compact season navigation. Fetch full metadata for visible items by ID.
+  bool episode_index = 15;
   repeated string item_ids = 14;
   bool include_progress = 13;
   // AND-combined catalog conditions, one value per key.
@@ -304,6 +310,8 @@ message PlaybackResponse {
   string subtitle = 13;
   string playback_cache_mode = 19;
   uint32 playback_cache_mib = 20;
+  string completion_mode = 21;
+  string subtitle_mode = 22;
 }
 message Chapter {
   double seconds = 1;
@@ -403,4 +411,5 @@ message ShelfResponse {
   repeated string updated = 6;
   repeated string today = 7;
   repeated string following = 8;
+  repeated string unwatched = 9;
 }

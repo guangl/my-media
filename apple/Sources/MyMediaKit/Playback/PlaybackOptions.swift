@@ -8,58 +8,25 @@ extension PlayerScreen {
   var options: some View {
     VStack(spacing: 0) {
       HStack {
-        Text("播放设置").font(.title2.bold())
+        Text("播放信息").font(.title2.bold())
         Spacer()
         Button("完成") { settings = false }.buttonStyle(.plain)
           .foregroundStyle(.tint).keyboardShortcut(.cancelAction)
       }.padding(20)
       Divider()
       Form {
-        preferences
         if let info = player.info {
           PlaybackDiagnostics(player: player, transport: transportLabel(info))
           mediaOptions(info)
           #if os(macOS)
             Section("音频输出") { CurrentOutput(player: player) }
           #endif
-          CaptionControls(model: player)
-          if player.offline == nil { CaptionJobs(client: client, clip: clip).id(clip.id) }
         }
       }.formStyle(.grouped).scrollContentBackground(.hidden)
     }.mediaPanelTheme()
       #if os(macOS)
         .mediaPanelSize(440, 440)
       #endif
-  }
-
-  private var preferences: some View {
-    Section {
-      HStack {
-        Label("播放速度", systemImage: "speedometer")
-        Spacer()
-        speedMenu.fixedSize()
-      }
-      Picker(selection: $repeatMode) {
-        Text("连续播放").tag("next")
-        Text("播完暂停").tag("stop")
-        Text("本集播完退出").tag("exit")
-        Text("单集循环").tag("one")
-        Text("列表循环").tag("loop")
-        Text("随机播放").tag("shuffle")
-      } label: {
-        Label("片尾操作", systemImage: "play.rectangle.on.rectangle")
-      }
-      HStack {
-        Label("定时退出", systemImage: "timer")
-        Spacer()
-        Menu(sleep?.formatted(date: .omitted, time: .shortened) ?? "关闭") {
-          ForEach([15, 30, 45, 60], id: \.self) { minutes in
-            Button("\(minutes) 分钟") { sleep = Date().addingTimeInterval(Double(minutes * 60)) }
-          }
-          if sleep != nil { Button("取消定时") { sleep = nil } }
-        }.fixedSize()
-      }
-    }
   }
 
   @ViewBuilder private func mediaOptions(_ info: SessionInfo) -> some View {
@@ -80,67 +47,23 @@ extension PlayerScreen {
       }
       if player.switchingAudio { ProgressView("正在切换播放轨道") }
       if !player.trackError.isEmpty { Text(player.trackError).foregroundStyle(.red) }
-      if info.hasSubtitles {
-        trackPicker(info, "subtitle", "字幕", "sid")
-      }
-      DisclosureGroup("声音与字幕同步") { timingControls(info) }
+      DisclosureGroup("音频同步") { timingControls }
     }
   }
-  @ViewBuilder private func timingControls(_ info: SessionInfo) -> some View {
+  @ViewBuilder private var timingControls: some View {
     @Bindable var model = player
     Stepper("音频延迟 \(model.audioDelay) 毫秒", value: $model.audioDelay, in: -5000...5000, step: 50)
     if player.engine == "apple" && player.syncProblem {
       Text(player.switchingAudio ? "正在准备可校时的音轨…" : "当前音轨无法直接校时，偏移尚未应用。").font(.caption)
 
     }
-    if info.hasSubtitles || model.importedCaptions != nil {
-      Stepper(
-        "字幕延迟 \(model.subtitleDelay) 毫秒", value: $model.subtitleDelay, in: -30000...30000, step: 100
-      )
-    }
-    if model.audioDelay != 0 || model.subtitleDelay != 0 {
+    if model.audioDelay != 0 {
       Button("重置本集同步偏移") {
         model.resetTiming()
       }
     }
   }
 
-  private func subtitleTitle(_ row: String, index: Int) -> String {
-    let language = TrackPreferences.language(row) ?? "字幕"
-    return "\(language) · \(index + 1)"
-  }
-
-  func trackPicker(_ info: SessionInfo, _ type: String, _ title: String, _ key: String)
-    -> some View
-  {
-    let rows =
-      info.tracks.filter { $0.hasPrefix(type) }
-      + (key == "aid" ? info.externalAudio : [])
-    return Picker(
-      title,
-      selection: Binding(
-        get: { key == "aid" ? player.audio : player.subtitle },
-        set: { value in
-          sessionControls.tracks[key] = SessionTrack(
-            key, value: value, info: info, offline: player.offline != nil)
-          player.endPreload()
-          player.track(key, value: value)
-        })
-    ) {
-      Text(key == "sid" && player.engine == "apple" ? "默认（关闭）" : "自动").tag("auto")
-      Text("关闭").tag("no")
-      if key == "sid", player.offline == nil {
-        ForEach(info.sidecars.indices, id: \.self) { index in
-          Text("外挂 · " + info.sidecars[index]).tag(info.sidecarKey(index))
-        }
-      }
-      ForEach(rows.indices, id: \.self) { index in
-        Text(subtitleTitle(rows[index], index: index)).tag(String(index + 1))
-          .disabled(
-            key == "sid" && player.engine == "apple" && !SubtitleWindow.supports(rows[index]))
-      }
-    }
-  }
 }
 
 extension PlayerModel {

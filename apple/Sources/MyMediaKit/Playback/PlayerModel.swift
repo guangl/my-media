@@ -33,6 +33,7 @@ final class PlayerModel {
   var temporary = false
   var paused = true
   var buffer = 0.0
+  var hlsBuffer: HLSBuffer?
   var throughput = 0.0
   var mediaBitrate = 0.0
   var latency = 0.0
@@ -42,7 +43,7 @@ final class PlayerModel {
   private(set) var captionGeneration = 0
   var trackPreferences: TrackPreferences?
   var importedCaptions: SubtitleWindow?
-  var captionRate = CaptionSettings.savedRate
+  var captionRate = 1.0
   var subtitleDelay = 0
   var audioDelay = 0 {
     didSet {
@@ -101,8 +102,7 @@ final class PlayerModel {
         store: downloads, client: client, clip: clip, native: engine == "apple")
       {
         offline = local
-        skips.plan = local.copy.offlineSkips(duration: local.session.duration)?.configured(
-          episode: clip.episode)
+        skips.plan = local.copy.offlineSkips(duration: local.session.duration)
         let result = preferences.apply(
           to: local.session, offline: true, native: engine == "apple",
           forcedAudio: Int(local.session.audio).map {
@@ -114,11 +114,13 @@ final class PlayerModel {
       }
       await ProgressJournal.shared.flush(client)
       let result = try await negotiate(clip, mode: mode, preferences: preferences)
+      applyCachePolicy(result, preload: preload)
+      await prepareHLSBuffer(result)
       if Task.isCancelled || finished {
+        stopHLSBuffer()
         await client.close(result.session)
         return
       }
-      applyCachePolicy(result, preload: preload)
       latency = start.duration(to: .now) / .milliseconds(1)
       try begin(result, fromStart: fromStart)
       if reviewAt == nil { fetchSkips(clip, duration: result.duration) }
@@ -142,13 +144,9 @@ extension PlayerModel {
     }
   }
 
-  private func reportFault(_ fault: PlaybackClient.Fault) {
-    guard offline == nil, let session = info?.session, !session.isEmpty else { return }
-    Task { [client] in await client.report(fault, session: session) }
-  }
-
   private func load(_ result: SessionInfo) throws {
-    let url = try offline?.file ?? client.mediaURL(result)
+    if result.session != info?.session || native.isExternalPlaybackActive { stopHLSBuffer() }
+    let url = try offline?.file ?? hlsBuffer?.url ?? client.mediaURL(result)
     lastMotion = ContinuousClock.now
     ready = false
     #if os(iOS)
@@ -165,7 +163,7 @@ extension PlayerModel {
     let item = AVPlayerItem(url: url)
     item.appliesPerFrameHDRDisplayMetadata = true
     item.audioTimePitchAlgorithm = .spectral
-    item.preferredForwardBufferDuration = policy.forwardSeconds
+    item.preferredForwardBufferDuration = nativeBufferSeconds
     native.replaceCurrentItem(with: item)
     if let target = pendingSeek.destination {
       move(to: target)
@@ -182,6 +180,7 @@ extension PlayerModel {
       if !value && !UIApplication.shared.isProtectedDataAvailable { return }
     #endif
     if !value && ended { seek(0) }
+    if value { hlsBuffer?.suspend() }
     paused = value
     lastMotion = ContinuousClock.now
     if value {
@@ -204,6 +203,7 @@ extension PlayerModel {
     guard let info else { return }
     endPreload()
     ended = false
+    hlsBuffer?.suspend()
     current = max(0, min(info.duration, value))
     lastMotion = ContinuousClock.now
     seekNative(info, interactive: interactive)
@@ -239,6 +239,7 @@ extension PlayerModel {
   func close() {
     guard !finished else { return }
     finished = true
+    stopHLSBuffer()
     syncTask?.cancel()
     audioTask?.cancel()
     skipTask?.cancel()
@@ -261,6 +262,11 @@ extension PlayerModel {
     let time = native.currentTime().seconds
     var done = false
     if let item = native.currentItem {
+      if hlsBuffer != nil && (item.status == .failed || native.isExternalPlaybackActive) {
+        stopHLSBuffer()
+        reload()
+        return
+      }
       if item.status == .failed {
         reportFault(.native)
         error = item.error?.localizedDescription ?? "系统播放器无法播放此视频"

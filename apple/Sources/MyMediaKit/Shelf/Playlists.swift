@@ -80,22 +80,12 @@ struct PlaylistView: View {
           {
             HStack(spacing: 12) {
               NavigationLink {
-                player(current, mode: "next")
+                player(current)
               } label: {
-                Label(list.currentID.isEmpty ? "顺序播放" : "继续播放", systemImage: "play.fill")
+                Label(list.currentID.isEmpty ? "播放" : "继续播放", systemImage: "play.fill")
                   .font(.headline).frame(maxWidth: .infinity, minHeight: 48)
                   .foregroundStyle(scheme == .dark ? Color.black : .white)
                   .background(Cinema.tint(scheme), in: Capsule())
-              }
-              NavigationLink {
-                player(clips.filter(\.playable).randomElement() ?? current, mode: "shuffle")
-              } label: {
-                action("随机播放", icon: "shuffle")
-              }
-              NavigationLink {
-                player(current, mode: "loop")
-              } label: {
-                action("循环播放", icon: "repeat")
               }
             }.buttonStyle(.plain)
           }
@@ -110,7 +100,7 @@ struct PlaylistView: View {
           }
           ForEach(clips, id: \.id) { item in
             NavigationLink {
-              player(item, mode: "next")
+              player(item)
             } label: {
               HStack(spacing: 13) {
                 CinemaImage(client: store.client, item: item, width: 320)
@@ -164,15 +154,10 @@ struct PlaylistView: View {
     return { download(list) }
   }
 
-  private func action(_ title: String, icon: String) -> some View {
-    Label(title, systemImage: icon).labelStyle(.iconOnly).font(.headline)
-      .frame(width: 48, height: 48).background(.secondary.opacity(0.14), in: Circle())
-  }
-
-  private func player(_ item: Clip, mode: String) -> some View {
+  private func player(_ item: Clip) -> some View {
     PlayerScreen(
       client: store.client, clip: item, episodes: clips, mode: "auto",
-      playlistID: id, playMode: mode)
+      playlistID: id)
   }
 
   private func download(_ list: Playlist) {

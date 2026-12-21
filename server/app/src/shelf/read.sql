@@ -9,6 +9,22 @@ WITH additions AS MATERIALIZED (
        FROM mymedia.catalog WHERE NOT removed) entries
  WINDOW work AS (PARTITION BY library_id,series,year,single_id)
  ORDER BY library_id,series,year,single_id,added_at DESC,id
+), unseen AS (
+ SELECT DISTINCT ON (work) candidate.id, candidate.latest
+ FROM (
+   SELECT c.id, mymedia.work_key(c.library_id,c.series,c.year,c.id) AS work,
+     max(c.added_at) OVER (PARTITION BY c.library_id,c.series,c.year,CASE WHEN c.series='' THEN c.id END) AS latest,
+     CASE WHEN c.season ~ '^[0-9]{1,6}$' THEN nullif(c.season::int,0) END AS season,
+     CASE WHEN c.episode ~ '^[0-9]{1,6}$' THEN c.episode::int END AS episode
+   FROM mymedia.catalog c JOIN mymedia.library l ON l.id=c.library_id
+   WHERE NOT c.removed AND NOT c.held AND c.problem='' AND c.missing_since IS NULL
+     AND NOT c.root=ANY(l.unavailable) AND l.kind IN ('movie','anime','series')
+     AND NOT EXISTS (
+       SELECT 1 FROM mymedia.resume r
+       WHERE r.watch_key=mymedia.cut_key(c.library_id,c.path,c.manual_cut) AND r.watched
+     )
+ ) candidate
+ ORDER BY work,season NULLS LAST,episode NULLS LAST,id
 ), tracked AS (
  SELECT DISTINCT c.library_id,c.series,c.year FROM mymedia.catalog c
  JOIN (SELECT r.item_id FROM mymedia.resume r JOIN mymedia.catalog v ON v.id=r.item_id
@@ -47,6 +63,7 @@ SELECT jsonb_build_object(
    WHERE NOT c.removed AND NOT r.watched AND r.watch_key=mymedia.cut_key(c.library_id,c.path,c.manual_cut) AND r.position>0 AND (r.dismissed IS NULL OR r.dismissed<r.updated)
    ORDER BY r.updated DESC LIMIT 50),
  'following',ARRAY(SELECT id FROM new_episodes ORDER BY added_at DESC,id LIMIT 50),
+ 'unwatched',ARRAY(SELECT id FROM unseen ORDER BY latest DESC,id LIMIT 50),
  'nextUp',ARRAY(SELECT id FROM following ORDER BY updated DESC LIMIT 50),
  'recent',ARRAY(SELECT newest_episode FROM additions
    WHERE latest BETWEEN now() - interval '168 hours' AND now()

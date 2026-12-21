@@ -143,7 +143,10 @@ struct TrackPreferences {
     result.audio =
       forcedAudio ?? choose("aid", info: result, offline: offline, native: native)
       ?? info.restoredAudio(offline: offline && (native || info.externalAudio.isEmpty))
-    if let subtitle = choose("sid", info: result, offline: offline, native: native) {
+    // A negotiated session already carries the server's selection, including "no".
+    if !info.subtitleMode.isEmpty {
+      result.subtitle = info.subtitleMode == "off" ? "no" : info.subtitle
+    } else if let subtitle = choose("sid", info: result, offline: offline, native: native) {
       result.subtitle = subtitle
     }
     return result

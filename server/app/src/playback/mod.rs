@@ -435,7 +435,7 @@ pub async fn start(pool: &db::Db, r: PlaybackRequest, client: String) -> Result<
         format!(":disc:{}", r.disc_title)
     };
     let row=sql_query("SELECT json_build_object('analyze',c.series<>'' AND c.episode<>'' AND l.kind IN ('anime','series','documentary'),'revision',c.revision,'path',c.path,'fp',c.fingerprint,'file',f.id,'key',mymedia.cut_key(c.library_id,c.path,c.manual_cut),
-        'cacheMode',cfg.playback_cache_mode,'cacheMiB',cfg.playback_cache_mib,'position',CASE WHEN r.watched THEN 0 ELSE r.position END,'speed',r.speed,'audio',r.audio,'subtitle',r.subtitle)::text AS data
+        'cacheMode',cfg.playback_cache_mode,'cacheMiB',cfg.playback_cache_mib,'position',CASE WHEN r.watched THEN 0 ELSE r.position END,'speed',r.speed,'audio',r.audio,'subtitleMode',cfg.subtitle_mode,'completionMode',cfg.completion_mode)::text AS data
         FROM mymedia.catalog c JOIN mymedia.library l ON l.id=c.library_id
         CROSS JOIN mymedia.settings cfg JOIN mymedia.edition e ON e.media_id=c.id JOIN mymedia.media_file f ON f.edition_id=e.id
         LEFT JOIN mymedia.resume r ON r.watch_key=mymedia.cut_key(c.library_id,c.path,c.manual_cut)||$2
@@ -644,7 +644,7 @@ pub async fn start(pool: &db::Db, r: PlaybackRequest, client: String) -> Result<
             "index.m3u8"
         }
     );
-    let names = sidecars
+    let names: Vec<String> = sidecars
         .iter()
         .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
         .collect();
@@ -731,6 +731,9 @@ pub async fn start(pool: &db::Db, r: PlaybackRequest, client: String) -> Result<
         disc_titles,
         disc_title: r.disc_title.clone(),
         external_audio,
+        completion_mode: field("completionMode"),
+        subtitle_mode: field("subtitleMode"),
+        subtitle: subtitles::automatic(&field("subtitleMode"), &names, streams),
         sidecars: names,
         session: id,
         url,
@@ -748,7 +751,6 @@ pub async fn start(pool: &db::Db, r: PlaybackRequest, client: String) -> Result<
         position: number(&v["position"]).min(duration),
         speed: v["speed"].as_f64().unwrap_or(1.),
         audio: (audio + 1).to_string(),
-        subtitle: field("subtitle"),
         fps,
         bitrate: number(&info["format"]["bit_rate"]),
         tracks: streams

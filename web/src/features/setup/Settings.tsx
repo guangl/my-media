@@ -11,6 +11,8 @@ export function Settings({ data, refresh }: { data: GetStatusResponse; refresh: 
 
   const [mode, setMode] = useState(data.playbackCacheMode || "memory");
   const [budget, setBudget] = useState(String(data.playbackCacheMib || 128));
+  const [completionMode, setCompletionMode] = useState(data.completionMode || "next");
+  const [subtitleMode, setSubtitleMode] = useState(data.subtitleMode || "zh");
   const validBudget =
     Number.isInteger(Number(budget)) && Number(budget) >= 16 && Number(budget) <= 2048;
   const { run, busy, feedback } = useAction();
@@ -39,6 +41,34 @@ export function Settings({ data, refresh }: { data: GetStatusResponse; refresh: 
             可重新生成的缓存 · {data.cacheMib.toFixed(1)} MiB
             <p>清空缓存不会删除原视频。缓存目录为 {data.cacheDir}</p>
           </div>
+          {data.completionMode && (
+            <div className="pair">
+              <Select
+                label="片尾操作"
+                value={completionMode}
+                allowDeselect={false}
+                onChange={(value) => value && setCompletionMode(value)}
+                data={[
+                  { value: "next", label: "连续播放" },
+                  { value: "stop", label: "播完暂停" },
+                  { value: "exit", label: "本集播完退出" },
+                  { value: "one", label: "单集循环" },
+                  { value: "loop", label: "列表循环" },
+                  { value: "shuffle", label: "随机播放" },
+                ]}
+              />
+              <Select
+                label="播放字幕"
+                value={subtitleMode}
+                allowDeselect={false}
+                onChange={(value) => value && setSubtitleMode(value)}
+                data={[
+                  { value: "zh", label: "自动选择中文（简体优先）" },
+                  { value: "off", label: "关闭" },
+                ]}
+              />
+            </div>
+          )}
           {data.playbackCacheMode && (
             <>
               <div className="pair">
@@ -78,6 +108,7 @@ export function Settings({ data, refresh }: { data: GetStatusResponse; refresh: 
                     serverName: name,
                     cacheGib: Number(capacity),
                     scanLimit: data.scanLimit,
+                    ...(data.completionMode && { completionMode, subtitleMode }),
                     ...(data.playbackCacheMode && {
                       playbackCacheMode: mode,
                       playbackCacheMib: Number(budget),

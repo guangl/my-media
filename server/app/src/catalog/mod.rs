@@ -154,6 +154,9 @@ pub async fn list(
     let rules = criteria(&r)?;
     let query = r.query.trim();
     let by_ids = !r.item_ids.is_empty();
+    if r.episode_index && (r.exact_series.is_empty() || r.sort != "last_watch_desc") {
+        return Err(invalid("分集索引需要指定剧集和观看顺序"));
+    }
     if by_ids {
         if r.item_ids.len() > 50
             || !r.library_id.is_empty()
@@ -295,13 +298,15 @@ pub async fn list(
         .bind::<Text, _>(crate::search::folded_query(query))
         .bind::<Text, _>(rules)
         .bind::<diesel::sql_types::Bool, _>(r.include_progress)
+        .bind::<diesel::sql_types::Bool, _>(r.episode_index)
         .load::<Item>(&mut c)
         .await
         .map_err(offline)?;
-    let more = rows.len() > 50;
+    let limit = if r.episode_index { 500 } else { 50 };
+    let more = rows.len() > limit;
     let items = rows
         .iter()
-        .take(50)
+        .take(limit)
         .map(|row| serde_json::from_str::<CatalogItem>(&row.data).map_err(offline))
         .collect::<Result<Vec<_>>>()?;
     let next = if more {

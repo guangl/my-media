@@ -204,3 +204,30 @@ private func sampleEpisodes() -> [Clip] {
   second.series = second.title
   #expect(Clip.relatedWorks([first, second, item], excluding: item).map(\.id) == ["b", "a"])
 }
+
+@Test func bulkMarkUpdatesWholeSeasonImmediately() {
+  let rows = sampleEpisodes()
+  let season = DetailPlayback.marking(rows, target: rows[0], scope: "season", watched: true)
+  #expect(season[0].progress.watched && season[0].progress.position == 0)
+  #expect(season[35] == rows[35])
+  let all = DetailPlayback.marking(rows, target: rows[0], scope: "series", watched: true)
+  #expect(all.allSatisfy { $0.progress.watched && $0.progress.position == 0 })
+  let reset = DetailPlayback.marking(all, target: rows[0], scope: "series", watched: false)
+  #expect(!reset.contains { $0.progress.watched })
+}
+
+@Test @MainActor func posterReflectsPendingMarkAndRejectsStaleCompletion() {
+  let changes = ViewingChanges()
+  let rows = sampleEpisodes()
+  let clip = rows[0]
+  let summary = WorkSummary(seasons: 2, episodes: 36, specials: 0, watched: 1, missing: 0, upcoming: nil, fresh: false, versions: 1)
+  let old = changes.stage("nas", target: clip, rows: rows, scope: "series", watched: true)
+  changes.confirm("nas", items: rows, summaries: [clip.id: summary])
+  #expect(changes.summary("nas", rows[35], summary)?.watched == 36)
+  #expect(changes.summary("other", clip, summary)?.watched == 1)
+  let current = changes.stage("nas", target: clip, rows: rows, scope: "series", watched: false)
+  changes.finish("nas", target: clip, id: old, success: false)
+  #expect(changes.summary("nas", clip, summary)?.watched == 0)
+  changes.finish("nas", target: clip, id: current, success: false)
+  #expect(changes.summary("nas", clip, summary)?.watched == 1)
+}

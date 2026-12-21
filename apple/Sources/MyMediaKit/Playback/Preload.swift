@@ -1,3 +1,4 @@
+import AVFoundation
 import Foundation
 
 extension PlayerModel {
@@ -13,6 +14,26 @@ extension PlayerModel {
     cache = valid ? session.playbackCacheMode : "memory"
     limit = valid ? budget : 128
     if preload { limit = min(32, limit) }
+  }
+
+  func prepareHLSBuffer(_ result: SessionInfo) async {
+    guard !finished, !Task.isCancelled, result.playbackCacheMode == "memory",
+      (16...2048).contains(result.playbackCacheMib), result.url.hasSuffix("/index.m3u8"),
+      !native.isExternalPlaybackActive, let origin = try? client.mediaURL(result),
+      let (playlist, _) = try? await URLSession.shared.data(from: origin),
+      let local = try? HLSBuffer(
+        origin: origin, capacity: min(512, Int(result.playbackCacheMib)) * 1_048_576 * 8 / 10,
+        playlist: playlist)
+    else { return }
+    do {
+      try await local.start()
+      hlsBuffer = local
+    } catch { local.stop() }
+  }
+
+  func stopHLSBuffer() {
+    hlsBuffer?.stop()
+    hlsBuffer = nil
   }
 
   func endPreload() {

@@ -92,7 +92,7 @@ public struct ShelfHome: View {
             refresh += 1
           }
         }
-        .task(id: [String(refresh), String(phase == .active)]) {
+        .task(id: [String(refresh), String(phase == .active), String(ViewingChanges.shared.revision)]) {
           while phase == .active && !Task.isCancelled {
             await reload()
             do {
@@ -246,10 +246,6 @@ extension ShelfHome {
     case .libraryCards: return showsLibrary
     case .pinned: return !store.data.playlists.isEmpty
     case .favorites: return !store.data.visibleFavorites.isEmpty
-    case .smart:
-      return libraries.contains {
-        !LibraryLists.read(LibraryLists.key(client.address, $0.id)).saved.isEmpty
-      }
     default: return !visibleItems(row).isEmpty
     }
   }
@@ -276,20 +272,6 @@ extension ShelfHome {
       #else
         favorites(row)
       #endif
-    case .smart:
-      ForEach(libraries, id: \.id) { lib in
-        let lists = LibraryLists.read(LibraryLists.key(client.address, lib.id))
-        ForEach(lists.saved.keys.sorted().prefix(row.limit), id: \.self) { name in
-          if let rules = lists.saved[name] {
-            NavigationLink(lib.name + " · " + name) {
-              CatalogBrowser(
-                client: client, kind: lib.kind,
-                query: CatalogQuery.desktopLibrary(lib.id, kind: lib.kind, rules: rules),
-                smartList: true)
-            }
-          }
-        }
-      }
     default:
       let items = visibleItems(row)
       if !items.isEmpty {

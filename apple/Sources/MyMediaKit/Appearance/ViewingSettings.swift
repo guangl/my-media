@@ -9,7 +9,6 @@ enum ViewingPage: String, CaseIterable, Identifiable {
   case theme = "外观与主题"
   case home = "首页与媒体库"
   case playback = "播放"
-  case tracks = "字幕与音频"
   case devices = "设备与连接"
   case controls = "操作与快捷键"
   var id: Self { self }
@@ -22,7 +21,6 @@ enum ViewingPage: String, CaseIterable, Identifiable {
     case .theme: "paintpalette"
     case .home: "square.grid.2x2"
     case .playback: "play.circle"
-    case .tracks: "captions.bubble"
     case .devices: "server.rack"
     case .controls: "keyboard"
     }
@@ -81,7 +79,6 @@ struct ViewingSettings: View {
   @AppStorage("completePercent") private var percent = 90
   @AppStorage("resumeBack") private var back = 0
   @AppStorage("removeWatchedDownloads") private var automaticRemoval = false
-  @AppStorage("autoNext") private var autoNext = true
   @AppStorage("defaultRate") private var rate = 1.0
   @AppStorage("holdRate") private var hold = 2.0
   @AppStorage("rewindSeconds") private var rewind: Int?
@@ -94,7 +91,6 @@ struct ViewingSettings: View {
   @AppStorage("startFullscreen") private var fullscreen = false
   @AppStorage("matchCinemaDisplay") private var matchCinemaDisplay = false
 
-  @AppStorage("language.sid") private var language = "自动"
   private var key: String { "MyMedia.home." + client.address }
 
   var body: some View {
@@ -132,7 +128,7 @@ struct ViewingSettings: View {
             Text("没有匹配的设置分类").foregroundStyle(.secondary).padding(8)
           }
           group("界面", [.theme, .home])
-          group("观看", [.playback, .tracks])
+          group("观看", [.playback])
           group("设备", [.devices, .controls])
         }.padding(10)
       }.frame(width: 200)
@@ -177,7 +173,6 @@ struct ViewingSettings: View {
                 Form {
                   switch page {
                   case .playback: playback
-                  case .tracks: tracks
                   case .controls: controls
                   case .home:
                     homeButton
@@ -207,12 +202,7 @@ struct ViewingSettings: View {
           NavigationLink {
             Form { playback }.navigationTitle("播放")
           } label: {
-            row("播放", "play.circle", rate.formatted() + "× · " + (autoNext ? "自动连播" : "播完停止"))
-          }
-          NavigationLink {
-            Form { tracks }.navigationTitle("字幕与音频")
-          } label: {
-            row("字幕与音频", "captions.bubble", language)
+            row("播放", "play.circle", rate.formatted() + "×")
           }
         }
         Section("浏览") {
@@ -306,19 +296,8 @@ extension ViewingSettings {
         Toggle("隐藏片名", isOn: $hideTitles).disabled(!live)
       }
     #endif
-    #if os(iOS)
-      Section {
-        SkipModePicker(title: "片头", key: "op")
-        SkipModePicker(title: "片尾", key: "ed")
-      } header: {
-        Text("跳过片段")
-      } footer: {
-        Text("从下次播放生效。仅自动跳过服务器确认安全的片段，其余可手动跳过。")
-      }
-    #endif
     Section("观看进度") {
       SettingAmount("续播回退", $back, 0...120, "秒", [0, 5, 10, 15, 30])
-      Toggle("自动播放下一集", isOn: $autoNext)
       SettingAmount("标记为已看", $percent, 50...100, "%", [75, 80, 90, 95, 100])
     }
     Section {
@@ -343,14 +322,6 @@ extension ViewingSettings {
         Toggle("全屏时匹配影片刷新率", isOn: $matchCinemaDisplay).help("仅切换同分辨率的兼容刷新率，退出后还原。切换时屏幕可能短暂变黑。")
       #endif
     }
-  }
-
-  @ViewBuilder private var tracks: some View {
-    LanguageOptions()
-    #if os(macOS)
-      Text("音频输出由系统管理。")
-    #endif
-    CaptionSettings()
   }
 
   @ViewBuilder private var controls: some View {

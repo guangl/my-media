@@ -31,10 +31,14 @@ final class OfflinePlayback {
       let ext = URL(fileURLWithPath: name).pathExtension.lowercased()
       return "subtitle · " + (["idx", "sup", "mks"].contains(ext) ? ext : "text") + " " + name
     }
-    info.subtitle =
-      info.sidecars.isEmpty
-      ? "auto"
-      : String(info.tracks.filter { $0.hasPrefix("subtitle") }.count - info.sidecars.count + 1)
+    let embedded = info.tracks.filter { $0.hasPrefix("subtitle") }.count - info.sidecars.count
+    if let index = info.onlineIndex(info.subtitle) {
+      info.subtitle = String(embedded + index + 1)
+    } else if info.subtitleMode.isEmpty {
+      info.subtitle = info.sidecars.isEmpty ? "auto" : String(embedded + 1)
+    } else if native || info.subtitleMode == "off" {
+      info.subtitle = "no"
+    }
     session = info
     store.playing[row.key, default: 0] += 1
   }

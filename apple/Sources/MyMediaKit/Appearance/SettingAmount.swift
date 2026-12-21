@@ -63,23 +63,3 @@ struct SettingAmount: View {
     }
   }
 }
-
-#if os(iOS)
-  struct SkipModePicker: View {
-    let title: String
-    @AppStorage private var mode: String
-    init(title: String, key: String) {
-      self.title = title
-      _mode = AppStorage(wrappedValue: "server", "skipMode." + key)
-    }
-    var body: some View {
-      Picker(title, selection: $mode) {
-        Text("跟随媒体库").tag("server")
-        Text("关闭").tag("off")
-        Text("手动跳过").tag("manual")
-        Text("自动跳过").tag("auto")
-        Text("首集保留").tag("first")
-      }
-    }
-  }
-#endif

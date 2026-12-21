@@ -9,6 +9,19 @@ import Testing
   import SwiftUI
 #endif
 
+@Test func forwardBufferTargetsFiveMinutesWithinServerBudget() {
+  var policy = BufferPolicy(limitMiB: 384, speed: 1, bitrate: 7_822_270, throughput: 0)
+  #expect(policy.forwardSeconds == 300)
+  policy.throughput = 6_000_000
+  #expect(policy.forwardSeconds == 300)
+  policy.speed = 0.5
+  #expect(policy.forwardSeconds == 150)
+  policy.speed = 2
+  #expect(policy.forwardSeconds == Double(307 * 8_388_608) / policy.bitrate)
+  policy.bitrate = 0
+  #expect(policy.forwardSeconds == 36)
+}
+
 @Test func adaptiveBuffer() {
   var policy = BufferPolicy(limitMiB: 32, speed: 2, bitrate: 40_000_000, throughput: 12_000_000)
   #expect(policy.forwardSeconds < 6)

@@ -54,6 +54,7 @@ struct HomeCards: View {
     }
     ForEach(items, id: \.id) { clip in
       let resume = row.id == .continuing
+      let summary = ViewingChanges.shared.summary(store.client.address, clip, summaries[clip.id])
       NavigationLink {
         if row.startsPlayback(clip) {
           DirectPlayback(client: store.client, clip: clip)
@@ -67,9 +68,9 @@ struct HomeCards: View {
           item: clip, client: store.client, resume: resume,
           arrival: library == nil && row.id == .recent,
           libraryWork: library != nil,
-          summary: summaries[clip.id],
+          summary: summary,
           status: library == nil
-            ? nil : LibraryViewingStatus.status(for: clip, summary: summaries[clip.id]),
+            ? nil : ViewingChanges.shared.status(store.client.address, clip, summary),
           saved: store.data.favorites.contains { $0.kind == "work" && $0.itemID == clip.id }
         )
         .frame(
