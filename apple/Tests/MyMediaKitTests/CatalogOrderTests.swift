@@ -94,7 +94,7 @@ import Testing
 #endif
 
 @Test func phoneCatalogUsesSelectedOrderAndPreservesFilters() {
-  for order in ["", "added_desc", "random", "last_watch_asc", "pinyin_desc"] {
+  for order in ["", "added_desc", "random", "last_watch_asc", "pinyin_asc", "pinyin_desc"] {
     let saved = CatalogRules(values: ["watch": "new"], order: order, state: "ready")
     for kind in ["anime", "series", "movie"] {
       let query = CatalogQuery.libraryWall("library", kind: kind, rules: saved)
@@ -102,8 +102,12 @@ import Testing
       let sort = order.isEmpty ? "added_desc" : order
       #expect(request.searchGroup == (kind != "movie" && sort == "added_desc" ? "work" : ""))
       #expect(request.sort == sort && request.after == "cursor")
+      #expect(query.orderPostersByTitle == (order.isEmpty || order == "pinyin_asc"))
       if kind != "movie" {
-        #expect(query == CatalogQuery.desktopLibrary("library", kind: kind, rules: saved))
+        #expect(
+          request
+            == CatalogQuery.desktopLibrary("library", kind: kind, rules: saved).request(
+              after: "cursor"))
       }
       #expect(request.filter == "ready")
       #expect(query.rules["watch"] == "new")
@@ -140,7 +144,10 @@ import Testing
 
 @Test func desktopAndPhoneShareWorkWallAndKeepEpisodeSearch() {
   let query = CatalogQuery.desktopLibrary("anime", kind: "anime", rules: CatalogRules())
-  #expect(query == CatalogQuery.libraryWall("anime", kind: "anime", rules: CatalogRules()))
+  let wall = CatalogQuery.libraryWall("anime", kind: "anime", rules: CatalogRules())
+  #expect(query.request(after: "") == wall.request(after: ""))
+  #expect(wall.orderPostersByTitle)
+  #expect(CatalogQuery.workSearch("海", library: nil).orderPostersByTitle)
   var first = Clip()
   first.id = "1"
   first.workKey = "series"

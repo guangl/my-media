@@ -2,7 +2,7 @@ import MyMediaUI
 import SwiftUI
 
 extension CatalogBrowser {
-  @ViewBuilder private var profileResults: some View {
+  @ViewBuilder var profileResults: some View {
 
     let profiles = Favorite.matches(query.search, group: query.group, clips: pages.items)
     if !profiles.isEmpty {

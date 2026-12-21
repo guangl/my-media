@@ -1,5 +1,63 @@
 import SwiftUI
 
+#if os(iOS)
+  import AVFoundation
+  import MediaPlayer
+  import UIKit
+
+  @MainActor private final class PhoneLevels {
+    lazy var view = MPVolumeView()
+    private var screen: UIScreen? { view.window?.windowScene?.screen }
+    private var previousBrightness: (screen: UIScreen, value: CGFloat)?
+
+    var brightness: Double { Double(screen?.brightness ?? 0.5) }
+    var volume: Double { Double(AVAudioSession.sharedInstance().outputVolume) }
+
+    func setBrightness(_ value: Double) {
+      guard let screen else { return }
+      if previousBrightness == nil { previousBrightness = (screen, screen.brightness) }
+      screen.brightness = value
+    }
+
+    func restoreBrightness() {
+      if let previousBrightness { previousBrightness.screen.brightness = previousBrightness.value }
+      previousBrightness = nil
+    }
+
+    func setVolume(_ value: Double) {
+      guard let slider = view.subviews.compactMap({ $0 as? UISlider }).first else { return }
+      slider.setValue(Float(value), animated: false)
+      slider.sendActions(for: .touchUpInside)
+    }
+  }
+
+  private struct VolumeHost: UIViewRepresentable {
+    let levels: PhoneLevels
+    func makeUIView(context: Context) -> MPVolumeView { levels.view }
+    func updateUIView(_ view: MPVolumeView, context: Context) {}
+  }
+#endif
+
+struct PlaybackIndicator: View {
+  let symbol: String
+  let text: String
+  var progress: Double?
+
+  var body: some View {
+    HStack(spacing: 7) {
+      Image(systemName: symbol).font(.system(size: 12, weight: .bold))
+      if let progress {
+        ProgressView(value: progress).progressViewStyle(.linear).tint(.white).frame(width: 82)
+      }
+      Text(text).font(.system(size: 14, weight: .semibold, design: .rounded)).monospacedDigit()
+    }
+    .foregroundStyle(.white).padding(.horizontal, 12).frame(height: 32)
+    .background(.black.opacity(0.55), in: Capsule())
+    .overlay { Capsule().strokeBorder(.white.opacity(0.16)) }
+    .allowsHitTesting(false)
+  }
+}
+
 struct PlaybackGestures: ViewModifier {
   let model: PlayerModel
   let locked: Bool
@@ -9,15 +67,41 @@ struct PlaybackGestures: ViewModifier {
   @Binding var dimming: Double
   @Binding var visible: Bool
   @Binding var interaction: Date
+  @GestureState private var touching = false
   @GestureState private var holding = false
   @State private var adjustment = PlaybackDrag()
 
+  #if os(iOS)
+    @State private var levels = PhoneLevels()
+  #endif
+
   func body(content: Content) -> some View {
-    content.overlay { Color.black.opacity(dimming).allowsHitTesting(false) }
-      .overlay {
-        if let destination = adjustment.destination {
-          Text(clockText(destination)).padding().background(.regularMaterial, in: .capsule)
+    content
+      #if os(iOS)
+        .background {
+          VolumeHost(levels: levels).frame(width: 120, height: 32)
+          .allowsHitTesting(false).accessibilityHidden(true)
         }
+        .onDisappear { levels.restoreBrightness() }
+        .sensoryFeedback(.impact(weight: .medium), trigger: model.temporary) { _, active in active }
+      #else
+        .overlay { Color.black.opacity(dimming).allowsHitTesting(false) }
+      #endif
+      .overlay(alignment: .top) {
+        Group {
+          if let destination = adjustment.destination, let info = model.info {
+            PlaybackIndicator(
+              symbol: destination < model.current ? "backward.fill" : "forward.fill",
+              text: PlayerScreen.playbackTime(destination) + " / "
+                + PlayerScreen.playbackTime(info.duration))
+          } else if let left = adjustment.adjustingBrightness {
+            let level = left ? 1 - dimming : volume
+            PlaybackIndicator(
+              symbol: left
+                ? "sun.max.fill" : (level == 0 ? "speaker.slash.fill" : "speaker.wave.2.fill"),
+              text: level.formatted(.percent.precision(.fractionLength(0))), progress: level)
+          }
+        }.padding(.top, visible || model.paused ? 78 : 20)
       }
       .onGeometryChange(for: CGSize.self) {
         $0.size
@@ -29,6 +113,10 @@ struct PlaybackGestures: ViewModifier {
       }
       .onTapGesture(perform: toggleVisibility)
       .simultaneousGesture(drag)
+      .onChange(of: touching) { _, active in
+        // Cancelled gestures skip onEnded. Discard the preview without seeking.
+        if !active && adjustment.active { adjustment = PlaybackDrag() }
+      }
       .task(id: holding && !locked) {
         await updateHold(holding)
       }
@@ -72,7 +160,7 @@ struct PlaybackGestures: ViewModifier {
       return
     }
     do { try await Task.sleep(for: .milliseconds(320)) } catch { return }
-    if !model.paused {
+    if !model.paused && !adjustment.active && !Task.isCancelled {
       visible = false
       model.setRate(2, boost: true)
     }
@@ -95,27 +183,38 @@ struct PlaybackGestures: ViewModifier {
     @State private var hovering = false
   #endif
   @State private var size = CGSize.zero
+  private var maximumDimming: Double {
+    #if os(iOS)
+      1
+    #else
+      0.85
+    #endif
+  }
+
   private var drag: some Gesture {
     DragGesture(minimumDistance: 0)
+      .updating($touching) { _, state, _ in state = true }
       .updating($holding) { value, state, _ in
         state = abs(value.translation.width) + abs(value.translation.height) < 12
       }
       .onChanged { value in
         guard !locked, let info = model.info else { return }
         #if os(iOS)
-          if value.startLocation.x >= size.width / 2,
-            abs(value.translation.height) >= 12,
-            abs(value.translation.height) > abs(value.translation.width),
-            adjustment.destination == nil
-          {
-            visible = true
-            interaction = Date()
-            return
+          if !adjustment.active {
+            volume = levels.volume
+            dimming = 1 - levels.brightness
           }
         #endif
         adjustment.update(
           .init(translation: value.translation, startX: value.startLocation.x, size: size),
-          current: model.current, duration: info.duration, volume: &volume, dimming: &dimming)
+          current: model.current, duration: info.duration, volume: &volume, dimming: &dimming,
+          maximumDimming: maximumDimming)
+        #if os(iOS)
+          if adjustment.active { visible = false }
+          if let left = adjustment.adjustingBrightness {
+            if left { levels.setBrightness(1 - dimming) } else { levels.setVolume(volume) }
+          }
+        #endif
       }
       .onEnded { _ in
         if let destination = adjustment.destination, !locked { model.seek(destination) }
@@ -125,6 +224,8 @@ struct PlaybackGestures: ViewModifier {
 }
 
 struct PlaybackDrag {
+  private(set) var adjustingBrightness: Bool?
+  var active: Bool { destination != nil || adjustingBrightness != nil }
   private var original: Double?
   private var startTime: Double?
   private(set) var destination: Double?
@@ -137,21 +238,22 @@ struct PlaybackDrag {
 
   mutating func update(
     _ input: Input, current: Double, duration: Double,
-    volume: inout Double, dimming: inout Double
+    volume: inout Double, dimming: inout Double, maximumDimming: Double = 0.85
   ) {
     let delta = input.translation
     let size = input.size
-    guard abs(delta.width) + abs(delta.height) >= 12 else { return }
+    guard active || abs(delta.width) + abs(delta.height) >= 12 else { return }
     if original == nil && (destination != nil || abs(delta.width) > abs(delta.height)) {
       if startTime == nil { startTime = current }
       let offset = delta.width / max(1, size.width) * min(180, duration)
       destination = max(0, min(duration, (startTime ?? current) + offset))
     } else if destination == nil {
-      let left = input.startX < size.width / 2
+      let left = adjustingBrightness ?? (input.startX < size.width / 2)
+      adjustingBrightness = left
       if original == nil { original = left ? dimming : volume }
       let amount = delta.height / max(1, size.height)
       if left {
-        dimming = max(0, min(0.85, (original ?? 0) + amount))
+        dimming = max(0, min(maximumDimming, (original ?? 0) + amount))
       } else {
         volume = max(0, min(1, (original ?? 1) - amount))
       }

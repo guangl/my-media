@@ -83,6 +83,8 @@ struct ShelfPosterGrid: View {
   @State private var index = PosterIndex([])
   @State private var position = ScrollPosition(idType: String.self)
 
+  private var sortedByTitle: Bool { byTitle || query?.orderPostersByTitle == true }
+
   private var showsIndex: Bool {
     row.id != .continuing && index.keys.count > 1
   }
@@ -90,7 +92,7 @@ struct ShelfPosterGrid: View {
   private func jump(to key: String) {
     guard let id = index.first[key] else { return }
     restored = true
-    byTitle = true
+    if !sortedByTitle { byTitle = true }
     position.scrollTo(id: id, anchor: .top)
   }
 
@@ -101,7 +103,7 @@ struct ShelfPosterGrid: View {
   }
 
   private var ordered: [Clip] {
-    guard byTitle, index.ids.count == items.count else { return items }
+    guard sortedByTitle, index.ids.count == items.count else { return items }
     let clips = Dictionary(items.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
     let sorted = index.ids.compactMap { clips[$0] }
     return sorted.count == items.count ? sorted : items
@@ -131,10 +133,14 @@ struct ShelfPosterGrid: View {
         ContentUnavailableView("暂无可用内容", systemImage: "film.stack")
       }
     }
+    .scrollDismissesKeyboard(.immediately)
     .scrollPosition($position)
-    .onChange(of: [refreshed, showsIndex, byTitle], initial: true) {
+    .onChange(
+      of: [refreshed, showsIndex, byTitle, loading, index.ids.count == items.count], initial: true
+    ) {
       guard refreshed, !restored, let query, let saved = locations?.read(query) else { return }
-      if saved.byTitle && !byTitle && showsIndex {
+      if sortedByTitle && (loading || index.ids.count != items.count) { return }
+      if saved.byTitle && !sortedByTitle && showsIndex {
         byTitle = true
         return
       }

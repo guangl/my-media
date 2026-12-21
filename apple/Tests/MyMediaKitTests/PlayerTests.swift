@@ -81,6 +81,55 @@
     #expect(volume == 0)
   }
 
+  @Test func verticalSwipesStayOnTheirStartingSideAndReturnToBaseline() {
+    var drag = PlaybackDrag()
+    var volume = 0.75
+    var dimming = 0.5
+    func swipe(_ x: CGFloat, _ y: CGFloat, from start: CGFloat) {
+      drag.update(
+        .init(
+          translation: CGSize(width: x, height: y), startX: start,
+          size: CGSize(width: 200, height: 100)),
+        current: 30, duration: 240, volume: &volume, dimming: &dimming, maximumDimming: 1)
+    }
+    swipe(0, -25, from: 30)
+    #expect(drag.adjustingBrightness == true && dimming == 0.25 && volume == 0.75)
+    swipe(150, 80, from: 30)
+    #expect(dimming == 1 && drag.destination == nil)
+    swipe(0, 0, from: 30)
+    #expect(dimming == 0.5)
+    drag = PlaybackDrag()
+    swipe(0, 25, from: 175)
+    #expect(drag.adjustingBrightness == false && volume == 0.5 && dimming == 0.5)
+    swipe(-160, -25, from: 175)
+    #expect(volume == 1 && drag.destination == nil)
+  }
+
+  @Test @MainActor func playbackIndicatorsRenderAtCompactSize() async throws {
+    try await render(
+      VStack(spacing: 16) {
+        PlaybackIndicator(symbol: "forward.fill", text: "06:04 / 23:40")
+        PlaybackSpeedIndicator()
+        PlaybackIndicator(symbol: "sun.max.fill", text: "65%", progress: 0.65)
+        PlaybackIndicator(symbol: "speaker.wave.2.fill", text: "30%", progress: 0.3)
+      }.padding(32).background(Color.gray),
+      snapshot: ProcessInfo.processInfo.environment["MYMEDIA_INDICATOR_SNAPSHOT"])
+  }
+
+  @Test @MainActor func speedIndicatorMatchesCompactReference() throws {
+    let renderer = ImageRenderer(
+      content: PlaybackSpeedIndicator(animated: false)
+        .frame(width: 156, height: 63).background(Color(white: 0.55)))
+    renderer.scale = 2
+    let bitmap = NSBitmapImageRep(cgImage: try #require(renderer.cgImage))
+    #expect(try #require(bitmap.colorAt(x: 30, y: 32)).brightnessComponent < 0.3)
+    #expect(try #require(bitmap.colorAt(x: 30, y: 24)).brightnessComponent > 0.5)
+    if let path = ProcessInfo.processInfo.environment["MYMEDIA_SPEED_SNAPSHOT"] {
+      let data = try #require(bitmap.representation(using: .png, properties: [:]))
+      try data.write(to: URL(fileURLWithPath: path))
+    }
+  }
+
   @Test func displayAndTime() {
     #expect(clockText(.infinity) == "0:00:00")
     #expect(clockText(-2) == "0:00:00")

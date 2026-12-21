@@ -20,6 +20,25 @@ struct PhoneHeaderLayout {
   }
 }
 
+struct PhoneTimelineTrack: View {
+  let progress: CGFloat
+  let dragging: Bool
+
+  var body: some View {
+    Rectangle().fill(.white.opacity(0.42))
+      .overlay(alignment: .leading) {
+        Rectangle().fill(.white).frame(width: progress)
+      }
+      .frame(height: dragging ? 9 : 6)
+      .clipShape(Capsule())
+      .overlay(alignment: .leading) {
+        if dragging {
+          Circle().fill(.white).frame(width: 15, height: 15).offset(x: progress - 7.5)
+        }
+      }
+  }
+}
+
 extension PlayerScreen {
   var showsPhoneControls: Bool {
     locked || visible || player.paused || dragging || keepControls || player.info == nil
@@ -173,13 +192,8 @@ extension PlayerScreen {
       GeometryReader { proxy in
         let width = proxy.size.width
         let progress = width * (position / duration)
-        ZStack(alignment: .leading) {
-          Capsule().fill(.white.opacity(0.42)).frame(height: dragging ? 9 : 6)
-          Capsule().fill(.white).frame(width: progress, height: dragging ? 9 : 6)
-          if dragging {
-            Circle().fill(.white).frame(width: 15, height: 15).offset(x: progress - 7.5)
-          }
-        }.frame(height: 44).contentShape(Rectangle())
+        PhoneTimelineTrack(progress: progress, dragging: dragging)
+          .frame(height: 44).contentShape(Rectangle())
           .gesture(
             DragGesture(minimumDistance: 0)
               .onChanged { value in

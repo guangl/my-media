@@ -64,6 +64,13 @@
         expanded: expanded, phoneSearch: true, pages: pages, loading: false)
       try await render(NavigationStack { browser })
     }
+    let search = CatalogBrowser(
+      client: client, kind: "series", query: .workSearch("海", library: nil),
+      sectionName: "搜索", expanded: true, phoneSearch: true, pages: pages, loading: false)
+    let library = CatalogBrowser(client: client, kind: "series", query: query, expanded: true)
+    #expect(library.usesPosterGrid && search.usesPosterGrid)
+    #expect(library.query.orderPostersByTitle && search.query.orderPostersByTitle)
+    try await render(NavigationStack { search })
     let keys = PosterIndex(clips).keys
     #expect(keys.count == 3)
     for selection in [0, 1, 2] {

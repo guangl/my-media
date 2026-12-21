@@ -130,8 +130,40 @@ extension PlayerScreen {
       )
       .padding(12).background(.black.opacity(0.7), in: Capsule()).foregroundStyle(.white)
     } else if player.temporary {
-      Text("临时 " + player.actualSpeed.formatted() + "×")
-        .padding(12).background(.black.opacity(0.7), in: Capsule()).foregroundStyle(.white)
+      PlaybackSpeedIndicator()
     }
+  }
+}
+
+struct PlaybackSpeedIndicator: View {
+  var animated = true
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+  var body: some View {
+    HStack(spacing: 8) {
+      if reduceMotion || !animated {
+        arrows(0)
+      } else {
+        PhaseAnimator([0, 1, 2]) { phase in
+          arrows(phase)
+        } animation: { _ in
+          .easeInOut(duration: 0.32)
+        }
+      }
+      Text("倍速播放中").font(.system(size: 12)).fixedSize()
+    }
+    .foregroundStyle(.white)
+    .padding(.horizontal, 16).frame(height: 34)
+    .background(Color(white: 0.12).opacity(0.88), in: .rect(cornerRadius: 4))
+    .allowsHitTesting(false)
+  }
+
+  private func arrows(_ phase: Int) -> some View {
+    HStack(spacing: 1.5) {
+      ForEach(0..<3) { index in
+        Image(systemName: "play.fill").resizable().frame(width: 9, height: 10)
+          .opacity([0.62, 0.38, 0.24][(index - phase + 3) % 3])
+      }
+    }.accessibilityHidden(true)
   }
 }

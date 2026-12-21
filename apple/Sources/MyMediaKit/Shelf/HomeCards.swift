@@ -56,11 +56,14 @@ struct HomeCards: View {
       let resume = row.id == .continuing
       let summary = ViewingChanges.shared.summary(store.client.address, clip, summaries[clip.id])
       NavigationLink {
-        if row.startsPlayback(clip) {
+        if library != nil && ["music", "novel", "comic"].contains(clip.libraryKind) {
+          LocalIndex(
+            client: store.client, library: clip.libraryID, item: clip, kind: clip.libraryKind)
+        } else if row.startsPlayback(clip) {
           DirectPlayback(client: store.client, clip: clip)
         } else {
           ClipDetail(
-            client: store.client, library: library ?? clip.libraryID, clip: clip,
+            client: store.client, library: clip.libraryID, clip: clip,
             exactEpisode: library == nil && row.exactEpisode)
         }
       } label: {
@@ -71,7 +74,8 @@ struct HomeCards: View {
           summary: summary,
           status: library == nil
             ? nil : ViewingChanges.shared.status(store.client.address, clip, summary),
-          saved: store.data.favorites.contains { $0.kind == "work" && $0.itemID == clip.id }
+          saved: (library != nil && clip.favorite)
+            || store.data.favorites.contains { $0.kind == "work" && $0.itemID == clip.id }
         )
         .frame(
           width: row.grid ? nil : (resume ? landscape : posterWidth),

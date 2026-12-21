@@ -9,16 +9,21 @@ struct CatalogQuery: Hashable {
   var group = ""
   var rules = CatalogRules()
   var globalCriteria = false
+  // The server groups series by work in arrival order. Sort the resulting posters locally.
+  var orderPostersByTitle = false
 
   static func workSearch(_ term: String, library: String?) -> Self {
     Self(
-      library: library ?? "", search: term, filter: "", allLibraries: library == nil, group: "work")
+      library: library ?? "", search: term, filter: "", allLibraries: library == nil, group: "work",
+      orderPostersByTitle: true)
   }
 
   static func libraryWall(_ library: String, kind: String, rules: CatalogRules) -> Self {
     var effective = rules
     if effective.order.isEmpty { effective.order = "added_desc" }
-    return desktopLibrary(library, kind: kind, rules: effective)
+    var query = desktopLibrary(library, kind: kind, rules: effective)
+    query.orderPostersByTitle = rules.order.isEmpty || rules.order == "pinyin_asc"
+    return query
   }
 
   static func desktopLibrary(_ library: String, kind: String, rules: CatalogRules) -> Self {

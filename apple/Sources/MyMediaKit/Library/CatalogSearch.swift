@@ -110,7 +110,8 @@ struct CatalogSearch: View {
         smartList: term.isEmpty && !editing
           && lists.saved.values.contains(lists.current),
         phoneRules: !phoneSearch && term.isEmpty ? $lists.current : nil,
-        editFilters: { editing = true }, phoneSearch: phoneSearch || !term.isEmpty
+        editFilters: { editing = true }, sectionName: "搜索", expanded: phoneSearch,
+        phoneSearch: phoneSearch || !term.isEmpty
       )
       .id(query)
     }

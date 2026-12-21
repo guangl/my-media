@@ -184,7 +184,11 @@ struct CatalogFilters: View {
       Button("重置全部条件") { draft = CatalogRules() }
       if !searching {
         Picker("排序", selection: $draft.sortField) {
-          Text("默认 / 搜索相关度").tag("")
+          #if os(iOS)
+            Text("默认（按名称）").tag("")
+          #else
+            Text("默认 / 搜索相关度").tag("")
+          #endif
           ForEach(CatalogRules.fields, id: \.0) { option in
             Text(option.1).tag(option.0)
           }

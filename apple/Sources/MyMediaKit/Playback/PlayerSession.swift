@@ -202,7 +202,7 @@ extension PlayerScreen {
       #if os(macOS)
         returnFromPlayer()
       #else
-        if repeatMode == "exit" { dismiss() }
+        dismiss()
       #endif
     }
   }

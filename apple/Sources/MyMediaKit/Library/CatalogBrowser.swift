@@ -38,7 +38,11 @@ struct CatalogBrowser: View {
   @Environment(\.cinemaStyle) var style
   @State var pages = CatalogPages()
   @State private var summaryQueue = WallSummaryQueue()
-  private var workWall: Bool { expanded && ["anime", "series"].contains(kind) }
+  var usesPosterGrid: Bool {
+    expanded && (phoneSearch || !["music", "novel", "comic"].contains(kind))
+  }
+
+  private var workWall: Bool { expanded && !phoneSearch && ["anime", "series"].contains(kind) }
   @State private(set) var summaries: [String: WorkSummary] = [:]
   var layout = PosterLayout()
   @State private var failed = false
@@ -58,9 +62,7 @@ struct CatalogBrowser: View {
     let batch = workWall ? summaryQueue.pending(items) : []
     let wall = sets?.wall(items, merge: merged) ?? MovieSets.Wall(clips: items)
     Group {
-      if expanded && !["music", "novel", "comic"].contains(kind) {
-        libraryGrid(wall)
-      } else if expanded {
+      if expanded && !usesPosterGrid {
         ScrollView { browser(wall) }
       } else {
         browser(wall)
@@ -174,17 +176,21 @@ struct CatalogBrowser: View {
     row.title = sectionName
     let items = wall.clips.map { clip in
       var item = clip
-      if ["anime", "series"].contains(kind) && !item.series.isEmpty { item.title = item.series }
+      if phoneSearch || ["anime", "series"].contains(kind) {
+        if !item.series.isEmpty { item.title = item.series }
+      }
+      if item.libraryID.isEmpty { item.libraryID = query.library }
+      if item.libraryKind.isEmpty { item.libraryKind = kind }
       return item
     }
     let retryAction: (() -> Void)? = (failed || moreFailed) ? { retryLibrary() } : nil
-    let indexed = query.rules.order == "added_desc"
+    let indexed = query.orderPostersByTitle || query.rules.order == "added_desc"
     let waiting =
       workWall && (loading || !items.isEmpty) && summaries.isEmpty
       && summaryQueue.waitingForFirstBatch
     let grid = ShelfPosterGrid(
       row: row, store: ShelfStore.shared(client), items: items,
-      loading: loading || !pages.next.isEmpty, library: query.library,
+      loading: loading || (!pages.next.isEmpty && !moreFailed), library: query.library,
       summaries: summaries, groups: wall.groups,
       retry: retryAction, allowsIndex: indexed,
       more: indexed || pages.next.isEmpty ? nil : { nextRequest = pages.next },
@@ -201,7 +207,11 @@ struct CatalogBrowser: View {
             .font(.footnote).padding(8).background(.regularMaterial, in: Capsule())
         }
       }
-      .toolbar { ToolbarItem(placement: .primaryAction) { HStack { controls } } }
+      .toolbar {
+        if !phoneSearch {
+          ToolbarItem(placement: .primaryAction) { HStack { controls } }
+        }
+      }
       // Build the alphabetical index across the entire library, including later batches.
       .onChange(of: pages.next, initial: true) {
         if indexed && !pages.next.isEmpty { nextRequest = pages.next }
@@ -219,7 +229,7 @@ struct CatalogBrowser: View {
   }
 
   @ViewBuilder private var controls: some View {
-    if let sets, !sets.visible.isEmpty {
+    if !phoneSearch, let sets, !sets.visible.isEmpty {
       MovieSetMenu(client: client, sets: sets, key: mergeKey, override: $mergeSets)
     }
     if let phoneRules {
@@ -262,6 +272,9 @@ extension CatalogBrowser {
           client: client, mirror: mirror, term: query.search,
           reconnect: failed ? { retryLibrary() } : nil,
           library: query.allLibraries ? nil : query.library, group: query.group)
+      } else if usesPosterGrid && (!phoneSearch || !pages.items.isEmpty) {
+        profileResults
+        libraryGrid(wall)
       } else if loading {
         catalogPlaceholder
       } else if failed {
@@ -280,7 +293,7 @@ extension CatalogBrowser {
       }
     }
     .toolbar {
-      if !embedded && !phoneSearch {
+      if !usesPosterGrid && !embedded && !phoneSearch {
         ToolbarItem(placement: .primaryAction) { HStack { controls }.tint(.primary) }
       }
     }
@@ -351,7 +364,7 @@ extension CatalogBrowser {
   }
 
   @ViewBuilder private var browserHeader: some View {
-    if embedded && !phoneSearch {
+    if embedded && !expanded && !phoneSearch {
       HStack {
         Text(sectionName).font(.headline)
         if let sectionCount, query.filter.isEmpty && query.rules.values.isEmpty {

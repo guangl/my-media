@@ -5,10 +5,33 @@ import Testing
 
 #if os(macOS)
   import AVKit
+  import AppKit
   import SwiftUI
 #endif
 
 #if os(macOS)
+
+  @Test @MainActor func phoneTimelineClipsShortProgressWithoutClippingTheThumb() throws {
+    func track(_ seconds: CGFloat, dragging: Bool = false) throws -> NSBitmapImageRep {
+      let renderer = ImageRenderer(
+        content: PhoneTimelineTrack(progress: 600 * seconds / 1419, dragging: dragging)
+          .frame(width: 600, height: 20))
+      renderer.scale = 4
+      return NSBitmapImageRep(cgImage: try #require(renderer.cgImage))
+    }
+    let start = try track(0)
+    let early = try track(4)
+    let end = try track(1419)
+    let dragging = try track(4, dragging: true)
+    // At 4 seconds the fill is only 1.69 points wide, inside the left cap.
+    #expect(try #require(start.colorAt(x: 3, y: 40)).alphaComponent < 0.5)
+    #expect(try #require(early.colorAt(x: 3, y: 40)).alphaComponent > 0.95)
+    #expect(try #require(early.colorAt(x: 3, y: 29)).alphaComponent < 0.05)
+    #expect(try #require(early.colorAt(x: 8, y: 40)).alphaComponent < 0.5)
+    #expect(try #require(end.colorAt(x: 2396, y: 40)).alphaComponent > 0.95)
+    #expect(try #require(end.colorAt(x: 2396, y: 29)).alphaComponent < 0.05)
+    #expect(try #require(dragging.colorAt(x: 6, y: 16)).alphaComponent > 0.95)
+  }
 
   @Test @MainActor func openPlaybackMenuPreventsIdleDismissal() {
     #expect(!PlayerScreen.shouldHideControls(idle: 30, interacting: true, paused: false))
