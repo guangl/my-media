@@ -233,3 +233,37 @@ private func sampleEpisodes() -> [Clip] {
   changes.finish("nas", target: clip, id: current, success: false)
   #expect(changes.summary("nas", clip, summary)?.watched == 1)
 }
+
+@Test @MainActor func failedMarkRestoresFeaturedEpisodeProgress() async throws {
+  let rows = sampleEpisodes()
+  let clip = rows[2]
+  let client = PlaybackClient(address: "file:///offline/" + UUID().uuidString)
+  let detail = ClipDetail(client: client, library: clip.libraryID, clip: clip, episodes: rows)
+  let changes = ViewingChanges.shared
+  let before = changes.revision
+  detail.mark("series", true)
+  #expect(changes.status(client.address, clip, nil) == .finished)
+  for _ in 0..<100 where changes.revision == before {
+    try await Task.sleep(for: .milliseconds(10))
+  }
+  #expect(changes.revision > before)
+  #expect(changes.status(client.address, clip, nil) != .finished)
+  let restored = RecentEpisodes.shared.read(client, library: clip.libraryID, clip: clip)
+  #expect(restored == rows)
+}
+
+@Test @MainActor func featuredCacheEvictsOldestAndRejectsOversizedSeries() {
+  let cache = RecentEpisodes()
+  let client = PlaybackClient(address: "file:///offline")
+  var rows = sampleEpisodes()
+  for index in rows.indices { rows[index].workKey = rows[index].id }
+  for clip in rows.prefix(9) {
+    cache.remember([clip], client: client, library: clip.libraryID, clip: clip)
+  }
+  let first = rows[0]
+  let last = rows[8]
+  #expect(cache.read(client, library: first.libraryID, clip: first).isEmpty)
+  cache.remember(
+    Array(repeating: last, count: 251), client: client, library: last.libraryID, clip: last)
+  #expect(cache.read(client, library: last.libraryID, clip: last) == [last])
+}

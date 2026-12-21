@@ -5,6 +5,7 @@ import Testing
 
 #if os(macOS)
   import AVFoundation
+  import SwiftUI
 #endif
 
 @Test func captionPrioritiesUseSelectedAudioAndRecoverWhenLanguagesDisappear() throws {
@@ -232,3 +233,23 @@ import Testing
   info.subtitleMode = "off"
   #expect(prefs.apply(to: info, offline: false, native: true).subtitle == "no")
 }
+
+#if os(macOS)
+  @Test @MainActor func captionPreviewKeepsStoredValuesAndDoesNotReplacePlayingText() async throws {
+    let domain = UUID().uuidString
+    let defaults = try #require(UserDefaults(suiteName: domain))
+    defer { defaults.removePersistentDomain(forName: domain) }
+    defaults.set(28.0, forKey: "captionSize")
+    defaults.set(1.25, forKey: "captionRate")
+    try await render(
+      Form { CaptionSettings() }
+        .frame(width: 600, height: 750)
+        .defaultAppStorage(defaults))
+    #expect(defaults.double(forKey: "captionSize") == 28)
+    #expect(defaults.double(forKey: "captionRate") == 1.25)
+    var text = PlayingCaption.defaultValue
+    PlayingCaption.reduce(value: &text) { "正在播放" }
+    PlayingCaption.reduce(value: &text) { "" }
+    #expect(text == "正在播放")
+  }
+#endif

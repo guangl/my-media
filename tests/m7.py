@@ -427,6 +427,12 @@ def exercise(root, db, api, season, qb):
         if action != "move":
             verify_play(first)
             assert target.samefile(first) == (action == "link")
+        # The file watcher may start a follow-up scan after the explicit scan.
+        # Execution requires an idle library, including for undo.
+        until(lambda: not db.execute(
+            "SELECT EXISTS(SELECT FROM mymedia.scan WHERE library_id=%s AND status='running')",
+            (lib,),
+        ).fetchone()[0])
         undo = request(files + "/undo/" + plan["token"], {})
         assert execute(undo)["completed"] == 2
         scan()

@@ -84,3 +84,52 @@ import Testing
     #expect(throws: URLError.self) { try HLSWindow(playlist: playlist, capacity: 128) }
   }
 }
+
+@Test @MainActor func failedPrefetchBacksOffButForegroundCanRetry() async throws {
+  let playlist = Data("#EXTM3U\n#EXTINF:5,\n0.m4s\n".utf8)
+  let origin = try #require(URL(string: "http://127.0.0.1:1/index.m3u8"))
+  var requests = [String]()
+  let cache = try HLSBuffer(origin: origin, capacity: 2, playlist: playlist) { url in
+    requests.append(url.lastPathComponent)
+    if requests.count == 1 { throw URLError(.networkConnectionLost) }
+    return Data([1, 2, 3])
+  }
+  defer { cache.stop() }
+  try await cache.start()
+  let root = try #require(cache.url).deletingLastPathComponent()
+  _ = cache.update(time: 0, seconds: 10, playing: true)
+  await cache.prefetch?.value
+  #expect(cache.update(time: 0, seconds: 10, playing: true) == 0)
+  #expect(cache.prefetch == nil)
+  var head = URLRequest(url: root.appendingPathComponent("init.mp4"))
+  head.httpMethod = "HEAD"
+  let (body, response) = try await URLSession.shared.data(for: head)
+  #expect(body.isEmpty && response.expectedContentLength == 3)
+  let (data, _) = try await URLSession.shared.data(from: root.appendingPathComponent("0.m4s"))
+  #expect(data == Data([1, 2, 3]))
+  #expect(requests == ["0.m4s", "init.mp4", "0.m4s"])
+  #expect(cache.update(time: 0, seconds: 10, playing: false) == 0)
+}
+
+@Test @MainActor func playerUsesLocalPlaylistOnlyForMemoryCache() async throws {
+  let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+  let directory = folder.appending(path: "play/session")
+  try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: folder) }
+  try Data("#EXTM3U\n#EXTINF:5,\n0.ts\n".utf8).write(to: directory.appending(path: "index.m3u8"))
+  let player = PlayerModel(client: PlaybackClient(address: folder.absoluteString), downloads: nil)
+  defer { player.stopHLSBuffer() }
+  var session = SessionInfo()
+  session.url = "/play/session/index.m3u8"
+  session.playbackCacheMib = 128
+  session.playbackCacheMode = "disk"
+  await player.prepareHLSBuffer(session)
+  #expect(player.hlsBuffer == nil)
+  session.playbackCacheMode = "memory"
+  await player.prepareHLSBuffer(session)
+  let url = try #require(player.hlsBuffer?.url)
+  #expect(url.host == "127.0.0.1")
+  #expect(player.nativeBufferSeconds <= 18 * player.actualSpeed)
+  player.stopHLSBuffer()
+  #expect(player.hlsBuffer == nil)
+}

@@ -208,3 +208,29 @@ import Testing
   #expect(request.libraryID.isEmpty && request.sort.isEmpty && request.filter.isEmpty)
   #expect(request.criteria.first?.value == "2024" && request.after == "next")
 }
+
+@Test(.enabled(if: ProcessInfo.processInfo.environment["MYMEDIA_LIBRARY"] != nil))
+@MainActor func sidebarAndFeaturedPreviewsMatchCatalog() async throws {
+  let env = ProcessInfo.processInfo.environment
+  let address = try #require(env["MYMEDIA_PLAYBACK_URL"])
+  let library = try #require(env["MYMEDIA_LIBRARY"])
+  let api = try StatusClient.client(address)
+  let libraries = try await api.listLibraries(request: .init()).libraries
+  let source = try #require(libraries.first { $0.id == library })
+  let previews = CatalogPreviewStore()
+  await previews.prepareSidebar([source], address: address)
+  let rules = LibraryLists.read(LibraryLists.key(address, library)).current
+  let query = CatalogQuery.desktopLibrary(library, kind: source.kind, rules: rules)
+  let page = try #require(previews.read(endpoint: address, query: query))
+  #expect(page.items.allSatisfy { $0.libraryID == library })
+  let rows = try await api.catalog(request: .with { $0.libraryID = library }).items
+  let clip = try #require(rows.first { $0.season == "2" })
+  let client = PlaybackClient(address: address)
+  let cache = RecentEpisodes()
+  await cache.prepareFeatured(clip, client: client)
+  let preview = cache.read(client, library: library, clip: clip)
+  let full = try await EpisodeSection.load(client: client, library: library, clip: clip)
+  #expect(preview.contains { $0.id == clip.id })
+  #expect(preview.map(\.id) == full.rows.map(\.id))
+  #expect(cache.read(client, library: "other", clip: clip).isEmpty)
+}
