@@ -1,6 +1,6 @@
 use super::captions::managed_root;
 use crate::{System, db, library, metrics::STARTED, shelf::uuid};
-use diesel::sql_types::{Array, Text};
+use diesel::sql_types::{Array, Bool, Text};
 use diesel::{QueryableByName, sql_query};
 use diesel_async::RunQueryDsl;
 use notify::{Config, RecommendedWatcher, RecursiveMode, Watcher};
@@ -48,6 +48,7 @@ pub async fn monitor(system: Arc<System>) {
         Config::default().with_follow_symlinks(false),
     )
     .ok();
+    let started = STARTED.to_rfc3339();
     let mut startup = true;
     let mut watching = HashSet::new();
     let mut pending = HashSet::new();
@@ -64,8 +65,9 @@ pub async fn monitor(system: Arc<System>) {
             continue;
         };
         let Ok(roots) = sql_query(
-            "SELECT id::text,roots FROM mymedia.library WHERE NOT retired AND (rules='{}' OR rules->>'watch'='true')",
+            "SELECT id::text,roots,created_at < $1::text::timestamptz AS preexisting FROM mymedia.library WHERE NOT retired AND (rules='{}' OR rules->>'watch'='true')",
         )
+        .bind::<Text, _>(&started)
         .load::<Watched>(&mut c)
         .await
         else {
@@ -126,7 +128,11 @@ pub async fn monitor(system: Arc<System>) {
                 {
                     // HTTP can be ready before the first watch. Check after registration
                     // to catch arrivals in that gap without rescanning unchanged roots.
-                    if startup && p.metadata().is_ok_and(|m| m.mtime() >= STARTED.timestamp()) {
+                    // New libraries already enqueue their initial scan on creation.
+                    if startup
+                        && row.preexisting
+                        && p.metadata().is_ok_and(|m| m.mtime() >= STARTED.timestamp())
+                    {
                         pending.insert(row.id.clone());
                     }
                     watching.insert(p);
@@ -181,4 +187,6 @@ struct Watched {
     id: String,
     #[diesel(sql_type=Array<Text>)]
     roots: Vec<String>,
+    #[diesel(sql_type=Bool)]
+    preexisting: bool,
 }
