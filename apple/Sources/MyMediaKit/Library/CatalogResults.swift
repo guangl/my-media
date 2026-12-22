@@ -2,6 +2,24 @@ import MyMediaUI
 import SwiftUI
 
 extension CatalogBrowser {
+  var needsSummaries: Bool {
+    if phoneSearch { return query.group != "episode" }
+    if workWall { return true }
+    return !query.allLibraries
+      && (layout.fields.contains(.episodes) || (showsStatus && kind != "movie"))
+  }
+
+  var usesPosterGrid: Bool {
+    expanded && (phoneSearch || !["music", "novel", "comic"].contains(kind))
+  }
+
+  var workWall: Bool { expanded && !phoneSearch && ["anime", "series"].contains(kind) }
+
+  var showsSets: Bool {
+    kind == "movie" && !query.allLibraries && query.search.isEmpty && query.filter.isEmpty
+      && query.rules.values.isEmpty
+  }
+
   var catalogPlaceholder: some View {
     ScrollView {
       LazyVGrid(columns: columns, spacing: CGFloat(style.spacing)) {

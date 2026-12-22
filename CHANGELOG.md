@@ -4,7 +4,7 @@
 
 ## 未发布
 
-## [1.0.0-rc.9](https://github.com/guangl/my-media/tree/v1.0.0-rc.9) · 2026-12-22
+## [1.0.0-rc.10](https://github.com/guangl/my-media/tree/v1.0.0-rc.10) · 2026-12-22
 
 - 分集标题、简介和剧照齐全时，默认每 365 天刷新一次。保留媒体库自定义周期和手动刷新。
 - 复用已采集的资料、翻译和图片，合并并发的 TMDB 合集请求。DeepSeek 补全遇到限流时短暂暂停相同请求。

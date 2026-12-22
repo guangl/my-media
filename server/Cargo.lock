@@ -1794,7 +1794,7 @@ checksum = "2195bf6aa996a481483b29d62a7663eed3fe39600c460e323f8ff41e90bdd89b"
 
 [[package]]
 name = "mymedia"
-version = "1.0.0-rc.9"
+version = "1.0.0-rc.10"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -1843,7 +1843,7 @@ dependencies = [
 
 [[package]]
 name = "mymedia-core"
-version = "1.0.0-rc.9"
+version = "1.0.0-rc.10"
 dependencies = [
  "tokio",
 ]

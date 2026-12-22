@@ -22,12 +22,6 @@ struct CatalogBrowser: View {
     @State private var position = ScrollPosition(idType: String.self)
     @State private var restored = false
   #endif
-  private var needsSummaries: Bool {
-    if phoneSearch { return query.group != "episode" }
-    if workWall { return true }
-    return !query.allLibraries
-      && (layout.fields.contains(.episodes) || (showsStatus && kind != "movie"))
-  }
   #if os(iOS)
     @Environment(\.horizontalSizeClass) private var sizeClass
     var compact: Bool { sizeClass == .compact }
@@ -38,11 +32,6 @@ struct CatalogBrowser: View {
   @Environment(\.cinemaStyle) var style
   @State var pages = CatalogPages()
   @State private var summaryQueue = WallSummaryQueue()
-  var usesPosterGrid: Bool {
-    expanded && (phoneSearch || !["music", "novel", "comic"].contains(kind))
-  }
-
-  private var workWall: Bool { expanded && !phoneSearch && ["anime", "series"].contains(kind) }
   @State private(set) var summaries: [String: WorkSummary] = [:]
   var layout = PosterLayout()
   @State private var failed = false
@@ -50,10 +39,6 @@ struct CatalogBrowser: View {
   @State private var retry = 0
   @State var sets: MovieSets?
   @State private var mergeSets: Bool?
-  private var showsSets: Bool {
-    kind == "movie" && !query.allLibraries && query.search.isEmpty && query.filter.isEmpty
-      && query.rules.values.isEmpty
-  }
   private var mergeKey: String { "MyMedia.mergeSets." + client.address + "/" + query.library }
   private var merged: Bool { mergeSets ?? sets?.collapsed ?? false }
 

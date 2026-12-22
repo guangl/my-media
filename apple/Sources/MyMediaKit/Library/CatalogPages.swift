@@ -71,7 +71,7 @@ struct CatalogQuery: Hashable {
   }
 }
 
-/// Small first-page snapshots for back navigation. Reuse a fresh first page without extending its lifetime on each visit.
+/// Reuse a fresh first page without extending its lifetime on each visit.
 @MainActor
 final class CatalogPreviewStore {
   private struct Key: Hashable {

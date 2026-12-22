@@ -185,6 +185,20 @@ final class ShelfStore {
     if homeRead == task { homeRead = nil }
   }
 
+  private func flushPending() async throws {
+    while let first = pending.first {
+      do {
+        let reply = try await send(first)
+        try acknowledge(first, reply: reply)
+      } catch let error as ConnectError where error.code == .aborted {
+        guard await mergeIfIndependent(first) else { throw error }
+        let merged = pending[0]
+        let reply = try await send(merged)
+        try acknowledge(merged, reply: reply)
+      }
+    }
+  }
+
   func sync(home: Bool = false) async {
     guard !busy, !conflict else { return }
     busy = true
@@ -193,17 +207,7 @@ final class ShelfStore {
     defer { busy = false }
     do {
       while true {
-        while let first = pending.first {
-          do {
-            let reply = try await send(first)
-            try acknowledge(first, reply: reply)
-          } catch let error as ConnectError where error.code == .aborted {
-            guard await mergeIfIndependent(first) else { throw error }
-            let merged = pending[0]
-            let reply = try await send(merged)
-            try acknowledge(merged, reply: reply)
-          }
-        }
+        try await flushPending()
         var request = ShelfCall()
         request.action = home ? "home" : "list"
         var reply = try await send(request)
