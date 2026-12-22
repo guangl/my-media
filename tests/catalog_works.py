@@ -31,7 +31,7 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
             CASE WHEN n=1 THEN '10' ELSE '2' END,'2025','','','local','','{}'
           FROM generate_series(1,65) i,generate_series(1,4) n""", (lib, str(area)))
         db.execute("""UPDATE mymedia.catalog SET thumbnail='/art/anime.svg',
-                   fields=jsonb_build_object('still','/images/posters/'||id::text)""")
+                   fields=jsonb_build_object('still','/images/posters/'||id::text||'.webp')""")
         db.execute("""UPDATE mymedia.catalog SET fields=jsonb_build_object('still','https://image.tmdb.org/t/p/w500/episode.jpg')
                    WHERE series='系列1' AND episode='10'""")
         # Two translated names with the same explicit folder ID are a single work.
@@ -73,8 +73,8 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
             page.set_default_timeout(10000)
             page.route("**/images/posters/*", lambda route: route.fulfill(
                 content_type="image/svg+xml", body='<svg xmlns="http://www.w3.org/2000/svg" width="32" height="18"/>'))
-            still = "https://image.tmdb.org/t/p/w500/episode.jpg"
-            page.route(still, lambda route: route.fulfill(
+            still = "/images/tmdb/w500/episode.jpg"
+            page.route("**" + still, lambda route: route.fulfill(
                 content_type="image/svg+xml", body='<svg xmlns="http://www.w3.org/2000/svg" width="500" height="281"/>'))
             page.goto(api.base + "/options?library=" + lib)
             page.wait_for_url("**/catalog?library=" + lib)
@@ -106,7 +106,7 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
             assert not page.get_by_role("combobox", name="中文字幕",exact=True).count()
             for n in (0,1):
                 card = page.locator("[data-item-id]").nth(n)
-                assert card.locator("img").get_attribute("src") == "/images/posters/" + card.get_attribute("data-item-id")
+                assert card.locator("img").get_attribute("src") == "/images/posters/" + card.get_attribute("data-item-id") + ".webp"
             episode_card = page.locator("[data-item-id]").nth(2)
             assert episode_card.locator("img").get_attribute("src") == still
             episode_card.locator(".itemName").click()
