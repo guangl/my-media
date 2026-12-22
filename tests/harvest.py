@@ -603,15 +603,21 @@ with (
         assert len(list((root / "1/shared/subtitles/original").glob("*/confidential.*.srt"))) == 2
         # Explicitly opt into legacy per-title automatic organization.
         db.execute("UPDATE mymedia.library SET naming='{title}' WHERE id=%s", (private_id,))
-        loose = private / "ABC-124.mp4"
+        loose = private / "[example.test]@ABC-123_[4K].mp4"
+        organized = private / "ABC-123_[4K]/ABC-123_[4K].mp4"
+        calls.clear()
         loose.write_bytes((subdir / "confidential.mp4").read_bytes())
         wait_for(api, "completed", api("ManageTask", dict(action="scan", id=private_id))["id"])
-        db.execute("""UPDATE mymedia.catalog SET added_at=now()-interval '3 minutes',
-            provider='av', note='已采集', refresh_at=NULL,claim=NULL WHERE path=%s""", (str(loose),))
-        for _ in range(350):
-            if (private / "ABC-124/ABC-124.mp4").is_file():
+        db.execute("""UPDATE mymedia.catalog SET added_at=now()-interval '3 minutes'
+            WHERE path=%s""", (str(loose),))
+        for _ in range(600):
+            if organized.is_file() and db.execute("""SELECT provider,external_id FROM mymedia.catalog
+                WHERE path=%s AND NOT removed""", (str(organized),)).fetchone() == ("av", "ABC-123"):
                 break
             time.sleep(0.1)
-        assert not loose.exists() and (private / "ABC-124/ABC-124.mp4").is_file(), db.execute("SELECT result FROM mymedia.organize_attempt").fetchall()
+        else:
+            raise AssertionError(db.execute("SELECT result FROM mymedia.organize_attempt").fetchall())
+        assert not loose.exists()
+        assert not any("example.test" in path or "4K" in path for path in calls)
     src.shutdown()
     print("Harvest OK")

@@ -149,12 +149,12 @@ async fn prepare(pool: &db::Db, id: &str, r: &Intent) -> Result<Plan> {
         {
             return Err(stale());
         }
-        item.title = item
+        let stem = item
             .path
             .file_stem()
             .and_then(|s| s.to_str())
-            .ok_or_else(stale)?
-            .to_owned();
+            .ok_or_else(stale)?;
+        item.title = crate::metadata::harvest::private_organized_stem(stem).to_owned();
         item.naming = "{title}/{title}{clean}".into();
         item.episode.clear();
     }

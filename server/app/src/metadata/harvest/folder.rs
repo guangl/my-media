@@ -339,6 +339,56 @@ fn generic_file(value: &str) -> bool {
         )
 }
 
+// Private libraries can have a site watermark before the identifier.
+// Consume whole special formats so FC2-PPV-123456 is never also PPV-123456.
+pub(super) fn private_number(stem: &str) -> Result<Option<String>, ()> {
+    let normalized = Identifier::normalized_filename(without_site(stem));
+    let mut rest = normalized.as_str();
+    let mut result = None;
+    while !rest.is_empty() {
+        rest = rest.trim_start_matches(|c: char| !c.is_ascii_alphanumeric());
+        if rest.is_empty() {
+            break;
+        }
+        let candidate = Identifier::special_prefix(rest).or_else(|| {
+            let found = NUMBERED_AV
+                .captures(rest)
+                .or_else(|| COMPACT_AV.captures(rest))?;
+            if year_digits(&found[2])
+                || matches!(
+                    &found[1],
+                    "HEVC" | "AVC" | "AAC" | "WEB" | "HD" | "DVD" | "TMDB" | "DTS" | "HDR"
+                )
+            {
+                return None;
+            }
+            Some((format!("{}-{}", &found[1], &found[2]), found.get(2)?.end()))
+        });
+        if let Some((code, len)) = candidate {
+            if result.as_ref().is_some_and(|previous| previous != &code) {
+                return Err(());
+            }
+            result = Some(code);
+            rest = &rest[len..];
+        } else {
+            rest = rest.trim_start_matches(|c: char| c.is_ascii_alphanumeric());
+        }
+    }
+    Ok(result)
+}
+
+pub(super) fn without_site(stem: &str) -> &str {
+    if let Some((site, name)) = stem.strip_prefix('[').and_then(|s| s.split_once("]@"))
+        && site.contains('.')
+        && site
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'-'))
+    {
+        return name;
+    }
+    stem
+}
+
 pub(super) fn av_code(stem: &str) -> Option<String> {
     if let Some(code) = Identifier::special_filename(stem) {
         return Some(code);

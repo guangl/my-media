@@ -159,6 +159,36 @@ fn sends_only_the_private_identifier() {
 }
 
 #[test]
+fn extracts_unique_private_numbers_inside_noisy_names() {
+    for (name, expected) in [
+        ("[example.test]@abc-001_[4K]", "ABC-001"),
+        ("字幕【ＡＢＣ－１２３】CD1", "ABC-123"),
+        ("[HD] abc123 [ABC_123]", "ABC-123"),
+        ("[tag] (FC2-PPV-123456) [4K]", "FC2-PPV-123456"),
+        ("Title-2025 ABC-123 HEVC-265", "ABC-123"),
+    ] {
+        let path = format!("/videos/XYZ-432/{name}.mkv");
+        assert_eq!(
+            private_code(Path::new(&path)).as_deref(),
+            Some(expected),
+            "{name}"
+        );
+    }
+    assert_eq!(
+        private_code(Path::new("/videos/XYZ-432/ABC-123 DEF-456.mkv")),
+        None
+    );
+    assert_eq!(
+        private_code(Path::new("/videos/[example.test]@1080p HEVC-265.mkv")),
+        None
+    );
+    assert_eq!(
+        private_intake_stem(Path::new("/videos/XYZ-432/[tag]@ABC-123.mkv")).as_deref(),
+        Some("[tag]@ABC-123")
+    );
+}
+
+#[test]
 fn flattening_preserves_the_only_source_of_a_catalog_number() {
     let stem = private_intake_stem(Path::new("/videos/XYZ-432/part.mkv")).unwrap();
     assert_eq!(stem, "XYZ-432 part");

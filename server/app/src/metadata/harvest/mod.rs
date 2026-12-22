@@ -429,16 +429,24 @@ async fn submit(pool: &Db, library: String, mut v: Value) -> Result<Value> {
 pub(crate) fn private_intake_stem(path: &Path) -> Option<String> {
     let stem = path.file_stem()?.to_str()?;
     Some(match private_code(path) {
-        Some(code) if folder::av_code(stem).is_none() => format!("{code} {stem}"),
+        Some(code) if matches!(folder::private_number(stem), Ok(None)) => format!("{code} {stem}"),
         _ => stem.to_owned(),
     })
 }
 
 fn private_code(path: &Path) -> Option<String> {
-    path.file_stem()
-        .and_then(|n| n.to_str())
-        .and_then(folder::av_code)
-        .or_else(|| folder::av_code(path.parent()?.file_name()?.to_str()?))
+    folder::private_number(path.file_stem()?.to_str()?)
+        .ok()?
+        .or_else(|| folder::private_number(path.parent()?.file_name()?.to_str()?).ok()?)
+}
+
+pub(crate) fn private_organized_stem(stem: &str) -> &str {
+    let cleaned = folder::without_site(stem);
+    if cleaned != stem && matches!(folder::private_number(cleaned), Ok(Some(_))) {
+        cleaned
+    } else {
+        stem
+    }
 }
 
 // Wide jackets contain front and back. Measure the usable front, not the full spread.

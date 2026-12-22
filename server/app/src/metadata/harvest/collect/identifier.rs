@@ -107,10 +107,19 @@ impl Identifier {
     pub(crate) fn special_filename(stem: &str) -> Option<String> {
         let stem = normalize(stem);
         let stem = strip_label(&stem);
+        Self::special_prefix(stem).map(|(code, _)| code)
+    }
+
+    pub(crate) fn normalized_filename(stem: &str) -> String {
+        normalize(stem)
+    }
+
+    pub(crate) fn special_prefix(stem: &str) -> Option<(String, usize)> {
         let (code, end, _) = special(stem)?;
         let suffix = &stem[end..];
-        (suffix.is_empty() || suffix.starts_with([' ', '.', '-', '[', '(', '【', '（']))
-            .then_some(code)
+        (suffix.is_empty()
+            || suffix.starts_with([' ', '.', '-', '[', '(', '【', '（', ']', ')', '】', '）']))
+        .then_some((code, end))
     }
 }
 
