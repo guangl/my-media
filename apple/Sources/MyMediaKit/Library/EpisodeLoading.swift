@@ -9,8 +9,16 @@ extension Clip {
     return store.localFile(copy) != nil
   }
 
+  private var episodicLibrary: Bool {
+    ["", "anime", "series", "documentary"].contains(libraryKind)
+  }
+
   var supportsEpisodes: Bool {
-    !series.isEmpty && ["", "anime", "series", "documentary"].contains(libraryKind)
+    episodicLibrary && !series.isEmpty
+  }
+
+  var supportsEpisodeSkips: Bool {
+    episodicLibrary && (!series.isEmpty || !episode.isEmpty)
   }
 
   var episodeBlock: String? {

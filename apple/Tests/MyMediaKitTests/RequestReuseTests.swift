@@ -76,6 +76,17 @@ private actor ReadCounter {
   #expect(await counter.count == 3)
 }
 
+@Test func episodeNumberAloneSupportsSkipsWithoutSeriesLookup() {
+  var clip = Clip()
+  clip.episode = "2"
+  #expect(clip.supportsEpisodeSkips)
+  #expect(!clip.supportsEpisodes)
+  clip.libraryKind = "series"
+  #expect(clip.supportsEpisodeSkips)
+  clip.libraryKind = "movie"
+  #expect(!clip.supportsEpisodeSkips)
+}
+
 @Test func moviesWithSeriesNamesSkipEpisodeQueries() async throws {
   var movie = Clip()
   movie.libraryKind = "movie"

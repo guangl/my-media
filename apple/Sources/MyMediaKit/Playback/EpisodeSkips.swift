@@ -67,7 +67,7 @@ extension PlaybackClient {
   func episodeSkips(_ clip: Clip, duration: Double, timeout: TimeInterval = 5) async throws
     -> EpisodeSkips?
   {
-    guard clip.supportsEpisodes else { return nil }
+    guard clip.supportsEpisodeSkips else { return nil }
     guard UUID(uuidString: clip.id) != nil, let base = URL(string: address) else { return nil }
     let request = URLRequest(
       url: base.appending(path: "manage/segments/\(clip.id)"),
