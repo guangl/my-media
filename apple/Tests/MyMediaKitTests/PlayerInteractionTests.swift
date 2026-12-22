@@ -6,6 +6,50 @@
 
   @testable import MyMediaKit
 
+  @Test(.enabled(if: ProcessInfo.processInfo.environment["MYMEDIA_BUFFER_ITEM"] != nil))
+  @MainActor func livePlaybackDirectBufferVerifiesSamplesBeforeReportingTime() async throws {
+    let env = ProcessInfo.processInfo.environment
+    let client = PlaybackClient(address: try #require(env["MYMEDIA_PLAYBACK_URL"]))
+    let session = try await client.start(try #require(env["MYMEDIA_BUFFER_ITEM"]), engine: "apple")
+    let buffer = DirectBuffer(
+      origin: try client.mediaURL(session), duration: session.duration, capacity: 2 << 20,
+      mode: "disk")
+    defer { buffer.stop() }
+    let asset = buffer.item().asset
+    let tracks = try await asset.loadTracks(withMediaType: .video)
+    try #require(!tracks.isEmpty)
+    // No player is attached. Only bytes fetched by the loader can contribute to this window.
+    _ = try await buffer.fetch(0)
+    let partial = buffer.update(time: 0, seconds: 300, native: 0, playing: true)
+    #expect(partial < 300)
+    await buffer.prefetch?.value
+    buffer.promote(capacity: 64 << 20)
+    #expect(buffer.capacity == 64 << 20)
+    var verified = 0.0
+    for _ in 0..<30 {
+      buffer.suspend()
+      verified = buffer.update(time: 0, seconds: 300, native: 0, playing: true)
+      if verified >= 300 { break }
+      await buffer.prefetch?.value
+      try await Task.sleep(for: .milliseconds(50))
+    }
+    #expect(verified >= 300)
+    #expect(buffer.update(time: 0.5, seconds: 300, native: 1, playing: true) == verified - 0.5)
+    #expect(buffer.update(time: 1, seconds: 300, native: 2, playing: false) == 2)
+    buffer.stop()
+    await #expect(throws: URLError(.cancelled)) { try await buffer.fetch(0) }
+    await client.close(session.session)
+  }
+
+  @Test @MainActor func playbackFeedbackRendersTimeAndLevelAtBothLimits() async throws {
+    try await render(
+      VStack {
+        PlaybackIndicator(symbol: "backward.fill", text: "00:12 / 01:20")
+        PlaybackIndicator(symbol: "speaker.slash.fill", text: "0%", progress: 0)
+        PlaybackIndicator(symbol: "sun.max.fill", text: "100%", progress: 1)
+      })
+  }
+
   @Test func dragThresholdAndLimits() {
     var drag = PlaybackDrag()
     var volume = 0.5

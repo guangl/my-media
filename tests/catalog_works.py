@@ -34,6 +34,9 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
                    fields=jsonb_build_object('still','/images/posters/'||id::text||'.webp')""")
         db.execute("""UPDATE mymedia.catalog SET fields=jsonb_build_object('still','https://image.tmdb.org/t/p/w500/episode.jpg')
                    WHERE series='系列1' AND episode='10'""")
+        db.execute("""UPDATE mymedia.catalog SET fields=fields||'{"poster":"/images/posters/main.webp",
+                   "seasonPoster":"/images/posters/season.webp","backdrop":"/images/posters/bg.webp"}'::jsonb
+                   WHERE series='系列1' AND episode='10'""")
         # Two translated names with the same explicit folder ID are a single work.
         db.execute("""UPDATE mymedia.catalog SET path='[tmdbid=123]/'||path,
             series=CASE WHEN season='2' THEN 'Translated' ELSE series END,
@@ -113,6 +116,9 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
             hero = page.locator(".mediaHero img.still")
             hero.wait_for()
             assert hero.get_attribute("src") == still
+            for label, image in (("作品海报", "main"), ("季海报", "season"), ("背景图", "bg")):
+                art = page.get_by_role("dialog").get_by_alt_text(label, exact=True)
+                assert art.get_attribute("src") == f"/images/posters/{image}.webp"
             assert hero.get_attribute("referrerpolicy") == "no-referrer"
             page.get_by_role("dialog").get_by_role("button", name="关闭").click()
             hero.wait_for(state="hidden")
@@ -182,6 +188,33 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
             page.locator(".jobGroup.done > summary").filter(has_text="260").click()
             page.locator(".jobGroup.done .jobEntry").nth(99).scroll_into_view_if_needed()
             page.locator(".jobGroup.done .jobEntry").nth(100).wait_for()
+            page.get_by_role("button", name="信息补全").click()
+
+            def choose_scope(label, option):
+                page.get_by_role("combobox", name=label, exact=True).click()
+                page.get_by_role("option", name=option, exact=True).click()
+
+            choose_scope("补全内容", "字幕补全")
+            choose_scope("处理范围", "指定作品或季")
+            search = page.get_by_role("textbox", name="搜索补全对象")
+            search.fill("  系列1  ")
+            with page.expect_response(lambda r: r.url.endswith("/Catalog") and r.ok) as found:
+                search.press("Enter")
+            found.value.finished()
+            page.get_by_role("checkbox", name="系列1", exact=True).check()
+            choose_scope("季", "第 1 季")
+            page.get_by_text("已选 1 项", exact=True).wait_for()
+            choose_scope("处理范围", "指定文件")
+            assert search.input_value() == ""
+            page.get_by_text("已选 1 项", exact=True).wait_for(state="hidden")
+            files = page.locator("main.tasks").get_by_role("checkbox")
+            files.first.check()
+            files.nth(1).check()
+            page.get_by_text("已选 2 项", exact=True).wait_for()
+            files.first.uncheck()
+            page.get_by_text("已选 1 项", exact=True).wait_for()
+            page.get_by_role("button", name="清空选择").click()
+            page.get_by_text("已选 1 项", exact=True).wait_for(state="hidden")
             page.goto(api.base+"/settings")
             page.get_by_role("link",name="文件命名").click()
             page.get_by_role("button", name="平铺到库根目录").click()
