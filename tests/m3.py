@@ -128,7 +128,8 @@ with (
             "-c:a",
             "flac",
             # A timestamp gap must not move the following audio earlier than the video.
-            "-af", "aselect='not(between(t,1.4,2.0))'",
+            # Drop encoded packets so FLAC frame buffering cannot close the gap.
+            "-bsf:a", "noise=drop='between(pts*tb,1.4,2.0)'",
             str(cut),
         ]
     )

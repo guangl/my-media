@@ -337,6 +337,8 @@ def exercise(root, db, api, season, qb):
         "endpoint": f"http://127.0.0.1:{qb.server_port}",
     }
     api("Services", dict(config, action="save"))
+    # The protection checks need a destination outside the source directory.
+    db.execute("UPDATE mymedia.library SET naming='{title}' WHERE id=%s", (lib,))
     files = base + "files/" + lib
     sub = first.with_suffix(".zh.srt")
     sub.write_text("1\n00:00:00,000 --> 00:00:00,800\n字幕\n")
