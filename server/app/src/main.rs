@@ -26,6 +26,7 @@ mod search;
 mod segments;
 mod services;
 mod shelf;
+mod storage;
 mod subtitles;
 mod system;
 mod updates;
@@ -63,6 +64,12 @@ async fn run(workers: &Handle) -> std::io::Result<()> {
     std::sync::LazyLock::force(&metrics::STARTED);
     prepare_storage().await?;
     let url = database_url().await?;
+    if env::args().nth(1).as_deref() == Some("--sync-layout") {
+        let pool = db::pool(url.ok_or_else(|| std::io::Error::other("未配置数据库"))?);
+        return storage::sync(&pool)
+            .await
+            .map_err(|_| std::io::Error::other("资料目录同步失败"));
+    }
     let system = Arc::new(System::new(url));
     let policy = jobs::RetryPolicy::load()?;
     if system.pool.get().is_some() {
@@ -81,6 +88,10 @@ async fn run(workers: &Handle) -> std::io::Result<()> {
     workers.spawn(updates::monitor());
     workers.spawn(metadata::mapping_sync::monitor(system.clone()));
     workers.spawn(metadata::mapping_sync::imdb(system.clone()));
+    workers.spawn(playback::warm_tracks(system.clone()));
+    workers.spawn(storage::monitor(system.clone()));
+    workers.spawn(metadata::artwork::portraits(system.clone()));
+    workers.spawn(metadata::artwork::monitor(system.clone()));
     workers.spawn(notifications::monitor(system.clone()));
     workers.spawn(files::auto::monitor(system.clone()));
     workers.spawn(system.clone().worker(policy));
@@ -128,9 +139,8 @@ async fn run(workers: &Handle) -> std::io::Result<()> {
 }
 
 async fn prepare_storage() -> std::io::Result<()> {
-    for dir in ["cache", "metadata", "images/catalog", "metadata/posters"] {
-        tokio::fs::create_dir_all(db::data().join(dir)).await?;
-    }
+    tokio::fs::create_dir_all(db::data()).await?;
+    storage::prepare(&db::data())?;
     if let Ok(media) = db::media().canonicalize() {
         let mut candidate = cache::path();
         while !candidate.exists() && candidate.pop() {}
@@ -154,7 +164,7 @@ async fn database_url() -> std::io::Result<Option<String>> {
         .filter(|s| !s.is_empty())
     {
         Some(url) => Some(url),
-        None => match tokio::fs::read_to_string(db::data().join("database.conf")).await {
+        None => match tokio::fs::read_to_string(db::data().join("config/database.conf")).await {
             Ok(url) => Some(url),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
             Err(e) => return Err(e),

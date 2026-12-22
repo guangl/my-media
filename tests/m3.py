@@ -336,7 +336,7 @@ with (
         assert fetch(api.base + session["url"].rsplit("/", 1)[0] + "/sidecar-0") == subtitle.read_bytes()
         state("close", session=session["session"])
         file_id = db.execute("SELECT id FROM mymedia.media_file WHERE path=%s", (str(video),)).fetchone()[0]
-        central = root / "1" / "sub" / str(file_id)
+        central = root / "1/shared/subtitles/active" / str(file_id)
         central.mkdir(parents=True)
         managed = central / "zh-Hans.srt"
         managed.write_bytes(captions.read_bytes() + b"\n")
@@ -538,6 +538,20 @@ with (
                 s for s in fetch(endpoint).decode().splitlines() if s.endswith(".ts")
             ]
             assert len(parts) >= 2, parts
+            joined = b"".join(fetch(endpoint.rsplit("/", 1)[0] + "/" + part)
+                              for part in parts[:2])
+            subprocess.run([
+                "ffmpeg", "-v", "error", "-xerror", "-i", "-", "-map", "0:v:0",
+                "-map", "0:a:0", "-f", "null", "-",
+            ], input=joined, check=True, timeout=15)
+            if reply is c:
+                packets = json.loads(subprocess.check_output([
+                    "ffprobe", "-v", "error", "-select_streams", "a:0",
+                    "-show_entries", "packet=pts", "-of", "json", "-",
+                ], input=joined, timeout=15))["packets"]
+                # 1024 samples at 48 kHz span 1920 ticks on the TS clock.
+                pts = [int(packet["pts"]) for packet in packets]
+                assert len(pts) > 200 and all(y - x == 1920 for x, y in zip(pts, pts[1:]))
             for part in [parts[-1], parts[0], parts[1]]:
                 payload = fetch(endpoint.rsplit("/", 1)[0] + "/" + part)
                 assert payload[0] == 71
@@ -870,16 +884,41 @@ with (
             length = int.from_bytes(raw[pos + 4:pos + 4 + width], "big") - (1 << (7 * width))
             raw[pos:pos + 9] = b"\xec" + ((1 << 56) + length + width - 5).to_bytes(8, "big")
         (hevc_dir / "Unindexed.mkv").write_bytes(raw)
+        for codec in ("ac3", "eac3"):
+            media([
+                "-i", str(hevc_dir / "Test.mkv"), "-map", "0:v:0", "-map", "0:a:0",
+                "-c:v", "copy", "-c:a", codec, "-ar", "48000", str(hevc_dir / f"Dolby{codec}.mkv"),
+            ])
         hevc_lib = api("CreateLibrary", {
             "kind": "movie", "name": "HEVC", "language": "zh-CN",
             "roots": [str(hevc_dir)],
         })["id"]
         wait_for(api, "completed", api("ManageTask", dict(action="scan", id=hevc_lib))["id"])
         items = api("Catalog", {"libraryId": hevc_lib})["items"]
-        assert len(items) == 2
+        assert len(items) == 4
         assert not list(root.rglob("*.clusters"))
         styled = b" subtitles " in media(["-filters"])
         for item in items:
+            if Path(item["path"]).stem.startswith("Dolby"):
+                reply = api("Playback", {"player": "apple", "itemId": item["id"], "mode": "remux"})
+                endpoint = api.base + reply["url"]
+                base = endpoint.rsplit("/", 1)[0] + "/"
+                parts = [s for s in fetch(endpoint).decode().splitlines() if s.endswith(".m4s")]
+                init = fetch(base + "init.mp4")
+                tag = b"dec3" if "Dolbyeac3" in item["path"] else b"dac3"
+                assert b"hvc1" in init and tag in init and len(parts) >= 2
+                for part in (parts[-1], parts[0]):
+                    frames = json.loads(subprocess.check_output([
+                        "ffprobe", "-v", "error", "-show_entries", "frame=media_type,pts_time",
+                        "-of", "json", "-",
+                    ], input=init + fetch(base + part), timeout=15))["frames"]
+                    video_pts, audio_pts = [
+                        next(float(f["pts_time"]) for f in frames if f["media_type"] == kind)
+                        for kind in ("video", "audio")
+                    ]
+                    assert abs(video_pts - audio_pts) < 0.07, (part, video_pts, audio_pts)
+                state("close", session=reply["session"])
+                continue
             for mode in ("remux", "audio"):
                 reply = api("Playback", {"player": "apple", "itemId": item["id"], "mode": mode})
                 endpoint = api.base + reply["url"]
@@ -938,7 +977,7 @@ with (
 
     # Corrupt only this disposable index. Start an actual Range session before
     # the search worker opens it, then read again after the snapshot is rebuilt.
-    index = next((root / "1/search-v3").glob("*/meta.json"))
+    index = next((root / "1/indexes/search-v3").glob("*/meta.json"))
     index.write_text("invalid metadata")
     with server(root, 1) as api:
         source = films / "Orbit.S01E02.mp4"

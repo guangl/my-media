@@ -18,6 +18,7 @@ fn language(tracks: &[Value], audio: bool) -> Value {
                     .any(|s| title.contains(s))
         } else {
             chinese
+                || super::captions::script_tag(&title).is_some()
                 || ["中文", "简体", "簡體", "繁体", "繁體", "chinese"]
                     .iter()
                     .any(|s| title.contains(s))

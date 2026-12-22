@@ -80,7 +80,11 @@ pub async fn router(system: Arc<System>) -> std::io::Result<Router> {
         .merge(manage::routes(system))
         .nest_service(
             "/images/catalog",
-            ServeDir::new(db::data().join("images/catalog")),
+            ServeDir::new(db::data().join("shared/images/catalog")),
+        )
+        .route(
+            "/images/tmdb/{size}/{name}",
+            get(crate::metadata::artwork::serve),
         )
         .route("/images/posters/{name}", get(crate::poster::serve))
         .route("/play/{token}/menu/{action}", post(playback::menu::command))

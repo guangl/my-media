@@ -61,7 +61,7 @@ pub(super) fn parse(bytes: &[u8]) -> Option<Links> {
 }
 
 static LINKS: LazyLock<Links> = LazyLock::new(|| {
-    match std::fs::read(db::data().join("episode-map.json")) {
+    match std::fs::read(db::data().join("config/episode-map.json")) {
         Ok(bytes) => {
             if let Some(links) = parse(&bytes) {
                 return links;

@@ -238,6 +238,11 @@ pub(super) async fn run(pool: &db::Db, t: &Task) -> Work<(String, bool)> {
         }
     } else {
         let (content, detail) = produce(pool, t).await?;
+        let content = if crate::files::auto::auto_import() {
+            scanner::simplified(&content, false)
+        } else {
+            content
+        };
         message = detail;
         let digest = blake3::hash(content.as_bytes()).to_hex().to_string();
         let n=sql_query("UPDATE mymedia.subtitle_job j SET stage='写入独立外挂',digest=$2,updated=now()
@@ -383,17 +388,24 @@ async fn review(pool: &db::Db, t: &Task) -> Work<(String, bool)> {
             return Err("无法抽取视频帧");
         }
         drop(_guard);
-        let mut ocr = tool("tesseract");
-        ocr.env("OMP_THREAD_LIMIT", "1").arg(&image).args([
-            "stdout",
-            "-l",
-            "chi_sim+chi_tra",
-            "--psm",
-            "6",
-        ]);
-        let bytes = output(ocr, 65536)
-            .await
-            .map_err(|_| "请检查 Tesseract 和简繁中文模型")?;
+        // Tesseract's single-block layout can abort on an individual frame.
+        let recognize = |mode: &str| {
+            let mut ocr = tool("tesseract");
+            ocr.env("OMP_THREAD_LIMIT", "1").arg(&image).args([
+                "stdout",
+                "-l",
+                "chi_sim+chi_tra",
+                "--psm",
+                mode,
+            ]);
+            output(ocr, 65536)
+        };
+        let bytes = match recognize("6").await {
+            Ok(bytes) => bytes,
+            Err(_) => recognize("11")
+                .await
+                .map_err(|_| "两种布局均识别失败，请检查 Tesseract 和简繁中文模型")?,
+        };
         let text = String::from_utf8_lossy(&bytes);
         if dialogue.observe(&text) {
             confirmed.push(format!("{time:.1} 秒"));

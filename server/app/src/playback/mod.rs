@@ -1,5 +1,5 @@
 use crate::{
-    db,
+    System, db,
     db::{Result, invalid, offline},
     files::bandwidth::Input,
     metrics,
@@ -50,6 +50,7 @@ mod external_audio;
 pub(crate) mod live;
 pub(crate) mod matroska;
 pub(crate) mod menu;
+mod recent;
 mod subtitles;
 
 struct Session {
@@ -69,6 +70,7 @@ struct Session {
     sidecars: Vec<std::path::PathBuf>,
     duration: f64,
     fmp4: bool,
+    delay_moov: bool,
     vision: Option<u64>,
     points: Vec<f64>,
     clusters: Option<matroska::Clusters>,
@@ -298,11 +300,88 @@ impl ProbeCache {
 
 static PROBE_CACHE: LazyLock<Mutex<ProbeCache>> = LazyLock::new(Mutex::default);
 
+fn probe_file(path: &str, version: &str) -> std::path::PathBuf {
+    let key = blake3::hash(format!("v1\0{path}\0{version}").as_bytes());
+    db::data().join("cache/tracks").join(key.to_hex().as_str())
+}
+
+pub(crate) async fn persist_probe(path: &str, version: &str, bytes: &[u8]) {
+    if bytes.len() > 256 * 1024 {
+        return;
+    }
+    let dest = probe_file(path, version);
+    let Some(dir) = dest.parent() else { return };
+    if tokio::fs::create_dir_all(dir).await.is_err() {
+        return;
+    }
+    let Ok(temp) = tempfile::NamedTempFile::new_in(dir) else {
+        return;
+    };
+    if tokio::fs::write(temp.path(), bytes).await.is_ok() {
+        let _ = temp.persist(dest);
+    }
+}
+
+// Upgrade existing libraries gradually. Fresh scans populate the same cache directly.
+pub(crate) async fn warm_tracks(system: Arc<System>) {
+    if !crate::files::auto::auto_import() {
+        return;
+    }
+    loop {
+        tokio::time::sleep(Duration::from_secs(45)).await;
+        let Ok(pool) = system.ready().await else {
+            continue;
+        };
+        let Ok(mut conn) = db::connection(pool).await else {
+            continue;
+        };
+        let rows=sql_query("SELECT json_build_array(c.path,c.fingerprint)::text data FROM mymedia.catalog c
+      JOIN mymedia.library l ON l.id=c.library_id WHERE NOT l.retired AND l.kind IN ('anime','series','movie','documentary')
+      AND NOT c.root=ANY(l.unavailable) AND c.root=ANY(l.roots) AND NOT c.removed AND NOT c.held
+      AND c.problem='' AND c.missing_since IS NULL ORDER BY c.added_at DESC").load::<Data>(&mut conn).await;
+        drop(conn);
+        let Ok(rows) = rows else { continue };
+        for row in rows {
+            let Ok((path, fp)) = serde_json::from_str::<(String, String)>(&row.data) else {
+                continue;
+            };
+            let Some((version, _)) = fp.rsplit_once(':') else {
+                continue;
+            };
+            if discs::image(&path)
+                || tokio::fs::try_exists(probe_file(&path, version))
+                    .await
+                    .unwrap_or(true)
+            {
+                continue;
+            }
+            tokio::time::sleep(Duration::from_secs(3)).await;
+            while active() {
+                tokio::time::sleep(Duration::from_secs(15)).await
+            }
+            if scanner::same(&path, &fp)
+                && let Ok(bytes) = probe_bytes(&path).await
+                && scanner::same(&path, &fp)
+            {
+                persist_probe(&path, version, &bytes).await;
+            }
+        }
+        tokio::time::sleep(Duration::from_secs(3600)).await;
+    }
+}
+
 async fn inspect(path: &str) -> Result<Value> {
     serde_json::from_slice(&probe_bytes(path).await?).map_err(|_| invalid("无法读取轨道"))
 }
 
 async fn probe_bytes(path: &str) -> Result<Bytes> {
+    if scanner::probe::m2v(path) {
+        return scanner::probe::inspect(path)
+            .await
+            .filter(|out| out.status.success())
+            .map(|out| Bytes::from(out.stdout))
+            .ok_or_else(|| invalid("无法读取 MPEG 视频"));
+    }
     let _guard = metrics::Counter::enter(&metrics::CHILDREN);
     let out=tokio::time::timeout(Duration::from_secs(12),probe(path).args(["-show_entries","format=start_time,duration,bit_rate:stream=codec_type,codec_name,pix_fmt,codec_tag_string,avg_frame_rate,width,height,channels,sample_rate,bit_rate:stream_side_data=side_data_type,dv_profile:stream_tags=language,title:stream_disposition=comment,hearing_impaired:chapter=start_time:chapter_tags=title","-of","json","-i",path]).output()).await;
     if let Ok(Ok(v)) = out
@@ -488,16 +567,44 @@ pub async fn start(pool: &db::Db, r: PlaybackRequest, client: String) -> Result<
     let source = reader
         .as_ref()
         .map_or(path.as_str(), |input| input.url.as_str());
+    let version = fp.rsplit_once(':').map_or(fp.as_str(), |(v, _)| v);
     let cached = if disc.is_none() {
         PROBE_CACHE.lock().unwrap().get(&path, &fp)
     } else {
         None
     };
     let store_probe = disc.is_none() && cached.is_none();
-    let raw = match cached {
-        Some(data) => data,
-        None => probe_bytes(source).await?,
-    };
+    // Directory walks and the cold container probe are independent on a NAS.
+    let file_id = field("file");
+    let (raw, companions, mut sidecars) = tokio::join!(
+        async {
+            match cached {
+                Some(data) => Ok(data),
+                None if disc.is_none() => {
+                    if let Ok(bytes) = tokio::fs::read(probe_file(&path, version)).await
+                        && serde_json::from_slice::<Value>(&bytes)
+                            .is_ok_and(|v| v["streams"].is_array())
+                    {
+                        Ok(Bytes::from(bytes))
+                    } else {
+                        let raw = probe_bytes(source).await?;
+                        persist_probe(&path, version, &raw).await;
+                        Ok(raw)
+                    }
+                }
+                None => probe_bytes(source).await,
+            }
+        },
+        async {
+            if r.download && r.player != "mpv" && r.mode != "auto" {
+                Vec::new()
+            } else {
+                external_audio::discover(&path).await
+            }
+        },
+        downloads::available(&path, &file_id, true),
+    );
+    let raw = raw?;
     let info: Value = serde_json::from_slice(&raw).map_err(|_| invalid("无法读取轨道"))?;
     let streams = info["streams"]
         .as_array()
@@ -506,11 +613,6 @@ pub async fn start(pool: &db::Db, r: PlaybackRequest, client: String) -> Result<
         .iter()
         .find(|s| s["codec_type"] == "video")
         .ok_or_else(|| invalid("缺少视频"))?;
-    let companions = if r.download && r.player != "mpv" && r.mode != "auto" {
-        Vec::new()
-    } else {
-        external_audio::discover(&path).await
-    };
     let embedded: Vec<_> = streams
         .iter()
         .filter(|s| s["codec_type"] == "audio")
@@ -520,7 +622,13 @@ pub async fn start(pool: &db::Db, r: PlaybackRequest, client: String) -> Result<
     } else {
         r.audio as usize
     };
-    let companion = audio.checked_sub(embedded.len());
+    let raw_mpeg = scanner::probe::m2v(&path);
+    let silent = embedded.is_empty()
+        && companions.is_empty()
+        && audio == 0
+        && raw_mpeg
+        && info["format"]["format_name"] == "mpegvideo";
+    let companion = audio.checked_sub(embedded.len()).filter(|_| !silent);
     let codec = |s: &Value| s["codec_name"].as_str().unwrap_or("").to_owned();
     let selected = match companion {
         Some(i) => companions
@@ -528,6 +636,7 @@ pub async fn start(pool: &db::Db, r: PlaybackRequest, client: String) -> Result<
             .ok_or_else(|| invalid("没有所选音轨"))?
             .codec
             .clone(),
+        None if silent => String::new(),
         None => codec(embedded[audio]),
     };
     let native = matches!(
@@ -583,13 +692,33 @@ pub async fn start(pool: &db::Db, r: PlaybackRequest, client: String) -> Result<
     if !prepare && !native && (mode != "direct" || r.player == "apple") {
         return Err(invalid("请使用支持原始视频编码的客户端，服务端不转码视频"));
     }
-    let duration = number(&info["format"]["duration"]);
+    let mut duration = number(&info["format"]["duration"]);
+    if duration <= 0. && raw_mpeg {
+        duration = scanner::probe::elementary_duration(video).unwrap_or_default();
+    }
+    if mode != "direct"
+        && duration > 0.
+        && companion.is_none()
+        && std::path::Path::new(&path)
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("mkv"))
+        && let Some(end) = matroska::playable_end(
+            &path,
+            streams,
+            audio,
+            duration,
+            number(&info["format"]["start_time"]),
+        )
+        .await
+    {
+        duration = end;
+    }
     if duration <= 0. {
         return Err(invalid("无有效时长"));
     }
     let mut assets = apple::Assets::default();
     if prepare {
-        let (selected, extra) = if r.download {
+        let (selected, extra) = if silent || r.download {
             (apple::Audio::All, companions.as_slice())
         } else if let Some(index) = companion {
             (apple::Audio::External, &companions[index..=index])
@@ -610,7 +739,6 @@ pub async fn start(pool: &db::Db, r: PlaybackRequest, client: String) -> Result<
             )
             .await?;
     }
-    let mut sidecars = downloads::available(&path, &field("file"), true).await;
     if r.player == "apple" {
         assets
             .captions(
@@ -682,6 +810,7 @@ pub async fn start(pool: &db::Db, r: PlaybackRequest, client: String) -> Result<
             .collect(),
         vision: scanner::probe::vision_profile(video),
         fmp4: codec(video) == "hevc",
+        delay_moov: mode == "remux" && matches!(selected.as_str(), "ac3" | "eac3"),
         points,
         clusters,
         canvas: (
@@ -725,15 +854,19 @@ pub async fn start(pool: &db::Db, r: PlaybackRequest, client: String) -> Result<
             last: Instant::now(),
         },
     );
-    let fps = video["avg_frame_rate"]
-        .as_str()
-        .and_then(|s| s.split_once('/'))
-        .and_then(|(a, b)| Some(a.parse::<f64>().ok()? / b.parse::<f64>().ok()?))
-        .filter(|v| v.is_finite() && *v > 0.)
-        .unwrap_or(24.);
+    let fps = video[if raw_mpeg {
+        "r_frame_rate"
+    } else {
+        "avg_frame_rate"
+    }]
+    .as_str()
+    .and_then(|s| s.split_once('/'))
+    .and_then(|(a, b)| Some(a.parse::<f64>().ok()? / b.parse::<f64>().ok()?))
+    .filter(|v| v.is_finite() && *v > 0.)
+    .unwrap_or(24.);
     Ok(PlaybackResponse {
         playback_cache_mode: field("cacheMode"),
-        playback_cache_mib: v["cacheMiB"].as_u64().unwrap_or(128) as u32,
+        playback_cache_mib: v["cacheMiB"].as_u64().unwrap_or(1024) as u32,
         disc_angles,
         disc_titles,
         disc_title: r.disc_title.clone(),
@@ -757,7 +890,11 @@ pub async fn start(pool: &db::Db, r: PlaybackRequest, client: String) -> Result<
         duration,
         position: number(&v["position"]).min(duration),
         speed: v["speed"].as_f64().unwrap_or(1.),
-        audio: (audio + 1).to_string(),
+        audio: if silent {
+            "no".into()
+        } else {
+            (audio + 1).to_string()
+        },
         fps,
         bitrate: number(&info["format"]["bit_rate"]),
         tracks: streams
@@ -773,6 +910,12 @@ pub async fn start(pool: &db::Db, r: PlaybackRequest, client: String) -> Result<
                     if let Some(title) =
                         s["tags"]["title"].as_str().filter(|v| !v.trim().is_empty())
                     {
+                        if s["codec_type"] == "subtitle"
+                            && let Some(tag) = scanner::captions::script_tag(title)
+                        {
+                            label.push(' ');
+                            label.push_str(tag);
+                        }
                         label.push_str(" · ");
                         label.extend(title.chars().filter(|c| !c.is_control()).take(128));
                     }
@@ -1141,6 +1284,23 @@ async fn read_init(reader: &mut (impl tokio::io::AsyncRead + Unpin)) -> std::io:
     Ok(init)
 }
 
+// Independent AAC encoders each produce a priming frame and round their
+// last frame up. Align both ends to the same absolute AAC clock so seeks
+// and out-of-order requests produce exactly adjacent packets.
+fn aac_filters(start: f64, end: f64) -> (String, String) {
+    let boundary = |seconds: f64| (seconds * 48000. / 1024.).round() as i64 * 1024;
+    // first_pts uses input samples. Normalize before aligning 44.1 kHz sources.
+    let first = boundary(start);
+    let last = boundary(end);
+    let samples = last - first;
+    (
+        format!(
+            "aresample=48000,aresample=async=1000:first_pts={first},apad=whole_len={samples},atrim=end_sample={samples}"
+        ),
+        format!("noise=drop='lt(pts,{first})+gte(pts,{last})'"),
+    )
+}
+
 async fn segment(s: Arc<Session>, index: usize, head: bool, init: bool) -> Http {
     let pair = s
         .points
@@ -1153,6 +1313,14 @@ async fn segment(s: Arc<Session>, index: usize, head: bool, init: bool) -> Http 
     )];
     if head {
         return Ok((headers, Body::empty()).into_response());
+    }
+    if let Some(i) = s.companion
+        && !s.companions[i].valid()
+    {
+        return Err(StatusCode::GONE);
+    }
+    if !init && let Some(bytes) = recent::RECENT.lock().unwrap().get(&s, index) {
+        return Ok((headers, bytes).into_response());
     }
     let slot = ENCODERS
         .try_acquire()
@@ -1168,14 +1336,18 @@ async fn segment(s: Arc<Session>, index: usize, head: bool, init: bool) -> Http 
     );
     // Keep each HEVC GOP together in decode order. Leading B-frames can
     // precede their keyframe in presentation time but depend on that frame.
-    // frag_discont starts tfdt at the first PTS. Subtract the initial
-    // composition offset so it starts at DTS even when GOP depths differ.
+    // With delayed moov FFmpeg sees the first packet and accounts for the
+    // composition offset itself. Applying setts again shifts video early.
     let video_filter = if s.fmp4 {
-        format!(
-            "noise=drop='if(key,st(0,between(pts*tb,{},{})));not(ld(0))',setts=pts=PTS-STARTPTS+STARTDTS:dts=DTS-STARTPTS+STARTDTS",
+        let mut filter = format!(
+            "noise=drop='if(key,st(0,between(pts*tb,{},{})));not(ld(0))'",
             start - 0.00001,
             pair[1] - 0.00001
-        )
+        );
+        if !s.delay_moov {
+            filter.push_str(",setts=pts=PTS-STARTPTS+STARTDTS:dts=DTS-STARTPTS+STARTDTS");
+        }
+        filter
     } else {
         trim.clone()
     };
@@ -1183,9 +1355,6 @@ async fn segment(s: Arc<Session>, index: usize, head: bool, init: bool) -> Http 
     let slice = s.input(&mut cmd, start, pair[1], true);
     let mapping = if let Some(index) = s.companion {
         let track = &s.companions[index];
-        if !track.valid() {
-            return Err(StatusCode::GONE);
-        }
         cmd.args(["-ss", &start.to_string(), "-i", &track.path]);
         "1:a:0".to_owned()
     } else {
@@ -1210,14 +1379,9 @@ async fn segment(s: Arc<Session>, index: usize, head: bool, init: bool) -> Http 
         if s.mode == "audio" { "aac" } else { "copy" },
     ]);
     if s.mode == "audio" {
+        let (filter, packets) = aac_filters(start, pair[1]);
         cmd.args([
-            "-b:a",
-            "192k",
-            "-ac",
-            "2",
-            "-af",
-            // Preserve the shared PTS origin. Never pad each seek back to time zero.
-            &format!("aresample=async=1000,atrim=start={start}"),
+            "-b:a", "192k", "-ac", "2", "-af", &filter, "-bsf:a", &packets,
         ]);
     } else {
         cmd.args(["-bsf:a", &trim]);
@@ -1225,8 +1389,6 @@ async fn segment(s: Arc<Session>, index: usize, head: bool, init: bool) -> Http 
     // Preserve a common presentation clock across independently requested segments.
     cmd.args(["-avoid_negative_ts", "disabled", "-output_ts_offset", "1"]);
     if s.fmp4 {
-        // Apple HLS needs HEVC in fMP4. frag_discont with edit lists preserves
-        // absolute decode timestamps when each seek starts a new muxer.
         if s.vision.is_some() {
             // Preserve the Dolby Vision configuration record in the init segment.
             cmd.args(["-strict", "unofficial"]);
@@ -1235,14 +1397,29 @@ async fn segment(s: Arc<Session>, index: usize, head: bool, init: bool) -> Http 
             "-tag:v",
             if s.vision == Some(5) { "dvh1" } else { "hvc1" },
             "-movflags",
-            "+empty_moov+default_base_moof+frag_keyframe+frag_discont+skip_trailer",
+            if s.delay_moov {
+                // AC-3 and E-AC-3 sample descriptions require the first packet.
+                "+empty_moov+delay_moov+default_base_moof+frag_keyframe+frag_discont+skip_trailer"
+            } else {
+                "+empty_moov+default_base_moof+frag_keyframe+frag_discont+skip_trailer"
+            },
+            // A shared init cannot carry a different edit list for every open GOP.
+            // Keep original decode times in tfdt when delaying the Dolby header.
             "-use_editlist",
-            "1",
+            if s.delay_moov { "0" } else { "1" },
             "-f",
             "mp4",
         ]);
     } else {
-        cmd.args(["-muxdelay", "0", "-f", "mpegts"]);
+        // Every independently muxed TS segment restarts its continuity counters.
+        cmd.args([
+            "-muxdelay",
+            "0",
+            "-mpegts_flags",
+            "+initial_discontinuity",
+            "-f",
+            "mpegts",
+        ]);
     }
     let mut child = cmd
         .arg("pipe:1")
@@ -1267,12 +1444,41 @@ async fn segment(s: Arc<Session>, index: usize, head: bool, init: bool) -> Http 
         .and_then(|r| r.ok())
         .ok_or(StatusCode::BAD_GATEWAY)?;
     // Dropping the HTTP body on a seek drops the process and its permits as well.
-    let stream = tokio_stream::once(Ok(first))
-        .chain(reader)
-        .map(move |chunk| {
-            let _keep = (&slot, &guard, &child);
-            chunk
-        });
+    // Forward chunks immediately. Only publish a replay after EOF and a clean exit.
+    let stream = futures_util::stream::try_unfold(
+        (Some(first), reader, child, Some(Vec::new()), slot, guard),
+        move |(first, mut reader, mut child, mut copy, slot, guard)| {
+            let session = s.clone();
+            async move {
+                let chunk = match first {
+                    Some(bytes) => bytes,
+                    None => match reader.next().await.transpose()? {
+                        Some(bytes) => bytes,
+                        None => {
+                            if !child.wait().await?.success() {
+                                return Err(std::io::Error::other("incomplete media segment"));
+                            }
+                            if let Some(data) = copy {
+                                recent::RECENT
+                                    .lock()
+                                    .unwrap()
+                                    .insert(&session, index, data.into());
+                            }
+                            return Ok(None);
+                        }
+                    },
+                };
+                if let Some(data) = &mut copy {
+                    if data.len() + chunk.len() <= recent::MAX_SEGMENT {
+                        data.extend_from_slice(&chunk);
+                    } else {
+                        copy = None;
+                    }
+                }
+                Ok(Some((chunk, (None, reader, child, copy, slot, guard))))
+            }
+        },
+    );
     Ok((headers, Body::from_stream(stream)).into_response())
 }
 async fn preview(s: Arc<Session>, seconds: u32) -> Http {

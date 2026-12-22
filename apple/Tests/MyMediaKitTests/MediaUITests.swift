@@ -359,7 +359,7 @@ import Testing
   }
   let urls = EpisodeSection.nearbyStills(rows, current: rows[2], client: client)
   #expect(urls.map(\.lastPathComponent) == ["3.jpg", "2.jpg", "4.jpg", "1.jpg"])
-  #expect(urls.allSatisfy { ArtworkRequest(url: $0, pixels: 640).isTMDBImage })
+  #expect(urls.allSatisfy { $0.host == "127.0.0.1" && $0.path.hasPrefix("/images/tmdb/w500/") })
   #expect(EpisodeSection.nearbyStills(rows, current: Clip(), client: client).isEmpty)
 }
 

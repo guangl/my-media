@@ -169,6 +169,20 @@ async fn tick(pool: &db::Db) -> Result<()> {
         return Ok(());
     };
     let task: Task = serde_json::from_str(&row.data).map_err(offline)?;
+    // The eligibility join in claim.sql can stop matching while a review
+    // waits behind a scan. Never retry an obsolete review as an OCR failure.
+    if task.review && task.path.is_empty() {
+        sql_query(
+            "UPDATE mymedia.subtitle_job SET status='cancelled',lease=NULL,updated=now(),
+            stage='',detail='影片或字幕状态已变化，取消画面核查',retry_at=NULL
+            WHERE lease=$1::uuid AND status='running' AND review",
+        )
+        .bind::<Text, _>(&task.lease)
+        .execute(&mut db::connection(pool).await?)
+        .await
+        .map_err(offline)?;
+        return Ok(());
+    }
     let work = timeout(Duration::from_secs(7200), process::run(pool, &task));
     tokio::pin!(work);
     let (state, detail, hard) = loop {

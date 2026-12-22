@@ -10,7 +10,7 @@ export function Settings({ data, refresh }: { data: GetStatusResponse; refresh: 
   const [capacity, setCapacity] = useState(String(data.cacheGib));
 
   const [mode, setMode] = useState(data.playbackCacheMode || "memory");
-  const [budget, setBudget] = useState(String(data.playbackCacheMib || 128));
+  const [budget, setBudget] = useState(String(data.playbackCacheMib || 1024));
   const [completionMode, setCompletionMode] = useState(data.completionMode || "next");
   const [subtitleMode, setSubtitleMode] = useState(data.subtitleMode || "zh");
   const validBudget =

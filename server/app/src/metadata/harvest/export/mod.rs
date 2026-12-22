@@ -105,7 +105,7 @@ pub(super) async fn save(pool: &Db, job: &Value) -> Result<String> {
         json!({"ids":[job["id"]],"library":job["library"],"options":job["request"]["export"]});
     let bytes = build(pool, &options).await?;
     // Only server-generated identifiers enter the filesystem path.
-    let path = format!("metadata/exports/{}.zip", string(&job["id"]));
+    let path = format!("exports/{}.zip", string(&job["id"]));
     let destination = db::data().join(&path);
     tokio::task::spawn_blocking(move || {
         let directory = destination

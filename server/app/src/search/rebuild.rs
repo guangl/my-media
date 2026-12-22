@@ -19,7 +19,7 @@ pub(super) struct Slots {
 
 impl Slots {
     pub fn open(origin: &str) -> Result<(Self, Engine), Error> {
-        let root = db::data().join("search-v3").join(origin);
+        let root = db::data().join("indexes/search-v3").join(origin);
         std::fs::create_dir_all(root.parent().unwrap())?;
         let lock = OpenOptions::new()
             .create(true)

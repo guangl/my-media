@@ -18,6 +18,8 @@ from harness import choose, collect_coverage, server, url, wait_for
 
 
 class Catalog(BaseHTTPRequestHandler):
+    profile_requests = 0
+
     def do_POST(self):
         assert urlparse(self.path).path == "/bangumi/search/characters"
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
@@ -59,6 +61,7 @@ class Catalog(BaseHTTPRequestHandler):
                 dict(id=51, name="Alex"), dict(id=0, name="Alex"),
             ])
         elif req.path.startswith("/tmdb/person/"):
+            Catalog.profile_requests += 1
             assert parse_qs(req.query)["append_to_response"] == ["combined_credits"]
             movie = dict(id=1, media_type="movie", title="North",
                          character="Pilot", release_date="2010-01-01", vote_average=8.5)
@@ -229,6 +232,9 @@ with (
         assert person["aliases"] == ["阿历克斯"] and person["birthday"] == ""
         assert person["photo"].startswith("/images/posters/")
         assert urlopen(api.base + person["photo"], timeout=5).read()[8:12] == b"WEBP"
+        requests = Catalog.profile_requests
+        assert json.load(urlopen(people + "/51", timeout=5)) == person
+        assert Catalog.profile_requests == requests
         actor, tv, director = person["works"]
         assert actor["year"] == "2010" and actor["rating"] == "8.5"
         assert actor["character"] == "Pilot" and actor["itemId"] and not actor["favorite"]

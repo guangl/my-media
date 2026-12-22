@@ -11,6 +11,6 @@ WITH selected AS (
  ORDER BY c.id LIMIT 1001
 )
 SELECT json_build_object('id',id,'root',root,'roots',roots,'path',path,'fingerprint',fingerprint,
- 'title',coalesce(nullif(fields->>'title',''),series),'year',year,'season',season,'episode',episode,
+ 'title',CASE WHEN naming LIKE '{flat}%' AND episode<>'' AND series<>'' THEN series ELSE coalesce(nullif(fields->>'title',''),series) END,'year',year,'season',season,'episode',episode,
  'tracks',media_info->'tracks','naming',naming,'quality',coalesce(media_info->>'resolution',''),
  'valid',root=ANY(roots) AND NOT root=ANY(unavailable) AND NOT held AND missing_since IS NULL)::text AS data FROM targets ORDER BY path

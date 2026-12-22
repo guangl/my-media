@@ -613,7 +613,8 @@ with TemporaryDirectory() as tmp, sync_playwright() as playwright:
         assert not page.get_by_role("button", name="文件操作").count()
         selected.uncheck()
         with page.expect_response("**/mymedia.v1.SystemService/ManageTask") as submitted:
-            page.get_by_role("button", name="重新扫描").click()
+            page.get_by_role("button", name="更多操作", exact=True).click()
+            page.get_by_role("menuitem", name="重新扫描").click()
         assert submitted.value.ok
         page.get_by_role("tooltip").get_by_text("扫描已提交，可在任务页查看。").wait_for()
         assert not page.locator(".results .warn").filter(has_text="扫描已提交").count()

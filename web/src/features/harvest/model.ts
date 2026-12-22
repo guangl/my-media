@@ -74,7 +74,16 @@ export type Entry = Pick<
 export function selected(items: Entry[], fallback: Kind): Work[] {
   const works = new Map<string, Work>();
   for (const row of items) {
-    const query = row.series || row.title || row.path;
+    const query =
+      fallback === "av"
+        ? row.externalId ||
+          row.path
+            .split("/")
+            .at(-1)
+            ?.replace(/\.[^.]+$/, "") ||
+          row.title ||
+          ""
+        : row.series || row.title || row.path;
     const kind = fallback === "av" ? "av" : (row.kind ?? fallback);
     const year = row.year && /^\d{4}$/.test(row.year) ? Number(row.year) : undefined;
     const external = kind !== "av" && row.provider !== "local" ? row.externalId : "";

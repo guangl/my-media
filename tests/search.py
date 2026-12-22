@@ -195,7 +195,7 @@ with psycopg.connect(url, autocommit=True) as db, tempfile.TemporaryDirectory() 
                 "select count(*) from mymedia.catalog where not removed").fetchone()[0]
             checkpoint = {"cursor": page["cursor"]}
             assert api("LibraryChanges", checkpoint) == checkpoint
-        active = next((root / "1/search-v3").glob("*/meta.json")).parent
+        active = next((root / "1/indexes/search-v3").glob("*/meta.json")).parent
         active.with_suffix(".rebuild").touch()
         if size == 100000:
             wait_metric("search_rebuild_position", 1)

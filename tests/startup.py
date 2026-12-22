@@ -36,5 +36,7 @@ with TemporaryDirectory() as tmp:
         MYMEDIA_CACHE_DIR=str(media),
     )
     rejected("应用数据目录不能位于 Web 静态目录内", MYMEDIA_WEB_DIR=str(root))
-    (root / "data/database.conf").mkdir()
+    # A legacy file must never win over the configured location.
+    (root / "data/database.conf").write_text("unused")
+    (root / "data/config/database.conf").mkdir()
     rejected("Is a directory")

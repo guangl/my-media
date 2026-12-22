@@ -239,7 +239,7 @@ with (
         raise AssertionError((rows, calls))
 
     with server(root, 1, **env) as api:
-        (root / "1" / "imdb-ratings.json").write_text(
+        (root / "1/shared" / "imdb-ratings.json").write_text(
             '{"tt1234567":{"value":8.1,"count":370}}'
         )
         api("Configure", dict(serverName="Collections", cacheGib=1, apply=True))
@@ -278,7 +278,7 @@ with (
         )["batch"]
         assert call("pause", batch=batch)["count"] == 5
         assert len(call("list", status="paused")) == 5
-    with server(root, 1, **env) as api:
+    with server(root, 1, MYMEDIA_AUTO_IMPORT="1", **env) as api:
         assert call("resume", batch=batch)["count"] == 5
         db.execute("UPDATE mymedia.work_limit SET slots=2 WHERE kind='metadata'")
         rows = wait(batch, ["done"] * 4 + ["review"])
@@ -415,7 +415,7 @@ with (
             if output != "pending":
                 break
             time.sleep(0.2)
-        assert output.startswith("metadata/exports/"), output
+        assert output.startswith("exports/"), output
         with zipfile.ZipFile(root / "1" / output) as z:
             assert z.testzip() is None and any(
                 p.endswith(".png") for p in z.namelist()
@@ -561,6 +561,13 @@ with (
         subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=s=160x90:d=1",
                         "-f", "lavfi", "-i", "sine=duration=1", "-c:v", "mpeg4", "-c:a", "aac",
                         str(subdir / "confidential.mp4")], check=True)
+        (subdir / "fanart.jpg").write_bytes(jacket.read_bytes())
+        traditional = subdir / "confidential.zh-TW.srt"
+        english = subdir / "confidential.en.srt"
+        traditional.write_text("1\n00:00:00,000 --> 00:00:00,900\n電影\n")
+        english.write_text("1\n00:00:00,000 --> 00:00:00,900\nTest\n")
+        for source in [traditional, english]:
+            os.utime(source, (1, 1))
         calls.clear()
         private_id = api("CreateLibrary", dict(name="Private", kind="movie", language="zh-CN",
                                                provider="auto", roots=[str(private)]))["id"]
@@ -574,7 +581,24 @@ with (
             time.sleep(0.1)
         assert row and row[:3] == ("av", "ABC-123", "Alex、Lee"), (row, calls)
         assert row[3].endswith("-1440-q90-v1.webp"), row
+        assert db.execute("SELECT fields->>'backdrop' FROM mymedia.catalog WHERE library_id=%s",
+                          (private_id,)).fetchone()[0].endswith("-960-q82-v1.webp")
         assert "/images/digital/video/abc00123/abc00123pl.jpg" in calls
         assert not any("confidential" in path or ".private-video" in path for path in calls)
+        assert not traditional.exists() and not english.exists()
+        assert any("电影" in p.read_text() for p in (root / "1/shared/subtitles/active").glob("*/*.zh-Hans.srt"))
+        assert len(list((root / "1/shared/subtitles/original").glob("*/confidential.*.srt"))) == 2
+        # Explicitly opt into legacy per-title automatic organization.
+        db.execute("UPDATE mymedia.library SET naming='{title}' WHERE id=%s", (private_id,))
+        loose = private / "ABC-124.mp4"
+        loose.write_bytes((subdir / "confidential.mp4").read_bytes())
+        wait_for(api, "completed", api("ManageTask", dict(action="scan", id=private_id))["id"])
+        db.execute("""UPDATE mymedia.catalog SET added_at=now()-interval '3 minutes',
+            provider='av', note='已采集', refresh_at=NULL,claim=NULL WHERE path=%s""", (str(loose),))
+        for _ in range(350):
+            if (private / "ABC-124/ABC-124.mp4").is_file():
+                break
+            time.sleep(0.1)
+        assert not loose.exists() and (private / "ABC-124/ABC-124.mp4").is_file(), db.execute("SELECT result FROM mymedia.organize_attempt").fetchall()
     src.shutdown()
     print("Harvest OK")

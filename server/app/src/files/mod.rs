@@ -1,3 +1,4 @@
+pub(crate) use self::disk::retire_caption;
 pub(crate) use self::disk::validate_template;
 use crate::{
     db::{self, Result, invalid, offline},
@@ -101,7 +102,7 @@ async fn prepare(pool: &db::Db, id: &str, r: &Intent) -> Result<Plan> {
     if !shelf::uuid(id)
         || r.items.is_empty()
         || r.items.len() > 100
-        || !matches!(r.scope.as_str(), "version" | "episode" | "work")
+        || !matches!(r.scope.as_str(), "version" | "episode" | "work" | "private")
         || r.items.iter().any(|i| !shelf::uuid(&i.id))
     {
         return Err(stale());
@@ -113,7 +114,7 @@ async fn prepare(pool: &db::Db, id: &str, r: &Intent) -> Result<Plan> {
         .load::<Data>(&mut db::connection(pool).await?)
         .await
         .map_err(offline)?;
-    let items = rows
+    let mut items = rows
         .iter()
         .map(|row| serde_json::from_str::<Item>(&row.data).map_err(offline))
         .collect::<Result<Vec<_>>>()?;
@@ -122,6 +123,27 @@ async fn prepare(pool: &db::Db, id: &str, r: &Intent) -> Result<Plan> {
     }
     let roots = items[0].roots.clone();
     let (action, root) = (r.action, r.root);
+    if r.scope == "private" {
+        let [item] = items.as_mut_slice() else {
+            return Err(stale());
+        };
+        if !auto::auto_import()
+            || action != Action::Move
+            || !item.root.ends_with(".private-video")
+            || item.path.parent() != Some(&item.root)
+            || roots.get(root).map(PathBuf::from).as_ref() != Some(&item.root)
+        {
+            return Err(stale());
+        }
+        item.title = item
+            .path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .ok_or_else(stale)?
+            .to_owned();
+        item.naming = "{title}/{title}{clean}".into();
+        item.episode.clear();
+    }
     let track = r.track;
     let source = r.items[0].id.clone();
     if (action == Action::Extract) != track.is_some() || (track.is_some() && r.scope != "version") {

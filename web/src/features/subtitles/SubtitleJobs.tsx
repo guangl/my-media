@@ -168,30 +168,40 @@ export function SubtitleJobs({
                 <div>
                   <h4>补全缺失字幕</h4>
                   <Group>
-                    <Button
-                      disabled={busy || selection.length === 0}
-                      onClick={() => submit(selection)}
-                    >
-                      补全所选（{selection.length}）
-                    </Button>
-                    <Button variant="default" disabled={busy} onClick={() => submit([], true)}>
-                      补全{scope}缺失字幕
-                    </Button>
+                    {selection.length ? (
+                      <Button
+                        disabled={busy || selection.length === 0}
+                        onClick={() => submit(selection)}
+                      >
+                        补全所选（{selection.length}）
+                      </Button>
+                    ) : (
+                      <Button variant="default" disabled={busy} onClick={() => submit([], true)}>
+                        补全{scope}缺失字幕
+                      </Button>
+                    )}
                   </Group>
                 </div>
                 <div>
                   <h4>核查画面中的硬字幕</h4>
                   <Group>
-                    <Button
-                      variant="light"
-                      disabled={busy || !selection.length}
-                      onClick={() => submit(selection, false, true)}
-                    >
-                      重新检测所选
-                    </Button>
-                    <Button variant="subtle" disabled={busy} onClick={() => submit([], true, true)}>
-                      重新检测{scope}未检出项
-                    </Button>
+                    {selection.length ? (
+                      <Button
+                        variant="light"
+                        disabled={busy || !selection.length}
+                        onClick={() => submit(selection, false, true)}
+                      >
+                        重新检测所选
+                      </Button>
+                    ) : (
+                      <Button
+                        variant="subtle"
+                        disabled={busy}
+                        onClick={() => submit([], true, true)}
+                      >
+                        重新检测{scope}未检出项
+                      </Button>
+                    )}
                   </Group>
                 </div>
               </div>

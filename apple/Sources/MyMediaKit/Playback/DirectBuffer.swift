@@ -19,6 +19,7 @@ import UniformTypeIdentifiers
   private var timeline: Task<Void, Never>?
   private var checked: Double?
   private var verifiedUntil = 0.0
+  private let history: SeekCache<Int>
   private var blocks = [Int: Data]()
   private var pending = [Int: Task<Data, Error>]()
   private var readers = [ObjectIdentifier: Task<Void, Never>]()
@@ -27,20 +28,26 @@ import UniformTypeIdentifiers
   private var retryAfter = ContinuousClock.now
   private(set) var prefetch: Task<Void, Never>?
 
-  init(origin: URL, duration: Double, capacity: Int, mode: String) {
+  init(
+    origin: URL, duration: Double, capacity: Int, mode: String,
+    history: SeekCache<Int> = SeekCache()
+  ) {
+    self.history = history
     self.origin = origin
     self.duration = duration
     self.mode = mode
     self.capacity = max(capacity, 2 << 20)
+    history.configure(mode: mode, forwardCapacity: self.capacity)
   }
 
   func promote(capacity: Int) {
     self.capacity = max(self.capacity, capacity)
+    history.configure(mode: mode, forwardCapacity: self.capacity)
   }
 
   // Anonymous file mappings release their storage when the last reader drops the block.
   // Do the disk I/O off the playback thread, including in hybrid mode after the hot window.
-  private nonisolated static func mapped(_ data: Data) async throws -> Data {
+  nonisolated static func mapped(_ data: Data) async throws -> Data {
     try await Task.detached(priority: .utility) {
       let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
       defer { try? FileManager.default.removeItem(at: url) }
@@ -108,9 +115,13 @@ import UniformTypeIdentifiers
     readers.removeValue(forKey: ObjectIdentifier(request))?.cancel()
   }
 
-  private func fetch(_ start: Int) async throws -> Data {
+  func fetch(_ start: Int) async throws -> Data {
     guard !stopped else { throw URLError(.cancelled) }
     if let data = blocks[start] { return data }
+    if let data = history.read(start) {
+      insert(data, at: start)
+      return data
+    }
     if let task = pending[start] { return try await task.value }
     var request = URLRequest(
       url: origin, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 12)
@@ -133,17 +144,22 @@ import UniformTypeIdentifiers
       let useDisk = mode == "disk" || (mode == "hybrid" && blocks.count >= 16)
       let stored = useDisk ? try await Self.mapped(data) : data
       try Task.checkCancellation()
-      if blocks.count >= capacity / block {
-        // A backwards seek must evict the far end, never the block just requested.
-        let victim = blocks.keys.filter { $0 + block <= anchor }.min() ?? blocks.keys.max()
-        if let victim { blocks[victim] = nil }
-      }
-      blocks[start] = stored
+      history.store(stored, for: start)
+      insert(stored, at: start)
       return stored
     }
     pending[start] = task
     defer { pending[start] = nil }
     return try await task.value
+  }
+
+  private func insert(_ data: Data, at start: Int) {
+    if blocks.count >= capacity / block {
+      // A backwards seek must evict the far end, never the block just requested.
+      let victim = blocks.keys.filter { $0 + block <= anchor }.min() ?? blocks.keys.max()
+      if let victim { blocks[victim] = nil }
+    }
+    blocks[start] = data
   }
 
   private func contiguousEnd(from offset: Int) -> Int {
@@ -250,6 +266,7 @@ import UniformTypeIdentifiers
     prefetch?.cancel()
     for reader in readers.values { reader.cancel() }
     for task in pending.values { task.cancel() }
+    history.stop()
     blocks.removeAll()
   }
 }

@@ -49,6 +49,7 @@ final class PlayerModel {
   var cache = "memory"
   var pending = false
   var ended = false
+  @ObservationIgnored var endTask: Task<Void, Never>?
   private(set) var clipID = ""
   private var smartCandidate: Clip?
   var pendingSeek = PendingSeek()
@@ -109,7 +110,7 @@ final class PlayerModel {
       await ProgressJournal.shared.flush(client)
       let result = try await negotiate(clip, mode: mode, preferences: preferences)
       applyCachePolicy(result, preload: preload)
-      await prepareHLSBuffer(result)
+      hlsBuffer = await makeHLSBuffer(result, preload: preload)
       if Task.isCancelled || finished {
         stopHLSBuffer()
         await client.close(result.session)
@@ -139,7 +140,7 @@ extension PlayerModel {
   }
 
   private func load(_ result: SessionInfo) throws {
-    if result.session != info?.session || native.isExternalPlaybackActive { stopHLSBuffer() }
+    if native.isExternalPlaybackActive { stopHLSBuffer() }
     let url = try offline?.file ?? hlsBuffer?.url ?? client.mediaURL(result)
     lastMotion = ContinuousClock.now
     ready = false
@@ -159,13 +160,14 @@ extension PlayerModel {
     {
       directBuffer = DirectBuffer(
         origin: url, duration: result.duration,
-        capacity: directCapacity, mode: cache)
+        capacity: bufferCapacity, mode: cache)
     }
     let item = directBuffer?.item() ?? AVPlayerItem(url: url)
     item.appliesPerFrameHDRDisplayMetadata = true
     item.audioTimePitchAlgorithm = .spectral
     item.preferredForwardBufferDuration = nativeBufferSeconds
     native.replaceCurrentItem(with: item)
+    watchEnd(of: item)
     if let target = pendingSeek.destination {
       move(to: target)
     } else if current > 0 {
@@ -206,6 +208,7 @@ extension PlayerModel {
     guard let info else { return }
     endPreload()
     ended = false
+    if let item = native.currentItem { watchEnd(of: item) }
     hlsBuffer?.suspend()
     directBuffer?.suspend()
     current = max(0, min(info.duration, value))
@@ -243,6 +246,7 @@ extension PlayerModel {
   func close() {
     guard !finished else { return }
     finished = true
+    endTask?.cancel()
     directBuffer?.stop()
     directBuffer = nil
     stopHLSBuffer()
@@ -260,7 +264,7 @@ extension PlayerModel {
   }
 
   func tick(now: ContinuousClock.Instant = .now) {
-    guard let info, !finished, error.isEmpty else { return }
+    guard info != nil, !finished, error.isEmpty else { return }
     let delta = lastUpdate.duration(to: now) / .seconds(1)
     guard delta >= 0.2 else { return }
     lastUpdate = now
@@ -269,7 +273,7 @@ extension PlayerModel {
     if let item = native.currentItem {
       if handlePlaybackFailure(item) { return }
       updateNative(item, time: time, now: now)
-      done = ready && time >= info.duration - 0.08
+      done = reachedEnd(of: item, at: time)
     }
     if pendingSeek.destination != nil {
       guard ready, pendingSeek.accept(time) else {
@@ -284,8 +288,7 @@ extension PlayerModel {
       return
     }
     if !paused && done {
-      ended = true
-      pause(true)
+      finishPlayback()
       return
     }
     checkStall(now)
@@ -344,17 +347,7 @@ extension PlayerModel {
         let next = try await client.start(
           clipID, engine: engine, mode: "auto", audio: selected - 1,
           angle: angle ?? discAngle, title: title ?? old.discTitle)
-        guard !Task.isCancelled, !finished else {
-          await client.close(next.session)
-          return
-        }
-        if let index = old.externalIndex(value),
-          !next.externalAudio.indices.contains(index)
-            || next.externalAudio[index] != old.externalAudio[index]
-        {
-          await client.close(next.session)
-          throw URLError(.resourceUnavailable)
-        }
+        let replacement = try await prepareReplacement(next, replacing: old, audio: value)
         let previous = (current, audio, subtitle)
         if title != nil {
           sample()
@@ -363,13 +356,18 @@ extension PlayerModel {
           audio = "auto"
           subtitle = next.selectedSubtitle()
         }
+        let previousBuffer = hlsBuffer
+        hlsBuffer = replacement
         applyCachePolicy(next, preload: false)
         do { try load(next) } catch {
+          replacement?.stop()
+          hlsBuffer = previousBuffer
           applyCachePolicy(old, preload: false)
           (current, audio, subtitle) = previous
           await client.close(next.session)
           throw error
         }
+        previousBuffer?.stop()
         if let angle { discAngle = angle }
         if title != nil { resetTitle() }
         sequence = 0
@@ -379,6 +377,7 @@ extension PlayerModel {
         native.isMuted = value == "no"
         await client.close(old.session)
       } catch {
+        guard !Task.isCancelled, !finished else { return }
         trackError = "播放切换失败：" + error.localizedDescription
       }
     }

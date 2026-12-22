@@ -166,7 +166,7 @@ extension Clip {
     let path = detail("backdrop")
 
     if path.hasPrefix("https://image.tmdb.org/t/p/w500/") {
-      return URL(string: path.replacingOccurrences(of: "/w500/", with: "/w1280/"))
+      return detailImage(path.replacingOccurrences(of: "/w500/", with: "/w1280/"), client: client)
     }
     return detailImage(path, client: client)
   }

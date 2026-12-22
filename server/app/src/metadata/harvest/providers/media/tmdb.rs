@@ -297,7 +297,13 @@ fn image(path: &Value, size: &str) -> Option<String> {
     Some(format!("https://image.tmdb.org/t/p/{size}/{path}"))
 }
 
-fn artwork(data: &Value, key: &str, locale: &str, landscape: bool, size: &str) -> Option<String> {
+pub(crate) fn artwork(
+    data: &Value,
+    key: &str,
+    locale: &str,
+    landscape: bool,
+    size: &str,
+) -> Option<String> {
     let preferred = locale.split('-').next().unwrap_or(locale);
     let original = data["original_language"].as_str().unwrap_or("");
     let logo = key == "logos";
@@ -307,7 +313,10 @@ fn artwork(data: &Value, key: &str, locale: &str, landscape: bool, size: &str) -
             let path = entry["file_path"].as_str()?;
             let width = entry["width"].as_u64()?;
             if logo {
-                if !path.ends_with(".png") || width < 280 {
+                if (language != Some(preferred) && language != Some(original))
+                    || !path.ends_with(".png")
+                    || width < 280
+                {
                     return None;
                 }
             } else if !(1.7..1.85).contains(&entry["aspect_ratio"].as_f64()?)

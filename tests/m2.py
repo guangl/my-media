@@ -377,7 +377,7 @@ with (
         assert probes(api) == 1
         endpoint = api.base + "/manage/episodes/" + lib
         summary = json.load(urlopen(api.base + "/manage/summary"))
-        assert summary["runtime"]["schema"] == 17 and summary["upgrades"][0]["target"] == 17
+        assert summary["runtime"]["schema"] == 19 and summary["upgrades"][0]["target"] == 19
         assert summary["libraries"][0]["episodes"] == 1 and summary["libraries"][0]["bytes"] > 0
 
         def report():
@@ -548,9 +548,9 @@ with (
                 page.get_by_text("使用此匹配").first.wait_for()
                 page.get_by_label("直接指定来源 ID").fill("22")
                 page.get_by_role("dialog").get_by_role("button", name="关闭").click()
-                page.get_by_role("button", name="列表显示").click()
                 page.get_by_label("选择 锁定标题").uncheck()
-                page.get_by_role("button", name="选择已加载").click()
+                page.get_by_role("button", name="更多操作", exact=True).click()
+                page.get_by_role("menuitem", name="选择已加载").click()
                 assert not page.get_by_role("button", name="编辑所选").count()
                 page.locator("[data-item-id] .itemName").first.click()
                 page.get_by_role("tab", name="资料").click()
@@ -562,7 +562,6 @@ with (
                 page.get_by_role("button", name="预览规则").click()
                 page.get_by_text("纳入 1 · 排除", exact=False).wait_for()
                 page.get_by_role("button", name="下一页", exact=True).first.click()
-                page.get_by_role("button", name="网格显示").click()
                 assert not page.get_by_role("combobox", name="处理状态").count()
                 page.get_by_label("查找").fill("锁定标题")
                 page.get_by_role("button", name="查询", exact=True).click()
@@ -983,7 +982,7 @@ with (
 
     link = dict(library_id=automatic, season=2, episode=13, tmdb=10, tmdb_season=0,
                 tmdb_episode=1, bangumi=42, bangumi_episode=555, air="2020-02-03")
-    (root / "1/episode-map.json").write_text(json.dumps([link]))
+    (root / "1/config/episode-map.json").write_text(json.dumps([link]))
 
     def offline_roots():
         return next(l for l in api("ListLibraries")["libraries"] if l["id"] == protected).get("unavailable", [])

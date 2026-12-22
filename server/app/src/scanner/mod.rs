@@ -9,6 +9,7 @@ use files::{Rules, checked_exists, current, walk};
 pub use files::{same, version};
 use futures_util::{StreamExt, stream};
 use identify::identify;
+pub(crate) use imports::simplified;
 pub use monitor::monitor;
 use probe::{below, probe};
 use serde_json::{Value, json};
@@ -22,6 +23,7 @@ mod contents;
 pub(crate) mod discs;
 mod files;
 mod identify;
+mod imports;
 mod monitor;
 pub(crate) mod probe;
 #[cfg(test)]
@@ -335,6 +337,7 @@ pub async fn scan(
     let r = settings(&cfg, &l.library)?;
     let mut w = walk(&root, &cfg.kind, &r, tx.clone()).await?;
     let mut known=sql_query("SELECT id::text,coalesce(files.file_id,'') AS file_id,path,fingerprint,missing_since IS NOT NULL AS missing,(problem=$3 OR media_info IS NULL OR
+          (problem='缺少音频轨' AND lower(path) LIKE '%.m2v') OR
           (problem='' AND media_info->'tracks' @? '$[*] ? (@.kind == \"audio\" && !exists(@.profile) && (@.codec == \"eac3\" || @.codec == \"truehd\" || @.title like_regex \"atmos\" flag \"i\"))') IS TRUE) AS retry_probe FROM mymedia.catalog
           LEFT JOIN (SELECT e.media_id,f.id::text AS file_id FROM mymedia.edition e JOIN mymedia.media_file f ON f.edition_id=e.id) files ON files.media_id=catalog.id
           WHERE library_id=$1::uuid AND root=$2 AND (NOT removed OR EXISTS(SELECT FROM mymedia.hidden_work h WHERE h.identity=mymedia.work_key(catalog.library_id,series,year,id)))")
@@ -518,6 +521,13 @@ pub async fn scan(
           .bind::<Text,_>(&l.id).bind::<Text,_>(&l.token).bind::<Text,_>(&l.library)
           .bind::<Text,_>(&root).bind::<Text,_>(json!(w.captions).to_string()).bind::<BigInt,_>(cfg.rules_version)
           .execute(&mut db::connection(pool).await?).await.map_err(offline)?;
+    }
+    if crate::files::auto::auto_import() && !library::local_only(&cfg.kind) && !w.imports.is_empty()
+    {
+        match imports::collect(pool, &l, &root, w.imports).await {
+            Ok(retry) => again |= retry,
+            Err(_) => tracing::warn!("subtitle import deferred until next scan"),
+        }
     }
     reconcile(pool, &l, &cfg, missing, again).await?;
     Ok(count)

@@ -12,7 +12,7 @@ struct HLSWindow {
   let parts: [Part]
   private(set) var stored: [String: Data] = [:]
   private(set) var bytes = 0
-  let capacity: Int
+  var capacity: Int
 
   init(playlist: Data, capacity: Int) throws {
     var parsed = [Part]()
@@ -67,6 +67,14 @@ struct HLSWindow {
   private let prefix = "/\(UUID().uuidString)/"
   private let playlist: Data
   private var window: HLSWindow
+  private let mode: String
+  private let history = SeekCache<String>()
+  var capacity: Int { window.capacity }
+
+  func promote(capacity: Int) {
+    window.capacity = max(window.capacity, capacity)
+    history.configure(mode: mode, forwardCapacity: window.capacity)
+  }
   private var pending = [String: Task<Data, Error>]()
   private(set) var prefetch: Task<Void, Never>?
   private var position = 0.0
@@ -78,7 +86,7 @@ struct HLSWindow {
   private var oversized: (name: String, bytes: Int)?
 
   init(
-    origin: URL, capacity: Int, playlist: Data,
+    origin: URL, capacity: Int, mode: String = "memory", playlist: Data,
     download: @escaping @MainActor (URL) async throws -> Data = { url in
       let (data, response) = try await URLSession.shared.data(from: url)
       guard (response as? HTTPURLResponse)?.statusCode == 200, !data.isEmpty else {
@@ -87,6 +95,8 @@ struct HLSWindow {
       return data
     }
   ) throws {
+    self.mode = mode
+    history.configure(mode: mode, forwardCapacity: capacity)
     self.download = download
     self.origin = origin
     self.playlist = playlist
@@ -124,6 +134,7 @@ struct HLSWindow {
 
   func stop() {
     stopped = true
+    history.stop()
     listener.cancel()
     prefetch?.cancel()
     for task in pending.values { task.cancel() }
@@ -163,12 +174,24 @@ struct HLSWindow {
   private func fetch(_ name: String) async throws -> Data {
     guard !stopped else { throw URLError(.cancelled) }
     if let data = window.stored[name] { return data }
+    if let data = history.read(name) {
+      if name != "init.mp4" { window.insert(data, for: name) }
+      return data
+    }
     if let task = pending[name] { return try await task.value }
     let source = origin.deletingLastPathComponent().appendingPathComponent(name)
-    let task = Task { try await download(source) }
+    let disk = mode == "disk" || (mode == "hybrid" && window.bytes >= 16 << 20)
+    let task = Task {
+      let data = try await download(source)
+      guard disk, name != "init.mp4" else { return data }
+      // Disk pressure must not turn a successful playback read into a failure.
+      return (try? await DirectBuffer.mapped(data)) ?? data
+    }
     pending[name] = task
     defer { pending[name] = nil }
     let data = try await task.value
+    guard !stopped else { throw URLError(.cancelled) }
+    history.store(data, for: name)
     if name != "init.mp4" {
       window.insert(data, for: name)
       if window.stored[name] == nil { oversized = (name, data.count) }

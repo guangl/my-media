@@ -1,10 +1,10 @@
 import { Works, More, info, seasons } from "./Works";
-import { CaptionEvidence, SubtitleJobs } from "../subtitles/SubtitleJobs";
+import { CaptionEvidence } from "../subtitles/SubtitleJobs";
 import { MovieSets } from "../collections/MovieSets";
 import { Duplicates } from "./Duplicates";
 
 import { useQuery, useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
-import { ChevronDown, LayoutGrid, List, Search, RefreshCw } from "lucide-react";
+import { ChevronDown, Ellipsis, Search, RefreshCw } from "lucide-react";
 import {
   CopyButton,
   Tooltip,
@@ -16,7 +16,7 @@ import {
   Select,
   TextInput,
 } from "@mantine/core";
-import { useTable, functionalUpdate, type SortingState } from "@tanstack/react-table";
+import { useTable, functionalUpdate } from "@tanstack/react-table";
 import {
   CatalogRows,
   catalogFeatures,
@@ -50,20 +50,6 @@ export function LibraryView({
   lib: Library;
   initial?: CatalogItem | undefined;
 }) {
-  const [panel, showPanel] = useState("");
-  function toggle(name: string) {
-    return (
-      <Button
-        variant={panel === name ? "light" : "default"}
-        aria-expanded={panel === name}
-        rightSection={<ChevronDown size={15} />}
-        onClick={() => showPanel(panel === name ? "" : name)}
-      >
-        {name}
-      </Button>
-    );
-  }
-  const [grid, setGrid] = useState(true);
   const [opened, open] = useState(!!initial);
   const [search, setSearch] = useState("");
   const [query, setQuery] = useState("");
@@ -111,8 +97,8 @@ export function LibraryView({
       setNotice(scan.data.reason);
     }
   }, [scan.data, scanId, lib.id, client]);
-  const [sorting, setSorting] = useState<SortingState>([]);
-  const sort = sorting.length ? (sorting[0].desc ? "path_desc" : "path_asc") : "";
+  const [order, setOrder] = useState("");
+  const sort = order || (work ? "episode_asc" : "pinyin_asc");
   const key = [lib.id, view, work?.workKey, season, grouped && missingOnly, query, sort, caption];
   const data = useInfiniteQuery({
     queryKey: ["catalog", ...key],
@@ -125,7 +111,7 @@ export function LibraryView({
           skipStats: !!work,
           query,
           searchGroup: grouped ? "series" : "",
-          sort: grouped ? "" : sort || (work ? "episode_asc" : ""),
+          sort: grouped ? "" : sort,
           criteria: [
             ...(grouped && missingOnly ? [{ key: "gaps", value: "yes" }] : []),
             ...(caption ? [{ key: "chinese", value: caption }] : []),
@@ -199,13 +185,7 @@ export function LibraryView({
     columns,
     getRowId: (item) => item.id,
     manualPagination: true,
-    manualSorting: true,
-    state: { sorting, rowSelection },
-    onSortingChange: (next) => {
-      setSorting(next);
-
-      setNotice("");
-    },
+    state: { rowSelection },
     onRowSelectionChange: (update) => {
       const next = functionalUpdate(update, rowSelection);
       // Preserve the revision seen when each item was selected, even across refetches.
@@ -327,9 +307,8 @@ export function LibraryView({
                 variant="subtle"
                 onClick={() => {
                   position(lib.id);
-                  showPanel("");
+                  setOrder("");
 
-                  setSorting([]);
                   reset();
                 }}
               >
@@ -371,34 +350,8 @@ export function LibraryView({
                 }}
               />
             )}
-            {!local && !grouped && toggle("字幕补全")}
-            <Button
-              aria-label="网格显示"
-              aria-pressed={grid}
-              variant={grid ? "light" : "subtle"}
-              onClick={() => setGrid(true)}
-            >
-              <LayoutGrid size={19} />
-            </Button>
-            <Button
-              aria-label="列表显示"
-              aria-pressed={!grid}
-              variant={grid ? "subtle" : "light"}
-              onClick={() => setGrid(false)}
-            >
-              <List size={19} />
-            </Button>
           </Group>
         </Group>
-        {panel === "字幕补全" && !grouped && (
-          <SubtitleJobs
-            key={JSON.stringify([lib.id, work?.workKey, season])}
-            library={lib.id}
-            selection={selection}
-            work={work}
-            season={season}
-          />
-        )}
         <form
           className="filters"
           onSubmit={(e) => {
@@ -458,61 +411,76 @@ export function LibraryView({
             <Button type="submit" variant="filled" color="cyan">
               查询
             </Button>
+            {!grouped && (
+              <Select
+                aria-label="排序方式"
+                allowDeselect={false}
+                value={sort}
+                data={[
+                  ...(work ? [{ value: "episode_asc", label: "集数顺序" }] : []),
+                  { value: "pinyin_asc", label: "名称 · 升序" },
+                  { value: "pinyin_desc", label: "名称 · 降序" },
+                  { value: "added_desc", label: "入库时间 · 最新" },
+                  { value: "added_asc", label: "入库时间 · 最早" },
+                  { value: "filmed_desc", label: "拍摄时间 · 最新" },
+                  { value: "filmed_asc", label: "拍摄时间 · 最早" },
+                ]}
+                onChange={(next) => {
+                  setOrder(next ?? "");
+                  setNotice("");
+                }}
+              />
+            )}
             <Tooltip
               opened={scanTip}
               label={<span role="status">扫描已提交，可在任务页查看。</span>}
               withArrow
-              position="top"
             >
-              <Button
-                leftSection={<RefreshCw size={15} aria-hidden />}
-                variant="default"
-                disabled={busy}
-                onClick={async () => {
-                  try {
-                    const task = await api.manageTask({
-                      action: "scan",
-                      id: lib.id,
-                    });
-                    setScanId(task.id);
-                    setNotice("");
-                    setScanTip(true);
-                  } catch (e) {
-                    setScanTip(false);
-                    setNotice(errorText(e));
-                  }
-                }}
-              >
-                重新扫描
-              </Button>
+              <span>
+                <Menu position="bottom-end">
+                  <Menu.Target>
+                    <Button variant="default" aria-label="更多操作">
+                      <Ellipsis size={18} />
+                    </Button>
+                  </Menu.Target>
+                  <Menu.Dropdown>
+                    <Menu.Item
+                      leftSection={<RefreshCw size={15} />}
+                      disabled={busy}
+                      onClick={async () => {
+                        try {
+                          const task = await api.manageTask({
+                            action: "scan",
+                            id: lib.id,
+                          });
+                          setScanId(task.id);
+                          setNotice("");
+                          setScanTip(true);
+                        } catch (e) {
+                          setScanTip(false);
+                          setNotice(errorText(e));
+                        }
+                      }}
+                    >
+                      重新扫描
+                    </Menu.Item>
+                    {!grouped && (
+                      <Menu.Item
+                        disabled={!items.length}
+                        onClick={() => table.toggleAllPageRowsSelected()}
+                      >
+                        {table.getIsAllPageRowsSelected() ? "取消全选" : "选择已加载"}
+                      </Menu.Item>
+                    )}
+                  </Menu.Dropdown>
+                </Menu>
+              </span>
             </Tooltip>
-            {!grouped && (
-              <Select
-                aria-label="排序方式"
-                value={sort}
-                data={[
-                  { value: "", label: "默认排序" },
-                  { value: "path_asc", label: "路径升序" },
-                  { value: "path_desc", label: "路径降序" },
-                ]}
-                onChange={(next) => {
-                  const value = next ?? "";
-                  table.setSorting(value ? [{ id: "path", desc: value === "path_desc" }] : []);
-                }}
-              />
-            )}
           </Group>
         </form>
-        {!grouped && (
+        {!grouped && sort.startsWith("filmed_") && <p>没有拍摄日期时按发行日期或年份排序。</p>}
+        {!grouped && selection.length > 0 && (
           <div className="batchActions">
-            <Button
-              type="button"
-              variant="subtle"
-              disabled={!items.length}
-              onClick={() => table.toggleAllPageRowsSelected()}
-            >
-              {table.getIsAllPageRowsSelected() ? "取消全选" : "选择已加载"}
-            </Button>
             {selection.length > 0 && (
               <Button variant="subtle" onClick={() => table.resetRowSelection(true)}>
                 清空选择
@@ -801,9 +769,7 @@ export function LibraryView({
           data.isPending ? (
             <div
               role="status"
-              className={
-                (grouped || lib.kind === "movie") && grid ? "loadTiles workGrid" : "loadTiles"
-              }
+              className={grouped || lib.kind === "movie" ? "loadTiles workGrid" : "loadTiles"}
               aria-label="正在读取"
             >
               {[1, 2, 3, 4].map((k) => (
@@ -817,12 +783,12 @@ export function LibraryView({
           <>
             <Works
               items={items}
-              grid={grid}
+
               enter={(w) => {
                 reset();
                 client.setQueryData(["catalog-work", w.workKey], w);
                 position(lib.id, w.workKey);
-                showPanel("");
+                setOrder("");
                 if (Number(info(w, "pending")) > 0)
                   void fetch("/manage/prioritize/" + lib.id, {
                     method: "POST",
@@ -838,7 +804,7 @@ export function LibraryView({
           <CatalogRows
             more={more}
             key={JSON.stringify(key)}
-            grid={grid}
+
             rows={table.getRowModel().rows}
             kind={lib.kind}
             edit={(i) => {

@@ -14,7 +14,7 @@ use crate::metadata::harvest::collect::Source;
 use bangumi::Bangumi;
 pub(crate) use tmdb::Tmdb;
 pub(crate) mod bangumi;
-mod tmdb;
+pub(crate) mod tmdb;
 mod tvmaze;
 mod wikidata;
 

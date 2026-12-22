@@ -9,7 +9,7 @@ fn compare_catalog_ranking() -> Result<(), Error> {
     let (library, terms): (String, Vec<String>) =
         serde_json::from_slice(&fs::read(root.join("queries.json"))?)?;
     let index = Index::open_in_dir(
-        root.join("1/search-v3")
+        root.join("1/indexes/search-v3")
             .read_dir()?
             .filter_map(Result::ok)
             .map(|e| e.path())

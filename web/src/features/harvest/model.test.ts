@@ -39,5 +39,6 @@ it("groups editions by known identity and year and keeps revisions", () => {
       { id: "2", revision: "5" },
     ],
   });
-  expect(selected([entry], "av")[0].external).toBe("");
+  const privateEntry = { ...entry, provider: "av", title: "中文片名", externalId: "ABC-123" };
+  expect(selected([privateEntry], "av")[0]).toMatchObject({ query: "ABC-123", external: "" });
 });

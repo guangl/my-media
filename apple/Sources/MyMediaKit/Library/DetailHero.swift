@@ -85,16 +85,11 @@ struct DetailHero<Controls: View>: View {
       let fallback = Text(title).font(.system(size: 26, weight: .bold))
         .multilineTextAlignment(.center).lineLimit(3).minimumScaleFactor(0.68)
       return VStack(spacing: 16) {
-        if backdrop == nil && item.hasPoster {
-          if item.usesJacket {
-            Thumbnail(client: client, clip: item, width: 960)
-              .aspectRatio(1.48, contentMode: .fit).clipShape(.rect(cornerRadius: 12))
-          } else {
-            PosterCover(client: client, clip: item).frame(width: 210)
-          }
+        if item.hasPoster && (backdrop == nil || item.usesJacket) {
+          PosterCover(client: client, clip: item).frame(width: 210)
         }
         if let url = item.detailImage(item.detail("logo"), client: client) {
-          AsyncImage(url: url) { phase in
+          MediaArtwork(url: url, pixels: 640) { phase in
             if let image = phase.image {
               image.resizable().scaledToFit().accessibilityLabel(title)
                 .shadow(color: .black.opacity(0.55), radius: 3, y: 1)
@@ -118,11 +113,19 @@ struct DetailHero<Controls: View>: View {
             }.disabled(!item.playable)
           }
         }
-      }.frame(maxWidth: item.usesJacket && backdrop == nil && !stacked ? 340 : 280)
+      }.frame(maxWidth: 280)
     }
 
     private var descriptionBlock: some View {
       VStack(alignment: .leading, spacing: 14) {
+        if item.provider == "av" {
+          if let title = item.privateWorkTitle {
+            Text(title).font(.headline)
+          }
+          if !item.detail("movieSeries").isEmpty {
+            PrivateSeriesLink(client: client, item: item)
+          }
+        }
         if !item.detailEpisodeTitle.isEmpty {
           Text(item.detailEpisodeTitle).font(.title2.bold()).lineLimit(3)
         }
@@ -165,7 +168,7 @@ struct DetailHero<Controls: View>: View {
         .padding(.horizontal, Cinema.inset)
         .padding(
           .top,
-          backdrop == nil ? 24 : stacked ? 188 : artworkHeight - 182
+          backdrop == nil || item.usesJacket ? 24 : stacked ? 188 : artworkHeight - 182
         )
         .background(alignment: .top) {
           if backdrop == nil {
@@ -186,7 +189,7 @@ struct DetailHero<Controls: View>: View {
           let title = item.series.isEmpty ? item.title : item.series
           let fallback = Text(title).font(.title2.bold()).lineLimit(2).minimumScaleFactor(0.75)
           if let url = item.detailImage(item.detail("logo"), client: client) {
-            AsyncImage(url: url) { phase in
+            MediaArtwork(url: url, pixels: 640) { phase in
               if let image = phase.image {
                 image.resizable().scaledToFit().accessibilityLabel(title)
               } else {
@@ -196,7 +199,15 @@ struct DetailHero<Controls: View>: View {
           } else {
             fallback
           }
-          if !item.detailEpisodeTitle.isEmpty {
+          if item.provider == "av" {
+          if let title = item.privateWorkTitle {
+            Text(title).font(.headline)
+          }
+          if !item.detail("movieSeries").isEmpty {
+            PrivateSeriesLink(client: client, item: item)
+          }
+        }
+        if !item.detailEpisodeTitle.isEmpty {
             Text(item.detailEpisodeTitle).font(.subheadline.weight(.semibold)).lineLimit(2)
           }
           if !item.detailMetadata.isEmpty {

@@ -41,9 +41,9 @@ function artwork(src: string) {
   return (
     <span className="setPoster">
       <FilmIcon size={20} aria-hidden />
-      {src.startsWith("https://image.tmdb.org/") && (
+      {(src.startsWith("https://image.tmdb.org/t/p/") || src.startsWith("/images/posters/")) && (
         <img
-          src={src}
+          src={src.replace("https://image.tmdb.org/t/p/", "/images/tmdb/")}
           alt=""
           loading="lazy"
           referrerPolicy="no-referrer"

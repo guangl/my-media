@@ -6,7 +6,7 @@ use regex::{Regex, RegexSet, RegexSetBuilder};
 use std::collections::{HashMap, HashSet};
 use std::io::ErrorKind;
 use std::os::unix::fs::MetadataExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 use tokio::sync::watch;
 
@@ -222,6 +222,7 @@ pub(super) fn current(file: &File) -> bool {
 #[derive(Default)]
 pub(super) struct Walk {
     pub(super) files: Vec<File>,
+    pub(super) imports: Vec<(String, PathBuf, String)>,
     pub(super) captions: HashMap<String, &'static str>,
     pub(super) skip: Vec<(String, String)>,
 }
@@ -311,7 +312,7 @@ fn collect(root: &str, kind: &str, rules: &Rules, tx: &watch::Sender<(i32, i32)>
         });
     }
     if !captions.is_empty() {
-        walk.captions = super::captions::index(&walk.files, captions);
+        walk.captions = super::captions::index(&walk.files, captions, &mut walk.imports);
     }
     Ok(walk)
 }

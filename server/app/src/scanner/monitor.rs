@@ -78,7 +78,7 @@ pub async fn monitor(system: Arc<System>) {
             events.insert(path);
         }
         let mut all = overflow.swap(false, Relaxed);
-        // Watch only sub, never the database configuration, caches or images.
+        // Watch only active subtitles, never the database configuration, caches or images.
         let current = managed_root(false)
             .or_else(|| managed_root(true))
             .and_then(|root| {

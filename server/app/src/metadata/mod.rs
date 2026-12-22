@@ -5,12 +5,14 @@ use diesel::{QueryableByName, sql_query};
 use diesel_async::RunQueryDsl;
 pub(crate) use provider::tmdb_auth;
 pub use provider::{provider, valid_id};
+pub(crate) use refresh::tmdb_hint;
 pub use refresh::worker;
 use regex::Regex;
 use serde_json::Value;
 use source::Source;
 use std::sync::LazyLock;
 
+pub(crate) mod artwork;
 pub(crate) mod characters;
 pub(crate) mod harvest;
 pub(crate) mod mapping_sync;

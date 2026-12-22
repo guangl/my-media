@@ -13,8 +13,10 @@ static SEASON: LazyLock<Regex> =
 static YEAR: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?:^|[\s.(\[])(19[0-9]{2}|20[0-9]{2})(?:\b|_)").unwrap());
 static TAG: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)[\s._\-\[]+(?:2160p|1080p|720p|4k|web-dl|bluray|x26[45]|hevc|tmdb[-=]).*$")
-        .unwrap()
+    Regex::new(
+        r"(?i)[\s._\-\[]+(?:2160p|1080p|720p|4k|web-dl|bluray|x26[45]|hevc|tmdb(?:id)?[-=]).*$",
+    )
+    .unwrap()
 });
 static GROUP: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\[[^]]+\]\s*").unwrap());
 

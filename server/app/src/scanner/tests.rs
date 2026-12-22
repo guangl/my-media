@@ -176,7 +176,7 @@ fn managed_subtitles_require_real_file_directories_and_preserve_chinese() {
 
 #[test]
 fn routes_managed_directory_and_file_events_without_requiring_the_path_to_exist() {
-    let root = Path::new("/data/sub");
+    let root = Path::new("/data/shared/subtitles/active");
     let id = "00000000-0000-0000-0000-000000000001";
     assert_eq!(managed_id(root, &root.join(id)), Some(id));
     assert_eq!(managed_id(root, &root.join(id).join("zh.ass")), Some(id));
@@ -186,4 +186,14 @@ fn routes_managed_directory_and_file_events_without_requiring_the_path_to_exist(
         None
     );
     assert_eq!(managed_id(root, root), None);
+}
+
+#[test]
+fn simplifies_only_dialogue_and_preserves_style_names_and_times() {
+    let head = "Style: 學校\r\nDialogue: 0,0:00:00.00,0:00:01.00,學校,,0,0,0,,{\\fn學校}";
+    assert_eq!(
+        super::simplified(&format!("{head}歡迎來到學校,謝謝\r\n"), true),
+        format!("{head}欢迎来到学校,谢谢\r\n")
+    );
+    assert_eq!(super::simplified("<i>電車</i>\n", false), "<i>电车</i>\n");
 }

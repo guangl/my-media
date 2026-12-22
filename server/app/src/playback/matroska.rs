@@ -1,5 +1,81 @@
+use super::probe;
+use crate::metrics;
+use serde_json::Value;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
+use std::time::Duration;
+use tokio::time::timeout;
+
+// Container and track tags can include unselected audio or a trailing subtitle.
+// Bound both work and output. A partial tail must never truncate the playlist.
+const PACKET_LIMIT: usize = 8192;
+
+pub(super) async fn playable_end(
+    path: &str,
+    streams: &[Value],
+    audio: usize,
+    duration: f64,
+    origin: f64,
+) -> Option<f64> {
+    let video_index = streams.iter().position(|s| s["codec_type"] == "video")?;
+    let audio_index = streams
+        .iter()
+        .enumerate()
+        .filter(|(_, s)| s["codec_type"] == "audio")
+        .nth(audio)?
+        .0;
+    let _child = metrics::Counter::enter(&metrics::CHILDREN);
+    let start = (origin + duration - 20.).max(0.);
+    let out = timeout(
+        Duration::from_secs(3),
+        probe(path)
+            .args([
+                "-read_intervals",
+                &format!("{start}%+#{PACKET_LIMIT}"),
+                "-show_entries",
+                "packet=stream_index,pts_time,duration_time",
+                "-of",
+                "csv=p=0",
+                "-i",
+                path,
+            ])
+            .output(),
+    )
+    .await
+    .ok()?
+    .ok()?;
+    if !out.status.success() || !out.stderr.is_empty() {
+        return None;
+    }
+    let end = packet_end(
+        std::str::from_utf8(&out.stdout).ok()?,
+        video_index,
+        audio_index,
+    )?;
+    (end > start && end > origin).then_some(end - origin)
+}
+
+pub(super) fn packet_end(rows: &str, video: usize, audio: usize) -> Option<f64> {
+    let mut ends = [None::<f64>; 2];
+    for (n, row) in rows.lines().enumerate() {
+        if n + 1 >= PACKET_LIMIT {
+            return None;
+        }
+        let mut fields = row.split(',');
+        let index = fields.next()?.parse::<usize>().ok()?;
+        let Some(slot) = [video, audio].iter().position(|v| *v == index) else {
+            continue;
+        };
+        let pts = fields.next()?.parse::<f64>().ok()?;
+        let span = fields.next()?.parse::<f64>().ok()?;
+        let end = pts + span;
+        if !end.is_finite() || span <= 0. {
+            return None;
+        }
+        ends[slot] = Some(ends[slot].map_or(end, |old| old.max(end)));
+    }
+    Some(ends[0]?.max(ends[1]?))
+}
 
 fn vint(input: &mut impl Read, id: bool) -> Option<u64> {
     let mut byte = [0];

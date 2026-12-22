@@ -1,21 +1,15 @@
 import { info, Poster } from "./Works";
 import { Checkbox } from "@mantine/core";
-import {
-  tableFeatures,
-  rowSelectionFeature,
-  rowSortingFeature,
-  rowPaginationFeature,
-} from "@tanstack/react-table";
+import { tableFeatures, rowSelectionFeature, rowPaginationFeature } from "@tanstack/react-table";
 import type { Row } from "@tanstack/react-table";
-import { useVirtualizer } from "@tanstack/react-virtual";
 import type { SyntheticEvent } from "react";
-import { useRef } from "react";
+
 import type { CatalogItem } from "../../gen/mymedia/v1/system_pb";
 import { states } from "./options";
 
 export const catalogFeatures = tableFeatures({
   rowSelectionFeature,
-  rowSortingFeature,
+
   rowPaginationFeature,
 });
 export function isPrivateMovie(item: CatalogItem) {
@@ -49,31 +43,18 @@ export function catalogImage(item: CatalogItem, kind: string) {
   };
 }
 
-const rowHeight = 128;
 export function CatalogRows({
   more,
   rows,
-  grid,
   kind,
   edit,
 }: {
   more: React.ReactNode;
   rows: Row<typeof catalogFeatures, CatalogItem>[];
-  grid: boolean;
   kind: string;
   edit: (item: CatalogItem) => void;
 }) {
-  const viewport = useRef<HTMLDivElement>(null);
-  const virtual = useVirtualizer({
-    count: rows.length,
-    enabled: !grid,
-    getScrollElement: () => viewport.current,
-    getItemKey: (index) => rows[index].id,
-    estimateSize: () => rowHeight,
-    overscan: 3,
-  });
-
-  function render(row: Row<typeof catalogFeatures, CatalogItem>, top?: number) {
+  function render(row: Row<typeof catalogFeatures, CatalogItem>) {
     const i = row.original;
     const privateMovie = isPrivateMovie(i);
     const picture = catalogImage(i, kind);
@@ -99,16 +80,13 @@ export function CatalogRows({
         className={privateMovie ? "line media jacket" : "line media"}
         key={row.id}
         data-item-id={row.id}
-        style={
-          top === undefined ? undefined : { height: rowHeight, transform: `translateY(${top}px)` }
-        }
       >
         <Checkbox
           aria-label={"选择 " + i.title}
           checked={row.getIsSelected()}
           onChange={row.getToggleSelectedHandler()}
         />
-        {grid && usesMoviePoster(i, kind) ? (
+        {usesMoviePoster(i, kind) ? (
           <Poster {...picture} />
         ) : privateMovie && picture.src.startsWith("/art/") ? (
           <div className="thumb episodeTile">{number || "暂无封面"}</div>
@@ -131,9 +109,7 @@ export function CatalogRows({
               ? year || caption
               : caption || i.externalId || i.technical.split(" · ")[1]}
           </p>
-          {grid && info(i, "episodeSummary") && (
-            <p className="episodeIntro">{info(i, "episodeSummary")}</p>
-          )}
+          {info(i, "episodeSummary") && <p className="episodeIntro">{info(i, "episodeSummary")}</p>}
           {(["error", "held", "missing", "offline"].includes(i.state) ||
             (!i.playable && i.state !== "indexed")) && (
             <span className="warn">
@@ -144,27 +120,21 @@ export function CatalogRows({
       </div>
     );
   }
-  if (grid)
-    return (
-      <>
-        <div
-          className={
-            kind === "movie" && !rows.some((row) => isPrivateMovie(row.original))
-              ? "mediaGrid workGrid"
-              : "mediaGrid"
-          }
-        >
-          {rows.map((row) => render(row))}
-        </div>
-        {more}
-      </>
-    );
+
   return (
-    <div className="mediaList" ref={viewport} role="region" aria-label="媒体文件" tabIndex={0}>
-      <div style={{ height: virtual.getTotalSize(), position: "relative" }}>
-        {virtual.getVirtualItems().map((item) => render(rows[item.index], item.start))}
+    <>
+      <div
+        role="region"
+        aria-label="媒体文件"
+        className={
+          kind === "movie" && !rows.some((row) => isPrivateMovie(row.original))
+            ? "mediaGrid workGrid"
+            : "mediaGrid"
+        }
+      >
+        {rows.map((row) => render(row))}
       </div>
       {more}
-    </div>
+    </>
   );
 }

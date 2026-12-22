@@ -131,7 +131,8 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
 
                 page.get_by_role("button", name="查询", exact=True).wait_for()
                 assert not page.get_by_role("button", name="元数据采集").count()
-                page.get_by_role("button", name="选择已加载").click()
+                page.get_by_role("button", name="更多操作", exact=True).click()
+                page.get_by_role("menuitem", name="选择已加载").click()
                 page.get_by_text("已选 2 项",exact=True).wait_for()
                 assert not page.get_by_role("button", name="管理版本").count()
                 if save:

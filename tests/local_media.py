@@ -144,6 +144,14 @@ def check_tracks(api, db, media):
     video = media / "movie/Moved/Harbor.mkv"
     for name, stream in (("Silent", "0:v"), ("Audio", "0:a")):
         generate("-i", video, "-map", stream, "-c", "copy", folder / f"{name}.mkv")
+    generate("-f", "lavfi", "-i", "testsrc2=size=160x96:rate=24:duration=6",
+             "-c:v", "mpeg2video", folder / "Elementary.M2V")
+    trailing = media / "ending.srt"
+    trailing.write_text("1\n00:00:04,000 --> 00:00:12,000\nEnding\n")
+    generate("-i", video, "-f", "lavfi", "-i", "sine=duration=8", "-i", trailing,
+             "-map", "0:v:0", "-map", "0:a:0", "-map", "1:a:0", "-map", "2:s:0",
+             "-c", "copy", "-c:a:1", "aac", "-disposition:a:0", "default",
+             "-disposition:a:1", "0", folder / "Trailing.mkv")
     (folder / "Caption.mkv").write_bytes(video.read_bytes())
     (folder / "Caption.srt").write_text("missing time range")
     lib = api("CreateLibrary", {
@@ -155,6 +163,29 @@ def check_tracks(api, db, media):
     for name, reason in (("Silent", "缺少音频轨"), ("Audio", "缺少视频轨")):
         assert items[name]["reason"] == reason, items[name]
         assert not items[name].get("playable")
+    for audio, expected in [(0, 5), (1, 8)]:
+        session = api("Playback", dict(itemId=items["Trailing"]["id"], player="apple",
+                                        mode="auto", audio=audio))
+        assert abs(session["duration"] - expected) < 0.1, session["duration"]
+        with urlopen(api.base + session["url"], timeout=10) as playlist:
+            total = sum(float(row.split(":")[1].rstrip(",")) for row in
+                        playlist.read().decode().splitlines() if row.startswith("#EXTINF:"))
+        assert abs(total - expected) < 0.1, total
+        api("WatchState", dict(action="close", session=session["session"]))
+    raw = items["Elementary"]
+    assert raw["playable"]
+    playback = api("Playback", dict(itemId=raw["id"], player="apple", mode="auto"))
+    assert abs(playback["duration"] - 6) < 0.01
+    assert playback["audio"] == "no" and playback["fps"] == 24
+    assert playback["url"].endswith("/compatible.mp4")
+    with urlopen(api.base + playback["url"], timeout=10) as response:
+        payload = response.read()
+    frames = subprocess.check_output([
+        "ffprobe", "-v", "error", "-count_frames", "-show_entries", "stream=codec_name,nb_read_frames",
+        "-of", "csv=p=0", "-",
+    ], input=payload, timeout=10)
+    assert frames.strip() == b"h264,144", frames
+    api("WatchState", dict(action="close", session=playback["session"]))
     assert "外挂字幕异常" in items["Caption"]["technical"]
     assert items["Caption"]["playable"]
     print("Tracks OK: incomplete streams and damaged sidecar subtitles")

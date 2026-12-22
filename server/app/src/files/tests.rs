@@ -533,3 +533,50 @@ fn discounts_shared_extents_only_for_complete_matching_reports() {
         assert_eq!(exclusive(&wrong, &files), None);
     }
 }
+
+#[test]
+fn private_import_keeps_filename_and_groups_under_stem() {
+    let dir = tempdir().unwrap();
+    fs::write(dir.path().join("[A] Example.1080p.mp4"), b"sample").unwrap();
+    let mut item = film(dir.path(), "[A] Example.1080p.mp4");
+    item.title = "[A] Example.1080p".into();
+    item.naming = "{title}/{title}{clean}".into();
+    item.episode.clear();
+    assert_eq!(
+        destination(&item, dir.path()).unwrap(),
+        dir.path().join("[A] Example.1080p/[A] Example.1080p")
+    );
+}
+
+#[test]
+fn flat_preserves_specials_source_versions_and_audio() {
+    in_library(|root| {
+        fs::create_dir(root.join("Show [tmdbid=73]")).unwrap();
+        let name = "Show [tmdbid=73]/Source.1080p.mkv";
+        fs::write(root.join(name), "video").unwrap();
+        fs::write(root.join(name).with_extension("ja.m4a"), "audio").unwrap();
+        let mut item = film(root, name);
+        item.naming = "{flat}{title}".into();
+        item.season = "0".into();
+        item.episode = "2".into();
+        item.id = "12345678-0000-0000-0000-000000000001".into();
+        let expected = "Lake (2025) [tmdbid=73].S00E02.1080p";
+        assert_eq!(destination(&item, root).unwrap(), root.join(expected));
+        fs::write(root.join(format!("{expected}.mkv")), "other").unwrap();
+        let files = plan(vec![item], Action::Move, 0).unwrap();
+        assert_eq!(files.len(), 2);
+        for (f, suffix) in files.iter().zip(["ja.m4a", "mkv"]) {
+            assert_eq!(
+                f.target.as_ref().unwrap(),
+                &root.join(format!("{expected}.12345678.{suffix}"))
+            );
+        }
+        for bad in [
+            "{flat}../{title}",
+            "{flat}{title}/{season}",
+            "{title}{flat}",
+        ] {
+            assert!(validate_template(bad).is_err());
+        }
+    });
+}

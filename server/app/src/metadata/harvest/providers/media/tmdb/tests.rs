@@ -75,3 +75,9 @@ fn maps_tmdb_movies_and_series_without_confusing_localized_and_original_fields()
         "https://www.themoviedb.org/tv/70523/season/0/episode/1"
     );
 }
+
+#[test]
+fn skips_unrelated_english_logo() {
+    let data = json!({"original_language":"ja","images":{"logos":[{"file_path":"/en.png","width":800,"iso_639_1":"en"}]}});
+    assert!(!fields(MediaKind::Movie, 100, &data, "zh-CN").contains_key("logo_url"));
+}

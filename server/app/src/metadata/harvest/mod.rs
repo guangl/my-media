@@ -25,7 +25,7 @@ mod collect;
 mod diagnostics;
 mod export;
 mod folder;
-mod providers;
+pub(super) mod providers;
 mod ratings;
 #[cfg(test)]
 mod tests;
@@ -486,6 +486,31 @@ async fn private_poster(address: &str) -> Option<(usize, Vec<u8>)> {
     Some((front_width(dimensions.width, dimensions.height), bytes))
 }
 
+fn private_summary(
+    language: &str,
+    translated: Option<&str>,
+    fields: &Value,
+    old: &Value,
+) -> Option<String> {
+    let previous = string(&old["summary"]);
+    let raw = string(&fields["description"]);
+    if language.starts_with("zh")
+        && let Some(text) = [translated.unwrap_or_default(), &previous, &raw]
+            .into_iter()
+            .find(|s| super::chinese_text(s))
+    {
+        return Some(text.to_owned());
+    }
+    [
+        string(&fields["description_original"]),
+        string(&fields["description_ja"]),
+        raw,
+        previous,
+    ]
+    .into_iter()
+    .find(|s| super::japanese(s) || super::chinese_text(s))
+}
+
 pub(super) async fn private_movie(
     path: &str,
     claim: &str,
@@ -497,6 +522,12 @@ pub(super) async fn private_movie(
     };
     let code = Identifier::parse(&number).map_err(|_| invalid("番号格式无效"))?;
     let sources = providers::av::collect(&CLIENT, &code).await;
+    let localized_summary = sources.iter().find_map(|s| {
+        s.data["chinese_metadata"]["description"]
+            .as_str()
+            .filter(|s| super::chinese_text(s))
+            .map(str::to_owned)
+    });
     let localized = sources.iter().find_map(|s| {
         s.data["chinese_metadata"]["title"]
             .as_str()
@@ -523,6 +554,10 @@ pub(super) async fn private_movie(
     if let Some(title) = localized.filter(|_| language.starts_with("zh")) {
         data["title"] = json!(title);
     }
+    if language.starts_with("zh") || language.starts_with("ja") {
+        let summary = private_summary(language, localized_summary.as_deref(), fields, old);
+        data["summary"] = json!(summary);
+    }
     let previous = string(&old["poster"]);
     let mut poster = None;
     let mut preview = None;
@@ -541,7 +576,7 @@ pub(super) async fn private_movie(
         let Some((width, bytes)) = private_poster(&address).await else {
             continue;
         };
-        if width < best {
+        if (h > w && w >= 320) || width < best {
             continue;
         }
         if width >= 320 {

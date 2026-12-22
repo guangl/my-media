@@ -36,10 +36,10 @@ import Testing
   item.fields[2].value = "https://unknown.invalid/image.jpg"
   #expect(item.backdrop(client) == nil)
   item.fields[2].value = "https://image.tmdb.org/t/p/w500/example.jpg"
-  #expect(item.backdrop(client)?.path == "/t/p/w1280/example.jpg")
+  #expect(item.backdrop(client)?.path == "/media/images/tmdb/w1280/example.jpg")
   let high = try #require(item.backdrop(client))
   let original = try #require(item.availableBackdrop(client, failed: [high]))
-  #expect(original.path == "/t/p/w500/example.jpg")
+  #expect(original.path == "/media/images/tmdb/w500/example.jpg")
   #expect(item.availableBackdrop(client, failed: [high, original]) == nil)
   item.progress.position = 3
   item.progress.duration = 124
@@ -276,4 +276,14 @@ import Testing
   #expect(MediaRoute.search.hasSearchField)
   #expect(!MediaRoute.home.hasSearchField)
   #expect(!MediaRoute.smart(library: "电影", name: "高分").hasSearchField)
+}
+
+@Test func privateTitlesKeepTheCatalogNumberAndLocalizedNameDistinct() {
+  var item = Clip()
+  item.provider = "av"
+  item.series = "ABC-123"
+  item.title = "中文片名"
+  #expect(item.privateWorkTitle == "中文片名")
+  item.title = item.series
+  #expect(item.privateWorkTitle == nil)
 }

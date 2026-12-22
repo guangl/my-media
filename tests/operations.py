@@ -333,7 +333,7 @@ with psycopg.connect(url, autocommit=True) as db, tempfile.TemporaryDirectory() 
         nested = "{title} ({year})/{title} {tags}"
         api("UpdateLibrary", dict(plan, naming=nested))
         assert api("ListLibraries")["libraries"][0]["naming"] == nested
-        assert api("ListLibraries")["libraries"][1]["naming"] == "{title}"
+        assert api("ListLibraries")["libraries"][1]["naming"] == "{flat}{title}"
         api("UpdateLibrary", dict(plan, cron="bad"), 400)
         api("UpdateLibrary", plan)
         assert api("ListLibraries")["libraries"][0]["nextScan"]

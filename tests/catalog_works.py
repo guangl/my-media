@@ -184,6 +184,8 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
             page.locator(".jobGroup.done .jobEntry").nth(100).wait_for()
             page.goto(api.base+"/settings")
             page.get_by_role("link",name="文件命名").click()
+            page.get_by_role("button", name="平铺到库根目录").click()
+            page.locator(".namePreview").get_by_text("星际漫游 (2025) [tmdbid=12345].S01E02.mkv").wait_for()
             page.get_by_role("button", name="简洁", exact=True).click()
             preview = page.locator(".namePreview")
             preview.get_by_text("星际漫游.S01E02.mkv").wait_for()

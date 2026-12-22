@@ -339,7 +339,7 @@ impl Source {
         }
         let path = match self.name.as_str() {
             "tmdb" => format!(
-                "/{}/{id}?append_to_response=credits,external_ids,images,translations,alternative_titles,{}&include_image_language=null,en,zh,ja",
+                "/{}/{id}?append_to_response=credits,external_ids,images,translations,alternative_titles,{}&include_image_language=null,en,zh,ja,ko",
                 self.kind,
                 if self.kind == "movie" {
                     "release_dates"
@@ -429,7 +429,9 @@ impl Source {
                 });
                 fields["language"] = v["original_language"].clone();
                 fields["backdrop"] = json!(tmdb_image(&v["backdrop_path"]));
-                fields["logo"] = json!(tmdb_image(&v["images"]["logos"][0]["file_path"]));
+                fields["logo"] = json!(super::harvest::providers::media::tmdb::artwork(
+                    &v, "logos", &self.lang, false, "w500"
+                ));
                 fields["companies"] = json!(names(&v["production_companies"]));
                 fields["_credits"] = people::credits(&v["credits"]);
                 fields["actors"] = json!(names(&v["credits"]["cast"]));

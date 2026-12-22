@@ -24,6 +24,7 @@ pub(super) fn patch(record: &Value, season: &str, episode: &str) -> Value {
         ("language", "original_languages"),
         ("directors", "directors"),
         ("companies", "studio"),
+        ("movieSeries", "series"),
         ("tags", "tags"),
         ("genres", "genres"),
         ("aliases", "aliases"),
@@ -157,7 +158,7 @@ async fn save_record(
     let replace = v["replace"] == true;
     targets.sort_by(|a, b| a.id.cmp(&b.id));
     for target in &targets {
-        let row=sql_query("SELECT json_build_array(season,episode,c.provider,external_id,fields->>'groupId')::text data
+        let row=sql_query("SELECT json_build_array(season,episode,c.provider,external_id,fields->>'groupId',l.language,fields->>'summary')::text data
             FROM mymedia.catalog c JOIN mymedia.library l ON l.id=c.library_id
             WHERE library_id=$1::uuid AND c.id=$2::uuid AND revision=$3::bigint AND NOT removed
             AND NOT l.retired AND l.kind IN ('movie','series','anime','documentary')
@@ -171,11 +172,25 @@ async fn save_record(
             return Err(Error::RollbackTransaction);
         }
         // A custom episode order cannot safely use the provider's default numbering.
-        let fields = if string(&info[4]).is_empty() {
+        let mut fields = if string(&info[4]).is_empty() {
             patch(record, &string(&info[0]), &string(&info[1]))
         } else {
             patch(record, "", "")
         };
+        let language = string(&info[5]);
+        if provider == "av" && (language.starts_with("zh") || language.starts_with("ja")) {
+            let previous = if changed {
+                Value::Null
+            } else {
+                json!({"summary":info[6]})
+            };
+            fields["summary"] = json!(super::private_summary(
+                &language,
+                None,
+                &record["fields"],
+                &previous
+            ));
+        }
         sql_query(include_str!("write.sql"))
             .bind::<Text, _>(&target.id)
             .bind::<Text, _>(fields.to_string())

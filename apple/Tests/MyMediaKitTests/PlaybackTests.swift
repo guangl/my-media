@@ -103,6 +103,20 @@ import Testing
       "Direct buffer", model.buffer, model.directBuffer?.ahead ?? 0, model.current,
       item.error?.localizedDescription ?? model.error)
     try #require(model.directBuffer != nil && decoded && model.current > 1 && model.buffer >= 300)
+    let session = try #require(model.info)
+    let history = SeekCache<Int>(capacity: 4 << 20)
+    let small = DirectBuffer(
+      origin: try client.mediaURL(session), duration: session.duration, capacity: 2 << 20,
+      mode: "memory", history: history)
+    defer { small.stop() }
+    let first = try await small.fetch(0)
+    _ = try await small.fetch(1 << 20)
+    // Block 1 is evicted from this two-block window by the next read.
+    _ = try await small.fetch(2 << 20)
+    await history.flush()
+    let saved = try #require(history.read(1 << 20))
+    #expect(first.count == 1 << 20)
+    #expect(try await small.fetch(1 << 20) == saved)
     for target in [330.0, 7.0] {
       model.seek(target)
       for _ in 0..<50 {

@@ -61,16 +61,20 @@ export function Harvest(props: Props) {
         size="min(850px, 100vw)"
         padding="lg"
       >
-        {open && <Desk {...props} />}
+        {open && <HarvestDesk {...props} />}
       </Drawer>
     </>
   );
 }
 
-function Desk({ lib, selection, done }: Props) {
+export function HarvestDesk({ lib, selection, done }: Props) {
   const [tab, setTab] = useState("新增采集");
   const [kind, setKind] = useState<Kind>(
-    lib.kind === "movie" || lib.kind === "documentary" ? "movie" : "series",
+    lib.roots.some((root) => root.endsWith("/.private-video"))
+      ? "av"
+      : lib.kind === "movie" || lib.kind === "documentary"
+        ? "movie"
+        : "series",
   );
   const [langs, setLangs] = useState(lib.language || "zh-CN");
   const [ai, setAi] = useState(false);

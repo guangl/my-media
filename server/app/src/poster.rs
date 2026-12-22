@@ -20,7 +20,7 @@ static ENCODERS: Semaphore = Semaphore::const_new(2);
 static REQUESTS: Semaphore = Semaphore::const_new(64);
 
 fn original(digest: &str) -> PathBuf {
-    db::data().join("metadata/posters").join(digest)
+    db::data().join("shared/metadata/posters").join(digest)
 }
 
 fn key(digest: &str, size: &str) -> String {

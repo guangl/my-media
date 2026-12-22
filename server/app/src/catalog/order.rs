@@ -40,6 +40,9 @@ impl<'a> Order<'a> {
             "release" => {
                 "CASE WHEN fields->>'date' ~ '^[0-9]{4}(-[0-9]{2}-[0-9]{2})?$' THEN fields->>'date' WHEN year ~ '^[0-9]{4}$' THEN year END"
             }
+            "filmed" => {
+                "CASE WHEN fields->>'filmingDate' ~ '^[0-9]{4}(-[0-9]{2}-[0-9]{2})?$' THEN fields->>'filmingDate' WHEN fields->>'date' ~ '^[0-9]{4}(-[0-9]{2}-[0-9]{2})?$' THEN fields->>'date' WHEN year ~ '^[0-9]{4}$' THEN year END"
+            }
             "added" => "added_at",
             "episode" => {
                 "ARRAY[CASE WHEN season ~ '^[0-9]{1,5}$' THEN season::int END,CASE WHEN episode ~ '^[0-9]{1,5}$' THEN episode::int END]"

@@ -1,6 +1,39 @@
 import AVFoundation
 
 extension PlayerModel {
+  // Container metadata can outlast the playable tracks. A seek invalidates
+  // any queued end notification, even when the player item stays the same.
+  func watchEnd(of item: AVPlayerItem) {
+    endTask?.cancel()
+    let events = NotificationCenter.default.notifications(
+      named: AVPlayerItem.didPlayToEndTimeNotification, object: item
+    ).map { _ in true }
+    endTask = Task { [weak self, weak item] in
+      for await _ in events {
+        guard !Task.isCancelled, let self, let item, item === native.currentItem else { return }
+        guard !finished, !paused, error.isEmpty else { continue }
+        let end = item.currentTime().seconds
+        if end.isFinite && end > 0 { current = end }
+        finishPlayback()
+        return
+      }
+    }
+  }
+
+  func reachedEnd(of item: AVPlayerItem, at time: Double) -> Bool {
+    let duration = item.duration.seconds
+    guard ready, duration.isFinite, duration > 0 else { return false }
+    if info?.duration != duration { info?.duration = duration }
+    return time.isFinite && time >= duration
+  }
+
+  func finishPlayback() {
+    pendingSeek = PendingSeek()
+    ended = true
+    waiting = false
+    pause(true)
+  }
+
   func handlePlaybackFailure(_ item: AVPlayerItem) -> Bool {
     if directBuffer != nil && (item.status == .failed || native.isExternalPlaybackActive) {
       bypassDirectBuffer = true

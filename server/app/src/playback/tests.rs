@@ -1,10 +1,12 @@
 use super::downloads::Turn;
 use super::live::{Health, Reading, Transfer};
+use super::matroska::packet_end;
+use super::recent::{RECENT, Recent};
 use super::subtitles::automatic;
 use super::{
     ENCODERS, Entry, INTERACTIVE_WINDOW, PREVIEWS, ProbeCache, READ_BLOCK, SESSIONS, Session,
-    acquire_probe, boundaries, close, deliver, inspect, original, preview, primary_audio, range,
-    segment,
+    acquire_probe, boundaries, close, deliver, inspect, original, preview, primary_audio,
+    probe_file, range, segment,
 };
 use crate::scanner::discs::{Extent, Layout};
 use crate::scanner::version;
@@ -115,6 +117,7 @@ fn sample_session() -> Session {
         duration: 16.,
         vision: None,
         fmp4: false,
+        delay_moov: false,
         points: vec![],
         clusters: None,
         canvas: (1920, 1080),
@@ -278,6 +281,7 @@ async fn encoder_saturation_preserves_head_and_failed_initialization_releases_ca
         path: file.path().to_str().unwrap().to_owned(),
         points: vec![0., 4.],
         fmp4: true,
+        delay_moov: false,
         mode: "remux".into(),
         ..sample_session()
     });
@@ -287,6 +291,16 @@ async fn encoder_saturation_preserves_head_and_failed_initialization_releases_ca
     assert_eq!(head.headers()[header::CONTENT_TYPE], "video/mp4");
     assert_eq!(
         segment(session.clone(), 0, false, false).await.unwrap_err(),
+        StatusCode::SERVICE_UNAVAILABLE
+    );
+    RECENT
+        .lock()
+        .unwrap()
+        .insert(&session, 0, Bytes::from_static(b"cached"));
+    let replay = segment(session.clone(), 0, false, false).await.unwrap();
+    assert_eq!(to_bytes(replay.into_body(), 16).await.unwrap(), "cached");
+    assert_eq!(
+        segment(session.clone(), 0, false, true).await.unwrap_err(),
         StatusCode::SERVICE_UNAVAILABLE
     );
     drop(permits);
@@ -413,6 +427,8 @@ fn download_pacing_is_per_response_and_expires_without_storing_credit() {
 
 #[test]
 fn probe_cache_is_bounded_and_requires_the_same_file_version() {
+    assert_ne!(probe_file("a", "1"), probe_file("a", "2"));
+    assert_ne!(probe_file("a", "1"), probe_file("b", "1"));
     let mut cache = ProbeCache::default();
     let first = Bytes::from_static(b"first");
     cache.insert("a", "v1", first.clone());
@@ -452,6 +468,8 @@ fn selects_chinese_subtitles_by_script_and_preserves_stream_ordinals() {
         json!({"codec_type":"subtitle","codec_name":"ass","tags":{"language":"eng"}}),
         json!({"codec_type":"subtitle","codec_name":"ass","tags":{"language":"chs"}}),
     ];
+    let bitmap=["繁日图形字幕","简日图形字幕"].map(|title|json!({"codec_type":"subtitle","codec_name":"hdmv_pgs_subtitle","tags":{"title":title}}));
+    assert_eq!(automatic("zh", &[], &bitmap), "2");
     let names = ["episode.cht.ass".into(), "episode.chs.sdh.srt".into()];
     assert_eq!(automatic("zh", &names, &streams), "2");
     assert_eq!(automatic("off", &names, &streams), "no");
@@ -492,4 +510,42 @@ fn automatic_diagnostics_ignore_pauses_and_tail_and_rearm_after_recovery() {
         health.observe(now + Duration::from_secs(31), &reading, 100.),
         Some("播放停滞")
     );
+}
+
+#[test]
+fn recent_parts_are_bounded_and_isolated_by_playback_session() {
+    let mut cache = Recent::default();
+    let session = Arc::new(sample_session());
+    let other = Arc::new(sample_session());
+    let data = Bytes::from_static(b"segment");
+    for i in 0..128 {
+        cache.insert(&session, i, data.clone());
+    }
+    assert_eq!(cache.get(&session, 0), Some(data.clone()));
+    assert_eq!(cache.get(&other, 0), None);
+    cache.insert(&session, 128, data.clone());
+    assert_eq!(cache.get(&session, 1), None);
+    assert_eq!(cache.get(&session, 0), Some(data));
+    cache.insert(&other, 0, Bytes::new());
+    assert_eq!(cache.get(&other, 0), None);
+    drop(session);
+    cache.insert(&other, 1, Bytes::from_static(b"new"));
+    assert_eq!(cache.get(&other, 1).unwrap(), "new");
+    let chunk = Bytes::from(vec![0; 1 << 20]);
+    for i in 0..65 {
+        cache.insert(&other, i, chunk.clone());
+    }
+    assert_eq!(cache.get(&other, 0), None);
+    assert_eq!(cache.get(&other, 1), Some(chunk));
+}
+
+#[test]
+fn playlist_excludes_subtitles_and_unselected_audio_tails() {
+    let rows = "0,6297.249,0.042\n1,6305.494,0.024\n2,6298.112,0.032\n3,6307.0,3.0";
+    assert!((packet_end(rows, 0, 2).unwrap() - 6298.144).abs() < 0.0001);
+    assert!((packet_end(rows, 0, 1).unwrap() - 6305.518).abs() < 0.0001);
+    assert_eq!(packet_end("0,15,1\n0,12,1\n1,10,2", 0, 1), Some(16.));
+    assert_eq!(packet_end(rows, 0, 4), None);
+    assert_eq!(packet_end("0,10,1\n1,N/A,1", 0, 1), None);
+    assert_eq!(packet_end(&"0,1,1\n1,2,1\n".repeat(4096), 0, 1), None);
 }

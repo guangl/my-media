@@ -43,6 +43,22 @@ pub(super) fn probe_error(stderr: &[u8], video: &str) -> bool {
                 .any(|line| !SEI.is_match(line)))
 }
 
+pub(crate) fn m2v(path: &str) -> bool {
+    Path::new(path)
+        .extension()
+        .is_some_and(|s| s.eq_ignore_ascii_case("m2v"))
+}
+
+// Raw MPEG video carries a frame rate but no container timeline. ffprobe's
+// MPEG parser emits one packet per picture. avg_frame_rate can be a guess.
+pub(crate) fn elementary_duration(video: &Value) -> Option<f64> {
+    let (num, den) = video["r_frame_rate"].as_str()?.split_once('/')?;
+    let packets = video["nb_read_packets"].as_str()?.parse::<u64>().ok()?;
+    let seconds =
+        packets as f64 * den.parse::<u32>().ok()? as f64 / num.parse::<u32>().ok()? as f64;
+    (seconds.is_finite() && seconds > 0.).then_some(seconds)
+}
+
 async fn attempt(f: &File, music: bool, quick: bool) -> (String, String, f64, Value) {
     if f.bytes == 0 {
         return ("空文件".into(), String::new(), 0., serde_json::json!({}));
@@ -67,11 +83,21 @@ async fn attempt(f: &File, music: bool, quick: bool) -> (String, String, f64, Va
             .and_then(|s| s["codec_name"].as_str())
             .unwrap_or("")
     };
+    let container = v["format"]["format_name"].as_str().unwrap_or("");
+    let elementary = !music
+        && m2v(&f.path)
+        && container == "mpegvideo"
+        && matches!(codec("video"), "mpeg1video" | "mpeg2video");
     let duration = v["format"]["duration"]
         .as_str()
         .and_then(|n| n.parse::<f64>().ok())
+        .or_else(|| {
+            tracks
+                .first()
+                .filter(|_| elementary)
+                .and_then(elementary_duration)
+        })
         .unwrap_or_default();
-    let container = v["format"]["format_name"].as_str().unwrap_or("");
     let issue = if !out.status.success()
         || container.is_empty()
         || probe_error(&out.stderr, codec("video"))
@@ -87,7 +113,7 @@ async fn attempt(f: &File, music: bool, quick: bool) -> (String, String, f64, Va
         }
     } else if !music && codec("video").is_empty() {
         "缺少视频轨"
-    } else if codec("audio").is_empty() {
+    } else if codec("audio").is_empty() && !elementary {
         "缺少音频轨"
     } else if music
         && !matches!(codec("audio"), "flac" | "alac" | "ape")
@@ -105,7 +131,11 @@ async fn attempt(f: &File, music: bool, quick: bool) -> (String, String, f64, Va
     let mut info = format!(
         "{container} · {} / {} · {duration:.1} 秒",
         codec("video"),
-        codec("audio")
+        if elementary {
+            "无音轨"
+        } else {
+            codec("audio")
+        }
     );
     let mut dynamic = "";
     if let Some(video) = tracks
@@ -128,6 +158,9 @@ async fn attempt(f: &File, music: bool, quick: bool) -> (String, String, f64, Va
         info = format!("{} · {duration:.1} 秒", codec("audio"));
     } else if !subtitles_ok(Path::new(&f.path)) {
         info.push_str(" · 外挂字幕异常")
+    }
+    if issue.is_empty() && !music && !discs::image(&f.path) {
+        crate::playback::persist_probe(&f.path, &f.version, &out.stdout).await;
     }
     (issue.into(), info, duration, {
         let mut info = super::tracks::describe(tracks, duration);
@@ -198,6 +231,9 @@ async fn inspect_with_budget(path: &str, quick: bool) -> Option<std::process::Ou
     if path.starts_with("http://127.0.0.1:") {
         limit_network_input(&mut cmd);
     }
+    if m2v(path) {
+        cmd.arg("-count_packets");
+    }
     if quick {
         // MP4 has a sample table. Avoid reading seconds of payload for FPS estimation.
         cmd.args([
@@ -217,17 +253,20 @@ async fn inspect_with_budget(path: &str, quick: bool) -> Option<std::process::Ou
         "-threads",
         "1",
         "-show_entries",
-        "format=start_time,duration,format_name:stream=start_time,codec_type,codec_name,profile,channels,bit_rate,sample_rate,width,height,color_transfer,codec_tag_string,pix_fmt:stream_side_data=side_data_type,dv_profile,dv_bl_signal_compatibility_id:stream_tags=language,title:stream_disposition=attached_pic:chapter=start_time,end_time:chapter_tags=title",
+        "format=start_time,duration,format_name,bit_rate:stream=start_time,avg_frame_rate,r_frame_rate,nb_read_packets,codec_type,codec_name,profile,channels,bit_rate,sample_rate,width,height,color_transfer,codec_tag_string,pix_fmt:stream_side_data=side_data_type,dv_profile,dv_bl_signal_compatibility_id:stream_tags=language,title:stream_disposition=attached_pic,comment,hearing_impaired:chapter=start_time,end_time:chapter_tags=title",
         "-of",
         "json",
         "-i",
         path,
     ])
     .env("no_proxy","127.0.0.1").kill_on_drop(true);
-    tokio::time::timeout(Duration::from_secs(15), cmd.output())
-        .await
-        .ok()?
-        .ok()
+    tokio::time::timeout(
+        Duration::from_secs(if m2v(path) { 180 } else { 15 }),
+        cmd.output(),
+    )
+    .await
+    .ok()?
+    .ok()
 }
 
 pub(crate) fn vision_profile(video: &Value) -> Option<u64> {

@@ -111,7 +111,7 @@ import Testing
   #expect(cache.update(time: 0, seconds: 10, playing: false) == 0)
 }
 
-@Test @MainActor func playerUsesLocalPlaylistOnlyForMemoryCache() async throws {
+@Test @MainActor func playerHonorsBudgetAndStorageModeForLocalPlaylist() async throws {
   let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
   let directory = folder.appending(path: "play/session")
   try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -121,15 +121,66 @@ import Testing
   defer { player.stopHLSBuffer() }
   var session = SessionInfo()
   session.url = "/play/session/index.m3u8"
-  session.playbackCacheMib = 128
-  session.playbackCacheMode = "disk"
-  await player.prepareHLSBuffer(session)
-  #expect(player.hlsBuffer == nil)
-  session.playbackCacheMode = "memory"
-  await player.prepareHLSBuffer(session)
-  let url = try #require(player.hlsBuffer?.url)
-  #expect(url.host == "127.0.0.1")
-  #expect(player.nativeBufferSeconds <= 18 * player.actualSpeed)
-  player.stopHLSBuffer()
-  #expect(player.hlsBuffer == nil)
+  session.playbackCacheMib = 1024
+  for mode in ["memory", "hybrid", "disk"] {
+    session.playbackCacheMode = mode
+    player.applyCachePolicy(session, preload: true)
+    player.hlsBuffer = await player.makeHLSBuffer(session, preload: true)
+    let cache = try #require(player.hlsBuffer)
+    #expect(cache.url?.host == "127.0.0.1")
+    #expect(cache.capacity == 32 * 1_048_576 * 8 / 10)
+    player.applyCachePolicy(session, preload: false)
+    cache.promote(capacity: player.bufferCapacity)
+    #expect(cache.capacity == 1024 * 1_048_576 * 8 / 10)
+    #expect(player.nativeBufferSeconds <= 18 * player.actualSpeed)
+    player.stopHLSBuffer()
+    #expect(player.hlsBuffer == nil)
+    let normal = try #require(await player.makeHLSBuffer(session))
+    #expect(normal.capacity == cache.capacity)
+    normal.stop()
+  }
+}
+
+@Test @MainActor func seekHistoryBoundsDiskUseAndReleasesMappings() async throws {
+  let cache = SeekCache<Int>(capacity: 8192)
+  let block = Data(repeating: 1, count: 4096)
+  cache.store(block, for: 0)
+  cache.store(block, for: 1)
+  #expect(cache.read(0) == block)
+  cache.store(block, for: 2)
+  cache.store(Data(count: 8193), for: 3)
+  await cache.flush()
+  #expect(cache.bytes == 8192)
+  #expect(cache.read(0) == block)
+  #expect(cache.read(1) == nil)
+  #expect(cache.read(2) == block)
+  cache.stop()
+  #expect(cache.bytes == 0)
+  #expect(cache.read(2) == nil)
+  let policy = SeekCache<String>()
+  policy.configure(mode: "memory", forwardCapacity: 32 << 20)
+  #expect(policy.capacity == 0)
+  policy.configure(mode: "memory", forwardCapacity: (1024 << 20) * 8 / 10)
+  #expect(policy.capacity == 2 << 30)
+}
+
+@Test @MainActor func hlsRewindAfterWindowEvictionDoesNotRequestAnotherSegment() async throws {
+  let playlist = Data("#EXTM3U\n#EXTINF:5,\n0.m4s\n#EXTINF:5,\n1.m4s\n".utf8)
+  let origin = try #require(URL(string: "http://127.0.0.1:1/index.m3u8"))
+  var requests = [String]()
+  let cache = try HLSBuffer(origin: origin, capacity: 1024 << 20, playlist: playlist) { url in
+    requests.append(url.lastPathComponent)
+    return Data(repeating: url.lastPathComponent == "0.m4s" ? 0 : 1, count: 4096)
+  }
+  defer { cache.stop() }
+  try await cache.start()
+  let local = try #require(cache.url).deletingLastPathComponent()
+  for time in [0.0, 5.0, 0.0] {
+    _ = cache.update(time: time, seconds: 5, playing: true)
+    await cache.prefetch?.value
+    #expect(cache.update(time: time, seconds: 5, playing: false) == 5)
+  }
+  let (data, _) = try await URLSession.shared.data(from: local.appendingPathComponent("0.m4s"))
+  #expect(data == Data(count: 4096))
+  #expect(requests == ["0.m4s", "1.m4s"])
 }

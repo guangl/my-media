@@ -1,4 +1,4 @@
-use super::{Data, Source};
+use super::{Data, Source, artwork::document};
 use crate::db::{self, Result, offline};
 use diesel::sql_query;
 use diesel::sql_types::{Array, Text};
@@ -11,15 +11,21 @@ async fn source(pool: &db::Db) -> Result<Source> {
 }
 
 pub(crate) async fn search(pool: &db::Db, name: &str) -> Result<Value> {
-    source(pool).await?.characters(name).await
+    document("character-names", name, async {
+        source(pool).await?.characters(name).await
+    })
+    .await
 }
 
 pub(crate) async fn cast(pool: &db::Db, id: &str) -> Result<Value> {
-    source(pool).await?.cast(id).await
+    document("cast", id, async { source(pool).await?.cast(id).await }).await
 }
 
 pub(crate) async fn profile(pool: &db::Db, id: &str) -> Result<Value> {
-    let mut profile = source(pool).await?.character(id).await?;
+    let mut profile = document("characters", id, async {
+        source(pool).await?.character(id).await
+    })
+    .await?;
     let Some(works) = profile["works"].as_array_mut().filter(|v| !v.is_empty()) else {
         return Ok(profile);
     };

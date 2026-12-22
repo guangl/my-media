@@ -200,7 +200,7 @@ fn combine(
     true
 }
 
-fn tmdb_hint<'a>(path: &'a str, root: &str) -> Option<&'a str> {
+pub(crate) fn tmdb_hint<'a>(path: &'a str, root: &str) -> Option<&'a str> {
     static TAG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\[tmdbid=([0-9]+)\]").unwrap());
     let relative = Path::new(path).strip_prefix(root).ok()?.to_str()?;
     let mut ids = TAG
@@ -518,6 +518,13 @@ async fn refresh(pool: &db::Db, gate: &Mutex<()>) -> Result<bool> {
                     j.fields["_automatic"] = json!(true);
                 }
                 covers.push(string(&new["poster"]));
+                if private
+                    && (j.language.starts_with("zh") || j.language.starts_with("ja"))
+                    && !j.locked.iter().any(|key| key == "summary")
+                    && string(&j.fields["summary"]).contains("JAV Database")
+                {
+                    j.fields["summary"] = Value::Null;
+                }
                 merge(&mut j.fields, &new, &j.locked, j.force_refresh, &j.language);
                 if j.kind == "anime"
                     && j.language.starts_with("zh")
@@ -589,9 +596,17 @@ async fn refresh(pool: &db::Db, gate: &Mutex<()>) -> Result<bool> {
             }
         }
     };
+    // Keep private artwork local and never take a shared root's poster.
+    if private
+        && string(&j.fields["poster"]).is_empty()
+        && !j.locked.iter().any(|key| key == "poster")
+        && let Some(url) = crate::poster::import(&j.path, &j.root, &j.claim).await
+    {
+        j.fields["poster"] = json!(url);
+    }
     let thumbnail = thumbnail::best(&j, thumbnail, covers).await;
     for key in ["backdrop", "logo", "still"] {
-        if private {
+        if private && key != "backdrop" {
             break;
         }
         let current = string(&j.fields[key]);
@@ -638,8 +653,13 @@ async fn refresh(pool: &db::Db, gate: &Mutex<()>) -> Result<bool> {
         stale(pool, &j).await?;
         0
     };
-    if n == 0 && thumbnail != j.thumbnail && thumbnail.starts_with("/images/catalog/") {
-        let _ = tokio::fs::remove_file(db::data().join(thumbnail.trim_start_matches('/'))).await;
+    if n == 0
+        && thumbnail != j.thumbnail
+        && let Some(name) = thumbnail.strip_prefix("/images/catalog/")
+        && name.ends_with(".webp")
+        && !name.contains('/')
+    {
+        let _ = tokio::fs::remove_file(db::data().join("shared/images/catalog").join(name)).await;
     }
     Ok(true)
 }

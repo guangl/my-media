@@ -99,7 +99,7 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
                 api, "completed", api("ManageTask", dict(action="scan", id=lib))["id"]
             )
             # Test deliberate file operations without watcher events from fixture edits.
-            db.execute("""UPDATE mymedia.library SET rules='{"watch":false}' WHERE id=%s""", (lib,))
+            db.execute("""UPDATE mymedia.library SET naming='{title}',rules='{"watch":false}' WHERE id=%s""", (lib,))
             endpoint = api.base + "/manage/files/" + lib
             entries = api("Catalog", dict(libraryId=lib))["items"]
             item = next(i for i in entries if i["path"] == str(src))
@@ -276,6 +276,52 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
                 call({}, "/undo/" + plan["token"], 400)
             print(action, "OK")
 
+        # Exercise a fresh flat library with an old nested source, then undo.
+        folder = area / "flat"
+        old = folder / "Orbit (2024) [tmdbid=123]" / "Season 01"
+        old.mkdir(parents=True)
+        video = old / "Orbit.S01E02.1080p.mp4"
+        subprocess.run(["ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i",
+                        "color=size=64x64:duration=1", str(video)], check=True)
+        video.with_suffix(".zh.srt").write_text("1\n00:00:00,100 --> 00:00:00,800\nTest\n")
+        video.with_suffix(".ja.m4a").write_bytes(b"audio")
+        lib = api("CreateLibrary", dict(name="平铺", roots=[str(folder)], kind="series",
+                                        provider="local", language="zh-CN"))["id"]
+        endpoint = api.base + "/manage/files/" + lib
+        wait_for_reconciliation(lib)
+        item = api("Catalog", dict(libraryId=lib))["items"][0]
+        db.execute("""INSERT INTO mymedia.resume(watch_key,item_id,started,position)
+                      SELECT mymedia.watch_key(library_id,path),id,now(),0.5
+                      FROM mymedia.catalog WHERE id=%s""", (item["id"],))
+        plan = call(dict(action="move", scope="version",
+                         items=[dict(id=item["id"], revision=int(item["revision"]))]))
+        dest = Path(next(f["target"] for f in plan["files"] if f["item"]))
+        assert dest.parent == folder and "Orbit (2024) [tmdbid=123].S01E02.1080p" in dest.name, dest
+        assert run(plan)["completed"] == 3
+        wait_for_reconciliation(lib)
+        for _ in range(2):
+            wait_for(api, "completed", api("ManageTask", dict(action="scan", id=lib))["id"])
+            entries = api("Catalog", dict(libraryId=lib))["items"]
+            assert [(i["id"], i["path"]) for i in entries] == [(item["id"], str(dest))]
+        assert dest.with_suffix(".ja.m4a").read_bytes() == b"audio"
+        assert "Test" in dest.with_suffix(".zh.srt").read_text()
+        assert db.execute("""SELECT position FROM mymedia.resume r JOIN mymedia.catalog c
+                             ON r.item_id=c.id AND r.watch_key=mymedia.watch_key(c.library_id,c.path)
+                             WHERE c.id=%s""", (item["id"],)).fetchone() == (0.5,)
+        data = root / "1"
+        subprocess.run([Path(__file__).resolve().parents[1] / "server/target/debug/mymedia", "--sync-layout"],
+                       env=dict(os.environ, MYMEDIA_DATA_DIR=str(data), MYMEDIA_DATABASE_URL=url,
+                                MYMEDIA_MEDIA_ROOT=str(root / "media")), check=True)
+        directory = data / "libraries" / lib
+        work = directory / "works" / json.loads((directory / "library.json").read_text())["works"][item["id"]]
+        episode = json.loads((work / "seasons/01/episodes/02.json").read_text())
+        info = json.loads((work / "files" / episode["files"][0] / "file.json").read_text())
+        assert info["path"] == dest.name and info["root"] == 1
+        assert str(root) not in json.dumps(info)
+        assert run(call({}, "/undo/" + plan["token"]))["completed"] == 3
+        assert video.is_file() and not dest.exists() and video.with_suffix(".zh.srt").is_file()
+        print("flat layout and undo OK")
+
         folder = area / "duplicates"
         folder.mkdir()
         original = folder / "Alpha.S01E01.720p.mp4"
@@ -294,7 +340,7 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
         # Only scan completed fixtures. A watcher can otherwise start a scan
         # while FFmpeg is still writing and coalesce the explicit rescan.
         db.execute(
-            """UPDATE mymedia.library SET rules='{"watch":false}', dirty_at=NULL
+            """UPDATE mymedia.library SET naming='{title}',rules='{"watch":false}', dirty_at=NULL
                WHERE id=%s""", (group,)
         )
 

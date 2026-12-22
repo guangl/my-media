@@ -64,7 +64,23 @@ pub(crate) fn belongs_to_sibling(path: &Path, longer: &HashSet<String>) -> bool 
 
 // Classify only the suffix after the matching video stem. Chinese takes
 // precedence over other languages on bilingual tracks.
+pub(crate) fn script_tag(title: &str) -> Option<&'static str> {
+    if ["简日", "簡日", "简英", "簡英"]
+        .iter()
+        .any(|s| title.contains(s))
+    {
+        Some("zh-Hans")
+    } else if title.contains("繁日") || title.contains("繁英") {
+        Some("zh-Hant")
+    } else {
+        None
+    }
+}
+
 pub(crate) fn chinese(name: &str) -> &'static str {
+    if script_tag(name).is_some() {
+        return "yes";
+    }
     let name = name.to_ascii_lowercase();
     let mut other = false;
     for word in name.split(|c: char| !c.is_alphanumeric()) {
@@ -106,6 +122,7 @@ pub(crate) fn chinese(name: &str) -> &'static str {
             word,
             "en" | "eng"
                 | "ja"
+                | "jap"
                 | "jpn"
                 | "ko"
                 | "kor"
@@ -125,7 +142,11 @@ pub(crate) fn chinese(name: &str) -> &'static str {
 }
 
 // Index stems once. A subtitle is assigned only to the longest matching video stem.
-pub(super) fn index(files: &[File], captions: Vec<PathBuf>) -> HashMap<String, &'static str> {
+pub(super) fn index(
+    files: &[File],
+    captions: Vec<PathBuf>,
+    imports: &mut Vec<(String, PathBuf, String)>,
+) -> HashMap<String, &'static str> {
     let mut stems: HashMap<_, Vec<_>> = HashMap::new();
     for f in files {
         stems
@@ -149,6 +170,15 @@ pub(super) fn index(files: &[File], captions: Vec<PathBuf>) -> HashMap<String, &
                 continue;
             };
             let language = chinese(&name[i + 1..]);
+            if videos.len() == 1
+                && (language != "unknown" || !name[i + 1..].contains('.'))
+                && (supported(&path)
+                    || path
+                        .extension()
+                        .is_some_and(|e| e.eq_ignore_ascii_case("sup")))
+            {
+                imports.push((videos[0].clone(), path.clone(), name[i + 1..].to_owned()));
+            }
             for video in videos {
                 let status = result.entry((*video).clone()).or_insert("no");
                 if language == "yes" || (*status == "no" && language == "unknown") {
@@ -165,10 +195,12 @@ pub(super) fn index(files: &[File], captions: Vec<PathBuf>) -> HashMap<String, &
 // per-file directory may redirect reads or writes outside the data root.
 pub(crate) fn managed_root(create: bool) -> Option<PathBuf> {
     let root = db::data().canonicalize().ok()?;
-    directory(root.join("sub"), create)
+    let shared = directory(root.join("shared"), create)?;
+    let subtitles = directory(shared.join("subtitles"), create)?;
+    directory(subtitles.join("active"), create)
 }
 
-fn directory(path: PathBuf, create: bool) -> Option<PathBuf> {
+pub(super) fn directory(path: PathBuf, create: bool) -> Option<PathBuf> {
     if create
         && let Err(error) = fs::create_dir(&path)
         && error.kind() != std::io::ErrorKind::AlreadyExists

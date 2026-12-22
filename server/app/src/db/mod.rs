@@ -32,6 +32,8 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/0015_catalog_reads.sql"),
     include_str!("../../../migrations/0016_background.sql"),
     include_str!("../../../migrations/0017_playback_defaults.sql"),
+    include_str!("../../../migrations/0018_subtitle_notice.sql"),
+    include_str!("../../../migrations/0019_playback_budget.sql"),
 ];
 pub const CURRENT: i32 = MIGRATIONS.len() as i32;
 pub type Db = Pool<AsyncPgConnection>;
@@ -239,8 +241,10 @@ fn url(r: &ConfigureRequest) -> Result<String> {
 }
 
 async fn save(s: &str) -> Result<()> {
-    let file = data().join("database.conf");
-    let tmp = data().join(format!(".db-{}", std::process::id()));
+    let file = data().join("config/database.conf");
+    let tmp = data()
+        .join("config")
+        .join(format!(".db-{}", std::process::id()));
     let error = |_| ConnectError::internal("无法保存配置，请检查数据目录权限");
     let mut f = tokio::fs::OpenOptions::new()
         .create_new(true)
@@ -335,7 +339,7 @@ pub(crate) async fn connection_info(conn: &mut Conn) -> Result<serde_json::Value
         "host":uri.as_ref().and_then(|u|u.host_str()).unwrap_or(&row.host),
         "port":uri.as_ref().and_then(|u|u.port()).map_or(row.port,i32::from),
         "user":row.username, "database":row.database,
-        "source":if managed.is_some() {"MYMEDIA_DATABASE_URL".to_owned()}else{data().join("database.conf").display().to_string()},
+        "source":if managed.is_some() {"MYMEDIA_DATABASE_URL".to_owned()}else{data().join("config/database.conf").display().to_string()},
         "redisManaged":crate::services::managed_redis().is_some(),
         "redisEnabled":env::var("MYMEDIA_CACHE_CANDIDATES").as_deref()==Ok("1")
     }))

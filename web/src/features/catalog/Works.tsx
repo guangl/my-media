@@ -40,15 +40,13 @@ export function Poster({
 
 export function Works({
   items,
-  grid,
   enter,
 }: {
   items: CatalogItem[];
-  grid: boolean;
   enter: (item: CatalogItem) => void;
 }) {
   return (
-    <div className={grid ? "mediaGrid workGrid" : "workList"}>
+    <div className="mediaGrid workGrid">
       {items.map((w) => {
         const numbers = seasons(w);
         const count = numbers.filter((n) => n !== "0").length;
@@ -104,7 +102,7 @@ export function More({ load, busy, failed }: { load: () => void; busy: boolean; 
       ([entry]) => {
         if (entry?.isIntersecting) load();
       },
-      { root: node.closest(".mediaList"), rootMargin: "220px" },
+      { rootMargin: "220px" },
     );
     observer.observe(node);
     return () => observer.disconnect();

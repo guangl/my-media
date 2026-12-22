@@ -130,7 +130,7 @@ pub(super) async fn frame(job: &Job) -> String {
     {
         return job.thumbnail.clone();
     }
-    let dir = db::data().join("images/catalog");
+    let dir = db::data().join("shared/images/catalog");
     let stem = format!("v2-{}-{}", job.id, job.claim);
     let temp = dir.join(format!("{stem}.png")).display().to_string();
     let output = dir.join(format!("{stem}.webp")).display().to_string();
@@ -180,7 +180,7 @@ pub(super) async fn frame(job: &Job) -> String {
 
 pub(super) async fn episode_frame(job: &Job) -> Option<String> {
     let temp = db::data()
-        .join("images/catalog")
+        .join("shared/images/catalog")
         .join(format!("episode-{}.png", job.claim));
     let path = temp.to_str()?;
     let bytes = if extract(&job.path, path, "90", SAMPLE).await

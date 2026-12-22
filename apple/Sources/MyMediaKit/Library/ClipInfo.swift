@@ -1,6 +1,14 @@
 import SwiftUI
 
 extension Mymedia_V1_CatalogItem {
+  var privateWorkTitle: String? {
+    let name = detail("title").isEmpty ? title : detail("title")
+    guard provider == "av", !name.isEmpty, name != (series.isEmpty ? title : series) else {
+      return nil
+    }
+    return name
+  }
+
   var display: String {
     title + (episode.isEmpty ? "" : " · S" + season + " E" + episode)
   }
@@ -179,8 +187,13 @@ extension Clip {
     if path.hasPrefix("/images/"), !path.contains("..") {
       return URL(string: client.address)?.appending(path: path)
     }
-    guard path.hasPrefix("https://image.tmdb.org/t/p/") else { return nil }
-    return URL(string: path)
+    return Self.cachedArtwork(path, server: client.address)
+  }
+
+  static func cachedArtwork(_ path: String, server: String) -> URL? {
+    let prefix = "https://image.tmdb.org/t/p/"
+    guard path.hasPrefix(prefix), !path.contains("..") else { return nil }
+    return URL(string: server)?.appending(path: "images/tmdb/" + path.dropFirst(prefix.count))
   }
 
   // Clearing the rail between episodes briefly shortens the detail scroll view.

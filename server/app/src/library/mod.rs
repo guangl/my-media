@@ -78,8 +78,8 @@ pub async fn create(db: &db::Db, r: CreateLibraryRequest) -> Result<String> {
     let mut c = db::connection(db).await?;
     let row = sql_query(
         "WITH created AS (
-            INSERT INTO mymedia.library(name,kind,language,roots,provider)
-            VALUES($1,$2,$3,$4,$5) RETURNING id
+            INSERT INTO mymedia.library(name,kind,language,roots,provider,naming)
+            VALUES($1,$2,$3,$4,$5,CASE WHEN $2 IN ('movie','series','anime','documentary') THEN '{flat}{title}' ELSE '{title}' END) RETURNING id
         ), event AS (
             INSERT INTO mymedia.outbox(event_id,object_id,revision,operation)
             SELECT gen_random_uuid(),id,1,'upsert' FROM created

@@ -8,7 +8,7 @@ use rustix::fs::{
 };
 use rustix::io::Errno;
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     ffi::OsStr,
     fs,
     os::unix::fs::MetadataExt,
@@ -42,7 +42,13 @@ fn component(value: &str) -> Result<&str> {
     Ok(value)
 }
 pub(crate) fn validate_template(naming: &str) -> Result<()> {
-    if naming.len() > 200 || !naming.contains("{title}") || naming.split('/').count() > 6 {
+    let length = naming.len();
+    let flat = naming.starts_with("{flat}");
+    if flat && naming.contains('/') {
+        return Err(invalid("平铺命名不能包含目录"));
+    }
+    let naming = naming.strip_prefix("{flat}").unwrap_or(naming);
+    if length > 200 || !naming.contains("{title}") || naming.split('/').count() > 6 {
         return Err(invalid("命名规则需包含 {title}，最多六层、200 字节"));
     }
     for part in naming.split('/') {
@@ -80,6 +86,15 @@ fn expand<'a>(mut part: &str, value: impl Fn(&str) -> &'a str) -> Result<String>
 
 pub(super) fn destination(item: &Item, dir: &Path) -> Result<PathBuf> {
     validate_template(&item.naming)?;
+    let flat = item.naming.starts_with("{flat}");
+    if flat && item.root.ends_with(".private-video") {
+        return Ok(dir.join(component(
+            item.path
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .ok_or_else(changed)?,
+        )?));
+    }
     let title = component(&item.title)?;
     let original = item
         .path
@@ -127,7 +142,9 @@ pub(super) fn destination(item: &Item, dir: &Path) -> Result<PathBuf> {
         })
     };
     let mut parent = dir.to_owned();
-    let name = if let Some((folders, name)) = item.naming.rsplit_once('/') {
+    let name = if let Some(name) = item.naming.strip_prefix("{flat}") {
+        name
+    } else if let Some((folders, name)) = item.naming.rsplit_once('/') {
         for folder in folders.split('/') {
             let part = render(folder)?;
             if part.trim().is_empty() && folder == "{season}" && item.season.is_empty() {
@@ -145,7 +162,52 @@ pub(super) fn destination(item: &Item, dir: &Path) -> Result<PathBuf> {
     };
     let mut stem = render(name)?;
     component(stem.trim())?;
-    if !item.episode.is_empty() && !name.contains("{episode}") {
+    if flat {
+        // A release year may be present only on the original work folder.
+        let year = if item.year.is_empty() {
+            item.path
+                .strip_prefix(&item.root)
+                .ok()
+                .and_then(Path::parent)
+                .and_then(|p| {
+                    p.iter().rev().find_map(|v| {
+                        let suffix = v
+                            .to_str()?
+                            .strip_prefix(title)?
+                            .trim_start()
+                            .strip_prefix('(')?;
+                        let (y, rest) = suffix.split_once(')')?;
+                        (y.len() == 4
+                            && y.bytes().all(|b| b.is_ascii_digit())
+                            && (rest.is_empty()
+                                || rest
+                                    .trim_start()
+                                    .to_ascii_lowercase()
+                                    .starts_with("[tmdbid=")))
+                        .then_some(y)
+                    })
+                })
+                .unwrap_or_default()
+        } else {
+            &item.year
+        };
+        if !year.is_empty() && !name.contains("{year}") && !stem.ends_with(&format!("({year})")) {
+            stem.push_str(&format!(" ({year})"));
+        }
+        if let Some(id) = crate::metadata::tmdb_hint(
+            item.path.to_str().ok_or_else(changed)?,
+            item.root.to_str().ok_or_else(changed)?,
+        ) && !stem.to_ascii_lowercase().contains("[tmdbid=")
+        {
+            stem.push_str(&format!(" [tmdbid={id}]"));
+        }
+    }
+    if flat && !item.episode.is_empty() && !name.contains("{episode}") {
+        if item.season.is_empty() {
+            return Err(invalid("缺少季号，无法平铺剧集"));
+        }
+        stem.push_str(&format!(".S{:0>2}E{:0>2}", item.season, item.episode));
+    } else if !item.episode.is_empty() && !name.contains("{episode}") {
         stem.push_str(&format!(".S{}E{}", item.season, item.episode));
     }
     if !["{group}", "{tags}", "{clean}"]
@@ -194,7 +256,29 @@ pub(super) fn extracted(suffix: &str) -> bool {
             .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
 }
 
-fn related(item: &Item) -> Result<Vec<PathBuf>> {
+// Index each shared folder only once per preview, including its subtitle folders.
+type Sidecars = HashMap<PathBuf, Vec<(String, PathBuf)>>;
+fn index(dir: &Path) -> Result<Vec<(String, PathBuf)>> {
+    let mut dirs = vec![dir.to_owned()];
+    let mut names = Vec::new();
+    while let Some(folder) = dirs.pop() {
+        for entry in fs::read_dir(&folder).map_err(failed)? {
+            let e = entry.map_err(failed)?;
+            let kind = e.file_type().map_err(failed)?;
+            if kind.is_dir() && folder == dir && scanner::captions::folder(&e.path()) {
+                dirs.push(e.path());
+            } else if kind.is_file()
+                && let Ok(name) = e.file_name().into_string()
+            {
+                names.push((name, e.path()));
+            }
+        }
+    }
+    names.sort_unstable();
+    Ok(names)
+}
+
+fn related(item: &Item, include_audio: bool, cache: &mut Sidecars) -> Result<Vec<PathBuf>> {
     let path = &item.path;
     let dir = path.parent().ok_or_else(changed)?;
     let stem = path
@@ -202,93 +286,114 @@ fn related(item: &Item) -> Result<Vec<PathBuf>> {
         .and_then(|s| s.to_str())
         .ok_or_else(changed)?;
     let mut files = vec![];
-    let mut dirs = vec![dir.to_owned()];
     let mut shared = false;
     let mut longer = HashSet::new();
-    while let Some(folder) = dirs.pop() {
-        for entry in fs::read_dir(&folder).map_err(failed)? {
-            let e = entry.map_err(failed)?;
-            let p = e.path();
-            let kind = e.file_type().map_err(failed)?;
-            if kind.is_dir() && folder == dir && scanner::captions::folder(&p) {
-                dirs.push(p);
-                continue;
+    if !cache.contains_key(dir) {
+        cache.insert(dir.to_owned(), index(dir)?);
+    }
+    let names = &cache[dir];
+    let first = names.partition_point(|(name, _)| name.as_str() < stem);
+    for (name, p) in &names[first..] {
+        if !name.starts_with(stem) {
+            break;
+        }
+        if p == path {
+            continue;
+        }
+        let same_folder = p.parent() == Some(dir);
+        if same_folder
+            && let Some(other) = p.file_stem().and_then(|v| v.to_str())
+            && other.starts_with(stem)
+            && p.extension().and_then(|e| e.to_str()).is_some_and(|ext| {
+                scanner::video_extension(&ext.to_ascii_lowercase())
+                    || ext.eq_ignore_ascii_case("iso")
+            })
+        {
+            if other == stem {
+                shared = true;
+            } else {
+                longer.insert(other.to_owned());
             }
-            if !kind.is_file() || p == *path {
-                continue;
-            }
-            if folder == dir
-                && let Some(other) = p.file_stem().and_then(|v| v.to_str())
-                && other.starts_with(stem)
-                && p.extension().and_then(|e| e.to_str()).is_some_and(|ext| {
-                    scanner::video_extension(&ext.to_ascii_lowercase())
-                        || ext.eq_ignore_ascii_case("iso")
+        }
+        let Some(tail) = p
+            .file_name()
+            .and_then(|v| v.to_str())
+            .and_then(|v| v.strip_prefix(stem))
+        else {
+            continue;
+        };
+        let suffix = tail.to_ascii_lowercase();
+        let companion = matches!(
+            suffix.as_str(),
+            ".nfo"
+                | ".jpg"
+                | ".png"
+                | ".webp"
+                | "-poster.jpg"
+                | "-poster.png"
+                | "-fanart.jpg"
+                | "-thumb.jpg"
+        );
+        let subtitle = suffix.starts_with('.')
+            && (scanner::captions::supported(p) || scanner::captions::bitmap(p))
+            && suffix.rsplit_once('.').is_some_and(|(tags, _)| {
+                tags.split('.').skip(1).all(|t| {
+                    matches!(
+                        t,
+                        "zh" | "cn"
+                            | "zh-cn"
+                            | "zh-tw"
+                            | "zh-hans"
+                            | "zh-hant"
+                            | "chs"
+                            | "cht"
+                            | "chi"
+                            | "zho"
+                            | "sc"
+                            | "tc"
+                            | "en"
+                            | "eng"
+                            | "ja"
+                            | "jp"
+                            | "jpn"
+                            | "kor"
+                            | "ko"
+                            | "forced"
+                            | "default"
+                            | "sdh"
+                            | "简体"
+                            | "繁体"
+                            | "双语"
+                    )
                 })
-            {
-                if other == stem {
-                    shared = true;
-                } else {
-                    longer.insert(other.to_owned());
-                }
-            }
-            let Some(tail) = p
-                .file_name()
-                .and_then(|v| v.to_str())
-                .and_then(|v| v.strip_prefix(stem))
-            else {
-                continue;
-            };
-            let suffix = tail.to_ascii_lowercase();
-            let companion = matches!(
-                suffix.as_str(),
-                ".nfo"
-                    | ".jpg"
-                    | ".png"
-                    | ".webp"
-                    | "-poster.jpg"
-                    | "-poster.png"
-                    | "-fanart.jpg"
-                    | "-thumb.jpg"
+            });
+        let audio = include_audio
+            && same_folder
+            && suffix.starts_with('.')
+            && matches!(
+                suffix.rsplit('.').next(),
+                Some(
+                    "aac"
+                        | "m4a"
+                        | "ac3"
+                        | "eac3"
+                        | "dts"
+                        | "flac"
+                        | "mp3"
+                        | "mka"
+                        | "wav"
+                        | "opus"
+                        | "ogg"
+                )
             );
-            let subtitle = suffix.starts_with('.')
-                && (scanner::captions::supported(&p) || scanner::captions::bitmap(&p))
-                && suffix.rsplit_once('.').is_some_and(|(tags, _)| {
-                    tags.split('.').skip(1).all(|t| {
-                        matches!(
-                            t,
-                            "zh" | "cn"
-                                | "zh-cn"
-                                | "zh-tw"
-                                | "zh-hans"
-                                | "zh-hant"
-                                | "chs"
-                                | "cht"
-                                | "chi"
-                                | "zho"
-                                | "sc"
-                                | "tc"
-                                | "en"
-                                | "eng"
-                                | "ja"
-                                | "jp"
-                                | "jpn"
-                                | "kor"
-                                | "ko"
-                                | "forced"
-                                | "default"
-                                | "sdh"
-                                | "简体"
-                                | "繁体"
-                                | "双语"
-                        )
-                    })
-                });
-            if companion || subtitle || (folder == dir && extracted(&suffix)) {
-                files.push(p)
-            }
+        if audio || companion || subtitle || (same_folder && extracted(&suffix)) {
+            files.push(p.clone())
         }
     }
     if shared {
+        if include_audio && !files.is_empty() {
+            return Err(invalid("同名版本共享附件，请先核对归属"));
+        }
         files.clear();
     }
     // Never delete or relocate a sidecar owned by a more specific video.
@@ -327,6 +432,7 @@ pub(super) fn plan(items: Vec<Item>, action: Action, root: usize) -> Result<Vec<
     let mut out = vec![];
     let mut used = HashSet::new();
     let mut names = HashSet::new();
+    let mut cache = Sidecars::new();
     for item in items {
         if !item.valid
             || library::check_root(item.root.to_str().ok_or_else(changed)?).is_none()
@@ -343,10 +449,38 @@ pub(super) fn plan(items: Vec<Item>, action: Action, root: usize) -> Result<Vec<
                 .get(root)
                 .and_then(|s| library::check_root(s))
                 .ok_or_else(changed)?;
-            Some(destination(&item, &dir)?)
+            let mut base = destination(&item, &dir)?;
+            if item.naming.starts_with("{flat}") {
+                let ext = item
+                    .path
+                    .extension()
+                    .and_then(|s| s.to_str())
+                    .ok_or_else(changed)?;
+                let candidate = |base: &Path| {
+                    dir.join(format!(
+                        "{}.{ext}",
+                        base.file_name().unwrap().to_string_lossy()
+                    ))
+                };
+                let target = candidate(&base);
+                if target != item.path
+                    && (names.contains(&target) || target.try_exists().map_err(failed)?)
+                {
+                    let short = item.id.chars().take(8).collect::<String>();
+                    base = dir.join(component(&format!(
+                        "{}.{short}",
+                        base.file_name().unwrap().to_string_lossy()
+                    ))?);
+                }
+            }
+            Some(base)
         };
         let stem = item.path.file_stem().ok_or_else(changed)?.len();
-        for path in related(&item)? {
+        for path in related(
+            &item,
+            action != Action::Delete && item.naming.starts_with("{flat}"),
+            &mut cache,
+        )? {
             if !used.insert(path.clone()) {
                 return Err(invalid("多个条目共享关联文件，无法安全批处理"));
             }
@@ -672,4 +806,17 @@ pub(super) fn apply(
         return Err(changed());
     }
     Ok(result)
+}
+
+// The scanner has already verified a durable copy outside the media tree.
+pub(crate) fn retire_caption(path: &Path, before: &fs::Metadata) -> Result<()> {
+    let parent = directory(path.parent().ok_or_else(changed)?)?;
+    let name = path.file_name().ok_or_else(changed)?;
+    if scanner::version(&regular(path)?) != scanner::version(before) {
+        return Err(changed());
+    }
+    staged(&parent, &format!(".mymedia-sub-{}", before.ino()), |tmp| {
+        relocate(&parent, name, tmp, OsStr::new("original"), before)?;
+        unlinkat(tmp, "original", AtFlags::empty()).map_err(failed)
+    })
 }

@@ -197,7 +197,7 @@ with (
             check_table(api, db, 100000)
 
         db.execute("""UPDATE mymedia.catalog SET
-          fields=fields||'{"title":"阿尔法","votes":"100","country":"中国","language":"zh","rating":"8.1"}',
+          fields=fields||'{"title":"阿尔法","filmingDate":"2021-04-23","date":"2030-08-21","votes":"100","country":"中国","language":"zh","rating":"8.1"}',
           media_info='{"audio":["aac","flac"],"video":"hevc","hdr":"yes","resolution":"4k","chinese":"yes","mandarin":"no","duration":21}',
           fingerprint='1:2:100:4' WHERE path='episode-999'""")
         db.execute("""UPDATE mymedia.catalog SET
@@ -211,7 +211,7 @@ with (
         ]:
             result = api("Catalog", dict(series, query=literal))
             assert [item["path"] for item in result.get("items", [])] == expected, literal
-        for field in ("pinyin", "original", "release", "added", "updated", "rating",
+        for field in ("pinyin", "original", "release", "filmed", "added", "updated", "rating",
                       "votes", "last_watch", "plays", "size", "duration", "random"):
             for suffix in (("",) if field == "random" else ("_asc", "_desc")):
                 request = dict(series, sort=field + suffix)
@@ -226,6 +226,8 @@ with (
                     if (suffix == "_desc") != (field == "rating"):
                         expected.reverse()
                     assert paths[:2] == expected, (field, suffix, paths[:2])
+                if field == "filmed" and suffix == "_asc":
+                    assert paths[0] == "episode-999"
                 if field == "pinyin" and suffix == "_asc":
                     assert paths[:2] == ["episode-999", "episode-902"]
                 if field == "random":

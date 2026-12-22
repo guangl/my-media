@@ -19,7 +19,7 @@ pub(super) async fn add(record: &mut Value) {
     let ratings = RATINGS
         .get_or_init(|| async {
             tokio::task::spawn_blocking(|| {
-                let file = File::open(db::data().join("imdb-ratings.json")).ok()?;
+                let file = File::open(db::data().join("shared/imdb-ratings.json")).ok()?;
                 serde_json::from_reader(BufReader::new(file)).ok()
             })
             .await

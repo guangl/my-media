@@ -201,7 +201,7 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp, T
     def managed(name):
         file_id = db.execute("SELECT id FROM mymedia.media_file WHERE path=%s",
                              (str(area / (name + (".mkv" if name == "Embedded" else ".mp4"))),)).fetchone()[0]
-        return root / "1" / "sub" / str(file_id) / "mymedia.zh.srt"
+        return root / "1/shared/subtitles/active" / str(file_id) / "mymedia.zh.srt"
 
     managed("Collision").parent.mkdir(parents=True)
     managed("Collision").write_text("preserve")
@@ -240,6 +240,7 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp, T
         manage(query="?item=invalid", status=400)
         print({k: j["detail"] for k, j in jobs.items()})
         assert set(k for k, j in jobs.items() if j["status"] == "failed") == {"Collision", "Failure"}
+        assert db.execute("SELECT count(*) FROM mymedia.notice WHERE category='字幕处理失败' AND reason LIKE '%%Failure%%' AND reason NOT LIKE '%%任务执行失败%%'").fetchone()[0] > 0
         assert managed("Collision").read_text() == "preserve"
         assert managed("Foreign").with_name("en.srt").read_text() == foreign
         assert "字幕翻译" in jobs["Foreign"]["detail"]
@@ -276,7 +277,11 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp, T
                 page = browser.new_page(viewport={"width": 1440, "height": 1024})
                 save = collect_coverage(page, "subtitles")
                 page.goto(api.base + "/catalog")
-                page.get_by_role("button", name="字幕补全", exact=True).click()
+                assert not page.get_by_role("button", name="字幕补全", exact=True).count()
+                page.goto(api.base + "/tasks")
+                page.get_by_role("button", name="信息补全").click()
+                page.get_by_role("combobox", name="补全内容").click()
+                page.get_by_role("option", name="字幕补全").click()
                 page.get_by_text("翻译服务请求失败", exact=False).first.wait_for()
                 if shot := os.getenv("MYMEDIA_SUBTITLE_SCREENSHOT"):
                     page.get_by_role("button", name="补全整库缺失字幕").hover()
@@ -363,6 +368,20 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp, T
             assert items()["Auto"]["chineseSubtitles"] == "missing"
             assert items()["Unknown"]["chineseSubtitles"] == "unknown"
             assert db.execute("SELECT item_id,updated FROM mymedia.subtitle_job WHERE review ORDER BY item_id").fetchall() == recorded
+    # A Chinese sidecar arrived while a review was waiting for a scan.
+    # The file version still matches, but there is no work left for OCR.
+    with server(root, 1, **env) as api:
+        item_id = items()["WithChinese"]["id"]
+        db.execute("""INSERT INTO mymedia.subtitle_job(item_id,version,status,review)
+            SELECT id,fingerprint,'queued',true FROM mymedia.catalog WHERE id=%s""", (item_id,))
+        for _ in range(100):
+            row = db.execute("""SELECT status,lease,failures,attempt FROM mymedia.subtitle_job
+                WHERE item_id=%s""", (item_id,)).fetchone()
+            if row[0] == "cancelled":
+                break
+            time.sleep(.2)
+        assert row == ("cancelled", None, 0, 1), row
+        assert items()["WithChinese"]["chineseSubtitles"] == "track"
     # Change only the managed directory, without touching the media root or
     # explicitly requesting a scan. Include a populated directory move.
     with server(root, 1, **env) as api:

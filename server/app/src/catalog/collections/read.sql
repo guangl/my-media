@@ -4,7 +4,7 @@ WITH lib AS (
  FROM mymedia.library l LEFT JOIN mymedia.collection_settings s ON s.library_id=l.id
  WHERE l.id=$1::uuid AND NOT retired AND l.kind='movie'
 ), films AS MATERIALIZED (
- SELECT c.id,c.path,coalesce(nullif(c.fields->>'title',''),c.series) title,
+ SELECT c.id,c.path,CASE WHEN c.provider='av' THEN nullif(btrim(c.fields->>'movieSeries'),'') END movie_series,coalesce(nullif(c.fields->>'title',''),c.series) title,
    c.fields->>'date' released,c.fields->>'poster' poster,
    c.problem='' AND NOT c.held AND c.missing_since IS NULL playable,
    CASE WHEN c.provider='tmdb' AND c.external_id<>'' THEN 'tmdb:'||c.external_id ELSE 'file:'||c.id::text END part,
@@ -14,6 +14,10 @@ WITH lib AS (
  SELECT 'tmdb:'||s.external_id id,s.title,s.summary,s.poster,s.backdrop,s.parts
  FROM mymedia.collection_source s JOIN lib ON s.language=lib.language
  WHERE EXISTS(SELECT FROM films f WHERE f.source=s.external_id)
+ UNION ALL
+ SELECT 'av:'||md5(movie_series),movie_series,'',min(poster),'',
+   jsonb_agg(jsonb_build_object('key',part,'title',title,'date',released,'poster',poster))
+ FROM films WHERE movie_series IS NOT NULL GROUP BY movie_series
 ), groups AS (
  SELECT s.id,s.title,s.summary,s.poster,s.backdrop,s.parts,coalesce(lib.edits->s.id,'{}') edit
  FROM lib CROSS JOIN sources s

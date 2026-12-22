@@ -52,7 +52,7 @@ fn base() -> Result<String> {
 
 async fn load() -> Result<Config> {
     let base = base()?;
-    match fs::read(db::data().join("apprise.json")).await {
+    match fs::read(db::data().join("config/apprise.json")).await {
         Ok(data) => {
             let c: Config = serde_json::from_slice(&data).map_err(|_| "通知配置损坏")?;
             if c.base == base {
@@ -69,7 +69,9 @@ async fn load() -> Result<Config> {
 }
 
 async fn store(c: &Config) -> Result<()> {
-    let tmp = db::data().join(format!(".apprise-{}", std::process::id()));
+    let tmp = db::data()
+        .join("config")
+        .join(format!(".apprise-{}", std::process::id()));
     let bytes = serde_json::to_vec(c).map_err(|_| "无法编码通知设置")?;
     let mut file = fs::OpenOptions::new()
         .write(true)
@@ -81,7 +83,7 @@ async fn store(c: &Config) -> Result<()> {
     let result = async {
         file.write_all(&bytes).await?;
         file.sync_all().await?;
-        fs::rename(&tmp, db::data().join("apprise.json")).await
+        fs::rename(&tmp, db::data().join("config/apprise.json")).await
     }
     .await;
     if result.is_err() {

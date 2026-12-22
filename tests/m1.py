@@ -47,7 +47,14 @@ with psycopg.connect(url, autocommit=True) as db, tempfile.TemporaryDirectory() 
             assert node("GetStatus")["initialized"]
         assert db.execute("SELECT server_name FROM mymedia.settings").fetchone() == ("Original",)
         assert db.execute("SELECT identity FROM mymedia.favorite_clock").fetchall() == [("alex",)]
-        assert db.execute("SELECT previous,target FROM mymedia.upgrade_log ORDER BY id").fetchall() == [(0, 1), (1, 2), (2, 3), (3, 4), (4, 5), (5, 6), (6, 7), (7, 8), (8, 9), (9, 10), (10, 11), (11, 12), (12, 13), (13, 14), (14, 15), (15, 16), (16, 17)]
+        assert db.execute("SELECT previous,target FROM mymedia.upgrade_log ORDER BY id").fetchall() == [(0, 1), (1, 2), (2, 3), (3, 4), (4, 5), (5, 6), (6, 7), (7, 8), (8, 9), (9, 10), (10, 11), (11, 12), (12, 13), (13, 14), (14, 15), (15, 16), (16, 17), (17, 18), (18, 19)]
+    assert db.execute("SELECT playback_cache_mib FROM mymedia.settings").fetchone() == (1024,)
+    migration = (baseline.parent / "0019_playback_budget.sql").read_text()
+    for mode, budget in [("memory", 256), ("disk", 128), ("hybrid", 128)]:
+        db.execute("UPDATE mymedia.settings SET playback_cache_mode=%s, playback_cache_mib=%s",
+                   (mode, budget))
+        db.execute(migration)
+        assert db.execute("SELECT playback_cache_mib FROM mymedia.settings").fetchone() == (budget,)
     db.execute("DROP SCHEMA mymedia CASCADE")
     with server(root, 1) as first, server(root, 2) as second:
         first("Configure", config, 403, "https://example.invalid")
@@ -68,17 +75,17 @@ with psycopg.connect(url, autocommit=True) as db, tempfile.TemporaryDirectory() 
             results = list(ex.map(lambda f: f("Configure", config), [first, second]))
         assert all(r["applied"] for r in results)
         assert db.execute("select count(*) from mymedia.settings").fetchone() == (1,)
-        assert db.execute("SELECT version FROM mymedia.schema_version").fetchone() == (17,)
-        assert db.execute("SELECT previous,target FROM mymedia.upgrade_log ORDER BY id").fetchall() == [(0, 1), (1, 2), (2, 3), (3, 4), (4, 5), (5, 6), (6, 7), (7, 8), (8, 9), (9, 10), (10, 11), (11, 12), (12, 13), (13, 14), (14, 15), (15, 16), (16, 17)]
+        assert db.execute("SELECT version FROM mymedia.schema_version").fetchone() == (19,)
+        assert db.execute("SELECT previous,target FROM mymedia.upgrade_log ORDER BY id").fetchall() == [(0, 1), (1, 2), (2, 3), (3, 4), (4, 5), (5, 6), (6, 7), (7, 8), (8, 9), (9, 10), (10, 11), (11, 12), (12, 13), (13, 14), (14, 15), (15, 16), (16, 17), (17, 18), (18, 19)]
         assert db.execute("""SELECT count(*) FROM pg_indexes WHERE schemaname='mymedia'
             AND indexname IN ('catalog_air_day','catalog_home_work','catalog_work_added')""").fetchone() == (3,)
-        for version in (0, *range(18, 20), 99):
+        for version in (0, *range(20, 22), 99):
             db.execute("UPDATE mymedia.schema_version SET version=%s", (version,))
             assert first("GetStatus")["database"] == "incompatible"
             first("Configure", config, 400)
             first("ListLibraries", {}, 400)
             assert db.execute("SELECT version FROM mymedia.schema_version").fetchone() == (version,)
-        db.execute("UPDATE mymedia.schema_version SET version=17")
+        db.execute("UPDATE mymedia.schema_version SET version=19")
         lib = {
             "name": "Film",
             "kind": "movie",
@@ -297,7 +304,7 @@ with psycopg.connect(url, autocommit=True) as db, tempfile.TemporaryDirectory() 
     # pass the two-second quiet interval before probing their files.
     with server(root, 4) as first, server(root, 5) as second:
         original = dict(serverName="Test", cacheGib=10, scanLimit=2)
-        assert first("GetStatus")["playbackCacheMib"] == 128
+        assert first("GetStatus")["playbackCacheMib"] == 1024
         assert first("GetStatus")["completionMode"] == "next"
         assert first("GetStatus")["subtitleMode"] == "zh"
         for mode, limit in [("other", 128), ("disk", 15), ("memory", 2049), ("", 64)]:

@@ -30,6 +30,7 @@ pub const FIELDS: &[&str] = &[
     "genres",
     "tags",
     "companies",
+    "movieSeries",
     "classification",
     "distributors",
     "gallery",

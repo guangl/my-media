@@ -12,7 +12,7 @@ from urllib.parse import parse_qs, urlparse
 from urllib.request import urlopen
 
 import psycopg
-from harness import choose, server, url, wait_for
+from harness import server, url, wait_for
 from playwright.sync_api import sync_playwright
 
 
@@ -69,10 +69,7 @@ def measure(browser, api, library, completed):
     page.goto(api.base + "/catalog?library=" + library)
     page.goto(api.base+"/catalog?library="+library+"&files=1")
     page.get_by_text("库内文件 · 10000").wait_for()
-    page.get_by_role("button", name="列表显示").click()
-    with page.expect_response("**/Catalog"):
-        choose(page.get_by_role("combobox", name="排序方式"), "path_asc")
-    page.locator('[title="episode-00001"]').wait_for()
+    page.locator('[title="episode-00001"]').wait_for(state="attached")
     search = page.get_by_label("查找", exact=True)
     samples = {"search": [], "next": [], "return": []}
     memory = []
@@ -85,7 +82,7 @@ def measure(browser, api, library, completed):
 
     def action(key, button, first):
         # Start at the click, stop one frame after the new row enters the DOM.
-        target = page.locator(".mediaList") if key == "next" else page.get_by_role("button", name=button, exact=True)
+        target = page.locator(".loadMore") if key == "next" else page.get_by_role("button", name=button, exact=True)
         duration = target.evaluate(
             """(button, first) => new Promise((resolve, reject) => {
               const selector = '[title="episode-' + String(first).padStart(5, '0') + '"]'
@@ -98,7 +95,7 @@ def measure(browser, api, library, completed):
                 } else requestAnimationFrame(frame)
               }
               const start = performance.now()
-              if(button.matches(".mediaList")) button.scrollTop=button.scrollHeight
+              if(button.matches(".loadMore")) button.scrollIntoView()
               else button.click()
               requestAnimationFrame(frame)
             })""",
@@ -113,7 +110,7 @@ def measure(browser, api, library, completed):
         search.fill(f"剧目{n + 10}")
         action("search", "查询", 100 * (n + 10) + 1)
         action("next", "", 100 * (n + 10) + 51)
-        page.locator(".mediaList").evaluate("el => el.scrollTop=0")
+        page.evaluate("window.scrollTo(0,0)")
         search.fill("")
         action("return", "查询", 1)
         if n in (9, 19):

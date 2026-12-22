@@ -12,7 +12,7 @@ private struct MovieSetPoster: View {
     Rectangle().fill(.secondary.opacity(0.08))
       .aspectRatio(PosterLayout.aspect, contentMode: .fit)
       .overlay {
-        MediaArtwork(url: MovieSet.artwork(group.poster), pixels: 720) { phase in
+        MediaArtwork(url: Clip.cachedArtwork(group.poster, server: client.address), pixels: 720) { phase in
           if let image = phase.image {
             image.resizable().scaledToFill()
           } else if let local {
@@ -20,7 +20,7 @@ private struct MovieSetPoster: View {
           } else {
             Text(group.title).font(.headline).multilineTextAlignment(.center).padding(8)
               .task(id: group.id) {
-                guard MovieSet.artwork(group.poster) == nil || phase.error != nil else { return }
+                guard Clip.cachedArtwork(group.poster, server: client.address) == nil || phase.error != nil else { return }
                 guard let results = try? await client.clips(Array(group.coverIDs.prefix(8))),
                   !Task.isCancelled
                 else { return }
@@ -128,9 +128,11 @@ struct MovieSetContent: View {
         }.padding(18).background(.tint.opacity(0.08), in: .rect(cornerRadius: 18))
         Text(group.custom ? "自定义顺序" : "上映顺序").font(.title3.bold())
         ForEach(Array(group.items.enumerated()), id: \.element.key) { index, film in
-          HStack(spacing: 16) {
+          let version = film.selected(choices)
+          let selected = version.flatMap { clips[$0.id] }
+          let row = HStack(spacing: 16) {
             Text(String(format: "%02d", index + 1)).monospacedDigit().foregroundStyle(.secondary)
-            if let version = film.selected(choices), let clip = clips[version.id] {
+            if let clip = selected {
               PosterCover(client: client, clip: clip).frame(width: 48)
             } else {
               Image(systemName: "film").foregroundStyle(.secondary).frame(width: 48, height: 72)
@@ -140,33 +142,34 @@ struct MovieSetContent: View {
               Text(film.title).font(.headline)
               Text([film.date, film.status].filter { !$0.isEmpty }.joined(separator: " · "))
                 .font(.caption).foregroundStyle(.secondary)
-              if let version = film.selected(choices) {
-                if film.versions.count > 1 {
-                  Picker(
-                    "播放版本",
-                    selection: Binding(
-                      get: { version.id }, set: { choices[film.key] = $0 })
-                  ) {
-                    ForEach(film.versions) { copy in
-                      Text(URL(fileURLWithPath: copy.path).lastPathComponent)
-                        .tag(copy.id).disabled(!copy.playable)
-                    }
-                  }
-                }
-              }
             }
             Spacer()
-            if let version = film.selected(choices), let clip = clips[version.id] {
-              NavigationLink {
-                ClipDetail(client: client, library: clip.libraryID, clip: clip)
-              } label: {
-                HStack {
-                  ClipProgress(item: clip)
-                  Image(systemName: "chevron.right").foregroundStyle(.secondary)
-                }.padding(10).contentShape(Rectangle()).accessibilityLabel("影片详情")
-              }.buttonStyle(.plain)
+            if let selected {
+              ClipProgress(item: selected)
+              Image(systemName: "chevron.right").foregroundStyle(.secondary)
             }
-          }.padding(12).background(.secondary.opacity(0.06), in: .rect(cornerRadius: 12))
+          }.padding(12).contentShape(Rectangle())
+          VStack(alignment: .leading, spacing: 4) {
+            if let selected {
+              NavigationLink {
+                ClipDetail(client: client, library: selected.libraryID, clip: selected)
+              } label: { row }.buttonStyle(.plain)
+            } else {
+              row
+            }
+            if let version, film.versions.count > 1 {
+              Picker(
+                "播放版本",
+                selection: Binding(get: { version.id }, set: { choices[film.key] = $0 })
+              ) {
+                ForEach(film.versions) { copy in
+                  Text(URL(fileURLWithPath: copy.path).lastPathComponent)
+                    .tag(copy.id).disabled(!copy.playable)
+                }
+              }
+              .padding([.horizontal, .bottom], 12)
+            }
+          }.background(.secondary.opacity(0.06), in: .rect(cornerRadius: 12))
         }
       }.frame(maxWidth: 960).padding(20).frame(maxWidth: .infinity)
     }.mediaPage().navigationTitle(group.title)
@@ -196,5 +199,31 @@ struct MovieSetMenu: View {
       .navigationDestination(isPresented: $directory) {
         MovieSetDirectory(client: client, groups: sets.visible)
       }
+  }
+}
+
+struct PrivateSeriesLink: View {
+  let client: PlaybackClient
+  let item: Clip
+  @State private var group: MovieSet?
+
+  var body: some View {
+    let name = item.detail("movieSeries")
+    Group {
+      if let group {
+        NavigationLink {
+          MovieSetView(client: client, group: group)
+        } label: {
+          Label("系列 · " + group.title, systemImage: "film.stack")
+        }.buttonStyle(.plain).foregroundStyle(.tint)
+      } else {
+        Text("系列 · " + name).foregroundStyle(.secondary)
+      }
+    }.task(id: item.id) {
+      group = nil
+      let sets = try? await client.movieSets(item.libraryID)
+      guard !Task.isCancelled else { return }
+      group = sets?.visible.first { $0.id.hasPrefix("av:") && $0.coverIDs.contains(item.id) }
+    }
   }
 }

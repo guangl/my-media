@@ -129,7 +129,7 @@ function Templates({ libraries, refresh }: { libraries: Library[]; refresh: () =
   );
 }
 function Template({ lib, refresh }: { lib: Library; refresh: () => void }) {
-  const episodic = ["series", "anime"].includes(lib.kind);
+  const episodic = ["series", "anime", "documentary"].includes(lib.kind);
   const [value, set] = useState(lib.naming);
   const { run, busy, feedback } = useAction();
   const base = episodic
@@ -147,10 +147,15 @@ function Template({ lib, refresh }: { lib: Library; refresh: () => void }) {
   const input = useRef<HTMLInputElement>(null);
   const selection = useRef<[number, number] | null>(null);
   const autoEpisode = episodic && !value.split("/").at(-1)?.includes("{episode}");
-  const preview =
-    (value.includes("/") ? "" : "{title}/" + (episodic ? "Season {season}/" : "")) +
-    value +
-    (autoEpisode ? ".S01E02" : "");
+  const flat = value.startsWith("{flat}");
+  const preserve = flat && lib.roots.every((root) => root.endsWith("/.private-video"));
+  const preview = preserve
+    ? "原文件名"
+    : (flat || value.includes("/") ? "" : "{title}/" + (episodic ? "Season {season}/" : "")) +
+      value.replace(/^\{flat\}/, "") +
+      (flat && !value.includes("{year}") ? " ({year})" : "") +
+      (flat ? " [tmdbid=12345]" : "") +
+      (autoEpisode ? ".S01E02" : "");
   const parts = preview
     .replace(/\{(\w+)\}/g, (raw, k) => (k === "clean" ? "" : (sample[k] ?? raw)))
     .split("/");
@@ -177,6 +182,7 @@ function Template({ lib, refresh }: { lib: Library; refresh: () => void }) {
     <div className="nameOptions">
       <div className="presets">
         {[
+          ["平铺到库根目录", "{flat}{title}"],
           [episodic ? "按季归档" : "片名与年份", base],
           ["添加画质", base + " {quality}"],
           ["简洁", "{title}"],
@@ -211,14 +217,18 @@ function Template({ lib, refresh }: { lib: Library; refresh: () => void }) {
           <>
             <div>
               <Folder size={17} aria-hidden />
-              <span>{parts.join(" / ")}</span>
+              <span>{flat ? "库根目录" : parts.join(" / ")}</span>
             </div>
             <div>
               <FileVideo size={17} aria-hidden />
               <strong>{filename}.mkv</strong>
             </div>
             <p>
-              {!value.includes("/") && (episodic ? "自动创建片名和季目录。" : "自动创建片名目录。")}
+              {preserve && "保留原文件名，不自动创建子目录。"}
+              {flat && !preserve && "不创建子目录，保留已知年份和路径中的 TMDB 编号。"}
+              {!flat &&
+                !value.includes("/") &&
+                (episodic ? "自动创建片名和季目录。" : "自动创建片名目录。")}
               {autoEpisode && "自动补齐季集号。"}
             </p>
           </>
