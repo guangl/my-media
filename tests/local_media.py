@@ -92,7 +92,7 @@ def check_posters(api, db, media):
     with (folder / "West.poster.png").open("wb") as f:
         f.truncate(16 * 1024 * 1024 + 1)
     lib = api("CreateLibrary", {
-        "kind": "movie", "name": "Artwork", "language": "zh-CN", "roots": [str(folder)],
+        "kind": "movie", "provider": "local", "name": "Artwork", "language": "zh-CN", "roots": [str(folder)],
     })["id"]
     wait_for_initial_scan(api, db, lib)
     for _ in range(150):

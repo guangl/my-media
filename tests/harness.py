@@ -102,6 +102,20 @@ def wait_for(call, expected, task_id="", *, retry=False):
     raise AssertionError(tasks)
 
 
+def wait_for_idle_library(db, library):
+    """Wait for pending reconciliation and active scans before exclusive operations."""
+    for _ in range(450):  # Mount availability is checked every 30 seconds.
+        if db.execute(
+            """SELECT cardinality(unavailable)=0 AND dirty_at IS NULL AND NOT EXISTS (
+                   SELECT FROM mymedia.scan WHERE library_id=l.id AND status IN ('running','queued')
+               ) FROM mymedia.library l WHERE id=%s""",
+            (library,),
+        ).fetchone()[0]:
+            return
+        time.sleep(0.1)
+    raise AssertionError(f"Library {library} did not finish scanning")
+
+
 def collect_coverage(page, name):
     """Keep Istanbul counters across full page loads in the same tab."""
     directory = os.getenv("MYMEDIA_WEB_COVERAGE")

@@ -16,7 +16,7 @@ from urllib.request import Request, urlopen
 
 import av
 import psycopg
-from harness import server, url, wait_for
+from harness import server, url, wait_for, wait_for_idle_library
 
 
 class TorrentFixture(BaseHTTPRequestHandler):
@@ -338,13 +338,14 @@ def exercise(root, db, api, season, qb):
     }
     api("Services", dict(config, action="save"))
     # The protection checks need a destination outside the source directory.
-    db.execute("UPDATE mymedia.library SET naming='{title}' WHERE id=%s", (lib,))
+    db.execute("""UPDATE mymedia.library SET naming='{title}',rules='{"watch":false}' WHERE id=%s""", (lib,))
     files = base + "files/" + lib
     sub = first.with_suffix(".zh.srt")
     sub.write_text("1\n00:00:00,000 --> 00:00:00,800\n字幕\n")
     scan()
 
     def preview(action, expected=200):
+        wait_for_idle_library(db, lib)
         item = videos()[first]
         return request(
             files,

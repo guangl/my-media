@@ -12,7 +12,7 @@ from urllib.error import HTTPError
 from urllib.request import ProxyHandler, Request, build_opener, urlopen
 
 import psycopg
-from harness import choose, collect_coverage, server, url, wait_for
+from harness import choose, collect_coverage, server, url, wait_for, wait_for_idle_library
 
 with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
     if (
@@ -815,6 +815,7 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
             "CreateLibrary",
             dict(name="轨道", roots=[str(folder)], kind="series", provider="local", language="zh-CN"),
         )["id"]
+        db.execute("""UPDATE mymedia.library SET rules='{"watch":false}' WHERE id=%s""", (group,))
         rescan()
         endpoint = api.base + "/manage/duplicates/" + group
         for _ in range(4):
@@ -857,6 +858,7 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
             ("version", first, {first}, len(originals[first])),
             ("work", second, {second, sub, next_episode}, len(originals[second]) + len(originals[sub])),
         ):
+            wait_for_idle_library(db, group)
             plan = call(dict(action="delete", scope=scope, items=[selection_for(path)]))
             assert {Path(f["path"]): f["bytes"] for f in plan["files"]} == {
                 p: len(originals[p]) for p in expected

@@ -14,7 +14,7 @@ from urllib.request import Request, urlopen
 import psycopg
 from coverage_suites import run_swift_tests
 from dynamic_hdr import check_dynamic_hdr
-from harness import choose, collect_coverage, server, url, wait_for
+from harness import choose, collect_coverage, server, url, wait_for, wait_for_idle_library
 
 
 def media(args):
@@ -1003,6 +1003,7 @@ with (
         sample = area / "Lake.S01E01.mp4"
         shutil.copyfile(source,sample)
         tmp_id = api("CreateLibrary",dict(name="管理",roots=[str(area)],kind="series",language="zh-CN"))["id"]
+        db.execute("""UPDATE mymedia.library SET rules='{"watch":false}' WHERE id=%s""", (tmp_id,))
         address = api.base + "/manage/library/" + tmp_id
         def config():
             return json.load(urlopen(address))
@@ -1014,6 +1015,7 @@ with (
                 assert err.code==expected, (err,err.read())
         def scan_edit():
             wait_for(api,"completed",api("ManageTask",dict(action="scan",id=tmp_id))["id"])
+            wait_for_idle_library(db, tmp_id)
         scan_edit()
         edit=dict(name="新名字",language="zh-CN",roots=[str(area)],kind="series",version=config()["version"])
         modify("edit",400,**dict(edit,roots=[str(root)]))

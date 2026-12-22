@@ -9,7 +9,7 @@ from pathlib import Path
 from urllib.request import Request, urlopen
 
 import psycopg
-from harness import server, url, wait_for
+from harness import server, url, wait_for, wait_for_idle_library
 
 with psycopg.connect(url, autocommit=True) as db, tempfile.TemporaryDirectory() as tmp:
     if (
@@ -118,6 +118,8 @@ with psycopg.connect(url, autocommit=True) as db, tempfile.TemporaryDirectory() 
         assert first("ManageTask", {"id": library, "action": "scan"})["id"] == task
         assert wait_for(first, "failed", task)["attempts"] == 2
         (root / "hidden").rename(b)
+        # Restoring a mount can queue a recovery scan independently of the watcher.
+        wait_for_idle_library(db, library)
         first("ManageTask", {"id": task, "action": "retry"})
         assert wait_for(first, "completed", task)["files"] == 2
         db.execute("UPDATE mymedia.scan SET status='paused' WHERE id=%s", (task,))
@@ -211,6 +213,7 @@ with psycopg.connect(url, autocommit=True) as db, tempfile.TemporaryDirectory() 
 
         film.rename(root / "detached.mp4")
         assert recheck() == former_device + ":recheck"
+        wait_for_idle_library(db, healthy_id)
         address = peer.base + "/manage/library/" + healthy_id
         with urlopen(address) as response:
             version = json.load(response)["version"]
