@@ -1,10 +1,22 @@
 use super::mapping::{clear_previous_episode, enrich, parse, sidecar};
 use super::{
-    combine, library_enabled, merge, refresh_days, thumbnail::original_url, tmdb_hint,
-    translation_inputs,
+    combine, episode_interval, library_enabled, merge, refresh_days, thumbnail::original_url,
+    tmdb_hint, translation_inputs,
 };
 use chrono::NaiveDate;
 use serde_json::json;
+
+#[test]
+fn complete_episodes_override_daily_rechecks_without_bangumi_id() {
+    let fields = json!({"episodeTitle":"第一集","episodeSummary":"剧情","still":"local.jpg"});
+    assert_eq!(episode_interval(&fields, 0, 1), 365);
+    assert_eq!(episode_interval(&fields, 14, 1), 14);
+    for key in ["episodeTitle", "episodeSummary", "still"] {
+        let mut incomplete = fields.clone();
+        incomplete[key] = json!("  ");
+        assert_eq!(episode_interval(&incomplete, 0, 7), 7);
+    }
+}
 
 #[test]
 fn refresh_schedule_and_locks() {

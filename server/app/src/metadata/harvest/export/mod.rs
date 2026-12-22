@@ -3,6 +3,7 @@ use crate::db::{self, Db, Result, invalid, offline};
 use futures_util::{StreamExt, stream};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use std::collections::{HashMap, HashSet};
 use std::io::{Cursor, Write};
 use tokio::sync::Semaphore;
 use zip::{ZipWriter, write::SimpleFileOptions};
@@ -139,6 +140,8 @@ async fn build(pool: &Db, v: &Value) -> Result<Vec<u8>> {
         .ok_or_else(|| invalid("请选择 1 至 100 条记录"))?;
     let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
     let mut bytes = 0usize;
+    let mut scheduled = HashSet::new();
+    let mut originals = HashMap::<_, (String, usize, &'static str)>::new();
     for (index, id) in ids.iter().enumerate() {
         let mut record = query(pool, DETAIL, &json!({"id":id,"library":v["library"]})).await?;
         let key = string(record.get("work_id").unwrap_or(&record["query"]));
@@ -159,19 +162,39 @@ async fn build(pool: &Db, v: &Value) -> Result<Vec<u8>> {
         let mut files = Vec::new();
         let mut missed = Vec::new();
         let mut downloads = stream::iter(assets::selected_assets(&record, &options))
-            .map(|a| async move {
-                let result = assets::download(&CLIENT, &a).await;
-                (a, result)
+            .map(|a| {
+                // buffered preserves order, so duplicates can copy the first ZIP entry.
+                let first = scheduled.insert(a.url.clone());
+                async move {
+                    let result = if first {
+                        assets::download(&CLIENT, &a).await
+                    } else {
+                        None
+                    };
+                    (a, result)
+                }
             })
             .buffered(4);
         while let Some((asset, result)) = downloads.next().await {
-            if let Some((data, ext)) = result {
-                bytes += data.len();
+            let original = originals.get(&asset.url);
+            if let Some((len, ext)) = result
+                .as_ref()
+                .map(|(data, ext)| (data.len(), *ext))
+                .or_else(|| original.map(|(_, len, ext)| (*len, *ext)))
+            {
+                bytes += len;
                 if bytes > 128 * 1024 * 1024 {
                     return Err(invalid("导出超过 128 MiB，请分批下载"));
                 }
                 let path = format!("{prefix}{}-{:03}.{ext}", asset.kind, files.len() + 1);
-                put(&mut zip, format!("{dir}{path}"), &data)?;
+                let target = format!("{dir}{path}");
+                if let Some((source, _, _)) = original {
+                    zip.deep_copy_file(source, &target)
+                        .map_err(|_| invalid("复制导出图片失败"))?;
+                } else if let Some((data, _)) = result {
+                    put(&mut zip, target.clone(), &data)?;
+                    originals.insert(asset.url.clone(), (target, len, ext));
+                }
                 files.push(OutputFile {
                     path,
                     kind: asset.kind,

@@ -170,7 +170,7 @@ public struct MediaShell: View {
         WindowAppearance(selection: appearance)
           .task {
             while !Task.isCancelled {
-              let response = try? await store.directory.load()
+              let response = try? await store.directory.load(reuseRecent: true)
               guard !Task.isCancelled else { return }
               if let response { libraries = response.visible }
               do { try await Task.sleep(for: .seconds(response == nil ? 10 : 120)) } catch {

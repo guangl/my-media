@@ -1,5 +1,6 @@
-use super::{Cache, MAX_AGE, MAX_ENTRIES, Source, slot, trim};
-use axum::{Router, routing::get};
+use super::{COOLDOWN, Cache, MAX_AGE, MAX_ENTRIES, Source, slot, trim};
+use axum::{Router, http::StatusCode, routing::get};
+use connectrpc::ConnectError;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
@@ -15,6 +16,14 @@ fn respects_expiry_and_capacity() {
     cache.get_mut(&key).unwrap().started = due;
     trim(&mut cache);
     assert!(cache.is_empty());
+    let failed = slot(&mut cache, key, due);
+    failed
+        .set(Err((
+            Instant::now() - COOLDOWN,
+            ConnectError::unavailable("offline"),
+        )))
+        .unwrap();
+    assert!(!Arc::ptr_eq(&failed, &slot(&mut cache, key, due)));
     for n in 0..=MAX_ENTRIES {
         slot(&mut cache, blake3::hash(&n.to_le_bytes()), due);
     }
@@ -22,9 +31,10 @@ fn respects_expiry_and_capacity() {
 }
 
 #[tokio::test]
-async fn shares_only_successful_requests_in_the_same_batch() {
+async fn shares_responses_and_cools_down_transient_failures() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let mut src = Source {
+        cache: None,
         name: "bangumi".into(),
         base: format!("http://{}", listener.local_addr().unwrap()),
         key: String::new(),
@@ -46,6 +56,15 @@ async fn shares_only_successful_requests_in_the_same_batch() {
             }
         }),
     );
+    let failures = Arc::new(AtomicUsize::new(0));
+    let counter = failures.clone();
+    let app = app.route(
+        "/slow",
+        get(move || {
+            counter.fetch_add(1, Ordering::Relaxed);
+            async { StatusCode::SERVICE_UNAVAILABLE }
+        }),
+    );
     let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
     let post = |body: &str| {
         super::super::HTTP
@@ -56,6 +75,10 @@ async fn shares_only_successful_requests_in_the_same_batch() {
         src.request_key("a", &post("one")),
         src.request_key("a", &post("two"))
     );
+    let (left, right) = tokio::join!(src.shared(src.get("/slow")), src.shared(src.get("/slow")));
+    assert!(left.is_err() && right.is_err());
+    assert!(src.shared(src.get("/slow")).await.is_err());
+    assert_eq!(failures.load(Ordering::Relaxed), 1);
     assert!(src.shared(src.get("/")).await.is_err());
     let (a, b) = tokio::join!(src.shared(src.get("/")), src.shared(src.get("/")));
     assert!(Arc::ptr_eq(&a.unwrap(), &b.unwrap()));

@@ -46,7 +46,7 @@ struct LibraryCounts: Decodable, Sendable {
     }
     let request = URLRequest(
       url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 5)
-    let (data, response) = try await URLSession.shared.data(for: request)
+    let (data, response) = try await PendingReads.shared.data(for: request)
     guard (response as? HTTPURLResponse)?.statusCode == 200 else {
       throw URLError(.badServerResponse)
     }

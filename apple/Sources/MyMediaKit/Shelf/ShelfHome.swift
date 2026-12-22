@@ -93,7 +93,8 @@ public struct ShelfHome: View {
           }
         }
         .task(id: [
-          String(refresh), String(phase == .active), String(ViewingChanges.shared.revision),
+          String(refresh), String(phase == .active),
+          String(ViewingChanges.shared.revision(client.address)),
         ]) {
           while phase == .active && !Task.isCancelled {
             await reload()
@@ -347,8 +348,9 @@ extension ShelfHome {
     // Keep the previous IDs paired with their posters until the new clips arrive.
     if displayedData == nil { displayedData = store.data }
     defer { loading = false }
-    async let listing = try? store.directory.load()
-    await store.sync(home: true)
+    let initial = refresh == 0
+    async let listing = try? store.directory.load(reuseRecent: initial)
+    await store.loadHome(force: !initial)
     guard !Task.isCancelled else { return }
     let enabled = HomeRow.displayed(rows)
     var ids = Set(enabled.flatMap { $0.items(store.data) })

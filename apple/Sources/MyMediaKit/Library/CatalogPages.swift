@@ -71,7 +71,7 @@ struct CatalogQuery: Hashable {
   }
 }
 
-/// Small first-page snapshots for back navigation. Always revalidate with the server.
+/// Small first-page snapshots for back navigation. Reuse a fresh first page without extending its lifetime on each visit.
 @MainActor
 final class CatalogPreviewStore {
   private struct Key: Hashable {
@@ -86,6 +86,18 @@ final class CatalogPreviewStore {
 
   static let shared = CatalogPreviewStore()
   private var entries: [Key: Entry] = [:]
+
+  // The catalog already contains the favorite flag. Never trust a pre-mutation snapshot.
+  func favorite(endpoint: String, item: String, since: ContinuousClock.Instant?) -> Bool? {
+    let now = ContinuousClock.now
+    return entries.filter { key, entry in
+      guard key.endpoint == endpoint, entry.created.duration(to: now) < .seconds(15)
+      else { return false }
+      if let since { return entry.created > since }
+      return true
+    }.values.sorted { $0.created > $1.created }
+      .lazy.compactMap { $0.page.items.first { $0.id == item }?.favorite }.first
+  }
 
   func prepareSidebar(_ libraries: [Mymedia_V1_Library], address: String) async {
     guard let endpoint = URL(string: address) else { return }
@@ -117,10 +129,80 @@ final class CatalogPreviewStore {
       query.rules.order != "random", read(endpoint: endpoint, query: query) == nil
     else { return }
     entries = entries.filter { $0.value.created.duration(to: .now) < .seconds(45) }
-    guard entries.count < 6, !Task.isCancelled, let page = try? await fetch(),
+    let token = generation
+    guard entries.count < 6, !Task.isCancelled, let page = try? await fetch(), token == generation,
       !Task.isCancelled, entries.count < 6, entries[Key(endpoint: endpoint, query: query)] == nil
     else { return }
     save(page, endpoint: endpoint, query: query)
+  }
+
+  func freshPage(endpoint: String, query: CatalogQuery, now: ContinuousClock.Instant = .now)
+    -> Mymedia_V1_CatalogResponse?
+  {
+    guard let entry = entries[Key(endpoint: endpoint, query: query)],
+      entry.created.duration(to: now) < .seconds(15)
+    else { return nil }
+    return entry.page
+  }
+
+  private struct Batch: Hashable {
+    let endpoint: String
+    let library: String
+    let ids: [String]
+  }
+
+  private struct Snapshot<Value> {
+    let value: Value
+    let created = ContinuousClock.now
+  }
+
+  private var collections: [Batch: Snapshot<MovieSets>] = [:]
+  private var summaries: [Batch: Snapshot<[String: WorkSummary]>] = [:]
+  private(set) var generation = 0
+
+  func invalidate(_ endpoint: String) {
+    generation &+= 1
+    entries = entries.filter { $0.key.endpoint != endpoint }
+    collections = collections.filter { $0.key.endpoint != endpoint }
+    summaries = summaries.filter { $0.key.endpoint != endpoint }
+  }
+
+  private func recent<Value>(
+    _ key: Batch,
+    in storage: ReferenceWritableKeyPath<CatalogPreviewStore, [Batch: Snapshot<Value>]>,
+    fetch: () async throws -> Value
+  ) async throws -> Value {
+    self[keyPath: storage] = self[keyPath: storage].filter {
+      $0.value.created.duration(to: .now) < .seconds(15)
+    }
+    if let hit = self[keyPath: storage][key] { return hit.value }
+    let token = generation
+    let result = try await fetch()
+    try Task.checkCancellation()
+    if generation == token {
+      if self[keyPath: storage].count >= 24,
+        let oldest = self[keyPath: storage].min(by: { $0.value.created < $1.value.created })
+      {
+        self[keyPath: storage][oldest.key] = nil
+      }
+      self[keyPath: storage][key] = Snapshot(value: result)
+    }
+    return result
+  }
+
+  func movieSets(_ client: PlaybackClient, library: String) async throws -> MovieSets {
+    try await recent(Batch(endpoint: client.address, library: library, ids: []), in: \.collections)
+    {
+      try await client.movieSets(library)
+    }
+  }
+
+  func workSummaries(_ client: PlaybackClient, library: String, ids: [String]) async throws
+    -> [String: WorkSummary]
+  {
+    try await recent(Batch(endpoint: client.address, library: library, ids: ids), in: \.summaries) {
+      try await WorkSummary.read(client, library: library, ids: ids)
+    }
   }
 
   func save(

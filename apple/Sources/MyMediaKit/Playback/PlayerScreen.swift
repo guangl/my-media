@@ -293,7 +293,10 @@ extension PlayerScreen {
       Button("好", role: .cancel) {}
     }
     .task(id: revision) { await run(player) }
-    .onDisappear { player.close() }
+    .onDisappear {
+      player.close()
+      CatalogPreviewStore.shared.invalidate(client.address)
+    }
     #if os(iOS)
       .onReceive(
         NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)

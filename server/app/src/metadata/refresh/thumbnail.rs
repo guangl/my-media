@@ -1,5 +1,9 @@
 use super::Job;
-use crate::{db, metadata::source::cover_bytes, metrics, poster};
+use crate::{
+    db,
+    metadata::{artwork, source::cover_bytes},
+    metrics, poster,
+};
 use reqwest::Url;
 use std::{
     collections::HashMap,
@@ -57,7 +61,13 @@ async fn remote(url: &str, claim: &str) -> Option<(usize, String)> {
         return entry.image.clone();
     }
     let image = async {
-        let bytes = cover_bytes(url).await?;
+        let bytes = if let Some(name) = url.strip_prefix("https://image.tmdb.org/t/p/original/")
+            && artwork::valid("original", name)
+        {
+            artwork::cached("original", name, false).await?
+        } else {
+            cover_bytes(url).await?
+        };
         let d = imagesize::blob_size(&bytes).ok()?;
         let image = poster::import_cover(bytes, claim).await?;
         Some((d.width.min(d.height), image))

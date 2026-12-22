@@ -24,6 +24,7 @@ started = Event()
 notices = []
 calls = []
 downloads = []
+logins = []
 slow = Event()
 slow_request = Event()
 unavailable = Event()
@@ -80,6 +81,7 @@ class Provider(BaseHTTPRequestHandler):
         if self.path.endswith("/login"):
             self.send_response(200)
             self.send_header("Content-Length", "3")
+            logins.append(time.monotonic())
             self.send_header("Set-Cookie", "SID=test; Path=/")
             self.end_headers()
             self.wfile.write(b"Ok.")
@@ -401,7 +403,7 @@ with (
         assert probes(api) == 1
         endpoint = api.base + "/manage/episodes/" + lib
         summary = json.load(urlopen(api.base + "/manage/summary"))
-        assert summary["runtime"]["schema"] == 20 and summary["upgrades"][0]["target"] == 20
+        assert summary["runtime"]["schema"] == 21 and summary["upgrades"][0]["target"] == 21
         assert summary["libraries"][0]["episodes"] == 1 and summary["libraries"][0]["bytes"] > 0
 
         def report():
@@ -1034,6 +1036,8 @@ with (
             entries[0]["air"]="2026-02-01"
             db.execute("UPDATE mymedia.guide SET entries=%s WHERE external_id='4500'",(json.dumps(entries),))
             assert db.execute(check).fetchone() is None
+        login_start = len(logins)
+        mapped_start = len(calls)
         tagged = auto_dir / "Mapped [tmdbid=10]"
         tagged.mkdir()
         (tagged / "Mapped.S02E14.nfo").write_text('<episodedetails><uniqueid type="tvdb">31415</uniqueid></episodedetails>')
@@ -1047,11 +1051,22 @@ with (
             ).fetchone()
         assert until(lambda: mapped_row(13)) == ("第三集", "核实后的剧情", "已采集")
         assert until(lambda: mapped_row(14)) == ("第三集", "核实后的剧情", "已采集")
+        assert db.execute("""SELECT count(*) FROM mymedia.catalog WHERE library_id=%s
+            AND season='2' AND episode IN ('13','14') AND mymedia.complete_episode(fields)
+            AND refresh_at=refreshed_at+interval '365 days'""", (automatic,)).fetchone() == (2,)
         assert db.execute("""SELECT i.bangumi_episode, i.verified_target->>'season'
             FROM mymedia.anime_identification i JOIN mymedia.catalog c
             ON c.id=i.item_id AND c.fingerprint=i.fingerprint
             WHERE library_id=%s AND episode='14'""", (automatic,)).fetchone() == (555, "0")
         missing = until(lambda: mapped_row(99))[2]
+        mapped_paths = [urlparse(p).path for p in calls[mapped_start:]]
+        for path in ("/tmdb/tv/10/season/0/episode/1", "/bangumi/episodes/555"):
+            assert mapped_paths.count(path) == 1, mapped_paths
+        # Three automatic moves, one live downloader check per execution.
+        assert calls[mapped_start:].count("/api/v2/torrents/info?filter=all") == 3, mapped_paths
+        assert len(logins) - login_start <= 1
+        # The previous process fetched this work. Its response survives the restart.
+        assert "/tmdb/tv/10" not in mapped_paths, mapped_paths
         assert "TMDB" in missing and "S02E99" in missing and "HTTP 404" in missing
         assert "fixture-secret" not in missing
         db.execute("""INSERT INTO mymedia.anime_identification

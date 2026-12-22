@@ -332,3 +332,25 @@ import Testing
   #expect(!store.syncFailed && store.message.isEmpty)
   #expect(store.data.recent == ["new"])
 }
+
+@Test @MainActor func remountedHomeReusesSuccessAndManualRefreshStillFetches() async throws {
+  let suite = UUID().uuidString
+  let defaults = try #require(UserDefaults(suiteName: suite))
+  defer { defaults.removePersistentDomain(forName: suite) }
+  var calls = 0
+  let start = ContinuousClock.now
+  let store = ShelfStore(
+    client: PlaybackClient(address: "file:///home"), storage: defaults
+  ) { _ in
+    calls += 1
+    return ShelfData()
+  }
+  store.now = { start }
+  async let first: Void = store.loadHome()
+  async let second: Void = store.loadHome()
+  _ = await (first, second)
+  await store.loadHome()
+  #expect(calls == 1)
+  await store.loadHome(force: true)
+  #expect(calls == 2)
+}

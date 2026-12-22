@@ -17,10 +17,23 @@ use std::path::Path;
 use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
 use thumbnail::frame;
-use tokio::sync::{Mutex, watch};
+use tokio::sync::{Mutex, MutexGuard, watch};
 
 mod mapping;
 mod thumbnail;
+
+fn episode_interval(fields: &Value, custom: i32, fallback: i32) -> i32 {
+    if ["episodeTitle", "episodeSummary", "still"]
+        .iter()
+        .any(|key| string(&fields[key]).is_empty())
+    {
+        fallback
+    } else if custom > 0 {
+        custom
+    } else {
+        365
+    }
+}
 
 fn refresh_days(fields: &Value, custom: i32, today: NaiveDate) -> i32 {
     if custom > 0 {
@@ -338,7 +351,7 @@ fn missing_fields(fields: &Value, locks: &[String], episode: bool) -> Vec<&'stat
     .collect()
 }
 
-async fn complete(job: &mut Job, source: &Value) {
+async fn complete(pool: &db::Db, job: &mut Job, source: &Value) {
     if !enabled("MYMEDIA_AUTO_AI_LIBRARIES", &job.library_id) {
         return;
     }
@@ -365,10 +378,20 @@ async fn complete(job: &mut Job, source: &Value) {
             evidence[key] = json!(text.chars().take(2400).collect::<String>());
         }
     }
+    // Series-level tags and genres must not vary with the episode being scanned.
+    if !missing.iter().any(|key| key.starts_with("episode"))
+        && let Some(map) = evidence.as_object_mut()
+    {
+        map.remove("episodeTitle");
+        map.remove("episodeSummary");
+        map.remove("seasonTitle");
+    }
     if evidence == json!({}) {
         return;
     }
-    if let Some(reply) = automatic::complete_fields(evidence, &missing, &job.language).await {
+    if let Some(reply) =
+        automatic::complete_fields(pool, &job.library_id, evidence, &missing, &job.language).await
+    {
         for key in missing {
             let Some(text) = reply[key].as_str().map(str::trim) else {
                 continue;
@@ -393,15 +416,55 @@ async fn complete(job: &mut Job, source: &Value) {
     }
 }
 
-async fn translate(job: &mut Job, source: &Value) {
+// Keep the first translator's permit until its catalogue write commits. A sibling
+// then reads the accepted translations, without holding a DB connection over HTTP.
+static TRANSLATORS: [Mutex<()>; 256] = [const { Mutex::const_new(()) }; 256];
+
+async fn translate(
+    pool: &db::Db,
+    job: &mut Job,
+    id: &str,
+    source: &Value,
+) -> Option<MutexGuard<'static, ()>> {
     if !enabled("MYMEDIA_AUTO_TRANSLATE_LIBRARIES", &job.library_id) {
-        return;
+        return None;
     }
     let texts = translation_inputs(&job.fields, source, &job.locked, &job.language);
     if texts.is_empty() {
-        return;
+        return None;
     }
-    for (key, value) in automatic::translate(&job.language, &texts).await {
+    let mut reused = BTreeMap::<String, String>::new();
+    let mut permit = None;
+    let shared = |key: &str| !matches!(key, "episodeTitle" | "episodeSummary" | "seasonTitle");
+    if !id.is_empty() && job.provider != "av" && texts.keys().any(|k| shared(k)) {
+        let digest = blake3::hash(format!("{}:{}:{id}", job.library_id, job.provider).as_bytes());
+        permit = Some(TRANSLATORS[digest.as_bytes()[0] as usize].lock().await);
+        if let Ok(mut conn) = db::connection(pool).await
+            && let Ok(row) = sql_query("SELECT coalesce(jsonb_object_agg(k,v),'{}')::text AS data FROM (
+                SELECT DISTINCT ON (t.key) t.key AS k,c.fields->'_machine'->>t.key AS v
+                FROM mymedia.catalog c CROSS JOIN jsonb_each_text($5::jsonb) t
+                WHERE c.library_id=$1::uuid AND c.provider=$2 AND c.external_id=$3
+                AND NOT c.removed AND (c.episode<>'')=$6 AND c.fields ? '_machineSource'
+                AND c.fields->'_machineSource'->>t.key=t.value AND c.fields->'_machineTarget'->>t.key=$4
+                AND c.fields->>t.key=c.fields->'_machine'->>t.key AND t.key<>ALL(c.locked)
+                ORDER BY t.key,c.refreshed_at DESC NULLS LAST,c.id) translations")
+                .bind::<Text,_>(&job.library_id).bind::<Text,_>(&job.provider).bind::<Text,_>(id)
+                .bind::<Text,_>(&job.language).bind::<Text,_>(json!(texts).to_string()).bind::<Bool,_>(!job.episode.is_empty())
+                .get_result::<Data>(&mut conn).await
+        {
+            reused = serde_json::from_str(&row.data).unwrap_or_default();
+            reused.retain(|k,v| shared(k) && plausible_translation(&job.language,v) && !ordinal(v));
+        }
+    }
+    let mut missing = texts.clone();
+    missing.retain(|k, _| !reused.contains_key(k));
+    if !missing.keys().any(|k| shared(k)) {
+        permit = None;
+    }
+    if !missing.is_empty() {
+        reused.extend(automatic::translate(&job.library_id, &job.language, &missing).await);
+    }
+    for (key, value) in reused {
         if plausible_translation(&job.language, &value) && value != texts[&key] && !ordinal(&value)
         {
             job.fields["_machineSource"][&key] = json!(texts[&key]);
@@ -410,6 +473,7 @@ async fn translate(job: &mut Job, source: &Value) {
             job.fields[&key] = json!(value);
         }
     }
+    permit
 }
 
 async fn collect(
@@ -617,7 +681,10 @@ async fn collect_native<'a>(
 }
 
 fn set_batch(src: &mut Source, job: &Job) {
-    if job.automatic && !job.season.is_empty() {
+    if !job.season.is_empty() || job.kind == "movie" {
+        if let Some((_, force)) = &mut src.cache {
+            *force = job.force_refresh;
+        }
         src.batch = Some((
             job.library_id.clone(),
             job.claimed
@@ -676,7 +743,8 @@ async fn collect_one(
     let relations =
         if !job.automatic && src.name != "bangumi" && super::valid_id("bangumi", &mapped) {
             match Source::load(pool, "bangumi", &job.language, "tv".into()).await {
-                Ok(secondary) => {
+                Ok(mut secondary) => {
+                    set_batch(&mut secondary, job);
                     if secondary
                         .supplement(&mapped, &job.season, &job.episode, &mut fields)
                         .await
@@ -783,6 +851,8 @@ async fn refresh(pool: &db::Db, gate: &Mutex<()>) -> Result<bool> {
     let mut covers = Vec::new();
     let mut identification = Value::Null;
     let failure_note;
+    let mut translation_permit = None;
+    let mut collected = false;
     let (id, note, days) = if j.provider == "local" {
         (String::new(), "等待指定来源", 0)
     } else {
@@ -805,6 +875,7 @@ async fn refresh(pool: &db::Db, gate: &Mutex<()>) -> Result<bool> {
                 if new["_aiMatch"] == true {
                     j.fields["_aiMatch"] = json!({"provider":provider,"id":id});
                 }
+                collected = new["_mappingConflict"] != true;
                 j.provider = provider;
                 if j.automatic {
                     j.fields["_automatic"] = json!(true);
@@ -821,8 +892,8 @@ async fn refresh(pool: &db::Db, gate: &Mutex<()>) -> Result<bool> {
                     j.fields["_sourceAliases"] = json!(aliases);
                 }
                 merge(&mut j.fields, &new, &j.locked, j.force_refresh, &j.language);
-                complete(&mut j, &new).await;
-                translate(&mut j, &new).await;
+                complete(pool, &mut j, &new).await;
+                translation_permit = translate(pool, &mut j, &id, &new).await;
                 if j.kind == "anime"
                     && j.language.starts_with("zh")
                     && !j.episode.is_empty()
@@ -931,6 +1002,12 @@ async fn refresh(pool: &db::Db, gate: &Mutex<()>) -> Result<bool> {
             j.fields[key] = json!(url);
         }
     }
+    // Local frame extraction can supply the last missing field.
+    let days = if collected && !j.episode.is_empty() {
+        episode_interval(&j.fields, j.days, days)
+    } else {
+        days
+    };
     if !private {
         super::artwork::persist(&j.fields).await;
     }
@@ -955,6 +1032,7 @@ async fn refresh(pool: &db::Db, gate: &Mutex<()>) -> Result<bool> {
         stale(pool, &j).await?;
         0
     };
+    drop(translation_permit);
     if n > 0 {
         crate::storage::changed();
     }

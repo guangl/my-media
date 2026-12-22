@@ -19,6 +19,7 @@ pub(crate) mod mapping_sync;
 pub(crate) mod people;
 mod provider;
 mod refresh;
+mod reuse;
 mod source;
 
 #[derive(QueryableByName)]

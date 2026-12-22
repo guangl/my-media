@@ -5,8 +5,9 @@ use connectrpc::ConnectError;
 use diesel::sql_types::Text;
 use diesel::{QueryableByName, sql_query};
 use diesel_async::RunQueryDsl;
-use reqwest::{Client, Url};
-use std::time::Duration;
+use reqwest::{Client, StatusCode, Url};
+use std::time::{Duration, Instant};
+use tokio::sync::Mutex;
 
 #[derive(QueryableByName)]
 struct Row {
@@ -126,27 +127,59 @@ pub(crate) async fn torrents(pool: &db::Db, filter: &str) -> Result<Vec<std::pat
             ..Default::default()
         }
     };
-    let client = Client::builder()
-        .redirect(reqwest::redirect::Policy::none())
-        .cookie_store(true)
-        .timeout(Duration::from_secs(5))
-        .build()
-        .map_err(offline)?;
-    read_torrents(&client, &r, filter).await
+    // Cache only the authenticated cookie jar. A fresh torrent list protects
+    // every file operation, even when several are queued in the same scan.
+    static SESSION: Mutex<Option<(blake3::Hash, Client, Instant)>> = Mutex::const_new(None);
+    let mut key = blake3::Hasher::new();
+    for part in [&r.endpoint, &r.username, &r.secret] {
+        key.update(&(part.len() as u64).to_le_bytes());
+        key.update(part.as_bytes());
+    }
+    let key = key.finalize();
+    let mut session = SESSION.lock().await;
+    let reused = session
+        .as_ref()
+        .is_some_and(|(saved, _, at)| *saved == key && at.elapsed() < Duration::from_secs(900));
+    if !reused {
+        let client = Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .cookie_store(true)
+            .timeout(Duration::from_secs(5))
+            .build()
+            .map_err(offline)?;
+        login(&client, &r).await?;
+        *session = Some((key, client, Instant::now()));
+    }
+    let client = session.as_ref().unwrap().1.clone();
+    drop(session);
+    read_torrents(&client, &r, filter, reused).await
 }
 
 async fn read_torrents(
     client: &Client,
     r: &ServicesRequest,
     filter: &str,
+    reused: bool,
 ) -> Result<Vec<std::path::PathBuf>> {
-    login(client, r).await?;
-    let mut response = client
-        .get(format!("{}/api/v2/torrents/info", r.endpoint))
-        .query(&[("filter", filter)])
-        .send()
-        .await
-        .map_err(|e| connection_error(e, invalid("无法连接 qBittorrent，请检查地址和网络")))?;
+    let list = || async {
+        client
+            .get(format!("{}/api/v2/torrents/info", r.endpoint))
+            .query(&[("filter", filter)])
+            .send()
+            .await
+            .map_err(|e| connection_error(e, invalid("无法连接 qBittorrent，请检查地址和网络")))
+    };
+    let mut response = list().await?;
+    if reused
+        && !r.username.is_empty()
+        && matches!(
+            response.status(),
+            StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN
+        )
+    {
+        login(client, r).await?;
+        response = list().await?;
+    }
     if !response.status().is_success() {
         return Err(invalid(&format!(
             "无法读取下载列表（HTTP {}），请检查地址和登录权限",
@@ -227,7 +260,8 @@ async fn probe(r: &ServicesRequest) -> Result<String> {
         }
         "bangumi" => client.get(format!("{url}/v0/subjects/1")),
         "qbittorrent" => {
-            read_torrents(&client, r, "incomplete").await?;
+            login(&client, r).await?;
+            read_torrents(&client, r, "incomplete", false).await?;
             return Ok("qBittorrent 连接成功，可读取下载列表".into());
         }
         "redis" => {

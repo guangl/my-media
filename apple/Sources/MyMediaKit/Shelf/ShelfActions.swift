@@ -47,6 +47,13 @@ struct ShelfActions: View {
       } else {
         workFavorite = item.favorite || store.data.favorites.contains { $0.itemID == item.id }
       }
+      guard store.pending.isEmpty else { return }
+      if let favorite = CatalogPreviewStore.shared.favorite(
+        endpoint: client.address, item: item.id, since: store.favoriteChanged)
+      {
+        workFavorite = favorite
+        return
+      }
       if let fresh = try? await client.clips([item.id]).first, !Task.isCancelled,
         store.pending.isEmpty
       {

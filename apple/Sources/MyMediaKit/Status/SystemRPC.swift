@@ -15,6 +15,61 @@ struct ConnectError: LocalizedError {
   var errorDescription: String? { message ?? exception?.localizedDescription ?? code.rawValue }
 }
 
+// Opt in only for read operations. URLRequest equality alone can ignore the POST body.
+actor PendingReads {
+  static let shared = PendingReads()
+  private struct Key: Hashable {
+    let url: URL?
+    let method: String?
+    let headers: [String: String]?
+    let body: Data?
+    let timeout: TimeInterval
+    let policy: UInt
+  }
+  private struct Flight {
+    let task: Task<(Data, URLResponse), Error>
+    var readers = Set<UUID>()
+  }
+  private var flights: [Key: Flight] = [:]
+  private let send: @Sendable (URLRequest) async throws -> (Data, URLResponse)
+
+  init(
+    send: @escaping @Sendable (URLRequest) async throws -> (Data, URLResponse) = {
+      try await URLSession.shared.data(for: $0)
+    }
+  ) {
+    self.send = send
+  }
+
+  func data(for request: URLRequest) async throws -> (Data, URLResponse) {
+    try Task.checkCancellation()
+    let key = Key(
+      url: request.url, method: request.httpMethod, headers: request.allHTTPHeaderFields,
+      body: request.httpBody, timeout: request.timeoutInterval, policy: request.cachePolicy.rawValue
+    )
+    let reader = UUID()
+    if flights[key] == nil {
+      flights[key] = Flight(task: Task { try await send(request) })
+    }
+    flights[key]?.readers.insert(reader)
+    guard let task = flights[key]?.task else { throw CancellationError() }
+    defer { release(key, reader) }
+    return try await withTaskCancellationHandler {
+      let result = try await task.value
+      try Task.checkCancellation()
+      return result
+    } onCancel: {
+      Task { await self.release(key, reader) }
+    }
+  }
+
+  private func release(_ key: Key, _ reader: UUID) {
+    guard flights[key]?.readers.remove(reader) != nil, flights[key]?.readers.isEmpty == true
+    else { return }
+    flights.removeValue(forKey: key)?.task.cancel()
+  }
+}
+
 struct SystemRPC: Sendable {
   let endpoint: String
   private static let streams = URLSession(configuration: .ephemeral)
@@ -49,7 +104,17 @@ struct SystemRPC: Sendable {
       for value in values { req.addValue(value, forHTTPHeaderField: key) }
     }
     req.httpBody = try input.serializedData()
-    let (data, response) = try await URLSession.shared.data(for: req)
+    let shared: Bool
+    switch name {
+    case "Catalog": shared = (input as? Mymedia_V1_CatalogRequest)?.sort != "random"
+    case "GetStatus", "ListLibraries", "ListTasks": shared = true
+    case "WatchState": shared = (input as? WatchRequest)?.action == "resume"
+    default: shared = false
+    }
+    let (data, response) =
+      shared
+      ? try await PendingReads.shared.data(for: req)
+      : try await URLSession.shared.data(for: req)
     guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
     guard http.statusCode == 200 else {
       if let failure = try? JSONDecoder().decode(Failure.self, from: data) { throw failure.error }

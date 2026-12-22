@@ -1,10 +1,11 @@
-use super::{Confirm, Intent, execute, preview};
+use super::{Confirm, Intent, execute, prepare, save};
 use crate::{System, db, viewing::Data};
 use diesel::{
     OptionalExtension, sql_query,
     sql_types::{BigInt, Bool, Text},
 };
 use diesel_async::RunQueryDsl;
+use serde_json::{Value, json};
 use std::{
     sync::Arc,
     time::{Duration, Instant},
@@ -12,6 +13,11 @@ use std::{
 
 pub(crate) fn auto_import() -> bool {
     std::env::var("MYMEDIA_AUTO_IMPORT").as_deref() == Ok("1")
+}
+
+async fn stage(pool: &db::Db, id: &str, intent: Intent) -> db::Result<Value> {
+    let plan = prepare(pool, id, &intent).await?;
+    save(pool, id, plan, json!(intent), None, false).await
 }
 
 async fn tick(pool: &db::Db) -> db::Result<()> {
@@ -37,7 +43,7 @@ async fn tick(pool: &db::Db) -> db::Result<()> {
     let Some(row) = row else { return Ok(()) };
     let (lib, id, fp, since, intent): (String, String, String, String, Intent) =
         serde_json::from_str(&row.data).map_err(db::offline)?;
-    let plan = match preview(pool, &lib, intent).await {
+    let plan = match stage(pool, &lib, intent).await {
         Ok(p) => p,
         Err(_) => return Ok(()),
     };
@@ -95,7 +101,7 @@ async fn intake(pool: &db::Db) -> db::Result<bool> {
         serde_json::from_str(&row.data).map_err(db::offline)?;
     let mut reason = String::new();
     if organize_new() {
-        match preview(pool, &lib, intent).await {
+        match stage(pool, &lib, intent).await {
             Ok(plan) => {
                 let token = plan["token"].as_str().ok_or_else(super::stale)?.to_owned();
                 if let Err(e) = execute(

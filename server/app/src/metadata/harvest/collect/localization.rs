@@ -7,6 +7,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::metadata::harvest::diagnostics;
+use crate::metadata::reuse;
 
 pub(super) mod records;
 
@@ -25,6 +26,7 @@ impl LanguageSettings {
     pub(crate) async fn localize(
         &self,
         client: &Client,
+        scope: &str,
         targets: &[String],
         texts: &Texts,
         official: &Translations,
@@ -62,7 +64,7 @@ impl LanguageSettings {
                                 let batch = &missing[offset..end];
                                 let Ok(Some(translated)) = tokio::time::timeout_at(
                                     deadline,
-                                    translator.translate(client, &target, batch),
+                                    translator.translate(client, scope, &target, batch),
                                 )
                                 .await
                                 else {
@@ -236,6 +238,31 @@ impl Translator {
     }
 
     async fn translate(
+        &self,
+        client: &Client,
+        scope: &str,
+        target: &str,
+        batch: &[(&String, &String)],
+    ) -> Option<Texts> {
+        let body = serde_json::to_vec(batch).ok()?;
+        let key = reuse::digest(&[
+            b"translation",
+            scope.as_bytes(),
+            self.endpoint.as_str().as_bytes(),
+            self.token.as_bytes(),
+            target.as_bytes(),
+            &body,
+        ]);
+        let result = reuse::recent(key, async {
+            let fields = self.uncached(client, target, batch).await.ok_or(())?;
+            serde_json::to_string(&fields).map(Some).map_err(|_| ())
+        })
+        .await
+        .ok()??;
+        serde_json::from_str(&result).ok()
+    }
+
+    async fn uncached(
         &self,
         client: &Client,
         target: &str,

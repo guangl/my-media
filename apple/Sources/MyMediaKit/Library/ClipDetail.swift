@@ -49,7 +49,7 @@ struct ClipDetail: View {
     self.library = library
     self.clip = clip
     self.exactEpisode = exactEpisode
-    _resolvingEpisode = State(initialValue: !exactEpisode && !clip.series.isEmpty)
+    _resolvingEpisode = State(initialValue: !exactEpisode && clip.supportsEpisodes)
     _episodes = State(
       initialValue: episodes.isEmpty
         ? RecentEpisodes.shared.read(client, library: library, clip: clip) : episodes)
@@ -143,10 +143,12 @@ struct ClipDetail: View {
 
   private var cast: some View { CastStrip(store: store, item: item) }
 
-  private var versions: some View {
-    VersionSelector(
-      client: client, library: library, clip: item, selected: $playback.selected,
-      onManual: { manualVersion = $0.id })
+  @ViewBuilder private var versions: some View {
+    if !resolvingEpisode {
+      VersionSelector(
+        client: client, library: library, clip: item, selected: $playback.selected,
+        onManual: { manualVersion = $0.id })
+    }
   }
 
   #if os(macOS)
@@ -286,7 +288,7 @@ extension ClipDetail {
       let cached = try? await LibraryMirror.shared?.image(client.address, path: item.thumbnail)
       if let cached {
         posterAccent = AppearanceSettings.posterColor(cached)
-      } else if let (data, _) = try? await URLSession.shared.data(from: url), !Task.isCancelled {
+      } else if let data = try? await ArtworkBytes.shared.load(url), !Task.isCancelled {
         posterAccent = AppearanceSettings.posterColor(data)
       }
     }
@@ -307,7 +309,8 @@ extension ClipDetail {
           playback.didPlay(played)
         })
     }
-    .task(id: item.id) {
+    .task(id: resolvingEpisode ? nil : item.id) {
+      guard !resolvingEpisode else { return }
       resume = WatchReply()
       await refresh()
     }

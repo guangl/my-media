@@ -240,13 +240,15 @@ private func sampleEpisodes() -> [Clip] {
   let client = PlaybackClient(address: "file:///offline/" + UUID().uuidString)
   let detail = ClipDetail(client: client, library: clip.libraryID, clip: clip, episodes: rows)
   let changes = ViewingChanges.shared
-  let before = changes.revision
+  let other = UUID().uuidString
+  let before = changes.revision(client.address)
   detail.mark("series", true)
   #expect(changes.status(client.address, clip, nil) == .finished)
-  for _ in 0..<100 where changes.revision == before {
+  for _ in 0..<100 where changes.revision(client.address) == before {
     try await Task.sleep(for: .milliseconds(10))
   }
-  #expect(changes.revision > before)
+  #expect(changes.revision(client.address) > before)
+  #expect(changes.revision(other) == 0)
   #expect(changes.status(client.address, clip, nil) != .finished)
   let restored = RecentEpisodes.shared.read(client, library: clip.libraryID, clip: clip)
   #expect(restored == rows)

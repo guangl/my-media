@@ -9,6 +9,10 @@ extension Clip {
     return store.localFile(copy) != nil
   }
 
+  var supportsEpisodes: Bool {
+    !series.isEmpty && ["", "anime", "series", "documentary"].contains(libraryKind)
+  }
+
   var episodeBlock: String? {
     playable ? nil : (reason.isEmpty ? "暂不可播" : reason)
   }
@@ -35,7 +39,7 @@ extension EpisodeSection {
     library: String, clip: Clip,
     fetch: (Mymedia_V1_CatalogRequest) async throws -> Mymedia_V1_CatalogResponse
   ) async throws -> (rows: [Clip], last: Clip?) {
-    guard !clip.series.isEmpty else { return ([], nil) }
+    guard clip.supportsEpisodes else { return ([], nil) }
     var req = Mymedia_V1_CatalogRequest()
     req.libraryID = library
     req.skipStats = true

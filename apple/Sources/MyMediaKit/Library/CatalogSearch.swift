@@ -1,4 +1,5 @@
 import Foundation
+import MyMediaUI
 import SwiftUI
 
 struct RecentSearches {
@@ -221,8 +222,9 @@ struct LibraryTiles: View {
         .background(Color.black)
         Image(systemName: icon).font(.system(size: iconSize, weight: .medium))
           .foregroundStyle(.white.opacity(0.32)).padding(.trailing, 14)
-        AsyncImage(
-          url: URL(string: client.address)?.appending(path: "manage/cover/" + library.id)
+        MediaArtwork(
+          url: URL(string: client.address)?.appending(path: "manage/cover/" + library.id),
+          pixels: 720
         ) { phase in
           if let image = phase.image {
             image.resizable().scaledToFill().overlay(.black.opacity(0.55))

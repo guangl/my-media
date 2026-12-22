@@ -347,7 +347,7 @@ struct LocalIndex: View {
 }
 
 /// Shared by the sidebar, home and library browser for one server.
-/// Only overlapping requests share a result. A manual refresh always starts fresh after completion.
+/// Automatic sidebar and home loads may share a just-finished snapshot. Manual refresh stays fresh.
 @MainActor
 final class LibraryDirectory {
   struct Snapshot: Sendable {
@@ -358,8 +358,15 @@ final class LibraryDirectory {
 
   private let fetch: @MainActor () async throws -> Snapshot
   private var pending: Task<Snapshot, Error>?
+  private var recent: (time: ContinuousClock.Instant, value: Snapshot)?
 
-  init(fetch: @escaping @MainActor () async throws -> Snapshot) {
+  private let now: () -> ContinuousClock.Instant
+
+  init(
+    now: @escaping () -> ContinuousClock.Instant = { .now },
+    fetch: @escaping @MainActor () async throws -> Snapshot
+  ) {
+    self.now = now
     self.fetch = fetch
   }
 
@@ -371,12 +378,18 @@ final class LibraryDirectory {
     }
   }
 
-  func load() async throws -> Snapshot {
+  func load(reuseRecent: Bool = false) async throws -> Snapshot {
     try Task.checkCancellation()
     if let pending { return try await pending.value }
+    if reuseRecent, let recent, recent.time.duration(to: now()) < .seconds(1) {
+      return recent.value
+    }
+    recent = nil
     let task = Task {
       defer { pending = nil }
-      return try await fetch()
+      let value = try await fetch()
+      recent = (now(), value)
+      return value
     }
     pending = task
     return try await task.value

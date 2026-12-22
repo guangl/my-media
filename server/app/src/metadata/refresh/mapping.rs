@@ -344,7 +344,8 @@ impl Link {
             }
         }
         if job.provider == "bangumi" && !job.automatic {
-            let src = Source::load(pool, "bangumi", &job.language, "tv".into()).await?;
+            let mut src = Source::load(pool, "bangumi", &job.language, "tv".into()).await?;
+            super::set_batch(&mut src, job);
             let mut primary = src.detail(&subject, "", "", "").await?;
             for key in [
                 "episodeTitle",
@@ -486,9 +487,10 @@ pub(super) async fn discover(pool: &db::Db, job: &Job) -> db::Result<Option<Link
     let Some(tvdb) = sidecar(&xml) else {
         return from_subject(pool, job, show, season, episode).await;
     };
-    let Ok(src) = Source::load(pool, "tmdb", &job.language, "tv".into()).await else {
+    let Ok(mut src) = Source::load(pool, "tmdb", &job.language, "tv".into()).await else {
         return Ok(None);
     };
+    super::set_batch(&mut src, job);
     let found = src.find_episode(tvdb).await?;
     let conflict = || ConnectError::failed_precondition("分集映射冲突，请核对 TVDB 与 TMDB 编号");
     let ep = match found["tv_episode_results"].as_array().map(Vec::as_slice) {

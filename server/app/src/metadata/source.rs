@@ -30,6 +30,7 @@ static HTTP: LazyLock<Client> = LazyLock::new(|| {
 pub(super) static NETWORK: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(3);
 pub(super) struct Source {
     pub(super) name: String,
+    pub(super) cache: Option<(db::Db, bool)>,
     pub(super) batch: Option<(String, Instant)>,
     base: String,
     key: String,
@@ -123,11 +124,12 @@ async fn fetch_bytes(request: RequestBuilder) -> Result<Vec<u8>> {
 
 impl Source {
     pub(super) async fn find_episode(&self, tvdb: u32) -> Result<Value> {
-        fetch(
+        self.shared(
             self.get(&format!("/find/{tvdb}"))
                 .query(&[("external_source", "tvdb_id")]),
         )
         .await
+        .map(|v| (*v).clone())
     }
 
     pub(super) async fn linked_episode(
@@ -141,7 +143,7 @@ impl Source {
         if self.batch.is_some()
             && verified_number.is_none_or(|n| n <= 100)
             && let Ok(Ok(page)) = tokio::time::timeout(
-                Duration::from_secs(12),
+                Duration::from_secs(13),
                 self.shared(
                     self.get(&format!(
                         "/episodes?subject_id={subject}&type=0&limit=100&offset=0"
@@ -155,17 +157,18 @@ impl Source {
         {
             return Ok(ep.clone());
         }
-        let ep = fetch(
-            self.get(&format!("/episodes/{episode}"))
-                .timeout(Duration::from_secs(15)),
-        )
-        .await?;
+        let ep = self
+            .shared(
+                self.get(&format!("/episodes/{episode}"))
+                    .timeout(Duration::from_secs(15)),
+            )
+            .await?;
         if !matches_broadcast(&ep, subject, episode, air, verified_number) {
             return Err(ConnectError::failed_precondition(
                 "条目、分集或播出日期与映射不符",
             ));
         }
-        Ok(ep)
+        Ok((*ep).clone())
     }
 
     pub(super) async fn load(pool: &db::Db, name: &str, lang: &str, kind: String) -> Result<Self> {
@@ -195,6 +198,7 @@ impl Source {
         {
             return Ok(Self {
                 name: name.into(),
+                cache: Some((pool.clone(), false)),
                 batch: None,
                 base: format!("http://127.0.0.1:{p}/{name}"),
                 key: String::new(),
@@ -204,6 +208,7 @@ impl Source {
         }
         Ok(Self {
             name: name.into(),
+            cache: Some((pool.clone(), false)),
             batch: None,
             base: base.into(),
             key,
@@ -581,15 +586,18 @@ impl Source {
                         } else {
                             format!("/shows/{id}/episodebynumber?season={s}&number={e}")
                         };
-                        fetch(self.get(&path)).await.map_err(|error| {
-                            if error.code == connectrpc::ErrorCode::NotFound {
-                                ConnectError::not_found(format!(
-                                    "未找到 S{s:02}E{e:02}（HTTP 404），请核对分季和集号"
-                                ))
-                            } else {
-                                error
-                            }
-                        })?
+                        self.shared(self.get(&path))
+                            .await
+                            .map(|ep| (*ep).clone())
+                            .map_err(|error| {
+                                if error.code == connectrpc::ErrorCode::NotFound {
+                                    ConnectError::not_found(format!(
+                                        "未找到 S{s:02}E{e:02}（HTTP 404），请核对分季和集号"
+                                    ))
+                                } else {
+                                    error
+                                }
+                            })?
                     }
                 },
             };

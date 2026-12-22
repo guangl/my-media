@@ -79,7 +79,7 @@ struct WorkSummary: Decodable {
     request.httpMethod = "POST"
     request.setValue("application/json", forHTTPHeaderField: "Content-Type")
     request.httpBody = try JSONEncoder().encode(ids)
-    let (data, response) = try await URLSession.shared.data(for: request)
+    let (data, response) = try await PendingReads.shared.data(for: request)
     guard (response as? HTTPURLResponse)?.statusCode == 200 else {
       throw URLError(.badServerResponse)
     }
@@ -132,7 +132,9 @@ struct EpisodeSummary: View {
     var saving = true
   }
   private var changes: [Key: Change] = [:]
-  private(set) var revision = 0
+  private var revisions: [String: Int] = [:]
+
+  func revision(_ server: String) -> Int { revisions[server, default: 0] }
 
   func stage(_ server: String, target: Clip, rows: [Clip], scope: String, watched: Bool) -> UUID {
     let id = UUID()
@@ -148,7 +150,8 @@ struct EpisodeSummary: View {
     let key = Key(server, target)
     guard changes[key]?.id == id else { return }
     if success { changes[key]?.saving = false } else { changes[key] = nil }
-    revision += 1
+    CatalogPreviewStore.shared.invalidate(server)
+    revisions[server, default: 0] += 1
   }
 
   func summary(_ server: String, _ clip: Clip, _ original: WorkSummary?) -> WorkSummary? {

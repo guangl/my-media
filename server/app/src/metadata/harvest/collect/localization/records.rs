@@ -279,6 +279,7 @@ impl Collector {
             .languages
             .localize(
                 &self.client,
+                "manual",
                 &targets,
                 &texts,
                 &official,

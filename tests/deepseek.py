@@ -20,6 +20,8 @@ from harness import repo, server, url
 discovery = []
 matches = []
 translations = []
+fills = []
+requests_seen = []
 
 
 class Fixture(BaseHTTPRequestHandler):
@@ -33,6 +35,7 @@ class Fixture(BaseHTTPRequestHandler):
 
     def do_GET(self):
         path = urlparse(self.path)
+        requests_seen.append(path.path)
         if path.path.startswith("/images/"):
             self.send_response(200)
             self.send_header("Content-Type", "image/jpeg")
@@ -71,6 +74,9 @@ class Fixture(BaseHTTPRequestHandler):
                     },
                 }
             )
+        elif path.path == "/tmdb/collection/501":
+            time.sleep(1.6)
+            self.reply(dict(id=501, name="Set", parts=[dict(id=10), dict(id=11)]))
         elif "/search/" in path.path:
             title = parse_qs(path.query)["query"][0]
             results = [{"id": 10, "title": title}]
@@ -85,7 +91,7 @@ class Fixture(BaseHTTPRequestHandler):
                 results.append({"id": 11, "title": title})
             self.reply({"results": results})
         else:
-            self.reply({"id": int(path.path.split("/")[-1]), "title": "原片名", "overview": "Story"})
+            self.reply({"id": int(path.path.split("/")[-1]), "title": "原片名", "overview": "Story", "belongs_to_collection": {"id": 501}})
 
     def do_POST(self):
         assert self.path == "/chat/completions" and self.headers["Authorization"] == "Bearer fixture"
@@ -93,6 +99,7 @@ class Fixture(BaseHTTPRequestHandler):
         assert body["thinking"]["type"] == "disabled"
         data = json.loads(body["messages"][1]["content"])
         if "missing" in data:
+            fills.append(data)
             assert data["target_language"] in ("zh-CN", "en-US")
             result = (
                 {"tags": "Nature", "genres": "Documentary", "rating": "999", "title": "Unauthorized"}
@@ -286,6 +293,10 @@ with (
             for name in ("Review", "Broken", "Unknown.2020"):
                 assert rows[name][0] == "" and rows[name][2] == "未找到唯一匹配", rows
 
+            assert requests_seen.count("/tmdb/movie/10") == 1, requests_seen
+            assert requests_seen.count("/tmdb/collection/501") == 1, requests_seen
+            assert len(fills) == 1, fills
+            assert sum(not t["subtitle"] for t in translations) == 1, translations
             # Requeue the same unresolved candidate set. The previous decision is reusable.
             db.execute("UPDATE mymedia.catalog SET refreshed_at=NULL,refresh_at=now() WHERE series='Review'")
             wait(
@@ -410,6 +421,7 @@ with (
                     if folder := os.getenv("MYMEDIA_SCREENSHOT_DIR"):
                         page.screenshot(path=Path(folder) / "intake.png")
                     browser.close()
+            assert requests_seen.count("/images/original/cover.jpg") == 1, requests_seen
             # Changing the locale refreshes existing records in place without losing manual edits.
             current = ready_at(expected["Blue Planet"], series)
             api(
@@ -456,8 +468,14 @@ with (
             )
             assert expected["Blue Planet"].exists()
             print("Changing library language preserves manual locks and file paths")
+            def story_requests():
+                return sum("Story" in t["texts"].values() for t in translations
+                           if not t["subtitle"] and t["target_language"] == "zh-CN")
+            initial = story_requests()
+            initial_fills = len(fills)
             alias_file = "[Fansub] 蓝色星球.2x04.1080p.mp4"
             shutil.copyfile(video, shows / alias_file)
+            shutil.copyfile(video, shows / alias_file.replace("2x04", "2x07"))
             alias_path = shows / "Blue Planet" / "Season 02" / alias_file
             wait(lambda: ready_at(alias_path, series))
             assert db.execute(
@@ -465,7 +483,23 @@ with (
                 (str(alias_path),),
             ).fetchone() == ("Blue Planet", "31", "31")
             assert not (shows / "蓝色星球").exists()
+            # Sibling episodes share the work synopsis, including across a restart.
+            wait(lambda: db.execute("""SELECT count(*) FROM mymedia.catalog
+                WHERE library_id=%s AND episode IN ('4','7') AND fields->>'summary'='故事'""",
+                (series,)).fetchone()[0] == 2)
+            before = story_requests()
+            assert before == initial + 1, translations
             print("Cross-language identity and season folder reuse OK")
+        with server(root, 1, **settings, MYMEDIA_FIXTURE_PORT=str(http.server_port)) as api:
+            for number in (5, 6):
+                shutil.copyfile(video, shows / alias_file.replace("2x04", f"2x0{number}"))
+            wait(lambda: db.execute("""SELECT count(*) FROM mymedia.catalog
+                WHERE library_id=%s AND episode IN ('5','6') AND fields->>'summary'='故事'
+                AND fields->'_machineSource'->>'summary'='Story'""", (series,)).fetchone()[0] == 2)
+            assert story_requests() == before, translations
+            assert len(fills) == initial_fills + 1, fills
+            assert requests_seen.count("/images/original/cover.jpg") == 1, requests_seen
+            print("Persisted work translation reuse OK")
             print("Watch -> organize -> collect -> fill -> translate -> persist -> catalog OK", discovery)
     finally:
         process.terminate()

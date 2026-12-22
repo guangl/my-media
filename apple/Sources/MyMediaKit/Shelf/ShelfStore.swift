@@ -50,6 +50,8 @@ struct HomePreview {
 @MainActor @Observable
 final class ShelfStore {
   @ObservationIgnored var preview: HomePreview?
+  @ObservationIgnored private var homeRead: Task<Void, Never>?
+  @ObservationIgnored private var lastHome: (revision: Int, time: ContinuousClock.Instant)?
   private static var endpoints: [String: ShelfStore] = [:]
   static func shared(_ client: PlaybackClient) -> ShelfStore {
     if let value = endpoints[client.address] { return value }
@@ -60,10 +62,12 @@ final class ShelfStore {
 
   let client: PlaybackClient
   let directory: LibraryDirectory
+  @ObservationIgnored var now: () -> ContinuousClock.Instant = { .now }
   private let send: @MainActor (ShelfCall) async throws -> ShelfData
   private let storage: UserDefaults
   private let key: String
   private(set) var data = ShelfData()
+  private(set) var favoriteChanged: ContinuousClock.Instant?
   private(set) var pending: [ShelfCall] = []
   private(set) var conflict = false
   private(set) var busy = false
@@ -116,6 +120,11 @@ final class ShelfStore {
     if change.hasFavorite && change.operatedAt == 0 {
       change.operatedAt = ViewingClock.shared.now(client.address)
     }
+    if change.hasFavorite {
+      favoriteChanged = .now
+      CatalogPreviewStore.shared.invalidate(client.address)
+    }
+    lastHome = nil
     pending.append(change)
     apply(change)
     persist()
@@ -151,13 +160,36 @@ final class ShelfStore {
       if first.action == "dismiss" { committed.continuing.removeAll { $0 == first.itemID } }
     }
     storage.set(try committed.serializedData(), forKey: key)
+    if first.hasFavorite {
+      favoriteChanged = .now
+      CatalogPreviewStore.shared.invalidate(client.address)
+    }
     pending.removeFirst()
     persist()
+  }
+
+  // A split view can mount the same home twice while settling its navigation state.
+  // Let a replacement view join the original read even when the first view disappears.
+  func loadHome(force: Bool = false) async {
+    if let homeRead { await homeRead.value }
+    guard !Task.isCancelled else { return }
+    let revision = ViewingChanges.shared.revision(client.address)
+    if !force, pending.isEmpty, !syncFailed, let lastHome, lastHome.revision == revision,
+      lastHome.time.duration(to: now()) < .seconds(1)
+    {
+      return
+    }
+    let task = Task.immediate { await sync(home: true) }
+    homeRead = task
+    await task.value
+    if homeRead == task { homeRead = nil }
   }
 
   func sync(home: Bool = false) async {
     guard !busy, !conflict else { return }
     busy = true
+    let revision = ViewingChanges.shared.revision(client.address)
+    lastHome = nil
     defer { busy = false }
     do {
       while true {
@@ -187,6 +219,7 @@ final class ShelfStore {
         }
         data = reply
         storage.set(try reply.serializedData(), forKey: key)
+        if home { lastHome = (revision, now()) }
         syncFailed = false
         message = ""
         return

@@ -74,19 +74,20 @@ struct CatalogBrowser: View {
     #else
       .background { if !embedded { Wallpaper() } }
     #endif
-    .onChange(of: ViewingChanges.shared.revision) {
+    .onChange(of: ViewingChanges.shared.revision(client.address)) {
       summaryQueue = WallSummaryQueue()
       retry += 1
     }
     .task(id: showsSets) {
       guard showsSets else { return }
       mergeSets = UserDefaults.standard.object(forKey: mergeKey) as? Bool
-      let result = try? await client.movieSets(query.library)
+      let result = try? await CatalogPreviewStore.shared.movieSets(client, library: query.library)
       if !Task.isCancelled { sets = result }
     }
-    .task(id: [batch.first ?? "", String(ViewingChanges.shared.revision)]) {
+    .task(id: [batch.first ?? "", String(ViewingChanges.shared.revision(client.address))]) {
       guard !batch.isEmpty else { return }
-      let result = try? await WorkSummary.read(client, library: query.library, ids: batch)
+      let result = try? await CatalogPreviewStore.shared.workSummaries(
+        client, library: query.library, ids: batch)
       guard !Task.isCancelled else { return }
       if let result {
         summaries.merge(result) { _, latest in latest }
@@ -96,7 +97,7 @@ struct CatalogBrowser: View {
     }
     .task(
       id: needsSummaries && !workWall
-        ? pages.items.map(\.id) + [String(ViewingChanges.shared.revision)] : []
+        ? pages.items.map(\.id) + [String(ViewingChanges.shared.revision(client.address))] : []
     ) {
       guard !workWall && needsSummaries && !pages.items.isEmpty else {
         return
@@ -111,7 +112,8 @@ struct CatalogBrowser: View {
         let batchIDs = pending.isEmpty ? ids : pending
         for start in stride(from: 0, to: batchIDs.count, by: 50) {
           let batch = Array(batchIDs[start...].prefix(50))
-          let result = try? await WorkSummary.read(client, library: library, ids: batch)
+          let result = try? await CatalogPreviewStore.shared.workSummaries(
+            client, library: library, ids: batch)
           guard !Task.isCancelled else { return }
           if let result {
             summaries.merge(result) { _, latest in latest }
@@ -147,6 +149,10 @@ struct CatalogBrowser: View {
     }
     .task(id: [pages.number, retry]) {
       // Re-read the current page when returning from details or playback.
+      let firstVisit = loading && pages.number == 1 && pages.items.isEmpty && retry == 0
+      let prefetched =
+        firstVisit
+        ? CatalogPreviewStore.shared.freshPage(endpoint: client.address, query: query) : nil
       if loading, pages.number == 1, pages.items.isEmpty,
         let cached = CatalogPreviewStore.shared.read(endpoint: client.address, query: query)
       {
@@ -160,7 +166,7 @@ struct CatalogBrowser: View {
         if !query.search.isEmpty && pages.number == 1 {
           try await Task.sleep(for: .milliseconds(250))
         }
-        try await reload()
+        try await reload(prefetched: prefetched)
         failed = false
       } catch {
         guard !Task.isCancelled else { return }
@@ -219,6 +225,7 @@ struct CatalogBrowser: View {
   }
 
   private func retryLibrary() {
+    CatalogPreviewStore.shared.invalidate(client.address)
     if moreFailed {
       moreFailed = false
       nextRequest = pages.next
@@ -311,12 +318,18 @@ extension CatalogBrowser {
     return page
   }
 
-  private func reload() async throws {
+  private func reload(prefetched: Mymedia_V1_CatalogResponse? = nil) async throws {
     // Keep the old wall in place until all previously visible batches are ready.
     let count = pages.batchCount
     var updated = pages
-    let first = try await fetch(pages.request(query))
-    if pages.number == 1 {
+    let token = CatalogPreviewStore.shared.generation
+    let first: Mymedia_V1_CatalogResponse
+    if let prefetched {
+      first = prefetched
+    } else {
+      first = try await fetch(pages.request(query))
+    }
+    if prefetched == nil, pages.number == 1, token == CatalogPreviewStore.shared.generation {
       CatalogPreviewStore.shared.save(first, endpoint: client.address, query: query)
     }
     updated.receive(first)

@@ -284,6 +284,9 @@ with (
         assert call("resume", batch=batch)["count"] == 5
         db.execute("UPDATE mymedia.work_limit SET slots=2 WHERE kind='metadata'")
         rows = wait(batch, ["done"] * 4 + ["review"])
+        # The Wikidata and direct TVmaze jobs both resolve to show 5.
+        assert calls.count("/TVmaze/shows/5") == 1, calls
+        assert calls.count("/TVmaze/shows/5/episodes") == 1, calls
         assert len(rows["Orbit"]["candidates"]) == 2 and "/match" in calls
         movie = rows["Orbit"]["id"]
         assert call("correct", id=movie, provider="tmdb", external="12")["count"] == 1
@@ -422,6 +425,14 @@ with (
             assert z.testzip() is None and any(
                 p.endswith(".png") for p in z.namelist()
             ), (z.namelist(), calls)
+        snapshots = [call("list", batch=b)[0]["id"] for b in (rerun, auto)]
+        assert len(set(snapshots)) == 2
+        begin = len(calls)
+        data = call("export", ids=snapshots, options=dict(metadata=True, poster=True))
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            images = [n for n in archive.namelist() if n.endswith(".png")]
+            assert len(images) == 2 and archive.read(images[0]) == archive.read(images[1])
+        assert calls[begin:].count("/images/t/p/original/poster.png") == 1
         av = rows["ABC-123"]["id"]
         data = call("export", ids=[av], options=dict(metadata=True))
         with zipfile.ZipFile(io.BytesIO(data)) as z:

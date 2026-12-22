@@ -200,9 +200,14 @@ async fn save(
     plan: Plan,
     intent: Value,
     undo: Option<String>,
+    interactive: bool,
 ) -> Result<Value> {
     let plan = Arc::new(plan);
-    verify(pool, plan.clone()).await?;
+    // Only a user-visible preview needs its own download check. Every actual
+    // execution revalidates the paths against a fresh list under the lease.
+    if interactive {
+        verify(pool, plan.clone()).await?;
+    }
     let (reclaimable, exclusive) = space::estimate(&plan).await;
     let row = sql_query(
         format!("INSERT INTO mymedia.file_plan(library_id,intent,manifest,undo_of)
@@ -227,7 +232,7 @@ async fn save(
 }
 pub(crate) async fn preview(pool: &db::Db, id: &str, r: Intent) -> Result<Value> {
     let plan = prepare(pool, id, &r).await?;
-    save(pool, id, plan, json!(r), None).await
+    save(pool, id, plan, json!(r), None, true).await
 }
 pub(crate) async fn undo(pool: &db::Db, id: &str, original: String) -> Result<Value> {
     let row=sql_query("SELECT json_build_object('action',CASE WHEN manifest->>'action'='move' THEN 'move' ELSE 'delete' END,
@@ -254,7 +259,7 @@ pub(crate) async fn undo(pool: &db::Db, id: &str, original: String) -> Result<Va
         .await
         .map_err(offline)??;
     }
-    save(pool, id, plan, json!({}), Some(original)).await
+    save(pool, id, plan, json!({}), Some(original), true).await
 }
 pub(crate) async fn history(c: &mut db::Conn, id: &str) -> Result<Value> {
     let row=sql_query("SELECT coalesce(json_agg(t),'[]')::text data FROM (

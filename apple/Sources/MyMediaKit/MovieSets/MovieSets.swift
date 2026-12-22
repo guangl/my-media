@@ -86,7 +86,7 @@ extension PlaybackClient {
       ["http", "https"].contains(url.scheme), url.host != nil
     else { throw URLError(.badURL) }
     let endpoint = url.appending(path: "manage/collections").appending(component: library)
-    let (data, response) = try await URLSession.shared.data(
+    let (data, response) = try await PendingReads.shared.data(
       for: URLRequest(url: endpoint, timeoutInterval: 10))
     guard (response as? HTTPURLResponse)?.statusCode == 200 else {
       throw URLError(.badServerResponse)

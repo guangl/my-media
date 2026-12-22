@@ -97,6 +97,7 @@ fn requires_one_distinct_identity_and_preserves_year_constraints() {
 async fn collects_only_verified_missing_fields_and_rejects_duplicate_numbers() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let mut src = Source {
+        cache: None,
         batch: None,
         name: "bangumi".into(),
         base: format!("http://{}", listener.local_addr().unwrap()),

@@ -276,6 +276,7 @@ async fn refresh(pool: &db::Db, fixture: Option<u16>) -> Result<()> {
             AND c.season<>'' AND c.season<>'0' AND c.episode<>''
             AND c.claim IS NULL AND c.refresh_hold IS NULL AND c.refresh_failures=0
             AND c.refresh_at>now() AND cardinality(c.locked)=0
+            AND NOT mymedia.complete_episode(c.fields)
             AND coalesce(c.fields->>'groupId','')='' AND coalesce(c.fields->>'bangumiId','')=''
             AND EXISTS(SELECT FROM mymedia.guide g CROSS JOIN LATERAL jsonb_array_elements(g.entries) e
                 JOIN mymedia.anime_catalog a ON a.premiere=(e->>'air')::date

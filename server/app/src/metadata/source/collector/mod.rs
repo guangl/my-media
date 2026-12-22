@@ -1,4 +1,4 @@
-use super::{Source, fail, fetch, first, string, valid_id};
+use super::{Source, fail, first, string, valid_id};
 use crate::db::Result;
 use crate::metadata::{chinese_field, chinese_text};
 use crate::mymedia::v1::Candidate;
@@ -303,7 +303,7 @@ impl Source {
         if self.name != "bangumi" || !valid_id("bangumi", id) {
             return Err(fail());
         }
-        let subject = fetch(self.get(&format!("/subjects/{id}"))).await?;
+        let subject = self.shared(self.get(&format!("/subjects/{id}"))).await?;
         if subject.get("id").is_some_and(|v| string(v) != id) {
             return Err(fail());
         }

@@ -1,6 +1,8 @@
-// Only share work-level responses between episodes already due when a request starts.
+// Coalesce concurrent reads and reuse fresh episode metadata between scans.
 use super::{Source, fetch};
 use crate::db::Result;
+use crate::metadata::reuse;
+use connectrpc::{ConnectError, ErrorCode};
 use reqwest::RequestBuilder;
 use serde_json::Value;
 use std::collections::HashMap;
@@ -30,7 +32,8 @@ fn heap_size(value: &Value) -> usize {
     }
 }
 
-type Response = Arc<OnceCell<(Arc<Value>, usize)>>;
+const COOLDOWN: Duration = Duration::from_secs(60);
+type Response = Arc<OnceCell<std::result::Result<(Arc<Value>, usize), (Instant, ConnectError)>>>;
 struct Entry {
     started: Instant,
     response: Response,
@@ -42,6 +45,7 @@ fn slot(cache: &mut Cache, key: blake3::Hash, due: Instant) -> Response {
     if let Some(entry) = cache.get(&key)
         && entry.started >= due
         && entry.started.elapsed() < MAX_AGE
+        && !matches!(entry.response.get(), Some(Err((at, _))) if at.elapsed() >= COOLDOWN)
     {
         return entry.response.clone();
     }
@@ -61,7 +65,13 @@ fn slot(cache: &mut Cache, key: blake3::Hash, due: Instant) -> Response {
 
 fn trim(cache: &mut Cache) {
     cache.retain(|_, entry| entry.started.elapsed() < MAX_AGE);
-    let size = |entry: &Entry| entry.response.get().map_or(0, |(_, size)| *size);
+    let size = |entry: &Entry| {
+        entry
+            .response
+            .get()
+            .and_then(|v| v.as_ref().ok())
+            .map_or(0, |(_, size)| *size)
+    };
     let mut total: usize = cache.values().map(size).sum();
     while total > MAX_BYTES || cache.len() > MAX_ENTRIES {
         let Some((&key, entry)) = cache.iter().min_by_key(|(_, entry)| entry.started) else {
@@ -102,21 +112,66 @@ impl Source {
         let Some(key) = self.request_key(library, &request) else {
             return fetch(request).await.map(Arc::new);
         };
-        let response = slot(&mut RESPONSES.lock().unwrap(), key, *due);
-        // No map lock or network permit is held by waiters. Failure or cancellation
-        // leaves the cell empty so the next episode can retry.
-        if let Some((value, _)) = response.get() {
+        let persistent = request
+            .try_clone()
+            .and_then(|r| r.build().ok())
+            .is_some_and(|r| {
+                r.method() == reqwest::Method::GET && !r.url().path().contains("/search/")
+            });
+        let force = self.cache.as_ref().is_some_and(|(_, force)| *force);
+        let since = if self.cache.is_some() && !force {
+            Instant::now()
+                .checked_sub(if persistent { MAX_AGE } else { COOLDOWN })
+                .unwrap_or(*due)
+        } else {
+            *due
+        };
+        let response = slot(&mut RESPONSES.lock().unwrap(), key, since);
+        if let Some(Ok((value, _))) = response.get() {
             return Ok(value.clone());
         }
-        let (value, _) = response
-            .get_or_try_init(|| async {
-                let data = fetch(request).await?;
+        let result = response
+            .get_or_init(|| async {
+                let data = self
+                    .load_response(key, request, persistent)
+                    .await
+                    .map_err(|e| (Instant::now(), e))?;
                 let size = heap_size(&data);
-                Ok::<_, connectrpc::ConnectError>((Arc::new(data), size))
+                Ok((Arc::new(data), size))
             })
-            .await?;
+            .await;
+        if matches!(result, Err((_, e)) if !matches!(e.code, ErrorCode::DeadlineExceeded | ErrorCode::Unavailable | ErrorCode::NotFound))
+        {
+            let mut cache = RESPONSES.lock().unwrap();
+            if cache
+                .get(&key)
+                .is_some_and(|e| Arc::ptr_eq(&response, &e.response))
+            {
+                cache.remove(&key);
+            }
+        }
         trim(&mut RESPONSES.lock().unwrap());
-        Ok(value.clone())
+        result
+            .as_ref()
+            .map(|(v, _)| v.clone())
+            .map_err(|(_, e)| e.clone())
+    }
+
+    async fn load_response(
+        &self,
+        key: blake3::Hash,
+        request: RequestBuilder,
+        persistent: bool,
+    ) -> Result<Value> {
+        let Some((pool, force)) = self.cache.as_ref().filter(|_| persistent) else {
+            return fetch(request).await;
+        };
+        if !force && let Some(value) = reuse::read(pool, key).await {
+            return Ok(value);
+        }
+        let value = fetch(request).await?;
+        reuse::write(pool, key, &value).await;
+        Ok(value)
     }
 }
 

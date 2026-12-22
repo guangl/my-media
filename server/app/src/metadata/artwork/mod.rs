@@ -10,11 +10,17 @@ use diesel::sql_query;
 use diesel_async::RunQueryDsl;
 use futures_util::{StreamExt, stream};
 use serde_json::Value;
-use std::{sync::Arc, time::Duration};
+use std::{
+    collections::HashMap,
+    sync::{Arc, LazyLock},
+    time::{Duration, Instant},
+};
 use tokio::{fs, sync::Mutex, time::sleep};
 
 const BASE: &str = "https://image.tmdb.org/t/p/";
-static LOCKS: [Mutex<()>; 64] = [const { Mutex::const_new(()) }; 64];
+type Failures = Mutex<HashMap<String, Instant>>;
+static LOCKS: LazyLock<[Failures; 64]> =
+    LazyLock::new(|| std::array::from_fn(|_| Mutex::new(HashMap::new())));
 
 pub(crate) fn valid(size: &str, name: &str) -> bool {
     matches!(size, "w342" | "w500" | "w780" | "w1280" | "original")
@@ -28,7 +34,7 @@ pub(crate) fn valid(size: &str, name: &str) -> bool {
         })
 }
 
-async fn cached(size: &str, name: &str, background: bool) -> Option<Vec<u8>> {
+pub(super) async fn cached(size: &str, name: &str, background: bool) -> Option<Vec<u8>> {
     if !valid(size, name) {
         return None;
     }
@@ -41,11 +47,29 @@ async fn cached(size: &str, name: &str, background: bool) -> Option<Vec<u8>> {
         return Some(bytes);
     }
     let slot = blake3::hash(name.as_bytes()).as_bytes()[0] as usize % LOCKS.len();
-    let _guard = LOCKS[slot].lock().await;
+    let mut failures = LOCKS[slot].lock().await;
     if let Ok(bytes) = fs::read(&path).await {
         return Some(bytes);
     }
-    let bytes = source::cover_bytes(&format!("{BASE}{size}/{name}")).await?;
+    let url = format!("{BASE}{size}/{name}");
+    failures.retain(|_, at| at.elapsed() < Duration::from_secs(60));
+    if failures.contains_key(&url) {
+        return None;
+    }
+    let result = download(&url).await;
+    if result.is_none() && failures.len() < 64 {
+        failures.insert(url, Instant::now());
+    }
+    let bytes = result?;
+    fs::create_dir_all(&dir).await.ok()?;
+    let temp = dir.join(format!(".{name}.tmp"));
+    fs::write(&temp, &bytes).await.ok()?;
+    fs::rename(temp, path).await.ok()?;
+    Some(bytes)
+}
+
+async fn download(url: &str) -> Option<Vec<u8>> {
+    let bytes = source::cover_bytes(url).await?;
     let dim = imagesize::blob_size(&bytes).ok()?;
     if !(bytes.starts_with(b"\xff\xd8\xff")
         || bytes.starts_with(b"\x89PNG\r\n\x1a\n")
@@ -54,10 +78,6 @@ async fn cached(size: &str, name: &str, background: bool) -> Option<Vec<u8>> {
     {
         return None;
     }
-    fs::create_dir_all(&dir).await.ok()?;
-    let temp = dir.join(format!(".{name}.tmp"));
-    fs::write(&temp, &bytes).await.ok()?;
-    fs::rename(temp, path).await.ok()?;
     Some(bytes)
 }
 

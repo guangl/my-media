@@ -17,6 +17,11 @@ impl Source {
         if self.name != "tmdb" || self.kind != "movie" || !valid_id("tmdb", &id) {
             return Ok(());
         }
+        // Serialize the cache check through the upsert, without holding a DB connection.
+        static LOCKS: [tokio::sync::Mutex<()>; 256] =
+            [const { tokio::sync::Mutex::const_new(()) }; 256];
+        let key = crate::metadata::reuse::digest(&[id.as_bytes(), self.lang.as_bytes()]);
+        let _guard = LOCKS[key.as_bytes()[0] as usize].lock().await;
         let cached=sql_query("SELECT EXISTS(SELECT 1 FROM mymedia.collection_source WHERE external_id=$1 AND language=$2 AND updated>now()-interval '12 hours')::text data")
      .bind::<Text,_>(&id).bind::<Text,_>(&self.lang).get_result::<Data>(&mut db::connection(pool).await?).await.map_err(offline)?;
         if cached.data == "true" {

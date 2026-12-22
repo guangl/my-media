@@ -67,12 +67,12 @@ extension PlaybackClient {
   func episodeSkips(_ clip: Clip, duration: Double, timeout: TimeInterval = 5) async throws
     -> EpisodeSkips?
   {
-    guard !clip.series.isEmpty || !clip.episode.isEmpty else { return nil }
+    guard clip.supportsEpisodes else { return nil }
     guard UUID(uuidString: clip.id) != nil, let base = URL(string: address) else { return nil }
     let request = URLRequest(
       url: base.appending(path: "manage/segments/\(clip.id)"),
       cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeout)
-    let (data, response) = try await URLSession.shared.data(for: request)
+    let (data, response) = try await PendingReads.shared.data(for: request)
     guard (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
     let plan = try JSONDecoder().decode(EpisodeSkips.self, from: data)
     return plan.matches(clip, duration: duration) ? plan : nil
