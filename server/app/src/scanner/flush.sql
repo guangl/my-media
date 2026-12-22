@@ -1,12 +1,25 @@
 WITH valid AS (
-    SELECT s.id,l.provider,l.kind FROM mymedia.scan s JOIN mymedia.library l ON l.id=s.library_id
+    SELECT s.id,l.provider,l.kind,s.trigger_kind FROM mymedia.scan s JOIN mymedia.library l ON l.id=s.library_id
     WHERE s.id=$1::uuid AND s.lease=$2::uuid AND s.status='running' AND s.expires>now()
     AND l.rules_version=$6 AND s.library_id=$3::uuid FOR UPDATE OF s FOR SHARE OF l
 )
-INSERT INTO mymedia.catalog AS c(library_id,root,path,fingerprint,series,season,episode,year,technical,problem,provider,refresh_at,contents,media_info)
-SELECT $3::uuid,$4,x.path,x.fp,x.title,x.season,x.episode,x.year,x.info,x.problem,v.provider,
-    CASE WHEN x.problem='' AND v.kind NOT IN ('music','novel','comic') THEN now() END,x.contents,x.media_info
+INSERT INTO mymedia.catalog AS c(library_id,root,path,fingerprint,series,season,episode,year,technical,problem,provider,refresh_at,note,contents,media_info,fields)
+SELECT $3::uuid,$4,x.path,x.fp,coalesce(m.work->>'series',x.title),x.season,x.episode,coalesce(nullif(m.work->>'year',''),x.year),x.info,x.problem,v.provider,
+    CASE WHEN x.problem='' AND v.kind NOT IN ('music','novel','comic') THEN now() END,
+    CASE WHEN $7 AND v.trigger_kind IN ('event','reconcile','cron') AND x.problem='' AND v.kind IN ('movie','series','anime','documentary')
+      AND (v.kind='movie' OR x.episode<>'' OR v.kind='documentary') AND x.title<>''
+      AND x.path !~* '/(BDMV|VIDEO_TS)/'
+      AND NOT EXISTS(SELECT FROM mymedia.organize_rule WHERE library_id=$3::uuid)
+      AND NOT EXISTS(SELECT FROM mymedia.library other,unnest(other.roots) r WHERE NOT other.retired AND other.id<>$3::uuid AND starts_with(x.path,r||'/'))
+      THEN '等待入库整理' ELSE '' END,x.contents,x.media_info,
+    CASE WHEN m.work IS NULL THEN '{}'::jsonb ELSE jsonb_strip_nulls(jsonb_build_object(
+        '_remember',m.work,'_releaseName',x.title,'groupId',m.work->>'group',
+        '_tmdbHint',CASE WHEN m.work->>'provider'='tmdb' THEN m.work->>'id' END)) END
 FROM valid v CROSS JOIN jsonb_to_recordset($5::jsonb) AS x(path text,fp text,title text,season text,episode text,year text,info text,problem text,contents jsonb,media_info jsonb)
+CROSS JOIN LATERAL (SELECT CASE WHEN v.provider IN ('auto','tmdb','tvmaze','bangumi')
+ AND x.problem='' AND $4 NOT LIKE '%/.private-video' AND x.path !~* '\[(tmdb|bangumi)id='
+ AND NOT EXISTS(SELECT FROM mymedia.catalog old WHERE old.library_id=$3::uuid AND old.path=x.path)
+ THEN mymedia.remember_work($3::uuid,v.provider,x.title,x.year,x.season,x.episode<>'') END AS work OFFSET 0) m
 ON CONFLICT(library_id,path) DO UPDATE SET
     media_info=CASE WHEN c.fingerprint=excluded.fingerprint AND c.media_info ? 'captionReview'
         THEN excluded.media_info||jsonb_build_object('captionReview',c.media_info->'captionReview')

@@ -43,6 +43,8 @@ export const fields: Record<string, string> = {
   characters: "角色",
   poster: "海报地址",
   backdrop: "背景图地址",
+  seasonPoster: "季海报地址",
+  landscape: "横版封面地址",
   logo: "Logo 地址",
   still: "分集缩略图地址",
   status: "播出状态",

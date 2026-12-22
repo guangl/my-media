@@ -21,6 +21,7 @@ use tokio::sync::Mutex;
 
 mod ai;
 mod apply;
+pub(super) mod automatic;
 mod collect;
 mod diagnostics;
 mod export;
@@ -425,6 +426,14 @@ async fn submit(pool: &Db, library: String, mut v: Value) -> Result<Value> {
 }
 
 // Keep private paths and filenames out of all provider requests.
+pub(crate) fn private_intake_stem(path: &Path) -> Option<String> {
+    let stem = path.file_stem()?.to_str()?;
+    Some(match private_code(path) {
+        Some(code) if folder::av_code(stem).is_none() => format!("{code} {stem}"),
+        _ => stem.to_owned(),
+    })
+}
+
 fn private_code(path: &Path) -> Option<String> {
     path.file_stem()
         .and_then(|n| n.to_str())

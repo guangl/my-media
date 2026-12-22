@@ -1,3 +1,4 @@
+import { localArtwork } from "./artwork";
 import { Works, More, info, seasons } from "./Works";
 import { CaptionEvidence } from "../subtitles/SubtitleJobs";
 import { MovieSets } from "../collections/MovieSets";
@@ -655,6 +656,48 @@ export function LibraryView({
                               <h3>简介</h3>
                               <p>{info(item, standalone ? "summary" : "episodeSummary")}</p>
                             </div>
+                          )}
+                          {!local && !isPrivateMovie(item) && (
+                            <Group gap="sm" align="flex-start">
+                              {(
+                                [
+                                  ["poster", "作品海报"],
+                                  ["seasonPoster", "季海报"],
+                                  ["backdrop", "背景图"],
+                                  ["landscape", "横版封面"],
+                                  ["still", "剧照"],
+                                ] as const
+                              ).map(([key, label]) => {
+                                const src = localArtwork(info(item, key));
+                                if (
+                                  !src ||
+                                  (key === "still" && item.episode) ||
+                                  (key === "seasonPoster" &&
+                                    src === localArtwork(info(item, "poster")))
+                                )
+                                  return null;
+                                return (
+                                  <a key={key} href={src} target="_blank" rel="noreferrer">
+                                    <img
+                                      loading="lazy"
+                                      src={src}
+                                      alt={label}
+                                      style={{
+                                        display: "block",
+                                        height: 100,
+                                        maxWidth: 180,
+                                        objectFit: "contain",
+                                        borderRadius: 6,
+                                      }}
+                                      onError={(e) => {
+                                        e.currentTarget.hidden = true;
+                                      }}
+                                    />
+                                    <small>{label}</small>
+                                  </a>
+                                );
+                              })}
+                            </Group>
                           )}
                           {local && item.state === "indexed" && (
                             <Contents key={item.id + item.revision} lib={lib} item={item} />

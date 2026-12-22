@@ -44,7 +44,9 @@ class Sources(BaseHTTPRequestHandler):
         )
         if path == "/translate":
             assert self.headers["Authorization"] == "Bearer local"
-            data = {"translations": ["译文" + v for v in body["texts"]]}
+            assert "confidential" not in str(body) and ".private-video" not in str(body)
+            data = {"translations": ["亚历克斯、李" if v == "Alex、Lee" and body["target_language"]=="zh-CN"
+                                     else "译文" + v for v in body["texts"]]}
         elif path == "/match":
             assert "targets" not in str(body) and "source_files" not in str(body)
             data = {
@@ -579,7 +581,7 @@ with (
             if row:
                 break
             time.sleep(0.1)
-        assert row and row[:3] == ("av", "ABC-123", "Alex、Lee"), (row, calls)
+        assert row and row[:3] == ("av", "ABC-123", "亚历克斯、李"), (row, calls)
         assert row[3].endswith("-1440-q90-v1.webp"), row
         assert db.execute("SELECT fields->>'backdrop' FROM mymedia.catalog WHERE library_id=%s",
                           (private_id,)).fetchone()[0].endswith("-960-q82-v1.webp")

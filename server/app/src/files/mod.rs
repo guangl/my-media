@@ -58,6 +58,8 @@ pub(crate) struct Confirm {
 
 #[derive(Deserialize)]
 struct Item {
+    #[serde(default)]
+    preserve_stem: bool,
     id: String,
     root: PathBuf,
     roots: Vec<String>,
@@ -102,7 +104,10 @@ async fn prepare(pool: &db::Db, id: &str, r: &Intent) -> Result<Plan> {
     if !shelf::uuid(id)
         || r.items.is_empty()
         || r.items.len() > 100
-        || !matches!(r.scope.as_str(), "version" | "episode" | "work" | "private")
+        || !matches!(
+            r.scope.as_str(),
+            "version" | "episode" | "work" | "private" | "intake"
+        )
         || r.items.iter().any(|i| !shelf::uuid(&i.id))
     {
         return Err(stale());
@@ -123,6 +128,15 @@ async fn prepare(pool: &db::Db, id: &str, r: &Intent) -> Result<Plan> {
     }
     let roots = items[0].roots.clone();
     let (action, root) = (r.action, r.root);
+    let intake = r.scope == "intake";
+    if intake
+        && (!auto::organize_new()
+            || action != Action::Move
+            || items.len() != 1
+            || roots.get(root).map(PathBuf::from).as_ref() != Some(&items[0].root))
+    {
+        return Err(stale());
+    }
     if r.scope == "private" {
         let [item] = items.as_mut_slice() else {
             return Err(stale());
@@ -151,6 +165,7 @@ async fn prepare(pool: &db::Db, id: &str, r: &Intent) -> Result<Plan> {
     }
     let files = tokio::task::spawn_blocking(move || match track {
         Some(index) => Ok(vec![extraction::plan(&items, &source, index)?]),
+        None if intake => disk::intake(items, root),
         None => disk::plan(items, action, root),
     })
     .await
@@ -388,6 +403,12 @@ async fn run(
         }
         if f.item.is_some() && plan.action == Action::Move {
             let old = f.path.to_string_lossy().into_owned();
+            let hint = plan
+                .roots
+                .iter()
+                .find(|r| f.path.starts_with(r))
+                .and_then(|root| crate::metadata::tmdb_hint(&old, root))
+                .unwrap_or("");
             let new = result.path.to_string_lossy().into_owned();
             let root = plan
                 .roots
@@ -408,9 +429,10 @@ async fn run(
                let count=sql_query(include_str!("../scanner/relocate.sql"))
                   .bind::<Text,_>(id).bind::<Text,_>(&old).bind::<Text,_>(&new).bind::<Text,_>(&fp).execute(conn).await?;
                if count!=1{return Err(diesel::result::Error::RollbackTransaction)}
-               sql_query("UPDATE mymedia.catalog SET root=$3,revision=revision+1,claim=NULL,fingerprint=$4 WHERE library_id=$1::uuid AND path=$2")
+               sql_query("UPDATE mymedia.catalog SET root=$3,revision=revision+1,claim=NULL,fingerprint=$4,
+                    fields=CASE WHEN $5='' THEN fields ELSE fields||jsonb_build_object('_tmdbHint',$5::text) END WHERE library_id=$1::uuid AND path=$2")
                 .bind::<Text,_>(id).bind::<Text,_>(&new).bind::<Text,_>(root)
-                .bind::<Text,_>(format!("{}:{}",result.stamp,fp.rsplit(':').next().unwrap_or("0"))).execute(conn).await?;
+                .bind::<Text,_>(format!("{}:{}",result.stamp,fp.rsplit(':').next().unwrap_or("0"))).bind::<Text,_>(hint).execute(conn).await?;
                Ok(())
             }).await.map_err(offline)?;
         }

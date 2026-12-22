@@ -1,5 +1,7 @@
+use super::harvest::automatic::{self, Choice};
 use super::{Data, Source, chinese_field, chinese_text, kind, localized_field, string};
 use crate::db::{Result, offline};
+use crate::mymedia::v1::Candidate;
 use crate::{System, catalog, db, library, playback, scanner};
 use chrono::{NaiveDate, Utc};
 use connectrpc::{ConnectError, ErrorCode};
@@ -10,6 +12,7 @@ use diesel_async::RunQueryDsl;
 use futures_util::future::join_all;
 use regex::Regex;
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
@@ -26,7 +29,11 @@ fn refresh_days(fields: &Value, custom: i32, today: NaiveDate) -> i32 {
     if string(&fields["title"]).is_empty() || string(&fields["summary"]).is_empty() {
         return 1;
     }
-    let date = match string(&fields["status"]).to_lowercase().as_str() {
+    let status = fields
+        .get("_machineSource")
+        .and_then(|v| v.get("status"))
+        .unwrap_or(&fields["status"]);
+    let date = match string(status).to_lowercase().as_str() {
         "ended" | "canceled" | "完结" | "已完结" | "finished" => string(&fields["ended"]),
         "released" => string(&fields["date"]),
         _ => return 1,
@@ -58,6 +65,10 @@ fn merge(old: &mut Value, new: &Value, locks: &[String], force: bool, language: 
             continue;
         }
         let previous = string(&old[key]);
+        let machine = old["_machine"][key] == old[key] && !previous.is_empty();
+        if machine && old["_machineTarget"][key] == language && old["_machineSource"][key] == v {
+            continue;
+        }
         let localized = localized_field(language, key);
         let replace_number = key == &"episodeTitle" && ordinal(&previous) && !ordinal(&v);
         if key == &"episodeTitle" && ordinal(&v) && !previous.is_empty() && !ordinal(&previous) {
@@ -66,7 +77,12 @@ fn merge(old: &mut Value, new: &Value, locks: &[String], force: bool, language: 
         if localized && !replace_number && chinese_text(&previous) && !chinese_field(new, key) {
             continue;
         }
+        let official = (!localized || chinese_field(new, key)) && machine;
         if force
+            || official
+            || (*key == "still"
+                && crate::poster::is_poster(&previous)
+                && v.starts_with("https://image.tmdb.org/"))
             || replace_number
             || previous.is_empty()
             || (localized
@@ -87,6 +103,11 @@ fn merge(old: &mut Value, new: &Value, locks: &[String], force: bool, language: 
                     | "ended"
             )
         {
+            for marker in ["_machine", "_machineSource", "_machineTarget"] {
+                if let Some(markers) = old.get_mut(marker).and_then(Value::as_object_mut) {
+                    markers.remove(*key);
+                }
+            }
             old[key] = json!(v)
         }
     }
@@ -210,10 +231,237 @@ pub(crate) fn tmdb_hint<'a>(path: &'a str, root: &str) -> Option<&'a str> {
     (super::valid_id("tmdb", first) && ids.all(|id| id == first)).then_some(first)
 }
 
+impl Job {
+    fn tmdb_hint(&self) -> Option<&str> {
+        tmdb_hint(&self.path, &self.root).or_else(|| {
+            if self.provider == "tmdb" && !self.external_id.is_empty() {
+                return Some(&self.external_id);
+            }
+            self.fields["_tmdbHint"]
+                .as_str()
+                .filter(|id| super::valid_id("tmdb", id))
+        })
+    }
+}
+
+fn enabled(var: &str, library: &str) -> bool {
+    match std::env::var(var) {
+        Ok(value) => library_enabled(&value, library),
+        Err(std::env::VarError::NotPresent) => true,
+        Err(std::env::VarError::NotUnicode(_)) => false,
+    }
+}
+
+fn library_enabled(value: &str, library: &str) -> bool {
+    value
+        .split(',')
+        .map(str::trim)
+        .any(|id| id == "*" || id == library)
+}
+
+fn translation_inputs(
+    fields: &Value,
+    source: &Value,
+    locks: &[String],
+    language: &str,
+) -> BTreeMap<String, String> {
+    // Original titles, technical identifiers, ratings and dates are evidence, not prose.
+    [
+        "title",
+        "aliases",
+        "summary",
+        "country",
+        "language",
+        "genres",
+        "tags",
+        "companies",
+        "movieSeries",
+        "distributors",
+        "actors",
+        "directors",
+        "voices",
+        "characters",
+        "seasonTitle",
+        "episodeTitle",
+        "episodeSummary",
+        "status",
+    ]
+    .into_iter()
+    .filter_map(|key| {
+        let text = string(&fields[key]);
+        let machine = fields["_machine"][key] == text;
+        let chinese = matches!(language, "zh" | "zh-CN" | "zh-Hans");
+        (!locks.iter().any(|k| k == key)
+            && !text.is_empty()
+            && !(machine && fields["_machineTarget"][key] == language)
+            && (machine || text == string(&source[key]))
+            && !(chinese
+                && (ordinal(&text) || chinese_field(fields, key) || source["_zh"][key] == true))
+            && !(key == "language"
+                && text.len() <= 3
+                && text.bytes().all(|c| c.is_ascii_alphabetic()))
+            && text.chars().any(char::is_alphabetic))
+        .then(|| (key.to_owned(), text))
+    })
+    .collect()
+}
+
+fn plausible_translation(language: &str, text: &str) -> bool {
+    let latin = text.chars().any(|c| c.is_ascii_alphabetic());
+    match language.split('-').next() {
+        Some("zh") => chinese_text(text),
+        Some("en") => {
+            latin
+                && !text
+                    .chars()
+                    .any(|c| matches!(c,'㐀'..='鿿'|'ぁ'..='ヿ'|'가'..='힣'))
+        }
+        _ => !text.trim().is_empty(),
+    }
+}
+
+fn missing_fields(fields: &Value, locks: &[String], episode: bool) -> Vec<&'static str> {
+    [
+        "title",
+        "summary",
+        "genres",
+        "tags",
+        "episodeTitle",
+        "episodeSummary",
+    ]
+    .into_iter()
+    .filter(|key| {
+        (episode || !key.starts_with("episode"))
+            && !locks.iter().any(|k| k == key)
+            && string(&fields[key]).is_empty()
+    })
+    .collect()
+}
+
+async fn complete(job: &mut Job, source: &Value) {
+    if !enabled("MYMEDIA_AUTO_AI_LIBRARIES", &job.library_id) {
+        return;
+    }
+    let missing = missing_fields(&job.fields, &job.locked, !job.episode.is_empty());
+    if missing.is_empty() {
+        return;
+    }
+    let mut evidence = json!({});
+    for key in [
+        "title",
+        "original",
+        "summary",
+        "genres",
+        "tags",
+        "episodeTitle",
+        "episodeSummary",
+        "seasonTitle",
+        "date",
+        "country",
+        "language",
+    ] {
+        let text = string(&source[key]);
+        if !text.is_empty() && !job.locked.iter().any(|k| k == key) {
+            evidence[key] = json!(text.chars().take(2400).collect::<String>());
+        }
+    }
+    if evidence == json!({}) {
+        return;
+    }
+    if let Some(reply) = automatic::complete_fields(evidence, &missing, &job.language).await {
+        for key in missing {
+            let Some(text) = reply[key].as_str().map(str::trim) else {
+                continue;
+            };
+            let limit = if key.ends_with("Summary") || key == "summary" {
+                2400
+            } else {
+                160
+            };
+            if !plausible_translation(&job.language, text)
+                || text.chars().count() > limit
+                || text.contains("://")
+                || text.contains(['<', '>', '\0'])
+                || ordinal(text)
+            {
+                continue;
+            }
+            job.fields[key] = json!(text);
+            job.fields["_machine"][key] = json!(text);
+            job.fields["_machineTarget"][key] = json!(job.language);
+        }
+    }
+}
+
+async fn translate(job: &mut Job, source: &Value) {
+    if !enabled("MYMEDIA_AUTO_TRANSLATE_LIBRARIES", &job.library_id) {
+        return;
+    }
+    let texts = translation_inputs(&job.fields, source, &job.locked, &job.language);
+    if texts.is_empty() {
+        return;
+    }
+    for (key, value) in automatic::translate(&job.language, &texts).await {
+        if plausible_translation(&job.language, &value) && value != texts[&key] && !ordinal(&value)
+        {
+            job.fields["_machineSource"][&key] = json!(texts[&key]);
+            job.fields["_machineTarget"][&key] = json!(job.language);
+            job.fields["_machine"][&key] = json!(value);
+            job.fields[&key] = json!(value);
+        }
+    }
+}
+
 async fn collect(
     pool: &db::Db,
     job: &Job,
     covers: &mut Vec<String>,
+) -> Result<Option<(String, String, Value)>> {
+    let mut unresolved = Vec::new();
+    let result = collect_native(pool, job, covers, &mut unresolved).await?;
+    if result.is_some()
+        || unresolved.is_empty()
+        || !job.external_id.is_empty()
+        || job.root.ends_with("/.private-video")
+        || job.series.trim().is_empty()
+        || job.series.contains(['/', '\\'])
+        || job.tmdb_hint().is_some()
+        || !string(&job.fields["groupId"]).is_empty()
+        || !string(&job.fields["bangumiId"]).is_empty()
+        || !enabled("MYMEDIA_AUTO_AI_LIBRARIES", &job.library_id)
+    {
+        return Ok(result);
+    }
+    let movie = kind(&job.kind, &job.season, &string(&job.fields["mediaType"])) == "movie";
+    let providers: Vec<_> = unresolved.iter().map(|(name, _)| *name).collect();
+    let Some(choice) =
+        automatic::suggest(&job.library_id, &job.series, &job.year, movie, unresolved).await
+    else {
+        return Ok(None);
+    };
+    let (names, title, id) = match choice {
+        Choice::Match(name, id) => (vec![name], job.series.clone(), id),
+        Choice::Search(title) => (providers, title, String::new()),
+    };
+    for name in names {
+        if let Some((id, mut fields)) =
+            collect_one(pool, job, name, &id, &title, &mut Vec::new()).await?
+        {
+            if name == "bangumi" {
+                fields["bangumiId"] = json!(id);
+            }
+            fields["_aiMatch"] = json!(true);
+            return Ok(Some((name.to_owned(), id, fields)));
+        }
+    }
+    Ok(None)
+}
+
+async fn collect_native<'a>(
+    pool: &db::Db,
+    job: &'a Job,
+    covers: &mut Vec<String>,
+    unresolved: &mut Vec<(&'a str, Vec<Candidate>)>,
 ) -> Result<Option<(String, String, Value)>> {
     if job.kind == "movie"
         && (job.provider == "av"
@@ -235,10 +483,33 @@ async fn collect(
         fields["_identification"] = link.identity();
         return Ok(Some((provider, id, fields)));
     }
-    if !job.automatic {
-        return collect_one(pool, job, &job.provider, &job.external_id)
+    if job.external_id.is_empty()
+        && let (Some(provider), Some(id)) = (
+            job.fields["_remember"]["provider"].as_str(),
+            job.fields["_remember"]["id"].as_str(),
+        )
+        && (job.provider == "auto" || job.provider == provider)
+        && super::valid_id(provider, id)
+    {
+        return collect_one(pool, job, provider, id, &job.series, &mut Vec::new())
             .await
-            .map(|result| result.map(|(id, fields)| (job.provider.clone(), id, fields)));
+            .map(|result| result.map(|(id, fields)| (provider.to_owned(), id, fields)));
+    }
+    if !job.automatic {
+        let mut hits = Vec::new();
+        let result = collect_one(
+            pool,
+            job,
+            &job.provider,
+            &job.external_id,
+            &job.series,
+            &mut hits,
+        )
+        .await?;
+        if matches!(job.provider.as_str(), "tmdb" | "bangumi" | "tvmaze") {
+            unresolved.push((&job.provider, hits));
+        }
+        return Ok(result.map(|(id, fields)| (job.provider.clone(), id, fields)));
     }
     // A title search for a sequel often returns Bangumi's first season.
     // An explicit series tag alone is not evidence of an episode crosswalk.
@@ -248,9 +519,9 @@ async fn collect(
         && job.season.parse::<u32>().is_ok_and(|s| s > 1)
         && string(&job.fields["groupId"]).is_empty()
         && string(&job.fields["bangumiId"]).is_empty()
-        && let Some(id) = tmdb_hint(&job.path, &job.root)
+        && let Some(id) = job.tmdb_hint()
     {
-        match collect_one(pool, job, "tmdb", id).await {
+        match collect_one(pool, job, "tmdb", id, &job.series, &mut Vec::new()).await {
             Err(e) if e.code == ErrorCode::InvalidArgument => {
                 return Ok(Some(("auto".into(), String::new(), json!({}))));
             }
@@ -274,33 +545,43 @@ async fn collect(
         let existing = if name == job.provider {
             &job.external_id
         } else if name == "tmdb" && string(&job.fields["groupId"]).is_empty() {
-            tmdb_hint(&job.path, &job.root).unwrap_or("")
+            job.tmdb_hint().unwrap_or("")
         } else if name == "bangumi" {
             &mapped
         } else {
             ""
         };
-        (name, collect_one(pool, job, name, existing).await)
+        let mut hits = Vec::new();
+        let result = collect_one(pool, job, name, existing, &job.series, &mut hits).await;
+        (name, result, hits)
     };
     // Resolve an established identity before asking supplementary sources.
     // join_all preserves merge order even if the fastest source changes.
     let mut responses = Vec::new();
     if job.provider != "auto" {
         providers.retain(|p| *p != job.provider);
-        let (name, response) = request(job.provider.as_str()).await;
+        let (name, response, _) = request(job.provider.as_str()).await;
         let Some(primary) = response? else {
             return Ok(None);
         };
-        responses.push((name, Ok(Some(primary))));
+        responses.push((name, Ok(Some(primary)), Vec::new()));
     }
     responses.extend(join_all(providers.into_iter().map(request)).await);
-    for (name, response) in responses {
+    for (name, response, hits) in responses {
         match response {
             Ok(Some((id, mut data))) => {
                 if name == "bangumi" {
                     data["bangumiId"] = json!(id);
                 }
                 if let Some((primary, _, fields)) = &mut result {
+                    if name == "bangumi"
+                        && (fields["_mappingConflict"] == true
+                            || fields["_pendingBangumi"] == true
+                            || (!string(&fields["bangumiId"]).is_empty()
+                                && string(&fields["bangumiId"]) != id))
+                    {
+                        continue;
+                    }
                     let previous = string(&fields["poster"]);
                     let allow_shift = job.kind == "anime"
                         && job.season == "1"
@@ -316,7 +597,7 @@ async fn collect(
                     result = Some((name.to_owned(), id, data));
                 }
             }
-            Ok(None) => (),
+            Ok(None) => unresolved.push((name, hits)),
             Err(e)
                 if e.code == ErrorCode::InvalidArgument
                     && name == "tmdb"
@@ -351,6 +632,8 @@ async fn collect_one(
     job: &Job,
     provider: &str,
     existing: &str,
+    title: &str,
+    hits: &mut Vec<Candidate>,
 ) -> Result<Option<(String, Value)>> {
     let label = match provider {
         "tmdb" => "TMDB",
@@ -374,7 +657,7 @@ async fn collect_one(
     .map_err(|e| context("读取配置", e))?;
     set_batch(&mut src, job);
     let Some(id) = src
-        .resolve(existing, &job.series, &job.year, job.kind == "anime")
+        .resolve(existing, title, &job.year, job.kind == "anime", hits)
         .await
         .map_err(|e| context("搜索", e))?
     else {
@@ -389,14 +672,6 @@ async fn collect_one(
         )
         .await
         .map_err(|e| context("读取详情", e))?;
-    if job.kind == "anime"
-        && job.automatic
-        && provider == "tmdb"
-        && string(&job.fields["groupId"]).is_empty()
-        && string(&job.fields["bangumiId"]).is_empty()
-    {
-        mapping::supplement(pool, job, &id, &mut fields).await;
-    }
     let mapped = string(&job.fields["bangumiId"]);
     let relations =
         if !job.automatic && src.name != "bangumi" && super::valid_id("bangumi", &mapped) {
@@ -434,6 +709,14 @@ async fn collect_one(
         .is_err()
     {
         tracing::warn!(provider=%src.name,"无法更新分集表，保留上次核对数据");
+    }
+    if job.kind == "anime"
+        && job.automatic
+        && provider == "tmdb"
+        && string(&job.fields["groupId"]).is_empty()
+        && !job.locked.iter().any(|s| s == "bangumiId")
+    {
+        mapping::supplement(pool, job, &id, &mut fields).await;
     }
     Ok(Some((id, fields)))
 }
@@ -473,7 +756,7 @@ async fn refresh(pool: &db::Db, gate: &Mutex<()>) -> Result<bool> {
     let row=sql_query("WITH gate AS MATERIALIZED (SELECT mymedia.in_window('metadata') AND mymedia.work_claim('metadata',$1) locked), due AS (
       SELECT c.id FROM mymedia.catalog c JOIN mymedia.library l ON l.id=c.library_id,gate
       WHERE gate.locked AND NOT removed AND missing_since IS NULL AND problem='' AND NOT (root=ANY(l.unavailable))
-      AND refresh_at<=now() AND (claim IS NULL OR claimed_until<now())
+      AND c.note<>'等待入库整理' AND refresh_at<=now() AND (claim IS NULL OR claimed_until<now())
       ORDER BY refresh_priority DESC,refresh_at,c.id LIMIT 1 FOR UPDATE OF c SKIP LOCKED)
       UPDATE mymedia.catalog c SET claim=gen_random_uuid(),claimed_until=now()+interval '2 minutes'
       FROM due,mymedia.library l WHERE c.id=due.id AND l.id=c.library_id
@@ -485,8 +768,9 @@ async fn refresh(pool: &db::Db, gate: &Mutex<()>) -> Result<bool> {
     drop(guard);
     let Some(row) = row else { return Ok(false) };
     let mut j: Job = serde_json::from_str(&row.data).map_err(offline)?;
-    let fresh = || scanner::same(&j.path, &j.fingerprint) && library::check_root(&j.root).is_some();
-    if !fresh() {
+    let fresh =
+        |j: &Job| scanner::same(&j.path, &j.fingerprint) && library::check_root(&j.root).is_some();
+    if !fresh(&j) {
         stale(pool, &j).await?;
         return Ok(true);
     }
@@ -513,6 +797,14 @@ async fn refresh(pool: &db::Db, gate: &Mutex<()>) -> Result<bool> {
                     mapping::clear_previous_episode(&mut j.fields, &j.locked);
                 }
                 identification = new["_identification"].clone();
+                if new["_inferredChapter"] == true {
+                    j.fields["_inferredChapter"] = json!(true);
+                } else if new.get("_identification").is_some() {
+                    j.fields.as_object_mut().unwrap().remove("_inferredChapter");
+                }
+                if new["_aiMatch"] == true {
+                    j.fields["_aiMatch"] = json!({"provider":provider,"id":id});
+                }
                 j.provider = provider;
                 if j.automatic {
                     j.fields["_automatic"] = json!(true);
@@ -525,7 +817,12 @@ async fn refresh(pool: &db::Db, gate: &Mutex<()>) -> Result<bool> {
                 {
                     j.fields["summary"] = Value::Null;
                 }
+                if let Some(aliases) = new["aliases"].as_str().filter(|a| !a.is_empty()) {
+                    j.fields["_sourceAliases"] = json!(aliases);
+                }
                 merge(&mut j.fields, &new, &j.locked, j.force_refresh, &j.language);
+                complete(&mut j, &new).await;
+                translate(&mut j, &new).await;
                 if j.kind == "anime"
                     && j.language.starts_with("zh")
                     && !j.episode.is_empty()
@@ -555,9 +852,9 @@ async fn refresh(pool: &db::Db, gate: &Mutex<()>) -> Result<bool> {
                 (
                     id,
                     if new["_mappingConflict"] == true {
-                        "已采集 TMDB，Bangumi 映射冲突"
+                        "已采集，分集资料待自动复查"
                     } else if new["_pendingBangumi"] == true {
-                        "已采集 TMDB，等待补查 Bangumi"
+                        "已采集，分集资料待补全"
                     } else {
                         "已采集"
                     },
@@ -606,8 +903,8 @@ async fn refresh(pool: &db::Db, gate: &Mutex<()>) -> Result<bool> {
     }
     let thumbnail = thumbnail::best(&j, thumbnail, covers).await;
     for key in ["backdrop", "logo", "still"] {
-        if private && key != "backdrop" {
-            break;
+        if private && key == "logo" {
+            continue;
         }
         let current = string(&j.fields[key]);
         if j.locked.iter().any(|field| field == key)
@@ -625,14 +922,19 @@ async fn refresh(pool: &db::Db, gate: &Mutex<()>) -> Result<bool> {
         } else if key == "still"
             && current.is_empty()
             && days >= 0
-            && !j.episode.is_empty()
-            && matches!(j.kind.as_str(), "series" | "anime")
+            && (!j.episode.is_empty()
+                || j.kind == "movie"
+                    && j.provider != "local"
+                    && string(&j.fields["gallery"]).is_empty())
             && let Some(url) = thumbnail::episode_frame(&j).await
         {
             j.fields[key] = json!(url);
         }
     }
-    let n = if fresh() {
+    if !private {
+        super::artwork::persist(&j.fields).await;
+    }
+    let n = if fresh(&j) {
         sql_query("WITH saved AS (UPDATE mymedia.catalog SET provider=$9,external_id=$4,fields=$5::jsonb,thumbnail=$7,
         note=CASE WHEN $8>=0 OR w.retries=0 THEN $6 WHEN refresh_failures>=w.retries THEN $6||'，次日自动重试'
                   ELSE $6||'，稍后重试' END,
@@ -653,6 +955,9 @@ async fn refresh(pool: &db::Db, gate: &Mutex<()>) -> Result<bool> {
         stale(pool, &j).await?;
         0
     };
+    if n > 0 {
+        crate::storage::changed();
+    }
     if n == 0
         && thumbnail != j.thumbnail
         && let Some(name) = thumbnail.strip_prefix("/images/catalog/")

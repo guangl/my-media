@@ -45,6 +45,8 @@ pub const FIELDS: &[&str] = &[
     "voices",
     "characters",
     "seasonTitle",
+    "seasonPoster",
+    "landscape",
     "episodeAirDate",
     "episodeTitle",
     "episodeSummary",

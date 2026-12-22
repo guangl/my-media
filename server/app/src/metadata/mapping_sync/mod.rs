@@ -8,6 +8,7 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{sync::Arc, time::Duration};
 
+pub(crate) mod archive;
 mod ratings;
 #[cfg(test)]
 mod tests;

@@ -115,19 +115,30 @@ async fn collects_only_verified_missing_fields_and_rejects_duplicate_numbers() {
         ]}))}));
     let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
     assert_eq!(
-        src.resolve("12", "Show", "", false)
+        src.resolve("12", "Show", "", false, &mut Vec::new())
             .await
             .unwrap()
             .as_deref(),
         Some("12")
     );
     assert_eq!(
-        src.resolve("", "Show", "", false).await.unwrap().as_deref(),
+        src.resolve("", "Show", "", false, &mut Vec::new())
+            .await
+            .unwrap()
+            .as_deref(),
         Some("42")
     );
-    assert_eq!(src.resolve("", "Show", "", true).await.unwrap(), None);
     assert_eq!(
-        src.resolve("", "Anime", "", true).await.unwrap().as_deref(),
+        src.resolve("", "Show", "", true, &mut Vec::new())
+            .await
+            .unwrap(),
+        None
+    );
+    assert_eq!(
+        src.resolve("", "Anime", "", true, &mut Vec::new())
+            .await
+            .unwrap()
+            .as_deref(),
         Some("43")
     );
     let mut fields = json!({"title":"主来源","episodeAirDate":"2026-01-01"});
@@ -148,7 +159,12 @@ async fn collects_only_verified_missing_fields_and_rejects_duplicate_numbers() {
     assert_eq!(english["bangumiScore"], 8);
     assert!(english.get("summary").is_none());
     src.name = "wikidata".into();
-    assert!(src.resolve("", "Show", "", false).await.unwrap().is_none());
+    assert!(
+        src.resolve("", "Show", "", false, &mut Vec::new())
+            .await
+            .unwrap()
+            .is_none()
+    );
     assert!(src.supplement("42", "2", "3", &mut english).await.is_err());
     server.abort();
 }

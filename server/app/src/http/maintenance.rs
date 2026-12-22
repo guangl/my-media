@@ -51,7 +51,7 @@ pub(super) async fn write(State(s): State<Arc<System>>, Json(input): Json<Value>
  AND NOT l.retired AND l.kind IN ('anime','series') AND c.refresh_hold IS NULL AND c.claim IS NULL AND c.missing_since IS NULL
  AND c.fields->>'_automatic'='true' AND cardinality(c.locked)=0 AND coalesce(c.fields->>'groupId','')=''
  AND (j->>'action'='refresh' OR EXISTS(SELECT FROM mymedia.anime_episode e WHERE e.bangumi_episode=(j->>'bid')::integer
- AND jsonb_array_length(targets)=1 AND targets->0->>'type'='tv' AND targets->0->>'id'=substring(c.path from '(?i)\\[tmdbid=([0-9]+)\\]'))) FOR UPDATE OF c),
+ AND jsonb_array_length(targets)=1 AND targets->0->>'type'='tv' AND targets->0->>'id'=coalesce(CASE WHEN c.provider='tmdb' THEN nullif(c.external_id,'') END,substring(c.path from '(?i)\\[tmdbid=([0-9]+)\\]'),c.fields->>'_tmdbHint'))) FOR UPDATE OF c),
  mapped AS (INSERT INTO mymedia.anime_identification(item_id,fingerprint,bangumi_episode,air)
  SELECT id,fingerprint,(j->>'bid')::int,coalesce(nullif(j->>'air','')::date,(
    SELECT (ep->>'air')::date FROM mymedia.anime_episode e

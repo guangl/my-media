@@ -93,7 +93,7 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
             symlink.symlink_to(other)
             lib = api(
                 "CreateLibrary",
-                dict(name=action, roots=[str(folder)], kind="series", language="zh-CN"),
+                dict(name=action, roots=[str(folder)], kind="series", provider="local", language="zh-CN"),
             )["id"]
             wait_for(
                 api, "completed", api("ManageTask", dict(action="scan", id=lib))["id"]
@@ -334,7 +334,7 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
         variant.write_bytes(b"a" * 4096 + b"b" + b"a" * 4095)
         group = api(
             "CreateLibrary",
-            dict(name="查重", roots=[str(folder)], kind="series", language="zh-CN"),
+            dict(name="查重", roots=[str(folder)], kind="series", provider="local", language="zh-CN"),
         )["id"]
 
         # Only scan completed fixtures. A watcher can otherwise start a scan
@@ -813,7 +813,7 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
         originals = {path: path.read_bytes() for path in folder.iterdir()}
         group = api(
             "CreateLibrary",
-            dict(name="轨道", roots=[str(folder)], kind="series", language="zh-CN"),
+            dict(name="轨道", roots=[str(folder)], kind="series", provider="local", language="zh-CN"),
         )["id"]
         rescan()
         endpoint = api.base + "/manage/duplicates/" + group

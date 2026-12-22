@@ -15,7 +15,7 @@ if os.name == "posix":
 COVERAGE = Path(__file__).resolve().parents[1] / "coverage"
 GROUPS = {
     "paging": ("catalog_paging",),
-    "catalog": ("m2", "overview_browser"),
+    "catalog": ("m2", "deepseek", "overview_browser"),
     "media": ("file_actions", "segments"),
     "library": ("m3", "local_media", "versions", "movie_sets", "discs", "optical", "catalog_works"),
     "storage": ("outbox", "m1", "maintenance", "harvest", "search", "search_quality"),

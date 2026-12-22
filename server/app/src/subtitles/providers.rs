@@ -97,19 +97,22 @@ struct Batch {
     translations: Vec<String>,
 }
 
-// collect-metadata/tools/metadata_translation_bridge.py accepts 1–24 lines
-// and a request smaller than 100 KB. Never submit the audio or video itself.
+// Only submit cue text. Timing and media stay local.
 pub(super) async fn translate(cues: &mut [Cue]) -> Work<()> {
     let unset = "请配置翻译服务地址和令牌";
     let base = setting("MYMEDIA_TRANSLATION_URL").ok_or(unset)?;
     let token = setting("MYMEDIA_TRANSLATION_TOKEN").ok_or(unset)?;
     let client = client()?;
-    for batch in cues.chunks_mut(12) {
+    let mut previous: Vec<(String, String)> = Vec::new();
+    for start in (0..cues.len()).step_by(12) {
+        let (_, remaining) = cues.split_at_mut(start);
+        let (batch, following) = remaining.split_at_mut(remaining.len().min(12));
+        let next: Vec<_> = following.iter().take(2).map(|c| c.text.as_str()).collect();
         let texts: Vec<_> = batch.iter().map(|c| c.text.as_str()).collect();
         let response = client
             .post(format!("{}/translate", base.trim_end_matches('/')))
             .bearer_auth(&token)
-            .json(&json!({"target_language":"zh","texts":texts}))
+            .json(&json!({"target_language":"zh","texts":texts,"subtitle":true,"context":{"previous":previous,"next":next}}))
             .send()
             .await
             .map_err(|_| "翻译服务不可用")?;
@@ -118,6 +121,12 @@ pub(super) async fn translate(cues: &mut [Cue]) -> Work<()> {
         if result.translations.len() != batch.len() {
             return Err(bad);
         }
+        previous = batch
+            .iter()
+            .zip(&result.translations)
+            .skip(batch.len().saturating_sub(3))
+            .map(|(cue, text)| (cue.text.clone(), text.clone()))
+            .collect();
         for (cue, text) in batch.iter_mut().zip(result.translations) {
             if text.trim().is_empty()
                 || text.len() > 4000

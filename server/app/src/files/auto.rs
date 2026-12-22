@@ -2,10 +2,13 @@ use super::{Confirm, Intent, execute, preview};
 use crate::{System, db, viewing::Data};
 use diesel::{
     OptionalExtension, sql_query,
-    sql_types::{Bool, Text},
+    sql_types::{BigInt, Bool, Text},
 };
 use diesel_async::RunQueryDsl;
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 pub(crate) fn auto_import() -> bool {
     std::env::var("MYMEDIA_AUTO_IMPORT").as_deref() == Ok("1")
@@ -62,13 +65,90 @@ async fn tick(pool: &db::Db) -> db::Result<()> {
     Ok(())
 }
 
+pub(crate) fn organize_new() -> bool {
+    std::env::var("MYMEDIA_AUTO_ORGANIZE").as_deref() != Ok("0")
+}
+
+// Only newly inserted rows can enter this stage. A move retains the catalog ID,
+// so neither its watch notification nor undo creates another intake job.
+async fn intake(pool: &db::Db) -> db::Result<bool> {
+    let row = sql_query(
+        "SELECT json_build_array(c.library_id,c.id,c.revision,
+      json_build_object('action','move','scope','intake','root',array_position(l.roots,c.root)-1,
+      'items',json_build_array(json_build_object('id',c.id,'revision',c.revision))))::text data
+      FROM mymedia.catalog c JOIN mymedia.library l ON c.library_id=l.id
+      WHERE c.refresh_at<=now() AND c.note='等待入库整理' AND c.claim IS NULL
+      AND NOT c.removed AND NOT c.held AND NOT l.retired AND c.missing_since IS NULL
+      AND c.root=ANY(l.roots) AND NOT c.root=ANY(l.unavailable)
+      AND NOT EXISTS(SELECT FROM mymedia.scan WHERE library_id=l.id AND status='running')
+      AND NOT EXISTS(SELECT FROM mymedia.file_plan WHERE status='running')
+      AND (NOT $1 OR (mymedia.in_window('file') AND mymedia.work_ready('file')))
+      ORDER BY c.refresh_at,c.id LIMIT 1",
+    )
+    .bind::<Bool, _>(organize_new())
+    .get_result::<Data>(&mut db::connection(pool).await?)
+    .await
+    .optional()
+    .map_err(db::offline)?;
+    let Some(row) = row else { return Ok(false) };
+    let (lib, id, rev, intent): (String, String, i64, Intent) =
+        serde_json::from_str(&row.data).map_err(db::offline)?;
+    let mut reason = String::new();
+    if organize_new() {
+        match preview(pool, &lib, intent).await {
+            Ok(plan) => {
+                let token = plan["token"].as_str().ok_or_else(super::stale)?.to_owned();
+                if let Err(e) = execute(
+                    pool,
+                    lib,
+                    Confirm {
+                        token,
+                        confirm: "确认执行".into(),
+                    },
+                )
+                .await
+                {
+                    reason = e.message.unwrap_or_default();
+                }
+            }
+            Err(e) => reason = e.message.unwrap_or_default(),
+        }
+    }
+    // On a read-only mount, a collision or torrent protection, scrape in place.
+    // A partial move is never replayed. The journal and rescan reconcile it.
+    if !reason.is_empty() && reason != "没有需要变更的文件" {
+        tracing::warn!(item=%id, %reason, "新文件未自动整理，保留原路径采集");
+    }
+    sql_query("UPDATE mymedia.catalog SET note='',revision=revision+1
+        WHERE id=$1::uuid AND note='等待入库整理' AND NOT removed AND revision>=$2
+        AND NOT EXISTS(SELECT FROM mymedia.file_plan WHERE library_id=catalog.library_id AND status='running')")
+        .bind::<Text,_>(id).bind::<BigInt,_>(rev)
+        .execute(&mut db::connection(pool).await?).await.map_err(db::offline)?;
+    Ok(true)
+}
+
 pub(crate) async fn monitor(system: Arc<System>) {
+    let mut next = Instant::now() + Duration::from_secs(30);
     loop {
-        tokio::time::sleep(Duration::from_secs(30)).await;
-        if let Ok(pool) = system.ready().await
-            && tick(pool).await.is_err()
-        {
-            tracing::warn!("automatic organization unavailable");
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        let Ok(pool) = system.ready().await else {
+            continue;
+        };
+        for _ in 0..32 {
+            match intake(pool).await {
+                Ok(true) => (),
+                Ok(false) => break,
+                Err(_) => {
+                    tracing::warn!("新文件整理暂不可用");
+                    break;
+                }
+            }
+        }
+        if Instant::now() >= next {
+            next = Instant::now() + Duration::from_secs(30);
+            if tick(pool).await.is_err() {
+                tracing::warn!("automatic organization unavailable");
+            }
         }
     }
 }

@@ -81,6 +81,8 @@ Rust 服务从 [main.rs](server/app/src/main.rs) 启动。每个业务模块以�
 | 文件遍历、命名识别、探测和监听 | [scanner](server/app/src/scanner) 下的 `files.rs`、`identify/`、`probe.rs`、`monitor.rs`、[挂载保护测试](server/app/src/scanner/tests.rs)和[扫描、任务恢复与慢订阅验收](tests/scan_load.py) |
 | 资料来源、候选查询与后台刷新 | [metadata](server/app/src/metadata) 下的 `provider.rs`、`source.rs`、`refresh/` |
 | 内置元数据采集 | [候选匹配、语言回退与分集核验](server/app/src/metadata/source/collector)、[来源请求](server/app/src/metadata/source.rs)、[同批分集共享请求](server/app/src/metadata/source/shared)、[刷新与字段锁](server/app/src/metadata/refresh)、[番剧分集映射](server/app/src/metadata/refresh/mapping.rs)、[自动同步](server/app/src/metadata/mapping_sync)、[映射表](server/migrations/0010_anime_mapping.sql)、[入库回归](tests/m2.py) |
+| 作品身份与番剧自动识别 | [作品名索引与季度目录](server/migrations/0020_work_memory.sql)、[Bangumi 归档同步](server/app/src/metadata/mapping_sync/archive.rs)、[篇章核对](server/app/src/metadata/refresh/chapters.sql)、[图片展示](web/src/features/catalog/artwork.ts) |
+| DeepSeek 自动匹配与翻译 | [自动采集补充](server/app/src/metadata/harvest/automatic.rs)、[匹配提示词](server/app/src/metadata/harvest/ai.rs)、[独立翻译服务及提示词](server/app/src/deepseek/mod.rs)、[启用方法](docs/服务端管理.md#deepseek-自动匹配和翻译)、[隔离联测](tests/deepseek.py) |
 | 采集批次与历史 | [采集、翻译、纠错和导出](server/app/src/metadata/harvest)、[管理接口](server/app/src/http/harvest.rs)、[采集组件](web/src/features/harvest)、[独立测试页（仅覆盖率构建）](web/component-test.html)、[数据库升级](server/migrations/0006_harvest.sql)、[使用说明](docs/服务端管理.md#采集批次与历史)、[联调测试](tests/harvest.py) |
 | 服务维护 | [字幕告警](server/migrations/0018_subtitle_notice.sql)、[管理接口](server/app/src/http/maintenance.rs)、[映射与评分](server/app/src/metadata/mapping_sync)、[通知](server/app/src/notifications)、[自动整理](server/app/src/files/auto.rs)、[字幕归档](server/app/src/scanner/imports.rs)、[数据库升级](server/migrations/0011_maintenance.sql)、[分集原文与复查](server/migrations/0012_original_episodes.sql)、[播放缓存策略](server/migrations/0013_playback_cache.sql)、[联测](tests/maintenance.py) |
 | 作品海报 | [服务端图片缓存](server/app/src/metadata/artwork)、[原图与派生图](server/app/src/poster.rs)、[分辨率选择](server/app/src/metadata/refresh/thumbnail.rs)、[封套测试](server/app/src/metadata/harvest/tests.rs) |
@@ -217,8 +219,8 @@ MYMEDIA_MEDIA_ROOT="$(cd deploy/media && pwd -P)" cargo run --locked --manifest-
   - 沿用旧目录模板的电影库中，`.private-video` 根目录内，已采集的散放番号影片入库满两分钟后，按原文件名创建子目录并移动。已有跨目录整理规则优先。使用原文件操作检查、日志和撤销机制。
   - 视频库扫描将匹配唯一、已稳定的外挂字幕原件校验归档至 `data/shared/subtitles/original/<文件 ID>/`。简体和可转换的 UTF-8 中文文本、明确标记为简体的 SUP 进入 `data/shared/subtitles/active/<文件 ID>/`，其他已辨认的外语字幕只保留归档。语言或归属不明、冲突和下载中的文件保留原位。系统生成的中文字幕也转为简体。不会改写视频内封轨道。
   - 后台在没有播放时逐步补齐旧影片的轨道缓存，新影片扫描时写入。文件版本变化后重新探测。
-- 新视频库默认平铺。旧库可在「设置 → 文件命名」选择「平铺到库根目录」。保存模板后使用文件操作预览、确认或撤销移动。资料目录独立于自动整理开关，按库和作品生成清单。迁移时同时备份 PostgreSQL、媒体和数据卷。
-- 大约每 30 秒检查媒体库目录读写权限。离线期间保留记录，检测到全部目录恢复后自动补扫，已暂停和取消的任务不会被自动恢复。空挂载点如果仍可读，单凭目录检查无法判定掉盘。默认扫描只读。命名模板在管理页主动预览整理时使用。详见[文件与媒体库管理](docs/服务端管理.md)。
+- 所有视频库默认整理监控、补扫和计划扫描发现的新文件。电影平铺为 `片名 (年份).扩展名`，剧集按 `剧名/Season 02/原文件名` 存放。能识别年份时剧名后附年份，目录不添加 TMDB 标记。首次建库和手动扫描不批量移动已有文件。设置 `MYMEDIA_AUTO_ORGANIZE=0` 可关闭入库整理。手动操作可在「设置 → 文件命名」选择「平铺到库根目录」。保存模板后使用文件操作预览、确认或撤销移动。资料目录独立于自动整理开关，按库和作品生成清单。迁移时同时备份 PostgreSQL、媒体和数据卷。
+- 大约每 30 秒检查媒体库目录读写权限。离线期间保留记录，检测到全部目录恢复后自动补扫，已暂停和取消的任务不会被自动恢复。空挂载点如果仍可读，单凭目录检查无法判定掉盘。自动整理完成后开始刮削，按每个库的语言补全并翻译元数据。启用方法见 [DeepSeek 服务配置](docs/服务端管理.md#deepseek-自动匹配和翻译)。详见[文件与媒体库管理](docs/服务端管理.md)。
 
 ## 运行配置
 

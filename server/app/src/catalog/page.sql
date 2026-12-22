@@ -62,8 +62,8 @@ WITH items AS NOT MATERIALIZED (
             WHEN 'provider' THEN c.provider=f.value
             WHEN 'technical' THEN strpos(lower(c.technical),lower(f.value))>0
             WHEN 'status' THEN CASE f.value
-              WHEN 'ended' THEN lower(c.fields->>'status') IN ('ended','已完结','完结','finished')
-              ELSE lower(c.fields->>'status') IN ('returning series','running','in production','连载中','播出中') END
+              WHEN 'ended' THEN lower(coalesce(c.fields->'_machineSource'->>'status',c.fields->>'status')) IN ('ended','已完结','完结','finished')
+              ELSE lower(coalesce(c.fields->'_machineSource'->>'status',c.fields->>'status')) IN ('returning series','running','in production','连载中','播出中') END
             WHEN 'ratingSource' THEN CASE WHEN ratings.selected_score ~ '^[0-9]{1,2}([.][0-9]{1,16})?$'
               THEN ratings.selected_score::float8 BETWEEN 0 AND 10 END
             WHEN 'minRating' THEN CASE WHEN ratings.selected_score ~ '^[0-9]{1,2}([.][0-9]{1,16})?$'

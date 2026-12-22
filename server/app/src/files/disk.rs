@@ -3,6 +3,7 @@ use crate::{
     db::{Result, invalid},
     library, playback, scanner, shelf,
 };
+use regex::Regex;
 use rustix::fs::{
     AtFlags, Mode, OFlags, RenameFlags, linkat, mkdirat, openat, renameat_with, unlinkat,
 };
@@ -13,6 +14,7 @@ use std::{
     fs,
     os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
+    sync::LazyLock,
 };
 
 fn failed<T>(_: T) -> connectrpc::ConnectError {
@@ -84,9 +86,13 @@ fn expand<'a>(mut part: &str, value: impl Fn(&str) -> &'a str) -> Result<String>
     Ok(out)
 }
 
-pub(super) fn destination(item: &Item, dir: &Path) -> Result<PathBuf> {
+pub(super) fn destination(item: &Item, dir: &Path, intake: bool) -> Result<PathBuf> {
     validate_template(&item.naming)?;
     let flat = item.naming.starts_with("{flat}");
+    if flat && intake && item.preserve_stem {
+        let stem = crate::metadata::harvest::private_intake_stem(&item.path).ok_or_else(changed)?;
+        return Ok(dir.join(component(&stem)?));
+    }
     if flat && item.root.ends_with(".private-video") {
         return Ok(dir.join(component(
             item.path
@@ -194,10 +200,12 @@ pub(super) fn destination(item: &Item, dir: &Path) -> Result<PathBuf> {
         if !year.is_empty() && !name.contains("{year}") && !stem.ends_with(&format!("({year})")) {
             stem.push_str(&format!(" ({year})"));
         }
-        if let Some(id) = crate::metadata::tmdb_hint(
-            item.path.to_str().ok_or_else(changed)?,
-            item.root.to_str().ok_or_else(changed)?,
-        ) && !stem.to_ascii_lowercase().contains("[tmdbid=")
+        if !intake
+            && let Some(id) = crate::metadata::tmdb_hint(
+                item.path.to_str().ok_or_else(changed)?,
+                item.root.to_str().ok_or_else(changed)?,
+            )
+            && !stem.to_ascii_lowercase().contains("[tmdbid=")
         {
             stem.push_str(&format!(" [tmdbid={id}]"));
         }
@@ -333,7 +341,20 @@ fn related(item: &Item, include_audio: bool, cache: &mut Sidecars) -> Result<Vec
                 | "-poster.png"
                 | "-fanart.jpg"
                 | "-thumb.jpg"
-        );
+        ) || (include_audio
+            && matches!(
+                suffix.as_str(),
+                "-thumb.png"
+                    | ".thumb.jpg"
+                    | ".thumb.png"
+                    | ".poster.jpg"
+                    | ".poster.png"
+                    | ".fanart.jpg"
+                    | ".backdrop.jpg"
+                    | "-backdrop.jpg"
+                    | ".logo.png"
+                    | "-logo.png"
+            ));
         let subtitle = suffix.starts_with('.')
             && (scanner::captions::supported(p) || scanner::captions::bitmap(p))
             && suffix.rsplit_once('.').is_some_and(|(tags, _)| {
@@ -428,7 +449,64 @@ pub(super) fn destination_dir(dest: &Path) -> Result<(PathBuf, u64, u64)> {
     Err(changed())
 }
 
+// Only reuse a unique real directory. Never descend into a symlink during discovery.
+fn existing_dir(parent: &Path, default: &str, matches: impl Fn(&str) -> bool) -> Result<PathBuf> {
+    let mut found = None;
+    if parent.symlink_metadata().is_ok_and(|m| m.is_dir()) {
+        for entry in fs::read_dir(parent).map_err(failed)? {
+            let entry = entry.map_err(failed)?;
+            let name = entry.file_name();
+            let Some(name) = name.to_str() else { continue };
+            if !matches(name) {
+                continue;
+            }
+            if !entry.file_type().map_err(failed)?.is_dir() || found.is_some() {
+                return Err(invalid("目录匹配不唯一或目标不可用，请手动整理"));
+            }
+            found = Some(parent.join(component(name)?));
+        }
+    }
+    Ok(found.unwrap_or(parent.join(component(default)?)))
+}
+
+fn season_directory(item: &Item, root: &Path, title: &str, season: u32) -> Result<PathBuf> {
+    static YEAR: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(.+?)\s*\((\d{4})\)$").unwrap());
+    static SEASON: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?i)^(?:season\s*|s|第)(\d{1,3})季?$").unwrap());
+    let show = existing_dir(root, title, |s| {
+        s.eq_ignore_ascii_case(title)
+            || (item.year.is_empty()
+                && YEAR
+                    .captures(s)
+                    .is_some_and(|c| c[1].eq_ignore_ascii_case(title)))
+    })?;
+    existing_dir(&show, &format!("Season {season:02}"), |s| {
+        (season == 0 && (s.eq_ignore_ascii_case("specials") || s == "特别篇"))
+            || SEASON
+                .captures(s)
+                .is_some_and(|c| c[1].parse() == Ok(season))
+    })
+}
+
+pub(super) fn intake(mut items: Vec<Item>, root: usize) -> Result<Vec<File>> {
+    let [item] = items.as_mut_slice() else {
+        return Err(changed());
+    };
+    // Keep the original release name inside a series folder, including group and edition.
+    item.naming = if item.episode.is_empty() {
+        "{flat}{title}{clean}"
+    } else {
+        "{title}"
+    }
+    .into();
+    build_plan(items, Action::Move, root, true)
+}
+
 pub(super) fn plan(items: Vec<Item>, action: Action, root: usize) -> Result<Vec<File>> {
+    build_plan(items, action, root, false)
+}
+
+fn build_plan(items: Vec<Item>, action: Action, root: usize, intake: bool) -> Result<Vec<File>> {
     let mut out = vec![];
     let mut used = HashSet::new();
     let mut names = HashSet::new();
@@ -449,7 +527,23 @@ pub(super) fn plan(items: Vec<Item>, action: Action, root: usize) -> Result<Vec<
                 .get(root)
                 .and_then(|s| library::check_root(s))
                 .ok_or_else(changed)?;
-            let mut base = destination(&item, &dir)?;
+            let mut base = if intake && !item.episode.is_empty() {
+                let season = item.season.parse::<u32>().map_err(failed)?;
+                let series = if item.year.is_empty() {
+                    item.title.clone()
+                } else {
+                    format!("{} ({})", item.title, item.year)
+                };
+                let series = component(&series)?;
+                let stem = item
+                    .path
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .ok_or_else(changed)?;
+                season_directory(&item, &dir, series, season)?.join(component(stem)?)
+            } else {
+                destination(&item, &dir, intake)?
+            };
             if item.naming.starts_with("{flat}") {
                 let ext = item
                     .path
@@ -478,7 +572,7 @@ pub(super) fn plan(items: Vec<Item>, action: Action, root: usize) -> Result<Vec<
         let stem = item.path.file_stem().ok_or_else(changed)?.len();
         for path in related(
             &item,
-            action != Action::Delete && item.naming.starts_with("{flat}"),
+            intake || (action != Action::Delete && item.naming.starts_with("{flat}")),
             &mut cache,
         )? {
             if !used.insert(path.clone()) {

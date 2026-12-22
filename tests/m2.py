@@ -1,6 +1,8 @@
 """Exercise ingest using genuine media, isolated PostgreSQL and a local provider."""
 
 import hashlib
+import io
+import zipfile
 import json
 import os
 import shutil
@@ -47,6 +49,21 @@ def snapshot_assets(broken=False):
     return assets
 
 
+def anime_zip():
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as archive:
+        def write(name, rows):
+            archive.writestr(name+".jsonlines", "".join(json.dumps(row)+"\n" for row in rows))
+        write("subject", [dict(id=n, type=2, platform=1, name="Show "+str(n), date="2026-04-01",
+                               infobox="|话数=2") for n in (42,43,44)])
+        write("episode", [dict(id=n*10+i, subject_id=n, type=0, sort=i, airdate=f"2026-04-{(n-42)*2+i:02}")
+                          for n in (42,43,44) for i in (1,2)])
+        write("subject-relations", [dict(subject_id=42,related_subject_id=43,relation_type=3),
+                                    dict(subject_id=44,related_subject_id=43,relation_type=2)])
+    return buf.getvalue()
+
+
+archive = anime_zip()
 assets = snapshot_assets()
 
 
@@ -74,6 +91,13 @@ class Provider(BaseHTTPRequestHandler):
         query = parse_qs(path.query)
         lang = query.get("language", [""])[0]
         calls.append(self.path)
+        if path.path.startswith("/archive/"):
+            payload = json.dumps(dict(name="dump-2026-04-01.zip",digest="sha256:"+hashlib.sha256(archive).hexdigest(),
+                                      size=len(archive))).encode() if path.path.endswith("latest.json") else archive
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(payload)
+            return
         if path.path.startswith(("/latest/download/", "/download/data-")):
             payload = json.dumps(assets[path.path.split("/")[-1]]).encode()
             self.send_response(200)
@@ -377,7 +401,7 @@ with (
         assert probes(api) == 1
         endpoint = api.base + "/manage/episodes/" + lib
         summary = json.load(urlopen(api.base + "/manage/summary"))
-        assert summary["runtime"]["schema"] == 19 and summary["upgrades"][0]["target"] == 19
+        assert summary["runtime"]["schema"] == 20 and summary["upgrades"][0]["target"] == 20
         assert summary["libraries"][0]["episodes"] == 1 and summary["libraries"][0]["bytes"] > 0
 
         def report():
@@ -992,6 +1016,24 @@ with (
     with server(root, 1, **sync_env) as api:
         until(lambda: len(offline_roots()) == 2)
         assert until(lambda: db.execute("SELECT revision FROM mymedia.anime_mapping_release").fetchone()) == ("a"*40,)
+        until(lambda: db.execute("SELECT revision FROM mymedia.anime_archive").fetchone())
+        assert db.execute("""SELECT subject,sequels,listed FROM mymedia.anime_quarters
+            WHERE quarter_start='2026-04-01' ORDER BY subject""").fetchall() == [(42,[43],2),(43,[44],2),(44,[],2)]
+        # One local season, two consecutive Bangumi chapters. A conflicting air date vetoes the link.
+        with db.transaction(force_rollback=True):
+            db.execute("""INSERT INTO mymedia.catalog(library_id,root,path,fingerprint,series,season,episode,
+                year,technical,problem,provider,external_id,fields)
+                VALUES(%s,%s,%s,'test','Previous','1','2','','','','tmdb','4500','{"bangumiId":"42"}')""",
+                       (automatic,str(auto_dir),str(auto_dir / "previous.mp4")))
+            entries = [dict(season=2,episode=i,air=f"2026-04-{i+2:02}") for i in range(1,5)]
+            db.execute("INSERT INTO mymedia.guide(provider,external_id,language,mapping,entries) VALUES('tmdb','4500','zh-CN','',%s)",(json.dumps(entries),))
+            sql = (Path(__file__).resolve().parents[1]/"server/app/src/metadata/refresh/chapters.sql").read_text()
+            db.execute("PREPARE chapters(integer,integer,integer,text,text) AS "+sql)
+            check = f"EXECUTE chapters(4500,2,3,'zh-CN','{automatic}')"
+            assert json.loads(db.execute(check).fetchone()[0]) == [44,441]
+            entries[0]["air"]="2026-02-01"
+            db.execute("UPDATE mymedia.guide SET entries=%s WHERE external_id='4500'",(json.dumps(entries),))
+            assert db.execute(check).fetchone() is None
         tagged = auto_dir / "Mapped [tmdbid=10]"
         tagged.mkdir()
         (tagged / "Mapped.S02E14.nfo").write_text('<episodedetails><uniqueid type="tvdb">31415</uniqueid></episodedetails>')

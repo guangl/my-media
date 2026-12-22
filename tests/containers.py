@@ -75,7 +75,7 @@ with postgres, redis:
             MYMEDIA_TEST_REDIS=cache,
             PYTHONDONTWRITEBYTECODE="1",
         )
-        if name in ("file_actions", "segments", "subtitles", "versions", "movie_sets", "m2", "harvest", "m3", "local_media", "catalog_paging", "search") and args.browser:
+        if name in ("file_actions", "segments", "subtitles", "versions", "movie_sets", "m2", "deepseek", "harvest", "m3", "local_media", "catalog_paging", "search") and args.browser:
             env["MYMEDIA_TEST_BROWSER"] = "1"
         if name == "overview_browser":
             env["MYMEDIA_LOG_CYCLES"] = "3"

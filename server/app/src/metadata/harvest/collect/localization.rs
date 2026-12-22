@@ -13,11 +13,11 @@ pub(super) mod records;
 pub(crate) const DEFAULT: &str = "zh-CN";
 const MAX_LANGUAGES: usize = 8;
 
-pub(super) struct LanguageSettings {
+pub(in crate::metadata::harvest) struct LanguageSettings {
     translator: Option<Translator>,
 }
 impl LanguageSettings {
-    pub(super) fn new() -> Self {
+    pub(in crate::metadata::harvest) fn new() -> Self {
         Self {
             translator: Translator::from_environment(),
         }
@@ -195,12 +195,28 @@ struct TranslationResult {
 
 impl Translator {
     fn from_environment() -> Option<Self> {
-        let endpoint =
-            Url::parse(env::var("MYMEDIA_METADATA_TRANSLATION_URL").ok()?.trim()).ok()?;
-        let token = env::var("MYMEDIA_METADATA_TRANSLATION_TOKEN")
-            .ok()?
-            .trim()
-            .to_owned();
+        let setting = |name| {
+            env::var(name)
+                .ok()
+                .map(|s| s.trim().to_owned())
+                .filter(|s| !s.is_empty())
+        };
+        // Never send a shared token to a separately configured endpoint.
+        let (url, token) = match (
+            setting("MYMEDIA_METADATA_TRANSLATION_URL"),
+            setting("MYMEDIA_METADATA_TRANSLATION_TOKEN"),
+        ) {
+            (Some(url), Some(token)) => (url, token),
+            (None, None) => (
+                format!(
+                    "{}/translate",
+                    setting("MYMEDIA_TRANSLATION_URL")?.trim_end_matches('/')
+                ),
+                setting("MYMEDIA_TRANSLATION_TOKEN")?,
+            ),
+            _ => return None,
+        };
+        let endpoint = Url::parse(&url).ok()?;
         (matches!(endpoint.scheme(), "http" | "https")
             && endpoint.host().is_some()
             && endpoint.username().is_empty()
@@ -276,7 +292,7 @@ impl Translator {
     ) -> Result<TranslationResult, Value> {
         let response = client.post(self.endpoint.clone()).bearer_auth(&self.token)
             .timeout(Duration::from_secs(18))
-            .json(&json!({"target_language":target,"texts":batch.iter().map(|(_, text)| text).collect::<Vec<_>>()}))
+            .json(&json!({"target_language":target,"fields":batch.iter().map(|(key,_)|key).collect::<Vec<_>>(),"texts":batch.iter().map(|(_, text)| text).collect::<Vec<_>>()}))
             .send().await.map_err(|error| json!({"reason": diagnostics::http_reason(&error)}))?;
         if !response.status().is_success() {
             return Err(json!({"status": response.status().as_u16()}));

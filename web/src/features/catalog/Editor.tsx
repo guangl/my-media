@@ -94,6 +94,8 @@ export function Editor({
     图片与来源: [
       "poster",
       "backdrop",
+      "seasonPoster",
+      "landscape",
       "logo",
       "still",
       "gallery",
@@ -104,8 +106,9 @@ export function Editor({
     ],
   };
   const visible = (k: string) =>
-    !localOnly(lib.kind) ||
-    ["title", "original", "aliases", "series", "summary", "genres", "tags", "date"].includes(k);
+    !(lib.kind === "anime" && ["bangumiId", "groupId"].includes(k)) &&
+    (!localOnly(lib.kind) ||
+      ["title", "original", "aliases", "series", "summary", "genres", "tags", "date"].includes(k));
   return (
     <>
       {!localOnly(lib.kind) && !isPrivateMovie(item) && (

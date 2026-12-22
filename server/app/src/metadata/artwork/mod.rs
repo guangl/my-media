@@ -8,6 +8,7 @@ use axum::{
 };
 use diesel::sql_query;
 use diesel_async::RunQueryDsl;
+use futures_util::{StreamExt, stream};
 use serde_json::Value;
 use std::{sync::Arc, time::Duration};
 use tokio::{fs, sync::Mutex, time::sleep};
@@ -159,9 +160,37 @@ pub(crate) async fn portraits(system: Arc<System>) {
 }
 
 async fn references(pool: &db::Db) -> db::Result<Vec<Data>> {
-    sql_query("SELECT data FROM (WITH media AS MATERIALIZED (SELECT DISTINCT fields->>'backdrop' backdrop,fields->>'logo' logo,fields->>'gallery' gallery,fields->>'poster' poster FROM mymedia.catalog WHERE NOT removed)
- SELECT replace(backdrop,'/w500/','/w1280/') data FROM media UNION SELECT logo FROM media UNION SELECT poster FROM media UNION SELECT regexp_split_to_table(gallery,chr(10)) FROM media UNION SELECT fields->>'still' FROM mymedia.catalog WHERE NOT removed UNION SELECT poster FROM mymedia.collection_source UNION SELECT backdrop FROM mymedia.collection_source UNION SELECT p->>'poster' FROM mymedia.collection_source CROSS JOIN LATERAL jsonb_array_elements(parts) p ) refs WHERE data LIKE 'https://image.tmdb.org/t/p/%' ORDER BY data")
+    sql_query("SELECT data FROM (WITH media AS MATERIALIZED (SELECT DISTINCT fields->>'seasonPoster' season_poster,fields->>'landscape' landscape,fields->>'backdrop' backdrop,fields->>'logo' logo,fields->>'gallery' gallery,fields->>'poster' poster FROM mymedia.catalog WHERE NOT removed)
+ SELECT replace(backdrop,'/w500/','/w1280/') data FROM media UNION SELECT backdrop FROM media UNION SELECT season_poster FROM media UNION SELECT landscape FROM media UNION SELECT logo FROM media UNION SELECT poster FROM media UNION SELECT regexp_split_to_table(gallery,chr(10)) FROM media UNION SELECT fields->>'still' FROM mymedia.catalog WHERE NOT removed UNION SELECT poster FROM mymedia.collection_source UNION SELECT backdrop FROM mymedia.collection_source UNION SELECT p->>'poster' FROM mymedia.collection_source CROSS JOIN LATERAL jsonb_array_elements(parts) p ) refs WHERE data LIKE 'https://image.tmdb.org/t/p/%' ORDER BY data")
         .load(&mut db::connection(pool).await?).await.map_err(db::offline)
+}
+
+// Warm the exact assets used by the portable work snapshot. The background
+// monitor still retries unavailable images without holding a metadata lease.
+pub(super) async fn persist(fields: &Value) {
+    let urls = [
+        "poster",
+        "seasonPoster",
+        "still",
+        "backdrop",
+        "landscape",
+        "logo",
+        "gallery",
+    ]
+    .into_iter()
+    .flat_map(|key| fields[key].as_str().unwrap_or_default().lines())
+    .filter_map(|url| url.strip_prefix(BASE)?.split_once('/'))
+    .filter(|(size, name)| valid(size, name))
+    .take(18)
+    .map(|(size, name)| (size.to_owned(), name.to_owned()))
+    .collect::<Vec<_>>();
+    if urls.is_empty() {
+        return;
+    }
+    let work = stream::iter(urls).for_each_concurrent(3, |(size, name)| async move {
+        let _ = cached(&size, &name, true).await;
+    });
+    let _ = tokio::time::timeout(Duration::from_secs(8), work).await;
 }
 
 pub(crate) async fn monitor(system: Arc<System>) {

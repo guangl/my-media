@@ -10,6 +10,7 @@ mod appearance;
 mod cache;
 mod catalog;
 mod db;
+mod deepseek;
 mod files;
 mod http;
 mod jobs;
@@ -58,6 +59,9 @@ async fn run(workers: &Handle) -> std::io::Result<()> {
         )
         .with(tracing_subscriber::fmt::layer())
         .init();
+    if env::args().nth(1).as_deref() == Some("--translation-server") {
+        return deepseek::serve().await;
+    }
     if env::args().nth(1).as_deref() == Some("--check-images") {
         return metrics::check_images().await;
     }
@@ -87,6 +91,7 @@ async fn run(workers: &Handle) -> std::io::Result<()> {
     }
     workers.spawn(updates::monitor());
     workers.spawn(metadata::mapping_sync::monitor(system.clone()));
+    workers.spawn(metadata::mapping_sync::archive::monitor(system.clone()));
     workers.spawn(metadata::mapping_sync::imdb(system.clone()));
     workers.spawn(playback::warm_tracks(system.clone()));
     workers.spawn(storage::monitor(system.clone()));

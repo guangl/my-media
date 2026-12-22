@@ -134,7 +134,7 @@ pub(crate) async fn change(c: &mut db::Conn, id: &str, req: Request) -> db::Resu
          sql_query("UPDATE mymedia.catalog c SET revision=revision+1,claim=NULL,refresh_at=NULL,
           removed=removed OR NOT root=ANY($2), fingerprint=CASE WHEN l.kind<>$3 THEN split_part(c.fingerprint,':',1)||':kind' ELSE fingerprint END,
           external_id=CASE WHEN l.kind<>$3 THEN '' ELSE c.external_id END,
-          fields=coalesce((SELECT jsonb_object_agg(key,value) FROM jsonb_each(c.fields) WHERE key=ANY(c.locked)),'{}')
+          fields=coalesce((SELECT jsonb_object_agg(key,value) FROM jsonb_each(c.fields) WHERE key=ANY(c.locked) OR (l.kind=$3 AND key IN ('_tmdbHint','_automatic','_releaseName','_sourceAliases','groupId'))),'{}')
           FROM mymedia.library l WHERE c.library_id=l.id AND l.id=$1::uuid AND (NOT root=ANY($2) OR l.kind<>$3 OR l.language<>$4)")
           .bind::<Text,_>(id).bind::<Array<Text>,_>(&roots).bind::<Text,_>(&kind).bind::<Text,_>(language.trim()).execute(conn).await?;
          sql_query("UPDATE mymedia.catalog SET refresh_at=now() WHERE library_id=$1::uuid AND NOT removed AND problem='' AND missing_since IS NULL")

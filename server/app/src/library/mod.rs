@@ -61,7 +61,9 @@ pub async fn create(db: &db::Db, r: CreateLibraryRequest) -> Result<String> {
     if local_only(&r.kind) && std::env::var("MYMEDIA_NON_VIDEO").as_deref() != Ok("1") {
         return Err(invalid("当前仅开放电影、电视剧、番剧和纪录片建库"));
     }
-    let source = if r.provider.is_empty() {
+    let source = if r.provider.is_empty() && !local_only(&r.kind) {
+        "auto"
+    } else if r.provider.is_empty() {
         "local"
     } else {
         &r.provider

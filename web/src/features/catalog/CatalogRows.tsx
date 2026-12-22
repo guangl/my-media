@@ -1,3 +1,4 @@
+import { localArtwork } from "./artwork";
 import { info, Poster } from "./Works";
 import { Checkbox } from "@mantine/core";
 import { tableFeatures, rowSelectionFeature, rowPaginationFeature } from "@tanstack/react-table";
@@ -24,12 +25,7 @@ export function catalogImage(item: CatalogItem, kind: string) {
   const privateMovie = isPrivateMovie(item);
   const artwork = privateMovie ? info(item, "poster") : item.episode ? info(item, "still") : "";
   const episode = !privateMovie && !!item.episode;
-  const remoteStill =
-    episode &&
-    /^https:\/\/image\.tmdb\.org\/t\/p\/(?:w\d+|original)\/[\w-]+\.(?:jpe?g|png|webp)$/i.test(
-      artwork,
-    );
-  const preferred = artwork.startsWith("/images/posters/") || remoteStill ? artwork : "";
+  const preferred = localArtwork(artwork);
   // A series poster is not an episode still. Only fall back to an extracted frame.
   const thumbnail = episode && !item.thumbnail.startsWith("/images/catalog/") ? "" : item.thumbnail;
   const fallback = (!privateMovie && thumbnail) || "/art/" + kind + ".svg";

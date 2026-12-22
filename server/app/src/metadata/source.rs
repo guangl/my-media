@@ -67,6 +67,16 @@ fn tmdb_image(value: &Value) -> String {
 }
 
 pub(super) async fn cover_bytes(url: &str) -> Option<Vec<u8>> {
+    #[cfg(debug_assertions)]
+    if let Some(path) = url.strip_prefix("https://image.tmdb.org/t/p/")
+        && let Some(port) = std::env::var("MYMEDIA_FIXTURE_PORT")
+            .ok()
+            .and_then(|s| s.parse::<u16>().ok())
+    {
+        return fetch_bytes(HTTP.get(format!("http://127.0.0.1:{port}/images/{path}")))
+            .await
+            .ok();
+    }
     fetch_bytes(HTTP.get(url)).await.ok()
 }
 
@@ -421,6 +431,35 @@ impl Source {
                     .collect::<Vec<_>>();
                 fields["classification"] = json!(ratings.join(" · "));
                 fields["_seasons"] = v["seasons"].clone();
+                if group.is_empty()
+                    && let Ok(n) = season.parse::<u32>()
+                    && let Some(row) = v["seasons"]
+                        .as_array()
+                        .and_then(|rows| rows.iter().find(|s| s["season_number"] == n))
+                {
+                    fields["seasonPoster"] = json!(tmdb_image(&row["poster_path"]));
+                    fields["seasonTitle"] = row["name"].clone();
+                }
+                let art = super::harvest::providers::media::tmdb::artwork;
+                fields["landscape"] = json!(art(&v, "backdrops", &self.lang, true, "w1280"));
+                if string(&fields["poster"]).is_empty() {
+                    let posters = v["images"]["posters"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter(|p| p["file_path"].as_str().is_some_and(|s| s.starts_with('/')));
+                    if let Some(best) = posters.max_by_key(|p| {
+                        (
+                            p["iso_639_1"] == self.lang.split('-').next().unwrap_or(""),
+                            p["width"].as_u64().unwrap_or(0),
+                        )
+                    }) {
+                        fields["poster"] =
+                            json!(tmdb_image(&best["file_path"]).replace("/w500/", "/original/"));
+                    } else if !string(&fields["seasonPoster"]).is_empty() {
+                        fields["poster"] = fields["seasonPoster"].clone();
+                    }
+                }
                 let country = names(&v["production_countries"]);
                 fields["country"] = json!(if country.is_empty() {
                     names(&v["origin_country"])
@@ -429,6 +468,16 @@ impl Source {
                 });
                 fields["language"] = v["original_language"].clone();
                 fields["backdrop"] = json!(tmdb_image(&v["backdrop_path"]));
+                if string(&fields["backdrop"]).is_empty() {
+                    fields["backdrop"] = json!(
+                        art(&v, "backdrops", &self.lang, false, "w1280").or_else(|| string(
+                            &fields["gallery"]
+                        )
+                        .lines()
+                        .next()
+                        .map(str::to_owned))
+                    );
+                }
                 fields["logo"] = json!(super::harvest::providers::media::tmdb::artwork(
                     &v, "logos", &self.lang, false, "w500"
                 ));

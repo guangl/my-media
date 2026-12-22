@@ -1,4 +1,4 @@
-use super::super::private_code;
+use super::super::{private_code, private_intake_stem};
 use std::path::Path;
 // Adapted for MyMedia from guangl/collect-metadata 4552833 (Apache-2.0).
 use super::{DirectoryName, classify_paths, preview_folder};
@@ -156,4 +156,14 @@ fn sends_only_the_private_identifier() {
         Some("XYZ-432")
     );
     assert_eq!(private_code(Path::new("/videos/Title-2025.mp4")), None);
+}
+
+#[test]
+fn flattening_preserves_the_only_source_of_a_catalog_number() {
+    let stem = private_intake_stem(Path::new("/videos/XYZ-432/part.mkv")).unwrap();
+    assert_eq!(stem, "XYZ-432 part");
+    assert_eq!(
+        private_code(Path::new(&format!("/videos/{stem}.mkv"))).as_deref(),
+        Some("XYZ-432")
+    );
 }

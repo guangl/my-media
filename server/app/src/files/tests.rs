@@ -3,7 +3,7 @@ use super::{
     bandwidth::Input,
     deep::{cpu_pause, outcome, record_ebml},
     disk::{
-        apply, check_alias, check_plan, destination, directory, extracted, plan, relocate,
+        apply, check_alias, check_plan, destination, directory, extracted, intake, plan, relocate,
         validate_template,
     },
     duplicates::{compare_tracks, hash_contents},
@@ -162,6 +162,7 @@ fn film(root: &Path, name: &str) -> Item {
     let path = root.join(name);
     let fingerprint = format!("{}:0", version(&path.metadata().unwrap()));
     Item {
+        preserve_stem: false,
         tracks: Default::default(),
         id: "first".into(),
         root: root.to_owned(),
@@ -421,6 +422,7 @@ fn preserves_ebml_evidence_when_decoding_aborts() {
 #[test]
 fn templates_respect_metadata_boundaries_and_preserve_legacy_names() {
     let mut item = Item {
+        preserve_stem: false,
         tracks: Default::default(),
         id: String::new(),
         root: "/media".into(),
@@ -437,7 +439,7 @@ fn templates_respect_metadata_boundaries_and_preserve_legacy_names() {
     };
     let dir = Path::new("/out");
     assert_eq!(
-        destination(&item, dir).unwrap(),
+        destination(&item, dir, false).unwrap(),
         dir.join("Film{year}/Season 01/[Fans] Film{year}.S01E02.1080p.HEVC")
     );
     for (template, expected) in [
@@ -449,7 +451,7 @@ fn templates_respect_metadata_boundaries_and_preserve_legacy_names() {
         ("{title}/{episode} {tags}", "Film{year}/02 1080p.HEVC"),
     ] {
         item.naming = template.into();
-        assert_eq!(destination(&item, dir).unwrap(), dir.join(expected));
+        assert_eq!(destination(&item, dir, false).unwrap(), dir.join(expected));
     }
     for bad in [
         "../{title}",
@@ -463,7 +465,7 @@ fn templates_respect_metadata_boundaries_and_preserve_legacy_names() {
     }
     item.naming = "{title}/{year}/A".into();
     item.year = "../outside".into();
-    assert!(destination(&item, dir).is_err());
+    assert!(destination(&item, dir, false).is_err());
 }
 
 #[test]
@@ -543,7 +545,7 @@ fn private_import_keeps_filename_and_groups_under_stem() {
     item.naming = "{title}/{title}{clean}".into();
     item.episode.clear();
     assert_eq!(
-        destination(&item, dir.path()).unwrap(),
+        destination(&item, dir.path(), false).unwrap(),
         dir.path().join("[A] Example.1080p/[A] Example.1080p")
     );
 }
@@ -561,7 +563,10 @@ fn flat_preserves_specials_source_versions_and_audio() {
         item.episode = "2".into();
         item.id = "12345678-0000-0000-0000-000000000001".into();
         let expected = "Lake (2025) [tmdbid=73].S00E02.1080p";
-        assert_eq!(destination(&item, root).unwrap(), root.join(expected));
+        assert_eq!(
+            destination(&item, root, false).unwrap(),
+            root.join(expected)
+        );
         fs::write(root.join(format!("{expected}.mkv")), "other").unwrap();
         let files = plan(vec![item], Action::Move, 0).unwrap();
         assert_eq!(files.len(), 2);
@@ -578,5 +583,46 @@ fn flat_preserves_specials_source_versions_and_audio() {
         ] {
             assert!(validate_template(bad).is_err());
         }
+    });
+}
+
+#[test]
+fn intake_keeps_database_hints_out_of_destinations() {
+    in_library(|root| {
+        fs::create_dir(root.join("Lake [tmdbid=73]")).unwrap();
+        let name = "Lake [tmdbid=73]/[Group] Lake.1080p.mkv";
+        fs::write(root.join(name), "video").unwrap();
+        let files = intake(vec![film(root, name)], 0).unwrap();
+        assert_eq!(
+            files[0].target.as_ref().unwrap(),
+            &root.join("Lake (2025)/Season 01/[Group] Lake.1080p.mkv")
+        );
+        let mut movie = film(root, name);
+        movie.episode.clear();
+        movie.season.clear();
+        let files = intake(vec![movie], 0).unwrap();
+        assert_eq!(
+            files[0].target.as_ref().unwrap(),
+            &root.join("Lake (2025).mkv")
+        );
+    });
+}
+
+#[test]
+fn reuse_unique_season_folder_and_reject_remakes_without_year() {
+    in_library(|root| {
+        fs::create_dir_all(root.join("Lake (2025)/Season 1")).unwrap();
+        fs::write(root.join("Lake.1x02.mkv"), "video").unwrap();
+        let mut item = film(root, "Lake.1x02.mkv");
+        item.year.clear();
+        let files = intake(vec![item], 0).unwrap();
+        assert_eq!(
+            files[0].target.as_ref().unwrap(),
+            &root.join("Lake (2025)/Season 1/Lake.1x02.mkv")
+        );
+        fs::create_dir_all(root.join("Lake (2005)")).unwrap();
+        let mut item = film(root, "Lake.1x02.mkv");
+        item.year.clear();
+        assert!(intake(vec![item], 0).is_err());
     });
 }

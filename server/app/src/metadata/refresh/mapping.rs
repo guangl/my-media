@@ -1,6 +1,6 @@
 // Only use reviewed local episode links. A provider's season order alone
 // cannot identify a local episode, particularly for split seasons and OVAs.
-use super::{Data, Job, Source, db, string, tmdb_hint};
+use super::{Data, Job, Source, db, string};
 use chrono::NaiveDate;
 use connectrpc::ConnectError;
 use diesel::{
@@ -84,7 +84,7 @@ pub(super) fn lookup(job: &Job) -> db::Result<Option<Link>> {
         return Ok(None);
     }
     let (Some(tmdb), Ok(season), Ok(episode)) = (
-        tmdb_hint(&job.path, &job.root).and_then(|id| id.parse::<u32>().ok()),
+        job.tmdb_hint().and_then(|id| id.parse::<u32>().ok()),
         job.season.parse(),
         job.episode.parse(),
     ) else {
@@ -145,9 +145,51 @@ pub(super) async fn supplement(pool: &db::Db, job: &Job, id: &str, fields: &mut 
     ) else {
         return;
     };
-    let Ok(Some([subject, bid])) = reverse(pool, show, season, episode).await else {
-        return;
+    let (subject, bid, inferred) = match reverse(pool, show, season, episode).await {
+        Ok(Some([subject, bid])) => (subject, bid, false),
+        Ok(None) if season > 0 && episode > 0 => {
+            let Ok(mut c) = db::connection(pool).await else {
+                return;
+            };
+            let rows = sql_query(include_str!("chapters.sql"))
+                .bind::<Integer, _>(show)
+                .bind::<Integer, _>(season)
+                .bind::<Integer, _>(episode)
+                .bind::<Text, _>(&job.language)
+                .bind::<Text, _>(&job.library_id)
+                .load::<Data>(&mut c)
+                .await;
+            let Ok(rows) = rows else {
+                tracing::warn!("番剧篇章查询失败");
+                return;
+            };
+            let [row] = rows.as_slice() else {
+                if rows.len() > 1 {
+                    fields["_mappingConflict"] = json!(true);
+                }
+                return;
+            };
+            let Ok([subject, bid]) = serde_json::from_str::<[u32; 2]>(&row.data) else {
+                return;
+            };
+            (subject, bid, true)
+        }
+        Ok(None) => return,
+        Err(e) => {
+            fields[if e.code == connectrpc::ErrorCode::FailedPrecondition {
+                "_mappingConflict"
+            } else {
+                "_pendingBangumi"
+            }] = json!(true);
+            return;
+        }
     };
+    if !string(&job.fields["bangumiId"]).is_empty()
+        && string(&job.fields["bangumiId"]).parse::<u32>() != Ok(subject)
+    {
+        fields["_mappingConflict"] = json!(true);
+        return;
+    }
     if let Ok(mut src) = Source::load(pool, "bangumi", &job.language, "tv".into()).await {
         super::set_batch(&mut src, job);
         let ep = match src.linked_episode(subject, bid, air, None).await {
@@ -155,12 +197,16 @@ pub(super) async fn supplement(pool: &db::Db, job: &Job, id: &str, fields: &mut 
             Err(e) => {
                 if e.code != connectrpc::ErrorCode::FailedPrecondition {
                     fields["_pendingBangumi"] = json!(true);
+                } else {
+                    fields["_mappingConflict"] = json!(true);
                 }
                 return;
             }
         };
         enrich(fields, &ep, subject, &job.language);
-        if tmdb_hint(&job.path, &job.root) == Some(id) && job.locked.is_empty() {
+        if inferred {
+            fields["_inferredChapter"] = json!(true);
+        } else if job.locked.is_empty() {
             fields["_identification"] = json!({"bid":bid,"air":air.to_string(),"target":{"type":"tv","id":show,"season":season,"episode":episode}});
         }
     }
@@ -211,6 +257,8 @@ pub(super) fn clear_previous_episode(fields: &mut Value, locks: &[String]) {
         "bangumiScore",
         "bangumiVotes",
         "seasonTitle",
+        "seasonPoster",
+        "_inferredChapter",
     ] {
         if !locks.iter().any(|lock| lock == key) {
             fields.remove(key);
@@ -409,7 +457,7 @@ pub(super) async fn discover(pool: &db::Db, job: &Job) -> db::Result<Option<Link
         return Ok(None);
     }
     let (Some(show), Ok(season), Ok(episode)) = (
-        tmdb_hint(&job.path, &job.root).and_then(|id| id.parse::<i32>().ok()),
+        job.tmdb_hint().and_then(|id| id.parse::<i32>().ok()),
         job.season.parse(),
         job.episode.parse(),
     ) else {

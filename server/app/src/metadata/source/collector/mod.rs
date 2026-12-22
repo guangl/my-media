@@ -213,6 +213,7 @@ impl Source {
         title: &str,
         year: &str,
         anime: bool,
+        unresolved: &mut Vec<Candidate>,
     ) -> Result<Option<String>> {
         if !existing.is_empty() {
             return Ok(Some(existing.to_owned()));
@@ -221,7 +222,11 @@ impl Source {
             return Ok(None);
         }
         let hits = self.candidates(title, year, anime).await?;
-        Ok(unique_match(&hits, title, year))
+        let matched = unique_match(&hits, title, year);
+        if matched.is_none() {
+            unresolved.extend(hits);
+        }
+        Ok(matched)
     }
 
     // Season-relative numbers may restart on a later page. Never infer a

@@ -239,6 +239,7 @@ async fn flush(
                 .bind::<Text, _>(root)
                 .bind::<Text, _>(&batch)
                 .bind::<BigInt, _>(rules_version)
+                .bind::<Bool, _>(crate::files::auto::organize_new())
                 .execute(conn)
                 .await?;
             if n != rows.len() {

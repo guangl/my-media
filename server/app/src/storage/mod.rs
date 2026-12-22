@@ -14,7 +14,7 @@ use std::{
     time::{Duration, Instant},
 };
 use tempfile::NamedTempFile;
-use tokio::time::sleep;
+use tokio::{sync::Notify, time::sleep};
 
 #[cfg(test)]
 mod tests;
@@ -167,6 +167,8 @@ fn assets(base: &Path, work: &Path, dir: &Path, item: &Value) -> io::Result<Vec<
         &item["thumbnail"],
         &fields["poster"],
         &fields["backdrop"],
+        &fields["seasonPoster"],
+        &fields["landscape"],
         &fields["logo"],
         &fields["still"],
         &fields["gallery"],
@@ -335,6 +337,12 @@ async fn refresh(pool: &db::Db, seen: &mut BTreeMap<String, (String, Instant)>) 
     }
     Ok(())
 }
+static CHANGED: Notify = Notify::const_new();
+
+pub(crate) fn changed() {
+    CHANGED.notify_one();
+}
+
 pub(crate) async fn monitor(system: Arc<System>) {
     sleep(Duration::from_secs(5)).await;
     let mut seen = BTreeMap::new();
@@ -344,6 +352,9 @@ pub(crate) async fn monitor(system: Arc<System>) {
         {
             tracing::warn!("资料目录同步未完成，稍后重试");
         }
-        sleep(Duration::from_secs(60)).await;
+        tokio::select! {
+            _ = sleep(Duration::from_secs(60)) => (),
+            _ = CHANGED.notified() => sleep(Duration::from_secs(3)).await,
+        }
     }
 }

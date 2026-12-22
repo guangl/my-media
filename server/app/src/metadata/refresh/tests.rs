@@ -1,5 +1,8 @@
 use super::mapping::{clear_previous_episode, enrich, parse, sidecar};
-use super::{combine, merge, refresh_days, thumbnail::original_url, tmdb_hint};
+use super::{
+    combine, library_enabled, merge, refresh_days, thumbnail::original_url, tmdb_hint,
+    translation_inputs,
+};
 use chrono::NaiveDate;
 use serde_json::json;
 
@@ -256,4 +259,52 @@ fn prefers_chinese_across_sources_and_preserves_original_episode_names() {
     );
     assert_eq!(empty["episodeTitle"], "星空");
     assert_eq!(empty["episodeSummary"], "仰望天空");
+}
+
+#[test]
+fn translates_only_unlocked_fallback_and_prefers_later_official_text() {
+    let new = json!({"title":"Film","summary":"Original", "episodeTitle":"第2集","episodeSummary":"Other"});
+    let mut old = new.clone();
+    old["episodeSummary"] = json!("人工修改");
+    let texts = translation_inputs(&old, &new, &["title".into()], "zh-CN");
+    assert_eq!(json!(texts), json!({"summary":"Original"}));
+    let mut old =
+        json!({"title":"译名","summary":"机翻","_machine":{"title":"译名","summary":"机翻"}});
+    let source = json!({"title":"官方名","summary":"官方简介"});
+    merge(&mut old, &source, &["title".into()], false, "zh-CN");
+    assert_eq!(old["summary"], "官方简介");
+    assert_eq!(old["title"], "译名");
+    assert_eq!(old["_machine"], json!({"title":"译名"}));
+    assert!(translation_inputs(&source, &source, &[], "zh-CN").is_empty());
+}
+
+#[test]
+fn explicit_library_selection_can_restrict_or_disable_automation() {
+    assert!(library_enabled("*", "a"));
+    assert!(library_enabled("b, a", "a"));
+    assert!(!library_enabled("b,c", "a"));
+    assert!(!library_enabled("", "a"));
+    assert!(!library_enabled("0", "a"));
+}
+
+#[test]
+fn localizes_descriptions_and_lists_for_the_library_locale() {
+    let source = json!({"title":"蓝色星球","summary":"海洋","original":"青い星","genres":"自然","actors":"张三","language":"ja","seasonTitle":"海洋篇","episodeTitle":"第2集","rating":"8","status":"已完结"});
+    let texts = translation_inputs(&source, &source, &["summary".into()], "en-US");
+    assert_eq!(
+        json!(texts),
+        json!({"title":"蓝色星球","genres":"自然","actors":"张三","seasonTitle":"海洋篇","episodeTitle":"第2集","status":"已完结"})
+    );
+    let mut cached = json!({"title":"Blue Planet","_machine":{"title":"Blue Planet"},"_machineSource":{"title":"蓝色星球"},"_machineTarget":{"title":"en-US"}});
+    merge(&mut cached, &source, &[], false, "en-US");
+    assert_eq!(cached["title"], "Blue Planet");
+    assert!(!translation_inputs(&cached, &source, &[], "en-US").contains_key("title"));
+    merge(
+        &mut cached,
+        &json!({"title":"The Blue Planet"}),
+        &[],
+        false,
+        "en-US",
+    );
+    assert_eq!(cached["title"], "The Blue Planet");
 }
