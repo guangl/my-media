@@ -490,9 +490,14 @@ with (
             before = story_requests()
             assert before == initial + 1, translations
             print("Cross-language identity and season folder reuse OK")
+        # Hold back watcher registration until both files have arrived.
+        db.execute("UPDATE mymedia.library SET dirty_at=NULL WHERE id=%s", (series,))
+        db.execute("BEGIN")
+        db.execute("LOCK TABLE mymedia.library IN ACCESS EXCLUSIVE MODE")
         with server(root, 1, **settings, MYMEDIA_FIXTURE_PORT=str(http.server_port)) as api:
             for number in (5, 6):
                 shutil.copyfile(video, shows / alias_file.replace("2x04", f"2x0{number}"))
+            db.execute("COMMIT")
             wait(lambda: db.execute("""SELECT count(*) FROM mymedia.catalog
                 WHERE library_id=%s AND episode IN ('5','6') AND fields->>'summary'='故事'
                 AND fields->'_machineSource'->>'summary'='Story'""", (series,)).fetchone()[0] == 2)

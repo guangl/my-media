@@ -65,7 +65,8 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
         def wait_for_reconciliation(library):
             # Even a stopped operation schedules a scan. Execution deliberately
             # rejects previews while that scan owns the library.
-            for _ in range(350):
+            # Reconciliation can schedule a 35-second grace period before the next tick.
+            for _ in range(600):
                 if db.execute(
                     """SELECT dirty_at IS NULL AND NOT EXISTS (
                            SELECT FROM mymedia.scan WHERE library_id=l.id

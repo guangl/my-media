@@ -1,5 +1,5 @@
 use super::captions::managed_root;
-use crate::{System, db, library, shelf::uuid};
+use crate::{System, db, library, metrics::STARTED, shelf::uuid};
 use diesel::sql_types::{Array, Text};
 use diesel::{QueryableByName, sql_query};
 use diesel_async::RunQueryDsl;
@@ -48,6 +48,7 @@ pub async fn monitor(system: Arc<System>) {
         Config::default().with_follow_symlinks(false),
     )
     .ok();
+    let mut startup = true;
     let mut watching = HashSet::new();
     let mut pending = HashSet::new();
     let mut pending_files = HashSet::<String>::new();
@@ -123,10 +124,16 @@ pub async fn monitor(system: Arc<System>) {
                     && let Some(w) = &mut watcher
                     && w.watch(&p, RecursiveMode::Recursive).is_ok()
                 {
+                    // HTTP can be ready before the first watch. Check after registration
+                    // to catch arrivals in that gap without rescanning unchanged roots.
+                    if startup && p.metadata().is_ok_and(|m| m.mtime() >= STARTED.timestamp()) {
+                        pending.insert(row.id.clone());
+                    }
                     watching.insert(p);
                 }
             }
         }
+        startup = false;
         for old in watching.difference(&valid) {
             if let Some(w) = &mut watcher {
                 let _ = w.unwatch(old);
