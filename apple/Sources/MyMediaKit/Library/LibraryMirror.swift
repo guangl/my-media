@@ -290,7 +290,8 @@ extension LibraryMirror {
       try Task.checkCancellation()
       let url =
         image.path.hasPrefix("/images/")
-        ? URL(string: server)?.appending(path: image.path) : Clip.cachedArtwork(image.path, server: server)
+        ? URL(string: server)?.appending(path: image.path)
+        : Clip.cachedArtwork(image.path, server: server)
       guard let url else { continue }
       let data = try? await fetch(url)
       try Task.checkCancellation()

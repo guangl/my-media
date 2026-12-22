@@ -200,14 +200,14 @@ struct DetailHero<Controls: View>: View {
             fallback
           }
           if item.provider == "av" {
-          if let title = item.privateWorkTitle {
-            Text(title).font(.headline)
+            if let title = item.privateWorkTitle {
+              Text(title).font(.headline)
+            }
+            if !item.detail("movieSeries").isEmpty {
+              PrivateSeriesLink(client: client, item: item)
+            }
           }
-          if !item.detail("movieSeries").isEmpty {
-            PrivateSeriesLink(client: client, item: item)
-          }
-        }
-        if !item.detailEpisodeTitle.isEmpty {
+          if !item.detailEpisodeTitle.isEmpty {
             Text(item.detailEpisodeTitle).font(.subheadline.weight(.semibold)).lineLimit(2)
           }
           if !item.detailMetadata.isEmpty {

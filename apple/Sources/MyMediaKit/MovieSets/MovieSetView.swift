@@ -12,7 +12,8 @@ private struct MovieSetPoster: View {
     Rectangle().fill(.secondary.opacity(0.08))
       .aspectRatio(PosterLayout.aspect, contentMode: .fit)
       .overlay {
-        MediaArtwork(url: Clip.cachedArtwork(group.poster, server: client.address), pixels: 720) { phase in
+        let url = Clip.cachedArtwork(group.poster, server: client.address)
+        MediaArtwork(url: url, pixels: 720) { phase in
           if let image = phase.image {
             image.resizable().scaledToFill()
           } else if let local {
@@ -20,7 +21,7 @@ private struct MovieSetPoster: View {
           } else {
             Text(group.title).font(.headline).multilineTextAlignment(.center).padding(8)
               .task(id: group.id) {
-                guard Clip.cachedArtwork(group.poster, server: client.address) == nil || phase.error != nil else { return }
+                guard url == nil || phase.error != nil else { return }
                 guard let results = try? await client.clips(Array(group.coverIDs.prefix(8))),
                   !Task.isCancelled
                 else { return }
@@ -153,7 +154,9 @@ struct MovieSetContent: View {
             if let selected {
               NavigationLink {
                 ClipDetail(client: client, library: selected.libraryID, clip: selected)
-              } label: { row }.buttonStyle(.plain)
+              } label: {
+                row
+              }.buttonStyle(.plain)
             } else {
               row
             }
