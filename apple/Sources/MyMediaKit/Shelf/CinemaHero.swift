@@ -329,7 +329,7 @@ extension FeatureBanner {
   }
 
   private func play(_ item: Clip) -> some View {
-    NavigationLink {
+    PlaybackLink {
       DirectPlayback(client: store.client, clip: item)
     } label: {
 

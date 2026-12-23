@@ -58,7 +58,6 @@ struct DeepReview: View {
   @State private var message = ""
   @State private var findings: [DeepFinding] = []
   @State private var retry = 0
-  @State private var position: Double?
 
   var body: some View {
     List {
@@ -73,8 +72,10 @@ struct DeepReview: View {
         }
       }
       ForEach(Array(findings.enumerated()), id: \.offset) { _, finding in
-        Button {
-          position = finding.seconds
+        PlaybackLink {
+          PlayerScreen(
+            client: client, clip: clip, episodes: [], mode: mode,
+            model: .review(client, at: finding.seconds), fromStart: true)
         } label: {
           HStack {
             Text(clockText(finding.seconds)).monospacedDigit()
@@ -85,11 +86,6 @@ struct DeepReview: View {
       }
     }
     .navigationTitle("复核深检结果")
-    .navigationDestination(item: $position) { point in
-      PlayerScreen(
-        client: client, clip: clip, episodes: [], mode: mode,
-        model: .review(client, at: point), fromStart: true)
-    }
     .task(id: retry) {
       findings = []
       message = ""

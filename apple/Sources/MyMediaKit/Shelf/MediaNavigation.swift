@@ -107,10 +107,9 @@ extension View {
   private struct PageReturn: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.isPresented) private var presented
-    @Environment(\.playerActive) private var playing
 
     var body: some View {
-      if presented && playing?.wrappedValue != true {
+      if presented {
         BackSwipe { dismiss() }
       }
     }

@@ -300,15 +300,11 @@ extension ClipDetail {
       .toolbar(.hidden, for: .tabBar)
     #endif
     .background { DetailDismissal(sourceDeleted: sourceDeleted) }
-    .navigationDestination(isPresented: $playback.showing) {
-      PlayerScreen(
-        client: client, clip: item, episodes: episodes, mode: "auto", fromStart: playback.fromStart,
-        exactVersion: manualVersion == item.id,
-        onReturn: { playback.showing = false },
-        onPlaying: { played in
-          playback.didPlay(played)
-        })
-    }
+    .modifier(
+      DetailPlaybackDestination(
+        state: $playback, client: client, item: item, episodes: episodes,
+        exactVersion: manualVersion == item.id)
+    )
     .task(id: resolvingEpisode ? nil : item.id) {
       guard !resolvingEpisode else { return }
       resume = WatchReply()

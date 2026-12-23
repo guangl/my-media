@@ -11,6 +11,30 @@ import Testing
 
 #if os(macOS)
 
+  @Test @MainActor func phoneButtonFeedbackKeepsItsFullTargetWhenPressed() throws {
+    for size: CGFloat in [44, 48, 64] {
+      func sample(pressed: Bool, enabled: Bool) throws -> CGFloat {
+        let renderer = ImageRenderer(
+          content: Color.clear.frame(width: 12, height: 12)
+            .modifier(PhonePressFeedback(pressed: pressed, size: size))
+            .disabled(!enabled))
+        let image = NSBitmapImageRep(cgImage: try #require(renderer.cgImage))
+        #expect(image.size == CGSize(width: size, height: size))
+        return try #require(image.colorAt(x: Int(size / 2), y: 6)).alphaComponent
+      }
+      #expect(try sample(pressed: false, enabled: true) == 0)
+      #expect(try sample(pressed: true, enabled: true) > 0.2)
+      #expect(try sample(pressed: true, enabled: false) == 0)
+    }
+  }
+
+  @Test func phonePressRemainsActiveUntilEveryControlIsReleased() {
+    var pressed = PhoneControlPressed.defaultValue
+    PhoneControlPressed.reduce(value: &pressed) { true }
+    PhoneControlPressed.reduce(value: &pressed) { false }
+    #expect(pressed)
+  }
+
   @Test @MainActor func phoneTimelineClipsShortProgressWithoutClippingTheThumb() throws {
     func track(_ seconds: CGFloat, dragging: Bool = false) throws -> NSBitmapImageRep {
       let renderer = ImageRenderer(
@@ -80,16 +104,26 @@ import Testing
     #expect(movie.completionAction(mode: "next") == .exit)
   }
 
-  @Test @MainActor func playerRestoresOriginalWindowModeOnlyWhenItChanged() {
-    final class Window: NSWindow {
-      var toggles = 0
-      override func toggleFullScreen(_ sender: Any?) { toggles += 1 }
-    }
-    let window = Window(contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: true)
-    PlaybackWindowRestore.restore(window, initial: false, changing: false)
-    #expect(window.toggles == 0)
-    PlaybackWindowRestore.restore(window, initial: true, changing: false)
-    #expect(window.toggles == 1)
+  @Test @MainActor func replacingPlaybackKeepsThePlayerWindowAndClosesEachRequestOnce() {
+    let host = PlaybackPresentation()
+    let main = NSWindow(contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: true)
+    let player = NSWindow(contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: true)
+    let frame = main.frame
+    var closed: [Int] = []
+    host.present(Text("First"), from: main) { closed.append(1) }
+    host.window = player
+    let first = host.request?.id
+    host.present(Text("Second"), from: main) { closed.append(2) }
+    #expect(host.request?.id != first)
+    #expect(host.window === player)
+    host.closed(main)
+    #expect(closed == [1])
+    #expect(host.request != nil)
+    host.closed(player)
+    host.closed(player)
+    #expect(closed == [1, 2])
+    #expect(host.request == nil && host.window == nil)
+    #expect(main.frame == frame)
   }
 
   @Test @MainActor func sessionControlsRespectGapsAndTrackOrder() {
@@ -371,4 +405,20 @@ import Testing
   #expect(prompt.contains("避免透露结局"))
   #expect(
     MediaIntelligence.prompt(title: "名称", synopsis: "地点", question: "  发生在哪？ ").contains("发生在哪？"))
+}
+
+@Test @MainActor func phoneResumeUsesOnlyTheFullScreenPresentation() {
+  let actions = PhoneActions()
+  let cover = actions.presentation(playback: true)
+  let sheet = actions.presentation(playback: false)
+  actions.open(.resume)
+  #expect(cover.wrappedValue == .resume && sheet.wrappedValue == nil)
+  actions.open(.downloads)
+  cover.wrappedValue = nil
+  #expect(cover.wrappedValue == nil && sheet.wrappedValue == .downloads)
+  actions.open(.resume)
+  sheet.wrappedValue = nil
+  #expect(cover.wrappedValue == .resume)
+  cover.wrappedValue = nil
+  #expect(actions.destination == nil)
 }

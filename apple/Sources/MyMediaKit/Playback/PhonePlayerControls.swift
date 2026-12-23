@@ -5,6 +5,45 @@ import SwiftUI
   import MediaPlayer
 #endif
 
+struct PhoneControlPressed: PreferenceKey {
+  static let defaultValue = false
+  static func reduce(value: inout Bool, nextValue: () -> Bool) {
+    let next = nextValue()
+    value = value || next
+  }
+}
+
+struct PhonePressFeedback: ViewModifier {
+  @Environment(\.accessibilityReduceMotion) private var reduced
+  @Environment(\.isEnabled) private var enabled
+  let pressed: Bool
+  var size: CGFloat = 44
+
+  func body(content: Content) -> some View {
+    let down = enabled && pressed
+    // Keep the hit area fixed while only the label and highlight animate.
+    content
+      .frame(minWidth: size, minHeight: size)
+      .background {
+        Capsule().fill(.white.opacity(down ? 0.32 : 0))
+          .overlay { Capsule().strokeBorder(.white.opacity(down ? 0.8 : 0), lineWidth: 1.5) }
+      }
+      .opacity(enabled ? 1 : 0.36)
+      .scaleEffect(down && !reduced ? 0.91 : 1)
+      .animation(down || reduced ? nil : .easeOut(duration: 0.25), value: down)
+      .contentShape(Rectangle())
+      .preference(key: PhoneControlPressed.self, value: down)
+  }
+}
+
+struct PhonePlayerButtonStyle: ButtonStyle {
+  var size: CGFloat = 44
+
+  func makeBody(configuration: Configuration) -> some View {
+    configuration.label.modifier(PhonePressFeedback(pressed: configuration.isPressed, size: size))
+  }
+}
+
 struct PhoneHeaderLayout {
   let width: CGFloat
   // Leave room for the clock and a gap on each side.
@@ -85,7 +124,7 @@ extension PlayerScreen {
           }
         }
       }
-      .buttonStyle(.plain).labelStyle(.iconOnly).tint(.white).foregroundStyle(.white)
+      .buttonStyle(PhonePlayerButtonStyle()).labelStyle(.iconOnly).tint(.white).foregroundStyle(.white)
       .font(.system(size: 19, weight: .medium))
       .transition(.opacity)
     }
@@ -141,14 +180,16 @@ extension PlayerScreen {
       let next = neighbor(1)
       Button("上一集", systemImage: "backward.end.fill") {
         if let previous { select(previous) }
-      }.frame(width: 48, height: 48).disabled(previous == nil)
+      }.buttonStyle(PhonePlayerButtonStyle(size: 48)).disabled(previous == nil)
       Button(player.paused ? "播放" : "暂停", systemImage: player.paused ? "play.fill" : "pause.fill") {
-        player.pause(!player.paused)
+        visible = true
         interaction = Date()
-      }.font(.system(size: 36, weight: .semibold)).frame(width: 64, height: 64)
+        player.pause(!player.paused)
+      }.font(.system(size: 36, weight: .semibold))
+        .buttonStyle(PhonePlayerButtonStyle(size: 64))
       Button("下一集", systemImage: "forward.end.fill") {
         if let next { select(next) }
-      }.frame(width: 48, height: 48).disabled(next == nil)
+      }.buttonStyle(PhonePlayerButtonStyle(size: 48)).disabled(next == nil)
     }.shadow(color: .black.opacity(0.4), radius: 4, y: 1)
   }
 
@@ -174,7 +215,7 @@ extension PlayerScreen {
         }
         phonePanel(info)
         #if os(iOS)
-          PlayerRoutePicker().frame(width: 44, height: 44)
+          PhoneRouteControl(presenting: $choosingRoute, interaction: $interaction)
         #endif
       }.playerGlass()
     }
@@ -279,16 +320,83 @@ extension View {
 }
 
 #if os(iOS)
+  private struct PhoneRouteControl: View {
+    @Binding var presenting: Bool
+    @Binding var interaction: Date
+    @State private var touching = false
+
+    var body: some View {
+      PlayerRoutePicker { active in
+        presenting = active
+        interaction = Date()
+      } touch: { down in
+        touching = down
+        interaction = Date()
+      }
+      .frame(width: 44, height: 44)
+      .modifier(PhonePressFeedback(pressed: touching))
+    }
+  }
+
   private struct PlayerRoutePicker: UIViewRepresentable {
+    let changed: (Bool) -> Void
+    let touch: (Bool) -> Void
+
+    @MainActor final class Coordinator: NSObject, @preconcurrency AVRoutePickerViewDelegate,
+      UIGestureRecognizerDelegate
+    {
+      var changed: (Bool) -> Void
+      var touch: (Bool) -> Void
+
+      init(_ picker: PlayerRoutePicker) {
+        changed = picker.changed
+        touch = picker.touch
+      }
+
+      // Observe the native picker without intercepting its button's touch-up.
+      @objc func track(_ gesture: UILongPressGestureRecognizer) {
+        guard let view = gesture.view else { return }
+        let inside = view.bounds.contains(gesture.location(in: view))
+        switch gesture.state {
+        case .began, .changed: touch(inside)
+        default: touch(false)
+        }
+      }
+
+      func gestureRecognizer(
+        _ gestureRecognizer: UIGestureRecognizer,
+        shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
+      ) -> Bool { true }
+
+      func routePickerViewWillBeginPresentingRoutes(_ routePickerView: AVRoutePickerView) {
+        changed(true)
+      }
+      func routePickerViewDidEndPresentingRoutes(_ routePickerView: AVRoutePickerView) {
+        changed(false)
+      }
+    }
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
     func makeUIView(context: Context) -> AVRoutePickerView {
       let picker = AVRoutePickerView()
+      let observer = UILongPressGestureRecognizer(
+        target: context.coordinator, action: #selector(Coordinator.track(_:)))
+      observer.minimumPressDuration = 0
+      observer.cancelsTouchesInView = false
+      observer.delaysTouchesEnded = false
+      observer.delegate = context.coordinator
+      picker.addGestureRecognizer(observer)
+      picker.delegate = context.coordinator
       picker.prioritizesVideoDevices = true
       picker.tintColor = .white
       picker.activeTintColor = .systemBlue
       return picker
     }
 
-    func updateUIView(_ view: AVRoutePickerView, context: Context) {}
+    func updateUIView(_ view: AVRoutePickerView, context: Context) {
+      context.coordinator.changed = changed
+      context.coordinator.touch = touch
+    }
   }
 #endif
 

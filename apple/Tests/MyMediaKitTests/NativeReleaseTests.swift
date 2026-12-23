@@ -69,7 +69,6 @@
       let panel = try #require(model.miniWindow)
       try await Task.sleep(for: .milliseconds(120))
       #expect(panel.isVisible && panel.level == .floating)
-      PlaybackWindowRestore.restore(panel, initial: false, changing: true)
       NotificationCenter.default.post(name: NSWindow.didEnterFullScreenNotification, object: panel)
       let scan = PlaybackScan(model)
       defer { scan.cancel() }
@@ -226,7 +225,7 @@
       #expect(model.paused && model.error.contains("播放中断"))
     }
 
-    @Test func sessionExitRestoresWindowAndIgnoresUnrelatedNotifications() async throws {
+    @Test func sessionExitHandlesWindowNotifications() async throws {
       let client = PlaybackClient(address: "http://127.0.0.1:1")
       let model = PlayerModel(client: client, downloads: nil)
       var info = SessionInfo()
@@ -235,25 +234,23 @@
       model.current = 120
       var clip = Clip()
       clip.id = "sample"
-      var returned = false
+      let presentation = PlaybackPresentation()
       let player = PlayerScreen(
-        client: client, clip: clip, episodes: [], mode: "auto", model: model,
-        onReturn: { returned = true })
+        client: client, clip: clip, episodes: [], mode: "auto", model: model)
       let window = NSWindow(
         contentRect: NSRect(x: 0, y: 0, width: 850, height: 500), styleMask: [.titled],
         backing: .buffered, defer: false)
       window.isReleasedWhenClosed = false
-      let setting = UserDefaults.standard.object(forKey: "startFullscreen")
-      UserDefaults.standard.set(false, forKey: "startFullscreen")
+      presentation.present(player, from: nil)
+      presentation.window = window
       defer {
-        UserDefaults.standard.set(setting, forKey: "startFullscreen")
         model.info = nil
         window.contentView = nil
         window.close()
         model.close()
       }
       window.makeKeyAndOrderFront(nil)
-      let view = NSHostingView(rootView: player)
+      let view = NSHostingView(rootView: PlaybackWindowContent(presentation: presentation))
       window.contentView = view
       view.layoutSubtreeIfNeeded()
       try await Task.sleep(for: .milliseconds(200))
@@ -266,9 +263,10 @@
         await Task.yield()
       }
       try sendArrowKeys(to: window)
-      #expect(!returned)
-      player.returnFromPlayer()
-      #expect(returned)
+      #expect(presentation.request != nil)
+      window.close()
+      #expect(presentation.request == nil)
+      #expect(presentation.window == nil)
     }
 
     private func sendArrowKeys(to window: NSWindow) throws {

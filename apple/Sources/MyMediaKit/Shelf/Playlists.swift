@@ -79,7 +79,7 @@ struct PlaylistView: View {
             ?? clips.first(where: \.playable)
           {
             HStack(spacing: 12) {
-              NavigationLink {
+              PlaybackLink {
                 player(current)
               } label: {
                 Label(list.currentID.isEmpty ? "播放" : "继续播放", systemImage: "play.fill")
@@ -99,7 +99,7 @@ struct PlaylistView: View {
             Text("部分条目不可用或尚未下载。").foregroundStyle(.secondary)
           }
           ForEach(clips, id: \.id) { item in
-            NavigationLink {
+            PlaybackLink {
               player(item)
             } label: {
               HStack(spacing: 13) {

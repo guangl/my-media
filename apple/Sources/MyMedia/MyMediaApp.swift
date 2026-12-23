@@ -62,6 +62,7 @@ import SwiftUI
     #if os(macOS)
       Window("MyMedia", id: "main") { content }
         .commands { MediaCommands() }
+      PlaybackScene()
     #else
       WindowGroup { content }
     #endif

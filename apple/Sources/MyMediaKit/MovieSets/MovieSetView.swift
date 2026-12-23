@@ -115,7 +115,7 @@ struct MovieSetContent: View {
             if failed {
               Button("读取版本失败，重试", action: retry)
             } else if let first = queue.first {
-              NavigationLink {
+              PlaybackLink {
                 PlayerScreen(
                   client: client, clip: first, episodes: queue, mode: "auto", movieSet: true)
               } label: {

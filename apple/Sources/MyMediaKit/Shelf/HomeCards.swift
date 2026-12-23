@@ -55,31 +55,42 @@ struct HomeCards: View {
     ForEach(items, id: \.id) { clip in
       let resume = row.id == .continuing
       let summary = ViewingChanges.shared.summary(store.client.address, clip, summaries[clip.id])
-      NavigationLink {
+      let tile = HomeTile(
+        item: clip, client: store.client, resume: resume,
+        arrival: library == nil && row.id == .recent,
+        libraryWork: library != nil,
+        summary: summary,
+        status: library == nil
+          ? nil : ViewingChanges.shared.status(store.client.address, clip, summary),
+        saved: (library != nil && clip.favorite)
+          || store.data.favorites.contains { $0.kind == "work" && $0.itemID == clip.id }
+      )
+      .frame(
+        width: row.grid ? nil : (resume ? landscape : posterWidth),
+        alignment: .leading)
+      Group {
         if library != nil && ["music", "novel", "comic"].contains(clip.libraryKind) {
-          LocalIndex(
-            client: store.client, library: clip.libraryID, item: clip, kind: clip.libraryKind)
+          NavigationLink {
+            LocalIndex(
+              client: store.client, library: clip.libraryID, item: clip, kind: clip.libraryKind)
+          } label: {
+            tile
+          }
         } else if row.startsPlayback(clip) {
-          DirectPlayback(client: store.client, clip: clip)
+          PlaybackLink {
+            DirectPlayback(client: store.client, clip: clip)
+          } label: {
+            tile
+          }
         } else {
-          ClipDetail(
-            client: store.client, library: clip.libraryID, clip: clip,
-            exactEpisode: library == nil && row.exactEpisode)
+          NavigationLink {
+            ClipDetail(
+              client: store.client, library: clip.libraryID, clip: clip,
+              exactEpisode: library == nil && row.exactEpisode)
+          } label: {
+            tile
+          }
         }
-      } label: {
-        HomeTile(
-          item: clip, client: store.client, resume: resume,
-          arrival: library == nil && row.id == .recent,
-          libraryWork: library != nil,
-          summary: summary,
-          status: library == nil
-            ? nil : ViewingChanges.shared.status(store.client.address, clip, summary),
-          saved: (library != nil && clip.favorite)
-            || store.data.favorites.contains { $0.kind == "work" && $0.itemID == clip.id }
-        )
-        .frame(
-          width: row.grid ? nil : (resume ? landscape : posterWidth),
-          alignment: .leading)
       }.buttonStyle(.plain).id(clip.id)
         .contextMenu {
           if resume {

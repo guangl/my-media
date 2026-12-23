@@ -1,58 +1,145 @@
 import SwiftUI
 
 #if os(macOS)
-  @MainActor
-  enum PlaybackWindowRestore {
-    // AppKit ignores a second toggle during a space transition. Wait for the
-    // matching window to settle, even if the player has already disappeared.
-    static func restore(_ window: NSWindow, initial: Bool, changing: Bool) {
-      if !changing {
-        if window.styleMask.contains(.fullScreen) != initial { window.toggleFullScreen(nil) }
-        return
-      }
-      let center = NotificationCenter.default
-      let event =
-        initial ? NSWindow.didExitFullScreenNotification : NSWindow.didEnterFullScreenNotification
-      let observer = FullscreenObserver()
-      observer.token = center.addObserver(
-        forName: event, object: window, queue: .main
-      ) { [weak window] _ in
-        Task { @MainActor in
-          observer.cancel()
-          guard let window, window.isVisible else { return }
-          restore(window, initial: initial, changing: false)
+  import AppKit
+
+  // Read the event in window coordinates, including after a Space transition.
+  // The probes never take clicks away from native menus, buttons or sliders.
+  @MainActor final class PlayerPointer {
+    private let regions = NSHashTable<Region>.weakObjects()
+    private var monitor: Any?
+    var isOverControl: Bool { regions.allObjects.contains { $0.inside } }
+
+    final class Region: NSView {
+      var inside = false
+      var changed: (Bool) -> Void = { _ in }
+      var clicked: () -> Void = {}
+      override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+      func update(_ point: CGPoint?, down: Bool) {
+        let over = point.map { bounds.contains(convert($0, from: nil)) } ?? false
+        if inside != over {
+          inside = over
+          changed(over)
         }
-      }
-      Task {
-        try? await Task.sleep(for: .seconds(3))
-        observer.cancel()
+        if down && over { clicked() }
       }
     }
-    @MainActor private final class FullscreenObserver {
-      var token: NSObjectProtocol?
-      func cancel() {
-        if let token { NotificationCenter.default.removeObserver(token) }
-        token = nil
+
+    func register(_ region: Region) {
+      regions.add(region)
+      guard monitor == nil else { return }
+      monitor = NSEvent.addLocalMonitorForEvents(
+        matching: [.mouseMoved, .leftMouseDragged, .leftMouseDown, .leftMouseUp, .scrollWheel]
+      ) { [weak self] event in
+        self?.update(window: event.window, point: event.locationInWindow,
+          down: event.type == .leftMouseDown)
+        return event
+      }
+    }
+
+    func update(window: NSWindow?, point: CGPoint, down: Bool) {
+      for region in regions.allObjects {
+        region.update(window != nil && region.window === window ? point : nil, down: down)
+      }
+    }
+
+    func remove(_ region: Region) {
+      regions.remove(region)
+      if regions.allObjects.isEmpty, let monitor {
+        NSEvent.removeMonitor(monitor)
+        self.monitor = nil
       }
     }
   }
 
-  private struct TransportStyle: ButtonStyle {
+  extension EnvironmentValues {
+    @Entry var playerPointer: PlayerPointer?
+  }
+
+  private struct PointerRegion: NSViewRepresentable {
+    let pointer: PlayerPointer
+    let changed: (Bool) -> Void
+    let clicked: () -> Void
+
+    func makeCoordinator() -> PlayerPointer { pointer }
+    func makeNSView(context: Context) -> PlayerPointer.Region {
+      let region = PlayerPointer.Region()
+      pointer.register(region)
+      return region
+    }
+    func updateNSView(_ region: PlayerPointer.Region, context: Context) {
+      region.changed = changed
+      region.clicked = clicked
+    }
+    static func dismantleNSView(_ region: PlayerPointer.Region, coordinator: PlayerPointer) {
+      coordinator.remove(region)
+    }
+  }
+
+  struct PlayerButtonFeedback: ViewModifier {
     @Environment(\.accessibilityReduceMotion) private var reduced
     @Environment(\.isEnabled) private var enabled
-    @State private var hover = false
+    @Environment(\.playerPointer) private var pointer
+    @State private var hovering = false
+    @State private var pulse = 0
+    var pressed = false
+    var bright = false
+
+    func body(content: Content) -> some View {
+      let active = enabled && hovering
+      let down = enabled && (pressed || pulse != 0)
+      content
+        .contentShape(Rectangle())
+        .overlay {
+          Capsule()
+            .fill((bright ? Color.black : .white).opacity(down ? 0.32 : active ? 0.20 : 0))
+            .overlay {
+              Capsule().strokeBorder(.white.opacity(active ? 0.58 : 0), lineWidth: 1.25)
+            }
+            .allowsHitTesting(false)
+        }
+        .scaleEffect(reduced ? 1 : down ? 0.93 : active ? 1.06 : 1)
+        .pointerStyle(enabled ? .link : nil)
+        .background {
+          if let pointer {
+            PointerRegion(pointer: pointer, changed: { hovering = $0 }, clicked: {
+              if enabled { pulse += 1 }
+            }).allowsHitTesting(false)
+          }
+        }
+        .onHover { over in
+          if pointer == nil { hovering = over }
+        }
+        .task(id: pulse) {
+          guard pulse != 0 else { return }
+          do { try await Task.sleep(for: .milliseconds(200)) } catch { return }
+          pulse = 0
+        }
+        .animation(reduced ? nil : .easeOut(duration: 0.13), value: active)
+        .animation(reduced ? nil : .easeOut(duration: 0.08), value: down)
+    }
+  }
+
+  struct PlayerButtonStyle: ButtonStyle {
+    var bright = false
+    func makeBody(configuration: Configuration) -> some View {
+      configuration.label.modifier(
+        PlayerButtonFeedback(pressed: configuration.isPressed, bright: bright))
+    }
+  }
+
+  private struct TransportStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var enabled
     var primary = false
 
     func makeBody(configuration: Configuration) -> some View {
       configuration.label
         .frame(width: primary ? 40 : 34, height: primary ? 40 : 34)
         .foregroundStyle(primary ? Color.black : Color.white)
-        .background(.white.opacity(primary ? 0.96 : (hover ? 0.17 : 0)), in: Circle())
-        .opacity(enabled ? (configuration.isPressed ? 0.68 : 1) : 0.36)
-        .contentShape(Rectangle())
-        .onHover { hover = $0 }
-        .scaleEffect(!reduced && configuration.isPressed ? 0.94 : 1)
-        .animation(reduced ? nil : .easeOut(duration: 0.12), value: configuration.isPressed)
+        .background(.white.opacity(primary ? 0.96 : 0), in: Circle())
+        .opacity(enabled ? 1 : 0.36)
+        .modifier(PlayerButtonFeedback(pressed: configuration.isPressed, bright: primary))
     }
   }
 
@@ -262,6 +349,7 @@ import SwiftUI
         }
         Button(player.paused ? "播放" : "暂停", systemImage: player.paused ? "play.fill" : "pause.fill")
         {
+          interaction = Date()
           player.pause(!player.paused)
         }.font(.system(size: 18, weight: .semibold)).buttonStyle(TransportStyle(primary: true))
         Button {
@@ -280,7 +368,7 @@ import SwiftUI
     private var compactVolume: some View {
       Button("音量", systemImage: volume == 0 ? "speaker.slash" : "speaker.wave.2") {
         showingVolume.toggle()
-      }.labelStyle(.iconOnly).help("音量")
+      }.labelStyle(.iconOnly).buttonStyle(TransportStyle()).help("音量")
         .popover(isPresented: $showingVolume) {
           volumeControls.padding().foregroundStyle(.white).playerGlass(in: .rect(cornerRadius: 14))
         }
@@ -299,29 +387,29 @@ import SwiftUI
         ) {
           SessionControls.toggleMute(volume: &volume, previous: &previousVolume)
         }
-      }.labelStyle(.iconOnly)
+      }.labelStyle(.iconOnly).buttonStyle(TransportStyle())
     }
 
     private func desktopTools(_ info: SessionInfo) -> some View {
-      HStack(spacing: 14) {
+      HStack(spacing: 4) {
 
         if queue.count > 1 {
           Menu("选集", systemImage: "list.bullet") {
             ForEach(queue, id: \.id) { row in
               Button(row.display) { select(row) }.disabled(row.id == clip.id)
             }
-          }.help("选集")
+          }.frame(width: 34, height: 34).modifier(PlayerButtonFeedback()).help("选集")
         }
         if player.floating != nil {
-          Button("画中画", systemImage: "pip") { player.toggleWindow() }.help(
-            "画中画")
+          Button("画中画", systemImage: "pip") { player.toggleWindow() }.buttonStyle(TransportStyle())
+            .help("画中画")
         }
         Button(
           fullscreen ? "退出全屏" : "进入全屏",
           systemImage: fullscreen ? "arrow.down.right.and.arrow.up.left" : "viewfinder"
         ) {
-          playbackWindow?.toggleFullScreen(nil)
-        }.help(fullscreen ? "退出全屏" : "进入全屏")
+          toggleFullscreen()
+        }.buttonStyle(TransportStyle()).help(fullscreen ? "退出全屏" : "进入全屏")
         Menu("播放控制", systemImage: "gearshape") {
           Menu("播放速度") { speedMenu }
           Menu("定时退出") {
@@ -331,7 +419,7 @@ import SwiftUI
             if sleep != nil { Button("取消定时") { sleep = nil } }
           }
           Button(player.hasDiscOptions ? "原盘与输出" : "音频输出") { settings = true }
-        }.help("播放控制")
+        }.frame(width: 34, height: 34).modifier(PlayerButtonFeedback()).help("播放控制")
       }.labelStyle(.iconOnly).menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
     }
 

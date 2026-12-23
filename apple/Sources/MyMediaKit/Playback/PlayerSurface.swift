@@ -17,7 +17,12 @@ extension PlayerScreen {
       Label(locked ? "解锁" : "锁定屏幕", systemImage: locked ? "lock.fill" : "lock.open.fill")
         .frame(width: 44, height: 44).contentShape(Circle())
     }
-    .buttonStyle(.plain).labelStyle(.iconOnly).foregroundStyle(.white)
+    #if os(macOS)
+      .buttonStyle(PlayerButtonStyle())
+    #else
+      .buttonStyle(PhonePlayerButtonStyle())
+    #endif
+    .labelStyle(.iconOnly).foregroundStyle(.white)
     .font(.system(size: 19, weight: .medium)).playerGlass()
   }
 
@@ -45,23 +50,26 @@ extension PlayerScreen {
                 .frame(width: 84, height: 40)
                 .playerGlass()
                 .accessibilityHidden(true)
+                .overlay { MediaReturnButton { returnFromPlayer() } }
+                .modifier(PlayerButtonFeedback())
                 .onHover {
                   hoveringBack = $0
                   interaction = Date()
                 }
                 .onDisappear { hoveringBack = false }
-                .overlay { MediaReturnButton { returnFromPlayer() } }
               Text(clip.display).font(.system(size: 15, weight: .semibold))
                 .lineLimit(1).truncationMode(.middle).shadow(color: .black.opacity(0.5), radius: 3)
             }
             Spacer(minLength: 8)
           }
           .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
-          skipAction.fixedSize()
+          skipAction.buttonStyle(PlayerButtonStyle(bright: true)).fixedSize()
             .frame(minWidth: 0, maxWidth: .infinity, alignment: .trailing)
         }
         .buttonStyle(.plain).foregroundStyle(.white)
         .frame(height: 52)
+        // Leave the top edge free for the auto-revealing macOS fullscreen toolbar.
+        .padding(.top, fullscreen ? 64 : 0)
         .padding(.horizontal, 16).padding(.bottom, 34)
         .background {
           if showChrome {
@@ -75,7 +83,7 @@ extension PlayerScreen {
         .zIndex(2)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: showChrome)
       #else
-        skipAction.buttonStyle(.plain).foregroundStyle(.white)
+        skipAction.buttonStyle(PhonePlayerButtonStyle()).foregroundStyle(.white)
           .padding(.top, 166).padding(.trailing, 60)
           .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
       #endif

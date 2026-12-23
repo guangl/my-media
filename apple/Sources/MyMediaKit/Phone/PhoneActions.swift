@@ -36,6 +36,14 @@ import SwiftUI
   @ObservationIgnored weak var player: PlayerModel?
   @ObservationIgnored public var publish: ((_ downloading: Bool, _ status: Status?) -> Void)?
 
+  func presentation(playback: Bool) -> Binding<Destination?> {
+    Binding {
+      (self.destination == .resume) == playback ? self.destination : nil
+    } set: { value in
+      if (self.destination == .resume) == playback { self.destination = value }
+    }
+  }
+
   public func open(_ target: Destination) { destination = target }
 
   public func togglePlayback() {

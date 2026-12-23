@@ -150,7 +150,7 @@ extension PlaylistEditor {
             Spacer()
             if !store.message.isEmpty { Text(store.message).font(.caption).lineLimit(1) }
             if let first = draft.items.compactMap({ lookup[$0] }).first(where: \.playable) {
-              NavigationLink {
+              PlaybackLink {
                 PlayerScreen(
                   client: store.client, clip: first,
                   episodes: draft.items.compactMap { lookup[$0] },

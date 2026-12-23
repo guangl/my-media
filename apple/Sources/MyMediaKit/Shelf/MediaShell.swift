@@ -57,7 +57,6 @@ public struct MediaShell: View {
   @State private var route: MediaRoute = .home
   @State private var navigationID = UUID()
   @AppStorage("indexSpotlight") private var indexSpotlight = true
-  @State private var playing = false
   @State private var narrowWindow = false
   @State private var narrowColumns: NavigationSplitViewVisibility = .detailOnly
   @State private var visibility: NavigationSplitViewVisibility = .all
@@ -88,8 +87,7 @@ public struct MediaShell: View {
     Group {
       #if os(macOS)
         NavigationSplitView(
-          columnVisibility: playing
-            ? .constant(.detailOnly) : (narrowWindow ? $narrowColumns : $visibility)
+          columnVisibility: narrowWindow ? $narrowColumns : $visibility
         ) {
           sidebar.navigationSplitViewColumnWidth(min: 190, ideal: 218, max: 300)
         } detail: {
@@ -113,7 +111,6 @@ public struct MediaShell: View {
         }.navigationSplitViewStyle(.balanced)
           // macOS retains pushed destinations in the split view, above the detail root.
           .id(route).id(navigationID)
-          .environment(\.playerActive, $playing)
           .environment(\.catalogLocations, locations)
           .environment(\.colorScheme, appearance.scheme ?? scheme)
           .frame(minWidth: 560, minHeight: 410)
@@ -122,8 +119,8 @@ public struct MediaShell: View {
           } action: { narrow in
             narrowWindow = narrow
           }
-          .task(id: route == .home && !playing ? libraries.map(\.id) : []) {
-            guard route == .home, !playing, !libraries.isEmpty else { return }
+          .task(id: route == .home ? libraries.map(\.id) : []) {
+            guard route == .home, !libraries.isEmpty else { return }
             do { try await Task.sleep(for: .seconds(1)) } catch { return }
             await CatalogPreviewStore.shared.prepareSidebar(libraries, address: client.address)
           }
@@ -184,7 +181,10 @@ public struct MediaShell: View {
       .task(id: indexSpotlight) {
         await LibraryMirror.shared?.updateSpotlight(client.address, enabled: indexSpotlight)
       }
-      .sheet(item: Bindable(PhoneActions.shared).destination) { target in
+      .fullScreenCover(item: PhoneActions.shared.presentation(playback: true)) { target in
+        PhoneDestination(client: client, target: target)
+      }
+      .sheet(item: PhoneActions.shared.presentation(playback: false)) { target in
         PhoneDestination(client: client, target: target)
       }
     #endif
@@ -302,7 +302,7 @@ extension MediaShell {
     private var sidebarInk: Color { (appearance.scheme ?? scheme) == .dark ? .white : .black }
 
     private var navigation: MacNavigation? {
-      guard !playing, !styling, !connection, !editing, !updates, !reviewingProgress
+      guard !styling, !connection, !editing, !updates, !reviewingProgress
       else { return nil }
       return MacNavigation(select: selectRoute, updates: { updates = true })
     }

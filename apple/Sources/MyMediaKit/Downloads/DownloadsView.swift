@@ -26,7 +26,7 @@ struct DownloadsView: View {
             ForEach(rows, id: \.key) { row in
               VStack(alignment: .leading, spacing: 8) {
                 if let file = store.localFile(row), let clip = row.clip {
-                  NavigationLink {
+                  PlaybackLink {
                     PlayerScreen(
                       client: client, clip: clip,
                       episodes: queue(for: clip, from: rows), mode: "auto", exactVersion: true)
@@ -243,7 +243,7 @@ extension DownloadsView {
 
     private func downloadTile(_ row: OfflineCopy, clip: Clip) -> some View {
       HStack(spacing: 10) {
-        NavigationLink {
+        PlaybackLink {
           PlayerScreen(
             client: client, clip: clip, episodes: queue(for: clip, from: rows), mode: "auto",
             exactVersion: true)

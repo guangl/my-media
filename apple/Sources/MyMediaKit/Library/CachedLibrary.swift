@@ -266,8 +266,10 @@ struct CachedEntry: View {
       Text(clip.display).font(.title2)
       if !clip.summary.isEmpty { Text(clip.summary) }
       if available {
-        NavigationLink("播放本机副本") {
+        PlaybackLink {
           PlayerScreen(client: client, clip: clip, episodes: [clip], mode: "auto")
+        } label: {
+          Text("播放本机副本")
         }
       } else {
         Text("仅缓存资料，未下载视频")

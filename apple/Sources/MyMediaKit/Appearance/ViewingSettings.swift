@@ -88,7 +88,7 @@ struct ViewingSettings: View {
   @AppStorage("smartDownloadCount") private var ahead = 0
   @AppStorage("skipSeconds") private var seek = 10
   @AppStorage("videoFill") private var fill = false
-  @AppStorage("startFullscreen") private var fullscreen = false
+  @AppStorage("startFullscreen") private var fullscreen = true
   @AppStorage("matchCinemaDisplay") private var matchCinemaDisplay = false
 
   private var key: String { "MyMedia.home." + client.address }

@@ -18,12 +18,14 @@ struct EpisodeWatchStates {
 struct DetailPlayback {
   var selected: Clip?
   var showing = false
+  private(set) var launchID = UUID()
   private(set) var lastPlayed: Clip?
   private(set) var fromStart = false
   private var followingPlayback = false
   private var opened = false
 
   mutating func begin(restart: Bool) {
+    launchID = UUID()
     fromStart = restart
     showing = true
   }
@@ -97,5 +99,35 @@ struct DetailDismissal: View {
       .onChange(of: sourceDeleted) { _, deleted in
         if deleted { dismiss() }
       }
+  }
+}
+
+struct DetailPlaybackDestination: ViewModifier {
+  @Binding var state: DetailPlayback
+  let client: PlaybackClient
+  let item: Clip
+  let episodes: [Clip]
+  let exactVersion: Bool
+  #if os(macOS)
+    @Environment(\.openWindow) private var openWindow
+    @Environment(\.cinemaStyle) private var style
+  #endif
+
+  private var player: PlayerScreen {
+    PlayerScreen(
+      client: client, clip: item, episodes: episodes, mode: "auto", fromStart: state.fromStart,
+      exactVersion: exactVersion, onPlaying: { state.didPlay($0) })
+  }
+
+  func body(content: Content) -> some View {
+    #if os(macOS)
+      content.onChange(of: state.launchID) { _, id in
+        openWindow.play(player.environment(\.cinemaStyle, style)) {
+          if state.launchID == id { state.showing = false }
+        }
+      }
+    #else
+      content.fullScreenCover(isPresented: $state.showing) { player }
+    #endif
   }
 }

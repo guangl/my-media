@@ -7,14 +7,7 @@ import SwiftUI
   import UIKit
 #endif
 
-#if os(macOS)
-  extension EnvironmentValues {
-    @Entry var playerActive: Binding<Bool>?
-  }
-#endif
-
 struct PlayerScreen: View {
-  let onReturn: (() -> Void)?
   let client: PlaybackClient
   let episodes: [Clip]
   let mode: String
@@ -49,56 +42,50 @@ struct PlayerScreen: View {
   @State var playbackMenuOpen = false
   @State var desktopClearance: CGFloat = 0
   #if os(macOS)
-    @Environment(\.playerActive) private var playerActive
+    @State private var pointer = PlayerPointer()
     @State var fullscreen = false
-    @State var playbackWindow: NSWindow?
+    @Environment(\.playbackPresentation) private var presentation
+    var playbackWindow: NSWindow? { presentation?.window }
     @State private var returning = false
     @State var displaySDR = false
 
     private func immersive(_ active: Bool) {
       guard fullscreen != active else { return }
       fullscreen = active
+      pointer.update(window: nil, point: .zero, down: false)
       interaction = Date()
       visible = true
     }
-    @State private var initialFullscreen: Bool?
-    @State private var changingFullscreen = false
     @State var hoveringControls = false
     @State var showingVolume = false
     @State var hoveringBack = false
-    private func restoreWindow() {
-      playerActive?.wrappedValue = false
-      if let window = playbackWindow, let initialFullscreen {
-        PlaybackWindowRestore.restore(
-          window, initial: initialFullscreen, changing: changingFullscreen)
-      }
-      initialFullscreen = nil
-      playbackWindow = nil
+
+    func toggleFullscreen() {
+      presentation?.toggleFullscreen()
     }
 
     func returnFromPlayer() {
-      guard !returning else { return }
+      guard !returning, let playbackWindow else { return }
       returning = true
-      settings = false
-      withAnimation(reduceMotion || !style.motion ? nil : .smooth(duration: 0.22)) {
-        restoreWindow()
-        if let onReturn { onReturn() } else { dismiss() }
-      }
+      playbackWindow.close()
     }
 
     var keepControls: Bool {
-      hoveringControls || hoveringBack || repositioning || showingVolume || playbackMenuOpen
+      pointer.isOverControl || hoveringControls || hoveringBack || repositioning || showingVolume || playbackMenuOpen
     }
     @State var repositioning = false
     var showDesktopControls: Bool {
       (visible || dragging || repositioning) && player.scanDirection == 0 && !player.temporary
     }
   #else
-    var keepControls: Bool { settings || playbackMenuOpen || choosingEpisode }
+    @State var choosingRoute = false
+    @State private var pressingControl = false
+    var keepControls: Bool {
+      settings || playbackMenuOpen || choosingEpisode || choosingRoute || pressingControl
+    }
   #endif
   @State var revision = UUID()
   @State var locked = false
-  @Environment(\.cinemaStyle) private var style
   @Environment(\.accessibilityReduceMotion) var reduceMotion
   @State var visible = true
   @State var interaction = Date()
@@ -120,9 +107,8 @@ struct PlayerScreen: View {
     client: PlaybackClient, clip: Clip, episodes: [Clip], mode: String, model: PlayerModel? = nil,
     initialMark: PlaybackPoint? = nil, fromStart: Bool = false, playlistID: String = "",
     movieSet: Bool = false, exactVersion: Bool = false,
-    onReturn: (() -> Void)? = nil, onPlaying: ((Clip) -> Void)? = nil
+    onPlaying: ((Clip) -> Void)? = nil
   ) {
-    self.onReturn = onReturn
     self.client = client
     self.episodes = episodes
     self.mode = mode
@@ -183,10 +169,23 @@ extension PlayerScreen {
     return Group {
       #if os(iOS)
         playbackSurface
+          .onPreferenceChange(PhoneControlPressed.self) { pressed in
+            pressingControl = pressed
+            interaction = Date()
+          }
+          .onChange(of: player.paused) { _, paused in
+            if !paused && !locked { visible = true }
+            interaction = Date()
+          }
           .background(PlaybackOrientation())
           .ignoresSafeArea().statusBarHidden().persistentSystemOverlays(.hidden)
       #else
         playbackSurface
+          .environment(\.playerPointer, pointer)
+          .onContinuousHover { phase in
+            if case .ended = phase { pointer.update(window: nil, point: .zero, down: false) }
+          }
+          .onChange(of: player.paused) { _, _ in interaction = Date() }
       #endif
     }
     .background(.black)
@@ -216,51 +215,19 @@ extension PlayerScreen {
         DisplayAdaptation(
           window: playbackWindow, fullscreen: fullscreen, model: player, sdr: $displaySDR)
       )
-      .navigationTitle("")
-      .navigationBarBackButtonHidden(true)
-      .toolbar(.hidden, for: .windowToolbar)
-      .task {
-        await Task.yield()
-        guard !Task.isCancelled, !returning else { return }
-        playerActive?.wrappedValue = true
-        guard initialFullscreen == nil, let window = NSApp.keyWindow else { return }
-        playbackWindow = window
-        let active = window.styleMask.contains(.fullScreen)
-        initialFullscreen = active
-        immersive(active)
-        if !active && UserDefaults.standard.bool(forKey: "startFullscreen") {
-          changingFullscreen = true
-          window.toggleFullScreen(nil)
-        }
-      }
-      .onReceive(
-        NotificationCenter.default.publisher(for: NSWindow.willEnterFullScreenNotification)
-      ) { note in
-        if let window = note.object as? NSWindow, window === playbackWindow {
-          changingFullscreen = true
-        }
-      }
+      .onAppear { immersive(playbackWindow?.styleMask.contains(.fullScreen) == true) }
       .onReceive(NotificationCenter.default.publisher(for: NSWindow.didEnterFullScreenNotification))
       { note in
         if let window = note.object as? NSWindow, window === playbackWindow {
-          changingFullscreen = false
           immersive(true)
-        }
-      }
-      .onReceive(NotificationCenter.default.publisher(for: NSWindow.willExitFullScreenNotification))
-      { note in
-        if let window = note.object as? NSWindow, window === playbackWindow {
-          changingFullscreen = true
         }
       }
       .onReceive(NotificationCenter.default.publisher(for: NSWindow.didExitFullScreenNotification))
       { note in
         if let window = note.object as? NSWindow, window === playbackWindow {
-          changingFullscreen = false
           immersive(false)
         }
       }
-      .onDisappear { restoreWindow() }
       .onChange(of: volume) { _, value in player.setVolume(value) }
     #endif
     .onChange(of: playbackMenuOpen) { _, _ in interaction = Date() }
