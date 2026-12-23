@@ -71,7 +71,8 @@ struct PlayerScreen: View {
     }
 
     var keepControls: Bool {
-      pointer.isOverControl || hoveringControls || hoveringBack || repositioning || showingVolume || playbackMenuOpen
+      pointer.isOverControl || hoveringControls || hoveringBack || repositioning || showingVolume
+        || playbackMenuOpen
     }
     @State var repositioning = false
     var showDesktopControls: Bool {

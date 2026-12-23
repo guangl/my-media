@@ -38,7 +38,8 @@
   }
 
   @Test @MainActor func playerPointerFollowsResizedControlsAndIgnoresOtherWindows() {
-    let player = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 500),
+    let player = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 800, height: 500),
       styleMask: [.titled], backing: .buffered, defer: false)
     let library = NSWindow()
     let pointer = PlayerPointer()
