@@ -7,6 +7,14 @@ import Testing
   import AppKit
   import SwiftUI
 
+  @Test func routeControlReleasesWhenTouchLeavesOrEnds() {
+    let bounds = CGRect(x: 0, y: 0, width: 44, height: 44)
+    let center = CGPoint(x: 22, y: 22)
+    #expect(routeControlPressed(active: true, location: center, bounds: bounds))
+    #expect(!routeControlPressed(active: true, location: CGPoint(x: 45, y: 22), bounds: bounds))
+    #expect(!routeControlPressed(active: false, location: center, bounds: bounds))
+  }
+
   @Test @MainActor func phoneButtonFeedbackKeepsItsFullTargetWhenPressed() throws {
     for size: CGFloat in [44, 48, 64] {
       func sample(pressed: Bool, enabled: Bool) throws -> CGFloat {

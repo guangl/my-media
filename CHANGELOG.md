@@ -4,6 +4,12 @@
 
 ## 未发布
 
+## [1.0.0-rc.16](https://github.com/guangl/my-media/tree/v1.0.0-rc.16) · 2026-12-24
+
+- 包含未发布的 rc.15 中的 Mac 独立播放窗口和 iPhone 全屏播放改进。
+- 补充 iPhone 投放按钮移出和松手时取消按压反馈的测试。
+- 从 rc.14 升级无需迁移数据库。macOS 安装包采用本地签名，iPhone 需要自行签名。
+
 ## [1.0.0-rc.15](https://github.com/guangl/my-media/tree/v1.0.0-rc.15) · 2026-12-23
 
 - Mac 播放器使用独立窗口，默认全屏打开。按 Esc 只退出播放窗口的全屏模式，返回时保留主窗口大小、全屏状态和侧边栏。

@@ -2,7 +2,13 @@ import SwiftUI
 
 #if os(iOS)
   import AVKit
+#endif
 
+func routeControlPressed(active: Bool, location: CGPoint, bounds: CGRect) -> Bool {
+  active && bounds.contains(location)
+}
+
+#if os(iOS)
   struct PhoneRouteControl: View {
     @Binding var presenting: Bool
     @Binding var interaction: Date
@@ -40,11 +46,10 @@ import SwiftUI
       // Observe the native picker without intercepting its button's touch-up.
       @objc func track(_ gesture: UILongPressGestureRecognizer) {
         guard let view = gesture.view else { return }
-        let inside = view.bounds.contains(gesture.location(in: view))
-        switch gesture.state {
-        case .began, .changed: touch(inside)
-        default: touch(false)
-        }
+        touch(
+          routeControlPressed(
+            active: gesture.state == .began || gesture.state == .changed,
+            location: gesture.location(in: view), bounds: view.bounds))
       }
 
       func gestureRecognizer(
