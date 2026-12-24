@@ -269,3 +269,110 @@ extension ClipDetail {
     }
   }
 }
+
+extension ClipDetail {
+  func acceptMetadata(_ detail: Clip) {
+    let previous = metadata[detail.id] ?? (detail.id == clip.id ? clip : nil)
+    guard DetailPlayback.accepts(detail, replacing: previous) else { return }
+    if let row = episodes.first(where: { $0.id == detail.id }),
+      !DetailPlayback.accepts(detail, replacing: row)
+    {
+      return
+    }
+    if metadata[detail.id] != detail { metadata[detail.id] = detail }
+    if let index = episodes.firstIndex(where: { $0.id == detail.id }) {
+      let progress = episodes[index].progress
+      episodes[index] = detail
+      episodes[index].progress = progress
+    }
+  }
+
+  func loadEpisodes() async {
+    defer { if !Task.isCancelled { resolvingEpisode = false } }
+    do {
+      pendingPage = ""
+      let origin = item.id
+      let anchor = playback.selected?.id ?? (exactEpisode ? clip.id : "recent")
+      let result = try await EpisodeWindow.fetch(
+        client, library: library, clip: clip, anchor: anchor, fillSeason: true)
+      try Task.checkCancellation()
+      guard item.id == origin, !playback.showing else { return }
+      var rows = result.items
+      if resumeID == origin, let index = rows.firstIndex(where: { $0.id == origin }) {
+        rows[index].progress = resume.records.first ?? .init()
+      }
+      var next = playback
+      next.refresh(
+        rows, recent: rows.first { $0.id == result.episodeRecent },
+        preserveSelection: exactEpisode || !manualVersion.isEmpty)
+      let selected = next.selected ?? clip
+      let row = rows.first { $0.id == selected.id }
+      let detail: Clip?
+      if let row, row.id != origin || resolvingEpisode {
+        detail = try? await fullDetail(row)
+      } else {
+        detail = nil
+      }
+      guard !Task.isCancelled, item.id == origin, !playback.showing, pendingPage.isEmpty,
+        playback.launchID == next.launchID
+      else { return }
+      window.replace(result)
+      RecentEpisodes.shared.remember(rows, client: client, library: library, clip: clip)
+      episodes = rows
+      indexReceived = .now
+      if let detail { acceptMetadata(detail) }
+      if let row, row.id != resumeID { seedProgress(detail ?? row) }
+      playback = next
+    } catch { if !Task.isCancelled { message = "选集加载失败" } }
+  }
+
+  private func fullDetail(_ row: Clip) async throws -> Clip {
+    try await DetailFields.shared.selection(row, server: client.address) {
+      try await client.clips([row.id]).first
+    }
+  }
+
+  private func seedProgress(_ target: Clip) {
+    resumeID = target.id
+    resume = .with { $0.records = [target.progress] }
+  }
+
+  func loadPage(_ anchor: String) async {
+    guard !anchor.isEmpty else { return }
+    defer { if pendingPage == anchor { pendingPage = "" } }
+    do {
+      let origin = item.id
+      let local = episodes.first { $0.id == anchor && $0.season == item.season }
+      let page: EpisodeWindow.Page?
+      if local != nil {
+        page = nil
+      } else {
+        page = try await EpisodeWindow.fetch(
+          client, library: library, clip: clip, anchor: anchor, fillSeason: true)
+      }
+      guard !Task.isCancelled, pendingPage == anchor, !marking else { return }
+      if let page, anchor.hasPrefix("start:") {
+        window.extend(page, at: anchor, rows: &episodes)
+        return
+      }
+      // Index rows omit artwork, synopsis and scores. Keep the old hero until detail arrives.
+      guard let row = local ?? page?.items.first(where: { $0.id == anchor }) else {
+        throw URLError(.badServerResponse)
+      }
+      let target = try await fullDetail(row)
+      guard !Task.isCancelled, pendingPage == anchor, item.id == origin,
+        !playback.showing, !marking
+      else { return }
+      if let page {
+        episodes = page.items
+        window.replace(page)
+        indexReceived = .now
+      }
+      acceptMetadata(target)
+      seedProgress(target)
+      playback.selected = target
+    } catch {
+      if !Task.isCancelled { message = "选集加载失败，请重新滑动或切换季" }
+    }
+  }
+}

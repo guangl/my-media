@@ -1,11 +1,12 @@
-#if os(macOS)
-  import AppKit
-#endif
 import Foundation
 import SwiftUI
 import Testing
 
 @testable import MyMediaKit
+
+#if os(macOS)
+  import AppKit
+#endif
 
 private func episodeRows() -> [Clip] {
   let library = UUID().uuidString
@@ -304,6 +305,14 @@ private func episodeRows() -> [Clip] {
 }
 
 #if os(macOS)
+  @MainActor private func scrollView(_ view: NSView) -> NSScrollView? {
+    if let scroll = view as? NSScrollView { return scroll }
+    for child in view.subviews {
+      if let scroll = scrollView(child) { return scroll }
+    }
+    return nil
+  }
+
   @Test @MainActor func lastEpisodeRemainsVisibleAfterCardWidthChanges() async throws {
     var rows = episodeRows()
     for number in 6...12 {
@@ -314,7 +323,8 @@ private func episodeRows() -> [Clip] {
     }
     func picker(_ season: [Clip], _ index: Int) -> some View {
       EpisodePicker(
-        client: PlaybackClient(address: "file:///isolated"), episodes: season, current: season[index],
+        client: PlaybackClient(address: "file:///isolated"), episodes: season,
+        current: season[index],
         resume: nil, window: EpisodeWindow(), request: { _ in },
         controls: { EmptyView() })
     }
@@ -325,13 +335,6 @@ private func episodeRows() -> [Clip] {
     window.isReleasedWhenClosed = false
     window.contentView = host
     defer { window.close() }
-    func scrollView(_ view: NSView) -> NSScrollView? {
-      if let scroll = view as? NSScrollView { return scroll }
-      for child in view.subviews {
-        if let scroll = scrollView(child) { return scroll }
-      }
-      return nil
-    }
     for width in [760, 1180] {
       window.setContentSize(CGSize(width: width, height: 330))
       host.layoutSubtreeIfNeeded()

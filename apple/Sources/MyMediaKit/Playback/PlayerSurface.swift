@@ -120,7 +120,8 @@ extension PlayerScreen {
         #if os(iOS)
           .environment(
             \.captionClearance,
-            CaptionAppearance.phoneClearance(footer: showsPhoneControls && !locked ? phoneFooterHeight : 0)
+            CaptionAppearance.phoneClearance(
+              footer: showsPhoneControls && !locked ? phoneFooterHeight : 0)
           )
         #else
           .environment(\.captionClearance, showDesktopControls && !locked ? desktopClearance : 0)

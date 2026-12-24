@@ -32,7 +32,8 @@ final class MediaKeys {
     position.isEnabled = true
     let token = position.addTarget { @Sendable [weak model] event in
       guard let seconds = (event as? MPChangePlaybackPositionCommandEvent)?.positionTime,
-        seconds.isFinite, seconds >= 0 else { return .commandFailed }
+        seconds.isFinite, seconds >= 0
+      else { return .commandFailed }
       Task { @MainActor in
         guard let model, model === Self.owner?.model, !model.finished else { return }
         model.seek(seconds)

@@ -109,7 +109,9 @@ struct EpisodePicker<Controls: View>: View {
               width = min(240, max(120, (space - 32) / 2))
             #endif
           }
-          .defaultScrollAnchor(rows.last?.id == current.id ? .trailing : .leading, for: .initialOffset)
+          .defaultScrollAnchor(
+            rows.last?.id == current.id ? .trailing : .leading, for: .initialOffset
+          )
           .scrollPosition(id: $centered, anchor: .center)
           .onChange(of: centered) { _, id in
             guard let id else { return }

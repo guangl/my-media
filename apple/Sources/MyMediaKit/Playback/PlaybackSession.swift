@@ -60,7 +60,9 @@ import SwiftUI
 
       override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
-        guard let window = view.window, let active = window.windowScene, scene == nil else { return }
+        guard let window = view.window, let active = window.windowScene, scene == nil else {
+          return
+        }
         scene = active
         let players = PlaybackAppDelegate.players
         if let existing = players.object(forKey: active) {

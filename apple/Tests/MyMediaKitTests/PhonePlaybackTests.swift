@@ -157,7 +157,9 @@ import Testing
 
 @Test func timelineCommitsLiftPositionAfterFastForwardAndReverseDrags() {
   var scrub = PlayerScrub()
-  for (last, lift, expected) in [(200.0, 300.0, 710.0), (450, 150, 355), (10, -5, 0), (590, 610, 1420)] {
+  for (last, lift, expected) in [
+    (200.0, 300.0, 710.0), (450, 150, 355), (10, -5, 0), (590, 610, 1420),
+  ] {
     scrub.move(to: PlayerScrub.seconds(at: last, width: 600, duration: 1420))
     let committed = scrub.release(at: lift, width: 600, duration: 1420)
     #expect(committed == expected)
@@ -172,11 +174,11 @@ import Testing
   model.info = SessionInfo.with { $0.duration = 120 }
   model.current = 42
   model.paused = false
-  func tap(_ x: CGFloat, locked: Bool = false) {
+  func tap(_ position: CGFloat, locked: Bool = false) {
     PlaybackGestures(
       model: model, locked: locked, seconds: 15, backward: 5, volume: .constant(1),
       dimming: .constant(0), visible: .constant(false), interaction: .constant(.distantPast)
-    ).doubleTap(at: x, width: 900)
+    ).doubleTap(at: position, width: 900)
   }
   tap(450, locked: true)
   #expect(!model.paused && model.current == 42)
@@ -211,7 +213,8 @@ import Testing
   #expect(playing[MPMediaItemPropertyPlaybackDuration] as? Double == 1420)
   #expect(playing[MPNowPlayingInfoPropertyElapsedPlaybackTime] as? Double == 497)
   #expect(playing[MPNowPlayingInfoPropertyPlaybackRate] as? Double == 1.5)
-  #expect(playing[MPNowPlayingInfoPropertyMediaType] as? UInt == MPNowPlayingInfoMediaType.video.rawValue)
+  #expect(
+    playing[MPNowPlayingInfoPropertyMediaType] as? UInt == MPNowPlayingInfoMediaType.video.rawValue)
   let paused = MediaKeys.metadata(
     title: title, hidden: true, duration: 1420, position: 520, rate: 0)
   #expect(paused[MPMediaItemPropertyTitle] as? String == "正在观看")

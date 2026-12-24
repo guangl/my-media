@@ -326,11 +326,13 @@ private func sampleEpisodes() -> [Clip] {
   var page = EpisodeWindow.Page()
   page.items = Array(rows.suffix(5))
   page.episodeRecent = rows[11].id
-  page.episodeSeasons = [.with {
-    $0.season = rows[11].season
-    $0.firstID = rows[0].id
-    $0.count = 12
-  }]
+  page.episodeSeasons = [
+    .with {
+      $0.season = rows[11].season
+      $0.firstID = rows[0].id
+      $0.count = 12
+    }
+  ]
   let start = "start:" + rows[0].id
   #expect(EpisodeWindow.seasonStart(page, anchor: "recent") == start)
   #expect(EpisodeWindow.seasonStart(page, anchor: rows[11].id) == start)
@@ -350,7 +352,12 @@ private func sampleEpisodes() -> [Clip] {
   index.episode = "1"
   index.revision = "10"
   var detail = index
-  detail.fields = [.with { $0.key = "logo"; $0.value = "poster" }]
+  detail.fields = [
+    .with {
+      $0.key = "logo"
+      $0.value = "poster"
+    }
+  ]
   let first = try await cache.selection(index, server: "local") { detail }
   #expect(first.detail("logo") == "poster")
   index.progress.position = 497

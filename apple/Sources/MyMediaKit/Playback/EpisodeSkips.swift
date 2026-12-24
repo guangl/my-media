@@ -91,7 +91,8 @@ extension PlayerModel {
     guard let target = pendingSeek.destination, pendingSeek.accept(time) else { return false }
     // Near the boundary a sub-second seek is indistinguishable from normal progress.
     guard let origin = pendingSeek.skipOrigin, target - origin >= 1, time >= target - 0.1,
-      time > origin else { return true }
+      time > origin
+    else { return true }
     offerUndo(at: origin)
     return true
   }

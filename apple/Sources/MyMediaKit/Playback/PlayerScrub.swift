@@ -20,9 +20,9 @@ struct PlayerScrub {
   }
 
   // The final touch can move past the last onChanged sample before lift-off.
-  mutating func release(at x: CGFloat, width: CGFloat, duration: Double) -> Double? {
+  mutating func release(at position: CGFloat, width: CGFloat, duration: Double) -> Double? {
     guard dragging, width > 0, duration > 0 else { return nil }
-    target = Self.seconds(at: x, width: width, duration: duration)
+    target = Self.seconds(at: position, width: width, duration: duration)
     return edit(false, current: target)
   }
 

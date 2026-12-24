@@ -193,7 +193,8 @@ struct EpisodeWindow {
       let season = page.episodeSeasons.first(where: { $0.season == item.season }),
       season.count <= 12, !season.firstID.isEmpty
     else { return nil }
-    let section = EpisodeSection(id: item.season, items: page.items.filter { $0.season == item.season })
+    let section = EpisodeSection(
+      id: item.season, items: page.items.filter { $0.season == item.season })
     guard section.representatives(currentID: id).count < Int(season.count) else { return nil }
     return "start:" + season.firstID
   }
