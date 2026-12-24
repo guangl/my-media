@@ -112,6 +112,10 @@ class Fixture(BaseHTTPRequestHandler):
                 assert data["context"]["next"] == ["Hello", "Bye"]
             if not data["subtitle"]:
                 assert set(data["fields"]) <= {"title", "summary", "episodeTitle", "episodeSummary"}
+            if data["target_language"] == "en-US" and {"title", "episodeTitle"} <= set(data["fields"]):
+                # Simulate a rejected mixed response. Accept only isolated retries.
+                self.send_error(502)
+                return
             if data["target_language"] == "en-US":
                 result = {
                     k: {
@@ -382,6 +386,9 @@ with (
             movie = wait(lambda: ready_at(expected["Rain"], lib))
             assert all(ok for _, ok in discovery) and len(discovery) >= 2, discovery
             assert expected["Blue Planet"].with_suffix(".en.srt").read_text() == english
+            batches = [set(t["fields"]) for t in translations if t["target_language"] == "en-US"]
+            assert any({"episodeTitle", "title"} <= keys for keys in batches), batches
+            assert {"episodeTitle", "episodeSummary"} in batches, batches
             assert episode["title"] == "Blue Planet" and movie["title"] == "雨"
             fields = {f["key"]: f.get("value") for f in episode["fields"]}
             assert (

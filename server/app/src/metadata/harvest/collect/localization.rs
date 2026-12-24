@@ -64,7 +64,7 @@ impl LanguageSettings {
                                 let batch = &missing[offset..end];
                                 let Ok(Some(translated)) = tokio::time::timeout_at(
                                     deadline,
-                                    translator.translate(client, scope, &target, batch),
+                                    translator.translate(client, scope, &target, batch, deadline),
                                 )
                                 .await
                                 else {
@@ -243,6 +243,7 @@ impl Translator {
         scope: &str,
         target: &str,
         batch: &[(&String, &String)],
+        deadline: tokio::time::Instant,
     ) -> Option<Texts> {
         let body = serde_json::to_vec(batch).ok()?;
         let key = reuse::digest(&[
@@ -254,7 +255,10 @@ impl Translator {
             &body,
         ]);
         let result = reuse::recent(key, async {
-            let fields = self.uncached(client, target, batch).await.ok_or(())?;
+            let fields = self
+                .uncached(client, target, batch, deadline)
+                .await
+                .ok_or(())?;
             serde_json::to_string(&fields).map(Some).map_err(|_| ())
         })
         .await
@@ -267,6 +271,7 @@ impl Translator {
         client: &Client,
         target: &str,
         batch: &[(&String, &String)],
+        deadline: tokio::time::Instant,
     ) -> Option<Texts> {
         let _permit = self.permits.acquire().await.ok()?;
         if self
@@ -277,7 +282,34 @@ impl Translator {
         {
             return None;
         }
-        let result = self.request(client, target, batch).await;
+        // One malformed model reply must not suppress all sibling episodes.
+        // Retry only a gateway failure, within localize's original deadline.
+        let result = match self.request(client, target, batch).await {
+            Ok(fields) => Some(fields),
+            Err(details) if details["status"] == 502 => {
+                let (episode, work): (Vec<_>, Vec<_>) =
+                    batch.iter().copied().partition(|(key, _)| {
+                        matches!(key.as_str(), "episodeTitle" | "episodeSummary")
+                    });
+                if episode.is_empty() || work.is_empty() {
+                    self.request(client, target, batch).await.ok()
+                } else if let Ok(mut fields) = self.request(client, target, &episode).await {
+                    // Keep a completed episode even if the work retry runs out of time.
+                    if let Ok(Ok(other)) = tokio::time::timeout_at(
+                        deadline - Duration::from_millis(100),
+                        self.request(client, target, &work),
+                    )
+                    .await
+                    {
+                        fields.extend(other);
+                    }
+                    Some(fields)
+                } else {
+                    None
+                }
+            }
+            Err(_) => None,
+        };
         if result.is_none() {
             *self.retry_after.lock().ok()? =
                 Some(tokio::time::Instant::now() + Duration::from_secs(30));
@@ -290,26 +322,23 @@ impl Translator {
         client: &Client,
         target: &str,
         batch: &[(&String, &String)],
-    ) -> Option<Texts> {
+    ) -> Result<Texts, Value> {
         let result = self
             .send(client, target, batch)
             .await
-            .map_err(|details| {
-                diagnostics::warn("translation_request_failed", details);
+            .inspect_err(|details| {
+                diagnostics::warn("translation_request_failed", details.clone());
+            })?;
+        Ok(batch
+            .iter()
+            .zip(result.translations)
+            .filter_map(|((key, _), value)| {
+                let value = value?;
+                let value = value.trim();
+                (!value.is_empty() && value.chars().count() <= 8000)
+                    .then(|| ((*key).clone(), value.to_owned()))
             })
-            .ok()?;
-        Some(
-            batch
-                .iter()
-                .zip(result.translations)
-                .filter_map(|((key, _), value)| {
-                    let value = value?;
-                    let value = value.trim();
-                    (!value.is_empty() && value.chars().count() <= 8000)
-                        .then(|| ((*key).clone(), value.to_owned()))
-                })
-                .collect(),
-        )
+            .collect())
     }
     async fn send(
         &self,
