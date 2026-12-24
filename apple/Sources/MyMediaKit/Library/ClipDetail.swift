@@ -15,6 +15,7 @@ struct ClipDetail: View {
   @State private var playback = DetailPlayback()
   @State private var episodes: [Clip] = []
   @State private var episodeRevision = 0
+  @State private var indexReceived: ContinuousClock.Instant?
   @State private var resolvingEpisode: Bool
   @State private var resume = WatchReply()
   @State private var message = ""
@@ -48,7 +49,7 @@ struct ClipDetail: View {
   ) {
     self.client = client
     self.library = library
-    self.clip = clip
+    self.clip = DetailFields.shared.read(clip, server: client.address) ?? clip
     self.exactEpisode = exactEpisode
     _resolvingEpisode = State(initialValue: !exactEpisode && clip.supportsEpisodes)
     _episodes = State(
@@ -133,7 +134,7 @@ struct ClipDetail: View {
   private var episodeList: some View {
     EpisodePicker(
       client: client, episodes: episodes, current: item, selected: $playback.selected,
-      resume: playback.lastPlayed, loadPage: loadMetadata
+      resume: playback.lastPlayed
     ) { EmptyView() }
   }
 
@@ -316,9 +317,18 @@ extension ClipDetail {
       // The shelf snapshot can predate a background translation. Keep it
       // visible until the full record for this exact episode arrives.
       let id = item.id
+      let indexed = episodes.first { $0.id == id }
+      if let cached = DetailFields.shared.read(indexed ?? item, server: client.address) {
+        acceptMetadata(cached)
+        // A fresh server index already confirmed this exact revision.
+        if indexed != nil, let indexReceived, indexReceived.duration(to: .now) < .seconds(15) {
+          return
+        }
+      }
       guard let latest = try? await client.clips([id]).first, !Task.isCancelled,
         item.id == id
       else { return }
+      DetailFields.shared.save(latest, server: client.address)
       acceptMetadata(latest)
     }
     .onChange(of: playback.showing) { _, visible in
@@ -332,18 +342,12 @@ extension ClipDetail {
     .task(id: episodeRevision) { await loadEpisodes() }
   }
 
-  private func loadMetadata(_ ids: [String]) async {
-    let pending = ids.filter { metadata[$0] == nil && $0 != clip.id }
-    guard !pending.isEmpty, let details = try? await client.clips(pending), !Task.isCancelled else {
-      return
-    }
-    for detail in details { acceptMetadata(detail) }
-  }
-
   private func acceptMetadata(_ detail: Clip) {
     let previous = metadata[detail.id] ?? (detail.id == clip.id ? clip : nil)
     guard DetailPlayback.accepts(detail, replacing: previous) else { return }
-    metadata[detail.id] = detail
+    if let row = episodes.first(where: { $0.id == detail.id }),
+      !DetailPlayback.accepts(detail, replacing: row) { return }
+    if metadata[detail.id] != detail { metadata[detail.id] = detail }
     if let index = episodes.firstIndex(where: { $0.id == detail.id }) {
       let progress = episodes[index].progress
       episodes[index] = detail
@@ -359,6 +363,7 @@ extension ClipDetail {
       try Task.checkCancellation()
       RecentEpisodes.shared.remember(result.rows, client: client, library: library, clip: clip)
       episodes = result.rows
+      indexReceived = .now
       if resumeID == item.id, let index = episodes.firstIndex(where: { $0.id == item.id }) {
         episodes[index].progress = resume.records.first ?? .init()
       }

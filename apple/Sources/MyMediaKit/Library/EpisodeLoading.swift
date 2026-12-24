@@ -37,6 +37,7 @@ extension EpisodeSection {
     try await load(library: library, clip: clip) { original in
       var request = original
       request.episodeIndex = compact || firstPageOnly
+      request.displayOnly = request.episodeIndex
       var page = try await StatusClient.client(client.address).catalog(request: request)
       if firstPageOnly { page.next = "" }
       return page

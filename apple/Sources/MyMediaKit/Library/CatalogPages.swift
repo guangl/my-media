@@ -49,6 +49,7 @@ struct CatalogQuery: Hashable {
   func request(after cursor: String) -> Mymedia_V1_CatalogRequest {
     var request = Mymedia_V1_CatalogRequest()
     request.skipStats = true
+    request.displayOnly = search.isEmpty && !allLibraries && (group.isEmpty || group == "work")
     request.includeProgress = true
     request.libraryID = allLibraries ? "" : library
     request.allLibraries = allLibraries

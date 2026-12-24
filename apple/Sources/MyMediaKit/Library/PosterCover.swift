@@ -3,16 +3,29 @@ import SwiftUI
 
 extension Clip {
   var usesJacket: Bool { provider == "av" && hasPoster }
+
+  func posterWidth(points: CGFloat, scale: CGFloat) -> Int {
+    // A landscape jacket uses only its right half in a portrait frame.
+    let spread = usesJacket && thumbnail.hasSuffix("-1440-q90-v1.webp")
+    let pixels = points * scale * (spread ? 2 : 1)
+    if pixels <= 240 { return 240 }
+    return pixels <= 480 ? 480 : 960
+  }
 }
 
 struct PosterCover: View {
   @Environment(\.cinemaStyle) private var style
+  @Environment(\.displayScale) private var scale
   let client: PlaybackClient
   let clip: Clip
 
   var body: some View {
     ArtworkFrame(aspect: PosterLayout.aspect, radius: CGFloat(style.radius)) {
-      Thumbnail(client: client, clip: clip, width: 480, fill: true)
+      GeometryReader { box in
+        let width = clip.posterWidth(points: box.size.width, scale: scale)
+        Thumbnail(client: client, clip: clip, width: width, fill: true)
+          .frame(width: box.size.width, height: box.size.height)
+      }
     }
   }
 }

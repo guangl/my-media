@@ -7,7 +7,6 @@ struct EpisodePicker<Controls: View>: View {
   let current: Clip
   @Binding var selected: Clip?
   let resume: Clip?
-  var loadPage: ([String]) async -> Void = { _ in }
   @ViewBuilder let controls: () -> Controls
   @State private var centered: String?
   #if os(macOS)
@@ -47,7 +46,7 @@ struct EpisodePicker<Controls: View>: View {
         }
         ScrollView(.horizontal, showsIndicators: false) {
           LazyHStack(alignment: .top, spacing: 12) {
-            ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
+            ForEach(rows, id: \.id) { row in
               episodeButton(row)
                 #if os(macOS)
                   .focused($focus, equals: row.id)
@@ -61,20 +60,6 @@ struct EpisodePicker<Controls: View>: View {
                   }
                 #endif
                 .id(row.id)
-                .task(id: row.id) {
-                  let start = index / 12 * 12
-                  if index == start || row.id == current.id {
-                    await loadPage(Array(rows.dropFirst(start).prefix(12).map(\.id)))
-                  }
-                }
-                #if os(macOS)
-                  .onHover { inside in
-                    if inside && index % 12 == 10 {
-                      let ids = rows.dropFirst(index + 2).prefix(12).map(\.id)
-                      Task { await loadPage(ids) }
-                    }
-                  }
-                #endif
             }
           }.scrollTargetLayout().padding(4)
         }

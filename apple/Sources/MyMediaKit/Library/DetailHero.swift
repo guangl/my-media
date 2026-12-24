@@ -274,6 +274,9 @@ extension Clip {
   }
 
   private var detailResolution: String {
+    if !videoResolution.isEmpty {
+      return ["4k", "sd"].contains(videoResolution) ? videoResolution.uppercased() : videoResolution
+    }
     let text = (detail("resolution") + " " + technical).lowercased()
     let tokens = Set(text.components(separatedBy: CharacterSet.alphanumerics.inverted))
     for value in ["4320p", "2160p", "4k", "1440p", "1080p", "720p", "576p", "480p", "sd"]
@@ -308,6 +311,9 @@ extension Clip {
   }
 
   var episodeDuration: String {
+    if measuredSeconds.isFinite, measuredSeconds > 0 {
+      return String(max(1, Int((min(measuredSeconds, 31_536_000) / 60).rounded()))) + " 分钟"
+    }
     let fields = technical.split(separator: " ")
     var seconds = progress.duration
     if let index = fields.firstIndex(of: "秒"), index > 0,

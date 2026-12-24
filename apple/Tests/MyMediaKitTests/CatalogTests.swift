@@ -312,3 +312,43 @@ func restoredWallRetriesTheWholeChainAndKeepsLibraryOffsetsSeparate() async thro
   locations.save(query, y: 0, batches: 1)
   #expect(locations.read(query) == nil)
 }
+
+@Test func displayPayloadUsesMeasuredValuesAndKeepsSearchDetails() {
+  let wall = CatalogQuery.libraryWall("tv", kind: "anime", rules: .init())
+  #expect(wall.request(after: "next").displayOnly)
+  #expect(!CatalogQuery.workSearch("天空", library: "tv").request(after: "").displayOnly)
+  var clip = Clip()
+  clip.technical = "120 秒 · 720p"
+  #expect(clip.episodeDuration == "2 分钟")
+  clip.measuredSeconds = 1440
+  clip.videoResolution = "1080p"
+  #expect(clip.episodeDuration == "24 分钟")
+  #expect(clip.detailMetadata.contains("1080p"))
+  clip.thumbnail = "/images/posters/abc-1440-q90-v1.webp"
+  #expect(clip.artwork(width: 480) == "/images/posters/abc-480-q82-v1.webp")
+  #expect(clip.posterWidth(points: 110, scale: 2) == 240)
+  #expect(clip.posterWidth(points: 110, scale: 3) == 480)
+  #expect(clip.posterWidth(points: 270, scale: 2) == 960)
+  clip.provider = "av"
+  #expect(clip.posterWidth(points: 110, scale: 2) == 480)
+}
+
+@Test @MainActor func fullDetailCacheRequiresSameServerAndRevision() {
+  let cache = DetailFields()
+  let now = ContinuousClock.now
+  var item = Clip()
+  item.id = "one"
+  item.revision = "2"
+  item.fields = [.with { $0.key = "episodeSummary"; $0.value = "简介" }]
+  cache.save(item, server: "a", now: now)
+  item.fields = []
+  item.progress.position = 60
+  item.favorite = true
+  let hit = cache.read(item, server: "a")
+  #expect(hit?.summary == "简介")
+  #expect(hit?.favorite == true && hit?.progress.position == 60)
+  #expect(cache.read(item, server: "b") == nil)
+  #expect(cache.read(item, server: "a", now: now.advanced(by: .seconds(46))) == nil)
+  item.revision = "3"
+  #expect(cache.read(item, server: "a") == nil)
+}

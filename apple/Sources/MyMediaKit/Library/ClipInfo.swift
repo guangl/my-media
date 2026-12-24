@@ -16,7 +16,12 @@ extension Mymedia_V1_CatalogItem {
 
   func artwork(width: Int) -> String {
     guard hasPoster else { return thumbnail }
-    return thumbnail.replacingOccurrences(of: "-480-q82-v1.webp", with: "-\(width)-q82-v1.webp")
+    guard [240, 480, 960].contains(width) else { return thumbnail }
+    for suffix in ["-480-q82-v1.webp", "-960-q82-v1.webp", "-1440-q90-v1.webp"]
+    where thumbnail.hasSuffix(suffix) {
+      return String(thumbnail.dropLast(suffix.count)) + "-\(width)-q82-v1.webp"
+    }
+    return thumbnail
   }
 
   var summary: String {
@@ -165,8 +170,9 @@ struct ClipProgress: View {
 
   var fraction: Double? {
     if item.progress.watched { return 1 }
-    guard item.progress.duration > 0, item.progress.position > 0 else { return nil }
-    return min(1, item.progress.position / item.progress.duration)
+    let duration = item.progress.duration > 0 ? item.progress.duration : item.measuredSeconds
+    guard duration.isFinite, duration > 0, item.progress.position > 0 else { return nil }
+    return min(1, item.progress.position / duration)
   }
 
   var label: String {
