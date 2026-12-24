@@ -274,3 +274,18 @@ private func episodeRows() -> [Clip] {
   single.refresh([unseasoned], recent: nil, preserveSelection: false)
   #expect(single.selected == unseasoned)
 }
+
+@Test func detailRefreshKeepsNewerTranslationWhenAnOlderPageArrivesLate() {
+  var snapshot = episodeRows()[0]
+  snapshot.revision = "9"
+  var translated = snapshot
+  translated.revision = "10"
+  translated.fields.append(.with {
+    $0.key = "episodeSummary"
+    $0.value = "新的中文简介"
+  })
+  #expect(DetailPlayback.accepts(translated, replacing: snapshot))
+  #expect(!DetailPlayback.accepts(snapshot, replacing: translated))
+  #expect(!DetailPlayback.accepts(translated, replacing: episodeRows()[1]))
+  #expect(DetailPlayback.accepts(translated, replacing: nil))
+}

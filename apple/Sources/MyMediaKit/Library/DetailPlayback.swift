@@ -24,6 +24,12 @@ struct DetailPlayback {
   private var followingPlayback = false
   private var opened = false
 
+  static func accepts(_ detail: Clip, replacing previous: Clip?) -> Bool {
+    guard let previous else { return true }
+    guard detail.id == previous.id else { return false }
+    return (UInt64(detail.revision) ?? 0) >= (UInt64(previous.revision) ?? 0)
+  }
+
   mutating func begin(restart: Bool) {
     launchID = UUID()
     fromStart = restart

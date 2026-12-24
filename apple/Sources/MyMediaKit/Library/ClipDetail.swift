@@ -2,6 +2,7 @@ import MyMediaUI
 import SwiftUI
 
 struct ClipDetail: View {
+  @Environment(\.scenePhase) private var scenePhase
   @State private var sourceDeleted = false
   @Environment(\.cinemaStyle) private var style
   @State private var posterAccent: Color?
@@ -310,6 +311,16 @@ extension ClipDetail {
       resume = WatchReply()
       await refresh()
     }
+    .task(id: scenePhase == .active && !resolvingEpisode && !playback.showing ? item.id : nil) {
+      guard scenePhase == .active, !resolvingEpisode, !playback.showing else { return }
+      // The shelf snapshot can predate a background translation. Keep it
+      // visible until the full record for this exact episode arrives.
+      let id = item.id
+      guard let latest = try? await client.clips([id]).first, !Task.isCancelled,
+        item.id == id
+      else { return }
+      acceptMetadata(latest)
+    }
     .onChange(of: playback.showing) { _, visible in
       if !visible {
         Task {
@@ -326,7 +337,18 @@ extension ClipDetail {
     guard !pending.isEmpty, let details = try? await client.clips(pending), !Task.isCancelled else {
       return
     }
-    for detail in details { metadata[detail.id] = detail }
+    for detail in details { acceptMetadata(detail) }
+  }
+
+  private func acceptMetadata(_ detail: Clip) {
+    let previous = metadata[detail.id] ?? (detail.id == clip.id ? clip : nil)
+    guard DetailPlayback.accepts(detail, replacing: previous) else { return }
+    metadata[detail.id] = detail
+    if let index = episodes.firstIndex(where: { $0.id == detail.id }) {
+      let progress = episodes[index].progress
+      episodes[index] = detail
+      episodes[index].progress = progress
+    }
   }
 
   private func loadEpisodes() async {
