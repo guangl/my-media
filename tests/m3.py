@@ -1362,14 +1362,17 @@ with (
         art = api("CreateLibrary", dict(name="海报", roots=[str(art_root)],
                                        provider="local", kind="series", language="zh-CN"))["id"]
         wait_for(api, "completed", api("ManageTask", dict(action="scan", id=art))["id"])
-        # Thumbnail generation can finish before the backdrop field is published.
-        for _ in range(100):
+        # A scan can finish while the artwork worker is still queued behind the
+        # playback fixtures. Wait for both assets, and fail early on a terminal error.
+        deadline = time.monotonic() + 60
+        while time.monotonic() < deadline:
             rows = api("Catalog", dict(libraryId=art)).get("items", [])
             row = rows[0] if rows else {}
             backdrop = next((f.get("value") for f in row.get("fields", []) if f["key"] == "backdrop"), None)
             if row.get("thumbnail") and backdrop:
                 break
-            time.sleep(0.1)
+            assert row.get("state") not in ("error", "offline", "missing"), row
+            time.sleep(0.25)
         else:
             raise AssertionError(("Missing poster or backdrop after scan", row))
         assert row["thumbnail"] != backdrop

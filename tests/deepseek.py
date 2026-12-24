@@ -366,7 +366,7 @@ with (
             filename = "[Fansub] Blue.Planet.S02E03.1080p.mp4"
             expected = {
                 "Blue Planet": shows / "Blue Planet" / "Season 02" / filename,
-                "Rain": area / "Rain (2020).mp4",
+                "Rain": area / "Rain.mp4",
             }
             (shows / filename).with_suffix(".en.srt").write_text(english)
             shutil.copyfile(video, shows / filename)
