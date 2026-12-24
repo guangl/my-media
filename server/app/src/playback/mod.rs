@@ -1437,6 +1437,9 @@ async fn segment(s: Arc<Session>, index: usize, head: bool, init: bool) -> Http 
         cmd.args(["-bsf:v", &video_filter]);
     }
     if video || s.mode == "audio" {
+        // Keep the same bitrate and sample clock, but avoid the expensive
+        // two-loop quantizer on the latency-sensitive streaming path.
+        cmd.args(["-aac_coder", "fast"]);
         let (filter, packets) = aac_filters(start, pair[1]);
         cmd.args([
             "-b:a", "192k", "-ac", "2", "-af", &filter, "-bsf:a", &packets,
@@ -1447,6 +1450,11 @@ async fn segment(s: Arc<Session>, index: usize, head: bool, init: bool) -> Http 
     // Preserve a common presentation clock across independently requested segments.
     cmd.args(["-avoid_negative_ts", "disabled", "-output_ts_offset", "1"]);
     if s.fmp4 {
+        // Flush subfragments while encoding audio so the client can download
+        // a long GOP before its final packet. HLS boundaries stay keyframes.
+        if s.mode == "audio" {
+            cmd.args(["-frag_duration", "500000"]);
+        }
         if s.vision.is_some() {
             // Preserve the Dolby Vision configuration record in the init segment.
             cmd.args(["-strict", "unofficial"]);

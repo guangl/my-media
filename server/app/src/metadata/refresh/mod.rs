@@ -30,6 +30,8 @@ fn episode_interval(fields: &Value, custom: i32, fallback: i32) -> i32 {
         fallback
     } else if custom > 0 {
         custom
+    } else if fields["_episodeFallback"] == "ja" {
+        fallback.min(7)
     } else {
         365
     }
@@ -309,7 +311,9 @@ fn translation_inputs(
             && !(machine && fields["_machineTarget"][key] == language)
             && (machine || text == string(&source[key]))
             && !(chinese
-                && (ordinal(&text) || chinese_field(fields, key) || source["_zh"][key] == true))
+                && (ordinal(&text)
+                    || chinese_field(fields, key)
+                    || (source["_zh"][key] == true && !super::foreign_script(&text))))
             && !(key == "language"
                 && text.len() <= 3
                 && text.bytes().all(|c| c.is_ascii_alphabetic()))

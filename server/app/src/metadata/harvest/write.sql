@@ -10,6 +10,8 @@ provider=$3,external_id=$4,revision=revision+1,claim=NULL,claimed_until=NULL,
 force_refresh=false,refresh_failures=0,refreshed_at=now(),
 refresh_at=CASE WHEN $3='local' THEN NULL
  WHEN c.episode<>'' AND mymedia.complete_episode(merged.result)
+ AND (merged.result->>'_episodeFallback' IS DISTINCT FROM 'ja'
+      OR coalesce((l.rules->>'refreshDays')::int,0)>0)
  THEN now()+make_interval(days=>coalesce(nullif((l.rules->>'refreshDays')::int,0),365))
  ELSE now()+interval '1 day' END,
 note='已应用采集结果'

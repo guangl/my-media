@@ -19,6 +19,17 @@ fn complete_episodes_override_daily_rechecks_without_bangumi_id() {
 }
 
 #[test]
+fn japanese_fallback_needs_translation_even_with_a_still_and_a_chinese_locale_tag() {
+    let source = json!({"episodeTitle":"仲間ができた", "episodeSummary":"村を守る",
+        "still":"local.jpg","_episodeFallback":"ja","_zh":{"episodeTitle":true}});
+    assert_eq!(episode_interval(&source, 0, 1), 1);
+    assert_eq!(episode_interval(&source, 0, 30), 7);
+    assert_eq!(episode_interval(&source, 14, 1), 14);
+    let texts = translation_inputs(&source, &source, &["episodeSummary".into()], "zh-CN");
+    assert_eq!(json!(texts), json!({"episodeTitle":"仲間ができた"}));
+}
+
+#[test]
 fn refresh_schedule_and_locks() {
     let today = NaiveDate::from_ymd_opt(2026, 12, 14).unwrap();
     let mut f = json!({"title":"自定","summary":"简介","status":"Ended","ended":"2026-11-14"});

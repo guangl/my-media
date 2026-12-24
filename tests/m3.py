@@ -1300,7 +1300,11 @@ with (
         assert len(parts) >= 2
         for part in reversed(parts):
             segment = root / "native.mp4"
-            segment.write_bytes(init + fetch(base + part))
+            fragment = fetch(base + part)
+            if part == parts[0]:
+                # Start delivering the first long GOP before AAC finishes.
+                assert fragment.count(b"moof") >= 2
+            segment.write_bytes(init + fragment)
             streams = json.loads(subprocess.check_output([
                 "ffprobe", "-v", "error", "-show_entries", "stream=codec_name,start_time",
                 "-of", "json", str(segment)]))["streams"]
