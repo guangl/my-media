@@ -790,7 +790,9 @@ with (
             "-f", "lavfi", "-i", "color=s=160x90:r=24:d=48",
             "-f", "lavfi", "-i", "anullsrc=d=48", "-i", str(dialogue),
             "-c:v", "libx264", "-g", "48", "-c:a", "aac", "-c:s", "copy",
-            "-avoid_negative_ts", "disabled", str(timeline),
+            # Offset AAC priming by one frame so older muxers don't shift the
+            # entire fixture by 1024/44100 seconds to avoid a negative audio PTS.
+            "-af", "asetpts=PTS+1024", "-avoid_negative_ts", "disabled", str(timeline),
         ])
         timeline_lib = api("CreateLibrary", dict(
             kind="movie", roots=[str(timeline.parent)], language="zh-CN", name="字幕时序"
