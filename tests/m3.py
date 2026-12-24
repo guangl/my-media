@@ -1237,6 +1237,13 @@ with (
         samples = root / "media" / "tracks"
         samples.mkdir()
         labelled = samples / "Labels.2025.mkv"
+        av1 = samples / "Orbit.2025.mkv"
+        encoders = media(["-encoders"])
+        encoder = (["libsvtav1", "-preset", "12", "-svtav1-params", "lp=2"]
+                   if b"libsvtav1" in encoders else ["libaom-av1", "-cpu-used", "8"])
+        media(["-f", "lavfi", "-i", "testsrc2=size=160x96:rate=12:duration=14",
+               "-f", "lavfi", "-i", "anullsrc=d=14", "-c:v", *encoder,
+               "-g", "48", "-c:a", "libopus", str(av1)])
         legacy = samples / "Legacy.2025.mp4"
         deep = samples / "HighDepth.2025.mkv"
         if os.getenv("MYMEDIA_DECODE_MATRIX") == "1":
@@ -1255,6 +1262,23 @@ with (
         wait_for(api, "completed", api("ManageTask", dict(action="scan", id=tracks))["id"])
         items = {Path(i["path"]): i["id"] for i in api("Catalog", dict(libraryId=tracks))["items"]}
         api("Playback", dict(itemId=items[labelled], player="mpv", discAngle=1), 400)
+        for mode in ("auto", "compatible"):
+            reply = api("Playback", dict(itemId=items[av1], player="apple", mode=mode))
+            assert reply["mode"] == "video" and reply["url"].endswith("/index.m3u8")
+            base = api.base + reply["url"].rsplit("/", 1)[0] + "/"
+            parts = [line for line in fetch(base + "index.m3u8").decode().splitlines()
+                     if line.endswith(".ts")]
+            assert len(parts) >= 2
+            for part in (parts[-1], parts[0], parts[1]):
+                segment = root / "segment.ts"
+                segment.write_bytes(fetch(base + part))
+                streams = json.loads(subprocess.check_output([
+                    "ffprobe", "-v", "error", "-show_entries", "stream=codec_name,start_time",
+                    "-of", "json", str(segment)]))["streams"]
+                assert [s["codec_name"] for s in streams] == ["h264", "aac"]
+                assert abs(float(streams[0]["start_time"]) - float(streams[1]["start_time"])) < 0.1
+                media(["-xerror", "-i", str(segment), "-f", "null", "-"])
+            state("close", session=reply["session"])
         api("Playback", dict(itemId=items[legacy], player="apple"), 400)
         converted = api("Playback", dict(itemId=items[legacy], player="apple", mode="auto"))
         assert converted["url"].endswith("/compatible.mp4")

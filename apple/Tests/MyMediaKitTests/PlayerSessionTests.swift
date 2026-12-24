@@ -99,6 +99,8 @@ import Testing
     #expect(!model.hasDiscOptions)
     #expect(screen.transportLabel(info) == "仅转音轨 · 仅将音轨转换为 AAC")
     var direct = SessionInfo()
+    direct.mode = "video"
+    #expect(screen.transportLabel(direct) == "视频转码")
     direct.mode = "direct"
     #expect(screen.transportLabel(direct) == "原画直放")
     direct.url = "/play/token/compatible.mp4"

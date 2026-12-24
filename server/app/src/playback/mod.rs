@@ -655,7 +655,14 @@ pub async fn start(pool: &db::Db, r: PlaybackRequest, client: String) -> Result<
             .to_str(),
         Some("mov" | "mp4" | "m4v")
     );
-    let prepare = r.player == "apple"
+    // An entire AV1 feature can take longer than the session creation timeout.
+    // Encode only the requested GOPs online. Downloads still need one complete MP4.
+    let stream_av1 = r.player == "apple"
+        && !r.download
+        && matches!(r.mode.as_str(), "auto" | "compatible")
+        && codec(video) == "av1";
+    let prepare = !stream_av1
+        && r.player == "apple"
         && (r.mode == "compatible"
             || (r.mode == "auto"
                 && (!native
@@ -667,6 +674,7 @@ pub async fn start(pool: &db::Db, r: PlaybackRequest, client: String) -> Result<
                                 !matches!(codec(s).as_str(), "aac" | "ac3" | "eac3" | "mp3")
                             }))))));
     let (mode, reason) = match r.mode.as_str() {
+        _ if stream_av1 => ("video", "AV1 按需转换为 H.264 和 AAC"),
         _ if prepare => ("direct", "Apple 兼容 MP4 副本"),
         _ if companion.is_some() && r.player == "apple" => {
             if compatible {
@@ -689,7 +697,7 @@ pub async fn start(pool: &db::Db, r: PlaybackRequest, client: String) -> Result<
     {
         return Err(invalid("此版本无法在设备上离线直放，请选择兼容版本"));
     }
-    if !prepare && !native && (mode != "direct" || r.player == "apple") {
+    if !stream_av1 && !prepare && !native && (mode != "direct" || r.player == "apple") {
         return Err(invalid("请使用支持原始视频编码的客户端，服务端不转码视频"));
     }
     let mut duration = number(&info["format"]["duration"]);
@@ -1352,6 +1360,10 @@ async fn segment(s: Arc<Session>, index: usize, head: bool, init: bool) -> Http 
         trim.clone()
     };
     let mut cmd = process("ffmpeg");
+    let video = s.mode == "video";
+    if video {
+        cmd.args(["-threads", "4"]);
+    }
     let slice = s.input(&mut cmd, start, pair[1], true);
     let mapping = if let Some(index) = s.companion {
         let track = &s.companions[index];
@@ -1374,11 +1386,36 @@ async fn segment(s: Arc<Session>, index: usize, head: bool, init: bool) -> Http 
         "-map",
         &mapping,
         "-c:v",
-        "copy",
+        if video { "libx264" } else { "copy" },
         "-c:a",
-        if s.mode == "audio" { "aac" } else { "copy" },
+        if video || s.mode == "audio" {
+            "aac"
+        } else {
+            "copy"
+        },
     ]);
-    if s.mode == "audio" {
+    if video {
+        // Cluster reads include a preceding GOP. Trim before encoding so every
+        // independently fetched TS starts with a fresh IDR on the shared clock.
+        cmd.args([
+            "-vf",
+            &format!(
+                "trim=start={start}:end={},pad=ceil(iw/2)*2:ceil(ih/2)*2",
+                pair[1]
+            ),
+            "-preset",
+            "ultrafast",
+            "-tune",
+            "zerolatency",
+            "-threads:v",
+            "4",
+            "-pix_fmt",
+            "yuv420p",
+            "-fps_mode",
+            "passthrough",
+        ]);
+    }
+    if video || s.mode == "audio" {
         let (filter, packets) = aac_filters(start, pair[1]);
         cmd.args([
             "-b:a", "192k", "-ac", "2", "-af", &filter, "-bsf:a", &packets,

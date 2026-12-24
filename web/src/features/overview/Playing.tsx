@@ -24,7 +24,12 @@ type Stream = {
   episode: string;
   season: string;
 };
-const labels: Record<string, string> = { direct: "原画直放", remux: "换封装", audio: "转音轨" };
+const labels: Record<string, string> = {
+  direct: "原画直放",
+  remux: "换封装",
+  audio: "转音轨",
+  video: "视频转码",
+};
 
 export function Playing() {
   const [error, setError] = useState(false);
