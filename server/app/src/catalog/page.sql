@@ -96,9 +96,9 @@ WITH items AS NOT MATERIALIZED (
          FROM filtered
          ORDER BY library_id,coalesce(nullif(series,''),id::text),year,relevance,
            CASE WHEN $6='added_desc' THEN added_at END DESC,id)
-    ) /* custom order */ SELECT jsonb_build_object('libraryId',library_id,'libraryName',library_name,'libraryKind',kind,'id',id,'path',path,'title',COALESCE(NULLIF(fields->>'title',''),series),
+    ) /* custom order */ SELECT json_build_object('libraryId',library_id,'libraryName',library_name,'libraryKind',kind,'id',id,'path',path,'title',COALESCE(NULLIF(fields->>'title',''),series),
         'state',state,'reason',CASE WHEN state='offline' THEN '文件暂不可用' WHEN held THEN '路径不可用或已被扫描规则排除' WHEN problem<>'' THEN problem ELSE replace(replace(note,'无唯一匹配，请确认','未找到唯一匹配'),'，请手动重试','') END,
-        'provider',provider,'externalId',external_id,'fields',COALESCE((SELECT jsonb_agg(jsonb_build_object('key',key,'value',value)) FROM jsonb_each_text(fields)
+        'provider',provider,'externalId',external_id,'fields',COALESCE((SELECT json_agg(json_build_object('key',key,'value',value)) FROM jsonb_each_text(fields)
           WHERE CASE
             WHEN $12 AND $13 THEN key IN ('episodeTitle','episodeAirDate','still','duration','runtime','year','resolution')
             WHEN $12 THEN key IN ('episodeTitle','episodeAirDate','episodeSummary','still','duration','runtime','year','resolution')
@@ -116,7 +116,7 @@ WITH items AS NOT MATERIALIZED (
         'favorite',EXISTS(SELECT 1 FROM mymedia.favorite fav WHERE fav.kind='work'
           AND fav.identity=mymedia.work_key(results.library_id,results.series,results.year,results.id)),
         'progress',CASE WHEN $11 THEN (
-           SELECT jsonb_build_object('itemId',r.item_id,'position',r.position,'watched',r.watched,
+           SELECT json_build_object('itemId',r.item_id,'position',r.position,'watched',r.watched,
                                      'duration',coalesce(s.duration,0))
            -- Evaluate path normalization once per result, even for a small resume table.
            FROM (SELECT mymedia.cut_key(results.library_id,results.path,results.manual_cut) AS key OFFSET 0) k

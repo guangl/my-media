@@ -11,6 +11,8 @@ use std::time::{Duration, Instant};
 #[derive(Default)]
 pub(crate) struct Reads {
     pages: Mutex<VecDeque<Entry<CatalogResponse>>>,
+    episodes: Mutex<VecDeque<Entry<CatalogResponse>>>,
+    episode_loads: [tokio::sync::Mutex<()>; 16],
     home: Mutex<VecDeque<Entry<ShelfResponse>>>,
 }
 
@@ -94,35 +96,51 @@ impl Reads {
     ) -> Result<CatalogResponse> {
         // Only cache browsing responses. Administrative counts, random orders,
         // pagination and state filters must always be computed from live data.
+        let navigation = request.episode_index
+            && request.display_only
+            && !request.exact_series.is_empty()
+            && request.sort == "last_watch_desc";
         if !request.skip_stats
             || !request.after.is_empty()
             || !request.contents_id.is_empty()
             || !request.filter.is_empty()
             || !request.criteria.is_empty()
-            || !matches!(request.sort.as_str(), "" | "added_desc")
+            || (!navigation && !matches!(request.sort.as_str(), "" | "added_desc"))
             || request.search_group == "series"
         {
             return catalog::list(pool, index, request).await;
         }
         let key = request.encode_to_vec();
+        // Banner prefetch and detail navigation often overlap. Wait before reading
+        // the revision so progress committed during a load is visible to waiters.
+        let (entries, limit, _guard) = if navigation {
+            let slot = usize::from(blake3::hash(&key).as_bytes()[0]) % self.episode_loads.len();
+            (
+                &self.episodes,
+                8,
+                Some(self.episode_loads[slot].lock().await),
+            )
+        } else {
+            (&self.pages, 32, None)
+        };
         let mut version = version(pool).await?;
-        if !request.query.is_empty() {
+        if !request.query.is_empty() && request.exact_series.is_empty() {
             version.push_str(&format!(":{}", search::POSITION.load(Ordering::Relaxed)));
         }
-        if let Some(hit) = lookup(&self.pages, &key, &version) {
+        if let Some(hit) = lookup(entries, &key, &version) {
             return Ok(hit);
         }
         let value = catalog::list(pool, index, request).await?;
         if !value.literal_search {
             save(
-                &self.pages,
+                entries,
                 Entry {
                     key,
                     version,
                     created: Instant::now(),
                     value: value.clone(),
                 },
-                32,
+                limit,
             );
         }
         Ok(value)

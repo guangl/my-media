@@ -265,7 +265,18 @@ private func sampleEpisodes() -> [Clip] {
   let first = rows[0]
   let last = rows[8]
   #expect(cache.read(client, library: first.libraryID, clip: first).isEmpty)
+  let longSeries = Array(repeating: last, count: 416)
+  cache.remember(longSeries, client: client, library: last.libraryID, clip: last)
+  #expect(cache.read(client, library: rows[1].libraryID, clip: rows[1]) == [rows[1]])
   cache.remember(
-    Array(repeating: last, count: 251), client: client, library: last.libraryID, clip: last)
-  #expect(cache.read(client, library: last.libraryID, clip: last) == [last])
+    Array(repeating: last, count: 501), client: client, library: last.libraryID, clip: last)
+  #expect(cache.read(client, library: last.libraryID, clip: last) == longSeries)
+  for clip in rows.prefix(4) {
+    cache.remember(
+      Array(repeating: clip, count: 500), client: client, library: clip.libraryID, clip: clip)
+  }
+  #expect(cache.read(client, library: last.libraryID, clip: last).isEmpty)
+  for clip in rows.prefix(4) {
+    #expect(cache.read(client, library: clip.libraryID, clip: clip).count == 500)
+  }
 }

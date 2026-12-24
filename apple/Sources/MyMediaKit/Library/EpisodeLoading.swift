@@ -74,11 +74,8 @@ extension EpisodeSection {
     let last = recent.flatMap { anchor in
       items.first { $0.id == anchor.progress.itemID } ?? anchor
     }
-    let rows = items.sorted { lhs, rhs in
-      let left = (Int(lhs.season) ?? 0, Int(lhs.episode) ?? 0, lhs.path)
-      let right = (Int(rhs.season) ?? 0, Int(rhs.episode) ?? 0, rhs.path)
-      return left < right
-    }
+    let keys = items.map { (Int($0.season) ?? 0, Int($0.episode) ?? 0, $0.path) }
+    let rows = items.indices.sorted { keys[$0] < keys[$1] }.map { items[$0] }
     return (rows, last)
   }
 
@@ -151,12 +148,17 @@ extension EpisodeSection {
   }
 
   func remember(_ rows: [Clip], client: PlaybackClient, library: String, clip: Clip) {
-    guard !clip.workKey.isEmpty, !rows.isEmpty, rows.count <= 250 else { return }
-    if pages.count >= 8, let oldest = pages.min(by: { $0.value.saved < $1.value.saved }) {
+    // Keep a whole navigation page without raising the previous 8 × 250 row budget.
+    guard !clip.workKey.isEmpty, !rows.isEmpty, rows.count <= 500 else { return }
+    let key = Key(server: client.address, library: library, work: clip.workKey)
+    pages.removeValue(forKey: key)
+    var count = pages.values.reduce(rows.count) { $0 + $1.rows.count }
+    while pages.count >= 8 || count > 2_000 {
+      guard let oldest = pages.min(by: { $0.value.saved < $1.value.saved }) else { break }
+      count -= oldest.value.rows.count
       pages.removeValue(forKey: oldest.key)
     }
-    pages[Key(server: client.address, library: library, work: clip.workKey)] = Preview(
-      rows: rows, saved: .now)
+    pages[key] = Preview(rows: rows, saved: .now)
   }
   func read(_ client: PlaybackClient, library: String, clip: Clip) -> [Clip] {
     guard let hit = pages[Key(server: client.address, library: library, work: clip.workKey)],

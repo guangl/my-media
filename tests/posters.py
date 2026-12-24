@@ -125,13 +125,30 @@ def new_episode(media, first):
     poster = next(r for r in display["items"] if r["id"] == item)
     assert poster["measuredSeconds"] > 0 and poster["videoWidth"] > 0 and poster["videoHeight"] > 0
     assert not {"episodeSummary", "_machineSource"} & {f["key"] for f in poster["fields"]}
-    nav = api("Catalog", {"libraryId": library, "exactSeries": "Show", "sort": "last_watch_desc",
-                          "episodeIndex": True, "displayOnly": True, "includeProgress": True})
-    assert [r["id"] for r in nav["items"]] == [r["id"] for r in index["items"]]
-    assert next(r for r in nav["items"] if r["id"] == first)["progress"]["watched"]
+    nav_request = {
+        "libraryId": library, "exactSeries": "Show", "query": "Show", "sort": "last_watch_desc",
+        "episodeIndex": True, "displayOnly": True, "includeProgress": True, "skipStats": True,
+    }
+    with ThreadPoolExecutor(max_workers=6) as workers:
+        pages = list(workers.map(lambda _: api("Catalog", nav_request), range(12)))
+    # Background thumbnail writes may advance the revision during the burst.
+    for nav in pages:
+        assert [r["id"] for r in nav["items"]] == [r["id"] for r in index["items"]]
+        assert next(r for r in nav["items"] if r["id"] == first)["progress"]["watched"]
     def keys(page):
         return {f["key"] for r in page["items"] if r["id"] == item for f in r["fields"]}
-    assert "episodeTitle" in keys(nav) and "episodeSummary" not in keys(nav)
+    assert all("episodeTitle" in keys(page) and "episodeSummary" not in keys(page) for page in pages)
+    for watched in (False, True):
+        api("WatchState", {"action": "mark", "scope": "item", "watched": watched, "itemId": first})
+        current = api("Catalog", nav_request)
+        row = next(r for r in current["items"] if r["id"] == first)
+        assert row.get("progress", {}).get("watched", False) == watched
+    db.execute(
+        """UPDATE mymedia.catalog SET fields=fields||jsonb_build_object('episodeTitle','更新标题'),
+        revision=revision+1 WHERE id=%s""", (item,),
+    )
+    updated = next(r for r in api("Catalog", nav_request)["items"] if r["id"] == item)
+    assert {"key": "episodeTitle", "value": "更新标题"} in updated["fields"]
     assert "episodeSummary" in keys(index)
     assert "episodeSummary" in keys(api("Catalog", {"itemIds": [item], "displayOnly": True}))
     assert home["unwatched"] == [item], home
