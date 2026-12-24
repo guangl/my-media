@@ -239,8 +239,8 @@ extension PlayerScreen {
     .onChange(of: settings) { _, _ in interaction = Date() }
     .onChange(of: dragging) { _, _ in interaction = Date() }
     .sheet(isPresented: $choosingEpisode) {
-      PlaybackQueueView(client: client, rows: queue, current: clip.id, source: paged ? clip : nil) {
-        row in
+      let source = paged ? clip : nil
+      PlaybackQueueView(client: client, rows: queue, current: clip.id, source: source) { row in
         choosingEpisode = false
         if row.id != clip.id { select(row) }
       }

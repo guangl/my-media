@@ -76,7 +76,8 @@ extension PlayerScreen {
   func playbackMode(_ info: SessionInfo) -> String {
     if player.offline != nil { return "本地播放" }
     if info.url.hasSuffix("/compatible.mp4") { return "兼容播放" }
-    return ["direct": "原画直放", "remux": "仅换封装", "audio": "仅转音轨", "video": "视频转码"][info.mode] ?? info.mode
+    return ["direct": "原画直放", "remux": "仅换封装", "audio": "仅转音轨", "video": "视频转码"][info.mode]
+      ?? info.mode
   }
 
   var queue: [Clip] {

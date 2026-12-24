@@ -16,7 +16,8 @@ import Testing
     request.player = "apple"
     request.mode = "auto"
     #expect(PlaybackClient.playbackHeaders(request, hardwareAV1: false).isEmpty)
-    #expect(PlaybackClient.playbackHeaders(request, hardwareAV1: true)["x-mymedia-av1"] == ["hardware"])
+    let headers = PlaybackClient.playbackHeaders(request, hardwareAV1: true)
+    #expect(headers["x-mymedia-av1"] == ["hardware"])
     request.download = true
     #expect(PlaybackClient.playbackHeaders(request, hardwareAV1: true).isEmpty)
     request.download = false

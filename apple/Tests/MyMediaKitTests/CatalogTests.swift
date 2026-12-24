@@ -339,7 +339,12 @@ func restoredWallRetriesTheWholeChainAndKeepsLibraryOffsetsSeparate() async thro
   var item = Clip()
   item.id = "one"
   item.revision = "2"
-  item.fields = [.with { $0.key = "episodeSummary"; $0.value = "简介" }]
+  item.fields = [
+    .with {
+      $0.key = "episodeSummary"
+      $0.value = "简介"
+    }
+  ]
   cache.save(item, server: "a", now: now)
   item.fields = []
   item.progress.position = 60

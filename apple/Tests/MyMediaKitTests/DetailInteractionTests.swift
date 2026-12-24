@@ -233,8 +233,8 @@ private func episodeRows() -> [Clip] {
     try await render(
       EpisodePicker(
         client: client, episodes: rows, current: item,
-        selected: .constant(nil), resume: nil, window: EpisodeWindow(), request: { _ in }
-      ) { EmptyView() })
+        selected: .constant(nil), resume: nil, window: EpisodeWindow(), request: { _ in },
+        controls: { EmptyView() }))
   }
 #endif
 

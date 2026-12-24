@@ -241,3 +241,34 @@ import Testing
   #expect(preview.map(\.id) == full.rows.map(\.id))
   #expect(cache.read(client, library: "other", clip: clip).isEmpty)
 }
+
+#if os(macOS)
+  @Test(.enabled(if: ProcessInfo.processInfo.environment["MYMEDIA_LIBRARY"] != nil))
+  @MainActor func episodeQueueMatchesSeasonJumpAndKeepsPlayableVersions() async throws {
+    let env = ProcessInfo.processInfo.environment
+    let client = PlaybackClient(address: try #require(env["MYMEDIA_PLAYBACK_URL"]))
+    let library = try #require(env["MYMEDIA_LIBRARY"])
+    let api = try StatusClient.client(client.address)
+    let records = try await api.catalog(request: .with { $0.libraryID = library }).items
+    let current = try #require(records.first { $0.season == "2" })
+    let page = try await EpisodeWindow.fetch(
+      client, library: library, clip: current, anchor: current.id)
+    let first = try #require(page.episodeSeasons.first { $0.season == "1" })
+    let jump = try await EpisodeWindow.fetch(
+      client, library: library, clip: current, anchor: first.firstID)
+    #expect(jump.items.map(\.id) == page.items.map(\.id))
+    #expect(jump.items.contains { $0.id == current.id })
+    let player = PlayerScreen(
+      client: client, clip: current, episodes: jump.items, mode: "auto", paged: true)
+    let queue = player.queue
+    #expect(queue.filter { $0.season == "1" }.count == Int(first.count))
+    #expect(queue.last?.id == current.id)
+    #expect(player.neighbor(-1)?.season == "1")
+    try await render(
+      PlaybackQueueView(client: client, rows: queue, current: current.id, source: current) { _ in })
+    try await render(
+      DownloadSelection(clip: current, episodes: [current], client: client, scope: .series) { _ in }
+    )
+    try await render(player)
+  }
+#endif

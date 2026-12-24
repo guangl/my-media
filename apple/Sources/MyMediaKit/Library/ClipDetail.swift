@@ -13,16 +13,16 @@ struct ClipDetail: View {
   let exactEpisode: Bool
   @State private var manualVersion = ""
   @State private var playback = DetailPlayback()
-  @State private var episodes: [Clip] = []
-  @State private var window = EpisodeWindow()
+  @State var episodes: [Clip] = []
+  @State var window = EpisodeWindow()
   @State private var pendingPage = ""
-  @State private var episodeRevision = 0
+  @State var episodeRevision = 0
   @State private var indexReceived: ContinuousClock.Instant?
   @State private var resolvingEpisode: Bool
-  @State private var resume = WatchReply()
-  @State private var message = ""
+  @State var resume = WatchReply()
+  @State var message = ""
   @State private var metadata: [String: Clip] = [:]
-  private var item: Clip {
+  var item: Clip {
     let selected = playback.selected ?? clip
     return metadata[selected.id] ?? (selected.id == clip.id ? clip : selected)
   }
@@ -43,7 +43,7 @@ struct ClipDetail: View {
   }
   @State private var deletion = DeletionFlow()
   @State private var deletionTarget: Clip?
-  @State private var resumeID = ""
+  @State var resumeID = ""
 
   init(
     client: PlaybackClient, library: String, clip: Clip, exactEpisode: Bool = false,
@@ -59,29 +59,7 @@ struct ClipDetail: View {
         ? RecentEpisodes.shared.read(client, library: library, clip: clip) : episodes)
   }
 
-  @State private var marking = false
-
-  private var watched: Bool {
-    if resumeID == item.id { return resume.records.first?.watched ?? false }
-    return episodes.first(where: { $0.id == item.id })?.progress.watched ?? item.progress.watched
-  }
-
-  @ViewBuilder private var watchActions: some View {
-    let states = EpisodeWatchStates(
-      episodes, current: item, watched: watched, totals: window.seasons)
-    if states.season.contains(false) {
-      Button("将本季标记为已观看") { mark("season", true) }
-    }
-    if states.season.contains(true) {
-      Button("将本季标记为未观看") { mark("season", false) }
-    }
-    if states.series.contains(false) {
-      Button("将所有季标记为已观看") { mark("series", true) }
-    }
-    if states.series.contains(true) {
-      Button("将所有季标记为未观看") { mark("series", false) }
-    }
-  }
+  @State var marking = false
 
   #if os(macOS)
     private var watchButton: some View {
@@ -141,8 +119,7 @@ struct ClipDetail: View {
       request: { anchor in
         guard !marking, !resolvingEpisode, !anchor.isEmpty else { return }
         pendingPage = anchor
-      }
-    ) { EmptyView() }
+      }, controls: { EmptyView() })
   }
 
   private var hasCast: Bool {
@@ -402,56 +379,6 @@ extension ClipDetail {
       }
     } catch {
       if !Task.isCancelled { message = "选集加载失败，请重新滑动或切换季" }
-    }
-  }
-
-  func refresh() async {
-    do {
-      let anchor = item.id
-      await ProgressJournal.shared.flush(client)
-      let result = try await client.records("resume", item: anchor)
-      if !Task.isCancelled, !marking, item.id == anchor {
-        resumeID = anchor
-        resume = result
-        if let index = episodes.firstIndex(where: { $0.id == anchor }) {
-          episodes[index].progress = result.records.first ?? .init()
-        }
-      }
-    } catch { message = "未能读取续播进度" }
-  }
-  func mark(_ scope: String, _ watched: Bool) {
-    guard !marking else { return }
-    let target = item
-    let previous = episodes
-    let previousResume = resume
-    let previousID = resumeID
-    marking = true
-    episodes = DetailPlayback.marking(episodes, target: target, scope: scope, watched: watched)
-    let change = ViewingChanges.shared.stage(
-      client.address, target: target, rows: episodes, scope: scope, watched: watched)
-    RecentEpisodes.shared.remember(episodes, client: client, library: library, clip: clip)
-    resumeID = target.id
-    resume.records = [.with { $0.watched = watched }]
-    Task {
-      defer { marking = false }
-      do {
-        try await DetailPlayback.mark(target, scope: scope, watched: watched) {
-          try await client.watch($0)
-        }
-        message = ""
-        RecentEpisodes.shared.remember(episodes, client: client, library: library, clip: clip)
-        ViewingChanges.shared.finish(client.address, target: target, id: change, success: true)
-        if !window.seasons.isEmpty { episodeRevision += 1 }
-      } catch {
-        ViewingChanges.shared.finish(client.address, target: target, id: change, success: false)
-        RecentEpisodes.shared.remember(previous, client: client, library: library, clip: clip)
-        episodes = previous
-        if item.id == target.id {
-          resume = previousResume
-          resumeID = previousID
-        }
-        message = "未能更新观看状态"
-      }
     }
   }
 }
