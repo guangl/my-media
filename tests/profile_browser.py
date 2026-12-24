@@ -18,7 +18,8 @@ def exercise(page, base):
 
     page.goto(base + "setup")
     host = page.get_by_label("主机地址", exact=True)
-    host.focus()
+    # Allow Vite to transform the initial dependency graph on a cold runner.
+    host.focus(timeout=30000)
     print("mount", start := counters())
     assert start["Setup"] and start["Connection"]
     host.press_sequentially("mini.local", delay=25)

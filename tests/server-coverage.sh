@@ -40,7 +40,10 @@ CC=clang CFLAGS="$(pkg-config --cflags dvdnav dvdread libbluray libpng) -fprofil
 clang -std=gnu11 -Wall -Wextra -Werror -O2 -fprofile-instr-generate="$optical/overlay-%p.profraw" \
   -fcoverage-mapping tests/optical/overlay.c $(pkg-config --cflags --libs dvdnav dvdread libbluray libpng) \
   -lpthread -o "$optical/overlay"
-"$optical/overlay"
+# cargo-llvm-cov exports LLVM_PROFILE_FILE, which overrides Clang's output path.
+# Keep the raw formats separate and merge only their exported LCOV records.
+env -u LLVM_PROFILE_FILE "$optical/overlay"
+test -s "$(find "$optical" -name 'overlay-*.profraw' -print -quit)"
 python3 - "$optical" <<'PY'
 import json
 import sys

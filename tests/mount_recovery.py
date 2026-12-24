@@ -1,5 +1,6 @@
 """Detach and remount one disposable APFS volume while the other root stays live."""
 
+import errno
 import shutil
 import subprocess
 import time
@@ -19,7 +20,14 @@ def mounted(image, target):
         assert target.is_mount()
         yield
     finally:
-        subprocess.run(["hdiutil", "detach", target], check=True)
+        # Indexing can still hold the fixture briefly after the catalog commits.
+        deadline = time.monotonic() + 30
+        while True:
+            result = subprocess.run(["hdiutil", "detach", target])
+            if result.returncode != errno.EBUSY or time.monotonic() >= deadline:
+                result.check_returncode()
+                break
+            time.sleep(1)
 
 
 def wait(predicate, timeout=55):
