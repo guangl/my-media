@@ -600,11 +600,15 @@ fn intake_keeps_database_hints_out_of_destinations() {
         let mut movie = film(root, name);
         movie.episode.clear();
         movie.season.clear();
-        let files = intake(vec![movie], 0).unwrap();
+        movie.naming = "{flat}{title}".into();
+        assert_eq!(destination(&movie, root, false).unwrap(), root.join("Lake"));
+        movie.naming = "{flat}{title} ({year})".into();
         assert_eq!(
-            files[0].target.as_ref().unwrap(),
-            &root.join("Lake (2025).mkv")
+            destination(&movie, root, false).unwrap(),
+            root.join("Lake (2025)")
         );
+        let files = intake(vec![movie], 0).unwrap();
+        assert_eq!(files[0].target.as_ref().unwrap(), &root.join("Lake.mkv"));
     });
 }
 

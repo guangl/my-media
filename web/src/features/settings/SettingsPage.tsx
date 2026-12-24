@@ -153,8 +153,8 @@ function Template({ lib, refresh }: { lib: Library; refresh: () => void }) {
     ? "原文件名"
     : (flat || value.includes("/") ? "" : "{title}/" + (episodic ? "Season {season}/" : "")) +
       value.replace(/^\{flat\}/, "") +
-      (flat && !value.includes("{year}") ? " ({year})" : "") +
-      (flat ? " [tmdbid=12345]" : "") +
+      (flat && episodic && !value.includes("{year}") ? " ({year})" : "") +
+      (flat && episodic ? " [tmdbid=12345]" : "") +
       (autoEpisode ? ".S01E02" : "");
   const parts = preview
     .replace(/\{(\w+)\}/g, (raw, k) => (k === "clean" ? "" : (sample[k] ?? raw)))
@@ -225,8 +225,12 @@ function Template({ lib, refresh }: { lib: Library; refresh: () => void }) {
             </div>
             <p>
               {preserve &&
-                "保留原文件名中的番号、分段和版本，去掉站点前缀、开头的 @ 和末尾的清晰度标记。"}
-              {flat && !preserve && "不创建子目录，保留已知年份和路径中的 TMDB 编号。"}
+                "保留原文件名中的番号、分段和版本，去掉站点前缀、开头的 @ 和末尾的清晰度、日期、TMDB 编号。"}
+              {flat &&
+                !preserve &&
+                (episodic
+                  ? "不创建子目录，保留已知年份和路径中的 TMDB 编号。"
+                  : "电影直接平铺，不自动追加年份、TMDB 编号或画质标签。")}
               {!flat &&
                 !value.includes("/") &&
                 (episodic ? "自动创建片名和季目录。" : "自动创建片名目录。")}

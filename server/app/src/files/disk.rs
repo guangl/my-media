@@ -99,11 +99,8 @@ pub(super) fn destination(item: &Item, dir: &Path, intake: bool) -> Result<PathB
             .file_stem()
             .and_then(|s| s.to_str())
             .ok_or_else(changed)?;
-        return Ok(
-            dir.join(component(crate::metadata::harvest::private_flat_stem(
-                stem,
-            ))?),
-        );
+        let name = crate::metadata::harvest::private_flat_stem(stem);
+        return Ok(dir.join(component(name)?));
     }
     let title = component(&item.title)?;
     let original = item
@@ -172,7 +169,7 @@ pub(super) fn destination(item: &Item, dir: &Path, intake: bool) -> Result<PathB
     };
     let mut stem = render(name)?;
     component(stem.trim())?;
-    if flat {
+    if flat && !item.episode.is_empty() {
         // A release year may be present only on the original work folder.
         let year = if item.year.is_empty() {
             item.path
@@ -222,9 +219,10 @@ pub(super) fn destination(item: &Item, dir: &Path, intake: bool) -> Result<PathB
     } else if !item.episode.is_empty() && !name.contains("{episode}") {
         stem.push_str(&format!(".S{}E{}", item.season, item.episode));
     }
-    if !["{group}", "{tags}", "{clean}"]
-        .iter()
-        .any(|token| item.naming.contains(token))
+    if !(flat && item.episode.is_empty())
+        && !["{group}", "{tags}", "{clean}"]
+            .iter()
+            .any(|token| item.naming.contains(token))
     {
         if !group.is_empty() {
             stem = format!("[{group}] {stem}");

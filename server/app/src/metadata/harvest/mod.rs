@@ -436,21 +436,20 @@ pub(crate) fn private_intake_stem(path: &Path) -> Option<String> {
 }
 
 pub(crate) fn private_flat_stem(stem: &str) -> &str {
-    static QUALITY: LazyLock<Regex> = LazyLock::new(|| {
-        let tag = r"(?:[48]k|(?:4320|2160|1440|1080|720|576|480)p)";
+    static SUFFIX: LazyLock<Regex> = LazyLock::new(|| {
+        let quality = r"[48]k|(?:4320|2160|1440|1080|720|576|480)p";
+        let date = r"(?:19|20)[0-9]{2}(?:[-.]?(?:0[1-9]|1[0-2])[-.]?(?:0[1-9]|[12][0-9]|3[01]))?";
+        let tag = format!("(?:{quality}|{date})");
         Regex::new(&format!(
-            r"(?i)(?:[-_. ]+{tag}|[-_. ]*(?:\[{tag}\]|\({tag}\)))$"
+            r"(?i)(?:[-_. ]+{tag}|[-_. ]*(?:\[(?:{tag}|tmdbid=[0-9]+)\]|\({tag}\)))$"
         ))
         .unwrap()
     });
-    let Ok(Some(code)) = folder::private_number(stem) else {
-        return stem;
-    };
     let mut cleaned = folder::without_site(stem).trim_start_matches('@');
-    while let Some(found) = QUALITY.find(cleaned) {
+    while let Some(found) = SUFFIX.find(cleaned) {
         cleaned = &cleaned[..found.start()];
     }
-    if folder::private_number(cleaned) == Ok(Some(code)) {
+    if matches!(folder::private_number(cleaned), Ok(Some(_))) {
         cleaned
     } else {
         stem

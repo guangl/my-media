@@ -207,6 +207,8 @@ fn flat_private_names_keep_parts_and_require_a_unique_number() {
         ("ABC-123-CD1[8K].mkv", "ABC-123-CD1"),
         ("ABC-123-4K-C.mkv", "ABC-123-4K-C"),
         ("@ABC-123 XYZ-432-4k.mkv", "@ABC-123 XYZ-432-4k"),
+        ("ABC-123 (2024) [tmdbid=12345].mp4", "ABC-123"),
+        ("ABC-123_2024-06-11_4K.mp4", "ABC-123"),
         ("@Clip-4k.mp4", "@Clip-4k"),
     ] {
         assert_eq!(
