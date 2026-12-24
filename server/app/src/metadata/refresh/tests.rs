@@ -204,6 +204,11 @@ fn episode_links_require_unambiguous_local_keys_and_valid_dates() {
             .contains_key(&("anime".into(), 10, 2, 13))
     );
     let original = link.clone();
+    let mut reviewed = link.clone();
+    reviewed["bangumi_air"] = json!("2023-04-25");
+    assert!(read(json!([reviewed])).is_some());
+    reviewed["bangumi_air"] = json!("2023-04-31");
+    assert!(read(json!([reviewed])).is_none());
     link["tmdb_episode"] = json!(2);
     assert!(read(json!([original, link])).is_none());
     link["library_id"] = json!("other");

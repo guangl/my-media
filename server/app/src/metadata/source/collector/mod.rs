@@ -108,8 +108,12 @@ pub(super) fn tmdb_episode(ep: &Value, fields: &mut Value, language: &str) {
     let original = string(&fields["language"]);
     for (key, field) in [("name", "episodeTitle"), ("overview", "episodeSummary")] {
         let (text, translated) = localized(ep, key, language, &original, true);
+        // A Chinese locale sometimes repeats the English episode title.
+        // Prefer a Chinese supplement or translation without discarding the source.
+        let latin_only = text.chars().any(|c| c.is_ascii_alphabetic())
+            && !text.chars().any(|c| matches!(c, '㐀'..='鿿'));
         fields[field] = json!(text);
-        fields["_zh"][field] = json!(translated);
+        fields["_zh"][field] = json!(translated && !latin_only);
     }
 }
 

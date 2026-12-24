@@ -879,7 +879,7 @@ async fn refresh(pool: &db::Db, gate: &Mutex<()>) -> Result<bool> {
                 if new["_aiMatch"] == true {
                     j.fields["_aiMatch"] = json!({"provider":provider,"id":id});
                 }
-                collected = new["_mappingConflict"] != true;
+                collected = new["_mappingConflict"] != true && new["_pendingBangumi"] != true;
                 j.provider = provider;
                 if j.automatic {
                     j.fields["_automatic"] = json!(true);

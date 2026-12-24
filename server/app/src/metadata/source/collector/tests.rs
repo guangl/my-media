@@ -228,3 +228,15 @@ fn japanese_precedes_english_only_after_chinese_episode_fields_are_exhausted() {
     tmdb_episode(&chinese, &mut fields, "zh-CN");
     assert_eq!(fields["episodeSummary"], chinese["overview"]);
 }
+
+#[test]
+fn latin_episode_text_under_chinese_locale_still_needs_localization() {
+    let ep = json!({"translations":{"translations":[
+        {"iso_639_1":"zh","iso_3166_1":"CN","data":{"name":"Open Your Heart","overview":"AI 的故事"}}
+    ]}});
+    let mut fields = json!({"language":"ja"});
+    tmdb_episode(&ep, &mut fields, "zh-CN");
+    assert_eq!(fields["episodeTitle"], "Open Your Heart");
+    assert!(!chinese_field(&fields, "episodeTitle"));
+    assert!(chinese_field(&fields, "episodeSummary"));
+}

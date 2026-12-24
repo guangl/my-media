@@ -137,6 +137,8 @@ class Provider(BaseHTTPRequestHandler):
             data = [dict(id=72, name="叶", subject_id=42, subject_name="Show", staff="国语配音")]
         elif path.path == "/tmdb/find/31415":
             data = dict(tv_episode_results=[dict(show_id=10, season_number=0, episode_number=1, air_date="2020-02-03")])
+        elif path.path == "/bangumi/episodes/556":
+            data = dict(id=556, subject_id=42, airdate="2020-03-03", name_cn="第三集", desc="核实后的剧情")
         elif path.path == "/bangumi/episodes/555":
             data = dict(id=555, subject_id=42, airdate="2020-02-03", name_cn="第三集", desc="核实后的剧情")
         elif path.path == "/tmdb/tv/10/season/0/episode/1":
@@ -1012,7 +1014,7 @@ with (
         sibling.rename(root / "other-disconnected")
 
     link = dict(library_id=automatic, season=2, episode=13, tmdb=10, tmdb_season=0,
-                tmdb_episode=1, bangumi=42, bangumi_episode=555, air="2020-02-03")
+                tmdb_episode=1, bangumi=42, bangumi_episode=556, air="2020-02-03", bangumi_air="2020-03-03")
     (root / "1/config/episode-map.json").write_text(json.dumps([link]))
 
     def offline_roots():
@@ -1082,7 +1084,7 @@ with (
             WHERE library_id=%s AND episode='14'""", (automatic,)).fetchone() == (555, "0")
         missing = until(lambda: mapped_row(99))[2]
         mapped_paths = [urlparse(p).path for p in calls[mapped_start:]]
-        for path in ("/tmdb/tv/10/season/0/episode/1", "/bangumi/episodes/555"):
+        for path in ("/tmdb/tv/10/season/0/episode/1", "/bangumi/episodes/555", "/bangumi/episodes/556"):
             assert mapped_paths.count(path) == 1, mapped_paths
         # Three automatic moves, one live downloader check per execution.
         assert calls[mapped_start:].count("/api/v2/torrents/info?filter=all") == 3, mapped_paths

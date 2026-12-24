@@ -29,6 +29,12 @@ pub(super) struct Link {
     bangumi_episode: u32,
     #[serde(deserialize_with = "date")]
     air: NaiveDate,
+    #[serde(default, deserialize_with = "reviewed_date")]
+    bangumi_air: Option<NaiveDate>,
+}
+
+fn reviewed_date<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<NaiveDate>, D::Error> {
+    date(d).map(Some)
 }
 
 fn date<'de, D: serde::Deserializer<'de>>(d: D) -> Result<NaiveDate, D::Error> {
@@ -307,13 +313,23 @@ impl Link {
             let extra = async {
                 let mut bgm = Source::load(pool, "bangumi", &job.language, "tv".into()).await?;
                 super::set_batch(&mut bgm, job);
-                bgm.linked_episode(
-                    self.bangumi,
-                    self.bangumi_episode,
-                    self.air,
-                    (independently_verified && self.tmdb_season > 0).then_some(self.tmdb_episode),
-                )
-                .await
+                let ep = bgm
+                    .linked_episode(
+                        self.bangumi,
+                        self.bangumi_episode,
+                        self.bangumi_air.unwrap_or(self.air),
+                        (independently_verified && self.tmdb_season > 0)
+                            .then_some(self.tmdb_episode),
+                    )
+                    .await?;
+                if let Some(day) = self.bangumi_air
+                    && string(&ep["airdate"]) != day.to_string()
+                {
+                    return Err(ConnectError::failed_precondition(
+                        "Bangumi 播出日期与已核对的日期不符",
+                    ));
+                }
+                Ok(ep)
             }
             .await;
             match extra {
@@ -443,6 +459,7 @@ async fn from_subject(
         tmdb_episode: episode,
         bangumi,
         bangumi_episode,
+        bangumi_air: None,
         air,
     }))
 }
@@ -520,6 +537,7 @@ pub(super) async fn discover(pool: &db::Db, job: &Job) -> db::Result<Option<Link
         tmdb_episode: e as u32,
         bangumi,
         bangumi_episode,
+        bangumi_air: None,
         air: string(&ep["air_date"]).parse().map_err(|_| conflict())?,
     }))
 }
