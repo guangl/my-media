@@ -93,6 +93,9 @@ class Provider(BaseHTTPRequestHandler):
         query = parse_qs(path.query)
         lang = query.get("language", [""])[0]
         calls.append(self.path)
+        if path.path == "/archive/raw/latest.json":
+            self.send_error(503)
+            return
         if path.path.startswith("/archive/"):
             payload = json.dumps(dict(name="dump-2026-04-01.zip",digest="sha256:"+hashlib.sha256(archive).hexdigest(),
                                       size=len(archive))).encode() if path.path.endswith("latest.json") else archive
@@ -1021,6 +1024,7 @@ with (
         until(lambda: len(offline_roots()) == 2)
         assert until(lambda: db.execute("SELECT revision FROM mymedia.anime_mapping_release").fetchone()) == ("a"*40,)
         until(lambda: db.execute("SELECT revision FROM mymedia.anime_archive").fetchone())
+        assert calls.index("/archive/raw/latest.json") < calls.index("/archive/latest.json")
         assert db.execute("""SELECT subject,sequels,listed FROM mymedia.anime_quarters
             WHERE quarter_start='2026-04-01' ORDER BY subject""").fetchall() == [(42,[43],2),(43,[44],2),(44,[],2)]
         # One local season, two consecutive Bangumi chapters. A conflicting air date vetoes the link.

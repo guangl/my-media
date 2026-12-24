@@ -70,6 +70,7 @@ struct Session {
     sidecars: Vec<std::path::PathBuf>,
     duration: f64,
     fmp4: bool,
+    av1: bool,
     delay_moov: bool,
     vision: Option<u64>,
     points: Vec<f64>,
@@ -130,7 +131,7 @@ impl Entry {
 
 static SESSIONS: LazyLock<Mutex<HashMap<String, Entry>>> = LazyLock::new(Default::default);
 static PROBES: Semaphore = Semaphore::const_new(2);
-static WAITING: Semaphore = Semaphore::const_new(2);
+static WAITING: Semaphore = Semaphore::const_new(12);
 
 // Let short bursts share the two probes without holding a database connection.
 // Dropping the future on cancellation releases the queue slot and FIFO wait.
@@ -139,7 +140,7 @@ async fn acquire_probe<'a>(
     waiting: &Semaphore,
     limit: Duration,
 ) -> Result<SemaphorePermit<'a>> {
-    let busy = || invalid("正在打开其他影片，请稍后再试");
+    let busy = || connectrpc::ConnectError::unavailable("正在打开其他影片，请稍后再试");
     if let Ok(permit) = probes.try_acquire() {
         return Ok(permit);
     }
@@ -490,7 +491,12 @@ fn primary_audio(streams: &[&Value]) -> usize {
         .map_or(0, |(index, _)| index)
 }
 
-pub async fn start(pool: &db::Db, r: PlaybackRequest, client: String) -> Result<PlaybackResponse> {
+pub async fn start(
+    pool: &db::Db,
+    r: PlaybackRequest,
+    client: String,
+    av1_hardware: bool,
+) -> Result<PlaybackResponse> {
     if !matches!(r.player.as_str(), "mpv" | "apple")
         || r.device.len() > 128
         || r.disc_title.len() > 10
@@ -513,7 +519,7 @@ pub async fn start(pool: &db::Db, r: PlaybackRequest, client: String) -> Result<
     } else {
         prioritize_playback();
     }
-    let _permit = acquire_probe(&PROBES, &WAITING, Duration::from_secs(2)).await?;
+    let permit = acquire_probe(&PROBES, &WAITING, Duration::from_secs(10)).await?;
     let suffix = if r.disc_title.is_empty() {
         String::new()
     } else {
@@ -661,6 +667,10 @@ pub async fn start(pool: &db::Db, r: PlaybackRequest, client: String) -> Result<
         && !r.download
         && matches!(r.mode.as_str(), "auto" | "compatible")
         && codec(video) == "av1";
+    let av1 = stream_av1
+        && av1_hardware
+        && r.mode == "auto"
+        && matches!(video["pix_fmt"].as_str(), Some("yuv420p" | "yuv420p10le"));
     let prepare = !stream_av1
         && r.player == "apple"
         && (r.mode == "compatible"
@@ -674,6 +684,8 @@ pub async fn start(pool: &db::Db, r: PlaybackRequest, client: String) -> Result<
                                 !matches!(codec(s).as_str(), "aac" | "ac3" | "eac3" | "mp3")
                             }))))));
     let (mode, reason) = match r.mode.as_str() {
+        _ if av1 && compatible => ("remux", "保留 AV1 视频和原音轨"),
+        _ if av1 => ("audio", "保留 AV1 视频，仅将音轨转换为 AAC"),
         _ if stream_av1 => ("video", "AV1 按需转换为 H.264 和 AAC"),
         _ if prepare => ("direct", "Apple 兼容 MP4 副本"),
         _ if companion.is_some() && r.player == "apple" => {
@@ -724,6 +736,9 @@ pub async fn start(pool: &db::Db, r: PlaybackRequest, client: String) -> Result<
     if duration <= 0. {
         return Err(invalid("无有效时长"));
     }
+    // Long compatibility conversions have their own admission limit. They
+    // must not occupy both probe slots and block unrelated direct playback.
+    let index_permit = (!prepare).then_some(permit);
     let mut assets = apple::Assets::default();
     if prepare {
         let (selected, extra) = if silent || r.download {
@@ -769,6 +784,7 @@ pub async fn start(pool: &db::Db, r: PlaybackRequest, client: String) -> Result<
     if !now_valid(&path, &fp) {
         return Err(invalid("文件版本已变化"));
     }
+    drop(index_permit);
     if store_probe {
         PROBE_CACHE.lock().unwrap().insert(&path, &fp, raw);
     }
@@ -817,7 +833,8 @@ pub async fn start(pool: &db::Db, r: PlaybackRequest, client: String) -> Result<
             .map(codec)
             .collect(),
         vision: scanner::probe::vision_profile(video),
-        fmp4: codec(video) == "hevc",
+        fmp4: av1 || codec(video) == "hevc",
+        av1,
         delay_moov: mode == "remux" && matches!(selected.as_str(), "ac3" | "eac3"),
         points,
         clusters,
@@ -1346,7 +1363,7 @@ async fn segment(s: Arc<Session>, index: usize, head: bool, init: bool) -> Http 
     // precede their keyframe in presentation time but depend on that frame.
     // With delayed moov FFmpeg sees the first packet and accounts for the
     // composition offset itself. Applying setts again shifts video early.
-    let video_filter = if s.fmp4 {
+    let video_filter = if s.fmp4 && !s.av1 {
         let mut filter = format!(
             "noise=drop='if(key,st(0,between(pts*tb,{},{})));not(ld(0))'",
             start - 0.00001,
@@ -1436,7 +1453,13 @@ async fn segment(s: Arc<Session>, index: usize, head: bool, init: bool) -> Http 
         }
         cmd.args([
             "-tag:v",
-            if s.vision == Some(5) { "dvh1" } else { "hvc1" },
+            if s.av1 {
+                "av01"
+            } else if s.vision == Some(5) {
+                "dvh1"
+            } else {
+                "hvc1"
+            },
             "-movflags",
             if s.delay_moov {
                 // AC-3 and E-AC-3 sample descriptions require the first packet.

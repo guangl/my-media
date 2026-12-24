@@ -69,7 +69,10 @@ impl SystemService for System {
         let pool = self.ready().await?;
         let request = r.to_owned_message();
         let id = request.item_id.clone();
-        let result = playback::start(pool, request, client).await;
+        let av1 = context
+            .header("x-mymedia-av1")
+            .is_some_and(|v| v == "hardware");
+        let result = playback::start(pool, request, client, av1).await;
         if result.is_err() {
             metrics::events::playback_failure(pool, &id).await
         }

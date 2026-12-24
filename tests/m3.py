@@ -1281,6 +1281,35 @@ with (
                                 "-frames:v", "1", "-f", "rawvideo", "-"])
                 assert frames, part
             state("close", session=reply["session"])
+        # Only a hardware-capable client may receive AV1 fragments. Every
+        # fragment must be decodable with the same initialization segment.
+        def hardware_session(_):
+            request = Request(api.base + "/mymedia.v1.SystemService/Playback",
+                              json.dumps(dict(itemId=items[av1], player="apple", mode="auto")).encode(),
+                              {"Content-Type": "application/json", "x-mymedia-av1": "hardware"})
+            with urlopen(request, timeout=15) as response:
+                return json.load(response)
+
+        with ThreadPoolExecutor(6) as workers:
+            sessions = list(workers.map(hardware_session, range(6)))
+        assert all(s["mode"] == "audio" for s in sessions)
+        base = api.base + sessions[0]["url"].rsplit("/", 1)[0] + "/"
+        init = fetch(base + "init.mp4")
+        parts = [line for line in fetch(base + "index.m3u8").decode().splitlines()
+                 if line.endswith(".m4s")]
+        assert len(parts) >= 2
+        for part in reversed(parts):
+            segment = root / "native.mp4"
+            segment.write_bytes(init + fetch(base + part))
+            streams = json.loads(subprocess.check_output([
+                "ffprobe", "-v", "error", "-show_entries", "stream=codec_name,start_time",
+                "-of", "json", str(segment)]))["streams"]
+            assert [s["codec_name"] for s in streams] == ["av1", "aac"]
+            assert abs(float(streams[0]["start_time"]) - float(streams[1]["start_time"])) < 0.1
+            assert media(["-xerror", "-i", str(segment), "-map", "0:v:0",
+                          "-frames:v", "1", "-f", "rawvideo", "-"])
+        for session in sessions:
+            state("close", session=session["session"])
         api("Playback", dict(itemId=items[legacy], player="apple"), 400)
         converted = api("Playback", dict(itemId=items[legacy], player="apple", mode="auto"))
         assert converted["url"].endswith("/compatible.mp4")

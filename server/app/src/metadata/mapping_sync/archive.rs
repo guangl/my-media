@@ -181,20 +181,34 @@ async fn refresh(pool: &db::Db, fixture: Option<u16>) -> Result<()> {
         .timeout(Duration::from_secs(1200))
         .build()
         .map_err(|_| "http")?;
-    let index = fixture
-        .map(|p| format!("http://127.0.0.1:{p}/archive/latest.json"))
-        .unwrap_or_else(|| {
-            "https://api.github.com/repos/bangumi/Archive/contents/aux/latest.json".into()
-        });
-    let response = client
-        .get(index)
-        .header("Accept", "application/vnd.github.raw+json")
-        .timeout(Duration::from_secs(30))
-        .send()
-        .await
-        .and_then(|r| r.error_for_status())
-        .map_err(|_| "manifest download")?;
-    let manifest: Value = response.json().await.map_err(|_| "manifest")?;
+    // Public raw content does not consume the shared GitHub REST quota.
+    // Both sources are pinned to the same repository and archive path.
+    let sources = match fixture {
+        Some(port) => [
+            format!("http://127.0.0.1:{port}/archive/raw/latest.json"),
+            format!("http://127.0.0.1:{port}/archive/latest.json"),
+        ],
+        None => [
+            "https://raw.githubusercontent.com/bangumi/Archive/master/aux/latest.json".into(),
+            "https://api.github.com/repos/bangumi/Archive/contents/aux/latest.json".into(),
+        ],
+    };
+    let mut manifest = None;
+    for source in sources {
+        if let Ok(response) = client
+            .get(source)
+            .header("Accept", "application/vnd.github.raw+json")
+            .timeout(Duration::from_secs(30))
+            .send()
+            .await
+            .and_then(|r| r.error_for_status())
+            && let Ok(value) = response.json::<Value>().await
+        {
+            manifest = Some(value);
+            break;
+        }
+    }
+    let manifest = manifest.ok_or("manifest download")?;
     let revision = manifest["name"].as_str().ok_or("archive name")?;
     let digest = manifest["digest"]
         .as_str()
@@ -218,6 +232,7 @@ async fn refresh(pool: &db::Db, fixture: Option<u16>) -> Result<()> {
         .await
         .map_err(|_| "revision")?;
     if old.data.as_str() >= revision {
+        tracing::info!(revision, "番剧季度目录已核对，无需下载归档");
         return Ok(());
     }
     let base = fixture

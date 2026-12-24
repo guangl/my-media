@@ -36,7 +36,8 @@ async fn probe_queue_bounds_waiters_and_releases_slots() {
             _ = std::future::ready(()) => {}
         }
         assert_eq!(waiting.available_permits(), 0);
-        assert!(acquire_probe(&probes, &waiting, limit).await.is_err());
+        let busy = acquire_probe(&probes, &waiting, limit).await.unwrap_err();
+        assert_eq!(busy.code, connectrpc::ErrorCode::Unavailable);
     }
     assert_eq!(waiting.available_permits(), 1);
     assert!(
@@ -117,6 +118,7 @@ fn sample_session() -> Session {
         duration: 16.,
         vision: None,
         fmp4: false,
+        av1: false,
         delay_moov: false,
         points: vec![],
         clusters: None,

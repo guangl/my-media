@@ -11,6 +11,22 @@ import Testing
 
 #if os(macOS)
 
+  @Test func advertiseAV1OnlyForNativeOnlineAutomaticPlayback() {
+    var request = Mymedia_V1_PlaybackRequest()
+    request.player = "apple"
+    request.mode = "auto"
+    #expect(PlaybackClient.playbackHeaders(request, hardwareAV1: false).isEmpty)
+    #expect(PlaybackClient.playbackHeaders(request, hardwareAV1: true)["x-mymedia-av1"] == ["hardware"])
+    request.download = true
+    #expect(PlaybackClient.playbackHeaders(request, hardwareAV1: true).isEmpty)
+    request.download = false
+    request.mode = "compatible"
+    #expect(PlaybackClient.playbackHeaders(request, hardwareAV1: true).isEmpty)
+    request.mode = "auto"
+    request.player = "mpv"
+    #expect(PlaybackClient.playbackHeaders(request, hardwareAV1: true).isEmpty)
+  }
+
   @Test @MainActor func completedPlaybackLeavesOnlyAtQueueEnd() {
     let client = PlaybackClient(address: "file:///test")
     var first = Clip()

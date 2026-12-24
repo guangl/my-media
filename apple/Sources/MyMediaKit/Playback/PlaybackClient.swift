@@ -1,6 +1,7 @@
 import Foundation
 import Observation
 import SwiftProtobuf
+import VideoToolbox
 
 typealias Clip = Mymedia_V1_CatalogItem
 typealias SessionInfo = Mymedia_V1_PlaybackResponse
@@ -9,6 +10,15 @@ typealias WatchReply = Mymedia_V1_WatchStateResponse
 
 struct PlaybackClient: Sendable {
   let address: String
+
+  static func playbackHeaders(
+    _ request: Mymedia_V1_PlaybackRequest, hardwareAV1: Bool
+  ) -> Headers {
+    guard hardwareAV1, request.player == "apple", request.mode == "auto", !request.download else {
+      return [:]
+    }
+    return ["x-mymedia-av1": ["hardware"]]
+  }
 
   func start(
     _ id: String, engine: String, mode: String = "auto", audio: UInt32 = 0, download: Bool = false,
@@ -30,7 +40,9 @@ struct PlaybackClient: Sendable {
     #else
       request.device = "Mac"
     #endif
-    return try await service.playback(request: request)
+    let headers = Self.playbackHeaders(
+      request, hardwareAV1: VTIsHardwareDecodeSupported(kCMVideoCodecType_AV1))
+    return try await service.playback(request: request, headers: headers)
   }
 
   func watch(_ request: WatchRequest) async throws -> WatchReply {
