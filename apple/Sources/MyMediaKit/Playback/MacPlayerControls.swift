@@ -268,11 +268,9 @@ import SwiftUI
       HStack(spacing: 4) {
 
         if queue.count > 1 {
-          Menu("选集", systemImage: "list.bullet") {
-            ForEach(queue, id: \.id) { row in
-              Button(row.display) { select(row) }.disabled(row.id == clip.id)
-            }
-          }.frame(width: 34, height: 34).modifier(PlayerButtonFeedback()).help("选集")
+          Button("选集", systemImage: "list.bullet") { choosingEpisode = true }.frame(
+            width: 34, height: 34
+          ).modifier(PlayerButtonFeedback()).help("选集")
         }
         if player.floating != nil {
           Button("画中画", systemImage: "pip") { player.toggleWindow() }.buttonStyle(TransportStyle())

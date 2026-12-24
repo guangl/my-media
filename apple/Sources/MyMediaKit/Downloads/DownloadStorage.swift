@@ -38,9 +38,9 @@ extension DownloadStore {
     Task {
       let rows: [Clip]
       do {
-        rows = try await EpisodeSection.load(
-          client: PlaybackClient(address: server), library: clip.libraryID, clip: clip
-        ).rows
+        rows = try await EpisodeWindow.fetch(
+          PlaybackClient(address: server), library: clip.libraryID, clip: clip, anchor: clip.id
+        ).items
       } catch {
         rows = (try? await LibraryMirror.shared?.episodes(server, relativeTo: clip)) ?? []
       }

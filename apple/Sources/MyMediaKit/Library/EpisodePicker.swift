@@ -7,6 +7,8 @@ struct EpisodePicker<Controls: View>: View {
   let current: Clip
   @Binding var selected: Clip?
   let resume: Clip?
+  let window: EpisodeWindow
+  let request: (String) -> Void
   @ViewBuilder let controls: () -> Controls
   @State private var centered: String?
   #if os(macOS)
@@ -20,9 +22,19 @@ struct EpisodePicker<Controls: View>: View {
     let groups = EpisodeSection.group(episodes)
     if let season = groups.first(where: { $0.id == current.season }) ?? groups.first {
       let rows = season.representatives(currentID: current.id)
+      let totals = window.seasons.first { $0.season == season.id }
       VStack(alignment: .leading, spacing: 14) {
         HStack {
-          if groups.count > 1 {
+          if window.seasons.count > 1 {
+            Menu(season.title) {
+              ForEach(window.seasons, id: \.season) { group in
+                Button(EpisodeSection(id: group.season, items: []).title) {
+                  request(
+                    resume?.season == group.season ? resume?.id ?? group.firstID : group.firstID)
+                }
+              }
+            }.fixedSize()
+          } else if groups.count > 1 {
             Menu(season.title) {
               ForEach(groups) { group in
                 Button(group.title) {
@@ -34,10 +46,15 @@ struct EpisodePicker<Controls: View>: View {
             Text(season.title).font(.headline)
           }
           #if os(macOS)
-            Text(EpisodeSection.progressLabel(for: rows)).font(.subheadline).foregroundStyle(
+            Text(
+              totals.map {
+                "共 \($0.count) 集 · 已看 \($0.watched) · 未看 \($0.count - $0.watched)"
+              } ?? EpisodeSection.progressLabel(for: rows)
+            ).font(.subheadline).foregroundStyle(
               .secondary)
           #else
-            Text("共 \(rows.count) 集").font(.subheadline).foregroundStyle(.secondary)
+            Text("共 \(totals.map { Int($0.count) } ?? rows.count) 集").font(.subheadline)
+              .foregroundStyle(.secondary)
           #endif
           Spacer()
           #if os(macOS)
@@ -63,9 +80,21 @@ struct EpisodePicker<Controls: View>: View {
             }
           }.scrollTargetLayout().padding(4)
         }
-        .task(id: current.id, priority: .utility) {
-          await prefetchArtwork(
-            EpisodeSection.nearbyStills(rows, current: current, client: client), pixels: 640)
+        .task(
+          id: [centered ?? current.id, rows.first?.id ?? "", rows.last?.id ?? ""],
+          priority: .utility
+        ) {
+          // Skip transient cells during a fast fling. Visible cells load their own artwork.
+          try? await Task.sleep(for: .milliseconds(65))
+          guard !Task.isCancelled,
+            let index = rows.firstIndex(where: { $0.id == (centered ?? current.id) })
+          else { return }
+          let urls = [-2, 2, -3, 3, -4, 4].compactMap { delta -> URL? in
+            guard rows.indices.contains(index + delta) else { return nil }
+            let row = rows[index + delta]
+            return row.detailImage(row.detail("still"), client: client)
+          }
+          await prefetchArtwork(urls, pixels: 640)
         }
         .onGeometryChange(for: CGFloat.self) {
           $0.size.width
@@ -77,9 +106,20 @@ struct EpisodePicker<Controls: View>: View {
           #endif
         }
         .scrollPosition(id: $centered, anchor: .center)
+        .onChange(of: centered) { _, id in
+          guard let id else { return }
+          let anchor = window.prefetch(id, in: episodes)
+          if !anchor.isEmpty { request(anchor) }
+        }
         .onChange(of: current.id, initial: true) { centered = current.id }
         if let resume, resume.id != current.id {
-          Button("回到续播集", systemImage: "arrow.uturn.backward") { selected = resume }
+          Button("回到续播集", systemImage: "arrow.uturn.backward") {
+            if episodes.contains(where: { $0.id == resume.id }) {
+              selected = resume
+            } else {
+              request(resume.id)
+            }
+          }
         }
       }
     }

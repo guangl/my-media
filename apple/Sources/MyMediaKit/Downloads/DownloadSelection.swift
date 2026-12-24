@@ -61,6 +61,8 @@ struct DownloadSelection: View {
   enum Scope { case current, season, series, custom }
   @State private var scope: Scope
   @State private var version = ""
+  @State private var complete: [Clip]?
+  @State private var batchFailed = false
   @State private var alternatives = [Clip]()
   @State private var files: [Versions.File] = []
 
@@ -78,7 +80,7 @@ struct DownloadSelection: View {
 
   var rows: [Clip] {
     var seen = Set<String>()
-    return ([clip] + episodes + alternatives).filter {
+    return ([clip] + (complete ?? episodes) + alternatives).filter {
       $0.playable && seen.insert($0.id).inserted
     }
   }
@@ -123,7 +125,10 @@ struct DownloadSelection: View {
 
   var body: some View {
     let preferred = choices.first { $0.id == version } ?? clip
-    let chosen = selection(for: scope, preferred: preferred, custom: selected)
+    let needsBatch = scope != .current && clip.supportsEpisodes && client != nil
+    let chosen =
+      needsBatch && complete == nil
+      ? [] : selection(for: scope, preferred: preferred, custom: selected)
     Group {
       #if os(macOS)
         desktopSelection(preferred, chosen: chosen)
@@ -137,6 +142,20 @@ struct DownloadSelection: View {
       }
     }
     .task { await readVersions() }
+    .task(id: needsBatch) {
+      guard needsBatch, complete == nil, let client else { return }
+      batchFailed = false
+      do {
+        complete = try await EpisodeSection.load(
+          client: client, library: clip.libraryID, clip: clip, compact: true
+        ).rows
+      } catch { if !Task.isCancelled { batchFailed = true } }
+    }
+    .safeAreaInset(edge: .bottom) {
+      if needsBatch && complete == nil {
+        if batchFailed { Text("加载失败，请重新选择下载范围") } else { ProgressView("正在读取完整集数") }
+      }
+    }
     #if os(iOS)
       .frame(minWidth: 300, minHeight: 360)
       .presentationDetents([.medium, .large])
@@ -156,7 +175,9 @@ extension DownloadSelection {
             scopeButton(episodic ? "当前集" : "当前电影", .current)
             if episodic && distinctEpisodes > 1 {
               scopeButton("本季", .season)
-              if seasons.count > 1 { scopeButton("全剧", .series) }
+              if seasons.count > 1 || (client != nil && complete == nil) {
+                scopeButton("全剧", .series)
+              }
             }
             scopeButton("自选", .custom)
           }

@@ -74,7 +74,7 @@ struct ShelfActions: View {
     }
     .sheet(isPresented: $adding) {
       PlaylistDestination(
-        store: store, selection: PlaylistSelection(item: item, episodes: episodes))
+        store: store, selection: PlaylistSelection(item: item, episodes: episodes), source: item)
     }
     if !compact && !store.message.isEmpty { Text(store.message).foregroundStyle(.secondary) }
   }
@@ -126,6 +126,9 @@ extension ShelfStore {
 struct PlaylistDestination: View {
   let store: ShelfStore
   let selection: PlaylistSelection
+  let source: Clip?
+  @State private var complete: PlaylistSelection?
+  @State private var batchFailed = false
   private enum Scope { case current, season, series }
   @Environment(\.dismiss) private var dismiss
   @State private var scope = Scope.current
@@ -133,7 +136,8 @@ struct PlaylistDestination: View {
   @State private var saving = false
   @State private var result = ""
 
-  init(store: ShelfStore, selection: PlaylistSelection) {
+  init(store: ShelfStore, selection: PlaylistSelection, source: Clip? = nil) {
+    self.source = source
     self.store = store
     self.selection = selection
   }
@@ -145,8 +149,8 @@ struct PlaylistDestination: View {
   private var items: [String] {
     switch scope {
     case .current: selection.current
-    case .season: selection.season
-    case .series: selection.series
+    case .season: (complete ?? selection).season
+    case .series: (complete ?? selection).series
     }
   }
 
@@ -165,7 +169,9 @@ struct PlaylistDestination: View {
               Text("整部作品").tag(Scope.series)
             }.pickerStyle(.segmented)
           }
-          if items.isEmpty {
+          if scope != .current && source?.supportsEpisodes == true && complete == nil {
+            if batchFailed { Text("读取失败，请重新选择范围") } else { ProgressView("正在读取完整集数") }
+          } else if items.isEmpty {
             Text("当前条目不可播放，无法加入播放列表。")
           } else {
             ForEach(store.data.playlists, id: \.id) { list in
@@ -217,6 +223,18 @@ struct PlaylistDestination: View {
         Button("好") { dismiss() }
       }
       .task { await store.sync() }
+      .task(id: scope != .current) {
+        guard scope != .current, complete == nil, let source, source.supportsEpisodes else {
+          return
+        }
+        batchFailed = false
+        do {
+          let rows = try await EpisodeSection.load(
+            client: store.client, library: source.libraryID, clip: source, compact: true
+          ).rows
+          complete = PlaylistSelection(item: source, episodes: rows)
+        } catch { if !Task.isCancelled { batchFailed = true } }
+      }
     }.frame(minWidth: 300, minHeight: 340).mediaPanelTheme()
       #if os(iOS)
         .presentationBackground(Color(uiColor: .systemBackground))

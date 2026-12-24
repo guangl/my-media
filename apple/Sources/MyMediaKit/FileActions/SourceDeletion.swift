@@ -168,10 +168,13 @@ struct SourceDeletion: View {
   let episodes: [Clip]
   let finished: () -> Void
   @Bindable var model: DeletionFlow
+  @State private var complete: [Clip]?
+  @State private var batchFailed = false
+  private var batchRows: [Clip] { clip.supportsEpisodes ? (complete ?? []) : episodes }
 
   func perform() {
     Task {
-      await model.perform(client: client, clip: clip, episodes: episodes, finished: finished)
+      await model.perform(client: client, clip: clip, episodes: batchRows, finished: finished)
     }
   }
 
@@ -206,6 +209,15 @@ struct SourceDeletion: View {
           }
         }
     }.interactiveDismissDisabled(model.busy)
+      .task(id: model.scope) {
+        guard model.scope == "batch", clip.supportsEpisodes, complete == nil else { return }
+        batchFailed = false
+        do {
+          complete = try await EpisodeSection.load(
+            client: client, library: clip.libraryID, clip: clip, compact: true
+          ).rows
+        } catch { if !Task.isCancelled { batchFailed = true } }
+      }
       #if os(macOS)
         .mediaPanelSize(520, 460, minimum: 420)
       #endif
@@ -220,7 +232,10 @@ struct SourceDeletion: View {
         if episodes.count > 1 { Text("批量选择版本").tag("batch") }
       }
       if model.scope == "batch" {
-        ForEach(episodes, id: \.id) { item in
+        if clip.supportsEpisodes && complete == nil {
+          if batchFailed { Text("读取失败，请重新选择范围") } else { ProgressView("正在读取完整集数") }
+        }
+        ForEach(batchRows, id: \.id) { item in
           Toggle(
             URL(fileURLWithPath: item.path).lastPathComponent,
             isOn: Binding(

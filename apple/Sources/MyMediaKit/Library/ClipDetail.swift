@@ -14,6 +14,8 @@ struct ClipDetail: View {
   @State private var manualVersion = ""
   @State private var playback = DetailPlayback()
   @State private var episodes: [Clip] = []
+  @State private var window = EpisodeWindow()
+  @State private var pendingPage = ""
   @State private var episodeRevision = 0
   @State private var indexReceived: ContinuousClock.Instant?
   @State private var resolvingEpisode: Bool
@@ -65,7 +67,8 @@ struct ClipDetail: View {
   }
 
   @ViewBuilder private var watchActions: some View {
-    let states = EpisodeWatchStates(episodes, current: item, watched: watched)
+    let states = EpisodeWatchStates(
+      episodes, current: item, watched: watched, totals: window.seasons)
     if states.season.contains(false) {
       Button("将本季标记为已观看") { mark("season", true) }
     }
@@ -134,7 +137,11 @@ struct ClipDetail: View {
   private var episodeList: some View {
     EpisodePicker(
       client: client, episodes: episodes, current: item, selected: $playback.selected,
-      resume: playback.lastPlayed
+      resume: playback.lastPlayed, window: window,
+      request: { anchor in
+        guard !marking, !resolvingEpisode, !anchor.isEmpty else { return }
+        pendingPage = anchor
+      }
     ) { EmptyView() }
   }
 
@@ -340,13 +347,17 @@ extension ClipDetail {
       }
     }
     .task(id: episodeRevision) { await loadEpisodes() }
+    .task(id: pendingPage) { await loadPage(pendingPage) }
   }
 
   private func acceptMetadata(_ detail: Clip) {
     let previous = metadata[detail.id] ?? (detail.id == clip.id ? clip : nil)
     guard DetailPlayback.accepts(detail, replacing: previous) else { return }
     if let row = episodes.first(where: { $0.id == detail.id }),
-      !DetailPlayback.accepts(detail, replacing: row) { return }
+      !DetailPlayback.accepts(detail, replacing: row)
+    {
+      return
+    }
     if metadata[detail.id] != detail { metadata[detail.id] = detail }
     if let index = episodes.firstIndex(where: { $0.id == detail.id }) {
       let progress = episodes[index].progress
@@ -358,18 +369,40 @@ extension ClipDetail {
   private func loadEpisodes() async {
     defer { if !Task.isCancelled { resolvingEpisode = false } }
     do {
-      let result = try await EpisodeSection.load(
-        client: client, library: library, clip: clip, compact: true)
+      pendingPage = ""
+      let anchor = playback.selected?.id ?? (exactEpisode ? clip.id : "recent")
+      let result = try await EpisodeWindow.fetch(
+        client, library: library, clip: clip, anchor: anchor)
       try Task.checkCancellation()
-      RecentEpisodes.shared.remember(result.rows, client: client, library: library, clip: clip)
-      episodes = result.rows
+      window.replace(result)
+      RecentEpisodes.shared.remember(result.items, client: client, library: library, clip: clip)
+      episodes = result.items
       indexReceived = .now
       if resumeID == item.id, let index = episodes.firstIndex(where: { $0.id == item.id }) {
         episodes[index].progress = resume.records.first ?? .init()
       }
       playback.refresh(
-        episodes, recent: result.last, preserveSelection: exactEpisode || !manualVersion.isEmpty)
+        episodes, recent: episodes.first { $0.id == result.episodeRecent },
+        preserveSelection: exactEpisode || !manualVersion.isEmpty)
     } catch { if !Task.isCancelled { message = "选集加载失败" } }
+  }
+
+  private func loadPage(_ anchor: String) async {
+    guard !anchor.isEmpty else { return }
+    defer { if pendingPage == anchor { pendingPage = "" } }
+    do {
+      let page = try await EpisodeWindow.fetch(client, library: library, clip: clip, anchor: anchor)
+      guard !Task.isCancelled, pendingPage == anchor, !marking else { return }
+      if anchor.hasPrefix("start:") {
+        window.extend(page, at: anchor, rows: &episodes)
+      } else if let target = page.items.first(where: { $0.id == anchor }) {
+        episodes = page.items
+        window.replace(page)
+        playback.selected = target
+      }
+    } catch {
+      if !Task.isCancelled { message = "选集加载失败，请重新滑动或切换季" }
+    }
   }
 
   func refresh() async {
@@ -408,6 +441,7 @@ extension ClipDetail {
         message = ""
         RecentEpisodes.shared.remember(episodes, client: client, library: library, clip: clip)
         ViewingChanges.shared.finish(client.address, target: target, id: change, success: true)
+        if !window.seasons.isEmpty { episodeRevision += 1 }
       } catch {
         ViewingChanges.shared.finish(client.address, target: target, id: change, success: false)
         RecentEpisodes.shared.remember(previous, client: client, library: library, clip: clip)

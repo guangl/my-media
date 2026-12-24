@@ -200,29 +200,9 @@ struct DirectPlayback: View {
   let client: PlaybackClient
   let clip: Clip
   var initialMark: PlaybackPoint?
-  @State private var episodes: [Clip] = []
-
   var body: some View {
     PlayerScreen(
-      client: client, clip: clip, episodes: episodes.isEmpty ? [clip] : episodes,
-      mode: "auto", initialMark: initialMark
-    )
-    .task(id: clip.id) {
-      guard !clip.series.isEmpty else { return }
-      do {
-        let rows = try await EpisodeSection.load(
-          client: client, library: clip.libraryID, clip: clip
-        ).rows
-        if !Task.isCancelled { episodes = rows }
-      } catch {
-        guard !Task.isCancelled, let mirror = LibraryMirror.shared else { return }
-        if let rows = try? await mirror.episodes(client.address, relativeTo: clip) {
-          episodes = rows.sorted { lhs, rhs in
-            (Int(lhs.season) ?? 0, Int(lhs.episode) ?? 0, lhs.path)
-              < (Int(rhs.season) ?? 0, Int(rhs.episode) ?? 0, rhs.path)
-          }
-        }
-      }
-    }
+      client: client, clip: clip, episodes: [clip], mode: "auto", initialMark: initialMark,
+      paged: clip.supportsEpisodes)
   }
 }

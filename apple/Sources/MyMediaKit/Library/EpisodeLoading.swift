@@ -28,7 +28,7 @@ extension Clip {
 
 extension EpisodeSection {
   static func load(
-    client: PlaybackClient, library: String, clip: Clip, firstPageOnly: Bool = false,
+    client: PlaybackClient, library: String, clip: Clip,
     compact: Bool = false
   )
     async throws
@@ -36,11 +36,9 @@ extension EpisodeSection {
   {
     try await load(library: library, clip: clip) { original in
       var request = original
-      request.episodeIndex = compact || firstPageOnly
+      request.episodeIndex = compact
       request.displayOnly = request.episodeIndex
-      var page = try await StatusClient.client(client.address).catalog(request: request)
-      if firstPageOnly { page.next = "" }
-      return page
+      return try await StatusClient.client(client.address).catalog(request: request)
     }
   }
 
@@ -134,10 +132,10 @@ extension EpisodeSection {
       var rows = read(client, library: clip.libraryID, clip: clip)
       if rows.isEmpty {
         // A banner should never page through an entire long-running series.
-        let result = try await EpisodeSection.load(
-          client: client, library: clip.libraryID, clip: clip, firstPageOnly: true)
+        let result = try await EpisodeWindow.fetch(
+          client, library: clip.libraryID, clip: clip, anchor: "recent")
         try Task.checkCancellation()
-        rows = result.rows
+        rows = result.items
         if read(client, library: clip.libraryID, clip: clip).isEmpty {
           remember(rows, client: client, library: clip.libraryID, clip: clip)
         }
@@ -165,5 +163,83 @@ extension EpisodeSection {
       hit.saved.duration(to: .now) < .seconds(45)
     else { return [] }
     return hit.rows
+  }
+}
+
+struct EpisodeWindow {
+  typealias Page = Mymedia_V1_CatalogResponse
+  typealias Season = Mymedia_V1_EpisodeSeason
+  var seasons: [Season] = []
+  var previous = ""
+  var following = ""
+
+  static func request(library: String, clip: Clip, anchor: String) -> Mymedia_V1_CatalogRequest {
+    .with {
+      $0.libraryID = library
+      $0.exactSeries = clip.series
+      $0.skipStats = true
+      $0.includeProgress = true
+      $0.sort = "last_watch_desc"
+      $0.episodeIndex = true
+      $0.displayOnly = true
+      $0.episodeWork = clip.workKey
+      $0.episodeAnchor = anchor
+    }
+  }
+
+  static func fetch(_ client: PlaybackClient, library: String, clip: Clip, anchor: String)
+    async throws -> Page
+  {
+    guard clip.supportsEpisodes else { return Page() }
+    var page = try await StatusClient.client(client.address).catalog(
+      request: request(library: library, clip: clip, anchor: anchor))
+    try Task.checkCancellation()
+    if page.episodeSeasons.isEmpty && !page.items.isEmpty {
+      // Older servers ignore the window fields. Preserve their ordering and work filtering.
+      let legacy = try await EpisodeSection.load(
+        client: client, library: library, clip: clip, compact: true)
+      page.items = legacy.rows
+      page.episodeRecent = legacy.last?.id ?? ""
+    }
+    return page
+  }
+
+  mutating func replace(_ page: Page) {
+    seasons = page.episodeSeasons
+    previous = page.episodePrevious
+    following = page.episodeFollowing
+  }
+
+  func prefetch(_ id: String, in rows: [Clip]) -> String {
+    guard !previous.isEmpty || !following.isEmpty,
+      let index = rows.firstIndex(where: { $0.id == id })
+    else { return "" }
+    // A multi-version episode occupies just one cell.
+    func nearEdge(_ slice: ArraySlice<Clip>) -> Bool {
+      var seen = Set<String>()
+      for row in slice {
+        let key = row.episode.isEmpty ? row.id : row.season + "/" + row.episode
+        seen.insert(key)
+        if seen.count > 4 { return false }
+      }
+      return true
+    }
+    if !previous.isEmpty && nearEdge(rows[...index]) { return previous }
+    if !following.isEmpty && nearEdge(rows[index...]) { return following }
+    return ""
+  }
+
+  mutating func extend(_ page: Page, at anchor: String, rows: inout [Clip]) {
+    guard !anchor.isEmpty, anchor == previous || anchor == following else { return }
+    let known = Set(rows.map(\.id))
+    let added = page.items.filter { !known.contains($0.id) }
+    if anchor == previous {
+      previous = page.episodePrevious
+      rows.insert(contentsOf: added, at: 0)
+    } else {
+      following = page.episodeFollowing
+      rows.append(contentsOf: added)
+    }
+    if !page.episodeSeasons.isEmpty { seasons = page.episodeSeasons }
   }
 }

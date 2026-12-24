@@ -280,3 +280,43 @@ private func sampleEpisodes() -> [Clip] {
     #expect(cache.read(client, library: clip.libraryID, clip: clip).count == 500)
   }
 }
+
+@Test func episodeWindowsPrefetchFourFromEitherEdgeAndRejectStaleResults() {
+  let series = sampleEpisodes()
+  var rows = Array(series[12..<24])
+  let request = EpisodeWindow.request(library: rows[0].libraryID, clip: rows[0], anchor: "recent")
+  #expect(request.episodeAnchor == "recent" && request.episodeWork == "series")
+  #expect(request.episodeIndex && request.displayOnly && request.includeProgress)
+  var window = EpisodeWindow(previous: "start:a", following: "start:c")
+  #expect(window.prefetch(rows[3].id, in: rows) == "start:a")
+  #expect(window.prefetch(rows[4].id, in: rows).isEmpty)
+  #expect(window.prefetch(rows[7].id, in: rows).isEmpty)
+  #expect(window.prefetch(rows[8].id, in: rows) == "start:c")
+  var alternate = rows[9]
+  alternate.id = UUID().uuidString
+  var versions = rows
+  versions.insert(alternate, at: 9)
+  #expect(window.prefetch(rows[8].id, in: versions) == "start:c")
+  let next = EpisodeWindow.Page.with { $0.items = Array(series.suffix(12)) }
+  window.extend(next, at: "start:c", rows: &rows)
+  window.extend(next, at: "start:c", rows: &rows)
+  #expect(rows.count == 24 && window.following.isEmpty)
+  let earlier = EpisodeWindow.Page.with { $0.items = Array(series.prefix(13)) }
+  window.extend(earlier, at: "start:a", rows: &rows)
+  #expect(rows == series && window.previous.isEmpty)
+  #expect(window.prefetch(series[0].id, in: rows).isEmpty)
+  let states = EpisodeWatchStates(
+    Array(series[12..<24]), current: series[15], watched: false,
+    totals: [
+      .with {
+        $0.season = "1"
+        $0.count = 35
+        $0.watched = 1
+      },
+      .with {
+        $0.season = "2"
+        $0.count = 1
+      },
+    ])
+  #expect(states.season == [true, false] && states.series == [true, false])
+}

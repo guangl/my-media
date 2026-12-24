@@ -9,7 +9,10 @@ import SwiftUI
 
 struct PlayerScreen: View {
   let client: PlaybackClient
-  let episodes: [Clip]
+  private let initialEpisodes: [Clip]
+  let paged: Bool
+  @State private var nearby: [Clip]?
+  var episodes: [Clip] { nearby ?? initialEpisodes }
   let mode: String
   let playlistID: String
   let movieSet: Bool
@@ -107,11 +110,12 @@ struct PlayerScreen: View {
   init(
     client: PlaybackClient, clip: Clip, episodes: [Clip], mode: String, model: PlayerModel? = nil,
     initialMark: PlaybackPoint? = nil, fromStart: Bool = false, playlistID: String = "",
-    movieSet: Bool = false, exactVersion: Bool = false,
+    movieSet: Bool = false, exactVersion: Bool = false, paged: Bool = false,
     onPlaying: ((Clip) -> Void)? = nil
   ) {
     self.client = client
-    self.episodes = episodes
+    initialEpisodes = episodes
+    self.paged = paged
     self.mode = mode
     self.playlistID = playlistID
     self.movieSet = movieSet
@@ -235,7 +239,8 @@ extension PlayerScreen {
     .onChange(of: settings) { _, _ in interaction = Date() }
     .onChange(of: dragging) { _, _ in interaction = Date() }
     .sheet(isPresented: $choosingEpisode) {
-      PlaybackQueueView(client: client, rows: queue, current: clip.id) { row in
+      PlaybackQueueView(client: client, rows: queue, current: clip.id, source: paged ? clip : nil) {
+        row in
         choosingEpisode = false
         if row.id != clip.id { select(row) }
       }
@@ -243,6 +248,33 @@ extension PlayerScreen {
     .sheet(isPresented: $settings) { options }
     .sheet(isPresented: $showDownloads) {
       if let store = DownloadStore.shared { DownloadsView(client: client, store: store) }
+    }
+    .task(id: clip.id) {
+      guard paged else { return }
+      let rows = queue
+      if let index = rows.firstIndex(where: { $0.id == clip.id }),
+        index >= 4 && rows.count - index > 4
+      {
+        return
+      }
+      let current = clip
+      do {
+        let page = try await EpisodeWindow.fetch(
+          client, library: current.libraryID, clip: current, anchor: current.id)
+        if !Task.isCancelled, !page.items.isEmpty { nearby = page.items }
+      } catch {
+        guard !Task.isCancelled, episodes.count <= 1, let mirror = LibraryMirror.shared else {
+          return
+        }
+        if let rows = try? await mirror.episodes(client.address, relativeTo: current),
+          !Task.isCancelled
+        {
+          nearby = rows.sorted {
+            (Int($0.season) ?? 0, Int($0.episode) ?? 0, $0.path)
+              < (Int($1.season) ?? 0, Int($1.episode) ?? 0, $1.path)
+          }
+        }
+      }
     }
     .task(id: pendingEpisode?.id) {
       guard let row = pendingEpisode else { return }
