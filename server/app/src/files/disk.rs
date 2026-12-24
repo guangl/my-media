@@ -94,12 +94,16 @@ pub(super) fn destination(item: &Item, dir: &Path, intake: bool) -> Result<PathB
         return Ok(dir.join(component(&stem)?));
     }
     if flat && item.root.ends_with(".private-video") {
-        return Ok(dir.join(component(
-            item.path
-                .file_stem()
-                .and_then(|s| s.to_str())
-                .ok_or_else(changed)?,
-        )?));
+        let stem = item
+            .path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .ok_or_else(changed)?;
+        return Ok(
+            dir.join(component(crate::metadata::harvest::private_flat_stem(
+                stem,
+            ))?),
+        );
     }
     let title = component(&item.title)?;
     let original = item

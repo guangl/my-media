@@ -1006,6 +1006,19 @@ async fn refresh(pool: &db::Db, gate: &Mutex<()>) -> Result<bool> {
             j.fields[key] = json!(url);
         }
     }
+    // Only a full local jacket can double as the private backdrop.
+    if private
+        && string(&j.fields["backdrop"]).is_empty()
+        && !j.locked.iter().any(|field| field == "backdrop")
+    {
+        let poster = string(&j.fields["poster"]);
+        if crate::poster::is_poster(&poster) {
+            let (width, height) = crate::poster::cover_size(&poster).await;
+            if width > height && height > 0 {
+                j.fields["backdrop"] = json!(poster);
+            }
+        }
+    }
     // Local frame extraction can supply the last missing field.
     let days = if collected && !j.episode.is_empty() {
         episode_interval(&j.fields, j.days, days)
@@ -1017,6 +1030,8 @@ async fn refresh(pool: &db::Db, gate: &Mutex<()>) -> Result<bool> {
     }
     let n = if fresh(&j) {
         sql_query("WITH saved AS (UPDATE mymedia.catalog SET provider=$9,external_id=$4,fields=$5::jsonb,thumbnail=$7,
+        series=CASE WHEN $9='av' AND $4<>'' AND root LIKE '%/.private-video'
+            AND NOT ('series'=ANY(locked)) AND ltrim(series,'@')=$4 THEN $4 ELSE series END,
         note=CASE WHEN $8>=0 OR w.retries=0 THEN $6 WHEN refresh_failures>=w.retries THEN $6||'，次日自动重试'
                   ELSE $6||'，稍后重试' END,
         claim=NULL,claimed_until=NULL,revision=revision+1,force_refresh=force_refresh AND $8<0,

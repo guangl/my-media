@@ -12,6 +12,7 @@ use diesel::{
 use diesel_async::{AsyncConnection, RunQueryDsl};
 pub(crate) use export::archive;
 use providers::media::{MediaKind, MediaProvider};
+use regex::Regex;
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -430,8 +431,30 @@ pub(crate) fn private_intake_stem(path: &Path) -> Option<String> {
     let stem = path.file_stem()?.to_str()?;
     Some(match private_code(path) {
         Some(code) if matches!(folder::private_number(stem), Ok(None)) => format!("{code} {stem}"),
-        _ => stem.to_owned(),
+        _ => private_flat_stem(stem).to_owned(),
     })
+}
+
+pub(crate) fn private_flat_stem(stem: &str) -> &str {
+    static QUALITY: LazyLock<Regex> = LazyLock::new(|| {
+        let tag = r"(?:[48]k|(?:4320|2160|1440|1080|720|576|480)p)";
+        Regex::new(&format!(
+            r"(?i)(?:[-_. ]+{tag}|[-_. ]*(?:\[{tag}\]|\({tag}\)))$"
+        ))
+        .unwrap()
+    });
+    let Ok(Some(code)) = folder::private_number(stem) else {
+        return stem;
+    };
+    let mut cleaned = folder::without_site(stem).trim_start_matches('@');
+    while let Some(found) = QUALITY.find(cleaned) {
+        cleaned = &cleaned[..found.start()];
+    }
+    if folder::private_number(cleaned) == Ok(Some(code)) {
+        cleaned
+    } else {
+        stem
+    }
 }
 
 fn private_code(path: &Path) -> Option<String> {

@@ -611,6 +611,18 @@ with (
         assert not traditional.exists() and not english.exists()
         assert any("电影" in p.read_text() for p in (root / "1/shared/subtitles/active").glob("*/*.zh-Hans.srt"))
         assert len(list((root / "1/shared/subtitles/original").glob("*/confidential.*.srt"))) == 2
+        # Reproduce a legacy display name and a full jacket without separate fanart.
+        (subdir / "fanart.jpg").unlink()
+        db.execute("""UPDATE mymedia.catalog SET series='@ABC-123', fields=fields-'backdrop',
+                      force_refresh=true, refresh_at=now() WHERE library_id=%s""", (private_id,))
+        for _ in range(150):
+            restored = db.execute("""SELECT series, fields->>'poster', fields->>'backdrop'
+                FROM mymedia.catalog WHERE library_id=%s AND NOT force_refresh""",
+                (private_id,)).fetchone()
+            if restored:
+                break
+            time.sleep(0.1)
+        assert restored and restored == ("ABC-123", row[3], row[3]), restored
         # Explicitly opt into legacy per-title automatic organization.
         db.execute("UPDATE mymedia.library SET naming='{title}' WHERE id=%s", (private_id,))
         loose = private / "[example.test]@ABC-123_[4K].mp4"

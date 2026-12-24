@@ -197,3 +197,22 @@ fn flattening_preserves_the_only_source_of_a_catalog_number() {
         Some("XYZ-432")
     );
 }
+
+#[test]
+fn flat_private_names_keep_parts_and_require_a_unique_number() {
+    for (file, expected) in [
+        ("@SONE-221_[4K].mkv", "SONE-221"),
+        ("SNOS-450-4k.mp4", "SNOS-450"),
+        ("[example.test]@ABC-123-C.1080p (2160P).mp4", "ABC-123-C"),
+        ("ABC-123-CD1[8K].mkv", "ABC-123-CD1"),
+        ("ABC-123-4K-C.mkv", "ABC-123-4K-C"),
+        ("@ABC-123 XYZ-432-4k.mkv", "@ABC-123 XYZ-432-4k"),
+        ("@Clip-4k.mp4", "@Clip-4k"),
+    ] {
+        assert_eq!(
+            private_intake_stem(Path::new(file)).as_deref(),
+            Some(expected),
+            "{file}"
+        );
+    }
+}

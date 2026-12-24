@@ -224,7 +224,8 @@ function Template({ lib, refresh }: { lib: Library; refresh: () => void }) {
               <strong>{filename}.mkv</strong>
             </div>
             <p>
-              {preserve && "保留原文件名，不自动创建子目录。"}
+              {preserve &&
+                "保留原文件名中的番号、分段和版本，去掉站点前缀、开头的 @ 和末尾的清晰度标记。"}
               {flat && !preserve && "不创建子目录，保留已知年份和路径中的 TMDB 编号。"}
               {!flat &&
                 !value.includes("/") &&
