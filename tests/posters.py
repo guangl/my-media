@@ -111,6 +111,7 @@ def new_episode(media, first):
     assert second["playable"]
     db.execute(
         """UPDATE mymedia.catalog SET fields=fields||jsonb_build_object(
+        'episodeSummary','可按需加载的分集简介','episodeTitle','第二集','_machineSource','internal',
         'episodeAirDate',to_char(now() AT TIME ZONE 'Asia/Shanghai','YYYY-MM-DD')),revision=revision+1
         WHERE id=%s""",
         (item,),
@@ -120,6 +121,19 @@ def new_episode(media, first):
                             "episodeIndex": True, "includeProgress": True})
     assert {entry["id"] for entry in index["items"]} == {first, item}, index
     assert next(row for row in index["items"] if row["id"] == first)["progress"]["watched"]
+    display = api("Catalog", {"libraryId": library, "displayOnly": True, "includeProgress": True})
+    poster = next(r for r in display["items"] if r["id"] == item)
+    assert poster["measuredSeconds"] > 0 and poster["videoWidth"] > 0 and poster["videoHeight"] > 0
+    assert not {"episodeSummary", "_machineSource"} & {f["key"] for f in poster["fields"]}
+    nav = api("Catalog", {"libraryId": library, "exactSeries": "Show", "sort": "last_watch_desc",
+                          "episodeIndex": True, "displayOnly": True, "includeProgress": True})
+    assert [r["id"] for r in nav["items"]] == [r["id"] for r in index["items"]]
+    assert next(r for r in nav["items"] if r["id"] == first)["progress"]["watched"]
+    def keys(page):
+        return {f["key"] for r in page["items"] if r["id"] == item for f in r["fields"]}
+    assert "episodeTitle" in keys(nav) and "episodeSummary" not in keys(nav)
+    assert "episodeSummary" in keys(index)
+    assert "episodeSummary" in keys(api("Catalog", {"itemIds": [item], "displayOnly": True}))
     assert home["unwatched"] == [item], home
     assert home["following"] == home["nextUp"] == home["today"] == [item], home
     # An explicit date, even a malformed one, must take precedence over the guide.

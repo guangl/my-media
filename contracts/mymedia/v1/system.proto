@@ -158,6 +158,8 @@ message LibraryChangesResponse {
   repeated string removed = 5;
 }
 message CatalogRequest {
+  // Poster wall or episode navigation. Fetch full fields by item ID on selection.
+  bool display_only = 16;
   // Compact season navigation. Fetch full metadata for visible items by ID.
   bool episode_index = 15;
   repeated string item_ids = 14;
@@ -211,6 +213,10 @@ message CatalogItem {
   bool favorite = 22;
   string chinese_subtitles = 23;
   string work_key = 24;
+  double measured_seconds = 25;
+  uint32 video_width = 26;
+  uint32 video_height = 27;
+  string video_resolution = 28;
 }
 message ContentUnit {
   string title = 1;

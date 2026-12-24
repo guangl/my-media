@@ -549,6 +549,9 @@ nonisolated struct Mymedia_V1_CatalogRequest: Sendable {
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
+  /// Poster wall or episode navigation. Fetch full fields by item ID on selection.
+  var displayOnly: Bool = false
+
   /// Compact season navigation. Fetch full metadata for visible items by ID.
   var episodeIndex: Bool = false
 
@@ -733,6 +736,26 @@ nonisolated struct Mymedia_V1_CatalogItem: @unchecked Sendable {
   var workKey: String {
     get {_storage._workKey}
     set {_uniqueStorage()._workKey = newValue}
+  }
+
+  var measuredSeconds: Double {
+    get {_storage._measuredSeconds}
+    set {_uniqueStorage()._measuredSeconds = newValue}
+  }
+
+  var videoWidth: UInt32 {
+    get {_storage._videoWidth}
+    set {_uniqueStorage()._videoWidth = newValue}
+  }
+
+  var videoHeight: UInt32 {
+    get {_storage._videoHeight}
+    set {_uniqueStorage()._videoHeight = newValue}
+  }
+
+  var videoResolution: String {
+    get {_storage._videoResolution}
+    set {_uniqueStorage()._videoResolution = newValue}
   }
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
@@ -2635,7 +2658,7 @@ nonisolated extension Mymedia_V1_LibraryChangesResponse: SwiftProtobuf.Message, 
 
 nonisolated extension Mymedia_V1_CatalogRequest: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   static let protoMessageName: String = _protobuf_package + ".CatalogRequest"
-  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}library_id\0\u{1}after\0\u{1}filter\0\u{1}query\0\u{3}contents_id\0\u{1}offset\0\u{3}skip_stats\0\u{3}exact_series\0\u{1}sort\0\u{3}all_libraries\0\u{3}search_group\0\u{1}criteria\0\u{3}include_progress\0\u{3}item_ids\0\u{3}episode_index\0")
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}library_id\0\u{1}after\0\u{1}filter\0\u{1}query\0\u{3}contents_id\0\u{1}offset\0\u{3}skip_stats\0\u{3}exact_series\0\u{1}sort\0\u{3}all_libraries\0\u{3}search_group\0\u{1}criteria\0\u{3}include_progress\0\u{3}item_ids\0\u{3}episode_index\0\u{3}display_only\0")
 
   mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -2658,6 +2681,7 @@ nonisolated extension Mymedia_V1_CatalogRequest: SwiftProtobuf.Message, SwiftPro
       case 13: try { try decoder.decodeSingularBoolField(value: &self.includeProgress) }()
       case 14: try { try decoder.decodeRepeatedStringField(value: &self.itemIds) }()
       case 15: try { try decoder.decodeSingularBoolField(value: &self.episodeIndex) }()
+      case 16: try { try decoder.decodeSingularBoolField(value: &self.displayOnly) }()
       default: break
       }
     }
@@ -2709,10 +2733,14 @@ nonisolated extension Mymedia_V1_CatalogRequest: SwiftProtobuf.Message, SwiftPro
     if self.episodeIndex != false {
       try visitor.visitSingularBoolField(value: self.episodeIndex, fieldNumber: 15)
     }
+    if self.displayOnly != false {
+      try visitor.visitSingularBoolField(value: self.displayOnly, fieldNumber: 16)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
   static func ==(lhs: Mymedia_V1_CatalogRequest, rhs: Mymedia_V1_CatalogRequest) -> Bool {
+    if lhs.displayOnly != rhs.displayOnly {return false}
     if lhs.episodeIndex != rhs.episodeIndex {return false}
     if lhs.itemIds != rhs.itemIds {return false}
     if lhs.includeProgress != rhs.includeProgress {return false}
@@ -2770,7 +2798,7 @@ nonisolated extension Mymedia_V1_FieldValue: SwiftProtobuf.Message, SwiftProtobu
 
 nonisolated extension Mymedia_V1_CatalogItem: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   static let protoMessageName: String = _protobuf_package + ".CatalogItem"
-  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}id\0\u{1}path\0\u{1}title\0\u{1}state\0\u{1}reason\0\u{1}provider\0\u{3}external_id\0\u{1}fields\0\u{1}locked\0\u{3}next_refresh\0\u{1}revision\0\u{1}playable\0\u{1}technical\0\u{1}series\0\u{1}season\0\u{1}episode\0\u{1}thumbnail\0\u{3}library_id\0\u{3}library_name\0\u{3}library_kind\0\u{1}progress\0\u{1}favorite\0\u{3}chinese_subtitles\0\u{3}work_key\0")
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}id\0\u{1}path\0\u{1}title\0\u{1}state\0\u{1}reason\0\u{1}provider\0\u{3}external_id\0\u{1}fields\0\u{1}locked\0\u{3}next_refresh\0\u{1}revision\0\u{1}playable\0\u{1}technical\0\u{1}series\0\u{1}season\0\u{1}episode\0\u{1}thumbnail\0\u{3}library_id\0\u{3}library_name\0\u{3}library_kind\0\u{1}progress\0\u{1}favorite\0\u{3}chinese_subtitles\0\u{3}work_key\0\u{3}measured_seconds\0\u{3}video_width\0\u{3}video_height\0\u{3}video_resolution\0")
 
   fileprivate class _StorageClass {
     var _id: String = String()
@@ -2797,6 +2825,10 @@ nonisolated extension Mymedia_V1_CatalogItem: SwiftProtobuf.Message, SwiftProtob
     var _favorite: Bool = false
     var _chineseSubtitles: String = String()
     var _workKey: String = String()
+    var _measuredSeconds: Double = 0
+    var _videoWidth: UInt32 = 0
+    var _videoHeight: UInt32 = 0
+    var _videoResolution: String = String()
 
       // This property is used as the initial default value for new instances of the type.
       // The type itself is protecting the reference to its storage via CoW semantics.
@@ -2831,6 +2863,10 @@ nonisolated extension Mymedia_V1_CatalogItem: SwiftProtobuf.Message, SwiftProtob
       _favorite = source._favorite
       _chineseSubtitles = source._chineseSubtitles
       _workKey = source._workKey
+      _measuredSeconds = source._measuredSeconds
+      _videoWidth = source._videoWidth
+      _videoHeight = source._videoHeight
+      _videoResolution = source._videoResolution
     }
   }
 
@@ -2873,6 +2909,10 @@ nonisolated extension Mymedia_V1_CatalogItem: SwiftProtobuf.Message, SwiftProtob
         case 22: try { try decoder.decodeSingularBoolField(value: &_storage._favorite) }()
         case 23: try { try decoder.decodeSingularStringField(value: &_storage._chineseSubtitles) }()
         case 24: try { try decoder.decodeSingularStringField(value: &_storage._workKey) }()
+        case 25: try { try decoder.decodeSingularDoubleField(value: &_storage._measuredSeconds) }()
+        case 26: try { try decoder.decodeSingularUInt32Field(value: &_storage._videoWidth) }()
+        case 27: try { try decoder.decodeSingularUInt32Field(value: &_storage._videoHeight) }()
+        case 28: try { try decoder.decodeSingularStringField(value: &_storage._videoResolution) }()
         default: break
         }
       }
@@ -2957,6 +2997,18 @@ nonisolated extension Mymedia_V1_CatalogItem: SwiftProtobuf.Message, SwiftProtob
       if !_storage._workKey.isEmpty {
         try visitor.visitSingularStringField(value: _storage._workKey, fieldNumber: 24)
       }
+      if _storage._measuredSeconds.bitPattern != 0 {
+        try visitor.visitSingularDoubleField(value: _storage._measuredSeconds, fieldNumber: 25)
+      }
+      if _storage._videoWidth != 0 {
+        try visitor.visitSingularUInt32Field(value: _storage._videoWidth, fieldNumber: 26)
+      }
+      if _storage._videoHeight != 0 {
+        try visitor.visitSingularUInt32Field(value: _storage._videoHeight, fieldNumber: 27)
+      }
+      if !_storage._videoResolution.isEmpty {
+        try visitor.visitSingularStringField(value: _storage._videoResolution, fieldNumber: 28)
+      }
     }
     try unknownFields.traverse(visitor: &visitor)
   }
@@ -2990,6 +3042,10 @@ nonisolated extension Mymedia_V1_CatalogItem: SwiftProtobuf.Message, SwiftProtob
         if _storage._favorite != rhs_storage._favorite {return false}
         if _storage._chineseSubtitles != rhs_storage._chineseSubtitles {return false}
         if _storage._workKey != rhs_storage._workKey {return false}
+        if _storage._measuredSeconds != rhs_storage._measuredSeconds {return false}
+        if _storage._videoWidth != rhs_storage._videoWidth {return false}
+        if _storage._videoHeight != rhs_storage._videoHeight {return false}
+        if _storage._videoResolution != rhs_storage._videoResolution {return false}
         return true
       }
       if !storagesAreEqual {return false}

@@ -302,6 +302,7 @@ pub async fn list(
         .bind::<Text, _>(rules)
         .bind::<diesel::sql_types::Bool, _>(r.include_progress)
         .bind::<diesel::sql_types::Bool, _>(r.episode_index)
+        .bind::<diesel::sql_types::Bool, _>(r.display_only && !by_ids)
         .load::<Item>(&mut c)
         .await
         .map_err(offline)?;
