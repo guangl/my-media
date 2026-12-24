@@ -170,6 +170,27 @@ with (
         assert [row["path"] for row in page["items"] + last["items"]] == [
             f"episode-{i}" for i in range(901, 1001)
         ]
+        window = dict(series, sort="last_watch_desc", episodeIndex=True, displayOnly=True,
+                      includeProgress=True, skipStats=True, episodeAnchor="recent",
+                      episodeWork=page["items"][0]["workKey"])
+        start = api("Catalog", window)
+        assert start["episodeSeasons"][0]["count"] == 100
+        assert not start.get("episodePrevious")
+        chunk = start
+        seen = []
+        while True:
+            assert 0 < len(chunk["items"]) <= 12
+            seen.extend(int(row["episode"]) for row in chunk["items"])
+            if not chunk.get("episodeFollowing"):
+                break
+            chunk = api("Catalog", dict(window, episodeAnchor=chunk["episodeFollowing"]))
+            assert len(seen) <= 100
+        assert seen == list(range(1, 101))
+        back = api("Catalog", dict(window, episodeAnchor=chunk["episodePrevious"]))
+        assert [int(row["episode"]) for row in back["items"]] == list(range(85, 97))
+        jumped = api("Catalog", dict(window, episodeAnchor=back["items"][5]["id"]))
+        assert jumped["items"][4]["episode"] == "90"
+        assert not api("Catalog", dict(window, episodeWork="unrelated")).get("items")
         assert not api("Catalog", dict(series, filter="ready")).get("items")
         assert not api("Catalog", dict(series, query="海洋")).get("items")
         assert len(measure("short query", dict(browse, query="天空"))["items"]) == 50
@@ -241,4 +262,16 @@ with (
         criteria = [{"key": key, "value": value} for key, value in rules.items()]
         assert [r["path"] for r in api("Catalog", dict(series, criteria=criteria))["items"]] == ["episode-999"]
         api("Catalog", dict(series, criteria=[{"key": "hdr", "value": "maybe"}]), expected=400)
+        # An alternate cut at the page boundary must not consume another slot.
+        db.execute("UPDATE mymedia.catalog SET episode='12' WHERE path='episode-913'")
+        db.execute("UPDATE mymedia.catalog SET season='2',episode='1' WHERE path='episode-1000'")
+        versions = api("Catalog", window)
+        assert len(versions["items"]) == 13
+        assert [s["count"] for s in versions["episodeSeasons"]] == [98, 1]
+        more = api("Catalog", dict(window, episodeAnchor=versions["episodeFollowing"]))
+        assert more["items"][0]["episode"] == "14"
+        jump = api("Catalog", dict(window, episodeAnchor=versions["episodeSeasons"][1]["firstId"]))
+        assert jump["items"][-1]["season"] == "2"
+        db.execute("UPDATE mymedia.catalog SET episode='13' WHERE path='episode-913'")
+        db.execute("UPDATE mymedia.catalog SET season='1',episode='100' WHERE path='episode-1000'")
         concurrent_snapshots(api, db)

@@ -139,3 +139,67 @@ pub(super) fn filter_sql() -> String {
         "{items} SELECT DISTINCT jsonb_build_object('state',state,'caption',caption_state)::text AS data FROM items"
     )
 }
+
+// Resolve the resume point and season totals on narrow rows. Only expand
+// metadata for twelve logical episodes, keeping every version together.
+pub(super) fn episode_window<'a>(anchor: &'a str, work: &str) -> Result<Order<'a>> {
+    if anchor != "recent" && !crate::shelf::uuid(anchor.strip_prefix("start:").unwrap_or(anchor)) {
+        return Err(invalid("无效的选集位置"));
+    }
+    let (base, projection) = PAGE
+        .split_once("/* custom order */")
+        .expect("catalog order");
+    let (projection, _) = projection
+        .split_once("/* default cursor */")
+        .expect("page cursor");
+    let sql = format!(
+        "{base}, ranked AS MATERIALIZED (
+          SELECT c.id,c.season,c.path,c.episode,
+            dense_rank() OVER (ORDER BY
+              CASE WHEN season ~ '^[0-9]{{1,9}}$' THEN season::int ELSE 0 END,season,
+              CASE WHEN episode ~ '^[0-9]{{1,9}}$' THEN episode::int ELSE 0 END,episode,
+              CASE WHEN episode='' THEN path END) AS n,
+            c.problem='' AND c.missing_since IS NULL AND c.state<>'offline' AS available,
+            mymedia.cut_key(c.library_id,c.path,c.manual_cut) AS cut
+          FROM results c WHERE $6='' OR mymedia.work_key(c.library_id,c.series,c.year,c.id)=$6
+        ), indexed AS MATERIALIZED (
+          SELECT c.*,r.watched,r.position,r.item_id FROM ranked c
+          LEFT JOIN mymedia.resume r ON r.watch_key=c.cut
+        ), recent AS (
+          SELECT coalesce(actual.id,c.id) AS id FROM indexed c
+          LEFT JOIN (SELECT watch_key,max(updated) AS latest FROM mymedia.play_session
+            WHERE sequence>0 AND NOT hidden GROUP BY watch_key) h ON h.watch_key=c.cut
+          LEFT JOIN indexed actual ON actual.id=c.item_id
+          WHERE c.watched OR c.position>0 ORDER BY h.latest DESC NULLS LAST,c.id LIMIT 1
+        ), slots AS MATERIALIZED (
+          SELECT DISTINCT ON(n) n,season,episode,id,watched,available FROM indexed
+          ORDER BY n,available DESC,path,id
+        ), origin AS (
+          SELECT greatest(1,n-CASE WHEN starts_with($2,'start:') THEN 0 ELSE 4 END) AS lo
+          FROM indexed WHERE id=CASE WHEN $2='recent' THEN coalesce(
+            (SELECT id FROM recent),
+            (SELECT id FROM slots ORDER BY available DESC,
+              (season='' OR season ~ '^[1-9][0-9]*$') AND episode ~ '^[1-9][0-9]*$' DESC,n LIMIT 1))
+            ELSE replace($2,'start:','')::uuid END
+        ), seasons AS (
+          SELECT season,(array_agg(id ORDER BY n))[1] AS \"firstId\",count(*) AS count,
+            count(*) FILTER(WHERE watched) AS watched,min(n) AS first_n FROM slots GROUP BY season
+        ), page AS (
+          {projection} JOIN (SELECT id,n FROM indexed) i USING(id) CROSS JOIN origin
+          WHERE i.n BETWEEN lo AND lo+11 ORDER BY i.n,path,id
+        )
+        SELECT json_build_object(
+          'items',(SELECT json_agg(data::json) FROM page),
+          'episodeRecent',(SELECT id FROM recent),
+          'episodeSeasons',(SELECT json_agg(to_jsonb(s)-'first_n' ORDER BY first_n) FROM seasons s),
+          'episodePrevious',(SELECT 'start:'||id FROM slots,origin WHERE lo>1 AND n=greatest(1,lo-12)),
+          'episodeFollowing',(SELECT 'start:'||id FROM slots,origin WHERE n=lo+12)
+        )::text AS data"
+    );
+    Ok(Order {
+        sql: Cow::Owned(sql),
+        after: anchor,
+        key: work.into(),
+        custom: false,
+    })
+}

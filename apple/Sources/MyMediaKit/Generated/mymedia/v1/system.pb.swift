@@ -544,55 +544,116 @@ nonisolated struct Mymedia_V1_LibraryChangesResponse: Sendable {
   init() {}
 }
 
-nonisolated struct Mymedia_V1_CatalogRequest: Sendable {
+nonisolated struct Mymedia_V1_CatalogRequest: @unchecked Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
+  /// "recent" or a file ID. Window cursors are also file IDs, stable across inserts.
+  var episodeAnchor: String {
+    get {_storage._episodeAnchor}
+    set {_uniqueStorage()._episodeAnchor = newValue}
+  }
+
+  var episodeWork: String {
+    get {_storage._episodeWork}
+    set {_uniqueStorage()._episodeWork = newValue}
+  }
+
   /// Poster wall or episode navigation. Fetch full fields by item ID on selection.
-  var displayOnly: Bool = false
+  var displayOnly: Bool {
+    get {_storage._displayOnly}
+    set {_uniqueStorage()._displayOnly = newValue}
+  }
 
   /// Compact season navigation. Fetch full metadata for visible items by ID.
-  var episodeIndex: Bool = false
+  var episodeIndex: Bool {
+    get {_storage._episodeIndex}
+    set {_uniqueStorage()._episodeIndex = newValue}
+  }
 
-  var itemIds: [String] = []
+  var itemIds: [String] {
+    get {_storage._itemIds}
+    set {_uniqueStorage()._itemIds = newValue}
+  }
 
-  var includeProgress: Bool = false
+  var includeProgress: Bool {
+    get {_storage._includeProgress}
+    set {_uniqueStorage()._includeProgress = newValue}
+  }
 
   /// AND-combined catalog conditions, one value per key.
-  var criteria: [Mymedia_V1_FieldValue] = []
+  var criteria: [Mymedia_V1_FieldValue] {
+    get {_storage._criteria}
+    set {_uniqueStorage()._criteria = newValue}
+  }
 
   /// Explicit opt-in. Requires a search term, no library ID, and relevance order.
-  var allLibraries: Bool = false
+  var allLibraries: Bool {
+    get {_storage._allLibraries}
+    set {_uniqueStorage()._allLibraries = newValue}
+  }
 
   /// Empty, work, person, character or episode.
-  var searchGroup: String = String()
+  var searchGroup: String {
+    get {_storage._searchGroup}
+    set {_uniqueStorage()._searchGroup = newValue}
+  }
 
   /// Empty orders by ID. path_asc and path_desc use the unique library path as cursor.
-  var sort: String = String()
+  var sort: String {
+    get {_storage._sort}
+    set {_uniqueStorage()._sort = newValue}
+  }
 
   /// Omit library totals and pending count for browsing. Content pages still report total.
-  var skipStats: Bool = false
+  var skipStats: Bool {
+    get {_storage._skipStats}
+    set {_uniqueStorage()._skipStats = newValue}
+  }
 
   /// Restrict results to this exact series, independent of free-text search.
-  var exactSeries: String = String()
+  var exactSeries: String {
+    get {_storage._exactSeries}
+    set {_uniqueStorage()._exactSeries = newValue}
+  }
 
   /// Supplying an item ID requests only its paged local content index.
-  var contentsID: String = String()
+  var contentsID: String {
+    get {_storage._contentsID}
+    set {_uniqueStorage()._contentsID = newValue}
+  }
 
-  var offset: UInt32 = 0
+  var offset: UInt32 {
+    get {_storage._offset}
+    set {_uniqueStorage()._offset = newValue}
+  }
 
-  var libraryID: String = String()
+  var libraryID: String {
+    get {_storage._libraryID}
+    set {_uniqueStorage()._libraryID = newValue}
+  }
 
-  var after: String = String()
+  var after: String {
+    get {_storage._after}
+    set {_uniqueStorage()._after = newValue}
+  }
 
-  var filter: String = String()
+  var filter: String {
+    get {_storage._filter}
+    set {_uniqueStorage()._filter = newValue}
+  }
 
-  var query: String = String()
+  var query: String {
+    get {_storage._query}
+    set {_uniqueStorage()._query = newValue}
+  }
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
 
   init() {}
+
+  fileprivate var _storage = _StorageClass.defaultInstance
 }
 
 nonisolated struct Mymedia_V1_FieldValue: Sendable {
@@ -783,10 +844,36 @@ nonisolated struct Mymedia_V1_ContentUnit: Sendable {
   init() {}
 }
 
+nonisolated struct Mymedia_V1_EpisodeSeason: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  var season: String = String()
+
+  var firstID: String = String()
+
+  var count: UInt32 = 0
+
+  var watched: UInt32 = 0
+
+  var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  init() {}
+}
+
 nonisolated struct Mymedia_V1_CatalogResponse: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
+
+  var episodeSeasons: [Mymedia_V1_EpisodeSeason] = []
+
+  var episodePrevious: String = String()
+
+  var episodeFollowing: String = String()
+
+  var episodeRecent: String = String()
 
   /// A text query was evaluated without indexed ranking or pinyin expansion.
   var literalSearch: Bool = false
@@ -2658,104 +2745,184 @@ nonisolated extension Mymedia_V1_LibraryChangesResponse: SwiftProtobuf.Message, 
 
 nonisolated extension Mymedia_V1_CatalogRequest: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   static let protoMessageName: String = _protobuf_package + ".CatalogRequest"
-  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}library_id\0\u{1}after\0\u{1}filter\0\u{1}query\0\u{3}contents_id\0\u{1}offset\0\u{3}skip_stats\0\u{3}exact_series\0\u{1}sort\0\u{3}all_libraries\0\u{3}search_group\0\u{1}criteria\0\u{3}include_progress\0\u{3}item_ids\0\u{3}episode_index\0\u{3}display_only\0")
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}library_id\0\u{1}after\0\u{1}filter\0\u{1}query\0\u{3}contents_id\0\u{1}offset\0\u{3}skip_stats\0\u{3}exact_series\0\u{1}sort\0\u{3}all_libraries\0\u{3}search_group\0\u{1}criteria\0\u{3}include_progress\0\u{3}item_ids\0\u{3}episode_index\0\u{3}display_only\0\u{3}episode_anchor\0\u{3}episode_work\0")
+
+  fileprivate class _StorageClass {
+    var _episodeAnchor: String = String()
+    var _episodeWork: String = String()
+    var _displayOnly: Bool = false
+    var _episodeIndex: Bool = false
+    var _itemIds: [String] = []
+    var _includeProgress: Bool = false
+    var _criteria: [Mymedia_V1_FieldValue] = []
+    var _allLibraries: Bool = false
+    var _searchGroup: String = String()
+    var _sort: String = String()
+    var _skipStats: Bool = false
+    var _exactSeries: String = String()
+    var _contentsID: String = String()
+    var _offset: UInt32 = 0
+    var _libraryID: String = String()
+    var _after: String = String()
+    var _filter: String = String()
+    var _query: String = String()
+
+      // This property is used as the initial default value for new instances of the type.
+      // The type itself is protecting the reference to its storage via CoW semantics.
+      // This will force a copy to be made of this reference when the first mutation occurs;
+      // hence, it is safe to mark this as `nonisolated(unsafe)`.
+      static nonisolated(unsafe) let defaultInstance = _StorageClass()
+
+    private init() {}
+
+    init(copying source: _StorageClass) {
+      _episodeAnchor = source._episodeAnchor
+      _episodeWork = source._episodeWork
+      _displayOnly = source._displayOnly
+      _episodeIndex = source._episodeIndex
+      _itemIds = source._itemIds
+      _includeProgress = source._includeProgress
+      _criteria = source._criteria
+      _allLibraries = source._allLibraries
+      _searchGroup = source._searchGroup
+      _sort = source._sort
+      _skipStats = source._skipStats
+      _exactSeries = source._exactSeries
+      _contentsID = source._contentsID
+      _offset = source._offset
+      _libraryID = source._libraryID
+      _after = source._after
+      _filter = source._filter
+      _query = source._query
+    }
+  }
+
+  fileprivate mutating func _uniqueStorage() -> _StorageClass {
+    if !isKnownUniquelyReferenced(&_storage) {
+      _storage = _StorageClass(copying: _storage)
+    }
+    return _storage
+  }
 
   mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
-    while let fieldNumber = try decoder.nextFieldNumber() {
-      // The use of inline closures is to circumvent an issue where the compiler
-      // allocates stack space for every case branch when no optimizations are
-      // enabled. https://github.com/apple/swift-protobuf/issues/1034
-      switch fieldNumber {
-      case 1: try { try decoder.decodeSingularStringField(value: &self.libraryID) }()
-      case 2: try { try decoder.decodeSingularStringField(value: &self.after) }()
-      case 3: try { try decoder.decodeSingularStringField(value: &self.filter) }()
-      case 4: try { try decoder.decodeSingularStringField(value: &self.query) }()
-      case 5: try { try decoder.decodeSingularStringField(value: &self.contentsID) }()
-      case 6: try { try decoder.decodeSingularUInt32Field(value: &self.offset) }()
-      case 7: try { try decoder.decodeSingularBoolField(value: &self.skipStats) }()
-      case 8: try { try decoder.decodeSingularStringField(value: &self.exactSeries) }()
-      case 9: try { try decoder.decodeSingularStringField(value: &self.sort) }()
-      case 10: try { try decoder.decodeSingularBoolField(value: &self.allLibraries) }()
-      case 11: try { try decoder.decodeSingularStringField(value: &self.searchGroup) }()
-      case 12: try { try decoder.decodeRepeatedMessageField(value: &self.criteria) }()
-      case 13: try { try decoder.decodeSingularBoolField(value: &self.includeProgress) }()
-      case 14: try { try decoder.decodeRepeatedStringField(value: &self.itemIds) }()
-      case 15: try { try decoder.decodeSingularBoolField(value: &self.episodeIndex) }()
-      case 16: try { try decoder.decodeSingularBoolField(value: &self.displayOnly) }()
-      default: break
+    _ = _uniqueStorage()
+    try withExtendedLifetime(_storage) { (_storage: _StorageClass) in
+      while let fieldNumber = try decoder.nextFieldNumber() {
+        // The use of inline closures is to circumvent an issue where the compiler
+        // allocates stack space for every case branch when no optimizations are
+        // enabled. https://github.com/apple/swift-protobuf/issues/1034
+        switch fieldNumber {
+        case 1: try { try decoder.decodeSingularStringField(value: &_storage._libraryID) }()
+        case 2: try { try decoder.decodeSingularStringField(value: &_storage._after) }()
+        case 3: try { try decoder.decodeSingularStringField(value: &_storage._filter) }()
+        case 4: try { try decoder.decodeSingularStringField(value: &_storage._query) }()
+        case 5: try { try decoder.decodeSingularStringField(value: &_storage._contentsID) }()
+        case 6: try { try decoder.decodeSingularUInt32Field(value: &_storage._offset) }()
+        case 7: try { try decoder.decodeSingularBoolField(value: &_storage._skipStats) }()
+        case 8: try { try decoder.decodeSingularStringField(value: &_storage._exactSeries) }()
+        case 9: try { try decoder.decodeSingularStringField(value: &_storage._sort) }()
+        case 10: try { try decoder.decodeSingularBoolField(value: &_storage._allLibraries) }()
+        case 11: try { try decoder.decodeSingularStringField(value: &_storage._searchGroup) }()
+        case 12: try { try decoder.decodeRepeatedMessageField(value: &_storage._criteria) }()
+        case 13: try { try decoder.decodeSingularBoolField(value: &_storage._includeProgress) }()
+        case 14: try { try decoder.decodeRepeatedStringField(value: &_storage._itemIds) }()
+        case 15: try { try decoder.decodeSingularBoolField(value: &_storage._episodeIndex) }()
+        case 16: try { try decoder.decodeSingularBoolField(value: &_storage._displayOnly) }()
+        case 17: try { try decoder.decodeSingularStringField(value: &_storage._episodeAnchor) }()
+        case 18: try { try decoder.decodeSingularStringField(value: &_storage._episodeWork) }()
+        default: break
+        }
       }
     }
   }
 
   func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
-    if !self.libraryID.isEmpty {
-      try visitor.visitSingularStringField(value: self.libraryID, fieldNumber: 1)
-    }
-    if !self.after.isEmpty {
-      try visitor.visitSingularStringField(value: self.after, fieldNumber: 2)
-    }
-    if !self.filter.isEmpty {
-      try visitor.visitSingularStringField(value: self.filter, fieldNumber: 3)
-    }
-    if !self.query.isEmpty {
-      try visitor.visitSingularStringField(value: self.query, fieldNumber: 4)
-    }
-    if !self.contentsID.isEmpty {
-      try visitor.visitSingularStringField(value: self.contentsID, fieldNumber: 5)
-    }
-    if self.offset != 0 {
-      try visitor.visitSingularUInt32Field(value: self.offset, fieldNumber: 6)
-    }
-    if self.skipStats != false {
-      try visitor.visitSingularBoolField(value: self.skipStats, fieldNumber: 7)
-    }
-    if !self.exactSeries.isEmpty {
-      try visitor.visitSingularStringField(value: self.exactSeries, fieldNumber: 8)
-    }
-    if !self.sort.isEmpty {
-      try visitor.visitSingularStringField(value: self.sort, fieldNumber: 9)
-    }
-    if self.allLibraries != false {
-      try visitor.visitSingularBoolField(value: self.allLibraries, fieldNumber: 10)
-    }
-    if !self.searchGroup.isEmpty {
-      try visitor.visitSingularStringField(value: self.searchGroup, fieldNumber: 11)
-    }
-    if !self.criteria.isEmpty {
-      try visitor.visitRepeatedMessageField(value: self.criteria, fieldNumber: 12)
-    }
-    if self.includeProgress != false {
-      try visitor.visitSingularBoolField(value: self.includeProgress, fieldNumber: 13)
-    }
-    if !self.itemIds.isEmpty {
-      try visitor.visitRepeatedStringField(value: self.itemIds, fieldNumber: 14)
-    }
-    if self.episodeIndex != false {
-      try visitor.visitSingularBoolField(value: self.episodeIndex, fieldNumber: 15)
-    }
-    if self.displayOnly != false {
-      try visitor.visitSingularBoolField(value: self.displayOnly, fieldNumber: 16)
+    try withExtendedLifetime(_storage) { (_storage: _StorageClass) in
+      if !_storage._libraryID.isEmpty {
+        try visitor.visitSingularStringField(value: _storage._libraryID, fieldNumber: 1)
+      }
+      if !_storage._after.isEmpty {
+        try visitor.visitSingularStringField(value: _storage._after, fieldNumber: 2)
+      }
+      if !_storage._filter.isEmpty {
+        try visitor.visitSingularStringField(value: _storage._filter, fieldNumber: 3)
+      }
+      if !_storage._query.isEmpty {
+        try visitor.visitSingularStringField(value: _storage._query, fieldNumber: 4)
+      }
+      if !_storage._contentsID.isEmpty {
+        try visitor.visitSingularStringField(value: _storage._contentsID, fieldNumber: 5)
+      }
+      if _storage._offset != 0 {
+        try visitor.visitSingularUInt32Field(value: _storage._offset, fieldNumber: 6)
+      }
+      if _storage._skipStats != false {
+        try visitor.visitSingularBoolField(value: _storage._skipStats, fieldNumber: 7)
+      }
+      if !_storage._exactSeries.isEmpty {
+        try visitor.visitSingularStringField(value: _storage._exactSeries, fieldNumber: 8)
+      }
+      if !_storage._sort.isEmpty {
+        try visitor.visitSingularStringField(value: _storage._sort, fieldNumber: 9)
+      }
+      if _storage._allLibraries != false {
+        try visitor.visitSingularBoolField(value: _storage._allLibraries, fieldNumber: 10)
+      }
+      if !_storage._searchGroup.isEmpty {
+        try visitor.visitSingularStringField(value: _storage._searchGroup, fieldNumber: 11)
+      }
+      if !_storage._criteria.isEmpty {
+        try visitor.visitRepeatedMessageField(value: _storage._criteria, fieldNumber: 12)
+      }
+      if _storage._includeProgress != false {
+        try visitor.visitSingularBoolField(value: _storage._includeProgress, fieldNumber: 13)
+      }
+      if !_storage._itemIds.isEmpty {
+        try visitor.visitRepeatedStringField(value: _storage._itemIds, fieldNumber: 14)
+      }
+      if _storage._episodeIndex != false {
+        try visitor.visitSingularBoolField(value: _storage._episodeIndex, fieldNumber: 15)
+      }
+      if _storage._displayOnly != false {
+        try visitor.visitSingularBoolField(value: _storage._displayOnly, fieldNumber: 16)
+      }
+      if !_storage._episodeAnchor.isEmpty {
+        try visitor.visitSingularStringField(value: _storage._episodeAnchor, fieldNumber: 17)
+      }
+      if !_storage._episodeWork.isEmpty {
+        try visitor.visitSingularStringField(value: _storage._episodeWork, fieldNumber: 18)
+      }
     }
     try unknownFields.traverse(visitor: &visitor)
   }
 
   static func ==(lhs: Mymedia_V1_CatalogRequest, rhs: Mymedia_V1_CatalogRequest) -> Bool {
-    if lhs.displayOnly != rhs.displayOnly {return false}
-    if lhs.episodeIndex != rhs.episodeIndex {return false}
-    if lhs.itemIds != rhs.itemIds {return false}
-    if lhs.includeProgress != rhs.includeProgress {return false}
-    if lhs.criteria != rhs.criteria {return false}
-    if lhs.allLibraries != rhs.allLibraries {return false}
-    if lhs.searchGroup != rhs.searchGroup {return false}
-    if lhs.sort != rhs.sort {return false}
-    if lhs.skipStats != rhs.skipStats {return false}
-    if lhs.exactSeries != rhs.exactSeries {return false}
-    if lhs.contentsID != rhs.contentsID {return false}
-    if lhs.offset != rhs.offset {return false}
-    if lhs.libraryID != rhs.libraryID {return false}
-    if lhs.after != rhs.after {return false}
-    if lhs.filter != rhs.filter {return false}
-    if lhs.query != rhs.query {return false}
+    if lhs._storage !== rhs._storage {
+      let storagesAreEqual: Bool = withExtendedLifetime((lhs._storage, rhs._storage)) { (_args: (_StorageClass, _StorageClass)) in
+        let _storage = _args.0
+        let rhs_storage = _args.1
+        if _storage._episodeAnchor != rhs_storage._episodeAnchor {return false}
+        if _storage._episodeWork != rhs_storage._episodeWork {return false}
+        if _storage._displayOnly != rhs_storage._displayOnly {return false}
+        if _storage._episodeIndex != rhs_storage._episodeIndex {return false}
+        if _storage._itemIds != rhs_storage._itemIds {return false}
+        if _storage._includeProgress != rhs_storage._includeProgress {return false}
+        if _storage._criteria != rhs_storage._criteria {return false}
+        if _storage._allLibraries != rhs_storage._allLibraries {return false}
+        if _storage._searchGroup != rhs_storage._searchGroup {return false}
+        if _storage._sort != rhs_storage._sort {return false}
+        if _storage._skipStats != rhs_storage._skipStats {return false}
+        if _storage._exactSeries != rhs_storage._exactSeries {return false}
+        if _storage._contentsID != rhs_storage._contentsID {return false}
+        if _storage._offset != rhs_storage._offset {return false}
+        if _storage._libraryID != rhs_storage._libraryID {return false}
+        if _storage._after != rhs_storage._after {return false}
+        if _storage._filter != rhs_storage._filter {return false}
+        if _storage._query != rhs_storage._query {return false}
+        return true
+      }
+      if !storagesAreEqual {return false}
+    }
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }
@@ -3100,9 +3267,54 @@ nonisolated extension Mymedia_V1_ContentUnit: SwiftProtobuf.Message, SwiftProtob
   }
 }
 
+nonisolated extension Mymedia_V1_EpisodeSeason: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  static let protoMessageName: String = _protobuf_package + ".EpisodeSeason"
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}season\0\u{3}first_id\0\u{1}count\0\u{1}watched\0")
+
+  mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self.season) }()
+      case 2: try { try decoder.decodeSingularStringField(value: &self.firstID) }()
+      case 3: try { try decoder.decodeSingularUInt32Field(value: &self.count) }()
+      case 4: try { try decoder.decodeSingularUInt32Field(value: &self.watched) }()
+      default: break
+      }
+    }
+  }
+
+  func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.season.isEmpty {
+      try visitor.visitSingularStringField(value: self.season, fieldNumber: 1)
+    }
+    if !self.firstID.isEmpty {
+      try visitor.visitSingularStringField(value: self.firstID, fieldNumber: 2)
+    }
+    if self.count != 0 {
+      try visitor.visitSingularUInt32Field(value: self.count, fieldNumber: 3)
+    }
+    if self.watched != 0 {
+      try visitor.visitSingularUInt32Field(value: self.watched, fieldNumber: 4)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  static func ==(lhs: Mymedia_V1_EpisodeSeason, rhs: Mymedia_V1_EpisodeSeason) -> Bool {
+    if lhs.season != rhs.season {return false}
+    if lhs.firstID != rhs.firstID {return false}
+    if lhs.count != rhs.count {return false}
+    if lhs.watched != rhs.watched {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
 nonisolated extension Mymedia_V1_CatalogResponse: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   static let protoMessageName: String = _protobuf_package + ".CatalogResponse"
-  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}items\0\u{1}next\0\u{1}provider\0\u{1}pending\0\u{1}total\0\u{1}contents\0\u{3}literal_search\0")
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}items\0\u{1}next\0\u{1}provider\0\u{1}pending\0\u{1}total\0\u{1}contents\0\u{3}literal_search\0\u{3}episode_seasons\0\u{3}episode_previous\0\u{3}episode_following\0\u{3}episode_recent\0")
 
   mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -3117,6 +3329,10 @@ nonisolated extension Mymedia_V1_CatalogResponse: SwiftProtobuf.Message, SwiftPr
       case 5: try { try decoder.decodeSingularUInt32Field(value: &self.total) }()
       case 6: try { try decoder.decodeRepeatedMessageField(value: &self.contents) }()
       case 7: try { try decoder.decodeSingularBoolField(value: &self.literalSearch) }()
+      case 8: try { try decoder.decodeRepeatedMessageField(value: &self.episodeSeasons) }()
+      case 9: try { try decoder.decodeSingularStringField(value: &self.episodePrevious) }()
+      case 10: try { try decoder.decodeSingularStringField(value: &self.episodeFollowing) }()
+      case 11: try { try decoder.decodeSingularStringField(value: &self.episodeRecent) }()
       default: break
       }
     }
@@ -3144,10 +3360,26 @@ nonisolated extension Mymedia_V1_CatalogResponse: SwiftProtobuf.Message, SwiftPr
     if self.literalSearch != false {
       try visitor.visitSingularBoolField(value: self.literalSearch, fieldNumber: 7)
     }
+    if !self.episodeSeasons.isEmpty {
+      try visitor.visitRepeatedMessageField(value: self.episodeSeasons, fieldNumber: 8)
+    }
+    if !self.episodePrevious.isEmpty {
+      try visitor.visitSingularStringField(value: self.episodePrevious, fieldNumber: 9)
+    }
+    if !self.episodeFollowing.isEmpty {
+      try visitor.visitSingularStringField(value: self.episodeFollowing, fieldNumber: 10)
+    }
+    if !self.episodeRecent.isEmpty {
+      try visitor.visitSingularStringField(value: self.episodeRecent, fieldNumber: 11)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
   static func ==(lhs: Mymedia_V1_CatalogResponse, rhs: Mymedia_V1_CatalogResponse) -> Bool {
+    if lhs.episodeSeasons != rhs.episodeSeasons {return false}
+    if lhs.episodePrevious != rhs.episodePrevious {return false}
+    if lhs.episodeFollowing != rhs.episodeFollowing {return false}
+    if lhs.episodeRecent != rhs.episodeRecent {return false}
     if lhs.literalSearch != rhs.literalSearch {return false}
     if lhs.contents != rhs.contents {return false}
     if lhs.items != rhs.items {return false}

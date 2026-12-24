@@ -214,7 +214,23 @@ pub async fn list(
           .get_result::<Item>(&mut c).await.map_err(|_|invalid("条目不存在"))?;
         return serde_json::from_str(&item.data).map_err(offline);
     }
-    let order = order::Order::parse(&r.sort, &r.after)?;
+    let window = !r.episode_anchor.is_empty();
+    let order = if window {
+        if !r.episode_index
+            || !r.display_only
+            || !r.include_progress
+            || !r.after.is_empty()
+            || !r.skip_stats
+            || !r.criteria.is_empty()
+            || !r.filter.is_empty()
+            || (!query.is_empty() && query != r.exact_series)
+        {
+            return Err(invalid("请指定分集导航条件"));
+        }
+        order::episode_window(&r.episode_anchor, &r.episode_work)?
+    } else {
+        order::Order::parse(&r.sort, &r.after)?
+    };
     let ranked_after = r.after.strip_prefix("rank:");
     let candidates = if by_ids {
         Some(r.item_ids.iter().map(|v| v.to_ascii_lowercase()).collect())
@@ -306,6 +322,12 @@ pub async fn list(
         .load::<Item>(&mut c)
         .await
         .map_err(offline)?;
+    if window {
+        let row = rows.first().ok_or_else(|| invalid("选集加载失败"))?;
+        let mut response: CatalogResponse = serde_json::from_str(&row.data).map_err(offline)?;
+        response.provider = stats.provider;
+        return Ok(response);
+    }
     let limit = if r.episode_index { 500 } else { 50 };
     let more = rows.len() > limit;
     let items = rows

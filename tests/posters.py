@@ -138,8 +138,11 @@ def new_episode(media, first):
     def keys(page):
         return {f["key"] for r in page["items"] if r["id"] == item for f in r["fields"]}
     assert all("episodeTitle" in keys(page) and "episodeSummary" not in keys(page) for page in pages)
+    window = dict(nav_request, episodeAnchor="recent")
+    assert api("Catalog", window)["episodeRecent"] == first
     for watched in (False, True):
         api("WatchState", {"action": "mark", "scope": "item", "watched": watched, "itemId": first})
+        assert api("Catalog", window)["episodeSeasons"][0].get("watched", 0) == int(watched)
         current = api("Catalog", nav_request)
         row = next(r for r in current["items"] if r["id"] == first)
         assert row.get("progress", {}).get("watched", False) == watched

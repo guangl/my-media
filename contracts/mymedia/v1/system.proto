@@ -158,6 +158,9 @@ message LibraryChangesResponse {
   repeated string removed = 5;
 }
 message CatalogRequest {
+  // "recent" or a file ID. Window cursors are also file IDs, stable across inserts.
+  string episode_anchor = 17;
+  string episode_work = 18;
   // Poster wall or episode navigation. Fetch full fields by item ID on selection.
   bool display_only = 16;
   // Compact season navigation. Fetch full metadata for visible items by ID.
@@ -224,7 +227,17 @@ message ContentUnit {
   uint32 line = 3;
   uint64 start_ms = 4;
 }
+message EpisodeSeason {
+  string season = 1;
+  string first_id = 2;
+  uint32 count = 3;
+  uint32 watched = 4;
+}
 message CatalogResponse {
+  repeated EpisodeSeason episode_seasons = 8;
+  string episode_previous = 9;
+  string episode_following = 10;
+  string episode_recent = 11;
   // A text query was evaluated without indexed ranking or pinyin expansion.
   bool literal_search = 7;
   repeated ContentUnit contents = 6;
