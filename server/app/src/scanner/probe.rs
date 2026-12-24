@@ -16,6 +16,21 @@ pub(super) static LANES: LazyLock<usize> = LazyLock::new(|| {
 });
 static PROBES: LazyLock<tokio::sync::Semaphore> =
     LazyLock::new(|| tokio::sync::Semaphore::new(*LANES));
+pub(crate) async fn missing_video_details(path: &str, fingerprint: &str) -> Option<Value> {
+    let (version, _) = fingerprint.rsplit_once(':')?;
+    let metadata = tokio::fs::metadata(path).await.ok()?;
+    if super::version(&metadata) != version {
+        return None;
+    }
+    let file = File {
+        path: path.to_owned(),
+        version: version.to_owned(),
+        bytes: metadata.len(),
+    };
+    let (problem, _, _, info) = probe(&file, false).await;
+    problem.is_empty().then_some(info)
+}
+
 pub(super) async fn probe(f: &File, music: bool) -> (String, String, f64, Value) {
     let quick = f.path.to_ascii_lowercase().ends_with(".mp4");
     let first = attempt(f, music, quick).await;

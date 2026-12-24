@@ -7,7 +7,7 @@ use chrono::{NaiveDate, Utc};
 use connectrpc::{ConnectError, ErrorCode};
 use diesel::OptionalExtension;
 use diesel::sql_query;
-use diesel::sql_types::{BigInt, Bool, Integer, Text};
+use diesel::sql_types::{BigInt, Bool, Integer, Nullable, Text};
 use diesel_async::RunQueryDsl;
 use futures_util::future::join_all;
 use regex::Regex;
@@ -140,6 +140,8 @@ struct Job {
     path: String,
     root: String,
     fingerprint: String,
+    #[serde(default)]
+    needs_video_details: bool,
     identification: Option<Value>,
     kind: String,
     language: String,
@@ -833,6 +835,7 @@ async fn refresh(pool: &db::Db, gate: &Mutex<()>) -> Result<bool> {
       UPDATE mymedia.catalog c SET claim=gen_random_uuid(),claimed_until=now()+interval '2 minutes'
       FROM due,mymedia.library l WHERE c.id=due.id AND l.id=c.library_id
       RETURNING (to_jsonb(c)||jsonb_build_object(
+      'needs_video_details',coalesce(NOT (c.media_info ? 'fileBytes'),true),
       'identification',(SELECT jsonb_build_object('bangumi',coalesce(e.bangumi,0),'bangumi_episode',coalesce(a.bangumi_episode,0),'targets',CASE WHEN a.bangumi_episode IS NULL THEN jsonb_build_array(a.verified_target) ELSE e.targets END,'air',a.air,'verified',a.verified_target)
         FROM mymedia.anime_identification a LEFT JOIN mymedia.anime_episode e USING(bangumi_episode)
         WHERE a.item_id=c.id AND a.fingerprint=c.fingerprint),'queued_ms',floor(greatest(0,extract(epoch from (now()-c.refresh_at))*1000))::bigint,'kind',l.kind,'automatic',l.provider='auto' AND (c.provider='auto' OR coalesce(c.fields->>'_automatic','')='true'),'language',l.language,'days',COALESCE((l.rules->>'refreshDays')::int,0)))::text AS data")
@@ -846,6 +849,15 @@ async fn refresh(pool: &db::Db, gate: &Mutex<()>) -> Result<bool> {
         stale(pool, &j).await?;
         return Ok(true);
     }
+    let details = if j.needs_video_details
+        && matches!(
+            j.kind.as_str(),
+            "movie" | "series" | "anime" | "documentary"
+        ) {
+        scanner::probe::missing_video_details(&j.path, &j.fingerprint).await
+    } else {
+        None
+    };
     let private = j.root.ends_with("/.private-video");
     let thumbnail = if private || j.provider == "av" || j.locked.iter().any(|k| k == "poster") {
         j.thumbnail.clone()
@@ -1030,6 +1042,8 @@ async fn refresh(pool: &db::Db, gate: &Mutex<()>) -> Result<bool> {
     }
     let n = if fresh(&j) {
         sql_query("WITH saved AS (UPDATE mymedia.catalog SET provider=$9,external_id=$4,fields=$5::jsonb,thumbnail=$7,
+        media_info=CASE WHEN $11::jsonb IS NULL OR media_info ? 'fileBytes' THEN media_info
+            ELSE coalesce(media_info,'{}'::jsonb)||$11::jsonb END,
         series=CASE WHEN $9='av' AND $4<>'' AND root LIKE '%/.private-video'
             AND NOT ('series'=ANY(locked)) AND ltrim(series,'@')=$4 THEN $4 ELSE series END,
         note=CASE WHEN $8>=0 OR w.retries=0 THEN $6 WHEN refresh_failures>=w.retries THEN $6||'，次日自动重试'
@@ -1046,6 +1060,7 @@ async fn refresh(pool: &db::Db, gate: &Mutex<()>) -> Result<bool> {
         SELECT id FROM saved")
         .bind::<Text,_>(&j.id).bind::<Text,_>(&j.claim).bind::<BigInt,_>(j.revision).bind::<Text,_>(id)
         .bind::<Text,_>(j.fields.to_string()).bind::<Text,_>(note).bind::<Text,_>(&thumbnail).bind::<Integer,_>(days).bind::<Text,_>(&j.provider).bind::<Text,_>(identification.to_string())
+        .bind::<Nullable<Text>,_>(details.map(|v|v.to_string()))
         .execute(&mut db::connection(pool).await?).await.map_err(offline)?
     } else {
         stale(pool, &j).await?;

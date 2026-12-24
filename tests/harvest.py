@@ -614,6 +614,7 @@ with (
         # Reproduce a legacy display name and a full jacket without separate fanart.
         (subdir / "fanart.jpg").unlink()
         db.execute("""UPDATE mymedia.catalog SET series='@ABC-123', fields=fields-'backdrop',
+                      media_info=(media_info-'fileBytes'-'frameRate')||'{"captionReview":"hard"}'::jsonb,
                       force_refresh=true, refresh_at=now() WHERE library_id=%s""", (private_id,))
         for _ in range(150):
             restored = db.execute("""SELECT series, fields->>'poster', fields->>'backdrop'
@@ -623,6 +624,12 @@ with (
                 break
             time.sleep(0.1)
         assert restored and restored == ("ABC-123", row[3], row[3]), restored
+        details = db.execute("SELECT media_info FROM mymedia.catalog WHERE library_id=%s",
+                             (private_id,)).fetchone()[0]
+        assert details["fileBytes"] == (subdir / "confidential.mp4").stat().st_size
+        assert details["frameRate"] == "25/1" and details["pixelFormat"] == "yuv420p"
+        assert details["bitrate"] > 0 and "mp4" in details["container"]
+        assert details["captionReview"] == "hard"
         # Explicitly opt into legacy per-title automatic organization.
         db.execute("UPDATE mymedia.library SET naming='{title}' WHERE id=%s", (private_id,))
         loose = private / "[example.test]@ABC-123_[4K].mp4"
