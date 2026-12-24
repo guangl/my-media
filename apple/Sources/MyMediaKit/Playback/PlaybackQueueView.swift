@@ -72,6 +72,7 @@ struct PlaybackQueueView: View {
           Menu(selected.isEmpty ? "其他" : "第 \(selected) 季") {
             ForEach(seasons, id: \.self) { value in
               Button(value.isEmpty ? "其他" : "第 \(value) 季") {
+                guard value != selected else { return }
                 if let target = window.seasons.first(where: { $0.season == value }) {
                   pending = target.firstID
                 } else {
@@ -94,7 +95,7 @@ struct PlaybackQueueView: View {
       defer { if pending == anchor { pending = "" } }
       do {
         let page = try await EpisodeWindow.fetch(
-          client, library: source.libraryID, clip: source, anchor: anchor)
+          client, library: source.libraryID, clip: source, anchor: anchor, fillSeason: true)
         guard !Task.isCancelled, pending == anchor else { return }
         failed = false
         if anchor.hasPrefix("start:") {

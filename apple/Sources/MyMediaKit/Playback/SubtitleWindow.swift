@@ -150,13 +150,19 @@ struct SubtitleOverlay: View {
   let native: AVPlayer
   let delay: Int
   let rate: Double
+  let duration: Double
   @State private var windows: [Int: SubtitleWindow] = [:]
-  @State private var failed = false
+  @State private var failures = Set<Int>()
+
+  static func requests(offset: Int, ready: Bool, duration: Double) -> [Int] {
+    guard ready, Double(offset + 12) < duration else { return [offset] }
+    return [offset, offset + 12]
+  }
 
   var body: some View {
-    // Start the next fetch four seconds before the previous window expires.
+    // Keep the next task alive across the boundary, even on a slow connection.
     let offset = max(0, Int(time) / 12 * 12)
-    let window = windows[offset] ?? windows[offset - 12]
+    let window = windows[offset] ?? (time < Double(offset + 4) ? windows[offset - 12] : nil)
     ZStack(alignment: .bottom) {
       Color.clear
       if let window, !window.frames.isEmpty {
@@ -169,27 +175,44 @@ struct SubtitleOverlay: View {
         }
       } else if let text = window?.text(at: time), !text.isEmpty {
         CaptionLabel(text: text)
-      } else if failed {
+      } else if failures.contains(offset) {
         Text("字幕读取失败").font(.caption).padding(6).background(.black.opacity(0.65))
       }
     }
     .allowsHitTesting(false)
-    .task(id: offset) {
-      windows = windows.filter { $0.key == offset || $0.key == offset - 12 }
-      failed = false
-      guard windows[offset] == nil else { return }
-      for attempt in 0...1 {
-        do {
-          let value = try await SubtitleWindow.load(url: url, track: track, start: offset)
-          guard !Task.isCancelled else { return }
-          windows[offset] = value
-          return
-        } catch {
-          if attempt == 0 { try? await Task.sleep(for: .seconds(1)) }
-          guard !Task.isCancelled else { return }
-        }
+    .background {
+      ForEach(
+        Self.requests(offset: offset, ready: windows[offset] != nil, duration: duration),
+        id: \.self
+      ) { start in
+        Color.clear.task { await load(start) }
       }
-      failed = true
     }
+    .onChange(of: offset) { _, current in
+      windows = windows.filter { abs($0.key - current) <= 12 }
+      failures = failures.filter { abs($0 - current) <= 12 }
+    }
+    .task(id: offset) {
+      // A failed speculative request gets a fresh attempt when it becomes current.
+      if failures.contains(offset) { await load(offset) }
+    }
+  }
+
+  private func load(_ start: Int) async {
+    guard windows[start] == nil else { return }
+    failures.remove(start)
+    for attempt in 0...1 {
+      do {
+        let value = try await SubtitleWindow.load(url: url, track: track, start: start)
+        guard !Task.isCancelled else { return }
+        windows[start] = value
+        return
+      } catch {
+        guard !Task.isCancelled else { return }
+        if attempt == 0 { try? await Task.sleep(for: .seconds(1)) }
+        guard !Task.isCancelled else { return }
+      }
+    }
+    failures.insert(start)
   }
 }

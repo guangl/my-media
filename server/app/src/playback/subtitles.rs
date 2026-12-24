@@ -1,13 +1,14 @@
 use super::{Http, Session, metrics, process};
 use axum::{
-    body::Body,
-    http::{StatusCode, header},
+    body::{Body, Bytes},
+    http::{HeaderMap, StatusCode, header},
     response::IntoResponse,
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
+use flate2::{Compression, write::GzEncoder};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
-use std::{fmt::Write, time::Duration};
+use std::{collections::VecDeque, fmt::Write, io::Write as _, sync::Mutex, time::Duration};
 use tokio::{io::AsyncReadExt, sync::Semaphore};
 
 fn rank(label: &str) -> Option<u8> {
@@ -99,7 +100,86 @@ pub(super) fn automatic(mode: &str, names: &[String], streams: &[Value]) -> Stri
 static READERS: Semaphore = Semaphore::const_new(2);
 const MAX_BYTES: u64 = 8 * 1024 * 1024;
 
-pub(super) async fn deliver(session: &Session, resource: &str, head: bool) -> Http {
+// Attachment ordinals are relative to all attachments, including cover art.
+// Never use the filename stored in the container as a filesystem path.
+pub(super) fn font_indices(streams: &[Value]) -> Vec<usize> {
+    streams
+        .iter()
+        .filter(|s| s["codec_type"] == "attachment")
+        .enumerate()
+        .filter_map(|(i, s)| matches!(s["codec_name"].as_str(), Some("ttf" | "otf")).then_some(i))
+        .take(128)
+        .collect()
+}
+
+#[derive(PartialEq, Eq)]
+struct WindowKey {
+    path: String,
+    version: String,
+    canvas: (u32, u32),
+    index: usize,
+    start: u32,
+    gzip: bool,
+}
+
+// Access is checked by the playback route before every lookup, including reopens.
+static WINDOWS: Mutex<VecDeque<(WindowKey, Bytes)>> = Mutex::new(VecDeque::new());
+
+fn remember(key: WindowKey, data: Bytes) {
+    let mut windows = WINDOWS.lock().unwrap();
+    windows.retain(|(k, _)| *k != key);
+    let mut size = data.len() + windows.iter().map(|(_, b)| b.len()).sum::<usize>();
+    while size > 32 << 20 || windows.len() >= 128 {
+        let Some((_, old)) = windows.pop_front() else {
+            return;
+        };
+        size -= old.len();
+    }
+    windows.push_back((key, data));
+}
+
+fn accepts_gzip(headers: &HeaderMap) -> bool {
+    headers
+        .get_all(header::ACCEPT_ENCODING)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(','))
+        .any(|coding| {
+            let mut parts = coding.split(';').map(str::trim);
+            parts.next().is_some_and(|v| v.eq_ignore_ascii_case("gzip"))
+                && parts.all(|p| {
+                    p.strip_prefix("q=")
+                        .and_then(|q| q.parse::<f32>().ok())
+                        .is_some_and(|q| q > 0. && q <= 1.)
+                })
+        })
+}
+
+fn styled_response(bytes: Bytes, gzip: bool) -> Http {
+    let mut headers = HeaderMap::new();
+    headers.insert(
+        header::CONTENT_TYPE,
+        header::HeaderValue::from_static("application/x-mymedia-ass-png"),
+    );
+    headers.insert(
+        header::VARY,
+        header::HeaderValue::from_static("Accept-Encoding"),
+    );
+    if gzip {
+        headers.insert(
+            header::CONTENT_ENCODING,
+            header::HeaderValue::from_static("gzip"),
+        );
+    }
+    Ok((headers, bytes).into_response())
+}
+
+pub(super) async fn deliver(
+    session: &Session,
+    resource: &str,
+    head: bool,
+    request: &HeaderMap,
+) -> Http {
     let (track, offset) = resource.split_once('-').ok_or(StatusCode::NOT_FOUND)?;
     let index = track.parse::<usize>().map_err(|_| StatusCode::NOT_FOUND)?;
     let codec = session.subtitles.get(index).ok_or(StatusCode::NOT_FOUND)?;
@@ -114,11 +194,29 @@ pub(super) async fn deliver(session: &Session, resource: &str, head: bool) -> Ht
         "subrip" | "ass" | "ssa" | "webvtt" | "mov_text" | "text" => false,
         _ => return Err(StatusCode::UNSUPPORTED_MEDIA_TYPE),
     };
-    let mut headers = [(
+    let key = if styled {
+        let gzip = accepts_gzip(request);
+        if head {
+            return styled_response(Bytes::new(), gzip);
+        }
+        let key = WindowKey {
+            path: session.path.clone(),
+            version: session.fp.clone(),
+            canvas: session.canvas,
+            index,
+            start,
+            gzip,
+        };
+        if let Some((_, bytes)) = WINDOWS.lock().unwrap().iter().find(|(k, _)| *k == key) {
+            return styled_response(bytes.clone(), gzip);
+        }
+        Some(key)
+    } else {
+        None
+    };
+    let headers = [(
         header::CONTENT_TYPE,
-        if styled {
-            "application/x-mymedia-ass-png"
-        } else if bitmap {
+        if bitmap {
             "application/octet-stream"
         } else {
             "text/vtt; charset=utf-8"
@@ -132,12 +230,29 @@ pub(super) async fn deliver(session: &Session, resource: &str, head: bool) -> Ht
         .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
     let _child = metrics::Counter::enter(&metrics::CHILDREN);
     let mut cmd = process("ffmpeg");
-    if styled {
+    if let Some(key) = key {
         match tokio::time::timeout(Duration::from_secs(15), render(session, index, start)).await {
-            Ok(Ok(bytes)) => return Ok((headers, bytes).into_response()),
+            Ok(Ok(bytes)) => {
+                let gzip = key.gzip;
+                let bytes = if gzip {
+                    tokio::task::spawn_blocking(move || {
+                        let mut encoder = GzEncoder::new(Vec::new(), Compression::fast());
+                        encoder.write_all(&bytes)?;
+                        encoder.finish()
+                    })
+                    .await
+                    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+                    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+                } else {
+                    bytes
+                };
+                let bytes = Bytes::from(bytes);
+                remember(key, bytes.clone());
+                return styled_response(bytes, gzip);
+            }
             Err(_) => return Err(StatusCode::GATEWAY_TIMEOUT),
             // Local FFmpeg builds without libass can still deliver readable text.
-            Ok(Err(_)) => headers[0].1 = "text/vtt; charset=utf-8",
+            Ok(Err(_)) => {}
         }
     }
     let end = u64::from(start) + 16;
@@ -224,7 +339,19 @@ pub(super) fn text_window(bytes: &[u8], start: u32) -> Result<String, StatusCode
 // Keep subtitle timing, script headers, override tags and embedded fonts.
 // Never pass a media filename to the filter parser or render the video itself.
 async fn render(session: &Session, index: usize, start: u32) -> Result<Vec<u8>, StatusCode> {
+    let dir = tempfile::tempdir().map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let fonts = dir.path().join("fonts");
+    tokio::fs::create_dir(&fonts)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     let mut extract = process("ffmpeg");
+    // Mapping attachments as output streams makes FFmpeg wait for packets that
+    // never arrive and scan to EOF. Dump only the font headers at input open.
+    for i in &session.fonts {
+        extract
+            .arg(format!("-dump_attachment:t:{i}"))
+            .arg(fonts.join(i.to_string()));
+    }
     let slice = session.input(
         &mut extract,
         start.saturating_sub(16).into(),
@@ -236,8 +363,6 @@ async fn render(session: &Session, index: usize, start: u32) -> Result<Vec<u8>, 
         &(u64::from(start) + 16).to_string(),
         "-map",
         &format!("0:s:{index}"),
-        "-map",
-        "0:t?",
         "-map_chapters",
         "-1",
         "-c",
@@ -248,7 +373,6 @@ async fn render(session: &Session, index: usize, start: u32) -> Result<Vec<u8>, 
         "matroska",
     ]);
     let track = collect(extract, Some((session, slice)), 32 << 20).await?;
-    let dir = tempfile::tempdir().map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     tokio::fs::write(dir.path().join("track.mkv"), track)
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
@@ -257,23 +381,35 @@ async fn render(session: &Session, index: usize, start: u32) -> Result<Vec<u8>, 
     let width = (960f64.min(960. * ratio) / 2.).round() as u32 * 2;
     let height = (width as f64 / ratio / 2.).round() as u32 * 2;
     let mut render = process("ffmpeg");
-    render.current_dir(dir.path()).args([
+    render.env("XDG_CACHE_HOME", crate::db::data().join("cache")).current_dir(dir.path()).args([
         "-f",
         "lavfi",
         "-i",
         &format!("color=c=black@0:s={width}x{height}:r=8,format=rgba"),
         "-vf",
-        &format!("setpts=PTS+{start}/TB,subtitles=track.mkv:alpha=1,setpts=PTS-STARTPTS"),
+        &format!("setpts=PTS+{start}/TB,subtitles=track.mkv:fontsdir=fonts:alpha=1,setpts=PTS-STARTPTS"),
+    ]);
+    styled_png_output(&mut render);
+    collect(render, None, MAX_BYTES).await
+}
+
+// image2pipe can default to 25 fps after setpts. Keep the 128 frames
+// aligned with the client's 16-second window even when cues are sparse.
+pub(super) fn styled_png_output(cmd: &mut tokio::process::Command) {
+    cmd.args([
+        "-r",
+        "8",
         "-frames:v",
         "128",
         "-c:v",
         "png",
-        "-threads",
+        "-compression_level",
         "1",
+        "-threads",
+        "4",
         "-f",
         "image2pipe",
     ]);
-    collect(render, None, MAX_BYTES).await
 }
 
 async fn collect(

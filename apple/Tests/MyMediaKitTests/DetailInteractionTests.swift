@@ -1,3 +1,6 @@
+#if os(macOS)
+  import AppKit
+#endif
 import Foundation
 import SwiftUI
 import Testing
@@ -233,7 +236,7 @@ private func episodeRows() -> [Clip] {
     try await render(
       EpisodePicker(
         client: client, episodes: rows, current: item,
-        selected: .constant(nil), resume: nil, window: EpisodeWindow(), request: { _ in },
+        resume: nil, window: EpisodeWindow(), request: { _ in },
         controls: { EmptyView() }))
   }
 #endif
@@ -299,3 +302,62 @@ private func episodeRows() -> [Clip] {
   #expect(!item.detailMetadata.contains("4K"))
   #expect(item.technical == "4K")
 }
+
+#if os(macOS)
+  @Test @MainActor func lastEpisodeRemainsVisibleAfterCardWidthChanges() async throws {
+    var rows = episodeRows()
+    for number in 6...12 {
+      var row = rows[0]
+      row.id = UUID().uuidString
+      row.episode = String(number)
+      rows.append(row)
+    }
+    func picker(_ season: [Clip], _ index: Int) -> some View {
+      EpisodePicker(
+        client: PlaybackClient(address: "file:///isolated"), episodes: season, current: season[index],
+        resume: nil, window: EpisodeWindow(), request: { _ in },
+        controls: { EmptyView() })
+    }
+    let host = NSHostingView(rootView: picker(rows, 11))
+    host.sizingOptions = []
+    let window = NSWindow(
+      contentRect: .zero, styleMask: .borderless, backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.contentView = host
+    defer { window.close() }
+    func scrollView(_ view: NSView) -> NSScrollView? {
+      if let scroll = view as? NSScrollView { return scroll }
+      for child in view.subviews {
+        if let scroll = scrollView(child) { return scroll }
+      }
+      return nil
+    }
+    for width in [760, 1180] {
+      window.setContentSize(CGSize(width: width, height: 330))
+      host.layoutSubtreeIfNeeded()
+      try await Task.sleep(for: .milliseconds(200))
+      let scroll = try #require(scrollView(host))
+      let document = try #require(scroll.documentView)
+      #expect(document.bounds.width > CGFloat(width))
+      #expect(document.bounds.maxX - scroll.documentVisibleRect.maxX <= 5)
+    }
+    var other = rows
+    for index in other.indices {
+      other[index].season = "2"
+      other[index].id = UUID().uuidString
+    }
+    for _ in 0..<2 {
+      host.rootView = picker(other, 0)
+      host.layoutSubtreeIfNeeded()
+      try await Task.sleep(for: .milliseconds(200))
+      let first = try #require(scrollView(host))
+      #expect(abs(first.documentVisibleRect.minX) <= 5)
+      host.rootView = picker(rows, 11)
+      host.layoutSubtreeIfNeeded()
+      try await Task.sleep(for: .milliseconds(200))
+      let last = try #require(scrollView(host))
+      let document = try #require(last.documentView)
+      #expect(document.bounds.maxX - last.documentVisibleRect.maxX <= 5)
+    }
+  }
+#endif

@@ -67,6 +67,7 @@ struct Session {
     companions: Vec<external_audio::Track>,
     companion: Option<usize>,
     subtitles: Vec<String>,
+    fonts: Vec<usize>,
     sidecars: Vec<std::path::PathBuf>,
     duration: f64,
     fmp4: bool,
@@ -827,6 +828,7 @@ pub async fn start(
         mode: mode.into(),
         audio,
         duration,
+        fonts: subtitles::font_indices(streams),
         subtitles: streams
             .iter()
             .filter(|s| s["codec_type"] == "subtitle")
@@ -1031,7 +1033,7 @@ pub async fn deliver(Path((token, resource)): Path<(String, String)>, req: Reque
             downloads::deliver(&session, key, head).await?
         }
         _ if let Some(key) = resource.strip_prefix("sub-") => {
-            subtitles::deliver(&session, key, head).await?
+            subtitles::deliver(&session, key, head, req.headers()).await?
         }
         _ if let Some(key) = resource.strip_prefix("audio-") => {
             let track = key

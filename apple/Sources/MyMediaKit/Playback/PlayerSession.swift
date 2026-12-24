@@ -1,57 +1,87 @@
+import MediaPlayer
 import SwiftUI
 
-#if os(macOS)
-  import MediaPlayer
+@MainActor
+final class MediaKeys {
+  private static weak var owner: MediaKeys?
+  private var targets: [(MPRemoteCommand, Any)] = []
 
-  @MainActor
-  private final class MediaKeys {
-    private static weak var owner: MediaKeys?
-    private var targets: [(MPRemoteCommand, Any)] = []
-
-    init(_ model: PlayerModel, skip: Int) {
-      Self.owner?.stop()
-      Self.owner = self
-      let center = MPRemoteCommandCenter.shared()
-      func bind(_ command: MPRemoteCommand, _ apply: @escaping @MainActor (PlayerModel) -> Void) {
-        let token = command.addTarget { [weak model] _ in
-          Task { @MainActor in
-            if let model, model === Self.owner?.model { apply(model) }
-          }
-          return .success
+  init(_ model: PlayerModel, skip: Int) {
+    Self.owner?.stop()
+    Self.owner = self
+    let center = MPRemoteCommandCenter.shared()
+    func bind(_ command: MPRemoteCommand, _ apply: @escaping @MainActor (PlayerModel) -> Void) {
+      command.isEnabled = true
+      let token = command.addTarget { @Sendable [weak model] _ in
+        Task { @MainActor in
+          if let model, model === Self.owner?.model { apply(model) }
         }
-        targets.append((command, token))
+        return .success
       }
-      self.model = model
-      bind(center.playCommand) { $0.pause(false) }
-      bind(center.pauseCommand) { $0.pause(true) }
-      bind(center.togglePlayPauseCommand) { $0.pause(!$0.paused) }
-      center.skipForwardCommand.preferredIntervals = [NSNumber(value: skip)]
-      center.skipBackwardCommand.preferredIntervals = [NSNumber(value: skip)]
-      bind(center.skipForwardCommand) { $0.seek($0.current + Double(skip)) }
-      bind(center.skipBackwardCommand) { $0.seek($0.current - Double(skip)) }
+      targets.append((command, token))
     }
-    private weak var model: PlayerModel?
-    func update(_ title: String) {
-      guard Self.owner === self, let model, let info = model.info else { return }
-      let center = MPNowPlayingInfoCenter.default()
-      center.nowPlayingInfo = [
-        MPMediaItemPropertyTitle: title, MPMediaItemPropertyPlaybackDuration: info.duration,
-        MPNowPlayingInfoPropertyElapsedPlaybackTime: model.current,
-        MPNowPlayingInfoPropertyPlaybackRate: model.paused ? 0 : model.speed,
-      ]
+    self.model = model
+    bind(center.playCommand) { $0.pause(false, remote: true) }
+    bind(center.pauseCommand) { $0.pause(true) }
+    bind(center.togglePlayPauseCommand) { $0.pause(!$0.paused, remote: true) }
+    center.skipForwardCommand.preferredIntervals = [NSNumber(value: skip)]
+    center.skipBackwardCommand.preferredIntervals = [NSNumber(value: skip)]
+    bind(center.skipForwardCommand) { $0.seek($0.current + Double(skip)) }
+    bind(center.skipBackwardCommand) { $0.seek($0.current - Double(skip)) }
+    let position = center.changePlaybackPositionCommand
+    position.isEnabled = true
+    let token = position.addTarget { @Sendable [weak model] event in
+      guard let seconds = (event as? MPChangePlaybackPositionCommandEvent)?.positionTime,
+        seconds.isFinite, seconds >= 0 else { return .commandFailed }
+      Task { @MainActor in
+        guard let model, model === Self.owner?.model, !model.finished else { return }
+        model.seek(seconds)
+      }
+      return .success
+    }
+    targets.append((position, token))
+  }
+
+  private weak var model: PlayerModel?
+  func update(_ title: String) {
+    guard Self.owner === self, let model, let info = model.info else { return }
+    #if os(iOS)
+      let hidden = UserDefaults.standard.bool(forKey: "hideLiveTitles")
+    #else
+      let hidden = false
+    #endif
+    let center = MPNowPlayingInfoCenter.default()
+    center.nowPlayingInfo = Self.metadata(
+      title: title, hidden: hidden, duration: info.duration, position: model.current,
+      rate: Double(model.effectiveRate))
+    #if os(macOS)
       center.playbackState = model.paused ? .paused : .playing
-    }
-    func stop() {
-      for (command, token) in targets { command.removeTarget(token) }
-      targets.removeAll()
-      if Self.owner === self {
-        Self.owner = nil
+    #endif
+  }
+
+  static func metadata(
+    title: String, hidden: Bool, duration: Double, position: Double, rate: Double
+  ) -> [String: Any] {
+    [
+      MPMediaItemPropertyTitle: hidden ? "正在观看" : title,
+      MPMediaItemPropertyPlaybackDuration: duration,
+      MPNowPlayingInfoPropertyMediaType: MPNowPlayingInfoMediaType.video.rawValue,
+      MPNowPlayingInfoPropertyElapsedPlaybackTime: position,
+      MPNowPlayingInfoPropertyPlaybackRate: rate,
+    ]
+  }
+  func stop() {
+    for (command, token) in targets { command.removeTarget(token) }
+    targets.removeAll()
+    if Self.owner === self {
+      Self.owner = nil
+      #if os(macOS)
         MPNowPlayingInfoCenter.default().playbackState = .stopped
-        MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
-      }
+      #endif
+      MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
     }
   }
-#endif
+}
 
 extension PlayerScreen {
   var speedMenu: some View {
@@ -223,11 +253,12 @@ extension PlayerScreen {
     interaction = Date()
     #if os(macOS)
       model.setVolume(volume)
-      let keys = MediaKeys(model, skip: skip)
-      defer { keys.stop() }
     #else
       defer { PhoneActions.shared.stop(model) }
     #endif
+    let keys = MediaKeys(model, skip: skip)
+    defer { keys.stop() }
+    var lastRate: Float?
     var last = Date.distantPast
     while !Task.isCancelled {
       refreshControls(model)
@@ -242,10 +273,10 @@ extension PlayerScreen {
         advance(model)
         if model !== player { return }
       }
-      if Date().timeIntervalSince(last) > 1 {
-        #if os(macOS)
-          keys.update(clip.display)
-        #else
+      if Date().timeIntervalSince(last) > 1 || lastRate != model.effectiveRate {
+        lastRate = model.effectiveRate
+        if model.ready && !model.finished && model.reviewAt == nil { keys.update(clip.display) }
+        #if os(iOS)
           PhoneActions.shared.playback(model, clip: clip)
         #endif
         model.prefetch(["next", "loop"].contains(repeatMode) ? neighbor(1) : nil)

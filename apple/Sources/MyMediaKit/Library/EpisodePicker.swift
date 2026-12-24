@@ -5,7 +5,6 @@ struct EpisodePicker<Controls: View>: View {
   let client: PlaybackClient
   let episodes: [Clip]
   let current: Clip
-  @Binding var selected: Clip?
   let resume: Clip?
   let window: EpisodeWindow
   let request: (String) -> Void
@@ -29,6 +28,7 @@ struct EpisodePicker<Controls: View>: View {
             Menu(season.title) {
               ForEach(window.seasons, id: \.season) { group in
                 Button(EpisodeSection(id: group.season, items: []).title) {
+                  guard group.season != season.id else { return }
                   request(
                     resume?.season == group.season ? resume?.id ?? group.firstID : group.firstID)
                 }
@@ -38,7 +38,10 @@ struct EpisodePicker<Controls: View>: View {
             Menu(season.title) {
               ForEach(groups) { group in
                 Button(group.title) {
-                  selected = group.id == resume?.season ? resume : group.items.first
+                  guard group.id != season.id else { return }
+                  if let target = group.id == resume?.season ? resume : group.items.first {
+                    request(target.id)
+                  }
                 }
               }
             }.fixedSize()
@@ -61,64 +64,73 @@ struct EpisodePicker<Controls: View>: View {
             controls()
           #endif
         }
-        ScrollView(.horizontal, showsIndicators: false) {
-          LazyHStack(alignment: .top, spacing: 12) {
-            ForEach(rows, id: \.id) { row in
-              episodeButton(row)
-                #if os(macOS)
-                  .focused($focus, equals: row.id)
-                  .onKeyPress(.leftArrow) {
-                    move(-1, rows: rows, from: row.id)
-                    return .handled
-                  }
-                  .onKeyPress(.rightArrow) {
-                    move(1, rows: rows, from: row.id)
-                    return .handled
-                  }
-                #endif
-                .id(row.id)
-            }
-          }.scrollTargetLayout().padding(4)
-        }
-        .task(
-          id: [centered ?? current.id, rows.first?.id ?? "", rows.last?.id ?? ""],
-          priority: .utility
-        ) {
-          // Skip transient cells during a fast fling. Visible cells load their own artwork.
-          try? await Task.sleep(for: .milliseconds(65))
-          guard !Task.isCancelled,
-            let index = rows.firstIndex(where: { $0.id == (centered ?? current.id) })
-          else { return }
-          let urls = [-2, 2, -3, 3, -4, 4].compactMap { delta -> URL? in
-            guard rows.indices.contains(index + delta) else { return nil }
-            let row = rows[index + delta]
-            return row.detailImage(row.detail("still"), client: client)
+        ScrollViewReader { proxy in
+          ScrollView(.horizontal, showsIndicators: false) {
+            LazyHStack(alignment: .top, spacing: 12) {
+              ForEach(rows, id: \.id) { row in
+                episodeButton(row)
+                  #if os(macOS)
+                    .focused($focus, equals: row.id)
+                    .onKeyPress(.leftArrow) {
+                      move(-1, rows: rows, from: row.id)
+                      return .handled
+                    }
+                    .onKeyPress(.rightArrow) {
+                      move(1, rows: rows, from: row.id)
+                      return .handled
+                    }
+                  #endif
+                  .id(row.id)
+              }
+            }.scrollTargetLayout().padding(4)
           }
-          await prefetchArtwork(urls, pixels: 640)
+          .task(
+            id: [centered ?? current.id, rows.first?.id ?? "", rows.last?.id ?? ""],
+            priority: .utility
+          ) {
+            // Skip transient cells during a fast fling. Visible cells load their own artwork.
+            try? await Task.sleep(for: .milliseconds(65))
+            guard !Task.isCancelled,
+              let index = rows.firstIndex(where: { $0.id == (centered ?? current.id) })
+            else { return }
+            let urls = [-2, 2, -3, 3, -4, 4].compactMap { delta -> URL? in
+              guard rows.indices.contains(index + delta) else { return nil }
+              let row = rows[index + delta]
+              return row.detailImage(row.detail("still"), client: client)
+            }
+            await prefetchArtwork(urls, pixels: 640)
+          }
+          .onGeometryChange(for: CGFloat.self) {
+            $0.size.width
+          } action: { space in
+            #if os(macOS)
+              width = max(140, (space - 56) / 5)
+            #else
+              width = min(240, max(120, (space - 32) / 2))
+            #endif
+          }
+          .defaultScrollAnchor(rows.last?.id == current.id ? .trailing : .leading, for: .initialOffset)
+          .scrollPosition(id: $centered, anchor: .center)
+          .onChange(of: centered) { _, id in
+            guard let id else { return }
+            let anchor = window.prefetch(id, in: episodes)
+            if !anchor.isEmpty { request(anchor) }
+          }
+          .onChange(of: current.id, initial: true) { centered = current.id }
+          .onChange(of: rows.first?.id) { previous, _ in
+            guard let previous, rows.contains(where: { $0.id == previous }),
+              let centered, rows.contains(where: { $0.id == centered })
+            else { return }
+            proxy.scrollTo(centered, anchor: .center)
+          }
+          .onChange(of: width, initial: true) {
+            proxy.scrollTo(current.id, anchor: rows.last?.id == current.id ? .trailing : .center)
+          }
         }
-        .onGeometryChange(for: CGFloat.self) {
-          $0.size.width
-        } action: { space in
-          #if os(macOS)
-            width = max(140, (space - 56) / 5)
-          #else
-            width = min(240, max(120, (space - 32) / 2))
-          #endif
-        }
-        .scrollPosition(id: $centered, anchor: .center)
-        .onChange(of: centered) { _, id in
-          guard let id else { return }
-          let anchor = window.prefetch(id, in: episodes)
-          if !anchor.isEmpty { request(anchor) }
-        }
-        .onChange(of: current.id, initial: true) { centered = current.id }
+        .id(season.id)
         if let resume, resume.id != current.id {
           Button("回到续播集", systemImage: "arrow.uturn.backward") {
-            if episodes.contains(where: { $0.id == resume.id }) {
-              selected = resume
-            } else {
-              request(resume.id)
-            }
+            request(resume.id)
           }
         }
       }
@@ -143,7 +155,7 @@ struct EpisodePicker<Controls: View>: View {
       let number = row.episode.isEmpty ? row.title : "第 " + row.episode + " 集"
     #endif
     return Button {
-      selected = row
+      request(row.id)
     } label: {
       VStack(alignment: .leading, spacing: 8) {
         still(row, width: width)

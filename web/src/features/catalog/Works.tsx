@@ -2,6 +2,10 @@ import { useEffect, useRef } from "react";
 import type { CSSProperties, SyntheticEvent } from "react";
 import type { CatalogItem } from "../../gen/mymedia/v1/system_pb";
 
+export function catalogWorkKey(library: string | undefined, work: string | undefined) {
+  return ["catalog-work", library, work] as const;
+}
+
 export function info(work: CatalogItem, key: string) {
   return work.fields.find((f) => f.key === key)?.value ?? "";
 }

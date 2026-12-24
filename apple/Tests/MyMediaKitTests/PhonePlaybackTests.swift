@@ -1,3 +1,4 @@
+import MediaPlayer
 import SwiftUI
 import Testing
 
@@ -59,14 +60,14 @@ import Testing
       #expect(abs(frame.midY - expected.midY) < 0.5)
       #expect(abs(frame.width - viewport.width) < 0.5)
       #expect(abs(frame.height - viewport.height) < 0.5)
-      #expect(size.width == max(viewport.width, viewport.height))
-      #expect(size.height == min(viewport.width, viewport.height))
+      #expect(size.width == viewport.width)
+      #expect(size.height == viewport.height)
       #expect(identities.count == 1)
     }
   }
 #endif
 
-@Test @MainActor func phoneCanvasRotatesPictureClockwiseOnlyInPortrait() throws {
+@Test @MainActor func phoneCanvasKeepsPictureAlignedWithSystemOrientation() throws {
   for viewport in [CGSize(width: 390, height: 844), CGSize(width: 844, height: 390)] {
     let content = PhonePlaybackCanvas {
       HStack(spacing: 0) {
@@ -87,7 +88,7 @@ import Testing
         context.clear(CGRect(x: 0, y: 0, width: 1, height: 1))
         context.draw(pixel, in: CGRect(x: 0, y: 0, width: 1, height: 1))
         let rgba = try #require(context.data).assumingMemoryBound(to: UInt8.self)
-        let white = viewport.height > viewport.width ? row == 10 : column == 10
+        let white = column == 10
         #expect(rgba[3] == 255)
         #expect(rgba[0] == (white ? 255 : 0))
       }
@@ -152,4 +153,68 @@ import Testing
     #expect(destination == second && repeated == nil)
     #expect(!scrub.dragging && scrub.preview == nil)
   }
+}
+
+@Test func timelineCommitsLiftPositionAfterFastForwardAndReverseDrags() {
+  var scrub = PlayerScrub()
+  for (last, lift, expected) in [(200.0, 300.0, 710.0), (450, 150, 355), (10, -5, 0), (590, 610, 1420)] {
+    scrub.move(to: PlayerScrub.seconds(at: last, width: 600, duration: 1420))
+    let committed = scrub.release(at: lift, width: 600, duration: 1420)
+    #expect(committed == expected)
+    let duplicate = scrub.release(at: last, width: 600, duration: 1420)
+    #expect(duplicate == nil)
+    #expect(!scrub.dragging)
+  }
+}
+
+@Test @MainActor func doubleTapCenterTogglesPlaybackWithoutSeeking() {
+  let model = PlayerModel(client: PlaybackClient(address: "file:///invalid"), downloads: nil)
+  model.info = SessionInfo.with { $0.duration = 120 }
+  model.current = 42
+  model.paused = false
+  func tap(_ x: CGFloat, locked: Bool = false) {
+    PlaybackGestures(
+      model: model, locked: locked, seconds: 15, backward: 5, volume: .constant(1),
+      dimming: .constant(0), visible: .constant(false), interaction: .constant(.distantPast)
+    ).doubleTap(at: x, width: 900)
+  }
+  tap(450, locked: true)
+  #expect(!model.paused && model.current == 42)
+  tap(450)
+  #expect(model.paused && model.current == 42)
+  tap(520)
+  #if os(iOS)
+    // The unhosted Catalyst runner can report protected data unavailable.
+    // A resume gesture must honor the same lock as the transport button.
+    #expect(model.paused == !UIApplication.shared.isProtectedDataAvailable)
+  #else
+    #expect(!model.paused)
+  #endif
+  #expect(model.current == 42)
+  tap(120)
+  #expect(model.current == 37)
+  tap(780)
+  #expect(model.current == 52)
+  var button = PhoneTransportTap()
+  let now = ContinuousClock.now
+  let first = button.accept(at: now)
+  let second = button.accept(at: now + .milliseconds(140))
+  let third = button.accept(at: now + .milliseconds(500))
+  #expect(first && !second && third)
+}
+
+@Test @MainActor func systemPlaybackTracksVideoTimeRateAndTitlePrivacy() {
+  let title = "示例 · S2 E12"
+  let playing = MediaKeys.metadata(
+    title: title, hidden: false, duration: 1420, position: 497, rate: 1.5)
+  #expect(playing[MPMediaItemPropertyTitle] as? String == title)
+  #expect(playing[MPMediaItemPropertyPlaybackDuration] as? Double == 1420)
+  #expect(playing[MPNowPlayingInfoPropertyElapsedPlaybackTime] as? Double == 497)
+  #expect(playing[MPNowPlayingInfoPropertyPlaybackRate] as? Double == 1.5)
+  #expect(playing[MPNowPlayingInfoPropertyMediaType] as? UInt == MPNowPlayingInfoMediaType.video.rawValue)
+  let paused = MediaKeys.metadata(
+    title: title, hidden: true, duration: 1420, position: 520, rate: 0)
+  #expect(paused[MPMediaItemPropertyTitle] as? String == "正在观看")
+  #expect(paused[MPNowPlayingInfoPropertyPlaybackRate] as? Double == 0)
+  #expect(paused[MPNowPlayingInfoPropertyElapsedPlaybackTime] as? Double == 520)
 }

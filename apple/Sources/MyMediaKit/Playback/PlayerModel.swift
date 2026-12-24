@@ -90,6 +90,8 @@ final class PlayerModel {
     smartCandidate = clip
     let preferences = TrackPreferences(clip, server: client.address)
     trackPreferences = preferences
+    undoExpiry?.cancel()
+    undoPosition = nil
     skips = SkipState()
     do {
       let start = ContinuousClock.now
@@ -177,9 +179,11 @@ extension PlayerModel {
     native.rate = effectiveRate
   }
 
-  func pause(_ value: Bool) {
+  func pause(_ value: Bool, remote: Bool = false) {
     #if os(iOS)
-      if !value && !UIApplication.shared.isProtectedDataAvailable { return }
+      if !value && !UIApplication.shared.isProtectedDataAvailable {
+        guard remote, ready, !finished, !ended, reviewAt == nil else { return }
+      }
     #endif
     if !value && ended { seek(0) }
     if value {
@@ -197,14 +201,15 @@ extension PlayerModel {
 
   func seek(_ value: Double, fromMarker: Bool = false) {
     retries = PlaybackRetries()
+    undoExpiry?.cancel()
+    undoPosition = nil
     if !fromMarker {
-      undoPosition = nil
       skips.userSeek(value)
     }
-    move(to: value, interactive: !fromMarker)
+    move(to: value, interactive: !fromMarker, skipOrigin: fromMarker ? current : nil)
   }
 
-  private func move(to value: Double, interactive: Bool = false) {
+  private func move(to value: Double, interactive: Bool = false, skipOrigin: Double? = nil) {
     guard let info else { return }
     endPreload()
     ended = false
@@ -213,7 +218,7 @@ extension PlayerModel {
     directBuffer?.suspend()
     current = max(0, min(info.duration, value))
     lastMotion = ContinuousClock.now
-    seekNative(info, interactive: interactive)
+    seekNative(info, interactive: interactive, skipOrigin: skipOrigin)
   }
 
   private func sample() {
@@ -276,7 +281,7 @@ extension PlayerModel {
       done = reachedEnd(of: item, at: time)
     }
     if pendingSeek.destination != nil {
-      guard ready, pendingSeek.accept(time) else {
+      guard ready, acceptSeek(at: time) else {
         checkStall(now)
         return
       }
@@ -284,7 +289,7 @@ extension PlayerModel {
     }
     updatePosition(time, delta: delta, now: now)
     if !paused, let target = playbackTarget(ready: ready, done: done) {
-      move(to: target)
+      seek(target, fromMarker: true)
       return
     }
     if !paused && done {

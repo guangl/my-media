@@ -352,3 +352,11 @@ func livePlaybackOnlineSidecar() async throws {
   let imported = try OfflinePlayback.decode(Data(srt.utf8), name: "math.srt")
   #expect(imported.text(at: 2) == "2<3 和 5>4，x<i + 2 且 y>0\n<原文>")
 }
+
+@Test @MainActor func captionPrefetchPrioritizesSeekAndReusesTheFollowingWindow() {
+  #expect(SubtitleOverlay.requests(offset: 0, ready: false, duration: 40) == [0])
+  #expect(SubtitleOverlay.requests(offset: 0, ready: true, duration: 40) == [0, 12])
+  #expect(SubtitleOverlay.requests(offset: 12, ready: false, duration: 40) == [12])
+  #expect(SubtitleOverlay.requests(offset: 24, ready: true, duration: 36) == [24])
+  #expect(SubtitleOverlay.requests(offset: 600, ready: false, duration: 1420) == [600])
+}

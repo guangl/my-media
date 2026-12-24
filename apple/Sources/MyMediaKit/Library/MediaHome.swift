@@ -10,7 +10,6 @@ public struct MediaHome: View {
   @Environment(\.colorScheme) private var scheme
   #if os(iOS) && DEBUG
     @State private var probeClip: Clip?
-    @State private var probeEpisodes: [Clip] = []
   #endif
   let client: PlaybackClient
   @State private var libraries: [Mymedia_V1_Library] = []
@@ -52,14 +51,12 @@ public struct MediaHome: View {
       if let clip = client.handsetProbe {
         NavigationStack {
           if let probeClip {
-            PlayerScreen(client: client, clip: probeClip, episodes: probeEpisodes, mode: "auto")
+            PlayerScreen(
+              client: client, clip: probeClip, episodes: [probeClip], mode: "auto",
+              paged: probeClip.supportsEpisodes)
           } else {
             ProgressView().task(id: clip.id) {
               let item = (try? await client.clips([clip.id]).first) ?? clip
-              probeEpisodes =
-                (try? await EpisodeSection.load(
-                  client: client, library: item.libraryID, clip: item
-                ).rows) ?? []
               probeClip = item
             }
           }

@@ -133,7 +133,7 @@ extension EpisodeSection {
       if rows.isEmpty {
         // A banner should never page through an entire long-running series.
         let result = try await EpisodeWindow.fetch(
-          client, library: clip.libraryID, clip: clip, anchor: "recent")
+          client, library: clip.libraryID, clip: clip, anchor: "recent", fillSeason: true)
         try Task.checkCancellation()
         rows = result.items
         if read(client, library: clip.libraryID, clip: clip).isEmpty {
@@ -187,12 +187,35 @@ struct EpisodeWindow {
     }
   }
 
-  static func fetch(_ client: PlaybackClient, library: String, clip: Clip, anchor: String)
+  static func seasonStart(_ page: Page, anchor: String) -> String? {
+    let id = anchor == "recent" ? page.episodeRecent : anchor
+    guard !anchor.hasPrefix("start:"), let item = page.items.first(where: { $0.id == id }),
+      let season = page.episodeSeasons.first(where: { $0.season == item.season }),
+      season.count <= 12, !season.firstID.isEmpty
+    else { return nil }
+    let section = EpisodeSection(id: item.season, items: page.items.filter { $0.season == item.season })
+    guard section.representatives(currentID: id).count < Int(season.count) else { return nil }
+    return "start:" + season.firstID
+  }
+
+  static func fetch(
+    _ client: PlaybackClient, library: String, clip: Clip, anchor: String, fillSeason: Bool = false
+  )
     async throws -> Page
   {
     guard clip.supportsEpisodes else { return Page() }
     var page = try await StatusClient.client(client.address).catalog(
       request: request(library: library, clip: clip, anchor: anchor))
+    try Task.checkCancellation()
+    // A page anchored at the finale can contain only the last five episodes.
+    // Fill short seasons before mounting the strip so dragging cannot shift its origin.
+    if fillSeason, let start = seasonStart(page, anchor: anchor),
+      let full = try? await StatusClient.client(client.address).catalog(
+        request: request(library: library, clip: clip, anchor: start)),
+      full.items.contains(where: { $0.id == (anchor == "recent" ? page.episodeRecent : anchor) })
+    {
+      return full
+    }
     try Task.checkCancellation()
     if page.episodeSeasons.isEmpty && !page.items.isEmpty {
       // Older servers ignore the window fields. Preserve their ordering and work filtering.

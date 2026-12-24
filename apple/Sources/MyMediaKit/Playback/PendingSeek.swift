@@ -4,6 +4,7 @@ import AVFoundation
 // target across retries, then let normal progress drive all subsequent reloads.
 struct PendingSeek {
   private(set) var destination: Double?
+  private(set) var skipOrigin: Double?
   private var generation = 0
   private var completed = false
 
@@ -19,11 +20,12 @@ struct PendingSeek {
     id == generation && destination != nil
   }
 
-  mutating func begin(_ time: Double, prime: Bool = false) -> Int {
+  mutating func begin(_ time: Double, prime: Bool = false, skipOrigin: Double? = nil) -> Int {
     // A buffered follow-up can replace a paused pre-read before its callback.
     // Keep the rate suppressed until the newest exact seek completes.
     priming = priming || prime
     generation += 1
+    self.skipOrigin = skipOrigin
     destination = time
     completed = false
     return generation
@@ -66,7 +68,7 @@ struct PlaybackRetries {
 }
 
 extension PlayerModel {
-  func seekNative(_ info: SessionInfo, interactive: Bool) {
+  func seekNative(_ info: SessionInfo, interactive: Bool, skipOrigin: Double? = nil) {
     guard let item = native.currentItem else { return }
     let target = CMTime(seconds: current, preferredTimescale: 600)
     let prime =
@@ -74,7 +76,7 @@ extension PlayerModel {
       && PendingSeek.shouldPrime(
         bitrate: info.bitrate, direct: info.mode == "direct",
         buffered: item.loadedTimeRanges.contains { $0.timeRangeValue.containsTime(target) })
-    let generation = pendingSeek.begin(current, prime: prime)
+    let generation = pendingSeek.begin(current, prime: prime, skipOrigin: skipOrigin)
     item.cancelPendingSeeks()
     guard prime else {
       finishSeek(target, generation: generation)

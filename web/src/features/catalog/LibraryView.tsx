@@ -1,5 +1,5 @@
 import { localArtwork } from "./artwork";
-import { Works, More, info, seasons } from "./Works";
+import { Works, More, info, seasons, catalogWorkKey } from "./Works";
 import { CaptionEvidence } from "../subtitles/SubtitleJobs";
 import { MovieSets } from "../collections/MovieSets";
 import { FileActions } from "./FileActions";
@@ -841,7 +841,7 @@ export function LibraryView({
 
               enter={(w) => {
                 reset();
-                client.setQueryData(["catalog-work", w.workKey], w);
+                client.setQueryData(catalogWorkKey(lib.id, w.workKey), w);
                 position(lib.id, w.workKey);
                 setOrder("");
                 if (Number(info(w, "pending")) > 0)

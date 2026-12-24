@@ -118,7 +118,10 @@ extension PlayerScreen {
         .modifier(PictureEffect(settings: picture, player: player))
       captions
         #if os(iOS)
-          .environment(\.captionClearance, showsPhoneControls && !locked ? phoneFooterHeight : 0)
+          .environment(
+            \.captionClearance,
+            CaptionAppearance.phoneClearance(footer: showsPhoneControls && !locked ? phoneFooterHeight : 0)
+          )
         #else
           .environment(\.captionClearance, showDesktopControls && !locked ? desktopClearance : 0)
         #endif

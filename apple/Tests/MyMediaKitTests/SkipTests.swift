@@ -128,6 +128,9 @@ private func skipReport() throws -> EpisodeSkips {
         to: CMTime(seconds: target, preferredTimescale: 600),
         toleranceBefore: .zero, toleranceAfter: .zero)
       #expect(landed && abs(player.currentTime().seconds - mark.end) < 0.1)
+      let generation = model.pendingSeek.begin(target, skipOrigin: model.current)
+      model.pendingSeek.complete(generation, succeeded: landed)
+      #expect(model.acceptSeek(at: player.currentTime().seconds))
       #expect(model.canUndoSkip)
     }
   }
@@ -253,7 +256,14 @@ private func skipReport() throws -> EpisodeSkips {
   model.info = info
   model.current = 11
   #expect(model.playbackTarget(ready: true, done: false) == 30)
-  #expect(model.canUndoSkip)
+  #expect(!model.canUndoSkip)
+  let failed = model.pendingSeek.begin(30, skipOrigin: model.current)
+  model.pendingSeek.complete(failed, succeeded: false)
+  #expect(!model.acceptSeek(at: 30) && !model.canUndoSkip)
+  let generation = model.pendingSeek.begin(30, skipOrigin: model.current)
+  model.pendingSeek.complete(generation, succeeded: true)
+  #expect(!model.acceptSeek(at: 11) && !model.canUndoSkip)
+  #expect(model.acceptSeek(at: 30) && model.canUndoSkip)
   model.current = 30
   model.undoSkip()
   #expect(!model.canUndoSkip && model.current == 11)
@@ -266,4 +276,26 @@ private func skipReport() throws -> EpisodeSkips {
   #expect(plan.active(at: 11)?.action == "auto")
   #expect(plan.active(at: 85)?.action == "auto")
   #expect(plan.active(at: 5)?.action == "manual")
+}
+
+@Test @MainActor func overlappingManualMarkersDoNotOfferUndoForNormalProgress() {
+  let model = PlayerModel(client: PlaybackClient(address: "file:///invalid"), downloads: nil)
+  var info = SessionInfo()
+  info.duration = 1420
+  model.info = info
+  model.skips.plan = EpisodeSkips(
+    revision: 6, duration: 1420,
+    segments: [
+      .init(kind: "op", start: 1219, end: 1240, action: "manual"),
+      .init(kind: "ed", start: 1239.793, end: 1332.75, action: "manual"),
+    ])
+  model.current = 1239.9
+  model.skipCurrentMarker()
+  #expect(!model.canUndoSkip)
+  let generation = model.pendingSeek.begin(1240, skipOrigin: 1239.9)
+  model.pendingSeek.complete(generation, succeeded: true)
+  #expect(model.acceptSeek(at: 1240.1))
+  model.current = 1247
+  #expect(model.playbackTarget(ready: true, done: false) == nil)
+  #expect(!model.canUndoSkip && model.skipMarker?.title == "跳过片尾")
 }

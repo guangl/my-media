@@ -44,6 +44,16 @@ struct PhonePlayerButtonStyle: ButtonStyle {
   }
 }
 
+struct PhoneTransportTap {
+  private var last: ContinuousClock.Instant?
+
+  mutating func accept(at now: ContinuousClock.Instant = .now) -> Bool {
+    if let last, last.duration(to: now) < .milliseconds(320) { return false }
+    last = now
+    return true
+  }
+}
+
 struct PhoneHeaderLayout {
   let width: CGFloat
   // Leave room for the clock and a gap on each side.
@@ -184,6 +194,7 @@ extension PlayerScreen {
         if let previous { select(previous) }
       }.buttonStyle(PhonePlayerButtonStyle(size: 48)).disabled(previous == nil)
       Button(player.paused ? "播放" : "暂停", systemImage: player.paused ? "play.fill" : "pause.fill") {
+        guard transportTap.accept() else { return }
         visible = true
         interaction = Date()
         player.pause(!player.paused)
@@ -240,8 +251,12 @@ extension PlayerScreen {
                 scrub.move(
                   to: PlayerScrub.seconds(at: value.location.x, width: width, duration: duration))
               }
-              .onEnded { _ in
-                if let target = scrub.edit(false, current: player.current) { player.seek(target) }
+              .onEnded { value in
+                if let target = scrub.release(
+                  at: value.location.x, width: width, duration: duration)
+                {
+                  player.seek(target)
+                }
                 interaction = Date()
               })
       }.frame(height: 44)

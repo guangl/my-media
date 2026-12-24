@@ -48,7 +48,7 @@ import SwiftUI
 
   public func togglePlayback() {
     guard let player, !player.finished, !player.ended else { return }
-    player.pause(!player.paused)
+    player.pause(!player.paused, remote: true)
   }
 
   func playback(_ player: PlayerModel, clip: Clip) {

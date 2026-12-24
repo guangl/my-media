@@ -85,11 +85,20 @@ extension PlayerModel {
     return skips.active(at: current)
   }
 
-  var canUndoSkip: Bool { undoPosition != nil }
+  var canUndoSkip: Bool { undoPosition != nil && !ended && error.isEmpty }
 
-  private func offerUndo() {
+  func acceptSeek(at time: Double) -> Bool {
+    guard let target = pendingSeek.destination, pendingSeek.accept(time) else { return false }
+    // Near the boundary a sub-second seek is indistinguishable from normal progress.
+    guard let origin = pendingSeek.skipOrigin, target - origin >= 1, time >= target - 0.1,
+      time > origin else { return true }
+    offerUndo(at: origin)
+    return true
+  }
+
+  private func offerUndo(at origin: Double) {
     undoExpiry?.cancel()
-    undoPosition = current
+    undoPosition = origin
     undoExpiry = Task { [weak self] in
       do { try await Task.sleep(for: .seconds(5)) } catch { return }
       self?.undoPosition = nil
@@ -105,7 +114,6 @@ extension PlayerModel {
   func skipCurrentMarker() {
     guard let marker = skipMarker else { return }
     // Skipping a recap is not a scrub into an adjacent opening.
-    offerUndo()
     seek(marker.end, fromMarker: true)
   }
 
@@ -123,8 +131,6 @@ extension PlayerModel {
   func playbackTarget(ready: Bool, done: Bool) -> Double? {
 
     guard ready, !done else { return nil }
-    let target = skips.automaticTarget(at: current)
-    if target != nil { offerUndo() }
-    return target
+    return skips.automaticTarget(at: current)
   }
 }

@@ -2,6 +2,7 @@ import { Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { Select } from "@mantine/core";
 import { api } from "../../api/client";
+import { catalogWorkKey } from "./Works";
 import { LibraryView } from "./LibraryView";
 
 export function Catalog({
@@ -35,7 +36,7 @@ export function Catalog({
   });
   const initial = target.data?.libraryId === lib ? (target.data ?? undefined) : undefined;
   const series = useQuery({
-    queryKey: ["catalog-work", work],
+    queryKey: catalogWorkKey(lib, work),
     enabled: !!work && !!lib,
     queryFn: async ({ signal }) =>
       (

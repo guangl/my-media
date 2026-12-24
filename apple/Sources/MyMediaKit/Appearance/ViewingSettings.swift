@@ -293,7 +293,7 @@ extension ViewingSettings {
     #if os(iOS)
       Section("锁屏与灵动岛") {
         Toggle("播放和下载实时活动", isOn: $live)
-        Toggle("隐藏片名", isOn: $hideTitles).disabled(!live)
+        Toggle("隐藏片名", isOn: $hideTitles)
       }
     #endif
     Section("观看进度") {
@@ -345,7 +345,7 @@ extension ViewingSettings {
     } header: {
       Text("播放操作")
     } footer: {
-      Text("双击画面左侧快退，右侧快进。")
+      Text("双击画面中间暂停或继续播放，左侧快退，右侧快进。")
     }
     #if os(macOS)
       ShortcutSettings().fields

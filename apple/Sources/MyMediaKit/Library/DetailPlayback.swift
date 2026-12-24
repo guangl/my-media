@@ -162,6 +162,18 @@ struct DetailPlaybackDestination: ViewModifier {
   }
   private var entries: [Key: Entry] = [:]
 
+  func selection(
+    _ row: Clip, server: String, fetch: () async throws -> Clip?
+  ) async throws -> Clip {
+    if let cached = read(row, server: server) { return cached }
+    guard let detail = try await fetch(), DetailPlayback.accepts(detail, replacing: row) else {
+      throw URLError(.badServerResponse)
+    }
+    try Task.checkCancellation()
+    save(detail, server: server)
+    return detail
+  }
+
   func save(_ item: Clip, server: String, now: ContinuousClock.Instant = .now) {
     guard !item.id.isEmpty, let revision = UInt64(item.revision) else { return }
     let key = Key(server: server, id: item.id)
@@ -219,7 +231,7 @@ extension ClipDetail {
           episodes[index].progress = result.records.first ?? .init()
         }
       }
-    } catch { message = "未能读取续播进度" }
+    } catch { if !Task.isCancelled { message = "未能读取续播进度" } }
   }
   func mark(_ scope: String, _ watched: Bool) {
     guard !marking else { return }

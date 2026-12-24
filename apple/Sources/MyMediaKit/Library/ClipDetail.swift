@@ -114,11 +114,12 @@ struct ClipDetail: View {
 
   private var episodeList: some View {
     EpisodePicker(
-      client: client, episodes: episodes, current: item, selected: $playback.selected,
+      client: client, episodes: episodes, current: item,
       resume: playback.lastPlayed, window: window,
       request: { anchor in
         guard !marking, !resolvingEpisode, !anchor.isEmpty else { return }
-        pendingPage = anchor
+        if anchor.hasPrefix("start:"), !pendingPage.isEmpty { return }
+        pendingPage = anchor == item.id ? "" : anchor
       }, controls: { EmptyView() })
   }
 
@@ -293,7 +294,7 @@ extension ClipDetail {
     )
     .task(id: resolvingEpisode ? nil : item.id) {
       guard !resolvingEpisode else { return }
-      resume = WatchReply()
+      if resumeID != item.id { resume = WatchReply() }
       await refresh()
     }
     .task(id: scenePhase == .active && !resolvingEpisode && !playback.showing ? item.id : nil) {
@@ -347,36 +348,84 @@ extension ClipDetail {
     defer { if !Task.isCancelled { resolvingEpisode = false } }
     do {
       pendingPage = ""
+      let origin = item.id
       let anchor = playback.selected?.id ?? (exactEpisode ? clip.id : "recent")
       let result = try await EpisodeWindow.fetch(
-        client, library: library, clip: clip, anchor: anchor)
+        client, library: library, clip: clip, anchor: anchor, fillSeason: true)
       try Task.checkCancellation()
-      window.replace(result)
-      RecentEpisodes.shared.remember(result.items, client: client, library: library, clip: clip)
-      episodes = result.items
-      indexReceived = .now
-      if resumeID == item.id, let index = episodes.firstIndex(where: { $0.id == item.id }) {
-        episodes[index].progress = resume.records.first ?? .init()
+      guard item.id == origin, !playback.showing else { return }
+      var rows = result.items
+      if resumeID == origin, let index = rows.firstIndex(where: { $0.id == origin }) {
+        rows[index].progress = resume.records.first ?? .init()
       }
-      playback.refresh(
-        episodes, recent: episodes.first { $0.id == result.episodeRecent },
+      var next = playback
+      next.refresh(
+        rows, recent: rows.first { $0.id == result.episodeRecent },
         preserveSelection: exactEpisode || !manualVersion.isEmpty)
+      let selected = next.selected ?? clip
+      let row = rows.first { $0.id == selected.id }
+      let detail: Clip?
+      if let row, row.id != origin || resolvingEpisode {
+        detail = try? await fullDetail(row)
+      } else {
+        detail = nil
+      }
+      guard !Task.isCancelled, item.id == origin, !playback.showing, pendingPage.isEmpty,
+        playback.launchID == next.launchID else { return }
+      window.replace(result)
+      RecentEpisodes.shared.remember(rows, client: client, library: library, clip: clip)
+      episodes = rows
+      indexReceived = .now
+      if let detail { acceptMetadata(detail) }
+      if let row, row.id != resumeID { seedProgress(detail ?? row) }
+      playback = next
     } catch { if !Task.isCancelled { message = "选集加载失败" } }
+  }
+
+  private func fullDetail(_ row: Clip) async throws -> Clip {
+    try await DetailFields.shared.selection(row, server: client.address) {
+      try await client.clips([row.id]).first
+    }
+  }
+
+  private func seedProgress(_ target: Clip) {
+    resumeID = target.id
+    resume = .with { $0.records = [target.progress] }
   }
 
   private func loadPage(_ anchor: String) async {
     guard !anchor.isEmpty else { return }
     defer { if pendingPage == anchor { pendingPage = "" } }
     do {
-      let page = try await EpisodeWindow.fetch(client, library: library, clip: clip, anchor: anchor)
+      let origin = item.id
+      let local = episodes.first { $0.id == anchor && $0.season == item.season }
+      let page: EpisodeWindow.Page?
+      if local != nil {
+        page = nil
+      } else {
+        page = try await EpisodeWindow.fetch(
+          client, library: library, clip: clip, anchor: anchor, fillSeason: true)
+      }
       guard !Task.isCancelled, pendingPage == anchor, !marking else { return }
-      if anchor.hasPrefix("start:") {
+      if let page, anchor.hasPrefix("start:") {
         window.extend(page, at: anchor, rows: &episodes)
-      } else if let target = page.items.first(where: { $0.id == anchor }) {
+        return
+      }
+      // Index rows omit artwork, synopsis and scores. Keep the old hero until detail arrives.
+      guard let row = local ?? page?.items.first(where: { $0.id == anchor }) else {
+        throw URLError(.badServerResponse)
+      }
+      let target = try await fullDetail(row)
+      guard !Task.isCancelled, pendingPage == anchor, item.id == origin,
+        !playback.showing, !marking else { return }
+      if let page {
         episodes = page.items
         window.replace(page)
-        playback.selected = target
+        indexReceived = .now
       }
+      acceptMetadata(target)
+      seedProgress(target)
+      playback.selected = target
     } catch {
       if !Task.isCancelled { message = "选集加载失败，请重新滑动或切换季" }
     }

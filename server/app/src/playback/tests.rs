@@ -2,7 +2,7 @@ use super::downloads::Turn;
 use super::live::{Health, Reading, Transfer};
 use super::matroska::packet_end;
 use super::recent::{RECENT, Recent};
-use super::subtitles::{automatic, text_window};
+use super::subtitles::{automatic, font_indices, text_window};
 use super::{
     ENCODERS, Entry, INTERACTIVE_WINDOW, PREVIEWS, ProbeCache, READ_BLOCK, SESSIONS, Session,
     acquire_probe, boundaries, close, deliver, inspect, original, preview, primary_audio,
@@ -12,13 +12,15 @@ use crate::scanner::discs::{Extent, Layout};
 use crate::scanner::version;
 use axum::body::{Body, Bytes, to_bytes};
 use axum::extract::Path;
-use axum::http::{Request, StatusCode, header};
-use serde_json::json;
-use std::io::Write;
+use axum::http::{HeaderMap, Request, StatusCode, header};
+use flate2::read::GzDecoder;
+use serde_json::{Value, json};
+use std::io::{Read, Write};
 use std::os::unix::fs::symlink;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tempfile::NamedTempFile;
+use tokio::process::Command;
 use tokio::sync::Semaphore;
 
 #[tokio::test]
@@ -106,6 +108,7 @@ fn sample_session() -> Session {
         audio: 0,
         companions: Vec::new(),
         companion: None,
+        fonts: Vec::new(),
         subtitles: [
             "hdmv_pgs_subtitle",
             "dvd_subtitle",
@@ -136,7 +139,7 @@ async fn subtitle_headers_distinguish_bitmap_styled_text_and_unavailable_tracks(
         ("2-0", "application/x-mymedia-ass-png"),
         ("3-15", "text/vtt; charset=utf-8"),
     ] {
-        let response = super::subtitles::deliver(&session, resource, true)
+        let response = super::subtitles::deliver(&session, resource, true, &HeaderMap::new())
             .await
             .unwrap();
         assert_eq!(response.headers()[header::CONTENT_TYPE], expected);
@@ -147,7 +150,7 @@ async fn subtitle_headers_distinguish_bitmap_styled_text_and_unavailable_tracks(
         ("0", StatusCode::NOT_FOUND),
     ] {
         assert_eq!(
-            super::subtitles::deliver(&session, resource, true)
+            super::subtitles::deliver(&session, resource, true, &HeaderMap::new())
                 .await
                 .unwrap_err(),
             status
@@ -614,4 +617,153 @@ fn damaged_cues_do_not_hide_following_dialogue() {
         );
     }
     assert_eq!(text_window(&[0xff], 0), Err(StatusCode::BAD_GATEWAY));
+}
+
+#[tokio::test]
+async fn subtitle_png_windows_cover_sixteen_seconds_without_duplicate_frames() {
+    let mut cmd = Command::new("ffmpeg");
+    cmd.args([
+        "-v",
+        "error",
+        "-f",
+        "lavfi",
+        "-i",
+        "testsrc=size=64x64:rate=8:duration=16",
+        "-vf",
+        "setpts=PTS+12/TB,setpts=PTS-STARTPTS",
+    ]);
+    super::subtitles::styled_png_output(&mut cmd);
+    let result = cmd.arg("pipe:1").output().await.unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let mut frames = result
+        .stdout
+        .windows(8)
+        .enumerate()
+        .filter_map(|(i, b)| (b == b"\x89PNG\r\n\x1a\n").then_some(i))
+        .collect::<Vec<_>>();
+    assert_eq!(frames.len(), 128);
+    frames.push(result.stdout.len());
+    for indices in frames.windows(3) {
+        assert!(result.stdout[indices[0]..indices[1]] != result.stdout[indices[1]..indices[2]]);
+    }
+}
+
+#[test]
+fn embedded_fonts_ignore_other_tracks_and_never_trust_attachment_names() {
+    let tracks = [
+        json!({"codec_type":"video"}),
+        json!({"codec_type":"attachment","codec_name":"bin_data"}),
+        json!({"codec_type":"attachment","codec_name":"ttf","tags":{"filename":"../../outside"}}),
+        json!({"codec_type":"subtitle","codec_name":"ass"}),
+        json!({"codec_type":"attachment","codec_name":"otf"}),
+    ];
+    assert_eq!(font_indices(&tracks), [1, 2]);
+    assert!(font_indices(&[]).is_empty());
+}
+
+#[tokio::test]
+async fn only_styled_png_windows_negotiate_gzip() {
+    for (encoding, compressed) in [
+        ("br, gzip, deflate", true),
+        ("GZIP;q=0.8", true),
+        ("gzip;q=0", false),
+        ("identity", false),
+    ] {
+        let mut headers = HeaderMap::new();
+        headers.insert(header::ACCEPT_ENCODING, encoding.parse().unwrap());
+        for resource in ["0-0", "2-0", "3-0"] {
+            let response = super::subtitles::deliver(&sample_session(), resource, true, &headers)
+                .await
+                .unwrap();
+            assert_eq!(
+                response.headers().contains_key(header::CONTENT_ENCODING),
+                resource == "2-0" && compressed
+            );
+        }
+    }
+}
+
+// Run against a local MKV with an embedded ASS track and fonts under the
+// production FFmpeg build. No media, progress or database writes are needed.
+#[tokio::test]
+async fn embedded_ass_seek_and_reopen_preserve_frames() {
+    let Ok(path) = std::env::var("MYMEDIA_TEST_ASS_FILE") else {
+        return;
+    };
+    let info: Value = serde_json::from_slice(&super::probe_bytes(&path).await.unwrap()).unwrap();
+    let streams = info["streams"].as_array().unwrap();
+    let fonts = font_indices(streams);
+    let video = streams.iter().find(|s| s["codec_type"] == "video").unwrap();
+    let mut session = Session {
+        path,
+        fonts,
+        canvas: (
+            video["width"].as_u64().unwrap() as u32,
+            video["height"].as_u64().unwrap() as u32,
+        ),
+        duration: super::number(&info["format"]["duration"]),
+        subtitles: streams
+            .iter()
+            .filter(|s| s["codec_type"] == "subtitle")
+            .map(|s| s["codec_name"].as_str().unwrap().to_owned())
+            .collect(),
+        ..sample_session()
+    };
+    assert!(matches!(session.subtitles[0].as_str(), "ass" | "ssa"));
+    let mut headers = HeaderMap::new();
+    headers.insert(header::ACCEPT_ENCODING, "gzip".parse().unwrap());
+    for offset in [0, 12, 24, 36, 48, 600, 1200] {
+        if offset as f64 >= session.duration {
+            continue;
+        }
+        let key = format!("0-{offset}");
+        let start = Instant::now();
+        let response = super::subtitles::deliver(&session, &key, false, &headers)
+            .await
+            .unwrap();
+        assert_eq!(response.headers()[header::CONTENT_ENCODING], "gzip");
+        let bytes = to_bytes(response.into_body(), 9 << 20).await.unwrap();
+        let elapsed = start.elapsed();
+        let mut decoded = Vec::new();
+        GzDecoder::new(&bytes[..])
+            .read_to_end(&mut decoded)
+            .unwrap();
+        assert_eq!(
+            decoded
+                .windows(8)
+                .filter(|b| *b == b"\x89PNG\r\n\x1a\n")
+                .count(),
+            128
+        );
+        session.id.push('x');
+        let cached = Instant::now();
+        let replay = super::subtitles::deliver(&session, &key, false, &headers)
+            .await
+            .unwrap();
+        assert_eq!(to_bytes(replay.into_body(), 9 << 20).await.unwrap(), bytes);
+        let hit = cached.elapsed();
+        eprintln!(
+            "window {offset}: {elapsed:?}, {} bytes, repeat {hit:?}",
+            bytes.len()
+        );
+        if offset == 12 {
+            let plain = super::subtitles::deliver(&session, &key, false, &HeaderMap::new())
+                .await
+                .unwrap();
+            assert!(!plain.headers().contains_key(header::CONTENT_ENCODING));
+            assert_eq!(to_bytes(plain.into_body(), 8 << 20).await.unwrap(), decoded);
+            let old_path =
+                std::mem::replace(&mut session.path, String::from("/missing-test-input"));
+            assert!(
+                super::subtitles::deliver(&session, &key, false, &headers)
+                    .await
+                    .is_err()
+            );
+            session.path = old_path;
+        }
+    }
 }

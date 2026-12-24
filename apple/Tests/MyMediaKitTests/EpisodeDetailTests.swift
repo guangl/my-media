@@ -320,3 +320,48 @@ private func sampleEpisodes() -> [Clip] {
     ])
   #expect(states.season == [true, false] && states.series == [true, false])
 }
+
+@Test func finaleFillsShortSeasonBeforeScrollingWithoutPagingThroughLongSeasons() {
+  let rows = Array(sampleEpisodes().prefix(12))
+  var page = EpisodeWindow.Page()
+  page.items = Array(rows.suffix(5))
+  page.episodeRecent = rows[11].id
+  page.episodeSeasons = [.with {
+    $0.season = rows[11].season
+    $0.firstID = rows[0].id
+    $0.count = 12
+  }]
+  let start = "start:" + rows[0].id
+  #expect(EpisodeWindow.seasonStart(page, anchor: "recent") == start)
+  #expect(EpisodeWindow.seasonStart(page, anchor: rows[11].id) == start)
+  #expect(EpisodeWindow.seasonStart(page, anchor: start) == nil)
+  page.episodeSeasons[0].count = 120
+  #expect(EpisodeWindow.seasonStart(page, anchor: "recent") == nil)
+  page.episodeSeasons[0].count = 12
+  page.items = rows
+  #expect(EpisodeWindow.seasonStart(page, anchor: "recent") == nil)
+}
+
+@Test @MainActor func seasonChangeRequiresMatchingDetailAndPreservesFreshProgress() async throws {
+  let cache = DetailFields()
+  var index = Clip()
+  index.id = "second-season"
+  index.season = "2"
+  index.episode = "1"
+  index.revision = "10"
+  var detail = index
+  detail.fields = [.with { $0.key = "logo"; $0.value = "poster" }]
+  let first = try await cache.selection(index, server: "local") { detail }
+  #expect(first.detail("logo") == "poster")
+  index.progress.position = 497
+  let again = try await cache.selection(index, server: "local") { nil }
+  #expect(again.detail("logo") == "poster")
+  #expect(again.progress.position == 497)
+  index.revision = "11"
+  await #expect(throws: URLError.self) {
+    try await cache.selection(index, server: "local") { detail }
+  }
+  await #expect(throws: URLError.self) {
+    try await cache.selection(index, server: "local") { nil }
+  }
+}

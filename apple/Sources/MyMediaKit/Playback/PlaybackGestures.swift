@@ -109,10 +109,15 @@ struct PlaybackGestures: ViewModifier {
       } action: {
         size = $0
       }
-      .onTapGesture(count: 2) { point in
-        doubleTap(at: point.x, width: size.width)
-      }
-      .onTapGesture(perform: toggleVisibility)
+      .gesture(
+        SpatialTapGesture(count: 2).exclusively(before: SpatialTapGesture())
+          .onEnded { tap in
+            switch tap {
+            case .first(let point): doubleTap(at: point.location.x, width: size.width)
+            case .second: toggleVisibility()
+            }
+          }
+      )
       .simultaneousGesture(drag)
       .onChange(of: touching) { _, active in
         // Cancelled gestures skip onEnded. Discard the preview without seeking.
@@ -144,7 +149,13 @@ struct PlaybackGestures: ViewModifier {
   }
 
   func doubleTap(at position: CGFloat, width: CGFloat) {
-    guard !locked else { return }
+    guard !locked, width > 0 else { return }
+    interaction = Date()
+    if (width / 3...width * 2 / 3).contains(position) {
+      model.pause(!model.paused)
+      visible = model.paused
+      return
+    }
     visible = false
     model.seek(model.current + Double(position < width / 2 ? -(backward ?? seconds) : seconds))
   }

@@ -55,6 +55,8 @@ extension PlayerModel {
   }
   func resetTitle() {
     skipTask?.cancel()
+    undoExpiry?.cancel()
+    undoPosition = nil
     skips = SkipState()
 
     ended = false

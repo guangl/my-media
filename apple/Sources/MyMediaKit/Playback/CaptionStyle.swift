@@ -28,6 +28,10 @@ enum CaptionScript: String, CaseIterable {
 }
 
 enum CaptionAppearance {
+  static func phoneClearance(footer: CGFloat) -> CGFloat {
+    max(36, footer + 12)
+  }
+
   #if os(macOS)
     static let size = 24.0
   #else
@@ -331,7 +335,7 @@ extension PlayerScreen {
     {
       SubtitleOverlay(
         url: url, track: track - 1, time: player.subtitleTime, native: player.native,
-        delay: player.subtitleDelay, rate: player.captionRate
+        delay: player.subtitleDelay, rate: player.captionRate, duration: info.duration
       )
       .id(info.session + player.subtitle + "-\(player.captionGeneration)")
     }

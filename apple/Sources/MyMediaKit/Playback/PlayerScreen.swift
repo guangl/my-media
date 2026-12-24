@@ -32,6 +32,7 @@ struct PlayerScreen: View {
     get { session.resolve() }
     nonmutating set { session = PlaybackSession(client: client, model: newValue) }
   }
+  @State var transportTap = PhoneTransportTap()
   @State var phoneFooterHeight: CGFloat = 0
   @State var scrub = PlayerScrub()
   var dragging: Bool { scrub.dragging }
