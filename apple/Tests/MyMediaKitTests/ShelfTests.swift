@@ -354,3 +354,47 @@ import Testing
   await store.loadHome(force: true)
   #expect(calls == 2)
 }
+
+@Test @MainActor func bulkRemovalSurvivesConflictAndOfflineRestart() async throws {
+  let name = UUID().uuidString
+  let storage = try #require(UserDefaults(suiteName: name))
+  defer { storage.removePersistentDomain(forName: name) }
+  let client = PlaybackClient(address: "file:///playlist-test")
+  var base = Playlist.new(["a", "b", "c"])
+  base.title = "本地"
+  base.coverID = "a"
+  base.currentID = "b"
+  base.revision = 1
+  var remote = base
+  let store = ShelfStore(client: client, storage: storage) { call in
+    if call.action == "save" {
+      if call.playlist.revision == 1 { throw ConnectError(code: .aborted, message: nil) }
+      throw URLError(.networkConnectionLost)
+    }
+    return ShelfData.with { $0.playlists = [remote] }
+  }
+  await store.sync()
+  remote.title = "远端修改"
+  remote.revision = 2
+  var edited = base
+  var marked: Set<String> = ["a", "b"]
+  var clips = base.items.map { id in Clip.with { $0.id = id } }
+  edited.removeSelection(&marked, clips: &clips)
+  #expect(clips.map(\.id) == ["c"] && marked.isEmpty)
+  await store.change("save", list: edited)
+  #expect(store.syncFailed && !store.conflict && store.pending.count == 1)
+  let restarted = ShelfStore(client: client, storage: storage) { call in
+    if call.action == "save" {
+      #expect(call.playlist.revision == 2)
+      remote = call.playlist
+      remote.revision += 1
+    }
+    return ShelfData.with { $0.playlists = [remote] }
+  }
+  let restored = try #require(restarted.data.playlists.first)
+  #expect(restored.title == "远端修改" && restored.items == ["c"])
+  #expect(restored.currentID.isEmpty && restored.coverID.isEmpty)
+  await restarted.sync()
+  #expect(restarted.pending.isEmpty && remote.revision == 3)
+  #expect(remote.currentID.isEmpty && remote.coverID.isEmpty)
+}

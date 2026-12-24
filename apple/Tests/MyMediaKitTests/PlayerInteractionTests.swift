@@ -269,3 +269,84 @@
     }
   }
 #endif
+
+#if os(macOS)
+  @Test @MainActor func mountedDragsPreviewBeforeReleaseAndRespectLock() async throws {
+    let model = PlayerModel(client: PlaybackClient(address: ""), downloads: nil)
+    defer { model.close() }
+    model.info = SessionInfo.with { $0.duration = 120 }
+    model.current = 30
+    let bounds = CGRect(x: 0, y: 0, width: 600, height: 300)
+    let window = NSWindow(
+      contentRect: bounds, styleMask: .borderless, backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    defer { window.close() }
+    var volume = 0.5
+    var dimming = 0.5
+    func send(_ type: NSEvent.EventType, _ point: CGPoint) async throws {
+      let event = try #require(
+        NSEvent.mouseEvent(
+          with: type, location: point, modifierFlags: [],
+          timestamp: ProcessInfo.processInfo.systemUptime,
+          windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1,
+          pressure: 1))
+      window.sendEvent(event)
+      try await Task.sleep(for: .milliseconds(60))
+    }
+    for locked in [true, false] {
+      let gestures = PlaybackGestures(
+        model: model, locked: locked, seconds: 10,
+        volume: Binding(get: { volume }, set: { volume = $0 }),
+        dimming: Binding(get: { dimming }, set: { dimming = $0 }),
+        visible: .constant(true), interaction: .constant(.distantPast))
+      let host = NSHostingView(rootView: Color.black.contentShape(Rectangle()).modifier(gestures))
+      window.contentView = host
+      window.orderFront(nil)
+      host.layoutSubtreeIfNeeded()
+      try await Task.sleep(for: .milliseconds(120))
+      for (start, end) in [
+        (CGPoint(x: 50, y: 150), CGPoint(x: 200, y: 150)),
+        (CGPoint(x: 50, y: 150), CGPoint(x: 50, y: 225)),
+        (CGPoint(x: 550, y: 150), CGPoint(x: 550, y: 225)),
+      ] {
+        let before = model.current
+        try await send(.leftMouseDown, start)
+        try await send(.leftMouseDragged, end)
+        #expect(model.current == before)
+        try await send(.leftMouseUp, end)
+      }
+      #expect(model.current == (locked ? 30 : 60))
+      #expect(dimming == (locked ? 0.5 : 0.25))
+      #expect(volume == (locked ? 0.5 : 0.75))
+    }
+
+    try await checkRail(window, send: send)
+  }
+
+  @MainActor private func checkRail(
+    _ window: NSWindow, send: @MainActor (NSEvent.EventType, CGPoint) async throws -> Void
+  ) async throws {
+    var scrub = PlayerScrub()
+    var seeks: [Double] = []
+    let rail = PlayerRail(
+      value: 0, limit: 120, label: "进度", step: 10,
+      change: { scrub.move(to: $0) },
+      commit: {
+        if let position = scrub.edit(false, current: 0) { seeks.append(position) }
+      })
+    let host = NSHostingView(rootView: rail.frame(width: 600, height: 300))
+    window.contentView = host
+    host.layoutSubtreeIfNeeded()
+    try await Task.sleep(for: .milliseconds(120))
+    for (position, expected) in [(300.0, 60.0), (599, 120), (1, 0)] {
+      let before = seeks.count
+      let end = CGPoint(x: position, y: 150)
+      try await send(.leftMouseDown, CGPoint(x: 80, y: 150))
+      try await send(.leftMouseDragged, end)
+      #expect(scrub.dragging && seeks.count == before)
+      try await send(.leftMouseUp, end)
+      #expect(!scrub.dragging && seeks.count == before + 1)
+      #expect(seeks.last == expected)
+    }
+  }
+#endif

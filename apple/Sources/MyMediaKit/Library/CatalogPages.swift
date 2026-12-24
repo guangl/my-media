@@ -282,6 +282,22 @@ struct CatalogPages {
     batchCount += 1
   }
 
+  // Build a complete replacement before publishing a restored scroll position.
+  @MainActor func restoring(
+    first: Mymedia_V1_CatalogResponse, batches: Int,
+    fetch: (String) async throws -> Mymedia_V1_CatalogResponse
+  ) async throws -> Self {
+    var updated = self
+    updated.receive(first)
+    while updated.batchCount < batches && !updated.next.isEmpty {
+      let cursor = updated.next
+      let page = try await fetch(cursor)
+      try Task.checkCancellation()
+      updated.append(page, after: cursor)
+    }
+    return updated
+  }
+
   mutating func receive(_ page: Mymedia_V1_CatalogResponse) {
     batchCount = 1
     loadedCursors.removeAll()

@@ -162,16 +162,23 @@
     await #expect(throws: URLError.self) {
       try await SubtitleWindow.load(url: url, track: 99, start: 0)
     }
-    model.current = 2
+    model.pause(true)
+    model.seek(2)
+    model.subtitleDelay = 250
     let screen = PlayerScreen(client: client, clip: clip, episodes: [], mode: "auto", model: model)
     try await render(screen.screen)
     model.track("aid", value: "99")
     try await waitForSwitch(model)
     #expect(!model.trackError.isEmpty)
     #expect(model.info?.session == session.session && model.audio == "2")
+    #expect(model.paused && model.subtitle == "1" && model.subtitleTime == 1.75)
     model.track("aid", value: "1")
     try await waitForSwitch(model)
     #expect(model.audio == "1" && model.trackError.isEmpty)
+    #expect(model.paused && model.subtitle == "1" && model.subtitleTime == 1.75)
+    let restored = try client.mediaURL(#require(model.info))
+    let resumed = try await SubtitleWindow.load(url: restored, track: 0, start: 0)
+    #expect(resumed.text(at: model.subtitleTime) == "字幕测试")
     model.track("sid", value: "no")
     #expect(model.subtitle == "no")
   }

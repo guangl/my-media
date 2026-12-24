@@ -57,6 +57,13 @@ for name, condition in {
 }.items():
     assert jobs[name]["needs"] == "changes"
     assert jobs[name]["if"] == f"needs.changes.outputs.scope {condition}"
+phone_tests, = [step for step in jobs["iphone"]["steps"]
+                if "-scheme PhonePlaybackTests" in step.get("run", "")]
+assert "if" not in phone_tests and not phone_tests.get("continue-on-error")
+phone_script = phone_tests["run"]
+subprocess.run(["bash", "-n"], input=phone_script, text=True, check=True)
+assert '-destination "id=$device" test' in phone_script
+assert "build-for-testing" in phone_script and "variant=Mac Catalyst" in phone_script
 # Both consumers must use the current run's tested UI, including on release.
 assert [name for name, job in jobs.items() for step in job["steps"]
         if "bun run build" in step.get("run", "")] == ["web"]
@@ -93,6 +100,9 @@ assert "pg_isready -h 127.0.0.1" in ready["run"]
 assert "ci-deps.sh wait packages postgres pg-image redis-image browser" in ready["run"]
 assert all("if" not in step for step in (setup, browser, ready, integration))
 assert "bash tests/server-coverage.sh" in integration["run"]
+coverage_script = (workflow.parents[2] / "tests/server-coverage.sh").read_text()
+for command in ("bun run vitest run --config vitest.coverage.mjs", "python3 tests/web_scenarios.py"):
+    assert coverage_script.index(command) < coverage_script.index("python3 tests/check_coverage.py server-web")
 build, = [step["with"] for step in jobs["image"]["steps"]
           if step.get("uses", "").startswith("docker/build-push-action@")]
 assert build["build-contexts"] == "web-assets=./web/dist"

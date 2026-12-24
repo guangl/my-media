@@ -1,6 +1,6 @@
 import { fileOutcome } from "./fileOutcome";
 import { DeepChecks } from "./DeepChecks";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Button, Drawer, Group, Select, TextInput } from "@mantine/core";
 import type { CatalogItem, Library } from "../../gen/mymedia/v1/system_pb";
 
@@ -51,19 +51,38 @@ export function FileActions({
   done: () => void;
 }) {
   const [opened, open] = useState(false);
+  const inFlight = useRef(false);
   const [busy, lock] = useState(false);
   const [action, choose] = useState("copy");
   const [scope, limit] = useState("version");
   const [root, dest] = useState("0");
   const [history, list] = useState<Job[]>([]);
+  const [historyFailed, setHistoryFailed] = useState(false);
   const [plan, show] = useState<Preview>();
   const [phrase, type] = useState("");
   const [error, warn] = useState("");
   const [unconfirmed, track] = useState<string>();
   const [notice, tell] = useState("");
+  const submitted = history.find((job) => job.id === unconfirmed);
+  const missing = !!unconfirmed && !submitted;
+  const running = history.some((job) => job.status === "running");
+  const blocked = running || missing || historyFailed;
   const remove = plan?.action === "delete";
   const required = remove ? "确认永久删除" : "确认执行";
   const base = "/manage/files/" + lib.id;
+  const pendingKey = "mymedia:pending:" + base;
+  function forget(token: string) {
+    // Another drawer or tab may already be tracking a different submission.
+    if (localStorage.getItem(pendingKey) === token) localStorage.removeItem(pendingKey);
+  }
+  function acknowledge() {
+    try {
+      if (unconfirmed) forget(unconfirmed);
+      track(undefined);
+    } catch {
+      warn("无法更新浏览器中的操作记录，请检查存储权限。");
+    }
+  }
   async function request(path: string, body?: object) {
     const response = await fetch(
       base + path,
@@ -79,9 +98,29 @@ export function FileActions({
     return response.json();
   }
   async function run(path: string, body?: object) {
-    if (busy) return;
+    // A second activation can arrive before React disables the button.
+    const executing = path === "/execute";
+    if (inFlight.current) return;
+    if (executing) {
+      if (blocked || !plan) return;
+      try {
+        // Persist before sending. Reloading can interrupt fetch before its catch runs.
+        const pending = localStorage.getItem(pendingKey);
+        if (pending) {
+          track(pending);
+          show(undefined);
+          type("");
+          warn("请先刷新记录，核对上次操作结果。");
+          return;
+        }
+        localStorage.setItem(pendingKey, plan.token);
+      } catch {
+        warn("无法保存操作编号，未提交。请检查浏览器存储权限。");
+        return;
+      }
+    }
+    inFlight.current = true;
     lock(true);
-    if (body) track(undefined);
     warn("");
     tell("");
     type("");
@@ -89,13 +128,19 @@ export function FileActions({
     try {
       if (body) {
         const result = await request(path, body);
-        if (path === "/execute") {
+        if (executing && plan) {
+          try {
+            forget(plan.token);
+          } catch {
+            warn("已执行，但未能清除本地操作编号。请刷新记录。");
+          }
+          track(undefined);
           done();
           tell("已处理 " + result.completed + " 个文件，媒体库将重新扫描。");
         } else show(result);
       }
     } catch (e) {
-      if (path === "/execute" && plan) {
+      if (executing && plan) {
         // The server may continue after a lost response. Clear stale selections
         // and reconcile this token with history, even on later manual refreshes.
         track(plan.token);
@@ -108,11 +153,21 @@ export function FileActions({
       }
     }
     try {
-      list(await request(""));
+      const jobs: Job[] = await request("");
+      list(jobs);
+      const pending = localStorage.getItem(pendingKey);
+      if (pending) {
+        track(pending);
+        if (jobs.some((job) => job.id === pending && job.status !== "running")) forget(pending);
+      } else if (!jobs.some((job) => job.id === unconfirmed)) {
+        track(undefined);
+      }
+      setHistoryFailed(false);
     } catch {
-      list([]);
-      warn((prev) => prev + " 无法读取操作记录，请刷新。");
+      setHistoryFailed(true);
+      warn((prev) => prev + " 无法读取操作记录，请刷新。执行前需先读取记录。");
     } finally {
+      inFlight.current = false;
       lock(false);
     }
   }
@@ -153,6 +208,16 @@ export function FileActions({
             <p role="alert" className="warn">
               {fileOutcome(unconfirmed, history)}
             </p>
+          )}
+          {!busy && running && submitted?.status !== "running" && (
+            <p role="alert" className="warn">
+              另有文件操作正在执行，请稍后刷新记录。
+            </p>
+          )}
+          {!busy && missing && !historyFailed && !running && !plan && (
+            <Button variant="subtle" onClick={acknowledge}>
+              已核对磁盘，解除本次操作的重试限制
+            </Button>
           )}
           {notice && <p role="status">{notice}</p>}
           {plan ? (
@@ -199,7 +264,7 @@ export function FileActions({
                 </Button>
                 <Button
                   color={remove ? "red" : undefined}
-                  disabled={busy || phrase !== required}
+                  disabled={busy || blocked || phrase !== required}
                   onClick={() => void run("/execute", { token: plan.token, confirm: phrase })}
                 >
                   执行{labels[plan.action]}
@@ -280,7 +345,9 @@ export function FileActions({
                   <summary>
                     {labels[j.action]} · {states[j.status]} · 已处理 {j.count} 个
                   </summary>
-                  <small>{new Date(j.updated).toLocaleString()}</small>
+                  <small>
+                    {new Date(j.updated).toLocaleString()} · 操作编号 {j.id}
+                  </small>
                   <p>{j.message}</p>
                   {j.files.map((f) => (
                     <p key={f.path}>{paths(f)}</p>

@@ -5,6 +5,7 @@ import os
 import shutil
 import subprocess
 import sys
+import xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from time import monotonic
@@ -43,6 +44,20 @@ def suites(group, browser, optical):
         name for names in groups for name in names
         if (browser or name not in BROWSER_ONLY) and (optical or name != "optical")
     ]
+
+
+def require_swift_cases(report, required):
+    # SwiftPM can exit successfully if AppKit ends the process mid-suite.
+    # Only a completed, non-skipped Swift Testing case counts.
+    passed = set()
+    for path in (report, report.with_name(report.stem + "-swift-testing.xml")):
+        if path.exists():
+            for case in ET.parse(path).iter("testcase"):
+                if all(case.find(tag) is None for tag in ("skipped", "failure", "error")):
+                    passed.add(case.attrib["name"].split("(")[0])
+    missing = sorted(set(required) - passed)
+    if missing:
+        raise RuntimeError("Playback tests did not pass: " + ", ".join(missing))
 
 
 def run_swift_tests(batch, command, **kwargs):

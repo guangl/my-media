@@ -7,6 +7,9 @@ use scraper::Html;
 use serde_json::Value;
 use serde_json::json;
 
+#[cfg(test)]
+mod tests;
+
 const NAME: &str = "TVmaze";
 
 fn url(path: &str) -> Url {

@@ -5,7 +5,7 @@ use crate::{
 };
 use regex::Regex;
 use rustix::fs::{
-    AtFlags, Mode, OFlags, RenameFlags, linkat, mkdirat, openat, renameat_with, unlinkat,
+    AtFlags, Mode, OFlags, RenameFlags, linkat, mkdirat, openat, renameat_with, statat, unlinkat,
 };
 use rustix::io::Errno;
 use std::{
@@ -810,6 +810,25 @@ fn staged<T>(dir: &fs::File, stage: &str, work: impl FnOnce(&fs::File) -> Result
     unlinkat(dir, stage, AtFlags::REMOVEDIR)
         .map_err(|_| invalid(&format!("请人工核对隐藏目录 {stage} 中的文件")))?;
     result
+}
+
+// Re-open the parent from the configured path after journal writes. A
+// successful unlink says nothing about a new entry published under that name.
+pub(super) fn verify_deleted(plan: &Plan) -> Result<()> {
+    for file in &plan.files {
+        let parent = directory(file.path.parent().ok_or_else(changed)?)?;
+        let name = file.path.file_name().ok_or_else(changed)?;
+        match statat(&parent, name, AtFlags::SYMLINK_NOFOLLOW) {
+            Err(Errno::NOENT) => {}
+            Err(_) => return Err(invalid("无法核实原路径是否已删除，请检查目录权限")),
+            Ok(_) => {
+                return Err(invalid(
+                    "原路径仍有文件，可能已被重新写入。请核对磁盘，勿直接重试",
+                ));
+            }
+        }
+    }
+    Ok(())
 }
 
 pub(super) fn apply(

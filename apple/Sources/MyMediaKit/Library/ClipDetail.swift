@@ -274,7 +274,7 @@ extension ClipDetail {
           SourceDeletion(
             client: client, clip: target, episodes: episodes, finished: { sourceDeleted = true },
             model: deletion
-          ).panel
+          )
         }
       }
     )

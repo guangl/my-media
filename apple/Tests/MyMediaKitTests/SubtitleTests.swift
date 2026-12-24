@@ -1,3 +1,4 @@
+import AVFoundation
 import Foundation
 import Testing
 
@@ -226,4 +227,128 @@ func livePlaybackOnlineSidecar() async throws {
   #expect(style.point(at: 7, duration: 8).x == 235)
   #expect(style.point(at: 1, duration: 8).x == 85)
   #expect(window.text(at: 9).isEmpty)
+}
+
+@Test func positionedCuesKeepMillisecondBoundariesAfterBackwardSeeks() throws {
+  let data = Data(
+    """
+    WEBVTT
+
+    00:00.000 --> 00:01.960 align:start position:20%
+    第一行
+    第二行
+
+    00:01.960 --> 00:03.710
+    下一句
+    """.utf8)
+  let window = try SubtitleWindow.decode(data, mime: "text/vtt", start: 600)
+  for time in [600.0, 601.959, 600.5] {
+    #expect(window.text(at: time) == "第一行\n第二行")
+  }
+  #expect(window.text(at: 601.960) == "下一句")
+  #expect(window.text(at: 603.710).isEmpty)
+  #expect(window.text(at: 599.999).isEmpty)
+}
+
+@Test func invalidWebVTTClockCannotTurnIntoAnEarlierCue() {
+  for clock in [
+    "bad:00:01.000", "00::01.000", "00:60.000", "00:00:60.000", "-1:01.000",
+    "00:1e0", "00:+1.000", "00:1.000", "00:01.0", "00:01,000", "00:0x1p0",
+  ] {
+    let cues = SubtitleWindow.parse("WEBVTT\n\n\(clock) --> 02:00.000\ninvalid")
+    #expect(cues.isEmpty)
+  }
+}
+
+@Test(.enabled(if: ProcessInfo.processInfo.environment["MYMEDIA_TIMELINE_ITEM"] != nil))
+@MainActor func livePlaybackSubtitleHandoffsFollowNativeSeeks() async throws {
+  let env = ProcessInfo.processInfo.environment
+  let client = PlaybackClient(address: try #require(env["MYMEDIA_PLAYBACK_URL"]))
+  let model = PlayerModel(client: client, downloads: nil)
+  defer { model.close() }
+  var clip = Clip()
+  clip.id = try #require(env["MYMEDIA_TIMELINE_ITEM"])
+  await model.open(clip, mode: "remux", preload: true, fromStart: true)
+  let info = try #require(model.info)
+  let url = try client.mediaURL(info)
+  model.track("sid", value: "1")
+  let first = try await SubtitleWindow.load(url: url, track: 0, start: 0)
+  let next = try await SubtitleWindow.load(url: url, track: 0, start: 12)
+  for time in [12.0, 15.749, 15.75, 15.999] {
+    #expect(first.text(at: time) == next.text(at: time))
+  }
+  #expect(first.text(at: 16).isEmpty)
+  #expect(next.text(at: 16) == "跨段\n第二行")
+  let samples = [
+    (15.875, "跨段\n第二行\n重叠"), (36.5, "末句"), (24.125, "短句"),
+    (20.0, ""), (11.75, "跨段\n第二行"), (38.5, ""),
+  ]
+  for (target, text) in samples {
+    model.seek(5)
+    model.seek(target)
+    let deadline = ContinuousClock.now + .seconds(10)
+    while model.pendingSeek.destination != nil && ContinuousClock.now < deadline {
+      try await Task.sleep(for: .milliseconds(50))
+      model.tick()
+    }
+    try #require(model.pendingSeek.destination == nil, "Seek to \(target): \(model.error)")
+    #expect(abs(model.native.currentTime().seconds - target) < 0.1)
+    #expect(model.paused && model.subtitle == "1")
+    let window = try await SubtitleWindow.load(url: url, track: 0, start: Int(target) / 12 * 12)
+    #expect(window.text(at: model.subtitleTime) == text)
+  }
+}
+
+@Test func srtNormalizesOnlyTimestampsAndKeepsDialogueNumbers() throws {
+  let source =
+    "1\r\n00:00:01,125  -->\t00:00:02,500\r\n"
+    + "价格 12,345 元\r\n编号 12,345,678\r\n"
+    + " \t\r\n2\r\n00:00:03,000 --> 00:00:04,000\r\n下一句\r\n"
+  let window = try OfflinePlayback.decode(Data(source.utf8), name: "movie.SRT")
+  #expect(window.cues.count == 2)
+  #expect(window.text(at: 1.124).isEmpty)
+  #expect(window.text(at: 1.125) == "价格 12,345 元\n编号 12,345,678")
+  #expect(window.text(at: 2.5).isEmpty)
+  #expect(window.text(at: 3) == "下一句")
+}
+
+@Test func webVTTSplitsWhitespaceLinesAndAcceptsPaddedArrows() throws {
+  for newline in ["\n", "\r\n", "\r"] {
+    let text = [
+      "WEBVTT", "", "cue-1", "00:01.000 --> 00:02.000", "上", "下", " \t ",
+      "cue-2", "  00:03.000\t-->\t00:04.000 align:start", "下一句", "",
+    ].joined(separator: newline)
+    let window = try SubtitleWindow.decode(Data(text.utf8), mime: "text/vtt", start: 12)
+    #expect(window.cues.count == 2)
+    #expect(window.text(at: 13) == "上\n下")
+    #expect(window.text(at: 14).isEmpty)
+    #expect(window.text(at: 15) == "下一句")
+  }
+}
+
+@Test func subtitleMarkupPreservesComparisonsAndSkipsVTTNotes() throws {
+  let source = """
+    WEBVTT
+
+    NOTE hidden
+    00:01.000 --> 00:04.000
+    不显示
+
+    NOTE
+    00:01.000 --> 00:04.000
+    不显示
+
+    NOTEBOOK
+    00:01.000 --> 00:04.000
+    <v 甲><c.red>若 2 < 3 且 5 > 4</c></v>
+    <00:02.000>A&nbsp;B &amp; &lt;i&gt;
+    """
+  let window = try SubtitleWindow.decode(Data(source.utf8), mime: "text/vtt", start: 0)
+  #expect(window.cues.count == 1)
+  #expect(window.text(at: 2) == "若 2 < 3 且 5 > 4\nA\u{a0}B & <i>")
+  let srt =
+    "\u{feff}00:00:01,000 --> 00:00:04,000\n"
+    + "<font color=\"red\">2<3 和 5>4</font>，x<i + 2 且 y>0\n<原文>"
+  let imported = try OfflinePlayback.decode(Data(srt.utf8), name: "math.srt")
+  #expect(imported.text(at: 2) == "2<3 和 5>4，x<i + 2 且 y>0\n<原文>")
 }

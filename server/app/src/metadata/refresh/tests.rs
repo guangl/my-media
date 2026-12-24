@@ -1,6 +1,6 @@
-use super::mapping::{clear_previous_episode, enrich, parse, sidecar};
+use super::mapping::{clear_previous_episode, enrich, lookup, parse, sidecar};
 use super::{
-    combine, episode_interval, library_enabled, merge, refresh_days, thumbnail::original_url,
+    Job, combine, episode_interval, library_enabled, merge, refresh_days, thumbnail::original_url,
     tmdb_hint, translation_inputs,
 };
 use chrono::NaiveDate;
@@ -319,4 +319,55 @@ fn localizes_descriptions_and_lists_for_the_library_locale() {
         "en-US",
     );
     assert_eq!(cached["title"], "The Blue Planet");
+}
+
+#[test]
+fn reviewed_episode_rejects_changed_targets_and_preserves_manual_choices() {
+    let target = json!({"type":"tv","id":10,"season":0,"episode":1});
+    let identity = json!({"targets":[target],"verified":target,"air":"2020-02-03",
+                          "bangumi":42,"bangumi_episode":555});
+    let mut job: Job = serde_json::from_value(json!({
+        "id":"item","claim":"claim","library_id":"anime","queued_ms":0,"revision":1,
+        "path":"/media/Show/S02E13.mp4","root":"/media","fingerprint":"test",
+        "kind":"anime","language":"zh-CN","series":"Show","year":"2020",
+        "season":"2","episode":"13","fields":{"_tmdbHint":"10"},"locked":[],
+        "provider":"tmdb","automatic":true,"external_id":"10","force_refresh":false,
+        "days":1,"thumbnail":"","identification":identity
+    }))
+    .unwrap();
+    assert_eq!(
+        lookup(&job).unwrap().unwrap().identity(),
+        json!({"bid":555,"air":"2020-02-03","target":target})
+    );
+    for (field, value) in [
+        ("targets", json!([])),
+        ("targets", json!([target, target])),
+        ("targets", json!([{"type":"movie","id":10}])),
+        (
+            "verified",
+            json!({"type":"tv","id":10,"season":1,"episode":1}),
+        ),
+        ("air", json!("2020-02-31")),
+        ("bangumi_episode", json!(null)),
+    ] {
+        let mut changed = identity.clone();
+        changed[field] = value;
+        job.identification = Some(changed);
+        assert!(lookup(&job).is_err(), "{field}");
+    }
+    job.identification = Some(identity);
+    job.fields["bangumiId"] = json!("41");
+    job.provider = "bangumi".into();
+    job.external_id = "41".into();
+    assert!(lookup(&job).unwrap().is_some());
+    job.locked.push("bangumiId".into());
+    assert!(lookup(&job).unwrap().is_none());
+    job.locked.clear();
+    job.automatic = false;
+    assert!(lookup(&job).unwrap().is_none());
+    job.external_id = "42".into();
+    job.fields["bangumiId"] = json!("42");
+    assert!(lookup(&job).unwrap().is_some());
+    job.fields["groupId"] = json!("custom");
+    assert!(lookup(&job).unwrap().is_none());
 }

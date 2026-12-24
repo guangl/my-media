@@ -110,17 +110,15 @@ final class OfflinePlayback {
   }
 
   nonisolated static func decode(_ data: Data, name: String) throws -> SubtitleWindow {
-    guard var text = String(data: data, encoding: .utf8) else {
+    guard let text = String(data: data, encoding: .utf8) else {
       throw URLError(.cannotDecodeContentData)
     }
     let ext = URL(fileURLWithPath: name).pathExtension.lowercased()
-    if ext == "srt" {
-      text = text.replacingOccurrences(
-        of: "(\\d{2}),(\\d{3})", with: "$1.$2", options: .regularExpression)
-    } else if ["ssa", "ass"].contains(ext) {
+    if ["ssa", "ass"].contains(ext) {
       return ScriptStyle.parse(text)
     }
-    return SubtitleWindow(start: 0, cues: SubtitleWindow.parse(text), frames: [])
+    let cues = SubtitleWindow.parse(text, format: ext == "srt" ? .srt : .webVTT)
+    return SubtitleWindow(start: 0, cues: cues, frames: [])
   }
 }
 

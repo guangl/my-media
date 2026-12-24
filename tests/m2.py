@@ -581,6 +581,8 @@ with (
                 page.locator("[data-item-id] .itemName").first.click()
                 page.get_by_role("tab", name="资料").click()
                 page.set_viewport_size({"width": 375, "height": 840})
+                # Let the open dialog finish resizing before measuring the narrow layout.
+                page.wait_for_function("innerWidth === 375 && document.documentElement.scrollWidth <= innerWidth")
                 assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
                 page.get_by_label("显示名称", exact=True).fill("更改草稿")
                 page.get_by_role("dialog").get_by_role("button", name="关闭").click()
@@ -1033,9 +1035,25 @@ with (
             db.execute("PREPARE chapters(integer,integer,integer,text,text) AS "+sql)
             check = f"EXECUTE chapters(4500,2,3,'zh-CN','{automatic}')"
             assert json.loads(db.execute(check).fetchone()[0]) == [44,441]
-            entries[0]["air"]="2026-02-01"
-            db.execute("UPDATE mymedia.guide SET entries=%s WHERE external_id='4500'",(json.dumps(entries),))
-            assert db.execute(check).fetchone() is None
+            def chapter(rows):
+                db.execute("UPDATE mymedia.guide SET entries=%s WHERE external_id='4500'", (json.dumps(rows),))
+                return db.execute(check).fetchall()
+
+            # Reordered results and a one-day regional release offset are valid.
+            shifted = [dict(entries[0], air="2026-04-04"), *entries[1:]]
+            assert json.loads(chapter(shifted[::-1])[0][0]) == [44, 441]
+            for invalid in (
+                entries[:-1], entries[1:], entries + [entries[2]],
+                [dict(entries[0], air="2026-04-01"), *entries[1:]],
+                [dict(entries[0], air=None), *entries[1:]],
+                [dict(entries[0], season=0), *entries[1:]],
+                [dict(row, air="2026-04-04") for row in entries],
+            ):
+                assert chapter(invalid) == [], invalid
+            # A confirmed local chapter takes precedence over an inferred sequel.
+            db.execute("""UPDATE mymedia.catalog SET season='2',episode='1'
+                          WHERE library_id=%s AND external_id='4500'""", (automatic,))
+            assert chapter(entries) == []
         login_start = len(logins)
         mapped_start = len(calls)
         tagged = auto_dir / "Mapped [tmdbid=10]"

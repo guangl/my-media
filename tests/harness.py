@@ -77,6 +77,7 @@ def server(root, number, *, port=0, release=False, **overrides):
         else:
             raise RuntimeError("server never started")
         call.base = f"http://{bind}"
+        call.pid = p.pid
         call.kill = p.kill
         yield call
     finally:
@@ -125,10 +126,14 @@ def collect_coverage(page, name):
         window.addEventListener("pagehide", () => {
             // A full statement map per navigation can exhaust Chrome's storage quota.
             const merged = JSON.parse(sessionStorage.getItem("coverage") || "{}");
-            for (const [file, {statementMap, s}] of Object.entries(window.__coverage__)) {
-                const counters = (merged[file] ??= {statementMap, s: {}}).s;
+            for (const [file, {statementMap, s, b}] of Object.entries(window.__coverage__)) {
+                const counters = merged[file] ??= {statementMap, s: {}, b: {}};
                 for (const [key, hits] of Object.entries(s)) {
-                    counters[key] = (counters[key] || 0) + hits;
+                    counters.s[key] = (counters.s[key] || 0) + hits;
+                }
+                for (const [key, arms] of Object.entries(b)) {
+                    const counts = counters.b[key] ??= [];
+                    arms.forEach((hits, i) => counts[i] = (counts[i] || 0) + hits);
                 }
             }
             sessionStorage.setItem("coverage", JSON.stringify(merged));

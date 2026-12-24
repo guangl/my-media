@@ -269,3 +269,46 @@ import Testing
       "电影", "Movie", "2024", "中国", "动画", "TMDB 8.6", "Ended", "未看", "", "HD",
     ])
 }
+
+@Test @MainActor
+func restoredWallRetriesTheWholeChainAndKeepsLibraryOffsetsSeparate() async throws {
+  let locations = CatalogLocations()
+  let query = CatalogQuery(library: "one", search: "", filter: "")
+  locations.save(query, y: 720, batches: 3)
+  locations.save(query, y: .nan, batches: 8)
+  let saved = try #require(locations.read(query))
+  #expect(saved.offset == 720 && saved.batches == 3)
+  #expect(locations.read(CatalogQuery(library: "two", search: "", filter: "")) == nil)
+  func page(_ id: String, _ next: String) -> Mymedia_V1_CatalogResponse {
+    .with {
+      $0.items = [Clip.with { $0.id = id }]
+      $0.next = next
+    }
+  }
+  var pages = CatalogPages()
+  pages.receive(page("cached", "old"))
+  do {
+    pages = try await pages.restoring(first: page("one", "a"), batches: saved.batches) { cursor in
+      if cursor == "b" { throw URLError(.networkConnectionLost) }
+      return page("two", "b")
+    }
+    Issue.record("Published a partial wall")
+  } catch let error as URLError {
+    #expect(error.code == .networkConnectionLost)
+  }
+  #expect(pages.items.map(\.id) == ["cached"] && pages.next == "old")
+  var cursors: [String] = []
+  pages = try await pages.restoring(first: page("one", "a"), batches: saved.batches) { cursor in
+    cursors.append(cursor)
+    return cursor == "a" ? page("two", "b") : page("three", "a")
+  }
+  #expect(cursors == ["a", "b"] && pages.next.isEmpty)
+  #expect(pages.items.map(\.id) == ["one", "two", "three"])
+  let shorter = try await pages.restoring(first: page("one", ""), batches: saved.batches) { _ in
+    Issue.record("Fetched beyond the end of a shorter library")
+    return page("unexpected", "")
+  }
+  #expect(shorter.batchCount == 1 && shorter.items.count == 1)
+  locations.save(query, y: 0, batches: 1)
+  #expect(locations.read(query) == nil)
+}

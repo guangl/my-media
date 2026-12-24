@@ -355,3 +355,6 @@ impl Results {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

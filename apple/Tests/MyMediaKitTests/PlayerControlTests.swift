@@ -96,4 +96,20 @@ import Testing
       #expect(centered.minX == track.minX && centered.size == track.size)
     }
   }
+
+  @Test func barPlacementRetainsRelativePositionAndClampsToWindow() {
+    let bar = CGSize(width: 640, height: 84)
+    let bounds = ControlBarPlacement(canvas: CGSize(width: 960, height: 484), bar: bar)
+    let bottom = CGPoint(x: 0.5, y: 1)
+    #expect(bounds.position(anchor: bottom, translation: .zero) == CGPoint(x: 160, y: 400))
+    let middle = bounds.anchor(after: CGSize(width: 80, height: -200), from: bottom)
+    #expect(middle == CGPoint(x: 0.75, y: 0.5))
+    let smaller = ControlBarPlacement(canvas: CGSize(width: 640, height: 284), bar: bar)
+    #expect(smaller.position(anchor: middle, translation: .zero) == CGPoint(x: 0, y: 100))
+    #expect(
+      smaller.anchor(after: CGSize(width: 90, height: -500), from: middle) == CGPoint(x: 0.75, y: 0)
+    )
+    #expect(
+      bounds.anchor(after: CGSize(width: -800, height: 900), from: middle) == CGPoint(x: 0, y: 1))
+  }
 #endif

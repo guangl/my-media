@@ -1,4 +1,4 @@
-"""Count distinct executable source lines and enforce line coverage on each platform."""
+"""Enforce per-platform and playback line coverage and Web branch coverage."""
 
 import json
 import os
@@ -48,18 +48,57 @@ def web():
         and not path.name.endswith((".test.ts", ".test.tsx", ".gen.ts", ".d.ts"))
     }
     lines = defaultdict(dict)
+    branches = {}
+    layouts = {}
     for suite in (
-        "browser", "overview-browser", "captions", "subtitles", "segments",
+        "units", "scenarios", "browser", "overview-browser", "captions", "subtitles", "segments",
         "versions", "movie-sets", "m2", "harvest", "duplicates", "local_media",
         "catalog-works", "catalog-10000", "catalog-100000",
     ):
-        for run in json.loads((REPORTS / f"{suite}.json").read_text()):
+        if suite == "units":
+            runs = [json.loads(line) for line in (REPORTS / "units.jsonl").read_text().splitlines()]
+        else:
+            runs = json.loads((REPORTS / f"{suite}.json").read_text())
+        if not any(runs):
+            raise ValueError(f"Empty coverage report for {suite}")
+        for run in runs:
             for name, data in run.items():
-                entries = lines[ROOT / "web" / name]
+                path = ROOT / "web" / name
+                if path not in sources:
+                    continue
+                if "b" not in data:
+                    raise ValueError(f"Missing branch counts in {suite} for {name}. Rerun browser coverage.")
+                # Istanbul IDs are local to a transform. Never combine different
+                # revisions of the same file when a suite has not been rerun.
+                layout = (data["statementMap"], {key: len(arms) for key, arms in data["b"].items()})
+                if layouts.setdefault(path, layout) != layout:
+                    raise ValueError(f"Inconsistent instrumentation in {suite} for {name}. Rebuild all reports.")
+                entries = lines[path]
+                for key, arms in data["b"].items():
+                    for index, hits in enumerate(arms):
+                        arm = (path, key, index)
+                        branches[arm] = branches.get(arm, False) or hits > 0
                 for key, loc in data["statementMap"].items():
                     number = loc["start"]["line"]
                     entries[number] = entries.get(number, False) or data["s"][key] > 0
+    require_coverage("Web branches", sum(branches.values()), len(branches))
     return summarize("web", sources, lines)
+
+
+def report_ratio(label, hits, total):
+    message = f"{label}: {hits}/{total} ({hits / total:.2%})"
+    print(message)
+    if "GITHUB_STEP_SUMMARY" in os.environ:
+        with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+            print(f"- {message}", file=summary)
+
+
+def require_coverage(label, hits, size):
+    if not size:
+        raise ValueError(f"No coverage data for {label}")
+    report_ratio(label, hits, size)
+    if 10 * hits < 9 * size:
+        raise SystemExit(f"{label} below 90%: {hits}/{size}")
 
 
 def summarize(name, sources, lines):
@@ -76,6 +115,14 @@ def summarize(name, sources, lines):
         )
     if not total:
         raise ValueError(f"No sources for {name}")
+    module = {"server": "server/app/src/playback", "apple": "apple/Sources/MyMediaKit/Playback"}.get(name)
+    if module:
+        playback = [lines[path] for path in sources if path.is_relative_to(ROOT / module)]
+        if not playback:
+            raise ValueError(f"No playback coverage for {name}")
+        hits = sum(sum(row.values()) for row in playback)
+        size = sum(map(len, playback))
+        require_coverage(f"{name} playback lines", hits, size)
     print(f"{name}: {covered}/{total} ({covered / total:.2%})")
     if "GITHUB_OUTPUT" in os.environ:
         with open(os.environ["GITHUB_OUTPUT"], "a") as output:
@@ -84,17 +131,22 @@ def summarize(name, sources, lines):
 
 
 def check(server, web, apple):
-    if not all((server, web, apple)):
+    check_counts(server=server, web=web, apple=apple)
+
+
+def check_counts(**reports):
+    if not reports or not all(reports.values()):
         raise SystemExit("Missing coverage result for server, web or apple")
-    counts = [tuple(map(int, value.split("/"))) for value in (server, web, apple)]
+    counts = [tuple(map(int, value.split("/"))) for value in reports.values()]
     if not all(0 <= hit <= size and size > 0 for hit, size in counts):
         raise ValueError("Invalid coverage totals")
     covered = sum(hit for hit, _ in counts)
     total = sum(size for _, size in counts)
-    print(f"Project: {covered}/{total} ({covered / total:.2%})")
+    if len(reports) == 3:
+        print(f"Project: {covered}/{total} ({covered / total:.2%})")
     failures = [
         f"{name} ({hit}/{size}, missing {(9 * size + 9) // 10 - hit} lines)"
-        for name, (hit, size) in zip(("server", "web", "apple"), counts, strict=True)
+        for name, (hit, size) in zip(reports, counts, strict=True)
         if 10 * hit < 9 * size
     ]
     if failures:
@@ -126,10 +178,9 @@ def apple():
 
 if __name__ == "__main__":
     if sys.argv[1:] == ["server-web"]:
-        server()
-        web()
+        check_counts(server=server(), web=web())
     elif sys.argv[1:] == ["apple"]:
-        apple()
+        check_counts(apple=apple())
     elif sys.argv[1:]:
         check(*sys.argv[1:])
     else:

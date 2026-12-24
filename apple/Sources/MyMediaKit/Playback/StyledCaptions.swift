@@ -123,7 +123,9 @@ struct ScriptStyle: Sendable {
         var style = styles[String(parts[3])] ?? ScriptStyle()
         style.canvas = canvas
         let body = style.dialogue(parts[9])
-        if let cue = SubtitleWindow.parse("\(parts[1]) --> \(parts[2])\n\(body)").first,
+        if let cue = SubtitleWindow.parse(
+          "\(parts[1]) --> \(parts[2])\n\(body)", format: .ass
+        ).first,
           !cue.text.isEmpty
         {
           cues.append(.init(range: cue.range, text: cue.text, style: style))

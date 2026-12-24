@@ -20,6 +20,7 @@ struct PlayerScrub {
   }
 
   mutating func edit(_ active: Bool, current: Double) -> Double? {
+    guard active || dragging else { return nil }
     if active && !dragging { target = current }
     dragging = active
     if active { return nil }

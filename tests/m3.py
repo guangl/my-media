@@ -12,7 +12,7 @@ from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 import psycopg
-from coverage_suites import run_swift_tests
+from coverage_suites import require_swift_cases, run_swift_tests
 from dynamic_hdr import check_dynamic_hdr
 from harness import choose, collect_coverage, server, url, wait_for, wait_for_idle_library
 
@@ -261,6 +261,52 @@ with (
             assert len(rows) == (0 if index == 0 else 1)
             if rows:
                 assert "32 字节" in rows[0][0] and str(video) not in rows[0][0]
+        # Keep one stream alive while other clients repeatedly seek, disconnect
+        # and close during a scan. Sample the server process, not the test runner.
+        rounds = max(3, int(os.getenv("MYMEDIA_PLAYBACK_ROUNDS", "3")))
+        payload = video.read_bytes()
+        anchor = start(video)
+        active_url = api.base + "/manage/playback"
+
+        def active_ids():
+            with urlopen(active_url, timeout=5) as response:
+                return {row["id"] for row in json.load(response)}
+
+        def cycle(index):
+            stream = open_session(index + 1)
+            address = api.base + stream["url"]
+            offset = (index * 4093) % (len(payload) - 1024)
+            try:
+                with urlopen(address, timeout=5) as response:
+                    assert response.read(16) == payload[:16]
+                assert fetch(address, f"{offset}-{offset+1023}", 206) == payload[offset:offset+1024]
+            finally:
+                state("close", session=stream["session"])
+            fetch(address, "0-31", 404)
+            return stream["session"]
+
+        baseline = active_ids()
+        assert anchor["session"] in baseline
+        samples = []
+        with ThreadPoolExecutor(4) as pool:
+            for batch in range(rounds):
+                futures = [pool.submit(cycle, batch*4+i) for i in range(4)]
+                if batch == 0:
+                    scan = api("ManageTask", dict(action="scan", id=lib))["id"]
+                assert fetch(api.base + anchor["url"], "-256", 206) == payload[-256:]
+                assert len({future.result() for future in futures}) == 4
+                assert active_ids() == baseline
+                if batch == 0:
+                    wait_for(api, "completed", scan)
+                if batch % 10 == 0 or batch == rounds-1:
+                    samples.append(int(subprocess.check_output(["ps", "-o", "rss=", "-p", str(api.pid)])))
+        state("close", session=anchor["session"])
+        assert anchor["session"] not in active_ids()
+        print("Playback churn:", rounds*4, "sessions; server RSS (KiB)", samples, flush=True)
+        if rounds >= 50:
+            # Allow allocator warmup and fluctuations, reject sustained large growth.
+            assert min(samples[-3:]) <= max(samples[:3]) + 64*1024, samples
+
         # A sidecar is scoped to its video and session. Do not follow links or
         # expose a different file if the NAS replaces it mid-playback.
         extra = video.with_suffix(".yue.flac")
@@ -729,6 +775,44 @@ with (
                 time.sleep(0.1)
             else:
                 raise AssertionError("remaining subprocesses")
+        # A 12-second fixture cannot exercise the 12-second handoff, the
+        # 16-second clipping boundary or a seek beyond the FFmpeg lookback.
+        timeline = root / "media" / "timeline" / "Timeline.mkv"
+        timeline.parent.mkdir()
+        dialogue = root / "timeline.srt"
+        dialogue.write_text(
+            "1\n00:00:11,500 --> 00:00:16,500\n跨段\n第二行\n\n"
+            "2\n00:00:15,750 --> 00:00:16,000\n重叠\n\n"
+            "3\n00:00:23,750 --> 00:00:24,250\n短句\n\n"
+            "4\n00:00:35,125 --> 00:00:37,875\n末句\n"
+        )
+        media([
+            "-f", "lavfi", "-i", "color=s=160x90:r=24:d=48",
+            "-f", "lavfi", "-i", "anullsrc=d=48", "-i", str(dialogue),
+            "-c:v", "libx264", "-g", "48", "-c:a", "aac", "-c:s", "copy",
+            "-avoid_negative_ts", "disabled", str(timeline),
+        ])
+        timeline_lib = api("CreateLibrary", dict(
+            kind="movie", roots=[str(timeline.parent)], language="zh-CN", name="字幕时序"
+        ))["id"]
+        wait_for(api, "completed", api("ManageTask", dict(action="scan", id=timeline_lib))["id"])
+        timeline_id = api("Catalog", {"libraryId": timeline_lib})["items"][0]["id"]
+        playback = api("Playback", dict(player="apple", itemId=timeline_id, mode="remux"))
+        base = (api.base + playback["url"]).rsplit("/", 1)[0]
+        expected = {
+            0: ["11.500 --> 00:16.000\n跨段\n第二行", "15.750 --> 00:16.000\n重叠"],
+            12: ["00.000 --> 00:04.500\n跨段\n第二行", "03.750 --> 00:04.000\n重叠",
+                 "11.750 --> 00:12.250\n短句"],
+            24: ["00.000 --> 00:00.250\n短句", "11.125 --> 00:13.875\n末句"],
+            36: ["00.000 --> 00:01.875\n末句"],
+            47: [],
+        }
+        for offset in (0, 12, 24, 36, 47, 12, 36, 0):
+            actual = fetch(f"{base}/sub-0-{offset}").decode()
+            assert actual == "WEBVTT\n\n" + "".join(
+                f"00:{cue}\n\n" for cue in expected[offset]
+            ), (offset, actual)
+        state("close", session=playback["session"])
         if os.getenv("MYMEDIA_SWIFT_PROBE"):
             # Keep the active playback fixture protected. Exercise source deletion only
             # on a generated, otherwise unused copy in a separate temporary library.
@@ -785,8 +869,9 @@ with (
                     "AVKit",
                 ]
                 if coverage
-                else ["--no-parallel", "--filter", "liveStatus|liveTasks|livePlayback|downloadResumeAndOfflinePlayback|downloadedMatroskaDecodesWithoutServer"]
+                else ["--no-parallel", "--filter", "liveStatus|liveTasks|livePlayback|switchAudioAndLoadNativeSubtitles|downloadResumeAndOfflinePlayback|downloadedMatroskaDecodesWithoutServer"]
             )
+            report = root / "playback.xml"
             run_swift_tests(
                 "live",
                 [
@@ -794,6 +879,7 @@ with (
                     "swift",
                     "test",
                     "--disable-automatic-resolution",
+                    "--xunit-output", str(report),
                     *options,
                 ],
                 cwd=Path(__file__).resolve().parents[1] / "apple",
@@ -812,11 +898,35 @@ with (
                     MYMEDIA_SERIES_IDS=",".join(ids.values()),
                     MYMEDIA_ITEM=ids[video],
                     MYMEDIA_BUFFER_ITEM=buffer_item,
+                    MYMEDIA_TIMELINE_ITEM=timeline_id,
+                    MYMEDIA_KEYBOARD_VIDEO=str(long_video),
                     MYMEDIA_ALT=ids[alt],
                     MYMEDIA_CUT=ids[cut],
                 ),
                 check=True,
             )
+            required = [
+                "livePlayback", "livePlaybackSubtitleHandoffsFollowNativeSeeks",
+                "switchAudioAndLoadNativeSubtitles", "livePlaybackWindowArrowTapHoldAndRelease",
+            ]
+            if coverage:
+                required.extend([
+                    "livePlaybackDeletionPreview",
+                    "mountedPhoneCanvasFillsWindowWithoutReplacingPlayer",
+                    "phoneCanvasRotatesPictureClockwiseOnlyInPortrait",
+                    "mountedDragsPreviewBeforeReleaseAndRespectLock",
+                    "timelineCommitsOnlyOncePerGesture",
+                    "bulkRemovalSurvivesConflictAndOfflineRestart",
+                    "restoredWallRetriesTheWholeChainAndKeepsLibraryOffsetsSeparate",
+                    "playerPanelsAndShortcutSettingsRenderWithAnEpisodeQueue",
+                    "routeControlReleasesWhenTouchLeavesOrEnds",
+                    "positionedCuesKeepMillisecondBoundariesAfterBackwardSeeks",
+                    "srtNormalizesOnlyTimestampsAndKeepsDialogueNumbers",
+                    "webVTTSplitsWhitespaceLinesAndAcceptsPaddedArrows",
+                    "subtitleMarkupPreservesComparisonsAndSkipsVTTNotes",
+                    "invalidWebVTTClockCannotTurnIntoAnEarlierCue",
+                ])
+            require_swift_cases(report, required)
             if swift_profile:
                 repo = Path(__file__).resolve().parents[1]
                 offline_run = swift_worker.submit(
@@ -971,11 +1081,19 @@ with (
         api("Playback", {"itemId": ids[video], "player": "apple"}, 400)
         fetch(route, expected=410)
         replacement = films / "Orbit.S02E01.mp4"
+        previous = start(replacement)
+        state("progress", session=previous["session"], sequence=1, position=4, elapsed=4)
         review("captionHard", file=replacement)
         assert replacement in matching(chinese="hard")
         shutil.copyfile(video, replacement)
         rescan()
         assert replacement in matching(chinese="unknown")
+        fetch(api.base + previous["url"], "0-31", 410)
+        current = next(i for i in api("Catalog", dict(libraryId=lib))["items"]
+                       if i["path"] == str(replacement))
+        assert current["id"] == ids[replacement]
+        assert state("resume", itemId=current["id"])["records"][0]["position"] == 4
+        state("close", session=previous["session"])
         print(
             "M3 OK: Range, HLS, chapters, preview, versions, replay, history, scope, file replacement"
         )
@@ -1183,12 +1301,16 @@ with (
         art = api("CreateLibrary", dict(name="海报", roots=[str(art_root)],
                                        provider="local", kind="series", language="zh-CN"))["id"]
         wait_for(api, "completed", api("ManageTask", dict(action="scan", id=art))["id"])
+        # Thumbnail generation can finish before the backdrop field is published.
         for _ in range(100):
-            row = api("Catalog", dict(libraryId=art))["items"][0]
-            if row.get("thumbnail"):
+            rows = api("Catalog", dict(libraryId=art)).get("items", [])
+            row = rows[0] if rows else {}
+            backdrop = next((f.get("value") for f in row.get("fields", []) if f["key"] == "backdrop"), None)
+            if row.get("thumbnail") and backdrop:
                 break
             time.sleep(0.1)
-        backdrop = next(f["value"] for f in row["fields"] if f["key"] == "backdrop")
+        else:
+            raise AssertionError(("Missing poster or backdrop after scan", row))
         assert row["thumbnail"] != backdrop
         assert row["thumbnail"].endswith("-1440-q90-v1.webp")
         dimensions = subprocess.check_output(

@@ -40,7 +40,7 @@
     "build:coverage": "vite build --config coverage.config.mjs --outDir ../coverage/web --emptyOutDir",
     "dev": "vite",
     "test": "vitest run",
-    "lint": "oxlint --deny-warnings src && oxfmt --check src vite.config.ts",
+    "lint": "oxlint --deny-warnings src tests *.mjs && oxfmt --check src tests *.mjs scenarios.html vite.config.ts",
     "generate": "cd ../contracts && buf lint && buf build --as-file-descriptor-set -o system.bin && buf generate"
   }
 }

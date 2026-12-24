@@ -166,6 +166,19 @@ import Testing
     #expect(missing.neighbor(1) == nil)
   }
 
+  @MainActor private func verifyPhonePanel(
+    _ screen: PlayerScreen, info: SessionInfo, model: PlayerModel
+  ) async throws {
+    try await render(screen.phonePanel(info))
+    try await render(screen.phonePanelContent)
+    for direction in [-1, 1] {
+      model.scanDirection = direction
+      try await render(screen.overlay)
+      #expect(model.scanDirection == direction && !model.temporary)
+    }
+    model.scanDirection = 0
+  }
+
   @Test @MainActor func playerPanelsAndShortcutSettingsRenderWithAnEpisodeQueue() async throws {
     let client = PlaybackClient(address: "http://127.0.0.1:1")
     let model = PlayerModel(client: client, downloads: nil)
@@ -206,7 +219,7 @@ import Testing
     try await render(
       ZStack { screen.phoneControls }.frame(width: 844, height: 390).background(.black),
       snapshot: ProcessInfo.processInfo.environment["MYMEDIA_PHONE_CONTROLS_PROOF"])
-    try await render(screen.phonePanel(info))
+    try await verifyPhonePanel(screen, info: info, model: model)
     second.season = "2"
     second.progress.position = 30
     try await render(

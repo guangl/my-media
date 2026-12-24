@@ -2,6 +2,10 @@ import Foundation
 import Observation
 import SwiftUI
 
+private struct DeletionError: Error {
+  let message: String
+}
+
 struct DeletePlan: Decodable {
   struct Entry: Decodable {
     let path: String
@@ -21,7 +25,10 @@ struct DeletePlan: Decodable {
     let token: String
     let confirm: String
   }
-  struct Receipt: Decodable { let completed: Int }
+  struct Receipt: Decodable {
+    let completed: Int
+    let verifiedDelete: String?
+  }
   let token: String
   let files: [Entry]
   let action: String
@@ -41,6 +48,16 @@ struct DeletePlan: Decodable {
         else { throw URLError(.badURL) }
         return Selection(id: clip.id, revision: revision)
       })
+  }
+
+  func includes(_ clips: [Clip]) -> Bool {
+    let paths = Set(files.map { Data($0.path.utf8) })
+    return action == "delete" && UUID(uuidString: token) != nil && !clips.isEmpty
+      && clips.allSatisfy { !$0.path.isEmpty && paths.contains(Data($0.path.utf8)) }
+  }
+
+  func verified(by receipt: Receipt) -> Bool {
+    receipt.completed == files.count && receipt.verifiedDelete == token
   }
 
   func confirmation(_ input: String) throws -> Confirmation {
@@ -65,7 +82,11 @@ extension PlaybackClient {
     request.setValue("application/json", forHTTPHeaderField: "Content-Type")
     request.httpBody = try JSONEncoder().encode(body)
     let (data, response) = try await URLSession.shared.data(for: request)
-    guard (response as? HTTPURLResponse)?.statusCode == 200 else {
+    let status = (response as? HTTPURLResponse)?.statusCode
+    if status == 400, let reason = String(data: data, encoding: .utf8), !reason.isEmpty {
+      throw DeletionError(message: String(reason.prefix(512)))
+    }
+    guard status == 200 else {
       throw URLError(.badServerResponse)
     }
     return try JSONDecoder().decode(T.self, from: data)
@@ -80,9 +101,11 @@ extension PlaybackClient {
   var selected = Set<String>()
   var phrase = ""
   var message = ""
+  var needsReview = false
 
   func begin(_ clip: Clip) {
     plan = nil
+    needsReview = false
     message = ""
     phrase = ""
     selected = [clip.id]
@@ -92,7 +115,7 @@ extension PlaybackClient {
 
   func perform(client: PlaybackClient, clip: Clip, episodes: [Clip], finished: () -> Void) async {
     let preview = plan
-    guard !busy else { return }
+    guard shown, !busy, !needsReview else { return }
     busy = true
     message = ""
     defer { busy = false }
@@ -101,7 +124,12 @@ extension PlaybackClient {
         let body = try preview.confirmation(phrase)
         let receipt: DeletePlan.Receipt = try await client.fileAction(
           body, library: clip.libraryID, execute: true)
-        guard receipt.completed == preview.files.count else { throw URLError(.badServerResponse) }
+        guard preview.verified(by: receipt) else {
+          throw DeletionError(message: "未收到与本次清单匹配的原路径复查结果。请检查服务器版本和磁盘文件。")
+        }
+        ViewingChanges.shared.sourcesDeleted(client.address)
+        RecentEpisodes.shared.invalidate(client.address, library: clip.libraryID)
+        ShelfStore.shared(client).preview = nil
         plan = nil
         phrase = ""
         shown = false
@@ -109,14 +137,27 @@ extension PlaybackClient {
       } else {
         let batch = scope == "batch"
         let clips = batch ? episodes.filter { selected.contains($0.id) } : [clip]
+        guard !batch || clips.count == selected.count else {
+          throw DeletionError(message: "所选版本已变化，请重新选择。")
+        }
         let intent = try DeletePlan.intent(
           clips, library: clip.libraryID, scope: batch ? "version" : scope)
-        plan = try await client.fileAction(intent, library: clip.libraryID)
+        let result: DeletePlan = try await client.fileAction(intent, library: clip.libraryID)
+        guard result.includes(clips) else {
+          throw DeletionError(message: "清单未包含所选源文件，请刷新媒体库后重新核对。")
+        }
+        plan = result
       }
     } catch {
       plan = nil
       phrase = ""
-      message = preview == nil ? "无法预览，请检查连接和文件状态。" : "未能确认执行结果。请先检查管理端的操作记录和文件状态。"
+      let reason = (error as? DeletionError)?.message
+      if let preview {
+        needsReview = true
+        message = (reason ?? "未能确认执行结果。") + "\n请核对磁盘与操作记录，勿直接重试。\n操作编号 \(preview.token)"
+      } else {
+        message = reason ?? "无法预览，请检查连接和文件状态。"
+      }
     }
   }
 }
@@ -126,22 +167,16 @@ struct SourceDeletion: View {
   let clip: Clip
   let episodes: [Clip]
   let finished: () -> Void
-  @State var model = DeletionFlow()
-  var body: some View {
-    @Bindable var flow = model
-    Button("删除源文件…", systemImage: "trash", role: .destructive) {
-      model.begin(clip)
-    }.sheet(isPresented: $flow.shown) { panel }
-  }
+  @Bindable var model: DeletionFlow
+
   func perform() {
     Task {
       await model.perform(client: client, clip: clip, episodes: episodes, finished: finished)
     }
   }
 
-  var panel: some View {
-    @Bindable var flow = model
-    return NavigationStack {
+  var body: some View {
+    NavigationStack {
       Form {
         if let plan = model.plan {
           Section("将永久删除 \(plan.files.count) 个文件，预计释放 \(size(plan.reclaimable))") {
@@ -155,10 +190,10 @@ struct SourceDeletion: View {
           }
           Text("已扣除硬链接。快照、压缩或稀疏文件可能影响实际释放空间。")
             .font(.caption).foregroundStyle(.secondary)
-          TextField("输入“确认永久删除”", text: $flow.phrase)
+          TextField("输入“确认永久删除”", text: $model.phrase)
           Button("永久删除", role: .destructive) { perform() }
             .disabled(model.phrase != DeletePlan.phrase)
-        } else {
+        } else if !model.needsReview {
           selection
         }
         if model.busy { ProgressView() }
@@ -167,7 +202,7 @@ struct SourceDeletion: View {
         .navigationTitle("删除服务器源文件")
         .toolbar {
           ToolbarItem(placement: .cancellationAction) {
-            Button("取消") { model.shown = false }.disabled(model.busy)
+            Button(model.needsReview ? "关闭" : "取消") { model.shown = false }.disabled(model.busy)
           }
         }
     }.interactiveDismissDisabled(model.busy)
@@ -177,9 +212,8 @@ struct SourceDeletion: View {
   }
 
   private var selection: some View {
-    @Bindable var flow = model
-    return Section("将同时删除匹配的外挂字幕和元数据，无法撤销。") {
-      Picker("范围", selection: $flow.scope) {
+    Section("将同时删除匹配的外挂字幕和元数据，无法撤销。") {
+      Picker("范围", selection: $model.scope) {
         Text("当前版本").tag("version")
         Text("同一集或影片的所有版本").tag("episode")
         if !clip.series.isEmpty { Text("整部作品").tag("work") }

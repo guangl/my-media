@@ -446,5 +446,12 @@ async fn run(
          .bind::<Text,_>(id).bind::<Text,_>(f.path.to_string_lossy().into_owned()).execute(&mut c).await.map_err(offline)?;
         }
     }
-    Ok(json!({"completed":plan.files.len()}))
+    let completed = plan.files.len();
+    if plan.action == Action::Delete {
+        tokio::task::spawn_blocking(move || disk::verify_deleted(&plan))
+            .await
+            .map_err(offline)??;
+        return Ok(json!({"completed":completed, "verifiedDelete":token}));
+    }
+    Ok(json!({"completed":completed}))
 }

@@ -610,7 +610,12 @@ with TemporaryDirectory() as tmp, sync_playwright() as playwright:
         assert not page.get_by_role("button",name="文件查重").count()
         selected=page.locator('[aria-label^="选择 "][type=checkbox]').first
         selected.check()
-        assert not page.get_by_role("button", name="文件操作").count()
+        page.get_by_role("button", name="文件操作", exact=True).click()
+        drawer = page.get_by_role("dialog", name="文件操作")
+        drawer.get_by_text("已选 1 项", exact=True).wait_for()
+        drawer.locator('button:enabled').filter(has_text="预览文件清单").focus()
+        page.keyboard.press("Escape")
+        drawer.wait_for(state="detached")
         selected.uncheck()
         with page.expect_response("**/mymedia.v1.SystemService/ManageTask") as submitted:
             page.get_by_role("button", name="更多操作", exact=True).click()

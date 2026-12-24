@@ -568,3 +568,48 @@ fn text_windows_preserve_source_timing_after_seeks_and_clip_overlaps() {
     );
     assert_eq!(text_window(raw, 588).unwrap().matches(" --> ").count(), 3);
 }
+
+#[test]
+fn text_window_clips_at_both_edges_and_preserves_adjacent_milliseconds() {
+    let cues = b"WEBVTT\n\n\
+        00:00.000 --> 00:45.000\nlong\n\n\
+        00:11.000 --> 00:12.000\nexpired\n\n\
+        00:11.999 --> 00:12.001\nleft\n\n\
+        00:12.001 --> 00:12.002\nnext\n\n\
+        00:27.999 --> 00:28.001\nright\n\n\
+        00:28.000 --> 00:30.000\nfuture\n";
+    assert_eq!(
+        text_window(cues, 12).unwrap(),
+        "WEBVTT\n\n\
+        00:00.000 --> 00:16.000\nlong\n\n\
+        00:00.000 --> 00:00.001\nleft\n\n\
+        00:00.001 --> 00:00.002\nnext\n\n\
+        00:15.999 --> 00:16.000\nright\n\n"
+    );
+}
+
+#[test]
+fn damaged_cues_do_not_hide_following_dialogue() {
+    for clock in [
+        "",
+        "bad",
+        "01:00",
+        "60:00.000",
+        "00:60.000",
+        "00:01.9",
+        "00:01.0000",
+        "00:00:00:01.000",
+        "4294967296:01:02.345",
+        "00:02.000",
+        "00:03.000",
+    ] {
+        let raw =
+            format!("WEBVTT\n\n{clock} --> 00:02.000\nbad\n\n00:03.000 --> 00:04.000\ngood\n");
+        assert_eq!(
+            text_window(raw.as_bytes(), 0).unwrap(),
+            "WEBVTT\n\n00:03.000 --> 00:04.000\ngood\n\n",
+            "{clock}"
+        );
+    }
+    assert_eq!(text_window(&[0xff], 0), Err(StatusCode::BAD_GATEWAY));
+}

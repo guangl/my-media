@@ -30,6 +30,14 @@ import Testing
     reclaimable: 3)
   #expect(throws: URLError.self) { try plan.confirmation("确认执行") }
   #expect(try plan.confirmation("确认永久删除").token == plan.token)
+  item.path = "other.mp4"
+  #expect(!plan.includes([item]))
+  item.path = "a.mp4"
+  #expect(plan.includes([item]))
+  #expect(!plan.verified(by: .init(completed: 1, verifiedDelete: nil)))
+  #expect(!plan.verified(by: .init(completed: 1, verifiedDelete: UUID().uuidString)))
+  #expect(!plan.verified(by: .init(completed: 0, verifiedDelete: plan.token)))
+  #expect(plan.verified(by: .init(completed: 1, verifiedDelete: plan.token)))
 }
 
 @Test @MainActor func livePlaybackDeletionPreview() async throws {
@@ -49,7 +57,7 @@ import Testing
   let action = SourceDeletion(
     client: client, clip: clip, episodes: [clip], finished: {}, model: flow)
   #if os(macOS)
-    try await render(action.panel)
+    try await render(action)
   #endif
   flow.scope = "batch"
   flow.selected.removeAll()
@@ -61,7 +69,7 @@ import Testing
     second.path = "/other/alternate.mp4"
     let batch = SourceDeletion(
       client: client, clip: clip, episodes: [clip, second], finished: {}, model: flow)
-    try await render(batch.panel)
+    try await render(batch)
     #expect(flow.selected.isEmpty && !flow.message.isEmpty)
   #endif
   flow.selected.insert(clip.id)
@@ -71,11 +79,39 @@ import Testing
     plan.files.map(\.path) == [sample] && sample.hasSuffix("/delete-probe/Disposable.mp4"))
   #expect(plan.files.first?.bytes ?? 0 > 0)
   #if os(macOS)
-    try await render(action.panel)
+    try await render(action)
   #endif
+  let revision = ViewingChanges.shared.revision(address)
+  let generation = CatalogPreviewStore.shared.generation
   flow.phrase = "确认永久删除"
   await flow.perform(client: client, clip: clip, episodes: [clip]) { finished = true }
   #expect(finished && !flow.shown && flow.plan == nil && flow.phrase.isEmpty)
+  #expect(!FileManager.default.fileExists(atPath: sample))
+  #expect(try await client.clips([clip.id]).isEmpty)
+  #expect(ViewingChanges.shared.revision(address) > revision)
+  #expect(CatalogPreviewStore.shared.generation > generation)
+
+  try await checkRejectedDeletion(action, plan: plan)
+}
+
+@MainActor private func checkRejectedDeletion(_ action: SourceDeletion, plan: DeletePlan)
+  async throws
+{
+  // A rejected execution must stay visible, even if its plan looked valid.
+  let flow = action.model
+  let clip = action.clip
+  let client = action.client
+  flow.begin(clip)
+  flow.plan = plan
+  flow.phrase = DeletePlan.phrase
+  await flow.perform(client: client, clip: clip, episodes: [clip]) {
+    Issue.record("A consumed plan cannot complete twice")
+  }
+  #expect(flow.shown && flow.needsReview && flow.plan == nil)
+  #expect(flow.message.contains(plan.token) && flow.message.contains("清单"))
+  #if os(macOS)
+    try await render(action)
+  #endif
 }
 
 @Test func deepReviewRequiresTheSameCurrentFile() throws {

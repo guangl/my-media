@@ -176,6 +176,7 @@ jobs:
         env:
           MYMEDIA_SERVER_CACHE: ${{ runner.temp }}/mymedia
           MYMEDIA_COVERAGE_WORKERS: "6"
+          MYMEDIA_PLAYBACK_ROUNDS: "50"
           MYMEDIA_TEST_CHROME: "1"
           TESTCONTAINERS_RYUK_DISABLED: "true"
           MYMEDIA_TEST_DATABASE_URL: postgresql://postgres:test-only@127.0.0.1/mymedia_test
@@ -324,6 +325,19 @@ jobs:
       - name: Build iPhone client
         working-directory: apple
         run: xcodebuild -project Phone/MyMedia.xcodeproj -scheme MyMediaPhone -destination 'generic/platform=iOS' -disableAutomaticPackageResolution -configuration Release CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO CONFIGURATION_BUILD_DIR="$RUNNER_TEMP/phone-build" build
+      - name: Test phone playback rendering and route picker gestures
+        working-directory: apple
+        run: |
+          options=(-project Phone/MyMedia.xcodeproj -scheme PhonePlaybackTests -disableAutomaticPackageResolution COMPILER_INDEX_STORE_ENABLE=NO)
+          destinations=$(xcodebuild "${options[@]}" -showdestinations)
+          device=$(sed -nE '/platform:iOS Simulator,.*name:iPhone/s/.*id:([A-Fa-f0-9-]+),.*/\1/p' <<< "$destinations" | sed -n '1p')
+          if [[ -n "$device" ]]; then
+            xcodebuild "${options[@]}" -destination "id=$device" test
+          else
+            echo "::notice::No compatible iPhone simulator. Building simulator tests and running UIKit checks on Mac Catalyst."
+            xcodebuild "${options[@]}" -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build-for-testing
+            xcodebuild "${options[@]}" -destination 'platform=macOS,variant=Mac Catalyst' CODE_SIGN_IDENTITY=- test
+          fi
       - name: Package unsigned iPhone app
         if: github.event_name == 'workflow_dispatch' && inputs.publish && startsWith(github.ref, 'refs/tags/v')
         run: |

@@ -306,7 +306,7 @@ extension CatalogBrowser {
   private func reload(prefetched: Mymedia_V1_CatalogResponse? = nil) async throws {
     // Keep the old wall in place until all previously visible batches are ready.
     let count = pages.batchCount
-    var updated = pages
+    let original = pages
     let token = CatalogPreviewStore.shared.generation
     let first: Mymedia_V1_CatalogResponse
     if let prefetched {
@@ -317,7 +317,6 @@ extension CatalogBrowser {
     if prefetched == nil, pages.number == 1, token == CatalogPreviewStore.shared.generation {
       CatalogPreviewStore.shared.save(first, endpoint: client.address, query: query)
     }
-    updated.receive(first)
     var target = count
     #if os(macOS)
       if !restored, let saved = locations?.read(query) { target = max(target, saved.batches) }
@@ -326,10 +325,8 @@ extension CatalogBrowser {
         target = max(target, saved.batches)
       }
     #endif
-    while updated.batchCount < target && !updated.next.isEmpty {
-      let cursor = updated.next
-      let page = try await fetch(query.request(after: cursor))
-      updated.append(page, after: cursor)
+    let updated = try await original.restoring(first: first, batches: target) { cursor in
+      try await fetch(query.request(after: cursor))
     }
     if pages.batchCount == count {
       if workWall { summaryQueue = WallSummaryQueue() }

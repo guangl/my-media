@@ -209,6 +209,13 @@ with (
     root = Path(tmp).resolve()
     folder = root / "media" / "movies"
     folder.mkdir(parents=True)
+    # A catalog-only row becomes missing when startup reconciliation runs
+    # during the browser assertions. Keep the file present across restarts.
+    video = folder / "Orbit.mp4"
+    subprocess.run([
+        "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=s=160x90:d=1",
+        "-f", "lavfi", "-i", "anullsrc=d=1", "-c:v", "mpeg4", "-c:a", "aac", str(video),
+    ], check=True, timeout=20)
     base = f"http://127.0.0.1:{src.server_port}"
     env = dict(
         MYMEDIA_FIXTURE_PORT=str(src.server_port),
@@ -247,8 +254,9 @@ with (
         api("Configure", dict(serverName="Collections", cacheGib=1, apply=True))
         lib = api(
             "CreateLibrary",
-            dict(name="Movies", kind="movie", language="zh-CN", roots=[str(folder)]),
+            dict(name="Movies", kind="movie", provider="local", language="zh-CN", roots=[str(folder)]),
         )["id"]
+        wait_for(api, "completed")
         assert call("settings") == dict(ai=True, translation=True)
         call("preview", paths=["../x.mp4"], expected=400)
         preview = call(
@@ -337,12 +345,14 @@ with (
                     "files.json",
                 ]
             ), z.namelist()
-        target = db.execute(
-            """INSERT INTO mymedia.catalog(library_id,root,path,fingerprint,series,season,episode,year,technical,problem,provider,fields,locked)
-          VALUES(%s,%s,%s,'one','Orbit','','','2020','','','local','{"title":"自定"}','{title}') RETURNING id""",
-            (lib, str(folder), str(folder / "Orbit.mp4")),
-        ).fetchone()[0]
-        targets = [dict(id=str(target), revision="1")]
+        target, revision = db.execute(
+            """UPDATE mymedia.catalog SET series='Orbit', year='2020',
+               fields='{"title":"自定"}', locked='{title}'
+               WHERE library_id=%s AND path=%s AND missing_since IS NULL AND problem=''
+               RETURNING id, revision""",
+            (lib, str(video)),
+        ).fetchone()
+        targets = [dict(id=str(target), revision=str(revision))]
         assert call("apply", id=movie, targets=targets, replace=True)["count"] == 1
         call("apply", id=movie, targets=targets, replace=True, expected=400)
         saved = db.execute(

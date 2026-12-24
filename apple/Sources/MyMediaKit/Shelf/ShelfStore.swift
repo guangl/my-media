@@ -324,6 +324,7 @@ extension Playlist {
       return nil
     }
     guard merged.valid, cover.isEmpty || merged.items.contains(cover) else { return nil }
+    if !merged.items.contains(merged.currentID) { merged.currentID = "" }
     return merged
   }
 }

@@ -2,6 +2,7 @@ import { localArtwork } from "./artwork";
 import { Works, More, info, seasons } from "./Works";
 import { CaptionEvidence } from "../subtitles/SubtitleJobs";
 import { MovieSets } from "../collections/MovieSets";
+import { FileActions } from "./FileActions";
 import { Duplicates } from "./Duplicates";
 
 import { useQuery, useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
@@ -341,6 +342,17 @@ export function LibraryView({
           )}
           <Group gap={6}>
             {lib.kind === "movie" && <MovieSets library={lib.id} selection={selection} />}
+            {!local && !grouped && (
+              <FileActions
+                key={"files-" + lib.id}
+                lib={lib}
+                selection={selection}
+                done={() => {
+                  reset();
+                  void data.refetch();
+                }}
+              />
+            )}
             {!local && !grouped && !work && selection.length >= 2 && (
               <Duplicates
                 key={lib.id}

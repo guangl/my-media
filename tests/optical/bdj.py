@@ -33,10 +33,13 @@ def author(root):
     bdmv = root / "BDMV"
     for folder in ("JAR", "BDJO", "STREAM", "PLAYLIST", "CLIPINF"):
         (bdmv / folder).mkdir(parents=True)
-    tools = Path(os.environ["JAVA_HOME"]) / "bin"
-    subprocess.run([tools / "javac", "--release", "8", "-cp", os.environ["LIBBLURAY_CP"],
-                    "-d", root.parent, Path(__file__).with_name("Probe.java")], check=True)
-    subprocess.run([tools / "jar", "cf", bdmv / "JAR/00001.jar", "-C", root.parent, "Probe.class"], check=True)
+    # An untrusted disc must be refused before loading its application.
+    # Only the trusted playback case needs a compiled Xlet.
+    if os.getenv("MYMEDIA_TEST_BDJ") == "1":
+        tools = Path(os.environ["JAVA_HOME"]) / "bin"
+        subprocess.run([tools / "javac", "--release", "8", "-cp", os.environ["LIBBLURAY_CP"],
+                        "-d", root.parent, Path(__file__).with_name("Probe.java")], check=True)
+        subprocess.run([tools / "jar", "cf", bdmv / "JAR/00001.jar", "-C", root.parent, "Probe.class"], check=True)
     obj = struct.pack(">IH5sx", 2 << 30, 3 << 14, b"00001")
     index = b"INDX0200" + struct.pack(">I28x", 78) + section(bytes(34))
     (bdmv / "index.bdmv").write_bytes(index + section(obj + obj + b"\0\1" + obj))

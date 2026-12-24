@@ -6,6 +6,9 @@ mkdir -p coverage
 export MYMEDIA_WEB_COVERAGE="$PWD/coverage"
 export MYMEDIA_WEB_DIR="$PWD/coverage/web"
 (cd web && bun run build:coverage)
+: > coverage/units.jsonl
+(cd web && bun run vitest run --config vitest.coverage.mjs)
+python3 tests/web_scenarios.py
 cd server
 cargo llvm-cov show-env --sh > ../coverage/cargo-env.sh
 source ../coverage/cargo-env.sh
@@ -34,6 +37,10 @@ trap 'rm -r "$optical"' EXIT
 export MYMEDIA_DISC_HELPER="$optical/mymedia-disc"
 CC=clang CFLAGS="$(pkg-config --cflags dvdnav dvdread libbluray libpng) -fprofile-instr-generate=$optical/disc-%p.profraw -fcoverage-mapping" \
   sh server/disc/build.sh "$MYMEDIA_DISC_HELPER"
+clang -std=gnu11 -Wall -Wextra -Werror -O2 -fprofile-instr-generate="$optical/overlay-%p.profraw" \
+  -fcoverage-mapping tests/optical/overlay.c $(pkg-config --cflags --libs dvdnav dvdread libbluray libpng) \
+  -lpthread -o "$optical/overlay"
+"$optical/overlay"
 python3 - "$optical" <<'PY'
 import json
 import sys
@@ -57,5 +64,5 @@ fi
 llvm-profdata merge -sparse "$optical"/*.profraw -o "$optical/disc.profdata"
 # LCOV records must stay separated even if cargo-llvm-cov omitted the last newline.
 printf '\n' >> coverage/server.info
-llvm-cov export -format=lcov -instr-profile="$optical/disc.profdata" "$MYMEDIA_DISC_HELPER" >> coverage/server.info
+llvm-cov export -format=lcov -instr-profile="$optical/disc.profdata" "$MYMEDIA_DISC_HELPER" -object "$optical/overlay" >> coverage/server.info
 python3 tests/check_coverage.py server-web

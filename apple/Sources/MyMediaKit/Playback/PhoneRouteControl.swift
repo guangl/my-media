@@ -27,7 +27,7 @@ func routeControlPressed(active: Bool, location: CGPoint, bounds: CGRect) -> Boo
     }
   }
 
-  private struct PlayerRoutePicker: UIViewRepresentable {
+  struct PlayerRoutePicker: UIViewRepresentable {
     let changed: (Bool) -> Void
     let touch: (Bool) -> Void
 

@@ -403,3 +403,6 @@ async fn get_json(client: &Client, url: &Url) -> Result<Value, Failure> {
 fn year(date: &str) -> Option<u16> {
     date.get(..4)?.parse().ok()
 }
+
+#[cfg(test)]
+mod tests;

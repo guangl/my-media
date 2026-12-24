@@ -7,7 +7,7 @@ import react from "@vitejs/plugin-react";
 // tree from the normal build without splitting route components into virtual files.
 export default defineConfig({
   // The collection desk is exercised independently of the production catalog.
-  build: { rolldownOptions: { input: ["index.html", "component-test.html"] } },
+  build: { rolldownOptions: { input: ["index.html", "component-test.html", "scenarios.html"] } },
   plugins: [
     {
       name: "browser-coverage",
@@ -18,6 +18,7 @@ export default defineConfig({
           !path.startsWith("src/") ||
           path.startsWith("src/gen/") ||
           path.endsWith(".gen.ts") ||
+          /\.test\.tsx?$/.test(path) ||
           !/\.tsx?$/.test(path)
         )
           return;

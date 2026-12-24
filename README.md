@@ -46,7 +46,7 @@
 | 连接与下载 | [欢迎页](apple/Sources/MyMediaKit/Status/WelcomeConnection.swift)、[下载选择](apple/Sources/MyMediaKit/Downloads/DownloadSelection.swift) |
 | 片库与详情 | [卡片](apple/Sources/MyMediaKit/Library/CatalogCard.swift)、[海报](apple/Sources/MyMediaKit/Library/PosterCover.swift)、[简介](apple/Sources/MyMediaKit/Library/DetailSynopsis.swift)、[选集](apple/Sources/MyMediaKit/Library/EpisodePicker.swift)、[播放状态](apple/Sources/MyMediaKit/Library/DetailPlayback.swift) |
 | 首页与片单 | [首页卡片](apple/Sources/MyMediaKit/Shelf/HomeCards.swift)、[横幅](apple/Sources/MyMediaKit/Shelf/HomeArtwork.swift)、[海报墙](apple/Sources/MyMediaKit/Shelf/ShelfPosterGrid.swift)、[主题](apple/Sources/MyMediaKit/Shelf/MediaTheme.swift)、[演员](apple/Sources/MyMediaKit/Shelf/CastStrip.swift)、[片单编辑](apple/Sources/MyMediaKit/Shelf/PlaylistEditor.swift) |
-| 播放和测试 | [Mac 独立窗口与 iPhone 全屏播放](apple/Sources/MyMediaKit/Playback/PlaybackPresentation.swift)、[Mac 指针反馈](apple/Sources/MyMediaKit/Playback/PlayerPointer.swift)、[iPhone 投放](apple/Sources/MyMediaKit/Playback/PhoneRouteControl.swift)、[控件测试](apple/Tests/MyMediaKitTests/PlayerControlTests.swift)、[播放会话](apple/Sources/MyMediaKit/Playback/PlaybackSession.swift)、[直放分段预取](apple/Sources/MyMediaKit/Playback/DirectBuffer.swift)、[跳转磁盘缓存](apple/Sources/MyMediaKit/Playback/SeekCache.swift)、[HLS 分片预缓存](apple/Sources/MyMediaKit/Playback/HLSBuffer.swift)、[图形字幕时间轴](apple/Sources/MyMediaKit/Playback/BitmapCaptions.swift)、[图形字幕解码](apple/Sources/MyMediaKit/Playback/BitmapDecoding.swift)、[进度拖动](apple/Sources/MyMediaKit/Playback/PlayerScrub.swift)、[自动化测试](apple/Tests/MyMediaKitTests) |
+| 播放和测试 | [Mac 独立窗口与 iPhone 全屏播放](apple/Sources/MyMediaKit/Playback/PlaybackPresentation.swift)、[Mac 指针反馈](apple/Sources/MyMediaKit/Playback/PlayerPointer.swift)、[iPhone 投放](apple/Sources/MyMediaKit/Playback/PhoneRouteControl.swift)、[控件测试](apple/Tests/MyMediaKitTests/PlayerControlTests.swift)、[画布与投放手势测试](apple/Tests/MyMediaKitTests/PhonePlaybackTests.swift)、[播放会话](apple/Sources/MyMediaKit/Playback/PlaybackSession.swift)、[直放分段预取](apple/Sources/MyMediaKit/Playback/DirectBuffer.swift)、[跳转磁盘缓存](apple/Sources/MyMediaKit/Playback/SeekCache.swift)、[HLS 分片预缓存](apple/Sources/MyMediaKit/Playback/HLSBuffer.swift)、[图形字幕时间轴](apple/Sources/MyMediaKit/Playback/BitmapCaptions.swift)、[图形字幕解码](apple/Sources/MyMediaKit/Playback/BitmapDecoding.swift)、[进度拖动](apple/Sources/MyMediaKit/Playback/PlayerScrub.swift)、[自动化测试](apple/Tests/MyMediaKitTests) |
 
 
 | 目录 | 设计与职责 |
@@ -219,6 +219,7 @@ MYMEDIA_MEDIA_ROOT="$(cd deploy/media && pwd -P)" cargo run --locked --manifest-
   - 沿用旧目录模板的电影库中，`.private-video` 根目录内，已采集的散放番号影片入库满两分钟后，从文件名中提取唯一番号，文件名无番号时再检查父目录。按原文件名创建子目录并移动，识别到番号时移除开头的 `[域名]@`，保留清晰度和分段标记。已有跨目录整理规则优先。使用原文件操作检查、日志和撤销机制。
   - 视频库扫描将匹配唯一、已稳定的外挂字幕原件校验归档至 `data/shared/subtitles/original/<文件 ID>/`。简体和可转换的 UTF-8 中文文本、明确标记为简体的 SUP 进入 `data/shared/subtitles/active/<文件 ID>/`，其他已辨认的外语字幕只保留归档。语言或归属不明、冲突和下载中的文件保留原位。系统生成的中文字幕也转为简体。不会改写视频内封轨道。
   - 后台在没有播放时逐步补齐旧影片的轨道缓存，新影片扫描时写入。文件版本变化后重新探测。
+- 在视频库文件列表勾选文件后，点击「文件操作」可预览复制、移动、建立硬链接或永久删除。未勾选时仍可查看近期记录和预览撤销。「整部作品」沿用作品列表的分组规则，「本集所有版本」遵循手动拆分和合并结果。执行前浏览器按媒体库保存操作编号，刷新页面后仍可核对。执行响应丢失后，请刷新记录并核对操作编号。仍有任务执行或无法读取记录时不能再次执行。若始终找不到对应记录，先核对磁盘上的源文件与目标文件，确认后再解除限制并重新预览。
 - 所有视频库默认整理监控、补扫和计划扫描发现的新文件。电影平铺为 `片名 (年份).扩展名`，剧集按 `剧名/Season 02/原文件名` 存放。能识别年份时剧名后附年份，目录不添加 TMDB 标记。首次建库和手动扫描不批量移动已有文件。设置 `MYMEDIA_AUTO_ORGANIZE=0` 可关闭入库整理。手动操作可在「设置 → 文件命名」选择「平铺到库根目录」。保存模板后使用文件操作预览、确认或撤销移动。资料目录独立于自动整理开关，按库和作品生成清单。迁移时同时备份 PostgreSQL、媒体和数据卷。
 - 大约每 30 秒检查媒体库目录读写权限。离线期间保留记录，检测到全部目录恢复后自动补扫，已暂停和取消的任务不会被自动恢复。空挂载点如果仍可读，单凭目录检查无法判定掉盘。自动整理完成后开始刮削，按每个库的语言补全并翻译元数据。启用方法见 [DeepSeek 服务配置](docs/服务端管理.md#deepseek-自动匹配和翻译)。详见[文件与媒体库管理](docs/服务端管理.md)。
 
@@ -288,6 +289,41 @@ xcrun xcodebuild -project Phone/MyMedia.xcodeproj -scheme MyMediaPhone -destinat
 
 设置 MYMEDIA_TEST_URL 和 MYMEDIA_TEST_TASK 为运行中的测试服务地址和真实任务 ID 后执行 swift test，可核对状态、单条任务与服务端流。GET /healthz 返回进程存活状态，GET /metrics 提供 Prometheus 文本指标。
 
+## 播放回归测试
+
+[播放联测](tests/m3.py) 使用独立空库和 FFmpeg 生成的本地视频。设置 `MYMEDIA_SWIFT_PROBE=1` 后，脚本会启动原生播放器并核对 Swift Testing 的 xUnit 报告。关键用例被过滤、跳过、失败或未生成报告都会导致联测失败。完整的 Apple 覆盖率命令还会检查画布和手势用例。
+
+| 场景 | 自动检查 |
+| --- | --- |
+| 内封字幕 | 48 秒 MKV 的第 0、12、24、36、47 秒窗口和回跳结果逐字比对，包括跨段、多行、重叠、短句和无字幕区间 |
+| 连续拖动 | 在前一次跳转结束前再次跳转，核对 AVPlayer 实际时间、暂停状态、字幕轨和对应文本 |
+| 音轨切换 | 切换失败保留原会话，恢复后重新获取字幕，核对暂停位置和字幕延迟 |
+| 播放输入 | 在 Mac 窗口发送鼠标和方向键事件，检查锁定、松手提交进度、亮度、音量、长按快进和快退 |
+| 全屏旋转 | 挂载 SwiftUI 画布，检查窗口反复改变大小时视图身份和画面边界。渲染黑白分区并采样四角，检查旋转方向 |
+| 投放按钮 | 对 AVRoutePickerView 的手势协调器模拟按下、移出、移回、松开、取消和失败，检查按压反馈与弹窗状态 |
+
+以下回归用例还检查操作中断后的数据和资源状态。测试只使用独立数据库和临时媒体文件。
+
+| 场景 | 自动检查 |
+| --- | --- |
+| [扫描与播放并发](tests/m3.py) | 保留一路播放，每轮并发开关四个会话，断开请求后重新读取指定字节。逐轮核对剩余会话，并检查关闭后的旧地址失效 |
+| [进度写入失败](tests/operations.py) | 注入数据库异常，核对播放进度整体回滚、原视频可继续读取、并发重试只生效一次 |
+| [原盘导航](tests/optical.py) | DVD 菜单焦点、容量上限、会话回收和介质替换。蓝光检查范围读取与信任目录，[图层测试](tests/optical/overlay.c) 检查局部绘制、清除与 PNG 颜色。启用 BD-J 后额外验证交互 |
+| [分集映射](tests/m2.py) | 续作跨篇章、播出日偏差、分集缺失与重复、人工指定的篇章冲突 |
+| [文件操作](tests/file_actions.py) | 移动并撤销后检查条目身份、观看进度、字幕与音轨。另用 [Chrome](tests/web_scenarios.py) 检查重复点击和响应丢失后按原编号核对结果 |
+| [播放列表](apple/Tests/MyMediaKitTests/ShelfTests.swift) | 批量移除与远端改名同时发生，断网重启后保留合并结果并清除失效的当前影片 |
+| [媒体库分页](apple/Tests/MyMediaKitTests/CatalogTests.swift) | 恢复滚动位置时遇到断网，保留原页面，重试后检查分页顺序、循环游标和缩短的结果集 |
+
+播放联测默认运行 3 轮，Linux 覆盖率作业运行 50 轮。设置 `MYMEDIA_PLAYBACK_ROUNDS=100` 可验证 400 个短会话。达到 50 轮时，若最后三次常驻内存采样的最低值比最初三次的最高值多出 64 MiB，测试失败。这项检查用于发现明显增长，无法排除缓慢泄漏。
+
+iPhone 作业优先运行兼容的 iPhone 模拟器。没有可用模拟器时，先编译模拟器测试包，再用 Mac Catalyst 执行 UIKit 测试。可在 `apple/` 目录运行以下命令。
+
+```sh
+xcodebuild -project Phone/MyMedia.xcodeproj -scheme PhonePlaybackTests -destination 'platform=macOS,variant=Mac Catalyst' CODE_SIGN_IDENTITY=- test
+```
+
+真机验收时打开竖屏锁定进入全屏，将手机左右旋转再解锁，确认画面不反复翻转、播放不中断。拖动跨过正在显示的字幕后切换音轨，确认字幕与对白仍同步。按住投放按钮移出后松手，确认高亮消失且没有弹窗，再正常点按并取消投放。记录设备型号、系统版本和结果。自动测试不覆盖系统方向锁和真实接收设备。
+
 ## 行覆盖率
 
 CI 用 [分组调度器](tests/coverage_suites.py) 将容器集成测试分为分页、目录、媒体、媒体库、存储和缓存六组。每组单独启动 PostgreSQL 与 Redis，组内串行，同一数据库上的 outbox 先于 m1。独立的 PostgreSQL 服务同时按顺序运行 outbox 和 m1，验证另一版本的数据库。全部任务结束后才汇总覆盖率，失败组会显示在 Actions 作业摘要。可用 [分组测试](tests/test_coverage_suites.py) 检查测试列表。默认本地顺序执行，在下方命令前设置 `MYMEDIA_COVERAGE_WORKERS=6` 可复现 CI 的并行方式。
@@ -309,8 +345,10 @@ main 推送和拉取请求运行 Verify，纯文档或网站更新仅运行轻�
 全量检查中，服务端集成测试与 Web、Rust、iPhone 和 macOS 并行启动。[依赖准备脚本](tests/ci-deps.sh) 让 PostgreSQL 启动、系统包安装和浏览器检查与 Rust 缓存恢复并行，全部成功后再运行集成测试。浏览器覆盖率使用独立的插桩构建 `coverage/web`。镜像构建和手动触发的生产负载测试下载同一轮 Web 生产包（保留一天）。手动验收分为浏览器和媒体两组，各自在独立的 Linux Runner 上构建未插桩的调试版服务并使用独立的 PostgreSQL，与覆盖率测试并行。发布时，macOS 安装包也在独立的 Runner 上并行构建。两组验收和安装包构建都通过才能发布。BuildKit 跨轮复用镜像层，Rust 发布依赖按 Cargo 清单、锁文件和基础镜像缓存，每次提交重新编译项目代码。其他 Rust 作业各自缓存依赖。普通 Docker 构建仍从源码编译 Web。推送标签不会重复执行，正式发布需手动运行。`coverage` 作业要求 Rust、Web 和 Apple 的行覆盖率**各自至少达到 90%**。任一端低于门槛时，检查会列出未达标的端和各自还需覆盖的行数。项目加权总计仅供参考。各端直接比较整数，显示时才四舍五入。缺少任一端的结果或手写源文件没有覆盖数据时，检查失败。
 
 - Rust 使用 cargo-llvm-cov 合并工作区单元测试和 Python 启动的服务进程，统计各 crate 的 `src`，排除 `tests.rs` 和 `#[cfg(test)]` 测试代码。
-- Web 使用 Istanbul 统计 Playwright 在 Chrome 中执行的 TS 和 TSX 语句起始行。测试构建单独写入 `coverage/web`，发布构建和 Vitest 仍独立检查。
-- Apple 使用 Xcode 的 llvm-cov 统计 macOS 上编译的 Swift 应用、共享库和 C 播放桥。iOS 专属代码只做构建检查。各端都排除生成代码。
+- Web 使用同一套 Istanbul 插桩合并 Vitest、Playwright 在 Chrome 中执行的 TS 和 TSX 语句起始行及分支。正式页面和场景测试共用 [组件主题及查询配置](web/src/AppProviders.tsx)。参见 [Vitest 配置](web/vitest.coverage.mjs)、[浏览器测试入口](web/tests/scenarios.jsx) 和 [异常场景](tests/web_scenarios.py)。测试构建单独写入 `coverage/web`，发布构建和 Vitest 仍独立检查。
+- Apple 使用 Xcode 的 llvm-cov 统计 macOS 上编译的 Swift 应用、共享库和 C 播放桥。iOS 测试单独运行，不计入 macOS 行覆盖率。各端都排除生成代码。
+
+每次生成报告时，CI 摘要会单独列出服务端和 Apple 播放模块的行覆盖率，以及 Web 的 Istanbul 分支覆盖率。三端行覆盖率、两个播放模块的行覆盖率和 Web 分支覆盖率各自至少达到 90% 才能通过。每个分支按源文件、分支编号和分支内路径合并，跨页面和测试组重复执行只计一次。分支数据需要重新生成全部浏览器报告。
 
 从仓库根目录运行。先按上文安装 Web 依赖并完成常规构建。服务端需要 Docker、Chrome、FFmpeg、libvips 工具、Rust llvm-tools 和 cargo-llvm-cov。原盘覆盖测试另需 Clang、LLVM、[导航开发库及制盘工具](docs/原盘服务.md)。Python 环境需要 psycopg 3、testcontainers、redis 和 playwright。Apple 测试需要完整 Xcode、支持 libx264、libx265 和动态 HDR 帧探测的 FFmpeg 和 psycopg 3。服务端、Apple 播放和人物联调分别使用独立的全新测试库。
 

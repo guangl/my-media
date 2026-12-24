@@ -103,6 +103,35 @@ def read_movie(api, movie, path):
     return playing
 
 
+def checkpoint_recovery(api, db, movie, path):
+    playing = read_movie(api, movie, path)
+    checkpoint = dict(action="progress", session=playing["session"], sequence=1, position=12, elapsed=10)
+    assert api("WatchState", checkpoint)["affected"] == 1
+    newer = dict(checkpoint, sequence=2, position=25, elapsed=20)
+    # Fail the resume write after play_session was updated in the same statement.
+    db.execute("""
+        CREATE FUNCTION mymedia.reject_checkpoint() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+            RAISE EXCEPTION 'fixture connection failure' USING ERRCODE = '08006';
+        END $$;
+        CREATE TRIGGER reject_checkpoint BEFORE INSERT ON mymedia.resume
+        FOR EACH ROW EXECUTE FUNCTION mymedia.reject_checkpoint()
+    """)
+    try:
+        api("WatchState", newer, 503)
+        read_range(api, playing, path)
+        assert db.execute("""SELECT p.sequence,p.position,r.position FROM mymedia.play_session p
+                             JOIN mymedia.resume r ON r.session=p.id WHERE p.id=%s""",
+                          (playing["session"],)).fetchone() == (1, 12, 12)
+    finally:
+        db.execute("DROP TRIGGER reject_checkpoint ON mymedia.resume; DROP FUNCTION mymedia.reject_checkpoint()")
+    with ThreadPoolExecutor(4) as pool:
+        replies = list(pool.map(lambda request: api("WatchState", request), [newer, checkpoint, newer, newer]))
+    assert sum(reply.get("affected", 0) for reply in replies) == 1
+    assert api("WatchState", dict(action="resume", itemId=movie))["records"][0]["position"] == 25
+    api("WatchState", dict(action="close", session=playing["session"]))
+
+
 def task_for(db, kind):
     for _ in range(240):
         row = db.execute(
@@ -359,6 +388,7 @@ with psycopg.connect(url, autocommit=True) as db, tempfile.TemporaryDirectory() 
         ).fetchone() == (1,)
         assert api("ListLibraries")["libraries"][1]["unavailable"] == [str(b)]
         degraded_playback(api, b, movie, a / "film.mp4")
+        checkpoint_recovery(api, db, movie, a / "film.mp4")
     (root / "gone").rename(b)
     with server(root, 1) as api:
         task_for(db, "recovery")

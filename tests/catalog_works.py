@@ -102,7 +102,7 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
             }""")
             with page.expect_response("**/manage/catalog-filters/**") as option_response:
                 cards.first.click()
-            option_response.value.finished()
+            assert option_response.value.ok
             row = page.locator("[data-item-id]").first
             row.wait_for()
             assert not page.get_by_role("combobox", name="处理状态").count()
@@ -197,10 +197,14 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
             choose_scope("补全内容", "字幕补全")
             choose_scope("处理范围", "指定作品或季")
             search = page.get_by_role("textbox", name="搜索补全对象")
+            # Wait for the initial list before starting a second request. The
+            # browser may cancel the first response when the query changes.
+            other = page.get_by_role("checkbox", name="系列2", exact=True)
+            other.wait_for()
             search.fill("  系列1  ")
-            with page.expect_response(lambda r: r.url.endswith("/Catalog") and r.ok) as found:
+            with page.expect_response(lambda r: r.url.endswith("/Catalog") and r.ok):
                 search.press("Enter")
-            found.value.finished()
+            other.wait_for(state="detached")
             page.get_by_role("checkbox", name="系列1", exact=True).check()
             choose_scope("季", "第 1 季")
             page.get_by_text("已选 1 项", exact=True).wait_for()

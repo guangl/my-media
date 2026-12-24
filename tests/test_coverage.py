@@ -77,11 +77,6 @@ class CoverageTests(unittest.TestCase):
             source = root / "web/src/catalog.ts"
             source.parent.mkdir(parents=True)
             source.touch()
-            for suite in (
-                "browser", "overview-browser", "captions", "subtitles", "segments",
-                "versions", "movie-sets", "m2", "catalog-works", "catalog-10000", "catalog-100000",
-            ):
-                (root / f"{suite}.json").write_text("[]")
             for suite, hits in (
                 ("duplicates", [1, 1, 0, 0]),
                 ("local_media", [1, 0, 1, 0]),
@@ -90,15 +85,46 @@ class CoverageTests(unittest.TestCase):
                 data = {
                     "statementMap": {i: {"start": {"line": i + 1}} for i in range(4)},
                     "s": dict(enumerate(hits)),
+                    "b": {"0": hits[:2], "1": hits[2:]},
                 }
                 (root / f"{suite}.json").write_text(json.dumps([{"src/catalog.ts": data}]))
+            partial = json.loads((root / "duplicates.json").read_text())
+            for suite in (
+                "browser", "overview-browser", "captions", "subtitles", "segments",
+                "versions", "movie-sets", "m2", "catalog-works", "catalog-10000", "catalog-100000",
+            ):
+                (root / f"{suite}.json").write_text(json.dumps(partial))
+            (root / "units.jsonl").write_text(json.dumps(partial[0]))
+            (root / "scenarios.json").write_text(json.dumps(partial))
             with patch.multiple(check_coverage, ROOT=root, REPORTS=root):
                 harvest = root / "harvest.json"
                 report_with_hits = harvest.read_text()
-                harvest.write_text("[]")
-                self.assertEqual(check_coverage.web(), "3/4")
+                incomplete = json.loads(report_with_hits)
+                del incomplete[0]["src/catalog.ts"]["b"]
+                harvest.write_text(json.dumps(incomplete))
+                with self.assertRaisesRegex(ValueError, "Missing branch counts in harvest"):
+                    check_coverage.web()
+                stale = json.loads(report_with_hits)
+                stale[0]["src/catalog.ts"]["statementMap"]["1"]["start"]["line"] = 20
+                harvest.write_text(json.dumps(stale))
+                with self.assertRaisesRegex(ValueError, "Inconsistent instrumentation in harvest"):
+                    check_coverage.web()
+                harvest.write_text(json.dumps(partial))
+                with patch("check_coverage.report_ratio") as report:
+                    with self.assertRaisesRegex(SystemExit, "Web branches below 90%"):
+                        check_coverage.web()
+                    report.assert_called_once_with("Web branches", 3, 4)
                 harvest.write_text(report_with_hits)
-                self.assertEqual(check_coverage.web(), "4/4")
+                with patch("check_coverage.report_ratio") as report:
+                    self.assertEqual(check_coverage.web(), "4/4")
+                    report.assert_called_once_with("Web branches", 4, 4)
+                for filename in ("units.jsonl", "scenarios.json", "browser.json"):
+                    report = root / filename
+                    data = report.read_text()
+                    report.write_text("[]" if filename.endswith(".json") else "")
+                    with self.assertRaisesRegex(ValueError, "Empty coverage report"):
+                        check_coverage.web()
+                    report.write_text(data)
                 for suite in ("duplicates", "harvest"):
                     report = root / f"{suite}.json"
                     data = report.read_text()
@@ -107,8 +133,35 @@ class CoverageTests(unittest.TestCase):
                         check_coverage.web()
                     report.write_text(data)
 
+    def test_other_modules_do_not_inflate_playback_coverage(self):
+        for platform, folder in (("server", "server/app/src/playback"),
+                                 ("apple", "apple/Sources/MyMediaKit/Playback")):
+            root = check_coverage.ROOT / folder
+            lines = {root / "one": dict.fromkeys(range(9), True), root / "nested/two": {1: False},
+                     root.parent / "other": dict.fromkeys(range(90), True)}
+            with patch("check_coverage.report_ratio") as report:
+                self.assertEqual(check_coverage.summarize(platform, set(lines), lines), "99/100")
+                report.assert_called_once_with(f"{platform} playback lines", 9, 10)
+            lines[root / "one"][0] = False
+            with self.assertRaisesRegex(SystemExit, f"{platform} playback lines below 90%"):
+                check_coverage.summarize(platform, set(lines), lines)
+
+    def test_branch_threshold_uses_exact_counts_and_requires_data(self):
+        check_coverage.require_coverage("Web branches", 9, 10)
+        with self.assertRaises(SystemExit):
+            check_coverage.require_coverage("Web branches", 89999, 100000)
+        with self.assertRaises(ValueError):
+            check_coverage.require_coverage("Web branches", 0, 0)
+
     def test_exact_threshold_passes(self):
         check_coverage.check("9/10", "90/100", "900/1000")
+
+    def test_individual_measurement_jobs_reject_low_coverage(self):
+        check_coverage.check_counts(server="9/10", web="9/10")
+        with self.assertRaisesRegex(SystemExit, "web"):
+            check_coverage.check_counts(server="100/100", web="8/10")
+        with self.assertRaisesRegex(SystemExit, "apple"):
+            check_coverage.check_counts(apple="89/100")
 
     def test_other_platforms_cannot_compensate_for_a_shortfall(self):
         for i, platform in enumerate(("server", "web", "apple")):

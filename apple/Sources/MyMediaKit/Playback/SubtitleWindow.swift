@@ -50,21 +50,52 @@ struct SubtitleWindow: Sendable {
     return Self(start: start, cues: [], frames: try splitPNG(data))
   }
 
-  static func parse(_ vtt: String) -> [Cue] {
-    func seconds(_ time: String) -> Double? {
-      let values = time.split(separator: ":").compactMap { Double($0) }
-      guard (2...3).contains(values.count) else { return nil }
-      return values.reduce(0) { $0 * 60 + $1 }
-    }
-    let blocks = vtt.replacingOccurrences(of: "\r", with: "").components(separatedBy: "\n\n")
-    return blocks.compactMap { block in
-      let lines = block.trimmingCharacters(in: .newlines).components(separatedBy: "\n")
-      guard let index = lines.firstIndex(where: { $0.contains(" --> ") }) else { return nil }
-      let times = lines[index].components(separatedBy: " --> ")
-      guard times.count == 2, let from = seconds(times[0]), let end = seconds(times[1]), from < end
+  enum Format { case webVTT, srt, ass }
+
+  static func parse(_ source: String, format: Format = .webVTT) -> [Cue] {
+    func seconds(_ time: Substring) -> Double? {
+      switch format {
+      case .webVTT:
+        guard time.wholeMatch(of: /(?:[0-9]{2,}:)?[0-9]{2}:[0-9]{2}\.[0-9]{3}/) != nil
+        else { return nil }
+      case .srt, .ass:
+        guard time.wholeMatch(of: /(?:[0-9]+:)?[0-9]{2}:[0-9]{2}[.,][0-9]{1,3}/) != nil
+        else { return nil }
+      }
+      let clock = time.replacingOccurrences(of: ",", with: ".")
+      let fields = clock.split(separator: ":", omittingEmptySubsequences: false)
+      guard (2...3).contains(fields.count),
+        let hours = Int(fields.count == 3 ? fields[0] : "0"), hours >= 0,
+        let minutes = Int(fields[fields.count - 2]), (0..<60).contains(minutes),
+        let seconds = Double(fields[fields.count - 1]), (0..<60).contains(seconds)
       else { return nil }
-      let text = lines.dropFirst(index + 1).joined(separator: "\n")
-        .replacingOccurrences(of: "<[^>]*>", with: "", options: .regularExpression)
+      return Double(hours) * 3600 + Double(minutes) * 60 + seconds
+    }
+    let content = source.dropFirst(source.first == "\u{feff}" ? 1 : 0)
+    let lines = content.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
+    return lines.split { $0.allSatisfy(\.isWhitespace) }.compactMap { block in
+      if format == .webVTT, let first = block.first,
+        first.split(whereSeparator: \.isWhitespace).first == "NOTE"
+      {
+        return nil
+      }
+      guard let index = block.firstIndex(where: { $0.contains("-->") }) else { return nil }
+      let times = block[index].split(whereSeparator: \.isWhitespace)
+      guard times.count >= 3, times[1] == "-->", !times.dropFirst(3).contains("-->"),
+        let from = seconds(times[0]), let end = seconds(times[2]), from < end
+      else { return nil }
+      let text = block.suffix(from: index + 1).joined(separator: "\n")
+        // Strip supported cue tags and inline timestamps, preserving comparisons and literal brackets.
+        .replacingOccurrences(
+          of: #"(?i)</?(?:(?:b|i|u|s|c|ruby|rt)(?:\.[^\s<>]+)?|"#
+            + #"(?:font|v|lang)(?:\.[^\s<>]+)?(?:[ \t][^<>\r\n]*)?)>|"#
+            + #"<(?:[0-9]{2,}:)?[0-9]{2}:[0-9]{2}\.[0-9]{3}>"#,
+          with: "", options: .regularExpression
+        )
+        .replacingOccurrences(of: "&nbsp;", with: "\u{a0}")
+        .replacingOccurrences(of: "&lrm;", with: "\u{200e}").replacingOccurrences(
+          of: "&rlm;", with: "\u{200f}"
+        )
         .replacingOccurrences(of: "&lt;", with: "<").replacingOccurrences(of: "&gt;", with: ">")
         .replacingOccurrences(of: "&amp;", with: "&")
       return Cue(range: from..<end, text: text)
@@ -95,8 +126,10 @@ struct SubtitleWindow: Sendable {
   }
 
   func text(at time: Double) -> String {
-    let relative = time - Double(start)
-    return cues.filter { $0.range.contains(relative) }.map(\.text).joined(separator: "\n")
+    let origin = Double(start)
+    return cues.filter {
+      origin + $0.range.lowerBound <= time && time < origin + $0.range.upperBound
+    }.map(\.text).joined(separator: "\n")
   }
 
   func image(at time: Double) -> CGImage? {

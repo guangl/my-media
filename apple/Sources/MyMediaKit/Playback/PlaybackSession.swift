@@ -50,3 +50,17 @@ struct PhonePlaybackLayout {
     rotated ? CGSize(width: window.height, height: window.width) : window
   }
 }
+
+struct PhonePlaybackCanvas<Content: View>: View {
+  @ViewBuilder let content: Content
+
+  var body: some View {
+    GeometryReader { proxy in
+      let layout = PhonePlaybackLayout(window: proxy.size)
+      content
+        .frame(width: layout.canvas.width, height: layout.canvas.height)
+        .rotationEffect(.degrees(layout.rotated ? 90 : 0))
+        .position(x: proxy.size.width / 2, y: proxy.size.height / 2)
+    }
+  }
+}

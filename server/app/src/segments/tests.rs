@@ -178,6 +178,9 @@ fn community_skips_require_matching_bounds_and_respect_local_choices() {
     assert_eq!(report["segments"][0]["end"], 105.646);
     assert_eq!(report["segments"][1]["action"], "manual");
     assert_eq!(report["segments"][1]["end"], 1420.032);
+    entry.analysis = Some(json!({"candidates":[{"kind":"op","manualOnly":true}]}));
+    assert_eq!(entry.report()["segments"][0]["action"], "manual");
+    entry.analysis = None;
     entry.online.intro = json!({"intro":{"start_ms":0,"end_ms":36000}});
     assert_eq!(entry.report()["segments"], json!([]));
     entry.online.intro = json!(null);

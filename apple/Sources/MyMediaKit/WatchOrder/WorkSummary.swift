@@ -154,6 +154,11 @@ struct EpisodeSummary: View {
     revisions[server, default: 0] += 1
   }
 
+  func sourcesDeleted(_ server: String) {
+    CatalogPreviewStore.shared.invalidate(server)
+    revisions[server, default: 0] += 1
+  }
+
   func summary(_ server: String, _ clip: Clip, _ original: WorkSummary?) -> WorkSummary? {
     guard var value = original, let change = changes[Key(server, clip)] else { return original }
     let total = value.episodes + value.specials

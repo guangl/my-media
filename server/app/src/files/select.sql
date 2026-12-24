@@ -1,12 +1,23 @@
-WITH selected AS (
- SELECT c.* FROM mymedia.catalog c JOIN jsonb_to_recordset($2::jsonb) q(id uuid,revision bigint)
- USING(id,revision) WHERE NOT removed AND library_id=$1::uuid
- AND ($3<>'intake' OR (note='等待入库整理' AND NOT EXISTS(SELECT FROM mymedia.organize_rule WHERE library_id=c.library_id)))
+-- Match the work identity used in catalog/series.sql and the version groups
+-- in catalog/versions. Resolve both sides again when executing the preview.
+WITH candidates AS NOT MATERIALIZED (
+ SELECT c.*, CASE $3::text
+   WHEN 'work' THEN coalesce(c.library_id::text||'/tmdb-'||substring(c.path from '(?i)\[tmdbid=([0-9]+)\]'),
+                              mymedia.work_key(c.library_id,c.series,c.year,c.id))
+   WHEN 'episode' THEN mymedia.cut_key(c.library_id,c.path,c.manual_cut)
+ END AS scope_key
+ FROM mymedia.catalog c WHERE c.library_id=$1::uuid AND NOT c.removed
+), selected AS (
+ SELECT DISTINCT ON (c.id) c.* FROM candidates c JOIN jsonb_to_recordset($2::jsonb) q(id uuid,revision bigint)
+ USING(id,revision)
+ WHERE ($3<>'intake' OR (note='等待入库整理' AND NOT EXISTS(SELECT FROM mymedia.organize_rule WHERE library_id=c.library_id)))
+), expanded AS (
+ SELECT * FROM selected WHERE $3 NOT IN ('work','episode')
+ UNION ALL
+ SELECT * FROM candidates WHERE $3 IN ('work','episode')
+ AND scope_key IN (SELECT scope_key FROM selected)
 ), targets AS (
- SELECT DISTINCT ON(c.id) c.*,l.roots,l.naming,l.unavailable FROM selected s JOIN mymedia.catalog c
- ON c.library_id=s.library_id AND NOT c.removed AND
- (c.id=s.id OR ($3='work' AND c.series<>'' AND c.series=s.series AND c.year=s.year)
-    OR ($3='episode' AND mymedia.watch_key(s.library_id,s.path)=mymedia.watch_key(c.library_id,c.path)))
+ SELECT c.*,l.roots,l.naming,l.unavailable FROM expanded c
  JOIN mymedia.library l ON l.id=c.library_id AND NOT l.retired
  WHERE (SELECT count(*) FROM selected)=jsonb_array_length($2::jsonb)
  ORDER BY c.id LIMIT 1001

@@ -7,7 +7,7 @@ from threading import Barrier
 from time import sleep
 from unittest.mock import Mock, patch
 
-from coverage_suites import GROUPS, database, main, run_migrations, run_swift_tests, suites
+from coverage_suites import GROUPS, database, main, require_swift_cases, run_migrations, run_swift_tests, suites
 
 
 class CoverageSuites(unittest.TestCase):
@@ -38,6 +38,25 @@ class CoverageSuites(unittest.TestCase):
         self.assertEqual([n for n in names if database(n) == "mymedia_test"], ["outbox", "m1"])
         self.assertEqual(len({database(n) for n in names}), len(names) - 1)
         self.assertEqual(GROUPS["paging"], ("catalog_paging",))
+
+    def test_swift_playback_requires_completed_cases_even_after_successful_exit(self):
+        with TemporaryDirectory() as folder:
+            report = Path(folder) / "playback.xml"
+            with self.assertRaisesRegex(RuntimeError, "seek"):
+                require_swift_cases(report, ["seek"])
+            swift = report.with_name("playback-swift-testing.xml")
+            for result in ("<skipped/>", "<error/>", "<failure/>", ""):
+                swift.write_text(
+                    f'<testsuites><testsuite><testcase name="seek()">{result}</testcase>'
+                    '<testcase name="other()"/></testsuite></testsuites>'
+                )
+                if result:
+                    with self.assertRaisesRegex(RuntimeError, "seek"):
+                        require_swift_cases(report, ["seek"])
+                else:
+                    require_swift_cases(report, ["seek", "other"])
+            with self.assertRaisesRegex(RuntimeError, "rotation"):
+                require_swift_cases(report, ["seek", "rotation"])
 
     @unittest.skipUnless(os.name == "posix", "SwiftPM coverage runs on macOS")
     def test_swift_profiles_are_saved_before_the_next_batch_and_must_be_fresh(self):

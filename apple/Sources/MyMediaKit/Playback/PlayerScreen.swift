@@ -169,22 +169,16 @@ extension PlayerScreen {
     #endif
     return Group {
       #if os(iOS)
-        GeometryReader { proxy in
-          let layout = PhonePlaybackLayout(window: proxy.size)
-          playbackSurface
-            .frame(width: layout.canvas.width, height: layout.canvas.height)
-            .rotationEffect(.degrees(layout.rotated ? 90 : 0))
-            .position(x: proxy.size.width / 2, y: proxy.size.height / 2)
-        }
-        .onPreferenceChange(PhoneControlPressed.self) { pressed in
-          pressingControl = pressed
-          interaction = Date()
-        }
-        .onChange(of: player.paused) { _, paused in
-          if !paused && !locked { visible = true }
-          interaction = Date()
-        }
-        .ignoresSafeArea().statusBarHidden().persistentSystemOverlays(.hidden)
+        PhonePlaybackCanvas { playbackSurface }
+          .onPreferenceChange(PhoneControlPressed.self) { pressed in
+            pressingControl = pressed
+            interaction = Date()
+          }
+          .onChange(of: player.paused) { _, paused in
+            if !paused && !locked { visible = true }
+            interaction = Date()
+          }
+          .ignoresSafeArea().statusBarHidden().persistentSystemOverlays(.hidden)
       #else
         playbackSurface
           .environment(\.playerPointer, pointer)

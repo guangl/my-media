@@ -279,39 +279,41 @@ extension PlayerScreen {
       Image(systemName: "gearshape.fill").frame(width: 44, height: 44)
         .contentShape(Rectangle()).accessibilityLabel("播放控制")
     }
-    .popover(isPresented: $playbackMenuOpen) {
-      VStack(alignment: .leading, spacing: 0) {
-        Menu {
-          speedMenu
-        } label: {
-          panelRow("播放速度", icon: "speedometer")
+    .popover(isPresented: $playbackMenuOpen) { phonePanelContent }
+  }
+
+  var phonePanelContent: some View {
+    VStack(alignment: .leading, spacing: 0) {
+      Menu {
+        speedMenu
+      } label: {
+        panelRow("播放速度", icon: "speedometer")
+      }
+      Divider()
+      Menu {
+        ForEach([15, 30, 45, 60], id: \.self) { minutes in
+          Button("\(minutes) 分钟") { sleep = Date().addingTimeInterval(Double(minutes * 60)) }
         }
+        if sleep != nil { Button("取消定时") { sleep = nil } }
+      } label: {
+        panelRow(
+          sleep.map { "退出于 " + $0.formatted(date: .omitted, time: .shortened) } ?? "定时关闭",
+          icon: "timer")
+      }
+      if player.hasDiscOptions {
         Divider()
-        Menu {
-          ForEach([15, 30, 45, 60], id: \.self) { minutes in
-            Button("\(minutes) 分钟") { sleep = Date().addingTimeInterval(Double(minutes * 60)) }
-          }
-          if sleep != nil { Button("取消定时") { sleep = nil } }
+        Button {
+          playbackMenuOpen = false
+          settings = true
         } label: {
-          panelRow(
-            sleep.map { "退出于 " + $0.formatted(date: .omitted, time: .shortened) } ?? "定时关闭",
-            icon: "timer")
-        }
-        if player.hasDiscOptions {
-          Divider()
-          Button {
-            playbackMenuOpen = false
-            settings = true
-          } label: {
-            panelRow("原盘选项", icon: "opticaldisc")
-          }
+          panelRow("原盘选项", icon: "opticaldisc")
         }
       }
-      .buttonStyle(.borderless).labelStyle(.titleAndIcon)
-      .font(.body).foregroundStyle(.primary).tint(.primary)
-      .frame(width: 200).padding(12)
-      .presentationCompactAdaptation(.popover)
     }
+    .buttonStyle(.borderless).labelStyle(.titleAndIcon)
+    .font(.body).foregroundStyle(.primary).tint(.primary)
+    .frame(width: 200).padding(12)
+    .presentationCompactAdaptation(.popover)
   }
 }
 

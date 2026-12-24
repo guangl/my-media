@@ -77,6 +77,95 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
                 time.sleep(0.1)
             raise AssertionError(f"Library {library} did not finish reconciliation")
 
+        # Work identity follows the catalog even when names disagree. Version
+        # selections must also honor manual overrides on unselected siblings.
+        scope_root = area / "scopes"
+        fixtures = [scope_root / name for name in (
+            "Show [tmdbid=111]/Blue.S01E01.mp4",
+            "Show [tmdbid=222]/Blue.S01E02.mp4",
+            "Other [TMDBID=111]/Other.S01E03.mp4",
+            "Video.S01E01.720p.mp4", "Video.S01E01.1080p.mp4", "Different.S01E01.mp4",
+        )]
+        for path in fixtures:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(path.name.encode())
+        scope_lib = api("CreateLibrary", dict(name="范围", roots=[str(scope_root)], kind="series",
+                                             provider="local", language="zh-CN"))["id"]
+        wait_for(api, "completed", api("ManageTask", dict(action="scan", id=scope_lib))["id"])
+        wait_for_idle_library(db, scope_lib)
+        db.execute("""UPDATE mymedia.catalog SET year='2024', series=CASE
+                      WHEN path=%s THEN 'Other' ELSE 'Blue' END WHERE library_id=%s""",
+                   (str(fixtures[2]), scope_lib))
+        endpoint = api.base + "/manage/files/" + scope_lib
+
+        def selected_file(index):
+            key, rev = db.execute("SELECT id::text,revision FROM mymedia.catalog WHERE library_id=%s AND path=%s",
+                                  (scope_lib, str(fixtures[index]))).fetchone()
+            return dict(id=key, revision=rev)
+
+        def deletion(scope, index, expected):
+            preview = call(dict(action="delete", scope=scope, items=[selected_file(index)]))
+            assert sorted(f["path"] for f in preview["files"]) == sorted(str(fixtures[i]) for i in expected), preview
+            return preview
+
+        def regroup(action, indices):
+            rows = [selected_file(i) for i in indices]
+            body = dict(action=action, items=[dict(id=r["id"], revision=str(r["revision"])) for r in rows])
+            req = Request(api.base + "/manage/versions/" + scope_lib, json.dumps(body).encode(),
+                          {"Content-Type": "application/json"})
+            assert json.load(local.open(req, timeout=10))["affected"] == len(rows)
+
+        deletion("work", 0, [0, 2])
+        deletion("work", 1, [1])
+        old_plan = deletion("episode", 4, [3, 4])
+        regroup("split", [3])
+        run(old_plan, 400)
+        assert all(path.read_bytes() == path.name.encode() for path in fixtures)
+        wait_for_reconciliation(scope_lib)
+        deletion("episode", 3, [3])
+        regroup("merge", [4, 5])
+        deletion("version", 4, [4])
+        merged = deletion("episode", 4, [4, 5])
+        assert run(merged) == dict(completed=2, verifiedDelete=merged["token"])
+        assert all(not path.exists() for path in fixtures[4:])
+        assert all(path.read_bytes() == path.name.encode() for path in fixtures[:4])
+        # A watcher can republish the same name after unlink but before the
+        # operation receipt. Never announce success or unlink the replacement.
+        wait_for_reconciliation(scope_lib)
+        replacement = fixtures[3]
+        replaced = deletion("version", 3, [3])
+        db.execute("""
+            CREATE FUNCTION mymedia.pause_delete() RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN
+                PERFORM pg_advisory_xact_lock(918254);
+                RETURN NEW;
+            END $$;
+            CREATE TRIGGER pause_delete BEFORE UPDATE OF completed ON mymedia.file_plan
+            FOR EACH ROW EXECUTE FUNCTION mymedia.pause_delete()
+        """)
+        with ThreadPoolExecutor(1) as worker:
+            db.execute("SELECT pg_advisory_lock(918254)")
+            try:
+                receipt = worker.submit(run, replaced, 400)
+                for _ in range(200):
+                    if not replacement.exists():
+                        break
+                    if receipt.done():
+                        raise AssertionError(receipt.result())
+                    time.sleep(.025)
+                assert not replacement.exists()
+                with replacement.open("xb") as recreated:
+                    recreated.write(b"new arrival")
+            finally:
+                db.execute("SELECT pg_advisory_unlock(918254)")
+            receipt.result(timeout=10)
+        db.execute("DROP TRIGGER pause_delete ON mymedia.file_plan; DROP FUNCTION mymedia.pause_delete()")
+        assert replacement.read_bytes() == b"new arrival"
+        history = json.load(local.open(endpoint, timeout=5))
+        stopped = next(job for job in history if job["id"] == replaced["token"])
+        assert stopped["status"] == "stopped" and "原路径" in stopped["message"], stopped
+        print("Work and manual version scopes OK", flush=True)
+
         for action in ("copy", "move", "link", "delete"):
             folder = area / action
             folder.mkdir()
@@ -321,6 +410,13 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
         assert str(root) not in json.dumps(info)
         assert run(call({}, "/undo/" + plan["token"]))["completed"] == 3
         assert video.is_file() and not dest.exists() and video.with_suffix(".zh.srt").is_file()
+        wait_for_reconciliation(lib)
+        restored = api("Catalog", dict(libraryId=lib))["items"]
+        assert [(row["id"], row["path"]) for row in restored] == [(item["id"], str(video))]
+        assert db.execute("""SELECT position FROM mymedia.resume r JOIN mymedia.catalog c
+                             ON r.item_id=c.id AND r.watch_key=mymedia.watch_key(c.library_id,c.path)
+                             WHERE c.id=%s""", (item["id"],)).fetchall() == [(0.5,)]
+        assert video.with_suffix(".ja.m4a").read_bytes() == b"audio"
         print("flat layout and undo OK")
 
         folder = area / "duplicates"
@@ -438,6 +534,18 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
                 page.goto(api.base+f"/catalog?library={group}&files=1")
                 boxes=page.locator("[data-item-id] input[type=checkbox]")
                 boxes.nth(0).check()
+                page.get_by_role("button", name="文件操作", exact=True).click()
+                drawer = page.get_by_role("dialog", name="文件操作")
+                drawer.get_by_text("已选 1 项", exact=True).wait_for()
+                action = drawer.get_by_role("combobox", name="操作方式")
+                for value in ("copy", "move", "link", "delete"):
+                    choose(action, value)
+                drawer.get_by_role("button", name="预览文件清单").click()
+                drawer.locator('button:enabled').filter(has_text="取消预览").focus()
+                assert drawer.get_by_role("button", name="执行永久删除").is_disabled()
+                page.keyboard.press("Escape")
+                drawer.wait_for(state="detached")
+                assert boxes.nth(0).is_checked()
                 boxes.nth(1).check()
                 page.get_by_role("button", name="轨道与版本对比").click()
                 page.get_by_text("三段指纹相似", exact=False).wait_for()

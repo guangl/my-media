@@ -42,3 +42,19 @@ it("groups editions by known identity and year and keeps revisions", () => {
   const privateEntry = { ...entry, provider: "av", title: "中文片名", externalId: "ABC-123" };
   expect(selected([privateEntry], "av")[0]).toMatchObject({ query: "ABC-123", external: "" });
 });
+
+it("uses the filename or title when no private media ID is available", () => {
+  const row = {
+    id: "1",
+    series: "",
+    year: "unknown",
+    provider: "local",
+    externalId: "",
+    revision: "4",
+    path: "/media/Demo.2024.mp4",
+    season: "",
+  };
+  expect(selected([row], "av")[0]).toMatchObject({ query: "Demo.2024", year: undefined });
+  expect(selected([{ ...row, path: "", title: "Fallback" }], "av")[0]?.query).toBe("Fallback");
+  expect(selected([row], "movie")[0]?.query).toBe(row.path);
+});
