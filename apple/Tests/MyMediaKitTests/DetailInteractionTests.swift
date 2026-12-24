@@ -289,3 +289,12 @@ private func episodeRows() -> [Clip] {
   #expect(!DetailPlayback.accepts(translated, replacing: episodeRows()[1]))
   #expect(DetailPlayback.accepts(translated, replacing: nil))
 }
+
+@Test func privateDetailOmitsQualityButKeepsTechnicalInfo() {
+  var item = Clip()
+  item.technical = "4K"
+  #expect(item.detailMetadata.contains("4K"))
+  item.provider = "av"
+  #expect(!item.detailMetadata.contains("4K"))
+  #expect(item.technical == "4K")
+}

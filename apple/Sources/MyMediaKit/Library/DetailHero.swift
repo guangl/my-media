@@ -258,7 +258,7 @@ extension Clip {
   var detailMetadata: String {
     let duration = episodeDuration
     return [
-      duration == "时长未知" ? "" : duration, detailDate, detailResolution,
+      duration == "时长未知" ? "" : duration, detailDate, provider == "av" ? "" : detailResolution,
     ]
     .filter { !$0.isEmpty }.joined(separator: "  ·  ")
   }
