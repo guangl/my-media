@@ -1,3 +1,4 @@
+import AVFoundation
 import Foundation
 import Testing
 
@@ -107,3 +108,89 @@ import Testing
       bounds.anchor(after: CGSize(width: -800, height: 900), from: middle) == CGPoint(x: 0, y: 1))
   }
 #endif
+
+private final class FailedMediaItem: AVPlayerItem, @unchecked Sendable {
+  override var status: AVPlayerItem.Status { .failed }
+}
+
+@Test @MainActor func failedDirectBufferBypassesCacheBeforeReportingNativeError() throws {
+  let client = PlaybackClient(address: "http://127.0.0.1:1")
+  let model = PlayerModel(client: client, downloads: nil)
+  defer { model.close() }
+  let origin = try #require(URL(string: "http://127.0.0.1:1/play/video.mp4"))
+  let item = FailedMediaItem(url: origin)
+  model.info = SessionInfo.with {
+    $0.url = "/play/video.mp4"
+    $0.mode = "direct"
+    $0.duration = 120
+    $0.playbackCacheMode = "memory"
+    $0.playbackCacheMib = 32
+  }
+  model.directBuffer = DirectBuffer(
+    origin: origin, duration: 120, capacity: 32 << 20, mode: "memory")
+  #expect(model.handlePlaybackFailure(item))
+  #expect(model.bypassDirectBuffer)
+  #expect(model.directBuffer == nil)
+  #expect(model.error.isEmpty)
+  #expect((model.native.currentItem?.asset as? AVURLAsset)?.url == origin)
+  #expect(model.handlePlaybackFailure(item))
+  #expect(!model.error.isEmpty)
+}
+
+@Test @MainActor func failedSegmentBufferReturnsToOriginalPlaylist() throws {
+  let client = PlaybackClient(address: "http://127.0.0.1:1")
+  let model = PlayerModel(client: client, downloads: nil)
+  defer { model.close() }
+  let origin = try #require(URL(string: "http://127.0.0.1:1/play/master.m3u8"))
+  model.info = SessionInfo.with {
+    $0.url = "/play/master.m3u8"
+    $0.mode = "remux"
+    $0.duration = 120
+  }
+  model.hlsBuffer = try HLSBuffer(
+    origin: origin, capacity: 1024, playlist: Data("#EXTM3U\n#EXTINF:4.0,\n0.m4s\n".utf8))
+  #expect(model.handlePlaybackFailure(FailedMediaItem(url: origin)))
+  #expect(model.hlsBuffer == nil)
+  #expect(!model.bypassDirectBuffer)
+  #expect(model.error.isEmpty)
+  #expect((model.native.currentItem?.asset as? AVURLAsset)?.url == origin)
+}
+
+private final class BufferedMediaItem: AVPlayerItem, @unchecked Sendable {
+  override var loadedTimeRanges: [NSValue] {
+    [NSValue(timeRange: CMTimeRange(start: .zero, end: CMTime(value: 30, timescale: 1)))]
+  }
+  override func currentTime() -> CMTime { CMTime(value: 12, timescale: 1) }
+}
+
+@Test @MainActor func nativeBufferReportsOnlyTheRemainingRangeAfterSeek() throws {
+  let model = PlayerModel(client: PlaybackClient(address: "http://127.0.0.1:1"), downloads: nil)
+  defer { model.close() }
+  let item = BufferedMediaItem(url: URL(fileURLWithPath: "/unused"))
+  model.updateNative(item, time: 12, now: .now)
+  #expect(model.buffer == 18)
+  model.updateNative(item, time: 31, now: .now)
+  #expect(model.buffer == 0)
+}
+
+@Test func wideColorCroppingPreservesHorizontalAndVerticalSafetyMargins() throws {
+  let width = 128
+  let height = 96
+  var data = Data(repeating: 0, count: width * height * 8)
+  for row in 12..<(height - 12) {
+    for column in 8..<(width - 8) {
+      data[(row * width + column) * 8 + 5] = 255
+    }
+  }
+  let bars = try #require(BlackBars.measure(data, width: width, height: height, wide: true))
+  #expect(bars == BlackBars(horizontal: 6, vertical: 10))
+  let context = try #require(
+    CGContext(
+      data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+      space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+  )
+  let image = try #require(context.makeImage())
+  let cropped = bars.crop(image)
+  #expect(cropped.width == 116 && cropped.height == 76)
+  #expect(BlackBars().crop(image) === image)
+}
