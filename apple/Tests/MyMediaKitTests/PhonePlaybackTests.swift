@@ -75,19 +75,26 @@ import Testing
         Color.black
       }
     }.frame(width: viewport.width, height: viewport.height)
-    let image = try #require(ImageRenderer(content: content).cgImage)
-    #expect(image.width == Int(viewport.width) && image.height == Int(viewport.height))
+    // Read the owned bitmap directly. Cropping a lazy CGImage can time out waiting
+    // for the simulator's image provider before the first pixel is available.
+    let width = Int(viewport.width)
+    let height = Int(viewport.height)
     let context = try #require(
       CGContext(
-        data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+        data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
         space: CGColorSpaceCreateDeviceRGB(),
-        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
-    for column in [10, image.width - 10] {
-      for row in [10, image.height - 10] {
-        let pixel = try #require(image.cropping(to: CGRect(x: column, y: row, width: 1, height: 1)))
-        context.clear(CGRect(x: 0, y: 0, width: 1, height: 1))
-        context.draw(pixel, in: CGRect(x: 0, y: 0, width: 1, height: 1))
-        let rgba = try #require(context.data).assumingMemoryBound(to: UInt8.self)
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+          | CGBitmapInfo.byteOrder32Big.rawValue))
+    var renderedSize = CGSize.zero
+    ImageRenderer(content: content).render { size, draw in
+      renderedSize = size
+      draw(context)
+    }
+    #expect(renderedSize == viewport)
+    let pixels = try #require(context.data).assumingMemoryBound(to: UInt8.self)
+    for column in [10, width - 10] {
+      for row in [10, height - 10] {
+        let rgba = pixels.advanced(by: row * context.bytesPerRow + column * 4)
         let white = column == 10
         #expect(rgba[3] == 255)
         #expect(rgba[0] == (white ? 255 : 0))
