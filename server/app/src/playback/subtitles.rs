@@ -7,7 +7,7 @@ use axum::{
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
-use std::time::Duration;
+use std::{fmt::Write, time::Duration};
 use tokio::{io::AsyncReadExt, sync::Semaphore};
 
 fn rank(label: &str) -> Option<u8> {
@@ -140,29 +140,85 @@ pub(super) async fn deliver(session: &Session, resource: &str, head: bool) -> Ht
             Ok(Err(_)) => headers[0].1 = "text/vtt; charset=utf-8",
         }
     }
-    let slice = session.input(&mut cmd, start.into(), f64::from(start) + 16., false);
-    if slice.is_some() && !bitmap {
-        cmd.args(["-ss", "0"]);
-    }
-    cmd.args(["-t", "16"]);
-    if bitmap {
+    let end = u64::from(start) + 16;
+    if !bitmap {
+        // FFmpeg may seek back to the preceding keyframe. Its WebVTT muxer
+        // otherwise shifts every cue forward to avoid negative timestamps.
+        let slice = session.input(&mut cmd, start.saturating_sub(16).into(), end as f64, true);
         cmd.args([
-            "-filter_complex",
-            &format!("[0:s:{index}]fps=2:start_time=0,scale=960:-2,format=rgba"),
-            "-frames:v",
-            "32",
-            "-c:v",
-            "png",
-            "-threads",
-            "1",
+            "-to",
+            &end.to_string(),
+            "-map",
+            &format!("0:s:{index}"),
+            "-avoid_negative_ts",
+            "disabled",
             "-f",
-            "image2pipe",
+            "webvtt",
         ]);
-    } else {
-        cmd.args(["-map", &format!("0:s:{index}"), "-f", "webvtt"]);
+        let bytes = collect(cmd, Some((session, slice)), MAX_BYTES).await?;
+        return Ok((headers, text_window(&bytes, start)?).into_response());
     }
+    let slice = session.input(&mut cmd, start.into(), end as f64, false);
+    cmd.args(["-t", "16"]);
+    cmd.args([
+        "-filter_complex",
+        &format!("[0:s:{index}]fps=2:start_time=0,scale=960:-2,format=rgba"),
+        "-frames:v",
+        "32",
+        "-c:v",
+        "png",
+        "-threads",
+        "1",
+        "-f",
+        "image2pipe",
+    ]);
     let bytes = collect(cmd, Some((session, slice)), MAX_BYTES).await?;
     Ok((headers, bytes).into_response())
+}
+
+// FFmpeg emits MM:SS.mmm or HH:MM:SS.mmm. Work in integer milliseconds
+// so adjacent windows agree exactly, including cues spanning a seek.
+fn vtt_ms(value: &str) -> Option<u64> {
+    let (clock, millis) = value.split_once('.')?;
+    let mut fields = clock.rsplit(':');
+    let seconds = fields.next()?.parse::<u32>().ok()?;
+    let minutes = fields.next()?.parse::<u32>().ok()?;
+    let hours = fields.next().unwrap_or("0").parse::<u32>().ok()?;
+    let ms = millis.parse::<u32>().ok()?;
+    (fields.next().is_none() && minutes < 60 && seconds < 60 && ms < 1000 && millis.len() == 3)
+        .then(|| u64::from(hours) * 3_600_000 + u64::from((minutes * 60 + seconds) * 1000 + ms))
+}
+
+pub(super) fn text_window(bytes: &[u8], start: u32) -> Result<String, StatusCode> {
+    let origin = u64::from(start) * 1000;
+    let raw = std::str::from_utf8(bytes).map_err(|_| StatusCode::BAD_GATEWAY)?;
+    let mut output = String::from("WEBVTT\n\n");
+    for block in raw.split("\n\n") {
+        let Some((timing, text)) = block.split_once('\n') else {
+            continue;
+        };
+        let Some((from, to)) = timing.split_once(" --> ") else {
+            continue;
+        };
+        let (end, settings) = to.split_at(to.find(' ').unwrap_or(to.len()));
+        let (Some(a), Some(b)) = (vtt_ms(from), vtt_ms(end)) else {
+            continue;
+        };
+        let a = a.saturating_sub(origin);
+        let b = b.saturating_sub(origin).min(16_000);
+        if a < b {
+            let _ = writeln!(
+                output,
+                "00:{:02}.{:03} --> 00:{:02}.{:03}{settings}\n{}\n",
+                a / 1000,
+                a % 1000,
+                b / 1000,
+                b % 1000,
+                text.trim_end_matches('\n')
+            );
+        }
+    }
+    Ok(output)
 }
 
 // Keep subtitle timing, script headers, override tags and embedded fonts.

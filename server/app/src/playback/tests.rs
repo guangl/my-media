@@ -2,7 +2,7 @@ use super::downloads::Turn;
 use super::live::{Health, Reading, Transfer};
 use super::matroska::packet_end;
 use super::recent::{RECENT, Recent};
-use super::subtitles::automatic;
+use super::subtitles::{automatic, text_window};
 use super::{
     ENCODERS, Entry, INTERACTIVE_WINDOW, PREVIEWS, ProbeCache, READ_BLOCK, SESSIONS, Session,
     acquire_probe, boundaries, close, deliver, inspect, original, preview, primary_audio,
@@ -548,4 +548,23 @@ fn playlist_excludes_subtitles_and_unselected_audio_tails() {
     assert_eq!(packet_end(rows, 0, 4), None);
     assert_eq!(packet_end("0,10,1\n1,N/A,1", 0, 1), None);
     assert_eq!(packet_end(&"0,1,1\n1,2,1\n".repeat(4096), 0, 1), None);
+}
+
+#[test]
+fn text_windows_preserve_source_timing_after_seeks_and_clip_overlaps() {
+    let raw = b"WEBVTT\n\n09:52.700 --> 09:55.560\nprevious\n\n09:59.100 --> 10:01.960\nfirst\nline two\n\n10:01.960 --> 10:03.710\nsecond\n\n10:15.100 --> 10:16.010\nlast\n";
+    assert_eq!(
+        text_window(raw, 600).unwrap(),
+        "WEBVTT\n\n00:00.000 --> 00:01.960\nfirst\nline two\n\n00:01.960 --> 00:03.710\nsecond\n\n00:15.100 --> 00:16.000\nlast\n\n"
+    );
+    assert_eq!(text_window(raw, 720).unwrap(), "WEBVTT\n\n");
+    assert_eq!(
+        text_window(
+            b"WEBVTT\n\n01:00:01.120 --> 01:00:02.000 align:start\nhello\n",
+            3600
+        )
+        .unwrap(),
+        "WEBVTT\n\n00:01.120 --> 00:02.000 align:start\nhello\n\n"
+    );
+    assert_eq!(text_window(raw, 588).unwrap().matches(" --> ").count(), 3);
 }

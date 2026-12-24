@@ -7,6 +7,17 @@ import Testing
   import AppKit
   import SwiftUI
 
+  @Test func phonePlaybackKeepsLandscapeCanvasUnderPortraitLockAndAfterUnlock() {
+    let portrait = CGSize(width: 420, height: 912)
+    let landscape = CGSize(width: 912, height: 420)
+    for window in [portrait, portrait, landscape, portrait, landscape] {
+      let layout = PhonePlaybackLayout(window: window)
+      #expect(layout.canvas == landscape)
+      #expect(layout.rotated == (window == portrait))
+    }
+    #expect(!PhonePlaybackLayout(window: .zero).rotated)
+  }
+
   @Test func routeControlReleasesWhenTouchLeavesOrEnds() {
     let bounds = CGRect(x: 0, y: 0, width: 44, height: 44)
     let center = CGPoint(x: 22, y: 22)

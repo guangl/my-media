@@ -529,6 +529,10 @@ with (
         assert (b["mode"], c["mode"]) == ("remux", "audio")
         resources = (api.base + b["url"]).rsplit("/", 1)[0]
         assert "字幕测试" in fetch(resources + "/sub-0-0").decode()
+        # Seeking into an active cue must preserve only its remaining duration.
+        overlap = fetch(resources + "/sub-0-2").decode()
+        assert "00:00.000 --> 00:02." in overlap and "字幕测试" in overlap, overlap
+        assert "字幕测试" not in fetch(resources + "/sub-0-6").decode()
         with urlopen(Request(resources + "/sub-0-0", method="HEAD")) as response:
             assert response.headers.get_content_type() == "text/vtt" and not response.read()
         for invalid in ("sub-1-0", "sub-0-99999", "sub-0--1", "sub-x-0"):
