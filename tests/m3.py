@@ -1241,9 +1241,9 @@ with (
         encoders = media(["-encoders"])
         encoder = (["libsvtav1", "-preset", "12", "-svtav1-params", "lp=2"]
                    if b"libsvtav1" in encoders else ["libaom-av1", "-cpu-used", "8"])
-        media(["-f", "lavfi", "-i", "testsrc2=size=160x96:rate=12:duration=14",
+        media(["-f", "lavfi", "-i", "testsrc2=size=160x96:rate=24000/1001:duration=14",
                "-f", "lavfi", "-i", "anullsrc=d=14", "-c:v", *encoder,
-               "-g", "48", "-c:a", "libopus", str(av1)])
+               "-g", "101", "-c:a", "libopus", str(av1)])
         legacy = samples / "Legacy.2025.mp4"
         deep = samples / "HighDepth.2025.mkv"
         if os.getenv("MYMEDIA_DECODE_MATRIX") == "1":
@@ -1269,7 +1269,7 @@ with (
             parts = [line for line in fetch(base + "index.m3u8").decode().splitlines()
                      if line.endswith(".ts")]
             assert len(parts) >= 2
-            for part in (parts[-1], parts[0], parts[1]):
+            for part in reversed(parts):
                 segment = root / "segment.ts"
                 segment.write_bytes(fetch(base + part))
                 streams = json.loads(subprocess.check_output([
@@ -1277,7 +1277,9 @@ with (
                     "-of", "json", str(segment)]))["streams"]
                 assert [s["codec_name"] for s in streams] == ["h264", "aac"]
                 assert abs(float(streams[0]["start_time"]) - float(streams[1]["start_time"])) < 0.1
-                media(["-xerror", "-i", str(segment), "-f", "null", "-"])
+                frames = media(["-xerror", "-i", str(segment), "-map", "0:v:0",
+                                "-frames:v", "1", "-f", "rawvideo", "-"])
+                assert frames, part
             state("close", session=reply["session"])
         api("Playback", dict(itemId=items[legacy], player="apple"), 400)
         converted = api("Playback", dict(itemId=items[legacy], player="apple", mode="auto"))

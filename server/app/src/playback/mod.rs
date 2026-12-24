@@ -1379,8 +1379,6 @@ async fn segment(s: Arc<Session>, index: usize, head: bool, init: bool) -> Http 
         // synthesize an extra text track that breaks AVPlayer HLS.
         "-map_chapters",
         "-1",
-        "-bsf:v",
-        &video_filter,
         "-map",
         "0:v:0",
         "-map",
@@ -1413,7 +1411,13 @@ async fn segment(s: Arc<Session>, index: usize, head: bool, init: bool) -> Http 
             "yuv420p",
             "-fps_mode",
             "passthrough",
+            "-enc_time_base:v",
+            "1:90000",
         ]);
+    } else {
+        // Filtering encoded packets a second time can discard the first IDR
+        // when the encoder rounds its timestamp below the segment boundary.
+        cmd.args(["-bsf:v", &video_filter]);
     }
     if video || s.mode == "audio" {
         let (filter, packets) = aac_filters(start, pair[1]);
