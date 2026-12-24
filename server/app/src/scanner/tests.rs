@@ -2,7 +2,7 @@ use super::captions::{managed_dir, merge_managed};
 use super::files::read_error;
 use super::monitor::{managed_id, permission_failure};
 use super::probe::{hdr_format, probe_error};
-use super::tracks::describe;
+use super::tracks::{describe, file_details};
 use super::{Known, check_missing, version};
 use serde_json::json;
 use std::collections::HashMap;
@@ -196,4 +196,38 @@ fn simplifies_only_dialogue_and_preserves_style_names_and_times() {
         format!("{head}欢迎来到学校,谢谢\r\n")
     );
     assert_eq!(super::simplified("<i>電車</i>\n", false), "<i>电车</i>\n");
+}
+
+#[test]
+fn records_file_and_primary_video_parameters_separately() {
+    let mut info = describe(
+        &[
+            json!({"codec_type":"video","disposition":{"attached_pic":1},"pix_fmt":"rgb24"}),
+            json!({"codec_type":"video","avg_frame_rate":"24000/1001","pix_fmt":"yuv420p10le",
+               "profile":"Main 10","bit_rate":"7800000"}),
+        ],
+        120.,
+    );
+    file_details(
+        &mut info,
+        &json!({"format_name":"matroska,webm","bit_rate":"8000000"}),
+        27025912420,
+    );
+    assert_eq!(info["fileBytes"], 27025912420u64);
+    assert_eq!(info["container"], "matroska,webm");
+    assert_eq!(info["frameRate"], "24000/1001");
+    assert_eq!(info["pixelFormat"], "yuv420p10le");
+    assert_eq!(info["videoProfile"], "Main 10");
+    assert_eq!(info["videoBitrate"], 7800000);
+    assert_eq!(info["bitrate"], 8000000);
+    for rate in ["0/0", "30/0", "0/1", "N/A"] {
+        let mut info = describe(
+            &[json!({"codec_type":"video","avg_frame_rate":rate,"bit_rate":"N/A"})],
+            1.,
+        );
+        file_details(&mut info, &json!({"bit_rate":"0"}), 1);
+        for key in ["bitrate", "videoBitrate", "frameRate", "pixelFormat"] {
+            assert!(info.get(key).is_none());
+        }
+    }
 }

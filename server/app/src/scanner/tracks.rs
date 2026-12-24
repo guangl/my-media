@@ -32,6 +32,24 @@ fn language(tracks: &[Value], audio: bool) -> Value {
     if unknown { Value::Null } else { json!("no") }
 }
 
+pub(super) fn file_details(info: &mut Value, format: &Value, bytes: u64) {
+    info["fileBytes"] = json!(bytes);
+    if let Some(name) = format["format_name"].as_str().filter(|s| !s.is_empty()) {
+        info["container"] = json!(name);
+    }
+    if let Some(rate) = bitrate(format) {
+        info["bitrate"] = json!(rate);
+    }
+}
+
+fn bitrate(stream: &Value) -> Option<u64> {
+    stream["bit_rate"]
+        .as_str()?
+        .parse()
+        .ok()
+        .filter(|rate| *rate > 0)
+}
+
 pub(super) fn describe(tracks: &[Value], duration: f64) -> Value {
     if tracks.is_empty() {
         return json!({});
@@ -95,6 +113,21 @@ pub(super) fn describe(tracks: &[Value], duration: f64) -> Value {
         info["width"] = v["width"].clone();
         info["height"] = v["height"].clone();
         info["video"] = v["codec_name"].clone();
+        if let Some(rate) = bitrate(v) {
+            info["videoBitrate"] = json!(rate);
+        }
+        for (field, key) in [("pix_fmt", "pixelFormat"), ("profile", "videoProfile")] {
+            if let Some(value) = v[field].as_str().filter(|s| !s.is_empty()) {
+                info[key] = json!(value);
+            }
+        }
+        // Preserve fractional rates exactly. Unknown or invalid rates stay absent.
+        if let Some(rate) = v["avg_frame_rate"].as_str()
+            && let Some((a, b)) = rate.split_once('/')
+            && [a, b].iter().all(|n| n.parse::<u64>().is_ok_and(|n| n > 0))
+        {
+            info["frameRate"] = json!(rate);
+        }
         info["hdr"] = match v["color_transfer"].as_str() {
             Some("smpte2084" | "arib-std-b67") => json!("yes"),
             Some("bt709" | "bt470bg" | "smpte170m" | "iec61966-2-1") => json!("no"),

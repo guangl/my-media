@@ -164,6 +164,9 @@ async fn attempt(f: &File, music: bool, quick: bool) -> (String, String, f64, Va
     }
     (issue.into(), info, duration, {
         let mut info = super::tracks::describe(tracks, duration);
+        if !music && issue.is_empty() {
+            super::tracks::file_details(&mut info, &v["format"], f.bytes);
+        }
         if !dynamic.is_empty() {
             info["hdr"] = Value::from("yes");
             info["range"] = Value::from(dynamic);

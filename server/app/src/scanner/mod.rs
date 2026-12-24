@@ -338,6 +338,7 @@ pub async fn scan(
     let r = settings(&cfg, &l.library)?;
     let mut w = walk(&root, &cfg.kind, &r, tx.clone()).await?;
     let mut known=sql_query("SELECT id::text,coalesce(files.file_id,'') AS file_id,path,fingerprint,missing_since IS NOT NULL AS missing,(problem=$3 OR media_info IS NULL OR
+          (problem='' AND media_info ? 'video' AND NOT media_info ? 'fileBytes') OR
           (problem='缺少音频轨' AND lower(path) LIKE '%.m2v') OR
           (problem='' AND media_info->'tracks' @? '$[*] ? (@.kind == \"audio\" && !exists(@.profile) && (@.codec == \"eac3\" || @.codec == \"truehd\" || @.title like_regex \"atmos\" flag \"i\"))') IS TRUE) AS retry_probe FROM mymedia.catalog
           LEFT JOIN (SELECT e.media_id,f.id::text AS file_id FROM mymedia.edition e JOIN mymedia.media_file f ON f.edition_id=e.id) files ON files.media_id=catalog.id
