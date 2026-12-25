@@ -52,12 +52,18 @@ struct HomeCards: View {
           width: row.grid ? nil : posterWidth)
       }.buttonStyle(.plain)
     }
+    let arrival = library == nil && row.id == .recent
+    let seasons =
+      arrival
+      ? Dictionary(
+        store.data.recentSeasons.map { ($0.itemID, $0) }, uniquingKeysWith: { first, _ in first }
+      ) : [:]
     ForEach(items, id: \.id) { clip in
       let resume = row.id == .continuing
       let summary = ViewingChanges.shared.summary(store.client.address, clip, summaries[clip.id])
       let tile = HomeTile(
         item: clip, client: store.client, resume: resume,
-        arrival: library == nil && row.id == .recent,
+        arrival: arrival, seasonInfo: seasons[clip.id],
         libraryWork: library != nil,
         summary: summary,
         status: library == nil
@@ -113,6 +119,7 @@ struct HomeTile: View {
   let client: PlaybackClient
   let resume: Bool
   var arrival = false
+  var seasonInfo: RecentSeason?
   var libraryWork = false
   var summary: WorkSummary?
   var status: LibraryViewingStatus?
@@ -134,7 +141,14 @@ struct HomeTile: View {
       }
       return parts.joined(separator: " · ")
     }
-    if arrival && !item.episode.isEmpty { return "更新至第 " + item.episode + " 集" }
+    if arrival, let info = seasonInfo, let latest = UInt32(item.episode), latest > 0 {
+      let prefix = (Int(item.season) ?? 1) > 1 ? "第 \(item.season) 季 · " : ""
+      if info.available == latest {
+        if info.total == latest { return prefix + "全 \(latest) 集" }
+        if info.total > latest { return prefix + "更新至第 \(latest) 集" }
+      }
+      return prefix + "已收录 \(info.available) 集"
+    }
     return item.episode.isEmpty ? year : item.episodeLabel
   }
   var body: some View {

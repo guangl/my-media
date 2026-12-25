@@ -446,4 +446,11 @@ message ShelfResponse {
   repeated string today = 7;
   repeated string following = 8;
   repeated string unwatched = 9;
+  repeated RecentSeason recent_seasons = 10;
+}
+message RecentSeason {
+  string item_id = 1;
+  uint32 available = 2;
+  // Zero when no contiguous season guide is available.
+  uint32 total = 3;
 }

@@ -31,6 +31,20 @@ struct CinemaCircle: View {
   }
 }
 
+@MainActor @Observable final class BannerPlayback {
+  struct Selection: Identifiable {
+    let clip: Clip
+    var id: String { clip.id }
+  }
+
+  var selection: Selection?
+
+  func present(_ clip: Clip) {
+    guard selection == nil, clip.playable else { return }
+    selection = Selection(clip: clip)
+  }
+}
+
 struct FeatureBanner: View {
   @Environment(\.colorScheme) private var scheme
   private var ink: Color {
@@ -42,6 +56,7 @@ struct FeatureBanner: View {
   var leadingBanner = false
   #if os(iOS)
     @Environment(\.verticalSizeClass) private var verticalSize
+    @Environment(BannerPlayback.self) private var playback
   #endif
   @State private var page: Int? = 0
   @State private var adding = false
@@ -51,7 +66,10 @@ struct FeatureBanner: View {
   @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
   @Environment(\.scenePhase) private var phase
   private var rotating: Bool {
-    style.motion && items.count > 1 && !reduced && !voiceOver && !stopped && !adding
+    #if os(iOS)
+      if playback.selection != nil { return false }
+    #endif
+    return style.motion && items.count > 1 && !reduced && !voiceOver && !stopped && !adding
       && phase == .active
   }
   var body: some View {
@@ -287,12 +305,22 @@ extension FeatureBanner {
   }
 
   private func play(_ item: Clip) -> some View {
-    PlaybackLink {
-      DirectPlayback(client: store.client, clip: item)
-    } label: {
-
-      PlayPill(
-        title: item.shelfPlayTitle, icon: item.playable ? "play.fill" : "exclamationmark.circle")
+    let pill = PlayPill(
+      title: item.shelfPlayTitle, icon: item.playable ? "play.fill" : "exclamationmark.circle")
+    return Group {
+      #if os(iOS)
+        Button {
+          playback.present(item)
+        } label: {
+          pill
+        }
+      #else
+        PlaybackLink {
+          DirectPlayback(client: store.client, clip: item)
+        } label: {
+          pill
+        }
+      #endif
     }.disabled(!item.playable).opacity(item.playable ? 1 : 0.5)
   }
 

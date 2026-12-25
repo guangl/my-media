@@ -10,6 +10,9 @@ public struct ShelfHome: View {
   @State private var libraryCounts: LibraryCounts?
   @State private var clips: [String: Clip] = [:]
   @Environment(\.themeStore) private var theme
+  #if os(iOS)
+    @State private var bannerPlayback = BannerPlayback()
+  #endif
   @State private var styling = false
   @State private var settings = false
   @State private var dismissedID: String?
@@ -57,6 +60,12 @@ public struct ShelfHome: View {
           }
         }
         #if os(iOS)
+          // The portrait pager is removed when playback requests landscape.
+          // Keep the presentation above both carousel layouts and the lazy rows.
+          .environment(bannerPlayback)
+          .fullScreenCover(item: $bannerPlayback.selection) { selection in
+            DirectPlayback(client: client, clip: selection.clip)
+          }
           .navigationBarTitleDisplayMode(.inline)
           .toolbarBackground(.hidden, for: .navigationBar)
           .ignoresSafeArea(.container, edges: leadingBanner ? .top : [])

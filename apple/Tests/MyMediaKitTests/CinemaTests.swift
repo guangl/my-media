@@ -8,6 +8,47 @@ import Testing
   import AppKit
 #endif
 
+@Test @MainActor func bannerPlaybackKeepsTappedEpisodeUntilDismissal() {
+  let playback = BannerPlayback()
+  var clip = Clip()
+  clip.id = "first"
+  playback.present(clip)
+  #expect(playback.selection == nil)
+  clip.playable = true
+  playback.present(clip)
+  clip.id = "next"
+  playback.present(clip)
+  #expect(playback.selection?.clip.id == "first")
+  playback.selection = nil
+  playback.present(clip)
+  #expect(playback.selection?.clip.id == "next")
+}
+
+@Test @MainActor func recentSeasonUsesGuideAndAvailableEpisodes() {
+  var item = Clip()
+  item.episode = "12"
+  item.season = "1"
+  var tile = HomeTile(
+    item: item, client: PlaybackClient(address: "http://127.0.0.1:1"), resume: false,
+    arrival: true, seasonInfo: .with { $0.available = 12 })
+  #expect(tile.caption == "已收录 12 集")
+  tile.seasonInfo?.total = 12
+  #expect(tile.caption == "全 12 集")
+  tile.seasonInfo?.available = 11
+  #expect(tile.caption == "已收录 11 集")
+  tile.seasonInfo?.available = 12
+  tile.seasonInfo?.total = 24
+  #expect(tile.caption == "更新至第 12 集")
+  item.season = "2"
+  let second = HomeTile(
+    item: item, client: tile.client, resume: false, arrival: true,
+    seasonInfo: .with {
+      $0.available = 12
+      $0.total = 12
+    })
+  #expect(second.caption == "第 2 季 · 全 12 集")
+}
+
 @Test @MainActor func cinemaTitlesAndImagesRespectSource() throws {
   let client = PlaybackClient(address: "http://127.0.0.1:1/media")
   #expect(CinemaAppearance.light.scheme == .light)
@@ -49,7 +90,7 @@ import Testing
   item.episode = "4"
   item.season = "2"
   let arrival = HomeTile(item: item, client: client, resume: false, arrival: true)
-  #expect(arrival.caption == "更新至第 4 集")
+  #expect(arrival.caption == "第 4 集")
   var work = HomeTile(item: item, client: client, resume: false, libraryWork: true)
   #expect(work.caption == "2026")
   work.summary = WorkSummary(

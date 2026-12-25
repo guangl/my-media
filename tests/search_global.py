@@ -64,6 +64,17 @@ def check_global(api, db, root, synced, first, target):
     ):
         api("Catalog", invalid, 400)
     check_shelf(api, hits[0]["id"], target)
+    # Episode 12 alone is not a complete season. Exclude specials and later seasons.
+    episode = db.execute(
+        "SELECT id::text FROM mymedia.catalog WHERE library_id=%s AND external_id='tt000012'",
+        (first,)).fetchone()[0]
+    db.execute("""INSERT INTO mymedia.guide(provider,external_id,language,mapping,entries)
+        SELECT 'local','tt000012','zh-CN','',jsonb_agg(jsonb_build_object('season',s,'episode',i))
+        FROM generate_series(0,2) s, generate_series(1,15) i WHERE s<>1 OR i<=12""")
+    seasons = api("Shelf", dict(action="home"))["recentSeasons"]
+    assert next(s for s in seasons if s["itemId"] == episode) == dict(
+        itemId=episode, available=1, total=12)
+    db.execute("DELETE FROM mymedia.guide WHERE provider='local' AND external_id='tt000012'")
     # A metadata edit on a standalone film is not a new episode or version.
     db.execute("UPDATE mymedia.catalog SET fields=fields || jsonb_build_object('status','released') WHERE library_id=%s AND path='film-1'", (other,))
     home = api("Shelf", dict(action="home"))
@@ -100,6 +111,7 @@ def check_global(api, db, root, synced, first, target):
     db.execute("UPDATE mymedia.catalog SET removed=true WHERE library_id=%s", (other,))
     synced()
     assert len(rows("孩子")) == 61
+    check_featured(api, db, first, root / "media/shows")
     print("Global search OK: scope, ranking, fields, grouping, pagination and removal")
 
 
@@ -145,3 +157,29 @@ def check_rules(api, db, library, rows):
     for invalid in [criteria(ratingSource="bad"),criteria(range="unknown")]:
         api("Catalog",dict(libraryId=library,criteria=invalid),400)
     print("Combined filters and independent rating sources OK")
+
+
+def check_featured(api, db, library, root):
+    # The last import is episode 12. Episode zero and season zero are specials.
+    rows = db.execute('''INSERT INTO mymedia.catalog
+        (library_id,root,path,fingerprint,series,season,episode,year,technical,
+         problem,provider,external_id,fields,added_at)
+        SELECT %s,%s,'Banner.S0'||s||'E'||lpad(i::text,2,'0')||'.mp4','fixture',
+               'Banner',s::text,i::text,'2026','','','local','banner','{}',
+               now()-(12-i)*interval '1 minute'
+        FROM generate_series(0,1) s, generate_series(0,12) i WHERE s=1 OR i=1
+        RETURNING season,episode,id::text''', (library, str(root))).fetchall()
+    episodes = {int(i): key for season, i, key in rows if season == "1"}
+
+    def check(expected):
+        home = api("Shelf", dict(action="home"))
+        assert home["updated"][0] == episodes[expected]
+        assert home["recent"][0] == episodes[12]
+
+    check(1)
+    db.execute('''INSERT INTO mymedia.resume(watch_key,item_id,started,position)
+        SELECT mymedia.cut_key(library_id,path,manual_cut),id,now(),84
+        FROM mymedia.catalog WHERE id=%s''', (episodes[4],))
+    check(4)
+    db.execute("UPDATE mymedia.resume SET watched=true,position=0 WHERE item_id=%s", (episodes[4],))
+    check(5)

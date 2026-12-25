@@ -1,5 +1,5 @@
 
-…”
+ï—
 mymedia/v1/system.proto
 mymedia.v1"
 GetStatusRequest"µ
@@ -420,7 +420,7 @@ operatedAt
 action (	Raction0
 playlist (2.mymedia.v1.PlaylistRplaylist0
 favorite (2.mymedia.v1.FavoriteRfavorite
-item_id (	RitemId"´
+item_id (	RitemId"õ
 ShelfResponse2
 	playlists (2.mymedia.v1.PlaylistR	playlists2
 	favorites (2.mymedia.v1.FavoriteR	favorites
@@ -432,7 +432,13 @@ continuing
 updated (	Rupdated
 today (	Rtoday
 	following (	R	following
-	unwatched	 (	R	unwatched2Î
+	unwatched	 (	R	unwatched?
+recent_seasons
+ (2.mymedia.v1.RecentSeasonRrecentSeasons"[
+RecentSeason
+item_id (	RitemId
+	available (R	available
+total (Rtotal2Î
 SystemServiceW
 LibraryChanges!.mymedia.v1.LibraryChangesRequest".mymedia.v1.LibraryChangesResponse<
 Shelf.mymedia.v1.ShelfRequest.mymedia.v1.ShelfResponseE
@@ -457,8 +463,8 @@ ManageTask.mymedia.v1.ManageTaskRequest.mymedia.v1.ManageTaskResponseH
 	ListTasks.mymedia.v1.ListTasksRequest.mymedia.v1.ListTasksResponseM
 
 WatchTasks.mymedia.v1.WatchTasksRequest.mymedia.v1.WatchTasksResponse0H
-	GetStatus.mymedia.v1.GetStatusRequest.mymedia.v1.GetStatusResponseJé´
-  À
+	GetStatus.mymedia.v1.GetStatusRequest.mymedia.v1.GetStatusResponseJµ·
+  Ç
 
   
 
@@ -3569,7 +3575,7 @@ U
 
 2´
 
-3¶ À
+3¶ Á
 
 3¶
 
@@ -3670,4 +3676,44 @@ U
 
 3¿
 
-3¿bproto3
+3¿
+
+3	À
+
+
+3	À,
+
+3	À
+
+3	À&
+
+3	À)+
+
+4Â Ç
+
+4Â
+
+4 Ã
+
+4 Ã
+
+4 Ã	
+
+4 Ã
+
+4Ä
+
+4Ä
+
+4Ä	
+
+4Ä
+
+4Æ
+B
+4Æ4 Zero when no contiguous season guide is available.
+
+
+4Æ	
+
+4Æbproto3

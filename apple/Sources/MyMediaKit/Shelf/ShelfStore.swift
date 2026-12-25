@@ -5,6 +5,7 @@ import Observation
 import SwiftProtobuf
 
 typealias ShelfCall = Mymedia_V1_ShelfRequest
+typealias RecentSeason = Mymedia_V1_RecentSeason
 typealias ShelfData = Mymedia_V1_ShelfResponse
 typealias Playlist = Mymedia_V1_Playlist
 typealias Favorite = Mymedia_V1_Favorite
@@ -203,6 +204,7 @@ final class ShelfStore {
         if !pending.isEmpty { continue }
         if !home {
           reply.recent = data.recent
+          reply.recentSeasons = data.recentSeasons
           reply.updated = data.updated
           reply.today = data.today
           reply.following = data.following

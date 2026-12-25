@@ -1576,6 +1576,25 @@ package nonisolated struct Mymedia_V1_ShelfResponse: Sendable {
 
   package var unwatched: [String] = []
 
+  package var recentSeasons: [Mymedia_V1_RecentSeason] = []
+
+  package var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  package init() {}
+}
+
+package nonisolated struct Mymedia_V1_RecentSeason: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  package var itemID: String = String()
+
+  package var available: UInt32 = 0
+
+  /// Zero when no contiguous season guide is available.
+  package var total: UInt32 = 0
+
   package var unknownFields = SwiftProtobuf.UnknownStorage()
 
   package init() {}
@@ -4823,7 +4842,7 @@ nonisolated extension Mymedia_V1_ShelfRequest: SwiftProtobuf.Message, SwiftProto
 
 nonisolated extension Mymedia_V1_ShelfResponse: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   package static let protoMessageName: String = _protobuf_package + ".ShelfResponse"
-  package static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}playlists\0\u{1}favorites\0\u{1}continuing\0\u{3}next_up\0\u{1}recent\0\u{1}updated\0\u{1}today\0\u{1}following\0\u{1}unwatched\0")
+  package static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}playlists\0\u{1}favorites\0\u{1}continuing\0\u{3}next_up\0\u{1}recent\0\u{1}updated\0\u{1}today\0\u{1}following\0\u{1}unwatched\0\u{3}recent_seasons\0")
 
   package mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -4840,6 +4859,7 @@ nonisolated extension Mymedia_V1_ShelfResponse: SwiftProtobuf.Message, SwiftProt
       case 7: try { try decoder.decodeRepeatedStringField(value: &self.today) }()
       case 8: try { try decoder.decodeRepeatedStringField(value: &self.following) }()
       case 9: try { try decoder.decodeRepeatedStringField(value: &self.unwatched) }()
+      case 10: try { try decoder.decodeRepeatedMessageField(value: &self.recentSeasons) }()
       default: break
       }
     }
@@ -4873,6 +4893,9 @@ nonisolated extension Mymedia_V1_ShelfResponse: SwiftProtobuf.Message, SwiftProt
     if !self.unwatched.isEmpty {
       try visitor.visitRepeatedStringField(value: self.unwatched, fieldNumber: 9)
     }
+    if !self.recentSeasons.isEmpty {
+      try visitor.visitRepeatedMessageField(value: self.recentSeasons, fieldNumber: 10)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -4886,6 +4909,47 @@ nonisolated extension Mymedia_V1_ShelfResponse: SwiftProtobuf.Message, SwiftProt
     if lhs.today != rhs.today {return false}
     if lhs.following != rhs.following {return false}
     if lhs.unwatched != rhs.unwatched {return false}
+    if lhs.recentSeasons != rhs.recentSeasons {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Mymedia_V1_RecentSeason: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  package static let protoMessageName: String = _protobuf_package + ".RecentSeason"
+  package static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}item_id\0\u{1}available\0\u{1}total\0")
+
+  package mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self.itemID) }()
+      case 2: try { try decoder.decodeSingularUInt32Field(value: &self.available) }()
+      case 3: try { try decoder.decodeSingularUInt32Field(value: &self.total) }()
+      default: break
+      }
+    }
+  }
+
+  package func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.itemID.isEmpty {
+      try visitor.visitSingularStringField(value: self.itemID, fieldNumber: 1)
+    }
+    if self.available != 0 {
+      try visitor.visitSingularUInt32Field(value: self.available, fieldNumber: 2)
+    }
+    if self.total != 0 {
+      try visitor.visitSingularUInt32Field(value: self.total, fieldNumber: 3)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  package static func ==(lhs: Mymedia_V1_RecentSeason, rhs: Mymedia_V1_RecentSeason) -> Bool {
+    if lhs.itemID != rhs.itemID {return false}
+    if lhs.available != rhs.available {return false}
+    if lhs.total != rhs.total {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

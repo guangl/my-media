@@ -9,6 +9,60 @@ WITH additions AS MATERIALIZED (
        FROM mymedia.catalog WHERE NOT removed) entries
  WINDOW work AS (PARTITION BY library_id,series,year,single_id)
  ORDER BY library_id,series,year,single_id,added_at DESC,id
+), featured AS (
+ -- Rank works by arrival, but choose the playback target within each work.
+ SELECT a.latest,a.id,coalesce(target.id,a.id) AS play_id
+ FROM (SELECT id,latest FROM additions WHERE copies>1 ORDER BY latest DESC,id LIMIT 50) a
+ JOIN mymedia.catalog w ON w.id=a.id
+ JOIN mymedia.library l ON l.id=w.library_id
+ LEFT JOIN LATERAL (
+   WITH playable AS MATERIALIZED (
+     SELECT c.id,c.path,coalesce(nullif(c.season,''),'1')::int AS season,c.episode::int AS episode,
+       r.updated,r.watched,r.position,r.item_id
+     FROM mymedia.catalog c
+     LEFT JOIN mymedia.resume r ON r.watch_key=mymedia.cut_key(c.library_id,c.path,c.manual_cut)
+     WHERE (c.library_id,c.series,c.year)=(w.library_id,w.series,w.year)
+       AND NOT c.removed AND NOT c.held AND c.problem='' AND c.missing_since IS NULL
+       AND NOT c.root=ANY(l.unavailable)
+       AND (c.season='' OR c.season ~ '^0*[1-9][0-9]{0,5}$')
+       AND c.episode ~ '^0*[1-9][0-9]{0,5}$'
+   ), last_played AS (
+     SELECT * FROM playable WHERE watched OR position>0
+     ORDER BY updated DESC,(id=item_id) DESC,season DESC,episode DESC,id LIMIT 1
+   )
+   SELECT p.id FROM playable p LEFT JOIN last_played prev ON true
+   ORDER BY CASE
+     WHEN prev.watched AND p.season=prev.season AND p.episode=prev.episode+1 THEN 0
+     WHEN prev.watched AND p.season=prev.season+1 AND p.episode=1
+       AND NOT EXISTS (SELECT 1 FROM playable later
+                       WHERE later.season=prev.season AND later.episode>prev.episode) THEN 1
+     WHEN p.id=prev.id THEN 2
+     ELSE 3 END,p.season,p.episode,p.path,p.id LIMIT 1
+ ) target ON l.kind IN ('series','anime','documentary')
+), recent AS MATERIALIZED (
+ SELECT newest_episode,latest,id FROM additions
+ WHERE latest BETWEEN now() - interval '168 hours' AND now()
+), recent_seasons AS (
+ SELECT c.id,local.available,coalesce(plan.total,0) AS total
+ FROM recent a JOIN mymedia.catalog c ON c.id=a.newest_episode
+ JOIN mymedia.library l ON l.id=c.library_id
+ CROSS JOIN LATERAL (
+   SELECT count(DISTINCT CASE WHEN v.episode ~ '^[0-9]{1,6}$' THEN nullif(v.episode::int,0) END) AS available
+   FROM mymedia.catalog v
+   WHERE (v.library_id,v.series,v.year,v.season)=(c.library_id,c.series,c.year,c.season)
+     AND NOT v.removed AND NOT v.held AND v.problem='' AND v.missing_since IS NULL
+     AND NOT v.root=ANY(l.unavailable)
+ ) local
+ LEFT JOIN LATERAL (
+   -- Only a contiguous guide from episode one establishes a season size.
+   SELECT max(e.episode) AS total FROM mymedia.guide g
+   CROSS JOIN LATERAL jsonb_to_recordset(g.entries) e(season int,episode int)
+   WHERE g.provider=c.provider AND g.external_id=c.external_id AND g.language=l.language
+     AND g.mapping=CASE WHEN c.provider='bangumi' THEN c.season ELSE coalesce(c.fields->>'groupId','') END
+     AND e.season::text=c.season AND e.episode>0
+   HAVING count(DISTINCT e.episode)=max(e.episode)
+ ) plan ON true
+ WHERE c.series<>'' AND c.season ~ '^[1-9][0-9]{0,5}$' AND c.episode ~ '^[1-9][0-9]{0,5}$'
 ), unseen AS (
  SELECT DISTINCT ON (work) candidate.id, candidate.latest
  FROM (
@@ -65,10 +119,10 @@ SELECT jsonb_build_object(
  'following',ARRAY(SELECT id FROM new_episodes ORDER BY added_at DESC,id LIMIT 50),
  'unwatched',ARRAY(SELECT id FROM unseen ORDER BY latest DESC,id LIMIT 50),
  'nextUp',ARRAY(SELECT id FROM following ORDER BY updated DESC LIMIT 50),
- 'recent',ARRAY(SELECT newest_episode FROM additions
-   WHERE latest BETWEEN now() - interval '168 hours' AND now()
-   ORDER BY latest DESC,id),
- 'updated',ARRAY(SELECT id FROM additions WHERE copies>1 ORDER BY latest DESC,id LIMIT 50),
+ 'recent',ARRAY(SELECT newest_episode FROM recent ORDER BY latest DESC,id),
+ 'recentSeasons',ARRAY(SELECT jsonb_build_object('itemId',id,'available',available,'total',total)
+   FROM recent_seasons ORDER BY id),
+ 'updated',ARRAY(SELECT play_id FROM featured ORDER BY latest DESC,id),
  'today',ARRAY(SELECT id FROM (
    SELECT DISTINCT ON (c.library_id,c.series,c.year,c.season,c.episode) c.id,c.changed_at
    FROM mymedia.catalog c JOIN mymedia.library l ON l.id=c.library_id
