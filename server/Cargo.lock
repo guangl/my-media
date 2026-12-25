@@ -1851,18 +1851,18 @@ dependencies = [
 
 [[package]]
 name = "media-fingerprint-core"
-version = "1.0.0-rc.28"
+version = "1.0.0-rc.29"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "media-format-core"
-version = "1.0.0-rc.28"
+version = "1.0.0-rc.29"
 
 [[package]]
 name = "media-organizer-core"
-version = "1.0.0-rc.28"
+version = "1.0.0-rc.29"
 dependencies = [
  "regex",
  "serde_json",
@@ -1870,7 +1870,7 @@ dependencies = [
 
 [[package]]
 name = "media-probe-core"
-version = "1.0.0-rc.28"
+version = "1.0.0-rc.29"
 dependencies = [
  "regex",
  "serde_json",
@@ -1893,7 +1893,7 @@ dependencies = [
 
 [[package]]
 name = "metadata-core"
-version = "1.0.0-rc.28"
+version = "1.0.0-rc.29"
 dependencies = [
  "regex",
  "serde",
@@ -1979,7 +1979,7 @@ checksum = "a8afc6df942f4c022d70c5725e18df1a705773870e5b7f96fde94ca0334ce77a"
 
 [[package]]
 name = "mymedia"
-version = "1.0.0-rc.28"
+version = "1.0.0-rc.29"
 dependencies = [
  "axum",
  "base64 0.23.1",
@@ -2034,7 +2034,7 @@ dependencies = [
 
 [[package]]
 name = "mymedia-core"
-version = "1.0.0-rc.28"
+version = "1.0.0-rc.29"
 dependencies = [
  "tokio",
 ]
@@ -3352,7 +3352,7 @@ checksum = "7da8b5736845d9f2fcb837ea5d9e2628564b3b043a70948a3f0b778838c5fb4f"
 
 [[package]]
 name = "subtitle-core"
-version = "1.0.0-rc.28"
+version = "1.0.0-rc.29"
 
 [[package]]
 name = "subtle"
