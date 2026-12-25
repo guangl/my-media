@@ -143,10 +143,10 @@ import Testing
   }
 #endif
 
-@Test @MainActor func timelineCommitsOnlyOncePerGesture() async {
+@Test @MainActor func timelineCommitsOnlyOncePerGesture() async throws {
   var scrub = PlayerScrub()
   let client = PlaybackClient(address: "http://127.0.0.1:1")
-  let info = SessionInfo.with { $0.url = "/play/test/video" }
+  let info = try SessionInfo(jsonUTF8Bytes: Data(#"{"url":"/play/test/video"}"#.utf8))
   let initial = scrub.edit(false, current: 34)
   #expect(initial == nil)
   for second in [82.5, 0, 120, 13] {
@@ -176,9 +176,9 @@ import Testing
   }
 }
 
-@Test @MainActor func doubleTapCenterTogglesPlaybackWithoutSeeking() {
+@Test @MainActor func doubleTapCenterTogglesPlaybackWithoutSeeking() throws {
   let model = PlayerModel(client: PlaybackClient(address: "file:///invalid"), downloads: nil)
-  model.info = SessionInfo.with { $0.duration = 120 }
+  model.info = try SessionInfo(jsonUTF8Bytes: Data(#"{"duration":120}"#.utf8))
   model.current = 42
   model.paused = false
   func tap(_ position: CGFloat, locked: Bool = false) {
