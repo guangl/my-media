@@ -638,22 +638,31 @@ with (
         assert details["frameRate"] == "25/1" and details["pixelFormat"] == "yuv420p"
         assert details["bitrate"] > 0 and "mp4" in details["container"]
         assert details["captionReview"] == "hard"
-        # Explicitly opt into legacy per-title automatic organization.
-        db.execute("UPDATE mymedia.library SET naming='{title}' WHERE id=%s", (private_id,))
+        # Exercise legacy post-harvest organization via a manual scan. A watcher
+        # scan can otherwise route the same file through new-file intake first.
+        db.execute("""UPDATE mymedia.library SET naming='{title}', rules='{"watch":false}',
+                      dirty_at=NULL WHERE id=%s""", (private_id,))
         loose = private / "[example.test]@ABC-123_[4K].mp4"
         organized = private / "ABC-123_[4K]/ABC-123_[4K].mp4"
         calls.clear()
         loose.write_bytes((subdir / "confidential.mp4").read_bytes())
         wait_for(api, "completed", api("ManageTask", dict(action="scan", id=private_id))["id"])
-        db.execute("""UPDATE mymedia.catalog SET added_at=now()-interval '3 minutes'
-            WHERE path=%s""", (str(loose),))
+        candidate = db.execute("""UPDATE mymedia.catalog SET added_at=now()-interval '3 minutes'
+            WHERE library_id=%s AND path=%s AND NOT removed RETURNING id, note""",
+            (private_id, str(loose))).fetchone()
+        assert candidate and candidate[1] != "等待入库整理", candidate
         for _ in range(600):
-            if organized.is_file() and db.execute("""SELECT provider,external_id FROM mymedia.catalog
-                WHERE path=%s AND NOT removed""", (str(organized),)).fetchone() == ("av", "ABC-123"):
+            if organized.is_file() and db.execute("""SELECT c.provider, c.external_id, a.result
+                FROM mymedia.catalog c JOIN mymedia.organize_attempt a ON a.item_id=c.id
+                WHERE c.id=%s AND c.path=%s AND NOT c.removed""",
+                (candidate[0], str(organized))).fetchone() == ("av", "ABC-123", "已完成"):
                 break
             time.sleep(0.1)
         else:
-            raise AssertionError(db.execute("SELECT result FROM mymedia.organize_attempt").fetchall())
+            raise AssertionError(db.execute("""SELECT c.provider, c.note, c.problem, c.removed,
+                c.held, c.claim IS NOT NULL, c.refresh_hold IS NOT NULL, a.result
+                FROM mymedia.catalog c LEFT JOIN mymedia.organize_attempt a ON a.item_id=c.id
+                WHERE c.id=%s""", (candidate[0],)).fetchall())
         assert not loose.exists()
         assert not any("example.test" in path or "4K" in path for path in calls)
     src.shutdown()
