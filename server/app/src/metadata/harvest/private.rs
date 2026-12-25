@@ -2,7 +2,9 @@ use super::super::string;
 use crate::db::{Result, invalid};
 use crate::metadata::harvest::collect::Identifier;
 
-use super::{CLIENT, apply, collect, fixture_port, folder, providers};
+#[cfg(debug_assertions)]
+use super::fixture_port;
+use super::{CLIENT, apply, collect, folder, providers};
 use crate::metadata::harvest::providers::media::MediaKind;
 use regex::Regex;
 use serde_json::{Value, json};
