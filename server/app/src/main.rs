@@ -107,6 +107,7 @@ async fn run(workers: &Handle) -> std::io::Result<()> {
     workers.spawn(storage::monitor(database.clone()));
     workers.spawn(metadata::artwork::portraits(database.clone()));
     workers.spawn(metadata::artwork::monitor(database.clone()));
+    workers.spawn(db::listen(database.clone()));
     workers.spawn(notifications::monitor(database.clone()));
     workers.spawn(files::auto::monitor(database.clone()));
     workers.spawn(system.scans.clone().worker(database.clone(), policy));

@@ -10,6 +10,8 @@ def check_global(api, db, root, synced, first, target):
     other = api("CreateLibrary", dict(name="电影", kind="movie", language="zh-CN",
                                      roots=[str(movies)], provider="local"))["id"]
     wait_for(api, "completed")
+    # These catalog rows have no files. A startup rescan would mark them missing.
+    db.execute("""UPDATE mymedia.library SET rules='{"watch":false}', dirty_at=NULL WHERE id=%s""", (other,))
     db.execute(
         """INSERT INTO mymedia.catalog
         (library_id,root,path,fingerprint,series,season,episode,year,technical,

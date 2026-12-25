@@ -235,7 +235,7 @@ with (
         try:
             with urlopen(req, timeout=10) as response:
                 assert response.status == expected
-                return response.read() if action == "export" else json.load(response)
+                return response.read() if action == "export" and not kwargs.get("download") else json.load(response)
         except HTTPError as e:
             assert e.code == expected, (action, e.read())
 
@@ -327,6 +327,21 @@ with (
             directory="{title}",
             prefix="{title} S{seasonFormat}E{episodeFormat}",
         )
+        call("export", expected=400, ids=[], options=opts, download=True)
+        ticket = call("export", ids=[movie], options=dict(metadata=True), download=True)["ticket"]
+        download_url = api.base + "/manage/harvest/download/" + ticket
+        with urlopen(download_url, timeout=5) as response:
+            assert response.headers["Cache-Control"] == "no-store"
+            assert response.headers.get_filename() == "MyMedia.zip"
+            body = response.read()
+            assert int(response.headers["Content-Length"]) == len(body)
+            with zipfile.ZipFile(io.BytesIO(body)) as archive:
+                assert archive.testzip() is None
+        try:
+            urlopen(download_url, timeout=5)
+            raise AssertionError("Download ticket was reusable")
+        except HTTPError as e:
+            assert e.code == 404
         data = call("export", ids=[movie, rows["tvmaze:5"]["id"]], options=opts)
         with zipfile.ZipFile(io.BytesIO(data)) as z:
             assert z.testzip() is None

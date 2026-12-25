@@ -54,7 +54,7 @@
       #expect(updates[2]?.title == row.title && updates[2]?.detail != updates[1]?.detail)
     }
 
-    @Test func miniPlayerAndReverseScanRestoreSession() async throws {
+    @Test func unavailablePictureInPicturePreservesReverseScanSession() async throws {
       let model = PlayerModel(client: PlaybackClient(address: "file:///offline"), downloads: nil)
       defer {
         model.info = nil
@@ -65,12 +65,8 @@
       model.info = info
       model.current = 50
       model.paused = true
-      model.pipCaption = "测试字幕"
-      model.toggleMiniWindow()
-      let panel = try #require(model.miniWindow)
-      try await Task.sleep(for: .milliseconds(120))
-      #expect(panel.isVisible && panel.level == .floating)
-      NotificationCenter.default.post(name: NSWindow.didEnterFullScreenNotification, object: panel)
+      model.toggleWindow()
+      #expect(model.floating == nil && model.paused)
       let scan = PlaybackScan(model)
       defer { scan.cancel() }
       scan.press(-1, at: ProcessInfo.processInfo.systemUptime - 1)
@@ -83,8 +79,8 @@
       #expect(model.current < 50)
       scan.release(-1, seconds: 10, at: ProcessInfo.processInfo.systemUptime)
       #expect(model.scanDirection == 0 && model.paused)
-      model.toggleMiniWindow()
-      #expect(!panel.isVisible && model.miniWindow == nil)
+      model.stopPictureInPicture()
+      #expect(model.floating == nil)
     }
 
     @Test func animatedCaptionRendersAtVideoAspectAndWithUnknownSize() async throws {

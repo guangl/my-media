@@ -8,32 +8,6 @@ import SwiftUI
 
 #if os(macOS)
   import AppKit
-
-  private struct MiniPlayer: View {
-    let model: PlayerModel
-    @State private var hovering = false
-    var body: some View {
-      ZStack {
-        Color.black
-        VideoPlayer(player: model.native)
-        if !model.pipCaption.isEmpty {
-          VStack {
-            Spacer()
-            CaptionLabel(text: model.pipCaption, preview: true)
-          }.padding(8)
-        }
-        if hovering || model.paused {
-          Button {
-            model.pause(!model.paused)
-          } label: {
-            Image(systemName: model.paused ? "play.fill" : "pause.fill")
-              .foregroundStyle(.white).frame(width: 44, height: 44)
-              .background(.black.opacity(0.55), in: Circle())
-          }.buttonStyle(.plain).accessibilityLabel(model.paused ? "播放" : "暂停")
-        }
-      }.onHover { hovering = $0 }
-    }
-  }
 #endif
 
 #if os(iOS)
@@ -121,38 +95,7 @@ extension PlayerModel {
       floating.startPictureInPicture()
     }
   }
-  #if os(macOS)
-    func toggleMiniWindow() {
-      if let miniWindow, miniWindow.isVisible {
-        closeWindow()
-        return
-      }
-      let panel = NSPanel(
-        contentRect: NSRect(x: 0, y: 0, width: 400, height: 225),
-        styleMask: [.titled, .closable, .resizable, .fullSizeContentView, .nonactivatingPanel],
-        backing: .buffered, defer: true)
-      panel.isReleasedWhenClosed = false
-      panel.isMovableByWindowBackground = true
-      panel.hidesOnDeactivate = false
-      panel.level = .floating
-      panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-      panel.titlebarAppearsTransparent = true
-      panel.titleVisibility = .hidden
-      panel.contentView = NSHostingView(rootView: MiniPlayer(model: self))
-      panel.minSize = NSSize(width: 240, height: 135)
-      if let frame = NSApp.keyWindow?.screen?.visibleFrame {
-        panel.setFrameOrigin(NSPoint(x: frame.maxX - 420, y: frame.minY + 20))
-      }
-      panel.orderFrontRegardless()
-      miniWindow = panel
-    }
-  #endif
-  func closeWindow() {
-    #if os(macOS)
-      miniWindow?.contentView = nil
-      miniWindow?.close()
-      miniWindow = nil
-    #endif
+  func stopPictureInPicture() {
     floating?.stopPictureInPicture()
     floating = nil
   }

@@ -247,9 +247,5 @@ import Testing
         .defaultAppStorage(defaults))
     #expect(defaults.double(forKey: "captionSize") == 28)
     #expect(defaults.double(forKey: "captionRate") == 1.25)
-    var text = PlayingCaption.defaultValue
-    PlayingCaption.reduce(value: &text) { "正在播放" }
-    PlayingCaption.reduce(value: &text) { "" }
-    #expect(text == "正在播放")
   }
 #endif

@@ -243,23 +243,18 @@ with TemporaryDirectory() as tmp, sync_playwright() as playwright:
             document.body.append(form);
         }""")
         field = page.locator("#size")
-        hint = page.locator("#constraints [role=alert]")
         assert not field.evaluate("el => el.reportValidity()")
-        assert hint.inner_text() == "请填写容量"
-        assert field.evaluate("el => el === document.activeElement")
-        assert field.get_attribute("aria-describedby") == "unit " + hint.get_attribute("id")
-        for value, expected in [("1", "最小值为 2"), ("12", "最大值为 10"), ("3", "请输入符合步长的数值")]:
+        assert field.evaluate("el => el.validity.valueMissing && !!el.validationMessage && el === document.activeElement")
+        for value, expected in [("1", "rangeUnderflow"), ("12", "rangeOverflow"), ("3", "stepMismatch")]:
             field.fill(value)
-            assert hint.inner_text() == expected
-            assert not field.evaluate("el => el.checkValidity()")
+            assert field.evaluate("(el, key) => el.validity[key] && !el.checkValidity()", expected)
         field.fill("4")
-        assert not hint.count() and field.get_attribute("aria-describedby") == "unit"
-        assert field.get_attribute("aria-invalid") is None
-        field.evaluate("el => {el.type='email'; el.value='bad'; el.setAttribute('aria-invalid','false')}")
-        assert not field.evaluate("el => el.checkValidity()")
-        assert hint.inner_text() == "请输入有效的邮箱地址"
+        assert field.evaluate("el => el.checkValidity() && !el.validationMessage")
+        assert field.get_attribute("aria-describedby") == "unit"
+        field.evaluate("el => {el.type='email'; el.value='bad'}")
+        assert field.evaluate("el => el.validity.typeMismatch && !el.checkValidity()")
         field.evaluate("el => el.form.reset()")
-        assert not hint.count() and field.get_attribute("aria-invalid") == "false"
+        assert field.input_value() == ""
         page.locator("#constraints").evaluate("el => el.remove()")
         page.get_by_label("服务器名称").fill("媒体中心")
         assert not page.get_by_label("同时扫描的媒体库上限").count()

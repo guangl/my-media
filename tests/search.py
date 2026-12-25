@@ -76,6 +76,8 @@ with psycopg.connect(url, autocommit=True) as db, tempfile.TemporaryDirectory() 
             },
         )["id"]
         wait_for(api, "completed")
+        # These catalog rows have no files. A startup rescan would mark them missing.
+        db.execute("""UPDATE mymedia.library SET rules='{"watch":false}', dirty_at=NULL WHERE id=%s""", (library,))
         size = 100000 if os.getenv("MYMEDIA_SEARCH_BENCH") else 1100
         db.execute(
             """INSERT INTO mymedia.catalog

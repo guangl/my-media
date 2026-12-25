@@ -91,6 +91,27 @@ with psycopg.connect(url, autocommit=True) as db, tempfile.TemporaryDirectory() 
         else:
             raise AssertionError("Delivery did not survive restart")
         assert len(endpoint.messages) >= 2 and str(movie) not in str(endpoint.messages)
+        # Disconnect only this isolated fixture's dedicated listener. A notice
+        # committed during the gap must be found again on LISTEN registration.
+        listener = """SELECT pid FROM pg_stat_activity WHERE datname=current_database()
+                      AND usename=current_user AND state='idle' AND query='LISTEN mymedia_workers'"""
+        for _ in range(50):
+            row = db.execute(listener).fetchone()
+            if row:
+                break
+            time.sleep(0.1)
+        assert row, "No dedicated listener"
+        assert db.execute("SELECT pg_terminate_backend(%s)", row).fetchone() == (True,)
+        notice = db.execute("""INSERT INTO mymedia.notice(category,library,reason,due)
+            VALUES ('扫描完成','Reconnect','after gap',now()+interval '1 second') RETURNING id""").fetchone()
+        for _ in range(100):
+            replacement = db.execute(listener).fetchone()
+            if (replacement and replacement != row and
+                    db.execute("SELECT status,attempts FROM mymedia.notice WHERE id=%s", notice).fetchone() == ("已发送", 1)):
+                break
+            time.sleep(0.1)
+        else:
+            raise AssertionError("Listener did not recover pending delivery")
         if os.getenv("MYMEDIA_TEST_BROWSER"):
             from playwright.sync_api import sync_playwright
 

@@ -408,7 +408,7 @@ with (
         assert probes(api) == 1
         endpoint = api.base + "/manage/episodes/" + lib
         summary = json.load(urlopen(api.base + "/manage/summary"))
-        assert summary["runtime"]["schema"] == 21 and summary["upgrades"][0]["target"] == 21
+        assert summary["runtime"]["schema"] == 22 and summary["upgrades"][0]["target"] == 22
         assert summary["libraries"][0]["episodes"] == 1 and summary["libraries"][0]["bytes"] > 0
 
         def report():
@@ -1083,11 +1083,13 @@ with (
             ON c.id=i.item_id AND c.fingerprint=i.fingerprint
             WHERE library_id=%s AND episode='14'""", (automatic,)).fetchone() == (555, "0")
         missing = until(lambda: mapped_row(99))[2]
-        mapped_paths = [urlparse(p).path for p in calls[mapped_start:]]
+        mapped_calls = calls[mapped_start:]
+        mapped_paths = [urlparse(p).path for p in mapped_calls]
         for path in ("/tmdb/tv/10/season/0/episode/1", "/bangumi/episodes/555", "/bangumi/episodes/556"):
             assert mapped_paths.count(path) == 1, mapped_paths
         # Three automatic moves, one live downloader check per execution.
-        assert calls[mapped_start:].count("/api/v2/torrents/info?filter=all") == 3, mapped_paths
+        checks = [p for p in mapped_calls if p.startswith("/api/v2/torrents/info")]
+        assert checks.count("/api/v2/torrents/info?filter=all") == 3, checks
         assert len(logins) - login_start <= 1
         # The previous process fetched this work. Its response survives the restart.
         assert "/tmdb/tv/10" not in mapped_paths, mapped_paths

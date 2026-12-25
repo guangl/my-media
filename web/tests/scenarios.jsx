@@ -7,7 +7,6 @@ import {
 } from "@tanstack/react-router";
 import { createRoot } from "react-dom/client";
 import { api } from "../src/api/client";
-import { installValidation } from "../src/validation";
 import "@mantine/core/styles.css";
 import "../src/style.css";
 
@@ -17,7 +16,6 @@ const views = import.meta.glob("../src/features/*/*.tsx", { eager: true });
 const root = createRoot(document.getElementById("root"));
 const original = { ...api };
 let generation = 0;
-installValidation();
 window.mount = (name, props, replies) => {
   const Component = Object.values(views).find((module) => module[name])?.[name];
   if (!Component) throw new Error(name);

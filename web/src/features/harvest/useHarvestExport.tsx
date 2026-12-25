@@ -33,12 +33,9 @@ export function useHarvestExport(libraryId: string) {
   }
   const exportIds = async (ids: string[]) => {
     const options = exportOptions();
-    const response = await request(libraryId, "export", { ids, options });
-    const link = document.createElement("a");
-    link.download = "MyMedia.zip";
-    link.href = URL.createObjectURL(await response.blob());
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+    const response = await request(libraryId, "export", { ids, options, download: true });
+    const { ticket } = await response.json();
+    window.location.assign("/manage/harvest/download/" + encodeURIComponent(ticket));
   };
   const choose = (values: string[], set: (v: string[]) => void, labels: Record<string, string>) => (
     <Group gap="sm">

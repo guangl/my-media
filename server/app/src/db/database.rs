@@ -1,4 +1,4 @@
-use crate::db::{self, Db};
+use crate::db::{self, Db, wake::Wake};
 use crate::mymedia::v1::ConfigureRequest;
 use connectrpc::ConnectError;
 use mymedia_core::Budget;
@@ -9,6 +9,8 @@ use std::time::Duration;
 #[derive(Default)]
 pub(crate) struct Database {
     pool: OnceLock<Db>,
+    pub(super) endpoint: OnceLock<String>,
+    pub(crate) wake: Wake,
     tuned: tokio::sync::OnceCell<()>,
     setup_lock: tokio::sync::Mutex<()>,
 }
@@ -17,7 +19,8 @@ impl Database {
     pub(crate) fn new(url: Option<String>) -> Self {
         let database = Self::default();
         if let Some(url) = url.filter(|s| !s.is_empty()) {
-            let _ = database.pool.set(db::pool(url));
+            let _ = database.pool.set(db::pool(url.clone()));
+            let _ = database.endpoint.set(url);
         }
         database
     }
@@ -86,6 +89,6 @@ impl Database {
         } else {
             None
         };
-        db::configure(&self.pool, r).await
+        db::configure(&self.pool, &self.endpoint, r).await
     }
 }

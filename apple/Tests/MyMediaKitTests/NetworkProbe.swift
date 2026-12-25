@@ -1,4 +1,5 @@
 import Foundation
+@testable import MyMediaKit
 
 extension PlaybackClient {
   func probe(_ info: SessionInfo, head: Bool) async throws -> (seconds: Double, bytes: Int) {

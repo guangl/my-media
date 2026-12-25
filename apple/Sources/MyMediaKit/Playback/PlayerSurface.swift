@@ -126,7 +126,7 @@ extension PlayerScreen {
         #else
           .environment(\.captionClearance, showDesktopControls && !locked ? desktopClearance : 0)
         #endif
-        .onPreferenceChange(PlayingCaption.self) { player.pipCaption = $0 }
+
       if !player.error.isEmpty {
         VStack {
           Text(player.error)

@@ -112,7 +112,12 @@ async fn batch(pool: &db::Db, cursor: i64) -> Result<Vec<Change>, Error> {
         .bind::<BigInt,_>(cursor).load(&mut c).await?)
 }
 
-pub(crate) async fn run(search: &Search, pool: &db::Db, busy: fn() -> bool) -> Result<(), Error> {
+pub(crate) async fn run(
+    search: &Search,
+    pool: &db::Db,
+    busy: fn() -> bool,
+    wake: &tokio::sync::Notify,
+) -> Result<(), Error> {
     let initial = state(pool).await?;
     if initial.origin.is_empty() {
         batch(pool, 0).await?;
@@ -133,8 +138,11 @@ pub(crate) async fn run(search: &Search, pool: &db::Db, busy: fn() -> bool) -> R
             PROGRESS.store(0, Ordering::Relaxed);
             tracing::warn!(error=%e, "rebuild failed; keeping active search index");
         }
-        if (idle && pending.is_none()) || busy() {
+        if busy() {
             tokio::time::sleep(Duration::from_secs(1)).await;
+        } else if idle && pending.is_none() {
+            // Filesystem rebuild requests and missed notifications still get polled.
+            let _ = tokio::time::timeout(Duration::from_secs(5), wake.notified()).await;
         }
     }
 }

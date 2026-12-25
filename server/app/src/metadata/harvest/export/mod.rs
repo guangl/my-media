@@ -4,7 +4,8 @@ use futures_util::{StreamExt, stream};
 use metadata_core::{CAST_FIELDS, OutputFile, OutputOptions, media, nfo};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
-use std::io::{Cursor, Write};
+use std::io::{Seek, Write};
+use tempfile::NamedTempFile;
 use tokio::sync::Semaphore;
 use zip::{ZipWriter, write::SimpleFileOptions};
 
@@ -34,7 +35,7 @@ fn name(template: &str, record: &Value, id: &str) -> String {
         .to_owned()
 }
 
-fn put(zip: &mut ZipWriter<Cursor<Vec<u8>>>, path: String, data: &[u8]) -> Result<()> {
+fn put(zip: &mut ZipWriter<NamedTempFile>, path: String, data: &[u8]) -> Result<()> {
     zip.start_file(
         path,
         SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored),
@@ -46,21 +47,24 @@ fn put(zip: &mut ZipWriter<Cursor<Vec<u8>>>, path: String, data: &[u8]) -> Resul
 static EXPORT: Semaphore = Semaphore::const_new(1);
 
 pub(super) async fn save(pool: &Db, job: &Value) -> Result<String> {
-    let _permit = EXPORT.acquire().await.map_err(offline)?;
+    let permit = EXPORT.acquire().await.map_err(offline)?;
     let options =
         json!({"ids":[job["id"]],"library":job["library"],"options":job["request"]["export"]});
-    let bytes = build(pool, &options).await?;
-    // Only server-generated identifiers enter the filesystem path.
     let path = format!("exports/{}.zip", string(&job["id"]));
     let destination = db::data().join(&path);
+    let pool = pool.clone();
+    let runtime = tokio::runtime::Handle::current();
     tokio::task::spawn_blocking(move || {
+        let _permit = permit;
         let directory = destination
             .parent()
             .ok_or_else(|| invalid("导出目录无效"))?;
         std::fs::create_dir_all(directory).map_err(offline)?;
-        let mut temp = tempfile::NamedTempFile::new_in(directory).map_err(offline)?;
-        temp.write_all(&bytes).map_err(offline)?;
-        temp.persist(destination).map_err(offline)?;
+        let file = NamedTempFile::new_in(directory).map_err(offline)?;
+        runtime
+            .block_on(build(&pool, &options, file))?
+            .persist(destination)
+            .map_err(offline)?;
         Ok::<_, connectrpc::ConnectError>(())
     })
     .await
@@ -68,14 +72,25 @@ pub(super) async fn save(pool: &Db, job: &Value) -> Result<String> {
     Ok(path)
 }
 
-pub(crate) async fn archive(pool: &Db, v: &Value) -> Result<Vec<u8>> {
-    let _permit = EXPORT
+pub(crate) async fn archive(pool: &Db, v: Value) -> Result<std::fs::File> {
+    let permit = EXPORT
         .try_acquire()
         .map_err(|_| invalid("另一个导出正在进行，请稍后再试"))?;
-    build(pool, v).await
+    let pool = pool.clone();
+    let runtime = tokio::runtime::Handle::current();
+    // ZIP writes and read-back for repeated artwork must not block the async workers.
+    tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        let file = NamedTempFile::new().map_err(offline)?;
+        let mut output = runtime.block_on(build(&pool, &v, file))?.into_file();
+        output.rewind().map_err(offline)?;
+        Ok(output)
+    })
+    .await
+    .map_err(offline)?
 }
 
-async fn build(pool: &Db, v: &Value) -> Result<Vec<u8>> {
+async fn build(pool: &Db, v: &Value, file: NamedTempFile) -> Result<NamedTempFile> {
     let options: OutputOptions =
         serde_json::from_value(v["options"].clone()).map_err(|_| invalid("请选择导出内容"))?;
     options.validate().map_err(invalid)?;
@@ -83,7 +98,7 @@ async fn build(pool: &Db, v: &Value) -> Result<Vec<u8>> {
         .as_array()
         .filter(|a| !a.is_empty() && a.len() <= 100)
         .ok_or_else(|| invalid("请选择 1 至 100 条记录"))?;
-    let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+    let mut zip = ZipWriter::new(file);
     let mut bytes = 0usize;
     let mut scheduled = HashSet::new();
     let mut originals = HashMap::<_, (String, usize, &'static str)>::new();
@@ -287,7 +302,5 @@ async fn build(pool: &Db, v: &Value) -> Result<Vec<u8>> {
             put(&mut zip, format!("{dir}{prefix}{path}"), &data)?;
         }
     }
-    zip.finish()
-        .map(Cursor::into_inner)
-        .map_err(|_| invalid("生成压缩包失败"))
+    zip.finish().map_err(|_| invalid("生成压缩包失败"))
 }

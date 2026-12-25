@@ -16,10 +16,13 @@ use std::sync::atomic::Ordering::Relaxed;
 use std::time::Duration;
 use tokio::io::AsyncWriteExt;
 
+pub(crate) use wake::listen;
+
 mod database;
 pub(crate) mod limits;
 #[cfg(test)]
 mod tests;
+mod wake;
 
 /// A single text column named data. Each query owns decoding its payload.
 #[derive(QueryableByName)]
@@ -50,6 +53,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/0019_playback_budget.sql"),
     include_str!("../../../migrations/0020_work_memory.sql"),
     include_str!("../../../migrations/0021_annual_episodes.sql"),
+    include_str!("../../../migrations/0022_worker_wakeups.sql"),
 ];
 pub const CURRENT: i32 = MIGRATIONS.len() as i32;
 pub type Db = Pool<AsyncPgConnection>;
@@ -279,7 +283,11 @@ async fn save(s: &str) -> Result<()> {
     result.map_err(error)
 }
 
-async fn configure(configured: &OnceLock<Db>, r: ConfigureRequest) -> Result<()> {
+async fn configure(
+    configured: &OnceLock<Db>,
+    endpoint_slot: &OnceLock<String>,
+    r: ConfigureRequest,
+) -> Result<()> {
     if !r.apply {
         // Read-only probes may overlap when the user corrects a pending endpoint.
         if let Some(pool) = configured.get() {
@@ -318,6 +326,7 @@ async fn configure(configured: &OnceLock<Db>, r: ConfigureRequest) -> Result<()>
     initialize(&mut c, Some(&r)).await?;
     if let Some(s) = persist {
         save(&s).await?;
+        let _ = endpoint_slot.set(s);
         configured.set(pool).map_err(|_| invalid("数据库已配置"))?;
     }
     Ok(())

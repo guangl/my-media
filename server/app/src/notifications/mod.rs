@@ -225,9 +225,26 @@ async fn disk(pool: &db::Db) -> db::Result<()> {
         .map_err(db::offline)?;
     Ok(())
 }
+// A notification can arrive before a retry is due. Also wake on its deadline
+// and periodically recheck in case the listener lost its connection.
+async fn next_delivery(pool: &db::Db) -> db::Result<Duration> {
+    let row = sql_query(
+        "SELECT least(30000, greatest(250, coalesce(
+            ceil(extract(epoch from min(due)-now())*1000),30000)))::text AS data
+         FROM mymedia.notice WHERE due IS NOT NULL",
+    )
+    .get_result::<TextRow>(&mut db::connection(pool).await?)
+    .await
+    .map_err(db::offline)?;
+    Ok(Duration::from_millis(
+        row.data.parse().map_err(db::offline)?,
+    ))
+}
+
 pub(crate) async fn monitor(database: Arc<Database>) {
     let mut next = tokio::time::Instant::now();
     loop {
+        let mut wait = Duration::from_secs(2);
         if let Ok(pool) = database.ready().await {
             if tokio::time::Instant::now() >= next {
                 if disk(pool).await.is_err() {
@@ -238,9 +255,9 @@ pub(crate) async fn monitor(database: Arc<Database>) {
             match deliver(pool).await {
                 Ok(true) => continue,
                 Err(_) => tracing::warn!("notification queue unavailable"),
-                _ => (),
+                Ok(false) => wait = next_delivery(pool).await.unwrap_or(wait),
             }
         }
-        tokio::time::sleep(Duration::from_secs(2)).await;
+        let _ = tokio::time::timeout(wait, database.wake.notices.notified()).await;
     }
 }

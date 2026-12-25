@@ -50,6 +50,8 @@ pub async fn monitor(database: Arc<Database>, wake: Arc<tokio::sync::Notify>) {
     .ok();
     let started = STARTED.to_rfc3339();
     let mut startup = true;
+    let mut roots = Vec::new();
+    let mut refresh = tokio::time::Instant::now();
     let mut watching = HashSet::new();
     let mut pending = HashSet::new();
     let mut pending_files = HashSet::<String>::new();
@@ -57,23 +59,30 @@ pub async fn monitor(database: Arc<Database>, wake: Arc<tokio::sync::Notify>) {
     let mut interval = tokio::time::interval(Duration::from_secs(2));
     interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     loop {
-        interval.tick().await;
+        tokio::select! {
+            _ = interval.tick() => (),
+            _ = database.wake.roots.notified() => refresh = tokio::time::Instant::now(),
+        }
         let Ok(pool) = database.ready().await else {
             continue;
         };
-        let Ok(mut c) = db::connection(pool).await else {
-            continue;
-        };
-        let Ok(roots) = sql_query(
-            "SELECT id::text,roots,created_at < $1::text::timestamptz AS preexisting FROM mymedia.library WHERE NOT retired AND (rules='{}' OR rules->>'watch'='true')",
-        )
-        .bind::<Text, _>(&started)
-        .load::<Watched>(&mut c)
-        .await
-        else {
-            continue;
-        };
-        drop(c);
+        if tokio::time::Instant::now() >= refresh {
+            let Ok(mut c) = db::connection(pool).await else {
+                continue;
+            };
+            let Ok(updated) = sql_query(
+                "SELECT id::text,roots,created_at < $1::text::timestamptz AS preexisting
+                 FROM mymedia.library WHERE NOT retired AND (rules='{}' OR rules->>'watch'='true')",
+            )
+            .bind::<Text, _>(&started)
+            .load::<Watched>(&mut c)
+            .await
+            else {
+                continue;
+            };
+            roots = updated;
+            refresh = tokio::time::Instant::now() + Duration::from_secs(20);
+        }
         let mut events = HashSet::new();
         while events.len() < 4096
             && let Ok(path) = rx.try_recv()
@@ -111,9 +120,9 @@ pub async fn monitor(database: Arc<Database>, wake: Arc<tokio::sync::Notify>) {
             );
         }
         let mut valid = HashSet::new();
-        for row in roots {
-            for dir in row.roots {
-                let p = PathBuf::from(&dir);
+        for row in &roots {
+            for dir in &row.roots {
+                let p = PathBuf::from(dir);
                 if all || events.iter().any(|v| v.starts_with(&p)) {
                     pending.insert(row.id.clone());
                 }
@@ -122,7 +131,7 @@ pub async fn monitor(database: Arc<Database>, wake: Arc<tokio::sync::Notify>) {
                 }
                 valid.insert(p.clone());
                 if !watching.contains(&p)
-                    && library::check_root(&dir).is_some()
+                    && library::check_root(dir).is_some()
                     && let Some(w) = &mut watcher
                     && w.watch(&p, RecursiveMode::Recursive).is_ok()
                 {

@@ -413,37 +413,32 @@ def media():
 
 def validation():
     cases = [
-        ("<input required>", "请填写此项"),
-        ("<textarea required></textarea>", "请填写此项"),
-        ("<select required><option></option></select>", "请填写此项"),
-        ("<input type=number min=2 value=1>", "最小值为 2"),
-        ("<input type=number max=1 value=2>", "最大值为 1"),
-        ("<input type=number step=2 value=1 min=0>", "请输入符合步长的数值"),
-        ("<input type=email value=no>", "请输入有效的邮箱地址"),
-        ("<input type=url value=no>", "请输入完整网址"),
-        ("<input pattern='[0-9]' value=x>", "请检查输入格式"),
+        ("<input required>", "valueMissing"),
+        ("<textarea required></textarea>", "valueMissing"),
+        ("<select required><option></option></select>", "valueMissing"),
+        ("<input type=number min=2 value=1>", "rangeUnderflow"),
+        ("<input type=number max=1 value=2>", "rangeOverflow"),
+        ("<input type=number step=2 value=1 min=0>", "stepMismatch"),
+        ("<input type=email value=no>", "typeMismatch"),
+        ("<input type=url value=no>", "typeMismatch"),
+        ("<input pattern='[0-9]' value=x>", "patternMismatch"),
     ]
-    for html, hint in cases:
-        text = page.evaluate(
-            """html => {
-            const form = document.createElement('form');
-            document.body.append(form);
-            form.innerHTML = html;
-            const field = form.firstChild;
-            field.setAttribute('aria-invalid','false');
-            field.setAttribute('aria-describedby','help');
-            field.checkValidity();
-            field.checkValidity();
-            const messages = [...form.querySelectorAll('[role=alert]')].map(el=>el.textContent);
-            form.reset();
-            if (field.getAttribute('aria-invalid') !== 'false' ||
-                field.getAttribute('aria-describedby') !== 'help') throw Error('reset');
-            form.remove();
-            return messages;
-        }""",
-            html,
-        )
-        assert text == [hint], text
+    for html, key in cases:
+        assert page.evaluate(
+            """([html,key]) => {
+              const form = document.createElement('form');
+              document.body.append(form);
+              form.innerHTML = html;
+              const field = form.firstChild;
+              let submitted = false;
+              form.onsubmit = event => {event.preventDefault(); submitted = true};
+              form.requestSubmit();
+              const blocked = !submitted && field.validity[key] && !!field.validationMessage;
+              form.remove();
+              return blocked;
+            }""",
+            [html, key],
+        ), html
 
 
 def catalog():

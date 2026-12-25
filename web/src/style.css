@@ -50,7 +50,7 @@ a:active,
 button:active {
   opacity: 0.78;
 }
-:focus-visible:not([data-feedback]) {
+:focus-visible {
   outline: 3px solid var(--blue) !important;
   outline-offset: 3px;
 }
@@ -2306,21 +2306,6 @@ body #notifications .removeLibrary[data-variant="subtle"] {
   }
 }
 
-.fieldFeedback {
-  margin-top: 5px;
-  font-size: 13px;
-  line-height: 1.5;
-  color: light-dark(#b42331, #ff9a9f);
-  font-weight: 500;
-}
-body [data-feedback],
-body .mantine-Input-input[data-feedback]:focus {
-  border-color: light-dark(#c73547, #ff939b);
-  outline: none;
-}
-body .mantine-Input-input[data-feedback]:focus {
-  box-shadow: 0 0 0 3px #eb455320;
-}
 .edit .still[data-jacket] {
   aspect-ratio: auto;
   max-height: min(48vh, 420px);

@@ -16,10 +16,6 @@ final class PlayerModel {
   var undoExpiry: Task<Void, Never>?
   var skipTask: Task<Void, Never>?
   let native = AVPlayer()
-  #if os(macOS)
-    @ObservationIgnored var miniWindow: NSPanel?
-  #endif
-  var pipCaption = ""
   var nativeDrops: Int?
   var floating: AVPictureInPictureController?
   var scanDirection = 0
@@ -257,7 +253,7 @@ extension PlayerModel {
     skipTask?.cancel()
     endPreload()
     pause(true)
-    closeWindow()
+    stopPictureInPicture()
     native.replaceCurrentItem(with: nil)
     if let offline {
       offline.finish()
