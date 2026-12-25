@@ -1,10 +1,9 @@
+use crate::db::TextRow;
 use crate::db::{self, Result, invalid, offline};
 use crate::mymedia::v1::{CandidatesRequest, CandidatesResponse};
+use diesel::sql_query;
 use diesel::sql_types::Text;
-use diesel::{QueryableByName, sql_query};
 use diesel_async::RunQueryDsl;
-pub(crate) use provider::tmdb_auth;
-pub use provider::{provider, valid_id};
 pub(crate) use refresh::tmdb_hint;
 pub use refresh::worker;
 use regex::Regex;
@@ -17,16 +16,9 @@ pub(crate) mod characters;
 pub(crate) mod harvest;
 pub(crate) mod mapping_sync;
 pub(crate) mod people;
-mod provider;
 mod refresh;
 mod reuse;
 mod source;
-
-#[derive(QueryableByName)]
-struct Data {
-    #[diesel(sql_type=Text)]
-    data: String,
-}
 
 fn string(v: &Value) -> String {
     match v {
@@ -108,7 +100,7 @@ pub async fn search(pool: &db::Db, r: CandidatesRequest) -> Result<CandidatesRes
     {
         return Err(invalid("请输入名称及可选的四位年份"));
     }
-    let row=sql_query("SELECT json_build_array(language,kind)::text AS data FROM mymedia.library WHERE id=$1::uuid").bind::<Text,_>(r.library_id).get_result::<Data>(&mut db::connection(pool).await?).await.map_err(offline)?;
+    let row=sql_query("SELECT json_build_array(language,kind)::text AS data FROM mymedia.library WHERE id=$1::uuid").bind::<Text,_>(r.library_id).get_result::<TextRow>(&mut db::connection(pool).await?).await.map_err(offline)?;
     let [lang, category]: [String; 2] = serde_json::from_str(&row.data).map_err(offline)?;
     let src = Source::load(pool, &r.provider, &lang, kind(&category, "", &r.media_type)).await?;
     Ok(CandidatesResponse {

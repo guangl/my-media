@@ -1,7 +1,7 @@
+use crate::db::TextRow;
+use crate::db::uuid;
 use crate::db::{self, Result, invalid, offline};
 use crate::mymedia::v1::{CatalogRequest, LibraryChangesResponse};
-use crate::shelf::uuid;
-use crate::viewing::Data;
 use diesel::{
     sql_query,
     sql_types::{BigInt, Text},
@@ -47,7 +47,7 @@ pub async fn read(
         .bind::<BigInt, _>(seq)
         .bind::<Text, _>(anchor)
         .bind::<Text, _>(last)
-        .get_result::<Data>(&mut conn)
+        .get_result::<TextRow>(&mut conn)
         .await
         .map_err(offline)?;
     drop(conn);

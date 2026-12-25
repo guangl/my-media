@@ -1,8 +1,8 @@
 use crate::{
+    db::TextRow,
     db::{self, Result, invalid, offline},
-    library, playback, scanner,
+    library, media, resources,
     segments::fingerprint::extract,
-    viewing::Data,
 };
 use diesel::{
     sql_query,
@@ -54,13 +54,13 @@ struct Input {
 
 async fn sample(input: &Input) -> Result<Vec<Region>> {
     if !library::check_root(&input.root).is_some_and(|p| Path::new(&input.path).starts_with(p))
-        || !scanner::same(&input.path, &input.fingerprint)
+        || !media::same(&input.path, &input.fingerprint)
     {
         return Err(invalid("文件已变化，请重新扫描"));
     }
     let mut regions = Vec::new();
     for fraction in [0.2, 0.5, 0.8] {
-        if playback::active() {
+        if resources::playback_active() {
             return Err(invalid("正在播放，空闲后请继续比对"));
         }
         let start = (input.duration * fraction).round() - 3.;
@@ -89,7 +89,7 @@ pub(super) async fn next(pool: &db::Db, id: &str) -> Result<Value> {
  SELECT id,root,path,fingerprint,(media_info->>'duration')::float8 duration FROM mymedia.review_file r
  WHERE library_id=$1::uuid AND (media_info->>'duration')::float8 >= 30
  AND NOT EXISTS (SELECT FROM mymedia.media_sample s WHERE s.item_id=r.id AND s.fingerprint=r.fingerprint)
- ORDER BY id LIMIT 1) q").bind::<Text,_>(id).load::<Data>(&mut db::connection(pool).await?).await.map_err(offline)?;
+ ORDER BY id LIMIT 1) q").bind::<Text,_>(id).load::<TextRow>(&mut db::connection(pool).await?).await.map_err(offline)?;
     let Some(row) = pending.into_iter().next() else {
         return Ok(json!({"done":true}));
     };
@@ -97,7 +97,7 @@ pub(super) async fn next(pool: &db::Db, id: &str) -> Result<Value> {
     let signature = timeout(Duration::from_secs(60), sample(&input))
         .await
         .map_err(|_| invalid("取样超时，请重试"))??;
-    if !scanner::same(&input.path, &input.fingerprint) {
+    if !media::same(&input.path, &input.fingerprint) {
         return Err(invalid("文件已变化，请重新扫描"));
     }
     let mut peers = Vec::new();
@@ -108,7 +108,7 @@ pub(super) async fn next(pool: &db::Db, id: &str) -> Result<Value> {
  SELECT item_id id,fingerprint,signature FROM mymedia.media_sample WHERE library_id=$1::uuid
  AND duration BETWEEN $2-1 AND $2+1 AND item_id<>$3::uuid AND item_id>coalesce(nullif($4,'')::uuid,'00000000-0000-0000-0000-000000000000')
  ORDER BY item_id LIMIT 128) q")
- .bind::<Text,_>(id).bind::<Double,_>(input.duration).bind::<Text,_>(&input.id).bind::<Text,_>(&cursor).load::<Data>(&mut c).await.map_err(offline)?;
+ .bind::<Text,_>(id).bind::<Double,_>(input.duration).bind::<Text,_>(&input.id).bind::<Text,_>(&cursor).load::<TextRow>(&mut c).await.map_err(offline)?;
         for row in &rows {
             let peer: Peer = serde_json::from_str(&row.data).map_err(offline)?;
             if matches(&signature, &peer.signature) {

@@ -1,4 +1,5 @@
 import Foundation
+import MyMediaTransport
 
 struct EpisodeSkips: Codable {
   struct Marker: Codable {

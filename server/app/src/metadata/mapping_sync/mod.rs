@@ -1,6 +1,6 @@
 // Public mapping snapshot from https://github.com/open-ani/bangumi-tmdb (CC BY 4.0).
-use super::Data;
-use crate::{System, db};
+use crate::db::TextRow;
+use crate::{db, db::Database};
 use diesel::{sql_query, sql_types::Text};
 use diesel_async::{AsyncConnection, RunQueryDsl, SimpleAsyncConnection};
 use reqwest::{Client, redirect::Policy};
@@ -92,7 +92,7 @@ async fn sync(pool: &db::Db, base: &str) -> Result<()> {
     .map_err(|_| "invalid manifest JSON")?;
     let id = revision(&manifest)?;
     let current=sql_query("SELECT coalesce((SELECT revision FROM mymedia.anime_mapping_release WHERE singleton),'') AS data")
-        .get_result::<Data>(&mut db::connection(pool).await.map_err(|_|"pool")?).await.map_err(|_|"read revision")?;
+        .get_result::<TextRow>(&mut db::connection(pool).await.map_err(|_|"pool")?).await.map_err(|_|"read revision")?;
     if current.data == id {
         return Ok(());
     }
@@ -169,7 +169,7 @@ async fn sync(pool: &db::Db, base: &str) -> Result<()> {
     Ok(())
 }
 
-pub(crate) async fn monitor(system: Arc<System>) {
+pub(crate) async fn monitor(database: Arc<Database>) {
     if std::env::var("MYMEDIA_ANIME_SYNC").as_deref() == Ok("0") {
         return;
     }
@@ -183,7 +183,7 @@ pub(crate) async fn monitor(system: Arc<System>) {
     let base = fixture.as_deref().unwrap_or(base);
     let mut first = true;
     loop {
-        if let Ok(pool) = system.ready().await
+        if let Ok(pool) = database.ready().await
             && let Ok(mut conn) = db::connection(pool).await
         {
             let due=sql_query("UPDATE mymedia.maintenance SET sync_due=now()+interval '15 minutes' WHERE sync_due<=now() OR $1::boolean")
@@ -213,12 +213,12 @@ async fn record(pool: &db::Db, source: &str, result: Result<()>) {
         ratings_due=CASE WHEN $1='IMDb' AND ratings_due>now() AND $2='成功' THEN now()+interval '7 days' ELSE ratings_due END")
         .bind::<Text,_>(source).bind::<Text,_>(result.err().unwrap_or("成功")).execute(&mut conn).await.is_err(){tracing::warn!("sync log unavailable");}
 }
-pub(crate) async fn imdb(system: Arc<System>) {
+pub(crate) async fn imdb(database: Arc<Database>) {
     if std::env::var("MYMEDIA_IMDB_SYNC").as_deref() == Ok("0") {
         return;
     }
     loop {
-        if let Ok(pool) = system.ready().await
+        if let Ok(pool) = database.ready().await
             && let Ok(mut conn) = db::connection(pool).await
         {
             let due=sql_query("UPDATE mymedia.maintenance SET ratings_due=now()+interval '1 hour' WHERE ratings_due<=now() AND EXISTS (SELECT FROM mymedia.catalog WHERE NOT removed AND root NOT LIKE '%/.private-video' AND fields->>'imdb' ~ '^tt[0-9]+$')").execute(&mut conn).await;

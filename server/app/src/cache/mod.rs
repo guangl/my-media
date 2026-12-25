@@ -6,7 +6,6 @@ use diesel_async::RunQueryDsl;
 use std::env;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
-use std::time::Duration;
 
 pub(crate) mod candidates;
 pub(crate) mod reads;
@@ -107,46 +106,3 @@ pub async fn save(mut c: db::Conn, r: UpdateSettingsRequest) -> Result<()> {
     trim(r.cache_gib as i32).await
 }
 // Exercise a single short-lived key. Never enumerate or purge the shared instance.
-pub async fn redis_probe(url: Option<String>) -> &'static str {
-    let Some(url) = url else {
-        return "未启用";
-    };
-    let probe = async {
-        let mut c = redis::Client::open(url)?
-            .get_multiplexed_async_connection()
-            .await?;
-        let key = format!(
-            "mymedia:v1:probe:{}:{}",
-            std::process::id(),
-            chrono::Utc::now().timestamp_nanos_opt().unwrap_or_default()
-        );
-        let ok = redis::cmd("SET")
-            .arg(&key)
-            .arg("ok")
-            .arg("EX")
-            .arg(30)
-            .arg("NX")
-            .query_async::<Option<String>>(&mut c)
-            .await?;
-        if ok.is_none() {
-            return Ok(false);
-        }
-        let value = redis::cmd("GET")
-            .arg(&key)
-            .query_async::<String>(&mut c)
-            .await?;
-        redis::cmd("DEL")
-            .arg(key)
-            .query_async::<usize>(&mut c)
-            .await?;
-        Ok::<_, redis::RedisError>(value == "ok")
-    };
-    if matches!(
-        tokio::time::timeout(Duration::from_millis(500), probe).await,
-        Ok(Ok(true))
-    ) {
-        "读写正常"
-    } else {
-        "不可用，已跳过"
-    }
-}

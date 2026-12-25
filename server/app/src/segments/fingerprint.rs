@@ -1,4 +1,4 @@
-use crate::metrics;
+use crate::resources;
 use std::{collections::HashSet, ops::Range, process::Stdio};
 use tokio::process::Command;
 
@@ -51,13 +51,13 @@ pub(crate) async fn extract(path: &str, start: f64, length: f64, visual: bool) -
 
 // The second stream records spectral changes for long themes, independently
 // of the absolute signatures used for file comparison and short clips.
-pub(super) async fn samples(
+pub(crate) async fn samples(
     path: &str,
     start: f64,
     length: f64,
     visual: bool,
 ) -> Option<(Vec<u64>, Vec<u64>)> {
-    let _guard = metrics::background_child(true).await;
+    let _guard = resources::background_child(true).await;
     let mut cmd = Command::new("ffmpeg");
     cmd.args([
         "-nostdin",
@@ -159,7 +159,7 @@ fn gradient(frame: &[u8; 72]) -> u64 {
 
 // Walk diagonals so a repeated theme can begin at a different time in each
 // episode. Reject silence, stationary tones and whole-window duplicates.
-pub(super) fn align(a: &[u64], b: &[u64], visual: bool) -> Option<(f64, f64, bool)> {
+pub(crate) fn align(a: &[u64], b: &[u64], visual: bool) -> Option<(f64, f64, bool)> {
     let tolerance = if visual { 5 } else { 1 };
     let mut best = 0..0;
     for shift in -(b.len() as isize)..a.len() as isize {
@@ -270,7 +270,7 @@ fn related_audio(x: &[u64], y: &[u64]) -> bool {
 // Local alignment allows a different cold open in each episode. Random
 // signatures differ in about eight bands. Require sustained agreement,
 // diverse samples and a bounded interval before using a match for playback.
-pub(super) fn theme(a: &[u64], b: &[u64]) -> Option<(f64, f64)> {
+pub(crate) fn theme(a: &[u64], b: &[u64]) -> Option<(f64, f64)> {
     const MIN: usize = 70 * FPS;
     if a == b {
         return None;
@@ -332,7 +332,7 @@ pub(super) fn theme(a: &[u64], b: &[u64]) -> Option<(f64, f64)> {
 
 // Match short shots independently so cuts and reordered clips are allowed.
 // Discard blank frames, static logos and single accidental frame matches.
-pub(super) fn montage(edge: &[u64], story: &[u64], recap: bool) -> Option<(f64, f64)> {
+pub(crate) fn montage(edge: &[u64], story: &[u64], recap: bool) -> Option<(f64, f64)> {
     const SHOT: usize = 8;
     let mut span: Option<Range<usize>> = None;
     let mut supported = 0;

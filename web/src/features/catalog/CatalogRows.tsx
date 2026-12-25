@@ -1,12 +1,14 @@
+import { codecs } from "./mediaFacts";
 import { localArtwork } from "./artwork";
-import { info, Poster } from "./Works";
+import { info } from "../libraries/fields";
+import { Poster } from "./Works";
 import { Checkbox } from "@mantine/core";
 import { tableFeatures, rowSelectionFeature, rowPaginationFeature } from "@tanstack/react-table";
 import type { Row } from "@tanstack/react-table";
 import type { SyntheticEvent } from "react";
 
 import type { CatalogItem } from "../../gen/mymedia/v1/system_pb";
-import { states } from "./options";
+import { states } from "../libraries/options";
 
 export const catalogFeatures = tableFeatures({
   rowSelectionFeature,
@@ -62,10 +64,10 @@ export function CatalogRows({
     const year = info(i, "date").match(/(?:19|20)\d{2}/)?.[0];
     const episode =
       i.episode && "S" + (i.season || "1").padStart(2, "0") + " E" + i.episode.padStart(2, "0");
-    const duration = Number(i.technical.match(/([0-9.]+) 秒/)?.[1]);
+    const duration = i.measuredSeconds;
     const caption = [
       info(i, "episodeAirDate"),
-      i.technical.match(/1080p|720p|4k|\bsd\b/i)?.[0],
+      i.videoResolution,
       duration ? Math.round(duration / 60) + " 分钟" : "",
       i.state === "queued" ? "等待采集" : i.state === "running" ? "正在采集" : "",
     ]
@@ -100,11 +102,7 @@ export function CatalogRows({
             <span>{episode ? episode + "　" + (info(i, "episodeTitle") || i.title) : title}</span>
           </button>
           <p title={i.path}>{i.path}</p>
-          <p>
-            {privateMovie
-              ? year || caption
-              : caption || i.externalId || i.technical.split(" · ")[1]}
-          </p>
+          <p>{privateMovie ? year || caption : caption || i.externalId || codecs(i)}</p>
           {info(i, "episodeSummary") && <p className="episodeIntro">{info(i, "episodeSummary")}</p>}
           {(["error", "held", "missing", "offline"].includes(i.state) ||
             (!i.playable && i.state !== "indexed")) && (

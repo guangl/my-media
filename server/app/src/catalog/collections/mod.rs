@@ -1,7 +1,6 @@
 use crate::{
+    db::TextRow,
     db::{self, Result, invalid, offline},
-    shelf,
-    viewing::Data,
 };
 use diesel::{
     sql_query,
@@ -58,24 +57,24 @@ fn name(s: String) -> Result<String> {
     Ok(title.to_string())
 }
 async fn selection(c: &mut db::Conn, lib: &str, ids: Vec<String>) -> Result<BTreeSet<String>> {
-    if ids.is_empty() || ids.len() > 100 || ids.iter().any(|id| !shelf::uuid(id)) {
+    if ids.is_empty() || ids.len() > 100 || ids.iter().any(|id| !crate::db::uuid(id)) {
         return Err(stale());
     }
     let rows=sql_query("SELECT CASE WHEN provider='tmdb' AND external_id<>'' THEN 'tmdb:'||external_id ELSE 'file:'||id::text END data
  FROM mymedia.catalog WHERE library_id=$1::uuid AND NOT removed AND id IN (SELECT jsonb_array_elements_text($2::jsonb)::uuid)")
- .bind::<Text,_>(lib).bind::<Text,_>(json!(ids).to_string()).load::<Data>(c).await.map_err(offline)?;
+ .bind::<Text,_>(lib).bind::<Text,_>(json!(ids).to_string()).load::<TextRow>(c).await.map_err(offline)?;
     if rows.len() != ids.len() {
         return Err(stale());
     }
     Ok(rows.into_iter().map(|r| r.data).collect())
 }
 pub(crate) async fn read(c: &mut db::Conn, lib: &str) -> Result<Value> {
-    if !shelf::uuid(lib) {
+    if !crate::db::uuid(lib) {
         return Err(stale());
     }
     let row = sql_query(include_str!("read.sql"))
         .bind::<Text, _>(lib)
-        .get_result::<Data>(c)
+        .get_result::<TextRow>(c)
         .await
         .map_err(|_| stale())?;
     let mut report: Value = serde_json::from_str(&row.data).map_err(offline)?;
@@ -100,14 +99,14 @@ pub(crate) async fn read(c: &mut db::Conn, lib: &str) -> Result<Value> {
     Ok(report)
 }
 pub(crate) async fn change(c: &mut db::Conn, lib: &str, r: Request) -> Result<()> {
-    if !shelf::uuid(lib) {
+    if !crate::db::uuid(lib) {
         return Err(stale());
     }
     let row=sql_query("SELECT json_build_object('collapsed',coalesce(s.collapsed,true),'edits',coalesce(s.edits,'{}'),
  'next','manual:'||gen_random_uuid())::text data FROM mymedia.library l
  LEFT JOIN mymedia.collection_settings s ON l.id=s.library_id
  WHERE l.id=$1::uuid AND NOT retired AND kind='movie' AND coalesce(s.revision,0)=$2")
- .bind::<Text,_>(lib).bind::<BigInt,_>(r.revision).get_result::<Data>(c).await.map_err(|_|stale())?;
+ .bind::<Text,_>(lib).bind::<BigInt,_>(r.revision).get_result::<TextRow>(c).await.map_err(|_|stale())?;
     let mut state: Settings = serde_json::from_str(&row.data).map_err(offline)?;
     match r.action {
         Action::Display { collapsed } => state.collapsed = collapsed,

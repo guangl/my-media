@@ -1,3 +1,4 @@
+import { getResponse, postJson } from "../../api/management";
 import { fileOutcome } from "./fileOutcome";
 import { DeepChecks } from "./DeepChecks";
 import { useRef, useState } from "react";
@@ -84,16 +85,7 @@ export function FileActions({
     }
   }
   async function request(path: string, body?: object) {
-    const response = await fetch(
-      base + path,
-      body
-        ? {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(body),
-          }
-        : {},
-    );
+    const response = body ? await postJson(base + path, body) : await getResponse(base + path);
     if (!response.ok) throw new Error((await response.text()) || "操作失败");
     return response.json();
   }

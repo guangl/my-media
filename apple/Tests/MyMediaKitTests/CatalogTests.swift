@@ -1,4 +1,5 @@
 import Foundation
+import MyMediaAPI
 import SwiftData
 import SwiftUI
 import Testing
@@ -356,4 +357,25 @@ func restoredWallRetriesTheWholeChainAndKeepsLibraryOffsetsSeparate() async thro
   #expect(cache.read(item, server: "a", now: now.advanced(by: .seconds(46))) == nil)
   item.revision = "3"
   #expect(cache.read(item, server: "a") == nil)
+}
+
+@Test func catalogClientBatchesRequestsAndDiscardsCancelledResponses() async throws {
+  let client = CatalogClient { request in
+    #expect(request.includeProgress && request.skipStats)
+    #expect((1...50).contains(request.itemIds.count))
+    return .with { page in
+      page.items = request.itemIds.map { id in Clip.with { $0.id = id } }
+    }
+  }
+  let ids = (0..<101).map(String.init)
+  let rows = try await client.clips(ids)
+  #expect(rows.map(\.id) == ids)
+  let cancelled = Task {
+    let delayed = CatalogClient { _ in
+      withUnsafeCurrentTask { $0?.cancel() }
+      return .init()
+    }
+    return try await delayed.fetch(.init())
+  }
+  await #expect(throws: CancellationError.self) { try await cancelled.value }
 }

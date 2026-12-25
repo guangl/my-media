@@ -4,12 +4,20 @@ use super::matroska::packet_end;
 use super::recent::{RECENT, Recent};
 use super::subtitles::{automatic, font_indices, text_window};
 use super::{
-    ENCODERS, Entry, INTERACTIVE_WINDOW, PREVIEWS, ProbeCache, READ_BLOCK, SESSIONS, Session,
-    acquire_probe, boundaries, close, deliver, inspect, original, preview, primary_audio,
-    probe_file, range, segment,
+    Entry, SESSIONS, Session, close, deliver,
+    delivery::{PREVIEWS, preview},
+    hls::{ENCODERS, read_init, segment},
+    inspection::{ProbeCache, acquire_probe, boundaries, inspect, probe_bytes},
+    plan::{self, primary_audio},
 };
-use crate::scanner::discs::{Extent, Layout};
-use crate::scanner::version;
+use crate::media::discs::{Extent, Layout};
+use crate::media::version;
+use crate::media::{
+    probe::probe_file,
+    range::{READ_BLOCK, original, range},
+};
+use crate::mymedia::v1::PlaybackRequest;
+use crate::resources::{self, INTERACTIVE_WINDOW};
 use axum::body::{Body, Bytes, to_bytes};
 use axum::extract::Path;
 use axum::http::{HeaderMap, Request, StatusCode, header};
@@ -89,7 +97,7 @@ async fn rejects_invalid_and_truncated_mp4_initialization_boxes() {
         b"\0\0\0\x08ftyp\0\0\0\x09moov",
         b"\0\0\0\x08ftyp\0\0\0\x08moof",
     ] {
-        assert!(super::read_init(&mut &bytes[..]).await.is_err());
+        assert!(read_init(&mut &bytes[..]).await.is_err());
     }
 }
 
@@ -694,7 +702,7 @@ async fn embedded_ass_seek_and_reopen_preserve_frames() {
     let Ok(path) = std::env::var("MYMEDIA_TEST_ASS_FILE") else {
         return;
     };
-    let info: Value = serde_json::from_slice(&super::probe_bytes(&path).await.unwrap()).unwrap();
+    let info: Value = serde_json::from_slice(&probe_bytes(&path).await.unwrap()).unwrap();
     let streams = info["streams"].as_array().unwrap();
     let fonts = font_indices(streams);
     let video = streams.iter().find(|s| s["codec_type"] == "video").unwrap();
@@ -765,5 +773,111 @@ async fn embedded_ass_seek_and_reopen_preserve_frames() {
             );
             session.path = old_path;
         }
+    }
+}
+
+#[tokio::test]
+async fn cached_tracks_are_reused_only_for_matching_regular_files() {
+    let path = "/nonexistent/mymedia-playback-cache-test.mkv";
+    super::inspection::remember(
+        path,
+        "test:1",
+        Bytes::from_static(br#"{"streams":[{"codec_name":"hevc"}]}"#),
+    );
+    let (info, pending) = super::inspection::load(path, "test:1", path, false)
+        .await
+        .unwrap();
+    assert_eq!(info["streams"][0]["codec_name"], "hevc");
+    assert!(pending.is_none());
+    assert!(
+        super::inspection::load(path, "test:1", path, true)
+            .await
+            .is_err()
+    );
+    assert!(
+        super::inspection::load(path, "test:2", path, false)
+            .await
+            .is_err()
+    );
+}
+
+#[test]
+fn av1_delivery_distinguishes_device_support_from_download_preparation() {
+    let streams = [
+        json!({"codec_type":"video","codec_name":"av1","pix_fmt":"yuv420p10le"}),
+        json!({"codec_type":"audio","codec_name":"aac"}),
+    ];
+    let mut request = PlaybackRequest {
+        player: "apple".into(),
+        mode: "auto".into(),
+        ..Default::default()
+    };
+    let choose = |r: &PlaybackRequest, hardware| {
+        plan::select(r, "film.mkv", &streams, &[], false, hardware).unwrap()
+    };
+    assert_eq!(choose(&request, true).mode, "remux");
+    assert_eq!(choose(&request, false).mode, "video");
+    request.mode = "compatible".into();
+    assert_eq!(choose(&request, true).mode, "video");
+    request.mode = "auto".into();
+    request.download = true;
+    let copy = choose(&request, true);
+    assert!(copy.prepare);
+    assert_eq!(copy.mode, "direct");
+}
+
+#[test]
+fn incompatible_secondary_audio_requires_a_copy_only_for_apple_downloads() {
+    let streams = [
+        json!({"codec_type":"video","codec_name":"h264"}),
+        json!({"codec_type":"audio","codec_name":"aac"}),
+        json!({"codec_type":"audio","codec_name":"dts"}),
+    ];
+    let mut request = PlaybackRequest {
+        player: "apple".into(),
+        mode: "auto".into(),
+        ..Default::default()
+    };
+    let choose = |r: &PlaybackRequest| plan::select(r, "film.mp4", &streams, &[], false, false);
+    assert!(!choose(&request).unwrap().prepare);
+    request.download = true;
+    assert!(choose(&request).unwrap().prepare);
+    request.player = "mpv".into();
+    assert!(!choose(&request).unwrap().prepare);
+    request.audio = 9;
+    assert!(choose(&request).is_err());
+}
+
+#[test]
+fn resource_monitor_observes_companion_files_until_session_closes() {
+    resources::observe_playback(resources::PlaybackUsage {
+        active: super::active,
+        in_use: super::live::in_use,
+    });
+    let mut session = sample_session();
+    let id = "resource-monitor-test";
+    session.id = id.into();
+    session.path = "/monitor/movie.mkv".into();
+    session.sidecars.push("/monitor/movie.srt".into());
+    session.companions.push(super::external_audio::Track {
+        path: "/monitor/movie.flac".into(),
+        fingerprint: String::new(),
+        label: String::new(),
+        codec: "flac".into(),
+    });
+    super::register(id.into(), session, String::new(), 0.);
+    assert!(resources::playback_active());
+    let paths = [
+        "/monitor/movie.mkv",
+        "/monitor/movie.flac",
+        "/monitor/movie.srt",
+    ];
+    for path in paths {
+        assert!(resources::in_use(path.as_ref()));
+    }
+    assert!(!resources::in_use("/monitor/movie2.mkv".as_ref()));
+    close(id);
+    for path in paths {
+        assert!(!resources::in_use(path.as_ref()));
     }
 }

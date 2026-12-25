@@ -2,7 +2,7 @@ use super::{
     Task, Work, providers, setting,
     srt::{self, Cue},
 };
-use crate::{db, metrics, playback::downloads, scanner};
+use crate::{db, media, media::sidecars, resources};
 use diesel::{sql_query, sql_types::Text};
 use diesel_async::RunQueryDsl;
 use serde_json::Value;
@@ -54,7 +54,7 @@ fn ffmpeg(path: &Path) -> Command {
 }
 
 async fn output(mut cmd: Command, limit: u64) -> Work<Vec<u8>> {
-    let _guard = metrics::background_child(true).await;
+    let _guard = resources::background_child(true).await;
     let bad = "媒体解码失败";
     let mut child = cmd.stdout(Stdio::piped()).spawn().map_err(|_| bad)?;
     let mut bytes = Vec::new();
@@ -91,7 +91,7 @@ async fn transcribe(path: &Path) -> Work<Vec<Cue>> {
     let model = setting("MYMEDIA_WHISPER_MODEL").ok_or("没有文字字幕，请配置本地 Whisper 模型")?;
     let temp = tempfile::tempdir_in(db::data()).map_err(|_| "无法创建转写临时目录")?;
     let wav = temp.path().join("audio.wav");
-    let _guard = metrics::background_child(true).await;
+    let _guard = resources::background_child(true).await;
     if !ffmpeg(path)
         .args([
             "-map",
@@ -134,9 +134,9 @@ async fn produce(pool: &db::Db, t: &Task) -> Work<(String, String)> {
     } else {
         t.stage(pool, "检查外语字幕").await?;
         let mut tracks = None;
-        let managed = scanner::captions::managed_root(false)
-            .and_then(|root| scanner::captions::managed_dir(&root, &t.file_id, false));
-        for sidecar in downloads::discover(&t.path, &t.file_id).await {
+        let managed = media::captions::managed_root(false)
+            .and_then(|root| media::captions::managed_dir(&root, &t.file_id, false));
+        for sidecar in sidecars::discover(&t.path, &t.file_id).await {
             if !t.valid() {
                 return Err("文件已变化");
             }
@@ -149,7 +149,7 @@ async fn produce(pool: &db::Db, t: &Task) -> Work<(String, String)> {
             }) else {
                 continue;
             };
-            if scanner::captions::chinese(suffix) != "no"
+            if media::captions::chinese(suffix) != "no"
                 || !sidecar.canonicalize().is_ok_and(|p| p == sidecar)
             {
                 continue;
@@ -160,9 +160,7 @@ async fn produce(pool: &db::Db, t: &Task) -> Work<(String, String)> {
             }
         }
         if tracks.is_none() {
-            let probe = scanner::probe::inspect(&t.path)
-                .await
-                .ok_or("轨道探测失败")?;
+            let probe = media::probe::inspect(&t.path).await.ok_or("轨道探测失败")?;
             let info: Value = serde_json::from_slice(&probe.stdout).map_err(|_| "轨道信息异常")?;
             for (index, stream) in info["streams"]
                 .as_array()
@@ -217,8 +215,8 @@ pub(super) async fn run(pool: &db::Db, t: &Task) -> Work<(String, bool)> {
         return review(pool, t).await;
     }
     let bad = "无法写入独立外挂，请检查数据目录 sub 的权限或文件冲突";
-    let root = scanner::captions::managed_root(true).ok_or(bad)?;
-    let dir = scanner::captions::managed_dir(&root, &t.file_id, true).ok_or(bad)?;
+    let root = media::captions::managed_root(true).ok_or(bad)?;
+    let dir = media::captions::managed_dir(&root, &t.file_id, true).ok_or(bad)?;
     let mut target = dir.join("mymedia.zh.srt");
     // A job interrupted before upgrading may already have published its sibling.
     let legacy = path.with_extension("mymedia.zh.srt");
@@ -238,8 +236,8 @@ pub(super) async fn run(pool: &db::Db, t: &Task) -> Work<(String, bool)> {
         }
     } else {
         let (content, detail) = produce(pool, t).await?;
-        let content = if crate::files::auto::auto_import() {
-            scanner::simplified(&content, false)
+        let content = if crate::library::auto_import() {
+            media::captions::simplified(&content, false)
         } else {
             content
         };
@@ -267,7 +265,7 @@ pub(super) async fn run(pool: &db::Db, t: &Task) -> Work<(String, bool)> {
         staged.persist_noclobber(&target).map_err(|_| bad)?;
     }
     if !t.valid()
-        || !downloads::discover(&t.path, &t.file_id)
+        || !sidecars::discover(&t.path, &t.file_id)
             .await
             .contains(&target)
     {
@@ -336,9 +334,10 @@ async fn review(pool: &db::Db, t: &Task) -> Work<(String, bool)> {
     let mut hits = Vec::new();
     let mut dialogue = Dialogue::default();
     let mut confirmed = Vec::new();
-    let limit = if t.duration >= 180. { 36 } else { 6 };
+    let limit = media::captions::review_frames(t.duration);
     for i in 1..=limit {
-        t.stage(pool, &format!("画面核查 {i}/{limit}")).await?;
+        t.update_stage(pool, &format!("画面核查 {i}/{limit}"), i)
+            .await?;
         if !t.valid() {
             return Err("抽帧前版本已变化");
         }
@@ -346,7 +345,7 @@ async fn review(pool: &db::Db, t: &Task) -> Work<(String, bool)> {
         // for raised or bilingual subtitles. Never infer absence from silence.
         let offset = [0., 0.5, -0.25, 0.25, -0.125, 0.375][(i - 1) / 6];
         let time = t.duration * (((i - 1) % 6 + 1) as f64 + offset) / 7.;
-        let _guard = metrics::background_child(true).await;
+        let _guard = resources::background_child(true).await;
         let mut capture = tool("ffmpeg");
         // Stack luminance and a red-ink mask for coloured text on light backgrounds.
         // Even a short clip needs three wide samples to confirm three distinct lines.

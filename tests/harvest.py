@@ -405,6 +405,14 @@ with (
         assert not call("library", missing="summary")
         (entry,) = call("library", missing="poster")
         assert entry["id"] == str(target)
+        selection = [dict(id=entry["id"], revision=entry["revision"])]
+        preview = call("previewLibrary", kind="movie", missing="poster")
+        assert preview["count"] == 1 and preview["works"][0]["targets"] == selection
+        assert preview["works"][0]["source_files"] == [video.name]
+        assert call("previewLibrary", kind="movie", targets=selection) == preview
+        assert call("previewLibrary", kind="av", targets=selection)["works"][0]["query"] == (entry["externalId"] or video.stem)
+        for bad in ([], selection * 2, [dict(id=entry["id"], revision="-1")]):
+            call("previewLibrary", kind="movie", targets=bad, expected=400)
         job = dict(
             query="tmdb:12",
             kind="movie",

@@ -1,3 +1,4 @@
+import MyMediaAPI
 import MyMediaUI
 import SwiftUI
 
@@ -38,7 +39,7 @@ extension EpisodeSection {
       var request = original
       request.episodeIndex = compact
       request.displayOnly = request.episodeIndex
-      return try await StatusClient.client(client.address).catalog(request: request)
+      return try await CatalogClient(client.address).fetch(request)
     }
   }
 
@@ -205,14 +206,14 @@ struct EpisodeWindow {
     async throws -> Page
   {
     guard clip.supportsEpisodes else { return Page() }
-    var page = try await StatusClient.client(client.address).catalog(
-      request: request(library: library, clip: clip, anchor: anchor))
+    var page = try await CatalogClient(client.address).fetch(
+      request(library: library, clip: clip, anchor: anchor))
     try Task.checkCancellation()
     // A page anchored at the finale can contain only the last five episodes.
     // Fill short seasons before mounting the strip so dragging cannot shift its origin.
     if fillSeason, let start = seasonStart(page, anchor: anchor),
-      let full = try? await StatusClient.client(client.address).catalog(
-        request: request(library: library, clip: clip, anchor: start)),
+      let full = try? await CatalogClient(client.address).fetch(
+        request(library: library, clip: clip, anchor: start)),
       full.items.contains(where: { $0.id == (anchor == "recent" ? page.episodeRecent : anchor) })
     {
       return full

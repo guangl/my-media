@@ -1,8 +1,9 @@
+import { postJson, readJson } from "../../api/management";
 import { MonitorPlay, Radio } from "lucide-react";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Button, Group, Progress } from "@mantine/core";
-import { mediaRate } from "./status";
+import { mediaRate } from "../common/status";
 
 type Stream = {
   id: string;
@@ -37,19 +38,13 @@ export function Playing() {
     queryKey: ["playing"],
     refetchInterval: 3000,
     queryFn: async ({ signal }) => {
-      const res = await fetch("/manage/playback", { signal });
-      if (!res.ok) throw new Error();
-      return (await res.json()) as Stream[];
+      return readJson<Stream[]>("/manage/playback", { signal });
     },
   });
   async function stop(session: Stream) {
     if (!confirm("终止 " + session.device + " 的《" + session.title + "》播放会话？")) return;
     try {
-      const res = await fetch("/manage/playback/" + session.id + "/stop", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: "{}",
-      });
+      const res = await postJson("/manage/playback/" + session.id + "/stop", {});
       setError(!res.ok && res.status !== 404);
       await sessions.refetch();
     } catch {

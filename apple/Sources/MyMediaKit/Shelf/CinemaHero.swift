@@ -1,12 +1,6 @@
 import MyMediaUI
 import SwiftUI
 
-extension Clip {
-  var cinemaMetadata: String {
-    [String(detail("date").prefix(4)), detailTags].filter { !$0.isEmpty }.joined(separator: "  ·  ")
-  }
-}
-
 struct PlayPill: View {
   @Environment(\.colorScheme) private var scheme
   let title: String
@@ -30,46 +24,6 @@ struct CinemaCircle: View {
       .contentShape(Circle()).onHover { hovered = $0 }
       .scaleEffect(hovered && !reduced ? 1.05 : 1)
       .animation(reduced ? nil : .easeOut(duration: 0.14), value: hovered).help(title)
-  }
-}
-
-extension Clip {
-  var shelfTime: String {
-    guard !progress.watched, progress.position.isFinite, progress.position > 0 else { return "" }
-    let time = clockText(progress.position)
-    if time.hasPrefix("0:") { return String(time.dropFirst(2)) }
-    return time.count == 7 ? "0" + time : time
-  }
-
-  var shelfUnavailable: String {
-    if !reason.isEmpty { return reason }
-    return state == "offline" ? "媒体离线" : "暂不可播"
-  }
-
-  var shelfPlayTitle: String {
-    guard playable else { return shelfUnavailable }
-    let episodeText = episode.isEmpty ? "" : "第 " + episode + " 集"
-    let action = shelfTime.isEmpty ? "播放" : "继续播放"
-    let title = [action, episodeText].filter { !$0.isEmpty }.joined(separator: " ")
-    return shelfTime.isEmpty ? title : title + " · " + shelfTime
-  }
-
-  var shelfQuality: String {
-    let video = technical.uppercased()
-    var tags = [String]()
-    let compact = video.replacingOccurrences(of: " ", with: "").replacingOccurrences(
-      of: "×", with: "X")
-    if compact.contains("3840X") || compact.contains("4096X") || video.contains("4K") {
-      tags.append("4K")
-    } else if compact.contains("1920X") || video.contains("1080P") {
-      tags.append("HD")
-    }
-    if video.contains("DOLBY VISION") {
-      tags.append("DV")
-    } else if video.contains("HDR") || video.contains("HLG") || video.contains("PQ") {
-      tags.append("HDR")
-    }
-    return tags.joined(separator: " ")
   }
 }
 

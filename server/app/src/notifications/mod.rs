@@ -1,4 +1,4 @@
-use crate::{System, db, metrics, viewing::Data};
+use crate::{db, db::Database, db::TextRow, metrics};
 use diesel::{OptionalExtension, sql_query, sql_types::Text};
 use diesel_async::RunQueryDsl;
 use reqwest::{Client, Url, redirect::Policy};
@@ -171,7 +171,7 @@ async fn deliver(pool: &db::Db) -> db::Result<bool> {
  leased AS (UPDATE mymedia.notice SET due=now()+interval '1 minute',attempts=attempts+1,status='发送中'
  WHERE id IN (SELECT id FROM picked) RETURNING *)
  SELECT json_build_array(category,library,array_to_string((array_agg(DISTINCT reason))[1:3],E'\\n'),json_agg(id))::text data FROM leased GROUP BY category,library")
- .get_result::<Data>(&mut db::connection(pool).await?).await.optional().map_err(db::offline)?;
+ .get_result::<TextRow>(&mut db::connection(pool).await?).await.optional().map_err(db::offline)?;
     let Some(row) = batch else { return Ok(false) };
     let (category, library, reason, ids): (String, String, String, Vec<i64>) =
         serde_json::from_str(&row.data).map_err(db::offline)?;
@@ -225,10 +225,10 @@ async fn disk(pool: &db::Db) -> db::Result<()> {
         .map_err(db::offline)?;
     Ok(())
 }
-pub(crate) async fn monitor(system: Arc<System>) {
+pub(crate) async fn monitor(database: Arc<Database>) {
     let mut next = tokio::time::Instant::now();
     loop {
-        if let Ok(pool) = system.ready().await {
+        if let Ok(pool) = database.ready().await {
             if tokio::time::Instant::now() >= next {
                 if disk(pool).await.is_err() {
                     tracing::warn!("disk check failed");

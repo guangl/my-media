@@ -1,4 +1,4 @@
-use super::super::{private_code, private_intake_stem};
+use super::super::{private::private_code, private_intake_stem};
 use std::path::Path;
 // Adapted for MyMedia from guangl/collect-metadata 4552833 (Apache-2.0).
 use super::{DirectoryName, classify_paths, preview_folder};

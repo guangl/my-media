@@ -1,8 +1,7 @@
 use super::paths::validate;
 use crate::{
+    db::TextRow,
     db::{self, invalid, offline},
-    shelf,
-    viewing::Data,
 };
 use diesel::{
     sql_query,
@@ -45,7 +44,7 @@ pub(crate) async fn info(c: &mut db::Conn, id: &str) -> db::Result<Value> {
     let row=sql_query("SELECT jsonb_build_object('version',rules_version,'name',name,'language',language,
  'kind',kind,'roots',roots,'hasCover',cover IS NOT NULL,'hidden',coalesce((SELECT jsonb_agg(jsonb_build_object(
  'identity',identity,'title',title) ORDER BY added DESC) FROM mymedia.hidden_work WHERE library_id=l.id),'[]'))::text data
- FROM mymedia.library l WHERE id=$1::uuid AND NOT retired").bind::<Text,_>(id).get_result::<Data>(c).await.map_err(offline)?;
+ FROM mymedia.library l WHERE id=$1::uuid AND NOT retired").bind::<Text,_>(id).get_result::<TextRow>(c).await.map_err(offline)?;
     serde_json::from_str(&row.data).map_err(offline)
 }
 
@@ -89,7 +88,7 @@ fn image(hex: &str) -> db::Result<Vec<u8>> {
 }
 
 pub(crate) async fn change(c: &mut db::Conn, id: &str, req: Request) -> db::Result<()> {
-    if !shelf::uuid(id) {
+    if !crate::db::uuid(id) {
         return Err(invalid("媒体库无效"));
     }
     let Request {
@@ -123,13 +122,13 @@ pub(crate) async fn change(c: &mut db::Conn, id: &str, req: Request) -> db::Resu
     // Serialize configuration changes with file plan admission.
     sql_query("SELECT pg_advisory_xact_lock(484917303)").execute(conn).await?;
     let old=sql_query("SELECT name AS data FROM mymedia.library WHERE id=$1::uuid AND rules_version=$2 AND NOT retired AND NOT EXISTS(SELECT FROM mymedia.file_plan WHERE library_id=$1::uuid AND status='running') FOR UPDATE")
-      .bind::<Text,_>(id).bind::<BigInt,_>(version).get_result::<Data>(conn).await?;
+      .bind::<Text,_>(id).bind::<BigInt,_>(version).get_result::<TextRow>(conn).await?;
     let abort=diesel::result::Error::RollbackTransaction;
     let n=match action{
       Action::Edit{name,kind,language,roots,..}=>{
        let changed=sql_query("SELECT (kind<>$2 OR language<>$3 OR roots<>$4)::text data FROM mymedia.library WHERE id=$1::uuid
         AND kind NOT IN ('music','novel','comic') AND NOT EXISTS(SELECT FROM mymedia.scan WHERE library_id=$1::uuid AND status IN ('running','paused','queued'))")
-        .bind::<Text,_>(id).bind::<Text,_>(&kind).bind::<Text,_>(language.trim()).bind::<Array<Text>,_>(&roots).get_result::<Data>(conn).await?;
+        .bind::<Text,_>(id).bind::<Text,_>(&kind).bind::<Text,_>(language.trim()).bind::<Array<Text>,_>(&roots).get_result::<TextRow>(conn).await?;
        if changed.data=="true"{
          sql_query("UPDATE mymedia.catalog c SET revision=revision+1,claim=NULL,refresh_at=NULL,
           removed=removed OR NOT root=ANY($2), fingerprint=CASE WHEN l.kind<>$3 THEN split_part(c.fingerprint,':',1)||':kind' ELSE fingerprint END,

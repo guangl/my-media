@@ -3,7 +3,7 @@ import { useForm } from "@mantine/form";
 import { z } from "zod";
 import { useRef, useState } from "react";
 import { api } from "../../api/client";
-import { message } from "./message";
+import { message } from "../common/message";
 
 const required = z.string().trim().min(1, "请填写此项");
 export function Connection({ managed, refresh }: { managed: boolean; refresh: () => void }) {

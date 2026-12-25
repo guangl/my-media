@@ -1,4 +1,5 @@
-use super::{CAST_FIELDS, Data, Target, string};
+use super::{CAST_FIELDS, Target, string};
+use crate::db::TextRow;
 use crate::db::{self, Db, Result, invalid};
 use diesel::{
     result::Error,
@@ -135,7 +136,7 @@ async fn save_record(
     )
     .bind::<Text, _>(id)
     .bind::<Text, _>(library)
-    .get_result::<Data>(c)
+    .get_result::<TextRow>(c)
     .await?;
     let mut data: Value =
         serde_json::from_str(&data.data).map_err(|_| Error::RollbackTransaction)?;
@@ -164,7 +165,7 @@ async fn save_record(
             AND NOT l.retired AND l.kind IN ('movie','series','anime','documentary')
             AND NOT (root=ANY(l.unavailable)) AND missing_since IS NULL AND problem='' FOR UPDATE OF c")
             .bind::<Text,_>(library).bind::<Text,_>(&target.id).bind::<Text,_>(&target.revision)
-            .get_result::<Data>(c).await?;
+            .get_result::<TextRow>(c).await?;
         let info: Value =
             serde_json::from_str(&row.data).map_err(|_| Error::RollbackTransaction)?;
         let changed = (info[2] != provider || info[3] != external) && !string(&info[3]).is_empty();
@@ -184,7 +185,7 @@ async fn save_record(
             } else {
                 json!({"summary":info[6]})
             };
-            fields["summary"] = json!(super::private_summary(
+            fields["summary"] = json!(super::private::private_summary(
                 &language,
                 None,
                 &record["fields"],

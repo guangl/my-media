@@ -88,7 +88,7 @@ impl<'a> Order<'a> {
             };
             // A seed with no anchor reproduces page one when navigating back.
             let first_page = field == "random" && last.is_empty();
-            if !valid || !(first_page || crate::shelf::uuid(last)) {
+            if !valid || !(first_page || crate::db::uuid(last)) {
                 return Err(bad());
             }
             (key.to_string(), last)
@@ -143,7 +143,7 @@ pub(super) fn filter_sql() -> String {
 // Resolve the resume point and season totals on narrow rows. Only expand
 // metadata for twelve logical episodes, keeping every version together.
 pub(super) fn episode_window<'a>(anchor: &'a str, work: &str) -> Result<Order<'a>> {
-    if anchor != "recent" && !crate::shelf::uuid(anchor.strip_prefix("start:").unwrap_or(anchor)) {
+    if anchor != "recent" && !crate::db::uuid(anchor.strip_prefix("start:").unwrap_or(anchor)) {
         return Err(invalid("无效的选集位置"));
     }
     let (base, projection) = PAGE

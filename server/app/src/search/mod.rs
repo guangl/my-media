@@ -1,4 +1,4 @@
-use crate::{System, db, playback};
+use crate::db;
 use diesel::{
     QueryableByName, sql_query,
     sql_types::{BigInt, Text},
@@ -7,7 +7,7 @@ use diesel_async::RunQueryDsl;
 use engine::{Engine, Error, Snapshot};
 use std::{
     sync::{
-        Arc, RwLock,
+        RwLock,
         atomic::{AtomicU64, Ordering},
     },
     time::Duration,
@@ -67,6 +67,12 @@ async fn state(pool: &db::Db) -> Result<State, Error> {
 }
 
 impl Search {
+    pub(crate) fn invalidate(&self) {
+        *self.0.write().unwrap() = None;
+        POSITION.store(0, Ordering::Relaxed);
+        PROGRESS.store(0, Ordering::Relaxed);
+    }
+
     pub async fn candidates(&self, pool: &db::Db, library: &str, q: &str) -> Option<Vec<String>> {
         if !(2..=96).contains(&q.chars().count()) {
             return None;
@@ -106,7 +112,7 @@ async fn batch(pool: &db::Db, cursor: i64) -> Result<Vec<Change>, Error> {
         .bind::<BigInt,_>(cursor).load(&mut c).await?)
 }
 
-async fn run(system: &System, pool: &db::Db) -> Result<(), Error> {
+pub(crate) async fn run(search: &Search, pool: &db::Db, busy: fn() -> bool) -> Result<(), Error> {
     let initial = state(pool).await?;
     if initial.origin.is_empty() {
         batch(pool, 0).await?;
@@ -117,7 +123,7 @@ async fn run(system: &System, pool: &db::Db) -> Result<(), Error> {
     let mut pending = None;
     loop {
         POSITION.store(engine.cursor as u64, Ordering::Relaxed);
-        *system.search.0.write().unwrap() = Some(engine.snapshot());
+        *search.0.write().unwrap() = Some(engine.snapshot());
         let changes = batch(pool, engine.cursor).await?;
         let idle = changes.is_empty();
         if !idle {
@@ -127,23 +133,8 @@ async fn run(system: &System, pool: &db::Db) -> Result<(), Error> {
             PROGRESS.store(0, Ordering::Relaxed);
             tracing::warn!(error=%e, "rebuild failed; keeping active search index");
         }
-        if (idle && pending.is_none()) || playback::active() {
+        if (idle && pending.is_none()) || busy() {
             tokio::time::sleep(Duration::from_secs(1)).await;
-        }
-    }
-}
-
-pub async fn worker(system: Arc<System>) {
-    loop {
-        tokio::time::sleep(Duration::from_secs(1)).await;
-        if let Ok(pool) = system.ready().await
-            && let Err(e) = run(&system, pool).await
-        {
-            tracing::warn!(error=%e,"search index unavailable; using database search");
-            *system.search.0.write().unwrap() = None;
-            POSITION.store(0, Ordering::Relaxed);
-            PROGRESS.store(0, Ordering::Relaxed);
-            tokio::time::sleep(Duration::from_secs(4)).await;
         }
     }
 }

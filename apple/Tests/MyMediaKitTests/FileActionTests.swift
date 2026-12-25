@@ -1,4 +1,5 @@
 import Foundation
+import MyMediaAPI
 import Testing
 
 @testable import MyMediaKit
@@ -48,7 +49,7 @@ import Testing
   let client = PlaybackClient(address: address)
   var req = Mymedia_V1_CatalogRequest()
   req.libraryID = library
-  let rows = try await StatusClient.client(address).catalog(request: req).items
+  let rows = try await SystemRPC(address).catalog(request: req).items
   let clip = try #require(rows.first { $0.path == sample })
   let flow = DeletionFlow()
   flow.begin(clip)
@@ -146,7 +147,7 @@ import Testing
   let client = PlaybackClient(address: address)
   var req = Mymedia_V1_CatalogRequest()
   req.libraryID = library
-  let rows = try await StatusClient.client(address).catalog(request: req).items
+  let rows = try await SystemRPC(address).catalog(request: req).items
   let clip = try #require(rows.first { $0.id == clipID })
   let result = try #require(try await client.deepResult(for: clip))
   let point = try #require(result.reviewPoints(for: clip).last { $0.kind == "冻结" })

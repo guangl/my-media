@@ -69,7 +69,34 @@
 
 原型共享[观看规则](docs/episodes/watch.js)、[跳过提示样式](docs/episodes/cue.css)和[分集导航](docs/episodes/picker.js)。另见 iPhone 的[交互脚本](docs/iphone/app.js)与[控件样式](docs/iphone/controls.css)，以及 Mac 的[快捷菜单与播放控制](docs/macOS-V3/interaction.js)。
 
+### 客户端与服务端的分工
+
+服务端根据同一次查询的结果计算跨设备共用的规则。客户端发起请求，负责文案、交互和设备能力判断。以下查询均为只读，文件变更仍须经过预览和确认。
+
+| 查询接口 | 服务端返回 | 客户端处理 |
+| --- | --- | --- |
+| `GET /api/watch-order/{item}` | 每项的 `plan` 包含关系代码 `relation`、特别篇标识 `special` 和从 0 开始的 `air_rank`、`story_rank` | Apple 切换预设、跳过特别篇或总集篇、拖动排序和生成片单。旧服务端缺少排名时保留原顺序和手动编辑 |
+| `GET /manage/duplicates/{library}` | 文件的可选版本标记 `edition` 和组内可选建议 `recommendation`，包含文件 `id` 与理由代码 `reason`。哈希相同、剪辑不同、时长差超过一秒或无法选出唯一最佳版本时不推荐 | Web 显示理由，用户选择要对比的轨道和文件。建议不会自动勾选或删除文件 |
+| `GET /manage/background` | 画面核查时返回 `phase=frame_review`、当前帧序号 `progress` 和计划抽帧数 `total`。文件整理的总数取自操作清单 | Web 展示进度并估算剩余时间，`detail` 仅用于显示 |
+| `POST /manage/harvest` 的 `previewLibrary` 操作 | [采集预览](server/app/src/metadata/harvest/preview.rs)按库内筛选条件或选中条目的 ID 和版本返回 [作品分组](server/app/src/metadata/harvest/library.sql) | Web 展示结果，用户确认后再提交。省略 targets 表示按库筛选，显式空数组会被拒绝 |
+| `Catalog` | 实测时长、分辨率、容器、视频和音频编码、动态范围及刷新失败标识 | [Web 参数格式化](web/src/features/catalog/mediaFacts.ts)、[Apple 媒体信息](apple/Sources/MyMediaKit/Library/ClipMedia.swift)和[目录客户端](apple/Sources/MyMediaKit/Library/CatalogClient.swift) |
+| `GetStatus` | 缺少的工具列表 `missingTools` 和兼容旧版的诊断摘要 | Web 按工具列表标记警告 |
+
+写入通过 `ChangeItems` 提交。纯刷新和重新检查可按 ID 顺序附带 `refreshIdentities`。[服务端事务](server/app/src/catalog/edit.sql)会核对媒体库、路径、作品标识和季集编号。未传身份时要求版本完全一致，修改字段、解锁或确认移除时禁止放宽版本条件。升级时先更新服务端，再更新依赖这些接口的客户端。
+
+完整功能分工、检查方法和仍可独立拆分的部分见[模块职责审计](docs/模块职责审计.md)。
+
 ### 源码导航
+
+运行 `python3 tests/test_module_boundaries.py` 检查服务端顶层模块、Web 功能目录及其内部文件之间的循环引用，以及 Apple 各编译目标的依赖方向。CI 在选择测试范围前执行这项检查。
+
+[媒体文件版本](server/app/src/media/mod.rs)由扫描、整理和播放共用。播放会话表由播放模块维护。启动时，[main.rs](server/app/src/main.rs) 将播放活跃状态和文件占用查询接入 [resources](server/app/src/resources/mod.rs)。扫描、整理和后台任务使用这两个查询。播放与字幕处理共用[外挂字幕查找](server/app/src/media/sidecars.rs)，只有播放请求包含图形字幕。
+
+- 服务端的 [media](server/app/src/media) 负责文件、轨道、原盘和 [Range 读取](server/app/src/media/range.rs)。扫描、播放和文件管理共用这些实现。[resources](server/app/src/resources) 协调后台进程与播放优先级，[telemetry](server/app/src/telemetry) 记录计数，[metrics](server/app/src/metrics) 汇总报告。
+- [System](server/app/src/system/mod.rs) 在启动时组装服务。HTTP 和 RPC 处理器按需读取共享状态，后台任务直接接收[数据库](server/app/src/db/database.rs)。[扫描队列](server/app/src/jobs/worker)负责并发限制和唤醒，[任务订阅](server/app/src/jobs/mod.rs)负责广播快照和关闭通知。
+- [数据库限额](server/app/src/db/limits.rs)在连接就绪后初始化。[搜索任务](server/app/src/jobs/index.rs)负责重试并传入播放状态。RPC 向[读取缓存](server/app/src/cache/reads)传入目录和片单查询函数。
+- Web 的[共享组件](web/src/features/common)、[媒体库规则](web/src/features/libraries)和[配置表单](web/src/features/configuration)供多个页面复用。作品字段和季号的解析在 [fields.ts](web/src/features/libraries/fields.ts)。管理接口通过 [management.ts](web/src/api/management.ts) 发起 HTTP 请求，Connect RPC 使用 [client.ts](web/src/api/client.ts)。
+- Apple 的 [MyMediaTransport](apple/Sources/MyMediaTransport) 是独立的 SwiftPM target，处理 Connect 请求、流式响应和并发读取合并。[MyMediaAPI](apple/Sources/MyMediaAPI) 包含生成的 Protobuf 类型和 [SystemRPC](apple/Sources/MyMediaAPI/SystemRPC.swift)，通过 Swift 的 package 访问级别供应用与测试使用。[SwiftData 分页](apple/Sources/MyMediaKit/Library/LibraryCard.swift)和[媒体库统计](apple/Sources/MyMediaKit/Library/LibraryCounts.swift)分开编译，分页验收可单独运行。
 
 Rust 服务从 [main.rs](server/app/src/main.rs) 启动。每个业务模块以目录下的 `mod.rs` 为入口，内部实现按职责分文件，单元测试放在同目录的 `tests.rs`。导入集中在文件顶部，显式列出用到的符号。
 
@@ -77,38 +104,50 @@ Rust 服务从 [main.rs](server/app/src/main.rs) 启动。每个业务模块以�
 |---|---|
 | HTTP 路由、RPC 和共享状态 | [http](server/app/src/http)、[rpc](server/app/src/rpc)、[system](server/app/src/system) |
 | 建库、路径校验、定时扫描 | [library](server/app/src/library)、[schedule](server/app/src/schedule) |
+| 扫描与入库 | [扫描规则](server/app/src/scanner/rules.rs)、[文件迁移与缺失核对](server/app/src/scanner/reconciliation.rs)、[目录查询](server/app/src/catalog/query.rs)、[批量修改](server/app/src/catalog/edit.rs)、[片段编辑](server/app/src/segments/edit.rs) |
+| 元数据刷新 | [调度与保存](server/app/src/metadata/refresh/mod.rs)、[选择来源](server/app/src/metadata/refresh/collection.rs)、[详情映射](server/app/src/metadata/source/detail.rs)、[合并与刷新周期](server/app/src/metadata/refresh/policy.rs)、[补全与翻译](server/app/src/metadata/refresh/translation.rs)、[私有影片](server/app/src/metadata/harvest/private.rs) |
+| 服务配置 | [托管配置](server/app/src/services/managed.rs)、[Redis](server/app/src/services/redis_store.rs)、[下载任务](server/app/src/services/torrents.rs)、[管理接口分组](server/app/src/http/manage) |
 | 任务管理、订阅、领取与重试 | [jobs](server/app/src/jobs)、[jobs/worker](server/app/src/jobs/worker) |
-| 文件遍历、命名识别、探测和监听 | [scanner](server/app/src/scanner) 下的 `files.rs`、`identify/`、`probe.rs`、`monitor.rs`、[挂载保护测试](server/app/src/scanner/tests.rs)和[扫描、任务恢复与慢订阅验收](tests/scan_load.py) |
-| 资料来源、候选查询与后台刷新 | [metadata](server/app/src/metadata) 下的 `provider.rs`、`source.rs`、`refresh/` |
-| 内置元数据采集 | [候选匹配、语言回退与分集核验](server/app/src/metadata/source/collector)、[来源请求](server/app/src/metadata/source.rs)、[自动采集请求合并](server/app/src/metadata/source/shared)、[手动批次去重与 PostgreSQL 缓存](server/app/src/metadata/reuse)、[刷新与字段锁](server/app/src/metadata/refresh)、[完整分集年度刷新](server/migrations/0021_annual_episodes.sql)、[番剧分集映射](server/app/src/metadata/refresh/mapping.rs)、[自动同步](server/app/src/metadata/mapping_sync)、[映射表](server/migrations/0010_anime_mapping.sql)、[入库回归](tests/m2.py) |
+| 文件遍历、命名识别、探测和监听 | [文件遍历](server/app/src/media/files.rs)、[探测](server/app/src/media/probe.rs)、[识别](server/app/src/scanner/identify)、[监听](server/app/src/scanner/monitor.rs)、[挂载保护测试](server/app/src/scanner/tests.rs)和[扫描、任务恢复与慢订阅验收](tests/scan_load.py) |
+| 资料来源、候选查询与后台刷新 | [来源校验](server/app/src/providers)、[metadata](server/app/src/metadata) 下的 `source/`、`refresh/` |
+| 内置元数据采集 | [候选匹配、语言回退与分集核验](server/app/src/metadata/source/collector)、[来源请求](server/app/src/metadata/source/mod.rs)、[自动采集请求合并](server/app/src/metadata/source/shared)、[手动批次去重与 PostgreSQL 缓存](server/app/src/metadata/reuse)、[刷新与字段锁](server/app/src/metadata/refresh)、[完整分集年度刷新](server/migrations/0021_annual_episodes.sql)、[番剧分集映射](server/app/src/metadata/refresh/mapping.rs)、[自动同步](server/app/src/metadata/mapping_sync)、[映射表](server/migrations/0010_anime_mapping.sql)、[入库回归](tests/m2.py) |
 | 作品身份与番剧自动识别 | [作品名索引与季度目录](server/migrations/0020_work_memory.sql)、[Bangumi 归档同步](server/app/src/metadata/mapping_sync/archive.rs)、[篇章核对](server/app/src/metadata/refresh/chapters.sql)、[图片展示](web/src/features/catalog/artwork.ts) |
 | DeepSeek 自动匹配与翻译 | [自动采集补充](server/app/src/metadata/harvest/automatic.rs)、[匹配提示词](server/app/src/metadata/harvest/ai.rs)、[独立翻译服务及提示词](server/app/src/deepseek/mod.rs)、[启用方法](docs/服务端管理.md#deepseek-自动匹配和翻译)、[隔离联测](tests/deepseek.py) |
 | 采集批次与历史 | [采集、翻译、纠错和导出](server/app/src/metadata/harvest)、[管理接口](server/app/src/http/harvest.rs)、[采集组件](web/src/features/harvest)、[独立测试页（仅覆盖率构建）](web/component-test.html)、[数据库升级](server/migrations/0006_harvest.sql)、[使用说明](docs/服务端管理.md#采集批次与历史)、[联调测试](tests/harvest.py) |
 | 服务维护 | [字幕告警](server/migrations/0018_subtitle_notice.sql)、[管理接口](server/app/src/http/maintenance.rs)、[映射与评分](server/app/src/metadata/mapping_sync)、[通知](server/app/src/notifications)、[自动整理](server/app/src/files/auto.rs)、[字幕归档](server/app/src/scanner/imports.rs)、[数据库升级](server/migrations/0011_maintenance.sql)、[分集原文与复查](server/migrations/0012_original_episodes.sql)、[播放缓存策略](server/migrations/0013_playback_cache.sql)、[联测](tests/maintenance.py) |
-| 作品海报 | [服务端图片缓存](server/app/src/metadata/artwork)、[原图与派生图](server/app/src/poster.rs)、[分辨率选择](server/app/src/metadata/refresh/thumbnail.rs)、[封套测试](server/app/src/metadata/harvest/tests.rs) |
+| 作品海报 | [服务端图片缓存](server/app/src/metadata/artwork)、[原图存储](server/app/src/poster/mod.rs)、[本地图片查找](server/app/src/poster/local.rs)、[派生图与交付](server/app/src/poster/delivery.rs)、[分辨率选择](server/app/src/metadata/refresh/thumbnail.rs)、[封套测试](server/app/src/metadata/harvest/tests.rs) |
 | 作品列表 | [分组与分页](server/app/src/catalog/cards.rs)、[缺集计算](server/app/src/catalog/inventory/rollup.rs)、[媒体库统计](server/app/src/metrics/library.rs)、[目录读取表与索引](server/migrations/0007_catalog_read.sql) |
-| 媒体库、集表和缺集核对 | [库管理](server/app/src/library/manage.rs)、[分集来源](server/app/src/metadata/source/guide.rs)、[核对与修正](server/app/src/catalog/inventory)、[字幕发现](server/app/src/scanner/captions.rs) |
+| 媒体库、集表和缺集核对 | [库管理](server/app/src/library/manage.rs)、[分集来源](server/app/src/metadata/source/guide.rs)、[核对与修正](server/app/src/catalog/inventory)、[字幕发现](server/app/src/media/captions.rs) |
 | 关联作品与缺集 | [Bangumi 关联](server/app/src/metadata/source/relations.rs)、[跨库核对](server/app/src/catalog/inventory/report.sql)、[观看顺序](server/app/src/catalog/watch_order/order.sql)、[映射测试](tests/versions.py) |
 | 版本比对 | [指纹取样](server/app/src/files/comparison.rs)、[轨道提取](server/app/src/files/extraction.rs)、[保留建议](web/src/features/catalog/duplicateQuality.ts)、[建议测试](web/src/features/catalog/duplicateQuality.test.ts)、[管理页](web/src/features/catalog/Duplicates.tsx)、[结构升级](server/migrations/0004_review.sql) |
 | 构建与发布 | [检查和交付](.github/workflows/ci.yml)、[更新记录](deploy/release.py)、[标签校验测试](tests/test_release_notes.py) |
 | Web 渲染与断流 | [Profiler 环境](web/profile.mjs)、[浏览器验收](tests/profile_browser.py)、[万条片库对照](tests/catalog_load.py)、[日志与会话](tests/overview_browser.py) |
 | 发布核验 | [版本与更新日志](deploy/release-metadata.py)、[标签测试](tests/release_metadata.py)、[容器验收](tests/release.py) |
-| 资料目录与平铺整理 | [资料清单](server/app/src/storage)、[命名与关联文件](server/app/src/files/disk.rs)、[管理说明](docs/服务端管理.md)、[迁移与撤销测试](tests/file_actions.py) |
+| 资料目录与平铺整理 | [资料清单](server/app/src/storage)、[命名](server/app/src/files/disk/naming.rs)、[关联文件](server/app/src/files/disk/companions.rs)、[操作计划](server/app/src/files/disk/planning.rs)、[执行前校验](server/app/src/files/disk/validation.rs)、[磁盘操作](server/app/src/files/disk/mod.rs)、[管理说明](docs/服务端管理.md)、[迁移与撤销测试](tests/file_actions.py) |
 | 文件操作与查重 | [文件系统要求与中断处理](docs/M7进展.md)、[混合负载](tests/playback_load.py)、[局域网驱动](tests/playback_lan.py)及[文件保护测试](tests/test_playback_lan.py)、[验收报告](tests/playback_report.py)及[判定测试](tests/test_playback_report.py)、[操作计划、校验与执行](server/app/src/files)、[查重](server/app/src/files/duplicates.rs)、[深检](server/app/src/files/deep.rs)、[HTTP 接口](server/app/src/http/files.rs)、[硬链接测试](server/app/src/files/tests.rs)、[中断恢复测试](tests/file_actions.py)、[操作结果核对](web/src/features/catalog/fileOutcome.ts)和[对应测试](web/src/features/catalog/fileOutcome.test.ts) |
-| 媒体库与设置 | [媒体库封面](web/src/features/setup/LibraryArtwork.tsx)、[扫描计划](web/src/features/setup/Schedule.tsx)、[后台任务策略与目录事件](server/migrations/0016_background.sql)、[通知设置](web/src/features/settings/Apprise.tsx)、[Apprise 投递](server/app/src/notifications)、[表单校验](web/src/validation.ts)、[只读目录浏览](server/app/src/library/paths.rs)、[目录选择器](web/src/features/setup/DirectoryPicker.tsx)、[元数据语言](web/src/features/setup/languages.ts)、[设置页](web/src/features/settings/SettingsPage.tsx)、[设置路由](web/src/routes/settings.tsx)、[浏览器回归](tests/browser.py) |
-| 后台任务与监控 | [限额与记录](server/app/src/jobs/background)、[任务页](web/src/features/tasks/BackgroundJobs.tsx)、[信息补全](web/src/features/tasks/Completion.tsx)、[仪表盘](deploy/monitoring/dashboard.json)、[隔离验收](tests/monitoring.py) |
+| 媒体库与设置 | [媒体库封面](web/src/features/libraries/LibraryArtwork.tsx)、[扫描计划](web/src/features/configuration/Schedule.tsx)、[后台任务策略与目录事件](server/migrations/0016_background.sql)、[通知设置](web/src/features/settings/Apprise.tsx)、[Apprise 投递](server/app/src/notifications)、[表单校验](web/src/validation.ts)、[只读目录浏览](server/app/src/library/paths.rs)、[目录选择器](web/src/features/libraries/DirectoryPicker.tsx)、[元数据语言](web/src/features/libraries/languages.ts)、[设置页](web/src/features/settings/SettingsPage.tsx)、[设置路由](web/src/routes/settings.tsx)、[浏览器回归](tests/browser.py) |
+| 重复文件 | [保留建议](server/app/src/files/quality.rs)、[轨道对比与理由文案](web/src/features/catalog/duplicateQuality.ts)、[预览入口](web/src/features/catalog/Duplicates.tsx) |
+| 后台任务与监控 | [限额与记录](server/app/src/background)、[任务页](web/src/features/tasks/BackgroundJobs.tsx)、[信息补全](web/src/features/tasks/Completion.tsx)、[仪表盘](deploy/monitoring/dashboard.json)、[隔离验收](tests/monitoring.py) |
 | 角色与配音 | [接口](server/app/src/http/characters.rs)、[资料匹配](server/app/src/metadata/characters)、[Bangumi](server/app/src/metadata/source/characters.rs)、[角色档案](apple/Sources/MyMediaKit/Shelf/CharacterDirectory.swift) |
-| 播放扩展 | [MPLS](server/app/src/scanner/discs/playlist.rs)、[UDF 布局](server/app/src/scanner/discs/layout.rs)、[外挂音轨](server/app/src/playback/external_audio.rs)、[Apple 选轨](apple/Sources/MyMediaKit/Playback/ExternalAudio.swift)、[原生字幕](apple/Sources/MyMediaKit/Playback/NativeCaptions.swift)、[字幕任务](apple/Sources/MyMediaKit/Playback/CaptionJobs.swift)、[任务测试](apple/Tests/MyMediaKitTests/CaptionJobTests.swift) |
+| 服务端播放 | [会话登记与回收](server/app/src/playback/mod.rs)、[打开文件](server/app/src/playback/open.rs)、[轨道探测与缓存](server/app/src/playback/inspection.rs)、[音轨与播放模式选择](server/app/src/playback/plan.rs)、[资源分发与预览](server/app/src/playback/delivery.rs)、[HLS 播放列表和分片](server/app/src/playback/hls.rs)、[MKV 索引与重建](server/app/src/playback/matroska) |
+| Web 采集 | [入口](web/src/features/harvest/Harvest.tsx)、[草稿与预览](web/src/features/harvest/HarvestDraft.tsx)、[历史](web/src/features/harvest/HarvestHistory.tsx)、[详情与纠正](web/src/features/harvest/HarvestDetail.tsx)、[导出](web/src/features/harvest/useHarvestExport.tsx) |
+| Web 队列 | [请求和选择](web/src/features/tasks/useJobQueue.ts)、[分组规则与估时](web/src/features/tasks/queue.ts)、[分组列表](web/src/features/tasks/JobGroups.tsx)、[限额和时段](web/src/features/tasks/QueueSettings.tsx) |
+| Web 片库 | [页面](web/src/features/catalog/LibraryView.tsx)、[查询与筛选](web/src/features/catalog/useLibraryCatalog.ts)、[扫描状态](web/src/features/catalog/useLibraryScan.ts)、[表格](web/src/features/catalog/useCatalogTable.ts)、[分页与选择](web/src/features/catalog/catalogRowsState.ts)、[批量修改和重试](web/src/features/catalog/catalogChanges.ts)、[编辑弹窗](web/src/features/catalog/CatalogDialog.tsx)、[详情](web/src/features/catalog/MediaSummary.tsx)、[目录](web/src/features/catalog/Contents.tsx) |
+| Apple 片库与书架 | [目录快照](apple/Sources/MyMediaKit/Library/LibraryDirectory.swift)、[详情缓存](apple/Sources/MyMediaKit/Library/DetailFields.swift)、[图片下载](apple/Sources/MyMediaKit/Library/MirrorArtwork.swift)、[路由](apple/Sources/MyMediaKit/Shelf/MediaRoute.swift)、[标题索引](apple/Sources/MyMediaKit/Shelf/PosterIndex.swift)、[观看顺序请求](apple/Sources/MyMediaKit/WatchOrder/WatchOrderClient.swift)、[观看顺序选择](apple/Sources/MyMediaKit/WatchOrder/WatchSelection.swift) |
+| Apple 播放同步 | [播放请求](apple/Sources/MyMediaKit/Playback/PlaybackClient.swift)、[时钟校准](apple/Sources/MyMediaKit/Playback/ViewingClock.swift)、[进度队列](apple/Sources/MyMediaKit/Playback/ProgressJournal.swift)、[测速](apple/Sources/MyMediaKit/Playback/NetworkProbe.swift)、[缓冲策略](apple/Sources/MyMediaKit/Playback/BufferPolicy.swift)、[下载重试](apple/Sources/MyMediaKit/Downloads/DownloadRetry.swift) |
+| Apple 播放交互 | [字幕导入](apple/Sources/MyMediaKit/Playback/CaptionImport.swift)、[字幕设置](apple/Sources/MyMediaKit/Playback/CaptionSettings.swift)、[拖动](apple/Sources/MyMediaKit/Playback/PlaybackDrag.swift)、[快捷键](apple/Sources/MyMediaKit/Playback/PlaybackCommands.swift)、[手机音量](apple/Sources/MyMediaKit/Playback/PhoneOutputVolume.swift) |
+| Apple 播放恢复 | [播放器](apple/Sources/MyMediaKit/Playback/PlayerModel.swift)、[跳转确认](apple/Sources/MyMediaKit/Playback/PendingSeek.swift)、[卡顿判断与重试](apple/Sources/MyMediaKit/Playback/StallRecovery.swift)、[恢复测试](apple/Tests/MyMediaKitTests/StallRecoveryTests.swift) |
+| 播放扩展 | [MPLS](server/app/src/media/discs/playlist.rs)、[UDF 布局](server/app/src/media/discs/layout.rs)、[外挂音轨](server/app/src/playback/external_audio.rs)、[Apple 选轨](apple/Sources/MyMediaKit/Playback/ExternalAudio.swift)、[原生字幕](apple/Sources/MyMediaKit/Playback/NativeCaptions.swift)、[字幕任务](apple/Sources/MyMediaKit/Playback/CaptionJobs.swift)、[任务测试](apple/Tests/MyMediaKitTests/CaptionJobTests.swift) |
 | 运维与升级 | [诊断报告](server/app/src/metrics/report.rs)、[管理页](web/src/features/overview/DiagnosticReport.tsx)、[迁移](server/migrations)、[收藏时序](server/app/src/shelf/favorite.sql) |
 | 人物档案与同名收藏 | [接口](server/app/src/http/people.rs)、[TMDB 适配](server/app/src/metadata/source/people.rs)、[本地作品匹配](server/app/src/metadata/people)、[Apple 人物页](apple/Sources/MyMediaKit/Shelf/PersonDirectory.swift)、[客户端测试](apple/Tests/MyMediaKitTests/PersonDirectoryTests.swift)、[接口回归](tests/movie_sets.py) |
-| 原盘服务 | [接口与部署](docs/原盘服务.md)、[分段读取](server/app/src/scanner/discs/layout.rs)、[原生库读取](server/app/src/scanner/discs/native.rs)、[导航会话](server/app/src/playback/menu.rs)、[独立进程](server/disc)、[DVD 和 BD-J 联调](tests/optical.py) |
-| 原盘与播放工具 | [UDF 读取](server/app/src/scanner/discs/udf.rs)、[主视频识别](server/app/src/scanner/discs)、[DVD 导航](server/app/src/scanner/discs/dvd.rs)、[原盘回归](tests/discs.py)、[动态 HDR 回归](tests/dynamic_hdr.py)、[调色](apple/Sources/MyMediaKit/Playback/PictureSettings.swift)、[字幕压缩包](apple/Sources/MyMediaKit/Playback/CaptionArchive.swift)、[轨道偏好](apple/Sources/MyMediaKit/Playback/TrackPreferences.swift) |
-| 观看顺序与版本 | [关联查询](server/app/src/catalog/watch_order)、[顺序和统计](apple/Sources/MyMediaKit/WatchOrder)、[版本推荐](apple/Sources/MyMediaKit/Versions) |
+| 原盘服务 | [接口与部署](docs/原盘服务.md)、[分段读取](server/app/src/media/discs/layout.rs)、[原生库读取](server/app/src/media/discs/native.rs)、[导航会话](server/app/src/playback/menu.rs)、[独立进程](server/disc)、[DVD 和 BD-J 联调](tests/optical.py) |
+| 原盘与播放工具 | [UDF 读取](server/app/src/media/discs/udf.rs)、[主视频识别](server/app/src/media/discs)、[DVD 导航](server/app/src/media/discs/dvd.rs)、[原盘回归](tests/discs.py)、[动态 HDR 回归](tests/dynamic_hdr.py)、[调色](apple/Sources/MyMediaKit/Playback/PictureSettings.swift)、[字幕压缩包](apple/Sources/MyMediaKit/Playback/CaptionArchive.swift)、[轨道偏好](apple/Sources/MyMediaKit/Playback/TrackPreferences.swift) |
+| 观看顺序与版本 | [关联查询](server/app/src/catalog/watch_order)、[观看顺序规则](server/app/src/catalog/watch_order/ordering.rs)、[顺序和统计](apple/Sources/MyMediaKit/WatchOrder)、[版本推荐](apple/Sources/MyMediaKit/Versions) |
 | 设备偏好和文件 | [服务端偏好](server/app/src/appearance)、[外观](apple/Sources/MyMediaKit/Appearance)、[离线已看](apple/Sources/MyMediaKit/Library/OfflineMarks.swift)、[源文件删除](apple/Sources/MyMediaKit/FileActions) |
 | 多版本管理 | [分组与推荐](server/app/src/catalog/versions)、[局域网带宽估算](apple/Sources/MyMediaKit/Versions/NetworkSample.swift)、[管理页](web/src/features/versions)、[集成测试](tests/versions.py) |
 | 中文字幕核查与补全 | [任务、校时及服务适配](server/app/src/subtitles)、[画面核查版本](server/migrations/0009_caption_review.sql)、[管理入口](server/app/src/http/subtitles.rs)、[管理页](web/src/features/subtitles)、[测试](tests/subtitles.py)、[操作说明](docs/服务端管理.md#核实中文字幕) |
-| 跳过片段 | [章节识别与策略](server/app/src/segments)、[IntroDB 和 TheIntroDB](server/app/src/segments/community.rs)、[全局设置](web/src/features/segments)、[跳过模式默认值](server/migrations/0008_skip_defaults.sql)、[集成测试](tests/segments.py) |
-| 跨集音视频分析 | [队列](server/app/src/segments/analysis.rs)、[入队](server/app/src/segments/enqueue.sql)、[领取](server/app/src/segments/claim.sql)、[指纹](server/app/src/segments/fingerprint.rs)、[对齐测试](server/app/src/segments/tests.rs) |
+| 跳过片段 | [章节识别与策略](server/app/src/segments)、[IntroDB 和 TheIntroDB](server/app/src/segments/community)、[全局设置](web/src/features/segments)、[跳过模式默认值](server/migrations/0008_skip_defaults.sql)、[集成测试](tests/segments.py) |
+| 跨集音视频分析 | [队列](server/app/src/segments/analysis.rs)、[入队](server/app/src/segments/enqueue.sql)、[领取](server/app/src/background/claim.sql)、[分析任务](server/app/src/background/analysis.rs)、[指纹](server/app/src/segments/fingerprint.rs)、[对齐测试](server/app/src/segments/tests.rs) |
 | Apple 影视界面 | [首页与导航](apple/Sources/MyMediaKit/Shelf/MediaShell.swift)、[iPhone 我的](apple/Sources/MyMediaKit/Shelf/PersonalLibrary.swift)、[观看设置](apple/Sources/MyMediaKit/Appearance/ViewingSettings.swift)、[分集加载](apple/Sources/MyMediaKit/Library/EpisodeLoading.swift)、[界面测试](apple/Tests/MyMediaKitTests/CinemaTests.swift) |
 | 影视浏览与离线 | [媒体库分页](apple/Sources/MyMediaKit/Library/CatalogPages.swift)、[详情](apple/Sources/MyMediaKit/Library/ClipDetail.swift)、[详情头图](apple/Sources/MyMediaKit/Library/DetailHero.swift)、[收藏](apple/Sources/MyMediaKit/Shelf/FavoriteLibrary.swift)、[播放列表](apple/Sources/MyMediaKit/Shelf/PlaylistLibrary.swift)、[浏览测试](apple/Tests/MyMediaKitTests/CatalogPresentationTests.swift)、[请求复用测试](apple/Tests/MyMediaKitTests/RequestReuseTests.swift)、[下载测试](apple/Tests/MyMediaKitTests/DownloadSelectionTests.swift) |
 | 影视交互测试 | [首页和收藏](apple/Tests/MyMediaKitTests/ShelfInteractionTests.swift)、[影视库](apple/Tests/MyMediaKitTests/CatalogInteractionTests.swift)、[详情和版本](apple/Tests/MyMediaKitTests/DetailInteractionTests.swift)、[离线队列](apple/Tests/MyMediaKitTests/OfflineInteractionTests.swift)、[播放器](apple/Tests/MyMediaKitTests/PlayerInteractionTests.swift) |
@@ -118,9 +157,9 @@ Rust 服务从 [main.rs](server/app/src/main.rs) 启动。每个业务模块以�
 | Apple 播放工具 | [跳过策略](apple/Sources/MyMediaKit/Playback/EpisodeSkips.swift)、[跳过测试](apple/Tests/MyMediaKitTests/SkipTests.swift)、[选轨](apple/Sources/MyMediaKit/Playback/TrackSelection.swift)、[在线外挂](apple/Sources/MyMediaKit/Playback/OnlineCaptions.swift) |
 | 电影合集 | [来源](server/app/src/metadata/source/collection.rs)、[归组与排序](server/app/src/catalog/collections)、[Apple 合集](apple/Sources/MyMediaKit/MovieSets)、[验证记录](docs/M4合集.md)、[管理页](web/src/features/collections)、[集成测试](tests/movie_sets.py) |
 | 删除空间 | [共享区间估算](server/app/src/files/space.rs)、[估算与限速测试](server/app/src/files/tests.rs) |
-| 全片深检 | [按库共享带宽](server/app/src/files/bandwidth.rs)、[结构升级](server/migrations/0005_review_limits.sql)、[周期计划](server/app/src/files/periodic.rs)、[解码与音画检查](server/app/src/files/deep.rs)、[管理页](web/src/features/catalog/DeepChecks.tsx)、[位置显示测试](web/src/features/catalog/DeepChecks.test.ts)、[集成测试](tests/file_actions.py) |
+| 全片深检 | [按库共享带宽](server/app/src/media/bandwidth.rs)、[结构升级](server/migrations/0005_review_limits.sql)、[周期计划](server/app/src/files/periodic.rs)、[解码与音画检查](server/app/src/files/deep.rs)、[管理页](web/src/features/catalog/DeepChecks.tsx)、[位置显示测试](web/src/features/catalog/DeepChecks.test.ts)、[集成测试](tests/file_actions.py) |
 | 作品与分集 | [作品聚合](server/app/src/catalog/series.sql)、[作品浏览](web/src/features/catalog/Works.tsx)、[旧链接跳转](web/src/routes/options.tsx)、[分页与选择验收](tests/catalog_works.py) |
-| 管理概览 | [管理接口](server/app/src/http/manage.rs)、[统计](server/app/src/metrics/summary.sql)、[运行日志](server/app/src/metrics/events.rs)、[版本检查](server/app/src/updates)、[版本与兼容性提示](web/src/features/overview/Release.tsx)、[会话](server/app/src/playback/live.rs)、[播放缓存预算](server/migrations/0019_playback_budget.sql)、[播放默认值](server/migrations/0017_playback_defaults.sql)、[数据库 v1](server/migrations/0001_initial.sql) |
+| 管理概览 | [管理接口](server/app/src/http/manage/mod.rs)、[统计](server/app/src/metrics/summary.sql)、[运行日志](server/app/src/metrics/events.rs)、[版本检查](server/app/src/updates)、[版本与兼容性提示](web/src/features/overview/Release.tsx)、[会话](server/app/src/playback/live.rs)、[播放缓存预算](server/migrations/0019_playback_budget.sql)、[播放默认值](server/migrations/0017_playback_defaults.sql)、[数据库 v1](server/migrations/0001_initial.sql) |
 | 离线片库 | [增量查询](server/app/src/catalog/changes.rs)、[SwiftData 缓存](apple/Sources/MyMediaKit/Library/LibraryMirror.swift)、[离线浏览](apple/Sources/MyMediaKit/Library/CachedLibrary.swift)、[图片回收](apple/Sources/MyMediaKit/Library/MirrorImage.swift) |
 | 首页、收藏与播放列表 | [服务端](server/app/src/shelf)、[收藏和片单查询](server/app/src/shelf/lists.sql)、[页面缓存](server/app/src/cache/reads)、[写入失效机制](server/migrations/0014_read_revision.sql)、[首页与目录索引](server/migrations/0015_catalog_reads.sql)、[Apple 界面与离线队列](apple/Sources/MyMediaKit/Shelf)、[海报和追番联测](tests/posters.py)、[Mac 图片与智能列表](apple/Tests/MyMediaKitTests/PosterRefreshTests.swift) |
 | 入库查询与编辑、外部服务配置 | [catalog](server/app/src/catalog)、[services](server/app/src/services) |
@@ -180,7 +219,7 @@ MYMEDIA_MEDIA_ROOT="$(cd deploy/media && pwd -P)" cargo run --locked --manifest-
 
 - 在 Apple 客户端的“连接与扫描”中检测服务地址。从首页选择媒体库、[设置海报墙](apple/Sources/MyMediaKit/Library/PosterSettings.swift)、[保存筛选为智能列表](apple/Sources/MyMediaKit/Library/CatalogFilters.swift)、[跨库搜索](apple/Sources/MyMediaKit/Library/CatalogSearch.swift)、[查看详情和分季选集](apple/Sources/MyMediaKit/Library/ClipInfo.swift)，可播放、继续观看或从头播放。局域网设备需要能访问服务器的地址，手机上的 127.0.0.1 指向手机自身。当前服务没有用户认证，只在可信网络使用。
 - Mac 的单库页面可按片名拼音、评分、最近观看等排序，按国家或地区、语言、画质和音轨组合筛选。详见[筛选与排序说明](docs/M4进展.md#macos-单库排序和版本筛选)。
-- iPhone 和 Mac 使用 AVPlayer、AVKit 和 AVFoundation。SwiftPM 只解析 Apple 的 SwiftProtobuf。网络调用由 [URLSession 客户端](apple/Sources/MyMediaKit/Status/SystemRPC.swift)处理，不需要额外安装播放库。ISO 播放可切换可用标题和角度。详见[播放器验证](docs/播放器验证.md)。
+- iPhone 和 Mac 使用 AVPlayer、AVKit 和 AVFoundation。SwiftPM 只解析 Apple 的 SwiftProtobuf。网络调用由 [URLSession 客户端](apple/Sources/MyMediaTransport/ConnectTransport.swift)处理，不需要额外安装播放库。ISO 播放可切换可用标题和角度。详见[播放器验证](docs/播放器验证.md)。
 - macOS 用 ⌘K 搜索，⌘1、⌘2、⌘3 分别打开首页、收藏和下载。可在 MyMedia 菜单检查更新，版本信息来自已连接的服务器。
 - MKV 在线播放优先换封装，音轨不兼容时转 AAC。下载、转流校时或遇到系统不支持的视频时，服务端用现有 FFmpeg [生成临时 MP4](server/app/src/playback/apple.rs)。H.264 和 HEVC 的常见配置保留视频轨，其余格式可能转为 H.264。生成整片需要额外空间，单次转换最多 540 秒，关闭会话后清理。旧的 MKV 下载需联网，在下载页选择「更新为兼容副本」。原片不变。
 - Mac 支持画中画、离线拖动预览与单轨校时。全屏刷新率匹配默认关闭，开启后仅在显示器有同分辨率兼容模式时切换。
@@ -278,7 +317,7 @@ xcrun swift-format lint --strict --recursive Sources/MyMedia Sources/MyMediaKit/
 xcrun xcodebuild -project Phone/MyMedia.xcodeproj -scheme MyMediaPhone -destination 'generic/platform=iOS' -disableAutomaticPackageResolution CODE_SIGNING_ALLOWED=NO build
 ```
 
-修改 contracts 下的 proto 后，除了在 web 执行 generate，还需生成 Swift 客户端。Rust 构建会读取 system.bin。三端生成结果随仓库提交。
+修改 contracts 下的 proto 后，除了在 web 执行 generate，还需按 [Swift 生成配置](contracts/buf.swift.gen.yaml) 重新生成 [MyMediaAPI 协议模型](apple/Sources/MyMediaAPI/Generated)。Rust 构建会读取 system.bin。三端生成结果随仓库提交。
 
 ```sh
 (cd apple && swift build --product protoc-gen-swift)

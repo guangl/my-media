@@ -1,8 +1,10 @@
-use super::{Data, string, valid_id};
+use super::string;
+use crate::db::TextRow;
+use crate::providers::valid_id;
 use crate::{
+    db::uuid,
     db::{self, Db, Result, invalid, offline},
-    playback,
-    shelf::uuid,
+    resources,
 };
 use collect::{Collector, Identifier, localization::normalize_languages};
 use diesel::{
@@ -11,13 +13,13 @@ use diesel::{
 };
 use diesel_async::{AsyncConnection, RunQueryDsl};
 pub(crate) use export::archive;
+pub(super) use private::private_movie;
+pub(crate) use private::{private_flat_stem, private_intake_stem, private_organized_stem};
 use providers::media::{MediaKind, MediaProvider};
-use regex::Regex;
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::{collections::HashSet, path::Path, sync::LazyLock, time::Duration};
-
+use std::{sync::LazyLock, time::Duration};
 use tokio::sync::Mutex;
 
 mod ai;
@@ -27,6 +29,8 @@ mod collect;
 mod diagnostics;
 mod export;
 mod folder;
+mod preview;
+mod private;
 pub(super) mod providers;
 mod ratings;
 #[cfg(test)]
@@ -134,7 +138,7 @@ impl Item {
 async fn query(pool: &Db, sql: &str, v: &Value) -> Result<Value> {
     let row = sql_query(sql)
         .bind::<Text, _>(v.to_string())
-        .get_result::<Data>(&mut db::connection(pool).await?)
+        .get_result::<TextRow>(&mut db::connection(pool).await?)
         .await
         .optional()
         .map_err(offline)?
@@ -147,7 +151,7 @@ async fn collector(pool: &Db, targets: Vec<String>) -> Result<Collector> {
         "SELECT coalesce(json_object_agg(provider,secret),'{}')::text data
         FROM mymedia.services WHERE provider IN ('tmdb','bangumi')",
     )
-    .get_result::<Data>(&mut db::connection(pool).await?)
+    .get_result::<TextRow>(&mut db::connection(pool).await?)
     .await
     .map_err(offline)?;
     let mut keys: Value = serde_json::from_str(&row.data).map_err(offline)?;
@@ -181,6 +185,7 @@ pub(crate) async fn command(pool: &Db, mut v: Value) -> Result<Value> {
     }
     let action = string(&v["action"]);
     match action.as_str() {
+        "previewLibrary" => preview::library(pool, &v).await,
         "library" => query(pool, include_str!("library.sql"), &v).await,
         "preview" => {
             let paths = serde_json::from_value(v["paths"].take())
@@ -354,8 +359,8 @@ async fn run(pool: &Db, request: Value) -> std::result::Result<Value, String> {
 pub(in crate::metadata) async fn step(pool: &Db, gate: &Mutex<()>) -> Result<bool> {
     let guard = gate.lock().await;
     let row = sql_query(include_str!("claim.sql"))
-        .bind::<Bool, _>(playback::active())
-        .get_result::<Data>(&mut db::connection(pool).await?)
+        .bind::<Bool, _>(resources::playback_active())
+        .get_result::<TextRow>(&mut db::connection(pool).await?)
         .await
         .optional()
         .map_err(offline)?;
@@ -413,7 +418,7 @@ async fn submit(pool: &Db, library: String, mut v: Value) -> Result<Value> {
     conn.transaction::<_, diesel::result::Error, _>(async |c| {
         let row = sql_query(include_str!("submit.sql"))
             .bind::<Text, _>(input.to_string())
-            .get_result::<Data>(c)
+            .get_result::<TextRow>(c)
             .await?;
         let result: Value = serde_json::from_str(&row.data)
             .map_err(|_| diesel::result::Error::RollbackTransaction)?;
@@ -424,222 +429,4 @@ async fn submit(pool: &Db, library: String, mut v: Value) -> Result<Value> {
     })
     .await
     .map_err(|_| invalid("提交失败，请重新选择最新条目"))
-}
-
-// Keep private paths and filenames out of all provider requests.
-pub(crate) fn private_intake_stem(path: &Path) -> Option<String> {
-    let stem = path.file_stem()?.to_str()?;
-    Some(match private_code(path) {
-        Some(code) if matches!(folder::private_number(stem), Ok(None)) => format!("{code} {stem}"),
-        _ => private_flat_stem(stem).to_owned(),
-    })
-}
-
-pub(crate) fn private_flat_stem(stem: &str) -> &str {
-    static SUFFIX: LazyLock<Regex> = LazyLock::new(|| {
-        let quality = r"[48]k|(?:4320|2160|1440|1080|720|576|480)p";
-        let date = r"(?:19|20)[0-9]{2}(?:[-.]?(?:0[1-9]|1[0-2])[-.]?(?:0[1-9]|[12][0-9]|3[01]))?";
-        let tag = format!("(?:{quality}|{date})");
-        Regex::new(&format!(
-            r"(?i)(?:[-_. ]+{tag}|[-_. ]*(?:\[(?:{tag}|tmdbid=[0-9]+)\]|\({tag}\)))$"
-        ))
-        .unwrap()
-    });
-    let mut cleaned = folder::without_site(stem).trim_start_matches('@');
-    while let Some(found) = SUFFIX.find(cleaned) {
-        cleaned = &cleaned[..found.start()];
-    }
-    if matches!(folder::private_number(cleaned), Ok(Some(_))) {
-        cleaned
-    } else {
-        stem
-    }
-}
-
-fn private_code(path: &Path) -> Option<String> {
-    folder::private_number(path.file_stem()?.to_str()?)
-        .ok()?
-        .or_else(|| folder::private_number(path.parent()?.file_name()?.to_str()?).ok()?)
-}
-
-pub(crate) fn private_organized_stem(stem: &str) -> &str {
-    let cleaned = folder::without_site(stem);
-    if cleaned != stem && matches!(folder::private_number(cleaned), Ok(Some(_))) {
-        cleaned
-    } else {
-        stem
-    }
-}
-
-// Wide jackets contain front and back. Measure the usable front, not the full spread.
-fn front_width(width: usize, height: usize) -> usize {
-    if width > height { width / 2 } else { width }
-}
-
-fn jacket_url(number: &str) -> Option<String> {
-    let (prefix, n) = number.split_once('-')?;
-    if prefix.is_empty()
-        || n.is_empty()
-        || !prefix.chars().all(|c| c.is_ascii_alphabetic())
-        || !n.chars().all(|c| c.is_ascii_digit())
-    {
-        return None;
-    }
-    let id = format!("{}{n:0>5}", prefix.to_ascii_lowercase());
-    Some(format!(
-        "https://pics.dmm.co.jp/digital/video/{id}/{id}pl.jpg"
-    ))
-}
-
-async fn private_poster(address: &str) -> Option<(usize, Vec<u8>)> {
-    let url = reqwest::Url::parse(address).ok()?;
-    if url.scheme() != "https"
-        || !matches!(url.host_str()?, "pics.dmm.co.jp" | "www.javdatabase.com")
-        || !url.username().is_empty()
-        || url.password().is_some()
-        || url.port().is_some()
-        || url.query().is_some()
-    {
-        return None;
-    }
-    #[cfg(debug_assertions)]
-    let url = match fixture_port() {
-        Some(port) => {
-            reqwest::Url::parse(&format!("http://127.0.0.1:{port}/images{}", url.path())).ok()?
-        }
-        None => url,
-    };
-    let mut response = CLIENT.get(url).send().await.ok()?;
-    const LIMIT: u64 = 8 * 1024 * 1024;
-    if !response.status().is_success() || response.content_length().unwrap_or(0) > LIMIT {
-        return None;
-    }
-    let mut bytes = Vec::new();
-    while let Some(chunk) = response.chunk().await.ok()? {
-        if bytes.len() + chunk.len() > LIMIT as usize {
-            return None;
-        }
-        bytes.extend_from_slice(&chunk);
-    }
-    let dimensions = imagesize::blob_size(&bytes).ok()?;
-    Some((front_width(dimensions.width, dimensions.height), bytes))
-}
-
-fn private_summary(
-    language: &str,
-    translated: Option<&str>,
-    fields: &Value,
-    old: &Value,
-) -> Option<String> {
-    let previous = string(&old["summary"]);
-    let raw = string(&fields["description"]);
-    if language.starts_with("zh")
-        && let Some(text) = [translated.unwrap_or_default(), &previous, &raw]
-            .into_iter()
-            .find(|s| super::chinese_text(s))
-    {
-        return Some(text.to_owned());
-    }
-    [
-        string(&fields["description_original"]),
-        string(&fields["description_ja"]),
-        raw,
-        previous,
-    ]
-    .into_iter()
-    .find(|s| super::japanese(s) || super::chinese_text(s))
-}
-
-pub(super) async fn private_movie(
-    path: &str,
-    claim: &str,
-    old: &Value,
-    language: &str,
-) -> Result<Option<(String, String, Value)>> {
-    let Some(number) = private_code(Path::new(path)) else {
-        return Ok(None);
-    };
-    let code = Identifier::parse(&number).map_err(|_| invalid("番号格式无效"))?;
-    let sources = providers::av::collect(&CLIENT, &code).await;
-    let localized_summary = sources.iter().find_map(|s| {
-        s.data["chinese_metadata"]["description"]
-            .as_str()
-            .filter(|s| super::chinese_text(s))
-            .map(str::to_owned)
-    });
-    let localized = sources.iter().find_map(|s| {
-        s.data["chinese_metadata"]["title"]
-            .as_str()
-            .map(str::trim)
-            .filter(|t| !t.is_empty())
-            .map(str::to_owned)
-    });
-    let result = collect::make_lookup(MediaKind::Av, &code.formatted, None, sources)
-        .map_err(|_| invalid("番号资料解析失败"))?;
-    let mut data = apply::patch(&result.record, "", "");
-    let fields = &result.record["fields"];
-    if let Some(original) = [
-        &fields["title_original"],
-        &fields["title_ja"],
-        &old["original"],
-    ]
-    .into_iter()
-    .map(string)
-    .find(|s| !s.is_empty())
-    {
-        data["original"] = json!(original);
-        data["title"] = json!(original);
-    }
-    if let Some(title) = localized.filter(|_| language.starts_with("zh")) {
-        data["title"] = json!(title);
-    }
-    if language.starts_with("zh") || language.starts_with("ja") {
-        let summary = private_summary(language, localized_summary.as_deref(), fields, old);
-        data["summary"] = json!(summary);
-    }
-    let previous = string(&old["poster"]);
-    let mut poster = None;
-    let mut preview = None;
-    let (w, h) = crate::poster::cover_size(&previous).await;
-    let mut best = front_width(w, h);
-    let mut seen = HashSet::new();
-    for address in [
-        string(&data["poster"]),
-        jacket_url(&number).unwrap_or_default(),
-        string(&fields["poster_url"]),
-        previous.clone(),
-    ] {
-        if address.is_empty() || !seen.insert(address.clone()) {
-            continue;
-        }
-        let Some((width, bytes)) = private_poster(&address).await else {
-            continue;
-        };
-        if (h > w && w >= 320) || width < best {
-            continue;
-        }
-        if width >= 320 {
-            poster = crate::poster::import_cover(bytes, claim).await;
-            if poster.is_some() {
-                break;
-            }
-        } else if width > best {
-            best = width;
-            preview = Some(bytes);
-        }
-    }
-    if poster.is_none()
-        && !crate::poster::is_poster(&previous)
-        && let Some(bytes) = preview
-    {
-        poster = crate::poster::import_cover(bytes, claim).await;
-    }
-    data["poster"] = json!(poster);
-    if string(&data["title"]).is_empty()
-        && string(&data["summary"]).is_empty()
-        && string(&data["actors"]).is_empty()
-    {
-        return Err(invalid("番号来源暂无有效资料"));
-    }
-    Ok(Some(("av".into(), number, data)))
 }

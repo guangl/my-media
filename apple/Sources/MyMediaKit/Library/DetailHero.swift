@@ -256,9 +256,8 @@ extension Clip {
   }
 
   var detailMetadata: String {
-    let duration = episodeDuration
     return [
-      duration == "时长未知" ? "" : duration, detailDate, provider == "av" ? "" : detailResolution,
+      durationLabel ?? "", detailDate, provider == "av" ? "" : detailResolution,
     ]
     .filter { !$0.isEmpty }.joined(separator: "  ·  ")
   }
@@ -271,25 +270,6 @@ extension Clip {
       let day = Int(parts[2]), (1...12).contains(month), (1...31).contains(day)
     else { return value }
     return "\(year)年\(month)月\(day)日"
-  }
-
-  private var detailResolution: String {
-    if !videoResolution.isEmpty {
-      return ["4k", "sd"].contains(videoResolution) ? videoResolution.uppercased() : videoResolution
-    }
-    let text = (detail("resolution") + " " + technical).lowercased()
-    let tokens = Set(text.components(separatedBy: CharacterSet.alphanumerics.inverted))
-    for value in ["4320p", "2160p", "4k", "1440p", "1080p", "720p", "576p", "480p", "sd"]
-    where tokens.contains(value) {
-      return value == "4k" || value == "sd" ? value.uppercased() : value
-    }
-    let compact = text.replacingOccurrences(of: " ", with: "").replacingOccurrences(
-      of: "×", with: "x")
-    for height in [4320, 2160, 1440, 1080, 720, 576, 480]
-    where compact.contains("x" + String(height)) {
-      return "\(height)p"
-    }
-    return ""
   }
 
   var detailTags: String {
@@ -308,21 +288,6 @@ extension Clip {
       }
     }
     return labels.joined(separator: "、")
-  }
-
-  var episodeDuration: String {
-    if measuredSeconds.isFinite, measuredSeconds > 0 {
-      return String(max(1, Int((min(measuredSeconds, 31_536_000) / 60).rounded()))) + " 分钟"
-    }
-    let fields = technical.split(separator: " ")
-    var seconds = progress.duration
-    if let index = fields.firstIndex(of: "秒"), index > 0,
-      let measured = Double(fields[index - 1]), measured.isFinite, measured > 0
-    {
-      seconds = measured
-    }
-    guard seconds > 0, seconds.isFinite else { return "时长未知" }
-    return String(max(1, Int((min(seconds, 31_536_000) / 60).rounded()))) + " 分钟"
   }
 
   func detailPlayTitle(position: Double?) -> String {

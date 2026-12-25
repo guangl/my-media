@@ -119,7 +119,7 @@ private func compressedWallpaper() throws -> Data {
     #expect(other.remote?.settings == theme)
     other.resolve(useLocal: false)
     #expect(other.settings == theme)
-    let ids = try await WatchCandidate.fetch(client, item: id).map(\.id)
+    let ids = try await WatchOrderClient.fetch(client.address, item: id).map(\.id)
     #expect(ids.contains(id))
     let report = try await WorkSummary.read(client, library: clip.libraryID, ids: [id])
     #expect((report[id]?.versions ?? 0) >= 1)

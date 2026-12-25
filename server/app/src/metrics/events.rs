@@ -1,6 +1,7 @@
+use crate::telemetry::PendingFailures;
 use crate::{
+    db::TextRow,
     db::{self, Result, invalid, offline},
-    viewing::Data,
 };
 use chrono::DateTime;
 use diesel::{
@@ -10,22 +11,6 @@ use diesel::{
 use diesel_async::RunQueryDsl;
 use serde::Deserialize;
 use serde_json::Value;
-use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
-
-static PENDING: AtomicU64 = AtomicU64::new(0);
-
-pub(crate) fn connection_failure() {
-    PENDING.fetch_add(1, Relaxed);
-}
-
-// The scheduler owns the flush. A failed or cancelled write restores the count.
-struct Pending(u64);
-
-impl Drop for Pending {
-    fn drop(&mut self) {
-        PENDING.fetch_add(self.0, Relaxed);
-    }
-}
 
 #[derive(Deserialize, Default)]
 #[serde(default)]
@@ -80,7 +65,7 @@ pub(crate) async fn read(c: &mut db::Conn, s: &Search) -> Result<Value> {
     .bind::<BigInt, _>(from)
     .bind::<BigInt, _>(until)
     .bind::<Text, _>(&s.level)
-    .get_result::<Data>(c)
+    .get_result::<TextRow>(c)
     .await
     .map_err(offline)?;
     serde_json::from_str(&row.data).map_err(offline)
@@ -98,17 +83,20 @@ pub(crate) async fn save(c: &mut db::Conn, p: Policy) -> Result<()> {
     trim(c).await
 }
 pub(crate) async fn trim(c: &mut db::Conn) -> Result<()> {
-    let mut failures = Pending(PENDING.swap(0, Relaxed));
-    if failures.0 != 0 {
+    let failures = PendingFailures::take();
+    if failures.count() != 0 {
         sql_query(
             "INSERT INTO mymedia.event_log(category,subject,message,warning)
             VALUES('database',gen_random_uuid(),$1,true)",
         )
-        .bind::<Text, _>(format!("获取数据库连接失败 {} 次，已恢复连接", failures.0))
+        .bind::<Text, _>(format!(
+            "获取数据库连接失败 {} 次，已恢复连接",
+            failures.count()
+        ))
         .execute(&mut *c)
         .await
         .map_err(offline)?;
-        failures.0 = 0;
+        failures.commit();
     }
     sql_query("SELECT mymedia.trim_events()")
         .execute(c)
@@ -119,7 +107,7 @@ pub(crate) async fn trim(c: &mut db::Conn) -> Result<()> {
 
 // Never store a playback URL, request headers, device name or raw backend error.
 pub(crate) async fn playback_failure(pool: &db::Db, item: &str) {
-    if crate::shelf::uuid(item)
+    if crate::db::uuid(item)
         && let Ok(mut c) = db::connection(pool).await
     {
         let _ = sql_query(

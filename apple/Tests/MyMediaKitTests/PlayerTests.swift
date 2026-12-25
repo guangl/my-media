@@ -1,4 +1,5 @@
 #if os(macOS)
+  import MyMediaAPI
   import AVKit
   import SwiftUI
   import Testing
@@ -219,7 +220,7 @@
     let client = PlaybackClient(address: address)
     var query = Mymedia_V1_CatalogRequest()
     query.libraryID = try #require(env["MYMEDIA_LIBRARY"])
-    let catalog = try await StatusClient.client(address).catalog(request: query)
+    let catalog = try await SystemRPC(address).catalog(request: query)
     let clip = try #require(catalog.items.first { $0.season == "2" })
     let name = UUID().uuidString
     let defaults = try #require(UserDefaults(suiteName: name))
@@ -230,11 +231,11 @@
     }
     try await render(MediaHome(address: "file:///offline"))
     try await render(MediaHome(address: address))
-    let libraries = try await StatusClient.client(address).listLibraries(request: .init())
+    let libraries = try await SystemRPC(address).listLibraries(request: .init())
       .libraries
     let source = try #require(libraries.first { $0.id == query.libraryID })
     let search = CatalogQuery(library: source.id, search: "Orbit", filter: "", allLibraries: true)
-    let found = try await StatusClient.client(address).catalog(request: search.request(after: ""))
+    let found = try await SystemRPC(address).catalog(request: search.request(after: ""))
 
     #expect(found.items.contains { $0.libraryID == source.id && $0.libraryName == source.name })
     try await render(
@@ -245,7 +246,7 @@
     let saved = LibraryLists(current: rules, saved: ["高分未看": rules])
     try await render(CatalogFilters(lists: .constant(saved)))
     let filtered = CatalogQuery(library: source.id, search: "Orbit", filter: "", rules: rules)
-    let missingRating = try await StatusClient.client(address).catalog(
+    let missingRating = try await SystemRPC(address).catalog(
       request: filtered.request(after: "")
     )
 
@@ -267,7 +268,7 @@
     let tracks = CatalogRules(
       values: ["chinese": "yes", "mandarin": "yes", "versions": "yes"], order: "duration_desc")
     let versions = CatalogQuery(library: library, search: "", filter: "", rules: tracks)
-    let response = try await StatusClient.client(address).catalog(
+    let response = try await SystemRPC(address).catalog(
       request: versions.request(after: "")
     )
     let alternate = try #require(env["MYMEDIA_ALT"])

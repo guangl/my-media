@@ -1,6 +1,6 @@
 use crate::{
+    db::TextRow,
     db::{self, Result, invalid, offline},
-    viewing::Data,
 };
 use diesel::{
     sql_query,
@@ -32,7 +32,7 @@ pub(crate) async fn get(c: &mut db::Conn, id: &str) -> Result<Value> {
         WHERE l.id=$1::uuid AND NOT retired AND kind IN ('movie','series','anime','documentary')",
     )
     .bind::<Text, _>(id)
-    .get_result::<Data>(c)
+    .get_result::<TextRow>(c)
     .await
     .map_err(|_| invalid("请选择视频库"))?;
     serde_json::from_str(&row.data).map_err(offline)
@@ -48,7 +48,7 @@ pub(crate) async fn save(c: &mut db::Conn, id: &str, s: Schedule) -> Result<Valu
         return Err(invalid("请检查周期、速率与首次执行时间"));
     }
     let cron = s.cron.trim();
-    let when = crate::schedule::next(cron)?;
+    let when = crate::library::cron::next(cron)?;
     if !cron.is_empty() && s.days != 0 {
         return Err(invalid("请选择一种深检计划"));
     }
@@ -67,7 +67,7 @@ pub(crate) async fn save(c: &mut db::Conn, id: &str, s: Schedule) -> Result<Valu
     ) SELECT library_id::text data FROM saved")
         .bind::<Text,_>(id).bind::<Integer,_>(s.days).bind::<Integer,_>(s.rate)
         .bind::<Integer,_>(s.delay).bind::<BigInt,_>(s.revision).bind::<Nullable<Integer>,_>(s.mib_per_second)
-        .bind::<Text,_>(cron).bind::<Text,_>(when).bind::<Nullable<Integer>,_>(s.cpu_percent).load::<Data>(c).await.map_err(offline)?;
+        .bind::<Text,_>(cron).bind::<Text,_>(when).bind::<Nullable<Integer>,_>(s.cpu_percent).load::<TextRow>(c).await.map_err(offline)?;
     if row.is_empty() {
         return Err(invalid("计划已变化，请刷新后重试"));
     }
@@ -82,14 +82,14 @@ pub(super) async fn enqueue(pool: &db::Db) -> Result<()> {
         JOIN mymedia.library l ON l.id=s.library_id WHERE NOT l.retired AND s.due<=now()
         ORDER BY s.due,s.library_id LIMIT 1",
     )
-    .load::<Data>(&mut conn)
+    .load::<TextRow>(&mut conn)
     .await
     .map_err(offline)?
     .pop() else {
         return Ok(());
     };
     let [library, cron]: [String; 2] = serde_json::from_str(&job.data).map_err(offline)?;
-    let next = crate::schedule::next(&cron)?;
+    let next = crate::library::cron::next(&cron)?;
     sql_query("WITH batch AS (
         UPDATE mymedia.deep_schedule s SET due=CASE WHEN s.cron<>'' THEN NULLIF($3,'')::timestamptz
         ELSE s.due+make_interval(days=>s.days*(1+floor(extract(epoch FROM now()-s.due)/(86400*s.days))::int)) END

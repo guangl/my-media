@@ -24,11 +24,8 @@ extension CatalogBrowser {
   }
 
   @ViewBuilder private func quality(_ clip: Clip) -> some View {
-    if layout.fields.contains(.technical), !clip.technical.isEmpty {
-      let technical = clip.technical.uppercased()
-      let badges = ["8K", "4K", "2160P", "1080P", "HDR", "DOLBY VISION"].filter {
-        technical.contains($0)
-      }
+    if layout.fields.contains(.technical) {
+      let badges = clip.qualityBadges
       if !badges.isEmpty {
         Text(badges.joined(separator: " · ")).font(.caption.bold()).padding(4)
           .background(.secondary.opacity(0.15), in: RoundedRectangle(cornerRadius: 5))

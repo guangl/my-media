@@ -123,6 +123,7 @@ def new_episode(media, first):
     assert next(row for row in index["items"] if row["id"] == first)["progress"]["watched"]
     display = api("Catalog", {"libraryId": library, "displayOnly": True, "includeProgress": True})
     poster = next(r for r in display["items"] if r["id"] == item)
+    assert "mp4" in poster["container"] and poster["videoCodec"] and poster["audioCodecs"]
     assert poster["measuredSeconds"] > 0 and poster["videoWidth"] > 0 and poster["videoHeight"] > 0
     assert not {"episodeSummary", "_machineSource"} & {f["key"] for f in poster["fields"]}
     nav_request = {

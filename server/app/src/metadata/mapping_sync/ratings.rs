@@ -1,5 +1,5 @@
 use super::{Result, download};
-use crate::{db, viewing::Data};
+use crate::{db, db::TextRow};
 use diesel::{sql_query, sql_types::Text};
 use diesel_async::RunQueryDsl;
 use flate2::read::GzDecoder;
@@ -40,7 +40,7 @@ pub(super) fn parse(input: impl BufRead, ids: &HashSet<String>) -> Result<Vec<Va
 
 pub(super) async fn refresh(pool: &db::Db) -> Result<()> {
     let ids=sql_query("SELECT DISTINCT fields->>'imdb' data FROM mymedia.catalog WHERE NOT removed AND root NOT LIKE '%/.private-video' AND fields->>'imdb' ~ '^tt[0-9]+$'")
- .load::<Data>(&mut db::connection(pool).await.map_err(|_|"pool")?).await.map_err(|_|"catalog")?.into_iter().map(|row|row.data).collect();
+ .load::<TextRow>(&mut db::connection(pool).await.map_err(|_|"pool")?).await.map_err(|_|"catalog")?.into_iter().map(|row|row.data).collect();
     let client = Client::builder()
         .redirect(Policy::none())
         .timeout(Duration::from_secs(180))

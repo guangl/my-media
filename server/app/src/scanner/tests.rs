@@ -1,9 +1,10 @@
-use super::captions::{managed_dir, merge_managed};
-use super::files::read_error;
 use super::monitor::{managed_id, permission_failure};
-use super::probe::{hdr_format, probe_error};
-use super::tracks::{describe, file_details};
-use super::{Known, check_missing, version};
+use super::{Known, check_missing};
+use crate::media::captions::{managed_dir, merge_managed};
+use crate::media::files::read_error;
+use crate::media::probe::{hdr_format, probe_error};
+use crate::media::tracks::{describe, file_details};
+use crate::media::version;
 use serde_json::json;
 use std::collections::HashMap;
 use std::fs;
@@ -192,10 +193,13 @@ fn routes_managed_directory_and_file_events_without_requiring_the_path_to_exist(
 fn simplifies_only_dialogue_and_preserves_style_names_and_times() {
     let head = "Style: 學校\r\nDialogue: 0,0:00:00.00,0:00:01.00,學校,,0,0,0,,{\\fn學校}";
     assert_eq!(
-        super::simplified(&format!("{head}歡迎來到學校,謝謝\r\n"), true),
+        crate::media::captions::simplified(&format!("{head}歡迎來到學校,謝謝\r\n"), true),
         format!("{head}欢迎来到学校,谢谢\r\n")
     );
-    assert_eq!(super::simplified("<i>電車</i>\n", false), "<i>电车</i>\n");
+    assert_eq!(
+        crate::media::captions::simplified("<i>電車</i>\n", false),
+        "<i>电车</i>\n"
+    );
 }
 
 #[test]

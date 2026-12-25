@@ -1,132 +1,11 @@
 import Foundation
 import SwiftUI
 
-struct WatchCandidate: Decodable, Identifiable, Equatable {
-  let id: String
-  let season: String
-  let episode: String
-  let title: String
-  let air: String?
-  let label: String
-  let kind: String
-  let primaryWork: Bool
-  let filename: String
-  var linkedRelation: String?
-
-  private var tags: String { (title + " " + label + " " + filename).uppercased() }
-
-  var relation: String {
-    if ["总集篇", "總集篇", "RECAP"].contains(where: tags.contains) { return "总集篇" }
-    if let linkedRelation, linkedRelation != "关联作品" { return linkedRelation }
-    if kind == "movie" || tags.contains("剧场版") || tags.contains("劇場版") { return "剧场版" }
-    if ["前传", "前傳"].contains(where: tags.contains) { return "前传" }
-    if tags.contains("续作") || tags.contains("續作") { return "续作" }
-    if tags.contains("外传") || tags.contains("外傳") { return "外传" }
-    if tags.contains("OVA") { return "OVA" }
-    if tags.contains("OAD") { return "OAD" }
-    if Int(season) == 0 || tags.contains("特别篇") { return "特别篇" }
-    return primaryWork ? "正篇" : "关联作品"
-  }
-
-  var special: Bool { ["特别篇", "OVA", "OAD"].contains(relation) || Int(season) == 0 }
-  var display: String {
-    [title, episode.isEmpty ? "" : "S" + season + " E" + episode, label]
-      .filter { !$0.isEmpty }.joined(separator: " · ")
-  }
-  var rowTitle: String {
-    let number =
-      episode.isEmpty
-      ? "" : (season.isEmpty ? "第 " + episode + " 集" : "S" + season + " E" + episode)
-    let name = primaryWork && !number.isEmpty ? "" : title
-    return [name, number, label == name ? "" : label].filter { !$0.isEmpty }.joined(
-      separator: " · ")
-  }
-
-  private var story: Int {
-    switch relation {
-    case "前传": 0
-    case "正篇": 1
-    case "续作": 3
-    default: 2
-    }
-  }
-  static func precedes(_ lhs: Self, _ rhs: Self, byAir: Bool) -> Bool {
-    let dates = (lhs.air ?? "9999", rhs.air ?? "9999")
-    if byAir && dates.0 != dates.1 { return dates.0 < dates.1 }
-    return (lhs.story, Int(lhs.season) ?? 0, Int(lhs.episode) ?? 0, dates.0, lhs.id)
-      < (rhs.story, Int(rhs.season) ?? 0, Int(rhs.episode) ?? 0, dates.1, rhs.id)
-  }
-
-  static func fetch(_ client: PlaybackClient, item: String) async throws -> [Self] {
-    guard let url = URL(string: client.address)?.appending(path: "api/watch-order/" + item)
-    else { throw URLError(.badURL) }
-    let (data, response) = try await URLSession.shared.data(from: url)
-    guard (response as? HTTPURLResponse)?.statusCode == 200 else {
-      throw URLError(.badServerResponse)
-    }
-    let decoder = JSONDecoder()
-    decoder.keyDecodingStrategy = .convertFromSnakeCase
-    return try decoder.decode([Self].self, from: data)
-  }
-}
-
-struct WatchSelection: Equatable {
-  var rows: [WatchCandidate] = []
-  var omitted = Set<String>()
-  var skipSpecials = false
-  var skipRecaps = false
-  enum Ordering { case air, story }
-  var ordering: Ordering? = .air
-  var title = ""
-  func skipped(_ row: WatchCandidate) -> Bool {
-    (skipSpecials && row.special) || (skipRecaps && row.relation == "总集篇")
-  }
-
-  func includes(_ row: WatchCandidate) -> Bool {
-    !skipped(row) && !omitted.contains(row.id)
-  }
-
-  var allSelected: Bool { rows.allSatisfy { skipped($0) || includes($0) } }
-
-  mutating func toggleAll() {
-    let ids = rows.filter { !skipped($0) }.map(\.id)
-    if allSelected { omitted.formUnion(ids) } else { omitted.subtract(ids) }
-  }
-
-  mutating func shift(_ id: String, by step: Int) {
-    guard let index = rows.firstIndex(where: { $0.id == id }), rows.indices.contains(index + step)
-    else { return }
-    rows.swapAt(index, index + step)
-    ordering = nil
-  }
-
-  var playlist: Playlist {
-    var list = Playlist.new(rows.filter(includes).map(\.id))
-    list.title = title
-    return list
-  }
-
-  mutating func sortRows(by preset: Ordering) {
-    ordering = preset
-    let byAir = preset == .air
-    rows.sort { WatchCandidate.precedes($0, $1, byAir: byAir) }
-  }
-
-  mutating func move(_ source: IndexSet, to destination: Int) {
-    rows.move(fromOffsets: source, toOffset: destination)
-    ordering = nil
-  }
-
-  mutating func toggle(_ id: String) {
-    if !omitted.insert(id).inserted { omitted.remove(id) }
-  }
-}
-
 struct WatchOrder: View {
   let client: PlaybackClient
   let clip: Clip
   var fetchCandidates: (PlaybackClient, String) async throws -> [WatchCandidate] = { client, id in
-    try await WatchCandidate.fetch(client, item: id)
+    try await WatchOrderClient.fetch(client.address, item: id)
   }
   @State private var selection = WatchSelection()
   @State private var failed = false
@@ -213,7 +92,7 @@ struct WatchOrder: View {
               if selection.rows.contains(where: { $0.special }) {
                 Toggle("跳过特别篇、OVA 和 OAD", isOn: $selection.skipSpecials)
               }
-              if selection.rows.contains(where: { $0.relation == "总集篇" }) {
+              if selection.rows.contains(where: { $0.recap }) {
                 Toggle("跳过总集篇", isOn: $selection.skipRecaps)
               }
             }.toggleStyle(.switch).controlSize(.small)
@@ -298,7 +177,7 @@ struct WatchOrder: View {
             if selection.rows.contains(where: { $0.special }) {
               Toggle("不加入特别篇、OVA 和 OAD", isOn: $selection.skipSpecials)
             }
-            if selection.rows.contains(where: { $0.relation == "总集篇" }) {
+            if selection.rows.contains(where: { $0.recap }) {
               Toggle("不加入总集篇", isOn: $selection.skipRecaps)
             }
             if !savedID.isEmpty {
@@ -308,10 +187,8 @@ struct WatchOrder: View {
           }.padding(.vertical, 14).listRowSeparator(.hidden)
           if selection.rows.count > 5000 { Text("候选超过片单上限，请排除部分条目。仅显示前 5001 项。") }
           ForEach(selection.rows) { row in
-            let excluded =
-              (selection.skipSpecials && row.special)
-              || (selection.skipRecaps && row.relation == "总集篇")
-            let included = !excluded && !selection.omitted.contains(row.id)
+            let excluded = selection.skipped(row)
+            let included = selection.includes(row)
             Button {
               selection.toggle(row.id)
             } label: {
@@ -352,7 +229,7 @@ struct WatchOrder: View {
       Button("按剧情顺序") { selection.sortRows(by: .story) }
     } label: {
       Label("排序", systemImage: "arrow.up.arrow.down")
-    }.fixedSize()
+    }.disabled(!selection.hasPlan).fixedSize()
   }
 
   private func saveButton(_ playlist: Playlist) -> some View {

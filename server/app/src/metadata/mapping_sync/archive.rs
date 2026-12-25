@@ -1,6 +1,7 @@
 // Bangumi Archive (CC BY-SA). Read only the three JSONL members, never extract paths.
-use super::{Data, Result};
-use crate::{System, db};
+use super::Result;
+use crate::db::TextRow;
+use crate::{db, db::Database};
 use chrono::NaiveDate;
 use diesel::{sql_query, sql_types::Text};
 use diesel_async::{AsyncConnection, RunQueryDsl, SimpleAsyncConnection};
@@ -228,7 +229,7 @@ async fn refresh(pool: &db::Db, fixture: Option<u16>) -> Result<()> {
         return Err("invalid archive name or hash");
     }
     let old = sql_query("SELECT coalesce((SELECT revision FROM mymedia.anime_archive),'') data")
-        .get_result::<Data>(&mut db::connection(pool).await.map_err(|_| "db")?)
+        .get_result::<TextRow>(&mut db::connection(pool).await.map_err(|_| "db")?)
         .await
         .map_err(|_| "revision")?;
     if old.data.as_str() >= revision {
@@ -301,7 +302,7 @@ async fn refresh(pool: &db::Db, fixture: Option<u16>) -> Result<()> {
     }).await.map_err(|_|"archive transaction")
 }
 
-pub(crate) async fn monitor(system: Arc<System>) {
+pub(crate) async fn monitor(database: Arc<Database>) {
     if ["MYMEDIA_ANIME_SYNC", "MYMEDIA_ANIME_CATALOG"]
         .iter()
         .any(|k| std::env::var(k).as_deref() == Ok("0"))
@@ -316,9 +317,9 @@ pub(crate) async fn monitor(system: Arc<System>) {
     let fixture = None;
     loop {
         let mut delay = 15;
-        if let Ok(pool)=system.ready().await
+        if let Ok(pool)=database.ready().await
            && let Ok(mut c)=db::connection(pool).await
-           && let Ok(row)=sql_query("SELECT EXISTS(SELECT FROM mymedia.library WHERE NOT retired AND kind='anime')::text data").get_result::<Data>(&mut c).await {
+           && let Ok(row)=sql_query("SELECT EXISTS(SELECT FROM mymedia.library WHERE NOT retired AND kind='anime')::text data").get_result::<TextRow>(&mut c).await {
             drop(c);
             if row.data=="true" {
                 delay=match refresh(pool,fixture).await{Ok(())=>86400,Err(reason)=>{tracing::warn!(reason,"番剧季度目录更新失败，保留上次数据");3600}};

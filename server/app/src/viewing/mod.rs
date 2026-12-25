@@ -1,21 +1,16 @@
+use crate::db::TextRow;
 use crate::{
     db,
     db::{Result, invalid, offline},
     mymedia::v1::{WatchStateRequest, WatchStateResponse},
 };
 use diesel::{
-    QueryableByName, sql_query,
+    sql_query,
     sql_types::{Array, BigInt, Bool, Double, Text},
 };
 use diesel_async::RunQueryDsl;
 
 mod bookmarks;
-
-#[derive(QueryableByName)]
-pub struct Data {
-    #[diesel(sql_type=Text)]
-    pub data: String,
-}
 
 pub async fn handle(pool: &db::Db, r: WatchStateRequest) -> Result<WatchStateResponse> {
     if (r.history_from != 0.0 || r.history_until != 0.0)
@@ -38,7 +33,7 @@ pub async fn handle(pool: &db::Db, r: WatchStateRequest) -> Result<WatchStateRes
         "clock" => {
             // Match the database clock used for online session and mark ordering.
             let row = sql_query("SELECT extract(epoch FROM clock_timestamp())::text AS data")
-                .get_result::<Data>(&mut c)
+                .get_result::<TextRow>(&mut c)
                 .await
                 .map_err(offline)?;
             reply.latest_unix = row.data.parse().map_err(offline)?;
@@ -102,7 +97,7 @@ pub async fn handle(pool: &db::Db, r: WatchStateRequest) -> Result<WatchStateRes
              .bind::<Text,_>(&r.session).bind::<BigInt,_>(i64::from(r.sequence)).bind::<Double,_>(r.position)
              .bind::<Double,_>(r.elapsed).bind::<Bool,_>(r.watched).bind::<Double,_>(r.speed)
              .bind::<Text,_>(&r.audio).bind::<Text,_>(&r.subtitle)
-             .load::<Data>(&mut c).await.map_err(offline)?;
+             .load::<TextRow>(&mut c).await.map_err(offline)?;
             reply.affected = out
                 .as_slice()
                 .first()
@@ -176,7 +171,7 @@ pub async fn handle(pool: &db::Db, r: WatchStateRequest) -> Result<WatchStateRes
                   ORDER BY i.started_at DESC,i.id DESC) FROM items i JOIN mymedia.catalog c ON c.id=i.item_id),'[]'))::text AS data FROM history")
               .bind::<Text,_>(&r.item_id).bind::<Text,_>(&r.action).bind::<Text,_>(&r.after)
               .bind::<Double,_>(r.history_from).bind::<Double,_>(r.history_until)
-              .get_result::<Data>(&mut c).await.map_err(offline)?;
+              .get_result::<TextRow>(&mut c).await.map_err(offline)?;
             reply = serde_json::from_str(&row.data).map_err(offline)?;
             if reply.records.len() > 50 {
                 reply.records.truncate(50);

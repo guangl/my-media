@@ -1,3 +1,4 @@
+import { getResponse } from "../../api/management";
 import { z } from "zod";
 import { SystemService } from "../../gen/mymedia/v1/system_pb";
 
@@ -18,7 +19,7 @@ export const releaseOptions = {
   queryKey: ["release"],
   refetchInterval: 60000,
   queryFn: async ({ signal }: { signal: AbortSignal }) => {
-    const response = await fetch("/manage/release", {
+    const response = await getResponse("/manage/release", {
       cache: "no-store",
       signal: AbortSignal.any([signal, AbortSignal.timeout(5000)]),
     });

@@ -2,7 +2,8 @@ import { Link } from "@tanstack/react-router";
 import { memo } from "react";
 import { Checkbox } from "@mantine/core";
 import type { Task } from "../../gen/mymedia/v1/system_pb";
-import { labels, triggers } from "./taskLabels";
+import { labels } from "../common/taskLabels";
+import { triggers } from "./taskLabels";
 
 export const TaskRow = memo(function TaskRow({
   task,

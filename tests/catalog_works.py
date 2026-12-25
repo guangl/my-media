@@ -4,7 +4,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from urllib.parse import urlencode
-from urllib.request import urlopen
+from urllib.request import Request, urlopen
 
 import psycopg
 from playwright.sync_api import sync_playwright
@@ -69,6 +69,49 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
         episodes = api("Catalog", dict(libraryId=lib, sort="episode_asc", criteria=[
             dict(key="workKey", value=work["workKey"]), dict(key="season", value="1")]))
         assert [e["episode"] for e in episodes["items"]] == ["2","2","10"]
+        def preview(targets, kind="series"):
+            body = json.dumps(dict(action="previewLibrary",library=lib,kind=kind,targets=targets)).encode()
+            with urlopen(Request(api.base + "/manage/harvest",body,{"Content-Type":"application/json"})) as response:
+                return json.load(response)
+        rows = db.execute("""SELECT id::text,revision::text,path FROM mymedia.catalog
+                             WHERE provider='tvmaze' ORDER BY season,path DESC""").fetchall()
+        picks = [dict(id=i,revision=r) for i,r,_ in rows]
+        draft = preview(picks)
+        assert draft["count"] == 4 and len(draft["works"]) == 2, draft
+        same = draft["works"][0]
+        assert same["year"] == 2025 and same["external"] == "42" and same["provider"] == "tvmaze"
+        assert same["targets"] == picks[:3] and same["source_files"] == [Path(p).name for _,_,p in rows[:3]]
+        assert preview(picks[:1],"av")["works"][0]["query"] == "42"
+        other = db.execute("""SELECT id::text,revision::text,path FROM mymedia.catalog
+                              WHERE series='系列2' ORDER BY path""").fetchall()
+        db.execute("UPDATE mymedia.catalog SET year='2026' WHERE id=%s", (other[1][0],))
+        local = [dict(id=i,revision=r) for i,r,_ in other]
+        grouped = preview(local)["works"]
+        assert len(grouped) == 3 and [w["year"] for w in grouped] == [2025,2026,2025], grouped
+        assert preview(local[:1],"av")["works"][0]["query"] == Path(other[0][2]).stem
+        db.execute("UPDATE mymedia.catalog SET year='2025' WHERE id=%s", (other[1][0],))
+        # A concurrent update may only be accepted for the same work and episode.
+        targets = episodes["items"][:2]
+        ids = [row["id"] for row in targets]
+        guards = [{key: row[key] for key in ("path", "workKey", "season", "episode")} for row in targets]
+        request = dict(libraryId=lib, action="refresh", ids=ids,
+                       revisions=[row["revision"] for row in targets])
+        db.execute("UPDATE mymedia.catalog SET revision=revision+1 WHERE id=%s", (ids[1],))
+        def versions():
+            return db.execute("SELECT id,revision FROM mymedia.catalog WHERE id IN (%s,%s) ORDER BY id", ids).fetchall()
+        before = versions()
+        api("ChangeItems", request, 400)
+        guarded = dict(request, refreshIdentities=guards)
+        for key in guards[1]:
+            wrong = [guards[0], dict(guards[1], **{key: "changed"})]
+            api("ChangeItems", dict(guarded, refreshIdentities=wrong), 400)
+        for patch in (dict(action="edit"), dict(action="confirm"), dict(unlock=["title"]),
+                      dict(fields=[dict(key="title",value="unexpected")]), dict(refreshIdentities=guards[:1])):
+            api("ChangeItems", dict(guarded, **patch), 400)
+        assert versions() == before
+        assert api("ChangeItems", guarded)["affected"] == 2
+        assert all(new[1] > old[1] for old, new in zip(before, versions()))
+        db.execute("UPDATE mymedia.catalog SET refresh_at=NULL WHERE id IN (%s,%s)", ids)
         with sync_playwright() as pw:
             browser = pw.chromium.launch(channel="chrome")
             page = browser.new_page()
@@ -161,7 +204,7 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
             page.route("**/ChangeItems",race)
             with page.expect_response(lambda r:r.url.endswith("/ChangeItems") and r.ok):
                 detail.get_by_role("button",name="刷新本集资料").click()
-            assert len(submissions)==2
+            assert len(submissions)==1
             db.execute("""UPDATE mymedia.catalog SET revision=revision+1,refresh_at=NULL,
                  fields=fields||'{"episodeTitle":"最新分集标题"}'::jsonb WHERE id=%s""",(episode_id,))
             detail.get_by_text("最新分集标题",exact=False).first.wait_for(timeout=10000)

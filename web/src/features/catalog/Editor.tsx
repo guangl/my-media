@@ -2,7 +2,7 @@ import { isPrivateMovie } from "./CatalogRows";
 import { Button, Checkbox, Select, Tabs, Textarea, TextInput } from "@mantine/core";
 import { useState } from "react";
 import { api } from "../../api/client";
-import { providers, fields, localOnly } from "./options";
+import { providers, fields, localOnly } from "../libraries/options";
 import type { Candidate, CatalogItem, Library } from "../../gen/mymedia/v1/system_pb";
 import { errorText } from "./errorText";
 

@@ -1,6 +1,6 @@
 use crate::{
-    System,
     catalog::versions,
+    db::Database,
     files,
     files::{deep, duplicates, periodic},
 };
@@ -13,7 +13,7 @@ use axum::{
 use serde_json::Value;
 use std::sync::Arc;
 
-pub(super) fn routes(system: Arc<System>) -> Router {
+pub(super) fn routes(database: Arc<Database>) -> Router {
     Router::new()
         .route(
             "/manage/versions/{id}",
@@ -28,18 +28,18 @@ pub(super) fn routes(system: Arc<System>) -> Router {
             get(schedule).post(save_schedule),
         )
         .route("/manage/deep/{id}", get(deep_list).post(submit))
-        .with_state(system)
+        .with_state(database)
 }
 type Reply = Result<Json<Value>, (StatusCode, String)>;
 fn bad(e: connectrpc::ConnectError) -> (StatusCode, String) {
     (StatusCode::BAD_REQUEST, e.to_string())
 }
-async fn history(State(s): State<Arc<System>>, Path(id): Path<String>) -> Reply {
+async fn history(State(s): State<Arc<Database>>, Path(id): Path<String>) -> Reply {
     let mut c = s.conn().await.map_err(bad)?;
     files::history(&mut c, &id).await.map(Json).map_err(bad)
 }
 async fn preview(
-    State(s): State<Arc<System>>,
+    State(s): State<Arc<Database>>,
     Path(id): Path<String>,
     Json(intent): Json<files::Intent>,
 ) -> Reply {
@@ -49,7 +49,7 @@ async fn preview(
         .map_err(bad)
 }
 async fn undo(
-    State(s): State<Arc<System>>,
+    State(s): State<Arc<Database>>,
     Path((id, token)): Path<(String, String)>,
     Json(_): Json<Value>,
 ) -> Reply {
@@ -59,7 +59,7 @@ async fn undo(
         .map_err(bad)
 }
 async fn execute(
-    State(s): State<Arc<System>>,
+    State(s): State<Arc<Database>>,
     Path(id): Path<String>,
     Json(r): Json<files::Confirm>,
 ) -> Reply {
@@ -70,7 +70,7 @@ async fn execute(
 }
 
 async fn report(
-    State(s): State<Arc<System>>,
+    State(s): State<Arc<Database>>,
     Path(id): Path<String>,
     axum::extract::Query(page): axum::extract::Query<duplicates::Page>,
 ) -> Reply {
@@ -80,7 +80,7 @@ async fn report(
         .map_err(bad)
 }
 async fn hash_next(
-    State(s): State<Arc<System>>,
+    State(s): State<Arc<Database>>,
     Path(id): Path<String>,
     Json(action): Json<duplicates::Request>,
 ) -> Reply {
@@ -90,14 +90,14 @@ async fn hash_next(
         .map_err(bad)
 }
 
-async fn deep_list(State(s): State<Arc<System>>, Path(id): Path<String>) -> Reply {
+async fn deep_list(State(s): State<Arc<Database>>, Path(id): Path<String>) -> Reply {
     deep::list(&mut s.conn().await.map_err(bad)?, &id)
         .await
         .map(Json)
         .map_err(bad)
 }
 async fn submit(
-    State(s): State<Arc<System>>,
+    State(s): State<Arc<Database>>,
     Path(id): Path<String>,
     Json(request): Json<deep::Request>,
 ) -> Reply {
@@ -107,14 +107,14 @@ async fn submit(
         .map_err(bad)
 }
 
-async fn schedule(State(s): State<Arc<System>>, Path(id): Path<String>) -> Reply {
+async fn schedule(State(s): State<Arc<Database>>, Path(id): Path<String>) -> Reply {
     periodic::get(&mut s.conn().await.map_err(bad)?, &id)
         .await
         .map(Json)
         .map_err(bad)
 }
 async fn save_schedule(
-    State(s): State<Arc<System>>,
+    State(s): State<Arc<Database>>,
     Path(id): Path<String>,
     Json(r): Json<periodic::Schedule>,
 ) -> Reply {
@@ -125,7 +125,7 @@ async fn save_schedule(
 }
 
 async fn version_list(
-    State(s): State<Arc<System>>,
+    State(s): State<Arc<Database>>,
     Path(id): Path<String>,
     Query(q): Query<versions::Options>,
 ) -> Reply {
@@ -135,7 +135,7 @@ async fn version_list(
         .map_err(bad)
 }
 async fn change_versions(
-    State(s): State<Arc<System>>,
+    State(s): State<Arc<Database>>,
     Path(id): Path<String>,
     Json(r): Json<versions::Change>,
 ) -> Reply {

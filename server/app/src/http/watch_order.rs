@@ -1,4 +1,4 @@
-use crate::{System, catalog::watch_order, shelf::uuid};
+use crate::{catalog::watch_order, db::Database, db::uuid};
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::routing::{get, post};
@@ -6,15 +6,15 @@ use axum::{Json, Router};
 use serde_json::Value;
 use std::sync::Arc;
 
-pub(super) fn routes(system: Arc<System>) -> Router {
+pub(super) fn routes(database: Arc<Database>) -> Router {
     Router::new()
         .route("/api/work-summary/{library}", post(summaries))
         .route("/api/watch-order/{item}", get(order))
-        .with_state(system)
+        .with_state(database)
 }
 
 async fn summaries(
-    State(s): State<Arc<System>>,
+    State(s): State<Arc<Database>>,
     Path(lib): Path<String>,
     Json(ids): Json<Vec<String>>,
 ) -> Result<Json<Value>, StatusCode> {
@@ -32,7 +32,7 @@ async fn summaries(
 }
 
 async fn order(
-    State(s): State<Arc<System>>,
+    State(s): State<Arc<Database>>,
     Path(id): Path<String>,
 ) -> Result<Json<Value>, StatusCode> {
     if !uuid(&id) {

@@ -1,10 +1,11 @@
+import MyMediaTransport
 import SwiftUI
 
 @Observable @MainActor final class WelcomeConnection {
   static func endpoint(_ text: String) throws -> String {
     let input = text.trimmingCharacters(in: .whitespacesAndNewlines)
     let address = input.contains("://") ? input : "http://" + input
-    return try StatusClient.endpoint(address)
+    return try ConnectTransport.endpoint(address)
   }
 
   private(set) var busy = false

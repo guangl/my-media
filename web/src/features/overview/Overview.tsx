@@ -1,4 +1,5 @@
-import { LibraryArtwork } from "../setup/LibraryArtwork";
+import { readJson } from "../../api/management";
+import { LibraryArtwork } from "../libraries/LibraryArtwork";
 import { Events } from "./Events";
 import { Playing } from "./Playing";
 import type { Report } from "./Summary";
@@ -21,9 +22,9 @@ import {
   ListVideo,
   TriangleAlert,
 } from "lucide-react";
-import { describe, diskUsage, capacity } from "./status";
+import { describe, diskUsage, capacity } from "../common/status";
 import { api, statusOptions } from "../../api/client";
-import { labels } from "../tasks/taskLabels";
+import { labels } from "../common/taskLabels";
 
 export function Overview() {
   const release = useQuery(releaseOptions);
@@ -51,9 +52,7 @@ export function Overview() {
     enabled,
     refetchInterval: 30000,
     queryFn: async ({ signal }) => {
-      const res = await fetch("/manage/runtime", { signal });
-      if (!res.ok) throw new Error();
-      return (await res.json()) as Report["runtime"];
+      return readJson<Report["runtime"]>("/manage/runtime", { signal });
     },
   });
   const stats = runtime.isError ? undefined : runtime.data;

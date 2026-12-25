@@ -5,13 +5,13 @@ import { useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { Select, TextInput, Group } from "@mantine/core";
 import type { Library } from "../../gen/mymedia/v1/system_pb";
-import { useAction } from "../setup/useAction";
+import { useAction } from "../common/useAction";
 import { SegmentedControl, useMantineColorScheme, Button } from "@mantine/core";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { statusOptions, api } from "../../api/client";
-import { Settings } from "../setup/Settings";
-import { Review } from "../setup/Libraries";
+import { Settings } from "../configuration/Settings";
+import { Review } from "../configuration/Libraries";
 
 export function SettingsPage() {
   const { colorScheme, setColorScheme } = useMantineColorScheme();

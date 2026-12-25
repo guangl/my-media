@@ -1,5 +1,5 @@
 //! Rebuildable portable metadata. PostgreSQL remains authoritative.
-use crate::{System, db, shelf, viewing::Data};
+use crate::{db, db::Database, db::TextRow};
 use blake3::Hasher;
 use diesel::{sql_query, sql_types::Text};
 use diesel_async::RunQueryDsl;
@@ -131,7 +131,9 @@ pub(crate) fn prepare(base: &Path) -> io::Result<()> {
 }
 
 fn id(v: &Value) -> io::Result<&str> {
-    v.as_str().filter(|s| shelf::uuid(s)).ok_or_else(invalid)
+    v.as_str()
+        .filter(|s| crate::db::uuid(s))
+        .ok_or_else(invalid)
 }
 fn number(v: &Value) -> Option<String> {
     v.as_str()?.parse::<u32>().ok().map(|n| format!("{n:02}"))
@@ -188,7 +190,7 @@ fn assets(base: &Path, work: &Path, dir: &Path, item: &Value) -> io::Result<Vec<
             } else if let Some((size, name)) = url
                 .strip_prefix("https://image.tmdb.org/t/p/")
                 .and_then(|s| s.split_once('/'))
-                .filter(|(size, name)| crate::metadata::artwork::valid(size, name))
+                .filter(|(size, name)| crate::providers::valid_artwork(size, name))
             {
                 format!("metadata/tmdb/{size}/{name}")
             } else {
@@ -208,7 +210,7 @@ fn assets(base: &Path, work: &Path, dir: &Path, item: &Value) -> io::Result<Vec<
     Ok(refs)
 }
 
-fn library(base: &Path, mut lib: Value, rows: Vec<Data>) -> io::Result<()> {
+fn library(base: &Path, mut lib: Value, rows: Vec<TextRow>) -> io::Result<()> {
     let area = if lib["private"] == true {
         "private"
     } else {
@@ -309,11 +311,11 @@ async fn refresh(pool: &db::Db, seen: &mut BTreeMap<String, (String, Instant)>) 
         .map_err(db::offline)?;
     lock.try_lock().map_err(db::offline)?;
     let libs = sql_query(include_str!("library.sql"))
-        .load::<Data>(&mut db::connection(pool).await?)
+        .load::<TextRow>(&mut db::connection(pool).await?)
         .await
         .map_err(db::offline)?;
     for row in libs {
-        crate::playback::yield_to_playback().await;
+        crate::resources::yield_to_playback().await;
         let mut lib: Value = serde_json::from_str(&row.data).map_err(db::offline)?;
         let key = id(&lib["id"]).map_err(db::offline)?.to_owned();
         // Sidecars and artwork can change independently of the catalog revision.
@@ -325,7 +327,7 @@ async fn refresh(pool: &db::Db, seen: &mut BTreeMap<String, (String, Instant)>) 
         lib.as_object_mut().unwrap().remove("change");
         let rows = sql_query(include_str!("items.sql"))
             .bind::<Text, _>(&key)
-            .load::<Data>(&mut db::connection(pool).await?)
+            .load::<TextRow>(&mut db::connection(pool).await?)
             .await
             .map_err(db::offline)?;
         let root = base.clone();
@@ -343,11 +345,11 @@ pub(crate) fn changed() {
     CHANGED.notify_one();
 }
 
-pub(crate) async fn monitor(system: Arc<System>) {
+pub(crate) async fn monitor(database: Arc<Database>) {
     sleep(Duration::from_secs(5)).await;
     let mut seen = BTreeMap::new();
     loop {
-        if let Ok(pool) = system.ready().await
+        if let Ok(pool) = database.ready().await
             && refresh(pool, &mut seen).await.is_err()
         {
             tracing::warn!("资料目录同步未完成，稍后重试");

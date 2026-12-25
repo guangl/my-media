@@ -37,7 +37,7 @@ impl Cache {
         let data = serde_json::to_vec(&(
             fields,
             EPOCH.load(Relaxed),
-            crate::metrics::STARTED.timestamp_nanos_opt(),
+            crate::telemetry::STARTED.timestamp_nanos_opt(),
         ))
         .ok()?;
         let digest = blake3::hash(&data).to_hex().to_string();

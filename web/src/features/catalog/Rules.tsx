@@ -2,7 +2,7 @@ import { SlidersHorizontal } from "lucide-react";
 import { Button, Checkbox, Group, Stack, Textarea, TextInput } from "@mantine/core";
 import { useState } from "react";
 import { api } from "../../api/client";
-import { localOnly } from "./options";
+import { localOnly } from "../libraries/options";
 import type { ScanRulesRequest, ScanRulesResponse } from "../../gen/mymedia/v1/system_pb";
 import { errorText } from "./errorText";
 

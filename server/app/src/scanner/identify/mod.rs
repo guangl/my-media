@@ -1,4 +1,4 @@
-use super::discs;
+use crate::media::discs;
 use regex::Regex;
 use std::path::Path;
 use std::sync::LazyLock;

@@ -1,4 +1,4 @@
-use crate::{db, shelf, viewing::Data};
+use crate::{db, db::TextRow};
 use diesel::{
     sql_query,
     sql_types::{Integer, Text},
@@ -25,7 +25,7 @@ pub(crate) async fn correct(c: &mut db::Conn, library: &str, change: Correction)
         episode,
         action,
     } = change;
-    if !shelf::uuid(library)
+    if !crate::db::uuid(library)
         || series.is_empty()
         || series.len() > 4096
         || year.len() > 16
@@ -45,7 +45,7 @@ pub(crate) async fn correct(c: &mut db::Conn, library: &str, change: Correction)
         ON CONFLICT(library_id,series,year,season,episode) DO UPDATE SET action=excluded.action)
       SELECT count(*)::text AS data FROM target")
     .bind::<Text,_>(library).bind::<Text,_>(series).bind::<Text,_>(year).bind::<Integer,_>(season)
-    .bind::<Integer,_>(episode).bind::<Text,_>(action).get_result::<Data>(c).await.map_err(db::offline)?;
+    .bind::<Integer,_>(episode).bind::<Text,_>(action).get_result::<TextRow>(c).await.map_err(db::offline)?;
     if n.data == "0" {
         return Err(db::invalid("未找到作品"));
     }
@@ -53,7 +53,7 @@ pub(crate) async fn correct(c: &mut db::Conn, library: &str, change: Correction)
 }
 
 pub(crate) async fn read(c: &mut db::Conn, library: &str) -> db::Result<Value> {
-    if !shelf::uuid(library) {
+    if !crate::db::uuid(library) {
         return Err(db::invalid("请选择媒体库"));
     }
     c.build_transaction()

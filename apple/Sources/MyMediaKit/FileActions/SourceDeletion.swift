@@ -1,4 +1,5 @@
 import Foundation
+import MyMediaAPI
 import Observation
 import SwiftUI
 
@@ -72,7 +73,7 @@ extension PlaybackClient {
   func fileAction<T: Decodable>(_ body: some Encodable, library: String, execute: Bool = false)
     async throws -> T
   {
-    _ = try StatusClient.client(address)
+    _ = try SystemRPC(address)
     guard UUID(uuidString: library) != nil, let base = URL(string: address) else {
       throw URLError(.badURL)
     }

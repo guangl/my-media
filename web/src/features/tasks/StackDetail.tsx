@@ -1,7 +1,8 @@
 import { memo } from "react";
 import { Link } from "@tanstack/react-router";
 import type { Task } from "../../gen/mymedia/v1/system_pb";
-import { labels, triggers } from "./taskLabels";
+import { labels } from "../common/taskLabels";
+import { triggers } from "./taskLabels";
 
 export const StackDetail = memo(function StackDetail({ task }: { task?: Task }) {
   return task ? (

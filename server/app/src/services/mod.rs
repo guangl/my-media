@@ -1,13 +1,23 @@
 use crate::db::{Result, invalid, offline};
 use crate::mymedia::v1::{ServiceConfig, ServicesRequest, ServicesResponse};
-use crate::{cache, db, metadata::tmdb_auth};
+use crate::{db, providers::tmdb_auth};
 use connectrpc::ConnectError;
 use diesel::sql_types::Text;
 use diesel::{QueryableByName, sql_query};
 use diesel_async::RunQueryDsl;
-use reqwest::{Client, StatusCode, Url};
-use std::time::{Duration, Instant};
-use tokio::sync::Mutex;
+use managed::managed_request;
+pub(crate) use managed::{managed_key, managed_services};
+pub(crate) use redis_store::{managed_redis, redis_connection};
+use redis_store::{redis_probe, redis_url};
+use reqwest::{Client, Url};
+use std::time::Duration;
+pub use torrents::downloads;
+pub(crate) use torrents::torrents;
+use torrents::{login, read_torrents};
+
+mod managed;
+mod redis_store;
+mod torrents;
 
 #[derive(QueryableByName)]
 struct Row {
@@ -78,171 +88,6 @@ fn connection_error(error: reqwest::Error, fallback: ConnectError) -> ConnectErr
     }
 }
 
-async fn login(client: &Client, r: &ServicesRequest) -> Result<()> {
-    let url = &r.endpoint;
-    let bad = || invalid("下载器登录失败");
-    if !r.username.is_empty() {
-        let response = client
-            .post(format!("{url}/api/v2/auth/login"))
-            .form(&[("username", &r.username), ("password", &r.secret)])
-            .send()
-            .await
-            .map_err(|error| connection_error(error, bad()))?;
-        if !response.status().is_success()
-            || response.content_length().is_none_or(|n| n > 64)
-            || response
-                .text()
-                .await
-                .map_err(|error| connection_error(error, bad()))?
-                .trim()
-                != "Ok."
-        {
-            return Err(bad());
-        }
-    }
-    Ok(())
-}
-
-// Only compare complete path components within the server's mount namespace.
-pub async fn downloads(pool: &db::Db) -> Result<Vec<std::path::PathBuf>> {
-    torrents(pool, "incomplete").await
-}
-pub(crate) async fn torrents(pool: &db::Db, filter: &str) -> Result<Vec<std::path::PathBuf>> {
-    let r = if let Some(mut request) = managed_request("qbittorrent") {
-        request.endpoint = validate(&request)?;
-        request
-    } else {
-        let Some(row) = sql_query("SELECT * FROM mymedia.services WHERE provider='qbittorrent'")
-            .load::<Row>(&mut db::connection(pool).await?)
-            .await
-            .map_err(offline)?
-            .pop()
-        else {
-            return Ok(vec![]);
-        };
-        ServicesRequest {
-            endpoint: row.endpoint,
-            username: row.username,
-            secret: row.secret,
-            ..Default::default()
-        }
-    };
-    // Cache only the authenticated cookie jar. A fresh torrent list protects
-    // every file operation, even when several are queued in the same scan.
-    static SESSION: Mutex<Option<(blake3::Hash, Client, Instant)>> = Mutex::const_new(None);
-    let mut key = blake3::Hasher::new();
-    for part in [&r.endpoint, &r.username, &r.secret] {
-        key.update(&(part.len() as u64).to_le_bytes());
-        key.update(part.as_bytes());
-    }
-    let key = key.finalize();
-    let mut session = SESSION.lock().await;
-    let reused = session
-        .as_ref()
-        .is_some_and(|(saved, _, at)| *saved == key && at.elapsed() < Duration::from_secs(900));
-    if !reused {
-        let client = Client::builder()
-            .redirect(reqwest::redirect::Policy::none())
-            .cookie_store(true)
-            .timeout(Duration::from_secs(5))
-            .build()
-            .map_err(offline)?;
-        login(&client, &r).await?;
-        *session = Some((key, client, Instant::now()));
-    }
-    let client = session.as_ref().unwrap().1.clone();
-    drop(session);
-    read_torrents(&client, &r, filter, reused).await
-}
-
-async fn read_torrents(
-    client: &Client,
-    r: &ServicesRequest,
-    filter: &str,
-    reused: bool,
-) -> Result<Vec<std::path::PathBuf>> {
-    let list = || async {
-        client
-            .get(format!("{}/api/v2/torrents/info", r.endpoint))
-            .query(&[("filter", filter)])
-            .send()
-            .await
-            .map_err(|e| connection_error(e, invalid("无法连接 qBittorrent，请检查地址和网络")))
-    };
-    let mut response = list().await?;
-    if reused
-        && !r.username.is_empty()
-        && matches!(
-            response.status(),
-            StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN
-        )
-    {
-        login(client, r).await?;
-        response = list().await?;
-    }
-    if !response.status().is_success() {
-        return Err(invalid(&format!(
-            "无法读取下载列表（HTTP {}），请检查地址和登录权限",
-            response.status().as_u16()
-        )));
-    }
-    let mut body = Vec::new();
-    while let Some(part) = response
-        .chunk()
-        .await
-        .map_err(|e| connection_error(e, invalid("读取下载列表失败")))?
-    {
-        if body.len() + part.len() > 16 * 1024 * 1024 {
-            return Err(invalid("下载列表过大"));
-        }
-        body.extend_from_slice(&part);
-    }
-
-    #[derive(serde::Deserialize)]
-    struct Torrent {
-        content_path: std::path::PathBuf,
-    }
-    let list: Vec<Torrent> = serde_json::from_slice(&body)
-        .map_err(|_| invalid("未收到有效的下载列表，请确认地址指向 qBittorrent Web API"))?;
-    Ok(list
-        .into_iter()
-        .map(|t| t.content_path)
-        .filter(|p| p.is_absolute())
-        .collect())
-}
-
-pub(crate) fn managed_redis() -> Option<String> {
-    std::env::var("MYMEDIA_REDIS_URL")
-        .ok()
-        .filter(|v| !v.is_empty())
-}
-
-fn redis_url(endpoint: &str, username: &str, secret: &str) -> Result<String> {
-    let bad = || invalid("Redis 地址无效");
-    let mut url = Url::parse(endpoint).map_err(|_| bad())?;
-    url.set_username(username).map_err(|_| bad())?;
-    if !secret.is_empty() {
-        url.set_password(Some(secret)).map_err(|_| bad())?;
-    }
-    Ok(url.into())
-}
-
-pub(crate) async fn redis_connection(pool: &db::Db, check: bool) -> Result<Option<String>> {
-    if let Some(url) = managed_redis() {
-        return Ok(
-            (check || std::env::var("MYMEDIA_CACHE_CANDIDATES").as_deref() == Ok("1"))
-                .then_some(url),
-        );
-    }
-    let row = sql_query("SELECT * FROM mymedia.services WHERE provider='redis'")
-        .load::<Row>(&mut db::connection(pool).await?)
-        .await
-        .map_err(offline)?
-        .pop();
-    row.map(|v| redis_url(&v.endpoint, &v.username, &v.secret))
-        .transpose()
-}
-
 async fn probe(r: &ServicesRequest) -> Result<String> {
     let bad = || invalid("服务连接失败，请检查地址、凭据或网络");
     let client = Client::builder()
@@ -266,7 +111,7 @@ async fn probe(r: &ServicesRequest) -> Result<String> {
         }
         "redis" => {
             let url = redis_url(url, &r.username, &r.secret)?;
-            return if cache::redis_probe(Some(url)).await == "读写正常" {
+            return if redis_probe(Some(url)).await == "读写正常" {
                 Ok("Redis 读写正常".into())
             } else {
                 Err(invalid("Redis 读写失败，请检查地址、凭据及读写权限"))
@@ -339,56 +184,12 @@ async fn probe(r: &ServicesRequest) -> Result<String> {
     Ok(format!("接口可达（HTTP {status}）"))
 }
 
-fn setting(name: &str) -> Option<String> {
-    std::env::var(name)
-        .ok()
-        .map(|v| v.trim().to_owned())
-        .filter(|v| !v.is_empty())
-}
-
-pub(crate) fn managed_key(provider: &str) -> Option<String> {
-    match provider {
-        "tmdb" => setting("MYMEDIA_TMDB_API_KEY"),
-        "bangumi" => setting("MYMEDIA_BANGUMI_TOKEN"),
-        _ => None,
-    }
-}
-
-fn managed_request(provider: &str) -> Option<ServicesRequest> {
-    let mut request = ServicesRequest {
-        provider: provider.into(),
-        ..Default::default()
-    };
-    if provider == "qbittorrent" {
-        request.endpoint = setting("MYMEDIA_QBITTORRENT_URL")?;
-        request.username = setting("MYMEDIA_QBITTORRENT_USERNAME").unwrap_or_default();
-        request.secret = std::env::var("MYMEDIA_QBITTORRENT_PASSWORD").unwrap_or_default();
-    } else {
-        request.secret = managed_key(provider)?;
-    }
-    Some(request)
-}
-
-pub(crate) fn managed_services() -> impl Iterator<Item = ServiceConfig> {
-    ["tmdb", "bangumi", "qbittorrent"]
-        .into_iter()
-        .filter_map(|provider| {
-            let request = managed_request(provider)?;
-            // An empty endpoint marks a read-only connection without exposing its credentials.
-            Some(ServiceConfig {
-                provider: request.provider,
-                has_secret: !request.secret.is_empty(),
-                ..Default::default()
-            })
-        })
-}
-
 pub async fn handle(pool: &db::Db, mut r: ServicesRequest) -> Result<ServicesResponse> {
     let mut result = String::new();
     if r.action == "redis" {
         result = format!(
             "Redis · {}",
-            cache::redis_probe(redis_connection(pool, true).await?).await
+            redis_probe(redis_connection(pool, true).await?).await
         );
     } else if r.action != "list" {
         if r.provider == "redis" && managed_redis().is_some() {

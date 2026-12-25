@@ -19,6 +19,7 @@ from harness import choose, collect_coverage, server, url, wait_for
 
 class Catalog(BaseHTTPRequestHandler):
     profile_requests = 0
+    artwork_requests = {}
 
     def do_POST(self):
         assert urlparse(self.path).path == "/bangumi/search/characters"
@@ -32,7 +33,12 @@ class Catalog(BaseHTTPRequestHandler):
 
     def do_GET(self):
         req = urlparse(self.path)
-        if req.path in ("/tmdb/photo/portrait.jpg", "/bangumi/pic/crt/p.jpg"):
+        if req.path.startswith("/images/"):
+            if req.path.split("/")[-1] not in ("p.jpg", "b.jpg", "portrait.jpg"):
+                self.send_error(404)
+                return
+            self.artwork_requests[req.path] = self.artwork_requests.get(req.path, 0) + 1
+        if req.path.startswith("/images/") or req.path in ("/tmdb/photo/portrait.jpg", "/bangumi/pic/crt/p.jpg"):
             self.send_response(200)
             self.send_header("Content-Type", "image/jpeg")
             self.end_headers()
@@ -193,6 +199,14 @@ with (
             and g["poster"].endswith("/p.jpg")
             and g["backdrop"].endswith("/b.jpg")
         ), g
+        # These images can already be warm from the background artwork worker.
+        for filename in ("p.jpg", "b.jpg"):
+            for _ in range(2):
+                with urlopen(api.base + "/images/tmdb/w500/" + filename, timeout=5) as image:
+                    assert image.headers["Content-Type"] == "image/jpeg"
+                    assert "immutable" in image.headers["Cache-Control"]
+                    assert image.read() == portrait
+            assert Catalog.artwork_requests["/images/w500/" + filename] == 1
         assert len(g["queue"]) == 2 and len(g["items"][0]["versions"]) == 2
         assert g["items"][-2]["future"] and not g["items"][-1]["date"]
         keys = [i["key"] for i in g["items"]]

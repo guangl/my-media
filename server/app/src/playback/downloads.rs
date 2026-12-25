@@ -1,12 +1,11 @@
-use super::{Http, INTERACTIVE_UNTIL, INTERACTIVE_WINDOW, Session};
-use crate::scanner::{captions, video_extension};
+use super::{Http, Session};
+use crate::media::sidecars::{MAX_BYTES, pair};
+use crate::resources::{INTERACTIVE_WINDOW, SMOOTH_FOR, interactive_until};
 use axum::{
     body::{Body, BodyDataStream, Bytes},
     http::{StatusCode, header},
     response::IntoResponse,
 };
-use std::collections::HashSet;
-use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::task::{Context, Poll, ready};
 use std::time::{Duration, Instant};
@@ -14,7 +13,6 @@ use tokio::{fs, io::AsyncReadExt};
 use tokio_stream::{Stream, StreamExt};
 use tokio_util::io::ReaderStream;
 
-pub(super) const SMOOTH_FOR: Duration = Duration::from_secs(3);
 const SLICE: usize = 16 * 1024;
 const BYTES_PER_SECOND: u32 = 1024 * 1024;
 
@@ -36,7 +34,7 @@ impl Stream for Chunks {
                 None => return Poll::Ready(None),
             };
         }
-        let until = *INTERACTIVE_UNTIL.lock().unwrap();
+        let until = interactive_until();
         let bytes = if Instant::now() < until + SMOOTH_FOR && self.pending.len() > SLICE {
             self.pending.split_to(SLICE)
         } else {
@@ -68,7 +66,7 @@ impl Turn {
     }
 
     pub(super) fn wait(&mut self) -> impl Future<Output = ()> + use<> {
-        let until = *INTERACTIVE_UNTIL.lock().unwrap();
+        let until = interactive_until();
         let delay = self.reserve(Instant::now(), until);
         async move {
             if !delay.is_zero() {
@@ -107,102 +105,6 @@ impl Turn {
             }
         }))
     }
-}
-
-const MAX_BYTES: u64 = 8 * 1024 * 1024;
-
-// Resolve sibling files on the server. Clients only receive session-local indices.
-pub(crate) async fn discover(video: &str, file_id: &str) -> Vec<PathBuf> {
-    available(video, file_id, false).await
-}
-
-fn is_index(path: &Path) -> bool {
-    path.extension()
-        .is_some_and(|v| v.eq_ignore_ascii_case("idx"))
-}
-
-async fn pair(path: &Path) -> Option<PathBuf> {
-    if !is_index(path) {
-        return None;
-    }
-    for ext in ["sub", "SUB"] {
-        let data = path.with_extension(ext);
-        if fs::symlink_metadata(&data)
-            .await
-            .is_ok_and(|m| m.is_file() && (1..=128 * 1024 * 1024).contains(&m.len()))
-        {
-            return Some(data);
-        }
-    }
-    None
-}
-
-pub(super) async fn available(video: &str, file_id: &str, bitmap: bool) -> Vec<PathBuf> {
-    let path = Path::new(video);
-    let mut result = Vec::new();
-    let (Some(parent), Some(stem)) = (path.parent(), path.file_stem().and_then(|v| v.to_str()))
-    else {
-        return result;
-    };
-    let mut longer = HashSet::new();
-    let managed =
-        captions::managed_root(false).and_then(|root| captions::managed_dir(&root, file_id, false));
-    let mut dirs = vec![parent.to_owned()];
-    dirs.extend(managed.iter().cloned());
-    while let Some(dir) = dirs.pop() {
-        let Ok(mut files) = fs::read_dir(&dir).await else {
-            continue;
-        };
-        while let Ok(Some(entry)) = files.next_entry().await {
-            let file = entry.path();
-            let Ok(kind) = entry.file_type().await else {
-                continue;
-            };
-            if dir == parent && kind.is_dir() && captions::folder(&file) {
-                dirs.push(file);
-                continue;
-            }
-            if !kind.is_file() {
-                continue;
-            }
-            let Some(name) = file.file_name().and_then(|s| s.to_str()) else {
-                continue;
-            };
-            if managed.as_ref() != Some(&dir)
-                && !name.strip_prefix(stem).is_some_and(|v| v.starts_with('.'))
-            {
-                continue;
-            }
-            if dir == parent
-                && let Some((other, ext)) = name.rsplit_once('.')
-                && other.len() > stem.len()
-                && video_extension(&ext.to_ascii_lowercase())
-            {
-                longer.insert(other.to_owned());
-            }
-            let pgs = bitmap
-                && file.extension().is_some_and(|v| {
-                    v.eq_ignore_ascii_case("sup") || v.eq_ignore_ascii_case("mks")
-                });
-            if !(captions::supported(&file) || pgs || (bitmap && pair(&file).await.is_some())) {
-                continue;
-            }
-            if entry.metadata().await.is_ok_and(|m| {
-                (1..=if pgs { 128 * 1024 * 1024 } else { MAX_BYTES }).contains(&m.len())
-            }) {
-                result.push(file);
-            }
-        }
-    }
-    // Match the longest sibling video stem, just as the scanner does.
-    result.retain(|file| {
-        file.parent() == managed.as_deref() || !captions::belongs_to_sibling(file, &longer)
-    });
-    result.sort_by(|a, b| {
-        (a.parent() != managed.as_deref(), a).cmp(&(b.parent() != managed.as_deref(), b))
-    });
-    result.truncate(32);
-    result
 }
 
 pub(super) async fn deliver(session: &Session, key: &str, head: bool) -> Http {

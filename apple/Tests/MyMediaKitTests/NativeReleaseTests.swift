@@ -352,8 +352,9 @@
       clip.id = "single"
       clip.title = "单独影片"
       let movie = WatchCandidate(
-        id: clip.id, season: "", episode: "", title: clip.title, air: nil, label: "", kind: "movie",
-        primaryWork: true, filename: "movie.mp4")
+        id: clip.id, season: "", episode: "", title: clip.title, air: nil, label: "",
+        primaryWork: true, filename: "movie.mp4",
+        plan: .init(relation: "movie", special: false, airRank: 0, storyRank: 0))
       for rows in [[], [movie]] {
         let order = WatchOrder(client: client, clip: clip) { _, id in
           #expect(id == "single")

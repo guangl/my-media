@@ -1,4 +1,5 @@
 import Foundation
+import MyMediaAPI
 import SwiftData
 import SwiftProtobuf
 import Testing
@@ -165,7 +166,7 @@ import Testing
         Issue.record("No disconnected deletion should succeed")
       }
       #expect(delete.plan == nil && !delete.message.isEmpty)
-      let rpc = try StatusClient.client(server)
+      let rpc = try SystemRPC(server)
       var scan = Mymedia_V1_ManageTaskRequest()
       scan.action = "scan"
       scan.id = first.libraryID
@@ -223,7 +224,7 @@ import Testing
           guard cursor == original else { throw URLError(.networkConnectionLost) }
           var request = Mymedia_V1_LibraryChangesRequest()
           request.cursor = cursor
-          let page = try await StatusClient.client(address).libraryChanges(request: request)
+          let page = try await SystemRPC(address).libraryChanges(request: request)
           #expect(page.more && !page.reset)
           return page
         }

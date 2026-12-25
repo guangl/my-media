@@ -41,6 +41,7 @@ jobs:
         with:
           path: ${{ runner.temp }}/verify-counts.json
           key: verify-counts-v1-${{ env.BASE }}
+      - run: python3 tests/test_module_boundaries.py
       - id: plan
         env:
           HIT: ${{ steps.baseline.outputs.cache-hit }}
@@ -319,7 +320,7 @@ jobs:
         run: |
           if ! command -v swiftlint >/dev/null; then brew install swiftlint; fi
           swiftlint lint --strict
-          xcrun swift-format lint --strict --recursive Sources/MyMedia Sources/MyMediaUI Sources/MyMediaKit/{Appearance,Downloads,FileActions,Library,MovieSets,Phone,Playback,Shelf,Status,Tasks,Versions,WatchOrder} Phone/Live Phone/PhoneIntents.swift Tests
+          xcrun swift-format lint --strict --recursive Sources/MyMedia Sources/MyMediaUI Sources/MyMediaTransport Sources/MyMediaAPI/SystemRPC.swift Sources/MyMediaKit/{Appearance,Downloads,FileActions,Library,MovieSets,Phone,Playback,Shelf,Status,Tasks,Versions,WatchOrder} Phone/Live Phone/PhoneIntents.swift Tests
       - name: Verify shared macOS icon
         run: bash deploy/compile-macos-icon.sh "$RUNNER_TEMP/mymedia-icon"
       - name: Build iPhone client

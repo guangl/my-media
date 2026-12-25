@@ -1,5 +1,5 @@
 import Foundation
-import MyMediaUI
+import MyMediaAPI
 import SwiftData
 import SwiftProtobuf
 
@@ -252,22 +252,6 @@ extension LibraryMirror {
     return try context.fetch(query).first?.bytes
   }
 
-  private static func fetchImage(_ url: URL) async throws -> Data {
-    let bytes = try await ArtworkBytes.shared.load(url, download: downloadImage)
-    guard bytes.count <= 8 << 20 else { throw URLError(.dataLengthExceedsMaximum) }
-    return bytes
-  }
-
-  private static func downloadImage(_ url: URL) async throws -> Data {
-    let (file, response) = try await URLSession.shared.download(
-      for: URLRequest(url: url, timeoutInterval: 8))
-    defer { try? FileManager.default.removeItem(at: file) }
-    guard (response as? HTTPURLResponse)?.statusCode == 200,
-      let size = try file.resourceValues(forKeys: [.fileSizeKey]).fileSize, size <= 8 << 20
-    else { throw URLError(.badServerResponse) }
-    return try Data(contentsOf: file)
-  }
-
   // One setting applies independently to every server, even while disconnected.
   func trimImages(limit: Int) throws {
     imageRevision += 1
@@ -280,7 +264,7 @@ extension LibraryMirror {
   // Cache artwork after committing metadata. Never advance a cursor for a network image request.
   func fillImages(
     _ server: String, limit: Int,
-    fetch: @Sendable (URL) async throws -> Data = LibraryMirror.fetchImage
+    fetch: @Sendable (URL) async throws -> Data = MirrorArtwork.fetch
   ) async throws {
     let ticket = generation[server, default: 0]
     let revision = imageRevision
@@ -325,7 +309,7 @@ extension LibraryMirror {
 
 extension LibraryMirror {
   func sync(_ server: String, limit: Int, rebuild: Bool = false) async throws {
-    let client = try StatusClient.client(server)
+    let client = try SystemRPC(server)
     try await sync(server, limit: limit, rebuild: rebuild) { cursor in
       var request = Mymedia_V1_LibraryChangesRequest()
       request.cursor = cursor

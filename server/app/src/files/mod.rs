@@ -1,9 +1,9 @@
 pub(crate) use self::disk::retire_caption;
 pub(crate) use self::disk::validate_template;
 use crate::{
+    db::TextRow,
     db::{self, Result, invalid, offline},
-    services, shelf,
-    viewing::Data,
+    services,
 };
 use diesel::{
     sql_query,
@@ -15,13 +15,14 @@ use serde_json::{Value, json};
 use std::{path::PathBuf, sync::Arc};
 
 pub(crate) mod auto;
-pub(crate) mod bandwidth;
+
 mod comparison;
 pub(crate) mod deep;
 mod disk;
 pub(crate) mod duplicates;
 mod extraction;
 pub(crate) mod periodic;
+mod quality;
 mod space;
 #[cfg(test)]
 mod tests;
@@ -101,14 +102,14 @@ fn stale() -> connectrpc::ConnectError {
     invalid("清单无效或已过期，请重新预览")
 }
 async fn prepare(pool: &db::Db, id: &str, r: &Intent) -> Result<Plan> {
-    if !shelf::uuid(id)
+    if !crate::db::uuid(id)
         || r.items.is_empty()
         || r.items.len() > 100
         || !matches!(
             r.scope.as_str(),
             "version" | "episode" | "work" | "private" | "intake"
         )
-        || r.items.iter().any(|i| !shelf::uuid(&i.id))
+        || r.items.iter().any(|i| !crate::db::uuid(&i.id))
     {
         return Err(stale());
     }
@@ -116,7 +117,7 @@ async fn prepare(pool: &db::Db, id: &str, r: &Intent) -> Result<Plan> {
         .bind::<Text, _>(id)
         .bind::<Text, _>(json!(r.items).to_string())
         .bind::<Text, _>(&r.scope)
-        .load::<Data>(&mut db::connection(pool).await?)
+        .load::<TextRow>(&mut db::connection(pool).await?)
         .await
         .map_err(offline)?;
     let mut items = rows
@@ -141,7 +142,7 @@ async fn prepare(pool: &db::Db, id: &str, r: &Intent) -> Result<Plan> {
         let [item] = items.as_mut_slice() else {
             return Err(stale());
         };
-        if !auto::auto_import()
+        if !crate::library::auto_import()
             || action != Action::Move
             || !item.root.ends_with(".private-video")
             || item.path.parent() != Some(&item.root)
@@ -219,7 +220,7 @@ async fn save(
     .bind::<Text, _>(intent.to_string())
     .bind::<Text, _>(json!(*plan).to_string())
     .bind::<Nullable<Text>, _>(undo)
-    .get_result::<Data>(&mut db::connection(pool).await?)
+    .get_result::<TextRow>(&mut db::connection(pool).await?)
     .await
     .map_err(|e| match e {
         diesel::result::Error::NotFound => stale(),
@@ -241,7 +242,7 @@ pub(crate) async fn undo(pool: &db::Db, id: &str, original: String) -> Result<Va
       AND l.roots=ARRAY(SELECT jsonb_array_elements_text(manifest->'roots')))
  AND status='done' AND undo_of IS NULL AND manifest->>'action'<>'delete' AND NOT EXISTS (
  SELECT FROM mymedia.file_plan WHERE undo_of=$2::uuid AND status IN ('done','running'))")
- .bind::<Text,_>(id).bind::<Text,_>(&original).get_result::<Data>(&mut db::connection(pool).await?).await.map_err(|_|stale())?;
+ .bind::<Text,_>(id).bind::<Text,_>(&original).get_result::<TextRow>(&mut db::connection(pool).await?).await.map_err(|_|stale())?;
     let mut plan: Plan = serde_json::from_str(&row.data).map_err(offline)?;
     // Older completed moves predate directory identity checks. Only a new
     // preview may establish their destination, never a pending confirmation.
@@ -268,12 +269,12 @@ pub(crate) async fn history(c: &mut db::Conn, id: &str) -> Result<Value> {
  SELECT FROM mymedia.file_plan u WHERE u.undo_of=p.id AND u.status IN ('done','running')) AS reversible,
  (SELECT json_agg(json_build_object('path',f->>'path','target',f->>'target')) FROM jsonb_array_elements(p.manifest->'files') f) files
  FROM mymedia.file_plan p WHERE p.library_id=$1::uuid AND status<>'preview' ORDER BY updated DESC LIMIT 50) t")
- .bind::<Text,_>(id).get_result::<Data>(c).await.map_err(offline)?;
+ .bind::<Text,_>(id).get_result::<TextRow>(c).await.map_err(offline)?;
     serde_json::from_str(&row.data).map_err(offline)
 }
 
 pub(crate) async fn execute(pool: &db::Db, id: String, r: Confirm) -> Result<Value> {
-    if !shelf::uuid(&id) || !shelf::uuid(&r.token) {
+    if !crate::db::uuid(&id) || !crate::db::uuid(&r.token) {
         return Err(stale());
     }
     let pool = pool.clone();
@@ -284,7 +285,7 @@ pub(crate) async fn execute(pool: &db::Db, id: String, r: Confirm) -> Result<Val
         guard
             .transaction::<_, diesel::result::Error, _>(async |conn| {
                 let locked = sql_query("SELECT pg_try_advisory_xact_lock(484917304)::text data")
-                    .get_result::<Data>(conn)
+                    .get_result::<TextRow>(conn)
                     .await?;
                 if locked.data != "true" {
                     return Err(diesel::result::Error::RollbackTransaction);
@@ -326,7 +327,7 @@ async fn claim_and_run(
   AND NOT EXISTS(SELECT FROM mymedia.file_plan u WHERE u.undo_of=p.undo_of AND u.status='done')
   RETURNING jsonb_build_array(p.manifest,p.intent,p.undo_of)::text AS data"))
  .bind::<Text,_>(&r.token).bind::<Text,_>(&id).bind::<Text,_>(r.confirm)
- .get_result::<Data>(conn).await
+ .get_result::<TextRow>(conn).await
    }).await.map_err(|_|stale())?;
     let outcome = run(pool, lease, &id, &r.token, &row.data).await;
     let (status, message) = match &outcome {
@@ -369,7 +370,7 @@ async fn run(
         )
         .bind::<Text, _>(id)
         .bind::<Text, _>(json!(plan.files).to_string())
-        .get_result::<Data>(&mut db::connection(pool).await?)
+        .get_result::<TextRow>(&mut db::connection(pool).await?)
         .await
         .map_err(offline)?;
         if occupied.data == "true" {
@@ -391,7 +392,7 @@ async fn run(
             WHERE p.id=$1::uuid AND p.status='running' AND NOT l.retired AND {ONLINE}"),
         )
         .bind::<Text, _>(token)
-        .get_result::<Data>(&mut *lease)
+        .get_result::<TextRow>(&mut *lease)
         .await
         .map_err(offline)?;
         let (p, item, list) = (plan.clone(), f.clone(), protected.clone());
@@ -422,7 +423,7 @@ async fn run(
                 .ok_or_else(stale)?;
             c.transaction::<_,diesel::result::Error,_>(async |conn|{
                let fp=sql_query("SELECT fingerprint data FROM mymedia.catalog WHERE library_id=$1::uuid AND path=$2 AND NOT removed FOR UPDATE")
-                .bind::<Text,_>(id).bind::<Text,_>(&old).get_result::<Data>(conn).await?.data;
+                .bind::<Text,_>(id).bind::<Text,_>(&old).get_result::<TextRow>(conn).await?.data;
                // Undoing a scanned copy/link leaves a removed row. Preserve
                // its ID and history but release its unique path transactionally.
                sql_query("WITH retired AS (

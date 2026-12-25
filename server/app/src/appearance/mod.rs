@@ -1,4 +1,4 @@
-use crate::{db::Conn, viewing::Data};
+use crate::{db::Conn, db::TextRow};
 use diesel::{
     OptionalExtension, sql_query,
     sql_types::{BigInt, Text},
@@ -37,14 +37,14 @@ pub(crate) async fn load(c: &mut Conn, change: Option<Update>) -> Result<Value, 
         )
         .bind::<Text, _>(settings)
         .bind::<BigInt, _>(change.revision)
-        .get_result::<Data>(c)
+        .get_result::<TextRow>(c)
         .await
         .optional()
         .map_err(|_| Failure::Database)?
         .ok_or(Failure::Conflict)?
     } else {
         sql_query("SELECT json_build_object('revision',revision,'settings',settings)::text AS data FROM mymedia.appearance WHERE singleton")
-        .get_result::<Data>(c).await.map_err(|_|Failure::Database)?
+        .get_result::<TextRow>(c).await.map_err(|_|Failure::Database)?
     };
     serde_json::from_str(&row.data).map_err(|_| Failure::Database)
 }

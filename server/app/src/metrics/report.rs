@@ -1,5 +1,5 @@
 use super::{events, summary};
-use crate::{System, db, library, mymedia::v1::ServicesRequest, services, viewing::Data};
+use crate::{db, db::Database, db::TextRow, library, mymedia::v1::ServicesRequest, services};
 use connectrpc::ErrorCode;
 use diesel::sql_query;
 use diesel_async::RunQueryDsl;
@@ -45,7 +45,7 @@ async fn directories(pool: &db::Db) -> db::Result<Vec<String>> {
     let rows = sql_query(
         "SELECT DISTINCT unnest(roots) data FROM mymedia.library WHERE NOT retired ORDER BY data",
     )
-    .load::<Data>(&mut db::connection(pool).await?)
+    .load::<TextRow>(&mut db::connection(pool).await?)
     .await
     .map_err(db::offline)?;
     let mut checks = Vec::new();
@@ -112,16 +112,16 @@ async fn providers(pool: &db::Db) -> db::Result<Vec<Value>> {
     Ok(checks)
 }
 
-pub(crate) async fn generate(system: &System) -> Option<Value> {
+pub(crate) async fn generate(database: &Database, budget: &mymedia_core::Budget) -> Option<Value> {
     let _guard = REPORT.try_acquire().ok()?;
     let start = Instant::now();
-    let (status, _) = system.probe().await;
+    let (status, _) = database.probe(budget).await;
     let mut report = json!({"generated":chrono::Utc::now().to_rfc3339(),"database":status,
         "databaseMs":start.elapsed().as_millis(),"version":env!("CARGO_PKG_VERSION")});
     if status != "connected" {
         return Some(report);
     }
-    let pool = system.pool.get()?;
+    let pool = database.configured()?;
     let (roots, services) = tokio::join!(directories(pool), providers(pool));
     report["directories"] = json!(roots.ok());
     report["services"] = json!(services.ok());

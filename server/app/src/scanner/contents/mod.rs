@@ -1,4 +1,4 @@
-use super::{files::File, probe::probe};
+use crate::media::{files::File, probe::probe};
 use regex::Regex;
 use serde_json::{Value, json};
 use std::{

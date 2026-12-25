@@ -1,9 +1,10 @@
+import { postJson, readJson } from "../../api/management";
 import { useRef, useState } from "react";
 import { Button, Drawer, Group, Checkbox, Badge, Select } from "@mantine/core";
 import { useQuery } from "@tanstack/react-query";
 
 import { FileActions } from "./FileActions";
-import { describeTrack, edition, recommendation, extraTrack } from "./duplicateQuality";
+import { describeTrack, keepLabel, extraTrack } from "./duplicateQuality";
 import type { Candidate } from "./duplicateQuality";
 import type { Library } from "../../gen/mymedia/v1/system_pb";
 
@@ -13,7 +14,12 @@ type Report = {
   failed: number;
   ignored: { series: string; year: string }[];
   total: number;
-  groups: { kind: string; label: string; files: (Candidate & { warnings?: string[] })[] }[];
+  groups: {
+    recommendation?: { id: string; reason: string };
+    kind: string;
+    label: string;
+    files: (Candidate & { warnings?: string[] })[];
+  }[];
 };
 
 export function Duplicates({ lib, done }: { lib: Library; done: () => void }) {
@@ -33,9 +39,7 @@ export function Duplicates({ lib, done }: { lib: Library; done: () => void }) {
     queryKey: ["duplicates", id, offset],
     enabled: opened,
     queryFn: async ({ signal }): Promise<Report> => {
-      const r = await fetch(base + "?offset=" + offset, { signal });
-      if (!r.ok) throw new Error();
-      return r.json();
+      return readJson(base + "?offset=" + offset, { signal });
     },
   });
   async function next(action: object = {}) {
@@ -46,11 +50,7 @@ export function Duplicates({ lib, done }: { lib: Library; done: () => void }) {
     try {
       let refreshed = Date.now();
       while (!stop.current) {
-        const r = await fetch(base, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(action),
-        });
+        const r = await postJson(base, action);
         if (!r.ok) throw new Error(await r.text());
         if ((await r.json()).done) {
           page(0);
@@ -192,7 +192,7 @@ export function Duplicates({ lib, done }: { lib: Library; done: () => void }) {
                 </Group>
               )}
               {data.groups.map((g) => {
-                const keep = g.kind === "exact" ? undefined : recommendation(g.files);
+                const keep = g.recommendation;
                 return (
                   <article key={g.kind + g.files[0].id + g.files[1].id}>
                     <strong>
@@ -219,8 +219,8 @@ export function Duplicates({ lib, done }: { lib: Library; done: () => void }) {
                             );
                           }}
                         />
-                        {keep?.id === f.id && <Badge color="teal">建议保留 · {keep.reason}</Badge>}
-                        {edition(f.path) && <Badge color="orange">{edition(f.path)}</Badge>}
+                        {keep?.id === f.id && <Badge color="teal">{keepLabel(keep.reason)}</Badge>}
+                        {f.edition && <Badge color="orange">{f.edition}</Badge>}
                         {f.series && (
                           <Button
                             size="compact-xs"

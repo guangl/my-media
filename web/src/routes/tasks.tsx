@@ -2,7 +2,7 @@ import { Completion } from "../features/tasks/Completion";
 import { Button, Group } from "@mantine/core";
 import { createFileRoute } from "@tanstack/react-router";
 import { Tasks } from "../features/tasks/Tasks";
-import { labels } from "../features/tasks/taskLabels";
+import { labels } from "../features/common/taskLabels";
 
 export const Route = createFileRoute("/tasks")({
   validateSearch: (v: Record<string, unknown>) => ({

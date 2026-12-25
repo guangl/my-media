@@ -1,5 +1,5 @@
 use crate::db::{Conn, Result, offline};
-use crate::{System, db, metrics, playback, scanner};
+use crate::{db, db::Database, resources, scanner, telemetry};
 use connectrpc::{ConnectError, ErrorCode};
 use diesel::OptionalExtension;
 use diesel::sql_types::{Array, Double, Integer, Text};
@@ -61,7 +61,7 @@ async fn claim(mut c: Conn) -> Result<Option<Job>> {
             CASE WHEN s.trigger_kind IN ('event','cron','reconcile','recovery') THEN l.unavailable ELSE '{}' END AS unavailable,
             s.completed_roots,s.checkpoint_files,
             GREATEST(0,extract(epoch FROM (now()-next.updated))*1000)::bigint AS wait_ms")
-        .bind::<diesel::sql_types::Bool,_>(playback::active()).get_result(conn).await.optional()
+        .bind::<diesel::sql_types::Bool,_>(resources::playback_active()).get_result(conn).await.optional()
     }).await.map_err(offline)
 }
 
@@ -175,9 +175,9 @@ fn scan_failure(error: &ConnectError) -> &str {
 }
 
 async fn run(pool: &db::Db, job: Job, policy: &RetryPolicy) -> Result<()> {
-    let _active = metrics::Counter::enter(&metrics::ACTIVE);
-    metrics::CLAIMS.fetch_add(1, Relaxed);
-    metrics::QUEUE_MS.fetch_add(job.wait_ms as u64, Relaxed);
+    let _active = telemetry::Counter::enter(&telemetry::ACTIVE);
+    telemetry::CLAIMS.fetch_add(1, Relaxed);
+    telemetry::QUEUE_MS.fetch_add(job.wait_ms as u64, Relaxed);
     let mut job = job;
     let start = std::time::Instant::now();
     let mut base = job.checkpoint_files;
@@ -283,15 +283,41 @@ async fn run(pool: &db::Db, job: Job, policy: &RetryPolicy) -> Result<()> {
     Ok(())
 }
 
-impl System {
-    pub async fn worker(self: Arc<Self>, policy: RetryPolicy) {
+const MAX_SCANS: usize = 4;
+
+pub(crate) struct ScanQueue {
+    wake: Arc<tokio::sync::Notify>,
+    slots: Arc<tokio::sync::Semaphore>,
+}
+
+impl Default for ScanQueue {
+    fn default() -> Self {
+        Self {
+            wake: Default::default(),
+            slots: Arc::new(tokio::sync::Semaphore::new(MAX_SCANS)),
+        }
+    }
+}
+
+impl ScanQueue {
+    pub(crate) fn notifier(&self) -> Arc<tokio::sync::Notify> {
+        self.wake.clone()
+    }
+    pub(crate) fn notify(&self) {
+        self.wake.notify_one()
+    }
+    pub(crate) fn available(&self, limit: usize) -> usize {
+        limit.saturating_sub(MAX_SCANS - self.slots.available_permits())
+    }
+
+    pub async fn worker(self: Arc<Self>, database: Arc<Database>, policy: RetryPolicy) {
         self.wake.notify_one();
         loop {
             tokio::select! {
              _=tokio::time::sleep(Duration::from_secs(10))=>{},
              _=self.wake.notified()=>{}
             }
-            let Ok(pool) = self.ready().await else {
+            let Ok(pool) = database.ready().await else {
                 continue;
             };
 
@@ -306,18 +332,18 @@ impl System {
             {
                 tracing::warn!("outbox publication failed");
             }
-            while let Ok(permit) = self.scans.clone().try_acquire_owned() {
+            while let Ok(permit) = self.slots.clone().try_acquire_owned() {
                 let Ok(Some(job)) = claim_match(pool).await else {
                     break;
                 };
-                let system = self.clone();
+                let wake = self.notifier();
                 let pool = pool.clone();
                 tokio::spawn(async move {
                     if run(&pool, job, &policy).await.is_err() {
                         tracing::warn!("scan interrupted, lease recovery pending");
                     }
                     drop(permit);
-                    system.wake.notify_one();
+                    wake.notify_one();
                 });
             }
         }

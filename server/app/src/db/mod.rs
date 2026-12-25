@@ -1,6 +1,7 @@
 use crate::mymedia::v1::ConfigureRequest;
-use crate::{System, metrics};
+use crate::telemetry;
 use connectrpc::ConnectError;
+pub(crate) use database::Database;
 use diesel::sql_types::{Integer, Text};
 use diesel::{QueryableByName, sql_query};
 use diesel_async::{AsyncConnection, SimpleAsyncConnection};
@@ -10,9 +11,22 @@ use diesel_async::{
 };
 use std::env;
 use std::path::PathBuf;
+use std::sync::OnceLock;
 use std::sync::atomic::Ordering::Relaxed;
 use std::time::Duration;
 use tokio::io::AsyncWriteExt;
+
+mod database;
+pub(crate) mod limits;
+#[cfg(test)]
+mod tests;
+
+/// A single text column named data. Each query owns decoding its payload.
+#[derive(QueryableByName)]
+pub(crate) struct TextRow {
+    #[diesel(sql_type=Text)]
+    pub(crate) data: String,
+}
 
 const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/0001_initial.sql"),
@@ -71,13 +85,13 @@ pub fn pool(url: String) -> Db {
 pub async fn connection(pool: &Db) -> Result<Conn> {
     let start = std::time::Instant::now();
     let result = pool.get_owned().await;
-    metrics::CHECKOUTS.fetch_add(1, Relaxed);
-    metrics::WAIT.fetch_add(start.elapsed().as_micros() as u64, Relaxed);
+    telemetry::CHECKOUTS.fetch_add(1, Relaxed);
+    telemetry::WAIT.fetch_add(start.elapsed().as_micros() as u64, Relaxed);
     let mut conn = result.map_err(|error| {
-        metrics::events::connection_failure();
+        telemetry::connection_failure();
         offline(error)
     })?;
-    conn.set_instrumentation(metrics::instrument());
+    conn.set_instrumentation(telemetry::instrument());
     Ok(conn)
 }
 
@@ -265,58 +279,48 @@ async fn save(s: &str) -> Result<()> {
     result.map_err(error)
 }
 
-impl System {
-    pub async fn setup(&self, r: ConfigureRequest) -> Result<()> {
-        let _permit = self
-            .budget
-            .try_acquire(false)
-            .ok_or_else(|| ConnectError::resource_exhausted("服务繁忙，请稍后重试"))?;
-        if !r.apply {
-            // Read-only probes may overlap when the user corrects a pending endpoint.
-            if let Some(pool) = self.pool.get() {
-                let mut c = connection(pool).await?;
-                inspect(&mut c).await?;
-            } else {
-                let endpoint = url(&r)?;
-                let mut c = tokio::time::timeout(
-                    Duration::from_secs(3),
-                    AsyncPgConnection::establish(&endpoint),
-                )
-                .await
-                .map_err(offline)?
-                .map_err(offline)?;
-                inspect(&mut c).await?;
-            }
-            return Ok(());
+async fn configure(configured: &OnceLock<Db>, r: ConfigureRequest) -> Result<()> {
+    if !r.apply {
+        // Read-only probes may overlap when the user corrects a pending endpoint.
+        if let Some(pool) = configured.get() {
+            let mut c = connection(pool).await?;
+            inspect(&mut c).await?;
+        } else {
+            let endpoint = url(&r)?;
+            let mut c = tokio::time::timeout(
+                Duration::from_secs(3),
+                AsyncPgConnection::establish(&endpoint),
+            )
+            .await
+            .map_err(offline)?
+            .map_err(offline)?;
+            inspect(&mut c).await?;
         }
-        let _guard = self
-            .setup_lock
-            .try_lock()
-            .map_err(|_| ConnectError::resource_exhausted("正在配置，请稍后再试"))?;
-        let mut persist = None;
-        let pool = match self.pool.get() {
-            Some(db) => db.clone(),
-            None => {
-                let s = url(&r)?;
-                persist = Some(s.clone());
-                pool(s)
-            }
-        };
-        let mut c = connection(&pool).await?;
-        inspect(&mut c).await?;
-        if r.server_name.trim().is_empty()
-            || r.server_name.len() > 160
-            || !(1..=65536).contains(&r.cache_gib)
-        {
-            return Err(invalid("请检查服务器名称及缓存容量"));
-        }
-        initialize(&mut c, Some(&r)).await?;
-        if let Some(s) = persist {
-            save(&s).await?;
-            self.pool.set(pool).map_err(|_| invalid("数据库已配置"))?;
-        }
-        Ok(())
+        return Ok(());
     }
+    let mut persist = None;
+    let pool = match configured.get() {
+        Some(db) => db.clone(),
+        None => {
+            let s = url(&r)?;
+            persist = Some(s.clone());
+            pool(s)
+        }
+    };
+    let mut c = connection(&pool).await?;
+    inspect(&mut c).await?;
+    if r.server_name.trim().is_empty()
+        || r.server_name.len() > 160
+        || !(1..=65536).contains(&r.cache_gib)
+    {
+        return Err(invalid("请检查服务器名称及缓存容量"));
+    }
+    initialize(&mut c, Some(&r)).await?;
+    if let Some(s) = persist {
+        save(&s).await?;
+        configured.set(pool).map_err(|_| invalid("数据库已配置"))?;
+    }
+    Ok(())
 }
 
 pub(crate) async fn connection_info(conn: &mut Conn) -> Result<serde_json::Value> {
@@ -341,8 +345,14 @@ pub(crate) async fn connection_info(conn: &mut Conn) -> Result<serde_json::Value
         "host":uri.as_ref().and_then(|u|u.host_str()).unwrap_or(&row.host),
         "port":uri.as_ref().and_then(|u|u.port()).map_or(row.port,i32::from),
         "user":row.username, "database":row.database,
-        "source":if managed.is_some() {"MYMEDIA_DATABASE_URL".to_owned()}else{data().join("config/database.conf").display().to_string()},
-        "redisManaged":crate::services::managed_redis().is_some(),
-        "redisEnabled":env::var("MYMEDIA_CACHE_CANDIDATES").as_deref()==Ok("1")
+        "source":if managed.is_some() {"MYMEDIA_DATABASE_URL".to_owned()}else{data().join("config/database.conf").display().to_string()}
     }))
+}
+
+pub(crate) fn uuid(value: &str) -> bool {
+    value.len() == 36
+        && value.bytes().enumerate().all(|(i, b)| match i {
+            8 | 13 | 18 | 23 => b == b'-',
+            _ => b.is_ascii_hexdigit(),
+        })
 }

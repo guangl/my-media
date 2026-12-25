@@ -1,6 +1,8 @@
 use super::{Source, fail, fetch, first, tmdb_image};
+use crate::db::TextRow;
 use crate::db::{self, Result, offline};
-use crate::metadata::{Data, string, valid_id};
+use crate::metadata::string;
+use crate::providers::valid_id;
 use chrono::NaiveDate;
 use diesel::{sql_query, sql_types::Text};
 use diesel_async::RunQueryDsl;
@@ -23,7 +25,7 @@ impl Source {
         let key = crate::metadata::reuse::digest(&[id.as_bytes(), self.lang.as_bytes()]);
         let _guard = LOCKS[key.as_bytes()[0] as usize].lock().await;
         let cached=sql_query("SELECT EXISTS(SELECT 1 FROM mymedia.collection_source WHERE external_id=$1 AND language=$2 AND updated>now()-interval '12 hours')::text data")
-     .bind::<Text,_>(&id).bind::<Text,_>(&self.lang).get_result::<Data>(&mut db::connection(pool).await?).await.map_err(offline)?;
+     .bind::<Text,_>(&id).bind::<Text,_>(&self.lang).get_result::<TextRow>(&mut db::connection(pool).await?).await.map_err(offline)?;
         if cached.data == "true" {
             return Ok(());
         }

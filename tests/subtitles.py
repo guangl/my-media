@@ -58,10 +58,12 @@ output.with_suffix(".srt").write_text(
 """
 
 ocr_fixture = r"""
+import json
 import os
 import struct
 import sys
 from pathlib import Path
+from urllib.request import urlopen
 
 assert sys.argv[2:] == ["stdout", "-l", "chi_sim+chi_tra", "--psm", "6"]
 assert os.environ["OMP_THREAD_LIMIT"] == "1"
@@ -76,6 +78,12 @@ calls = Path(__file__).with_name("frames")
 with calls.open("a") as log:
     log.write(str(image) + "\n")
 index = len(calls.read_text().splitlines())
+if index == 1:
+    with urlopen(calls.with_name("dashboard").read_text(), timeout=5) as response:
+        rows = json.load(response)["recent"]
+    current, = [row for row in rows if row.get("phase") == "frame_review"]
+    assert current["progress"] == 1 and current["total"] == 6, current
+    assert "review_duration" not in current
 # The initial 128x80 fixture must include three wider, raised-caption samples.
 if 4 <= index <= 6:
     assert height * 7 > width, (index, width, height)
@@ -296,6 +304,8 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp, T
             assert queue("Failure")["queued"] == 1
         assert settle()["Failure"]["status"] == "done"
         assert items()["Failure"]["chineseSubtitles"] == "track"
+        if not image:
+            (tools / "dashboard").write_text(api.base + "/manage/background?kind=subtitle")
         assert manage(dict(all=True, items=[], review=True))["queued"] == 1
         count += 1
         review = settle()["Unknown"]

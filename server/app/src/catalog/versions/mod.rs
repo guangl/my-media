@@ -1,7 +1,7 @@
 use crate::{
+    db::TextRow,
+    db::uuid,
     db::{self, Result, invalid, offline},
-    shelf::uuid,
-    viewing::Data,
 };
 use diesel::{result::Error, sql_query, sql_types::Text};
 use diesel_async::{AsyncConnection, RunQueryDsl};
@@ -47,7 +47,7 @@ pub(crate) async fn read(c: &mut db::Conn, lib: &str, q: Options) -> Result<Valu
         .bind::<Text, _>(lib)
         .bind::<Text, _>(&q.item)
         .bind::<Text, _>(&q.device)
-        .load::<Data>(c)
+        .load::<TextRow>(c)
         .await
         .map_err(offline)?;
     if rows.is_empty() {
@@ -122,18 +122,18 @@ pub(crate) async fn change(c: &mut db::Conn, lib: &str, r: Change) -> Result<Val
     }
     c.transaction::<_,Error,_>(async |conn|{
  sql_query("SELECT id::text data FROM mymedia.library WHERE id=$1::uuid AND NOT retired AND kind IN ('movie','series','anime','documentary') FOR UPDATE")
- .bind::<Text,_>(lib).get_result::<Data>(conn).await?;
+ .bind::<Text,_>(lib).get_result::<TextRow>(conn).await?;
  if matches!(action,"prefer"|"clear"){
  let item=&r.items[0];
  let key=sql_query("SELECT mymedia.cut_key(library_id,path,manual_cut) data FROM mymedia.catalog WHERE library_id=$1::uuid AND id=$2::uuid AND NOT removed AND revision=$3::text::bigint FOR UPDATE")
- .bind::<Text,_>(lib).bind::<Text,_>(&item.id).bind::<Text,_>(&item.revision).get_result::<Data>(conn).await?;
+ .bind::<Text,_>(lib).bind::<Text,_>(&item.id).bind::<Text,_>(&item.revision).get_result::<TextRow>(conn).await?;
  sql_query("DELETE FROM mymedia.preferred_version p USING mymedia.catalog c WHERE c.id=p.item_id AND p.device=$1 AND mymedia.cut_key(c.library_id,c.path,c.manual_cut)=$2")
  .bind::<Text,_>(&r.device).bind::<Text,_>(key.data).execute(conn).await?;
  if action=="prefer"{
  sql_query("INSERT INTO mymedia.preferred_version(item_id,device) VALUES($1::uuid,$2)").bind::<Text,_>(&item.id).bind::<Text,_>(&r.device).execute(conn).await?;
  }
  }else{
- let moved=sql_query(include_str!("change.sql")).bind::<Text,_>(lib).bind::<Text,_>(json!(r.items).to_string()).bind::<Text,_>(action).get_result::<Data>(conn).await?;
+ let moved=sql_query(include_str!("change.sql")).bind::<Text,_>(lib).bind::<Text,_>(json!(r.items).to_string()).bind::<Text,_>(action).get_result::<TextRow>(conn).await?;
  sql_query(include_str!("remaining.sql")).bind::<Text,_>(moved.data).execute(conn).await?;
  }
  Ok(())

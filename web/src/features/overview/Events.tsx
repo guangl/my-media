@@ -1,3 +1,4 @@
+import { postJson, readJson } from "../../api/management";
 import { ScrollText } from "lucide-react";
 import { useMemo, useRef, useState } from "react";
 import { Button, Group, Select, TextInput } from "@mantine/core";
@@ -140,9 +141,7 @@ export function eventQuery(url: string, before: number) {
     refetchOnReconnect: false,
     refetchInterval: !before ? 3000 : false,
     queryFn: async ({ signal }): Promise<Result> => {
-      const r = await fetch(url, { signal });
-      if (!r.ok) throw new Error();
-      return r.json();
+      return readJson(url, { signal });
     },
   });
 }
@@ -170,10 +169,9 @@ function EventPage({
   );
   async function update(f: FormData) {
     try {
-      const r = await fetch("/manage/events", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ days: Number(f.get("days")), mib: Number(f.get("mib")) }),
+      const r = await postJson("/manage/events", {
+        days: Number(f.get("days")),
+        mib: Number(f.get("mib")),
       });
       if (!r.ok) throw new Error();
       await events.refetch();

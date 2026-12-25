@@ -1,4 +1,5 @@
 #if os(macOS)
+  import MyMediaAPI
   import Foundation
   import SwiftUI
   import Testing

@@ -30,16 +30,21 @@ import Testing
 }
 
 @Test func separatesTimelineFromAirDatesAndSpecials() throws {
-  func candidate(_ title: String, _ season: String, _ date: String?) -> WatchCandidate {
+  func candidate(
+    _ title: String, _ season: String, _ date: String?, _ code: String,
+    _ ranks: (air: Int, story: Int)
+  ) -> WatchCandidate {
     WatchCandidate(
       id: title, season: season, episode: "1", title: title, air: date, label: "",
-      kind: "anime", primaryWork: true, filename: title)
+      primaryWork: true, filename: title,
+      plan: .init(
+        relation: code, special: code == "ova", airRank: ranks.air, storyRank: ranks.story))
   }
-  let regular = candidate("星河", "1", "2023-01-01")
-  let prequel = candidate("星河 前传", "1", "2024-01-01")
-  let extra = candidate("星河 OVA", "0", nil)
-  let recap = candidate("星河 总集篇", "2", "2022-01-01")
-  let sequel = candidate("星河 续作", "1", "2026-01-01")
+  let regular = candidate("星河", "1", "2023-01-01", "main", (1, 1))
+  let prequel = candidate("星河 前传", "1", "2024-01-01", "prequel", (2, 0))
+  let extra = candidate("星河 OVA", "0", nil, "ova", (4, 2))
+  let recap = candidate("星河 总集篇", "2", "2022-01-01", "recap", (0, 3))
+  let sequel = candidate("星河 续作", "1", "2026-01-01", "sequel", (3, 4))
   let entries = [regular, prequel, extra, recap, sequel]
   let aired = entries.sorted { WatchCandidate.precedes($0, $1, byAir: true) }
   let story = entries.sorted { WatchCandidate.precedes($0, $1, byAir: false) }
@@ -73,7 +78,7 @@ import Testing
     let id = try #require(env["MYMEDIA_WATCH_ID"])
     let client = PlaybackClient(address: base)
     let clip = try #require(try await client.clips([id]).first)
-    let candidates = try await WatchCandidate.fetch(client, item: id)
+    let candidates = try await WatchOrderClient.fetch(client.address, item: id)
     #expect(Set(candidates.map(\.relation)) == Set(["正篇", "OVA", "剧场版"]))
     let report = try await WorkSummary.read(client, library: clip.libraryID, ids: [id])
     #expect(report[id]?.missing == 1 && report[id]?.versions == 2)
@@ -99,13 +104,14 @@ import Testing
 #endif
 
 @Test func additionalWatchOrderRelationsAndResources() throws {
-  for (name, relation) in [
-    ("星空 OAD", "OAD"), ("星空 剧场版", "剧场版"), ("星空 外传", "外传"),
-    ("星空 特别篇", "特别篇"), ("星空", "关联作品"),
+  for (code, relation) in [
+    ("oad", "OAD"), ("movie", "剧场版"), ("side_story", "外传"),
+    ("special", "特别篇"), ("related", "关联作品"),
   ] {
     let item = WatchCandidate(
-      id: name, season: "1", episode: "1", title: name, air: nil, label: "",
-      kind: "anime", primaryWork: false, filename: name)
+      id: code, season: "1", episode: "1", title: "作品", air: nil, label: "",
+      primaryWork: false, filename: code,
+      plan: .init(relation: code, special: false, airRank: 0, storyRank: 0))
     #expect(item.relation == relation)
   }
   let file = Versions.File(
@@ -146,7 +152,10 @@ import Testing
   let candidates = names.enumerated().map { index, name in
     WatchCandidate(
       id: String(index), season: "1", episode: String(index + 1), title: name,
-      air: "2026-01-0\(index + 1)", label: "", kind: "anime", primaryWork: true, filename: name)
+      air: "2026-01-0\(index + 1)", label: "", primaryWork: true, filename: name,
+      plan: .init(
+        relation: ["main", "special", "recap", "prequel", "movie"][index], special: index == 1,
+        airRank: index, storyRank: [1, 2, 3, 0, 4][index]))
   }
   #expect(candidates[0].rowTitle == "S1 E1")
   var selection = WatchSelection(rows: candidates)
@@ -226,4 +235,41 @@ import Testing
   #expect(NetworkSample.budget(seconds: 0) == nil)
   #expect(NetworkSample.budget(seconds: .nan) == nil)
   #expect(await NetworkSample.shared.limit("file:///offline") == nil)
+}
+
+@Test func filteredBatchSelectionPreservesOmittedSpecialsAcrossSorting() {
+  func episode(_ id: String, _ season: String) -> WatchCandidate {
+    WatchCandidate(
+      id: id, season: season, episode: "1", title: id, air: nil, label: "",
+      primaryWork: true, filename: id,
+      plan: .init(
+        relation: season == "0" ? "ova" : "main", special: season == "0", airRank: 0,
+        storyRank: season == "0" ? 1 : 0))
+  }
+  let special = episode("OVA", "0")
+  let main = episode("正篇", "1")
+  var selection = WatchSelection(rows: [special, main])
+  selection.toggle(special.id)
+  selection.skipSpecials = true
+  selection.toggleAll()
+  #expect(!selection.includes(main))
+  selection.sortRows(by: .story)
+  selection.toggleAll()
+  selection.skipSpecials = false
+  #expect(selection.includes(main))
+  #expect(!selection.includes(special))
+}
+
+@Test func legacyWatchCandidatesRemainManuallyEditable() throws {
+  let data = Data(
+    #"""
+    [{"id":"b","title":"OVA","season":"1","episode":"1","label":"","primaryWork":true,"filename":"b"},
+     {"id":"a","title":"前传","season":"1","episode":"2","label":"","primaryWork":true,"filename":"a"}]
+    """#
+    .utf8)
+  var selection = WatchSelection(rows: try JSONDecoder().decode([WatchCandidate].self, from: data))
+  selection.sortRows(by: .story)
+  #expect(selection.ordering == nil && selection.playlist.items == ["b", "a"])
+  selection.shift("a", by: -1)
+  #expect(selection.playlist.items == ["a", "b"])
 }

@@ -1,3 +1,4 @@
+import { postJson, readJson } from "../../api/management";
 import { Button, Card, Drawer, Group, Select, Stack, Text } from "@mantine/core";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
@@ -61,12 +62,10 @@ export function Versions({
     queryKey: ["versions", library, item, device, maxHeight, maxMbps, codecs],
     enabled: opened && selection.length === 1,
     queryFn: async ({ signal }) => {
-      const res = await fetch(
+      return readJson<Report>(
         endpoint + "?" + new URLSearchParams({ item, device, maxHeight, maxMbps, codecs }),
         { signal },
       );
-      if (!res.ok) throw new Error();
-      return (await res.json()) as Report;
     },
   });
   async function change(action: string, rows: Ref[]) {
@@ -83,14 +82,10 @@ export function Versions({
     pending(true);
     notify("");
     try {
-      const res = await fetch(endpoint, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          action,
-          device,
-          items: rows.map(({ id, revision }) => ({ id, revision })),
-        }),
+      const res = await postJson(endpoint, {
+        action,
+        device,
+        items: rows.map(({ id, revision }) => ({ id, revision })),
       });
       if (!res.ok) throw new Error();
       if (membership) {

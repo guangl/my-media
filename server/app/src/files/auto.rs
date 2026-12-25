@@ -1,5 +1,6 @@
 use super::{Confirm, Intent, execute, prepare, save};
-use crate::{System, db, viewing::Data};
+use crate::library::auto_import;
+use crate::{db, db::Database, db::TextRow};
 use diesel::{
     OptionalExtension, sql_query,
     sql_types::{BigInt, Bool, Text},
@@ -10,10 +11,6 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
-
-pub(crate) fn auto_import() -> bool {
-    std::env::var("MYMEDIA_AUTO_IMPORT").as_deref() == Ok("1")
-}
 
 async fn stage(pool: &db::Db, id: &str, intent: Intent) -> db::Result<Value> {
     let plan = prepare(pool, id, &intent).await?;
@@ -39,7 +36,7 @@ async fn tick(pool: &db::Db) -> db::Result<()> {
  ON CONFLICT(item_id,fingerprint) DO UPDATE SET updated=now() RETURNING *)
  SELECT json_build_array(c.library_id,c.id,c.fingerprint,c.since,json_build_object('action',action,'scope',CASE WHEN action='move' THEN 'private' ELSE 'version' END,'root',dest,
  'items',json_build_array(json_build_object('id',id,'revision',revision))))::text data FROM candidate c JOIN reserved a ON c.id=a.item_id")
- .bind::<Bool,_>(auto_import()).get_result::<Data>(&mut db::connection(pool).await?).await.optional().map_err(db::offline)?;
+ .bind::<Bool,_>(auto_import()).get_result::<TextRow>(&mut db::connection(pool).await?).await.optional().map_err(db::offline)?;
     let Some(row) = row else { return Ok(()) };
     let (lib, id, fp, since, intent): (String, String, String, String, Intent) =
         serde_json::from_str(&row.data).map_err(db::offline)?;
@@ -92,7 +89,7 @@ async fn intake(pool: &db::Db) -> db::Result<bool> {
       ORDER BY c.refresh_at,c.id LIMIT 1",
     )
     .bind::<Bool, _>(organize_new())
-    .get_result::<Data>(&mut db::connection(pool).await?)
+    .get_result::<TextRow>(&mut db::connection(pool).await?)
     .await
     .optional()
     .map_err(db::offline)?;
@@ -133,11 +130,11 @@ async fn intake(pool: &db::Db) -> db::Result<bool> {
     Ok(true)
 }
 
-pub(crate) async fn monitor(system: Arc<System>) {
+pub(crate) async fn monitor(database: Arc<Database>) {
     let mut next = Instant::now() + Duration::from_secs(30);
     loop {
         tokio::time::sleep(Duration::from_secs(1)).await;
-        let Ok(pool) = system.ready().await else {
+        let Ok(pool) = database.ready().await else {
             continue;
         };
         for _ in 0..32 {

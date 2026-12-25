@@ -1,4 +1,4 @@
-use crate::{System, metadata::harvest};
+use crate::{db::Database, metadata::harvest};
 use axum::{
     Json, Router,
     extract::State,
@@ -9,14 +9,14 @@ use axum::{
 use serde_json::Value;
 use std::sync::Arc;
 
-pub(super) fn routes(system: Arc<System>) -> Router {
+pub(super) fn routes(database: Arc<Database>) -> Router {
     Router::new()
         .route("/manage/harvest", post(command))
         .layer(axum::extract::DefaultBodyLimit::max(12 * 1024 * 1024))
-        .with_state(system)
+        .with_state(database)
 }
-async fn command(State(system): State<Arc<System>>, Json(v): Json<Value>) -> Response {
-    let Ok(pool) = system.ready().await else {
+async fn command(State(database): State<Arc<Database>>, Json(v): Json<Value>) -> Response {
+    let Ok(pool) = database.ready().await else {
         return StatusCode::SERVICE_UNAVAILABLE.into_response();
     };
     let result = if v["action"] == "export" {

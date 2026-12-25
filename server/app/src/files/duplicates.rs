@@ -1,8 +1,9 @@
-use super::comparison;
+use super::{comparison, quality};
+use crate::{db::Database, telemetry};
 use crate::{
+    db::TextRow,
     db::{self, Result, invalid, offline},
-    library, metrics, playback, scanner,
-    viewing::Data,
+    library, media, resources,
 };
 use diesel::{
     sql_query,
@@ -33,12 +34,13 @@ pub(crate) async fn report(c: &mut db::Conn, id: &str, page: Page) -> Result<Val
     let row = sql_query(include_str!("duplicates.sql"))
         .bind::<Text, _>(id)
         .bind::<BigInt, _>(i64::from(page.offset))
-        .get_result::<Data>(c)
+        .get_result::<TextRow>(c)
         .await
         .map_err(offline)?;
     let mut report: Value = serde_json::from_str(&row.data).map_err(offline)?;
     if let Some(groups) = report["groups"].as_array_mut() {
         for group in groups {
+            quality::assess(group);
             if let Some(files) = group["files"].as_array_mut() {
                 compare_tracks(files);
             }
@@ -119,7 +121,7 @@ pub(super) fn hash_contents(
 fn digest(file: &Pending, background: bool) -> Option<(String, i64, i64)> {
     let path = Path::new(&file.path);
     if !path.starts_with(library::check_root(&file.root)?)
-        || !scanner::same(&file.path, &file.fingerprint)
+        || !media::same(&file.path, &file.fingerprint)
     {
         return None;
     }
@@ -129,24 +131,24 @@ fn digest(file: &Pending, background: bool) -> Option<(String, i64, i64)> {
         .open(path)
         .ok()?;
     let before = reader.metadata().ok()?;
-    if !before.is_file() || file.fingerprint.rsplit_once(':')?.0 != scanner::version(&before) {
+    if !before.is_file() || file.fingerprint.rsplit_once(':')?.0 != media::version(&before) {
         return None;
     }
-    metrics::HASHES.fetch_add(1, Relaxed);
+    telemetry::HASHES.fetch_add(1, Relaxed);
     let mut reader = IdleReader(reader, background);
     let hash = hash_contents(&mut reader, before.len(), || {
         let delay = if background {
             Duration::from_millis(12)
         } else {
-            playback::interactive_delay()
+            resources::interactive_delay()
         };
         if !delay.is_zero() {
             thread::sleep(delay);
         }
     })
     .ok()?;
-    if !scanner::same(&file.path, &file.fingerprint)
-        || scanner::version(&reader.0.metadata().ok()?) != scanner::version(&before)
+    if !media::same(&file.path, &file.fingerprint)
+        || media::version(&reader.0.metadata().ok()?) != media::version(&before)
     {
         return None;
     }
@@ -196,7 +198,7 @@ pub(crate) async fn next(pool: &db::Db, id: &str, request: Request) -> Result<Va
     }
     let pending=sql_query("SELECT row_to_json(q)::text data FROM (
  SELECT id,root,path,fingerprint FROM mymedia.review_file WHERE library_id=$1::uuid AND digest IS NULL ORDER BY id LIMIT 1) q")
- .bind::<Text,_>(id).load::<Data>(&mut db::connection(pool).await?).await.map_err(offline)?;
+ .bind::<Text,_>(id).load::<TextRow>(&mut db::connection(pool).await?).await.map_err(offline)?;
     let Some(row) = pending.into_iter().next() else {
         return Ok(json!({"done":true}));
     };
@@ -209,14 +211,14 @@ pub(crate) async fn next(pool: &db::Db, id: &str, request: Request) -> Result<Va
     .await
 }
 
-pub(crate) async fn worker(system: Arc<crate::System>) {
+pub(crate) async fn worker(database: Arc<Database>) {
     let mut cursor = String::new();
     loop {
         tokio::time::sleep(Duration::from_secs(if cursor.is_empty() { 60 } else { 5 })).await;
         if busy() {
             continue;
         }
-        let Ok(pool) = system.ready().await else {
+        let Ok(pool) = database.ready().await else {
             continue;
         };
         let Ok(lease) = HASHER.try_acquire() else {
@@ -231,7 +233,7 @@ pub(crate) async fn worker(system: Arc<crate::System>) {
  WHERE NOT removed AND NOT held AND missing_since IS NULL AND id>coalesce(nullif($1,'')::uuid,'00000000-0000-0000-0000-000000000000'::uuid) ORDER BY id LIMIT 128
 ), matches AS MATERIALIZED (
  SELECT b.id FROM batch b CROSS JOIN LATERAL (SELECT 1 FROM mymedia.catalog x WHERE x.library_id=b.library_id AND x.id<>b.id AND NOT x.removed AND NOT x.held AND x.missing_since IS NULL AND split_part(x.fingerprint,':',3)=b.bytes LIMIT 1) other)
-SELECT json_build_object('last',(SELECT id FROM batch ORDER BY id DESC LIMIT 1),'file',(SELECT row_to_json(file) FROM matches m CROSS JOIN LATERAL (SELECT f.id,f.root,f.path,f.fingerprint FROM mymedia.review_file f JOIN mymedia.library l ON l.id=f.library_id WHERE f.id=m.id AND f.digest IS NULL AND f.problem='' AND NOT(f.root=ANY(l.unavailable)) LIMIT 1) file ORDER BY m.id LIMIT 1))::text data").bind::<Text,_>(&cursor).get_result::<Data>(&mut conn).await;
+SELECT json_build_object('last',(SELECT id FROM batch ORDER BY id DESC LIMIT 1),'file',(SELECT row_to_json(file) FROM matches m CROSS JOIN LATERAL (SELECT f.id,f.root,f.path,f.fingerprint FROM mymedia.review_file f JOIN mymedia.library l ON l.id=f.library_id WHERE f.id=m.id AND f.digest IS NULL AND f.problem='' AND NOT(f.root=ANY(l.unavailable)) LIMIT 1) file ORDER BY m.id LIMIT 1))::text data").bind::<Text,_>(&cursor).get_result::<TextRow>(&mut conn).await;
         drop(conn);
         cursor.clear();
         let Some(batch) = pending
@@ -256,7 +258,7 @@ struct Candidates {
 }
 
 fn busy() -> bool {
-    playback::active() || metrics::ACTIVE.load(Relaxed) > 0
+    resources::playback_active() || telemetry::ACTIVE.load(Relaxed) > 0
 }
 
 struct IdleReader(std::fs::File, bool);

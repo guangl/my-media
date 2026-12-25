@@ -1,4 +1,5 @@
 #if os(macOS)
+  import MyMediaAPI
   import AppKit
   import Foundation
   import SwiftUI
@@ -16,7 +17,7 @@
     let saved = try savedRules(address: address, library: library)
     var query = CatalogQuery(library: library, search: "", filter: "", rules: saved)
     func fetch() async throws -> [Clip] {
-      try await StatusClient.client(address).catalog(request: query.request(after: ""))
+      try await SystemRPC(address).catalog(request: query.request(after: ""))
         .items
     }
     query.rules["resolution"] = "4k"

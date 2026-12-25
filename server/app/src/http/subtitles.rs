@@ -1,4 +1,4 @@
-use crate::{System, subtitles};
+use crate::{db::Database, subtitles};
 use axum::{
     Json, Router,
     extract::{Path, Query, State},
@@ -9,10 +9,10 @@ use serde::Deserialize;
 use serde_json::Value;
 use std::sync::Arc;
 
-pub(super) fn routes(system: Arc<System>) -> Router {
+pub(super) fn routes(database: Arc<Database>) -> Router {
     Router::new()
         .route("/manage/subtitles/{library}", get(list).post(queue))
-        .with_state(system)
+        .with_state(database)
 }
 
 type Response = Result<Json<Value>, (StatusCode, String)>;
@@ -29,12 +29,12 @@ struct Filter {
 }
 
 async fn list(
-    State(system): State<Arc<System>>,
+    State(database): State<Arc<Database>>,
     Path(id): Path<String>,
     Query(filter): Query<Filter>,
 ) -> Response {
     subtitles::list(
-        &mut system.conn().await.map_err(error)?,
+        &mut database.conn().await.map_err(error)?,
         &id,
         filter.item.as_deref(),
         &filter.work,
@@ -45,13 +45,13 @@ async fn list(
     .map_err(error)
 }
 async fn queue(
-    State(system): State<Arc<System>>,
+    State(database): State<Arc<Database>>,
     Path(id): Path<String>,
     Query(filter): Query<Filter>,
     Json(r): Json<subtitles::Request>,
 ) -> Response {
     subtitles::queue(
-        &mut system.conn().await.map_err(error)?,
+        &mut database.conn().await.map_err(error)?,
         &id,
         r,
         &filter.work,

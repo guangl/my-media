@@ -1,36 +1,13 @@
 use crate::db::{Conn, Result, invalid, offline};
+use crate::library::cron::next;
 use crate::mymedia::v1::UpdateLibraryRequest;
-use crate::{System, db, library};
-use chrono::{FixedOffset, Utc};
+use crate::{db, db::Database, library};
 use diesel::sql_query;
 use diesel::sql_types::{Array, Bool, Text};
 use diesel_async::RunQueryDsl;
-use std::str::FromStr;
+
 use std::sync::Arc;
 use std::time::Duration;
-
-pub(crate) fn next(expression: &str) -> Result<String> {
-    if expression.is_empty() {
-        return Ok(String::new());
-    }
-    let fields: Vec<_> = expression.split_whitespace().collect();
-    let bad = || invalid("Cron 需要五段，星期使用 MON–SUN 或 *，按北京时间执行");
-    if expression.len() > 120
-        || fields.len() != 5
-        || fields[4].chars().any(|v| v.is_ascii_digit())
-        || fields.iter().any(|v| v.contains("/0"))
-    {
-        return Err(bad());
-    }
-    let zone = FixedOffset::east_opt(28800).unwrap();
-    let now = Utc::now().with_timezone(&zone);
-    cron::Schedule::from_str(&format!("0 {expression}"))
-        .map_err(|_| bad())?
-        .after(&now)
-        .next()
-        .map(|t| t.to_rfc3339())
-        .ok_or_else(bad)
-}
 
 pub async fn update(mut c: Conn, r: UpdateLibraryRequest) -> Result<()> {
     let cron = r.cron.trim();
@@ -53,7 +30,7 @@ struct Due {
     cron: String,
 }
 
-async fn tick(system: &System, pool: &db::Db, check: bool) -> Result<()> {
+async fn tick(wake: &tokio::sync::Notify, pool: &db::Db, check: bool) -> Result<()> {
     if check {
         crate::files::recover(pool).await?;
         crate::metrics::events::trim(&mut db::connection(pool).await?).await?;
@@ -115,17 +92,17 @@ async fn tick(system: &System, pool: &db::Db, check: bool) -> Result<()> {
         ON CONFLICT DO NOTHING")
         .bind::<Text,_>(l.id).bind::<Array<Text>,_>(unavailable).bind::<Array<Text>,_>(l.unavailable).bind::<Array<Text>,_>(l.roots).execute(&mut c).await.map_err(offline)?;
         if added > 0 {
-            system.wake.notify_one();
+            wake.notify_one();
         }
     }
     Ok(())
 }
 
-pub async fn monitor(system: Arc<System>) {
+pub async fn monitor(database: Arc<Database>, wake: Arc<tokio::sync::Notify>) {
     let mut passes = 0;
     loop {
-        if let Ok(pool) = system.ready().await {
-            if tick(&system, pool, passes % 3 == 0).await.is_err() {
+        if let Ok(pool) = database.ready().await {
+            if tick(&wake, pool, passes % 3 == 0).await.is_err() {
                 tracing::warn!("schedule check failed");
             }
             if passes == 0

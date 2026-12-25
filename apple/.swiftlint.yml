@@ -2,7 +2,7 @@ included:
   - Sources
   - Tests
 excluded:
-  - Sources/MyMediaKit/Generated
+  - Sources/MyMediaAPI/Generated
 # swift-format owns brace placement for wrapped signatures and collection commas.
 disabled_rules:
   - opening_brace

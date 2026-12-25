@@ -1,11 +1,13 @@
 use crate::db::{self, Result, offline};
 use crate::mymedia::v1::{CatalogRequest, CatalogResponse, ShelfRequest, ShelfResponse};
-use crate::{catalog, search, shelf};
 use buffa::Message;
 use diesel::{QueryableByName, sql_query, sql_types::Text};
 use diesel_async::RunQueryDsl;
 use std::collections::VecDeque;
-use std::sync::{Mutex, atomic::Ordering};
+use std::sync::{
+    Mutex,
+    atomic::{AtomicU64, Ordering},
+};
 use std::time::{Duration, Instant};
 
 #[derive(Default)]
@@ -66,15 +68,16 @@ impl Reads {
         &self,
         pool: &db::Db,
         request: ShelfRequest,
+        load: impl AsyncFnOnce(ShelfRequest) -> Result<ShelfResponse>,
     ) -> Result<ShelfResponse> {
         if request.action != "home" {
-            return shelf::handle(pool, request).await;
+            return load(request).await;
         }
         let version = version(pool).await?;
         if let Some(hit) = lookup(&self.home, &[], &version) {
             return Ok(hit);
         }
-        let value = shelf::handle(pool, request).await?;
+        let value = load(request).await?;
         save(
             &self.home,
             Entry {
@@ -91,8 +94,9 @@ impl Reads {
     pub(crate) async fn catalog(
         &self,
         pool: &db::Db,
-        index: &search::Search,
+        position: &AtomicU64,
         request: CatalogRequest,
+        load: impl AsyncFnOnce(CatalogRequest) -> Result<CatalogResponse>,
     ) -> Result<CatalogResponse> {
         // Only cache browsing responses. Administrative counts, random orders,
         // pagination and state filters must always be computed from live data.
@@ -108,7 +112,7 @@ impl Reads {
             || (!navigation && !matches!(request.sort.as_str(), "" | "added_desc"))
             || request.search_group == "series"
         {
-            return catalog::list(pool, index, request).await;
+            return load(request).await;
         }
         let key = request.encode_to_vec();
         // Banner prefetch and detail navigation often overlap. Wait before reading
@@ -125,12 +129,12 @@ impl Reads {
         };
         let mut version = version(pool).await?;
         if !request.query.is_empty() && request.exact_series.is_empty() {
-            version.push_str(&format!(":{}", search::POSITION.load(Ordering::Relaxed)));
+            version.push_str(&format!(":{}", position.load(Ordering::Relaxed)));
         }
         if let Some(hit) = lookup(entries, &key, &version) {
             return Ok(hit);
         }
-        let value = catalog::list(pool, index, request).await?;
+        let value = load(request).await?;
         if !value.literal_search {
             save(
                 entries,
@@ -146,3 +150,6 @@ impl Reads {
         Ok(value)
     }
 }
+
+#[cfg(test)]
+mod tests;

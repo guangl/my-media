@@ -117,7 +117,15 @@ def summarize(name, sources, lines):
         raise ValueError(f"No sources for {name}")
     module = {"server": "server/app/src/playback", "apple": "apple/Sources/MyMediaKit/Playback"}.get(name)
     if module:
-        playback = [lines[path] for path in sources if path.is_relative_to(ROOT / module)]
+        # Streaming and companion discovery are shared with background tasks.
+        playback = [
+            lines[path] for path in sources
+            if path.is_relative_to(ROOT / module)
+            or (name == "server" and path in {
+                ROOT / "server/app/src/media/range.rs",
+                ROOT / "server/app/src/media/sidecars.rs",
+            })
+        ]
         if not playback:
             raise ValueError(f"No playback coverage for {name}")
         hits = sum(sum(row.values()) for row in playback)

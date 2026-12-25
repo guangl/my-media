@@ -1,7 +1,7 @@
 use super::{HTTP, Source, fail, fetch, fetch_bytes, first, tmdb_image};
 use crate::db::Result;
-use crate::metadata::{provider::valid_person as valid, string};
 use crate::poster;
+use crate::{metadata::string, providers::valid_person as valid};
 use serde_json::{Value, json};
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicU64, Ordering};

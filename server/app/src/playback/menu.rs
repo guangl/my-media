@@ -1,7 +1,7 @@
 //! One isolated navigation VM per playback session. Only menu snapshots go
 //! through FFmpeg. Title playback returns to the original Range/HLS pipeline.
 use super::{Http, SESSIONS, now_valid};
-use crate::scanner::discs::native;
+use crate::media::discs::native;
 use axum::{
     body::Body,
     extract::Path,

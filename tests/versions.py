@@ -211,6 +211,11 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
         with urlopen(api.base + "/api/watch-order/" + first, timeout=5) as response:
             order = json.load(response)
             assert {item["id"] for item in order} == {first, special, film}, order
+            plans = {item["id"]: item["plan"] for item in order}
+            assert plans[first]["relation"] == "main" and plans[film]["relation"] == "movie", plans
+            assert plans[special]["special"] and plans[special]["relation"] == "ova", plans
+            for rank in ("story_rank", "air_rank"):
+                assert sorted(plan[rank] for plan in plans.values()) == [0, 1, 2]
             assert len(order) == 3 and not next(i for i in order if i["id"] == film)["primary_work"]
         other = insert_episode("Distant.S01E01.mp4", "1", "1", "异名新篇")
         db.execute("UPDATE mymedia.catalog SET provider='bangumi',external_id='42' WHERE library_id=%s AND series='星河'",(anime,))
@@ -224,7 +229,9 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
         db.execute("UPDATE mymedia.catalog SET provider='tmdb',external_id='901',fields=fields||jsonb_build_object('bangumiId','43') WHERE id=%s",(other,))
         for anchor, target, rel in [(first,other,"续作"),(other,first,"前传")]:
             with urlopen(api.base + "/api/watch-order/" + anchor) as response:
-                assert any(item["id"] == target and item["linked_relation"] == rel for item in json.load(response))
+                linked = next(item for item in json.load(response) if item["id"] == target)
+                assert linked["linked_relation"] == rel
+                assert linked["plan"]["relation"] == {"前传": "prequel", "续作": "sequel"}[rel]
         with urlopen(api.base + "/manage/episodes/" + anime) as response:
             assert not any(w["related"] for w in json.load(response))
         db.execute("UPDATE mymedia.catalog SET fields=fields||jsonb_build_object('bangumiId','44') WHERE id=%s",(film,))

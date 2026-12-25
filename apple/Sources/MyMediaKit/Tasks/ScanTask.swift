@@ -1,3 +1,5 @@
+import MyMediaAPI
+
 public struct ScanTask: Identifiable, Sendable, Equatable {
   public let id: String
   public let library: String

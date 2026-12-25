@@ -120,7 +120,7 @@ def jobs():
     check("等待调度")
     task = dict(kind="subtitle", status="running", detail="", updated="2026-01-01")
     rows = [
-        dict(task, source="clip", detail="画面核查 2 / 8", elapsed=2, control="a"),
+        dict(task, source="clip", phase="frame_review", progress=2, total=8, elapsed=2, control="a"),
         dict(task, source="old", control="a"),
         dict(task, source="pending", elapsed=5, typical=25, blocked=True, scanning=True),
         dict(task, source="new"),
@@ -296,7 +296,7 @@ def setup():
             check("Cron（北京时间）")
             click("保存计划")
             check("媒体库不存在")
-    props = dict(data=dict(diagnostics="未检测到"), libraries=[library])
+    props = dict(data=dict(diagnostics="未检测到", missingTools=["FFmpeg"]), libraries=[library])
     mount("Review", props, dict(services=None))
     check("读取服务配置失败", "1 个库有目录不可用")
     for provider, label in [
@@ -453,7 +453,7 @@ def catalog():
     rows = [
         dict(item, reason="", provider="av", externalId="ABC", fields=[dict(key="date", value="2025")]),
         dict(item, id="b", path="/media/.private-video/movie.mp4", title="无编号"),
-        dict(item, id="c", episode="2", state="queued", technical="1080p · 120 秒"),
+        dict(item, id="c", episode="2", state="queued", technical="旧摘要", videoResolution="1080p", measuredSeconds=120),
         dict(
             item,
             id="d",
@@ -571,8 +571,18 @@ def harvest():
     mount("HarvestDesk", props)
     click("采集完成后自动保存到服务端数据目录")
     check("导出内容与命名")
+    draft = "电影：星河\n电影：远山"
+    page.get_by_label("每行一部作品").fill(draft)
+    click("预览清单")
+    check("已选 2 / 2 部")
+    page.get_by_role("checkbox", name="远山").uncheck()
+    check("已选 1 / 2 部")
     click("批次与历史")
     check("读取任务失败")
+    click("新增采集")
+    check("已选 1 / 2 部", "导出内容与命名")
+    assert page.get_by_label("每行一部作品").input_value() == draft
+    assert not page.get_by_role("checkbox", name="远山").is_checked()
     jobs = [
         dict(
             id=str(i),
@@ -760,7 +770,7 @@ def details():
     ]:
         row = dict(
             item,
-            reason="采集失败，稍后重试",
+            refreshFailed=True, reason="来源暂时不可用",
             state="queued",
             season="",
             locked=[],
@@ -770,7 +780,27 @@ def details():
         )
         props = dict(lib=dict(library, kind=kind), initial=row, files=True, season="")
         mount("LibraryView", props, dict(catalog=dict(items=[row]), scanRules=None))
-        check("正在更新资料", "采集失败，稍后重试", label, "测试简介")
+        check("正在更新资料", "来源暂时不可用", label, "测试简介")
+
+
+def catalog_detail_actions():
+    row = dict(item, reason="", state="indexed", locked=[], playable=True, season="")
+    props = dict(lib=dict(library, kind="movie"), initial=row, files=True, season="")
+    mount("LibraryView", props, dict(catalog=dict(items=[row]), scanRules=None, changeItems=dict(affected=1)))
+    click("刷新影片资料")
+    changes = [args for method, args in page.evaluate("window.requests") if method == "changeItems"]
+    assert changes == [dict(libraryId=library["id"], action="refresh", ids=[row["id"]], revisions=[row["revision"]],
+                            refreshIdentities=[dict(path=row["path"],workKey=row["workKey"],season="",episode="")])]
+
+    props["lib"] = dict(library, kind="novel")
+    contents = dict(items=[row], contents=[dict(title="序章", line=12)], total=101)
+    mount("LibraryView", props, dict(catalog=contents, scanRules=None))
+    check("章节 · 101", "序章", "第 12 行")
+    click("下 100 项")
+    page.get_by_text("上 100 项", exact=True).first.click()
+    requests = [args for method, args in page.evaluate("window.requests") if method == "catalog" and "contentsId" in args]
+    assert [args["offset"] for args in requests][:2] == [0, 100]
+    assert all(args["contentsId"] == row["id"] and args["libraryId"] == library["id"] for args in requests)
 
 
 def unavailable():
@@ -819,6 +849,7 @@ with sync_playwright() as pw:
         managed,
         file_actions,
         details,
+        catalog_detail_actions,
         catalog,
         pending_file_operation,
         harvest,

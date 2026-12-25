@@ -1,4 +1,6 @@
 import Foundation
+import MyMediaAPI
+import MyMediaTransport
 import Observation
 import SwiftProtobuf
 
@@ -9,22 +11,9 @@ typealias Favorite = Mymedia_V1_Favorite
 
 extension PlaybackClient {
   func shelf(_ request: ShelfCall) async throws -> ShelfData {
-    try await StatusClient.client(address).shelf(request: request)
+    try await SystemRPC(address).shelf(request: request)
   }
 
-  func clips(_ ids: [String]) async throws -> [Clip] {
-    var result: [Clip] = []
-    for offset in stride(from: 0, to: ids.count, by: 50) {
-      try Task.checkCancellation()
-      var request = Mymedia_V1_CatalogRequest()
-      request.includeProgress = true
-      request.skipStats = true
-      request.itemIds = Array(ids[offset..<min(ids.count, offset + 50)])
-      let page = try await StatusClient.client(address).catalog(request: request)
-      result += page.items
-    }
-    return result
-  }
 }
 
 // Refreshing an existing page must not change its layout or expose the offline list.

@@ -1,6 +1,6 @@
 use super::{HTTP, Source, fail, fetch, first};
 use crate::db::Result;
-use crate::metadata::{provider::valid_person as valid, string};
+use crate::{metadata::string, providers::valid_person as valid};
 use serde_json::{Value, json};
 use std::collections::HashSet;
 

@@ -1,8 +1,8 @@
 //! Session-owned, seekable media for AVPlayer. Never replace the library original.
-use super::{external_audio::Track, network, probe_bytes, process};
+use super::{external_audio::Track, inspection::probe_bytes, network, process};
 use crate::{
     db::{Result, invalid},
-    scanner,
+    media,
 };
 use serde_json::Value;
 use std::{
@@ -129,7 +129,7 @@ impl Assets {
                 file.to_string_lossy().into_owned(),
                 format!(
                     "{}:prepared:{}",
-                    scanner::version(&input.metadata()?),
+                    media::version(&input.metadata()?),
                     hash.finalize()
                 ),
             ))

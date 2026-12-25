@@ -1,10 +1,11 @@
-use super::{bandwidth::Input, periodic};
+use super::periodic;
+use crate::media::bandwidth::Input;
 use crate::{
-    System,
+    background,
+    db::Database,
+    db::TextRow,
     db::{self, Result, invalid, offline},
-    jobs::background,
-    library, metrics, playback, scanner, segments,
-    viewing::Data,
+    library, media, resources,
 };
 use diesel::{
     sql_query,
@@ -48,7 +49,7 @@ pub(crate) async fn list(c: &mut db::Conn, id: &str) -> Result<Value> {
     let row=sql_query("SELECT coalesce(json_agg(r),'[]')::text data FROM (
  SELECT c.id,c.path,d.status,d.automatic,d.due,d.findings,d.fingerprint<>c.fingerprint AS stale FROM mymedia.deep_check d JOIN mymedia.catalog c ON c.id=d.item_id
  WHERE c.library_id=$1::uuid AND NOT c.removed ORDER BY d.updated DESC LIMIT 100) r")
- .bind::<Text,_>(id).get_result::<Data>(c).await.map_err(offline)?;
+ .bind::<Text,_>(id).get_result::<TextRow>(c).await.map_err(offline)?;
     serde_json::from_str(&row.data).map_err(offline)
 }
 #[derive(Deserialize)]
@@ -66,7 +67,7 @@ struct Task {
 
 fn valid(t: &Task) -> bool {
     library::check_root(&t.root).is_some_and(|p| Path::new(&t.path).starts_with(p))
-        && scanner::same(&t.path, &t.fingerprint)
+        && media::same(&t.path, &t.fingerprint)
 }
 fn seconds(line: &str, key: &str) -> Option<f64> {
     line.split_once(key)?
@@ -167,7 +168,7 @@ pub(super) fn cpu_pause(used: f64, wall: f64, percent: u64) -> Duration {
 }
 
 async fn inspect(t: &Task, elapsed: &AtomicU64) -> std::io::Result<(&'static str, Value)> {
-    let limited = if t.mib > 0 || scanner::discs::image(&t.path) {
+    let limited = if t.mib > 0 || media::discs::image(&t.path) {
         Some(
             Input::start(
                 &t.library,
@@ -183,17 +184,17 @@ async fn inspect(t: &Task, elapsed: &AtomicU64) -> std::io::Result<(&'static str
     };
     let path = limited.as_ref().map_or(t.path.as_str(), |i| i.url.as_str());
     let mut found = Vec::new();
-    if let Some(output) = scanner::probe::inspect(path).await
+    if let Some(output) = media::probe::inspect(path).await
         && output.status.success()
         && let Ok(data) = serde_json::from_slice::<Value>(&output.stdout)
         && let Some(ms) = offset(&data)
     {
         found.push(json!({"kind":"疑似音画不同步","at":0,"offsetMs":ms}));
     }
-    let _guard = metrics::background_child(true).await;
+    let _guard = resources::background_child(true).await;
     let mut cmd = Command::new("ffmpeg");
     if limited.is_some() {
-        scanner::probe::limit_network_input(&mut cmd);
+        media::probe::limit_network_input(&mut cmd);
     }
     cmd.args([
         "-nostdin",
@@ -317,9 +318,9 @@ async fn tick(pool: &db::Db, schedule: bool) -> Result<()> {
  'library',l.id,'cpu',coalesce((SELECT cpu_percent FROM mymedia.deep_schedule WHERE library_id=l.id),100),'mib',coalesce((SELECT mib_per_second FROM mymedia.deep_schedule WHERE library_id=l.id),0),
  'rate',coalesce((SELECT rate FROM mymedia.deep_schedule WHERE library_id=l.id),3),
  'root',CASE WHEN NOT c.removed AND NOT c.held AND NOT l.retired AND c.root=ANY(l.roots) AND c.fingerprint=d.fingerprint THEN c.root ELSE '' END)::text data")
- .bind::<Bool,_>(playback::active()).load::<Data>(&mut db::connection(pool).await?).await.map_err(offline)?;
+ .bind::<Bool,_>(resources::playback_active()).load::<TextRow>(&mut db::connection(pool).await?).await.map_err(offline)?;
     let Some(row) = rows.into_iter().next() else {
-        return segments::analysis::tick(pool).await;
+        return background::analysis::tick(pool).await;
     };
     let task: Task = serde_json::from_str(&row.data).map_err(offline)?;
     let (state, issues) = if valid(&task) {
@@ -348,15 +349,15 @@ async fn tick(pool: &db::Db, schedule: bool) -> Result<()> {
     Ok(())
 }
 
-pub(crate) async fn worker(system: Arc<System>) {
+pub(crate) async fn worker(database: Arc<Database>) {
     let mut workers = tokio::task::JoinSet::new();
     for lane in 0..4 {
-        let system = system.clone();
+        let database = database.clone();
         workers.spawn(async move {
             sleep(Duration::from_millis(lane * 400)).await;
             loop {
                 sleep(Duration::from_secs(5)).await;
-                if let Ok(pool) = system.ready().await
+                if let Ok(pool) = database.ready().await
                     && tick(pool, lane == 0).await.is_err()
                 {
                     tracing::warn!("deep queue unavailable");

@@ -1,7 +1,8 @@
-use super::{Source, fail, first, string, valid_id};
+use super::{Source, fail, first, string};
 use crate::db::Result;
 use crate::metadata::{chinese_field, chinese_text};
 use crate::mymedia::v1::Candidate;
+use crate::providers::valid_id;
 use chrono::NaiveDate;
 use connectrpc::ConnectError;
 use serde_json::{Value, json};
@@ -319,7 +320,7 @@ impl Source {
         for (key, value) in [
             ("title", string(&subject["name_cn"])),
             ("summary", string(&subject["summary"])),
-            ("tags", super::names(&subject["tags"])),
+            ("tags", super::detail::names(&subject["tags"])),
         ] {
             if !value.is_empty()
                 && (string(&fields[key]).is_empty()

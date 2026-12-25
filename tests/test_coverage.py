@@ -146,6 +146,17 @@ class CoverageTests(unittest.TestCase):
             with self.assertRaisesRegex(SystemExit, f"{platform} playback lines below 90%"):
                 check_coverage.summarize(platform, set(lines), lines)
 
+    def test_shared_file_streaming_still_counts_toward_playback(self):
+        src = check_coverage.ROOT / "server/app/src"
+        lines = {
+            src / "playback/mod.rs": dict.fromkeys(range(8), True),
+            src / "media/range.rs": {1: False},
+            src / "media/sidecars.rs": {1: False},
+            src / "media/files.rs": dict.fromkeys(range(90), True),
+        }
+        with self.assertRaisesRegex(SystemExit, "server playback lines below 90%: 8/10"):
+            check_coverage.summarize("server", set(lines), lines)
+
     def test_branch_threshold_uses_exact_counts_and_requires_data(self):
         check_coverage.require_coverage("Web branches", 9, 10)
         with self.assertRaises(SystemExit):

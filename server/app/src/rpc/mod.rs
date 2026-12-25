@@ -10,8 +10,8 @@ use crate::mymedia::v1::{
     WatchStateRequest, WatchStateResponse, WatchTasksRequest, WatchTasksResponse,
 };
 use crate::{
-    System, cache, catalog, db, jobs, library, metadata, metrics, playback, scanner, schedule,
-    services, viewing,
+    cache, catalog, db, jobs, library, metadata, metrics, playback, scanner, schedule, search,
+    services, shelf, system::System, viewing,
 };
 use connectrpc::{
     ConnectError, RequestContext, Response, ServiceRequest, ServiceResult, ServiceStream,
@@ -27,7 +27,7 @@ impl SystemService for System {
     ) -> ServiceResult<LibraryChangesResponse> {
         Response::ok(
             catalog::changes::read(
-                self.ready().await?,
+                self.database.ready().await?,
                 &self.search,
                 &r.to_owned_message().cursor,
             )
@@ -40,9 +40,12 @@ impl SystemService for System {
         _: RequestContext,
         r: ServiceRequest<'_, ShelfRequest>,
     ) -> ServiceResult<ShelfResponse> {
+        let pool = self.database.ready().await?;
         Response::ok(
             self.reads
-                .shelf(self.ready().await?, r.to_owned_message())
+                .shelf(pool, r.to_owned_message(), async |request| {
+                    shelf::handle(pool, request).await
+                })
                 .await?,
         )
     }
@@ -66,7 +69,7 @@ impl SystemService for System {
             .chars()
             .take(128)
             .collect();
-        let pool = self.ready().await?;
+        let pool = self.database.ready().await?;
         let request = r.to_owned_message();
         let id = request.item_id.clone();
         let av1 = context
@@ -90,7 +93,7 @@ impl SystemService for System {
                 .header("x-mymedia-playback-fault")
                 .and_then(|s| s.to_str().ok())
                 .and_then(|code| playback::playback_fault(&r.session, code))
-                && let Ok(pool) = self.ready().await
+                && let Ok(pool) = self.database.ready().await
             {
                 metrics::events::playback_summary(pool, &r.session, message, true).await;
             }
@@ -98,7 +101,7 @@ impl SystemService for System {
         }
         if r.action == "close" {
             if let Some(message) = playback::close(&r.session)
-                && let Ok(pool) = self.ready().await
+                && let Ok(pool) = self.database.ready().await
             {
                 metrics::events::playback_summary(pool, &r.session, message, false).await;
             }
@@ -118,7 +121,7 @@ impl SystemService for System {
                 waiting: state == Some("waiting"),
                 playing: state == Some("playing"),
             };
-            let pool = self.ready().await?;
+            let pool = self.database.ready().await?;
             let session = r.session.clone();
             let position = r.position;
             let response = viewing::handle(pool, r).await?;
@@ -129,7 +132,7 @@ impl SystemService for System {
             }
             return Response::ok(response);
         }
-        Response::ok(viewing::handle(self.ready().await?, r).await?)
+        Response::ok(viewing::handle(self.database.ready().await?, r).await?)
     }
 
     async fn candidates(
@@ -137,7 +140,7 @@ impl SystemService for System {
         _: RequestContext,
         r: ServiceRequest<'_, CandidatesRequest>,
     ) -> ServiceResult<CandidatesResponse> {
-        Response::ok(metadata::search(self.ready().await?, r.to_owned_message()).await?)
+        Response::ok(metadata::search(self.database.ready().await?, r.to_owned_message()).await?)
     }
 
     async fn change_items(
@@ -145,7 +148,7 @@ impl SystemService for System {
         _: RequestContext,
         r: ServiceRequest<'_, ChangeItemsRequest>,
     ) -> ServiceResult<ChangeItemsResponse> {
-        let changed = catalog::change(self.ready().await?, r.to_owned_message()).await?;
+        let changed = catalog::change(self.database.ready().await?, r.to_owned_message()).await?;
         cache::candidates::invalidate();
         Response::ok(changed)
     }
@@ -155,7 +158,7 @@ impl SystemService for System {
         _: RequestContext,
         r: ServiceRequest<'_, ScanRulesRequest>,
     ) -> ServiceResult<ScanRulesResponse> {
-        Response::ok(scanner::rules(self.ready().await?, r.to_owned_message()).await?)
+        Response::ok(scanner::rules(self.database.ready().await?, r.to_owned_message()).await?)
     }
 
     async fn catalog(
@@ -163,9 +166,15 @@ impl SystemService for System {
         _: RequestContext,
         r: ServiceRequest<'_, CatalogRequest>,
     ) -> ServiceResult<CatalogResponse> {
+        let pool = self.database.ready().await?;
         Response::ok(
             self.reads
-                .catalog(self.ready().await?, &self.search, r.to_owned_message())
+                .catalog(
+                    pool,
+                    &search::POSITION,
+                    r.to_owned_message(),
+                    async |request| catalog::list(pool, &self.search, request).await,
+                )
                 .await?,
         )
     }
@@ -175,8 +184,8 @@ impl SystemService for System {
         _: RequestContext,
         r: ServiceRequest<'_, UpdateSettingsRequest>,
     ) -> ServiceResult<UpdateSettingsResponse> {
-        cache::save(self.conn().await?, r.to_owned_message()).await?;
-        self.wake.notify_one();
+        cache::save(self.database.conn().await?, r.to_owned_message()).await?;
+        self.scans.notify();
         Response::ok(UpdateSettingsResponse::default())
     }
 
@@ -185,7 +194,7 @@ impl SystemService for System {
         _: RequestContext,
         r: ServiceRequest<'_, UpdateLibraryRequest>,
     ) -> ServiceResult<UpdateLibraryResponse> {
-        schedule::update(self.conn().await?, r.to_owned_message()).await?;
+        schedule::update(self.database.conn().await?, r.to_owned_message()).await?;
         Response::ok(UpdateLibraryResponse::default())
     }
 
@@ -198,7 +207,7 @@ impl SystemService for System {
             .budget
             .try_acquire(false)
             .ok_or_else(|| ConnectError::resource_exhausted("服务繁忙"))?;
-        Response::ok(services::handle(self.ready().await?, r.to_owned_message()).await?)
+        Response::ok(services::handle(self.database.ready().await?, r.to_owned_message()).await?)
     }
 
     async fn check_paths(
@@ -218,17 +227,19 @@ impl SystemService for System {
         _: RequestContext,
         _: ServiceRequest<'_, GetStatusRequest>,
     ) -> ServiceResult<GetStatusResponse> {
-        let (database, settings) = self.probe().await;
+        let (database, settings) = self.database.probe(&self.budget).await;
         let (fg, _) = self.budget.available();
         let limit = settings.as_ref().map_or(1, |s| s.scan_limit as usize);
-        let bg = limit.saturating_sub(4 - self.scans.available_permits());
+        let bg = self.scans.available(limit);
+        let (vips, ffmpeg) = self.diagnostics.status().await;
+        let tools = [("libvips", vips), ("FFmpeg", ffmpeg)];
         Response::ok(GetStatusResponse {
             version: env!("CARGO_PKG_VERSION").into(),
             database: database.into(),
             foreground_slots: fg as u32,
             background_slots: bg as u32,
             initialized: settings.is_some(),
-            managed_connection: self.pool.get().is_some(),
+            managed_connection: self.database.configured().is_some(),
             server_name: settings
                 .as_ref()
                 .map(|s| s.server_name.clone())
@@ -247,7 +258,15 @@ impl SystemService for System {
                 .map(|s| s.subtitle_mode.clone())
                 .unwrap_or_default(),
             playback_cache_mib: settings.as_ref().map_or(0, |s| s.playback_cache_mib as u32),
-            diagnostics: self.diagnostics.status().await,
+            // Keep the legacy display string for existing clients.
+            diagnostics: tools
+                .map(|(name, ok)| format!("{name} {}", if ok { "可用" } else { "未检测到" }))
+                .join(" · "),
+            missing_tools: tools
+                .into_iter()
+                .filter(|(_, ok)| !ok)
+                .map(|(name, _)| name.to_owned())
+                .collect(),
             cache_dir: cache::path().display().to_string(),
             cache_mib: std::sync::atomic::AtomicU64::load(
                 &cache::SIZE,
@@ -271,7 +290,9 @@ impl SystemService for System {
         r: ServiceRequest<'_, ConfigureRequest>,
     ) -> ServiceResult<ConfigureResponse> {
         let applied = r.apply;
-        self.setup(r.to_owned_message()).await?;
+        self.database
+            .setup(&self.budget, r.to_owned_message())
+            .await?;
         Response::ok(ConfigureResponse {
             applied,
             ..Default::default()
@@ -283,8 +304,8 @@ impl SystemService for System {
         _: RequestContext,
         r: ServiceRequest<'_, CreateLibraryRequest>,
     ) -> ServiceResult<CreateLibraryResponse> {
-        let id = library::create(self.ready().await?, r.to_owned_message()).await?;
-        self.wake.notify_one();
+        let id = library::create(self.database.ready().await?, r.to_owned_message()).await?;
+        self.scans.notify();
         Response::ok(CreateLibraryResponse {
             id,
             ..Default::default()
@@ -297,7 +318,7 @@ impl SystemService for System {
         _: ServiceRequest<'_, ListLibrariesRequest>,
     ) -> ServiceResult<ListLibrariesResponse> {
         Response::ok(ListLibrariesResponse {
-            libraries: library::list(self.conn().await?).await?,
+            libraries: library::list(self.database.conn().await?).await?,
             ..Default::default()
         })
     }
@@ -307,8 +328,8 @@ impl SystemService for System {
         _: RequestContext,
         r: ServiceRequest<'_, ManageTaskRequest>,
     ) -> ServiceResult<ManageTaskResponse> {
-        let id = jobs::manage(self.conn().await?, r.to_owned_message()).await?;
-        self.wake.notify_one();
+        let id = jobs::manage(self.database.conn().await?, r.to_owned_message()).await?;
+        self.scans.notify();
         Response::ok(ManageTaskResponse {
             id,
             ..Default::default()
@@ -321,7 +342,7 @@ impl SystemService for System {
         r: ServiceRequest<'_, ListTasksRequest>,
     ) -> ServiceResult<ListTasksResponse> {
         Response::ok(ListTasksResponse {
-            tasks: jobs::list(self.conn().await?, r.id).await?,
+            tasks: jobs::list(self.database.conn().await?, r.id).await?,
             ..Default::default()
         })
     }
@@ -331,7 +352,7 @@ impl SystemService for System {
         _: RequestContext,
         _: ServiceRequest<'_, WatchTasksRequest>,
     ) -> ServiceResult<ServiceStream<WatchTasksResponse>> {
-        let initial = jobs::list(self.conn().await?, "").await?;
-        Response::ok(self.subscribe(initial))
+        let initial = jobs::list(self.database.conn().await?, "").await?;
+        Response::ok(self.tasks.subscribe(initial))
     }
 }

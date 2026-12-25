@@ -1,5 +1,5 @@
-pub(crate) use super::provider::valid_person as valid;
-use super::{Data, Source, artwork::document};
+use super::{Source, artwork::document};
+use crate::db::TextRow;
 use crate::db::{self, Result, offline};
 use diesel::sql_query;
 use diesel::sql_types::{Array, Text};
@@ -34,7 +34,7 @@ pub(crate) async fn profile(pool: &db::Db, id: &str) -> Result<Value> {
     let ids: Vec<_> = works.iter().filter_map(|w| w["id"].as_str()).collect();
     let rows = sql_query(include_str!("owned.sql"))
         .bind::<Array<Text>, _>(ids)
-        .load::<Data>(&mut db::connection(pool).await?)
+        .load::<TextRow>(&mut db::connection(pool).await?)
         .await
         .map_err(offline)?;
     let mut owned = HashMap::new();

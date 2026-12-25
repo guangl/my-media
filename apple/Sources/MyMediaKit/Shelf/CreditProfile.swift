@@ -1,3 +1,4 @@
+import MyMediaAPI
 import SwiftUI
 
 extension Favorite {
@@ -208,8 +209,8 @@ struct CreditProfile: View {
             if let fetchPage {
               page = try await fetchPage(request)
             } else {
-              page = try await StatusClient.client(store.client.address).catalog(
-                request: request
+              page = try await CatalogClient(store.client.address).fetch(
+                request
               )
             }
             try Task.checkCancellation()

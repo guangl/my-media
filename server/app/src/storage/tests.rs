@@ -1,5 +1,5 @@
 use super::{directory, library, prepare, save};
-use crate::viewing::Data;
+use crate::db::TextRow;
 use serde_json::{Value, json};
 use std::{fs, os::unix::fs::symlink};
 use tempfile::tempdir;
@@ -27,7 +27,7 @@ fn groups_versions_preserves_allocation_and_isolates_private_assets() {
     let second = "33333333-3333-3333-3333-333333333333";
     let info = json!({"id":lib,"private":true});
     let row = |id: &str, key: &str| {
-        Data{data:json!({"id":id,"identity":key,"season":"0","episode":"4","file":{"id":id},"thumbnail":"/images/catalog/art.webp"}).to_string()}
+        TextRow{data:json!({"id":id,"identity":key,"season":"0","episode":"4","file":{"id":id},"thumbnail":"/images/catalog/art.webp"}).to_string()}
     };
     fs::write(
         directory(&base, &format!("shared/subtitles/original/{second}"))

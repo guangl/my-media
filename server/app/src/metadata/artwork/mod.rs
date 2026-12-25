@@ -1,6 +1,8 @@
 //! Persistent library artwork. Keep the provider URL in catalog records for refreshes.
-use super::{Data, source};
-use crate::{System, db};
+use super::source;
+use crate::db::TextRow;
+use crate::providers::valid_artwork;
+use crate::{db, db::Database};
 use axum::{
     extract::Path,
     http::{StatusCode, header},
@@ -22,20 +24,8 @@ type Failures = Mutex<HashMap<String, Instant>>;
 static LOCKS: LazyLock<[Failures; 64]> =
     LazyLock::new(|| std::array::from_fn(|_| Mutex::new(HashMap::new())));
 
-pub(crate) fn valid(size: &str, name: &str) -> bool {
-    matches!(size, "w342" | "w500" | "w780" | "w1280" | "original")
-        && name.len() <= 128
-        && name.rsplit_once('.').is_some_and(|(stem, ext)| {
-            matches!(ext, "jpg" | "png" | "webp")
-                && !stem.is_empty()
-                && stem
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
-        })
-}
-
 pub(super) async fn cached(size: &str, name: &str, background: bool) -> Option<Vec<u8>> {
-    if !valid(size, name) {
+    if !valid_artwork(size, name) {
         return None;
     }
     let dir = db::data().join("shared/metadata/tmdb").join(size);
@@ -137,10 +127,10 @@ pub(super) async fn document(
     Ok(data)
 }
 
-pub(crate) async fn portraits(system: Arc<System>) {
+pub(crate) async fn portraits(database: Arc<Database>) {
     loop {
         sleep(Duration::from_secs(45)).await;
-        let Ok(pool) = system.ready().await else {
+        let Ok(pool) = database.ready().await else {
             continue;
         };
         let Ok(mut conn) = db::connection(pool).await else {
@@ -149,7 +139,7 @@ pub(crate) async fn portraits(system: Arc<System>) {
         let rows=sql_query("SELECT p->>'id' AS data FROM mymedia.catalog c
              CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(fields->'_credits')='array' THEN fields->'_credits' ELSE '[]' END) p
              WHERE NOT c.removed AND c.provider='tmdb' AND p->>'id' ~ '^[1-9][0-9]{0,9}$'
-             GROUP BY 1 ORDER BY max(c.changed_at) DESC").load::<Data>(&mut conn).await;
+             GROUP BY 1 ORDER BY max(c.changed_at) DESC").load::<TextRow>(&mut conn).await;
         drop(conn);
         let mut failures = 0;
         for row in rows.unwrap_or_default() {
@@ -164,7 +154,7 @@ pub(crate) async fn portraits(system: Arc<System>) {
             {
                 continue;
             }
-            crate::playback::yield_to_playback().await;
+            crate::resources::yield_to_playback().await;
             if super::people::record(pool, &row.data).await.is_err() {
                 failures += 1;
                 if failures >= 5 {
@@ -179,7 +169,7 @@ pub(crate) async fn portraits(system: Arc<System>) {
     }
 }
 
-async fn references(pool: &db::Db) -> db::Result<Vec<Data>> {
+async fn references(pool: &db::Db) -> db::Result<Vec<TextRow>> {
     sql_query("SELECT data FROM (WITH media AS MATERIALIZED (SELECT DISTINCT fields->>'seasonPoster' season_poster,fields->>'landscape' landscape,fields->>'backdrop' backdrop,fields->>'logo' logo,fields->>'gallery' gallery,fields->>'poster' poster FROM mymedia.catalog WHERE NOT removed)
  SELECT replace(backdrop,'/w500/','/w1280/') data FROM media UNION SELECT backdrop FROM media UNION SELECT season_poster FROM media UNION SELECT landscape FROM media UNION SELECT logo FROM media UNION SELECT poster FROM media UNION SELECT regexp_split_to_table(gallery,chr(10)) FROM media UNION SELECT fields->>'still' FROM mymedia.catalog WHERE NOT removed UNION SELECT poster FROM mymedia.collection_source UNION SELECT backdrop FROM mymedia.collection_source UNION SELECT p->>'poster' FROM mymedia.collection_source CROSS JOIN LATERAL jsonb_array_elements(parts) p ) refs WHERE data LIKE 'https://image.tmdb.org/t/p/%' ORDER BY data")
         .load(&mut db::connection(pool).await?).await.map_err(db::offline)
@@ -200,7 +190,7 @@ pub(super) async fn persist(fields: &Value) {
     .into_iter()
     .flat_map(|key| fields[key].as_str().unwrap_or_default().lines())
     .filter_map(|url| url.strip_prefix(BASE)?.split_once('/'))
-    .filter(|(size, name)| valid(size, name))
+    .filter(|(size, name)| valid_artwork(size, name))
     .take(18)
     .map(|(size, name)| (size.to_owned(), name.to_owned()))
     .collect::<Vec<_>>();
@@ -213,10 +203,10 @@ pub(super) async fn persist(fields: &Value) {
     let _ = tokio::time::timeout(Duration::from_secs(8), work).await;
 }
 
-pub(crate) async fn monitor(system: Arc<System>) {
+pub(crate) async fn monitor(database: Arc<Database>) {
     loop {
         sleep(Duration::from_secs(60)).await;
-        let Ok(pool) = system.ready().await else {
+        let Ok(pool) = database.ready().await else {
             continue;
         };
         let Ok(rows) = references(pool).await else {
@@ -236,6 +226,3 @@ pub(crate) async fn monitor(system: Arc<System>) {
         }
     }
 }
-
-#[cfg(test)]
-mod tests;

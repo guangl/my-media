@@ -1,4 +1,4 @@
-use super::{RetryPolicy, scan_failure};
+use super::{RetryPolicy, ScanQueue, scan_failure};
 use crate::db::invalid;
 use connectrpc::ConnectError;
 use std::time::Duration;
@@ -25,4 +25,20 @@ fn preserves_scan_diagnostics_without_exposing_infrastructure_errors() {
         scan_failure(&ConnectError::unavailable("private connection details")),
         "媒体目录不可用或读取失败"
     );
+}
+
+#[tokio::test]
+async fn scan_capacity_tracks_running_work_when_the_limit_changes() {
+    let queue = ScanQueue::default();
+    let other = ScanQueue::default();
+    let slots = queue.slots.acquire_many(2).await.unwrap();
+    assert_eq!(queue.available(1), 0);
+    assert_eq!(queue.available(4), 2);
+    assert_eq!(other.available(4), 4);
+    drop(slots);
+    assert_eq!(queue.available(1), 1);
+    queue.notifier().notify_one();
+    tokio::time::timeout(Duration::from_millis(100), queue.wake.notified())
+        .await
+        .unwrap();
 }

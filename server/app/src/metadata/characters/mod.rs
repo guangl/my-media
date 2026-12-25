@@ -1,4 +1,5 @@
-use super::{Data, Source, artwork::document};
+use super::{Source, artwork::document};
+use crate::db::TextRow;
 use crate::db::{self, Result, offline};
 use diesel::sql_query;
 use diesel::sql_types::{Array, Text};
@@ -33,7 +34,7 @@ pub(crate) async fn profile(pool: &db::Db, id: &str) -> Result<Value> {
     let rows = sql_query("SELECT DISTINCT ON (external_id) json_build_array(external_id,id)::text data
         FROM mymedia.catalog WHERE provider='bangumi' AND NOT removed AND missing_since IS NULL
         AND external_id=ANY($1) ORDER BY external_id, held, length(season), season, length(episode), episode, id")
-        .bind::<Array<Text>,_>(ids).load::<Data>(&mut db::connection(pool).await?).await.map_err(offline)?;
+        .bind::<Array<Text>,_>(ids).load::<TextRow>(&mut db::connection(pool).await?).await.map_err(offline)?;
     let mut owned = HashMap::new();
     for row in rows {
         let (key, item): (String, String) = serde_json::from_str(&row.data).map_err(offline)?;

@@ -1,6 +1,6 @@
 use super::{Source, fail, first};
+use crate::db::TextRow;
 use crate::db::{self, Result, offline};
-use crate::viewing::Data;
 use chrono::NaiveDate;
 use diesel::{sql_query, sql_types::Text};
 use diesel_async::RunQueryDsl;
@@ -46,7 +46,7 @@ impl Source {
         };
         let current=sql_query("SELECT EXISTS(SELECT 1 FROM mymedia.guide WHERE provider=$1 AND external_id=$2 AND language=$3 AND mapping=$4 AND updated>now()-interval '12 hours')::text AS data")
         .bind::<Text,_>(&self.name).bind::<Text,_>(id).bind::<Text,_>(&self.lang).bind::<Text,_>(mapping)
-        .get_result::<Data>(&mut db::connection(pool).await?).await.map_err(offline)?;
+        .get_result::<TextRow>(&mut db::connection(pool).await?).await.map_err(offline)?;
         if current.data == "true" {
             return Ok(());
         }

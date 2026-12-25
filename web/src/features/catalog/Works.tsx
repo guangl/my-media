@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { info, seasons } from "../libraries/fields";
 import type { CSSProperties, SyntheticEvent } from "react";
 import type { CatalogItem } from "../../gen/mymedia/v1/system_pb";
 
@@ -6,15 +6,6 @@ export function catalogWorkKey(library: string | undefined, work: string | undef
   return ["catalog-work", library, work] as const;
 }
 
-export function info(work: CatalogItem, key: string) {
-  return work.fields.find((f) => f.key === key)?.value ?? "";
-}
-export function seasons(work: CatalogItem) {
-  return info(work, "seasons")
-    .split(",")
-    .filter(Boolean)
-    .sort((a, b) => Number(a) - Number(b));
-}
 export function Poster({
   src,
   onError,
@@ -93,27 +84,6 @@ export function Works({
           </button>
         );
       })}
-    </div>
-  );
-}
-
-export function More({ load, busy, failed }: { load: () => void; busy: boolean; failed: boolean }) {
-  const end = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const node = end.current;
-    if (!node || busy || failed) return;
-    const observer = new IntersectionObserver(
-      ([entry]) => {
-        if (entry?.isIntersecting) load();
-      },
-      { rootMargin: "220px" },
-    );
-    observer.observe(node);
-    return () => observer.disconnect();
-  }, [busy, failed, load]);
-  return (
-    <div ref={end} className="loadMore">
-      {failed ? <button onClick={load}>加载失败，点击重试</button> : busy ? "加载中…" : null}
     </div>
   );
 }

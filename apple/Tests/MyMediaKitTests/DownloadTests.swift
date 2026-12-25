@@ -1,5 +1,6 @@
 import AVFoundation
 import Foundation
+import MyMediaAPI
 import SwiftData
 import SwiftProtobuf
 import Testing
@@ -63,7 +64,7 @@ import Testing
     let item = try #require(env["MYMEDIA_ITEM"])
     let library = try #require(env["MYMEDIA_LIBRARY"])
     let request = CatalogQuery(library: library, search: "", filter: "").request(after: "")
-    let page = try await StatusClient.client(address).catalog(request: request)
+    let page = try await SystemRPC(address).catalog(request: request)
     let clip = try #require(page.items.first { $0.id == item })
     let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: directory) }

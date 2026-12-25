@@ -1,8 +1,9 @@
+import { getResponse, postJson } from "../../api/management";
 import { Stethoscope } from "lucide-react";
 import { useState } from "react";
 import { Button, Group } from "@mantine/core";
 import { compatibility, releaseOptions } from "./Release";
-import { describe } from "./status";
+import { describe } from "../common/status";
 
 type Report = {
   generated: string;
@@ -27,16 +28,13 @@ export function DiagnosticReport() {
     setReport(undefined);
     try {
       const start = performance.now();
-      const check = await fetch("/healthz", {
+      const check = await getResponse("/healthz", {
         cache: "no-store",
         signal: AbortSignal.timeout(5000),
       });
       if (!check.ok || (await check.text()) !== "ok") throw new Error();
       const clientMs = Math.round(performance.now() - start);
-      const result = await fetch("/manage/diagnostics", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: "null",
+      const result = await postJson("/manage/diagnostics", null, {
         signal: AbortSignal.timeout(60000),
       });
       if (!result.ok) throw new Error();

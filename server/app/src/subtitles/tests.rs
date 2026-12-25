@@ -1,6 +1,6 @@
 use super::process::Dialogue;
 use super::srt::{align, parse, render};
-use crate::scanner::captions::chinese;
+use crate::media::captions::chinese;
 
 #[test]
 fn classifies_bilingual_and_decorated_sidecars_before_translation() {

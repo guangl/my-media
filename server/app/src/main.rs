@@ -7,6 +7,7 @@ use tokio::runtime::{Builder, Handle};
 use tracing_subscriber::{filter::Targets, layer::SubscriberExt, util::SubscriberInitExt};
 
 mod appearance;
+mod background;
 mod cache;
 mod catalog;
 mod db;
@@ -15,11 +16,14 @@ mod files;
 mod http;
 mod jobs;
 mod library;
+mod media;
 mod metadata;
 mod metrics;
 mod notifications;
 mod playback;
 mod poster;
+mod providers;
+mod resources;
 mod rpc;
 mod scanner;
 mod schedule;
@@ -30,12 +34,17 @@ mod shelf;
 mod storage;
 mod subtitles;
 mod system;
+mod telemetry;
 mod updates;
 mod viewing;
 
 connectrpc::include_generated!();
 
 fn main() -> std::io::Result<()> {
+    resources::observe_playback(resources::PlaybackUsage {
+        active: playback::active,
+        in_use: playback::live::in_use,
+    });
     // Keep file scans and tool launches off the HTTP reactor. Both runtimes
     // stay alive until requests and the metadata shutdown barrier finish.
     let workers = Builder::new_multi_thread()
@@ -63,9 +72,9 @@ async fn run(workers: &Handle) -> std::io::Result<()> {
         return deepseek::serve().await;
     }
     if env::args().nth(1).as_deref() == Some("--check-images") {
-        return metrics::check_images().await;
+        return resources::check_images().await;
     }
-    std::sync::LazyLock::force(&metrics::STARTED);
+    std::sync::LazyLock::force(&telemetry::STARTED);
     prepare_storage().await?;
     let url = database_url().await?;
     if env::args().nth(1).as_deref() == Some("--sync-layout") {
@@ -76,12 +85,12 @@ async fn run(workers: &Handle) -> std::io::Result<()> {
     }
     let system = Arc::new(System::new(url));
     let policy = jobs::RetryPolicy::load()?;
-    if system.pool.get().is_some() {
+    if system.database.configured().is_some() {
         let startup = system.clone();
         workers.spawn(async move {
             // Keep the status UI available while a configured database is offline.
             loop {
-                let (state, _) = startup.probe().await;
+                let (state, _) = startup.database.probe(&startup.budget).await;
                 if state == "connected" {
                     break;
                 }
@@ -89,27 +98,31 @@ async fn run(workers: &Handle) -> std::io::Result<()> {
             }
         });
     }
+    let database = &system.database;
     workers.spawn(updates::monitor());
-    workers.spawn(metadata::mapping_sync::monitor(system.clone()));
-    workers.spawn(metadata::mapping_sync::archive::monitor(system.clone()));
-    workers.spawn(metadata::mapping_sync::imdb(system.clone()));
-    workers.spawn(playback::warm_tracks(system.clone()));
-    workers.spawn(storage::monitor(system.clone()));
-    workers.spawn(metadata::artwork::portraits(system.clone()));
-    workers.spawn(metadata::artwork::monitor(system.clone()));
-    workers.spawn(notifications::monitor(system.clone()));
-    workers.spawn(files::auto::monitor(system.clone()));
-    workers.spawn(system.clone().worker(policy));
-    workers.spawn(system.clone().broadcast());
-    workers.spawn(files::duplicates::worker(system.clone()));
-    workers.spawn(files::deep::worker(system.clone()));
-    workers.spawn(subtitles::worker(system.clone()));
-    workers.spawn(schedule::monitor(system.clone()));
-    workers.spawn(scanner::monitor(system.clone()));
+    workers.spawn(metadata::mapping_sync::monitor(database.clone()));
+    workers.spawn(metadata::mapping_sync::archive::monitor(database.clone()));
+    workers.spawn(metadata::mapping_sync::imdb(database.clone()));
+    workers.spawn(playback::warm_tracks(database.clone()));
+    workers.spawn(storage::monitor(database.clone()));
+    workers.spawn(metadata::artwork::portraits(database.clone()));
+    workers.spawn(metadata::artwork::monitor(database.clone()));
+    workers.spawn(notifications::monitor(database.clone()));
+    workers.spawn(files::auto::monitor(database.clone()));
+    workers.spawn(system.scans.clone().worker(database.clone(), policy));
+    workers.spawn(system.tasks.clone().broadcast(database.clone()));
+    workers.spawn(files::duplicates::worker(database.clone()));
+    workers.spawn(files::deep::worker(database.clone()));
+    workers.spawn(subtitles::worker(database.clone()));
+    workers.spawn(schedule::monitor(database.clone(), system.scans.notifier()));
+    workers.spawn(scanner::monitor(database.clone(), system.scans.notifier()));
     let (stop_metadata, shutdown) = tokio::sync::watch::channel(());
-    let metadata = workers.spawn(metadata::worker(system.clone(), shutdown));
-    workers.spawn(search::worker(system.clone()));
-    let events = system.events.clone();
+    let metadata = workers.spawn(metadata::worker(database.clone(), shutdown));
+    workers.spawn(jobs::index::search_worker(
+        database.clone(),
+        system.search.clone(),
+    ));
+    let tasks = system.tasks.clone();
     let app = http::router(system).await?;
     let address = env::var("MYMEDIA_BIND").unwrap_or_else(|_| "127.0.0.1:8787".into());
     let listener = tokio::net::TcpListener::bind(address).await?;
@@ -129,7 +142,7 @@ async fn run(workers: &Handle) -> std::io::Result<()> {
                 _=term.recv()=>{}
             }
             drop(stop_metadata);
-            events.send_replace(None);
+            tasks.shutdown();
         })
         .await?;
     // Let short in-flight refreshes release their database slots on restart.

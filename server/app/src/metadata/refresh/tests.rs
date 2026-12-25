@@ -1,7 +1,10 @@
 use super::mapping::{clear_previous_episode, enrich, lookup, parse, sidecar};
 use super::{
-    Job, combine, episode_interval, library_enabled, merge, refresh_days, thumbnail::original_url,
-    tmdb_hint, translation_inputs,
+    Job,
+    policy::{combine, episode_interval, merge, refresh_days},
+    thumbnail::original_url,
+    tmdb_hint,
+    translation::{library_enabled, translation_inputs},
 };
 use chrono::NaiveDate;
 use serde_json::json;

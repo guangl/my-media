@@ -1,7 +1,7 @@
 use super::{Source, fail, first};
 use crate::{
+    db::TextRow,
     db::{self, Result, offline},
-    viewing::Data,
 };
 use diesel::{sql_query, sql_types::Text};
 use diesel_async::RunQueryDsl;
@@ -14,7 +14,7 @@ impl Source {
             return Ok(());
         }
         let fresh=sql_query("SELECT EXISTS(SELECT FROM mymedia.bangumi_relations WHERE subject=$1 AND updated>now()-interval '12 hours')::text data")
-            .bind::<Text,_>(id).get_result::<Data>(&mut db::connection(pool).await?).await.map_err(offline)?;
+            .bind::<Text,_>(id).get_result::<TextRow>(&mut db::connection(pool).await?).await.map_err(offline)?;
         if fresh.data == "true" {
             return Ok(());
         }

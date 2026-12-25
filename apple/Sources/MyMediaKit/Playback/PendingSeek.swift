@@ -44,29 +44,6 @@ struct PendingSeek {
   }
 }
 
-// A reload can repeatedly finish seeking to the same frozen frame. Only reset
-// the retry budget once playback advances within a single attempt.
-struct PlaybackRetries {
-  private var attempts = 0
-  private var firstTime: Double?
-
-  mutating func begin() -> Bool {
-    guard attempts < 4 else { return false }
-    attempts += 1
-    firstTime = nil
-    return true
-  }
-
-  mutating func observe(_ time: Double) {
-    guard attempts > 0 else { return }
-    if let firstTime {
-      if time - firstTime >= 0.25 { self = PlaybackRetries() }
-    } else {
-      firstTime = time
-    }
-  }
-}
-
 extension PlayerModel {
   func seekNative(_ info: SessionInfo, interactive: Bool, skipOrigin: Double? = nil) {
     guard let item = native.currentItem else { return }

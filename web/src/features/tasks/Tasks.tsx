@@ -5,7 +5,8 @@ import { useCallback, useEffect, useState } from "react";
 import { Button, Group, Select, Checkbox } from "@mantine/core";
 import { api } from "../../api/client";
 import type { Task } from "../../gen/mymedia/v1/system_pb";
-import { actionableScans, scanActions, labels } from "./taskLabels";
+import { labels } from "../common/taskLabels";
+import { actionableScans, scanActions } from "./taskLabels";
 import { TaskRow } from "./TaskRow";
 import { StackDetail } from "./StackDetail";
 

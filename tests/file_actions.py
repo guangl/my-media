@@ -472,6 +472,7 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
         result = report()
         assert result["pending"] == 0 and result["total"] == 2, result
         exact, related = result["groups"]
+        assert "recommendation" not in exact and "recommendation" not in related
         assert exact["kind"] == "exact" and len(exact["files"]) == 3
         assert all(int(f["allocated"]) == Path(f["path"]).stat().st_blocks * 512 for f in exact["files"])
         assert len({f["inode"] for f in exact["files"]}) == 2
@@ -517,6 +518,8 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
         pair, = [g for g in report()["groups"] if g["kind"] == "sample"]
         assert {f["path"] for f in pair["files"]} == {str(first_clip), str(second_clip)}
         assert all(f["info"]["tracks"][0]["codec"] == "aac" for f in pair["files"])
+        subtitled = next(f for f in pair["files"] if f["path"] == str(second_clip))
+        assert pair.get("recommendation") == {"id": subtitled["id"], "reason": "chinese_subtitles"}, pair
         if os.getenv("MYMEDIA_TEST_BROWSER"):
             from playwright.sync_api import sync_playwright
 
@@ -549,6 +552,7 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
                 boxes.nth(1).check()
                 page.get_by_role("button", name="轨道与版本对比").click()
                 page.get_by_text("三段指纹相似", exact=False).wait_for()
+                page.get_by_text("建议保留 · 中文字幕", exact=True).wait_for()
                 ignore = page.get_by_role("button", name="忽略作品").first
                 page.route("**/manage/duplicates/*", lambda route: route.fulfill(status=409, body="已变化"), times=1)
                 ignore.click()

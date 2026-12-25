@@ -1,4 +1,5 @@
 import Foundation
+import MyMediaAPI
 import SwiftUI
 import Testing
 
@@ -371,4 +372,20 @@ private func sampleEpisodes() -> [Clip] {
   await #expect(throws: URLError.self) {
     try await cache.selection(index, server: "local") { nil }
   }
+}
+
+@Test func catalogAndShelfPreferStructuredMediaOverLegacySummary() {
+  var clip = Clip()
+  clip.technical = "4K HDR · 60 秒"
+  clip.measuredSeconds = 1435
+  clip.videoResolution = "1080p"
+  clip.videoCodec = "hevc"
+  clip.dynamicRange = "Dolby Vision"
+  #expect(clip.qualityBadges == ["1080P", "DOLBY VISION"])
+  #expect(clip.shelfQuality == "HD DV")
+  #expect(clip.detailMetadata == "24 分钟  ·  1080p")
+  clip.dynamicRange = ""
+  #expect(clip.shelfQuality == "HD")
+  clip.technical = ""
+  #expect(clip.qualityBadges == ["1080P"])
 }

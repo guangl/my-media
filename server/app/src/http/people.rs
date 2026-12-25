@@ -1,4 +1,4 @@
-use crate::{System, metadata::people};
+use crate::{db::Database, metadata::people};
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::routing::get;
@@ -7,11 +7,11 @@ use serde::Deserialize;
 use serde_json::Value;
 use std::sync::Arc;
 
-pub(super) fn routes(system: Arc<System>) -> Router {
+pub(super) fn routes(database: Arc<Database>) -> Router {
     Router::new()
         .route("/api/people", get(search))
         .route("/api/people/{id}", get(profile))
-        .with_state(system)
+        .with_state(database)
 }
 
 #[derive(Deserialize)]
@@ -20,7 +20,7 @@ struct Search {
 }
 
 async fn search(
-    State(s): State<Arc<System>>,
+    State(s): State<Arc<Database>>,
     Query(q): Query<Search>,
 ) -> Result<Json<Value>, StatusCode> {
     let name = q.name.trim();
@@ -38,10 +38,10 @@ async fn search(
 }
 
 async fn profile(
-    State(s): State<Arc<System>>,
+    State(s): State<Arc<Database>>,
     Path(id): Path<String>,
 ) -> Result<Json<Value>, StatusCode> {
-    if !people::valid(&id) {
+    if !crate::providers::valid_person(&id) {
         return Err(StatusCode::BAD_REQUEST);
     }
     let pool = s

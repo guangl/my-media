@@ -1,4 +1,5 @@
 import Foundation
+import MyMediaAPI
 import SwiftUI
 import Testing
 
@@ -334,7 +335,7 @@ import Testing
     let address = try #require(env["MYMEDIA_UI_PREVIEW_URL"])
     let client = PlaybackClient(address: address)
     let path = try #require(env["MYMEDIA_WALL_PROOF"])
-    let service = try StatusClient.client(address)
+    let service = try SystemRPC(address)
     let libraries = try await service.listLibraries(request: .init()).libraries
     let library = try #require(libraries.first { ["anime", "series"].contains($0.kind) })
     let query = CatalogQuery.desktopLibrary(library.id, kind: library.kind, rules: CatalogRules())

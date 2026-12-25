@@ -1,3 +1,4 @@
+import { readJson } from "../../api/management";
 import { names } from "./Events";
 import { ReleaseStatus } from "./Release";
 import type { Release } from "./Release";
@@ -65,9 +66,7 @@ export function Summary({ showRelease }: { showRelease: boolean }) {
     enabled: opened,
     refetchInterval: opened ? 30000 : false,
     queryFn: async ({ signal }) => {
-      const res = await fetch("/manage/summary", { signal });
-      if (!res.ok) throw new Error();
-      return (await res.json()) as Report;
+      return readJson<Report>("/manage/summary", { signal });
     },
   });
   const r = data.data?.runtime;

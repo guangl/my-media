@@ -44,6 +44,7 @@ message GetStatusResponse {
   uint32 playback_cache_mib = 16;
   string completion_mode = 17;
   string subtitle_mode = 18;
+  repeated string missing_tools = 19;
 }
 
 message ConfigureRequest {
@@ -220,6 +221,11 @@ message CatalogItem {
   uint32 video_width = 26;
   uint32 video_height = 27;
   string video_resolution = 28;
+  bool refresh_failed = 29;
+  string container = 30;
+  string video_codec = 31;
+  repeated string audio_codecs = 32;
+  string dynamic_range = 33;
 }
 message ContentUnit {
   string title = 1;
@@ -247,6 +253,13 @@ message CatalogResponse {
   uint32 pending = 4;
   uint32 total = 5;
 }
+// Optional identity guard for a pure refresh or recheck of an unchanged target.
+message RefreshIdentity {
+  string path = 1;
+  string work_key = 2;
+  string season = 3;
+  string episode = 4;
+}
 message ChangeItemsRequest {
   string library_id = 1;
   repeated string ids = 2;
@@ -257,6 +270,8 @@ message ChangeItemsRequest {
   string external_id = 7;
   string scope = 8;
   repeated string revisions = 9;
+  // One per id, in the same order. Omit to require exact revisions.
+  repeated RefreshIdentity refresh_identities = 10;
 }
 message ChangeItemsResponse { uint32 affected = 1; }
 message ScanRulesRequest {

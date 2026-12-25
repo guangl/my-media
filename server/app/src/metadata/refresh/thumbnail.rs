@@ -2,7 +2,7 @@ use super::Job;
 use crate::{
     db,
     metadata::{artwork, source::cover_bytes},
-    metrics, poster,
+    poster, resources,
 };
 use reqwest::Url;
 use std::{
@@ -62,7 +62,7 @@ async fn remote(url: &str, claim: &str) -> Option<(usize, String)> {
     }
     let image = async {
         let bytes = if let Some(name) = url.strip_prefix("https://image.tmdb.org/t/p/original/")
-            && artwork::valid("original", name)
+            && crate::providers::valid_artwork("original", name)
         {
             artwork::cached("original", name, false).await?
         } else {
@@ -148,19 +148,19 @@ pub(super) async fn frame(job: &Job) -> String {
     let ok = (extract(&job.path, &temp, "24", SAMPLE).await
         || extract(&job.path, &temp, "0", SAMPLE).await
         || extract(&job.path, &temp, "0", "scale=640:-2").await)
-        && (metrics::tool(
+        && (resources::tool(
             "vips",
             &["thumbnail", &temp, &format!("{output}[Q=82]"), "480"],
         )
         .await
-            || metrics::tool(
+            || resources::tool(
                 "cwebp",
                 &[
                     "-quiet", "-q", "82", "-resize", "480", "0", &temp, "-o", &output,
                 ],
             )
             .await
-            || metrics::tool(
+            || resources::tool(
                 "ffmpeg",
                 &[
                     "-nostdin",
@@ -208,7 +208,7 @@ pub(super) async fn episode_frame(job: &Job) -> Option<String> {
 const SAMPLE: &str = "scale=640:-2,blackframe=amount=0:threshold=32,metadata=mode=select:key=lavfi.blackframe.pblack:value=90:function=less";
 
 async fn extract(path: &str, temp: &str, start: &str, filter: &str) -> bool {
-    let ok = metrics::tool(
+    let ok = resources::tool(
         "ffmpeg",
         &[
             "-nostdin",

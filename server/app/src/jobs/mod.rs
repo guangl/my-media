@@ -1,6 +1,6 @@
 use crate::db::{Conn, Result, invalid, offline};
 use crate::mymedia::v1::{ManageTaskRequest, Task, WatchTasksResponse};
-use crate::{System, metrics};
+use crate::{db::Database, telemetry};
 use diesel::sql_types::{Double, Integer, Text};
 use diesel::{QueryableByName, sql_query};
 use diesel_async::RunQueryDsl;
@@ -9,8 +9,9 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio_stream::{StreamExt, wrappers::WatchStream};
 pub use worker::RetryPolicy;
+pub(crate) use worker::ScanQueue;
 
-pub(crate) mod background;
+pub(crate) mod index;
 mod worker;
 
 #[derive(QueryableByName)]
@@ -148,9 +149,25 @@ async fn change(c: &mut AsyncPgConnection, id: &str, action: &str) -> diesel::Qu
         .map(|r| r.id)
 }
 
-impl System {
+pub(crate) struct TaskFeed {
+    events: tokio::sync::watch::Sender<Option<Vec<Task>>>,
+}
+
+impl Default for TaskFeed {
+    fn default() -> Self {
+        Self {
+            events: tokio::sync::watch::channel(Some(vec![])).0,
+        }
+    }
+}
+
+impl TaskFeed {
+    pub(crate) fn shutdown(&self) {
+        self.events.send_replace(None);
+    }
+
     pub fn subscribe(&self, initial: Vec<Task>) -> connectrpc::ServiceStream<WatchTasksResponse> {
-        let active = metrics::Counter::enter(&metrics::TASK_STREAMS);
+        let active = telemetry::Counter::enter(&telemetry::TASK_STREAMS);
         let stream = WatchStream::from_changes(self.events.subscribe());
         Box::pin(
             tokio_stream::once(Some(initial))
@@ -167,13 +184,13 @@ impl System {
         )
     }
 
-    pub async fn broadcast(self: Arc<Self>) {
+    pub async fn broadcast(self: Arc<Self>, database: Arc<Database>) {
         loop {
             tokio::time::sleep(Duration::from_millis(700)).await;
             if self.events.receiver_count() == 0 {
                 continue;
             }
-            let next = async { list(self.conn().await?, "").await }.await.ok();
+            let next = async { list(database.conn().await?, "").await }.await.ok();
             self.events.send_if_modified(|snapshot| {
                 if *snapshot == next {
                     return false;

@@ -1,7 +1,8 @@
+use crate::db::uuid;
 use crate::db::{self, Result, invalid, offline};
-use crate::metadata::people;
+
+use crate::db::TextRow;
 use crate::mymedia::v1::{ShelfRequest, ShelfResponse};
-use crate::viewing::Data;
 use connectrpc::ConnectError;
 use diesel::{
     QueryableByName, sql_query,
@@ -9,14 +10,6 @@ use diesel::{
 };
 use diesel_async::{AsyncConnection, RunQueryDsl};
 use std::collections::HashSet;
-
-pub(crate) fn uuid(value: &str) -> bool {
-    value.len() == 36
-        && value.bytes().enumerate().all(|(i, b)| match i {
-            8 | 13 | 18 | 23 => b == b'-',
-            _ => b.is_ascii_hexdigit(),
-        })
-}
 
 pub async fn handle(pool: &db::Db, r: ShelfRequest) -> Result<ShelfResponse> {
     let mut conn = db::connection(pool).await?;
@@ -64,12 +57,13 @@ pub async fn handle(pool: &db::Db, r: ShelfRequest) -> Result<ShelfResponse> {
                 .ok_or_else(|| invalid("请选择收藏目标"))?;
             let add = r.action == "favorite";
             if !fav.tmdb_person_id.is_empty()
-                && (fav.kind != "person" || !people::valid(&fav.tmdb_person_id))
+                && (fav.kind != "person" || !crate::providers::valid_person(&fav.tmdb_person_id))
             {
                 return Err(invalid("人物编号无效"));
             }
             if !fav.bangumi_character_id.is_empty()
-                && (fav.kind != "character" || !people::valid(&fav.bangumi_character_id))
+                && (fav.kind != "character"
+                    || !crate::providers::valid_person(&fav.bangumi_character_id))
             {
                 return Err(invalid("角色编号无效"));
             }
@@ -165,7 +159,7 @@ pub async fn handle(pool: &db::Db, r: ShelfRequest) -> Result<ShelfResponse> {
         concat!("SELECT ", include_str!("lists.sql"), "::text AS data")
     };
     let row = sql_query(query)
-        .get_result::<Data>(&mut conn)
+        .get_result::<TextRow>(&mut conn)
         .await
         .map_err(offline)?;
     serde_json::from_str(&row.data).map_err(offline)

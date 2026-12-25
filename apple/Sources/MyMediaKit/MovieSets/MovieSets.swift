@@ -1,4 +1,5 @@
 import Foundation
+import MyMediaTransport
 
 struct MovieSet: Identifiable, Decodable {
   struct Version: Identifiable, Decodable {

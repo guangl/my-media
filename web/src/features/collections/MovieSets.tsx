@@ -1,3 +1,4 @@
+import { postJson, readJson } from "../../api/management";
 import {
   ActionIcon,
   Button,
@@ -81,9 +82,7 @@ export function MovieSets({ library, selection }: { library: string; selection: 
     queryKey: ["collections", library],
     enabled: opened,
     queryFn: async ({ signal }) => {
-      const res = await fetch(endpoint, { signal });
-      if (!res.ok) throw new Error();
-      return (await res.json()) as Report;
+      return readJson<Report>(endpoint, { signal });
     },
   });
   const report = query.data;
@@ -92,11 +91,7 @@ export function MovieSets({ library, selection }: { library: string; selection: 
     setBusy(true);
     notify("");
     try {
-      const res = await fetch(endpoint, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action, revision: report?.revision, ...fields }),
-      });
+      const res = await postJson(endpoint, { action, revision: report?.revision, ...fields });
       if (!res.ok) notify("未保存，请核对最新合集和所选影片后重试。");
       else if (action === "create") setTitle("");
       await query.refetch();

@@ -1,5 +1,5 @@
 version: v2
 plugins:
   - local: protoc-gen-swift
-    out: ../apple/Sources/MyMediaKit/Generated
-    opt: Visibility=Internal
+    out: ../apple/Sources/MyMediaAPI/Generated
+    opt: Visibility=Package

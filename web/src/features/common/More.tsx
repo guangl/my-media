@@ -1,0 +1,22 @@
+import { useEffect, useRef } from "react";
+
+export function More({ load, busy, failed }: { load: () => void; busy: boolean; failed: boolean }) {
+  const end = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const node = end.current;
+    if (!node || busy || failed) return;
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        if (entry?.isIntersecting) load();
+      },
+      { rootMargin: "220px" },
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [busy, failed, load]);
+  return (
+    <div ref={end} className="loadMore">
+      {failed ? <button onClick={load}>加载失败，点击重试</button> : busy ? "加载中…" : null}
+    </div>
+  );
+}

@@ -1,7 +1,9 @@
 import Foundation
+import MyMediaAPI
 import Testing
 
 @testable import MyMediaKit
+@testable import MyMediaTransport
 @testable import MyMediaUI
 
 @Test @MainActor func rapidLibraryVisitsReuseFreshPaginationUntilInvalidated() async {
@@ -116,4 +118,33 @@ private actor ReadCounter {
   #expect(try !versioned("catalog/v2-cover.webp"))
   #expect(try !versioned("posters/cover.webp"))
   #expect(try !versioned("cover/\(UUID())"))
+}
+
+@Test func transportPreservesServerPrefixAndSeparatesStreamHeaders() throws {
+  let transport = try ConnectTransport("https://nas.local:8443/media///")
+  let unary = try transport.request("example.Service/Read", timeout: 41)
+  #expect(unary.url?.absoluteString == "https://nas.local:8443/media/example.Service/Read")
+  #expect(unary.httpMethod == "POST")
+  #expect(unary.timeoutInterval == 41)
+  #expect(unary.value(forHTTPHeaderField: "Connect-Protocol-Version") == "1")
+  #expect(unary.value(forHTTPHeaderField: "Content-Type") == "application/proto")
+  let stream = try transport.request("example.Service/Watch", streaming: true)
+  #expect(stream.value(forHTTPHeaderField: "Content-Type") == "application/connect+proto")
+  #expect(stream.timeoutInterval == 3600)
+}
+
+@Test func mirrorRechecksSizeWhenReusingAnArtworkDownload() async throws {
+  let base = URL(filePath: "/mirror-test/" + UUID().uuidString)
+  let small = base.appending(path: "poster")
+  let large = base.appending(path: "oversized")
+  let bytes = Data([1, 2, 3])
+  _ = try await ArtworkBytes.shared.load(small) { _ in bytes }
+  #expect(try await MirrorArtwork.fetch(small) == bytes)
+  _ = try await ArtworkBytes.shared.load(large) { _ in Data(count: (8 << 20) + 1) }
+  do {
+    _ = try await MirrorArtwork.fetch(large)
+    Issue.record("Oversized artwork must not enter the offline mirror")
+  } catch let error as URLError {
+    #expect(error.code == .dataLengthExceedsMaximum)
+  }
 }

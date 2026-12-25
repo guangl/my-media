@@ -1,10 +1,10 @@
 import { Button } from "@mantine/core";
-import { describe } from "../overview/status";
+import { describe } from "../common/status";
 import { Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { statusOptions } from "../../api/client";
 import { Connection } from "./Connection";
-import { Libraries } from "./Libraries";
+import { Libraries } from "../configuration/Libraries";
 
 export function Setup() {
   const state = useQuery(statusOptions);

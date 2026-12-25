@@ -1,4 +1,7 @@
-use super::{apply, front_width, jacket_url, private_summary};
+use super::{
+    apply, preview,
+    private::{front_width, jacket_url, private_summary},
+};
 use serde_json::json;
 
 #[test]
@@ -37,4 +40,22 @@ fn prefers_chinese_then_original_over_english_promotions() {
         apply::patch(&json!({"fields":{"series":"First Impression"}}), "", "")["movieSeries"],
         "First Impression"
     );
+}
+
+#[test]
+fn never_expands_invalid_harvest_selections() {
+    let row = json!({"id":"aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa","revision":"1"});
+    assert_eq!(preview::selection(&json!({})).unwrap(), None);
+    assert_eq!(
+        preview::selection(&json!({"targets":[row]})).unwrap(),
+        Some(1)
+    );
+    for targets in [
+        json!([]),
+        json!(null),
+        json!([row, row]),
+        json!([{"id":"wrong","revision":"1"}]),
+    ] {
+        assert!(preview::selection(&json!({"targets":targets})).is_err());
+    }
 }

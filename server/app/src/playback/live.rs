@@ -1,5 +1,5 @@
 use super::{Entry, SESSIONS};
-use crate::{db, viewing::Data};
+use crate::{db, db::TextRow};
 use axum::body::Body;
 use diesel::{sql_query, sql_types::Text};
 use serde_json::{Value, json};
@@ -190,7 +190,7 @@ pub(crate) async fn list(c: &mut db::Conn) -> db::Result<Value> {
     'device',p.device,'duration',p.duration,'position',p.position,'started',p.started_at) ORDER BY p.started_at DESC),'[]')::text AS data
     FROM jsonb_array_elements($1::jsonb) a JOIN mymedia.play_session p ON p.id=(a->>'id')::uuid JOIN mymedia.catalog c ON c.id=p.item_id")
     .bind::<Text,_>(Value::Array(active).to_string());
-    let result = diesel_async::RunQueryDsl::get_result::<Data>(query, c)
+    let result = diesel_async::RunQueryDsl::get_result::<TextRow>(query, c)
         .await
         .map_err(db::offline)?;
     serde_json::from_str(&result.data).map_err(db::offline)
@@ -198,7 +198,7 @@ pub(crate) async fn list(c: &mut db::Conn) -> db::Result<Value> {
 
 pub(crate) fn in_use(path: &std::path::Path) -> bool {
     SESSIONS.lock().unwrap().values().any(|entry| {
-        entry.activity().elapsed().as_secs() < 45
+        entry.active()
             && (std::path::Path::new(&entry.session.path) == path
                 || entry
                     .session

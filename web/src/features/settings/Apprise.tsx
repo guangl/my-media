@@ -1,8 +1,9 @@
+import { getResponse, postJson } from "../../api/management";
 import { Button, Checkbox, Group, PasswordInput, Stack, Switch, TextInput } from "@mantine/core";
 import { useQuery } from "@tanstack/react-query";
 import { Bell, Send } from "lucide-react";
 import { useState } from "react";
-import { useAction } from "../setup/useAction";
+import { useAction } from "../common/useAction";
 
 type Config = {
   base: string;
@@ -17,7 +18,7 @@ export function Apprise() {
   const query = useQuery({
     queryKey: ["apprise"],
     queryFn: async (): Promise<Config> => {
-      const res = await fetch("/manage/apprise", { cache: "no-store" });
+      const res = await getResponse("/manage/apprise", { cache: "no-store" });
       if (!res.ok) throw new Error(await res.text());
       return res.json();
     },
@@ -47,10 +48,14 @@ function Preferences({ initial }: { initial: Config }) {
   function submit(action: string) {
     void run(async () => {
       const { enabled, success, failure, metadataFailure, tag } = data;
-      const res = await fetch("/manage/apprise", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action, key, enabled, success, failure, metadataFailure, tag }),
+      const res = await postJson("/manage/apprise", {
+        action,
+        key,
+        enabled,
+        success,
+        failure,
+        metadataFailure,
+        tag,
       });
       if (!res.ok) return await res.text();
       if (action === "test") return "Apprise 已接受测试通知";

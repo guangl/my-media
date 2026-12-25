@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { pace, remaining } from "./BackgroundJobs";
+import { pace, remaining } from "./queue";
 test("queue estimate waits for a sample and rounds up", () => {
   expect(pace(1, 1190)).toBe("19 小时 50 分钟");
   expect(pace(2, 120)).toBe("1 小时");

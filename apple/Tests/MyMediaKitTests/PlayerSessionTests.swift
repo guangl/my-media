@@ -1,4 +1,5 @@
 import Foundation
+import MyMediaAPI
 import Testing
 
 @testable import MyMediaKit

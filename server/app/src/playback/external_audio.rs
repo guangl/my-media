@@ -1,6 +1,6 @@
 //! Enumerate only same-stem companion files. Never accept a client filesystem path.
-use super::{inspect, number};
-use crate::scanner::{captions, version, video_extension};
+use super::{inspection::inspect, number};
+use crate::media::{captions, version, video_extension};
 use std::collections::HashSet;
 use std::path::Path;
 use std::time::Duration;

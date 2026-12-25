@@ -1,7 +1,7 @@
 use super::{File, Item, disk, stale};
 use crate::{
     db::{Result, invalid},
-    library, metrics, playback, scanner,
+    library, media, resources, telemetry,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -25,8 +25,8 @@ pub(super) struct Track {
 
 impl Track {
     pub(super) fn validate(&self, protected: &[PathBuf]) -> Result<()> {
-        if !scanner::same(self.video.to_str().ok_or_else(stale)?, &self.stamp)
-            || playback::live::in_use(&self.video)
+        if !media::same(self.video.to_str().ok_or_else(stale)?, &self.stamp)
+            || resources::in_use(&self.video)
             || protected.iter().any(|p| self.video.starts_with(p))
         {
             return Err(invalid("关联视频已更改、正在播放或受下载器保护"));
@@ -44,7 +44,7 @@ pub(super) fn plan(items: &[Item], source: &str, index: usize) -> Result<File> {
                 || !i
                     .path
                     .to_str()
-                    .is_some_and(|p| scanner::same(p, &i.fingerprint))
+                    .is_some_and(|p| media::same(p, &i.fingerprint))
         })
     {
         return Err(stale());
@@ -90,7 +90,7 @@ pub(super) fn plan(items: &[Item], source: &str, index: usize) -> Result<File> {
     Ok(File {
         path: from.path.clone(),
         item: None,
-        stamp: scanner::version(&meta),
+        stamp: media::version(&meta),
         bytes: meta.len(),
         allocated: Some(meta.blocks().saturating_mul(512)),
         links: meta.nlink(),
@@ -115,7 +115,7 @@ pub(super) async fn extract(file: &File) -> Result<NamedTempFile> {
         .ok_or_else(stale)?;
     let failed = |_| invalid("无法创建外挂文件，请检查权限和剩余空间");
     let output = NamedTempFile::new_in(dir).map_err(failed)?;
-    let _child = metrics::Counter::enter(&metrics::CHILDREN);
+    let _child = telemetry::Counter::enter(&telemetry::CHILDREN);
     let status = timeout(
         Duration::from_secs(900),
         Command::new("ffmpeg")

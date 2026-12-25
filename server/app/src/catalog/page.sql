@@ -105,6 +105,9 @@ WITH items AS NOT MATERIALIZED (
             WHEN $13 THEN key IN ('title','original','date','country','genres','rating','status','poster','year','resolution',
                 'episodeTitle','episodeAirDate','still','duration','runtime','backdrop','logo','episodeCount','seasonCount')
             ELSE true END),'[]'),
+        'refreshFailed',refresh_failures>0 AND NOT held AND problem='' AND state NOT IN ('offline','missing'),
+        'container',media_info->>'container','videoCodec',media_info->>'video',
+        'audioCodecs',media_info->'audio','dynamicRange',media_info->>'range',
         'measuredSeconds',media_info->'duration','videoWidth',media_info->'width',
         'videoHeight',media_info->'height','videoResolution',media_info->>'resolution',
         'locked',locked,'nextRefresh',COALESCE(refresh_at::text,''),'revision',revision::text,

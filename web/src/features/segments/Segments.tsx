@@ -1,3 +1,4 @@
+import { getResponse, postJson } from "../../api/management";
 import { Button, Group, Select } from "@mantine/core";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
@@ -11,16 +12,9 @@ const modes = [
 type Policy = { opening: string; ending: string };
 const queryKey = ["skipDefaults"];
 async function defaults(update?: Policy, signal?: AbortSignal): Promise<Policy> {
-  const response = await fetch(
-    "/manage/skip-defaults",
-    update
-      ? {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(update),
-        }
-      : { signal },
-  );
+  const response = update
+    ? await postJson("/manage/skip-defaults", update)
+    : await getResponse("/manage/skip-defaults", { signal });
   if (!response.ok) throw new Error();
   return response.json();
 }

@@ -1,3 +1,4 @@
+import { postJson, readJson } from "../../api/management";
 import { Badge, Button, Group, Stack, Text } from "@mantine/core";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
@@ -35,9 +36,7 @@ export function CaptionEvidence({ library, item }: { library: string; item: Cata
   const query = useQuery<Report>({
     queryKey: ["captionEvidence", library, item.id, item.revision],
     queryFn: async ({ signal }) => {
-      const response = await fetch("/manage/subtitles/" + library + "?item=" + item.id, { signal });
-      if (!response.ok) throw new Error();
-      return response.json();
+      return readJson<Report>("/manage/subtitles/" + library + "?item=" + item.id, { signal });
     },
     refetchInterval: (q) =>
       ["running", "queued"].includes(q.state.data?.jobs[0]?.status ?? "") ? 4000 : false,
@@ -94,9 +93,7 @@ export function SubtitleJobs({
 
     refetchInterval: 3000,
     queryFn: async ({ signal }) => {
-      const response = await fetch(path, { signal });
-      if (!response.ok) throw new Error();
-      return response.json();
+      return readJson<Report>(path, { signal });
     },
   });
   const report = query.data;
@@ -104,14 +101,10 @@ export function SubtitleJobs({
     if (busy) return;
     wait(true);
     try {
-      const response = await fetch(path, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          all,
-          review,
-          items: items.map(({ id, revision }) => ({ id, revision })),
-        }),
+      const response = await postJson(path, {
+        all,
+        review,
+        items: items.map(({ id, revision }) => ({ id, revision })),
       });
       if (!response.ok) {
         setMessage(await response.text());

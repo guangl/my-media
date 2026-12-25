@@ -3,27 +3,6 @@ import Observation
 import SwiftData
 import SwiftProtobuf
 
-#if os(macOS)
-  import AppKit
-
-  private final class DownloadTile: NSView {
-    var percent = -1
-    override func draw(_ dirtyRect: NSRect) {
-      NSApp.applicationIconImage.draw(in: bounds)
-      guard percent >= 0 else { return }
-      let track = NSRect(
-        x: bounds.width * 0.11, y: bounds.height * 0.1,
-        width: bounds.width * 0.78, height: bounds.height * 0.09)
-      NSColor.black.withAlphaComponent(0.82).setFill()
-      NSBezierPath(roundedRect: track, xRadius: 6, yRadius: 6).fill()
-      var fill = track.insetBy(dx: 2, dy: 2)
-      fill.size.width *= CGFloat(percent) / 100
-      NSColor.systemMint.setFill()
-      NSBezierPath(roundedRect: fill, xRadius: 4, yRadius: 4).fill()
-    }
-  }
-#endif
-
 @MainActor @Observable
 final class DownloadStore {
   static let shared = try? DownloadStore(
@@ -155,44 +134,6 @@ final class DownloadStore {
     resumeQueue()
   }
 
-  private enum TransferFailure: Error {
-    case sessionInvalidated
-    case temporarilyUnavailable
-  }
-
-  static func checkedResponse(_ response: URLResponse, status: Int) throws -> HTTPURLResponse {
-    guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
-    switch http.statusCode {
-    case status: return http
-    case 404, 410, 412: throw TransferFailure.sessionInvalidated
-    case 408, 502, 503, 504: throw TransferFailure.temporarilyUnavailable
-    default: throw URLError(.badServerResponse)
-    }
-  }
-
-  static func renewingSession(_ attempt: () async throws -> Void) async throws {
-    do {
-      try await attempt()
-    } catch TransferFailure.sessionInvalidated {
-      // A server restart loses session URLs. Reopen once and revalidate the persisted ETag.
-      try Task.checkCancellation()
-      try await attempt()
-    }
-  }
-
-  static func transient(_ error: Error) -> Bool {
-    if case TransferFailure.temporarilyUnavailable = error { return true }
-    if let code = (error as? URLError)?.code {
-      return [
-        .timedOut, .cannotFindHost, .cannotConnectToHost, .networkConnectionLost,
-        .dnsLookupFailed, .notConnectedToInternet,
-      ].contains(code)
-    }
-    guard let rpc = error as? ConnectError else { return false }
-    if let cause = rpc.exception as? URLError { return transient(cause) }
-    return [.unavailable, .deadlineExceeded].contains(rpc.code)
-  }
-
   func retryLater(_ server: String, delay: Duration = .seconds(30)) {
     guard waiting.insert(server).inserted else { return }
     Task { [weak self] in
@@ -201,31 +142,6 @@ final class DownloadStore {
       self?.resumeQueue()
     }
   }
-
-  #if os(macOS)
-    func updateDock(_ row: OfflineCopy? = nil) {
-      guard self === Self.shared, let app = NSApp else { return }
-      let dock = app.dockTile
-      if let row {
-        guard let tile = dock.contentView as? DownloadTile, row.size > 0 else { return }
-        let percent = Int(Double(row.received) / Double(row.size) * 100)
-        guard tile.percent != percent else { return }
-        tile.percent = percent
-      } else {
-        let query = FetchDescriptor<OfflineCopy>(predicate: #Predicate { $0.queued == true })
-        let count = (try? context.fetchCount(query)) ?? 0
-        dock.badgeLabel = count > 0 ? String(count) : nil
-        if count == 0 {
-          dock.contentView = nil
-        } else if dock.contentView == nil {
-          dock.contentView = DownloadTile(frame: NSRect(origin: .zero, size: dock.size))
-        } else if active == nil {
-          (dock.contentView as? DownloadTile)?.percent = -1
-        }
-      }
-      dock.display()
-    }
-  #endif
 
   func resumeQueue() {
     #if os(iOS)

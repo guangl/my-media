@@ -1,50 +1,18 @@
-use crate::{db, playback, viewing::Data};
-use diesel::connection::InstrumentationEvent;
+use crate::telemetry::{
+    ACTIVE, CHECKOUTS, CHILDREN, CLAIMS, HASHES, INGESTED, MEDIA_BYTES, PROBES, QUEUE_MS, RPC,
+    RPC_US, SLOW_SQL, SQL, STARTED, TASK_STREAMS, WAIT,
+};
+use crate::{db, db::TextRow};
 use diesel::sql_query;
 use serde_json::{Value, json};
 use std::fmt::Write;
-use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
-use std::time::{Duration, Instant};
-use tokio::sync::{Mutex, Semaphore, SemaphorePermit};
+use std::sync::atomic::Ordering::Relaxed;
 
 pub(crate) mod events;
 mod library;
 pub(crate) mod report;
 #[cfg(test)]
 mod tests;
-
-pub static STARTED: std::sync::LazyLock<chrono::DateTime<chrono::Utc>> =
-    std::sync::LazyLock::new(chrono::Utc::now);
-pub(crate) static RPC: AtomicU64 = AtomicU64::new(0);
-pub(crate) static RPC_US: AtomicU64 = AtomicU64::new(0);
-pub(crate) static MEDIA_BYTES: AtomicU64 = AtomicU64::new(0);
-pub(crate) static HASHES: AtomicU64 = AtomicU64::new(0);
-pub(crate) static TASK_STREAMS: AtomicU64 = AtomicU64::new(0);
-pub static PROBES: AtomicU64 = AtomicU64::new(0);
-pub static INGESTED: AtomicU64 = AtomicU64::new(0);
-pub static SQL: AtomicU64 = AtomicU64::new(0);
-pub static WAIT: AtomicU64 = AtomicU64::new(0);
-pub static CHECKOUTS: AtomicU64 = AtomicU64::new(0);
-pub static CLAIMS: AtomicU64 = AtomicU64::new(0);
-pub static QUEUE_MS: AtomicU64 = AtomicU64::new(0);
-static SLOW_SQL: AtomicU64 = AtomicU64::new(0);
-pub fn instrument() -> impl FnMut(InstrumentationEvent<'_>) + Send + 'static {
-    let mut started = None;
-    move |e| match e {
-        InstrumentationEvent::StartQuery { .. } => {
-            SQL.fetch_add(1, Relaxed);
-            started = Some(Instant::now());
-        }
-        InstrumentationEvent::FinishQuery { .. }
-            if started
-                .take()
-                .is_some_and(|at| at.elapsed().as_micros() > 15_000) =>
-        {
-            SLOW_SQL.fetch_add(1, Relaxed);
-        }
-        _ => {}
-    }
-}
 
 pub async fn render() -> String {
     let mut out = String::new();
@@ -149,22 +117,6 @@ async fn resident_bytes() -> Option<u64> {
     None
 }
 
-pub static CHILDREN: AtomicU64 = AtomicU64::new(0);
-pub static ACTIVE: AtomicU64 = AtomicU64::new(0);
-pub struct Counter(pub &'static AtomicU64);
-impl Counter {
-    pub fn enter(counter: &'static AtomicU64) -> Self {
-        counter.fetch_add(1, Relaxed);
-        Self(counter)
-    }
-}
-
-impl Drop for Counter {
-    fn drop(&mut self) {
-        self.0.fetch_sub(1, Relaxed);
-    }
-}
-
 fn usage() -> (f64, u64) {
     // getrusage returns KiB on Linux and bytes on Darwin.
     let mut value = std::mem::MaybeUninit::<libc::rusage>::uninit();
@@ -182,143 +134,13 @@ fn usage() -> (f64, u64) {
     )
 }
 
-// Long decodes share two of four background slots. Acquire the narrower
-// permit first so waiting analysis never takes capacity from ingest.
-static BACKGROUND: Semaphore = Semaphore::const_new(4);
-static ANALYSIS: Semaphore = Semaphore::const_new(2);
-
-pub(crate) struct ChildSlot {
-    _count: Counter,
-    _slot: SemaphorePermit<'static>,
-    _analysis: Option<SemaphorePermit<'static>>,
-}
-
-pub(crate) async fn background_child(analysis: bool) -> ChildSlot {
-    let analysis = if analysis {
-        Some(ANALYSIS.acquire().await.expect("static semaphore"))
-    } else {
-        None
-    };
-    let slot = BACKGROUND.acquire().await.expect("static semaphore");
-    // Playback may have started while this tool waited for a slot.
-    // Yield once here rather than repeatedly deferring a waiting child.
-    playback::yield_to_playback().await;
-    ChildSlot {
-        _count: Counter::enter(&CHILDREN),
-        _slot: slot,
-        _analysis: analysis,
-    }
-}
-
-pub async fn tool(program: &str, args: &[&str]) -> bool {
-    let _guard = background_child(false).await;
-    let mut cmd = tokio::process::Command::new(program);
-    cmd.args(args)
-        .env("VIPS_CONCURRENCY", "1")
-        .kill_on_drop(true)
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null());
-    matches!(tokio::time::timeout(std::time::Duration::from_secs(10),cmd.status()).await,Ok(Ok(s)) if s.success())
-}
-
-#[derive(Default)]
-pub(crate) struct Diagnostics {
-    vips: ToolCheck,
-    ffmpeg: ToolCheck,
-}
-
-#[derive(Default)]
-enum Availability {
-    #[default]
-    Unknown,
-    Available,
-    RetryAt(Instant),
-}
-
-#[derive(Default)]
-struct ToolCheck(Mutex<Availability>);
-
-impl ToolCheck {
-    // Keep successful probes for the lifetime of this process. A cold
-    // executable can miss its deadline, so coalesce retries per tool.
-    async fn check(&self, probe: impl Future<Output = bool>) -> bool {
-        let mut state = self.0.lock().await;
-        match *state {
-            Availability::Available => return true,
-            Availability::RetryAt(deadline) if Instant::now() < deadline => return false,
-            _ => {}
-        }
-        let ok = probe.await;
-        *state = if ok {
-            Availability::Available
-        } else {
-            Availability::RetryAt(Instant::now() + Duration::from_secs(30))
-        };
-        ok
-    }
-}
-
-impl Diagnostics {
-    pub(crate) async fn status(&self) -> String {
-        let label = |ok| if ok { "可用" } else { "未检测到" };
-        let (v, f) = tokio::join!(
-            self.vips.check(tool("vips", &["--version"])),
-            self.ffmpeg.check(tool("ffmpeg", &["-version"]))
-        );
-        format!("libvips {} · FFmpeg {}", label(v), label(f))
-    }
-}
-
-/// Offline smoke test using only tools shipped in the release image.
-pub async fn check_images() -> std::io::Result<()> {
-    let dir = std::env::temp_dir().join(format!("mymedia-check-{}", std::process::id()));
-    tokio::fs::create_dir(&dir).await?;
-    let result = async {
-        for ext in ["png", "jpg"] {
-            let input = dir.join(format!("input.{ext}")).display().to_string();
-            let output = dir.join(format!("output-{ext}.webp")).display().to_string();
-            if !tool("vips", &["black", &input, "320", "180", "--bands", "3"]).await
-                || !tool(
-                    "vips",
-                    &["thumbnail", &input, &format!("{output}[Q=82]"), "160"],
-                )
-                .await
-                || !tool("vips", &["avg", &output]).await
-            {
-                return Err(std::io::Error::other("libvips 编解码失败"));
-            }
-            for (field, expected) in [("width", "160"), ("height", "90")] {
-                let _guard = Counter::enter(&CHILDREN);
-                let info = tokio::time::timeout(
-                    std::time::Duration::from_secs(5),
-                    tokio::process::Command::new("vipsheader")
-                        .args(["-f", field, &output])
-                        .kill_on_drop(true)
-                        .output(),
-                )
-                .await??;
-                if !info.status.success()
-                    || String::from_utf8_lossy(&info.stdout).trim() != expected
-                {
-                    return Err(std::io::Error::other("缩略图尺寸不符"));
-                }
-            }
-            println!("{ext} -> WebP 160x90 OK");
-        }
-        Ok(())
-    }
-    .await;
-    tokio::fs::remove_dir_all(dir).await?;
-    result
-}
-
 pub(crate) async fn summary(c: &mut db::Conn) -> db::Result<Value> {
     let mut report = c
         .build_transaction()
         .read_only()
         .repeatable_read()
         .run::<_, diesel::result::Error, _>(async |c| {
-            let data = diesel_async::RunQueryDsl::get_result::<Data>(
+            let data = diesel_async::RunQueryDsl::get_result::<TextRow>(
                 sql_query(include_str!("summary.sql")),
                 c,
             )

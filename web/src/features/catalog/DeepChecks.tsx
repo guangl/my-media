@@ -1,3 +1,4 @@
+import { postJson, readJson } from "../../api/management";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Button, Group, Select, NumberInput, TextInput } from "@mantine/core";
@@ -52,9 +53,7 @@ export function DeepChecks({
       days: number;
       due: string | null;
     }> => {
-      const r = await fetch(base + "/schedule", { signal });
-      if (!r.ok) throw new Error();
-      return r.json();
+      return readJson(base + "/schedule", { signal });
     },
   });
   const [saving, setSaving] = useState(false);
@@ -66,18 +65,14 @@ export function DeepChecks({
     }
     setSaving(true);
     try {
-      const r = await fetch(base + "/schedule", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          revision: plan.data.revision,
-          days: form.get("days") === "cron" ? 0 : Number(form.get("days")),
-          cron: form.get("days") === "cron" ? String(form.get("cron")).trim() : "",
-          cpuPercent: Number(form.get("cpuPercent")),
-          mibPerSecond: Number(form.get("mibPerSecond")),
-          rate: Number(form.get("rate")),
-          delay: Number(form.get("delay")),
-        }),
+      const r = await postJson(base + "/schedule", {
+        revision: plan.data.revision,
+        days: form.get("days") === "cron" ? 0 : Number(form.get("days")),
+        cron: form.get("days") === "cron" ? String(form.get("cron")).trim() : "",
+        cpuPercent: Number(form.get("cpuPercent")),
+        mibPerSecond: Number(form.get("mibPerSecond")),
+        rate: Number(form.get("rate")),
+        delay: Number(form.get("delay")),
       });
       notify(r.ok ? "已保存深检计划。" : "未保存，请核对最新计划。");
       await plan.refetch();
@@ -93,22 +88,16 @@ export function DeepChecks({
     enabled: open,
     refetchInterval: open ? 5000 : false,
     queryFn: async ({ signal }): Promise<Result[]> => {
-      const r = await fetch(base, { signal });
-      if (!r.ok) throw new Error();
-      return r.json();
+      return readJson(base, { signal });
     },
   });
   async function schedule() {
     if (!item) return;
     try {
-      const r = await fetch(base, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          item: item.id,
-          revision: Number(item.revision),
-          delay: Number(delay),
-        }),
+      const r = await postJson(base, {
+        item: item.id,
+        revision: Number(item.revision),
+        delay: Number(delay),
       });
       if (!r.ok) throw new Error(await r.text());
       notify("已加入深检队列。");

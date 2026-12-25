@@ -1,4 +1,4 @@
-use crate::{System, db, metrics, playback};
+use crate::{db, metrics, playback, system::System, telemetry};
 use axum::body::Body;
 use axum::response::IntoResponse;
 use axum::{
@@ -41,14 +41,14 @@ async fn protect(req: Request, next: Next) -> axum::response::Response {
     let start = Instant::now();
     let response = next.run(req).await;
     if rpc {
-        metrics::RPC_US.fetch_add(start.elapsed().as_micros() as u64, Relaxed);
-        metrics::RPC.fetch_add(1, Relaxed);
+        telemetry::RPC_US.fetch_add(start.elapsed().as_micros() as u64, Relaxed);
+        telemetry::RPC.fetch_add(1, Relaxed);
     }
     if stream && response.status().is_success() {
         return response.map(|body| {
             Body::from_stream(body.into_data_stream().map(|chunk| {
                 if let Ok(bytes) = &chunk {
-                    metrics::MEDIA_BYTES.fetch_add(bytes.len() as u64, Relaxed);
+                    telemetry::MEDIA_BYTES.fetch_add(bytes.len() as u64, Relaxed);
                 }
                 chunk
             }))
@@ -71,12 +71,12 @@ pub async fn router(system: Arc<System>) -> std::io::Result<Router> {
     }
     let page = ServeFile::new(format!("{root}/index.html"));
     let app = Router::new()
-        .merge(characters::routes(system.clone()))
-        .merge(files::routes(system.clone()))
-        .merge(harvest::routes(system.clone()))
-        .merge(people::routes(system.clone()))
-        .merge(subtitles::routes(system.clone()))
-        .merge(watch_order::routes(system.clone()))
+        .merge(characters::routes(system.database.clone()))
+        .merge(files::routes(system.database.clone()))
+        .merge(harvest::routes(system.database.clone()))
+        .merge(people::routes(system.database.clone()))
+        .merge(subtitles::routes(system.database.clone()))
+        .merge(watch_order::routes(system.database.clone()))
         .merge(manage::routes(system))
         .nest_service(
             "/images/catalog",

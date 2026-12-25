@@ -1,4 +1,4 @@
-use crate::{System, db, viewing::Data};
+use crate::{db, db::TextRow, system::System};
 use axum::{
     Json,
     extract::{Query, State},
@@ -19,11 +19,11 @@ pub(super) struct Page {
     issue: String,
 }
 pub(super) async fn read(State(s): State<Arc<System>>, Query(page): Query<Page>) -> Response {
-    let mut conn = s.conn().await.map_err(error)?;
+    let mut conn = s.database.conn().await.map_err(error)?;
     let data = sql_query(include_str!("maintenance.sql"))
         .bind::<Text, _>(page.offset.to_string())
         .bind::<Text, _>(page.issue)
-        .get_result::<Data>(&mut conn)
+        .get_result::<TextRow>(&mut conn)
         .await
         .map_err(|_| error(db::offline(())))?;
     serde_json::from_str(&data.data)
@@ -67,7 +67,7 @@ pub(super) async fn write(State(s): State<Arc<System>>, Json(input): Json<Value>
  };
     let n = sql_query(sql)
         .bind::<Text, _>(input.to_string())
-        .execute(&mut s.conn().await.map_err(error)?)
+        .execute(&mut s.database.conn().await.map_err(error)?)
         .await
         .map_err(|_| {
             error(db::invalid(if input["action"] == "identify" {

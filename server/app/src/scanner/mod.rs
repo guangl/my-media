@@ -1,34 +1,34 @@
 use crate::db::{Result, invalid, offline};
-use crate::mymedia::v1::{FieldValue, ScanRulesRequest, ScanRulesResponse};
-use crate::{db, library, metadata, metrics, playback, services};
+use crate::media::{
+    captions,
+    files::{current, walk},
+    probe::{self, below},
+};
+use crate::mymedia::v1::ScanRulesRequest;
+use crate::{db, library, resources, services};
 use diesel::sql_types::{Array, BigInt, Bool, Text};
 use diesel::{QueryableByName, sql_query};
-use diesel_async::{AsyncConnection, RunQueryDsl};
-pub(crate) use files::video_extension;
-use files::{Rules, checked_exists, current, walk};
-pub use files::{same, version};
+use diesel_async::RunQueryDsl;
 use futures_util::{StreamExt, stream};
 use identify::identify;
-pub(crate) use imports::simplified;
 pub use monitor::monitor;
-use probe::{below, probe};
-use serde_json::{Value, json};
+use reconciliation::{check_missing, flush, reconcile, relocations};
+pub use rules::rules;
+use serde_json::json;
 use std::collections::HashMap;
 use std::path::Path;
 use std::time::Duration;
 use tokio::sync::watch;
 
-pub(crate) mod captions;
 mod contents;
-pub(crate) mod discs;
-mod files;
 mod identify;
 mod imports;
 mod monitor;
-pub(crate) mod probe;
+mod reconciliation;
+mod rules;
+
 #[cfg(test)]
 mod tests;
-mod tracks;
 
 #[derive(QueryableByName)]
 struct Config {
@@ -83,249 +83,10 @@ struct Short {
     fingerprint: String,
 }
 
-pub async fn rules(pool: &db::Db, mut r: ScanRulesRequest) -> Result<ScanRulesResponse> {
-    let cfg = config(pool, &r.library_id).await?;
-    let mut reply = ScanRulesResponse::default();
-    match r.action.as_str() {
-        "get" => {
-            r = settings(&cfg, &r.library_id)?;
-        }
-        "save" => {
-            if library::local_only(&cfg.kind) && r.provider != "local" {
-                return Err(invalid("此媒体库仅支持本地识别"));
-            }
-            Rules::parse(&r)?;
-            if r.provider != "auto" {
-                metadata::provider(&r.provider)?;
-            }
-            r.action.clear();
-            r.after.clear();
-            let mut c = db::connection(pool).await?;
-            sql_query("WITH updated AS (UPDATE mymedia.library SET provider=$2,rules=$3::jsonb,rules_version=rules_version+1,dirty_at=now() WHERE id=$1::uuid RETURNING id)
-            UPDATE mymedia.catalog SET provider=CASE WHEN external_id='' THEN $2 ELSE provider END,
-            refresh_at=CASE WHEN problem='' AND library_id NOT IN (SELECT id FROM mymedia.library WHERE kind IN ('music','novel','comic')) THEN now() END,claim=NULL,revision=revision+1
-            WHERE library_id IN (SELECT id FROM updated) AND NOT removed AND ((external_id='' AND provider<>$2) OR $4)")
-                .bind::<Text,_>(&r.library_id).bind::<Text,_>(&r.provider).bind::<Text,_>(serde_json::to_string(&r).map_err(offline)?)
-                .bind::<Bool,_>(settings(&cfg,&r.library_id)?.refresh_days!=r.refresh_days).execute(&mut c).await.map_err(offline)?;
-        }
-        "preview" => {
-            let downloading = services::downloads(pool).await?;
-            let mut rows = Vec::new();
-            for root in cfg.roots {
-                let (tx, _rx) = watch::channel((0, 0));
-                let w = walk(&root, &cfg.kind, &r, tx).await?;
-                reply.excluded += w.skip.len() as u32;
-                rows.extend(w.skip);
-                for f in w.files {
-                    let reason = if downloading
-                        .iter()
-                        .any(|p| Path::new(&f.path).starts_with(p))
-                    {
-                        reply.excluded += 1;
-                        "下载中"
-                    } else if r.min_seconds > 0
-                        && !matches!(cfg.kind.as_str(), "novel" | "comic")
-                        && below(probe(&f, cfg.kind == "music").await.2, r.min_seconds)
-                    {
-                        reply.excluded += 1;
-                        "低于最小时长"
-                    } else {
-                        reply.included += 1;
-                        "纳入扫描"
-                    };
-                    rows.push((f.path, reason.into()));
-                }
-            }
-            rows.sort_unstable();
-            for (key, value) in rows.into_iter().filter(|(k, _)| k > &r.after).take(101) {
-                if reply.preview.len() == 100 {
-                    reply.next = reply.preview.last().unwrap().key.clone();
-                    break;
-                }
-                reply.preview.push(FieldValue {
-                    key,
-                    value,
-                    ..Default::default()
-                })
-            }
-        }
-        _ => return Err(invalid("未知规则操作")),
-    }
-    reply.rules = Some(r).into();
-    Ok(reply)
-}
-
 pub struct Lease {
     pub id: String,
     pub token: String,
     pub library: String,
-}
-
-// Rename changes ctime. Match only a unique (device, inode, size, mtime)
-// pair within this root. Never merge copies or infer identity from a title.
-fn physical_key(fp: &str) -> Option<&str> {
-    let (end, _) = fp.match_indices(':').nth(4)?;
-    Some(&fp[..end])
-}
-
-fn relocations(old: &HashMap<String, Known>, files: &[files::File]) -> HashMap<String, String> {
-    let mut unique = HashMap::new();
-    for k in old.values() {
-        if let Some(key) = physical_key(&k.fingerprint) {
-            unique
-                .entry(key)
-                .and_modify(|v| *v = None)
-                .or_insert(Some(&k.path));
-        }
-    }
-    let mut counts = HashMap::new();
-    for f in files {
-        if let Some(key) = physical_key(&f.version) {
-            *counts.entry(key).or_insert(0) += 1;
-        }
-    }
-    let mut moves = HashMap::new();
-    for f in files {
-        if old.contains_key(&f.path) || f.bytes == 0 {
-            continue;
-        }
-        if let Some(key) = physical_key(&f.version)
-            && counts.get(key) == Some(&1)
-            && let Some(Some(path)) = unique.get(key)
-            && matches!(Path::new(path).symlink_metadata(),Err(e) if e.kind()==std::io::ErrorKind::NotFound)
-        {
-            moves.insert(f.path.clone(), (*path).clone());
-        }
-    }
-    moves
-}
-
-async fn flush(
-    pool: &db::Db,
-    l: &Lease,
-    root: &str,
-    rules_version: i64,
-    rows: &mut Vec<Value>,
-) -> Result<()> {
-    if rows.is_empty() {
-        return Ok(());
-    }
-    let mut c = db::connection(pool).await?;
-    let batch = serde_json::to_string(rows).map_err(offline)?;
-    let n = c
-        .transaction::<_, diesel::result::Error, _>(async |conn| {
-            for row in rows.iter() {
-                if let (Some(old), Some(fp), Some(new)) = (
-                    row["previous"].as_str(),
-                    row["previous_fp"].as_str(),
-                    row["path"].as_str(),
-                ) {
-                    let updated = sql_query(include_str!("relocate.sql"))
-                        .bind::<Text, _>(&l.library)
-                        .bind::<Text, _>(old)
-                        .bind::<Text, _>(new)
-                        .bind::<Text, _>(fp)
-                        .execute(conn)
-                        .await?;
-                    if updated != 1 {
-                        return Err(diesel::result::Error::RollbackTransaction);
-                    }
-                }
-            }
-            let n = sql_query(include_str!("flush.sql"))
-                .bind::<Text, _>(&l.id)
-                .bind::<Text, _>(&l.token)
-                .bind::<Text, _>(&l.library)
-                .bind::<Text, _>(root)
-                .bind::<Text, _>(&batch)
-                .bind::<BigInt, _>(rules_version)
-                .bind::<Bool, _>(crate::files::auto::organize_new())
-                .execute(conn)
-                .await?;
-            if n != rows.len() {
-                return Err(diesel::result::Error::RollbackTransaction);
-            }
-            if std::env::var("MYMEDIA_AUTO_CAPTION_REVIEW").as_deref()==Ok("1") {
-                sql_query("INSERT INTO mymedia.subtitle_job(item_id,version,status,review)
-                  SELECT f.id,f.fingerprint,'queued',true FROM jsonb_to_recordset($2::jsonb) b(path text)
-                  JOIN mymedia.review_file f ON f.library_id=$1::uuid AND f.path=b.path
-                  WHERE f.problem='' AND f.media_info->>'captionReview' IS NULL
-                  AND coalesce(f.media_info->>'chinese','')<>'yes'
-                  AND coalesce(f.media_info->>'sidecar','no')<>'yes'
-                  ORDER BY f.id ON CONFLICT(item_id) DO UPDATE SET status='queued',review=true,
-                   version=excluded.version,updated=now(),lease=NULL,stage='',detail='',digest=NULL,attempt=0
-                  WHERE mymedia.subtitle_job.version<>excluded.version")
-                   .bind::<Text,_>(&l.library).bind::<Text,_>(&batch).execute(conn).await?;
-            }
-            Ok(n)
-        })
-        .await
-        .map_err(|e| match e {
-            diesel::result::Error::RollbackTransaction => {
-                invalid("文件关联、扫描租约或规则已变化，请重新扫描")
-            }
-            other => offline(other),
-        })?;
-    metrics::INGESTED.fetch_add(n as u64, std::sync::atomic::Ordering::Relaxed);
-    rows.clear();
-    Ok(())
-}
-
-#[derive(Default)]
-struct Missing {
-    absent: Vec<String>,
-    protected: Vec<String>,
-}
-
-fn check_missing(root: &Path, known: HashMap<String, Known>, total: usize) -> Result<Missing> {
-    let mut missing = Missing::default();
-    for (path, k) in known {
-        // Recheck every path, including previously held records. A rule
-        // exclusion must not put unrelated, genuinely absent files on hold.
-        if checked_exists(root, Path::new(&path), &k.fingerprint)? {
-            missing.protected.push(k.id);
-        } else {
-            missing.absent.push(k.id);
-        }
-    }
-    // A detached or unexpectedly empty root must not clear the library.
-    if missing.absent.len() * 2 >= total {
-        missing.protected.append(&mut missing.absent);
-    }
-    Ok(missing)
-}
-
-async fn reconcile(
-    pool: &db::Db,
-    l: &Lease,
-    cfg: &Config,
-    missing: Missing,
-    again: bool,
-) -> Result<()> {
-    // Manual scans have already verified absence on the original device.
-    // Watch events still need a grace period for moves and partial copies.
-    sql_query("WITH valid AS (
-        SELECT s.library_id,s.trigger_kind='manual' AS manual FROM mymedia.scan s JOIN mymedia.library l ON l.id=s.library_id
-        WHERE s.id=$1::uuid AND s.lease=$2::uuid AND s.status='running' AND s.expires>now() AND l.rules_version=$3 FOR UPDATE OF s
-    ), candidates AS (
-        SELECT unnest($4::text[])::uuid AS id,false AS protect
-        UNION ALL SELECT unnest($5::text[])::uuid,true
-    ), gone AS (
-        UPDATE mymedia.catalog c SET missing_since=COALESCE(c.missing_since,now()),held=x.protect,
-          removed=NOT x.protect AND (v.manual OR coalesce(c.missing_since<now()-interval '30 seconds',false)),
-          claim=NULL,revision=c.revision+1
-        FROM valid v,candidates x
-        WHERE c.library_id=v.library_id AND c.id=x.id AND NOT c.removed
-          AND (c.missing_since IS NULL OR c.held<>x.protect OR
-               (NOT x.protect AND (v.manual OR c.missing_since<now()-interval '30 seconds')))
-        RETURNING c.removed,c.held
-    )
-    UPDATE mymedia.library SET dirty_at=LEAST(dirty_at,now()+CASE WHEN $6 THEN interval '5 seconds' ELSE interval '35 seconds' END)
-    WHERE id IN(SELECT library_id FROM valid) AND ($6 OR EXISTS(SELECT FROM gone WHERE NOT removed AND NOT held))")
-        .bind::<Text,_>(&l.id).bind::<Text,_>(&l.token).bind::<BigInt,_>(cfg.rules_version)
-        .bind::<Array<Text>,_>(missing.absent).bind::<Array<Text>,_>(missing.protected).bind::<Bool,_>(again)
-        .execute(&mut db::connection(pool).await?).await.map_err(offline)?;
-    Ok(())
 }
 
 pub async fn scan(
@@ -431,7 +192,7 @@ pub async fn scan(
     let downloading = &downloading;
     let mut inspections = stream::iter(changed)
         .map(|f| async move {
-            let _guard = if playback::active() {
+            let _guard = if resources::playback_active() {
                 let guard = DURING_PLAYBACK.lock().await;
                 tokio::time::sleep(Duration::from_millis(150)).await;
                 Some(guard)
@@ -524,8 +285,7 @@ pub async fn scan(
           .bind::<Text,_>(&root).bind::<Text,_>(json!(w.captions).to_string()).bind::<BigInt,_>(cfg.rules_version)
           .execute(&mut db::connection(pool).await?).await.map_err(offline)?;
     }
-    if crate::files::auto::auto_import() && !library::local_only(&cfg.kind) && !w.imports.is_empty()
-    {
+    if crate::library::auto_import() && !library::local_only(&cfg.kind) && !w.imports.is_empty() {
         match imports::collect(pool, &l, &root, w.imports).await {
             Ok(retry) => again |= retry,
             Err(_) => tracing::warn!("subtitle import deferred until next scan"),

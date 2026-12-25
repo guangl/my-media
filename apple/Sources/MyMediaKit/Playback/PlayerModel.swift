@@ -63,9 +63,7 @@ final class PlayerModel {
   // detection on one monotonic timeline, independent of server timestamps.
   private var lastSample = ContinuousClock.now
   private var lastUpdate = ContinuousClock.now
-  private var lastMotion = ContinuousClock.now
-  private var lastRetry: ContinuousClock.Instant?
-  private var retries = PlaybackRetries()
+  private var recovery = StallRecovery()
   var measured: ContinuousClock.Instant?
   private var lastTime = 0.0
   private(set) var finished = false
@@ -144,7 +142,7 @@ extension PlayerModel {
   private func load(_ result: SessionInfo) throws {
     if native.isExternalPlaybackActive { stopHLSBuffer() }
     let url = try offline?.file ?? hlsBuffer?.url ?? client.mediaURL(result)
-    lastMotion = ContinuousClock.now
+    recovery.motion()
     ready = false
     #if os(iOS)
       native.audiovisualBackgroundPlaybackPolicy = .continuesIfPossible
@@ -191,7 +189,7 @@ extension PlayerModel {
       directBuffer?.suspend()
     }
     paused = value
-    lastMotion = ContinuousClock.now
+    recovery.motion()
     if value {
       temporary = false
       sample()
@@ -200,7 +198,7 @@ extension PlayerModel {
   }
 
   func seek(_ value: Double, fromMarker: Bool = false) {
-    retries = PlaybackRetries()
+    recovery.resetBudget()
     undoExpiry?.cancel()
     undoPosition = nil
     if !fromMarker {
@@ -217,7 +215,7 @@ extension PlayerModel {
     hlsBuffer?.suspend()
     directBuffer?.suspend()
     current = max(0, min(info.duration, value))
-    lastMotion = ContinuousClock.now
+    recovery.motion()
     seekNative(info, interactive: interactive, skipOrigin: skipOrigin)
   }
 
@@ -285,7 +283,7 @@ extension PlayerModel {
         checkStall(now)
         return
       }
-      lastMotion = now
+      recovery.motion(at: now)
     }
     updatePosition(time, delta: delta, now: now)
     if !paused, let target = playbackTarget(ready: ready, done: done) {
@@ -303,8 +301,7 @@ extension PlayerModel {
     if ready && time.isFinite && time >= 0 {
       if abs(lastTime - time) > 0.005 {
         if !paused { elapsed += min(0.5, delta) }
-        lastMotion = now
-        if !paused { retries.observe(time) }
+        recovery.motion(at: now, position: paused ? nil : time)
       }
       if !paused || abs(current - time) > 0.005 { current = time }
       lastTime = time
@@ -312,30 +309,27 @@ extension PlayerModel {
   }
   private func checkStall(_ now: ContinuousClock.Instant) {
     guard let info else { return }
-    let stalled = lastMotion.duration(to: now)
-    waiting = !paused && stalled > .milliseconds(1500)
-    if waiting && !switchingAudio && stalled > .seconds(7),
-      lastRetry.map({ $0.duration(to: now) > .seconds(5) }) ?? true
-    {
-      guard retries.begin() else {
-        reportFault(.stall)
-        error = "播放中断，请检查网络连接后重试。"
-        pause(true)
-        return
-      }
-      if directBuffer != nil {
-        bypassDirectBuffer = true
-        reportFault(.buffer)
-        reload()
-        return
-      }
-      let renew = lastRetry != nil && offline == nil && info.discTitle.isEmpty
-      lastRetry = now
-      if renew {
-        // A NAS restart invalidates session URLs. Retain position and selected tracks.
-        switchOnlineAudio(audio)
-        return
-      }
+    let source: StallRecovery.Source =
+      directBuffer != nil
+      ? .buffered : (offline == nil && info.discTitle.isEmpty ? .online : .localOrDisc)
+    let action = recovery.evaluate(
+      at: now, paused: paused, switchingAudio: switchingAudio, source: source)
+    waiting = action != .playing
+    switch action {
+    case .playing, .waiting:
+      return
+    case .failed:
+      reportFault(.stall)
+      error = "播放中断，请检查网络连接后重试。"
+      pause(true)
+    case .bypassBuffer:
+      bypassDirectBuffer = true
+      reportFault(.buffer)
+      reload()
+    case .renew:
+      // A NAS restart invalidates session URLs. Retain position and selected tracks.
+      switchOnlineAudio(audio)
+    case .reload:
       do { try load(info) } catch { self.error = error.localizedDescription }
     }
   }
@@ -393,7 +387,7 @@ extension PlayerModel {
     buffer = 0
     throughput = 0
     mediaBitrate = 0
-    retries = PlaybackRetries()
+    recovery.resetBudget()
     error = ""
     do { try load(info) } catch { self.error = error.localizedDescription }
   }

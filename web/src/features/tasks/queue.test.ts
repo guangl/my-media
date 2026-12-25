@@ -1,0 +1,31 @@
+import { expect, test } from "vitest";
+import { mergeJobs, bucket } from "./queue";
+import type { Row } from "./queue";
+
+test("merged queue pages prefer the first control and keep unaddressable records", () => {
+  const first: Row = {
+    kind: "metadata",
+    status: "running",
+    control: "token",
+    updated: "",
+    source: "",
+    detail: "",
+    failures: 0,
+    retry_at: null,
+    progress: null,
+    elapsed: null,
+    total: null,
+  };
+  const other: Row = { ...first, kind: "subtitle", control: "sub" };
+  const log = { ...first, control: null };
+  const rows = mergeJobs("metadata", [
+    [first, other, log],
+    [{ ...first, status: "queued" }, log],
+  ]);
+  expect(rows).toEqual([first, log, log]);
+});
+test("completed and unfamiliar statuses remain visible in distinct groups", () => {
+  expect(bucket("completed")).toBe("done");
+  expect(bucket("failed")).toBe("attention");
+  expect(bucket("cancelled")).toBe("cancelled");
+});

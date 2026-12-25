@@ -1,5 +1,5 @@
-use super::captions::managed_root;
-use crate::{System, db, library, metrics::STARTED, shelf::uuid};
+use crate::media::captions::managed_root;
+use crate::{db, db::Database, db::uuid, library, telemetry::STARTED};
 use diesel::sql_types::{Array, Bool, Text};
 use diesel::{QueryableByName, sql_query};
 use diesel_async::RunQueryDsl;
@@ -25,7 +25,7 @@ pub(super) fn managed_id<'a>(root: &Path, event: &'a Path) -> Option<&'a str> {
     uuid(id).then_some(id)
 }
 
-pub async fn monitor(system: Arc<System>) {
+pub async fn monitor(database: Arc<Database>, wake: Arc<tokio::sync::Notify>) {
     let (tx, mut rx) = tokio::sync::mpsc::channel::<PathBuf>(4096);
     let overflow = Arc::new(AtomicBool::new(false));
     let flag = overflow.clone();
@@ -58,7 +58,7 @@ pub async fn monitor(system: Arc<System>) {
     interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     loop {
         interval.tick().await;
-        let Ok(pool) = system.ready().await else {
+        let Ok(pool) = database.ready().await else {
             continue;
         };
         let Ok(mut c) = db::connection(pool).await else {
@@ -176,7 +176,7 @@ pub async fn monitor(system: Arc<System>) {
            INSERT INTO mymedia.scan(library_id,trigger_kind) SELECT id,cause FROM due ON CONFLICT DO NOTHING RETURNING library_id
          ) UPDATE mymedia.library SET dirty_at=NULL,reconcile_at=now()+interval '6 hours' WHERE id IN (SELECT library_id FROM added)").execute(&mut c).await;
         if matches!(n, Ok(1..)) {
-            system.wake.notify_one()
+            wake.notify_one()
         }
     }
 }

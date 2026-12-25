@@ -1,3 +1,5 @@
+import MyMediaAPI
+
 public struct ServiceStatus: Sendable {
   public let version: String
   public let database: String

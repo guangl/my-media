@@ -3,8 +3,8 @@ import { Button, Checkbox, Group, Select, Stack, TextInput } from "@mantine/core
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../../api/client";
 import type { CatalogItem, Library } from "../../gen/mymedia/v1/system_pb";
-import { localOnly } from "../catalog/options";
-import { seasons } from "../catalog/Works";
+import { localOnly } from "../libraries/options";
+import { seasons } from "../libraries/fields";
 import { HarvestDesk } from "../harvest/Harvest";
 import { SubtitleJobs } from "../subtitles/SubtitleJobs";
 

@@ -1,6 +1,6 @@
 use crate::db::{Conn, Result, invalid, offline};
 use crate::mymedia::v1::{CreateLibraryRequest, Library};
-use crate::{db, metadata};
+use crate::{db, providers};
 use connectrpc::ConnectError;
 use diesel::sql_types::{Array, Bool, Text};
 use diesel::{QueryableByName, sql_query};
@@ -8,6 +8,7 @@ use diesel_async::RunQueryDsl;
 use paths::validate;
 pub use paths::{check_paths, check_root, directories};
 
+pub(crate) mod cron;
 pub(crate) mod manage;
 mod paths;
 
@@ -72,7 +73,7 @@ pub async fn create(db: &db::Db, r: CreateLibraryRequest) -> Result<String> {
         return Err(invalid("音乐、小说和漫画仅支持本地识别"));
     }
     if source != "auto" {
-        metadata::provider(source)?;
+        providers::provider(source)?;
     }
     let paths = tokio::task::spawn_blocking(move || validate(r.roots))
         .await
@@ -130,4 +131,8 @@ pub async fn list(mut c: Conn) -> Result<Vec<Library>> {
             ..Default::default()
         })
         .collect())
+}
+
+pub(crate) fn auto_import() -> bool {
+    std::env::var("MYMEDIA_AUTO_IMPORT").as_deref() == Ok("1")
 }

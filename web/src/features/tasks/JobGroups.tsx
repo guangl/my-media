@@ -1,0 +1,156 @@
+import { More } from "../common/More";
+import { Checkbox, Progress, Text, Stack } from "@mantine/core";
+import type { Row } from "./queue";
+import { names, states, bucket, groups, remaining } from "./queue";
+import type { useJobQueue } from "./useJobQueue";
+
+function WorkProgress({ row }: { row: Row }) {
+  const frames = row.phase === "frame_review";
+  const done = row.progress ?? 0;
+  const total = row.total ?? 0;
+  const eta = remaining(row.elapsed ?? 0, done, total, row.typical);
+  const percent = total > 0 ? Math.min(100, Math.floor((100 * done) / total)) : null;
+  return (
+    <span className="jobMetrics">
+      <span className="jobPhase">{frames ? "画面核查" : row.detail || "处理中"}</span>
+      {percent !== null && (
+        <>
+          <Progress value={percent} aria-label="处理进度" />
+          <b>{frames ? done + " / " + total : percent + "%"}</b>
+        </>
+      )}
+      <span className="jobClock">
+        {eta !== null
+          ? (done && total ? "预计剩余 " : "按历史估算剩余 ") + eta + " 秒"
+          : row.elapsed != null
+            ? "已用 " + Math.floor(row.elapsed) + " 秒"
+            : "刚开始"}
+      </span>
+    </span>
+  );
+}
+type Props = Pick<
+  ReturnType<typeof useJobQueue>,
+  "rows" | "pages" | "setPages" | "extra" | "kind" | "busy" | "selected" | "setSelected"
+>;
+export function JobGroups({
+  rows,
+  pages,
+  setPages,
+  extra,
+  kind,
+  busy,
+  selected,
+  setSelected,
+}: Props) {
+  return (
+    <>
+      {" "}
+      {groups.map(([key, title]) => {
+        const items = rows?.filter((row) => bucket(row.status) === key);
+        if (!items?.length) return null;
+        const total = items[0].available ?? items.length;
+        const offset = 100 * (1 + pages.filter((p) => p.group === key).length);
+        const next = extra[pages.findIndex((p) => p.group === key && p.offset === offset - 100)];
+        return (
+          <details
+            key={kind + key}
+            className={"jobGroup " + key}
+            open={
+              key === "running" || key === "attention" || (key === "queued" && items.length <= 5)
+            }
+          >
+            <summary>
+              {title} <span>{total}</span>
+            </summary>
+            {items.map((row) => (
+              <div
+                className="jobEntry"
+                key={row.control ?? row.updated + row.source}
+                style={{ overflowWrap: "anywhere" }}
+              >
+                {row.control && key !== "done" && (
+                  <Checkbox
+                    aria-label={"选择 " + row.source}
+                    disabled={busy || (selected.length >= 100 && !selected.includes(row.control))}
+                    checked={selected.includes(row.control)}
+                    onChange={() => {
+                      const token = row.control;
+                      if (token)
+                        setSelected((prev) =>
+                          prev.includes(token) ? prev.filter((v) => v !== token) : [...prev, token],
+                        );
+                    }}
+                  />
+                )}
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <details className="jobDetail">
+                    <summary>
+                      <strong>{row.source?.split("/").pop() || names[kind]}</strong>
+                      {key === "running" ? (
+                        <WorkProgress row={row} />
+                      ) : (
+                        <time dateTime={row.updated}>
+                          {new Date(row.updated).toLocaleString("zh-CN", {
+                            month: "2-digit",
+                            day: "2-digit",
+                            hour: "2-digit",
+                            minute: "2-digit",
+                          })}
+                        </time>
+                      )}
+                    </summary>
+                    <div className="jobPath">
+                      <span>文件路径</span>
+                      <code>{row.source}</code>
+                    </div>
+                    {key !== "attention" &&
+                      key !== "running" &&
+                      !(kind === "metadata" && row.retry_at && row.status === "queued") && (
+                        <p>{row.detail}</p>
+                      )}
+                  </details>
+                  {key === "attention" && (
+                    <span className="warn">
+                      {states[row.status] ?? row.status} · {row.detail}
+                    </span>
+                  )}
+                  {row.blocked && <small>等待前置任务完成</small>}
+                  {row.scanning && <small>扫描结束后核查画面</small>}
+
+                  {row.retry_at && row.status === "queued" && (
+                    <Stack gap={3}>
+                      {kind === "metadata" && row.detail && (
+                        <Text size="sm" className="warn">
+                          {row.detail}
+                        </Text>
+                      )}
+                      <Text size="sm" c="dimmed">
+                        {new Date(row.retry_at).toLocaleString("zh-CN")} 自动重试
+                      </Text>
+                    </Stack>
+                  )}
+                </div>
+              </div>
+            ))}
+            {(offset < total || next?.isError) && (
+              <More
+                busy={!!next?.isPending}
+                failed={!!next?.isError}
+                load={() => {
+                  if (next?.isError) void next.refetch();
+                  else
+                    setPages((old) =>
+                      old.some((p) => p.group === key && p.offset === offset)
+                        ? old
+                        : [...old, { group: key, offset }],
+                    );
+                }}
+              />
+            )}
+          </details>
+        );
+      })}
+    </>
+  );
+}

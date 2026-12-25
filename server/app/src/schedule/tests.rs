@@ -1,4 +1,4 @@
-use super::next;
+use crate::library::cron::next;
 
 #[test]
 fn schedules() {

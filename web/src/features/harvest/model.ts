@@ -1,4 +1,4 @@
-import type { CatalogItem } from "../../gen/mymedia/v1/system_pb";
+import { postJson } from "../../api/management";
 
 export type Kind = "movie" | "series" | "av";
 export type Target = { id: string; revision: string };
@@ -67,49 +67,21 @@ export function lines(value: string, kind: Kind): Work[] {
       };
     });
 }
-export type Entry = Pick<
-  CatalogItem,
-  "id" | "revision" | "path" | "series" | "season" | "provider" | "externalId"
-> & { title?: string; year?: string; kind?: Kind };
-export function selected(items: Entry[], fallback: Kind): Work[] {
-  const works = new Map<string, Work>();
-  for (const row of items) {
-    const query =
-      fallback === "av"
-        ? row.externalId ||
-          row.path
-            .split("/")
-            .at(-1)
-            ?.replace(/\.[^.]+$/, "") ||
-          row.title ||
-          ""
-        : row.series || row.title || row.path;
-    const kind = fallback === "av" ? "av" : (row.kind ?? fallback);
-    const year = row.year && /^\d{4}$/.test(row.year) ? Number(row.year) : undefined;
-    const external = kind !== "av" && row.provider !== "local" ? row.externalId : "";
-    const provider = external ? row.provider : undefined;
-    const key = JSON.stringify([query, year, kind, provider, external, row.season]);
-    const work = works.get(key) ?? {
-      query,
-      kind,
-      provider,
-      year,
-      external,
-      targets: [],
-      source_files: [],
-    };
-    work.targets?.push({ id: row.id, revision: row.revision });
-    work.source_files?.push(row.path.split("/").at(-1) ?? row.path);
-    works.set(key, work);
-  }
-  return [...works.values()];
-}
-export async function request(library: string, action: string, args: object = {}) {
-  const response = await fetch("/manage/harvest", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ ...args, library, action }),
+export function previewLibrary(
+  library: string,
+  kind: Kind,
+  filter: { missing: string } | { targets: Target[] },
+) {
+  return call<{ works: Work[]; count: number }>(library, "previewLibrary", {
+    kind,
+    ...("targets" in filter
+      ? { targets: filter.targets.map(({ id, revision }) => ({ id, revision })) }
+      : filter),
   });
+}
+
+export async function request(library: string, action: string, args: object = {}) {
+  const response = await postJson("/manage/harvest", { ...args, library, action });
   if (!response.ok) throw new Error((await response.text()) || "采集服务不可用");
   return response;
 }

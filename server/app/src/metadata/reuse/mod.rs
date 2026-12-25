@@ -1,6 +1,6 @@
 // Never keep request text or credentials in cache keys.
-use super::Data;
 use crate::db;
+use crate::db::TextRow;
 use diesel::{sql_query, sql_types::Text};
 use diesel_async::RunQueryDsl;
 use serde_json::Value;
@@ -67,7 +67,7 @@ pub(super) async fn read(pool: &db::Db, key: blake3::Hash) -> Option<Value> {
         "SELECT payload AS data FROM mymedia.metadata_response WHERE digest=$1 AND expires>now()",
     )
     .bind::<Text, _>(key.to_hex().to_string())
-    .get_result::<Data>(&mut db::connection(pool).await.ok()?)
+    .get_result::<TextRow>(&mut db::connection(pool).await.ok()?)
     .await
     .ok()?;
     serde_json::from_str(&row.data).ok()

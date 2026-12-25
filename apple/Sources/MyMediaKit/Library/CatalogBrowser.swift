@@ -1,3 +1,4 @@
+import MyMediaAPI
 import MyMediaUI
 import SwiftUI
 
@@ -111,7 +112,7 @@ struct CatalogBrowser: View {
       let cursor = nextRequest
       guard !cursor.isEmpty, cursor == pages.next else { return }
       do {
-        let page = try await fetch(query.request(after: cursor))
+        let page = try await CatalogClient(client.address).fetch(query.request(after: cursor))
         pages.append(page, after: cursor)
       } catch {
         guard !Task.isCancelled else { return }
@@ -295,14 +296,6 @@ extension CatalogBrowser {
     }
   }
 
-  private func fetch(_ request: Mymedia_V1_CatalogRequest) async throws
-    -> Mymedia_V1_CatalogResponse
-  {
-    let page = try await StatusClient.client(client.address).catalog(request: request)
-    try Task.checkCancellation()
-    return page
-  }
-
   private func reload(prefetched: Mymedia_V1_CatalogResponse? = nil) async throws {
     // Keep the old wall in place until all previously visible batches are ready.
     let count = pages.batchCount
@@ -312,7 +305,7 @@ extension CatalogBrowser {
     if let prefetched {
       first = prefetched
     } else {
-      first = try await fetch(pages.request(query))
+      first = try await CatalogClient(client.address).fetch(pages.request(query))
     }
     if prefetched == nil, pages.number == 1, token == CatalogPreviewStore.shared.generation {
       CatalogPreviewStore.shared.save(first, endpoint: client.address, query: query)
@@ -326,7 +319,7 @@ extension CatalogBrowser {
       }
     #endif
     let updated = try await original.restoring(first: first, batches: target) { cursor in
-      try await fetch(query.request(after: cursor))
+      try await CatalogClient(client.address).fetch(query.request(after: cursor))
     }
     if pages.batchCount == count {
       if workWall { summaryQueue = WallSummaryQueue() }

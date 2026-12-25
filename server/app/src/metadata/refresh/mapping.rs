@@ -1,6 +1,10 @@
 // Only use reviewed local episode links. A provider's season order alone
 // cannot identify a local episode, particularly for split seasons and OVAs.
-use super::{Data, Job, Source, db, string};
+use super::Job;
+use crate::{
+    db::{self, TextRow},
+    metadata::{Source, chinese_field, chinese_text, string},
+};
 use chrono::NaiveDate;
 use connectrpc::ConnectError;
 use diesel::{
@@ -163,7 +167,7 @@ pub(super) async fn supplement(pool: &db::Db, job: &Job, id: &str, fields: &mut 
                 .bind::<Integer, _>(episode)
                 .bind::<Text, _>(&job.language)
                 .bind::<Text, _>(&job.library_id)
-                .load::<Data>(&mut c)
+                .load::<TextRow>(&mut c)
                 .await;
             let Ok(rows) = rows else {
                 tracing::warn!("番剧篇章查询失败");
@@ -224,13 +228,13 @@ pub(super) fn enrich(fields: &mut Value, ep: &Value, subject: u32, language: &st
             ("episodeTitle", "name_cn", "name"),
             ("episodeSummary", "desc", "desc"),
         ] {
-            if super::chinese_field(fields, field) {
+            if chinese_field(fields, field) {
                 continue;
             }
             let chinese = string(&ep[cn]);
             let fallback = string(&ep[original]);
             let current = string(&fields[field]);
-            if super::chinese_text(&chinese) {
+            if chinese_text(&chinese) {
                 fields[field] = json!(chinese);
                 fields["_zh"][field] = json!(true);
             } else if !fallback.is_empty()
@@ -402,7 +406,7 @@ async fn reverse(
         WHERE targets->0->>'type'='tv' AND jsonb_array_length(targets)=1
         AND (targets->0->>'id')::integer=$1 AND (targets->0->>'season')::integer=$2 AND (targets->0->>'episode')::integer=$3 LIMIT 2")
         .bind::<Integer,_>(show).bind::<Integer,_>(season).bind::<Integer,_>(episode)
-        .load::<Data>(&mut db::connection(pool).await?).await.map_err(db::offline)?;
+        .load::<TextRow>(&mut db::connection(pool).await?).await.map_err(db::offline)?;
     match hits.as_slice() {
         [] => Ok(None),
         [hit] => serde_json::from_str(&hit.data)
@@ -440,7 +444,7 @@ async fn from_subject(
         WHERE provider='tmdb' AND language=$1 AND external_id=$2 AND mapping='' AND ep->>'season'='1'
         AND ep->>'episode'=$3 AND ep->>'air' IS NOT NULL LIMIT 2")
         .bind::<Text,_>(&job.language).bind::<Text,_>(show.to_string()).bind::<Text,_>(episode.to_string())
-        .load::<Data>(&mut db::connection(pool).await?).await.map_err(db::offline)?;
+        .load::<TextRow>(&mut db::connection(pool).await?).await.map_err(db::offline)?;
     let [row] = dates.as_slice() else {
         return Ok(None);
     };

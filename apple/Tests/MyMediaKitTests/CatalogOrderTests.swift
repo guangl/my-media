@@ -1,4 +1,5 @@
 import Foundation
+import MyMediaAPI
 import SwiftData
 import SwiftUI
 import Testing
@@ -78,11 +79,11 @@ import Testing
     var query = CatalogQuery(library: library, search: "", filter: "")
     query.rules = CatalogRules(values: ["resolution": "sd"], order: "random")
     let first = CatalogPages().request(query)
-    let rows = try await StatusClient.client(address).catalog(request: first).items
+    let rows = try await SystemRPC(address).catalog(request: first).items
     #expect(!rows.isEmpty)
     try await render(CatalogBrowser(client: client, kind: "series", query: query, smartList: true))
     query.rules["resolution"] = "4k"
-    let empty = try await StatusClient.client(address).catalog(
+    let empty = try await SystemRPC(address).catalog(
       request: CatalogPages().request(query)
     ).items
     #expect(empty.isEmpty)
@@ -221,7 +222,7 @@ import Testing
   let env = ProcessInfo.processInfo.environment
   let address = try #require(env["MYMEDIA_PLAYBACK_URL"])
   let library = try #require(env["MYMEDIA_LIBRARY"])
-  let api = try StatusClient.client(address)
+  let api = try SystemRPC(address)
   let libraries = try await api.listLibraries(request: .init()).libraries
   let source = try #require(libraries.first { $0.id == library })
   let previews = CatalogPreviewStore()
@@ -248,7 +249,7 @@ import Testing
     let env = ProcessInfo.processInfo.environment
     let client = PlaybackClient(address: try #require(env["MYMEDIA_PLAYBACK_URL"]))
     let library = try #require(env["MYMEDIA_LIBRARY"])
-    let api = try StatusClient.client(client.address)
+    let api = try SystemRPC(client.address)
     let records = try await api.catalog(request: .with { $0.libraryID = library }).items
     let current = try #require(records.first { $0.season == "2" })
     let page = try await EpisodeWindow.fetch(

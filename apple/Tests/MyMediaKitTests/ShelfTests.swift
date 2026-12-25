@@ -1,12 +1,12 @@
 import Foundation
+import MyMediaTransport
 import SwiftUI
 import Testing
 
 @testable import MyMediaKit
 
 @Test @MainActor func playlistIdentityAndPlaybackOrder() throws {
-  let first = UUID().uuidString.lowercased()
-  let next = UUID().uuidString.lowercased()
+  let (first, next) = (UUID().uuidString.lowercased(), UUID().uuidString.lowercased())
   var list = Playlist.new([first]).appending([first, next, next])
   #expect(list.items == [first, next])
   #expect(!list.valid)

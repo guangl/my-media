@@ -1,4 +1,5 @@
-use super::{Http, Session, metrics, process};
+use super::{Http, Session, process};
+use crate::telemetry;
 use axum::{
     body::{Body, Bytes},
     http::{HeaderMap, StatusCode, header},
@@ -13,7 +14,7 @@ use tokio::{io::AsyncReadExt, sync::Semaphore};
 
 fn rank(label: &str) -> Option<u8> {
     let label = label.to_lowercase();
-    if crate::scanner::captions::chinese(&label) != "yes"
+    if crate::media::captions::chinese(&label) != "yes"
         || [
             "commentary",
             "hearing impaired",
@@ -228,7 +229,7 @@ pub(super) async fn deliver(
     let _permit = READERS
         .try_acquire()
         .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
-    let _child = metrics::Counter::enter(&metrics::CHILDREN);
+    let _child = telemetry::Counter::enter(&telemetry::CHILDREN);
     let mut cmd = process("ffmpeg");
     if let Some(key) = key {
         match tokio::time::timeout(Duration::from_secs(15), render(session, index, start)).await {

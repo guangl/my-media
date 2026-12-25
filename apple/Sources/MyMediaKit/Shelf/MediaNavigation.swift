@@ -179,18 +179,6 @@ extension View {
     }
   }
 
-  struct MacRelease: Decodable {
-    let state: String
-    let tag: String?
-    func message(installed: String) -> String {
-      if state == "disabled" { return "服务器未开启版本检查，可在发布页手动查看。" }
-      guard ["available", "current"].contains(state), let tag else { return "暂时无法获取版本信息。" }
-      let version = tag.hasPrefix("v") ? String(tag.dropFirst()) : tag
-      return version.compare(installed, options: .numeric) == .orderedDescending
-        ? "发现新版本 \(tag)" : "当前版本已是最新或更高版本。"
-    }
-  }
-
   struct UpdatePanel: View {
     let server: String
     @Environment(\.dismiss) private var dismiss
@@ -214,12 +202,9 @@ extension View {
       }.padding(28).frame(minWidth: 320)
         .task {
           do {
-            guard let url = URL(string: server)?.appending(path: "manage/release"), !version.isEmpty
-            else { throw URLError(.badURL) }
-            let (data, _) = try await URLSession.shared.data(
-              for: URLRequest(url: url, timeoutInterval: 6))
-            result = try JSONDecoder().decode(MacRelease.self, from: data).message(
-              installed: version)
+            guard !version.isEmpty else { throw URLError(.badServerResponse) }
+            let release = try await StatusClient.release(server)
+            result = release.message(installed: version)
           } catch { result = "无法获取版本信息，可在发布页手动查看。" }
         }
     }

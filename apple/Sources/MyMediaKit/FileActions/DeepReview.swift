@@ -1,4 +1,5 @@
 import Foundation
+import MyMediaAPI
 import SwiftUI
 
 struct DeepFinding: Decodable {
@@ -28,7 +29,7 @@ struct DeepResult: Decodable {
 
 extension PlaybackClient {
   func deepResult(for clip: Clip) async throws -> DeepResult? {
-    _ = try StatusClient.client(address)
+    _ = try SystemRPC(address)
     guard UUID(uuidString: clip.libraryID) != nil, let base = URL(string: address) else {
       throw URLError(.badURL)
     }

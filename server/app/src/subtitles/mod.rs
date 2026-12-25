@@ -1,14 +1,14 @@
 use crate::{
-    System,
+    background,
+    db::Database,
+    db::TextRow,
+    db::uuid,
     db::{self, Result, invalid, offline},
-    jobs::background,
-    library, playback, scanner,
-    shelf::uuid,
-    viewing::Data,
+    library, media, resources,
 };
 use diesel::{
     sql_query,
-    sql_types::{Bool, Text},
+    sql_types::{Bool, Double, Text},
 };
 use diesel_async::RunQueryDsl;
 use serde::{Deserialize, Serialize};
@@ -104,7 +104,7 @@ pub(crate) async fn list(
         WHERE f.library_id=$1::uuid AND NOT f.removed AND ($2='' OR f.id=nullif($2,'')::uuid)
         AND ($3='' OR EXISTS(SELECT FROM mymedia.catalog_card x WHERE x.id=f.id AND x.identity=$3 AND ($4='' OR x.season=$4)))
         ORDER BY (j.status='running') DESC,j.updated DESC LIMIT 100) r")
-        .bind::<Text,_>(lib).bind::<Text,_>(item.unwrap_or_default()).bind::<Text,_>(work).bind::<Text,_>(season).get_result::<Data>(c).await.map_err(offline)?;
+        .bind::<Text,_>(lib).bind::<Text,_>(item.unwrap_or_default()).bind::<Text,_>(work).bind::<Text,_>(season).get_result::<TextRow>(c).await.map_err(offline)?;
     let jobs: Value = serde_json::from_str(&row.data).map_err(offline)?;
     Ok(json!({"jobs":jobs,
         "inbox":setting("MYMEDIA_SUBTITLE_INBOX").is_some(),
@@ -130,9 +130,13 @@ impl Task {
         self.duration > 0.
             && self.duration <= 6. * 3600.
             && library::check_root(&self.root).is_some_and(|p| Path::new(&self.path).starts_with(p))
-            && scanner::same(&self.path, &self.version)
+            && media::same(&self.path, &self.version)
     }
     async fn stage(&self, pool: &db::Db, stage: &str) -> Work<()> {
+        self.update_stage(pool, stage, 0).await
+    }
+
+    async fn update_stage(&self, pool: &db::Db, stage: &str, frame: usize) -> Work<()> {
         // Only retry checkout, never replay a subtitle operation or an uncertain write.
         let mut conn = match db::connection(pool).await {
             Ok(conn) => conn,
@@ -144,10 +148,11 @@ impl Task {
             }
         };
         let n = sql_query(
-            "UPDATE mymedia.subtitle_job SET updated=now(),stage=$2 WHERE lease=$1::uuid",
+            "UPDATE mymedia.subtitle_job SET updated=now(),stage=$2,progress=$3 WHERE lease=$1::uuid",
         )
         .bind::<Text, _>(&self.lease)
         .bind::<Text, _>(stage)
+        .bind::<Double, _>(frame as f64)
         .execute(&mut conn)
         .await
         .map_err(|_| "更新进度失败")?;
@@ -160,8 +165,8 @@ impl Task {
 
 async fn tick(pool: &db::Db) -> Result<()> {
     let Some(row) = sql_query(include_str!("claim.sql"))
-        .bind::<Bool, _>(playback::active())
-        .load::<Data>(&mut db::connection(pool).await?)
+        .bind::<Bool, _>(resources::playback_active())
+        .load::<TextRow>(&mut db::connection(pool).await?)
         .await
         .map_err(offline)?
         .pop()
@@ -241,17 +246,17 @@ async fn recover_expired(pool: &db::Db) -> Result<()> {
     Ok(())
 }
 
-pub(crate) async fn worker(system: Arc<System>) {
+pub(crate) async fn worker(database: Arc<Database>) {
     let mut workers = tokio::task::JoinSet::new();
     for lane in 0..4 {
-        let system = system.clone();
+        let database = database.clone();
         workers.spawn(async move {
             sleep(Duration::from_millis(lane * 400)).await;
             let mut backfill = lane == 0 && setting("MYMEDIA_AUTO_CAPTION_REVIEW").as_deref() == Some("1");
             loop {
                 sleep(Duration::from_secs(3)).await;
                 if backfill
-                    && let Ok(pool) = system.ready().await
+                    && let Ok(pool) = database.ready().await
                     && let Ok(mut conn) = db::connection(pool).await
                 {
                     // Include old files without a job, but leave paused and cancelled jobs alone.
@@ -269,7 +274,7 @@ pub(crate) async fn worker(system: Arc<System>) {
                         .execute(&mut conn).await.is_err();
                     if backfill { tracing::warn!("caption review backfill unavailable"); }
                 }
-                if let Ok(pool) = system.ready().await
+                if let Ok(pool) = database.ready().await
                     && tick(pool).await.is_err()
                 {
                     tracing::warn!("subtitle queue unavailable");
@@ -279,7 +284,7 @@ pub(crate) async fn worker(system: Arc<System>) {
     }
     workers.spawn(async move {
         loop {
-            if let Ok(pool) = system.ready().await
+            if let Ok(pool) = database.ready().await
                 && recover_expired(pool).await.is_err()
             {
                 tracing::warn!("subtitle lease recovery unavailable");

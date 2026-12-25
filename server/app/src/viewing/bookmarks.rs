@@ -1,4 +1,4 @@
-use super::Data;
+use crate::db::TextRow;
 use crate::db::{self, Result, invalid, offline};
 use crate::mymedia::v1::{WatchStateRequest, WatchStateResponse};
 use connectrpc::ConnectError;
@@ -29,7 +29,7 @@ pub(super) async fn handle(
         let rows = sql_query(include_str!("bookmarks.sql"))
             .bind::<Text, _>(&request.item_id)
             .bind::<Text, _>(&request.after)
-            .load::<Data>(&mut conn)
+            .load::<TextRow>(&mut conn)
             .await
             .map_err(offline)?;
         for row in rows {
@@ -74,7 +74,7 @@ pub(super) async fn handle(
         .bind::<Text, _>(&mark.note)
         .bind::<Integer, _>(mark.revision as i32)
         .bind::<Bool, _>(remove)
-        .get_result::<Data>(&mut conn)
+        .get_result::<TextRow>(&mut conn)
         .await
         .map_err(offline)?;
     reply.affected = match changed.data.as_str() {
