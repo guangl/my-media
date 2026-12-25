@@ -149,6 +149,23 @@
     #expect(search.included == Set(list.items))
   }
 
+  @Test @MainActor func mediaActionsAdaptToThemeAndWidth() throws {
+    var style = AppearanceSettings()
+    #expect(style.accentInk(.light) == .white)
+    #expect(style.accentInk(.dark) == .black)
+    style.tint = [0.04, 0.08, 0.18]
+    #expect(style.accentInk(.dark) == .white)
+    style.tint = [0.95, 0.8, 0.24]
+    #expect(style.accentInk(.light) == .black)
+    for width: CGFloat in [132, 240, 420] {
+      let view = PlayPill(title: "继续播放 第 12 集 · 01:25:00")
+        .frame(width: width).environment(\.cinemaStyle, style)
+      let image = try #require(ImageRenderer(content: view).cgImage)
+      #expect(image.width == Int(width))
+      #expect(image.height >= 44)
+    }
+  }
+
   @Test @MainActor func bannerAndLongSynopsisFitNarrowLayouts() async throws {
     let client = isolatedClient()
     var clips = libraryClips()

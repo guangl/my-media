@@ -342,6 +342,8 @@ import Testing
   actions.playback(model, clip: clip)
   #expect(changes.count == 1)
   #expect(changes.first??.progress == 0.25)
+  #expect(changes.first??.summary == "剩余 01:15")
+  #expect(changes.first??.phase == "已暂停")
   actions.stop(PlayerModel(client: client, downloads: nil))
   #expect(changes.count == 1)
   model.ready = false
@@ -351,8 +353,19 @@ import Testing
   #expect(changes.count == 2 && changes[1] == nil)
   actions.open(.search("星空"))
   #expect(actions.destination?.id == "search:星空")
-  #expect(PhoneActions.Status("a", detail: "", position: 60, total: 12).progress == 1)
-  #expect(PhoneActions.Status("a", detail: "", position: .nan, total: 0).progress == 0)
+  model.ready = true
+  model.speed = 1.5
+  model.waiting = true
+  actions.playback(model, clip: clip)
+  #expect(changes.last??.summary == "剩余 00:50")
+  #expect(changes.last??.phase == "缓冲中")
+  model.current = 120
+  actions.playback(model, clip: clip)
+  #expect(changes.last??.progress == 1 && changes.last??.summary == "剩余 00:00")
+  info.duration = 0
+  model.info = info
+  actions.playback(model, clip: clip)
+  #expect(changes.last??.progress == nil && changes.last??.summary == "时长未知")
   model.info = nil
   model.close()
 }

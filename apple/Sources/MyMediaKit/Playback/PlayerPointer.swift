@@ -126,10 +126,9 @@ import SwiftUI
   }
 
   struct PlayerButtonStyle: ButtonStyle {
-    var bright = false
     func makeBody(configuration: Configuration) -> some View {
       configuration.label.modifier(
-        PlayerButtonFeedback(pressed: configuration.isPressed, bright: bright))
+        PlayerButtonFeedback(pressed: configuration.isPressed))
     }
   }
 #endif

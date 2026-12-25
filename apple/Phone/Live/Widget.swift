@@ -1,4 +1,5 @@
 import ActivityKit
+import ImageIO
 import SwiftUI
 import WidgetKit
 
@@ -63,76 +64,160 @@ private struct LibraryWidget: Widget {
   }
 }
 
+private struct LivePanel<Control: View>: View {
+  let state: MediaActivity.ContentState
+  let downloading: Bool
+  let stale: Bool
+  let accent: Color
+  let control: Control
+
+  var body: some View {
+    HStack(spacing: 12) {
+      if let data = state.poster,
+        let source = CGImageSourceCreateWithData(data as CFData, nil),
+        let cover = CGImageSourceCreateImageAtIndex(source, 0, nil)
+      {
+        Image(decorative: cover, scale: 1)
+          .resizable().scaledToFill().frame(width: 62, height: 93)
+          .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+          .overlay {
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+              .strokeBorder(.white.opacity(0.16), lineWidth: 0.5)
+          }
+          .privacySensitive()
+      }
+      information
+    }
+    .foregroundStyle(.white).monospacedDigit().lineLimit(1).minimumScaleFactor(0.8)
+  }
+
+  private var information: some View {
+    VStack(spacing: 12) {
+      HStack(spacing: 8) {
+        VStack(alignment: .leading, spacing: 5) {
+          HStack(spacing: 6) {
+            if state.poster == nil {
+              Image(systemName: stale ? "clock" : (downloading ? "arrow.down.to.line" : "play.tv"))
+            }
+            Text(stale ? "等待更新" : state.phase)
+            if !stale && !state.metric.isEmpty {
+              Text("·")
+              Text(state.metric)
+            }
+            Spacer(minLength: 0)
+            if let percent = state.percent {
+              Text(percent).font(.subheadline.bold())
+            }
+          }
+          .font(.caption.weight(.semibold)).foregroundStyle(accent)
+          Text(state.title).privacySensitive().font(.headline).truncationMode(.tail)
+        }
+        control
+      }
+      VStack(spacing: 7) {
+        if let progress = state.progress {
+          GeometryReader { track in
+            Capsule().fill(.white.opacity(0.16))
+              .overlay(alignment: .leading) {
+                Capsule().fill(
+                  LinearGradient(
+                    colors: [accent.opacity(0.65), accent], startPoint: .leading,
+                    endPoint: .trailing)
+                ).frame(width: track.size.width * progress)
+              }
+          }.frame(height: 5).accessibilityHidden(true)
+        }
+        HStack {
+          Text(state.detail)
+          Spacer(minLength: 4)
+          Text(state.summary).foregroundStyle(.white.opacity(0.74))
+        }.font(.caption)
+      }
+    }
+  }
+}
+
 struct MyMediaLive: Widget {
   private typealias Context = ActivityViewContext<MediaActivity>
+
+  private func accent(_ value: Context) -> Color {
+    if value.isStale { return .white.opacity(0.78) }
+    if value.attributes.downloading { return Color(red: 0.48, green: 0.8, blue: 1) }
+    return value.state.paused ? Color(red: 1, green: 0.77, blue: 0.44) : .mint
+  }
+
   private func symbol(_ value: Context) -> String {
-    value.attributes.downloading
-      ? "arrow.down.circle.fill" : (value.state.paused ? "pause.fill" : "play.fill")
+    if value.isStale { return "clock" }
+    if value.attributes.downloading { return "arrow.down" }
+    return value.state.paused ? "pause.fill" : "play.fill"
   }
 
   private func action(_ value: Context) -> some View {
     Group {
       if value.attributes.downloading {
         Link(destination: URL(string: "mymedia://downloads")!) {
-          Image(systemName: "tray.full.fill").accessibilityLabel("打开下载")
+          Image(systemName: "tray.full.fill").frame(width: 44, height: 44)
+            .accessibilityLabel("打开下载")
         }
       } else {
         Button(intent: ToggleMediaIntent()) {
           Image(systemName: value.state.paused ? "play.fill" : "pause.fill")
+            .frame(width: 44, height: 44)
             .accessibilityLabel(value.state.paused ? "播放" : "暂停")
         }.buttonStyle(.plain)
       }
-    }.frame(width: 44, height: 44).background(.white.opacity(0.12), in: Circle())
+    }
+    .font(.headline).foregroundStyle(.black).background(accent(value), in: Circle())
   }
 
-  private func label(_ value: Context) -> some View {
-    VStack(alignment: .leading, spacing: 4) {
-      Text(value.state.title).font(.headline).privacySensitive().lineLimit(1)
-      Text(value.isStale ? "等待更新" : value.state.detail).monospacedDigit().font(.caption)
-        .foregroundStyle(.secondary)
-    }.frame(maxWidth: .infinity, alignment: .leading)
+  private func panel(_ value: Context) -> some View {
+    LivePanel(
+      state: value.state, downloading: value.attributes.downloading, stale: value.isStale,
+      accent: accent(value), control: action(value))
+  }
+
+  private func badge(_ value: Context) -> some View {
+    ZStack {
+      if let progress = value.state.progress {
+        Circle().stroke(accent(value).opacity(0.25), lineWidth: 2)
+        Circle().trim(from: 0, to: progress)
+          .stroke(accent(value), style: StrokeStyle(lineWidth: 2, lineCap: .round))
+          .rotationEffect(.degrees(-90))
+      }
+      Image(systemName: symbol(value)).font(.caption2.bold())
+    }
+    .aspectRatio(1, contentMode: .fit).padding(3).foregroundStyle(accent(value))
+    .accessibilityElement(children: .ignore)
+    .accessibilityLabel(value.isStale ? "等待更新" : value.state.phase)
+    .accessibilityValue(value.state.percent ?? "")
   }
 
   var body: some WidgetConfiguration {
     ActivityConfiguration(for: MediaActivity.self) { value in
-      VStack(spacing: 10) {
-        HStack(spacing: 12) {
-          Image(systemName: symbol(value)).font(.title2).foregroundStyle(.mint)
-          label(value)
-          Text(value.state.percent).font(.subheadline.monospacedDigit())
-          action(value)
-        }
-        ProgressView(value: value.state.progress).tint(.mint)
-      }.padding(16).foregroundStyle(.white)
-        .activityBackgroundTint(Color(red: 0.06, green: 0.09, blue: 0.13))
+      panel(value).padding(16)
+        .background(
+          LinearGradient(
+            colors: [accent(value).opacity(0.14), .clear],
+            startPoint: .topLeading, endPoint: .bottomTrailing)
+        )
+        .activityBackgroundTint(Color(red: 0.045, green: 0.07, blue: 0.11))
         .widgetURL(value.attributes.downloading ? URL(string: "mymedia://downloads") : nil)
     } dynamicIsland: { value in
       DynamicIsland {
-        DynamicIslandExpandedRegion(.leading) {
-          Image(systemName: symbol(value)).font(.title2).foregroundStyle(.mint).padding(8)
-        }
-        DynamicIslandExpandedRegion(.center) { label(value) }
-        DynamicIslandExpandedRegion(.trailing) { action(value) }
         DynamicIslandExpandedRegion(.bottom) {
-          HStack {
-            ProgressView(value: value.state.progress).tint(.mint)
-            Text(value.state.percent).font(.caption.monospacedDigit())
-          }.padding(.horizontal, 8)
+          panel(value).padding(.horizontal, 8).padding(.bottom, 4)
         }
       } compactLeading: {
-        Image(systemName: symbol(value)).foregroundStyle(.mint)
+        badge(value)
       } compactTrailing: {
-        Text(value.state.percent).font(.caption.monospacedDigit()).foregroundStyle(.mint)
+        Text(value.isStale ? "…" : (value.state.percent ?? "—"))
+          .font(.caption.bold().monospacedDigit()).lineLimit(1).minimumScaleFactor(0.7)
+          .foregroundStyle(accent(value))
       } minimal: {
-        ZStack {
-          Circle().stroke(.mint.opacity(0.25), lineWidth: 2)
-          Circle().trim(from: 0, to: value.state.progress).stroke(.mint, lineWidth: 2)
-            .rotationEffect(.degrees(-90))
-          Image(systemName: symbol(value)).font(.caption2)
-        }.padding(3)
+        badge(value)
       }
       .widgetURL(value.attributes.downloading ? URL(string: "mymedia://downloads") : nil)
-      .keylineTint(.mint)
+      .keylineTint(accent(value))
     }
   }
 }

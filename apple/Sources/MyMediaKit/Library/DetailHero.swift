@@ -18,25 +18,10 @@ struct DetailHero<Controls: View>: View {
     Button {
       play(false)
     } label: {
-      Group {
-        #if os(macOS)
-          Label(
-            position.map { "继续播放 · " + clockText($0) } ?? "播放", systemImage: "play.fill")
-        #else
-          Text(position == nil ? "播放" : item.detailPlayTitle(position: position))
-        #endif
-      }
-      .font(.headline).lineLimit(2).minimumScaleFactor(0.75)
       #if os(macOS)
-        .foregroundStyle(scheme == .light ? .white : .black).frame(
-          maxWidth: .infinity,
-          minHeight: 42
-        ).background(
-          ink, in: Capsule())
+        PlayPill(title: position.map { "继续播放 · " + clockText($0) } ?? "播放")
       #else
-        .frame(maxWidth: .infinity, minHeight: 44)
-        .foregroundStyle(scheme == .light ? .white : .black)
-        .glassEffect(.regular.tint(ink.opacity(0.9)).interactive(), in: Capsule())
+        PlayPill(title: position == nil ? "播放" : item.detailPlayTitle(position: position))
       #endif
     }.disabled(!item.playable).opacity(item.playable ? 1 : 0.5)
   }

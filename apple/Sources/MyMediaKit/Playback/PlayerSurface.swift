@@ -26,6 +26,17 @@ extension PlayerScreen {
     .font(.system(size: 19, weight: .medium)).playerGlass()
   }
 
+  #if os(macOS)
+    func desktopActionLabel(_ title: String, icon: String) -> some View {
+      Label(title, systemImage: icon)
+        .font(.system(size: 14, weight: .semibold))
+        .labelStyle(.titleAndIcon).foregroundStyle(.white)
+        .lineLimit(1).padding(.horizontal, 14)
+        .frame(minWidth: 84, minHeight: 40).fixedSize()
+        .playerGlass()
+    }
+  #endif
+
   var playbackSurface: some View {
     ZStack {
       screen
@@ -42,35 +53,24 @@ extension PlayerScreen {
         let showChrome =
           !locked && (showDesktopControls || player.info == nil || !player.error.isEmpty)
         HStack(spacing: 12) {
-          HStack(spacing: 12) {
-            if showChrome {
-              Label("返回", systemImage: "chevron.backward")
-                .font(.system(size: 14, weight: .semibold))
-                .labelStyle(.titleAndIcon).foregroundStyle(.white)
-                .frame(width: 84, height: 40)
-                .playerGlass()
-                .accessibilityHidden(true)
-                .overlay { MediaReturnButton { returnFromPlayer() } }
-                .modifier(PlayerButtonFeedback())
-                .onHover {
-                  hoveringBack = $0
-                  interaction = Date()
-                }
-                .onDisappear { hoveringBack = false }
-              Text(clip.display).font(.system(size: 15, weight: .semibold))
-                .lineLimit(1).truncationMode(.middle).shadow(color: .black.opacity(0.5), radius: 3)
-            }
-            Spacer(minLength: 8)
+          if showChrome {
+            desktopActionLabel("返回", icon: "chevron.backward")
+              .accessibilityHidden(true)
+              .overlay { MediaReturnButton { returnFromPlayer() } }
+              .modifier(PlayerButtonFeedback())
+              .onHover {
+                hoveringBack = $0
+                interaction = Date()
+              }
+              .onDisappear { hoveringBack = false }
+            Text(clip.display).font(.system(size: 15, weight: .semibold))
+              .lineLimit(1).truncationMode(.middle).shadow(color: .black.opacity(0.5), radius: 3)
           }
-          .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
-          skipAction.buttonStyle(PlayerButtonStyle(bright: true)).fixedSize()
-            .frame(minWidth: 0, maxWidth: .infinity, alignment: .trailing)
+          Spacer(minLength: 0)
+          skipAction.buttonStyle(PlayerButtonStyle()).layoutPriority(1)
         }
         .buttonStyle(.plain).foregroundStyle(.white)
-        .frame(height: 52)
-        // Leave the top edge free for the auto-revealing macOS fullscreen toolbar.
-        .padding(.top, fullscreen ? 64 : 0)
-        .padding(.horizontal, 16).padding(.bottom, 34)
+        .padding([.top, .horizontal], 16).padding(.bottom, 34)
         .background {
           if showChrome {
             LinearGradient(
@@ -84,8 +84,8 @@ extension PlayerScreen {
         .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: showChrome)
       #else
         skipAction.buttonStyle(PhonePlayerButtonStyle()).foregroundStyle(.white)
-          .padding(.top, 166).padding(.trailing, 60)
-          .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+          .padding(.trailing, PhoneHeaderLayout.margin)
+          .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
       #endif
       #if os(macOS)
         if let info = player.info, !locked && showDesktopControls {
@@ -109,6 +109,9 @@ extension PlayerScreen {
   @ViewBuilder var screen: some View {
     ZStack {
       Color.black
+        #if os(iOS)
+          .ignoresSafeArea()
+        #endif
       #if os(macOS)
         let limitRange = standardRange || displaySDR
       #else
@@ -116,6 +119,9 @@ extension PlayerScreen {
       #endif
       VideoSurface(player: player, standardRange: limitRange, revision: revision)
         .modifier(PictureEffect(settings: picture, player: player))
+        #if os(iOS)
+          .ignoresSafeArea()
+        #endif
       captions
         #if os(iOS)
           .environment(
@@ -155,7 +161,7 @@ extension PlayerScreen {
         player.scanDirection < 0 ? "2× 快退" : "2× 快进",
         systemImage: player.scanDirection < 0 ? "backward.fill" : "forward.fill"
       )
-      .padding(12).playerGlass().foregroundStyle(.white)
+      .playbackNotice()
     } else if player.temporary {
       PlaybackSpeedIndicator()
     }
@@ -177,12 +183,8 @@ struct PlaybackSpeedIndicator: View {
           .easeInOut(duration: 0.32)
         }
       }
-      Text("倍速播放中").font(.system(size: 12)).fixedSize()
-    }
-    .foregroundStyle(.white)
-    .padding(.horizontal, 16).frame(height: 34)
-    .playerGlass(in: .rect(cornerRadius: 4))
-    .allowsHitTesting(false)
+      Text("倍速播放中")
+    }.playbackNotice()
   }
 
   private func arrows(_ phase: Int) -> some View {

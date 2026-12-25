@@ -151,12 +151,7 @@ struct ViewingSettings: View {
           }
           Spacer()
           if let closeSettings {
-            Button(action: closeSettings) {
-              Image(systemName: "xmark").font(.system(size: 12, weight: .semibold))
-                .frame(width: 28, height: 28).background(.primary.opacity(0.07), in: Circle())
-                .contentShape(Circle())
-            }.buttonStyle(.plain).keyboardShortcut(.cancelAction)
-              .accessibilityLabel("关闭设置").help("关闭设置")
+            PanelCloseButton(title: "关闭设置", close: closeSettings)
           }
         }.padding(.leading, 20).padding(.trailing, 14).frame(height: 54)
         Divider()
@@ -293,7 +288,7 @@ extension ViewingSettings {
     #if os(iOS)
       Section("锁屏与灵动岛") {
         Toggle("播放和下载实时活动", isOn: $live)
-        Toggle("隐藏片名", isOn: $hideTitles)
+        Toggle("隐藏片名和海报", isOn: $hideTitles)
       }
     #endif
     Section("观看进度") {

@@ -13,7 +13,7 @@ import SwiftUI
       public override var mouseDownCanMoveWindow: Bool { false }
       public override func draw(_ dirtyRect: NSRect) {
         guard isHighlighted else { return }
-        NSColor.black.withAlphaComponent(0.28).setFill()
+        NSColor.white.withAlphaComponent(0.32).setFill()
         NSBezierPath(roundedRect: bounds, xRadius: bounds.height / 2, yRadius: bounds.height / 2)
           .fill()
       }

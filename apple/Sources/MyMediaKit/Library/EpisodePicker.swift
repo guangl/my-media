@@ -227,9 +227,7 @@ private struct EpisodeStatus: View {
     ZStack(alignment: .topTrailing) {
       Color.clear.frame(width: 1, height: 1)
       if !row.playable || local {
-        Text(row.playable ? "已下载" : "不可播放")
-          .font(.caption.bold()).foregroundStyle(.white)
-          .padding(5).background(.black.opacity(0.7), in: .rect(cornerRadius: 5)).padding(5)
+        MediaBadge(row.playable ? "已下载" : "不可播放")
       } else if !row.progress.watched && row.progress.position <= 0 {
         Path { path in
           path.move(to: .zero)

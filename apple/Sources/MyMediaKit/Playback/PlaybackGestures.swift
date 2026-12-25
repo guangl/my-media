@@ -38,6 +38,15 @@ import SwiftUI
   }
 #endif
 
+extension View {
+  func playbackNotice() -> some View {
+    font(.system(size: 14, weight: .semibold, design: .rounded))
+      .foregroundStyle(.white).monospacedDigit().lineLimit(1).minimumScaleFactor(0.8)
+      .padding(.horizontal, 12).frame(minHeight: 34)
+      .playerGlass().allowsHitTesting(false)
+  }
+}
+
 struct PlaybackIndicator: View {
   let symbol: String
   let text: String
@@ -49,11 +58,8 @@ struct PlaybackIndicator: View {
       if let progress {
         ProgressView(value: progress).progressViewStyle(.linear).tint(.white).frame(width: 82)
       }
-      Text(text).font(.system(size: 14, weight: .semibold, design: .rounded)).monospacedDigit()
-    }
-    .foregroundStyle(.white).padding(.horizontal, 12).frame(height: 32)
-    .playerGlass()
-    .allowsHitTesting(false)
+      Text(text)
+    }.playbackNotice()
   }
 }
 

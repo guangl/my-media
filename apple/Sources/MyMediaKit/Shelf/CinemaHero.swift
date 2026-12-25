@@ -3,12 +3,16 @@ import SwiftUI
 
 struct PlayPill: View {
   @Environment(\.colorScheme) private var scheme
+  @Environment(\.cinemaStyle) private var style
   let title: String
+  var icon = "play.fill"
+
   var body: some View {
-    Label(title, systemImage: "play.fill").font(.headline)
-      .padding(.horizontal, 24).frame(minWidth: 118, minHeight: 44)
-      .foregroundStyle(scheme == .light ? .white : .black)
-      .background(scheme == .light ? Color.black : Color.white, in: Capsule())
+    Label(title, systemImage: icon).font(.headline)
+      .lineLimit(2).minimumScaleFactor(0.75).padding(.horizontal, 12)
+      .frame(maxWidth: .infinity, minHeight: 44)
+      .foregroundStyle(style.accentInk(scheme))
+      .background(style.accent ?? Cinema.tint(scheme), in: Capsule())
   }
 }
 
@@ -287,12 +291,8 @@ extension FeatureBanner {
       DirectPlayback(client: store.client, clip: item)
     } label: {
 
-      Label(
-        item.shelfPlayTitle, systemImage: item.playable ? "play.fill" : "exclamationmark.circle"
-      ).font(.headline).lineLimit(2)
-        .minimumScaleFactor(0.75).frame(maxWidth: .infinity, minHeight: 48)
-        .foregroundStyle(scheme == .light ? .white : .black).background(
-          style.accent ?? Cinema.tint(scheme), in: .rect(cornerRadius: 14))
+      PlayPill(
+        title: item.shelfPlayTitle, icon: item.playable ? "play.fill" : "exclamationmark.circle")
     }.disabled(!item.playable).opacity(item.playable ? 1 : 0.5)
   }
 

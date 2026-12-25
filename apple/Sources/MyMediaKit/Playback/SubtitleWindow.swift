@@ -73,7 +73,7 @@ struct SubtitleOverlay: View {
       } else if let text = window?.text(at: time), !text.isEmpty {
         CaptionLabel(text: text)
       } else if failures.contains(offset) {
-        Text("字幕读取失败").font(.caption).padding(6).background(.black.opacity(0.65))
+        Text("字幕读取失败").playbackNotice()
       }
     }
     .allowsHitTesting(false)

@@ -232,7 +232,7 @@
     }
     let clip = Clip.with {
       $0.id = "fixture"
-      $0.title = "穿越星海的旅行者"
+      $0.title = String(repeating: "穿越星海的旅行者", count: 12)
       $0.season = "1"
       $0.episode = "2"
       $0.playable = true
@@ -279,30 +279,18 @@
     defaults: UserDefaults,
     titled: Bool
   ) async throws {
-    func returnControl(_ view: NSView) -> MediaReturnButton.Control? {
-      if let button = view as? MediaReturnButton.Control { return button }
-      for child in view.subviews {
-        if let button = returnControl(child) { return button }
-      }
-      return nil
-    }
-    let content = try #require(window.contentView)
-    let button = try #require(returnControl(content))
-    let rect = button.convert(button.bounds, to: nil)
-    #expect(rect.maxY <= window.contentLayoutRect.maxY)
-    #expect(rect.height >= 40)
     if defaults.bool(forKey: "startFullscreen") {
       try #require(window.styleMask.contains(.fullScreen))
-      #expect(rect.maxY <= window.frame.height - 64)
     }
-    let root = try #require(content.superview)
-    // Hit-test from the window frame so title bar overlap fails the test too.
-    for horizontal in [rect.minX + 12, rect.midX, rect.maxX - 12] {
-      for vertical in [rect.minY + 8, rect.midY, rect.maxY - 8] {
-        let hit = root.hitTest(NSPoint(x: horizontal, y: vertical))
-        let matched = hit === button
-        try #require(
-          matched, "Unexpected hit at \(horizontal), \(vertical): \(String(describing: hit))")
+    let button = try checkPlayerReturnButton(window)
+    let rect = button.convert(button.bounds, to: nil)
+    if window.simulate {
+      let initialSize = try #require(window.contentView).bounds.size
+      for size in [CGSize(width: 560, height: 360), initialSize] {
+        window.toggleFullScreen(nil)
+        window.setContentSize(size)
+        try await Task.sleep(for: .milliseconds(250))
+        _ = try checkPlayerReturnButton(window)
       }
     }
     try await checkDrag(window, defaults: defaults)

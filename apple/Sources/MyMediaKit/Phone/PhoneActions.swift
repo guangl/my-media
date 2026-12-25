@@ -1,7 +1,64 @@
 import Foundation
+import ImageIO
+import MediaArtworkCore
+import MyMediaUI
 import Observation
 import SwiftData
 import SwiftUI
+
+public struct LivePoster: Equatable, Sendable {
+  let local: Data?
+  let url: URL?
+  let jacket: Bool
+
+  init?(clip: Clip?, server: String, local: Data?) {
+    self.local = local
+    jacket = clip?.usesJacket == true
+    if let clip, !clip.thumbnail.isEmpty, let base = URL(string: server),
+      ["http", "https"].contains(base.scheme)
+    {
+      url = base.appending(path: clip.artwork(width: 240))
+    } else {
+      url = nil
+    }
+    if local == nil && url == nil { return nil }
+  }
+
+  public func thumbnail() async -> Data? {
+    if let local, let data = encode(local) { return data }
+    guard let url, let source = try? await ArtworkBytes.shared.load(url) else { return nil }
+    return encode(source)
+  }
+
+  // Leave room for base64 expansion and the activity's text fields.
+  private func encode(_ source: Data) -> Data? {
+    guard let image = try? ArtworkDecoder.decode(source, pixels: 240) else { return nil }
+    let width = min(image.width, image.height * 2 / 3)
+    let height = min(image.height, image.width * 3 / 2)
+    let crop = CGRect(
+      x: (image.width - width) / (jacket ? 1 : 2), y: (image.height - height) / 2,
+      width: width, height: height)
+    guard let cover = image.cropping(to: crop) else { return nil }
+    for size in [80, 64, 48, 36] {
+      let format = size == 36 ? "public.jpeg" : "public.heic"
+      guard !Task.isCancelled,
+        let context = CGContext(
+          data: nil, width: size, height: size * 3 / 2, bitsPerComponent: 8, bytesPerRow: 0,
+          space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)
+      else { return nil }
+      context.interpolationQuality = .high
+      context.draw(cover, in: CGRect(x: 0, y: 0, width: size, height: size * 3 / 2))
+      let data = NSMutableData()
+      guard let result = context.makeImage(),
+        let output = CGImageDestinationCreateWithData(data, format as CFString, 1, nil)
+      else { continue }
+      CGImageDestinationAddImage(
+        output, result, [kCGImageDestinationLossyCompressionQuality: 0.32] as CFDictionary)
+      if CGImageDestinationFinalize(output), data.length <= 2250 { return data as Data }
+    }
+    return nil
+  }
+}
 
 @MainActor @Observable public final class PhoneActions {
   public static let shared = PhoneActions()
@@ -21,13 +78,26 @@ import SwiftUI
   public struct Status: Equatable, Sendable {
     public let title: String
     public let detail: String
-    public let progress: Double
+    public let progress: Double?
+    public let phase: String
+    public let metric: String
+    public let summary: String
     public let paused: Bool
+    public let poster: LivePoster?
 
-    init(_ title: String, detail: String, position: Double, total: Double, paused: Bool = false) {
+    init(
+      _ title: String, phase: String, metric: String, detail: String, summary: String,
+      position: Double, total: Double, poster: LivePoster?, paused: Bool = false
+    ) {
+      self.poster = poster
+      self.phase = phase
+      self.metric = metric
+      self.summary = summary
       self.title = String(title.prefix(60))
       self.detail = detail
-      self.progress = total > 0 && position.isFinite ? min(1, max(0, position / total)) : 0
+      self.progress =
+        total.isFinite && total > 0 && position.isFinite
+        ? min(1, max(0, position / total)) : nil
       self.paused = paused
     }
   }
@@ -56,11 +126,24 @@ import SwiftUI
       return
     }
     self.player = player
+    let duration = info.duration
+    let known = duration.isFinite && duration > 0
+    let position = player.current.isFinite ? max(0, player.current) : 0
+    let elapsed = historyTime(known ? min(position, duration) : position)
+    let rate = player.actualSpeed
+    let speed = rate.isFinite && rate > 0 ? rate : 1
+    let remaining = historyTime(((duration - position) / speed).rounded(.up))
     publish?(
       false,
       Status(
-        clip.display, detail: historyTime(player.current) + " / " + historyTime(info.duration),
-        position: player.current, total: info.duration, paused: player.paused))
+        clip.display, phase: player.paused ? "已暂停" : (player.waiting ? "缓冲中" : "正在播放"),
+        metric: speed.formatted(.number.precision(.fractionLength(0...2))) + "×",
+        detail: known ? elapsed + " / " + historyTime(duration) : "已播放 " + elapsed,
+        summary: known ? "剩余 " + remaining : "时长未知",
+        position: position, total: duration,
+        poster: LivePoster(
+          clip: clip, server: player.client.address, local: player.offline?.copy.poster),
+        paused: player.paused))
   }
 
   func stop(_ model: PlayerModel) {
@@ -86,15 +169,22 @@ import SwiftUI
     guard let row = (active.isEmpty ? pending : active).min(by: { $0.item < $1.item }) else {
       return
     }
-    let rate = active.reduce(0.0) { $0 + store.speed($1) }
+    func bytes(_ count: Int64) -> String {
+      ByteCountFormatter.string(fromByteCount: max(0, count), countStyle: .file)
+    }
+    let rate = store.speed(row)
     let speed =
-      rate > 0
-      ? " · " + ByteCountFormatter.string(fromByteCount: Int64(rate), countStyle: .file) + "/s" : ""
+      !active.isEmpty && rate.isFinite && rate >= 1 && rate < Double(Int64.max)
+      ? bytes(Int64(rate)) + "/s" : ""
+    let received = bytes(row.received)
     publish?(
       true,
       Status(
-        row.title, detail: "待完成 \(pending.count) 项" + speed,
-        position: Double(row.received), total: Double(row.size)))
+        row.title, phase: active.isEmpty ? "等待下载" : "正在下载", metric: speed,
+        detail: row.size > 0 ? received + " / " + bytes(row.size) : "已下载 " + received,
+        summary: "待完成 \(pending.count) 项",
+        position: Double(row.received), total: Double(row.size),
+        poster: LivePoster(clip: row.clip, server: server, local: row.poster)))
   }
 }
 

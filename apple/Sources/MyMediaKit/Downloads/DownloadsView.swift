@@ -143,15 +143,14 @@ extension DownloadsView {
       } else {
         VStack(spacing: 0) {
           HStack(spacing: 12) {
-            Button("关闭", systemImage: "xmark") { dismiss() }.labelStyle(.iconOnly)
-              .buttonStyle(.plain).keyboardShortcut(.cancelAction).help("关闭")
             Text("下载").font(.title2.bold())
             Spacer()
             HStack {
               Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
               TextField("搜索下载", text: $search).textFieldStyle(.plain)
-            }.padding(8).frame(width: 180).background(
+            }.padding(8).frame(maxWidth: 180).background(
               .primary.opacity(0.06), in: .rect(cornerRadius: 8))
+            PanelCloseButton(title: "关闭下载") { dismiss() }
           }.padding(16)
           Divider()
           downloadContent

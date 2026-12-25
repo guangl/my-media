@@ -42,6 +42,24 @@ struct SearchSuggestions: View {
   }
 }
 
+private struct LibraryChoice: View {
+  @Environment(\.colorScheme) private var scheme
+  @Environment(\.cinemaStyle) private var style
+  let title: String
+  let selected: Bool
+
+  var body: some View {
+    Text(title).font(.subheadline.weight(selected ? .semibold : .regular))
+      .lineLimit(1).fixedSize().padding(.horizontal, 14).padding(.vertical, 9)
+      .foregroundStyle(selected ? style.accentInk(scheme) : Color.primary)
+      .background(
+        selected ? (style.accent ?? Cinema.tint(scheme)) : Color.primary.opacity(0.08),
+        in: Capsule()
+      )
+      .frame(minHeight: 44).contentShape(Rectangle())
+  }
+}
+
 struct CatalogSearch: View {
   let client: PlaybackClient
   let selected: Mymedia_V1_Library
@@ -67,12 +85,7 @@ struct CatalogSearch: View {
             Button {
               library = lib.id
             } label: {
-              Text(lib.name).font(.body.weight(selected ? .semibold : .regular))
-                .lineLimit(1).fixedSize().padding(.horizontal, 16).padding(.vertical, 8)
-                .foregroundStyle(selected ? Color.black : Color.primary)
-                .background(selected ? Color.white : Color.primary.opacity(0.08), in: Capsule())
-                .overlay(Capsule().stroke(.secondary.opacity(0.24)))
-                .frame(minHeight: 44).contentShape(Rectangle())
+              LibraryChoice(title: lib.name, selected: selected)
             }.buttonStyle(.plain).id(lib.id).accessibilityAddTraits(selected ? .isSelected : [])
           }
         }
@@ -245,7 +258,6 @@ struct LibraryTiles: View {
     let counts: LibraryCounts?
     @Binding var library: String
     @Binding var showingAll: Bool
-    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
       VStack(spacing: 0) {
@@ -280,11 +292,7 @@ struct LibraryTiles: View {
     private func category(_ name: String, selected: Bool, action: @escaping () -> Void) -> some View
     {
       Button(action: action) {
-        Text(name).font(.subheadline.bold()).lineLimit(1)
-          .padding(.horizontal, 12).padding(.vertical, 10)
-          .foregroundStyle(selected ? (scheme == .dark ? Color.black : .white) : .primary)
-          .background(selected ? Cinema.tint(scheme) : Color.clear, in: Capsule())
-          .frame(minHeight: 44).contentShape(Rectangle())
+        LibraryChoice(title: name, selected: selected)
       }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
     }
   }

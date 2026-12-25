@@ -27,6 +27,27 @@
       #expect(try await client.clips([item]).first?.id == item)
     }
 
+    @Test func livePosterUsesLocalCoverAndBoundsActivityPayload() async throws {
+      var clip = Clip()
+      #expect(LivePoster(clip: clip, server: "https://home", local: nil) == nil)
+      clip.thumbnail = "/images/posters/a-960-q82-v1.webp"
+      let online = LivePoster(clip: clip, server: "https://home", local: nil)
+      #expect(online?.url?.lastPathComponent == "a-240-q82-v1.webp")
+      let broken = LivePoster(clip: nil, server: "", local: Data([1, 2]))
+      #expect(await broken?.thumbnail() == nil)
+      let image = NSImage(size: NSSize(width: 320, height: 180), flipped: false) { rect in
+        NSColor.blue.setFill()
+        rect.fill()
+        return true
+      }
+      let offline = LivePoster(clip: nil, server: "", local: try #require(image.tiffRepresentation))
+      let result = await offline?.thumbnail()
+      let bytes = try #require(result)
+      #expect(bytes.count <= 2250)
+      let cover = try #require(NSBitmapImageRep(data: bytes))
+      #expect(cover.pixelsWide * 3 == cover.pixelsHigh * 2)
+    }
+
     @Test func downloadActivityIsScopedToCurrentServer() throws {
       let directory = URL.temporaryDirectory.appending(path: UUID().uuidString)
       defer { try? FileManager.default.removeItem(at: directory) }
@@ -51,7 +72,13 @@
       actions.publishDownloads(store, server: "home")
       try #require(updates.count == 3)
       #expect(updates[0] == nil && updates[1]?.progress == 0.25)
-      #expect(updates[2]?.title == row.title && updates[2]?.detail != updates[1]?.detail)
+      #expect(updates[2]?.title == row.title && updates[2]?.metric.hasSuffix("/s") == true)
+      #expect(updates[1]?.phase == "等待下载" && updates[1]?.metric == "")
+      #expect(updates[2]?.phase == "正在下载" && updates[2]?.summary == "待完成 1 项")
+      #expect(updates[2]?.detail.contains(" / ") == true)
+      row.size = 0
+      actions.publishDownloads(store, server: "home")
+      #expect(updates.last??.progress == nil && updates.last??.detail.hasPrefix("已下载") == true)
     }
 
     @Test func unavailablePictureInPicturePreservesReverseScanSession() async throws {

@@ -6,13 +6,16 @@ import SwiftUI
 #endif
 
 struct PhoneHeaderLayout {
+  static let margin: CGFloat = 16
   let width: CGFloat
   // Leave room for the clock and a gap on each side.
   var sideWidth: CGFloat { max(0, (width - 144) / 2) }
   var showsClock: Bool { sideWidth >= 140 }
   var showsPercent: Bool { sideWidth >= 164 }
   var sliderWidth: CGFloat {
-    min(108, max(64, sideWidth - 44 - (showsPercent ? 56 : 0)))
+    // Without the clock the volume controls can use the whole remaining row.
+    let available = showsClock ? sideWidth : width - 156
+    return min(108, max(0, available - 44 - (showsPercent ? 56 : 0)))
   }
 
   static func centeredTrack(_ track: CGRect, in bounds: CGRect) -> CGRect {
@@ -34,7 +37,9 @@ struct PhoneHeaderLayout {
           Text(level.formatted(.percent.precision(.fractionLength(0))))
             .font(.system(size: 16).monospacedDigit()).frame(width: 56)
         }
-        SystemVolumeSlider().frame(width: layout.sliderWidth, height: 44)
+        if layout.sliderWidth >= 44 {
+          SystemVolumeSlider().frame(width: layout.sliderWidth, height: 44)
+        }
         Button(
           muted ? "取消播放器静音" : "播放器静音",
           systemImage: muted || level == 0 ? "speaker.slash.fill" : "speaker.wave.2.fill"

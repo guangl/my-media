@@ -67,7 +67,30 @@ enum Cinema {
   }
 }
 
+extension AppearanceSettings {
+  func accentInk(_ scheme: ColorScheme) -> Color {
+    guard let tint, tint.count == 3 else { return scheme == .dark ? .black : .white }
+    let linear = tint.map { $0 <= 0.04045 ? $0 / 12.92 : pow(($0 + 0.055) / 1.055, 2.4) }
+    let luminance = linear[0] * 0.2126 + linear[1] * 0.7152 + linear[2] * 0.0722
+    return luminance > 0.179 ? .black : .white
+  }
+}
+
 #if os(macOS)
+  struct PanelCloseButton: View {
+    let title: String
+    let close: () -> Void
+
+    var body: some View {
+      Button(action: close) {
+        Label(title, systemImage: "xmark").labelStyle(.iconOnly)
+          .font(.system(size: 12, weight: .semibold))
+          .frame(width: 28, height: 28).background(.primary.opacity(0.07), in: Circle())
+          .contentShape(Circle())
+      }.buttonStyle(.plain).keyboardShortcut(.cancelAction).help(title)
+    }
+  }
+
   private struct PanelTheme: ViewModifier {
     @Environment(\.cinemaStyle) private var style
     @Environment(\.colorScheme) private var system

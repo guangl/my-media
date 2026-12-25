@@ -7,6 +7,7 @@ import Testing
 
 #if os(macOS)
   import AppKit
+  import MyMediaUI
   import SwiftUI
 
   @Test func phoneCaptionsClearHomeIndicatorAndVisibleFooter() {
@@ -72,6 +73,68 @@ import Testing
     #expect(!PlayerScreen.shouldHideControls(idle: 30, interacting: true, paused: false))
     #expect(!PlayerScreen.shouldHideControls(idle: 1, interacting: false, paused: false))
     #expect(PlayerScreen.shouldHideControls(idle: 6, interacting: false, paused: false))
+  }
+
+  @Test @MainActor func skipActionsMatchReturnButtonHeight() async throws {
+    let client = PlaybackClient(address: "file:///offline")
+    let model = PlayerModel(client: client, downloads: nil)
+    defer { model.close() }
+    let clip = Clip.with { $0.title = "穿越星海的旅行者" }
+    let screen = PlayerScreen(client: client, clip: clip, episodes: [], mode: "auto", model: model)
+    for kind in ["op", "ed", "recap", "preview", "undo"] {
+      model.skips.plan = EpisodeSkips(
+        revision: 1, duration: 60,
+        segments: [.init(kind: kind, start: 0, end: 20, action: "manual")])
+      model.undoPosition = kind == "undo" ? 0 : nil
+      let host = NSHostingView(rootView: screen.skipAction.buttonStyle(PlayerButtonStyle()))
+      #expect(host.fittingSize.height == 40)
+      #expect(host.fittingSize.width >= 84)
+      if let path = ProcessInfo.processInfo.environment["MYMEDIA_SKIP_PROOF"] {
+        try await render(
+          screen.playbackSurface.frame(width: 560, height: 360),
+          snapshot: path + "/" + kind + ".png")
+      }
+    }
+  }
+
+  @MainActor func checkPlayerReturnButton(_ window: NSWindow) throws -> MediaReturnButton.Control {
+    func returnControl(_ view: NSView) -> MediaReturnButton.Control? {
+      if let button = view as? MediaReturnButton.Control { return button }
+      for child in view.subviews {
+        if let button = returnControl(child) { return button }
+      }
+      return nil
+    }
+    let content = try #require(window.contentView)
+    let button = try #require(returnControl(content))
+    let rect = button.convert(button.bounds, to: nil)
+    #expect(abs(rect.minX - window.contentLayoutRect.minX - 16) < 1)
+    #expect(abs(window.contentLayoutRect.maxY - rect.maxY - 16) < 1)
+    #expect(rect.width >= 84 && rect.height >= 40)
+    let root = try #require(content.superview)
+    // Hit-test from the window frame so title bar overlap fails the test too.
+    for horizontal in [rect.minX + 12, rect.midX, rect.maxX - 12] {
+      for vertical in [rect.minY + 8, rect.midY, rect.maxY - 8] {
+        let hit = root.hitTest(NSPoint(x: horizontal, y: vertical))
+        let matched = hit === button
+        try #require(
+          matched, "Unexpected hit at \(horizontal), \(vertical): \(String(describing: hit))")
+      }
+    }
+    return button
+  }
+
+  @Test func phoneHeaderFitsChangingSafeWidths() {
+    for usable in stride(from: CGFloat(260), through: 1100, by: 4) {
+      let width = usable - 2 * PhoneHeaderLayout.margin
+      let layout = PhoneHeaderLayout(width: width)
+      let slider = layout.sliderWidth >= 44 ? layout.sliderWidth : 0
+      let trailing = 44 + slider + (layout.showsPercent ? 56 : 0)
+      #expect(140 + 16 + trailing <= width)
+      if layout.showsClock {
+        #expect(max(140, trailing) <= (width - 144) / 2)
+      }
+    }
   }
 
   @Test func phoneHeaderReservesBothSidesOfTheClockAndCentersSystemVolume() {

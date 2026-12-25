@@ -144,8 +144,7 @@ struct OfflineCaptions: View {
       Spacer()
       let caption = window?.text(at: time) ?? ""
       if !caption.isEmpty {
-        Text(verbatim: caption).multilineTextAlignment(.center).foregroundStyle(.white)
-          .padding(4).background(.black.opacity(0.65)).padding(.bottom, 12)
+        CaptionLabel(text: caption)
       }
     }.allowsHitTesting(false).task { window = try? local.subtitleWindow(index) }
   }

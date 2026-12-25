@@ -151,20 +151,14 @@ extension PlayerScreen {
     }
   }
 
-  private func skipLabel(_ title: String) -> some View {
+  @ViewBuilder private func skipLabel(_ title: String) -> some View {
+    let icon = player.canUndoSkip ? "arrow.uturn.backward" : "forward.end.fill"
     #if os(macOS)
-      HStack(spacing: 7) {
-        Text(title).font(.system(size: 13, weight: .semibold))
-        Image(systemName: player.canUndoSkip ? "arrow.uturn.backward" : "forward.end.fill").font(
-          .system(size: 11))
-      }.padding(.horizontal, 15).frame(height: 36)
-        .background(.white.opacity(0.94), in: Capsule()).foregroundStyle(.black)
-        .shadow(color: .black.opacity(0.18), radius: 8, y: 2)
+      desktopActionLabel(title, icon: icon)
     #else
-      Label(title, systemImage: player.canUndoSkip ? "arrow.uturn.backward" : "forward.end.fill")
-        .padding(.horizontal, 16).frame(minHeight: 44)
-        .background(.black.opacity(0.72), in: Capsule())
-        .overlay(Capsule().stroke(.white.opacity(0.28)))
+      Label(title, systemImage: icon)
+        .lineLimit(1).padding(.horizontal, 16).frame(minHeight: 44)
+        .playerGlass()
     #endif
   }
 
@@ -183,7 +177,7 @@ extension PlayerScreen {
             if !paused && !locked { visible = true }
             interaction = Date()
           }
-          .ignoresSafeArea().statusBarHidden().persistentSystemOverlays(.hidden)
+          .statusBarHidden().persistentSystemOverlays(.hidden)
       #else
         playbackSurface
           .environment(\.playerPointer, pointer)

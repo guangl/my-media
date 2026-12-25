@@ -198,9 +198,7 @@ struct PlaylistLibrary: View {
             HStack {
               Text("播放列表").font(.title2.bold())
               Spacer()
-              Button("关闭", systemImage: "xmark") { dismiss() }
-                .buttonStyle(.plain).labelStyle(.iconOnly).keyboardShortcut(.cancelAction).help(
-                  "关闭")
+              PanelCloseButton(title: "关闭播放列表") { dismiss() }
             }.padding(20)
             Divider()
             Spacer()

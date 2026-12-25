@@ -80,7 +80,7 @@ extension PlayerScreen {
   @ViewBuilder var phoneControls: some View {
     if showsPhoneControls {
       GeometryReader { proxy in
-        let inset = max(48, min(80, proxy.size.width * 0.088))
+        let inset = PhoneHeaderLayout.margin
         let vertical = min(26, proxy.size.height * 0.06)
         ZStack {
           if !locked {
@@ -91,7 +91,7 @@ extension PlayerScreen {
                 .init(color: .clear, location: 0.57),
                 .init(color: .black.opacity(0.38), location: 1),
               ], startPoint: .top, endPoint: .bottom
-            ).allowsHitTesting(false)
+            ).ignoresSafeArea().allowsHitTesting(false)
             VStack(spacing: 0) {
               phoneHeader(PhoneHeaderLayout(width: proxy.size.width - 2 * inset))
               Spacer(minLength: 0)
@@ -106,7 +106,7 @@ extension PlayerScreen {
                   phoneFooterHeight = $0
                 }
               }
-            }.padding(.horizontal, inset).padding(.top, vertical)
+            }.padding(.horizontal, inset).padding(.top, inset)
             if !dragging && player.info != nil && !player.waiting && player.error.isEmpty {
               phoneTransport
             }
