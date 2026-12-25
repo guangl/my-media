@@ -220,9 +220,11 @@ extension ClipDetail {
     do {
       pendingPage = ""
       let origin = item.id
-      let anchor = playback.selected?.id ?? (exactEpisode ? clip.id : "recent")
-      let result = try await EpisodeWindow.fetch(
-        client, library: library, clip: clip, anchor: anchor, fillSeason: true)
+      let mode: EpisodeEntry = resolvingEpisode ? entry : .exact
+      let (result, preserveSelection) = try await mode.load(clipID: origin) { anchor in
+        try await EpisodeWindow.fetch(
+          client, library: library, clip: clip, anchor: anchor, fillSeason: true)
+      }
       try Task.checkCancellation()
       guard item.id == origin, !playback.showing else { return }
       var rows = result.items
@@ -232,7 +234,7 @@ extension ClipDetail {
       var next = playback
       next.refresh(
         rows, recent: rows.first { $0.id == result.episodeRecent },
-        preserveSelection: exactEpisode || !manualVersion.isEmpty)
+        preserveSelection: preserveSelection || !manualVersion.isEmpty)
       let selected = next.selected ?? clip
       let row = rows.first { $0.id == selected.id }
       let detail: Clip?

@@ -111,8 +111,9 @@ struct HomeRow: Identifiable, Codable, Equatable {
     clip.playable && (id == .continuing || id == .next)
   }
 
-  var exactEpisode: Bool {
-    [.today, .recent, .next, .continuing, .unwatched].contains(id)
+  var episodeEntry: EpisodeEntry {
+    if id == .recent { return .arrival }
+    return [.today, .next, .continuing, .unwatched].contains(id) ? .exact : .work
   }
 }
 

@@ -1,9 +1,17 @@
-import { getResponse, postJson } from "../../api/management";
-import { fileOutcome } from "./fileOutcome";
+import { api } from "../../api/client";
+import { getResponse, postJson, readJson } from "../../api/management";
+import type { Source } from "./fileOutcome";
+import {
+  deletionSources,
+  fileOutcome,
+  matchesDeletion,
+  validSelection,
+  verifiedDeletion,
+} from "./fileOutcome";
 import { DeepChecks } from "./DeepChecks";
 import { useRef, useState } from "react";
 import { Button, Drawer, Group, Select, TextInput } from "@mantine/core";
-import type { CatalogItem, Library } from "../../gen/mymedia/v1/system_pb";
+import type { Library } from "../../gen/mymedia/v1/system_pb";
 
 const labels = {
   extract: "提取轨道",
@@ -13,7 +21,12 @@ const labels = {
   delete: "永久删除",
 };
 const states = { running: "执行中", done: "已完成", stopped: "已停止", interrupted: "中断" };
-type Entry = { path: string; target?: string; track?: { convert_text?: boolean } };
+type Entry = {
+  item?: string | null;
+  path: string;
+  target?: string;
+  track?: { convert_text?: boolean };
+};
 type Job = {
   id: string;
   updated: string;
@@ -45,7 +58,7 @@ export function FileActions({
   done,
 }: {
   lib: Library;
-  selection: Pick<CatalogItem, "id" | "revision" | "path">[];
+  selection: Source[];
   cleanup?: boolean;
   stream?: number;
   onOpenChange?: (opened: boolean) => void;
@@ -60,14 +73,20 @@ export function FileActions({
   const [history, list] = useState<Job[]>([]);
   const [historyFailed, setHistoryFailed] = useState(false);
   const [plan, show] = useState<Preview>();
+  const selectionKey = JSON.stringify(
+    selection.map(({ id, path, revision }) => [id, path, revision]),
+  );
+  const [previewKey, remember] = useState<string>();
+  const stale = previewKey !== undefined && previewKey !== selectionKey;
+  const ready = validSelection(selection);
   const [phrase, type] = useState("");
   const [error, warn] = useState("");
   const [unconfirmed, track] = useState<string>();
   const [notice, tell] = useState("");
   const submitted = history.find((job) => job.id === unconfirmed);
-  const missing = !!unconfirmed && !submitted;
+  const needsReview = !!unconfirmed && (!submitted || submitted.action === "delete");
   const running = history.some((job) => job.status === "running");
-  const blocked = running || missing || historyFailed;
+  const blocked = running || needsReview || historyFailed;
   const remove = plan?.action === "delete";
   const required = remove ? "确认永久删除" : "确认执行";
   const base = "/manage/files/" + lib.id;
@@ -94,7 +113,7 @@ export function FileActions({
     const executing = path === "/execute";
     if (inFlight.current) return;
     if (executing) {
-      if (blocked || !plan) return;
+      if (blocked || !plan || stale || phrase !== required) return;
       try {
         // Persist before sending. Reloading can interrupt fetch before its catch runs.
         const pending = localStorage.getItem(pendingKey);
@@ -119,8 +138,18 @@ export function FileActions({
     show(undefined);
     try {
       if (body) {
+        const deleting = path === "" && action === "delete";
+        const undo = path.startsWith("/undo/")
+          ? history.find((job) => path === "/undo/" + job.id)
+          : undefined;
+        if (deleting && !ready) throw new Error("请重新选择 1 至 100 个有效文件。");
         const result = await request(path, body);
         if (executing && plan) {
+          if (remove && !verifiedDeletion(plan, result)) {
+            throw new Error(
+              "未收到匹配的删除回执，请核对磁盘和操作记录，勿直接重试。操作编号 " + plan.token,
+            );
+          }
           try {
             forget(plan.token);
           } catch {
@@ -129,7 +158,48 @@ export function FileActions({
           track(undefined);
           done();
           tell("已处理 " + result.completed + " 个文件，媒体库将重新扫描。");
-        } else show(result);
+        } else {
+          const expectedAction = undo ? (undo.action === "move" ? "move" : "delete") : action;
+          if (result.action !== expectedAction)
+            throw new Error("预览操作与请求不一致，请重新核对。");
+          if (result.action === "delete") {
+            const sources = deleting
+              ? await deletionSources(
+                  selection,
+                  scope,
+                  async (item) => {
+                    const query = new URLSearchParams({ item, device: "Mac" });
+                    const report = await readJson<{ versions: Source[] }>(
+                      "/manage/versions/" + lib.id + "?" + query,
+                      { cache: "no-store" },
+                    );
+                    return report.versions;
+                  },
+                  (series, after) =>
+                    api.catalog({
+                      libraryId: lib.id,
+                      exactSeries: series,
+                      sort: "last_watch_desc",
+                      skipStats: true,
+                      displayOnly: true,
+                      episodeIndex: true,
+                      after,
+                    }),
+                )
+              : undefined;
+            if (
+              !matchesDeletion(
+                result,
+                sources,
+                undo?.files.map((f) => f.target),
+              )
+            ) {
+              throw new Error("删除清单与所选范围不一致，已停止。请刷新媒体库并核对完整路径。");
+            }
+          }
+          remember(deleting ? selectionKey : undefined);
+          show(result);
+        }
       }
     } catch (e) {
       if (executing && plan) {
@@ -150,7 +220,9 @@ export function FileActions({
       const pending = localStorage.getItem(pendingKey);
       if (pending) {
         track(pending);
-        if (jobs.some((job) => job.id === pending && job.status !== "running")) forget(pending);
+        const job = jobs.find((row) => row.id === pending);
+        // A history entry cannot replace the path-verification receipt.
+        if (job && job.status !== "running" && job.action !== "delete") forget(pending);
       } else if (!jobs.some((job) => job.id === unconfirmed)) {
         track(undefined);
       }
@@ -199,6 +271,7 @@ export function FileActions({
           {!busy && unconfirmed && (
             <p role="alert" className="warn">
               {fileOutcome(unconfirmed, history)}
+              {needsReview && !running && " 请核对磁盘和操作编号 " + unconfirmed}
             </p>
           )}
           {!busy && running && submitted?.status !== "running" && (
@@ -206,7 +279,7 @@ export function FileActions({
               另有文件操作正在执行，请稍后刷新记录。
             </p>
           )}
-          {!busy && missing && !historyFailed && !running && !plan && (
+          {!busy && needsReview && !historyFailed && !running && !plan && (
             <Button variant="subtle" onClick={acknowledge}>
               已核对磁盘，解除本次操作的重试限制
             </Button>
@@ -232,7 +305,10 @@ export function FileActions({
               )}
               {plan.files.map((f) => (
                 <article key={f.path}>
-                  <p>{paths(f)}</p>
+                  <p style={{ overflowWrap: "anywhere" }}>
+                    {remove && previewKey !== undefined && (f.item ? "源文件 · " : "附件 · ")}
+                    {paths(f)}
+                  </p>
                   {f.track?.convert_text && (
                     <p>文本字幕将转为 SRT，可能丢失样式和定位。原轨道保留。</p>
                   )}
@@ -245,6 +321,11 @@ export function FileActions({
                 {remove ? "永久删除无法恢复。" : "不会覆盖已有文件。"}请逐项核对路径，预览 10
                 分钟内有效。
               </p>
+              {stale && (
+                <p role="alert" className="warn">
+                  所选文件已变化，请取消预览后重新核对。
+                </p>
+              )}
               <TextInput
                 label={"请输入“" + required + "”"}
                 value={phrase}
@@ -256,7 +337,7 @@ export function FileActions({
                 </Button>
                 <Button
                   color={remove ? "red" : undefined}
-                  disabled={busy || blocked || phrase !== required}
+                  disabled={busy || blocked || stale || phrase !== required}
                   onClick={() => void run("/execute", { token: plan.token, confirm: phrase })}
                 >
                   执行{labels[plan.action]}
@@ -268,6 +349,20 @@ export function FileActions({
               {selection.length ? (
                 <>
                   <h3>已选 {selection.length} 项</h3>
+                  {action === "delete" && (
+                    <>
+                      {selection.map((row) => (
+                        <p key={row.id} style={{ overflowWrap: "anywhere" }}>
+                          {row.path}
+                        </p>
+                      ))}
+                      {!ready && (
+                        <p role="alert" className="warn">
+                          请重新选择 1 至 100 个有效文件。
+                        </p>
+                      )}
+                    </>
+                  )}
                   <Select
                     disabled={busy || cleanup || stream !== undefined}
                     label="操作方式"
@@ -305,7 +400,7 @@ export function FileActions({
                   )}
                   <Button
                     mt="md"
-                    disabled={busy}
+                    disabled={busy || (action === "delete" && !ready)}
                     onClick={() =>
                       void run("", {
                         action,

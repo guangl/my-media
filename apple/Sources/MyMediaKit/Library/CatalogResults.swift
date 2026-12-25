@@ -80,7 +80,8 @@ extension CatalogBrowser {
             LocalIndex(client: client, library: source, item: clip, kind: type)
           } else {
             ClipDetail(
-              client: client, library: source, clip: clip, exactEpisode: query.group == "episode")
+              client: client, library: source, clip: clip,
+              entry: query.group == "episode" ? .exact : .work)
           }
         } label: {
           if phoneSearch

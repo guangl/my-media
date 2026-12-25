@@ -126,8 +126,8 @@ import Testing
   #expect(HomeRow(.next).startsPlayback(clip))
   #expect(HomeRow(.continuing).startsPlayback(clip))
   #expect(!HomeRow(.today).startsPlayback(clip))
-  #expect(HomeRow(.recent).exactEpisode)
-  #expect(!HomeRow(.favorites).exactEpisode)
+  #expect(HomeRow(.recent).episodeEntry == .arrival)
+  #expect(HomeRow(.favorites).episodeEntry == .work)
 }
 
 @Test func continuingKeepsFeaturedEpisodesAndServerOrder() {

@@ -5,7 +5,8 @@ WITH candidates AS NOT MATERIALIZED (
    WHEN 'work' THEN coalesce(c.library_id::text||'/tmdb-'||substring(c.path from '(?i)\[tmdbid=([0-9]+)\]'),
                               mymedia.work_key(c.library_id,c.series,c.year,c.id))
    WHEN 'episode' THEN mymedia.cut_key(c.library_id,c.path,c.manual_cut)
- END AS scope_key
+ END AS scope_key,
+ CASE WHEN $4 THEN mymedia.work_key(c.library_id,c.series,c.year,c.id) END AS detail_key
  FROM mymedia.catalog c WHERE c.library_id=$1::uuid AND NOT c.removed
 ), selected AS (
  SELECT DISTINCT ON (c.id) c.* FROM candidates c JOIN jsonb_to_recordset($2::jsonb) q(id uuid,revision bigint)
@@ -22,7 +23,12 @@ WITH candidates AS NOT MATERIALIZED (
  WHERE (SELECT count(*) FROM selected)=jsonb_array_length($2::jsonb)
  ORDER BY c.id LIMIT 1001
 )
-SELECT json_build_object('id',id,'root',root,'roots',roots,'path',path,'fingerprint',fingerprint,
+-- Check each group in both directions, even when several anchors are selected.
+-- Run before the target limit so a conflicting sibling cannot be truncated.
+SELECT json_build_object('scope_conflict', $4 AND (
+ EXISTS(SELECT FROM candidates c JOIN selected s USING(scope_key) WHERE c.detail_key<>s.detail_key)
+ OR EXISTS(SELECT FROM candidates c JOIN selected s USING(detail_key) WHERE c.scope_key<>s.scope_key)
+), 'id',id,'root',root,'roots',roots,'path',path,'fingerprint',fingerprint,
  'preserve_stem',provider='av' OR root LIKE '%/.private-video',
  'title',CASE WHEN naming LIKE '{flat}%' AND episode<>'' AND series<>'' THEN series ELSE coalesce(nullif(fields->>'title',''),series) END,'year',year,'season',season,'episode',episode,
  'tracks',media_info->'tracks','naming',naming,'quality',coalesce(media_info->>'resolution',''),

@@ -1,6 +1,16 @@
 import MyMediaUI
 import SwiftUI
 
+extension HomeRow {
+  func gridColumns(spacing: CGFloat, themeWidth: Int?, compact: Bool) -> [GridItem] {
+    if id == .continuing {
+      return [GridItem(.adaptive(minimum: 300), spacing: spacing, alignment: .top)]
+    }
+    return PosterLayout().columns(
+      grid: true, spacing: spacing, themeWidth: themeWidth, compact: compact)
+  }
+}
+
 struct HomeCards: View {
   @Environment(\.cinemaStyle) private var style
   let row: HomeRow
@@ -30,9 +40,8 @@ struct HomeCards: View {
         store: store, items: items, leadingBanner: leadingBanner)
     } else if row.grid {
       LazyVGrid(
-        columns: PosterLayout().columns(
-          grid: true, spacing: CGFloat(style.spacing), themeWidth: style.posterWidth,
-          compact: compact && row.id != .continuing),
+        columns: row.gridColumns(
+          spacing: CGFloat(style.spacing), themeWidth: style.posterWidth, compact: compact),
         spacing: CGFloat(style.spacing)
       ) { cards }.scrollTargetLayout()
     } else {
@@ -92,7 +101,7 @@ struct HomeCards: View {
           NavigationLink {
             ClipDetail(
               client: store.client, library: clip.libraryID, clip: clip,
-              exactEpisode: library == nil && row.exactEpisode)
+              entry: library == nil ? row.episodeEntry : .work)
           } label: {
             tile
           }

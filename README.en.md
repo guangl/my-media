@@ -20,6 +20,12 @@ Open [setup](http://127.0.0.1:8787/setup), initialize the database and add the m
 
 On macOS with Xcode 27.2, run `cd apple && DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer xcrun swift run MyMedia`. The [iPhone project](apple/Phone) requires your own signing team. Connect using a trusted server URL such as `https://media.example.com`. Omitting the scheme selects HTTP. The server can remux video or convert audio. It does not transcode video.
 
+## Browsing on Mac and iPhone
+
+Once you’ve watched every episode, opening the series from its poster or 最近入库 (Recently Added) selects the first playable regular episode and keeps your watch history. For an unfinished series, Recently Added opens the episode shown on the card. Episode search results always open the episode you selected.
+
+On iPhone, tap 查看全部 (View All) beside 继续观看 (Continue Watching) for wide cards, one per row in portrait. The home carousel slides the current and next cards to the left together, including when it loops back to the first card.
+
 ## Community
 
 [Get help](SUPPORT.md) · [Report a bug](https://github.com/guangl/my-media/issues/new/choose) · [Code of conduct](CODE_OF_CONDUCT.md)

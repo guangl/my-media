@@ -365,3 +365,33 @@ private func episodeRows() -> [Clip] {
     }
   }
 #endif
+
+@Test(arguments: [HomeRow(.recent).episodeEntry, EpisodeEntry.work, .exact])
+@MainActor func reopeningSeriesRespectsEntryAndCompletion(entry: EpisodeEntry) async throws {
+  var rows = episodeRows()
+  for index in rows.indices { rows[index].progress.watched = true }
+  rows[4].episode = "24"
+  var page = EpisodeWindow.Page()
+  page.items = [rows[4]]
+  page.episodeRecent = rows[4].id
+  page.episodeSeasons = [
+    .with {
+      $0.season = "1"
+      $0.firstID = rows[0].id
+      $0.count = 24
+      $0.watched = 24
+    }
+  ]
+  let (opening, preserve) = try await entry.load(clipID: rows[4].id) { anchor in
+    if anchor == (entry == .work ? "recent" : rows[4].id) { return page }
+    #expect(anchor == "start:" + rows[0].id)
+    return .with { $0.items = Array(rows.prefix(4)) }
+  }
+  var state = DetailPlayback()
+  state.refresh(opening.items, recent: nil, preserveSelection: preserve)
+  #expect((state.selected ?? rows[4]) == (entry == .exact ? rows[4] : rows[0]))
+  page.episodeSeasons[0].watched = 23
+  let incomplete = try await entry.load(clipID: rows[4].id) { _ in page }
+  #expect(incomplete.page == page)
+  #expect(incomplete.preserveSelection == (entry != .work))
+}

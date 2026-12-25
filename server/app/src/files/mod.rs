@@ -7,7 +7,7 @@ use crate::{
 };
 use diesel::{
     sql_query,
-    sql_types::{Nullable, Text},
+    sql_types::{Bool, Nullable, Text},
 };
 use diesel_async::{AsyncConnection, AsyncPgConnection, RunQueryDsl};
 use serde::{Deserialize, Serialize};
@@ -61,6 +61,7 @@ pub(crate) struct Confirm {
 struct Item {
     #[serde(default)]
     preserve_stem: bool,
+    scope_conflict: bool,
     id: String,
     root: PathBuf,
     roots: Vec<String>,
@@ -117,6 +118,7 @@ async fn prepare(pool: &db::Db, id: &str, r: &Intent) -> Result<Plan> {
         .bind::<Text, _>(id)
         .bind::<Text, _>(json!(r.items).to_string())
         .bind::<Text, _>(&r.scope)
+        .bind::<Bool, _>(r.action == Action::Delete && r.scope == "work")
         .load::<TextRow>(&mut db::connection(pool).await?)
         .await
         .map_err(offline)?;
@@ -124,6 +126,11 @@ async fn prepare(pool: &db::Db, id: &str, r: &Intent) -> Result<Plan> {
         .iter()
         .map(|row| serde_json::from_str::<Item>(&row.data).map_err(offline))
         .collect::<Result<Vec<_>>>()?;
+    if items.iter().any(|item| item.scope_conflict) {
+        return Err(invalid(
+            "整部作品与详情页的分集范围不一致，请核对 TMDB 编号、剧名和年份，或仅删除所选版本",
+        ));
+    }
     if items.is_empty() || items.len() > 1000 {
         return Err(stale());
     }

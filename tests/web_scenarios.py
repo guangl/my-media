@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 from urllib.parse import urlsplit
+from uuid import uuid4
 
 from playwright.sync_api import sync_playwright
 
@@ -514,8 +515,8 @@ def catalog():
 def pending_file_operation():
     base = "/manage/files/a"
     props = dict(lib=library, selection=[item])
-    entry = dict(path="demo.mkv", bytes=100, links=1)
-    plan = dict(token="in-flight", action="delete", files=[entry], bytes=100, reclaimable=100)
+    entry = dict(item=item["id"], path=item["path"], bytes=100, links=1)
+    plan = dict(token=str(uuid4()), action="delete", files=[entry], bytes=100, reclaimable=100)
 
     def preview():
         click("文件操作")
@@ -547,16 +548,17 @@ def pending_file_operation():
     page.unroute(endpoint)
     page.wait_for_function("() => !!window.mount")
     mount("FileActions", dict(lib=dict(library, id="b"), selection=[item]),
-          http={"/manage/files/b": [], ("POST", "/manage/files/b"): dict(plan, token="other")})
+          http={"/manage/files/b": [], ("POST", "/manage/files/b"): dict(plan, token=str(uuid4()))})
     assert preview().is_enabled()
-    mount("FileActions", props, http={base: [], ("POST", base): dict(plan, token="next")})
+    mount("FileActions", props, http={base: [], ("POST", base): dict(plan, token=str(uuid4()))})
     assert preview().is_disabled()
     check("切勿直接重试")
     click("取消预览")
-    responses[base] = [dict(id="in-flight", action="delete", status="interrupted", count=0, files=[entry])]
+    responses[base] = [dict(id=plan["token"], action="delete", status="interrupted", count=0, files=[entry])]
     click("刷新记录")
     check("请逐项核对磁盘")
-    mount("FileActions", props, http={base: [], ("POST", base): dict(plan, token="after-check")})
+    click("已核对磁盘，解除本次操作的重试限制")
+    mount("FileActions", props, http={base: [], ("POST", base): dict(plan, token=str(uuid4()))})
     assert preview().is_enabled()
     assert not any(path.endswith("/execute") for path, _ in posts)
 
@@ -625,10 +627,11 @@ def file_actions():
     check("无法读取操作记录")
     click("预览文件清单")
     check("操作失败")
-    entry = dict(path="demo.mkv", bytes=100, links=1)
-    plan = dict(action="delete", files=[entry], token="token", bytes=100, reclaimable=100, exclusive=True)
+    entry = dict(item=item["id"], path=item["path"], bytes=100, links=1)
+    plan = dict(action="delete", files=[entry], token=str(uuid4()), bytes=100, reclaimable=100, exclusive=True)
     history = [dict(id="move", action="move", status="done", count=1, files=[entry], reversible=True)]
-    mount("FileActions", props, http={base: history, ("POST", base): plan, base + "/execute": None})
+    mount("FileActions", props, http={base: history, ("POST", base): plan, base + "/execute": None,
+                                      "/manage/versions/a": dict(versions=[item])})
     click("文件操作")
     click("移动 · 已完成 · 已处理 1 个")
     click("预览撤销")
@@ -654,11 +657,11 @@ def file_actions():
     click("移动 · 已完成 · 已处理 1 个")
     click("预览撤销")
     check("操作失败", "切勿直接重试")
-    progress = dict(id="token", action="delete", status="running", count=0, files=[])
+    progress = dict(id=plan["token"], action="delete", status="running", count=0, files=[])
     responses[base] = [progress, *history]
     click("刷新记录")
     check("本次操作仍在执行")
-    responses[("POST", base)] = dict(plan, token="new")
+    responses[("POST", base)] = dict(plan, token=str(uuid4()))
     click("预览文件清单")
     check("永久删除无法恢复", "勿重复提交")
     page.get_by_label("请输入“确认永久删除”").fill("确认永久删除")
@@ -666,7 +669,8 @@ def file_actions():
     click("取消预览")
     progress.update(status="done", count=1)
     click("刷新记录")
-    check("共处理 1 个文件，无需重试")
+    check("未核实删除回执")
+    click("已核对磁盘，解除本次操作的重试限制")
     assert len([p for p, _ in posts if p.endswith("/execute")]) == 1
 
     # The next operation may proceed only after the history check succeeds.
@@ -687,7 +691,7 @@ def file_actions():
     page.get_by_label("请输入“确认永久删除”").fill("确认永久删除")
     click("执行永久删除")
     check("切勿直接重试")
-    assert [json.loads(body)["token"] for path, body in posts if path.endswith("/execute")] == ["token", "new"]
+    assert [json.loads(body)["token"] for path, body in posts if path.endswith("/execute")] == [plan["token"], responses[("POST", base)]["token"]]
     responses[base] = 503
     click("刷新记录")
     check("无法读取操作记录")
@@ -696,8 +700,8 @@ def file_actions():
     responses[base] = [progress]
     click("刷新记录")
     release.click()
-    responses[("POST", base)] = dict(plan, token="verified")
-    responses[base + "/execute"] = dict(completed=1)
+    responses[("POST", base)] = dict(plan, token=str(uuid4()))
+    responses[base + "/execute"] = dict(completed=1, verifiedDelete=responses[("POST", base)]["token"])
     click("预览文件清单")
     assert button.is_disabled()
     page.get_by_label("请输入“确认永久删除”").fill("确认永久删除")
@@ -723,7 +727,7 @@ def file_actions():
     responses[("POST", base)] = 503
     click("预览文件清单")
     check("操作失败", "切勿直接重试")
-    responses[("POST", base)] = dict(plan, token="another")
+    responses[("POST", base)] = dict(plan, token=str(uuid4()))
     click("预览文件清单")
     page.get_by_label("请输入“确认永久删除”").fill("确认永久删除")
     assert button.is_disabled()
@@ -737,7 +741,8 @@ def file_actions():
     click("取消预览")
     responses[base] = [progress]
     click("刷新记录")
-    check("共处理 1 个文件，无需重试")
+    check("未核实删除回执")
+    click("已核对磁盘，解除本次操作的重试限制")
     page.keyboard.press("Escape")
     page.get_by_text("核对清理清单", exact=True).wait_for(state="hidden")
     assert selected.is_visible() and not selected.is_checked()
