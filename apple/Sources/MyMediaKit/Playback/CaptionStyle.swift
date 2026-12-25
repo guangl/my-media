@@ -1,3 +1,4 @@
+import MediaPlayerCore
 import MyMediaUI
 import SwiftUI
 
@@ -103,8 +104,7 @@ extension SessionInfo {
     guard let index = Int(value), index > 0 else { return false }
     let rows = tracks.filter { $0.hasPrefix("subtitle") }
     guard index <= rows.count else { return false }
-    let fields = rows[index - 1].split(separator: " ")
-    return fields.count >= 3 && ["subrip", "webvtt", "text", "mov_text"].contains(fields[2])
+    return SubtitleWindow.format(of: rows[index - 1])?.isPlain == true
   }
 }
 

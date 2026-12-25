@@ -146,6 +146,13 @@ def check_tracks(api, db, media):
         generate("-i", video, "-map", stream, "-c", "copy", folder / f"{name}.mkv")
     generate("-f", "lavfi", "-i", "testsrc2=size=160x96:rate=24:duration=6",
              "-c:v", "mpeg2video", folder / "Elementary.M2V")
+    for name, codec, options in [
+        ("RawAVC.h264", "libx264", []),
+        ("RawHEVC.hevc", "libx265", ["-x265-params", "pools=1:log-level=error"]),
+    ]:
+        generate("-f", "lavfi", "-i", "testsrc2=size=160x96:rate=24:duration=6",
+                 "-c:v", codec, *options, folder / name)
+    (folder / "Disguised.mp4").write_bytes(video.read_bytes())
     trailing = media / "ending.srt"
     trailing.write_text("1\n00:00:04,000 --> 00:00:12,000\nEnding\n")
     generate("-i", video, "-f", "lavfi", "-i", "sine=duration=8", "-i", trailing,
@@ -172,23 +179,73 @@ def check_tracks(api, db, media):
                         playlist.read().decode().splitlines() if row.startswith("#EXTINF:"))
         assert abs(total - expected) < 0.1, total
         api("WatchState", dict(action="close", session=session["session"]))
-    raw = items["Elementary"]
-    assert raw["playable"]
-    playback = api("Playback", dict(itemId=raw["id"], player="apple", mode="auto"))
-    assert abs(playback["duration"] - 6) < 0.01
-    assert playback["audio"] == "no" and playback["fps"] == 24
-    assert playback["url"].endswith("/compatible.mp4")
-    with urlopen(api.base + playback["url"], timeout=10) as response:
-        payload = response.read()
-    frames = subprocess.check_output([
-        "ffprobe", "-v", "error", "-count_frames", "-show_entries", "stream=codec_name,nb_read_frames",
-        "-of", "csv=p=0", "-",
-    ], input=payload, timeout=10)
-    assert frames.strip() == b"h264,144", frames
-    api("WatchState", dict(action="close", session=playback["session"]))
+    for name in ("Elementary", "RawAVC", "RawHEVC"):
+        raw = items[name]
+        assert raw["playable"]
+        playback = api("Playback", dict(itemId=raw["id"], player="apple", mode="auto"))
+        assert abs(playback["duration"] - 6) < 0.01
+        assert playback["audio"] == "no" and playback["fps"] == 24
+        assert playback["url"].endswith("/compatible.mp4")
+        with urlopen(api.base + playback["url"], timeout=10) as response:
+            payload = response.read()
+        frames = subprocess.check_output([
+            "ffprobe", "-v", "error", "-count_frames", "-show_entries", "stream=codec_name,nb_read_frames",
+            "-of", "csv=p=0", "-",
+        ], input=payload, timeout=10)
+        assert frames.strip() == b"h264,144", frames
+        api("WatchState", dict(action="close", session=playback["session"]))
+    disguised = items["Disguised"]["id"]
+    for player in ("apple", "mpv"):
+        session = api("Playback", dict(itemId=disguised, player=player, mode="auto"))
+        with urlopen(api.base + session["url"], timeout=10) as stream:
+            if player == "apple":
+                assert session["mode"] == "remux" and stream.read().startswith(b"#EXTM3U")
+            else:
+                assert stream.headers.get_content_type() == "video/x-matroska"
+        api("WatchState", dict(action="close", session=session["session"]))
     assert "外挂字幕异常" in items["Caption"]["technical"]
     assert items["Caption"]["playable"]
     print("Tracks OK: incomplete streams and damaged sidecar subtitles")
+
+
+def check_hls(api, db, media):
+    folder = media / "streams"
+    folder.mkdir()
+    for kind in ("mpegts", "fmp4"):
+        sub = folder / kind
+        sub.mkdir()
+        generate("-i", media / "movie/Moved/Harbor.mkv", "-c:v", "libx264", "-g", "10",
+                 "-c:a", "aac", "-f", "hls", "-hls_time", "1", "-hls_list_size", "0",
+                 "-hls_segment_type", kind, sub / "secret.m3u8")
+        (folder / f"{kind}.m3u8").write_text(
+            f"#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=900000\n{kind}/secret.m3u8\n")
+    (folder / "Remote.m3u8").write_text(
+        "#EXTM3U\n#EXTINF:5,\nhttps://example.invalid/part.ts\n#EXT-X-ENDLIST\n")
+    lib = api("CreateLibrary", dict(kind="movie", name="HLS", language="zh-CN", roots=[str(folder)]))["id"]
+    wait_for_initial_scan(api, db, lib)
+    rows = api("Catalog", {"libraryId": lib})["items"]
+    items = {Path(row["path"]).stem: row for row in rows}
+    assert set(items) == {"mpegts", "fmp4", "Remote"} and len(rows) == 3, items
+    assert not items["Remote"].get("playable")
+    for kind in ("mpegts", "fmp4"):
+        assert items[kind]["playable"], items[kind]
+        session = api("Playback", dict(itemId=items[kind]["id"], player="apple", mode="auto"))
+        assert abs(session["duration"] - 5) < 0.1, session
+        manifest = api.base + session["url"]
+        with urlopen(manifest, timeout=10) as response:
+            content = response.read().decode()
+            assert "secret" not in content and "#EXT-X-ENDLIST" in content
+        segment = manifest.rsplit("/", 1)[0] + "/" + ("0.ts" if kind == "mpegts" else "0.m4s")
+        with urlopen(Request(segment, headers={"Range": "bytes=0-31"}), timeout=10) as part:
+            assert part.status == 206 and len(part.read()) == 32
+        # Decode the HTTP playlist through the session, including fMP4 init.
+        subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-xerror", "-i", manifest,
+                        "-map", "0:v:0", "-map", "0:a:0", "-f", "null", "-"], timeout=20, check=True)
+        assert_status(manifest.replace("index.m3u8", "original"), 404)
+        (folder / kind / ("secret0.ts" if kind == "mpegts" else "secret0.m4s")).write_bytes(b"changed")
+        assert_status(segment, 410)
+        api("WatchState", dict(action="close", session=session["session"]))
+    print("Local HLS OK: TS and fMP4 playback, ranges and replacement")
 
 
 def assert_status(request, status):
@@ -402,3 +459,4 @@ with (
         )
         check_posters(api, db, media)
         check_tracks(api, db, media)
+        check_hls(api, db, media)

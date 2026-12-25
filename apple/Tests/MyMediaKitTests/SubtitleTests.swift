@@ -1,5 +1,6 @@
 import AVFoundation
 import Foundation
+import MediaPlayerCore
 import Testing
 
 @testable import MyMediaKit
@@ -220,7 +221,7 @@ func livePlaybackOnlineSidecar() async throws {
     [Events]
     Dialogue: 0,0:00:01.00,0:00:09.00,Default,,0,0,0,,{\an5\b1\move(60,90,260,90)}测试 ABC
     """#
-  let window = try OfflinePlayback.decode(Data(raw.utf8), name: "movie.ass")
+  let window = try SubtitleWindow.sidecar(Data(raw.utf8), name: "movie.ass")
   let cue = try #require(window.cues.first)
   let style = try #require(cue.style)
   #expect(cue.text == "测试 ABC" && style.bold && style.color == 255 && style.size == 26)
@@ -304,7 +305,7 @@ func livePlaybackOnlineSidecar() async throws {
     "1\r\n00:00:01,125  -->\t00:00:02,500\r\n"
     + "价格 12,345 元\r\n编号 12,345,678\r\n"
     + " \t\r\n2\r\n00:00:03,000 --> 00:00:04,000\r\n下一句\r\n"
-  let window = try OfflinePlayback.decode(Data(source.utf8), name: "movie.SRT")
+  let window = try SubtitleWindow.sidecar(Data(source.utf8), name: "movie.SRT")
   #expect(window.cues.count == 2)
   #expect(window.text(at: 1.124).isEmpty)
   #expect(window.text(at: 1.125) == "价格 12,345 元\n编号 12,345,678")
@@ -349,7 +350,7 @@ func livePlaybackOnlineSidecar() async throws {
   let srt =
     "\u{feff}00:00:01,000 --> 00:00:04,000\n"
     + "<font color=\"red\">2<3 和 5>4</font>，x<i + 2 且 y>0\n<原文>"
-  let imported = try OfflinePlayback.decode(Data(srt.utf8), name: "math.srt")
+  let imported = try SubtitleWindow.sidecar(Data(srt.utf8), name: "math.srt")
   #expect(imported.text(at: 2) == "2<3 和 5>4，x<i + 2 且 y>0\n<原文>")
 }
 

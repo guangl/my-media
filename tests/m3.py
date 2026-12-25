@@ -849,11 +849,17 @@ with (
             long_video.parent.mkdir()
             media(["-stream_loop", "30", "-i", str(video), "-map", "0:v:0", "-map", "0:a:0",
                    "-map_chapters", "-1", "-c", "copy", "-movflags", "+faststart", str(long_video)])
+            local_hls = long_video.with_name("LocalStream.m3u8")
+            media(["-i", str(video), "-map", "0:v:0", "-map", "0:a:0", "-t", "6",
+                   "-c:v", "libx264", "-g", "24", "-c:a", "aac", "-f", "hls",
+                   "-hls_time", "1", "-hls_list_size", "0", str(local_hls)])
             buffer_library = api("CreateLibrary", dict(
                 kind="movie", roots=[str(long_video.parent)], language="zh-CN", name="缓冲验收"
             ))["id"]
             wait_for(api, "completed", api("ManageTask", dict(action="scan", id=buffer_library))["id"])
-            buffer_item = api("Catalog", {"libraryId": buffer_library})["items"][0]["id"]
+            buffer_items = {row["path"]: row["id"] for row in
+                            api("Catalog", {"libraryId": buffer_library})["items"]}
+            buffer_item = buffer_items[str(long_video)]
             api("UpdateSettings", dict(serverName="Test", cacheGib=10, scanLimit=2,
                                        playbackCacheMode="memory", playbackCacheMib=128))
             coverage = os.getenv("MYMEDIA_APPLE_COVERAGE")
@@ -900,6 +906,7 @@ with (
                     MYMEDIA_SERIES_IDS=",".join(ids.values()),
                     MYMEDIA_ITEM=ids[video],
                     MYMEDIA_BUFFER_ITEM=buffer_item,
+                    MYMEDIA_HLS_ITEM=buffer_items[str(local_hls)],
                     MYMEDIA_TIMELINE_ITEM=timeline_id,
                     MYMEDIA_KEYBOARD_VIDEO=str(long_video),
                     MYMEDIA_ALT=ids[alt],
@@ -908,7 +915,7 @@ with (
                 check=True,
             )
             required = [
-                "livePlayback", "livePlaybackSubtitleHandoffsFollowNativeSeeks",
+                "livePlayback", "livePlaybackLocalHLS", "livePlaybackSubtitleHandoffsFollowNativeSeeks",
                 "switchAudioAndLoadNativeSubtitles", "livePlaybackWindowArrowTapHoldAndRelease",
             ]
             if coverage:

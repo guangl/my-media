@@ -1,8 +1,9 @@
-use super::{audio_extension, file_version, matches_version, video_extension};
+use super::{file_version, hls, matches_version, video_extension};
 use crate::db::{Result, invalid, offline};
 use crate::library;
 use crate::mymedia::v1::ScanRulesRequest;
 use globset::{GlobBuilder, GlobSet, GlobSetBuilder};
+use media_format_core::audio;
 use regex::{Regex, RegexSet, RegexSetBuilder};
 use std::collections::{HashMap, HashSet};
 use std::io::ErrorKind;
@@ -100,7 +101,7 @@ impl Rules {
             return Some("排除扩展名");
         }
         let supported = match kind {
-            "music" => audio_extension(&ext),
+            "music" => audio::music(&ext),
             "novel" => matches!(ext.as_str(), "txt" | "epub"),
             "comic" => ext == "cbz",
             _ => video_extension(&ext),
@@ -225,7 +226,7 @@ fn collect(root: &str, kind: &str, rules: &Rules, tx: &watch::Sender<(i32, i32)>
         if !m.is_file() {
             continue;
         }
-        if m.len() < rules.min {
+        if m.len() < rules.min && !p.to_str().is_some_and(hls::manifest) {
             walk.skip.push((
                 p.to_str().ok_or_else(incomplete)?.into(),
                 "低于最小大小".into(),
@@ -238,6 +239,7 @@ fn collect(root: &str, kind: &str, rules: &Rules, tx: &watch::Sender<(i32, i32)>
             bytes: m.len(),
         });
     }
+    hls::group(&mut walk.files, rules.min);
     if !captions.is_empty() {
         walk.captions = super::captions::index(&walk.files, captions, &mut walk.imports);
     }

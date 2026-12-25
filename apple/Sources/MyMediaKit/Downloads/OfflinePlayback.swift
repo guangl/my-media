@@ -1,5 +1,6 @@
 import AVFoundation
 import Foundation
+import MediaPlayerCore
 import SwiftUI
 
 @MainActor
@@ -29,7 +30,8 @@ final class OfflinePlayback {
     if native { info.tracks.removeAll { $0.hasPrefix("subtitle") } }
     info.tracks += info.sidecars.map { name in
       let ext = URL(fileURLWithPath: name).pathExtension.lowercased()
-      return "subtitle · " + (["idx", "sup", "mks"].contains(ext) ? ext : "text") + " " + name
+      return "subtitle · " + (CaptionFormat(filename: name)?.isText == false ? ext : "text") + " "
+        + name
     }
     let embedded = info.tracks.filter { $0.hasPrefix("subtitle") }.count - info.sidecars.count
     if let index = info.onlineIndex(info.subtitle) {
@@ -106,20 +108,9 @@ final class OfflinePlayback {
 
   func subtitleWindow(_ index: Int) throws -> SubtitleWindow {
     let data = try sidecarData(index)
-    return try Self.decode(data, name: session.sidecars[index])
+    return try SubtitleWindow.sidecar(data, name: session.sidecars[index])
   }
 
-  nonisolated static func decode(_ data: Data, name: String) throws -> SubtitleWindow {
-    guard let text = String(data: data, encoding: .utf8) else {
-      throw URLError(.cannotDecodeContentData)
-    }
-    let ext = URL(fileURLWithPath: name).pathExtension.lowercased()
-    if ["ssa", "ass"].contains(ext) {
-      return ScriptStyle.parse(text)
-    }
-    let cues = SubtitleWindow.parse(text, format: ext == "srt" ? .srt : .webVTT)
-    return SubtitleWindow(start: 0, cues: cues, frames: [])
-  }
 }
 
 extension PlayerModel {

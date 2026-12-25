@@ -1,4 +1,5 @@
 import Foundation
+import MediaTransferCore
 import Observation
 import SwiftData
 import SwiftProtobuf
@@ -190,7 +191,7 @@ final class DownloadStore {
         try Task.checkCancellation()
         // Previous versions could persist the last chunk before clearing queued.
         if localFile(row) == nil {
-          try await Self.renewingSession { try await self.transfer(row) }
+          try await MediaTransfer.renewingSession { try await self.transfer(row) }
         }
       } catch  where !Task.isCancelled && Self.transient(error) {
         retry = true
@@ -214,7 +215,7 @@ extension DownloadStore {
     var request = URLRequest(url: url)
     request.httpMethod = "HEAD"
     let (_, response) = try await URLSession.shared.data(for: request)
-    let head = try Self.checkedResponse(response, status: 200)
+    let head = try MediaTransfer.checkedResponse(response, status: 200)
     guard let tag = head.value(forHTTPHeaderField: "ETag"), tag.hasPrefix("\""),
       tag.hasSuffix("\""),
       head.expectedContentLength > 0
@@ -270,7 +271,7 @@ extension DownloadStore {
       try Task.checkCancellation()
       #if os(iOS)
         if background {
-          let parts = Self.ranges(
+          let parts = MediaTransfer.ranges(
             url: url, tag: tag, remaining: (row.received, size), block: block,
             limit: min(128, remaining))
           let key = row.key
@@ -287,7 +288,7 @@ extension DownloadStore {
           continue
         }
       #endif
-      let parts = Self.ranges(
+      let parts = MediaTransfer.ranges(
         url: url, tag: tag, remaining: (row.received, size), block: block, limit: 1)
       guard let part = parts.first else { throw URLError(.badURL) }
       try await foregroundPart(part, row: row)
@@ -300,7 +301,7 @@ extension DownloadStore {
   private func foregroundPart(_ part: URLRequest, row: OfflineCopy) async throws {
     let (bytes, reply) = try await URLSession.shared.data(for: part)
     try Task.checkCancellation()
-    _ = try Self.checkedResponse(reply, status: 206)
+    _ = try MediaTransfer.checkedResponse(reply, status: 206)
     guard
       part.value(forHTTPHeaderField: "Range")
         == "bytes=\(row.received)-\(row.received + Int64(bytes.count) - 1)"

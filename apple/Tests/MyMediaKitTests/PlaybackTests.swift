@@ -3,6 +3,7 @@ import Foundation
 import MyMediaTransport
 import Testing
 
+@testable import MediaPlayerCore
 @testable import MyMediaKit
 
 #if os(macOS)

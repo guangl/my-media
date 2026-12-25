@@ -4,6 +4,7 @@ use crate::{
     db::{Result, invalid},
     media,
 };
+use media_format_core::Subtitle;
 use serde_json::Value;
 use std::{
     path::{Path, PathBuf},
@@ -149,12 +150,8 @@ impl Assets {
         index: usize,
         slot: usize,
     ) -> Option<PathBuf> {
-        let (ext, encoder) = match stream["codec_name"].as_str()? {
-            "hdmv_pgs_subtitle" => ("sup", "copy"),
-            "ass" | "ssa" => ("ass", "ass"),
-            "subrip" | "webvtt" | "mov_text" | "text" => ("srt", "srt"),
-            _ => return None,
-        };
+        let format = Subtitle::codec(stream["codec_name"].as_str()?)?;
+        let (ext, encoder) = format.export()?;
         let lang = stream["tags"]["language"]
             .as_str()
             .filter(|s| s.len() <= 16 && s.bytes().all(|v| v.is_ascii_alphanumeric()))
@@ -169,7 +166,11 @@ impl Assets {
             "-c:s",
             encoder,
             "-fs",
-            if ext == "sup" { "134217728" } else { "8388608" },
+            if format.large() {
+                "134217728"
+            } else {
+                "8388608"
+            },
         ])
         .arg(&path);
         (success(cmd, 45).await && path.metadata().is_ok_and(|m| m.len() > 0)).then_some(path)
@@ -182,10 +183,7 @@ impl Assets {
     ) {
         let mut inputs = Vec::new();
         paths.retain(|path| {
-            if path
-                .extension()
-                .is_some_and(|v| v.eq_ignore_ascii_case("mks"))
-            {
+            if Subtitle::path(path) == Some(Subtitle::Matroska) {
                 inputs.push(path.clone());
                 false
             } else {

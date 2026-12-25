@@ -9,39 +9,11 @@ use diesel::{
     sql_types::{Double, Text},
 };
 use diesel_async::RunQueryDsl;
-use serde::{Deserialize, Serialize};
+use media_fingerprint_core::{Region, matches};
+use serde::Deserialize;
 use serde_json::{Value, json};
-use std::{collections::HashSet, path::Path, time::Duration};
+use std::{path::Path, time::Duration};
 use tokio::time::timeout;
-
-#[derive(Serialize, Deserialize)]
-struct Region {
-    video: Vec<u64>,
-    audio: Vec<u64>,
-}
-
-fn similar(a: &[u64], b: &[u64], tolerance: u32) -> bool {
-    // Allow a single quarter-second frame of decoder lead-in.
-    [(0, 0), (1, 0), (0, 1)].into_iter().any(|(i, j)| {
-        let mut distinct = HashSet::new();
-        let mut count = 0;
-        for (&x, &y) in a.iter().skip(i).zip(b.iter().skip(j)) {
-            if x != 0 && y != 0 && (x ^ y).count_ones() <= tolerance {
-                distinct.insert(x);
-                count += 1;
-            }
-        }
-        distinct.len() >= 4 && count >= 16
-    })
-}
-
-fn matches(a: &[Region], b: &[Region]) -> bool {
-    a.len() == 3
-        && b.len() == 3
-        && a.iter()
-            .zip(b)
-            .all(|(x, y)| similar(&x.video, &y.video, 5) || similar(&x.audio, &y.audio, 1))
-}
 
 #[derive(Deserialize)]
 struct Input {

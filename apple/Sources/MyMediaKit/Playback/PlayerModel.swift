@@ -1,6 +1,7 @@
 import AVFoundation
 import AVKit
 import Foundation
+import MediaPlayerCore
 import Observation
 import SwiftUI
 
@@ -154,7 +155,9 @@ extension PlayerModel {
     #endif
     directBuffer?.stop()
     directBuffer = nil
-    if offline == nil, result.mode == "direct", !native.isExternalPlaybackActive,
+    let source = MediaSource(url: url)
+    if source.delivery == .progressive, offline == nil, result.mode == "direct",
+      !native.isExternalPlaybackActive,
       !bypassDirectBuffer, ["memory", "disk", "hybrid"].contains(result.playbackCacheMode),
       (16...2048).contains(result.playbackCacheMib), ["http", "https"].contains(url.scheme)
     {
@@ -162,10 +165,7 @@ extension PlayerModel {
         origin: url, duration: result.duration,
         capacity: bufferCapacity, mode: cache)
     }
-    let item = directBuffer?.item() ?? AVPlayerItem(url: url)
-    item.appliesPerFrameHDRDisplayMetadata = true
-    item.audioTimePitchAlgorithm = .spectral
-    item.preferredForwardBufferDuration = nativeBufferSeconds
+    let item = source.item(buffer: directBuffer, forwardSeconds: nativeBufferSeconds)
     native.replaceCurrentItem(with: item)
     watchEnd(of: item)
     if let target = pendingSeek.destination {

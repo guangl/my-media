@@ -1,4 +1,5 @@
 import Foundation
+import MediaTransferCore
 
 #if os(iOS)
   import SwiftData
@@ -75,7 +76,7 @@ import Foundation
             ).first, row.queued,
             task.state != .canceling
           else { throw CancellationError() }
-          _ = try DownloadStore.checkedResponse(response, status: 206)
+          _ = try MediaTransfer.checkedResponse(response, status: 206)
           let data = try Data(contentsOf: location, options: .mappedIfSafe)
           guard let range = task.originalRequest?.value(forHTTPHeaderField: "Range"),
             let start = Int64(range.dropFirst(6).prefix { $0 != "-" }),
@@ -111,39 +112,14 @@ import Foundation
 #endif
 
 extension DownloadStore {
-  static func ranges(
-    url: URL, tag: String, remaining: (start: Int64, size: Int64), block: Int64, limit: Int
-  )
-    -> [URLRequest]
-  {
-    let (start, size) = remaining
-    var offset = start
-    var parts = [URLRequest]()
-    while block > 0 && offset >= 0 && offset < size && parts.count < limit {
-      let end = offset + min(size - offset, block)
-      var part = URLRequest(url: url)
-      part.setValue(tag, forHTTPHeaderField: "If-Match")
-      part.setValue("bytes=\(offset)-\(end - 1)", forHTTPHeaderField: "Range")
-      parts.append(part)
-      offset = end
-    }
-    return parts
-  }
-
   func commitRange(_ row: OfflineCopy, bytes: Data, response: URLResponse, offset: Int64? = nil)
     throws
   {
     let start = offset ?? row.received
-    let http = try Self.checkedResponse(response, status: 206)
     let size = row.size
-    guard !bytes.isEmpty, row.received >= 0, start >= row.received, size - start >= bytes.count
-    else {
-      throw URLError(.badServerResponse)
-    }
-    let end = start + Int64(bytes.count)
-    guard http.value(forHTTPHeaderField: "ETag") == row.tag,
-      http.value(forHTTPHeaderField: "Content-Range") == "bytes \(start)-\(end - 1)/\(size)"
-    else { throw URLError(.badServerResponse) }
+    let end = try MediaTransfer.validatedEnd(
+      response: response, tag: row.tag, remaining: (row.received, size), start: start,
+      count: bytes.count)
     let file = try row.file(in: directory)
     let disk = try file.resourceValues(forKeys: [
       .fileSizeKey, .isSymbolicLinkKey, .isRegularFileKey,

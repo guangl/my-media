@@ -71,6 +71,18 @@ class ScopeTests(unittest.TestCase):
 
 
 class CoverageTests(unittest.TestCase):
+    def test_rust_declarations_do_not_hide_executable_lines(self):
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "mod.rs"
+            path.write_text("//! Formats\npub(crate) use video::Container;\nmod video;\n")
+            self.assertTrue(check_coverage.declaration_only(path))
+            path = path.with_name("lib.rs")
+            path.write_text("pub use video::Container;\npub mod audio;\n#[cfg(test)]\nmod tests;\n")
+            self.assertTrue(check_coverage.declaration_only(path))
+            path.write_text("#[cfg(test)]\npub(super) use text::test_helper;\nfn play() {}\n")
+            self.assertFalse(check_coverage.declaration_only(path))
+            self.assertEqual(list(check_coverage.test_lines(path)), [1, 2])
+
     def test_browser_suites_merge_distinct_lines_without_double_counting(self):
         with TemporaryDirectory() as directory:
             root = Path(directory)
@@ -156,6 +168,29 @@ class CoverageTests(unittest.TestCase):
         }
         with self.assertRaisesRegex(SystemExit, "server playback lines below 90%: 8/10"):
             check_coverage.summarize("server", set(lines), lines)
+
+    def test_extracted_format_and_player_modules_are_measured(self):
+        for platform, path in [
+            ("server", "server/crates/media-format-core/src/video.rs"),
+            ("server", "server/app/src/media/hls/parse.rs"),
+            ("apple", "apple/Sources/MediaPlayerCore/MediaSource.swift"),
+        ]:
+            with self.subTest(path=path):
+                lines = {check_coverage.ROOT / path: {1: False}}
+                with self.assertRaisesRegex(SystemExit, f"{platform} playback lines below 90%: 0/1"):
+                    check_coverage.summarize(platform, set(lines), lines)
+
+    def test_each_independent_core_must_pass_even_when_total_is_high(self):
+        with TemporaryDirectory() as directory, patch.object(check_coverage, "ROOT", Path(directory)):
+            for platform, folder in [("server", "server/crates/example-core/src"),
+                                     ("apple", "apple/Sources/MediaExampleCore")]:
+                core = Path(directory) / folder
+                core.mkdir(parents=True)
+                lines = {core / "a": {1: False}, core.parent / "other": dict.fromkeys(range(100), True)}
+                with self.assertRaisesRegex(SystemExit, "below 90%"):
+                    check_coverage.core_coverage(platform, lines)
+                with self.assertRaisesRegex(ValueError, "No coverage"):
+                    check_coverage.core_coverage(platform, {})
 
     def test_branch_threshold_uses_exact_counts_and_requires_data(self):
         check_coverage.require_coverage("Web branches", 9, 10)

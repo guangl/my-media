@@ -13,6 +13,7 @@ use diesel::{
 };
 use diesel_async::{AsyncConnection, RunQueryDsl};
 pub(crate) use export::archive;
+use metadata_core::{CAST_FIELDS, OutputOptions};
 pub(super) use private::private_movie;
 pub(crate) use private::{private_flat_stem, private_intake_stem, private_organized_stem};
 use providers::media::{MediaKind, MediaProvider};
@@ -35,8 +36,6 @@ pub(super) mod providers;
 mod ratings;
 #[cfg(test)]
 mod tests;
-
-const CAST_FIELDS: [&str; 5] = ["cast", "voice_actors", "actresses", "actors", "other_cast"];
 
 static CLIENT: LazyLock<Client> = LazyLock::new(|| {
     Client::builder()
@@ -72,7 +71,7 @@ struct Item {
     #[serde(default)]
     ai: bool,
     #[serde(default)]
-    export: Option<export::OutputOptions>,
+    export: Option<OutputOptions>,
 }
 impl Item {
     fn check(&mut self) -> Result<()> {
@@ -100,7 +99,7 @@ impl Item {
             return Err(invalid("文件列表无效"));
         }
         if let Some(options) = &self.export {
-            options.validate()?;
+            options.validate().map_err(invalid)?;
         }
         if self.ai && ai::Ai::from_environment().is_none() {
             return Err(invalid("请先配置 AI 地址和模型"));

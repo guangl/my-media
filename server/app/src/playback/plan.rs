@@ -4,6 +4,7 @@ use crate::{
     db::{Result, invalid},
     mymedia::v1::PlaybackRequest,
 };
+use media_format_core::{Container, audio};
 use serde_json::Value;
 
 pub(super) struct Plan<'a> {
@@ -25,16 +26,32 @@ pub(super) fn codec(stream: &Value) -> &str {
 
 pub(super) fn select<'a>(
     r: &PlaybackRequest,
-    path: &str,
+    container: Container,
     streams: &'a [Value],
     companions: &[Track],
-    elementary_video: bool,
     av1_hardware: bool,
 ) -> Result<Plan<'a>> {
     let video = streams
         .iter()
-        .find(|s| s["codec_type"] == "video")
+        .find(|s| s["codec_type"] == "video" && s["disposition"]["attached_pic"] != 1)
         .ok_or_else(|| invalid("缺少视频"))?;
+    if container == Container::Hls {
+        if r.download || r.audio != 0 || !matches!(r.mode.as_str(), "" | "auto" | "direct") {
+            return Err(invalid("本地 HLS 仅支持在线原始播放"));
+        }
+        return Ok(Plan {
+            video,
+            audio: 0,
+            companion: None,
+            silent: !streams.iter().any(|s| s["codec_type"] == "audio"),
+            native: true,
+            av1: false,
+            prepare: false,
+            mode: "direct",
+            reason: "本地 HLS 点播",
+            delay_moov: false,
+        });
+    }
     let embedded: Vec<_> = streams
         .iter()
         .filter(|s| s["codec_type"] == "audio")
@@ -44,7 +61,8 @@ pub(super) fn select<'a>(
     } else {
         r.audio as usize
     };
-    let silent = embedded.is_empty() && companions.is_empty() && audio == 0 && elementary_video;
+    let silent =
+        embedded.is_empty() && companions.is_empty() && audio == 0 && container.elementary();
     let companion = audio.checked_sub(embedded.len()).filter(|_| !silent);
     let selected = match companion {
         Some(i) => companions
@@ -55,22 +73,16 @@ pub(super) fn select<'a>(
         None if silent => "",
         None => codec(embedded[audio]),
     };
-    let native = matches!(
-        (codec(video), video["pix_fmt"].as_str()),
-        (
-            "h264" | "hevc",
-            None | Some("yuv420p" | "yuvj420p" | "nv12")
-        ) | ("hevc", Some("yuv420p10le" | "p010le" | "yuv420p12le"))
-    );
-    let compatible = matches!(selected, "aac" | "ac3" | "eac3" | "mp3");
-    let direct = matches!(
-        std::path::Path::new(path)
-            .extension()
-            .unwrap_or_default()
-            .to_ascii_lowercase()
-            .to_str(),
-        Some("mov" | "mp4" | "m4v")
-    );
+    let native = !container.elementary()
+        && matches!(
+            (codec(video), video["pix_fmt"].as_str()),
+            (
+                "h264" | "hevc",
+                None | Some("yuv420p" | "yuvj420p" | "nv12")
+            ) | ("hevc", Some("yuv420p10le" | "p010le" | "yuv420p12le"))
+        );
+    let compatible = audio::apple_copy(selected);
+    let direct = container.apple_direct();
     // An entire AV1 feature can take longer than the session creation timeout.
     // Encode only the requested GOPs online. Downloads still need one complete MP4.
     let stream_av1 = r.player == "apple"
@@ -90,9 +102,7 @@ pub(super) fn select<'a>(
                         && (!direct
                             || !compatible
                             || !companions.is_empty()
-                            || embedded
-                                .iter()
-                                .any(|s| !matches!(codec(s), "aac" | "ac3" | "eac3" | "mp3")))))));
+                            || embedded.iter().any(|s| !audio::apple_copy(codec(s))))))));
     let (mode, reason) = match r.mode.as_str() {
         _ if av1 && compatible => ("remux", "保留 AV1 视频和原音轨"),
         _ if av1 => ("audio", "保留 AV1 视频，仅将音轨转换为 AAC"),
@@ -133,7 +143,7 @@ pub(super) fn select<'a>(
         prepare,
         mode,
         reason,
-        delay_moov: mode == "remux" && matches!(selected, "ac3" | "eac3"),
+        delay_moov: mode == "remux" && audio::dolby(selected),
     })
 }
 

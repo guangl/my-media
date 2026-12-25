@@ -60,7 +60,7 @@ struct HLSWindow {
 
 // AVPlayer can stop reading well before its requested forward duration.
 // Serve the same session's relative segment URLs over a private loopback port.
-@MainActor final class HLSBuffer {
+@MainActor public final class HLSBuffer {
   private let download: @MainActor (URL) async throws -> Data
   private let origin: URL
   private let listener: NWListener
@@ -69,23 +69,23 @@ struct HLSWindow {
   private var window: HLSWindow
   private let mode: String
   private let history = SeekCache<String>()
-  var capacity: Int { window.capacity }
+  public var capacity: Int { window.capacity }
 
-  func promote(capacity: Int) {
+  public func promote(capacity: Int) {
     window.capacity = max(window.capacity, capacity)
     history.configure(mode: mode, forwardCapacity: window.capacity)
   }
   private var pending = [String: Task<Data, Error>]()
-  private(set) var prefetch: Task<Void, Never>?
+  public private(set) var prefetch: Task<Void, Never>?
   private var position = 0.0
   private var target = 0.0
   private var stopped = false
-  private(set) var url: URL?
+  public private(set) var url: URL?
   private var active = false
   private var retryAfter = ContinuousClock.now
   private var oversized: (name: String, bytes: Int)?
 
-  init(
+  public init(
     origin: URL, capacity: Int, mode: String = "memory", playlist: Data,
     download: @escaping @MainActor (URL) async throws -> Data = { url in
       let (data, response) = try await URLSession.shared.data(from: url)
@@ -106,7 +106,7 @@ struct HLSWindow {
     listener = try NWListener(using: parameters)
   }
 
-  func start() async throws {
+  public func start() async throws {
     listener.newConnectionHandler = { [weak self] connection in
       connection.start(queue: .main)
       Task { @MainActor in
@@ -128,11 +128,11 @@ struct HLSWindow {
     throw URLError(.cannotConnectToHost)
   }
 
-  func suspend() {
+  public func suspend() {
     active = false
   }
 
-  func stop() {
+  public func stop() {
     stopped = true
     history.stop()
     listener.cancel()
@@ -140,7 +140,7 @@ struct HLSWindow {
     for task in pending.values { task.cancel() }
   }
 
-  func update(time: Double, seconds: Double, playing: Bool) -> Double {
+  public func update(time: Double, seconds: Double, playing: Bool) -> Double {
     guard time.isFinite, time >= 0, !stopped else { return 0 }
     position = time
     target = seconds

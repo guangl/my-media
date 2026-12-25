@@ -1,5 +1,6 @@
 import AVFoundation
 import Foundation
+import MediaTransferCore
 import SwiftData
 import SwiftProtobuf
 import SwiftUI
@@ -276,7 +277,7 @@ private func episode(_ id: String, season: String = "1", number: String = "1") -
   row.tag = "\"v\""
   row.queued = true
   try Data([0, 0, 0, 0, 0, 0]).write(to: file)
-  let requests = DownloadStore.ranges(
+  let requests = MediaTransfer.ranges(
     url: file, tag: row.tag, remaining: (0, row.size), block: 2, limit: 128)
   #expect(
     requests.compactMap { $0.value(forHTTPHeaderField: "Range") } == [

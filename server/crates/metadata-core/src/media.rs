@@ -1,14 +1,14 @@
 // Adapted for MyMedia from guangl/collect-metadata 4552833 (Apache-2.0).
-use reqwest::Url;
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::HashSet;
+use url::Url;
 fn list(v: &Value) -> impl Iterator<Item = &Value> {
     v.as_array().into_iter().flatten()
 }
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Serialize)]
 #[serde(rename_all = "snake_case")]
-pub(super) enum Kind {
+pub enum Kind {
     Trailer,
     ThemeVideo,
     ThemeMusic,
@@ -16,14 +16,14 @@ pub(super) enum Kind {
 }
 
 #[derive(Serialize)]
-pub(super) struct Link {
-    pub(super) kind: Kind,
-    pub(super) url: String,
+pub struct Link {
+    pub kind: Kind,
+    pub url: String,
     title: Option<String>,
     provider: Option<String>,
 }
 
-pub(super) fn web_url(value: &Value) -> Option<&str> {
+pub fn web_url(value: &Value) -> Option<&str> {
     let text = value.as_str()?.trim();
     let url = Url::parse(text).ok()?;
     (matches!(url.scheme(), "http" | "https")
@@ -33,7 +33,7 @@ pub(super) fn web_url(value: &Value) -> Option<&str> {
     .then_some(text)
 }
 
-pub(super) fn links(record: &Value) -> Vec<Link> {
+pub fn links(record: &Value) -> Vec<Link> {
     let mut seen = HashSet::new();
     let mut links = Vec::new();
     let fields = &record["fields"];

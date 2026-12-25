@@ -1,6 +1,7 @@
 use super::super::Item;
 use super::{changed, failed};
 use crate::db::{Result, invalid};
+use media_organizer_core::naming;
 use regex::Regex;
 use std::{
     fs,
@@ -9,57 +10,11 @@ use std::{
 };
 
 pub(super) fn component(value: &str) -> Result<&str> {
-    if value.trim().is_empty()
-        || value.starts_with('.')
-        || value.contains(['/', '\\'])
-        || value.chars().any(char::is_control)
-        || value.len() > 255
-    {
-        return Err(invalid("文件名或模板无效"));
-    }
-    Ok(value)
-}
-pub(crate) fn validate_template(naming: &str) -> Result<()> {
-    let length = naming.len();
-    let flat = naming.starts_with("{flat}");
-    if flat && naming.contains('/') {
-        return Err(invalid("平铺命名不能包含目录"));
-    }
-    let naming = naming.strip_prefix("{flat}").unwrap_or(naming);
-    if length > 200 || !naming.contains("{title}") || naming.split('/').count() > 6 {
-        return Err(invalid("命名规则需包含 {title}，最多六层、200 字节"));
-    }
-    for part in naming.split('/') {
-        component(part.trim())?;
-        expand(part, |_| "x")?;
-    }
-    Ok(())
+    naming::component(value).map_err(invalid)
 }
 
-// Do not expand braces or path separators contributed by metadata.
-fn expand<'a>(mut part: &str, value: impl Fn(&str) -> &'a str) -> Result<String> {
-    let mut out = String::new();
-    while let Some((literal, rest)) = part.split_once('{') {
-        let Some((key, tail)) = rest.split_once('}') else {
-            return Err(invalid("命名字段缺少右括号"));
-        };
-        if literal.contains('}')
-            || !matches!(
-                key,
-                "title" | "year" | "season" | "episode" | "quality" | "group" | "tags" | "clean"
-            )
-        {
-            return Err(invalid("未知命名字段"));
-        }
-        out.push_str(literal);
-        out.push_str(value(key));
-        part = tail;
-    }
-    if part.contains('}') {
-        return Err(invalid("命名字段缺少左括号"));
-    }
-    out.push_str(part);
-    Ok(out)
+pub(crate) fn validate_template(naming: &str) -> Result<()> {
+    naming::validate_template(naming).map_err(invalid)
 }
 
 pub(in crate::files) fn destination(item: &Item, dir: &Path, intake: bool) -> Result<PathBuf> {
@@ -113,7 +68,7 @@ pub(in crate::files) fn destination(item: &Item, dir: &Path, intake: bool) -> Re
     }
     let joined = tags.join(".");
     let render = |part: &str| {
-        expand(part, |key| match key {
+        naming::expand(part, |key| match key {
             "title" => title,
             "year" => &item.year,
             "season" => &item.season,
@@ -123,6 +78,7 @@ pub(in crate::files) fn destination(item: &Item, dir: &Path, intake: bool) -> Re
             "tags" => &joined,
             _ => "",
         })
+        .map_err(invalid)
     };
     let mut parent = dir.to_owned();
     let name = if let Some(name) = item.naming.strip_prefix("{flat}") {

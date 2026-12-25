@@ -1,4 +1,5 @@
 import Foundation
+import MediaPlayerCore
 import zlib
 
 // Read only the selected member in memory. Never materialize archive paths.
@@ -59,7 +60,7 @@ struct CaptionArchive: Sendable {
     let size = try data.integer(pos + 24, bytes: 4)
     guard let name = String(data: data[range], encoding: .utf8),
       !name.hasPrefix("__MACOSX/"), !name.contains("/._"),
-      ["srt", "ass", "ssa", "vtt"].contains((name as NSString).pathExtension.lowercased()),
+      CaptionFormat(filename: name)?.isText == true,
       [0, 8].contains(method), try data.integer(pos + 8) & 1 == 0,
       size > 0, size <= 8 << 20
     else { return nil }
@@ -81,7 +82,7 @@ struct CaptionArchive: Sendable {
       crc32(0, buffer.bindMemory(to: UInt8.self).baseAddress, uInt(buffer.count))
     }
     guard output.count == entry.size, checksum == entry.checksum else { throw Self.invalid }
-    let parsed = try OfflinePlayback.decode(output, name: entry.name)
+    let parsed = try SubtitleWindow.sidecar(output, name: entry.name)
     guard !parsed.cues.isEmpty else { throw Self.invalid }
     return parsed
   }

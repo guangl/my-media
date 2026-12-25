@@ -60,6 +60,11 @@ pub async fn deliver(Path((token, resource)): Path<(String, String)>, req: Reque
         prioritize_playback();
     }
     let mut reply = match resource.as_str() {
+        _ if let Some(playlist) = &session.playlist
+            && !resource.starts_with("sidecar-") =>
+        {
+            local_hls(playlist, &resource, req).await?
+        }
         _ if let Some(key) = resource.strip_prefix("sidecar-") => {
             downloads::deliver(&session, key, head).await?
         }
@@ -81,7 +86,15 @@ pub async fn deliver(Path((token, resource)): Path<(String, String)>, req: Reque
             original(file, tag, None, req).await?
         }
         "original" if session.mode == "direct" && session.assets.video.is_none() => {
-            original(&session.path, &session.fp, session.disc.as_deref(), req).await?
+            let mut response =
+                original(&session.path, &session.fp, session.disc.as_deref(), req).await?;
+            if response.status().is_success() {
+                response.headers_mut().insert(
+                    header::CONTENT_TYPE,
+                    axum::http::HeaderValue::from_static(session.container.mime()),
+                );
+            }
+            response
         }
         "index.m3u8" if !session.points.is_empty() => playlist(&session),
         "init.mp4" if session.fmp4 => segment(session, 0, head, true).await?,
@@ -113,6 +126,25 @@ pub async fn deliver(Path((token, resource)): Path<(String, String)>, req: Reque
         });
     }
     Ok(reply)
+}
+
+async fn local_hls(list: &crate::media::hls::Playlist, resource: &str, req: Request) -> Http {
+    if resource == "index.m3u8" {
+        return Ok((
+            [(header::CONTENT_TYPE, "application/vnd.apple.mpegurl")],
+            list.body.clone(),
+        )
+            .into_response());
+    }
+    let part = list.resource(resource).ok_or(StatusCode::NOT_FOUND)?;
+    let mut response = original(&part.path, &format!("{}:", part.version), None, req).await?;
+    if response.status().is_success() && !resource.ends_with(".ts") {
+        response.headers_mut().insert(
+            header::CONTENT_TYPE,
+            axum::http::HeaderValue::from_static("video/mp4"),
+        );
+    }
+    Ok(response)
 }
 
 pub(super) async fn preview(s: Arc<Session>, seconds: u32) -> Http {

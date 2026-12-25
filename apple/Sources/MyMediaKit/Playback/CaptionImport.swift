@@ -1,4 +1,5 @@
 import Foundation
+import MediaPlayerCore
 import Observation
 
 extension SubtitleWindow {
@@ -15,12 +16,12 @@ extension SubtitleWindow {
   }
 
   static func imported(from url: URL) async throws -> SubtitleWindow {
-    guard url.isFileURL, ["srt", "vtt", "ass", "ssa"].contains(url.pathExtension.lowercased())
+    guard url.isFileURL, CaptionFormat(filename: url.lastPathComponent)?.isText == true
     else {
       throw URLError(.unsupportedURL)
     }
     let data = try await read(url)
-    let parsed = try OfflinePlayback.decode(data, name: url.lastPathComponent)
+    let parsed = try SubtitleWindow.sidecar(data, name: url.lastPathComponent)
     guard !parsed.cues.isEmpty else { throw URLError(.cannotDecodeContentData) }
     return parsed
   }

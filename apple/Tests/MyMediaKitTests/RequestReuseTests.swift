@@ -1,4 +1,5 @@
 import Foundation
+import MediaArtworkCore
 import MyMediaAPI
 import Testing
 
@@ -38,7 +39,7 @@ private actor ReadCounter {
 
 @Test func artworkBytesShareDownloadsAcrossSizesAndTint() async throws {
   let counter = ReadCounter()
-  let store = ArtworkBytes { try await counter.send($0) }
+  let store = ArtworkCache { try await counter.send($0) }
   let url = URL(filePath: "/poster")
   async let small = store.load(url)
   async let large = store.load(url)

@@ -40,14 +40,13 @@ WORKDIR /src/server
 # Cache third-party release dependencies independently of source and revision.
 COPY server/Cargo.toml server/Cargo.lock ./
 COPY server/app/Cargo.toml app/
-COPY server/crates/core/Cargo.toml crates/core/
-RUN mkdir -p app/src crates/core/src \
+COPY server/crates/ crates/
+RUN mkdir -p app/src \
     && echo 'fn main() {}' > app/src/main.rs \
     && echo 'fn main() {}' > app/build.rs \
-    && touch crates/core/src/lib.rs \
     && cargo build --locked --release -p mymedia \
-    && cargo clean --release -p mymedia -p mymedia-core \
-    && rm app/src/main.rs app/build.rs crates/core/src/lib.rs
+    && cargo clean --release -p mymedia \
+    && rm app/src/main.rs app/build.rs
 COPY contracts/ /src/contracts/
 COPY server/ ./
 ARG MYMEDIA_REVISION

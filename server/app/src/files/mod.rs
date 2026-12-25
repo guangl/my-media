@@ -22,7 +22,7 @@ mod disk;
 pub(crate) mod duplicates;
 mod extraction;
 pub(crate) mod periodic;
-mod quality;
+
 mod space;
 #[cfg(test)]
 mod tests;
@@ -126,6 +126,12 @@ async fn prepare(pool: &db::Db, id: &str, r: &Intent) -> Result<Plan> {
         .collect::<Result<Vec<_>>>()?;
     if items.is_empty() || items.len() > 1000 {
         return Err(stale());
+    }
+    if items
+        .iter()
+        .any(|item| item.path.to_str().is_some_and(crate::media::hls::manifest))
+    {
+        return Err(invalid("本地 HLS 清单和分片需作为整个目录管理"));
     }
     let roots = items[0].roots.clone();
     let (action, root) = (r.action, r.root);

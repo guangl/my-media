@@ -38,9 +38,14 @@ for pid in "${pids[@]:-}"; do
 done
 if (( failed )); then exit 1; fi
 bin=$(dirname "$dir")
-bundle=$(find "$bin" -maxdepth 1 -name '*.xctest' -print -quit)
-test_binary="$bundle/Contents/MacOS/$(basename "$bundle" .xctest)"
+# SwiftPM may emit separate test products or a single package test bundle.
+objects=()
+for bundle in "$bin"/*.xctest; do
+  binary="$bundle/Contents/MacOS/$(basename "$bundle" .xctest)"
+  if [[ -x "$binary" ]]; then objects+=(-object "$binary"); fi
+done
+(( ${#objects[@]} > 0 ))
 xcrun llvm-profdata merge "${profiles[@]}" -o coverage/apple.profdata
 xcrun llvm-cov export -format=lcov -instr-profile=coverage/apple.profdata \
-  "$test_binary" -object "$bin/MyMedia" "$PWD/apple/Sources" > coverage/apple.info
+  "$bin/MyMedia" "${objects[@]}" "$PWD/apple/Sources" > coverage/apple.info
 python3 tests/check_coverage.py apple

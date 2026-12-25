@@ -2,6 +2,8 @@ use regex::Regex;
 use serde_json::{Value, json};
 use std::{collections::HashSet, sync::LazyLock};
 
+pub mod naming;
+
 static EDITION: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)导演剪辑|加长版?|剧场版|院线版|未删减|director['’]?s[ ._-]*cut|extended|theatrical|unrated|uncut").unwrap()
 });
@@ -107,7 +109,7 @@ fn recommend(files: &[Value]) -> Option<Value> {
     Some(json!({"id":id,"reason":reason}))
 }
 
-pub(super) fn assess(group: &mut Value) {
+pub fn assess(group: &mut Value) {
     let exact = group["kind"] == "exact";
     let Some(files) = group["files"].as_array_mut() else {
         return;
@@ -124,3 +126,6 @@ pub(super) fn assess(group: &mut Value) {
         group["recommendation"] = keep;
     }
 }
+
+#[cfg(test)]
+mod tests;

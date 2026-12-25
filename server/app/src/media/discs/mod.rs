@@ -1,5 +1,6 @@
 //! Read ISO 9660 and UDF disc images in place. Never mount an image or extract paths.
 pub(crate) use layout::Layout;
+use media_format_core::Container;
 use std::{
     collections::BTreeMap,
     fs::File,
@@ -223,9 +224,7 @@ fn dvd_title(
 }
 
 pub(crate) fn image(path: &str) -> bool {
-    Path::new(path)
-        .extension()
-        .is_some_and(|ext| ext.eq_ignore_ascii_case("iso"))
+    Container::path(path) == Container::Disc
 }
 
 pub(crate) async fn title(path: &str, angle: u32) -> Option<Title> {

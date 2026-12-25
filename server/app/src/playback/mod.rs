@@ -5,6 +5,7 @@ use crate::{
 use axum::http::StatusCode;
 pub use delivery::deliver;
 pub(crate) use inspection::warm_tracks;
+use media_format_core::Container;
 pub use open::start;
 use serde_json::Value;
 use std::{
@@ -33,6 +34,8 @@ mod recent;
 mod subtitles;
 
 struct Session {
+    playlist: Option<media::hls::Playlist>,
+    container: Container,
     assets: apple::Assets,
     download: bool,
     menu: menu::Menu,

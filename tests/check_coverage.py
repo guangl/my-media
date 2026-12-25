@@ -2,12 +2,22 @@
 
 import json
 import os
+import re
 import sys
 from collections import defaultdict
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 REPORTS = ROOT / "coverage"
+
+
+def declaration_only(path):
+    # LLVM emits no line records for modules containing only declarations.
+    return path.name in {"mod.rs", "lib.rs"} and all(
+        not line or line.startswith("//") or line == "#[cfg(test)]"
+        or re.fullmatch(r"(?:pub(?:\(crate\))? )?(?:mod \w+|use [\w:]+);", line)
+        for line in map(str.strip, path.read_text().splitlines())
+    )
 
 
 def test_lines(path):
@@ -18,10 +28,24 @@ def test_lines(path):
             indent = line.split("#")[0]
         if indent is not None:
             yield number
-            if line in (indent + "}", indent + "mod tests;"):
+            if line in (indent + "}", indent + "mod tests;") or re.fullmatch(
+                re.escape(indent) + r"(?:pub(?:\(\w+\))? )?use [\w:]+;", line
+            ):
                 indent = None
     if indent is not None:
         raise ValueError(f"Cannot determine end of test code in {path}")
+
+
+def core_coverage(name, lines):
+    if name == "server":
+        roots = (ROOT / "server/crates").glob("*-core/src")
+    else:
+        roots = (ROOT / "apple/Sources").glob("Media*Core")
+    for root in sorted(roots):
+        label = root.parent.name if name == "server" else root.name
+        entries = [rows for path, rows in lines.items() if path.is_relative_to(root)]
+        require_coverage(f"{label} lines", sum(sum(row.values()) for row in entries),
+                         sum(map(len, entries)))
 
 
 def lcov(name, sources):
@@ -36,6 +60,7 @@ def lcov(name, sources):
         for path, entries in lines.items():
             for number in test_lines(path):
                 entries.pop(number, None)
+    core_coverage(name, lines)
     return summarize(name, sources, lines)
 
 
@@ -121,6 +146,10 @@ def summarize(name, sources, lines):
         playback = [
             lines[path] for path in sources
             if path.is_relative_to(ROOT / module)
+            or (name == "apple" and path.is_relative_to(ROOT / "apple/Sources/MediaPlayerCore"))
+            or (name == "server" and any(path.is_relative_to(ROOT / "server" / sub)
+                                        for sub in ("crates/media-format-core/src",
+                                                    "crates/media-probe-core/src", "app/src/media/hls")))
             or (name == "server" and path in {
                 ROOT / "server/app/src/media/range.rs",
                 ROOT / "server/app/src/media/sidecars.rs",
@@ -168,7 +197,7 @@ def server():
             path
             for base in (ROOT / "server", ROOT / "server/crates")
             for path in base.glob("*/src/**/*.rs")
-            if path.name != "tests.rs"
+            if path.name != "tests.rs" and not declaration_only(path)
         } | set((ROOT / "server/disc").glob("*.c")),
     )
 

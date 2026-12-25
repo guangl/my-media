@@ -10,9 +10,9 @@ use regex::Regex;
 use serde_json::Value;
 
 use super::{OutputFile, OutputOptions, media};
-use crate::metadata::harvest::CAST_FIELDS;
+use crate::CAST_FIELDS;
 
-pub(super) fn work_xml(record: &Value, options: &OutputOptions, files: &[OutputFile]) -> String {
+pub fn work_xml(record: &Value, options: &OutputOptions, files: &[OutputFile]) -> String {
     let fields = &record["fields"];
     let episode = record["scope"] == "episode";
     let season = record["scope"] == "season";
@@ -223,7 +223,7 @@ pub(super) fn work_xml(record: &Value, options: &OutputOptions, files: &[OutputF
     xml(root, &body)
 }
 
-pub(super) fn documents(
+pub fn documents(
     record: &Value,
     options: &OutputOptions,
     source_files: &[String],

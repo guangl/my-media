@@ -101,7 +101,17 @@ class ModuleBoundaries(unittest.TestCase):
         self.assertLessEqual({owner for owner, deps in graph.items() if "viewing" in deps}, {"rpc"})
         playback_consumers = {owner for owner, deps in graph.items() if "playback" in deps}
         self.assertLessEqual(playback_consumers, {"http", "rpc"})
+        self.assertNotIn("formats", graph)
         self.assertFalse(graph["media"] & {"playback", "scanner", "files"})
+
+    def test_rust_cores_are_independent_libraries(self):
+        crates = ROOT / "server/crates"
+        for name in ("media-format-core", "media-probe-core", "subtitle-core",
+                     "media-fingerprint-core", "media-organizer-core", "metadata-core"):
+            manifest = (crates / name / "Cargo.toml").read_text()
+            self.assertNotRegex(manifest, r"mymedia|path\s*=|diesel|connectrpc")
+            self.assertTrue((crates / name / "src/lib.rs").is_file())
+            self.assertTrue((crates / name / "src/tests.rs").is_file())
 
     def test_web(self):
         graph = web_graph()
@@ -136,7 +146,12 @@ class ModuleBoundaries(unittest.TestCase):
             targets[owner].update(targets.keys() & set(imports))
         self.check_graph(targets)
         self.assertFalse(targets["MyMediaTransport"])
-        self.assertFalse(targets["MyMediaUI"])
+        self.assertEqual(targets["MyMediaUI"], {"MediaArtworkCore"})
+        self.assertFalse(targets["MediaArtworkCore"])
+        self.assertFalse(targets["MediaTransferCore"])
+        self.assertIn("MediaTransferCore", targets["MyMediaKit"])
+        self.assertFalse(targets["MediaPlayerCore"])
+        self.assertIn("MediaPlayerCore", targets["MyMediaKit"])
         self.assertEqual(targets["MyMediaAPI"], {"MyMediaTransport"})
         self.assertIn("MyMediaAPI", targets["MyMediaKit"])
         self.assertTrue((sources / "MyMediaAPI/Generated/mymedia/v1/system.pb.swift").is_file())

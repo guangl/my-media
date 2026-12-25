@@ -4,6 +4,7 @@
   import SwiftUI
   import Testing
 
+  @testable import MediaPlayerCore
   @testable import MyMediaKit
 
   @Test(.enabled(if: ProcessInfo.processInfo.environment["MYMEDIA_BUFFER_ITEM"] != nil))

@@ -5,6 +5,7 @@ use axum::{
     http::{Method, StatusCode, header},
     response::IntoResponse,
 };
+use media_format_core::Container;
 use std::{
     fs::OpenOptions,
     io::{Read, Seek, SeekFrom},
@@ -113,18 +114,7 @@ fn open_range(
     {
         return Err(StatusCode::PRECONDITION_FAILED);
     }
-    let mime = match std::path::Path::new(path)
-        .extension()
-        .unwrap_or_default()
-        .to_ascii_lowercase()
-        .to_str()
-    {
-        Some("mp4" | "m4v") => "video/mp4",
-        Some("mov") => "video/quicktime",
-        Some("mkv") => "video/x-matroska",
-        Some("webm") => "video/webm",
-        _ => "application/octet-stream",
-    };
+    let mime = Container::path(path).mime();
     // Only a strong ETag can validate a resume. We do not emit Last-Modified.
     // An obsolete offset may exceed the new size, so check before parsing Range.
     let requested = req.headers().get(header::RANGE).filter(|_| {

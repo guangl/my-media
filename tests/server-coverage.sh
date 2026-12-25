@@ -13,7 +13,9 @@ cd server
 cargo llvm-cov show-env --sh > ../coverage/cargo-env.sh
 source ../coverage/cargo-env.sh
 # Cargo may reuse a binary built before the coverage wrapper was enabled.
-cargo clean --profile dev -p mymedia -p mymedia-core
+cargo clean --profile dev -p mymedia -p mymedia-core \
+  -p media-format-core -p media-probe-core -p media-organizer-core \
+  -p media-fingerprint-core -p subtitle-core -p metadata-core
 cargo llvm-cov clean --profraw-only
 cargo test --locked --workspace
 # Keep the cached binary outside target until the clean and unit tests finish.

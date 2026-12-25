@@ -1,7 +1,7 @@
-use super::Work;
 use std::fmt::Write;
 
-pub(super) struct Cue {
+pub type Work<T> = Result<T, &'static str>;
+pub struct Cue {
     pub start: i64,
     pub end: i64,
     pub text: String,
@@ -25,7 +25,7 @@ fn timestamp(s: &str) -> Option<i64> {
     (h <= 24 && m < 60 && sec < 60).then(|| (((h * 60 + m) * 60 + sec) * 1000) + ms)
 }
 
-pub(super) fn parse(bytes: &[u8]) -> Work<Vec<Cue>> {
+pub fn parse(bytes: &[u8]) -> Work<Vec<Cue>> {
     let bad = "SRT 字幕时间、顺序或内容无效";
     let raw = std::str::from_utf8(bytes)
         .map_err(|_| "需要 UTF-8 字幕")?
@@ -72,7 +72,7 @@ fn clock(ms: i64) -> String {
     )
 }
 
-pub(super) fn render(cues: &[Cue], duration: f64, offset: i64) -> Work<String> {
+pub fn render(cues: &[Cue], duration: f64, offset: i64) -> Work<String> {
     if !cues.iter().any(|c| {
         c.text
             .chars()
@@ -103,7 +103,7 @@ pub(super) fn render(cues: &[Cue], duration: f64, offset: i64) -> Work<String> {
 
 // Compare 100 ms audio energy with subtitle activity for a bounded constant
 // offset. A broad or ambiguous peak must not shift an already synced track.
-pub(super) fn align(cues: &[Cue], pcm: &[u8]) -> i64 {
+pub fn align(cues: &[Cue], pcm: &[u8]) -> i64 {
     let energy: Vec<f64> = pcm
         .as_chunks::<1600>()
         .0
@@ -160,3 +160,6 @@ pub(super) fn align(cues: &[Cue], pcm: &[u8]) -> i64 {
         .unwrap_or(best);
     if best - next > 0.7 { lag * 100 } else { 0 }
 }
+
+#[cfg(test)]
+mod tests;

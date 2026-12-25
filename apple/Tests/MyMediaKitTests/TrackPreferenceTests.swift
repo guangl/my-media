@@ -1,4 +1,5 @@
 import Foundation
+import MediaPlayerCore
 import Testing
 
 @testable import MyMediaKit

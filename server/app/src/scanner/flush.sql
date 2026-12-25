@@ -8,7 +8,7 @@ SELECT $3::uuid,$4,x.path,x.fp,coalesce(m.work->>'series',x.title),x.season,x.ep
     CASE WHEN x.problem='' AND v.kind NOT IN ('music','novel','comic') THEN now() END,
     CASE WHEN $7 AND v.trigger_kind IN ('event','reconcile','cron') AND x.problem='' AND v.kind IN ('movie','series','anime','documentary')
       AND (v.kind='movie' OR x.episode<>'' OR v.kind='documentary') AND x.title<>''
-      AND x.path !~* '/(BDMV|VIDEO_TS)/'
+      AND x.path !~* '/(BDMV|VIDEO_TS)/' AND x.path !~* '\.m3u8?$'
       AND NOT EXISTS(SELECT FROM mymedia.organize_rule WHERE library_id=$3::uuid)
       AND NOT EXISTS(SELECT FROM mymedia.library other,unnest(other.roots) r WHERE NOT other.retired AND other.id<>$3::uuid AND starts_with(x.path,r||'/'))
       THEN '等待入库整理' ELSE '' END,x.contents,x.media_info,

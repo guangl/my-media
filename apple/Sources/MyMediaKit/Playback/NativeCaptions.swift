@@ -1,16 +1,16 @@
 import Foundation
+import MediaPlayerCore
 
 extension SessionInfo {
-  func nativeCaption(_ index: Int) -> String? {
+  func captionFormat(_ index: Int) -> CaptionFormat? {
     guard sidecars.indices.contains(index) else { return nil }
-    let ext = (sidecars[index] as NSString).pathExtension.lowercased()
-    return ["ass", "ssa", "sup", "idx", "mks"].contains(ext) ? ext : nil
+    return CaptionFormat(filename: sidecars[index])
   }
 
   @MainActor func bitmapCaption(_ index: Int, client: PlaybackClient, local: OfflinePlayback?)
     async throws -> BitmapCaptions
   {
-    let paired = nativeCaption(index) == "idx"
+    let paired = captionFormat(index) == .vobSub
     let directory = URL.temporaryDirectory.appending(path: UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: directory) }
     let file: URL

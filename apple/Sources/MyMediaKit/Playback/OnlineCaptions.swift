@@ -1,6 +1,7 @@
 import AVFoundation
 import CryptoKit
 import Foundation
+import MediaPlayerCore
 import SwiftUI
 
 extension SessionInfo {
@@ -36,7 +37,7 @@ extension SessionInfo {
       throw URLError(.badServerResponse)
     }
     try Task.checkCancellation()
-    let parsed = try OfflinePlayback.decode(data, name: sidecars[index])
+    let parsed = try SubtitleWindow.sidecar(data, name: sidecars[index])
     guard !parsed.cues.isEmpty else { throw URLError(.cannotDecodeContentData) }
     return parsed
   }
@@ -89,13 +90,13 @@ struct OnlineCaptions: View {
     .task(id: attempt) {
       failure = false
       do {
-        if let ext = info.nativeCaption(index), ["sup", "idx"].contains(ext) {
+        if info.captionFormat(index)?.isBitmap == true {
           bitmap = BitmapRenderer(try await info.bitmapCaption(index, client: client, local: local))
           return
         }
         let parsed: SubtitleWindow
         if let cached = try local?.sidecarData(index) {
-          parsed = try OfflinePlayback.decode(cached, name: info.sidecars[index])
+          parsed = try SubtitleWindow.sidecar(cached, name: info.sidecars[index])
           guard !parsed.cues.isEmpty else { throw URLError(.cannotDecodeContentData) }
         } else {
           parsed = try await info.loadSidecar(index, client: client)

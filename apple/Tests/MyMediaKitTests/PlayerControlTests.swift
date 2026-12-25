@@ -2,6 +2,7 @@ import AVFoundation
 import Foundation
 import Testing
 
+@testable import MediaPlayerCore
 @testable import MyMediaKit
 
 #if os(macOS)

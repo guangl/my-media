@@ -2,7 +2,7 @@ import Foundation
 
 // One cache per playback URL. Unlinked mappings never survive a session or
 // become visible to another audio track, even when segment names match.
-@MainActor final class SeekCache<Key: Hashable & Sendable> {
+@MainActor public final class SeekCache<Key: Hashable & Sendable> {
   private struct Entry {
     var data: Data
     var write: Task<Void, Never>?
@@ -11,7 +11,7 @@ import Foundation
   private var entries = [Key: Entry]()
   private var order = [Key]()
   private(set) var bytes = 0
-  private(set) var capacity = 0
+  public private(set) var capacity = 0
   private var writing = 0
   private var stopped = false
 
@@ -22,7 +22,7 @@ import Foundation
     }
   }
 
-  init(capacity: Int = 0) { self.capacity = capacity }
+  public init(capacity: Int = 0) { self.capacity = capacity }
 
   func read(_ key: Key) -> Data? {
     guard let entry = entries[key] else { return nil }
@@ -61,7 +61,7 @@ import Foundation
     order.removeAll { $0 == key }
   }
 
-  func stop() {
+  public func stop() {
     stopped = true
     for entry in entries.values { entry.write?.cancel() }
     entries.removeAll()

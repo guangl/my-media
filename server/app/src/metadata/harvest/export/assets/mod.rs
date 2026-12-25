@@ -4,8 +4,8 @@ use std::{collections::HashSet, time::Duration};
 use reqwest::{Client, Response, Url, header};
 use serde_json::Value;
 
-use super::{OutputOptions, Role};
 use crate::metadata::harvest::providers::media::bangumi;
+use metadata_core::{OutputOptions, Role};
 pub(super) struct Asset {
     pub(super) url: Url,
     pub(super) kind: &'static str,

@@ -1,6 +1,7 @@
 #if os(macOS)
   import AppKit
   import AVFoundation
+  import MediaPlayerCore
   import Foundation
   import SwiftUI
   import Testing
@@ -94,7 +95,7 @@
         [Events]
         Dialogue: 0,0:00:01.00,0:00:09.00,Default,,0,0,0,,{\an5\b1\i1\move(60,90,260,90)}字幕
         """#
-      let captions = try OfflinePlayback.decode(Data(raw.utf8), name: "clip.ass")
+      let captions = try SubtitleWindow.sidecar(Data(raw.utf8), name: "clip.ass")
       #expect(captions.text(at: 2) == "字幕")
       for size in [CGSize.zero, CGSize(width: 3840, height: 2160)] {
         try await render(ScriptCaptions(window: captions, time: 2, video: size))

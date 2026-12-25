@@ -1,5 +1,6 @@
 //! Discover text and bitmap subtitles shared by playback and background inspection.
 use super::{captions, video_extension};
+use media_format_core::Subtitle;
 use std::{
     collections::HashSet,
     path::{Path, PathBuf},
@@ -14,8 +15,7 @@ pub(crate) async fn discover(video: &str, file_id: &str) -> Vec<PathBuf> {
 }
 
 fn is_index(path: &Path) -> bool {
-    path.extension()
-        .is_some_and(|v| v.eq_ignore_ascii_case("idx"))
+    Subtitle::path(path) == Some(Subtitle::Index)
 }
 
 pub(crate) async fn pair(path: &Path) -> Option<PathBuf> {
@@ -77,15 +77,24 @@ pub(crate) async fn available(video: &str, file_id: &str, bitmap: bool) -> Vec<P
             {
                 longer.insert(other.to_owned());
             }
-            let pgs = bitmap
-                && file.extension().is_some_and(|v| {
-                    v.eq_ignore_ascii_case("sup") || v.eq_ignore_ascii_case("mks")
-                });
-            if !(captions::supported(&file) || pgs || (bitmap && pair(&file).await.is_some())) {
+            let standalone = bitmap
+                && matches!(
+                    Subtitle::path(&file),
+                    Some(Subtitle::Pgs | Subtitle::Matroska)
+                );
+            if !(captions::supported(&file)
+                || standalone
+                || (bitmap && pair(&file).await.is_some()))
+            {
                 continue;
             }
             if entry.metadata().await.is_ok_and(|m| {
-                (1..=if pgs { 128 * 1024 * 1024 } else { MAX_BYTES }).contains(&m.len())
+                (1..=if standalone {
+                    128 * 1024 * 1024
+                } else {
+                    MAX_BYTES
+                })
+                    .contains(&m.len())
             }) {
                 result.push(file);
             }

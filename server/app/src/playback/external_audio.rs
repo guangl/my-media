@@ -1,6 +1,7 @@
 //! Enumerate only same-stem companion files. Never accept a client filesystem path.
 use super::{inspection::inspect, number};
 use crate::media::{captions, version, video_extension};
+use media_format_core::audio;
 use std::collections::HashSet;
 use std::path::Path;
 use std::time::Duration;
@@ -91,21 +92,7 @@ pub(super) async fn discover(video: &str) -> Vec<Track> {
         if other.len() > stem.len() && video_extension(&ext) {
             longer.insert(other.to_string());
         }
-        if matches!(
-            ext.as_str(),
-            "aac"
-                | "m4a"
-                | "ac3"
-                | "eac3"
-                | "dts"
-                | "flac"
-                | "mp3"
-                | "mka"
-                | "wav"
-                | "opus"
-                | "ogg"
-        ) && entry.file_type().await.is_ok_and(|t| t.is_file())
-        {
+        if audio::companion(&ext) && entry.file_type().await.is_ok_and(|t| t.is_file()) {
             candidates.push(path);
         }
     }

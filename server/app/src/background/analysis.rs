@@ -75,10 +75,12 @@ async fn compare(files: [&File; 2], completed: Option<&AtomicU64>) -> Option<Vec
             }
             extracted = true;
             if let Some((start, end, interrupted, theme)) = tokio::task::spawn_blocking(move || {
-                if let Some((start, end)) = fingerprint::theme(&samples[0].1, &samples[1].1) {
+                if let Some((start, end)) =
+                    media_fingerprint_core::theme(&samples[0].1, &samples[1].1)
+                {
                     Some((start, end, false, true))
                 } else {
-                    fingerprint::align(&samples[0].0, &samples[1].0, visual)
+                    media_fingerprint_core::align(&samples[0].0, &samples[1].0, visual)
                         .map(|(start, end, manual)| (start, end, manual, false))
                 }
             })
@@ -189,7 +191,7 @@ async fn story_match(current: &File, peer: &File, recap: bool, marks: &[Value]) 
     };
     let story = fingerprint::extract(&peer.path, from, body, true).await?;
     let (start, end) =
-        tokio::task::spawn_blocking(move || fingerprint::montage(&edge, &story, recap))
+        tokio::task::spawn_blocking(move || media_fingerprint_core::montage(&edge, &story, recap))
             .await
             .ok()??;
     Some(
@@ -214,7 +216,7 @@ async fn protect_tail(current: &File, peer: &File, ed: &mut Value) {
     if let Some(a) = fingerprint::extract(&current.path, start, length, true).await
         && let Some(b) =
             fingerprint::extract(&peer.path, peer.duration - window, window, true).await
-        && let Some((left, right, _)) = fingerprint::align(&a, &b, true)
+        && let Some((left, right, _)) = media_fingerprint_core::align(&a, &b, true)
         && left < 5.
         && right >= length * 0.6
     {

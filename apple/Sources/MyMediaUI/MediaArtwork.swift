@@ -1,24 +1,12 @@
 import Foundation
 import ImageIO
+import MediaArtworkCore
 import SwiftUI
 
 struct ArtworkRequest: Hashable, Sendable {
   let url: URL
   let pixels: Int
   var key: NSString { "\(pixels):\(url.absoluteString)" as NSString }
-
-  static func decode(_ data: Data, pixels: Int) throws -> CGImage {
-    let options: [CFString: Any] = [
-      kCGImageSourceCreateThumbnailFromImageAlways: true,
-      kCGImageSourceCreateThumbnailWithTransform: true,
-      kCGImageSourceThumbnailMaxPixelSize: pixels,
-      kCGImageSourceShouldCacheImmediately: true,
-    ]
-    guard let source = CGImageSourceCreateWithData(data as CFData, nil),
-      let result = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
-    else { throw URLError(.cannotDecodeContentData) }
-    return result
-  }
 
   // MyMedia changes these URLs when the source image changes. Unversioned paths still expire.
   var isVersioned: Bool {
@@ -57,7 +45,7 @@ struct ArtworkRequest: Hashable, Sendable {
   func fetch() async throws -> CGImage {
     let data = try await ArtworkBytes.shared.load(url)
     try Task.checkCancellation()
-    return try Self.decode(data, pixels: pixels)
+    return try ArtworkDecoder.decode(data, pixels: pixels)
   }
 }
 
@@ -78,24 +66,10 @@ private final class CoverRedirect: NSObject, URLSessionTaskDelegate {
   }
 }
 
-// Share the original bytes across display sizes, prefetch and poster tint extraction.
-public actor ArtworkBytes {
-  public static let shared = ArtworkBytes()
-  private final class Entry {
-    let data: Data
-    let created = ContinuousClock.now
-    init(_ data: Data) { self.data = data }
-  }
-  private let cache = NSCache<NSURL, Entry>()
-  private let fetch: @Sendable (URL) async throws -> Data
-  private struct Download {
-    let task: Task<Data, Error>
-    var readers = Set<UUID>()
-  }
-  private var pending: [URL: Download] = [:]
-
-  init(
-    fetch: @escaping @Sendable (URL) async throws -> Data = { url in
+public enum ArtworkBytes {
+  public static let shared = ArtworkCache(
+    immutable: { ArtworkRequest(url: $0, pixels: 0).isVersioned },
+    fetch: { url in
       let session =
         ArtworkRequest(url: url, pixels: 0).isTMDBImage
         ? ArtworkRequest.artworkSession : URLSession.shared
@@ -104,46 +78,7 @@ public actor ArtworkBytes {
         CGImageSourceCreateWithData(data as CFData, nil) != nil
       else { throw URLError(.badServerResponse) }
       return data
-    }
-  ) {
-    self.fetch = fetch
-    cache.totalCostLimit = 16 << 20
-    cache.countLimit = 128
-  }
-
-  public func load(
-    _ url: URL, download: (@Sendable (URL) async throws -> Data)? = nil
-  ) async throws -> Data {
-    try Task.checkCancellation()
-    if let entry = cache.object(forKey: url as NSURL),
-      ArtworkRequest(url: url, pixels: 0).isVersioned
-        || entry.created.duration(to: .now) < .seconds(60)
-    {
-      return entry.data
-    }
-    let reader = UUID()
-    if pending[url] == nil {
-      let source = download ?? fetch
-      pending[url] = Download(task: Task { try await source(url) })
-    }
-    pending[url]?.readers.insert(reader)
-    guard let task = pending[url]?.task else { throw CancellationError() }
-    defer { release(url, reader) }
-    return try await withTaskCancellationHandler {
-      let data = try await task.value
-      try Task.checkCancellation()
-      cache.setObject(Entry(data), forKey: url as NSURL, cost: data.count)
-      return data
-    } onCancel: {
-      Task { await self.release(url, reader) }
-    }
-  }
-
-  private func release(_ url: URL, _ reader: UUID) {
-    guard pending[url]?.readers.remove(reader) != nil, pending[url]?.readers.isEmpty == true
-    else { return }
-    pending.removeValue(forKey: url)?.task.cancel()
-  }
+    })
 }
 
 @MainActor

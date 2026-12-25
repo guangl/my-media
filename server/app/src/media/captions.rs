@@ -1,6 +1,8 @@
 use super::files::File;
 use crate::db::{self, uuid};
 use ferrous_opencc::{OpenCC, config::BuiltinConfig};
+use media_format_core::Subtitle;
+use media_probe_core::tracks::script_tag;
 use regex::Regex;
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -50,36 +52,26 @@ pub(crate) fn folder(path: &Path) -> bool {
         })
 }
 pub(crate) fn supported(path: &Path) -> bool {
-    path.extension()
-        .and_then(|n| n.to_str())
-        .is_some_and(|name| {
-            matches!(
-                name.to_ascii_lowercase().as_str(),
-                "srt" | "ass" | "ssa" | "vtt"
-            )
-        })
+    Subtitle::path(path).is_some_and(Subtitle::text)
 }
 // Bitmap tracks are not text translation inputs. An unpaired .sub can also
 // be an unrelated file, so never claim it without the matching index.
 pub(crate) fn bitmap(path: &Path) -> bool {
-    let Some(ext) = path.extension().and_then(|s| s.to_str()) else {
-        return false;
-    };
     let regular = |p: &Path, max: u64| {
         p.symlink_metadata()
             .is_ok_and(|m| m.is_file() && (1..=max).contains(&m.len()))
     };
     let small = 8 << 20;
     let large = 128 << 20;
-    match ext.to_ascii_lowercase().as_str() {
-        "sup" | "mks" => regular(path, large),
-        "idx" => {
+    match Subtitle::path(path) {
+        Some(Subtitle::Pgs | Subtitle::Matroska) => regular(path, large),
+        Some(Subtitle::Index) => {
             regular(path, small)
                 && ["sub", "SUB"]
                     .iter()
                     .any(|e| regular(&path.with_extension(e), large))
         }
-        "sub" => {
+        Some(Subtitle::Data) => {
             regular(path, large)
                 && ["idx", "IDX"]
                     .iter()
@@ -99,19 +91,6 @@ pub(crate) fn belongs_to_sibling(path: &Path, longer: &HashSet<String>) -> bool 
 
 // Classify only the suffix after the matching video stem. Chinese takes
 // precedence over other languages on bilingual tracks.
-pub(crate) fn script_tag(title: &str) -> Option<&'static str> {
-    if ["简日", "簡日", "简英", "簡英"]
-        .iter()
-        .any(|s| title.contains(s))
-    {
-        Some("zh-Hans")
-    } else if title.contains("繁日") || title.contains("繁英") {
-        Some("zh-Hant")
-    } else {
-        None
-    }
-}
-
 pub(crate) fn chinese(name: &str) -> &'static str {
     if script_tag(name).is_some() {
         return "yes";
@@ -207,10 +186,7 @@ pub(crate) fn index(
             let language = chinese(&name[i + 1..]);
             if videos.len() == 1
                 && (language != "unknown" || !name[i + 1..].contains('.'))
-                && (supported(&path)
-                    || path
-                        .extension()
-                        .is_some_and(|e| e.eq_ignore_ascii_case("sup")))
+                && (supported(&path) || Subtitle::path(&path) == Some(Subtitle::Pgs))
             {
                 imports.push((videos[0].clone(), path.clone(), name[i + 1..].to_owned()));
             }

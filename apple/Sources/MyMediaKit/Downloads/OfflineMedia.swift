@@ -1,4 +1,5 @@
 import Foundation
+import MediaTransferCore
 import SwiftData
 import SwiftProtobuf
 
@@ -85,7 +86,7 @@ extension DownloadStore {
 
   private func downloadCompanion(_ url: URL, to target: URL, maximum: Int64) async throws {
     let (file, response) = try await URLSession.shared.download(from: url)
-    _ = try Self.checkedResponse(response, status: 200)
+    _ = try MediaTransfer.checkedResponse(response, status: 200)
     let size = try file.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
     guard size > 0, size <= maximum,
       response.expectedContentLength < 0 || response.expectedContentLength == size
@@ -126,11 +127,11 @@ extension DownloadStore {
     async let skips = downloadSkips(clip, server: address, duration: info.duration)
     for index in info.sidecars.indices {
       let target = url.deletingLastPathComponent().appending(path: "sidecar-\(index)")
-      let ext = (info.sidecars[index] as NSString).pathExtension.lowercased()
+      guard let format = info.captionFormat(index) else { throw URLError(.badServerResponse) }
       let file = sidecar(row, index: index)
       try await downloadCompanion(
-        target, to: file, maximum: ["sup", "mks"].contains(ext) ? 128 << 20 : 8 << 20)
-      if ext == "idx" {
+        target, to: file, maximum: Int64(format.fileLimit))
+      if format == .vobSub {
         try await downloadCompanion(
           target.appendingPathExtension("sub"), to: file.appendingPathExtension("sub"),
           maximum: 128 << 20)

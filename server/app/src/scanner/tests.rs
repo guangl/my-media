@@ -2,27 +2,15 @@ use super::monitor::{managed_id, permission_failure};
 use super::{Known, check_missing};
 use crate::media::captions::{managed_dir, merge_managed};
 use crate::media::files::read_error;
-use crate::media::probe::{hdr_format, probe_error};
-use crate::media::tracks::{describe, file_details};
+
 use crate::media::version;
-use serde_json::json;
+
 use std::collections::HashMap;
 use std::fs;
 use std::io::ErrorKind;
 use std::os::unix::fs::{MetadataExt, symlink};
 use std::path::Path;
 use tempfile::tempdir;
-
-#[test]
-fn atmos_requires_an_explicit_audio_label() {
-    for audio in [
-        json!({"codec_type":"audio","profile":"TrueHD + Atmos"}),
-        json!({"codec_type":"audio","tags":{"title":"Dolby ATMOS"}}),
-    ] {
-        assert_eq!(describe(&[audio], 1.)["atmos"], "yes");
-    }
-    assert!(describe(&[json!({"codec_type":"audio","codec_name":"truehd","channels":8,"tags":{"title":"Atmosphere"}}),json!({"codec_type":"subtitle","tags":{"title":"Atmos"}})],1.)["atmos"].is_null());
-}
 
 fn candidate(path: &Path, fingerprint: String) -> HashMap<String, Known> {
     let path = path.to_str().unwrap().to_owned();
@@ -75,30 +63,6 @@ fn accepts_missing_subdirectory_on_original_device() {
 }
 
 #[test]
-fn keeps_pq_distinct_from_verified_dynamic_hdr() {
-    let pq = json!({"color_transfer":"smpte2084"});
-    assert_eq!(hdr_format(&pq), "PQ");
-    for (key, name) in [
-        (json!({"dv_profile":8}), "Dolby Vision"),
-        (
-            json!({"side_data_type":"HDR Dynamic Metadata SMPTE2094-40 (HDR10+)"}),
-            "HDR10+",
-        ),
-    ] {
-        assert_eq!(
-            hdr_format(&json!({"side_data_list":[key],"color_transfer":"smpte2084"})),
-            name
-        );
-    }
-    assert_eq!(
-        hdr_format(&json!({"codec_tag_string":"dvh1"})),
-        "Dolby Vision"
-    );
-    assert_eq!(hdr_format(&json!({"color_transfer":"arib-std-b67"})), "HLG");
-    assert_eq!(hdr_format(&json!({"color_transfer":"bt709"})), "");
-}
-
-#[test]
 fn denied_watch_does_not_trigger_global_rescan() {
     let path = Path::new("/media/library/private");
     let denied = notify::Error::io(ErrorKind::PermissionDenied.into()).add_path(path.into());
@@ -133,22 +97,6 @@ fn rechecks_deleted_extras_separately_from_existing_exclusions() {
     assert_eq!(missing.protected, ["episode"]);
     let mass = check_missing(root, candidate(&root.join("gone.mp4"), fp), 2).unwrap();
     assert_eq!(mass.protected, ["episode"]);
-}
-
-#[test]
-fn ignores_only_optional_h264_user_data_truncation() {
-    let sei = "[h264 @ 0x5613c1bd8740] SEI type 5 size 5640 truncated at 4024\n";
-    assert!(!probe_error(sei.repeat(2).as_bytes(), "h264"));
-    assert!(probe_error(sei.as_bytes(), "hevc"));
-    assert!(probe_error(
-        sei.replace("type 5", "type 1").as_bytes(),
-        "h264"
-    ));
-    assert!(probe_error(
-        format!("{sei}moov atom not found\n").as_bytes(),
-        "h264"
-    ));
-    assert!(!probe_error(b"", "h264"));
 }
 
 #[test]
@@ -200,38 +148,4 @@ fn simplifies_only_dialogue_and_preserves_style_names_and_times() {
         crate::media::captions::simplified("<i>電車</i>\n", false),
         "<i>电车</i>\n"
     );
-}
-
-#[test]
-fn records_file_and_primary_video_parameters_separately() {
-    let mut info = describe(
-        &[
-            json!({"codec_type":"video","disposition":{"attached_pic":1},"pix_fmt":"rgb24"}),
-            json!({"codec_type":"video","avg_frame_rate":"24000/1001","pix_fmt":"yuv420p10le",
-               "profile":"Main 10","bit_rate":"7800000"}),
-        ],
-        120.,
-    );
-    file_details(
-        &mut info,
-        &json!({"format_name":"matroska,webm","bit_rate":"8000000"}),
-        27025912420,
-    );
-    assert_eq!(info["fileBytes"], 27025912420u64);
-    assert_eq!(info["container"], "matroska,webm");
-    assert_eq!(info["frameRate"], "24000/1001");
-    assert_eq!(info["pixelFormat"], "yuv420p10le");
-    assert_eq!(info["videoProfile"], "Main 10");
-    assert_eq!(info["videoBitrate"], 7800000);
-    assert_eq!(info["bitrate"], 8000000);
-    for rate in ["0/0", "30/0", "0/1", "N/A"] {
-        let mut info = describe(
-            &[json!({"codec_type":"video","avg_frame_rate":rate,"bit_rate":"N/A"})],
-            1.,
-        );
-        file_details(&mut info, &json!({"bit_rate":"0"}), 1);
-        for key in ["bitrate", "videoBitrate", "frameRate", "pixelFormat"] {
-            assert!(info.get(key).is_none());
-        }
-    }
 }

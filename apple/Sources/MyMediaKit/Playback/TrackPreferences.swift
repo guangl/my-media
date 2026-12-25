@@ -1,4 +1,5 @@
 import Foundation
+import MediaPlayerCore
 import SwiftUI
 
 struct TrackPreferences {

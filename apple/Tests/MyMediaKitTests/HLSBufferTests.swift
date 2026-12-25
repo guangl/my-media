@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 
+@testable import MediaPlayerCore
 @testable import MyMediaKit
 
 @Test func hlsWindowOnlyCountsContinuousSegmentsAndReleasesOldData() throws {

@@ -6,6 +6,7 @@ use axum::{
     http::{StatusCode, header},
     response::IntoResponse,
 };
+use media_format_core::Subtitle;
 use std::pin::Pin;
 use std::task::{Context, Poll, ready};
 use std::time::{Duration, Instant};
@@ -128,11 +129,7 @@ pub(super) async fn deliver(session: &Session, key: &str, head: bool) -> Http {
     let meta = fs::symlink_metadata(path)
         .await
         .map_err(|_| StatusCode::GONE)?;
-    if data
-        || path
-            .extension()
-            .is_some_and(|v| v.eq_ignore_ascii_case("sup") || v.eq_ignore_ascii_case("mks"))
-    {
+    if data || Subtitle::path(path).is_some_and(Subtitle::large) {
         if !meta.is_file() || meta.len() > 128 * 1024 * 1024 {
             return Err(StatusCode::GONE);
         }

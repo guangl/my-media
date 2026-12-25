@@ -1,6 +1,6 @@
 // Adapted for MyMedia from guangl/collect-metadata 4552833 (Apache-2.0).
 use super::documents;
-use crate::metadata::harvest::export::{OutputFile, OutputOptions};
+use crate::{OutputFile, OutputOptions};
 use serde_json::json;
 fn full() -> OutputOptions {
     OutputOptions {

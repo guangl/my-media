@@ -1,3 +1,4 @@
+import MediaPlayerCore
 import SwiftUI
 
 #if os(macOS)

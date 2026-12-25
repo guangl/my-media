@@ -10,6 +10,7 @@ use diesel::{
     sql_types::{Array, Text},
 };
 use diesel_async::RunQueryDsl;
+use media_format_core::Subtitle;
 
 use std::{
     collections::HashMap,
@@ -67,7 +68,10 @@ fn import(video: &str, fp: &str, id: &str, path: &Path, suffix: &str) -> Result<
         .and_then(|s| s.to_str())
         .ok_or_else(conflict)?
         .to_ascii_lowercase();
-    let limit = if ext == "sup" { 128 << 20 } else { 8 << 20 };
+    let Some(format) = Subtitle::path(path).filter(|s| s.text() || *s == Subtitle::Pgs) else {
+        return Ok(false);
+    };
+    let limit = if format.large() { 128 << 20 } else { 8 << 20 };
     if !(1..=limit).contains(&meta.len()) {
         return Ok(false);
     }
@@ -92,7 +96,7 @@ fn import(video: &str, fp: &str, id: &str, path: &Path, suffix: &str) -> Result<
         let Ok(text) = std::str::from_utf8(&bytes) else {
             return Ok(false);
         };
-        if ext == "sup"
+        if format == Subtitle::Pgs
             || text.chars().any(|ch| ('ぁ'..='ヿ').contains(&ch))
             || text
                 .chars()
@@ -116,7 +120,7 @@ fn import(video: &str, fp: &str, id: &str, path: &Path, suffix: &str) -> Result<
         let dir = captions::managed_root(true)
             .and_then(|p| captions::managed_dir(&p, id, true))
             .ok_or_else(conflict)?;
-        if ext == "sup" {
+        if format == Subtitle::Pgs {
             if !["zh-cn", "zh-hans", "chs", "sc", "简体", "简中"]
                 .contains(&suffix.to_lowercase().trim_end_matches(".sup"))
             {
@@ -128,7 +132,7 @@ fn import(video: &str, fp: &str, id: &str, path: &Path, suffix: &str) -> Result<
             if !text.chars().any(|ch| ('一'..='鿿').contains(&ch)) {
                 return Ok(false);
             }
-            let converted = captions::simplified(text, matches!(ext.as_str(), "ass" | "ssa"));
+            let converted = captions::simplified(text, format == Subtitle::Styled);
             let digest = blake3::hash(converted.as_bytes()).to_hex();
             publish(
                 &dir.join(format!("import-{}.zh-Hans.{ext}", &digest[..16])),

@@ -4,6 +4,7 @@ use crate::{
     db::{Result, invalid},
     media,
 };
+use media_format_core::audio;
 use std::{
     collections::{HashMap, HashSet},
     fs,
@@ -169,22 +170,7 @@ pub(super) fn related(
         let audio = include_audio
             && same_folder
             && suffix.starts_with('.')
-            && matches!(
-                suffix.rsplit('.').next(),
-                Some(
-                    "aac"
-                        | "m4a"
-                        | "ac3"
-                        | "eac3"
-                        | "dts"
-                        | "flac"
-                        | "mp3"
-                        | "mka"
-                        | "wav"
-                        | "opus"
-                        | "ogg"
-                )
-            );
+            && suffix.rsplit('.').next().is_some_and(audio::companion);
         if audio || companion || subtitle || (same_folder && extracted(&suffix)) {
             files.push(p.clone())
         }

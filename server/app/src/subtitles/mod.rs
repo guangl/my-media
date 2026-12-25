@@ -14,11 +14,12 @@ use diesel_async::RunQueryDsl;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{env, path::Path, sync::Arc, time::Duration};
+use subtitle_core::Work;
 use tokio::time::{sleep, timeout};
 
 mod process;
 mod providers;
-mod srt;
+
 #[cfg(test)]
 mod tests;
 
@@ -113,7 +114,6 @@ pub(crate) async fn list(
         "whisper":setting("MYMEDIA_WHISPER_MODEL").is_some()}))
 }
 
-type Work<T> = std::result::Result<T, &'static str>;
 #[derive(Deserialize)]
 struct Task {
     file_id: String,

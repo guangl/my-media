@@ -1,5 +1,6 @@
 import AVFoundation
 import Foundation
+import MediaPlayerCore
 
 extension PlayerModel {
   static func startPosition(_ position: Double, back: Int, fromStart: Bool) -> Double {

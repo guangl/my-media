@@ -1,7 +1,7 @@
 use super::{
     Session, apple, external_audio, inspection,
     inspection::boundaries,
-    matroska, menu, now_valid, number,
+    menu, now_valid, number,
     plan::{self, Plan, codec},
     register, subtitles,
 };
@@ -18,6 +18,7 @@ use diesel::{
     sql_types::{Double, Text},
 };
 use diesel_async::RunQueryDsl;
+use media_format_core::Container;
 use serde_json::Value;
 use std::{
     sync::{Arc, atomic::AtomicU64},
@@ -73,6 +74,21 @@ pub async fn start(
     if !now_valid(&path, &fp) {
         return Err(invalid("文件已变化，请重新扫描"));
     }
+    let playlist = if media::hls::manifest(&path) {
+        let list = media::hls::Playlist::open(&path)
+            .await
+            .ok_or_else(|| invalid("本地 HLS 清单或分片不可用"))?;
+        if !fp
+            .rsplit_once(':')
+            .and_then(|(v, _)| v.split_once(":hls:"))
+            .is_some_and(|(_, stamp)| stamp == list.stamp())
+        {
+            return Err(invalid("HLS 分片已变化，请重新扫描"));
+        }
+        Some(list)
+    } else {
+        None
+    };
     let title = if discs::image(&path) {
         Some(
             discs::selected_title(&path, r.disc_angle, &r.disc_title)
@@ -111,7 +127,7 @@ pub async fn start(
     let (raw, companions, mut sidecars) = tokio::join!(
         inspection::load(&path, &fp, source, disc.is_some()),
         async {
-            if r.download && r.player != "mpv" && r.mode != "auto" {
+            if playlist.is_some() || r.download && r.player != "mpv" && r.mode != "auto" {
                 Vec::new()
             } else {
                 external_audio::discover(&path).await
@@ -123,7 +139,7 @@ pub async fn start(
     let streams = info["streams"]
         .as_array()
         .ok_or_else(|| invalid("没有媒体轨道"))?;
-    let raw_mpeg = media::probe::m2v(&path);
+    let container = Container::path(&path).detected(info["format"]["format_name"].as_str());
     let Plan {
         video,
         audio,
@@ -135,38 +151,16 @@ pub async fn start(
         mode,
         reason,
         delay_moov,
-    } = plan::select(
-        &r,
+    } = plan::select(&r, container, streams, &companions, av1_hardware)?;
+    let duration = inspection::duration(
+        container,
         &path,
+        &info,
         streams,
-        &companions,
-        raw_mpeg && info["format"]["format_name"] == "mpegvideo",
-        av1_hardware,
-    )?;
-    let mut duration = number(&info["format"]["duration"]);
-    if duration <= 0. && raw_mpeg {
-        duration = media::probe::elementary_duration(video).unwrap_or_default();
-    }
-    if mode != "direct"
-        && duration > 0.
-        && companion.is_none()
-        && std::path::Path::new(&path)
-            .extension()
-            .is_some_and(|ext| ext.eq_ignore_ascii_case("mkv"))
-        && let Some(end) = matroska::playable_end(
-            &path,
-            streams,
-            audio,
-            duration,
-            number(&info["format"]["start_time"]),
-        )
-        .await
-    {
-        duration = end;
-    }
-    if duration <= 0. {
-        return Err(invalid("无有效时长"));
-    }
+        video,
+        (mode != "direct" && companion.is_none()).then_some(audio),
+    )
+    .await?;
     // Long compatibility conversions have their own admission limit. They
     // must not occupy both probe slots and block unrelated direct playback.
     let index_permit = (!prepare).then_some(permit);
@@ -225,7 +219,9 @@ pub async fn start(
     let [id, token]: [String; 2] = serde_json::from_str(&row.data).map_err(offline)?;
     let url = format!(
         "/play/{token}/{}",
-        if prepare {
+        if playlist.is_some() {
+            "index.m3u8"
+        } else if prepare {
             "compatible.mp4"
         } else if mode == "direct" {
             "original"
@@ -244,6 +240,8 @@ pub async fn start(
         Vec::new()
     };
     let session = Session {
+        playlist,
+        container,
         assets,
         download: r.download,
         menu: menu::Menu::default(),
@@ -264,7 +262,7 @@ pub async fn start(
             .filter(|s| s["codec_type"] == "subtitle")
             .map(|s| codec(s).to_owned())
             .collect(),
-        vision: media::probe::vision_profile(video),
+        vision: media_probe_core::vision_profile(video),
         fmp4: av1 || codec(video) == "hevc",
         av1,
         delay_moov,
@@ -288,7 +286,7 @@ pub async fn start(
         });
     }
     register(token, session, client, number(&info["format"]["bit_rate"]));
-    let fps = video[if raw_mpeg {
+    let fps = video[if container.elementary() {
         "r_frame_rate"
     } else {
         "avg_frame_rate"
@@ -345,7 +343,7 @@ pub async fn start(
                         s["tags"]["title"].as_str().filter(|v| !v.trim().is_empty())
                     {
                         if s["codec_type"] == "subtitle"
-                            && let Some(tag) = media::captions::script_tag(title)
+                            && let Some(tag) = media_probe_core::tracks::script_tag(title)
                         {
                             label.push(' ');
                             label.push_str(tag);

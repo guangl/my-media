@@ -6,6 +6,7 @@ use serde::Serialize;
 use unicode_normalization::UnicodeNormalization;
 
 use super::{MediaKind, collect::Identifier};
+use crate::media;
 struct BatchItemInput {
     kind: MediaKind,
     query: String,
@@ -132,7 +133,8 @@ fn classify_paths(paths: Vec<String>) -> Result<(Vec<BatchItemInput>, FolderBatc
             skipped += 1;
             continue;
         };
-        if !video_extension(ext)
+        if !(media::video_extension(ext)
+            || matches!(ext.to_ascii_lowercase().as_str(), "rmvb" | "ogv" | "3gp"))
             || parts.iter().any(|part| part.starts_with('.'))
             || extra(stem)
             || directories.iter().any(|part| extra(part))
@@ -176,29 +178,6 @@ fn classify_paths(paths: Vec<String>) -> Result<(Vec<BatchItemInput>, FolderBatc
         unrecognized,
     };
     Ok((items, info))
-}
-
-fn video_extension(ext: &str) -> bool {
-    matches!(
-        ext.to_ascii_lowercase().as_str(),
-        "mkv"
-            | "mp4"
-            | "avi"
-            | "mov"
-            | "m4v"
-            | "wmv"
-            | "ts"
-            | "m2ts"
-            | "webm"
-            | "mpg"
-            | "mpeg"
-            | "vob"
-            | "flv"
-            | "rmvb"
-            | "iso"
-            | "ogv"
-            | "3gp"
-    )
 }
 
 fn extra(value: &str) -> bool {

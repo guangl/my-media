@@ -208,6 +208,9 @@ pub(super) async fn episode_frame(job: &Job) -> Option<String> {
 const SAMPLE: &str = "scale=640:-2,blackframe=amount=0:threshold=32,metadata=mode=select:key=lavfi.blackframe.pblack:value=90:function=less";
 
 async fn extract(path: &str, temp: &str, start: &str, filter: &str) -> bool {
+    if crate::media::hls::manifest(path) {
+        return false;
+    }
     let ok = resources::tool(
         "ffmpeg",
         &[

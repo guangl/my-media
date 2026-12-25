@@ -1,7 +1,8 @@
-use super::{bandwidth::Input, discs, files::File};
+use super::{bandwidth::Input, discs, files::File, hls};
 use crate::resources;
 use crate::telemetry;
-use regex::Regex;
+use media_format_core::{Container, Subtitle};
+use media_probe_core::{elementary_duration, has_plus, hdr_format, probe_error};
 use serde_json::Value;
 use std::io::Read;
 use std::path::Path;
@@ -45,42 +46,14 @@ pub(crate) async fn probe(f: &File, music: bool) -> (String, String, f64, Value)
     attempt(f, music, false).await
 }
 
-// Type 5 carries optional unregistered user data. A truncated encoder
-// annotation alone does not imply a truncated container or video slice.
-pub(crate) fn probe_error(stderr: &[u8], video: &str) -> bool {
-    static SEI: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"^\[h264 @ 0x[0-9a-fA-F]+\] SEI type 5 size [0-9]+ truncated at [0-9]+$")
-            .unwrap()
-    });
-    !stderr.is_empty()
-        && (video != "h264"
-            || String::from_utf8_lossy(stderr)
-                .lines()
-                .any(|line| !SEI.is_match(line)))
-}
-
-pub(crate) fn m2v(path: &str) -> bool {
-    Path::new(path)
-        .extension()
-        .is_some_and(|s| s.eq_ignore_ascii_case("m2v"))
-}
-
-// Raw MPEG video carries a frame rate but no container timeline. ffprobe's
-// MPEG parser emits one packet per picture. avg_frame_rate can be a guess.
-pub(crate) fn elementary_duration(video: &Value) -> Option<f64> {
-    let (num, den) = video["r_frame_rate"].as_str()?.split_once('/')?;
-    let packets = video["nb_read_packets"].as_str()?.parse::<u64>().ok()?;
-    let seconds =
-        packets as f64 * den.parse::<u32>().ok()? as f64 / num.parse::<u32>().ok()? as f64;
-    (seconds.is_finite() && seconds > 0.).then_some(seconds)
-}
-
 async fn attempt(f: &File, music: bool, quick: bool) -> (String, String, f64, Value) {
     if f.bytes == 0 {
         return ("空文件".into(), String::new(), 0., serde_json::json!({}));
     }
     let Some(out) = inspect_with_budget(&f.path, quick).await else {
-        let reason = if discs::image(&f.path) {
+        let reason = if hls::manifest(&f.path) {
+            "无法读取本地 HLS 点播清单或分片"
+        } else if discs::image(&f.path) {
             "无法识别原盘主视频，请使用 ISO 9660 或 UDF 镜像或原盘目录"
         } else {
             TRANSIENT
@@ -100,10 +73,8 @@ async fn attempt(f: &File, music: bool, quick: bool) -> (String, String, f64, Va
             .unwrap_or("")
     };
     let container = v["format"]["format_name"].as_str().unwrap_or("");
-    let elementary = !music
-        && m2v(&f.path)
-        && container == "mpegvideo"
-        && matches!(codec("video"), "mpeg1video" | "mpeg2video");
+    let hint = Container::path(&f.path);
+    let elementary = !music && hint.elementary() && hint.detected(Some(container)) == hint;
     let duration = v["format"]["duration"]
         .as_str()
         .and_then(|n| n.parse::<f64>().ok())
@@ -129,7 +100,7 @@ async fn attempt(f: &File, music: bool, quick: bool) -> (String, String, f64, Va
         }
     } else if !music && codec("video").is_empty() {
         "缺少视频轨"
-    } else if codec("audio").is_empty() && !elementary {
+    } else if codec("audio").is_empty() && !elementary && !hls::manifest(&f.path) {
         "缺少音频轨"
     } else if music
         && !matches!(codec("audio"), "flac" | "alac" | "ape")
@@ -159,7 +130,7 @@ async fn attempt(f: &File, music: bool, quick: bool) -> (String, String, f64, Va
         .find(|s| s["codec_type"] == "video" && s["disposition"]["attached_pic"] != 1)
     {
         dynamic = hdr_format(video);
-        if dynamic == "PQ" && dynamic_frames(&f.path).await {
+        if dynamic == "PQ" && !hls::manifest(&f.path) && dynamic_frames(&f.path).await {
             dynamic = "HDR10+";
         }
         if !dynamic.is_empty() {
@@ -179,9 +150,9 @@ async fn attempt(f: &File, music: bool, quick: bool) -> (String, String, f64, Va
         persist_probe(&f.path, &f.version, &out.stdout).await;
     }
     (issue.into(), info, duration, {
-        let mut info = super::tracks::describe(tracks, duration);
+        let mut info = media_probe_core::tracks::describe(tracks, duration);
         if !music && issue.is_empty() {
-            super::tracks::file_details(&mut info, &v["format"], f.bytes);
+            media_probe_core::tracks::file_details(&mut info, &v["format"], f.bytes);
         }
         if !dynamic.is_empty() {
             info["hdr"] = Value::from("yes");
@@ -195,12 +166,12 @@ async fn attempt(f: &File, music: bool, quick: bool) -> (String, String, f64, Va
 }
 
 fn subtitles_ok(path: &Path) -> bool {
-    for ext in ["srt", "ass", "ssa", "vtt"] {
+    for ext in Subtitle::TEXT_EXTENSIONS {
         let p = path.with_extension(ext);
         if !p.symlink_metadata().is_ok_and(|m| m.is_file()) {
             continue;
         }
-        let Ok(file) = std::fs::File::open(p) else {
+        let Ok(file) = std::fs::File::open(&p) else {
             return false;
         };
         let mut data = vec![];
@@ -208,7 +179,7 @@ fn subtitles_ok(path: &Path) -> bool {
             return false;
         }
         let s = String::from_utf8_lossy(&data);
-        if !s.contains(if matches!(ext, "ass" | "ssa") {
+        if !s.contains(if Subtitle::path(&p) == Some(Subtitle::Styled) {
             "[Events]"
         } else {
             "-->"
@@ -238,7 +209,14 @@ async fn inspect_with_budget(path: &str, quick: bool) -> Option<std::process::Ou
     let _child = resources::background_child(false).await;
     telemetry::PROBES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let source;
-    let path = if discs::image(path) {
+    let playlist = if hls::manifest(path) {
+        Some(hls::Playlist::open(path).await?)
+    } else {
+        None
+    };
+    let path = if let Some(list) = &playlist {
+        &list.init.as_ref().unwrap_or(&list.segments[0]).path
+    } else if discs::image(path) {
         source = Input::optical(path, discs::title(path, 1).await?.layout.into())
             .await
             .ok()?;
@@ -247,10 +225,10 @@ async fn inspect_with_budget(path: &str, quick: bool) -> Option<std::process::Ou
         path
     };
     let mut cmd = tokio::process::Command::new("ffprobe");
-    if path.starts_with("http://127.0.0.1:") {
+    if playlist.is_some() || path.starts_with("http://127.0.0.1:") {
         limit_network_input(&mut cmd);
     }
-    if m2v(path) {
+    if Container::path(path).elementary() {
         cmd.arg("-count_packets");
     }
     if quick {
@@ -279,45 +257,69 @@ async fn inspect_with_budget(path: &str, quick: bool) -> Option<std::process::Ou
         path,
     ])
     .env("no_proxy","127.0.0.1").kill_on_drop(true);
-    tokio::time::timeout(
-        Duration::from_secs(if m2v(path) { 180 } else { 15 }),
+    let mut output = tokio::time::timeout(
+        Duration::from_secs(if Container::path(path).elementary() {
+            180
+        } else {
+            15
+        }),
         cmd.output(),
     )
     .await
     .ok()?
-    .ok()
-}
-
-pub(crate) fn vision_profile(video: &Value) -> Option<u64> {
-    video["side_data_list"]
-        .as_array()?
-        .iter()
-        .find_map(|v| v["dv_profile"].as_u64())
-}
-
-pub(crate) fn hdr_format(video: &Value) -> &'static str {
-    if vision_profile(video).is_some()
-        || matches!(video["codec_tag_string"].as_str(), Some("dvhe" | "dvh1"))
+    .ok()?;
+    if matches!(Container::path(path), Container::Avc | Container::Hevc) && output.status.success()
     {
-        return "Dolby Vision";
+        let mut info: Value = serde_json::from_slice(&output.stdout).ok()?;
+        if matches!(
+            info["format"]["format_name"].as_str(),
+            Some("h264" | "hevc")
+        ) && let Some(rate) = picture_rate(path).await
+        {
+            info["streams"][0]["r_frame_rate"] = Value::String(rate);
+            output.stdout = serde_json::to_vec(&info).ok()?;
+        }
     }
-    if has_plus(video) {
-        return "HDR10+";
+    if let Some(list) = playlist {
+        let mut info: Value = serde_json::from_slice(&output.stdout).ok()?;
+        info["format"] = serde_json::json!({"format_name":"hls","duration":list.duration.to_string(),
+            "bit_rate":((list.bytes as f64 * 8. / list.duration) as u64).to_string()});
+        output.stdout = serde_json::to_vec(&info).ok()?;
     }
-    match video["color_transfer"].as_str() {
-        Some("smpte2084") => "PQ",
-        Some("arib-std-b67") => "HLG",
-        _ => "",
-    }
+    Some(output)
 }
 
-fn has_plus(frame: &Value) -> bool {
-    frame["side_data_list"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|v| v["side_data_type"].as_str())
-        .any(|v| v.contains("HDR10+") || v.contains("2094-40"))
+// H.264 can report a field rate as r_frame_rate and a guessed avg_frame_rate.
+// Sample one packet separately so counting a feature never buffers all packets.
+async fn picture_rate(path: &str) -> Option<String> {
+    let mut cmd = tokio::process::Command::new("ffprobe");
+    cmd.kill_on_drop(true).args([
+        "-v",
+        "error",
+        "-protocol_whitelist",
+        "file",
+        "-format_whitelist",
+        "h264,hevc",
+        "-read_intervals",
+        "%+#1",
+        "-show_entries",
+        "packet=duration:stream=time_base",
+        "-of",
+        "json",
+        "-i",
+        path,
+    ]);
+    let out = tokio::time::timeout(Duration::from_secs(5), cmd.output())
+        .await
+        .ok()?
+        .ok()?;
+    let sample: Value = serde_json::from_slice(&out.stdout).ok()?;
+    let ticks = sample["packets"][0]["duration"].as_u64()?;
+    let (num, den) = sample["streams"][0]["time_base"]
+        .as_str()?
+        .split_once('/')?;
+    let scale = ticks.checked_mul(num.parse().ok()?)?;
+    (scale > 0 && den.parse::<u64>().ok()? > 0).then(|| format!("{den}/{scale}"))
 }
 
 // HEVC may carry ST 2094-40 only in frame SEI. Sample a bounded prefix;

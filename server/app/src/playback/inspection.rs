@@ -1,4 +1,4 @@
-use super::{active, matroska, probe};
+use super::{active, matroska, number, probe};
 use crate::{
     db::TextRow,
     db::{self, Database, Result, invalid},
@@ -11,6 +11,7 @@ use crate::{
 use axum::body::Bytes;
 use diesel::sql_query;
 use diesel_async::RunQueryDsl;
+use media_format_core::Container;
 use serde_json::Value;
 use std::{
     collections::VecDeque,
@@ -96,7 +97,8 @@ pub(super) async fn load(
     } else {
         let version = fp.rsplit_once(':').map_or(fp, |(v, _)| v);
         if let Ok(bytes) = tokio::fs::read(probe_file(path, version)).await
-            && serde_json::from_slice::<Value>(&bytes).is_ok_and(|v| v["streams"].is_array())
+            && serde_json::from_slice::<Value>(&bytes)
+                .is_ok_and(|v| v["streams"].is_array() && v["format"]["format_name"].is_string())
         {
             Bytes::from(bytes)
         } else {
@@ -166,15 +168,15 @@ pub(super) async fn inspect(path: &str) -> Result<Value> {
 }
 
 pub(super) async fn probe_bytes(path: &str) -> Result<Bytes> {
-    if media::probe::m2v(path) {
+    if Container::path(path).elementary() || media::hls::manifest(path) {
         return media::probe::inspect(path)
             .await
             .filter(|out| out.status.success())
             .map(|out| Bytes::from(out.stdout))
-            .ok_or_else(|| invalid("无法读取 MPEG 视频"));
+            .ok_or_else(|| invalid("无法读取视频轨道"));
     }
     let _guard = telemetry::Counter::enter(&telemetry::CHILDREN);
-    let out=tokio::time::timeout(Duration::from_secs(12),probe(path).args(["-show_entries","format=start_time,duration,bit_rate:stream=codec_type,codec_name,pix_fmt,codec_tag_string,avg_frame_rate,width,height,channels,sample_rate,bit_rate:stream_side_data=side_data_type,dv_profile:stream_tags=language,title:stream_disposition=comment,hearing_impaired:chapter=start_time:chapter_tags=title","-of","json","-i",path]).output()).await;
+    let out=tokio::time::timeout(Duration::from_secs(12),probe(path).args(["-show_entries","format=format_name,start_time,duration,bit_rate:stream=codec_type,codec_name,pix_fmt,codec_tag_string,avg_frame_rate,width,height,channels,sample_rate,bit_rate:stream_side_data=side_data_type,dv_profile:stream_tags=language,title:stream_disposition=attached_pic,comment,hearing_impaired:chapter=start_time:chapter_tags=title","-of","json","-i",path]).output()).await;
     if let Ok(Ok(v)) = out
         && v.status.success()
     {
@@ -182,6 +184,38 @@ pub(super) async fn probe_bytes(path: &str) -> Result<Bytes> {
     }
     Err(invalid("无法打开视频或探测超时"))
 }
+pub(super) async fn duration(
+    container: Container,
+    path: &str,
+    info: &Value,
+    streams: &[Value],
+    video: &Value,
+    embedded: Option<usize>,
+) -> Result<f64> {
+    let format = &info["format"];
+    let mut duration = number(&format["duration"]);
+    if duration <= 0. && container.elementary() {
+        duration = media_probe_core::elementary_duration(video).unwrap_or_default();
+    }
+    if !duration.is_finite() || duration <= 0. {
+        return Err(invalid("无有效时长"));
+    }
+    if matches!(container, Container::Matroska | Container::WebM)
+        && let Some(audio) = embedded
+        && let Some(end) = matroska::playable_end(
+            path,
+            streams,
+            audio,
+            duration,
+            number(&format["start_time"]),
+        )
+        .await
+    {
+        return Ok(end);
+    }
+    Ok(duration)
+}
+
 // A segment begins on an actual keyframe. No assumed byte/time mapping.
 pub(super) async fn boundaries(
     fp: &str,
@@ -202,7 +236,7 @@ pub(super) async fn boundaries(
     let mut child = probe(path)
         .args([
             "-select_streams",
-            "v:0",
+            "V:0",
             "-show_entries",
             "packet=pts_time,flags",
             "-of",

@@ -168,6 +168,9 @@ pub(super) fn cpu_pause(used: f64, wall: f64, percent: u64) -> Duration {
 }
 
 async fn inspect(t: &Task, elapsed: &AtomicU64) -> std::io::Result<(&'static str, Value)> {
+    if media::hls::manifest(&t.path) {
+        return Err(std::io::Error::other("不支持清单深度检查"));
+    }
     let limited = if t.mib > 0 || media::discs::image(&t.path) {
         Some(
             Input::start(

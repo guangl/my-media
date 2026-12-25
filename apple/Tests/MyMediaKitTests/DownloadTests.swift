@@ -1,5 +1,7 @@
 import AVFoundation
 import Foundation
+import MediaPlayerCore
+import MediaTransferCore
 import MyMediaAPI
 import SwiftData
 import SwiftProtobuf
@@ -22,10 +24,10 @@ import Testing
   let rows = [primary, alternate, second]
   #expect(DownloadSelection.versions(rows, preferred: alternate) == Set(["two", "three"]))
   let ass = "Dialogue: 0,0:00:01.20,0:00:04.25,Default,,0,0,0,,{\\i1}第一行\\N第二行"
-  let parsed = try OfflinePlayback.decode(Data(ass.utf8), name: "字幕.ass")
+  let parsed = try SubtitleWindow.sidecar(Data(ass.utf8), name: "字幕.ass")
   #expect(parsed.text(at: 2) == "第一行\n第二行")
   #expect(parsed.text(at: 6).isEmpty)
-  #expect(throws: URLError.self) { try OfflinePlayback.decode(Data([255]), name: "bad.vtt") }
+  #expect(throws: URLError.self) { try SubtitleWindow.sidecar(Data([255]), name: "bad.vtt") }
 }
 
 @Test @MainActor func localDownloadIsolationAndPause() async throws {
@@ -236,9 +238,9 @@ import Testing
       HTTPURLResponse(url: url, statusCode: code, httpVersion: nil, headerFields: nil))
     var calls = 0
     do {
-      try await DownloadStore.renewingSession {
+      try await MediaTransfer.renewingSession {
         calls += 1
-        _ = try DownloadStore.checkedResponse(reply, status: 206)
+        _ = try MediaTransfer.checkedResponse(reply, status: 206)
       }
       Issue.record("An invalid range reply was accepted")
     } catch {
@@ -247,13 +249,13 @@ import Testing
     }
   }
   var attempts = 0
-  try await DownloadStore.renewingSession {
+  try await MediaTransfer.renewingSession {
     attempts += 1
     let reply = try #require(
       HTTPURLResponse(
         url: url, statusCode: attempts == 1 ? 404 : 206, httpVersion: nil,
         headerFields: nil))
-    _ = try DownloadStore.checkedResponse(reply, status: 206)
+    _ = try MediaTransfer.checkedResponse(reply, status: 206)
   }
   #expect(attempts == 2)
 }

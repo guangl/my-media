@@ -135,7 +135,7 @@ pub(super) async fn segment(s: Arc<Session>, index: usize, head: bool, init: boo
         "-map_chapters",
         "-1",
         "-map",
-        "0:v:0",
+        "0:V:0",
         "-map",
         &mapping,
         "-c:v",

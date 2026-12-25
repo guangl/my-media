@@ -22,6 +22,7 @@ use axum::body::{Body, Bytes, to_bytes};
 use axum::extract::Path;
 use axum::http::{HeaderMap, Request, StatusCode, header};
 use flate2::read::GzDecoder;
+use media_format_core::Container;
 use serde_json::{Value, json};
 use std::io::{Read, Write};
 use std::os::unix::fs::symlink;
@@ -103,6 +104,8 @@ async fn rejects_invalid_and_truncated_mp4_initialization_boxes() {
 
 fn sample_session() -> Session {
     Session {
+        container: Container::Mp4,
+        playlist: None,
         assets: Default::default(),
         download: false,
         menu: Default::default(),
@@ -813,7 +816,7 @@ fn av1_delivery_distinguishes_device_support_from_download_preparation() {
         ..Default::default()
     };
     let choose = |r: &PlaybackRequest, hardware| {
-        plan::select(r, "film.mkv", &streams, &[], false, hardware).unwrap()
+        plan::select(r, Container::Matroska, &streams, &[], hardware).unwrap()
     };
     assert_eq!(choose(&request, true).mode, "remux");
     assert_eq!(choose(&request, false).mode, "video");
@@ -838,7 +841,7 @@ fn incompatible_secondary_audio_requires_a_copy_only_for_apple_downloads() {
         mode: "auto".into(),
         ..Default::default()
     };
-    let choose = |r: &PlaybackRequest| plan::select(r, "film.mp4", &streams, &[], false, false);
+    let choose = |r: &PlaybackRequest| plan::select(r, Container::Mp4, &streams, &[], false);
     assert!(!choose(&request).unwrap().prepare);
     request.download = true;
     assert!(choose(&request).unwrap().prepare);
@@ -880,4 +883,38 @@ fn resource_monitor_observes_companion_files_until_session_closes() {
     for path in paths {
         assert!(!resources::in_use(path.as_ref()));
     }
+}
+
+#[test]
+fn plans_by_actual_video_and_audio_ignoring_cover_art() {
+    let mut r = PlaybackRequest {
+        player: "apple".into(),
+        mode: "auto".into(),
+        ..Default::default()
+    };
+    for (container, audio, mode) in [
+        (Container::Mp4, "aac", "direct"),
+        (Container::QuickTime, "mp3", "direct"),
+        (Container::Transport, "ac3", "remux"),
+        (Container::Matroska, "eac3", "remux"),
+        (Container::WebM, "opus", "audio"),
+        (Container::Mp4, "dts", "audio"),
+        (Container::Disc, "truehd", "audio"),
+        (Container::Unknown, "aac", "remux"),
+    ] {
+        let streams = [
+            json!({"codec_type":"video","codec_name":"mjpeg","disposition":{"attached_pic":1}}),
+            json!({"codec_type":"video","codec_name":"hevc","pix_fmt":"yuv420p10le"}),
+            json!({"codec_type":"audio","codec_name":audio}),
+        ];
+        let result = plan::select(&r, container, &streams, &[], false).unwrap();
+        assert_eq!(result.mode, mode);
+        assert_eq!(plan::codec(result.video), "hevc");
+        assert_eq!(result.delay_moov, matches!(audio, "ac3" | "eac3"));
+    }
+    let streams = [json!({"codec_type":"video","codec_name":"h264"})];
+    let live = plan::select(&r, Container::Hls, &streams, &[], false).unwrap();
+    assert!(live.silent && !live.prepare);
+    r.download = true;
+    assert!(plan::select(&r, Container::Hls, &streams, &[], false).is_err());
 }

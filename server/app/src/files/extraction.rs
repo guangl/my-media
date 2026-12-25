@@ -3,6 +3,7 @@ use crate::{
     db::{Result, invalid},
     library, media, resources, telemetry,
 };
+use media_format_core::Subtitle;
 use serde::{Deserialize, Serialize};
 use std::{
     os::unix::fs::MetadataExt,
@@ -60,14 +61,10 @@ pub(super) fn plan(items: &[Item], source: &str, index: usize) -> Result<File> {
         .count();
     let (prefix, format, extension) = match (kind.as_str(), track["codec"].as_str()) {
         (Some("audio"), Some(_)) => ("a", "matroska", "mka"),
-        (Some("subtitle"), Some("subrip" | "mov_text" | "text" | "microdvd" | "sami")) => {
-            ("s", "srt", "srt")
-        }
-        (Some("subtitle"), Some("ass" | "ssa")) => ("s", "ass", "ass"),
-        (Some("subtitle"), Some("webvtt")) => ("s", "webvtt", "vtt"),
-        (Some("subtitle"), Some("hdmv_pgs_subtitle")) => ("s", "sup", "sup"),
-        (Some("subtitle"), Some("dvd_subtitle" | "dvb_subtitle" | "hdmv_text_subtitle")) => {
-            ("s", "matroska", "mks")
+        (Some("subtitle"), Some(codec)) => {
+            let (format, ext) =
+                Subtitle::attachment(codec).ok_or_else(|| invalid("无法提取该轨道，请保留原版"))?;
+            ("s", format, ext)
         }
         _ => return Err(invalid("无法提取该轨道，请保留原版")),
     };

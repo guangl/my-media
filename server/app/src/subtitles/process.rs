@@ -1,12 +1,15 @@
-use super::{
-    Task, Work, providers, setting,
-    srt::{self, Cue},
+use super::{Task, providers, setting};
+use crate::{
+    db,
+    media::{self, sidecars},
+    resources,
 };
-use crate::{db, media, media::sidecars, resources};
 use diesel::{sql_query, sql_types::Text};
 use diesel_async::RunQueryDsl;
+use media_format_core::Subtitle;
 use serde_json::Value;
 use std::{io::Write, path::Path, process::Stdio};
+use subtitle_core::{self as srt, Cue, Work};
 use tokio::{io::AsyncReadExt, process::Command};
 
 fn tool(name: &str) -> Command {
@@ -31,23 +34,8 @@ fn ffmpeg(path: &Path) -> Command {
         "-protocol_whitelist",
         "file",
     ]);
-    match path
-        .extension()
-        .and_then(|v| v.to_str())
-        .unwrap_or("")
-        .to_ascii_lowercase()
-        .as_str()
-    {
-        "srt" => {
-            cmd.args(["-f", "srt"]);
-        }
-        "vtt" => {
-            cmd.args(["-f", "webvtt"]);
-        }
-        "ass" | "ssa" => {
-            cmd.args(["-f", "ass"]);
-        }
-        _ => {}
+    if let Some(demuxer) = Subtitle::path(path).and_then(Subtitle::demuxer) {
+        cmd.args(["-f", demuxer]);
     }
     cmd.arg("-i").arg(path);
     cmd
@@ -170,10 +158,11 @@ async fn produce(pool: &db::Db, t: &Task) -> Work<(String, String)> {
                 .enumerate()
                 .take(32)
             {
-                if matches!(
-                    stream["codec_name"].as_str(),
-                    Some("subrip" | "ass" | "ssa" | "mov_text" | "webvtt" | "text")
-                ) && let Ok(cues) = existing(path, index).await
+                if stream["codec_name"]
+                    .as_str()
+                    .and_then(Subtitle::codec)
+                    .is_some_and(Subtitle::text)
+                    && let Ok(cues) = existing(path, index).await
                 {
                     tracks = Some(cues);
                     break;
@@ -207,6 +196,9 @@ async fn produce(pool: &db::Db, t: &Task) -> Work<(String, String)> {
 }
 
 pub(super) async fn run(pool: &db::Db, t: &Task) -> Work<(String, bool)> {
+    if media::hls::manifest(&t.path) {
+        return Err("本地 HLS 暂不支持字幕分析");
+    }
     if !t.valid() {
         return Err("文件已变化、状态不符或超过 6 小时");
     }

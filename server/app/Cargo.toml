@@ -5,48 +5,54 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
-flate2 = "1"
-base64 = "0.22"
-sha2 = "0.11"
-tempfile = "3"
-walkdir="3"
-tokio-util={version="0.7",features=["io"]}
-tokio-stream={version="0.1",features=["sync"]}
-mymedia-core = { path = "../crates/core" }
-axum = "0.8"
-tokio = {version="1",features=["full"]}
-tower-http = {version="0.7",features=["fs"]}
-connectrpc = {version="0.10",default-features=false,features=["axum","json"]}
-buffa = {version="0.9.2",features=["json"]}
-serde = {version="1",features=["derive"]}
-serde_json = "1"
-diesel = {version="2",default-features=false,features=["postgres_backend"]}
-diesel-async = {version="0.10",features=["postgres","bb8"]}
-tracing = "0.1"
-tracing-subscriber = "0.3"
+axum = "0.8.9"
+base64 = "0.23.1"
+blake3 = "1.8.9"
+buffa = { version = "0.9.2", features = ["json"] }
 chrono = "0.4.46"
+connectrpc = { version = "0.10.0", default-features = false, features = ["axum", "json"] }
 cron = "0.17.0"
-libc = "0.2.191"
-reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "cookies"] }
-redis = { version = "1.8", default-features = false, features = ["tokio-comp"] }
-notify = "9.0.0"
-regex = "1.13.2"
+diesel = { version = "2.4.1", default-features = false, features = ["postgres_backend"] }
+diesel-async = { version = "0.10.1", features = ["postgres", "bb8"] }
+encoding_rs = "0.8.44"
+ferrous-opencc = { version = "0.4.0", default-features = false, features = ["t2s-conversion"] }
+flate2 = "1.1.11"
+futures-util = "0.3.34"
 globset = "0.4.22"
-zip = { version = "9", default-features = false, features = ["deflate"] }
-roxmltree = "0.21"
-encoding_rs = "0.8"
-blake3 = "1"
-imagesize = {version="0.15",default-features=false,features=["jpeg","png","webp"]}
-tantivy = { version = "0.25", default-features = false, features = ["mmap", "lz4-compression"] }
-pinyin = {version="0.11",default-features=false,features=["plain"]}
-ferrous-opencc = { version = "0.4", default-features = false, features = ["t2s-conversion"] }
-wana_kana = { version = "5", default-features = false }
-rustix = { version = "1.1.6", features = ["fs"] }
-scraper = { version = "0.29", default-features = false }
-futures-util = "0.3"
-unicode-normalization = "0.1"
-whatlang = "0.18"
-isolang = { version = "2.4", default-features = false }
+imagesize = { version = "0.15.0", default-features = false, features = ["jpeg", "png", "webp"] }
+isolang = { version = "2.4.0", default-features = false }
+libc = "0.2.192"
+media-fingerprint-core = { path = "../crates/media-fingerprint-core" }
+media-format-core = { path = "../crates/media-format-core" }
+media-organizer-core = { path = "../crates/media-organizer-core" }
+media-probe-core = { path = "../crates/media-probe-core" }
+metadata-core = { path = "../crates/metadata-core" }
+mymedia-core = { path = "../crates/core" }
+notify = "9.0.1"
+pinyin = { version = "0.11.0", default-features = false, features = ["plain"] }
+redis = { version = "1.8.5", default-features = false, features = ["tokio-comp"] }
+regex.workspace = true
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "json", "cookies", "form", "query"] }
+roxmltree = "0.21.3"
+rustix = { version = "1.1.7", features = ["fs"] }
+scraper = { version = "0.29.0", default-features = false }
+serde = { workspace = true, features = ["derive"] }
+serde_json.workspace = true
+sha2 = "0.11.3"
+subtitle-core = { path = "../crates/subtitle-core" }
+tantivy = { version = "0.27.0", default-features = false, features = ["mmap", "lz4-compression"] }
+tempfile = "3.27.0"
+tokio = { workspace = true, features = ["full"] }
+tokio-stream = { version = "0.1.19", features = ["sync"] }
+tokio-util = { version = "0.7.20", features = ["io"] }
+tower-http = { version = "0.7.1", features = ["fs"] }
+tracing = "0.1.45"
+tracing-subscriber = "0.3.24"
+unicode-normalization = "0.1.26"
+walkdir = "3.1.1"
+wana_kana = { version = "5.0.1", default-features = false }
+whatlang = "0.18.0"
+zip = { version = "9.10.1", default-features = false, features = ["deflate"] }
 
 [build-dependencies]
-connectrpc-build = "0.10"
+connectrpc-build = "0.10.0"

@@ -1,5 +1,18 @@
 use serde_json::{Value, json};
 
+pub fn script_tag(title: &str) -> Option<&'static str> {
+    if ["简日", "簡日", "简英", "簡英"]
+        .iter()
+        .any(|s| title.contains(s))
+    {
+        Some("zh-Hans")
+    } else if title.contains("繁日") || title.contains("繁英") {
+        Some("zh-Hant")
+    } else {
+        None
+    }
+}
+
 fn language(tracks: &[Value], audio: bool) -> Value {
     let kind = if audio { "audio" } else { "subtitle" };
     let mut unknown = false;
@@ -18,7 +31,7 @@ fn language(tracks: &[Value], audio: bool) -> Value {
                     .any(|s| title.contains(s))
         } else {
             chinese
-                || super::captions::script_tag(&title).is_some()
+                || script_tag(&title).is_some()
                 || ["中文", "简体", "簡體", "繁体", "繁體", "chinese"]
                     .iter()
                     .any(|s| title.contains(s))
@@ -32,7 +45,7 @@ fn language(tracks: &[Value], audio: bool) -> Value {
     if unknown { Value::Null } else { json!("no") }
 }
 
-pub(crate) fn file_details(info: &mut Value, format: &Value, bytes: u64) {
+pub fn file_details(info: &mut Value, format: &Value, bytes: u64) {
     info["fileBytes"] = json!(bytes);
     if let Some(name) = format["format_name"].as_str().filter(|s| !s.is_empty()) {
         info["container"] = json!(name);
@@ -50,7 +63,7 @@ fn bitrate(stream: &Value) -> Option<u64> {
         .filter(|rate| *rate > 0)
 }
 
-pub(crate) fn describe(tracks: &[Value], duration: f64) -> Value {
+pub fn describe(tracks: &[Value], duration: f64) -> Value {
     if tracks.is_empty() {
         return json!({});
     }
@@ -149,21 +162,4 @@ pub(crate) fn describe(tracks: &[Value], duration: f64) -> Value {
         }
     }
     info
-}
-
-#[test]
-fn track_tags() {
-    let mut streams = vec![
-        json!({"codec_type":"video","disposition":{"attached_pic":1}}),
-        json!({"codec_type":"video","width":3840,"height":1600,"color_transfer":"smpte2084","codec_name":"hevc"}),
-        json!({"codec_type":"audio","codec_name":"aac","tags":{"language":"zho"}}),
-        json!({"codec_type":"subtitle","tags":{"language":"zh-Hant"}}),
-    ];
-    let info = describe(&streams, 70.);
-    assert!(info["mandarin"].is_null());
-    assert_eq!(info["resolution"], "4k");
-    assert_eq!(info["hdr"], "yes");
-    assert_eq!(info["chinese"], "yes");
-    streams.push(json!({"codec_type":"audio","codec_name":"flac","tags":{"title":"国语"}}));
-    assert_eq!(describe(&streams, 70.)["mandarin"], "yes");
 }

@@ -1,5 +1,6 @@
 #if os(macOS)
   import AVKit
+  import MediaPlayerCore
   import Foundation
   import SwiftUI
   import Testing

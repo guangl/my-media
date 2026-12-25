@@ -53,7 +53,8 @@ final class OfflineCopy {
   func file(in directory: URL) throws -> URL {
     var formats = ["mov", "mp4", "m4v"]
     formats += [
-      "mkv", "avi", "webm", "ts", "m2ts", "mpg", "mpeg", "flv", "wmv", "iso", "m2v", "vob",
+      "mkv", "avi", "webm", "ts", "m2ts", "mpg", "mpeg", "flv", "wmv", "iso", "m2v", "vob", "h264",
+      "264", "hevc", "h265", "265",
     ]
     guard formats.contains(suffix) else { throw URLError(.unsupportedURL) }
     return directory.appending(path: key.uuidString + "." + suffix)

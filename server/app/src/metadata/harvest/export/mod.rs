@@ -1,7 +1,7 @@
-use super::{CAST_FIELDS, CLIENT, DETAIL, query, string};
+use super::{CLIENT, DETAIL, query, string};
 use crate::db::{self, Db, Result, invalid, offline};
 use futures_util::{StreamExt, stream};
-use serde::{Deserialize, Serialize};
+use metadata_core::{CAST_FIELDS, OutputFile, OutputOptions, media, nfo};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use std::io::{Cursor, Write};
@@ -9,61 +9,6 @@ use tokio::sync::Semaphore;
 use zip::{ZipWriter, write::SimpleFileOptions};
 
 mod assets;
-mod media;
-mod nfo;
-
-#[derive(Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "lowercase")]
-enum Role {
-    Actor,
-    Voice,
-    Director,
-    Writer,
-    Crew,
-}
-impl Role {
-    fn code(self) -> &'static str {
-        match self {
-            Self::Actor => "actor",
-            Self::Voice => "voice",
-            Self::Director => "director",
-            Self::Writer => "writer",
-            Self::Crew => "crew",
-        }
-    }
-}
-#[derive(Default, Serialize, Deserialize)]
-#[serde(default)]
-pub(super) struct OutputOptions {
-    metadata: bool,
-    raw: bool,
-    nfo: bool,
-    poster: bool,
-    backdrop: bool,
-    stills: bool,
-    portraits: Vec<Role>,
-    synopsis: bool,
-    ratings: bool,
-    credits: bool,
-    episodes: bool,
-    prefix: String,
-    directory: String,
-}
-impl OutputOptions {
-    pub(super) fn validate(&self) -> Result<()> {
-        if self.directory.len() > 256 || self.prefix.len() > 256 || self.portraits.len() > 5 {
-            return Err(invalid("请检查命名模板长度和头像类别"));
-        }
-        Ok(())
-    }
-}
-#[derive(Serialize)]
-struct OutputFile {
-    path: String,
-    kind: &'static str,
-    person: Option<String>,
-    url: String,
-}
 
 fn name(template: &str, record: &Value, id: &str) -> String {
     let title = ["title", "title_original", "title_ja", "title_en"]
@@ -133,7 +78,7 @@ pub(crate) async fn archive(pool: &Db, v: &Value) -> Result<Vec<u8>> {
 async fn build(pool: &Db, v: &Value) -> Result<Vec<u8>> {
     let options: OutputOptions =
         serde_json::from_value(v["options"].clone()).map_err(|_| invalid("请选择导出内容"))?;
-    options.validate()?;
+    options.validate().map_err(invalid)?;
     let ids = v["ids"]
         .as_array()
         .filter(|a| !a.is_empty() && a.len() <= 100)

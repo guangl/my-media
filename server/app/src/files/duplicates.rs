@@ -1,4 +1,4 @@
-use super::{comparison, quality};
+use super::comparison;
 use crate::{db::Database, telemetry};
 use crate::{
     db::TextRow,
@@ -10,6 +10,7 @@ use diesel::{
     sql_types::{BigInt, Text},
 };
 use diesel_async::RunQueryDsl;
+use media_organizer_core::assess;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
@@ -40,7 +41,7 @@ pub(crate) async fn report(c: &mut db::Conn, id: &str, page: Page) -> Result<Val
     let mut report: Value = serde_json::from_str(&row.data).map_err(offline)?;
     if let Some(groups) = report["groups"].as_array_mut() {
         for group in groups {
-            quality::assess(group);
+            assess(group);
             if let Some(files) = group["files"].as_array_mut() {
                 compare_tracks(files);
             }

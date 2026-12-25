@@ -1,4 +1,5 @@
 //! Shared file identity and extension rules for ingestion and playback.
+use media_format_core as formats;
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
@@ -6,10 +7,10 @@ pub(crate) mod bandwidth;
 pub(crate) mod captions;
 pub(crate) mod discs;
 pub(crate) mod files;
+pub(crate) mod hls;
 pub(crate) mod probe;
 pub(crate) mod range;
 pub(crate) mod sidecars;
-pub(crate) mod tracks;
 
 #[cfg(test)]
 mod tests;
@@ -28,31 +29,7 @@ pub(crate) fn version(m: &std::fs::Metadata) -> String {
 }
 
 pub(crate) fn video_extension(ext: &str) -> bool {
-    matches!(
-        ext,
-        "mkv"
-            | "mp4"
-            | "m4v"
-            | "mov"
-            | "avi"
-            | "webm"
-            | "ts"
-            | "m2ts"
-            | "mpg"
-            | "mpeg"
-            | "flv"
-            | "wmv"
-            | "m2v"
-            | "vob"
-            | "iso"
-    )
-}
-
-fn audio_extension(ext: &str) -> bool {
-    matches!(
-        ext,
-        "flac" | "wav" | "ape" | "aiff" | "aif" | "m4a" | "dsf" | "dff" | "alac"
-    )
+    formats::Container::extension(ext) != formats::Container::Unknown
 }
 
 fn file_version(path: &Path, m: &std::fs::Metadata) -> String {
@@ -60,7 +37,7 @@ fn file_version(path: &Path, m: &std::fs::Metadata) -> String {
     if path
         .extension()
         .and_then(|s| s.to_str())
-        .is_some_and(|e| audio_extension(&e.to_ascii_lowercase()))
+        .is_some_and(|e| formats::audio::music(&e.to_ascii_lowercase()))
     {
         for ext in ["cue", "CUE"] {
             if let Ok(meta) = path.with_extension(ext).symlink_metadata()
@@ -82,6 +59,9 @@ pub(crate) fn same(path: &str, fp: &str) -> bool {
 }
 
 fn matches_version(path: &Path, expected: &str) -> bool {
+    let expected = expected
+        .split_once(":hls:")
+        .map_or(expected, |(base, _)| base);
     path.symlink_metadata()
         .is_ok_and(|m| m.is_file() && file_version(path, &m) == expected)
         && path.canonicalize().is_ok_and(|v| v == path)

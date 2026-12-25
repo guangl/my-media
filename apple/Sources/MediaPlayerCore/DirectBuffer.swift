@@ -4,10 +4,11 @@ import UniformTypeIdentifiers
 
 // AVPlayer may stop issuing HTTP requests long before preferredForwardBufferDuration.
 // Serve the original bytes, including seek requests, through the same bounded window.
-@MainActor final class DirectBuffer: NSObject, @preconcurrency AVAssetResourceLoaderDelegate {
+@MainActor public final class DirectBuffer: NSObject, @preconcurrency AVAssetResourceLoaderDelegate
+{
   private let origin: URL
   private let duration: Double
-  private(set) var capacity: Int
+  public private(set) var capacity: Int
   private let mode: String
   private let block = 1 << 20
   private var length = 0
@@ -26,9 +27,9 @@ import UniformTypeIdentifiers
   private var target = 0
   private var stopped = false
   private var retryAfter = ContinuousClock.now
-  private(set) var prefetch: Task<Void, Never>?
+  public private(set) var prefetch: Task<Void, Never>?
 
-  init(
+  public init(
     origin: URL, duration: Double, capacity: Int, mode: String,
     history: SeekCache<Int> = SeekCache()
   ) {
@@ -40,7 +41,7 @@ import UniformTypeIdentifiers
     history.configure(mode: mode, forwardCapacity: self.capacity)
   }
 
-  func promote(capacity: Int) {
+  public func promote(capacity: Int) {
     self.capacity = max(self.capacity, capacity)
     history.configure(mode: mode, forwardCapacity: self.capacity)
   }
@@ -56,7 +57,7 @@ import UniformTypeIdentifiers
     }.value
   }
 
-  func item() -> AVPlayerItem {
+  public func item() -> AVPlayerItem {
     let asset = AVURLAsset(url: URL(string: "mymedia-buffer://local/\(UUID().uuidString).mp4")!)
     asset.resourceLoader.setDelegate(self, queue: .main)
     timeline = Task { [weak self] in
@@ -69,7 +70,7 @@ import UniformTypeIdentifiers
     return AVPlayerItem(asset: asset)
   }
 
-  func resourceLoader(
+  public func resourceLoader(
     _ resourceLoader: AVAssetResourceLoader,
     shouldWaitForLoadingOfRequestedResource request: AVAssetResourceLoadingRequest
   ) -> Bool {
@@ -109,7 +110,7 @@ import UniformTypeIdentifiers
     return true
   }
 
-  func resourceLoader(
+  public func resourceLoader(
     _ resourceLoader: AVAssetResourceLoader, didCancel request: AVAssetResourceLoadingRequest
   ) {
     readers.removeValue(forKey: ObjectIdentifier(request))?.cancel()
@@ -172,7 +173,7 @@ import UniformTypeIdentifiers
     return end
   }
 
-  var ahead: Int { cursor > 0 ? contiguousEnd(from: cursor) - cursor : 0 }
+  public var ahead: Int { cursor > 0 ? contiguousEnd(from: cursor) - cursor : 0 }
 
   // Resolve both audio and video sample positions. Never infer playable seconds
   // from average bitrate, especially across variable-bitrate scenes.
@@ -192,7 +193,7 @@ import UniformTypeIdentifiers
     return lower..<upper
   }
 
-  func update(time: Double, seconds: Double, native: Double, playing: Bool) -> Double {
+  public func update(time: Double, seconds: Double, native: Double, playing: Bool) -> Double {
     guard playing, !stopped, time.isFinite, time >= 0, cursor > 0, duration > 0, length > 0 else {
       suspend()
       return native
@@ -254,12 +255,12 @@ import UniformTypeIdentifiers
     }
   }
 
-  func suspend() {
+  public func suspend() {
     target = 0
     checked = nil
   }
 
-  func stop() {
+  public func stop() {
     stopped = true
     suspend()
     timeline?.cancel()

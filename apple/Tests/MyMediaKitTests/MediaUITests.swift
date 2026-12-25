@@ -1,4 +1,5 @@
 import Foundation
+import MediaArtworkCore
 import MyMediaAPI
 import SwiftUI
 import Testing
@@ -44,9 +45,9 @@ import Testing
       bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
       colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)
     let data = try #require(source?.representation(using: .png, properties: [:]))
-    let result = try ArtworkRequest.decode(data, pixels: 128)
+    let result = try ArtworkDecoder.decode(data, pixels: 128)
     #expect(result.width == 128 && result.height == 64)
-    #expect(throws: URLError.self) { try ArtworkRequest.decode(Data(), pixels: 128) }
+    #expect(throws: URLError.self) { try ArtworkDecoder.decode(Data(), pixels: 128) }
     let url = URL(filePath: "/art")
     #expect(ArtworkRequest(url: url, pixels: 128).key != ArtworkRequest(url: url, pixels: 256).key)
   }

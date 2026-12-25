@@ -1,11 +1,9 @@
-use super::{
-    Work, setting,
-    srt::{self, Cue},
-};
+use super::setting;
 use reqwest::{Client, Response, StatusCode, Url, redirect::Policy};
 use serde::Deserialize;
 use serde_json::json;
 use std::{path::Path, time::Duration};
+use subtitle_core::{self as srt, Cue, Work};
 use tokio::{fs, io::AsyncReadExt};
 
 const MAX: usize = 4 * 1024 * 1024;
