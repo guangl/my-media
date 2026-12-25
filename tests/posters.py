@@ -12,6 +12,7 @@ from urllib.request import Request, urlopen
 from uuid import uuid4
 
 import psycopg
+from coverage_suites import run_mac_probe
 from harness import repo, server, url, wait_for
 
 
@@ -39,7 +40,7 @@ def generate(path, color, size):
 
 
 def swift_probe(marker):
-    subprocess.run(
+    run_mac_probe(
         [
             "swift",
             "test",

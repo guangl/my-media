@@ -9,6 +9,7 @@ import xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from time import monotonic
+from urllib.parse import urlsplit
 
 if os.name == "posix":
     import fcntl
@@ -22,6 +23,9 @@ GROUPS = {
     "storage": ("outbox", "m1", "maintenance", "harvest", "search", "search_quality"),
     "cache": ("redis_benchmark", "operations", "browser", "subtitles"),
 }
+
+# Start longer fixtures first. Each owns a database and a disposable media root.
+MAC_ACCEPTANCE = ("m7", "subtitles", "scan_load", "mount_recovery", "segments", "offline", "posters")
 
 BROWSER_ONLY = {"catalog_paging", "catalog_works", "browser", "overview_browser"}
 
@@ -76,6 +80,33 @@ def run_swift_tests(batch, command, **kwargs):
         return result
 
 
+def run_mac_probe(command, **kwargs):
+    if os.getenv("MYMEDIA_MAC_PREBUILT") != "1":
+        return subprocess.run(command, **kwargs)
+    # The coverage report has already been exported. Reuse that build, and
+    # serialize only SwiftPM since it writes to the same profile directory.
+    flags = ["--enable-code-coverage"]
+    if "--skip-build" not in command:
+        flags.append("--skip-build")
+    with (COVERAGE / "swift.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        return subprocess.run([*command, *flags], **kwargs)
+
+
+def run_mac_suite(name):
+    base = urlsplit(os.environ["MYMEDIA_TEST_DATABASE_URL"])
+    if not base.path.startswith("/mymedia_test") or name not in MAC_ACCEPTANCE:
+        raise ValueError("Expected an isolated test database and macOS acceptance suite")
+    url = base._replace(path=base.path + "_" + name).geturl()
+    env = dict(os.environ, MYMEDIA_TEST_DATABASE_URL=url, MYMEDIA_MAC_PREBUILT="1")
+    start = monotonic()
+    print(f"Starting {name}", flush=True)
+    result = subprocess.run([sys.executable, str(Path(__file__).with_name(name + ".py"))], env=env)
+    elapsed = round(monotonic() - start)
+    print(f"Finished {name} in {elapsed}s (exit {result.returncode})", flush=True)
+    return name, elapsed, result.returncode
+
+
 def run_migrations():
     # Use the workflow's PostgreSQL service, never a container group's database.
     start = monotonic()
@@ -105,12 +136,17 @@ def run_group(group):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--workers", type=int, choices=range(1, len(GROUPS) + 1), default=len(GROUPS))
-    parser.add_argument("--with-migrations", action="store_true",
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--mac-acceptance", action="store_true")
+    mode.add_argument("--with-migrations", action="store_true",
                         help="Also test MYMEDIA_TEST_DATABASE_URL on a separate worker")
     args = parser.parse_args()
     with ThreadPoolExecutor(max_workers=args.workers + int(args.with_migrations)) as pool:
         migrations = pool.submit(run_migrations) if args.with_migrations else None
-        results = list(pool.map(run_group, GROUPS))
+        if args.mac_acceptance:
+            results = list(pool.map(run_mac_suite, MAC_ACCEPTANCE))
+        else:
+            results = list(pool.map(run_group, GROUPS))
         if migrations is not None:
             results.append(migrations.result())
     if summary := os.getenv("GITHUB_STEP_SUMMARY"):

@@ -14,6 +14,7 @@ from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 import psycopg
+from coverage_suites import run_mac_probe
 from harness import choose, collect_coverage, server, url, wait_for
 
 
@@ -172,7 +173,7 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
 
         def check_mac(policy):
             if os.getenv("MYMEDIA_TEST_MAC") == "1":
-                subprocess.run(
+                run_mac_probe(
                     ["swift", "test", "--disable-automatic-resolution", "--filter",
                      "chapterPolicyFromServerControlsMacPlayback"],
                     cwd=Path(__file__).resolve().parents[1] / "apple",

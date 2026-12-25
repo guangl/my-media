@@ -17,6 +17,7 @@ from urllib.request import urlopen
 from uuid import uuid4
 
 import psycopg
+from coverage_suites import run_mac_probe
 from harness import repo, server, url, wait_for
 
 
@@ -439,9 +440,9 @@ def saved_connection(api):
         "--filter",
         "savedConnection",
     ]
-    subprocess.run(cmd, env=env, cwd=repo / "apple", check=True)
+    run_mac_probe(cmd, env=env, cwd=repo / "apple", check=True)
     del env["MYMEDIA_TEST_URL"]
-    subprocess.run(cmd + ["--skip-build"], env=env, cwd=repo / "apple", check=True)
+    run_mac_probe(cmd + ["--skip-build"], env=env, cwd=repo / "apple", check=True)
 
 
 with psycopg.connect(url, autocommit=True) as db, tempfile.TemporaryDirectory() as tmp:

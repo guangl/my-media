@@ -16,6 +16,7 @@ from urllib.request import Request, urlopen
 
 import av
 import psycopg
+from coverage_suites import run_mac_probe
 from harness import server, url, wait_for, wait_for_idle_library
 
 
@@ -313,7 +314,7 @@ def exercise(root, db, api, season, qb):
     print("fingerprints, deep review", candidates, issues, flush=True)
     if os.getenv("MYMEDIA_M7_SWIFT"):
         before = db.execute("SELECT count(*) FROM mymedia.resume").fetchone()
-        subprocess.run(
+        run_mac_probe(
             [
                 "swift",
                 "test",

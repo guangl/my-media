@@ -331,6 +331,8 @@ xcrun xcodebuild -project Phone/MyMedia.xcodeproj -scheme MyMediaPhone -destinat
 (cd contracts && PATH="$PWD/../apple/.build/debug:$PATH" ../web/node_modules/.bin/buf generate --template buf.swift.gen.yaml)
 ```
 
+[分页回归](tests/catalog_paging.py)默认只检查分页行为和耗时。需要 PostgreSQL 执行计划时，对该测试设置 `MYMEDIA_EXPLAIN_PAGING=1`。
+
 集成测试需安装 psycopg 3。Apple 覆盖率还使用两个独立空库 `PEOPLE_TEST_URL` 和 `ORDER_TEST_URL`，分别联测人物与角色、观看顺序。将 MYMEDIA_TEST_DATABASE_URL 设为含主机、端口、用户和数据库名的完整 PostgreSQL URL，必须使用名为 mymedia_test 开头的全新隔离库。先执行 `python3 tests/outbox.py`，再执行 `python3 tests/m1.py` 验证空库并发初始化和旧开发库拒绝逻辑。测试会写入数据库，每次准备新库，禁止指向正式数据。在另一个全新的测试库上执行 `python3 tests/m2.py`，会用 FFmpeg 生成视频并在回环地址模拟来源。另建空库执行 `python3 tests/m3.py` 验证播放与续播，测试需要支持 libx264、libx265 和动态 HDR 帧探测的 FFmpeg。另建空库执行 `python3 tests/local_media.py` 验证四类本地媒体索引、分页和移动。服务运行无需 Python。
 
 设置 MYMEDIA_TEST_URL 和 MYMEDIA_TEST_TASK 为运行中的测试服务地址和真实任务 ID 后执行 swift test，可核对状态、单条任务与服务端流。GET /healthz 返回进程存活状态，GET /metrics 提供 Prometheus 文本指标。
@@ -388,7 +390,7 @@ main 推送和拉取请求运行 Verify，纯文档或网站更新仅运行轻�
 
 版本文件包括 `web/package.json` 和 `apple/Phone/App.xcconfig`。每轮核对任务状态并检查三端覆盖率，当前任务失败、意外跳过或缺少报告均会阻止通过。仅 main 推送通过检查后保存本轮提交的三端计数，供后续验证使用。
 
-全量检查中，服务端集成测试与 Web、Rust、iPhone 和 macOS 并行启动。[依赖准备脚本](tests/ci-deps.sh) 让 PostgreSQL 启动、系统包安装和浏览器检查与 Rust 缓存恢复并行，全部成功后再运行集成测试。浏览器覆盖率使用独立的插桩构建 `coverage/web`。镜像构建和手动触发的生产负载测试下载同一轮 Web 生产包（保留一天）。手动验收分为浏览器和媒体两组，各自在独立的 Linux Runner 上构建未插桩的调试版服务并使用独立的 PostgreSQL，与覆盖率测试并行。发布时，macOS 安装包也在独立的 Runner 上并行构建。两组验收和安装包构建都通过才能发布。BuildKit 跨轮复用镜像层，Rust 发布依赖按 Cargo 清单、锁文件和基础镜像缓存，每次提交重新编译项目代码。其他 Rust 作业各自缓存依赖。普通 Docker 构建仍从源码编译 Web。推送标签不会重复执行，正式发布需手动运行。`coverage` 作业要求 Rust、Web 和 Apple 的行覆盖率**各自至少达到 90%**。任一端低于门槛时，检查会列出未达标的端和各自还需覆盖的行数。项目加权总计仅供参考。各端直接比较整数，显示时才四舍五入。缺少任一端的结果或手写源文件没有覆盖数据时，检查失败。
+全量检查中，服务端集成测试与 Web、Rust、iPhone 和 macOS 并行启动。[依赖准备脚本](tests/ci-deps.sh) 让 PostgreSQL 启动、系统包安装和浏览器检查与 Rust 缓存恢复并行，全部成功后再运行集成测试。浏览器覆盖率使用独立的插桩构建 `coverage/web`，与 Rust 编译并行，全部通过后再启动隔离测试。手动验收时，macOS 的七个场景使用独立数据库，最多三个场景并发。Swift 探针复用本轮覆盖率测试包，按顺序访问 SwiftPM 共享目录。镜像构建和手动触发的生产负载测试下载同一轮 Web 生产包（保留一天）。手动验收分为浏览器和媒体两组，各自在独立的 Linux Runner 上构建未插桩的调试版服务并使用独立的 PostgreSQL，与覆盖率测试并行。发布时，macOS 安装包也在独立的 Runner 上并行构建。两组验收和安装包构建都通过才能发布。BuildKit 跨轮复用镜像层，Rust 发布依赖按 Cargo 清单、锁文件和基础镜像缓存，每次提交重新编译项目代码。其他 Rust 作业各自缓存依赖。普通 Docker 构建仍从源码编译 Web。推送标签不会重复执行，正式发布需手动运行。`coverage` 作业要求 Rust、Web 和 Apple 的行覆盖率**各自至少达到 90%**。任一端低于门槛时，检查会列出未达标的端和各自还需覆盖的行数。项目加权总计仅供参考。各端直接比较整数，显示时才四舍五入。缺少任一端的结果或手写源文件没有覆盖数据时，检查失败。
 
 - Rust 使用 cargo-llvm-cov 合并工作区单元测试和 Python 启动的服务进程，统计各 crate 的 `src`，排除 `tests.rs` 和 `#[cfg(test)]` 测试代码。
 - Web 使用同一套 Istanbul 插桩合并 Vitest、Playwright 在 Chrome 中执行的 TS 和 TSX 语句起始行及分支。正式页面和场景测试共用 [组件主题及查询配置](web/src/AppProviders.tsx)。参见 [Vitest 配置](web/vitest.coverage.mjs)、[浏览器测试入口](web/tests/scenarios.jsx) 和 [异常场景](tests/web_scenarios.py)。测试构建单独写入 `coverage/web`，发布构建和 Vitest 仍独立检查。

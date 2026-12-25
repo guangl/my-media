@@ -9,6 +9,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 import psycopg
+from coverage_suites import run_mac_probe
 from harness import repo, server, url, wait_for
 
 
@@ -37,7 +38,7 @@ def run():
         domain = "MyMediaOfflineTest." + str(uuid.uuid4())
 
         def launch(phase):
-            subprocess.run(
+            run_mac_probe(
                 ["xcrun", "swift", "test", "--disable-automatic-resolution",
                  "-Xlinker", "-framework", "-Xlinker", "AVKit", "-j", "3",
                  *([] if phase == "online" else ["--skip-build"]),

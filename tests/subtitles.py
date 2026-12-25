@@ -18,6 +18,7 @@ from urllib.request import Request, urlopen
 
 import psycopg
 
+from coverage_suites import run_mac_probe
 from harness import collect_coverage, server, url, wait_for
 
 chinese = "1\n00:00:01,000 --> 00:00:02,000\n你好\n"
@@ -268,7 +269,7 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp, T
             assert output.count("翻译样例") == 2 and "00:00:01,250 --> 00:00:02,500" in output
         assert "转写翻译" in jobs["Speech"]["detail"]
         if os.getenv("MYMEDIA_TEST_MAC") == "1":
-            subprocess.run(
+            run_mac_probe(
                 ["swift", "test", "--disable-automatic-resolution", "--filter",
                  "playOriginalCaptionsAfterTranslationFailure"],
                 cwd=Path(__file__).resolve().parents[1] / "apple",

@@ -5,10 +5,17 @@ cd "$(dirname "$0")/.."
 mkdir -p coverage
 export MYMEDIA_WEB_COVERAGE="$PWD/coverage"
 export MYMEDIA_WEB_DIR="$PWD/coverage/web"
-(cd web && bun run build:coverage)
-: > coverage/units.jsonl
-(cd web && bun run vitest run --config vitest.coverage.mjs)
-python3 tests/web_scenarios.py
+# Browser fixtures only consume the instrumented UI, so prepare them while
+# Cargo builds. Join before any integration suite opens a page.
+(
+  cd web
+  bun run build:coverage
+  : > ../coverage/units.jsonl
+  bun run vitest run --config vitest.coverage.mjs
+  cd ..
+  python3 tests/web_scenarios.py
+) &
+web_pid=$!
 cd server
 cargo llvm-cov show-env --sh > ../coverage/cargo-env.sh
 source ../coverage/cargo-env.sh
@@ -28,6 +35,7 @@ else
   fi
 fi
 cd ..
+wait "$web_pid"
 server/target/debug/mymedia --check-images
 python3 tests/startup.py
 if [[ "${MYMEDIA_COVERAGE_WORKERS:-1}" == 1 ]]; then

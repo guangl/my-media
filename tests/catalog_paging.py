@@ -26,9 +26,7 @@ def concurrent_snapshots(api, db):
         start = time.perf_counter()
         result = {}
         # Include the post-snapshot delta even if the final snapshot has no more pages.
-        # The browser asks for a metadata refresh of two synthetic paths.
-        # Their absence can trigger a reconciliation of all 100k files while
-        # a snapshot is in flight. Budget for both the walk and a full replay.
+        # Allow a full replay even if unrelated changes arrive during the walk.
         for _ in range(2 * (100000 // 50) + 100):
             for item in page.get("items", []):
                 result[item["id"]] = item["title"]
@@ -205,16 +203,21 @@ with (
                 [f"episode-{i}" for i in range(901, 1001)], reverse=order == "path_desc"
             )
             assert not last.get("next")
-        sql = (repo / "server/app/src/catalog/page.sql").read_text()
-        db.execute("PREPARE cards(text,text,text,text,text,text,text[],text,text,text,boolean,boolean,boolean) AS " + sql)
-        for cursor, title in [("", ""), (after, ""), ("", "天空9")]:
-            plan = db.execute(
-                "EXPLAIN (ANALYZE,BUFFERS) EXECUTE cards(%s,%s,%s,'',%s,'',NULL,'','','{}',false,false,false)",
-                (library, cursor, title, title),
-                prepare=False,
-            )
-            print("\n".join(row[0] for row in plan))
+        if os.getenv("MYMEDIA_EXPLAIN_PAGING") == "1":
+            sql = (repo / "server/app/src/catalog/page.sql").read_text()
+            db.execute("PREPARE cards(text,text,text,text,text,text,text[],text,text,text,boolean,boolean,boolean) AS " + sql)
+            for cursor, title in [("", ""), (after, ""), ("", "天空9")]:
+                plan = db.execute(
+                    "EXPLAIN (ANALYZE,BUFFERS) EXECUTE cards(%s,%s,%s,'',%s,'',NULL,'','','{}',false,false,false)",
+                    (library, cursor, title, title),
+                    prepare=False,
+                )
+                print("\n".join(row[0] for row in plan))
         if os.getenv("MYMEDIA_TEST_BROWSER"):
+            # The UI must enqueue exactly two refreshes. There are no real
+            # files to scrape here, so do not let missing paths trigger a
+            # 100k-row reconciliation during the concurrent snapshot test.
+            db.execute("UPDATE mymedia.work_limit SET slots=0 WHERE kind='metadata'")
             check_table(api, db, 100000)
 
         db.execute("""UPDATE mymedia.catalog SET

@@ -7,10 +7,58 @@ from threading import Barrier
 from time import sleep
 from unittest.mock import Mock, patch
 
-from coverage_suites import GROUPS, database, main, require_swift_cases, run_migrations, run_swift_tests, suites
+from coverage_suites import (
+    GROUPS, MAC_ACCEPTANCE, database, main, require_swift_cases, run_mac_probe,
+    run_mac_suite, run_migrations, run_swift_tests, suites,
+)
 
 
 class CoverageSuites(unittest.TestCase):
+    @patch.dict("os.environ", {"GITHUB_STEP_SUMMARY": ""})
+    @patch("sys.argv", ["coverage_suites.py", "--mac-acceptance", "--workers", "3"])
+    def test_mac_workers_overlap_and_keep_all_failures(self):
+        ready = Barrier(3, timeout=5)
+
+        def run(name):
+            if name in MAC_ACCEPTANCE[:3]:
+                ready.wait()
+            return name, 1, int(name in {"m7", "offline"})
+
+        with patch("coverage_suites.run_mac_suite", side_effect=run) as launch:
+            with self.assertRaisesRegex(SystemExit, "m7, offline"):
+                main()
+            self.assertCountEqual([c.args[0] for c in launch.call_args_list], MAC_ACCEPTANCE)
+
+    @patch.dict("os.environ", {"MYMEDIA_TEST_DATABASE_URL": "postgresql://localhost/mymedia_test"})
+    def test_mac_acceptance_isolates_all_databases(self):
+        suites = "scan_load posters offline m7 segments subtitles mount_recovery".split()
+        self.assertCountEqual(MAC_ACCEPTANCE, suites)
+        with patch("coverage_suites.subprocess.run", return_value=Mock(returncode=0)) as run:
+            for name in suites:
+                run_mac_suite(name)
+                call = run.call_args
+                self.assertEqual(Path(call.args[0][1]).stem, name)
+                env = call.kwargs["env"]
+                self.assertEqual(env["MYMEDIA_TEST_DATABASE_URL"], "postgresql://localhost/mymedia_test_" + name)
+                self.assertEqual(env["MYMEDIA_MAC_PREBUILT"], "1")
+            with patch.dict("os.environ", {"MYMEDIA_TEST_DATABASE_URL": "postgresql://localhost/live"}):
+                with self.assertRaises(ValueError):
+                    run_mac_suite("m7")
+
+    def test_mac_probes_use_existing_instrumented_products_only_in_ci(self):
+        command = ["swift", "test", "--filter", "savedConnection"]
+        with TemporaryDirectory() as folder, patch("coverage_suites.COVERAGE", Path(folder)), \
+                patch("coverage_suites.subprocess.run") as run:
+            with patch.dict("os.environ", {"MYMEDIA_MAC_PREBUILT": "0"}):
+                run_mac_probe(command, check=True)
+                run.assert_called_once_with(command, check=True)
+            with patch.dict("os.environ", {"MYMEDIA_MAC_PREBUILT": "1"}):
+                for args in (command, command + ["--skip-build"]):
+                    run_mac_probe(args, check=True)
+                    for flag in ("--skip-build", "--enable-code-coverage"):
+                        self.assertEqual(run.call_args.args[0].count(flag), 1)
+                    self.assertTrue(run.call_args.kwargs["check"])
+
     def test_partition_preserves_every_suite_and_orders_database_migrations(self):
         expected = """
             redis_benchmark discs optical operations file_actions segments subtitles versions

@@ -103,13 +103,29 @@ assert "bash tests/server-coverage.sh" in integration["run"]
 coverage_script = (workflow.parents[2] / "tests/server-coverage.sh").read_text()
 for command in ("bun run vitest run --config vitest.coverage.mjs", "python3 tests/web_scenarios.py"):
     assert coverage_script.index(command) < coverage_script.index("python3 tests/check_coverage.py server-web")
+assert coverage_script.index("web_pid=$!") < coverage_script.index("cargo test --locked --workspace")
+assert coverage_script.index("cargo test --locked --workspace") < coverage_script.index('wait "$web_pid"') < coverage_script.index("python3 tests/startup.py")
+# An intermediate failure in the background subshell must still fail the job.
+web_start = coverage_script[coverage_script.index("(\n  cd web"):coverage_script.index("cd server\n")]
+web_join = coverage_script[coverage_script.index('wait "$web_pid"'):coverage_script.index("server/target/debug/mymedia --check-images")]
+with TemporaryDirectory() as tmp:
+    for folder in ("web", "coverage"):
+        (Path(tmp) / folder).mkdir()
+    for failure in ("build:coverage", "vitest", "browser", "none"):
+        script = """set -euo pipefail
+bun() { [[ "$2" != "$FAILURE" ]]; }
+python3() { [[ "$FAILURE" != browser ]]; }
+""" + web_start + web_join
+        result = subprocess.run(["bash", "-c", script], cwd=tmp, env=dict(os.environ, FAILURE=failure))
+        assert (result.returncode == 0) == (failure == "none"), failure
+
 build, = [step["with"] for step in jobs["image"]["steps"]
           if step.get("uses", "").startswith("docker/build-push-action@")]
 assert build["build-contexts"] == "web-assets=./web/dist"
 assert build["load"] and not build.get("push")
 assert "COPY --from=web-assets / ./web/dist" in (workflow.parents[2] / "deploy/Dockerfile").read_text()
 
-# Manual release checks may rebuild the Swift tests without instrumentation.
+# Manual acceptance probes reuse the instrumented test bundle after coverage export.
 # Save only the coverage products and always execute the measurement on cache hits.
 apple_steps = jobs["apple"]["steps"]
 restore_tests, = [step for step in apple_steps if step.get("id") == "swift"]
@@ -122,6 +138,9 @@ assert all(part in restore_tests["with"]["key"] for part in (
     "runner.arch", "steps.xcode.outputs.build", "apple/Package.*", "apple/Sources/**", "apple/Tests/**",
 ))
 assert "if" not in measure and "bash tests/apple-coverage.sh" in measure["run"]
+assert measure["run"].index("bash tests/apple-coverage.sh") < measure["run"].index(
+    "python3 tests/coverage_suites.py --mac-acceptance --workers 3")
+assert "for suite in scan_load posters offline m7 segments subtitles mount_recovery; do" in measure["run"]
 assert "if" not in jobs["image"]
 
 # A setup failure must survive the shell boundary even if the last install succeeds.
