@@ -16,7 +16,7 @@ from urllib.parse import parse_qs, urlparse
 from urllib.request import Request, urlopen
 
 import psycopg
-from harness import collect_coverage, server, url, wait_for
+from harness import collect_coverage, server, url, wait_for, wait_for_idle_library
 
 calls = []
 
@@ -640,13 +640,19 @@ with (
         assert details["captionReview"] == "hard"
         # Exercise legacy post-harvest organization via a manual scan. A watcher
         # scan can otherwise route the same file through new-file intake first.
-        db.execute("""UPDATE mymedia.library SET naming='{title}', rules='{"watch":false}',
-                      dirty_at=NULL WHERE id=%s""", (private_id,))
+        db.execute("""UPDATE mymedia.library SET naming='{title}', rules='{"watch":false}'
+                      WHERE id=%s""", (private_id,))
+        # ManageTask coalesces scans. Drain any work from subtitle import and
+        # fanart removal before creating a file the earlier scan cannot see.
+        wait_for_idle_library(db, private_id)
         loose = private / "[example.test]@ABC-123_[4K].mp4"
         organized = private / "ABC-123_[4K]/ABC-123_[4K].mp4"
         calls.clear()
         loose.write_bytes((subdir / "confidential.mp4").read_bytes())
-        wait_for(api, "completed", api("ManageTask", dict(action="scan", id=private_id))["id"])
+        scan = api("ManageTask", dict(action="scan", id=private_id))["id"]
+        wait_for(api, "completed", scan)
+        trigger = db.execute("SELECT trigger_kind FROM mymedia.scan WHERE id=%s", (scan,)).fetchone()
+        assert trigger == ("manual",), trigger
         candidate = db.execute("""UPDATE mymedia.catalog SET added_at=now()-interval '3 minutes'
             WHERE library_id=%s AND path=%s AND NOT removed RETURNING id, note""",
             (private_id, str(loose))).fetchone()
