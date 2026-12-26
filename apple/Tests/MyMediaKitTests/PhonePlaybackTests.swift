@@ -271,10 +271,33 @@ import Testing
   #expect(first && !second && third)
 }
 
+@Test @MainActor func playbackActivityRequiresSeparateOptIn() throws {
+  let name = UUID().uuidString
+  let defaults = try #require(UserDefaults(suiteName: name))
+  defer { defaults.removePersistentDomain(forName: name) }
+  #expect(PhoneActions.activityEnabled(downloading: true, defaults: defaults))
+  for live in [true, false] {
+    defaults.set(live, forKey: "liveActivities")
+    #expect(!PhoneActions.activityEnabled(downloading: false, defaults: defaults))
+    #expect(PhoneActions.activityEnabled(downloading: true, defaults: defaults) == live)
+  }
+  defaults.set(true, forKey: "playbackLiveActivity")
+  #expect(PhoneActions.activityEnabled(downloading: false, defaults: defaults))
+  #expect(!PhoneActions.activityEnabled(downloading: true, defaults: defaults))
+}
+
 @Test @MainActor func systemPlaybackTracksVideoTimeRateAndTitlePrivacy() {
   let title = "示例 · S2 E12"
+  let artwork = MPMediaItemArtwork(boundsSize: CGSize(width: 80, height: 120)) { @Sendable _ in
+    #if os(iOS)
+      UIImage()
+    #else
+      NSImage()
+    #endif
+  }
   let playing = MediaKeys.metadata(
-    title: title, hidden: false, duration: 1420, position: 497, rate: 1.5)
+    title: title, hidden: false, duration: 1420, position: 497, rate: 1.5, artwork: artwork)
+  #expect(playing[MPMediaItemPropertyArtwork] as? MPMediaItemArtwork === artwork)
   #expect(playing[MPMediaItemPropertyTitle] as? String == title)
   #expect(playing[MPMediaItemPropertyPlaybackDuration] as? Double == 1420)
   #expect(playing[MPNowPlayingInfoPropertyElapsedPlaybackTime] as? Double == 497)
@@ -282,7 +305,8 @@ import Testing
   #expect(
     playing[MPNowPlayingInfoPropertyMediaType] as? UInt == MPNowPlayingInfoMediaType.video.rawValue)
   let paused = MediaKeys.metadata(
-    title: title, hidden: true, duration: 1420, position: 520, rate: 0)
+    title: title, hidden: true, duration: 1420, position: 520, rate: 0, artwork: artwork)
+  #expect(paused[MPMediaItemPropertyArtwork] == nil)
   #expect(paused[MPMediaItemPropertyTitle] as? String == "正在观看")
   #expect(paused[MPNowPlayingInfoPropertyPlaybackRate] as? Double == 0)
   #expect(paused[MPNowPlayingInfoPropertyElapsedPlaybackTime] as? Double == 520)

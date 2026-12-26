@@ -44,34 +44,67 @@ final class MediaKeys {
   }
 
   private weak var model: PlayerModel?
-  func update(_ title: String) {
+  private var artwork: MPMediaItemArtwork?
+  #if os(iOS)
+    private var source: LivePoster?
+    private var loading: Task<Void, Never>?
+
+    private func loadArtwork(_ poster: LivePoster?) {
+      guard source != poster else { return }
+      loading?.cancel()
+      artwork = nil
+      source = poster
+      guard let poster else { return }
+      loading = Task { [weak self] in
+        guard let cover = await poster.cover(), !Task.isCancelled, let self,
+          Self.owner === self, !UserDefaults.standard.bool(forKey: "hideLiveTitles")
+        else { return }
+        let image = UIImage(cgImage: cover)
+        artwork = MPMediaItemArtwork(boundsSize: image.size) { @Sendable _ in image }
+      }
+    }
+  #endif
+
+  func update(_ clip: Clip) {
     guard Self.owner === self, let model, let info = model.info else { return }
     #if os(iOS)
       let hidden = UserDefaults.standard.bool(forKey: "hideLiveTitles")
+      loadArtwork(
+        hidden
+          ? nil
+          : LivePoster(
+            clip: clip, server: model.client.address, local: model.offline?.copy.poster))
     #else
       let hidden = false
     #endif
     let center = MPNowPlayingInfoCenter.default()
     center.nowPlayingInfo = Self.metadata(
-      title: title, hidden: hidden, duration: info.duration, position: model.current,
-      rate: Double(model.effectiveRate))
+      title: clip.display, hidden: hidden, duration: info.duration, position: model.current,
+      rate: Double(model.effectiveRate), artwork: artwork)
     #if os(macOS)
       center.playbackState = model.paused ? .paused : .playing
     #endif
   }
 
   static func metadata(
-    title: String, hidden: Bool, duration: Double, position: Double, rate: Double
+    title: String, hidden: Bool, duration: Double, position: Double, rate: Double,
+    artwork: MPMediaItemArtwork? = nil
   ) -> [String: Any] {
-    [
+    var info: [String: Any] = [
       MPMediaItemPropertyTitle: hidden ? "正在观看" : title,
       MPMediaItemPropertyPlaybackDuration: duration,
       MPNowPlayingInfoPropertyMediaType: MPNowPlayingInfoMediaType.video.rawValue,
       MPNowPlayingInfoPropertyElapsedPlaybackTime: position,
       MPNowPlayingInfoPropertyPlaybackRate: rate,
     ]
+    if !hidden { info[MPMediaItemPropertyArtwork] = artwork }
+    return info
   }
+
   func stop() {
+    #if os(iOS)
+      loadArtwork(nil)
+    #endif
     for (command, token) in targets { command.removeTarget(token) }
     targets.removeAll()
     if Self.owner === self {
@@ -276,7 +309,7 @@ extension PlayerScreen {
       }
       if Date().timeIntervalSince(last) > 1 || lastRate != model.effectiveRate {
         lastRate = model.effectiveRate
-        if model.ready && !model.finished && model.reviewAt == nil { keys.update(clip.display) }
+        if model.ready && !model.finished && model.reviewAt == nil { keys.update(clip) }
         #if os(iOS)
           PhoneActions.shared.playback(model, clip: clip)
         #endif

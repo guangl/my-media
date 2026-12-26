@@ -51,6 +51,7 @@ import SwiftUI
   #if os(iOS)
     @State private var activities = ActivityPresenter()
     @Environment(\.scenePhase) private var phase
+    @AppStorage("playbackLiveActivity") private var playbackLive = false
     @AppStorage("liveActivities") private var live = true
     @AppStorage("hideLiveTitles") private var hideTitles = false
     @UIApplicationDelegateAdaptor(PlaybackAppDelegate.self) private var appDelegate
@@ -93,6 +94,7 @@ import SwiftUI
     #else
       .onAppear { activities.start() }
       .onChange(of: phase) { if phase == .active { activities.activate() } }
+      .onChange(of: playbackLive) { activities.activate() }
       .onChange(of: live) { activities.activate() }
       .onChange(of: hideTitles) { activities.activate() }
       .onContinueUserActivity(CSSearchableItemActionType) { activity in
