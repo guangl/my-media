@@ -127,7 +127,7 @@ async fn run(workers: &Handle) -> std::io::Result<()> {
     let app = http::router(system).await?;
     let address = env::var("MYMEDIA_BIND").unwrap_or_else(|_| "127.0.0.1:8787".into());
     let listener = tokio::net::TcpListener::bind(address).await?;
-    tracing::info!(address=%listener.local_addr()?,"MyMedia ready");
+    tracing::info!(address=%listener.local_addr()?,"片屿已就绪");
     let listener = listener.tap_io(|socket| {
         if let Err(error) = socket.set_nodelay(true) {
             tracing::debug!(%error, "TCP_NODELAY unavailable");

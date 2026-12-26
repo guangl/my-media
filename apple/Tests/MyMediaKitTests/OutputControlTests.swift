@@ -7,6 +7,18 @@
 
   @testable import MyMediaKit
 
+  @Test @MainActor func desktopEpisodeCardsReserveTwoLinesEvenForShortFirstEpisode() throws {
+    for width: CGFloat in [140, 200] {
+      let short = DesktopEpisodeCaption(title: "序章").frame(width: width)
+      let long = DesktopEpisodeCaption(title: String(repeating: "风越过长满雏菊的山坡", count: 5))
+        .frame(width: width)
+      let first = try #require(ImageRenderer(content: short).nsImage)
+      let next = try #require(ImageRenderer(content: long).nsImage)
+      #expect(first.size.height >= 28)
+      #expect(abs(first.size.height - next.size.height) <= 1)
+    }
+  }
+
   @Test func playbackMeasurementsOnlyAccompanyTheirOwnCheckpoint() {
     var request = WatchRequest()
     request.session = "current"

@@ -1,5 +1,6 @@
 import Foundation
 import MyMediaTransport
+import MyMediaUI
 import SwiftUI
 
 enum LibraryViewingStatus: String {
@@ -98,11 +99,10 @@ struct EpisodeSummary: View {
   var body: some View {
     HStack(spacing: 14) {
       if let summary, summary.missing > 0 {
-        Label("全剧缺 \(summary.missing) 集", systemImage: "exclamationmark.circle")
-          .foregroundStyle(.orange)
+        MediaInlineState("全剧缺 \(summary.missing) 集", icon: "exclamationmark.circle", warning: true)
       }
       if let date = summary?.upcoming, !date.isEmpty {
-        Label("下一集播出 · " + date, systemImage: "calendar")
+        MediaInlineState("下一集播出 · " + date, icon: "calendar")
       }
     }.font(.subheadline).foregroundStyle(.secondary)
       .task(id: [clip.libraryID, clip.workKey, clip.series]) {

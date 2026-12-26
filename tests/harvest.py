@@ -332,7 +332,7 @@ with (
         download_url = api.base + "/manage/harvest/download/" + ticket
         with urlopen(download_url, timeout=5) as response:
             assert response.headers["Cache-Control"] == "no-store"
-            assert response.headers.get_filename() == "MyMedia.zip"
+            assert response.headers.get_filename() == "片屿.zip"
             body = response.read()
             assert int(response.headers["Content-Length"]) == len(body)
             with zipfile.ZipFile(io.BytesIO(body)) as archive:
@@ -572,7 +572,7 @@ with (
                     page.get_by_label("文件名前缀", exact=True).fill("batch")
                     with page.expect_download() as batch_download:
                         click("导出所选作品")
-                    assert batch_download.value.suggested_filename == "MyMedia.zip"
+                    assert batch_download.value.suggested_filename == "片屿.zip"
                     click("查看结果")
                     click("返回列表")
                     click("查看结果")
@@ -582,7 +582,7 @@ with (
                         page.screenshot(path=str(Path(dest) / "harvest.png"))
                     with page.expect_download() as download:
                         click("下载此作品")
-                    assert download.value.suggested_filename == "MyMedia.zip"
+                    assert download.value.suggested_filename == "片屿.zip"
                     page.set_viewport_size({"width": 390, "height": 844})
                     page.get_by_label("片名或来源编号").fill("Orbit")
                     click("搜索候选")

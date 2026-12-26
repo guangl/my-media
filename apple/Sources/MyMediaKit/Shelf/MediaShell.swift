@@ -6,7 +6,19 @@ import SwiftUI
   import AppKit
 #endif
 
+extension ScenePhase {
+  var monitorsViewing: Bool {
+    #if os(macOS)
+      // A visible window can be inactive while the user controls another device.
+      self != .background
+    #else
+      self == .active
+    #endif
+  }
+}
+
 public struct MediaShell: View {
+  @Environment(\.scenePhase) private var phase
   @State private var locations = CatalogLocations()
   let client: PlaybackClient
   private var store: ShelfStore { ShelfStore.shared(client) }
@@ -147,7 +159,7 @@ public struct MediaShell: View {
     #endif
     .tint(theme.settings.accent ?? Cinema.tint(appearance.scheme ?? scheme))
     .environment(\.themeStore, theme)
-    .environment(\.cinemaStyle, theme.settings)
+    .mediaAppearance(theme.settings)
     .font(theme.settings.bodyFont)
     .transaction {
       if reduceMotion || !theme.settings.motion {
@@ -160,7 +172,7 @@ public struct MediaShell: View {
         HStack {
           Text("服务器未接受 \(count) 条播放进度，已保留在本机。请检查时间和媒体来源。")
           Button("查看") { reviewingProgress = true }
-        }.font(.caption).padding(8).background(.regularMaterial)
+        }.font(.caption).mediaNotice()
       }
     }
     .sheet(isPresented: $reviewingProgress) { RejectedProgress(client: client) }
@@ -168,6 +180,22 @@ public struct MediaShell: View {
       while !Task.isCancelled {
         await ViewingClock.shared.refresh(client)
         do { try await Task.sleep(for: .seconds(60)) } catch { return }
+      }
+    }
+    .task(id: phase) {
+      guard phase.monitorsViewing else { return }
+      while !Task.isCancelled {
+        do {
+          let changed = try await store.checkViewingChanges { cursor in
+            try await client.records("history", after: cursor)
+          }
+          if changed {
+            try? await DownloadStore.shared?.refreshPositions(client.address, fetch: client.clips)
+          }
+          try await Task.sleep(for: .seconds(3))
+        } catch {
+          do { try await Task.sleep(for: .seconds(15)) } catch { return }
+        }
       }
     }
     .task(id: theme.enabled) {
@@ -218,7 +246,7 @@ extension MediaShell {
                 smartList: true
               ).id(rules).mediaPage().navigationTitle(name)
             } else {
-              ContentUnavailableView("智能列表已移除", systemImage: "line.3.horizontal.decrease")
+              MediaEmptyState("智能列表已移除", systemImage: "line.3.horizontal.decrease")
             }
           }
         }
@@ -241,7 +269,7 @@ extension MediaShell {
       if let downloads = DownloadStore.shared {
         DownloadsView(client: client, store: downloads, embedded: true)
       } else {
-        ContentUnavailableView("无法打开下载目录", systemImage: "externaldrive.badge.xmark")
+        MediaEmptyState("无法打开下载目录", systemImage: "externaldrive.badge.xmark")
       }
     case .settings: ConnectionView().navigationTitle("连接与扫描")
     default: EmptyView()
@@ -280,7 +308,7 @@ extension MediaShell {
           title, icon: icon, selected: selected,
           tint: theme.settings.accent ?? Cinema.tint(appearance.scheme ?? scheme))
       }
-      .buttonStyle(.plain).help(title).listRowSeparator(.hidden)
+      .buttonStyle(MediaCardButtonStyle()).help(title).listRowSeparator(.hidden)
       .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
@@ -316,7 +344,7 @@ extension MediaShell {
               Text("播放列表").foregroundStyle(sidebarInk.opacity(0.65))
               Spacer()
               Button("管理播放列表", systemImage: "ellipsis.circle") { editing = true }
-                .buttonStyle(.plain).labelStyle(.iconOnly).help("管理播放列表")
+                .buttonStyle(MediaButtonStyle(.icon)).help("管理播放列表")
             }
           }
         }
@@ -346,7 +374,7 @@ extension MediaShell {
           Spacer()
           Button("设置", systemImage: "gearshape") { styling = true }
             .labelStyle(.iconOnly).keyboardShortcut(",").help("设置")
-        }.padding().buttonStyle(.plain).background(.bar)
+        }.padding().buttonStyle(MediaCardButtonStyle()).background(.bar)
       }
     }
   #endif

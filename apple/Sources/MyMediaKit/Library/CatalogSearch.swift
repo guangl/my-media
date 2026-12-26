@@ -42,24 +42,6 @@ struct SearchSuggestions: View {
   }
 }
 
-private struct LibraryChoice: View {
-  @Environment(\.colorScheme) private var scheme
-  @Environment(\.cinemaStyle) private var style
-  let title: String
-  let selected: Bool
-
-  var body: some View {
-    Text(title).font(.subheadline.weight(selected ? .semibold : .regular))
-      .lineLimit(1).fixedSize().padding(.horizontal, 14).padding(.vertical, 9)
-      .foregroundStyle(selected ? style.accentInk(scheme) : Color.primary)
-      .background(
-        selected ? (style.accent ?? Cinema.tint(scheme)) : Color.primary.opacity(0.08),
-        in: Capsule()
-      )
-      .frame(minHeight: 44).contentShape(Rectangle())
-  }
-}
-
 struct CatalogSearch: View {
   let client: PlaybackClient
   let selected: Mymedia_V1_Library
@@ -85,8 +67,9 @@ struct CatalogSearch: View {
             Button {
               library = lib.id
             } label: {
-              LibraryChoice(title: lib.name, selected: selected)
-            }.buttonStyle(.plain).id(lib.id).accessibilityAddTraits(selected ? .isSelected : [])
+              MediaChoice(title: lib.name, selected: selected)
+            }.buttonStyle(MediaCardButtonStyle()).id(lib.id).accessibilityAddTraits(
+              selected ? .isSelected : [])
           }
         }
       }.scrollIndicators(.hidden).onChange(of: library, initial: true) {
@@ -197,7 +180,7 @@ struct LibraryTiles: View {
           #endif
         } label: {
           tile(library)
-        }.buttonStyle(.plain)
+        }.buttonStyle(MediaCardButtonStyle())
       }
     }
   }
@@ -292,8 +275,8 @@ struct LibraryTiles: View {
     private func category(_ name: String, selected: Bool, action: @escaping () -> Void) -> some View
     {
       Button(action: action) {
-        LibraryChoice(title: name, selected: selected)
-      }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
+        MediaChoice(title: name, selected: selected)
+      }.buttonStyle(MediaCardButtonStyle()).accessibilityAddTraits(selected ? .isSelected : [])
     }
   }
 

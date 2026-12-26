@@ -96,7 +96,7 @@ public struct MediaBadge: View {
   public var body: some View {
     HStack(spacing: 4) {
       if let symbol { Image(systemName: symbol).accessibilityHidden(true) }
-      Text(title).lineLimit(1)
+      Text(title).lineLimit(1).minimumScaleFactor(0.8)
     }.font(.caption.weight(.semibold)).monospacedDigit().foregroundStyle(.white)
       .padding(.horizontal, 7).padding(.vertical, 4)
       .background(color, in: .rect(cornerRadius: 7))
@@ -162,3 +162,72 @@ public struct MediaHeading: View {
       .accessibilityAddTraits(.isHeader)
   }
 }
+
+#if os(iOS)
+  package struct MediaSearchLayout<Content: View>: View {
+    let prompt: String
+    @Binding var query: String
+    @FocusState private var focused: Bool
+    let autofocus: Bool
+    let recent: [String]
+    let clear: () -> Void
+    let submit: (String) -> Void
+    let content: Content
+
+    package init(
+      _ prompt: String, query: Binding<String>, autofocus: Bool = false,
+      recent: [String] = [], clear: @escaping () -> Void = {},
+      submit: @escaping (String) -> Void = { _ in }, @ViewBuilder content: () -> Content
+    ) {
+      self.prompt = prompt
+      _query = query
+      self.autofocus = autofocus
+      self.recent = recent
+      self.clear = clear
+      self.submit = submit
+      self.content = content()
+    }
+
+    package var body: some View {
+      VStack(spacing: 0) {
+        HStack(spacing: 8) {
+          HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(
+              true)
+            TextField(prompt, text: $query).focused($focused).textFieldStyle(.plain)
+              .submitLabel(.search).onSubmit { finish(query) }
+            if !query.isEmpty {
+              Button("清除", systemImage: "xmark.circle.fill") {
+                query = ""
+                focused = true
+              }.labelStyle(.iconOnly).buttonStyle(MediaButtonStyle(.inline))
+            }
+          }.padding(.horizontal, 12).frame(minHeight: 44).mediaFieldSurface(
+            focused: focused, radius: 14)
+          if focused {
+            Button("取消") {
+              query = ""
+              focused = false
+            }.buttonStyle(MediaButtonStyle(.inline)).fixedSize()
+          }
+        }.padding(.horizontal, MediaPalette.inset).padding(.vertical, 8)
+        if focused && query.isEmpty && !recent.isEmpty {
+          List {
+            ForEach(recent, id: \.self) { term in
+              Button(term, systemImage: "clock") { finish(term) }
+            }
+            Button("清空搜索历史", action: clear)
+          }.listStyle(.plain)
+        } else {
+          content.frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+      }.onAppear { if autofocus { focused = true } }
+    }
+
+    private func finish(_ term: String) {
+      query = term
+      submit(term)
+      focused = false
+    }
+  }
+#endif

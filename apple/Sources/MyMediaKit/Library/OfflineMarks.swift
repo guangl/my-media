@@ -1,4 +1,5 @@
 import Foundation
+import MyMediaUI
 import Observation
 import SwiftUI
 
@@ -130,12 +131,12 @@ struct OfflineMarkButton: View {
       latest = !watched
       marks.markCopies([clip], address: client.address, watched: !watched)
       Task { await marks.flush(client) }
-    }.buttonStyle(.borderless)
+    }.buttonStyle(MediaButtonStyle(.inline))
     if !clip.workKey.isEmpty && !clip.episode.isEmpty {
       Button("批量标记", systemImage: "checklist") {
         if let batchAction { batchAction() } else { batch = true }
       }
-      .buttonStyle(.borderless)
+      .buttonStyle(MediaButtonStyle(.inline))
       .sheet(isPresented: $batch) {
         BatchMarks(client: client, clip: clip)
       }
@@ -194,11 +195,11 @@ struct BatchMarks: View {
           Text("仅更改下列已缓存或已下载的版本。标记会清除续播位置，不会删除文件。")
         }
         if failed {
-          Text("无法读取离线资料，请重新打开。")
+          MediaInlineState("无法读取离线资料，请重新打开。", icon: "exclamationmark.circle")
         } else if !ready {
-          ProgressView()
+          MediaLoading()
         } else if matches.isEmpty {
-          Text("没有匹配的离线资料")
+          MediaInlineState("没有匹配的离线资料", icon: "magnifyingglass")
         }
         ForEach(matches, id: \.id) { row in
           VStack(alignment: .leading) {

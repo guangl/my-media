@@ -1,3 +1,4 @@
+import MyMediaUI
 import SwiftUI
 
 struct CachedLibrary: View {
@@ -24,43 +25,45 @@ struct CachedLibrary: View {
         desktop.task(priority: .utility) { await mirror.prepareIndex(client.address) }
       #else
         NavigationStack {
-          List {
-            Section {
-              if let status {
-                Text(
-                  "已缓存 \(status.count) 项 · "
-                    + ByteCountFormatter.string(
-                      fromByteCount: Int64(status.size), countStyle: .file))
-                Text(
-                  "已缓存 \(status.imageCount) 张图片 · "
-                    + ByteCountFormatter.string(
-                      fromByteCount: Int64(status.imageBytes), countStyle: .file))
+          MediaSearchLayout("片名、演员、简介或路径", query: $query) {
+            List {
+              Section {
+                if let status {
+                  Text(
+                    "已缓存 \(status.count) 项 · "
+                      + ByteCountFormatter.string(
+                        fromByteCount: Int64(status.size), countStyle: .file))
+                  Text(
+                    "已缓存 \(status.imageCount) 张图片 · "
+                      + ByteCountFormatter.string(
+                        fromByteCount: Int64(status.imageBytes), countStyle: .file))
+                }
+                if let disk {
+                  Text(
+                    "片库数据库和图片共占用 "
+                      + ByteCountFormatter.string(fromByteCount: disk, countStyle: .file)
+                      + "（全部服务器）"
+                  ).font(.caption)
+                }
+                Stepper("图片上限 \(imageCapacity) MiB", value: $imageCapacity, in: 64...8192, step: 64)
+                Stepper("资料上限 \(capacity) MiB", value: $capacity, in: 64...4096, step: 64)
+                if let status, status.size > capacity << 20 {
+                  Text("现有资料已超出上限。请调高上限或清理缓存后重新同步。").foregroundStyle(.secondary)
+                }
+                if !message.isEmpty { Text(message) }
+                if busy { MediaLoading() }
+                HStack {
+                  Button("同步") { action = "同步" }
+                  Button("重建索引") { confirmation = "重建索引" }.buttonStyle(MediaButtonStyle(.inline))
+                  Button("清理缓存", role: .destructive) { confirmation = "清理缓存" }
+                }.disabled(busy).buttonStyle(MediaButtonStyle(.inline))
+              } footer: {
+                Text("每台服务器分别计算容量。每轮同步最多补充 24 张图片，降低图片上限会优先移除旧图，资料超限时暂停同步。清理不会移除下载和待同步操作。")
               }
-              if let disk {
-                Text(
-                  "片库数据库和图片共占用 " + ByteCountFormatter.string(fromByteCount: disk, countStyle: .file)
-                    + "（全部服务器）"
-                ).font(.caption)
-              }
-              Stepper("图片上限 \(imageCapacity) MiB", value: $imageCapacity, in: 64...8192, step: 64)
-              Stepper("资料上限 \(capacity) MiB", value: $capacity, in: 64...4096, step: 64)
-              if let status, status.size > capacity << 20 {
-                Text("现有资料已超出上限。请调高上限或清理缓存后重新同步。").foregroundStyle(.secondary)
-              }
-              if !message.isEmpty { Text(message) }
-              if busy { ProgressView() }
-              HStack {
-                Button("同步") { action = "同步" }
-                Button("重建索引") { confirmation = "重建索引" }
-                Button("清理缓存", role: .destructive) { confirmation = "清理缓存" }
-              }.disabled(busy).buttonStyle(.borderless)
-            } footer: {
-              Text("每台服务器分别计算容量。每轮同步最多补充 24 张图片，降低图片上限会优先移除旧图，资料超限时暂停同步。清理不会移除下载和待同步操作。")
+              entries
+              pager
             }
-            entries
-            pager
-          }.navigationTitle("媒体资料缓存")
-            .searchable(text: $query, prompt: "片名、演员、简介或路径")
+          }.navigationTitle("媒体资料缓存").navigationBarTitleDisplayMode(.inline)
             .toolbar { Button("完成") { dismiss() } }
         }
       #endif
@@ -94,27 +97,21 @@ struct CachedLibrary: View {
   }
 
   @ViewBuilder private var entries: some View {
-    if rows.isEmpty { Text("没有匹配的本机资料") }
+    if rows.isEmpty { MediaInlineState("没有匹配的本机资料", icon: "magnifyingglass") }
     ForEach(rows.prefix(50), id: \.id) { clip in
       CachedEntry(client: client, clip: clip, mirror: mirror).id([clip.id, String(revision)])
     }
   }
 
   private var pager: some View {
-    HStack {
-      Button("上一页") { offset -= 50 }.disabled(offset == 0)
-      Spacer()
-      Text("第 \(offset/50+1) 页")
-      Spacer()
-      Button("下一页") { offset += 50 }.disabled(rows.count <= 50)
-    }.buttonStyle(.borderless)
+    MediaPager(offset: $offset, more: rows.count > 50, pageSize: 50)
   }
 
   #if os(macOS)
     private var desktop: some View {
       VStack(spacing: 0) {
         HStack {
-          Text("媒体资料缓存").font(.title2.bold())
+          MediaHeading("媒体资料缓存")
           Spacer()
           if let disk {
             Text("全部服务器共占用 " + ByteCountFormatter.string(fromByteCount: disk, countStyle: .file))
@@ -160,12 +157,14 @@ struct CachedLibrary: View {
         if compact && !showUsage && !message.isEmpty { Text(message).font(.callout) }
         Divider()
         HStack(spacing: 12) {
-          Button("同步", systemImage: "arrow.triangle.2.circlepath") { action = "同步" }
-          Button("重建索引") { confirmation = "重建索引" }
-          if busy { ProgressView().controlSize(.small) }
+          Button("同步", systemImage: "arrow.triangle.2.circlepath") { action = "同步" }.buttonStyle(
+            MediaButtonStyle(.inline))
+          Button("重建索引") { confirmation = "重建索引" }.buttonStyle(MediaButtonStyle(.inline))
+          if busy { MediaLoading().controlSize(.small) }
           Spacer()
-          Button("清理缓存", role: .destructive) { confirmation = "清理缓存" }.foregroundStyle(.red)
-          Button("完成") { dismiss() }.buttonStyle(.borderedProminent).keyboardShortcut(
+          Button("清理缓存", role: .destructive) { confirmation = "清理缓存" }.buttonStyle(
+            MediaButtonStyle(.inline))
+          Button("完成") { dismiss() }.buttonStyle(MediaButtonStyle(.primary)).keyboardShortcut(
             .defaultAction)
         }.disabled(busy).padding(16)
       }.mediaPanelSize(750, 540, minimum: 460)
@@ -188,7 +187,7 @@ struct CachedLibrary: View {
           if let count { Text("\(count) 项").foregroundStyle(.secondary) }
         }
         let used = Double(bytes ?? 0) / 1_048_576
-        ProgressView(value: min(1, used / Double(limit.wrappedValue)))
+        MediaProgress(used / Double(max(1, limit.wrappedValue)), label: "缓存占用")
         Text("已用 " + ByteCountFormatter.string(fromByteCount: Int64(bytes ?? 0), countStyle: .file))
           .font(.callout).foregroundStyle(.secondary)
         HStack {
@@ -199,8 +198,8 @@ struct CachedLibrary: View {
           Text("\(limit.wrappedValue) MiB").monospacedDigit()
           Button("增加", systemImage: "plus") { limit.wrappedValue += 64 }.disabled(
             limit.wrappedValue >= maximum)
-        }.labelStyle(.iconOnly)
-      }.padding(14).background(.primary.opacity(0.05), in: .rect(cornerRadius: 12))
+        }.buttonStyle(MediaButtonStyle(.icon))
+      }.mediaCard()
     }
   #endif
 
@@ -267,7 +266,9 @@ struct CachedEntry: View {
       if !clip.summary.isEmpty { Text(clip.summary) }
       if available {
         PlaybackLink {
-          PlayerScreen(client: client, clip: clip, episodes: [clip], mode: "auto")
+          PlayerScreen(
+            client: client, clip: clip, episodes: [clip], mode: "auto", paged: clip.supportsEpisodes
+          )
         } label: {
           Text("播放本机副本")
         }
@@ -297,7 +298,7 @@ struct CachedEntry: View {
         )
         .font(.footnote).foregroundStyle(.secondary).lineLimit(1)
       }.frame(width: 110, alignment: .leading)
-    }.buttonStyle(.plain)
+    }.buttonStyle(MediaCardButtonStyle())
   }
 
   var body: some View {

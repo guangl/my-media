@@ -1,3 +1,4 @@
+import MyMediaUI
 import SwiftUI
 
 public struct ConnectionView: View {
@@ -44,9 +45,10 @@ public struct ConnectionView: View {
         } else if compact {
           VStack(alignment: .leading, spacing: 18) {
             HStack {
-              Text("连接与扫描").font(.title2.bold())
+              MediaHeading("连接与扫描")
               Spacer()
-              Button("完成") { dismiss() }.keyboardShortcut(.cancelAction)
+              Button("完成") { dismiss() }.buttonStyle(MediaButtonStyle(.primary)).keyboardShortcut(
+                .cancelAction)
             }
             serverDetails
             if !rows.isEmpty {
@@ -92,14 +94,14 @@ public struct ConnectionView: View {
           }
           Spacer()
           Button("重新检测", systemImage: "arrow.clockwise") { request = UUID() }
-            .buttonStyle(.borderless).disabled(validation.busy)
+            .buttonStyle(MediaButtonStyle(.inline)).disabled(validation.busy)
         }
         Divider()
         if editingAddress || address.isEmpty {
           Text("服务器地址").font(.subheadline).foregroundStyle(.secondary)
           TextField("https://media.example.com", text: $input)
             .labelsHidden().textFieldStyle(.plain).padding(10)
-            .background(.primary.opacity(0.06), in: .rect(cornerRadius: 8))
+            .mediaFieldSurface(radius: 8)
             .disabled(validation.busy).onSubmit { verifyAddress() }
           Text("可填写域名或 IP 和端口，省略协议时使用 HTTP。").font(.caption).foregroundStyle(.secondary)
           if !validation.message.isEmpty { Text(validation.message).foregroundStyle(.secondary) }
@@ -114,7 +116,7 @@ public struct ConnectionView: View {
               .disabled(validation.busy)
             }
             Button(validation.busy ? "正在连接…" : "连接") { verifyAddress() }
-              .buttonStyle(.borderedProminent).disabled(validation.busy || input.isEmpty)
+              .buttonStyle(MediaButtonStyle(.primary)).disabled(validation.busy || input.isEmpty)
           }
         } else {
           HStack {
@@ -127,7 +129,7 @@ public struct ConnectionView: View {
               input = address
               editingAddress = true
             }
-            .buttonStyle(.borderless)
+            .buttonStyle(MediaButtonStyle(.inline))
           }
         }
       }
@@ -141,7 +143,7 @@ public struct ConnectionView: View {
           VStack(spacing: 10) {
             Image(systemName: "server.rack").font(.system(size: 34, weight: .medium))
               .foregroundStyle(.tint).padding(16).background(.tint.opacity(0.1), in: Circle())
-            Text(URL(string: address)?.host() ?? "未连接").font(.title2.bold())
+            MediaHeading(URL(string: address)?.host() ?? "未连接")
             HStack(spacing: 6) {
               Circle().fill(online ? Color.green : Color.secondary).frame(width: 8, height: 8)
               Text(message).font(.subheadline).foregroundStyle(.secondary)
@@ -160,9 +162,10 @@ public struct ConnectionView: View {
               Text(address.isEmpty ? "添加服务器" : address).foregroundStyle(.secondary).lineLimit(1)
               Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(.tertiary)
             }.contentShape(Rectangle())
-          }.buttonStyle(.plain)
+          }.buttonStyle(MediaCardButtonStyle())
           if !address.isEmpty {
-            Button("重新检测", systemImage: "arrow.clockwise") { request = UUID() }
+            Button("重新检测", systemImage: "arrow.clockwise") { request = UUID() }.buttonStyle(
+              MediaButtonStyle(.inline))
           }
         }
       #else
@@ -193,7 +196,7 @@ public struct ConnectionView: View {
                     editingAddress = false
                   }
                 }
-              }.disabled(validation.busy || input.isEmpty)
+              }.buttonStyle(MediaButtonStyle(.primary)).disabled(validation.busy || input.isEmpty)
             }.navigationTitle("更改服务器").navigationBarTitleDisplayMode(.inline)
             .toolbar {
               ToolbarItem(placement: .cancellationAction) {
@@ -212,7 +215,8 @@ public struct ConnectionView: View {
           LabeledContent(
             row.library, value: "\(labels[row.status] ?? row.status) · \(row.files) 个文件")
           if row.status == "running" {
-            ProgressView(value: Double(row.completedRoots), total: Double(max(1, row.totalRoots)))
+            MediaProgress(
+              Double(row.completedRoots) / Double(max(1, row.totalRoots)), label: "扫描进度")
             Text("目录 \(row.completedRoots)/\(row.totalRoots) · \(Int(row.speed)) 个文件/秒")
             if row.etaSeconds > 0 { Text("预计剩余 \(row.etaSeconds) 秒") }
           }
@@ -241,9 +245,9 @@ extension ConnectionView {
             "incompatible": "版本不兼容",
           ][status.database] ?? "未知"
         online = status.initialized && status.database == "connected"
-        message = "MyMedia v\(status.version) · 数据库\(label)"
+        message = "\(MediaIdentity.name) v\(status.version) · 数据库\(label)"
         #if os(iOS)
-          if online { message = "已连接 · MyMedia v\(status.version)" }
+          if online { message = "已连接 · \(MediaIdentity.name) v\(status.version)" }
         #endif
         if status.initialized {
           for try await snapshot in try StatusClient.watch(endpoint) {

@@ -61,7 +61,7 @@ import SwiftUI
   @AppStorage("server") private var server = ""
   var body: some Scene {
     #if os(macOS)
-      Window("MyMedia", id: "main") { content }
+      Window(MediaIdentity.name, id: "main") { content }
         .commands { MediaCommands() }
       PlaybackScene()
     #else

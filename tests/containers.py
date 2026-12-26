@@ -16,10 +16,15 @@ from testcontainers.core.container import DockerContainer
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--browser", action="store_true")
-parser.add_argument("--group", choices=GROUPS)
+selection = parser.add_mutually_exclusive_group()
+selection.add_argument("--group", choices=GROUPS)
+selection.add_argument("--suite", choices=suites(None, True, True))
 args = parser.parse_args()
 tests = Path(__file__).resolve().parent
-selected = suites(args.group, args.browser, bool(os.environ.get("MYMEDIA_DISC_HELPER")))
+try:
+    selected = suites(args.group, args.browser, bool(os.environ.get("MYMEDIA_DISC_HELPER")), args.suite)
+except ValueError as error:
+    parser.error(str(error))
 password = secrets.token_hex(18)
 postgres = (
     DockerContainer("postgres:17-alpine")
@@ -75,8 +80,9 @@ with postgres, redis:
             MYMEDIA_TEST_REDIS=cache,
             PYTHONDONTWRITEBYTECODE="1",
         )
-        if name in ("file_actions", "segments", "subtitles", "versions", "movie_sets", "m2", "deepseek", "harvest", "m3", "local_media", "catalog_paging", "search") and args.browser:
+        if args.browser:
             env["MYMEDIA_TEST_BROWSER"] = "1"
+            env["MYMEDIA_TEST_CHROME"] = "1"
         if name == "overview_browser":
             env["MYMEDIA_LOG_CYCLES"] = "3"
         env.pop("MYMEDIA_CACHE_DIR", None)

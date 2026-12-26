@@ -35,7 +35,7 @@ async fn attachment(file: File) -> Response {
             (header::CONTENT_TYPE, "application/zip"),
             (
                 header::CONTENT_DISPOSITION,
-                "attachment; filename=MyMedia.zip",
+                "attachment; filename*=UTF-8''%E7%89%87%E5%B1%BF.zip",
             ),
             (header::CACHE_CONTROL, "no-store"),
         ],

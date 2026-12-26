@@ -1,4 +1,5 @@
 import MyMediaAPI
+import MyMediaUI
 import SwiftUI
 
 extension Favorite {
@@ -137,7 +138,7 @@ struct CreditProfile: View {
               let liked = store.data.favorites.contains(where: person.matchesIdentity)
               Button(liked ? "取消收藏" : "收藏演职员", systemImage: liked ? "heart.fill" : "heart") {
                 Task { await store.change(liked ? "unfavorite" : "favorite", favorite: person) }
-              }.buttonStyle(.bordered)
+              }.buttonStyle(MediaButtonStyle())
             }
             if !person.bangumiCharacterID.isEmpty {
               NavigationLink("Bangumi 角色档案") {
@@ -155,10 +156,10 @@ struct CreditProfile: View {
               Link(destination: url) { Label(title, systemImage: "arrow.up.right") }
                 .foregroundStyle(.secondary)
             }
-          }.buttonStyle(.plain)
+          }.buttonStyle(MediaCardButtonStyle())
         }
         HStack {
-          Text(person.kind == "person" ? "参与作品" : "登场作品").font(.title2.bold())
+          MediaHeading(person.kind == "person" ? "参与作品" : "登场作品")
           Spacer()
           if person.kind == "person" && roles.count > 1 {
             Picker("职务", selection: Binding(get: { selectedRole }, set: { role = $0 })) {
@@ -179,9 +180,9 @@ struct CreditProfile: View {
             items: items, loading: loading)
         }
         if failed {
-          Button("重新加载") { retry += 1 }
+          MediaRetry("重新加载") { retry += 1 }
         } else if loading {
-          ProgressView().frame(maxWidth: .infinity)
+          MediaLoading().frame(maxWidth: .infinity)
         }
       }.padding(24).frame(maxWidth: .infinity, alignment: .leading)
     }.onChange(of: kind) { role = "" }.mediaPage().navigationTitle(person.displayName)
@@ -290,7 +291,7 @@ struct CreditRows: View {
       return role.isEmpty ? !roles.isEmpty : roles.contains(role)
     }
     if matches.isEmpty && !loading {
-      ContentUnavailableView("暂无匹配作品", systemImage: "film").frame(maxWidth: .infinity)
+      MediaEmptyState("暂无匹配作品", systemImage: "film").frame(maxWidth: .infinity)
     }
     LazyVGrid(
       columns: [GridItem(.adaptive(minimum: 145), spacing: 16, alignment: .top)], spacing: 22
@@ -325,14 +326,14 @@ struct CreditRows: View {
               .filter { !$0.isEmpty }.joined(separator: " · ")
           ).font(.subheadline).foregroundStyle(.secondary)
         }
-      }.buttonStyle(.plain)
+      }.buttonStyle(MediaCardButtonStyle())
       ForEach(others, id: \.self) { other in
         NavigationLink {
           CreditProfile(store: ShelfStore.shared(client), person: other)
         } label: {
           Text((other.kind == "character" ? "饰演 · " : "饰演者 · ") + other.displayName)
             .font(.subheadline)
-        }.buttonStyle(.plain).foregroundStyle(.tint)
+        }.buttonStyle(MediaCardButtonStyle()).foregroundStyle(.tint)
       }
     }
   }

@@ -1,50 +1,6 @@
 import MyMediaUI
 import SwiftUI
 
-struct PlayPill: View {
-  @Environment(\.colorScheme) private var scheme
-  @Environment(\.cinemaStyle) private var style
-  let title: String
-  var icon = "play.fill"
-
-  var body: some View {
-    Label(title, systemImage: icon).font(.headline)
-      .lineLimit(2).minimumScaleFactor(0.75).padding(.horizontal, 12)
-      .frame(maxWidth: .infinity, minHeight: 44)
-      .foregroundStyle(style.accentInk(scheme))
-      .background(style.accent ?? Cinema.tint(scheme), in: Capsule())
-  }
-}
-
-struct CinemaCircle: View {
-  let title: String
-  let icon: String
-  @State private var hovered = false
-  @Environment(\.accessibilityReduceMotion) private var reduced
-  var body: some View {
-    Label(title, systemImage: icon).labelStyle(.iconOnly).font(.title3.weight(.medium))
-      .frame(width: 44, height: 44).background(.thinMaterial, in: Circle())
-      .overlay(Circle().strokeBorder(.primary.opacity(hovered ? 0.32 : 0.08)))
-      .contentShape(Circle()).onHover { hovered = $0 }
-      .scaleEffect(hovered && !reduced ? 1.05 : 1)
-      .animation(reduced ? nil : .easeOut(duration: 0.14), value: hovered).help(title)
-  }
-}
-
-@MainActor @Observable final class BannerPlayback {
-  struct Selection: Identifiable {
-    let clip: Clip
-    var id: String { clip.id }
-  }
-
-  var selection: Selection?
-
-  func present(_ clip: Clip) {
-    guard selection == nil, clip.playable else { return }
-    selection = Selection(clip: clip)
-  }
-}
-
 struct FeatureBanner: View {
   @Environment(\.colorScheme) private var scheme
   private var ink: Color {
@@ -56,7 +12,7 @@ struct FeatureBanner: View {
   var leadingBanner = false
   #if os(iOS)
     @GestureState private var drag: CGFloat = 0
-    @Environment(BannerPlayback.self) private var playback
+    @Environment(ShelfPlayback.self) private var playback: ShelfPlayback?
   #endif
   @State private var page = 0
   @State private var adding = false
@@ -67,7 +23,7 @@ struct FeatureBanner: View {
   @Environment(\.scenePhase) private var phase
   private var rotating: Bool {
     #if os(iOS)
-      if playback.selection != nil { return false }
+      if playback?.selection != nil { return false }
     #endif
     return style.motion && items.count > 1 && !reduced && !voiceOver && !stopped && !adding
       && phase == .active
@@ -78,7 +34,7 @@ struct FeatureBanner: View {
       let item = items[current]
       carousel(item)
         .foregroundStyle(ink)
-        .buttonStyle(.plain)
+        .buttonStyle(MediaCardButtonStyle())
         .overlay(alignment: .bottomTrailing) {
           #if os(macOS)
             controls(current).padding(.trailing, Cinema.inset + 16).padding(.bottom, 14)
@@ -292,7 +248,7 @@ extension FeatureBanner {
   #endif
 
   @ViewBuilder private func headline(_ item: Clip) -> some View {
-    Text(item.title.isEmpty ? item.display : item.title)
+    Text(item.workLabel.isEmpty ? item.display : item.workLabel)
       .font(.largeTitle.bold()).lineLimit(2).minimumScaleFactor(0.7)
     HStack {
       if !item.cinemaMetadata.isEmpty { Text(item.cinemaMetadata).lineLimit(1) }
@@ -304,23 +260,10 @@ extension FeatureBanner {
   }
 
   private func play(_ item: Clip) -> some View {
-    let pill = PlayPill(
-      title: item.shelfPlayTitle, icon: item.playable ? "play.fill" : "exclamationmark.circle")
-    return Group {
-      #if os(iOS)
-        Button {
-          playback.present(item)
-        } label: {
-          pill
-        }
-      #else
-        PlaybackLink {
-          DirectPlayback(client: store.client, clip: item)
-        } label: {
-          pill
-        }
-      #endif
-    }.disabled(!item.playable).opacity(item.playable ? 1 : 0.5)
+    let pill = MediaPlayLabel(
+      item.shelfPlayTitle, icon: item.playable ? "play.fill" : "exclamationmark.circle")
+    return ShelfPlayButton(client: store.client, clip: item) { pill }
+      .disabled(!item.playable)
   }
 
   private func details(_ item: Clip) -> some View {
@@ -357,7 +300,7 @@ extension FeatureBanner {
             move(to: page + 1)
           }.labelStyle(.iconOnly).frame(width: 32, height: 28)
         }
-      }.foregroundStyle(ink).buttonStyle(.plain)
+      }.foregroundStyle(ink).buttonStyle(MediaCardButtonStyle())
 
         #if os(macOS)
           .padding(.horizontal, 6).background(Cinema.surface(scheme).opacity(0.93), in: Capsule())

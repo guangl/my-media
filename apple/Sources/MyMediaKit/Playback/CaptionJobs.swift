@@ -1,4 +1,5 @@
 import Foundation
+import MyMediaUI
 import SwiftUI
 
 struct CaptionJobStatus: Decodable {
@@ -85,12 +86,12 @@ struct CaptionJobs: View {
           default: Text("请在管理后台核实字幕状态")
           }
         }
-        if busy { ProgressView() }
+        if busy { MediaLoading() }
         if !message.isEmpty { Text(message).foregroundStyle(.secondary) }
         Button("刷新任务状态") { Task { await refresh(submit: false) } }
         Text("服务端会优先匹配现成字幕，再尝试翻译或转写。生成的字幕另存为外挂，重新打开影片后可选。")
           .font(.caption).foregroundStyle(.secondary)
-      }.disabled(busy).task(id: expanded) {
+      }.buttonStyle(MediaButtonStyle(.inline)).disabled(busy).task(id: expanded) {
         if expanded { await refresh(submit: false) }
       }
     }

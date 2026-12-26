@@ -212,4 +212,99 @@
     #expect(selection.isEmpty && list.coverID.isEmpty && list.currentID.isEmpty)
     #expect(store.data.playlists == response.playlists)
   }
+
+  @Test @MainActor func remoteSeekUpdatesVisibleShelfAndInvalidatesEpisodePreviews() async throws {
+    let client = shelfEndpoint()
+    let address = client.address
+    let store = ShelfStore.shared(client)
+    var clip = shelfClip("4")
+    clip.workKey = "series"
+    clip.progress.position = 841
+    let cache = RecentEpisodes.shared
+    cache.remember([clip], client: client, library: "anime", clip: clip)
+    store.preview = HomePreview(libraries: [], counts: nil, clips: [clip.id: clip])
+    let original = store.viewingTask([clip.id])
+    let other = ShelfStore.shared(shelfEndpoint())
+    let otherPage = other.viewingTask([clip.id])
+    var reply = WatchReply()
+    reply.count = 1
+    reply.latestUnix = 10
+    reply.records = [.with { $0.session = "oldest" }]
+    let baseline = try await store.checkViewingChanges { cursor in
+      #expect(cursor.isEmpty)
+      return reply
+    }
+    #expect(!baseline)
+    reply.records = []
+    let unchanged = try await store.checkViewingChanges { cursor in
+      #expect(cursor == "oldest")
+      return reply
+    }
+    #expect(!unchanged && store.preview != nil)
+    #expect(cache.read(client, library: "anime", clip: clip).first?.progress.position == 841)
+    do {
+      _ = try await store.checkViewingChanges { _ in throw URLError(.notConnectedToInternet) }
+      Issue.record("Expected offline error")
+    } catch is URLError {}
+    #expect(store.viewingTask([clip.id]) == original)
+    reply.latestUnix = 11
+    let updated = try await store.checkViewingChanges { cursor in
+      #expect(cursor == "oldest")
+      return reply
+    }
+    #expect(updated && store.preview == nil)
+    #expect(cache.read(client, library: "anime", clip: clip).isEmpty)
+    #expect(store.viewingTask([clip.id]) != original)
+    #expect(other.viewingTask([clip.id]) == otherPage)
+    #expect(ViewingChanges.shared.revision(address) == original.revision + 1)
+  }
+
+  @Test @MainActor func remoteCompletionBypassesRecentHomeReadWithoutDuplicatePolling() async throws
+  {
+    let client = shelfEndpoint()
+    let defaults = try #require(UserDefaults(suiteName: client.address))
+    defer { defaults.removePersistentDomain(forName: client.address) }
+    var reads = 0
+    let store = ShelfStore(client: client, storage: defaults) { request in
+      #expect(request.action == "home")
+      reads += 1
+      return .with { $0.continuing = reads == 1 ? ["episode4"] : [] }
+    }
+    let now = ContinuousClock.now
+    store.now = { now }
+    _ = try await store.checkViewingChanges { _ in WatchReply() }
+    await store.loadHome()
+    await store.loadHome()
+    #expect(reads == 1 && store.data.continuing == ["episode4"])
+    let changed = try await store.checkViewingChanges { _ in
+      let duplicate = try await store.checkViewingChanges { _ in
+        Issue.record("Two windows started the same progress check")
+        return WatchReply()
+      }
+      #expect(!duplicate)
+      return .with { $0.count = 1 }
+    }
+    #expect(changed)
+    await store.loadHome()
+    #expect(reads == 2 && store.data.continuing.isEmpty)
+  }
+
+  @Test @MainActor func playlistRefreshesCurrentEntryAndTimeWithUnchangedMembership() async {
+    let client = shelfEndpoint()
+    var first = shelfClip("4")
+    let next = shelfClip("5")
+    var list = Playlist.new([first.id, next.id])
+    let store = ShelfStore(client: client) { _ in .with { $0.playlists = [list] } }
+    await store.loadHome()
+    #expect(list.playTitle(first) == "播放")
+    first.progress.position = 836
+    #expect(list.playTitle(first) == "继续播放 · 13:56")
+    #expect(list.subtitle(first).contains("13:56"))
+    list.currentID = next.id
+    ViewingChanges.shared.playbackSaved(client.address)
+    await store.loadHome()
+    #expect(store.data.playlists.first?.currentID == next.id)
+    first.progress.watched = true
+    #expect(list.playTitle(first) == "播放" && list.subtitle(first).contains("已看"))
+  }
 #endif

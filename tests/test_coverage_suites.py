@@ -1,4 +1,5 @@
 import os
+import re
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -62,15 +63,15 @@ class CoverageSuites(unittest.TestCase):
     def test_partition_preserves_every_suite_and_orders_database_migrations(self):
         expected = """
             redis_benchmark discs optical operations file_actions segments subtitles versions
-            movie_sets m2 deepseek harvest m3 local_media search search_quality outbox m1 maintenance catalog_works catalog_paging browser
-            overview_browser
+            movie_sets m2 deepseek harvest m3 local_media search search_quality outbox m1 maintenance
+        """.split()
+        browser_only = """
+            journeys catalog_works catalog_paging browser overview_browser
         """.split()
         for browser in (True, False):
             for optical in (True, False):
                 names = [name for group in GROUPS for name in suites(group, browser, optical)]
-                wanted = expected.copy()
-                if not browser:
-                    wanted = wanted[:-4]
+                wanted = expected + (browser_only if browser else [])
                 if not optical:
                     wanted.remove("optical")
                 self.assertCountEqual(names, wanted)
@@ -80,6 +81,35 @@ class CoverageSuites(unittest.TestCase):
         self.assertNotIn("local_media", GROUPS["media"])
         storage = GROUPS["storage"]
         self.assertEqual(storage[storage.index("outbox") + 1], "m1")
+
+    def test_v1_scenarios_cover_each_in_scope_decision_once(self):
+        docs = Path(__file__).resolve().parents[1] / "docs"
+
+        def rows(filename):
+            for line in (docs / filename).read_text().splitlines():
+                if re.match(r"^\|\s*\d{3}\s*\|", line):
+                    yield [cell.strip() for cell in line.strip("|").split("|")]
+
+        required = [row[0] for row in rows("V1逐项核对.md") if row[-1] != "排除"]
+        cases = list(rows("V1端到端测试.md"))
+        self.assertTrue(required)
+        self.assertCountEqual([row[0] for row in cases], required)
+        for number, steps, result, entry in cases:
+            with self.subTest(number=number):
+                self.assertTrue(steps and result and entry)
+                scripts = re.findall(r"\b[a-z][a-z0-9_]*\b", entry)
+                self.assertTrue(scripts or "实机" in entry)
+                for script in scripts:
+                    self.assertTrue(Path(__file__).with_name(script + ".py").is_file(), script)
+
+    def test_single_suite_keeps_prerequisites_and_never_silently_skips(self):
+        for name in suites(None, True, True):
+            wanted = ["outbox", "m1"] if name == "m1" else [name]
+            self.assertEqual(suites(None, True, True, name), wanted)
+        with self.assertRaisesRegex(ValueError, "--browser"):
+            suites(None, False, True, "journeys")
+        with self.assertRaisesRegex(ValueError, "MYMEDIA_DISC_HELPER"):
+            suites(None, True, False, "optical")
 
     def test_only_migration_suites_share_a_database(self):
         names = suites(None, True, True)

@@ -19,7 +19,7 @@ export function Connection({ managed, refresh }: { managed: boolean; refresh: ()
       user: "mymedia",
       password: "",
       database: "mymedia",
-      serverName: "MyMedia",
+      serverName: "片屿",
       cacheGib: "20",
     },
     onValuesChange: () => {

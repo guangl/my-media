@@ -1,4 +1,5 @@
 import Foundation
+import MyMediaUI
 import SwiftUI
 
 struct WatchOrder: View {
@@ -27,11 +28,9 @@ struct WatchOrder: View {
   #if os(macOS)
     @ViewBuilder private var desktop: some View {
       if loading {
-        ProgressView("正在读取观看顺序")
+        MediaLoading("正在读取观看顺序")
       } else if failed {
-        ContentUnavailableView {
-          Label("无法载入观看顺序", systemImage: "exclamationmark.triangle")
-        } actions: {
+        MediaEmptyState("无法载入观看顺序", systemImage: "exclamationmark.triangle") {
           Button("重试") { revision += 1 }
         }
       } else if let first = selection.rows.first {
@@ -54,12 +53,12 @@ struct WatchOrder: View {
                 Text("播放列表名称").foregroundStyle(.secondary)
                 TextField("播放列表名称", text: $selection.title)
                   .textFieldStyle(.plain).padding(10)
-                  .background(.primary.opacity(0.06), in: .rect(cornerRadius: 8))
+                  .mediaFieldSurface(radius: 8)
               }
               HStack(spacing: 12) {
                 if !savedID.isEmpty {
                   NavigationLink("打开播放列表") { PlaylistView(store: store, id: savedID) }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(MediaButtonStyle(.primary))
                 } else {
                   saveButton(playlist)
                 }
@@ -70,7 +69,7 @@ struct WatchOrder: View {
                 }
               }.controlSize(.large)
             }
-          }.padding(22).background(.primary.opacity(0.04), in: .rect(cornerRadius: 18))
+          }.mediaCard()
           if !store.message.isEmpty {
             Text(store.message).foregroundStyle(.secondary).padding(.top, 8)
           }
@@ -83,7 +82,7 @@ struct WatchOrder: View {
               sortActions
               Spacer()
               Button(selection.allSelected ? "取消全选" : "全选") { selection.toggleAll() }
-                .buttonStyle(.borderless)
+                .buttonStyle(MediaButtonStyle(.inline))
             }.padding(.top, 22).padding(.bottom, 12)
             if selection.ordering == .story {
               Text("根据前传、季集编号和续作标记估算，可拖动调整。").foregroundStyle(.secondary).padding(.bottom, 10)
@@ -109,7 +108,7 @@ struct WatchOrder: View {
         .padding(.horizontal, 30).padding(.vertical, 24)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: single ? .center : .top)
       } else {
-        ContentUnavailableView("暂无可播放的影片", systemImage: "film")
+        MediaEmptyState("暂无可播放的影片", systemImage: "film")
       }
     }
 
@@ -130,7 +129,7 @@ struct WatchOrder: View {
             }
             Spacer()
           }.contentShape(Rectangle())
-        }.buttonStyle(.plain).disabled(selection.skipped(row)).help(row.filename)
+        }.buttonStyle(MediaCardButtonStyle()).disabled(selection.skipped(row)).help(row.filename)
           .accessibilityValue(included ? "已选择" : "未选择")
         Menu {
           Button("上移", systemImage: "arrow.up") { selection.shift(row.id, by: -1) }
@@ -148,13 +147,7 @@ struct WatchOrder: View {
   #if os(iOS)
     private var phone: some View {
       List {
-        if loading {
-          ProgressView()
-        } else if failed {
-          Button("加载失败，重试") { revision += 1 }
-        } else if selection.rows.isEmpty {
-          Text("没有可播放的分集")
-        } else {
+        if !loading && !failed && !selection.rows.isEmpty {
           let playlist = selection.playlist
           VStack(alignment: .leading, spacing: 14) {
             Text("勾选要加入的分集，拖动调整播放顺序。保存后可在「播放列表」中连播，不影响原剧集顺序。")
@@ -208,17 +201,25 @@ struct WatchOrder: View {
                   .accessibilityHidden(
                     true)
               }.padding(.vertical, 8).contentShape(Rectangle())
-            }.buttonStyle(.plain).disabled(excluded).help(row.filename)
+            }.buttonStyle(MediaCardButtonStyle()).disabled(excluded).help(row.filename)
               .accessibilityValue(included ? "已选择" : "未选择")
           }.onMove { source, destination in
             selection.move(source, to: destination)
           }
         }
+      }.overlay {
+        if loading {
+          MediaLoading("正在读取观看顺序")
+        } else if failed {
+          MediaEmptyState("无法载入观看顺序", systemImage: "exclamationmark.triangle") {
+            Button("重试") { revision += 1 }
+          }
+        } else if selection.rows.isEmpty {
+          MediaEmptyState("暂无可播放的影片", systemImage: "film")
+        }
       }.navigationTitle("按顺序创建播放列表")
         .toolbar {
-          #if os(iOS)
-            EditButton()
-          #endif
+          if !loading && !failed && !selection.rows.isEmpty { EditButton() }
         }
     }
   #endif
@@ -246,7 +247,7 @@ struct WatchOrder: View {
           $0.playlist = playlist
         })
       Task { await store.sync() }
-    }.buttonStyle(.borderedProminent).disabled(!playlist.valid || playlist.items.isEmpty)
+    }.buttonStyle(MediaButtonStyle(.primary)).disabled(!playlist.valid || playlist.items.isEmpty)
   }
 
 }

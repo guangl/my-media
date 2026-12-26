@@ -42,7 +42,7 @@
 
 | Apple 模块 | 源文件 |
 | --- | --- |
-| Apple 组件库 | [MyMediaUI](apple/Sources/MyMediaUI) 提供[页面配色、卡片、导航和状态](apple/Sources/MyMediaUI/MediaPages.swift)、[通用按钮与尺寸](apple/Sources/MyMediaUI/MediaButtons.swift)、[播放控件和触控反馈](apple/Sources/MyMediaUI/PlayerControls.swift)、海报、徽标、标题与图片缓存。[组件展示中心](apple/Sources/MyMediaUI/ComponentGallery.swift)可预览播放器菜单。 |
+| Apple 组件库 | [MyMediaUI](apple/Sources/MyMediaUI) 提供[页面配色、卡片、导航和状态](apple/Sources/MyMediaUI/MediaPages.swift)、[通用按钮与尺寸](apple/Sources/MyMediaUI/MediaButtons.swift)、[播放控件和触控反馈](apple/Sources/MyMediaUI/PlayerControls.swift)、海报、徽标、标题与图片缓存。[跨端页面回归](apple/Tests/MyMediaKitTests/PlaybackEntryTests.swift)和[布局与配色回归](apple/Tests/MyMediaKitTests/LibrarySurfaceTests.swift)覆盖主要入口。[iPhone 小组件和实时活动](apple/Phone/Live/Widget.swift)复用播放按钮标签与进度组件，保留原生 App Intent。[系统品牌回归测试](apple/Tests/MyMediaKitTests/MediaIdentityTests.swift)覆盖名称、索引刷新和小组件文字对比度。开发版在设置中提供[组件展示中心](apple/Sources/MyMediaUI/ComponentGallery.swift)。iPhone Release 体验包构建时可传入 `MYMEDIA_COMPONENT_GALLERY=YES`，默认隐藏入口。 |
 | 连接与下载 | [欢迎页](apple/Sources/MyMediaKit/Status/WelcomeConnection.swift)、[下载选择](apple/Sources/MyMediaKit/Downloads/DownloadSelection.swift) |
 | 片库与详情 | [卡片](apple/Sources/MyMediaKit/Library/CatalogCard.swift)、[海报](apple/Sources/MyMediaKit/Library/PosterCover.swift)、[简介](apple/Sources/MyMediaKit/Library/DetailSynopsis.swift)、[选集](apple/Sources/MyMediaKit/Library/EpisodePicker.swift)、[播放状态](apple/Sources/MyMediaKit/Library/DetailPlayback.swift) |
 | 首页与片单 | [首页卡片](apple/Sources/MyMediaKit/Shelf/HomeCards.swift)、[横幅](apple/Sources/MyMediaKit/Shelf/HomeArtwork.swift)、[海报墙](apple/Sources/MyMediaKit/Shelf/ShelfPosterGrid.swift)、[主题](apple/Sources/MyMediaKit/Shelf/MediaTheme.swift)、[演员](apple/Sources/MyMediaKit/Shelf/CastStrip.swift)、[片单编辑](apple/Sources/MyMediaKit/Shelf/PlaylistEditor.swift) |
@@ -87,6 +87,8 @@
 完整功能分工、检查方法和仍可独立拆分的部分见[模块职责审计](docs/模块职责审计.md)。
 
 ### 源码导航
+
+[端到端测试用例](docs/V1端到端测试.md)按 V1 编号列出操作、预期结果和实机补验项。[跨模块测试](tests/journeys.py)使用合成视频、真实服务和 Chrome，覆盖建库、纠错、播放、下载、文件移动和重启后的个人记录。可用 `python3 tests/containers.py --browser --suite journeys` 单独复测，依赖见[构建与验证](#构建与验证)。
 
 运行 `python3 tests/test_module_boundaries.py` 检查服务端顶层模块、Web 功能目录及其内部文件之间的循环引用，以及 Apple 各编译目标的依赖方向。CI 在选择测试范围前执行这项检查。
 
@@ -158,7 +160,7 @@ Rust 服务从 [main.rs](server/app/src/main.rs) 启动。每个业务模块以�
 | 影视交互测试 | [首页和收藏](apple/Tests/MyMediaKitTests/ShelfInteractionTests.swift)、[影视库](apple/Tests/MyMediaKitTests/CatalogInteractionTests.swift)、[详情和版本](apple/Tests/MyMediaKitTests/DetailInteractionTests.swift)、[离线队列](apple/Tests/MyMediaKitTests/OfflineInteractionTests.swift)、[播放器](apple/Tests/MyMediaKitTests/PlayerInteractionTests.swift) |
 | iPhone 系统集成 | [主屏幕小组件、控制中心、实时活动与灵动岛](apple/Phone/Live/Widget.swift)、[Spotlight 与离线索引](apple/Sources/MyMediaKit/Library/LibraryMirror.swift)、[活动管理](apple/Phone/Live/MediaActivity.swift)、[Siri 与快捷指令](apple/Phone/PhoneIntents.swift)、[客户端操作](apple/Sources/MyMediaKit/Phone/PhoneActions.swift)、[本机简介摘要](apple/Sources/MyMediaKit/Phone/MediaIntelligence.swift) |
 | 播放与下载队列 | [选集](apple/Sources/MyMediaKit/Playback/PlaybackQueueView.swift)、[最近播放分片](server/app/src/playback/recent.rs)、[后台播放诊断](server/app/src/playback/live.rs)、[后台分段传输](apple/Sources/MyMediaKit/Downloads/BackgroundTransfer.swift)、[智能下载和存储管理](apple/Sources/MyMediaKit/Downloads/DownloadStorage.swift)、[下载回归](apple/Tests/MyMediaKitTests/DownloadSelectionTests.swift) |
-| 影视播放控制 | [播放会话](apple/Sources/MyMediaKit/Playback/PlayerSession.swift)、[Mac 控件](apple/Sources/MyMediaKit/Playback/MacPlayerControls.swift)、[iPhone 控件](apple/Sources/MyMediaKit/Playback/PhonePlayerControls.swift)、[会话测试](apple/Tests/MyMediaKitTests/PlayerSessionTests.swift) |
+| 影视播放控制 | [播放入口回归](apple/Tests/MyMediaKitTests/PlaybackEntryTests.swift)、[播放会话](apple/Sources/MyMediaKit/Playback/PlayerSession.swift)、[Mac 控件](apple/Sources/MyMediaKit/Playback/MacPlayerControls.swift)、[iPhone 控件](apple/Sources/MyMediaKit/Playback/PhonePlayerControls.swift)、[会话测试](apple/Tests/MyMediaKitTests/PlayerSessionTests.swift) |
 | Apple 播放工具 | [跳过策略](apple/Sources/MyMediaKit/Playback/EpisodeSkips.swift)、[跳过测试](apple/Tests/MyMediaKitTests/SkipTests.swift)、[选轨](apple/Sources/MyMediaKit/Playback/TrackSelection.swift)、[在线外挂](apple/Sources/MyMediaKit/Playback/OnlineCaptions.swift) |
 | 电影合集 | [来源](server/app/src/metadata/source/collection.rs)、[归组与排序](server/app/src/catalog/collections)、[Apple 合集](apple/Sources/MyMediaKit/MovieSets)、[验证记录](docs/M4合集.md)、[管理页](web/src/features/collections)、[集成测试](tests/movie_sets.py) |
 | 删除空间 | [共享区间估算](server/app/src/files/space.rs)、[估算与限速测试](server/app/src/files/tests.rs) |
@@ -233,10 +235,10 @@ MYMEDIA_MEDIA_ROOT="$(cd deploy/media && pwd -P)" cargo run --locked --manifest-
 - MKV 缺失或无法使用 Cues 时，扫描器读取簇头和视频关键帧信息，将索引按文件版本写入派生缓存。首次入库可能较慢。清除缓存后需重建，原文件保持不变。
 - 集中外挂字幕放在 `MYMEDIA_DATA_DIR/shared/subtitles/active/<媒体文件 ID>/`，例如 `zh-Hans.ass`、`en.srt`。默认监听集中字幕目录，变化后自动扫描所属媒体库。在线播放和离线下载也会保留视频旁及其字幕子目录中的同名外挂。参见[集中存放外挂字幕](docs/服务端管理.md#集中存放外挂字幕)。
 - 服务端在播放和下载时自动选择中文字幕，优先简体，同等条件优先外挂。可在 Web 管理端的运行设置中关闭字幕或修改片尾操作，新会话生效。离线副本沿用下载时的配置。在线和离线外挂均支持 UTF-8 的 SRT、VTT、ASS 和 SSA。客户端用 [SwiftUI 绘制 ASS/SSA 常见样式](apple/Sources/MyMediaKit/Playback/StyledCaptions.swift)，支持字号、颜色、粗斜体、定位和移动，不完整支持卡拉 OK、矢量绘图和逐字特效。图形字幕支持 SUP 和配对的 IDX/SUB。MKS 由服务端提取支持的字幕轨。Web 管理端可发起中文核实、匹配与翻译任务。影片同目录同名前缀的独立音轨可在播放时切换。AVPlayer 切换音轨时会重新取流并保持进度。内嵌 ASS/SSA 由服务端 FFmpeg 的 subtitles 滤镜使用 libass 渲染，按每秒 8 帧叠加透明图层，保留定位、描边、颜色和运动。容器内置 Noto CJK 字体。本地 FFmpeg 缺少该滤镜时回退到 WebVTT 文字。其他文字字幕按 WebVTT 展示。PGS 和 DVD 位图字幕按每秒两帧叠加，画中画不含应用内字幕层。
-- iPhone 从「我的」进入设置，Mac 使用侧栏底部齿轮或 ⌘,。首页「未观看」按作品展示未看完的电影和仍有未看完分集的剧集，每部剧定位到最早未看完的一集。片头片尾规则由 Web 管理端统一设置。详情页选集后点主按钮播放，播放中可切换上一集、下一集，也可按季直接选集。
+- iPhone 从「我的」进入设置，Mac 使用侧栏底部齿轮或 ⌘,。首页「未观看」按作品展示未看完的电影和仍有未看完分集的剧集，每部剧定位到最早未看完的一集。片头片尾规则默认跟随 Web 管理端，也可在播放器中按作品调整。详情页选集后点主按钮播放，播放中可切换上一集、下一集，也可按季直接选集。
 - 从作品海报或「最近入库」打开已全部看完的剧集，默认选中第一集可播放的正片，已看记录保留。还有分集没看完时，「最近入库」定位到卡片对应的分集。点分集搜索结果始终打开指定集。详见[各入口的选集规则](docs/Apple双端交互规范.md#入口和返回)。
 - 在 iPhone 上点「继续观看」旁的「查看全部」，竖屏每行显示一张横版大卡片，横屏根据可用宽度排列。首页顶部自动轮播时，当前画面与下一张同步向左滑动。
-- 拖动进度条预览，双击画面两侧跳转，长按临时加速（默认 2 倍）。播放控制菜单提供倍速和定时关闭，原盘按需显示标题和角度选项。画面左侧可锁定和解锁播放控件。默认播放到 90% 标为已看，可在设置中修改。详情支持按单集、本季、之前各集或整部标记。
+- Mac 单击播放或暂停，双击切换全屏，右键打开快捷菜单，按 ? 查看快捷键。悬停或拖动进度条预览，向上拖离时间轴可精细定位。长按临时加速（默认 2 倍）。播放控制菜单提供倍速和定时关闭，原盘按需显示标题和角度选项。画面左侧可锁定和解锁播放控件。默认播放到 90% 标为已看，可在设置中修改。详情支持按单集、本季、之前各集或整部标记。
 - 进度按服务地址暂存在客户端，播放中约每 3 秒更新，暂停和退出播放页也会记录。断线后自动重试。已有会话在数据库重启期间仍能读取原片。普通视频持续卡顿时尝试重建会话并保留当前位置，重试耗尽后可手动重新连接。离开局域网前可[下载到本机](docs/M6进展.md)。
 
 ### iPhone 播放、下载与系统功能
@@ -244,7 +246,7 @@ MYMEDIA_MEDIA_ROOT="$(cd deploy/media && pwd -P)" cargo run --locked --manifest-
 - 底栏为首页、我的、搜索。从「我的 → 下载」管理本机副本。下载页可优先安排等待中的任务，存储管理按作品列出本机视频大小。清理前会确认，正在播放或下载的副本会保留。连播队列覆盖同一作品的全部本机分集。
 - 在「我的 → 设置 → 播放」选择看完后自动下载同季后续 1、2、3 或 5 集。默认关闭。看完自动移除本地副本是独立开关。iPhone 同时传输两项，视频分段由系统后台会话处理，准备附件和开始后续任务仍需应用获得运行时间。强制退出后重新打开应用可从已确认的连续位置继续。
 - 搜索结果和番剧列表共用海报网格，默认按名称排列，沿右侧首字母索引滑动可快速跳转。
-- 横屏双击中间暂停或继续播放，双击两侧分别快退、快进，横滑时顶部显示目标时间和总时长。长按加速时轻震一次。左侧上下滑动调屏幕亮度，退出时恢复原亮度，右侧上下滑动调系统音量。默认连播到最后一集后自动退出。支持系统画中画。服务端在停滞、持续低缓冲或连续丢帧时自动记录诊断，管理员可在概览查看。
+- 横屏双击画面任意位置暂停或继续播放，连续点按快退、快进按钮累加秒数。横滑时顶部显示目标时间、总时长和变化秒数。双指轻点暂停或继续，捏合调整画面，中央下滑退出。长按加速时轻震一次。左侧上下滑动调屏幕亮度，退出时恢复原亮度，右侧上下滑动调系统音量。连播等待 5 秒，包括已看完的分集。可取消、立即播放或重播。默认最后一集播完返回，可在播放设置改为停留。支持系统画中画。服务端在停滞、持续低缓冲或连续丢帧时自动记录诊断，管理员可在概览查看。
 - iPhone 默认使用系统“正在播放”，可通过锁屏、控制中心和耳机控制视频。锁屏时自动暂停，可手动继续。在「设置 → 播放 → 锁屏与灵动岛」可分别开启下载实时活动和额外的播放实时活动。后者默认关闭，开启后锁屏会多显示一张进度卡片。隐藏片名和海报同时适用于系统播放器和实时活动。
 - Siri 与快捷指令提供「继续观看」「搜索媒体库」「查看下载」。作品详情的「智能摘要与提问」仅将当前片名、简介和问题交给设备端 Apple 智能模型。模型不可用时可在本机按关键词查找原文。
 - 真机签名时给 MyMediaPhone 和 MyMediaLive 选择同一开发团队。应用图标使用 [Icon Composer](apple/AppIcon.icon) 的两层矢量播放键，分别渲染默认、深色、透明和着色外观。通过 App.xcconfig 的 MYMEDIA_BUNDLE_ID 配置主应用标识，扩展自动追加 .live。

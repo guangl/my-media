@@ -1,4 +1,5 @@
 import MyMediaAPI
+import MyMediaUI
 import SwiftUI
 
 #if os(macOS)
@@ -17,8 +18,8 @@ import SwiftUI
         HStack {
           Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
           TextField("搜索电影或剧集", text: $term).textFieldStyle(.plain).focused($focused)
-          if busy { ProgressView().controlSize(.small) }
-        }.padding(9).background(.primary.opacity(0.06), in: .rect(cornerRadius: 8))
+          if busy { MediaLoading().controlSize(.small) }
+        }.padding(9).mediaFieldSurface(radius: 8)
           .padding(.horizontal, 22).padding(.top, 8)
         List {
           ForEach(pages.items, id: \.id) { clip in
@@ -30,19 +31,19 @@ import SwiftUI
               Spacer()
               Button(added ? "已添加" : "添加", systemImage: added ? "checkmark" : "plus") {
                 add(clip)
-              }.buttonStyle(.borderless).disabled(added || included.count >= 5000)
+              }.buttonStyle(MediaButtonStyle(.inline)).disabled(added || included.count >= 5000)
             }.padding(.vertical, 4)
           }
           if failed {
-            Button("加载失败，重试") { Task { await fetch(term, after: pages.next) } }
+            MediaRetry("加载失败，重试") { Task { await fetch(term, after: pages.next) } }
           } else if !pages.next.isEmpty {
             let cursor = pages.next
-            ProgressView().controlSize(.small).frame(maxWidth: .infinity)
+            MediaLoading().controlSize(.small).frame(maxWidth: .infinity)
               .task(id: cursor) { await fetch(term, after: cursor) }
           } else if !busy && pages.items.isEmpty
             && !term.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
           {
-            Text("没有匹配的影片").foregroundStyle(.secondary)
+            MediaInlineState("没有匹配的影片", icon: "magnifyingglass").foregroundStyle(.secondary)
           }
         }.listStyle(.plain).scrollContentBackground(.hidden).padding(.horizontal, 14)
       }

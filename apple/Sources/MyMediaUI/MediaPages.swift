@@ -46,6 +46,16 @@ extension View {
   package func mediaSectionTitle() -> some View {
     font(.headline).accessibilityAddTraits(.isHeader)
   }
+
+  #if os(macOS)
+    package func mediaPanelSize(_ width: CGFloat, _ height: CGFloat, minimum: CGFloat = 380)
+      -> some View
+    {
+      frame(
+        minWidth: minimum, idealWidth: width, maxWidth: .infinity,
+        minHeight: min(height, 320), idealHeight: height, maxHeight: .infinity)
+    }
+  #endif
 }
 
 private struct MediaCard: ViewModifier {

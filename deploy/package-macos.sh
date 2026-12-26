@@ -13,7 +13,7 @@ git diff --quiet HEAD -- apple
 stage=$(mktemp -d "$dest/.stage-XXXXXXXX")
 mkdir "$stage/disk"
 trap 'rm -r "$stage"' EXIT
-app="$stage/disk/MyMedia.app"
+app="$stage/disk/片屿.app"
 contents="$app/Contents"
 mkdir -p "$contents/MacOS" "$contents/Resources"
 (cd apple && xcrun swift build --disable-automatic-resolution -c release)
@@ -29,7 +29,8 @@ plist="$contents/Info.plist"
 plutil -create xml1 "$plist"
 field() { plutil -insert "$1" -string "$2" "$plist"; }
 field CFBundleIdentifier local.mymedia.mac
-field CFBundleName MyMedia
+field CFBundleName 片屿
+field CFBundleDisplayName 片屿
 field CFBundleIconFile "$(plutil -extract CFBundleIconFile raw "$stage/icon/icons.plist")"
 field CFBundleIconName "$(plutil -extract CFBundleIconName raw "$stage/icon/icons.plist")"
 field CFBundleExecutable MyMedia
@@ -48,6 +49,6 @@ codesign --force --sign "${MYMEDIA_MAC_SIGN_IDENTITY:--}" --options runtime "$ap
 codesign --verify --strict --deep "$app"
 ln -s /Applications "$stage/disk/Applications"
 image="$dest/MyMedia-$version-${revision:0:12}.dmg"
-hdiutil create -quiet -volname MyMedia -srcfolder "$stage/disk" -format UDZO "$image"
+hdiutil create -quiet -volname 片屿 -srcfolder "$stage/disk" -format UDZO "$image"
 hdiutil verify "$image"
 (cd "$dest" && shasum -a 256 "$(basename "$image")" >"$(basename "$image").sha256")

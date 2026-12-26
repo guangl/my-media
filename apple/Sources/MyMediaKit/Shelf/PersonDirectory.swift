@@ -1,4 +1,5 @@
 import Foundation
+import MyMediaUI
 import SwiftUI
 
 struct PersonCandidate: Decodable, Identifiable {
@@ -107,15 +108,14 @@ struct DirectoryPage<Value: Sendable, Content: View>: View {
       if let value {
         content(value)
       } else if failed {
-        ContentUnavailableView {
-          Label("暂时无法获取资料", systemImage: "wifi.exclamationmark")
-        } description: {
-          Text("请检查网络和服务端的 \(source) 配置。")
-        } actions: {
+        MediaEmptyState(
+          "暂时无法获取资料", systemImage: "wifi.exclamationmark",
+          description: Text("请检查网络和服务端的 \(source) 配置。")
+        ) {
           Button("重试") { retry += 1 }
         }
       } else {
-        ProgressView("正在查询资料…")
+        MediaLoading("正在查询资料…")
       }
     }.task(id: retry) {
       guard value == nil else { return }
@@ -143,7 +143,7 @@ struct PersonSearch: View {
     DirectoryPage(load: search) { matches in
       List {
         if matches.isEmpty {
-          Text("没有找到相关人物")
+          MediaInlineState("没有找到相关人物", icon: "magnifyingglass")
         } else {
           Section("根据原名和代表作选择人物") {
             ForEach(matches) { candidate in
@@ -194,7 +194,7 @@ struct PersonFilmography: View {
         HStack {
           Portrait(url: store.client.portraitURL(person.photo))
           VStack(alignment: .leading) {
-            Text(person.name).font(.headline)
+            Text(person.name).mediaSectionTitle()
             if person.original != person.name { Text(person.original) }
             Text(
               [person.birthday, person.birthplace].filter { !$0.isEmpty }.joined(separator: " · "))
@@ -205,7 +205,7 @@ struct PersonFilmography: View {
           Task {
             await store.change(liked ? "unfavorite" : "favorite", favorite: person.favorite)
           }
-        }
+        }.buttonStyle(MediaButtonStyle(.capsule))
         if !store.message.isEmpty { Text(store.message).foregroundStyle(.secondary) }
         if !person.aliases.isEmpty {
           DisclosureGroup("别名") { Text(person.aliases.joined(separator: "、")) }
@@ -257,7 +257,7 @@ struct PersonFilmography: View {
                 if let clip = clips.first {
                   ClipDetail(client: store.client, library: clip.libraryID, clip: clip)
                 } else {
-                  Text("暂时无法读取此作品")
+                  MediaInlineState("暂时无法读取此作品", icon: "exclamationmark.circle")
                 }
               })
           } label: {

@@ -1,4 +1,5 @@
 import MyMediaAPI
+import MyMediaUI
 import SwiftUI
 
 struct RejectedProgress: View {
@@ -14,7 +15,6 @@ struct RejectedProgress: View {
       let address = client.address
       let sessions = journal.rejected[address]?.sorted() ?? []
       List {
-        if sessions.isEmpty { Text("当前没有被拒绝的进度。") }
         ForEach(sessions, id: \.self) { session in
           if let bytes = journal.pending(address)[session] {
             VStack(alignment: .leading) {
@@ -29,15 +29,17 @@ struct RejectedProgress: View {
                   Text(Date(timeIntervalSince1970: sample.offlineStarted).formatted())
                 }
               } else {
-                Text("无法读取播放记录")
+                MediaInlineState("无法读取播放记录", icon: "exclamationmark.circle")
               }
               Button("放弃这条进度", role: .destructive) {
                 snapshot = bytes
                 discarding = session
-              }.buttonStyle(.borderless)
+              }.buttonStyle(MediaButtonStyle(.inline))
             }
           }
         }
+      }.overlay {
+        if sessions.isEmpty { MediaEmptyState("没有待同步的播放进度", systemImage: "checkmark.icloud") }
       }.navigationTitle("未同步的播放进度")
         .toolbar {
           Button("重新提交") {

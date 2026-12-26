@@ -1,3 +1,4 @@
+import MyMediaUI
 import SwiftUI
 
 extension Playlist {
@@ -53,7 +54,6 @@ struct PlaylistView: View {
   @State private var status = ""
   @State private var loading = true
   @Environment(\.dismiss) private var dismiss
-  @Environment(\.colorScheme) private var scheme
 
   var body: some View {
     if let list = store.data.playlists.first(where: { $0.id == id }) {
@@ -82,21 +82,19 @@ struct PlaylistView: View {
               PlaybackLink {
                 player(current)
               } label: {
-                Label(list.currentID.isEmpty ? "播放" : "继续播放", systemImage: "play.fill")
-                  .font(.headline).frame(maxWidth: .infinity, minHeight: 48)
-                  .foregroundStyle(scheme == .dark ? Color.black : .white)
-                  .background(Cinema.tint(scheme), in: Capsule())
+                MediaPlayLabel(list.playTitle(current))
               }
-            }.buttonStyle(.plain)
+            }.buttonStyle(MediaCardButtonStyle())
           }
           if loading {
-            ProgressView().frame(maxWidth: .infinity)
+            MediaLoading().frame(maxWidth: .infinity)
           } else if list.items.isEmpty {
-            ContentUnavailableView(
+            MediaEmptyState(
               "暂无影片", systemImage: "film",
               description: Text("在影片详情页点“加入播放列表”即可添加。"))
           } else if clips.count < list.items.count {
-            Text("部分条目不可用或尚未下载。").foregroundStyle(.secondary)
+            MediaInlineState("部分条目不可用或尚未下载。", icon: "exclamationmark.circle").foregroundStyle(
+              .secondary)
           }
           ForEach(clips, id: \.id) { item in
             PlaybackLink {
@@ -117,7 +115,7 @@ struct PlaylistView: View {
                 Image(systemName: item.playable ? "play.fill" : "icloud.slash")
                   .font(.footnote).foregroundStyle(.secondary)
               }.contentShape(Rectangle())
-            }.buttonStyle(.plain).disabled(!item.playable)
+            }.buttonStyle(MediaCardButtonStyle()).disabled(!item.playable)
           }
         }.padding(Cinema.inset)
       }
@@ -131,8 +129,11 @@ struct PlaylistView: View {
           }
         }
       #endif
-      .task(id: list.items) {
-        loading = true
+      .task(id: store.viewingTask(list.items)) {
+        loading = clips.isEmpty
+        // A remote player can switch entries without changing the list membership.
+        await store.loadHome()
+        guard !Task.isCancelled else { return }
         let available = await store.available(list.items)
         guard !Task.isCancelled else { return }
         let lookup = Dictionary(
@@ -174,11 +175,17 @@ struct PlaylistView: View {
 }
 
 extension Playlist {
+  func playTitle(_ item: Clip) -> String {
+    if !item.shelfTime.isEmpty { return "继续播放 · " + item.shelfTime }
+    return currentID == item.id && !item.progress.watched ? "继续播放" : "播放"
+  }
+
   func subtitle(_ item: Clip) -> String {
     let season = item.season.isEmpty ? "" : (item.season == "0" ? "特别篇" : "第 \(item.season) 季")
     let episode =
       item.episode.isEmpty ? String(item.detail("date").prefix(4)) : "第 \(item.episode) 集"
-    return [season, episode, item.shelfQuality].filter { !$0.isEmpty }.joined(separator: " · ")
+    return [season, episode, item.progress.watched ? "已看" : item.shelfTime, item.shelfQuality]
+      .filter { !$0.isEmpty }.joined(separator: " · ")
   }
 }
 

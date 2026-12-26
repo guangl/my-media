@@ -51,7 +51,7 @@ extension PlayerModel {
     }
     if item.status == .failed {
       reportFault(.native)
-      error = item.error?.localizedDescription ?? "系统播放器无法播放此视频"
+      error = item.error.map(MediaIdentity.errorMessage) ?? "系统播放器无法播放此视频"
       return true
     }
     return false

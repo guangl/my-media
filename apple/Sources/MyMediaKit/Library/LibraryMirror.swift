@@ -45,6 +45,11 @@ actor LibraryMirror {
     return try Clip(serializedBytes: item.payload)
   }
 
+  // Reindex after a rename even when the library cursor did not change.
+  static func spotlightSnapshot(address: String, cursor: String) -> [String] {
+    [address, cursor, MediaIdentity.name]
+  }
+
   #if os(iOS)
     private var indexing = false
     private var pendingIndex: (String, Bool)?
@@ -58,7 +63,9 @@ actor LibraryMirror {
         pendingIndex = nil
         do {
           let key = "MyMedia.spotlight.snapshot"
-          let version = include ? [address, try checkpoint(address).cursor] : []
+          let version =
+            include
+            ? Self.spotlightSnapshot(address: address, cursor: try checkpoint(address).cursor) : []
           if UserDefaults.standard.stringArray(forKey: key) == version { continue }
           let index = CSSearchableIndex.default()
           UserDefaults.standard.removeObject(forKey: key)
@@ -73,6 +80,7 @@ actor LibraryMirror {
                 let work = clip.workKey.isEmpty ? clip.id : clip.workKey
                 guard seen.insert(clip.libraryID + "/" + work).inserted else { return nil }
                 let fields = CSSearchableItemAttributeSet(contentType: .movie)
+                fields.containerDisplayName = MediaIdentity.name
                 fields.title = clip.series.isEmpty ? clip.title : clip.series
                 fields.contentDescription = String(clip.summary.prefix(240))
                 fields.keywords = [clip.title, clip.libraryName, clip.detail("genres")]

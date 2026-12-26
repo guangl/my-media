@@ -6,6 +6,15 @@ import SwiftUI
 #endif
 
 enum ViewingPage: String, CaseIterable, Identifiable {
+  case gallery = "组件展示中心"
+  static var showsGallery: Bool {
+    #if DEBUG
+      true
+    #else
+      Bundle.main.object(forInfoDictionaryKey: "MyMediaComponentGallery") as? String == "YES"
+    #endif
+  }
+  static var available: [Self] { allCases.filter { $0 != .gallery || showsGallery } }
   case theme = "外观与主题"
   case home = "首页与媒体库"
   case playback = "播放"
@@ -19,6 +28,7 @@ enum ViewingPage: String, CaseIterable, Identifiable {
   }
   var icon: String {
     switch self {
+    case .gallery: "square.grid.2x2.fill"
     case .theme: "paintpalette"
     case .home: "square.grid.2x2"
     case .playback: "play.circle"
@@ -79,7 +89,7 @@ struct ViewingSettings: View {
   @State private var cached = false
   @State private var rows = HomeRow.standard
   @AppStorage("completePercent") private var percent = 90
-  @AppStorage("resumeBack") private var back = 0
+  @AppStorage("resumeBack") private var back = 5
   @AppStorage("removeWatchedDownloads") private var automaticRemoval = false
   @AppStorage("defaultRate") private var rate = 1.0
   @AppStorage("holdRate") private var hold = 2.0
@@ -125,12 +135,14 @@ struct ViewingSettings: View {
               .textFieldStyle(.plain).focusEffectDisabled()
           }
           .padding(.horizontal, 9).frame(height: 30)
-          .background(.primary.opacity(0.06), in: .rect(cornerRadius: 8))
+          .mediaFieldSurface(radius: 8)
           .padding(.horizontal, 8).padding(.vertical, 6)
-          if !ViewingPage.allCases.contains(where: { $0.matches(search) }) {
-            Text("没有匹配的设置分类").foregroundStyle(.secondary).padding(8)
+          if !ViewingPage.available.contains(where: { $0.matches(search) }) {
+            MediaInlineState("没有匹配的设置分类", icon: "magnifyingglass").foregroundStyle(.secondary)
+              .padding(8)
           }
           group("界面", [.theme, .home])
+          if ViewingPage.showsGallery { group("开发", [.gallery]) }
           group("观看", [.playback, .subscriptions])
           group("设备", [.devices, .controls])
         }.padding(10)
@@ -139,15 +151,29 @@ struct ViewingSettings: View {
     }
   #endif
 
+  #if os(macOS)
+    private func settingsForm(@ViewBuilder content: () -> some View) -> some View {
+      let form = Form { content() }.formStyle(.grouped)
+      return NavigationStack { form }
+    }
+  #endif
+
+  var seekSummary: String {
+    let back = rewind ?? seek
+    return back == seek ? "快退与快进 \(seek) 秒" : "快退 \(back) 秒 · 快进 \(seek) 秒"
+  }
+
+  var gallery: some View { ComponentGallery() }
+
   @ViewBuilder private var pages: some View {
     #if os(macOS)
       VStack(spacing: 0) {
         HStack(spacing: 12) {
-          Text("设置").font(.title2.bold())
+          MediaHeading("设置")
           Divider().frame(height: 16)
           if compact {
             Picker("设置分类", selection: $page) {
-              ForEach(ViewingPage.allCases) { Text($0.rawValue).tag($0) }
+              ForEach(ViewingPage.available) { Text($0.rawValue).tag($0) }
             }.labelsHidden().fixedSize()
           } else {
             Text(page.rawValue).font(.headline).foregroundStyle(.secondary)
@@ -164,23 +190,23 @@ struct ViewingSettings: View {
             Divider()
           }
           Group {
-            if page == .theme, let theme {
-              ThemeEditor(store: theme, embedded: true)
-            } else {
-              NavigationStack {
-                Form {
-                  switch page {
-                  case .playback: playback
-                  case .subscriptions: SubscriptionSettings(address: client.address)
-                  case .controls: controls
-                  case .home:
-                    homeButton
-                    library
-                  case .theme: Text("外观设置暂不可用")
-                  case .devices: ConnectionView(embedded: true)
-                  }
-                }.formStyle(.grouped)
-              }.id(page)
+            switch page {
+            case .gallery: gallery
+            case .theme:
+              if let theme {
+                ThemeEditor(store: theme, embedded: true)
+              } else {
+                MediaInlineState("外观设置暂不可用", icon: "exclamationmark.circle")
+              }
+            case .playback: settingsForm { playback }
+            case .subscriptions: settingsForm { SubscriptionSettings(address: client.address) }
+            case .controls: settingsForm { controls }
+            case .home:
+              settingsForm {
+                homeButton
+                library
+              }
+            case .devices: settingsForm { ConnectionView(embedded: true) }
             }
           }.id(page).mediaPage().frame(
             maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -196,7 +222,7 @@ struct ViewingSettings: View {
           NavigationLink {
             Form { controls }.navigationTitle("手势与控制")
           } label: {
-            row("手势与控制", "hand.tap", "快退 \(rewind ?? seek) 秒 · 快进 \(seek) 秒")
+            row("手势与控制", "hand.tap", seekSummary)
           }
           NavigationLink {
             Form { playback }.navigationTitle("播放")
@@ -214,6 +240,15 @@ struct ViewingSettings: View {
           themeButton
         }
         Section("设备") { devices }
+        if ViewingPage.showsGallery {
+          Section("开发") {
+            NavigationLink {
+              gallery.navigationTitle(ViewingPage.gallery.rawValue)
+            } label: {
+              row(ViewingPage.gallery.rawValue, ViewingPage.gallery.icon)
+            }
+          }
+        }
       }.navigationTitle("设置").navigationBarTitleDisplayMode(.inline)
     #endif
   }
@@ -232,7 +267,7 @@ struct ViewingSettings: View {
           page = item
         } label: {
           MediaNavigationLabel(item.rawValue, icon: item.icon, selected: selected, tint: tint)
-        }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
+        }.buttonStyle(MediaCardButtonStyle()).accessibilityAddTraits(selected ? .isSelected : [])
       }
     }
   }
@@ -241,11 +276,7 @@ struct ViewingSettings: View {
 
 extension ViewingSettings {
   private func row(_ name: String, _ icon: String, _ value: String = "") -> some View {
-    HStack {
-      Label(name, systemImage: icon).foregroundStyle(.primary, .tint)
-      Spacer()
-      Text(value).font(.subheadline).foregroundStyle(.secondary)
-    }.frame(minHeight: 38).contentShape(Rectangle())
+    MediaLinkLabel(name, icon: icon, value: value)
   }
 
   var themeButton: some View {
@@ -253,7 +284,7 @@ extension ViewingSettings {
       editingTheme = true
     } label: {
       row("外观与主题", "paintpalette", theme?.settings.appearance.rawValue ?? "")
-    }.buttonStyle(.plain)
+    }.buttonStyle(MediaCardButtonStyle())
   }
 
   private var homeButton: some View {
@@ -261,7 +292,7 @@ extension ViewingSettings {
       editingHome = true
     } label: {
       row("首页栏目", "square.grid.2x2", "显示 " + rows.filter(\.enabled).count.formatted() + " 项")
-    }.buttonStyle(.plain)
+    }.buttonStyle(MediaCardButtonStyle())
   }
 
   @ViewBuilder private var library: some View {
@@ -269,7 +300,7 @@ extension ViewingSettings {
       cached = true
     } label: {
       row("媒体资料缓存", "internaldrive", "")
-    }.buttonStyle(.plain)
+    }.buttonStyle(MediaCardButtonStyle())
   }
 
   @ViewBuilder var devices: some View {
@@ -354,7 +385,11 @@ extension ViewingSettings {
     } header: {
       Text("播放操作")
     } footer: {
-      Text("双击画面中间暂停或继续播放，左侧快退，右侧快进。")
+      #if os(iOS)
+        Text("双击暂停或继续。按住画面或黑边临时加速，松手恢复。当前已是 2× 时，按住以 3× 播放。")
+      #else
+        Text("使用播放栏或下方快捷键控制播放。")
+      #endif
     }
     #if os(macOS)
       ShortcutSettings().fields

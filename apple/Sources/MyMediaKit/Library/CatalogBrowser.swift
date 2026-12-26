@@ -195,8 +195,8 @@ struct CatalogBrowser: View {
       .overlay { if waiting { catalogPlaceholder.padding(.trailing, indexed ? 12 : 0) } }
       .safeAreaInset(edge: .top) {
         if !summaryQueue.failed.isEmpty {
-          Button("季集数和观看状态加载失败，重试") { summaryQueue.retry() }
-            .font(.footnote).padding(8).background(.regularMaterial, in: Capsule())
+          MediaRetry("季集数和观看状态加载失败，重试") { summaryQueue.retry() }
+            .font(.footnote).mediaNotice()
         }
       }
       .toolbar {
@@ -232,7 +232,7 @@ struct CatalogBrowser: View {
           ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill"
       ) {
         editFilters?()
-      }.labelStyle(.iconOnly)
+      }.buttonStyle(MediaButtonStyle(.icon))
     }
   }
 
@@ -256,12 +256,12 @@ extension CatalogBrowser {
       } else if loading {
         catalogPlaceholder
       } else if failed {
-        Button("读取片库失败，重试") {
+        MediaRetry("读取片库失败，重试") {
           loading = true
           retry += 1
         }.frame(maxHeight: .infinity)
       } else if pages.items.isEmpty {
-        ContentUnavailableView(
+        MediaEmptyState(
           query.search.isEmpty ? "暂无匹配条目" : "没有找到相关内容",
           systemImage: query.search.isEmpty ? "film.stack" : "magnifyingglass",
           description: Text(query.search.isEmpty ? "请检查扫描结果或更换筛选条件。" : "换个关键词或搜索范围试试。")
@@ -280,9 +280,9 @@ extension CatalogBrowser {
   @ViewBuilder private var moreResults: some View {
     if !pages.next.isEmpty {
       if moreFailed {
-        Button("加载失败，重试") { retryLibrary() }
+        MediaRetry("加载失败，重试") { retryLibrary() }
       } else {
-        ProgressView()
+        MediaLoading()
           .frame(maxWidth: .infinity, minHeight: 44)
           .onGeometryChange(for: Bool.self) { proxy in
             // A fast scroll can pass the footer into the next library between frames.
@@ -339,16 +339,16 @@ extension CatalogBrowser {
   @ViewBuilder private var browserHeader: some View {
     if embedded && !expanded && !phoneSearch {
       HStack {
-        Text(sectionName).font(.headline)
+        Text(sectionName).mediaSectionTitle()
         if let sectionCount, query.filter.isEmpty && query.rules.values.isEmpty {
           Text(sectionCount).font(.subheadline).foregroundStyle(.secondary)
         }
         Spacer()
         controls
-      }.padding(.horizontal).buttonStyle(.borderless).frame(minHeight: 38).tint(.primary)
+      }.padding(.horizontal).frame(minHeight: 38).tint(.primary)
     }
     if previewFailed {
-      Button("暂时显示上次内容，点击重试") { retry += 1 }.buttonStyle(.borderless)
+      MediaRetry("暂时显示上次内容，点击重试") { retry += 1 }
     }
     if !loading && !failed && pages.literalSearch {
       Text("当前仅按原文匹配。可缩小搜索范围，或稍后再试拼音搜索。")

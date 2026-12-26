@@ -239,10 +239,10 @@ function EventPage({
             >
               更早日志
             </Button>
-            <a download="MyMedia-日志.json" href={pageDownload}>
+            <a download="片屿-日志.json" href={pageDownload}>
               导出本页
             </a>
-            <a href={"/manage/events/export?" + params.toString()} download="MyMedia-日志.ndjson">
+            <a href={"/manage/events/export?" + params.toString()} download="片屿-日志.ndjson">
               导出全部筛选结果
             </a>
           </Group>

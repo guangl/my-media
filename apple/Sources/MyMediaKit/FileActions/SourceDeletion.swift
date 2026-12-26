@@ -1,5 +1,6 @@
 import Foundation
 import MyMediaAPI
+import MyMediaUI
 import Observation
 import SwiftUI
 
@@ -289,7 +290,7 @@ struct SourceDeletion: View {
         } else if !model.needsReview {
           selection
         }
-        if model.busy { ProgressView() }
+        if model.busy { MediaLoading() }
         if !model.message.isEmpty { Text(model.message).foregroundStyle(.red) }
       }.formStyle(.grouped).disabled(model.busy)
         .navigationTitle("删除服务器源文件")
@@ -323,7 +324,11 @@ struct SourceDeletion: View {
       }
       if model.scope == "batch" {
         if clip.supportsEpisodes && complete == nil {
-          if batchFailed { Text("读取失败，请重新选择范围") } else { ProgressView("正在读取完整集数") }
+          if batchFailed {
+            MediaInlineState("读取失败，请重新选择范围", icon: "exclamationmark.circle")
+          } else {
+            MediaLoading("正在读取完整集数")
+          }
         }
         ForEach(batchRows, id: \.id) { item in
           Toggle(
@@ -341,7 +346,7 @@ struct SourceDeletion: View {
           }
         }
       }
-      Button("预览删除清单") { perform() }
+      Button("预览删除清单") { perform() }.buttonStyle(MediaButtonStyle())
         .disabled(!model.canPreview(batchRows))
     }
   }

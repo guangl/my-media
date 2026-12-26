@@ -1,3 +1,4 @@
+import MyMediaUI
 import SwiftData
 import SwiftUI
 
@@ -82,8 +83,10 @@ struct DownloadStorage: View {
         Section("视频文件") {
           LabeledContent("本机占用", value: bytes(copies.reduce(0) { $0 + $1.received }))
           if let free = store.available { LabeledContent("剩余空间", value: bytes(free)) }
-          Button("清理全部已看副本", role: .destructive) { prepare(copies) }
-            .disabled(!copies.contains { store.removable($0) })
+          Button("清理全部已看副本", role: .destructive) { prepare(copies) }.buttonStyle(
+            MediaButtonStyle(.inline)
+          )
+          .disabled(!copies.contains { store.removable($0) })
           if !issue.isEmpty { Text(issue).foregroundStyle(.secondary) }
         }
         let groups = Dictionary(grouping: copies) { row in
@@ -94,8 +97,10 @@ struct DownloadStorage: View {
           let rows = groups[key] ?? []
           Section(key.last ?? "") {
             LabeledContent("\(rows.count) 个文件", value: bytes(rows.reduce(0) { $0 + $1.received }))
-            Button("清理该作品已看副本", role: .destructive) { prepare(rows) }
-              .disabled(!rows.contains { store.removable($0) })
+            Button("清理该作品已看副本", role: .destructive) { prepare(rows) }.buttonStyle(
+              MediaButtonStyle(.inline)
+            )
+            .disabled(!rows.contains { store.removable($0) })
           }
         }
       }

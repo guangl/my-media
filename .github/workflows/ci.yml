@@ -331,6 +331,14 @@ jobs:
       - name: Build iPhone client
         working-directory: apple
         run: xcodebuild -project Phone/MyMedia.xcodeproj -scheme MyMediaPhone -destination 'generic/platform=iOS' -disableAutomaticPackageResolution -configuration Release CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO CONFIGURATION_BUILD_DIR="$RUNNER_TEMP/phone-build" build
+      - name: Verify installed iPhone and WidgetKit names
+        run: |
+          app="$RUNNER_TEMP/phone-build/片屿.app"
+          test -x "$app/片屿"
+          for key in CFBundleDisplayName CFBundleName; do
+            test "$(plutil -extract "$key" raw "$app/Info.plist")" = "片屿"
+            test "$(plutil -extract "$key" raw "$app/PlugIns/MyMediaLive.appex/Info.plist")" = "片屿实时活动"
+          done
       - name: Test phone playback rendering and route picker gestures
         working-directory: apple
         run: |
@@ -350,8 +358,8 @@ jobs:
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/phone/Payload"
           cd "$RUNNER_TEMP/phone"
-          test -x ../phone-build/MyMedia.app/PlugIns/MyMediaLive.appex/MyMediaLive
-          ditto ../phone-build/MyMedia.app Payload/MyMedia.app
+          test -x ../phone-build/片屿.app/PlugIns/MyMediaLive.appex/MyMediaLive
+          ditto ../phone-build/片屿.app Payload/片屿.app
           asset="MyMedia-${GITHUB_REF_NAME#v}-${GITHUB_SHA:0:12}-unsigned.ipa"
           ditto -c -k --keepParent Payload "$asset"
           shasum -a 256 "$asset" > "$asset.sha256"

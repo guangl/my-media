@@ -195,6 +195,8 @@ with TemporaryDirectory() as tmp, sync_playwright() as playwright:
         page.get_by_label("数据库名", exact=True).fill(config["dbname"])
         page.get_by_label("用户名", exact=True).fill(config["user"])
         page.get_by_label("密码", exact=True).fill(config.get("password", ""))
+        assert page.locator("header .brand").inner_text().strip() == "片屿"
+        assert page.get_by_label("服务器名称").input_value() == "片屿"
         button = page.get_by_text("测试连接", exact=True)
         button.click()
         page.get_by_text("请输入 1 至 65535 的端口", exact=True).wait_for()
@@ -558,7 +560,7 @@ with TemporaryDirectory() as tmp, sync_playwright() as playwright:
         page.get_by_text("浏览器往返", exact=False).wait_for()
         with page.expect_download() as download:
             page.get_by_role("button", name="下载报告").click()
-        assert download.value.suggested_filename == "MyMedia-诊断.json"
+        assert download.value.suggested_filename == "片屿-诊断.json"
         check_live_logs(page)
         page.get_by_text("运行日志",exact=True).click()
         choose(page.get_by_role("combobox", name="日志类别"), "scan")

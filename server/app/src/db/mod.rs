@@ -124,6 +124,13 @@ pub struct Settings {
     pub subtitle_mode: String,
 }
 
+pub(super) fn display_server_name(name: &str) -> &str {
+    match name {
+        "MyMedia" => "片屿",
+        custom => custom,
+    }
+}
+
 pub async fn settings(c: &mut AsyncPgConnection) -> Result<Settings> {
     sql_query("SELECT server_name, cache_gib, scan_limit, playback_cache_mode, playback_cache_mib, completion_mode, subtitle_mode FROM mymedia.settings WHERE singleton")
         .get_result(c)

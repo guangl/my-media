@@ -50,6 +50,29 @@ final class ShelfStore {
     return value
   }
 
+  @ObservationIgnored private var snapshot = ViewingSnapshot()
+  @ObservationIgnored private var checking = false
+
+  func checkViewingChanges(fetch: (String) async throws -> WatchReply) async throws -> Bool {
+    guard !checking else { return false }
+    checking = true
+    defer { checking = false }
+    let reply = try await fetch(snapshot.cursor)
+    try Task.checkCancellation()
+    guard snapshot.receive(reply) else { return false }
+    ViewingChanges.shared.playbackSaved(client.address)
+    return true
+  }
+
+  struct ViewingTask<Value: Equatable>: Equatable {
+    let value: Value
+    let revision: Int
+  }
+
+  func viewingTask<Value: Equatable>(_ value: Value) -> ViewingTask<Value> {
+    ViewingTask(value: value, revision: ViewingChanges.shared.revision(client.address))
+  }
+
   let client: PlaybackClient
   let directory: LibraryDirectory
   @ObservationIgnored var now: () -> ContinuousClock.Instant = { .now }
