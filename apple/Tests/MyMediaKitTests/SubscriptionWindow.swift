@@ -80,13 +80,18 @@
       try click(NSPoint(x: rect.midX, y: rect.midY))
     }
 
-    func press(row index: Int, fromStart leading: CGFloat? = nil, fromEnd trailing: CGFloat = 40)
+    func press(
+      row index: Int, fromStart leading: CGFloat? = nil, fromEnd trailing: CGFloat = 40,
+      fromBottom bottom: CGFloat? = nil
+    )
       throws
     {
       let table = try #require(controls(NSTableView.self).first)
       try #require((0..<table.numberOfRows).contains(index))
       let row = table.rect(ofRow: index)
-      let point = NSPoint(x: leading.map { row.minX + $0 } ?? row.maxX - trailing, y: row.midY)
+      let point = NSPoint(
+        x: leading.map { row.minX + $0 } ?? row.maxX - trailing,
+        y: bottom.map { row.maxY - $0 } ?? row.midY)
       try click(table.convert(point, to: nil))
     }
 
