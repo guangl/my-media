@@ -40,7 +40,7 @@ extension ShelfStore {
     return ids.compactMap { id in
       guard let copy = try? store.lookup(client.address, item: id), store.localFile(copy) != nil
       else { return nil }
-      return copy.clip
+      return copy.playbackClip
     }
   }
 }

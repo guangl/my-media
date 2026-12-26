@@ -5,10 +5,69 @@ import Testing
 @testable import MyMediaKit
 
 #if os(iOS)
+  import AVFoundation
   import AVKit
   import UIKit
 #else
   import AppKit
+#endif
+
+#if os(iOS)
+  @Test @MainActor func openingTaskEndsOnceOnCompletionOrExpiration() {
+    for expires in [true, false] {
+      var expire: (@MainActor @Sendable () -> Void)?
+      var ended: [UIBackgroundTaskIdentifier] = []
+      let id = UIBackgroundTaskIdentifier(rawValue: 42)
+      let task = PlaybackOpeningTask(
+        begin: {
+          expire = $0
+          return id
+        }, end: { ended.append($0) })
+      #expect(ended.isEmpty)
+      if expires { expire?() }
+      #expect(ended.count == (expires ? 1 : 0))
+      task.finish()
+      expire?()
+      #expect(ended == [id])
+    }
+    let denied = PlaybackOpeningTask(
+      begin: { _ in .invalid }, end: { _ in Issue.record("Ended invalid task") })
+    denied.finish()
+  }
+
+  @Test @MainActor func promotingPreloadedEpisodeConfiguresMovieAudio() throws {
+    let audio = AVAudioSession.sharedInstance()
+    let previous = (audio.category, audio.mode, audio.categoryOptions)
+    defer { try? audio.setCategory(previous.0, mode: previous.1, options: previous.2) }
+    try audio.setCategory(.soloAmbient, mode: .default)
+    let client = PlaybackClient(address: "http://127.0.0.1")
+    let current = PlayerModel(client: client, downloads: nil)
+    let next = PlayerModel(client: client, downloads: nil)
+    defer {
+      current.close()
+      next.close()
+    }
+    next.native.replaceCurrentItem(with: AVPlayerItem(asset: AVMutableComposition()))
+    next.info = SessionInfo()
+    current.nextID = "next"
+    current.warm = next
+    #expect(next.paused && audio.category == .soloAmbient)
+    try #require(current.take("next") === next)
+    // The hostless simulator test runner can report protected data unavailable.
+    // In that state only a remote play command for a ready item is allowed.
+    if !UIApplication.shared.isProtectedDataAvailable {
+      #expect(next.paused && audio.category == .soloAmbient)
+      next.pause(false, remote: true)
+      #expect(next.paused)
+      next.ready = true
+      next.pause(false, remote: true)
+    }
+    #expect(!next.paused && next.error.isEmpty)
+    #expect(audio.category == .playback)
+    #expect(audio.mode == .moviePlayback)
+    next.pause(true)
+    #expect(next.paused && next.native.rate == 0)
+  }
 #endif
 
 #if os(macOS)

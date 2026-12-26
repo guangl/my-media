@@ -23,6 +23,15 @@ final class OfflineCopy {
   var alternateVersions: Data?
   @Attribute(.externalStorage) var poster: Data?
   var clip: Clip? { try? Clip(serializedBytes: metadata) }
+  var playbackClip: Clip? {
+    guard var item = clip else { return nil }
+    guard item.hasProgress || watched || position > 0 else { return item }
+    item.progress.itemID = item.id
+    item.progress.duration = duration
+    item.progress.position = position
+    item.progress.watched = watched
+    return item
+  }
   var info: SessionInfo? { try? SessionInfo(serializedBytes: playback) }
   var watched = false
   var position = 0.0

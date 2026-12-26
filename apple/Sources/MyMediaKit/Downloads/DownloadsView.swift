@@ -25,7 +25,7 @@ struct DownloadsView: View {
             if !store.message.isEmpty { Text(store.message).foregroundStyle(.secondary) }
             ForEach(rows, id: \.key) { row in
               VStack(alignment: .leading, spacing: 8) {
-                if let file = store.localFile(row), let clip = row.clip {
+                if let file = store.localFile(row), let clip = row.playbackClip {
                   PlaybackLink {
                     PlayerScreen(
                       client: client, clip: clip,
@@ -236,7 +236,7 @@ extension DownloadsView {
     }
     private func downloadedRows(_ available: [OfflineCopy]) -> some View {
       ForEach(available, id: \.key) { row in
-        if let clip = row.clip { downloadTile(row, clip: clip) }
+        if let clip = row.playbackClip { downloadTile(row, clip: clip) }
       }
     }
 
@@ -298,15 +298,10 @@ extension DownloadsView {
     guard !clip.series.isEmpty else { return [clip] }
     let all = (try? store.allCopies(client.address)) ?? rows
     return all.compactMap { copy -> Clip? in
-      guard let item = copy.clip, item.libraryID == clip.libraryID,
+      guard let item = copy.playbackClip, item.libraryID == clip.libraryID,
         item.series == clip.series, item.workKey == clip.workKey, store.localFile(copy) != nil
       else { return nil }
-      var result = item
-      if copy.watched || copy.position > 0 {
-        result.progress.watched = copy.watched
-        result.progress.position = copy.position
-      }
-      return result
+      return item
     }.sorted { lhs, rhs in
       let left = (Int(lhs.season) ?? 0, Int(lhs.episode) ?? 0)
       let right = (Int(rhs.season) ?? 0, Int(rhs.episode) ?? 0)
