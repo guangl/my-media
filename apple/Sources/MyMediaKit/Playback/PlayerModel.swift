@@ -79,6 +79,8 @@ final class PlayerModel {
   @ObservationIgnored var endTask: Task<Void, Never>?
   private(set) var clipID = ""
   private var smartCandidate: Clip?
+  @ObservationIgnored private var checkpoint = ResumeCheckpoint()
+  private var libraryID = ""
   var pendingSeek = PendingSeek()
   var primingSeek: Bool { pendingSeek.priming }
   var audioTask: Task<Void, Never>?
@@ -112,6 +114,7 @@ final class PlayerModel {
     paused = preload
     discAngle = 0
     clipID = clip.id
+    libraryID = clip.libraryID
     smartCandidate = clip
     let preferences = TrackPreferences(clip, server: client.address)
     trackPreferences = preferences
@@ -162,8 +165,8 @@ extension PlayerModel {
     speed = trackPreferences?.rate ?? result.speed
     audio = result.audio.isEmpty ? "auto" : result.audio
     subtitle = result.selectedSubtitle()
-    current = Self.startPosition(
-      result.position, back: UserDefaults.standard.integer(forKey: "resumeBack"),
+    current = checkpoint.start(
+      at: result.position, back: UserDefaults.standard.object(forKey: "resumeBack") as? Int ?? 5,
       fromStart: fromStart)
     if let reviewAt { current = min(result.duration, max(0, reviewAt)) }
     do { try load(result) } catch {
@@ -250,9 +253,8 @@ extension PlayerModel {
     recovery.resetBudget()
     undoExpiry?.cancel()
     undoPosition = nil
-    if !fromMarker {
-      skips.userSeek(value)
-    }
+    if !fromMarker { skips.userSeek(value) }
+    if let info { checkpoint.seek(to: max(0, min(info.duration, value))) }
     move(to: value, interactive: !fromMarker, skipOrigin: fromMarker ? current : nil)
   }
 
@@ -269,25 +271,29 @@ extension PlayerModel {
   }
 
   private func sample() {
-    guard reviewAt == nil, let info, ready else { return }
+    guard reviewAt == nil, let info, ready || (finished && checkpoint.explicitlySought) else {
+      return
+    }
     sequence += 1
     var req = WatchRequest()
     req.action = "progress"
     req.session = info.session
-    req.position = current
+    checkpoint.advance(to: current)
+    req.position = min(info.duration, checkpoint.position)
     req.sequence = sequence
     req.speed = speed
     req.elapsed = elapsed
     req.audio = info.savedAudio(audio)
     if importedCaptions == nil { req.subtitle = subtitle }
     let percent = UserDefaults.standard.integer(forKey: "completePercent")
-    req.watched = ended || current / info.duration * 100 >= Double(percent == 0 ? 90 : percent)
+    req.watched = ended || req.position / info.duration * 100 >= Double(percent == 0 ? 90 : percent)
     if req.watched, let candidate = smartCandidate {
       smartCandidate = nil
       downloads?.scheduleNext(candidate, server: client.address)
     }
     offline?.checkpoint(&req)
-    ProgressJournal.shared.record(req, for: client.address)
+    ProgressJournal.shared.record(
+      req, for: client.address, closingLibrary: finished ? libraryID : nil)
     lastSample = ContinuousClock.now
     Task { [sample = playbackSample(req)] in
       await ProgressJournal.shared.flush(client, sample: sample)
@@ -353,6 +359,7 @@ extension PlayerModel {
         recovery.motion(at: now, position: paused ? nil : time)
       }
       if !paused || abs(current - time) > 0.005 { current = time }
+      checkpoint.advance(to: time)
       lastTime = time
     }
   }
@@ -399,7 +406,7 @@ extension PlayerModel {
         let previous = (current, audio, subtitle)
         if title != nil {
           sample()
-          pendingSeek = PendingSeek()
+          pendingSeek.invalidate()
           current = next.position
           audio = "auto"
           subtitle = next.selectedSubtitle()
@@ -417,7 +424,10 @@ extension PlayerModel {
         }
         previousBuffer?.stop()
         if let angle { discAngle = angle }
-        if title != nil { resetTitle() }
+        if title != nil {
+          checkpoint.seek(to: current)
+          resetTitle()
+        }
         sequence = 0
         elapsed = 0
         info = next

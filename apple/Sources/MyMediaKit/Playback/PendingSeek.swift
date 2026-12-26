@@ -20,6 +20,14 @@ struct PendingSeek {
     id == generation && destination != nil
   }
 
+  // Do not recycle an ID while a completion from the previous timeline can still arrive.
+  mutating func invalidate() {
+    destination = nil
+    skipOrigin = nil
+    completed = false
+    priming = false
+  }
+
   mutating func begin(_ time: Double, prime: Bool = false, skipOrigin: Double? = nil) -> Int {
     // A buffered follow-up can replace a paused pre-read before its callback.
     // Keep the rate suppressed until the newest exact seek completes.
@@ -88,11 +96,14 @@ extension PlayerModel {
   }
 
   private func finishSeek(_ target: CMTime, generation: Int) {
+    guard let item = native.currentItem else { return }
     native.seek(
       to: target, toleranceBefore: .zero, toleranceAfter: .zero
-    ) { [weak self] completed in
+    ) { [weak self, weak item] completed in
       Task { @MainActor in
-        guard let self, !self.finished, self.pendingSeek.isCurrent(generation) else { return }
+        guard let self, let item, !self.finished, self.native.currentItem === item,
+          self.pendingSeek.isCurrent(generation)
+        else { return }
         let restoreRate = self.primingSeek
         self.pendingSeek.complete(generation, succeeded: completed)
         if restoreRate { self.native.rate = self.effectiveRate }

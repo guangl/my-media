@@ -287,3 +287,47 @@ import Testing
   #expect(paused[MPNowPlayingInfoPropertyPlaybackRate] as? Double == 0)
   #expect(paused[MPNowPlayingInfoPropertyElapsedPlaybackTime] as? Double == 520)
 }
+
+@Test @MainActor func resumeLeadInAndLateClockCannotEraseSavedEpisode() {
+  var progress = ResumeCheckpoint()
+  let start = progress.start(at: 840, back: 5, fromStart: false)
+  #expect(start == 835)
+  progress.advance(to: start + 1)
+  #expect(progress.position == 840)
+  progress.advance(to: 847)
+  progress.advance(to: 6.68)
+  #expect(progress.position == 847)
+  progress.seek(to: 90)
+  progress.advance(to: 91)
+  #expect(progress.position == 91)
+  let replay = progress.start(at: 847, back: 5, fromStart: true)
+  #expect(replay == 0 && progress.position == 0)
+}
+
+@Test @MainActor func closingProgressRefreshesHomeOnlyAfterLatestWriteSucceeds() async throws {
+  let server = UUID().uuidString
+  let defaults = try #require(UserDefaults(suiteName: server))
+  defer { defaults.removePersistentDomain(forName: server) }
+  let journal = ProgressJournal(storage: defaults)
+  let store = ShelfStore.shared(PlaybackClient(address: server))
+  store.preview = HomePreview(libraries: [], counts: nil, clips: [:])
+  let before = ViewingChanges.shared.revision(server)
+  let sample = try WatchRequest(
+    jsonUTF8Bytes: Data(#"{"session":"episode4","position":840,"sequence":1}"#.utf8))
+  let final = try WatchRequest(
+    jsonUTF8Bytes: Data(#"{"session":"episode4","position":120,"sequence":2}"#.utf8))
+  journal.record(sample, for: server)
+  await journal.replay(server) { sent in
+    if sent == sample {
+      journal.record(final, for: server, closingLibrary: "anime")
+    } else {
+      throw URLError(.networkConnectionLost)
+    }
+  }
+  #expect(store.preview != nil && ViewingChanges.shared.revision(server) == before)
+  await journal.replay(server) { sent in
+    #expect(sent == final)
+  }
+  #expect(store.preview == nil && ViewingChanges.shared.revision(server) == before + 1)
+  #expect(journal.pending(server).isEmpty)
+}
