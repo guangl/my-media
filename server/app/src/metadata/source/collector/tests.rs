@@ -1,4 +1,7 @@
-use super::{listed_episode, number, tmdb_episode, tmdb_work, unique_match, verified};
+use super::{
+    anibt_series, complete_subject, listed_episode, number, tmdb_episode, tmdb_work, unique_match,
+    verified,
+};
 use crate::metadata::chinese_field;
 use crate::metadata::source::Source;
 use crate::mymedia::v1::Candidate;
@@ -239,4 +242,28 @@ fn latin_episode_text_under_chinese_locale_still_needs_localization() {
     assert_eq!(fields["episodeTitle"], "Open Your Heart");
     assert!(!chinese_field(&fields, "episodeTitle"));
     assert!(chinese_field(&fields, "episodeSummary"));
+}
+
+#[test]
+fn anibt_requires_unique_tv_subject_and_trusted_cover() {
+    let row = json!({"bgmId":42,"kind":"TV","title":{"chinese":"作品","japanese":"原名"},"cover":"https://example.org/poster.jpg"});
+    let mut data = json!({"ok":true,"data":{"byWeekday":[{"animes":[row]}]}});
+    let fields = anibt_series(&data, "42").unwrap();
+    assert_eq!(fields["original"], "原名");
+    assert_eq!(fields["poster"], "");
+    assert!(anibt_series(&data, "43").is_none());
+    data["data"]["byWeekday"][0]["animes"] = json!([row, row]);
+    assert!(anibt_series(&data, "42").is_none());
+}
+
+#[test]
+fn fallback_rejects_partial_or_ambiguous_episode_lists() {
+    let mut data = json!({"id":42,"type":2,"eps_count":2,"eps":[{"id":10,"sort":1,"type":0},{"id":11,"sort":2,"type":0}]});
+    assert_eq!(complete_subject(&data, "42").unwrap().len(), 2);
+    assert!(complete_subject(&data, "43").is_none());
+    data["eps_count"] = json!(3);
+    assert!(complete_subject(&data, "42").is_none());
+    data["eps_count"] = json!(2);
+    data["eps"][1]["sort"] = json!(1);
+    assert!(complete_subject(&data, "42").is_none());
 }

@@ -3,6 +3,10 @@ WITH gate AS MATERIALIZED (SELECT mymedia.in_window('subtitle') AND mymedia.work
  SELECT item_id FROM mymedia.subtitle_job,gate WHERE gate.locked AND mymedia.dependencies_ready(subtitle_job.item_id,'subtitle')
  AND NOT EXISTS (SELECT FROM mymedia.catalog c JOIN mymedia.library l ON l.id=c.library_id
                  WHERE c.id=subtitle_job.item_id AND NOT c.removed AND c.root=ANY(l.unavailable))
+ -- Intake may change the path without changing the fingerprint.
+ AND NOT (auto_fill AND EXISTS (
+    SELECT FROM mymedia.catalog c WHERE c.id=subtitle_job.item_id
+    AND c.fingerprint=subtitle_job.version AND NOT c.removed AND c.note='等待入库整理'))
  -- Queue frame sampling behind the same library's initial disk reads.
  AND NOT (review AND priority<=0 AND EXISTS (
     SELECT FROM mymedia.scan sc JOIN mymedia.catalog f ON f.library_id=sc.library_id

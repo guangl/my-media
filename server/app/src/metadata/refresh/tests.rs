@@ -1,6 +1,6 @@
 use super::mapping::{clear_previous_episode, enrich, lookup, parse, sidecar};
 use super::{
-    Job,
+    Job, bangumi_hint,
     policy::{combine, episode_interval, merge, refresh_days},
     thumbnail::original_url,
     tmdb_hint,
@@ -389,4 +389,18 @@ fn reviewed_episode_rejects_changed_targets_and_preserves_manual_choices() {
     assert!(lookup(&job).unwrap().is_some());
     job.fields["groupId"] = json!("custom");
     assert!(lookup(&job).unwrap().is_none());
+}
+
+#[test]
+fn subscription_id_is_unambiguous_and_library_relative() {
+    assert_eq!(
+        bangumi_hint("/tv/A S01E14 [bangumiid=675448].mkv", "/tv"),
+        Some("675448")
+    );
+    assert_eq!(bangumi_hint("/tv/[bangumiid=1]/[bangumiid=2]", "/tv"), None);
+    assert_eq!(bangumi_hint("/tv/[bangumiid=0]", "/tv"), None);
+    assert_eq!(
+        bangumi_hint("/tv/[bangumiid=1]/A", "/tv/[bangumiid=1]"),
+        None
+    );
 }
