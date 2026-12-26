@@ -51,6 +51,13 @@ private struct SubscriptionSnapshot: Decodable {
   let shows: [String: SubscriptionShow]
   let status: [String: Info]
   let jobs: [String: Job]
+  struct Downloader: Decodable {
+    let connected: Bool
+    let version: String?
+    let total: Int?
+    let downloading: Int?
+  }
+  let downloader: Downloader?
   let preview: Bool
   let live: Bool
   let interval: Int?
@@ -141,7 +148,18 @@ struct SubscriptionsView: View {
             }
           }
           if tab == 2 {
-            if data.jobs.isEmpty { Text("暂无下载任务") }
+            Section("qBittorrent") {
+              if let qb = data.downloader, qb.connected {
+                Text("已连接 " + (qb.version ?? ""))
+                Text("共 \(qb.total ?? 0) 个任务 · 下载中 \(qb.downloading ?? 0) 个").font(.caption)
+              } else {
+                Text(data.downloader == nil ? "未配置" : "连接失败")
+              }
+              if data.preview {
+                Text("验收模式仅查看下载器状态，不会提交或更改任务。").font(.caption).foregroundStyle(.secondary)
+              }
+            }
+            if data.jobs.isEmpty { Text("暂无片屿订阅任务") }
             ForEach(data.jobs.values.sorted { $0.at > $1.at }, id: \.tag) { job in
               VStack(alignment: .leading) {
                 Text(job.title)

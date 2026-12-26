@@ -51,6 +51,10 @@ export function filterItems(items: Item[], text: string, type: string, status: s
   );
 }
 export type Snapshot = {
+  downloader?:
+    | { connected: false }
+    | { connected: true; version: string; total: number; downloading: number }
+    | null;
   anibt?: {
     connected: boolean;
     at?: number;
