@@ -71,22 +71,15 @@ extension Favorite {
   }
 }
 
-struct CreditProfile: View {
-  let store: ShelfStore
-  let person: Favorite
-  var fetchPage:
-    (@MainActor (Mymedia_V1_CatalogRequest) async throws -> Mymedia_V1_CatalogResponse)?
-  @State private var pages = CatalogPages()
-  @State private var filtering = false
-  @State private var loadedFilters: [String] = []
-  @State private var role = ""
-  @State var year = ""
-  @State var minRating = ""
-  @State private var kind = ""
-  @State private var retry = 0
-  @State private var failed = false
-  @State private var loading = true
-  var filterForm: some View {
+// Keep the picker tags inside this view's body. Exposing their opaque SwiftUI
+// types to an optimized hosting client can require unavailable tag metadata.
+struct CreditFilterForm: View {
+  @Binding var year: String
+  @Binding var minRating: String
+  @Binding var kind: String
+  @Binding var role: String
+
+  var body: some View {
     Form {
       TextField("年份", text: $year, prompt: Text("不限"))
       Picker("最低评分", selection: $minRating) {
@@ -108,6 +101,27 @@ struct CreditProfile: View {
       }
     }.formStyle(.grouped).frame(width: 300, height: 250).presentationCompactAdaptation(
       .popover)
+  }
+}
+
+struct CreditProfile: View {
+  let store: ShelfStore
+  let person: Favorite
+  var fetchPage:
+    (@MainActor (Mymedia_V1_CatalogRequest) async throws -> Mymedia_V1_CatalogResponse)?
+  @State private var pages = CatalogPages()
+  @State private var filtering = false
+  @State private var loadedFilters: [String] = []
+  @State private var role = ""
+  @State var year = ""
+  @State var minRating = ""
+  @State private var kind = ""
+  @State private var retry = 0
+  @State private var failed = false
+  @State private var loading = true
+
+  var filterForm: CreditFilterForm {
+    CreditFilterForm(year: $year, minRating: $minRating, kind: $kind, role: $role)
   }
 
   var body: some View {
