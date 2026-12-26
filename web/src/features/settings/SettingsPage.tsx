@@ -1,3 +1,4 @@
+import { SubscriptionSettings } from "../subscriptions/SubscriptionSettings";
 import { Apprise } from "./Apprise";
 import { Segments } from "../segments/Segments";
 import { FilePenLine, Folder, FileVideo, Check } from "lucide-react";
@@ -32,6 +33,7 @@ export function SettingsPage() {
         <aside className="prefLinks">
           {[
             ["appearance", "外观"],
+            ["subscriptions", "订阅"],
             ["runtime", "运行设置"],
             ["database", "数据库与缓存"],
             ["services", "外部服务"],
@@ -43,6 +45,7 @@ export function SettingsPage() {
             .filter(
               ([id]) =>
                 id === "appearance" ||
+                id === "subscriptions" ||
                 (data?.initialized && (id !== "naming" || libs.data?.libraries.length)),
             )
             .map(([id, name]) => (
@@ -70,6 +73,7 @@ export function SettingsPage() {
               ]}
             />
           </section>
+          <SubscriptionSettings />
           {status.isError ? (
             <Button onClick={() => void status.refetch()}>重新连接</Button>
           ) : !data ? (

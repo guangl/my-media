@@ -21,6 +21,7 @@ mod harvest;
 mod maintenance;
 mod manage;
 mod people;
+mod subscriptions;
 mod subtitles;
 mod watch_order;
 
@@ -92,6 +93,8 @@ pub async fn router(system: Arc<System>) -> std::io::Result<Router> {
         .route("/metrics", get(metrics::render))
         .route("/healthz", get(|| async { "ok" }))
         .route_service("/mymedia.v1.SystemService/{method}", rpc)
+        .route("/api/subscriptions/{action}", post(subscriptions::forward))
+        .route_service("/subscriptions", page.clone())
         .route_service("/catalog", page.clone())
         .route_service("/options", page.clone())
         .route_service("/tasks", page.clone())

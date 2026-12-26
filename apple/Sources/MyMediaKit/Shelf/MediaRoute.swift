@@ -1,7 +1,7 @@
 import SwiftUI
 
 enum MediaRoute: Hashable {
-  case home, library, personal, favorites, downloads, search, settings
+  case home, subscriptions, library, personal, favorites, downloads, search, settings
   case collection(String)
   case playlist(String)
   case smart(library: String, name: String)

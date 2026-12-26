@@ -102,6 +102,7 @@ public struct MediaShell: View {
         GeometryReader { window in
           TabView(selection: $route) {
             Tab("首页", systemImage: "house", value: MediaRoute.home) { section(.home) }
+            Tab("订阅", systemImage: "calendar", value: MediaRoute.subscriptions) { section(.subscriptions) }
             Tab("我的", systemImage: "person.crop.circle", value: MediaRoute.personal) {
               section(.personal)
             }
@@ -197,6 +198,7 @@ public struct MediaShell: View {
 extension MediaShell {
   @ViewBuilder func section(_ target: MediaRoute) -> some View {
     switch target {
+    case .subscriptions: SubscriptionsView(address: client.address)
     case .home: ShelfHome(address: client.address)
     case .library: MediaHome(address: client.address)
     case .search:
@@ -285,6 +287,7 @@ extension MediaShell {
     private var sidebar: some View {
       List {
         entry(.home, "首页", "house")
+        entry(.subscriptions, "订阅", "calendar")
         if !libraries.isEmpty {
           Section {
             ForEach(libraries, id: \.id) { lib in

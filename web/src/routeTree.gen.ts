@@ -14,6 +14,7 @@ import { Route as CatalogRouteImport } from './routes/catalog'
 import { Route as OptionsRouteImport } from './routes/options'
 import { Route as SettingsRouteImport } from './routes/settings'
 import { Route as SetupRouteImport } from './routes/setup'
+import { Route as SubscriptionsRouteImport } from './routes/subscriptions'
 import { Route as TasksRouteImport } from './routes/tasks'
 
 const IndexRoute = IndexRouteImport.update({
@@ -41,6 +42,11 @@ const SetupRoute = SetupRouteImport.update({
   path: '/setup',
   getParentRoute: () => rootRouteImport,
 } as any)
+const SubscriptionsRoute = SubscriptionsRouteImport.update({
+  id: '/subscriptions',
+  path: '/subscriptions',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const TasksRoute = TasksRouteImport.update({
   id: '/tasks',
   path: '/tasks',
@@ -53,6 +59,7 @@ export interface FileRoutesByFullPath {
   '/options': typeof OptionsRoute
   '/settings': typeof SettingsRoute
   '/setup': typeof SetupRoute
+  '/subscriptions': typeof SubscriptionsRoute
   '/tasks': typeof TasksRoute
 }
 export interface FileRoutesByTo {
@@ -61,6 +68,7 @@ export interface FileRoutesByTo {
   '/options': typeof OptionsRoute
   '/settings': typeof SettingsRoute
   '/setup': typeof SetupRoute
+  '/subscriptions': typeof SubscriptionsRoute
   '/tasks': typeof TasksRoute
 }
 export interface FileRoutesById {
@@ -70,13 +78,28 @@ export interface FileRoutesById {
   '/options': typeof OptionsRoute
   '/settings': typeof SettingsRoute
   '/setup': typeof SetupRoute
+  '/subscriptions': typeof SubscriptionsRoute
   '/tasks': typeof TasksRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/catalog' | '/options' | '/settings' | '/setup' | '/tasks'
+  fullPaths:
+    | '/'
+    | '/catalog'
+    | '/options'
+    | '/settings'
+    | '/setup'
+    | '/subscriptions'
+    | '/tasks'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/catalog' | '/options' | '/settings' | '/setup' | '/tasks'
+  to:
+    | '/'
+    | '/catalog'
+    | '/options'
+    | '/settings'
+    | '/setup'
+    | '/subscriptions'
+    | '/tasks'
   id:
     | '__root__'
     | '/'
@@ -84,6 +107,7 @@ export interface FileRouteTypes {
     | '/options'
     | '/settings'
     | '/setup'
+    | '/subscriptions'
     | '/tasks'
   fileRoutesById: FileRoutesById
 }
@@ -93,6 +117,7 @@ export interface RootRouteChildren {
   OptionsRoute: typeof OptionsRoute
   SettingsRoute: typeof SettingsRoute
   SetupRoute: typeof SetupRoute
+  SubscriptionsRoute: typeof SubscriptionsRoute
   TasksRoute: typeof TasksRoute
 }
 
@@ -133,6 +158,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof SetupRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/subscriptions': {
+      id: '/subscriptions'
+      path: '/subscriptions'
+      fullPath: '/subscriptions'
+      preLoaderRoute: typeof SubscriptionsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/tasks': {
       id: '/tasks'
       path: '/tasks'
@@ -149,6 +181,7 @@ const rootRouteChildren: RootRouteChildren = {
   OptionsRoute: OptionsRoute,
   SettingsRoute: SettingsRoute,
   SetupRoute: SetupRoute,
+  SubscriptionsRoute: SubscriptionsRoute,
   TasksRoute: TasksRoute,
 }
 export const routeTree = rootRouteImport

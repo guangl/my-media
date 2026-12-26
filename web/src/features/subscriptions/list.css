@@ -1,0 +1,509 @@
+.subFilters {
+  display: grid;
+  grid-template-columns: minmax(180px, 340px) 154px 154px;
+  gap: 12px;
+  padding: 18px 0;
+}
+.subRow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 10% 15% 15% 11% 16px;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 12px 0;
+  border: 0;
+  border-top: 1px solid var(--line);
+  background: none;
+  color: var(--muted);
+  text-align: left;
+  font: inherit;
+  font-size: 14px;
+}
+button.subRow {
+  cursor: pointer;
+}
+button.subRow:hover,
+button.subRow[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--blue) 5%, transparent);
+}
+.subHeading {
+  font-size: 13px;
+}
+.subWork,
+.subState,
+.subCover {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+.subWork strong {
+  font-weight: 550;
+  color: var(--ink);
+  font-size: 15px;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.subWork small {
+  display: none;
+}
+.subCover {
+  width: 38px;
+  height: 52px;
+  border-radius: 6px;
+  background: var(--bg);
+  justify-content: center;
+  flex: none;
+  overflow: hidden;
+}
+.subCover img {
+  height: 100%;
+  width: 100%;
+  object-fit: cover;
+}
+.subState {
+  gap: 7px;
+  font-size: 13px;
+}
+.subState:before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.subState[data-state="订阅中"],
+.subState[data-state="已完成"] {
+  color: var(--green);
+}
+.subState[data-state="待补齐"],
+.subState[data-state="异常"] {
+  color: var(--amber);
+}
+.subState[data-state="下载中"] {
+  color: var(--blue);
+}
+.subEmpty {
+  padding: 38px;
+  text-align: center;
+}
+@media (max-width: 760px) {
+  .subFilters {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .subFilters > :first-child {
+    grid-column: 1/-1;
+  }
+  .subRow {
+    grid-template-columns: minmax(0, 1fr) auto 16px;
+    gap: 5px;
+  }
+  .subHeading,
+  .subRow > span:nth-child(n + 2):nth-child(-n + 4) {
+    display: none;
+  }
+  .subWork small {
+    display: block;
+    font-size: 12px;
+    margin-top: 3px;
+  }
+  .subWork {
+    gap: 9px;
+  }
+  .subWork strong {
+    font-size: 14px;
+  }
+  .subState {
+    font-size: 12px;
+    gap: 4px;
+  }
+  .subList {
+    padding-inline: 12px;
+  }
+}
+.subTypes {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+  margin-top: 20px;
+}
+.subTypes button,
+.subDays button,
+.subResult button.subWork {
+  font: inherit;
+  background: none;
+  color: var(--ink);
+  cursor: pointer;
+  border: 0;
+}
+.subTypes button {
+  display: flex;
+  align-items: center;
+  flex-direction: column;
+  gap: 6px;
+  padding: 26px 6px 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.subTypes small {
+  min-height: 20px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.subTypes svg {
+  color: var(--blue);
+  margin-bottom: 5px;
+}
+.subTypes button:disabled {
+  cursor: default;
+  color: var(--muted);
+  background: var(--bg);
+}
+.subTypes button:disabled svg {
+  color: var(--muted);
+}
+.subTypes button:enabled:hover {
+  border-color: var(--blue);
+  background: var(--bg);
+}
+
+.airToolbar,
+.airHeading,
+.airTools,
+.airNext,
+.airProgress {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+.airToolbar {
+  flex-wrap: wrap;
+  justify-content: space-between;
+}
+.airHeading h2 {
+  margin: 0;
+}
+.airHeading span,
+.airProgress small {
+  font-size: 13px;
+  color: var(--muted);
+}
+.subDays button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  font: inherit;
+  font-size: 14px;
+  white-space: nowrap;
+  cursor: pointer;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 0 10px;
+  height: 38px;
+  background: var(--surface);
+  color: var(--ink);
+}
+.subDays {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 8px;
+}
+.subDays button {
+  height: 62px;
+  display: grid;
+  grid-template-columns: auto auto;
+  grid-template-rows: auto auto;
+  gap: 0 10px;
+  align-content: center;
+  line-height: 1.4;
+}
+.subDays button strong {
+  font-size: 23px;
+  grid-row: span 2;
+  font-variant-numeric: tabular-nums;
+}
+.subDays small {
+  color: var(--muted);
+  font-size: 12px;
+}
+.subDays button:hover,
+.subDays button[aria-pressed="true"] {
+  border-color: var(--blue);
+  color: var(--blue);
+  background: color-mix(in srgb, var(--blue) 7%, var(--surface));
+}
+.airProgress {
+  padding: 14px 18px;
+  border-radius: 14px;
+  background: var(--bg);
+  gap: 24px;
+  justify-content: space-between;
+  font-variant-numeric: tabular-nums;
+}
+.airProgress small,
+.airProgress time,
+.airNext strong {
+  display: block;
+}
+.airProgress time {
+  color: var(--blue);
+  font-weight: 650;
+  color: var(--blue);
+  font-size: 25px;
+  line-height: 1.28;
+}
+.airTimeline {
+  flex: 1;
+  min-width: 80px;
+}
+.airTimeline small {
+  text-align: right;
+}
+.airTimeline > div {
+  position: relative;
+  height: 4px;
+  background: var(--line);
+  margin: 14px 5px;
+  border-radius: 8px;
+}
+.airTimeline i {
+  display: block;
+  height: 100%;
+  background: var(--blue);
+  opacity: 0.55;
+}
+.airTimeline span,
+.airTimeline strong {
+  position: absolute;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--surface);
+  border: 2px solid var(--blue);
+}
+.airTimeline span[data-label]::before {
+  white-space: nowrap;
+  width: max-content;
+  content: attr(data-label);
+  position: absolute;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  font-size: 11px;
+  color: var(--muted);
+}
+.airTimeline span[data-played="true"] {
+  background: var(--blue);
+}
+.airTimeline strong {
+  width: 14px;
+  height: 14px;
+  background: var(--blue);
+  border-color: var(--surface);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--blue) 20%, transparent);
+  pointer-events: none;
+}
+.airNext {
+  max-width: 44%;
+  border-left: 1px solid var(--line);
+  padding-left: 18px;
+}
+.airNext img {
+  height: 66px;
+  width: 46px;
+  object-fit: cover;
+  border-radius: 7px;
+}
+.airNext > div {
+  flex: 1;
+  min-width: 0;
+}
+.airNext strong {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  margin: 3px 0;
+}
+.airNext small:first-child {
+  color: var(--blue);
+}
+.airSticker {
+  position: absolute;
+  top: 9px;
+  left: 8px;
+  background: rgb(12 18 28 / 82%);
+  color: white;
+  padding: 3px 7px;
+  font-size: 13px;
+  border-radius: 7px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 650;
+}
+@media (max-width: 980px) {
+  .airTools {
+    width: 100%;
+    justify-content: space-between;
+  }
+  .airTimeline {
+    display: none;
+  }
+  .airNext {
+    max-width: 52%;
+  }
+}
+@media (max-width: 760px) {
+  .subDays {
+    gap: 4px;
+  }
+  .subDays button {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    padding: 3px 0;
+    height: 74px;
+    font-size: 12px;
+    border-radius: 8px;
+  }
+  .subDays strong {
+    order: 1;
+  }
+  .subDays button strong {
+    font-size: 18px;
+  }
+  .subDays small {
+    order: 2;
+    font-size: 11px;
+  }
+  .airProgress {
+    flex-wrap: wrap;
+    gap: 10px;
+    padding: 12px;
+  }
+  .airProgress > div:first-child {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    flex-wrap: wrap;
+  }
+  .airProgress time {
+    color: var(--blue);
+    font-weight: 650;
+    font-size: 19px;
+  }
+  .airProgress small {
+    font-size: 12px;
+  }
+  .airNext {
+    width: 100%;
+    max-width: 100%;
+    border: 0;
+    border-top: 1px solid var(--line);
+    padding: 10px 0 0;
+  }
+  .airNext img {
+    height: 52px;
+    width: 36px;
+  }
+}
+@media (max-width: 540px) {
+  .airTools {
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+}
+.subResult:not(.calendarTile) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 10px 8px;
+  min-width: 0;
+}
+.subResult button.subWork {
+  text-align: left;
+  flex: 1;
+  padding: 0;
+}
+.subResult button.subWork:disabled {
+  cursor: default;
+}
+.subResult:not(.calendarTile) > span.subMark {
+  margin-inline: 9px;
+  flex: none;
+}
+.subResult:not(.calendarTile):hover {
+  background: var(--bg);
+  border-radius: 10px;
+}
+@media (max-width: 600px) {
+  .subTypes {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+}
+
+.calendarTile {
+  position: relative;
+  min-width: 0;
+  --tone: 220;
+}
+
+.calendarTile .workCard,
+.calendarTile .airDetails {
+  width: 100%;
+}
+.calendarTile .airArt {
+  width: 100%;
+  position: relative;
+  display: block;
+  overflow: hidden;
+}
+.calendarTile .posterFrame,
+.calendarTile .workPlaceholder {
+  display: grid;
+  width: 100%;
+  height: 100%;
+  aspect-ratio: 2/3;
+}
+.calendarTile .posterFrame .thumb {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.calendarTile .subMark {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  display: grid;
+  place-items: center;
+  width: 35px;
+  height: 35px;
+  border-radius: 50%;
+  color: white;
+  background: rgb(12 18 28 / 76%);
+  backdrop-filter: blur(8px);
+}
+.calendarTile .workCard[aria-pressed="true"] .subMark {
+  background: var(--mantine-primary-color-filled);
+}
+.calendarTile .workCard:disabled {
+  cursor: progress;
+}
+.calendarTile .airSticker {
+  font-size: 12px;
+  left: 6px;
+  padding: 3px 5px;
+}
+@media (max-width: 430px) {
+  .mediaGrid.workGrid.subCalendar {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 18px 12px;
+  }
+}

@@ -408,18 +408,21 @@ body .mantine-Button-root[data-variant="filled"]:not(:disabled) {
   background: light-dark(#006b8f, #59d4ff);
   color: light-dark(#ffffff, #07182b);
 }
-body .mantine-Button-root[data-variant="filled"]:hover {
+body .mantine-Button-root[data-variant="filled"]:not(:disabled):hover {
   background: light-dark(#005575, #87e0ff);
 }
 body .mantine-Button-root[data-variant="light"],
 body .mantine-Button-root[data-variant="subtle"] {
   color: var(--blue);
 }
-body .mantine-Button-root[data-variant="default"]:hover {
+body .mantine-Button-root[data-variant="default"]:not(:disabled):hover {
   background: light-dark(#e9eff7, #2d374b);
 }
-body .mantine-Button-root:disabled {
-  opacity: 0.55;
+body .mantine-Button-root:disabled:not([data-loading]) {
+  background: var(--line);
+  color: var(--muted);
+  border-color: var(--line);
+  opacity: 0.8;
 }
 body .mantine-Checkbox-input {
   cursor: pointer;
@@ -702,7 +705,7 @@ body .mantine-Button-root:not([data-variant]):not(:disabled) {
   background-color: var(--blue);
   color: light-dark(#ffffff, #07182b);
 }
-body .mantine-Button-root:not([data-variant]):hover {
+body .mantine-Button-root:not([data-variant]):not(:disabled):hover {
   background-color: light-dark(#005575, #8de3ff);
 }
 body .mantine-Drawer-body {
@@ -1307,6 +1310,33 @@ body .mantine-Select-input:focus {
   outline: 2px solid color-mix(in srgb, var(--blue) 38%, transparent) !important;
   outline-offset: 1px;
 }
+body .mantine-Paper-root[data-with-border] {
+  background: var(--surface);
+  border-color: var(--line);
+  color: var(--ink);
+  border-radius: 14px;
+}
+body .mantine-Menu-divider,
+body .mantine-Divider-root {
+  --divider-color: var(--line);
+  border-color: var(--line);
+}
+body .mantine-SegmentedControl-root {
+  background: var(--bg);
+  min-height: 44px;
+  align-items: center;
+  border: 1px solid var(--line);
+}
+body .mantine-SegmentedControl-indicator {
+  background: var(--surface);
+}
+body .mantine-SegmentedControl-label {
+  color: var(--muted);
+}
+body .mantine-SegmentedControl-label[data-active] {
+  color: var(--blue);
+}
+body .mantine-Menu-dropdown,
 body .mantine-Select-dropdown {
   padding: 5px;
   background: light-dark(#ffffff, #181f2d);
@@ -1314,6 +1344,7 @@ body .mantine-Select-dropdown {
   border-radius: 13px;
   box-shadow: 0 14px 38px light-dark(#182b4726, #0007);
 }
+body .mantine-Menu-item:not([data-color]),
 body .mantine-Select-option {
   padding: 10px 12px;
   border-radius: 8px;
@@ -1323,6 +1354,7 @@ body .mantine-Select-option[data-checked] {
   color: var(--blue);
   background: light-dark(#dbf3fc, #133746);
 }
+body .mantine-Menu-item:not([data-disabled]):is([data-hovered], :hover, :focus-visible),
 body .mantine-Select-option:is([data-combobox-selected], :hover) {
   background: light-dark(#eaf0f8, #2c3a50);
 }
@@ -2045,12 +2077,6 @@ body .mantine-Select-section {
   min-width: 0;
   font-size: 14px;
   font-weight: 500;
-}
-.schedulePeriod .mantine-SegmentedControl-root {
-  background: var(--bg);
-  min-height: 44px;
-  align-items: center;
-  border: 1px solid var(--line);
 }
 .schedulePeriod .mantine-SegmentedControl-label {
   padding-inline: 2px;
