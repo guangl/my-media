@@ -47,7 +47,7 @@ with psycopg.connect(url, autocommit=True) as db, tempfile.TemporaryDirectory() 
             assert node("GetStatus")["initialized"]
         assert db.execute("SELECT server_name FROM mymedia.settings").fetchone() == ("Original",)
         assert db.execute("SELECT identity FROM mymedia.favorite_clock").fetchall() == [("alex",)]
-        assert db.execute("SELECT previous,target FROM mymedia.upgrade_log ORDER BY id").fetchall() == [(i, i + 1) for i in range(22)]
+        assert db.execute("SELECT previous,target FROM mymedia.upgrade_log ORDER BY id").fetchall() == [(i, i + 1) for i in range(23)]
     assert db.execute("SELECT playback_cache_mib FROM mymedia.settings").fetchone() == (1024,)
     migration = (baseline.parent / "0019_playback_budget.sql").read_text()
     for mode, budget in [("memory", 256), ("disk", 128), ("hybrid", 128)]:
@@ -75,8 +75,8 @@ with psycopg.connect(url, autocommit=True) as db, tempfile.TemporaryDirectory() 
             results = list(ex.map(lambda f: f("Configure", config), [first, second]))
         assert all(r["applied"] for r in results)
         assert db.execute("select count(*) from mymedia.settings").fetchone() == (1,)
-        assert db.execute("SELECT version FROM mymedia.schema_version").fetchone() == (22,)
-        assert db.execute("SELECT previous,target FROM mymedia.upgrade_log ORDER BY id").fetchall() == [(i, i + 1) for i in range(22)]
+        assert db.execute("SELECT version FROM mymedia.schema_version").fetchone() == (23,)
+        assert db.execute("SELECT previous,target FROM mymedia.upgrade_log ORDER BY id").fetchall() == [(i, i + 1) for i in range(23)]
         assert db.execute("""SELECT count(*) FROM pg_indexes WHERE schemaname='mymedia'
             AND indexname IN ('catalog_air_day','catalog_home_work','catalog_work_added')""").fetchone() == (3,)
         # Committed changes wake other connections. Aborted updates must not wake workers.
@@ -89,13 +89,13 @@ with psycopg.connect(url, autocommit=True) as db, tempfile.TemporaryDirectory() 
                 db.execute("UPDATE mymedia.library SET roots=roots")
                 db.execute("UPDATE mymedia.library SET rules=rules")
             assert [n.payload for n in listener.notifies(timeout=1)] == ["library"]
-        for version in (0, *range(23, 25), 99):
+        for version in (0, *range(24, 26), 99):
             db.execute("UPDATE mymedia.schema_version SET version=%s", (version,))
             assert first("GetStatus")["database"] == "incompatible"
             first("Configure", config, 400)
             first("ListLibraries", {}, 400)
             assert db.execute("SELECT version FROM mymedia.schema_version").fetchone() == (version,)
-        db.execute("UPDATE mymedia.schema_version SET version=22")
+        db.execute("UPDATE mymedia.schema_version SET version=23")
         lib = {
             "name": "Film",
             "kind": "movie",

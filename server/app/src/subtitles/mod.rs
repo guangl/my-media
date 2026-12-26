@@ -17,6 +17,7 @@ use std::{env, path::Path, sync::Arc, time::Duration};
 use subtitle_core::Work;
 use tokio::time::{sleep, timeout};
 
+mod opensubtitles;
 mod process;
 mod providers;
 
@@ -117,6 +118,7 @@ pub(crate) async fn list(
 #[derive(Deserialize)]
 struct Task {
     file_id: String,
+    auto_fill: bool,
     review: bool,
     path: String,
     root: String,
@@ -176,11 +178,11 @@ async fn tick(pool: &db::Db) -> Result<()> {
     let task: Task = serde_json::from_str(&row.data).map_err(offline)?;
     // The eligibility join in claim.sql can stop matching while a review
     // waits behind a scan. Never retry an obsolete review as an OCR failure.
-    if task.review && task.path.is_empty() {
+    if (task.review || task.auto_fill) && task.path.is_empty() {
         sql_query(
             "UPDATE mymedia.subtitle_job SET status='cancelled',lease=NULL,updated=now(),
-            stage='',detail='影片或字幕状态已变化，取消画面核查',retry_at=NULL
-            WHERE lease=$1::uuid AND status='running' AND review",
+            stage='',detail='影片或字幕状态已变化，取消字幕任务',retry_at=NULL
+            WHERE lease=$1::uuid AND status='running'",
         )
         .bind::<Text, _>(&task.lease)
         .execute(&mut db::connection(pool).await?)
@@ -206,6 +208,36 @@ async fn tick(pool: &db::Db) -> Result<()> {
             }
         }
     };
+    // Sampling cannot prove absence. Leave captionReview untouched and only
+    // schedule a separate, non-destructive sidecar job for new imports.
+    if task.review
+        && task.auto_fill
+        && state == "done"
+        && !hard
+        && task.valid()
+        && library::auto_import()
+        && setting("MYMEDIA_AUTO_CAPTION_REVIEW").as_deref() == Some("1")
+    {
+        let queued = sql_query(
+            "UPDATE mymedia.subtitle_job j SET review=false,review_version=2,
+            status='queued',lease=NULL,stage='',detail=$3,attempt=0,progress=0,updated=now(),
+            failures=0,retry_at=NULL,digest=NULL
+            FROM mymedia.review_file f WHERE j.lease=$1::uuid AND j.status='running'
+              AND j.review AND j.auto_fill AND j.item_id=f.id AND j.version=f.fingerprint
+              AND f.path=$2 AND f.problem='' AND f.media_info->>'captionReview' IS NULL
+              AND coalesce(f.media_info->>'chinese','')<>'yes'
+              AND coalesce(f.media_info->>'sidecar','no')='no'",
+        )
+        .bind::<Text, _>(&task.lease)
+        .bind::<Text, _>(&task.path)
+        .bind::<Text, _>(&detail)
+        .execute(&mut db::connection(pool).await?)
+        .await
+        .map_err(offline)?;
+        if queued != 0 {
+            return Ok(());
+        }
+    }
     // A cancelled lease, replacement file or concurrent manual decision wins.
     sql_query("WITH finished AS (
         UPDATE mymedia.subtitle_job SET status=$2,detail=$3,updated=now(),lease=NULL,
@@ -269,7 +301,7 @@ pub(crate) async fn worker(database: Arc<Database>) {
                           AND coalesce(f.media_info->>'chinese','')<>'yes'
                           AND coalesce(f.media_info->>'sidecar','no')<>'yes'
                         ORDER BY f.id ON CONFLICT(item_id) DO UPDATE SET status='queued',updated=now(),
-                          stage='',detail='',attempt=0,retry_at=NULL,review_version=2
+                          stage='',detail='',attempt=0,retry_at=NULL,review_version=2,auto_fill=false
                         WHERE j.review AND j.status IN ('done','failed') AND j.review_version<2 AND j.version=excluded.version")
                         .execute(&mut conn).await.is_err();
                     if backfill { tracing::warn!("caption review backfill unavailable"); }

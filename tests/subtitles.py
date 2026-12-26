@@ -106,6 +106,12 @@ class Fixture(BaseHTTPRequestHandler):
         requests.append(self.path)
         if self.path == "/mirror/Mirror.mp4.zh.srt":
             self.reply(chinese.encode())
+        elif self.path == "/mirror/Arrival.mp4.ja.srt":
+            self.reply(foreign.replace("Hello", "おはよう").encode())
+        elif self.path == "/mirror/EnglishOnly.mp4.ja.srt":
+            self.send_error(503)
+        elif self.path == "/mirror/EnglishOnly.mp4.en.srt":
+            self.reply(foreign.replace("Hello", "Good day").encode())
         else:
             self.send_error(404)
 
@@ -414,5 +420,32 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp, T
         wait_track(False)
         src.with_name("zh-Hans.srt").write_text(chinese)
         wait_track(True)
+    if not image:
+        # A watched arrival should need neither a manual missing decision nor a queue request.
+        (tools / "dialogue").unlink()
+        with server(root, 1, MYMEDIA_AUTO_CAPTION_REVIEW="1", MYMEDIA_AUTO_IMPORT="1",
+                    MYMEDIA_AUTO_ORGANIZE="0", **env) as api:
+            time.sleep(3)
+            for name in ["Arrival", "EnglishOnly", "Archived"]:
+                shutil.copyfile(clip, area / (name + ".mp4"))
+            original = area / "Archived.ja.srt"
+            original.write_text(foreign.replace("Hello", "こんにちは"))
+            os.utime(original, (time.time() - 120,) * 2)
+            for _ in range(450):
+                jobs = {Path(i["path"]).stem: i for i in manage()["jobs"]}
+                if all(jobs.get(n, {}).get("status") == "done" and not jobs[n]["review"]
+                       for n in ("Arrival", "EnglishOnly", "Archived")):
+                    break
+                time.sleep(.2)
+            else:
+                raise AssertionError(jobs)
+            for name in ["Arrival", "EnglishOnly", "Archived"]:
+                assert "翻译样例" in managed(name).read_text()
+                assert items()[name]["chineseSubtitles"] == "track"
+            assert ["おはよう"] in requests and ["Good day"] in requests and ["こんにちは"] in requests
+            assert "/mirror/Arrival.mp4.en.srt" not in requests
+            assert "/mirror/Archived.mp4.ja.srt" not in requests
+            assert not original.exists()
+            assert not managed("Hard").exists()
     fixture.shutdown()
     print("Subtitle jobs OK")

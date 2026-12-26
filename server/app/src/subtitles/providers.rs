@@ -33,7 +33,7 @@ pub(super) async fn local(path: &Path) -> Work<Vec<u8>> {
     Ok(bytes)
 }
 
-fn client() -> Work<Client> {
+pub(super) fn client() -> Work<Client> {
     Client::builder()
         .redirect(Policy::none())
         .timeout(Duration::from_secs(45))
@@ -42,7 +42,7 @@ fn client() -> Work<Client> {
         .map_err(|_| "无法初始化服务连接")
 }
 
-async fn body(mut response: Response) -> Work<Vec<u8>> {
+pub(super) async fn body(mut response: Response) -> Work<Vec<u8>> {
     if !response.status().is_success() {
         return Err("字幕或翻译服务请求失败，请核对地址、授权和额度");
     }
@@ -58,9 +58,9 @@ async fn body(mut response: Response) -> Work<Vec<u8>> {
 
 // Only request the exact media basename from a configured static SRT mirror.
 // Do not expose a media path or let a browser request choose a server URL.
-pub(super) async fn search(video: &Path) -> Work<Option<Vec<Cue>>> {
+pub(super) async fn search(video: &Path, language: &str) -> Work<Option<Vec<Cue>>> {
     let name = format!(
-        "{}.zh.srt",
+        "{}.{language}.srt",
         video
             .file_name()
             .and_then(|n| n.to_str())
