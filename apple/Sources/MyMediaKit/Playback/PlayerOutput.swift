@@ -1,4 +1,5 @@
 import AVFoundation
+import MediaPlayerCore
 
 extension PlayerModel {
   // Container metadata can outlast the playable tracks. A seek invalidates
@@ -31,6 +32,7 @@ extension PlayerModel {
   func finishPlayback() {
     pendingSeek.invalidate()
     ended = true
+    restoreRewindCaption()
     waiting = false
     pause(true)
   }
@@ -77,6 +79,7 @@ extension PlayerModel {
   var actualSpeed: Double {
     if scanDirection > 0 { return 2 }
     guard temporary else { return speed }
+    if let boostRate { return boostRate }
     let rate = UserDefaults.standard.double(forKey: "holdRate")
     return (0.5...2).contains(rate) ? rate : 2
   }
@@ -96,7 +99,10 @@ extension PlayerModel {
 
   func setRate(_ value: Double, boost: Bool = false) {
     temporary = boost
-    if !boost { speed = min(2, max(0.5, value)) }
+    if !boost {
+      boostRate = nil
+      speed = min(2, max(0.5, value))
+    }
     native.rate = effectiveRate
   }
 
@@ -116,6 +122,22 @@ extension PlayerModel {
   {
     try await client.startPreferred(clip.id, engine: "apple", mode: mode, preferences: preferences)
   }
+  func makePlayerItem(url: URL, result: SessionInfo) -> AVPlayerItem {
+    directBuffer?.stop()
+    directBuffer = nil
+    let source = MediaSource(url: url)
+    if source.delivery == .progressive, offline == nil, result.mode == "direct",
+      !native.isExternalPlaybackActive,
+      !bypassDirectBuffer, ["memory", "disk", "hybrid"].contains(result.playbackCacheMode),
+      (16...2048).contains(result.playbackCacheMib), ["http", "https"].contains(url.scheme)
+    {
+      directBuffer = DirectBuffer(
+        origin: url, duration: result.duration,
+        capacity: bufferCapacity, mode: cache)
+    }
+    return source.item(buffer: directBuffer, forwardSeconds: nativeBufferSeconds)
+  }
+
   func updateNative(_ item: AVPlayerItem, time: Double, now: ContinuousClock.Instant) {
     if let range = item.loadedTimeRanges.first(where: {
       $0.timeRangeValue.containsTime(item.currentTime())

@@ -1,6 +1,7 @@
 import AVFoundation
 import Foundation
 import MediaPlayerCore
+import MyMediaUI
 import SwiftUI
 
 extension SubtitleWindow {
@@ -66,8 +67,7 @@ struct SubtitleOverlay: View {
         TimelineView(.animation(minimumInterval: 1 / Double(window.fps))) { _ in
           let seconds = (native.currentTime().seconds - Double(delay) / 1000) * rate
           if let image = window.image(at: seconds.isFinite ? seconds : time) {
-            Image(decorative: image, scale: 1).resizable().scaledToFit()
-              .frame(maxWidth: .infinity, maxHeight: .infinity)
+            CaptionFrame(image: image)
           }
         }
       } else if let text = window?.text(at: time), !text.isEmpty {

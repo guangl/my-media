@@ -1,4 +1,5 @@
 import MediaPlayerCore
+import MyMediaUI
 import SwiftUI
 
 #if os(macOS)
@@ -6,27 +7,10 @@ import SwiftUI
 #endif
 
 extension PlayerScreen {
-  var options: some View {
-    VStack(spacing: 0) {
-      HStack {
-        Text(player.hasDiscOptions ? "原盘与输出" : "音频输出").font(.title2.bold())
-        Spacer()
-        Button("完成") { settings = false }.buttonStyle(.plain)
-          .foregroundStyle(.tint).keyboardShortcut(.cancelAction)
-      }.padding(20)
-      Divider()
-      Form {
-        if let info = player.info {
-          if player.hasDiscOptions { mediaOptions(info) }
-          #if os(macOS)
-            Section("音频输出") { CurrentOutput(player: player) }
-          #endif
-        }
-      }.formStyle(.grouped).scrollContentBackground(.hidden)
-    }.mediaPanelTheme()
-      #if os(macOS)
-        .mediaPanelSize(440, 440)
-      #endif
+  @ViewBuilder var discOptions: some View {
+    if let info = player.info, player.hasDiscOptions {
+      Menu("原盘", systemImage: "opticaldisc") { mediaOptions(info) }
+    }
   }
 
   @ViewBuilder private func mediaOptions(_ info: SessionInfo) -> some View {
@@ -45,7 +29,7 @@ extension PlayerScreen {
           }
         }.disabled(player.switchingAudio)
       }
-      if player.switchingAudio { ProgressView("正在切换播放轨道") }
+      if player.switchingAudio { MediaLoading("正在切换播放轨道") }
       if !player.trackError.isEmpty { Text(player.trackError).foregroundStyle(.red) }
     }
   }
@@ -92,7 +76,7 @@ struct SessionTrack {
     label = Self.tracks(kind, info, offline).first { $0.0 == value }?.1
   }
 
-  private static func tracks(_ kind: String, _ info: SessionInfo, _ offline: Bool) -> [(
+  static func tracks(_ kind: String, _ info: SessionInfo, _ offline: Bool) -> [(
     String, String
   )] {
     let type = kind == "sid" ? "subtitle" : "audio"

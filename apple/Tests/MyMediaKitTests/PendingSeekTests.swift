@@ -1,4 +1,5 @@
 import AVFoundation
+import Combine
 import Foundation
 import Testing
 
@@ -116,7 +117,7 @@ import Testing
       $0.duration = 1421
     }
     player.current = 836
-    if jump { player.seek(player.current + 80) }
+    if jump { player.skipBy(80) }
     player.close()
     let journal = ProgressJournal.shared
     if jump {
@@ -143,4 +144,78 @@ import Testing
   seek.complete(latest, succeeded: true)
   let accepted = seek.accept(60)
   #expect(accepted)
+}
+
+@MainActor private func systemRateEvent(
+  _ player: AVPlayer, reason: AVPlayer.RateDidChangeReason = .setRateCalled
+) -> Notification {
+  Notification(
+    name: AVPlayer.rateDidChangeNotification, object: player,
+    userInfo: [AVPlayer.rateDidChangeReasonKey: reason.rawValue])
+}
+
+@Test @MainActor func pictureInPicturePauseAndResumeUpdateLiveActivityAndRestoreSpeed() async throws
+{
+  let player = PlayerModel(client: PlaybackClient(address: "file:///invalid"), downloads: nil)
+  defer {
+    player.info = nil
+    player.close()
+  }
+  let actions = PhoneActions()
+  var status: PhoneActions.Status?
+  actions.publish = { _, value in status = value }
+  player.ready = true
+  player.current = 25
+  player.speed = 1.5
+  player.pause(false)
+  player.setRate(2, boost: true)
+  let observer = NotificationCenter.default.publisher(
+    for: AVPlayer.rateDidChangeNotification, object: player.native
+  ).receive(on: DispatchQueue.main).sink { event in
+    player.handleSystemRateChange(event, inPictureInPicture: true)
+  }
+  defer { observer.cancel() }
+  player.native.pause()
+  for _ in 0..<100 where !player.paused { try await Task.sleep(for: .milliseconds(10)) }
+  player.info = .with { $0.duration = 100 }
+  actions.playback(player, clip: Clip())
+  #expect(player.paused && !player.temporary && player.effectiveRate == 0)
+  #expect(status?.phase == "已暂停" && status?.paused == true)
+  player.native.play()
+  for _ in 0..<100 where player.paused { try await Task.sleep(for: .milliseconds(10)) }
+  actions.playback(player, clip: Clip())
+  #expect(!player.paused && player.native.rate == 1.5)
+  #expect(status?.phase == "正在播放" && status?.summary == "剩余 00:50")
+  player.error = "播放中断"
+  actions.playback(player, clip: Clip())
+  #expect(status == nil && actions.player == nil)
+  player.error = ""
+  actions.playback(player, clip: Clip())
+  player.ended = true
+  actions.playback(player, clip: Clip())
+  #expect(status == nil && actions.player == nil)
+}
+
+@Test @MainActor func internalRateChangesDoNotMasqueradeAsPictureInPictureCommands() {
+  let player = PlayerModel(client: PlaybackClient(address: "file:///invalid"), downloads: nil)
+  defer { player.close() }
+  player.ready = true
+  player.paused = false
+  let event = systemRateEvent(player.native)
+  player.handleSystemRateChange(systemRateEvent(AVPlayer()), inPictureInPicture: true)
+  player.handleSystemRateChange(event, inPictureInPicture: false)
+  player.handleSystemRateChange(
+    systemRateEvent(player.native, reason: .setRateFailed), inPictureInPicture: true)
+  #expect(!player.paused)
+  _ = player.pendingSeek.begin(40, prime: true)
+  player.handleSystemRateChange(event, inPictureInPicture: true)
+  #expect(!player.paused && player.primingSeek)
+  player.pendingSeek.invalidate()
+  player.switchingAudio = true
+  player.handleSystemRateChange(event, inPictureInPicture: true)
+  #expect(!player.paused)
+  player.switchingAudio = false
+  player.handleSystemRateChange(
+    systemRateEvent(player.native, reason: .audioSessionInterrupted), inPictureInPicture: false)
+  #expect(player.paused)
 }

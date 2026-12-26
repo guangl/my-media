@@ -1,47 +1,5 @@
+import MyMediaUI
 import SwiftUI
-
-#if os(iOS)
-  import AVKit
-#endif
-
-struct PhoneControlPressed: PreferenceKey {
-  static let defaultValue = false
-  static func reduce(value: inout Bool, nextValue: () -> Bool) {
-    let next = nextValue()
-    value = value || next
-  }
-}
-
-struct PhonePressFeedback: ViewModifier {
-  @Environment(\.accessibilityReduceMotion) private var reduced
-  @Environment(\.isEnabled) private var enabled
-  let pressed: Bool
-  var size: CGFloat = 44
-
-  func body(content: Content) -> some View {
-    let down = enabled && pressed
-    // Keep the hit area fixed while only the label and highlight animate.
-    content
-      .frame(minWidth: size, minHeight: size)
-      .background {
-        Capsule().fill(.white.opacity(down ? 0.32 : 0))
-          .overlay { Capsule().strokeBorder(.white.opacity(down ? 0.8 : 0), lineWidth: 1.5) }
-      }
-      .opacity(enabled ? 1 : 0.36)
-      .scaleEffect(down && !reduced ? 0.91 : 1)
-      .animation(down || reduced ? nil : .easeOut(duration: 0.25), value: down)
-      .contentShape(Rectangle())
-      .preference(key: PhoneControlPressed.self, value: down)
-  }
-}
-
-struct PhonePlayerButtonStyle: ButtonStyle {
-  var size: CGFloat = 44
-
-  func makeBody(configuration: Configuration) -> some View {
-    configuration.label.modifier(PhonePressFeedback(pressed: configuration.isPressed, size: size))
-  }
-}
 
 struct PhoneTransportTap {
   private var last: ContinuousClock.Instant?
@@ -53,35 +11,20 @@ struct PhoneTransportTap {
   }
 }
 
-struct PhoneTimelineTrack: View {
-  let progress: CGFloat
-  let dragging: Bool
-
-  var body: some View {
-    Rectangle().fill(.white.opacity(0.42))
-      .overlay(alignment: .leading) {
-        Rectangle().fill(.white).frame(width: progress)
-      }
-      .frame(height: dragging ? 9 : 6)
-      .clipShape(Capsule())
-      .overlay(alignment: .leading) {
-        if dragging {
-          Circle().fill(.white).frame(width: 15, height: 15).offset(x: progress - 7.5)
-        }
-      }
-  }
-}
-
 extension PlayerScreen {
+  var playerPanelPresented: Bool {
+    !locked
+      && (phonePanel != nil || showingSpeed || choosingEpisode || autoNext != nil || showingEnd)
+  }
+
   var showsPhoneControls: Bool {
-    locked || visible || player.paused || dragging || keepControls || player.info == nil
+    locked || visible || dragging || keepControls || player.info == nil
   }
 
   @ViewBuilder var phoneControls: some View {
-    if showsPhoneControls {
+    if showsPhoneControls && !playerPanelPresented && !player.temporary {
       GeometryReader { proxy in
         let inset = PhoneHeaderLayout.margin
-        let vertical = min(26, proxy.size.height * 0.06)
         ZStack {
           if !locked {
             LinearGradient(
@@ -93,25 +36,25 @@ extension PlayerScreen {
               ], startPoint: .top, endPoint: .bottom
             ).ignoresSafeArea().allowsHitTesting(false)
             VStack(spacing: 0) {
-              phoneHeader(PhoneHeaderLayout(width: proxy.size.width - 2 * inset))
+              phoneHeader
               Spacer(minLength: 0)
               if let info = player.info {
-                VStack(spacing: vertical) {
-                  phoneDetails(info)
-                  phoneTimeline(info)
-                }
-                .onGeometryChange(for: CGFloat.self) {
-                  $0.size.height + 6
-                } action: {
-                  phoneFooterHeight = $0
-                }
+                phoneTimeline(info)
+                  .onGeometryChange(for: CGFloat.self) {
+                    $0.size.height
+                  } action: {
+                    phoneFooterHeight = $0
+                  }
               }
             }.padding(.horizontal, inset).padding(.top, inset)
             if !dragging && player.info != nil && !player.waiting && player.error.isEmpty {
-              phoneTransport
+              playbackTransport
+                .offset(
+                  y: -CaptionAppearance.phoneTransportLift(
+                    height: proxy.size.height, footer: phoneFooterHeight))
             }
           }
-          if locked || (!dragging && player.info != nil && player.error.isEmpty) {
+          if locked {
             screenLock
               .padding(.leading, inset)
               .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
@@ -126,96 +69,53 @@ extension PlayerScreen {
     }
   }
 
-  private func phoneHeader(_ layout: PhoneHeaderLayout) -> some View {
+  var headerTitle: String {
+    guard !clip.series.isEmpty else { return clip.title }
+    let season = clip.season.isEmpty ? "" : "第 \(clip.season) 季"
+    return [season, clip.episode.isEmpty ? "" : clip.episodeCaption, clip.series]
+      .filter { !$0.isEmpty }.joined(separator: " · ")
+  }
+
+  private var phoneHeader: some View {
     HStack(spacing: 8) {
-      Button("关闭", systemImage: "xmark") { dismiss() }
-        .frame(width: 44, height: 44).playerGlass()
-      HStack(spacing: 0) {
-        Button(
-          picture.fill ? "适应屏幕" : "填充屏幕",
-          systemImage: picture.fill ? "rectangle.inset.filled" : "rectangle"
-        ) {
-          picture.fill.toggle()
-        }.frame(width: 44, height: 44)
-        Button("画中画", systemImage: "pip.enter") { player.toggleWindow() }
-          .frame(width: 44, height: 44)
-          #if os(iOS)
-            .disabled(
-              player.floating == nil
-                || !AVPictureInPictureController.isPictureInPictureSupported())
-          #endif
-      }.playerGlass()
-      Spacer(minLength: 0)
-      #if os(iOS)
-        PhoneOutputVolume(model: player, layout: layout, interaction: $interaction).playerGlass()
-      #endif
-    }.overlay {
-      if layout.showsClock, let info = player.info {
-        playbackClock(info)
+      Button("关闭", systemImage: "xmark") { dismiss() }.playerGlass()
+      Text(headerTitle)
+        .lineLimit(1).frame(maxWidth: .infinity, alignment: .leading).allowsHitTesting(false)
+      if player.info != nil {
+        skipAction
+        playbackTools
       }
-    }
+    }.font(.system(size: 16, weight: .semibold)).shadow(radius: 3)
   }
 
-  func playbackClock(_ info: SessionInfo) -> some View {
-    TimelineView(.everyMinute) { clock in
-      VStack(spacing: 2) {
-        Text(clock.date, style: .time)
-        if !player.paused && info.duration > player.current {
-          let end = clock.date.addingTimeInterval(
-            (info.duration - player.current) / max(0.1, player.actualSpeed))
-          Text("预计 \(end.formatted(date: .omitted, time: .shortened)) 结束")
-        }
-      }.font(.caption.monospacedDigit()).shadow(radius: 2)
-    }
-    .frame(width: 128).lineLimit(1).minimumScaleFactor(0.75).allowsHitTesting(false)
+  var playbackTools: some View {
+    HStack(spacing: 0) {
+      if episodes.count > 1 || paged {
+        Button("选集", systemImage: "list.bullet") { choosingEpisode = true }.help("选集")
+      }
+      rateButton
+      sleepButton.help("定时关闭")
+    }.playerGlass()
+      .labelStyle(.iconOnly)
+      #if os(macOS)
+        .buttonStyle(TransportStyle()).padding(.horizontal, 2)
+      #endif
   }
 
-  private var phoneTransport: some View {
-    HStack(spacing: 32) {
-      let previous = neighbor(-1)
-      let next = neighbor(1)
-      Button("上一集", systemImage: "backward.end.fill") {
-        if let previous { select(previous) }
-      }.buttonStyle(PhonePlayerButtonStyle(size: 48)).disabled(previous == nil)
-      Button(player.paused ? "播放" : "暂停", systemImage: player.paused ? "play.fill" : "pause.fill") {
-        guard transportTap.accept() else { return }
-        visible = true
-        interaction = Date()
-        player.pause(!player.paused)
-      }.font(.system(size: 36, weight: .semibold))
+  var playbackTransport: some View {
+    Button(player.paused ? "播放" : "暂停", systemImage: player.paused ? "play.fill" : "pause.fill") {
+      guard transportTap.accept() else { return }
+      visible = true
+      interaction = Date()
+      player.pause(!player.paused)
+    }.font(.system(size: 36, weight: .semibold))
+      .labelStyle(.iconOnly)
+      #if os(macOS)
+        .buttonStyle(PlayerButtonStyle()).frame(width: 64, height: 64)
+      #else
         .buttonStyle(PhonePlayerButtonStyle(size: 64))
-      Button("下一集", systemImage: "forward.end.fill") {
-        if let next { select(next) }
-      }.buttonStyle(PhonePlayerButtonStyle(size: 48)).disabled(next == nil)
-    }.shadow(color: .black.opacity(0.4), radius: 4, y: 1)
-  }
-
-  private func phoneDetails(_ info: SessionInfo) -> some View {
-    HStack(alignment: .bottom, spacing: 16) {
-      VStack(alignment: .leading, spacing: 5) {
-        if !clip.episode.isEmpty {
-          let season = clip.season.isEmpty ? "" : "第 \(clip.season) 季"
-          Text(
-            [season, "第 \(clip.episode) 集", clip.detail("episodeTitle")]
-              .filter { !$0.isEmpty }.joined(separator: " · ")
-          )
-          .font(.system(size: 12, weight: .semibold))
-        }
-        Text(clip.series.isEmpty ? clip.title : clip.series)
-          .font(.system(size: 19, weight: .bold))
-      }.lineLimit(1).shadow(color: .black.opacity(0.55), radius: 3, y: 1)
-      Spacer(minLength: 0)
-      HStack(spacing: 0) {
-        if episodes.count > 1 {
-          Button("选集", systemImage: "list.bullet") { choosingEpisode = true }.frame(
-            width: 44, height: 44)
-        }
-        phonePanel(info)
-        #if os(iOS)
-          PhoneRouteControl(presenting: $choosingRoute, interaction: $interaction)
-        #endif
-      }.playerGlass()
-    }
+      #endif
+      .shadow(color: .black.opacity(0.4), radius: 4, y: 1)
   }
 
   private func phoneTimeline(_ info: SessionInfo) -> some View {
@@ -228,96 +128,80 @@ extension PlayerScreen {
         let width = proxy.size.width
         let progress = width * (position / duration)
         PhoneTimelineTrack(progress: progress, dragging: dragging)
-          .frame(height: 44).contentShape(Rectangle())
+          .overlay { TimelineMarks(model: player).frame(height: 6) }
+          .frame(height: PlaybackDrag.timelineHeight).contentShape(Rectangle())
           .gesture(
             DragGesture(minimumDistance: 0)
               .onChanged { value in
                 scrub.move(
-                  to: PlayerScrub.seconds(at: value.location.x, width: width, duration: duration))
+                  to: PlayerScrub.precise(value, width: width, duration: duration))
               }
               .onEnded { value in
                 if let target = scrub.release(
-                  at: value.location.x, width: width, duration: duration)
+                  at: PlayerScrub.adjusted(
+                    start: value.startLocation.x, position: value.location.x,
+                    vertical: value.translation.height),
+                  width: width, duration: duration)
                 {
-                  player.seek(target)
+                  player.jumpTo(target)
                 }
                 interaction = Date()
               })
-      }.frame(height: 44)
+      }.frame(height: PlaybackDrag.timelineHeight)
         .accessibilityElement(children: .ignore).accessibilityLabel("播放进度")
         .accessibilityValue(Self.playbackTime(position))
         .accessibilityAdjustableAction { direction in
-          player.seek(position + Double(direction == .increment ? skip : -(rewind ?? skip)))
+          player.jumpTo(position + Double(direction == .increment ? skip : -(rewind ?? skip)))
           interaction = Date()
         }
-      Text("−" + Self.playbackTime(duration - position)).fixedSize()
+      timeButton(info)
     }.font(.system(size: 13, weight: .medium).monospacedDigit())
-      .task(id: dragging ? Int(scrub.target) : -1) {
-        if let file = player.offline?.file {
-          guard dragging else { return }
-          do { try await Task.sleep(for: .milliseconds(150)) } catch { return }
-          let frame = await LocalPreview.shared.frame(file, at: scrub.target)
-          guard !Task.isCancelled, dragging else { return }
-          scrub.localFrame = frame
-        } else if let url = await scrub.previewURL(client: client, info: info), !Task.isCancelled {
-          scrub.preview = url
-        }
-      }
+      .task(id: previewPosition.map { Int($0) }) { await loadPreview(info) }
   }
 
-  private func panelRow(_ title: String, icon: String) -> some View {
-    Label(title, systemImage: icon)
-      .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-      .contentShape(Rectangle())
-  }
-
-  func phonePanel(_ info: SessionInfo) -> some View {
-    Button {
-      playbackMenuOpen = true
-    } label: {
-      Image(systemName: "gearshape.fill").frame(width: 44, height: 44)
-        .contentShape(Rectangle()).accessibilityLabel("播放控制")
+  var sleepButton: some View {
+    Button(
+      "定时关闭", systemImage: sleep == nil && remainingEpisodes == nil ? "timer" : "timer.circle.fill"
+    ) {
+      phonePanel = .timer
     }
-    .popover(isPresented: $playbackMenuOpen) { phonePanelContent }
   }
 
-  var phonePanelContent: some View {
-    VStack(alignment: .leading, spacing: 0) {
-      Menu {
-        speedMenu
-      } label: {
-        panelRow("播放速度", icon: "speedometer")
-      }
-      Divider()
-      Menu {
-        ForEach([15, 30, 45, 60], id: \.self) { minutes in
-          Button("\(minutes) 分钟") { sleep = Date().addingTimeInterval(Double(minutes * 60)) }
-        }
-        if sleep != nil { Button("取消定时") { sleep = nil } }
-      } label: {
-        panelRow(
-          sleep.map { "退出于 " + $0.formatted(date: .omitted, time: .shortened) } ?? "定时关闭",
-          icon: "timer")
-      }
-      if player.hasDiscOptions {
-        Divider()
-        Button {
-          playbackMenuOpen = false
-          settings = true
-        } label: {
-          panelRow("原盘选项", icon: "opticaldisc")
-        }
-      }
+  @ViewBuilder var phoneOptions: some View {
+    if let panel = showingSpeed ? PhonePanel.speed : phonePanel {
+      optionsDrawer(panel)
     }
-    .buttonStyle(.borderless).labelStyle(.titleAndIcon)
-    .font(.body).foregroundStyle(.primary).tint(.primary)
-    .frame(width: 200).padding(12)
-    .presentationCompactAdaptation(.popover)
   }
+
+  func optionsDrawer(_ panel: PhonePanel) -> PlayerDrawer<some View> {
+    let close = {
+      showingSpeed = false
+      phonePanel = nil
+    }
+    return PlayerDrawer(close: close) {
+      PlayerOptionsList(title: panel.rawValue, initialAnchor: panel == .timer ? .bottom : .top) {
+        switch panel {
+        case .speed:
+          rateChoices
+        case .timer:
+          PlayerTimerChoices(
+            minutes: sleep == nil ? nil : timerMinutes, episodes: remainingEpisodes,
+            active: sleep != nil || remainingEpisodes != nil, select: setTimer)
+        }
+      }.id(panel)
+    }
+  }
+
+  func setTimer(minutes: Int? = nil, episodes: Int? = nil) {
+    timerMinutes = minutes
+    sleep = minutes.map { Date().addingTimeInterval(Double($0 * 60)) }
+    remainingEpisodes = episodes
+    phonePanel = nil
+  }
+
 }
 
-extension View {
-  @ViewBuilder func playerGlass<S: Shape>(in shape: S = Capsule()) -> some View {
-    glassEffect(.regular, in: shape).environment(\.colorScheme, .dark)
-  }
+enum PhonePanel: String {
+  case speed = "播放速度"
+  case timer = "定时关闭"
 }

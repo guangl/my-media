@@ -153,23 +153,27 @@ impl Entry {
                 ) else {
                     continue;
                 };
+                let subtitle = candidate["source"] == "subtitle";
+                let minimum = if subtitle { 60. } else { 70. };
                 if candidate["theme"] != true
                     || candidate["manualOnly"] == true
                     || self.edits.contains_key(kind)
-                    || !(70.0..=151.0).contains(&(end - start))
+                    || !(minimum..=151.0).contains(&(end - start))
                     || !valid_range(start, end, self.duration)
                 {
                     continue;
                 }
                 marks.entry(kind.into()).or_insert(Mark {
                     // Leave a margin at story boundaries for imprecise matches.
-                    start: start + 2.,
-                    end: if kind == "op" || self.duration - end > 1. {
+                    start: if subtitle { start } else { start + 2. },
+                    end: if subtitle {
+                        end
+                    } else if kind == "op" || self.duration - end > 1. {
                         end - 2.
                     } else {
                         end
                     },
-                    source: "fingerprint".into(),
+                    source: if subtitle { "subtitle" } else { "fingerprint" }.into(),
                     locked: false,
                     manual_only: candidate["bounded"] != true,
                 });

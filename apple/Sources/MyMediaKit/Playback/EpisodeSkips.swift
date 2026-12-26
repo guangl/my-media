@@ -43,10 +43,43 @@ struct EpisodeSkips: Codable {
 
 struct SkipState {
   var plan: EpisodeSkips?
+  var scope: String?
+  var firstInSession = true
+
+  func shouldSkip(_ marker: EpisodeSkips.Marker, defaults: UserDefaults = .standard) -> Bool {
+    let choice = scope.flatMap { defaults.string(forKey: "skip." + marker.kind + "." + $0) }
+    switch choice {
+    case "manual": return false
+    case "auto": return true
+    case "afterFirst": return !firstInSession
+    default: return marker.action == "auto"
+    }
+  }
   private var consumed = Set<String>()
   private var lastSeek: Double?
   func active(at time: Double) -> EpisodeSkips.Marker? {
     plan?.active(at: time)
+  }
+
+  private(set) var usedOpeningFallback = false
+
+  func manualOpening(at time: Double, duration: Double, chapters: [Double]) -> Double? {
+    guard !usedOpeningFallback, duration >= 300, time >= 0,
+      time < min(180, duration / 10),
+      plan?.segments.contains(where: { $0.kind == "op" }) != true
+    else { return nil }
+    return chapters.filter { $0 > time + 1 && $0 <= time + 90 }.min() ?? time + 90
+  }
+
+  mutating func markOpeningSkipped() { usedOpeningFallback = true }
+
+  // An unmarked ending is offered only on demand and never enters automaticTarget.
+  func manualEnding(at time: Double, duration: Double, chapters: [Double]) -> Double? {
+    guard duration >= 300, time >= duration - min(150, duration / 10), time < duration - 1,
+      plan?.segments.contains(where: { $0.kind == "ed" }) != true
+    else { return nil }
+    let next = chapters.filter { $0 > time && $0 < duration }.min()
+    return next ?? duration
   }
 
   mutating func userSeek(_ time: Double) {
@@ -56,7 +89,7 @@ struct SkipState {
   // Rewinding to watch a skipped passage should always allow it to play.
   mutating func automaticTarget(at time: Double) -> Double? {
     guard let marker = active(at: time),
-      marker.action == "auto",
+      shouldSkip(marker),
       consumed.insert(marker.kind).inserted,
       !marker.contains(lastSeek ?? -1)
     else { return nil }
@@ -98,12 +131,13 @@ extension PlayerModel {
     return true
   }
 
-  private func offerUndo(at origin: Double) {
+  func offerUndo(at origin: Double) {
     undoExpiry?.cancel()
     undoPosition = origin
     undoExpiry = Task { [weak self] in
       do { try await Task.sleep(for: .seconds(5)) } catch { return }
       self?.undoPosition = nil
+      self?.jumpOrigin = nil
     }
   }
 
@@ -122,9 +156,15 @@ extension PlayerModel {
   func fetchSkips(_ clip: Clip, duration: Double) {
     guard !clip.series.isEmpty || !clip.episode.isEmpty else { return }
     skipTask = Task { [weak self, client] in
-      let plan = try? await client.episodeSkips(clip, duration: duration)
-      guard !Task.isCancelled else { return }
-      self?.skips.plan = plan
+      for attempt in 0..<2 {
+        if let plan = try? await client.episodeSkips(clip, duration: duration) {
+          guard !Task.isCancelled else { return }
+          self?.skips.plan = plan
+          return
+        }
+        guard attempt == 0, !Task.isCancelled else { return }
+        do { try await Task.sleep(for: .seconds(1)) } catch { return }
+      }
     }
   }
 }

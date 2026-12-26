@@ -5,10 +5,11 @@ import SwiftUI
 
   // Read the event in window coordinates, including after a Space transition.
   // The probes never take clicks away from native menus, buttons or sliders.
-  @MainActor final class PlayerPointer {
+  @MainActor package final class PlayerPointer {
+    package init() {}
     private let regions = NSHashTable<Region>.weakObjects()
     private var monitor: Any?
-    var isOverControl: Bool { regions.allObjects.contains { $0.inside } }
+    package var isOverControl: Bool { regions.allObjects.contains { $0.inside } }
 
     final class Region: NSView {
       var inside = false
@@ -39,7 +40,7 @@ import SwiftUI
       }
     }
 
-    func update(window: NSWindow?, point: CGPoint, down: Bool) {
+    package func update(window: NSWindow?, point: CGPoint, down: Bool) {
       for region in regions.allObjects {
         region.update(window != nil && region.window === window ? point : nil, down: down)
       }
@@ -55,7 +56,7 @@ import SwiftUI
   }
 
   extension EnvironmentValues {
-    @Entry var playerPointer: PlayerPointer?
+    @Entry package var playerPointer: PlayerPointer?
   }
 
   private struct PointerRegion: NSViewRepresentable {
@@ -78,16 +79,20 @@ import SwiftUI
     }
   }
 
-  struct PlayerButtonFeedback: ViewModifier {
+  package struct PlayerButtonFeedback: ViewModifier {
     @Environment(\.accessibilityReduceMotion) private var reduced
     @Environment(\.isEnabled) private var enabled
     @Environment(\.playerPointer) private var pointer
     @State private var hovering = false
     @State private var pulse = 0
+    package init(pressed: Bool = false, bright: Bool = false) {
+      self.pressed = pressed
+      self.bright = bright
+    }
     var pressed = false
     var bright = false
 
-    func body(content: Content) -> some View {
+    package func body(content: Content) -> some View {
       let active = enabled && hovering
       let down = enabled && (pressed || pulse != 0)
       content
@@ -125,10 +130,26 @@ import SwiftUI
     }
   }
 
-  struct PlayerButtonStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
+  package struct PlayerButtonStyle: ButtonStyle {
+    package init() {}
+    package func makeBody(configuration: Configuration) -> some View {
       configuration.label.modifier(
         PlayerButtonFeedback(pressed: configuration.isPressed))
     }
   }
+  package struct TransportStyle: ButtonStyle {
+    package init(primary: Bool = false) { self.primary = primary }
+    @Environment(\.isEnabled) private var enabled
+    var primary = false
+
+    package func makeBody(configuration: Configuration) -> some View {
+      configuration.label
+        .frame(width: primary ? 40 : 34, height: primary ? 40 : 34)
+        .foregroundStyle(primary ? Color.black : Color.white)
+        .background(.white.opacity(primary ? 0.96 : 0), in: Circle())
+        .opacity(enabled ? 1 : 0.36)
+        .modifier(PlayerButtonFeedback(pressed: configuration.isPressed, bright: primary))
+    }
+  }
+
 #endif

@@ -128,7 +128,7 @@ import Testing
         .dark),
       snapshot: ProcessInfo.processInfo.environment["MYMEDIA_DIAGNOSTICS_SCREENSHOT"])
     try await render(
-      screen.options, snapshot: ProcessInfo.processInfo.environment["MYMEDIA_OPTIONS_SCREENSHOT"])
+      screen.rateChoices, snapshot: ProcessInfo.processInfo.environment["MYMEDIA_RATE_SCREENSHOT"])
   }
 
   @Test @MainActor func temporaryPlaybackControlsFollowSidecarsAndHandleUnavailableTracks() {
@@ -187,10 +187,10 @@ import Testing
   }
 
   @MainActor private func verifyPhonePanel(
-    _ screen: PlayerScreen, info: SessionInfo, model: PlayerModel
+    _ screen: PlayerScreen, model: PlayerModel
   ) async throws {
-    try await render(screen.phonePanel(info))
-    try await render(screen.phonePanelContent)
+    try await render(screen.sleepButton)
+    try await render(screen.discOptions)
     for direction in [-1, 1] {
       model.scanDirection = direction
       try await render(screen.overlay)
@@ -239,13 +239,13 @@ import Testing
     try await render(
       ZStack { screen.phoneControls }.frame(width: 844, height: 390).background(.black),
       snapshot: ProcessInfo.processInfo.environment["MYMEDIA_PHONE_CONTROLS_PROOF"])
-    try await verifyPhonePanel(screen, info: info, model: model)
+    try await verifyPhonePanel(screen, model: model)
     second.season = "2"
     second.progress.position = 30
     try await render(
       PlaybackQueueView(client: client, rows: [first, second], current: second.id) { _ in })
     #expect(model.hasDiscOptions)
-    try await render(screen.options)
+    try await render(screen.discOptions)
     model.info = nil
     model.close()
   }

@@ -1,6 +1,23 @@
 import Foundation
 
 struct PlaybackDrag {
+  static let timelineHeight: CGFloat = 44
+
+  // Long presses include the black bars. Keep edge guards for swipes only.
+  static func canHold(translation: CGSize) -> Bool {
+    abs(translation.width) + abs(translation.height) < 12
+  }
+
+  static func holdSpeed(current: Double, preferred: Double) -> Double {
+    if preferred > current && preferred <= 3 { return preferred }
+    return current < 2 ? 2 : 3
+  }
+
+  static func canDismiss(from start: CGPoint, in size: CGSize) -> Bool {
+    start.y > 18 && start.y < size.height - timelineHeight
+      && abs(start.x - size.width / 2) < size.width * 0.12
+  }
+
   private(set) var adjustingBrightness: Bool?
   var active: Bool { destination != nil || adjustingBrightness != nil }
   private var original: Double?
@@ -22,7 +39,9 @@ struct PlaybackDrag {
     guard active || abs(delta.width) + abs(delta.height) >= 12 else { return }
     if original == nil && (destination != nil || abs(delta.width) > abs(delta.height)) {
       if startTime == nil { startTime = current }
-      let offset = delta.width / max(1, size.width) * min(180, duration)
+      let fraction = delta.width / max(1, size.width)
+      let extra = min(540, max(0, duration - 1800) / 10)
+      let offset = fraction * (min(180, duration) + extra * min(1, abs(fraction)))
       destination = max(0, min(duration, (startTime ?? current) + offset))
     } else if destination == nil {
       let left = adjustingBrightness ?? (input.startX < size.width / 2)
