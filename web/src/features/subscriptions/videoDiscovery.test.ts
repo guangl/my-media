@@ -60,6 +60,20 @@ it("来源重复、类型错误、季号错误与无标识条目不会产出重�
   expect(videoDetails(privateVideo, false)).toBe("");
 });
 
+it("演员作品保留确认出演的各季，排除重复项、其他类型和缺失或无效季号", () => {
+  const first = { ...series, season: 1 };
+  const matches = videoMatches({ kind: "series" }, [
+    first,
+    series,
+    first,
+    movie,
+    privateVideo,
+    { ...series, season: undefined },
+    { ...series, season: 0 },
+  ]);
+  expect(matches.map(({ show }) => show)).toEqual([first, series]);
+});
+
 it("无 ref 的旧影视条目兼容正值编号，番号只接受专属标识", () => {
   const legacy = { ...movie, bgm: 123, ref: undefined };
   const search = videoMatches({ kind: "movie", q: "夜航" }, [legacy]);

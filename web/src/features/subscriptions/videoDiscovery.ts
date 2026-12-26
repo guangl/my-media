@@ -14,11 +14,14 @@ export function videoQuery(kind: VideoKind, input: string, season: number | stri
   return validSeason(season) ? { kind, q, season } : null;
 }
 
-export function videoMatches(query: Query, shows: Show[]) {
+export function videoMatches(query: Query | { kind: VideoKind }, shows: Show[]) {
   const matches = new Map<string | number, Show>();
   for (const show of shows) {
     if (show.kind !== query.kind || !show.title?.trim()) continue;
-    if (query.kind === "series" && (show.season ?? 1) !== query.season) continue;
+    if (query.kind === "series") {
+      if ("season" in query ? (show.season ?? 1) !== query.season : !validSeason(show.season ?? ""))
+        continue;
+    }
     const key = subscriptionKey(show);
     if (key && !matches.has(key)) matches.set(key, show);
   }

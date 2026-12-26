@@ -71,7 +71,7 @@ struct SubscriptionContent: View {
             AddSubscription(data: data) { page = .search($0) }
           case .search(let kind):
             if kind.usesMediaSearch {
-              MediaSubscriptionSearch(
+              VideoSubscriptionBrowser(
                 kind: kind, library: library, service: service,
                 refresh: { await reload() }, manage: { key in open(key, in: library) }
               ).id(kind)
@@ -151,6 +151,7 @@ struct SubscriptionContent: View {
   }
 
   @ViewBuilder private func subscriptions(_ library: SubscriptionLibrary) -> some View {
+    PersonRuleList(rules: library.data.visiblePeople, service: service, refresh: { await reload() })
     TextField("搜索订阅作品", text: $filter).autocorrectionDisabled().privacySensitive()
     let visible = library.matching(type: kind, status: status, text: filter)
     if visible.isEmpty { Text("暂无匹配的订阅").foregroundStyle(.secondary) }
@@ -297,7 +298,7 @@ struct AddSubscription: View {
           Image(systemName: option.symbol).font(.title).foregroundStyle(Color.accentColor)
             .frame(height: 32)
           Text(option.label).font(.headline)
-          Text(option.hint).font(.caption).foregroundStyle(.secondary)
+          Text(option.hint(people: data.people != nil)).font(.caption).foregroundStyle(.secondary)
         }
         .frame(minWidth: 126, maxWidth: .infinity, minHeight: 116)
         .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 12))
@@ -308,12 +309,12 @@ struct AddSubscription: View {
 }
 
 extension SubscriptionKind {
-  fileprivate var hint: String {
+  fileprivate func hint(people: Bool) -> String {
     switch self {
     case .anime: "放送日历"
-    case .movie: "按片名搜索"
-    case .series: "按季订阅"
-    case .avCode: "精确匹配"
+    case .movie: people ? "片名、导演、演员" : "按片名搜索"
+    case .series: people ? "剧名、演员" : "按季订阅"
+    case .avCode: people ? "番号、女优" : "精确匹配"
     default: "搜索作品"
     }
   }

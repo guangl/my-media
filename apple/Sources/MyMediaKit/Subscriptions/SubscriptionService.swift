@@ -14,10 +14,16 @@ struct SubscriptionRequest: Encodable, Sendable {
   var disconnect: Bool?
   var minutes: Int?
   var compact: Bool?
+  var operation: String?
+  var role: String?
+  var ref: String?
+  var name: String?
 
   enum CodingKeys: String, CodingKey {
     case kind, season, key, show, keys, enabled, tag, link, disconnect, minutes, compact
     case query = "q"
+    case operation = "op"
+    case role, ref, name
   }
 }
 
