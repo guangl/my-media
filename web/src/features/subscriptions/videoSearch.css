@@ -1,0 +1,47 @@
+.subVideoForm {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 12px;
+}
+.subVideoForm[data-series="true"] {
+  grid-template-columns: minmax(0, 1fr) 108px auto;
+}
+.subVideoResults {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 364px), 1fr));
+  column-gap: 24px;
+}
+.subVideoRow {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+  min-width: 0;
+  padding: 14px 0;
+  border-top: 1px solid var(--line);
+}
+.subVideoRow button {
+  flex: none;
+}
+.subVideoRow .subWork small {
+  display: block;
+  color: var(--muted);
+  font-size: 13px;
+  margin-top: 4px;
+}
+.subVideoRow .subCover {
+  color: var(--blue);
+}
+@media (max-width: 510px) {
+  .subVideoForm[data-series="true"] {
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+  }
+  .subVideoForm[data-series="true"] > :first-child {
+    grid-column: 1/-1;
+  }
+  .subVideoRow button {
+    padding-inline: 10px;
+  }
+}

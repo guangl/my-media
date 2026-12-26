@@ -250,6 +250,18 @@ extension DownloadStore {
       }
     }
     let url = try client.mediaURL(info)
+    try await prepareTransfer(row, info: info, url: url)
+    if row.info?.session != info.session {
+      try await companions(row, info: info, url: url)
+    }
+    prepared = true
+    try await writeChunks(row, url: url, limit: limit)
+    if localFile(row) != nil, let previous = row.previousContainer(in: directory) {
+      try? FileManager.default.removeItem(at: previous)
+    }
+  }
+
+  private func prepareTransfer(_ row: OfflineCopy, info: SessionInfo, url: URL) async throws {
     var request = URLRequest(url: url)
     request.httpMethod = "HEAD"
     let (_, response) = try await URLSession.shared.data(for: request)
@@ -284,14 +296,6 @@ extension DownloadStore {
       try context.save()
     }
     if let free = available, free < size - row.received { throw URLError(.cannotWriteToFile) }
-    if row.info?.session != info.session {
-      try await companions(row, info: info, url: url)
-    }
-    prepared = true
-    try await writeChunks(row, url: url, limit: limit)
-    if localFile(row) != nil, let previous = row.previousContainer(in: directory) {
-      try? FileManager.default.removeItem(at: previous)
-    }
   }
 
   private func writeChunks(_ row: OfflineCopy, url: URL, limit: Int) async throws {

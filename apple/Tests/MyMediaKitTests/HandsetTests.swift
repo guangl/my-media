@@ -163,9 +163,8 @@
         "No decoded frame near \(target) s. Status \(item.status.rawValue), \(model.error)")
     }
 
-    try await frame(after: 0)
-    for target in [90.0, 15.0] {
-      model.seek(target)
+    for target in [0.0, 90.0, 15.0] {
+      if target > 0 { model.seek(target) }
       try await frame(after: target)
     }
     model.pause(true)

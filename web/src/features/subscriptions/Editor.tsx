@@ -1,28 +1,23 @@
 import { useState } from "react";
 import { Alert, Button, Group, Modal, Stack, Text } from "@mantine/core";
-import type { Show, Snapshot } from "./model";
+import type { Item } from "./model";
 
 export function Editor({
-  id,
-  initial,
+  item,
   close,
   run,
-  data,
 }: {
-  id: string;
-  initial: Show;
+  item: Item;
   close: () => void;
   run: (action: string, body: unknown) => Promise<void>;
-  data: Snapshot;
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const item = data.items.find((x) => x.id === id);
   async function act(remove: boolean) {
     setBusy(true);
     try {
-      if (remove) await run("delete", { key: id });
-      else await run("toggle", { keys: [id], enabled: !initial.enabled });
+      if (remove) await run("delete", { key: item.id });
+      else await run("toggle", { keys: [item.id], enabled: !item.enabled });
       close();
     } catch (e) {
       setError(String(e));
@@ -31,15 +26,20 @@ export function Editor({
     }
   }
   return (
-    <Modal opened onClose={close} title={item?.title} centered>
+    <Modal opened onClose={close} title={item.title} centered>
       <Stack>
         <Text>
-          {item?.status} · {item?.progress}
+          {item.status} · {item.progress}
         </Text>
+        {item.hint && (
+          <Text size="sm" c="dimmed">
+            {item.hint}
+          </Text>
+        )}
         {error && <Alert>{error}</Alert>}
         <Group justify="space-between">
           <Button variant="light" disabled={busy} onClick={() => void act(false)}>
-            {initial.enabled ? "暂停订阅" : "恢复订阅"}
+            {item.enabled ? "暂停订阅" : "恢复订阅"}
           </Button>
           <Button variant="subtle" color="red" disabled={busy} onClick={() => void act(true)}>
             取消订阅

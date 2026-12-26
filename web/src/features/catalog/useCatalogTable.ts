@@ -1,3 +1,4 @@
+import { useMemo } from "react";
 import { useTable, functionalUpdate } from "@tanstack/react-table";
 import type { CatalogItem } from "../../gen/mymedia/v1/system_pb";
 import { catalogFeatures } from "./CatalogRows";
@@ -11,7 +12,10 @@ export function useCatalogTable(
   setSelection: (items: CatalogItem[]) => void,
   setNotice: (message: string) => void,
 ) {
-  const rowSelection = Object.fromEntries(selection.map((item) => [item.id, true] as const));
+  const rowSelection = useMemo(
+    () => Object.fromEntries(selection.map((item) => [item.id, true] as const)),
+    [selection],
+  );
   return useTable({
     features: catalogFeatures,
     data: items,

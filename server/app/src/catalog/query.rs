@@ -198,7 +198,13 @@ pub async fn list(
         // Match the reconciled inventory before pagination, including series aliases.
         let gaps = if let Some(index) = r.criteria.iter().position(|f| f.key == "gaps") {
             let include = r.criteria.remove(index).value.trim() == "yes";
-            Some(inventory::missing(&mut c, &r.library_id, include).await?)
+            let Some(filter) = inventory::missing(&mut c, &r.library_id, include).await? else {
+                return Ok(CatalogResponse {
+                    literal_search,
+                    ..Default::default()
+                });
+            };
+            Some(filter)
         } else {
             None
         };

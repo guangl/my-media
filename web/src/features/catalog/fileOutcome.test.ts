@@ -1,4 +1,4 @@
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import {
   deletionSources,
   fileOutcome,
@@ -57,6 +57,8 @@ it("checks the batch size, revisions, unique selections and full paths", () => {
 
 it("rejects unexpected videos, unrelated attachments and changed source IDs", () => {
   expect(matchesDeletion(plan, selected)).toBe(true);
+  expect(matchesDeletion(plan, undefined)).toBe(false);
+  expect(matchesDeletion(plan, new Map())).toBe(false);
   for (const files of [
     [video, other],
     [video, video],
@@ -71,6 +73,28 @@ it("rejects unexpected videos, unrelated attachments and changed source IDs", ()
   }
   expect(matchesDeletion({ ...plan, token: "" }, selected)).toBe(false);
   expect(matchesDeletion(plan, new Map([...selected, [second.id, second]]))).toBe(false);
+});
+
+it("resolves overlapping selections once while checking every original revision", async () => {
+  const versions = vi.fn(async () => [first, second]);
+  const episodes = vi.fn(async () => ({ items: [first, second], next: "" }));
+  for (const scope of ["episode", "work"]) {
+    const rows = await deletionSources([first, second], scope, versions, episodes);
+    expect([...rows.values()]).toEqual([first, second]);
+  }
+  expect(versions).toHaveBeenCalledExactlyOnceWith(first.id);
+  expect(episodes).toHaveBeenCalledExactlyOnceWith(first.series, "");
+  await expect(
+    deletionSources([first, { ...second, revision: "4" }], "work", versions, episodes),
+  ).rejects.toThrow("已变化");
+});
+
+it("does not expand a work selection that has lost its grouping key", async () => {
+  const episodes = vi.fn(async () => ({ items: [first], next: "" }));
+  await expect(
+    deletionSources([{ ...first, workKey: "" }], "work", async () => [], episodes),
+  ).rejects.toThrow("无法确认删除范围");
+  expect(episodes).not.toHaveBeenCalled();
 });
 
 it("checks undo against the original outputs and requires a matching deletion receipt", () => {

@@ -5,6 +5,7 @@ import { useState } from "react";
 import { api } from "../../api/client";
 import type { Library } from "../../gen/mymedia/v1/system_pb";
 import { useAction } from "../common/useAction";
+import "./schedule.css";
 
 const days = ["MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"];
 function parse(cron: string) {

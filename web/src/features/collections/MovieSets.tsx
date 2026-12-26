@@ -15,6 +15,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { api } from "../../api/client";
 import type { CatalogItem } from "../../gen/mymedia/v1/system_pb";
+import "./movieSets.css";
 
 type Film = {
   key: string;

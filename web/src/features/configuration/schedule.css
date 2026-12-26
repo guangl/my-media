@@ -1,0 +1,54 @@
+.scheduleEdit {
+  order: 1;
+  grid-column: 1/-1;
+  container-type: inline-size;
+  padding: 20px 0 4px;
+  border-top: 1px solid var(--line);
+}
+.scheduleFields {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr);
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 16px;
+  align-items: end;
+}
+.schedulePeriod {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  font-size: 14px;
+  font-weight: 500;
+}
+.schedulePeriod .mantine-SegmentedControl-label {
+  padding-inline: 2px;
+}
+.scheduleEdit small {
+  color: var(--muted);
+  font-size: 13px;
+}
+.scheduleFooter {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  border-top: 1px solid var(--line);
+  padding-top: 14px;
+}
+.scheduleFooter button {
+  margin-left: auto;
+}
+@container (max-width: 580px) {
+  .scheduleFields {
+    grid-template-columns: repeat(auto-fit, minmax(115px, 1fr));
+    grid-auto-flow: row;
+    gap: 12px;
+  }
+  .schedulePeriod {
+    grid-column: 1 / -1;
+  }
+  .scheduleFields > :nth-child(2):last-child {
+    grid-column: 1 / -1;
+  }
+}

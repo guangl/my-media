@@ -8,6 +8,7 @@ import { localOnly } from "../libraries/options";
 import type { CatalogItem, Library } from "../../gen/mymedia/v1/system_pb";
 import { Editor } from "./Editor";
 import { MediaSummary } from "./MediaSummary";
+import "./details.css";
 
 type Props = {
   lib: Library;

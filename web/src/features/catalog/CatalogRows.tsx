@@ -1,7 +1,7 @@
 import { codecs } from "./mediaFacts";
 import { localArtwork } from "./artwork";
 import { info } from "../libraries/fields";
-import { Poster } from "./Works";
+import { Poster } from "../common/Poster";
 import { Checkbox } from "@mantine/core";
 import { tableFeatures, rowSelectionFeature, rowPaginationFeature } from "@tanstack/react-table";
 import type { Row } from "@tanstack/react-table";

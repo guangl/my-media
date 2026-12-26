@@ -1,0 +1,175 @@
+"""Check explicit discovery, season identity and private artwork with an in-memory service."""
+
+import re
+
+from harness import choose
+from playwright.sync_api import expect
+
+
+def check_video_subscriptions(page, address):
+    labels = {"movie": "电影", "series": "电视剧", "av": "AV 番号"}
+    tmdb = "https://image.tmdb.org/t/p/w342/example01.jpg"
+    tvmaze = "https://static.tvmaze.com/uploads/images/medium_portrait/123/456.jpg"
+    movie = dict(kind="movie", title="夜航", ref="test:7", season=0, enabled=True, image=tmdb,
+                 bgm=0, day=0, total=0, year=2026, source="测试片库")
+    series = dict(movie, kind="series", season=1, total=6, image=tvmaze)
+    # Even a URL from an otherwise allowed artwork host must be ignored for AV.
+    private = dict(movie, kind="av", title="ABC-123", ref="av:ABC-123", year=0,
+                   image="https://lain.bgm.tv/test-private.png", source="")
+    shows = {}
+    searches, writes, images = [], [], []
+    state = dict(shows=shows, jobs={}, events=[], preview=False, live=False, interval=60,
+                 kinds=["anime", *labels], sources={"av": "仅检查指定的测试源"})
+
+    def item(key, show):
+        title = show["title"]
+        if show["kind"] == "movie":
+            title += f" ({show['year']})"
+        if show["kind"] == "series":
+            title += f" 第 {show['season']} 季"
+        return dict(id=key, title=title, kind=show["kind"], typeName=labels[show["kind"]],
+                    enabled=show["enabled"], status="订阅中" if show["enabled"] else "已暂停",
+                    progress="待检查", updated=1735689600, image=show.get("image", ""),
+                    hint="已播 4 集，待补第 2、4 集" if show["kind"] == "series" else None)
+
+    def fixture(route):
+        action = route.request.url.rsplit("/", 1)[-1]
+        payload = route.request.post_data_json
+        if action == "state":
+            assert payload == {"compact": True}
+            return route.fulfill(json=dict(state, items=[item(k, v) for k, v in shows.items()]))
+        if action == "discover":
+            searches.append(payload)
+            if payload["q"] == "错误":
+                return route.fulfill(status=502, json={"detail": "测试来源不可用"})
+            if payload["q"] == "空列表":
+                return route.fulfill(json=[])
+            if payload["kind"] == "series":
+                return route.fulfill(json=[movie, series, dict(series, season=2)])
+            result = private if payload["kind"] == "av" else movie
+            return route.fulfill(json=[result, result])
+        writes.append((action, payload))
+        if action == "save":
+            show = payload["show"]
+            shows[show["kind"] + str(show["season"])] = show
+        elif action == "toggle":
+            for key in payload["keys"]:
+                shows[key]["enabled"] = payload["enabled"]
+        elif action == "delete":
+            del shows[payload["key"]]
+            if payload["key"] == "series1":
+                # The source was disabled by the server while discovery was open.
+                state["kinds"].remove("series")
+        route.fulfill(json={})
+
+    def artwork(route):
+        images.append((route.request.url, route.request.headers.get("referer")))
+        route.fulfill(content_type="image/svg+xml",
+                      body='<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>')
+
+    def button(name):
+        return page.get_by_role("button", name=name, exact=True)
+
+    def search(title, expected):
+        page.get_by_label("作品名称", exact=True).fill(title)
+        with page.expect_response("**/api/subscriptions/discover"):
+            button("搜索").click()
+        assert searches[-1] == expected, searches
+
+    def subscribe(show):
+        image = page.locator(".subVideoRow img")
+        if show["kind"] == "av":
+            button("订阅 " + show["title"]).wait_for()
+            assert not image.count()
+        else:
+            expect(image).to_have_attribute("src", show["image"])
+            expect(image).to_have_js_property("naturalWidth", 1)
+        button("订阅 " + show["title"]).click()
+        button("取消订阅 " + show["title"]).wait_for()
+        assert writes[-1] == ("save", {"show": show}), writes
+
+    pattern = "**/api/subscriptions/*"
+    https = re.compile(r"^https://")
+    page.route(pattern, fixture)
+    page.route(https, artwork)
+    page.route("**/api/subscriptions/state",
+               lambda route: route.fulfill(status=503, json={"detail": "订阅连接中断"}),
+               times=1)
+    page.goto(address + "/subscriptions")
+    page.get_by_text("订阅连接中断").wait_for()
+    button("重新连接").click()
+    page.get_by_text("暂无订阅").wait_for()
+    button("添加订阅").click()
+    button("AV 番号").click()
+    page.get_by_text("仅检查指定的测试源").wait_for()
+    number = page.get_by_label("番号", exact=True)
+    expect(button("搜索")).to_be_disabled()
+    assert number.get_attribute("autocomplete") == "off"
+    number.fill(" abc-123 ")
+    assert not searches
+    button("搜索").click()
+    expect(button("订阅 ABC-123")).to_have_count(1)
+    assert searches == [{"kind": "av", "q": "abc-123"}]
+    assert "abc-123" not in page.url.lower()
+    subscribe(private)
+    button("返回类型").click()
+    button("电影").click()
+    expect(page.get_by_label("作品名称")).to_have_value("")
+    search("错误", {"kind": "movie", "q": "错误"})
+    page.get_by_text("测试来源不可用").wait_for()
+    search("空列表", {"kind": "movie", "q": "空列表"})
+    page.get_by_text("没有匹配的作品").wait_for()
+    search("夜航", {"kind": "movie", "q": "夜航"})
+    subscribe(movie)
+    button("返回类型").click()
+    button("电视剧").click()
+    season = page.get_by_label("季号", exact=True)
+    expect(season).to_have_value("1")
+    page.get_by_label("作品名称").fill("夜航")
+    for invalid in ("", "0", "1.5", "1000"):
+        season.fill(invalid)
+        expect(button("搜索")).to_be_disabled()
+    page.get_by_text("季号须为 1 到 999 的整数。").wait_for()
+    for n in (2, 1):
+        season.fill(str(n))
+        search("夜航", {"kind": "series", "q": "夜航", "season": n})
+        page.get_by_text(f"第 {n} 季 · 共 6 集", exact=False).wait_for()
+        subscribe(dict(series, season=n))
+    button("取消订阅 夜航").click()
+    page.get_by_text("订阅服务已停用此类型", exact=False).wait_for()
+    assert writes[-1] == ("delete", {"key": "series1"})
+    assert len(searches) == 6, searches
+    button("返回类型").click()
+    button("返回订阅").click()
+    page.get_by_text("夜航 第 2 季", exact=True).click()
+    page.get_by_role("dialog").get_by_text("已播 4 集，待补第 2、4 集").wait_for()
+    page.keyboard.press("Escape")
+    expect(page.get_by_role("dialog")).to_have_count(0)
+    page.get_by_text("夜航 (2026)", exact=True).wait_for()
+    choose(page.get_by_role("combobox", name="订阅状态"), "订阅中")
+    choose(page.get_by_role("combobox", name="订阅状态"), "")
+    choose(page.get_by_role("combobox", name="媒体类型"), "AV 番号")
+    page.get_by_label("搜索订阅").fill("不存在")
+    page.get_by_text("没有符合条件的订阅").wait_for()
+    page.get_by_label("搜索订阅").fill("abc")
+    expect(page.locator(".subRow:enabled")).to_have_count(1)
+    page.route("**/api/subscriptions/toggle",
+               lambda route: route.fulfill(status=409, json={"detail": "暂时无法更改订阅"}),
+               times=1)
+    for action, enabled in [("暂停订阅", False), ("恢复订阅", True)]:
+        page.get_by_text("ABC-123", exact=True).click()
+        if not enabled:
+            button(action).click()
+            page.get_by_role("dialog").get_by_text("暂时无法更改订阅", exact=False).wait_for()
+            assert shows["av0"]["enabled"]
+        button(action).click()
+        page.get_by_role("dialog").wait_for(state="hidden")
+        assert writes[-1] == ("toggle", {"keys": ["av0"], "enabled": enabled})
+    page.get_by_text("ABC-123", exact=True).click()
+    button("取消订阅").click()
+    page.get_by_role("dialog").wait_for(state="hidden")
+    assert writes[-1] == ("delete", {"key": "av0"})
+    assert set(shows) == {"movie0", "series2"}
+    assert set(images) == {(tmdb, None), (tvmaze, None)}, images
+    page.unroute(https, artwork)
+    page.unroute(pattern, fixture)

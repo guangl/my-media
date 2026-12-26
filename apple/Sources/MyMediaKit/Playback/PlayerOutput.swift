@@ -117,27 +117,6 @@ extension PlayerModel {
 }
 
 extension PlayerModel {
-  func negotiate(_ clip: Clip, mode: String, preferences: TrackPreferences) async throws
-    -> SessionInfo
-  {
-    try await client.startPreferred(clip.id, engine: "apple", mode: mode, preferences: preferences)
-  }
-  func makePlayerItem(url: URL, result: SessionInfo) -> AVPlayerItem {
-    directBuffer?.stop()
-    directBuffer = nil
-    let source = MediaSource(url: url)
-    if source.delivery == .progressive, offline == nil, result.mode == "direct",
-      !native.isExternalPlaybackActive,
-      !bypassDirectBuffer, ["memory", "disk", "hybrid"].contains(result.playbackCacheMode),
-      (16...2048).contains(result.playbackCacheMib), ["http", "https"].contains(url.scheme)
-    {
-      directBuffer = DirectBuffer(
-        origin: url, duration: result.duration,
-        capacity: bufferCapacity, mode: cache)
-    }
-    return source.item(buffer: directBuffer, forwardSeconds: nativeBufferSeconds)
-  }
-
   func updateNative(_ item: AVPlayerItem, time: Double, now: ContinuousClock.Instant) {
     if let range = item.loadedTimeRanges.first(where: {
       $0.timeRangeValue.containsTime(item.currentTime())

@@ -1,5 +1,5 @@
 import { readJson } from "../../api/management";
-import { names } from "./Events";
+import { names } from "./eventLabels";
 import { ReleaseStatus } from "./Release";
 import type { Release } from "./Release";
 import { ChartNoAxesCombined } from "lucide-react";
