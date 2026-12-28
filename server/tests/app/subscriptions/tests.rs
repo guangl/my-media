@@ -324,3 +324,29 @@ fn uses_local_movie_artwork_only_for_a_unique_matching_delivery() {
     assert_eq!(state["items"][0]["image"], row["poster"]);
     assert_eq!(state["items"][1]["image"], "original");
 }
+
+#[test]
+fn local_movies_require_private_evidence_and_keep_artwork_off_the_dashboard() {
+    let mut state = snapshot();
+    state["shows"]["one"]["ref"] = json!("local:one");
+    state["items"] = json!([{"id":"one","image":""}]);
+    let jobs = latest(&state, &json!({"film":receipt()}));
+    assert_eq!(jobs[0].kind, "av");
+    let mut row = facts();
+    row["kind"] = json!("movie");
+    apply(&mut state, &jobs, Some(&[vec![evidence(row.clone())]]));
+    assert_eq!(
+        state["jobs"]["film"]["readiness"]["stage"],
+        "awaiting_catalog"
+    );
+    row["kind"] = json!("av");
+    row["poster"] = json!(format!(
+        "/images/posters/{}-1440-q90-v1.webp",
+        "b".repeat(64)
+    ));
+    apply(&mut state, &jobs, Some(&[vec![evidence(row)]]));
+    assert_eq!(state["jobs"]["film"]["readiness"]["ready"], true);
+    assert_eq!(state["items"][0]["image"], "");
+    state["shows"]["one"]["ref"] = json!("local:other");
+    assert_eq!(latest(&state, &json!({"film":receipt()}))[0].kind, "movie");
+}

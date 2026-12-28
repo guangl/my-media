@@ -13,7 +13,7 @@ use readiness::{Evidence, Verify};
 use reqwest::StatusCode;
 use serde_json::Value;
 use std::{env, path::PathBuf, time::Duration};
-use subscription_core::readiness::{self as policy, Delivery, latest};
+use subscription_core::readiness::{self as policy, Delivery};
 #[cfg(test)]
 use subscription_core::readiness::{BATCH, delivery};
 use tokio::{
@@ -168,6 +168,26 @@ async fn read_permit(reads: &Semaphore) -> Option<SemaphorePermit<'_>> {
     timeout(QUEUE_BUDGET, reads.acquire()).await.ok()?.ok()
 }
 
+// Local completions are listed as movies, but their catalogue evidence
+// must still come from the private provider.
+fn private_completion(shows: &Value, key: &str) -> bool {
+    let show = &shows[key];
+    show["kind"] == "movie"
+        && show["ref"].as_str().and_then(|r| r.strip_prefix("local:")) == Some(key)
+}
+
+fn latest(state: &Value, receipts: &Value) -> Vec<Delivery> {
+    let mut jobs = policy::latest(state, receipts);
+    for job in &mut jobs {
+        if let Some(key) = state["jobs"][&job.tag]["key"].as_str()
+            && private_completion(&state["shows"], key)
+        {
+            job.kind = "av".to_owned();
+        }
+    }
+    jobs
+}
+
 pub(crate) async fn annotate(
     pool: &Db,
     changes: Option<&Sender<PathBuf>>,
@@ -189,5 +209,22 @@ pub(crate) async fn annotate(
 }
 
 fn apply(state: &mut Value, jobs: &[Delivery], matches: Option<&[Vec<Evidence>]>) {
-    policy::apply(state, jobs, matches, crate::library::poster::is_poster)
+    policy::apply(state, jobs, matches, crate::library::poster::is_poster);
+    // Never put private artwork on the mixed subscription dashboard.
+    let private: Vec<_> = jobs
+        .iter()
+        .filter(|job| job.kind == "av")
+        .filter_map(|job| state["jobs"][&job.tag]["key"].as_str())
+        .filter(|key| private_completion(&state["shows"], key))
+        .map(str::to_owned)
+        .collect();
+    if !private.is_empty()
+        && let Some(items) = state["items"].as_array_mut()
+    {
+        for item in items {
+            if private.iter().any(|key| item["id"] == *key) {
+                item["image"] = Value::String(String::new());
+            }
+        }
+    }
 }
