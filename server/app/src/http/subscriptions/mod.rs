@@ -1,4 +1,4 @@
-use crate::{db::Database, subscriptions};
+use crate::{db::Database, prefetch, subscriptions};
 use axum::{
     Json, Router,
     extract::{Path, State},
@@ -72,7 +72,7 @@ async fn forward(
     Json(payload): Json<Value>,
 ) -> Response {
     if action == "details"
-        && subscriptions::prepare::enabled()
+        && prefetch::enabled()
         && let Some(pool) = database.configured()
     {
         let result = subscriptions::prepare::details(pool, &payload).await;

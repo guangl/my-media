@@ -146,14 +146,14 @@ class CoverageTests(unittest.TestCase):
                         check_coverage.web()
                     report.write_text(data)
 
-    def test_server_excludes_only_the_translation_submodule(self):
+    def test_server_leaves_submodule_coverage_to_service_suites(self):
         with TemporaryDirectory() as directory, patch.object(check_coverage, "ROOT", Path(directory)):
             server = Path(directory) / "server"
             owned = {server / path for path in (
                 "app/src/translation_client/mod.rs", "crates/core/src/request.rs",
                 "another/src/main.rs", "disc/read.c",
             )}
-            for path in owned | {server / "translation/src/main.rs"}:
+            for path in owned | {server / name / "src/main.rs" for name in ("metadata", "translation", "subscriptions")}:
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text("fn send() {}" if path.name == "mod.rs" else "")
             with patch("check_coverage.lcov") as lcov:

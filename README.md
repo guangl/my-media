@@ -132,7 +132,10 @@ Rust 服务从 [main.rs](server/app/src/main.rs) 启动。每个业务模块以�
 | 任务管理、订阅、领取与重试 | [jobs](server/app/src/jobs)、[jobs/worker](server/app/src/jobs/worker) |
 | 文件遍历、命名识别、探测和监听 | [文件遍历](server/app/src/media/files.rs)、[探测](server/app/src/media/probe.rs)、[识别](server/app/src/scanner/identify)、[监听](server/app/src/scanner/monitor.rs)、[挂载保护测试](server/app/src/scanner/tests.rs)和[扫描、任务恢复与慢订阅验收](tests/scan_load.py) |
 | 资料来源、候选查询与后台刷新 | [来源校验](server/app/src/providers)、[metadata](server/app/src/metadata) 下的 `source/`、`refresh/` |
-| 内置元数据采集 | [候选匹配、语言回退与分集核验](server/app/src/metadata/source/collector)、[来源请求](server/app/src/metadata/source/mod.rs)、[自动采集请求合并](server/app/src/metadata/source/shared)、[手动批次去重与 PostgreSQL 缓存](server/app/src/metadata/reuse)、[刷新与字段锁](server/app/src/metadata/refresh)、[发行方简介回退](server/app/src/metadata/harvest/providers/av/s1)、[完整分集年度刷新](server/migrations/0021_annual_episodes.sql)、[番剧分集映射](server/app/src/metadata/refresh/mapping.rs)、[自动同步](server/app/src/metadata/mapping_sync)、[映射表](server/migrations/0010_anime_mapping.sql)、[入库回归](tests/m2.py) |
+| 独立订阅服务 | [源码与测试](server/subscriptions)、[接入元数据服务](docs/元数据服务.md#接入订阅服务)、[部署与使用](docs/影视订阅.md) |
+| 独立元数据服务 | [运行与 HTTP 接口](docs/元数据服务.md)、[来源库](server/metadata/providers/src)、[服务入口](server/metadata/src/main.rs)、[可选 Compose 配置](deploy/compose.metadata.yaml)、[联测](tests/metadata_service.py) |
+| 订阅预取 | [任务编排](server/app/src/subscriptions/prepare)、[共享作品信息和临时候选](server/app/src/prefetch) |
+| 片库元数据采集 | [候选匹配、语言回退与分集核验](server/app/src/metadata/source/collector)、[来源请求](server/app/src/metadata/source/mod.rs)、[自动采集请求合并](server/app/src/metadata/source/shared)、[手动批次去重与 PostgreSQL 缓存](server/app/src/metadata/reuse)、[刷新与字段锁](server/app/src/metadata/refresh)、[发行方简介回退](server/app/src/metadata/harvest/providers/av/s1)、[完整分集年度刷新](server/migrations/0021_annual_episodes.sql)、[番剧分集映射](server/app/src/metadata/refresh/mapping.rs)、[自动同步](server/app/src/metadata/mapping_sync)、[映射表](server/migrations/0010_anime_mapping.sql)、[入库回归](tests/m2.py) |
 | 作品身份与番剧自动识别 | [作品名索引与季度目录](server/migrations/0020_work_memory.sql)、[Bangumi 归档同步](server/app/src/metadata/mapping_sync/archive.rs)、[篇章核对](server/app/src/metadata/refresh/chapters.sql)、[图片展示](web/src/features/catalog/artwork.ts) |
 | AI 自动匹配与补全 | [自动采集补充](server/app/src/metadata/harvest/automatic.rs)、[匹配提示词](server/app/src/metadata/harvest/ai.rs)、[模型客户端](server/crates/core/src/ai)、[启用方法](docs/服务端管理.md#deepseek-自动匹配和翻译) |
 | 独立翻译服务 | [源码仓库](https://github.com/guangl/mymedia-translation)、[服务文档](https://guangl.github.io/mymedia-translation/)、[接口示例](https://guangl.github.io/mymedia-translation/#examples)、[OpenAPI 规范](https://guangl.github.io/mymedia-translation/openapi.json)、[请求和响应](server/app/src/translation_client/wire.rs)、[片屿调用端](server/app/src/translation_client)、[子模块与联测](#翻译服务联测) |
@@ -234,6 +237,7 @@ Apple 端的 [ConnectionView](apple/Sources/MyMediaKit/Status/ConnectionView.swi
 准备 PostgreSQL 专用空库及有建表权限的角色。本地扫描需有 ffprobe 和 ffmpeg，缩略图优先使用 vips，也可使用 cwebp 或支持 WebP 的 FFmpeg。使用 Rust stable、Node 24+、Bun 1.4.5，在仓库根目录执行以下命令。示例仅访问新建的测试目录。
 
 ```sh
+git submodule update --init -- server/metadata
 mkdir -p deploy/media/movies
 (cd web && bun install --frozen-lockfile && bun run build)
 MYMEDIA_MEDIA_ROOT="$(cd deploy/media && pwd -P)" cargo run --locked --manifest-path server/Cargo.toml -p mymedia
@@ -314,6 +318,7 @@ MYMEDIA_MEDIA_ROOT="$(cd deploy/media && pwd -P)" cargo run --locked --manifest-
 | MYMEDIA_WEB_DIR | 默认 web/dist，禁止覆盖数据目录 |
 | MYMEDIA_DATA_DIR | 默认 data，保存 layout.json、config、libraries、private、shared、indexes、cache、runtime、exports 等 |
 | MYMEDIA_CACHE_DIR | 默认数据目录下的 cache。只清理其 mymedia-derived 子目录下的普通文件。容器内需使用独立可写路径 |
+| MYMEDIA_METADATA_URL、MYMEDIA_METADATA_TOKEN | 留空使用内置查询。可配置[独立元数据服务](docs/元数据服务.md)的根地址和访问令牌，重启生效。 |
 | MYMEDIA_TMDB_API_KEY | TMDB API Key 或读取令牌。非空时由容器管理，优先于网页配置。留空并重建容器可恢复原配置。 |
 | MYMEDIA_IMDB_SYNC | 默认 1。有 IMDb 编号时每周更新评分与票数。设为 0 关闭。 |
 | MYMEDIA_ANIME_SYNC | 默认 1。启动后每 24 小时检查一次 Bangumi 与 TMDB 的公开映射，设为 0 停止联网同步并保留已有数据。 |
@@ -349,9 +354,24 @@ docker-compose -f deploy/compose.yaml config --quiet
 (cd apple && DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer xcrun swift test --disable-automatic-resolution -c release -Xswiftc -enable-testing)
 ```
 
+### 独立服务与联测
+
+使用 SHA-256 格式的 Git 仓库。编译片屿和构建主镜像需要检出 `server/metadata`，其中的 `providers` 是进程内查询库。订阅服务与翻译服务均通过 HTTP 接入。三个子模块各自维护依赖锁和测试，片屿记录确定的提交。
+
+```sh
+git submodule update --init -- server/metadata server/subscriptions
+cargo build --locked --manifest-path server/metadata/Cargo.toml
+export MYMEDIA_TEST_METADATA_BIN="$PWD/server/metadata/target/debug/mymedia-metadata"
+(cd server/subscriptions && uv run --frozen python -m pytest -q tests/test_metadata.py)
+```
+
+元数据、订阅服务的相对 URL 分别对应同级的 `mymedia-metadata`、`mymedia-subscriptions` 仓库。仅有本地来源时，应先将本机 Git 配置的 `submodule.server/metadata.url` 和 `submodule.server/subscriptions.url` 指向各自的绝对路径，再用 `git -c protocol.file.allow=always submodule update --init -- server/metadata server/subscriptions` 初始化可信本地仓库。
+
+在各服务根目录运行 `bash ci/coverage.sh`。订阅联测需要 FFmpeg、FFprobe 和上面的调试版可执行文件。完整 CI 在 rust 作业中验证三个子模块锁定的版本。[元数据服务](server/metadata/README.md#验证)要求 LLVM 原始行、函数、分支、代码区域和泛型实例覆盖率分别达到 100%，并独立核对源码行、函数和分支。验收要求每个服务分别达到 100% 的执行行或语句、分支结果和登记场景覆盖率，Rust 同时核对函数。场景对应各仓库 `ci/scenarios.json` 中登记的用例。新增行为需补充场景和断言。任何一项缺失，验收命令均返回非零。
+
 ### 翻译服务联测
 
-片屿通过 HTTP 调用 [mymedia-translation](https://guangl.github.io/mymedia-translation/)。Compose 直接拉取 `ghcr.io/guangl/mymedia-translation:latest`。编译片屿、容器部署或接入外部服务时可跳过子模块。源码联测使用 `server/translation` 子模块，跟踪独立翻译仓库的 `latest` 正式版分支。
+片屿通过 HTTP 调用 [mymedia-translation](https://guangl.github.io/mymedia-translation/)。Compose 直接拉取 `ghcr.io/guangl/mymedia-translation:latest`。编译片屿、容器部署或接入外部服务时可跳过翻译子模块。源码联测使用 `server/translation` 子模块，跟踪独立翻译仓库的 `latest` 正式版分支。
 
 在片屿仓库根目录完成上面的 Web 和 Rust 构建后，运行以下命令。联测使用 Docker 隔离数据库，需安装 uv 和 FFmpeg。脚本会启动两个调试进程，使用本地模拟模型验证元数据和字幕翻译、校对及两端模型配置，无需真实密钥。
 

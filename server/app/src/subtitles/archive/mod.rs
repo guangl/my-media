@@ -3,7 +3,7 @@
 //! still checked by the common subtitle resolver before publication.
 use self::{files::Track, http::Access, identity::Release};
 use super::{Task, providers::UNAVAILABLE};
-use crate::{db, media::language, subscriptions::prepare::cache};
+use crate::{db, media::language, prefetch::cache};
 use std::collections::VecDeque;
 use subtitle_core::{Cue, Work};
 
@@ -127,7 +127,7 @@ impl Search {
 }
 
 pub(super) async fn prepare(
-    w: &crate::subscriptions::prepare::Work,
+    w: &crate::prefetch::Work,
     fields: &serde_json::Value,
     episode: u64,
 ) -> Work<&'static str> {

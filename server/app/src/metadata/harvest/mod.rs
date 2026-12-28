@@ -1,4 +1,4 @@
-use super::string;
+use super::{endpoint, string};
 use crate::db::TextRow;
 use crate::providers::valid_id;
 use crate::{
@@ -14,12 +14,13 @@ use diesel::{
 use diesel_async::{AsyncConnection, RunQueryDsl};
 pub(crate) use export::archive;
 use metadata_core::{CAST_FIELDS, OutputOptions};
+use metadata_providers::providers::media::{Candidate, MediaKind, MediaProvider};
+use metadata_providers::{Catalog, api::Backend};
 pub(super) use private::private_movie;
 pub(crate) use private::{
     private_flat_number, private_flat_stem, private_intake_stem, private_number_matches,
     private_organized_stem,
 };
-use providers::media::{MediaKind, MediaProvider};
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -30,12 +31,11 @@ mod ai;
 mod apply;
 pub(super) mod automatic;
 mod collect;
-mod diagnostics;
 mod export;
 mod folder;
 mod preview;
 mod private;
-pub(super) mod providers;
+mod providers;
 mod ratings;
 #[cfg(test)]
 mod tests;
@@ -149,6 +149,13 @@ async fn query(pool: &Db, sql: &str, v: &Value) -> Result<Value> {
 }
 
 async fn collector(pool: &Db, targets: Vec<String>) -> Result<Collector> {
+    if let Some(endpoint) = endpoint()? {
+        return Ok(Collector::new(
+            CLIENT.clone(),
+            Backend::Remote(endpoint.clone()),
+            targets,
+        ));
+    }
     let row = sql_query(
         "SELECT coalesce(json_object_agg(provider,secret),'{}')::text data
         FROM mymedia.services WHERE provider IN ('tmdb','bangumi')",
@@ -170,8 +177,11 @@ async fn collector(pool: &Db, targets: Vec<String>) -> Result<Collector> {
     };
     Ok(Collector::new(
         CLIENT.clone(),
-        &string(&keys["tmdb"]),
-        &string(&keys["bangumi"]),
+        Backend::Local(Box::new(Catalog::with_client(
+            CLIENT.clone(),
+            &string(&keys["tmdb"]),
+            &string(&keys["bangumi"]),
+        ))),
         targets,
     ))
 }
@@ -250,7 +260,7 @@ pub(crate) async fn command(pool: &Db, mut v: Value) -> Result<Value> {
 const DETAIL: &str = "SELECT record::text data FROM mymedia.harvest
  WHERE id=($1::jsonb->>'id')::uuid AND library=($1::jsonb->>'library')::uuid AND status='done'";
 
-fn unique(hits: &[providers::media::Candidate], query: &str, year: Option<u16>) -> Option<usize> {
+fn unique(hits: &[Candidate], query: &str, year: Option<u16>) -> Option<usize> {
     let q = query.to_lowercase();
     let mut matches = hits.iter().enumerate().filter(|(_, h)| {
         year.is_none_or(|y| h.year == Some(y))
@@ -264,13 +274,14 @@ fn unique(hits: &[providers::media::Candidate], query: &str, year: Option<u16>) 
 
 async fn run(pool: &Db, request: Value) -> std::result::Result<Value, String> {
     let item: Item = serde_json::from_value(request).map_err(|_| "无效任务")?;
-    let engine = collector(pool, item.languages.clone())
-        .await
-        .map_err(|_| "无法读取来源配置")?;
     let mut identity = Value::Null;
     let result = if item.kind == MediaKind::Av {
-        engine.gather_av(&item.query).await?
+        // Private lookups never require a working public service configuration.
+        collect::gather_av(&CLIENT, &item.query, item.languages.clone()).await?
     } else {
+        let engine = collector(pool, item.languages.clone())
+            .await
+            .map_err(|_| "无法读取来源配置")?;
         let (provider, id) = if let Some(p) = item.provider
             && !item.external.is_empty()
         {

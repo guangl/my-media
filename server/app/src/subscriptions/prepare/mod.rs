@@ -3,6 +3,7 @@
 use crate::{
     db::{self, Database, Db, TextRow},
     library, metadata,
+    prefetch::{Work, cache, enabled},
     providers::valid_id,
     subtitles,
 };
@@ -23,7 +24,6 @@ use tokio::{
     time::{sleep, timeout},
 };
 
-pub(crate) mod cache;
 #[cfg(test)]
 mod tests;
 
@@ -42,19 +42,6 @@ struct Library {
     language: String,
     root: String,
     provider: String,
-}
-#[derive(Clone)]
-pub(crate) struct Work {
-    pub(crate) kind: String,
-    pub(crate) provider: String,
-    pub(crate) id: String,
-    pub(crate) season: u64,
-    pub(crate) language: String,
-    pub(crate) library: String,
-    pub(crate) root: String,
-}
-pub(crate) fn enabled() -> bool {
-    env::var("MYMEDIA_SUBSCRIPTION_PREFETCH").as_deref() == Ok("1")
 }
 fn identity(show: &Value) -> String {
     json!([show["kind"], show["ref"], show["bgm"], show["season"]]).to_string()

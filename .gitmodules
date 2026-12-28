@@ -2,3 +2,9 @@
 	path = server/translation
 	url = https://github.com/guangl/mymedia-translation.git
 	branch = latest
+[submodule "server/subscriptions"]
+	path = server/subscriptions
+	url = ../mymedia-subscriptions
+[submodule "server/metadata"]
+	path = server/metadata
+	url = ../mymedia-metadata

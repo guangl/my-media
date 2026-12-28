@@ -139,6 +139,10 @@ impl Source {
             hash.update(&(part.len() as u64).to_le_bytes());
             hash.update(part.as_bytes());
         }
+        if let Some(auth) = req.headers().get(reqwest::header::AUTHORIZATION) {
+            hash.update(&(auth.as_bytes().len() as u64).to_le_bytes());
+            hash.update(auth.as_bytes());
+        }
         if let Some(body) = req.body() {
             hash.update(body.as_bytes()?);
         }
@@ -165,7 +169,8 @@ impl Source {
             .try_clone()
             .and_then(|r| r.build().ok())
             .is_some_and(|r| {
-                r.method() == reqwest::Method::GET && !r.url().path().contains("/search/")
+                (r.method() == reqwest::Method::GET && !r.url().path().contains("/search/"))
+                    || r.url().path().ends_with("/v1/work/document")
             });
         let force = self.cache.as_ref().is_some_and(|(_, force)| *force);
         let since = if self.cache.is_some() && !force {

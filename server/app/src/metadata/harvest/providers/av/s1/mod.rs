@@ -1,11 +1,6 @@
 //! Recover missing original copy only for a release verified by its publisher.
-use crate::metadata::{
-    harvest::{
-        collect::Identifier,
-        providers::{request, text},
-    },
-    japanese,
-};
+use crate::metadata::{harvest::collect::Identifier, japanese};
+use metadata_providers::providers::{request, text};
 use reqwest::{Client, Url};
 use scraper::{ElementRef, Html, Selector};
 use serde_json::Value;

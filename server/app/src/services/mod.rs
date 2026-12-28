@@ -1,12 +1,13 @@
+use crate::db;
 use crate::db::{Result, invalid, offline};
 use crate::mymedia::v1::{ServiceConfig, ServicesRequest, ServicesResponse};
-use crate::{db, providers::tmdb_auth};
 use connectrpc::ConnectError;
 use diesel::sql_types::Text;
 use diesel::{QueryableByName, sql_query};
 use diesel_async::RunQueryDsl;
 use managed::managed_request;
 pub(crate) use managed::{managed_key, managed_services};
+use metadata_providers::providers::tmdb_auth;
 pub(crate) use redis_store::{managed_redis, redis_connection};
 use redis_store::{redis_probe, redis_url};
 use reqwest::{Client, Url};

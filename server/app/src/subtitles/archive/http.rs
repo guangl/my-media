@@ -1,5 +1,5 @@
 use super::{BAD, public};
-use crate::subscriptions::prepare::cache;
+use crate::prefetch::cache;
 use crate::subtitles::{
     Task,
     providers::{self, UNAVAILABLE},

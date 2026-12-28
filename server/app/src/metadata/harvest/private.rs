@@ -4,8 +4,9 @@ use crate::metadata::harvest::collect::Identifier;
 
 #[cfg(debug_assertions)]
 use super::fixture_port;
-use super::{CLIENT, apply, collect, folder, providers};
-use crate::metadata::harvest::providers::media::MediaKind;
+use super::{CLIENT, apply, folder, providers};
+use metadata_providers::collect::make_lookup;
+use metadata_providers::providers::media::MediaKind;
 use regex::Regex;
 use serde_json::{Value, json};
 use std::{collections::HashSet, path::Path, sync::LazyLock};
@@ -173,7 +174,7 @@ pub(in crate::metadata) async fn private_movie(
             .filter(|t| !t.is_empty())
             .map(str::to_owned)
     });
-    let result = collect::make_lookup(MediaKind::Av, &code.formatted, None, sources)
+    let result = make_lookup(MediaKind::Av, &code.formatted, None, sources)
         .map_err(|_| invalid("番号资料解析失败"))?;
     let mut data = apply::patch(&result.record, "", "");
     let fields = &result.record["fields"];

@@ -50,7 +50,7 @@ pub(crate) async fn store(key: &str, bytes: &[u8]) -> std::io::Result<()> {
     fs::rename(tmp, p).await
 }
 
-pub(super) async fn clean() {
+pub(crate) async fn clean() {
     let Ok(mut dir) = fs::read_dir(root()).await else {
         return;
     };

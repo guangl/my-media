@@ -5,9 +5,9 @@ use futures_util::{StreamExt, stream};
 use reqwest::Client;
 use serde_json::{Value, json};
 
-use crate::metadata::harvest::diagnostics;
 use crate::metadata::reuse;
 use crate::translation_client::{Endpoint, Failure, Reply, Request};
+use metadata_providers::diagnostics;
 
 pub(super) mod records;
 

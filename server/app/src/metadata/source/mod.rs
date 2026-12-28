@@ -1,16 +1,21 @@
-use super::string;
+use super::{endpoint, string};
 use crate::cache::candidates::Cache;
 use crate::db::TextRow;
 use crate::db::{self, Result, invalid, offline};
-use crate::metadata::harvest::providers::media::tvmaze::plain_summary;
 use crate::mymedia::v1::Candidate;
-use crate::providers::{tmdb_auth, valid_id};
+use crate::providers::valid_id;
 use connectrpc::ConnectError;
 use diesel::sql_query;
 use diesel::sql_types::Text;
 use diesel_async::RunQueryDsl;
+use metadata_providers::providers::media::tvmaze::plain_summary;
+use metadata_providers::providers::tmdb_auth;
+use metadata_providers::{
+    document::{Document, Operation},
+    providers::media::MediaProvider,
+};
 use reqwest::{Client, RequestBuilder, StatusCode};
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
 
@@ -278,6 +283,26 @@ impl Source {
         req
     }
 
+    fn document(&self, operation: Operation) -> Result<RequestBuilder> {
+        let provider = match self.name.as_str() {
+            "tmdb" => MediaProvider::Tmdb,
+            "bangumi" => MediaProvider::Bangumi,
+            "tvmaze" => MediaProvider::Tvmaze,
+            "wikidata" => MediaProvider::Wikidata,
+            _ => return Err(fail()),
+        };
+        let query = Document {
+            provider,
+            operation,
+            movie: self.kind == "movie",
+            language: self.lang.clone(),
+        };
+        if let Some(remote) = endpoint()? {
+            return Ok(remote.document(&query));
+        }
+        query.request(&HTTP, &self.base, &self.key).ok_or_else(fail)
+    }
+
     fn candidate(&self, v: &Value) -> Candidate {
         let mut c = Candidate {
             external_id: string(&v["id"]),
@@ -354,43 +379,16 @@ impl Source {
         year: &str,
         anime: bool,
     ) -> Result<Vec<Candidate>> {
-        let (req, key) = match self.name.as_str() {
-            "tmdb" => {
-                let mut q = self
-                    .get(&format!("/search/{}", self.kind))
-                    .query(&[("query", title)]);
-                if !year.is_empty() {
-                    q = q.query(&[(
-                        if self.kind == "movie" {
-                            "year"
-                        } else {
-                            "first_air_date_year"
-                        },
-                        year,
-                    )])
-                }
-                (q, "results")
-            }
-            "bangumi" => {
-                let types = if anime { vec![2] } else { vec![2, 6] };
-                let mut q = HTTP
-                    .post(format!("{}/search/subjects?limit=12", self.base))
-                    .json(&json!({"keyword":title,"filter":{"type":types}}));
-                if !self.key.is_empty() {
-                    q = q.bearer_auth(&self.key)
-                }
-                (q, "data")
-            }
-            "tvmaze" => (self.get("/search/shows").query(&[("q", title)]), ""),
-            _ => (
-                self.get("/w/api.php").query(&[
-                    ("action", "wbsearchentities"),
-                    ("format", "json"),
-                    ("language", self.lang.split('-').next().unwrap_or("zh")),
-                    ("search", title),
-                ]),
-                "search",
-            ),
+        let req = self.document(Operation::Candidates {
+            title: title.into(),
+            year: year.into(),
+            anime,
+        })?;
+        let key = match self.name.as_str() {
+            "tmdb" => "results",
+            "bangumi" => "data",
+            "tvmaze" => "",
+            _ => "search",
         };
         let v = self.shared(req).await?;
         let list = if key.is_empty() { v.as_ref() } else { &v[key] };

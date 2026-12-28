@@ -47,6 +47,9 @@ WORKDIR /src/server
 COPY server/Cargo.toml server/Cargo.lock ./
 COPY server/app/Cargo.toml app/
 COPY server/crates/ crates/
+COPY server/metadata/Cargo.toml metadata/
+COPY server/metadata/providers/ metadata/providers/
+COPY server/metadata/src/ metadata/src/
 RUN mkdir -p app/src \
     && echo 'fn main() {}' > app/src/main.rs \
     && echo 'fn main() {}' > app/build.rs \

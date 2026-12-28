@@ -2,9 +2,9 @@ use super::{
     CLIENT, MediaKind, MediaProvider,
     ai::Ai,
     collect::localization::{LanguageSettings, Texts, Translations},
-    providers::media::Candidate,
 };
 use crate::{db, metadata::reuse, mymedia::v1::Candidate as Hit};
+use metadata_providers::providers::media::Candidate;
 use mymedia_core::ai::Model;
 use serde_json::{Value, json};
 use std::{
@@ -55,6 +55,7 @@ pub(in crate::metadata) async fn suggest(
                 provider,
                 id: hit.external_id,
                 title: hit.title,
+                original_title: None,
                 match_titles: (!hit.original.is_empty())
                     .then_some(hit.original)
                     .into_iter()

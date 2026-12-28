@@ -101,6 +101,9 @@ class ModuleBoundaries(unittest.TestCase):
         self.assertLessEqual({owner for owner, deps in graph.items() if "viewing" in deps}, {"rpc"})
         playback_consumers = {owner for owner, deps in graph.items() if "playback" in deps}
         self.assertLessEqual(playback_consumers, {"http", "rpc"})
+        for owner in ("metadata", "subtitles"):
+            self.assertNotIn("subscriptions", graph[owner])
+        self.assertLessEqual(graph["prefetch"], {"db"})
         self.assertNotIn("formats", graph)
         self.assertFalse(graph["media"] & {"playback", "scanner", "files"})
 
@@ -112,6 +115,17 @@ class ModuleBoundaries(unittest.TestCase):
             self.assertNotRegex(manifest, r"mymedia|path\s*=|diesel|connectrpc")
             self.assertTrue((crates / name / "src/lib.rs").is_file())
             self.assertTrue((crates / name / "src/tests.rs").is_file())
+
+    def test_metadata_service_is_independent_of_library_state(self):
+        service = ROOT / "server/metadata"
+        manifest = (service / "Cargo.toml").read_text()
+        self.assertIn('path = "providers"', manifest)
+        self.assertNotRegex(manifest, r"diesel|connectrpc|mymedia-core|redis")
+        providers = service / "providers"
+        self.assertNotRegex((providers / "Cargo.toml").read_text(), r"mymedia|path\s*=|diesel|connectrpc")
+        self.assertTrue((providers / "src/tests.rs").is_file())
+        for path in (service / "src").glob("*.rs"):
+            self.assertNotRegex(path.read_text(), r"MYMEDIA_(DATABASE_URL|MEDIA_ROOT|DATA_DIR)")
 
     def test_web(self):
         graph = web_graph()

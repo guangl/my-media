@@ -391,7 +391,7 @@ pub(super) fn catalog_query(stem: &str) -> Option<String> {
     let matches = ID.captures(stem)?;
     let id = matches.get(2)?.as_str();
     if matches[1].eq_ignore_ascii_case("bangumi") {
-        super::providers::media::bangumi::id(id).map(|id| format!("bangumi:{id}"))
+        metadata_providers::providers::media::bangumi::id(id).map(|id| format!("bangumi:{id}"))
     } else {
         id.parse::<i32>().ok().map(|id| format!("tmdb:{id}"))
     }

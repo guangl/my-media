@@ -25,6 +25,10 @@ if [[ -z "${MYMEDIA_TEST_TRANSLATION_BIN:-}" ]]; then
   fi
   cargo build --locked --manifest-path translation/Cargo.toml --target-dir translation/target
 fi
+if [[ -z "${MYMEDIA_TEST_METADATA_BIN:-}" ]]; then
+  cargo build --locked --manifest-path metadata/Cargo.toml --target-dir metadata/target
+  export MYMEDIA_TEST_METADATA_BIN="$PWD/metadata/target/debug/mymedia-metadata"
+fi
 cargo llvm-cov show-env --sh > ../coverage/cargo-env.sh
 source ../coverage/cargo-env.sh
 # Cargo may reuse a binary built before the coverage wrapper was enabled.

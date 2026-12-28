@@ -2,11 +2,11 @@ use super::{Source, collector::normalized_title, fail};
 use crate::db::Result;
 use crate::media::{captions, language};
 use crate::metadata::chinese_text;
-use crate::metadata::harvest::providers::media::{
+use crate::providers::valid_id;
+use metadata_providers::providers::media::{
     MediaKind,
     wikidata::{claim_values, matches_kind, publication_date, search_query},
 };
-use crate::providers::valid_id;
 use reqwest::RequestBuilder;
 use serde_json::{Value, json};
 use std::borrow::Cow;

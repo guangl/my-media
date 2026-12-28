@@ -1902,6 +1902,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "metadata-providers"
+version = "0.1.0"
+dependencies = [
+ "blake3",
+ "futures-util",
+ "reqwest",
+ "scraper",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "mime"
 version = "0.3.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2005,6 +2019,7 @@ dependencies = [
  "media-organizer-core",
  "media-probe-core",
  "metadata-core",
+ "metadata-providers",
  "mymedia-core",
  "notify",
  "percent-encoding",

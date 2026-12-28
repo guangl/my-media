@@ -1,7 +1,7 @@
 //! Optional exact-number lookup for tagged private libraries. The switch is
 //! independent of local caption processing. Do not send paths or actor names.
 use super::{Task, providers, setting};
-use crate::subscriptions::prepare::cache;
+use crate::prefetch::cache;
 use crate::{
     media::{language, subtitle_text},
     metadata::harvest,
@@ -298,7 +298,7 @@ async fn track(client: &Client, url: Option<Url>, language: &str) -> Option<Vec<
     plausible(&cues, language).then_some(cues)
 }
 
-pub(super) async fn prepare(w: &crate::subscriptions::prepare::Work) -> Work<&'static str> {
+pub(super) async fn prepare(w: &crate::prefetch::Work) -> Work<&'static str> {
     let code = &w.id;
     let locale = &w.language;
     if setting("MYMEDIA_PRIVATE_SUBTITLECAT").as_deref() != Some("1")

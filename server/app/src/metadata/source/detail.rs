@@ -1,9 +1,10 @@
 use super::super::string;
 use super::{Source, collector, fail, first, people, tmdb_image, wikidata};
 use crate::db::Result;
-use crate::metadata::harvest::providers::media::tvmaze::plain_summary;
 use crate::providers::valid_id;
 use connectrpc::ConnectError;
+use metadata_providers::document::Operation;
+use metadata_providers::providers::media::tvmaze::plain_summary;
 use serde_json::{Value, json};
 use std::sync::Arc;
 use std::time::Duration;
@@ -21,7 +22,7 @@ pub(super) fn names(v: &Value) -> String {
 impl Source {
     // Extended work responses can fail independently of the base endpoint.
     // Retry once with the same service, credentials, language and established ID.
-    pub(super) async fn work_response(&self, path: &str, id: &str) -> Result<Arc<Value>> {
+    pub(super) async fn work_response(&self, id: &str) -> Result<Arc<Value>> {
         // Some legacy primary responses omit their ID. An explicit conflicting
         // one must never be persisted, even if the next refresh would reject it.
         let consistent = |data: &Value| {
@@ -34,13 +35,18 @@ impl Source {
                 && item.get("missing").is_none()
                 && item.get("id").is_none_or(|value| string(value) == id)
         };
-        let error = match self.shared_checked(self.get(path), &consistent).await {
+        let work = |basic| {
+            self.document(Operation::Work {
+                id: id.into(),
+                basic,
+            })
+        };
+        let error = match self.shared_checked(work(false)?, &consistent).await {
             Err(error) if Self::transient(&error) => error,
             result => return result,
         };
         let request = match self.name.as_str() {
-            "tmdb" => self.get(&format!("/{}/{id}", self.kind)),
-            "tvmaze" => self.get(&format!("/shows/{id}")),
+            "tmdb" | "tvmaze" => work(true)?,
             "wikidata" => self.wikidata_entities(id),
             _ => return Err(error),
         };
@@ -73,21 +79,7 @@ impl Source {
         if !valid_id(&self.name, id) {
             return Err(fail());
         }
-        let path = match self.name.as_str() {
-            "tmdb" => format!(
-                "/{}/{id}?append_to_response=credits,external_ids,images,translations,alternative_titles,{}&include_image_language=null,en,zh,ja,ko",
-                self.kind,
-                if self.kind == "movie" {
-                    "release_dates"
-                } else {
-                    "content_ratings"
-                }
-            ),
-            "bangumi" => format!("/subjects/{id}"),
-            "tvmaze" => format!("/shows/{id}?embed=cast"),
-            _ => format!("/wiki/Special:EntityData/{id}.json"),
-        };
-        let v = self.work_response(&path, id).await?;
+        let v = self.work_response(id).await?;
         if self.name == "wikidata" {
             let entity = &v["entities"][id];
             return wikidata::fields(entity, id, &self.lang);
@@ -160,7 +152,7 @@ impl Source {
                     fields["seasonPoster"] = json!(tmdb_image(&row["poster_path"]));
                     fields["seasonTitle"] = row["name"].clone();
                 }
-                let art = super::super::harvest::providers::media::tmdb::artwork;
+                let art = metadata_providers::providers::media::tmdb::artwork;
                 fields["landscape"] = json!(art(&v, "backdrops", &self.lang, true, "w1280"));
                 if string(&fields["poster"]).is_empty() {
                     let posters = v["images"]["posters"]
@@ -198,7 +190,7 @@ impl Source {
                         .map(str::to_owned))
                     );
                 }
-                fields["logo"] = json!(super::super::harvest::providers::media::tmdb::artwork(
+                fields["logo"] = json!(metadata_providers::providers::media::tmdb::artwork(
                     &v, "logos", &self.lang, false, "w500"
                 ));
                 fields["companies"] = json!(names(&v["production_companies"]));

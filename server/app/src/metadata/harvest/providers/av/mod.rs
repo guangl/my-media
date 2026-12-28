@@ -3,8 +3,9 @@ use reqwest::{Client, Url};
 use scraper::{ElementRef, Html, Selector};
 use serde_json::{Value, json};
 
-use super::text;
-use crate::metadata::harvest::collect::{Identifier, Source};
+use crate::metadata::harvest::collect::Identifier;
+use metadata_providers::collect::Source;
+use metadata_providers::providers::text;
 
 mod javdatabase;
 mod javdb;

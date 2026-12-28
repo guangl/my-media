@@ -2,7 +2,7 @@ use super::super::harvest::automatic;
 use super::super::{chinese_field, chinese_text, string};
 use crate::db;
 use crate::db::TextRow;
-use crate::subscriptions::prepare::cache;
+use crate::prefetch::cache;
 use diesel::sql_query;
 use diesel::sql_types::{Bool, Text};
 use diesel_async::RunQueryDsl;
@@ -315,7 +315,7 @@ fn translated_key(library: &str, language: &str, key: &str, text: &str) -> Strin
     format!("translation:{library}:{language}:{key}:{text}")
 }
 
-pub(super) async fn localize(w: &crate::subscriptions::prepare::Work, mut fields: Value) -> Value {
+pub(super) async fn localize(w: &crate::prefetch::Work, mut fields: Value) -> Value {
     if !enabled("MYMEDIA_AUTO_TRANSLATE_LIBRARIES", &w.library) {
         return fields;
     }

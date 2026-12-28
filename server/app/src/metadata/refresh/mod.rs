@@ -5,7 +5,7 @@ use crate::providers::valid_id;
 use crate::{db, db::Database, library, media, resources};
 use crate::{
     poster,
-    subscriptions::prepare::{Work, cache},
+    prefetch::{Work, cache},
 };
 use chrono::Utc;
 use collection::collect;

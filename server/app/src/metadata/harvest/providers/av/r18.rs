@@ -1,7 +1,8 @@
 // Adapted for MyMedia from guangl/collect-metadata 4552833 (Apache-2.0).
 use super::names;
-use crate::metadata::harvest::collect::{Identifier, Source};
-use crate::metadata::harvest::providers::{Failure, field_map, request};
+use crate::metadata::harvest::collect::Identifier;
+use metadata_providers::collect::Source;
+use metadata_providers::providers::{Failure, field_map, request};
 use reqwest::{Client, Url};
 use serde_json::Value;
 use serde_json::json;

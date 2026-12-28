@@ -496,7 +496,7 @@ pub(crate) async fn worker(database: Arc<Database>) {
 }
 
 pub(crate) async fn prepare(
-    w: &crate::subscriptions::prepare::Work,
+    w: &crate::prefetch::Work,
     fields: Option<&Value>,
     episode: u64,
 ) -> &'static str {

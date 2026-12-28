@@ -1,11 +1,11 @@
 //! Follow an explicitly numbered, reciprocal series/season link to a Chinese article.
 use super::{identifier, start_year};
-use crate::metadata::harvest::providers::media::{
+use crate::metadata::source::{Source, wikidata::identified};
+use crate::providers::valid_id;
+use metadata_providers::providers::media::{
     MediaKind,
     wikidata::{claim_values, matches_kind},
 };
-use crate::metadata::source::{Source, wikidata::identified};
-use crate::providers::valid_id;
 use serde_json::Value;
 
 pub(super) fn numbered_link<'a>(item: &'a Value, property: &str, number: u32) -> Option<&'a str> {

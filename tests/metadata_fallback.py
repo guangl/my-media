@@ -9,8 +9,10 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Event, Thread
 from urllib.parse import parse_qs, urlparse
+from urllib.request import Request, urlopen
 
 import psycopg
+from metadata_service import metadata_service
 from harness import server, url, wait_for, wait_for_idle_library
 
 MOVIES = {
@@ -109,6 +111,9 @@ class Provider(BaseHTTPRequestHandler):
 
     def do_POST(self):
         data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        if self.path == "/api/state":
+            assert self.headers["Authorization"] == "Bearer subscription-fixture"
+            return self.reply({"kinds": ["movie"], "shows": [], "jobs": []})
         self.server.calls.append(("translator", self.path))
         assert data["target_language"] == "zh-TW" and not data.get("subtitle")
         if self.path == "/translate":
@@ -220,7 +225,21 @@ def exercise(db, api, folder, fixture):
     assert fixture.calls.count(("search", "Retrying")) == 2, recovered["Retrying"]
     assert recovered["Retrying"][:2] == ("tmdb", "34") and recovered["Retrying"][3] == 0
     assert not [entry for entry in fixture.calls if entry[0] == "unexpected"], fixture.calls
-    print("Metadata fallback and retry passed for", len(rows), "movies")
+    # Subscription details must use the same public lookup path without
+    # publishing the preview or disclosing its library root.
+    (folder / ".media-subscriptions-root").touch()
+    request = Request(
+        api.base + "/api/subscriptions/details",
+        json.dumps({"kind": "movie", "ref": "tmdb:36"}).encode(),
+        {"Content-Type": "application/json"},
+    )
+    for _ in range(2):
+        with urlopen(request, timeout=10) as response:
+            preview = json.load(response)
+            assert preview["title"] == "旅程" and str(folder) not in str(preview), preview
+    assert fixture.calls.count(("basic", 36)) == 1
+    assert not db.execute("SELECT FROM mymedia.catalog WHERE external_id='36'").fetchall()
+    print("Metadata fallback, retry and subscription preview passed for", len(rows), "movies")
 
 
 if __name__ == "__main__":
@@ -268,10 +287,14 @@ if __name__ == "__main__":
         Thread(target=fixture.serve_forever, daemon=True).start()
         base = f"http://127.0.0.1:{fixture.server_port}"
         try:
-            with server(
+            with metadata_service(fixture.server_port) as metadata, server(
                 root,
                 1,
+                **metadata,
                 MYMEDIA_FIXTURE_PORT=str(fixture.server_port),
+                MYMEDIA_SUBSCRIPTION_PREFETCH="1",
+                MYMEDIA_SUBSCRIPTIONS_URL=base,
+                MYMEDIA_SUBSCRIPTIONS_TOKEN="subscription-fixture",
                 MYMEDIA_AUTO_AI_LIBRARIES="",
                 MYMEDIA_AUTO_TRANSLATE_LIBRARIES="*",
                 MYMEDIA_METADATA_TRANSLATION_URL="",

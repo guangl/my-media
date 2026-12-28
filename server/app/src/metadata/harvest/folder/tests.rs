@@ -2,7 +2,7 @@ use super::super::{private::private_code, private_intake_stem};
 use std::path::Path;
 // Adapted for MyMedia from guangl/collect-metadata 4552833 (Apache-2.0).
 use super::{DirectoryName, classify_paths, preview_folder};
-use crate::metadata::harvest::providers::media::MediaKind;
+use metadata_providers::providers::media::MediaKind;
 #[test]
 fn groups_episodes_and_versions_while_preserving_release_identifiers() {
     let paths = [

@@ -27,6 +27,7 @@ media-fingerprint-core = { path = "../crates/media-fingerprint-core" }
 media-format-core = { path = "../crates/media-format-core" }
 media-organizer-core = { path = "../crates/media-organizer-core" }
 media-probe-core = { path = "../crates/media-probe-core" }
+metadata-providers = { path = "../metadata/providers" }
 metadata-core = { path = "../crates/metadata-core" }
 mymedia-core = { path = "../crates/core" }
 notify = "9.0.1"

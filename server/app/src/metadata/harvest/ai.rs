@@ -1,12 +1,13 @@
 // Adapted for MyMedia from guangl/collect-metadata 4552833 (Apache-2.0).
 use std::{env, time::Duration};
 
+use metadata_providers::providers::media::Candidate;
 use mymedia_core::ai::Model;
 use reqwest::{Client, Url};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use super::{MediaKind, MediaProvider, providers::media::Candidate};
+use super::{MediaKind, MediaProvider};
 
 pub(crate) struct Ai(pub(super) Model);
 

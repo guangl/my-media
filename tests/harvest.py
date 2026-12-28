@@ -16,6 +16,7 @@ from urllib.parse import parse_qs, urlparse
 from urllib.request import Request, urlopen
 
 import psycopg
+from metadata_service import metadata_service
 from harness import collect_coverage, server, url, wait_for, wait_for_idle_library
 
 calls = []
@@ -198,6 +199,7 @@ with (
     psycopg.connect(url, autocommit=True) as db,
     tempfile.TemporaryDirectory() as tmp,
     ThreadingHTTPServer(("127.0.0.1", 0), Sources) as src,
+    metadata_service(src.server_port) as metadata,
 ):
     if (
         not __debug__
@@ -218,6 +220,7 @@ with (
     ], check=True, timeout=20)
     base = f"http://127.0.0.1:{src.server_port}"
     env = dict(
+        **metadata,
         MYMEDIA_FIXTURE_PORT=str(src.server_port),
         MYMEDIA_METADATA_TRANSLATION_URL=base + "/translate",
         MYMEDIA_METADATA_TRANSLATION_TOKEN="local",
@@ -360,6 +363,8 @@ with (
                     "files.json",
                 ]
             ), z.namelist()
+        # A restart may still be reconciling the file and advancing its revision.
+        wait_for_idle_library(db, lib)
         target, revision = db.execute(
             """UPDATE mymedia.catalog SET series='Orbit', year='2020',
                fields='{"title":"自定"}', locked='{title}'

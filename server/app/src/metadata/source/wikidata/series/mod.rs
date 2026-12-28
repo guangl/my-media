@@ -2,14 +2,15 @@
 use crate::db::{self, Result};
 use crate::media::{captions, language};
 use crate::metadata::chinese_text;
-use crate::metadata::harvest::providers::media::{
-    MediaKind,
-    wikidata::{claim_values, date, matches_kind, publication_date},
-};
 use crate::metadata::source::{Source, WIKIDATA, collector::normalized_title, fail};
 use crate::mymedia::v1::Candidate;
 use crate::providers::valid_id;
 use chrono::NaiveDate;
+use metadata_providers::document::Operation;
+use metadata_providers::providers::media::{
+    MediaKind,
+    wikidata::{claim_values, date, matches_kind, publication_date},
+};
 use serde_json::{Value, json};
 
 mod season;
@@ -144,7 +145,11 @@ impl Source {
                 return Ok(None);
             };
             let hits = self
-                .shared(self.get("/search/shows").query(&[("q", english)]))
+                .shared(self.document(Operation::Candidates {
+                    title: english.into(),
+                    year: String::new(),
+                    anime: false,
+                })?)
                 .await?;
             let mut rows = hits
                 .as_array()
@@ -164,9 +169,7 @@ impl Source {
             }
             uid.to_string()
         };
-        let show = self
-            .work_response(&format!("/shows/{id}?embed=cast"), &id)
-            .await?;
+        let show = self.work_response(&id).await?;
         let mut candidate = self.candidate(&show);
         if candidate.external_id != id
             || candidate.year != start

@@ -1,8 +1,9 @@
 // Adapted for MyMedia from guangl/collect-metadata 4552833 (Apache-2.0).
 use serde_json::{Value, json};
 
-use super::{Texts, Translations, language_base, normalize_locale, text};
-use crate::metadata::harvest::collect::{Collector, LookupResponse};
+use super::{LanguageSettings, Texts, Translations, language_base, normalize_locale, text};
+use metadata_providers::collect::LookupResponse;
+use reqwest::Client;
 
 fn copy_text(fields: &mut Texts, key: &str, value: &Value) {
     if let Some(value) = text(value) {
@@ -237,9 +238,10 @@ fn official_catalog(record: &Value, targets: &[String]) -> (Translations, Transl
     (official, origins)
 }
 
-impl Collector {
+impl LanguageSettings {
     pub(in crate::metadata::harvest::collect) async fn localize_lookup(
         &self,
+        client: &Client,
         mut response: LookupResponse,
         targets: Vec<String>,
     ) -> LookupResponse {
@@ -276,9 +278,8 @@ impl Collector {
         }
         let (official, origins) = official_catalog(&response.record, &targets);
         let variants = self
-            .languages
             .localize(
-                &self.client,
+                client,
                 "manual",
                 &targets,
                 &texts,

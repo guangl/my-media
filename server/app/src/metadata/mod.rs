@@ -4,6 +4,7 @@ use crate::mymedia::v1::{CandidatesRequest, CandidatesResponse};
 use diesel::sql_query;
 use diesel::sql_types::Text;
 use diesel_async::RunQueryDsl;
+use metadata_providers::api::Endpoint;
 pub(crate) use refresh::prepare;
 pub use refresh::worker;
 pub(crate) use refresh::{plausible_translation, tmdb_hint};
@@ -20,6 +21,18 @@ pub(crate) mod people;
 mod refresh;
 mod reuse;
 mod source;
+
+fn endpoint() -> Result<Option<&'static Endpoint>> {
+    static CONFIG: LazyLock<std::result::Result<Option<Endpoint>, String>> = LazyLock::new(|| {
+        let address = std::env::var("MYMEDIA_METADATA_URL").unwrap_or_default();
+        if address.trim().is_empty() {
+            return Ok(None);
+        }
+        let token = std::env::var("MYMEDIA_METADATA_TOKEN").unwrap_or_default();
+        Endpoint::new(address.trim(), &token).map(Some)
+    });
+    CONFIG.as_ref().map(Option::as_ref).map_err(|e| invalid(e))
+}
 
 fn string(v: &Value) -> String {
     match v {

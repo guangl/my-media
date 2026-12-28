@@ -21,6 +21,7 @@ mod metrics;
 mod notifications;
 mod playback;
 mod poster;
+mod prefetch;
 mod providers;
 mod resources;
 mod rpc;
