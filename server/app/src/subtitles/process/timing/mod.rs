@@ -9,7 +9,7 @@ use std::{
 };
 use subtitle_core::{
     Cue, Work,
-    timing::{Alignment, Sample, compare, within},
+    timing::{Alignment, Sample, compare, confirms_zero, within},
 };
 use tokio::{process::Command, time::timeout};
 
@@ -158,6 +158,20 @@ impl Inspector {
         } else {
             Alignment::Inconclusive
         };
+        if t.private_media()
+            && title_language.is_some()
+            && !self.conflict
+            && alignment == Alignment::Inconclusive
+            && t.duration > 300.
+            && confirms_zero(&self.samples, cues)
+            && t.valid()
+            && t.auto_enabled()
+        {
+            return Ok(Some(Check {
+                offset: 0,
+                detail: "前中后三段音轨与字幕活动峰值均为零偏移",
+            }));
+        }
         let chinese = title_language.is_some_and(media::language::chinese);
         let spoken = if alignment == Alignment::Inconclusive
             && enough

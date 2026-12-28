@@ -1,5 +1,5 @@
 use super::{
-    Alignment, Sample, compare, japanese,
+    Alignment, Sample, compare, confirms_zero, japanese,
     speech::{Clip, SECONDS, Script, Word, chinese},
     within,
 };
@@ -766,4 +766,31 @@ fn japanese_extended_search_preserves_local_matches_and_rejects_ambiguous_vetoes
     assert_eq!(japanese_result(&cues, &clips), Alignment::Consistent(0));
     clips[2].words.truncate(1);
     assert_eq!(japanese_result(&cues, &clips), Alignment::Inconclusive);
+}
+
+#[test]
+fn three_independent_zero_peaks_can_confirm_but_never_shift_a_quiet_track() {
+    let quiet = |index: usize, delay: i64, level: u8| {
+        let mut bytes = sound(&[delay]);
+        for frame in bytes.as_chunks_mut::<2>().0 {
+            let amplitude = if frame[0] == 0 { 40 } else { level };
+            frame.copy_from_slice(&[amplitude, 0]);
+        }
+        Sample::pcm(WINDOWS[index], &bytes)
+    };
+    let cues = dialogue();
+    let mut samples = [quiet(0, 0, 50), quiet(1, 0, 51), quiet(2, 0, 52)];
+    assert_eq!(compare(&samples, &cues), Alignment::Inconclusive);
+    assert!(confirms_zero(&samples, &cues));
+    assert!(!confirms_zero(&samples[..2], &cues));
+    for bad in [
+        quiet(2, 1, 52),
+        quiet(2, 0, 50),
+        quiet(2, 0, 40),
+        quiet(0, 0, 53),
+        Sample::pcm(WINDOWS[2], &sound(&[-10, 10])),
+    ] {
+        samples[2] = bad;
+        assert!(!confirms_zero(&samples, &cues));
+    }
 }

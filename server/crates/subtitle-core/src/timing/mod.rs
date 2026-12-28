@@ -67,6 +67,24 @@ impl Sample {
     }
 
     pub(super) fn estimate(&self, cues: &[Cue], margin: i64) -> Option<i64> {
+        let scores = self.activity(cues, margin)?;
+        let (index, &best) = scores
+            .iter()
+            .enumerate()
+            .max_by(|a, b| a.1.total_cmp(b.1))?;
+        let lag = index as i64 - MAX_LAG;
+        // Require a distinct peak (~3 dB above unrelated lags) including
+        // when the best estimate is zero. Never reward a tiny shift over zero.
+        let runner = scores
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| i.abs_diff(index) > 3 || (lag != 0 && *i as i64 == MAX_LAG))
+            .map(|(_, &score)| score)
+            .fold(f64::NEG_INFINITY, f64::max);
+        (best - runner > 0.7).then_some(lag * STEP_MS)
+    }
+
+    fn activity(&self, cues: &[Cue], margin: i64) -> Option<[f64; LAGS]> {
         let len = self.sums.len() as i64 - 1;
         if len < 30 || len <= 2 * margin {
             return None;
@@ -98,22 +116,34 @@ impl Sample {
                 .sum::<f64>()
                 / active as f64
         };
-        let scores = std::array::from_fn::<_, LAGS, _>(|i| score(i as i64 - MAX_LAG));
-        let (index, &best) = scores
-            .iter()
-            .enumerate()
-            .max_by(|a, b| a.1.total_cmp(b.1))?;
-        let lag = index as i64 - MAX_LAG;
-        // Require a distinct peak (~3 dB above unrelated lags) including
-        // when the best estimate is zero. Never reward a tiny shift over zero.
-        let runner = scores
-            .iter()
-            .enumerate()
-            .filter(|(i, _)| i.abs_diff(index) > 3 || (lag != 0 && *i as i64 == MAX_LAG))
-            .map(|(_, &score)| score)
-            .fold(f64::NEG_INFINITY, f64::max);
-        (best - runner > 0.7).then_some(lag * STEP_MS)
+        Some(std::array::from_fn(|i| score(i as i64 - MAX_LAG)))
     }
+}
+
+/// Alternative evidence only for a known edition with no requested shift.
+/// All three independent regions must peak at exactly zero, with meaningful
+/// contrast over the lag distribution. Never use this to estimate an offset.
+pub fn confirms_zero(samples: &[Sample], cues: &[Cue]) -> bool {
+    samples.len() == 3
+        && samples.iter().enumerate().all(|(i, sample)| {
+            if samples[..i].iter().any(|prior| {
+                prior.start + (prior.sums.len() - 1) as i64 > sample.start
+                    || prior.sums == sample.sums
+            }) {
+                return false;
+            }
+            let Some(scores) = sample.activity(cues, MAX_LAG) else {
+                return false;
+            };
+            let zero = scores[MAX_LAG as usize];
+            let mean = scores.iter().sum::<f64>() / LAGS as f64;
+            let variance = scores.iter().map(|s| (s - mean).powi(2)).sum::<f64>() / LAGS as f64;
+            zero - mean >= (2. * variance.sqrt()).max(0.1)
+                && scores
+                    .iter()
+                    .enumerate()
+                    .all(|(idx, score)| idx == MAX_LAG as usize || *score < zero)
+        })
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
