@@ -19,7 +19,7 @@ function TasksRoute() {
   return (
     <>
       {!id && (
-        <Group mb="lg" gap="xs" aria-label="任务页面">
+        <Group className="taskTabs" gap="xs" aria-label="任务页面">
           {["任务进度", "信息补全"].map((label, index) => (
             <Button
               key={label}

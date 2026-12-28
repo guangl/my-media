@@ -966,12 +966,13 @@ with (
             name="Offline", kind="series", language="zh-CN",
             roots=[str(primary), str(sibling)], provider="tmdb",
         ))["id"]
-        until(lambda: items(protected) and items(protected)[0]["state"] == "ready")
-        # Isolate recovery from filesystem notifications and periodic reconciliation.
+        # Creation already queued the initial scan. Disable the watcher before
+        # waiting for metadata, or a delayed directory event can queue a second scan.
         db.execute(
             """UPDATE mymedia.library SET rules='{"watch":false}',dirty_at=NULL
                WHERE id=%s""", (protected,)
         )
+        until(lambda: items(protected) and items(protected)[0]["state"] == "ready")
         gate.clear()
         started.clear()
         ident = items(protected)[0]["id"]

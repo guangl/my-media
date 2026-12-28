@@ -1,6 +1,7 @@
 import Foundation
 import ImageIO
 import SwiftData
+import SwiftProtobuf
 
 extension Clip {
   var offlineImages: Set<String> {
@@ -45,6 +46,48 @@ extension MirrorImage {
   static var budget: Int {
     let capacity = UserDefaults.standard.integer(forKey: "mirrorImageMiB")
     return (capacity > 0 ? min(capacity, 8192) : 1024) << 20
+  }
+
+  static func referenceChanges(adding items: [Clip], replacing rows: [MirroredItem]) throws
+    -> [String: Int]
+  {
+    var changes: [String: Int] = [:]
+    for item in items {
+      for path in item.offlineImages { changes[path, default: 0] += 1 }
+    }
+    for row in rows {
+      for path in try Clip(serializedBytes: row.payload).offlineImages {
+        changes[path, default: 0] -= 1
+      }
+    }
+    return changes
+  }
+
+  // apply() saves these changes together with the delta and its checkpoint.
+  static func updateReferences(
+    _ context: ModelContext, state: MirrorCheckpoint, references: [String: Int]
+  ) throws {
+    let server = state.server
+    var changes = references
+    let paths = changes.keys.filter { changes[$0] != 0 }
+    if !paths.isEmpty {
+      let images = try context.fetch(
+        FetchDescriptor<MirrorImage>(
+          predicate: #Predicate { $0.server == server && paths.contains($0.path) }))
+      for image in images {
+        image.references += changes.removeValue(forKey: image.path) ?? 0
+        if image.references <= 0 {
+          if let count = image.byteCount ?? image.bytes?.count {
+            state.imageBytes -= count
+            state.imageCount -= 1
+          }
+          context.delete(image)
+        }
+      }
+      for (path, count) in changes where count > 0 {
+        context.insert(MirrorImage(server: server, path: path, references: count))
+      }
+    }
   }
 
   static func trim(_ context: ModelContext, state: MirrorCheckpoint, limit: Int) throws {

@@ -6,6 +6,7 @@ import { actions, names, bucket, pace } from "./queue";
 import { JobGroups } from "./JobGroups";
 import { QueueSettings } from "./QueueSettings";
 import { useJobQueue } from "./useJobQueue";
+import "./queue.css";
 
 function QueueWait({ seconds, sampled }: { seconds: number; sampled: number }) {
   const [now, setNow] = useState(Date.now);

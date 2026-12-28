@@ -1,5 +1,6 @@
 import { Check, ChevronDown } from "lucide-react";
-import { MantineProvider, Select } from "@mantine/core";
+import type { SelectProps } from "@mantine/core";
+import { MantineProvider } from "@mantine/core";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 
@@ -12,7 +13,7 @@ export function AppProviders({ client, children }: { client: QueryClient; childr
     <MantineProvider
       theme={{
         components: {
-          Select: Select.extend({
+          Select: {
             defaultProps: {
               allowDeselect: false,
               rightSection: <ChevronDown size={16} aria-hidden />,
@@ -25,10 +26,10 @@ export function AppProviders({ client, children }: { client: QueryClient; childr
                   {checked && <Check size={16} aria-hidden />}
                 </span>
               ),
-            },
-          }),
+            } satisfies SelectProps,
+          },
         },
-        primaryColor: "cyan",
+        primaryColor: "indigo",
         defaultRadius: "md",
         fontFamily: "inherit",
       }}

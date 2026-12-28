@@ -3,6 +3,11 @@ import Testing
 
 @testable import MyMediaKit
 
+#if os(macOS)
+  import AppKit
+  import SwiftUI
+#endif
+
 @Test func subscriptionTitlePreservesDirectoryAndNumbers() throws {
   let json = #"{"title":"1984 (2026) [tmdbid=7]","feeds":[],"bgm":7,"day":0,"total":0}"#
   let value = try JSONDecoder().decode(SubscriptionShow.self, from: Data(json.utf8))
@@ -15,5 +20,88 @@ import Testing
   #expect(schedule.label(0) == "2026 秋季")
   #expect(schedule.label(1) == "2027 冬季")
   #expect(schedule.weekday(0) == 6)
+  #expect(AirSchedule.weekdayLabel(schedule.weekday(1)) == "周日")
+  #expect(AirSchedule.weekdayLabel(schedule.weekday(2)) == "周一")
+  #expect(AirSchedule.weekdayLabel(0).isEmpty)
   #expect(schedule.number(6) == "01")
 }
+
+@Test func subscriptionStateIndexesByKindAndKeepsTheServiceKeys() throws {
+  let json = """
+    {"items":[
+      {"id":"show","title":"Test","image":"https://lain.bgm.tv/a",
+       "typeName":"番剧","status":"已暂停","progress":"1/2","updated":0},
+      {"id":"film","title":"电影","image":"https://lain.bgm.tv.invalid/a",
+       "typeName":"电影","status":"已完成","progress":"1/1","updated":0}],
+     "shows":{"show":{"kind":"anime","title":"Test","bgm":42,"day":6,"total":2,"enabled":false},
+              "film":{"kind":"movie","title":"电影","bgm":42,"day":0,"total":1}},
+     "kinds":["anime","movie"],"status":{},"preview":true,"live":false,
+     "jobs":{"source":{"title":"Test","state":"完成","progress":1,"tag":"source","at":789}}}
+    """
+  let snapshot = try JSONDecoder().decode(SubscriptionSnapshot.self, from: Data(json.utf8))
+  let library = SubscriptionLibrary(snapshot)
+  let show = try #require(snapshot.shows["show"])
+  #expect(library.key(for: show, kind: .anime) == "show")
+  #expect(library.key(for: show, kind: .movie) == "film")
+  #expect(library.key(for: show, kind: .music) == nil)
+  #expect(show.enabled == false)
+  #expect(library.matching(type: "番剧", status: "已暂停", text: "test").map(\.id) == ["show"])
+  #expect(library.matching(type: "", status: "", text: "").map(\.id) == ["show", "film"])
+  #expect(snapshot.items[0].thumbnail?.host == "lain.bgm.tv")
+  #expect(snapshot.items[1].thumbnail == nil)
+  #expect(snapshot.jobs["source"]?.timestamp == 789)
+  let request = SubscriptionRequest(kind: "anime", query: "Test", season: 8105)
+  let encoded =
+    try JSONSerialization.jsonObject(with: JSONEncoder().encode(request)) as? [String: Any]
+  #expect(encoded?["q"] as? String == "Test")
+  #expect(encoded?["query"] == nil)
+  #expect(encoded?["season"] as? Int == 8105)
+}
+
+@Test func subscriptionDayOrderAndBroadcastBoundary() {
+  let shows = [
+    SubscriptionShow(title: "A", bgm: 1, day: 6, total: 1),
+    SubscriptionShow(title: "B", bgm: 2, airTime: "22:00", day: 6, total: 1),
+    SubscriptionShow(title: "C", bgm: 3, airTime: "08:00", day: 6, total: 1),
+    SubscriptionShow(title: "D", bgm: 4, airTime: "08:00", day: 6, total: 1),
+    SubscriptionShow(title: "E", bgm: 5, airTime: "00:00", day: 7, total: 1),
+  ]
+  let listings = AirListings(shows)
+  #expect(listings.shows.map(\.bgm) == [1, 2, 3, 4, 5])
+  #expect(listings.on(6).map(\.bgm) == [3, 4, 2, 1])
+  #expect(listings.on(1).isEmpty)
+  let today = AirProgress(listings.on(6), today: true, clock: "08:00")
+  #expect(today.played == 2 && today.timed == 3 && today.next?.bgm == 2)
+  let tomorrow = AirProgress(listings.on(7), today: false, clock: "23:30")
+  #expect(tomorrow.played == 0 && tomorrow.next?.bgm == 5)
+  #expect(AirProgress(listings.on(6), today: true, clock: "22:01").next == nil)
+}
+
+#if os(macOS)
+  @Test @MainActor func subscriptionScheduleFitsBothToolbarWidths() async throws {
+    let schedule = AirSchedule(now: Date(timeIntervalSince1970: 1_798_214_400))
+    let listings = AirListings(
+      (1...20).map { index in
+        SubscriptionShow(title: "海岸线", bgm: index, day: index % 7 + 1, total: 12)
+      })
+    func picker(_ width: CGFloat, wall: Bool = false) -> some View {
+      AirPicker(
+        schedule: schedule, listings: listings, season: .constant(0), wall: .constant(wall),
+        selected: .constant(0)
+      ).frame(width: width).fixedSize(horizontal: false, vertical: true)
+    }
+    let compact = NSHostingView(rootView: picker(320)).fittingSize
+    let regular = NSHostingView(rootView: picker(700)).fittingSize
+    let wall = NSHostingView(rootView: picker(320, wall: true)).fittingSize
+    #expect(compact.width == 320 && regular.width == 700)
+    #expect(compact.height > regular.height)
+    #expect(compact.height > wall.height)
+    if let snapshot = ProcessInfo.processInfo.environment["MYMEDIA_SUBSCRIPTION_PROOF"] {
+      try await render(
+        VStack(spacing: 30) {
+          picker(700)
+          picker(320)
+        }.padding(24).background(.background), snapshot: snapshot)
+    }
+  }
+#endif

@@ -211,7 +211,8 @@ struct HomeTile: View {
       return parts.joined(separator: " · ")
     }
     if arrival, let info = seasonInfo, let latest = UInt32(item.episode), latest > 0 {
-      let prefix = EpisodeSection(id: item.season.isEmpty ? "1" : item.season, items: []).title + " · "
+      let prefix =
+        EpisodeSection(id: item.season.isEmpty ? "1" : item.season, items: []).title + " · "
       if info.available == latest {
         if info.total == latest { return prefix + "全 \(latest) 集" }
         if info.total > latest { return prefix + "更新至第 \(latest) 集" }

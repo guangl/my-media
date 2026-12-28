@@ -5,6 +5,16 @@ import { useEffect, useState } from "react";
 import { api } from "../../api/client";
 import type { Library } from "../../gen/mymedia/v1/system_pb";
 
+const illustrations = new Set([
+  "movie",
+  "series",
+  "anime",
+  "documentary",
+  "music",
+  "novel",
+  "comic",
+]);
+
 export function LibraryArtwork({ lib, preview }: { lib: Library; preview?: File | null }) {
   const privateShelf = lib.roots.some((root) => root.split("/").includes(".private-video"));
   const cover = useQuery({
@@ -49,10 +59,13 @@ export function LibraryArtwork({ lib, preview }: { lib: Library; preview?: File 
   });
   const images = url ? [url] : privateShelf ? [] : (art.data ?? []);
   const Icon = privateShelf ? LockKeyhole : Film;
+  const illustrated = !privateShelf && illustrations.has(lib.kind);
   return (
     <div className="shelfArt" data-private={privateShelf} aria-hidden>
       {images.length ? (
-        images.map((src) => <img key={src} alt="" src={src} />)
+        images.map((src) => <img key={src} alt="" src={src} decoding="async" />)
+      ) : illustrated ? (
+        <img alt="" src={"/art/" + lib.kind + ".svg"} decoding="async" />
       ) : (
         <Icon size={38} strokeWidth={1.5} />
       )}

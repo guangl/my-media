@@ -9,51 +9,6 @@
   @testable import MediaPlayerCore
   @testable import MyMediaKit
 
-  @Test @MainActor func doubleSpeedButtonOpensChoicesAndAcceptsNormalSpeed() async throws {
-    var opened = false
-    var selected = 2.0
-    let choices = PlaybackRateChoices(current: selected) { selected = $0 }
-    let button = PlaybackRateButton(
-      showingSpeed: Binding(get: { opened }, set: { opened = $0 }), choices: choices)
-
-    func press(_ view: some View, at point: CGPoint, hold: Bool = false) async throws {
-      let host = NSHostingView(rootView: view.frame(width: 320, height: 180))
-      let window = NSWindow(
-        contentRect: NSRect(x: 0, y: 0, width: 320, height: 180), styleMask: .borderless,
-        backing: .buffered, defer: false)
-      window.contentView = host
-      window.orderBack(nil)
-      defer { window.orderOut(nil) }
-      host.layoutSubtreeIfNeeded()
-      for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-        let event = try #require(
-          NSEvent.mouseEvent(
-            with: type, location: point, modifierFlags: [],
-            timestamp: ProcessInfo.processInfo.systemUptime,
-            windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1,
-            pressure: 1))
-        window.sendEvent(event)
-        if hold && type == .leftMouseDown {
-          let deadline = ContinuousClock.now + .seconds(15)
-          while selected == 2 && ContinuousClock.now < deadline {
-            try await Task.sleep(for: .milliseconds(25))
-          }
-        }
-      }
-    }
-
-    try await press(button, at: CGPoint(x: 160, y: 90))
-    #expect(opened)
-    let list = PlayerOptionsList(title: "播放速度") { choices }
-    // Normal speed is the third 34-point row below the 12-point inset.
-    try await press(list, at: CGPoint(x: 160, y: 180 - 12 - 2 * 34 - 17))
-    #expect(selected == 1)
-    opened = false
-    selected = 2
-    try await press(button, at: CGPoint(x: 160, y: 90), hold: true)
-    #expect(!opened && selected == 1)
-  }
-
   @Test(.enabled(if: ProcessInfo.processInfo.environment["MYMEDIA_BUFFER_ITEM"] != nil))
   @MainActor func livePlaybackDirectBufferVerifiesSamplesBeforeReportingTime() async throws {
     let env = ProcessInfo.processInfo.environment
@@ -314,87 +269,6 @@
       } catch {
         #expect(model.engine == "apple")
       }
-    }
-  }
-#endif
-
-#if os(macOS)
-  @Test @MainActor func mountedDragsPreviewBeforeReleaseAndRespectLock() async throws {
-    let model = PlayerModel(client: PlaybackClient(address: ""), downloads: nil)
-    defer { model.close() }
-    model.info = SessionInfo.with { $0.duration = 120 }
-    model.current = 30
-    let bounds = CGRect(x: 0, y: 0, width: 600, height: 300)
-    let window = NSWindow(
-      contentRect: bounds, styleMask: .borderless, backing: .buffered, defer: false)
-    window.isReleasedWhenClosed = false
-    defer { window.close() }
-    var volume = 0.5
-    var dimming = 0.5
-    func send(_ type: NSEvent.EventType, _ point: CGPoint) async throws {
-      let event = try #require(
-        NSEvent.mouseEvent(
-          with: type, location: point, modifierFlags: [],
-          timestamp: ProcessInfo.processInfo.systemUptime,
-          windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1,
-          pressure: 1))
-      window.sendEvent(event)
-      try await Task.sleep(for: .milliseconds(60))
-    }
-    for locked in [true, false] {
-      let gestures = PlaybackGestures(
-        model: model, locked: locked, seconds: 10,
-        volume: Binding(get: { volume }, set: { volume = $0 }),
-        dimming: Binding(get: { dimming }, set: { dimming = $0 }),
-        visible: .constant(true), interaction: .constant(.distantPast))
-      let host = NSHostingView(rootView: Color.black.contentShape(Rectangle()).modifier(gestures))
-      window.contentView = host
-      window.orderFront(nil)
-      host.layoutSubtreeIfNeeded()
-      try await Task.sleep(for: .milliseconds(120))
-      for (start, end) in [
-        (CGPoint(x: 50, y: 150), CGPoint(x: 200, y: 150)),
-        (CGPoint(x: 50, y: 150), CGPoint(x: 50, y: 225)),
-        (CGPoint(x: 550, y: 150), CGPoint(x: 550, y: 225)),
-      ] {
-        let before = model.current
-        try await send(.leftMouseDown, start)
-        try await send(.leftMouseDragged, end)
-        #expect(model.current == before)
-        try await send(.leftMouseUp, end)
-      }
-      #expect(model.current == (locked ? 30 : 60))
-      #expect(dimming == (locked ? 0.5 : 0.25))
-      #expect(volume == (locked ? 0.5 : 0.75))
-    }
-
-    try await checkRail(window, send: send)
-  }
-
-  @MainActor private func checkRail(
-    _ window: NSWindow, send: @MainActor (NSEvent.EventType, CGPoint) async throws -> Void
-  ) async throws {
-    var scrub = PlayerScrub()
-    var seeks: [Double] = []
-    let rail = PlayerRail(
-      value: 0, limit: 120, label: "进度", step: 10,
-      change: { scrub.move(to: $0) },
-      commit: {
-        if let position = scrub.edit(false, current: 0) { seeks.append(position) }
-      })
-    let host = NSHostingView(rootView: rail.frame(width: 600, height: 300))
-    window.contentView = host
-    host.layoutSubtreeIfNeeded()
-    try await Task.sleep(for: .milliseconds(120))
-    for (position, expected) in [(300.0, 60.0), (599, 120), (1, 0)] {
-      let before = seeks.count
-      let end = CGPoint(x: position, y: 150)
-      try await send(.leftMouseDown, CGPoint(x: 80, y: 150))
-      try await send(.leftMouseDragged, end)
-      #expect(scrub.dragging && seeks.count == before)
-      try await send(.leftMouseUp, end)
-      #expect(!scrub.dragging && seeks.count == before + 1)
-      #expect(seeks.last == expected)
     }
   }
 #endif

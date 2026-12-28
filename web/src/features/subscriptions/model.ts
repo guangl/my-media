@@ -2,17 +2,28 @@ export const labels = {
   anime: "番剧",
   movie: "电影",
   series: "电视剧",
+  av: "AV 番号",
   novel: "小说",
   comic: "漫画",
   music: "音乐",
 };
 export type Kind = keyof typeof labels;
+export type VideoKind = "av" | "movie" | "series";
+
+export function isVideoKind(kind: Kind): kind is VideoKind {
+  return kind === "av" || kind === "movie" || kind === "series";
+}
+
 export type Show = {
   image?: string;
   poster?: string;
   updated?: number;
   kind: Kind;
   title: string;
+  ref?: string;
+  source?: string;
+  year?: number;
+  season?: number;
   originalTitle?: string;
   bgm: number;
   day: number;
@@ -39,15 +50,18 @@ export type Item = {
   kind: Kind;
   status: string;
   progress: string;
+  hint?: string;
   updated: number;
   enabled: boolean;
 };
 export function filterItems(items: Item[], text: string, type: string, status: string) {
+  const query = text.trim().toLowerCase();
+  if (!type && !status && !query) return items;
   return items.filter(
     (r) =>
       (!type || type === r.typeName) &&
       (!status || status === r.status) &&
-      r.title.toLowerCase().includes(text.trim().toLowerCase()),
+      (!query || r.title.toLowerCase().includes(query)),
   );
 }
 export type Snapshot = {
@@ -65,6 +79,7 @@ export type Snapshot = {
   };
   items: Item[];
   kinds: Kind[];
+  sources?: Partial<Record<Kind, string>>;
   preview: boolean;
   live: boolean;
   interval: number;
@@ -97,4 +112,36 @@ export function airSchedule(now: number) {
 }
 export function quarterTitle(key: number) {
   return Math.floor(key / 4) + " " + "冬春夏秋"[key % 4] + "季";
+}
+
+// Bangumi IDs are meaningful only within their type. Video sources return bgm=0
+// and reuse a single reference across all seasons of a series.
+export function subscriptionKey(show: Show) {
+  if (!isVideoKind(show.kind)) return show.bgm;
+  const ref = show.ref || (show.kind !== "av" && show.bgm > 0 ? show.bgm : null);
+  return ref && JSON.stringify([show.kind, ref, show.kind === "series" ? (show.season ?? 1) : 0]);
+}
+
+// Preserve the first key returned by the service if two feeds identify the same work.
+export function indexSubscriptions(shows: Snapshot["shows"], kind: Kind) {
+  const byId = new Map<number | string, { id: string; show: Show }>();
+  for (const [id, show] of Object.entries(shows)) {
+    if (show.kind !== kind) continue;
+    const key = subscriptionKey(show);
+    if (key && !byId.has(key)) byId.set(key, { id, show });
+  }
+  return byId;
+}
+
+export function groupByWeekday(shows: Show[]) {
+  const days = new Map<number, Show[]>();
+  for (const show of shows) {
+    const day = days.get(show.day);
+    if (day) day.push(show);
+    else days.set(show.day, [show]);
+  }
+  for (const day of days.values()) {
+    day.sort((a, b) => (a.airTime ?? "99").localeCompare(b.airTime ?? "99"));
+  }
+  return days;
 }

@@ -17,6 +17,7 @@ import { Archive, Clock, Download, Rss, Upload } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { subscriptionRequest } from "../../api/client";
+import { subscriptionOptions } from "./queries";
 import { labels } from "./model";
 import type { Snapshot } from "./model";
 
@@ -39,11 +40,11 @@ function Heading({ icon: Icon, children }: { icon: LucideIcon; children: string 
 
 export function SubscriptionSettings() {
   const query = useQuery({
-    queryKey: ["subscriptions"],
-    queryFn: () => subscriptionRequest<Snapshot>("state"),
+    ...subscriptionOptions,
     staleTime: 0,
   });
   const change = useMutation({
+    gcTime: 0,
     mutationFn: ({ action, body }: { action: string; body: unknown }) =>
       subscriptionRequest(action, body),
     onSuccess: async () => {
@@ -170,6 +171,8 @@ function SettingsForm({ data, run, busy }: Props) {
           <Heading icon={Archive}>订阅备份</Heading>
           <Text size="sm" c="var(--muted)">
             支持 ANI-RSS 的 ani.v2.json 和片屿订阅备份。
+            {data.items.some((item) => item.kind === "av") &&
+              "导出的文件包含 AV 番号，请妥善保管。"}
           </Text>
           <Group gap="xs">
             <FileButton resetRef={reset} onChange={importFile} accept=".json,application/json">
@@ -218,12 +221,11 @@ function PersonalFeed({
   busy,
   run,
 }: {
-  info: Snapshot["anibt"];
+  info: NonNullable<Snapshot["anibt"]>;
   busy: boolean;
   run: (action: string, body: unknown) => Promise<void>;
 }) {
   const [link, setLink] = useState("");
-  if (!info) return null;
   const connected = info.connected;
   return (
     <Stack gap="xs">

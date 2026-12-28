@@ -71,7 +71,9 @@ import SwiftUI
     }
 
     private func restoreFullscreen(_ controller: AVPictureInPictureController) {
-      guard let original = fullscreenWindow, attachedWindow(for: controller) === original else { return }
+      guard let original = fullscreenWindow, attachedWindow(for: controller) === original else {
+        return
+      }
       if exitingFullscreen {
         restoreAfterExit = true
         return
@@ -92,7 +94,8 @@ import SwiftUI
     // system request to restore PiP should bring the original window forward.
     func pictureInPictureController(
       _ controller: AVPictureInPictureController,
-      restoreUserInterfaceForPictureInPictureStopWithCompletionHandler completion: @escaping (Bool) -> Void
+      restoreUserInterfaceForPictureInPictureStopWithCompletionHandler completion:
+        @escaping (Bool) -> Void
     ) {
       restoringWindow = attachedWindow(for: controller)
       guard let window = restoringWindow else {

@@ -1,6 +1,13 @@
 import { expect, it } from "vitest";
-import { airSchedule, quarterTitle, displayTitle, filterItems } from "./model";
-import type { Item } from "./model";
+import {
+  airSchedule,
+  quarterTitle,
+  displayTitle,
+  filterItems,
+  indexSubscriptions,
+  groupByWeekday,
+} from "./model";
+import type { Item, Show } from "./model";
 
 it("只隐藏标题末尾的年份和媒体库编号", () => {
   expect(displayTitle("1984 (2026) [tmdbid=123]")).toBe("1984");
@@ -26,4 +33,32 @@ it("按北京时间滚动七天并跨年切换季度", () => {
   expect(quarterTitle(airSchedule(Date.parse("2026-12-31T16:00:00Z")).quarter - 1)).toBe(
     "2026 秋季",
   );
+});
+
+const show: Show = { kind: "anime", title: "A", day: 1, bgm: 7, enabled: true };
+
+it("同一编号按类型隔离，保留第一个订阅及其暂停状态", () => {
+  const shows = {
+    film: { ...show, kind: "movie" as const },
+    first: { ...show, enabled: false },
+    other: show,
+  };
+  const index = indexSubscriptions(shows, "anime");
+  expect(index.size).toBe(1);
+  expect(index.get(7)).toEqual({ id: "first", show: shows.first });
+  expect(indexSubscriptions(shows, "series").size).toBe(0);
+});
+
+it("时间表稳定排序且不改动季度海报墙顺序", () => {
+  const rows = [
+    show,
+    { ...show, bgm: 8, airTime: "20:30" },
+    { ...show, bgm: 9, airTime: "07:00" },
+    { ...show, bgm: 10, airTime: "07:00" },
+    { ...show, day: 7, bgm: 11 },
+  ];
+  const days = groupByWeekday(rows);
+  expect(days.get(1)?.map((s) => s.bgm)).toEqual([9, 10, 8, 7]);
+  expect(days.get(7)).toEqual([rows[4]]);
+  expect(rows.map((s) => s.bgm)).toEqual([7, 8, 9, 10, 11]);
 });

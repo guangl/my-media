@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Select } from "@mantine/core";
 import { api } from "../../api/client";
 import { catalogWorkKey } from "./Works";
+import type { CatalogPosition } from "./useCatalogSelection";
 import { LibraryView } from "./LibraryView";
 
 export function Catalog({
@@ -16,7 +17,7 @@ export function Catalog({
 }: {
   work: string | undefined;
   season: string;
-  position: (library: string, work?: string, season?: string, item?: string) => void;
+  position: CatalogPosition;
   files: boolean;
   lib?: string;
   item?: string | undefined;

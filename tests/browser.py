@@ -14,6 +14,7 @@ import psycopg
 from harness import choose, collect_coverage, server, url, wait_for
 from playwright.sync_api import sync_playwright
 from psycopg.conninfo import conninfo_to_dict
+from subscriptions_browser import check_subscriptions
 
 
 class NotificationFixture(BaseHTTPRequestHandler):
@@ -643,6 +644,7 @@ with TemporaryDirectory() as tmp, sync_playwright() as playwright:
         page.get_by_text("扫描已提交，可在任务页查看进度。").wait_for()
         assert {"success","failure"} <= {m["type"] for m in notifications.messages}, notifications.messages
         assert all(str(a) not in m["body"] for m in notifications.messages)
+        check_subscriptions(page, api.base)
         notifications.shutdown()
         notifications.server_close()
         assert not errors, errors
@@ -650,7 +652,7 @@ with TemporaryDirectory() as tmp, sync_playwright() as playwright:
             save()
         browser.close()
         print(
-            "Browser OK: settings, permissions, schedules, stream sharing, filters, mobile width"
+            "Browser OK: settings, permissions, schedules, stream sharing, filters, subscriptions, mobile width"
         )
 
         api("Services", dict(action="save", provider="bangumi", secret="saved-token"))

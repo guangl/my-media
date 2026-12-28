@@ -1,0 +1,393 @@
+.jobPanel {
+  container-type: inline-size;
+}
+.queueHeader,
+.queueTools,
+.windowTitle,
+.queueWait {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.queueHeader,
+.queueTools {
+  justify-content: space-between;
+}
+.queueHeader h2 {
+  margin: 0;
+}
+.queueStatus {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  border-radius: 20px;
+  padding: 4px 10px;
+  color: var(--green);
+  background: color-mix(in srgb, currentColor 10%, transparent);
+  font-size: 13px;
+  font-weight: 600;
+}
+.queueStatus:before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.queueStatus[data-waiting="true"] {
+  color: var(--amber);
+}
+.queueStrip {
+  display: grid;
+  grid-template-columns: minmax(235px, 1.35fr) 0.85fr 1fr 1.1fr;
+  margin: 18px 0 8px;
+  padding: 18px 0;
+  border-block: 1px solid var(--line);
+  align-items: center;
+  color: var(--muted);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.queueStrip > div {
+  min-width: 0;
+  padding-inline: clamp(14px, 2.5cqi, 36px);
+  border-left: 1px solid var(--line);
+}
+.queueStrip > .queueKind {
+  padding-left: 0;
+  border: 0;
+}
+.queueStrip > div:last-child {
+  padding-right: 0;
+}
+.queueStrip > div > span {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-bottom: 5px;
+}
+.queueStrip svg.lucide {
+  width: 15px;
+  height: 15px;
+  color: var(--blue);
+}
+.queueStrip strong {
+  font-size: clamp(18px, 2cqi, 22px);
+  color: var(--ink);
+  font-weight: 620;
+  line-height: 36px;
+}
+.queueStrip .mantine-Input-input,
+.jobPanel .queueHeader button {
+  height: 36px;
+  min-height: 36px;
+}
+.queueWindow {
+  border-top: 1px solid var(--line);
+  padding: 16px 0;
+}
+.windowTitle {
+  font-weight: 600;
+  font-size: 15px;
+  margin-bottom: 10px;
+}
+.windowTitle span,
+.queueWindow small,
+.queueTools small {
+  font-weight: 400;
+  color: var(--muted);
+  font-size: 13px;
+}
+.windowFields {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(145px, 1fr) auto;
+  align-items: end;
+  gap: 12px;
+  margin-bottom: 8px;
+}
+.queueTools {
+  min-height: 36px;
+}
+.queueWait {
+  color: var(--amber);
+  font-size: 14px;
+  padding: 8px 0;
+}
+.jobPanel .jobGroup {
+  margin-top: 8px;
+}
+.jobPanel .jobGroup > summary {
+  background: color-mix(in srgb, var(--bg) 55%, var(--surface));
+  padding: 12px 16px;
+}
+.jobPanel .jobGroup > summary span {
+  padding: 1px 9px;
+  border-radius: 8px;
+  background: var(--line);
+}
+.jobPanel .jobGroup.running > summary {
+  background: color-mix(in srgb, var(--blue) 7%, var(--surface));
+}
+@container (max-width:760px) {
+  .queueStrip {
+    grid-template-columns: repeat(3, 1fr);
+    row-gap: 15px;
+  }
+  .queueStrip > .queueKind {
+    grid-column: 1/-1;
+    padding: 0;
+  }
+  .queueStrip > div:nth-child(2) {
+    padding-left: 0;
+    border: 0;
+  }
+}
+@container (max-width:510px) {
+  .windowFields {
+    grid-template-columns: 1fr;
+  }
+  .queueStrip {
+    grid-template-columns: 0.9fr 1.1fr 1.6fr;
+  }
+  .queueStrip > div:not(.queueKind) {
+    padding-inline: 5px;
+    border: none;
+  }
+  .queueStrip > div > span svg {
+    display: none;
+  }
+  .queueStrip strong {
+    font-size: 16px;
+    line-height: 24px;
+    display: block;
+  }
+  .queueStrip {
+    align-items: start;
+  }
+  .queueStrip > div:last-child strong {
+    font-size: 14px;
+    word-break: keep-all;
+  }
+  .queueTools small {
+    line-height: 1.8;
+  }
+}
+.jobOptions {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(165px, 100%), 1fr));
+  gap: 12px;
+  align-items: end;
+  margin: 14px 0;
+}
+
+.jobGroup {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  margin-top: 14px;
+  overflow: hidden;
+}
+.jobGroup > summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  background: var(--bg);
+  padding: 14px 16px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.jobGroup > summary::-webkit-details-marker,
+.jobDetail > summary::-webkit-details-marker {
+  display: none;
+}
+.jobGroup > summary:before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--muted);
+}
+.jobGroup.running > summary:before {
+  background: var(--blue);
+}
+.jobGroup.done > summary:before {
+  background: var(--green);
+}
+.jobGroup.attention > summary:before {
+  background: var(--amber);
+}
+.jobGroup > summary span {
+  color: var(--muted);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.jobGroup > summary:after,
+.jobDetail > summary:after {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-right: 1.5px solid var(--muted);
+  border-bottom: 1.5px solid var(--muted);
+  transform: rotate(45deg);
+  margin-left: auto;
+  flex: none;
+}
+.jobGroup[open] > summary:after,
+.jobDetail[open] > summary:after {
+  transform: rotate(225deg);
+}
+.jobEntry {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 14px 16px;
+  overflow-wrap: anywhere;
+  border-top: 1px solid var(--line);
+}
+.jobMetrics {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  width: 46%;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+.jobMetrics .mantine-Progress-root {
+  flex: 1;
+  min-width: 50px;
+  height: 6px;
+}
+.jobMetrics b {
+  color: var(--ink);
+  font-weight: 600;
+  min-width: 48px;
+}
+.jobPhase {
+  color: var(--blue);
+  background: var(--bg);
+  padding: 4px 9px;
+  border-radius: 6px;
+  white-space: nowrap;
+  max-width: 46%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.jobClock {
+  margin-left: auto;
+  min-width: 84px;
+  text-align: right;
+}
+@container (max-width: 810px) {
+  .jobPanel .jobDetail summary {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 12px;
+    gap: 8px;
+  }
+  .jobPanel .jobDetail summary:after {
+    grid-column: 2;
+    grid-row: 1;
+  }
+  .jobPanel .jobMetrics {
+    grid-column: 1/-1;
+    width: 100%;
+    gap: 10px;
+  }
+  .jobPanel .jobDetail time {
+    grid-row: 2;
+  }
+}
+@container (max-width:510px) {
+  .jobPanel .jobMetrics {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 6px;
+  }
+  .jobPanel .jobPhase {
+    max-width: 100%;
+    justify-self: start;
+  }
+  .jobPanel .jobClock {
+    grid-column: 2;
+    grid-row: 1;
+  }
+  .jobPanel .jobMetrics b {
+    text-align: right;
+  }
+}
+.jobPath {
+  display: flex;
+  align-items: baseline;
+  gap: 18px;
+  margin-top: 10px;
+  background: var(--bg);
+  padding: 12px 16px;
+  color: var(--muted);
+  font-size: 13px;
+  border-radius: 8px;
+}
+.jobPath span {
+  white-space: nowrap;
+}
+.jobPath code {
+  font-size: 13px;
+  user-select: all;
+  overflow-wrap: anywhere;
+}
+.jobEntry:has(.jobDetail[open]) {
+  align-items: flex-start;
+}
+.jobEntry:has(.jobDetail[open]) .mantine-Checkbox-root {
+  margin-top: 6px;
+}
+.tasks .heading p {
+  color: var(--muted);
+  font-size: 14px;
+  margin: 5px 0;
+}
+
+.jobDetail summary {
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-height: 32px;
+}
+.jobDetail strong {
+  font-weight: 550;
+  font-size: 15px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  flex: 1;
+}
+.jobDetail summary:hover strong {
+  color: var(--blue);
+}
+.jobDetail time,
+.jobDetail p {
+  color: var(--muted);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.jobDetail p {
+  margin: 6px 0;
+}
+@media (max-width: 650px) {
+  .jobEntry {
+    padding: 10px;
+    gap: 8px;
+  }
+  .jobDetail summary {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 12px;
+    gap: 4px;
+  }
+  .jobDetail time {
+    grid-row: 2;
+  }
+  .jobDetail summary:after {
+    grid-column: 2;
+    grid-row: 1;
+  }
+}

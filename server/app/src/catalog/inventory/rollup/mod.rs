@@ -4,9 +4,13 @@ use diesel::{
     sql_types::{Bool, Integer, Text},
 };
 use diesel_async::{AsyncPgConnection, RunQueryDsl};
-use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde::Deserialize;
+use serde_json::Value;
 use std::collections::{BTreeMap, HashMap, HashSet};
+
+mod report;
+#[cfg(test)]
+mod tests;
 
 type Name = (String, String);
 type Key = (Name, i32, i32);
@@ -34,6 +38,12 @@ pub(crate) struct File {
     #[diesel(sql_type=Bool)]
     pub broken: bool,
 }
+impl File {
+    fn has_source(&self) -> bool {
+        !self.series.is_empty() && !self.episode.is_empty() && !self.external_id.is_empty()
+    }
+}
+
 #[derive(QueryableByName)]
 struct Guide {
     #[diesel(sql_type=Text)]
@@ -60,19 +70,6 @@ struct Edit {
     #[diesel(sql_type=Text)]
     action: String,
 }
-#[derive(QueryableByName)]
-struct Relation {
-    #[diesel(sql_type=Text)]
-    series: String,
-    #[diesel(sql_type=Text)]
-    year: String,
-    #[diesel(sql_type=Text)]
-    id: String,
-    #[diesel(sql_type=Text)]
-    title: String,
-    #[diesel(sql_type=Text)]
-    relation: String,
-}
 #[derive(Default, Deserialize, Clone)]
 struct Episode {
     season: i32,
@@ -80,28 +77,6 @@ struct Episode {
     title: Option<String>,
     summary: Option<String>,
     air: Option<String>,
-}
-#[derive(Default, Serialize)]
-struct Season {
-    season: i32,
-    present: usize,
-    missing: usize,
-    unknown: usize,
-    upcoming: Option<String>,
-    uncertain: bool,
-    ignored: bool,
-    details: Vec<Value>,
-}
-#[derive(Default, Serialize)]
-struct Work {
-    series: String,
-    year: String,
-    present: usize,
-    missing: usize,
-    muted: bool,
-    upcoming: Option<String>,
-    seasons: Vec<Season>,
-    related: Vec<Value>,
 }
 struct Checked {
     ep: Episode,
@@ -142,12 +117,31 @@ pub(crate) async fn files(c: &mut AsyncPgConnection, lib: &str) -> db::Result<Ve
     .await
     .map_err(offline)
 }
-pub(crate) async fn compute(
+pub(super) enum View {
+    Full,
+    Missing { include: bool },
+}
+
+pub(super) async fn read(c: &mut AsyncPgConnection, lib: &str, view: View) -> db::Result<Value> {
+    let files = files(c, lib).await?;
+    Ok(compute(c, lib, &files, Some(view)).await?.1)
+}
+
+pub(crate) async fn count_gaps(
     c: &mut AsyncPgConnection,
     lib: &str,
     files: &[File],
-    detail: bool,
+) -> db::Result<usize> {
+    Ok(compute(c, lib, files, None).await?.0)
+}
+
+async fn compute(
+    c: &mut AsyncPgConnection,
+    lib: &str,
+    files: &[File],
+    view: Option<View>,
 ) -> db::Result<(usize, Value)> {
+    let detail = view.is_some();
     let edits=sql_query("SELECT series,year,season,episode,action FROM mymedia.episode_override WHERE library_id=$1::uuid")
         .bind::<Text,_>(lib).load::<Edit>(c).await.map_err(offline)?;
     let mut actions = HashMap::new();
@@ -168,6 +162,17 @@ pub(crate) async fn compute(
             );
         }
         actions.insert(k, edit.action);
+    }
+    // No expected episode and no possible guide match means there is no
+    // plan to reconcile. The full report can still contain related works.
+    if !matches!(view, Some(View::Full)) && plan.is_empty() && !files.iter().any(File::has_source) {
+        return Ok((
+            0,
+            match view {
+                Some(View::Missing { include }) => report::missing(BTreeMap::new(), include),
+                _ => Value::Null,
+            },
+        ));
     }
     let mut labels: HashMap<Name, (usize, HashSet<&str>)> = HashMap::new();
     let mut sources: HashMap<_, HashSet<Name>> = HashMap::new();
@@ -200,7 +205,7 @@ pub(crate) async fn compute(
                 }
             }
         }
-        if !f.series.is_empty() && !f.episode.is_empty() && !f.external_id.is_empty() {
+        if f.has_source() {
             sources
                 .entry((&f.provider, &f.external_id, &f.mapping))
                 .or_default()
@@ -230,9 +235,13 @@ pub(crate) async fn compute(
         name
     };
     let providers: Vec<String> = sources.keys().map(|(_, id, _)| (*id).clone()).collect();
-    let guides=sql_query("SELECT provider,external_id,mapping,entries::text,updated::text FROM mymedia.guide
+    let guides = if providers.is_empty() {
+        Vec::new()
+    } else {
+        sql_query("SELECT provider,external_id,mapping,entries::text,updated::text FROM mymedia.guide
         WHERE language=(SELECT language FROM mymedia.library WHERE id=$1::uuid) AND external_id=ANY($2)")
-        .bind::<Text,_>(lib).bind::<diesel::sql_types::Array<Text>,_>(providers).load::<Guide>(c).await.map_err(offline)?;
+        .bind::<Text,_>(lib).bind::<diesel::sql_types::Array<Text>,_>(providers).load::<Guide>(c).await.map_err(offline)?
+    };
     for g in &guides {
         if let Some(names) = sources.get(&(&g.provider, &g.external_id, &g.mapping)) {
             for ep in serde_json::from_str::<Vec<Episode>>(&g.entries).map_err(offline)? {
@@ -304,63 +313,10 @@ pub(crate) async fn compute(
             checked.insert(k, candidate);
         }
     }
-    if !detail {
-        return Ok((gaps, Value::Null));
-    }
-    let mut works: BTreeMap<Name, Work> = BTreeMap::new();
-    for ((name, season, episode), row) in checked {
-        let w = works.entry(name).or_default();
-        w.muted |= row.muted;
-        if w.seasons.last().is_none_or(|s| s.season != season) {
-            w.seasons.push(Season {
-                season,
-                ..Default::default()
-            });
-        }
-        let s = w.seasons.last_mut().expect("inserted season");
-        s.ignored |= row.ignored;
-        s.uncertain |= row.uncertain;
-        match row.state {
-            "present" => {
-                s.present += 1;
-                w.present += 1;
-            }
-            "missing" => {
-                s.missing += 1;
-                w.missing += 1;
-            }
-            "unknown" => s.unknown += 1,
-            "upcoming" => {
-                for target in [&mut s.upcoming, &mut w.upcoming] {
-                    if target.is_none() || row.ep.air < *target {
-                        *target = row.ep.air.clone();
-                    }
-                }
-            }
-            _ => {}
-        }
-        if row.state == "missing" || row.action.is_some() {
-            s.details.push(json!({"episode":episode,"title":row.ep.title,"summary":row.ep.summary,"date":row.ep.air,"state":row.state,"action":row.action}));
-        }
-    }
-    for r in sql_query(include_str!("report.sql"))
-        .bind::<Text, _>(lib)
-        .load::<Relation>(c)
-        .await
-        .map_err(offline)?
-    {
-        let w = works.entry(alias((r.series, r.year))).or_default();
-        let related = json!({"id":r.id,"title":r.title,"relation":r.relation});
-        if !w.related.contains(&related) {
-            w.related.push(related);
-        }
-    }
-    let mut out = Vec::new();
-    for (name, mut w) in works {
-        w.muted |= actions.contains_key(&(name.clone(), -1, 0));
-        (w.series, w.year) = name;
-        out.push(w);
-    }
-    out.sort_by_key(|w| std::cmp::Reverse(w.missing));
-    Ok((gaps, json!(out)))
+    let output = match view {
+        None => Value::Null,
+        Some(View::Missing { include }) => report::missing(checked, include),
+        Some(View::Full) => report::full(c, lib, checked, alias, &actions).await?,
+    };
+    Ok((gaps, output))
 }

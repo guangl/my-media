@@ -1,29 +1,77 @@
-import { useState } from "react";
-import { Paper, UnstyledButton, Button, Checkbox, Group, Select, TextInput } from "@mantine/core";
-import { ChevronRight, Image as Artwork, Search } from "lucide-react";
+import { memo, useCallback, useMemo, useState } from "react";
+import { Paper, Button, Checkbox, Group, Select, TextInput } from "@mantine/core";
+import { Check, ChevronRight, Search } from "lucide-react";
 import type { Item } from "./model";
 import { filterItems, displayTitle } from "./model";
-import "./list.css";
+import { Cover } from "./Cover";
 
-export function Cover({ image }: { image?: string }) {
-  const [failed, setFailed] = useState(false);
-  return (
-    <span className="subCover">
-      {!failed &&
-      (image?.startsWith("https://lain.bgm.tv/") || image?.startsWith("https://r2.anibt.net/")) ? (
-        <img
-          alt=""
-          referrerPolicy="no-referrer"
-          loading="lazy"
-          src={image}
-          onError={() => setFailed(true)}
-        />
-      ) : (
-        <Artwork size={17} />
-      )}
-    </span>
-  );
+const dateFormat = new Intl.DateTimeFormat("zh-CN", { month: "numeric", day: "numeric" });
+
+function options(all: string, values: string[]) {
+  return [
+    { value: "", label: all },
+    ...Array.from(new Set(values)).map((label) => ({ label, value: label })),
+  ];
 }
+
+// Selection changes only affect the button state. Keep the artwork, title and date stable.
+const RowContent = memo(function RowContent({
+  item,
+  selecting,
+}: {
+  item: Item;
+  selecting: boolean;
+}) {
+  const date = item.updated ? dateFormat.format(item.updated * 1000) : "";
+  return (
+    <>
+      <span className="subWork">
+        {selecting && (
+          <span className="subCheck" aria-hidden>
+            <Check size={14} />
+          </span>
+        )}
+        <Cover image={item.image} kind={item.kind} />
+        <span>
+          <strong>{item.kind === "movie" ? item.title : displayTitle(item.title)}</strong>
+          <small>
+            {item.typeName} · {item.progress}
+            {date && " · " + date}
+          </small>
+        </span>
+      </span>
+      <span>{item.typeName}</span>
+      <span>{item.progress}</span>
+      <span>{date || "—"}</span>
+      <span className="subState" data-state={item.status}>
+        {item.status}
+      </span>
+      <ChevronRight size={16} aria-hidden />
+    </>
+  );
+});
+
+const SubscriptionRow = memo(function SubscriptionRow({
+  item,
+  selected,
+  activate,
+}: {
+  item: Item;
+  selected?: boolean;
+  activate: (id: string) => void;
+}) {
+  return (
+    <button
+      type="button"
+      className="subRow"
+      aria-pressed={selected}
+      onClick={() => activate(item.id)}
+    >
+      <RowContent item={item} selecting={selected !== undefined} />
+    </button>
+  );
+});
+
 export function List({
   items,
   selecting,
@@ -40,19 +88,40 @@ export function List({
   const [type, setType] = useState("");
   const [status, setStatus] = useState("");
   const [text, setText] = useState("");
-  const [selected, setSelected] = useState<string[]>([]);
-  const rows = filterItems(items, text, type, status);
-  const keys = rows.filter((r) => selected.includes(r.id)).map((r) => r.id);
-  const options = (all: string, values: string[]) => [
-    { value: "", label: all },
-    ...Array.from(new Set(values)).map((label) => ({ label, value: label })),
-  ];
+  const [selected, setSelected] = useState(() => new Set<string>());
+  const rows = useMemo(() => filterItems(items, text, type, status), [items, text, type, status]);
+  const keys = selected.size ? rows.filter((r) => selected.has(r.id)).map((r) => r.id) : [];
+  const types = useMemo(
+    () =>
+      options(
+        "全部类型",
+        items.map((r) => r.typeName),
+      ),
+    [items],
+  );
+  const states = useMemo(
+    () =>
+      options(
+        "全部状态",
+        items.map((r) => r.status),
+      ),
+    [items],
+  );
+  const select = useCallback((id: string) => {
+    setSelected((current) => {
+      const next = new Set(current);
+      if (!next.delete(id)) next.add(id);
+      return next;
+    });
+  }, []);
   return (
     <Paper component="section" withBorder className="subList">
       <div className="subFilters">
         <TextInput
           aria-label="搜索订阅"
           placeholder="搜索订阅作品"
+          autoComplete="off"
+          spellCheck={false}
           leftSection={<Search size={17} />}
           value={text}
           onChange={(e) => setText(e.currentTarget.value)}
@@ -60,19 +129,13 @@ export function List({
         <Select
           aria-label="媒体类型"
           value={type}
-          data={options(
-            "全部类型",
-            items.map((r) => r.typeName),
-          )}
+          data={types}
           onChange={(v) => setType(v || "")}
         />
         <Select
           aria-label="订阅状态"
           value={status}
-          data={options(
-            "全部状态",
-            items.map((r) => r.status),
-          )}
+          data={states}
           onChange={(v) => setStatus(v || "")}
         />
       </div>
@@ -81,7 +144,10 @@ export function List({
           <Checkbox
             label={"已选择 " + keys.length + " 项"}
             checked={!!keys.length && keys.length === rows.length}
-            onChange={(e) => setSelected(e.currentTarget.checked ? rows.map((x) => x.id) : [])}
+            indeterminate={keys.length > 0 && keys.length < rows.length}
+            onChange={(e) =>
+              setSelected(new Set(e.currentTarget.checked ? rows.map((x) => x.id) : []))
+            }
           />
           {[true, false].map((enabled) => (
             <Button
@@ -91,7 +157,7 @@ export function List({
               disabled={!keys.length}
               onClick={() => {
                 toggle(keys, enabled);
-                setSelected([]);
+                setSelected(new Set());
               }}
             >
               {enabled ? "启用" : "暂停"}
@@ -101,7 +167,7 @@ export function List({
             variant="subtle"
             size="compact-sm"
             onClick={() => {
-              setSelected([]);
+              setSelected(new Set());
               closeSelection();
             }}
           >
@@ -117,53 +183,12 @@ export function List({
         <span>状态</span>
       </div>
       {rows.map((r) => (
-        <UnstyledButton
-          type="button"
-          className="subRow"
+        <SubscriptionRow
           key={r.id}
-          aria-pressed={selecting ? selected.includes(r.id) : undefined}
-          onClick={() =>
-            selecting
-              ? setSelected(
-                  selected.includes(r.id)
-                    ? selected.filter((k) => k !== r.id)
-                    : [...selected, r.id],
-                )
-              : open(r.id)
-          }
-        >
-          <span className="subWork">
-            {selecting && <Checkbox.Indicator checked={selected.includes(r.id)} />}
-            <Cover image={r.image} />
-            <span>
-              <strong>{displayTitle(r.title)}</strong>
-              <small>
-                {r.typeName} · {r.progress}
-                {r.updated
-                  ? " · " +
-                    new Date(r.updated * 1000).toLocaleDateString("zh-CN", {
-                      month: "numeric",
-                      day: "numeric",
-                    })
-                  : ""}
-              </small>
-            </span>
-          </span>
-          <span>{r.typeName}</span>
-          <span>{r.progress}</span>
-          <span>
-            {r.updated
-              ? new Date(r.updated * 1000).toLocaleDateString("zh-CN", {
-                  month: "numeric",
-                  day: "numeric",
-                })
-              : "—"}
-          </span>
-          <span className="subState" data-state={r.status}>
-            {r.status}
-          </span>
-          <ChevronRight size={16} />
-        </UnstyledButton>
+          item={r}
+          selected={selecting ? selected.has(r.id) : undefined}
+          activate={selecting ? select : open}
+        />
       ))}
       {!rows.length && (
         <p className="subEmpty">{items.length ? "没有符合条件的订阅" : "暂无订阅"}</p>

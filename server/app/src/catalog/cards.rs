@@ -31,19 +31,100 @@ struct Card {
     pending: bool,
 }
 
-#[derive(Default)]
-struct Work {
-    titles: BTreeMap<String, usize>,
-    episodes: BTreeSet<(String, String)>,
-    seasons: BTreeSet<String>,
-    files: usize,
+// The page order and the global pending count need every group. Keep just
+// references until the cursor has selected the works that need display fields.
+struct Work<'a> {
+    key: &'a str,
+    series: &'a str,
+    year: &'a str,
+    files: Vec<&'a Card>,
     pending: u32,
     issues: usize,
 }
 
-fn minimum(current: &mut String, value: String) {
-    if current.is_empty() || (!value.is_empty() && value < *current) {
-        *current = value;
+impl<'a> Work<'a> {
+    fn new(row: &'a Card) -> Self {
+        Self {
+            key: &row.identity,
+            series: &row.name,
+            year: &row.year,
+            files: Vec::new(),
+            pending: 0,
+            issues: 0,
+        }
+    }
+
+    fn add(&mut self, row: &'a Card) {
+        if self.series.is_empty() || (!row.name.is_empty() && row.name.as_str() < self.series) {
+            self.series = &row.name;
+        }
+        self.year = self.year.min(&row.year);
+        self.files.push(row);
+        if row.issue {
+            self.issues += 1;
+        } else if row.pending {
+            self.pending += 1;
+        }
+    }
+
+    fn item(self) -> CatalogItem {
+        let mut titles = BTreeMap::<&str, usize>::new();
+        let mut seasons = BTreeSet::new();
+        let mut episodes = BTreeSet::new();
+        for row in &self.files {
+            if !row.title.is_empty() {
+                *titles.entry(&row.title).or_default() += 1;
+            }
+            if (1..=5).contains(&row.season.len()) && row.season.bytes().all(|v| v.is_ascii_digit())
+            {
+                seasons.insert(row.season.as_str());
+            }
+            if !row.episode.is_empty() {
+                episodes.insert((&row.season, &row.episode));
+            }
+        }
+        let title = titles
+            .into_iter()
+            .rev()
+            .max_by_key(|(_, n)| *n)
+            .map_or(self.series, |(name, _)| name);
+        let fields = [
+            ("year", self.year.to_owned()),
+            ("episodes", episodes.len().to_string()),
+            ("files", self.files.len().to_string()),
+            ("seasons", seasons.into_iter().collect::<Vec<_>>().join(",")),
+            ("issues", self.issues.to_string()),
+            ("pending", self.pending.to_string()),
+        ]
+        .into_iter()
+        .map(|(key, value)| FieldValue {
+            key: key.into(),
+            value,
+            ..Default::default()
+        })
+        .collect();
+        CatalogItem {
+            id: self
+                .files
+                .iter()
+                .map(|row| &row.id)
+                .min()
+                .cloned()
+                .unwrap_or_default(),
+            work_key: self.key.into(),
+            series: self.series.into(),
+            title: title.into(),
+            thumbnail: self
+                .files
+                .iter()
+                .map(|row| &row.thumbnail)
+                .filter(|image| !image.is_empty())
+                .min()
+                .cloned()
+                .unwrap_or_default(),
+            fields,
+            ..Default::default()
+        }
     }
 }
 
@@ -56,84 +137,33 @@ pub(super) async fn list(c: &mut Conn, lib: &str, after: &str) -> Result<Catalog
       FROM mymedia.catalog_card c JOIN mymedia.library l ON l.id=c.library_id WHERE library_id=$1::uuid")
         .bind::<Text,_>(lib).load::<Card>(c).await.map_err(offline)?;
     let mut groups = HashMap::new();
-    let mut result = CatalogResponse::default();
-    for row in rows {
-        let (card, year, w) = groups.entry(row.identity.clone()).or_insert_with(|| {
-            (
-                CatalogItem {
-                    work_key: row.identity,
-                    ..Default::default()
-                },
-                row.year.clone(),
-                Work::default(),
-            )
-        });
-        minimum(&mut card.id, row.id);
-        minimum(&mut card.series, row.name);
-        minimum(&mut card.thumbnail, row.thumbnail);
-        if row.year < *year {
-            *year = row.year
-        }
-        if !row.title.is_empty() {
-            *w.titles.entry(row.title).or_default() += 1;
-        }
-        if !row.season.is_empty()
-            && row.season.len() <= 5
-            && row.season.bytes().all(|v| v.is_ascii_digit())
-        {
-            w.seasons.insert(row.season.clone());
-        }
-        if !row.episode.is_empty() {
-            w.episodes.insert((row.season, row.episode));
-        }
-        w.files += 1;
-        if row.issue {
-            w.issues += 1
-        } else if row.pending {
-            w.pending += 1;
-            result.pending += 1;
-        }
+    for row in &rows {
+        groups
+            .entry(row.identity.as_str())
+            .or_insert_with(|| Work::new(row))
+            .add(row);
     }
     let mut entries: Vec<_> = groups.into_values().collect();
-    entries.sort_unstable_by(|(a, y, _), (b, z, _)| {
-        (&a.series, y, &a.work_key).cmp(&(&b.series, z, &b.work_key))
-    });
-    result.total = entries.len() as u32;
+    entries.sort_unstable_by_key(|w| (w.series, w.year, w.key));
     let start = if after.is_empty() {
         0
     } else {
         entries
             .iter()
-            .position(|(a, _, _)| a.work_key == after)
+            .position(|w| w.key == after)
             .map_or(entries.len(), |i| i + 1)
     };
-    for (mut card, year, w) in entries.into_iter().skip(start).take(50) {
-        card.title = w
-            .titles
+    let mut result = CatalogResponse {
+        total: entries.len() as u32,
+        pending: entries.iter().map(|work| work.pending).sum(),
+        items: entries
             .into_iter()
-            .rev()
-            .max_by_key(|(_, n)| *n)
-            .map_or_else(|| card.series.clone(), |(name, _)| name);
-        card.fields = [
-            ("year", year),
-            ("episodes", w.episodes.len().to_string()),
-            ("files", w.files.to_string()),
-            (
-                "seasons",
-                w.seasons.into_iter().collect::<Vec<_>>().join(","),
-            ),
-            ("issues", w.issues.to_string()),
-            ("pending", w.pending.to_string()),
-        ]
-        .into_iter()
-        .map(|(key, value)| FieldValue {
-            key: key.into(),
-            value,
-            ..Default::default()
-        })
-        .collect();
-        result.items.push(card);
-    }
+            .skip(start)
+            .take(50)
+            .map(Work::item)
+            .collect(),
+        ..Default::default()
+    };
     if start + result.items.len() < result.total as usize
         && let Some(last) = result.items.last()
     {

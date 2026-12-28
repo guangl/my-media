@@ -1,0 +1,179 @@
+import json
+
+from .fixtures import cover, item, library
+from .harness import Scenario
+
+
+def server_states(ui: Scenario):
+    page = ui.page
+    ui.mount("Overview", rpc=dict(getStatus=None))
+    ui.check("无法连接服务器")
+    ui.mount("Overview", rpc=dict(getStatus=dict(initialized=False)))
+    ui.check("设置你的媒体服务器", "开始配置")
+    ui.click("重新检测")
+    assert all(method == "getStatus" for method, _ in page.evaluate("requests"))
+    rpc = dict(getStatus=dict(initialized=True, database="unavailable"), listTasks=None, listLibraries=None)
+    ui.mount("Overview", rpc=rpc)
+    ui.check("读取媒体库失败", "无法读取任务", "暂时无法读取磁盘容量")
+    ui.click("重新检测")
+    tasks = [
+        dict(id=status, status=status, library="电影", files=0, updated="2026-01-01")
+        for status in ("failed", "running", "custom")
+    ]
+    ui.mount(
+        "Overview",
+        rpc=dict(rpc, listLibraries=dict(libraries=[]), listTasks=dict(tasks=tasks)),
+        http={"/manage/runtime": dict(disk=dict(total=100, free=2))},
+    )
+    ui.check("添加第一个媒体库", "custom", "当前内存", "未知")
+    ui.mount("Completion", rpc=dict(listLibraries=None))
+    ui.check("读取媒体库失败")
+    ui.mount("Completion", rpc=dict(listLibraries=dict(libraries=[])))
+    ui.check("请先添加视频媒体库")
+    ui.mount("SettingsPage", rpc=dict(getStatus=None))
+    ui.check("重新连接")
+    ui.mount("SettingsPage", rpc=dict(getStatus=dict(initialized=False)))
+    ui.check("前往媒体库完成首次配置")
+
+
+def library_artwork(ui: Scenario):
+    page = ui.page
+    libraries = [
+        dict(library, roots=["/media/.private-video"], name="私密"),
+        dict(library, id="b", unavailable=[], name="电影", kind="movie"),
+        dict(library, id="c", unavailable=[], name="剧集", kind="series"),
+    ]
+    rpc = dict(
+        getStatus=dict(initialized=True, database="busy"),
+        listTasks=dict(tasks=[]),
+        listLibraries=dict(libraries=libraries),
+        catalog=dict(
+            items=[
+                dict(item, provider="av", thumbnail="/images/excluded.webp"),
+                dict(item, path="/media/.private-video/file", thumbnail="/images/private.webp"),
+                dict(item, thumbnail="/images/ok.webp"),
+            ]
+        ),
+    )
+    ui.mount("Overview", rpc=rpc, http={"/manage/cover/b": cover, "/manage/cover/c": "not an image"})
+    ui.check("私密 有目录不可用", "暂无扫描任务", "繁忙")
+    shelves = page.locator(".shelfArt")
+    shelves.nth(1).locator('img[src^="blob:"]').wait_for()
+    shelves.nth(2).locator('img[src="/images/ok.webp"]').wait_for()
+    assert not shelves.first.locator("img").count() and shelves.first.locator("svg").count() == 1
+    assert shelves.nth(2).locator("img").count() == 1
+    assert [v["libraryId"] for v in ui.calls("catalog")] == ["c"]
+
+
+def event_log(ui: Scenario):
+    page = ui.page
+    ui.mount("EventLog")
+    ui.click("运行日志")
+    ui.check("无法读取日志")
+    ui.click("运行日志")
+    entry = dict(id=1, subject="a", created="2026-01-01", category="unknown", level="info", message="running")
+    ui.responses["/manage/events"] = dict(days=15, mib=20, events=[entry])
+    ui.responses[("POST", "/manage/events")] = 503
+    ui.click("运行日志")
+    ui.check("unknown · 进行中")
+    ui.select("日志类别", "扫描")
+    ui.select("日志级别", "信息")
+    search = page.get_by_label("按事件或编号搜索")
+    search.fill(" 进行中 ")
+    ui.click("保存并清理超限日志")
+    ui.check("保存失败，请检查保留天数和容量。")
+    assert json.loads(ui.posts[-1][1]) == dict(days=15, mib=20)
+    ui.click("运行日志")
+    page.locator('[aria-label="日志列表"]').wait_for(state="detached")
+    ui.click("运行日志")
+    ui.check("每 3 秒刷新")
+    assert search.input_value() == " 进行中 "
+    url = page.get_by_text("导出全部筛选结果").get_attribute("href")
+    assert "q=running&category=scan&level=info" in url
+
+
+def diagnostics(ui: Scenario):
+    page = ui.page
+    for health, data, label in [
+        (500, {}, "诊断未完成"),
+        ("bad", {}, "诊断未完成"),
+        ("ok", 500, "诊断未完成"),
+        ("ok", dict(database="connected", version="a"), "目录检查失败"),
+        ("ok", dict(database="connected", version="b", directories=[], services=[]), "尚未添加媒体目录"),
+        (
+            "ok",
+            dict(
+                database="connected",
+                services=[dict(provider="A", ok=True, ms=2), dict(provider="B", ok=False, ms=3)],
+            ),
+            "连接成功",
+        ),
+    ]:
+        ui.mount(
+            "DiagnosticReport",
+            http={
+                "/healthz": health,
+                "/manage/diagnostics": data,
+                "/manage/release": dict(built="a", running="a", state="current", api=99),
+            },
+        )
+        page.locator("summary").click()
+        ui.click("生成诊断报告")
+        ui.check(label)
+    ui.mount("Summary")
+    page.locator("summary").click()
+    ui.check("暂时无法获取运行统计")
+    data = dict(
+        runtime=dict(cpuSeconds=1, cacheBytes=0, peakBytes=1, mediaBytes=0),
+        latest=[],
+        libraries=[dict(id="a", kind="movie", name="电影", duplicates=0, files=1)],
+        providers=[],
+        upgrades=[],
+        alerts=[],
+        background={},
+        databaseBytes=0,
+        release=dict(running="a", state="current", built="a"),
+    )
+    ui.mount("Summary", dict(showRelease=True), http={"/manage/summary": data})
+    page.locator("summary").first.click()
+    ui.check("暂无告警", "暂时无法读取磁盘容量", "未匹配资料 0")
+    data["alerts"] = [dict(id=9, category="other", created="2026-01-01", message="诊断建议")]
+    ui.mount("Summary", http={"/manage/summary": data})
+    page.locator("summary").first.click()
+    ui.check("other · 诊断建议")
+
+
+def playback(ui: Scenario):
+    page = ui.page
+    ui.mount("Playing")
+    ui.check("播放状态不可用")
+    stream = dict(
+        id="a",
+        title="测试",
+        episode="2",
+        season="1",
+        idle=60,
+        mode="other",
+        buffer=None,
+        rate=0,
+        bytes=0,
+        duration=0,
+        position=0,
+    )
+    base = "/manage/playback"
+    ui.mount("Playing", http={base: [stream]})
+    ui.check("S1 E2", "未命名设备", "客户端版本未上报", "空闲 60 秒", "缓冲 未上报")
+    page.once("dialog", lambda dialog: dialog.dismiss())
+    ui.click("终止播放")
+    assert not ui.posts
+    page.once("dialog", lambda dialog: dialog.accept())
+    ui.click("终止播放")
+    ui.check("终止操作失败")
+    ui.responses[base + "/a/stop"] = 404
+    ui.responses[base] = []
+    page.once("dialog", lambda dialog: dialog.accept())
+    ui.click("终止播放")
+    ui.check("暂无播放会话")
+    assert len(ui.posts) == 2 and not page.get_by_role("alert").count()
+    ui.mount("Playing", http={base: [dict(stream, buffer=15)]})
+    ui.check("缓冲 15 秒")

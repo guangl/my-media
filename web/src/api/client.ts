@@ -13,6 +13,8 @@ export const statusOptions = {
 export async function subscriptionRequest<T>(action: string, body: unknown = {}): Promise<T> {
   const response = await fetch("/api/subscriptions/" + encodeURIComponent(action), {
     method: "POST",
+    cache: "no-store",
+    redirect: "error",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
   });

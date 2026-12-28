@@ -1,0 +1,125 @@
+import Foundation
+import MyMediaTransport
+
+struct SubscriptionRequest: Encodable, Sendable {
+  var kind: String?
+  var query: String?
+  var season: Int?
+  var key: String?
+  var show: SubscriptionShow?
+  var keys: [String]?
+  var enabled: Bool?
+  var tag: String?
+  var link: String?
+  var disconnect: Bool?
+  var minutes: Int?
+  var compact: Bool?
+
+  enum CodingKeys: String, CodingKey {
+    case kind, season, key, show, keys, enabled, tag, link, disconnect, minutes, compact
+    case query = "q"
+  }
+}
+
+/// Scope read sharing to the connection. Neither private searches nor ordinary
+/// snapshots should be retained after the last in-flight reader is finished.
+struct SubscriptionTransport: Sendable {
+  typealias Fetch = @Sendable (URLRequest) async throws -> (Data, URLResponse)
+
+  static let shared: SubscriptionTransport = {
+    let configuration = URLSessionConfiguration.default
+    configuration.urlCache = nil
+    let session = URLSession(
+      configuration: configuration, delegate: SubscriptionRedirect(), delegateQueue: nil)
+    return SubscriptionTransport { try await session.data(for: $0) }
+  }()
+
+  let reads: PendingReads
+  let send: Fetch
+
+  init(_ fetch: @escaping Fetch) {
+    reads = PendingReads(send: fetch)
+    send = fetch
+  }
+}
+
+struct SubscriptionService: Sendable {
+  let address: String
+  private let transport: SubscriptionTransport
+
+  init(address: String, transport: SubscriptionTransport = .shared) {
+    self.address = address
+    self.transport = transport
+  }
+
+  func state() async throws -> SubscriptionSnapshot {
+    try JSONDecoder().decode(
+      SubscriptionSnapshot.self, from: await send("state", .init(compact: true)))
+  }
+
+  func library() async throws -> SubscriptionLibrary {
+    try await SubscriptionLibrary(state())
+  }
+
+  func discover(_ request: SubscriptionRequest) async throws -> AirListings {
+    let shows = try await find(request)
+    return AirListings(shows.filter { $0.kind == nil || $0.kind == request.kind })
+  }
+
+  func find(_ request: SubscriptionRequest) async throws -> [SubscriptionShow] {
+    let bytes = try await send("discover", request)
+    try Task.checkCancellation()
+    return try JSONDecoder().decode([SubscriptionShow].self, from: bytes)
+  }
+
+  func makeRequest(_ action: String, _ body: SubscriptionRequest) throws -> URLRequest {
+    guard let url = URL(string: address)?.appending(path: "api/subscriptions/" + action) else {
+      throw URLError(.badURL)
+    }
+    var request = URLRequest(
+      url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 180)
+    request.httpMethod = "POST"
+    request.setValue("no-store", forHTTPHeaderField: "Cache-Control")
+    request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = .sortedKeys
+    request.httpBody = try encoder.encode(body)
+    return request
+  }
+
+  func send(_ action: String, _ body: SubscriptionRequest = SubscriptionRequest()) async throws
+    -> Data
+  {
+    let request = try makeRequest(action, body)
+    let result: (Data, URLResponse)
+    if ["state", "discover", "preview"].contains(action) {
+      result = try await transport.reads.data(for: request)
+    } else {
+      result = try await transport.send(request)
+    }
+    guard (result.1 as? HTTPURLResponse)?.statusCode == 200 else {
+      let reason = try? JSONDecoder().decode([String: String].self, from: result.0)
+      throw NSError(
+        domain: "Subscription", code: 1,
+        userInfo: [
+          NSLocalizedDescriptionKey: reason?["detail"] ?? "订阅服务不可用"
+        ])
+    }
+    return result.0
+  }
+}
+
+/// An HTTP 307/308 can otherwise forward the complete POST body to a different host.
+final class SubscriptionRedirect: NSObject, URLSessionTaskDelegate {
+  func urlSession(
+    _ session: URLSession, task: URLSessionTask,
+    willPerformHTTPRedirection response: HTTPURLResponse,
+    newRequest request: URLRequest
+  ) async -> URLRequest? {
+    guard let from = response.url, let destination = request.url,
+      from.scheme == destination.scheme, from.host == destination.host,
+      from.port == destination.port
+    else { return nil }
+    return request
+  }
+}

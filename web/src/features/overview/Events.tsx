@@ -1,20 +1,9 @@
+import { names } from "./eventLabels";
 import { postJson, readJson } from "../../api/management";
-import { ScrollText } from "lucide-react";
 import { useMemo, useRef, useState } from "react";
 import { Button, Group, Select, TextInput } from "@mantine/core";
 import { queryOptions, useQuery } from "@tanstack/react-query";
 
-export const names: Record<string, string> = {
-  subtitle: "字幕",
-  segment: "片段分析",
-  deep: "深检",
-  network: "网络",
-  database: "数据库",
-  scan: "扫描",
-  files: "文件",
-  metadata: "资料",
-  playback: "播放",
-};
 const levels = { info: "信息", warning: "警告", error: "错误" };
 const states: Record<string, string> = {
   queued: "等待",
@@ -45,8 +34,7 @@ type Result = {
   }[];
 };
 
-export function Events() {
-  const [open, expand] = useState(false);
+export function Events({ open }: { open: boolean }) {
   const [category, choose] = useState("");
   const [level, filter] = useState("");
   const [from, setFrom] = useState("");
@@ -62,11 +50,7 @@ export function Events() {
     until: until ? new Date(until).toISOString() : "",
   });
   return (
-    <details className="inventory" onToggle={(e) => expand(e.currentTarget.open)}>
-      <summary>
-        <ScrollText size={20} aria-hidden />
-        运行日志
-      </summary>
+    <>
       <Group>
         <Select
           label="日志类别"
@@ -129,7 +113,7 @@ export function Events() {
           cursor={cursor}
         />
       )}
-    </details>
+    </>
   );
 }
 
