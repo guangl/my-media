@@ -7,6 +7,14 @@
 
   @MainActor
   struct MediaFocusTests {
+    private func capture(_ view: NSView, in area: CGRect) async throws -> NSBitmapImageRep {
+      try await Task.sleep(for: .milliseconds(140))
+      view.layoutSubtreeIfNeeded()
+      let image = try #require(view.bitmapImageRepForCachingDisplay(in: area))
+      view.cacheDisplay(in: area, to: image)
+      return image
+    }
+
     @Test func roundFocusHasNoSquareEndsAndLeavesTheCenterClear() {
       for size in [CGSize(width: 25, height: 25), CGSize(width: 46, height: 28)] {
         let bounds = CGRect(origin: .zero, size: size)
@@ -19,6 +27,37 @@
         #expect(!path.contains(CGPoint(x: radius * 0.55, y: 0.25), eoFill: true))
         #expect(!path.contains(CGPoint(x: 0.25, y: radius * 0.55), eoFill: true))
       }
+    }
+
+    @Test(
+      .enabled("Requires keyboard navigation") {
+        await MainActor.run { NSApplication.shared.isFullKeyboardAccessEnabled }
+      })
+    func playerTimeFocusLeavesTheNumbersClear() async throws {
+      let time = Button("−00:11") {}.buttonStyle(PlayerButtonStyle(inline: true))
+        .font(.system(size: 12, weight: .medium).monospacedDigit())
+        .foregroundStyle(.white).environment(\.colorScheme, .dark)
+        .frame(maxWidth: .infinity, maxHeight: .infinity).background(.black)
+      let host = SubscriptionWindow(time, width: 160)
+      defer { host.close() }
+      let window = host.window
+      let view = try #require(window.contentView)
+      window.recalculateKeyViewLoop()
+      window.makeFirstResponder(nil)
+      let area = CGRect(x: 0, y: view.bounds.midY - 24, width: view.bounds.width, height: 48)
+      let idle = try await capture(view, in: area)
+      window.selectNextKeyView(nil)
+      let focused = try await capture(view, in: area)
+      let center = idle.pixelsWide / 2
+      let changed = (0..<idle.pixelsHigh).filter { row in
+        idle.colorAt(x: center, y: row) != focused.colorAt(x: center, y: row)
+      }
+      let scale = CGFloat(idle.pixelsHigh) / area.height
+      let start = CGFloat(try #require(changed.first)) / scale
+      let end = CGFloat(try #require(changed.last)) / scale
+      // A single underline sits outside the text. A capsule also crosses the top of the numbers.
+      #expect(end - start <= 3)
+      #expect(abs(start - area.height / 2) >= 10)
     }
 
     @Test(
@@ -40,16 +79,9 @@
       window.recalculateKeyViewLoop()
       window.makeFirstResponder(nil)
       let area = CGRect(x: 0, y: view.bounds.midY - 32, width: view.bounds.width, height: 64)
-      func capture() async throws -> NSBitmapImageRep {
-        try await Task.sleep(for: .milliseconds(140))
-        view.layoutSubtreeIfNeeded()
-        let image = try #require(view.bitmapImageRepForCachingDisplay(in: area))
-        view.cacheDisplay(in: area, to: image)
-        return image
-      }
-      let idle = try await capture()
+      let idle = try await capture(view, in: area)
       window.selectNextKeyView(nil)
-      let focused = try await capture()
+      let focused = try await capture(view, in: area)
       let first = try #require(window.firstResponder as? NSView)
       let rect = first.convert(first.bounds, to: view)
       let scale = CGFloat(idle.pixelsWide) / area.width

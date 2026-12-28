@@ -101,7 +101,7 @@ extension PlayerScreen {
       #if os(iOS)
         .buttonStyle(PhonePlayerButtonStyle())
       #else
-        .buttonStyle(PlayerButtonStyle())
+        .buttonStyle(PlayerButtonStyle(inline: true)).environment(\.colorScheme, .dark)
       #endif
       .fixedSize()
   }

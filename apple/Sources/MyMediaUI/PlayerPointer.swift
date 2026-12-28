@@ -132,16 +132,25 @@ import SwiftUI
   }
 
   package struct PlayerButtonStyle: PrimitiveButtonStyle {
-    package init() {}
+    private let inline: Bool
+
+    package init(inline: Bool = false) { self.inline = inline }
+
     package func makeBody(configuration: Configuration) -> some View {
-      Button(configuration).buttonStyle(PlayerButtonSurface()).mediaKeyboardFocus(.player)
+      Button(configuration)
+        .buttonStyle(PlayerButtonSurface(inline: inline))
+        .mediaKeyboardFocus(inline ? .underline : .player)
     }
   }
 
   private struct PlayerButtonSurface: ButtonStyle {
+    let inline: Bool
+
     func makeBody(configuration: Configuration) -> some View {
-      configuration.label.modifier(
-        PlayerButtonFeedback(pressed: configuration.isPressed))
+      configuration.label
+        .padding(.horizontal, inline ? 5 : 0)
+        .frame(minHeight: inline ? 22 : nil)
+        .modifier(PlayerButtonFeedback(pressed: configuration.isPressed))
     }
   }
 
