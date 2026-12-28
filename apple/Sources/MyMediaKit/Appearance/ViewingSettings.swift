@@ -85,6 +85,7 @@ struct ViewingSettings: View {
   @AppStorage("holdRate") private var hold = 2.0
   @AppStorage("rewindSeconds") private var rewind: Int?
   @AppStorage("indexSpotlight") private var indexSpotlight = true
+  @AppStorage("playbackLiveActivity") private var playbackLive = false
   @AppStorage("liveActivities") private var live = true
   @AppStorage("hideLiveTitles") private var hideTitles = false
   @AppStorage("smartDownloadCount") private var ahead = 0
@@ -294,9 +295,14 @@ extension ViewingSettings {
 
   @ViewBuilder private var playback: some View {
     #if os(iOS)
-      Section("锁屏与灵动岛") {
-        Toggle("播放和下载实时活动", isOn: $live)
+      Section {
+        Toggle("下载实时活动", isOn: $live)
+        Toggle("额外显示播放实时活动", isOn: $playbackLive)
         Toggle("隐藏片名和海报", isOn: $hideTitles)
+      } header: {
+        Text("锁屏与灵动岛")
+      } footer: {
+        Text("锁屏和控制中心使用系统“正在播放”。开启播放实时活动后，锁屏会多显示一张进度卡片。")
       }
     #endif
     Section("观看进度") {
