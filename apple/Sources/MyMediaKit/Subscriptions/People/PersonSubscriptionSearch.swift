@@ -1,3 +1,4 @@
+import MyMediaUI
 import SwiftUI
 
 struct VideoSubscriptionBrowser: View {
@@ -6,141 +7,214 @@ struct VideoSubscriptionBrowser: View {
   let service: SubscriptionService
   let refresh: () async -> Void
   let manage: (String) -> Void
+  var message = ""
+  @State var lookup = PersonLookup()
   @State private var role: PersonRole?
 
   var body: some View {
-    if library.data.people != nil {
-      Picker("搜索方式", selection: $role) {
-        Text(kind == .avCode ? "番号" : kind == .series ? "剧名" : "片名").tag(PersonRole?.none)
-        ForEach(PersonRole.choices(for: kind), id: \.self) { option in
-          Text(option.label).tag(Optional(option))
-        }
-      }.pickerStyle(.segmented)
+    List {
+      if library.data.preview {
+        Text("验收副本 · 仅模拟匹配").font(.footnote).subscriptionRow()
+      }
+      if library.data.people != nil {
+        Picker("搜索方式", selection: $role) {
+          Text(kind == .avCode ? "番号" : kind == .series ? "剧名" : "片名").tag(PersonRole?.none)
+          ForEach(PersonRole.choices(for: kind), id: \.self) { option in
+            Text(option.label).tag(Optional(option))
+          }
+        }.pickerStyle(.segmented).labelsHidden()
+          .controlSize(.large)
+          .onChange(of: role) { lookup.reset() }
+          .subscriptionRow(vertical: 10)
+      }
+      if library.data.people != nil, let role, let scope = PersonScope(kind: kind, role: role) {
+        PersonSubscriptionSearch(
+          scope: scope, library: library, service: service, lookup: lookup
+        ).id(role)
+      } else {
+        MediaSubscriptionSearch(
+          kind: kind, library: library, service: service, refresh: refresh, manage: manage)
+      }
+      if !message.isEmpty { Text(message).subscriptionRow() }
     }
-    if library.data.people != nil, let role, let scope = PersonScope(kind: kind, role: role) {
-      PersonSubscriptionSearch(
-        scope: scope, library: library, service: service, refresh: refresh, manage: manage
-      ).id(role)
-    } else {
-      MediaSubscriptionSearch(
-        kind: kind, library: library, service: service, refresh: refresh, manage: manage)
+    .subscriptionList()
+    .refreshable { await refresh() }
+    .onDisappear { lookup.cancel() }
+    .navigationDestination(item: selection) { person in
+      if let role, let scope = PersonScope(kind: kind, role: role), library.data.people != nil {
+        PersonWorks(
+          scope: scope, person: person, library: library, service: service,
+          refresh: refresh, manage: manage, works: lookup.works, reloadError: message)
+      }
     }
+  }
+
+  private var selection: Binding<SubscriptionPerson?> {
+    Binding(get: { lookup.selected }, set: { if $0 == nil { lookup.back() } })
   }
 }
 
-struct PersonSubscriptionSearch: View {
+private struct PersonSubscriptionSearch: View {
   let scope: PersonScope
   let library: SubscriptionLibrary
   let service: SubscriptionService
-  let refresh: () async -> Void
-  let manage: (String) -> Void
+  let lookup: PersonLookup
   @State private var text = ""
-  @State private var lookup = PersonLookup()
-  @State private var following = false
-  @State private var saving: SubscriptionID?
-
-  private var busy: Bool { following || saving != nil || lookup.pending != nil }
+  @Environment(\.dynamicTypeSize) private var typeSize
 
   var body: some View {
     Group {
-      if let person = lookup.selected {
-        Button("返回人物列表", systemImage: "chevron.left") { lookup.back() }.disabled(busy)
-        details(person)
-      } else {
-        search
-      }
-      if !lookup.message.isEmpty { Text(lookup.message).foregroundStyle(.secondary) }
-      if lookup.selected != nil, !lookup.works.isEmpty {
-        Section("已有作品") {
-          ForEach(lookup.works) { result in
-            let key = library.key(for: result.show, kind: scope.kind)
-            MediaSubscriptionResult(
-              kind: scope.kind, show: result.show, existing: key.flatMap { library.data.shows[$0] },
-              working: saving == result.id
-            ) {
-              if let key { manage(key) } else { save(result) }
-            }.disabled(busy)
-          }
-        }
+      search
+      if !lookup.message.isEmpty {
+        Text(lookup.message).foregroundStyle(Color.subscriptionDetail).subscriptionRow()
       }
     }
     .privacySensitive(scope.kind == .avCode)
   }
 
   @ViewBuilder private var search: some View {
-    Section {
-      HStack(spacing: 10) {
-        Image(systemName: scope.kind == .avCode ? "lock.fill" : "magnifyingglass")
-          .foregroundStyle(.secondary).accessibilityHidden(true)
-        TextField(scope.role.label + "姓名", text: $text)
-          .autocorrectionDisabled().submitLabel(.search).onSubmit(submit)
-          .onChange(of: text) { lookup.reset() }
-        if busy {
-          ProgressView().controlSize(.small).accessibilityLabel("查询中")
-        } else {
-          Button("搜索", action: submit).buttonStyle(.borderedProminent)
-            .disabled(scope.search(text) == nil)
-        }
-      }.onDisappear { lookup.cancel() }
-    } footer: {
+    VStack(alignment: .leading, spacing: 10) {
+      SubscriptionQueryBar(
+        placeholder: "搜索" + scope.role.label + "姓名", text: $text,
+        confidential: scope.kind == .avCode, searching: lookup.pending != nil,
+        canSubmit: scope.search(text) != nil, submit: submit
+      )
+      .onChange(of: text) { lookup.reset() }
       let source = library.data.sources?[scope.kind.rawValue]?.components(separatedBy: " · ").first
       if scope.kind == .avCode {
         Label("搜索会将姓名发送给\(source ?? "私密来源")。能访问服务器的用户都能查看订阅。", systemImage: "lock.shield")
-          .font(.caption).foregroundStyle(.secondary)
+          .font(.footnote).foregroundStyle(Color.subscriptionDetail)
       } else if let source, !source.isEmpty {
-        Text("人物资料来自 " + source).font(.caption).foregroundStyle(.secondary)
+        Text("人物资料来自 " + source).font(.footnote).foregroundStyle(Color.subscriptionDetail)
       }
-    }
+      if text.isEmpty && lookup.matches.isEmpty {
+        VStack(spacing: 8) {
+          Image(systemName: scope.kind == .avCode ? "lock.shield" : "person.crop.circle")
+            .font(.largeTitle).foregroundStyle(.secondary).accessibilityHidden(true)
+          Text("按" + scope.role.label + "订阅").font(.headline)
+          Text("搜索姓名后，可选择已有作品或订阅新作。").font(.subheadline)
+            .foregroundStyle(Color.subscriptionDetail)
+        }.multilineTextAlignment(.center).frame(maxWidth: .infinity).padding(.vertical, 32)
+      }
+    }.subscriptionRow()
     if !lookup.matches.isEmpty {
-      Section("选择" + scope.role.label + "查看作品") {
-        ForEach(lookup.matches) { person in
-          Button {
-            lookup.select(person, scope: scope, service: service)
-          } label: {
-            HStack {
-              PersonLabel(person: person)
-              Spacer()
-              if let rule = scope.rule(for: person, in: library.data) {
-                Text(rule.enabled ? "已订阅" : "已暂停").font(.caption).fixedSize()
+      SubscriptionHeading(title: "选择" + scope.role.label, count: "共 \(lookup.matches.count) 人")
+      ForEach(lookup.matches) { person in
+        Button {
+          lookup.select(person, scope: scope, service: service)
+        } label: {
+          HStack(spacing: 12) {
+            if !typeSize.isAccessibilitySize {
+              SubscriptionMonogram(name: person.name, scope: scope)
+            }
+            VStack(alignment: .leading, spacing: 4) {
+              Text(person.name).font(.headline)
+              if !person.hint.isEmpty {
+                Text(person.hint).font(.subheadline).foregroundStyle(Color.subscriptionDetail)
+                  .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
               }
-              Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
-            }.contentShape(Rectangle())
-          }.buttonStyle(.plain).disabled(busy)
-        }
-      }
-    }
-  }
-
-  private func details(_ person: SubscriptionPerson) -> some View {
-    Section {
-      let rule = scope.rule(for: person, in: library.data)
-      HStack {
-        PersonLabel(person: person)
-        Spacer(minLength: 8)
-        if following {
-          ProgressView().controlSize(.small).accessibilityLabel("正在订阅")
-        } else if rule == nil, !lookup.works.isEmpty {
-          Button("订阅新作") {
-            following = true
-            submit("people", scope.follow(person))
-          }.buttonStyle(.borderedProminent).fixedSize().disabled(busy)
-        }
-      }
-      if let rule { PersonRuleControls(rule: rule, service: service, refresh: refresh) }
-      if lookup.works.isEmpty { Text("暂无可确认的相关作品").foregroundStyle(.secondary) }
-    } footer: {
-      if !lookup.works.isEmpty {
-        Text(
-          scope.kind == .series
-            ? "订阅后，来源新收录的参演剧集会按季加入订阅。已有剧集可逐季订阅。"
-            : "订阅后，来源新收录的作品会自动加入订阅。已有作品可单独订阅。"
-        ).font(.caption)
+              Text(person.sourceLabel).font(.caption).foregroundStyle(Color.subscriptionDetail)
+            }
+            Spacer(minLength: 0)
+            if let rule = scope.rule(for: person, in: library.data) {
+              Image(systemName: rule.enabled ? "checkmark.circle.fill" : "pause.circle.fill")
+                .foregroundStyle(.tint).accessibilityLabel(rule.enabled ? "已订阅" : "已暂停")
+            }
+            Image(systemName: "chevron.right").font(.caption.bold())
+              .foregroundStyle(Color.subscriptionDetail).accessibilityHidden(true)
+          }.mediaCard()
+        }.buttonStyle(MediaCardButtonStyle()).disabled(lookup.pending != nil)
+          .accessibilityHint("查看作品").subscriptionRow()
       }
     }
   }
 
   private func submit() {
     lookup.search(text, scope: scope, service: service)
+  }
+}
+
+private struct PersonWorks: View {
+  let scope: PersonScope
+  let person: SubscriptionPerson
+  let library: SubscriptionLibrary
+  let service: SubscriptionService
+  let refresh: () async -> Void
+  let manage: (String) -> Void
+  let works: [SubscriptionCandidate]
+  let reloadError: String
+  @State private var message = ""
+  @State private var following = false
+  @State private var saving: SubscriptionID?
+
+  private var busy: Bool { following || saving != nil }
+
+  var body: some View {
+    List {
+      if library.data.preview {
+        Text("验收副本 · 仅模拟匹配").font(.footnote).subscriptionRow()
+      }
+      details
+      if !message.isEmpty || !reloadError.isEmpty {
+        Text(message.isEmpty ? reloadError : message).foregroundStyle(Color.subscriptionDetail)
+          .subscriptionRow()
+      }
+      if !works.isEmpty {
+        SubscriptionHeading(
+          title: worksTitle,
+          count: "共 \(works.count) " + (scope.kind == .series ? "季" : "部"))
+        ForEach(works) { result in
+          let key = library.key(for: result.show, kind: scope.kind)
+          MediaSubscriptionResult(
+            kind: scope.kind, show: result.show, existing: key.flatMap { library.data.shows[$0] },
+            working: saving == result.id
+          ) {
+            if let key { manage(key) } else { save(result) }
+          }.disabled(busy)
+        }
+      }
+    }
+    .subscriptionList()
+    .navigationTitle("人物作品")
+    #if os(iOS)
+      .navigationBarTitleDisplayMode(.inline)
+    #endif
+    .refreshable { await refresh() }
+    .privacySensitive(scope.kind == .avCode)
+  }
+
+  private var worksTitle: String {
+    switch scope.kind {
+    case .series: "参演剧集"
+    case .movie: scope.role == .director ? "执导电影" : "参演电影"
+    default: "已有作品"
+    }
+  }
+
+  @ViewBuilder private var details: some View {
+    let rule = scope.rule(for: person, in: library.data)
+    PersonCover(
+      person: person, scope: scope, rule: rule, canFollow: !works.isEmpty,
+      following: following
+    ) {
+      guard !busy else { return }
+      following = true
+      submit("people", scope.follow(person))
+    }
+    if let rule {
+      PersonRuleControls(rule: rule, service: service, refresh: refresh).subscriptionRow()
+    }
+    if works.isEmpty {
+      Text("暂无可确认的相关作品").foregroundStyle(Color.subscriptionDetail).subscriptionRow()
+    } else if rule == nil {
+      Label(
+        scope.kind == .series
+          ? "新剧自动按季订阅，已有剧集可单独选季。"
+          : "新收录的作品自动订阅，已有作品可单独添加。",
+        systemImage: "info.circle"
+      ).font(.footnote).foregroundStyle(Color.subscriptionDetail)
+        .fixedSize(horizontal: false, vertical: true).subscriptionRow()
+    }
   }
 
   private func save(_ result: SubscriptionCandidate) {
@@ -150,7 +224,7 @@ struct PersonSubscriptionSearch: View {
   }
 
   private func submit(_ action: String, _ request: SubscriptionRequest) {
-    lookup.message = ""
+    message = ""
     Task {
       defer {
         following = false
@@ -159,19 +233,7 @@ struct PersonSubscriptionSearch: View {
       do {
         _ = try await service.send(action, request)
         await refresh()
-      } catch { lookup.message = error.localizedDescription }
-    }
-  }
-}
-
-private struct PersonLabel: View {
-  let person: SubscriptionPerson
-
-  var body: some View {
-    VStack(alignment: .leading, spacing: 4) {
-      Text(person.name).font(.headline)
-      if !person.hint.isEmpty { Text(person.hint).font(.subheadline).lineLimit(2) }
-      Text(person.ref).font(.caption).foregroundStyle(.secondary)
+      } catch { message = error.localizedDescription }
     }
   }
 }

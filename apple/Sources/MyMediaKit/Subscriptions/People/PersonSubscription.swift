@@ -21,11 +21,18 @@ enum PersonRole: String, Sendable {
   }
 }
 
-struct SubscriptionPerson: Decodable, Identifiable, Sendable {
+struct SubscriptionPerson: Decodable, Identifiable, Hashable, Sendable {
   let ref: String
   let name: String
   let hint: String
   var id: String { ref }
+
+  var sourceLabel: String {
+    let parts = ref.split(separator: ":", maxSplits: 1)
+    guard parts.count == 2 else { return ref }
+    let provider = parts[0] == "javdb" ? "JavDB" : parts[0].uppercased()
+    return provider + " #" + parts[1]
+  }
 }
 
 struct PersonRule: Decodable, Identifiable, Sendable {

@@ -35,6 +35,7 @@ private func personSnapshot(privateEnabled: Bool = false) throws -> Subscription
   #expect(snapshot.visiblePeople.map(\.id) == ["d", "a"])
   #expect(try personSnapshot(privateEnabled: true).visiblePeople.map(\.id) == ["d", "a", "p"])
   let person = SubscriptionPerson(ref: "tmdb:7", name: "林泽", hint: "")
+  #expect(person.sourceLabel == "TMDB #7")
   #expect(PersonScope(kind: .movie, role: .director)?.rule(for: person, in: snapshot)?.key == "d")
   #expect(PersonScope(kind: .movie, role: .actor)?.rule(for: person, in: snapshot) == nil)
   #expect(PersonScope(kind: .series, role: .actor)?.rule(for: person, in: snapshot)?.key == "a")
@@ -44,6 +45,7 @@ private func personSnapshot(privateEnabled: Bool = false) throws -> Subscription
   let scope = try #require(PersonScope(kind: .avCode, role: .actress))
   let service = SubscriptionService(address: "https://subscriptions.invalid/local")
   let person = SubscriptionPerson(ref: "javdb:star", name: "星岛", hint: "")
+  #expect(person.sourceLabel == "JavDB #star")
   #expect(scope.search("  \n") == nil)
   func payload(_ body: SubscriptionRequest) throws -> [String: String] {
     let request = try service.makeRequest("people", body)
@@ -128,17 +130,22 @@ private func personSnapshot(privateEnabled: Bool = false) throws -> Subscription
   @Test @MainActor func subscriptionPersonSearchFollowsSelectedCreditsAndSavesAnExistingSeason()
     async throws
   {
-    let scope = try #require(PersonScope(kind: .series, role: .actor))
+    let lookup = PersonLookup()
     let fixture = PeopleFixture()
     let library = try SubscriptionLibrary(personSnapshot())
     var refreshed = 0
     let screen = SubscriptionWindow(
-      List {
-        PersonSubscriptionSearch(
-          scope: scope, library: library, service: fixture.service, refresh: { refreshed += 1 },
-          manage: { _ in Issue.record("Expected a new work") })
+      NavigationStack {
+        VideoSubscriptionBrowser(
+          kind: .series, library: library, service: fixture.service, refresh: { refreshed += 1 },
+          manage: { _ in Issue.record("Expected a new work") }, lookup: lookup)
       }, width: 360)
     defer { screen.close() }
+    try await screen.wait("search by series or actor") { screen.fields.count == 2 }
+    let selector = try #require(screen.controls(NSSegmentedControl.self).first)
+    selector.selectedSegment = 1
+    let action = try #require(selector.action)
+    try #require(selector.sendAction(action, to: selector.target))
     try await screen.wait("open name input") { screen.fields.count == 1 }
     let count = screen.rows
     try screen.fill(" 陈川 ")
@@ -159,13 +166,14 @@ private func personSnapshot(privateEnabled: Bool = false) throws -> Subscription
       let data = try #require(bitmap.representation(using: .png, properties: [:]))
       try data.write(to: URL(fileURLWithPath: dest))
     }
-    try screen.press(row: 2)
+    try screen.press(row: 1, fromStart: 82, fromBottom: 54)
     try await screen.wait("subscribe to new works") { refreshed == 2 }
     #expect(fixture.operations == ["search", "works", "follow"])
     #expect(fixture.calls.last?["ref"] as? String == "tmdb:9")
     #expect(fixture.calls.last?["role"] as? String == "actor")
-    try screen.press(row: 0, fromStart: 50)
+    lookup.back()
     try await screen.wait("return without repeating a search") { screen.fields.count == 1 }
+    #expect(screen.fields.first?.stringValue == " 陈川 ")
     #expect(fixture.calls.count == 4)
   }
 
@@ -176,7 +184,7 @@ private func personSnapshot(privateEnabled: Bool = false) throws -> Subscription
     let service = fixture.service
     for kind in [SubscriptionKind.movie, .series, .avCode] {
       let screen = SubscriptionWindow(
-        List {
+        NavigationStack {
           VideoSubscriptionBrowser(
             kind: kind, library: library, service: service, refresh: {}, manage: { _ in })
         }, width: 320)
@@ -200,15 +208,19 @@ private func personSnapshot(privateEnabled: Bool = false) throws -> Subscription
       #expect(fixture.calls.last?["kind"] as? String == kind.rawValue)
       #expect(fixture.calls.last?["role"] as? String == role.rawValue)
     }
+    let extra = PersonRule(
+      key: "e", kind: "movie", role: "actor", ref: "tmdb:5", name: "许川",
+      enabled: true, checkedAt: 0, added: 1, error: "")
     let rules = SubscriptionWindow(
       List {
-        PersonRuleList(rules: snapshot.visiblePeople, service: service, refresh: {})
+        PersonRuleList(rules: snapshot.visiblePeople + [extra], service: service, refresh: {})
       }, width: 320)
     defer { rules.close() }
-    try await rules.wait("person rules") { rules.rows == 1 }
-    let disclosure = try #require(rules.controls(NSButton.self).first)
-    try rules.press(disclosure)
-    try await rules.wait("rule management") { rules.rows == 4 }
+    try await rules.wait("first three people") { rules.rows == 5 }
+    try rules.press(row: 4, fromStart: 50)
+    try await rules.wait("all people") { rules.rows == 6 }
+    try rules.press(row: 5, fromStart: 40)
+    try await rules.wait("collapse list") { rules.rows == 5 }
     #expect(fixture.operations == ["search", "search", "search"])
   }
 #endif
