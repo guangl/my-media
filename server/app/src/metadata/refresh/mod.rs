@@ -26,6 +26,7 @@ use translation::{complete, translate};
 
 mod collection;
 mod mapping;
+mod movie;
 mod policy;
 mod thumbnail;
 mod translation;
@@ -521,7 +522,11 @@ pub async fn worker(database: Arc<Database>, shutdown: watch::Receiver<()>) {
 mod tests;
 
 fn preparation_key(lib: &str, lang: &str, provider: &str, id: &str) -> String {
-    format!("work:{lib}:{lang}:{provider}:{id}")
+    let namespace = match provider {
+        "wikidata" | "tmdb" => "work-linked-v1",
+        _ => "work",
+    };
+    format!("{namespace}:{lib}:{lang}:{provider}:{id}")
 }
 async fn prepared(lib: &str, lang: &str, provider: &str, id: &str) -> Option<Value> {
     let raw = cache::read(&preparation_key(lib, lang, provider, id), 2 * 1024 * 1024).await?;
@@ -529,7 +534,13 @@ async fn prepared(lib: &str, lang: &str, provider: &str, id: &str) -> Option<Val
     fields.is_object().then_some(fields)
 }
 pub(crate) async fn prepare(pool: &db::Db, w: &Work, translate: bool) -> Option<Value> {
-    let key = preparation_key(&w.library, &w.language, &w.provider, &w.id);
+    // TMDB film and TV identifiers occupy different namespaces. A fixed source
+    // must never read a candidate prepared under an automatic library policy.
+    let provider = match (w.kind.as_str(), w.automatic) {
+        ("movie", false) | ("series", _) => format!("{}:{}", w.kind, w.provider),
+        _ => w.provider.clone(),
+    };
+    let key = preparation_key(&w.library, &w.language, &provider, &w.id);
     let localized = format!("localized:{key}");
     if let Some(bytes) = cache::read(&localized, 2 * 1024 * 1024).await
         && let Ok(data) = serde_json::from_slice(&bytes)
@@ -537,7 +548,7 @@ pub(crate) async fn prepare(pool: &db::Db, w: &Work, translate: bool) -> Option<
         return Some(data);
     }
     let claim = format!("pre-{}", Utc::now().timestamp_micros());
-    let data = if let Some(data) = prepared(&w.library, &w.language, &w.provider, &w.id).await {
+    let data = if let Some(data) = prepared(&w.library, &w.language, &provider, &w.id).await {
         data
     } else {
         let mut data = if w.kind == "av" {
@@ -564,6 +575,18 @@ pub(crate) async fn prepare(pool: &db::Db, w: &Work, translate: bool) -> Option<
         if string(&data["title"]).is_empty() && string(&data["original"]).is_empty() {
             return None;
         }
+        if w.kind == "movie" && w.automatic {
+            movie::enrich(
+                pool,
+                &w.library,
+                &w.language,
+                &w.provider,
+                &w.id,
+                &mut data,
+                false,
+            )
+            .await;
+        }
         if let Some(url) = data["poster"].as_str()
             && reqwest::Url::parse(url).is_ok_and(|u| {
                 u.scheme() == "https"
@@ -578,19 +601,33 @@ pub(crate) async fn prepare(pool: &db::Db, w: &Work, translate: bool) -> Option<
             && let Some(bytes) = super::source::cover_bytes(url).await
             && let Some(poster) = poster::import_cover(bytes, &claim).await
         {
+            if w.kind == "movie"
+                && let Some(name) = url.strip_prefix("https://image.tmdb.org/t/p/original/")
+                && crate::providers::valid_artwork("w342", name)
+            {
+                data["_preview"] = json!(format!("https://image.tmdb.org/t/p/w342/{name}"));
+            }
             data["poster"] = json!(poster);
         }
-        cache::store(&key, &serde_json::to_vec(&data).ok()?)
-            .await
-            .ok()?;
+        // A temporary provider or artwork failure must not freeze a partial
+        // search result in either 24-hour candidate cache.
+        if w.kind == "movie"
+            && w.automatic
+            && (movie::missing(&data) || !poster::is_poster(&string(&data["poster"])))
+        {
+            return Some(if translate {
+                translation::localize(w, data).await
+            } else {
+                data
+            });
+        }
+        let _ = cache::store(&key, &serde_json::to_vec(&data).ok()?).await;
         data
     };
     if !translate {
         return Some(data);
     }
     let translated = translation::localize(w, data).await;
-    cache::store(&localized, &serde_json::to_vec(&translated).ok()?)
-        .await
-        .ok()?;
+    let _ = cache::store(&localized, &serde_json::to_vec(&translated).ok()?).await;
     Some(translated)
 }

@@ -116,6 +116,11 @@ pub(super) fn merge(old: &mut Value, new: &Value, locks: &[String], force: bool,
         if force
             || official
             || (*key == "summary" && new["_summarySource"].is_object())
+            || (*key == "summary"
+                && old["_automatic"] == true
+                && old["wikidata"].is_string()
+                && old["wikidata"] == new["wikidata"]
+                && new["_briefSource"] == previous)
             || (*key == "still"
                 && crate::poster::is_poster(&previous)
                 && v.starts_with("https://image.tmdb.org/"))

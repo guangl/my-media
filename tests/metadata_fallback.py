@@ -17,6 +17,7 @@ from harness import server, url, wait_for, wait_for_idle_library
 
 MOVIES = {
     "Shore",
+    "Moon",
     "Fog",
     "Old",
     "Twin",
@@ -32,7 +33,7 @@ MOVIES = {
     "Locked",
     "Selected",
 }
-WIKI = {"Shore": ["Q11"], "Fog": ["Q12", "Q13"], "Old": ["Q14"], "Retrying": []}
+WIKI = {"Moon": ["Q15"], "Shore": ["Q11"], "Fog": ["Q12", "Q13"], "Old": ["Q14"], "Retrying": []}
 
 
 def entity(qid):
@@ -41,7 +42,7 @@ def entity(qid):
 
     title = next(title for title, ids in WIKI.items() if qid in ids)
     year = "2011" if qid == "Q14" else "2010"
-    return {
+    result = {
         "id": qid,
         "labels": {"en": {"value": title}, "zh-hant": {"value": "海岸線"}},
         "descriptions": {"zh-hant": {"value": "沿著海岸線啟程。"}},
@@ -50,6 +51,11 @@ def entity(qid):
             "P577": claim({"time": f"+{year}-01-01T00:00:00Z", "precision": 11}),
         },
     }
+    if qid == "Q15":
+        result["claims"]["P4947"] = claim("37")
+        result["labels"]["zh-hant"]["value"] = "月亮"
+        result["descriptions"]["zh-hant"]["value"] = "2010年動畫電影"
+    return result
 
 
 class Provider(BaseHTTPRequestHandler):
@@ -63,6 +69,8 @@ class Provider(BaseHTTPRequestHandler):
             title = query["query"][0]
             self.server.calls.append(("search", title))
             assert query["language"] == ["zh-TW"] and query["year"] == ["2010"]
+            if title == "Moon":
+                return self.reply({"results": []})
             if title == "Rebound" and not self.server.recovered.is_set():
                 return self.reply({"success": False, "status_code": 7, "results": []})
             hits = {"Twin": [20, 21], "Travel": [30], "Wrong": [31], "Rebound": [32], "Mismatch": [35]}
@@ -86,6 +94,12 @@ class Provider(BaseHTTPRequestHandler):
             assert query["language"] == ["zh-TW"]
             expanded = "append_to_response" in query
             self.server.calls.append(("expanded" if expanded else "basic", key))
+            if key == 37:
+                return self.reply({
+                    "id": key, "title": "月亮", "original_title": "Moon",
+                    "overview": "少女踏上了穿越星空尋找月亮的旅程。",
+                    "release_date": "2010-01-01", "external_ids": {"wikidata_id": "Q15"},
+                })
             if expanded and key not in (32, 34, 35):
                 return self.send_error(502)
             return self.reply(
@@ -96,6 +110,8 @@ class Provider(BaseHTTPRequestHandler):
                     "release_date": "2010-01-01",
                 }
             )
+        if req.path == "/wikidata/wiki/Special:EntityData/Q15.json":
+            return self.reply({"entities": {"Q15": entity("Q15")}})
         if req.path == "/wikidata/w/api.php":
             if query["action"] == ["query"]:
                 title = query["srsearch"][0].split('"')[1]
@@ -111,6 +127,8 @@ class Provider(BaseHTTPRequestHandler):
 
     def do_POST(self):
         data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        if self.path == "/api/discover":
+            return self.reply([{"kind": "movie", "ref": "wikidata:Q15", "title": "Moon", "year": 2010}])
         if self.path == "/api/state":
             assert self.headers["Authorization"] == "Bearer subscription-fixture"
             return self.reply({"kinds": ["movie"], "shows": [], "jobs": []})
@@ -190,6 +208,8 @@ def exercise(db, api, folder, fixture):
     )
     db.execute("UPDATE mymedia.work_limit SET slots=2 WHERE kind='metadata'")
     rows = completed(db)
+    assert rows["Moon"][:2] == ("wikidata", "Q15"), rows["Moon"]
+    assert rows["Moon"][2]["summary"] == "少女踏上了穿越星空尋找月亮的旅程。", rows["Moon"]
     assert rows["Shore"][:2] == ("wikidata", "Q11")
     assert rows["Shore"][2]["title"] == "海岸線"
     assert rows["Shore"][2]["summary"] == "沿著海岸線啟程。"
@@ -207,7 +227,7 @@ def exercise(db, api, folder, fixture):
     assert rows["Twin"][3:] == (0, "未找到唯一匹配")
     assert sorted(arg for kind, arg in fixture.calls if kind == "wiki") == sorted(WIKI)
     assert sorted(arg for kind, arg in fixture.calls if kind == "basic") == [30, 31, 33]
-    for title in MOVIES - {"Shore", "Travel", "Picked", "Twin"}:
+    for title in MOVIES - {"Moon", "Shore", "Travel", "Picked", "Twin"}:
         assert not rows[title][1] and rows[title][3] == 1 and "稍后重试" in rows[title][4], rows[title]
     assert not db.execute("""
         SELECT FROM mymedia.metadata_response WHERE payload::jsonb @> '{"id":99}'
@@ -228,6 +248,23 @@ def exercise(db, api, folder, fixture):
     # Subscription details must use the same public lookup path without
     # publishing the preview or disclosing its library root.
     (folder / ".media-subscriptions-root").touch()
+
+    def subscription(action, payload):
+        request = Request(
+            api.base + "/api/subscriptions/" + action,
+            json.dumps(payload).encode(),
+            {"Content-Type": "application/json"},
+        )
+        with urlopen(request, timeout=10) as response:
+            return json.load(response)
+
+    [result] = subscription("discover", {"kind": "movie", "q": "Moon"})
+    assert result["ref"] == "wikidata:Q15"
+    details = subscription("details", {"kind": "movie", "ref": result["ref"]})
+    assert result["details"] == details
+    assert details["summary"] == rows["Moon"][2]["summary"]
+    assert not any(key.startswith("_") for key in details)
+
     request = Request(
         api.base + "/api/subscriptions/details",
         json.dumps({"kind": "movie", "ref": "tmdb:36"}).encode(),

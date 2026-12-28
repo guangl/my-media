@@ -161,6 +161,19 @@ async fn relay(
         .as_object_mut()
         .and_then(|map| map.remove("_deliveries"));
     let mut changed = scrub(&mut body) || deliveries.is_some();
+    if status.is_success()
+        && action == "discover"
+        && payload["kind"] == "movie"
+        && prefetch::enabled()
+        && let Some(pool) = database.configured()
+    {
+        let _ = tokio::time::timeout(
+            Duration::from_secs(10),
+            subscriptions::prepare::discover(pool, &mut body),
+        )
+        .await;
+        changed = true;
+    }
     if action == "state"
         && let Some(jobs) = body.get_mut("jobs").and_then(Value::as_object_mut)
     {

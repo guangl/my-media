@@ -6,6 +6,7 @@ pub(crate) mod cache;
 #[derive(Clone)]
 pub(crate) struct Work {
     pub(crate) kind: String,
+    pub(crate) automatic: bool,
     pub(crate) provider: String,
     pub(crate) id: String,
     pub(crate) season: u64,

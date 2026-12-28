@@ -111,6 +111,13 @@ pub(super) async fn best(job: &Job, mut local: String, mut covers: Vec<String>) 
         covers.push(current.to_owned());
     }
     let mut tried = Vec::new();
+    for path in covers.iter().filter(|s| poster::is_poster(s)) {
+        let size = poster::cover_width(path).await;
+        if size > width {
+            width = size;
+            local = path.clone();
+        }
+    }
     for url in covers.iter().filter_map(|s| original_url(s)) {
         if tried.contains(&url) {
             continue;

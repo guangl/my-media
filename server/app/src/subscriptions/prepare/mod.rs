@@ -9,6 +9,7 @@ use crate::{
 };
 use diesel::sql_query;
 use diesel_async::RunQueryDsl;
+use futures_util::{StreamExt, stream};
 use reqwest::{Client, redirect::Policy};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -89,6 +90,7 @@ fn work(show: &Value, libs: &[Library]) -> Option<Work> {
     }
     Some(Work {
         kind: kind.into(),
+        automatic: lib.provider == "auto",
         provider: provider.into(),
         id,
         season,
@@ -144,6 +146,59 @@ fn view(fields: &Value) -> Value {
         result["poster"] = fields["poster"].clone();
     }
     result
+}
+
+// Bound interactive discovery independently of the background scheduler.
+// Return the original list in its original order even if a provider stalls.
+pub(crate) async fn discover(pool: &Db, body: &mut Value) {
+    let Some(rows) = body.as_array_mut().filter(|r| !r.is_empty()) else {
+        return;
+    };
+    let Some(state) = snapshot(true).await else {
+        return;
+    };
+    if state["preview"] == true
+        || !state["kinds"]
+            .as_array()
+            .is_some_and(|k| k.iter().any(|v| v == "movie"))
+    {
+        return;
+    }
+    let libs = libraries(pool).await;
+    let candidates: Vec<_> = rows
+        .iter()
+        .enumerate()
+        .filter(|(_, row)| row["kind"] == "movie")
+        .filter_map(|(i, row)| Some((i, work(row, &libs)?)))
+        .take(8)
+        .collect();
+    let mut results = stream::iter(candidates)
+        .map(|(index, w)| async move {
+            let _permit = INTERACTIVE.acquire().await.ok()?;
+            let fields = metadata::prepare(pool, &w, false).await?;
+            Some((index, fields))
+        })
+        .buffer_unordered(2);
+    while let Some(result) = results.next().await {
+        if let Some((i, fields)) = result {
+            apply_details(&mut rows[i], &fields);
+        }
+    }
+}
+
+fn apply_details(row: &mut Value, fields: &Value) {
+    if let Some(year) = row["year"].as_u64().filter(|n| *n > 0)
+        && let Some(date) = fields["date"].as_str().and_then(|v| v.get(..4))
+        && date != year.to_string()
+    {
+        return;
+    }
+    let details = view(fields);
+    if let Some(poster) = details["poster"].as_str() {
+        // Older Apple clients understand TMDB thumbnails but not server paths.
+        row["image"] = json!(fields["_preview"].as_str().unwrap_or(poster));
+    }
+    row["details"] = details;
 }
 
 pub(crate) async fn details(pool: &Db, show: &Value) -> Option<Value> {

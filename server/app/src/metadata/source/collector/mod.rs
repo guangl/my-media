@@ -8,6 +8,7 @@ use connectrpc::ConnectError;
 use serde_json::{Value, json};
 use std::collections::HashSet;
 use std::time::Duration;
+use unicode_normalization::UnicodeNormalization;
 
 pub(super) fn usable(title: &str) -> bool {
     let compact: String = title.chars().filter(|c| !c.is_whitespace()).collect();
@@ -139,8 +140,12 @@ fn verified(fields: &Value, ep: &Value, season: u32) -> bool {
             .any(|key| string(&ep[key]) == title)
 }
 
-pub(super) fn normalized_title(title: &str) -> String {
+pub(in crate::metadata) fn normalized_title(title: &str) -> String {
+    // The scanner already uses NFKC for filenames. Apply the same transform to
+    // provider labels while retaining punctuation, numbers and year checks.
     title
+        .nfkc()
+        .collect::<String>()
         .split_whitespace()
         .collect::<Vec<_>>()
         .join(" ")

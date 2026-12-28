@@ -149,10 +149,28 @@ pub(super) async fn collect(
     job: &Job,
     covers: &mut Vec<String>,
 ) -> Result<Option<Collected>> {
-    let mut unresolved = Vec::new();
-    let mut result = collect_native(pool, job, covers, &mut unresolved).await?;
+    let mut result = identify(pool, job, covers).await?;
+    if job.automatic
+        && matches!(job.kind.as_str(), "movie" | "documentary")
+        && job.episode.is_empty()
+        && job.season.is_empty()
+        && let Some((provider, id, fields)) = &mut result
+        && fields["mediaType"] != "tv"
+    {
+        super::movie::enrich(
+            pool,
+            &job.library_id,
+            &job.language,
+            provider,
+            id,
+            fields,
+            job.force_refresh,
+        )
+        .await;
+    }
     if let Some((provider, id, fields)) = &mut result
         && provider == "wikidata"
+        && fields["_linkedPlot"] != true
         && allow_movie_plot(job, id, fields)
     {
         let mut source = Source::wikipedia(pool);
@@ -176,6 +194,12 @@ pub(super) async fn collect(
     {
         episode_plot(pool, job, id, fields).await;
     }
+    Ok(result)
+}
+
+async fn identify(pool: &db::Db, job: &Job, covers: &mut Vec<String>) -> Result<Option<Collected>> {
+    let mut unresolved = Vec::new();
+    let result = collect_native(pool, job, covers, &mut unresolved).await?;
     if result.is_some()
         || unresolved.is_empty()
         || !job.external_id.is_empty()
@@ -266,7 +290,15 @@ async fn collect_native<'a>(
     {
         return collect_one(pool, job, provider, id, &job.series, &mut Vec::new()).await;
     }
-    if !job.automatic {
+    // An established Wikidata film uses its verified links, never a second
+    // fuzzy title search that could add artwork from a different film.
+    if !job.automatic
+        || (job.provider == "wikidata"
+            && !job.external_id.is_empty()
+            && matches!(job.kind.as_str(), "movie" | "documentary")
+            && job.season.is_empty()
+            && job.episode.is_empty())
+    {
         let mut hits = Vec::new();
         let result = collect_one(
             pool,
@@ -492,6 +524,15 @@ async fn collect_one(
             localized = Some(work);
             id
         }
+        Ok(None)
+            if provider == "tmdb"
+                && existing.is_empty()
+                && hits.is_empty()
+                && title == job.series
+                && allow_wikidata_movie(job) =>
+        {
+            return wikidata_movie(pool, job).await;
+        }
         Ok(None) => return Ok(None),
         Err(error) => {
             // Never change a selected identity, reinterpret an ambiguous answer
@@ -510,6 +551,7 @@ async fn collect_one(
         }
     };
     let cached = if job.automatic
+        && !job.force_refresh
         && job.episode.is_empty()
         && job.locked.is_empty()
         && job.kind == "movie"

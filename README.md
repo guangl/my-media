@@ -127,7 +127,7 @@ Rust 服务从 [main.rs](server/app/src/main.rs) 启动。每个业务模块以�
 | HTTP 路由、RPC 和共享状态 | [http](server/app/src/http)、[rpc](server/app/src/rpc)、[system](server/app/src/system) |
 | 建库、路径校验、定时扫描 | [library](server/app/src/library)、[schedule](server/app/src/schedule) |
 | 扫描与入库 | [扫描规则](server/app/src/scanner/rules.rs)、[文件迁移与缺失核对](server/app/src/scanner/reconciliation.rs)、[目录查询](server/app/src/catalog/query.rs)、[批量修改](server/app/src/catalog/edit.rs)、[片段编辑](server/app/src/segments/edit.rs) |
-| 元数据刷新 | [调度与保存](server/app/src/metadata/refresh/mod.rs)、[选择来源](server/app/src/metadata/refresh/collection.rs)、[详情映射](server/app/src/metadata/source/detail.rs)、[合并与刷新周期](server/app/src/metadata/refresh/policy.rs)、[补全与翻译](server/app/src/metadata/refresh/translation.rs)、[私有影片](server/app/src/metadata/harvest/private.rs) |
+| 元数据刷新 | [调度与保存](server/app/src/metadata/refresh/mod.rs)、[选择来源](server/app/src/metadata/refresh/collection.rs)、[订阅搜索、详情与入库共用的电影跨源补全](server/app/src/metadata/refresh/movie.rs)、[详情映射](server/app/src/metadata/source/detail.rs)、[合并与刷新周期](server/app/src/metadata/refresh/policy.rs)、[补全与翻译](server/app/src/metadata/refresh/translation.rs)、[私有影片](server/app/src/metadata/harvest/private.rs) |
 | 服务配置 | [托管配置](server/app/src/services/managed.rs)、[Redis](server/app/src/services/redis_store.rs)、[下载任务](server/app/src/services/torrents.rs)、[管理接口分组](server/app/src/http/manage) |
 | 任务管理、订阅、领取与重试 | [jobs](server/app/src/jobs)、[jobs/worker](server/app/src/jobs/worker) |
 | 文件遍历、命名识别、探测和监听 | [文件遍历](server/app/src/media/files.rs)、[探测](server/app/src/media/probe.rs)、[识别](server/app/src/scanner/identify)、[监听](server/app/src/scanner/monitor.rs)、[挂载保护测试](server/app/src/scanner/tests.rs)和[扫描、任务恢复与慢订阅验收](tests/scan_load.py) |

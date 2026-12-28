@@ -309,3 +309,22 @@ async fn movie_search_rejects_ambiguous_or_incomplete_batches() {
     }
     server.abort();
 }
+
+#[test]
+fn movie_links_require_one_valid_active_id_per_service() {
+    let mut item = film("Q925587");
+    let claim = |id: &str| json!({"mainsnak":{"datavalue":{"value":id}}});
+    item["claims"]["P4947"] = json!([claim("12"), claim("13")]);
+    item["claims"]["P5732"] = json!([claim("42"), claim("42")]);
+    let data = fields(&item, "Q925587", "en").unwrap();
+    assert_eq!(data["_brief"], true);
+    assert!(data["_movieLinks"]["tmdb"].is_null());
+    assert_eq!(data["_movieLinks"]["bangumi"], "42");
+    item["claims"]["P4947"][1]["rank"] = json!("deprecated");
+    item["claims"]["P5732"] = json!([claim("../42")]);
+    let data = fields(&item, "Q925587", "en").unwrap();
+    assert_eq!(data["_movieLinks"]["tmdb"], "12");
+    assert!(data["_movieLinks"]["bangumi"].is_null());
+    item["claims"]["P31"][0]["rank"] = json!("deprecated");
+    assert!(fields(&item, "Q925587", "en").unwrap()["_movieLinks"].is_null());
+}

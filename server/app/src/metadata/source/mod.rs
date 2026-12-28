@@ -21,7 +21,7 @@ use std::time::{Duration, Instant};
 
 mod characters;
 mod collection;
-mod collector;
+pub(super) mod collector;
 mod detail;
 mod guide;
 mod people;

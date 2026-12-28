@@ -1,4 +1,5 @@
 use super::mapping::{clear_previous_episode, enrich, lookup, parse, sidecar};
+use super::movie::{merge_link, missing};
 use super::{
     Job, bangumi_hint,
     collection::{
@@ -791,4 +792,51 @@ fn subscription_id_is_unambiguous_and_library_relative() {
         bangumi_hint("/tv/[bangumiid=1]/A", "/tv/[bangumiid=1]"),
         None
     );
+}
+
+#[test]
+fn linked_plot_replaces_only_the_original_film_label() {
+    let label = json!({"title":"超辉夜姬！","original":"超かぐや姫!","date":"2026-01-22",
+        "summary":"2026年日本动画电影","_brief":true,"wikidata":"Q136708889","_automatic":true});
+    let tmdb = json!({"_movieId":"1575337","original":"超かぐや姫！","date":"2026-01-01",
+        "summary":"少女在月光下遇见了来自另一世界的朋友。","poster":"cover","directors":"导演"});
+    let mut fields = label.clone();
+    assert!(missing(&fields));
+    assert!(merge_link(&mut fields, &tmdb, "tmdb", "1575337", "zh-CN"));
+    assert!(!missing(&fields));
+    assert_eq!(fields["summary"], tmdb["summary"]);
+    assert_eq!(fields["date"], label["date"]);
+    assert_eq!(fields["directors"], tmdb["directors"]);
+    let mut old = label.clone();
+    merge(&mut old, &fields, &["summary".into()], true, "zh-CN");
+    assert_eq!(old["summary"], label["summary"]);
+    merge(&mut old, &fields, &[], false, "zh-CN");
+    assert_eq!(old["summary"], tmdb["summary"]);
+    old["summary"] = json!("用户撰写的简介");
+    merge(&mut old, &fields, &[], false, "zh-CN");
+    assert_eq!(old["summary"], "用户撰写的简介");
+}
+
+#[test]
+fn linked_movie_rejects_conflicts_before_merging_any_fields() {
+    let base = json!({"title":"Film","date":"2026","imdb":"tt1234567","wikidata":"Q1"});
+    let candidate = json!({"title":"Film","_movieId":"42","date":"2026","poster":"cover"});
+    for (key, value) in [
+        ("_movieId", "41"),
+        ("date", "2013"),
+        ("wikidata", "Q2"),
+        ("imdb", "tt2222222"),
+        ("title", "Another"),
+    ] {
+        let mut fields = base.clone();
+        let mut other = candidate.clone();
+        other[key] = json!(value);
+        assert!(!merge_link(&mut fields, &other, "tmdb", "42", "en"));
+        assert_eq!(fields, base);
+    }
+    let mut fields = base;
+    fields["summary"] = json!("A complete synopsis.");
+    assert!(merge_link(&mut fields, &candidate, "bangumi", "42", "en"));
+    assert_eq!(fields["bangumiId"], "42");
+    assert_eq!(fields["summary"], "A complete synopsis.");
 }

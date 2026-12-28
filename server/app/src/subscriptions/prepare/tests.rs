@@ -1,4 +1,4 @@
-use super::{Library, next_episode, view, work};
+use super::{Library, apply_details, next_episode, view, work};
 use serde_json::json;
 
 #[test]
@@ -46,4 +46,21 @@ fn subtitles_follow_active_transfer_then_gaps_then_next_episode() {
     assert_eq!(next_episode(&state, "work"), 2);
     state["status"]["work"]["gaps"] = json!([]);
     assert_eq!(next_episode(&state, "work"), 4);
+}
+
+#[test]
+fn search_retains_identity_and_only_adds_compatible_public_details() {
+    let fields = json!({"date":"2026-01-22","summary":"剧情","_credits":[1],"_movieLinks":{"tmdb":"123"},
+        "poster":format!("/images/posters/{}-1440-q90-v1.webp","a".repeat(64)),
+        "_preview":"https://image.tmdb.org/t/p/w342/test.jpg"});
+    let mut row = json!({"year":2013,"ref":"wikidata:Q1","image":""});
+    apply_details(&mut row, &fields);
+    assert!(row.get("details").is_none());
+    row["year"] = json!(2026);
+    apply_details(&mut row, &fields);
+    assert_eq!(row["ref"], "wikidata:Q1");
+    assert_eq!(row["image"], fields["_preview"]);
+    assert_eq!(row["details"], view(&fields));
+    assert!(row["details"].get("_credits").is_none());
+    assert!(row["details"].get("_movieLinks").is_none());
 }

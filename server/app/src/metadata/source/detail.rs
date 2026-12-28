@@ -92,6 +92,12 @@ impl Source {
             _ => c.poster,
         };
         let mut fields = json!({"title":c.title,"original":c.original,"date":first(&v,&["release_date","first_air_date","date","premiered"]),"summary":c.summary,"poster":poster,"genres":names(&v["genres"]),"status":v["status"],"ended":first(&v,&["last_air_date","ended"]),"mediaType":self.kind});
+        if self.kind == "movie"
+            && string(&v["id"]) == id
+            && (self.name != "bangumi" || v["type"] == 2)
+        {
+            fields["_movieId"] = json!(id);
+        }
         match self.name.as_str() {
             "tmdb" => {
                 collector::tmdb_work(&v, &mut fields, &self.lang, self.kind == "movie");

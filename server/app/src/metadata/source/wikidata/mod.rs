@@ -69,6 +69,13 @@ fn needs_plot(description: Option<&str>, year: &str) -> bool {
             .any(|k| text.contains(k))
 }
 
+// Multiple active identifiers for one provider are ambiguous. Never pick by order.
+fn linked_id<'a>(entity: &'a Value, property: &str, provider: &str) -> Option<&'a str> {
+    let mut values = claim_values(entity, property);
+    let id = values.next()?.as_str()?;
+    (valid_id(provider, id) && !id.starts_with('0') && values.all(|v| v == id)).then_some(id)
+}
+
 pub(super) fn fields(item: &Value, id: &str, locale: &str) -> Result<Value> {
     if !item.is_object() || item.get("missing").is_some() || item.get("id").is_some_and(|v| v != id)
     {
@@ -100,6 +107,16 @@ pub(super) fn fields(item: &Value, id: &str, locale: &str) -> Result<Value> {
     // A converted generic label is not an official regional translation.
     if language::traditional(locale) && title.0.starts_with("zh-") {
         fields["_titleLocale"] = json!(locale);
+    }
+    if item["id"] == id && matches_kind(item, MediaKind::Movie) {
+        fields["_movieLinks"] = json!({
+            "tmdb": linked_id(item, "P4947", "tmdb"),
+            "bangumi": linked_id(item, "P5732", "bangumi")
+        });
+        fields["_brief"] = json!(
+            date.and_then(|d| d.get(..4))
+                .is_some_and(|year| needs_plot(description.map(|(_, text)| text), year))
+        );
     }
     let article = &item["sitelinks"]["enwiki"];
     if item["id"] == id

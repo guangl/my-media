@@ -119,6 +119,28 @@ fn conflicting_dates_veto_even_equal_titles_and_later_seasons_require_dates() {
 }
 
 #[test]
+fn matches_scanner_width_without_discarding_significant_punctuation() {
+    let mut hits = vec![Candidate {
+        title: "超辉夜姬！".into(),
+        year: "2026".into(),
+        external_id: "1575337".into(),
+        ..Default::default()
+    }];
+    assert_eq!(
+        unique_match(&hits, "超辉夜姬!", "2026").as_deref(),
+        Some("1575337")
+    );
+    assert_eq!(unique_match(&hits, "超辉夜姬!", "2013"), None);
+    assert_eq!(unique_match(&hits, "超辉夜姬", "2026"), None);
+    hits.push(Candidate {
+        title: "超辉夜姬!".into(),
+        external_id: "2".into(),
+        ..hits[0].clone()
+    });
+    assert_eq!(unique_match(&hits, "超辉夜姬!", "2026"), None);
+}
+
+#[test]
 fn requires_one_distinct_identity_and_preserves_year_constraints() {
     let candidate = |id: &str, year: &str| Candidate {
         original: "The  Show".into(),
