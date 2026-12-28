@@ -37,7 +37,11 @@ enum CaptionAppearance {
     return max(0, min(needed, height / 2 - 96))
   }
 
-  static let size = 24.0
+  #if os(macOS)
+    static let size = 32.0
+  #else
+    static let size = 24.0
+  #endif
   static let sizeRange = 12...60
   static let shadow = false
   static let backgroundOpacity = 0.0

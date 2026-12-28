@@ -209,6 +209,11 @@ import Testing
 }
 
 @Test func defaultCaptionsHaveClearBackgroundAndScaleTheirOutline() {
+  #if os(macOS)
+    #expect(CaptionAppearance.size == 32)
+  #else
+    #expect(CaptionAppearance.size == 24)
+  #endif
   #expect(CaptionAppearance.backgroundOpacity == 0)
   #expect(!CaptionAppearance.shadow)
   #expect(CaptionAppearance.outlineWidth(for: 12) == 1)

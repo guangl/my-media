@@ -23,7 +23,6 @@ import Testing
 
   @Test func phoneCaptionsClearHomeIndicatorAndVisibleFooter() {
     #expect(CaptionAppearance.phoneClearance(footer: 0) == 12)
-    #expect(CaptionAppearance.size == 24)
     #expect(CaptionAppearance.phoneClearance(footer: 44) == 56)
     #expect(CaptionAppearance.phoneClearance(footer: 120) == 132)
   }
