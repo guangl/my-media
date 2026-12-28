@@ -66,11 +66,15 @@ struct DetailHero<Controls: View>: View {
       }.accessibilityHidden(true).allowsHitTesting(false)
     }
 
+    private var showsPoster: Bool {
+      item.hasPoster && (backdrop == nil || item.usesJacket)
+    }
+
     private var identity: some View {
       let title = item.series.isEmpty ? item.title : item.series
       let fallback = DetailTitle(title: title)
       return VStack(spacing: 16) {
-        if item.hasPoster && (backdrop == nil || item.usesJacket) {
+        if showsPoster {
           PosterCover(client: client, clip: item).frame(width: 210)
         }
         if let url = item.detailImage(item.detail("logo"), client: client) {
@@ -141,20 +145,17 @@ struct DetailHero<Controls: View>: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 12) {
       #if os(macOS)
+        let contentTop = backdrop == nil ? 24 : stacked ? 188 : artworkHeight - 182
         let layout =
           stacked
           ? AnyLayout(VStackLayout(spacing: 28))
           : AnyLayout(HStackLayout(alignment: .top, spacing: 36))
         layout {
-          identity
-          descriptionBlock
+          identity.padding(.top, showsPoster ? 24 : contentTop)
+          descriptionBlock.padding(.top, stacked ? 0 : contentTop)
         }
         .frame(maxWidth: .infinity)
         .padding(.horizontal, Cinema.inset)
-        .padding(
-          .top,
-          backdrop == nil || item.usesJacket ? 24 : stacked ? 188 : artworkHeight - 182
-        )
         .background(alignment: .top) {
           if backdrop == nil {
             LinearGradient(

@@ -160,6 +160,37 @@ private func episodeRows(count: Int = 5, season: String = "1") -> [Clip] {
 }
 
 #if os(macOS)
+  @Test @MainActor func desktopBackdropKeepsDetailsAlignedWithOrWithoutJacket() {
+    let client = PlaybackClient(address: "http://127.0.0.1:1")
+    func height(_ item: Clip) -> CGFloat {
+      let hero = DetailHero(
+        client: client, item: item, episodes: [], position: nil, artworkHeight: 560,
+        play: { _ in }, controls: { EmptyView() })
+      return NSHostingView(rootView: hero.frame(width: 1100)).fittingSize.height
+    }
+    var item = Clip()
+    item.provider = "av"
+    item.title = "TEST-001"
+    item.thumbnail = "/images/posters/sample.webp"
+    let posterHeight = height(item)
+    item.fields.append(
+      .with {
+        $0.key = "backdrop"
+        $0.value = "/images/backdrop.webp"
+      })
+    #expect(height(item) == posterHeight)
+
+    // Make the description taller than the poster so it determines the header height.
+    item.fields.append(
+      .with {
+        $0.key = "title"
+        $0.value = Array(repeating: "作品标题", count: 12).joined(separator: "\n")
+      })
+    let withPoster = height(item)
+    item.thumbnail = ""
+    #expect(withPoster == height(item))
+  }
+
   @Test @MainActor func detailSynopsisPreviewsThreeLinesOnlyWhenNeeded() {
     func height(_ lines: Int) -> CGFloat {
       let text = Array(repeating: "分集简介", count: lines).joined(separator: "\n")
