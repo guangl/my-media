@@ -307,9 +307,14 @@ pub(crate) fn usable_probe(info: &Value) -> bool {
 }
 
 pub(crate) async fn cached_tracks(path: &str, version: &str) -> Option<(Value, Vec<u8>)> {
+    let (info, bytes) = read_tracks(path, version).await?;
+    usable_probe(&info).then_some((info, bytes))
+}
+
+async fn read_tracks(path: &str, version: &str) -> Option<(Value, Vec<u8>)> {
     let bytes = tokio::fs::read(probe_file(path, version)).await.ok()?;
     let info = serde_json::from_slice(&bytes).ok()?;
-    usable_probe(&info).then_some((info, bytes))
+    Some((info, bytes))
 }
 
 // Only the embedded track list is interchangeable between the scan and
@@ -319,7 +324,7 @@ pub(crate) async fn embedded_tracks(path: &str, fingerprint: &str) -> Option<Val
         && !hls::manifest(path)
         && !Container::path(path).elementary()
         && let Some((version, _)) = fingerprint.rsplit_once(':')
-        && let Some((info, _)) = cached_tracks(path, version).await
+        && let Some((info, _)) = read_tracks(path, version).await
         && complete_tracks(&info)
         && super::same(path, fingerprint)
     {
@@ -329,6 +334,8 @@ pub(crate) async fn embedded_tracks(path: &str, fingerprint: &str) -> Option<Val
     serde_json::from_slice(&probe.stdout).ok()
 }
 
+// Subtitle selection needs the stream order and all ranking flags, even on
+// older scans that did not record the container name required by playback.
 pub(super) fn complete_tracks(info: &Value) -> bool {
     info["streams"].as_array().is_some_and(|streams| {
         streams.iter().any(|s| s["codec_type"] == "video")
@@ -337,6 +344,7 @@ pub(super) fn complete_tracks(info: &Value) -> bool {
                     && (s["codec_type"] != "subtitle"
                         || (s["codec_name"].is_string()
                             && s["disposition"]["comment"].is_number()
+                            && s["disposition"]["hearing_impaired"].is_number()
                             && s["disposition"]["forced"].is_number()))
             })
     })

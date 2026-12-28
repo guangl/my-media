@@ -1,6 +1,6 @@
 use super::captions::{chinese, embedded, index, partial};
 use super::files::File;
-use super::probe::{complete_tracks, embedded_tracks, persist_probe, probe_file};
+use super::probe::{cached_tracks, complete_tracks, embedded_tracks, persist_probe, probe_file};
 use super::sidecars::{available, discover};
 use super::{file_version, same};
 use serde_json::json;
@@ -210,11 +210,12 @@ async fn embedded_tracks_reuse_only_the_current_file_and_complete_subtitle_flags
     let version = file_version(&file, &file.metadata().unwrap());
     let path = file.to_str().unwrap();
     let fingerprint = format!("{version}:0");
-    let mut probe = json!({"format":{"format_name":"mov,mp4"},"streams":[
+    let mut probe = json!({"format":{"duration":"2.0"},"streams":[
         {"codec_type":"video","codec_name":"h264"},
-        {"codec_type":"subtitle","codec_name":"mov_text","disposition":{"forced":0,"comment":0}}]});
+        {"codec_type":"subtitle","codec_name":"mov_text","disposition":{"forced":0,"comment":0,"hearing_impaired":1}}]});
     assert!(complete_tracks(&probe));
     persist_probe(path, &version, probe.to_string().as_bytes()).await;
+    assert!(cached_tracks(path, &version).await.is_none());
     assert_eq!(
         embedded_tracks(path, &fingerprint).await,
         Some(probe.clone())
@@ -223,7 +224,12 @@ async fn embedded_tracks_reuse_only_the_current_file_and_complete_subtitle_flags
     assert!(!same(path, &fingerprint));
     assert!(embedded_tracks(path, &fingerprint).await.is_none());
     fs::remove_file(probe_file(path, &version)).unwrap();
-    probe["streams"][1]["disposition"] = json!({"forced":0});
-    assert!(!complete_tracks(&probe));
+    for flag in ["forced", "comment", "hearing_impaired"] {
+        let value = probe["streams"][1]["disposition"][flag].take();
+        assert!(!complete_tracks(&probe));
+        probe["streams"][1]["disposition"][flag] = value;
+    }
+    probe["streams"].as_array_mut().unwrap().pop();
+    assert!(complete_tracks(&probe));
     assert!(!complete_tracks(&json!({"streams":[]})));
 }
