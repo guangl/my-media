@@ -5,7 +5,7 @@ WITH gate AS MATERIALIZED (SELECT mymedia.in_window('subtitle') AND mymedia.work
      AND c.media_info->>'subtitleTarget' IS DISTINCT FROM l.language)) AS restart,
    CASE WHEN j.timing_source IS NOT NULL AND j.language=l.language AND j.version=c.fingerprint
       AND NOT c.removed AND mymedia.subtitle_timing(j.timing_source,j.auto_fill,j.review,
-        l.provider='av' OR c.provider='av' OR c.root LIKE '%/.private-video',c.media_info,l.language)
+        l.provider='av' OR c.provider='av',c.media_info,l.language)
      THEN j.timing_source END AS timing_source
  FROM mymedia.subtitle_job j
  JOIN mymedia.catalog c ON c.id=j.item_id JOIN mymedia.library l ON l.id=c.library_id
@@ -35,7 +35,7 @@ WITH gate AS MATERIALIZED (SELECT mymedia.in_window('subtitle') AND mymedia.work
 SELECT json_build_object('item_id',j.item_id,'review',j.review,'auto_fill',j.auto_fill,'lease',j.lease,'version',j.version,'digest',j.digest,
  'reserved_identity',CASE WHEN j.digest IS NOT NULL THEN j.archive_identity END,
  'language',j.language,'generated',f.media_info->'generatedSubtitle','timing_source',j.timing_source,
- 'private',l.provider='av' OR c.provider='av' OR c.root LIKE '%/.private-video',
+ 'private',l.provider='av' OR c.provider='av',
  'kind',l.kind,
  'covered',NOT c.removed AND c.fingerprint=j.version
            AND coalesce(c.media_info->>'subtitleTarget'=l.language,false),

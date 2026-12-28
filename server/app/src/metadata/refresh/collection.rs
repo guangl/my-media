@@ -13,13 +13,6 @@ use super::{Job, bangumi_hint, mapping, policy::combine, set_batch, translation:
 
 type Collected = (String, String, Value);
 
-fn private_video(job: &Job) -> bool {
-    [&job.root, &job.path].iter().any(|path| {
-        path.split('/')
-            .any(|part| part.eq_ignore_ascii_case(".private-video"))
-    })
-}
-
 fn unbound_public(job: &Job) -> bool {
     // A malformed or conflicting explicit tag must not become a title lookup.
     let path = job
@@ -30,7 +23,6 @@ fn unbound_public(job: &Job) -> bool {
     job.external_id.is_empty()
         && job.locked.is_empty()
         && job.identification.is_none()
-        && !private_video(job)
         && !path.contains("[tmdbid=")
         && !path.contains("[bangumiid=")
         && ["groupId", "bangumiId", "wikidata", "imdb", "_tmdbHint"]
@@ -88,7 +80,6 @@ pub(super) fn allow_movie_plot(job: &Job, id: &str, fields: &Value) -> bool {
         && matches!(job.kind.as_str(), "movie" | "documentary")
         && job.season.is_empty()
         && job.episode.is_empty()
-        && !job.root.ends_with("/.private-video")
         && !job.locked.iter().any(|key| key == "summary")
         && (established || allow_wikidata_movie(job))
         && fields["wikidata"] == id
@@ -112,7 +103,6 @@ pub(super) fn allow_episode_plot(job: &Job, fields: &Value) -> bool {
     job.automatic
         && job.public_translation
         && job.kind == "series"
-        && !private_video(job)
         && fields["_tvmazeEpisode"] == true
         && string(&fields["episodeSummary"]).is_empty()
         && string(&job.fields["groupId"]).is_empty()
@@ -203,7 +193,6 @@ async fn identify(pool: &db::Db, job: &Job, covers: &mut Vec<String>) -> Result<
     if result.is_some()
         || unresolved.is_empty()
         || !job.external_id.is_empty()
-        || job.root.ends_with("/.private-video")
         || job.series.trim().is_empty()
         || job.series.contains(['/', '\\'])
         || job.tmdb_hint().is_some()
@@ -244,10 +233,7 @@ async fn collect_native<'a>(
     covers: &mut Vec<String>,
     unresolved: &mut Vec<(&'a str, Vec<Candidate>)>,
 ) -> Result<Option<Collected>> {
-    if job.kind == "movie"
-        && (job.provider == "av"
-            || (job.provider == "auto" && job.root.ends_with("/.private-video")))
-    {
+    if job.kind == "movie" && job.provider == "av" {
         if job.automatic
             && job.external_id.is_empty()
             && job.locked.is_empty()

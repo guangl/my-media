@@ -9,6 +9,29 @@ use serde_json::json;
 
 const NAME: &str = "R18.dev";
 
+// The DVD endpoint can return a fuzzy hit (e.g. ABC-120 -> abc00012).
+// Never use that hit to redirect the other providers to a different DVD.
+pub(super) fn identifies(code: &Identifier, data: &Value) -> bool {
+    let content = data["content_id"].as_str().unwrap_or_default();
+    if let Some(dvd) = data["dvd_id"].as_str().filter(|s| !s.is_empty()) {
+        return code.matches(dvd) || (!code.formatted.contains('-') && code.matches(content));
+    }
+    if code.matches(content) {
+        return true;
+    }
+    let Some((prefix, digits)) = code.formatted.split_once('-') else {
+        return false;
+    };
+    let normalized = content.to_ascii_uppercase();
+    let body = normalized.trim_start_matches(|c: char| c.is_ascii_digit());
+    !digits.is_empty()
+        && digits.bytes().all(|b| b.is_ascii_digit())
+        && body.strip_prefix(prefix).is_some_and(|suffix| {
+            suffix.len() >= digits.len()
+                && suffix.trim_start_matches('0') == digits.trim_start_matches('0')
+        })
+}
+
 pub(super) async fn lookup(client: &Client, code: &Identifier) -> Source {
     let endpoint = |kind: &str, value: &str| {
         Url::parse(&format!(
@@ -17,7 +40,11 @@ pub(super) async fn lookup(client: &Client, code: &Identifier) -> Source {
         .unwrap()
     };
     let dvd_url = endpoint("dvd_id", &code.formatted);
-    let dvd = fetch_json(client, &dvd_url).await;
+    let dvd = fetch_json(client, &dvd_url).await.and_then(|data| {
+        identifies(code, &data)
+            .then_some(data)
+            .ok_or(Failure::NotFound)
+    });
     let content_id = match &dvd {
         Ok(data) => data["content_id"].as_str().filter(|value| {
             !value.is_empty() && value.bytes().all(|byte| byte.is_ascii_alphanumeric())
@@ -26,11 +53,9 @@ pub(super) async fn lookup(client: &Client, code: &Identifier) -> Source {
     };
     let combined_url = endpoint("combined", content_id.unwrap_or(&code.compact));
     let combined = fetch_json(client, &combined_url).await.and_then(|data| {
-        let matches = ["dvd_id", "content_id"]
-            .into_iter()
-            .any(|key| data[key].as_str().is_some_and(|value| code.matches(value)))
-            || content_id.is_some_and(|id| data["content_id"] == id);
-        matches.then_some(data).ok_or(Failure::NotFound)
+        identifies(code, &data)
+            .then_some(data)
+            .ok_or(Failure::NotFound)
     });
 
     let (details, fallback) = match (&combined, &dvd) {

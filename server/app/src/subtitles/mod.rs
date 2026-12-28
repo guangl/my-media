@@ -173,11 +173,6 @@ impl Task {
 
     fn private_media(&self) -> bool {
         self.private
-            || [&self.path, &self.root].iter().any(|path| {
-                Path::new(path)
-                    .iter()
-                    .any(|part| part.eq_ignore_ascii_case(".private-video"))
-            })
     }
 
     async fn heartbeat(&self, pool: &db::Db) -> Result<Option<bool>> {
@@ -464,7 +459,7 @@ pub(crate) async fn worker(database: Arc<Database>) {
                         LEFT JOIN mymedia.subtitle_job old ON old.item_id=f.id
                         WHERE (old.item_id IS NULL OR (old.review AND old.status IN ('done','failed')
                           AND old.review_version<2 AND old.version=f.fingerprint))
-                          AND f.problem='' AND f.root NOT LIKE '%/.private-video'
+                          AND f.problem=''
                           AND l.provider<>'av' AND c.provider<>'av' AND mymedia.subtitle_chinese(l.language)
                           AND mymedia.subtitle_needed(f.media_info,l.language,false,true)
                         ORDER BY f.id ON CONFLICT(item_id) DO UPDATE SET status='queued',updated=now(),

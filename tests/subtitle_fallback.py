@@ -192,11 +192,11 @@ def exercise(api, db, root, template, inbox, requested, batches, restored):
     assert "翻译" in first["PrivateSpeech"]["detail"]
     assert requested.count("private-primary") == 3
     assert requested.count("public-standby") == 3
-    assert "private-standby" not in requested
+    assert "private-standby" in requested
     archived = path("Translate", "original") / "Translate (2025).ja.srt"
     assert archived.read_bytes() == foreign
     assert batches == [12, 1, 1, 1]
-    assert not any("Private" in request for request in requested)
+    assert any("PrivateSentinel" in request for request in requested)
 
     # Move only the due date, leaving job ownership, attempts and evidence untouched.
     restored.set()
@@ -228,8 +228,8 @@ def exercise(api, db, root, template, inbox, requested, batches, restored):
     assert (path("Delayed", "original") / "Delayed (2025).en.srt").read_bytes() == WRONG_CUT
     assert edited.read_bytes() == ALIGNED
     assert archived.read_bytes() == foreign
-    assert not any("Private" in request for request in requested)
-    assert "private-standby" not in requested
+    assert any("PrivateSentinel" in request for request in requested)
+    assert "private-standby" in requested
     assert (inbox / "Broken.mkv.en.srt").read_bytes() == b"not SRT"
     assert "/Alternate.mkv.zh.srt" in requested
     check_automatic_choice(api, db, second["Alternate"], path("Alternate", "active"))

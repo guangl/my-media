@@ -203,8 +203,6 @@ async fn skips_private_review_and_unsafe_or_incomplete_metadata_before_networkin
     for (key, value) in [
         ("private", json!(true)),
         ("review", json!(true)),
-        ("root", json!("/media/.private-video")),
-        ("path", json!("/media/.PRIVATE-VIDEO/abc.mkv")),
         ("year", json!(0)),
         ("episode", json!(1)),
         ("season", json!(-1)),

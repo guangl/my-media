@@ -57,12 +57,7 @@ fn build_plan(items: Vec<Item>, action: Action, root: usize, intake: bool) -> Re
                 .ok_or_else(changed)?;
             let mut base = if intake && !item.episode.is_empty() {
                 let season = item.season.parse::<u32>().map_err(failed)?;
-                let series = if item.year.is_empty() {
-                    item.title.clone()
-                } else {
-                    format!("{} ({})", item.title, item.year)
-                };
-                let series = component(&series)?;
+                let series = component(&item.title)?;
                 let stem = item
                     .path
                     .file_stem()

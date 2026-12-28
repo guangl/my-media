@@ -280,7 +280,7 @@ async fn isolates_private_and_stale_files_and_cleans_local_ass_on_exit() {
         .unwrap();
         assert!(task.valid());
         let search = Search::new(&task, true).await.unwrap();
-        if directory != "ordinary" {
+        if private {
             assert!(search.is_none());
             continue;
         }

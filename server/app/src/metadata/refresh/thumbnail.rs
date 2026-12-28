@@ -87,7 +87,7 @@ async fn remote(url: &str, claim: &str) -> Option<(usize, String)> {
 }
 
 pub(super) async fn best(job: &Job, mut local: String, mut covers: Vec<String>) -> String {
-    if job.root.ends_with("/.private-video") || job.provider == "av" {
+    if job.provider == "av" {
         return job.fields["poster"]
             .as_str()
             .filter(|s| poster::is_poster(s))
@@ -137,9 +137,7 @@ pub(super) async fn best(job: &Job, mut local: String, mut covers: Vec<String>) 
 }
 
 pub(super) async fn frame(job: &Job) -> String {
-    if !job.root.ends_with("/.private-video")
-        && let Some(url) = crate::poster::import(&job.path, &job.root, &job.claim).await
-    {
+    if let Some(url) = crate::poster::import(&job.path, &job.root, &job.claim).await {
         return url;
     }
     if job.thumbnail.starts_with("/images/catalog/v2-")

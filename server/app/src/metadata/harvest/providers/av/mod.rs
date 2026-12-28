@@ -11,6 +11,8 @@ mod javdatabase;
 mod javdb;
 mod r18;
 pub(in crate::metadata::harvest) mod s1;
+#[cfg(test)]
+mod tests;
 
 pub(crate) async fn collect(client: &Client, code: &Identifier) -> Vec<Source> {
     // Product IDs often need R18's mapping before the other sites can match the DVD ID.

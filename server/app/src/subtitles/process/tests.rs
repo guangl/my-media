@@ -296,10 +296,10 @@ fn public_search_never_opens_for_private_or_review_jobs() {
     assert!(discover::providers(&task, true, true).is_empty());
     task.private = false;
     task.path = "/media/.Private-Video/other.mkv".into();
-    assert!(discover::providers(&task, true, true).is_empty());
+    assert!(!discover::providers(&task, true, true).is_empty());
     task.path = "/media/video.mkv".into();
     task.root = "/media/.private-video".into();
-    assert!(discover::providers(&task, true, true).is_empty());
+    assert!(!discover::providers(&task, true, true).is_empty());
 }
 
 #[test]

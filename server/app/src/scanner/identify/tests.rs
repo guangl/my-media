@@ -4,6 +4,8 @@ use std::path::Path;
 #[test]
 fn parse_names() {
     for (path, t, s, e) in [
+        ("/m/湖！/Season 1/湖! S01E12.mkv", "湖！", "1", "12"),
+        ("/m/湖！/Season 1/海 S01E12.mkv", "海", "1", "12"),
         ("/m/Show/Specials/第04话.mp4", "Show", "0", "4"),
         ("/m/番剧/特别篇/第05话.mp4", "番剧", "0", "5"),
         ("/m/Show [tmdbid=73].S00E03.mkv", "Show", "0", "3"),

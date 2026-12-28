@@ -154,10 +154,6 @@ fn verified_titles(job: &Job, source: &Value) -> [bool; 2] {
             job.provider.as_str(),
             "tmdb" | "tvmaze" | "wikidata" | "bangumi" | "imdb"
         )
-        || [&job.root, &job.path].iter().any(|path| {
-            path.split('/')
-                .any(|part| part.eq_ignore_ascii_case(".private-video"))
-        })
         || source["_mappingConflict"] == true
     {
         return [false; 2];
@@ -200,7 +196,7 @@ async fn refresh(pool: &db::Db, gate: &Mutex<()>) -> Result<bool> {
       FROM due,mymedia.library l WHERE c.id=due.id AND l.id=c.library_id
       RETURNING ((to_jsonb(c)-'media_info')||jsonb_build_object(
       'needs_video_details',coalesce(NOT (c.media_info ? 'fileBytes'),true),
-      'public_translation',l.provider<>'av' AND c.provider<>'av' AND c.root NOT LIKE '%/.private-video',
+      'public_translation',l.provider<>'av' AND c.provider<>'av',
       'identification',(SELECT jsonb_build_object('bangumi',coalesce(e.bangumi,0),'bangumi_episode',coalesce(a.bangumi_episode,0),'targets',CASE WHEN a.bangumi_episode IS NULL THEN jsonb_build_array(a.verified_target) ELSE e.targets END,'air',a.air,'verified',a.verified_target)
         FROM mymedia.anime_identification a LEFT JOIN mymedia.anime_episode e USING(bangumi_episode)
         WHERE a.item_id=c.id AND a.fingerprint=c.fingerprint),'queued_ms',floor(greatest(0,extract(epoch from (now()-c.refresh_at))*1000))::bigint,'kind',l.kind,'automatic',l.provider='auto' AND (c.provider='auto' OR coalesce(c.fields->>'_automatic','')='true'),'language',l.language,'days',COALESCE((l.rules->>'refreshDays')::int,0)))::text AS data")
@@ -223,8 +219,8 @@ async fn refresh(pool: &db::Db, gate: &Mutex<()>) -> Result<bool> {
     } else {
         None
     };
-    let private = j.root.ends_with("/.private-video");
-    let thumbnail = if private || j.provider == "av" || j.locked.iter().any(|k| k == "poster") {
+    let numbered = j.provider == "av";
+    let thumbnail = if numbered || j.locked.iter().any(|k| k == "poster") {
         j.thumbnail.clone()
     } else {
         frame(&j).await
@@ -264,7 +260,7 @@ async fn refresh(pool: &db::Db, gate: &Mutex<()>) -> Result<bool> {
                     j.fields["_automatic"] = json!(true);
                 }
                 covers.push(string(&new["poster"]));
-                if private
+                if numbered
                     && (j.language.starts_with("zh") || j.language.starts_with("ja"))
                     && !j.locked.iter().any(|key| key == "summary")
                     && string(&j.fields["summary"]).contains("JAV Database")
@@ -285,7 +281,7 @@ async fn refresh(pool: &db::Db, gate: &Mutex<()>) -> Result<bool> {
                 if j.kind == "anime"
                     && j.language.starts_with("zh")
                     && !j.episode.is_empty()
-                    && !private
+                    && !numbered
                 {
                     let text = ["episodeTitle", "episodeSummary"].map(|k| string(&j.fields[k]));
                     let has_ja = text.iter().any(|v| super::japanese(v));
@@ -345,9 +341,9 @@ async fn refresh(pool: &db::Db, gate: &Mutex<()>) -> Result<bool> {
                     },
                 )
             }
-            Ok(None) if private => (String::new(), "未识别到番号", 0),
+            Ok(None) if numbered => (String::new(), "未识别到番号", 0),
             Ok(None) => (String::new(), "未找到唯一匹配", 1),
-            Err(_) if private => (j.external_id.clone(), "番号来源暂无有效资料", -1),
+            Err(_) if numbered => (j.external_id.clone(), "番号来源暂无有效资料", -1),
             Err(error) => {
                 failure_note = error.message.unwrap_or_else(|| "元数据来源不可用".into());
                 (j.external_id.clone(), failure_note.as_str(), -1)
@@ -357,7 +353,7 @@ async fn refresh(pool: &db::Db, gate: &Mutex<()>) -> Result<bool> {
     // Never carry proof across a failed refresh or an inconclusive match.
     save_title_evidence(&mut j.fields, title_evidence);
     // Keep private artwork local and never take a shared root's poster.
-    if private
+    if numbered
         && string(&j.fields["poster"]).is_empty()
         && !j.locked.iter().any(|key| key == "poster")
         && let Some(url) = crate::poster::import(&j.path, &j.root, &j.claim).await
@@ -366,7 +362,7 @@ async fn refresh(pool: &db::Db, gate: &Mutex<()>) -> Result<bool> {
     }
     let thumbnail = thumbnail::best(&j, thumbnail, covers).await;
     for key in ["backdrop", "logo", "still"] {
-        if private && key == "logo" {
+        if numbered && key == "logo" {
             continue;
         }
         let current = string(&j.fields[key]);
@@ -395,7 +391,7 @@ async fn refresh(pool: &db::Db, gate: &Mutex<()>) -> Result<bool> {
         }
     }
     // Only a full local jacket can double as the private backdrop.
-    if private
+    if numbered
         && string(&j.fields["backdrop"]).is_empty()
         && !j.locked.iter().any(|field| field == "backdrop")
     {
@@ -415,7 +411,7 @@ async fn refresh(pool: &db::Db, gate: &Mutex<()>) -> Result<bool> {
     } else {
         days
     };
-    if !private {
+    if !numbered {
         super::artwork::persist(&j.fields).await;
     }
     let n = if fresh(&j) {
@@ -425,7 +421,7 @@ async fn refresh(pool: &db::Db, gate: &Mutex<()>) -> Result<bool> {
         sql_query("WITH saved AS (UPDATE mymedia.catalog AS c SET provider=$9,external_id=$4,fields=$5::jsonb,thumbnail=$7,
         media_info=CASE WHEN $11::jsonb IS NULL OR media_info ? 'fileBytes' THEN media_info
             ELSE $11::jsonb||coalesce(media_info,'{}'::jsonb) END,
-        series=CASE WHEN $9='av' AND $4<>'' AND root LIKE '%/.private-video'
+        series=CASE WHEN $9='av' AND $4<>''
             AND NOT ('series'=ANY(locked)) AND ltrim(series,'@')=$4 THEN $4 ELSE series END,
         note=CASE WHEN $8>=0 OR w.retries=0 THEN $6 WHEN refresh_failures>=w.retries THEN $6||'，次日自动重试'
                   ELSE $6||'，稍后重试' END,

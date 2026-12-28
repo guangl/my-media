@@ -157,7 +157,7 @@ async fn prepare(pool: &db::Db, id: &str, r: &Intent) -> Result<Plan> {
         };
         if !crate::library::auto_import()
             || action != Action::Move
-            || !item.root.ends_with(".private-video")
+            || !item.preserve_stem
             || item.path.parent() != Some(&item.root)
             || roots.get(root).map(PathBuf::from).as_ref() != Some(&item.root)
         {

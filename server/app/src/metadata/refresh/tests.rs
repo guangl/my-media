@@ -110,8 +110,6 @@ fn private_or_non_provider_refresh_never_keeps_public_title_evidence() {
         ("provider", json!("av")),
         ("provider", json!("local")),
         ("public_translation", json!(false)),
-        ("root", json!("/media/.private-video")),
-        ("path", json!("/media/.PRIVATE-VIDEO/episode.mkv")),
     ] {
         let mut variant = base.clone();
         variant[key] = value;
@@ -627,8 +625,6 @@ fn private_locked_or_user_supplied_episode_plots_never_trigger_a_public_lookup()
         ("kind", json!("anime")),
         ("automatic", json!(false)),
         ("public_translation", json!(false)),
-        ("root", json!("/media/.private-video")),
-        ("path", json!("/media/.PRIVATE-VIDEO/episode.mkv")),
         ("locked", json!(["episodeSummary"])),
         ("locked", json!(["episodeTitle"])),
         ("fields", json!({"episodeSummary":"人工简介"})),
@@ -658,9 +654,7 @@ fn only_an_unbound_public_regular_series_can_resolve_chinese_aliases() {
         ("kind", json!("anime")),
         ("kind", json!("movie")),
         ("public_translation", json!(false)),
-        ("root", json!("/media/.private-video")),
         ("provider", json!("tmdb")),
-        ("path", json!("/media/.PRIVATE-VIDEO/episode.mkv")),
         ("season", json!("0")),
         ("episode", json!("")),
         ("external_id", json!("55")),
@@ -710,7 +704,6 @@ fn only_an_automatic_unbound_public_movie_can_use_wikidata_fallback() {
         ("provider", json!("tmdb")),
         ("kind", json!("series")),
         ("year", json!("")),
-        ("root", json!("/media/.private-video")),
         ("external_id", json!("Q925587")),
         ("path", json!("/media/Sintel [tmdbid=44].mkv")),
         ("path", json!("/media/[TMDBID=17]/Sintel [tmdbid=44].mkv")),

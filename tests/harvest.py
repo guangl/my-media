@@ -229,10 +229,10 @@ with (
         MYMEDIA_METADATA_AI_API_KEY="",
     )
 
-    def call(action, expected=200, **kwargs):
+    def call(action, expected=200, library=None, **kwargs):
         req = Request(
             api.base + "/manage/harvest",
-            json.dumps(dict(action=action, library=lib, **kwargs)).encode(),
+            json.dumps(dict(action=action, library=library or lib, **kwargs)).encode(),
             {"Content-Type": "application/json"},
         )
         try:
@@ -282,10 +282,10 @@ with (
         batch = call(
             "submit",
             items=[
-                dict(query="Orbit", kind="movie", languages=["zh-CN", "ja"]),
+                dict(query="Orbit", kind="movie", ai=False, languages=["zh-CN", "ja"]),
                 dict(query="Q7", kind="series"),
                 dict(query="ABC-123", kind="av"),
-                dict(query="Other", kind="movie", ai=True),
+                dict(query="Other", kind="movie"),
                 dict(query="tvmaze:5", kind="series"),
             ],
         )["batch"]
@@ -399,6 +399,10 @@ with (
             )
             == 2
         )
+        query = dict(query="Orbit", kind="movie", provider="tmdb", year=2020)
+        assert call("suggest", item=query)["match"]["id"] == "12"
+        assert call("suggest", item={**query, "year": 2021})["match"] is None
+        call("suggest", item=dict(query="ABC-123", kind="av"), expected=400)
         # Source-specific lookups must honor the requested kind and year.
         def search(query, **options):
             return call("search", item=dict(query=query, **options))
@@ -484,19 +488,6 @@ with (
                 "description_original",
                 "description",
             }.intersection(fields)
-        (entry,) = call("library")
-        assert (
-            call(
-                "apply",
-                id=av,
-                targets=[dict(id=entry["id"], revision=entry["revision"])],
-                replace=True,
-            )["count"]
-            == 1
-        )
-        assert db.execute(
-            "SELECT fields->>'actors' FROM mymedia.catalog WHERE id=%s", (target,)
-        ).fetchone() == ("Alex、Lee",)
         denied = call("submit", items=[dict(kind="movie", query="tmdb:401")])["batch"]
         assert "TMDB" in wait(denied, ["failed"])["tmdb:401"]["note"]
         assert "HTTP 401" in call("list", batch=denied)[0]["note"]
@@ -519,6 +510,25 @@ with (
 
                 page.get_by_role("button", name="查询", exact=True).wait_for()
                 assert not page.get_by_role("button", name="元数据采集").count()
+                page.goto(api.base + "/catalog?library=" + lib + "&item=" + str(target))
+                page.get_by_role("tab", name="匹配", exact=True).click(timeout=5000)
+                page.get_by_label("中文名或原名").fill("Orbit")
+                source_id = page.get_by_label("直接指定来源 ID")
+                source_id.fill("13")
+                page.get_by_role("button", name="AI 补全").click()
+                page.get_by_text("AI 推荐", exact=False).wait_for(timeout=5000)
+                assert source_id.input_value() == "12"
+                for width in (1280, 390):
+                    page.set_viewport_size({"width": width, "height": 820})
+                    assert page.locator(".matchSearch button.mantine-Button-root").evaluate_all(
+                        "buttons => buttons.length === 2 && buttons[0].offsetTop === buttons[1].offsetTop"
+                    )
+                    assert page.locator(".matchSearch").evaluate("el=>el.scrollWidth<=el.clientWidth")
+                    if dest := os.getenv("MYMEDIA_SCREENSHOT_DIR"):
+                        page.screenshot(path=str(Path(dest) / f"match-{width}.png"))
+                page.get_by_label("年份", exact=True).fill("2021")
+                assert source_id.input_value() == "13"
+                page.set_viewport_size({"width": 1280, "height": 820})
                 if save:
                     page.goto(api.base + "/component-test.html?library=" + lib)
 
@@ -602,6 +612,19 @@ with (
 
                     save()
                 browser.close()
+        (entry,) = call("library")
+        assert (
+            call(
+                "apply",
+                id=av,
+                targets=[dict(id=entry["id"], revision=entry["revision"])],
+                replace=True,
+            )["count"]
+            == 1
+        )
+        assert db.execute(
+            "SELECT fields->>'actors' FROM mymedia.catalog WHERE id=%s", (target,)
+        ).fetchone() == ("Alex、Lee",)
         # A private scan must use only the normalized identifier, even for folder matches.
         private = root / "media/.private-video"
         subdir = private / "ABC-123"
@@ -623,6 +646,8 @@ with (
         private_id = api("CreateLibrary", dict(name="Private", kind="movie", language="zh-CN",
                                                provider="auto", roots=[str(private)]))["id"]
         wait_for(api, "completed")
+        assert call("suggest", library=private_id, item=query)["match"]["id"] == "12"
+        assert "/match" in calls
         for _ in range(100):
             row = db.execute("""SELECT provider,external_id,fields->>'actors',thumbnail,note
                 FROM mymedia.catalog WHERE library_id=%s AND refreshed_at IS NOT NULL""",
@@ -631,6 +656,7 @@ with (
                 break
             time.sleep(0.1)
         assert row and row[:3] == ("av", "ABC-123", "亚历克斯、李"), (row, calls)
+        assert call("previewLibrary", library=private_id, kind="movie")["works"][0]["kind"] == "av"
         assert row[3].endswith("-1440-q90-v1.webp"), row
         assert db.execute("SELECT fields->>'backdrop' FROM mymedia.catalog WHERE library_id=%s",
                           (private_id,)).fetchone()[0].endswith("-960-q82-v1.webp")

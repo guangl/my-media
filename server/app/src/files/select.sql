@@ -29,7 +29,7 @@ SELECT json_build_object('scope_conflict', $4 AND (
  EXISTS(SELECT FROM candidates c JOIN selected s USING(scope_key) WHERE c.detail_key<>s.detail_key)
  OR EXISTS(SELECT FROM candidates c JOIN selected s USING(detail_key) WHERE c.scope_key<>s.scope_key)
 ), 'id',id,'root',root,'roots',roots,'path',path,'fingerprint',fingerprint,
- 'preserve_stem',provider='av' OR root LIKE '%/.private-video',
+ 'preserve_stem',provider='av',
  'title',CASE WHEN naming LIKE '{flat}%' AND episode<>'' AND series<>'' THEN series ELSE coalesce(nullif(fields->>'title',''),series) END,'year',year,'season',season,'episode',episode,
  'tracks',media_info->'tracks','naming',naming,'quality',coalesce(media_info->>'resolution',''),
  'valid',root=ANY(roots) AND NOT root=ANY(unavailable) AND NOT held AND missing_since IS NULL)::text AS data FROM targets ORDER BY path

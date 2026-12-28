@@ -151,6 +151,17 @@ pub(super) fn identify(path: &Path, root: &Path, kind: &str) -> (String, String,
     if title.is_empty() {
         title = stem.into_owned()
     }
+    // Parsing normalizes release tokens, but episode navigation uses the exact
+    // series spelling. Preserve an equivalent plain work folder above Season N.
+    if !episode.is_empty()
+        && let Some(show) = parent
+        && show.parent() == Some(root)
+        && path.parent() != Some(show)
+        && let Some(name) = show.file_name().and_then(|s| s.to_str())
+        && name.nfkc().eq(title.chars())
+    {
+        title = name.to_owned();
+    }
     (title, season, episode, year)
 }
 

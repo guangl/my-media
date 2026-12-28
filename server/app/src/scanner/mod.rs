@@ -224,7 +224,6 @@ pub async fn scan(
     };
     let mut retry = None;
     let timing_enabled = cfg.provider != "av"
-        && !Path::new(&root).iter().any(|part| part == ".private-video")
         && std::env::var("MYMEDIA_AUTO_CAPTION_REVIEW").as_deref() == Ok("1")
         && library::auto_import_for(&root);
     // Probe ahead within one root. Keep catalog commits in traversal order.
@@ -324,7 +323,11 @@ pub async fn scan(
             .and_then(|p| known.remove(p))
             .map(|k| k.fingerprint);
         let large = contents.len() > 100;
-        rows.push(json!({"previous":previous,"previous_fp":previous_fp,"arrival":arrival,"timing_source":timing_source,
+        let numbered = cfg.kind == "movie"
+            && cfg.provider == "auto"
+            && !f.path.to_ascii_lowercase().contains("[tmdbid=")
+            && crate::metadata::harvest::private_code(Path::new(&f.path)).is_some();
+        rows.push(json!({"numbered":numbered,"previous":previous,"previous_fp":previous_fp,"arrival":arrival,"timing_source":timing_source,
             "path":f.path,"fp":format!("{}:{}",f.version,r.min_seconds),"title":title,"season":season,
             "episode":episode,"year":year,"problem":problem,"info":info,"contents":contents,"media_info":media_info}));
         count += 1;

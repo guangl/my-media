@@ -18,5 +18,5 @@ WHERE j.lease=$1::uuid AND j.status='running' AND f.id=j.item_id AND f.fingerpri
   AND CASE WHEN j.timing_source IS NULL
       THEN mymedia.subtitle_needed(f.media_info,l.language,j.auto_fill,j.review,true)
       ELSE mymedia.subtitle_timing(j.timing_source,j.auto_fill,j.review,
-          l.provider='av' OR f.provider='av' OR f.root LIKE '%/.private-video',f.media_info,l.language)
+          l.provider='av' OR f.provider='av',f.media_info,l.language)
       END

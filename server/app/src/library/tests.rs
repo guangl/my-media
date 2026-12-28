@@ -1,13 +1,30 @@
-use super::{private_subscription_root, subscription_root};
+use super::subscription_root;
+use rustix::fs::{XattrFlags, setxattr};
 use std::{fs, os::unix::fs::symlink};
 
 #[test]
-fn only_real_non_private_subscription_mounts_enable_automatic_imports() {
+fn only_real_subscription_mounts_enable_automatic_imports() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path().canonicalize().unwrap();
     let marker = ".media-subscriptions-root";
     let videos = root.join("movie");
     fs::create_dir(&videos).unwrap();
+    assert!(!subscription_root(&videos));
+    setxattr(
+        &videos,
+        "user.media-subscriptions-root",
+        b"1",
+        XattrFlags::empty(),
+    )
+    .unwrap();
+    assert!(subscription_root(&videos));
+    setxattr(
+        &videos,
+        "user.media-subscriptions-root",
+        b"0",
+        XattrFlags::empty(),
+    )
+    .unwrap();
     assert!(!subscription_root(&videos));
     fs::create_dir(videos.join(marker)).unwrap();
     assert!(!subscription_root(&videos));
@@ -23,10 +40,8 @@ fn only_real_non_private_subscription_mounts_enable_automatic_imports() {
     let private = root.join(".private-video");
     fs::create_dir(&private).unwrap();
     fs::write(private.join(marker), []).unwrap();
-    assert!(!subscription_root(&private));
-    assert!(private_subscription_root(&private));
-    assert!(!private_subscription_root(&videos));
+    assert!(subscription_root(&private));
     fs::remove_file(private.join(marker)).unwrap();
     symlink(videos.join(marker), private.join(marker)).unwrap();
-    assert!(!private_subscription_root(&private));
+    assert!(!subscription_root(&private));
 }

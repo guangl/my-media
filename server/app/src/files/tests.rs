@@ -702,7 +702,7 @@ fn intake_keeps_database_hints_out_of_destinations() {
         let files = intake(vec![film(root, name)], 0).unwrap();
         assert_eq!(
             files[0].target.as_ref().unwrap(),
-            &root.join("Lake (2025)/Season 01/[Group] Lake.1080p.mkv")
+            &root.join("Lake/Season 01/[Group] Lake.1080p.mkv")
         );
         let mut movie = film(root, name);
         movie.episode.clear();
@@ -735,5 +735,35 @@ fn reuse_unique_season_folder_and_reject_remakes_without_year() {
         let mut item = film(root, "Lake.1x02.mkv");
         item.year.clear();
         assert!(intake(vec![item], 0).is_err());
+    });
+}
+
+#[test]
+fn intake_preserves_delivered_season_with_provider_hint_and_fullwidth_title() {
+    in_library(|root| {
+        let folder = "湖！ (2025) [tmdbid=73]/Season 1";
+        fs::create_dir_all(root.join(folder)).unwrap();
+        let name = format!("{folder}/湖！ S01E02.mkv");
+        fs::write(root.join(&name), "video").unwrap();
+        for year in ["", "2025"] {
+            let mut item = film(root, &name);
+            item.title = "湖!".into();
+            item.year = year.into();
+            assert_eq!(
+                intake(vec![item], 0).err().unwrap().message.as_deref(),
+                Some("没有需要变更的文件")
+            );
+        }
+        let mut item = film(root, &name);
+        item.title = "湖!".into();
+        item.season = "02".into();
+        let files = intake(vec![item], 0).unwrap();
+        assert!(
+            files[0]
+                .target
+                .as_ref()
+                .unwrap()
+                .ends_with("Season 02/湖！ S01E02.mkv")
+        );
     });
 }

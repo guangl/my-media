@@ -14,8 +14,9 @@ use diesel::{
 use diesel_async::{AsyncConnection, RunQueryDsl};
 pub(crate) use export::archive;
 use metadata_core::{CAST_FIELDS, OutputOptions};
-use metadata_providers::providers::media::{Candidate, MediaKind, MediaProvider};
+use metadata_providers::providers::media::{Candidate, MediaKind, MediaProvider, SearchResult};
 use metadata_providers::{Catalog, api::Backend};
+pub(crate) use private::private_code;
 pub(super) use private::private_movie;
 pub(crate) use private::{
     private_flat_number, private_flat_stem, private_intake_stem, private_number_matches,
@@ -72,7 +73,7 @@ struct Item {
     #[serde(default)]
     source_files: Vec<String>,
     #[serde(default)]
-    ai: bool,
+    ai: Option<bool>,
     #[serde(default)]
     export: Option<OutputOptions>,
 }
@@ -104,7 +105,7 @@ impl Item {
         if let Some(options) = &self.export {
             options.validate().map_err(invalid)?;
         }
-        if self.ai && ai::Ai::from_environment().is_none() {
+        if self.ai == Some(true) && ai::Ai::from_environment().is_none() {
             return Err(invalid("请先配置 AI 地址和模型"));
         }
         if self.kind != MediaKind::Av && self.external.is_empty() {
@@ -237,13 +238,34 @@ pub(crate) async fn command(pool: &Db, mut v: Value) -> Result<Value> {
                 .map_err(|e| invalid(&e))?;
             Ok(json!({"ok":true}))
         }
-        "search" => {
+        "search" | "suggest" => {
             let mut item: Item =
                 serde_json::from_value(v["item"].take()).map_err(|_| invalid("检索条件无效"))?;
+            if action == "suggest" {
+                if item.kind == MediaKind::Av
+                    || item.provider.is_none()
+                    || item.query.contains(['/', '\\'])
+                {
+                    return Err(invalid("请选择影视来源并输入片名"));
+                }
+                item.ai = Some(true);
+            }
             item.check()?;
             let _permit = super::source::NETWORK
                 .try_acquire()
                 .map_err(|_| invalid("来源繁忙，请稍后重试"))?;
+            if action == "suggest" {
+                if !item.external.is_empty() {
+                    return Err(invalid("请直接应用来源 ID"));
+                }
+                let engine = collector(pool, item.languages.clone()).await?;
+                let (hits, choice) = resolve(&engine, &item, true)
+                    .await
+                    .map_err(|e| invalid(&e))?;
+                return Ok(
+                    json!({"match":choice.and_then(|i| hits.candidates.get(i)), "notes":hits.notes}),
+                );
+            }
             let mut hits = collector(pool, item.languages)
                 .await?
                 .gather_candidates(item.kind, &item.query, item.provider)
@@ -272,6 +294,60 @@ fn unique(hits: &[Candidate], query: &str, year: Option<u16>) -> Option<usize> {
     matches.next().is_none().then_some(i)
 }
 
+async fn resolve(
+    engine: &Collector,
+    item: &Item,
+    manual: bool,
+) -> std::result::Result<(SearchResult, Option<usize>), String> {
+    let mut hits = engine
+        .gather_candidates(item.kind, &item.query, item.provider)
+        .await?;
+    hits.candidates
+        .retain(|h| item.provider.is_none_or(|p| p == h.provider));
+    if hits.candidates.is_empty() && !hits.notes.is_empty() {
+        return Err(hits.notes.join(" "));
+    }
+    let mut choice = if manual {
+        None
+    } else {
+        unique(&hits.candidates, &item.query, item.year)
+    };
+    if choice.is_none()
+        && (manual || item.ai == Some(true))
+        && let Some(ai) = ai::Ai::from_environment()
+    {
+        match ai
+            .suggest(&CLIENT, item.kind, &item.query, item.year, &hits.candidates)
+            .await
+        {
+            Ok(suggestion) if suggestion.confident && suggestion.index.is_some() => {
+                choice = suggestion.index.filter(|i| {
+                    item.year
+                        .is_none_or(|year| hits.candidates[*i].year == Some(year))
+                });
+            }
+            Ok(suggestion) => {
+                if let Some(title) = suggestion.search_title
+                    && title != item.query
+                {
+                    let mut revised = engine
+                        .gather_candidates(item.kind, &title, item.provider)
+                        .await?;
+                    revised
+                        .candidates
+                        .retain(|h| item.provider.is_none_or(|p| p == h.provider));
+                    if !revised.candidates.is_empty() {
+                        choice = unique(&revised.candidates, &title, item.year);
+                        hits = revised;
+                    }
+                }
+            }
+            Err(error) => hits.notes.push(error),
+        }
+    }
+    Ok((hits, choice))
+}
+
 async fn run(pool: &Db, request: Value) -> std::result::Result<Value, String> {
     let item: Item = serde_json::from_value(request).map_err(|_| "无效任务")?;
     let mut identity = Value::Null;
@@ -287,48 +363,7 @@ async fn run(pool: &Db, request: Value) -> std::result::Result<Value, String> {
         {
             (p, item.external)
         } else {
-            let mut hits = engine
-                .gather_candidates(item.kind, &item.query, item.provider)
-                .await?;
-            hits.candidates
-                .retain(|h| item.provider.is_none_or(|p| p == h.provider));
-            if hits.candidates.is_empty() && !hits.notes.is_empty() {
-                return Err(hits.notes.join(" "));
-            }
-            let mut choice = unique(&hits.candidates, &item.query, item.year);
-            if choice.is_none()
-                && item.ai
-                && let Some(ai) = ai::Ai::from_environment()
-            {
-                match ai
-                    .suggest(&CLIENT, item.kind, &item.query, item.year, &hits.candidates)
-                    .await
-                {
-                    Ok(suggestion) if suggestion.confident && suggestion.index.is_some() => {
-                        choice = suggestion.index.filter(|i| {
-                            item.year
-                                .is_none_or(|year| hits.candidates[*i].year == Some(year))
-                        });
-                    }
-                    Ok(suggestion) => {
-                        if let Some(title) = suggestion.search_title
-                            && title != item.query
-                        {
-                            let mut revised = engine
-                                .gather_candidates(item.kind, &title, item.provider)
-                                .await?;
-                            revised
-                                .candidates
-                                .retain(|h| item.provider.is_none_or(|p| p == h.provider));
-                            if !revised.candidates.is_empty() {
-                                choice = unique(&revised.candidates, &title, item.year);
-                                hits = revised;
-                            }
-                        }
-                    }
-                    Err(error) => hits.notes.push(error),
-                }
-            }
+            let (hits, choice) = resolve(&engine, &item, false).await?;
             let Some(hit) = choice.and_then(|i| hits.candidates.get(i)) else {
                 return Ok(
                     json!({"status":"review","candidates":hits.candidates,"note":format!("请确认匹配。{}",hits.notes.join(" "))}),
@@ -423,7 +458,9 @@ async fn submit(pool: &Db, library: String, mut v: Value) -> Result<Value> {
     if items.is_empty() || items.len() > 2000 {
         return Err(invalid("每批提交 1 至 2000 部作品"));
     }
+    let configured = ai::Ai::from_environment().is_some();
     for item in &mut items {
+        item.ai = Some(item.kind != MediaKind::Av && item.ai.unwrap_or(configured));
         item.check()?;
     }
     let input = json!({"library":library,"items":items});

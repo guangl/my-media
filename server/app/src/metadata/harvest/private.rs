@@ -56,7 +56,7 @@ pub(crate) fn private_number_matches(stem: &str, code: &str) -> bool {
     matches!(folder::private_number(stem), Ok(Some(number)) if number == code)
 }
 
-pub(super) fn private_code(path: &Path) -> Option<String> {
+pub(crate) fn private_code(path: &Path) -> Option<String> {
     folder::private_number(path.file_stem()?.to_str()?)
         .ok()?
         .or_else(|| folder::private_number(path.parent()?.file_name()?.to_str()?).ok()?)

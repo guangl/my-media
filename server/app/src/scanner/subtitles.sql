@@ -2,7 +2,7 @@
 -- historical file or a manual review into an automatic translation.
 WITH files AS (
  SELECT f.id,f.fingerprint,f.media_info,l.language,
-        l.provider='av' OR c.provider='av' OR f.root LIKE '%/.private-video' AS private,
+        l.provider='av' OR c.provider='av' AS private,
         coalesce(f.media_info->>'subtitleTarget'=l.language,false) AS covered,
         CASE WHEN NOT $7 AND b.arrival IS TRUE AND b.previous_fp IS NULL AND old.item_id IS NULL
              THEN b.timing_source END AS source,

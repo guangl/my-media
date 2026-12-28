@@ -114,8 +114,40 @@ def exercise(project, db, root):
             assert again["id"] == items[kind]["id"]
         source = root / "source.mkv"
         shutil.copyfile(items["movie"]["path"], source)
+        check_tagged_season(api, db, media / "anime", source)
     exercise_private_arrival(db, root, source)
     exercise_managed_arrival(db, root, source)
+
+
+def check_tagged_season(api, db, area, source):
+    """A new episode must remain visible from an older exact-series detail page."""
+    season = area / "湖！ (2025) [tmdbid=73]" / "Season 1"
+    season.mkdir(parents=True)
+    shutil.copyfile(source, season / "湖！ S01E01.mkv")
+    lib = api("CreateLibrary", dict(name="番剧", kind="anime", language="zh-CN",
+                                    provider="local", roots=[str(area)]))["id"]
+    wait_for(api, "completed")
+    wait_for_idle_library(db, lib)
+    assert db.execute("UPDATE mymedia.catalog SET series='湖！' WHERE library_id=%s AND episode='1'",
+                      (lib,)).rowcount == 1
+    target = season / "湖！ S01E02.mkv"
+    staged = source.with_name("incoming.mkv")
+    shutil.copyfile(source, staged)
+    staged.rename(target)
+    deadline = time.monotonic() + 90
+    while time.monotonic() < deadline:
+        row = db.execute("SELECT path, note FROM mymedia.catalog WHERE library_id=%s AND episode='2'",
+                         (lib,)).fetchone()
+        if row and row[1] != "等待入库整理":
+            break
+        time.sleep(.25)
+    else:
+        raise AssertionError(row)
+    assert target.is_file() and row[0] == str(target)
+    rows = api("Catalog", dict(libraryId=lib, exactSeries="湖！", sort="last_watch_desc"))["items"]
+    assert sorted(r["episode"] for r in rows) == ["1", "2"]
+    assert len({r["workKey"] for r in rows}) == 1 and all(r["playable"] for r in rows)
+    print("Tagged anime season, legacy punctuation and exact episode navigation OK")
 
 
 def exercise_private_arrival(db, root, source):

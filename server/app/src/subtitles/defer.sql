@@ -15,7 +15,7 @@ WHERE policy.kind='subtitle' AND j.failures>=policy.retries
   AND NOT l.retired AND NOT c.removed AND NOT c.held AND c.missing_since IS NULL
   AND NOT c.root=ANY(l.unavailable) AND c.root=ANY(l.roots)
   AND c.problem='' AND c.note<>'等待入库整理'
-  AND (l.provider='av' OR c.provider='av' OR c.root LIKE '%/.private-video')=$6
+  AND (l.provider='av' OR c.provider='av')=$6
   AND (CASE WHEN j.timing_source IS NOT NULL THEN
          mymedia.subtitle_timing(j.timing_source,true,false,$6,c.media_info,l.language)
        ELSE mymedia.subtitle_needed(c.media_info,l.language,true,false) END)

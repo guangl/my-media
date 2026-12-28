@@ -145,27 +145,23 @@ pub(crate) fn auto_import() -> bool {
 pub(crate) fn auto_import_for(root: &str) -> bool {
     auto_import()
         || (std::env::var("MYMEDIA_AUTO_CAPTION_REVIEW").as_deref() == Ok("1")
-            && (subscription_root(Path::new(root)) || private_auto_captions(root)))
+            && subscription_root(Path::new(root)))
 }
 
 pub(crate) fn private_auto_captions(root: &str) -> bool {
     std::env::var("MYMEDIA_PRIVATE_AUTO_CAPTIONS").as_deref() == Ok("1")
-        && private_subscription_root(Path::new(root))
+        && subscription_root(Path::new(root))
 }
 
 pub(crate) fn subscription_root(root: &Path) -> bool {
-    !root.iter().any(|part| part == ".private-video") && marked_root(root)
-}
-
-fn private_subscription_root(root: &Path) -> bool {
-    root.ends_with(".private-video") && marked_root(root)
-}
-
-fn marked_root(root: &Path) -> bool {
-    root.is_absolute()
-        && root
+    if !root.is_absolute() || !root.is_dir() || !root.canonicalize().is_ok_and(|p| p == root) {
+        return false;
+    }
+    let mut value = [0u8; 1];
+    (rustix::fs::getxattr(root, "user.media-subscriptions-root", &mut value[..]) == Ok(1)
+        && value == *b"1")
+        || root
             .join(".media-subscriptions-root")
             .symlink_metadata()
             .is_ok_and(|meta| meta.is_file())
-        && root.canonicalize().is_ok_and(|p| p == root)
 }
