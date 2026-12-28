@@ -1,8 +1,47 @@
 import { postJson, readJson } from "../../api/management";
-import { useState } from "react";
+import { useId, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Button, Group, Select, NumberInput, TextInput } from "@mantine/core";
+import { Button, Group, Input, Select, NumberInput, TextInput } from "@mantine/core";
 import type { CatalogItem } from "../../gen/mymedia/v1/system_pb";
+import { ValueSlider } from "../ui/ValueSlider";
+
+function CpuLimit({ initial }: { initial: number }) {
+  const [value, setValue] = useState<number | string>(initial);
+  const id = useId();
+  return (
+    <Input.Wrapper
+      id={id}
+      label="每项深检 CPU 上限（%）"
+      description="按单核平均用量限速，100 表示不限。新任务生效。"
+      required
+      w="21rem"
+      maw="100%"
+    >
+      <ValueSlider
+        label="调节深检 CPU 上限"
+        unit="%"
+        min={1}
+        max={100}
+        value={value === "" ? initial : Number(value)}
+        onChange={setValue}
+        readout={
+          <NumberInput
+            id={id}
+            name="cpuPercent"
+            min={1}
+            max={100}
+            allowDecimal={false}
+            required
+            w="5rem"
+            value={value}
+            onChange={setValue}
+          />
+        }
+      />
+    </Input.Wrapper>
+  );
+}
+
 const labels = {
   paused: "已暂停",
   cancelled: "已取消",
@@ -158,16 +197,7 @@ export function DeepChecks({
               defaultValue={String(plan.data.rate)}
               data={[1, 2, 3].map((n) => ({ value: String(n), label: n + " 倍速" }))}
             />
-            <NumberInput
-              label="每项深检 CPU 上限（%）"
-              name="cpuPercent"
-              description="按单核平均用量限速，100 表示不限。新任务生效。"
-              min={1}
-              max={100}
-              allowDecimal={false}
-              required
-              defaultValue={plan.data.cpuPercent ?? 100}
-            />
+            <CpuLimit initial={plan.data.cpuPercent ?? 100} />
             <NumberInput
               label="全库读取上限（MiB/s）"
               name="mibPerSecond"

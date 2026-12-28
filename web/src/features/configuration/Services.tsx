@@ -5,6 +5,7 @@ import { useState } from "react";
 import { api } from "../../api/client";
 import type { ServiceConfig } from "../../gen/mymedia/v1/system_pb";
 import { useAction } from "../common/useAction";
+import { ActionNotice, Notice } from "../ui/Notice";
 import { Panel } from "../ui/Panel";
 import { message } from "../common/message";
 
@@ -92,12 +93,16 @@ export function Services() {
             <Button
               disabled={redis.busy}
               onClick={() =>
-                redis.run(async () => (await api.services({ action: "redis" })).result)
+                redis.run(async () => {
+                  // The managed probe reports availability in the text of a successful RPC.
+                  const { result } = await api.services({ action: "redis" });
+                  return result === "Redis · 读写正常" ? result : { error: result };
+                })
               }
             >
               检查 Redis
             </Button>
-            {redis.feedback}
+            <ActionNotice result={redis.feedback} />
           </Stack>
         ) : query.data ? (
           <Service provider={provider} row={row} refresh={() => void query.refetch()} />
@@ -144,17 +149,17 @@ export function Services() {
                 postgres.run(async () => {
                   const result = await info.refetch();
                   return result.isError
-                    ? "连接失败，请检查 PostgreSQL 服务和连接配置"
+                    ? { error: "连接失败，请检查 PostgreSQL 服务和连接配置" }
                     : "PostgreSQL 查询成功";
                 })
               }
             >
               测试数据库连接
             </Button>
-            {postgres.feedback}
+            <ActionNotice result={postgres.feedback} />
           </details>
           {info.isError ? (
-            <p role="alert">连接信息读取失败，请重新测试数据库连接。</p>
+            <Notice kind="error">连接信息读取失败，请重新测试数据库连接。</Notice>
           ) : (
             pg &&
             service(
@@ -286,11 +291,7 @@ function Service({
             </Button>
           )}
         </Group>
-        {feedback && (
-          <p role={feedback.ok ? "status" : "alert"} className={feedback.ok ? "ok" : "warn"}>
-            {feedback.text}
-          </p>
-        )}
+        <ActionNotice result={feedback} />
       </Stack>
     </fieldset>
   );

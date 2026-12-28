@@ -78,21 +78,8 @@ public struct MediaHome: View {
             HStack(spacing: 12) {
               Button("返回", systemImage: "chevron.backward", action: closeSearch)
                 .labelStyle(.iconOnly).buttonStyle(MediaButtonStyle(.icon)).help("返回")
-              HStack(spacing: 10) {
-                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                TextField("搜索媒体库", text: $search)
-                  .textFieldStyle(.plain).font(.title3).focused($focused)
-                  .onSubmit { recent = searches.remember(search) }
-                if !search.isEmpty {
-                  Button("清除", systemImage: "xmark.circle.fill") {
-                    search = ""
-                    focused = true
-                  }
-                  .labelStyle(.iconOnly).buttonStyle(MediaCardButtonStyle()).foregroundStyle(
-                    .secondary)
-                }
-              }.padding(.horizontal, 14).frame(height: 42)
-                .mediaFieldSurface(radius: 12)
+              MediaSearchField("搜索媒体库", text: $search, focus: $focused)
+                .font(.title3).onSubmit { recent = searches.remember(search) }
             }.padding(.horizontal, 24).padding(.top, 20)
             if search.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
               if !recent.isEmpty {
@@ -151,8 +138,9 @@ public struct MediaHome: View {
       } else if connecting {
         MediaLoading()
       } else if !error.isEmpty {
-        Text(error).foregroundStyle(.secondary)
-        MediaRetry("重新连接", action: reconnect)
+        MediaNotice(error, .error) {
+          MediaRetry("重新连接", action: reconnect)
+        }.padding()
       } else if let selected = libraries.first(where: { $0.id == library }) {
         #if os(iOS)
           if !searching && search.isEmpty {

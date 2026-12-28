@@ -5,6 +5,7 @@ import { useState } from "react";
 import { api } from "../../api/client";
 import type { Library } from "../../gen/mymedia/v1/system_pb";
 import { useAction } from "../common/useAction";
+import { ActionNotice } from "../ui/Notice";
 import { ChoiceGroup } from "../ui/ChoiceGroup";
 import "./schedule.css";
 
@@ -149,7 +150,7 @@ export function Schedule({ library: l, refresh }: { library: Library; refresh: (
                   const latest = (await api.listLibraries({})).libraries.find(
                     (row) => row.id === l.id,
                   );
-                  if (!latest) return "媒体库不存在";
+                  if (!latest) return { error: "媒体库不存在" };
                   await api.updateLibrary({ id: l.id, cron, naming: latest.naming, idleOnly });
                   refresh();
                   return "扫描计划已保存";
@@ -187,7 +188,7 @@ export function Schedule({ library: l, refresh }: { library: Library; refresh: (
               </Button>
             </Group>
           )}
-          {feedback}
+          <ActionNotice result={feedback} />
         </Stack>
       )}
     </>

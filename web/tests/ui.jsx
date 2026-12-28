@@ -7,12 +7,15 @@ import {
   TextInput,
 } from "@mantine/core";
 import {
+  Captions,
   CheckSquare,
   FilePenLine,
   LayoutGrid,
   List,
+  MessageSquareText,
   Palette,
   RotateCcw,
+  Search,
   SlidersHorizontal,
   Trash2,
 } from "lucide-react";
@@ -25,11 +28,15 @@ import { MultiChoice } from "../src/features/ui/MultiChoice";
 import { CheckboxGroup, RadioGroup } from "../src/features/ui/OptionGroup";
 import { Panel, SettingRow } from "../src/features/ui/Panel";
 import { SectionLinks } from "../src/features/ui/SectionLinks";
+import { CaptionExample, FilterExample, NoticeExample } from "./uiExamples";
 import "../src/mantine.css";
 import "../src/style.css";
 
 const sections = [
   { id: "appearance", title: "外观", icon: Palette },
+  { id: "numbers", title: "数值调节", icon: Captions },
+  { id: "search", title: "搜索与筛选", icon: Search },
+  { id: "notices", title: "操作反馈", icon: MessageSquareText },
   { id: "options", title: "单选与多选", icon: CheckSquare },
   { id: "choices", title: "选择与开关", icon: SlidersHorizontal },
   { id: "form", title: "表单与操作", icon: FilePenLine },
@@ -217,6 +224,9 @@ function Gallery() {
         <SectionLinks items={sections} label="组件分类" />
         <div className="prefBody">
           <Appearance />
+          <CaptionExample />
+          <FilterExample />
+          <NoticeExample />
           <Options />
           <Choices />
           <FormExample />

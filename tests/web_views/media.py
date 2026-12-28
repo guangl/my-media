@@ -6,6 +6,49 @@ from .fixtures import item, library
 from .harness import Scenario
 
 
+def video_search(ui: Scenario):
+    page = ui.page
+    props = dict(data=dict(kinds=["movie"], people=[], shows={}), kind="movie", busy=True)
+    ui.mount("VideoSearch", props)
+    modes = page.get_by_role("group", name="搜索方式")
+    title = page.get_by_role("textbox", name="作品名称")
+    clear = page.get_by_role("button", name="清空搜索内容")
+    expect(title).to_be_disabled()
+    for label in ("按片名", "按导演", "按演员"):
+        expect(modes.get_by_role("button", name=label)).to_be_disabled()
+
+    discover = "/api/subscriptions/discover"
+    people = "/api/subscriptions/people"
+    ui.mount("VideoSearch", dict(props, busy=False), http={discover: [], people: []})
+    title.fill("  夜航  ")
+    title.press("Enter")
+    ui.check("没有匹配的作品")
+    clear.click()
+    expect(title).to_be_focused()
+    expect(title).to_have_value("")
+    expect(page.get_by_text("没有匹配的作品")).to_have_count(0)
+
+    for label in ("导演", "演员"):
+        button = modes.get_by_role("button", name="按" + label)
+        button.click()
+        expect(button).to_have_attribute("aria-pressed", "true")
+        expect(modes.get_by_role("button", pressed=True)).to_have_count(1)
+        name = page.get_by_role("textbox", name=label + "姓名")
+        expect(name).to_have_value("")
+        name.fill("  林泽  ")
+        name.press("Enter")
+        ui.check("没有匹配的" + label)
+    name.press("Escape")
+    expect(name).to_have_value("")
+    expect(page.get_by_text("没有匹配的演员")).to_have_count(0)
+    expect(page.get_by_role("button", name="搜索", exact=True)).to_be_disabled()
+    assert [(path, json.loads(body)) for path, body in ui.posts] == [
+        (discover, dict(kind="movie", q="夜航")),
+        (people, dict(op="search", kind="movie", role="director", q="林泽")),
+        (people, dict(op="search", kind="movie", role="actor", q="林泽")),
+    ]
+
+
 def captions(ui: Scenario):
     path = "/manage/subtitles/a"
     props = dict(library="a", item=item)
@@ -51,10 +94,19 @@ def probe_and_versions(ui: Scenario):
     ui.mount("DeepChecks", props, http={base: results, base + "/schedule": plan})
     ui.click("全片深检")
     ui.check("文件已变化", "延后140 毫秒", "仅保留前 500 个时间点")
+    cpu = page.get_by_role("slider", name="调节深检 CPU 上限")
+    precise = page.get_by_label("每项深检 CPU 上限（%）")
+    expect(cpu).to_have_value("100")
+    cpu.press("ArrowLeft")
+    expect(precise).to_have_value("99")
+    precise.fill("65")
+    expect(cpu).to_have_value("65")
+    assert not ui.posts
     ui.responses[base + "/schedule"] = 409
     ui.click("保存深检计划")
     ui.check("未保存")
     assert json.loads(ui.posts[-1][1])["cron"] == plan["cron"]
+    assert json.loads(ui.posts[-1][1])["cpuPercent"] == 65
     ui.mount("Duplicates", dict(lib=library))
     ui.click("轨道与版本对比")
     ui.check("无法读取查重结果")
@@ -108,7 +160,11 @@ def harvest(ui: Scenario):
     portraits = page.get_by_role("combobox", name="人物头像")
     for label in ("演员", "导演", "配音"):
         portraits.fill(label[0])
+        expect(portraits).to_have_attribute("aria-expanded", "true")
+        expect(page.get_by_role("option", name="其他幕后", exact=True)).to_have_count(0)
         page.get_by_role("option", name=label, exact=True).click()
+        expect(page.get_by_role("button", name="移除" + label)).to_be_visible()
+        expect(portraits).to_have_value("")
     portraits.press("Escape")
     viewport = page.viewport_size
     try:

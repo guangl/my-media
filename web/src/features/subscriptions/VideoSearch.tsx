@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
-import { Alert, Button, NumberInput, Paper, Stack, Text, TextInput } from "@mantine/core";
-import { Search } from "lucide-react";
+import { Alert, Button, NumberInput, Paper, Stack, Text } from "@mantine/core";
 import { subscriptionRequest } from "../../api/client";
+import { SearchField } from "../ui/SearchField";
 import { Cover } from "./Cover";
 import { indexSubscriptions, labels } from "./model";
 import type { Role, Show, Snapshot, VideoKind } from "./model";
@@ -84,17 +84,16 @@ function TitleSearch(props: Props) {
           void search();
         }}
       >
-        <TextInput
+        <SearchField
           label={kind === "av" ? "番号" : "作品名称"}
           placeholder={kind === "av" ? "例如 ABC-123" : "搜索" + labels[kind]}
-          leftSection={<Search size={16} aria-hidden />}
           autoCorrect="off"
           autoComplete="off"
           spellCheck={false}
           disabled={searching || busy}
           value={input}
-          onChange={(event) => {
-            setInput(event.currentTarget.value);
+          onChange={(value) => {
+            setInput(value);
             reset();
           }}
         />

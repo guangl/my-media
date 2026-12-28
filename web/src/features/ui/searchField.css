@@ -1,0 +1,33 @@
+.searchField {
+  min-width: 0;
+  max-width: 100%;
+}
+.searchField .mantine-TextInput-section,
+.searchField .searchFieldClear {
+  color: var(--muted);
+}
+.searchField .mantine-TextInput-wrapper:focus-within .mantine-TextInput-section {
+  color: var(--accent);
+}
+.searchField .mantine-TextInput-wrapper[data-disabled] .mantine-TextInput-section {
+  color: var(--disabled-ink);
+}
+.searchField .searchFieldClear {
+  cursor: pointer;
+  outline-offset: -5px;
+}
+.searchFieldClear svg {
+  background: var(--inset);
+  border-radius: 50%;
+  padding: 3px;
+  stroke-width: 2.4;
+}
+.searchFieldClear:is(:hover, :focus-visible) svg {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+@media (pointer: coarse) {
+  .searchField .mantine-TextInput-input {
+    font-size: 1rem;
+  }
+}

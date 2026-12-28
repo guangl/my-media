@@ -1,6 +1,7 @@
 import { useState } from "react";
-import { Button, Group, Menu, Select, TextInput, Tooltip } from "@mantine/core";
-import { Ellipsis, RefreshCw, Search } from "lucide-react";
+import { Button, Group, Menu, Select, Tooltip } from "@mantine/core";
+import { Ellipsis, RefreshCw } from "lucide-react";
+import { SearchField } from "../ui/SearchField";
 import type { useLibraryCatalog } from "./useLibraryCatalog";
 import type { useCatalogTable } from "./useCatalogTable";
 
@@ -52,12 +53,11 @@ export function CatalogFilters({
         }}
       >
         <div className="pair">
-          <TextInput
+          <SearchField
             aria-label="查找"
-            leftSection={<Search size={16} aria-hidden />}
             value={search}
             placeholder="名称、拼音、首字母、路径或来源 ID"
-            onChange={(e) => setSearch(e.target.value)}
+            onChange={setSearch}
           />
           {grouped && (
             <Select

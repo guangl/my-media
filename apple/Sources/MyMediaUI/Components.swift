@@ -191,19 +191,8 @@ public struct MediaHeading: View {
     package var body: some View {
       VStack(spacing: 0) {
         HStack(spacing: 8) {
-          HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(
-              true)
-            TextField(prompt, text: $query).focused($focused).textFieldStyle(.plain)
-              .submitLabel(.search).onSubmit { finish(query) }
-            if !query.isEmpty {
-              Button("清除", systemImage: "xmark.circle.fill") {
-                query = ""
-                focused = true
-              }.labelStyle(.iconOnly).buttonStyle(MediaButtonStyle(.inline))
-            }
-          }.padding(.horizontal, 12).frame(minHeight: 44).mediaFieldSurface(
-            focused: focused, radius: 14)
+          MediaSearchField(prompt, text: $query, focus: $focused)
+            .onSubmit { finish(query) }
           if focused {
             Button("取消") {
               query = ""
