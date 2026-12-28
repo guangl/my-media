@@ -247,7 +247,7 @@ def connection_and_schedule(ui: Scenario):
         rules = dict(rules=dict(provider=provider)) if provider else None
         ui.mount("Review", props, dict(rpc, services=dict(services=[]), checkPaths=None, scanRules=rules))
         ui.click("核对媒体库配置")
-        ui.check(label, "请在任务页查看失败原因")
+        ui.check(label, "请在概览页查看失败原因")
     ui.mount("Review", props, dict(services=dict(services=[]), listTasks=None))
     ui.click("核对媒体库配置")
     ui.check("无法核对配置")

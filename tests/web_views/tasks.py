@@ -6,12 +6,8 @@ from .harness import Scenario
 
 
 def scan_tasks(ui: Scenario):
-    page = ui.page
-    props = dict(id="", status="all")
-    ui.mount("Tasks", props, rpc=dict(watchTasks=None))
+    ui.mount("Tasks", dict(id="a"), rpc=dict(watchTasks=None))
     ui.check("无法获取最新状态，正在重连")
-    ui.mount("Tasks", props, rpc=dict(watchTasks=[]))
-    ui.check("还没有扫描记录")
     running = dict(
         id="a",
         library="动画",
@@ -24,21 +20,14 @@ def scan_tasks(ui: Scenario):
     )
     failed = dict(running, library="电影", id="b", status="failed")
     rpc = dict(watchTasks=[running, failed], manageTask={})
-    ui.mount("Tasks", props, rpc)
-    ui.check("custom", "全选可操作任务（2）")
-    first = page.get_by_role("checkbox", name="选择 动画")
-    first.check()
-    first.uncheck()
-    assert not page.get_by_text("批量暂停（1）").count()
-    page.get_by_role("checkbox", name="全选可操作任务（2）").check()
-    ui.click("批量重试（1）")
-    page.get_by_text("批量重试（1）").wait_for(state="hidden")
-    assert first.is_checked() and not page.get_by_role("checkbox", name="选择 电影").is_checked()
-    assert ui.calls("manageTask") == [dict(action="retry", id="", ids=["b"])]
-    ui.mount("Tasks", dict(props, id="b"), rpc)
+    ui.mount("Tasks", dict(id="a"), rpc)
+    ui.check("custom", "动画 · 扫描中")
+    ui.click("暂停")
+    assert ui.calls("manageTask") == [dict(action="pause", id="a", ids=[])]
+    ui.mount("Tasks", dict(id="b"), rpc)
     ui.click("重试")
     assert ui.calls("manageTask") == [dict(action="retry", id="b", ids=[])]
-    ui.mount("Tasks", dict(props, id="gone"), rpc)
+    ui.mount("Tasks", dict(id="gone"), rpc)
     ui.check("最近任务中未找到此记录")
 
 

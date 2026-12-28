@@ -6,7 +6,7 @@ import subprocess
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Thread
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -45,10 +45,13 @@ class DownloadFixture(BaseHTTPRequestHandler):
 
 def check_task_tabs(page):
     tabs = page.get_by_role("main").get_by_role("group", name="任务页面")
-    for label, heading in (("信息补全", "信息补全"), ("任务进度", "后台任务")):
+    tabs.get_by_role("button", name="任务进度", pressed=True).wait_for()
+    assert tabs.get_by_role("button").all_text_contents() == ["任务进度", "运行记录"]
+    for label, heading in (("运行记录", "订阅运行记录"), ("任务进度", "后台任务")):
         tabs.get_by_role("button", name=label).click()
         tabs.get_by_role("button", name=label, pressed=True).wait_for()
-        panel = page.locator("section.panel").filter(has=page.get_by_role("heading", name=heading))
+        page.get_by_role("heading", name=heading, exact=True).wait_for()
+        panel = page.locator("main.tasks > .taskTabs + *")
         panel.wait_for()
         for width in (1440, 390):
             page.set_viewport_size({"width": width, "height": 850})
@@ -60,7 +63,8 @@ def check_task_tabs(page):
             assert row["x"] > 0 and abs(row["x"] - content["x"]) < 1, (row, content)
             assert abs(row["width"] - content["width"]) < 1, (row, content)
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
-    assert "status=completed" in page.url
+    assert not page.get_by_role("heading", name="扫描任务").count()
+    assert not page.get_by_role("combobox", name="任务状态").count()
 
 
 def check_job_controls(page, address):
@@ -428,7 +432,7 @@ with TemporaryDirectory() as tmp, sync_playwright() as playwright:
         page.get_by_text("保存计划", exact=True).click()
         page.get_by_text("扫描计划已保存").wait_for()
         assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
-        page.goto(api.base + "/tasks?status=completed")
+        page.goto(api.base + "/tasks?page=completion&status=completed")
         page.get_by_text("暂无画面核查与字幕处理记录").wait_for()
         kind = page.get_by_role("combobox", name="后台类型")
         assert kind.input_value() == "画面核查与字幕处理"
@@ -459,26 +463,19 @@ with TemporaryDirectory() as tmp, sync_playwright() as playwright:
         page.wait_for_function("() => [...document.querySelectorAll('input')].some(i=>i.value==='间隔 30 秒')")
         if dest := os.getenv("MYMEDIA_TASK_SCREENSHOT"):
             page.screenshot(path=dest, full_page=True)
-        page.get_by_role("link", name="电影样例").click()
+        check_task_tabs(page)
+        assert not any(r.endswith("/WatchTasks") for r in requests)
+        page.goto(api.base + "/")
+        page.locator(".scanRow").filter(has_text="电影样例").first.click()
         page.get_by_text("已统计 1 个视频文件").wait_for()
         assert not page.get_by_role("group", name="任务页面").count()
         assert sum(r.endswith("/WatchTasks") for r in requests) == 1
         assert task["id"] in page.url
         page.reload()
-        page.get_by_text("返回列表").click()
-        assert "status=completed" in page.url
+        page.get_by_text("返回概览").click()
+        page.locator(".scanRow").first.wait_for()
         assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
-        check_task_tabs(page)
         check_job_controls(page, api.base)
-        page.get_by_role("link", name="电影样例").wait_for()
-        assert page.get_by_role("combobox",name="任务状态").input_value() == "全部状态"
-        choose(page.get_by_role("combobox", name="任务状态"), "running")
-        page.get_by_text("当前没有「扫描中」",exact=False).wait_for()
-        page.get_by_role("button",name="查看全部扫描").click()
-        page.get_by_role("link",name="电影样例").wait_for()
-        choose(page.get_by_role("combobox", name="任务状态"), "completed")
-        assert not page.get_by_label("选择 电影样例").count()
-        assert not page.get_by_text("批量重试").count()
         # A watcher scan triggered by the rename would supersede the manual
         # failure while we exercise the retry controls on its detail page.
         library = api("ListLibraries")["libraries"][0]["id"]
@@ -490,30 +487,11 @@ with TemporaryDirectory() as tmp, sync_playwright() as playwright:
         failed = api("ManageTask", {"action": "scan", "id": library})["id"]
         wait_for(api, "failed", failed)
         manual_failure = failed
-        failed_check = page.get_by_label("选择 电影样例", exact=True)
-        failed_link = page.locator(".line").filter(has=failed_check).get_by_role("link", name="电影样例")
-        page.goto(api.base + "/tasks?status=failed")
-        failed_link.click()
-        page.reload()
-        page.get_by_text("返回列表").click()
-        assert "status=failed" in page.url
-        failed_link.click()
+        page.goto(api.base + "/tasks?id=" + failed)
         page.get_by_text("重试", exact=True).wait_for()
-        page.route("**/ManageTask", lambda route: route.fulfill(status=409), times=2)
+        page.route("**/ManageTask", lambda route: route.fulfill(status=409), times=1)
         page.get_by_text("重试", exact=True).click()
         page.get_by_text("任务状态已变化或连接中断", exact=False).wait_for()
-        page.get_by_text("返回列表").click()
-        failed_check.check()
-        with page.expect_response("**/ManageTask") as rejected:
-            page.get_by_role("button", name="批量重试").click()
-        assert rejected.value.status == 409
-        all_tasks = page.get_by_label("全选可操作任务", exact=False)
-        all_tasks.check()
-        all_tasks.uncheck()
-        assert not failed_check.is_checked()
-        failed_link.click()
-        page.get_by_text("重试", exact=True).wait_for()
-        failed = parse_qs(urlsplit(page.url).query)["id"][0]
         (root / "gone").rename(a)
         # Drop the subscription while the server completes the retry.
         page.context.set_offline(True)
@@ -641,10 +619,10 @@ with TemporaryDirectory() as tmp, sync_playwright() as playwright:
             page.get_by_role("button", name="更多操作", exact=True).click()
             page.get_by_role("menuitem", name="重新扫描").click()
         assert submitted.value.ok
-        page.get_by_role("tooltip").get_by_text("扫描已提交，可在任务页查看。").wait_for()
+        page.get_by_role("tooltip").get_by_text("扫描已提交，可在概览页查看。").wait_for()
         assert not page.locator(".results .warn").filter(has_text="扫描已提交").count()
         wait_for(api, "completed")
-        page.get_by_text("扫描已提交，可在任务页查看。").wait_for(state="hidden")
+        page.get_by_text("扫描已提交，可在概览页查看。").wait_for(state="hidden")
         assert library in page.url
         page.get_by_text("实时监听与扫描规则").click()
         page.get_by_label("通配符").fill("*.tmp")
@@ -663,7 +641,7 @@ with TemporaryDirectory() as tmp, sync_playwright() as playwright:
         assert not page.get_by_text("手动扫描的前置任务").count()
         assert not page.get_by_text("按条件扫描").count()
         page.get_by_role("button", name="扫描", exact=True).click()
-        page.get_by_text("扫描已提交，可在任务页查看进度。").wait_for()
+        page.get_by_text("扫描已提交，可在概览页查看进度。").wait_for()
         assert {"success","failure"} <= {m["type"] for m in notifications.messages}, notifications.messages
         assert all(str(a) not in m["body"] for m in notifications.messages)
         check_subscriptions(page, api.base)

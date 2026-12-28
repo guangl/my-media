@@ -22,7 +22,7 @@ export const StackDetail = memo(function StackDetail({ task }: { task?: Task }) 
         </p>
       )}
       {task.dependsOn && (
-        <Link to="/tasks" search={{ status: "all", id: task.dependsOn }}>
+        <Link to="/tasks" search={{ id: task.dependsOn }}>
           查看前置任务
         </Link>
       )}

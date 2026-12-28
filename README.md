@@ -150,7 +150,7 @@ Rust 服务从 [main.rs](server/app/src/main.rs) 启动。每个业务模块以�
 | 文件操作与查重 | [文件系统要求与中断处理](docs/M7进展.md)、[混合负载](tests/playback_load.py)、[局域网驱动](tests/playback_lan.py)及[文件保护测试](tests/test_playback_lan.py)、[验收报告](tests/playback_report.py)及[判定测试](tests/test_playback_report.py)、[操作计划、校验与执行](server/app/src/files)、[查重](server/app/src/files/duplicates.rs)、[深检](server/app/src/files/deep.rs)、[HTTP 接口](server/app/src/http/files.rs)、[硬链接测试](server/app/src/files/tests.rs)、[中断恢复测试](tests/file_actions.py)、[操作结果核对](web/src/features/catalog/fileOutcome.ts)和[对应测试](web/src/features/catalog/fileOutcome.test.ts) |
 | 媒体库与设置 | [媒体库封面](web/src/features/libraries/LibraryArtwork.tsx)、[扫描计划](web/src/features/configuration/Schedule.tsx)、[后台任务策略与目录事件](server/migrations/0016_background.sql)、[提交后通知](server/migrations/0022_worker_wakeups.sql)、[后台唤醒](server/app/src/db/wake.rs)、[通知设置](web/src/features/settings/Apprise.tsx)、[Apprise 投递](server/app/src/notifications)、[原生表单校验回归](tests/web_views/setup.py)、[只读目录浏览](server/app/src/library/paths.rs)、[目录选择器](web/src/features/libraries/DirectoryPicker.tsx)、[元数据语言](web/src/features/libraries/languages.ts)、[设置页](web/src/features/settings/SettingsPage.tsx)、[设置路由](web/src/routes/settings.tsx)、[浏览器回归](tests/browser.py) |
 | 重复文件 | [保留建议](server/crates/media-organizer-core/src/lib.rs)、[轨道对比与理由文案](web/src/features/catalog/duplicateQuality.ts)、[预览入口](web/src/features/catalog/Duplicates.tsx) |
-| 后台任务与监控 | [限额与记录](server/app/src/background)、[任务页](web/src/features/tasks/BackgroundJobs.tsx)、[信息补全](web/src/features/tasks/Completion.tsx)、[仪表盘](deploy/monitoring/dashboard.json)、[隔离验收](tests/monitoring.py) |
+| 后台任务与监控 | [限额与记录](server/app/src/background)、[任务页](web/src/features/tasks/BackgroundJobs.tsx)、[仪表盘](deploy/monitoring/dashboard.json)、[隔离验收](tests/monitoring.py) |
 | 角色与配音 | [接口](server/app/src/http/characters.rs)、[资料匹配](server/app/src/metadata/characters)、[Bangumi](server/app/src/metadata/source/characters.rs)、[角色档案](apple/Sources/MyMediaKit/Shelf/CharacterDirectory.swift) |
 | 格式识别与播放策略 | [格式规则](server/crates/media-format-core/src)、[本地 HLS 清单](server/app/src/media/hls)、[会话策略](server/app/src/playback/plan.rs)、[字幕分发](server/app/src/playback/subtitles)、[真实文件测试](tests/local_media.py) |
 | Apple 传输与图片 | [MediaTransferCore](apple/Sources/MediaTransferCore)、[MediaArtworkCore](apple/Sources/MediaArtworkCore)、[公共接口测试](apple/Tests/MediaCoreTests/CoreLibraryTests.swift) |
@@ -241,7 +241,7 @@ MYMEDIA_MEDIA_ROOT="$(cd deploy/media && pwd -P)" cargo run --locked --manifest-
 
 1. 打开 http://127.0.0.1:8787/setup ，填写 PostgreSQL 连接信息。测试连接只读取版本信息。选择“初始化专用库”后才执行迁移并保存配置。已有配置由服务端管理。
 2. 填写媒体库标题，选择媒体类型和元数据语言。点击“选择目录”浏览服务端挂载，勾选 1 至 32 个可读目录。禁止越界、符号链接及同库嵌套目录。
-3. 选择“创建并扫描”。在 /tasks 查看任务，点击库名进入详情。勾选多条任务可以批量暂停、继续、取消或重试。操作中有一项不符合条件时整批回滚。任务页展示最近 100 条。
+3. 选择“创建并扫描”。在“概览”的“最近任务”中点击库名查看扫描详情，可按状态暂停、继续、取消或重试。
 4. 进入“设置”可选择跟随系统、浅色或深色，并修改服务器名称和缓存上限。并发数由服务端根据可用 CPU 自动设置。可查看 PostgreSQL 的配置位置和测试连接。Redis、TMDB、Bangumi 和 qBittorrent 在保存前会测试连接，暂时不配置也能扫描。仅在服务地址和用户名都不变时，留空才会复用已保存的密钥。
 5. 在 Mac 上用 Xcode 27.2，执行 `cd apple && DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer xcrun swift run MyMedia`。iPhone 工程位于 [apple/Phone](apple/Phone)，需在 Xcode 中选定开发团队并完成签名。客户端会记住输入的服务地址并订阅最近扫描状态。Mac 和 iPhone 均可填写域名或 IP，例如 `https://media.example.com`、`http://nas.local:8787` 或 `192.168.1.10:8787`。省略协议时使用 HTTP，非标准端口需显式填写。反向代理可保留路径前缀，如 `https://media.example.com/mymedia`。为支持用户指定的 HTTP 域名，两端打包时放宽了应用级 ATS 限制。HTTP 明文传输仅建议用于可信网络，HTTPS 请使用系统信任的证书。服务端默认无认证，请勿直接暴露到公网。
 

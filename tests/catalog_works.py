@@ -265,37 +265,6 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
             page.locator(".jobGroup.done > summary").filter(has_text="260").click()
             page.locator(".jobGroup.done .jobEntry").nth(99).scroll_into_view_if_needed()
             page.locator(".jobGroup.done .jobEntry").nth(100).wait_for()
-            page.get_by_role("button", name="信息补全").click()
-
-            def choose_scope(label, option):
-                page.get_by_role("combobox", name=label, exact=True).click()
-                page.get_by_role("option", name=option, exact=True).click()
-
-            choose_scope("补全内容", "字幕补全")
-            choose_scope("处理范围", "指定作品或季")
-            search = page.get_by_role("textbox", name="搜索补全对象")
-            # Wait for the initial list before starting a second request. The
-            # browser may cancel the first response when the query changes.
-            other = page.get_by_role("checkbox", name="系列2", exact=True)
-            other.wait_for()
-            search.fill("  系列1  ")
-            with page.expect_response(lambda r: r.url.endswith("/Catalog") and r.ok):
-                search.press("Enter")
-            other.wait_for(state="detached")
-            page.get_by_role("checkbox", name="系列1", exact=True).check()
-            choose_scope("季", "第 1 季")
-            page.get_by_text("已选 1 项", exact=True).wait_for()
-            choose_scope("处理范围", "指定文件")
-            assert search.input_value() == ""
-            page.get_by_text("已选 1 项", exact=True).wait_for(state="hidden")
-            files = page.locator("main.tasks").get_by_role("checkbox")
-            files.first.check()
-            files.nth(1).check()
-            page.get_by_text("已选 2 项", exact=True).wait_for()
-            files.first.uncheck()
-            page.get_by_text("已选 1 项", exact=True).wait_for()
-            page.get_by_role("button", name="清空选择").click()
-            page.get_by_text("已选 1 项", exact=True).wait_for(state="hidden")
             page.goto(api.base+"/settings")
             page.get_by_role("link",name="文件命名").click()
             page.get_by_role("button", name="平铺到库根目录").click()

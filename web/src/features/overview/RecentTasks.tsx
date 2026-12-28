@@ -1,6 +1,6 @@
 import { EmptyState } from "../ui/EmptyState";
 import { Link } from "@tanstack/react-router";
-import { ChevronRight, ListChecks, ListVideo, ScanLine } from "lucide-react";
+import { ListChecks, ListVideo, ScanLine } from "lucide-react";
 import type { Task } from "../../gen/mymedia/v1/system_pb";
 import { labels } from "../common/taskLabels";
 import { PanelHeader } from "../ui/Panel";
@@ -17,23 +17,14 @@ export function RecentTasks({
 }) {
   return (
     <section className="scans">
-      <PanelHeader
-        icon={ListChecks}
-        title="最近任务"
-        actions={
-          <Link to="/tasks">
-            查看全部
-            <ChevronRight aria-hidden size={16} />
-          </Link>
-        }
-      />
+      <PanelHeader icon={ListChecks} title="最近任务" />
       {failed ? (
         <Notice kind="error">无法读取任务，请重新检测。</Notice>
       ) : loading ? (
         <Notice>正在查询…</Notice>
       ) : tasks.length ? (
         tasks.slice(0, 5).map((t) => (
-          <Link className="scanRow" key={t.id} to="/tasks" search={{ id: t.id, status: "all" }}>
+          <Link className="scanRow" key={t.id} to="/tasks" search={{ id: t.id }}>
             <ScanLine size={18} aria-hidden />
             <div>
               <h3>{t.library}</h3>

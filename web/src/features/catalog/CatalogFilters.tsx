@@ -124,7 +124,7 @@ export function CatalogFilters({
           )}
           <Tooltip
             opened={scanTip}
-            label={<span role="status">扫描已提交，可在任务页查看。</span>}
+            label={<span role="status">扫描已提交，可在概览页查看。</span>}
             withArrow
           >
             <span>

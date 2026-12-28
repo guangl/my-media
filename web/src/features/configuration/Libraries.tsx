@@ -61,7 +61,7 @@ export function Libraries() {
       setError("");
       setNotice("");
       await api.manageTask({ action: "scan", id });
-      setNotice("扫描已提交，可在任务页查看进度。");
+      setNotice("扫描已提交，可在概览页查看进度。");
     } catch (e) {
       setError(message(e));
     }
@@ -229,7 +229,7 @@ export function Review({ data, libraries }: { data: GetStatusResponse; libraries
         if (!provider) problems.push("无法读取采集来源，请重试。");
         if (provider === "tmdb" && !saved.some((s) => s.provider === "tmdb" && s.hasSecret))
           problems.push("缺少 TMDB 凭据，请在服务连接中填写。");
-        if (task?.status === "failed") problems.push(task.reason || "请在任务页查看失败原因。");
+        if (task?.status === "failed") problems.push(task.reason || "请在概览页查看失败原因。");
         rows.push({
           library,
           paths: paths.status === "fulfilled" ? paths.value.results : [],
@@ -250,7 +250,7 @@ export function Review({ data, libraries }: { data: GetStatusResponse; libraries
       id="review"
       title="配置汇总"
       actions={
-        <Link to="/tasks" search={{ status: "all" }}>
+        <Link to="/">
           查看扫描进度 <ArrowUpRight size={16} aria-hidden />
         </Link>
       }

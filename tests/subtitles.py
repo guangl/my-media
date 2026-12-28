@@ -293,19 +293,18 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp, T
                 save = collect_coverage(page, "subtitles")
                 page.goto(api.base + "/catalog")
                 assert not page.get_by_role("button", name="字幕补全", exact=True).count()
-                page.goto(api.base + "/tasks")
-                page.get_by_role("button", name="信息补全").click()
-                page.get_by_role("combobox", name="补全内容").click()
-                page.get_by_role("option", name="字幕补全").click()
-                page.get_by_text("翻译服务请求失败", exact=False).first.wait_for()
-                if shot := os.getenv("MYMEDIA_SUBTITLE_SCREENSHOT"):
-                    page.get_by_role("button", name="补全整库缺失字幕").hover()
-                    page.screenshot(path=shot, animations="disabled")
-                failed = page.locator(f'[data-subtitle-item="{jobs["Failure"]["id"]}"]')
-                failed.get_by_role("button", name="重试").click()
-                page.get_by_text("已加入 1 个任务", exact=False).wait_for()
                 if save:
+                    page.goto(api.base + "/component-test.html?subtitles&library=" + lib)
+                    page.get_by_text("翻译服务请求失败", exact=False).first.wait_for()
+                    if shot := os.getenv("MYMEDIA_SUBTITLE_SCREENSHOT"):
+                        page.get_by_role("button", name="补全整库缺失字幕").hover()
+                        page.screenshot(path=shot, animations="disabled")
+                    failed = page.locator(f'[data-subtitle-item="{jobs["Failure"]["id"]}"]')
+                    failed.get_by_role("button", name="重试").click()
+                    page.get_by_text("已加入 1 个任务", exact=False).wait_for()
                     save()
+                else:
+                    assert queue("Failure")["queued"] == 1
                 browser.close()
         else:
             assert queue("Failure")["queued"] == 1

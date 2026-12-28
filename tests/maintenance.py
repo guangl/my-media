@@ -122,8 +122,8 @@ with psycopg.connect(url, autocommit=True) as db, tempfile.TemporaryDirectory() 
                 requests = []
                 page.on("request", lambda request: requests.append(request.url))
                 page.goto(api.base + "/tasks")
-                for heading in ["后台任务", "扫描任务"]:
-                    page.get_by_role("heading", name=heading, exact=True).wait_for()
+                page.get_by_role("heading", name="后台任务", exact=True).wait_for()
+                assert not page.get_by_role("heading", name="扫描任务").count()
                 assert not page.get_by_text("服务维护", exact=True).count()
                 assert not any("/manage/maintenance" in path for path in requests)
                 assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
