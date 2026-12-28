@@ -8,7 +8,7 @@ use connectrpc::{ConnectError, ErrorCode};
 use futures_util::future::join_all;
 use serde_json::{Value, json};
 
-use super::{Job, mapping, policy::combine, set_batch, translation::enabled};
+use super::{Job, bangumi_hint, mapping, policy::combine, set_batch, translation::enabled};
 
 pub(super) async fn collect(
     pool: &db::Db,
@@ -114,6 +114,27 @@ async fn collect_native<'a>(
         }
         return Ok(result.map(|(id, fields)| (job.provider.clone(), id, fields)));
     }
+    let subject = if job.kind == "anime"
+        && job.tmdb_hint().is_none()
+        && job.fields["mediaType"] != "movie"
+        && string(&job.fields["groupId"]).is_empty()
+        && !job.locked.iter().any(|key| key == "bangumiId")
+    {
+        job.fields["bangumiId"]
+            .as_str()
+            .filter(|id| valid_id("bangumi", id))
+            .or_else(|| bangumi_hint(&job.path, &job.root))
+    } else {
+        None
+    };
+    let anibt = if let Some(id) = subject
+        && let Ok(mut source) = Source::load(pool, "bangumi", &job.language, "tv".into()).await
+    {
+        set_batch(&mut source, job);
+        source.anibt(id).await
+    } else {
+        None
+    };
     // A title search for a sequel often returns Bangumi's first season.
     // An explicit series tag alone is not evidence of an episode crosswalk.
     if job.kind == "anime"
@@ -140,9 +161,12 @@ async fn collect_native<'a>(
     if job.kind == "anime" || !string(&job.fields["bangumiId"]).is_empty() {
         providers.push("bangumi");
     }
-    if tv {
+    if subject.is_some() && job.provider == "auto" {
+        providers = vec!["bangumi", "tmdb"];
+    } else if tv {
         providers.push("tvmaze");
     }
+    let anibt = anibt.as_ref();
     let request = |name| async move {
         let mapped = string(&job.fields["bangumiId"]);
         let existing = if name == job.provider {
@@ -150,12 +174,17 @@ async fn collect_native<'a>(
         } else if name == "tmdb" && string(&job.fields["groupId"]).is_empty() {
             job.tmdb_hint().unwrap_or("")
         } else if name == "bangumi" {
-            &mapped
+            subject.unwrap_or(&mapped)
         } else {
             ""
         };
         let mut hits = Vec::new();
-        let result = collect_one(pool, job, name, existing, &job.series, &mut hits).await;
+        let title = anibt
+            .as_ref()
+            .and_then(|data| data["original"].as_str())
+            .filter(|s| name == "tmdb" && !s.is_empty())
+            .unwrap_or(&job.series);
+        let result = collect_one(pool, job, name, existing, title, &mut hits).await;
         (name, result, hits)
     };
     // Resolve an established identity before asking supplementary sources.
@@ -211,6 +240,23 @@ async fn collect_native<'a>(
                 }
             }
             Err(e) => failures.push(e.message.unwrap_or_default()),
+        }
+    }
+    if let Some(data) = anibt {
+        if let Some((provider, id, fields)) = &mut result {
+            if provider == "bangumi" && subject == Some(id.as_str()) {
+                for key in ["date", "original", "poster"] {
+                    if string(&fields[key]).is_empty() {
+                        fields[key] = data[key].clone();
+                    }
+                }
+                fields["_anibt"] = data["_anibt"].clone();
+                covers.push(string(&data["poster"]));
+            }
+        } else if job.provider == "auto"
+            && let Some(id) = subject
+        {
+            return Ok(Some(("bangumi".into(), id.to_owned(), data.clone())));
         }
     }
     if result.is_none() && !failures.is_empty() {

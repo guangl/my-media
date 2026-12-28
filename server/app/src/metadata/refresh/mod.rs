@@ -58,12 +58,22 @@ struct Job {
 
 pub(crate) fn tmdb_hint<'a>(path: &'a str, root: &str) -> Option<&'a str> {
     static TAG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\[tmdbid=([0-9]+)\]").unwrap());
+    path_id(path, root, &TAG, "tmdb")
+}
+
+fn bangumi_hint<'a>(path: &'a str, root: &str) -> Option<&'a str> {
+    static TAG: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?i)\[bangumiid=([0-9]+)\]").unwrap());
+    path_id(path, root, &TAG, "bangumi")
+}
+
+fn path_id<'a>(path: &'a str, root: &str, tag: &Regex, provider: &str) -> Option<&'a str> {
     let relative = Path::new(path).strip_prefix(root).ok()?.to_str()?;
-    let mut ids = TAG
+    let mut ids = tag
         .captures_iter(relative)
         .map(|m| m.get(1).unwrap().as_str());
     let first = ids.next()?;
-    (valid_id("tmdb", first) && ids.all(|id| id == first)).then_some(first)
+    (valid_id(provider, first) && ids.all(|id| id == first)).then_some(first)
 }
 
 impl Job {

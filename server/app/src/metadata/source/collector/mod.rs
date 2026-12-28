@@ -1,10 +1,10 @@
-use super::{Source, fail, first, string};
+use super::{HTTP, Source, fail, first, string};
 use crate::db::Result;
 use crate::metadata::{chinese_field, chinese_text};
 use crate::mymedia::v1::Candidate;
 use crate::providers::valid_id;
 use chrono::NaiveDate;
-use connectrpc::ConnectError;
+use connectrpc::{ConnectError, ErrorCode};
 use serde_json::{Value, json};
 use std::time::Duration;
 
@@ -198,7 +198,61 @@ fn listed_episode(data: &Value, tmdb: bool, id: &str, season: u32, episode: u32)
     Some(row.clone())
 }
 
+fn complete_subject(subject: &Value, id: &str) -> Option<Vec<Value>> {
+    let count = subject["eps_count"].as_u64()?;
+    if string(&subject["id"]) != id || subject["type"] != 2 || count == 0 {
+        return None;
+    }
+    let rows: Vec<_> = subject["eps"]
+        .as_array()?
+        .iter()
+        .filter(|ep| ep["type"] == 0)
+        .cloned()
+        .collect();
+    (rows.len() as u64 == count
+        && rows.iter().enumerate().all(|(i, ep)| {
+            number(ep, false) == Some(i as u64 + 1) && valid_id("bangumi", &string(&ep["id"]))
+        }))
+    .then_some(rows)
+}
+
+fn anibt_series(data: &Value, id: &str) -> Option<Value> {
+    if data["ok"] != true {
+        return None;
+    }
+    let mut matches = data["data"]["byWeekday"]
+        .as_array()?
+        .iter()
+        .filter_map(|day| day["animes"].as_array())
+        .flatten()
+        .filter(|row| string(&row["bgmId"]) == id && row["kind"] == "TV");
+    let row = matches.next()?;
+    let title = first(&row["title"], &["chinese", "primary", "japanese"]);
+    if matches.next().is_some() || title.is_empty() {
+        return None;
+    }
+    let poster = row["cover"]
+        .as_str()
+        .filter(|s| s.starts_with("https://r2.anibt.net/anime_covers/"))
+        .unwrap_or_default();
+    Some(
+        json!({"title":title,"original":row["title"]["japanese"],"poster":poster,"date":row["premiereDate"],"bangumiId":id,"mediaType":"tv","_anibt":row["animeId"]}),
+    )
+}
+
 impl Source {
+    pub(in crate::metadata) async fn anibt(&self, id: &str) -> Option<Value> {
+        if self.base != "https://api.bgm.tv/v0" || !valid_id("bangumi", id) {
+            return None;
+        }
+        // Public endpoint. Never forward a provider token or personal RSS URL.
+        let data = self
+            .shared(HTTP.get(format!("https://anibt.net/api/seasons/anime?bgmId={id}")))
+            .await
+            .ok()?;
+        anibt_series(&data, id)
+    }
+
     pub(super) async fn batch_episode(&self, id: &str, season: u32, episode: u32) -> Option<Value> {
         if self.batch.is_none() || season == 0 || episode == 0 {
             return None;
@@ -244,11 +298,33 @@ impl Source {
     ) -> Result<()> {
         let kind = u8::from(special);
         for offset in (0..10000_u64).step_by(100) {
-            let page = self
+            let page = match self
                 .shared(self.get(&format!(
                     "/episodes?subject_id={id}&type={kind}&limit=100&offset={offset}"
                 )))
-                .await?;
+                .await
+            {
+                Ok(page) => page,
+                Err(error)
+                    if error.code == ErrorCode::DeadlineExceeded
+                        && offset == 0
+                        && !special
+                        && self.base == "https://api.bgm.tv/v0"
+                        && valid_id("bangumi", id) =>
+                {
+                    let subject = self
+                        .shared(HTTP.get(format!(
+                            "https://api.bgm.tv/subject/{id}?responseGroup=large"
+                        )))
+                        .await?;
+                    let rows = complete_subject(&subject, id).ok_or(error)?;
+                    for (i, ep) in rows.iter().enumerate() {
+                        visit(i as u64 + 1, ep)?;
+                    }
+                    return Ok(());
+                }
+                Err(error) => return Err(error),
+            };
             let data = page["data"].as_array().ok_or_else(fail)?;
             for ep in data {
                 if ep.get("type").is_none_or(|t| *t == kind)
