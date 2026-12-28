@@ -186,7 +186,7 @@ def files_and_reloads(ui: Scenario):
         ),
     ]
     ui.mount("LibraryView", props, dict(catalog=dict(items=rows), scanRules=None))
-    ui.check("ABC demo", "2025", "暂无封面", "S01 E02", "等待采集", "正在采集", "2 分钟", "分集简介", "重逢")
+    ui.check("ABC demo", "2025", "无编号", "S01 E02", "等待采集", "正在采集", "2 分钟", "分集简介", "重逢")
 
     # Keep the drawer mounted even after execution clears the catalog selection.
     base = "/manage/files/a"
@@ -243,7 +243,7 @@ def files_and_reloads(ui: Scenario):
 def details(ui: Scenario):
     for kind, changes, label in [
         ("movie", dict(provider="av", externalId="XYZ"), "XYZ"),
-        ("movie", dict(path="/media/.private-video/clip.mp4"), "clip.mp4"),
+        ("movie", dict(path="/media/.private-video/clip.mp4"), "demo"),
         ("anime", dict(episode="3", series=""), "第 3 集"),
     ]:
         row = dict(
@@ -260,6 +260,8 @@ def details(ui: Scenario):
         props = dict(lib=dict(library, kind=kind), initial=row, files=True, season="")
         ui.mount("LibraryView", props, dict(catalog=dict(items=[row]), scanRules=None))
         ui.check("正在更新资料", "来源暂时不可用", label, "测试简介")
+        ui.page.get_by_role("tab", name="匹配", exact=True).click()
+        ui.page.get_by_role("button", name="AI 补全").wait_for()
 
 
 def catalog_edit(ui: Scenario):
@@ -406,9 +408,10 @@ def unavailable(ui: Scenario):
         for method, args in calls
         if method == "catalog"
     )
-    for result, label in [(dict(items=[]), "没有匹配的条目"), (None, "查询失败，请重试。")]:
-        ui.mount("Completion", rpc=dict(rpc, catalog=result))
-        ui.select("处理范围", "指定文件")
-        page.get_by_label("搜索补全对象").fill("空目录")
-        ui.click("查找")
+    for result, label in [(dict(items=[]), "没有符合条件的记录。"), (None, "读取失败，请检查数据库连接。")]:
+        ui.mount("LibraryView", dict(lib=library, files=True, season=""), dict(rpc, catalog=result))
+        search = page.get_by_role("textbox", name="查找", exact=True)
+        search.fill("空目录")
+        search.press("Enter")
+        page.wait_for_function("requests.some(([method, args]) => method === 'catalog' && args.query === '空目录')")
         ui.check(label)

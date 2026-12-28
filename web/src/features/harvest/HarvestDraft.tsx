@@ -11,14 +11,9 @@ import type { HarvestActions } from "./actions";
 
 export function useHarvestDraft(lib: Library) {
   const [kind, setKind] = useState<Kind>(
-    lib.roots.some((root) => root.endsWith("/.private-video"))
-      ? "av"
-      : lib.kind === "movie" || lib.kind === "documentary"
-        ? "movie"
-        : "series",
+    lib.kind === "movie" || lib.kind === "documentary" ? "movie" : "series",
   );
   const [langs, setLangs] = useState(lib.language || "zh-CN");
-  const [ai, setAi] = useState(false);
   const [input, setInput] = useState("");
   const [missing, setMissing] = useState("");
   const [source, setSource] = useState("");
@@ -28,7 +23,7 @@ export function useHarvestDraft(lib: Library) {
   const [autoExport, setAutoExport] = useState(false);
   const config = useQuery({
     queryKey: ["harvest-settings", lib.id],
-    queryFn: () => call<{ ai: boolean; translation: boolean }>(lib.id, "settings"),
+    queryFn: () => call<{ translation: boolean }>(lib.id, "settings"),
   });
   const languages = langs.split(/[ ,，]+/).filter(Boolean);
   const visible = preview
@@ -48,8 +43,6 @@ export function useHarvestDraft(lib: Library) {
     setKind,
     langs,
     setLangs,
-    ai,
-    setAi,
     input,
     setInput,
     missing,
@@ -93,8 +86,6 @@ export function HarvestDraft({
     setKind,
     langs,
     setLangs,
-    ai,
-    setAi,
     input,
     setInput,
     missing,
@@ -126,7 +117,6 @@ export function HarvestDraft({
         ...w,
         languages,
         provider: w.provider || (w.kind !== "av" && source ? source : undefined),
-        ai: ai && w.kind !== "av",
         export: autoExport ? exportOptions() : undefined,
       }));
     const result = await call<{ batch: string; count: number }>(lib.id, "submit", { items });
@@ -164,13 +154,6 @@ export function HarvestDraft({
         番号会查询 R18.dev、JAVDatabase 和 JavDB。
       </small>
       <Group>
-        {config.data?.ai && (
-          <Checkbox
-            label="允许 AI 用片名、年份和候选消歧"
-            checked={ai}
-            onChange={(e) => setAi(e.target.checked)}
-          />
-        )}
         {["tmdb", "bangumi"].includes(source) && (
           <Button
             variant="subtle"

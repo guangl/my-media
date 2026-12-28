@@ -1,7 +1,8 @@
-import { isPrivateMovie } from "./CatalogRows";
 import { Button, Checkbox, Select, Tabs, Textarea, TextInput } from "@mantine/core";
 import { useState } from "react";
 import { api } from "../../api/client";
+import { call } from "../harvest/model";
+import type { Hit } from "../harvest/model";
 import { providers, fields, localOnly } from "../libraries/options";
 import { FilterChips } from "../ui/FilterChips";
 import { Notice } from "../ui/Notice";
@@ -36,9 +37,9 @@ export function Editor({
   const [values, setValues] = useState(initial);
   const [unlock, setUnlock] = useState<string[]>([]);
   const [provider, setProvider] = useState(
-    ["local", "auto"].includes(item.provider) ? "tmdb" : item.provider,
+    ["local", "auto", "av"].includes(item.provider) ? "tmdb" : item.provider,
   );
-  const [externalId, setId] = useState(single ? item.externalId : "");
+  const [externalId, setId] = useState(single && item.provider === provider ? item.externalId : "");
   const [title, setTitle] = useState(item.series);
   const [year, setYear] = useState("");
   const [mediaType, setType] = useState(
@@ -46,8 +47,11 @@ export function Editor({
       (lib.kind === "movie" || (lib.kind === "documentary" && !item.season) ? "movie" : "tv"),
   );
   const [searching, setSearching] = useState(false);
+  const [suggesting, setSuggesting] = useState(false);
+  const [suggestion, setSuggestion] = useState<Hit>();
   const [matches, setMatches] = useState<Candidate[]>([]);
   const [message, setMessage] = useState<{ kind: "info" | "error"; text: string }>();
+  const selectedId = suggestion?.id ?? externalId.trim();
   const changes = Object.keys(fields)
     .filter((k) => values[k] !== initial[k] && !unlock.includes(k))
     .map((key) => ({ key, value: values[key] }));
@@ -65,7 +69,39 @@ export function Editor({
       setSearching(false);
     }
   }
+  async function suggest() {
+    resetMatches();
+    if (year.trim() && !/^[1-9]\d{3}$/.test(year.trim())) {
+      setMessage({ kind: "error", text: "请输入四位年份。" });
+      return;
+    }
+    setSuggesting(true);
+    try {
+      const result = await call<{ match: Hit | null; notes: string[] }>(lib.id, "suggest", {
+        item: {
+          provider,
+          query: title.trim(),
+          kind: mediaType === "movie" ? "movie" : "series",
+          year: year.trim() ? Number(year) : undefined,
+          languages: [lib.language || "zh-CN"],
+        },
+      });
+      if (result.match) {
+        setSuggestion(result.match);
+      } else {
+        setMessage({
+          kind: "info",
+          text: result.notes.join(" ") || "AI 无法确定匹配，请补充年份或搜索候选。",
+        });
+      }
+    } catch (e) {
+      setMessage({ kind: "error", text: e instanceof Error ? e.message : errorText(e) });
+    } finally {
+      setSuggesting(false);
+    }
+  }
   function resetMatches() {
+    setSuggestion(undefined);
     setMatches([]);
     setMessage(undefined);
   }
@@ -118,10 +154,10 @@ export function Editor({
       ["title", "original", "aliases", "series", "summary", "genres", "tags", "date"].includes(k));
   return (
     <>
-      {!localOnly(lib.kind) && !isPrivateMovie(item) && (
+      {!localOnly(lib.kind) && (
         <Tabs.Panel value="match" className="matchPanel">
-          <fieldset disabled={searching}>
-            <div className="matchSearch">
+          <fieldset disabled={searching || suggesting}>
+            <div className={single ? "matchSearch singleMatch" : "matchSearch"}>
               <Select
                 label="来源"
                 data={providers.slice(1)}
@@ -147,13 +183,14 @@ export function Editor({
               <SearchField
                 label="中文名或原名"
                 value={title}
-                disabled={searching}
+                disabled={searching || suggesting}
                 onChange={(value) => {
                   setTitle(value);
                   resetMatches();
                 }}
               />
               <TextInput
+                className="matchYear"
                 label="年份"
                 value={year}
                 onChange={(e) => {
@@ -165,9 +202,26 @@ export function Editor({
               <Button variant="light" onClick={search}>
                 搜索候选
               </Button>
+              {single && (
+                <Button
+                  loading={suggesting}
+                  disabled={!title.trim() || !provider}
+                  onClick={suggest}
+                >
+                  AI 补全
+                </Button>
+              )}
             </div>
             <div className="matchResults">
-              {message ? (
+              {suggestion ? (
+                <Notice>
+                  AI 推荐《{suggestion.title}》
+                  {suggestion.year ? "（" + suggestion.year + "）" : ""} · {provider.toUpperCase()}{" "}
+                  {suggestion.id}。确认后点击「应用来源 ID」。
+                </Notice>
+              ) : suggesting ? (
+                <Notice>AI 正在匹配片名和年份…</Notice>
+              ) : message ? (
                 <Notice kind={message.kind}>{message.text}</Notice>
               ) : (
                 !matches.length && (
@@ -207,10 +261,13 @@ export function Editor({
             <div className="matchDirect">
               <TextInput
                 label="直接指定来源 ID"
-                value={externalId}
-                onChange={(e) => setId(e.target.value)}
+                value={suggestion?.id ?? externalId}
+                onChange={(e) => {
+                  setSuggestion(undefined);
+                  setId(e.target.value);
+                }}
               />
-              <Button disabled={!externalId.trim()} onClick={() => match(externalId.trim())}>
+              <Button disabled={!selectedId} onClick={() => match(selectedId)}>
                 应用来源 ID
               </Button>
             </div>
@@ -225,10 +282,7 @@ export function Editor({
               value={section}
               onChange={setSection}
               options={Object.entries(groups)
-                .filter(
-                  ([name, keys]) =>
-                    keys.some(visible) && !(name === "分集信息" && isPrivateMovie(item)),
-                )
+                .filter(([, keys]) => keys.some(visible))
                 .map(([name, keys]) => ({
                   value: name,
                   label: keys.some((k) => changes.some((f) => f.key === k) || unlock.includes(k))

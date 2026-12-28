@@ -249,6 +249,11 @@
   gap: 12px;
   align-items: end;
 }
+@media (min-width: 800px) {
+  .matchSearch.singleMatch {
+    grid-template-columns: 1fr 1fr 2.4fr 0.8fr auto auto;
+  }
+}
 .matchResults {
   flex: 1;
 }
@@ -337,6 +342,7 @@
   .matchSearch {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
+  .singleMatch .matchYear,
   .matchSearch .searchField {
     grid-column: 1 / -1;
   }

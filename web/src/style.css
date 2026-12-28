@@ -1139,12 +1139,6 @@ body .mantine-Modal-header {
     linear-gradient(135deg, #0c254a, #19699a);
   gap: 3px;
 }
-.shelfArt[data-private="true"] {
-  background:
-    repeating-radial-gradient(ellipse at 0 110%, transparent 0 14px, #ffffff15 15px 16px),
-    radial-gradient(ellipse at 95% 10%, #d18ba5, transparent 68%),
-    linear-gradient(125deg, #211d42, #5a468c);
-}
 .cover .shelfArt {
   position: absolute;
   inset: 0;

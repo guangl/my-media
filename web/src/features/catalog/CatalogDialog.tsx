@@ -5,7 +5,7 @@ import { ActionNotice, Notice } from "../ui/Notice";
 import { info } from "../libraries/fields";
 import { ChevronDown } from "lucide-react";
 import { CopyButton, Menu, Modal, Tabs, Button, Group } from "@mantine/core";
-import { isPrivateMovie } from "./CatalogRows";
+import { usesNumberedJacket } from "./CatalogRows";
 import { localOnly } from "../libraries/options";
 import type { CatalogItem, Library } from "../../gen/mymedia/v1/system_pb";
 import { Editor } from "./Editor";
@@ -39,7 +39,7 @@ export function CatalogDialog({
 }: Props) {
   const local = localOnly(lib.kind);
   const single = selection.length === 1;
-  const standalone = single && (!item.episode || isPrivateMovie(item));
+  const standalone = single && (!item.episode || usesNumberedJacket(item));
   return (
     <Modal
       centered
@@ -59,7 +59,9 @@ export function CatalogDialog({
           <span className="episodeHeading" data-autofocus tabIndex={-1}>
             <small>{lib.name}</small>
             <span>
-              {isPrivateMovie(item) ? item.externalId || item.path.split("/").pop() : item.title}
+              {usesNumberedJacket(item)
+                ? item.externalId || item.path.split("/").pop()
+                : item.title}
             </span>
           </span>
         ) : item.episode ? (
@@ -94,7 +96,7 @@ export function CatalogDialog({
             {single && (
               <Tabs.List aria-label="媒体详情">
                 <Tabs.Tab value="overview">概览</Tabs.Tab>
-                {!local && !isPrivateMovie(item) && <Tabs.Tab value="match">匹配</Tabs.Tab>}
+                {!local && <Tabs.Tab value="match">匹配</Tabs.Tab>}
                 {single && <Tabs.Tab value="edit">资料</Tabs.Tab>}
                 {single && <Tabs.Tab value="file">文件</Tabs.Tab>}
               </Tabs.List>

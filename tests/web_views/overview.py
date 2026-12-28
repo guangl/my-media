@@ -28,10 +28,10 @@ def server_states(ui: Scenario):
         http={"/manage/runtime": dict(disk=dict(total=100, free=2))},
     )
     ui.check("添加第一个媒体库", "custom", "当前内存", "未知")
-    ui.mount("Completion", rpc=dict(listLibraries=None))
+    ui.mount("Libraries", rpc=dict(listLibraries=None))
     ui.check("读取媒体库失败")
-    ui.mount("Completion", rpc=dict(listLibraries=dict(libraries=[])))
-    ui.check("请先添加视频媒体库")
+    ui.mount("Libraries", rpc=dict(listLibraries=dict(libraries=[])))
+    ui.check("创建媒体库", "创建并扫描")
     ui.mount("SettingsPage", rpc=dict(getStatus=None))
     ui.check("重新连接")
     ui.mount("SettingsPage", rpc=dict(getStatus=dict(initialized=False)))
@@ -62,9 +62,9 @@ def library_artwork(ui: Scenario):
     shelves = page.locator(".shelfArt")
     shelves.nth(1).locator('img[src^="blob:"]').wait_for()
     shelves.nth(2).locator('img[src="/images/ok.webp"]').wait_for()
-    assert not shelves.first.locator("img").count() and shelves.first.locator("svg").count() == 1
-    assert shelves.nth(2).locator("img").count() == 1
-    assert [v["libraryId"] for v in ui.calls("catalog")] == ["c"]
+    shelves.first.locator('img[src="/images/private.webp"]').wait_for()
+    assert shelves.nth(2).locator("img").count() == 3
+    assert {v["libraryId"] for v in ui.calls("catalog")} == {library["id"], "c"}
 
 
 def event_log(ui: Scenario):

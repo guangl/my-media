@@ -307,7 +307,7 @@ def preferences(ui: Scenario):
         page.emulate_media(color_scheme="null")
         page.set_viewport_size(viewport)
     for lib, label in [
-        (dict(library, naming="{flat}{title}", roots=["/media/.private-video"]), "保留原文件名"),
+        (dict(library, kind="movie", naming="{flat}{title}", roots=["/media/.private-video"]), "电影直接平铺"),
         (dict(library, naming="{title}{clean}{custom}", kind="movie"), "自动创建片名目录。"),
         (dict(library, naming="{title}"), "自动创建片名和季目录。"),
     ]:

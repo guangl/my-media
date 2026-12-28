@@ -153,14 +153,12 @@ function Template({ lib, refresh }: { lib: Library; refresh: () => void }) {
   const selection = useRef<[number, number] | null>(null);
   const autoEpisode = episodic && !value.split("/").at(-1)?.includes("{episode}");
   const flat = value.startsWith("{flat}");
-  const preserve = flat && lib.roots.every((root) => root.endsWith("/.private-video"));
-  const preview = preserve
-    ? "原文件名"
-    : (flat || value.includes("/") ? "" : "{title}/" + (episodic ? "Season {season}/" : "")) +
-      value.replace(/^\{flat\}/, "") +
-      (flat && episodic && !value.includes("{year}") ? " ({year})" : "") +
-      (flat && episodic ? " [tmdbid=12345]" : "") +
-      (autoEpisode ? ".S01E02" : "");
+  const preview =
+    (flat || value.includes("/") ? "" : "{title}/" + (episodic ? "Season {season}/" : "")) +
+    value.replace(/^\{flat\}/, "") +
+    (flat && episodic && !value.includes("{year}") ? " ({year})" : "") +
+    (flat && episodic ? " [tmdbid=12345]" : "") +
+    (autoEpisode ? ".S01E02" : "");
   const parts = preview
     .replace(/\{(\w+)\}/g, (raw, k) => (k === "clean" ? "" : (sample[k] ?? raw)))
     .split("/");
@@ -222,10 +220,7 @@ function Template({ lib, refresh }: { lib: Library; refresh: () => void }) {
               <strong>{filename}.mkv</strong>
             </div>
             <p>
-              {preserve &&
-                "保留原文件名中的番号、分段和版本，去掉站点前缀、开头的 @ 和末尾的清晰度、日期、TMDB 编号。"}
               {flat &&
-                !preserve &&
                 (episodic
                   ? "不创建子目录，保留已知年份和路径中的 TMDB 编号。"
                   : "电影直接平铺，不自动追加年份、TMDB 编号或画质标签。")}

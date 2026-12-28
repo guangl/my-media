@@ -15,16 +15,16 @@ export const catalogFeatures = tableFeatures({
 
   rowPaginationFeature,
 });
-export function isPrivateMovie(item: CatalogItem) {
-  return item.provider === "av" || item.path.startsWith("/media/.private-video/");
+export function usesNumberedJacket(item: CatalogItem) {
+  return item.provider === "av";
 }
 
 export function usesMoviePoster(item: CatalogItem, kind: string) {
-  return kind === "movie" && !item.episode && !isPrivateMovie(item);
+  return kind === "movie" && !item.episode && !usesNumberedJacket(item);
 }
 
 export function catalogImage(item: CatalogItem, kind: string) {
-  const privateMovie = isPrivateMovie(item);
+  const privateMovie = usesNumberedJacket(item);
   const artwork = privateMovie ? info(item, "poster") : item.episode ? info(item, "still") : "";
   const episode = !privateMovie && !!item.episode;
   const preferred = localArtwork(artwork);
@@ -54,7 +54,7 @@ export function CatalogRows({
 }) {
   function render(row: Row<typeof catalogFeatures, CatalogItem>) {
     const i = row.original;
-    const privateMovie = isPrivateMovie(i);
+    const privateMovie = usesNumberedJacket(i);
     const picture = catalogImage(i, kind);
     const number = privateMovie ? i.externalId : "";
     const title =
@@ -122,7 +122,7 @@ export function CatalogRows({
         role="region"
         aria-label="媒体文件"
         className={
-          kind === "movie" && !rows.some((row) => isPrivateMovie(row.original))
+          kind === "movie" && !rows.some((row) => usesNumberedJacket(row.original))
             ? "mediaGrid workGrid"
             : "mediaGrid"
         }

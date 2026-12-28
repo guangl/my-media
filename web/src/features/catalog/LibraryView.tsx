@@ -12,7 +12,7 @@ import { FileActions } from "./FileActions";
 import { Duplicates } from "./Duplicates";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button, Group, Select } from "@mantine/core";
-import { CatalogRows, isPrivateMovie } from "./CatalogRows";
+import { CatalogRows } from "./CatalogRows";
 import { api } from "../../api/client";
 import { localOnly } from "../libraries/options";
 import type { CatalogItem, Library } from "../../gen/mymedia/v1/system_pb";
@@ -176,7 +176,7 @@ export function LibraryView({
                 <Button disabled={busy} variant="default" onClick={() => act("recheck")}>
                   重新读取文件信息
                 </Button>
-                {!local && !selection.some(isPrivateMovie) && (
+                {!local && (
                   <Button disabled={busy} variant="subtle" onClick={() => open(true)}>
                     批量匹配
                   </Button>

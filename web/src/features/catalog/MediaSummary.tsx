@@ -4,7 +4,7 @@ import { info } from "../libraries/fields";
 import { CaptionEvidence } from "../subtitles/SubtitleJobs";
 import { Notice } from "../ui/Notice";
 import { localArtwork } from "./artwork";
-import { catalogImage, isPrivateMovie, usesMoviePoster } from "./CatalogRows";
+import { catalogImage, usesNumberedJacket, usesMoviePoster } from "./CatalogRows";
 import { Contents } from "./Contents";
 
 export function MediaSummary({
@@ -23,12 +23,12 @@ export function MediaSummary({
       <div className="mediaHero" data-poster={usesMoviePoster(item, lib.kind) || undefined}>
         <img
           className="still"
-          data-jacket={isPrivateMovie(item) || undefined}
+          data-jacket={usesNumberedJacket(item) || undefined}
           {...catalogImage(item, lib.kind)}
           alt=""
         />
         <div>
-          <h3>{standalone && isPrivateMovie(item) ? item.title : "媒体信息"}</h3>
+          <h3>{standalone && usesNumberedJacket(item) ? item.title : "媒体信息"}</h3>
           <dl className="mediaFacts">
             {[
               [
@@ -76,7 +76,7 @@ export function MediaSummary({
           <p>{info(item, standalone ? "summary" : "episodeSummary")}</p>
         </div>
       )}
-      {!local && !isPrivateMovie(item) && (
+      {!local && (
         <Group gap="sm" align="flex-start">
           {(
             [
