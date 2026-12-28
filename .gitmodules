@@ -1,0 +1,9 @@
+[submodule "server/subtitles"]
+	path = server/subtitles
+	url = https://github.com/guangl/mymedia-subtitles.git
+[submodule "server/organizer"]
+	path = server/organizer
+	url = https://github.com/guangl/mymedia-organizer.git
+[submodule "server/inspector"]
+	path = server/inspector
+	url = https://github.com/guangl/mymedia-inspector.git

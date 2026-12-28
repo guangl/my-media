@@ -24,8 +24,8 @@ isolang = { version = "2.4.0", default-features = false }
 libc = "0.2.192"
 media-fingerprint-core = { path = "../crates/media-fingerprint-core" }
 media-format-core = { path = "../crates/media-format-core" }
-media-organizer-core = { path = "../crates/media-organizer-core" }
-media-probe-core = { path = "../crates/media-probe-core" }
+media-organizer-core = { path = "../organizer/core" }
+media-probe-core = { path = "../inspector/core" }
 metadata-core = { path = "../crates/metadata-core" }
 mymedia-core = { path = "../crates/core" }
 notify = "9.0.1"
@@ -39,7 +39,7 @@ scraper = { version = "0.29.0", default-features = false }
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
 sha2 = "0.11.3"
-subtitle-core = { path = "../crates/subtitle-core" }
+subtitle-core = { path = "../subtitles/core" }
 tantivy = { version = "0.27.0", default-features = false, features = ["mmap", "lz4-compression"] }
 tempfile = "3.27.0"
 tokio = { workspace = true, features = ["full"] }

@@ -11,6 +11,18 @@
 > [!WARNING]
 > 服务端没有登录或配对验证。请保持默认回环绑定，或限制在可信局域网内。HTTPS 可以加密传输，不能替代访问控制。详见[安全政策](SECURITY.md)。
 
+## 独立媒体工具
+
+| 应用 | 本地命令与 HTTP 能力 | 默认端口 |
+| --- | --- | --- |
+| [mymedia-subtitles](server/subtitles/README.md) | SRT 校验、平移，命令行支持 PCM 样本校时 | 8791 |
+| [mymedia-organizer](server/organizer/README.md) | 命名预览、版本建议，命令行可创建同目录硬链接 | 8792 |
+| [mymedia-inspector](server/inspector/README.md) | FFprobe 轨道和 HDR 报告，命令行可直接探测文件 | 8793 |
+
+每个目录都可以单独构建，包含 Cargo 工作区、Dockerfile、OpenAPI 和 tests。主服务直接链接各应用的 core。三个应用各自执行 `bash ci/verify.sh`，独立检查行、函数、分支和登记场景的 100% 门槛。
+
+首次构建前，在根目录运行 `git submodule update --init -- server/subtitles server/organizer server/inspector`，检出三个固定版本。
+
 ## 从哪里开始
 
 | 我想… | 从这里开始 |
@@ -126,13 +138,13 @@ Rust 服务从 [main.rs](server/app/src/main.rs) 启动。每个业务模块以�
 | 资料目录与平铺整理 | [资料清单](server/app/src/storage)、[命名](server/app/src/files/disk/naming.rs)、[关联文件](server/app/src/files/disk/companions.rs)、[操作计划](server/app/src/files/disk/planning.rs)、[执行前校验](server/app/src/files/disk/validation.rs)、[磁盘操作](server/app/src/files/disk/mod.rs)、[管理说明](docs/服务端管理.md)、[迁移与撤销测试](tests/file_actions.py) |
 | 文件操作与查重 | [文件系统要求与中断处理](docs/M7进展.md)、[混合负载](tests/playback_load.py)、[局域网驱动](tests/playback_lan.py)及[文件保护测试](tests/test_playback_lan.py)、[验收报告](tests/playback_report.py)及[判定测试](tests/test_playback_report.py)、[操作计划、校验与执行](server/app/src/files)、[查重](server/app/src/files/duplicates.rs)、[深检](server/app/src/files/deep.rs)、[HTTP 接口](server/app/src/http/files.rs)、[硬链接测试](server/app/src/files/tests.rs)、[中断恢复测试](tests/file_actions.py)、[操作结果核对](web/src/features/catalog/fileOutcome.ts)和[对应测试](web/src/features/catalog/fileOutcome.test.ts) |
 | 媒体库与设置 | [媒体库封面](web/src/features/libraries/LibraryArtwork.tsx)、[扫描计划](web/src/features/configuration/Schedule.tsx)、[后台任务策略与目录事件](server/migrations/0016_background.sql)、[提交后通知](server/migrations/0022_worker_wakeups.sql)、[后台唤醒](server/app/src/db/wake.rs)、[通知设置](web/src/features/settings/Apprise.tsx)、[Apprise 投递](server/app/src/notifications)、[原生表单校验回归](tests/web_scenarios.py)、[只读目录浏览](server/app/src/library/paths.rs)、[目录选择器](web/src/features/libraries/DirectoryPicker.tsx)、[元数据语言](web/src/features/libraries/languages.ts)、[设置页](web/src/features/settings/SettingsPage.tsx)、[设置路由](web/src/routes/settings.tsx)、[浏览器回归](tests/browser.py) |
-| 重复文件 | [保留建议](server/crates/media-organizer-core/src/lib.rs)、[轨道对比与理由文案](web/src/features/catalog/duplicateQuality.ts)、[预览入口](web/src/features/catalog/Duplicates.tsx) |
+| 重复文件 | [保留建议](server/organizer/core/src/lib.rs)、[轨道对比与理由文案](web/src/features/catalog/duplicateQuality.ts)、[预览入口](web/src/features/catalog/Duplicates.tsx) |
 | 后台任务与监控 | [限额与记录](server/app/src/background)、[任务页](web/src/features/tasks/BackgroundJobs.tsx)、[信息补全](web/src/features/tasks/Completion.tsx)、[仪表盘](deploy/monitoring/dashboard.json)、[隔离验收](tests/monitoring.py) |
 | 角色与配音 | [接口](server/app/src/http/characters.rs)、[资料匹配](server/app/src/metadata/characters)、[Bangumi](server/app/src/metadata/source/characters.rs)、[角色档案](apple/Sources/MyMediaKit/Shelf/CharacterDirectory.swift) |
 | 格式识别与播放策略 | [格式规则](server/crates/media-format-core/src)、[本地 HLS 清单](server/app/src/media/hls)、[会话策略](server/app/src/playback/plan.rs)、[字幕分发](server/app/src/playback/subtitles)、[真实文件测试](tests/local_media.py) |
 | Apple 传输与图片 | [MediaTransferCore](apple/Sources/MediaTransferCore)、[MediaArtworkCore](apple/Sources/MediaArtworkCore)、[公共接口测试](apple/Tests/MediaCoreTests/CoreLibraryTests.swift) |
-| 轨道与字幕 | [媒体探测结果解析](server/crates/media-probe-core/src)、[SRT 处理及时间校准](server/crates/subtitle-core/src) |
-| 文件与元数据 | [命名和质量建议](server/crates/media-organizer-core/src)、[NFO 与媒体链接](server/crates/metadata-core/src) |
+| 轨道与字幕 | [媒体探测结果解析](server/inspector/core/src)、[SRT 处理及时间校准](server/subtitles/core/src) |
+| 文件与元数据 | [命名和质量建议](server/organizer/core/src)、[NFO 与媒体链接](server/crates/metadata-core/src) |
 | Apple 播放核心 | [MediaPlayerCore](apple/Sources/MediaPlayerCore)、[独立接口测试](apple/Tests/MediaCoreTests/MediaPlayerCoreTests.swift)、[本地 HLS 播放测试](apple/Tests/MyMediaKitTests/LocalHLSTests.swift) |
 | 服务端播放 | [会话登记与回收](server/app/src/playback/mod.rs)、[打开文件](server/app/src/playback/open.rs)、[轨道探测与缓存](server/app/src/playback/inspection.rs)、[音轨与播放模式选择](server/app/src/playback/plan.rs)、[资源分发与预览](server/app/src/playback/delivery.rs)、[HLS 播放列表和分片](server/app/src/playback/hls.rs)、[MKV 索引与重建](server/app/src/playback/matroska) |
 | Web 采集 | [入口](web/src/features/harvest/Harvest.tsx)、[草稿与预览](web/src/features/harvest/HarvestDraft.tsx)、[历史](web/src/features/harvest/HarvestHistory.tsx)、[详情与纠正](web/src/features/harvest/HarvestDetail.tsx)、[导出](web/src/features/harvest/useHarvestExport.tsx) |

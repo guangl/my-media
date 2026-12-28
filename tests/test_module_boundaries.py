@@ -105,13 +105,17 @@ class ModuleBoundaries(unittest.TestCase):
         self.assertFalse(graph["media"] & {"playback", "scanner", "files"})
 
     def test_rust_cores_are_independent_libraries(self):
-        crates = ROOT / "server/crates"
-        for name in ("media-format-core", "media-probe-core", "subtitle-core",
-                     "media-fingerprint-core", "media-organizer-core", "metadata-core"):
-            manifest = (crates / name / "Cargo.toml").read_text()
+        server = ROOT / "server"
+        cores = [server / "crates" / name for name in (
+            "media-format-core", "media-fingerprint-core", "metadata-core",
+        )]
+        cores.extend(server / service / "core" for service in ("inspector", "organizer", "subtitles"))
+        for core in cores:
+            manifest = (core / "Cargo.toml").read_text()
             self.assertNotRegex(manifest, r"mymedia|path\s*=|diesel|connectrpc")
-            self.assertTrue((crates / name / "src/lib.rs").is_file())
-            self.assertTrue((crates / name / "src/tests.rs").is_file())
+            self.assertTrue((core / "src/lib.rs").is_file())
+            tests = core / "src" if core.parent.name == "crates" else core.parent / "tests/core"
+            self.assertTrue((tests / "tests.rs").is_file(), str(tests))
 
     def test_web(self):
         graph = web_graph()

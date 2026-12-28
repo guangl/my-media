@@ -9,6 +9,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 REPORTS = ROOT / "coverage"
+MEDIA_APPS = ("inspector", "organizer", "subtitles")
 
 
 def declaration_only(path):
@@ -38,11 +39,15 @@ def test_lines(path):
 
 def core_coverage(name, lines):
     if name == "server":
-        roots = (ROOT / "server/crates").glob("*-core/src")
+        roots = list((ROOT / "server/crates").glob("*-core/src"))
+        roots.extend(ROOT / "server" / app / "core/src" for app in MEDIA_APPS
+                     if (ROOT / "server" / app / "core/src").is_dir())
     else:
         roots = (ROOT / "apple/Sources").glob("Media*Core")
     for root in sorted(roots):
         label = root.parent.name if name == "server" else root.name
+        if label == "core":
+            label = root.parent.parent.name + "-core"
         entries = [rows for path, rows in lines.items() if path.is_relative_to(root)]
         require_coverage(f"{label} lines", sum(sum(row.values()) for row in entries),
                          sum(map(len, entries)))
@@ -149,7 +154,7 @@ def summarize(name, sources, lines):
             or (name == "apple" and path.is_relative_to(ROOT / "apple/Sources/MediaPlayerCore"))
             or (name == "server" and any(path.is_relative_to(ROOT / "server" / sub)
                                         for sub in ("crates/media-format-core/src",
-                                                    "crates/media-probe-core/src", "app/src/media/hls")))
+                                                    "inspector/core/src", "app/src/media/hls")))
             or (name == "server" and path in {
                 ROOT / "server/app/src/media/range.rs",
                 ROOT / "server/app/src/media/sidecars.rs",
@@ -197,7 +202,12 @@ def server():
             path
             for base in (ROOT / "server", ROOT / "server/crates")
             for path in base.glob("*/src/**/*.rs")
-            if path.name != "tests.rs" and not declaration_only(path)
+            if path.relative_to(ROOT / "server").parts[0] not in MEDIA_APPS
+            and path.name != "tests.rs" and not declaration_only(path)
+        } | {
+            path for app in MEDIA_APPS
+            for path in (ROOT / "server" / app / "core/src").rglob("*.rs")
+            if not declaration_only(path)
         } | set((ROOT / "server/disc").glob("*.c")),
     )
 

@@ -99,7 +99,6 @@ pub async fn handle(pool: &db::Db, r: WatchStateRequest) -> Result<WatchStateRes
              .bind::<Text,_>(&r.audio).bind::<Text,_>(&r.subtitle)
              .load::<TextRow>(&mut c).await.map_err(offline)?;
             reply.affected = out
-                .as_slice()
                 .first()
                 .ok_or_else(|| invalid("播放会话不存在"))?
                 .data

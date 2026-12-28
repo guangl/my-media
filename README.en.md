@@ -1,5 +1,7 @@
 # MyMedia
 
+Before building the server, run `git submodule update --init -- server/subtitles server/organizer server/inspector` to check out the pinned media libraries.
+
 [简体中文](README.md) · [Releases](https://github.com/guangl/my-media/releases) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md)
 
 MyMedia is a self-hosted video library for one person on a trusted home network. Index movies and series on a NAS, fix matches in the web admin, and resume playback on Mac or iPhone. The current interface is in Simplified Chinese.

@@ -1,5 +1,7 @@
 # Repository Guidelines
 
+Before building the server, run `git submodule update --init -- server/subtitles server/organizer server/inspector` to check out the pinned media libraries.
+
 ## Project Structure
 
 MyMedia is a single Rust service, a React administration UI and one Apple app. V1 focuses on managing and playing local video. Music, novel and comic indexing remains available for development regression tests. Keep local search separate from external resource discovery. Subscriptions, automatic acquisition and upgrades belong to later releases. During the transition, ANI-RSS hands off completed files through the filesystem.

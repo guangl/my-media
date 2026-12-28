@@ -17,6 +17,10 @@ export MYMEDIA_WEB_DIR="$PWD/coverage/web"
 ) &
 web_pid=$!
 cd server
+# The three embedded libraries now have independent test workspaces.
+for app in subtitles organizer inspector; do
+  (cd "$app/core" && cargo llvm-cov --locked --lib --lcov --output-path "../../../coverage/$app-core.info")
+done
 cargo llvm-cov show-env --sh > ../coverage/cargo-env.sh
 source ../coverage/cargo-env.sh
 # Cargo may reuse a binary built before the coverage wrapper was enabled.
@@ -75,6 +79,10 @@ else
 fi
 (cd server && cargo llvm-cov report --lcov --output-path ../coverage/server.info)
 llvm-profdata merge -sparse "$optical"/*.profraw -o "$optical/disc.profdata"
+for app in subtitles organizer inspector; do
+  printf '\n' >> coverage/server.info
+  cat "coverage/$app-core.info" >> coverage/server.info
+done
 # LCOV records must stay separated even if cargo-llvm-cov omitted the last newline.
 printf '\n' >> coverage/server.info
 llvm-cov export -format=lcov -instr-profile="$optical/disc.profdata" "$MYMEDIA_DISC_HELPER" -object "$optical/overlay" >> coverage/server.info

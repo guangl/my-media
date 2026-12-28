@@ -17,3 +17,12 @@
 server/disc/compile_commands.json
 server/disc/mymedia-disc
 server/disc/.cache/clangd/
+
+server/subtitles/.git
+server/subtitles/coverage/
+
+server/organizer/.git
+server/organizer/coverage/
+
+server/inspector/.git
+server/inspector/coverage/
