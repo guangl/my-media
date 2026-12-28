@@ -1,10 +1,10 @@
 import { EmptyState } from "../ui/EmptyState";
 import { memo, useCallback, useMemo, useState } from "react";
-import { Paper, Button, Checkbox, Group, Select, UnstyledButton } from "@mantine/core";
-import { Check, ChevronRight } from "lucide-react";
+import { Button, Checkbox, Group, Select, UnstyledButton } from "@mantine/core";
+import { Check, RotateCcw } from "lucide-react";
 import { SearchField } from "../ui/SearchField";
 import type { Item } from "./model";
-import { filterItems, displayTitle } from "./model";
+import { filterItems, displayTitle, subscriptionFraction } from "./model";
 import { Cover } from "./Cover";
 
 const dateFormat = new Intl.DateTimeFormat("zh-CN", { month: "numeric", day: "numeric" });
@@ -17,7 +17,7 @@ function options(all: string, values: string[]) {
 }
 
 // Selection changes only affect the button state. Keep the artwork, title and date stable.
-const RowContent = memo(function RowContent({
+export const RowContent = memo(function RowContent({
   item,
   selecting,
 }: {
@@ -25,30 +25,33 @@ const RowContent = memo(function RowContent({
   selecting: boolean;
 }) {
   const date = item.updated ? dateFormat.format(item.updated * 1000) : "";
+  const fraction = subscriptionFraction(item.progress);
   return (
     <>
-      <span className="subWork">
-        {selecting && (
-          <span className="subCheck" aria-hidden>
-            <Check size={14} />
+      <Cover image={item.image} kind={item.kind} />
+      {selecting && (
+        <span className="subCheck" aria-hidden>
+          <Check size={15} />
+        </span>
+      )}
+      <span className="subInfo">
+        <span className="subMeta">
+          {item.typeName}
+          <span className="subState" data-state={item.status}>
+            {item.status}
+          </span>
+        </span>
+        <strong>{item.kind === "movie" ? item.title : displayTitle(item.title)}</strong>
+        <span className="subMeta">
+          <span>{item.progress}</span>
+          {date && <span>{date} 更新</span>}
+        </span>
+        {fraction !== undefined && (
+          <span className="subTrack" aria-hidden>
+            <span style={{ width: fraction * 100 + "%" }} />
           </span>
         )}
-        <Cover image={item.image} kind={item.kind} />
-        <span>
-          <strong>{item.kind === "movie" ? item.title : displayTitle(item.title)}</strong>
-          <small>
-            {item.typeName} · {item.progress}
-            {date && " · " + date}
-          </small>
-        </span>
       </span>
-      <span>{item.typeName}</span>
-      <span>{item.progress}</span>
-      <span>{date || "—"}</span>
-      <span className="subState" data-state={item.status}>
-        {item.status}
-      </span>
-      <ChevronRight size={16} aria-hidden />
     </>
   );
 });
@@ -66,6 +69,8 @@ const SubscriptionRow = memo(function SubscriptionRow({
     <UnstyledButton
       type="button"
       className="subRow"
+      data-kind={item.kind}
+      data-state={item.status}
       aria-pressed={selected}
       onClick={() => activate(item.id)}
     >
@@ -119,7 +124,29 @@ export function List({
     });
   }, []);
   return (
-    <Paper component="section" withBorder className="subList">
+    <div role="region" aria-label="作品订阅">
+      <Group justify="space-between" mih={44} gap="xs">
+        <Group gap="sm">
+          <h2>作品订阅</h2>
+          <span className="subCount" role="status">
+            {text || type || status ? rows.length + " / " : ""}
+            {items.length} 项
+          </span>
+        </Group>
+        {(text || type || status) && (
+          <Button
+            variant="subtle"
+            leftSection={<RotateCcw size={15} aria-hidden />}
+            onClick={() => {
+              setText("");
+              setType("");
+              setStatus("");
+            }}
+          >
+            清除筛选
+          </Button>
+        )}
+      </Group>
       <div className="subFilters">
         <SearchField
           aria-label="搜索订阅"
@@ -155,7 +182,6 @@ export function List({
           {[true, false].map((enabled) => (
             <Button
               key={String(enabled)}
-              size="compact-sm"
               variant="light"
               disabled={!keys.length}
               onClick={() => {
@@ -168,7 +194,6 @@ export function List({
           ))}
           <Button
             variant="subtle"
-            size="compact-sm"
             onClick={() => {
               setSelected(new Set());
               closeSelection();
@@ -178,26 +203,21 @@ export function List({
           </Button>
         </Group>
       )}
-      <div className="subRow subHeading">
-        <span>作品</span>
-        <span>类型</span>
-        <span>进度</span>
-        <span>最近更新</span>
-        <span>状态</span>
+      <div className="subGrid">
+        {rows.map((r) => (
+          <SubscriptionRow
+            key={r.id}
+            item={r}
+            selected={selecting ? selected.has(r.id) : undefined}
+            activate={selecting ? select : open}
+          />
+        ))}
       </div>
-      {rows.map((r) => (
-        <SubscriptionRow
-          key={r.id}
-          item={r}
-          selected={selecting ? selected.has(r.id) : undefined}
-          activate={selecting ? select : open}
-        />
-      ))}
       {!rows.length && (
         <EmptyState>
           {items.length ? "没有符合条件的订阅" : hasPeople ? "暂无作品订阅" : "暂无订阅"}
         </EmptyState>
       )}
-    </Paper>
+    </div>
   );
 }

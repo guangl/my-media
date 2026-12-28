@@ -38,6 +38,7 @@ struct SubscriptionSearch: View {
       placeholder: "搜索" + kind.label, text: $query, searching: searching,
       canSubmit: true, submit: submit
     )
+    .subscriptionRow(vertical: 10)
     .task(id: "\(submitted)|\(seasonKey ?? 0)|\(schedule.number(0))") { await search(submitted) }
     .task {
       while !Task.isCancelled {
@@ -50,30 +51,22 @@ struct SubscriptionSearch: View {
     }
     if calendar {
       AirPicker(
-        schedule: schedule, listings: results, season: $season, wall: $wall, selected: $selected)
-      if !wall && !searching && season == 0 {
+        schedule: schedule, listings: results, season: $season, wall: $wall, selected: $selected
+      )
+      .subscriptionRow()
+      if !searching && !entries.isEmpty {
         let progress = AirProgress(entries, today: selected == 0, clock: schedule.time)
-        VStack(alignment: .leading, spacing: 6) {
-          HStack {
-            Text(selected == 0 ? "今日放送" : "放送安排").font(.headline)
-            Spacer()
-            Text("\(entries.count) 部 · 北京时间 " + schedule.time).font(.caption).foregroundStyle(
-              .secondary)
-          }
-          if progress.timed > 0 {
-            MediaProgress(Double(progress.played) / Double(progress.timed), label: "放送进度")
-            Text(
-              "已播 \(progress.played) · 待播 \(progress.timed - progress.played) · 时间未定 \(entries.count - progress.timed)"
-            ).font(.caption).foregroundStyle(.secondary)
-          }
-          if let next = progress.next {
-            HStack {
-              Text("下一部  " + (next.airTime ?? "") + "  " + next.displayTitle).font(.subheadline)
-                .lineLimit(1)
-              Spacer()
-              Button(subscriptionKey(next) == nil ? "订阅" : "取消订阅") { subscribe(next) }
-                .buttonStyle(MediaButtonStyle(.inline)).disabled(saving != nil)
-            }
+        HStack(alignment: .firstTextBaseline) {
+          Text(wall ? "季度新番" : selected == 0 && season == 0 ? "今日放送" : "放送安排")
+            .font(.title2.bold()).accessibilityAddTraits(.isHeader)
+          Spacer()
+          Text("\(entries.count) 部" + (wall || season != 0 ? "" : " · 北京时间 " + schedule.time))
+            .font(.caption).monospacedDigit().foregroundStyle(Color.subscriptionDetail)
+        }.padding(.top, 8).subscriptionRow()
+        if !wall {
+          ForEach(entries, id: \.bgm) { show in
+            airing(show, next: season == 0 && progress.next?.bgm == show.bgm)
+              .subscriptionRow(vertical: 4)
           }
         }
       }
@@ -81,14 +74,21 @@ struct SubscriptionSearch: View {
       Button("返回日历") {
         query = ""
         submitted = ""
-      }.buttonStyle(MediaButtonStyle(.inline))
+      }.buttonStyle(MediaButtonStyle(.inline)).subscriptionRow()
     }
     if !message.isEmpty {
-      MediaNotice(message, .error)
-    } else if !searching && results.shows.isEmpty {
-      MediaInlineState("没有匹配的作品", icon: "magnifyingglass")
+      MediaNotice(message, .error).subscriptionRow()
+    } else if !searching && (calendar ? entries.isEmpty : results.shows.isEmpty) {
+      VStack(spacing: 10) {
+        Image(systemName: calendar ? "calendar" : "magnifyingglass")
+          .font(.largeTitle).foregroundStyle(.secondary).accessibilityHidden(true)
+        Text(calendar ? (wall ? "本季暂无番剧" : "当天暂无放送安排") : "没有匹配的作品").font(.headline)
+        if calendar && !wall {
+          Button("查看季度海报墙") { wall = true }.buttonStyle(MediaButtonStyle(.secondary))
+        }
+      }.frame(maxWidth: .infinity).padding(.vertical, 36).subscriptionRow()
     }
-    if calendar {
+    if calendar && wall {
       let spacing = CGFloat(style.spacing)
       LazyVGrid(
         columns: PosterLayout().columns(
@@ -98,10 +98,44 @@ struct SubscriptionSearch: View {
         ForEach(entries, id: \.bgm) { show in
           poster(show)
         }
-      }.padding(.vertical, 6).listRowSeparator(.hidden)
-    } else {
-      ForEach(results.shows, id: \.bgm) { show in row(show) }
+      }.subscriptionRow()
+    } else if !calendar {
+      ForEach(results.shows, id: \.bgm) { show in row(show).subscriptionRow() }
     }
+  }
+
+  private func airing(_ show: SubscriptionShow, next: Bool) -> some View {
+    let key = subscriptionKey(show)
+    let existing = key.flatMap { library.data.shows[$0] }
+    let accent = MediaPalette.link(custom, scheme: scheme)
+    return HStack(spacing: 12) {
+      VStack(spacing: 4) {
+        Text(show.airTime ?? "待定").font(.headline.monospacedDigit())
+        if next { Text("下一部").font(.caption2.bold()) }
+      }.frame(minWidth: 48).foregroundStyle(next ? accent : Color.subscriptionDetail)
+      SubscriptionThumbnail(
+        url: SubscriptionThumbnail.trustedURL(show.image, kind: show.kind), symbol: kind.symbol)
+      VStack(alignment: .leading, spacing: 6) {
+        Text(show.displayTitle).font(.headline).lineLimit(2)
+        Text(
+          (show.episode.map { "第 \($0) 集" } ?? (show.total > 0 ? "共 \(show.total) 集" : "集数待定"))
+            + (existing == nil ? "" : existing?.enabled == false ? " · 已暂停" : " · 已订阅")
+        )
+        .font(.caption).foregroundStyle(Color.subscriptionDetail)
+      }.frame(maxWidth: .infinity, alignment: .leading)
+      Button {
+        subscribe(show)
+      } label: {
+        if saving == show.bgm {
+          MediaLoading()
+        } else {
+          Image(systemName: existing == nil ? "plus" : "checkmark")
+        }
+      }.buttonStyle(MediaButtonStyle(existing == nil ? .secondary : .icon))
+        .disabled(saving != nil)
+        .accessibilityLabel((existing == nil ? "订阅 " : "取消订阅 ") + show.displayTitle)
+        .help(existing == nil ? "订阅" : "取消订阅")
+    }.mediaCard()
   }
 
   private func posterImage(_ show: SubscriptionShow) -> some View {

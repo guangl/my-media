@@ -69,9 +69,10 @@ export const SearchResult = memo(function SearchResult({
         disabled={pending}
         onClick={() => toggle(show)}
       >
+        {!wall && <span className="airSlot">{time}</span>}
         <span className="airArt">
           <CalendarCover key={JSON.stringify([show.poster, show.image])} show={show} />
-          <span className="airSticker">{time}</span>
+          {wall && <span className="airSticker">{time}</span>}
           <span className="subMark" aria-hidden>
             {busy ? (
               "…"

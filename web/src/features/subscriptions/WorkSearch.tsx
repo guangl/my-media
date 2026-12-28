@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Button, Group, Paper, SimpleGrid, Stack, UnstyledButton } from "@mantine/core";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { LayoutGrid, List as ListIcon } from "lucide-react";
+import { CalendarDays, LayoutGrid, List as ListIcon } from "lucide-react";
 import { subscriptionRequest } from "../../api/client";
 import { ChoiceGroup } from "../ui/ChoiceGroup";
+import { EmptyState } from "../ui/EmptyState";
 import { Notice } from "../ui/Notice";
 import { SearchField } from "../ui/SearchField";
 import { StepSelect } from "../common/StepSelect";
@@ -175,9 +176,11 @@ export function WorkSearch({
                 >
                   {!offset && <strong>{d.date.slice(3)}</strong>}
                   <span>{i === 0 && !offset ? "今天" : d.label}</span>
-                  <small>
-                    {results.data ? (weekdays.get(d.weekday)?.length ?? 0) + " 部" : "—"}
-                  </small>
+                  {!!results.data?.length && (
+                    <small>
+                      {weekdays.has(d.weekday) ? weekdays.get(d.weekday)?.length + " 部" : "—"}
+                    </small>
+                  )}
                 </UnstyledButton>
               ))}
             </div>
@@ -206,9 +209,24 @@ export function WorkSearch({
         {results.isFetching && <Notice>正在加载…</Notice>}
         {results.error && <Notice kind="error">{results.error.message}</Notice>}
         {subscribe.error && <Notice kind="error">{subscribe.error.message}</Notice>}
-        {rows?.length === 0 && <Notice>没有匹配的作品</Notice>}
+        {rows?.length === 0 &&
+          !results.isFetching &&
+          (calendar ? (
+            <EmptyState icon={CalendarDays}>
+              <Stack align="center" gap="xs">
+                {wall ? "本季暂无番剧" : "当天暂无放送安排"}
+                {!wall && (
+                  <Button variant="light" onClick={() => setWall(true)}>
+                    查看季度海报墙
+                  </Button>
+                )}
+              </Stack>
+            </EmptyState>
+          ) : (
+            <Notice>没有匹配的作品</Notice>
+          ))}
         <SimpleGrid
-          className={calendar ? "mediaGrid workGrid subCalendar" : undefined}
+          className={timed ? "airList" : calendar ? "mediaGrid workGrid subCalendar" : undefined}
           cols={{ base: 1, sm: 2, lg: 3 }}
           spacing="xs"
         >

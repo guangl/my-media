@@ -33,14 +33,17 @@
   font-size: 14px;
   white-space: nowrap;
   cursor: pointer;
-  border: 1px solid var(--line);
+  border: 1px solid transparent;
   border-radius: 10px;
   padding: 0 10px;
   height: 62px;
-  background: var(--surface);
+  background: transparent;
   color: var(--ink);
 }
 .subDays {
+  padding: 5px;
+  background: var(--bg);
+  border-radius: 14px;
   display: grid;
   grid-template-columns: repeat(7, minmax(0, 1fr));
   gap: 8px;
@@ -54,11 +57,13 @@
   color: var(--muted);
   font-size: 12px;
 }
-.subDays button:hover,
+.subDays button:hover {
+  background: var(--control-highlight);
+}
 .subDays button[aria-pressed="true"] {
-  border-color: var(--blue);
+  box-shadow: inset 0 -3px var(--blue);
   color: var(--blue);
-  background: color-mix(in srgb, var(--blue) 7%, var(--surface));
+  background: color-mix(in srgb, var(--blue) 12%, var(--surface));
 }
 .airProgress {
   padding: 14px 18px;
@@ -316,5 +321,68 @@
   .calendarTile .airSticker {
     top: auto;
     bottom: 6px;
+  }
+}
+
+.airList.mantine-SimpleGrid-root {
+  grid-template-columns: 1fr;
+  gap: 0;
+}
+.airList .calendarTile + .calendarTile {
+  border-top: 1px solid var(--line);
+}
+.airList .calendarTile .workCard {
+  display: grid;
+  grid-template-columns: 54px 46px minmax(0, 1fr) 44px;
+  gap: 16px;
+  align-items: center;
+  padding: 12px 4px;
+}
+.airList .workCard .airSlot {
+  font-size: 16px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  text-align: center;
+  aspect-ratio: auto;
+  box-shadow: none;
+  color: var(--muted);
+}
+.airList .calendarTile .airArt {
+  position: static;
+  border-radius: 7px;
+}
+.airList .calendarTile .airArt > :first-child {
+  border-radius: 7px;
+  overflow: hidden;
+  font-size: 12px;
+}
+.airList .calendarTile .subMark {
+  top: 50%;
+  transform: translateY(-50%);
+  right: 6px;
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+.airList .calendarTile .workCard[aria-pressed="true"] .subMark {
+  color: var(--on-accent);
+  background: var(--accent);
+}
+.airList .airDetails strong {
+  font-size: 16px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 540px) {
+  .airList .calendarTile .workCard {
+    grid-template-columns: 44px 38px minmax(0, 1fr) 36px;
+    gap: 8px;
+    padding-inline: 0;
+  }
+  .airList .calendarTile .subMark {
+    right: 0;
+  }
+  .airList .workCard .airSlot,
+  .airList .airDetails strong {
+    font-size: 14px;
   }
 }

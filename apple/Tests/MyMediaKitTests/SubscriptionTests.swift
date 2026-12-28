@@ -105,3 +105,11 @@ import Testing
     }
   }
 #endif
+
+@Test func subscriptionFractionRequiresKnownTotals() {
+  #expect(subscriptionFraction("1 / 4") == 0.25)
+  #expect(subscriptionFraction("0/12") == 0)
+  for value in ["等待入库", "2/0", "13/12", "1/2/3", "-1/3"] {
+    #expect(subscriptionFraction(value) == nil)
+  }
+}

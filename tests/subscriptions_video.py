@@ -183,6 +183,8 @@ def check_video_subscriptions(page, address):
         assert writes[-1] == ("toggle", {"keys": ["av0"], "enabled": enabled})
     page.get_by_text("ABC-123", exact=True).click()
     button("取消订阅").click()
+    assert "av0" in shows
+    button("确认取消").click()
     page.get_by_role("dialog").wait_for(state="hidden")
     assert writes[-1] == ("delete", {"key": "av0"})
     assert set(shows) == {"movie0", "series2"}

@@ -90,7 +90,7 @@ def check_subscriptions(page, address):
     button("订阅 静海").wait_for()
     page.get_by_text("播出时间待公布", exact=True).wait_for()
     days.nth(2).click()
-    page.get_by_text("没有匹配的作品").wait_for()
+    page.get_by_text("当天暂无放送安排").wait_for()
     days.first.click()
     with page.expect_response("**/api/subscriptions/delete"):
         tile.click()

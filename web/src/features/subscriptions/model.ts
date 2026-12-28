@@ -158,3 +158,11 @@ export function groupByWeekday(shows: Show[]) {
   }
   return days;
 }
+
+export function subscriptionFraction(progress: string) {
+  const parts = /^\s*(\d+)\s*\/\s*(\d+)\s*$/u.exec(progress);
+  if (!parts) return;
+  const current = Number(parts[1]);
+  const total = Number(parts[2]);
+  if (Number.isSafeInteger(total) && total > 0 && current <= total) return current / total;
+}

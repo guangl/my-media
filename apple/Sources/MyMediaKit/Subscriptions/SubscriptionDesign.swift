@@ -117,3 +117,59 @@ struct SubscriptionMonogram: View {
     .accessibilityHidden(true)
   }
 }
+
+struct SubscriptionWorkCard: View {
+  let item: SubscriptionSnapshot.Item
+  let show: SubscriptionShow?
+  var expanded = false
+  @Environment(\.dynamicTypeSize) private var typeSize
+
+  private var tint: Color {
+    switch item.status {
+    case "异常", "待补齐": .orange
+    case "订阅中", "已完成": .green
+    case "下载中": .accentColor
+    default: .secondary
+    }
+  }
+
+  var body: some View {
+    let layout =
+      typeSize.isAccessibilitySize
+      ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
+      : AnyLayout(HStackLayout(spacing: 12))
+    layout {
+      let symbol = item.kind.flatMap(SubscriptionKind.init)?.symbol ?? "photo"
+      SubscriptionThumbnail(
+        url: item.thumbnail, symbol: item.privateItem ? "lock.fill" : symbol, show: show)
+      VStack(alignment: .leading, spacing: 6) {
+        HStack {
+          Text(item.typeName).foregroundStyle(Color.subscriptionDetail)
+          Spacer(minLength: 4)
+          HStack(spacing: 5) {
+            Circle().fill(tint).frame(width: 7, height: 7)
+            Text(item.status).fontWeight(.medium)
+          }.padding(.horizontal, 8).padding(.vertical, 3)
+            .background(tint.opacity(0.13), in: Capsule())
+        }.font(.caption)
+        Text(item.title).font(expanded ? .title2.bold() : .headline).lineLimit(
+          expanded || typeSize.isAccessibilitySize ? nil : 2
+        ).fixedSize(horizontal: false, vertical: true)
+          .privacySensitive(item.privateItem)
+        layout {
+          Text(item.progress).monospacedDigit()
+          if item.updated > 0 {
+            Text(
+              Date(timeIntervalSince1970: item.updated).formatted(.dateTime.month().day()) + " 更新")
+          }
+        }.font(.caption).foregroundStyle(Color.subscriptionDetail)
+        if let fraction = subscriptionFraction(item.progress) {
+          GeometryReader { bounds in
+            Capsule().fill(tint).frame(width: bounds.size.width * fraction)
+          }.frame(height: 5).background(.quaternary, in: Capsule())
+            .accessibilityHidden(true)
+        }
+      }
+    }.accessibilityElement(children: .combine)
+  }
+}

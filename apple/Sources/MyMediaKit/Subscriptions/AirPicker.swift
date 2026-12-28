@@ -55,29 +55,38 @@ struct AirPicker: View {
       }
       .font(.subheadline)
       if !wall {
-        let accent = MediaPalette.fill(custom, scheme: scheme)
-        let ink = MediaPalette.ink(for: custom, scheme: scheme)
+        let accent = MediaPalette.link(custom, scheme: scheme)
         HStack(spacing: 4) {
           ForEach(0..<7, id: \.self) { offset in
             let day = schedule.weekday(offset)
             Button {
               selected = offset
             } label: {
-              VStack(spacing: 4) {
+              VStack(spacing: 5) {
                 Text(offset == 0 && season == 0 ? "今天" : AirSchedule.weekdayLabel(day))
-                  .font(.caption)
-                if season == 0 { Text(schedule.number(offset)).font(.headline.monospacedDigit()) }
-                Text("\(listings.on(day).count)部").font(.caption2)
-              }.frame(maxWidth: .infinity).padding(.vertical, 8)
-                .foregroundStyle(offset == selected ? ink : Color.secondary)
+                  .font(.caption.weight(.medium))
+                if season == 0 {
+                  Text(schedule.number(offset)).font(.title3.bold().monospacedDigit())
+                }
+                let count = listings.on(day).count
+                if !listings.shows.isEmpty {
+                  Text(count > 0 ? "\(count) 部" : "—").font(.caption2)
+                }
+              }.lineLimit(1).minimumScaleFactor(0.75)
+                .frame(maxWidth: .infinity, minHeight: 44).padding(.vertical, 7)
+                .foregroundStyle(offset == selected ? accent : Color.subscriptionDetail)
                 .background(
-                  offset == selected ? accent : Color.secondary.opacity(0.06),
-                  in: RoundedRectangle(cornerRadius: 10))
+                  offset == selected ? accent.opacity(0.13) : .clear,
+                  in: RoundedRectangle(cornerRadius: 10)
+                )
+                .overlay(alignment: .bottom) {
+                  if offset == selected { Capsule().fill(accent).frame(width: 22, height: 3) }
+                }.contentShape(Rectangle())
             }.buttonStyle(MediaCardButtonStyle())
               .accessibilityAddTraits(offset == selected ? .isSelected : [])
               .accessibilityLabel(Text(dayLabel(offset, weekday: day)))
           }
-        }
+        }.padding(5).background(.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 14))
       }
     }
   }

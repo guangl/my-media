@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
 import {
   airSchedule,
+  subscriptionFraction,
   quarterTitle,
   displayTitle,
   filterItems,
@@ -61,4 +62,12 @@ it("时间表稳定排序且不改动季度海报墙顺序", () => {
   expect(days.get(1)?.map((s) => s.bgm)).toEqual([9, 10, 8, 7]);
   expect(days.get(7)).toEqual([rows[4]]);
   expect(rows.map((s) => s.bgm)).toEqual([7, 8, 9, 10, 11]);
+});
+
+it("只有明确的完成数和总数才绘制进度", () => {
+  expect(subscriptionFraction("1 / 4")).toBe(0.25);
+  expect(subscriptionFraction("0/12")).toBe(0);
+  for (const text of ["等待入库", "2/0", "13/12", "1/2/3", "-1/3"]) {
+    expect(subscriptionFraction(text)).toBeUndefined();
+  }
 });

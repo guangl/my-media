@@ -155,3 +155,12 @@ struct SubscriptionLibrary: Sendable {
     }
   }
 }
+
+func subscriptionFraction(_ progress: String) -> Double? {
+  let parts = progress.split(separator: "/", omittingEmptySubsequences: false)
+    .map { $0.trimmingCharacters(in: .whitespaces) }
+  guard parts.count == 2, parts.allSatisfy({ $0.allSatisfy { $0.isASCII && $0.isNumber } }),
+    let current = Int(parts[0]), let total = Int(parts[1]), total > 0, current <= total
+  else { return nil }
+  return Double(current) / Double(total)
+}

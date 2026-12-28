@@ -80,11 +80,14 @@ export function Subscriptions() {
           <h1>{kind ? labels[kind] : tab === "我的订阅" ? "订阅" : tab}</h1>
           {tab === "我的订阅" && (
             <p>
-              {data.items.length} 部作品 ·{" "}
-              {people.length
-                ? people.length + " 项人物订阅"
-                : data.items.filter((r) => r.enabled).length + " 项启用"}
-              {data.preview ? " · 仅模拟" : !data.live ? " · 调度暂停" : ""}
+              <span
+                className="subState"
+                data-state={data.preview ? "模拟" : data.live ? "订阅中" : "待补齐"}
+              >
+                {data.preview ? "仅模拟" : data.live ? "自动调度中" : "调度已暂停"}
+              </span>
+              {data.items.filter((r) => r.enabled).length} 部作品已启用
+              {people.length > 0 && " · " + people.length + " 项人物订阅"}
             </p>
           )}
         </div>
