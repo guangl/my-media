@@ -1,5 +1,6 @@
+import { Notice } from "../ui/Notice";
 import { readJson } from "../../api/management";
-import { Button, Checkbox, Group, Modal, Stack } from "@mantine/core";
+import { Button, Checkbox, Group, Modal, Stack, UnstyledButton } from "@mantine/core";
 import { ArrowUp, ChevronRight, Folder, FolderOpen, X } from "lucide-react";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -92,9 +93,14 @@ export function DirectoryPicker({
             <span>已选 {draft?.length} / 32</span>
           </Group>
           {listing.isError ? (
-            <p role="alert">无法读取 {path || "媒体根目录"}，请检查挂载和读取权限。</p>
+            <Notice
+              kind="error"
+              action={{ label: "重新读取", onClick: () => void listing.refetch() }}
+            >
+              无法读取 {path || "媒体根目录"}，请检查挂载和读取权限。
+            </Notice>
           ) : !dir ? (
-            <p>正在读取目录…</p>
+            <Notice>正在读取目录…</Notice>
           ) : (
             <>
               <div className="folderRow">
@@ -107,15 +113,15 @@ export function DirectoryPicker({
                   return (
                     <div className="folderRow" key={name}>
                       {choice(full, name)}
-                      <button type="button" onClick={() => open(full)}>
+                      <UnstyledButton type="button" onClick={() => open(full)}>
                         <Folder size={18} />
                         <span>{name}</span>
                         <ChevronRight size={16} />
-                      </button>
+                      </UnstyledButton>
                     </div>
                   );
                 })}
-                {!dir.children.length && <p>没有子目录，可勾选当前目录。</p>}
+                {!dir.children.length && <Notice>没有子目录，可勾选当前目录。</Notice>}
               </div>
             </>
           )}

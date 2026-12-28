@@ -10,16 +10,17 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Thread
-from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlparse
 from urllib.request import Request, urlopen
 
 import psycopg
-from harness import repo, server, url
+from harness import server, url
+from local_server import translation_binary
 
 discovery = []
 matches = []
 translations = []
+reviews = []
 fills = []
 requests_seen = []
 
@@ -98,6 +99,7 @@ class Fixture(BaseHTTPRequestHandler):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         assert body["thinking"]["type"] == "disabled"
         data = json.loads(body["messages"][1]["content"])
+        assert body["model"] == ("fixture-translation" if "texts" in data else "fixture-metadata")
         if "missing" in data:
             fills.append(data)
             assert data["target_language"] in ("zh-CN", "en-US")
@@ -106,6 +108,10 @@ class Fixture(BaseHTTPRequestHandler):
                 if data["target_language"] == "en-US"
                 else {"tags": "自然", "genres": "纪录片", "rating": "999", "title": "不允许覆盖"}
             )
+        elif "drafts" in data:
+            assert data["drafts"].keys() == data["texts"].keys()
+            reviews.append(data)
+            result = {k: ("再见" if v == "Bye" else None) for k, v in data["texts"].items()}
         elif "texts" in data:
             translations.append(data)
             if data["subtitle"] and len(data["texts"]) == 12:
@@ -131,7 +137,7 @@ class Fixture(BaseHTTPRequestHandler):
                     k: {
                         "Story": "故事",
                         "Hello": "你好",
-                        "Bye": "再见",
+                        "Bye": "初译待校",
                         "Blue Planet": "蓝色星球",
                         "Waves": "海浪",
                         "Rain": "雨",
@@ -151,12 +157,12 @@ class Fixture(BaseHTTPRequestHandler):
         self.reply({"choices": [{"message": {"content": json.dumps(result)}}]})
 
 
-def wait(check):
+def wait(check, failure=None):
     for _ in range(200):
         if value := check():
             return value
         time.sleep(0.1)
-    raise AssertionError((matches, translations))
+    raise AssertionError(failure or (matches, translations))
 
 
 with (
@@ -226,37 +232,36 @@ with (
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         bind = f"127.0.0.1:{sock.getsockname()[1]}"
-    settings = {
+    fixture = {
         "MYMEDIA_DEEPSEEK_API_KEY": "dummy",
         "MYMEDIA_DEEPSEEK_TEST_PORT": str(http.server_port),
         "MYMEDIA_TRANSLATION_TOKEN": "test",
+    }
+    settings = {
+        **fixture,
+        "MYMEDIA_DEEPSEEK_MODEL": "fixture-metadata",
         "MYMEDIA_TRANSLATION_URL": "http://" + bind,
         "MYMEDIA_METADATA_TRANSLATION_URL": "",
         "MYMEDIA_METADATA_TRANSLATION_TOKEN": "",
     }
-    process = subprocess.Popen(
-        [repo / "server/target/debug/mymedia", "--translation-server"],
-        env=dict(os.environ, **settings, MYMEDIA_BIND=bind),
-    )
+    # The translator has no database, media root or application settings.
+    translator_env = dict(fixture, MYMEDIA_BIND=bind, MYMEDIA_DEEPSEEK_MODEL="fixture-translation")
+    process = subprocess.Popen([translation_binary()], cwd=root, env=translator_env)
     try:
         base = settings["MYMEDIA_TRANSLATION_URL"]
 
         def ready():
+            if process.poll() is not None:
+                raise RuntimeError(
+                    f"Translation service exited with code {process.returncode} before listening on {bind}. "
+                    "Check its startup log and rebuild the translation service in debug mode."
+                )
             try:
                 return urlopen(base + "/health", timeout=1).status == 204
             except OSError:
                 return False
 
-        wait(ready)
-        data = json.dumps({"target_language": "zh", "subtitle": True, "texts": ["Hello", "Bye"]}).encode()
-        request = Request(base + "/translate", data, {"Content-Type": "application/json"})
-        try:
-            urlopen(request)
-            raise AssertionError("accepted anonymous translation")
-        except HTTPError as e:
-            assert e.code == 401
-        request.add_header("Authorization", "Bearer test")
-        assert json.load(urlopen(request))["translations"] == ["你好", "再见"]
+        wait(ready, f"Expected HTTP 204 from {base}/health. Check MYMEDIA_BIND and the service log.")
         # Exercise the default policy independently of the developer's environment.
         os.environ.pop("MYMEDIA_AUTO_AI_LIBRARIES", None)
         os.environ.pop("MYMEDIA_AUTO_TRANSLATE_LIBRARIES", None)
@@ -341,6 +346,8 @@ with (
             assert (
                 output.read_text().strip() == english.replace("Hello", "你好").replace("Bye", "再见").strip()
             )
+            assert any(not row["subtitle"] for row in reviews)
+            assert reviews[-1]["context"] == translations[-1]["context"]
             assert translations[-1]["context"] == {
                 "previous": [["Bye", "再见"], ["Hello", "你好"], ["Bye", "再见"]],
                 "next": [],

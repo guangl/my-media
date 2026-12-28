@@ -1,21 +1,8 @@
+import MyMediaUI
 import SwiftUI
 
 #if os(macOS)
   import AppKit
-
-  private struct TransportStyle: ButtonStyle {
-    @Environment(\.isEnabled) private var enabled
-    var primary = false
-
-    func makeBody(configuration: Configuration) -> some View {
-      configuration.label
-        .frame(width: primary ? 40 : 34, height: primary ? 40 : 34)
-        .foregroundStyle(primary ? Color.black : Color.white)
-        .background(.white.opacity(primary ? 0.96 : 0), in: Circle())
-        .opacity(enabled ? 1 : 0.36)
-        .modifier(PlayerButtonFeedback(pressed: configuration.isPressed, bright: primary))
-    }
-  }
 
   struct PlayerRail: View {
     let value: Double
@@ -25,6 +12,8 @@ import SwiftUI
     let change: (Double) -> Void
     let commit: () -> Void
     var showsThumb = true
+    var marks: TimelineMarks?
+    var preview: ((Double?) -> Void)?
     @State private var hover = false
     var body: some View {
       GeometryReader { proxy in
@@ -34,16 +23,27 @@ import SwiftUI
           Capsule().fill(.white.opacity(0.28)).frame(width: width, height: hover ? 5 : 4).offset(
             x: 6)
           Capsule().fill(.white).frame(width: played, height: hover ? 5 : 4).offset(x: 6)
+          if let marks { marks.frame(width: width, height: 6).offset(x: 6) }
           if showsThumb {
             Circle().fill(.white).frame(width: 12, height: 12).scaleEffect(hover ? 1.18 : 1)
               .offset(x: played)
           }
         }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
           .contentShape(Rectangle()).onHover { hover = $0 }
+          .onContinuousHover { phase in
+            switch phase {
+            case .active(let point):
+              preview?(PlayerScrub.seconds(at: point.x - 6, width: width, duration: limit))
+            case .ended: preview?(nil)
+            }
+          }
           .gesture(
             DragGesture(minimumDistance: 0).onChanged { event in
-              change(PlayerScrub.seconds(at: event.location.x - 6, width: width, duration: limit))
-            }.onEnded { _ in commit() })
+              change(PlayerScrub.precise(event, width: width, duration: limit, inset: 6))
+            }.onEnded { event in
+              change(PlayerScrub.precise(event, width: width, duration: limit, inset: 6))
+              commit()
+            })
       }.frame(height: 22)
         .accessibilityElement().accessibilityLabel(label)
         .accessibilityValue((value / limit).formatted(.percent.precision(.fractionLength(0))))
@@ -68,6 +68,12 @@ import SwiftUI
         y: min(travel.height, max(0, anchor.y * travel.height + translation.height)))
     }
 
+    func captionInset(at point: CGPoint, barHeight: CGFloat) -> CGFloat {
+      // A floating bar can cover dialogue even well above the bottom margin.
+      guard barHeight > 0, point.y >= travel.height / 2 else { return 0 }
+      return travel.height - point.y + barHeight + 18 + 12
+    }
+
     func anchor(after translation: CGSize, from anchor: CGPoint) -> CGPoint {
       let point = position(anchor: anchor, translation: translation)
       return CGPoint(
@@ -89,8 +95,7 @@ import SwiftUI
         let placement = ControlBarPlacement(canvas: proxy.size, bar: bar)
         let anchor = CGPoint(x: horizontal, y: vertical)
         let point = placement.position(anchor: anchor, translation: translation)
-        let distance = proxy.size.height - point.y
-        let bottomInset = distance <= bar.height + 100 ? distance + 24 : 0
+        let bottomInset = placement.captionInset(at: point, barHeight: bar.height)
         let drag = DragGesture(minimumDistance: 3, coordinateSpace: .global)
           .updating($translation) { value, state, _ in state = value.translation }
           .onEnded { value in
@@ -105,8 +110,9 @@ import SwiftUI
             bar = $0
           }
           .background {
-            // Only the empty material receives this gesture. Sliders and buttons stay independent.
-            Color.clear.playerGlass(in: .rect(cornerRadius: 20))
+            // Drag the margins without intercepting the timeline.
+            Color.clear
+              .playerGlass(in: .rect(cornerRadius: 20))
               .contentShape(RoundedRectangle(cornerRadius: 20))
               .gesture(drag)
               .onTapGesture(count: 2) {
@@ -116,15 +122,6 @@ import SwiftUI
               .allowsWindowActivationEvents()
               .help("拖动播放栏，双击恢复默认位置")
           }
-          .overlay(alignment: .top) {
-            Capsule().fill(.white.opacity(0.42)).frame(width: 32, height: 3)
-              .padding(.top, 5).allowsHitTesting(false)
-          }
-          .overlay {
-            RoundedRectangle(cornerRadius: 20).strokeBorder(.white.opacity(0.22)).allowsHitTesting(
-              false)
-          }
-          .shadow(color: .black.opacity(0.22), radius: 14, y: 5)
           .offset(x: point.x, y: point.y)
           .onChange(of: bottomInset, initial: true) { _, inset in clearance = inset }
       }
@@ -135,6 +132,54 @@ import SwiftUI
   }
 
   extension PlayerScreen {
+    var desktopPanel: PlayerMenuPanel? {
+      if choosingEpisode { return .episodes }
+      if showingSpeed { return .speed }
+      return phonePanel == .timer ? .timer : nil
+    }
+
+    func setDesktopPanel(_ panel: PlayerMenuPanel?) {
+      choosingEpisode = panel == .episodes
+      showingSpeed = panel == .speed
+      phonePanel = panel == .timer ? .timer : nil
+    }
+
+    func toggleDesktopPanel(_ panel: PlayerMenuPanel) {
+      setDesktopPanel(desktopPanel == panel ? nil : panel)
+    }
+
+    @ViewBuilder private func desktopMenu(_ panel: PlayerMenuPanel) -> some View {
+      switch panel {
+      case .episodes: episodeOptions(queue).menu
+      case .speed: optionsDrawer(.speed).menu
+      case .timer: optionsDrawer(.timer).menu
+      }
+    }
+
+    @ViewBuilder var desktopContextMenu: some View {
+      if !locked {
+        Button(player.paused ? "播放" : "暂停") { player.pause(!player.paused) }
+        Button("从头播放") {
+          player.seek(0)
+          player.pause(false)
+        }
+        if let previous = neighbor(-1) { Button(movieSet ? "上一部" : "上一集") { select(previous) } }
+        if let next = neighbor(1) { Button(movieSet ? "下一部" : "下一集") { select(next) } }
+        Divider()
+        Button("增大音量") { volume = min(1, volume + 0.05) }
+        Button("减小音量") { volume = max(0, volume - 0.05) }
+        Button(volume == 0 ? "恢复音量" : "静音") {
+          SessionControls.toggleMute(volume: &volume, previous: &previousVolume)
+        }
+        if player.floating != nil { Button("画中画") { player.toggleWindow() } }
+        Button("全屏切换") { toggleFullscreen() }
+        Button("锁定屏幕") { locked = true }
+        Button("选集") { toggleDesktopPanel(.episodes) }.disabled(queue.count < 2)
+        discOptions
+        Button("快捷键") { showingKeys = true }
+      }
+    }
+
     func timeline(_ info: SessionInfo) -> some View {
       HStack {
         Text(Self.playbackTime(scrub.position(current: player.current)))
@@ -143,157 +188,113 @@ import SwiftUI
           label: "播放进度", step: Double(skip), change: { scrub.move(to: $0) },
           commit: {
             if let destination = scrub.edit(false, current: player.current) {
-              player.seek(destination)
+              player.jumpTo(destination)
             }
-          })
-        Text("−" + Self.playbackTime(info.duration - scrub.position(current: player.current)))
+          }, marks: TimelineMarks(model: player), preview: { hoverTime = $0 })
+        timeButton(info)
       }.font(.system(size: 12, weight: .medium).monospacedDigit())
-        .task(id: dragging ? Int(scrub.target) : -1) {
-          if let file = player.offline?.file {
-            guard dragging else { return }
-            do { try await Task.sleep(for: .milliseconds(150)) } catch { return }
-            let frame = await LocalPreview.shared.frame(file, at: scrub.target)
-            guard !Task.isCancelled, dragging else { return }
-            scrub.localFrame = frame
-          } else if let url = await scrub.previewURL(client: client, info: info), !Task.isCancelled
-          {
-            scrub.preview = url
-          }
-        }
+        .task(id: previewPosition.map { Int($0) }) { await loadPreview(info) }
     }
 
-    func desktopControls(_ info: SessionInfo) -> some View {
-      VStack(spacing: 4) {
+    private func episodeButton(_ direction: Int) -> some View {
+      let next = direction > 0
+      let label = movieSet ? (next ? "下一部" : "上一部") : (next ? "下一集" : "上一集")
+      let target = neighbor(direction)
+      return Button(label, systemImage: next ? "forward.end.fill" : "backward.end.fill") {
+        if let target { select(target) }
+      }.disabled(target == nil).help(label)
+    }
+
+    private var desktopVolume: some View {
+      let label = volume == 0 ? "恢复音量" : "静音"
+      return HStack(spacing: 2) {
+        Button(label, systemImage: volume == 0 ? "speaker.slash.fill" : "speaker.wave.2.fill") {
+          SessionControls.toggleMute(volume: &volume, previous: &previousVolume)
+        }.help(label)
         ViewThatFits(in: .horizontal) {
-          ZStack {
-            HStack {
-              volumeControls
-              Spacer()
-              desktopTools(info)
-            }
-            desktopTransport
-          }.frame(minWidth: 580)
-          HStack {
-            compactVolume
-            Spacer()
-            desktopTransport
-            Spacer()
-            desktopTools(info)
-          }
-          VStack {
-            desktopTransport
-            HStack(spacing: 14) {
-              compactVolume
-              desktopTools(info)
-            }
-          }
-        }.buttonStyle(.plain).font(.system(size: 16)).tint(.white)
-        timeline(info)
-      }.padding(.horizontal, 20).padding(.vertical, 11)
-        .frame(maxWidth: 640)
-        .onHover {
-          hoveringControls = $0
-          interaction = Date()
+          PlayerRail(
+            value: volume, limit: 1, label: "音量", step: 0.05, change: { volume = $0 },
+            commit: {}
+          ).frame(width: 86).help("音量 " + volume.formatted(.percent))
+          Color.clear.frame(width: 0, height: 0)
         }
-        .onDisappear { hoveringControls = false }
-        .modifier(MovablePlayerBar(moving: $repositioning, clearance: $desktopClearance))
-        .foregroundStyle(.white)
-    }
-
-    private func seekIcon(_ forward: Bool) -> some View {
-      Image(systemName: forward ? "goforward" : "gobackward")
-        .font(.system(size: 28)).overlay {
-          Text(String(skip)).font(.system(size: 10, weight: .bold)).offset(y: 2)
-        }
-        .frame(width: 50, height: 50)
-        .accessibilityLabel((forward ? "前进" : "后退") + String(skip) + "秒")
+      }
     }
 
     private var desktopTransport: some View {
-      HStack(spacing: 8) {
-        if queue.count > 1 {
-          Button(movieSet ? "上一部" : "上一集", systemImage: "backward.end.fill") {
-            if let row = neighbor(-1) { select(row) }
-          }.disabled(neighbor(-1) == nil)
-        }
-        Button {
-          player.seek(player.current - Double(skip))
-        } label: {
-          seekIcon(false).scaleEffect(0.72).frame(width: 30, height: 32)
-        }
-        Button(player.paused ? "播放" : "暂停", systemImage: player.paused ? "play.fill" : "pause.fill")
-        {
+      let multiple = queue.count > 1
+      let label = player.paused ? "播放" : "暂停"
+      return HStack(spacing: 10) {
+        if multiple { episodeButton(-1) }
+        Button(label, systemImage: player.paused ? "play.fill" : "pause.fill") {
           interaction = Date()
           player.pause(!player.paused)
-        }.font(.system(size: 18, weight: .semibold)).buttonStyle(TransportStyle(primary: true))
-        Button {
-          player.seek(player.current + Double(skip))
-        } label: {
-          seekIcon(true).scaleEffect(0.72).frame(width: 30, height: 32)
-        }
-        if queue.count > 1 {
-          Button(movieSet ? "下一部" : "下一集", systemImage: "forward.end.fill") {
-            if let row = neighbor(1) { select(row) }
-          }.disabled(neighbor(1) == nil)
-        }
-      }.labelStyle(.iconOnly).buttonStyle(TransportStyle())
+        }.buttonStyle(TransportStyle(primary: true)).help(label)
+        if multiple { episodeButton(1) }
+      }.font(.system(size: 18, weight: .semibold))
     }
 
-    private var compactVolume: some View {
-      Button("音量", systemImage: volume == 0 ? "speaker.slash" : "speaker.wave.2") {
-        showingVolume.toggle()
-      }.labelStyle(.iconOnly).buttonStyle(TransportStyle()).help("音量")
-        .popover(isPresented: $showingVolume) {
-          volumeControls.padding().foregroundStyle(.white).playerGlass(in: .rect(cornerRadius: 14))
-        }
-    }
-
-    private var volumeControls: some View {
-      HStack(spacing: 4) {
-        Text(volume.formatted(.percent.precision(.fractionLength(0))))
-          .font(.callout.monospacedDigit()).frame(width: 44)
-        PlayerRail(
-          value: volume, limit: 1, label: "音量", step: 0.05, change: { volume = $0 }, commit: {},
-          showsThumb: false
-        ).frame(width: 92)
+    private var desktopTools: some View {
+      HStack(spacing: 2) {
+        PlayerMenuButtons(
+          panel: desktopPanel, hasEpisodes: episodes.count > 1 || paged,
+          timerActive: sleep != nil || remainingEpisodes != nil, choices: rateChoices,
+          toggle: toggleDesktopPanel)
+        let label = fullscreen ? "退出全屏" : "进入全屏"
         Button(
-          volume == 0 ? "恢复音量" : "静音", systemImage: volume == 0 ? "speaker.slash" : "speaker.wave.2"
-        ) {
-          SessionControls.toggleMute(volume: &volume, previous: &previousVolume)
-        }
-      }.labelStyle(.iconOnly).buttonStyle(TransportStyle())
+          label,
+          systemImage: fullscreen
+            ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right"
+        ) { toggleFullscreen() }.help(label)
+      }.fixedSize()
     }
 
-    private func desktopTools(_ info: SessionInfo) -> some View {
-      HStack(spacing: 4) {
-
-        if queue.count > 1 {
-          Button("选集", systemImage: "list.bullet") { choosingEpisode = true }.frame(
-            width: 34, height: 34
-          ).modifier(PlayerButtonFeedback()).help("选集")
-        }
+    private var desktopAudio: some View {
+      HStack(spacing: 10) {
+        desktopVolume
         if player.floating != nil {
-          Button("画中画", systemImage: "pip") { player.toggleWindow() }.buttonStyle(TransportStyle())
-            .help("画中画")
+          Button("画中画", systemImage: "pip") { player.toggleWindow() }.help("画中画")
         }
-        Button(
-          fullscreen ? "退出全屏" : "进入全屏",
-          systemImage: fullscreen ? "arrow.down.right.and.arrow.up.left" : "viewfinder"
-        ) {
-          toggleFullscreen()
-        }.buttonStyle(TransportStyle()).help(fullscreen ? "退出全屏" : "进入全屏")
-        Menu("播放控制", systemImage: "gearshape") {
-          Menu("播放速度") { speedMenu }
-          Menu("定时退出") {
-            ForEach([15, 30, 45, 60], id: \.self) { minutes in
-              Button("\(minutes) 分钟") { sleep = Date().addingTimeInterval(Double(minutes * 60)) }
-            }
-            if sleep != nil { Button("取消定时") { sleep = nil } }
-          }
-          Button(player.hasDiscOptions ? "原盘与输出" : "音频输出") { settings = true }
-        }.frame(width: 34, height: 34).modifier(PlayerButtonFeedback()).help("播放控制")
-      }.labelStyle(.iconOnly).menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+      }
     }
 
+    func desktopControls(_ info: SessionInfo) -> some View {
+      VStack(spacing: 6) {
+        timeline(info)
+        ViewThatFits(in: .horizontal) {
+          HStack(spacing: 0) {
+            desktopAudio
+            Spacer()
+            desktopTools
+          }.frame(minWidth: 480).overlay { desktopTransport }
+          HStack(spacing: 4) {
+            desktopAudio
+            Spacer(minLength: 0)
+            desktopTransport
+            Spacer(minLength: 0)
+            desktopTools
+          }
+          VStack(spacing: 4) {
+            desktopTransport
+            HStack {
+              desktopAudio
+              Spacer(minLength: 0)
+              desktopTools
+            }
+          }
+        }
+      }
+      .labelStyle(.iconOnly).buttonStyle(TransportStyle())
+      .font(.system(size: 16)).foregroundStyle(.white).tint(.white)
+      .padding(.horizontal, 16).padding(.vertical, 10).frame(maxWidth: 620)
+      .onHover {
+        hoveringControls = $0
+        interaction = Date()
+      }
+      .onDisappear { hoveringControls = false }
+      .playerBarAnchor()
+      .modifier(MovablePlayerBar(moving: $repositioning, clearance: $desktopClearance))
+      .playerMenus(desktopPanel, menu: desktopMenu)
+    }
   }
 #endif

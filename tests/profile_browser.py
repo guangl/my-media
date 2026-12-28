@@ -1,6 +1,5 @@
 """Run with Chrome and Playwright after bun install in web/. No database required."""
 
-import re
 from collections import Counter
 from pathlib import Path
 from subprocess import PIPE, Popen
@@ -43,35 +42,29 @@ def exercise(page, base):
     with page.expect_response("**/WatchTasks"):
         page.goto(base + "tasks?id=a")
     page.get_by_text("正在读取任务详情…").wait_for()
-    film = page.locator(".line").filter(has_text="电影")
     detail = page.locator(".tasks .panel")
 
-    def check_files(row, count):
-        expect(row).to_contain_text(re.compile(rf"视频文件 {count}(?!\d)"))
-
     def check(count, state):
-        check_files(film, count)
-        expect(film).to_contain_text(state)
         expect(detail).to_contain_text(f"已统计 {count} 个视频文件")
         expect(detail).to_contain_text(state)
 
     send("1/running/1")
     check(1, "扫描中")
-    assert counters()["row:b"]
+    assert counters()["detail"]
     for count in range(2, 22):
         send(f"{count}/running/1")
         check(count, "扫描中")
     print("progress", progress := counters())
     assert progress == {
-        "row:a": 20,
-        "row:a.render": 20,
+        "tasks": 20,
+        "tasks.render": 20,
         "detail": 20,
         "detail.render": 20,
     }
     send("21/running/2")
-    check_files(page.locator(".line").filter(has_text="番剧"), 2)
+    page.wait_for_function("commits.some(([id]) => id === 'tasks')")
     print("unrelated", unrelated := counters())
-    assert unrelated == {"row:b": 1, "row:b.render": 1}
+    assert unrelated == {"tasks": 1, "tasks.render": 1}
     assert requests["WatchTasks"] == 1
     with page.expect_response("**/WatchTasks", timeout=15000):
         send("disconnect")
@@ -79,9 +72,10 @@ def exercise(page, base):
         expect(page.get_by_role("button", name="暂停")).to_be_disabled()
     send("22/completed/2")
     check(22, "已完成")
-    # Advance the second row to ensure the late snapshot reached React.
+    counters()
+    # Advance the other task to ensure the late snapshot reached React.
     send("20/running/3")
-    check_files(page.locator(".line").filter(has_text="番剧"), 3)
+    page.wait_for_function("commits.some(([id]) => id === 'tasks')")
     check(22, "已完成")
     assert (
         requests["WatchTasks"] == 2

@@ -1,9 +1,11 @@
 import { getResponse, postJson } from "../../api/management";
 import { Button, Checkbox, Group, PasswordInput, Stack, Switch, TextInput } from "@mantine/core";
 import { useQuery } from "@tanstack/react-query";
-import { Bell, Send } from "lucide-react";
+import { Send } from "lucide-react";
 import { useState } from "react";
+import { Panel, SettingRow } from "../ui/Panel";
 import { useAction } from "../common/useAction";
+import { ActionNotice, Notice } from "../ui/Notice";
 
 type Config = {
   base: string;
@@ -24,20 +26,15 @@ export function Apprise() {
     },
   });
   return (
-    <section className="panel" id="notifications">
-      <Stack>
-        <h2>
-          <Bell size={20} /> 通知管理
-        </h2>
-        {query.data ? (
-          <Preferences initial={query.data} />
-        ) : query.isError ? (
-          <p role="alert">{query.error.message}</p>
-        ) : (
-          <p>读取中…</p>
-        )}
-      </Stack>
-    </section>
+    <Panel id="notifications" title="通知管理">
+      {query.data ? (
+        <Preferences initial={query.data} />
+      ) : query.isError ? (
+        <Notice kind="error">{query.error.message}</Notice>
+      ) : (
+        <Notice>读取中…</Notice>
+      )}
+    </Panel>
   );
 }
 function Preferences({ initial }: { initial: Config }) {
@@ -57,7 +54,7 @@ function Preferences({ initial }: { initial: Config }) {
         metadataFailure,
         tag,
       });
-      if (!res.ok) return await res.text();
+      if (!res.ok) return { error: await res.text() };
       if (action === "test") return "Apprise 已接受测试通知";
       set(await res.json());
       setKey("");
@@ -67,17 +64,13 @@ function Preferences({ initial }: { initial: Config }) {
   return (
     <fieldset disabled={busy}>
       <Stack>
-        <Group justify="space-between">
-          <div>
-            <strong>Apprise</strong>
-            <p>{data.base}</p>
-          </div>
+        <SettingRow title="Apprise" description={data.base}>
           <Switch
             label="启用通知"
             checked={data.enabled}
             onChange={(e) => set({ ...data, enabled: e.target.checked })}
           />
-        </Group>
+        </SettingRow>
         <div className="pair">
           <PasswordInput
             label="配置密钥"
@@ -124,17 +117,12 @@ function Preferences({ initial }: { initial: Config }) {
             发送测试通知
           </Button>
           {data.configured && (
-            <Button
-              variant="subtle"
-              className="removeLibrary"
-              color="red"
-              onClick={() => submit("clear")}
-            >
+            <Button variant="subtle" color="red" onClick={() => submit("clear")}>
               移除通知配置
             </Button>
           )}
         </Group>
-        {feedback}
+        <ActionNotice result={feedback} />
       </Stack>
     </fieldset>
   );

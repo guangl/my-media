@@ -36,13 +36,13 @@ fn error(e: connectrpc::ConnectError) -> (StatusCode, String) {
 pub(super) async fn write(State(s): State<Arc<System>>, Json(input): Json<Value>) -> Response {
     let sql=match input["action"].as_str(){
  Some("sync") if std::env::var("MYMEDIA_ANIME_SYNC").as_deref()!=Ok("0")=>"UPDATE mymedia.maintenance SET sync_due=now() WHERE $1::json IS NOT NULL",
- Some("ratings") if std::env::var("MYMEDIA_IMDB_SYNC").as_deref()!=Ok("0")=>"UPDATE mymedia.maintenance SET ratings_due=now() WHERE $1::json IS NOT NULL AND EXISTS(SELECT FROM mymedia.catalog WHERE NOT removed AND root NOT LIKE '%/.private-video' AND fields->>'imdb' ~ '^tt[0-9]+$')",
+ Some("ratings") if std::env::var("MYMEDIA_IMDB_SYNC").as_deref()!=Ok("0")=>"UPDATE mymedia.maintenance SET ratings_due=now() WHERE $1::json IS NOT NULL AND EXISTS(SELECT FROM mymedia.catalog WHERE NOT removed AND fields->>'imdb' ~ '^tt[0-9]+$')",
  Some("ordered") if input["enabled"].is_boolean()=>"UPDATE mymedia.maintenance SET ordered=($1::json->>'enabled')::bool",
  Some("retry")=>"UPDATE mymedia.notice SET due=now(),attempts=0,status='等待' WHERE id=($1::json->>'id')::bigint AND status='发送失败'",
  Some("rule")=>"INSERT INTO mymedia.organize_rule(library_id,source,target,action)
  SELECT id,j->>'source',j->>'target',j->>'mode' FROM mymedia.library, (SELECT $1::json j) args
  WHERE id=(j->>'id')::uuid AND NOT retired AND kind IN ('movie','series','anime','documentary')
- AND j->>'source'=ANY(roots) AND j->>'target'=ANY(roots) AND NOT EXISTS(SELECT FROM unnest(roots) root WHERE root LIKE '%/.private-video')
+ AND j->>'source'=ANY(roots) AND j->>'target'=ANY(roots)
  ON CONFLICT(library_id) DO UPDATE SET source=excluded.source,target=excluded.target,action=excluded.action,since=now()",
  Some("disable")=>"DELETE FROM mymedia.organize_rule WHERE library_id=($1::json->>'id')::uuid",
  Some("refresh")|Some("identify")=>"WITH selected AS (

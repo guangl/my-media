@@ -321,7 +321,7 @@ import Testing
       Form {
         Section("观看进度") {
           SettingAmount("续播回退", .constant(0), 0...120, "秒", [0, 5, 10])
-          Toggle("自动播放下一集", isOn: .constant(true))
+          Toggle("自动播放下一集", isOn: .constant(true)).toggleStyle(MediaSwitchStyle())
           SettingAmount("标记为已看", .constant(90), 50...100, "%", [75, 90, 95])
         }
       }.formStyle(.grouped).frame(width: 550, height: 200).environment(\.colorScheme, .light),

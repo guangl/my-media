@@ -1,9 +1,9 @@
 use crate::db::{Result, invalid, offline};
 use crate::media::files::{self, checked_exists};
-use crate::{db, telemetry};
+use crate::{db, library, telemetry};
 use diesel::sql_query;
-use diesel::sql_types::{Array, BigInt, Bool, Text};
-use diesel_async::{AsyncConnection, RunQueryDsl};
+use diesel::sql_types::{Array, BigInt, Bool, Integer, Nullable, Text};
+use diesel_async::{AsyncConnection, AsyncPgConnection, RunQueryDsl};
 
 use super::{Config, Known, Lease};
 use serde_json::Value;
@@ -97,18 +97,7 @@ pub(super) async fn flush(
             if n != rows.len() {
                 return Err(diesel::result::Error::RollbackTransaction);
             }
-            if std::env::var("MYMEDIA_AUTO_CAPTION_REVIEW").as_deref()==Ok("1") {
-                sql_query("INSERT INTO mymedia.subtitle_job(item_id,version,status,review)
-                  SELECT f.id,f.fingerprint,'queued',true FROM jsonb_to_recordset($2::jsonb) b(path text)
-                  JOIN mymedia.review_file f ON f.library_id=$1::uuid AND f.path=b.path
-                  WHERE f.problem='' AND f.media_info->>'captionReview' IS NULL
-                  AND coalesce(f.media_info->>'chinese','')<>'yes'
-                  AND coalesce(f.media_info->>'sidecar','no')<>'yes'
-                  ORDER BY f.id ON CONFLICT(item_id) DO UPDATE SET status='queued',review=true,
-                   version=excluded.version,updated=now(),lease=NULL,stage='',detail='',digest=NULL,attempt=0
-                  WHERE mymedia.subtitle_job.version<>excluded.version")
-                   .bind::<Text,_>(&l.library).bind::<Text,_>(&batch).execute(conn).await?;
-            }
+            queue_subtitles(conn, l, root, &batch, false).await?;
             Ok(n)
         })
         .await
@@ -120,6 +109,31 @@ pub(super) async fn flush(
         })?;
     telemetry::INGESTED.fetch_add(n as u64, std::sync::atomic::Ordering::Relaxed);
     rows.clear();
+    Ok(())
+}
+
+// The caller holds the scan lease and changes the catalogue in this same
+// transaction. A sidecar-only rescan may only revisit existing automatic jobs.
+pub(super) async fn queue_subtitles(
+    conn: &mut AsyncPgConnection,
+    lease: &Lease,
+    root: &str,
+    batch: &str,
+    recheck: bool,
+) -> diesel::QueryResult<()> {
+    if std::env::var("MYMEDIA_AUTO_CAPTION_REVIEW").as_deref() != Ok("1") {
+        return Ok(());
+    }
+    sql_query(include_str!("subtitles.sql"))
+        .bind::<Text, _>(&lease.id)
+        .bind::<Text, _>(&lease.library)
+        .bind::<Text, _>(root)
+        .bind::<Text, _>(batch)
+        .bind::<Bool, _>(library::auto_import_for(root))
+        .bind::<Bool, _>(library::private_auto_captions(root))
+        .bind::<Bool, _>(recheck)
+        .execute(conn)
+        .await?;
     Ok(())
 }
 
@@ -156,7 +170,7 @@ pub(super) async fn reconcile(
     l: &Lease,
     cfg: &Config,
     missing: Missing,
-    again: bool,
+    retry: Option<i32>,
 ) -> Result<()> {
     // Manual scans have already verified absence on the original device.
     // Watch events still need a grace period for moves and partial copies.
@@ -175,11 +189,13 @@ pub(super) async fn reconcile(
           AND (c.missing_since IS NULL OR c.held<>x.protect OR
                (NOT x.protect AND (v.manual OR c.missing_since<now()-interval '30 seconds')))
         RETURNING c.removed,c.held
+    ), next_scan AS (
+        SELECT LEAST($6::integer, (SELECT 35 FROM gone WHERE NOT removed AND NOT held LIMIT 1)) delay
     )
-    UPDATE mymedia.library SET dirty_at=LEAST(dirty_at,now()+CASE WHEN $6 THEN interval '5 seconds' ELSE interval '35 seconds' END)
-    WHERE id IN(SELECT library_id FROM valid) AND ($6 OR EXISTS(SELECT FROM gone WHERE NOT removed AND NOT held))")
+    UPDATE mymedia.library SET dirty_at=LEAST(dirty_at,now()+delay * interval '1 second')
+    FROM next_scan WHERE id IN(SELECT library_id FROM valid) AND delay IS NOT NULL")
         .bind::<Text,_>(&l.id).bind::<Text,_>(&l.token).bind::<BigInt,_>(cfg.rules_version)
-        .bind::<Array<Text>,_>(missing.absent).bind::<Array<Text>,_>(missing.protected).bind::<Bool,_>(again)
+        .bind::<Array<Text>,_>(missing.absent).bind::<Array<Text>,_>(missing.protected).bind::<Nullable<Integer>,_>(retry)
         .execute(&mut db::connection(pool).await?).await.map_err(offline)?;
     Ok(())
 }

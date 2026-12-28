@@ -1,0 +1,28 @@
+.mediaPager {
+  display: flex;
+  width: 100%;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 14px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  container-type: inline-size;
+}
+.mediaPager > span {
+  text-align: center;
+}
+.mediaPager:dir(rtl) svg {
+  transform: scaleX(-1);
+}
+@container (max-width: 390px) {
+  .mediaPager > span {
+    order: -1;
+    width: 100%;
+  }
+  .mediaPager > .mantine-Button-root {
+    flex: 1 1 auto;
+    padding-inline: 8px;
+  }
+}

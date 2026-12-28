@@ -25,7 +25,12 @@ import SwiftUI
       view.video?.player = model.native
       if let layer = view.video, AVPictureInPictureController.isPictureInPictureSupported() {
         let controller = AVPictureInPictureController(playerLayer: layer)
-        Task { @MainActor in model.floating = controller }
+        controller?.canStartPictureInPictureAutomaticallyFromInline =
+          UserDefaults.standard.object(forKey: "autoPIP") as? Bool ?? true
+        Task { @MainActor [weak view] in
+          guard !model.finished, view?.video?.player === model.native else { return }
+          model.floating = controller
+        }
       }
       return view
     }
@@ -36,7 +41,89 @@ import SwiftUI
   }
 
 #else
-  final class PlaybackSurface: NSView {
+  final class PlaybackSurface: NSView, @MainActor AVPictureInPictureControllerDelegate {
+    weak var model: PlayerModel?
+    private weak var restoringWindow: NSWindow?
+    private weak var fullscreenWindow: NSWindow?
+    private var exitingFullscreen = false
+    private var restoreAfterExit = false
+
+    // Avoid leaving the empty player in its own Space while PiP is on the
+    // library desktop. Restore the same window, without opening a new session.
+    func pictureInPictureControllerDidStartPictureInPicture(
+      _ controller: AVPictureInPictureController
+    ) {
+      guard let window = attachedWindow(for: controller), window.styleMask.contains(.fullScreen)
+      else { return }
+      fullscreenWindow = window
+      exitingFullscreen = true
+      NotificationCenter.default.addObserver(
+        self, selector: #selector(didExitFullscreen), name: NSWindow.didExitFullScreenNotification,
+        object: window)
+      window.toggleFullScreen(nil)
+    }
+
+    @objc private func didExitFullscreen(_ notification: Notification) {
+      NotificationCenter.default.removeObserver(
+        self, name: NSWindow.didExitFullScreenNotification, object: notification.object)
+      exitingFullscreen = false
+      if restoreAfterExit, let controller = model?.floating { restoreFullscreen(controller) }
+    }
+
+    private func restoreFullscreen(_ controller: AVPictureInPictureController) {
+      guard let original = fullscreenWindow, attachedWindow(for: controller) === original else {
+        return
+      }
+      if exitingFullscreen {
+        restoreAfterExit = true
+        return
+      }
+      restoreAfterExit = false
+      fullscreenWindow = nil
+      if !original.styleMask.contains(.fullScreen) { original.toggleFullScreen(nil) }
+    }
+
+    private func attachedWindow(for controller: AVPictureInPictureController) -> NSWindow? {
+      guard let model, !model.finished, model.floating === controller,
+        video.player === model.native, let window, window.isVisible || window.isMiniaturized
+      else { return nil }
+      return window
+    }
+
+    // The main library and the player can be on different Spaces. Only a
+    // system request to restore PiP should bring the original window forward.
+    func pictureInPictureController(
+      _ controller: AVPictureInPictureController,
+      restoreUserInterfaceForPictureInPictureStopWithCompletionHandler completion:
+        @escaping (Bool) -> Void
+    ) {
+      restoringWindow = attachedWindow(for: controller)
+      guard let window = restoringWindow else {
+        completion(false)
+        return
+      }
+      if window.isMiniaturized { window.deminiaturize(nil) }
+      NSApp.activate()
+      window.makeKeyAndOrderFront(nil)
+      completion(true)
+    }
+
+    func pictureInPictureControllerDidStopPictureInPicture(
+      _ controller: AVPictureInPictureController
+    ) {
+      // AVKit may change the key window while animating back across Spaces.
+      defer { restoringWindow = nil }
+      guard let window = restoringWindow, attachedWindow(for: controller) === window,
+        !window.isMiniaturized
+      else {
+        fullscreenWindow = nil
+        return
+      }
+      NSApp.activate()
+      window.makeKeyAndOrderFront(nil)
+      restoreFullscreen(controller)
+    }
+
     let video = AVPlayerLayer()
     init(player: AVPlayer, standardRange: Bool) {
       super.init(frame: .zero)
@@ -70,8 +157,10 @@ import SwiftUI
       if AVPictureInPictureController.isPictureInPictureSupported(),
         let controller = AVPictureInPictureController(playerLayer: view.video)
       {
+        view.model = model
+        controller.delegate = view
         Task { @MainActor [weak view] in
-          guard view?.video.player === model.native else { return }
+          guard !model.finished, view?.video.player === model.native else { return }
           model.floating = controller
         }
       }
@@ -87,6 +176,24 @@ import SwiftUI
 #endif
 
 extension PlayerModel {
+  // PiP controls change AVPlayer directly, bypassing the app's play/pause buttons.
+  func handleSystemRateChange(_ event: Notification, inPictureInPicture: Bool) {
+    guard event.object as? AVPlayer === native, !finished, !ended, ready, error.isEmpty,
+      let value = event.userInfo?[AVPlayer.rateDidChangeReasonKey] as? String
+    else { return }
+    let reason = AVPlayer.RateDidChangeReason(rawValue: value)
+    let stopped = native.rate == 0
+    guard stopped != paused else { return }
+    if reason == .audioSessionInterrupted && stopped {
+      pause(true)
+      return
+    }
+    guard inPictureInPicture, reason == .setRateCalled, !primingSeek,
+      !switchingAudio, scanDirection == 0
+    else { return }
+    pause(stopped, remote: true)
+  }
+
   func toggleWindow() {
     guard let floating else { return }
     if floating.isPictureInPictureActive {

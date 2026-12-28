@@ -1,9 +1,13 @@
 use super::super::string;
-use super::{Source, collector, fail, first, people, tmdb_image};
+use super::{Source, collector, fail, first, people, tmdb_image, wikidata};
 use crate::db::Result;
 use crate::providers::valid_id;
 use connectrpc::ConnectError;
+use metadata_providers::document::Operation;
+use metadata_providers::providers::media::tvmaze::plain_summary;
 use serde_json::{Value, json};
+use std::sync::Arc;
+use std::time::Duration;
 
 pub(super) fn names(v: &Value) -> String {
     v.as_array()
@@ -16,6 +20,55 @@ pub(super) fn names(v: &Value) -> String {
 }
 
 impl Source {
+    // Extended work responses can fail independently of the base endpoint.
+    // Retry once with the same service, credentials, language and established ID.
+    pub(super) async fn work_response(&self, id: &str) -> Result<Arc<Value>> {
+        // Some legacy primary responses omit their ID. An explicit conflicting
+        // one must never be persisted, even if the next refresh would reject it.
+        let consistent = |data: &Value| {
+            let item = if self.name == "wikidata" {
+                &data["entities"][id]
+            } else {
+                data
+            };
+            item.is_object()
+                && item.get("missing").is_none()
+                && item.get("id").is_none_or(|value| string(value) == id)
+        };
+        let work = |basic| {
+            self.document(Operation::Work {
+                id: id.into(),
+                basic,
+            })
+        };
+        let error = match self.shared_checked(work(false)?, &consistent).await {
+            Err(error) if Self::transient(&error) => error,
+            result => return result,
+        };
+        let request = match self.name.as_str() {
+            "tmdb" | "tvmaze" => work(true)?,
+            "wikidata" => self.wikidata_entities(id),
+            _ => return Err(error),
+        };
+        let same_work = |data: &Value| {
+            if self.name == "wikidata" {
+                return wikidata::identified(data, id);
+            }
+            let key = if self.name == "tmdb" && self.kind == "movie" {
+                "title"
+            } else {
+                "name"
+            };
+            string(&data["id"]) == id && data[key].as_str().is_some_and(|s| !s.trim().is_empty())
+        };
+        tokio::time::timeout(
+            Duration::from_secs(5),
+            self.shared_checked(request, &same_work),
+        )
+        .await
+        .unwrap_or(Err(error))
+    }
+
     pub(in crate::metadata) async fn detail(
         &self,
         id: &str,
@@ -26,32 +79,12 @@ impl Source {
         if !valid_id(&self.name, id) {
             return Err(fail());
         }
-        let path = match self.name.as_str() {
-            "tmdb" => format!(
-                "/{}/{id}?append_to_response=credits,external_ids,images,translations,alternative_titles,{}&include_image_language=null,en,zh,ja,ko",
-                self.kind,
-                if self.kind == "movie" {
-                    "release_dates"
-                } else {
-                    "content_ratings"
-                }
-            ),
-            "bangumi" => format!("/subjects/{id}"),
-            "tvmaze" => format!("/shows/{id}?embed=cast"),
-            _ => format!("/wiki/Special:EntityData/{id}.json"),
-        };
-        let v = self.shared(self.get(&path)).await?;
+        let v = self.work_response(id).await?;
         if self.name == "wikidata" {
             let entity = &v["entities"][id];
-            let lang = self.lang.split('-').next().unwrap_or("zh");
-            return Ok(
-                json!({"title":entity["labels"][lang]["value"],"summary":entity["descriptions"][lang]["value"],"wikidata":id,"imdb":entity["claims"]["P345"][0]["mainsnak"]["datavalue"]["value"]}),
-            );
+            return wikidata::fields(entity, id, &self.lang);
         }
         let c = self.candidate(&v);
-        if !c.external_id.is_empty() && c.external_id != id {
-            return Err(fail());
-        }
         let poster = match self.name.as_str() {
             "tmdb" => c.poster.replacen("/t/p/w500/", "/t/p/original/", 1),
             "bangumi" => first(&v["images"], &["large", "common", "medium"]),
@@ -59,6 +92,12 @@ impl Source {
             _ => c.poster,
         };
         let mut fields = json!({"title":c.title,"original":c.original,"date":first(&v,&["release_date","first_air_date","date","premiered"]),"summary":c.summary,"poster":poster,"genres":names(&v["genres"]),"status":v["status"],"ended":first(&v,&["last_air_date","ended"]),"mediaType":self.kind});
+        if self.kind == "movie"
+            && string(&v["id"]) == id
+            && (self.name != "bangumi" || v["type"] == 2)
+        {
+            fields["_movieId"] = json!(id);
+        }
         match self.name.as_str() {
             "tmdb" => {
                 collector::tmdb_work(&v, &mut fields, &self.lang, self.kind == "movie");
@@ -119,7 +158,7 @@ impl Source {
                     fields["seasonPoster"] = json!(tmdb_image(&row["poster_path"]));
                     fields["seasonTitle"] = row["name"].clone();
                 }
-                let art = super::super::harvest::providers::media::tmdb::artwork;
+                let art = metadata_providers::providers::media::tmdb::artwork;
                 fields["landscape"] = json!(art(&v, "backdrops", &self.lang, true, "w1280"));
                 if string(&fields["poster"]).is_empty() {
                     let posters = v["images"]["posters"]
@@ -157,7 +196,7 @@ impl Source {
                         .map(str::to_owned))
                     );
                 }
-                fields["logo"] = json!(super::super::harvest::providers::media::tmdb::artwork(
+                fields["logo"] = json!(metadata_providers::providers::media::tmdb::artwork(
                     &v, "logos", &self.lang, false, "w500"
                 ));
                 fields["companies"] = json!(names(&v["production_companies"]));
@@ -291,6 +330,18 @@ impl Source {
             fields["episodeSummary"] = json!(first(&ep, &["overview", "desc", "summary"]));
             if self.name == "tmdb" {
                 collector::tmdb_episode(&ep, &mut fields, &self.lang);
+            } else if self.name == "tvmaze" {
+                fields["episodeSummary"] = json!(plain_summary(&string(&fields["episodeSummary"])));
+                if string(&v["id"]) == id
+                    && ep["season"] == s
+                    && ep["number"] == e
+                    && ep["type"] == "regular"
+                    && ep["_links"]["show"]
+                        .get("href")
+                        .is_none_or(|url| url == &format!("https://api.tvmaze.com/shows/{id}"))
+                {
+                    fields["_tvmazeEpisode"] = json!(true);
+                }
             }
             fields["still"] = json!(tmdb_image(&ep["still_path"]));
         }

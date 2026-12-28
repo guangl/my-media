@@ -1,16 +1,16 @@
 import { getResponse } from "../../api/management";
-import { z } from "zod";
+import { z } from "zod/mini";
 import { SystemService } from "../../gen/mymedia/v1/system_pb";
 
 const releaseSchema = z.object({
   built: z.string(),
-  revision: z.string().optional(),
+  revision: z.optional(z.string()),
   running: z.string(),
   state: z.enum(["failed", "available", "current", "disabled"]),
-  tag: z.string().optional(),
-  notes: z.string().optional(),
-  checked: z.string().optional(),
-  api: z.number().int().positive().optional(),
+  tag: z.optional(z.string()),
+  notes: z.optional(z.string()),
+  checked: z.optional(z.string()),
+  api: z.optional(z.int().check(z.positive())),
 });
 
 export type Release = z.infer<typeof releaseSchema>;

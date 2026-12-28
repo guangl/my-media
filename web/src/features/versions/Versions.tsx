@@ -1,3 +1,4 @@
+import { Notice } from "../ui/Notice";
 import { postJson, readJson } from "../../api/management";
 import { Button, Card, Drawer, Group, Select, Stack, Text } from "@mantine/core";
 import { useQuery } from "@tanstack/react-query";
@@ -119,11 +120,7 @@ export function Versions({
         size="lg"
       >
         <Stack>
-          {error && (
-            <Text role="alert" c="red">
-              {error}
-            </Text>
-          )}
+          {error && <Notice kind="error">{error}</Notice>}
           {selection.length > 1 ? (
             <>
               <Text>
@@ -191,10 +188,17 @@ export function Versions({
                   ]}
                 />
               </Group>
-              {query.isLoading && <Text>正在读取版本…</Text>}
-              {query.isError && <Text role="alert">无法读取版本</Text>}
+              {query.isLoading && <Notice>正在读取版本…</Notice>}
+              {query.isError && (
+                <Notice
+                  kind="error"
+                  action={{ label: "重试", onClick: () => void query.refetch() }}
+                >
+                  无法读取版本
+                </Notice>
+              )}
               {report && !report.recommended && (
-                <Text>没有符合条件的版本。旧文件缺少参数时可在编辑页重新检测。</Text>
+                <Notice>没有符合条件的版本。旧文件缺少参数时可在编辑页重新检测。</Notice>
               )}
               {report?.versions.map((v) => (
                 <Card key={v.id} withBorder>
@@ -204,7 +208,7 @@ export function Versions({
                   </Text>
                   <Text size="sm">{describe(v)}</Text>
                   <Group my="xs">
-                    {v.id === report.recommended && <Text c="teal">推荐</Text>}
+                    {v.id === report.recommended && <Text c="var(--accent)">推荐</Text>}
                     {v.id === report.preferred && <Text>设备首选</Text>}
                     {!v.eligible && <Text>{v.playable ? "超出条件或参数不足" : "暂不可播放"}</Text>}
                     <Text size="sm" c="dimmed">

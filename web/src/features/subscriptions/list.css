@@ -1,0 +1,329 @@
+.subHeadingBar p .subState {
+  display: inline-flex;
+  margin-right: 12px;
+}
+.subCount {
+  font-size: 14px;
+  color: var(--muted);
+}
+.subFilters {
+  display: grid;
+  grid-template-columns: 1fr minmax(150px, 18%) minmax(150px, 18%);
+  gap: 12px;
+  margin: 8px 0 20px;
+}
+.subGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr));
+  gap: 16px;
+}
+.subRow {
+  --tone: var(--muted);
+  --poster: var(--accent);
+  display: flex;
+  position: relative;
+  align-items: center;
+  gap: 16px;
+  min-width: 0;
+}
+button.subRow {
+  padding: 14px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  box-shadow: var(--shadow);
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  text-align: left;
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 108px;
+}
+.subRow[data-kind="anime"] {
+  --poster: var(--green);
+}
+.subRow[data-kind="movie"] {
+  --poster: var(--amber);
+}
+.subRow[data-kind="av"] {
+  --poster: var(--muted);
+}
+.subRow[data-state="订阅中"],
+.subRow[data-state="已完成"] {
+  --tone: var(--green);
+}
+.subRow[data-state="异常"],
+.subRow[data-state="待补齐"] {
+  --tone: var(--amber);
+}
+.subRow[data-state="下载中"] {
+  --tone: var(--blue);
+}
+.subRow .subCover {
+  width: 76px;
+  height: 108px;
+  border-radius: 10px;
+  color: var(--on-accent);
+  background:
+    radial-gradient(
+      circle at 25% 113%,
+      color-mix(in srgb, currentColor 12%, transparent) 0 35%,
+      transparent 36%
+    ),
+    radial-gradient(
+      circle at 100% 100%,
+      color-mix(in srgb, currentColor 12%, transparent) 0 32%,
+      transparent 33%
+    ),
+    linear-gradient(145deg, var(--poster), color-mix(in srgb, var(--poster) 65%, var(--ink)));
+}
+.subRow .subCover svg {
+  width: 28px;
+  height: 28px;
+}
+.subInfo {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 8px;
+  overflow-wrap: anywhere;
+}
+.subInfo strong {
+  font-size: 17px;
+  line-height: 1.4;
+  color: var(--ink);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.subMeta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  font-size: 13px;
+}
+.subInfo .subState {
+  padding: 3px 9px;
+  border-radius: 20px;
+  background: color-mix(in srgb, var(--tone) 10%, transparent);
+}
+.subTrack {
+  height: 5px;
+  background: var(--line);
+  border-radius: 5px;
+  overflow: hidden;
+}
+.subTrack span {
+  display: block;
+  height: 100%;
+  background: var(--tone);
+  border-radius: inherit;
+}
+.subCheck {
+  position: absolute;
+  top: 9px;
+  left: 9px;
+  display: grid;
+  place-items: center;
+  width: 23px;
+  height: 23px;
+  border: 1px solid var(--muted);
+  border-radius: 7px;
+  background: var(--surface);
+  color: transparent;
+}
+button.subRow[aria-pressed="true"] .subCheck {
+  color: var(--on-accent);
+  background: var(--blue);
+  border-color: var(--blue);
+}
+button.subRow:hover,
+button.subRow[aria-pressed="true"] {
+  border-color: var(--accent);
+}
+button.subRow[aria-pressed="true"] {
+  background: var(--accent-soft);
+}
+@media (max-width: 760px) {
+  .subFilters {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .subFilters > :first-child {
+    grid-column: 1/-1;
+  }
+  .subGrid {
+    gap: 12px;
+  }
+  button.subRow {
+    gap: 12px;
+    padding: 12px;
+  }
+}
+.subWork > span:last-child {
+  min-width: 0;
+}
+.subWork,
+.subState,
+.subCover {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+.subWork strong {
+  font-weight: 550;
+  color: var(--ink);
+  font-size: 15px;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.subWork small {
+  display: none;
+}
+.subCover {
+  width: 38px;
+  height: 52px;
+  border-radius: 6px;
+  background: var(--bg);
+  justify-content: center;
+  flex: none;
+  overflow: hidden;
+}
+.subCover img {
+  height: 100%;
+  width: 100%;
+  object-fit: cover;
+}
+.subState {
+  gap: 7px;
+  font-size: 13px;
+}
+.subState:before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.subState[data-state="订阅中"],
+.subState[data-state="已完成"] {
+  color: var(--green);
+}
+.subState[data-state="待补齐"],
+.subState[data-state="异常"] {
+  color: var(--amber);
+}
+.subState[data-state="下载中"] {
+  color: var(--blue);
+}
+.subDays button,
+.subResult button.subWork {
+  font: inherit;
+  background: none;
+  color: var(--ink);
+  cursor: pointer;
+  border: 0;
+}
+@media (max-width: 580px) {
+  .subHeadingBar {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 4px 12px;
+  }
+  .subHeadingBar > div:first-child {
+    display: contents;
+  }
+  .subHeadingBar p {
+    grid-area: 2 / 1 / 3 / -1;
+    margin: 0;
+  }
+}
+
+.subEditor,
+.subEditor .subEditorHeader {
+  background: var(--surface);
+  color: var(--ink);
+}
+.subEditor .subEditorHeader {
+  padding-block: 12px 10px;
+}
+.subEditor .mantine-Modal-title {
+  font-size: 15px;
+  font-weight: 600;
+}
+.subSummary {
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+.subSummary .subInfo strong {
+  display: block;
+  font-size: 21px;
+  overflow: visible;
+}
+@media (max-width: 360px) {
+  .subSummary {
+    gap: 10px;
+  }
+  .subSummary .subCover {
+    width: 58px;
+    height: 84px;
+  }
+}
+.subReason {
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--amber);
+}
+@media (max-width: 520px) {
+  .subHeadingActions button {
+    padding-inline: 10px;
+  }
+  .subHeadingActions .mantine-Button-section {
+    display: none;
+  }
+}
+.subEditor {
+  overflow-wrap: anywhere;
+}
+.subHint,
+.subPreparation {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 14px;
+}
+.subHint {
+  border-radius: 10px;
+  padding: 11px 13px;
+  color: var(--amber);
+  background: color-mix(in srgb, var(--amber) 8%, transparent);
+  font-weight: 550;
+}
+.subHint svg,
+.subPreparation svg {
+  flex-shrink: 0;
+}
+.subInfoDisclosure {
+  border-block: 1px solid var(--line);
+}
+.subInfoDisclosure summary {
+  font-size: 14px;
+  color: var(--ink);
+}
+.subInfoDisclosure summary::after {
+  margin-left: 2px;
+}
+.subInfoDisclosure summary span {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 13px;
+}
+.subInfoDisclosure[open] {
+  padding-bottom: 14px;
+}

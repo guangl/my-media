@@ -8,6 +8,7 @@ use std::{
     path::{Path, PathBuf},
     sync::LazyLock,
 };
+use unicode_normalization::UnicodeNormalization;
 
 pub(super) fn component(value: &str) -> Result<&str> {
     naming::component(value).map_err(invalid)
@@ -24,7 +25,7 @@ pub(in crate::files) fn destination(item: &Item, dir: &Path, intake: bool) -> Re
         let stem = crate::metadata::harvest::private_intake_stem(&item.path).ok_or_else(changed)?;
         return Ok(dir.join(component(&stem)?));
     }
-    if flat && item.root.ends_with(".private-video") {
+    if flat && item.preserve_stem {
         let stem = item
             .path
             .file_stem()
@@ -198,17 +199,42 @@ pub(super) fn season_directory(
     static YEAR: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(.+?)\s*\((\d{4})\)$").unwrap());
     static SEASON: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"(?i)^(?:season\s*|s|第)(\d{1,3})季?$").unwrap());
-    let show = existing_dir(root, title, |s| {
+    let matches_season = |s: &str| {
+        (season == 0 && (s.eq_ignore_ascii_case("specials") || s == "特别篇"))
+            || SEASON
+                .captures(s)
+                .is_some_and(|c| c[1].parse() == Ok(season))
+    };
+
+    let matches_title = |s: &str, title: &str| {
         s.eq_ignore_ascii_case(title)
             || (item.year.is_empty()
                 && YEAR
                     .captures(s)
                     .is_some_and(|c| c[1].eq_ignore_ascii_case(title)))
-    })?;
-    existing_dir(&show, &format!("Season {season:02}"), |s| {
-        (season == 0 && (s.eq_ignore_ascii_case("specials") || s == "特别篇"))
-            || SEASON
-                .captures(s)
-                .is_some_and(|c| c[1].parse() == Ok(season))
-    })
+    };
+    // A subscription may already have delivered into the correct season. Preserve
+    // that exact folder, including provider hints, without matching other remakes.
+    static HINT: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?i)\s*\[(?:tmdbid|bangumiid)=[0-9]+\]$").unwrap());
+    if let Some(dir) = item.path.parent()
+        && let Some(show) = dir.parent()
+        && show.parent() == Some(root)
+        && dir
+            .file_name()
+            .and_then(|s| s.to_str())
+            .is_some_and(matches_season)
+        && let Some(name) = show.file_name().and_then(|s| s.to_str())
+    {
+        let name = name.nfkc().collect::<String>();
+        let bare = HINT.replace(&name, "");
+        let expected = title.nfkc().collect::<String>();
+        if matches_title(&bare, &expected)
+            || (!item.year.is_empty() && bare == format!("{expected} ({})", item.year))
+        {
+            return Ok(dir.to_owned());
+        }
+    }
+    let show = existing_dir(root, title, |s| matches_title(s, title))?;
+    existing_dir(&show, &format!("Season {season:02}"), matches_season)
 }

@@ -22,7 +22,7 @@ struct HomePlaceholder: View {
             startPoint: .top, endPoint: .bottom))
       }
       VStack(alignment: .leading, spacing: 14) {
-        Text("最近入库").font(.title2.bold())
+        MediaHeading("最近入库")
         ScrollView(.horizontal, showsIndicators: false) {
           LazyHStack(spacing: CGFloat(style.spacing)) {
             ForEach(0..<10, id: \.self) { _ in
@@ -53,9 +53,16 @@ struct ExpandedShelf: View {
       row: row, store: store, items: row.visible(store.data, clips: clips, expanded: true),
       loading: loading
     )
-    .task {
-      let missing = row.items(store.data, expanded: true).filter { clips[$0] == nil }
-      for clip in await store.available(missing) { clips[clip.id] = clip }
+    #if os(iOS)
+      .modifier(ShelfPlaybackHost(client: store.client))
+    #endif
+    .task(id: ViewingChanges.shared.revision(store.client.address)) {
+      await store.loadHome()
+      guard !Task.isCancelled else { return }
+      let ids = row.items(store.data, expanded: true)
+      let page = await store.available(ids)
+      guard !Task.isCancelled else { return }
+      for clip in page { clips[clip.id] = clip }
       loading = false
     }
   }
@@ -119,9 +126,9 @@ struct ShelfPosterGrid: View {
       )
       .padding(16).padding(.trailing, showsIndex || (library != nil && allowsIndex) ? 12 : 0)
       if let retry {
-        Button("读取片库失败，重试", action: retry)
+        MediaRetry("读取片库失败，重试", action: retry)
       } else if loading {
-        ProgressView()
+        MediaLoading()
           .onGeometryChange(for: Bool.self) { proxy in
             guard let viewport = proxy.bounds(of: .scrollView) else { return false }
             return viewport.maxY >= -viewport.height
@@ -130,7 +137,7 @@ struct ShelfPosterGrid: View {
           }
           .id(cursor)
       } else if items.isEmpty && groups.isEmpty {
-        ContentUnavailableView("暂无可用内容", systemImage: "film.stack")
+        MediaEmptyState("暂无可用内容", systemImage: "film.stack")
       }
     }
     .scrollDismissesKeyboard(.immediately)
@@ -205,19 +212,20 @@ struct ShelfPosterGrid: View {
 struct PosterIndexRail: View {
   let keys: [String]
   let jump: (String) -> Void
+  @Environment(\.colorScheme) private var scheme
+  @Environment(\.mediaTint) private var custom
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @GestureState private var pressing = false
   @State var selection: Int?
 
   var body: some View {
+    let accent = Cinema.link(custom, scheme: scheme)
     GeometryReader { proxy in
       let height = min(proxy.size.height, CGFloat(keys.count) * 15)
       VStack(spacing: 0) {
         ForEach(keys, id: \.self) { key in
           Text(key).font(.system(size: 11, weight: .semibold, design: .rounded))
-            .foregroundStyle(
-              selection == keys.firstIndex(of: key) ? Color.primary : Color.accentColor
-            )
+            .foregroundStyle(selection == keys.firstIndex(of: key) ? Color.primary : accent)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .accessibilityAddTraits(.isButton)
             .accessibilityAction { jump(key) }
@@ -272,9 +280,9 @@ struct PosterIndexRail: View {
       neighbor(index - 1)
       Text(keys[index])
         .font(.system(size: 32, weight: .bold, design: .rounded))
-        .foregroundStyle(.black)
+        .foregroundStyle(Cinema.ink(for: custom, scheme: scheme))
         .frame(width: 52, height: 52)
-        .background(Cinema.accent, in: .circle)
+        .background(Cinema.fill(custom, scheme: scheme), in: .circle)
       neighbor(index + 1)
     }
     .frame(width: 66, height: 116)

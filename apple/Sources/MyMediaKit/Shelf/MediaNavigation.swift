@@ -189,15 +189,16 @@ extension View {
     var body: some View {
       VStack(spacing: 16) {
         Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 72, height: 72)
-        Text("MyMedia \(version)").font(.title2.bold())
+        MediaHeading("\(MediaIdentity.name) \(version)")
         if let result {
           Text(result).foregroundStyle(.secondary)
         } else {
-          ProgressView("正在读取服务器版本信息")
+          MediaLoading("正在读取服务器版本信息")
         }
         HStack(spacing: 20) {
           Link("查看发布页", destination: URL(string: "https://github.com/guangl/my-media/releases")!)
-          Button("完成") { dismiss() }.keyboardShortcut(.defaultAction)
+          Button("完成") { dismiss() }.buttonStyle(MediaButtonStyle(.primary)).keyboardShortcut(
+            .defaultAction)
         }
       }.padding(28).frame(minWidth: 320)
         .task {

@@ -5,20 +5,34 @@ use crate::{
     db::uuid,
     db::{self, Result, invalid, offline},
     library, media, resources,
+    translation_client::Endpoint,
 };
 use diesel::{
     sql_query,
-    sql_types::{Bool, Double, Text},
+    sql_types::{Bool, Double, Nullable, Text},
 };
 use diesel_async::RunQueryDsl;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::{env, path::Path, sync::Arc, time::Duration};
+use std::{
+    env,
+    path::Path,
+    sync::{
+        Arc, OnceLock,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
 use subtitle_core::Work;
 use tokio::time::{sleep, timeout};
 
+mod archive;
+mod opensubtitles;
 mod process;
 mod providers;
+mod rate;
+mod shooter;
+mod subtitlecat;
 
 #[cfg(test)]
 mod tests;
@@ -110,22 +124,87 @@ pub(crate) async fn list(
     Ok(json!({"jobs":jobs,
         "inbox":setting("MYMEDIA_SUBTITLE_INBOX").is_some(),
         "mirror":setting("MYMEDIA_SUBTITLE_MIRROR").is_some(),
-        "translation":setting("MYMEDIA_TRANSLATION_URL").is_some() && setting("MYMEDIA_TRANSLATION_TOKEN").is_some(),
+        "translation":Endpoint::shared().is_some(),
         "whisper":setting("MYMEDIA_WHISPER_MODEL").is_some()}))
 }
 
+const STALE: &str = "任务已失效";
+const YIELD: &str = "等待媒体目录在线且有空闲资源";
+
 #[derive(Deserialize)]
 struct Task {
+    #[serde(default)]
+    item_id: String,
+    #[serde(default)]
+    kind: String,
+    // Set only after a title-based candidate wins language and timing checks.
+    #[serde(skip)]
+    archive_guard: OnceLock<String>,
     file_id: String,
+    language: String,
+    #[serde(default)]
+    generated: Option<Value>,
+    #[serde(default)]
+    private: bool,
+    #[serde(default)]
+    covered: bool,
+    #[serde(default)]
+    timing_source: Option<String>,
+    auto_fill: bool,
     review: bool,
     path: String,
     root: String,
     version: String,
     lease: String,
     digest: Option<String>,
+    reserved_identity: Option<String>,
     duration: f64,
+    // Keep an in-flight automatic translation alive on a playback yield.
+    // Cancellation and lease loss still stop the job unconditionally.
+    #[serde(skip)]
+    translating: AtomicBool,
+    #[serde(skip)]
+    yield_translation: AtomicBool,
 }
 impl Task {
+    fn archive_guard(&self) -> Option<&str> {
+        self.archive_guard.get().map(String::as_str)
+    }
+
+    fn private_media(&self) -> bool {
+        self.private
+    }
+
+    async fn heartbeat(&self, pool: &db::Db) -> Result<Option<bool>> {
+        let check = || background::heartbeat(pool, "subtitle", &self.lease, 0.);
+        match check().await {
+            Err(_) if self.translating.load(Ordering::Relaxed) => {
+                // Retrying the heartbeat is safe. Cancelling a billed POST and
+                // assuming it was never delivered is not.
+                sleep(Duration::from_millis(250)).await;
+                check().await
+            }
+            result => result,
+        }
+    }
+
+    fn defer_translation(&self) -> bool {
+        if !self.translating.load(Ordering::Relaxed) {
+            return false;
+        }
+        self.yield_translation.store(true, Ordering::Relaxed);
+        true
+    }
+
+    fn auto_enabled(&self) -> bool {
+        setting("MYMEDIA_AUTO_CAPTION_REVIEW").as_deref() == Some("1")
+            && if self.private {
+                library::private_auto_captions(&self.root)
+            } else {
+                library::auto_import_for(&self.root)
+            }
+    }
+
     fn valid(&self) -> bool {
         self.duration > 0.
             && self.duration <= 6. * 3600.
@@ -136,7 +215,51 @@ impl Task {
         self.update_stage(pool, stage, 0).await
     }
 
+    async fn reschedule(&self, pool: &db::Db, error: &str) -> Result<bool> {
+        if !self.auto_fill || self.review {
+            return Ok(false);
+        }
+        let detail = match error {
+            providers::BUSY => "翻译服务暂不可用，稍后自动重试".to_owned(),
+            providers::UNAVAILABLE | providers::REJECTED | providers::TRANSCRIPTION_FAILED => {
+                format!("{error}，稍后自动查找其他字幕")
+            }
+            _ => return Ok(false),
+        };
+        // A pause, replacement or locale change during the last request wins.
+        match self.stage(pool, "检查自动重试条件").await {
+            Ok(()) => {}
+            Err(STALE) => return Ok(true),
+            Err(error) => return Err(offline(error)),
+        }
+        let mut conn = db::connection(pool).await?;
+        let busy = error == providers::BUSY;
+        if busy
+            && sql_query(include_str!("retry.sql"))
+                .bind::<Text, _>(&self.lease)
+                .execute(&mut conn)
+                .await
+                .map_err(offline)?
+                != 0
+        {
+            return Ok(true);
+        }
+        let queued = sql_query(include_str!("defer.sql"))
+            .bind::<Text, _>(&self.lease)
+            .bind::<Text, _>(detail)
+            .bind::<Bool, _>(busy)
+            .bind::<Text, _>(&self.path)
+            .bind::<Text, _>(&self.root)
+            .bind::<Bool, _>(self.private)
+            .execute(&mut conn)
+            .await
+            .map_err(offline)?;
+        Ok(queued != 0)
+    }
+
     async fn update_stage(&self, pool: &db::Db, stage: &str, frame: usize) -> Work<()> {
+        let enabled = !self.auto_fill || self.auto_enabled();
+        let valid = self.valid();
         // Only retry checkout, never replay a subtitle operation or an uncertain write.
         let mut conn = match db::connection(pool).await {
             Ok(conn) => conn,
@@ -147,17 +270,28 @@ impl Task {
                     .map_err(|_| "未能获取数据库连接，请稍后重试")?
             }
         };
-        let n = sql_query(
-            "UPDATE mymedia.subtitle_job SET updated=now(),stage=$2,progress=$3 WHERE lease=$1::uuid",
-        )
-        .bind::<Text, _>(&self.lease)
-        .bind::<Text, _>(stage)
-        .bind::<Double, _>(frame as f64)
-        .execute(&mut conn)
-        .await
-        .map_err(|_| "更新进度失败")?;
-        if n != 1 {
-            return Err("任务已失效");
+        let status = sql_query(include_str!("stage.sql"))
+            .bind::<Text, _>(&self.lease)
+            .bind::<Text, _>(stage)
+            .bind::<Double, _>(frame as f64)
+            .bind::<Text, _>(&self.version)
+            .bind::<Text, _>(&self.language)
+            .bind::<Text, _>(&self.path)
+            .bind::<Text, _>(&self.root)
+            .bind::<Bool, _>(self.auto_fill)
+            .bind::<Bool, _>(self.review)
+            .bind::<Bool, _>(self.private)
+            .bind::<Bool, _>(enabled)
+            .bind::<Bool, _>(valid)
+            .bind::<Text, _>(&self.item_id)
+            .bind::<Nullable<Text>, _>(self.timing_source.as_deref())
+            .bind::<Nullable<Text>, _>(self.archive_guard())
+            .load::<TextRow>(&mut conn)
+            .await
+            .map_err(|_| "更新进度失败")?
+            .pop();
+        if status.is_none_or(|row| row.data != "running") {
+            return Err(STALE);
         }
         Ok(())
     }
@@ -174,53 +308,111 @@ async fn tick(pool: &db::Db) -> Result<()> {
         return Ok(());
     };
     let task: Task = serde_json::from_str(&row.data).map_err(offline)?;
-    // The eligibility join in claim.sql can stop matching while a review
-    // waits behind a scan. Never retry an obsolete review as an OCR failure.
-    if task.review && task.path.is_empty() {
+    // A target can arrive while waiting. This is a successful automatic
+    // check, not a user cancellation that would block future language changes.
+    let stop = if task.path.is_empty() {
+        if task.auto_fill && task.covered {
+            Some(("done", "已有目标字幕"))
+        } else if !task.auto_fill && !task.review {
+            // A user-requested write must surface a conflict as a failure.
+            // Do not silently turn it into a cancelled automatic check.
+            Some(("failed", "影片、目标语言或外挂已变化，不会覆盖已有文件"))
+        } else {
+            Some(("cancelled", "影片或字幕状态已变化，取消字幕任务"))
+        }
+    } else if task.auto_fill && !task.auto_enabled() {
+        Some(("paused", "自动字幕补齐未启用，请检查设置与媒体库挂载"))
+    } else {
+        None
+    };
+    if let Some((status, detail)) = stop {
         sql_query(
-            "UPDATE mymedia.subtitle_job SET status='cancelled',lease=NULL,updated=now(),
-            stage='',detail='影片或字幕状态已变化，取消画面核查',retry_at=NULL
-            WHERE lease=$1::uuid AND status='running' AND review",
+            "UPDATE mymedia.subtitle_job SET status=$2,lease=NULL,updated=now(),
+            stage='',detail=$3,retry_at=NULL
+            WHERE lease=$1::uuid AND status='running'",
         )
         .bind::<Text, _>(&task.lease)
+        .bind::<Text, _>(status)
+        .bind::<Text, _>(detail)
         .execute(&mut db::connection(pool).await?)
         .await
         .map_err(offline)?;
         return Ok(());
     }
-    let work = timeout(Duration::from_secs(7200), process::run(pool, &task));
+    let work = timeout(Duration::from_secs(7200), async {
+        // An upgrade may have left a frame check queued for a non-Chinese
+        // target. OCR only identifies Chinese dialogue.
+        if task.review && task.auto_fill && !media::language::chinese(&task.language) {
+            return Ok(("直接检查目标语言字幕".to_owned(), false));
+        }
+        process::run(pool, &task).await
+    });
     tokio::pin!(work);
     let (state, detail, hard) = loop {
         tokio::select! {
             result=&mut work=>break match result {
                 Ok(Ok((message, hard)))=>("done",message,hard),
+                Ok(Err(STALE))=>return Ok(()),
+                Ok(Err(YIELD))=>("queued",YIELD.into(),false),
                 Ok(Err(message))=>("failed",message.to_owned(),false),
                 _=>("failed","处理超时".into(),false),
             },
             _=sleep(Duration::from_secs(3))=>{
-                match background::heartbeat(pool,"subtitle",&task.lease,0.).await? {
+                match task.heartbeat(pool).await? {
                     None=>return Ok(()),
-                    Some(false)=>break ("queued","等待媒体目录在线且有空闲资源".into(),false),
+                    Some(false) if task.defer_translation()=>{},
+                    Some(false)=>break ("queued",YIELD.into(),false),
                     Some(true)=>{}
                 }
             }
         }
     };
-    // A cancelled lease, replacement file or concurrent manual decision wins.
-    sql_query("WITH finished AS (
-        UPDATE mymedia.subtitle_job SET status=$2,detail=$3,updated=now(),lease=NULL,
-        stage=CASE WHEN review AND $2='done' THEN '' ELSE stage END,
-        review_version=CASE WHEN review AND $2 IN ('done','failed') THEN 2 ELSE review_version END
-        WHERE lease=$1::uuid AND status='running' RETURNING item_id,version,review)
-        UPDATE mymedia.catalog c SET revision=c.revision+1,
-          media_info=c.media_info||jsonb_build_object('captionReview','autoHard')
-        FROM finished j WHERE $4 AND j.review AND c.id=j.item_id AND c.fingerprint=j.version
-          AND c.path=$5 AND NOT c.removed AND NOT c.held AND c.missing_since IS NULL AND c.problem=''
-          AND c.media_info->>'captionReview' IS NULL
-          AND coalesce(c.media_info->>'chinese','')<>'yes'
-          AND coalesce(c.media_info->>'sidecar','no')<>'yes'")
-        .bind::<Text,_>(&task.lease).bind::<Text,_>(state).bind::<Text,_>(detail).bind::<Bool,_>(hard).bind::<Text,_>(&task.path)
-        .execute(&mut db::connection(pool).await?).await.map_err(offline)?;
+    if state == "failed" && task.reschedule(pool, &detail).await? {
+        return Ok(());
+    }
+    // Sampling cannot prove absence. Leave captionReview untouched and only
+    // schedule a separate, non-destructive sidecar job for new imports.
+    if task.review
+        && task.auto_fill
+        && matches!(state, "done" | "failed")
+        && !hard
+        && task.valid()
+        && task.auto_enabled()
+    {
+        let queued = sql_query(
+            "UPDATE mymedia.subtitle_job j SET review=false,review_version=2,
+            status='queued',lease=NULL,stage='',detail=$3,attempt=0,progress=0,updated=now(),
+            failures=0,retry_at=NULL,digest=NULL,archive_identity=NULL,reserved_rejections=NULL,timing_source=NULL
+            FROM mymedia.review_file f JOIN mymedia.library l ON l.id=f.library_id
+            WHERE j.lease=$1::uuid AND j.status='running' AND j.language=l.language
+              AND j.review AND j.auto_fill AND j.item_id=f.id AND j.version=f.fingerprint
+              AND f.path=$2 AND f.problem=''
+              AND mymedia.subtitle_needed(f.media_info,l.language,true,false)",
+        )
+        .bind::<Text, _>(&task.lease)
+        .bind::<Text, _>(&task.path)
+        .bind::<Text, _>(if state == "failed" {
+            "画面核查未完成，继续查找字幕"
+        } else {
+            &detail
+        })
+        .execute(&mut db::connection(pool).await?)
+        .await
+        .map_err(offline)?;
+        if queued != 0 {
+            return Ok(());
+        }
+    }
+    sql_query(include_str!("finish.sql"))
+        .bind::<Text, _>(&task.lease)
+        .bind::<Text, _>(state)
+        .bind::<Text, _>(detail)
+        .bind::<Bool, _>(hard)
+        .bind::<Text, _>(&task.path)
+        .bind::<Text, _>(&task.item_id)
+        .execute(&mut db::connection(pool).await?)
+        .await
+        .map_err(offline)?;
     Ok(())
 }
 
@@ -260,16 +452,19 @@ pub(crate) async fn worker(database: Arc<Database>) {
                     && let Ok(mut conn) = db::connection(pool).await
                 {
                     // Include old files without a job, but leave paused and cancelled jobs alone.
-                    backfill = sql_query("INSERT INTO mymedia.subtitle_job AS j(item_id,version,status,review)
-                        SELECT f.id,f.fingerprint,'queued',true FROM mymedia.review_file f
+                    backfill = sql_query("INSERT INTO mymedia.subtitle_job AS j(item_id,version,status,review,language)
+                        SELECT f.id,f.fingerprint,'queued',true,l.language FROM mymedia.review_file f
+                        JOIN mymedia.library l ON l.id=f.library_id
+                        JOIN mymedia.catalog c ON c.id=f.id
                         LEFT JOIN mymedia.subtitle_job old ON old.item_id=f.id
                         WHERE (old.item_id IS NULL OR (old.review AND old.status IN ('done','failed')
                           AND old.review_version<2 AND old.version=f.fingerprint))
-                          AND f.problem='' AND f.media_info IS NOT NULL AND f.media_info->>'captionReview' IS NULL
-                          AND coalesce(f.media_info->>'chinese','')<>'yes'
-                          AND coalesce(f.media_info->>'sidecar','no')<>'yes'
+                          AND f.problem=''
+                          AND l.provider<>'av' AND c.provider<>'av' AND mymedia.subtitle_chinese(l.language)
+                          AND mymedia.subtitle_needed(f.media_info,l.language,false,true)
                         ORDER BY f.id ON CONFLICT(item_id) DO UPDATE SET status='queued',updated=now(),
-                          stage='',detail='',attempt=0,retry_at=NULL,review_version=2
+                          stage='',detail='',attempt=0,retry_at=NULL,review_version=2,auto_fill=false,language=excluded.language,
+                          timing_source=NULL
                         WHERE j.review AND j.status IN ('done','failed') AND j.review_version<2 AND j.version=excluded.version")
                         .execute(&mut conn).await.is_err();
                     if backfill { tracing::warn!("caption review backfill unavailable"); }
@@ -293,4 +488,30 @@ pub(crate) async fn worker(database: Arc<Database>) {
         }
     });
     while workers.join_next().await.is_some() {}
+}
+
+pub(crate) async fn prepare(
+    w: &crate::prefetch::Work,
+    fields: Option<&Value>,
+    episode: u64,
+) -> &'static str {
+    if setting("MYMEDIA_AUTO_CAPTION_REVIEW").as_deref() != Some("1")
+        || !library::auto_import_for(&w.root)
+    {
+        return "未开启自动字幕";
+    }
+    let result = if w.kind == "av" {
+        subtitlecat::prepare(w).await
+    } else if setting("MYMEDIA_AUTO_SUBTITLE_SOURCES").is_some_and(|s| s != "1") {
+        return "未开启在线字幕";
+    } else if let Some(fields) = fields {
+        archive::prepare(w, fields, episode).await
+    } else {
+        return "等待作品资料";
+    };
+    match result {
+        Ok(msg) => msg,
+        Err(providers::UNAVAILABLE) => "来源暂不可用，稍后重试",
+        Err(_) => "未获得可核实字幕，入库后复查",
+    }
 }

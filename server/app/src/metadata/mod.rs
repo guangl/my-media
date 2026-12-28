@@ -4,8 +4,10 @@ use crate::mymedia::v1::{CandidatesRequest, CandidatesResponse};
 use diesel::sql_query;
 use diesel::sql_types::Text;
 use diesel_async::RunQueryDsl;
-pub(crate) use refresh::tmdb_hint;
+use metadata_providers::api::Endpoint;
+pub(crate) use refresh::prepare;
 pub use refresh::worker;
+pub(crate) use refresh::{bangumi_hint, plausible_translation, tmdb_hint};
 use regex::Regex;
 use serde_json::Value;
 use source::Source;
@@ -19,6 +21,18 @@ pub(crate) mod people;
 mod refresh;
 mod reuse;
 mod source;
+
+fn endpoint() -> Result<Option<&'static Endpoint>> {
+    static CONFIG: LazyLock<std::result::Result<Option<Endpoint>, String>> = LazyLock::new(|| {
+        let address = std::env::var("MYMEDIA_METADATA_URL").unwrap_or_default();
+        if address.trim().is_empty() {
+            return Ok(None);
+        }
+        let token = std::env::var("MYMEDIA_METADATA_TOKEN").unwrap_or_default();
+        Endpoint::new(address.trim(), &token).map(Some)
+    });
+    CONFIG.as_ref().map(Option::as_ref).map_err(|e| invalid(e))
+}
 
 fn string(v: &Value) -> String {
     match v {
@@ -73,8 +87,12 @@ fn chinese_text(value: &str) -> bool {
 
 // The translation marker is internal to a collection pass, never a catalog field.
 fn chinese_field(fields: &Value, key: &str) -> bool {
-    (fields["_zh"][key] == true && !foreign_script(&string(&fields[key])))
-        || chinese_text(&string(&fields[key]))
+    let text = string(&fields[key]);
+    (fields["_zh"][key] == true && tagged_chinese(&text)) || chinese_text(&text)
+}
+
+fn tagged_chinese(text: &str) -> bool {
+    text.chars().any(|c| matches!(c, '㐀'..='鿿')) && !foreign_script(text)
 }
 
 fn localized_field(language: &str, key: &str) -> bool {
@@ -100,11 +118,26 @@ pub async fn search(pool: &db::Db, r: CandidatesRequest) -> Result<CandidatesRes
     {
         return Err(invalid("请输入名称及可选的四位年份"));
     }
-    let row=sql_query("SELECT json_build_array(language,kind)::text AS data FROM mymedia.library WHERE id=$1::uuid").bind::<Text,_>(r.library_id).get_result::<TextRow>(&mut db::connection(pool).await?).await.map_err(offline)?;
-    let [lang, category]: [String; 2] = serde_json::from_str(&row.data).map_err(offline)?;
+    let row = sql_query(
+        "SELECT json_build_array(language,kind,provider)::text AS data
+         FROM mymedia.library WHERE id=$1::uuid",
+    )
+    .bind::<Text, _>(r.library_id)
+    .get_result::<TextRow>(&mut db::connection(pool).await?)
+    .await
+    .map_err(offline)?;
+    let [lang, category, provider]: [String; 3] =
+        serde_json::from_str(&row.data).map_err(offline)?;
     let src = Source::load(pool, &r.provider, &lang, kind(&category, "", &r.media_type)).await?;
     Ok(CandidatesResponse {
-        matches: src.lookup(pool, r.title.trim(), &r.year).await?,
+        matches: src
+            .lookup(
+                pool,
+                r.title.trim(),
+                &r.year,
+                category == "series" && provider != "av",
+            )
+            .await?,
         ..Default::default()
     })
 }

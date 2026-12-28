@@ -1,13 +1,13 @@
 // Adapted for MyMedia from guangl/collect-metadata 4552833 (Apache-2.0).
-use std::{collections::BTreeMap, env, time::Duration};
+use std::{collections::BTreeMap, time::Duration};
 
 use futures_util::{StreamExt, stream};
-use reqwest::{Client, Url};
-use serde::Deserialize;
+use reqwest::Client;
 use serde_json::{Value, json};
 
-use crate::metadata::harvest::diagnostics;
 use crate::metadata::reuse;
+use crate::translation_client::{Endpoint, Failure, Reply, Request};
+use metadata_providers::diagnostics;
 
 pub(super) mod records;
 
@@ -19,9 +19,15 @@ pub(in crate::metadata::harvest) struct LanguageSettings {
 }
 impl LanguageSettings {
     pub(in crate::metadata::harvest) fn new() -> Self {
+        Self::with_automatic_fallback(false)
+    }
+    pub(in crate::metadata::harvest) fn with_automatic_fallback(enabled: bool) -> Self {
         Self {
-            translator: Translator::from_environment(),
+            translator: Translator::from_environment(enabled),
         }
+    }
+    pub(in crate::metadata::harvest) fn can_translate(&self) -> bool {
+        self.translator.is_some()
     }
     pub(crate) async fn localize(
         &self,
@@ -32,7 +38,8 @@ impl LanguageSettings {
         official: &Translations,
         cached: &Translations,
     ) -> Translations {
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(22);
+        // The translation service drafts and reviews each batch before replying.
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(40);
         let targets = targets.to_vec();
         stream::iter(targets)
             .map(|target| async move {
@@ -67,7 +74,7 @@ impl LanguageSettings {
                                     translator.translate(client, scope, &target, batch, deadline),
                                 )
                                 .await
-                                else {
+                                .inspect_err(|_| translation_deadline()) else {
                                     break;
                                 };
                                 localized.extend(translated);
@@ -85,6 +92,13 @@ impl LanguageSettings {
             .collect()
             .await
     }
+}
+
+fn translation_deadline() {
+    diagnostics::warn(
+        "translation_deadline",
+        json!({"message": "元数据翻译超过总时限。未返回的字段保留原文，请检查翻译服务的负载和请求记录后再刷新"}),
+    );
 }
 
 pub(crate) type Texts = BTreeMap<String, String>;
@@ -184,57 +198,18 @@ fn already_localized(text: &str, target: &str) -> bool {
 }
 
 struct Translator {
-    endpoint: Url,
-    token: String,
+    endpoint: Endpoint,
     permits: tokio::sync::Semaphore,
     retry_after: std::sync::Mutex<Option<tokio::time::Instant>>,
 }
 
-#[derive(Deserialize)]
-struct TranslationResult {
-    translations: Vec<Option<String>>,
-}
-
 impl Translator {
-    fn from_environment() -> Option<Self> {
-        let setting = |name| {
-            env::var(name)
-                .ok()
-                .map(|s| s.trim().to_owned())
-                .filter(|s| !s.is_empty())
-        };
-        // Never send a shared token to a separately configured endpoint.
-        let (url, token) = match (
-            setting("MYMEDIA_METADATA_TRANSLATION_URL"),
-            setting("MYMEDIA_METADATA_TRANSLATION_TOKEN"),
-        ) {
-            (Some(url), Some(token)) => (url, token),
-            (None, None) => (
-                format!(
-                    "{}/translate",
-                    setting("MYMEDIA_TRANSLATION_URL")?.trim_end_matches('/')
-                ),
-                setting("MYMEDIA_TRANSLATION_TOKEN")?,
-            ),
-            _ => return None,
-        };
-        let endpoint = Url::parse(&url).ok()?;
-        (matches!(endpoint.scheme(), "http" | "https")
-            && endpoint.host().is_some()
-            && endpoint.username().is_empty()
-            && endpoint.password().is_none()
-            && endpoint.fragment().is_none()
-            && !token.is_empty())
-        .then(|| Self::new(endpoint, token))
-    }
-
-    fn new(endpoint: Url, token: String) -> Self {
-        Self {
-            endpoint,
-            token,
+    fn from_environment(public_automation: bool) -> Option<Self> {
+        Some(Self {
+            endpoint: Endpoint::metadata_for(public_automation)?,
             permits: tokio::sync::Semaphore::new(1),
             retry_after: std::sync::Mutex::new(None),
-        }
+        })
     }
 
     async fn translate(
@@ -246,11 +221,14 @@ impl Translator {
         deadline: tokio::time::Instant,
     ) -> Option<Texts> {
         let body = serde_json::to_vec(batch).ok()?;
+        let [url, token, backup, backup_token] = self.endpoint.cache_identity();
         let key = reuse::digest(&[
             b"translation",
             scope.as_bytes(),
-            self.endpoint.as_str().as_bytes(),
-            self.token.as_bytes(),
+            url,
+            token,
+            backup,
+            backup_token,
             target.as_bytes(),
             &body,
         ]);
@@ -286,7 +264,7 @@ impl Translator {
         // Retry only a gateway failure, within localize's original deadline.
         let result = match self.request(client, target, batch).await {
             Ok(fields) => Some(fields),
-            Err(details) if details["status"] == 502 => {
+            Err(details) if details.status == Some(502) && details.retryable => {
                 let (episode, work): (Vec<_>, Vec<_>) =
                     batch.iter().copied().partition(|(key, _)| {
                         matches!(key.as_str(), "episodeTitle" | "episodeSummary")
@@ -300,6 +278,7 @@ impl Translator {
                         self.request(client, target, &work),
                     )
                     .await
+                    .inspect_err(|_| translation_deadline())
                     {
                         fields.extend(other);
                     }
@@ -322,12 +301,19 @@ impl Translator {
         client: &Client,
         target: &str,
         batch: &[(&String, &String)],
-    ) -> Result<Texts, Value> {
-        let result = self
-            .send(client, target, batch)
+    ) -> Result<Texts, Failure> {
+        let request = Request {
+            target_language: target.to_owned(),
+            fields: batch.iter().map(|(key, _)| (*key).clone()).collect(),
+            texts: batch.iter().map(|(_, text)| (*text).clone()).collect(),
+            ..Request::default()
+        };
+        let result: Reply<Option<String>> = self
+            .endpoint
+            .send(client, &request)
             .await
             .inspect_err(|details| {
-                diagnostics::warn("translation_request_failed", details.clone());
+                diagnostics::warn("translation_request_failed", json!(details));
             })?;
         Ok(batch
             .iter()
@@ -335,43 +321,16 @@ impl Translator {
             .filter_map(|((key, _), value)| {
                 let value = value?;
                 let value = value.trim();
-                (!value.is_empty() && value.chars().count() <= 8000)
-                    .then(|| ((*key).clone(), value.to_owned()))
+                if value.is_empty() || value.contains('\0') || value.chars().count() > 8000 {
+                    diagnostics::warn(
+                        "translation_invalid_text",
+                        json!({"message": "元数据译文为空、含 NUL 或超过 8000 字，已保留原文。请核对翻译服务的返回格式"}),
+                    );
+                    return None;
+                }
+                Some(((*key).clone(), value.to_owned()))
             })
             .collect())
-    }
-    async fn send(
-        &self,
-        client: &Client,
-        target: &str,
-        batch: &[(&String, &String)],
-    ) -> Result<TranslationResult, Value> {
-        let response = client.post(self.endpoint.clone()).bearer_auth(&self.token)
-            .timeout(Duration::from_secs(18))
-            .json(&json!({"target_language":target,"fields":batch.iter().map(|(key,_)|key).collect::<Vec<_>>(),"texts":batch.iter().map(|(_, text)| text).collect::<Vec<_>>()}))
-            .send().await.map_err(|error| json!({"reason": diagnostics::http_reason(&error)}))?;
-        if !response.status().is_success() {
-            return Err(json!({"status": response.status().as_u16()}));
-        }
-        const MAX_RESPONSE: usize = 160_000;
-        let mut body = Vec::new();
-        let mut response = response;
-        while let Some(chunk) = response
-            .chunk()
-            .await
-            .map_err(|error| json!({"reason":diagnostics::http_reason(&error)}))?
-        {
-            if body.len() + chunk.len() > MAX_RESPONSE {
-                return Err(json!({"reason": "response_too_large"}));
-            }
-            body.extend_from_slice(&chunk);
-        }
-        let result: TranslationResult =
-            serde_json::from_slice(&body).map_err(|_| json!({"reason": "invalid_json"}))?;
-        if result.translations.len() != batch.len() {
-            return Err(json!({"reason": "unexpected_translation_count"}));
-        }
-        Ok(result)
     }
 }
 
@@ -383,5 +342,5 @@ pub(crate) fn text(value: &Value) -> Option<&str> {
 }
 
 pub(in crate::metadata::harvest) fn configured() -> bool {
-    Translator::from_environment().is_some()
+    Endpoint::metadata().is_some()
 }

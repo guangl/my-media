@@ -1,5 +1,6 @@
 import Foundation
 import MyMediaAPI
+import MyMediaUI
 import SwiftUI
 
 struct DeepFinding: Decodable {
@@ -56,7 +57,7 @@ struct DeepReview: View {
   let client: PlaybackClient
   let clip: Clip
   let mode: String
-  @State private var message = ""
+  @State private var message: (text: String, kind: MediaNoticeKind)?
   @State private var findings: [DeepFinding] = []
   @State private var retry = 0
 
@@ -65,11 +66,14 @@ struct DeepReview: View {
       Section {
         Text(URL(fileURLWithPath: clip.path).lastPathComponent)
         Text("从服务器播放当前版本。复核时不更新观看进度。").foregroundStyle(.secondary)
-        if message.isEmpty && findings.isEmpty {
-          ProgressView()
+        if let message {
+          MediaNotice(message.text, message.kind) {
+            MediaRetry("刷新深检结果") { retry += 1 }
+          }
+        } else if findings.isEmpty {
+          MediaLoading()
         } else {
-          if !message.isEmpty { Text(message) }
-          Button("刷新深检结果") { retry += 1 }
+          Button("刷新深检结果") { retry += 1 }.buttonStyle(MediaButtonStyle())
         }
       }
       ForEach(Array(findings.enumerated()), id: \.offset) { _, finding in
@@ -82,31 +86,31 @@ struct DeepReview: View {
             Text(clockText(finding.seconds)).monospacedDigit()
             Text(finding.kind)
             if let offset = finding.offsetMs { Text("\(offset) 毫秒") }
-          }
-        }.disabled(!clip.playable)
+          }.frame(maxWidth: .infinity, alignment: .leading)
+        }.buttonStyle(MediaCardButtonStyle()).disabled(!clip.playable)
       }
     }
     .navigationTitle("复核深检结果")
     .task(id: retry) {
       findings = []
-      message = ""
+      message = nil
       do {
         let result = try await client.deepResult(for: clip)
         guard !Task.isCancelled else { return }
         guard let result else {
-          message = "该库最近 100 条深检记录中没有当前版本。可在管理端提交全片深检。"
+          message = ("该库最近 100 条深检记录中没有当前版本。可在管理端提交全片深检。", .info)
           return
         }
         if result.stale || result.path != clip.path {
-          message = "文件已变化，请重新扫描并检查。"
+          message = ("文件已变化，请重新扫描并检查。", .warning)
         } else if result.status != "done" {
-          message = "深检尚未成功完成，请在管理端查看任务。"
+          message = ("深检尚未成功完成，请在管理端查看任务。", .warning)
         } else {
           findings = result.reviewPoints(for: clip)
-          if findings.isEmpty { message = "本次深检未标记异常。" }
+          if findings.isEmpty { message = ("本次深检未标记异常。", .success) }
         }
       } catch {
-        if !Task.isCancelled { message = "无法读取深检结果，请检查服务器连接。" }
+        if !Task.isCancelled { message = ("无法读取深检结果，请检查服务器连接。", .error) }
       }
     }
   }

@@ -1,0 +1,409 @@
+/* Form controls share their sizes and states with the Mantine theme. */
+body .mantine-Input-input,
+body .mantine-Button-root[data-variant="default"] {
+  background-color: var(--control-bg);
+  color: var(--ink);
+  border-color: var(--control-line);
+}
+body .mantine-Input-input,
+body .mantine-Button-root {
+  min-height: var(--control-height);
+  border-radius: var(--control-radius);
+}
+@media (pointer: coarse) {
+  body .mantine-ActionIcon-root {
+    min-width: var(--control-height);
+    min-height: var(--control-height);
+  }
+}
+body .mantine-InputWrapper-label {
+  margin-bottom: 6px;
+  color: var(--ink);
+  font-weight: 500;
+}
+body .mantine-InputWrapper-description {
+  color: var(--muted);
+  margin-bottom: 7px;
+  line-height: 1.5;
+}
+body .mantine-Input-input::placeholder,
+body .mantine-PasswordInput-innerInput::placeholder {
+  color: var(--placeholder);
+}
+body .mantine-Input-input:hover {
+  border-color: var(--control-hover);
+}
+body .mantine-Input-input:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--focus);
+}
+body .mantine-Input-input[data-error] {
+  --focus: color-mix(in srgb, var(--danger) 20%, transparent);
+  border-color: var(--danger);
+}
+body .mantine-Input-input:is(:disabled, [data-disabled], :has(input:disabled)) {
+  opacity: 1;
+  background: var(--disabled-bg);
+  color: var(--disabled-ink);
+  border-color: var(--line);
+  box-shadow: none;
+}
+body .mantine-InputWrapper-error {
+  color: var(--danger);
+}
+body .mantine-Button-root {
+  padding-inline: 15px;
+  font-weight: 550;
+}
+body
+  .mantine-Button-root[data-variant="default"]:not(
+    :disabled,
+    [data-disabled],
+    [data-loading]
+  ):hover {
+  border-color: var(--control-hover);
+  background: var(--control-highlight);
+}
+body .mantine-Button-root:is(:disabled, [data-disabled]):not([data-loading]) {
+  background: var(--disabled-bg);
+  color: var(--disabled-ink);
+  border-color: transparent;
+}
+body :is(.mantine-Checkbox-root, .mantine-Radio-root, .mantine-Switch-root) {
+  --mantine-cursor-type: pointer;
+}
+body :is(.mantine-Checkbox-inner, .mantine-Radio-inner) {
+  flex-shrink: 0;
+}
+body :is(.mantine-Checkbox-label, .mantine-Radio-label) {
+  overflow-wrap: anywhere;
+}
+body :is(.mantine-Checkbox-description, .mantine-Radio-description) {
+  color: var(--muted);
+}
+body :is(.mantine-Checkbox-input, .mantine-Radio-radio) {
+  position: relative;
+}
+/* A checkbox may sit inside a row that tints all of its other icons. */
+body svg.mantine-Checkbox-icon {
+  color: var(--checkbox-icon-color);
+}
+body
+  :is(.mantine-Checkbox-input, .mantine-Radio-radio):where(:not(:checked, [data-indeterminate])) {
+  background: var(--control-bg);
+  border-color: var(--control-hover);
+}
+body :is(.mantine-Checkbox-input, .mantine-Radio-radio)[data-error] {
+  border-color: var(--danger);
+}
+body :is(.mantine-Checkbox-input, .mantine-Radio-radio):disabled {
+  background: var(--disabled-bg);
+  border-color: var(--control-line);
+}
+body .mantine-Checkbox-input:disabled + .mantine-Checkbox-icon,
+body .mantine-Radio-radio:disabled + .mantine-Radio-icon {
+  color: var(--disabled-ink);
+}
+body :is(.mantine-Checkbox-label, .mantine-Radio-label)[data-disabled] {
+  color: var(--disabled-ink);
+}
+body .mantine-Switch-body {
+  position: relative;
+  align-items: center;
+  min-height: var(--control-height);
+  width: fit-content;
+}
+body .mantine-Switch-input {
+  inset: 0;
+  cursor: pointer;
+}
+body .mantine-Switch-input:not(:checked) + .mantine-Switch-track {
+  --switch-bg: var(--control-hover);
+}
+body .mantine-Switch-input:checked + .mantine-Switch-track {
+  --switch-thumb-bg: var(--on-accent);
+}
+body .mantine-Switch-input:focus-visible + .mantine-Switch-track {
+  outline-color: var(--accent);
+  outline-offset: 3px;
+}
+body .mantine-Switch-input:disabled {
+  cursor: not-allowed;
+}
+body .mantine-Switch-input:disabled + .mantine-Switch-track {
+  --switch-bg: var(--disabled-bg);
+}
+body .mantine-Switch-input:disabled + .mantine-Switch-track .mantine-Switch-thumb {
+  --switch-thumb-bg: var(--disabled-ink);
+}
+@media (hover: hover) {
+  .mantine-Checkbox-body:hover .mantine-Checkbox-input:enabled,
+  .mantine-Radio-body:hover .mantine-Radio-radio:enabled,
+  .mantine-Switch-body:hover .mantine-Switch-input:enabled + .mantine-Switch-track {
+    box-shadow: 0 0 0 3px var(--focus);
+  }
+}
+body .mantine-Select-root {
+  min-width: 0;
+  max-width: 100%;
+}
+body .mantine-Select-input[readonly]:not(:disabled, [data-disabled]) {
+  cursor: pointer;
+}
+body .mantine-Select-section {
+  color: var(--muted);
+}
+.mantine-Select-wrapper:has([aria-expanded="true"])
+  .mantine-Select-section[data-position="right"]
+  svg {
+  transform: rotate(180deg);
+  color: var(--accent);
+}
+body .mantine-Select-wrapper[data-error] .mantine-Select-section {
+  --accent: var(--danger);
+  color: var(--danger);
+}
+body .mantine-Menu-dropdown,
+body :is(.mantine-Select-dropdown, .mantine-MultiSelect-dropdown) {
+  padding: 5px;
+  background: var(--surface);
+  border: 1px solid var(--control-line);
+  border-radius: 13px;
+  box-shadow: 0 14px 38px light-dark(#182b4726, #0007);
+}
+body .mantine-Menu-item,
+body :is(.mantine-Select-option, .mantine-MultiSelect-option) {
+  padding: 10px 12px;
+  border-radius: var(--control-radius);
+  cursor: pointer;
+}
+body .mantine-Menu-item {
+  --mantine-color-red-6: var(--danger);
+  color: var(--menu-item-color, var(--ink));
+}
+body .mantine-Menu-item:not(:disabled, [data-disabled]):is([data-menu-active], :hover, :focus) {
+  background: var(--menu-item-hover, var(--control-highlight));
+}
+body :is(.mantine-Select-option, .mantine-MultiSelect-option) {
+  color: var(--ink);
+}
+body :is(.mantine-Select-option, .mantine-MultiSelect-option):is([data-combobox-selected], :hover) {
+  background: var(--control-highlight);
+}
+body :is(.mantine-Select-option, .mantine-MultiSelect-option)[data-checked] {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+body
+  :is(.mantine-Select-option, .mantine-MultiSelect-option)[data-combobox-selected]:not(
+    [data-combobox-disabled]
+  ) {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+body .mantine-Menu-item:is(:disabled, [data-disabled]),
+body :is(.mantine-Select-option, .mantine-MultiSelect-option)[data-combobox-disabled] {
+  color: var(--disabled-ink);
+  opacity: 1;
+  cursor: not-allowed;
+  background: transparent;
+}
+
+.choiceBar,
+.choiceCards,
+.choiceLabel {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+.choiceBar {
+  gap: 3px;
+  padding: 4px;
+  background: var(--inset);
+  border-radius: calc(var(--control-radius) + 4px);
+}
+.choiceBar label,
+.choiceCards label {
+  position: relative;
+  min-width: 0;
+  flex: 1;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+:is(.choiceBar, .choiceCards) input {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  margin: 0;
+  opacity: 0;
+  cursor: inherit;
+}
+.choiceLabel {
+  gap: 6px;
+  justify-content: center;
+  min-height: calc(var(--control-height) - 8px);
+  height: 100%;
+  padding: 5px 12px;
+  color: var(--muted);
+  border-radius: var(--control-radius);
+  font: inherit;
+  font-size: 0.875rem;
+  font-weight: 550;
+  line-height: 1.45;
+  text-align: center;
+  user-select: none;
+  transition:
+    background-color 160ms,
+    color 160ms,
+    box-shadow 160ms;
+}
+.choiceBar .choiceLabel {
+  background: transparent;
+  border: 0;
+}
+.choiceBar button {
+  cursor: pointer;
+}
+@media (hover: hover) {
+  .choiceBar label:hover input:enabled:not(:checked) + .choiceLabel,
+  .choiceBar button[aria-pressed="false"]:enabled:hover {
+    background: var(--control-highlight);
+    color: var(--ink);
+  }
+  .choiceCards label:hover input:enabled:not(:checked) + .choicePreview {
+    box-shadow: 0 0 0 2px var(--control-hover);
+  }
+}
+.choiceBar :is(input:checked + .choiceLabel, [aria-pressed="true"]) {
+  background: var(--selected);
+  color: var(--accent);
+  box-shadow:
+    0 0 0 1px light-dark(#19356e0b, #c6deff0f),
+    0 2px 4px light-dark(#19356e14, #0003);
+  font-weight: 650;
+}
+.choiceBar input:focus-visible + .choiceLabel,
+.choiceCards input:focus-visible + .choicePreview {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+:is(.choiceBar, .choiceCards) :is(label:has(:disabled), button:disabled) {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+:is(.choiceBar, .choiceCards) label:has(input:enabled):active {
+  opacity: 0.8;
+}
+.choicePresets {
+  flex-wrap: wrap;
+}
+.choicePresets button {
+  flex: 1 0 auto;
+  height: auto;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  padding-inline: 8px;
+}
+.choiceCards {
+  gap: clamp(10px, 2vw, 20px);
+  width: min(100%, 29rem);
+  align-items: stretch;
+}
+.choiceCards .choiceLabel {
+  height: auto;
+  padding: 10px 0 0;
+  min-height: 0;
+  line-height: 1.4;
+}
+.choicePreview {
+  display: block;
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--inset);
+  box-shadow: 0 0 0 1px var(--line);
+  transition: box-shadow 160ms;
+}
+.choiceCards input:checked + .choicePreview {
+  box-shadow:
+    0 0 0 2px var(--surface),
+    0 0 0 4px var(--accent);
+}
+.choiceCards input:checked ~ .choiceLabel {
+  color: var(--accent);
+  font-weight: 650;
+}
+.choiceCards input:focus-visible + .choicePreview {
+  outline-offset: 6px;
+}
+.choiceMark {
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  border: 1.5px solid var(--control-hover);
+  color: transparent;
+}
+.choiceMark svg {
+  stroke-width: 3;
+}
+input:checked ~ .choiceLabel .choiceMark {
+  border-color: var(--accent);
+  color: var(--on-accent);
+  background: var(--accent);
+}
+@media (pointer: coarse) {
+  .choiceBar .choiceLabel,
+  .mantine-Menu-item,
+  :is(.mantine-Select-option, .mantine-MultiSelect-option),
+  .mantine-Radio-label,
+  .mantine-Checkbox-label {
+    min-height: var(--control-height);
+  }
+  .mantine-Radio-label,
+  .mantine-Checkbox-label {
+    display: flex;
+    align-items: center;
+  }
+  :where(.mantine-Checkbox-body:has(.mantine-Checkbox-label)) .mantine-Checkbox-inner {
+    margin-block-start: calc((var(--control-height) - var(--checkbox-size)) / 2);
+  }
+  :where(.mantine-Radio-body:has(.mantine-Radio-label)) .mantine-Radio-inner {
+    margin-block-start: calc((var(--control-height) - var(--radio-size)) / 2);
+  }
+  .mantine-Radio-radio::after,
+  .mantine-Checkbox-input::after {
+    content: "";
+    position: absolute;
+    inset: calc((var(--checkbox-size, var(--radio-size)) - var(--control-height)) / 2 - 1px);
+  }
+}
+@media (max-width: 580px) {
+  .choiceBar .choiceLabel {
+    padding-inline: 5px;
+  }
+  .choiceCards .choiceLabel {
+    font-size: 0.8125rem;
+    gap: 4px;
+  }
+}
+@media (forced-colors: active) {
+  body :is(.mantine-Checkbox-input, .mantine-Radio-radio) {
+    forced-color-adjust: none;
+    background: Canvas;
+    border-color: CanvasText;
+  }
+  body :is(.mantine-Checkbox-input, .mantine-Radio-radio):is(:checked, [data-indeterminate]) {
+    background: Highlight;
+    border-color: Highlight;
+  }
+  body :is(.mantine-Checkbox-icon, .mantine-Radio-icon) {
+    forced-color-adjust: none;
+    color: HighlightText;
+  }
+  .choiceBar input:checked + .choiceLabel,
+  .choiceBar button[aria-pressed="true"],
+  .choiceCards input:checked + .choicePreview {
+    border: 2px solid Highlight;
+  }
+}

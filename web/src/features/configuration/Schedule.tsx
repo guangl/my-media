@@ -1,10 +1,13 @@
 import { CalendarClock } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
-import { Button, SegmentedControl, TextInput, Select, Group, Stack, Checkbox } from "@mantine/core";
+import { Button, TextInput, Select, Group, Stack, Checkbox } from "@mantine/core";
 import { useState } from "react";
 import { api } from "../../api/client";
 import type { Library } from "../../gen/mymedia/v1/system_pb";
 import { useAction } from "../common/useAction";
+import { ActionNotice } from "../ui/Notice";
+import { ChoiceGroup } from "../ui/ChoiceGroup";
+import "./schedule.css";
 
 const days = ["MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"];
 function parse(cron: string) {
@@ -74,11 +77,12 @@ export function Schedule({ library: l, refresh }: { library: Library; refresh: (
           <div className="scheduleFields">
             <div className="schedulePeriod">
               <span>扫描周期</span>
-              <SegmentedControl
-                fullWidth
-                color="cyan"
-                aria-label="扫描周期"
-                data={["关闭", "每天", "每周", "自定义"]}
+              <ChoiceGroup
+                label="扫描周期"
+                options={["关闭", "每天", "每周", "自定义"].map((value) => ({
+                  value,
+                  label: value,
+                }))}
                 value={mode}
                 onChange={(mode) => setPlan({ ...plan, mode })}
               />
@@ -103,7 +107,6 @@ export function Schedule({ library: l, refresh }: { library: Library; refresh: (
             {mode === "自定义" && (
               <TextInput
                 label="Cron（北京时间）"
-
                 placeholder="0 3 * * *"
                 value={custom}
                 onChange={(e) => setCustom(e.target.value)}
@@ -147,7 +150,7 @@ export function Schedule({ library: l, refresh }: { library: Library; refresh: (
                   const latest = (await api.listLibraries({})).libraries.find(
                     (row) => row.id === l.id,
                   );
-                  if (!latest) return "媒体库不存在";
+                  if (!latest) return { error: "媒体库不存在" };
                   await api.updateLibrary({ id: l.id, cron, naming: latest.naming, idleOnly });
                   refresh();
                   return "扫描计划已保存";
@@ -169,7 +172,6 @@ export function Schedule({ library: l, refresh }: { library: Library; refresh: (
           {selectedParent && (
             <Group>
               <Button
-                color="cyan"
                 disabled={busy}
                 onClick={() =>
                   run(async () => {
@@ -186,7 +188,7 @@ export function Schedule({ library: l, refresh }: { library: Library; refresh: (
               </Button>
             </Group>
           )}
-          {feedback}
+          <ActionNotice result={feedback} />
         </Stack>
       )}
     </>

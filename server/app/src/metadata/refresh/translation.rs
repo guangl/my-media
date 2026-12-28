@@ -2,13 +2,17 @@ use super::super::harvest::automatic;
 use super::super::{chinese_field, chinese_text, string};
 use crate::db;
 use crate::db::TextRow;
+use crate::prefetch::cache;
 use diesel::sql_query;
 use diesel::sql_types::{Bool, Text};
 use diesel_async::RunQueryDsl;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
-use super::{Job, policy::ordinal};
+use super::{
+    Job,
+    policy::{core_text, ordinal, plausible_translation},
+};
 use tokio::sync::{Mutex, MutexGuard};
 
 pub(super) fn enabled(var: &str, library: &str) -> bool {
@@ -55,17 +59,38 @@ pub(super) fn translation_inputs(
     ]
     .into_iter()
     .filter_map(|key| {
-        let text = string(&fields[key]);
-        let machine = fields["_machine"][key] == text;
+        let current = string(&fields[key]);
+        if current.is_empty() || locks.iter().any(|k| k == key) {
+            return None;
+        }
+        let raw = string(&source[key]);
+        if key == "title"
+            && source["_titleLocale"] == language
+            && current == raw
+            && plausible_translation(language, &current)
+        {
+            return None;
+        }
+        let text = if fields["_machine"][key] == current {
+            let saved = string(&fields["_machineSource"][key]);
+            // Reuse an accepted translation only for the same original and target.
+            // Never send a previous translation as the original after a locale change.
+            if fields["_machineTarget"][key] == language
+                && plausible_translation(language, &current)
+                && (raw.is_empty() || saved == raw)
+            {
+                return None;
+            }
+            if raw.is_empty() { saved } else { raw }
+        } else if current == raw {
+            raw
+        } else {
+            // The active field was edited outside this collection pass.
+            return None;
+        };
         let chinese = matches!(language, "zh" | "zh-CN" | "zh-Hans");
-        (!locks.iter().any(|k| k == key)
-            && !text.is_empty()
-            && !(machine && fields["_machineTarget"][key] == language)
-            && (machine || text == string(&source[key]))
-            && !(chinese
-                && (ordinal(&text)
-                    || chinese_field(fields, key)
-                    || (source["_zh"][key] == true && !super::super::foreign_script(&text))))
+        (!text.is_empty()
+            && !(chinese && (ordinal(&text) || chinese_text(&text) || chinese_field(source, key)))
             && !(key == "language"
                 && text.len() <= 3
                 && text.bytes().all(|c| c.is_ascii_alphabetic()))
@@ -75,36 +100,46 @@ pub(super) fn translation_inputs(
     .collect()
 }
 
-fn plausible_translation(language: &str, text: &str) -> bool {
-    let latin = text.chars().any(|c| c.is_ascii_alphabetic());
-    match language.split('-').next() {
-        Some("zh") => chinese_text(text),
-        Some("en") => {
-            latin
-                && !text
-                    .chars()
-                    .any(|c| matches!(c,'㐀'..='鿿'|'ぁ'..='ヿ'|'가'..='힣'))
-        }
-        _ => !text.trim().is_empty(),
-    }
+// An episode title or series description cannot establish this episode's plot.
+pub(super) fn missing_fields(fields: &Value, locks: &[String], episode: bool) -> Vec<&'static str> {
+    ["title", "summary", "genres", "tags", "episodeTitle"]
+        .into_iter()
+        .filter(|key| {
+            (episode || !key.starts_with("episode"))
+                && !locks.iter().any(|k| k == key)
+                && string(&fields[key]).is_empty()
+        })
+        .collect()
 }
 
-fn missing_fields(fields: &Value, locks: &[String], episode: bool) -> Vec<&'static str> {
-    [
-        "title",
-        "summary",
-        "genres",
-        "tags",
-        "episodeTitle",
-        "episodeSummary",
-    ]
-    .into_iter()
-    .filter(|key| {
-        (episode || !key.starts_with("episode"))
-            && !locks.iter().any(|k| k == key)
-            && string(&fields[key]).is_empty()
-    })
-    .collect()
+pub(super) fn summary_sources(fields: &mut Value, source: &Value, locks: &[String]) {
+    for (key, tag) in [
+        ("summary", "_summarySource"),
+        ("episodeSummary", "_episodeSummarySource"),
+    ] {
+        if locks.iter().any(|lock| lock == key)
+            || (!source[tag].is_object() && !fields[tag].is_object())
+        {
+            continue;
+        }
+        let current = string(&fields[key]);
+        let translated = !current.is_empty() && fields["_machine"][key] == current;
+        let original = if translated {
+            string(&fields["_machineSource"][key])
+        } else {
+            current
+        };
+        // Only update attribution when this refresh's text actually won the merge.
+        if original.is_empty() || original != source[key] {
+            continue;
+        }
+        if let Some(mut origin) = source[tag].as_object().cloned() {
+            origin.insert("translated".into(), json!(translated));
+            fields[tag] = Value::Object(origin);
+        } else if let Some(fields) = fields.as_object_mut() {
+            fields.remove(tag);
+        }
+    }
 }
 
 pub(super) async fn complete(pool: &db::Db, job: &mut Job, source: &Value) {
@@ -159,8 +194,6 @@ pub(super) async fn complete(pool: &db::Db, job: &mut Job, source: &Value) {
             };
             if !plausible_translation(&job.language, text)
                 || text.chars().count() > limit
-                || text.contains("://")
-                || text.contains(['<', '>', '\0'])
                 || ordinal(text)
             {
                 continue;
@@ -176,18 +209,45 @@ pub(super) async fn complete(pool: &db::Db, job: &mut Job, source: &Value) {
 // then reads the accepted translations, without holding a DB connection over HTTP.
 static TRANSLATORS: [Mutex<()>; 256] = [const { Mutex::const_new(()) }; 256];
 
+pub(super) fn apply_translations(
+    fields: &mut Value,
+    language: &str,
+    originals: &BTreeMap<String, String>,
+    translated: &BTreeMap<String, String>,
+) -> bool {
+    let mut pending = false;
+    for (key, original) in originals {
+        let Some(value) = translated
+            .get(key)
+            .filter(|v| plausible_translation(language, v) && !ordinal(v))
+        else {
+            // Names in credits can legitimately stay unchanged. Do not let a
+            // failed title or synopsis disappear behind a complete episode.
+            pending |= core_text(key);
+            continue;
+        };
+        if value != original || fields[key] != *value {
+            fields["_machineSource"][key] = json!(original);
+            fields["_machineTarget"][key] = json!(language);
+            fields["_machine"][key] = json!(value);
+            fields[key] = json!(value);
+        }
+    }
+    pending
+}
+
 pub(super) async fn translate(
     pool: &db::Db,
     job: &mut Job,
     id: &str,
     source: &Value,
-) -> Option<MutexGuard<'static, ()>> {
+) -> (Option<MutexGuard<'static, ()>>, bool) {
     if !enabled("MYMEDIA_AUTO_TRANSLATE_LIBRARIES", &job.library_id) {
-        return None;
+        return (None, false);
     }
     let texts = translation_inputs(&job.fields, source, &job.locked, &job.language);
     if texts.is_empty() {
-        return None;
+        return (None, false);
     }
     let mut reused = BTreeMap::<String, String>::new();
     let mut permit = None;
@@ -212,22 +272,70 @@ pub(super) async fn translate(
             reused.retain(|k,v| shared(k) && plausible_translation(&job.language,v) && !ordinal(v));
         }
     }
+    if job.automatic {
+        for (key, text) in &texts {
+            if !reused.contains_key(key)
+                && let Some(bytes) = cache::read(
+                    &translated_key(&job.library_id, &job.language, key, text),
+                    65536,
+                )
+                .await
+                && let Ok(value) = String::from_utf8(bytes)
+                && plausible_translation(&job.language, &value)
+            {
+                reused.insert(key.clone(), value);
+            }
+        }
+    }
     let mut missing = texts.clone();
     missing.retain(|k, _| !reused.contains_key(k));
     if !missing.keys().any(|k| shared(k)) {
         permit = None;
     }
-    if !missing.is_empty() {
-        reused.extend(automatic::translate(&job.library_id, &job.language, &missing).await);
+    let configured = if missing.is_empty() {
+        true
+    } else if let Some(values) = automatic::translate(
+        &job.library_id,
+        &job.language,
+        &missing,
+        job.public_translation && job.provider != "av",
+    )
+    .await
+    {
+        reused.extend(values);
+        true
+    } else {
+        false
+    };
+    let pending = apply_translations(&mut job.fields, &job.language, &texts, &reused);
+    (permit, configured && pending)
+}
+
+fn translated_key(library: &str, language: &str, key: &str, text: &str) -> String {
+    format!("translation:{library}:{language}:{key}:{text}")
+}
+
+pub(super) async fn localize(w: &crate::prefetch::Work, mut fields: Value) -> Value {
+    if !enabled("MYMEDIA_AUTO_TRANSLATE_LIBRARIES", &w.library) {
+        return fields;
     }
-    for (key, value) in reused {
-        if plausible_translation(&job.language, &value) && value != texts[&key] && !ordinal(&value)
-        {
-            job.fields["_machineSource"][&key] = json!(texts[&key]);
-            job.fields["_machineTarget"][&key] = json!(job.language);
-            job.fields["_machine"][&key] = json!(value);
-            job.fields[&key] = json!(value);
+    let texts = translation_inputs(&fields, &fields, &[], &w.language);
+    if texts.is_empty() {
+        return fields;
+    }
+    if let Some(values) =
+        automatic::translate(&w.library, &w.language, &texts, w.kind != "av").await
+    {
+        apply_translations(&mut fields, &w.language, &texts, &values);
+        for (key, raw) in texts {
+            if let Some(result) = fields["_machine"][&key].as_str() {
+                let _ = cache::store(
+                    &translated_key(&w.library, &w.language, &key, &raw),
+                    result.as_bytes(),
+                )
+                .await;
+            }
         }
     }
-    permit
+    fields
 }

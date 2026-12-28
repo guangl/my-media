@@ -1,4 +1,11 @@
-use super::process::Dialogue;
+use super::{
+    opensubtitles::{candidate, fingerprint, trusted},
+    process::Dialogue,
+};
+use reqwest::Url;
+use serde_json::json;
+use std::io::Write;
+use tempfile::NamedTempFile;
 
 use crate::media::captions::chinese;
 
@@ -46,4 +53,38 @@ fn accepts_conversational_questions_and_invitations() {
     assert!(dialogue.observe("今天是誰的生日？"));
     assert!(dialogue.observe("大家一起吃飯吧"));
     assert!(dialogue.observe("一切都在我的计划中"));
+}
+
+#[tokio::test]
+async fn matches_only_exact_single_file_subtitles() {
+    let mut file = NamedTempFile::new().unwrap();
+    assert!(fingerprint(file.path()).await.unwrap().is_none());
+    let mut data = vec![0; 196608];
+    data[0] = 3;
+    data[65536] = 55;
+    data[196600] = 4;
+    file.write_all(&data).unwrap();
+    assert_eq!(
+        fingerprint(file.path()).await.unwrap(),
+        Some(("0000000000030007".into(), 196608))
+    );
+    let item = |id, lang, exact| json!({"attributes":{"moviehash_match":exact,"language":lang,"files":[{"file_id":id}]}});
+    let mut reply = json!({"data":[item(1,"zh",false),item(2,"en",true),item(3,"ja",true)]});
+    assert_eq!(candidate(&reply, "zh-CN"), Some((3, false)));
+    assert_eq!(candidate(&reply, "en-US"), Some((2, true)));
+    assert_eq!(candidate(&reply, "ja-JP"), Some((3, true)));
+    reply["data"][0]["attributes"]["moviehash_match"] = json!(true);
+    assert_eq!(candidate(&reply, "zh-CN"), Some((1, true)));
+    reply["data"][0]["attributes"]["files"] = json!([{"file_id":1},{"file_id":3}]);
+    assert_eq!(candidate(&reply, "zh-CN"), Some((3, false)));
+    assert!(trusted(
+        &Url::parse("https://dl.opensubtitles.org/file").unwrap()
+    ));
+    for link in [
+        "http://dl.opensubtitles.org/file",
+        "https://fakeopensubtitles.com/x",
+        "https://opensubtitles.com@127.0.0.1/x",
+    ] {
+        assert!(!trusted(&Url::parse(link).unwrap()));
+    }
 }

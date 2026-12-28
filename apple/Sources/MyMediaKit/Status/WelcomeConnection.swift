@@ -1,4 +1,5 @@
 import MyMediaTransport
+import MyMediaUI
 import SwiftUI
 
 @Observable @MainActor final class WelcomeConnection {
@@ -65,7 +66,7 @@ import SwiftUI
     case .notConnectedToInternet, .cannotConnectToHost, .timedOut:
       return "无法连接服务器。请检查当前网络、局域网权限和服务端口。"
     default:
-      return error.localizedDescription
+      return MediaIdentity.errorMessage(error)
     }
   }
 }
@@ -109,30 +110,24 @@ import SwiftUI
                   .disabled(connection.busy).onChange(of: input) { connection.reset() }
                 if !input.isEmpty && !connection.busy {
                   Button("清空地址", systemImage: "xmark.circle.fill") { input = "" }
-                    .labelStyle(.iconOnly).foregroundStyle(.secondary).frame(width: 44, height: 44)
+                    .buttonStyle(MediaButtonStyle(.icon))
                 }
               }.padding(.leading, 16).padding(.trailing, 6).frame(minHeight: 56)
-                .background(.white.opacity(0.075), in: .rect(cornerRadius: 16))
-                .overlay {
-                  RoundedRectangle(cornerRadius: 16)
-                    .stroke(editing ? Cinema.accent : .white.opacity(0.15), lineWidth: 1)
-                    .allowsHitTesting(false)
-                }
+                .mediaFieldSurface(focused: editing, radius: 16)
               if !connection.message.isEmpty {
-                Text(connection.message).font(.subheadline).foregroundStyle(.orange)
+                MediaNotice(connection.message, connection.setup == nil ? .error : .warning)
               }
               if let setup = connection.setup { Link("打开管理页完成配置", destination: setup) }
             }.padding(.top, 30)
             Button(action: connect) {
               HStack {
-                if connection.busy { ProgressView().tint(.black) }
+                if connection.busy { MediaLoading().tint(.black) }
                 Text(connection.busy ? "正在连接…" : "连接媒体库").font(.headline)
                 if !connection.busy { Image(systemName: "arrow.right") }
               }.frame(maxWidth: .infinity, minHeight: 42)
-            }.buttonStyle(.borderedProminent).tint(Cinema.accent).foregroundStyle(Cinema.background)
+            }.buttonStyle(MediaButtonStyle(.primary)).environment(\.colorScheme, .dark)
               .disabled(connection.busy).padding(.top, 22)
-            Button("在哪里查看服务器地址？") { help = true }
-              .font(.subheadline).foregroundStyle(.secondary)
+            Button("在哪里查看服务器地址？") { help = true }.buttonStyle(MediaButtonStyle(.inline))
               .frame(maxWidth: .infinity, minHeight: 52).padding(.top, 8)
           }.padding(.horizontal, 28).padding(.bottom, 24)
             .frame(maxWidth: 500, minHeight: proxy.size.height, alignment: .leading)
@@ -144,7 +139,7 @@ import SwiftUI
               Spacer(minLength: 0)
             }.background(Cinema.background).ignoresSafeArea()
           }
-      }.tint(Cinema.accent).preferredColorScheme(.dark)
+      }.tint(Cinema.accent).environment(\.colorScheme, .dark).preferredColorScheme(.dark)
         .alert("查看服务器地址", isPresented: $help) {
           Button("知道了", role: .cancel) {}
         } message: {

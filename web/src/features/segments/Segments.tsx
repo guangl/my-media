@@ -1,7 +1,9 @@
+import { Notice } from "../ui/Notice";
 import { getResponse, postJson } from "../../api/management";
 import { Button, Group, Select } from "@mantine/core";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
+import { Panel } from "../ui/Panel";
 
 const modes = [
   { value: "first", label: "首集保留" },
@@ -32,11 +34,13 @@ export function Segments() {
   });
   const policy = draft ?? query.data;
   return (
-    <section className="panel" id="skipping">
-      <h2>片头片尾</h2>
-      <p>自动识别剧集片段。首集保留会完整播放每季第 1 集，单独设置过的作品沿用原规则。</p>
+    <Panel
+      id="skipping"
+      title="片头片尾"
+      description="自动识别剧集片段。首集保留会完整播放每季第 1 集，单独设置过的作品沿用原规则。"
+    >
       {policy ? (
-        <Group align="end" mt="md">
+        <Group align="end">
           {(["opening", "ending"] as const).map((key) => (
             <Select
               key={key}
@@ -56,16 +60,19 @@ export function Segments() {
           <Button loading={save.isPending} disabled={!draft} onClick={() => save.mutate(policy)}>
             保存跳过设置
           </Button>
-          {save.isSuccess && <p role="status">已保存跳过设置</p>}
-          {save.isError && <p role="alert">保存失败，请重试。</p>}
+          {save.isSuccess && <Notice kind="success">已保存跳过设置</Notice>}
+          {save.isError && <Notice kind="error">保存失败，请重试。</Notice>}
         </Group>
       ) : query.isError ? (
-        <Button variant="subtle" onClick={() => void query.refetch()}>
-          重新读取跳过设置
-        </Button>
+        <Notice
+          kind="error"
+          action={{ label: "重新读取跳过设置", onClick: () => void query.refetch() }}
+        >
+          无法读取跳过设置
+        </Notice>
       ) : (
-        <p>正在读取设置…</p>
+        <Notice>正在读取设置…</Notice>
       )}
-    </section>
+    </Panel>
   );
 }

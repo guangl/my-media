@@ -6,7 +6,19 @@ import SwiftUI
   import AppKit
 #endif
 
+extension ScenePhase {
+  var monitorsViewing: Bool {
+    #if os(macOS)
+      // A visible window can be inactive while the user controls another device.
+      self != .background
+    #else
+      self == .active
+    #endif
+  }
+}
+
 public struct MediaShell: View {
+  @Environment(\.scenePhase) private var phase
   @State private var locations = CatalogLocations()
   let client: PlaybackClient
   private var store: ShelfStore { ShelfStore.shared(client) }
@@ -90,10 +102,10 @@ public struct MediaShell: View {
             }
           }
           .animation(.smooth(duration: 0.24), value: styling)
-          .sheet(isPresented: $connection) {
+          .mediaSheet(isPresented: $connection) {
             ConnectionView(compact: true).mediaPanelTheme()
           }
-          .sheet(isPresented: $editing) { PlaylistLibrary(store: store) }
+          .mediaSheet(isPresented: $editing) { PlaylistLibrary(store: store) }
           .onChange(of: store.data.playlists.map(\.id)) { old, new in
             if case .playlist(let id) = route, old.contains(id), !new.contains(id) { route = .home }
           }
@@ -102,6 +114,9 @@ public struct MediaShell: View {
         GeometryReader { window in
           TabView(selection: $route) {
             Tab("首页", systemImage: "house", value: MediaRoute.home) { section(.home) }
+            Tab("订阅", systemImage: "calendar", value: MediaRoute.subscriptions) {
+              section(.subscriptions)
+            }
             Tab("我的", systemImage: "person.crop.circle", value: MediaRoute.personal) {
               section(.personal)
             }
@@ -118,7 +133,7 @@ public struct MediaShell: View {
     }
     #if os(macOS)
       .focusedSceneValue(\.mediaNavigation, navigation)
-      .sheet(isPresented: $updates) { UpdatePanel(server: client.address).mediaPanelTheme() }
+      .mediaSheet(isPresented: $updates) { UpdatePanel(server: client.address).mediaPanelTheme() }
       .background(
         WindowAppearance(selection: appearance)
           .task {
@@ -140,13 +155,13 @@ public struct MediaShell: View {
       .fullScreenCover(item: PhoneActions.shared.presentation(playback: true)) { target in
         PhoneDestination(client: client, target: target)
       }
-      .sheet(item: PhoneActions.shared.presentation(playback: false)) { target in
+      .mediaSheet(item: PhoneActions.shared.presentation(playback: false)) { target in
         PhoneDestination(client: client, target: target)
       }
     #endif
     .tint(theme.settings.accent ?? Cinema.tint(appearance.scheme ?? scheme))
     .environment(\.themeStore, theme)
-    .environment(\.cinemaStyle, theme.settings)
+    .mediaAppearance(theme.settings)
     .font(theme.settings.bodyFont)
     .transaction {
       if reduceMotion || !theme.settings.motion {
@@ -159,14 +174,30 @@ public struct MediaShell: View {
         HStack {
           Text("服务器未接受 \(count) 条播放进度，已保留在本机。请检查时间和媒体来源。")
           Button("查看") { reviewingProgress = true }
-        }.font(.caption).padding(8).background(.regularMaterial)
+        }.font(.caption).mediaNotice()
       }
     }
-    .sheet(isPresented: $reviewingProgress) { RejectedProgress(client: client) }
+    .mediaSheet(isPresented: $reviewingProgress) { RejectedProgress(client: client) }
     .task {
       while !Task.isCancelled {
         await ViewingClock.shared.refresh(client)
         do { try await Task.sleep(for: .seconds(60)) } catch { return }
+      }
+    }
+    .task(id: phase) {
+      guard phase.monitorsViewing else { return }
+      while !Task.isCancelled {
+        do {
+          let changed = try await store.checkViewingChanges { cursor in
+            try await client.records("history", after: cursor)
+          }
+          if changed {
+            try? await DownloadStore.shared?.refreshPositions(client.address, fetch: client.clips)
+          }
+          try await Task.sleep(for: .seconds(3))
+        } catch {
+          do { try await Task.sleep(for: .seconds(15)) } catch { return }
+        }
       }
     }
     .task(id: theme.enabled) {
@@ -197,6 +228,7 @@ public struct MediaShell: View {
 extension MediaShell {
   @ViewBuilder func section(_ target: MediaRoute) -> some View {
     switch target {
+    case .subscriptions: SubscriptionsView(address: client.address)
     case .home: ShelfHome(address: client.address)
     case .library: MediaHome(address: client.address)
     case .search:
@@ -216,7 +248,7 @@ extension MediaShell {
                 smartList: true
               ).id(rules).mediaPage().navigationTitle(name)
             } else {
-              ContentUnavailableView("智能列表已移除", systemImage: "line.3.horizontal.decrease")
+              MediaEmptyState("智能列表已移除", systemImage: "line.3.horizontal.decrease")
             }
           }
         }
@@ -239,7 +271,7 @@ extension MediaShell {
       if let downloads = DownloadStore.shared {
         DownloadsView(client: client, store: downloads, embedded: true)
       } else {
-        ContentUnavailableView("无法打开下载目录", systemImage: "externaldrive.badge.xmark")
+        MediaEmptyState("无法打开下载目录", systemImage: "externaldrive.badge.xmark")
       }
     case .settings: ConnectionView().navigationTitle("连接与扫描")
     default: EmptyView()
@@ -278,13 +310,14 @@ extension MediaShell {
           title, icon: icon, selected: selected,
           tint: theme.settings.accent ?? Cinema.tint(appearance.scheme ?? scheme))
       }
-      .buttonStyle(.plain).help(title).listRowSeparator(.hidden)
+      .buttonStyle(MediaCardButtonStyle()).help(title).listRowSeparator(.hidden)
       .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     private var sidebar: some View {
       List {
         entry(.home, "首页", "house")
+        entry(.subscriptions, "订阅", "calendar")
         if !libraries.isEmpty {
           Section {
             ForEach(libraries, id: \.id) { lib in
@@ -313,7 +346,7 @@ extension MediaShell {
               Text("播放列表").foregroundStyle(sidebarInk.opacity(0.65))
               Spacer()
               Button("管理播放列表", systemImage: "ellipsis.circle") { editing = true }
-                .buttonStyle(.plain).labelStyle(.iconOnly).help("管理播放列表")
+                .buttonStyle(MediaButtonStyle(.icon)).help("管理播放列表")
             }
           }
         }
@@ -343,7 +376,7 @@ extension MediaShell {
           Spacer()
           Button("设置", systemImage: "gearshape") { styling = true }
             .labelStyle(.iconOnly).keyboardShortcut(",").help("设置")
-        }.padding().buttonStyle(.plain).background(.bar)
+        }.padding().buttonStyle(MediaCardButtonStyle()).background(.bar)
       }
     }
   #endif

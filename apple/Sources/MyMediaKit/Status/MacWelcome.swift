@@ -1,4 +1,5 @@
 #if os(macOS)
+  import MyMediaUI
   import SwiftUI
 
   public struct MacWelcome: View {
@@ -27,27 +28,29 @@
               .foregroundStyle(.secondary).lineSpacing(4).fixedSize(
                 horizontal: false, vertical: true)
             VStack(alignment: .leading, spacing: 8) {
-              Text("服务器地址").font(.headline)
-              TextField("服务器地址", text: $input).textFieldStyle(.plain).padding(13)
-                .background(.white.opacity(0.08), in: .rect(cornerRadius: 10))
+              Text("服务器地址").mediaSectionTitle()
+              TextField("服务器地址", text: $input).mediaField()
                 .onSubmit { connect() }.disabled(busy)
                 .onChange(of: input) {
                   connection.reset()
                 }
             }
-            if !message.isEmpty { Text(message).foregroundStyle(Color.orange) }
+            if !message.isEmpty {
+              MediaNotice(message, connection.setup == nil ? .error : .warning)
+            }
             if let setup = connection.setup { Link("打开管理页完成配置", destination: setup) }
             Button(action: connect) {
               HStack {
-                if busy { ProgressView().controlSize(.small) }
+                if busy { MediaLoading().controlSize(.small) }
                 Text(busy ? "正在连接" : "连接媒体库").font(.headline)
                 if !busy { Image(systemName: "arrow.right") }
-              }.frame(maxWidth: .infinity, minHeight: 44).foregroundStyle(.black).background(
-                .white, in: Capsule())
-            }.buttonStyle(.plain).keyboardShortcut(.defaultAction).disabled(busy || input.isEmpty)
+              }.frame(maxWidth: .infinity, minHeight: 44)
+            }.buttonStyle(MediaButtonStyle(.primary)).keyboardShortcut(.defaultAction).disabled(
+              busy || input.isEmpty)
           }.frame(maxWidth: 390).padding(28).frame(maxWidth: .infinity)
         }.defaultScrollAnchor(.center, for: .alignment).scrollBounceBehavior(.basedOnSize)
-      }.frame(minWidth: 450, minHeight: 360).preferredColorScheme(.dark)
+      }.frame(minWidth: 450, minHeight: 360).tint(Cinema.accent)
+        .environment(\.colorScheme, .dark).preferredColorScheme(.dark)
     }
 
     private func connect() {

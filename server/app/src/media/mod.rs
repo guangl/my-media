@@ -8,9 +8,11 @@ pub(crate) mod captions;
 pub(crate) mod discs;
 pub(crate) mod files;
 pub(crate) mod hls;
+pub(crate) mod language;
 pub(crate) mod probe;
 pub(crate) mod range;
 pub(crate) mod sidecars;
+pub(crate) mod subtitle_text;
 
 #[cfg(test)]
 mod tests;

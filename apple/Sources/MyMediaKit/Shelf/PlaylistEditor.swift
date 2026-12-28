@@ -1,4 +1,5 @@
 import MyMediaAPI
+import MyMediaUI
 import SwiftUI
 
 struct PlaylistEditor: View {
@@ -70,6 +71,12 @@ struct PlaylistEditor: View {
 }
 
 extension PlaylistEditor {
+  @ViewBuilder private var lengthWarning: some View {
+    if draft.title.utf8.count > 300 || draft.summary.utf8.count > 6000 {
+      MediaNotice("名称或简介过长，请缩短后再试。", .error)
+    }
+  }
+
   #if os(macOS)
     private var desktop: some View {
       VStack(spacing: 0) {
@@ -77,11 +84,13 @@ extension PlaylistEditor {
           Text(original.title.isEmpty ? "新建播放列表" : "编辑播放列表").font(.headline)
           Spacer()
           if draft != original || original.title.isEmpty {
-            Button("取消") { exitEditor(nil) }.keyboardShortcut(.cancelAction).buttonStyle(.plain)
+            Button("取消") { exitEditor(nil) }.keyboardShortcut(.cancelAction).buttonStyle(
+              MediaButtonStyle())
           }
           Button("完成") {
             if draft == original { exitEditor(original) } else { commit() }
-          }.keyboardShortcut(.defaultAction).buttonStyle(.borderedProminent).disabled(!draft.valid)
+          }.keyboardShortcut(.defaultAction).buttonStyle(MediaButtonStyle(.primary)).disabled(
+            !draft.valid)
         }.padding(.horizontal, 22).frame(height: 56)
         Divider()
         HStack(spacing: 20) {
@@ -90,40 +99,37 @@ extension PlaylistEditor {
             VStack(alignment: .leading, spacing: 5) {
               Text("名称").font(.subheadline).foregroundStyle(.secondary)
               TextField("输入播放列表名称", text: $draft.title)
-                .font(.title2.weight(.semibold)).textFieldStyle(.plain)
-              Divider()
+                .font(.title2.weight(.semibold)).mediaField()
             }
             VStack(alignment: .leading, spacing: 5) {
               Text("简介").font(.subheadline).foregroundStyle(.secondary)
               TextField("添加简介（可选）", text: $draft.summary, axis: .vertical)
-                .lineLimit(1...2).textFieldStyle(.plain)
-              Divider()
+                .lineLimit(1...2).mediaField()
             }
-            Toggle("置顶播放列表", isOn: $draft.pinned).toggleStyle(.switch).controlSize(.small)
+            Toggle("置顶播放列表", isOn: $draft.pinned).toggleStyle(MediaSwitchStyle()).controlSize(
+              .small)
           }
         }.padding(.horizontal, 24).padding(.vertical, 18)
-        if draft.title.utf8.count > 300 || draft.summary.utf8.count > 6000 {
-          Text("名称或简介过长，请缩短后再试。").foregroundStyle(.red)
-        }
+        lengthWarning.padding(.horizontal, 22)
         HStack {
           Text("影片").font(.title3.bold())
           Text("\(draft.items.count)").foregroundStyle(.secondary).monospacedDigit()
           Spacer()
           if !marked.isEmpty {
             Button("移除所选（\(marked.count)）", role: .destructive) { remove(marked) }
-              .buttonStyle(.borderless)
+              .buttonStyle(MediaButtonStyle(.inline))
           }
           if !draft.items.isEmpty && !adding {
             Button(selecting ? "取消选择" : "选择") {
               selecting.toggle()
               marked.removeAll()
             }
-            .buttonStyle(.borderless)
+            .buttonStyle(MediaButtonStyle(.inline))
           }
           if !selecting {
             Button(adding ? "返回列表" : "添加影片", systemImage: adding ? "chevron.left" : "plus") {
               adding.toggle()
-            }.buttonStyle(.borderless)
+            }.buttonStyle(MediaButtonStyle(.inline))
           }
         }.padding(.horizontal, 24).frame(height: 38)
         Divider().padding(.horizontal, 24)
@@ -133,7 +139,7 @@ extension PlaylistEditor {
             draft = draft.appending([clip.id])
           }
         } else if draft.items.isEmpty {
-          ContentUnavailableView(
+          MediaEmptyState(
             "暂无影片", systemImage: "film", description: Text("点击“添加影片”搜索媒体库。"))
         } else {
           List {
@@ -144,12 +150,12 @@ extension PlaylistEditor {
           }.listStyle(.plain).scrollContentBackground(.hidden).padding(.horizontal, 12)
         }
         if !original.title.isEmpty {
+          if !store.message.isEmpty { ShelfSyncNotice(store: store).padding(.horizontal, 22) }
           Divider()
           HStack {
             Button("删除播放列表", systemImage: "trash", role: .destructive) { deleting = true }
-              .buttonStyle(.plain).foregroundStyle(.secondary)
+              .buttonStyle(MediaButtonStyle(.inline))
             Spacer()
-            if !store.message.isEmpty { Text(store.message).font(.caption).lineLimit(1) }
             if let first = draft.items.compactMap({ lookup[$0] }).first(where: \.playable) {
               PlaybackLink {
                 PlayerScreen(
@@ -158,7 +164,7 @@ extension PlaylistEditor {
                   mode: "auto", playlistID: draft.id)
               } label: {
                 Label("顺序播放", systemImage: "play.fill")
-              }.buttonStyle(.bordered).disabled(draft != original)
+              }.buttonStyle(MediaButtonStyle()).disabled(draft != original)
             }
           }.padding(.horizontal, 22).frame(height: 50)
         }
@@ -219,11 +225,8 @@ extension PlaylistEditor {
     private func itemRow(_ id: String, clip: Clip?) -> some View {
       HStack(spacing: 12) {
         if selecting {
-          Button {
-            if !marked.insert(id).inserted { marked.remove(id) }
-          } label: {
-            Image(systemName: marked.contains(id) ? "checkmark.circle.fill" : "circle")
-          }.buttonStyle(.plain).accessibilityLabel(marked.contains(id) ? "取消选择" : "选择影片")
+          Toggle(clip?.display ?? "选择影片", isOn: $marked.mediaChecked([id]))
+            .labelsHidden().toggleStyle(MediaCheckboxStyle())
         } else {
           Image(systemName: "line.3.horizontal").foregroundStyle(.secondary).help("拖动排序")
         }
@@ -253,7 +256,8 @@ extension PlaylistEditor {
         }
         .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().accessibilityLabel("影片选项")
         Button("移除影片", systemImage: "minus.circle") { remove([id]) }
-          .buttonStyle(.plain).labelStyle(.iconOnly).foregroundStyle(.secondary).help("从播放列表移除")
+          .buttonStyle(MediaCardButtonStyle()).labelStyle(.iconOnly).foregroundStyle(.secondary)
+          .help("从播放列表移除")
       }.padding(.vertical, 7).contentShape(Rectangle())
     }
 
@@ -269,9 +273,10 @@ extension PlaylistEditor {
     private var fields: some View {
       List {
         Section {
-          TextField("播放列表名称", text: $draft.title)
-          TextField("简介", text: $draft.summary, axis: .vertical)
-          Toggle("置顶播放列表", isOn: $draft.pinned)
+          TextField("播放列表名称", text: $draft.title).mediaField()
+          TextField("简介", text: $draft.summary, axis: .vertical).mediaField()
+          lengthWarning
+          Toggle("置顶播放列表", isOn: $draft.pinned).toggleStyle(MediaSwitchStyle())
           Picker("封面", selection: $draft.coverID) {
             Text("第一项").tag("")
             ForEach(clips, id: \.id) { Text($0.display).tag($0.id) }
@@ -280,18 +285,15 @@ extension PlaylistEditor {
         if !draft.items.isEmpty {
           Section("拖动排序，点选后批量移除") {
             ForEach(draft.items, id: \.self) { id in
-              Button {
-                if !marked.insert(id).inserted { marked.remove(id) }
-              } label: {
-                Label(
-                  clips.first(where: { $0.id == id })?.display ?? id,
-                  systemImage: marked.contains(id) ? "checkmark.circle.fill" : "circle")
-              }
+              Toggle(isOn: $marked.mediaChecked([id])) {
+                Text(clips.first(where: { $0.id == id })?.display ?? id)
+                  .frame(maxWidth: .infinity, alignment: .leading)
+              }.toggleStyle(MediaCheckboxStyle())
             }.onMove { indices, target in draft.items.move(fromOffsets: indices, toOffset: target) }
             if !marked.isEmpty {
               Button("移除所选（\(marked.count)）", role: .destructive) {
                 draft.removeSelection(&marked, clips: &clips)
-              }
+              }.buttonStyle(MediaButtonStyle(.inline))
             }
           }
         }

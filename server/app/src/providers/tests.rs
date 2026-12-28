@@ -1,28 +1,4 @@
-use super::{provider, tmdb_auth, valid_artwork as valid, valid_id};
-use reqwest::{Client, header::AUTHORIZATION};
-#[test]
-fn tmdb_uses_one_authentication_method_per_request() {
-    let client = Client::new();
-    let get = |secret: &str| {
-        tmdb_auth(
-            client.get("https://api.themoviedb.org/3/movie/1?language=zh-CN"),
-            secret,
-        )
-        .build()
-        .unwrap()
-    };
-    let key = get(" 0123456789abcdef0123456789ABCDEF ");
-    assert_eq!(
-        key.url().query(),
-        Some("language=zh-CN&api_key=0123456789abcdef0123456789ABCDEF")
-    );
-    assert!(!key.headers().contains_key(AUTHORIZATION));
-    let bearer = get(" read.token.value ");
-    assert_eq!(bearer.url().query(), Some("language=zh-CN"));
-    assert_eq!(bearer.headers()[AUTHORIZATION], "Bearer read.token.value");
-    assert!(bearer.headers()[AUTHORIZATION].is_sensitive());
-    assert!(!get("").headers().contains_key(AUTHORIZATION));
-}
+use super::{provider, valid_artwork as valid, valid_id};
 
 #[test]
 fn accepts_only_supported_providers() {

@@ -91,7 +91,7 @@ pub(super) async fn export(
             (header::CONTENT_TYPE, "application/x-ndjson"),
             (
                 header::CONTENT_DISPOSITION,
-                "attachment; filename=mymedia-events.ndjson",
+                "attachment; filename*=UTF-8''%E7%89%87%E5%B1%BF-%E6%97%A5%E5%BF%97.ndjson",
             ),
         ],
         Body::from_stream(ReceiverStream::new(rx)),

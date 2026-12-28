@@ -115,8 +115,22 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
                           {"Content-Type": "application/json"})
             assert json.load(local.open(req, timeout=10))["affected"] == len(rows)
 
-        deletion("work", 0, [0, 2])
-        deletion("work", 1, [1])
+        # A TMDB group must agree with the detail group in both directions.
+        # 2 shares a TMDB ID with 0 but has another name. 1 only shares the name.
+        for indices in ([2], [1], [0, 1, 2]):
+            call(dict(action="delete", scope="work",
+                      items=[selected_file(i) for i in indices]), expected=400)
+        deletion("version", 0, [0])
+        db.execute("UPDATE mymedia.catalog SET series='Other' WHERE path=%s", (str(fixtures[0]),))
+        aligned = deletion("work", 2, [0, 2])
+        # Change only the unselected sibling so the anchor revision still matches.
+        db.execute("UPDATE mymedia.catalog SET series='Blue' WHERE path=%s", (str(fixtures[0]),))
+        run(aligned, 400)
+        stopped = db.execute("SELECT status, message FROM mymedia.file_plan WHERE id=%s",
+                             (aligned["token"],)).fetchone()
+        assert stopped[0] == "stopped" and "范围不一致" in stopped[1], stopped
+        assert all(path.read_bytes() == path.name.encode() for path in fixtures)
+        wait_for_reconciliation(scope_lib)
         old_plan = deletion("episode", 4, [3, 4])
         regroup("split", [3])
         run(old_plan, 400)
@@ -990,3 +1004,63 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
         assert group not in {v["id"] for v in api("ListLibraries")["libraries"]}
         assert unrelated.read_bytes() == originals[unrelated]
         print("hide, restore, version and work deletion, retained hard link and library removal OK")
+
+        # Browser deletion fixture: keep the browser away from the crash-recovery cases above.
+        if os.getenv("MYMEDIA_TEST_BROWSER"):
+            from playwright.sync_api import sync_playwright
+
+            folder = area / "browser-delete"
+            folder.mkdir()
+            videos = [folder / f"Blue.S01E0{n}.mp4" for n in (1, 2)]
+            for video in videos:
+                video.write_bytes(video.name.encode())
+            subtitle = videos[0].with_suffix(".zh.srt")
+            subtitle.write_text("subtitle")
+            group = api("CreateLibrary", dict(name="删除范围", roots=[str(folder)], kind="series",
+                                             provider="local", language="zh-CN"))["id"]
+            wait_for(api, "completed", api("ManageTask", dict(action="scan", id=group))["id"])
+            wait_for_idle_library(db, group)
+            with sync_playwright() as pw:
+                browser = pw.chromium.launch(channel="chrome", headless=True)
+                page = browser.new_page(viewport={"width": 1440, "height": 1050})
+                page.set_default_timeout(8000)
+                save = collect_coverage(page, "deletion")
+                page.goto(api.base + f"/catalog?library={group}&files=1")
+                page.locator("[data-item-id] input[type=checkbox]").first.check()
+                page.get_by_role("button", name="文件操作", exact=True).click()
+                drawer = page.get_by_role("dialog", name="文件操作")
+                choose(drawer.get_by_role("combobox", name="操作方式"), "delete")
+                scope = drawer.get_by_role("combobox", name="操作范围")
+                preview = drawer.get_by_role("button", name="预览文件清单")
+                choose(scope, "episode")
+                preview.click()
+                drawer.get_by_role("button", name="取消预览").click()
+                choose(scope, "work")
+                preview.click()
+                drawer.get_by_text("永久删除 · 3 个文件", exact=True).wait_for()
+                for video in videos:
+                    drawer.get_by_text("源文件 · " + str(video), exact=True).wait_for()
+                drawer.get_by_text("附件 · " + str(subtitle), exact=True).wait_for()
+                if dest := os.getenv("MYMEDIA_SCREENSHOT_DIR"):
+                    page.screenshot(path=Path(dest) / "deletion.png")
+
+                def mismatch(route):
+                    response = route.fetch()
+                    receipt = response.json()
+                    assert receipt["completed"] == 3 and receipt["verifiedDelete"]
+                    route.fulfill(response=response, json=dict(receipt, verifiedDelete="different"))
+
+                page.route("**/manage/files/*/execute", mismatch, times=1)
+                drawer.get_by_label("请输入“确认永久删除”").fill("确认永久删除")
+                drawer.get_by_role("button", name="执行永久删除").click()
+                drawer.get_by_text("未收到匹配的删除回执", exact=False).wait_for()
+                assert all(not path.exists() for path in [*videos, subtitle])
+                page.reload()
+                page.get_by_role("button", name="文件操作", exact=True).click()
+                drawer.get_by_text("未核实删除回执", exact=False).wait_for()
+                drawer.get_by_role("button", name="已核对磁盘", exact=False).click()
+                assert not drawer.get_by_role("alert").count()
+                if save:
+                    save()
+                browser.close()
+            print("Web deletion scope and unverified receipt recovery OK")

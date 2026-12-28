@@ -5,6 +5,9 @@ import { useState } from "react";
 import { api } from "../../api/client";
 import type { ServiceConfig } from "../../gen/mymedia/v1/system_pb";
 import { useAction } from "../common/useAction";
+import type { ActionFeedback } from "../ui/Notice";
+import { ActionNotice, Notice } from "../ui/Notice";
+import { Panel } from "../ui/Panel";
 import { message } from "../common/message";
 
 const environment: Record<string, string> = {
@@ -91,26 +94,31 @@ export function Services() {
             <Button
               disabled={redis.busy}
               onClick={() =>
-                redis.run(async () => (await api.services({ action: "redis" })).result)
+                redis.run(async () => {
+                  // The managed probe reports availability in the text of a successful RPC.
+                  const { result } = await api.services({ action: "redis" });
+                  return result === "Redis · 读写正常" ? result : { error: result };
+                })
               }
             >
               检查 Redis
             </Button>
-            {redis.feedback}
+            <ActionNotice result={redis.feedback} />
           </Stack>
         ) : query.data ? (
           <Service provider={provider} row={row} refresh={() => void query.refetch()} />
         ) : (
-          <p>暂时无法读取配置</p>
+          <Notice kind={query.isPending ? "info" : "warning"}>
+            {query.isPending ? "正在读取服务配置…" : "暂时无法读取配置"}
+          </Notice>
         )}
       </details>
     );
   }
   return (
     <>
-      <section id="database" className="panel">
+      <Panel id="database" title="数据库与缓存">
         <Stack gap="sm">
-          <h2>数据库与缓存</h2>
           <details className="serviceCard">
             <summary aria-label="PostgreSQL 连接设置">
               <span>
@@ -144,17 +152,17 @@ export function Services() {
                 postgres.run(async () => {
                   const result = await info.refetch();
                   return result.isError
-                    ? "连接失败，请检查 PostgreSQL 服务和连接配置"
+                    ? { error: "连接失败，请检查 PostgreSQL 服务和连接配置" }
                     : "PostgreSQL 查询成功";
                 })
               }
             >
               测试数据库连接
             </Button>
-            {postgres.feedback}
+            <ActionNotice result={postgres.feedback} />
           </details>
           {info.isError ? (
-            <p role="alert">连接信息读取失败，请重新测试数据库连接。</p>
+            <Notice kind="error">连接信息读取失败，请重新测试数据库连接。</Notice>
           ) : (
             pg &&
             service(
@@ -165,20 +173,19 @@ export function Services() {
             )
           )}
         </Stack>
-      </section>
-      <section id="services" className="panel">
+      </Panel>
+      <Panel
+        id="services"
+        title="外部服务"
+        description="本地扫描和播放可以跳过全部连接。在线匹配会发送片名和年份，剧集还会查询 TVmaze 的公开资料。"
+      >
         <Stack gap="sm">
-          <h2>外部服务</h2>
-          <p>
-            本地扫描和播放可以跳过全部连接。在线匹配会发送片名和年份，剧集还会查询 TVmaze
-            的公开资料。
-          </p>
-          {query.isError && <p role="alert">读取服务配置失败</p>}
+          {query.isError && <Notice kind="error">读取服务配置失败</Notice>}
           {services.map(([provider, title, feature, description]) =>
             service(provider, title, feature, description),
           )}
         </Stack>
-      </section>
+      </Panel>
     </>
   );
 }
@@ -198,7 +205,7 @@ function Service({
   const [username, setUser] = useState(row?.username ?? "");
   const [secret, setSecret] = useState("");
   const [busy, setBusy] = useState(false);
-  const [feedback, report] = useState<{ ok: boolean; text: string }>();
+  const [feedback, report] = useState<ActionFeedback>();
   async function submit(action: string) {
     if (action === "remove" && !confirm("移除此服务的连接配置？")) return;
     setBusy(true);
@@ -277,11 +284,7 @@ function Service({
           />
         )}
         <Group>
-          {!managed && (
-            <Button color="cyan" onClick={() => submit("verify_save")}>
-              验证并保存
-            </Button>
-          )}
+          {!managed && <Button onClick={() => submit("verify_save")}>验证并保存</Button>}
           <Button variant="light" onClick={() => submit("test")}>
             测试接口
           </Button>
@@ -291,11 +294,7 @@ function Service({
             </Button>
           )}
         </Group>
-        {feedback && (
-          <p role={feedback.ok ? "status" : "alert"} className={feedback.ok ? "ok" : "warn"}>
-            {feedback.text}
-          </p>
-        )}
+        <ActionNotice result={feedback} />
       </Stack>
     </fieldset>
   );

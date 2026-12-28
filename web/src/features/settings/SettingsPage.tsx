@@ -1,20 +1,48 @@
-import { Apprise } from "./Apprise";
-import { Segments } from "../segments/Segments";
-import { FilePenLine, Folder, FileVideo, Check } from "lucide-react";
-import { useRef, useState } from "react";
-import { flushSync } from "react-dom";
-import { Select, TextInput, Group } from "@mantine/core";
-import type { Library } from "../../gen/mymedia/v1/system_pb";
-import { useAction } from "../common/useAction";
-import { SegmentedControl, useMantineColorScheme, Button } from "@mantine/core";
+import { Button, Group, Select, TextInput } from "@mantine/core";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { statusOptions, api } from "../../api/client";
-import { Settings } from "../configuration/Settings";
+import {
+  Bell,
+  CalendarDays,
+  Database,
+  FilePenLine,
+  FileVideo,
+  Folder,
+  ListChecks,
+  Palette,
+  Plug,
+  SkipForward,
+  SlidersHorizontal,
+} from "lucide-react";
+import { useRef, useState } from "react";
+import { flushSync } from "react-dom";
+import { api, statusOptions } from "../../api/client";
+import type { Library } from "../../gen/mymedia/v1/system_pb";
+import { useAction } from "../common/useAction";
+import { ActionNotice, Notice } from "../ui/Notice";
 import { Review } from "../configuration/Libraries";
+import { Settings } from "../configuration/Settings";
+import { Segments } from "../segments/Segments";
+import { SubscriptionSettings } from "../subscriptions/SubscriptionSettings";
+import { PresetGroup } from "../ui/ChoiceGroup";
+import { Panel } from "../ui/Panel";
+import { SectionLinks } from "../ui/SectionLinks";
+import { Appearance } from "./Appearance";
+import { Apprise } from "./Apprise";
+
+const sections = [
+  { id: "appearance", title: "外观", icon: Palette },
+  { id: "subscriptions", title: "订阅", icon: CalendarDays },
+  { id: "runtime", title: "运行设置", icon: SlidersHorizontal },
+  { id: "database", title: "数据库与缓存", icon: Database },
+  { id: "services", title: "外部服务", icon: Plug },
+  { id: "notifications", title: "通知管理", icon: Bell },
+  { id: "skipping", title: "片头片尾", icon: SkipForward },
+  { id: "naming", title: "文件命名", icon: FilePenLine },
+  { id: "review", title: "配置汇总", icon: ListChecks },
+];
 
 export function SettingsPage() {
-  const { colorScheme, setColorScheme } = useMantineColorScheme();
   const status = useQuery(statusOptions);
   const data = status.data;
   const libs = useQuery({
@@ -29,51 +57,31 @@ export function SettingsPage() {
         <h1>设置</h1>
       </div>
       <div className="prefLayout">
-        <aside className="prefLinks">
-          {[
-            ["appearance", "外观"],
-            ["runtime", "运行设置"],
-            ["database", "数据库与缓存"],
-            ["services", "外部服务"],
-            ["notifications", "通知管理"],
-            ["skipping", "片头片尾"],
-            ["naming", "文件命名"],
-            ["review", "配置汇总"],
-          ]
-            .filter(
-              ([id]) =>
-                id === "appearance" ||
-                (data?.initialized && (id !== "naming" || libs.data?.libraries.length)),
-            )
-            .map(([id, name]) => (
-              <a key={id} href={"#" + id}>
-                {name}
-              </a>
-            ))}
-        </aside>
+        <SectionLinks
+          label="设置分类"
+          items={sections.filter(
+            ({ id }) =>
+              id === "appearance" ||
+              id === "subscriptions" ||
+              (data?.initialized && (id !== "naming" || libs.data?.libraries.length)),
+          )}
+        />
         <div className="prefBody">
-          <section id="appearance" className="panel appearance">
-            <div>
-              <h2>外观</h2>
-              <p>仅在当前浏览器生效</p>
-            </div>
-            <SegmentedControl
-              aria-label="外观模式"
-              value={colorScheme}
-              onChange={(v) => {
-                if (v === "light" || v === "dark" || v === "auto") setColorScheme(v);
-              }}
-              data={[
-                { value: "auto", label: "跟随系统" },
-                { value: "light", label: "浅色" },
-                { value: "dark", label: "深色" },
-              ]}
-            />
-          </section>
+          <Appearance />
+          <SubscriptionSettings />
           {status.isError ? (
-            <Button onClick={() => void status.refetch()}>重新连接</Button>
+            <Notice
+              kind="error"
+              action={{
+                label: "重新连接",
+                onClick: () => void status.refetch(),
+                disabled: status.isFetching,
+              }}
+            >
+              无法读取设置
+            </Notice>
           ) : !data ? (
-            <p>正在读取设置…</p>
+            <Notice>正在读取设置…</Notice>
           ) : !data.initialized ? (
             <Link to="/setup">前往媒体库完成首次配置</Link>
           ) : (
@@ -82,7 +90,7 @@ export function SettingsPage() {
               <Apprise />
               <Segments />
               {libs.isError ? (
-                <p role="alert">无法读取媒体库配置</p>
+                <Notice kind="error">无法读取媒体库配置</Notice>
               ) : (
                 libs.data && (
                   <>
@@ -108,24 +116,21 @@ function Templates({ libraries, refresh }: { libraries: Library[]; refresh: () =
   const [id, choose] = useState("");
   const lib = libraries.find((l) => l.id === id) ?? libraries[0];
   return (
-    <section className="panel" id="naming">
-      <div className="panelHead">
-        <div>
-          <h2>
-            <FilePenLine aria-hidden />
-            文件命名
-          </h2>
-          <p>仅在整理文件时生效，扫描不会改名。</p>
-        </div>
+    <Panel
+      id="naming"
+      title="文件命名"
+      description="仅在整理文件时生效，扫描不会改名。"
+      actions={
         <Select
           aria-label="命名媒体库"
           value={lib.id}
           data={libraries.map((l) => ({ label: l.name, value: l.id }))}
           onChange={(v) => choose(v ?? "")}
         />
-      </div>
+      }
+    >
       <Template key={lib.id} lib={lib} refresh={refresh} />
-    </section>
+    </Panel>
   );
 }
 function Template({ lib, refresh }: { lib: Library; refresh: () => void }) {
@@ -148,14 +153,12 @@ function Template({ lib, refresh }: { lib: Library; refresh: () => void }) {
   const selection = useRef<[number, number] | null>(null);
   const autoEpisode = episodic && !value.split("/").at(-1)?.includes("{episode}");
   const flat = value.startsWith("{flat}");
-  const preserve = flat && lib.roots.every((root) => root.endsWith("/.private-video"));
-  const preview = preserve
-    ? "原文件名"
-    : (flat || value.includes("/") ? "" : "{title}/" + (episodic ? "Season {season}/" : "")) +
-      value.replace(/^\{flat\}/, "") +
-      (flat && episodic && !value.includes("{year}") ? " ({year})" : "") +
-      (flat && episodic ? " [tmdbid=12345]" : "") +
-      (autoEpisode ? ".S01E02" : "");
+  const preview =
+    (flat || value.includes("/") ? "" : "{title}/" + (episodic ? "Season {season}/" : "")) +
+    value.replace(/^\{flat\}/, "") +
+    (flat && episodic && !value.includes("{year}") ? " ({year})" : "") +
+    (flat && episodic ? " [tmdbid=12345]" : "") +
+    (autoEpisode ? ".S01E02" : "");
   const parts = preview
     .replace(/\{(\w+)\}/g, (raw, k) => (k === "clean" ? "" : (sample[k] ?? raw)))
     .split("/");
@@ -180,27 +183,20 @@ function Template({ lib, refresh }: { lib: Library; refresh: () => void }) {
   }
   return (
     <div className="nameOptions">
-      <div className="presets">
-        {[
-          ["平铺到库根目录", "{flat}{title}"],
-          [episodic ? "按季归档" : "片名与年份", base],
-          ["添加画质", base + " {quality}"],
-          ["简洁", "{title}"],
-        ].map(([label, pattern]) => (
-          <button
-            type="button"
-            key={label}
-            aria-pressed={value === pattern}
-            onClick={() => {
-              selection.current = null;
-              set(pattern);
-            }}
-          >
-            {value === pattern && <Check size={15} aria-hidden />}
-            {label}
-          </button>
-        ))}
-      </div>
+      <PresetGroup
+        label="命名预设"
+        value={value}
+        onChange={(pattern) => {
+          selection.current = null;
+          set(pattern);
+        }}
+        options={[
+          { label: "平铺到库根目录", value: "{flat}{title}" },
+          { label: episodic ? "按季归档" : "片名与年份", value: base },
+          { label: "添加画质", value: base + " {quality}" },
+          { label: "简洁", value: "{title}" },
+        ]}
+      />
       <TextInput
         ref={input}
         onBlur={(e) => {
@@ -224,10 +220,7 @@ function Template({ lib, refresh }: { lib: Library; refresh: () => void }) {
               <strong>{filename}.mkv</strong>
             </div>
             <p>
-              {preserve &&
-                "保留原文件名中的番号、分段和版本，去掉站点前缀、开头的 @ 和末尾的清晰度、日期、TMDB 编号。"}
               {flat &&
-                !preserve &&
                 (episodic
                   ? "不创建子目录，保留已知年份和路径中的 TMDB 编号。"
                   : "电影直接平铺，不自动追加年份、TMDB 编号或画质标签。")}
@@ -246,9 +239,9 @@ function Template({ lib, refresh }: { lib: Library; refresh: () => void }) {
         <p>点击字段插入模板，用 / 分隔目录。必须包含片名。</p>
         <div className="templateFields">
           {Object.entries(fields).map(([key, label]) => (
-            <button type="button" key={key} onClick={() => insert(key)}>
+            <Button type="button" key={key} variant="default" px="xs" onClick={() => insert(key)}>
               {label} <code>{"{" + key + "}"}</code>
-            </button>
+            </Button>
           ))}
         </div>
         <p>
@@ -257,7 +250,7 @@ function Template({ lib, refresh }: { lib: Library; refresh: () => void }) {
         </p>
       </details>
       <Group justify="flex-end">
-        {feedback}
+        <ActionNotice result={feedback} />
         <Button
           loading={busy}
           disabled={!value.trim() || value === lib.naming}
@@ -266,7 +259,7 @@ function Template({ lib, refresh }: { lib: Library; refresh: () => void }) {
               const latest = (await api.listLibraries({})).libraries.find(
                 (row) => row.id === lib.id,
               );
-              if (!latest) return "媒体库不存在";
+              if (!latest) return { error: "媒体库不存在" };
               await api.updateLibrary({
                 id: lib.id,
                 cron: latest.cron,

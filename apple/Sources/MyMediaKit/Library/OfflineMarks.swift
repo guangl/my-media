@@ -1,4 +1,5 @@
 import Foundation
+import MyMediaUI
 import Observation
 import SwiftUI
 
@@ -130,13 +131,13 @@ struct OfflineMarkButton: View {
       latest = !watched
       marks.markCopies([clip], address: client.address, watched: !watched)
       Task { await marks.flush(client) }
-    }.buttonStyle(.borderless)
+    }.buttonStyle(MediaButtonStyle(.inline))
     if !clip.workKey.isEmpty && !clip.episode.isEmpty {
       Button("批量标记", systemImage: "checklist") {
         if let batchAction { batchAction() } else { batch = true }
       }
-      .buttonStyle(.borderless)
-      .sheet(isPresented: $batch) {
+      .buttonStyle(MediaButtonStyle(.inline))
+      .mediaSheet(isPresented: $batch) {
         BatchMarks(client: client, clip: clip)
       }
     }
@@ -183,22 +184,22 @@ struct BatchMarks: View {
       let matches = rows.filter { scope.includes($0, relativeTo: clip) }
       List {
         Section {
-          Picker("范围", selection: $scope) {
-            ForEach(OfflineScope.allCases, id: \.self) { Text($0.rawValue) }
+          MediaSettingRow("范围") {
+            MediaChoiceGroup(
+              "范围", selection: $scope, options: OfflineScope.allCases.map { ($0, $0.rawValue) })
           }
-          Picker("状态", selection: $watched) {
-            Text("已看").tag(true)
-            Text("未看").tag(false)
-          }.pickerStyle(.segmented)
+          MediaSettingRow("状态") {
+            MediaChoiceGroup("状态", selection: $watched, options: [(true, "已看"), (false, "未看")])
+          }
         } footer: {
           Text("仅更改下列已缓存或已下载的版本。标记会清除续播位置，不会删除文件。")
         }
         if failed {
-          Text("无法读取离线资料，请重新打开。")
+          MediaNotice("无法读取离线资料，请重新打开。", .error)
         } else if !ready {
-          ProgressView()
+          MediaLoading()
         } else if matches.isEmpty {
-          Text("没有匹配的离线资料")
+          MediaInlineState("没有匹配的离线资料", icon: "magnifyingglass")
         }
         ForEach(matches, id: \.id) { row in
           VStack(alignment: .leading) {

@@ -164,10 +164,19 @@ extension DownloadStore {
 }
 
 extension DownloadStore {
+  // The session used to download a file can predate a seek on another device.
+  // Keep offline starts responsive when the library is unreachable.
+  func refreshCopy(_ server: String, item: String) async {
+    guard isDownloaded(server, item: item) else { return }
+    let catalog = CatalogClient(server, timeout: 0.7)
+    try? await refreshPositions(server, item: item, fetch: catalog.clips)
+  }
+
   // A successful upload can still lose to a later viewing session on another device.
   // Read the authoritative position without opening another playback session.
   func refreshPositions(
-    _ address: String, journal: ProgressJournal = .shared, marks: OfflineMarks = .shared,
+    _ address: String, item: String? = nil, journal: ProgressJournal = .shared,
+    marks: OfflineMarks = .shared,
     fetch: ([String]) async throws -> [Clip]
   ) async throws {
     let pending = Set(
@@ -176,7 +185,13 @@ extension DownloadStore {
       })
     var offset = 0
     while !Task.isCancelled {
-      let page = try rows(address, offset: offset)
+      let page: [OfflineCopy]
+      if let item {
+        guard let row = try lookup(address, item: item) else { return }
+        page = [row]
+      } else {
+        page = try rows(address, offset: offset)
+      }
       let candidates = page.filter {
         $0.ready && playing[$0.key] == nil && !pending.contains($0.item)
           && marks.value(address, item: $0.item) == nil

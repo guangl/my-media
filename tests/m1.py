@@ -9,7 +9,381 @@ from pathlib import Path
 from urllib.request import Request, urlopen
 
 import psycopg
-from harness import server, url, wait_for, wait_for_idle_library
+from harness import SCHEMA, server, url, wait_for, wait_for_idle_library
+
+
+def check_sidecar_inventory(db, item, script):
+    # Use the same statement for the first scan after an upgrade and subsequent
+    # scans. A file absent from the new inventory may have lost its sidecar.
+    with db.transaction(force_rollback=True), psycopg.ClientCursor(db) as cur:
+        lib, root, path = cur.execute("""UPDATE mymedia.catalog SET media_info='{}'
+            WHERE id=%s RETURNING library_id,root,path""", (item,)).fetchone()
+        version, language = cur.execute("""UPDATE mymedia.library SET retired=false,roots=ARRAY[%s]
+            WHERE id=%s RETURNING rules_version,language""", (root, lib)).fetchone()
+        scan, token = cur.execute("""INSERT INTO mymedia.scan(library_id,trigger_kind,status,lease,expires)
+            VALUES(%s,'event','running',gen_random_uuid(),now()+interval '1 minute') RETURNING id,lease""",
+                                  (lib,)).fetchone()
+        cur.execute("PREPARE refresh_inventory(text,text,text,text,text,bigint) AS " + script)
+
+        def refresh(labels, rules=version):
+            result = cur.execute("EXECUTE refresh_inventory(%s,%s,%s,%s,%s,%s)",
+                                 (str(scan), str(token), str(lib), root, json.dumps(labels), rules))
+            return json.loads(result.fetchone()[0])
+
+        def current():
+            return cur.execute("SELECT media_info,revision FROM mymedia.catalog WHERE id=%s",
+                               (item,)).fetchone()
+
+        for mode in ("force_generic_plan", "force_custom_plan"):
+            with db.transaction(force_rollback=True):
+                cur.execute("SET LOCAL plan_cache_mode=" + mode)
+                inventory = {f"{path}.{n}": {"sidecar": "yes", "target": True} for n in range(512)}
+                old = current()
+                assert refresh(inventory, version + 1) == [] and current() == old
+                assert refresh(inventory) == []  # Legacy marker initialization.
+                assert current() == ({"subtitleTarget": ""}, old[1] + 1)
+                inventory[path] = {"sidecar": None, "target": True}
+                assert refresh(inventory) == [{"path": path}]
+                covered = current()
+                assert covered[0] == {"subtitleTarget": language}
+                assert refresh(inventory) == [] and current() == covered
+                inventory[path] = {"sidecar": "yes", "target": False}
+                assert refresh(inventory) == [{"path": path}]
+                assert current()[0] == {"sidecar": "yes", "subtitleTarget": ""}
+                assert refresh({}) == [{"path": path}]
+                assert current()[0] == {"subtitleTarget": ""}
+                cur.execute("""UPDATE mymedia.subtitle_job SET auto_fill=true,language='zh-CN'
+                    WHERE item_id=%s""", (item,))
+                assert refresh({}) == [{"path": path}]  # Language-only recheck.
+                assert refresh(inventory) == [{"path": path}]  # Both branches agree.
+                cur.execute("UPDATE mymedia.scan SET expires=now()-interval '1 second' WHERE id=%s", (scan,))
+                last = current()
+                assert refresh({}) == [] and current() == last
+
+
+def check_subtitle_ownership(db, item, script):
+    # Run the production statement while both servers are stopped.
+    with db.transaction(force_rollback=True), psycopg.ClientCursor(db) as cur:
+        lib, root, path = cur.execute("""UPDATE mymedia.catalog SET
+            fingerprint='1:2:100:4:5:6:7:0', media_info='{"subtitleTarget":"en-US"}'
+            WHERE id=%s RETURNING library_id,root,path""", (item,)).fetchone()
+        cur.execute("UPDATE mymedia.library SET retired=false,roots=ARRAY[%s] WHERE id=%s", (root, lib))
+        scan = cur.execute("""INSERT INTO mymedia.scan(library_id,trigger_kind)
+            VALUES(%s,'event') RETURNING id""", (lib,)).fetchone()[0]
+        cur.execute("DELETE FROM mymedia.subtitle_job WHERE item_id=%s", (item,))
+        cur.execute("PREPARE subtitle_intake(text,text,text,text,bool,bool,bool) AS " + script)
+
+        def enqueue(arrival, recheck, timing=None, enabled=True, private=False):
+            batch = json.dumps([dict(path=path, arrival=arrival, timing_source=timing)])
+            cur.execute("EXECUTE subtitle_intake(%s,%s,%s,%s,%s,%s,%s)",
+                        (str(scan), str(lib), root, batch, enabled, private, recheck))
+            return cur.execute("""SELECT status,auto_fill,review,language
+                FROM mymedia.subtitle_job WHERE item_id=%s""", (item,)).fetchone()
+
+        def source():
+            return cur.execute("SELECT timing_source FROM mymedia.subtitle_job WHERE item_id=%s",
+                               (item,)).fetchone()[0]
+
+        digest = "a" * 64
+        assert enqueue(False, False, digest) is None  # Re-probing grants no permission.
+        assert enqueue(True, False, digest, enabled=False) is None
+        with db.transaction(force_rollback=True):
+            cur.execute("UPDATE mymedia.catalog SET provider='av' WHERE id=%s", (item,))
+            assert enqueue(True, False, digest, private=True)[0] == "done" and source() is None
+        with db.transaction(force_rollback=True):
+            assert enqueue(True, False, "invalid")[0] == "done" and source() is None
+        with db.transaction(force_rollback=True):
+            assert enqueue(True, False, digest) == ("queued", True, False, "en-US")
+            assert enqueue(False, True)[0] == "queued" and source() == digest
+            cur.execute("UPDATE mymedia.subtitle_job SET status='failed' WHERE item_id=%s", (item,))
+            assert enqueue(False, True)[0] == "failed" and source() == digest
+            with db.transaction(force_rollback=True):
+                cur.execute("UPDATE mymedia.library SET language='zh-CN' WHERE id=%s", (lib,))
+                assert enqueue(False, True) == ("queued", True, True, "zh-CN") and source() is None
+            with db.transaction(force_rollback=True):
+                cur.execute("UPDATE mymedia.catalog SET fingerprint='1:2:100:4:5:6:8:0' WHERE id=%s", (item,))
+                assert enqueue(True, False)[0] == "done" and source() is None
+            cur.execute("""UPDATE mymedia.catalog SET media_info='{"subtitleTarget":""}' WHERE id=%s""", (item,))
+            assert enqueue(False, True) == ("queued", True, False, "en-US") and source() is None
+        assert enqueue(True, False) == ("done", True, False, "en-US")
+        cur.execute("""UPDATE mymedia.catalog SET media_info='{"sidecar":"unknown","subtitleTarget":""}'
+            WHERE id=%s""", (item,))
+        assert enqueue(False, True) == ("queued", True, False, "en-US")
+        cur.execute("UPDATE mymedia.subtitle_job SET status='done' WHERE item_id=%s", (item,))
+        cur.execute("UPDATE mymedia.library SET language='zh-CN' WHERE id=%s", (lib,))
+        assert enqueue(False, True) == ("queued", True, True, "zh-CN")
+        cur.execute("UPDATE mymedia.library SET language='ja' WHERE id=%s", (lib,))
+        for status in ("paused", "cancelled"):
+            cur.execute("UPDATE mymedia.subtitle_job SET status=%s WHERE item_id=%s", (status, item))
+            assert enqueue(False, True) == (status, True, True, "zh-CN")
+        cur.execute("DEALLOCATE subtitle_intake")
+
+
+def check_archive_identity(db, cur, source, task, stage):
+    # Exercise the production snapshot and all three writes under the same lease.
+    item, lease = task["item_id"], task["lease"]
+    cur.execute("""UPDATE mymedia.catalog SET provider='wikidata',external_id='Q123',year='1999',
+        refreshed_at=now(),refresh_failures=0,note='已采集',
+        fields='{"title":"Sample Film","original":"Title","date":"1999-10-10"}' WHERE id=%s""", (item,))
+    for name, directory, types in [
+        ("snapshot", "archive", "text,text,text,text,text,text,text"),
+        ("reserve", "process", "text,text,text,text,text,text,text,text"),
+        ("stale", "process", "text,text,text,text,text,text"),
+        ("record", "process", "text,text,text,text,text,bool,text,text,bool,text"),
+    ]:
+        cur.execute(f"PREPARE archive_{name}({types}) AS " + (source / directory / (name + ".sql")).read_text())
+    cur.execute("PREPARE archive_edit(text,text[],text[],text,text,text,text,text,text[],text[],text[],text[],text[]) AS "
+                + (source.parent / "catalog/edit.sql").read_text())
+
+    def snapshot():
+        row = cur.execute("EXECUTE archive_snapshot(%s,%s,%s,%s,%s,%s,%s)",
+                          (lease, item, task["version"], task["path"], task["root"],
+                           task["language"], task["kind"])).fetchone()
+        return json.loads(row[0])
+
+    def edit(patch, unlock):
+        lib, rev = cur.execute("SELECT library_id::text,revision::text FROM mymedia.catalog WHERE id=%s",
+                               (item,)).fetchone()
+        cur.execute("""EXECUTE archive_edit(%s,ARRAY[%s],ARRAY[%s],'item','edit','','',
+                        %s,%s,'{}','{}','{}','{}')""", (lib, item, rev, json.dumps(patch), unlock))
+        assert cur.rowcount == 1
+        return cur.execute("SELECT fields FROM mymedia.catalog WHERE id=%s", (item,)).fetchone()[0]
+
+    # Existing installations did not record the origin of unlocked titles.
+    # Neither success notes nor an external ID prove that a title is public.
+    assert snapshot()["metadata"] is None
+    cur.execute("""UPDATE mymedia.catalog SET fields=fields||'{"_verifiedTitle":"true"}' WHERE id=%s""", (item,))
+    assert snapshot()["metadata"] is None
+    cur.execute("""UPDATE mymedia.catalog SET fields=fields||'{"_verifiedTitle":true}' WHERE id=%s""", (item,))
+    assert snapshot()["metadata"]["original"] == ""
+    cur.execute("""UPDATE mymedia.catalog SET fields=fields||'{"_verifiedOriginal":true}' WHERE id=%s""", (item,))
+    assert snapshot()["metadata"]["original"] == "Title"
+    guard = snapshot()["metadata"]["guard"]
+    with db.transaction(force_rollback=True):
+        assert edit({"title": "Sample Film"}, [])["_verifiedTitle"]
+        assert "_verifiedTitle" not in edit({}, ["title"])
+    for field in ("title", "original"):
+        with db.transaction(force_rollback=True):
+            assert "_verified" + field.title() not in edit({field: "Personal label"}, [])
+            edit({}, [field])
+            assert snapshot()["metadata"] is None
+            cur.execute("""UPDATE mymedia.catalog SET claim=gen_random_uuid(),
+                claimed_until=now()+interval '1 minute' WHERE id=%s""", (item,))
+            assert snapshot() == {"metadata": None, "pending": "running"}
+            cur.execute("""UPDATE mymedia.catalog SET claim=NULL,claimed_until=NULL,
+                note='未采集',refresh_failures=1 WHERE id=%s""", (item,))
+            assert snapshot() == {"metadata": None, "pending": None}
+            # A successful merge can preserve a user-supplied value.
+            cur.execute("UPDATE mymedia.catalog SET note='已采集',refresh_failures=0 WHERE id=%s", (item,))
+            metadata = snapshot()["metadata"]
+            if field == "title":
+                assert metadata is None
+            else:
+                assert metadata["series"] == "Sample Film" and metadata["original"] == ""
+    digest = "c" * 64
+
+    rejected = {"e" * 64: "a" * 64}
+
+    def reserve():
+        return cur.execute("EXECUTE archive_reserve(%s,%s,%s,%s,NULL,%s,%s,%s)",
+                           (lease, digest, task["path"], task["language"], item, guard, json.dumps(rejected))).rowcount
+
+    def record(key=guard):
+        return cur.execute("EXECUTE archive_record(%s,%s,%s,%s,'en',false,NULL,%s,false,%s)",
+                           (lease, task["path"], task["language"], digest, item, key)).rowcount
+
+    def stale():
+        return cur.execute("EXECUTE archive_stale(%s,%s,%s,%s,%s,%s)",
+                           (item, lease, digest, guard, task["path"], task["language"])).fetchone()
+
+    cur.execute("""UPDATE mymedia.catalog SET fields=fields||'{"poster":"changed"}' WHERE id=%s""", (item,))
+    assert stage(task, guard=guard) == "running" and reserve() == 1
+    assert len(guard) == 64 and stale() is None
+    cur.execute("PREPARE archive_scan(text,text,text,text,text,bigint) AS "
+                + (source.parent / "scanner/sidecars.sql").read_text())
+
+    def rescan():
+        lib, version = cur.execute("""SELECT l.id,l.rules_version FROM mymedia.catalog c
+            JOIN mymedia.library l ON l.id=c.library_id WHERE c.id=%s""", (item,)).fetchone()
+        scan, token = cur.execute("""INSERT INTO mymedia.scan(library_id,trigger_kind,status,lease,expires)
+            VALUES(%s,'event','running',gen_random_uuid(),now()+interval '1 minute') RETURNING id,lease""",
+                                  (lib,)).fetchone()
+        inventory = json.dumps({task["path"]: {"sidecar": "no", "target": True}})
+        cur.execute("EXECUTE archive_scan(%s,%s,%s,%s,%s,%s)",
+                    (str(scan), str(token), str(lib), task["root"], inventory, version))
+        cur.execute("UPDATE mymedia.scan SET status='completed' WHERE id=%s", (scan,))
+        return cur.execute("SELECT media_info->>'subtitleTarget' FROM mymedia.catalog WHERE id=%s",
+                           (item,)).fetchone()[0]
+
+    for state in ["running", "paused", "failed", "cancelled"]:
+        with db.transaction(force_rollback=True):
+            cur.execute("UPDATE mymedia.subtitle_job SET status=%s WHERE item_id=%s", (state, item))
+            assert rescan() == ""
+    with db.transaction(force_rollback=True):
+        cur.execute("UPDATE mymedia.subtitle_job SET archive_identity=NULL WHERE item_id=%s", (item,))
+        assert rescan() == task["language"]  # Ordinary imports still take effect.
+    # A restart after persist_noclobber must restore the original reservation,
+    # even if the current title changed between write and index publication.
+    with db.transaction(force_rollback=True):
+        cur.execute("UPDATE mymedia.catalog SET external_id='Q124' WHERE id=%s", (item,))
+        cur.execute("UPDATE mymedia.subtitle_job SET status='queued',lease=NULL WHERE item_id=%s", (item,))
+        assert stale() is None
+        assert rescan() == ""
+        restored = json.loads(cur.execute("EXECUTE batch_claim(false)").fetchone()[0])
+        assert restored["reserved_identity"] == guard and restored["digest"] == digest
+        original_lease, lease = lease, restored["lease"]
+        assert stale() == (digest,) and record(None) == 0 and record() == 0
+        assert stage(restored, guard=guard) == "queued"
+        fresh = json.loads(cur.execute("EXECUTE batch_claim(false)").fetchone()[0])
+        assert stage(fresh) == "running"  # The orphan's removal does not skip new discovery.
+        lease = original_lease
+    with db.transaction(force_rollback=True):
+        cur.execute("UPDATE mymedia.subtitle_job SET status='queued',lease=NULL WHERE item_id=%s", (item,))
+        restored = json.loads(cur.execute("EXECUTE batch_claim(false)").fetchone()[0])
+        original_lease, lease = lease, restored["lease"]
+        assert restored["reserved_identity"] == guard and record(None) == 0 and record() == 1
+        cur.execute("UPDATE mymedia.catalog SET external_id='Q124' WHERE id=%s", (item,))
+        assert stale() is None  # An acknowledged file is no longer pending.
+        cur.execute("UPDATE mymedia.subtitle_job SET status='queued',lease=NULL WHERE item_id=%s", (item,))
+        committed = json.loads(cur.execute("EXECUTE batch_claim(false)").fetchone()[0])
+        assert committed["covered"] and committed["generated"]["digest"] == digest
+        assert committed["generated"]["rejectedSources"] == rejected
+        lease = original_lease
+    for change in ["external_id='Q124'", "episode='2'", "year='2000'", "locked=ARRAY['title']",
+                   """fields=fields-'_verifiedTitle'""",
+                   """fields=fields||'{"title":"Other Film"}'"""]:
+        with db.transaction(force_rollback=True):
+            cur.execute(f"UPDATE mymedia.catalog SET {change} WHERE id=%s", (item,))
+            assert reserve() == 0 and record() == 0 and stale() == (digest,)
+            assert stage(task, guard=guard) == "queued"
+            assert stage(task) is None
+    assert record() == 1
+    for name in ("snapshot", "reserve", "record", "edit", "stale", "scan"):
+        cur.execute(f"DEALLOCATE archive_{name}")
+
+
+def check_subtitle_batches(db, item, source):
+    # Run the actual claim, progress and refusal statements under PostgreSQL's
+    # lease and retry triggers. Roll back every change to the migration fixture.
+    with db.transaction(force_rollback=True), psycopg.ClientCursor(db) as cur:
+        lib, root, path, fp = cur.execute("""UPDATE mymedia.catalog SET
+            fingerprint='1:2:100:4:5:6:7:0', media_info='{"subtitleTarget":"","duration":20}'
+            WHERE id=%s RETURNING library_id,root,path,fingerprint""", (item,)).fetchone()
+        cur.execute("UPDATE mymedia.library SET retired=false,roots=ARRAY[%s] WHERE id=%s", (root, lib))
+        cur.execute("UPDATE mymedia.work_limit SET retries=0,delay=5 WHERE kind='subtitle'")
+        cur.execute("""UPDATE mymedia.subtitle_job SET status='queued',auto_fill=true,
+            version=%s,digest=NULL WHERE item_id=%s""", (fp, item))
+        for name, types in [("claim", "bool"), ("retry", "text"), ("defer", "text,text,bool,text,text,bool"),
+                            ("finish", "text,text,text,bool,text,text"),
+                            ("stage", "text,text,float8,text,text,text,text,bool,bool,bool,bool,bool,text,text,text")]:
+            cur.execute(f"PREPARE batch_{name}({types}) AS " + (source / (name + ".sql")).read_text())
+
+        def claim():
+            row = cur.execute("EXECUTE batch_claim(false)").fetchone()
+            return json.loads(row[0]) if row else None
+
+        def defer(t, busy=False):
+            return cur.execute("""EXECUTE batch_defer(%s,'等待备用字幕',%s,%s,%s,%s)""",
+                               (t["lease"], busy, t["path"], t["root"], t["private"])).rowcount
+
+        def stage(t, enabled=True, valid=True, guard=None):
+            row = cur.execute("""EXECUTE batch_stage(%s,'翻译',1,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+                              (t["lease"], fp, t["language"], path, root, t["auto_fill"],
+                               t["review"], t["private"], enabled, valid, t["item_id"], t["timing_source"], guard)).fetchone()
+            return row[0] if row else None
+
+        with db.transaction(force_rollback=True):
+            digest = "b" * 64
+            cur.execute("""UPDATE mymedia.catalog SET media_info='{"subtitleTarget":"en-US","duration":20}'
+                WHERE id=%s""", (item,))
+            cur.execute("UPDATE mymedia.subtitle_job SET timing_source=%s WHERE item_id=%s", (digest, item))
+            with db.transaction(force_rollback=True):
+                cur.execute("UPDATE mymedia.catalog SET provider='av' WHERE id=%s", (item,))
+                denied = claim()
+                assert denied["private"] and not denied["path"] and denied["timing_source"] is None
+            task = claim()
+            assert task["covered"] and task["timing_source"] == digest and stage(task) == "running"
+            with db.transaction(force_rollback=True):
+                assert defer(task) == 1 and defer(task) == 0 and claim() is None
+                assert cur.execute("""SELECT timing_source,lease,retry_at=now()+interval '15 minutes'
+                    FROM mymedia.subtitle_job WHERE item_id=%s""", (item,)).fetchone() == (digest, None, True)
+            with db.transaction(force_rollback=True):
+                assert stage(dict(task, timing_source="c" * 64)) == "queued"
+            with db.transaction(force_rollback=True):
+                cur.execute("UPDATE mymedia.library SET language='zh-CN',dirty_at=NULL WHERE id=%s", (lib,))
+                assert stage(task) == "queued"
+                changed = claim()
+                assert changed["review"] and changed["timing_source"] is None
+            cur.execute("""UPDATE mymedia.catalog SET media_info='{"subtitleTarget":"","duration":20}'
+                WHERE id=%s""", (item,))
+            with db.transaction(force_rollback=True):
+                assert stage(task) == "queued" and claim()["timing_source"] is None
+            cur.execute("EXECUTE batch_finish(%s,'failed','source gone',false,%s,%s)",
+                        (task["lease"], path, str(item)))
+            assert cur.execute("SELECT status,timing_source FROM mymedia.subtitle_job WHERE item_id=%s",
+                               (item,)).fetchone() == ("queued", None)
+
+        task = claim()
+        assert stage(task) == "running"
+        with db.transaction(force_rollback=True):
+            check_archive_identity(db, cur, source, task, stage)
+        for update, expected in [
+            ("UPDATE mymedia.catalog SET fingerprint='1:2:100:4:5:6:8:0' WHERE id=%s", "cancelled"),
+            ("""UPDATE mymedia.catalog SET media_info='{"captionReview":"hard"}' WHERE id=%s""", "cancelled"),
+            ("""UPDATE mymedia.catalog SET media_info='{"subtitleTarget":"en-US"}' WHERE id=%s""", "done"),
+            ("UPDATE mymedia.catalog SET provider='av' WHERE id=%s", "paused"),
+            ("UPDATE mymedia.subtitle_job SET status='paused' WHERE item_id=%s", None),
+            ("UPDATE mymedia.subtitle_job SET lease=gen_random_uuid() WHERE item_id=%s", None),
+        ]:
+            with db.transaction(force_rollback=True):
+                cur.execute(update, (item,))
+                assert defer(task) == 0
+                assert stage(task) == expected
+                assert stage(task) is None  # The revoked lease cannot start another batch.
+        for enabled, valid, expected in [(False, True, "paused"), (True, False, "cancelled")]:
+            with db.transaction(force_rollback=True):
+                assert stage(task, enabled, valid) == expected
+
+        # The transport fallback never adds retries on top of a configured policy.
+        with db.transaction(force_rollback=True):
+            cur.execute("UPDATE mymedia.work_limit SET retries=1 WHERE kind='subtitle'")
+            assert cur.execute("EXECUTE batch_retry(%s)", (task["lease"],)).rowcount == 0
+            assert defer(task) == 0
+            cur.execute("UPDATE mymedia.subtitle_job SET status='failed',lease=NULL WHERE item_id=%s", (item,))
+            assert cur.execute("SELECT status,failures FROM mymedia.subtitle_job WHERE item_id=%s",
+                               (item,)).fetchone() == ("queued", 1)
+        for failure in (1, 2):
+            assert cur.execute("EXECUTE batch_retry(%s)", (task["lease"],)).rowcount == 1
+            assert cur.execute("""SELECT status,failures,retry_at=now()+interval '5 seconds'
+                FROM mymedia.subtitle_job WHERE item_id=%s""", (item,)).fetchone() == ("queued", failure, True)
+            assert claim() is None
+            cur.execute("UPDATE mymedia.subtitle_job SET retry_at=now() WHERE item_id=%s", (item,))
+            task = claim()
+            assert stage(task) == "running"
+        assert cur.execute("EXECUTE batch_retry(%s)", (task["lease"],)).rowcount == 0
+        with db.transaction(force_rollback=True):
+            pending = task
+            for minutes in (15, 30, 60, 120, 240, 360, 360):
+                assert defer(pending, busy=True) == 1 and claim() is None
+                row = cur.execute("""SELECT status,lease,extract(epoch from retry_at-now())::int
+                    FROM mymedia.subtitle_job WHERE item_id=%s""", (item,)).fetchone()
+                assert row == ("queued", None, 60 * minutes), row
+                cur.execute("UPDATE mymedia.subtitle_job SET retry_at=now() WHERE item_id=%s", (item,))
+                pending = claim()
+                assert pending["lease"] != task["lease"] and stage(pending) == "running"
+        cur.execute("UPDATE mymedia.library SET language='ja',dirty_at=NULL WHERE id=%s", (lib,))
+        assert stage(task) == "queued"
+        replacement = claim()
+        assert replacement["language"] == "ja" and stage(task) is None
+        assert stage(replacement) == "running"
+        assert cur.execute("SELECT failures,attempt FROM mymedia.subtitle_job WHERE item_id=%s",
+                           (item,)).fetchone() == (0, 1)
+        cur.execute("UPDATE mymedia.subtitle_job SET auto_fill=false WHERE item_id=%s", (item,))
+        assert cur.execute("EXECUTE batch_retry(%s)", (replacement["lease"],)).rowcount == 0
+        assert defer(replacement) == 0
+        for name in ("claim", "retry", "defer", "stage", "finish"):
+            cur.execute(f"DEALLOCATE batch_{name}")
+
 
 with psycopg.connect(url, autocommit=True) as db, tempfile.TemporaryDirectory() as tmp:
     if (
@@ -36,6 +410,17 @@ with psycopg.connect(url, autocommit=True) as db, tempfile.TemporaryDirectory() 
     db.execute("INSERT INTO mymedia.settings(server_name,cache_gib) VALUES('Original',5)")
     db.execute("INSERT INTO mymedia.upgrade_log(previous,target,build) VALUES(0,1,'baseline')")
     db.execute("INSERT INTO mymedia.favorite(kind,identity,name) VALUES('person','alex','Alex')")
+    # Preserve the original locale and receipt of a pre-upgrade subtitle job.
+    # A retired fixture library keeps unrelated workers out of this migration.
+    legacy = db.execute("""WITH l AS (
+        INSERT INTO mymedia.library(name,kind,language,roots,retired)
+        VALUES('Archived','movie','en-US','{}',true) RETURNING id
+    ) INSERT INTO mymedia.catalog(library_id,root,path,fingerprint,series,season,
+        episode,year,technical,problem,provider)
+        SELECT id,%s,%s,'legacy','Archived','','','','','','local' FROM l
+        RETURNING id""", (str(a), str(a / "archive.mkv"))).fetchone()[0]
+    db.execute("""INSERT INTO mymedia.subtitle_job(item_id,version,status,digest)
+        VALUES(%s,'legacy','done','receipt')""", (legacy,))
     db.execute("CREATE TABLE mymedia.favorite_clock(test int)")
     with server(root, 41) as broken:
         assert broken("GetStatus")["database"] == "incompatible"
@@ -47,7 +432,24 @@ with psycopg.connect(url, autocommit=True) as db, tempfile.TemporaryDirectory() 
             assert node("GetStatus")["initialized"]
         assert db.execute("SELECT server_name FROM mymedia.settings").fetchone() == ("Original",)
         assert db.execute("SELECT identity FROM mymedia.favorite_clock").fetchall() == [("alex",)]
-        assert db.execute("SELECT previous,target FROM mymedia.upgrade_log ORDER BY id").fetchall() == [(i, i + 1) for i in range(22)]
+        assert db.execute("SELECT previous,target FROM mymedia.upgrade_log ORDER BY id").fetchall() == [(i, i + 1) for i in range(SCHEMA)]
+    assert db.execute("""SELECT version,status,digest,language,timing_source,archive_identity,reserved_rejections FROM mymedia.subtitle_job
+        WHERE item_id=%s""", (legacy,)).fetchone() == ("legacy", "done", "receipt", "en-US", None, None, None)
+    check_sidecar_inventory(db, legacy, (baseline.parents[1] / "app/src/scanner/sidecars.sql").read_text())
+    check_subtitle_ownership(db, legacy, (baseline.parents[1] / "app/src/scanner/subtitles.sql").read_text())
+    check_subtitle_batches(db, legacy, baseline.parents[1] / "app/src/subtitles")
+    for info, language, automatic, resume, expected in [
+        ({"chinese": "yes"}, "zh-CN", True, False, False),
+        ({"chinese": "yes"}, "en-US", True, False, True),
+        ({"sidecar": "unknown", "subtitleTarget": ""}, "zh-CN", True, False, True),
+        ({"sidecar": "yes", "subtitleTarget": "en-US"}, "en-US", True, False, False),
+        ({"subtitleTarget": "en-US"}, "en-US", True, True, True),
+        ({"captionReview": "hard"}, "zh-CN", True, False, False),
+        ({"captionReview": "autoHard"}, "ja", True, False, True),
+        ({"captionReview": "missing"}, "en-US", False, False, True),
+    ]:
+        assert db.execute("SELECT mymedia.subtitle_needed(%s::jsonb,%s,%s,false,%s)",
+                          (json.dumps(info), language, automatic, resume)).fetchone() == (expected,)
     assert db.execute("SELECT playback_cache_mib FROM mymedia.settings").fetchone() == (1024,)
     migration = (baseline.parent / "0019_playback_budget.sql").read_text()
     for mode, budget in [("memory", 256), ("disk", 128), ("hybrid", 128)]:
@@ -75,10 +477,11 @@ with psycopg.connect(url, autocommit=True) as db, tempfile.TemporaryDirectory() 
             results = list(ex.map(lambda f: f("Configure", config), [first, second]))
         assert all(r["applied"] for r in results)
         assert db.execute("select count(*) from mymedia.settings").fetchone() == (1,)
-        assert db.execute("SELECT version FROM mymedia.schema_version").fetchone() == (22,)
-        assert db.execute("SELECT previous,target FROM mymedia.upgrade_log ORDER BY id").fetchall() == [(i, i + 1) for i in range(22)]
+        assert db.execute("SELECT version FROM mymedia.schema_version").fetchone() == (SCHEMA,)
+        assert db.execute("SELECT previous,target FROM mymedia.upgrade_log ORDER BY id").fetchall() == [(i, i + 1) for i in range(SCHEMA)]
         assert db.execute("""SELECT count(*) FROM pg_indexes WHERE schemaname='mymedia'
-            AND indexname IN ('catalog_air_day','catalog_home_work','catalog_work_added')""").fetchone() == (3,)
+            AND indexname IN ('catalog_air_day','catalog_home_work','catalog_work_added',
+                              'catalog_subscription_identity')""").fetchone() == (4,)
         # Committed changes wake other connections. Aborted updates must not wake workers.
         with psycopg.connect(url, autocommit=True) as listener:
             listener.execute("LISTEN mymedia_workers")
@@ -89,13 +492,13 @@ with psycopg.connect(url, autocommit=True) as db, tempfile.TemporaryDirectory() 
                 db.execute("UPDATE mymedia.library SET roots=roots")
                 db.execute("UPDATE mymedia.library SET rules=rules")
             assert [n.payload for n in listener.notifies(timeout=1)] == ["library"]
-        for version in (0, *range(23, 25), 99):
+        for version in (0, *range(SCHEMA + 1, SCHEMA + 3), 99):
             db.execute("UPDATE mymedia.schema_version SET version=%s", (version,))
             assert first("GetStatus")["database"] == "incompatible"
             first("Configure", config, 400)
             first("ListLibraries", {}, 400)
             assert db.execute("SELECT version FROM mymedia.schema_version").fetchone() == (version,)
-        db.execute("UPDATE mymedia.schema_version SET version=22")
+        db.execute("UPDATE mymedia.schema_version SET version=%s", (SCHEMA,))
         lib = {
             "name": "Film",
             "kind": "movie",

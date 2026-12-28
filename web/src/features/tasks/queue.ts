@@ -106,3 +106,11 @@ export function mergeJobs(kind: Kind, pages: Row[][]) {
     return true;
   });
 }
+
+export function jobDuration(seconds: number) {
+  const whole = Math.max(0, Math.floor(seconds));
+  if (whole < 60) return whole + " 秒";
+  const minutes = Math.floor(whole / 60);
+  const rest = whole % 60;
+  return minutes + " 分" + (rest ? " " + rest + " 秒" : "钟");
+}

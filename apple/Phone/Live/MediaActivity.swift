@@ -116,8 +116,7 @@ struct ToggleMediaIntent: LiveActivityIntent {
 
     private func present(_ kind: Bool, _ status: PhoneActions.Status?) {
       pending[kind] = status
-      let defaults = UserDefaults.standard
-      guard let status, defaults.object(forKey: "liveActivities") as? Bool != false,
+      guard let status, PhoneActions.activityEnabled(downloading: kind),
         ActivityAuthorizationInfo().areActivitiesEnabled
       else {
         loadPoster(nil, for: kind)

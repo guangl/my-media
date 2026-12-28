@@ -12,6 +12,8 @@ final class DownloadStore {
   let context: ModelContext
   private let chunk: Int64
   private var waiting = Set<String>()
+  @ObservationIgnored private var pausedSessions:
+    [UUID: (info: SessionInfo, expiry: Task<Void, Never>)] = [:]
   private var transfers: [UUID: Task<Void, Never>] = [:]
   var completedRanges: [UUID: [Int64: Int64]] = [:]
   private var speeds: [UUID: Double] = [:]
@@ -94,6 +96,10 @@ final class DownloadStore {
       try FileManager.default.removeItem(at: previous)
     }
     try removeCompanions(row)
+    if let info = takePausedSession(row.key) {
+      let client = PlaybackClient(address: row.server)
+      Task { await client.close(info.session) }
+    }
     completedRanges[row.key] = nil
     context.delete(row)
     try context.save()
@@ -193,9 +199,12 @@ final class DownloadStore {
         if localFile(row) == nil {
           try await MediaTransfer.renewingSession { try await self.transfer(row) }
         }
+        await refreshCopy(row.server, item: row.item)
       } catch  where !Task.isCancelled && Self.transient(error) {
         retry = true
-        row.problem = "连接中断，30 秒后自动重试。"
+        row.problem =
+          Self.conversionBusy(error)
+          ? "兼容转换繁忙，30 秒后自动重试。" : "连接中断，30 秒后自动重试。"
         retryLater(row.server)
       } catch {
         row.problem = Task.isCancelled ? "" : "下载中断，请检查连接、可用空间和版本兼容性。"
@@ -206,12 +215,53 @@ final class DownloadStore {
 }
 
 extension DownloadStore {
+  // A fresh Apple download can require a full remux before the first range is available.
+  // Keep the prepared URL in memory briefly while the user pauses, never in SwiftData.
+  private func keepPausedSession(_ info: SessionInfo, key: UUID, client: PlaybackClient) {
+    let expiry = Task { [weak self] in
+      do { try await Task.sleep(for: .seconds(60)) } catch { return }
+      guard !Task.isCancelled else { return }
+      self?.pausedSessions[key] = nil
+      await client.close(info.session)
+    }
+    pausedSessions[key] = (info, expiry)
+  }
+
+  private func takePausedSession(_ key: UUID) -> SessionInfo? {
+    let paused = pausedSessions.removeValue(forKey: key)
+    paused?.expiry.cancel()
+    return paused?.info
+  }
+
   func transfer(_ row: OfflineCopy, limit: Int = .max) async throws {
     let client = PlaybackClient(address: row.server)
-    let info = try await client.start(row.item, engine: "apple", mode: "auto", download: true)
-
-    defer { Task { await client.close(info.session) } }
+    let info: SessionInfo
+    if let paused = takePausedSession(row.key) {
+      info = paused
+    } else {
+      info = try await client.start(row.item, engine: "apple", mode: "auto", download: true)
+    }
+    var prepared = false
+    defer {
+      if Task.isCancelled && prepared && !row.ready {
+        keepPausedSession(info, key: row.key, client: client)
+      } else {
+        Task { await client.close(info.session) }
+      }
+    }
     let url = try client.mediaURL(info)
+    try await prepareTransfer(row, info: info, url: url)
+    if row.info?.session != info.session {
+      try await companions(row, info: info, url: url)
+    }
+    prepared = true
+    try await writeChunks(row, url: url, limit: limit)
+    if localFile(row) != nil, let previous = row.previousContainer(in: directory) {
+      try? FileManager.default.removeItem(at: previous)
+    }
+  }
+
+  private func prepareTransfer(_ row: OfflineCopy, info: SessionInfo, url: URL) async throws {
     var request = URLRequest(url: url)
     request.httpMethod = "HEAD"
     let (_, response) = try await URLSession.shared.data(for: request)
@@ -246,11 +296,6 @@ extension DownloadStore {
       try context.save()
     }
     if let free = available, free < size - row.received { throw URLError(.cannotWriteToFile) }
-    try await companions(row, info: info, url: url)
-    try await writeChunks(row, url: url, limit: limit)
-    if localFile(row) != nil, let previous = row.previousContainer(in: directory) {
-      try? FileManager.default.removeItem(at: previous)
-    }
   }
 
   private func writeChunks(_ row: OfflineCopy, url: URL, limit: Int) async throws {

@@ -6,7 +6,7 @@ import react from "@vitejs/plugin-react";
 const components = {
   Setup: ["main", '"Setup"'],
   Connection: ["section", '"Connection"'],
-  TaskRow: ["div", '"row:" + task.id'],
+  Tasks: ["", '"tasks"'],
   StackDetail: ["", '"detail"'],
 };
 const server = await createServer({

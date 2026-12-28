@@ -35,14 +35,9 @@ actor LibraryMirror {
     context.autosaveEnabled = false
   }
 
-  func cachedItem(_ server: String, id: String) throws -> Clip? {
-    var request = FetchDescriptor<MirroredItem>(
-      predicate: #Predicate {
-        $0.server == server && $0.item == id
-      })
-    request.fetchLimit = 1
-    guard let item = try context.fetch(request).first else { return nil }
-    return try Clip(serializedBytes: item.payload)
+  // Reindex after a rename even when the library cursor did not change.
+  static func spotlightSnapshot(address: String, cursor: String) -> [String] {
+    [address, cursor, MediaIdentity.name]
   }
 
   #if os(iOS)
@@ -58,7 +53,9 @@ actor LibraryMirror {
         pendingIndex = nil
         do {
           let key = "MyMedia.spotlight.snapshot"
-          let version = include ? [address, try checkpoint(address).cursor] : []
+          let version =
+            include
+            ? Self.spotlightSnapshot(address: address, cursor: try checkpoint(address).cursor) : []
           if UserDefaults.standard.stringArray(forKey: key) == version { continue }
           let index = CSSearchableIndex.default()
           UserDefaults.standard.removeObject(forKey: key)
@@ -73,6 +70,7 @@ actor LibraryMirror {
                 let work = clip.workKey.isEmpty ? clip.id : clip.workKey
                 guard seen.insert(clip.libraryID + "/" + work).inserted else { return nil }
                 let fields = CSSearchableItemAttributeSet(contentType: .movie)
+                fields.containerDisplayName = MediaIdentity.name
                 fields.title = clip.series.isEmpty ? clip.title : clip.series
                 fields.contentDescription = String(clip.summary.prefix(240))
                 fields.keywords = [clip.title, clip.libraryName, clip.detail("genres")]
@@ -104,26 +102,6 @@ actor LibraryMirror {
     return MirrorStatus(
       cursor: state.cursor, count: state.count, size: state.size, imageBytes: state.imageBytes,
       imageCount: state.imageCount)
-  }
-
-  func page(_ server: String, query: String, offset: Int) throws -> [Clip] {
-    let candidates = searchIndex?.candidates(server: server, query: query)
-    if candidates?.isEmpty == true { return [] }
-    var request = FetchDescriptor<MirroredItem>(
-      predicate: #Predicate {
-        $0.server == server && (query.isEmpty || $0.terms.localizedStandardContains(query))
-      }, sortBy: [SortDescriptor(\.title), SortDescriptor(\.item)])
-    if let candidates {
-      // Recheck the original predicate for hash collisions and locale-specific matches.
-      request.predicate = #Predicate {
-        $0.server == server && candidates.contains($0.item)
-      }
-      return try context.fetch(request).lazy.filter { $0.terms.localizedStandardContains(query) }
-        .dropFirst(max(0, offset)).prefix(51).map { try Clip(serializedBytes: $0.payload) }
-    }
-    request.fetchOffset = max(0, offset)
-    request.fetchLimit = 51
-    return try context.fetch(request).map { try Clip(serializedBytes: $0.payload) }
   }
 
   private func invalidateIndex(_ server: String) {
@@ -174,18 +152,20 @@ actor LibraryMirror {
     }
     let state = try checkpoint(server)
     let rows = try batch.items.map { try MirroredItem(server, $0, bytes: $0.serializedData()) }
-    let old = try context.fetch(
-      FetchDescriptor<MirroredItem>(
-        predicate: #Predicate {
-          $0.server == server && ids.contains($0.item)
-        }))
+    let old =
+      batch.reset
+      ? []
+      : try context.fetch(
+        FetchDescriptor<MirroredItem>(
+          predicate: #Predicate {
+            $0.server == server && ids.contains($0.item)
+          }))
     let size =
       (batch.reset ? 0 : state.size - old.reduce(0) { $0 + $1.size })
       + rows.reduce(0) { $0 + $1.size }
     guard size <= limit else { throw URLError(.dataLengthExceedsMaximum) }
     do {
-      var changes: [String: Int] = [:]
-      for path in batch.items.flatMap(\.offlineImages) { changes[path, default: 0] += 1 }
+      let changes = try MirrorImage.referenceChanges(adding: batch.items, replacing: old)
       if batch.reset {
         try context.delete(model: MirrorImage.self, where: #Predicate { $0.server == server })
         state.imageBytes = 0
@@ -193,15 +173,10 @@ actor LibraryMirror {
         try context.delete(model: MirroredItem.self, where: #Predicate { $0.server == server })
         state.count = 0
       } else {
-        for row in old {
-          for path in try Clip(serializedBytes: row.payload).offlineImages {
-            changes[path, default: 0] -= 1
-          }
-          context.delete(row)
-        }
+        for row in old { context.delete(row) }
         state.count -= old.count
       }
-      try updateImages(state, references: changes)
+      try MirrorImage.updateReferences(context, state: state, references: changes)
       state.indexedImages = true
       for row in rows { context.insert(row) }
       if state.modelContext == nil { context.insert(state) }
@@ -216,42 +191,9 @@ actor LibraryMirror {
     }
   }
 
-  private func updateImages(_ state: MirrorCheckpoint, references: [String: Int]) throws {
-    let server = state.server
-    var changes = references
-    let paths = changes.keys.filter { changes[$0] != 0 }
-    if !paths.isEmpty {
-      let images = try context.fetch(
-        FetchDescriptor<MirrorImage>(
-          predicate: #Predicate { $0.server == server && paths.contains($0.path) }))
-      for image in images {
-        image.references += changes.removeValue(forKey: image.path) ?? 0
-        if image.references <= 0 {
-          if let count = image.byteCount ?? image.bytes?.count {
-            state.imageBytes -= count
-            state.imageCount -= 1
-          }
-          context.delete(image)
-        }
-      }
-      for (path, count) in changes where count > 0 {
-        context.insert(MirrorImage(server: server, path: path, references: count))
-      }
-    }
-  }
-
 }
 
 extension LibraryMirror {
-  func image(_ server: String, path: String) throws -> Data? {
-    var query = FetchDescriptor<MirrorImage>(
-      predicate: #Predicate {
-        $0.server == server && $0.path == path
-      })
-    query.fetchLimit = 1
-    return try context.fetch(query).first?.bytes
-  }
-
   // One setting applies independently to every server, even while disconnected.
   func trimImages(limit: Int) throws {
     imageRevision += 1

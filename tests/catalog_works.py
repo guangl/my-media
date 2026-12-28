@@ -30,6 +30,30 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
             CASE WHEN n=4 THEN '2' ELSE '1' END,
             CASE WHEN n=1 THEN '10' ELSE '2' END,'2025','','','local','','{}'
           FROM generate_series(1,65) i,generate_series(1,4) n""", (lib, str(area)))
+        query = dict(libraryId=lib, searchGroup="series")
+        missing = dict(query, criteria=[dict(key="gaps", value="yes")])
+        complete = dict(query, criteria=[dict(key="gaps", value="no")])
+        assert not api("Catalog", missing).get("items")
+        assert api("Catalog", complete)["total"] == 65
+        with urlopen(api.base + "/manage/summary") as response:
+            counts = json.load(response)["libraries"][0]
+            assert (counts["files"], counts["works"], counts["seasons"], counts["episodes"]) == (
+                260, 65, 130, 195
+            ), counts
+            assert counts["unmatched"] == 260 and counts["gaps"] == counts["bytes"] == 0
+        # Overrides can create gaps even for libraries without external guides.
+        for action, expected in [("expected", 1), ("reset", 0)]:
+            correction = dict(series="系列2", year="2025", season=1, episode=3, action=action)
+            with urlopen(Request(api.base + "/manage/episodes/" + lib,
+                                 data=json.dumps(correction).encode(),
+                                 headers={"Content-Type": "application/json"})) as response:
+                assert response.status == 204
+            filtered = api("Catalog", missing)
+            assert filtered.get("total", 0) == expected, filtered
+            with urlopen(api.base + "/manage/summary") as response:
+                assert json.load(response)["libraries"][0]["gaps"] == expected
+            if expected:
+                assert filtered["items"][0]["series"] == "系列2"
         db.execute("""UPDATE mymedia.catalog SET thumbnail='/art/anime.svg',
                    fields=jsonb_build_object('still','/images/posters/'||id::text||'.webp')""")
         db.execute("""UPDATE mymedia.catalog SET fields=jsonb_build_object('still','https://image.tmdb.org/t/p/w500/episode.jpg')
@@ -51,12 +75,22 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
         with urlopen(api.base + "/manage/background?kind=subtitle&bucket=done&offset=100") as response:
             batch=json.load(response)["recent"]
             assert len(batch)==100 and batch[0]["available"]==260 and batch[0]["pos"]==101
-        query = dict(libraryId=lib, searchGroup="series")
         first = api("Catalog", query)
         second = api("Catalog", dict(query, after=first["next"]))
         assert len(first["items"]) == 50 and len(second["items"]) == 15
         assert len({w["workKey"] for w in first["items"]+second["items"]}) == 65
         work = next(w for w in first["items"] if w["workKey"].endswith("/tmdb-123"))
+        # The compact catalog filter must agree with the full report after
+        # merging translated names, skipping specials and resolving duplicates.
+        with_gaps = api("Catalog", missing)
+        assert with_gaps["total"] == 1
+        match = with_gaps["items"][0]
+        assert match["workKey"] == work["workKey"]
+        assert next(f["value"] for f in match["fields"] if f["key"] == "missing") == "S02E03"
+        assert api("Catalog", complete)["total"] == 64
+        # A deleted or stale cursor must keep the global totals but return no page.
+        past = api("Catalog", dict(query, after=lib + "/absent"))
+        assert past["total"] == 65 and not past.get("items") and not past.get("next")
         filters = api.base + "/manage/catalog-filters/" + lib
         with urlopen(filters) as response:
             assert {pair["state"] for pair in json.load(response)} == {"review", "ready"}
@@ -231,37 +265,6 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
             page.locator(".jobGroup.done > summary").filter(has_text="260").click()
             page.locator(".jobGroup.done .jobEntry").nth(99).scroll_into_view_if_needed()
             page.locator(".jobGroup.done .jobEntry").nth(100).wait_for()
-            page.get_by_role("button", name="信息补全").click()
-
-            def choose_scope(label, option):
-                page.get_by_role("combobox", name=label, exact=True).click()
-                page.get_by_role("option", name=option, exact=True).click()
-
-            choose_scope("补全内容", "字幕补全")
-            choose_scope("处理范围", "指定作品或季")
-            search = page.get_by_role("textbox", name="搜索补全对象")
-            # Wait for the initial list before starting a second request. The
-            # browser may cancel the first response when the query changes.
-            other = page.get_by_role("checkbox", name="系列2", exact=True)
-            other.wait_for()
-            search.fill("  系列1  ")
-            with page.expect_response(lambda r: r.url.endswith("/Catalog") and r.ok):
-                search.press("Enter")
-            other.wait_for(state="detached")
-            page.get_by_role("checkbox", name="系列1", exact=True).check()
-            choose_scope("季", "第 1 季")
-            page.get_by_text("已选 1 项", exact=True).wait_for()
-            choose_scope("处理范围", "指定文件")
-            assert search.input_value() == ""
-            page.get_by_text("已选 1 项", exact=True).wait_for(state="hidden")
-            files = page.locator("main.tasks").get_by_role("checkbox")
-            files.first.check()
-            files.nth(1).check()
-            page.get_by_text("已选 2 项", exact=True).wait_for()
-            files.first.uncheck()
-            page.get_by_text("已选 1 项", exact=True).wait_for()
-            page.get_by_role("button", name="清空选择").click()
-            page.get_by_text("已选 1 项", exact=True).wait_for(state="hidden")
             page.goto(api.base+"/settings")
             page.get_by_role("link",name="文件命名").click()
             page.get_by_role("button", name="平铺到库根目录").click()

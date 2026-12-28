@@ -36,28 +36,30 @@ struct CaptionSettings: View {
   var body: some View {
     Section("字幕外观") {
       CaptionPreview()
-      Picker("简繁转换", selection: $script) {
-        ForEach(CaptionScript.allCases, id: \.self) { option in Text(option.rawValue).tag(option)
-        }
-      }
-      Picker("字体", selection: $font) {
-        ForEach(["默认", "衬线", "圆体"], id: \.self) { Text($0) }
-      }
-      Picker("颜色", selection: $color) {
-        ForEach(["白色", "黄色", "青色"], id: \.self) { Text($0) }
-      }
+      choices("简繁转换", $script, CaptionScript.allCases.map { ($0, $0.rawValue) })
+      choices("字体", $font, ["默认", "衬线", "圆体"].map { ($0, $0) })
+      choices("颜色", $color, ["白色", "黄色", "青色"].map { ($0, $0) })
       CaptionSizeSetting(size: $size)
       SettingAmount(
         "距底部", Binding(get: { Int(inset) }, set: { inset = Double($0) }), 0...180, "pt",
         [0, 12, 24, 36, 48, 72])
-      Toggle("描边", isOn: $stroke)
-      Toggle("阴影", isOn: $shadow)
-      LabeledContent("背景不透明度") { Slider(value: $opacity, in: 0...1) }
+      Toggle("描边", isOn: $stroke).toggleStyle(MediaSwitchStyle())
+      Toggle("阴影", isOn: $shadow).toggleStyle(MediaSwitchStyle())
+      MediaSlider("背景不透明度", value: $opacity, unit: "%", displayScale: 100)
     }
     Section("字幕速度") {
       CaptionRateField(rate: $rate)
     }
   }
+
+  private func choices<Value: Hashable>(
+    _ title: String, _ selection: Binding<Value>, _ options: [(Value, String)]
+  ) -> some View {
+    MediaSettingRow(title) {
+      MediaChoiceGroup(title, selection: selection, options: options)
+    }
+  }
+
   static var savedRate: Double {
     validRate(UserDefaults.standard.object(forKey: "captionRate") as? Double ?? 1)
   }
@@ -113,18 +115,15 @@ struct CaptionRateField: View {
           } label: {
             Image(systemName: "chevron.down").font(.caption.bold())
           }.menuIndicator(.hidden).buttonStyle(.plain).accessibilityLabel("常用倍率")
-        }.padding(.horizontal, 10).frame(minHeight: 32)
-          .background(.primary.opacity(0.055), in: .rect(cornerRadius: 9))
-          .overlay(
-            RoundedRectangle(cornerRadius: 9).strokeBorder(.tint.opacity(focused ? 0.8 : 0))
-              .allowsHitTesting(false))
+        }.padding(.horizontal, 10).frame(minHeight: MediaMetrics.height)
+          .mediaFieldSurface(focused: focused)
         Button {
           focused = false
           rate = 1
           draft = formatted
         } label: {
           Label("还原", systemImage: "arrow.counterclockwise")
-        }.buttonStyle(.borderless).disabled(rate == 1 && draft == formatted)
+        }.buttonStyle(MediaButtonStyle(.inline)).disabled(rate == 1 && draft == formatted)
       }
     }
   }
@@ -135,7 +134,7 @@ struct CaptionControls: View {
   @State private var importing = false
   @State var importer = CaptionImport()
   @ViewBuilder private var importControls: some View {
-    Button("从文件加载字幕") { importing = true }
+    Button("从文件加载字幕") { importing = true }.buttonStyle(MediaButtonStyle(.inline))
       .fileImporter(isPresented: $importing, allowedContentTypes: [.data]) { result in
         guard case .success(let url) = result else { return }
         Task { await importer.open(url, in: model) }
@@ -152,9 +151,10 @@ struct CaptionControls: View {
   var body: some View {
     Section {
       importControls
-      if !importer.failure.isEmpty { Text(importer.failure).foregroundStyle(.red) }
+      if !importer.failure.isEmpty { MediaNotice(importer.failure, .error) }
       if model.importedCaptions != nil {
-        Button("移除手动字幕") { model.importedCaptions = nil }
+        Button("移除手动字幕", role: .destructive) { model.importedCaptions = nil }.buttonStyle(
+          MediaButtonStyle(.inline))
       }
     } header: {
       Text("字幕")

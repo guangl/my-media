@@ -1,52 +1,53 @@
-import { Completion } from "../features/tasks/Completion";
-import { Button, Group } from "@mantine/core";
+import { SubscriptionEvents } from "../features/subscriptions/SubscriptionEvents";
+import { BackgroundJobs } from "../features/tasks/BackgroundJobs";
+import { Downloads } from "../features/tasks/downloads/Downloads";
+import { FilterChips } from "../features/ui/FilterChips";
 import { createFileRoute } from "@tanstack/react-router";
 import { Tasks } from "../features/tasks/Tasks";
-import { labels } from "../features/common/taskLabels";
 
 export const Route = createFileRoute("/tasks")({
   validateSearch: (v: Record<string, unknown>) => ({
-    ...(v.page === "completion" ? { page: "completion" } : {}),
-    status: typeof v.status === "string" && Object.hasOwn(labels, v.status) ? v.status : "all",
+    page: v.page === "events" || v.page === "downloads" ? v.page : undefined,
     id: typeof v.id === "string" ? v.id : "",
   }),
   component: TasksRoute,
 });
 
 function TasksRoute() {
-  const { status, id, page } = Route.useSearch();
+  const { id, page } = Route.useSearch();
   const navigate = Route.useNavigate();
   return (
-    <>
+    <main className="tasks">
       {!id && (
-        <Group mb="lg" gap="xs" aria-label="任务页面">
-          {["任务进度", "信息补全"].map((label, index) => (
-            <Button
-              key={label}
-              aria-pressed={!!index === !!page}
-              variant={!!index === !!page ? "light" : "subtle"}
-              onClick={() =>
-                void navigate({
-                  search: { status, id: "", ...(index ? { page: "completion" } : {}) },
-                })
-              }
-            >
-              {label}
-            </Button>
-          ))}
-        </Group>
+        <div className="taskTabs">
+          <FilterChips
+            label="任务页面"
+            options={[
+              { value: "progress", label: "任务进度" },
+              { value: "downloads", label: "下载任务" },
+              { value: "events", label: "运行记录" },
+            ]}
+            value={page ?? "progress"}
+            onChange={(target) =>
+              void navigate({
+                search: {
+                  id: "",
+                  page: target === "progress" ? undefined : target,
+                },
+              })
+            }
+          />
+        </div>
       )}
-      {page && !id ? (
-        <main className="tasks">
-          <Completion />
-        </main>
+      {id ? (
+        <Tasks id={id} />
+      ) : page === "downloads" ? (
+        <Downloads />
+      ) : page === "events" ? (
+        <SubscriptionEvents />
       ) : (
-        <Tasks
-          status={status}
-          id={id}
-          onStatusChange={(status) => void navigate({ search: { status, id: "" } })}
-        />
+        <BackgroundJobs />
       )}
-    </>
+    </main>
   );
 }

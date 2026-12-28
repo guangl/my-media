@@ -1,3 +1,4 @@
+import MyMediaUI
 import SwiftUI
 
 enum HomeSection: String, Codable, CaseIterable {
@@ -111,8 +112,9 @@ struct HomeRow: Identifiable, Codable, Equatable {
     clip.playable && (id == .continuing || id == .next)
   }
 
-  var exactEpisode: Bool {
-    [.today, .recent, .next, .continuing, .unwatched].contains(id)
+  var episodeEntry: EpisodeEntry {
+    if id == .recent { return .arrival }
+    return [.today, .next, .continuing, .unwatched].contains(id) ? .exact : .work
   }
 }
 
@@ -129,6 +131,7 @@ struct HomeLayout: View {
           Section {
             ForEach($rows) { $row in
               Toggle(row.title.isEmpty ? row.id.rawValue : row.title, isOn: $row.enabled)
+                .toggleStyle(MediaSwitchStyle())
             }.onMove { source, destination in rows.move(fromOffsets: source, toOffset: destination)
             }
           } header: {
@@ -137,7 +140,7 @@ struct HomeLayout: View {
             Text("点“排序”后拖动栏目。没有内容的栏目会自动隐藏。")
           }
           Section {
-            Button("恢复默认") { rows = HomeRow.standard }
+            Button("恢复默认") { rows = HomeRow.standard }.buttonStyle(MediaButtonStyle(.inline))
           }
         }
         .environment(\.editMode, $orderMode)
@@ -157,7 +160,7 @@ struct HomeLayout: View {
     #else
       VStack(spacing: 0) {
         HStack {
-          Text("编辑首页").font(.title2.bold())
+          MediaHeading("编辑首页")
           Spacer()
           Text("已启用 \(rows.filter(\.enabled).count) / \(rows.count)").foregroundStyle(.secondary)
         }.padding(20)
@@ -171,7 +174,7 @@ struct HomeLayout: View {
                 Text(row.title.isEmpty ? HomeRow(row.id).title : row.title).lineLimit(1)
                 Spacer()
                 Toggle(row.id.rawValue, isOn: $row.enabled).labelsHidden()
-                  .toggleStyle(.switch).controlSize(.small)
+                  .toggleStyle(MediaSwitchStyle()).controlSize(.small)
               }.frame(minHeight: 34).contentShape(Rectangle()).tag(row.id)
             }.onMove { rows.move(fromOffsets: $0, toOffset: $1) }
           }.listStyle(.inset).scrollContentBackground(.hidden).frame(
@@ -184,17 +187,17 @@ struct HomeLayout: View {
                 Label(HomeRow(row.id).title, systemImage: row.id.symbol).font(.headline)
                 VStack(alignment: .leading, spacing: 8) {
                   Text("栏目名称").foregroundStyle(.secondary)
-                  TextField(HomeRow(row.id).title, text: $rows[index].title).textFieldStyle(
-                    .roundedBorder)
+                  TextField(HomeRow(row.id).title, text: $rows[index].title).mediaField()
                 }
                 if row.hasLimit {
                   SettingAmount("显示数量", $rows[index].limit, 1...50, "项", [6, 12, 18, 24, 36, 50])
                 }
                 if [.continuing, .next, .recent, .today].contains(row.id) {
-                  Picker("排列方式", selection: $rows[index].grid) {
-                    Text("横向滚动").tag(false)
-                    Text("网格").tag(true)
-                  }.pickerStyle(.segmented)
+                  MediaSettingRow("排列方式") {
+                    MediaChoiceGroup(
+                      "排列方式", selection: $rows[index].grid,
+                      options: [(false, "横向滚动"), (true, "网格")])
+                  }
                 }
                 Divider()
                 HStack {
@@ -202,12 +205,12 @@ struct HomeLayout: View {
                     index == 0)
                   Button("下移", systemImage: "arrow.down") { rows.swapAt(index, index + 1) }
                     .disabled(index + 1 >= rows.count)
-                }
+                }.buttonStyle(MediaButtonStyle())
                 Spacer()
                 Text("拖动左侧栏目可调整顺序。没有内容的栏目会自动隐藏。").font(.callout).foregroundStyle(.secondary)
                   .fixedSize(horizontal: false, vertical: true)
               } else {
-                Text("在左侧选择要编辑的栏目").foregroundStyle(.secondary)
+                MediaInlineState("在左侧选择要编辑的栏目", icon: "sidebar.left")
               }
             }.id(configuring).transition(.opacity).padding(22).frame(
               maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -216,10 +219,11 @@ struct HomeLayout: View {
           .animation(.smooth(duration: 0.25), value: rows.map(\.id))
         Divider()
         HStack {
-          Button("恢复默认") { rows = HomeRow.standard }.disabled(rows == HomeRow.standard)
+          Button("恢复默认") { rows = HomeRow.standard }.buttonStyle(MediaButtonStyle()).disabled(
+            rows == HomeRow.standard)
           Spacer()
           Button("完成") { dismiss() }.keyboardShortcut(.defaultAction).buttonStyle(
-            .borderedProminent)
+            MediaButtonStyle(.primary))
         }.padding(.horizontal, 20).padding(.vertical, 14)
       }.mediaPanelSize(666, 510, minimum: 500).mediaPanelTheme()
     #endif

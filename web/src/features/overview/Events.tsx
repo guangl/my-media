@@ -1,20 +1,13 @@
+import { names } from "./eventLabels";
 import { postJson, readJson } from "../../api/management";
-import { ScrollText } from "lucide-react";
 import { useMemo, useRef, useState } from "react";
 import { Button, Group, Select, TextInput } from "@mantine/core";
 import { queryOptions, useQuery } from "@tanstack/react-query";
+import type { ActionFeedback } from "../ui/Notice";
+import { ActionNotice, Notice } from "../ui/Notice";
+import { NumberStepper } from "../ui/NumberStepper";
+import { SearchField } from "../ui/SearchField";
 
-export const names: Record<string, string> = {
-  subtitle: "字幕",
-  segment: "片段分析",
-  deep: "深检",
-  network: "网络",
-  database: "数据库",
-  scan: "扫描",
-  files: "文件",
-  metadata: "资料",
-  playback: "播放",
-};
 const levels = { info: "信息", warning: "警告", error: "错误" };
 const states: Record<string, string> = {
   queued: "等待",
@@ -45,8 +38,7 @@ type Result = {
   }[];
 };
 
-export function Events() {
-  const [open, expand] = useState(false);
+export function Events({ open }: { open: boolean }) {
   const [category, choose] = useState("");
   const [level, filter] = useState("");
   const [from, setFrom] = useState("");
@@ -62,13 +54,10 @@ export function Events() {
     until: until ? new Date(until).toISOString() : "",
   });
   return (
-    <details className="inventory" onToggle={(e) => expand(e.currentTarget.open)}>
-      <summary>
-        <ScrollText size={20} aria-hidden />
-        运行日志
-      </summary>
-      <Group>
+    <>
+      <Group gap="sm" mb="sm">
         <Select
+          flex="1 1 110px"
           label="日志类别"
           value={category}
           onChange={(next) => {
@@ -80,16 +69,8 @@ export function Events() {
             ...Object.entries(names).map(([value, label]) => ({ value, label })),
           ]}
         />
-        <TextInput
-          label="按事件或编号搜索"
-          value={q}
-          maxLength={100}
-          onChange={(e) => {
-            search(e.currentTarget.value);
-            cursor(0);
-          }}
-        />
         <Select
+          flex="1 1 110px"
           label="日志级别"
           value={level}
           data={[
@@ -101,7 +82,18 @@ export function Events() {
             cursor(0);
           }}
         />
+        <SearchField
+          flex="2 1 210px"
+          label="按事件或编号搜索"
+          value={q}
+          maxLength={100}
+          onChange={(value) => {
+            search(value);
+            cursor(0);
+          }}
+        />
         <TextInput
+          flex="1 1 210px"
           type="datetime-local"
           label="起始时间"
           value={from}
@@ -111,6 +103,7 @@ export function Events() {
           }}
         />
         <TextInput
+          flex="1 1 210px"
           type="datetime-local"
           label="结束时间（不含）"
           value={until}
@@ -120,7 +113,7 @@ export function Events() {
           }}
         />
       </Group>
-      {inverted && <p role="alert">结束时间需晚于起始时间。</p>}
+      {inverted && <Notice kind="error">结束时间需晚于起始时间。</Notice>}
       {open && !inverted && (
         <EventPage
           key={params.toString() + ":" + before}
@@ -129,7 +122,7 @@ export function Events() {
           cursor={cursor}
         />
       )}
-    </details>
+    </>
   );
 }
 
@@ -155,7 +148,7 @@ function EventPage({
   before: number;
   cursor: (id: number) => void;
 }) {
-  const [notice, notify] = useState("");
+  const [notice, notify] = useState<ActionFeedback>();
   const url = "/manage/events?" + params.toString() + "&before=" + before;
   const events = useQuery(eventQuery(url, before));
   const list = useRef<HTMLDivElement>(null);
@@ -177,14 +170,14 @@ function EventPage({
       await events.refetch();
       setReading(undefined);
       list.current?.scrollTo(0, 0);
-      notify("已保存并清理过期日志。");
+      notify({ ok: true, text: "已保存并清理过期日志。" });
     } catch {
-      notify("保存失败，请检查保留天数和容量。");
+      notify({ ok: false, text: "保存失败，请检查保留天数和容量。" });
     }
   }
   return (
     <>
-      {events.isError && <p role="alert">无法读取日志</p>}
+      {events.isError && <Notice kind="error">无法读取日志</Notice>}
       {data && (
         <>
           <p>
@@ -220,31 +213,35 @@ function EventPage({
               </p>
             ))}
           </div>
-          <Group>
-            <Button
-              variant="subtle"
-              disabled={!before && !reading}
-              onClick={() => {
-                list.current?.scrollTo(0, 0);
-                setReading(undefined);
-                cursor(0);
-              }}
-            >
-              最新日志
-            </Button>
-            <Button
-              variant="subtle"
-              disabled={data.events.length < 100}
-              onClick={() => cursor(data.events.at(-1)?.id ?? 0)}
-            >
-              更早日志
-            </Button>
-            <a download="MyMedia-日志.json" href={pageDownload}>
-              导出本页
-            </a>
-            <a href={"/manage/events/export?" + params.toString()} download="MyMedia-日志.ndjson">
-              导出全部筛选结果
-            </a>
+          <Group justify="space-between" gap="xs" my="md">
+            <Group gap="xs">
+              <Button
+                variant="subtle"
+                disabled={!before && !reading}
+                onClick={() => {
+                  list.current?.scrollTo(0, 0);
+                  setReading(undefined);
+                  cursor(0);
+                }}
+              >
+                最新日志
+              </Button>
+              <Button
+                variant="subtle"
+                disabled={data.events.length < 100}
+                onClick={() => cursor(data.events.at(-1)?.id ?? 0)}
+              >
+                更早日志
+              </Button>
+            </Group>
+            <Group>
+              <a download="片屿-日志.json" href={pageDownload}>
+                导出本页
+              </a>
+              <a href={"/manage/events/export?" + params.toString()} download="片屿-日志.ndjson">
+                导出全部筛选结果
+              </a>
+            </Group>
           </Group>
           <form
             onSubmit={(e) => {
@@ -252,9 +249,9 @@ function EventPage({
               void update(new FormData(e.currentTarget));
             }}
           >
-            <Group align="end">
-              <TextInput
-                type="number"
+            <Group align="end" maw={660} gap="sm" mb={notice ? "sm" : undefined}>
+              <NumberStepper
+                flex="1 1 140px"
                 label="日志保留天数"
                 name="days"
                 defaultValue={data.days}
@@ -262,8 +259,8 @@ function EventPage({
                 min={1}
                 max={365}
               />
-              <TextInput
-                type="number"
+              <NumberStepper
+                flex="1 1 140px"
                 label="日志容量上限 (MiB)"
                 name="mib"
                 defaultValue={data.mib}
@@ -274,7 +271,7 @@ function EventPage({
               <Button type="submit">保存并清理超限日志</Button>
             </Group>
           </form>
-          <p role="status">{notice}</p>
+          <ActionNotice result={notice} />
         </>
       )}
     </>

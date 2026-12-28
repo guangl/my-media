@@ -2,9 +2,10 @@ use super::{
     CLIENT, MediaKind, MediaProvider,
     ai::Ai,
     collect::localization::{LanguageSettings, Texts, Translations},
-    providers::media::Candidate,
 };
-use crate::{db, deepseek::Model, metadata::reuse, mymedia::v1::Candidate as Hit};
+use crate::{db, metadata::reuse, mymedia::v1::Candidate as Hit};
+use metadata_providers::providers::media::Candidate;
+use mymedia_core::ai::Model;
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
@@ -54,6 +55,7 @@ pub(in crate::metadata) async fn suggest(
                 provider,
                 id: hit.external_id,
                 title: hit.title,
+                original_title: None,
                 match_titles: (!hit.original.is_empty())
                     .then_some(hit.original)
                     .into_iter()
@@ -103,20 +105,33 @@ pub(in crate::metadata) async fn suggest(
     .clone()
 }
 
-pub(in crate::metadata) async fn translate(library: &str, language: &str, texts: &Texts) -> Texts {
-    static SETTINGS: LazyLock<LanguageSettings> = LazyLock::new(LanguageSettings::new);
-    SETTINGS
-        .localize(
-            &CLIENT,
-            library,
-            &[language.to_owned()],
-            texts,
-            &Translations::new(),
-            &Translations::new(),
-        )
-        .await
-        .remove(language)
-        .unwrap_or_default()
+pub(in crate::metadata) async fn translate(
+    library: &str,
+    language: &str,
+    texts: &Texts,
+    allow_standby: bool,
+) -> Option<Texts> {
+    static PUBLIC: LazyLock<LanguageSettings> =
+        LazyLock::new(|| LanguageSettings::with_automatic_fallback(true));
+    static PRIVATE: LazyLock<LanguageSettings> = LazyLock::new(LanguageSettings::new);
+    let settings = if allow_standby { &PUBLIC } else { &PRIVATE };
+    if !settings.can_translate() {
+        return None;
+    }
+    Some(
+        settings
+            .localize(
+                &CLIENT,
+                library,
+                &[language.to_owned()],
+                texts,
+                &Translations::new(),
+                &Translations::new(),
+            )
+            .await
+            .remove(language)
+            .unwrap_or_default(),
+    )
 }
 
 pub(in crate::metadata) async fn complete_fields(

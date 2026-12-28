@@ -39,7 +39,7 @@ pub(super) fn parse(input: impl BufRead, ids: &HashSet<String>) -> Result<Vec<Va
 }
 
 pub(super) async fn refresh(pool: &db::Db) -> Result<()> {
-    let ids=sql_query("SELECT DISTINCT fields->>'imdb' data FROM mymedia.catalog WHERE NOT removed AND root NOT LIKE '%/.private-video' AND fields->>'imdb' ~ '^tt[0-9]+$'")
+    let ids=sql_query("SELECT DISTINCT fields->>'imdb' data FROM mymedia.catalog WHERE NOT removed AND fields->>'imdb' ~ '^tt[0-9]+$'")
  .load::<TextRow>(&mut db::connection(pool).await.map_err(|_|"pool")?).await.map_err(|_|"catalog")?.into_iter().map(|row|row.data).collect();
     let client = Client::builder()
         .redirect(Policy::none())
@@ -65,7 +65,7 @@ pub(super) async fn refresh(pool: &db::Db) -> Result<()> {
     .map_err(|_| "IMDb 解析失败")??;
     sql_query("UPDATE mymedia.catalog c SET fields=fields||jsonb_build_object('imdbScore',r.score,'imdbVotes',r.votes),revision=revision+1
  FROM json_to_recordset($1::json) r(id text,score text,votes text)
- WHERE NOT removed AND NOT held AND claim IS NULL AND root NOT LIKE '%/.private-video' AND fields->>'imdb'=r.id
+ WHERE NOT removed AND NOT held AND claim IS NULL AND fields->>'imdb'=r.id
  AND NOT locked && ARRAY['imdbScore','imdbVotes'] AND (fields->>'imdbScore',fields->>'imdbVotes') IS DISTINCT FROM (r.score,r.votes)")
  .bind::<Text,_>(json!(data).to_string()).execute(&mut db::connection(pool).await.map_err(|_|"pool")?).await.map_err(|_|"IMDb 写入失败")?;
     Ok(())

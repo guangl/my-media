@@ -2,7 +2,8 @@ import { postJson, readJson } from "../../api/management";
 import { useRef, useState } from "react";
 import { Button, Drawer, Group, Checkbox, Badge, Select } from "@mantine/core";
 import { useQuery } from "@tanstack/react-query";
-
+import { Notice } from "../ui/Notice";
+import { Pager } from "../ui/Pager";
 import { FileActions } from "./FileActions";
 import { describeTrack, keepLabel, extraTrack } from "./duplicateQuality";
 import type { Candidate } from "./duplicateQuality";
@@ -107,10 +108,10 @@ export function Duplicates({ lib, done }: { lib: Library; done: () => void }) {
           open(false);
         }}
       >
-        <div className="inventory">
+        <div className="inventory catalogInventory">
           <p>本库候选文件按最近扫描结果分组。系统不会自动删除文件。</p>
           <p>轨道按编码、语言和标题比较，不能确认内容是否相同。删除前请核对外挂文件与不同剪辑。</p>
-          {(query.isError || error) && <p role="alert">{error || "无法读取查重结果"}</p>}
+          {(query.isError || error) && <Notice kind="error">{error || "无法读取查重结果"}</Notice>}
           {data && (
             <>
               <Group justify="space-between">
@@ -272,26 +273,19 @@ export function Duplicates({ lib, done }: { lib: Library; done: () => void }) {
                   </article>
                 );
               })}
-              <Group mt="md">
-                <Button
-                  disabled={!offset || busy}
-                  onClick={() => {
-                    select([]);
-                    page(offset - 30);
-                  }}
-                >
-                  上一组结果
-                </Button>
-                <Button
-                  disabled={offset + 30 >= data.total || busy}
-                  onClick={() => {
-                    select([]);
-                    page(offset + 30);
-                  }}
-                >
-                  下一组结果
-                </Button>
-              </Group>
+              <Pager
+                label="查重结果分页"
+                offset={offset}
+                pageSize={30}
+                total={data.total}
+                disabled={busy}
+                previousLabel="上一组结果"
+                nextLabel="下一组结果"
+                onChange={(nextOffset) => {
+                  select([]);
+                  page(nextOffset);
+                }}
+              />
             </>
           )}
         </div>

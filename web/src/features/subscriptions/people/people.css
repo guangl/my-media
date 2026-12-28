@@ -1,0 +1,28 @@
+.personRules {
+  margin-top: 12px;
+}
+.personRow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  border-top: 1px solid var(--line);
+  padding: 12px 0;
+}
+.personRow p {
+  font-size: 13px;
+  margin: 2px 0 0;
+}
+.personRow:last-child {
+  padding-bottom: 0;
+}
+.personRules .personRow {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+}
+@media (max-width: 850px) {
+  .personRules .personRow {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
+    padding-block: 8px;
+  }
+}

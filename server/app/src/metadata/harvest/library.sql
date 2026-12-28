@@ -23,11 +23,11 @@ WITH options AS (
    regexp_replace(path,'^.*/','') filename,title
  FROM entries
 ), candidates AS (
- SELECT *,CASE WHEN v->>'kind'='av' THEN 'av' ELSE media_kind END kind,
-   CASE WHEN v->>'kind'='av' THEN coalesce(nullif(external_id,''),nullif(regexp_replace(filename,'[.][^.]+$',''),''),title)
+ SELECT *,CASE WHEN v->>'kind'='av' OR provider='av' THEN 'av' ELSE media_kind END kind,
+   CASE WHEN v->>'kind'='av' OR provider='av' THEN coalesce(nullif(external_id,''),nullif(regexp_replace(filename,'[.][^.]+$',''),''),title)
      ELSE coalesce(nullif(series,''),CASE WHEN position IS NOT NULL THEN nullif(title,'') END,filename) END query,
    CASE WHEN year ~ '^[0-9]{4}$' THEN year::integer END release_year,
-   CASE WHEN v->>'kind'<>'av' AND provider<>'local' THEN external_id ELSE '' END external
+   CASE WHEN v->>'kind'<>'av' AND provider NOT IN ('local','av') THEN external_id ELSE '' END external
  FROM files CROSS JOIN options
 ), works AS (
  SELECT query,kind,release_year,external,season,

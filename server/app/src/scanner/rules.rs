@@ -43,7 +43,7 @@ pub async fn rules(pool: &db::Db, mut r: ScanRulesRequest) -> Result<ScanRulesRe
             let mut rows = Vec::new();
             for root in cfg.roots {
                 let (tx, _rx) = watch::channel((0, 0));
-                let w = walk(&root, &cfg.kind, &r, tx).await?;
+                let w = walk(&root, &cfg.kind, &cfg.language, &r, tx).await?;
                 reply.excluded += w.skip.len() as u32;
                 rows.extend(w.skip);
                 for f in w.files {

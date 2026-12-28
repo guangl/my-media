@@ -1,10 +1,12 @@
 import { useState } from "react";
 import type { ReactNode } from "react";
 
+type Feedback = { text: string; kind: "info" | "success" | "error" | "warning" };
+
 export type HarvestActions = {
   run: (fn: () => Promise<void>) => Promise<void>;
   busy: boolean;
-  setNotice: (message: string) => void;
+  setNotice: (message: string, kind?: Feedback["kind"]) => void;
 };
 export type HistoryActions = {
   run: HarvestActions["run"];
@@ -16,7 +18,10 @@ export type HistoryActions = {
 };
 
 export function useHarvestActions() {
-  const [notice, setNotice] = useState("");
+  const [notice, report] = useState<Feedback>();
+  function setNotice(text: string, kind: Feedback["kind"] = "info") {
+    report(text ? { text, kind } : undefined);
+  }
   const [busy, setBusy] = useState(false);
   const run = async (fn: () => Promise<void>) => {
     setBusy(true);
@@ -24,7 +29,7 @@ export function useHarvestActions() {
     try {
       await fn();
     } catch (e) {
-      setNotice(e instanceof Error ? e.message : "请求失败");
+      setNotice(e instanceof Error ? e.message : "请求失败", "error");
     } finally {
       setBusy(false);
     }

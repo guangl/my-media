@@ -28,11 +28,14 @@ package struct SystemRPC: Sendable {
     try await transport.invoke(
       Self.service + "WatchState", request, headers: headers, shared: request.action == "resume")
   }
-  package func catalog(request: Mymedia_V1_CatalogRequest, headers: Headers = [:]) async throws
+  package func catalog(
+    request: Mymedia_V1_CatalogRequest, headers: Headers = [:], timeout: Double = 5
+  ) async throws
     -> Mymedia_V1_CatalogResponse
   {
     try await transport.invoke(
-      Self.service + "Catalog", request, headers: headers, shared: request.sort != "random")
+      Self.service + "Catalog", request, headers: headers, shared: request.sort != "random",
+      timeout: timeout)
   }
   package func listLibraries(request: Mymedia_V1_ListLibrariesRequest, headers: Headers = [:])
     async throws

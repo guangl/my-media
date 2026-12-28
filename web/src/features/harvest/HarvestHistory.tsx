@@ -1,6 +1,10 @@
+import { EmptyState } from "../ui/EmptyState";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Badge, Button, Checkbox, Group, Select, TextInput } from "@mantine/core";
+import { Notice } from "../ui/Notice";
+import { Pager } from "../ui/Pager";
+import { SearchField } from "../ui/SearchField";
 import { call, kinds, states } from "./model";
 import type { Job } from "./model";
 import type { HistoryActions } from "./actions";
@@ -100,12 +104,13 @@ export function HarvestHistory({
   } = list;
   return (
     <>
-      <Group grow>
-        <TextInput
+      <div className="harvestFields">
+        <SearchField
+          aria-label="搜索历史"
           placeholder="搜索历史"
           value={q}
-          onChange={(e) => {
-            setQ(e.target.value);
+          onChange={(term) => {
+            setQ(term);
             setOffset(0);
           }}
         />
@@ -134,6 +139,7 @@ export function HarvestHistory({
           }}
         />
         <TextInput
+          aria-label="原始语言"
           placeholder="原始语言，如 ja"
           value={language}
           onChange={(e) => {
@@ -141,7 +147,7 @@ export function HarvestHistory({
             setOffset(0);
           }}
         />
-      </Group>
+      </div>
       {batch && (
         <Group gap={4}>
           <Button size="xs" variant="subtle" onClick={() => history()}>
@@ -161,8 +167,12 @@ export function HarvestHistory({
           ))}
         </Group>
       )}
-      {jobs.isError && <p>读取任务失败</p>}
-      {jobs.data && !rows.length && <p>暂无匹配记录</p>}
+      {jobs.isError && (
+        <Notice kind="error" action={{ label: "重新读取", onClick: () => void jobs.refetch() }}>
+          读取任务失败
+        </Notice>
+      )}
+      {!jobs.isError && jobs.data && !rows.length && <EmptyState>暂无匹配记录</EmptyState>}
       {rows.length > 0 && (
         <Group>
           <Button
@@ -263,15 +273,16 @@ export function HarvestHistory({
           </Group>
         </article>
       ))}
-      <Group justify="space-between">
-        <Button disabled={offset === 0} onClick={() => setOffset(offset - 30)}>
-          上一页
-        </Button>
+      <Pager
+        label="采集历史分页"
+        offset={offset}
+        pageSize={30}
+        total={total}
+        onChange={setOffset}
+        disabled={jobs.isLoading}
+      >
         共 {total} 条
-        <Button disabled={offset + 30 >= total} onClick={() => setOffset(offset + 30)}>
-          下一页
-        </Button>
-      </Group>
+      </Pager>
     </>
   );
 }

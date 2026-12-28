@@ -1,0 +1,59 @@
+.filterChips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 9px;
+}
+.filterChips > button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  max-inline-size: 100%;
+  min-block-size: 44px;
+  padding: 6px 20px;
+  background: var(--inset);
+  color: var(--ink);
+  border: 1px solid transparent;
+  border-radius: 999px;
+  font-size: 14px;
+  font-weight: 550;
+  cursor: pointer;
+}
+.filterChips > button > span {
+  overflow-wrap: anywhere;
+}
+.filterChips > button[aria-pressed="true"] {
+  /* Make room for the check without moving the other filters. */
+  padding-inline: 11px;
+  background: var(--accent);
+  color: var(--on-accent);
+}
+.filterChips .lucide {
+  stroke-width: 2.5;
+}
+.filterChips > button:disabled {
+  opacity: 0.52;
+  cursor: default;
+}
+@media (pointer: fine) {
+  .filterChips > button {
+    min-block-size: 34px;
+  }
+  .filterChips > button:enabled:hover {
+    background: var(--control-highlight);
+    border-color: var(--control-line);
+  }
+  .filterChips > button[aria-pressed="true"]:enabled:hover {
+    background: var(--accent-hover);
+    border-color: transparent;
+  }
+}
+@media (forced-colors: active) {
+  .filterChips > button {
+    border-color: ButtonText;
+  }
+  .filterChips > button[aria-pressed="true"] {
+    border-color: Highlight;
+  }
+}

@@ -1,0 +1,15 @@
+# Optional overlay. The default deployment uses the in-process providers.
+services:
+  metadata:
+    build: ../server/metadata
+    environment:
+      MYMEDIA_BIND: 0.0.0.0:8789
+      MYMEDIA_METADATA_TOKEN: ${MYMEDIA_METADATA_TOKEN:?Set MYMEDIA_METADATA_TOKEN}
+      MYMEDIA_TMDB_API_KEY: ${MYMEDIA_TMDB_API_KEY:-}
+      MYMEDIA_BANGUMI_TOKEN: ${MYMEDIA_BANGUMI_TOKEN:-}
+    read_only: true
+    restart: unless-stopped
+  mymedia:
+    environment:
+      MYMEDIA_METADATA_URL: http://metadata:8789
+      MYMEDIA_METADATA_TOKEN: ${MYMEDIA_METADATA_TOKEN:?Set MYMEDIA_METADATA_TOKEN}

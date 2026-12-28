@@ -8,8 +8,8 @@ import Testing
   import AppKit
 #endif
 
-@Test @MainActor func bannerPlaybackKeepsTappedEpisodeUntilDismissal() {
-  let playback = BannerPlayback()
+@Test @MainActor func shelfPlaybackKeepsTappedEpisodeUntilDismissal() {
+  let playback = ShelfPlayback()
   var clip = Clip()
   clip.id = "first"
   playback.present(clip)
@@ -24,6 +24,41 @@ import Testing
   #expect(playback.selection?.clip.id == "next")
 }
 
+@Test(arguments: [HomeSection.continuing, .next])
+@MainActor func shelfRefreshDuringCreditsKeepsPlayingWhenTheLaunchingRowDisappears(
+  section: HomeSection
+) throws {
+  var episode = Clip()
+  episode.id = "second"
+  episode.episode = "2"
+  episode.season = "1"
+  episode.playable = true
+  episode.progress.duration = 1421.02
+  episode.progress.position = 5
+  var data = ShelfData()
+  data.continuing = [episode.id]
+  data.nextUp = [episode.id]
+  let row = HomeRow(section)
+  let playback = ShelfPlayback()
+  let item = try #require(row.visible(data, clips: [episode.id: episode]).first)
+  try #require(row.startsPlayback(item))
+  playback.present(item)
+  episode.progress.position = 1340.87
+  episode.progress.watched = true
+  data.continuing = []
+  data.nextUp = []
+  #expect(row.visible(data, clips: [:]).isEmpty)
+  let selected = try #require(playback.selection?.clip)
+  #expect(selected.id == episode.id)
+  var next = episode
+  next.id = "third"
+  next.episode = "3"
+  let screen = PlayerScreen(
+    client: PlaybackClient(address: "file:///test"), clip: selected,
+    episodes: [episode, next], mode: "auto")
+  #expect(screen.completionAction(mode: "next") == .next(next))
+}
+
 @Test @MainActor func recentSeasonUsesGuideAndAvailableEpisodes() {
   var item = Clip()
   item.episode = "12"
@@ -31,14 +66,16 @@ import Testing
   var tile = HomeTile(
     item: item, client: PlaybackClient(address: "http://127.0.0.1:1"), resume: false,
     arrival: true, seasonInfo: .with { $0.available = 12 })
-  #expect(tile.caption == "已收录 12 集")
+  #expect(tile.caption == "第 1 季 · 第 12 集")
   tile.seasonInfo?.total = 12
-  #expect(tile.caption == "全 12 集")
+  #expect(tile.caption == "第 1 季 · 全 12 集")
   tile.seasonInfo?.available = 11
-  #expect(tile.caption == "已收录 11 集")
+  #expect(tile.caption == "第 1 季 · 第 12 集")
+  tile.seasonInfo?.available = 1
+  #expect(tile.caption == "第 1 季 · 第 12 集")
   tile.seasonInfo?.available = 12
   tile.seasonInfo?.total = 24
-  #expect(tile.caption == "更新至第 12 集")
+  #expect(tile.caption == "第 1 季 · 更新至第 12 集")
   item.season = "2"
   let second = HomeTile(
     item: item, client: tile.client, resume: false, arrival: true,

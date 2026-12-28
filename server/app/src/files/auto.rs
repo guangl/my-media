@@ -22,7 +22,7 @@ async fn tick(pool: &db::Db) -> db::Result<()> {
  SELECT c.id,c.fingerprint,c.revision,c.library_id,r.action,array_position(l.roots,r.target)-1 dest,r.since
  FROM (SELECT library_id,source,target,action,since FROM mymedia.organize_rule
  UNION ALL SELECT id,base,base,'move','epoch'::timestamptz FROM mymedia.library lib CROSS JOIN LATERAL unnest(lib.roots) base
- WHERE $1 AND lib.kind='movie' AND base LIKE '%/.private-video'
+ WHERE $1 AND lib.kind='movie'
  AND NOT EXISTS(SELECT FROM mymedia.organize_rule WHERE library_id=lib.id)) r JOIN mymedia.library l ON l.id=r.library_id JOIN mymedia.catalog c ON c.library_id=l.id AND c.root=r.source
  LEFT JOIN mymedia.organize_attempt a ON a.item_id=c.id AND a.fingerprint=c.fingerprint
  WHERE NOT l.retired AND NOT c.removed AND NOT c.held AND c.problem='' AND c.missing_since IS NULL

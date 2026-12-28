@@ -1,6 +1,8 @@
 //! Keep capacity for user-facing work even when the background queue is full.
 use tokio::sync::{Semaphore, SemaphorePermit};
 
+pub mod ai;
+
 pub struct Budget {
     total: Semaphore,
     background: Semaphore,

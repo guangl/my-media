@@ -1,0 +1,60 @@
+.optionGroup {
+  min-width: 0;
+  color: var(--ink);
+}
+.optionList,
+.optionAll {
+  display: flex;
+  align-items: center;
+  gap: 4px 22px;
+  flex-wrap: wrap;
+}
+.optionList > * {
+  min-width: 0;
+  max-width: 100%;
+}
+.optionAll {
+  justify-content: space-between;
+  padding-bottom: 6px;
+  margin-bottom: 8px;
+  border-bottom: 1px solid var(--line);
+  font-weight: 600;
+}
+.optionAll > span {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.optionAll + .optionList {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 110px), 1fr));
+  gap: 4px 16px;
+}
+.optionGroup :is(.mantine-Checkbox-body, .mantine-Radio-body) {
+  align-items: center;
+  width: fit-content;
+}
+.optionGroup :is(.mantine-Checkbox-label, .mantine-Radio-label) {
+  display: flex;
+  align-items: center;
+  padding-inline-start: 9px;
+  min-height: var(--control-height);
+}
+.optionGroup :is(.mantine-Checkbox-inner, .mantine-Radio-inner) {
+  margin-block: 0;
+}
+.optionGroup[aria-invalid] input:enabled:not(:checked, [data-indeterminate]) {
+  border-color: var(--danger);
+}
+.optionError {
+  display: block;
+  font-size: 13px;
+  margin-top: 5px;
+  color: var(--danger);
+}
+@media (pointer: fine) {
+  .optionGroup .mantine-Checkbox-label {
+    min-height: 34px;
+  }
+}

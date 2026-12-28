@@ -1,4 +1,5 @@
 import Foundation
+import MyMediaUI
 import SwiftUI
 
 struct WatchOrder: View {
@@ -27,11 +28,9 @@ struct WatchOrder: View {
   #if os(macOS)
     @ViewBuilder private var desktop: some View {
       if loading {
-        ProgressView("正在读取观看顺序")
+        MediaLoading("正在读取观看顺序")
       } else if failed {
-        ContentUnavailableView {
-          Label("无法载入观看顺序", systemImage: "exclamationmark.triangle")
-        } actions: {
+        MediaEmptyState("无法载入观看顺序", systemImage: "exclamationmark.triangle") {
           Button("重试") { revision += 1 }
         }
       } else if let first = selection.rows.first {
@@ -52,14 +51,12 @@ struct WatchOrder: View {
               }
               VStack(alignment: .leading, spacing: 6) {
                 Text("播放列表名称").foregroundStyle(.secondary)
-                TextField("播放列表名称", text: $selection.title)
-                  .textFieldStyle(.plain).padding(10)
-                  .background(.primary.opacity(0.06), in: .rect(cornerRadius: 8))
+                TextField("播放列表名称", text: $selection.title).mediaField()
               }
               HStack(spacing: 12) {
                 if !savedID.isEmpty {
                   NavigationLink("打开播放列表") { PlaylistView(store: store, id: savedID) }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(MediaButtonStyle(.primary))
                 } else {
                   saveButton(playlist)
                 }
@@ -70,10 +67,8 @@ struct WatchOrder: View {
                 }
               }.controlSize(.large)
             }
-          }.padding(22).background(.primary.opacity(0.04), in: .rect(cornerRadius: 18))
-          if !store.message.isEmpty {
-            Text(store.message).foregroundStyle(.secondary).padding(.top, 8)
-          }
+          }.mediaCard()
+          if !store.message.isEmpty { ShelfSyncNotice(store: store).padding(.top, 8) }
           if single {
             Text("仅找到这一项。创建后可在播放列表中添加更多影片。")
               .foregroundStyle(.secondary).padding(.top, 16)
@@ -82,8 +77,7 @@ struct WatchOrder: View {
               Text("播放顺序").font(.title3.bold())
               sortActions
               Spacer()
-              Button(selection.allSelected ? "取消全选" : "全选") { selection.toggleAll() }
-                .buttonStyle(.borderless)
+              selectAll
             }.padding(.top, 22).padding(.bottom, 12)
             if selection.ordering == .story {
               Text("根据前传、季集编号和续作标记估算，可拖动调整。").foregroundStyle(.secondary).padding(.bottom, 10)
@@ -95,8 +89,8 @@ struct WatchOrder: View {
               if selection.rows.contains(where: { $0.recap }) {
                 Toggle("跳过总集篇", isOn: $selection.skipRecaps)
               }
-            }.toggleStyle(.switch).controlSize(.small)
-            if selection.rows.count > 5000 { Text("最多选择 5000 项，仅显示前 5001 项。") }
+            }.toggleStyle(MediaCheckboxStyle()).controlSize(.small)
+            if selection.rows.count > 5000 { MediaNotice("最多选择 5000 项，仅显示前 5001 项。", .warning) }
             Divider()
             List {
               ForEach(selection.rows) { row in
@@ -109,29 +103,13 @@ struct WatchOrder: View {
         .padding(.horizontal, 30).padding(.vertical, 24)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: single ? .center : .top)
       } else {
-        ContentUnavailableView("暂无可播放的影片", systemImage: "film")
+        MediaEmptyState("暂无可播放的影片", systemImage: "film")
       }
     }
 
     private func desktopRow(_ row: WatchCandidate) -> some View {
-      let included = selection.includes(row)
-      return HStack(spacing: 14) {
-        Button {
-          selection.toggle(row.id)
-        } label: {
-          HStack(spacing: 14) {
-            Image(systemName: included ? "checkmark.circle.fill" : "circle")
-              .font(.title2).foregroundStyle(
-                included ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
-            VStack(alignment: .leading, spacing: 5) {
-              Text(row.rowTitle).font(.body.weight(.medium)).lineLimit(2)
-              Text([row.relation, row.air ?? ""].filter { !$0.isEmpty }.joined(separator: " · "))
-                .font(.subheadline).foregroundStyle(.secondary)
-            }
-            Spacer()
-          }.contentShape(Rectangle())
-        }.buttonStyle(.plain).disabled(selection.skipped(row)).help(row.filename)
-          .accessibilityValue(included ? "已选择" : "未选择")
+      HStack(spacing: 14) {
+        rowToggle(row)
         Menu {
           Button("上移", systemImage: "arrow.up") { selection.shift(row.id, by: -1) }
             .disabled(selection.rows.first?.id == row.id)
@@ -145,21 +123,50 @@ struct WatchOrder: View {
     }
   #endif
 
+  private var selectAll: some View {
+    let available = selection.rows.contains { !selection.skipped($0) }
+    let checked = available && selection.allSelected
+    let mixed = !checked && selection.rows.contains(where: selection.includes)
+    return Toggle(
+      "全选",
+      isOn: Binding(
+        get: { checked },
+        set: { if $0 != selection.allSelected { selection.toggleAll() } })
+    ).toggleStyle(MediaCheckboxStyle(isMixed: mixed)).disabled(!available)
+  }
+
+  private func rowToggle(_ row: WatchCandidate) -> some View {
+    Toggle(
+      isOn: Binding(
+        get: { selection.includes(row) },
+        set: {
+          if !selection.skipped(row) && $0 != selection.includes(row) { selection.toggle(row.id) }
+        })
+    ) {
+      HStack(spacing: 12) {
+        VStack(alignment: .leading, spacing: 4) {
+          Text(row.rowTitle).font(.body.weight(.medium)).lineLimit(2)
+          Text([row.relation, row.air ?? ""].filter { !$0.isEmpty }.joined(separator: " · "))
+            .font(.subheadline).foregroundStyle(.secondary)
+        }
+        Spacer()
+        #if os(iOS)
+          Image(systemName: "line.3.horizontal").foregroundStyle(.tertiary).accessibilityHidden(
+            true)
+        #endif
+      }
+    }.toggleStyle(MediaCheckboxStyle()).disabled(selection.skipped(row)).help(row.filename)
+  }
+
   #if os(iOS)
     private var phone: some View {
       List {
-        if loading {
-          ProgressView()
-        } else if failed {
-          Button("加载失败，重试") { revision += 1 }
-        } else if selection.rows.isEmpty {
-          Text("没有可播放的分集")
-        } else {
+        if !loading && !failed && !selection.rows.isEmpty {
           let playlist = selection.playlist
           VStack(alignment: .leading, spacing: 14) {
             Text("勾选要加入的分集，拖动调整播放顺序。保存后可在「播放列表」中连播，不影响原剧集顺序。")
               .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            TextField("播放列表名称", text: $selection.title).textFieldStyle(.roundedBorder)
+            TextField("播放列表名称", text: $selection.title).mediaField()
             ViewThatFits(in: .horizontal) {
               HStack(spacing: 20) {
                 sortActions
@@ -175,50 +182,40 @@ struct WatchOrder: View {
               Text("按前传、季集编号和续作标记估算，请核对后保存。").font(.caption).foregroundStyle(.secondary)
             }
             if selection.rows.contains(where: { $0.special }) {
-              Toggle("不加入特别篇、OVA 和 OAD", isOn: $selection.skipSpecials)
+              Toggle("不加入特别篇、OVA 和 OAD", isOn: $selection.skipSpecials).toggleStyle(
+                MediaCheckboxStyle())
             }
             if selection.rows.contains(where: { $0.recap }) {
-              Toggle("不加入总集篇", isOn: $selection.skipRecaps)
+              Toggle("不加入总集篇", isOn: $selection.skipRecaps).toggleStyle(MediaCheckboxStyle())
             }
+            selectAll
             if !savedID.isEmpty {
               NavigationLink("打开播放列表") { PlaylistView(store: store, id: savedID) }
             }
-            if !store.message.isEmpty { Text(store.message) }
+            if !store.message.isEmpty { ShelfSyncNotice(store: store) }
           }.padding(.vertical, 14).listRowSeparator(.hidden)
-          if selection.rows.count > 5000 { Text("候选超过片单上限，请排除部分条目。仅显示前 5001 项。") }
+          if selection.rows.count > 5000 {
+            MediaNotice("候选超过片单上限，请排除部分条目。仅显示前 5001 项。", .warning)
+          }
           ForEach(selection.rows) { row in
-            let excluded = selection.skipped(row)
-            let included = selection.includes(row)
-            Button {
-              selection.toggle(row.id)
-            } label: {
-              HStack(spacing: 12) {
-                Image(systemName: included ? "checkmark.circle.fill" : "circle")
-                  .foregroundStyle(included ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
-                  .font(.title3)
-                VStack(alignment: .leading, spacing: 4) {
-                  Text(row.rowTitle).foregroundStyle(.primary).lineLimit(2)
-                  Text(
-                    [row.relation, row.air ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
-                  )
-                  .font(.caption).foregroundStyle(.secondary)
-                }
-                Spacer()
-                Image(systemName: "line.3.horizontal").foregroundStyle(.tertiary)
-                  .accessibilityHidden(
-                    true)
-              }.padding(.vertical, 8).contentShape(Rectangle())
-            }.buttonStyle(.plain).disabled(excluded).help(row.filename)
-              .accessibilityValue(included ? "已选择" : "未选择")
+            rowToggle(row)
           }.onMove { source, destination in
             selection.move(source, to: destination)
           }
         }
+      }.overlay {
+        if loading {
+          MediaLoading("正在读取观看顺序")
+        } else if failed {
+          MediaEmptyState("无法载入观看顺序", systemImage: "exclamationmark.triangle") {
+            Button("重试") { revision += 1 }
+          }
+        } else if selection.rows.isEmpty {
+          MediaEmptyState("暂无可播放的影片", systemImage: "film")
+        }
       }.navigationTitle("按顺序创建播放列表")
         .toolbar {
-          #if os(iOS)
-            EditButton()
-          #endif
+          if !loading && !failed && !selection.rows.isEmpty { EditButton() }
         }
     }
   #endif
@@ -246,7 +243,7 @@ struct WatchOrder: View {
           $0.playlist = playlist
         })
       Task { await store.sync() }
-    }.buttonStyle(.borderedProminent).disabled(!playlist.valid || playlist.items.isEmpty)
+    }.buttonStyle(MediaButtonStyle(.primary)).disabled(!playlist.valid || playlist.items.isEmpty)
   }
 
 }

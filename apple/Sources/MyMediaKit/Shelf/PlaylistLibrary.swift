@@ -1,3 +1,4 @@
+import MyMediaUI
 import SwiftUI
 
 struct PlaylistRow: View {
@@ -35,7 +36,7 @@ struct PlaylistRow: View {
       LinearGradient(
         colors: [.black.opacity(0.08), .black.opacity(0.82)], startPoint: .top, endPoint: .bottom)
       VStack(alignment: .leading, spacing: 6) {
-        Text(list.title).font(.title2.bold()).lineLimit(2)
+        MediaHeading(list.title).lineLimit(2)
         Label("\(list.items.count) 项", systemImage: "play.rectangle.on.rectangle")
           .font(.body).foregroundStyle(.white.opacity(0.9))
       }.foregroundStyle(.white).padding(18)
@@ -80,7 +81,9 @@ struct PlaylistLibrary: View {
       NavigationStack {
         VStack(spacing: 0) {
           List {
-            if !store.message.isEmpty { Text(store.message).foregroundStyle(.secondary) }
+            if !store.data.playlists.isEmpty && !store.message.isEmpty {
+              ShelfSyncNotice(store: store)
+            }
             ForEach(store.data.playlists, id: \.id) { list in
 
               NavigationLink {
@@ -93,13 +96,11 @@ struct PlaylistLibrary: View {
           }
           .listStyle(.plain)
           .overlay {
-            if store.data.playlists.isEmpty && store.message.isEmpty {
-              ContentUnavailableView {
-                Label("暂无播放列表", systemImage: "play.rectangle.on.rectangle")
-              } actions: {
-                #if os(iOS)
-                  Button("新建播放列表") { creating = true }.buttonStyle(.borderedProminent)
-                #endif
+            if store.data.playlists.isEmpty {
+              ShelfSyncState(store: store) {
+                MediaEmptyState("暂无播放列表", systemImage: "play.rectangle.on.rectangle") {
+                  Button("新建播放列表") { creating = true }
+                }
               }
             }
           }
@@ -115,7 +116,7 @@ struct PlaylistLibrary: View {
             }
           }
         #endif
-        .sheet(isPresented: $creating) { PlaylistEditor(store: store, list: .new()) }
+        .mediaSheet(isPresented: $creating) { PlaylistEditor(store: store, list: .new()) }
         .task { await store.sync() }
       }
       .frame(minWidth: 300, minHeight: 380)
@@ -156,11 +157,12 @@ struct PlaylistLibrary: View {
                 }.lineLimit(1)
                 Spacer()
                 Button("新建播放列表", systemImage: "plus.circle") { select(.new()) }
+                  .buttonStyle(MediaButtonStyle(.inline))
               }.padding(12)
             } else {
               VStack(alignment: .leading, spacing: 12) {
                 HStack {
-                  Text("播放列表").font(.title2.bold())
+                  MediaHeading("播放列表")
                   Spacer()
                 }.padding(.horizontal, 18).padding(.top, 20)
                 ScrollView {
@@ -173,12 +175,13 @@ struct PlaylistLibrary: View {
                         PlaylistRow(store: store, list: list)
                           .padding(10).background(
                             .primary.opacity(active ? 0.09 : 0), in: .rect(cornerRadius: 12))
-                      }.buttonStyle(.plain).accessibilityAddTraits(active ? .isSelected : [])
+                      }.buttonStyle(MediaCardButtonStyle()).accessibilityAddTraits(
+                        active ? .isSelected : [])
                     }
                   }.padding(.horizontal, 8)
                 }
                 Button("新建播放列表", systemImage: "plus.circle") { select(.new()) }
-                  .buttonStyle(.plain).padding(18).keyboardShortcut(
+                  .buttonStyle(MediaButtonStyle(.inline)).padding(18).keyboardShortcut(
                     "n", modifiers: [.command, .shift])
               }.frame(width: 206).background(.primary.opacity(0.035))
             }
@@ -196,21 +199,21 @@ struct PlaylistLibrary: View {
         } else {
           VStack(spacing: 0) {
             HStack {
-              Text("播放列表").font(.title2.bold())
+              MediaHeading("播放列表")
               Spacer()
               PanelCloseButton(title: "关闭播放列表") { dismiss() }
             }.padding(20)
             Divider()
             Spacer()
             if store.busy || !fetched {
-              ProgressView("正在加载播放列表")
+              MediaLoading("正在加载播放列表")
             } else {
-              Image(systemName: "play.rectangle.on.rectangle").font(.system(size: 34))
-                .foregroundStyle(.secondary)
-              Text(store.message.isEmpty ? "暂无播放列表" : store.message).font(.headline).padding(
-                .vertical, 12)
-              Button("新建播放列表", systemImage: "plus") { select(.new()) }.buttonStyle(
-                .borderedProminent)
+              MediaEmptyState(
+                store.message.isEmpty ? "暂无播放列表" : store.message,
+                systemImage: "play.rectangle.on.rectangle"
+              ) {
+                Button("新建播放列表", systemImage: "plus") { select(.new()) }
+              }
             }
             Spacer()
           }
@@ -225,7 +228,7 @@ struct PlaylistLibrary: View {
         compact = $0
       }
       .mediaPanelTheme()
-      .interactiveDismissDisabled(dirty)
+      .mediaDismissDisabled(dirty)
       .onAppear { if selection == nil { selection = initialID } }
       .task {
         await store.sync()

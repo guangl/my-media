@@ -9,6 +9,7 @@ struct MovieSet: Identifiable, Decodable {
 
   struct Film: Decodable {
     let key, title, date: String
+    var poster: String?
     let future: Bool
     let versions: [Version]
 
@@ -17,10 +18,7 @@ struct MovieSet: Identifiable, Decodable {
       return versions.contains(where: \.playable) ? "已收录" : "暂不可播放"
     }
 
-    func selected(_ choices: [String: String]) -> Version? {
-      versions.first { $0.playable && $0.id == choices[key] }
-        ?? versions.first(where: \.playable)
-    }
+    var defaultVersion: Version? { versions.first(where: \.playable) }
   }
 
   let id, title, poster, backdrop, summary: String
@@ -28,7 +26,7 @@ struct MovieSet: Identifiable, Decodable {
   let owned, missing: Int
   let items: [Film]
 
-  var coverIDs: [String] { items.compactMap { $0.selected([:])?.id } }
+  var coverIDs: [String] { items.compactMap { $0.defaultVersion?.id } }
 
   var counts: String { "已收录 \(owned) 部 · 缺失 \(missing) 部" }
 
@@ -39,9 +37,22 @@ struct MovieSet: Identifiable, Decodable {
     return url
   }
 
-  func queue(_ clips: [String: Clip], choices: [String: String]) -> [Clip] {
-    items.compactMap { item in
-      guard let version = item.selected(choices), let clip = clips[version.id], clip.playable
+  func releaseOrder(_ clips: [String: Clip]) -> [Film] {
+    func released(_ film: Film) -> String {
+      if !film.date.isEmpty { return film.date }
+      return film.defaultVersion.flatMap { clips[$0.id]?.detail("date") } ?? ""
+    }
+    return items.sorted { lhs, rhs in
+      let left = released(lhs)
+      let right = released(rhs)
+      if left.isEmpty != right.isEmpty { return !left.isEmpty }
+      return left == right ? lhs.key < rhs.key : left < right
+    }
+  }
+
+  func queue(_ clips: [String: Clip]) -> [Clip] {
+    releaseOrder(clips).compactMap { item in
+      guard let version = item.defaultVersion, let clip = clips[version.id], clip.playable
       else { return nil }
       return clip
     }

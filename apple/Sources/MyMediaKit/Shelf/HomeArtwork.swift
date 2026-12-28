@@ -22,6 +22,10 @@ enum HomeArtwork {
     return (page % count + count) % count
   }
 
+  static func slideOffset(slot: Int, page: Int, width: CGFloat, drag: CGFloat) -> CGFloat {
+    CGFloat(slot - page) * width + min(width, max(-width, drag))
+  }
+
   static func height(in windowHeight: CGFloat, expanded: Bool = true) -> CGFloat {
     if windowHeight > 0 && windowHeight <= 480 {
       return max(260, windowHeight * 0.76)

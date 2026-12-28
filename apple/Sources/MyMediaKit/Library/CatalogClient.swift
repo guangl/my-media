@@ -8,8 +8,8 @@ struct CatalogClient: Sendable {
   typealias Page = Mymedia_V1_CatalogResponse
   private let read: @Sendable (Request) async throws -> Page
 
-  init(_ address: String) {
-    read = { try await SystemRPC(address).catalog(request: $0) }
+  init(_ address: String, timeout: TimeInterval = 5) {
+    read = { try await SystemRPC(address).catalog(request: $0, timeout: timeout) }
   }
 
   init(read: @escaping @Sendable (Request) async throws -> Page) {

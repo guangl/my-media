@@ -82,6 +82,7 @@ def web():
     layouts = {}
     for suite in (
         "units", "scenarios", "browser", "overview-browser", "captions", "subtitles", "segments",
+        "journeys-edit", "journeys-library", "journeys-settings",
         "versions", "movie-sets", "m2", "harvest", "duplicates", "local_media",
         "catalog-works", "catalog-10000", "catalog-100000",
     ):
@@ -202,7 +203,7 @@ def server():
             path
             for base in (ROOT / "server", ROOT / "server/crates")
             for path in base.glob("*/src/**/*.rs")
-            if path.relative_to(ROOT / "server").parts[0] not in MEDIA_APPS
+            if path.relative_to(ROOT / "server").parts[0] not in {"translation", "metadata", "subscriptions", *MEDIA_APPS}
             and path.name != "tests.rs" and not declaration_only(path)
         } | {
             path for app in MEDIA_APPS

@@ -123,7 +123,7 @@ pub(crate) async fn manage(change: Option<Change>) -> Result<Value> {
             c.failure = r.failure;
             c.metadata_failure = r.metadata_failure.or(c.metadata_failure);
             match r.action.as_str() {
-                "test" => send(&c, "info", "MyMedia 通知测试").await?,
+                "test" => send(&c, "info", "片屿 通知测试").await?,
                 "save"
                     if c.enabled
                         && !(c.success || c.failure || c.metadata_failure.unwrap_or(false)) =>
@@ -141,7 +141,7 @@ pub(crate) async fn manage(change: Option<Change>) -> Result<Value> {
 }
 
 async fn send(c: &Config, kind: &str, body: &str) -> Result<()> {
-    let mut payload = json!({"title":"MyMedia","body":body,"type":kind});
+    let mut payload = json!({"title":"片屿","body":body,"type":kind});
     if !c.tag.is_empty() {
         payload["tag"] = json!(c.tag);
     }
@@ -217,7 +217,7 @@ async fn disk(pool: &db::Db) -> db::Result<()> {
     if let (Some(free), Some(total)) = (space["free"].as_u64(), space["total"].as_u64())
         && free < total / 20
     {
-        sql_query("INSERT INTO mymedia.notice(category,library,reason) SELECT '磁盘容量告警','MyMedia','数据目录剩余空间不足 5%' WHERE NOT EXISTS (SELECT FROM mymedia.notice WHERE category='磁盘容量告警' AND created>now()-interval '1 day')").execute(&mut db::connection(pool).await?).await.map_err(db::offline)?;
+        sql_query("INSERT INTO mymedia.notice(category,library,reason) SELECT '磁盘容量告警','片屿','数据目录剩余空间不足 5%' WHERE NOT EXISTS (SELECT FROM mymedia.notice WHERE category='磁盘容量告警' AND created>now()-interval '1 day')").execute(&mut db::connection(pool).await?).await.map_err(db::offline)?;
     }
     sql_query("DELETE FROM mymedia.notice WHERE due IS NULL AND created<now()-interval '90 days'")
         .execute(&mut db::connection(pool).await?)

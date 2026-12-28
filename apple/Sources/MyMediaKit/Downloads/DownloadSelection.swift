@@ -1,4 +1,5 @@
 import ImageIO
+import MyMediaUI
 import SwiftUI
 
 struct DownloadFlow {
@@ -37,7 +38,7 @@ struct DownloadButton: View {
         }
       }
       .disabled(!clip.playable)
-      .sheet(
+      .mediaSheet(
         isPresented: $flow.selecting,
         onDismiss: { flow.closeSelection() },
         content: {
@@ -46,7 +47,7 @@ struct DownloadButton: View {
           }
         }
       )
-      .sheet(isPresented: $flow.managing) { DownloadsView(client: client, store: store) }
+      .mediaSheet(isPresented: $flow.managing) { DownloadsView(client: client, store: store) }
     }
   }
 }
@@ -153,7 +154,11 @@ struct DownloadSelection: View {
     }
     .safeAreaInset(edge: .bottom) {
       if needsBatch && complete == nil {
-        if batchFailed { Text("加载失败，请重新选择下载范围") } else { ProgressView("正在读取完整集数") }
+        if batchFailed {
+          MediaInlineState("加载失败，请重新选择下载范围", icon: "exclamationmark.circle")
+        } else {
+          MediaLoading("正在读取完整集数")
+        }
       }
     }
     #if os(iOS)
@@ -165,63 +170,30 @@ struct DownloadSelection: View {
 
 extension DownloadSelection {
   #if os(macOS)
-    @ViewBuilder private func desktopScope(_ preferred: Clip) -> some View {
+    private func scopeOptions(_ preferred: Clip) -> [(Scope, String)] {
       let episodic = !clip.episode.isEmpty
-      let seasons = Set(rows.map(\.season))
-      let distinctEpisodes = Self.versions(rows, preferred: preferred).count
+      var options: [(Scope, String)] = [(.current, episodic ? "当前集" : "当前电影")]
+      if episodic && Self.versions(rows, preferred: preferred).count > 1 {
+        options.append((.season, "本季"))
+        if Set(rows.map(\.season)).count > 1 || (client != nil && complete == nil) {
+          options.append((.series, "全剧"))
+        }
+      }
+      options.append((.custom, "自选"))
+      return options
+    }
+
+    @ViewBuilder private func desktopScope(_ preferred: Clip) -> some View {
       if rows.count > 1 {
         VStack(alignment: .leading, spacing: 9) {
-          HStack(spacing: 4) {
-            scopeButton(episodic ? "当前集" : "当前电影", .current)
-            if episodic && distinctEpisodes > 1 {
-              scopeButton("本季", .season)
-              if seasons.count > 1 || (client != nil && complete == nil) {
-                scopeButton("全剧", .series)
-              }
-            }
-            scopeButton("自选", .custom)
-          }
-          .padding(4).background(.primary.opacity(0.06), in: .rect(cornerRadius: 12))
-          .accessibilityElement(children: .contain).accessibilityLabel("下载范围")
+          MediaChoiceGroup("下载范围", selection: $scope, options: scopeOptions(preferred))
           if scope == .custom {
-            ScrollView {
-              LazyVStack(spacing: 0) {
-                ForEach(rows, id: \.id) { item in
-                  Toggle(
-                    isOn: Binding(
-                      get: { selected.contains(item.id) },
-                      set: { enabled in
-                        if enabled { selected.insert(item.id) } else { selected.remove(item.id) }
-                      })
-                  ) {
-                    HStack {
-                      if !item.episode.isEmpty { Text(episodeName(item)).fixedSize() }
-                      Text(URL(fileURLWithPath: item.path).lastPathComponent)
-                        .lineLimit(1).truncationMode(.middle).foregroundStyle(.secondary)
-                      Spacer(minLength: 0)
-                    }
-                  }.toggleStyle(.checkbox).padding(.vertical, 8)
-                }
-              }.padding(.horizontal, 10)
-            }.frame(height: min(165, CGFloat(rows.count) * 36))
-              .background(.primary.opacity(0.045), in: .rect(cornerRadius: 10))
+            customRows
           } else if choices.count > 1 {
             versionPicker
           }
         }
       }
-
-    }
-    private func scopeButton(_ title: String, _ value: Scope) -> some View {
-      Button {
-        scope = value
-      } label: {
-        Text(title).font(.body.weight(.medium))
-          .foregroundStyle(scope == value ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
-          .frame(maxWidth: .infinity, minHeight: 30)
-          .background(.tint.opacity(scope == value ? 0.14 : 0), in: .rect(cornerRadius: 9))
-          .contentShape(Rectangle())
-      }.buttonStyle(.plain).accessibilityAddTraits(scope == value ? .isSelected : [])
     }
 
     private func desktopSelection(_ preferred: Clip, chosen: [Clip]) -> some View {
@@ -234,8 +206,7 @@ extension DownloadSelection {
           VStack(alignment: .leading, spacing: 6) {
             Label("下载到 Mac", systemImage: "arrow.down.circle")
               .font(.subheadline.weight(.medium)).foregroundStyle(.tint)
-            Text(clip.series.isEmpty ? clip.title : clip.series)
-              .font(.title2.bold()).lineLimit(2)
+            MediaHeading(clip.series.isEmpty ? clip.title : clip.series).lineLimit(2)
             if !clip.episode.isEmpty {
               Text(episodeName(clip)).foregroundStyle(.secondary)
             }
@@ -256,13 +227,13 @@ extension DownloadSelection {
         Divider()
         HStack(spacing: 10) {
           Spacer()
-          Button("取消") { dismiss() }.keyboardShortcut(.cancelAction)
+          Button("取消") { dismiss() }.buttonStyle(MediaButtonStyle()).keyboardShortcut(.cancelAction)
           Button {
             dismiss()
             submit(chosen)
           } label: {
             Label("开始下载", systemImage: "arrow.down.to.line").padding(.horizontal, 6)
-          }.buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
+          }.buttonStyle(MediaButtonStyle(.primary)).keyboardShortcut(.defaultAction)
             .disabled(chosen.isEmpty)
         }.controlSize(.large)
       }
@@ -273,10 +244,11 @@ extension DownloadSelection {
       .mediaPanelTheme()
     }
 
-    private func episodeName(_ item: Clip) -> String {
-      item.season.isEmpty ? "第 \(item.episode) 集" : "第 \(item.season) 季 · 第 \(item.episode) 集"
-    }
   #endif
+
+  private func episodeName(_ item: Clip) -> String {
+    item.season.isEmpty ? "第 \(item.episode) 集" : "第 \(item.season) 季 · 第 \(item.episode) 集"
+  }
 
   func compactSelection(_ chosen: [Clip]) -> some View {
     NavigationStack {
@@ -315,20 +287,26 @@ extension DownloadSelection {
           submit(chosen)
         } label: {
           Text("开始下载").font(.headline).frame(maxWidth: .infinity, minHeight: 40)
-        }.buttonStyle(.borderedProminent).disabled(chosen.isEmpty).padding()
+        }.buttonStyle(MediaButtonStyle(.primary)).disabled(chosen.isEmpty).padding()
       }
     }
   }
   private var scopePicker: some View {
-    Picker("范围", selection: $scope) {
-      Text(clip.episode.isEmpty ? "当前电影" : "当前集").tag(Scope.current)
-      if !clip.episode.isEmpty && !episodes.isEmpty {
-        Text("整季").tag(Scope.season)
-        Text("整部作品").tag(Scope.series)
-      }
-      if rows.count > 1 { Text("自选文件").tag(Scope.custom) }
+    MediaSettingRow("范围") {
+      MediaFilterChips("范围", selection: $scope, options: compactScopes)
     }
   }
+
+  var compactScopes: [MediaOption<Scope>] {
+    var options = [MediaOption(Scope.current, clip.episode.isEmpty ? "当前电影" : "当前集")]
+    if !clip.episode.isEmpty && !episodes.isEmpty {
+      options.append(.init(.season, "整季"))
+      options.append(.init(.series, "整部作品"))
+    }
+    if rows.count > 1 { options.append(.init(.custom, "自选文件")) }
+    return options
+  }
+
   private var versionPicker: some View {
     Picker(scope == .current ? "版本" : "当前集版本", selection: $version) {
       ForEach(choices, id: \.id) { row in
@@ -336,17 +314,29 @@ extension DownloadSelection {
       }
     }
   }
-  private var customRows: some View {
-    ForEach(rows, id: \.id) { item in
-      Button {
-        if !selected.insert(item.id).inserted { selected.remove(item.id) }
-      } label: {
-        Label(
-          URL(fileURLWithPath: item.path).lastPathComponent,
-          systemImage: selected.contains(item.id) ? "checkmark.circle.fill" : "circle")
+  var fileOptions: [MediaOption<String>] {
+    rows.map { item in
+      let name = URL(fileURLWithPath: item.path).lastPathComponent
+      let prefix = item.episode.isEmpty ? "" : episodeName(item) + " · "
+      return MediaOption(item.id, prefix + name)
+    }
+  }
+
+  @ViewBuilder private var customRows: some View {
+    let files = fileOptions
+    // A longer list would push the download action out of a compact panel.
+    if files.count > 4 {
+      MediaMultiChoice("选择文件", selection: $selected, options: files)
+    } else {
+      ForEach(files) { file in
+        Toggle(isOn: $selected.mediaChecked([file.value])) {
+          Text(file.title).lineLimit(2).truncationMode(.middle)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }.toggleStyle(MediaCheckboxStyle()).help(file.title)
       }
     }
   }
+
   @ViewBuilder private var storage: some View {
     if let bytes = DownloadStore.shared?.available {
       LabeledContent(

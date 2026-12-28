@@ -1,4 +1,5 @@
 import MyMediaAPI
+import MyMediaUI
 import SwiftUI
 
 extension Mymedia_V1_CatalogItem {
@@ -10,8 +11,13 @@ extension Mymedia_V1_CatalogItem {
     return name
   }
 
+  var workLabel: String { title.isEmpty ? series : title }
+
   var display: String {
-    title + (episode.isEmpty ? "" : " · S" + season + " E" + episode)
+    let name = workLabel
+    guard !episode.isEmpty else { return name }
+    let number = season.isEmpty ? "第 " + episode + " 集" : "S" + season + " E" + episode
+    return name.isEmpty ? number : name + " · " + number
   }
   var hasPoster: Bool { thumbnail.hasPrefix("/images/posters/") }
 
@@ -184,7 +190,7 @@ struct ClipProgress: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 2) {
       Text(label).font(.caption).foregroundStyle(.secondary)
-      if let fraction { ProgressView(value: fraction).accessibilityLabel("观看进度") }
+      if let fraction { MediaProgress(fraction) }
     }
   }
 }
@@ -242,7 +248,7 @@ struct WorkExtras: View {
         item.detail("gallery").components(separatedBy: .newlines)
         .compactMap { item.detailImage($0, client: client) }
       if !photos.isEmpty {
-        Text("剧照").font(.headline)
+        Text("剧照").mediaSectionTitle()
         ScrollView(.horizontal) {
           LazyHStack {
             ForEach(photos.indices.prefix(12), id: \.self) { index in
@@ -257,7 +263,7 @@ struct WorkExtras: View {
         }
       }
       if !related.isEmpty {
-        Text("相似作品").font(.headline)
+        Text("相似作品").mediaSectionTitle()
         ScrollView(.horizontal, showsIndicators: false) {
           LazyHStack(alignment: .top, spacing: 14) {
             ForEach(related, id: \.id) { row in
@@ -272,7 +278,7 @@ struct WorkExtras: View {
                     Text(row.detailTags).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                   }
                 }.frame(width: 112, alignment: .leading)
-              }.buttonStyle(.plain)
+              }.buttonStyle(MediaCardButtonStyle())
             }
           }.scrollTargetLayout().padding(.vertical, 4)
         }.scrollTargetBehavior(.viewAligned)

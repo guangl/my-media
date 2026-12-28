@@ -70,3 +70,11 @@ it("preserves hidden choices when selecting and clearing a filtered task list", 
   expect(all).toEqual(["hidden", "a", "b"]);
   expect(updateSelection(all, visible, false)).toEqual(["hidden"]);
 });
+
+it("skips identical snapshots but respects reordered tasks", () => {
+  const first = create(TaskSchema, { id: "a", status: "running" });
+  const second = create(TaskSchema, { id: "b", status: "queued" });
+  const previous = [first, second];
+  expect(mergeSnapshot(previous, [{ ...first }, { ...second }])).toBe(previous);
+  expect(mergeSnapshot(previous, [second, first])).toEqual([second, first]);
+});

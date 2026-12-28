@@ -21,6 +21,7 @@ mod harvest;
 mod maintenance;
 mod manage;
 mod people;
+mod subscriptions;
 mod subtitles;
 mod watch_order;
 
@@ -75,6 +76,7 @@ pub async fn router(system: Arc<System>) -> std::io::Result<Router> {
         .merge(files::routes(system.database.clone()))
         .merge(harvest::routes(system.database.clone()))
         .merge(people::routes(system.database.clone()))
+        .merge(subscriptions::routes(system.database.clone()))
         .merge(subtitles::routes(system.database.clone()))
         .merge(watch_order::routes(system.database.clone()))
         .merge(manage::routes(system))
@@ -92,6 +94,7 @@ pub async fn router(system: Arc<System>) -> std::io::Result<Router> {
         .route("/metrics", get(metrics::render))
         .route("/healthz", get(|| async { "ok" }))
         .route_service("/mymedia.v1.SystemService/{method}", rpc)
+        .route_service("/subscriptions", page.clone())
         .route_service("/catalog", page.clone())
         .route_service("/options", page.clone())
         .route_service("/tasks", page.clone())

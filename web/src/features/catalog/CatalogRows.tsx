@@ -1,8 +1,8 @@
 import { codecs } from "./mediaFacts";
 import { localArtwork } from "./artwork";
 import { info } from "../libraries/fields";
-import { Poster } from "./Works";
-import { Checkbox } from "@mantine/core";
+import { Poster } from "../common/Poster";
+import { Checkbox, UnstyledButton } from "@mantine/core";
 import { tableFeatures, rowSelectionFeature, rowPaginationFeature } from "@tanstack/react-table";
 import type { Row } from "@tanstack/react-table";
 import type { SyntheticEvent } from "react";
@@ -15,16 +15,16 @@ export const catalogFeatures = tableFeatures({
 
   rowPaginationFeature,
 });
-export function isPrivateMovie(item: CatalogItem) {
-  return item.provider === "av" || item.path.startsWith("/media/.private-video/");
+export function usesNumberedJacket(item: CatalogItem) {
+  return item.provider === "av";
 }
 
 export function usesMoviePoster(item: CatalogItem, kind: string) {
-  return kind === "movie" && !item.episode && !isPrivateMovie(item);
+  return kind === "movie" && !item.episode && !usesNumberedJacket(item);
 }
 
 export function catalogImage(item: CatalogItem, kind: string) {
-  const privateMovie = isPrivateMovie(item);
+  const privateMovie = usesNumberedJacket(item);
   const artwork = privateMovie ? info(item, "poster") : item.episode ? info(item, "still") : "";
   const episode = !privateMovie && !!item.episode;
   const preferred = localArtwork(artwork);
@@ -54,7 +54,7 @@ export function CatalogRows({
 }) {
   function render(row: Row<typeof catalogFeatures, CatalogItem>) {
     const i = row.original;
-    const privateMovie = isPrivateMovie(i);
+    const privateMovie = usesNumberedJacket(i);
     const picture = catalogImage(i, kind);
     const number = privateMovie ? i.externalId : "";
     const title =
@@ -94,13 +94,14 @@ export function CatalogRows({
           <img className="thumb" alt="" loading="lazy" {...picture} />
         )}
         <div style={{ flex: 1 }}>
-          <button
+          <UnstyledButton
+            type="button"
             className="itemName"
             aria-label={[i.title, episode, info(i, "episodeTitle")].filter(Boolean).join(" ")}
             onClick={() => edit(i)}
           >
             <span>{episode ? episode + "　" + (info(i, "episodeTitle") || i.title) : title}</span>
-          </button>
+          </UnstyledButton>
           <p title={i.path}>{i.path}</p>
           <p>{privateMovie ? year || caption : caption || i.externalId || codecs(i)}</p>
           {info(i, "episodeSummary") && <p className="episodeIntro">{info(i, "episodeSummary")}</p>}
@@ -121,7 +122,7 @@ export function CatalogRows({
         role="region"
         aria-label="媒体文件"
         className={
-          kind === "movie" && !rows.some((row) => isPrivateMovie(row.original))
+          kind === "movie" && !rows.some((row) => usesNumberedJacket(row.original))
             ? "mediaGrid workGrid"
             : "mediaGrid"
         }

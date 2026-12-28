@@ -23,7 +23,7 @@ const terminal = new Set(["completed", "cancelled", "failed"]);
 
 export function mergeSnapshot(previous: Task[] | undefined, next: Task[]) {
   const old = new Map(previous?.map((t) => [t.id, t]));
-  return next.map((t) => {
+  const rows = next.map((t) => {
     const before = old.get(t.id);
     if (!before) return t;
     const order = compareUpdated(before.updated, t.updated);
@@ -32,6 +32,10 @@ export function mergeSnapshot(previous: Task[] | undefined, next: Task[]) {
     // Library fields and deduplicated scan priority can change independently of scan.updated.
     return order === 0 && equals(TaskSchema, before, t) ? before : t;
   });
+  if (previous && previous.length === rows.length && rows.every((row, i) => row === previous[i])) {
+    return previous;
+  }
+  return rows;
 }
 
 // The current filter or selection may change before a batch request completes.

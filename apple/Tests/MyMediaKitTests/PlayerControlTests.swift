@@ -10,8 +10,20 @@ import Testing
   import MyMediaUI
   import SwiftUI
 
+  @Test @MainActor func galleryRendersBothAppearances() async throws {
+    for scheme in [ColorScheme.light, .dark] {
+      let file = ProcessInfo.processInfo.environment["MYMEDIA_GALLERY_PROOF"].map {
+        $0 + (scheme == .dark ? "/gallery-dark.png" : "/gallery-light.png")
+      }
+      try await render(
+        ComponentGallery().environment(\.colorScheme, scheme).frame(width: 620, height: 790),
+        snapshot: file)
+    }
+  }
+
   @Test func phoneCaptionsClearHomeIndicatorAndVisibleFooter() {
-    #expect(CaptionAppearance.phoneClearance(footer: 0) == 36)
+    #expect(CaptionAppearance.phoneClearance(footer: 0) == 12)
+    #expect(CaptionAppearance.phoneClearance(footer: 44) == 56)
     #expect(CaptionAppearance.phoneClearance(footer: 120) == 132)
   }
 
@@ -81,12 +93,13 @@ import Testing
     defer { model.close() }
     let clip = Clip.with { $0.title = "穿越星海的旅行者" }
     let screen = PlayerScreen(client: client, clip: clip, episodes: [], mode: "auto", model: model)
-    for kind in ["op", "ed", "recap", "preview", "undo"] {
+    for kind in ["op", "ed", "recap", "preview", "undo", "jump"] {
       model.skips.plan = EpisodeSkips(
         revision: 1, duration: 60,
         segments: [.init(kind: kind, start: 0, end: 20, action: "manual")])
-      model.undoPosition = kind == "undo" ? 0 : nil
-      let host = NSHostingView(rootView: screen.skipAction.buttonStyle(PlayerButtonStyle()))
+      model.undoPosition = ["undo", "jump"].contains(kind) ? 0 : nil
+      model.jumpOrigin = kind == "jump" ? 0 : nil
+      let host = NSHostingView(rootView: screen.skipAction)
       #expect(host.fittingSize.height == 40)
       #expect(host.fittingSize.width >= 84)
       if let path = ProcessInfo.processInfo.environment["MYMEDIA_SKIP_PROOF"] {
@@ -124,29 +137,13 @@ import Testing
     return button
   }
 
-  @Test func phoneHeaderFitsChangingSafeWidths() {
-    for usable in stride(from: CGFloat(260), through: 1100, by: 4) {
-      let width = usable - 2 * PhoneHeaderLayout.margin
+  @Test func volumeRowFitsDrawerAndCentersSystemVolume() {
+    for width in stride(from: CGFloat(100), through: 320, by: 4) {
       let layout = PhoneHeaderLayout(width: width)
       let slider = layout.sliderWidth >= 44 ? layout.sliderWidth : 0
-      let trailing = 44 + slider + (layout.showsPercent ? 56 : 0)
-      #expect(140 + 16 + trailing <= width)
-      if layout.showsClock {
-        #expect(max(140, trailing) <= (width - 144) / 2)
-      }
+      #expect(88 + slider + (layout.showsPercent ? 56 : 0) <= width)
     }
-  }
-
-  @Test func phoneHeaderReservesBothSidesOfTheClockAndCentersSystemVolume() {
-    for width: CGFloat in [468, 550, 696, 752] {
-      let layout = PhoneHeaderLayout(width: width)
-      let volumeWidth = layout.sliderWidth + 44 + (layout.showsPercent ? 56 : 0)
-      #expect(layout.showsClock)
-      #expect(max(140, volumeWidth) + 8 <= width / 2 - 64)
-    }
-    #expect(!PhoneHeaderLayout(width: 294).showsClock)
-    #expect(!PhoneHeaderLayout(width: 468).showsPercent)
-    #expect(PhoneHeaderLayout(width: 752).sliderWidth == 108)
+    #expect(PhoneHeaderLayout(width: 276).sliderWidth == 108)
     let bounds = CGRect(x: 0, y: 0, width: 108, height: 44)
     for origin: CGFloat in [0, 7, 14] {
       let track = CGRect(x: 2, y: origin, width: 104, height: 18)
@@ -258,3 +255,130 @@ private final class BufferedMediaItem: AVPlayerItem, @unchecked Sendable {
   #expect(cropped.width == 116 && cropped.height == 76)
   #expect(BlackBars().crop(image) === image)
 }
+
+#if os(macOS)
+  @Test @MainActor func watchedSeasonTransitionLeavesSpecialsSelectable() throws {
+    var first = Clip()
+    first.playable = true
+    first.series = "海岸"
+    first.title = first.series
+    first.episode = "12"
+    first.season = "1"
+    first.id = "s1"
+    first.progress.watched = true
+    var special = first
+    special.id = "extra"
+    special.season = "0"
+    special.episode = "1"
+    var next = special
+    next.id = "s2"
+    next.season = "2"
+    let rows = [first, special, next]
+    let client = PlaybackClient(address: "file:///test")
+    let screen = PlayerScreen(client: client, clip: first, episodes: rows, mode: "auto")
+    #expect(screen.neighbor(1) == special)
+    #expect(screen.completionAction(mode: "next") == .next(next))
+    let list = PlayerScreen(
+      client: client, clip: first, episodes: rows, mode: "auto", playlistID: "manual")
+    #expect(list.completionAction(mode: "next") == .next(special))
+    #expect(PlayerScreen.shouldHideControls(idle: 3, interacting: false, paused: false))
+    #expect(!PlayerScreen.shouldHideControls(idle: 3, interacting: true, paused: false))
+    #expect(!PlayerScreen.shouldHideControls(idle: 3, interacting: false, paused: true))
+  }
+
+  @Test @MainActor func playbackEndAndQueueRenderInNativeWindow() async throws {
+    let client = PlaybackClient(address: "file:///test")
+    var first = Clip()
+    first.id = "first"
+    first.title = "海岸"
+    first.series = first.title
+    first.season = "1"
+    first.episode = "1"
+    first.playable = true
+    var next = first
+    next.id = "next"
+    next.episode = "2"
+    next.progress.watched = true
+    let model = PlayerModel(client: client, downloads: nil)
+    model.info = .with { $0.duration = 1200 }
+    model.current = 1200
+    model.finishPlayback()
+    let screen = PlayerScreen(
+      client: client, clip: first, episodes: [first, next], mode: "auto", model: model)
+    let path = ProcessInfo.processInfo.environment["MYMEDIA_END_PREVIEW"]
+    try await render(screen, snapshot: path)
+    try await render(
+      PlaybackQueueView(client: client, rows: [first, next], current: first.id) { _ in }.frame(
+        width: 380
+      ).frame(maxWidth: .infinity, alignment: .trailing).background(.black),
+      snapshot: path.map { $0 + ".queue.png" })
+    try await render(screen.keyGuide)
+    model.close()
+  }
+#endif
+
+#if os(macOS)
+  @Test @MainActor func desktopClicksAndShortcutsStayOnCurrentItem() throws {
+    let client = PlaybackClient(address: "file:///test")
+    let model = PlayerModel(client: client, downloads: nil)
+    model.info = .with {
+      $0.duration = 200
+      $0.chapters = [.with { $0.seconds = 10 }, .with { $0.seconds = 60 }]
+      $0.sidecars = ["example.srt"]
+    }
+    defer { model.close() }
+    model.current = 30
+    var fullScreenToggles = 0
+    let gestures = PlaybackGestures(
+      model: model, locked: false, seconds: 10, volume: .constant(1),
+      dimming: .constant(0), visible: .constant(true), interaction: .constant(.now),
+      fullscreenAction: { fullScreenToggles += 1 })
+    gestures.doubleTap(at: 12, width: 600)
+    gestures.doubleTap(at: 580, width: 600)
+    #expect(fullScreenToggles == 2 && model.paused && model.current == 30)
+    let screen = PlayerScreen(
+      client: client, clip: Clip(), episodes: [], mode: "auto", model: model)
+    func press(_ key: String, code: UInt16, flags: NSEvent.ModifierFlags = []) throws -> Bool {
+      let event = try #require(
+        NSEvent.keyEvent(
+          with: .keyDown, location: .zero,
+          modifierFlags: flags, timestamp: 0, windowNumber: 0, context: nil, characters: key,
+          charactersIgnoringModifiers: key, isARepeat: false, keyCode: code))
+      return screen.handleKey(event)
+    }
+    let forward = try press("", code: 124, flags: .command)
+    #expect(forward && model.current == 60)
+    let back = try press("", code: 123, flags: .command)
+    #expect(back && model.current == 10)
+    let half = try press("5", code: 23)
+    #expect(half && model.current == 100)
+    let faster = try press("]", code: 30)
+    #expect(faster && model.speed == 1.25)
+    let reset = try press("\\", code: 42)
+    #expect(reset && model.speed == 1)
+    let unrelated = try press("5", code: 23, flags: .option)
+    #expect(!unrelated)
+  }
+
+  @Test @MainActor func rewindCaptionsRestoreAfterPlaybackWithoutChangingTrackPreference() {
+    let model = PlayerModel(client: PlaybackClient(address: "file:///test"), downloads: nil)
+    defer { model.close() }
+    model.info = .with {
+      $0.duration = 180
+      $0.sidecars = ["sample.chs.srt"]
+    }
+    model.subtitle = "no"
+    model.current = 30
+    model.jumpTo(20)
+    #expect(model.subtitle != "no")
+    model.current = 29
+    model.restoreRewindCaption()
+    #expect(model.subtitle != "no")
+    model.current = 30
+    model.restoreRewindCaption()
+    #expect(model.subtitle == "no" && model.restoreCaptionAt == nil)
+    model.jumpTo(20)
+    model.finishPlayback()
+    #expect(model.subtitle == "no" && model.restoreCaptionAt == nil)
+  }
+#endif

@@ -1,5 +1,6 @@
 import Foundation
 import MyMediaAPI
+import MyMediaUI
 import SwiftUI
 
 enum CreditResource: String {
@@ -84,7 +85,7 @@ struct CharacterSearch: View {
   var body: some View {
     DirectoryPage(source: "Bangumi", load: search) { rows in
       List {
-        if rows.isEmpty { Text("没有找到相关角色") }
+        if rows.isEmpty { MediaInlineState("没有找到相关角色", icon: "magnifyingglass") }
         ForEach(rows) { row in
           NavigationLink {
             CharacterDetails(store: store, id: row.id, name: row.name)
@@ -125,17 +126,17 @@ struct CharacterRecord: View {
       HStack {
         Portrait(url: store.client.portraitURL(profile.photo))
         VStack(alignment: .leading) {
-          Text(profile.favorite.displayName).font(.headline)
+          Text(profile.favorite.displayName).mediaSectionTitle()
           if !profile.aliases.isEmpty { Text(profile.aliases.joined(separator: "、")) }
         }
       }
-      if !store.message.isEmpty { Text(store.message).foregroundStyle(.secondary) }
+      if !store.message.isEmpty { ShelfSyncNotice(store: store) }
       if !profile.summary.isEmpty { Text(profile.summary) }
       if let url = URL(string: "https://bgm.tv/character/")?.appending(component: profile.id) {
         Link("在 Bangumi 查看", destination: url)
       }
       Section("作品与登场记录") {
-        if profile.works.isEmpty { Text("暂无登场记录") }
+        if profile.works.isEmpty { MediaInlineState("暂无登场记录", icon: "tray") }
         ForEach(profile.works) { work in
           VStack(alignment: .leading) {
             Text(work.title)
@@ -150,7 +151,7 @@ struct CharacterRecord: View {
                   if let item = items.first {
                     ClipDetail(client: store.client, library: item.libraryID, clip: item)
                   } else {
-                    Text("本地作品暂不可用")
+                    MediaInlineState("本地作品暂不可用", icon: "exclamationmark.circle")
                   }
                 })
             }
@@ -161,7 +162,7 @@ struct CharacterRecord: View {
         }
       }
       Section("各版本配音与饰演") {
-        if profile.people.isEmpty { Text("暂无演职员记录") }
+        if profile.people.isEmpty { MediaInlineState("暂无演职员记录", icon: "tray") }
         ForEach(Array(profile.people.enumerated()), id: \.offset) { _, actor in
           NavigationLink {
             PerformerLinks(store: store, name: actor.name, id: actor.id)
@@ -189,7 +190,7 @@ struct CharacterCast: View {
   var body: some View {
     DirectoryPage(source: "Bangumi", load: load) { cast in
       List {
-        if cast.isEmpty { Text("暂无人物关系") }
+        if cast.isEmpty { MediaInlineState("暂无人物关系", icon: "tray") }
         ForEach(cast) { role in
           Section(role.role) {
             NavigationLink(role.name) {
