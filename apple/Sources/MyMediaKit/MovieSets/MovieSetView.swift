@@ -102,10 +102,9 @@ struct MovieSetContent: View {
   let clips: [String: Clip]
   let failed: Bool
   let retry: () -> Void
-  @State private var choices = [String: String]()
 
   var body: some View {
-    let queue = group.queue(clips, choices: choices)
+    let queue = group.queue(clips)
     ScrollView {
       VStack(alignment: .leading, spacing: 20) {
         HStack(spacing: 20) {
@@ -123,16 +122,14 @@ struct MovieSetContent: View {
               } label: {
                 Label("按顺序播放 \(queue.count) 部", systemImage: "play.fill")
               }
-            } else if group.items.contains(where: { $0.selected(choices) != nil }) && clips.isEmpty
-            {
+            } else if !group.coverIDs.isEmpty && clips.isEmpty {
               MediaLoading("正在读取版本…")
             }
           }.frame(maxWidth: .infinity, alignment: .leading).buttonStyle(MediaButtonStyle(.primary))
         }.mediaCard()
         Text(group.custom ? "自定义顺序" : "上映顺序").font(.title3.bold())
         ForEach(Array(group.items.enumerated()), id: \.element.key) { index, film in
-          let version = film.selected(choices)
-          let selected = version.flatMap { clips[$0.id] }
+          let selected = film.defaultVersion.flatMap { clips[$0.id] }
           let row = HStack(spacing: 16) {
             Text(String(format: "%02d", index + 1)).monospacedDigit().foregroundStyle(.secondary)
             if let clip = selected {
@@ -141,18 +138,26 @@ struct MovieSetContent: View {
               Image(systemName: "film").foregroundStyle(.secondary).frame(width: 48, height: 72)
                 .background(.secondary.opacity(0.08), in: .rect(cornerRadius: 8))
             }
+            let progress = selected.map { ClipProgress(item: $0) }
+            let details = [film.date, film.status, progress?.label ?? ""].filter { !$0.isEmpty }
             VStack(alignment: .leading, spacing: 6) {
               Text(film.title).font(.headline)
-              Text([film.date, film.status].filter { !$0.isEmpty }.joined(separator: " · "))
-                .font(.caption).foregroundStyle(.secondary)
-            }
-            Spacer()
-            if let selected {
-              ClipProgress(item: selected)
-              Image(systemName: "chevron.right").foregroundStyle(.secondary)
+              Text(details.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary)
+              #if os(iOS)
+                if let fraction = progress?.fraction { MediaProgress(fraction) }
+              #endif
+            }.frame(maxWidth: .infinity, alignment: .leading)
+            if let progress {
+              #if os(macOS)
+                if let fraction = progress.fraction {
+                  MediaProgress(fraction).frame(maxWidth: 152)
+                }
+              #endif
+              Image(systemName: "chevron.forward").foregroundStyle(.secondary)
+                .accessibilityHidden(true)
             }
           }.padding(12).contentShape(Rectangle())
-          VStack(alignment: .leading, spacing: 4) {
+          Group {
             if let selected {
               NavigationLink {
                 ClipDetail(client: client, library: selected.libraryID, clip: selected)
@@ -161,18 +166,6 @@ struct MovieSetContent: View {
               }.buttonStyle(MediaCardButtonStyle())
             } else {
               row
-            }
-            if let version, film.versions.count > 1 {
-              Picker(
-                "播放版本",
-                selection: Binding(get: { version.id }, set: { choices[film.key] = $0 })
-              ) {
-                ForEach(film.versions) { copy in
-                  Text(URL(fileURLWithPath: copy.path).lastPathComponent)
-                    .tag(copy.id).disabled(!copy.playable)
-                }
-              }
-              .padding([.horizontal, .bottom], 12)
             }
           }.background(.secondary.opacity(0.06), in: .rect(cornerRadius: 12))
         }

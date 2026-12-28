@@ -17,10 +17,7 @@ struct MovieSet: Identifiable, Decodable {
       return versions.contains(where: \.playable) ? "已收录" : "暂不可播放"
     }
 
-    func selected(_ choices: [String: String]) -> Version? {
-      versions.first { $0.playable && $0.id == choices[key] }
-        ?? versions.first(where: \.playable)
-    }
+    var defaultVersion: Version? { versions.first(where: \.playable) }
   }
 
   let id, title, poster, backdrop, summary: String
@@ -28,7 +25,7 @@ struct MovieSet: Identifiable, Decodable {
   let owned, missing: Int
   let items: [Film]
 
-  var coverIDs: [String] { items.compactMap { $0.selected([:])?.id } }
+  var coverIDs: [String] { items.compactMap { $0.defaultVersion?.id } }
 
   var counts: String { "已收录 \(owned) 部 · 缺失 \(missing) 部" }
 
@@ -39,9 +36,9 @@ struct MovieSet: Identifiable, Decodable {
     return url
   }
 
-  func queue(_ clips: [String: Clip], choices: [String: String]) -> [Clip] {
+  func queue(_ clips: [String: Clip]) -> [Clip] {
     items.compactMap { item in
-      guard let version = item.selected(choices), let clip = clips[version.id], clip.playable
+      guard let version = item.defaultVersion, let clip = clips[version.id], clip.playable
       else { return nil }
       return clip
     }

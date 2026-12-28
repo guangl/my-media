@@ -227,12 +227,40 @@ struct EpisodeWindow {
     let id = anchor == "recent" ? page.episodeRecent : anchor
     guard !anchor.hasPrefix("start:"), let item = page.items.first(where: { $0.id == id }),
       let season = page.episodeSeasons.first(where: { $0.season == item.season }),
-      season.count <= 12, !season.firstID.isEmpty
+      season.count <= 24, !season.firstID.isEmpty
     else { return nil }
     let section = EpisodeSection(
       id: item.season, items: page.items.filter { $0.season == item.season })
     guard section.representatives(currentID: id).count < Int(season.count) else { return nil }
     return "start:" + season.firstID
+  }
+
+  // Build at most two 12-episode pages before the strip gets its initial scroll position.
+  static func filledSeason(
+    _ page: Page, anchor: String, load: (String) async throws -> Page
+  ) async throws -> Page {
+    guard let start = seasonStart(page, anchor: anchor) else { return page }
+    let id = anchor == "recent" ? page.episodeRecent : anchor
+    guard let item = page.items.first(where: { $0.id == id }),
+      let season = page.episodeSeasons.first(where: { $0.season == item.season })
+    else { return page }
+    var full = page.items.first?.id == season.firstID ? page : try await load(start)
+    if season.count > 12, !full.episodeFollowing.isEmpty {
+      let next = full.episodeFollowing
+      try Task.checkCancellation()
+      let second = try await load(next)
+      var window = EpisodeWindow()
+      window.replace(full)
+      window.extend(second, at: next, rows: &full.items)
+      full.episodeFollowing = window.following
+    }
+    let section = EpisodeSection(
+      id: item.season, items: full.items.filter { $0.season == item.season })
+    guard section.items.contains(where: { $0.id == id }),
+      section.representatives(currentID: id).count == Int(season.count)
+    else { return page }
+    full.episodeRecent = page.episodeRecent
+    return full
   }
 
   static func fetch(
@@ -244,14 +272,12 @@ struct EpisodeWindow {
     var page = try await CatalogClient(client.address).fetch(
       request(library: library, clip: clip, anchor: anchor))
     try Task.checkCancellation()
-    // A page anchored at the finale can contain only the last five episodes.
-    // Fill short seasons before mounting the strip so dragging cannot shift its origin.
-    if fillSeason, let start = seasonStart(page, anchor: anchor),
-      let full = try? await CatalogClient(client.address).fetch(
-        request(library: library, clip: clip, anchor: start)),
-      full.items.contains(where: { $0.id == (anchor == "recent" ? page.episodeRecent : anchor) })
-    {
-      return full
+    if fillSeason {
+      let filled = try? await filledSeason(page, anchor: anchor) { start in
+        try await CatalogClient(client.address).fetch(
+          request(library: library, clip: clip, anchor: start))
+      }
+      if let filled { page = filled }
     }
     try Task.checkCancellation()
     if page.episodeSeasons.isEmpty && !page.items.isEmpty {

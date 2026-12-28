@@ -173,3 +173,67 @@ struct SubscriptionWorkCard: View {
     }.accessibilityElement(children: .combine)
   }
 }
+
+struct SubscriptionEditorHeader: View {
+  let removing: Bool
+  @Environment(\.dismiss) private var dismiss
+  @State private var hovered = false
+
+  var body: some View {
+    HStack {
+      Text(removing ? "确认取消订阅？" : "管理订阅")
+        .font(.system(size: 15, weight: .semibold)).accessibilityAddTraits(.isHeader)
+      Spacer()
+      Button {
+        dismiss()
+      } label: {
+        Image(systemName: "xmark").font(.system(size: 14, weight: .medium))
+          .foregroundStyle(hovered ? Color.primary : .secondary)
+          .frame(width: 44, height: 44)
+          .background(Color.primary.opacity(hovered ? 0.09 : 0), in: Circle())
+          .contentShape(Circle())
+      }.buttonStyle(.plain).onHover { hovered = $0 }
+        .accessibilityLabel("关闭").keyboardShortcut(.cancelAction)
+    }
+  }
+}
+
+struct SubscriptionEditorActions: View {
+  let enabled: Bool
+  @Binding var removing: Bool
+  let update: (Bool) -> Void
+  @Environment(\.dynamicTypeSize) private var typeSize
+
+  var body: some View {
+    let layout =
+      typeSize.isAccessibilitySize
+      ? AnyLayout(VStackLayout(spacing: 10))
+      : AnyLayout(HStackLayout(spacing: 10))
+    layout {
+      if removing {
+        Button {
+          removing = false
+        } label: {
+          Text("保留订阅").frame(maxWidth: .infinity)
+        }.buttonStyle(MediaButtonStyle(.secondary))
+        Button(role: .destructive) {
+          update(true)
+        } label: {
+          Text("确认取消").frame(maxWidth: .infinity)
+        }.buttonStyle(MediaButtonStyle(.primary))
+      } else {
+        Button(role: .destructive) {
+          removing = true
+        } label: {
+          Label("取消订阅", systemImage: "trash").frame(maxWidth: .infinity)
+        }.buttonStyle(MediaButtonStyle(.secondary))
+        Button {
+          update(false)
+        } label: {
+          Label(enabled ? "暂停订阅" : "恢复订阅", systemImage: enabled ? "pause.fill" : "play.fill")
+            .foregroundStyle(.tint).frame(maxWidth: .infinity)
+        }.buttonStyle(MediaButtonStyle(.secondary))
+      }
+    }
+  }
+}

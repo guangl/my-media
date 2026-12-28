@@ -56,9 +56,9 @@ private func movie(_ id: String) -> Clip {
   let group = try #require(sets.visible.first)
   let clips = ["a", "a2", "c", "c2", "d"].map(movie)
   let available = Dictionary(uniqueKeysWithValues: clips.map { ($0.id, $0) })
-  let queue = group.queue(available, choices: ["c": "c2", "a": "a"])
-  #expect(queue.map(\.id) == ["c2", "a2"])
-  #expect(group.queue(["a2": movie("a2")], choices: [:]).map(\.id) == ["a2"])
+  let queue = group.queue(available)
+  #expect(queue.map(\.id) == ["c", "a2"])
+  #expect(group.queue(["a2": movie("a2")]).map(\.id) == ["a2"])
   #expect(group.items.map(\.status) == ["已收录", "缺失", "已收录"])
   let screen = PlayerScreen(
     client: PlaybackClient(address: "file:///offline"), clip: queue[0], episodes: queue,
@@ -80,12 +80,18 @@ private func movie(_ id: String) -> Clip {
         MovieSetMenu(client: client, sets: sets, key: UUID().uuidString, override: .constant(nil))
       })
     try await render(NavigationStack { MovieSetView(client: client, group: group) })
+    var watched = movie("c")
+    watched.progress.watched = true
+    var watching = movie("a2")
+    watching.progress.position = 900
+    watching.progress.duration = 3600
     try await render(
       NavigationStack {
         MovieSetContent(
-          client: client, group: group, clips: ["c": movie("c"), "a2": movie("a2")], failed: false,
+          client: client, group: group, clips: ["c": watched, "a2": watching], failed: false,
           retry: {})
-      }, snapshot: ProcessInfo.processInfo.environment["MYMEDIA_MOVIE_SET_SNAPSHOT"])
+      }.background(Color(nsColor: .windowBackgroundColor)),
+      snapshot: ProcessInfo.processInfo.environment["MYMEDIA_MOVIE_SET_SNAPSHOT"])
   }
 
   @Test(.enabled(if: ProcessInfo.processInfo.environment["MYMEDIA_PEOPLE_URL"] != nil))
@@ -103,7 +109,7 @@ private func movie(_ id: String) -> Clip {
     let ids = group.items.flatMap(\.versions).map(\.id)
     let clips = try await client.clips(ids)
     let queue = group.queue(
-      Dictionary(uniqueKeysWithValues: clips.map { ($0.id, $0) }), choices: [:])
+      Dictionary(uniqueKeysWithValues: clips.map { ($0.id, $0) }))
     #expect(queue.map(\.externalID) == ["1", "2"])
   }
 #endif

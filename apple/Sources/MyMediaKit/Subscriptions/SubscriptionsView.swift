@@ -111,13 +111,12 @@ struct SubscriptionContent: View {
     -> some View
   {
     let data = library.data
-    if data.preview || page == .subscriptions || page == .downloads
-      || page == .search(.anime)
+    if data.preview {
+      MediaNotice("验收副本 · 仅模拟匹配", .info).subscriptionRow(vertical: 10)
+    } else if !data.live
+      && (page == .subscriptions || page == .downloads || page == .search(.anime))
     {
-      MediaNotice(
-        data.preview ? "验收副本 · 仅模拟匹配" : data.live ? "自动调度中" : "调度已暂停",
-        data.preview ? .info : data.live ? .success : .warning
-      ).subscriptionRow(vertical: 10)
+      MediaNotice("调度已暂停", .warning).subscriptionRow(vertical: 10)
     }
     switch page {
     case .subscriptions:
@@ -293,13 +292,12 @@ struct SubscriptionContent: View {
   }
 }
 
-private struct SubscriptionEditor: View {
+struct SubscriptionEditor: View {
   let service: SubscriptionService
   let key: String
   let show: SubscriptionShow
   let work: SubscriptionSnapshot.Item?
   let saved: () -> Void
-  @Environment(\.dismiss) private var dismiss
   @Environment(\.dynamicTypeSize) private var typeSize
   @State private var message = ""
   @State private var working = false
@@ -307,63 +305,44 @@ private struct SubscriptionEditor: View {
 
   var body: some View {
     #if os(macOS)
-      panel.frame(width: 400).mediaPanelTheme()
+      panel.frame(width: 448).mediaPanelTheme()
     #else
       ScrollView {
         panel
       }.scrollBounceBehavior(.basedOnSize)
-        .presentationDetents(typeSize.isAccessibilitySize ? [.large] : [.height(258), .large])
+        .presentationDetents(typeSize.isAccessibilitySize ? [.large] : [.height(370), .large])
         .presentationDragIndicator(.visible)
     #endif
   }
 
   private var panel: some View {
-    VStack(alignment: .leading, spacing: 18) {
-      HStack(alignment: .top, spacing: 8) {
-        if let work {
-          SubscriptionWorkCard(item: work, show: show, expanded: true)
-        } else {
-          Text(show.displayTitle).font(.title2.bold())
-            .privacySensitive(show.kind == SubscriptionKind.avCode.rawValue)
-            .frame(maxWidth: .infinity, alignment: .leading)
+    VStack(alignment: .leading, spacing: 16) {
+      SubscriptionEditorHeader(removing: removing)
+      if let work {
+        SubscriptionWorkCard(item: work, show: show, expanded: true)
+      } else {
+        Text(show.displayTitle).font(.title2.bold())
+          .privacySensitive(show.kind == SubscriptionKind.avCode.rawValue)
+      }
+      if removing {
+        Text("停止追踪这部作品，已入库的文件会保留。").font(.callout)
+      } else {
+        if !show.detail.isEmpty {
+          Text(show.detail).font(.callout).foregroundStyle(Color.subscriptionDetail)
         }
-        Button("关闭", systemImage: "xmark") { dismiss() }
-          .buttonStyle(MediaButtonStyle(.icon)).keyboardShortcut(.cancelAction)
-      }
-      if !show.detail.isEmpty {
-        Text(show.detail).font(.callout).foregroundStyle(Color.subscriptionDetail)
-      }
-      if let hint = work?.hint, !hint.isEmpty {
-        Text(hint).font(.callout).foregroundStyle(Color.subscriptionDetail)
-          .privacySensitive(work?.privateItem == true)
+        if let hint = work?.hint, !hint.isEmpty {
+          Label(hint, systemImage: "exclamationmark.circle")
+            .font(.callout.weight(.medium)).foregroundStyle(.orange)
+            .frame(maxWidth: .infinity, alignment: .leading).padding(12)
+            .background(.orange.opacity(0.09), in: .rect(cornerRadius: 10))
+            .privacySensitive(work?.privateItem == true)
+        }
       }
       if !message.isEmpty { MediaNotice(message, .error) }
-      Divider()
-      let layout =
-        typeSize.isAccessibilitySize
-        ? AnyLayout(VStackLayout(spacing: 10))
-        : AnyLayout(HStackLayout(spacing: 12))
-      layout {
-        Button(role: .destructive) {
-          removing = true
-        } label: {
-          Label("取消订阅", systemImage: "trash").frame(maxWidth: .infinity)
-        }.buttonStyle(MediaButtonStyle(.secondary))
-          .confirmationDialog("确认取消此订阅？", isPresented: $removing, titleVisibility: .visible) {
-            Button("取消订阅", role: .destructive) { update(true) }
-            Button("保留订阅", role: .cancel) {}
-          } message: {
-            Text("已入库的文件会保留。")
-          }
-        Button {
-          update(false)
-        } label: {
-          let enabled = show.enabled == true
-          Label(enabled ? "暂停订阅" : "恢复订阅", systemImage: enabled ? "pause.fill" : "play.fill")
-            .frame(maxWidth: .infinity)
-        }.buttonStyle(MediaButtonStyle(.primary))
-      }
-    }.padding(22).disabled(working).interactiveDismissDisabled(working)
+      SubscriptionEditorActions(enabled: show.enabled == true, removing: $removing, update: update)
+    }.padding([.horizontal, .bottom], 20).padding(.top, 10)
+      .onChange(of: removing) { message = "" }
+      .disabled(working).interactiveDismissDisabled(working)
   }
 
   private func update(_ remove: Bool) {

@@ -9,16 +9,16 @@ import Testing
   import AppKit
 #endif
 
-private func episodeRows() -> [Clip] {
+private func episodeRows(count: Int = 5, season: String = "1") -> [Clip] {
   let library = UUID().uuidString
-  return (1...5).map { number in
+  return (1...count).map { number in
     var item = Clip()
     item.id = UUID().uuidString
     item.libraryID = library
     item.series = "蓝色海岸"
     item.title = item.series
     item.playable = true
-    item.season = "1"
+    item.season = season
     item.episode = String(number)
     item.fields = [
       ("genres", "剧情、奇幻"), ("rating", "8.3"), ("tmdbScore", "8"), ("tmdbVotes", "234"),
@@ -315,51 +315,45 @@ private func episodeRows() -> [Clip] {
   }
 
   @Test @MainActor func lastEpisodeRemainsVisibleAfterCardWidthChanges() async throws {
-    var rows = episodeRows()
-    for number in 6...12 {
-      var row = rows[0]
-      row.id = UUID().uuidString
-      row.episode = String(number)
-      rows.append(row)
-    }
+    let rows = episodeRows(count: 24)
     func picker(_ season: [Clip], _ index: Int) -> some View {
       EpisodePicker(
         client: PlaybackClient(address: "file:///isolated"), episodes: season,
-        current: season[index],
-        resume: nil, window: EpisodeWindow(), request: { _ in },
+        current: season[index], resume: nil, window: EpisodeWindow(), request: { _ in },
         controls: { EmptyView() })
     }
-    let host = NSHostingView(rootView: picker(rows, 11))
+    let host = NSHostingView(rootView: picker(rows, 23))
     host.sizingOptions = []
     let window = NSWindow(
       contentRect: .zero, styleMask: .borderless, backing: .buffered, defer: false)
     window.isReleasedWhenClosed = false
     window.contentView = host
     defer { window.close() }
-    for width in [760, 1180] {
-      window.setContentSize(CGSize(width: width, height: 330))
+    func laidOutStrip() async throws -> NSScrollView {
       host.layoutSubtreeIfNeeded()
       try await Task.sleep(for: .milliseconds(200))
-      let scroll = try #require(scrollView(host))
+      return try #require(scrollView(host))
+    }
+    for width in [760, 1180] {
+      window.setContentSize(CGSize(width: width, height: 330))
+      let scroll = try await laidOutStrip()
       let document = try #require(scroll.documentView)
       #expect(document.bounds.width > CGFloat(width))
       #expect(document.bounds.maxX - scroll.documentVisibleRect.maxX <= 5)
     }
-    var other = rows
-    for index in other.indices {
-      other[index].season = "2"
-      other[index].id = UUID().uuidString
-    }
+    let strip = try #require(scrollView(host))
+    let target = strip.documentVisibleRect.minX - strip.contentSize.width / 5
+    strip.contentView.scroll(to: CGPoint(x: target, y: 0))
+    try await Task.sleep(for: .milliseconds(200))
+    #expect(strip.documentVisibleRect.minX >= target - 5)
+    #expect(strip.documentVisibleRect.minX <= target + 5)
+    let other = episodeRows(count: 24, season: "2")
     for _ in 0..<2 {
       host.rootView = picker(other, 0)
-      host.layoutSubtreeIfNeeded()
-      try await Task.sleep(for: .milliseconds(200))
-      let first = try #require(scrollView(host))
+      let first = try await laidOutStrip()
       #expect(abs(first.documentVisibleRect.minX) <= 5)
-      host.rootView = picker(rows, 11)
-      host.layoutSubtreeIfNeeded()
-      try await Task.sleep(for: .milliseconds(200))
-      let last = try #require(scrollView(host))
+      host.rootView = picker(rows, 23)
+      let last = try await laidOutStrip()
       let document = try #require(last.documentView)
       #expect(document.bounds.maxX - last.documentVisibleRect.maxX <= 5)
     }

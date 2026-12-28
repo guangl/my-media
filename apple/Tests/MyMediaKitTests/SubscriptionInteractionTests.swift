@@ -6,6 +6,30 @@
   @testable import MyMediaKit
 
   @Suite(.serialized) @MainActor struct SubscriptionInteractionTests {
+    @Test func subscriptionEditorKeepsCancellationSeparateFromToggle() async throws {
+      let fixture = SubscriptionFixture()
+      let data = try await fixture.service.library().data
+      let show = try #require(data.shows["current"])
+      let work = try #require(data.items.first { $0.id == "current" })
+      let editor = SubscriptionEditor(
+        service: fixture.service, key: work.id, show: show, work: work, saved: {})
+      let screen = SubscriptionWindow(
+        editor.frame(maxHeight: .infinity, alignment: .bottom), width: 448)
+      defer { screen.close() }
+      try await screen.wait("editor") { screen.window.contentView != nil }
+      let left = CGPoint(x: 120, y: 37)
+      let right = CGPoint(x: 328, y: 37)
+      try screen.click(left)
+      try await Task.sleep(for: .milliseconds(150))
+      #expect(fixture.requests("delete").isEmpty)
+      try screen.click(left)
+      try await Task.sleep(for: .milliseconds(150))
+      try screen.click(right)
+      try await screen.wait("resume") { fixture.requests("toggle").count == 1 }
+      #expect(fixture.saved["current"]?["enabled"] as? Bool == true)
+      #expect(fixture.requests("delete").isEmpty)
+    }
+
     @Test func subscriptionListFiltersLocallyAndPreservesProviderHints() async throws {
       let fixture = SubscriptionFixture()
       fixture.saved["private"] = [
