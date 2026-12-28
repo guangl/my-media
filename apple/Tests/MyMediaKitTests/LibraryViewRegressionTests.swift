@@ -36,12 +36,13 @@
     func wait(until ready: () -> Bool, sourceLocation: SourceLocation = #_sourceLocation)
       async throws
     {
-      let deadline = ContinuousClock.now.advanced(by: .seconds(5))
-      repeat {
+      // Count layout passes so other tests using the main actor cannot exhaust
+      // the five-second polling budget before the first view update.
+      for _ in 0..<250 {
         host.layoutSubtreeIfNeeded()
         if ready() { return }
         try await Task.sleep(for: .milliseconds(20))
-      } while ContinuousClock.now < deadline
+      }
       try #require(
         ready(), "The control did not reach the expected state", sourceLocation: sourceLocation)
     }

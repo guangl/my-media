@@ -38,15 +38,16 @@
     var fields: [NSTextField] { controls(NSTextField.self).filter(\.isEditable) }
 
     func wait(_ reason: String, until ready: () -> Bool) async throws {
-      let deadline = ContinuousClock.now + .seconds(5)
-      repeat {
+      // Count layout passes so other tests using the main actor cannot exhaust
+      // the five-second polling budget before the first view update.
+      for _ in 0..<250 {
         try await Task.sleep(for: .milliseconds(20))
         window.contentView?.layoutSubtreeIfNeeded()
         if ready() {
           try await Task.sleep(for: .milliseconds(110))
           if ready() { return }
         }
-      } while ContinuousClock.now < deadline
+      }
       try #require(ready(), "Timed out waiting for \(reason)")
     }
 

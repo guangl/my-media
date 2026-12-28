@@ -48,9 +48,64 @@
       try await verifyWindow(titled: true, path: nil)
     }
 
-    // Swift Testing has no foreground app to make this window key.
+    @Test func pipRestoresOnlyItsAttachedPlayerBeforeScrubbing() async throws {
+      guard AVPictureInPictureController.isPictureInPictureSupported() else { return }
+      let window = FixtureWindow(titled: false, simulate: true)
+      let model = PlayerModel(client: PlaybackClient(address: ""), downloads: nil)
+      defer {
+        model.close()
+        window.close()
+      }
+      window.contentView = NSHostingView(rootView: InlinePlayer(model: model, standardRange: false))
+      window.orderFront(nil)
+      for _ in 0..<100 where model.floating == nil {
+        try await Task.sleep(for: .milliseconds(10))
+      }
+      let controller = try #require(model.floating)
+      let surface = try #require(controller.delegate as? PlaybackSurface)
+      try #require(surface.window === window && window.isVisible)
+      let initial = window.frontRequests
+      var results: [Bool] = []
+      func restore() {
+        surface.pictureInPictureController(
+          controller,
+          restoreUserInterfaceForPictureInPictureStopWithCompletionHandler: { results.append($0) })
+      }
+      for fullscreen in [false, true] {
+        window.simulatedFullscreen = fullscreen
+        surface.pictureInPictureControllerDidStartPictureInPicture(controller)
+        #expect(!window.simulatedFullscreen)
+        restore()
+        surface.pictureInPictureControllerDidStopPictureInPicture(controller)
+        #expect(window.simulatedFullscreen == fullscreen)
+        #expect(model.native === surface.video.player && !model.finished)
+      }
+      #expect(window.frontRequests == initial + 4)
+      // Closing PiP without requesting restoration must not steal focus.
+      surface.pictureInPictureControllerDidStopPictureInPicture(controller)
+      #expect(window.frontRequests == initial + 4)
+      // A quick restore can beat AppKit's exit animation. Do not toggle
+      // fullscreen twice during the same transition.
+      window.deferExitNotification = true
+      surface.pictureInPictureControllerDidStartPictureInPicture(controller)
+      restore()
+      surface.pictureInPictureControllerDidStopPictureInPicture(controller)
+      #expect(!window.simulatedFullscreen)
+      NotificationCenter.default.post(name: NSWindow.didExitFullScreenNotification, object: window)
+      #expect(window.simulatedFullscreen)
+      restore()
+      model.floating = nil
+      surface.pictureInPictureControllerDidStopPictureInPicture(controller)
+      restore()
+      model.floating = controller
+      window.contentView = nil
+      restore()
+      #expect(results == [true, true, true, true, false, false])
+      #expect(window.frontRequests == initial + 7)
+    }
   }
 
+  // Swift Testing has no foreground app to make this window key.
   private final class FixtureWindow: NSWindow {
     override var isKeyWindow: Bool { true }
     // Without a display, entering a real fullscreen Space yields a zero-sized window.
@@ -92,61 +147,6 @@
           ? NSWindow.didEnterFullScreenNotification : NSWindow.didExitFullScreenNotification,
         object: self)
     }
-  }
-
-  @Test @MainActor func pipRestoresOnlyItsAttachedPlayerBeforeScrubbing() async throws {
-    guard AVPictureInPictureController.isPictureInPictureSupported() else { return }
-    let window = FixtureWindow(titled: false, simulate: true)
-    let model = PlayerModel(client: PlaybackClient(address: ""), downloads: nil)
-    defer {
-      model.close()
-      window.close()
-    }
-    window.contentView = NSHostingView(rootView: InlinePlayer(model: model, standardRange: false))
-    window.orderFront(nil)
-    for _ in 0..<100 where model.floating == nil {
-      try await Task.sleep(for: .milliseconds(10))
-    }
-    let controller = try #require(model.floating)
-    let surface = try #require(controller.delegate as? PlaybackSurface)
-    let initial = window.frontRequests
-    var results: [Bool] = []
-    func restore() {
-      surface.pictureInPictureController(
-        controller,
-        restoreUserInterfaceForPictureInPictureStopWithCompletionHandler: { results.append($0) })
-    }
-    for fullscreen in [false, true] {
-      window.simulatedFullscreen = fullscreen
-      surface.pictureInPictureControllerDidStartPictureInPicture(controller)
-      #expect(!window.simulatedFullscreen)
-      restore()
-      surface.pictureInPictureControllerDidStopPictureInPicture(controller)
-      #expect(window.simulatedFullscreen == fullscreen)
-      #expect(model.native === surface.video.player && !model.finished)
-    }
-    #expect(window.frontRequests == initial + 4)
-    // Closing PiP without requesting restoration must not steal focus.
-    surface.pictureInPictureControllerDidStopPictureInPicture(controller)
-    #expect(window.frontRequests == initial + 4)
-    // A quick restore can beat AppKit's exit animation. Do not toggle
-    // fullscreen twice during the same transition.
-    window.deferExitNotification = true
-    surface.pictureInPictureControllerDidStartPictureInPicture(controller)
-    restore()
-    surface.pictureInPictureControllerDidStopPictureInPicture(controller)
-    #expect(!window.simulatedFullscreen)
-    NotificationCenter.default.post(name: NSWindow.didExitFullScreenNotification, object: window)
-    #expect(window.simulatedFullscreen)
-    restore()
-    model.floating = nil
-    surface.pictureInPictureControllerDidStopPictureInPicture(controller)
-    restore()
-    model.floating = controller
-    window.contentView = nil
-    restore()
-    #expect(results == [true, true, true, true, false, false])
-    #expect(window.frontRequests == initial + 7)
   }
 
   @Test @MainActor func exitingFullscreenAndReplacingPlaybackLeaveSourceUntouched() async throws {
