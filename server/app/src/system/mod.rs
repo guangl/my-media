@@ -9,7 +9,7 @@ use std::sync::Arc;
 /// Composition root for request handlers. Workers receive individual resources.
 pub(crate) struct System {
     pub(crate) database: Arc<Database>,
-    pub(crate) reads: Reads,
+    pub(crate) reads: Arc<Reads>,
     pub(crate) search: Arc<Search>,
     pub(crate) budget: Budget,
     pub(crate) scans: Arc<ScanQueue>,

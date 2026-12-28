@@ -32,6 +32,15 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
             CASE WHEN n=1 THEN '10' ELSE '2' END,'2025','','','local',''
           FROM generate_series(1,65) i,generate_series(1,4) n""", (lib, str(area)))
         query = dict(libraryId=lib, searchGroup="series")
+        # Simulate crossing the refresh deadline without touching the revision
+        # trigger. Only this fixture writes the generated projection directly.
+        before = api("Catalog", query)
+        due = db.execute("""UPDATE mymedia.catalog_card SET refresh_at=now()-interval '1 second'
+                            WHERE path='show-1-1' AND NOT active RETURNING id""").fetchone()[0]
+        assert api("Catalog", query)["pending"] == before.get("pending", 0) + 1
+        db.execute("""UPDATE mymedia.catalog_card c SET refresh_at=i.refresh_at
+                      FROM mymedia.catalog_item i WHERE c.id=i.id AND c.id=%s""", (due,))
+        assert api("Catalog", query).get("pending", 0) == before.get("pending", 0)
         missing = dict(query, criteria=[dict(key="gaps", value="yes")])
         complete = dict(query, criteria=[dict(key="gaps", value="no")])
         assert not api("Catalog", missing).get("items")

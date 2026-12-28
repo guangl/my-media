@@ -103,6 +103,7 @@ async fn run(workers: &Handle) -> std::io::Result<()> {
     workers.spawn(metadata::mapping_sync::monitor(database.clone()));
     workers.spawn(metadata::mapping_sync::archive::monitor(database.clone()));
     workers.spawn(metadata::mapping_sync::imdb(database.clone()));
+    workers.spawn(user::shelf::warm(database.clone(), system.reads.clone()));
     workers.spawn(playback::warm_tracks(database.clone()));
     workers.spawn(storage::monitor(database.clone()));
     workers.spawn(metadata::artwork::portraits(database.clone()));

@@ -1,3 +1,4 @@
+use crate::infrastructure::cache::reads::Reads;
 use crate::infrastructure::db::uuid;
 use crate::infrastructure::db::{self, Result, invalid, offline};
 
@@ -10,6 +11,24 @@ use diesel::{
 };
 use diesel_async::{AsyncConnection, RunQueryDsl};
 use std::collections::HashSet;
+use std::sync::Arc;
+use std::time::Duration;
+
+/// Prime the home feed and refresh before expiry. Never hold a pooled connection
+/// while sleeping, and let foreground reads use the last valid revision.
+pub(crate) async fn warm(database: Arc<db::Database>, reads: Arc<Reads>) {
+    loop {
+        if let Some(pool) = database.configured()
+            && pool.state().idle_connections > 0
+            && let Ok(pool) = database.ready().await
+        {
+            let _ = reads
+                .warm_home(pool, async |request| handle(pool, request).await)
+                .await;
+        }
+        tokio::time::sleep(Duration::from_secs(3)).await;
+    }
+}
 
 pub async fn handle(pool: &db::Db, r: ShelfRequest) -> Result<ShelfResponse> {
     let mut conn = db::connection(pool).await?;
