@@ -15,6 +15,15 @@ WITH selected AS (
   revision=revision+1,claim=NULL,claimed_until=NULL,note='',
   fields=(CASE WHEN $5='match' AND (provider<>$6 OR external_id<>$7) THEN
      COALESCE((SELECT jsonb_object_agg(key,value) FROM jsonb_each(fields) WHERE key=ANY(locked)),'{}'::jsonb)
+     WHEN $8::jsonb ?| ARRAY['summary','episodeSummary'] THEN (
+       -- Only new prose loses its attribution. Preserve unchanged text and unrelated translations.
+       SELECT coalesce(jsonb_object_agg(k,CASE WHEN k IN ('_machine','_machineSource','_machineTarget')
+          AND jsonb_typeof(v)='object' THEN v-edited ELSE v END),'{}'::jsonb)
+       FROM jsonb_each(fields) AS old(k,v),
+         (SELECT ARRAY(SELECT key FROM jsonb_each($8::jsonb)
+            WHERE key IN ('summary','episodeSummary') AND value IS DISTINCT FROM c.fields->key) AS edited) changes
+       WHERE NOT (k='_summarySource' AND 'summary'=ANY(edited))
+         AND NOT (k='_episodeSummarySource' AND 'episodeSummary'=ANY(edited)))
      ELSE fields END)||$8::jsonb,
   locked=ARRAY(SELECT DISTINCT k FROM unnest(locked||ARRAY(SELECT jsonb_object_keys($8::jsonb))) k WHERE k<>ALL($9::text[])),
   series=COALESCE($8::jsonb->>'series',series),season=COALESCE($8::jsonb->>'season',season),episode=COALESCE($8::jsonb->>'episode',episode),

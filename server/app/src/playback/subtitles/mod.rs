@@ -7,7 +7,7 @@ use axum::{
 };
 use flate2::{Compression, write::GzEncoder};
 use media_format_core::Subtitle;
-pub(super) use selection::automatic;
+pub(super) use selection::{automatic, timed};
 use serde_json::Value;
 use std::{collections::VecDeque, io::Write as _, sync::Mutex, time::Duration};
 #[cfg(test)]

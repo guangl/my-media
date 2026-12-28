@@ -24,6 +24,8 @@ const FILM_CLASSES: &[&str] = &[
     "Q506240",
     "Q24862",
     "Q24869",
+    "Q17517379", // Animated short film
+    "Q917641",   // Open-source film
 ];
 const SERIES_CLASSES: &[&str] = &["Q5398426", "Q1259759", "Q581714", "Q526877", "Q63952888"];
 
@@ -80,6 +82,16 @@ async fn entities(
     }
 }
 
+pub(in crate::metadata) fn search_query(kind: MediaKind, query: &str) -> String {
+    let filter = classes(kind)
+        .iter()
+        .map(|id| format!("P31={id}"))
+        .collect::<Vec<_>>()
+        .join("|");
+    let title = query.replace(['"', '\\'], " ");
+    format!("\"{}\" haswbstatement:{filter}", title.trim())
+}
+
 pub(super) async fn search(
     client: &Client,
     cache: &EntityCache,
@@ -89,13 +101,7 @@ pub(super) async fn search(
     let search_hits = if valid_id(query) {
         vec![query.to_owned()]
     } else {
-        let filter = classes(kind)
-            .iter()
-            .map(|id| format!("P31={id}"))
-            .collect::<Vec<_>>()
-            .join("|");
-        let title = query.replace(['"', '\\'], " ");
-        let search = format!("\"{}\" haswbstatement:{filter}", title.trim());
+        let search = search_query(kind, query);
         let data = api(
             client,
             &[
@@ -240,7 +246,7 @@ async fn entity_response(
     }
 }
 
-pub(super) fn matches_kind(entity: &Value, kind: MediaKind) -> bool {
+pub(in crate::metadata) fn matches_kind(entity: &Value, kind: MediaKind) -> bool {
     item_ids(entity, "P31").any(|id| classes(kind).contains(&id))
 }
 
@@ -421,7 +427,10 @@ pub(super) async fn details(client: &Client, id: &str, entity: Arc<Value>) -> So
     source
 }
 
-fn claim_values<'a>(entry: &'a Value, property: &str) -> impl Iterator<Item = &'a Value> {
+pub(in crate::metadata) fn claim_values<'a>(
+    entry: &'a Value,
+    property: &str,
+) -> impl Iterator<Item = &'a Value> {
     entry["claims"][property]
         .as_array()
         .into_iter()
@@ -489,10 +498,14 @@ fn date(value: &Value) -> Option<&str> {
     }
 }
 
+pub(in crate::metadata) fn publication_date(entity: &Value) -> Option<&str> {
+    claim_values(entity, "P577").filter_map(date).min()
+}
+
 fn release_date(entity: &Value) -> Option<&str> {
     claim_values(entity, "P580")
         .find_map(date)
-        .or_else(|| claim_values(entity, "P577").filter_map(date).min())
+        .or_else(|| publication_date(entity))
 }
 
 fn quantity(value: &Value) -> Option<f64> {

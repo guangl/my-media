@@ -80,6 +80,17 @@ pub(super) async fn reserve() -> Result<SemaphorePermit<'static>> {
     acquire_probe(&PROBES, &WAITING, Duration::from_secs(10)).await
 }
 
+// Earlier probe files lacked the forced flag. Refresh only affected files
+// on playback instead of invalidating the entire library cache.
+pub(super) fn usable_probe(info: &Value) -> bool {
+    info["format"]["format_name"].is_string()
+        && info["streams"].as_array().is_some_and(|streams| {
+            streams.iter().all(|stream| {
+                stream["codec_type"] != "subtitle" || stream["disposition"]["forced"].is_number()
+            })
+        })
+}
+
 // Only publish new metadata after the caller has revalidated the file.
 pub(super) async fn load(
     path: &str,
@@ -97,8 +108,7 @@ pub(super) async fn load(
     } else {
         let version = fp.rsplit_once(':').map_or(fp, |(v, _)| v);
         if let Ok(bytes) = tokio::fs::read(probe_file(path, version)).await
-            && serde_json::from_slice::<Value>(&bytes)
-                .is_ok_and(|v| v["streams"].is_array() && v["format"]["format_name"].is_string())
+            && serde_json::from_slice::<Value>(&bytes).is_ok_and(|v| usable_probe(&v))
         {
             Bytes::from(bytes)
         } else {
@@ -176,7 +186,7 @@ pub(super) async fn probe_bytes(path: &str) -> Result<Bytes> {
             .ok_or_else(|| invalid("无法读取视频轨道"));
     }
     let _guard = telemetry::Counter::enter(&telemetry::CHILDREN);
-    let out=tokio::time::timeout(Duration::from_secs(12),probe(path).args(["-show_entries","format=format_name,start_time,duration,bit_rate:stream=codec_type,codec_name,pix_fmt,codec_tag_string,avg_frame_rate,width,height,channels,sample_rate,bit_rate:stream_side_data=side_data_type,dv_profile:stream_tags=language,title:stream_disposition=attached_pic,comment,hearing_impaired:chapter=start_time:chapter_tags=title","-of","json","-i",path]).output()).await;
+    let out=tokio::time::timeout(Duration::from_secs(12),probe(path).args(["-show_entries","format=format_name,start_time,duration,bit_rate:stream=codec_type,codec_name,pix_fmt,codec_tag_string,avg_frame_rate,width,height,channels,sample_rate,bit_rate:stream_side_data=side_data_type,dv_profile:stream_tags=language,title:stream_disposition=attached_pic,comment,forced,hearing_impaired:chapter=start_time:chapter_tags=title","-of","json","-i",path]).output()).await;
     if let Ok(Ok(v)) = out
         && v.status.success()
     {

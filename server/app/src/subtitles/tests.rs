@@ -70,11 +70,13 @@ async fn matches_only_exact_single_file_subtitles() {
     );
     let item = |id, lang, exact| json!({"attributes":{"moviehash_match":exact,"language":lang,"files":[{"file_id":id}]}});
     let mut reply = json!({"data":[item(1,"zh",false),item(2,"en",true),item(3,"ja",true)]});
-    assert_eq!(candidate(&reply), Some((3, false)));
+    assert_eq!(candidate(&reply, "zh-CN"), Some((3, false)));
+    assert_eq!(candidate(&reply, "en-US"), Some((2, true)));
+    assert_eq!(candidate(&reply, "ja-JP"), Some((3, true)));
     reply["data"][0]["attributes"]["moviehash_match"] = json!(true);
-    assert_eq!(candidate(&reply), Some((1, true)));
+    assert_eq!(candidate(&reply, "zh-CN"), Some((1, true)));
     reply["data"][0]["attributes"]["files"] = json!([{"file_id":1},{"file_id":3}]);
-    assert_eq!(candidate(&reply), Some((3, false)));
+    assert_eq!(candidate(&reply, "zh-CN"), Some((3, false)));
     assert!(trusted(
         &Url::parse("https://dl.opensubtitles.org/file").unwrap()
     ));

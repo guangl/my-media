@@ -29,7 +29,7 @@
 
 - **单人使用**。在可信局域网内手动填写服务器地址，无账号和配对流程。首版支持 Mac 和 iPhone，界面使用简体中文。暂缓 iPad、Apple TV、公网访问和 iCloud。
 - **独立建库**。开放电影、电视剧、番剧和纪录片四类媒体库。重新扫描指定目录，不迁移 Emby 的条目、收藏和观看历史。结构化资料存入 PostgreSQL，图片集中放在应用数据目录，视频旁不新增 NFO 或海报。重新扫描无法找回个人记录。
-- **入库与订阅**。片屿从目录接收视频。可选的独立订阅服务供 [Web](web/src/features/subscriptions) 和 [Apple](apple/Sources/MyMediaKit/Subscriptions) 共用，支持番剧日历、电影、按季追剧及单独开启的 AV 番号。连接方式、资源来源与私密库可见范围见[影视订阅](docs/影视订阅.md)。启用后，能访问片屿的用户都能管理订阅，请仅在可信网络使用。
+- **入库与订阅**。片屿从目录接收视频。可选的独立订阅服务供 [Web](web/src/features/subscriptions) 和 [Apple](apple/Sources/MyMediaKit/Subscriptions) 共用，支持番剧日历、电影、按季追剧及单独开启的 AV 番号。连接方式、资源来源与私密库可见范围见[影视订阅](docs/影视订阅.md)。整理顺序、语言和就绪判定见[从订阅到播放](docs/订阅到播放.md)。启用后，能访问片屿的用户都能管理订阅，请仅在可信网络使用。
 - **播放与同步**。优先原文件直放，必要时换封装、转换音轨或准备兼容副本。同一剪辑的不同画质共用进度，不同剪辑各自记录。离线可浏览缓存资料，只能播放已下载内容，回到局域网后由服务端合并记录。
 
 ### 预留的媒体类型
@@ -140,7 +140,7 @@ Rust 服务从 [main.rs](server/app/src/main.rs) 启动。每个业务模块以�
 | Web 采集 | [入口](web/src/features/harvest/Harvest.tsx)、[草稿与预览](web/src/features/harvest/HarvestDraft.tsx)、[历史](web/src/features/harvest/HarvestHistory.tsx)、[详情与纠正](web/src/features/harvest/HarvestDetail.tsx)、[导出](web/src/features/harvest/useHarvestExport.tsx) |
 | Web 队列 | [请求和选择](web/src/features/tasks/useJobQueue.ts)、[分组规则与估时](web/src/features/tasks/queue.ts)、[分组列表](web/src/features/tasks/JobGroups.tsx)、[限额和时段](web/src/features/tasks/QueueSettings.tsx) |
 | Web 概览与样式 | [面板组装](web/src/features/overview/Overview.tsx)、[媒体库](web/src/features/overview/LibraryPanel.tsx)、[服务与存储](web/src/features/overview/ServerPanels.tsx)、[最近任务](web/src/features/overview/RecentTasks.tsx)、[按需加载日志](web/src/features/overview/EventLog.tsx)、[组件样式清单](web/src/mantine.css)及[样式检查](web/tests/mantine.test.mjs)、[队列](web/src/features/tasks/queue.css)、[详情](web/src/features/catalog/details.css)、[合集](web/src/features/collections/movieSets.css)、[计划](web/src/features/configuration/schedule.css) |
-| 订阅网关与联调 | [操作白名单和转发](server/app/src/http/subscriptions/mod.rs)、[网关测试](server/app/src/http/subscriptions/tests.rs)、[临时服务](tests/local_server.py)、[跨服务联调](tests/subscriptions_stack.py)、[目录交付验收](tests/subscriptions_intake.py)、[Swift 网关测试](apple/Tests/MyMediaKitTests/SubscriptionGatewayTests.swift)、[影视订阅测试](apple/Tests/MyMediaKitTests/MediaSubscriptionTests.swift)、[原生控件回归](apple/Tests/MyMediaKitTests/SubscriptionInteractionTests.swift) |
+| 订阅网关与联调 | [操作白名单和转发](server/app/src/http/subscriptions/mod.rs)、[网关测试](server/app/src/http/subscriptions/tests.rs)、[临时服务](tests/local_server.py)、[跨服务联调](tests/subscriptions_stack.py)、[目录交付验收](tests/subscriptions_intake.py)、[就绪核验](tests/subscriptions_readiness.py)、[随片校时](tests/subscription_timing.py)、[Swift 网关测试](apple/Tests/MyMediaKitTests/SubscriptionGatewayTests.swift)、[影视订阅测试](apple/Tests/MyMediaKitTests/MediaSubscriptionTests.swift)、[原生控件回归](apple/Tests/MyMediaKitTests/SubscriptionInteractionTests.swift) |
 | Web 订阅 | [页面与操作](web/src/features/subscriptions/Subscriptions.tsx)、[列表](web/src/features/subscriptions/List.tsx)、[类型入口](web/src/features/subscriptions/MediaTypes.tsx)、[影视搜索](web/src/features/subscriptions/VideoSearch.tsx)、[检索参数](web/src/features/subscriptions/videoDiscovery.ts)、[检索与放送日历](web/src/features/subscriptions/WorkSearch.tsx)、[下载管理](web/src/features/subscriptions/DownloadTasks.tsx)、[分组与筛选](web/src/features/subscriptions/model.ts)、[订阅设置](web/src/features/subscriptions/SubscriptionSettings.tsx)、[列表测试](tests/subscriptions_browser.py)、[影视回归](tests/subscriptions_video.py)、[设置回归](tests/subscriptions_settings.py) |
 | Web 片库 | [页面](web/src/features/catalog/LibraryView.tsx)、[查询与分页](web/src/features/catalog/useLibraryCatalog.ts)、[筛选表单](web/src/features/catalog/CatalogFilters.tsx)、[选择与操作反馈](web/src/features/catalog/useCatalogSelection.ts)、[共用海报](web/src/features/common/Poster.tsx)、[扫描状态](web/src/features/catalog/useLibraryScan.ts)、[表格](web/src/features/catalog/useCatalogTable.ts)、[分页与选择](web/src/features/catalog/catalogRowsState.ts)、[批量修改和重试](web/src/features/catalog/catalogChanges.ts)、[编辑弹窗](web/src/features/catalog/CatalogDialog.tsx)、[详情](web/src/features/catalog/MediaSummary.tsx)、[目录](web/src/features/catalog/Contents.tsx) |
 | Apple 订阅 | [页面](apple/Sources/MyMediaKit/Subscriptions/SubscriptionsView.swift)、[服务请求](apple/Sources/MyMediaKit/Subscriptions/SubscriptionService.swift)、[状态与索引](apple/Sources/MyMediaKit/Subscriptions/SubscriptionModel.swift)、[时间计算](apple/Sources/MyMediaKit/Subscriptions/AirSchedule.swift)、[日历](apple/Sources/MyMediaKit/Subscriptions/AirPicker.swift)、[影视搜索](apple/Sources/MyMediaKit/Subscriptions/MediaSubscriptionSearch.swift)、[身份与检索参数](apple/Sources/MyMediaKit/Subscriptions/MediaSubscriptionQuery.swift)、[番剧搜索](apple/Sources/MyMediaKit/Subscriptions/SubscriptionSearch.swift)、[设置](apple/Sources/MyMediaKit/Subscriptions/SubscriptionSettings.swift) |
@@ -157,7 +157,9 @@ Rust 服务从 [main.rs](server/app/src/main.rs) 启动。每个业务模块以�
 | 观看顺序与版本 | [关联查询](server/app/src/catalog/watch_order)、[观看顺序规则](server/app/src/catalog/watch_order/ordering.rs)、[顺序和统计](apple/Sources/MyMediaKit/WatchOrder)、[版本推荐](apple/Sources/MyMediaKit/Versions) |
 | 设备偏好和文件 | [服务端偏好](server/app/src/appearance)、[外观](apple/Sources/MyMediaKit/Appearance)、[离线已看](apple/Sources/MyMediaKit/Library/OfflineMarks.swift)、[源文件删除](apple/Sources/MyMediaKit/FileActions) |
 | 多版本管理 | [分组与推荐](server/app/src/catalog/versions)、[局域网带宽估算](apple/Sources/MyMediaKit/Versions/NetworkSample.swift)、[管理页](web/src/features/versions)、[集成测试](tests/versions.py) |
-| 中文字幕核查与补全 | [任务、校时及服务适配](server/app/src/subtitles)、[画面核查版本](server/migrations/0009_caption_review.sql)、[管理入口](server/app/src/http/subtitles.rs)、[管理页](web/src/features/subtitles)、[测试](tests/subtitles.py)、[操作说明](docs/服务端管理.md#核实中文字幕) |
+| 订阅自动处理 | [文件身份及目标语言迁移](server/migrations/0024_subtitle_language.sql)、[就绪判定](server/app/src/subscriptions)、[任务入队](server/app/src/scanner/subtitles.sql)、[字幕变更](server/app/src/scanner/sidecars.sql)、[电影自动匹配](server/app/src/metadata/source/wikidata)、[剧情和分集简介](server/app/src/metadata/source/wikipedia)、[译文复核](https://github.com/guangl/mymedia-translation/blob/main/src/translate/proofread.rs) |
+| 字幕语言与校时 | [语言标签](server/app/src/media/language.rs)、[文本语言核对](server/app/src/media/subtitle_text.rs)、[字幕处理](server/app/src/subtitles/process)、[采样](server/app/src/subtitles/process/timing)、[偏移判定](server/crates/subtitle-core/src/timing)、[随片字幕迁移](server/migrations/0025_subtitle_timing.sql)、[校时副本归档](server/app/src/scanner/timing.rs) |
+| 字幕核查与补全 | [任务、校时及服务适配](server/app/src/subtitles)、[画面核查版本](server/migrations/0009_caption_review.sql)、[管理入口](server/app/src/http/subtitles.rs)、[管理页](web/src/features/subtitles)、[测试](tests/subtitles.py)、[操作说明](docs/服务端管理.md#核实中文字幕) |
 | 跳过片段 | [章节识别与策略](server/app/src/segments)、[IntroDB 和 TheIntroDB](server/app/src/segments/community)、[全局设置](web/src/features/segments)、[跳过模式默认值](server/migrations/0008_skip_defaults.sql)、[集成测试](tests/segments.py) |
 | 跨集音视频分析 | [队列](server/app/src/segments/analysis.rs)、[入队](server/app/src/segments/enqueue.sql)、[领取](server/app/src/background/claim.sql)、[分析任务](server/app/src/background/analysis.rs)、[采样](server/app/src/segments/fingerprint.rs)、[指纹及对齐](server/crates/media-fingerprint-core/src/lib.rs)、[对齐测试](server/crates/media-fingerprint-core/src/tests.rs) |
 | Apple 影视界面 | [首页与导航](apple/Sources/MyMediaKit/Shelf/MediaShell.swift)、[iPhone 我的](apple/Sources/MyMediaKit/Shelf/PersonalLibrary.swift)、[观看设置](apple/Sources/MyMediaKit/Appearance/ViewingSettings.swift)、[分集加载](apple/Sources/MyMediaKit/Library/EpisodeLoading.swift)、[界面测试](apple/Tests/MyMediaKitTests/CinemaTests.swift) |
@@ -239,7 +241,7 @@ MYMEDIA_MEDIA_ROOT="$(cd deploy/media && pwd -P)" cargo run --locked --manifest-
 - Mac 支持画中画、离线拖动预览与单轨校时。全屏刷新率匹配默认关闭，开启后仅在显示器有同分辨率兼容模式时切换。
 - MKV 缺失或无法使用 Cues 时，扫描器读取簇头和视频关键帧信息，将索引按文件版本写入派生缓存。首次入库可能较慢。清除缓存后需重建，原文件保持不变。
 - 集中外挂字幕放在 `MYMEDIA_DATA_DIR/shared/subtitles/active/<媒体文件 ID>/`，例如 `zh-Hans.ass`、`en.srt`。默认监听集中字幕目录，变化后自动扫描所属媒体库。在线播放和离线下载也会保留视频旁及其字幕子目录中的同名外挂。参见[集中存放外挂字幕](docs/服务端管理.md#集中存放外挂字幕)。
-- 服务端在播放和下载时自动选择中文字幕，优先简体，同等条件优先外挂。可在 Web 管理端的运行设置中关闭字幕或修改片尾操作，新会话生效。离线副本沿用下载时的配置。在线和离线外挂均支持 UTF-8 的 SRT、VTT、ASS 和 SSA。客户端用 [SwiftUI 绘制 ASS/SSA 常见样式](apple/Sources/MyMediaKit/Playback/StyledCaptions.swift)，支持字号、颜色、粗斜体、定位和移动，不完整支持卡拉 OK、矢量绘图和逐字特效。图形字幕支持 SUP 和配对的 IDX/SUB。MKS 由服务端提取支持的字幕轨。Web 管理端可发起中文核实、匹配与翻译任务。影片同目录同名前缀的独立音轨可在播放时切换。AVPlayer 切换音轨时会重新取流并保持进度。内嵌 ASS/SSA 由服务端 FFmpeg 的 subtitles 滤镜使用 libass 渲染，按每秒 8 帧叠加透明图层，保留定位、描边、颜色和运动。容器内置 Noto CJK 字体。本地 FFmpeg 缺少该滤镜时回退到 WebVTT 文字。其他文字字幕按 WebVTT 展示。PGS 和 DVD 位图字幕按每秒两帧叠加，画中画不含应用内字幕层。
+- 服务端在播放和下载时按媒体库语言自动选择字幕，中文库同时参考简繁偏好，同等条件优先外挂。可在 Web 管理端的运行设置中关闭字幕或修改片尾操作，新会话生效。离线副本沿用下载时的配置。在线和离线外挂均支持 UTF-8 的 SRT、VTT、ASS 和 SSA。客户端用 [SwiftUI 绘制 ASS/SSA 常见样式](apple/Sources/MyMediaKit/Playback/StyledCaptions.swift)，支持字号、颜色、粗斜体、定位和移动，不完整支持卡拉 OK、矢量绘图和逐字特效。图形字幕支持 SUP 和配对的 IDX/SUB。MKS 由服务端提取支持的字幕轨。Web 管理端可发起中文核实、匹配与翻译任务。影片同目录同名前缀的独立音轨可在播放时切换。AVPlayer 切换音轨时会重新取流并保持进度。内嵌 ASS/SSA 由服务端 FFmpeg 的 subtitles 滤镜使用 libass 渲染，按每秒 8 帧叠加透明图层，保留定位、描边、颜色和运动。容器内置 Noto CJK 字体。本地 FFmpeg 缺少该滤镜时回退到 WebVTT 文字。其他文字字幕按 WebVTT 展示。PGS 和 DVD 位图字幕按每秒两帧叠加，画中画不含应用内字幕层。
 - iPhone 从「我的」进入设置，Mac 使用侧栏底部齿轮或 ⌘,。首页「未观看」按作品展示未看完的电影和仍有未看完分集的剧集，每部剧定位到最早未看完的一集。片头片尾规则默认跟随 Web 管理端，也可在播放器中按作品调整。详情页选集后点主按钮播放，播放中可切换上一集、下一集，也可按季直接选集。
 - 从作品海报或「最近入库」打开已全部看完的剧集，默认选中第一集可播放的正片，已看记录保留。还有分集没看完时，「最近入库」定位到卡片对应的分集。点分集搜索结果始终打开指定集。详见[各入口的选集规则](docs/Apple双端交互规范.md#入口和返回)。
 - 在 iPhone 上点「继续观看」旁的「查看全部」，竖屏每行显示一张横版大卡片，横屏根据可用宽度排列。首页顶部自动轮播时，当前画面与下一张同步向左滑动。
@@ -272,8 +274,8 @@ MYMEDIA_MEDIA_ROOT="$(cd deploy/media && pwd -P)" cargo run --locked --manifest-
 - 暂停、租约过期和自动重试时复用任务 ID 和已完成目录的计数，从未完成目录开头继续。默认至少等待 10、20、40 秒再重试，实际启动还受队列影响。手动重试失败任务时从头计数。
 - 设置 `MYMEDIA_AUTO_IMPORT=1` 后，启用以下写入操作。只在允许自动整理的服务器上开启。
   - 沿用旧目录模板的电影库中，`.private-video` 根目录内，已采集的散放番号影片入库满两分钟后，从文件名中提取唯一番号，文件名无番号时再检查父目录。按原文件名创建子目录并移动，识别到番号时移除开头的 `[域名]@`，保留清晰度和分段标记。已有跨目录整理规则优先。使用原文件操作检查、日志和撤销机制。
-  - 同时启用 `MYMEDIA_AUTO_CAPTION_REVIEW=1` 时，目录事件、补扫和计划扫描发现的新视频在硬字幕核查后自动补全中文字幕。详见[字幕来源和翻译](docs/服务端管理.md#补全已确认缺失的字幕)。
-  - 视频库扫描将匹配唯一、已稳定的外挂字幕原件校验归档至 `data/shared/subtitles/original/<文件 ID>/`。简体和可转换的 UTF-8 中文文本、明确标记为简体的 SUP 进入 `data/shared/subtitles/active/<文件 ID>/`，其他已辨认的外语字幕只保留归档。语言或归属不明、冲突和下载中的文件保留原位。系统生成的中文字幕也转为简体。不会改写视频内封轨道。
+  - 对带有真实 `.media-subscriptions-root` 标记的普通订阅目录也可单独开启 `MYMEDIA_AUTO_CAPTION_REVIEW=1`。目录事件、补扫和计划扫描发现的新视频按库语言自动补字幕。私密订阅需要额外显式选择 `MYMEDIA_PRIVATE_AUTO_CAPTIONS=1`。详见[字幕来源和翻译](docs/服务端管理.md#补全已确认缺失的字幕)。
+  - 视频库扫描将匹配唯一、已稳定的外挂字幕原件校验归档至 `data/shared/subtitles/original/<文件 ID>/`。匹配库语言的可用字幕进入 `data/shared/subtitles/active/<文件 ID>/`，其他已辨认的外语字幕只保留归档。语言或归属不明、冲突和下载中的文件保留原位。系统生成的中文字幕按库设置转为简体或繁体。不会改写视频内封轨道。
   - 后台在没有播放时逐步补齐旧影片的轨道缓存，新影片扫描时写入。文件版本变化后重新探测。
 - 在 Apple 客户端的作品详情中选择「更多 → 删除源文件」，先核对清单中的完整路径和关联附件。删除「整部作品」时，客户端会用完整分集列表核对清单。如果路径中的 TMDB 编号和详情页的作品分组导致删除范围不一致，客户端会停止操作。此时可用「批量选择版本」按路径逐个勾选，确认后永久删除。
 - 在 Web 视频库文件列表勾选文件后，点「文件操作」可预览复制、移动、建立硬链接或永久删除。未勾选时仍可查看近期记录和预览撤销。「本集所有版本」遵循手动拆分和合并结果。删除前请分别核对源文件和附件的完整路径。
@@ -304,7 +306,7 @@ MYMEDIA_MEDIA_ROOT="$(cd deploy/media && pwd -P)" cargo run --locked --manifest-
 | MYMEDIA_SCAN_RETRY_SECONDS | 首次重试等待秒数，默认 10，范围 1–3600，随后逐次翻倍，上限 3600 秒 |
 | MYMEDIA_MEDIA_ROOT | 服务端允许访问的媒体根目录，默认 /media |
 
-升级前请备份 PostgreSQL 专用库和应用数据目录，按[数据卷和迁移](docs/服务端管理.md#数据卷和迁移)复制配置、托管字幕与图片。已合并基线的 v1 库会自动迁移至结构版本 19，保留个人记录。合并基线以前的开发库不兼容，须用新空库初始化。重新扫描无法恢复观看记录、收藏和片单。详见[升级与回退](docs/服务端管理.md#初始化与访问)。
+升级前请备份 PostgreSQL 专用库和应用数据目录，按[数据卷和迁移](docs/服务端管理.md#数据卷和迁移)复制配置、托管字幕与图片。已合并基线的 v1 库会自动迁移至结构版本 25，保留个人记录。合并基线以前的开发库不兼容，须用新空库初始化。重新扫描无法恢复观看记录、收藏和片单。详见[升级与回退](docs/服务端管理.md#初始化与访问)。
 
 派生缓存按文件修改时间从旧到新淘汰，修改容量时立即检查，之后约每分钟检查一次。
 

@@ -1,4 +1,4 @@
-use super::super::{chinese_field, chinese_text, localized_field, string};
+use super::super::{chinese_field, chinese_text, localized_field, string, tagged_chinese};
 use crate::catalog;
 use chrono::NaiveDate;
 use serde_json::{Value, json};
@@ -47,6 +47,37 @@ pub(super) fn ordinal(text: &str) -> bool {
         .is_some_and(|n| n.trim().parse::<u32>().is_ok())
 }
 
+pub(super) fn core_text(key: &str) -> bool {
+    matches!(
+        key,
+        "title" | "summary" | "seasonTitle" | "episodeTitle" | "episodeSummary"
+    )
+}
+
+pub(crate) fn plausible_translation(language: &str, text: &str) -> bool {
+    if text.trim().is_empty() || text.contains(['<', '>', '\0']) || text.contains("://") {
+        return false;
+    }
+    match language.split('-').next() {
+        Some("zh") => tagged_chinese(text),
+        Some("ja") => text
+            .chars()
+            .any(|c| matches!(c,'㐀'..='鿿'|'ぁ'..='ヺ'|'ｦ'..='ﾟ')),
+        Some("ko") => text.chars().any(|c| matches!(c, '가'..='힣'|'ᄀ'..='ᇿ')),
+        Some("ru") => text.chars().any(|c| matches!(c, 'А'..='я' | 'Ё' | 'ё')),
+        Some("th") => text.chars().any(|c| matches!(c, 'ก'..='ฮ')),
+        Some("hi") => text.chars().any(|c| matches!(c, 'अ'..='ह')),
+        Some("en" | "fr" | "de" | "es" | "it" | "pt") => {
+            text.chars()
+                .any(|c| c.is_ascii_alphabetic() || matches!(c, 'À'..='ɏ'))
+                && !text
+                    .chars()
+                    .any(|c| matches!(c,'㐀'..='鿿'|'ぁ'..='ヿ'|'가'..='힣'))
+        }
+        _ => true,
+    }
+}
+
 pub(super) fn merge(old: &mut Value, new: &Value, locks: &[String], force: bool, language: &str) {
     if let Some(rows) = new["_credits"].as_array().filter(|rows| !rows.is_empty()) {
         old["_credits"] = json!(rows);
@@ -62,7 +93,15 @@ pub(super) fn merge(old: &mut Value, new: &Value, locks: &[String], force: bool,
         }
         let previous = string(&old[key]);
         let machine = old["_machine"][key] == old[key] && !previous.is_empty();
-        if machine && old["_machineTarget"][key] == language && old["_machineSource"][key] == v {
+        // Keep reviewed text on screen until the updated foreign source has a
+        // usable translation. The translation pass still receives the new raw value.
+        if machine
+            && old["_machineTarget"][key] == language
+            && (old["_machineSource"][key] == v
+                || (core_text(key)
+                    && plausible_translation(language, &previous)
+                    && !plausible_translation(language, &v)))
+        {
             continue;
         }
         let localized = localized_field(language, key);
@@ -76,6 +115,7 @@ pub(super) fn merge(old: &mut Value, new: &Value, locks: &[String], force: bool,
         let official = (!localized || chinese_field(new, key)) && machine;
         if force
             || official
+            || (*key == "summary" && new["_summarySource"].is_object())
             || (*key == "still"
                 && crate::poster::is_poster(&previous)
                 && v.starts_with("https://image.tmdb.org/"))

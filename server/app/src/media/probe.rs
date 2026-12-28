@@ -250,7 +250,7 @@ async fn inspect_with_budget(path: &str, quick: bool) -> Option<std::process::Ou
         "-threads",
         "1",
         "-show_entries",
-        "format=start_time,duration,format_name,bit_rate:stream=start_time,avg_frame_rate,r_frame_rate,nb_read_packets,codec_type,codec_name,profile,channels,bit_rate,sample_rate,width,height,color_transfer,codec_tag_string,pix_fmt:stream_side_data=side_data_type,dv_profile,dv_bl_signal_compatibility_id:stream_tags=language,title:stream_disposition=attached_pic,comment,hearing_impaired:chapter=start_time,end_time:chapter_tags=title",
+        "format=start_time,duration,format_name,bit_rate:stream=start_time,avg_frame_rate,r_frame_rate,nb_read_packets,codec_type,codec_name,profile,channels,bit_rate,sample_rate,width,height,color_transfer,codec_tag_string,pix_fmt:stream_side_data=side_data_type,dv_profile,dv_bl_signal_compatibility_id:stream_tags=language,title:stream_disposition=attached_pic,comment,forced,hearing_impaired:chapter=start_time,end_time:chapter_tags=title",
         "-of",
         "json",
         "-i",

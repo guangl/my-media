@@ -9,6 +9,7 @@ use diesel::OptionalExtension;
 use diesel::sql_query;
 use diesel::sql_types::{BigInt, Bool, Integer, Nullable, Text};
 use diesel_async::RunQueryDsl;
+pub(crate) use policy::plausible_translation;
 use policy::{episode_interval, merge, ordinal, refresh_days};
 use regex::Regex;
 use serde_json::{Value, json};
@@ -142,7 +143,7 @@ async fn refresh(pool: &db::Db, gate: &Mutex<()>) -> Result<bool> {
       ORDER BY refresh_priority DESC,refresh_at,c.id LIMIT 1 FOR UPDATE OF c SKIP LOCKED)
       UPDATE mymedia.catalog c SET claim=gen_random_uuid(),claimed_until=now()+interval '2 minutes'
       FROM due,mymedia.library l WHERE c.id=due.id AND l.id=c.library_id
-      RETURNING (to_jsonb(c)||jsonb_build_object(
+      RETURNING ((to_jsonb(c)-'media_info')||jsonb_build_object(
       'needs_video_details',coalesce(NOT (c.media_info ? 'fileBytes'),true),
       'identification',(SELECT jsonb_build_object('bangumi',coalesce(e.bangumi,0),'bangumi_episode',coalesce(a.bangumi_episode,0),'targets',CASE WHEN a.bangumi_episode IS NULL THEN jsonb_build_array(a.verified_target) ELSE e.targets END,'air',a.air,'verified',a.verified_target)
         FROM mymedia.anime_identification a LEFT JOIN mymedia.anime_episode e USING(bangumi_episode)
@@ -176,6 +177,7 @@ async fn refresh(pool: &db::Db, gate: &Mutex<()>) -> Result<bool> {
     let mut identification = Value::Null;
     let failure_note;
     let mut translation_permit = None;
+    let mut translation_pending = false;
     let mut collected = false;
     let (id, note, days) = if j.provider == "local" {
         (String::new(), "等待指定来源", 0)
@@ -217,7 +219,9 @@ async fn refresh(pool: &db::Db, gate: &Mutex<()>) -> Result<bool> {
                 }
                 merge(&mut j.fields, &new, &j.locked, j.force_refresh, &j.language);
                 complete(pool, &mut j, &new).await;
-                translation_permit = translate(pool, &mut j, &id, &new).await;
+                (translation_permit, translation_pending) =
+                    translate(pool, &mut j, &id, &new).await;
+                translation::summary_sources(&mut j.fields, &new, &j.locked);
                 if j.kind == "anime"
                     && j.language.starts_with("zh")
                     && !j.episode.is_empty()
@@ -250,6 +254,8 @@ async fn refresh(pool: &db::Db, gate: &Mutex<()>) -> Result<bool> {
                         "已采集，分集资料待自动复查"
                     } else if new["_pendingBangumi"] == true {
                         "已采集，分集资料待补全"
+                    } else if translation_pending {
+                        "已采集，部分资料待翻译"
                     } else {
                         "已采集"
                     },
@@ -340,7 +346,9 @@ async fn refresh(pool: &db::Db, gate: &Mutex<()>) -> Result<bool> {
         }
     }
     // Local frame extraction can supply the last missing field.
-    let days = if collected && !j.episode.is_empty() {
+    let days = if translation_pending && j.days == 0 {
+        1
+    } else if collected && !j.episode.is_empty() {
         episode_interval(&j.fields, j.days, days)
     } else {
         days
@@ -349,9 +357,12 @@ async fn refresh(pool: &db::Db, gate: &Mutex<()>) -> Result<bool> {
         super::artwork::persist(&j.fields).await;
     }
     let n = if fresh(&j) {
-        sql_query("WITH saved AS (UPDATE mymedia.catalog SET provider=$9,external_id=$4,fields=$5::jsonb,thumbnail=$7,
+        // A subtitle worker may publish new media_info while we fetch metadata.
+        // On a revision change, compare every other catalogue column with the
+        // claimed snapshot. jsonb_populate_record ignores the extra job fields.
+        sql_query("WITH saved AS (UPDATE mymedia.catalog AS c SET provider=$9,external_id=$4,fields=$5::jsonb,thumbnail=$7,
         media_info=CASE WHEN $11::jsonb IS NULL OR media_info ? 'fileBytes' THEN media_info
-            ELSE coalesce(media_info,'{}'::jsonb)||$11::jsonb END,
+            ELSE $11::jsonb||coalesce(media_info,'{}'::jsonb) END,
         series=CASE WHEN $9='av' AND $4<>'' AND root LIKE '%/.private-video'
             AND NOT ('series'=ANY(locked)) AND ltrim(series,'@')=$4 THEN $4 ELSE series END,
         note=CASE WHEN $8>=0 OR w.retries=0 THEN $6 WHEN refresh_failures>=w.retries THEN $6||'，次日自动重试'
@@ -361,7 +372,9 @@ async fn refresh(pool: &db::Db, gate: &Mutex<()>) -> Result<bool> {
         refresh_at=CASE WHEN $8=0 OR ($8<0 AND w.retries=0) THEN NULL WHEN $8<0 AND refresh_failures>=w.retries THEN now()+interval '1 day'
          WHEN $8<0 THEN now()+make_interval(secs=>w.delay) ELSE now()+make_interval(days=>$8) END
         FROM (SELECT retries,delay FROM mymedia.work_limit WHERE kind='metadata') w
-        WHERE id=$1::uuid AND claim=$2::uuid AND revision=$3 AND claimed_until>now() AND NOT removed RETURNING id,fingerprint),
+        WHERE id=$1::uuid AND claim=$2::uuid AND claimed_until>now() AND NOT removed
+          AND (revision=$3 OR (revision>$3 AND c IS NOT DISTINCT FROM jsonb_populate_record(c,$12::jsonb-'revision')))
+        RETURNING id,fingerprint),
         linked AS (INSERT INTO mymedia.anime_identification AS a(item_id,fingerprint,bangumi_episode,air,verified_target)
         SELECT id,fingerprint,nullif(($10::jsonb->>'bid')::int,0),($10::jsonb->>'air')::date,$10::jsonb->'target' FROM saved WHERE $10::jsonb->>'bid' IS NOT NULL
         ON CONFLICT(item_id) DO UPDATE SET fingerprint=excluded.fingerprint,bangumi_episode=excluded.bangumi_episode,air=excluded.air,verified_target=excluded.verified_target WHERE a.fingerprint<>excluded.fingerprint)
@@ -369,6 +382,7 @@ async fn refresh(pool: &db::Db, gate: &Mutex<()>) -> Result<bool> {
         .bind::<Text,_>(&j.id).bind::<Text,_>(&j.claim).bind::<BigInt,_>(j.revision).bind::<Text,_>(id)
         .bind::<Text,_>(j.fields.to_string()).bind::<Text,_>(note).bind::<Text,_>(&thumbnail).bind::<Integer,_>(days).bind::<Text,_>(&j.provider).bind::<Text,_>(identification.to_string())
         .bind::<Nullable<Text>,_>(details.map(|v|v.to_string()))
+        .bind::<Text,_>(&row.data)
         .execute(&mut db::connection(pool).await?).await.map_err(offline)?
     } else {
         stale(pool, &j).await?;

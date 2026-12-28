@@ -7,8 +7,65 @@ use crate::providers::valid_id;
 use connectrpc::{ConnectError, ErrorCode};
 use futures_util::future::join_all;
 use serde_json::{Value, json};
+use std::time::Duration;
 
 use super::{Job, bangumi_hint, mapping, policy::combine, set_batch, translation::enabled};
+
+pub(super) fn allow_wikidata_movie(job: &Job) -> bool {
+    // A malformed or conflicting explicit tag must not become a title lookup.
+    let path = job
+        .path
+        .strip_prefix(&job.root)
+        .unwrap_or(&job.path)
+        .to_ascii_lowercase();
+    job.automatic
+        && job.provider == "auto"
+        && matches!(job.kind.as_str(), "movie" | "documentary")
+        && job.fields["mediaType"] != "tv"
+        && !job.year.is_empty()
+        && job.episode.is_empty()
+        && job.season.is_empty()
+        && job.external_id.is_empty()
+        && !job.root.ends_with("/.private-video")
+        && !path.contains("[tmdbid=")
+        && !path.contains("[bangumiid=")
+        && ["groupId", "bangumiId", "wikidata", "_tmdbHint"]
+            .iter()
+            .all(|key| string(&job.fields[*key]).is_empty())
+        && job.fields["_remember"].is_null()
+}
+
+fn original_summary(fields: &Value) -> &Value {
+    if fields["_machine"]["summary"] == fields["summary"]
+        && fields["_machineSource"]["summary"].is_string()
+    {
+        &fields["_machineSource"]["summary"]
+    } else {
+        &fields["summary"]
+    }
+}
+
+pub(super) fn allow_movie_plot(job: &Job, id: &str, fields: &Value) -> bool {
+    let established = job.provider == "wikidata"
+        && job.external_id == id
+        && job.fields["wikidata"] == id
+        && job.fields["_automatic"] == true;
+    job.automatic
+        && matches!(job.kind.as_str(), "movie" | "documentary")
+        && job.season.is_empty()
+        && job.episode.is_empty()
+        && !job.root.ends_with("/.private-video")
+        && !job.locked.iter().any(|key| key == "summary")
+        && (established || allow_wikidata_movie(job))
+        && fields["wikidata"] == id
+        && fields["date"].as_str().and_then(|d| d.get(..4)) == Some(job.year.as_str())
+        // A missing sitelink cannot justify reverting an existing verified plot.
+        && (fields["_enwiki"].is_string() || established && job.fields["_summarySource"].is_object())
+        && (string(&job.fields["summary"]).is_empty()
+            || established
+                && (job.fields["_summarySource"].is_object()
+                    || original_summary(&job.fields) == &fields["summary"]))
+}
 
 pub(super) async fn collect(
     pool: &db::Db,
@@ -16,7 +73,46 @@ pub(super) async fn collect(
     covers: &mut Vec<String>,
 ) -> Result<Option<(String, String, Value)>> {
     let mut unresolved = Vec::new();
-    let result = collect_native(pool, job, covers, &mut unresolved).await?;
+    let mut result = collect_native(pool, job, covers, &mut unresolved).await?;
+    if let Some((provider, id, fields)) = &mut result
+        && provider == "wikidata"
+        && allow_movie_plot(job, id, fields)
+    {
+        let mut source = Source::wikipedia(pool);
+        set_batch(&mut source, job);
+        if !matches!(
+            tokio::time::timeout(
+                Duration::from_secs(5),
+                source.supplement_movie_summary(fields),
+            )
+            .await,
+            Ok(Some(()))
+        ) && job.fields["_summarySource"].is_object()
+        {
+            // Do not downgrade an earlier synopsis to a year/genre label on outage.
+            fields["summary"] = original_summary(&job.fields).clone();
+            fields["_summarySource"] = job.fields["_summarySource"].clone();
+        }
+    } else if let Some((provider, _, fields)) = &mut result
+        && provider == "tvmaze"
+        && job.automatic
+        && job.kind == "series"
+        && !job.root.ends_with("/.private-video")
+        && fields["_tvmazeEpisode"] == true
+        && string(&fields["episodeSummary"]).is_empty()
+        && string(&job.fields["groupId"]).is_empty()
+        && !job.locked.iter().any(|key| key == "episodeSummary")
+        && (string(&job.fields["episodeSummary"]).is_empty()
+            || job.fields["_episodeSummarySource"].is_object())
+    {
+        let mut source = Source::wikipedia(pool);
+        set_batch(&mut source, job);
+        let _ = tokio::time::timeout(
+            Duration::from_secs(5),
+            source.supplement_episode_summary(fields, &job.season, &job.episode),
+        )
+        .await;
+    }
     if result.is_some()
         || unresolved.is_empty()
         || !job.external_id.is_empty()
@@ -235,7 +331,20 @@ async fn collect_native<'a>(
                     && name == "tmdb"
                     && job.provider != "tmdb" =>
             {
-                if !tv && job.kind != "anime" && string(&job.fields["bangumiId"]).is_empty() {
+                if result.is_none()
+                    && !tv
+                    && job.kind != "anime"
+                    && string(&job.fields["bangumiId"]).is_empty()
+                {
+                    if allow_wikidata_movie(job) {
+                        let mut source =
+                            Source::load(pool, "wikidata", &job.language, "movie".into()).await?;
+                        set_batch(&mut source, job);
+                        return Ok(source
+                            .wikidata_movie(&job.series, &job.year)
+                            .await?
+                            .map(|(id, fields)| ("wikidata".into(), id, fields)));
+                    }
                     return Ok(Some(("auto".into(), String::new(), json!({}))));
                 }
             }

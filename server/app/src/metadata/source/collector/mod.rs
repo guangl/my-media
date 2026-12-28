@@ -1,6 +1,6 @@
 use super::{HTTP, Source, fail, first, string};
 use crate::db::Result;
-use crate::metadata::{chinese_field, chinese_text};
+use crate::metadata::{chinese_field, chinese_text, tagged_chinese};
 use crate::mymedia::v1::Candidate;
 use crate::providers::valid_id;
 use chrono::NaiveDate;
@@ -51,7 +51,9 @@ fn localized(data: &Value, key: &str, lang: &str, original: &str, episode: bool)
     };
     if let Some(text) = translation(language, Some(region)).or_else(|| translation(language, None))
     {
-        return (text, language == "zh");
+        // A locale row can repeat the original English title or description.
+        let translated = language == "zh" && tagged_chinese(&text);
+        return (text, translated);
     }
     // Some locale responses contain English even when Japanese is available.
     // Check the untagged Chinese value before trying the original language.
@@ -109,12 +111,8 @@ pub(super) fn tmdb_episode(ep: &Value, fields: &mut Value, language: &str) {
     let original = string(&fields["language"]);
     for (key, field) in [("name", "episodeTitle"), ("overview", "episodeSummary")] {
         let (text, translated) = localized(ep, key, language, &original, true);
-        // A Chinese locale sometimes repeats the English episode title.
-        // Prefer a Chinese supplement or translation without discarding the source.
-        let latin_only = text.chars().any(|c| c.is_ascii_alphabetic())
-            && !text.chars().any(|c| matches!(c, '㐀'..='鿿'));
         fields[field] = json!(text);
-        fields["_zh"][field] = json!(translated && !latin_only);
+        fields["_zh"][field] = json!(translated);
     }
 }
 
@@ -140,20 +138,22 @@ fn verified(fields: &Value, ep: &Value, season: u32) -> bool {
             .any(|key| string(&ep[key]) == title)
 }
 
+pub(super) fn normalized_title(title: &str) -> String {
+    title
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase()
+}
+
 fn unique_match(hits: &[Candidate], title: &str, year: &str) -> Option<String> {
-    let normalize = |s: &str| {
-        s.split_whitespace()
-            .collect::<Vec<_>>()
-            .join(" ")
-            .to_lowercase()
-    };
-    let title = normalize(title);
+    let title = normalized_title(title);
     if title.is_empty() {
         return None;
     }
     let mut matches = hits.iter().filter(|hit| {
         (year.is_empty() || hit.year == year)
-            && (normalize(&hit.title) == title || normalize(&hit.original) == title)
+            && (normalized_title(&hit.title) == title || normalized_title(&hit.original) == title)
     });
     let first = matches.next()?;
     matches

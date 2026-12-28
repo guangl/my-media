@@ -15,8 +15,8 @@ use bangumi::Bangumi;
 pub(crate) use tmdb::Tmdb;
 pub(crate) mod bangumi;
 pub(crate) mod tmdb;
-mod tvmaze;
-mod wikidata;
+pub(in crate::metadata) mod tvmaze;
+pub(in crate::metadata) mod wikidata;
 
 #[derive(Default)]
 pub(crate) struct EntityCache(Mutex<VecDeque<CachedEntity>>);

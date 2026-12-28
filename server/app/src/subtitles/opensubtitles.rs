@@ -3,6 +3,7 @@ use super::{
     providers::{body, client},
     setting,
 };
+use crate::media::language;
 use reqwest::Url;
 use serde_json::{Value, json};
 use std::{io::SeekFrom, path::Path};
@@ -40,8 +41,11 @@ pub(super) async fn fingerprint(path: &Path) -> Work<Option<(String, u64)>> {
     Ok(Some((format!("{sum:016x}"), size)))
 }
 
-pub(super) fn candidate(reply: &Value) -> Option<(u64, bool)> {
-    let languages = ["zh-cn", "zh", "zh-tw", "ja", "en", "ko", "fr", "es", "de"];
+pub(super) fn candidate(reply: &Value, locale: &str) -> Option<(u64, bool)> {
+    let languages = [
+        "ja", "en", "ko", "fr", "es", "de", "zh-cn", "zh", "zh-tw", "it", "pt", "pt-br", "ru",
+        "th", "hi",
+    ];
     reply["data"]
         .as_array()?
         .iter()
@@ -53,9 +57,16 @@ pub(super) fn candidate(reply: &Value) -> Option<(u64, bool)> {
             {
                 return None;
             }
-            let rank = languages
-                .iter()
-                .position(|lang| attr["language"] == *lang)?;
+            let tag = attr["language"].as_str()?;
+            let rank = if tag.eq_ignore_ascii_case(locale) {
+                0
+            } else if language::matches(tag, locale) {
+                1
+            } else if language::chinese(locale) && language::chinese(tag) {
+                2
+            } else {
+                3 + languages.iter().position(|lang| *lang == tag)?
+            };
             let [file] = attr["files"].as_array()?.as_slice() else {
                 return None;
             };
@@ -77,7 +88,11 @@ pub(super) fn trusted(link: &Url) -> bool {
         })
 }
 
-pub(super) async fn download(path: &Path) -> Work<Option<(Vec<Cue>, bool)>> {
+pub(super) async fn download(
+    path: &Path,
+    locale: &str,
+    allow_foreign: bool,
+) -> Work<Option<(Vec<Cue>, bool)>> {
     let Some(key) = setting("MYMEDIA_OPENSUBTITLES_API_KEY") else {
         return Ok(None);
     };
@@ -95,9 +110,12 @@ pub(super) async fn download(path: &Path) -> Work<Option<(Vec<Cue>, bool)>> {
         .await
         .map_err(|_| BAD)?;
     let reply: Value = serde_json::from_slice(&body(response).await?).map_err(|_| BAD)?;
-    let Some((id, chinese)) = candidate(&reply) else {
+    let Some((id, matched)) = candidate(&reply, locale) else {
         return Ok(None);
     };
+    if !matched && !allow_foreign {
+        return Ok(None);
+    }
     let response = http
         .post(format!("{API}/download"))
         .header("Api-Key", &key)
@@ -117,5 +135,5 @@ pub(super) async fn download(path: &Path) -> Work<Option<(Vec<Cue>, bool)>> {
         .send()
         .await
         .map_err(|_| BAD)?;
-    Ok(Some((srt::parse(&body(response).await?)?, chinese)))
+    Ok(Some((srt::parse(&body(response).await?)?, matched)))
 }

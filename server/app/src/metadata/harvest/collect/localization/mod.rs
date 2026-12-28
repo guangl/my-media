@@ -23,6 +23,9 @@ impl LanguageSettings {
             translator: Translator::from_environment(),
         }
     }
+    pub(in crate::metadata::harvest) fn can_translate(&self) -> bool {
+        self.translator.is_some()
+    }
     pub(crate) async fn localize(
         &self,
         client: &Client,
@@ -32,7 +35,8 @@ impl LanguageSettings {
         official: &Translations,
         cached: &Translations,
     ) -> Translations {
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(22);
+        // The translation service drafts and reviews each batch before replying.
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(40);
         let targets = targets.to_vec();
         stream::iter(targets)
             .map(|target| async move {
@@ -347,7 +351,7 @@ impl Translator {
         batch: &[(&String, &String)],
     ) -> Result<TranslationResult, Value> {
         let response = client.post(self.endpoint.clone()).bearer_auth(&self.token)
-            .timeout(Duration::from_secs(18))
+            .timeout(Duration::from_secs(35))
             .json(&json!({"target_language":target,"fields":batch.iter().map(|(key,_)|key).collect::<Vec<_>>(),"texts":batch.iter().map(|(_, text)| text).collect::<Vec<_>>()}))
             .send().await.map_err(|error| json!({"reason": diagnostics::http_reason(&error)}))?;
         if !response.status().is_success() {

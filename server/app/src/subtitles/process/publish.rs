@@ -1,0 +1,164 @@
+//! Two-phase delivery. Record the output digest under the job lease before the
+//! no-clobber write, then commit the language index without taking a metadata lease.
+use super::{resolve, timing};
+use crate::{
+    db, files,
+    media::{captions, language, sidecars},
+    scanner,
+    subtitles::{Task, providers},
+};
+use diesel::{
+    sql_query,
+    sql_types::{Bool, Nullable, Text},
+};
+use diesel_async::RunQueryDsl;
+use std::{
+    fs,
+    io::Write,
+    path::{Path, PathBuf},
+};
+use subtitle_core::Work;
+
+const BAD: &str = "无法写入独立外挂，请检查字幕目录的权限或文件冲突";
+const DATABASE: &str = "更新字幕索引失败";
+const CHANGED: &str = "文件、目标语言或核查状态变化，已停止写入";
+
+fn digest(bytes: &[u8]) -> String {
+    blake3::hash(bytes).to_hex().to_string()
+}
+
+fn write(dir: &Path, target: &Path, content: &[u8], t: &Task) -> Work<()> {
+    if dir.canonicalize().ok().as_deref() != Some(dir) || target.parent() != Some(dir) {
+        return Err(BAD);
+    }
+    let mut staged = tempfile::NamedTempFile::new_in(dir).map_err(|_| BAD)?;
+    staged.write_all(content).map_err(|_| BAD)?;
+    staged.as_file().sync_all().map_err(|_| BAD)?;
+    if !t.valid() || dir.canonicalize().ok().as_deref() != Some(dir) {
+        return Err(CHANGED);
+    }
+    staged.persist_noclobber(target).map_err(|_| BAD)?;
+    fs::File::open(dir)
+        .and_then(|f| f.sync_all())
+        .map_err(|_| BAD)
+}
+
+fn previous(t: &Task, dir: &Path, current: &str) -> Option<(PathBuf, String)> {
+    let old = t.generated.as_ref()?;
+    let tag = old["tag"].as_str()?;
+    let hash = old["digest"].as_str()?;
+    if tag.is_empty() || tag == current || tag != language::tag(tag) || hash.len() != 64 {
+        return None;
+    }
+    Some((dir.join(format!("mymedia.{tag}.srt")), hash.into()))
+}
+
+// Only retire an unmodified output we own, after its replacement is durable.
+// Never infer ownership from an extension, or remove manual/legacy sidecars.
+async fn retire(path: &Path, hash: &str) -> bool {
+    let Ok(meta) = path.symlink_metadata() else {
+        return false;
+    };
+    if !meta.is_file()
+        || !providers::local(path)
+            .await
+            .is_ok_and(|b| digest(&b) == hash)
+    {
+        return false;
+    }
+    files::retire_caption(path, &meta).is_ok()
+}
+
+async fn reserve(pool: &db::Db, t: &Task, hash: &str) -> Work<()> {
+    let n = sql_query(include_str!("reserve.sql"))
+        .bind::<Text, _>(&t.lease)
+        .bind::<Text, _>(hash)
+        .bind::<Text, _>(&t.path)
+        .bind::<Text, _>(&t.language)
+        .bind::<Nullable<Text>, _>(t.timing_source.as_deref())
+        .bind::<Text, _>(&t.item_id)
+        .execute(&mut db::connection(pool).await.map_err(|_| DATABASE)?)
+        .await
+        .map_err(|_| DATABASE)?;
+    if n != 1 || !t.valid() {
+        return Err(CHANGED);
+    }
+    Ok(())
+}
+
+async fn record(pool: &db::Db, t: &Task, hash: &str, tag: &str, only_sidecar: bool) -> Work<bool> {
+    let n = sql_query(include_str!("record.sql"))
+        .bind::<Text, _>(&t.lease)
+        .bind::<Text, _>(&t.path)
+        .bind::<Text, _>(&t.language)
+        .bind::<Text, _>(hash)
+        .bind::<Text, _>(tag)
+        .bind::<Bool, _>(language::chinese(&t.language))
+        .bind::<Nullable<Text>, _>(t.timing_source.as_deref())
+        .bind::<Text, _>(&t.item_id)
+        .bind::<Bool, _>(only_sidecar)
+        .execute(&mut db::connection(pool).await.map_err(|_| DATABASE)?)
+        .await
+        .map_err(|_| DATABASE)?;
+    Ok(n == 1)
+}
+
+pub(super) async fn save(pool: &db::Db, t: &Task) -> Work<String> {
+    let tag = language::tag(&t.language);
+    if tag.is_empty() {
+        return Err("媒体库语言暂不支持字幕处理");
+    }
+    let root = captions::managed_root(true).ok_or(BAD)?;
+    let dir = captions::managed_dir(&root, &t.file_id, true).ok_or(BAD)?;
+    let mut target = dir.join(format!("mymedia.{tag}.srt"));
+    let legacy = Path::new(&t.path).with_extension("mymedia.zh.srt");
+    if tag == "zh" && legacy.symlink_metadata().is_ok() && !target.try_exists().map_err(|_| BAD)? {
+        target = legacy;
+    }
+    let recovered = target.symlink_metadata().is_ok();
+    let (hash, mut message) = if recovered {
+        let hash = t.digest.as_deref().ok_or("已存在独立外挂，不会覆盖")?;
+        if digest(&providers::local(&target).await?) != hash {
+            return Err("外挂文件已被替换，请人工核实");
+        }
+        (hash.to_owned(), "恢复已写入的字幕".to_owned())
+    } else {
+        let (content, message) = if let Some(source) = t.timing_source.as_deref() {
+            t.stage(pool, "核对随片字幕与原声音轨").await?;
+            let (correction, detail) = timing::arrival::inspect(t, source).await?;
+            t.stage(pool, "复查随片字幕及文件版本").await?;
+            let Some(corrected) = correction else {
+                // Nothing to rewrite. Keep the exact imported subtitle and style.
+                return Ok(detail);
+            };
+            (corrected, detail)
+        } else {
+            resolve::produce(pool, t).await?
+        };
+        let hash = digest(content.as_bytes());
+        reserve(pool, t, &hash).await?;
+        write(&dir, &target, content.as_bytes(), t)?;
+        (hash, message)
+    };
+    let visible = sidecars::available(&t.path, &t.file_id, true).await;
+    if !t.valid() || !visible.contains(&target) {
+        return Err("外挂已保存，未能匹配本片，请人工复核");
+    }
+    if !record(pool, t, &hash, tag, visible.len() == 1).await? {
+        if !recovered {
+            retire(&target, &hash).await;
+        }
+        return Err(CHANGED);
+    }
+    if let Some(source) = t.timing_source.as_deref() {
+        scanner::retire_timing_import(&t.file_id, &t.path, &t.version, &t.language, source, &hash)
+            .await;
+    }
+    if let Some((old, old_hash)) = previous(t, &dir, tag)
+        && old.symlink_metadata().is_ok()
+        && !retire(&old, &old_hash).await
+    {
+        message.push_str(" · 旧外挂已变动，保留原件");
+    }
+    Ok(message)
+}

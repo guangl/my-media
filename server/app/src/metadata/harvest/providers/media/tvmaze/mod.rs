@@ -73,6 +73,11 @@ pub(super) async fn details(client: &Client, id: u64) -> Source {
     }
 }
 
+pub(in crate::metadata) fn plain_summary(html: &str) -> String {
+    let document = Html::parse_fragment(html);
+    text(document.root_element())
+}
+
 fn fields(data: &Value) -> crate::metadata::harvest::collect::Fields {
     let embedded = &data["_embedded"];
     let cast: Vec<_> = embedded["cast"]
@@ -97,10 +102,7 @@ fn fields(data: &Value) -> crate::metadata::harvest::collect::Fields {
             })
         })
         .collect();
-    let summary = data["summary"].as_str().map(|html| {
-        let document = Html::parse_fragment(html);
-        text(document.root_element())
-    });
+    let summary = data["summary"].as_str().map(plain_summary);
     let channel = data["network"]["name"]
         .as_str()
         .or_else(|| data["webChannel"]["name"].as_str());

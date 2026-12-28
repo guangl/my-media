@@ -1,10 +1,77 @@
 use super::{COOLDOWN, Cache, MAX_AGE, MAX_ENTRIES, Source, slot, trim};
-use axum::{Router, http::StatusCode, routing::get};
-use connectrpc::ConnectError;
+use axum::{Json, Router, http::StatusCode, routing::get};
+use connectrpc::{ConnectError, ErrorCode};
+use serde_json::json;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
 use tokio::net::TcpListener;
+
+#[tokio::test]
+async fn never_reuses_a_wiki_error_as_metadata_and_shares_one_overload_retry() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mut source = Source {
+        cache: None,
+        name: "wikidata".into(),
+        base: format!("http://{}", listener.local_addr().unwrap()),
+        lang: "zh-TW".into(),
+        kind: "movie".into(),
+        key: String::new(),
+        batch: Some(("movie".into(), Instant::now())),
+    };
+    let transient = json!({"error":{"code":"cirrussearch-too-busy-error","info":"internal"}});
+    assert_eq!(
+        source.wiki_error(&transient),
+        Some("cirrussearch-too-busy-error")
+    );
+    assert_eq!(
+        source.wiki_error(&json!({"errors":[{"code":"maxlag"}]})),
+        Some("maxlag")
+    );
+    assert_eq!(source.wiki_error(&json!({"warnings":{},"query":{}})), None);
+    let recovered = Arc::new(AtomicUsize::new(0));
+    let busy = Arc::new(AtomicUsize::new(0));
+    let endpoint = |count: Arc<AtomicUsize>, failures| {
+        let error = transient.clone();
+        get(move || {
+            let result = if count.fetch_add(1, Ordering::Relaxed) < failures {
+                error.clone()
+            } else {
+                json!({"query":{"search":[{"title":"Q925587"}]}})
+            };
+            async move { Json(result) }
+        })
+    };
+    let app = Router::new()
+        .route("/recovered", endpoint(recovered.clone(), 1))
+        .route("/busy", endpoint(busy.clone(), 2))
+        .route(
+            "/rate",
+            get(|| async { Json(json!({"error":{"code":"ratelimited"}})) }),
+        );
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let (first, second, failed) = tokio::join!(
+        source.shared(source.get("/recovered")),
+        source.shared(source.get("/recovered")),
+        source.shared(source.get("/busy"))
+    );
+    assert!(Arc::ptr_eq(&first.unwrap(), &second.unwrap()));
+    let error = failed.unwrap_err();
+    assert_eq!(error.code, ErrorCode::ResourceExhausted);
+    assert!(!error.message.unwrap().contains("internal"));
+    assert_eq!(busy.load(Ordering::Relaxed), 2);
+    for path in ["/recovered", "/busy"] {
+        let data = source.shared(source.get(path)).await.unwrap();
+        assert_eq!(data["query"]["search"][0]["title"], "Q925587");
+    }
+    assert_eq!(recovered.load(Ordering::Relaxed), 2);
+    assert_eq!(busy.load(Ordering::Relaxed), 3);
+    source.batch = None;
+    assert!(source.shared(source.get("/rate")).await.is_err());
+    source.name = "tvmaze".into();
+    assert!(source.wiki_error(&transient).is_none());
+    server.abort();
+}
 
 #[test]
 fn respects_expiry_and_capacity() {

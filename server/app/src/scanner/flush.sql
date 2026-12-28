@@ -21,8 +21,10 @@ CROSS JOIN LATERAL (SELECT CASE WHEN v.provider IN ('auto','tmdb','tvmaze','bang
  AND NOT EXISTS(SELECT FROM mymedia.catalog old WHERE old.library_id=$3::uuid AND old.path=x.path)
  THEN mymedia.remember_work($3::uuid,v.provider,x.title,x.year,x.season,x.episode<>'') END AS work OFFSET 0) m
 ON CONFLICT(library_id,path) DO UPDATE SET
-    media_info=CASE WHEN c.fingerprint=excluded.fingerprint AND c.media_info ? 'captionReview'
-        THEN excluded.media_info||jsonb_build_object('captionReview',c.media_info->'captionReview')
+    media_info=CASE WHEN c.fingerprint=excluded.fingerprint
+        THEN excluded.media_info||jsonb_strip_nulls(jsonb_build_object(
+           'captionReview',c.media_info->'captionReview',
+           'generatedSubtitle',c.media_info->'generatedSubtitle'))
         ELSE excluded.media_info END,contents=excluded.contents,fingerprint=excluded.fingerprint,technical=excluded.technical,
     series=CASE WHEN c.fingerprint LIKE '%:kind' AND NOT 'series'=ANY(c.locked) THEN excluded.series ELSE c.series END,
     season=CASE WHEN c.fingerprint LIKE '%:kind' AND NOT 'season'=ANY(c.locked) THEN excluded.season ELSE c.season END,

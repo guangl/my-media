@@ -49,6 +49,49 @@ fn preserves_numeric_movie_titles_and_deduplicates_aliases() {
 }
 
 #[test]
+fn a_chinese_locale_does_not_make_english_work_text_a_translation() {
+    let mut fields = json!({});
+    tmdb_work(
+        &json!({"translations":{"translations":[
+            {"iso_639_1":"zh","iso_3166_1":"CN","data":{"title":"Pioneer One","overview":"An unexpected arrival."}}
+        ]}}),
+        &mut fields,
+        "zh-CN",
+        true,
+    );
+    assert_eq!(fields["title"], "Pioneer One");
+    assert!(!chinese_field(&fields, "title"));
+    assert!(!chinese_field(&fields, "summary"));
+}
+
+#[tokio::test]
+async fn tvmaze_work_and_episode_descriptions_are_plain_text_before_translation() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let src = Source {
+        cache: None,
+        batch: None,
+        name: "tvmaze".into(),
+        base: format!("http://{}", listener.local_addr().unwrap()),
+        key: String::new(),
+        lang: "zh-CN".into(),
+        kind: "tv".into(),
+    };
+    let app = Router::new()
+        .route("/shows/4908", get(|| async {
+            Json(json!({"id":4908,"name":"Pioneer One","summary":"<p>A <b>space</b> drama.</p>"}))
+        }))
+        .route("/shows/4908/episodebynumber", get(|| async {
+            Json(json!({"name":"Arrival","summary":"<p>One &amp; two.</p>"}))
+        }));
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let fields = src.detail("4908", "1", "1", "").await.unwrap();
+    assert_eq!(fields["summary"], "A space drama.");
+    assert_eq!(fields["episodeTitle"], "Arrival");
+    assert_eq!(fields["episodeSummary"], "One & two.");
+    server.abort();
+}
+
+#[test]
 fn separates_specials_and_fractional_episodes_from_season_numbers() {
     let ep = json!({"ep":3.0,"sort":15});
     assert_eq!(number(&ep, false), Some(3));

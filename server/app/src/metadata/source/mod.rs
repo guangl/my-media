@@ -2,6 +2,7 @@ use super::string;
 use crate::cache::candidates::Cache;
 use crate::db::TextRow;
 use crate::db::{self, Result, invalid, offline};
+use crate::metadata::harvest::providers::media::tvmaze::plain_summary;
 use crate::mymedia::v1::Candidate;
 use crate::providers::{tmdb_auth, valid_id};
 use connectrpc::ConnectError;
@@ -21,6 +22,8 @@ mod guide;
 mod people;
 mod relations;
 mod shared;
+mod wikidata;
+mod wikipedia;
 
 static HTTP: LazyLock<Client> = LazyLock::new(|| {
     Client::builder()
@@ -184,22 +187,18 @@ impl Source {
         if name == "tmdb" && key.is_empty() {
             return Err(invalid("请先保存 TMDB API Key 或读取令牌"));
         }
-        // Only debug builds accept a loopback fixture, without production credentials.
-        #[cfg(debug_assertions)]
-        if let Ok(port) = std::env::var("MYMEDIA_FIXTURE_PORT")
-            && let Ok(p) = port.parse::<u16>()
-        {
-            return Ok(Self {
-                name: name.into(),
-                cache: Some((pool.clone(), false)),
-                batch: None,
-                base: format!("http://127.0.0.1:{p}/{name}"),
-                key: String::new(),
-                lang: lang.into(),
-                kind,
-            });
-        }
-        Ok(Self {
+        Ok(Self::configured(pool, name, lang, kind, base, key))
+    }
+
+    fn configured(
+        pool: &db::Db,
+        name: &str,
+        lang: &str,
+        kind: String,
+        base: &str,
+        key: String,
+    ) -> Self {
+        let source = Self {
             name: name.into(),
             cache: Some((pool.clone(), false)),
             batch: None,
@@ -207,7 +206,19 @@ impl Source {
             key,
             lang: lang.into(),
             kind,
-        })
+        };
+        // Only debug builds accept a loopback fixture, without production credentials.
+        #[cfg(debug_assertions)]
+        if let Ok(port) = std::env::var("MYMEDIA_FIXTURE_PORT")
+            && let Ok(p) = port.parse::<u16>()
+        {
+            return Self {
+                base: format!("http://127.0.0.1:{p}/{name}"),
+                key: String::new(),
+                ..source
+            };
+        }
+        source
     }
 
     fn get(&self, path: &str) -> RequestBuilder {
@@ -245,7 +256,8 @@ impl Source {
             c.poster = first(&v["images"], &["common", "large"]);
         }
         if self.name == "tvmaze" {
-            c.poster = string(&v["image"]["medium"])
+            c.poster = string(&v["image"]["medium"]);
+            c.summary = plain_summary(&c.summary);
         }
         c
     }

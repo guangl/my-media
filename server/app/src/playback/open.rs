@@ -60,7 +60,9 @@ pub async fn start(
         format!(":disc:{}", r.disc_title)
     };
     let row=sql_query("SELECT json_build_object('analyze',c.series<>'' AND c.episode<>'' AND l.kind IN ('anime','series','documentary'),'revision',c.revision,'path',c.path,'fp',c.fingerprint,'file',f.id,'key',mymedia.cut_key(c.library_id,c.path,c.manual_cut),
-        'cacheMode',cfg.playback_cache_mode,'cacheMiB',cfg.playback_cache_mib,'position',CASE WHEN r.watched THEN 0 ELSE r.position END,'speed',r.speed,'audio',r.audio,'subtitleMode',cfg.subtitle_mode,'completionMode',cfg.completion_mode)::text AS data
+        'cacheMode',cfg.playback_cache_mode,'cacheMiB',cfg.playback_cache_mib,'position',CASE WHEN r.watched THEN 0 ELSE r.position END,'speed',r.speed,'audio',r.audio,
+        'subtitleMode',cfg.subtitle_mode,'language',l.language,'generatedSubtitle',c.media_info->'generatedSubtitle',
+        'completionMode',cfg.completion_mode)::text AS data
         FROM mymedia.catalog c JOIN mymedia.library l ON l.id=c.library_id
         CROSS JOIN mymedia.settings cfg JOIN mymedia.edition e ON e.media_id=c.id JOIN mymedia.media_file f ON f.edition_id=e.id
         LEFT JOIN mymedia.resume r ON r.watch_key=mymedia.cut_key(c.library_id,c.path,c.manual_cut)||$2
@@ -124,7 +126,9 @@ pub async fn start(
         .map_or(path.as_str(), |input| input.url.as_str());
     // Directory walks and the cold container probe are independent on a NAS.
     let file_id = field("file");
-    let (raw, companions, mut sidecars) = tokio::join!(
+    let subtitle_mode = field("subtitleMode");
+    let locale = v["language"].as_str().unwrap_or_default();
+    let (raw, companions, (mut sidecars, timed)) = tokio::join!(
         inspection::load(&path, &fp, source, disc.is_some()),
         async {
             if playlist.is_some() || r.download && r.player != "mpv" && r.mode != "auto" {
@@ -133,7 +137,18 @@ pub async fn start(
                 external_audio::discover(&path).await
             }
         },
-        media::sidecars::available(&path, &file_id, true),
+        async {
+            let files = media::sidecars::available(&path, &file_id, true).await;
+            let selected = subtitles::timed(
+                &subtitle_mode,
+                locale,
+                &v["generatedSubtitle"],
+                &files,
+                move || media::captions::active_dir(&file_id),
+            )
+            .await;
+            (files, selected)
+        },
     );
     let (info, pending) = raw?;
     let streams = info["streams"]
@@ -229,6 +244,8 @@ pub async fn start(
             "index.m3u8"
         }
     );
+    let subtitle = timed
+        .unwrap_or_else(|| subtitles::automatic(&subtitle_mode, locale, &path, &sidecars, streams));
     let names: Vec<String> = sidecars
         .iter()
         .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
@@ -304,8 +321,8 @@ pub async fn start(
         disc_title: r.disc_title.clone(),
         external_audio,
         completion_mode: field("completionMode"),
-        subtitle_mode: field("subtitleMode"),
-        subtitle: subtitles::automatic(&field("subtitleMode"), &names, streams),
+        subtitle_mode,
+        subtitle,
         sidecars: names,
         session: id,
         url,
@@ -353,6 +370,7 @@ pub async fn start(
                     }
                     for (flag, name) in [
                         ("comment", " · commentary"),
+                        ("forced", " · forced"),
                         ("hearing_impaired", " · hearing impaired"),
                     ] {
                         if s["disposition"][flag] == 1 {

@@ -1,4 +1,4 @@
-use super::{Input, Model, Service, same_markup, translate, translations};
+use super::{Input, Model, Service, proofread, same_markup, translate, translations};
 use axum::{
     Json, Router,
     extract::State,
@@ -121,4 +121,28 @@ async fn validates_batches_before_reserving_translation_capacity() {
         );
     }
     task.abort();
+}
+
+#[test]
+fn proofread_accepts_only_intact_and_complete_results() {
+    let check = |reply: &str| {
+        proofread::apply(
+            reply,
+            vec!["<i>你好</i>".into(), "暂别".into()],
+            &["<i>Hello</i>".into(), "Bye".into()],
+            true,
+        )
+    };
+    assert_eq!(
+        check(r#"{"1":"再见","0":null}"#).unwrap(),
+        ["<i>你好</i>", "再见"]
+    );
+    for reply in [
+        r#"{"0":null}"#,
+        r#"{"0":"你好","1":null}"#,
+        r#"{"0":null,"1":"-->"}"#,
+        r#"{"0":null,"1":false}"#,
+    ] {
+        assert!(check(reply).is_none());
+    }
 }

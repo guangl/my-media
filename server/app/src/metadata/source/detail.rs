@@ -1,6 +1,7 @@
 use super::super::string;
-use super::{Source, collector, fail, first, people, tmdb_image};
+use super::{Source, collector, fail, first, people, tmdb_image, wikidata};
 use crate::db::Result;
+use crate::metadata::harvest::providers::media::tvmaze::plain_summary;
 use crate::providers::valid_id;
 use connectrpc::ConnectError;
 use serde_json::{Value, json};
@@ -43,10 +44,7 @@ impl Source {
         let v = self.shared(self.get(&path)).await?;
         if self.name == "wikidata" {
             let entity = &v["entities"][id];
-            let lang = self.lang.split('-').next().unwrap_or("zh");
-            return Ok(
-                json!({"title":entity["labels"][lang]["value"],"summary":entity["descriptions"][lang]["value"],"wikidata":id,"imdb":entity["claims"]["P345"][0]["mainsnak"]["datavalue"]["value"]}),
-            );
+            return wikidata::fields(entity, id, &self.lang);
         }
         let c = self.candidate(&v);
         if !c.external_id.is_empty() && c.external_id != id {
@@ -291,6 +289,16 @@ impl Source {
             fields["episodeSummary"] = json!(first(&ep, &["overview", "desc", "summary"]));
             if self.name == "tmdb" {
                 collector::tmdb_episode(&ep, &mut fields, &self.lang);
+            } else if self.name == "tvmaze" {
+                fields["episodeSummary"] = json!(plain_summary(&string(&fields["episodeSummary"])));
+                if fields["episodeSummary"] == ""
+                    && string(&v["id"]) == id
+                    && ep["season"] == s
+                    && ep["number"] == e
+                    && ep["type"] == "regular"
+                {
+                    fields["_tvmazeEpisode"] = json!(true);
+                }
             }
             fields["still"] = json!(tmdb_image(&ep["still_path"]));
         }

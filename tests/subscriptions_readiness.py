@@ -1,0 +1,212 @@
+"""Check delivery receipts through the real gateway and a fresh PostgreSQL library."""
+
+import json
+import tempfile
+from contextlib import contextmanager
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+from threading import Thread
+from urllib.request import Request, urlopen
+
+import psycopg
+from psycopg.types.json import Jsonb
+
+from harness import server, url
+
+
+def identity(video):
+    stat = video.stat()
+    receipt = [stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns]
+    stamp = [*receipt[:3], *divmod(stat.st_mtime_ns, 10**9), *divmod(stat.st_ctime_ns, 10**9), 0]
+    return receipt, ":".join(map(str, stamp))
+
+
+def seed(db, media):
+    """Use real device/inode stamps but synthetic probes and completed worker records."""
+    libraries = {}
+    cases = {}
+    for kind, folder, language, provider in [
+        ("movie", "movie", "en-GB", "tmdb"),
+        ("series", "series", "zh-CN", "tvmaze"),
+        ("av", ".private-video", "zh-TW", "av"),
+    ]:
+        root = media / folder
+        root.mkdir()
+        (root / ".media-subscriptions-root").touch()
+        category = "series" if kind == "series" else "movie"
+        library = db.execute(
+            """INSERT INTO mymedia.library(name,kind,language,provider,roots)
+               VALUES (%s,%s,%s,%s,%s) RETURNING id""",
+            (kind, category, language, provider, [str(root)]),
+        ).fetchone()[0]
+        libraries[kind] = library, root, language, provider
+
+    def add(tag, expected, kind="movie", *, info=None, fields=None, season="2", episode="3",
+            removed=False, note="已采集", link=None):
+        library, root, language, provider = libraries[kind]
+        video = root / (tag + ".mkv")
+        if link:
+            video.hardlink_to(root / (link + ".mkv"))
+        else:
+            video.write_bytes(b"receipt fixture")
+        receipt, stamp = identity(video)
+        cases[tag] = kind, receipt, expected
+        probe = dict(video="hevc", width=1920, height=1080, duration=90, audio=["aac"],
+                     subtitleTarget=language)
+        labels = dict(title="Coast", summary="A journey to the sea. PrivateSentinel",
+                      original="海への旅", actors="山田さん", genres="Drama")
+        if kind != "movie":
+            labels.update(summary="一场前往海边的旅程。", genres="剧情", language="en", country="US")
+        if kind == "av":
+            labels.update(title="TEST-123", summary="一場前往海邊的旅程。", genres="劇情")
+        if kind == "series":
+            labels.update(episodeTitle="BBC", episodeSummary="旅行从这里开始。")
+        else:
+            season = episode = ""
+        return db.execute(
+            """INSERT INTO mymedia.catalog(library_id,root,path,fingerprint,series,season,episode,
+                   year,technical,problem,provider,external_id,fields,media_info,note,removed,
+                   refreshed_at,refresh_at)
+               VALUES (%s,%s,%s,%s,'Fixture',%s,%s,'2025','video','',%s,%s,%s,%s,%s,%s,
+                       now(),now()+interval '1 day') RETURNING id""",
+            (library, str(root), str(video), stamp, season, episode, provider, tag,
+             Jsonb(labels | (fields or {})), Jsonb(probe | (info or {})), note, removed),
+        ).fetchone()[0]
+
+    for kind in libraries:
+        add(kind, "ready", kind)
+    add("organizing", "organizing", note="等待入库整理")
+    add("missing_summary", "metadata", fields={"summary": ""})
+    add("invalid_summary", "metadata", fields={"summary": {}})
+    add("missing_episode", "metadata", "series", fields={"episodeSummary": ""})
+    add("wrong_season", "metadata", "series", season="1")
+    add("wrong_episode", "metadata", "series", episode="4")
+    add("no_audio", "media", info={"audio": []})
+    add("no_video", "media", info={"video": ""})
+    add("no_target", "subtitles", info={"subtitleTarget": "", "chinese": "yes", "sidecar": "yes"})
+    add("foreign_text", "translation", fields={"summary": "这是其他语言的简介。"})
+    add("latin_mismatch", "translation", fields={
+        "summary": "Une exploratrice arrive dans un village tranquille et découvre une vieille carte. "
+                   "Le groupe traverse un désert et trouve de l'aide dans un endroit inattendu.",
+    })
+    add("latin_match", "ready", fields={
+        "summary": "An explorer arrives at a quiet village and discovers an old map. "
+                   "As the group travels across a desert, they find help in an unexpected place.",
+    })
+    add("foreign_episode", "translation", "series", fields={"episodeSummary": "こちらは別の言語です。"})
+    add("foreign_genre", "translation", "series", fields={"genres": "Drama"})
+    add("previous_locale", "translation", fields={
+        "_machine": {"title": "Coast"}, "_machineTarget": {"title": "fr-FR"},
+    })
+    add("pending", "translation", note="已采集，部分资料待翻译")
+    add("removed", "awaiting_catalog", removed=True)
+    add("ambiguous", "awaiting_catalog")
+    add("hard_link", "awaiting_catalog", link="ambiguous")
+    for tag, expected, language, stage in [
+        ("failed", "subtitles", "en-GB", "查找媒体库语言字幕"),
+        ("translation_failed", "translation", "en-GB", "翻译和校对字幕 1/2"),
+        ("obsolete", "ready", "fr-FR", "翻译和校对字幕 1/2"),
+    ]:
+        item = add(tag, expected)
+        db.execute(
+            """INSERT INTO mymedia.subtitle_job(item_id,version,language,status,stage,detail)
+               SELECT id,fingerprint,%s,'failed',%s,'PrivateSentinel' FROM mymedia.catalog WHERE id=%s""",
+            (language, stage, item),
+        )
+    for index, field in enumerate(["device", "inode", "size", "mtime"]):
+        proof = cases["movie"][1].copy()
+        proof[index] = 2**64 - 1 if index == 1 else proof[index] + 1
+        cases[field] = "movie", proof, "awaiting_catalog"
+    cases["wrong_kind"] = "series", cases["movie"][1], "awaiting_catalog"
+    cases["wrong_private"] = "movie", cases["av"][1], "awaiting_catalog"
+    cases["legacy"] = "movie", cases["movie"][1][1:], None
+    return cases
+
+
+@contextmanager
+def service(cases):
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            payload = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            assert self.path == "/api/state" and self.headers["Authorization"] == "Bearer test-only"
+            assert payload.pop("_readiness") is True and payload in ({}, {"compact": True})
+            body = dict(shows={}, jobs={}, _deliveries={})
+            for tag, (kind, proof, _) in cases.items():
+                body["shows"][tag] = dict(kind=kind, season=2)
+                job = dict(tag=tag, key=tag, state="完成")
+                if kind == "series":
+                    job["n"] = 3
+                if not payload.get("compact") and kind != "av":
+                    job.update(kind=kind, path="/other-mount/video.mkv")
+                body["jobs"][tag] = job
+                body["_deliveries"][tag] = proof
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(json.dumps(body).encode())
+
+    with HTTPServer(("127.0.0.1", 0), Handler) as site:
+        thread = Thread(target=site.serve_forever)
+        thread.start()
+        try:
+            yield "http://127.0.0.1:" + str(site.server_port)
+        finally:
+            site.shutdown()
+            thread.join()
+
+
+def check(api, cases, compact=False, locked=False):
+    request = Request(api.base + "/api/subscriptions/state", b'{"compact":true}' if compact else b'{}',
+                      {"Content-Type": "application/json"})
+    with urlopen(request, timeout=4) as reply:
+        assert reply.headers["cache-control"] == "no-store"
+        raw = reply.read()
+    for private in (b"_readiness", b"_deliveries", b"PrivateSentinel", b".private-video"):
+        assert private not in raw
+    jobs = json.loads(raw)["jobs"]
+    assert jobs.keys() == cases.keys()
+    for tag, (_, _, expected) in cases.items():
+        job = jobs[tag]
+        assert job["state"] == "完成"
+        if expected is None:
+            assert "readiness" not in job
+            continue
+        stage = "unavailable" if locked else expected
+        result = job["readiness"]
+        assert set(result) == {"stage", "ready", "reason"}
+        assert result["stage"] == stage and result["ready"] == (stage == "ready"), (tag, result)
+        assert result["reason"]
+
+
+def main():
+    cases = {}
+    with psycopg.connect(url, autocommit=True) as db, tempfile.TemporaryDirectory() as tmp:
+        if not (__debug__ and db.info.dbname.startswith("mymedia_test")) or db.execute(
+            "SELECT to_regnamespace('mymedia') IS NOT NULL"
+        ).fetchone()[0]:
+            raise RuntimeError("Use a fresh mymedia_test database and enable assertions")
+        root = Path(tmp).resolve()
+        media = root / "media"
+        media.mkdir()
+        with service(cases) as endpoint, server(
+            root, 1, MYMEDIA_SUBSCRIPTIONS_URL=endpoint, MYMEDIA_SUBSCRIPTIONS_TOKEN="test-only",
+            MYMEDIA_AUTO_IMPORT="0", MYMEDIA_AUTO_ORGANIZE="0", MYMEDIA_AUTO_CAPTION_REVIEW="0",
+            MYMEDIA_AUTO_TRANSLATE_LIBRARIES="", MYMEDIA_REDIS_URL="",
+        ) as api:
+            api("Configure", dict(apply=True, serverName="订阅状态测试", cacheGib=1))
+            with db.transaction():
+                cases.update(seed(db, media))
+            versions = "SELECT id,xmin::text FROM mymedia.catalog ORDER BY id"
+            before = db.execute(versions).fetchall()
+            check(api, cases)
+            with db.transaction():
+                db.execute("SET LOCAL lock_timeout='2s'")
+                db.execute("LOCK TABLE mymedia.catalog IN ACCESS EXCLUSIVE MODE")
+                check(api, cases, compact=True, locked=True)
+            check(api, cases, compact=True)
+            assert db.execute(versions).fetchall() == before
+            print(f"Subscription readiness OK for {len(cases)} cases, including lock recovery")
+
+
+if __name__ == "__main__":
+    main()

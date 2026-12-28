@@ -32,6 +32,7 @@ mod segments;
 mod services;
 mod shelf;
 mod storage;
+mod subscriptions;
 mod subtitles;
 mod system;
 mod telemetry;

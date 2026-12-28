@@ -1,13 +1,17 @@
 use super::mapping::{clear_previous_episode, enrich, lookup, parse, sidecar};
 use super::{
     Job, bangumi_hint,
+    collection::{allow_movie_plot, allow_wikidata_movie},
     policy::{combine, episode_interval, merge, refresh_days},
     thumbnail::original_url,
     tmdb_hint,
-    translation::{library_enabled, translation_inputs},
+    translation::{
+        apply_translations, library_enabled, missing_fields, summary_sources, translation_inputs,
+    },
 };
 use chrono::NaiveDate;
 use serde_json::json;
+use std::collections::BTreeMap;
 
 #[test]
 fn complete_episodes_override_daily_rechecks_without_bangumi_id() {
@@ -19,6 +23,36 @@ fn complete_episodes_override_daily_rechecks_without_bangumi_id() {
         incomplete[key] = json!("  ");
         assert_eq!(episode_interval(&incomplete, 0, 7), 7);
     }
+}
+
+#[test]
+fn never_infers_an_episode_plot_and_tracks_only_the_active_summary_source() {
+    let mut fields = json!({"title":"Show","summary":"Series plot.","episodeTitle":"Episode"});
+    assert!(!missing_fields(&fields, &[], true).contains(&"episodeSummary"));
+    let source = json!({"episodeSummary":"Episode plot.",
+        "_episodeSummarySource":{"url":"https://en.wikipedia.org/w/index.php?oldid=123#ep1"}});
+    merge(&mut fields, &source, &[], false, "zh-CN");
+    summary_sources(&mut fields, &source, &[]);
+    assert_eq!(fields["_episodeSummarySource"]["translated"], false);
+    let raw = translation_inputs(&fields, &source, &[], "zh-CN");
+    let translated = BTreeMap::from([("episodeSummary".into(), "本集剧情。".into())]);
+    assert!(!apply_translations(&mut fields, "zh-CN", &raw, &translated));
+    summary_sources(&mut fields, &source, &[]);
+    assert_eq!(fields["_episodeSummarySource"]["translated"], true);
+    summary_sources(
+        &mut fields,
+        &json!({"episodeSummary":"Replacement pending."}),
+        &[],
+    );
+    assert_eq!(
+        fields["_episodeSummarySource"]["url"],
+        source["_episodeSummarySource"]["url"]
+    );
+    let official = json!({"episodeSummary":"来源新增的官方中文简介。"});
+    merge(&mut fields, &official, &[], false, "zh-CN");
+    summary_sources(&mut fields, &official, &[]);
+    assert_eq!(fields["episodeSummary"], official["episodeSummary"]);
+    assert!(fields.get("_episodeSummarySource").is_none());
 }
 
 #[test]
@@ -338,6 +372,177 @@ fn localizes_descriptions_and_lists_for_the_library_locale() {
         "en-US",
     );
     assert_eq!(cached["title"], "The Blue Planet");
+}
+
+#[test]
+fn uses_an_explicit_traditional_label_but_still_translates_the_plot() {
+    let mut source = json!({"title":"辛特爾","summary":"A journey.","_titleLocale":"zh-TW"});
+    let inputs = translation_inputs(&source, &source, &[], "zh-TW");
+    assert_eq!(json!(inputs), json!({"summary":"A journey."}));
+    source["title"] = json!("Sintel");
+    assert_eq!(
+        translation_inputs(&source, &source, &[], "zh-TW")["title"],
+        "Sintel"
+    );
+    source["title"] = json!("辛特尔");
+    source["_titleLocale"] = json!("zh-CN");
+    assert_eq!(
+        translation_inputs(&source, &source, &[], "zh-TW")["title"],
+        "辛特尔"
+    );
+}
+
+#[test]
+fn retries_untranslated_prose_instead_of_retranslating_a_previous_locale() {
+    let source = json!({"title":"Sintel","summary":"New source","original":"Sintel",
+        "episodeTitle":"First light","episodeSummary":"The rescue","actors":"Ada",
+        "_zh":{"title":true,"summary":true}});
+    let mut fields = source.clone();
+    fields["title"] = json!("シンテル");
+    fields["summary"] = json!("旧简介");
+    fields["_machine"] = json!({"title":"シンテル","summary":"旧简介"});
+    fields["_machineTarget"] = json!({"title":"ja-JP","summary":"zh-CN"});
+    fields["_machineSource"] = json!({"title":"Sintel","summary":"Old source"});
+    let texts = translation_inputs(&fields, &source, &[], "zh-CN");
+    assert_eq!(texts["title"], "Sintel");
+    assert_eq!(texts["summary"], "New source");
+    assert!(!texts.contains_key("original"));
+    let partial = BTreeMap::from([
+        ("title".into(), "辛特尔".into()),
+        ("summary".into(), "Still English".into()),
+        ("episodeTitle".into(), "晨光".into()),
+    ]);
+    assert!(apply_translations(&mut fields, "zh-CN", &texts, &partial));
+    assert_eq!(fields["title"], "辛特尔");
+    assert_eq!(fields["_machineSource"]["title"], "Sintel");
+    assert_eq!(fields["summary"], "旧简介");
+    assert_eq!(fields["episodeSummary"], "The rescue");
+    let outstanding = translation_inputs(&fields, &source, &[], "zh-CN");
+    assert!(!outstanding.contains_key("title"));
+    assert!(!outstanding.contains_key("episodeTitle"));
+    let completed = BTreeMap::from([
+        ("summary".into(), "新简介".into()),
+        ("episodeSummary".into(), "营救".into()),
+    ]);
+    assert!(!apply_translations(
+        &mut fields,
+        "zh-CN",
+        &outstanding,
+        &completed
+    ));
+    assert_eq!(fields["_machineTarget"]["summary"], "zh-CN");
+    assert_eq!(fields["episodeSummary"], "营救");
+    assert_eq!(fields["actors"], "Ada");
+}
+
+#[test]
+fn keeps_reviewed_english_until_an_updated_summary_is_translated() {
+    let mut fields = json!({"summary":"A voyage", "_machine":{"summary":"A voyage"},
+        "_machineSource":{"summary":"一次航行"}, "_machineTarget":{"summary":"en-GB"}});
+    let new = json!({"summary":"一次环球航行"});
+    merge(&mut fields, &new, &[], false, "en-GB");
+    assert_eq!(fields["summary"], "A voyage");
+    let inputs = translation_inputs(&fields, &new, &[], "en-GB");
+    assert_eq!(inputs["summary"], "一次环球航行");
+    assert!(apply_translations(
+        &mut fields,
+        "en-GB",
+        &inputs,
+        &BTreeMap::new()
+    ));
+    assert_eq!(fields["summary"], "A voyage");
+    let english = BTreeMap::from([("summary".into(), "A voyage around the world".into())]);
+    assert!(!apply_translations(&mut fields, "en-GB", &inputs, &english));
+    assert_eq!(fields["summary"], "A voyage around the world");
+    assert_eq!(fields["_machineSource"]["summary"], "一次环球航行");
+    merge(
+        &mut fields,
+        &json!({"summary":"An official synopsis"}),
+        &[],
+        false,
+        "en-GB",
+    );
+    assert_eq!(fields["summary"], "An official synopsis");
+    assert!(fields["_machine"]["summary"].is_null());
+}
+
+#[test]
+fn refuses_wrong_script_and_markup_in_translated_descriptions() {
+    for (language, expected) in [
+        ("ja-JP", "旅の物語"),
+        ("ko-KR", "구조 이야기"),
+        ("ru-RU", "Путешествие"),
+        ("th-TH", "การเดินทาง"),
+        ("hi-IN", "यात्रा की कहानी"),
+        ("fr-FR", "Le voyage"),
+    ] {
+        let mut fields = json!({"summary":"原始简介"});
+        let inputs = translation_inputs(&fields, &fields, &[], language);
+        let wrong_script = if language == "ko-KR" {
+            "未翻译"
+        } else {
+            "미번역"
+        };
+        for invalid in ["<b>Invalid</b>", "https://example.org/", wrong_script] {
+            let wrong = BTreeMap::from([("summary".into(), invalid.into())]);
+            assert!(apply_translations(&mut fields, language, &inputs, &wrong));
+            assert_eq!(fields["summary"], "原始简介");
+        }
+        let correct = BTreeMap::from([("summary".into(), expected.into())]);
+        assert!(!apply_translations(
+            &mut fields,
+            language,
+            &inputs,
+            &correct
+        ));
+        assert_eq!(fields["summary"], expected);
+    }
+}
+
+#[test]
+fn only_an_automatic_unbound_public_movie_can_use_wikidata_fallback() {
+    let movie = json!({
+        "id":"item","claim":"claim","library_id":"movies","queued_ms":0,"revision":1,
+        "path":"/media/Sintel (2010).mkv","root":"/media","fingerprint":"test",
+        "kind":"movie","language":"zh-CN","series":"Sintel","year":"2010",
+        "season":"","episode":"","fields":{},"locked":[],"provider":"auto",
+        "automatic":true,"external_id":"","force_refresh":false,"days":0,"thumbnail":""
+    });
+    assert!(allow_wikidata_movie(
+        &serde_json::from_value(movie.clone()).unwrap()
+    ));
+    let source = json!({"wikidata":"Q925587","date":"2010-09-27","_enwiki":"Sintel","summary":"2010 short film"});
+    let mut job: Job = serde_json::from_value(movie.clone()).unwrap();
+    assert!(allow_movie_plot(&job, "Q925587", &source));
+    assert!(!allow_movie_plot(&job, "Q2", &source));
+    job.fields["summary"] = json!("Existing custom summary.");
+    assert!(!allow_movie_plot(&job, "Q925587", &source));
+    job.provider = "wikidata".into();
+    job.external_id = "Q925587".into();
+    job.fields = json!({"_automatic":true,"wikidata":"Q925587","summary":"2010 年短片",
+        "_machine":{"summary":"2010 年短片"},"_machineSource":{"summary":"2010 short film"}});
+    assert!(allow_movie_plot(&job, "Q925587", &source));
+    job.locked.push("summary".into());
+    assert!(!allow_movie_plot(&job, "Q925587", &source));
+    for (key, value) in [
+        ("automatic", json!(false)),
+        ("provider", json!("local")),
+        ("provider", json!("tmdb")),
+        ("kind", json!("series")),
+        ("year", json!("")),
+        ("root", json!("/media/.private-video")),
+        ("external_id", json!("Q925587")),
+        ("path", json!("/media/Sintel [tmdbid=44].mkv")),
+        ("path", json!("/media/[TMDBID=17]/Sintel [tmdbid=44].mkv")),
+        ("fields", json!({"_remember":{"provider":"tmdb","id":"42"}})),
+        ("fields", json!({"bangumiId":"123"})),
+    ] {
+        let mut changed = movie.clone();
+        changed[key] = value;
+        let job: Job = serde_json::from_value(changed).unwrap();
+        assert!(!allow_wikidata_movie(&job), "{key}");
+        assert!(!allow_movie_plot(&job, "Q925587", &source), "{key}");
+    }
 }
 
 #[test]

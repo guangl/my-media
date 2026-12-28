@@ -448,10 +448,20 @@ async fn run(
                let count=sql_query(include_str!("../scanner/relocate.sql"))
                   .bind::<Text,_>(id).bind::<Text,_>(&old).bind::<Text,_>(&new).bind::<Text,_>(&fp).execute(conn).await?;
                if count!=1{return Err(diesel::result::Error::RollbackTransaction)}
-               sql_query("UPDATE mymedia.catalog SET root=$3,revision=revision+1,claim=NULL,fingerprint=$4,
-                    fields=CASE WHEN $5='' THEN fields ELSE fields||jsonb_build_object('_tmdbHint',$5::text) END WHERE library_id=$1::uuid AND path=$2")
+               // The verified rename can change ctime. Move only tasks for that
+               // exact file version, preserving pauses, cancellations and digests.
+               sql_query("WITH moved AS (
+                  UPDATE mymedia.catalog SET root=$3,revision=revision+1,claim=NULL,fingerprint=$4,
+                    fields=CASE WHEN $5='' THEN fields ELSE fields||jsonb_build_object('_tmdbHint',$5::text) END
+                  WHERE library_id=$1::uuid AND path=$2 RETURNING id,fingerprint
+                )
+                UPDATE mymedia.subtitle_job j SET version=m.fingerprint,
+                  status=CASE WHEN j.status='running' THEN 'queued' ELSE j.status END,
+                  lease=NULL,updated=now()
+                FROM moved m WHERE j.item_id=m.id AND j.version=$6")
                 .bind::<Text,_>(id).bind::<Text,_>(&new).bind::<Text,_>(root)
-                .bind::<Text,_>(format!("{}:{}",result.stamp,fp.rsplit(':').next().unwrap_or("0"))).bind::<Text,_>(hint).execute(conn).await?;
+                .bind::<Text,_>(format!("{}:{}",result.stamp,fp.rsplit(':').next().unwrap_or("0")))
+                .bind::<Text,_>(hint).bind::<Text,_>(&fp).execute(conn).await?;
                Ok(())
             }).await.map_err(offline)?;
         }

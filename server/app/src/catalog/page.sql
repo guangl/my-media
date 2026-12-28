@@ -101,10 +101,11 @@ WITH items AS NOT MATERIALIZED (
         'provider',provider,'externalId',external_id,'fields',COALESCE((SELECT json_agg(json_build_object('key',key,'value',value)) FROM jsonb_each_text(fields)
           WHERE CASE
             WHEN $12 AND $13 THEN key IN ('episodeTitle','episodeAirDate','still','duration','runtime','year','resolution')
-            WHEN $12 THEN key IN ('episodeTitle','episodeAirDate','episodeSummary','still','duration','runtime','year','resolution')
+            WHEN $12 THEN key IN ('episodeTitle','episodeAirDate','episodeSummary','_episodeSummarySource','still','duration','runtime','year','resolution')
             WHEN $13 THEN key IN ('title','original','date','country','genres','rating','status','poster','year','resolution',
                 'episodeTitle','episodeAirDate','still','duration','runtime','backdrop','logo','episodeCount','seasonCount')
-            ELSE true END),'[]'),
+            -- Original translations are private retry state. Attribution stays visible.
+            ELSE key NOT IN ('_machine','_machineSource','_machineTarget') END),'[]'),
         'refreshFailed',refresh_failures>0 AND NOT held AND problem='' AND state NOT IN ('offline','missing'),
         'container',media_info->>'container','videoCodec',media_info->>'video',
         'audioCodecs',media_info->'audio','dynamicRange',media_info->>'range',

@@ -4,8 +4,8 @@ use crate::mymedia::v1::{CandidatesRequest, CandidatesResponse};
 use diesel::sql_query;
 use diesel::sql_types::Text;
 use diesel_async::RunQueryDsl;
-pub(crate) use refresh::tmdb_hint;
 pub use refresh::worker;
+pub(crate) use refresh::{plausible_translation, tmdb_hint};
 use regex::Regex;
 use serde_json::Value;
 use source::Source;
@@ -73,8 +73,12 @@ fn chinese_text(value: &str) -> bool {
 
 // The translation marker is internal to a collection pass, never a catalog field.
 fn chinese_field(fields: &Value, key: &str) -> bool {
-    (fields["_zh"][key] == true && !foreign_script(&string(&fields[key])))
-        || chinese_text(&string(&fields[key]))
+    let text = string(&fields[key]);
+    (fields["_zh"][key] == true && tagged_chinese(&text)) || chinese_text(&text)
+}
+
+fn tagged_chinese(text: &str) -> bool {
+    text.chars().any(|c| matches!(c, '㐀'..='鿿')) && !foreign_script(text)
 }
 
 fn localized_field(language: &str, key: &str) -> bool {

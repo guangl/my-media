@@ -1,5 +1,7 @@
 use std::fmt::Write;
 
+pub mod timing;
+
 pub type Work<T> = Result<T, &'static str>;
 pub struct Cue {
     pub start: i64,
@@ -80,11 +82,16 @@ pub fn render(cues: &[Cue], duration: f64, offset: i64) -> Work<String> {
     }) {
         return Err("未检测到中文文本，已停止写入");
     }
+    render_text(cues, duration, offset)
+}
+
+/// Render validated cues after the caller has checked the requested language.
+pub fn render_text(cues: &[Cue], duration: f64, offset: i64) -> Work<String> {
+    if !timing::within(cues, duration, offset) {
+        return Err("字幕时间超出视频范围，请检查版本");
+    }
     let mut result = String::new();
     for (idx, c) in cues.iter().enumerate() {
-        if c.start + offset < 0 || c.end + offset > (duration * 1000.).round() as i64 + 250 {
-            return Err("字幕时间超出视频范围，请检查版本");
-        }
         writeln!(
             &mut result,
             "{}\n{} --> {}\n{}\n",
@@ -101,64 +108,12 @@ pub fn render(cues: &[Cue], duration: f64, offset: i64) -> Work<String> {
     Ok(result)
 }
 
-// Compare 100 ms audio energy with subtitle activity for a bounded constant
-// offset. A broad or ambiguous peak must not shift an already synced track.
+/// Estimate a single delay for callers with one short 8 kHz mono PCM clip.
 pub fn align(cues: &[Cue], pcm: &[u8]) -> i64 {
-    let energy: Vec<f64> = pcm
-        .as_chunks::<1600>()
-        .0
-        .iter()
-        .map(|chunk| {
-            let power = chunk
-                .as_chunks::<2>()
-                .0
-                .iter()
-                .map(|pair| f64::from(i16::from_le_bytes(*pair)).powi(2))
-                .sum::<f64>()
-                / 800.;
-            (1. + power).ln()
-        })
-        .collect();
-    if cues.len() < 3 || energy.len() < 30 {
-        return 0;
-    }
-    let mut activity = vec![false; energy.len()];
-    for cue in cues {
-        let start = (cue.start / 100) as usize;
-        let end = (cue.end / 100) as usize;
-        if end <= energy.len() {
-            activity[start..end].fill(true);
-        }
-    }
-    let indexes: Vec<_> = activity
-        .iter()
-        .enumerate()
-        .filter_map(|(i, &v)| v.then_some(i as i64))
-        .collect();
-    if indexes.len() < 12 || indexes.len() * 10 >= energy.len() * 9 {
-        return 0;
-    }
-    let mut scores = Vec::new();
-    for lag in -100i64..=100 {
-        if cues[0].start + lag * 100 < 0 {
-            continue;
-        }
-        let score = indexes
-            .iter()
-            .map(|&i| energy.get((i + lag) as usize).copied().unwrap_or_default())
-            .sum::<f64>()
-            / indexes.len() as f64;
-        scores.push((lag, score));
-    }
-    scores.sort_by(|a, b| b.1.total_cmp(&a.1));
-    let (lag, best) = scores[0];
-    let next = scores
-        .iter()
-        .filter(|(i, _)| (i - lag).abs() > 3 || *i == 0)
-        .map(|v| v.1)
-        .next()
-        .unwrap_or(best);
-    if best - next > 0.7 { lag * 100 } else { 0 }
+    timing::Sample::pcm(0, pcm)
+        .estimate(cues, 0)
+        .filter(|delay| cues.first().is_some_and(|cue| cue.start >= -*delay))
+        .unwrap_or(0)
 }
 
 #[cfg(test)]

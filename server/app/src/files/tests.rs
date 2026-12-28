@@ -589,6 +589,54 @@ fn flat_preserves_specials_source_versions_and_audio() {
 }
 
 #[test]
+fn intake_moves_full_language_tracks_without_expanding_source_deletion() {
+    in_library(|root| {
+        let incoming = root.join("Lake (2025)");
+        let subs = incoming.join("Subs");
+        fs::create_dir_all(&subs).unwrap();
+        let video = "Lake (2025)/Lake (2025).mp4";
+        fs::write(root.join(video), "video").unwrap();
+        let movie = || {
+            let mut item = film(root, video);
+            item.episode.clear();
+            item.season.clear();
+            item.naming = "{flat}{title}".into();
+            item
+        };
+        let tracks = [
+            "full.eng", "full.fre", "full.ger", "full.ita", "full.spa", "it",
+        ];
+        for tag in tracks
+            .into_iter()
+            .chain(["full", "full.notes", "extra.ita", "full.ita.bak"])
+        {
+            fs::write(subs.join(format!("Lake (2025).{tag}.srt")), "text").unwrap();
+        }
+        let targets: HashSet<_> = intake(vec![movie()], 0)
+            .unwrap()
+            .into_iter()
+            .map(|f| f.target.unwrap())
+            .collect();
+        assert_eq!(targets.len(), tracks.len() + 1);
+        assert!(targets.contains(&root.join("Lake.mp4")));
+        for tag in tracks {
+            assert!(targets.contains(&root.join(format!("Lake.{tag}.srt"))));
+        }
+        let deleted = plan(vec![movie()], Action::Delete, 0).unwrap();
+        assert_eq!(deleted.len(), 1);
+        assert_eq!(deleted[0].path, root.join(video));
+        fs::write(incoming.join("Lake (2025).full.mkv"), "another cut").unwrap();
+        let moved = intake(vec![movie()], 0).unwrap();
+        assert_eq!(moved.len(), 2);
+        assert!(
+            moved
+                .iter()
+                .all(|f| !f.path.to_string_lossy().contains(".full."))
+        );
+    });
+}
+
+#[test]
 fn intake_keeps_database_hints_out_of_destinations() {
     in_library(|root| {
         fs::create_dir(root.join("Lake [tmdbid=73]")).unwrap();

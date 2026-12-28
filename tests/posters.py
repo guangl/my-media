@@ -112,7 +112,11 @@ def new_episode(media, first):
     assert second["playable"]
     db.execute(
         """UPDATE mymedia.catalog SET fields=fields||jsonb_build_object(
-        'episodeSummary','可按需加载的分集简介','episodeTitle','第二集','_machineSource','internal',
+        'episodeSummary','可按需加载的分集简介','episodeTitle','第二集',
+        '_episodeSummarySource',jsonb_build_object('url','https://en.wikipedia.org/w/index.php?oldid=123#ep2'),
+        '_machine',jsonb_build_object('episodeSummary','可按需加载的分集简介'),
+        '_machineSource',jsonb_build_object('episodeSummary','Original episode text','title','Show'),
+        '_machineTarget',jsonb_build_object('episodeSummary','zh-CN'),
         'episodeAirDate',to_char(now() AT TIME ZONE 'Asia/Shanghai','YYYY-MM-DD')),revision=revision+1
         WHERE id=%s""",
         (item,),
@@ -126,7 +130,7 @@ def new_episode(media, first):
     poster = next(r for r in display["items"] if r["id"] == item)
     assert "mp4" in poster["container"] and poster["videoCodec"] and poster["audioCodecs"]
     assert poster["measuredSeconds"] > 0 and poster["videoWidth"] > 0 and poster["videoHeight"] > 0
-    assert not {"episodeSummary", "_machineSource"} & {f["key"] for f in poster["fields"]}
+    assert not {"episodeSummary", "_episodeSummarySource", "_machineSource"} & {f["key"] for f in poster["fields"]}
     nav_request = {
         "libraryId": library, "exactSeries": "Show", "query": "Show", "sort": "last_watch_desc",
         "episodeIndex": True, "displayOnly": True, "includeProgress": True, "skipStats": True,
@@ -155,7 +159,10 @@ def new_episode(media, first):
     updated = next(r for r in api("Catalog", nav_request)["items"] if r["id"] == item)
     assert {"key": "episodeTitle", "value": "更新标题"} in updated["fields"]
     assert "episodeSummary" in keys(index)
-    assert "episodeSummary" in keys(api("Catalog", {"itemIds": [item], "displayOnly": True}))
+    assert "_episodeSummarySource" in keys(index)
+    details = keys(api("Catalog", {"itemIds": [item], "displayOnly": True}))
+    assert {"episodeSummary", "_episodeSummarySource"} <= details
+    assert not {"_machine", "_machineSource", "_machineTarget"} & details
     assert home["unwatched"] == [item], home
     assert home["following"] == home["nextUp"] == home["today"] == [item], home
     # An explicit date, even a malformed one, must take precedence over the guide.
@@ -206,6 +213,26 @@ def new_episode(media, first):
         ]
         == 12
     )
+    # A manual rewrite no longer carries the provider attribution or the old translation.
+    db.execute(
+        """UPDATE mymedia.catalog SET fields=fields||jsonb_build_object(
+            'summary','原作品简介','_summarySource',jsonb_build_object('url','https://en.wikipedia.org/w/index.php?oldid=123#Plot'),
+            '_machine',fields->'_machine'||jsonb_build_object('summary','原作品简介'),
+            '_machineSource',fields->'_machineSource'||jsonb_build_object('summary','Original plot'),
+            '_machineTarget',fields->'_machineTarget'||jsonb_build_object('summary','zh-CN')),
+            revision=revision+1 WHERE id=%s""", (item,),
+    )
+    detail = api("Catalog", {"itemIds": [item]})["items"][0]
+    assert {"_summarySource", "_episodeSummarySource"} <= {field["key"] for field in detail["fields"]}
+    api("ChangeItems", {"libraryId": library, "ids": [item], "revisions": [detail["revision"]],
+                        "action": "edit", "fields": [{"key": "episodeSummary", "value": "人工分集简介"},
+                                                     {"key": "summary", "value": "人工作品简介"}]})
+    fields = db.execute("SELECT fields FROM mymedia.catalog WHERE id=%s", (item,)).fetchone()[0]
+    assert fields["summary"] == "人工作品简介" and "_summarySource" not in fields
+    assert fields["episodeSummary"] == "人工分集简介" and "_episodeSummarySource" not in fields
+    assert fields["_machineSource"]["title"] == "Show"
+    assert all(not {"summary", "episodeSummary"} & fields[k].keys()
+               for k in ("_machine", "_machineSource", "_machineTarget"))
     print("OK: handoff, today, follow, next, playlist resume")
 
 

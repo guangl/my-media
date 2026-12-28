@@ -112,10 +112,29 @@ pub fn describe(tracks: &[Value], duration: f64) -> Value {
     }) {
         info["atmos"] = json!("yes");
     }
-    info["tracks"] = Value::Array(tracks.iter().filter(|t| matches!(t["codec_type"].as_str(),Some("audio"|"subtitle"))).map(|t|json!({
-        "kind": t["codec_type"],"codec":t["codec_name"],"profile":t["profile"],"language":t["tags"]["language"],"title":t["tags"]["title"],
-        "channels":t["channels"],"rate":t["sample_rate"],"bitrate":t["bit_rate"]
-    })).collect());
+    info["tracks"] = Value::Array(
+        tracks
+            .iter()
+            .filter(|t| matches!(t["codec_type"].as_str(), Some("audio" | "subtitle")))
+            .map(|t| {
+                let mut track = json!({
+                    "kind": t["codec_type"], "codec": t["codec_name"], "profile": t["profile"],
+                    "language": t["tags"]["language"], "title": t["tags"]["title"],
+                    "channels": t["channels"], "rate": t["sample_rate"], "bitrate": t["bit_rate"]
+                });
+                // A forced Chinese track counts for language statistics, but
+                // cannot by itself establish full dialogue coverage.
+                if t["codec_type"] == "subtitle" {
+                    for key in ["forced", "comment", "hearing_impaired"] {
+                        if let Some(flag) = t["disposition"][key].as_u64() {
+                            track["disposition"][key] = json!(flag);
+                        }
+                    }
+                }
+                track
+            })
+            .collect(),
+    );
     if duration.is_finite() && duration > 0. {
         info["duration"] = json!(duration);
     }

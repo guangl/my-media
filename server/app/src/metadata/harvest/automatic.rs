@@ -103,20 +103,29 @@ pub(in crate::metadata) async fn suggest(
     .clone()
 }
 
-pub(in crate::metadata) async fn translate(library: &str, language: &str, texts: &Texts) -> Texts {
+pub(in crate::metadata) async fn translate(
+    library: &str,
+    language: &str,
+    texts: &Texts,
+) -> Option<Texts> {
     static SETTINGS: LazyLock<LanguageSettings> = LazyLock::new(LanguageSettings::new);
-    SETTINGS
-        .localize(
-            &CLIENT,
-            library,
-            &[language.to_owned()],
-            texts,
-            &Translations::new(),
-            &Translations::new(),
-        )
-        .await
-        .remove(language)
-        .unwrap_or_default()
+    if !SETTINGS.can_translate() {
+        return None;
+    }
+    Some(
+        SETTINGS
+            .localize(
+                &CLIENT,
+                library,
+                &[language.to_owned()],
+                texts,
+                &Translations::new(),
+                &Translations::new(),
+            )
+            .await
+            .remove(language)
+            .unwrap_or_default(),
+    )
 }
 
 pub(in crate::metadata) async fn complete_fields(

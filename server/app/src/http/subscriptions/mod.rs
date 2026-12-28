@@ -1,12 +1,18 @@
+use crate::{db::Database, subscriptions};
 use axum::{
-    Json,
-    extract::Path,
+    Json, Router,
+    extract::{Path, State},
     http::StatusCode,
     response::{IntoResponse, Response},
+    routing::post,
 };
 use reqwest::{Client, redirect::Policy};
 use serde_json::{Value, json};
-use std::{env, sync::LazyLock, time::Duration};
+use std::{
+    env,
+    sync::{Arc, LazyLock},
+    time::Duration,
+};
 
 #[cfg(test)]
 mod tests;
@@ -53,7 +59,17 @@ fn failure(message: &str) -> Response {
         .into_response()
 }
 
-pub(super) async fn forward(Path(action): Path<String>, Json(payload): Json<Value>) -> Response {
+pub(super) fn routes(database: Arc<Database>) -> Router {
+    Router::new()
+        .route("/api/subscriptions/{action}", post(forward))
+        .with_state(database)
+}
+
+async fn forward(
+    State(database): State<Arc<Database>>,
+    Path(action): Path<String>,
+    Json(payload): Json<Value>,
+) -> Response {
     if !allowed(&action) {
         return StatusCode::NOT_FOUND.into_response();
     }
@@ -63,17 +79,53 @@ pub(super) async fn forward(Path(action): Path<String>, Json(payload): Json<Valu
     ) else {
         return failure("尚未连接订阅服务，请在片屿服务端配置地址和令牌");
     };
-    relay(&endpoint, &token, &action, &payload).await
+    relay(&endpoint, &token, &action, payload, &database).await
 }
 
-async fn relay(endpoint: &str, token: &str, action: &str, payload: &Value) -> Response {
+// These fields belong only to the authenticated service-to-service exchange.
+// Scrub both directions, including nested error objects and reflected inputs.
+fn scrub(value: &mut Value) -> bool {
+    let mut changed = false;
+    match value {
+        Value::Object(map) => {
+            for key in ["_readiness", "_deliveries"] {
+                changed |= map.remove(key).is_some();
+            }
+            for child in map.values_mut() {
+                changed |= scrub(child);
+            }
+        }
+        Value::Array(array) => {
+            for child in array {
+                changed |= scrub(child);
+            }
+        }
+        _ => {}
+    }
+    changed
+}
+
+async fn relay(
+    endpoint: &str,
+    token: &str,
+    action: &str,
+    mut payload: Value,
+    database: &Database,
+) -> Response {
     let Ok(client) = &*CLIENT else {
         return failure("无法创建订阅连接");
     };
+    scrub(&mut payload);
+    let pool = database
+        .configured()
+        .filter(|_| action == "state" && payload.is_object());
+    if pool.is_some() {
+        payload["_readiness"] = Value::Bool(true);
+    }
     let Ok(mut response) = client
         .post(format!("{}/api/{action}", endpoint.trim_end_matches('/')))
         .bearer_auth(token)
-        .json(payload)
+        .json(&payload)
         .send()
         .await
     else {
@@ -94,10 +146,36 @@ async fn relay(endpoint: &str, token: &str, action: &str, payload: &Value) -> Re
             _ => return failure("订阅响应过大或不完整"),
         }
     }
-    // Retain the full parser's checks for invalid Unicode, number ranges and
-    // nesting depth. Send the validated bytes without a second serialization.
-    if serde_json::from_slice::<Value>(&bytes).is_err() {
+    let Ok(mut body) = serde_json::from_slice::<Value>(&bytes) else {
         return failure("订阅服务返回了无效响应");
+    };
+    let deliveries = body
+        .as_object_mut()
+        .and_then(|map| map.remove("_deliveries"));
+    let mut changed = scrub(&mut body) || deliveries.is_some();
+    if action == "state"
+        && let Some(jobs) = body.get_mut("jobs").and_then(Value::as_object_mut)
+    {
+        for job in jobs.values_mut().filter_map(Value::as_object_mut) {
+            changed |= job.remove("readiness").is_some();
+        }
+    }
+    if status.is_success()
+        && let (Some(pool), Some(proofs)) = (pool, deliveries)
+    {
+        subscriptions::annotate(pool, &mut body, &proofs).await;
+    }
+    // Even a duplicate property hidden by JSON map decoding must not leak
+    // receipts. Keep ordinary responses byte-for-byte when no key can match.
+    if changed
+        || std::str::from_utf8(&bytes).is_ok_and(|raw| {
+            raw.contains("_deliveries") || raw.contains("_readiness") || raw.contains("\\u")
+        })
+    {
+        let Ok(encoded) = serde_json::to_vec(&body) else {
+            return failure("订阅服务返回了无效响应");
+        };
+        bytes = encoded;
     }
     (
         status,

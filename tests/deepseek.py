@@ -20,6 +20,7 @@ from harness import repo, server, url
 discovery = []
 matches = []
 translations = []
+reviews = []
 fills = []
 requests_seen = []
 
@@ -106,6 +107,11 @@ class Fixture(BaseHTTPRequestHandler):
                 if data["target_language"] == "en-US"
                 else {"tags": "自然", "genres": "纪录片", "rating": "999", "title": "不允许覆盖"}
             )
+        elif "drafts" in data:
+            assert "独立" in body["messages"][0]["content"]
+            assert data["drafts"].keys() == data["texts"].keys()
+            reviews.append(data)
+            result = {k: ("再见" if v == "Bye" else None) for k, v in data["texts"].items()}
         elif "texts" in data:
             translations.append(data)
             if data["subtitle"] and len(data["texts"]) == 12:
@@ -131,7 +137,7 @@ class Fixture(BaseHTTPRequestHandler):
                     k: {
                         "Story": "故事",
                         "Hello": "你好",
-                        "Bye": "再见",
+                        "Bye": "初译待校",
                         "Blue Planet": "蓝色星球",
                         "Waves": "海浪",
                         "Rain": "雨",
@@ -341,6 +347,8 @@ with (
             assert (
                 output.read_text().strip() == english.replace("Hello", "你好").replace("Bye", "再见").strip()
             )
+            assert any(not row["subtitle"] for row in reviews)
+            assert reviews[-1]["context"] == translations[-1]["context"]
             assert translations[-1]["context"] == {
                 "previous": [["Bye", "再见"], ["Hello", "你好"], ["Bye", "再见"]],
                 "next": [],

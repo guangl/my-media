@@ -83,6 +83,42 @@ fn trim(cache: &mut Cache) {
 }
 
 impl Source {
+    // MediaWiki can report an API failure inside a successful HTTP response.
+    // Apply the same check to old database entries and newly fetched documents.
+    fn wiki_error<'a>(&self, value: &'a Value) -> Option<&'a str> {
+        if !matches!(self.name.as_str(), "wikidata" | "wikipedia") {
+            return None;
+        }
+        let error = value
+            .get("error")
+            .filter(|v| !v.is_null())
+            .or_else(|| value["errors"].as_array()?.first())?;
+        Some(error["code"].as_str().unwrap_or("unknown"))
+    }
+
+    async fn checked_fetch(&self, request: RequestBuilder) -> Result<Value> {
+        let retry = (self.name == "wikidata")
+            .then(|| request.try_clone())
+            .flatten();
+        let mut data = fetch(request).await?;
+        if self.wiki_error(&data) == Some("cirrussearch-too-busy-error")
+            && let Some(request) = retry
+        {
+            // The network permit has already been released. Concurrent readers
+            // share this one retry, then leave further backoff to the job queue.
+            tokio::time::sleep(Duration::from_secs(2)).await;
+            data = fetch(request).await?;
+        }
+        match self.wiki_error(&data) {
+            None => Ok(data),
+            Some("missingtitle") => Err(ConnectError::not_found("来源页面不存在")),
+            Some("cirrussearch-too-busy-error" | "maxlag" | "ratelimited") => {
+                Err(ConnectError::resource_exhausted("元数据来源繁忙"))
+            }
+            Some(_) => Err(ConnectError::failed_precondition("元数据来源未能完成请求")),
+        }
+    }
+
     // Include POST search filters and credential changes without retaining plaintext keys.
     fn request_key(&self, library: &str, request: &RequestBuilder) -> Option<blake3::Hash> {
         let req = request.try_clone()?.build().ok()?;
@@ -107,10 +143,10 @@ impl Source {
 
     pub(super) async fn shared(&self, request: RequestBuilder) -> Result<Arc<Value>> {
         let Some((library, due)) = &self.batch else {
-            return fetch(request).await.map(Arc::new);
+            return self.checked_fetch(request).await.map(Arc::new);
         };
         let Some(key) = self.request_key(library, &request) else {
-            return fetch(request).await.map(Arc::new);
+            return self.checked_fetch(request).await.map(Arc::new);
         };
         let persistent = request
             .try_clone()
@@ -164,12 +200,15 @@ impl Source {
         persistent: bool,
     ) -> Result<Value> {
         let Some((pool, force)) = self.cache.as_ref().filter(|_| persistent) else {
-            return fetch(request).await;
+            return self.checked_fetch(request).await;
         };
-        if !force && let Some(value) = reuse::read(pool, key).await {
+        if !force
+            && let Some(value) = reuse::read(pool, key).await
+            && self.wiki_error(&value).is_none()
+        {
             return Ok(value);
         }
-        let value = fetch(request).await?;
+        let value = self.checked_fetch(request).await?;
         reuse::write(pool, key, &value).await;
         Ok(value)
     }

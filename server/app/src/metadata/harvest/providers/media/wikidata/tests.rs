@@ -1,9 +1,27 @@
 // Adapted for MyMedia from guangl/collect-metadata 4552833 (Apache-2.0).
-use super::{bangumi_id, entity, entity_from_response, entity_response, languages};
-use crate::metadata::harvest::providers::{Failure, media::EntityCache};
+use super::{bangumi_id, entity, entity_from_response, entity_response, languages, matches_kind};
+use crate::metadata::harvest::providers::{
+    Failure,
+    media::{EntityCache, MediaKind},
+};
 use reqwest::Client;
 use serde_json::{Value, json};
 use std::sync::Arc;
+
+#[test]
+fn recognizes_animated_shorts_and_open_films_only_as_movies() {
+    for class in ["Q17517379", "Q917641"] {
+        let mut film = json!({"claims": {"P31": [{
+            "rank": "normal", "mainsnak": {"datavalue": {"value": {"id": class}}}
+        }]}});
+        assert!(matches_kind(&film, MediaKind::Movie));
+        assert!(!matches_kind(&film, MediaKind::Series));
+        assert!(!matches_kind(&film, MediaKind::Av));
+        film["claims"]["P31"][0]["rank"] = json!("deprecated");
+        assert!(!matches_kind(&film, MediaKind::Movie));
+    }
+}
+
 #[tokio::test]
 async fn detail_can_reuse_the_entity_fetched_during_search() {
     let client = Client::new();

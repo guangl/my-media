@@ -73,6 +73,21 @@ fn track_tags() {
     assert_eq!(describe(&streams, 70.)["mandarin"], "yes");
 }
 #[test]
+fn retains_subtitle_flags_without_changing_language_statistics() {
+    let streams = [
+        json!({"codec_type":"audio","tags":{"language":"jpn"},"disposition":{"comment":1}}),
+        json!({"codec_type":"subtitle","tags":{"language":"zho"},"disposition":{"forced":1,"comment":0,"hearing_impaired":0}}),
+        json!({"codec_type":"subtitle","tags":{"language":"eng"},"disposition":{"forced":0,"comment":1,"hearing_impaired":1}}),
+    ];
+    let info = describe(&streams, 10.);
+    assert_eq!(info["chinese"], "yes");
+    assert!(info["tracks"][0].get("disposition").is_none());
+    for i in [1, 2] {
+        assert_eq!(info["tracks"][i]["disposition"], streams[i]["disposition"]);
+    }
+}
+
+#[test]
 fn atmos_requires_an_explicit_audio_label() {
     for audio in [
         json!({"codec_type":"audio","profile":"TrueHD + Atmos"}),
