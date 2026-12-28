@@ -4,13 +4,14 @@ use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
 fn existing(state: &Value, preview: bool, movies: &Value) -> Value {
+    let jobs = snapshot::activities(&state["jobs"]);
     let mut states = json!({});
     for (id, show) in entries(&state["shows"]) {
         let key = s(&show["ref"]);
         if show["kind"] != "movie" || movies.get(key).is_none() {
             continue;
         }
-        let item = snapshot::summary(id, show, &state["status"][id], &state["jobs"], preview);
+        let item = snapshot::summary(id, show, &state["status"][id], &jobs, preview);
         states[key] = json!(match s(&item["status"]) {
             "下载中" => "下载中",
             "异常" => "订阅异常",

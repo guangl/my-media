@@ -1,5 +1,5 @@
 use super::{Http, Session};
-use crate::infrastructure::telemetry;
+use crate::infrastructure::{accepts_gzip, telemetry};
 use axum::{
     body::{Body, Bytes},
     http::{HeaderMap, StatusCode, header},
@@ -62,23 +62,6 @@ fn remember(key: WindowKey, data: Bytes) {
         size -= old.len();
     }
     windows.push_back((key, data));
-}
-
-fn accepts_gzip(headers: &HeaderMap) -> bool {
-    headers
-        .get_all(header::ACCEPT_ENCODING)
-        .iter()
-        .filter_map(|v| v.to_str().ok())
-        .flat_map(|v| v.split(','))
-        .any(|coding| {
-            let mut parts = coding.split(';').map(str::trim);
-            parts.next().is_some_and(|v| v.eq_ignore_ascii_case("gzip"))
-                && parts.all(|p| {
-                    p.strip_prefix("q=")
-                        .and_then(|q| q.parse::<f32>().ok())
-                        .is_some_and(|q| q > 0. && q <= 1.)
-                })
-        })
 }
 
 fn styled_response(bytes: Bytes, gzip: bool) -> Http {

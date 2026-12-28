@@ -3,7 +3,9 @@
 SELECT q.ord AS index, c.id AS item_id, c.meta_poster AS poster, c.path, c.fingerprint,
  l.kind,l.provider library_provider,c.provider,c.season,c.episode,l.retired,c.held,c.problem,
  c.missing_since IS NULL AS present,c.root=ANY(l.roots) AND NOT c.root=ANY(l.unavailable) AS mounted,
- EXISTS(SELECT FROM mymedia.media_file f JOIN mymedia.edition e ON e.id=f.edition_id WHERE f.path=c.path AND e.media_id=c.id) AS linked,
+ -- Bound each receipt to a path lookup. An EXISTS subplan can hash the entire library.
+ COALESCE((SELECT true FROM mymedia.media_file f JOIN mymedia.edition e ON e.id=f.edition_id
+           WHERE f.path=c.path AND e.media_id=c.id LIMIT 1), false) AS linked,
  c.note,a.result AS attempt,r.source=c.root AND c.added_at>r.since AS incoming,
  c.probe_video codec,c.probe_width AS width,c.probe_height AS height,c.probe_duration AS duration,c.probe_audio AS audio,
  c.refresh_hold,c.refresh_failures,c.claim IS NOT NULL AS claimed,c.force_refresh,c.refresh_at<=now() AS due,

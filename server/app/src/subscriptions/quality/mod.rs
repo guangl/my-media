@@ -75,7 +75,7 @@ impl Coordinator {
         let reply = super::execute(&self.url, &self.token, "quality", &body, timeout)
             .await
             .ok()?;
-        serde_json::from_str(&reply).ok()
+        Some(reply.value)
     }
 
     async fn step(&self, database: &Database, pool: &Db) -> Option<u64> {

@@ -97,6 +97,9 @@ def seed(db, media):
 
     for kind in libraries:
         add(kind, "ready", kind)
+    unlinked = add("unlinked", "media")
+    db.execute("DELETE FROM mymedia.media_file WHERE edition_id IN "
+               "(SELECT id FROM mymedia.edition WHERE media_id=%s)", (unlinked,))
     add("organizing", "organizing", note="等待入库整理")
     add("missing_summary", "metadata", fields={"summary": ""})
     add("invalid_summary", "metadata", fields={"summary": {}})

@@ -1,5 +1,6 @@
-use super::{allowed, relay};
+use super::{allowed, relay, respond};
 use crate::infrastructure::{
+    accepts_gzip,
     db::Database,
     rpc::mymedia::subscriptions::v1::{ExecuteRequest, ExecuteResponse},
 };
@@ -11,7 +12,9 @@ use axum::{
     routing::post,
 };
 use buffa::Message;
+use flate2::read::GzDecoder;
 use serde_json::{Value, json};
+use std::io::Read;
 use tokio::net::TcpListener;
 
 const EXECUTE: &str = "/mymedia.subscriptions.v1.SubscriptionsService/Execute";
@@ -82,7 +85,15 @@ async fn relays_json_without_caching_credentials_redirecting_or_reencoding() {
     let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
     let query = json!({"kind":"series","q":"海岸","season":2});
     let database = Database::default();
-    let reply = relay(&base, "test-only", "discover", query.clone(), &database).await;
+    let reply = relay(
+        &base,
+        "test-only",
+        "discover",
+        query.clone(),
+        &database,
+        false,
+    )
+    .await;
     assert_eq!(reply.status(), StatusCode::OK);
     assert_eq!(reply.headers()["cache-control"], "no-store");
     assert_eq!(reply.headers()["content-type"], "application/json");
@@ -90,7 +101,7 @@ async fn relays_json_without_caching_credentials_redirecting_or_reencoding() {
         to_bytes(reply.into_body(), 100).await.unwrap(),
         "[ { \"season\": 2 } ]"
     );
-    let error = relay(&base, "test-only", "save", query.clone(), &database).await;
+    let error = relay(&base, "test-only", "save", query.clone(), &database, false).await;
     assert_eq!(error.status(), StatusCode::BAD_REQUEST);
     let bytes = to_bytes(error.into_body(), 100).await.unwrap();
     assert_eq!(
@@ -98,7 +109,7 @@ async fn relays_json_without_caching_credentials_redirecting_or_reencoding() {
         json!({"detail":"重复"})
     );
     for action in ["state", "refresh", "preview", "interval"] {
-        let reply = relay(&base, "test-only", action, query.clone(), &database).await;
+        let reply = relay(&base, "test-only", action, query.clone(), &database, false).await;
         assert_eq!(reply.status(), StatusCode::SERVICE_UNAVAILABLE);
         assert_eq!(reply.headers()["cache-control"], "no-store");
     }
@@ -154,7 +165,7 @@ async fn reserves_the_receipt_handshake_and_never_exposes_upstream_proofs() {
         let database = if configured { &offline } else { &empty };
         let payload = json!({"compact":compact,"error":error,"legacy":legacy,"configured":configured,
                              "_credits":true, "_readiness":!configured, "_deliveries":{"fake":1},"nested":[{"_readiness":true}]});
-        let reply = relay(&base, "test", "state", payload, database).await;
+        let reply = relay(&base, "test", "state", payload, database, false).await;
         assert_eq!(
             reply.status(),
             if error {
@@ -187,10 +198,49 @@ async fn reserves_the_receipt_handshake_and_never_exposes_upstream_proofs() {
         ("import", json!({"detail":"invalid"})),
     ] {
         let payload = json!({"show":{"_deliveries":[1234]},"_readiness":true});
-        let reply = relay(&base, "test", action, payload, &offline).await;
+        let reply = relay(&base, "test", action, payload, &offline, false).await;
         let bytes = to_bytes(reply.into_body(), 1024).await.unwrap();
         assert!(!String::from_utf8_lossy(&bytes).contains("1234"));
         assert_eq!(serde_json::from_slice::<Value>(&bytes).unwrap(), expected);
     }
     server.abort();
+}
+
+#[tokio::test]
+async fn only_compress_large_state_responses_for_accepting_clients() {
+    let body = json!({"jobs": "订阅".repeat(1600)})
+        .to_string()
+        .into_bytes();
+    for (state, accept, compressed) in [
+        (true, "br, gzip", true),
+        (true, "gzip;q=0", false),
+        (true, "identity", false),
+        (false, "gzip", false),
+    ] {
+        let mut headers = HeaderMap::new();
+        headers.insert("accept-encoding", accept.parse().unwrap());
+        let response = respond(body.clone(), state, accepts_gzip(&headers));
+        assert_eq!(response.headers()["cache-control"], "no-store");
+        assert_eq!(response.headers().contains_key("vary"), state);
+        assert_eq!(
+            response.headers().contains_key("content-encoding"),
+            compressed
+        );
+        let bytes = to_bytes(response.into_body(), body.len()).await.unwrap();
+        if compressed {
+            assert!(bytes.len() < body.len());
+            let mut decoded = Vec::new();
+            GzDecoder::new(bytes.as_ref())
+                .read_to_end(&mut decoded)
+                .unwrap();
+            assert_eq!(decoded, body);
+        } else {
+            assert_eq!(bytes.as_ref(), body.as_slice());
+        }
+    }
+    assert!(
+        !respond(vec![1; 50], true, true)
+            .headers()
+            .contains_key("content-encoding")
+    );
 }

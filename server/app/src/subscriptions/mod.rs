@@ -53,7 +53,14 @@ pub(crate) async fn exchange(action: &str, payload: Value) -> Option<Value> {
     let result = execute(&url, &token, action, &payload, Duration::from_secs(10))
         .await
         .ok()?;
-    serde_json::from_str(&result).ok()
+    Some(result.value)
+}
+
+// Local commands already return a parsed value. Preserve the original wire
+// representation only for remote responses that can pass through unchanged.
+pub(crate) struct Reply {
+    pub value: Value,
+    pub raw: Option<String>,
 }
 
 pub(crate) async fn execute(
@@ -62,7 +69,7 @@ pub(crate) async fn execute(
     action: &str,
     payload: &Value,
     timeout: Duration,
-) -> Result<String, (StatusCode, String)> {
+) -> Result<Reply, (StatusCode, String)> {
     if let Some(service) = host::local() {
         if !payload.is_object() {
             return Err((StatusCode::BAD_REQUEST, "订阅参数必须为对象".into()));
@@ -80,7 +87,7 @@ pub(crate) async fn execute(
             )
         })?
         .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "订阅执行失败".into()))?
-        .map(|v| v.to_string())
+        .map(|value| Reply { value, raw: None })
         .map_err(|e| (StatusCode::BAD_REQUEST, e.to_owned()));
     }
     let request = ExecuteRequest {
@@ -96,7 +103,16 @@ pub(crate) async fn execute(
         timeout,
     )
     .await?;
-    Ok(reply.result_json)
+    let value = serde_json::from_str(&reply.result_json).map_err(|_| {
+        (
+            StatusCode::SERVICE_UNAVAILABLE,
+            "订阅服务返回了无效响应".to_owned(),
+        )
+    })?;
+    Ok(Reply {
+        value,
+        raw: Some(reply.result_json),
+    })
 }
 
 async fn lookup(

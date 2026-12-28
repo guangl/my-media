@@ -1,7 +1,22 @@
-use super::summary;
+use super::{Activity, activities, summary};
 use crate::{s, support::with_env, tests::service};
 use serde_json::{Value, json};
 use tempfile::tempdir;
+
+#[test]
+fn errors_win_in_either_order_and_completed_jobs_do_not_mask_downloads() {
+    let jobs = json!({
+        "a":{"key":"first","state":"异常"}, "b":{"key":"first","state":"排队"},
+        "c":{"key":"last","state":"排队"}, "d":{"key":"last","state":"异常"},
+        "e":{"key":"running","state":"排队"}, "f":{"key":"running","state":"完成"},
+        "g":{"key":"idle","state":"取消"}, "h":{"key":"idle","state":"完成"}
+    });
+    let states = activities(&jobs);
+    assert!(states["first"] == Activity::Failed);
+    assert!(states["last"] == Activity::Failed);
+    assert!(states["running"] == Activity::Downloading);
+    assert!(!states.contains_key("idle"));
+}
 
 #[test]
 fn summary_distinguishes_release_download_pause_and_completion() {
@@ -71,7 +86,7 @@ fn summary_distinguishes_release_download_pause_and_completion() {
             "恢复订阅",
         ),
     ] {
-        let view = summary("k", show, &info, jobs, false);
+        let view = summary("k", show, &info, &activities(jobs), false);
         assert_eq!(view["status"], status);
         assert_eq!(view["progress"], progress);
         assert!(s(&view["hint"]).contains(hint), "{view}");
@@ -80,7 +95,7 @@ fn summary_distinguishes_release_download_pause_and_completion() {
         "k",
         &json!({"kind":"movie","enabled":false}),
         &empty,
-        &empty,
+        &activities(&empty),
         false,
     );
     assert_eq!(disabled["status"], "已暂停");
@@ -138,12 +153,12 @@ fn hints_explain_missing_episodes_and_preview_results() {
         (&movie, json!({"at":1,"selected":true}), false, "等待提交"),
         (&movie, json!({"at":1}), false, "尚未找到"),
     ] {
-        let view = summary("k", show, &info, &Value::Null, preview);
+        let view = summary("k", show, &info, &activities(&Value::Null), preview);
         assert!(s(&view["hint"]).contains(hint), "{view}");
     }
     let info = json!({"have":[1],"gaps":[3],"displayTotal":4});
     assert_eq!(
-        summary("k", &anime, &info, &Value::Null, false)["progress"],
+        summary("k", &anime, &info, &activities(&Value::Null), false)["progress"],
         "1 / 4 集"
     );
 }

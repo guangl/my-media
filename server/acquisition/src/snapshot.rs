@@ -5,6 +5,7 @@ use crate::{
     num, project, quality, remove, rows, s, var,
 };
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
 
 pub fn av_mode(st: &Value) -> String {
     match var("AV_SOURCE").as_str() {
@@ -15,7 +16,36 @@ pub fn av_mode(st: &Value) -> String {
         mode => mode.into(),
     }
 }
-pub(crate) fn summary(key: &str, show: &Value, info: &Value, jobs: &Value, preview: bool) -> Value {
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Activity {
+    Downloading,
+    Failed,
+}
+
+// A failed task takes precedence over other active downloads for the same show.
+pub(crate) fn activities(jobs: &Value) -> BTreeMap<&str, Activity> {
+    let mut result = BTreeMap::new();
+    for (_, job) in entries(jobs) {
+        if active(job)
+            && let Some(key) = job["key"].as_str()
+        {
+            if job["state"] == "异常" {
+                result.insert(key, Activity::Failed);
+            } else {
+                result.entry(key).or_insert(Activity::Downloading);
+            }
+        }
+    }
+    result
+}
+
+pub(crate) fn summary(
+    key: &str,
+    show: &Value,
+    info: &Value,
+    jobs: &BTreeMap<&str, Activity>,
+    preview: bool,
+) -> Value {
     let kind = s(&show["kind"]);
     let (label, title) = match kind {
         "movie" if num(&show["year"]) > 0 => {
@@ -28,22 +58,18 @@ pub(crate) fn summary(key: &str, show: &Value, info: &Value, jobs: &Value, previ
         ),
         _ => ("番剧", model::name(show)),
     };
-    let active_jobs: Vec<_> = entries(jobs)
-        .filter(|(_, j)| j["key"] == key && active(j))
-        .collect();
+    let activity = jobs.get(key).copied();
     let gaps = rows(&info["gaps"]);
     let status = if kind == "movie"
         && show["enabled"] == true
-        && active_jobs.is_empty()
+        && activity.is_none()
         && info["finished"] != true
         && upcoming(&show["releaseDate"])
     {
         "待发行"
-    } else if !rows(&info["errors"]).is_empty()
-        || active_jobs.iter().any(|(_, j)| j["state"] == "异常")
-    {
+    } else if !rows(&info["errors"]).is_empty() || activity == Some(Activity::Failed) {
         "异常"
-    } else if !active_jobs.is_empty() {
+    } else if activity.is_some() {
         "下载中"
     } else if info["finished"] == true {
         "已完成"
@@ -219,29 +245,9 @@ impl Acquisition {
     }
 
     pub fn snapshot(&self, b: &Value) -> Value {
-        let st = self.read();
-        let compact = b["compact"] == true;
-        let mut out = project(&st, &["live", "interval", "events"]);
-        if !compact {
-            for k in [
-                "outbox",
-                "notes",
-                "templates",
-                "anibtIgnored",
-                "anibtPaused",
-            ] {
-                if st.get(k).is_some() {
-                    out[k] = st[k].clone()
-                }
-            }
-            for k in ["seen", "inventory", "status", "history"] {
-                out[k] = json!({})
-            }
-        }
-        let pending = crate::migration::count(&st);
-        if pending > 0 {
-            out["pendingMigration"] = json!(pending);
-        }
+        // Project one consistent revision. Release the read lock before any
+        // downloader, provider or personal-feed operation can block a writer.
+        let mut out = self.project_state(&self.state.read().unwrap(), b);
         for k in ["movie", "series"] {
             let mut label = format!(
                 "{} · {}",
@@ -263,6 +269,32 @@ impl Acquisition {
         out["preview"] = json!(self.preview);
         out["anibt"] = self.personal.lock().unwrap().clone();
         out["downloader"] = downloads::status(self);
+        out
+    }
+
+    fn project_state(&self, st: &Value, b: &Value) -> Value {
+        let compact = b["compact"] == true;
+        let mut out = project(st, &["live", "interval", "events"]);
+        if !compact {
+            for k in [
+                "outbox",
+                "notes",
+                "templates",
+                "anibtIgnored",
+                "anibtPaused",
+            ] {
+                if st.get(k).is_some() {
+                    out[k] = st[k].clone()
+                }
+            }
+            for k in ["seen", "inventory", "status", "history"] {
+                out[k] = json!({})
+            }
+        }
+        let pending = crate::migration::count(st);
+        if pending > 0 {
+            out["pendingMigration"] = json!(pending);
+        }
         out["people"] = Value::Array(
             entries(&st["people"])
                 .filter(|(_, r)| r["kind"] != "av")
@@ -288,10 +320,11 @@ impl Acquisition {
                 .collect(),
         );
         if !self.preview && b["_credits"] == true {
-            out["_credits"] = crate::people::pending(&st, self.private)
+            out["_credits"] = crate::people::pending(st, self.private)
         }
         out["shows"] = json!({});
         out["jobs"] = json!({});
+        let jobs = activities(&st["jobs"]);
         let mut items = vec![];
         for (k, v) in entries(&st["shows"]) {
             if v["kind"] == "av" {
@@ -299,7 +332,7 @@ impl Acquisition {
             }
             out["shows"][k] = v.clone();
             let info = &st["status"][k];
-            items.push(summary(k, v, info, &st["jobs"], self.preview));
+            items.push(summary(k, v, info, &jobs, self.preview));
             if !compact {
                 if !info.is_null() {
                     out["status"][k] = info.clone();
@@ -354,12 +387,12 @@ impl Acquisition {
             }
             out["jobs"][tag] = job;
             if b["_readiness"] == true
-                && let Some(identity) = receipt(&st, tag, j)
+                && let Some(identity) = receipt(st, tag, j)
             {
                 out["_deliveries"][tag] = json!(identity);
             }
         }
-        quality::snapshot(&st, &mut out);
+        quality::snapshot(st, &mut out);
         out
     }
 }

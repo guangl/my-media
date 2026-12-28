@@ -1,15 +1,19 @@
 use crate::{
-    infrastructure::db::Database, library::prefetch, subscriptions, tasks::subscription_prefetch,
+    infrastructure::{accepts_gzip, db::Database},
+    library::prefetch,
+    subscriptions,
+    tasks::subscription_prefetch,
 };
 use axum::{
     Json, Router,
     extract::{Path, State},
-    http::StatusCode,
+    http::{HeaderMap, HeaderValue, StatusCode, header},
     response::{IntoResponse, Response},
     routing::post,
 };
+use flate2::{Compression, write::GzEncoder};
 use serde_json::{Value, json};
-use std::{sync::Arc, time::Duration};
+use std::{io::Write, sync::Arc, time::Duration};
 
 #[cfg(test)]
 #[path = "../../../../tests/app/http/subscriptions/tests.rs"]
@@ -75,6 +79,7 @@ async fn collection(
 async fn forward(
     State(database): State<Arc<Database>>,
     Path(action): Path<String>,
+    headers: HeaderMap,
     Json(payload): Json<Value>,
 ) -> Response {
     if let Some(reason) = subscription_core::reject_legacy(&payload) {
@@ -100,7 +105,15 @@ async fn forward(
     let Some((endpoint, token)) = subscriptions::endpoint() else {
         return failure("尚未启用订阅，请配置主服务订阅状态文件或远程订阅服务");
     };
-    relay(&endpoint, &token, &action, payload, &database).await
+    relay(
+        &endpoint,
+        &token,
+        &action,
+        payload,
+        &database,
+        accepts_gzip(&headers),
+    )
+    .await
 }
 
 // These fields belong only to the authenticated service-to-service exchange.
@@ -132,6 +145,7 @@ async fn relay(
     action: &str,
     mut payload: Value,
     database: &Database,
+    gzip: bool,
 ) -> Response {
     scrub(&mut payload);
     let mut rescan = None;
@@ -161,22 +175,21 @@ async fn relay(
     if pool.is_some() {
         payload["_readiness"] = Value::Bool(true);
     }
-    let raw =
-        match subscriptions::execute(endpoint, token, action, &payload, Duration::from_secs(180))
-            .await
-        {
-            Ok(json) => json,
-            Err((status, detail)) => {
-                return (
-                    status,
-                    [("cache-control", "no-store")],
-                    Json(json!({"detail":detail})),
-                )
-                    .into_response();
-            }
-        };
-    let Ok(mut body) = serde_json::from_str::<Value>(&raw) else {
-        return failure("订阅服务返回了无效响应");
+    let subscriptions::Reply {
+        value: mut body,
+        raw,
+    } = match subscriptions::execute(endpoint, token, action, &payload, Duration::from_secs(180))
+        .await
+    {
+        Ok(json) => json,
+        Err((status, detail)) => {
+            return (
+                status,
+                [("cache-control", "no-store")],
+                Json(json!({"detail":detail})),
+            )
+                .into_response();
+        }
     };
     if let Some(path) = rescan
         && let Some(changes) = database.wake.file_changes.get()
@@ -213,23 +226,42 @@ async fn relay(
     }
     // Even a duplicate property hidden by JSON map decoding must not leak
     // receipts. Keep ordinary responses byte-for-byte when no key can match.
-    let bytes = if changed
-        || raw.contains("_movie")
-        || raw.contains("_credits")
-        || raw.contains("_deliveries")
-        || raw.contains("_readiness")
-        || raw.contains("\\u")
-    {
-        body.to_string().into_bytes()
-    } else {
-        raw.into_bytes()
+    let bytes = match raw {
+        Some(raw)
+            if !changed
+                && !raw.contains("_movie")
+                && !raw.contains("_credits")
+                && !raw.contains("_deliveries")
+                && !raw.contains("_readiness")
+                && !raw.contains("\\u") =>
+        {
+            raw.into_bytes()
+        }
+        _ => body.to_string().into_bytes(),
     };
-    (
-        [
-            ("cache-control", "no-store"),
-            ("content-type", "application/json"),
-        ],
-        bytes,
-    )
-        .into_response()
+    respond(bytes, action == "state", gzip)
+}
+
+fn respond(bytes: Vec<u8>, state: bool, gzip: bool) -> Response {
+    let mut headers = HeaderMap::new();
+    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    headers.insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("application/json"),
+    );
+    if state {
+        headers.insert(header::VARY, HeaderValue::from_static("Accept-Encoding"));
+        // Bound synchronous work even for large imported libraries.
+        if gzip && (4096..=512 * 1024).contains(&bytes.len()) {
+            let mut encoder = GzEncoder::new(Vec::new(), Compression::fast());
+            if encoder.write_all(&bytes).is_ok()
+                && let Ok(compressed) = encoder.finish()
+                && compressed.len() < bytes.len()
+            {
+                headers.insert(header::CONTENT_ENCODING, HeaderValue::from_static("gzip"));
+                return (headers, compressed).into_response();
+            }
+        }
+    }
+    (headers, bytes).into_response()
 }
