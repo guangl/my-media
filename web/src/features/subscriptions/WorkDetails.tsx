@@ -2,10 +2,12 @@ import { useEffect, useState } from "react";
 import { Button, Group, Modal, Stack, Text } from "@mantine/core";
 import { subscriptionRequest } from "../../api/client";
 import { Notice } from "../ui/Notice";
+import { displaySummary } from "./model";
 import type { Details, Show } from "./model";
 
-export function WorkDetails({ details }: { details: Details }) {
-  const poster = details.poster;
+export function WorkDetails({ details, heading }: { details: Details; heading?: string }) {
+  const summary = displaySummary(details.summary);
+  const poster = heading === undefined && details.poster;
   return (
     <Stack gap="xs">
       {poster && /^\/images\/posters\/[a-f0-9]{64}-[\w-]+\.webp$/.test(poster) && (
@@ -15,19 +17,20 @@ export function WorkDetails({ details }: { details: Details }) {
           src={poster}
         />
       )}
-      <Text fw={600}>{details.title || details.original}</Text>
-      {details.original && details.original !== details.title && (
-        <Text size="sm" c="dimmed">
-          {details.original}
+      {details.title && details.title !== heading && (
+        <Text fw={600} c="var(--ink)">
+          {details.title}
         </Text>
       )}
       {details.date && <Text size="sm">发行日期　{details.date}</Text>}
       {details.actors && <Text size="sm">演员　{details.actors}</Text>}
       {details.directors && <Text size="sm">导演　{details.directors}</Text>}
       {details.genres && <Text size="sm">类型　{details.genres}</Text>}
-      <Text size="sm" style={{ whiteSpace: "pre-line" }}>
-        {details.summary || "来源暂未提供简介"}
-      </Text>
+      {(summary || heading === undefined) && (
+        <Text size="sm" style={{ whiteSpace: "pre-line" }}>
+          {summary || "来源暂未提供简介"}
+        </Text>
+      )}
     </Stack>
   );
 }
@@ -45,8 +48,14 @@ export function ConfirmWork({
   const [attempt, retry] = useState(0);
   useEffect(() => {
     let current = true;
-    const { kind, ref, bgm, season } = show;
-    void subscriptionRequest<Details | null>("details", { kind, ref, bgm, season }).then(
+    const { kind, ref, bgm, season, releaseDate } = show;
+    void subscriptionRequest<Details | null>("details", {
+      kind,
+      ref,
+      bgm,
+      season,
+      releaseDate,
+    }).then(
       (value) => {
         if (current) setDetails(value);
       },

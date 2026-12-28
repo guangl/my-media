@@ -81,7 +81,6 @@ def browser_test(address):
             button("搜索").click()
             button("订阅 " + title).click()
             expect(button("取消订阅 " + title)).to_be_visible()
-            button("返回类型").click()
         button("返回订阅").click()
         expect(page.get_by_text("海岸测试 (2025)", exact=True)).to_be_visible()
         expect(button("更多操作")).to_have_count(0)

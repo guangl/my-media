@@ -91,8 +91,12 @@ export function WorkSearch({
   const seasons = ["上一季", "当季", "下一季"];
 
   return (
-    <Paper component="section" className="panel" withBorder>
-      <Stack>
+    <Paper
+      component="section"
+      className={kind === "anime" ? "airCalendar" : "panel"}
+      withBorder={kind !== "anime"}
+    >
+      <Stack gap="sm">
         <form
           onSubmit={(e) => {
             e.preventDefault();
@@ -193,6 +197,7 @@ export function WorkSearch({
                 rows={playing}
                 clock={schedule.clock}
                 today={day === 0}
+                label={day === 0 ? "今天" : selected.label}
                 next={next}
                 action={
                   next && (
@@ -229,25 +234,28 @@ export function WorkSearch({
           ) : (
             <Notice>没有匹配的作品</Notice>
           ))}
-        <SimpleGrid
-          className={timed ? "airList" : calendar ? "mediaGrid workGrid subCalendar" : undefined}
-          cols={{ base: 1, sm: 2, lg: 3 }}
-          spacing="xs"
-        >
-          {rows?.map((show) => (
-            <SearchResult
-              key={show.bgm}
-              show={show}
-              kind={kind}
-              wall={wall}
-              calendar={calendar}
-              existing={subscriptions.get(show.bgm)?.show}
-              pending={subscribe.isPending}
-              busy={subscribe.isPending && subscribe.variables.show.bgm === show.bgm}
-              toggle={toggle}
-            />
-          ))}
-        </SimpleGrid>
+        {rows && (
+          <SimpleGrid
+            className={calendar ? "airGrid" : undefined}
+            cols={{ base: 1, sm: 2, lg: 3 }}
+            spacing="xs"
+          >
+            {rows.map((show) => (
+              <SearchResult
+                key={show.bgm}
+                show={show}
+                kind={kind}
+                wall={wall}
+                clock={timed && !offset && day === 0 ? schedule.clock : undefined}
+                calendar={calendar}
+                existing={subscriptions.get(show.bgm)?.show}
+                pending={subscribe.isPending}
+                busy={subscribe.isPending && subscribe.variables.show.bgm === show.bgm}
+                toggle={toggle}
+              />
+            ))}
+          </SimpleGrid>
+        )}
       </Stack>
       {checking && (
         <ConfirmWork

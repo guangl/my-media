@@ -11,6 +11,7 @@ export const SearchResult = memo(function SearchResult({
   show: s,
   kind,
   wall,
+  clock,
   calendar,
   existing,
   pending,
@@ -20,6 +21,7 @@ export const SearchResult = memo(function SearchResult({
   show: Show;
   kind: Kind;
   wall: boolean;
+  clock?: string;
   calendar: boolean;
   existing?: Show;
   pending: boolean;
@@ -69,10 +71,9 @@ export const SearchResult = memo(function SearchResult({
         disabled={pending}
         onClick={() => toggle(show)}
       >
-        {!wall && <span className="airSlot">{time}</span>}
         <span className="airArt">
           <CalendarCover key={JSON.stringify([show.poster, show.image])} show={show} />
-          {wall && <span className="airSticker">{time}</span>}
+          <span className="airSticker">{time}</span>
           <span className="subMark" aria-hidden>
             {busy ? (
               "…"
@@ -89,9 +90,27 @@ export const SearchResult = memo(function SearchResult({
         </span>
         <span className="airDetails">
           <strong title={title}>{title}</strong>
+          {s.originalTitle && s.originalTitle !== title && (
+            <small className="airOriginal">{s.originalTitle}</small>
+          )}
           <small>
             {s.episode ? "第" + s.episode + "集" : s.total ? "共" + s.total + "集" : "集数待定"}
-            {existing && !existing.enabled && " · 已暂停"}
+          </small>
+          <small
+            className="airStatus"
+            data-active={existing?.enabled || (!!clock && !!s.airTime && s.airTime <= clock)}
+          >
+            {existing
+              ? existing.enabled
+                ? "已订阅"
+                : "已暂停"
+              : !s.airTime
+                ? "时间未定"
+                : clock && s.airTime <= clock
+                  ? "已播出"
+                  : wall
+                    ? "未订阅"
+                    : "待播出"}
           </small>
         </span>
       </UnstyledButton>

@@ -22,8 +22,6 @@ type Props = {
 export function VideoSearch(props: Props) {
   const { kind, data, busy, send } = props;
   const [role, setRole] = useState<Role | null>(null);
-  if (!data.kinds.includes(kind))
-    return <Notice kind="warning">订阅服务已停用此类型，请返回重新选择。</Notice>;
   return (
     <Paper component="section" className="panel" withBorder>
       <Stack gap="md">

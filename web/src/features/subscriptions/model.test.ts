@@ -3,13 +3,41 @@ import {
   airSchedule,
   withDownloadProgress,
   subscriptionFraction,
+  subscriptionProgress,
   quarterTitle,
+  displaySummary,
   displayTitle,
   filterItems,
   indexSubscriptions,
   groupByWeekday,
 } from "./model";
 import type { Item, Show } from "./model";
+
+it("统一剧集入库进度，缺集提示只附在补齐状态下", () => {
+  const item = { kind: "anime", status: "订阅中", progress: "12 / 25 集" } as const;
+  expect(subscriptionProgress(item)).toBe("已入库 12 / 25 集");
+  expect(subscriptionProgress({ ...item, progress: "已入库 24 集" })).toBe("已入库 24 集");
+  expect(subscriptionProgress({ ...item, status: "已完成", progress: "12 / 12 集" })).toBe(
+    "已入库 12 / 12 集",
+  );
+  expect(
+    subscriptionProgress({
+      ...item,
+      status: "待补齐",
+      progress: "已入库 11 集",
+      hint: "缺少第 12 集",
+    }),
+  ).toBe("已入库 11 集 · 缺第 12 集");
+  expect(subscriptionProgress({ ...item, kind: "av", progress: "79.0% · 1 MiB/s" })).toBe(
+    "79.0% · 1 MiB/s",
+  );
+});
+
+it("作品资料隐藏附加的简介原文，保留正文分段", () => {
+  expect(displaySummary("第一段\n第二段\r\n\r\n[简介原文]\r\n原文")).toBe("第一段\n第二段");
+  expect(displaySummary("[简介原文]\n原文")).toBe("");
+  expect(displaySummary("普通简介")).toBe("普通简介");
+});
 
 it("只隐藏标题末尾的年份和媒体库编号", () => {
   expect(displayTitle("1984 (2026) [tmdbid=123]")).toBe("1984");
@@ -104,4 +132,16 @@ it("仅显示本条私密订阅的活动下载进度", () => {
   expect(active.progress).toBe("25.0% · 1.00 MiB/s");
   expect(active.downloadFraction).toBe(0.25);
   expect(untouched).toBe(failed);
+  const [partial] = withDownloadProgress([item], { job: { ...job, progress: 0.99999 } });
+  expect(partial.progress).toBe("99.9% · 1.00 MiB/s");
+  const [waiting] = withDownloadProgress([item], {
+    job: { ...job, progress: 1, state: "stoppedUP" },
+  });
+  expect(waiting.progress).toBe("100.0%");
+  expect(waiting.downloadStatus).toBe("等待入库");
+  expect(waiting.status).toBe("下载中");
+  const [checking] = withDownloadProgress([item], {
+    job: { ...job, progress: 1, state: "checkingUP" },
+  });
+  expect(checking.downloadStatus).toBe("校验中");
 });

@@ -21,7 +21,7 @@ def check_video_subscriptions(page, address):
     shows = {}
     searches, writes, images = [], [], []
     state = dict(shows=shows, jobs={}, events=[], preview=False, live=False, interval=60,
-                 kinds=["anime", *labels], sources={"av": "仅检查指定的测试源"})
+                 kinds=list(labels), sources={"av": "仅检查指定的测试源"})
     poster = "/images/posters/" + "a" * 64 + "-480-q82-v1.webp"
     person = dict(name="星岛", ref="javdb:star2", hint="ABC-123")
 
@@ -152,7 +152,6 @@ def check_video_subscriptions(page, address):
     assert searches == [{"kind": "av", "q": "abc-123"}]
     assert "abc-123" not in page.url.lower()
     subscribe(private)
-    button("返回类型").click()
     button("电影").click()
     expect(page.get_by_label("作品名称")).to_have_value("")
     search("错误", {"kind": "movie", "q": "错误"})
@@ -161,7 +160,6 @@ def check_video_subscriptions(page, address):
     page.get_by_text("没有匹配的作品").wait_for()
     search("夜航", {"kind": "movie", "q": "夜航"})
     subscribe(movie)
-    button("返回类型").click()
     button("电视剧").click()
     season = page.get_by_label("季号", exact=True)
     expect(season).to_have_value("1")
@@ -179,7 +177,6 @@ def check_video_subscriptions(page, address):
     page.get_by_text("订阅服务已停用此类型", exact=False).wait_for()
     assert writes[-1] == ("delete", {"key": "series1"})
     assert len(searches) == 6, searches
-    button("返回类型").click()
     button("返回订阅").click()
     page.get_by_text("夜航 第 2 季", exact=True).click()
     page.get_by_role("dialog").get_by_text("已播 4 集，待补第 2、4 集").wait_for()
@@ -241,7 +238,6 @@ def check_video_subscriptions(page, address):
     button("订阅新作").click()
     expect(button("已订阅新作")).to_be_disabled()
     assert writes[-1] == ("people", dict(context, op="follow", ref=person["ref"], name=person["name"]))
-    button("返回类型").click()
     button("返回订阅").click()
     button("暂停").click()
     button("恢复").click()

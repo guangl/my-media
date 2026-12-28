@@ -69,6 +69,7 @@ export type Item = {
   status: string;
   progress: string;
   downloadFraction?: number;
+  downloadStatus?: string;
   hint?: string;
   updated: number;
   enabled: boolean;
@@ -98,10 +99,6 @@ export type PersonRule = Pick<Person, "ref" | "name"> & {
 };
 
 export type Snapshot = {
-  downloader?:
-    | { connected: false }
-    | { connected: true; version: string; total: number; downloading: number }
-    | null;
   anibt?: {
     connected: boolean;
     at?: number;
@@ -123,6 +120,20 @@ export type Snapshot = {
   jobs: Record<string, Job>;
   events: { at: number; text: string }[];
 };
+export function subscriptionProgress(item: Pick<Item, "kind" | "progress" | "status" | "hint">) {
+  const { kind, progress, status, hint } = item;
+  if (kind !== "anime" && kind !== "series") return progress;
+  const label = /^\d+\s*\/\s*\d+ 集$/u.test(progress) ? "已入库 " + progress : progress;
+  if ((status === "待补齐" || status === "补齐排队中") && hint?.startsWith("缺少第")) {
+    return label + " · " + hint.replace(/^缺少第/u, "缺第");
+  }
+  return label;
+}
+
+export function displaySummary(summary = "") {
+  return summary.split(/^[ \t]*\[简介原文\]/m, 1)[0].trim();
+}
+
 export function displayTitle(title: string) {
   return title.replace(/(?<=\S)(?:\s*[（(]\d{4}[）)]|\s*\[tmdbid=\d+\])+$/u, "");
 }
@@ -190,6 +201,21 @@ export function subscriptionFraction(progress: string) {
   if (Number.isSafeInteger(total) && total > 0 && current <= total) return current / total;
 }
 
+function downloadStatus(job: Job) {
+  if (["checkingUP", "checkingDL", "checkingResumeData"].includes(job.state)) return "校验中";
+  return [
+    "uploading",
+    "stalledUP",
+    "pausedUP",
+    "stoppedUP",
+    "forcedUP",
+    "queuedUP",
+    "等待入库",
+  ].includes(job.state)
+    ? "等待入库"
+    : "确认中";
+}
+
 export function withDownloadProgress(items: Item[], jobs: Snapshot["jobs"]) {
   const active = new Map<string, Job>();
   for (const job of Object.values(jobs)) {
@@ -210,7 +236,8 @@ export function withDownloadProgress(items: Item[], jobs: Snapshot["jobs"]) {
     return {
       ...item,
       downloadFraction: fraction,
-      progress: (fraction * 100).toFixed(1) + "%" + speed,
+      downloadStatus: fraction === 1 ? downloadStatus(job) : undefined,
+      progress: fraction === 1 ? "100.0%" : Math.min(99.9, fraction * 100).toFixed(1) + "%" + speed,
     };
   });
 }

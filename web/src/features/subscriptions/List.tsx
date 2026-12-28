@@ -4,7 +4,7 @@ import { Button, Checkbox, Group, Select, UnstyledButton } from "@mantine/core";
 import { Check, RotateCcw } from "lucide-react";
 import { SearchField } from "../ui/SearchField";
 import type { Item } from "./model";
-import { filterItems, displayTitle, subscriptionFraction } from "./model";
+import { filterItems, displayTitle, subscriptionFraction, subscriptionProgress } from "./model";
 import { Cover } from "./Cover";
 import { subscriptionCover } from "./coverSource";
 
@@ -21,11 +21,15 @@ function options(all: string, values: string[]) {
 export const RowContent = memo(function RowContent({
   item,
   selecting,
+  summary = false,
 }: {
   item: Item;
   selecting: boolean;
+  summary?: boolean;
 }) {
   const date = item.updated ? dateFormat.format(item.updated * 1000) : "";
+  const preparation = summary ? undefined : item.preparation;
+  const metadata = preparation?.metadata === "已获取" ? undefined : preparation?.metadata;
   const failed = item.status === "异常";
   const fraction = failed
     ? undefined
@@ -42,15 +46,19 @@ export const RowContent = memo(function RowContent({
         <span className="subMeta">
           {item.typeName}
           <span className="subState" data-state={item.status}>
-            {item.status}
+            {item.downloadStatus ?? item.status}
           </span>
         </span>
         <strong>{item.kind === "movie" ? item.title : displayTitle(item.title)}</strong>
         {failed ? (
-          <span className="subReason">{item.hint || "请查看下载任务或运行记录中的失败原因。"}</span>
+          <span className="subReason">{item.hint || "请在运行记录中查看失败原因。"}</span>
         ) : (
           <span className="subMeta">
-            <span>{item.progress}</span>
+            <span>
+              {summary
+                ? subscriptionProgress({ ...item, hint: undefined })
+                : subscriptionProgress(item)}
+            </span>
             {date && <span>{date} 更新</span>}
           </span>
         )}
@@ -59,16 +67,18 @@ export const RowContent = memo(function RowContent({
             <span style={{ width: fraction * 100 + "%" }} />
           </span>
         )}
-        {item.preparation && (
+        {(metadata || preparation?.subtitles) && (
           <span className="subMeta" style={{ display: "grid" }}>
-            <span>资料 · {item.preparation.metadata}</span>
-            <span>
-              字幕
-              {(item.kind === "anime" || item.kind === "series") && item.preparation.episode
-                ? " · 第 " + item.preparation.episode + " 集"
-                : ""}{" "}
-              · {item.preparation.subtitles}
-            </span>
+            {metadata && <span>资料 · {metadata}</span>}
+            {preparation?.subtitles && (
+              <span>
+                字幕
+                {(item.kind === "anime" || item.kind === "series") && preparation.episode
+                  ? " · 第 " + preparation.episode + " 集"
+                  : ""}{" "}
+                · {preparation.subtitles}
+              </span>
+            )}
           </span>
         )}
       </span>
@@ -100,6 +110,8 @@ const SubscriptionRow = memo(function SubscriptionRow({
 });
 
 export function List({
+  backfill,
+  busy,
   hasPeople,
   items,
   selecting,
@@ -107,9 +119,12 @@ export function List({
   open,
   toggle,
 }: {
+  backfill?: () => void;
+  busy: boolean;
   hasPeople: boolean;
   items: Item[];
   selecting: boolean;
+  summary?: boolean;
   closeSelection: () => void;
   open: (id: string) => void;
   toggle: (keys: string[], enabled: boolean) => void;
@@ -119,6 +134,7 @@ export function List({
   const [text, setText] = useState("");
   const [selected, setSelected] = useState(() => new Set<string>());
   const rows = useMemo(() => filterItems(items, text, type, status), [items, text, type, status]);
+  const missing = items.filter((item) => item.enabled && item.status === "待补齐").length;
   const keys = selected.size ? rows.filter((r) => selected.has(r.id)).map((r) => r.id) : [];
   const types = useMemo(
     () =>
@@ -153,6 +169,11 @@ export function List({
             {items.length} 项
           </span>
         </Group>
+        {backfill && !selecting && missing > 0 && !text && !type && !status && (
+          <Button variant="light" disabled={busy} onClick={backfill}>
+            补齐全部（{missing}）
+          </Button>
+        )}
         {(text || type || status) && (
           <Button
             variant="subtle"

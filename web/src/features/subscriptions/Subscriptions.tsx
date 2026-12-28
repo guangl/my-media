@@ -1,10 +1,10 @@
 import { useMemo, useState } from "react";
-import { Button, Group, Stack, Text } from "@mantine/core";
+import { Button, Group, Stack } from "@mantine/core";
 import { useQuery } from "@tanstack/react-query";
-import { ArrowLeft, Download, ListChecks, Plus, ScrollText } from "lucide-react";
+import { ArrowLeft, ListChecks, Plus } from "lucide-react";
 import { subscriptionRequest } from "../../api/client";
 import { Notice } from "../ui/Notice";
-import { DownloadTasks } from "./DownloadTasks";
+import { Link } from "@tanstack/react-router";
 import { Editor } from "./Editor";
 import { List } from "./List";
 import { MediaTypes } from "./MediaTypes";
@@ -20,23 +20,25 @@ import "./calendar.css";
 
 export function Subscriptions() {
   const [kind, setKind] = useState<Kind | null>(null);
-  const [tab, setTab] = useState("我的订阅");
   const [selecting, setSelecting] = useState(false);
   const [editorId, setEditorId] = useState<string>();
   const [notice, setNotice] = useState("");
+  const [feedback, setFeedback] = useState("");
   const [busy, setBusy] = useState(false);
   const query = useQuery({
     ...subscriptionOptions,
-    refetchInterval: tab === "下载任务" ? 10000 : tab === "我的订阅" ? 30000 : false,
+    refetchInterval: !kind ? 30000 : false,
   });
   const data = query.data;
   const items = useMemo(() => (data ? withDownloadProgress(data.items, data.jobs) : []), [data]);
   const editing = editorId && items.find((item) => item.id === editorId);
   async function run(action: string, body: unknown = {}) {
     setBusy(true);
+    setFeedback("");
     setNotice("");
     try {
-      await subscriptionRequest(action, body);
+      const result = await subscriptionRequest<{ count?: number }>(action, body);
+      if (action === "backfill") setFeedback(`已提交 ${result.count ?? 1} 部作品的补齐任务。`);
       await query.refetch();
       if (action === "toggle") setSelecting(false);
     } catch (e) {
@@ -65,13 +67,15 @@ export function Subscriptions() {
         </Notice>
       </main>
     );
+  const kinds = (Object.keys(labels) as Kind[]).filter((k) => data.kinds.includes(k));
+  const live = data.live && !data.preview;
   const people = visiblePeople(data.people, data.kinds);
   return (
     <main>
       <div className="heading subHeadingBar">
         <div>
-          <h1>{kind ? labels[kind] : tab === "我的订阅" ? "订阅" : tab}</h1>
-          {tab === "我的订阅" && (
+          <h1>{kind ? "添加订阅" : "订阅"}</h1>
+          {!kind && (
             <p>
               <span
                 className="subState"
@@ -84,13 +88,24 @@ export function Subscriptions() {
             </p>
           )}
         </div>
-        {tab === "我的订阅" ? (
-          <Group gap="xs" wrap="nowrap">
+        {!kind ? (
+          <Group gap="xs" wrap="nowrap" className="subHeadingActions">
+            {!selecting && items.length > 0 && (
+              <Button
+                variant="default"
+                leftSection={<ListChecks size={16} />}
+                onClick={() => setSelecting(true)}
+              >
+                批量管理
+              </Button>
+            )}
             <Button
+              disabled={!kinds.length}
               leftSection={<Plus size={17} />}
               onClick={() => {
                 setNotice("");
-                setTab("添加订阅");
+                setSelecting(false);
+                setKind(kinds[0]);
               }}
             >
               添加订阅
@@ -102,45 +117,29 @@ export function Subscriptions() {
             leftSection={<ArrowLeft size={16} />}
             onClick={() => {
               setNotice("");
-              if (kind) setKind(null);
-              else setTab("我的订阅");
+              setKind(null);
             }}
           >
-            {kind ? "返回类型" : "返回订阅"}
+            返回订阅
           </Button>
         )}
       </div>
       <Stack>
-        {tab === "我的订阅" && !selecting && (
-          <Group className="subActions" gap={4}>
-            <Button
-              variant="subtle"
-              leftSection={<ListChecks size={16} />}
-              onClick={() => setSelecting(true)}
-            >
-              批量管理
-            </Button>
-            <Button
-              variant="subtle"
-              leftSection={<Download size={16} />}
-              onClick={() => setTab("下载任务")}
-            >
-              下载任务
-            </Button>
-            <Button
-              variant="subtle"
-              leftSection={<ScrollText size={16} />}
-              onClick={() => setTab("运行记录")}
-            >
-              运行记录
-            </Button>
-          </Group>
+        {feedback && !kind && (
+          <Notice kind="success">
+            {feedback}{" "}
+            <Link to="/tasks" search={{ page: "events", id: "" }}>
+              查看运行记录
+            </Link>
+          </Notice>
         )}
         {notice && !editing && <Notice kind="error">{notice}</Notice>}
-        {tab === "我的订阅" && !selecting && <People rules={people} busy={busy} send={send} />}
-        {tab === "我的订阅" && (
+        {!kind && !selecting && <People rules={people} busy={busy} send={send} />}
+        {!kind && (
           <List
             items={items}
+            backfill={live ? () => send("backfill", { all: true }) : undefined}
+            busy={busy}
             hasPeople={people.length > 0}
             selecting={selecting}
             closeSelection={() => setSelecting(false)}
@@ -148,28 +147,29 @@ export function Subscriptions() {
             toggle={(keys, enabled) => send("toggle", { keys, enabled })}
           />
         )}
-        {tab === "添加订阅" &&
-          (!kind ? (
-            <MediaTypes kinds={data.kinds} people={!!data.people} choose={setKind} />
-          ) : isVideoKind(kind) ? (
-            <VideoSearch key={kind} kind={kind} data={data} busy={busy} send={send} />
-          ) : (
-            <WorkSearch key={kind} kind={kind} data={data} refresh={() => query.refetch()} />
-          ))}
-        {tab === "下载任务" && <DownloadTasks data={data} send={send} />}
-        {tab === "运行记录" &&
-          data.events.map((e, i) => (
-            <Text key={i}>
-              {new Date(e.at * 1000).toLocaleString("zh-CN", {
-                month: "numeric",
-                day: "numeric",
-                hour: "2-digit",
-                minute: "2-digit",
-              })}{" "}
-              · {e.text}
-            </Text>
-          ))}
-        {editing && <Editor item={editing} close={() => setEditorId(undefined)} run={run} />}
+        {kind && (
+          <>
+            <MediaTypes
+              kinds={kinds}
+              value={kind}
+              busy={busy}
+              choose={(next) => {
+                setNotice("");
+                setKind(next);
+              }}
+            />
+            {!kinds.includes(kind) ? (
+              <Notice kind="warning">订阅服务已停用此类型，请选择其他类型。</Notice>
+            ) : isVideoKind(kind) ? (
+              <VideoSearch key={kind} kind={kind} data={data} busy={busy} send={send} />
+            ) : (
+              <WorkSearch key={kind} kind={kind} data={data} refresh={() => query.refetch()} />
+            )}
+          </>
+        )}
+        {editing && (
+          <Editor live={live} item={editing} close={() => setEditorId(undefined)} run={run} />
+        )}
       </Stack>
     </main>
   );

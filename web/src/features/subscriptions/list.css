@@ -221,12 +221,6 @@ button.subRow[aria-pressed="true"] {
 .subState[data-state="下载中"] {
   color: var(--blue);
 }
-.subTypes {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 218px), 1fr));
-  gap: 14px;
-  margin-top: 18px;
-}
 .subDays button,
 .subResult button.subWork {
   font: inherit;
@@ -235,90 +229,6 @@ button.subRow[aria-pressed="true"] {
   cursor: pointer;
   border: 0;
 }
-.subTypes button {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  justify-content: flex-end;
-  isolation: isolate;
-  min-height: 160px;
-  max-width: 420px;
-  padding: 16px 18px;
-  border-radius: 12px;
-  overflow: hidden;
-  color: white;
-  background: #1d2c52;
-  gap: 4px;
-}
-.subTypes button[data-kind="av"] {
-  background:
-    radial-gradient(
-      ellipse at 85% 35%,
-      transparent 0 20%,
-      #76c7c32b 20.5% 21%,
-      transparent 21.5% 30%,
-      #76c7c329 30.5% 31%,
-      transparent 31.5% 41%,
-      #76c7c325 41.5% 42%,
-      transparent 42.5%
-    ),
-    linear-gradient(130deg, #263955, #26736f);
-}
-.subTypes img,
-.subTypes button::before {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  z-index: -2;
-  object-fit: cover;
-}
-.subTypes button::before {
-  content: "";
-  z-index: -1;
-  background: linear-gradient(180deg, #0b133400 10%, #0913324d 37%, #030b20ef);
-}
-.subTypes svg {
-  position: absolute;
-  top: 13px;
-  right: 13px;
-  border-radius: 50%;
-  padding: 5px;
-  background: #08112a78;
-}
-.subTypes strong {
-  font-size: 19px;
-}
-.subTypes small {
-  font-size: 13px;
-  color: #e9edfa;
-}
-.subTypes button:hover,
-.subTypes button:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 3px;
-}
-.subUnavailable {
-  margin: 16px 0 0;
-  font-size: 13px;
-  color: var(--muted);
-}
-@media (max-width: 600px) {
-  .subTypes {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 10px;
-  }
-  .subTypes button {
-    min-height: 144px;
-    padding: 12px;
-  }
-  .subTypes button:last-child:nth-child(odd) {
-    grid-column: 1/-1;
-    max-width: none;
-  }
-}
-
 @media (max-width: 580px) {
   .subHeadingBar {
     display: grid;
@@ -355,20 +265,7 @@ button.subRow[aria-pressed="true"] {
   font-size: 21px;
   overflow: visible;
 }
-.subActions {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
-  border-top: 1px solid var(--line);
-  padding-top: 18px;
-}
-.subActions button {
-  padding-inline: 6px;
-}
 @media (max-width: 360px) {
-  .subActions {
-    grid-template-columns: 1fr;
-  }
   .subSummary {
     gap: 10px;
   }
@@ -382,20 +279,51 @@ button.subRow[aria-pressed="true"] {
   line-height: 1.55;
   color: var(--amber);
 }
-.subActions {
-  padding-bottom: 8px;
-  border-bottom: 1px solid var(--line);
-}
-.subActions button {
-  padding-inline: 10px;
-}
 @media (max-width: 520px) {
-  .subActions button {
-    flex: 1;
-    padding-inline: 2px;
-    font-size: 13px;
+  .subHeadingActions button {
+    padding-inline: 10px;
   }
-  .subActions .mantine-Button-section {
+  .subHeadingActions .mantine-Button-section {
     display: none;
   }
+}
+.subEditor {
+  overflow-wrap: anywhere;
+}
+.subHint,
+.subPreparation {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 14px;
+}
+.subHint {
+  border-radius: 10px;
+  padding: 11px 13px;
+  color: var(--amber);
+  background: color-mix(in srgb, var(--amber) 8%, transparent);
+  font-weight: 550;
+}
+.subHint svg,
+.subPreparation svg {
+  flex-shrink: 0;
+}
+.subInfoDisclosure {
+  border-block: 1px solid var(--line);
+}
+.subInfoDisclosure summary {
+  font-size: 14px;
+  color: var(--ink);
+}
+.subInfoDisclosure summary::after {
+  margin-left: 2px;
+}
+.subInfoDisclosure summary span {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 13px;
+}
+.subInfoDisclosure[open] {
+  padding-bottom: 14px;
 }

@@ -63,7 +63,6 @@ def check_people_subscriptions(page, snapshot):
             assert "?" not in page.url and "#" not in page.url
         mutate(button("订阅新作"))
         expect(button("已订阅新作")).to_be_disabled()
-        button("返回类型").click()
     button("返回订阅").click()
     page.reload()
     expect(page.locator(".personRow")).to_have_count(4)
