@@ -59,11 +59,33 @@ async fn grid_version(pool: &db::Db, library: &str) -> Result<String> {
     Ok(row.version)
 }
 
+// A file may enter the refresh queue solely because time has passed.
+// Mirror the listing's pending counter, not the grouped card count.
+async fn files_version(pool: &db::Db, library: &str) -> Result<String> {
+    let row = sql_query(
+        "SELECT coalesce((SELECT string_agg(revision::text, ',' ORDER BY writer)
+         FROM mymedia.read_revision),'') || ':' || count(*)::text AS version
+         FROM mymedia.catalog_item WHERE library_id=$1::uuid AND NOT removed
+         AND missing_since IS NULL AND refresh_at<=now()",
+    )
+    .bind::<Text, _>(library)
+    .get_result::<Stamp>(&mut *db::connection(pool).await?)
+    .await
+    .map_err(offline)?;
+    Ok(row.version)
+}
+
 fn first_grid(r: &CatalogRequest) -> bool {
-    r.search_group == "series"
-        && db::uuid(&r.library_id)
+    r.search_group == "series" && r.sort.is_empty() && first_page(r)
+}
+
+fn first_files(r: &CatalogRequest) -> bool {
+    r.search_group.is_empty() && r.sort == "pinyin_asc" && first_page(r)
+}
+
+fn first_page(r: &CatalogRequest) -> bool {
+    db::uuid(&r.library_id)
         && r.query.is_empty()
-        && r.sort.is_empty()
         && r.after.is_empty()
         && r.exact_series.is_empty()
         && r.contents_id.is_empty()
@@ -168,13 +190,14 @@ impl Reads {
         request: CatalogRequest,
         load: impl AsyncFnOnce(CatalogRequest) -> Result<CatalogResponse>,
     ) -> Result<CatalogResponse> {
-        // Only the unfiltered first series page has a clock-aware count.
         let grid = first_grid(&request);
+        let files = first_files(&request);
         let navigation = request.episode_index
             && request.display_only
             && !request.exact_series.is_empty()
             && request.sort == "last_watch_desc";
         if !grid
+            && !files
             && (!request.skip_stats
                 || !request.after.is_empty()
                 || !request.contents_id.is_empty()
@@ -200,6 +223,8 @@ impl Reads {
         };
         let mut version = if grid {
             grid_version(pool, &request.library_id).await?
+        } else if files {
+            files_version(pool, &request.library_id).await?
         } else {
             version(pool).await?
         };

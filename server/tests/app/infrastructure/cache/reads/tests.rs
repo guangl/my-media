@@ -1,4 +1,4 @@
-use super::{Entry, MAX_AGE, REFRESH_AFTER, Reads, first_grid, lookup};
+use super::{Entry, MAX_AGE, REFRESH_AFTER, Reads, first_files, first_grid, lookup};
 use crate::{
     infrastructure::db,
     mymedia::v1::{CatalogRequest, CatalogResponse, ShelfRequest, ShelfResponse},
@@ -68,6 +68,17 @@ fn grid_cache_does_not_capture_search_filters_pagination_or_playback() {
         ..Default::default()
     };
     assert!(first_grid(&grid));
+    let files = |request: CatalogRequest| CatalogRequest {
+        search_group: String::new(),
+        sort: "pinyin_asc".into(),
+        ..request
+    };
+    assert!(first_files(&files(grid.clone())));
+    assert!(!first_files(&grid));
+    assert!(!first_files(&CatalogRequest {
+        sort: "random".into(),
+        ..files(grid.clone())
+    }));
     for request in [
         CatalogRequest {
             query: "title".into(),
@@ -95,5 +106,6 @@ fn grid_cache_does_not_capture_search_filters_pagination_or_playback() {
         },
     ] {
         assert!(!first_grid(&request));
+        assert!(!first_files(&files(request)));
     }
 }

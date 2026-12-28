@@ -65,7 +65,17 @@ async fn recognize(
         return Err("无法提取转写音轨");
     }
     let mut child = tool("whisper-cli")
-        .args(["-m", model, "-t", "2", "-l", "auto", "-pp", "-osrt", "-of"])
+        .args([
+            "-m",
+            model,
+            "-t",
+            &resources::whisper_threads(),
+            "-l",
+            "auto",
+            "-pp",
+            "-osrt",
+            "-of",
+        ])
         .arg(temp.path().join("transcript"))
         .arg("-f")
         .arg(wav)

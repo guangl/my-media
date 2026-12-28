@@ -7,7 +7,7 @@ use super::{
     Entry, SESSIONS, Session, close, deliver,
     delivery::{PREVIEWS, preview},
     hls::{ENCODERS, read_init, segment},
-    inspection::{ProbeCache, acquire_probe, boundaries, inspect, probe_bytes, usable_probe},
+    inspection::{ProbeCache, acquire_probe, boundaries, inspect, probe_bytes},
     plan::{self, primary_audio},
 };
 use crate::infrastructure::resources::{self, INTERACTIVE_WINDOW};
@@ -15,7 +15,7 @@ use crate::media::discs::{Extent, Layout};
 use crate::media::version;
 use crate::media::{
     captions::sidecar_key,
-    probe::probe_file,
+    probe::{probe_file, usable_probe},
     range::{READ_BLOCK, original, range},
 };
 use crate::mymedia::v1::PlaybackRequest;

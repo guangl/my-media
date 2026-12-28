@@ -1,5 +1,6 @@
 use super::captions::{chinese, embedded, index, partial};
 use super::files::File;
+use super::probe::{complete_tracks, embedded_tracks, persist_probe, probe_file};
 use super::sidecars::{available, discover};
 use super::{file_version, same};
 use serde_json::json;
@@ -199,4 +200,30 @@ fn chinese_partial_labels_exclude_only_the_marked_track() {
         assert_eq!(chinese(&format!("{label}.srt")), "unknown", "{label}");
         assert!(!language::matches(label, "zh-TW"), "{label}");
     }
+}
+
+#[tokio::test]
+async fn embedded_tracks_reuse_only_the_current_file_and_complete_subtitle_flags() {
+    let dir = tempdir().unwrap();
+    let file = dir.path().canonicalize().unwrap().join("sample.mp4");
+    fs::write(&file, b"test file").unwrap();
+    let version = file_version(&file, &file.metadata().unwrap());
+    let path = file.to_str().unwrap();
+    let fingerprint = format!("{version}:0");
+    let mut probe = json!({"format":{"format_name":"mov,mp4"},"streams":[
+        {"codec_type":"video","codec_name":"h264"},
+        {"codec_type":"subtitle","codec_name":"mov_text","disposition":{"forced":0,"comment":0}}]});
+    assert!(complete_tracks(&probe));
+    persist_probe(path, &version, probe.to_string().as_bytes()).await;
+    assert_eq!(
+        embedded_tracks(path, &fingerprint).await,
+        Some(probe.clone())
+    );
+    fs::write(&file, b"replacement video").unwrap();
+    assert!(!same(path, &fingerprint));
+    assert!(embedded_tracks(path, &fingerprint).await.is_none());
+    fs::remove_file(probe_file(path, &version)).unwrap();
+    probe["streams"][1]["disposition"] = json!({"forced":0});
+    assert!(!complete_tracks(&probe));
+    assert!(!complete_tracks(&json!({"streams":[]})));
 }

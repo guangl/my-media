@@ -1,4 +1,4 @@
-use super::{Availability, ToolCheck, background_child};
+use super::{Availability, ToolCheck, background_child, speech_threads};
 use std::time::{Duration, Instant};
 use tokio::time::timeout;
 #[tokio::test]
@@ -34,4 +34,12 @@ async fn retries_cold_tool_once_after_cooldown_and_keeps_success() {
             .check(async { panic!("rechecking a known tool") })
             .await
     );
+}
+
+#[test]
+fn speech_parallelism_is_bounded_and_yields_to_other_work() {
+    for (cpus, expected) in [(1, 2), (2, 2), (4, 2), (6, 3), (8, 4), (32, 4)] {
+        assert_eq!(speech_threads(cpus, false), expected);
+        assert_eq!(speech_threads(cpus, true), 2);
+    }
 }

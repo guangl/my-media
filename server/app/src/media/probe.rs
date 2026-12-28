@@ -295,6 +295,53 @@ pub(crate) fn probe_file(path: &str, version: &str) -> std::path::PathBuf {
         .join(key.to_hex().as_str())
 }
 
+// Earlier probe files lacked the forced flag. Refresh only affected files
+// on playback instead of invalidating the entire library cache.
+pub(crate) fn usable_probe(info: &Value) -> bool {
+    info["format"]["format_name"].is_string()
+        && info["streams"].as_array().is_some_and(|streams| {
+            streams.iter().all(|stream| {
+                stream["codec_type"] != "subtitle" || stream["disposition"]["forced"].is_number()
+            })
+        })
+}
+
+pub(crate) async fn cached_tracks(path: &str, version: &str) -> Option<(Value, Vec<u8>)> {
+    let bytes = tokio::fs::read(probe_file(path, version)).await.ok()?;
+    let info = serde_json::from_slice(&bytes).ok()?;
+    usable_probe(&info).then_some((info, bytes))
+}
+
+// Only the embedded track list is interchangeable between the scan and
+// playback probes. Diagnostics still require a fresh full inspection.
+pub(crate) async fn embedded_tracks(path: &str, fingerprint: &str) -> Option<Value> {
+    if !discs::image(path)
+        && !hls::manifest(path)
+        && !Container::path(path).elementary()
+        && let Some((version, _)) = fingerprint.rsplit_once(':')
+        && let Some((info, _)) = cached_tracks(path, version).await
+        && complete_tracks(&info)
+        && super::same(path, fingerprint)
+    {
+        return Some(info);
+    }
+    let probe = inspect(path).await.filter(|p| p.status.success())?;
+    serde_json::from_slice(&probe.stdout).ok()
+}
+
+pub(super) fn complete_tracks(info: &Value) -> bool {
+    info["streams"].as_array().is_some_and(|streams| {
+        streams.iter().any(|s| s["codec_type"] == "video")
+            && streams.iter().all(|s| {
+                s["codec_type"].is_string()
+                    && (s["codec_type"] != "subtitle"
+                        || (s["codec_name"].is_string()
+                            && s["disposition"]["comment"].is_number()
+                            && s["disposition"]["forced"].is_number()))
+            })
+    })
+}
+
 pub(crate) async fn persist_probe(path: &str, version: &str, bytes: &[u8]) {
     if bytes.len() > 256 * 1024 {
         return;

@@ -5,7 +5,7 @@ use crate::{
     infrastructure::telemetry,
     media::{
         self, discs,
-        probe::{persist_probe, probe_file},
+        probe::{cached_tracks, persist_probe, probe_file},
     },
 };
 use axum::body::Bytes;
@@ -80,17 +80,6 @@ pub(super) async fn reserve() -> Result<SemaphorePermit<'static>> {
     acquire_probe(&PROBES, &WAITING, Duration::from_secs(10)).await
 }
 
-// Earlier probe files lacked the forced flag. Refresh only affected files
-// on playback instead of invalidating the entire library cache.
-pub(super) fn usable_probe(info: &Value) -> bool {
-    info["format"]["format_name"].is_string()
-        && info["streams"].as_array().is_some_and(|streams| {
-            streams.iter().all(|stream| {
-                stream["codec_type"] != "subtitle" || stream["disposition"]["forced"].is_number()
-            })
-        })
-}
-
 // Only publish new metadata after the caller has revalidated the file.
 pub(super) async fn load(
     path: &str,
@@ -102,23 +91,18 @@ pub(super) async fn load(
         return Ok((inspect(source).await?, None));
     }
     let cached = PROBE_CACHE.lock().unwrap().get(path, fp);
-    let fresh = cached.is_none();
-    let raw = if let Some(data) = cached {
-        data
-    } else {
-        let version = fp.rsplit_once(':').map_or(fp, |(v, _)| v);
-        if let Ok(bytes) = tokio::fs::read(probe_file(path, version)).await
-            && serde_json::from_slice::<Value>(&bytes).is_ok_and(|v| usable_probe(&v))
-        {
-            Bytes::from(bytes)
-        } else {
-            let raw = probe_bytes(source).await?;
-            persist_probe(path, version, &raw).await;
-            raw
-        }
-    };
+    if let Some(raw) = cached {
+        let info = serde_json::from_slice(&raw).map_err(|_| invalid("无法读取轨道"))?;
+        return Ok((info, None));
+    }
+    let version = fp.rsplit_once(':').map_or(fp, |(v, _)| v);
+    if let Some((info, raw)) = cached_tracks(path, version).await {
+        return Ok((info, Some(Bytes::from(raw))));
+    }
+    let raw = probe_bytes(source).await?;
     let info = serde_json::from_slice(&raw).map_err(|_| invalid("无法读取轨道"))?;
-    Ok((info, fresh.then_some(raw)))
+    persist_probe(path, version, &raw).await;
+    Ok((info, Some(raw)))
 }
 
 pub(super) fn remember(path: &str, fp: &str, raw: Bytes) {

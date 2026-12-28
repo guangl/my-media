@@ -6,7 +6,6 @@ use crate::{
     subtitles::Task,
 };
 use media_format_core::Subtitle;
-use serde_json::Value;
 use std::path::{Path, PathBuf};
 pub(super) use subtitle_core::timing::review::Track;
 use subtitle_core::{
@@ -140,11 +139,7 @@ async fn embedded(
     mut fallback: Option<Track>,
 ) -> Work<Option<Track>> {
     let path = Path::new(&t.path);
-    let Some(info) = media::probe::inspect(&t.path)
-        .await
-        .filter(|probe| probe.status.success())
-        .and_then(|probe| serde_json::from_slice::<Value>(&probe.stdout).ok())
-    else {
+    let Some(info) = media::probe::embedded_tracks(&t.path, &t.version).await else {
         return Ok(fallback);
     };
     for stream in stream_candidates(&info, &t.language, |codec| {

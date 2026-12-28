@@ -86,6 +86,20 @@ pub(crate) async fn background_child(analysis: bool) -> ChildSlot {
     }
 }
 
+// A lone recognizer may use up to half the logical CPUs. Keep the
+// previous two-thread budget when competing with playback or analysis.
+fn speech_threads(cpus: usize, busy: bool) -> usize {
+    if busy { 2 } else { (cpus / 2).clamp(2, 4) }
+}
+
+pub(crate) fn whisper_threads() -> String {
+    speech_threads(
+        std::thread::available_parallelism().map_or(2, usize::from),
+        playback_active() || ANALYSIS.available_permits() == 0 || !interactive_delay().is_zero(),
+    )
+    .to_string()
+}
+
 pub async fn tool(program: &str, args: &[&str]) -> bool {
     let _guard = background_child(false).await;
     let mut cmd = tokio::process::Command::new(program);

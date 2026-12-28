@@ -48,7 +48,6 @@ pub(super) async fn available() -> bool {
 }
 
 async fn success(cmd: &mut Command) -> Option<()> {
-    let _guard = resources::background_child(true).await;
     timeout(Duration::from_secs(90), cmd.status())
         .await
         .ok()?
@@ -70,19 +69,23 @@ pub(super) async fn recognize(
     let tmp = tempfile::tempdir_in(db::data().canonicalize().ok()?).ok()?;
     let wav = tmp.path().join("clip.wav");
     let base = tmp.path().join("words");
-    success(audio(&t.path, start, SECONDS, 16000).arg(&wav)).await?;
+    {
+        let _guard = resources::background_child(true).await;
+        success(audio(&t.path, start, SECONDS, 16000).arg(&wav)).await?;
+    }
     if !t.valid() {
         return None;
     }
     // whisper.cpp disables DTW when flash attention is active. Never use the
     // approximate segment timestamps as a substitute for an absent t_dtw.
+    let _guard = resources::background_child(true).await;
     success(
         tool("whisper-cli")
             .args([
                 "-m",
                 model,
                 "-t",
-                "2",
+                &resources::whisper_threads(),
                 "-l",
                 if mode == Mode::Japanese { "ja" } else { "auto" },
                 "-ojf",
@@ -97,6 +100,7 @@ pub(super) async fn recognize(
             .arg(wav),
     )
     .await?;
+    drop(_guard);
     let json = providers::local(&base.with_extension("json")).await.ok()?;
     let words = match mode {
         Mode::Words => words(&json)?,

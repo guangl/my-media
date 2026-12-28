@@ -15,6 +15,7 @@ use subtitle_core::{
     captions::{apply_translation, validate_translation},
     providers,
 };
+use tokio::sync::OnceCell;
 use tokio::time::{Duration, sleep};
 use translation_core::{Batch, Batches, NEXT, Rejection, Transport};
 
@@ -23,11 +24,21 @@ mod progress;
 #[path = "../../../../../tests/app/subtitles/process/translation/tests.rs"]
 mod tests;
 
+// Share only the connection pool. Each request still resolves its own
+// credentials, fallback policy, target language and dialogue context.
+async fn translation_client() -> Work<&'static Client> {
+    static CLIENT: OnceCell<Client> = OnceCell::const_new();
+    CLIENT
+        .get_or_try_init(|| async { providers::client() })
+        .await
+}
+
 pub(super) async fn translate(pool: &db::Db, task: &Task, cues: &mut [Cue]) -> Work<bool> {
     let target = providers::target_language(&task.language);
     let public_automatic = task.auto_fill && !task.private;
     let endpoint = Endpoint::try_shared()?.with_standby(public_automatic);
-    let client = providers::client()
+    let client = translation_client()
+        .await
         .map_err(|_| "无法初始化翻译连接。请检查系统证书和网络配置后重启片屿")?;
     let key = task.auto_fill.then(|| {
         progress::identity(
@@ -41,7 +52,7 @@ pub(super) async fn translate(pool: &db::Db, task: &Task, cues: &mut [Cue]) -> W
     let mut source = Translator {
         pool,
         task,
-        client: &client,
+        client,
         endpoint: &endpoint,
     };
     task.translating.store(task.auto_fill, Ordering::Relaxed);
@@ -255,7 +266,7 @@ impl Submit for Early<'_> {
 }
 pub(in crate::subtitles) async fn early(root: &str, locale: &str, cues: &mut [Cue]) -> Work<()> {
     let mut provider = Early {
-        client: providers::client()?,
+        client: translation_client().await?.clone(),
         endpoint: Endpoint::try_shared()?,
         root,
     };

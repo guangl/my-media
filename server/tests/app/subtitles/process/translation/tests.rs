@@ -1,6 +1,7 @@
 use super::{
     Submit, batches,
     progress::{identity, suspend, take},
+    translation_client,
 };
 use crate::infrastructure::rpc::mymedia::translation::v1::{TranslateRequest, TranslateResponse};
 use crate::{
@@ -365,4 +366,10 @@ async fn yields_after_a_validated_batch_and_resumes_without_resubmitting_it() {
             assert_eq!(cue.text, format!("译文{n}"));
         }
     }
+}
+
+#[tokio::test]
+async fn subtitle_translation_reuses_the_transport_between_jobs() {
+    let (left, right) = tokio::join!(translation_client(), translation_client());
+    assert!(std::ptr::eq(left.unwrap(), right.unwrap()));
 }
