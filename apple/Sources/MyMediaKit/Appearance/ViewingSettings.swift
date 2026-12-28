@@ -130,14 +130,8 @@ struct ViewingSettings: View {
     private var settingsSidebar: some View {
       ScrollView {
         VStack(alignment: .leading, spacing: 4) {
-          HStack(spacing: 6) {
-            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-            TextField("搜索设置分类", text: $search)
-              .textFieldStyle(.plain).focusEffectDisabled()
-          }
-          .padding(.horizontal, 9).frame(height: 30)
-          .mediaFieldSurface(radius: 8)
-          .padding(.horizontal, 8).padding(.vertical, 6)
+          MediaSearchField("搜索设置分类", text: $search)
+            .padding(.horizontal, 8).padding(.vertical, 6)
           if !ViewingPage.available.contains(where: { $0.matches(search) }) {
             MediaInlineState("没有匹配的设置分类", icon: "magnifyingglass").foregroundStyle(.secondary)
               .padding(8)

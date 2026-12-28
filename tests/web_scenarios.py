@@ -21,6 +21,7 @@ CASES = (
     files.pending_file_operation,
     files.deletion_checks,
     media.harvest,
+    media.video_search,
     setup.preferences,
     setup.connection_and_schedule,
     overview.server_states,

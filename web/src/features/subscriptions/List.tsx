@@ -1,6 +1,7 @@
 import { memo, useCallback, useMemo, useState } from "react";
-import { Paper, Button, Checkbox, Group, Select, TextInput } from "@mantine/core";
-import { Check, ChevronRight, Search } from "lucide-react";
+import { Paper, Button, Checkbox, Group, Select } from "@mantine/core";
+import { Check, ChevronRight } from "lucide-react";
+import { SearchField } from "../ui/SearchField";
 import type { Item } from "./model";
 import { filterItems, displayTitle } from "./model";
 import { Cover } from "./Cover";
@@ -119,14 +120,13 @@ export function List({
   return (
     <Paper component="section" withBorder className="subList">
       <div className="subFilters">
-        <TextInput
+        <SearchField
           aria-label="搜索订阅"
           placeholder="搜索订阅作品"
           autoComplete="off"
           spellCheck={false}
-          leftSection={<Search size={17} />}
           value={text}
-          onChange={(e) => setText(e.currentTarget.value)}
+          onChange={setText}
         />
         <Select
           aria-label="媒体类型"

@@ -7,13 +7,13 @@ import {
   SimpleGrid,
   Stack,
   Text,
-  TextInput,
   UnstyledButton,
 } from "@mantine/core";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { LayoutGrid, List as ListIcon, Search } from "lucide-react";
+import { LayoutGrid, List as ListIcon } from "lucide-react";
 import { subscriptionRequest } from "../../api/client";
 import { ChoiceGroup } from "../ui/ChoiceGroup";
+import { SearchField } from "../ui/SearchField";
 import { StepSelect } from "../common/StepSelect";
 import { AirProgress } from "./AirProgress";
 import { SearchResult } from "./SearchResult";
@@ -103,15 +103,14 @@ export function WorkSearch({
           }}
         >
           <Group gap="xs" wrap="nowrap">
-            <TextInput
-              style={{ flex: 1, minWidth: 0 }}
+            <SearchField
+              flex={1}
               aria-label="作品名称"
-              leftSection={<Search size={16} />}
               placeholder={"搜索" + labels[kind]}
               value={input}
-              onChange={(e) => {
-                setInput(e.currentTarget.value);
-                if (!e.currentTarget.value.trim()) setQ("");
+              onChange={(value) => {
+                setInput(value);
+                if (!value.trim()) setQ("");
               }}
             />
             <Button type="submit">搜索</Button>

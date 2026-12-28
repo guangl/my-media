@@ -106,7 +106,8 @@ struct MediaMultiChoicePanel<Value: Hashable>: View {
         Button("完成") { dismiss() }
           .buttonStyle(MediaButtonStyle(.inline)).keyboardShortcut(.cancelAction)
       }
-      search
+      MediaSearchField("搜索" + title, text: $query, focus: $searching)
+        .autocorrectionDisabled()
       actions(results)
       Divider()
       if results.options.isEmpty {
@@ -126,27 +127,6 @@ struct MediaMultiChoicePanel<Value: Hashable>: View {
     #if os(macOS)
       .onAppear { searching = true }
     #endif
-  }
-
-  private var search: some View {
-    HStack(spacing: 8) {
-      Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
-      TextField("搜索" + title, text: $query)
-        .textFieldStyle(.plain).focused($searching).submitLabel(.search)
-        #if os(macOS)
-          .focusEffectDisabled()
-        #endif
-        .autocorrectionDisabled()
-      if !query.isEmpty {
-        Button("清除搜索", systemImage: "xmark.circle.fill") {
-          query = ""
-          searching = true
-        }.labelStyle(.iconOnly).buttonStyle(MediaButtonStyle(.inline))
-      }
-    }
-    .padding(.horizontal, 10)
-    .frame(minHeight: MediaMetrics.height)
-    .mediaFieldSurface(focused: searching)
   }
 
   private func actions(_ results: MediaChoiceResults<Value>) -> some View {

@@ -202,16 +202,18 @@ struct CatalogFilters: View {
           }
         }
       }
-      Picker("作品收藏", selection: $draft["favorite"]) {
-        Text("全部").tag("")
-        Text("已收藏").tag("yes")
-        Text("未收藏").tag("no")
+      MediaSettingRow("作品收藏") {
+        MediaFilterChips(
+          "作品收藏", selection: $draft["favorite"],
+          options: [MediaOption("", "全部"), MediaOption("yes", "已收藏"), MediaOption("no", "未收藏")])
       }
-      Picker("观看状态", selection: $draft["watch"]) {
-        Text("全部").tag("")
-        Text("未观看").tag("new")
-        Text("观看中").tag("progress")
-        Text("已观看").tag("watched")
+      MediaSettingRow("观看状态") {
+        MediaFilterChips(
+          "观看状态", selection: $draft["watch"],
+          options: [
+            MediaOption("", "全部"), MediaOption("new", "未观看"), MediaOption("progress", "观看中"),
+            MediaOption("watched", "已观看"),
+          ])
       }
       Picker("播出状态", selection: $draft["status"]) {
         Text("全部").tag("")

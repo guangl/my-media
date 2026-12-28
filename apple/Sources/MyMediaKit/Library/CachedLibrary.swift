@@ -16,6 +16,7 @@ struct CachedLibrary: View {
   @State var action = ""
   @State private var confirmation = ""
   @State private var message = ""
+  @State private var rejectedLimit: Int?
   @State private var busy = false
   @State private var compact = false
   @State private var showUsage = false
@@ -47,10 +48,7 @@ struct CachedLibrary: View {
                 }
                 cacheLimit("图片上限", $imageCapacity, 8192)
                 cacheLimit("资料上限", $capacity, 4096)
-                if let status, status.size > capacity << 20 {
-                  Text("现有资料已超出上限。请调高上限或清理缓存后重新同步。").foregroundStyle(.secondary)
-                }
-                if !message.isEmpty { Text(message) }
+                feedback
                 if busy { MediaLoading() }
                 HStack {
                   Button("同步") { action = "同步" }
@@ -96,6 +94,13 @@ struct CachedLibrary: View {
       #endif
   }
 
+  @ViewBuilder private var feedback: some View {
+    if (status?.size ?? 0) > capacity << 20 || (rejectedLimit ?? 0) >= capacity {
+      MediaNotice("资料达到上限，请调高上限或清理缓存后重新同步。", .warning)
+    }
+    if !message.isEmpty { MediaNotice(message, .error) }
+  }
+
   @ViewBuilder private var entries: some View {
     if rows.isEmpty { MediaInlineState("没有匹配的本机资料", icon: "magnifyingglass") }
     ForEach(rows.prefix(50), id: \.id) { clip in
@@ -135,10 +140,7 @@ struct CachedLibrary: View {
                 Text("每次同步最多补充 24 张图片。降低图片上限会移除旧图，资料超限时暂停同步。")
                   .font(.callout).foregroundStyle(.secondary).fixedSize(
                     horizontal: false, vertical: true)
-                if let status, status.size > capacity << 20 {
-                  Text("资料超出上限，请调高上限或清理缓存。").foregroundStyle(.orange)
-                }
-                if !message.isEmpty { Text(message) }
+                feedback
               }.padding(20)
             }.frame(width: compact ? nil : 286)
           }
@@ -146,15 +148,17 @@ struct CachedLibrary: View {
           if !compact || !showUsage {
             NavigationStack {
               VStack(spacing: 12) {
-                TextField("搜索片名、演员、简介或路径", text: $query)
-                  .textFieldStyle(.roundedBorder).controlSize(.large).padding(.horizontal, 12)
+                MediaSearchField("搜索片名、演员、简介或路径", text: $query)
+                  .padding(.horizontal, 12)
                 List { entries }.listStyle(.inset).scrollContentBackground(.hidden)
                 pager.padding(.horizontal, 16)
               }.padding(.vertical, 14)
             }
           }
         }
-        if compact && !showUsage && !message.isEmpty { Text(message).font(.callout) }
+        if compact && !showUsage {
+          feedback.padding(.horizontal, 16)
+        }
         Divider()
         HStack(spacing: 12) {
           Button("同步", systemImage: "arrow.triangle.2.circlepath") { action = "同步" }.buttonStyle(
@@ -222,6 +226,8 @@ struct CachedLibrary: View {
       revision += 1
     }
     message = ""
+    rejectedLimit = nil
+    let limit = capacity
     do {
       UserDefaults.standard.set(action == "清理缓存", forKey: "MyMedia.pauseMirror." + client.address)
       if action != "同步" { offset = 0 }
@@ -231,14 +237,16 @@ struct CachedLibrary: View {
           await mirror.updateSpotlight(client.address, enabled: false)
         #endif
       } else {
-        try await mirror.sync(client.address, limit: capacity << 20, rebuild: action == "重建索引")
+        try await mirror.sync(client.address, limit: limit << 20, rebuild: action == "重建索引")
         #if os(iOS)
           await mirror.updateSpotlight(
             client.address,
             enabled: UserDefaults.standard.object(forKey: "indexSpotlight") as? Bool ?? true)
         #endif
       }
-    } catch URLError.dataLengthExceedsMaximum { message = "资料达到上限，请调高上限后继续。" } catch {
+    } catch URLError.dataLengthExceedsMaximum {
+      rejectedLimit = limit
+    } catch {
       message = "同步中断，已保留最后成功的批次。"
     }
   }
@@ -270,7 +278,7 @@ struct CachedEntry: View {
           Text("播放本机副本")
         }
       } else {
-        Text("仅缓存资料，未下载视频")
+        MediaNotice("仅缓存资料，未下载视频")
       }
       OfflineMarkButton(client: client, clip: clip)
       ClipInfo(item: clip)

@@ -52,7 +52,7 @@ struct CaptionSettings: View {
         [0, 12, 24, 36, 48, 72])
       Toggle("描边", isOn: $stroke).toggleStyle(MediaSwitchStyle())
       Toggle("阴影", isOn: $shadow).toggleStyle(MediaSwitchStyle())
-      LabeledContent("背景不透明度") { Slider(value: $opacity, in: 0...1) }
+      MediaSlider("背景不透明度", value: $opacity, unit: "%", displayScale: 100)
     }
     Section("字幕速度") {
       CaptionRateField(rate: $rate)

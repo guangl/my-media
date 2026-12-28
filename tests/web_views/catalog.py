@@ -1,5 +1,7 @@
 import json
 
+from playwright.sync_api import expect
+
 from .fixtures import cover, item, library
 from .harness import Scenario
 
@@ -29,10 +31,35 @@ def catalog_filters(ui: Scenario):
     page.locator('img[src="/images/catalog/thumb.webp"]').wait_for()
     box = page.locator('[data-item-id="a"] input')
     box.check()
-    search = page.get_by_label("查找", exact=True)
+    search = page.get_by_role("textbox", name="查找", exact=True)
+    clear = page.get_by_role("button", name="清空搜索内容", exact=True)
+    expect(clear).to_have_count(0)
+    search.fill("片名")
+    clear.click()
+    expect(search).to_be_focused()
+    expect(search).to_have_value("")
+    search.fill("候选词")
+    search.press("Tab")
+    expect(clear).to_be_focused()
+    clear.press("Enter")
+    expect(search).to_be_focused()
+    expect(search).to_have_value("")
+    search.fill("星河")
+    for key in ("Enter", "Escape"):
+        search.dispatch_event("keydown", dict(key=key, isComposing=True, bubbles=True))
+    expect(search).to_have_value("星河")
+    # Escape clears the draft first. Only a second Escape reaches an enclosing dialog.
+    search.evaluate("""field => {
+      window.addEventListener("keydown", () => field.dataset.bubbled = "yes", { once: true });
+    }""")
+    search.press("Escape")
+    expect(search).to_have_value("")
+    assert not search.get_attribute("data-bubbled")
+    search.press("Escape")
+    assert search.get_attribute("data-bubbled") == "yes"
     search.fill("  demo  ")
     assert box.is_checked() and all(request["query"] == "" for request in ui.calls("catalog"))
-    ui.click("查询")
+    search.press("Enter")
     page.wait_for_function("requests.some(([k,v])=>k==='catalog'&&v.query==='demo')")
     assert not box.is_checked()
     ui.select("排序方式", "拍摄时间 · 最新")

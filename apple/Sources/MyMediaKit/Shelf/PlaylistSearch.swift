@@ -15,11 +15,7 @@ import SwiftUI
 
     var body: some View {
       VStack(spacing: 8) {
-        HStack {
-          Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-          TextField("搜索电影或剧集", text: $term).textFieldStyle(.plain).focused($focused)
-          if busy { MediaLoading().controlSize(.small) }
-        }.padding(9).mediaFieldSurface(radius: 8)
+        MediaSearchField("搜索电影或剧集", text: $term, loading: busy, focus: $focused)
           .padding(.horizontal, 22).padding(.top, 8)
         List {
           ForEach(pages.items, id: \.id) { clip in

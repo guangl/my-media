@@ -5,6 +5,7 @@ import { Send } from "lucide-react";
 import { useState } from "react";
 import { Panel, SettingRow } from "../ui/Panel";
 import { useAction } from "../common/useAction";
+import { ActionNotice } from "../ui/Notice";
 
 type Config = {
   base: string;
@@ -53,7 +54,7 @@ function Preferences({ initial }: { initial: Config }) {
         metadataFailure,
         tag,
       });
-      if (!res.ok) return await res.text();
+      if (!res.ok) return { error: await res.text() };
       if (action === "test") return "Apprise 已接受测试通知";
       set(await res.json());
       setKey("");
@@ -121,7 +122,7 @@ function Preferences({ initial }: { initial: Config }) {
             </Button>
           )}
         </Group>
-        {feedback}
+        <ActionNotice result={feedback} />
       </Stack>
     </fieldset>
   );

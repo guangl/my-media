@@ -30,7 +30,7 @@ struct ThemeEditor: View {
           Button("选取背景图") { picking = true }.buttonStyle(MediaButtonStyle(.inline))
           if draft.wallpaper != nil {
             Wallpaper().mediaAppearance(draft).frame(height: 110).clipped()
-            Slider(value: $draft.blur, in: 0...30) { Text("模糊程度") }
+            MediaSlider("模糊程度", value: $draft.blur, in: 0...30, unit: "pt", fractionDigits: 1)
             Button("移除背景图", role: .destructive) { draft.wallpaper = nil }.buttonStyle(
               MediaButtonStyle(.inline))
           }

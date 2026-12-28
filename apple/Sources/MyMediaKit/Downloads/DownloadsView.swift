@@ -146,11 +146,7 @@ extension DownloadsView {
           HStack(spacing: 12) {
             MediaHeading("下载")
             Spacer()
-            HStack {
-              Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-              TextField("搜索下载", text: $search).textFieldStyle(.plain)
-            }.padding(8).frame(maxWidth: 180).background(
-              .primary.opacity(0.06), in: .rect(cornerRadius: 8))
+            MediaSearchField("搜索下载", text: $search).frame(maxWidth: 180)
             PanelCloseButton(title: "关闭下载") { dismiss() }
           }.padding(16)
           Divider()

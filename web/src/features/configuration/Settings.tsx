@@ -3,6 +3,8 @@ import { useState } from "react";
 import { api } from "../../api/client";
 import type { GetStatusResponse } from "../../gen/mymedia/v1/system_pb";
 import { useAction } from "../common/useAction";
+import { ActionNotice } from "../ui/Notice";
+import { NumberStepper } from "../ui/NumberStepper";
 import { RadioGroup } from "../ui/OptionGroup";
 import { Panel, SettingRow } from "../ui/Panel";
 import { Services } from "./Services";
@@ -15,6 +17,8 @@ export function Settings({ data, refresh }: { data: GetStatusResponse; refresh: 
   const [budget, setBudget] = useState(String(data.playbackCacheMib || 1024));
   const [completionMode, setCompletionMode] = useState(data.completionMode || "next");
   const [subtitleMode, setSubtitleMode] = useState(data.subtitleMode || "zh");
+  const validCapacity =
+    Number.isInteger(Number(capacity)) && Number(capacity) >= 1 && Number(capacity) <= 65536;
   const validBudget =
     Number.isInteger(Number(budget)) && Number(budget) >= 16 && Number(budget) <= 2048;
   const { run, busy, feedback } = useAction();
@@ -29,13 +33,13 @@ export function Settings({ data, refresh }: { data: GetStatusResponse; refresh: 
               value={name}
               onChange={(e) => setName(e.target.value)}
             />
-            <TextInput
-              type="number"
+            <NumberStepper
               min={1}
               max={65536}
               label="缓存上限（GiB）"
               value={capacity}
-              onChange={(e) => setCapacity(e.target.value)}
+              onChange={setCapacity}
+              error={!validCapacity && "请输入 1 到 65536 之间的整数"}
             />
           </div>
           <SettingRow
@@ -101,13 +105,12 @@ export function Settings({ data, refresh }: { data: GetStatusResponse; refresh: 
                     { value: "disk", label: "磁盘优先" },
                   ]}
                 />
-                <TextInput
-                  type="number"
+                <NumberStepper
                   min={16}
                   max={2048}
                   label="每路播放缓存预算（MiB）"
                   value={budget}
-                  onChange={(e) => setBudget(e.target.value)}
+                  onChange={setBudget}
                   error={!validBudget && "请输入 16 到 2048 之间的整数"}
                 />
               </div>
@@ -118,7 +121,7 @@ export function Settings({ data, refresh }: { data: GetStatusResponse; refresh: 
           )}
           <Group>
             <Button
-              disabled={busy || !validBudget}
+              disabled={busy || !validCapacity || !validBudget}
               onClick={() =>
                 run(async () => {
                   await api.updateSettings({
@@ -139,7 +142,7 @@ export function Settings({ data, refresh }: { data: GetStatusResponse; refresh: 
               保存系统设置
             </Button>
           </Group>
-          {feedback}
+          <ActionNotice result={feedback} />
         </Stack>
       </Panel>
       <Services />

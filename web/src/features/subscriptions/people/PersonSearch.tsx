@@ -1,8 +1,9 @@
 import { useState } from "react";
 import type { ReactNode } from "react";
-import { Alert, Button, Group, Stack, Text, TextInput } from "@mantine/core";
-import { Search } from "lucide-react";
+import { Alert, Button, Group, Stack, Text } from "@mantine/core";
 import { subscriptionRequest } from "../../../api/client";
+import { FilterChips } from "../../ui/FilterChips";
+import { SearchField } from "../../ui/SearchField";
 import type { Person, PersonRule, Role, Show, VideoKind } from "../model";
 import { videoMatches } from "../videoDiscovery";
 import { matchingRule, roleLabels, roles } from "./model";
@@ -19,28 +20,18 @@ export function SearchModes({
   busy: boolean;
   select: (role: Role | null) => void;
 }) {
+  const title = kind === "av" ? "按番号" : kind === "series" ? "按剧名" : "按片名";
   return (
-    <Group role="group" aria-label="搜索方式" gap={4}>
-      {[null, ...roles[kind]].map((option) => (
-        <Button
-          key={option ?? "title"}
-          variant={role === option ? "light" : "subtle"}
-          aria-pressed={role === option}
-          disabled={busy}
-          px="sm"
-          onClick={() => select(option)}
-        >
-          按
-          {option
-            ? roleLabels[option]
-            : kind === "av"
-              ? "番号"
-              : kind === "series"
-                ? "剧名"
-                : "片名"}
-        </Button>
-      ))}
-    </Group>
+    <FilterChips<Role | "title">
+      label="搜索方式"
+      value={role ?? "title"}
+      options={[
+        { value: "title", label: title },
+        ...roles[kind].map((value) => ({ value, label: "按" + roleLabels[value] })),
+      ]}
+      disabled={busy}
+      onChange={(value) => select(value === "title" ? null : value)}
+    />
   );
 }
 
@@ -160,18 +151,17 @@ export function PersonSearch({
           void lookup();
         }}
       >
-        <TextInput
+        <SearchField
           label={label + "姓名"}
           maxLength={120}
           placeholder={"搜索" + label}
-          leftSection={<Search size={16} aria-hidden />}
           autoCorrect="off"
           autoComplete="off"
           spellCheck={false}
           disabled={disabled}
           value={input}
-          onChange={(event) => {
-            setInput(event.currentTarget.value);
+          onChange={(value) => {
+            setInput(value);
             setResults(undefined);
             setError("");
           }}

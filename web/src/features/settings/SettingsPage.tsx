@@ -19,6 +19,7 @@ import { flushSync } from "react-dom";
 import { api, statusOptions } from "../../api/client";
 import type { Library } from "../../gen/mymedia/v1/system_pb";
 import { useAction } from "../common/useAction";
+import { ActionNotice } from "../ui/Notice";
 import { Review } from "../configuration/Libraries";
 import { Settings } from "../configuration/Settings";
 import { Segments } from "../segments/Segments";
@@ -245,7 +246,7 @@ function Template({ lib, refresh }: { lib: Library; refresh: () => void }) {
         </p>
       </details>
       <Group justify="flex-end">
-        {feedback}
+        <ActionNotice result={feedback} />
         <Button
           loading={busy}
           disabled={!value.trim() || value === lib.naming}
@@ -254,7 +255,7 @@ function Template({ lib, refresh }: { lib: Library; refresh: () => void }) {
               const latest = (await api.listLibraries({})).libraries.find(
                 (row) => row.id === lib.id,
               );
-              if (!latest) return "媒体库不存在";
+              if (!latest) return { error: "媒体库不存在" };
               await api.updateLibrary({
                 id: lib.id,
                 cron: latest.cron,

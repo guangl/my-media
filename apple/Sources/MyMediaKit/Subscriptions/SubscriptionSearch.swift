@@ -35,7 +35,8 @@ struct SubscriptionSearch: View {
     let schedule = self.schedule
     let entries = wall ? results.shows : results.on(schedule.weekday(selected))
     HStack {
-      TextField("搜索" + kind.label, text: $query).onSubmit { submit() }
+      MediaSearchField("搜索" + kind.label, text: $query, loading: searching)
+        .onSubmit { submit() }
       Button("搜索") { submit() }.buttonStyle(.borderless)
     }.task(id: "\(submitted)|\(seasonKey ?? 0)|\(schedule.number(0))") { await search(submitted) }
       .task {
@@ -83,7 +84,6 @@ struct SubscriptionSearch: View {
         submitted = ""
       }
     }
-    if searching { ProgressView() }
     if !message.isEmpty { Text(message).foregroundStyle(.secondary) }
     if calendar {
       let spacing = CGFloat(style.spacing)

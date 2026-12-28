@@ -23,6 +23,9 @@ package struct ComponentGallery: View {
     ScrollView {
       VStack(alignment: .leading, spacing: 22) {
         MediaAppearancePicker("预览外观", selection: $appearance)
+        section("数值调节") { GalleryCaptions() }
+        section("搜索与筛选") { GallerySearch() }
+        section("操作反馈") { GalleryNotices() }
         section("单选与多选") { GalleryOptions() }
         VStack(alignment: .leading, spacing: 8) {
           MediaHeading("播放器")
