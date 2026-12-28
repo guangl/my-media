@@ -1,16 +1,26 @@
 FROM debian:bookworm-slim AS speech
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates cmake g++ make curl
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates cmake g++ make curl patch
 RUN curl -fsSL --retry 3 https://codeload.github.com/ggml-org/whisper.cpp/tar.gz/refs/tags/v1.8.3 -o /tmp/whisper.tar.gz
 # Enable only for a known x86-64-v3 playback server. Release images stay portable.
 ARG MYMEDIA_WHISPER_AVX2=OFF
+COPY deploy/whisper-reuse.patch /tmp/whisper-reuse.patch
 RUN echo '870ba21409cdf66697dc4db15ebdb13bc67037d76c7cc63756c81471d8f1731a  /tmp/whisper.tar.gz' | sha256sum -c - \
     && { test "$MYMEDIA_WHISPER_AVX2" = OFF || test "$MYMEDIA_WHISPER_AVX2-$(dpkg --print-architecture)" = ON-amd64; } \
     && mkdir /src && tar xf /tmp/whisper.tar.gz -C /src --strip-components=1 \
+    && patch -d /src -p1 --fuzz=0 < /tmp/whisper-reuse.patch \
     && cmake -S /src -B /build -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DGGML_NATIVE=OFF \
        -DGGML_AVX="$MYMEDIA_WHISPER_AVX2" -DGGML_AVX2="$MYMEDIA_WHISPER_AVX2" \
        -DGGML_FMA="$MYMEDIA_WHISPER_AVX2" -DGGML_F16C="$MYMEDIA_WHISPER_AVX2" -DGGML_BMI2="$MYMEDIA_WHISPER_AVX2" \
        -DGGML_OPENMP=OFF -DWHISPER_BUILD_TESTS=OFF -DWHISPER_BUILD_SERVER=OFF \
     && cmake --build /build -j3 --target whisper-cli
+# Use the pinned upstream test model. A seek must still encode its own window.
+RUN set -eu; for offset in 0 1000; do \
+        expected=1; if [ "$offset" = 1000 ]; then expected=2; fi; \
+        /build/bin/whisper-cli -m /src/models/for-tests-ggml-tiny.bin -f /src/samples/jfk.wav \
+            -t 2 -l auto -ot "$offset" >/tmp/check.log 2>&1; \
+        grep -q 'auto-detected language' /tmp/check.log; \
+        grep -Eq "encode time = .*/ +$expected runs" /tmp/check.log; \
+    done
 
 FROM debian:bookworm-slim AS optical
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl meson ninja-build build-essential python3 pkg-config libdvdnav-dev libdvdread-dev libbluray-dev libpng-dev
@@ -82,6 +92,7 @@ RUN ldconfig
 COPY --from=optical /usr/local/bin/mymedia-disc /usr/local/bin/mymedia-disc
 ENV MYMEDIA_DISC_HELPER=/usr/local/bin/mymedia-disc
 COPY --from=speech /build/bin/whisper-cli /usr/local/bin/whisper-cli
+COPY --from=speech /src/LICENSE /usr/share/doc/mymedia/whisper.cpp-LICENSE
 COPY --from=backend /src/server/target/release/mymedia ./mymedia
 COPY --from=web-assets / ./web/dist
 ENV MYMEDIA_BIND=0.0.0.0:8787 MYMEDIA_DATA_DIR=/var/lib/mymedia

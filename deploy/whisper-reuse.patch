@@ -1,0 +1,21 @@
+--- a/src/whisper.cpp
++++ b/src/whisper.cpp
+@@ -6811,1 +6811,5 @@
+-    // auto-detect language if not specified
++    // Language detection already encodes offset zero and its decoder only
++    // reads the cross-attention cache. Reuse it once within this call.
++    bool detection_encoded = false;
++
++    // auto-detect language if not specified
+@@ -6819,2 +6823,3 @@
+         }
++        detection_encoded = state->exp_n_audio_ctx == params.audio_ctx;
+         state->lang_id = lang_id;
+@@ -7019,3 +7024,6 @@
+         // encode audio features starting at offset seek
+-        if (!whisper_encode_internal(*ctx, *state, seek, params.n_threads, params.abort_callback, params.abort_callback_user_data)) {
++        const bool reuse = detection_encoded && seek == 0;
++        detection_encoded = false;
++        if (reuse ? (params.abort_callback && params.abort_callback(params.abort_callback_user_data))
++                  : !whisper_encode_internal(*ctx, *state, seek, params.n_threads, params.abort_callback, params.abort_callback_user_data)) {
+             WHISPER_LOG_ERROR("%s: failed to encode\n", __func__);
