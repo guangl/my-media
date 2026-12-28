@@ -4,7 +4,7 @@
 [![Release](https://img.shields.io/github/v/release/guangl/my-media)](https://github.com/guangl/my-media/releases)
 [![Apache 2.0](https://img.shields.io/badge/license-Apache--2.0-2767bc)](LICENSE)
 
-**在 NAS 上整理电影和剧集，在 Mac 和 iPhone 之间接着看。** MyMedia 是为单人家庭媒体库设计的自托管应用。Rust 服务负责索引和同步，Web 管理页负责建库和纠错，SwiftUI 客户端负责浏览、播放和离线下载。
+**在自托管媒体库整理电影和剧集，在 Mac 和 iPhone 之间接着看。** MyMedia 是为单人家庭媒体库设计的自托管应用。Rust 服务负责索引和同步，Web 管理页负责建库和纠错，SwiftUI 客户端负责浏览、播放和离线下载。
 
 [项目主页](https://guangl.github.io/my-media/) · [快速开始](#在本机试用) · [容器部署](#容器) · [版本记录](CHANGELOG.md) · [使用帮助](SUPPORT.md) · [参与贡献](CONTRIBUTING.md) · [English](README.en.md)
 
@@ -16,21 +16,21 @@
 | 我想… | 从这里开始 |
 | --- | --- |
 | 在电脑上试用 | 准备一个空的 PostgreSQL 数据库，按[本机试用](#在本机试用)构建 Web 和服务端 |
-| 用 NAS 托管 | 阅读[部署配置](deploy/compose.yaml)和[服务端管理](docs/服务端管理.md)，为影片目录授予读写权限 |
+| 部署服务 | 阅读[部署配置](deploy/compose.yaml)和[服务端管理](docs/服务端管理.md)，为影片目录授予读写权限 |
 | 在 Mac 或 iPhone 上播放 | 查看[发布包](https://github.com/guangl/my-media/releases)和[播放说明](#播放与续播)。iPhone 需自行签名 |
 | 反馈问题 | [排查常见问题](SUPPORT.md)或[提交报告](https://github.com/guangl/my-media/issues/new/choose) |
 | 了解开发计划 | 查看[开发里程碑](docs/开发里程碑.md)和[功能决策](docs/功能决策.md) |
 
-**V1 处于本地预览阶段。** 参见[58 项功能核对](docs/V1逐项核对.md)、[服务端逐项复核](docs/V1服务端核对.md)、[本轮实测和限制](docs/V1本地验收.md)、[局域网实机验收](docs/V1实机验收.md)、[验收清单](docs/开发里程碑.md)和[服务端管理](docs/服务端管理.md)。浏览器负责配置、扫描和纠错。在 Mac 或 iPhone 打开媒体库，选择影片和版本开始播放。NAS 已用真实番剧验证 Mac AVPlayer 直放、换封装和音轨转换。Mac 和 iPhone Air 已完成双向续播验证，NAS 与 Mac mini 的隔离数据库已通过断连恢复测试。
+**V1 处于本地预览阶段。** 通过浏览器配置、扫描和纠错，再用 Mac 或 iPhone 选择影片和版本。参见[部署和管理](docs/服务端管理.md)。
 
 同一根目录下移动文件时，扫描器以设备、inode、大小、修改时间唯一匹配消失的旧路径，保留条目 ID 和手动修订。拷贝、跨根目录或硬链接歧义不自动归并。更新记录和单版本续播位置随同一事务提交。
 
 ## 首版范围
 
-- **单人使用**。在可信局域网内手动填写服务器地址，无账号和配对流程。首版只验收 MacBook Air（M4，24 GB）和 iPhone Air，界面使用简体中文。暂缓 iPad、Apple TV、公网访问和 iCloud。
+- **单人使用**。在可信局域网内手动填写服务器地址，无账号和配对流程。首版支持 Mac 和 iPhone，界面使用简体中文。暂缓 iPad、Apple TV、公网访问和 iCloud。
 - **独立建库**。开放电影、电视剧、番剧和纪录片四类媒体库。重新扫描指定目录，不迁移 Emby 的条目、收藏和观看历史。结构化资料存入 PostgreSQL，图片集中放在应用数据目录，视频旁不新增 NFO 或海报。重新扫描无法找回个人记录。
 - **入库与追番**。首版通过目录接收已下载的文件。外部搜索、订阅和质量升级留待后续开发。保留既有的影视服务连接配置。
-- **播放与同步**。优先原文件直放，必要时换封装、转换音轨或准备兼容副本。同一剪辑的不同画质共用进度，不同剪辑各自记录。离线可浏览缓存资料，只能播放已下载内容，回到局域网后由 NAS 合并记录。
+- **播放与同步**。优先原文件直放，必要时换封装、转换音轨或准备兼容副本。同一剪辑的不同画质共用进度，不同剪辑各自记录。离线可浏览缓存资料，只能播放已下载内容，回到局域网后由服务端合并记录。
 
 ### 预留的媒体类型
 
@@ -51,17 +51,17 @@
 
 | 目录 | 设计与职责 |
 |---|---|
-| [server](server) | Rust、Tokio、Diesel 和 diesel-async。复用 Mac mini 上的 PostgreSQL，持久化任务与变更事件。使用 FFprobe 检查媒体，FFmpeg 和 libvips 生成缩略图。内嵌 Tantivy 支持库内和跨库中文与拼音搜索 |
+| [server](server) | Rust、Tokio、Diesel 和 diesel-async。使用 PostgreSQL，持久化任务与变更事件。使用 FFprobe 检查媒体，FFmpeg 和 libvips 生成缩略图。内嵌 Tantivy 支持库内和跨库中文与拼音搜索 |
 | [contracts](contracts) | ConnectRPC 与 Protobuf 统一三端接口，任务进度使用服务端流 |
 | [web](web) | Bun、TypeScript、React、Mantine、TanStack Router 和 Query。只提供管理后台 |
 | [apple](apple) | SwiftUI 原生客户端，支持[媒体库索引](apple/Sources/MyMediaKit/Library/MirrorSearchIndex.swift)、[播放画面](apple/Sources/MyMediaKit/Playback/PlayerSurface.swift)和[下载与本地播放](apple/Sources/MyMediaKit/Downloads)。iPhone 与 Mac 统一使用 AVPlayer |
-| [deploy](deploy) | NAS Docker 部署，Prometheus 与 Grafana 监控。[Redis 外部候选缓存](server/app/src/cache/candidates)默认关闭，见[本机对照测试](docs/开发里程碑.md#本机-redis-对照) |
+| [deploy](deploy) | Docker 部署，Prometheus 与 Grafana 监控。[Redis 外部候选缓存](server/app/src/cache/candidates)默认关闭，见[本机对照测试](docs/开发里程碑.md#本机-redis-对照) |
 
 ### 客户端设计预览
 
 **[全媒体交互原型](docs/apple-media/index.html)** · [iPhone 歌手和专辑](docs/apple-media/iphone-artist-album.png) · [Mac 歌手](docs/apple-media/mac-artist.png) · [Mac 专辑](docs/apple-media/mac-album.png)
 
-用浏览器打开本地 HTML 即可离线体验。默认显示 iPhone 歌手页，点击封面进入专辑，点击曲目进入播放器。桌面宽屏可切换 MacBook。也可直接打开 [iPhone 首页](docs/apple-media/index.html#home)、[Mac 首页](docs/apple-media/index.html#mac-home)或 [Mac 音乐播放器](docs/apple-media/index.html#mac-player)。原型使用示例数据演示影视、音乐、小说和漫画，播放与下载均为模拟操作。
+用浏览器打开本地 HTML 即可离线体验。默认显示 iPhone 歌手页，点击封面进入专辑，点击曲目进入播放器。桌面宽屏可切换 Mac。也可直接打开 [iPhone 首页](docs/apple-media/index.html#home)、[Mac 首页](docs/apple-media/index.html#mac-home)或 [Mac 音乐播放器](docs/apple-media/index.html#mac-player)。原型使用示例数据演示影视、音乐、小说和漫画，播放与下载均为模拟操作。
 
 #### 影视专项原型
 
@@ -79,7 +79,7 @@
 | `GET /manage/duplicates/{library}` | 文件的可选版本标记 `edition` 和组内可选建议 `recommendation`，包含文件 `id` 与理由代码 `reason`。哈希相同、剪辑不同、时长差超过一秒或无法选出唯一最佳版本时不推荐 | Web 显示理由，用户选择要对比的轨道和文件。建议不会自动勾选或删除文件 |
 | `GET /manage/background` | 画面核查时返回 `phase=frame_review`、当前帧序号 `progress` 和计划抽帧数 `total`。文件整理的总数取自操作清单 | Web 展示进度并估算剩余时间，`detail` 仅用于显示 |
 | `POST /manage/harvest` 的 `previewLibrary` 操作 | [采集预览](server/app/src/metadata/harvest/preview.rs)按库内筛选条件或选中条目的 ID 和版本返回 [作品分组](server/app/src/metadata/harvest/library.sql) | Web 展示结果，用户确认后再提交。省略 targets 表示按库筛选，显式空数组会被拒绝 |
-| `Catalog` | 实测时长、分辨率、容器、视频和音频编码、动态范围及刷新失败标识 | [Web 参数格式化](web/src/features/catalog/mediaFacts.ts)、[Apple 媒体信息](apple/Sources/MyMediaKit/Library/ClipMedia.swift)和[目录客户端](apple/Sources/MyMediaKit/Library/CatalogClient.swift) |
+| `Catalog` | 媒体时长、分辨率、容器、视频和音频编码、动态范围及刷新失败标识 | [Web 参数格式化](web/src/features/catalog/mediaFacts.ts)、[Apple 媒体信息](apple/Sources/MyMediaKit/Library/ClipMedia.swift)和[目录客户端](apple/Sources/MyMediaKit/Library/CatalogClient.swift) |
 | `GetStatus` | 缺少的工具列表 `missingTools` 和兼容旧版的诊断摘要 | Web 按工具列表标记警告 |
 
 写入通过 `ChangeItems` 提交。纯刷新和重新检查可按 ID 顺序附带 `refreshIdentities`。[服务端事务](server/app/src/catalog/edit.sql)会核对媒体库、路径、作品标识和季集编号。未传身份时要求版本完全一致，修改字段、解锁或确认移除时禁止放宽版本条件。升级时先更新服务端，再更新依赖这些接口的客户端。
@@ -187,16 +187,16 @@ Apple 端的 [ConnectionView](apple/Sources/MyMediaKit/Status/ConnectionView.swi
 
 | 阶段 | 验收目标 |
 |---|---|
-| M1 · 实机待验收 | 从空库完成部署、配置、建库和扫描，服务中断后能恢复任务 |
-| M2 · 实机待验收 | 自动增量入库、识别与刮削，支持人工纠错及目录离线保护 |
-| M3 · 实机待验收 | 三种播放路径、观看历史和断线补交，两台目标设备已验证短片双向续播 |
+| M1 | 从空库完成部署、配置、建库和扫描，服务中断后能恢复任务 |
+| M2 | 自动增量入库、识别与刮削，支持人工纠错及目录离线保护 |
+| M3 | 三种播放路径、观看历史和断线补交，跨端双向续播 |
 | M4 | 海报墙、搜索、追番、缺集检查、电影合集和自定义片单 |
 | M5 | 验证高规格音画、字幕、跳过片头片尾与 A-B 循环 |
 | M6 | 离线下载、缓存浏览、重连同步和冲突处理 |
 | M7 | 文件整理、完整性检查与经确认的清理 |
 | M8 | 运行诊断、版本检查、性能回归与首版验收 |
 
-详见 [58 项功能决策](docs/功能决策.md)、[技术架构](docs/技术架构.md)、[性能评审](docs/架构评审.md)、[分阶段验收清单](docs/开发里程碑.md)、[M1 验证记录](docs/M1进展.md)、[M2 验证记录](docs/M2进展.md)、[M3 验证记录](docs/M3进展.md)和 [M4 分页与本地海报](docs/M4进展.md)。
+详见[技术架构](docs/技术架构.md)和[开发里程碑](docs/开发里程碑.md)。
 
 ## 在本机试用
 
@@ -234,6 +234,8 @@ MYMEDIA_MEDIA_ROOT="$(cd deploy/media && pwd -P)" cargo run --locked --manifest-
 - 集中外挂字幕放在 `MYMEDIA_DATA_DIR/shared/subtitles/active/<媒体文件 ID>/`，例如 `zh-Hans.ass`、`en.srt`。默认监听集中字幕目录，变化后自动扫描所属媒体库。在线播放和离线下载也会保留视频旁及其字幕子目录中的同名外挂。参见[集中存放外挂字幕](docs/服务端管理.md#集中存放外挂字幕)。
 - 服务端在播放和下载时自动选择中文字幕，优先简体，同等条件优先外挂。可在 Web 管理端的运行设置中关闭字幕或修改片尾操作，新会话生效。离线副本沿用下载时的配置。在线和离线外挂均支持 UTF-8 的 SRT、VTT、ASS 和 SSA。客户端用 [SwiftUI 绘制 ASS/SSA 常见样式](apple/Sources/MyMediaKit/Playback/StyledCaptions.swift)，支持字号、颜色、粗斜体、定位和移动，不完整支持卡拉 OK、矢量绘图和逐字特效。图形字幕支持 SUP 和配对的 IDX/SUB。MKS 由服务端提取支持的字幕轨。Web 管理端可发起中文核实、匹配与翻译任务。影片同目录同名前缀的独立音轨可在播放时切换。AVPlayer 切换音轨时会重新取流并保持进度。内嵌 ASS/SSA 由服务端 FFmpeg 的 subtitles 滤镜使用 libass 渲染，按每秒 8 帧叠加透明图层，保留定位、描边、颜色和运动。容器内置 Noto CJK 字体。本地 FFmpeg 缺少该滤镜时回退到 WebVTT 文字。其他文字字幕按 WebVTT 展示。PGS 和 DVD 位图字幕按每秒两帧叠加，画中画不含应用内字幕层。
 - iPhone 从「我的」进入设置，Mac 使用侧栏底部齿轮或 ⌘,。首页「未观看」按作品展示未看完的电影和仍有未看完分集的剧集，每部剧定位到最早未看完的一集。片头片尾规则由 Web 管理端统一设置。详情页选集后点主按钮播放，播放中可切换上一集、下一集，也可按季直接选集。
+- 从作品海报或「最近入库」打开已全部看完的剧集，默认选中第一集可播放的正片，已看记录保留。还有分集没看完时，「最近入库」定位到卡片对应的分集。点分集搜索结果始终打开指定集。详见[各入口的选集规则](docs/Apple双端交互规范.md#入口和返回)。
+- 在 iPhone 上点「继续观看」旁的「查看全部」，竖屏每行显示一张横版大卡片，横屏根据可用宽度排列。首页顶部自动轮播时，当前画面与下一张同步向左滑动。
 - 拖动进度条预览，双击画面两侧跳转，长按临时加速（默认 2 倍）。播放控制菜单提供倍速和定时关闭，原盘按需显示标题和角度选项。画面左侧可锁定和解锁播放控件。默认播放到 90% 标为已看，可在设置中修改。详情支持按单集、本季、之前各集或整部标记。
 - 进度按服务地址暂存在客户端，播放中约每 3 秒更新，暂停和退出播放页也会记录。断线后自动重试。已有会话在数据库重启期间仍能读取原片。普通视频持续卡顿时尝试重建会话并保留当前位置，重试耗尽后可手动重新连接。离开局域网前可[下载到本机](docs/M6进展.md)。
 
@@ -265,7 +267,10 @@ MYMEDIA_MEDIA_ROOT="$(cd deploy/media && pwd -P)" cargo run --locked --manifest-
   - 沿用旧目录模板的电影库中，`.private-video` 根目录内，已采集的散放番号影片入库满两分钟后，从文件名中提取唯一番号，文件名无番号时再检查父目录。按原文件名创建子目录并移动，识别到番号时移除开头的 `[域名]@`，保留清晰度和分段标记。已有跨目录整理规则优先。使用原文件操作检查、日志和撤销机制。
   - 视频库扫描将匹配唯一、已稳定的外挂字幕原件校验归档至 `data/shared/subtitles/original/<文件 ID>/`。简体和可转换的 UTF-8 中文文本、明确标记为简体的 SUP 进入 `data/shared/subtitles/active/<文件 ID>/`，其他已辨认的外语字幕只保留归档。语言或归属不明、冲突和下载中的文件保留原位。系统生成的中文字幕也转为简体。不会改写视频内封轨道。
   - 后台在没有播放时逐步补齐旧影片的轨道缓存，新影片扫描时写入。文件版本变化后重新探测。
-- 在视频库文件列表勾选文件后，点击「文件操作」可预览复制、移动、建立硬链接或永久删除。未勾选时仍可查看近期记录和预览撤销。「整部作品」沿用作品列表的分组规则，「本集所有版本」遵循手动拆分和合并结果。执行前浏览器按媒体库保存操作编号，刷新页面后仍可核对。执行响应丢失后，请刷新记录并核对操作编号。仍有任务执行或无法读取记录时不能再次执行。若始终找不到对应记录，先核对磁盘上的源文件与目标文件，确认后再解除限制并重新预览。
+- 在 Apple 客户端的作品详情中选择「更多 → 删除源文件」，先核对清单中的完整路径和关联附件。删除「整部作品」时，客户端会用完整分集列表核对清单。如果路径中的 TMDB 编号和详情页的作品分组导致删除范围不一致，客户端会停止操作。此时可用「批量选择版本」按路径逐个勾选，确认后永久删除。
+- 在 Web 视频库文件列表勾选文件后，点「文件操作」可预览复制、移动、建立硬链接或永久删除。未勾选时仍可查看近期记录和预览撤销。「本集所有版本」遵循手动拆分和合并结果。删除前请分别核对源文件和附件的完整路径。
+- 「整部作品」删除要求作品列表与详情页的分组一致。服务端在预览和执行时都会检查。若提示范围不一致，请核对路径中的 TMDB 编号、剧名和年份，或按路径勾选文件并使用「仅所选版本」。
+- 浏览器按媒体库保存待核对的操作编号。若删除回执缺失、编号不符或完成数量不符，请先刷新近期操作，按编号核对记录和磁盘上的原路径。即使记录显示已完成，也不要直接重试。确认后可解除限制，重新预览。操作仍在执行或记录读取失败时不能解除限制。
 - 所有视频库默认整理监控、补扫和计划扫描发现的新文件。电影平铺为 `片名 (年份).扩展名`，剧集按 `剧名/Season 02/原文件名` 存放。能识别年份时剧名后附年份，目录不添加 TMDB 标记。首次建库和手动扫描不批量移动已有文件。设置 `MYMEDIA_AUTO_ORGANIZE=0` 可关闭入库整理。手动操作可在「设置 → 文件命名」选择「平铺到库根目录」。保存模板后使用文件操作预览、确认或撤销移动。资料目录独立于自动整理开关，按库和作品生成清单。迁移时同时备份 PostgreSQL、媒体和数据卷。
 - 大约每 30 秒检查媒体库目录读写权限。离线期间保留记录，检测到全部目录恢复后自动补扫，已暂停和取消的任务不会被自动恢复。空挂载点如果仍可读，单凭目录检查无法判定掉盘。自动整理完成后开始刮削，按每个库的语言补全并翻译元数据。启用方法见 [DeepSeek 服务配置](docs/服务端管理.md#deepseek-自动匹配和翻译)。详见[文件与媒体库管理](docs/服务端管理.md)。
 
@@ -416,13 +421,13 @@ python3 tests/check_coverage.py
 
 将 MYMEDIA_MEDIA_PATH 设为已有媒体目录的绝对路径，默认使用 deploy/media。执行 `docker-compose -f deploy/compose.yaml up --build`。宿主机端口默认绑定回环地址，可用 MYMEDIA_HOST_IP 指定可信局域网地址。容器中使用 /media 下的路径。影片目录默认读写挂载，需允许 UID 65532 读取、写入和进入所选目录。仅用命名卷 mymedia-data 持久化 /var/lib/mymedia 下的应用配置、缓存、元数据和索引。容器根文件系统保持只读。数据库由外部提供。日常 CI 只验证。已发布版本缺少 GHCR 标签时，可从[正式归档恢复镜像](.github/workflows/restore-image.yml)。发布需手动指定已存在的正式版或候选版标签并勾选 publish，见[发布流程](docs/服务端管理.md#构建与发布)。
 
-NAS 需要手动更换镜像。移动和删除源文件依赖文件系统支持排他重命名，启用写权限前请阅读[操作限制](docs/M7进展.md)。
+自托管部署需要手动更换镜像。移动和删除源文件依赖文件系统支持排他重命名，启用写权限前请阅读[操作限制](docs/M7进展.md)。
 
 ### 补充验收
 
-- [本地预览验收记录](docs/V1本地验收.md)区分本机、隔离容器和实机范围。运行 `tests/apple-coverage.sh` 时，除 `MYMEDIA_TEST_DATABASE_URL` 外，可将 `MYMEDIA_PEOPLE_TEST_DATABASE_URL` 和 `MYMEDIA_ORDER_TEST_DATABASE_URL` 分别指向独立的空测试库，追加人物、合集及观看顺序联调。CI 预编译后并行运行三个数据库套件，Swift 测试和各批次覆盖率保存共用一把锁，最后合并四份覆盖率数据。库名均以 `mymedia_test` 开头。
+- 运行 `tests/apple-coverage.sh` 时，除 `MYMEDIA_TEST_DATABASE_URL` 外，可将 `MYMEDIA_PEOPLE_TEST_DATABASE_URL` 和 `MYMEDIA_ORDER_TEST_DATABASE_URL` 分别指向独立的空测试库，追加人物、合集及观看顺序联调。CI 预编译后并行运行三个数据库套件，Swift 测试和各批次覆盖率保存共用一把锁，最后合并四份覆盖率数据。库名均以 `mymedia_test` 开头。
 - `tests/release.py` 默认测试本地镜像 `my-media:m3`。可用 `MYMEDIA_TEST_IMAGE` 指定新镜像，`MYMEDIA_PREVIOUS_IMAGE` 指定可用的旧版镜像，在隔离环境建库、记录进度并换用新版。省略旧版时从头到尾使用待测镜像。测试不连接现有实例。
-- 手动运行 Verify 工作流会追加万条片库、实时日志及直放混合负载测试。本机长测见[播放负载与恢复验收](#播放负载与恢复验收)。
+- 手动运行 Verify 工作流会追加万条片库、实时日志及直放混合负载测试。测试步骤见[播放负载与恢复验收](#播放负载与恢复验收)。
 
 
 ### 播放负载与恢复验收

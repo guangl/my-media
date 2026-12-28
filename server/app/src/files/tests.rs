@@ -163,6 +163,7 @@ fn film(root: &Path, name: &str) -> Item {
     let fingerprint = format!("{}:0", version(&path.metadata().unwrap()));
     Item {
         preserve_stem: false,
+        scope_conflict: false,
         tracks: Default::default(),
         id: "first".into(),
         root: root.to_owned(),
@@ -423,6 +424,7 @@ fn preserves_ebml_evidence_when_decoding_aborts() {
 fn templates_respect_metadata_boundaries_and_preserve_legacy_names() {
     let mut item = Item {
         preserve_stem: false,
+        scope_conflict: false,
         tracks: Default::default(),
         id: String::new(),
         root: "/media".into(),

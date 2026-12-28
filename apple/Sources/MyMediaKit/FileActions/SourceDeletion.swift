@@ -12,6 +12,31 @@ struct DeletePlan: Decodable {
     let path: String
     let links: UInt64
     let bytes: Int64
+    var item: String?
+
+    func isAttachment(of stems: Set<Data>) -> Bool {
+      let url = URL(fileURLWithPath: path)
+      let ext = url.pathExtension.lowercased()
+      guard
+        [
+          "nfo", "jpg", "png", "webp", "srt", "vtt", "ass", "ssa", "sup", "idx", "sub", "mks",
+          "mka",
+        ].contains(ext)
+      else { return false }
+      let parent = url.deletingLastPathComponent()
+      var folders = [parent]
+      if ["subs", "sub", "subtitles", "字幕"].contains(parent.lastPathComponent.lowercased()) {
+        folders.append(parent.deletingLastPathComponent())
+      }
+      let name = url.lastPathComponent
+      return folders.contains { folder in
+        name.indices.contains { index in
+          guard name[index] == "." || name[index] == "-" else { return false }
+          let stem = folder.appending(path: String(name[..<index])).path
+          return stems.contains(Data(stem.utf8))
+        }
+      }
+    }
   }
   struct Selection: Encodable {
     let id: String
@@ -51,10 +76,29 @@ struct DeletePlan: Decodable {
       })
   }
 
-  func includes(_ clips: [Clip]) -> Bool {
-    let paths = Set(files.map { Data($0.path.utf8) })
-    return action == "delete" && UUID(uuidString: token) != nil && !clips.isEmpty
-      && clips.allSatisfy { !$0.path.isEmpty && paths.contains(Data($0.path.utf8)) }
+  // Compare raw UTF-8 paths because Swift string equality folds Unicode normalization.
+  func matches(_ clips: [Clip]) -> Bool {
+    guard action == "delete", UUID(uuidString: token) != nil, !clips.isEmpty else { return false }
+    var expected: [String: Data] = [:]
+    for clip in clips {
+      guard UUID(uuidString: clip.id) != nil, !clip.path.isEmpty, expected[clip.id] == nil else {
+        return false
+      }
+      expected[clip.id] = Data(clip.path.utf8)
+    }
+    let stems = Set(
+      clips.map { Data(URL(fileURLWithPath: $0.path).deletingPathExtension().path.utf8) })
+    var paths = Set<Data>()
+    for file in files {
+      let path = Data(file.path.utf8)
+      guard paths.insert(path).inserted else { return false }
+      if let id = file.item {
+        guard expected.removeValue(forKey: id) == path else { return false }
+      } else if !file.isAttachment(of: stems) {
+        return false
+      }
+    }
+    return expected.isEmpty
   }
 
   func verified(by receipt: Receipt) -> Bool {
@@ -114,6 +158,61 @@ extension PlaybackClient {
     shown = true
   }
 
+  func canPreview(_ rows: [Clip]) -> Bool {
+    guard scope == "batch" else { return true }
+    return (1...100).contains(selected.count) && selected.isSubset(of: rows.map(\.id))
+  }
+
+  private func preview(client: PlaybackClient, clip: Clip, episodes: [Clip]) async throws
+    -> DeletePlan
+  {
+    guard canPreview(episodes) else {
+      throw DeletionError(message: "所选版本已变化，请重新选择。")
+    }
+    let batch = scope == "batch"
+    let clips = batch ? episodes.filter { selected.contains($0.id) } : [clip]
+    let intent = try DeletePlan.intent(
+      clips, library: clip.libraryID, scope: batch ? "version" : scope)
+    let expected: [Clip]
+    switch intent.scope {
+    case "work":
+      guard !clip.workKey.isEmpty else {
+        throw DeletionError(message: "无法确认作品分组，请刷新媒体库后重试。")
+      }
+      expected = try await EpisodeSection.load(
+        client: client, library: clip.libraryID, clip: clip, compact: true
+      ).rows
+      guard expected.allSatisfy({ $0.workKey == clip.workKey && $0.libraryID == clip.libraryID })
+      else {
+        throw DeletionError(message: "分集归属不明确，请按路径逐个选择版本。")
+      }
+    case "episode":
+      let report = try await Versions.read(
+        client.address, library: clip.libraryID, item: clip.id, rate: 0)
+      expected = report.versions.map { file in
+        .with {
+          $0.id = file.id
+          $0.path = file.path
+        }
+      }
+    default:
+      expected = clips
+    }
+    guard
+      batch
+        || expected.contains(where: {
+          $0.id == clip.id && $0.path.utf8.elementsEqual(clip.path.utf8)
+        })
+    else {
+      throw DeletionError(message: "当前源文件已变化，请刷新媒体库后重新核对。")
+    }
+    let result: DeletePlan = try await client.fileAction(intent, library: clip.libraryID)
+    guard result.matches(expected) else {
+      throw DeletionError(message: "删除清单与所选范围不一致，已停止。请核对分组或按路径逐个选择版本。")
+    }
+    return result
+  }
+
   func perform(client: PlaybackClient, clip: Clip, episodes: [Clip], finished: () -> Void) async {
     let preview = plan
     guard shown, !busy, !needsReview else { return }
@@ -136,18 +235,7 @@ extension PlaybackClient {
         shown = false
         finished()
       } else {
-        let batch = scope == "batch"
-        let clips = batch ? episodes.filter { selected.contains($0.id) } : [clip]
-        guard !batch || clips.count == selected.count else {
-          throw DeletionError(message: "所选版本已变化，请重新选择。")
-        }
-        let intent = try DeletePlan.intent(
-          clips, library: clip.libraryID, scope: batch ? "version" : scope)
-        let result: DeletePlan = try await client.fileAction(intent, library: clip.libraryID)
-        guard result.includes(clips) else {
-          throw DeletionError(message: "清单未包含所选源文件，请刷新媒体库后重新核对。")
-        }
-        plan = result
+        plan = try await self.preview(client: client, clip: clip, episodes: episodes)
       }
     } catch {
       plan = nil
@@ -185,7 +273,8 @@ struct SourceDeletion: View {
         if let plan = model.plan {
           Section("将永久删除 \(plan.files.count) 个文件，预计释放 \(size(plan.reclaimable))") {
             Text(plan.exclusive == true ? "已扣除报告的共享数据块。" : "未核实共享数据块，实际释放空间可能更少。").font(.caption)
-            ForEach(plan.files, id: \.path) { file in
+            ForEach(plan.files.indices, id: \.self) { index in
+              let file = plan.files[index]
               VStack(alignment: .leading) {
                 Text(verbatim: file.path).textSelection(.enabled)
                 Text("\(size(file.bytes)) · \(file.links) 个硬链接").foregroundStyle(.secondary)
@@ -230,7 +319,7 @@ struct SourceDeletion: View {
         Text("当前版本").tag("version")
         Text("同一集或影片的所有版本").tag("episode")
         if !clip.series.isEmpty { Text("整部作品").tag("work") }
-        if episodes.count > 1 { Text("批量选择版本").tag("batch") }
+        if clip.supportsEpisodes || episodes.count > 1 { Text("批量选择版本").tag("batch") }
       }
       if model.scope == "batch" {
         if clip.supportsEpisodes && complete == nil {
@@ -238,17 +327,22 @@ struct SourceDeletion: View {
         }
         ForEach(batchRows, id: \.id) { item in
           Toggle(
-            URL(fileURLWithPath: item.path).lastPathComponent,
             isOn: Binding(
               get: { model.selected.contains(item.id) },
               set: {
                 if $0 { model.selected.insert(item.id) } else { model.selected.remove(item.id) }
-              }
-            ))
+              })
+          ) {
+            VStack(alignment: .leading) {
+              Text(verbatim: URL(fileURLWithPath: item.path).lastPathComponent)
+              Text(verbatim: item.path).font(.caption).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            }
+          }
         }
       }
       Button("预览删除清单") { perform() }
-        .disabled(model.scope == "batch" && !(1...100).contains(model.selected.count))
+        .disabled(!model.canPreview(batchRows))
     }
   }
 

@@ -10,7 +10,7 @@ struct ClipDetail: View {
   let client: PlaybackClient
   let library: String
   let clip: Clip
-  let exactEpisode: Bool
+  let entry: EpisodeEntry
   @State var manualVersion = ""
   @State var playback = DetailPlayback()
   @State var episodes: [Clip] = []
@@ -46,14 +46,14 @@ struct ClipDetail: View {
   @State var resumeID = ""
 
   init(
-    client: PlaybackClient, library: String, clip: Clip, exactEpisode: Bool = false,
+    client: PlaybackClient, library: String, clip: Clip, entry: EpisodeEntry = .work,
     episodes: [Clip] = []
   ) {
     self.client = client
     self.library = library
     self.clip = DetailFields.shared.read(clip, server: client.address) ?? clip
-    self.exactEpisode = exactEpisode
-    _resolvingEpisode = State(initialValue: !exactEpisode && clip.supportsEpisodes)
+    self.entry = entry
+    _resolvingEpisode = State(initialValue: entry != .exact && clip.supportsEpisodes)
     _episodes = State(
       initialValue: episodes.isEmpty
         ? RecentEpisodes.shared.read(client, library: library, clip: clip) : episodes)

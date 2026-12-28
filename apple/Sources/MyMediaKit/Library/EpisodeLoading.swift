@@ -167,6 +167,39 @@ extension EpisodeSection {
   }
 }
 
+enum EpisodeEntry {
+  case work, arrival, exact
+
+  typealias Page = EpisodeWindow.Page
+
+  @MainActor func load(clipID: String, fetch: (String) async throws -> Page) async throws
+    -> (page: Page, preserveSelection: Bool)
+  {
+    let page = try await fetch(self == .work ? "recent" : clipID)
+    guard self != .exact else { return (page, true) }
+    let unfinished = (page, self == .arrival)
+    let seasons = page.episodeSeasons
+    var opening = page
+    if seasons.isEmpty {
+      // Legacy servers return the complete episode list.
+      guard page.items.allSatisfy({ $0.progress.watched }) else { return unfinished }
+    } else {
+      guard seasons.allSatisfy({ $0.count > 0 && $0.watched == $0.count }) else {
+        return unfinished
+      }
+      let first =
+        seasons.first { $0.season.isEmpty || (Int($0.season) ?? 0) > 0 }
+        ?? seasons[0]
+      if !first.firstID.isEmpty && !page.items.contains(where: { $0.id == first.firstID }) {
+        opening = try await fetch("start:" + first.firstID)
+      }
+    }
+    // Reuse the first-playable selection without offering a completed episode as a resume point.
+    opening.episodeRecent = ""
+    return (opening, false)
+  }
+}
+
 struct EpisodeWindow {
   typealias Page = Mymedia_V1_CatalogResponse
   typealias Season = Mymedia_V1_EpisodeSeason

@@ -98,6 +98,20 @@ import Testing
   #expect(HomeArtwork.blend(extra: 0, top: 0, reduced: false) == 0)
 }
 
+@Test func carouselSlidesBothPagesTogetherAcrossTheLoopBoundary() {
+  let width: CGFloat = 402
+  for page in [-1, 0, 4, 5] {
+    for drag in [CGFloat.zero, -width / 2, -width] {
+      let current = HomeArtwork.slideOffset(slot: page, page: page, width: width, drag: drag)
+      let next = HomeArtwork.slideOffset(slot: page + 1, page: page, width: width, drag: drag)
+      #expect(current == drag)
+      #expect(next == current + width)
+    }
+    #expect(HomeArtwork.slideOffset(slot: page, page: page + 1, width: width, drag: 0) == -width)
+    #expect(HomeArtwork.slideOffset(slot: page + 1, page: page + 1, width: width, drag: 0) == 0)
+  }
+}
+
 @Test func homeCarouselWrapsInBothDirectionsAndHandlesShrinkingShelves() {
   #expect(HomeArtwork.index(-1, count: 5) == 4)
   #expect(HomeArtwork.index(5, count: 5) == 0)
@@ -166,7 +180,7 @@ import Testing
   #expect(rows[1].id == .unwatched && rows[1].title == "未观看")
   #expect(!rows[1].enabled && rows.filter { $0.id == .unwatched }.count == 1)
   let data = ShelfData.with { $0.unwatched = ["a", "b"] }
-  #expect(rows[1].exactEpisode)
+  #expect(rows[1].episodeEntry == .exact)
   #expect(rows[1].items(data) == ["a"])
   #expect(rows[1].items(data, expanded: true) == ["a", "b"])
 }
@@ -188,4 +202,21 @@ import Testing
     #expect(!request.allLibraries && request.libraryID == id)
     #expect(request.searchGroup == "work")
   }
+}
+
+@Test func continuingGridUsesWideCardsRegardlessOfPosterPreferences() throws {
+  let row = HomeRow(.continuing)
+  for width: Int? in [nil, 100, 220] {
+    let columns = row.gridColumns(spacing: 16, themeWidth: width, compact: true)
+    #expect(columns.count == 1)
+    let column = try #require(columns.first)
+    guard case .adaptive(let minimum, _) = column.size else {
+      Issue.record("Continue watching should adapt to the available width")
+      return
+    }
+    #expect(minimum == 300)
+    #expect(column.spacing == 16 && column.alignment == .top)
+  }
+  let recent = HomeRow(.recent).gridColumns(spacing: 16, themeWidth: nil, compact: true)
+  #expect(recent.count == 3)
 }
