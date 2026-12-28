@@ -60,7 +60,7 @@ export function DiagnosticReport() {
       new Blob([JSON.stringify(report, null, 2)], { type: "application/json" }),
     );
     a.href = url;
-    a.download = "MyMedia-诊断.json";
+    a.download = "片屿-诊断.json";
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 30000);
   }

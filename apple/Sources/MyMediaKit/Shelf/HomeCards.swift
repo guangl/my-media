@@ -11,6 +11,70 @@ extension HomeRow {
   }
 }
 
+@MainActor @Observable final class ShelfPlayback {
+  struct Selection: Identifiable {
+    let clip: Clip
+    var id: String { clip.id }
+  }
+
+  var selection: Selection?
+
+  func present(_ clip: Clip) {
+    guard selection == nil, clip.playable else { return }
+    selection = Selection(clip: clip)
+  }
+}
+
+#if os(iOS)
+  // A progress update can remove the launching card before the credits finish.
+  // Own the cover above the lazy rows, including when the whole row disappears.
+  struct ShelfPlaybackHost: ViewModifier {
+    let client: PlaybackClient
+    @State private var playback = ShelfPlayback()
+
+    func body(content: Content) -> some View {
+      content.environment(playback)
+        .fullScreenCover(item: $playback.selection) { selection in
+          DirectPlayback(client: client, clip: selection.clip)
+        }
+    }
+  }
+#endif
+
+// The library and search grids also render HomeCards outside the home presentation.
+struct ShelfPlayButton<Label: View>: View {
+  let client: PlaybackClient
+  let clip: Clip
+  @ViewBuilder let label: () -> Label
+  #if os(iOS)
+    @Environment(ShelfPlayback.self) private var playback: ShelfPlayback?
+  #endif
+
+  var body: some View {
+    #if os(iOS)
+      if let playback {
+        Button {
+          playback.present(clip)
+        } label: {
+          label()
+        }
+      } else {
+        standalone
+      }
+    #else
+      standalone
+    #endif
+  }
+
+  private var standalone: some View {
+    PlaybackLink {
+      DirectPlayback(client: client, clip: clip)
+    } label: {
+      label()
+    }
+  }
+}
+
 struct HomeCards: View {
   @Environment(\.cinemaStyle) private var style
   let row: HomeRow
@@ -59,7 +123,7 @@ struct HomeCards: View {
       } label: {
         MovieSetCard(group: group, client: store.client, grid: true).frame(
           width: row.grid ? nil : posterWidth)
-      }.buttonStyle(.plain)
+      }.buttonStyle(MediaCardButtonStyle())
     }
     let arrival = library == nil && row.id == .recent
     let seasons =
@@ -92,11 +156,7 @@ struct HomeCards: View {
             tile
           }
         } else if row.startsPlayback(clip) {
-          PlaybackLink {
-            DirectPlayback(client: store.client, clip: clip)
-          } label: {
-            tile
-          }
+          ShelfPlayButton(client: store.client, clip: clip) { tile }
         } else {
           NavigationLink {
             ClipDetail(
@@ -106,7 +166,7 @@ struct HomeCards: View {
             tile
           }
         }
-      }.buttonStyle(.plain).id(clip.id)
+      }.buttonStyle(MediaCardButtonStyle()).id(clip.id)
         .contextMenu {
           if resume {
             Button("移出继续观看，保留历史") {
@@ -151,12 +211,12 @@ struct HomeTile: View {
       return parts.joined(separator: " · ")
     }
     if arrival, let info = seasonInfo, let latest = UInt32(item.episode), latest > 0 {
-      let prefix = (Int(item.season) ?? 1) > 1 ? "第 \(item.season) 季 · " : ""
+      let prefix = EpisodeSection(id: item.season.isEmpty ? "1" : item.season, items: []).title + " · "
       if info.available == latest {
         if info.total == latest { return prefix + "全 \(latest) 集" }
         if info.total > latest { return prefix + "更新至第 \(latest) 集" }
       }
-      return prefix + "已收录 \(info.available) 集"
+      return prefix + "第 \(latest) 集"
     }
     return item.episode.isEmpty ? year : item.episodeLabel
   }
@@ -191,23 +251,20 @@ struct HomeTile: View {
       }
       .overlay(alignment: .bottomLeading) {
         if resume, let fraction = ClipProgress(item: item).fraction {
-          GeometryReader { proxy in
-            Rectangle().fill(Cinema.accent).frame(width: proxy.size.width * fraction)
-          }.frame(height: 4).background(.white.opacity(0.28))
-            .accessibilityLabel("观看进度").accessibilityValue(fraction.formatted(.percent))
+          MediaProgress(fraction, overlay: true)
         }
       }
       .clipShape(.rect(cornerRadius: CGFloat(style.radius)))
 
       VStack(alignment: .leading, spacing: 2) {
-        Text(item.title.isEmpty ? item.display : item.title)
+        Text(item.workLabel.isEmpty ? item.display : item.workLabel)
           .font(resume ? .headline : .body.weight(.semibold)).lineLimit(resume ? 2 : 1)
         let subtitle =
           resume
           ? [item.episodeLabel, item.shelfTime].filter { !$0.isEmpty }.joined(separator: " · ")
           : caption
         Text(subtitle).font(resume ? .subheadline : (libraryWork ? .caption : .footnote))
-          .minimumScaleFactor(libraryWork ? 0.8 : 1)
+          .minimumScaleFactor(libraryWork || arrival ? 0.8 : 1)
           .foregroundStyle(.secondary).lineLimit(1, reservesSpace: true)
       }
     }.contentShape(Rectangle())

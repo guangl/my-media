@@ -1,5 +1,6 @@
 import Foundation
 import MyMediaAPI
+import MyMediaUI
 import SwiftUI
 
 struct DeepFinding: Decodable {
@@ -66,10 +67,10 @@ struct DeepReview: View {
         Text(URL(fileURLWithPath: clip.path).lastPathComponent)
         Text("从服务器播放当前版本。复核时不更新观看进度。").foregroundStyle(.secondary)
         if message.isEmpty && findings.isEmpty {
-          ProgressView()
+          MediaLoading()
         } else {
           if !message.isEmpty { Text(message) }
-          Button("刷新深检结果") { retry += 1 }
+          Button("刷新深检结果") { retry += 1 }.buttonStyle(MediaButtonStyle())
         }
       }
       ForEach(Array(findings.enumerated()), id: \.offset) { _, finding in

@@ -77,6 +77,7 @@ def web():
     layouts = {}
     for suite in (
         "units", "scenarios", "browser", "overview-browser", "captions", "subtitles", "segments",
+        "journeys-edit", "journeys-library", "journeys-settings",
         "versions", "movie-sets", "m2", "harvest", "duplicates", "local_media",
         "catalog-works", "catalog-10000", "catalog-100000",
     ):

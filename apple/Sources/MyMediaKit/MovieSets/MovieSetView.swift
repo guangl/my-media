@@ -66,6 +66,8 @@ struct MovieSetDirectory: View {
       } label: {
         MovieSetCard(group: group, client: client)
       }
+    }.overlay {
+      if groups.isEmpty { MediaEmptyState("暂无电影合集", systemImage: "film.stack") }
     }.mediaPage().navigationTitle("电影合集")
   }
 }
@@ -109,11 +111,11 @@ struct MovieSetContent: View {
         HStack(spacing: 20) {
           MovieSetPoster(group: group, client: client, width: 116)
           VStack(alignment: .leading, spacing: 12) {
-            Text(group.title).font(.title2.bold())
+            MediaHeading(group.title)
             Text(group.counts).font(.subheadline).foregroundStyle(.secondary)
             if !group.summary.isEmpty { Text(group.summary).lineLimit(4) }
             if failed {
-              Button("读取版本失败，重试", action: retry)
+              MediaRetry("读取版本失败，重试", action: retry)
             } else if let first = queue.first {
               PlaybackLink {
                 PlayerScreen(
@@ -123,10 +125,10 @@ struct MovieSetContent: View {
               }
             } else if group.items.contains(where: { $0.selected(choices) != nil }) && clips.isEmpty
             {
-              ProgressView("正在读取版本…")
+              MediaLoading("正在读取版本…")
             }
-          }.frame(maxWidth: .infinity, alignment: .leading).buttonStyle(.borderedProminent)
-        }.padding(18).background(.tint.opacity(0.08), in: .rect(cornerRadius: 18))
+          }.frame(maxWidth: .infinity, alignment: .leading).buttonStyle(MediaButtonStyle(.primary))
+        }.mediaCard()
         Text(group.custom ? "自定义顺序" : "上映顺序").font(.title3.bold())
         ForEach(Array(group.items.enumerated()), id: \.element.key) { index, film in
           let version = film.selected(choices)
@@ -156,7 +158,7 @@ struct MovieSetContent: View {
                 ClipDetail(client: client, library: selected.libraryID, clip: selected)
               } label: {
                 row
-              }.buttonStyle(.plain)
+              }.buttonStyle(MediaCardButtonStyle())
             } else {
               row
             }
@@ -218,7 +220,7 @@ struct PrivateSeriesLink: View {
           MovieSetView(client: client, group: group)
         } label: {
           Label("系列 · " + group.title, systemImage: "film.stack")
-        }.buttonStyle(.plain).foregroundStyle(.tint)
+        }.buttonStyle(MediaCardButtonStyle()).foregroundStyle(.tint)
       } else {
         Text("系列 · " + name).foregroundStyle(.secondary)
       }

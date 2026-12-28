@@ -114,17 +114,14 @@ struct CaptionRateField: View {
             Image(systemName: "chevron.down").font(.caption.bold())
           }.menuIndicator(.hidden).buttonStyle(.plain).accessibilityLabel("常用倍率")
         }.padding(.horizontal, 10).frame(minHeight: 32)
-          .background(.primary.opacity(0.055), in: .rect(cornerRadius: 9))
-          .overlay(
-            RoundedRectangle(cornerRadius: 9).strokeBorder(.tint.opacity(focused ? 0.8 : 0))
-              .allowsHitTesting(false))
+          .mediaFieldSurface(focused: focused)
         Button {
           focused = false
           rate = 1
           draft = formatted
         } label: {
           Label("还原", systemImage: "arrow.counterclockwise")
-        }.buttonStyle(.borderless).disabled(rate == 1 && draft == formatted)
+        }.buttonStyle(MediaButtonStyle(.inline)).disabled(rate == 1 && draft == formatted)
       }
     }
   }
@@ -135,7 +132,7 @@ struct CaptionControls: View {
   @State private var importing = false
   @State var importer = CaptionImport()
   @ViewBuilder private var importControls: some View {
-    Button("从文件加载字幕") { importing = true }
+    Button("从文件加载字幕") { importing = true }.buttonStyle(MediaButtonStyle(.inline))
       .fileImporter(isPresented: $importing, allowedContentTypes: [.data]) { result in
         guard case .success(let url) = result else { return }
         Task { await importer.open(url, in: model) }
@@ -154,7 +151,8 @@ struct CaptionControls: View {
       importControls
       if !importer.failure.isEmpty { Text(importer.failure).foregroundStyle(.red) }
       if model.importedCaptions != nil {
-        Button("移除手动字幕") { model.importedCaptions = nil }
+        Button("移除手动字幕", role: .destructive) { model.importedCaptions = nil }.buttonStyle(
+          MediaButtonStyle(.inline))
       }
     } header: {
       Text("字幕")

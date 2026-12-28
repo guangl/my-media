@@ -1,4 +1,5 @@
 import ImageIO
+import MyMediaUI
 import SwiftUI
 
 struct DownloadsView: View {
@@ -20,80 +21,80 @@ struct DownloadsView: View {
         #if os(macOS)
           desktop
         #else
-          List {
-
-            if !store.message.isEmpty { Text(store.message).foregroundStyle(.secondary) }
-            ForEach(rows, id: \.key) { row in
-              VStack(alignment: .leading, spacing: 8) {
-                if let file = store.localFile(row), let clip = row.playbackClip {
-                  PlaybackLink {
-                    PlayerScreen(
-                      client: client, clip: clip,
-                      episodes: queue(for: clip, from: rows), mode: "auto", exactVersion: true)
-                  } label: {
+          MediaSearchLayout("搜索本机副本", query: $search) {
+            List {
+              if !store.message.isEmpty { Text(store.message).foregroundStyle(.secondary) }
+              ForEach(rows, id: \.key) { row in
+                VStack(alignment: .leading, spacing: 8) {
+                  if let file = store.localFile(row), let clip = row.playbackClip {
+                    PlaybackLink {
+                      PlayerScreen(
+                        client: client, clip: clip,
+                        episodes: queue(for: clip, from: rows), mode: "auto", exactVersion: true)
+                    } label: {
+                      HStack {
+                        if let data = row.poster,
+                          let image = CGImageSourceCreateWithData(data as CFData, nil),
+                          let poster = CGImageSourceCreateImageAtIndex(image, 0, nil)
+                        {
+                          Image(decorative: poster, scale: 1).resizable().scaledToFit().frame(
+                            width: 64, height: 80)
+                        }
+                        VStack(alignment: .leading) {
+                          Text(row.title)
+                          Text(row.watched ? "已看" : "本地播放 · " + clockText(row.position)).font(
+                            .caption)
+                          Text(clip.summary).lineLimit(2).font(.caption)
+                        }
+                      }.id(file)
+                    }
+                  } else {
                     HStack {
-                      if let data = row.poster,
-                        let image = CGImageSourceCreateWithData(data as CFData, nil),
-                        let poster = CGImageSourceCreateImageAtIndex(image, 0, nil)
-                      {
-                        Image(decorative: poster, scale: 1).resizable().scaledToFit().frame(
-                          width: 64, height: 80)
+                      Text(row.title).font(.headline).lineLimit(2)
+                      Spacer()
+                      if row.size > 0 {
+                        Text(
+                          (Double(row.received) / Double(row.size)).formatted(
+                            .percent.precision(.fractionLength(0)))
+                        )
+                        .monospacedDigit().foregroundStyle(.secondary)
                       }
-                      VStack(alignment: .leading) {
-                        Text(row.title)
-                        Text(row.watched ? "已看" : "本地播放 · " + clockText(row.position)).font(
-                          .caption)
-                        Text(clip.summary).lineLimit(2).font(.caption)
-                      }
-                    }.id(file)
-                  }
-                } else {
-                  HStack {
-                    Text(row.title).font(.headline).lineLimit(2)
-                    Spacer()
+                    }
                     if row.size > 0 {
-                      Text(
-                        (Double(row.received) / Double(row.size)).formatted(
-                          .percent.precision(.fractionLength(0)))
-                      )
-                      .monospacedDigit().foregroundStyle(.secondary)
+                      MediaProgress(Double(row.received) / Double(row.size), label: "下载进度")
+                    }
+                    if !row.problem.isEmpty {
+                      Text(row.problem).font(.caption).foregroundStyle(.secondary)
                     }
                   }
-                  if row.size > 0 {
-                    ProgressView(value: Double(row.received), total: Double(row.size))
-                  }
-                  if !row.problem.isEmpty {
-                    Text(row.problem).font(.caption).foregroundStyle(.secondary)
-                  }
-                }
 
-                if let clip = row.clip, store.localFile(row) != nil {
-                  OfflineMarkButton(client: client, clip: clip, copy: row)
-                }
-                controls(row)
-              }.padding(.vertical, 8).help(
-                row.clip.map { URL(fileURLWithPath: $0.path).lastPathComponent } ?? row.title)
+                  if let clip = row.clip, store.localFile(row) != nil {
+                    OfflineMarkButton(client: client, clip: clip, copy: row)
+                  }
+                  controls(row)
+                }.padding(.vertical, 8).help(
+                  row.clip.map { URL(fileURLWithPath: $0.path).lastPathComponent } ?? row.title)
+              }
+              MediaPager(offset: $offset, more: more, pageSize: 50)
             }
-            if offset > 0 { Button("上一页") { offset -= 50 } }
-            if more { Button("下一页") { offset += 50 } }
-          }
-          .mediaPage().navigationTitle("下载")
-          .searchable(text: $search, prompt: "搜索本机副本")
-          .toolbar {
-            Button("存储管理", systemImage: "internaldrive") { storage = true }
-            if !embedded { Button("完成") { dismiss() } }
-          }
-          .sheet(isPresented: $storage) { DownloadStorage(store: store, server: client.address) }
+          }.mediaPage().navigationTitle("下载").navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+              Button("存储管理", systemImage: "internaldrive") { storage = true }
+              if !embedded { Button("完成") { dismiss() } }
+            }
+            .sheet(isPresented: $storage) { DownloadStorage(store: store, server: client.address) }
         #endif
       }
       .overlay {
         if rows.isEmpty && store.message.isEmpty {
           if search.isEmpty {
-            ContentUnavailableView(
+            MediaEmptyState(
               "暂无下载", systemImage: "arrow.down.circle",
               description: Text("在影片详情页点下载，即可在这里离线观看。"))
           } else {
-            ContentUnavailableView.search(text: search)
+            MediaEmptyState(
+              "没有匹配的下载", systemImage: "magnifyingglass",
+              description: Text("未找到与“\(search)”匹配的本机副本。"))
           }
         }
       }
@@ -143,7 +144,7 @@ extension DownloadsView {
       } else {
         VStack(spacing: 0) {
           HStack(spacing: 12) {
-            Text("下载").font(.title2.bold())
+            MediaHeading("下载")
             Spacer()
             HStack {
               Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
@@ -166,7 +167,7 @@ extension DownloadsView {
         LazyVStack(alignment: .leading, spacing: 18) {
           if !store.message.isEmpty { Text(store.message).foregroundStyle(.secondary) }
           if !pending.isEmpty {
-            Text("下载任务").font(.title2.bold())
+            MediaHeading("下载任务")
             ForEach(pending, id: \.key) { row in
               VStack(alignment: .leading, spacing: 9) {
                 HStack {
@@ -181,7 +182,7 @@ extension DownloadsView {
                   }
                 }
                 if row.size > 0 {
-                  ProgressView(value: Double(row.received), total: Double(row.size))
+                  MediaProgress(Double(row.received) / Double(row.size), label: "下载进度")
                 }
                 if !row.problem.isEmpty {
                   Text(row.problem).foregroundStyle(.secondary)
@@ -189,12 +190,12 @@ extension DownloadsView {
                   Text(row.ready ? "本机文件不可用" : "已暂停").foregroundStyle(.secondary)
                 }
                 controls(row)
-              }.padding(16).background(.primary.opacity(0.05), in: .rect(cornerRadius: 14))
+              }.mediaCard()
             }
           }
           if !available.isEmpty {
             HStack(spacing: 8) {
-              Text("已下载").font(.headline)
+              Text("已下载").mediaSectionTitle()
               if offset == 0 && !more {
                 Text(available.count.formatted()).foregroundStyle(.secondary).monospacedDigit()
               }
@@ -209,11 +210,7 @@ extension DownloadsView {
               downloadedRows(available)
             }
           }
-          HStack {
-            if offset > 0 { Button("上一页") { offset -= 50 } }
-            Spacer()
-            if more { Button("下一页") { offset += 50 } }
-          }
+          MediaPager(offset: $offset, more: more, pageSize: 50)
         }.padding(embedded ? 24 : 16)
       }.frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -259,7 +256,8 @@ extension DownloadsView {
             Image(systemName: "play.fill").foregroundStyle(.tint)
               .frame(width: 32, height: 32).background(.tint.opacity(0.12), in: Circle())
           }.contentShape(Rectangle())
-        }.buttonStyle(.plain).accessibilityLabel("播放 " + row.title).help(row.title)
+        }.buttonStyle(MediaCardButtonStyle()).accessibilityLabel("播放 " + row.title)
+          .accessibilityValue(ClipProgress(item: clip).label).help(row.title)
         Menu {
           OfflineMarkButton(
             client: client, clip: clip, copy: row, batchAction: { batchCopy = row })
@@ -269,7 +267,7 @@ extension DownloadsView {
         } label: {
           Label("更多操作", systemImage: "ellipsis.circle").labelStyle(.iconOnly)
         }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("更多操作")
-      }.padding(12).background(.primary.opacity(0.045), in: .rect(cornerRadius: 14))
+      }.mediaCard()
         .sheet(
           isPresented: Binding(
             get: { batchCopy?.key == row.key }, set: { if !$0 { batchCopy = nil } })
@@ -330,7 +328,7 @@ extension DownloadsView {
       }
       Button(row.ready ? "移除" : "取消", role: .destructive) { removing = row }
         .disabled(store.running(row))
-    }.buttonStyle(.borderless)
+    }.buttonStyle(MediaButtonStyle(.inline))
   }
 }
 

@@ -1,4 +1,5 @@
 import Foundation
+import MyMediaUI
 import SwiftUI
 
 #if os(iOS)
@@ -87,15 +88,17 @@ enum MediaIntelligence {
             Text(MediaIntelligence.excerpt(synopsis, keyword: question)).textSelection(.enabled)
           } else {
             if busy {
-              ProgressView("正在本机生成…")
+              MediaLoading("正在本机生成…")
             } else if !result.isEmpty {
               Text(result).textSelection(.enabled)
             }
             HStack {
               TextField("根据简介提问", text: $question, axis: .vertical)
                 .lineLimit(1...3).textFieldStyle(.roundedBorder)
-              Button("提问", systemImage: "arrow.up.circle.fill") { request = question }
-                .labelStyle(.iconOnly).font(.title2).disabled(busy || question.isEmpty)
+              Button("提问", systemImage: "arrow.up.circle.fill") { request = question }.buttonStyle(
+                MediaButtonStyle(.inline)
+              )
+              .labelStyle(.iconOnly).font(.title2).disabled(busy || question.isEmpty)
             }
             Text("仅在本机处理当前简介。生成内容可能有误。").font(.caption).foregroundStyle(.secondary)
           }

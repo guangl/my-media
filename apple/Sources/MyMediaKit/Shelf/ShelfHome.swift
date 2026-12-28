@@ -10,11 +10,13 @@ public struct ShelfHome: View {
   @State private var libraryCounts: LibraryCounts?
   @State private var clips: [String: Clip] = [:]
   @Environment(\.themeStore) private var theme
-  #if os(iOS)
-    @State private var bannerPlayback = BannerPlayback()
-  #endif
   @State private var styling = false
   @State private var settings = false
+  @State private var showsEditor = true
+
+  static func showsEditButton(offset: CGFloat, topInset: CGFloat) -> Bool {
+    offset + topInset < 44
+  }
   @State private var dismissedID: String?
   @AppStorage private var savedRows: Data?
   @State private var playlists = false
@@ -54,18 +56,15 @@ public struct ShelfHome: View {
     NavigationStack {
       shelves.mediaPage()
         .toolbar {
-          ToolbarItem(placement: .primaryAction) {
-            Button("编辑首页", systemImage: "slider.horizontal.3") { settings = true }
-              .labelStyle(.iconOnly).help("编辑首页")
+          if showsEditor {
+            ToolbarItem(placement: .primaryAction) {
+              Button("编辑首页", systemImage: "slider.horizontal.3") { settings = true }
+                .labelStyle(.iconOnly).help("编辑首页")
+            }
           }
         }
         #if os(iOS)
-          // The portrait pager is removed when playback requests landscape.
-          // Keep the presentation above both carousel layouts and the lazy rows.
-          .environment(bannerPlayback)
-          .fullScreenCover(item: $bannerPlayback.selection) { selection in
-            DirectPlayback(client: client, clip: selection.clip)
-          }
+          .modifier(ShelfPlaybackHost(client: client))
           .navigationBarTitleDisplayMode(.inline)
           .toolbarBackground(.hidden, for: .navigationBar)
           .ignoresSafeArea(.container, edges: leadingBanner ? .top : [])
@@ -75,7 +74,7 @@ public struct ShelfHome: View {
             HStack {
               Text("已移出继续观看")
               Button("撤销") { self.dismissedID = nil }
-            }.padding().background(.regularMaterial, in: Capsule())
+            }.mediaNotice()
               .task(id: dismissedID) {
                 do { try await Task.sleep(for: .seconds(5)) } catch { return }
                 commitDismissal()
@@ -106,7 +105,7 @@ public struct ShelfHome: View {
           String(refresh), String(phase == .active),
           String(ViewingChanges.shared.revision(client.address)),
         ]) {
-          while phase == .active && !Task.isCancelled {
+          while phase.monitorsViewing && !Task.isCancelled {
             await reload()
             do {
               try await Task.sleep(for: .seconds(source == .offline && !store.conflict ? 10 : 120))
@@ -151,7 +150,7 @@ public struct ShelfHome: View {
         } else {
           if source.showsCache(hasLocal: !local.isEmpty) {
             VStack(alignment: .leading, spacing: 14) {
-              Text("本机缓存").font(.title2.bold())
+              MediaHeading("本机缓存")
               ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(alignment: .top, spacing: 16) {
                   ForEach(local, id: \.id) { clip in
@@ -161,12 +160,14 @@ public struct ShelfHome: View {
               }
             }.padding(.horizontal, Cinema.inset)
           }
-          if theme?.remote != nil { Button("外观同步冲突，选择保留的版本") { styling = true } }
+          if theme?.remote != nil {
+            Button("外观同步冲突，选择保留的版本") { styling = true }.buttonStyle(MediaButtonStyle(.inline))
+          }
           if !store.message.isEmpty || source == .offline {
             HStack {
               Text(store.message.isEmpty ? "未能加载媒体库。" : store.message).foregroundStyle(.secondary)
               if !store.conflict {
-                Button("重试") { refresh += 1 }.disabled(loading)
+                MediaRetry { refresh += 1 }.disabled(loading)
               }
             }.padding(.horizontal, Cinema.inset)
           }
@@ -181,7 +182,7 @@ public struct ShelfHome: View {
               ) {
                 Task { await store.resolve(duplicate: false) }
               }
-            }
+            }.buttonStyle(MediaButtonStyle(.inline))
           }
           ForEach(HomeRow.displayed(rows)) { row in
             if hasContent(row) {
@@ -192,14 +193,14 @@ public struct ShelfHome: View {
             && !HomeRow.displayed(rows).contains(where: { hasContent($0) })
           {
             if source == .online {
-              ContentUnavailableView(
+              MediaEmptyState(
                 "暂无首页内容", systemImage: "film.stack", description: Text("请检查媒体库和首页显示设置。")
               )
               .frame(maxWidth: .infinity).containerRelativeFrame(.vertical) { height, _ in
                 height * 0.8
               }
             } else {
-              ContentUnavailableView(
+              MediaEmptyState(
                 "首页加载失败", systemImage: "arrow.triangle.2.circlepath",
                 description: Text("请检查服务器连接，稍后将自动重试。")
               )
@@ -211,6 +212,14 @@ public struct ShelfHome: View {
         }
       }.padding(.bottom, 36)
     }.background { Wallpaper() }
+      #if os(iOS)
+        .onScrollGeometryChange(for: Bool.self) { geometry in
+          Self.showsEditButton(
+            offset: geometry.contentOffset.y, topInset: geometry.contentInsets.top)
+        } action: { _, visible in
+          showsEditor = visible
+        }
+      #endif
   }
 
   private func section(_ row: HomeRow) -> some View {
@@ -220,7 +229,7 @@ public struct ShelfHome: View {
           MediaHeading(row.title.isEmpty ? HomeRow(row.id).title : row.title)
           Spacer()
           if row.id == .pinned {
-            Button("查看全部") { playlists = true }.font(.subheadline).foregroundStyle(.secondary)
+            Button("查看全部") { playlists = true }.buttonStyle(MediaButtonStyle(.inline))
           }
           if !row.items(store.data).isEmpty {
             NavigationLink {
@@ -230,7 +239,7 @@ public struct ShelfHome: View {
                 Text("查看全部")
                 Image(systemName: "chevron.right")
               }.font(.subheadline.weight(.medium)).foregroundStyle(.tint)
-            }.buttonStyle(.plain)
+            }.buttonStyle(MediaCardButtonStyle())
           }
         }
       }
@@ -304,7 +313,7 @@ extension ShelfHome {
         PlaylistView(store: store, id: list.id)
       } label: {
         PlaylistRow(store: store, list: list, featured: featured)
-      }.buttonStyle(.plain)
+      }.buttonStyle(MediaCardButtonStyle())
     }
   }
 
@@ -316,7 +325,7 @@ extension ShelfHome {
         } else if favorite.kind != "work" {
           CreditProfile(store: store, person: favorite)
         } else {
-          Text("作品不可用")
+          MediaInlineState("作品不可用", icon: "exclamationmark.circle")
         }
       } label: {
         #if os(macOS)
@@ -340,7 +349,7 @@ extension ShelfHome {
         #endif
       }
       #if os(macOS)
-        .buttonStyle(.plain)
+        .buttonStyle(MediaCardButtonStyle())
       #endif
       .contextMenu {
         Button("取消收藏") { Task { await store.change("unfavorite", favorite: favorite) } }
@@ -360,6 +369,7 @@ extension ShelfHome {
     defer { loading = false }
     let initial = refresh == 0
     async let listing = try? store.directory.load(reuseRecent: initial)
+    await ProgressJournal.shared.flush(client)
     await store.loadHome(force: !initial)
     guard !Task.isCancelled else { return }
     let enabled = HomeRow.displayed(rows)

@@ -160,7 +160,7 @@ struct PlaybackLink<Destination: View, Label: View>: View {
   var body: some View {
     #if os(macOS)
       Button {
-        openWindow.play(destination().environment(\.cinemaStyle, style))
+        openWindow.play(destination().mediaAppearance(style))
       } label: {
         label()
       }

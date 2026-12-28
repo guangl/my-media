@@ -1,4 +1,5 @@
 import ImageIO
+import MyMediaUI
 import SwiftUI
 
 struct DownloadFlow {
@@ -153,7 +154,11 @@ struct DownloadSelection: View {
     }
     .safeAreaInset(edge: .bottom) {
       if needsBatch && complete == nil {
-        if batchFailed { Text("加载失败，请重新选择下载范围") } else { ProgressView("正在读取完整集数") }
+        if batchFailed {
+          MediaInlineState("加载失败，请重新选择下载范围", icon: "exclamationmark.circle")
+        } else {
+          MediaLoading("正在读取完整集数")
+        }
       }
     }
     #if os(iOS)
@@ -221,7 +226,8 @@ extension DownloadSelection {
           .frame(maxWidth: .infinity, minHeight: 30)
           .background(.tint.opacity(scope == value ? 0.14 : 0), in: .rect(cornerRadius: 9))
           .contentShape(Rectangle())
-      }.buttonStyle(.plain).accessibilityAddTraits(scope == value ? .isSelected : [])
+      }.buttonStyle(MediaCardButtonStyle()).accessibilityAddTraits(
+        scope == value ? .isSelected : [])
     }
 
     private func desktopSelection(_ preferred: Clip, chosen: [Clip]) -> some View {
@@ -234,8 +240,7 @@ extension DownloadSelection {
           VStack(alignment: .leading, spacing: 6) {
             Label("下载到 Mac", systemImage: "arrow.down.circle")
               .font(.subheadline.weight(.medium)).foregroundStyle(.tint)
-            Text(clip.series.isEmpty ? clip.title : clip.series)
-              .font(.title2.bold()).lineLimit(2)
+            MediaHeading(clip.series.isEmpty ? clip.title : clip.series).lineLimit(2)
             if !clip.episode.isEmpty {
               Text(episodeName(clip)).foregroundStyle(.secondary)
             }
@@ -256,13 +261,13 @@ extension DownloadSelection {
         Divider()
         HStack(spacing: 10) {
           Spacer()
-          Button("取消") { dismiss() }.keyboardShortcut(.cancelAction)
+          Button("取消") { dismiss() }.buttonStyle(MediaButtonStyle()).keyboardShortcut(.cancelAction)
           Button {
             dismiss()
             submit(chosen)
           } label: {
             Label("开始下载", systemImage: "arrow.down.to.line").padding(.horizontal, 6)
-          }.buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
+          }.buttonStyle(MediaButtonStyle(.primary)).keyboardShortcut(.defaultAction)
             .disabled(chosen.isEmpty)
         }.controlSize(.large)
       }
@@ -315,7 +320,7 @@ extension DownloadSelection {
           submit(chosen)
         } label: {
           Text("开始下载").font(.headline).frame(maxWidth: .infinity, minHeight: 40)
-        }.buttonStyle(.borderedProminent).disabled(chosen.isEmpty).padding()
+        }.buttonStyle(MediaButtonStyle(.primary)).disabled(chosen.isEmpty).padding()
       }
     }
   }

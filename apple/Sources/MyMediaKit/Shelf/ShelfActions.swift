@@ -1,3 +1,4 @@
+import MyMediaUI
 import SwiftUI
 
 extension Favorite {
@@ -170,9 +171,13 @@ struct PlaylistDestination: View {
             }.pickerStyle(.segmented)
           }
           if scope != .current && source?.supportsEpisodes == true && complete == nil {
-            if batchFailed { Text("读取失败，请重新选择范围") } else { ProgressView("正在读取完整集数") }
+            if batchFailed {
+              MediaInlineState("读取失败，请重新选择范围", icon: "exclamationmark.circle")
+            } else {
+              MediaLoading("正在读取完整集数")
+            }
           } else if items.isEmpty {
-            Text("当前条目不可播放，无法加入播放列表。")
+            MediaInlineState("当前条目不可播放，无法加入播放列表。", icon: "exclamationmark.circle")
           } else {
             ForEach(store.data.playlists, id: \.id) { list in
               Button {
@@ -185,7 +190,7 @@ struct PlaylistDestination: View {
                     .font(.title2).foregroundStyle(.tint)
                     .accessibilityLabel(included ? "已加入" : "加入")
                 }
-              }.buttonStyle(.plain)
+              }.buttonStyle(MediaCardButtonStyle())
             }
             if creating || store.data.playlists.isEmpty {
               HStack {
@@ -194,15 +199,14 @@ struct PlaylistDestination: View {
                   var list = Playlist.new()
                   list.title = name.trimmingCharacters(in: .whitespacesAndNewlines)
                   submit(list)
-                }.buttonStyle(.borderedProminent)
+                }.buttonStyle(MediaButtonStyle(.primary))
                   .disabled(
                     name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                       || name.utf8.count > 300)
               }
             } else {
               Button("新建播放列表", systemImage: "plus") { creating = true }
-                .font(.headline).frame(maxWidth: .infinity, minHeight: 44)
-                .background(.secondary.opacity(0.1), in: Capsule())
+                .buttonStyle(MediaButtonStyle(.capsule))
             }
           }
         }.padding(Cinema.inset)
@@ -218,7 +222,7 @@ struct PlaylistDestination: View {
         }
       }
       .interactiveDismissDisabled(saving)
-      .overlay { if saving { ProgressView() } }
+      .overlay { if saving { MediaLoading() } }
       .alert(result, isPresented: Binding(get: { !result.isEmpty }, set: { _ in result = "" })) {
         Button("好") { dismiss() }
       }

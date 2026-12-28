@@ -180,7 +180,7 @@ export function Summary({ showRelease }: { showRelease: boolean }) {
               {new Date(u.finished).getTime() - new Date(u.started).getTime()} ms
             </p>
           ))}
-          <a href="/manage/summary" download="MyMedia-诊断.json">
+          <a href="/manage/summary" download="片屿-诊断.json">
             导出诊断摘要
           </a>
         </>

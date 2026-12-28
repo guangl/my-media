@@ -1,4 +1,5 @@
 import MyMediaAPI
+import MyMediaUI
 import SwiftUI
 
 struct PlaylistEditor: View {
@@ -77,11 +78,13 @@ extension PlaylistEditor {
           Text(original.title.isEmpty ? "新建播放列表" : "编辑播放列表").font(.headline)
           Spacer()
           if draft != original || original.title.isEmpty {
-            Button("取消") { exitEditor(nil) }.keyboardShortcut(.cancelAction).buttonStyle(.plain)
+            Button("取消") { exitEditor(nil) }.keyboardShortcut(.cancelAction).buttonStyle(
+              MediaCardButtonStyle())
           }
           Button("完成") {
             if draft == original { exitEditor(original) } else { commit() }
-          }.keyboardShortcut(.defaultAction).buttonStyle(.borderedProminent).disabled(!draft.valid)
+          }.keyboardShortcut(.defaultAction).buttonStyle(MediaButtonStyle(.primary)).disabled(
+            !draft.valid)
         }.padding(.horizontal, 22).frame(height: 56)
         Divider()
         HStack(spacing: 20) {
@@ -111,19 +114,19 @@ extension PlaylistEditor {
           Spacer()
           if !marked.isEmpty {
             Button("移除所选（\(marked.count)）", role: .destructive) { remove(marked) }
-              .buttonStyle(.borderless)
+              .buttonStyle(MediaButtonStyle(.inline))
           }
           if !draft.items.isEmpty && !adding {
             Button(selecting ? "取消选择" : "选择") {
               selecting.toggle()
               marked.removeAll()
             }
-            .buttonStyle(.borderless)
+            .buttonStyle(MediaButtonStyle(.inline))
           }
           if !selecting {
             Button(adding ? "返回列表" : "添加影片", systemImage: adding ? "chevron.left" : "plus") {
               adding.toggle()
-            }.buttonStyle(.borderless)
+            }.buttonStyle(MediaButtonStyle(.inline))
           }
         }.padding(.horizontal, 24).frame(height: 38)
         Divider().padding(.horizontal, 24)
@@ -133,7 +136,7 @@ extension PlaylistEditor {
             draft = draft.appending([clip.id])
           }
         } else if draft.items.isEmpty {
-          ContentUnavailableView(
+          MediaEmptyState(
             "暂无影片", systemImage: "film", description: Text("点击“添加影片”搜索媒体库。"))
         } else {
           List {
@@ -147,7 +150,7 @@ extension PlaylistEditor {
           Divider()
           HStack {
             Button("删除播放列表", systemImage: "trash", role: .destructive) { deleting = true }
-              .buttonStyle(.plain).foregroundStyle(.secondary)
+              .buttonStyle(MediaCardButtonStyle()).foregroundStyle(.secondary)
             Spacer()
             if !store.message.isEmpty { Text(store.message).font(.caption).lineLimit(1) }
             if let first = draft.items.compactMap({ lookup[$0] }).first(where: \.playable) {
@@ -158,7 +161,7 @@ extension PlaylistEditor {
                   mode: "auto", playlistID: draft.id)
               } label: {
                 Label("顺序播放", systemImage: "play.fill")
-              }.buttonStyle(.bordered).disabled(draft != original)
+              }.buttonStyle(MediaButtonStyle()).disabled(draft != original)
             }
           }.padding(.horizontal, 22).frame(height: 50)
         }
@@ -223,7 +226,8 @@ extension PlaylistEditor {
             if !marked.insert(id).inserted { marked.remove(id) }
           } label: {
             Image(systemName: marked.contains(id) ? "checkmark.circle.fill" : "circle")
-          }.buttonStyle(.plain).accessibilityLabel(marked.contains(id) ? "取消选择" : "选择影片")
+          }.buttonStyle(MediaCardButtonStyle()).accessibilityLabel(
+            marked.contains(id) ? "取消选择" : "选择影片")
         } else {
           Image(systemName: "line.3.horizontal").foregroundStyle(.secondary).help("拖动排序")
         }
@@ -253,7 +257,8 @@ extension PlaylistEditor {
         }
         .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().accessibilityLabel("影片选项")
         Button("移除影片", systemImage: "minus.circle") { remove([id]) }
-          .buttonStyle(.plain).labelStyle(.iconOnly).foregroundStyle(.secondary).help("从播放列表移除")
+          .buttonStyle(MediaCardButtonStyle()).labelStyle(.iconOnly).foregroundStyle(.secondary)
+          .help("从播放列表移除")
       }.padding(.vertical, 7).contentShape(Rectangle())
     }
 

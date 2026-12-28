@@ -1,3 +1,4 @@
+import MyMediaUI
 import SwiftUI
 
 #if os(macOS)
@@ -51,52 +52,16 @@ enum CinemaAppearance: String, CaseIterable, Codable {
   }
 }
 
-enum Cinema {
-  static let background = Color(red: 0.043, green: 0.059, blue: 0.078)
-  static let accent = Color(red: 0.56, green: 0.93, blue: 0.85)
-  #if os(macOS)
-    static let inset: CGFloat = 36
-  #else
-    static let inset: CGFloat = 20
-  #endif
-  static func surface(_ scheme: ColorScheme) -> Color {
-    scheme == .dark ? background : Color(red: 0.976, green: 0.976, blue: 0.985)
-  }
-  static func tint(_ scheme: ColorScheme) -> Color {
-    scheme == .dark ? accent : Color(red: 0, green: 0.4, blue: 0.34)
-  }
-}
-
-extension AppearanceSettings {
-  func accentInk(_ scheme: ColorScheme) -> Color {
-    guard let tint, tint.count == 3 else { return scheme == .dark ? .black : .white }
-    let linear = tint.map { $0 <= 0.04045 ? $0 / 12.92 : pow(($0 + 0.055) / 1.055, 2.4) }
-    let luminance = linear[0] * 0.2126 + linear[1] * 0.7152 + linear[2] * 0.0722
-    return luminance > 0.179 ? .black : .white
-  }
-}
+typealias Cinema = MediaPalette
 
 #if os(macOS)
-  struct PanelCloseButton: View {
-    let title: String
-    let close: () -> Void
-
-    var body: some View {
-      Button(action: close) {
-        Label(title, systemImage: "xmark").labelStyle(.iconOnly)
-          .font(.system(size: 12, weight: .semibold))
-          .frame(width: 28, height: 28).background(.primary.opacity(0.07), in: Circle())
-          .contentShape(Circle())
-      }.buttonStyle(.plain).keyboardShortcut(.cancelAction).help(title)
-    }
-  }
-
   private struct PanelTheme: ViewModifier {
     @Environment(\.cinemaStyle) private var style
     @Environment(\.colorScheme) private var system
     func body(content: Content) -> some View {
       let scheme = style.appearance.scheme ?? system
-      content.preferredColorScheme(scheme)
+      content.environment(\.colorScheme, scheme).preferredColorScheme(scheme)
+        .environment(\.mediaTint, style.tint)
         .tint(style.accent ?? Cinema.tint(scheme))
         .background(Cinema.surface(scheme).ignoresSafeArea())
         .presentationBackground(Cinema.surface(scheme))
@@ -105,14 +70,9 @@ extension AppearanceSettings {
 #endif
 
 extension View {
-  #if os(macOS)
-    // Keep the preferred size on roomy screens and allow native sheets to resize.
-    func mediaPanelSize(_ width: CGFloat, _ height: CGFloat, minimum: CGFloat = 380) -> some View {
-      frame(
-        minWidth: minimum, idealWidth: width, maxWidth: .infinity,
-        minHeight: min(height, 320), idealHeight: height, maxHeight: .infinity)
-    }
-  #endif
+  func mediaAppearance(_ style: AppearanceSettings) -> some View {
+    environment(\.cinemaStyle, style).environment(\.mediaTint, style.tint)
+  }
 
   func mediaPanelTheme() -> some View {
     #if os(macOS)
@@ -120,6 +80,18 @@ extension View {
     #else
       self
     #endif
+  }
+}
+
+public enum MediaIdentity {
+  public static let name = "片屿"
+
+  static func errorMessage(_ error: Error) -> String {
+    // Legacy servers can include the product name in a localized error.
+    // Keep hostnames, paths and protocol identifiers intact.
+    error.localizedDescription.replacingOccurrences(
+      of: #"(?<![a-zA-Z0-9_./@-])MyMedia(?![a-zA-Z0-9_/-]|[.][a-zA-Z0-9]|://)"#,
+      with: name, options: [.regularExpression, .caseInsensitive])
   }
 }
 
@@ -132,7 +104,7 @@ struct MediaBrand: View {
           Image(systemName: "play.fill").foregroundStyle(.white.opacity(0.55)).offset(x: 4)
         }.accessibilityHidden(true)
       #endif
-      Text("MyMedia").kerning(-0.7)
+      Text(MediaIdentity.name)
     }.font(.title2.bold()).foregroundStyle(.primary)
   }
 }

@@ -1,3 +1,4 @@
+import MyMediaUI
 import SwiftUI
 
 struct DetailSynopsis: View {
@@ -39,7 +40,7 @@ struct DetailSynopsis: View {
             Label(expanded ? "收起" : "显示全部", systemImage: expanded ? "chevron.up" : "chevron.down")
               .font(.subheadline.weight(.semibold)).foregroundStyle(.tint)
               .frame(minWidth: 90, minHeight: 24, alignment: .leading).contentShape(Rectangle())
-          }.buttonStyle(.plain)
+          }.buttonStyle(MediaButtonStyle(.inline))
         }
         if expanded {
           Text(text).lineSpacing(5).lineLimit(nil).fixedSize(horizontal: false, vertical: true)

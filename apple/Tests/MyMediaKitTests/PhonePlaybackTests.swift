@@ -283,6 +283,74 @@ import Testing
   #expect(PlayerScrub.adjusted(start: 240, position: 40, vertical: -192) == 190)
 }
 
+#if os(iOS)
+  @Observable private final class ShelfProbeState {
+    var showCard = true
+  }
+
+  private struct ShelfProbePage: View {
+    let state: ShelfProbeState
+    let observe: (ShelfPlayback) -> Void
+    var body: some View {
+      VStack {
+        if state.showCard {
+          Text("继续观看")
+          ShelfHostProbe(observe: observe)
+        } else {
+          ShelfHostProbe(observe: observe)
+        }
+      }
+    }
+  }
+
+  private struct ShelfHostProbe: View {
+    @Environment(ShelfPlayback.self) private var playback
+    let observe: (ShelfPlayback) -> Void
+
+    var body: some View {
+      observe(playback)
+      return Color.clear
+    }
+  }
+
+  @Test @MainActor func phonePlaybackOwnerSurvivesRemovalOfContinueWatching() throws {
+    let client = PlaybackClient(address: "file:///test")
+    let episode = try Clip(
+      jsonUTF8Bytes: Data(#"{"id":"second","episode":"2","playable":true}"#.utf8))
+    var owner: ShelfPlayback?
+    let state = ShelfProbeState()
+    let host = ShelfProbePage(state: state) { owner = $0 }
+      .modifier(ShelfPlaybackHost(client: client))
+    let renderer = ImageRenderer(content: host)
+    renderer.proposedSize = ProposedViewSize(width: 390, height: 844)
+    _ = renderer.cgImage
+    let presented = try #require(owner)
+    presented.present(episode)
+    owner = nil
+    state.showCard = false
+    renderer.proposedSize = ProposedViewSize(width: 844, height: 390)
+    _ = renderer.cgImage
+    #expect(owner === presented)
+    #expect(owner?.selection?.clip == episode)
+  }
+#endif
+
+#if os(iOS)
+  @Test @MainActor func phoneAnimeLibraryRendersWithoutHomePlaybackHost() throws {
+    let client = PlaybackClient(address: "file:///test")
+    let episode = try Clip(
+      jsonUTF8Bytes: Data(
+        #"{"id":"episode","series":"番剧","libraryKind":"anime","episode":"2","playable":true}"#.utf8)
+    )
+    let store = ShelfStore.shared(client)
+    var row = HomeRow(.recent)
+    row.grid = true
+    let cards = HomeCards(row: row, store: store, items: [episode], library: "anime")
+    let renderer = ImageRenderer(content: cards.frame(width: 390, height: 600))
+    #expect(renderer.cgImage != nil)
+  }
+#endif
+
 @Test @MainActor func resumeLeadInAndLateClockCannotEraseSavedEpisode() {
   var progress = ResumeCheckpoint()
   let start = progress.start(at: 840, back: 5, fromStart: false)
@@ -325,4 +393,17 @@ import Testing
   }
   #expect(store.preview == nil && ViewingChanges.shared.revision(server) == before + 1)
   #expect(journal.pending(server).isEmpty)
+}
+
+@Test func visibleScenesDetectRemoteSessionChangesWithoutReplayingHistory() throws {
+  #expect(ScenePhase.active.monitorsViewing && !ScenePhase.background.monitorsViewing)
+  #if os(macOS)
+    #expect(ScenePhase.inactive.monitorsViewing)
+  #else
+    #expect(!ScenePhase.inactive.monitorsViewing)
+  #endif
+  var stamp = ViewingSnapshot()
+  let reply = try WatchReply(jsonUTF8Bytes: Data(#"{"latestUnix":43}"#.utf8))
+  let changes = [WatchReply(), reply, reply].map { stamp.receive($0) }
+  #expect(changes == [false, true, false])
 }

@@ -926,7 +926,7 @@ with (
                     "mountedDragsPreviewBeforeReleaseAndRespectLock",
                     "timelineCommitsOnlyOncePerGesture",
                     "timelineCommitsLiftPositionAfterFastForwardAndReverseDrags",
-                    "doubleTapCenterTogglesPlaybackWithoutSeeking",
+                    "doubleTapAnywhereTogglesPlaybackWithoutSeeking",
                     "systemPlaybackTracksVideoTimeRateAndTitlePrivacy",
                     "lastEpisodeRemainsVisibleAfterCardWidthChanges",
                     "seasonChangeRequiresMatchingDetailAndPreservesFreshProgress",

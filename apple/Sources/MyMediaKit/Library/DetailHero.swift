@@ -19,11 +19,11 @@ struct DetailHero<Controls: View>: View {
       play(false)
     } label: {
       #if os(macOS)
-        PlayPill(title: position.map { "继续播放 · " + clockText($0) } ?? "播放")
+        MediaPlayLabel(position.map { "继续播放 · " + clockText($0) } ?? "播放")
       #else
-        PlayPill(title: position == nil ? "播放" : item.detailPlayTitle(position: position))
+        MediaPlayLabel(position == nil ? "播放" : item.detailPlayTitle(position: position))
       #endif
-    }.disabled(!item.playable).opacity(item.playable ? 1 : 0.5)
+    }.disabled(!item.playable)
   }
 
   #if os(macOS)
@@ -67,8 +67,7 @@ struct DetailHero<Controls: View>: View {
 
     private var identity: some View {
       let title = item.series.isEmpty ? item.title : item.series
-      let fallback = Text(title).font(.system(size: 26, weight: .bold))
-        .multilineTextAlignment(.center).lineLimit(3).minimumScaleFactor(0.68)
+      let fallback = DetailTitle(title: title)
       return VStack(spacing: 16) {
         if item.hasPoster && (backdrop == nil || item.usesJacket) {
           PosterCover(client: client, clip: item).frame(width: 210)
@@ -76,16 +75,16 @@ struct DetailHero<Controls: View>: View {
         if let url = item.detailImage(item.detail("logo"), client: client) {
           MediaArtwork(url: url, pixels: 640) { phase in
             if let image = phase.image {
-              image.resizable().scaledToFit().accessibilityLabel(title)
+              image.resizable().scaledToFit().frame(height: 110).accessibilityLabel(title)
                 .shadow(color: .black.opacity(0.55), radius: 3, y: 1)
             } else {
               fallback
             }
-          }.frame(height: 110)
+          }
         } else {
           fallback
         }
-        playAction
+        playAction.frame(maxWidth: 280)
         HStack(spacing: 14) {
           controls()
           DownloadButton(client: client, clip: item, episodes: episodes, compact: true)
@@ -98,7 +97,7 @@ struct DetailHero<Controls: View>: View {
             }.disabled(!item.playable)
           }
         }
-      }.frame(maxWidth: 280)
+      }.frame(maxWidth: stacked ? 460 : 280)
     }
 
     private var descriptionBlock: some View {
@@ -112,7 +111,7 @@ struct DetailHero<Controls: View>: View {
           }
         }
         if !item.detailEpisodeTitle.isEmpty {
-          Text(item.detailEpisodeTitle).font(.title2.bold()).lineLimit(3)
+          DesktopEpisodeTitle(title: item.detailEpisodeTitle)
         }
         let metadata = [item.detailMetadata, item.detailTags].filter { !$0.isEmpty }
         if !metadata.isEmpty {
@@ -172,15 +171,16 @@ struct DetailHero<Controls: View>: View {
       #else
         VStack(spacing: 8) {
           let title = item.series.isEmpty ? item.title : item.series
-          let fallback = Text(title).font(.title2.bold()).lineLimit(2).minimumScaleFactor(0.75)
+          let fallback = DetailTitle(title: title)
           if let url = item.detailImage(item.detail("logo"), client: client) {
             MediaArtwork(url: url, pixels: 640) { phase in
               if let image = phase.image {
-                image.resizable().scaledToFit().accessibilityLabel(title)
+                image.resizable().scaledToFit().frame(maxWidth: 240, maxHeight: 78)
+                  .accessibilityLabel(title)
               } else {
                 fallback
               }
-            }.frame(height: 78).frame(maxWidth: 240)
+            }
           } else {
             fallback
           }
@@ -193,7 +193,8 @@ struct DetailHero<Controls: View>: View {
             }
           }
           if !item.detailEpisodeTitle.isEmpty {
-            Text(item.detailEpisodeTitle).font(.subheadline.weight(.semibold)).lineLimit(2)
+            Text(item.detailEpisodeTitle).font(.headline).lineSpacing(3)
+              .fixedSize(horizontal: false, vertical: true)
           }
           if !item.detailMetadata.isEmpty {
             Text(item.detailMetadata).font(.subheadline).foregroundStyle(ink.opacity(0.8))
@@ -205,13 +206,13 @@ struct DetailHero<Controls: View>: View {
           HStack {
             playAction
             if position != nil {
-              Button("从头播放") { play(true) }.padding(.horizontal, 12).frame(height: 44)
-                .glassEffect(.regular.interactive(), in: Capsule()).disabled(!item.playable)
+              Button("从头播放") { play(true) }.buttonStyle(MediaButtonStyle(.capsule)).disabled(
+                !item.playable)
             }
           }.frame(maxWidth: position == nil ? 300 : 420).padding(.top, 6)
         }.multilineTextAlignment(.center).frame(maxWidth: .infinity)
       #endif
-    }.buttonStyle(.plain).foregroundStyle(ink)
+    }.buttonStyle(MediaCardButtonStyle()).foregroundStyle(ink)
       #if os(iOS)
         .padding(.horizontal, Cinema.inset).padding(.top, 224)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -231,6 +232,30 @@ struct DetailHero<Controls: View>: View {
   }
 
 }
+
+struct DetailTitle: View {
+  let title: String
+  var body: some View {
+    Text(title)
+      #if os(macOS)
+        .font(.system(size: 24, weight: .bold))
+      #else
+        .font(.title2.bold())
+      #endif
+      .lineSpacing(4).multilineTextAlignment(.center)
+      .fixedSize(horizontal: false, vertical: true)
+  }
+}
+
+#if os(macOS)
+  struct DesktopEpisodeTitle: View {
+    let title: String
+    var body: some View {
+      Text(title).font(.title2.bold()).lineSpacing(3)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+  }
+#endif
 
 extension Clip {
   var detailEpisodeTitle: String {

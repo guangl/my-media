@@ -114,7 +114,7 @@ struct DetailPlaybackDestination: ViewModifier {
   func body(content: Content) -> some View {
     #if os(macOS)
       content.onChange(of: state.launchID) { _, id in
-        openWindow.play(player.environment(\.cinemaStyle, style)) {
+        openWindow.play(player.mediaAppearance(style)) {
           if state.launchID == id { state.showing = false }
         }
       }

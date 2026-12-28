@@ -1,4 +1,5 @@
 import Foundation
+import MyMediaUI
 import SwiftUI
 
 #if os(macOS)
@@ -119,7 +120,7 @@ struct VersionChoices: View {
           Button(preferred ? "取消首选" : "设为首选") {
             Task { await prefer(file, preferred) }
           }
-        }.font(.caption)
+        }.font(.caption).buttonStyle(MediaButtonStyle(.inline))
       }
     }
   }
@@ -139,7 +140,7 @@ struct VersionSelector: View {
   #if os(macOS)
     func fileInformation(_ summary: String) -> some View {
       VStack(alignment: .leading, spacing: 12) {
-        Text("文件信息").font(.headline)
+        Text("文件信息").mediaSectionTitle()
         Text(verbatim: clip.path).font(.body.monospaced()).textSelection(.enabled)
           .fixedSize(horizontal: false, vertical: true)
         if !summary.isEmpty {
@@ -170,7 +171,7 @@ struct VersionSelector: View {
             prefer: { await prefer($0, clear: $1) })
         }.disabled(actions.busy)
       }
-      if actions.failed { Button("版本读取或保存失败，重试") { actions.revision += 1 } }
+      if actions.failed { MediaRetry("版本读取或保存失败，重试") { actions.revision += 1 } }
       if !clip.path.isEmpty {
         let file = report?.versions.first { $0.id == clip.id }
         let summary =
@@ -181,7 +182,7 @@ struct VersionSelector: View {
             if !clip.libraryName.isEmpty { Label(clip.libraryName, systemImage: "externaldrive") }
             Spacer()
             Button("文件信息", systemImage: "info.circle") { showingFile = true }
-              .buttonStyle(.borderless)
+              .buttonStyle(MediaButtonStyle(.inline))
               .popover(isPresented: $showingFile) {
                 fileInformation(summary)
               }

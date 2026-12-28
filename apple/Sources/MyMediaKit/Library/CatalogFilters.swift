@@ -1,4 +1,5 @@
 import Foundation
+import MyMediaUI
 import SwiftUI
 
 struct CatalogRules: Codable, Hashable {
@@ -136,7 +137,7 @@ struct CatalogFilters: View {
                 Button("删除", systemImage: "trash", role: .destructive) {
                   lists.saved.removeValue(forKey: key)
                 }.labelStyle(.iconOnly)
-              }.buttonStyle(.borderless)
+              }.buttonStyle(MediaButtonStyle(.inline))
             }
           }
         }
@@ -181,7 +182,7 @@ struct CatalogFilters: View {
 
   private var viewing: some View {
     Section {
-      Button("重置全部条件") { draft = CatalogRules() }
+      Button("重置全部条件") { draft = CatalogRules() }.buttonStyle(MediaButtonStyle(.inline))
       if !searching {
         Picker("排序", selection: $draft.sortField) {
           #if os(iOS)
@@ -308,7 +309,7 @@ struct CatalogFilters: View {
         Button("清除筛选和排序", systemImage: "xmark.circle.fill") {
           rules = CatalogRules()
         }.labelStyle(.iconOnly).help("清除筛选和排序")
-      }.buttonStyle(.borderless).labelStyle(.titleAndIcon).fixedSize()
+      }.buttonStyle(MediaButtonStyle(.inline)).labelStyle(.titleAndIcon).fixedSize()
     }
   }
 #endif

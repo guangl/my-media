@@ -14,7 +14,7 @@ async fn delivers_tagged_message_to_saved_config() {
         post(async |Json(v): Json<Value>| {
             assert_eq!(
                 v,
-                json!({"title":"MyMedia","body":"测试","type":"success","tag":"media"})
+                json!({"title":"片屿","body":"测试","type":"success","tag":"media"})
             );
         }),
     );

@@ -1,3 +1,4 @@
+import MyMediaUI
 import SwiftUI
 
 enum HomeSection: String, Codable, CaseIterable {
@@ -138,7 +139,7 @@ struct HomeLayout: View {
             Text("点“排序”后拖动栏目。没有内容的栏目会自动隐藏。")
           }
           Section {
-            Button("恢复默认") { rows = HomeRow.standard }
+            Button("恢复默认") { rows = HomeRow.standard }.buttonStyle(MediaButtonStyle(.inline))
           }
         }
         .environment(\.editMode, $orderMode)
@@ -158,7 +159,7 @@ struct HomeLayout: View {
     #else
       VStack(spacing: 0) {
         HStack {
-          Text("编辑首页").font(.title2.bold())
+          MediaHeading("编辑首页")
           Spacer()
           Text("已启用 \(rows.filter(\.enabled).count) / \(rows.count)").foregroundStyle(.secondary)
         }.padding(20)
@@ -203,7 +204,7 @@ struct HomeLayout: View {
                     index == 0)
                   Button("下移", systemImage: "arrow.down") { rows.swapAt(index, index + 1) }
                     .disabled(index + 1 >= rows.count)
-                }
+                }.buttonStyle(MediaButtonStyle())
                 Spacer()
                 Text("拖动左侧栏目可调整顺序。没有内容的栏目会自动隐藏。").font(.callout).foregroundStyle(.secondary)
                   .fixedSize(horizontal: false, vertical: true)
@@ -217,10 +218,11 @@ struct HomeLayout: View {
           .animation(.smooth(duration: 0.25), value: rows.map(\.id))
         Divider()
         HStack {
-          Button("恢复默认") { rows = HomeRow.standard }.disabled(rows == HomeRow.standard)
+          Button("恢复默认") { rows = HomeRow.standard }.buttonStyle(MediaButtonStyle()).disabled(
+            rows == HomeRow.standard)
           Spacer()
           Button("完成") { dismiss() }.keyboardShortcut(.defaultAction).buttonStyle(
-            .borderedProminent)
+            MediaButtonStyle(.primary))
         }.padding(.horizontal, 20).padding(.vertical, 14)
       }.mediaPanelSize(666, 510, minimum: 500).mediaPanelTheme()
     #endif

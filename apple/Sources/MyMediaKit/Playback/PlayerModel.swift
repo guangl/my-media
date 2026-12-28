@@ -161,7 +161,7 @@ final class PlayerModel {
       latency = start.duration(to: .now) / .milliseconds(1)
       try begin(result, fromStart: fromStart)
       if reviewAt == nil { fetchSkips(clip, duration: result.duration) }
-    } catch { self.error = error.localizedDescription }
+    } catch { self.error = MediaIdentity.errorMessage(error) }
   }
 }
 
@@ -224,7 +224,7 @@ extension PlayerModel {
         do {
           try preparePlaybackAudio()
         } catch {
-          self.error = error.localizedDescription
+          self.error = MediaIdentity.errorMessage(error)
           return
         }
       }
@@ -384,7 +384,7 @@ extension PlayerModel {
       // A NAS restart invalidates session URLs. Retain position and selected tracks.
       switchOnlineAudio(audio)
     case .reload:
-      do { try load(info) } catch { self.error = error.localizedDescription }
+      do { try load(info) } catch { self.error = MediaIdentity.errorMessage(error) }
     }
   }
 
@@ -434,7 +434,7 @@ extension PlayerModel {
         await client.close(old.session)
       } catch {
         guard !Task.isCancelled, !finished else { return }
-        trackError = "播放切换失败：" + error.localizedDescription
+        trackError = "播放切换失败：" + MediaIdentity.errorMessage(error)
       }
     }
   }
@@ -446,6 +446,6 @@ extension PlayerModel {
     mediaBitrate = 0
     recovery.resetBudget()
     error = ""
-    do { try load(info) } catch { self.error = error.localizedDescription }
+    do { try load(info) } catch { self.error = MediaIdentity.errorMessage(error) }
   }
 }

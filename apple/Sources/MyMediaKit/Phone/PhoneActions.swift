@@ -138,7 +138,11 @@ public struct LivePoster: Equatable, Sendable {
   }
 
   func playback(_ player: PlayerModel, clip: Clip) {
-    guard let info = player.info, player.ready, !player.finished, player.reviewAt == nil else {
+    guard player.error.isEmpty, !player.finished, !player.ended else {
+      stop(player)
+      return
+    }
+    guard let info = player.info, player.ready, player.reviewAt == nil else {
       return
     }
     self.player = player
@@ -219,7 +223,7 @@ struct PhoneDestination: View {
       if let store = DownloadStore.shared {
         DownloadsView(client: client, store: store)
       } else {
-        ContentUnavailableView("下载目录不可用", systemImage: "internaldrive")
+        MediaEmptyState("下载目录不可用", systemImage: "internaldrive")
       }
     case .item(let id):
       NavigationStack {
@@ -230,7 +234,7 @@ struct PhoneDestination: View {
             ClipDetail(client: client, library: clip.libraryID, clip: clip)
           }
         } else if problem.isEmpty {
-          ProgressView().task(id: id) {
+          MediaLoading().task(id: id) {
             if let match = try? await client.clips([id]).first {
               clip = match
             } else if let cached = try? await LibraryMirror.shared?.cachedItem(
@@ -255,10 +259,11 @@ struct PhoneDestination: View {
           Button("关闭") { dismiss() }
         }
       } else {
-        ProgressView().task {
+        MediaLoading().task {
           var request = ShelfCall()
           request.action = "home"
           do {
+            await ProgressJournal.shared.flush(client)
             let shelf = try await client.shelf(request)
             guard let item = shelf.continuing.first ?? shelf.nextUp.first,
               let result = try await client.clips([item]).first

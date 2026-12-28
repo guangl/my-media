@@ -1,3 +1,4 @@
+import MyMediaUI
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -39,11 +40,12 @@ struct ThemeEditor: View {
                 }
               }), supportsOpacity: false)
           Toggle("详情页从海报提取主题色", isOn: $draft.posterTint)
-          Button("选取背景图") { picking = true }
+          Button("选取背景图") { picking = true }.buttonStyle(MediaButtonStyle(.inline))
           if draft.wallpaper != nil {
-            Wallpaper().environment(\.cinemaStyle, draft).frame(height: 110).clipped()
+            Wallpaper().mediaAppearance(draft).frame(height: 110).clipped()
             Slider(value: $draft.blur, in: 0...30) { Text("模糊程度") }
-            Button("移除背景图") { draft.wallpaper = nil }
+            Button("移除背景图", role: .destructive) { draft.wallpaper = nil }.buttonStyle(
+              MediaButtonStyle(.inline))
           }
           if !issue.isEmpty { Text(issue) }
         }
@@ -54,7 +56,7 @@ struct ThemeEditor: View {
         } label: {
           Text("恢复默认外观").foregroundStyle(.tint)
             .frame(maxWidth: .infinity, minHeight: 36).contentShape(Rectangle())
-        }.buttonStyle(.plain)
+        }.buttonStyle(MediaCardButtonStyle())
       }.formStyle(.grouped).navigationTitle("外观与主题")
         #if os(macOS)
           .onChange(of: draft) { applyChanges() }
@@ -138,8 +140,8 @@ struct ThemeEditor: View {
         Button("采用 NAS 外观") {
           store.resolve(useLocal: false)
           draft = store.settings
-        }
-        Button("保留本机外观并上传") { store.resolve(useLocal: true) }
+        }.buttonStyle(MediaButtonStyle(.inline))
+        Button("保留本机外观并上传") { store.resolve(useLocal: true) }.buttonStyle(MediaButtonStyle(.inline))
       }
     } footer: {
       Text("启用后，背景图与外观设置会保存在此服务器，其他可访问服务器的设备也能读取。首页栏目仍由本机保存。")

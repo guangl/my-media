@@ -35,10 +35,7 @@ struct SettingAmount: View {
       value = next
     } label: {
       Image(systemName: delta > 0 ? "plus" : "minus")
-        .font(.body.weight(.medium)).frame(width: 30, height: 28)
-        .background(.tint.opacity(0.08), in: .rect(cornerRadius: 8))
-        .contentShape(Rectangle())
-    }.disabled(!range.contains(next))
+    }.buttonStyle(MediaButtonStyle(.icon)).disabled(!range.contains(next))
       .accessibilityLabel((delta > 0 ? "增加" : "减少") + title)
   }
 

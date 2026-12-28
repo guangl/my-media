@@ -3,7 +3,7 @@ import { MonitorPlay, Radio } from "lucide-react";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Button, Group, Progress } from "@mantine/core";
-import { mediaRate } from "../common/status";
+import { mediaRate, playbackClient } from "../common/status";
 
 type Stream = {
   id: string;
@@ -83,7 +83,7 @@ export function Playing() {
               </Button>
             </Group>
             <p className="playbackStats">
-              <span>{s.client || "客户端版本未上报"}</span>
+              <span>{playbackClient(s.client)}</span>
               <span>{labels[s.mode] ?? s.mode}</span>
               <span>{s.idle > 45 ? "空闲 " + s.idle + " 秒" : "近期活跃"}</span>
             </p>

@@ -2,6 +2,7 @@ import AVFoundation
 import CryptoKit
 import Foundation
 import MediaPlayerCore
+import MyMediaUI
 import SwiftUI
 
 extension SessionInfo {
@@ -72,12 +73,12 @@ struct OnlineCaptions: View {
       if bitmap == nil && window?.cues.first?.style == nil { Spacer() }
       if failure {
         Button("外挂字幕读取失败，重试") { attempt += 1 }
-          .buttonStyle(.borderedProminent)
+          .buttonStyle(MediaButtonStyle(.primary))
       } else if let bitmap {
         ZStack {
           Color.clear
           if let image = bitmap.frame(at: time) {
-            Image(decorative: image, scale: 1).resizable().scaledToFit()
+            CaptionFrame(image: image)
           }
         }.allowsHitTesting(false)
       } else if let window, window.cues.first?.style != nil {
