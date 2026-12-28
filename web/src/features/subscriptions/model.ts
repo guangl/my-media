@@ -33,6 +33,7 @@ export type Show = {
   enabled: boolean;
 };
 type Job = {
+  key?: string;
   title: string;
   state: string;
   progress: number;
@@ -50,6 +51,7 @@ export type Item = {
   kind: Kind;
   status: string;
   progress: string;
+  downloadFraction?: number;
   hint?: string;
   updated: number;
   enabled: boolean;
@@ -92,6 +94,7 @@ export type Snapshot = {
   people?: PersonRule[];
   items: Item[];
   kinds: Kind[];
+  avSource?: "multi" | "javdb-javbus" | "torrents-csv";
   sources?: Partial<Record<Kind, string>>;
   preview: boolean;
   live: boolean;
@@ -165,4 +168,29 @@ export function subscriptionFraction(progress: string) {
   const current = Number(parts[1]);
   const total = Number(parts[2]);
   if (Number.isSafeInteger(total) && total > 0 && current <= total) return current / total;
+}
+
+export function withDownloadProgress(items: Item[], jobs: Snapshot["jobs"]) {
+  const active = new Map<string, Job>();
+  for (const job of Object.values(jobs)) {
+    if (
+      job.key &&
+      job.state !== "完成" &&
+      job.state !== "取消" &&
+      job.at >= (active.get(job.key)?.at ?? 0)
+    )
+      active.set(job.key, job);
+  }
+  return items.map((item) => {
+    if (item.kind !== "av" || item.status !== "下载中") return item;
+    const job = active.get(item.id);
+    if (!job || !Number.isFinite(job.progress)) return { ...item, progress: "已提交下载器" };
+    const fraction = Math.min(1, Math.max(0, job.progress));
+    const speed = job.speed ? " · " + (job.speed / 1048576).toFixed(2) + " MiB/s" : "";
+    return {
+      ...item,
+      downloadFraction: fraction,
+      progress: (fraction * 100).toFixed(1) + "%" + speed,
+    };
+  });
 }

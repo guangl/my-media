@@ -24,7 +24,6 @@ export function People({
 }) {
   const [removing, setRemoving] = useState<string>();
   const [expanded, setExpanded] = useState(false);
-  const [checking, setChecking] = useState<string>();
   const shown = expanded ? rules : rules.slice(0, 4);
   const chosen = rules.find((r) => r.key === removing);
   if (!rules.length) return null;
@@ -69,20 +68,6 @@ export function People({
                   onClick={() => send("people", { op: "toggle", key, enabled: !enabled })}
                 >
                   {enabled ? "暂停" : "恢复"}
-                </Button>
-                <Button
-                  variant="subtle"
-                  px="xs"
-                  disabled={busy || !enabled}
-                  loading={checking === key}
-                  onClick={() => {
-                    setChecking(key);
-                    void send("people", { op: "refresh", key }).finally(() =>
-                      setChecking(undefined),
-                    );
-                  }}
-                >
-                  检查更新
                 </Button>
                 <Button
                   variant="subtle"

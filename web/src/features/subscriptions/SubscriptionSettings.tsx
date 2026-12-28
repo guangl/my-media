@@ -1,5 +1,14 @@
 import { useRef, useState } from "react";
-import { Button, FileButton, Group, Modal, PasswordInput, Stack, Text } from "@mantine/core";
+import {
+  Button,
+  FileButton,
+  Group,
+  Modal,
+  PasswordInput,
+  Select,
+  Stack,
+  Text,
+} from "@mantine/core";
 import { Download, Upload } from "lucide-react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { subscriptionRequest } from "../../api/client";
@@ -136,6 +145,27 @@ function SettingsForm({ data, run, busy }: Props) {
           </Group>
         </Group>
       </SettingRow>
+      {data.kinds.includes("av") && data.avSource && (
+        <SettingRow
+          title="AV 资源来源"
+          description="多来源模式先查 JavDB、JavBus，未匹配时依次向 Torrents.csv 和 APIBay 发送完整番号。姓名不会发送至 BT 索引。"
+        >
+          <Select
+            aria-label="AV 资源来源"
+            allowDeselect={false}
+            disabled={busy}
+            value={data.avSource}
+            data={[
+              { value: "multi", label: "多来源自动匹配" },
+              { value: "javdb-javbus", label: "仅 JavDB / JavBus" },
+              { value: "torrents-csv", label: "仅 Torrents.csv" },
+            ]}
+            onChange={(value) => {
+              if (value && value !== data.avSource) send("interval", { avSource: value });
+            }}
+          />
+        </SettingRow>
+      )}
       {data.anibt && <PersonalFeed info={data.anibt} busy={busy} run={run} />}
       <SettingRow
         title="订阅备份"

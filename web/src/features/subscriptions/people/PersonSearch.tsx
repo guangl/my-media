@@ -174,7 +174,7 @@ export function PersonSearch({
       </form>
       <Text size="sm" c="var(--muted)">
         {kind === "av"
-          ? "搜索会将姓名发送给" + (source || "私密来源") + "。能访问服务器的用户都可以查看订阅。"
+          ? "姓名仅发送至 JavDB / JavBus。能访问服务器的用户都可以查看订阅。"
           : "输入姓名，核对人物资料后查看作品。" + (source ? "人物资料来自 " + source + "。" : "")}
       </Text>
       {error && <Notice kind="error">{error}</Notice>}

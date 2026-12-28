@@ -1,15 +1,7 @@
-import { useState } from "react";
-import { ActionIcon, Button, Group, Menu, Stack, Text } from "@mantine/core";
+import { useMemo, useState } from "react";
+import { Button, Group, Stack, Text } from "@mantine/core";
 import { useQuery } from "@tanstack/react-query";
-import {
-  ArrowLeft,
-  Download,
-  Ellipsis,
-  ListChecks,
-  Plus,
-  RefreshCw,
-  ScrollText,
-} from "lucide-react";
+import { ArrowLeft, Download, ListChecks, Plus, ScrollText } from "lucide-react";
 import { subscriptionRequest } from "../../api/client";
 import { Notice } from "../ui/Notice";
 import { DownloadTasks } from "./DownloadTasks";
@@ -18,7 +10,7 @@ import { List } from "./List";
 import { MediaTypes } from "./MediaTypes";
 import { VideoSearch } from "./VideoSearch";
 import { WorkSearch } from "./WorkSearch";
-import { isVideoKind, labels } from "./model";
+import { isVideoKind, labels, withDownloadProgress } from "./model";
 import type { Kind } from "./model";
 import { People } from "./people/People";
 import { visiblePeople } from "./people/model";
@@ -35,9 +27,10 @@ export function Subscriptions() {
   const [busy, setBusy] = useState(false);
   const query = useQuery({
     ...subscriptionOptions,
-    refetchInterval: tab === "下载任务" ? 10000 : false,
+    refetchInterval: tab === "下载任务" ? 10000 : tab === "我的订阅" ? 30000 : false,
   });
   const data = query.data;
+  const items = useMemo(() => (data ? withDownloadProgress(data.items, data.jobs) : []), [data]);
   const editing = editorId && data?.items.find((item) => item.id === editorId);
   async function run(action: string, body: unknown = {}) {
     setBusy(true);
@@ -102,39 +95,6 @@ export function Subscriptions() {
             >
               添加订阅
             </Button>
-            <Menu position="bottom-end" shadow="md" width={180}>
-              <Menu.Target>
-                <ActionIcon size={44} aria-label="更多操作">
-                  <Ellipsis size={20} />
-                </ActionIcon>
-              </Menu.Target>
-              <Menu.Dropdown>
-                <Menu.Item
-                  leftSection={<RefreshCw size={16} />}
-                  disabled={busy}
-                  onClick={() => send("refresh")}
-                >
-                  {data.preview ? "模拟检查" : "检查更新"}
-                </Menu.Item>
-                <Menu.Item
-                  leftSection={<ListChecks size={16} />}
-                  onClick={() => setSelecting(true)}
-                >
-                  批量管理
-                </Menu.Item>
-                <Menu.Divider />
-                {(
-                  [
-                    ["下载任务", Download],
-                    ["运行记录", ScrollText],
-                  ] as const
-                ).map(([t, Icon]) => (
-                  <Menu.Item leftSection={<Icon size={16} />} key={t} onClick={() => setTab(t)}>
-                    {t}
-                  </Menu.Item>
-                ))}
-              </Menu.Dropdown>
-            </Menu>
           </Group>
         ) : (
           <Button
@@ -151,11 +111,36 @@ export function Subscriptions() {
         )}
       </div>
       <Stack>
+        {tab === "我的订阅" && !selecting && (
+          <Group className="subActions" gap={4}>
+            <Button
+              variant="subtle"
+              leftSection={<ListChecks size={16} />}
+              onClick={() => setSelecting(true)}
+            >
+              批量管理
+            </Button>
+            <Button
+              variant="subtle"
+              leftSection={<Download size={16} />}
+              onClick={() => setTab("下载任务")}
+            >
+              下载任务
+            </Button>
+            <Button
+              variant="subtle"
+              leftSection={<ScrollText size={16} />}
+              onClick={() => setTab("运行记录")}
+            >
+              运行记录
+            </Button>
+          </Group>
+        )}
         {notice && !editing && <Notice kind="error">{notice}</Notice>}
         {tab === "我的订阅" && !selecting && <People rules={people} busy={busy} send={send} />}
         {tab === "我的订阅" && (
           <List
-            items={data.items}
+            items={items}
             hasPeople={people.length > 0}
             selecting={selecting}
             closeSelection={() => setSelecting(false)}

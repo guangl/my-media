@@ -74,13 +74,14 @@ def check_people_subscriptions(page, snapshot):
     assert len(followed["shows"]) == len(initial["shows"]) + 1
     director = rule("电影", "导演")
     mutate(button("暂停", director))
-    expect(button("检查更新", director)).to_be_disabled()
+    expect(button("检查更新", director)).to_have_count(0)
     assert [p["role"] for p in snapshot()["people"] if not p["enabled"]] == ["director"]
     mutate(button("恢复", director))
-    for media, role in [("电影", "导演"), ("电影", "演员"), ("电视剧", "演员"), ("AV 番号", "女优")]:
-        mutate(button("检查更新", rule(media, role)))
-    # Both film rules discover the same work. A repeat refresh must also be idempotent.
-    mutate(button("检查更新", director))
+    rules = snapshot()["people"]
+    for person in [*rules, rules[0]]:
+        assert page.request.post(page.url.split("/subscriptions")[0] + "/api/subscriptions/people",
+                                 data={"op": "refresh", "key": person["key"]}).ok
+    page.reload()
     updated = snapshot()
     assert all(p["enabled"] and not p["error"] for p in updated["people"])
     assert sum(p["added"] for p in updated["people"]) == 3

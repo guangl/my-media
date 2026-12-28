@@ -377,3 +377,25 @@ button.subRow[aria-pressed="true"] {
     height: 84px;
   }
 }
+.subReason {
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--amber);
+}
+.subActions {
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--line);
+}
+.subActions button {
+  padding-inline: 10px;
+}
+@media (max-width: 520px) {
+  .subActions button {
+    flex: 1;
+    padding-inline: 2px;
+    font-size: 13px;
+  }
+  .subActions .mantine-Button-section {
+    display: none;
+  }
+}

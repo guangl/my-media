@@ -25,7 +25,10 @@ export const RowContent = memo(function RowContent({
   selecting: boolean;
 }) {
   const date = item.updated ? dateFormat.format(item.updated * 1000) : "";
-  const fraction = subscriptionFraction(item.progress);
+  const failed = item.status === "异常";
+  const fraction = failed
+    ? undefined
+    : (item.downloadFraction ?? subscriptionFraction(item.progress));
   return (
     <>
       <Cover image={item.image} kind={item.kind} />
@@ -42,10 +45,14 @@ export const RowContent = memo(function RowContent({
           </span>
         </span>
         <strong>{item.kind === "movie" ? item.title : displayTitle(item.title)}</strong>
-        <span className="subMeta">
-          <span>{item.progress}</span>
-          {date && <span>{date} 更新</span>}
-        </span>
+        {failed ? (
+          <span className="subReason">{item.hint || "请查看下载任务或运行记录中的失败原因。"}</span>
+        ) : (
+          <span className="subMeta">
+            <span>{item.progress}</span>
+            {date && <span>{date} 更新</span>}
+          </span>
+        )}
         {fraction !== undefined && (
           <span className="subTrack" aria-hidden>
             <span style={{ width: fraction * 100 + "%" }} />

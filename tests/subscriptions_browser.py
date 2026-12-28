@@ -12,10 +12,6 @@ def check_subscriptions(page, address):
     def button(name):
         return page.get_by_role("button", name=name, exact=True)
 
-    def menu(name):
-        button("更多操作").click()
-        page.get_by_role("menuitem", name=name).click()
-
     def item(key, title, kind, category):
         return dict(id=key, title=title, image="", bgm=42, kind=kind, typeName=category,
                     enabled=True, status="订阅中", updated=0, progress="1 / 4", day=1)
@@ -61,7 +57,7 @@ def check_subscriptions(page, address):
     button("暂停订阅").wait_for()
     page.keyboard.press("Escape")
     page.get_by_role("dialog").wait_for(state="hidden")
-    menu("批量管理")
+    button("批量管理").click()
     for count in [1, 0]:
         page.get_by_text("夜航", exact=True).click()
         page.get_by_role("checkbox", name=f"已选择 {count} 项").wait_for()
@@ -69,7 +65,7 @@ def check_subscriptions(page, address):
     page.get_by_role("checkbox").uncheck()
     button("取消").click()
     page.get_by_role("checkbox").wait_for(state="hidden")
-    menu("批量管理")
+    button("批量管理").click()
     page.get_by_role("checkbox", name="已选择 0 项").check()
     page.get_by_text("已选择 2 项").wait_for()
     choose(page.get_by_role("combobox", name="媒体类型"), "番剧")
@@ -113,7 +109,7 @@ def check_subscriptions(page, address):
     page.unroute(poster)
     page.unroute(cover)
     button("返回订阅").click()
-    menu("下载任务")
+    button("下载任务").click()
     button("取消并跳过").click()
     page.get_by_role("dialog").wait_for()
     page.keyboard.press("Escape")
@@ -134,7 +130,7 @@ def check_subscriptions(page, address):
     state.update(preview=False, live=True, jobs={}, downloader=dict(connected=False),
                  events=[dict(at=1, text="本地检查完成")])
     page.reload()
-    menu("下载任务")
+    button("下载任务").click()
     page.get_by_text("连接失败", exact=True).wait_for()
     page.get_by_text("暂无片屿订阅任务").wait_for()
     source = page.get_by_label("资源链接")
@@ -154,13 +150,13 @@ def check_subscriptions(page, address):
         downloader=dict(connected=True, version="test", total=2, downloading=1),
         jobs=dict(jobs, done=dict(tag="finished", title="已完成的任务", at=0, progress=1, state="完成")),
     )
-    with page.expect_response("**/api/subscriptions/state"):
-        menu("检查更新")
-    assert writes[-1] == ("refresh", {})
-    menu("运行记录")
+    expect(button("检查更新")).to_have_count(0)
+    expect(button("更多操作")).to_have_count(0)
+    page.reload()
+    button("运行记录").click()
     page.get_by_text("本地检查完成", exact=False).wait_for()
     button("返回订阅").click()
-    menu("下载任务")
+    button("下载任务").click()
     page.get_by_text("共 2 个任务 · 下载中 1 个").wait_for()
     page.get_by_text("已完成的任务").wait_for()
     for label, action in [("暂停", "stop"), ("继续", "startTask"), ("重试整理", "retry")]:

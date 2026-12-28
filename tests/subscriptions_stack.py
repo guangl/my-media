@@ -84,9 +84,9 @@ def browser_test(address):
             button("返回类型").click()
         button("返回订阅").click()
         expect(page.get_by_text("海岸测试 (2025)", exact=True)).to_be_visible()
-        button("更多操作").click()
-        with page.expect_response("**/api/subscriptions/state"):
-            page.get_by_role("menuitem", name="模拟检查").click()
+        expect(button("更多操作")).to_have_count(0)
+        assert page.request.post(address + "/api/subscriptions/refresh", data={}).ok
+        page.reload()
         checked = state(address)
         compact = state(address, compact=True)
         assert "status" not in compact and "history" not in compact

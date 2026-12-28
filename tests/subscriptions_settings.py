@@ -7,7 +7,7 @@ from playwright.sync_api import expect
 
 def check_subscription_settings(page, address):
     state = dict(items=[], shows={}, jobs={}, events=[], kinds=["anime", "movie", "series", "av"],
-                 preview=True, live=False, interval=60)
+                 preview=True, live=False, interval=60, avSource="multi")
     writes = []
     panel = page.locator("#subscriptions")
 
@@ -20,7 +20,9 @@ def check_subscription_settings(page, address):
         if action == "state":
             return route.fulfill(json=state)
         writes.append((action, payload))
-        if action == "interval":
+        if action == "interval" and "avSource" in payload:
+            state.update(avSource=payload["avSource"])
+        elif action == "interval":
             if len(writes) == 1:
                 return route.fulfill(status=409, json={"detail": "保存间隔失败，请重试"})
             state.update(interval=payload["minutes"], preview=False, anibt={"connected": False})
@@ -133,4 +135,9 @@ def check_subscription_settings(page, address):
     expect(link).to_have_value("")
     assert writes[-1] == ("anibt", {"disconnect": True})
     assert panel.evaluate("el => el.scrollWidth <= el.clientWidth")
+    panel.get_by_role("combobox", name="AV 资源来源").click()
+    page.get_by_role("option", name="仅 Torrents.csv").click()
+    expect(panel.get_by_role("combobox", name="AV 资源来源")).to_have_value("仅 Torrents.csv")
+    assert writes[-1] == ("interval", {"avSource": "torrents-csv"})
+    assert state["interval"] == 120
     page.unroute(pattern, fixture)

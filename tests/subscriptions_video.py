@@ -29,9 +29,9 @@ def check_video_subscriptions(page, address):
         if show["kind"] == "series":
             title += f" 第 {show['season']} 季"
         return dict(id=key, title=title, kind=show["kind"], typeName=labels[show["kind"]],
-                    enabled=show["enabled"], status="订阅中" if show["enabled"] else "已暂停",
+                    enabled=show["enabled"], status=("异常" if show["kind"] == "av" else "订阅中") if show["enabled"] else "已暂停",
                     progress="待检查", updated=1735689600, image=show.get("image", ""),
-                    hint="已播 4 集，待补第 2、4 集" if show["kind"] == "series" else None)
+                    hint="JavDB 要求登录或验证" if show["kind"] == "av" else "已播 4 集，待补第 2、4 集" if show["kind"] == "series" else None)
 
     def fixture(route):
         action = route.request.url.rsplit("/", 1)[-1]
@@ -169,6 +169,8 @@ def check_video_subscriptions(page, address):
     page.get_by_text("没有符合条件的订阅").wait_for()
     page.get_by_label("搜索订阅").fill("abc")
     expect(page.locator(".subRow:enabled")).to_have_count(1)
+    expect(page.locator(".subRow")).to_contain_text("JavDB 要求登录或验证")
+    expect(page.locator(".subRow")).not_to_contain_text("待检查")
     page.route("**/api/subscriptions/toggle",
                lambda route: route.fulfill(status=409, json={"detail": "暂时无法更改订阅"}),
                times=1)
@@ -216,7 +218,9 @@ def check_video_subscriptions(page, address):
     button("返回订阅").click()
     button("暂停").click()
     button("恢复").click()
-    button("检查更新").click()
+    expect(button("检查更新")).to_have_count(0)
+    state["people"][0]["error"] = "私密人物来源暂不可用"
+    page.reload()
     page.get_by_text("私密人物来源暂不可用").wait_for()
     button("取消人物订阅").click()
     button("保留订阅").click()

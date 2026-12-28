@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
 import {
   airSchedule,
+  withDownloadProgress,
   subscriptionFraction,
   quarterTitle,
   displayTitle,
@@ -70,4 +71,37 @@ it("只有明确的完成数和总数才绘制进度", () => {
   for (const text of ["等待入库", "2/0", "13/12", "1/2/3", "-1/3"]) {
     expect(subscriptionFraction(text)).toBeUndefined();
   }
+});
+
+it("仅显示本条私密订阅的活动下载进度", () => {
+  const item: Item = {
+    kind: "av",
+    typeName: "AV 番号",
+    title: "DEMO-123",
+    id: "one",
+    updated: 0,
+    status: "下载中",
+    image: "",
+    enabled: true,
+    progress: "等待入库",
+  };
+  const job = {
+    key: "one",
+    title: "私密视频",
+    tag: "test",
+    at: 1,
+    state: "downloading",
+    progress: 0.25,
+    speed: 1048576,
+  };
+  const jobs = {
+    job,
+    other: { ...job, key: "two", progress: 0.5 },
+    done: { ...job, state: "完成", at: 2, progress: 1 },
+  };
+  const failed = { ...item, status: "异常" };
+  const [active, untouched] = withDownloadProgress([item, failed], jobs);
+  expect(active.progress).toBe("25.0% · 1.00 MiB/s");
+  expect(active.downloadFraction).toBe(0.25);
+  expect(untouched).toBe(failed);
 });
