@@ -4,7 +4,7 @@
 	branch = latest
 [submodule "server/subscriptions"]
 	path = server/subscriptions
-	url = ../mymedia-subscriptions
+	url = https://github.com/guangl/mymedia-subscriptions.git
 [submodule "server/metadata"]
 	path = server/metadata
-	url = ../mymedia-metadata
+	url = https://github.com/guangl/mymedia-metadata.git

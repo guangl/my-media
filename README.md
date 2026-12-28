@@ -365,7 +365,7 @@ export MYMEDIA_TEST_METADATA_BIN="$PWD/server/metadata/target/debug/mymedia-meta
 (cd server/subscriptions && uv run --frozen python -m pytest -q tests/test_metadata.py)
 ```
 
-元数据、订阅服务的相对 URL 分别对应同级的 `mymedia-metadata`、`mymedia-subscriptions` 仓库。仅有本地来源时，应先将本机 Git 配置的 `submodule.server/metadata.url` 和 `submodule.server/subscriptions.url` 指向各自的绝对路径，再用 `git -c protocol.file.allow=always submodule update --init -- server/metadata server/subscriptions` 初始化可信本地仓库。
+三个服务的公开仓库分别是 [mymedia-metadata](https://github.com/guangl/mymedia-metadata)、[mymedia-subscriptions](https://github.com/guangl/mymedia-subscriptions) 和 [mymedia-translation](https://github.com/guangl/mymedia-translation)。已有检出若仍指向本地仓库，先执行 `git submodule sync -- server/metadata server/subscriptions`，再按上面的命令检出锁定版本。
 
 在各服务根目录运行 `bash ci/coverage.sh`。订阅联测需要 FFmpeg、FFprobe 和上面的调试版可执行文件。完整 CI 在 rust 作业中验证三个子模块锁定的版本。[元数据服务](server/metadata/README.md#验证)要求 LLVM 原始行、函数、分支、代码区域和泛型实例覆盖率分别达到 100%，并独立核对源码行、函数和分支。验收要求每个服务分别达到 100% 的执行行或语句、分支结果和登记场景覆盖率，Rust 同时核对函数。场景对应各仓库 `ci/scenarios.json` 中登记的用例。新增行为需补充场景和断言。任何一项缺失，验收命令均返回非零。
 
