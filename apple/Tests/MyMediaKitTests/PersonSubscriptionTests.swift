@@ -5,6 +5,7 @@ import Testing
 
 #if os(macOS)
   import AppKit
+  import Observation
   import SwiftUI
 #endif
 
@@ -65,6 +66,10 @@ private func personSnapshot(privateEnabled: Bool = false) throws -> Subscription
 }
 
 #if os(macOS)
+  @MainActor @Observable private final class BrowserNavigation {
+    var path: [SubscriptionPage] = []
+  }
+
   @MainActor private final class PeopleFixture {
     var calls = [[String: Any]]()
     var operations: [String] { calls.compactMap { $0["op"] as? String } }
@@ -127,18 +132,39 @@ private func personSnapshot(privateEnabled: Bool = false) throws -> Subscription
     #expect(lookup.works.isEmpty && lookup.selected == nil && lookup.matches.count == 2)
   }
 
+  @MainActor private func capturePersonWorks(_ screen: SubscriptionWindow) throws {
+    if let dest = ProcessInfo.processInfo.environment["MYMEDIA_PEOPLE_SUBSCRIPTION_PROOF"] {
+      let view = try #require(screen.window.contentView)
+      let bitmap = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+      view.cacheDisplay(in: view.bounds, to: bitmap)
+      let data = try #require(bitmap.representation(using: .png, properties: [:]))
+      try data.write(to: URL(fileURLWithPath: dest))
+    }
+  }
+
   @Test @MainActor func subscriptionPersonSearchFollowsSelectedCreditsAndSavesAnExistingSeason()
     async throws
   {
-    let lookup = PersonLookup()
+    @Bindable var navigation = BrowserNavigation()
     let fixture = PeopleFixture()
     let library = try SubscriptionLibrary(personSnapshot())
     var refreshed = 0
     let screen = SubscriptionWindow(
-      NavigationStack {
+      NavigationStack(path: $navigation.path) {
         VideoSubscriptionBrowser(
           kind: .series, library: library, service: fixture.service, refresh: { refreshed += 1 },
-          manage: { _ in Issue.record("Expected a new work") }, lookup: lookup)
+          manage: { _ in Issue.record("Expected a new work") },
+          openPerson: { navigation.path.append(.person($0, $1)) }
+        )
+        .navigationDestination(for: SubscriptionPage.self) { page in
+          if case .person(let scope, let person) = page {
+            List {
+              PersonWorks(
+                scope: scope, person: person, library: library, service: fixture.service,
+                refresh: { refreshed += 1 }, manage: { _ in Issue.record("Expected a new work") })
+            }.subscriptionList()
+          }
+        }
       }, width: 360)
     defer { screen.close() }
     try await screen.wait("search by series or actor") { screen.fields.count == 2 }
@@ -153,25 +179,19 @@ private func personSnapshot(privateEnabled: Bool = false) throws -> Subscription
     try await screen.search()
     try await screen.wait("namesakes") { screen.rows >= count + 2 }
     try screen.press(row: screen.rows - 1, fromStart: 60)
-    try await screen.wait("seasons") { screen.fields.isEmpty && screen.rows >= 6 }
+    try await screen.wait("seasons") { screen.fields.isEmpty && screen.rows == 5 }
     #expect(fixture.operations == ["search", "works"])
     try screen.press(row: screen.rows - 1)
     try await screen.wait("save second season") { refreshed == 1 }
     let show = try #require(fixture.calls.last?["show"] as? [String: Any])
     #expect(show["season"] as? Int == 2)
-    if let dest = ProcessInfo.processInfo.environment["MYMEDIA_PEOPLE_SUBSCRIPTION_PROOF"] {
-      let view = try #require(screen.window.contentView)
-      let bitmap = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
-      view.cacheDisplay(in: view.bounds, to: bitmap)
-      let data = try #require(bitmap.representation(using: .png, properties: [:]))
-      try data.write(to: URL(fileURLWithPath: dest))
-    }
-    try screen.press(row: 1, fromStart: 82, fromBottom: 54)
+    try capturePersonWorks(screen)
+    try screen.press(row: 0, fromStart: 82, fromBottom: 54)
     try await screen.wait("subscribe to new works") { refreshed == 2 }
     #expect(fixture.operations == ["search", "works", "follow"])
     #expect(fixture.calls.last?["ref"] as? String == "tmdb:9")
     #expect(fixture.calls.last?["role"] as? String == "actor")
-    lookup.back()
+    navigation.path.removeLast()
     try await screen.wait("return without repeating a search") { screen.fields.count == 1 }
     #expect(screen.fields.first?.stringValue == " 陈川 ")
     #expect(fixture.calls.count == 4)
@@ -186,7 +206,8 @@ private func personSnapshot(privateEnabled: Bool = false) throws -> Subscription
       let screen = SubscriptionWindow(
         NavigationStack {
           VideoSubscriptionBrowser(
-            kind: kind, library: library, service: service, refresh: {}, manage: { _ in })
+            kind: kind, library: library, service: service, refresh: {}, manage: { _ in },
+            openPerson: { _, _ in })
         }, width: 320)
       defer { screen.close() }
       try await screen.wait("media tabs") { screen.fields.count == (kind == .series ? 2 : 1) }

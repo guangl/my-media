@@ -67,7 +67,7 @@ extension SubscriptionSnapshot {
 
 /// A provider can credit one person as both actor and director or use the same
 /// numeric ID for film and television. Keep all three parts of the identity.
-struct PersonScope: Equatable, Sendable {
+struct PersonScope: Hashable, Sendable {
   let kind: SubscriptionKind
   let role: PersonRole
 

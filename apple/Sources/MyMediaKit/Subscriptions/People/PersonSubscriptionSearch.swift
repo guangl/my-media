@@ -8,7 +8,8 @@ struct VideoSubscriptionBrowser: View {
   let refresh: () async -> Void
   let manage: (String) -> Void
   var message = ""
-  @State var lookup = PersonLookup()
+  let openPerson: (PersonScope, SubscriptionPerson) -> Void
+  @State private var lookup = PersonLookup()
   @State private var role: PersonRole?
 
   var body: some View {
@@ -29,7 +30,7 @@ struct VideoSubscriptionBrowser: View {
       }
       if library.data.people != nil, let role, let scope = PersonScope(kind: kind, role: role) {
         PersonSubscriptionSearch(
-          scope: scope, library: library, service: service, lookup: lookup
+          scope: scope, library: library, service: service, lookup: lookup, openPerson: openPerson
         ).id(role)
       } else {
         MediaSubscriptionSearch(
@@ -40,17 +41,6 @@ struct VideoSubscriptionBrowser: View {
     .subscriptionList()
     .refreshable { await refresh() }
     .onDisappear { lookup.cancel() }
-    .navigationDestination(item: selection) { person in
-      if let role, let scope = PersonScope(kind: kind, role: role), library.data.people != nil {
-        PersonWorks(
-          scope: scope, person: person, library: library, service: service,
-          refresh: refresh, manage: manage, works: lookup.works, reloadError: message)
-      }
-    }
-  }
-
-  private var selection: Binding<SubscriptionPerson?> {
-    Binding(get: { lookup.selected }, set: { if $0 == nil { lookup.back() } })
   }
 }
 
@@ -59,6 +49,7 @@ private struct PersonSubscriptionSearch: View {
   let library: SubscriptionLibrary
   let service: SubscriptionService
   let lookup: PersonLookup
+  let openPerson: (PersonScope, SubscriptionPerson) -> Void
   @State private var text = ""
   @Environment(\.dynamicTypeSize) private var typeSize
 
@@ -101,7 +92,7 @@ private struct PersonSubscriptionSearch: View {
       SubscriptionHeading(title: "选择" + scope.role.label, count: "共 \(lookup.matches.count) 人")
       ForEach(lookup.matches) { person in
         Button {
-          lookup.select(person, scope: scope, service: service)
+          openPerson(scope, person)
         } label: {
           HStack(spacing: 12) {
             if !typeSize.isAccessibilitySize {
@@ -134,15 +125,16 @@ private struct PersonSubscriptionSearch: View {
   }
 }
 
-private struct PersonWorks: View {
+struct PersonWorks: View {
   let scope: PersonScope
   let person: SubscriptionPerson
   let library: SubscriptionLibrary
   let service: SubscriptionService
   let refresh: () async -> Void
   let manage: (String) -> Void
-  let works: [SubscriptionCandidate]
-  let reloadError: String
+  @State private var lookup = PersonLookup()
+  @State private var requested = false
+  private var works: [SubscriptionCandidate] { lookup.works }
   @State private var message = ""
   @State private var following = false
   @State private var saving: SubscriptionID?
@@ -150,13 +142,24 @@ private struct PersonWorks: View {
   private var busy: Bool { following || saving != nil }
 
   var body: some View {
-    List {
-      if library.data.preview {
-        Text("验收副本 · 仅模拟匹配").font(.footnote).subscriptionRow()
+    Group {
+      if lookup.selected != nil {
+        details
+      } else if !lookup.message.isEmpty {
+        VStack(alignment: .leading, spacing: 12) {
+          Text(lookup.message)
+          Button("重新加载", systemImage: "arrow.clockwise", action: load)
+            .buttonStyle(MediaButtonStyle(.secondary))
+        }.subscriptionRow()
+      } else {
+        ProgressView("正在加载作品").frame(maxWidth: .infinity).subscriptionRow()
+          .onAppear {
+            // Returning from a sheet or a tab switch must not repeat a private request.
+            if !requested { load() }
+          }
       }
-      details
-      if !message.isEmpty || !reloadError.isEmpty {
-        Text(message.isEmpty ? reloadError : message).foregroundStyle(Color.subscriptionDetail)
+      if !message.isEmpty {
+        Text(message).foregroundStyle(Color.subscriptionDetail)
           .subscriptionRow()
       }
       if !works.isEmpty {
@@ -174,13 +177,12 @@ private struct PersonWorks: View {
         }
       }
     }
-    .subscriptionList()
-    .navigationTitle("人物作品")
-    #if os(iOS)
-      .navigationBarTitleDisplayMode(.inline)
-    #endif
-    .refreshable { await refresh() }
     .privacySensitive(scope.kind == .avCode)
+  }
+
+  private func load() {
+    requested = true
+    lookup.select(person, scope: scope, service: service)
   }
 
   private var worksTitle: String {
