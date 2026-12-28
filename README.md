@@ -132,7 +132,7 @@ Rust 服务从 [main.rs](server/app/src/main.rs) 启动。每个业务模块以�
 | 任务管理、订阅、领取与重试 | [jobs](server/app/src/jobs)、[jobs/worker](server/app/src/jobs/worker) |
 | 文件遍历、命名识别、探测和监听 | [文件遍历](server/app/src/media/files.rs)、[探测](server/app/src/media/probe.rs)、[识别](server/app/src/scanner/identify)、[监听](server/app/src/scanner/monitor.rs)、[挂载保护测试](server/app/src/scanner/tests.rs)和[扫描、任务恢复与慢订阅验收](tests/scan_load.py) |
 | 资料来源、候选查询与后台刷新 | [来源校验](server/app/src/providers)、[metadata](server/app/src/metadata) 下的 `source/`、`refresh/` |
-| 独立订阅服务 | [源码与测试](server/subscriptions)、[接入元数据服务](docs/元数据服务.md#接入订阅服务)、[部署与使用](docs/影视订阅.md) |
+| 独立订阅服务 | [Rust 服务入口](server/subscriptions/src/main.rs)、[调度](server/subscriptions/src/scheduler.rs)、[接口验收](server/subscriptions/tests/runtime.py)、[日剧整季包与分集核验](server/subscriptions/src/season_packs)、[接入元数据服务](docs/元数据服务.md#接入订阅服务)、[部署与使用](docs/影视订阅.md) |
 | 独立元数据服务 | [运行与 HTTP 接口](docs/元数据服务.md)、[来源库](server/metadata/providers/src)、[服务入口](server/metadata/src/main.rs)、[可选 Compose 配置](deploy/compose.metadata.yaml)、[联测](tests/metadata_service.py) |
 | 订阅预取 | [番号核验](server/app/src/metadata/harvest/providers/av/r18.rs)及[回归测试](server/app/src/metadata/harvest/providers/av/tests.rs)、[任务编排](server/app/src/subscriptions/prepare)、[共享作品信息和临时候选](server/app/src/prefetch) |
 | 片库元数据采集 | [候选匹配、语言回退与分集核验](server/app/src/metadata/source/collector)、[来源请求](server/app/src/metadata/source/mod.rs)、[自动采集请求合并](server/app/src/metadata/source/shared)、[手动批次去重与 PostgreSQL 缓存](server/app/src/metadata/reuse)、[刷新与字段锁](server/app/src/metadata/refresh)、[发行方简介回退](server/app/src/metadata/harvest/providers/av/s1)、[完整分集年度刷新](server/migrations/0021_annual_episodes.sql)、[番剧分集映射](server/app/src/metadata/refresh/mapping.rs)、[自动同步](server/app/src/metadata/mapping_sync)、[映射表](server/migrations/0010_anime_mapping.sql)、[入库回归](tests/m2.py) |
@@ -362,12 +362,13 @@ docker-compose -f deploy/compose.yaml config --quiet
 git submodule update --init -- server/metadata server/subscriptions
 cargo build --locked --manifest-path server/metadata/Cargo.toml
 export MYMEDIA_TEST_METADATA_BIN="$PWD/server/metadata/target/debug/mymedia-metadata"
-(cd server/subscriptions && uv run --frozen python -m pytest -q tests/test_metadata.py)
+(cd server/subscriptions && cargo test --locked && cargo build --locked)
+(cd server/subscriptions && python3 tests/runtime.py target/debug/mymedia-subscriptions)
 ```
 
 三个服务的公开仓库分别是 [mymedia-metadata](https://github.com/guangl/mymedia-metadata)、[mymedia-subscriptions](https://github.com/guangl/mymedia-subscriptions) 和 [mymedia-translation](https://github.com/guangl/mymedia-translation)。已有检出若仍指向本地仓库，先执行 `git submodule sync -- server/metadata server/subscriptions`，再按上面的命令检出锁定版本。
 
-在各服务根目录运行 `bash ci/coverage.sh`。订阅联测需要 FFmpeg、FFprobe 和上面的调试版可执行文件。完整 CI 在 rust 作业中验证三个子模块锁定的版本。[元数据服务](server/metadata/README.md#验证)要求 LLVM 原始行、函数、分支、代码区域和泛型实例覆盖率分别达到 100%，并独立核对源码行、函数和分支。验收要求每个服务分别达到 100% 的执行行或语句、分支结果和登记场景覆盖率，Rust 同时核对函数。场景对应各仓库 `ci/scenarios.json` 中登记的用例。新增行为需补充场景和断言。任何一项缺失，验收命令均返回非零。
+在各服务根目录运行 `bash ci/coverage.sh`。订阅服务运行时使用 Rust 和 FFmpeg。独立验收脚本使用 Python 标准库。完整兼容性测试另需 uv 和上面的元数据调试程序。Rust 订阅服务的 LLVM 报告写到 `server/subscriptions/coverage/subscriptions.lcov`。[订阅覆盖率检查](server/subscriptions/ci/check_rust.py)同时核对 [Rust 场景](server/subscriptions/ci/rust_scenarios.json)，旧版基准的覆盖率单独统计。完整 CI 在 rust 作业中验证三个子模块锁定的版本。[元数据服务](server/metadata/README.md#验证)要求 LLVM 原始行、函数、分支、代码区域和泛型实例覆盖率分别达到 100%，并独立核对源码行、函数和分支。验收要求每个服务分别达到 100% 的执行行或语句、分支结果和登记场景覆盖率，Rust 同时核对函数。场景对应各仓库 `ci/scenarios.json` 中登记的用例。新增行为需补充场景和断言。任何一项缺失，验收命令均返回非零。
 
 ### 翻译服务联测
 

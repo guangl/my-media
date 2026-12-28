@@ -2,9 +2,9 @@
 
 import argparse
 import json
-import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -47,15 +47,12 @@ def prepare(api, db, media):
 
 
 def publish(project, root):
-    env = {
-        "PATH": os.environ["PATH"],
-        "TMPDIR": str(root),
-        "PYTHONPATH": str(project),
-        "STATE": str(root / "isolated.json"),
-    }
+    binary = project / "target/debug/mymedia-subscriptions"
+    subprocess.run(["cargo", "build", "--locked", "--target-dir", project / "target"],
+                   cwd=project, check=True)
     output = subprocess.check_output(
-        [project / ".venv/bin/python", "-B", "tests/intake_fixture.py", root / "media"],
-        cwd=project, env=env, timeout=90,
+        [sys.executable, "tests/runtime.py", binary, "--media", root / "media"],
+        cwd=project, timeout=90,
     )
     targets = json.loads(output)
     assert targets.keys() == FOLDERS.keys()
@@ -372,7 +369,7 @@ def exercise_managed_arrival(db, root, source):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("project", type=Path, help="media-subscriptions checkout with uv sync completed")
+    parser.add_argument("project", type=Path, help="Rust subscription service checkout")
     args = parser.parse_args()
     with psycopg.connect(url, autocommit=True) as db, tempfile.TemporaryDirectory() as tmp:
         if not (__debug__ and db.info.dbname.startswith("mymedia_test")) or db.execute(

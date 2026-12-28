@@ -4,7 +4,6 @@ import argparse
 import json
 import os
 import secrets
-import socket
 import subprocess
 import tempfile
 from contextlib import contextmanager
@@ -20,19 +19,25 @@ from subscriptions_people import check_people_subscriptions
 @contextmanager
 def subscriptions(project, root):
     token = secrets.token_urlsafe()
-    env = dict(
-        PATH=os.environ["PATH"], PYTHONPATH=str(project), STATE=str(root / "fixture.json"),
-        LIBRARY=str(root / "library"), STAGE=str(root / "downloads"),
-        TOKEN=token, PREVIEW="1", AV_PREVIEW="1",
+    build = subprocess.check_output(
+        ["cargo", "test", "--locked", "--no-run", "--message-format=json-render-diagnostics"],
+        cwd=project, text=True,
     )
-    with socket.socket() as listener:
-        listener.bind(("127.0.0.1", 0))
-        listener.listen()
-        fd = listener.fileno()
-        endpoint = f"http://127.0.0.1:{listener.getsockname()[1]}"
-        command = [project / ".venv/bin/python", "-B", "tests/gateway_fixture.py", str(fd)]
-        service = subprocess.Popen(command, cwd=project, pass_fds=[fd], env=env)
+    [binary] = [row["executable"] for row in map(json.loads, build.splitlines())
+                if row.get("executable") and row["profile"]["test"]
+                and row["target"]["name"] == "mymedia-subscriptions"]
+    env = dict(
+        PATH=os.environ["PATH"], STATE=str(root / "fixture.json"),
+        LIBRARY=str(root / "library"), STAGE=str(root / "downloads"),
+        TOKEN=token, PREVIEW="1", AV_PREVIEW="1", MYMEDIA_TEST_GATEWAY="1",
+        MYMEDIA_BIND="127.0.0.1:0",
+    )
+    service = subprocess.Popen([binary, "--exact", "tests::gateway_fixture", "--nocapture"],
+                               cwd=project, env=env, stderr=subprocess.PIPE, text=True)
     try:
+        line = service.stderr.readline().strip()
+        assert line.startswith("订阅服务正在监听 127.0.0.1:"), line
+        endpoint = "http://" + line.split()[-1]
         yield dict(MYMEDIA_SUBSCRIPTIONS_TOKEN=token, MYMEDIA_SUBSCRIPTIONS_URL=endpoint)
     finally:
         service.terminate()
@@ -110,7 +115,7 @@ def browser_test(address):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("project", type=Path, help="media-subscriptions checkout with uv sync completed")
+    parser.add_argument("project", type=Path, help="Rust subscription service checkout")
     parser.add_argument("--apple", action="store_true", help="also test the Swift service client")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as tmp:
