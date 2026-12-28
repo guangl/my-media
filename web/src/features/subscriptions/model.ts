@@ -64,6 +64,18 @@ export function filterItems(items: Item[], text: string, type: string, status: s
       (!query || r.title.toLowerCase().includes(query)),
   );
 }
+export type Role = "director" | "actor" | "actress";
+export type Person = { name: string; ref: string; hint: string };
+export type PersonRule = Pick<Person, "ref" | "name"> & {
+  key: string;
+  kind: VideoKind;
+  role: Role;
+  enabled: boolean;
+  added: number;
+  at: number;
+  error: string;
+};
+
 export type Snapshot = {
   downloader?:
     | { connected: false }
@@ -77,6 +89,7 @@ export type Snapshot = {
     skipped?: number;
     error?: string;
   };
+  people?: PersonRule[];
   items: Item[];
   kinds: Kind[];
   sources?: Partial<Record<Kind, string>>;

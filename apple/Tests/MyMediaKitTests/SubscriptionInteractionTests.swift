@@ -34,6 +34,7 @@
       defer { screen.close() }
       try await screen.wait("series search") { screen.fields.count == 2 }
       #expect(fixture.requests("discover").isEmpty)
+      let initialRows = screen.rows
       try screen.fill("  海岸  ")
       try screen.fill("3", field: 1)
       try await screen.search()
@@ -42,7 +43,7 @@
       #expect(request["kind"] as? String == "series")
       #expect(request["q"] as? String == "海岸")
       #expect(request["season"] as? Int == 3)
-      try await screen.wait("subscription result row") { screen.rows >= 5 }
+      try await screen.wait("subscription result row") { screen.rows == initialRows + 2 }
       try screen.press(row: screen.rows - 1)
       try await screen.wait("refresh after save") { fixture.requests("state").count == 2 }
       let saved = try #require(fixture.saved["added"])
@@ -83,8 +84,8 @@
       let screen = SubscriptionWindow(
         SubscriptionContent(service: fixture.service, page: .add))
       defer { screen.close() }
-      try await screen.wait("type choices") { screen.rows == 4 }
-      try screen.press(row: 2, fromStart: 90)
+      try await screen.wait("type choices") { screen.rows == 3 }
+      try screen.press(row: 1, fromStart: 90)
       try await screen.wait("daily calendar") {
         fixture.requests("discover").count == 1 && screen.fields.count == 1 && screen.rows >= 5
       }

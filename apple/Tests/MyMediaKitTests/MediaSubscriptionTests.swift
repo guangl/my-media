@@ -59,6 +59,7 @@ private func mediaSnapshot() throws -> SubscriptionSnapshot {
   #expect(library.key(for: movie, kind: .movie) == "film")
   #expect(library.key(for: number, kind: .avCode) == "code")
   #expect(second.detail == "2025 · 第 2 季 · 共 8 集 · TMDB")
+  #expect(second.detail(includingSource: false) == "2025 · 第 2 季 · 共 8 集")
   #expect(movie.detail == "2025 · TMDB")
   #expect(number.detail == "JavDB")
   #expect(library.matching(type: "AV 番号", status: "订阅中", text: "zxz").map(\.id) == ["code"])

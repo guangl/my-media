@@ -30,6 +30,7 @@ fn allowed(action: &str) -> bool {
         action,
         "state"
             | "discover"
+            | "people"
             | "anibt"
             | "torrent"
             | "preview"

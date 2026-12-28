@@ -20,6 +20,7 @@ def check_video_subscriptions(page, address):
     searches, writes, images = [], [], []
     state = dict(shows=shows, jobs={}, events=[], preview=False, live=False, interval=60,
                  kinds=["anime", *labels], sources={"av": "仅检查指定的测试源"})
+    person = dict(name="星岛", ref="javdb:star2", hint="ABC-123")
 
     def item(key, show):
         title = show["title"]
@@ -49,7 +50,21 @@ def check_video_subscriptions(page, address):
             result = private if payload["kind"] == "av" else movie
             return route.fulfill(json=[result, result])
         writes.append((action, payload))
-        if action == "save":
+        if action == "people":
+            op = payload["op"]
+            if op == "search":
+                return route.fulfill(json=[person] if payload["q"] == person["name"] else [])
+            if op == "works":
+                return route.fulfill(json=[movie, private])
+            if op == "follow":
+                state["people"] = [dict(payload, key="rule", enabled=True, added=0, at=1, error="")]
+            elif op == "toggle":
+                state["people"][0]["enabled"] = payload["enabled"]
+            elif op == "refresh":
+                state["people"][0]["error"] = "私密人物来源暂不可用"
+            elif op == "unfollow":
+                state["people"] = []
+        elif action == "save":
             show = payload["show"]
             shows[show["kind"] + str(show["season"])] = show
         elif action == "toggle":
@@ -102,6 +117,7 @@ def check_video_subscriptions(page, address):
     button("添加订阅").click()
     button("AV 番号").click()
     page.get_by_text("仅检查指定的测试源").wait_for()
+    expect(button("按女优")).to_have_count(0)  # Older services omit people.
     number = page.get_by_label("番号", exact=True)
     expect(button("搜索")).to_be_disabled()
     assert number.get_attribute("autocomplete") == "off"
@@ -169,6 +185,43 @@ def check_video_subscriptions(page, address):
     button("取消订阅").click()
     page.get_by_role("dialog").wait_for(state="hidden")
     assert writes[-1] == ("delete", {"key": "av0"})
+    assert set(shows) == {"movie0", "series2"}
+
+    state["people"] = []
+    page.reload()
+    button("添加订阅").click()
+    button("AV 番号").click()
+    button("按女优").click()
+    field = page.get_by_label("女优姓名", exact=True)
+    field.fill("未匹配")
+    button("搜索").click()
+    page.get_by_text("没有匹配的女优").wait_for()
+    field.fill(person["name"])
+    button("搜索").click()
+    button("查看作品").click()
+    expect(button("订阅 ABC-123")).to_be_visible()
+    context = dict(kind="av", role="actress")
+    assert writes[-2] == ("people", dict(context, op="search", q=person["name"]))
+    assert writes[-1] == ("people", dict(context, op="works", ref=person["ref"]))
+    expect(page.locator(".subVideoRow")).to_have_count(1)
+    expect(page.locator(".subVideoRow img")).to_have_count(0)
+    button("返回人物列表").click()
+    button("查看作品").click()
+    button("订阅新作").click()
+    expect(button("已订阅新作")).to_be_disabled()
+    assert writes[-1] == ("people", dict(context, op="follow", ref=person["ref"], name=person["name"]))
+    button("返回类型").click()
+    button("返回订阅").click()
+    button("暂停").click()
+    button("恢复").click()
+    button("检查更新").click()
+    page.get_by_text("私密人物来源暂不可用").wait_for()
+    button("取消人物订阅").click()
+    button("保留订阅").click()
+    button("取消人物订阅").click()
+    button("确认取消").click()
+    expect(page.locator(".personRow")).to_have_count(0)
+    assert writes[-1] == ("people", dict(op="unfollow", key="rule"))
     assert set(shows) == {"movie0", "series2"}
     assert set(images) == {(tmdb, None), (tvmaze, None)}, images
     page.unroute(https, artwork)

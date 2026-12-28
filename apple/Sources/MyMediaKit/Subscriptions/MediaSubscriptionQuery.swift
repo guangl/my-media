@@ -18,14 +18,16 @@ extension SubscriptionShow {
     return .legacy(kind, bgm, seasonKey)
   }
 
-  var detail: String {
+  var detail: String { detail(includingSource: true) }
+
+  func detail(includingSource: Bool) -> String {
     var parts = [String]()
     if kind != SubscriptionKind.avCode.rawValue, let year, year > 0 { parts.append(String(year)) }
     if kind == SubscriptionKind.series.rawValue, let season, season > 0 {
       parts.append("第 \(season) 季")
       if total > 0 { parts.append("共 \(total) 集") }
     }
-    if let source, !source.isEmpty { parts.append(source) }
+    if includingSource, let source, !source.isEmpty { parts.append(source) }
     return parts.joined(separator: " · ")
   }
 }

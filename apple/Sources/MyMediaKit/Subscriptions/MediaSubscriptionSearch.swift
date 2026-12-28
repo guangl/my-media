@@ -19,14 +19,14 @@ struct MediaSubscriptionSearch: View {
   }
 
   var body: some View {
-    Section {
+    VStack(alignment: .leading, spacing: 8) {
       MediaQueryFields(
         kind: kind, text: $text, season: $season, searching: lookup.pending != nil, submit: submit
       )
       .disabled(saving != nil)
       .onChange(of: query) { lookup.reset() }
       .onDisappear { lookup.cancel() }
-    } footer: {
+
       VStack(alignment: .leading, spacing: 5) {
         if let source = library.data.sources?[kind.rawValue], !source.isEmpty {
           Text(source)
@@ -34,20 +34,21 @@ struct MediaSubscriptionSearch: View {
         if kind == .avCode {
           Label("按完整番号精确匹配。能访问服务器的用户都可以查看订阅，请在可信网络中管理。", systemImage: "lock.shield")
         }
-      }.font(.caption).foregroundStyle(.secondary)
+      }.font(.caption).foregroundStyle(Color.subscriptionDetail)
+    }.subscriptionRow()
+    if !lookup.message.isEmpty {
+      Text(lookup.message).foregroundStyle(Color.subscriptionDetail).subscriptionRow()
     }
-    if !lookup.message.isEmpty { Text(lookup.message).foregroundStyle(.secondary) }
     if !lookup.results.isEmpty {
-      Section("搜索结果") {
-        ForEach(lookup.results) { result in
-          let key = library.key(for: result.show, kind: kind)
-          let existing = key.flatMap { library.data.shows[$0] }
-          MediaSubscriptionResult(
-            kind: kind, show: result.show, existing: existing, working: saving == result.id
-          ) {
-            if let key { manage(key) } else { save(result) }
-          }.disabled(saving != nil)
-        }
+      SubscriptionHeading(title: "搜索结果", count: "共 \(lookup.results.count) 项")
+      ForEach(lookup.results) { result in
+        let key = library.key(for: result.show, kind: kind)
+        let existing = key.flatMap { library.data.shows[$0] }
+        MediaSubscriptionResult(
+          kind: kind, show: result.show, existing: existing, working: saving == result.id
+        ) {
+          if let key { manage(key) } else { save(result) }
+        }.disabled(saving != nil)
       }
     }
   }
@@ -75,31 +76,24 @@ struct MediaQueryFields: View {
   let kind: SubscriptionKind
   @Binding var text: String
   @Binding var season: String
+  @Environment(\.dynamicTypeSize) private var typeSize
+  @ScaledMetric private var seasonWidth: CGFloat = 52
   let searching: Bool
   let submit: () -> Void
 
   var body: some View {
     VStack(alignment: .leading, spacing: 12) {
-      HStack(spacing: 10) {
-        Image(systemName: kind == .avCode ? "lock.fill" : "magnifyingglass")
-          .foregroundStyle(.secondary).accessibilityHidden(true)
-        TextField(kind == .avCode ? "番号" : "作品名称", text: $text)
-          .autocorrectionDisabled().privacySensitive(kind == .avCode)
-          .submitLabel(.search).onSubmit(submit)
-        if searching {
-          ProgressView().controlSize(.small).accessibilityLabel("搜索中")
-        } else {
-          Button("搜索", action: submit)
-            .buttonStyle(MediaButtonStyle(.primary))
-            .disabled(MediaSubscriptionQuery(kind: kind, text: text, season: season) == nil)
-        }
-      }
+      SubscriptionQueryBar(
+        placeholder: kind == .avCode ? "输入完整番号" : kind == .series ? "搜索剧名" : "搜索片名",
+        text: $text, confidential: kind == .avCode, searching: searching,
+        canSubmit: MediaSubscriptionQuery(kind: kind, text: text, season: season) != nil,
+        submit: submit)
       if kind == .series {
         let number = MediaSubscriptionQuery.seasonNumber(season)
-        HStack {
+        HStack(spacing: 10) {
           Text("季号")
           TextField("季号", text: $season)
-            .frame(width: 52).multilineTextAlignment(.center)
+            .frame(width: seasonWidth).multilineTextAlignment(.center)
             .textFieldStyle(.roundedBorder)
             .onSubmit(submit)
             #if os(iOS)
@@ -111,7 +105,9 @@ struct MediaQueryFields: View {
             in: 1...999
           ).labelsHidden()
           Spacer()
-          Text("按季订阅").font(.caption).foregroundStyle(.secondary)
+          if !typeSize.isAccessibilitySize {
+            Text("按季订阅").font(.caption).foregroundStyle(Color.subscriptionDetail)
+          }
         }
         if number == nil {
           Text("请输入 1 到 999 之间的季号").font(.caption).foregroundStyle(.orange)
@@ -128,26 +124,53 @@ struct MediaSubscriptionResult: View {
   let working: Bool
   let action: () -> Void
 
+  @Environment(\.colorScheme) private var scheme
+  @Environment(\.mediaTint) private var custom
+  @Environment(\.dynamicTypeSize) private var typeSize
+
   var body: some View {
-    HStack(spacing: 12) {
+    HStack(spacing: 14) {
       SubscriptionThumbnail(
-        url: SubscriptionThumbnail.trustedURL(show.image, kind: kind.rawValue), symbol: kind.symbol)
-      VStack(alignment: .leading, spacing: 4) {
-        Text(show.displayTitle).font(.headline).lineLimit(2)
-        let detail = show.detail
-        if !detail.isEmpty {
-          Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+        url: SubscriptionThumbnail.trustedURL(show.image, kind: kind.rawValue), symbol: kind.symbol,
+        show: show)
+      let layout =
+        typeSize.isAccessibilitySize
+        ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
+        : AnyLayout(HStackLayout(spacing: 8))
+      layout {
+        VStack(alignment: .leading, spacing: 6) {
+          Text(show.displayTitle).font(.headline).lineLimit(typeSize.isAccessibilitySize ? nil : 2)
+          let detail = show.detail(includingSource: kind != .series)
+          if !detail.isEmpty {
+            Text(detail).font(.footnote).foregroundStyle(Color.subscriptionDetail)
+          }
+        }.frame(maxWidth: .infinity, alignment: .leading)
+        if working {
+          ProgressView().controlSize(.small).accessibilityLabel("保存中")
+        } else {
+          control
         }
-      }.privacySensitive(kind == .avCode)
-      Spacer(minLength: 0)
-      if working {
-        ProgressView().controlSize(.small).accessibilityLabel("保存中")
-      } else if let existing {
-        Button(existing.enabled == false ? "已暂停" : "已订阅", action: action)
-          .buttonStyle(MediaButtonStyle()).accessibilityHint("管理订阅").fixedSize()
-      } else {
-        Button("订阅", action: action).buttonStyle(MediaButtonStyle(.primary)).fixedSize()
       }
-    }.accessibilityElement(children: .contain)
+    }
+    .privacySensitive(kind == .avCode)
+    .accessibilityElement(children: .contain)
+    .subscriptionRow(vertical: 9)
+  }
+
+  private var control: some View {
+    let title = existing == nil ? "订阅" : existing?.enabled == false ? "已暂停" : "已订阅"
+    let icon = existing == nil ? "plus" : existing?.enabled == false ? "pause.fill" : "checkmark"
+    let color =
+      existing == nil ? MediaPalette.link(custom, scheme: scheme) : Color.subscriptionDetail
+    return Button(action: action) {
+      Label(title, systemImage: icon).labelStyle(.titleAndIcon)
+        .font(.subheadline.weight(.semibold)).foregroundStyle(color)
+        .padding(.horizontal, 12).padding(.vertical, 7).frame(minHeight: 34)
+        .background(color.opacity(0.12), in: Capsule())
+        .frame(minHeight: 44).fixedSize()
+    }
+    .buttonStyle(MediaCardButtonStyle())
+    .accessibilityLabel([title, show.displayTitle, show.detail].joined(separator: "，"))
+    .accessibilityHint(existing == nil ? "添加作品订阅" : "管理订阅")
   }
 }
