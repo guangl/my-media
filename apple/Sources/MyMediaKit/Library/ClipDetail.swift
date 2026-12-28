@@ -177,9 +177,9 @@ extension ClipDetail {
           }
         ).disabled(resolvingEpisode)
         VStack(alignment: .leading, spacing: 14) {
-          if !store.message.isEmpty { Text(store.message).foregroundStyle(.secondary) }
-          if !message.isEmpty { Text(message).foregroundStyle(.secondary) }
-          if let reason = item.episodeBlock { Text(reason).foregroundStyle(.secondary) }
+          if !store.message.isEmpty { ShelfSyncNotice(store: store) }
+          if !message.isEmpty { MediaNotice(message, .error) }
+          if let reason = item.episodeBlock { MediaNotice(reason, .warning) }
           #if os(macOS)
             desktopSections
           #else

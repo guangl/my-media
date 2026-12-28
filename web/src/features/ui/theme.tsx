@@ -1,4 +1,13 @@
-import { Button, Checkbox, createTheme, Radio, Select, Switch } from "@mantine/core";
+import {
+  ActionIcon,
+  Button,
+  Checkbox,
+  createTheme,
+  Progress,
+  Radio,
+  Select,
+  Switch,
+} from "@mantine/core";
 import { Check, ChevronDown } from "lucide-react";
 
 export const theme = createTheme({
@@ -34,6 +43,12 @@ export const theme = createTheme({
         }
         return { root: {} };
       },
+    }),
+    ActionIcon: ActionIcon.extend({
+      defaultProps: { color: "var(--accent)", variant: "subtle" },
+    }),
+    Progress: Progress.extend({
+      defaultProps: { color: "var(--accent)" },
     }),
     Checkbox: Checkbox.extend({
       defaultProps: { color: "var(--accent)", iconColor: "var(--on-accent)", radius: "6px" },

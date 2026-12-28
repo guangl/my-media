@@ -161,15 +161,13 @@ public struct ShelfHome: View {
             }.padding(.horizontal, Cinema.inset)
           }
           if theme?.remote != nil {
-            Button("外观同步冲突，选择保留的版本") { styling = true }.buttonStyle(MediaButtonStyle(.inline))
+            MediaNotice("外观同步冲突", .warning) {
+              Button("选择保留的版本") { styling = true }
+            }.padding(.horizontal, Cinema.inset)
           }
           if !store.message.isEmpty || source == .offline {
-            HStack {
-              Text(store.message.isEmpty ? "未能加载媒体库。" : store.message).foregroundStyle(.secondary)
-              if !store.conflict {
-                MediaRetry { refresh += 1 }.disabled(loading)
-              }
-            }.padding(.horizontal, Cinema.inset)
+            ShelfSyncNotice(store: store, retry: { refresh += 1 })
+              .disabled(loading).padding(.horizontal, Cinema.inset)
           }
           if store.conflict {
             Section("待同步操作") {

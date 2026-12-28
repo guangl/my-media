@@ -51,9 +51,7 @@ struct WatchOrder: View {
               }
               VStack(alignment: .leading, spacing: 6) {
                 Text("播放列表名称").foregroundStyle(.secondary)
-                TextField("播放列表名称", text: $selection.title)
-                  .textFieldStyle(.plain).padding(10)
-                  .mediaFieldSurface(radius: 8)
+                TextField("播放列表名称", text: $selection.title).mediaField()
               }
               HStack(spacing: 12) {
                 if !savedID.isEmpty {
@@ -70,9 +68,7 @@ struct WatchOrder: View {
               }.controlSize(.large)
             }
           }.mediaCard()
-          if !store.message.isEmpty {
-            Text(store.message).foregroundStyle(.secondary).padding(.top, 8)
-          }
+          if !store.message.isEmpty { ShelfSyncNotice(store: store).padding(.top, 8) }
           if single {
             Text("仅找到这一项。创建后可在播放列表中添加更多影片。")
               .foregroundStyle(.secondary).padding(.top, 16)
@@ -94,7 +90,7 @@ struct WatchOrder: View {
                 Toggle("跳过总集篇", isOn: $selection.skipRecaps)
               }
             }.toggleStyle(MediaCheckboxStyle()).controlSize(.small)
-            if selection.rows.count > 5000 { Text("最多选择 5000 项，仅显示前 5001 项。") }
+            if selection.rows.count > 5000 { MediaNotice("最多选择 5000 项，仅显示前 5001 项。", .warning) }
             Divider()
             List {
               ForEach(selection.rows) { row in
@@ -170,7 +166,7 @@ struct WatchOrder: View {
           VStack(alignment: .leading, spacing: 14) {
             Text("勾选要加入的分集，拖动调整播放顺序。保存后可在「播放列表」中连播，不影响原剧集顺序。")
               .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            TextField("播放列表名称", text: $selection.title).textFieldStyle(.roundedBorder)
+            TextField("播放列表名称", text: $selection.title).mediaField()
             ViewThatFits(in: .horizontal) {
               HStack(spacing: 20) {
                 sortActions
@@ -196,9 +192,11 @@ struct WatchOrder: View {
             if !savedID.isEmpty {
               NavigationLink("打开播放列表") { PlaylistView(store: store, id: savedID) }
             }
-            if !store.message.isEmpty { Text(store.message) }
+            if !store.message.isEmpty { ShelfSyncNotice(store: store) }
           }.padding(.vertical, 14).listRowSeparator(.hidden)
-          if selection.rows.count > 5000 { Text("候选超过片单上限，请排除部分条目。仅显示前 5001 项。") }
+          if selection.rows.count > 5000 {
+            MediaNotice("候选超过片单上限，请排除部分条目。仅显示前 5001 项。", .warning)
+          }
           ForEach(selection.rows) { row in
             rowToggle(row)
           }.onMove { source, destination in

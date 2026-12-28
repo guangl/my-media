@@ -87,7 +87,7 @@ struct DownloadStorage: View {
             MediaButtonStyle(.inline)
           )
           .disabled(!copies.contains { store.removable($0) })
-          if !issue.isEmpty { Text(issue).foregroundStyle(.secondary) }
+          if !issue.isEmpty { MediaNotice(issue, .error) }
         }
         let groups = Dictionary(grouping: copies) { row in
           guard let clip = row.clip else { return [row.item] }

@@ -1,5 +1,6 @@
-import { Button, TextInput, NumberInput, Select } from "@mantine/core";
+import { Button, TextInput, Select } from "@mantine/core";
 import { Clock3 } from "lucide-react";
+import { NumberStepper } from "../ui/NumberStepper";
 import type { Kind, Limit, WindowPlan, Change } from "./queue";
 
 export function QueueSettings({
@@ -109,15 +110,13 @@ export function QueueSettings({
               defaultValue={plan.cron}
               maxLength={120}
             />
-            <NumberInput
+            <NumberStepper
               name="minutes"
               label="持续时间（分钟）"
               min={1}
               max={1440}
-              allowDecimal={false}
               required
               defaultValue={plan.minutes}
-              hideControls
             />
             <Button variant="light" type="submit" disabled={busy}>
               保存时段

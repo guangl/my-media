@@ -5,6 +5,7 @@ import { useState } from "react";
 import { api } from "../../api/client";
 import type { ServiceConfig } from "../../gen/mymedia/v1/system_pb";
 import { useAction } from "../common/useAction";
+import type { ActionFeedback } from "../ui/Notice";
 import { ActionNotice, Notice } from "../ui/Notice";
 import { Panel } from "../ui/Panel";
 import { message } from "../common/message";
@@ -107,7 +108,9 @@ export function Services() {
         ) : query.data ? (
           <Service provider={provider} row={row} refresh={() => void query.refetch()} />
         ) : (
-          <p>暂时无法读取配置</p>
+          <Notice kind={query.isPending ? "info" : "warning"}>
+            {query.isPending ? "正在读取服务配置…" : "暂时无法读取配置"}
+          </Notice>
         )}
       </details>
     );
@@ -177,7 +180,7 @@ export function Services() {
         description="本地扫描和播放可以跳过全部连接。在线匹配会发送片名和年份，剧集还会查询 TVmaze 的公开资料。"
       >
         <Stack gap="sm">
-          {query.isError && <p role="alert">读取服务配置失败</p>}
+          {query.isError && <Notice kind="error">读取服务配置失败</Notice>}
           {services.map(([provider, title, feature, description]) =>
             service(provider, title, feature, description),
           )}
@@ -202,7 +205,7 @@ function Service({
   const [username, setUser] = useState(row?.username ?? "");
   const [secret, setSecret] = useState("");
   const [busy, setBusy] = useState(false);
-  const [feedback, report] = useState<{ ok: boolean; text: string }>();
+  const [feedback, report] = useState<ActionFeedback>();
   async function submit(action: string) {
     if (action === "remove" && !confirm("移除此服务的连接配置？")) return;
     setBusy(true);

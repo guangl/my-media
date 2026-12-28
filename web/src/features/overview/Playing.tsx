@@ -1,3 +1,4 @@
+import { EmptyState } from "../ui/EmptyState";
 import { postJson, readJson } from "../../api/management";
 import { MonitorPlay, Radio } from "lucide-react";
 import { useState } from "react";
@@ -5,6 +6,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Button, Group, Progress } from "@mantine/core";
 import { mediaRate, playbackClient } from "../common/status";
 import { PanelHeader } from "../ui/Panel";
+import { Notice } from "../ui/Notice";
 
 type Stream = {
   id: string;
@@ -59,16 +61,13 @@ export function Playing() {
         title="播放会话"
         actions={sessions.isSuccess && <span className="tally">{sessions.data.length}</span>}
       />
-      {error && <p role="alert">终止操作失败，请重试。</p>}
+      {error && <Notice kind="error">终止操作失败，请重试。</Notice>}
       {sessions.isError ? (
-        <p>播放状态不可用</p>
+        <Notice kind="error">播放状态不可用</Notice>
       ) : sessions.isPending ? (
-        <p>正在读取…</p>
+        <Notice>正在读取…</Notice>
       ) : !sessions.data.length ? (
-        <div className="idle">
-          <MonitorPlay aria-hidden />
-          <p>暂无播放会话</p>
-        </div>
+        <EmptyState icon={MonitorPlay}>暂无播放会话</EmptyState>
       ) : (
         sessions.data.map((s) => (
           <article key={s.id}>
@@ -102,13 +101,13 @@ export function Playing() {
               {!!s.prefetchedBytes && (
                 <span>额外预取 {(s.prefetchedBytes / 1048576).toFixed(1)} MiB</span>
               )}
-              {s.diagnosis && (
-                <span role="status">
-                  {s.diagnosis}
-                  {s.drops != null && ` · 累计丢帧 ${s.drops}`}
-                </span>
-              )}
             </p>
+            {s.diagnosis && (
+              <Notice kind="warning">
+                {s.diagnosis}
+                {s.drops != null && ` · 累计丢帧 ${s.drops}`}
+              </Notice>
+            )}
           </article>
         ))
       )}

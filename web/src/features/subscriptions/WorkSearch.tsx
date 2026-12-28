@@ -1,18 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import {
-  Alert,
-  Button,
-  Group,
-  Paper,
-  SimpleGrid,
-  Stack,
-  Text,
-  UnstyledButton,
-} from "@mantine/core";
+import { Button, Group, Paper, SimpleGrid, Stack, UnstyledButton } from "@mantine/core";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { LayoutGrid, List as ListIcon } from "lucide-react";
 import { subscriptionRequest } from "../../api/client";
 import { ChoiceGroup } from "../ui/ChoiceGroup";
+import { Notice } from "../ui/Notice";
 import { SearchField } from "../ui/SearchField";
 import { StepSelect } from "../common/StepSelect";
 import { AirProgress } from "./AirProgress";
@@ -211,10 +203,10 @@ export function WorkSearch({
             )}
           </>
         )}
-        {results.isFetching && <Text c="dimmed">正在加载…</Text>}
-        {results.error && <Alert>{results.error.message}</Alert>}
-        {subscribe.error && <Alert>{subscribe.error.message}</Alert>}
-        {rows?.length === 0 && <Text>没有匹配的作品</Text>}
+        {results.isFetching && <Notice>正在加载…</Notice>}
+        {results.error && <Notice kind="error">{results.error.message}</Notice>}
+        {subscribe.error && <Notice kind="error">{subscribe.error.message}</Notice>}
+        {rows?.length === 0 && <Notice>没有匹配的作品</Notice>}
         <SimpleGrid
           className={calendar ? "mediaGrid workGrid subCalendar" : undefined}
           cols={{ base: 1, sm: 2, lg: 3 }}

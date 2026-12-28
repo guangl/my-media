@@ -36,8 +36,10 @@ struct AddSubscription: View {
       }.subscriptionRow()
     }
     if !inactive.isEmpty {
-      Text("暂未接入 · " + inactive.map(\.label).joined(separator: "、"))
-        .font(.footnote).foregroundStyle(Color.subscriptionDetail).subscriptionRow(vertical: 12)
+      MediaInlineState(
+        "暂未接入 · " + inactive.map(\.label).joined(separator: "、"), icon: "info.circle"
+      )
+      .subscriptionRow(vertical: 12)
     }
   }
 

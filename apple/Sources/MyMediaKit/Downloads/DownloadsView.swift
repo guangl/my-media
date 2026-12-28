@@ -23,7 +23,7 @@ struct DownloadsView: View {
         #else
           MediaSearchLayout("搜索本机副本", query: $search) {
             List {
-              if !store.message.isEmpty { Text(store.message).foregroundStyle(.secondary) }
+              if !store.message.isEmpty { MediaNotice(store.message, .warning) }
               ForEach(rows, id: \.key) { row in
                 VStack(alignment: .leading, spacing: 8) {
                   if let file = store.localFile(row), let clip = row.playbackClip {
@@ -63,9 +63,7 @@ struct DownloadsView: View {
                     if row.size > 0 {
                       MediaProgress(Double(row.received) / Double(row.size), label: "下载进度")
                     }
-                    if !row.problem.isEmpty {
-                      Text(row.problem).font(.caption).foregroundStyle(.secondary)
-                    }
+                    if !row.problem.isEmpty { problem(row) }
                   }
 
                   if let clip = row.clip, store.localFile(row) != nil {
@@ -161,7 +159,7 @@ extension DownloadsView {
       let pending = rows.filter { !keys.contains($0.key) }
       return ScrollView {
         LazyVStack(alignment: .leading, spacing: 18) {
-          if !store.message.isEmpty { Text(store.message).foregroundStyle(.secondary) }
+          if !store.message.isEmpty { MediaNotice(store.message, .warning) }
           if !pending.isEmpty {
             MediaHeading("下载任务")
             ForEach(pending, id: \.key) { row in
@@ -181,9 +179,11 @@ extension DownloadsView {
                   MediaProgress(Double(row.received) / Double(row.size), label: "下载进度")
                 }
                 if !row.problem.isEmpty {
-                  Text(row.problem).foregroundStyle(.secondary)
+                  problem(row)
                 } else if !row.queued && !store.running(row) {
-                  Text(row.ready ? "本机文件不可用" : "已暂停").foregroundStyle(.secondary)
+                  MediaInlineState(
+                    row.ready ? "本机文件不可用" : "已暂停",
+                    icon: row.ready ? "exclamationmark.circle" : "pause.circle", warning: row.ready)
                 }
                 controls(row)
               }.mediaCard()
@@ -301,6 +301,12 @@ extension DownloadsView {
       let right = (Int(rhs.season) ?? 0, Int(rhs.episode) ?? 0)
       return left < right
     }
+  }
+
+  private func problem(_ row: OfflineCopy) -> some View {
+    MediaInlineState(
+      row.problem, icon: row.queued ? "clock.arrow.circlepath" : "exclamationmark.circle",
+      warning: true)
   }
 
   private func controls(_ row: OfflineCopy) -> some View {

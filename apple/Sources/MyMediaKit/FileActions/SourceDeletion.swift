@@ -284,14 +284,15 @@ struct SourceDeletion: View {
           }
           Text("已扣除硬链接。快照、压缩或稀疏文件可能影响实际释放空间。")
             .font(.caption).foregroundStyle(.secondary)
-          TextField("输入“确认永久删除”", text: $model.phrase)
+          TextField("输入“确认永久删除”", text: $model.phrase).mediaField()
           Button("永久删除", role: .destructive) { perform() }
+            .buttonStyle(MediaButtonStyle(.primary))
             .disabled(model.phrase != DeletePlan.phrase)
         } else if !model.needsReview {
           selection
         }
         if model.busy { MediaLoading() }
-        if !model.message.isEmpty { Text(model.message).foregroundStyle(.red) }
+        if !model.message.isEmpty { MediaNotice(model.message, .error).textSelection(.enabled) }
       }.formStyle(.grouped).disabled(model.busy)
         .navigationTitle("删除服务器源文件")
         .toolbar {
@@ -325,25 +326,19 @@ struct SourceDeletion: View {
       if model.scope == "batch" {
         if clip.supportsEpisodes && complete == nil {
           if batchFailed {
-            MediaInlineState("读取失败，请重新选择范围", icon: "exclamationmark.circle")
+            MediaNotice("读取失败，请重新选择范围", .error)
           } else {
             MediaLoading("正在读取完整集数")
           }
         }
         ForEach(batchRows, id: \.id) { item in
-          Toggle(
-            isOn: Binding(
-              get: { model.selected.contains(item.id) },
-              set: {
-                if $0 { model.selected.insert(item.id) } else { model.selected.remove(item.id) }
-              })
-          ) {
+          Toggle(isOn: $model.selected.mediaChecked([item.id])) {
             VStack(alignment: .leading) {
               Text(verbatim: URL(fileURLWithPath: item.path).lastPathComponent)
               Text(verbatim: item.path).font(.caption).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             }
-          }
+          }.toggleStyle(MediaCheckboxStyle())
         }
       }
       Button("预览删除清单") { perform() }.buttonStyle(MediaButtonStyle())

@@ -13,6 +13,7 @@ import { releaseOptions, ReleaseStatus } from "./Release";
 import { HealthPanel, StoragePanel } from "./ServerPanels";
 import { Summary } from "./Summary";
 import type { Report } from "./Summary";
+import { Notice } from "../ui/Notice";
 import "./overview.css";
 
 export function Overview() {
@@ -74,11 +75,9 @@ export function Overview() {
         </div>
       </div>
       {state.isError ? (
-        <p role="alert" className="warn">
-          无法连接服务器，请检查网络后重新检测。
-        </p>
+        <Notice kind="error">无法连接服务器，请检查网络后重新检测。</Notice>
       ) : state.isPending || !data ? (
-        <p role="status">正在连接服务器…</p>
+        <Notice>正在连接服务器…</Notice>
       ) : (
         <div className="overviewGrid">
           <LibraryPanel
@@ -117,7 +116,7 @@ export function Overview() {
         </div>
         <div>
           {release.isError ? (
-            <span className="warn">暂时无法获取服务端版本信息。</span>
+            <Notice kind="warning">暂时无法获取服务端版本信息。</Notice>
           ) : (
             release.data && <ReleaseStatus release={release.data} />
           )}

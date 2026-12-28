@@ -87,10 +87,7 @@ public struct ConnectionView: View {
               .tint.opacity(0.12), in: .rect(cornerRadius: 12))
           VStack(alignment: .leading, spacing: 4) {
             Text(URL(string: address)?.host() ?? "家庭媒体库").font(.headline)
-            HStack(spacing: 6) {
-              Circle().fill(online ? Color.green : Color.secondary).frame(width: 7, height: 7)
-              Text(message).font(.subheadline).foregroundStyle(.secondary)
-            }
+            connectionStatus
           }
           Spacer()
           Button("重新检测", systemImage: "arrow.clockwise") { request = UUID() }
@@ -100,11 +97,10 @@ public struct ConnectionView: View {
         if editingAddress || address.isEmpty {
           Text("服务器地址").font(.subheadline).foregroundStyle(.secondary)
           TextField("https://media.example.com", text: $input)
-            .labelsHidden().textFieldStyle(.plain).padding(10)
-            .mediaFieldSurface(radius: 8)
+            .labelsHidden().mediaField()
             .disabled(validation.busy).onSubmit { verifyAddress() }
           Text("可填写域名或 IP 和端口，省略协议时使用 HTTP。").font(.caption).foregroundStyle(.secondary)
-          if !validation.message.isEmpty { Text(validation.message).foregroundStyle(.secondary) }
+          if !validation.message.isEmpty { MediaNotice(validation.message, .error) }
           HStack {
             Spacer()
             if !address.isEmpty {
@@ -113,7 +109,7 @@ public struct ConnectionView: View {
                 editingAddress = false
                 validation.reset()
               }
-              .disabled(validation.busy)
+              .buttonStyle(MediaButtonStyle(.secondary)).disabled(validation.busy)
             }
             Button(validation.busy ? "正在连接…" : "连接") { verifyAddress() }
               .buttonStyle(MediaButtonStyle(.primary)).disabled(validation.busy || input.isEmpty)
@@ -136,6 +132,10 @@ public struct ConnectionView: View {
     }
   #endif
 
+  private var connectionStatus: some View {
+    MediaInlineState(message, icon: online ? "checkmark.circle.fill" : "network")
+  }
+
   private var settings: some View {
     Form {
       #if os(iOS)
@@ -144,10 +144,7 @@ public struct ConnectionView: View {
             Image(systemName: "server.rack").font(.system(size: 34, weight: .medium))
               .foregroundStyle(.tint).padding(16).background(.tint.opacity(0.1), in: Circle())
             MediaHeading(URL(string: address)?.host() ?? "未连接")
-            HStack(spacing: 6) {
-              Circle().fill(online ? Color.green : Color.secondary).frame(width: 8, height: 8)
-              Text(message).font(.subheadline).foregroundStyle(.secondary)
-            }
+            connectionStatus
           }.frame(maxWidth: .infinity).padding(.vertical, 12)
         }.listRowBackground(Color.clear)
         Section("服务器") {
@@ -156,12 +153,8 @@ public struct ConnectionView: View {
             validation.reset()
             editingAddress = true
           } label: {
-            HStack {
-              Text("地址").foregroundStyle(.primary)
-              Spacer()
-              Text(address.isEmpty ? "添加服务器" : address).foregroundStyle(.secondary).lineLimit(1)
-              Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(.tertiary)
-            }.contentShape(Rectangle())
+            MediaLinkLabel(
+              "地址", icon: "link", value: address.isEmpty ? "添加服务器" : address, chevron: true)
           }.buttonStyle(MediaCardButtonStyle())
           if !address.isEmpty {
             Button("重新检测", systemImage: "arrow.clockwise") { request = UUID() }.buttonStyle(
@@ -179,12 +172,13 @@ public struct ConnectionView: View {
             Form {
               Section("服务器地址") {
                 TextField("https://media.example.com", text: $input)
+                .mediaField()
                 .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
                 .disabled(validation.busy)
                 Text("可填写域名或 IP 和端口，省略协议时使用 HTTP。").font(.caption).foregroundStyle(.secondary)
               }
               if !validation.message.isEmpty {
-                Text(validation.message).foregroundStyle(.secondary)
+                MediaNotice(validation.message, .error)
               }
               Button(validation.busy ? "正在连接…" : "连接并保存") {
                 Task {
@@ -220,7 +214,9 @@ public struct ConnectionView: View {
             Text("目录 \(row.completedRoots)/\(row.totalRoots) · \(Int(row.speed)) 个文件/秒")
             if row.etaSeconds > 0 { Text("预计剩余 \(row.etaSeconds) 秒") }
           }
-          if !row.reason.isEmpty { Text(row.reason).foregroundStyle(.secondary) }
+          if !row.reason.isEmpty {
+            MediaNotice(row.reason, row.status == "failed" ? .error : .info)
+          }
         }
       }
     }

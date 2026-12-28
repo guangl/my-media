@@ -19,7 +19,7 @@ import { flushSync } from "react-dom";
 import { api, statusOptions } from "../../api/client";
 import type { Library } from "../../gen/mymedia/v1/system_pb";
 import { useAction } from "../common/useAction";
-import { ActionNotice } from "../ui/Notice";
+import { ActionNotice, Notice } from "../ui/Notice";
 import { Review } from "../configuration/Libraries";
 import { Settings } from "../configuration/Settings";
 import { Segments } from "../segments/Segments";
@@ -70,9 +70,18 @@ export function SettingsPage() {
           <Appearance />
           <SubscriptionSettings />
           {status.isError ? (
-            <Button onClick={() => void status.refetch()}>重新连接</Button>
+            <Notice
+              kind="error"
+              action={{
+                label: "重新连接",
+                onClick: () => void status.refetch(),
+                disabled: status.isFetching,
+              }}
+            >
+              无法读取设置
+            </Notice>
           ) : !data ? (
-            <p>正在读取设置…</p>
+            <Notice>正在读取设置…</Notice>
           ) : !data.initialized ? (
             <Link to="/setup">前往媒体库完成首次配置</Link>
           ) : (
@@ -81,7 +90,7 @@ export function SettingsPage() {
               <Apprise />
               <Segments />
               {libs.isError ? (
-                <p role="alert">无法读取媒体库配置</p>
+                <Notice kind="error">无法读取媒体库配置</Notice>
               ) : (
                 libs.data && (
                   <>
@@ -235,9 +244,9 @@ function Template({ lib, refresh }: { lib: Library; refresh: () => void }) {
         <p>点击字段插入模板，用 / 分隔目录。必须包含片名。</p>
         <div className="templateFields">
           {Object.entries(fields).map(([key, label]) => (
-            <button type="button" key={key} onClick={() => insert(key)}>
+            <Button type="button" key={key} variant="default" px="xs" onClick={() => insert(key)}>
               {label} <code>{"{" + key + "}"}</code>
-            </button>
+            </Button>
           ))}
         </div>
         <p>

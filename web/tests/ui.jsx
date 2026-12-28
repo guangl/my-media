@@ -9,6 +9,7 @@ import {
 import {
   Captions,
   CheckSquare,
+  ChevronsLeftRight,
   FilePenLine,
   LayoutGrid,
   List,
@@ -26,6 +27,7 @@ import { Appearance } from "../src/features/settings/Appearance";
 import { ChoiceGroup, PresetGroup } from "../src/features/ui/ChoiceGroup";
 import { MultiChoice } from "../src/features/ui/MultiChoice";
 import { CheckboxGroup, RadioGroup } from "../src/features/ui/OptionGroup";
+import { Pager } from "../src/features/ui/Pager";
 import { Panel, SettingRow } from "../src/features/ui/Panel";
 import { SectionLinks } from "../src/features/ui/SectionLinks";
 import { CaptionExample, FilterExample, NoticeExample } from "./uiExamples";
@@ -36,6 +38,7 @@ const sections = [
   { id: "appearance", title: "外观", icon: Palette },
   { id: "numbers", title: "数值调节", icon: Captions },
   { id: "search", title: "搜索与筛选", icon: Search },
+  { id: "pages", title: "分页", icon: ChevronsLeftRight },
   { id: "notices", title: "操作反馈", icon: MessageSquareText },
   { id: "options", title: "单选与多选", icon: CheckSquare },
   { id: "choices", title: "选择与开关", icon: SlidersHorizontal },
@@ -210,6 +213,15 @@ function FormExample() {
   );
 }
 
+function PaginationExample() {
+  const [offset, setOffset] = useState(0);
+  return (
+    <Panel id="pages" title="分页">
+      <Pager label="示例分页" offset={offset} pageSize={30} total={76} onChange={setOffset} />
+    </Panel>
+  );
+}
+
 function Gallery() {
   return (
     <main className="settingsPage">
@@ -226,6 +238,7 @@ function Gallery() {
           <Appearance />
           <CaptionExample />
           <FilterExample />
+          <PaginationExample />
           <NoticeExample />
           <Options />
           <Choices />

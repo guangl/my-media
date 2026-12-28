@@ -66,14 +66,13 @@
       try await wait("editable query") { !self.fields.isEmpty }
       let input = try #require(fields.first)
       let frame = input.convert(input.bounds, to: nil)
-      if let button = controls(NSButton.self).first(where: {
-        let rect = $0.convert($0.bounds, to: nil)
-        return rect.minX > frame.maxX && abs(rect.midY - frame.midY) < 1
-      }) {
-        try press(button)
-      } else {
-        try click(NSPoint(x: frame.maxX + 30, y: frame.midY))
-      }
+      // The search field includes a clear button. Submit at the trailing end of its row.
+      let table = try #require(controls(NSTableView.self).first)
+      let row = table.row(at: table.convert(NSPoint(x: frame.midX, y: frame.midY), from: nil))
+      try #require((0..<table.numberOfRows).contains(row))
+      let bounds = table.rect(ofRow: row)
+      let target = table.convert(NSPoint(x: bounds.maxX - 46, y: bounds.midY), to: nil)
+      try click(NSPoint(x: target.x, y: frame.midY))
     }
 
     func press(_ button: NSButton) throws {

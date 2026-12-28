@@ -8,7 +8,6 @@ import {
   HardDrive,
   Plug,
   FolderCheck,
-  CircleAlert,
 } from "lucide-react";
 import { languageOptions } from "../libraries/languages";
 import { DirectoryPicker } from "../libraries/DirectoryPicker";
@@ -17,6 +16,7 @@ import { labels } from "../common/taskLabels";
 import { LibrarySettings } from "../libraries/LibrarySettings";
 import { localOnly, providers } from "../libraries/options";
 import { Panel } from "../ui/Panel";
+import { Notice } from "../ui/Notice";
 import { Schedule } from "./Schedule";
 import { Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
@@ -59,6 +59,7 @@ export function Libraries() {
   async function scan(id: string) {
     try {
       setError("");
+      setNotice("");
       await api.manageTask({ action: "scan", id });
       setNotice("扫描已提交，可在任务页查看进度。");
     } catch (e) {
@@ -67,7 +68,7 @@ export function Libraries() {
   }
   return (
     <>
-      {state.isError && <p className="warn">读取媒体库失败，请检查数据库连接。</p>}
+      {state.isError && <Notice kind="error">读取媒体库失败，请检查数据库连接。</Notice>}
       {!!state.data?.libraries.length && (
         <div className="libraryList">
           {state.data.libraries.map((l) => (
@@ -133,11 +134,7 @@ export function Libraries() {
           <LibrarySettings key={editing.id} lib={editing} />
         </Modal>
       )}
-      {notice && (
-        <p className="ok" role="status">
-          {notice}
-        </p>
-      )}
+      {notice && <Notice kind="success">{notice}</Notice>}
       <section className="panel" id="new-library">
         <form
           onSubmit={form.onSubmit(async (v) => {
@@ -185,11 +182,7 @@ export function Libraries() {
               />
             </div>
             <DirectoryPicker value={roots} onChange={setRoots} />
-            {error && (
-              <p role="alert" className="warn">
-                {error}
-              </p>
-            )}
+            {error && <Notice kind="error">{error}</Notice>}
             <Group>
               <Button type="submit" disabled={!roots.length} loading={busy}>
                 创建并扫描
@@ -279,7 +272,7 @@ export function Review({ data, libraries }: { data: GetStatusResponse; libraries
           <Plug aria-hidden />
           <h3>外部服务</h3>
           {services.isError ? (
-            <p className="warn">读取服务配置失败，请刷新页面后重试。</p>
+            <Notice kind="error">读取服务配置失败，请刷新页面后重试。</Notice>
           ) : (
             <p>
               {services.isPending
@@ -299,7 +292,9 @@ export function Review({ data, libraries }: { data: GetStatusResponse; libraries
               ? "核对目录权限、采集来源和最近一次扫描，不连接外部服务。"
               : "可在媒体库页面添加第一个媒体库。"}
           </p>
-          {!!offline && <p className="warn">{offline} 个库有目录不可用，请核对挂载和读写权限。</p>}
+          {!!offline && (
+            <Notice kind="warning">{offline} 个库有目录不可用，请核对挂载和读写权限。</Notice>
+          )}
         </div>
         {!!libraries.length && (
           <Button
@@ -313,11 +308,7 @@ export function Review({ data, libraries }: { data: GetStatusResponse; libraries
           </Button>
         )}
       </div>
-      {review.isError && (
-        <p role="alert" className="warn">
-          无法核对配置，请检查连接后重试。
-        </p>
-      )}
+      {review.isError && <Notice kind="error">无法核对配置，请检查连接后重试。</Notice>}
       {review.isSuccess && !review.isFetching && (
         <div aria-live="polite">
           {review.data.map((row) => (
@@ -335,10 +326,9 @@ export function Review({ data, libraries }: { data: GetStatusResponse; libraries
                 {row.status ? labels[row.status] : "暂无近期记录"}
               </span>
               {row.problems.map((problem) => (
-                <div key={problem} className="reviewProblem" role="alert">
-                  <CircleAlert size={16} aria-hidden />
+                <Notice key={problem} kind="error">
                   {problem}
-                </div>
+                </Notice>
               ))}
             </div>
           ))}

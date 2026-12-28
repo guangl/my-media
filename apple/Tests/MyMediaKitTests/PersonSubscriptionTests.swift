@@ -168,10 +168,8 @@ private func personSnapshot(privateEnabled: Bool = false) throws -> Subscription
       }, width: 360)
     defer { screen.close() }
     try await screen.wait("search by series or actor") { screen.fields.count == 2 }
-    let selector = try #require(screen.controls(NSSegmentedControl.self).first)
-    selector.selectedSegment = 1
-    let action = try #require(selector.action)
-    try #require(selector.sendAction(action, to: selector.target))
+    // The fixture's preview notice occupies row zero. The second choice is the actor search.
+    try screen.press(row: 1, fromEnd: 72)
     try await screen.wait("open name input") { screen.fields.count == 1 }
     let count = screen.rows
     try screen.fill(" 陈川 ")
@@ -203,22 +201,19 @@ private func personSnapshot(privateEnabled: Bool = false) throws -> Subscription
     let fixture = PeopleFixture()
     let service = fixture.service
     for kind in [SubscriptionKind.movie, .series, .avCode] {
-      let screen = SubscriptionWindow(
-        NavigationStack {
-          VideoSubscriptionBrowser(
-            kind: kind, library: library, service: service, refresh: {}, manage: { _ in },
-            openPerson: { _, _ in })
-        }, width: 320)
+      let browser = VideoSubscriptionBrowser(
+        kind: kind, library: library, service: service, refresh: {}, manage: { _ in },
+        openPerson: { _, _ in })
+      let screen = SubscriptionWindow(NavigationStack { browser }, width: 320)
       defer { screen.close() }
       try await screen.wait("media tabs") { screen.fields.count == (kind == .series ? 2 : 1) }
-      let selector = try #require(screen.controls(NSSegmentedControl.self).first)
-      #expect(selector.segmentCount == PersonRole.choices(for: kind).count + 1)
-      selector.selectedSegment = selector.segmentCount - 1
-      let action = try #require(selector.action)
-      try #require(selector.sendAction(action, to: selector.target))
+      #expect(
+        browser.searchOptions.map(\.0) == [nil] + PersonRole.choices(for: kind).map(Optional.some))
+      try screen.press(row: 1, fromEnd: 64)
       let role = try #require(PersonRole.choices(for: kind).last)
       try await screen.wait("person search") {
         screen.fields.count == 1
+          && screen.fields.first?.placeholderString == "搜索" + role.label + "姓名"
       }
       let count = fixture.calls.count
       try screen.fill("同名人物")

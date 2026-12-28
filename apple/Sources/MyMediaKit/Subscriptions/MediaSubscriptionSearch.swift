@@ -37,7 +37,7 @@ struct MediaSubscriptionSearch: View {
       }.font(.caption).foregroundStyle(Color.subscriptionDetail)
     }.subscriptionRow()
     if !lookup.message.isEmpty {
-      Text(lookup.message).foregroundStyle(Color.subscriptionDetail).subscriptionRow()
+      MediaNotice(lookup.message, lookup.noMatches ? .info : .error).subscriptionRow()
     }
     if !lookup.results.isEmpty {
       SubscriptionHeading(title: "搜索结果", count: "共 \(lookup.results.count) 项")
@@ -90,27 +90,25 @@ struct MediaQueryFields: View {
         submit: submit)
       if kind == .series {
         let number = MediaSubscriptionQuery.seasonNumber(season)
-        HStack(spacing: 10) {
-          Text("季号")
-          TextField("季号", text: $season)
-            .frame(width: seasonWidth).multilineTextAlignment(.center)
-            .textFieldStyle(.roundedBorder)
-            .onSubmit(submit)
-            #if os(iOS)
-              .keyboardType(.numberPad)
-            #endif
-          Stepper(
-            "季号",
-            value: Binding(get: { number ?? 1 }, set: { season = String($0) }),
-            in: 1...999
-          ).labelsHidden()
-          Spacer()
-          if !typeSize.isAccessibilitySize {
-            Text("按季订阅").font(.caption).foregroundStyle(Color.subscriptionDetail)
+        MediaSettingRow("季号") {
+          HStack(spacing: 8) {
+            if !typeSize.isAccessibilitySize {
+              Text("按季订阅").font(.caption).foregroundStyle(Color.subscriptionDetail)
+            }
+            Button("减少季号", systemImage: "minus") { season = String((number ?? 1) - 1) }
+              .buttonStyle(MediaButtonStyle(.icon)).disabled((number ?? 1) <= 1)
+            TextField("季号", text: $season)
+              .multilineTextAlignment(.center).mediaField().frame(width: min(108, seasonWidth + 12))
+              .onSubmit(submit)
+              #if os(iOS)
+                .keyboardType(.numberPad)
+              #endif
+            Button("增加季号", systemImage: "plus") { season = String((number ?? 1) + 1) }
+              .buttonStyle(MediaButtonStyle(.icon)).disabled((number ?? 1) >= 999)
           }
         }
         if number == nil {
-          Text("请输入 1 到 999 之间的季号").font(.caption).foregroundStyle(.orange)
+          MediaNotice("请输入 1 到 999 之间的季号", .warning)
         }
       }
     }.padding(.vertical, 4)
@@ -124,8 +122,6 @@ struct MediaSubscriptionResult: View {
   let working: Bool
   let action: () -> Void
 
-  @Environment(\.colorScheme) private var scheme
-  @Environment(\.mediaTint) private var custom
   @Environment(\.dynamicTypeSize) private var typeSize
 
   var body: some View {
@@ -146,7 +142,7 @@ struct MediaSubscriptionResult: View {
           }
         }.frame(maxWidth: .infinity, alignment: .leading)
         if working {
-          ProgressView().controlSize(.small).accessibilityLabel("保存中")
+          MediaLoading().controlSize(.small).accessibilityLabel("保存中")
         } else {
           control
         }
@@ -160,17 +156,9 @@ struct MediaSubscriptionResult: View {
   private var control: some View {
     let title = existing == nil ? "订阅" : existing?.enabled == false ? "已暂停" : "已订阅"
     let icon = existing == nil ? "plus" : existing?.enabled == false ? "pause.fill" : "checkmark"
-    let color =
-      existing == nil ? MediaPalette.link(custom, scheme: scheme) : Color.subscriptionDetail
-    return Button(action: action) {
-      Label(title, systemImage: icon).labelStyle(.titleAndIcon)
-        .font(.subheadline.weight(.semibold)).foregroundStyle(color)
-        .padding(.horizontal, 12).padding(.vertical, 7).frame(minHeight: 34)
-        .background(color.opacity(0.12), in: Capsule())
-        .frame(minHeight: 44).fixedSize()
-    }
-    .buttonStyle(MediaCardButtonStyle())
-    .accessibilityLabel([title, show.displayTitle, show.detail].joined(separator: "，"))
-    .accessibilityHint(existing == nil ? "添加作品订阅" : "管理订阅")
+    return Button(title, systemImage: icon, action: action)
+      .buttonStyle(MediaButtonStyle(existing == nil ? .primary : .secondary)).fixedSize()
+      .accessibilityLabel([title, show.displayTitle, show.detail].joined(separator: "，"))
+      .accessibilityHint(existing == nil ? "添加作品订阅" : "管理订阅")
   }
 }

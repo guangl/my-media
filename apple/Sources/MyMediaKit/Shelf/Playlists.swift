@@ -51,7 +51,7 @@ struct PlaylistView: View {
   let id: String
   @State var clips: [Clip] = []
   var onDelete: (() -> Void)?
-  @State private var status = ""
+  @State private var status: (text: String, kind: MediaNoticeKind)?
   @State private var loading = true
   @Environment(\.dismiss) private var dismiss
 
@@ -74,7 +74,7 @@ struct PlaylistView: View {
               if !list.summary.isEmpty { Text(list.summary).font(.subheadline) }
             }
           }
-          if !status.isEmpty { Text(status).foregroundStyle(.secondary) }
+          if let status { MediaNotice(status.text, status.kind) }
           if let current = clips.first(where: { $0.id == list.currentID && $0.playable })
             ?? clips.first(where: \.playable)
           {
@@ -163,14 +163,15 @@ struct PlaylistView: View {
 
   private func download(_ list: Playlist) {
     guard let downloads = DownloadStore.shared else {
-      status = "无法打开本机下载，请检查可用空间。"
+      status = ("无法打开本机下载，请检查可用空间。", .error)
       return
     }
     downloads.enqueue(clips, server: store.client.address)
-    status = "请在本机下载中查看进度。"
+    var message = "请在本机下载中查看进度。"
     let unavailable = list.items.count - clips.filter(\.playable).count
-    if unavailable > 0 { status += "其中 \(unavailable) 项不可用。" }
-    if !downloads.message.isEmpty { status += downloads.message }
+    if unavailable > 0 { message += "其中 \(unavailable) 项不可用。" }
+    if !downloads.message.isEmpty { message += downloads.message }
+    status = (message, unavailable > 0 || !downloads.message.isEmpty ? .warning : .info)
   }
 }
 

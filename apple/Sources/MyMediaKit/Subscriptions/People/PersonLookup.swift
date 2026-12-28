@@ -8,6 +8,7 @@ import Observation
   private(set) var matches = [SubscriptionPerson]()
   private(set) var selected: SubscriptionPerson?
   private(set) var works = [SubscriptionCandidate]()
+  private(set) var noMatches = false
   var message = ""
 
   func reset() {
@@ -24,6 +25,7 @@ import Observation
     cancel()
     selected = nil
     works = []
+    noMatches = false
     message = ""
   }
 
@@ -36,7 +38,7 @@ import Observation
       self.matches = people.filter {
         !$0.ref.isEmpty && !$0.name.isEmpty && seen.insert($0.ref).inserted
       }
-      if self.matches.isEmpty { self.message = "没有找到匹配的人物" }
+      self.noMatches = self.matches.isEmpty
     }
   }
 

@@ -3,11 +3,11 @@ import SwiftUI
 package enum MediaMetrics {
   #if os(macOS)
     static let inlineHeight: CGFloat = 24
-    static let height: CGFloat = 34
+    package static let height: CGFloat = 34
     static let actionHeight: CGFloat = 40
   #else
     static let inlineHeight: CGFloat = 44
-    static let height: CGFloat = 44
+    package static let height: CGFloat = 44
     static let actionHeight: CGFloat = 44
   #endif
   static let inset: CGFloat = 14

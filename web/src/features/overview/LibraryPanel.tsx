@@ -3,6 +3,7 @@ import { ArrowUpRight, ChevronRight, LibraryBig, Plus, TriangleAlert } from "luc
 import type { Library } from "../../gen/mymedia/v1/system_pb";
 import { LibraryArtwork } from "../libraries/LibraryArtwork";
 import { PanelHeader } from "../ui/Panel";
+import { Notice } from "../ui/Notice";
 
 export function LibraryPanel({
   enabled,
@@ -21,11 +22,9 @@ export function LibraryPanel({
   return (
     <div className="libraryFocus">
       {enabled && loading ? (
-        <p role="status">正在读取媒体库…</p>
+        <Notice>正在读取媒体库…</Notice>
       ) : enabled && failed ? (
-        <p role="alert" className="warn">
-          读取媒体库失败，请重新检测。
-        </p>
+        <Notice kind="error">读取媒体库失败，请重新检测。</Notice>
       ) : enabled && libs.length ? (
         <>
           <PanelHeader

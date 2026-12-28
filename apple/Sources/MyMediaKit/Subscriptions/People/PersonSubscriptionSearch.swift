@@ -12,19 +12,18 @@ struct VideoSubscriptionBrowser: View {
   @State private var lookup = PersonLookup()
   @State private var role: PersonRole?
 
+  var searchOptions: [(PersonRole?, String)] {
+    let title = kind == .avCode ? "番号" : kind == .series ? "剧名" : "片名"
+    return [(nil, title)] + PersonRole.choices(for: kind).map { ($0, $0.label) }
+  }
+
   var body: some View {
     List {
       if library.data.preview {
-        Text("验收副本 · 仅模拟匹配").font(.footnote).subscriptionRow()
+        MediaNotice("验收副本 · 仅模拟匹配").subscriptionRow()
       }
       if library.data.people != nil {
-        Picker("搜索方式", selection: $role) {
-          Text(kind == .avCode ? "番号" : kind == .series ? "剧名" : "片名").tag(PersonRole?.none)
-          ForEach(PersonRole.choices(for: kind), id: \.self) { option in
-            Text(option.label).tag(Optional(option))
-          }
-        }.pickerStyle(.segmented).labelsHidden()
-          .controlSize(.large)
+        MediaChoiceGroup("搜索方式", selection: $role, options: searchOptions)
           .onChange(of: role) { lookup.reset() }
           .subscriptionRow(vertical: 10)
       }
@@ -36,7 +35,7 @@ struct VideoSubscriptionBrowser: View {
         MediaSubscriptionSearch(
           kind: kind, library: library, service: service, refresh: refresh, manage: manage)
       }
-      if !message.isEmpty { Text(message).subscriptionRow() }
+      if !message.isEmpty { MediaNotice(message, .error).subscriptionRow() }
     }
     .subscriptionList()
     .refreshable { await refresh() }
@@ -56,8 +55,10 @@ private struct PersonSubscriptionSearch: View {
   var body: some View {
     Group {
       search
-      if !lookup.message.isEmpty {
-        Text(lookup.message).foregroundStyle(Color.subscriptionDetail).subscriptionRow()
+      if lookup.noMatches {
+        MediaInlineState("没有找到匹配的人物", icon: "magnifyingglass").subscriptionRow()
+      } else if !lookup.message.isEmpty {
+        MediaNotice(lookup.message, .error).subscriptionRow()
       }
     }
     .privacySensitive(scope.kind == .avCode)
@@ -79,13 +80,10 @@ private struct PersonSubscriptionSearch: View {
         Text("人物资料来自 " + source).font(.footnote).foregroundStyle(Color.subscriptionDetail)
       }
       if text.isEmpty && lookup.matches.isEmpty {
-        VStack(spacing: 8) {
-          Image(systemName: scope.kind == .avCode ? "lock.shield" : "person.crop.circle")
-            .font(.largeTitle).foregroundStyle(.secondary).accessibilityHidden(true)
-          Text("按" + scope.role.label + "订阅").font(.headline)
-          Text("搜索姓名后，可选择已有作品或订阅新作。").font(.subheadline)
-            .foregroundStyle(Color.subscriptionDetail)
-        }.multilineTextAlignment(.center).frame(maxWidth: .infinity).padding(.vertical, 32)
+        MediaEmptyState(
+          "按" + scope.role.label + "订阅",
+          systemImage: scope.kind == .avCode ? "lock.shield" : "person.crop.circle",
+          description: Text("搜索姓名后，可选择已有作品或订阅新作。"))
       }
     }.subscriptionRow()
     if !lookup.matches.isEmpty {
@@ -146,21 +144,18 @@ struct PersonWorks: View {
       if lookup.selected != nil {
         details
       } else if !lookup.message.isEmpty {
-        VStack(alignment: .leading, spacing: 12) {
-          Text(lookup.message)
-          Button("重新加载", systemImage: "arrow.clockwise", action: load)
-            .buttonStyle(MediaButtonStyle(.secondary))
+        MediaNotice(lookup.message, .error) {
+          MediaRetry("重新加载", action: load)
         }.subscriptionRow()
       } else {
-        ProgressView("正在加载作品").frame(maxWidth: .infinity).subscriptionRow()
+        MediaLoading("正在加载作品").frame(maxWidth: .infinity).subscriptionRow()
           .onAppear {
             // Returning from a sheet or a tab switch must not repeat a private request.
             if !requested { load() }
           }
       }
       if !message.isEmpty {
-        Text(message).foregroundStyle(Color.subscriptionDetail)
-          .subscriptionRow()
+        MediaNotice(message, .error).subscriptionRow()
       }
       if !works.isEmpty {
         SubscriptionHeading(
@@ -207,15 +202,13 @@ struct PersonWorks: View {
       PersonRuleControls(rule: rule, service: service, refresh: refresh).subscriptionRow()
     }
     if works.isEmpty {
-      Text("暂无可确认的相关作品").foregroundStyle(Color.subscriptionDetail).subscriptionRow()
+      MediaInlineState("暂无可确认的相关作品", icon: "film").subscriptionRow()
     } else if rule == nil {
-      Label(
+      MediaNotice(
         scope.kind == .series
           ? "新剧自动按季订阅，已有剧集可单独选季。"
-          : "新收录的作品自动订阅，已有作品可单独添加。",
-        systemImage: "info.circle"
-      ).font(.footnote).foregroundStyle(Color.subscriptionDetail)
-        .fixedSize(horizontal: false, vertical: true).subscriptionRow()
+          : "新收录的作品自动订阅，已有作品可单独添加。"
+      ).subscriptionRow()
     }
   }
 

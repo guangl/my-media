@@ -1,6 +1,7 @@
-import { useState } from "react";
+import { SearchField } from "../ui/SearchField";
+import { useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Button, Checkbox, Group, Select, Textarea, TextInput } from "@mantine/core";
+import { Button, Checkbox, FileButton, Group, Select, Textarea, TextInput } from "@mantine/core";
 import type { CatalogItem, Library } from "../../gen/mymedia/v1/system_pb";
 import { providers } from "../libraries/options";
 import { call, kinds, lines, previewLibrary } from "./model";
@@ -112,6 +113,7 @@ export function HarvestDraft({
     visible,
     show,
   } = draft;
+  const resetFolder = useRef<() => void>(null);
   async function loadLibrary(filter: { missing: string } | { targets: CatalogItem[] }) {
     const { works, count } = await previewLibrary(lib.id, kind, filter);
     show(works);
@@ -129,13 +131,13 @@ export function HarvestDraft({
       }));
     const result = await call<{ batch: string; count: number }>(lib.id, "submit", { items });
     history(result.batch);
-    setNotice("已提交 " + result.count + " 部作品");
+    setNotice("已提交 " + result.count + " 部作品", "success");
     show([]);
     setInput("");
   }
   return (
     <>
-      <Group grow align="end">
+      <div className="harvestFields">
         <Select
           label="默认类型"
           value={kind}
@@ -153,7 +155,7 @@ export function HarvestDraft({
           value={langs}
           onChange={(e) => setLangs(e.target.value)}
         />
-      </Group>
+      </div>
       <small>
         最多 8 种语言，用逗号分隔。
         {config.data?.translation
@@ -176,7 +178,7 @@ export function HarvestDraft({
             onClick={() =>
               run(async () => {
                 await call(lib.id, "validate", { provider: source });
-                setNotice("已验证保存的凭据");
+                setNotice("已验证保存的凭据", "success");
               })
             }
           >
@@ -219,27 +221,35 @@ export function HarvestDraft({
         >
           使用库内所选 ({selection.length})
         </Button>
-        <label className="folder">
-          选择文件夹
-          <input
-            type="file"
-            multiple
-            ref={(el) => el?.setAttribute("webkitdirectory", "")}
-            onChange={(e) => {
-              const paths = Array.from(e.target.files ?? [], (f) => f.webkitRelativePath);
-              e.target.value = "";
-              void run(async () => {
-                const r = await call<{
-                  works: Work[];
-                  skipped: number;
-                  unrecognized: string[];
-                }>(lib.id, "preview", { paths });
-                show(r.works);
-                setNotice("已跳过 " + r.skipped + " 个文件 " + r.unrecognized.join("、"));
-              });
-            }}
-          />
-        </label>
+        <FileButton
+          multiple
+          disabled={busy}
+          ref={(el) => el?.setAttribute("webkitdirectory", "")}
+          resetRef={resetFolder}
+          onChange={(files) => {
+            const paths = files.map((f) => f.webkitRelativePath);
+            resetFolder.current?.();
+            if (!paths.length) return;
+            void run(async () => {
+              const r = await call<{
+                works: Work[];
+                skipped: number;
+                unrecognized: string[];
+              }>(lib.id, "preview", { paths });
+              show(r.works);
+              setNotice(
+                "已跳过 " + r.skipped + " 个文件 " + r.unrecognized.join("、"),
+                r.skipped ? "warning" : "info",
+              );
+            });
+          }}
+        >
+          {(props) => (
+            <Button type="button" variant="default" {...props}>
+              选择文件夹
+            </Button>
+          )}
+        </FileButton>
       </Group>
       <small>
         文件夹只提交相对文件名。库内所选会沿用已有匹配。关闭面板后，已提交的任务继续执行。
@@ -269,10 +279,11 @@ export function HarvestDraft({
               仅选当前结果
             </Button>
           </Group>
-          <TextInput
+          <SearchField
+            aria-label="查找片名或文件"
             placeholder="查找片名或文件"
             value={find}
-            onChange={(e) => setFind(e.target.value)}
+            onChange={setFind}
           />
           <section>
             {visible.map(({ work: w, i }) => (

@@ -6,6 +6,7 @@ package struct ComponentGallery: View {
   @State private var playback = GalleryPlayback()
   @State private var appearance = MediaAppearance.system
   @State private var amount = 10
+  @State private var playlistName = ""
   @State private var saved = false
   @State private var disabled = false
   @State private var liked = false
@@ -34,6 +35,10 @@ package struct ComponentGallery: View {
             .font(.footnote).foregroundStyle(.secondary)
         }
         section("按钮与设置") {
+          TextField("播放列表名称", text: $playlistName)
+            .mediaField().disabled(disabled)
+            .onChange(of: playlistName) { saved = false }
+            .onSubmit { saved = true }
           buttons
           Divider()
           MediaAmount("快进时长", $amount, 1...120, "秒", [5, 10, 15, 30, 60])
@@ -129,6 +134,7 @@ package struct ComponentGallery: View {
         saved.toggle()
       }.buttonStyle(MediaButtonStyle(.primary))
       Button("重置") {
+        playlistName = ""
         saved = false
         liked = false
       }.buttonStyle(MediaButtonStyle())
@@ -144,6 +150,7 @@ package struct ComponentGallery: View {
         liked.toggle()
       }.buttonStyle(MediaButtonStyle(.capsule))
       Button("移除", role: .destructive) {
+        playlistName = ""
         saved = false
         liked = false
       }
@@ -196,7 +203,7 @@ private struct GalleryOptions: View {
           "导出内容", selection: $fields,
           options: choices.map { MediaOption($0, $0) }, selectAll: true)
         if fields.isEmpty {
-          Text("请至少选择一项导出内容").font(.footnote).foregroundStyle(.red)
+          MediaNotice("请至少选择一项导出内容", .warning)
         }
       }
       Divider()

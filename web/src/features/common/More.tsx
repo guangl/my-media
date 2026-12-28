@@ -1,3 +1,4 @@
+import { Button } from "@mantine/core";
 import { useEffect, useRef } from "react";
 
 export function More({ load, busy, failed }: { load: () => void; busy: boolean; failed: boolean }) {
@@ -16,7 +17,13 @@ export function More({ load, busy, failed }: { load: () => void; busy: boolean; 
   }, [busy, failed, load]);
   return (
     <div ref={end} className="loadMore">
-      {failed ? <button onClick={load}>加载失败，点击重试</button> : busy ? "加载中…" : null}
+      {failed ? (
+        <Button type="button" variant="subtle" onClick={load}>
+          加载失败，点击重试
+        </Button>
+      ) : busy ? (
+        <span role="status">加载中…</span>
+      ) : null}
     </div>
   );
 }

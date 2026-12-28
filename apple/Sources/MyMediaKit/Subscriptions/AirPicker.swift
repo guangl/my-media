@@ -15,12 +15,8 @@ struct AirPicker: View {
   }
   private var seasonControls: some View {
     HStack(spacing: 2) {
-      Button {
-        choose(season - 1)
-      } label: {
-        Label("上一季", systemImage: "chevron.left").labelStyle(.iconOnly)
-          .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
-      }.disabled(season == -1)
+      Button("上一季", systemImage: "chevron.left") { choose(season - 1) }
+        .buttonStyle(MediaButtonStyle(.icon)).disabled(season == -1)
       Menu {
         ForEach(-1...1, id: \.self) { offset in
           Button(schedule.label(offset) + " · " + ["上一季", "当季", "下一季"][offset + 1]) {
@@ -29,13 +25,9 @@ struct AirPicker: View {
         }
       } label: {
         Label(schedule.label(season), systemImage: "calendar").fixedSize()
-      }
-      Button {
-        choose(season + 1)
-      } label: {
-        Label("下一季", systemImage: "chevron.right").labelStyle(.iconOnly)
-          .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
-      }.disabled(season == 1)
+      }.buttonStyle(.borderless)
+      Button("下一季", systemImage: "chevron.right") { choose(season + 1) }
+        .buttonStyle(MediaButtonStyle(.icon)).disabled(season == 1)
     }
   }
 
@@ -61,7 +53,6 @@ struct AirPicker: View {
           viewPicker
         }
       }
-      .buttonStyle(.borderless)
       .font(.subheadline)
       if !wall {
         let accent = MediaPalette.fill(custom, scheme: scheme)
@@ -81,8 +72,8 @@ struct AirPicker: View {
                 .foregroundStyle(offset == selected ? ink : Color.secondary)
                 .background(
                   offset == selected ? accent : Color.secondary.opacity(0.06),
-                  in: RoundedRectangle(cornerRadius: 8))
-            }.buttonStyle(.plain)
+                  in: RoundedRectangle(cornerRadius: 10))
+            }.buttonStyle(MediaCardButtonStyle())
               .accessibilityAddTraits(offset == selected ? .isSelected : [])
               .accessibilityLabel(Text(dayLabel(offset, weekday: day)))
           }

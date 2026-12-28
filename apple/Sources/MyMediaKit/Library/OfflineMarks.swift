@@ -184,8 +184,9 @@ struct BatchMarks: View {
       let matches = rows.filter { scope.includes($0, relativeTo: clip) }
       List {
         Section {
-          Picker("范围", selection: $scope) {
-            ForEach(OfflineScope.allCases, id: \.self) { Text($0.rawValue) }
+          MediaSettingRow("范围") {
+            MediaChoiceGroup(
+              "范围", selection: $scope, options: OfflineScope.allCases.map { ($0, $0.rawValue) })
           }
           MediaSettingRow("状态") {
             MediaChoiceGroup("状态", selection: $watched, options: [(true, "已看"), (false, "未看")])
@@ -194,7 +195,7 @@ struct BatchMarks: View {
           Text("仅更改下列已缓存或已下载的版本。标记会清除续播位置，不会删除文件。")
         }
         if failed {
-          MediaInlineState("无法读取离线资料，请重新打开。", icon: "exclamationmark.circle")
+          MediaNotice("无法读取离线资料，请重新打开。", .error)
         } else if !ready {
           MediaLoading()
         } else if matches.isEmpty {

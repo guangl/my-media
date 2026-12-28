@@ -247,15 +247,14 @@ struct PhoneDestination: View {
             }
           }
         } else {
-          Text(problem)
+          MediaEmptyState(problem, systemImage: "film.stack")
         }
       }.id(id)
     case .resume:
       if let clip {
         DirectPlayback(client: client, clip: clip)
       } else if !problem.isEmpty {
-        VStack {
-          Text(problem)
+        MediaEmptyState(problem, systemImage: "play.circle") {
           Button("关闭") { dismiss() }
         }
       } else {

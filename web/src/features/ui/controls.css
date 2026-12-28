@@ -10,6 +10,12 @@ body .mantine-Button-root {
   min-height: var(--control-height);
   border-radius: var(--control-radius);
 }
+@media (pointer: coarse) {
+  body .mantine-ActionIcon-root {
+    min-width: var(--control-height);
+    min-height: var(--control-height);
+  }
+}
 body .mantine-InputWrapper-label {
   margin-bottom: 6px;
   color: var(--ink);
@@ -293,6 +299,9 @@ body :is(.mantine-Select-option, .mantine-MultiSelect-option)[data-combobox-disa
 }
 .choicePresets button {
   flex: 1 0 auto;
+  height: auto;
+  max-width: 100%;
+  overflow-wrap: anywhere;
   padding-inline: 8px;
 }
 .choiceCards {

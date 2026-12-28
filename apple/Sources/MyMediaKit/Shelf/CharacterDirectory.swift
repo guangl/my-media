@@ -130,7 +130,7 @@ struct CharacterRecord: View {
           if !profile.aliases.isEmpty { Text(profile.aliases.joined(separator: "、")) }
         }
       }
-      if !store.message.isEmpty { Text(store.message).foregroundStyle(.secondary) }
+      if !store.message.isEmpty { ShelfSyncNotice(store: store) }
       if !profile.summary.isEmpty { Text(profile.summary) }
       if let url = URL(string: "https://bgm.tv/character/")?.appending(component: profile.id) {
         Link("在 Bangumi 查看", destination: url)

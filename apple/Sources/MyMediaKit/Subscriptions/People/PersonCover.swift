@@ -58,7 +58,7 @@ struct PersonCover: View {
         systemImage: rule.enabled ? "checkmark.circle.fill" : "pause.circle.fill"
       ).font(.headline).foregroundStyle(MediaPalette.accent)
     } else if following {
-      ProgressView().tint(.white).accessibilityLabel("正在订阅").frame(minHeight: 44)
+      MediaLoading().tint(.white).accessibilityLabel("正在订阅").frame(minHeight: 44)
     } else if canFollow {
       Button(action: follow) {
         HStack(spacing: 7) {
@@ -67,11 +67,9 @@ struct PersonCover: View {
           }
           Text("订阅新作")
         }
-        .font(.headline).foregroundStyle(MediaPalette.background)
-        .padding(.vertical, 9).padding(.horizontal, 18).frame(minHeight: 44)
-        .background(MediaPalette.accent, in: Capsule())
       }
-      .buttonStyle(MediaCardButtonStyle())
+      .buttonStyle(MediaButtonStyle(.primary)).environment(\.colorScheme, .dark)
+      .frame(minHeight: 44)
       .accessibilityHint(scope.kind == .series ? "新收录的参演剧集将按季加入订阅" : "新收录的作品将自动加入订阅")
     }
   }

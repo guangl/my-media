@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { Alert, Button, Group, Modal, Stack, Text } from "@mantine/core";
+import { Button, Group, Modal, Stack, Text } from "@mantine/core";
+import { Notice } from "../ui/Notice";
 import type { Item } from "./model";
 
 export function Editor({
@@ -36,7 +37,7 @@ export function Editor({
             {item.hint}
           </Text>
         )}
-        {error && <Alert>{error}</Alert>}
+        {error && <Notice kind="error">{error}</Notice>}
         <Group justify="space-between">
           <Button variant="light" disabled={busy} onClick={() => void act(false)}>
             {item.enabled ? "暂停订阅" : "恢复订阅"}

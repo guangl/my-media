@@ -99,7 +99,7 @@ struct CatalogSearch: View {
             ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill"
         ) {
           editing = true
-        }.labelStyle(.iconOnly)
+        }.buttonStyle(MediaButtonStyle(.icon))
       }.padding(.horizontal)
     }
     Group {

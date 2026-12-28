@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Button, Group, Modal, Paper, Stack, Text } from "@mantine/core";
+import { Notice } from "../../ui/Notice";
 import { labels } from "../model";
 import { roleLabels } from "./model";
 import type { PersonRule } from "../model";
@@ -58,11 +59,7 @@ export function People({
                 <p>
                   自动添加 {added} 项{at > 0 && " · 上次检查 " + dateFormat.format(at * 1000)}
                 </p>
-                {error && (
-                  <Text size="sm" c="red">
-                    {error}
-                  </Text>
-                )}
+                {error && <Notice kind="error">{error}</Notice>}
               </div>
               <Group gap={4}>
                 <Button

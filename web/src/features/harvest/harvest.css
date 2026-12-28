@@ -1,13 +1,19 @@
 .harvest {
   overflow-wrap: anywhere;
 }
+.harvestFields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr));
+  align-items: end;
+  gap: 12px;
+}
 .harvest article {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 12px;
   padding: 12px 0;
-  border-bottom: 1px solid var(--mantine-color-default-border);
+  border-bottom: 1px solid var(--line);
 }
 .harvest section,
 .harvest pre {
@@ -23,22 +29,12 @@
 }
 .harvest small {
   display: block;
-  color: var(--mantine-color-dimmed);
+  color: var(--muted);
 }
-.harvest summary,
-.harvest .folder {
-  color: var(--mantine-primary-color-filled);
+.harvest summary {
+  color: var(--accent);
   cursor: pointer;
   font-weight: 600;
-}
-.harvest .folder input {
-  display: block;
-  max-width: 220px;
-}
-.harvest [role="status"] {
-  padding: 10px;
-  background: var(--mantine-color-default-hover);
-  border-radius: 6px;
 }
 .harvest .fieldName {
   width: 135px;

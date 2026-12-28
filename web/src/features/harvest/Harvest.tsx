@@ -9,6 +9,8 @@ import { HarvestHistory, useHarvestHistory } from "./HarvestHistory";
 import { HarvestDetail, useHarvestDetail } from "./HarvestDetail";
 import { useHarvestExport } from "./useHarvestExport";
 import { useHarvestActions } from "./actions";
+import { Notice } from "../ui/Notice";
+import { PresetGroup } from "../ui/ChoiceGroup";
 import "./harvest.css";
 
 type Props = { lib: Library; selection: CatalogItem[]; done: () => void };
@@ -56,7 +58,10 @@ export function HarvestDesk({ lib, selection, done }: Props) {
   }
   async function change(action: string, args: object) {
     const result = await call<{ count: number }>(lib.id, action, args);
-    setNotice(result.count ? "已更新 " + result.count + " 条" : "没有符合条件的条目");
+    setNotice(
+      result.count ? "已更新 " + result.count + " 条" : "没有符合条件的条目",
+      result.count ? "success" : "info",
+    );
     setCurrent(undefined);
     setChecked([]);
     await jobs.refetch();
@@ -89,22 +94,17 @@ export function HarvestDesk({ lib, selection, done }: Props) {
   const actions = { run, busy, change, exportIds, corrections, exports };
   return (
     <Stack className="harvest" gap="md">
-      <Group gap="xs">
-        {["新增采集", "批次与历史"].map((t) => (
-          <Button
-            key={t}
-            variant={tab === t ? "filled" : "subtle"}
-            onClick={() => {
-              setNotice("");
-              if (t === "新增采集") setTab(t);
-              else history();
-            }}
-          >
-            {t}
-          </Button>
-        ))}
-      </Group>
-      {notice && <div role="status">{notice}</div>}
+      <PresetGroup
+        label="采集页面"
+        options={["新增采集", "批次与历史"].map((label) => ({ label, value: label }))}
+        value={tab}
+        onChange={(t) => {
+          setNotice("");
+          if (t === "新增采集") setTab(t);
+          else history();
+        }}
+      />
+      {notice && <Notice kind={notice.kind}>{notice.text}</Notice>}
       {tab === "新增采集" ? (
         <HarvestDraft
           lib={lib}

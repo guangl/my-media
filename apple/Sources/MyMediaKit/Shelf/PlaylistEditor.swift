@@ -71,6 +71,12 @@ struct PlaylistEditor: View {
 }
 
 extension PlaylistEditor {
+  @ViewBuilder private var lengthWarning: some View {
+    if draft.title.utf8.count > 300 || draft.summary.utf8.count > 6000 {
+      MediaNotice("名称或简介过长，请缩短后再试。", .error)
+    }
+  }
+
   #if os(macOS)
     private var desktop: some View {
       VStack(spacing: 0) {
@@ -79,7 +85,7 @@ extension PlaylistEditor {
           Spacer()
           if draft != original || original.title.isEmpty {
             Button("取消") { exitEditor(nil) }.keyboardShortcut(.cancelAction).buttonStyle(
-              MediaCardButtonStyle())
+              MediaButtonStyle())
           }
           Button("完成") {
             if draft == original { exitEditor(original) } else { commit() }
@@ -93,22 +99,18 @@ extension PlaylistEditor {
             VStack(alignment: .leading, spacing: 5) {
               Text("名称").font(.subheadline).foregroundStyle(.secondary)
               TextField("输入播放列表名称", text: $draft.title)
-                .font(.title2.weight(.semibold)).textFieldStyle(.plain)
-              Divider()
+                .font(.title2.weight(.semibold)).mediaField()
             }
             VStack(alignment: .leading, spacing: 5) {
               Text("简介").font(.subheadline).foregroundStyle(.secondary)
               TextField("添加简介（可选）", text: $draft.summary, axis: .vertical)
-                .lineLimit(1...2).textFieldStyle(.plain)
-              Divider()
+                .lineLimit(1...2).mediaField()
             }
             Toggle("置顶播放列表", isOn: $draft.pinned).toggleStyle(MediaSwitchStyle()).controlSize(
               .small)
           }
         }.padding(.horizontal, 24).padding(.vertical, 18)
-        if draft.title.utf8.count > 300 || draft.summary.utf8.count > 6000 {
-          Text("名称或简介过长，请缩短后再试。").foregroundStyle(.red)
-        }
+        lengthWarning.padding(.horizontal, 22)
         HStack {
           Text("影片").font(.title3.bold())
           Text("\(draft.items.count)").foregroundStyle(.secondary).monospacedDigit()
@@ -148,12 +150,12 @@ extension PlaylistEditor {
           }.listStyle(.plain).scrollContentBackground(.hidden).padding(.horizontal, 12)
         }
         if !original.title.isEmpty {
+          if !store.message.isEmpty { ShelfSyncNotice(store: store).padding(.horizontal, 22) }
           Divider()
           HStack {
             Button("删除播放列表", systemImage: "trash", role: .destructive) { deleting = true }
-              .buttonStyle(MediaCardButtonStyle()).foregroundStyle(.secondary)
+              .buttonStyle(MediaButtonStyle(.inline))
             Spacer()
-            if !store.message.isEmpty { Text(store.message).font(.caption).lineLimit(1) }
             if let first = draft.items.compactMap({ lookup[$0] }).first(where: \.playable) {
               PlaybackLink {
                 PlayerScreen(
@@ -271,8 +273,9 @@ extension PlaylistEditor {
     private var fields: some View {
       List {
         Section {
-          TextField("播放列表名称", text: $draft.title)
-          TextField("简介", text: $draft.summary, axis: .vertical)
+          TextField("播放列表名称", text: $draft.title).mediaField()
+          TextField("简介", text: $draft.summary, axis: .vertical).mediaField()
+          lengthWarning
           Toggle("置顶播放列表", isOn: $draft.pinned).toggleStyle(MediaSwitchStyle())
           Picker("封面", selection: $draft.coverID) {
             Text("第一项").tag("")
@@ -282,18 +285,15 @@ extension PlaylistEditor {
         if !draft.items.isEmpty {
           Section("拖动排序，点选后批量移除") {
             ForEach(draft.items, id: \.self) { id in
-              Button {
-                if !marked.insert(id).inserted { marked.remove(id) }
-              } label: {
-                Label(
-                  clips.first(where: { $0.id == id })?.display ?? id,
-                  systemImage: marked.contains(id) ? "checkmark.circle.fill" : "circle")
-              }
+              Toggle(isOn: $marked.mediaChecked([id])) {
+                Text(clips.first(where: { $0.id == id })?.display ?? id)
+                  .frame(maxWidth: .infinity, alignment: .leading)
+              }.toggleStyle(MediaCheckboxStyle())
             }.onMove { indices, target in draft.items.move(fromOffsets: indices, toOffset: target) }
             if !marked.isEmpty {
               Button("移除所选（\(marked.count)）", role: .destructive) {
                 draft.removeSelection(&marked, clips: &clips)
-              }
+              }.buttonStyle(MediaButtonStyle(.inline))
             }
           }
         }

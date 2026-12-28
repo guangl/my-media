@@ -2,7 +2,7 @@ import { codecs } from "./mediaFacts";
 import { localArtwork } from "./artwork";
 import { info } from "../libraries/fields";
 import { Poster } from "../common/Poster";
-import { Checkbox } from "@mantine/core";
+import { Checkbox, UnstyledButton } from "@mantine/core";
 import { tableFeatures, rowSelectionFeature, rowPaginationFeature } from "@tanstack/react-table";
 import type { Row } from "@tanstack/react-table";
 import type { SyntheticEvent } from "react";
@@ -94,13 +94,14 @@ export function CatalogRows({
           <img className="thumb" alt="" loading="lazy" {...picture} />
         )}
         <div style={{ flex: 1 }}>
-          <button
+          <UnstyledButton
+            type="button"
             className="itemName"
             aria-label={[i.title, episode, info(i, "episodeTitle")].filter(Boolean).join(" ")}
             onClick={() => edit(i)}
           >
             <span>{episode ? episode + "　" + (info(i, "episodeTitle") || i.title) : title}</span>
-          </button>
+          </UnstyledButton>
           <p title={i.path}>{i.path}</p>
           <p>{privateMovie ? year || caption : caption || i.externalId || codecs(i)}</p>
           {info(i, "episodeSummary") && <p className="episodeIntro">{info(i, "episodeSummary")}</p>}

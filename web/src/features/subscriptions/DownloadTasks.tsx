@@ -1,6 +1,6 @@
+import { EmptyState } from "../ui/EmptyState";
 import { useState } from "react";
 import {
-  Alert,
   Badge,
   Button,
   Group,
@@ -12,6 +12,7 @@ import {
   TextInput,
 } from "@mantine/core";
 import { subscriptionRequest } from "../../api/client";
+import { Notice } from "../ui/Notice";
 import type { Snapshot } from "./model";
 
 export function DownloadTasks({
@@ -80,7 +81,7 @@ export function DownloadTasks({
           </Paper>
         ))
       ) : (
-        <Text>暂无片屿订阅任务</Text>
+        <EmptyState>暂无片屿订阅任务</EmptyState>
       )}
       <Modal
         opened={!!cancelTag}
@@ -159,7 +160,7 @@ function TorrentDownload() {
             下载种子
           </Button>
         </Group>
-        {error && <Alert color="red">{error}</Alert>}
+        {error && <Notice kind="error">{error}</Notice>}
       </Stack>
     </form>
   );

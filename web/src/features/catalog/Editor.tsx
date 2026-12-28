@@ -3,6 +3,9 @@ import { Button, Checkbox, Select, Tabs, Textarea, TextInput } from "@mantine/co
 import { useState } from "react";
 import { api } from "../../api/client";
 import { providers, fields, localOnly } from "../libraries/options";
+import { FilterChips } from "../ui/FilterChips";
+import { Notice } from "../ui/Notice";
+import { SearchField } from "../ui/SearchField";
 import type { Candidate, CatalogItem, Library } from "../../gen/mymedia/v1/system_pb";
 import { errorText } from "./errorText";
 
@@ -44,23 +47,27 @@ export function Editor({
   );
   const [searching, setSearching] = useState(false);
   const [matches, setMatches] = useState<Candidate[]>([]);
-  const [message, setMessage] = useState("");
+  const [message, setMessage] = useState<{ kind: "info" | "error"; text: string }>();
   const changes = Object.keys(fields)
     .filter((k) => values[k] !== initial[k] && !unlock.includes(k))
     .map((key) => ({ key, value: values[key] }));
   async function search() {
     setSearching(true);
-    setMessage("检索中…");
-    setMatches([]);
+    resetMatches();
     try {
       const reply = await api.candidates({ provider, title, year, mediaType, libraryId: lib.id });
       setMatches(reply.matches);
-      setMessage(reply.matches.length ? "" : "未找到候选，可直接填写来源 ID。");
+      if (!reply.matches.length)
+        setMessage({ kind: "info", text: "未找到候选，可直接填写来源 ID。" });
     } catch (e) {
-      setMessage(errorText(e));
+      setMessage({ kind: "error", text: errorText(e) });
     } finally {
       setSearching(false);
     }
+  }
+  function resetMatches() {
+    setMatches([]);
+    setMessage(undefined);
   }
   const match = (id: string) =>
     act("match", { provider, externalId: id, fields: [{ key: "mediaType", value: mediaType }] });
@@ -121,7 +128,7 @@ export function Editor({
                 value={provider}
                 onChange={(next) => {
                   setProvider(next ?? "");
-                  setMatches([]);
+                  resetMatches();
                   setId("");
                 }}
               />
@@ -134,15 +141,16 @@ export function Editor({
                 ]}
                 onChange={(next) => {
                   setType(next ?? "");
-                  setMatches([]);
+                  resetMatches();
                 }}
               />
-              <TextInput
+              <SearchField
                 label="中文名或原名"
                 value={title}
-                onChange={(e) => {
-                  setTitle(e.target.value);
-                  setMatches([]);
+                disabled={searching}
+                onChange={(value) => {
+                  setTitle(value);
+                  resetMatches();
                 }}
               />
               <TextInput
@@ -150,7 +158,7 @@ export function Editor({
                 value={year}
                 onChange={(e) => {
                   setYear(e.target.value);
-                  setMatches([]);
+                  resetMatches();
                 }}
               />
 
@@ -159,8 +167,12 @@ export function Editor({
               </Button>
             </div>
             <div className="matchResults">
-              {!matches.length && (
-                <p role="status">{message || "输入名称搜索，或在下方直接填写来源 ID"}</p>
+              {message ? (
+                <Notice kind={message.kind}>{message.text}</Notice>
+              ) : (
+                !matches.length && (
+                  <Notice>{searching ? "检索中…" : "输入名称搜索，或在下方直接填写来源 ID"}</Notice>
+                )
               )}
               {matches.map((c) => (
                 <div className="matchResult" key={c.externalId}>
@@ -208,26 +220,22 @@ export function Editor({
       {single && (
         <Tabs.Panel value="edit" className="metadataEditor">
           <div className="editorColumns">
-            <div className="editorSections" role="group" aria-label="资料分组">
-              {Object.entries(groups)
+            <FilterChips
+              label="资料分组"
+              value={section}
+              onChange={setSection}
+              options={Object.entries(groups)
                 .filter(
                   ([name, keys]) =>
                     keys.some(visible) && !(name === "分集信息" && isPrivateMovie(item)),
                 )
-                .map(([name, keys]) => (
-                  <Button
-                    key={name}
-                    variant={section === name ? "light" : "subtle"}
-                    aria-pressed={section === name}
-                    onClick={() => setSection(name)}
-                  >
-                    {name}
-                    {keys.some((k) => changes.some((f) => f.key === k) || unlock.includes(k))
-                      ? " ·"
-                      : ""}
-                  </Button>
-                ))}
-            </div>
+                .map(([name, keys]) => ({
+                  value: name,
+                  label: keys.some((k) => changes.some((f) => f.key === k) || unlock.includes(k))
+                    ? name + " ·"
+                    : name,
+                }))}
+            />
             <div className="editorFields" key={section}>
               {groups[section].filter(visible).map((k) => (
                 <div

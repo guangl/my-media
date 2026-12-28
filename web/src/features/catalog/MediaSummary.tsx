@@ -2,6 +2,7 @@ import { Group } from "@mantine/core";
 import type { CatalogItem, Library } from "../../gen/mymedia/v1/system_pb";
 import { info } from "../libraries/fields";
 import { CaptionEvidence } from "../subtitles/SubtitleJobs";
+import { Notice } from "../ui/Notice";
 import { localArtwork } from "./artwork";
 import { catalogImage, isPrivateMovie, usesMoviePoster } from "./CatalogRows";
 import { Contents } from "./Contents";
@@ -62,9 +63,11 @@ export function MediaSummary({
           {!local && ["unknown", "hard"].includes(item.chineseSubtitles) && (
             <CaptionEvidence library={lib.id} item={item} />
           )}
-          {item.reason && ["held", "error", "missing", "offline"].includes(item.state) && (
-            <p className="warn">{item.reason}</p>
-          )}
+          {!item.refreshFailed &&
+            item.reason &&
+            ["held", "error", "missing", "offline"].includes(item.state) && (
+              <Notice kind="warning">{item.reason}</Notice>
+            )}
         </div>
       </div>
       {info(item, standalone ? "summary" : "episodeSummary") && (

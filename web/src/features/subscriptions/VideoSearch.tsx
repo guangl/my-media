@@ -1,6 +1,8 @@
 import { useMemo, useState } from "react";
-import { Alert, Button, NumberInput, Paper, Stack, Text } from "@mantine/core";
+import { Button, Paper, Stack, Text } from "@mantine/core";
 import { subscriptionRequest } from "../../api/client";
+import { Notice } from "../ui/Notice";
+import { NumberStepper } from "../ui/NumberStepper";
 import { SearchField } from "../ui/SearchField";
 import { Cover } from "./Cover";
 import { indexSubscriptions, labels } from "./model";
@@ -19,7 +21,8 @@ type Props = {
 export function VideoSearch(props: Props) {
   const { kind, data, busy, send } = props;
   const [role, setRole] = useState<Role | null>(null);
-  if (!data.kinds.includes(kind)) return <Alert>订阅服务已停用此类型，请返回重新选择。</Alert>;
+  if (!data.kinds.includes(kind))
+    return <Notice kind="warning">订阅服务已停用此类型，请返回重新选择。</Notice>;
   return (
     <Paper component="section" className="panel" withBorder>
       <Stack gap="md">
@@ -47,11 +50,12 @@ export function VideoSearch(props: Props) {
 function TitleSearch(props: Props) {
   const { kind, data, busy } = props;
   const [input, setInput] = useState("");
-  const [season, setSeason] = useState<number | string>(1);
+  const [season, setSeason] = useState("1");
   const [searching, setSearching] = useState(false);
   const [results, setResults] = useState<ReturnType<typeof videoMatches>>();
   const [error, setError] = useState("");
-  const query = videoQuery(kind, input, season);
+  const query = videoQuery(kind, input, Number(season));
+  const invalidSeason = season !== "" && !validSeason(Number(season));
 
   function reset() {
     setResults(undefined);
@@ -98,12 +102,11 @@ function TitleSearch(props: Props) {
           }}
         />
         {kind === "series" && (
-          <NumberInput
+          <NumberStepper
             label="季号"
             min={1}
             max={999}
-            clampBehavior="none"
-            error={season !== "" && !validSeason(season)}
+            error={invalidSeason}
             disabled={searching || busy}
             value={season}
             onChange={(value) => {
@@ -116,10 +119,8 @@ function TitleSearch(props: Props) {
           搜索
         </Button>
       </form>
-      {kind === "series" && season !== "" && !validSeason(season) && (
-        <Text size="sm" c="red" role="alert">
-          季号须为 1 到 999 的整数。
-        </Text>
+      {kind === "series" && invalidSeason && (
+        <Notice kind="error">季号须为 1 到 999 的整数。</Notice>
       )}
       {data.sources?.[kind] && (
         <Text size="sm" c="var(--muted)">
@@ -131,14 +132,10 @@ function TitleSearch(props: Props) {
           按完整番号精确匹配。能访问服务器的用户都可以查看订阅，请在可信网络中管理。
         </Text>
       )}
-      {error && <Alert color="red">{error}</Alert>}
-      {(searching || results) && (
-        <div role="status">
-          {searching && <Text c="var(--muted)">正在查找…</Text>}
-          {results &&
-            (results.length ? <h2>搜索结果</h2> : <Text c="var(--muted)">没有匹配的作品</Text>)}
-        </div>
-      )}
+      {error && <Notice kind="error">{error}</Notice>}
+      {searching && <Notice>正在查找…</Notice>}
+      {results && !results.length && <Notice>没有匹配的作品</Notice>}
+      {!!results?.length && <h2 aria-live="polite">搜索结果</h2>}
       {!!results?.length && <VideoResults {...props} results={results} />}
     </>
   );

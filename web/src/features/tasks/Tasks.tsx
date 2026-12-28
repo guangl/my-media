@@ -1,3 +1,4 @@
+import { EmptyState } from "../ui/EmptyState";
 import { BackgroundJobs } from "./BackgroundJobs";
 import { mergeSnapshot, updateSelection } from "./snapshots";
 import { Link } from "@tanstack/react-router";
@@ -6,6 +7,7 @@ import { Button, Group, Select, Checkbox } from "@mantine/core";
 import { api } from "../../api/client";
 import type { Task } from "../../gen/mymedia/v1/system_pb";
 import { labels } from "../common/taskLabels";
+import { Notice } from "../ui/Notice";
 import { actionableScans, scanActions } from "./taskLabels";
 import { TaskRow } from "./TaskRow";
 import { StackDetail } from "./StackDetail";
@@ -90,10 +92,12 @@ export function Tasks({
           }}
         />
       </div>
-      {offline && <p className="warn">无法获取最新状态，正在重连。请检查配置及数据库连接。</p>}
+      {offline && (
+        <Notice kind="warning">无法获取最新状态，正在重连。请检查配置及数据库连接。</Notice>
+      )}
       {id && (
         <section className="panel">
-          {tasks ? <StackDetail task={selected} /> : <p>正在读取任务详情…</p>}
+          {tasks ? <StackDetail task={selected} /> : <Notice>正在读取任务详情…</Notice>}
           <Group mt="md">
             <Link to="/tasks" search={{ status, id: "" }}>
               返回列表
@@ -115,11 +119,7 @@ export function Tasks({
           </Group>
         </section>
       )}
-      {error && (
-        <p className="warn" role="alert">
-          {error}
-        </p>
-      )}
+      {error && <Notice kind="error">{error}</Notice>}
       {!id && selectable.length > 0 && (
         <Group mb="md">
           <Checkbox
@@ -161,14 +161,12 @@ export function Tasks({
               status={status}
             />
           ))
+        ) : !tasks ? (
+          <Notice>正在读取任务…</Notice>
         ) : (
           <div className="line">
-            <div style={{ flex: 1 }}>
-              {!tasks
-                ? "正在读取任务…"
-                : status === "all"
-                  ? "还没有扫描记录"
-                  : "当前没有「" + labels[status] + "」的扫描任务"}
+            <EmptyState>
+              {status === "all" ? "还没有扫描记录" : "当前没有「" + labels[status] + "」的扫描任务"}
               {lastScan && (
                 <p>
                   最近完成 · {lastScan.library} · {lastScan.files} 个视频 ·{" "}
@@ -177,8 +175,8 @@ export function Tasks({
                   ).toLocaleString("zh-CN")}
                 </p>
               )}
-            </div>
-            {tasks && status !== "all" && (
+            </EmptyState>
+            {status !== "all" && (
               <Button variant="default" onClick={() => onStatusChange("all")}>
                 查看全部扫描（{tasks.length}）
               </Button>

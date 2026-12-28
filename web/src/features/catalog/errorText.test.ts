@@ -10,3 +10,7 @@ test("only display service-provided messages for connection errors", () => {
     expect(format(null)).toContain("重试");
   }
 });
+
+test("keeps catalog error feedback visible when the service has no message", () => {
+  expect(errorText(new ConnectError(""))).toContain("请求失败");
+});

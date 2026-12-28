@@ -1,3 +1,4 @@
+import { Notice } from "../ui/Notice";
 import { getResponse, postJson } from "../../api/management";
 import { Button, Group, Select } from "@mantine/core";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -59,15 +60,18 @@ export function Segments() {
           <Button loading={save.isPending} disabled={!draft} onClick={() => save.mutate(policy)}>
             保存跳过设置
           </Button>
-          {save.isSuccess && <p role="status">已保存跳过设置</p>}
-          {save.isError && <p role="alert">保存失败，请重试。</p>}
+          {save.isSuccess && <Notice kind="success">已保存跳过设置</Notice>}
+          {save.isError && <Notice kind="error">保存失败，请重试。</Notice>}
         </Group>
       ) : query.isError ? (
-        <Button variant="subtle" onClick={() => void query.refetch()}>
-          重新读取跳过设置
-        </Button>
+        <Notice
+          kind="error"
+          action={{ label: "重新读取跳过设置", onClick: () => void query.refetch() }}
+        >
+          无法读取跳过设置
+        </Notice>
       ) : (
-        <p>正在读取设置…</p>
+        <Notice>正在读取设置…</Notice>
       )}
     </Panel>
   );

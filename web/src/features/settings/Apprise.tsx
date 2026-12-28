@@ -5,7 +5,7 @@ import { Send } from "lucide-react";
 import { useState } from "react";
 import { Panel, SettingRow } from "../ui/Panel";
 import { useAction } from "../common/useAction";
-import { ActionNotice } from "../ui/Notice";
+import { ActionNotice, Notice } from "../ui/Notice";
 
 type Config = {
   base: string;
@@ -30,9 +30,9 @@ export function Apprise() {
       {query.data ? (
         <Preferences initial={query.data} />
       ) : query.isError ? (
-        <p role="alert">{query.error.message}</p>
+        <Notice kind="error">{query.error.message}</Notice>
       ) : (
-        <p>读取中…</p>
+        <Notice>读取中…</Notice>
       )}
     </Panel>
   );

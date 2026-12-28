@@ -3,11 +3,12 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../../api/client";
 import type { CatalogItem } from "../../gen/mymedia/v1/system_pb";
 import { errorText } from "./errorText";
+import type { ActionFeedback } from "../ui/Notice";
 
 export function useLibraryScan(
   libraryId: string,
   setSelection: (items: CatalogItem[]) => void,
-  setNotice: (message: string) => void,
+  setNotice: (notice: ActionFeedback | undefined) => void,
 ) {
   const client = useQueryClient();
   const [scanId, setScanId] = useState("");
@@ -38,7 +39,7 @@ export function useLibraryScan(
       setSelection([]);
     } else if (scan.data?.reason) {
       setScanTip(false);
-      setNotice(scan.data.reason);
+      setNotice({ ok: false, text: scan.data.reason });
     }
   }, [scan.data, scanId, libraryId, client, setSelection, setNotice]);
   async function rescan() {
@@ -48,11 +49,11 @@ export function useLibraryScan(
         id: libraryId,
       });
       setScanId(task.id);
-      setNotice("");
+      setNotice(undefined);
       setScanTip(true);
     } catch (e) {
       setScanTip(false);
-      setNotice(errorText(e));
+      setNotice({ ok: false, text: errorText(e) });
     }
   }
   return { scanTip, rescan };

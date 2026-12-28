@@ -91,6 +91,19 @@ def gallery_controls(ui: Scenario):
     expect(chip).to_have_attribute("aria-pressed", "false")
     expect(results).to_have_count(1)
 
+    pager = page.get_by_role("group", name="示例分页")
+    previous = pager.get_by_role("button", name="上一页")
+    following = pager.get_by_role("button", name="下一页")
+    expect(previous).to_be_disabled()
+    expect(pager).to_contain_text("1–30 / 76")
+    following.press("Enter")
+    expect(pager).to_contain_text("31–60 / 76")
+    following.click()
+    expect(pager).to_contain_text("61–76 / 76")
+    expect(following).to_be_disabled()
+    previous.press("Space")
+    expect(pager).to_contain_text("31–60 / 76")
+
     panel = page.locator("#notices")
     mode = panel.get_by_role("radiogroup", name="反馈状态")
     mode.get_by_text("警告").click()
@@ -152,6 +165,25 @@ def connection_and_schedule(ui: Scenario):
     page = ui.page
     ui.mount("Setup", rpc=dict(getStatus=None))
     ui.check("服务不可用，请检查连接")
+    expect(page.get_by_role("alert")).to_contain_text("服务不可用")
+    ui.mount("Connection", dict(managed=False), rpc=dict(configure={}))
+    port = page.get_by_role("spinbutton", name="端口")
+    expect(port).to_have_value("5432")
+    page.get_by_role("button", name="增加端口").click()
+    expect(port).to_have_value("5433")
+    port.fill("70000")
+    ui.click("测试连接")
+    ui.check("请输入 1 至 65535 的端口")
+    assert not ui.calls("configure")
+    port.fill("5432")
+    page.get_by_label("主机地址").fill("localhost")
+    page.get_by_role("button", name="减少缓存上限（GiB）").click()
+    ui.click("测试连接")
+    expect(page.get_by_role("status")).to_have_text("连接成功")
+    request, = ui.calls("configure")
+    assert request["port"] == 5432 and request["cacheGib"] == 19
+    page.get_by_role("button", name="减少端口").click()
+    expect(page.get_by_role("button", name="初始化专用库")).to_have_count(0)
     ui.mount("Connection", dict(managed=True), rpc=dict(configure={}))
     ui.check("使用服务端已保存的数据库连接")
     assert not page.get_by_label("密码").count()
@@ -289,6 +321,19 @@ def preferences(ui: Scenario):
     expect(flat).to_have_attribute("aria-pressed", "true")
     expect(simple).to_have_attribute("aria-pressed", "false")
     expect(page.get_by_label("命名模板", exact=True)).to_have_value("{flat}{title}")
+    viewport = page.viewport_size
+    try:
+        page.set_viewport_size(dict(width=320, height=740))
+        ui.click("可用字段")
+        presets = page.get_by_role("group", name="命名预设")
+        labels = page.locator(".templateFields .mantine-Button-label")
+        expect(labels.first).to_be_visible()
+        assert labels.evaluate_all("""els => els.every(el =>
+            el.scrollHeight <= el.clientHeight + 1 && el.scrollWidth <= el.clientWidth + 1)""")
+        assert presets.evaluate("""el => [...el.querySelectorAll("button")].every(button =>
+            button.getBoundingClientRect().bottom <= el.getBoundingClientRect().bottom + 1)""")
+    finally:
+        page.set_viewport_size(viewport)
 
     data = dict(rpc["getStatus"], scanLimit=2, completionMode="stop", subtitleMode="zh")
     ui.mount("Settings", dict(data=data), rpc=dict(updateSettings={}, services=None))

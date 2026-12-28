@@ -117,7 +117,8 @@ class ModuleBoundaries(unittest.TestCase):
         graph = web_graph()
         self.check_graph(graph)
         self.assertFalse(graph["common"])
-        self.assertLessEqual(graph["libraries"], {"common"})
+        self.assertFalse(graph["ui"])
+        self.assertLessEqual(graph["libraries"], {"common", "ui"})
 
     def test_web_files(self):
         # Feature-level checks collapse edges between files in the same directory.

@@ -80,6 +80,7 @@ struct MediaSubscriptionQuery: Equatable, Sendable {
 @MainActor @Observable final class MediaSubscriptionLookup {
   private(set) var pending: Task<Void, Never>?
   private(set) var results = [SubscriptionCandidate]()
+  private(set) var noMatches = false
   var message = ""
 
   func cancel() {
@@ -90,6 +91,7 @@ struct MediaSubscriptionQuery: Equatable, Sendable {
   func reset() {
     cancel()
     results = []
+    noMatches = false
     message = ""
   }
 
@@ -107,6 +109,7 @@ struct MediaSubscriptionQuery: Equatable, Sendable {
         try Task.checkCancellation()
         results = query.candidates(shows)
         if results.isEmpty {
+          noMatches = true
           message = query.kind == .avCode ? "没有匹配的番号" : "没有匹配的作品"
         }
       } catch {

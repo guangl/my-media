@@ -5,6 +5,7 @@ import type { Release } from "./Release";
 import { ChartNoAxesCombined } from "lucide-react";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { Notice } from "../ui/Notice";
 
 export type Report = {
   release?: Release;
@@ -77,7 +78,7 @@ export function Summary({ showRelease }: { showRelease: boolean }) {
         运行统计与数据库升级记录
       </summary>
       {data.isError ? (
-        <p>暂时无法获取运行统计。</p>
+        <Notice kind="error">暂时无法获取运行统计。</Notice>
       ) : data.data && r ? (
         <>
           {showRelease && data.data.release && (
@@ -185,7 +186,7 @@ export function Summary({ showRelease }: { showRelease: boolean }) {
           </a>
         </>
       ) : (
-        <p>正在统计…</p>
+        <Notice>正在统计…</Notice>
       )}
     </details>
   );

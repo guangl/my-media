@@ -1,5 +1,7 @@
 import json
 
+from playwright.sync_api import expect
+
 from .fixtures import cover, item, library
 from .harness import Scenario
 
@@ -79,10 +81,20 @@ def event_log(ui: Scenario):
     ui.select("日志类别", "扫描")
     ui.select("日志级别", "信息")
     search = page.get_by_label("按事件或编号搜索")
+    search.fill("旧记录")
+    search.press("Escape")
+    expect(search).to_have_value("")
+    expect(search).to_be_focused()
     search.fill(" 进行中 ")
+    days = page.get_by_role("spinbutton", name="日志保留天数")
+    expect(days).to_have_value("15")
+    page.get_by_role("button", name="减少日志保留天数").click()
+    expect(days).to_have_value("14")
+    page.get_by_role("button", name="增加日志容量上限 (MiB)").click()
+    assert not ui.posts
     ui.click("保存并清理超限日志")
-    ui.check("保存失败，请检查保留天数和容量。")
-    assert json.loads(ui.posts[-1][1]) == dict(days=15, mib=20)
+    expect(page.get_by_role("alert")).to_have_text("保存失败，请检查保留天数和容量。")
+    assert json.loads(ui.posts[-1][1]) == dict(days=14, mib=21)
     ui.click("运行日志")
     page.locator('[aria-label="日志列表"]').wait_for(state="detached")
     ui.click("运行日志")
@@ -175,5 +187,6 @@ def playback(ui: Scenario):
     ui.click("终止播放")
     ui.check("暂无播放会话")
     assert len(ui.posts) == 2 and not page.get_by_role("alert").count()
-    ui.mount("Playing", http={base: [dict(stream, buffer=15)]})
+    ui.mount("Playing", http={base: [dict(stream, buffer=15, diagnosis="播放停滞", drops=4)]})
     ui.check("缓冲 15 秒")
+    expect(page.get_by_role("status")).to_have_text("播放停滞 · 累计丢帧 4")

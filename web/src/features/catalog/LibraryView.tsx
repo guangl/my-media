@@ -1,8 +1,10 @@
+import { EmptyState } from "../ui/EmptyState";
 import { postJson } from "../../api/management";
 import { CatalogFilters } from "./CatalogFilters";
 import { useCatalogSelection } from "./useCatalogSelection";
 import type { CatalogPosition } from "./useCatalogSelection";
 import { More } from "../common/More";
+import { ActionNotice, Notice } from "../ui/Notice";
 import { info, seasons } from "../libraries/fields";
 import { Works, catalogWorkKey } from "./Works";
 import { MovieSets } from "../collections/MovieSets";
@@ -82,7 +84,7 @@ export function LibraryView({
           }}
         />
       )}
-      {rules.isError && <p className="warn">读取扫描规则失败</p>}
+      {rules.isError && <Notice kind="error">读取扫描规则失败</Notice>}
       <section className="results">
         <Group justify="space-between">
           {work ? (
@@ -156,7 +158,7 @@ export function LibraryView({
           busy={busy}
           rescan={rescan}
           reset={reset}
-          setNotice={setNotice}
+          clearNotice={() => setNotice(undefined)}
         />
         {!grouped && selection.length > 0 && (
           <div className="batchActions">
@@ -184,13 +186,9 @@ export function LibraryView({
           </div>
         )}
         {first?.literalSearch && (
-          <p role="status">当前仅按原文匹配。可缩小搜索范围，或稍后再试拼音搜索。</p>
+          <Notice>当前仅按原文匹配。可缩小搜索范围，或稍后再试拼音搜索。</Notice>
         )}
-        {!opened && notice && (
-          <p role="status" className="warn">
-            {notice}
-          </p>
-        )}
+        {!opened && <ActionNotice result={notice} />}
         {item && (
           <CatalogDialog
             lib={lib}
@@ -205,12 +203,12 @@ export function LibraryView({
             onClose={() => {
               open(false);
               locate();
-              setNotice("");
+              setNotice(undefined);
             }}
           />
         )}
         {data.isError && !items.length ? (
-          <p className="warn">读取失败，请检查数据库连接。</p>
+          <Notice kind="error">读取失败，请检查数据库连接。</Notice>
         ) : !items.length ? (
           data.isPending ? (
             <div
@@ -223,7 +221,7 @@ export function LibraryView({
               ))}
             </div>
           ) : (
-            <p>没有符合条件的记录。</p>
+            <EmptyState>没有符合条件的记录。</EmptyState>
           )
         ) : grouped ? (
           <>
@@ -250,7 +248,7 @@ export function LibraryView({
             edit={(i) => {
               locate(i);
               setSelection([i]);
-              setNotice("");
+              setNotice(undefined);
               open(true);
             }}
           />

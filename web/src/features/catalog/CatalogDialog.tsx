@@ -1,5 +1,7 @@
 import { mediaFacts } from "./mediaFacts";
 import type { ChangeOptions } from "./catalogChanges";
+import type { ActionFeedback } from "../ui/Notice";
+import { ActionNotice, Notice } from "../ui/Notice";
 import { info } from "../libraries/fields";
 import { ChevronDown } from "lucide-react";
 import { CopyButton, Menu, Modal, Tabs, Button, Group } from "@mantine/core";
@@ -14,7 +16,7 @@ type Props = {
   lib: Library;
   item: CatalogItem;
   selection: CatalogItem[];
-  notice: string;
+  notice?: ActionFeedback;
   busy: boolean;
   opened: boolean;
   changed: boolean;
@@ -77,18 +79,10 @@ export function CatalogDialog({
     >
       <fieldset disabled={busy}>
         <div className="edit">
-          {notice && (
-            <p className="warn" role="status">
-              {notice}
-            </p>
-          )}
-          {single && ["queued", "running"].includes(item.state) && (
-            <p role="status">正在更新资料…</p>
-          )}
-          {single && item.refreshFailed && (
-            <p role="status" className="warn">
-              {item.reason}
-            </p>
+          <ActionNotice result={notice} />
+          {single && ["queued", "running"].includes(item.state) && <Notice>正在更新资料…</Notice>}
+          {single && item.refreshFailed && item.reason && (
+            <Notice kind="error">{item.reason}</Notice>
           )}
           <Tabs
             key={JSON.stringify(selection.map((s) => s.id))}

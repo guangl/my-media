@@ -4,7 +4,9 @@ import "./notice.css";
 
 const icons = { info: Info, success: CircleCheck, warning: TriangleAlert, error: CircleAlert };
 
-export function ActionNotice({ result }: { result?: { ok: boolean; text: string } }) {
+export type ActionFeedback = { ok: boolean; text: string };
+
+export function ActionNotice({ result }: { result?: ActionFeedback }) {
   if (!result?.text) return null;
   return <Notice kind={result.ok ? "success" : "error"}>{result.text}</Notice>;
 }

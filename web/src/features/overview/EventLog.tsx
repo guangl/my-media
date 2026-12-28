@@ -1,5 +1,6 @@
 import { lazy, Suspense, useState } from "react";
 import { ScrollText } from "lucide-react";
+import { Notice } from "../ui/Notice";
 
 const Events = lazy(() => import("./Events").then(({ Events }) => ({ default: Events })));
 
@@ -13,7 +14,7 @@ export function EventLog() {
         运行日志
       </summary>
       {open !== undefined && (
-        <Suspense fallback={<p role="status">正在加载日志…</p>}>
+        <Suspense fallback={<Notice>正在加载日志…</Notice>}>
           <Events open={open} />
         </Suspense>
       )}

@@ -142,6 +142,11 @@ def harvest(ui: Scenario):
     page = ui.page
     props = dict(lib=dict(library, roots=["/media/.private-video"], language=""), selection=[item])
     ui.mount("HarvestDesk", props)
+    folder = page.locator("input[type=file][webkitdirectory][multiple]")
+    expect(folder).to_have_count(1)
+    with page.expect_file_chooser() as chooser:
+        page.get_by_role("button", name="选择文件夹").click()
+    assert chooser.value.is_multiple()
     ui.click("采集完成后自动保存到服务端数据目录")
     ui.click("导出内容与命名")
     parts = page.get_by_role("group", name="导出内容", exact=True)
@@ -182,7 +187,7 @@ def harvest(ui: Scenario):
     page.get_by_role("checkbox", name="远山").uncheck()
     ui.check("已选 1 / 2 部")
     ui.click("批次与历史")
-    ui.check("读取任务失败")
+    expect(page.get_by_role("alert")).to_contain_text("读取任务失败")
     ui.click("新增采集")
     ui.check("已选 1 / 2 部", "导出内容与命名")
     assert page.get_by_label("每行一部作品").input_value() == draft
@@ -213,6 +218,14 @@ def harvest(ui: Scenario):
     ui.mount("HarvestDesk", props, http={"/manage/harvest": dict(list=jobs, settings=dict(ai=False))})
     ui.click("批次与历史")
     ui.check("正在导出", "导出失败", "已导出")
+    pager = page.get_by_role("group", name="采集历史分页")
+    expect(pager.get_by_role("button", name="上一页")).to_be_disabled()
+    expect(pager.get_by_role("button", name="下一页")).to_be_disabled()
+    search = page.get_by_role("textbox", name="搜索历史")
+    search.fill("影片")
+    search.press("Escape")
+    expect(search).to_be_focused()
+    expect(search).to_have_value("")
     for i, label in enumerate(["等待生成", "自动导出失败，请手动下载", "out.zip"]):
         page.get_by_text("纠正匹配", exact=True).nth(i).click()
         ui.check("影片" + str(i), "1 个文件", label, "匹配异常")

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ActionIcon, Alert, Button, Group, Menu, Stack, Text } from "@mantine/core";
+import { ActionIcon, Button, Group, Menu, Stack, Text } from "@mantine/core";
 import { useQuery } from "@tanstack/react-query";
 import {
   ArrowLeft,
@@ -11,6 +11,7 @@ import {
   ScrollText,
 } from "lucide-react";
 import { subscriptionRequest } from "../../api/client";
+import { Notice } from "../ui/Notice";
 import { DownloadTasks } from "./DownloadTasks";
 import { Editor } from "./Editor";
 import { List } from "./List";
@@ -59,8 +60,16 @@ export function Subscriptions() {
     return (
       <main>
         <h1>订阅</h1>
-        <Alert>{query.error?.message || "正在连接订阅服务"}</Alert>
-        <Button onClick={() => void query.refetch()}>重新连接</Button>
+        <Notice
+          kind={query.isError ? "error" : "info"}
+          action={{
+            label: "重新连接",
+            onClick: () => void query.refetch(),
+            disabled: query.isFetching,
+          }}
+        >
+          {query.error?.message || "正在连接订阅服务"}
+        </Notice>
       </main>
     );
   const people = visiblePeople(data.people, data.kinds);
@@ -92,7 +101,7 @@ export function Subscriptions() {
             </Button>
             <Menu position="bottom-end" shadow="md" width={180}>
               <Menu.Target>
-                <ActionIcon size={44} variant="subtle" color="var(--blue)" aria-label="更多操作">
+                <ActionIcon size={44} aria-label="更多操作">
                   <Ellipsis size={20} />
                 </ActionIcon>
               </Menu.Target>
@@ -139,7 +148,7 @@ export function Subscriptions() {
         )}
       </div>
       <Stack>
-        {notice && <Alert>{notice}</Alert>}
+        {notice && !editing && <Notice kind="error">{notice}</Notice>}
         {tab === "我的订阅" && !selecting && <People rules={people} busy={busy} send={send} />}
         {tab === "我的订阅" && (
           <List

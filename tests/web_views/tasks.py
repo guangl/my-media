@@ -1,5 +1,7 @@
 import json
 
+from playwright.sync_api import expect
+
 from .harness import Scenario
 
 
@@ -77,9 +79,16 @@ def jobs(ui: Scenario):
     ui.responses[("POST", base)] = 503
     ui.click("调度设置")
     page.get_by_label("Cron 表达式").fill("  0 2 * * *  ")
-    page.get_by_label("持续时间（分钟）").fill("90")
+    minutes = page.get_by_role("spinbutton", name="持续时间（分钟）")
+    minutes.fill("")
     ui.click("保存时段")
-    ui.check("更改未完成")
+    assert not ui.posts
+    minutes.fill("89")
+    page.get_by_role("button", name="增加持续时间（分钟）").click()
+    expect(minutes).to_have_value("90")
+    assert not ui.posts
+    ui.click("保存时段")
+    expect(page.get_by_role("alert")).to_have_text("更改未完成。")
     assert json.loads(ui.posts[-1][1]) == dict(kind="subtitle", cron="0 2 * * *", minutes=90)
     show([], cooldownLeft=60)
     ui.check("任务间隔中")

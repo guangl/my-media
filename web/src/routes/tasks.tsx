@@ -1,5 +1,5 @@
 import { Completion } from "../features/tasks/Completion";
-import { Button, Group } from "@mantine/core";
+import { FilterChips } from "../features/ui/FilterChips";
 import { createFileRoute } from "@tanstack/react-router";
 import { Tasks } from "../features/tasks/Tasks";
 import { labels } from "../features/common/taskLabels";
@@ -19,22 +19,25 @@ function TasksRoute() {
   return (
     <main className="tasks">
       {!id && (
-        <Group className="taskTabs" gap="xs" role="group" aria-label="任务页面">
-          {["任务进度", "信息补全"].map((label, index) => (
-            <Button
-              key={label}
-              aria-pressed={!!index === !!page}
-              variant={!!index === !!page ? "light" : "subtle"}
-              onClick={() =>
-                void navigate({
-                  search: { status, id: "", ...(index ? { page: "completion" } : {}) },
-                })
-              }
-            >
-              {label}
-            </Button>
-          ))}
-        </Group>
+        <div className="taskTabs">
+          <FilterChips
+            label="任务页面"
+            options={[
+              { value: "progress", label: "任务进度" },
+              { value: "completion", label: "信息补全" },
+            ]}
+            value={page ?? "progress"}
+            onChange={(target) =>
+              void navigate({
+                search: {
+                  status,
+                  id: "",
+                  ...(target === "completion" ? { page: "completion" } : {}),
+                },
+              })
+            }
+          />
+        </div>
       )}
       {page && !id ? (
         <Completion />

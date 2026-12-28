@@ -292,15 +292,21 @@ extension DownloadSelection {
     }
   }
   private var scopePicker: some View {
-    Picker("范围", selection: $scope) {
-      Text(clip.episode.isEmpty ? "当前电影" : "当前集").tag(Scope.current)
-      if !clip.episode.isEmpty && !episodes.isEmpty {
-        Text("整季").tag(Scope.season)
-        Text("整部作品").tag(Scope.series)
-      }
-      if rows.count > 1 { Text("自选文件").tag(Scope.custom) }
+    MediaSettingRow("范围") {
+      MediaFilterChips("范围", selection: $scope, options: compactScopes)
     }
   }
+
+  var compactScopes: [MediaOption<Scope>] {
+    var options = [MediaOption(Scope.current, clip.episode.isEmpty ? "当前电影" : "当前集")]
+    if !clip.episode.isEmpty && !episodes.isEmpty {
+      options.append(.init(.season, "整季"))
+      options.append(.init(.series, "整部作品"))
+    }
+    if rows.count > 1 { options.append(.init(.custom, "自选文件")) }
+    return options
+  }
+
   private var versionPicker: some View {
     Picker(scope == .current ? "版本" : "当前集版本", selection: $version) {
       ForEach(choices, id: \.id) { row in

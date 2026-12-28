@@ -34,20 +34,20 @@ struct SubscriptionSearch: View {
   var body: some View {
     let schedule = self.schedule
     let entries = wall ? results.shows : results.on(schedule.weekday(selected))
-    HStack {
-      MediaSearchField("搜索" + kind.label, text: $query, loading: searching)
-        .onSubmit { submit() }
-      Button("搜索") { submit() }.buttonStyle(.borderless)
-    }.task(id: "\(submitted)|\(seasonKey ?? 0)|\(schedule.number(0))") { await search(submitted) }
-      .task {
-        while !Task.isCancelled {
-          let current = Date()
-          if !AirSchedule.clock.isDate(now, equalTo: current, toGranularity: .minute) {
-            now = current
-          }
-          try? await Task.sleep(for: .seconds(15))
+    SubscriptionQueryBar(
+      placeholder: "搜索" + kind.label, text: $query, searching: searching,
+      canSubmit: true, submit: submit
+    )
+    .task(id: "\(submitted)|\(seasonKey ?? 0)|\(schedule.number(0))") { await search(submitted) }
+    .task {
+      while !Task.isCancelled {
+        let current = Date()
+        if !AirSchedule.clock.isDate(now, equalTo: current, toGranularity: .minute) {
+          now = current
         }
+        try? await Task.sleep(for: .seconds(15))
       }
+    }
     if calendar {
       AirPicker(
         schedule: schedule, listings: results, season: $season, wall: $wall, selected: $selected)
@@ -61,7 +61,7 @@ struct SubscriptionSearch: View {
               .secondary)
           }
           if progress.timed > 0 {
-            ProgressView(value: Double(progress.played), total: Double(progress.timed))
+            MediaProgress(Double(progress.played) / Double(progress.timed), label: "放送进度")
             Text(
               "已播 \(progress.played) · 待播 \(progress.timed - progress.played) · 时间未定 \(entries.count - progress.timed)"
             ).font(.caption).foregroundStyle(.secondary)
@@ -71,9 +71,8 @@ struct SubscriptionSearch: View {
               Text("下一部  " + (next.airTime ?? "") + "  " + next.displayTitle).font(.subheadline)
                 .lineLimit(1)
               Spacer()
-              Button(subscriptionKey(next) == nil ? "订阅" : "取消订阅") { subscribe(next) }.buttonStyle(
-                .borderless
-              ).disabled(saving != nil)
+              Button(subscriptionKey(next) == nil ? "订阅" : "取消订阅") { subscribe(next) }
+                .buttonStyle(MediaButtonStyle(.inline)).disabled(saving != nil)
             }
           }
         }
@@ -82,9 +81,13 @@ struct SubscriptionSearch: View {
       Button("返回日历") {
         query = ""
         submitted = ""
-      }
+      }.buttonStyle(MediaButtonStyle(.inline))
     }
-    if !message.isEmpty { Text(message).foregroundStyle(.secondary) }
+    if !message.isEmpty {
+      MediaNotice(message, .error)
+    } else if !searching && results.shows.isEmpty {
+      MediaInlineState("没有匹配的作品", icon: "magnifyingglass")
+    }
     if calendar {
       let spacing = CGFloat(style.spacing)
       LazyVGrid(
@@ -149,7 +152,7 @@ struct SubscriptionSearch: View {
         .overlay(alignment: .topTrailing) {
           Group {
             if saving == show.bgm {
-              ProgressView().tint(ink)
+              MediaLoading().tint(ink)
             } else {
               Image(
                 systemName: existing == nil
@@ -169,7 +172,8 @@ struct SubscriptionSearch: View {
         ).font(.caption).foregroundStyle(.secondary)
       }.frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
-    }.buttonStyle(.plain).disabled(saving != nil).accessibilityHint(existing == nil ? "订阅" : "取消订阅")
+    }.buttonStyle(MediaCardButtonStyle()).disabled(saving != nil)
+      .accessibilityHint(existing == nil ? "订阅" : "取消订阅")
   }
 
   @ViewBuilder private func row(_ show: SubscriptionShow) -> some View {
@@ -183,14 +187,15 @@ struct SubscriptionSearch: View {
           Text(show.displayTitle).lineLimit(2)
           Spacer()
         }.contentShape(Rectangle())
-      }.buttonStyle(.plain).disabled(saving != nil)
+      }.buttonStyle(MediaCardButtonStyle()).disabled(saving != nil)
       if existing != nil {
-        Button("取消订阅") { subscribe(show) }.buttonStyle(.borderless).disabled(saving != nil)
+        Button("取消订阅") { subscribe(show) }.buttonStyle(MediaButtonStyle(.inline)).disabled(
+          saving != nil)
       } else if saving == show.bgm {
-        ProgressView()
+        MediaLoading()
       } else {
         Button("订阅 " + show.displayTitle, systemImage: "plus.circle") { subscribe(show) }
-          .labelStyle(.iconOnly).font(.title3).buttonStyle(.borderless).disabled(saving != nil)
+          .font(.title3).buttonStyle(MediaButtonStyle(.icon)).disabled(saving != nil)
       }
     }
   }
@@ -206,7 +211,6 @@ struct SubscriptionSearch: View {
         .init(kind: kind.rawValue, query: text, season: seasonKey))
       try Task.checkCancellation()
       results = listings
-      if listings.shows.isEmpty { message = "没有匹配的作品" }
     } catch { if !Task.isCancelled { message = error.localizedDescription } }
   }
   private func subscriptionKey(_ show: SubscriptionShow) -> String? {

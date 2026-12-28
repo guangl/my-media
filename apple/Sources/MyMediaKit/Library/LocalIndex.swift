@@ -32,9 +32,10 @@ struct LocalIndex: View {
         }
         if loading {
           MediaLoading()
-        } else if failed || units.count < total {
-          Button(failed ? "读取失败，重试" : "加载更多") { Task { await load() } }.buttonStyle(
-            MediaButtonStyle(.inline))
+        } else if failed {
+          MediaRetry("读取失败，重试") { Task { await load() } }
+        } else if units.count < total {
+          Button("加载更多") { Task { await load() } }.buttonStyle(MediaButtonStyle(.inline))
         }
       }
     }

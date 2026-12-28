@@ -29,14 +29,15 @@
                 horizontal: false, vertical: true)
             VStack(alignment: .leading, spacing: 8) {
               Text("服务器地址").mediaSectionTitle()
-              TextField("服务器地址", text: $input).textFieldStyle(.plain).padding(13)
-                .mediaFieldSurface(radius: 10)
+              TextField("服务器地址", text: $input).mediaField()
                 .onSubmit { connect() }.disabled(busy)
                 .onChange(of: input) {
                   connection.reset()
                 }
             }
-            if !message.isEmpty { Text(message).foregroundStyle(Color.orange) }
+            if !message.isEmpty {
+              MediaNotice(message, connection.setup == nil ? .error : .warning)
+            }
             if let setup = connection.setup { Link("打开管理页完成配置", destination: setup) }
             Button(action: connect) {
               HStack {

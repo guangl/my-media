@@ -1,8 +1,10 @@
+import { EmptyState } from "../ui/EmptyState";
 import { Link } from "@tanstack/react-router";
 import { ChevronRight, ListChecks, ListVideo, ScanLine } from "lucide-react";
 import type { Task } from "../../gen/mymedia/v1/system_pb";
 import { labels } from "../common/taskLabels";
 import { PanelHeader } from "../ui/Panel";
+import { Notice } from "../ui/Notice";
 
 export function RecentTasks({
   tasks = [],
@@ -26,9 +28,9 @@ export function RecentTasks({
         }
       />
       {failed ? (
-        <p className="warn">无法读取任务，请重新检测。</p>
+        <Notice kind="error">无法读取任务，请重新检测。</Notice>
       ) : loading ? (
-        <p>正在查询…</p>
+        <Notice>正在查询…</Notice>
       ) : tasks.length ? (
         tasks.slice(0, 5).map((t) => (
           <Link className="scanRow" key={t.id} to="/tasks" search={{ id: t.id, status: "all" }}>
@@ -51,10 +53,7 @@ export function RecentTasks({
           </Link>
         ))
       ) : (
-        <div className="idle">
-          <ListVideo aria-hidden />
-          <p>暂无扫描任务</p>
-        </div>
+        <EmptyState icon={ListVideo}>暂无扫描任务</EmptyState>
       )}
     </section>
   );

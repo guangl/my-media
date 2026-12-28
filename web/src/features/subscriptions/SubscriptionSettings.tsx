@@ -1,18 +1,10 @@
 import { useRef, useState } from "react";
-import {
-  Alert,
-  Button,
-  FileButton,
-  Group,
-  Modal,
-  NumberInput,
-  PasswordInput,
-  Stack,
-  Text,
-} from "@mantine/core";
+import { Button, FileButton, Group, Modal, PasswordInput, Stack, Text } from "@mantine/core";
 import { Download, Upload } from "lucide-react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { subscriptionRequest } from "../../api/client";
+import { Notice } from "../ui/Notice";
+import { NumberStepper } from "../ui/NumberStepper";
 import { Panel, SettingRow } from "../ui/Panel";
 import { subscriptionOptions } from "./queries";
 import { labels } from "./model";
@@ -40,15 +32,19 @@ export function SubscriptionSettings() {
   return (
     <Panel id="subscriptions" title="订阅">
       {query.isError && (
-        <Group>
-          <Text size="sm">{query.error.message}</Text>
-          <Button variant="default" onClick={() => void query.refetch()}>
-            重新连接
-          </Button>
-        </Group>
+        <Notice
+          kind="error"
+          action={{
+            label: "重新连接",
+            onClick: () => void query.refetch(),
+            disabled: query.isFetching,
+          }}
+        >
+          {query.error.message}
+        </Notice>
       )}
-      {query.isPending && <Text size="sm">正在读取订阅设置…</Text>}
-      {change.error && <Alert color="red">{change.error.message}</Alert>}
+      {query.isPending && <Notice>正在读取订阅设置…</Notice>}
+      {change.error && <Notice kind="error">{change.error.message}</Notice>}
       {query.data && (
         <SettingsForm
           data={query.data}
@@ -63,8 +59,9 @@ export function SubscriptionSettings() {
 }
 
 function SettingsForm({ data, run, busy }: Props) {
-  const [draft, setMinutes] = useState<number | string>();
-  const minutes = draft ?? data.interval;
+  const [draft, setMinutes] = useState<string>();
+  const minutes = Number(draft ?? data.interval);
+  const invalid = !Number.isInteger(minutes) || minutes < 1 || minutes > 1440;
   const [start, setStart] = useState(false);
   const [error, setError] = useState("");
   const reset = useRef<() => void>(null);
@@ -104,44 +101,39 @@ function SettingsForm({ data, run, busy }: Props) {
           </>
         }
       >
-        <Group gap={8} justify="flex-end">
-          <NumberInput
-            aria-label="检查间隔（分钟）"
+        <Group gap={8} justify="flex-end" align="flex-start">
+          <NumberStepper
+            label="检查间隔（分钟）"
+            hideLabel
             min={1}
             max={1440}
-            allowDecimal={false}
-            allowNegative={false}
-            suffix=" 分钟"
-            flex="1 1 112px"
-            miw={0}
-            value={minutes}
+            flex="1 1 138px"
+            disabled={busy}
+            error={invalid && draft !== "" && "请输入 1 至 1440 的整数"}
+            value={draft ?? String(data.interval)}
             onChange={setMinutes}
           />
-          <Button
-            disabled={
-              busy ||
-              typeof minutes !== "number" ||
-              minutes < 1 ||
-              minutes > 1440 ||
-              minutes === data.interval
-            }
-            onClick={() =>
-              void run("interval", { minutes })
-                .then(() => setMinutes(undefined))
-                .catch(() => undefined)
-            }
-          >
-            保存
-          </Button>
-          {!data.preview && (
+          <Group gap={8} wrap="nowrap">
             <Button
-              variant="default"
-              disabled={busy}
-              onClick={() => (data.live ? send("pause", {}) : setStart(true))}
+              disabled={busy || invalid || minutes === data.interval}
+              onClick={() =>
+                void run("interval", { minutes })
+                  .then(() => setMinutes(undefined))
+                  .catch(() => undefined)
+              }
             >
-              {data.live ? "暂停调度" : "启动调度"}
+              保存
             </Button>
-          )}
+            {!data.preview && (
+              <Button
+                variant="default"
+                disabled={busy}
+                onClick={() => (data.live ? send("pause", {}) : setStart(true))}
+              >
+                {data.live ? "暂停调度" : "启动调度"}
+              </Button>
+            )}
+          </Group>
         </Group>
       </SettingRow>
       {data.anibt && <PersonalFeed info={data.anibt} busy={busy} run={run} />}
@@ -173,11 +165,7 @@ function SettingsForm({ data, run, busy }: Props) {
             导出订阅
           </Button>
         </Group>
-        {error && (
-          <Alert mt="xs" color="red">
-            {error}
-          </Alert>
-        )}
+        {error && <Notice kind="error">{error}</Notice>}
       </SettingRow>
       <Modal centered opened={start} onClose={() => setStart(false)} title="启动调度">
         <Stack>
@@ -235,7 +223,7 @@ function PersonalFeed({
               : "已连接"}
           </Text>
         )}
-        {info.error && <Alert color="red">{info.error}</Alert>}
+        {info.error && <Notice kind="error">{info.error}</Notice>}
         <form
           onSubmit={(event) => {
             event.preventDefault();

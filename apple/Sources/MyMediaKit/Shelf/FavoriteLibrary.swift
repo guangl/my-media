@@ -7,6 +7,21 @@ extension ShelfData {
   }
 }
 
+struct ShelfSyncNotice: View {
+  let store: ShelfStore
+  var retry: (() -> Void)?
+
+  var body: some View {
+    let message = store.message.isEmpty ? "未能加载媒体库。" : store.message
+    let kind: MediaNoticeKind = store.pending.isEmpty ? .error : .warning
+    if let retry, !store.conflict {
+      MediaNotice(message, kind) { MediaRetry(action: retry) }
+    } else {
+      MediaNotice(message, kind)
+    }
+  }
+}
+
 struct ShelfSyncState<Empty: View>: View {
   let store: ShelfStore
   @ViewBuilder let empty: () -> Empty
@@ -31,8 +46,8 @@ struct FavoriteLibrary: View {
   var body: some View {
     NavigationStack {
       List {
-        if !store.data.visibleFavorites.isEmpty && !store.message.isEmpty { Text(store.message) }
         let favorites = store.data.visibleFavorites
+        if !favorites.isEmpty && !store.message.isEmpty { ShelfSyncNotice(store: store) }
 
         ForEach(["work", "person"], id: \.self) { kind in
           let group = favorites.filter { $0.kind == kind }

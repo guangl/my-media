@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Button, Checkbox, Group, Select, Stack, TextInput } from "@mantine/core";
+import { Button, Checkbox, Group, Select, Stack } from "@mantine/core";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../../api/client";
 import type { CatalogItem, Library } from "../../gen/mymedia/v1/system_pb";
@@ -7,6 +7,8 @@ import { localOnly } from "../libraries/options";
 import { seasons } from "../libraries/fields";
 import { HarvestDesk } from "../harvest/Harvest";
 import { SubtitleJobs } from "../subtitles/SubtitleJobs";
+import { Notice } from "../ui/Notice";
+import { SearchField } from "../ui/SearchField";
 
 export function Completion() {
   const [library, setLibrary] = useState("");
@@ -28,13 +30,13 @@ export function Completion() {
           <CompletionScope key={lib.id} lib={lib} />
         </Stack>
       ) : (
-        <p>
+        <Notice kind={libraries.isError ? "error" : "info"}>
           {libraries.isError
             ? "读取媒体库失败"
             : libraries.isPending
               ? "正在读取媒体库…"
               : "请先添加视频媒体库"}
-        </p>
+        </Notice>
       )}
     </section>
   );
@@ -104,21 +106,24 @@ function CompletionScope({ lib }: { lib: Library }) {
             }}
           >
             <Group>
-              <TextInput
+              <SearchField
                 aria-label="搜索补全对象"
                 placeholder="输入名称或文件名"
                 value={search}
-                onChange={(e) => setSearch(e.target.value)}
+                onChange={(value) => {
+                  setSearch(value);
+                  if (!value) setQuery("");
+                }}
               />
               <Button type="submit">查找</Button>
             </Group>
           </form>
           {results.isError ? (
-            <p role="alert">查询失败，请重试。</p>
+            <Notice kind="error">查询失败，请重试。</Notice>
           ) : results.isPending ? (
-            <p>查询中…</p>
+            <Notice>查询中…</Notice>
           ) : !results.data.items.length ? (
-            <p>没有匹配的条目</p>
+            <Notice>没有匹配的条目</Notice>
           ) : null}
           <Stack gap="xs" mah={240} style={{ overflowY: "auto" }}>
             {results.data?.items.map((item) => (

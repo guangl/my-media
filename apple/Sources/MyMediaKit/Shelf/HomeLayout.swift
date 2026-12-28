@@ -187,8 +187,7 @@ struct HomeLayout: View {
                 Label(HomeRow(row.id).title, systemImage: row.id.symbol).font(.headline)
                 VStack(alignment: .leading, spacing: 8) {
                   Text("栏目名称").foregroundStyle(.secondary)
-                  TextField(HomeRow(row.id).title, text: $rows[index].title).textFieldStyle(
-                    .roundedBorder)
+                  TextField(HomeRow(row.id).title, text: $rows[index].title).mediaField()
                 }
                 if row.hasLimit {
                   SettingAmount("显示数量", $rows[index].limit, 1...50, "项", [6, 12, 18, 24, 36, 50])
@@ -211,7 +210,7 @@ struct HomeLayout: View {
                 Text("拖动左侧栏目可调整顺序。没有内容的栏目会自动隐藏。").font(.callout).foregroundStyle(.secondary)
                   .fixedSize(horizontal: false, vertical: true)
               } else {
-                Text("在左侧选择要编辑的栏目").foregroundStyle(.secondary)
+                MediaInlineState("在左侧选择要编辑的栏目", icon: "sidebar.left")
               }
             }.id(configuring).transition(.opacity).padding(22).frame(
               maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)

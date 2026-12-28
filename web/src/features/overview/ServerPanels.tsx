@@ -3,6 +3,7 @@ import type { GetStatusResponse } from "../../gen/mymedia/v1/system_pb";
 import { capacity, diskUsage } from "../common/status";
 import { PanelHeader } from "../ui/Panel";
 import type { Report } from "./Summary";
+import { Notice } from "../ui/Notice";
 
 export function StoragePanel({
   data,
@@ -50,7 +51,9 @@ export function StoragePanel({
           </dl>
         </div>
       ) : (
-        <p>{loading ? "正在读取容量…" : "暂时无法读取磁盘容量"}</p>
+        <Notice kind={loading ? "info" : "warning"}>
+          {loading ? "正在读取容量…" : "暂时无法读取磁盘容量"}
+        </Notice>
       )}
 
       <div className="cache">

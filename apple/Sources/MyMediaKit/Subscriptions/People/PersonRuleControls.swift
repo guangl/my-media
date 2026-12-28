@@ -34,7 +34,6 @@ struct PersonRuleControls: View {
   let refresh: () async -> Void
   var identity: PersonScope?
   @Environment(\.dynamicTypeSize) private var typeSize
-  @Environment(\.colorScheme) private var scheme
   @State private var working = false
   @State private var removing = false
   @State private var message = ""
@@ -65,14 +64,14 @@ struct PersonRuleControls: View {
             }
           }.frame(maxWidth: .infinity, alignment: .leading)
           if working {
-            ProgressView().controlSize(.small).accessibilityLabel("更新中")
+            MediaLoading().controlSize(.small).accessibilityLabel("更新中")
           } else {
             controls
           }
         }
       }
-      if !rule.error.isEmpty { Text(rule.error).font(.footnote).foregroundStyle(.red) }
-      if !message.isEmpty { Text(message).font(.footnote).foregroundStyle(.red) }
+      if !rule.error.isEmpty { MediaNotice(rule.error, .error) }
+      if !message.isEmpty { MediaNotice(message, .error) }
     }
     .mediaCard()
     .confirmationDialog("取消人物订阅？", isPresented: $removing, titleVisibility: .visible) {
@@ -95,7 +94,9 @@ struct PersonRuleControls: View {
         Text(rule.enabled ? "订阅中" : "已暂停").font(.subheadline.weight(.medium))
         Image(systemName: "chevron.down").font(.caption.bold())
       }
-      .foregroundStyle(rule.enabled ? MediaPalette.tint(scheme) : Color.subscriptionDetail)
+      .foregroundStyle(
+        rule.enabled ? AnyShapeStyle(.tint) : AnyShapeStyle(Color.subscriptionDetail)
+      )
       .frame(minWidth: 60, minHeight: 44)
       .contentShape(Rectangle())
     }

@@ -557,9 +557,6 @@ body .mantine-Drawer-close {
   border-bottom: 1px solid var(--line);
   padding-bottom: 12px;
 }
-.taskTabs button[aria-pressed="false"]:not(:hover) {
-  color: var(--muted);
-}
 .tasks .line a {
   font-weight: 600;
   color: var(--ink);
@@ -922,7 +919,9 @@ body .mantine-Divider-root {
   flex: 1;
   overflow-wrap: anywhere;
 }
-.folderRow button:not(.mantine-Button-root) {
+.folderRow .mantine-UnstyledButton-root {
+  border-radius: 8px;
+  outline-offset: -3px;
   flex: 1;
   min-width: 0;
   min-height: 44px;
@@ -1284,7 +1283,8 @@ body .mantine-Modal-header {
   padding-top: 20px;
   border-top: 1px solid var(--line);
 }
-.panel > [role="alert"] {
+.panel > [role="alert"],
+.panel > .inlineNotice {
   margin-block: 12px;
 }
 @container (max-width: 670px) {
@@ -1530,38 +1530,14 @@ body .mantine-Modal-header {
 .reviewStatus[data-status="completed"] {
   color: var(--green);
 }
-.reviewStatus[data-status="failed"],
-.reviewProblem {
+.reviewStatus[data-status="failed"] {
   color: var(--amber);
 }
-.reviewProblem {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 9px 12px;
-  border-radius: 8px;
-  background: color-mix(in srgb, var(--amber) 8%, transparent);
-  font-size: 14px;
+.reviewRow > .inlineNotice {
   grid-column: 1/-1;
 }
-.reviewProblem svg,
 .namePreview svg {
   flex: none;
-}
-.templateFields button {
-  min-height: 44px;
-  background: none;
-  color: var(--muted);
-  border: 0;
-  border-radius: 8px;
-  padding: 0 16px;
-  cursor: pointer;
-  font: inherit;
-  font-size: 14px;
-}
-.templateFields button:hover {
-  color: var(--blue);
-  background: var(--surface);
 }
 .nameOptions {
   grid-template-columns: minmax(0, 1fr);
@@ -1601,11 +1577,24 @@ body .mantine-Modal-header {
   gap: 8px;
   margin: 12px 0;
 }
-.templateFields button {
+.templateFields .mantine-Button-root {
+  height: auto;
+  padding-block: 6px;
+}
+.templateFields .mantine-Button-label {
+  display: block;
+  text-box-trim: none;
+  height: auto;
+  line-height: 1.35;
+  white-space: normal;
   overflow-wrap: anywhere;
-  border: 1px solid var(--line);
-  padding: 0 10px;
-  font-size: 13px;
+}
+@container (max-width: 370px) {
+  .nameOptions > .choicePresets {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: stretch;
+  }
 }
 .nameOptions > :last-child {
   border-top: 1px solid var(--line);

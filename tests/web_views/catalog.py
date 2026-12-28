@@ -7,6 +7,7 @@ from .harness import Scenario
 
 
 def catalog_filters(ui: Scenario):
+    scan_rules(ui)
     page = ui.page
     props = dict(lib=library, files=True, season="")
     rows = [
@@ -72,7 +73,7 @@ def catalog_filters(ui: Scenario):
     box.check()
     page.locator('[data-item-id="b"] input').check()
     ui.click("重新读取文件信息")
-    ui.check("已安排重新读取文件信息。")
+    expect(page.get_by_role("status")).to_have_text("已安排重新读取文件信息。")
     (change,) = ui.calls("changeItems")
     assert change["ids"] == ["a", "b"] and change["revisions"] == ["2", "2"]
     assert [entry["path"] for entry in change["refreshIdentities"]] == ["demo.mkv", "second.mkv"]
@@ -84,9 +85,51 @@ def catalog_filters(ui: Scenario):
         ui.click("重新扫描")
         page.wait_for_function("requests.some(([k,v])=>k==='listTasks'&&v.id==='scan')")
         if tasks:
-            ui.check("媒体目录离线")
+            expect(page.get_by_role("alert").filter(has_text="媒体目录离线")).to_be_visible()
         else:
             page.wait_for_function("requests.filter(([k])=>k==='catalog').length>=2")
+
+
+def scan_rules(ui: Scenario):
+    page = ui.page
+    rules = dict(libraryId="a", refreshDays=0, minKib=0, minSeconds=0, watch=True)
+    props = dict(kind="anime", initial=rules)
+    ui.mount("Rules", props, dict(scanRules=dict(included=1, excluded=2, preview=[], next="page2")))
+    ui.click("实时监听与扫描规则")
+    interval = page.get_by_label("资料刷新间隔")
+    preview = page.get_by_role("button", name="预览规则")
+    save = page.get_by_role("button", name="保存并核对")
+    for invalid in ["", "1.5", "3651"]:
+        interval.fill(invalid)
+        expect(preview).to_be_disabled()
+        expect(save).to_be_disabled()
+    interval.fill("7")
+    page.get_by_role("button", name="增加最小大小").click()
+    page.get_by_label("最小时长").fill("10")
+    page.get_by_role("button", name="减少最小时长").click()
+    assert not ui.calls("scanRules")
+    preview.click()
+    ui.click("下一页")
+    save.click()
+    expect(page.get_by_role("status")).to_contain_text("已保存")
+    expected = dict(rules, refreshDays=7, minKib=1, minSeconds=9)
+    assert ui.calls("scanRules") == [
+        dict(expected, action="preview", after=""),
+        dict(expected, action="preview", after="page2"),
+        dict(expected, action="save", after=""),
+    ]
+    interval.fill("8")
+    expect(page.get_by_role("status")).to_have_count(0)
+    preview.click()
+    expect(page.get_by_text("下一页")).to_be_visible()
+    page.get_by_role("button", name="增加最小大小").click()
+    expect(page.get_by_text("下一页")).to_have_count(0)
+    ui.mount("Rules", dict(props, kind="comic"), dict(scanRules=None))
+    ui.click("实时监听与扫描规则")
+    expect(interval).to_have_count(0)
+    expect(page.get_by_role("button", name="增加最小时长")).to_be_disabled()
+    save.click()
+    expect(page.get_by_role("alert")).to_contain_text("请求失败")
 
 
 def catalog_specials(ui: Scenario):
@@ -241,10 +284,29 @@ def catalog_edit(ui: Scenario):
     assert title.input_value() == "手动标题" and title.is_disabled()
     lock.uncheck()
     assert page.get_by_role("button", name="保存修改").is_disabled()
+    sections = page.get_by_role("group", name="资料分组")
+    title.fill("暂存标题")
+    people = sections.get_by_role("button", name="演职人员")
+    people.press("Space")
+    expect(people).to_have_attribute("aria-pressed", "true")
+    expect(page.get_by_label("演员", exact=True)).to_be_visible()
+    sections.get_by_role("button", name="基本资料").click()
+    expect(title).to_have_value("暂存标题")
+    assert not ui.calls("changeItems")
     page.get_by_role("tab", name="匹配", exact=True).click()
+    candidate = page.get_by_label("中文名或原名")
+    candidate.press("Escape")
+    expect(candidate).to_have_value("")
+    expect(candidate).to_be_focused()
+    assert not ui.calls("candidates")
+    candidate.fill("测试原名")
     ui.click("搜索候选")
     ui.check("未找到候选，可直接填写来源 ID。")
     assert ui.calls("candidates")[0]["mediaType"] == "movie"
+    assert ui.calls("candidates")[0]["title"] == "测试原名"
+    page.get_by_role("dialog").get_by_role("button", name="清空搜索内容").click()
+    expect(candidate).to_be_focused()
+    expect(page.get_by_text("未找到候选", exact=False)).to_have_count(0)
 
     rpc.update(candidates=None, catalog=dict(items=[row, dict(row, id="b", path="second.mkv")]))
     ui.mount("LibraryView", dict(props, initial=None), rpc)
@@ -252,7 +314,8 @@ def catalog_edit(ui: Scenario):
     page.locator('[data-item-id="b"] input').check()
     ui.click("批量匹配")
     ui.click("搜索候选")
-    ui.check("批量匹配 · 已选 2 项", "请求失败，检查服务连接后重试。")
+    ui.check("批量匹配 · 已选 2 项")
+    expect(page.get_by_role("dialog").get_by_role("alert")).to_have_text("请求失败，检查服务连接后重试。")
 
 
 def catalog_detail_actions(ui: Scenario):
@@ -278,7 +341,10 @@ def catalog_detail_actions(ui: Scenario):
     contents = dict(items=[row], contents=[dict(title="序章", line=12)], total=101)
     ui.mount("LibraryView", props, dict(catalog=contents, scanRules=None))
     ui.check("章节 · 101", "序章", "第 12 行")
+    pager = page.get_by_role("group", name="目录分页")
+    expect(pager.get_by_role("button", name="上 100 项")).to_be_disabled()
     ui.click("下 100 项")
+    expect(pager.get_by_role("button", name="下 100 项")).to_be_disabled()
     page.get_by_text("上 100 项", exact=True).first.click()
     requests = [
         args
@@ -294,6 +360,34 @@ def catalog_detail_actions(ui: Scenario):
     tracks = [dict(group="第一碟", title="曲目一", startMs="3200")]
     ui.mount("Contents", props, rpc=dict(catalog=dict(contents=tracks, total=1)))
     ui.check("第一碟 · 曲目一 · 3.20 秒")
+
+    base = "/manage/duplicates/a"
+    pair = dict(kind="work", files=[item, dict(item, id="b", path="backup.mkv")])
+    report = dict(total=31, failed=0, ignored=[], groups=[pair])
+    ui.mount("Duplicates", dict(lib=library), http={base: report})
+    ui.click("轨道与版本对比")
+    page.get_by_role("checkbox", name="demo.mkv").check()
+    ui.check("已勾选 1 个文件")
+    with page.expect_request("**/manage/duplicates/a?offset=30"):
+        ui.click("下一组结果")
+    expect(page.get_by_role("button", name="下一组结果")).to_be_disabled()
+    expect(page.get_by_role("checkbox", name="demo.mkv")).not_to_be_checked()
+    ui.click("上一组结果")
+    expect(page.get_by_role("button", name="上一组结果")).to_be_disabled()
+
+    base = "/manage/deep/a"
+    plan = dict(revision=2, days=1, cron="", rate=2, mibPerSecond=15, cpuPercent=99)
+    ui.mount("DeepChecks", dict(library="a"), http={base: [], base + "/schedule": plan})
+    ui.click("全片深检")
+    page.get_by_role("button", name="增加每项深检 CPU").click()
+    expect(page.get_by_role("slider", name="调节深检 CPU 上限")).to_have_value("100")
+    page.get_by_role("button", name="减少全库读取上限").click()
+    assert not ui.posts
+    ui.click("保存深检计划")
+    expect(page.get_by_role("status")).to_have_text("已保存深检计划。")
+    (path, body), = ui.posts
+    assert path == base + "/schedule"
+    assert json.loads(body) == dict(plan, delay=60, mibPerSecond=14, cpuPercent=100)
 
 
 def unavailable(ui: Scenario):

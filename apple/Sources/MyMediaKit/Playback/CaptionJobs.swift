@@ -63,7 +63,7 @@ struct CaptionJobs: View {
   @State var expanded = false
   @State private var state: CaptionJobStatus?
   @State private var busy = false
-  @State private var message = ""
+  @State private var message: (text: String, kind: MediaNoticeKind)?
   @State private var current: Clip?
 
   var body: some View {
@@ -72,7 +72,13 @@ struct CaptionJobs: View {
         if let state {
           Text(state.available)
           if let job = state.jobs.first(where: { $0.id == clip.id }) {
-            Text(job.message)
+            if job.stale {
+              MediaNotice(job.message, .warning)
+            } else if job.status == "failed" {
+              MediaNotice(job.message, .error)
+            } else {
+              Text(job.message)
+            }
           }
         }
         if let item = current {
@@ -81,13 +87,13 @@ struct CaptionJobs: View {
             Button("核实画面中的中文字幕") { Task { await refresh(submit: true) } }
           case "missing":
             Button("搜索并下载中文字幕，找不到时尝试翻译") { Task { await refresh(submit: true) } }
-          case "track": Text("已有可切换中文字幕")
-          case "hard": Text("已确认有中文硬字幕")
-          default: Text("请在管理后台核实字幕状态")
+          case "track": MediaNotice("已有可切换中文字幕", .success)
+          case "hard": MediaNotice("已确认有中文硬字幕", .success)
+          default: MediaNotice("请在管理后台核实字幕状态", .warning)
           }
         }
         if busy { MediaLoading() }
-        if !message.isEmpty { Text(message).foregroundStyle(.secondary) }
+        if let message { MediaNotice(message.text, message.kind) }
         Button("刷新任务状态") { Task { await refresh(submit: false) } }
         Text("服务端会优先匹配现成字幕，再尝试翻译或转写。生成的字幕另存为外挂，重新打开影片后可选。")
           .font(.caption).foregroundStyle(.secondary)
@@ -101,16 +107,16 @@ struct CaptionJobs: View {
     guard !busy else { return }
     busy = true
     defer { busy = false }
-    message = ""
+    message = nil
     do {
       if submit, let current {
         let request = try client.captionRequest(current, submit: true)
         let (_, response) = try await URLSession.shared.data(for: request)
         guard (response as? HTTPURLResponse)?.statusCode == 200 else {
-          message = "任务未提交，请刷新状态并检查后台配置。"
+          message = ("任务未提交，请刷新状态并检查后台配置。", .error)
           return
         }
-        message = "字幕任务已提交。"
+        message = ("字幕任务已提交。", .success)
       }
       current = try await client.clips([clip.id]).first
       let request = try client.captionRequest(clip, submit: false)
@@ -120,7 +126,7 @@ struct CaptionJobs: View {
       }
       state = try JSONDecoder().decode(CaptionJobStatus.self, from: data)
     } catch {
-      if !Task.isCancelled { message += "无法读取字幕任务，请检查服务器连接。" }
+      if !Task.isCancelled { message = ((message?.text ?? "") + "无法读取字幕任务，请检查服务器连接。", .error) }
     }
   }
 }

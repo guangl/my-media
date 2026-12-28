@@ -1,5 +1,6 @@
+import { EmptyState } from "../ui/EmptyState";
 import { memo, useCallback, useMemo, useState } from "react";
-import { Paper, Button, Checkbox, Group, Select } from "@mantine/core";
+import { Paper, Button, Checkbox, Group, Select, UnstyledButton } from "@mantine/core";
 import { Check, ChevronRight } from "lucide-react";
 import { SearchField } from "../ui/SearchField";
 import type { Item } from "./model";
@@ -62,14 +63,14 @@ const SubscriptionRow = memo(function SubscriptionRow({
   activate: (id: string) => void;
 }) {
   return (
-    <button
+    <UnstyledButton
       type="button"
       className="subRow"
       aria-pressed={selected}
       onClick={() => activate(item.id)}
     >
       <RowContent item={item} selecting={selected !== undefined} />
-    </button>
+    </UnstyledButton>
   );
 });
 
@@ -193,9 +194,9 @@ export function List({
         />
       ))}
       {!rows.length && (
-        <p className="subEmpty">
+        <EmptyState>
           {items.length ? "没有符合条件的订阅" : hasPeople ? "暂无作品订阅" : "暂无订阅"}
-        </p>
+        </EmptyState>
       )}
     </Paper>
   );

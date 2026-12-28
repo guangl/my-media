@@ -1,3 +1,4 @@
+import { UnstyledButton } from "@mantine/core";
 import { info, seasons } from "../libraries/fields";
 import { Poster, PosterPlaceholder } from "../common/Poster";
 import type { CatalogItem } from "../../gen/mymedia/v1/system_pb";
@@ -28,7 +29,12 @@ export function Works({
           .filter(Boolean)
           .join(" · ");
         return (
-          <button type="button" key={w.workKey} className="workCard" onClick={() => enter(w)}>
+          <UnstyledButton
+            type="button"
+            key={w.workKey}
+            className="workCard"
+            onClick={() => enter(w)}
+          >
             {w.thumbnail ? (
               <Poster src={w.thumbnail} />
             ) : (
@@ -49,7 +55,7 @@ export function Works({
                 <small className="warn">{info(w, "issues")} 个文件异常</small>
               )}
             </span>
-          </button>
+          </UnstyledButton>
         );
       })}
     </div>

@@ -82,7 +82,7 @@ struct CreditFilterForm: View {
 
   var body: some View {
     Form {
-      TextField("年份", text: $year, prompt: Text("不限"))
+      TextField("年份", text: $year, prompt: Text("不限")).mediaField()
       Picker("最低评分", selection: $minRating) {
         Text("不限").tag("")
         ForEach(1...10, id: \.self) { Text("\($0) 分").tag(String($0)) }
@@ -99,7 +99,7 @@ struct CreditFilterForm: View {
         minRating = ""
         kind = ""
         role = ""
-      }
+      }.buttonStyle(MediaButtonStyle(.inline))
     }.formStyle(.grouped).frame(width: 300, height: 250).presentationCompactAdaptation(
       .popover)
   }
@@ -170,7 +170,7 @@ struct CreditProfile: View {
             }.labelsHidden().fixedSize()
           }
           Button("筛选作品", systemImage: "slider.horizontal.3") { filtering.toggle() }
-            .labelStyle(.iconOnly).popover(isPresented: $filtering) {
+            .buttonStyle(MediaButtonStyle(.icon)).popover(isPresented: $filtering) {
               filterForm
             }
         }

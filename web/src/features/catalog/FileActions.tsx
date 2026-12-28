@@ -9,6 +9,7 @@ import {
   verifiedDeletion,
 } from "./fileOutcome";
 import { DeepChecks } from "./DeepChecks";
+import { Notice } from "../ui/Notice";
 import { useRef, useState } from "react";
 import { Button, Drawer, Group, Select, TextInput } from "@mantine/core";
 import type { Library } from "../../gen/mymedia/v1/system_pb";
@@ -262,29 +263,25 @@ export function FileActions({
         size="lg"
         position="right"
       >
-        <div className="inventory">
-          {error && (
-            <p role="alert" className="warn">
-              {error}
-            </p>
-          )}
+        <div className="inventory catalogInventory">
+          {error && <Notice kind="error">{error}</Notice>}
           {!busy && unconfirmed && (
-            <p role="alert" className="warn">
+            <Notice
+              kind={needsReview ? "error" : submitted?.status === "done" ? "success" : "warning"}
+            >
               {fileOutcome(unconfirmed, history)}
               {needsReview && !running && " 请核对磁盘和操作编号 " + unconfirmed}
-            </p>
+            </Notice>
           )}
           {!busy && running && submitted?.status !== "running" && (
-            <p role="alert" className="warn">
-              另有文件操作正在执行，请稍后刷新记录。
-            </p>
+            <Notice kind="warning">另有文件操作正在执行，请稍后刷新记录。</Notice>
           )}
           {!busy && needsReview && !historyFailed && !running && !plan && (
             <Button variant="subtle" onClick={acknowledge}>
               已核对磁盘，解除本次操作的重试限制
             </Button>
           )}
-          {notice && <p role="status">{notice}</p>}
+          {notice && <Notice kind="success">{notice}</Notice>}
           {plan ? (
             <>
               <h3>
@@ -317,15 +314,11 @@ export function FileActions({
                   </small>
                 </article>
               ))}
-              <p>
+              <Notice kind={remove ? "warning" : "info"}>
                 {remove ? "永久删除无法恢复。" : "不会覆盖已有文件。"}请逐项核对路径，预览 10
                 分钟内有效。
-              </p>
-              {stale && (
-                <p role="alert" className="warn">
-                  所选文件已变化，请取消预览后重新核对。
-                </p>
-              )}
+              </Notice>
+              {stale && <Notice kind="error">所选文件已变化，请取消预览后重新核对。</Notice>}
               <TextInput
                 label={"请输入“" + required + "”"}
                 value={phrase}
@@ -351,16 +344,12 @@ export function FileActions({
                   <h3>已选 {selection.length} 项</h3>
                   {action === "delete" && (
                     <>
-                      {selection.map((row) => (
-                        <p key={row.id} style={{ overflowWrap: "anywhere" }}>
+                      {selection.map((row, index) => (
+                        <p key={row.id + ":" + index} style={{ overflowWrap: "anywhere" }}>
                           {row.path}
                         </p>
                       ))}
-                      {!ready && (
-                        <p role="alert" className="warn">
-                          请重新选择 1 至 100 个有效文件。
-                        </p>
-                      )}
+                      {!ready && <Notice kind="error">请重新选择 1 至 100 个有效文件。</Notice>}
                     </>
                   )}
                   <Select

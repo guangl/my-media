@@ -7,7 +7,9 @@ import { NumberStepper } from "./NumberStepper";
 import { ValueSlider } from "./ValueSlider";
 import { numberScale } from "./numberScale";
 
-function stepper(overrides: Partial<ComponentProps<typeof NumberStepper>> = {}) {
+function stepper(
+  overrides: Partial<Omit<ComponentProps<typeof NumberStepper>, "defaultValue">> = {},
+) {
   const children = createElement(NumberStepper, {
     label: "缓存上限（GiB）",
     min: 1,
@@ -54,6 +56,32 @@ test("an inline stepper keeps its accessible name and disables every control", (
   expect(input).toContain('step="0.5"');
   expect(input).toContain("disabled");
   expect(buttons.every((button) => button.includes("disabled"))).toBe(true);
+});
+
+test("form fields preserve names, default values, validation and optional upper bounds", () => {
+  const children = createElement(NumberStepper, {
+    id: "threshold",
+    name: "minSeconds",
+    label: "最短时长",
+    description: "单位为秒",
+    min: 0,
+    defaultValue: 60,
+    required: true,
+    className: "duration",
+  });
+  const html = renderToStaticMarkup(createElement(MantineProvider, { children }));
+  const input = html.match(/<input\b[^>]*>/)?.[0];
+  expect(input).toContain('id="threshold"');
+  expect(input).toContain('name="minSeconds"');
+  expect(input).toContain('value="60"');
+  expect(input).toContain("required");
+  expect(input).not.toContain("max=");
+  expect(html).toContain("单位为秒");
+  expect(html).toContain("numberStepper duration");
+  expect(html).not.toContain("disabled=");
+  expect(stepper({ readOnly: true }).buttons.every((button) => button.includes("disabled"))).toBe(
+    true,
+  );
 });
 
 test("slider ticks remain aligned to their minimum across zero and fractional endpoints", () => {

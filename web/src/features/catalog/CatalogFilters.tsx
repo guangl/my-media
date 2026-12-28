@@ -14,7 +14,7 @@ type Props = {
   busy: boolean;
   rescan: () => void;
   reset: () => void;
-  setNotice: (message: string) => void;
+  clearNotice: () => void;
 };
 
 export function CatalogFilters({
@@ -26,7 +26,7 @@ export function CatalogFilters({
   busy,
   rescan,
   reset,
-  setNotice,
+  clearNotice,
 }: Props) {
   // Keep the draft local so typing never rebuilds the grid or changes a selection.
   const [search, setSearch] = useState("");
@@ -118,7 +118,7 @@ export function CatalogFilters({
               ]}
               onChange={(next) => {
                 setOrder(next ?? "");
-                setNotice("");
+                clearNotice();
               }}
             />
           )}

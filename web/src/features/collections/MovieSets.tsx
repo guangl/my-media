@@ -1,3 +1,6 @@
+import { EmptyState } from "../ui/EmptyState";
+import type { ActionFeedback } from "../ui/Notice";
+import { ActionNotice, Notice } from "../ui/Notice";
 import { postJson, readJson } from "../../api/management";
 import {
   ActionIcon,
@@ -76,7 +79,7 @@ export function MovieSets({ library, selection }: { library: string; selection: 
   const [opened, open] = useState(false);
   const [title, setTitle] = useState("");
   const [busy, setBusy] = useState(false);
-  const [message, notify] = useState("");
+  const [message, notify] = useState<ActionFeedback>();
   const [choices, choose] = useState<Record<string, string>>({});
   const endpoint = "/manage/collections/" + library;
   const query = useQuery({
@@ -90,14 +93,14 @@ export function MovieSets({ library, selection }: { library: string; selection: 
   const items = selection.map((i) => i.id);
   async function change(action: string, fields: Record<string, unknown>) {
     setBusy(true);
-    notify("");
+    notify(undefined);
     try {
       const res = await postJson(endpoint, { action, revision: report?.revision, ...fields });
-      if (!res.ok) notify("未保存，请核对最新合集和所选影片后重试。");
+      if (!res.ok) notify({ ok: false, text: "未保存，请核对最新合集和所选影片后重试。" });
       else if (action === "create") setTitle("");
       await query.refetch();
     } catch {
-      notify("无法连接服务端，请重试。");
+      notify({ ok: false, text: "无法连接服务端，请重试。" });
     } finally {
       setBusy(false);
     }
@@ -114,9 +117,12 @@ export function MovieSets({ library, selection }: { library: string; selection: 
         action: "save",
         playlist: { id: playlistId(), title: group.title, items: queue, coverId: queue[0] },
       });
-      notify("已保存播放列表「" + group.title + "」，共 " + queue.length + " 部。");
+      notify({
+        ok: true,
+        text: "已保存播放列表「" + group.title + "」，共 " + queue.length + " 部。",
+      });
     } catch {
-      notify("播放列表保存失败，请检查影片状态。");
+      notify({ ok: false, text: "播放列表保存失败，请检查影片状态。" });
     } finally {
       setBusy(false);
     }
@@ -126,7 +132,7 @@ export function MovieSets({ library, selection }: { library: string; selection: 
       <Button
         variant="default"
         onClick={() => {
-          notify("");
+          notify(undefined);
           open(true);
         }}
       >
@@ -140,9 +146,16 @@ export function MovieSets({ library, selection }: { library: string; selection: 
         size="xl"
       >
         <Stack>
-          {query.isError && <Button onClick={() => query.refetch()}>重新加载合集</Button>}
-          {query.isLoading && <Text>正在读取合集…</Text>}
-          {message && <Text role="status">{message}</Text>}
+          {query.isError && (
+            <Notice
+              kind="error"
+              action={{ label: "重新加载合集", onClick: () => void query.refetch() }}
+            >
+              无法读取电影合集
+            </Notice>
+          )}
+          {query.isLoading && <Notice>正在读取合集…</Notice>}
+          <ActionNotice result={message} />
           {report && (
             <>
               <Group justify="space-between" gap="xs">
@@ -177,7 +190,7 @@ export function MovieSets({ library, selection }: { library: string; selection: 
                   </Button>
                 </Group>
               )}
-              {!report.groups.length && <Text>暂无电影合集</Text>}
+              {!report.groups.length && <EmptyState icon={FilmIcon}>暂无电影合集</EmptyState>}
               {report.groups.map((g) => {
                 const id = g.id;
                 const keys = g.items.map((f) => f.key);

@@ -156,7 +156,7 @@ struct VersionSelector: View {
           NSPasteboard.general.clearContents()
           NSPasteboard.general.setString(clip.path, forType: .string)
           showingFile = false
-        }
+        }.buttonStyle(MediaButtonStyle())
       }.padding(20).frame(width: 420)
     }
 

@@ -115,7 +115,7 @@ import SwiftUI
               }.padding(.leading, 16).padding(.trailing, 6).frame(minHeight: 56)
                 .mediaFieldSurface(focused: editing, radius: 16)
               if !connection.message.isEmpty {
-                Text(connection.message).font(.subheadline).foregroundStyle(.orange)
+                MediaNotice(connection.message, connection.setup == nil ? .error : .warning)
               }
               if let setup = connection.setup { Link("打开管理页完成配置", destination: setup) }
             }.padding(.top, 30)
@@ -127,8 +127,7 @@ import SwiftUI
               }.frame(maxWidth: .infinity, minHeight: 42)
             }.buttonStyle(MediaButtonStyle(.primary)).environment(\.colorScheme, .dark)
               .disabled(connection.busy).padding(.top, 22)
-            Button("在哪里查看服务器地址？") { help = true }.buttonStyle(MediaCardButtonStyle())
-              .font(.subheadline).foregroundStyle(.secondary)
+            Button("在哪里查看服务器地址？") { help = true }.buttonStyle(MediaButtonStyle(.inline))
               .frame(maxWidth: .infinity, minHeight: 52).padding(.top, 8)
           }.padding(.horizontal, 28).padding(.bottom, 24)
             .frame(maxWidth: 500, minHeight: proxy.size.height, alignment: .leading)

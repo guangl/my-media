@@ -107,13 +107,18 @@
 
 | 控件 | Web | Mac 和 iPhone | 使用场景 |
 | --- | --- | --- | --- |
+| 文本输入 | [表单主题](web/src/features/ui/theme.tsx)和[控件样式](web/src/features/ui/controls.css) | [mediaField](apple/Sources/MyMediaUI/MediaField.swift) | 普通输入、密码和多行文本共用边框、圆角与焦点样式，保留系统输入法和提交行为。 |
 | 搜索框 | [SearchField](web/src/features/ui/SearchField.tsx) | [MediaSearchField](apple/Sources/MyMediaUI/MediaSearchField.swift) | 片库、订阅和下载搜索。清空后保留输入焦点，页面决定何时提交。 |
 | 筛选标签 | [FilterChips](web/src/features/ui/FilterChips.tsx) | [MediaFilterChips](apple/Sources/MyMediaUI/MediaFilterChips.swift) | 搜索方式、收藏和观看状态。传单个值做单选，传集合做多选，窄窗口自动换行。 |
 | 滑条 | [ValueSlider](web/src/features/ui/ValueSlider.tsx) | [MediaSlider](apple/Sources/MyMediaUI/MediaSlider.swift) | Web [深检 CPU 上限](web/src/features/catalog/DeepChecks.tsx)支持直接输入，Apple [壁纸模糊程度](apple/Sources/MyMediaKit/Appearance/ThemeEditor.swift)保留连续数值。 |
-| 步进器 | [NumberStepper](web/src/features/ui/NumberStepper.tsx) | [MediaAmount](apple/Sources/MyMediaUI/MediaAmount.swift) | [缓存设置](web/src/features/configuration/Settings.tsx)与[资料缓存](apple/Sources/MyMediaKit/Library/CachedLibrary.swift)支持增减和精确输入。 |
+| 步进器 | [NumberStepper](web/src/features/ui/NumberStepper.tsx) | [MediaAmount](apple/Sources/MyMediaUI/MediaAmount.swift) | [缓存设置](web/src/features/configuration/Settings.tsx)与[资料缓存](apple/Sources/MyMediaKit/Library/CachedLibrary.swift)支持增减和精确输入。Web 同时支持受控输入和使用原生表单提交的默认值。 |
+| 分页 | [Pager](web/src/features/ui/Pager.tsx) | [MediaPager](apple/Sources/MyMediaUI/MediaPages.swift) | 目录、采集历史、下载和离线片库。首页禁用上一页，末页禁用下一页。 |
+| 空状态 | [EmptyState](web/src/features/ui/EmptyState.tsx) | [MediaEmptyState](apple/Sources/MyMediaUI/MediaPages.swift) | 无任务、无匹配结果和空列表。用图标和文字提示，区别于请求失败。 |
 | 行内提示 | [Notice](web/src/features/ui/Notice.tsx) | [MediaNotice](apple/Sources/MyMediaUI/MediaNotice.swift) | [设置操作](web/src/features/common/useAction.ts)和连接反馈用图标区分提示、成功、警告与错误，支持重试按钮。 |
 
-[浏览器回归](tests/web_views/setup.py)覆盖示例联动和表单提交，[数值单测](web/src/features/ui/numericControls.test.ts)检查边界与小数步长。Apple 测试覆盖[中文输入与焦点](apple/Tests/MyMediaKitTests/MediaSearchFieldTests.swift)、[筛选换行和键盘操作](apple/Tests/MyMediaKitTests/MediaFilterChipsTests.swift)、[滑条读数和主题色](apple/Tests/MyMediaKitTests/MediaSliderTests.swift)与[窄屏提示](apple/Tests/MyMediaKitTests/MediaNoticeTests.swift)。
+Web 的[分页控件](web/src/features/ui/Pager.tsx)用于采集历史、查重结果和文件目录。支持自定义翻页文案，窄容器下将范围提示移到按钮上方。[采集回归](tests/web_views/media.py)覆盖目录选择、历史搜索和分页状态。
+
+[浏览器回归](tests/web_views/setup.py)覆盖示例联动和表单提交，[数值单测](web/src/features/ui/numericControls.test.ts)检查边界与小数步长。Apple 测试覆盖[文本编辑与提交](apple/Tests/MyMediaKitTests/MediaFieldTests.swift)、[片库筛选与批选](apple/Tests/MyMediaKitTests/LibraryControlTests.swift)、[中文输入与焦点](apple/Tests/MyMediaKitTests/MediaSearchFieldTests.swift)、[筛选换行和键盘操作](apple/Tests/MyMediaKitTests/MediaFilterChipsTests.swift)、[滑条读数和主题色](apple/Tests/MyMediaKitTests/MediaSliderTests.swift)与[窄屏提示](apple/Tests/MyMediaKitTests/MediaNoticeTests.swift)。
 
 Rust 服务从 [main.rs](server/app/src/main.rs) 启动。每个业务模块以目录下的 `mod.rs` 为入口，内部实现按职责分文件，单元测试放在同目录的 `tests.rs`。导入集中在文件顶部，显式列出用到的符号。
 

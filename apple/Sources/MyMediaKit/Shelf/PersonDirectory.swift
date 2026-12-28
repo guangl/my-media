@@ -206,7 +206,7 @@ struct PersonFilmography: View {
             await store.change(liked ? "unfavorite" : "favorite", favorite: person.favorite)
           }
         }.buttonStyle(MediaButtonStyle(.capsule))
-        if !store.message.isEmpty { Text(store.message).foregroundStyle(.secondary) }
+        if !store.message.isEmpty { ShelfSyncNotice(store: store) }
         if !person.aliases.isEmpty {
           DisclosureGroup("别名") { Text(person.aliases.joined(separator: "、")) }
         }
@@ -230,10 +230,10 @@ struct PersonFilmography: View {
           Text("不限").tag(0)
           ForEach(1...10, id: \.self) { Text("\($0) 分").tag($0) }
         }
-        Picker("类型", selection: $kind) {
-          Text("全部").tag("")
-          Text("电影").tag("movie")
-          Text("剧集").tag("tv")
+        MediaSettingRow("类型") {
+          MediaFilterChips(
+            "类型", selection: $kind,
+            options: [.init("", "全部"), .init("movie", "电影"), .init("tv", "剧集")])
         }
       }
       credits(person, collected: true)

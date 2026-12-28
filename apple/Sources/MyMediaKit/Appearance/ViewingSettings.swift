@@ -220,7 +220,7 @@ struct ViewingSettings: View {
             row("手势与控制", "hand.tap", seekSummary)
           }
           NavigationLink {
-            Form { playback }.navigationTitle("播放")
+            Form { playback }.toggleStyle(MediaSwitchStyle()).navigationTitle("播放")
           } label: {
             row("播放", "play.circle", rate.formatted() + "×")
           }
@@ -257,7 +257,7 @@ struct ViewingSettings: View {
         .top, 18)
       ForEach(matches) { item in
         let selected = page == item
-        let tint = theme?.settings.accent ?? Cinema.tint(scheme)
+        let tint = Cinema.link(theme?.settings.tint, scheme: scheme)
         Button {
           page = item
         } label: {
@@ -311,7 +311,7 @@ extension ViewingSettings {
           value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
             ?? "开发版")
         LabeledContent("服务器", value: client.address)
-        Button("媒体资料缓存") { cached = true }
+        Button("媒体资料缓存") { cached = true }.buttonStyle(MediaButtonStyle(.inline))
         NavigationLink("检测连接与查看扫描任务") { ConnectionView() }
       }.navigationTitle("关于与诊断")
     } label: {

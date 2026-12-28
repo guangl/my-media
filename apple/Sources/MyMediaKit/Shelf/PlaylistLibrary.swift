@@ -82,7 +82,7 @@ struct PlaylistLibrary: View {
         VStack(spacing: 0) {
           List {
             if !store.data.playlists.isEmpty && !store.message.isEmpty {
-              Text(store.message).foregroundStyle(.secondary)
+              ShelfSyncNotice(store: store)
             }
             ForEach(store.data.playlists, id: \.id) { list in
 
@@ -157,6 +157,7 @@ struct PlaylistLibrary: View {
                 }.lineLimit(1)
                 Spacer()
                 Button("新建播放列表", systemImage: "plus.circle") { select(.new()) }
+                  .buttonStyle(MediaButtonStyle(.inline))
               }.padding(12)
             } else {
               VStack(alignment: .leading, spacing: 12) {
@@ -180,7 +181,7 @@ struct PlaylistLibrary: View {
                   }.padding(.horizontal, 8)
                 }
                 Button("新建播放列表", systemImage: "plus.circle") { select(.new()) }
-                  .buttonStyle(MediaCardButtonStyle()).padding(18).keyboardShortcut(
+                  .buttonStyle(MediaButtonStyle(.inline)).padding(18).keyboardShortcut(
                     "n", modifiers: [.command, .shift])
               }.frame(width: 206).background(.primary.opacity(0.035))
             }

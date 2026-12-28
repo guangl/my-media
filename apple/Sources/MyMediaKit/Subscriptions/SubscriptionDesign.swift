@@ -66,36 +66,17 @@ struct SubscriptionQueryBar: View {
       ? AnyLayout(VStackLayout(alignment: .trailing, spacing: 10))
       : AnyLayout(HStackLayout(spacing: 10))
     layout {
-      HStack(spacing: 8) {
-        Image(systemName: confidential ? "lock.fill" : "magnifyingglass")
-          .foregroundStyle(Color.subscriptionDetail).accessibilityHidden(true)
-        TextField(placeholder, text: $text)
-          .textFieldStyle(.plain).focused($focused).autocorrectionDisabled()
-          .privacySensitive(confidential || submit == nil)
-          .submitLabel(.search).onSubmit(search)
-        #if os(iOS)
-          if focused && !text.isEmpty {
-            Button("清除输入", systemImage: "xmark.circle.fill") { text = "" }
-              .labelStyle(.iconOnly).buttonStyle(.plain)
-              .foregroundStyle(Color.subscriptionDetail)
-              .frame(minWidth: 44, minHeight: 44)
-          }
-        #endif
-      }
-      .padding(.horizontal, 12).padding(.vertical, typeSize.isAccessibilitySize ? 8 : 0)
-      .frame(minHeight: 44)
-      .mediaFieldSurface(focused: focused, radius: 13)
-      .contentShape(Rectangle()).onTapGesture { focused = true }
+      MediaSearchField(
+        placeholder, text: $text, loading: searching, focus: $focused,
+        icon: confidential ? "lock.fill" : "magnifyingglass"
+      )
+      .autocorrectionDisabled()
+      .privacySensitive(confidential || submit == nil)
+      .onSubmit(search)
       if submit != nil {
         Button("搜索", action: search)
           .buttonStyle(MediaButtonStyle(.primary)).fixedSize()
           .disabled(!canSubmit || searching)
-          .opacity(searching ? 0 : 1)
-          .overlay {
-            if searching {
-              ProgressView().controlSize(.small).accessibilityLabel("查询中")
-            }
-          }
       }
     }
   }

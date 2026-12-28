@@ -271,24 +271,6 @@
   border-top: 1px solid var(--line);
   padding-top: 10px;
 }
-.idle {
-  flex: 1;
-  display: grid;
-  justify-items: center;
-  align-content: center;
-  gap: 6px;
-  padding-bottom: 14px;
-}
-.idle svg {
-  box-sizing: content-box;
-  width: 30px;
-  height: 30px;
-  stroke-width: 1.45;
-  background: var(--accent-soft);
-  color: var(--accent);
-  padding: 15px;
-  border-radius: 50%;
-}
 .tally {
   font-size: 14px;
   padding: 2px 10px;
@@ -459,20 +441,6 @@
   }
   .overview .cover:only-child {
     grid-column: span 2;
-  }
-  .idle {
-    display: flex;
-    justify-content: center;
-    padding: 10px 0 18px;
-    gap: 12px;
-  }
-  .idle p {
-    margin: 0;
-  }
-  .idle svg {
-    width: 22px;
-    height: 22px;
-    padding: 10px;
   }
   .overview footer p {
     display: block;

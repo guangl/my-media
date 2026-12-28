@@ -1,8 +1,10 @@
+import { EmptyState } from "../../ui/EmptyState";
 import { useState } from "react";
 import type { ReactNode } from "react";
-import { Alert, Button, Group, Stack, Text } from "@mantine/core";
+import { Button, Group, Stack, Text } from "@mantine/core";
 import { subscriptionRequest } from "../../../api/client";
 import { FilterChips } from "../../ui/FilterChips";
+import { Notice } from "../../ui/Notice";
 import { SearchField } from "../../ui/SearchField";
 import type { Person, PersonRule, Role, Show, VideoKind } from "../model";
 import { videoMatches } from "../videoDiscovery";
@@ -136,7 +138,7 @@ export function PersonSearch({
           )}
           。已有作品可逐一订阅。
         </Text>
-        {works.length ? children(works) : <Text c="var(--muted)">暂无可确认的相关作品</Text>}
+        {works.length ? children(works) : <EmptyState>暂无可确认的相关作品</EmptyState>}
       </>
     );
   }
@@ -175,9 +177,9 @@ export function PersonSearch({
           ? "搜索会将姓名发送给" + (source || "私密来源") + "。能访问服务器的用户都可以查看订阅。"
           : "输入姓名，核对人物资料后查看作品。" + (source ? "人物资料来自 " + source + "。" : "")}
       </Text>
-      {error && <Alert color="red">{error}</Alert>}
-      {loading && <Text role="status">{results ? "正在查找作品…" : "正在查找人物…"}</Text>}
-      {results && !results.length && <Text role="status">没有匹配的{label}</Text>}
+      {error && <Notice kind="error">{error}</Notice>}
+      {loading && <Notice>{results ? "正在查找作品…" : "正在查找人物…"}</Notice>}
+      {results && !results.length && <Notice>没有匹配的{label}</Notice>}
       {!!results?.length && (
         <Stack gap={0}>
           {results.map((person) => (

@@ -152,14 +152,14 @@ struct CatalogFilters: View {
         case .metadata: metadata
         }
         if !draft.valid && panel != .metadata {
-          Text("请检查作品资料中的评分和年份，或缩短输入内容。").foregroundStyle(.red)
+          MediaNotice("请检查作品资料中的评分和年份，或缩短输入内容。", .error)
         }
         if !searching {
           Section("保存当前条件为智能列表") {
-            TextField("列表名称（可选）", text: $name)
+            TextField("列表名称（可选）", text: $name).mediaField()
             Text("只保存本库的筛选条件。每次打开时重新查询，搜索词不会保存。")
               .font(.caption)
-            if lists.saved[title] != nil { Text("名称已存在，请换一个名称。") }
+            if lists.saved[title] != nil { MediaNotice("名称已存在，请换一个名称。", .warning) }
           }
         }
       }.formStyle(.grouped)
@@ -179,6 +179,13 @@ struct CatalogFilters: View {
   }
 
   private var title: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+  private func filterRow(_ title: String, key: String, options: [MediaOption<String>]) -> some View
+  {
+    MediaSettingRow(title) {
+      MediaFilterChips(title, selection: $draft[key], options: [MediaOption("", "全部")] + options)
+    }
+  }
 
   private var viewing: some View {
     Section {
@@ -202,55 +209,31 @@ struct CatalogFilters: View {
           }
         }
       }
-      MediaSettingRow("作品收藏") {
-        MediaFilterChips(
-          "作品收藏", selection: $draft["favorite"],
-          options: [MediaOption("", "全部"), MediaOption("yes", "已收藏"), MediaOption("no", "未收藏")])
-      }
-      MediaSettingRow("观看状态") {
-        MediaFilterChips(
-          "观看状态", selection: $draft["watch"],
-          options: [
-            MediaOption("", "全部"), MediaOption("new", "未观看"), MediaOption("progress", "观看中"),
-            MediaOption("watched", "已观看"),
-          ])
-      }
-      Picker("播出状态", selection: $draft["status"]) {
-        Text("全部").tag("")
-        Text("已完结").tag("ended")
-        Text("连载中").tag("ongoing")
-      }
-      Picker("缺集", selection: $draft["gaps"]) {
-        Text("全部").tag("")
-        Text("有已播缺集").tag("yes")
-        Text("无已知缺集").tag("no")
-      }
-      Picker("中文字幕", selection: $draft["chinese"]) {
-        Text("全部").tag("")
-        Text("有中文字幕").tag("yes")
-        Text("可切换").tag("track")
-        Text("仅硬字幕").tag("hard")
-        Text("确认缺中文").tag("no")
-        Text("待核实").tag("unknown")
-      }
-      Picker("资料来源", selection: $draft["provider"]) {
-        Text("全部").tag("")
-        ForEach(["bangumi", "tmdb", "tvmaze", "wikidata", "local"], id: \.self) {
-          Text($0).tag($0)
-        }
-      }
+      filterRow("作品收藏", key: "favorite", options: [.init("yes", "已收藏"), .init("no", "未收藏")])
+      filterRow(
+        "观看状态", key: "watch",
+        options: [.init("new", "未观看"), .init("progress", "观看中"), .init("watched", "已观看")])
+      filterRow("播出状态", key: "status", options: [.init("ended", "已完结"), .init("ongoing", "连载中")])
+      filterRow("缺集", key: "gaps", options: [.init("yes", "有已播缺集"), .init("no", "无已知缺集")])
+      filterRow(
+        "中文字幕", key: "chinese",
+        options: [
+          .init("yes", "有中文字幕"), .init("track", "可切换"), .init("hard", "仅硬字幕"),
+          .init("no", "确认缺中文"), .init("unknown", "待核实"),
+        ])
+      filterRow(
+        "资料来源", key: "provider",
+        options: ["bangumi", "tmdb", "tvmaze", "wikidata", "local"].map { MediaOption($0, $0) })
     }
   }
 
   private var tracks: some View {
     Section("版本与音视频") {
-      Picker("分辨率", selection: $draft["resolution"]) {
-        Text("全部").tag("")
-        Text("4K 及以上").tag("4k")
-        Text("1080p").tag("1080p")
-        Text("720p").tag("720p")
-        Text("标清").tag("sd")
-      }
+      filterRow(
+        "分辨率", key: "resolution",
+        options: [
+          .init("4k", "4K 及以上"), .init("1080p", "1080p"), .init("720p", "720p"), .init("sd", "标清"),
+        ])
       ForEach(
         [("versions", "多个画质版本"), ("hdr", "HDR"), ("sidecar", "外挂字幕"), ("mandarin", "普通话音轨")],
         id: \.0
@@ -260,29 +243,29 @@ struct CatalogFilters: View {
             option.1, selection: $draft[option.0], options: [("", "不限"), ("yes", "有"), ("no", "无")])
         }
       }
-      TextField("视频编码，如 hevc", text: $draft["video"])
-      TextField("音频编码，如 aac", text: $draft["audio"])
+      TextField("视频编码，如 hevc", text: $draft["video"]).mediaField()
+      TextField("音频编码，如 aac", text: $draft["audio"]).mediaField()
       Text("按扫描时读取的轨道标签筛选。信息不明的文件仅在“不限”中显示。").font(.caption).foregroundStyle(.secondary)
     }
   }
 
   private var metadata: some View {
     Section("资料条件") {
-      TextField("最低评分（0–10）", text: $draft["minRating"])
-      TextField("最高评分（0–10）", text: $draft["maxRating"])
-      TextField("年份，如 2025", text: $draft["year"])
-      TextField("年代，如 2020", text: $draft["decade"])
-      if !draft.valid { Text("请检查评分范围、四位年份、年代和输入长度。").foregroundStyle(.red) }
-      TextField("国家或地区", text: $draft["country"])
-      TextField("原始语言，如 zh", text: $draft["language"])
-      TextField("类型", text: $draft["genres"])
-      TextField("标签", text: $draft["tags"])
-      TextField("发行公司", text: $draft["distributors"])
-      TextField("制作公司", text: $draft["companies"])
-      TextField("演员", text: $draft["actors"])
-      TextField("导演", text: $draft["directors"])
-      TextField("声优", text: $draft["voices"])
-      TextField("技术信息包含", text: $draft["technical"])
+      TextField("最低评分（0–10）", text: $draft["minRating"]).mediaField()
+      TextField("最高评分（0–10）", text: $draft["maxRating"]).mediaField()
+      TextField("年份，如 2025", text: $draft["year"]).mediaField()
+      TextField("年代，如 2020", text: $draft["decade"]).mediaField()
+      if !draft.valid { MediaNotice("请检查评分范围、四位年份、年代和输入长度。", .error) }
+      TextField("国家或地区", text: $draft["country"]).mediaField()
+      TextField("原始语言，如 zh", text: $draft["language"]).mediaField()
+      TextField("类型", text: $draft["genres"]).mediaField()
+      TextField("标签", text: $draft["tags"]).mediaField()
+      TextField("发行公司", text: $draft["distributors"]).mediaField()
+      TextField("制作公司", text: $draft["companies"]).mediaField()
+      TextField("演员", text: $draft["actors"]).mediaField()
+      TextField("导演", text: $draft["directors"]).mediaField()
+      TextField("声优", text: $draft["voices"]).mediaField()
+      TextField("技术信息包含", text: $draft["technical"]).mediaField()
     }
   }
 }

@@ -77,7 +77,7 @@ struct ShelfActions: View {
       PlaylistDestination(
         store: store, selection: PlaylistSelection(item: item, episodes: episodes), source: item)
     }
-    if !compact && !store.message.isEmpty { Text(store.message).foregroundStyle(.secondary) }
+    if !compact && !store.message.isEmpty { ShelfSyncNotice(store: store) }
   }
 
   static func playlistItems(_ rows: [Clip], preferred: Clip) -> [String] {
@@ -173,12 +173,12 @@ struct PlaylistDestination: View {
           }
           if scope != .current && source?.supportsEpisodes == true && complete == nil {
             if batchFailed {
-              MediaInlineState("读取失败，请重新选择范围", icon: "exclamationmark.circle")
+              MediaNotice("读取失败，请重新选择范围", .error)
             } else {
               MediaLoading("正在读取完整集数")
             }
           } else if items.isEmpty {
-            MediaInlineState("当前条目不可播放，无法加入播放列表。", icon: "exclamationmark.circle")
+            MediaNotice("当前条目不可播放，无法加入播放列表。", .warning)
           } else {
             ForEach(store.data.playlists, id: \.id) { list in
               Button {
@@ -195,7 +195,7 @@ struct PlaylistDestination: View {
             }
             if creating || store.data.playlists.isEmpty {
               HStack {
-                TextField("播放列表名称", text: $name).textFieldStyle(.roundedBorder)
+                TextField("播放列表名称", text: $name).mediaField()
                 Button("创建并加入") {
                   var list = Playlist.new()
                   list.title = name.trimmingCharacters(in: .whitespacesAndNewlines)

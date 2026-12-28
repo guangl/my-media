@@ -36,16 +36,9 @@ struct CaptionSettings: View {
   var body: some View {
     Section("字幕外观") {
       CaptionPreview()
-      Picker("简繁转换", selection: $script) {
-        ForEach(CaptionScript.allCases, id: \.self) { option in Text(option.rawValue).tag(option)
-        }
-      }
-      Picker("字体", selection: $font) {
-        ForEach(["默认", "衬线", "圆体"], id: \.self) { Text($0) }
-      }
-      Picker("颜色", selection: $color) {
-        ForEach(["白色", "黄色", "青色"], id: \.self) { Text($0) }
-      }
+      choices("简繁转换", $script, CaptionScript.allCases.map { ($0, $0.rawValue) })
+      choices("字体", $font, ["默认", "衬线", "圆体"].map { ($0, $0) })
+      choices("颜色", $color, ["白色", "黄色", "青色"].map { ($0, $0) })
       CaptionSizeSetting(size: $size)
       SettingAmount(
         "距底部", Binding(get: { Int(inset) }, set: { inset = Double($0) }), 0...180, "pt",
@@ -58,6 +51,15 @@ struct CaptionSettings: View {
       CaptionRateField(rate: $rate)
     }
   }
+
+  private func choices<Value: Hashable>(
+    _ title: String, _ selection: Binding<Value>, _ options: [(Value, String)]
+  ) -> some View {
+    MediaSettingRow(title) {
+      MediaChoiceGroup(title, selection: selection, options: options)
+    }
+  }
+
   static var savedRate: Double {
     validRate(UserDefaults.standard.object(forKey: "captionRate") as? Double ?? 1)
   }
@@ -113,7 +115,7 @@ struct CaptionRateField: View {
           } label: {
             Image(systemName: "chevron.down").font(.caption.bold())
           }.menuIndicator(.hidden).buttonStyle(.plain).accessibilityLabel("常用倍率")
-        }.padding(.horizontal, 10).frame(minHeight: 32)
+        }.padding(.horizontal, 10).frame(minHeight: MediaMetrics.height)
           .mediaFieldSurface(focused: focused)
         Button {
           focused = false
@@ -149,7 +151,7 @@ struct CaptionControls: View {
   var body: some View {
     Section {
       importControls
-      if !importer.failure.isEmpty { Text(importer.failure).foregroundStyle(.red) }
+      if !importer.failure.isEmpty { MediaNotice(importer.failure, .error) }
       if model.importedCaptions != nil {
         Button("移除手动字幕", role: .destructive) { model.importedCaptions = nil }.buttonStyle(
           MediaButtonStyle(.inline))

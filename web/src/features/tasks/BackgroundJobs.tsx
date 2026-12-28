@@ -1,6 +1,8 @@
-import { Button, Group, Select, Text } from "@mantine/core";
+import { EmptyState } from "../ui/EmptyState";
+import { Button, Group, Select } from "@mantine/core";
 import { Activity, Clock3, Layers3, Pause, Play, SlidersHorizontal, Timer } from "lucide-react";
 import { useEffect, useState } from "react";
+import { Notice } from "../ui/Notice";
 import type { Kind } from "./queue";
 import { actions, names, bucket, pace } from "./queue";
 import { JobGroups } from "./JobGroups";
@@ -193,7 +195,7 @@ export function BackgroundJobs() {
                 ))}
               </>
             )}
-            {!!selected.length && !current && <Text size="sm">任务状态已变化。</Text>}
+            {!!selected.length && !current && <Notice kind="warning">任务状态已变化。</Notice>}
           </Group>
         )}
       </div>
@@ -205,14 +207,14 @@ export function BackgroundJobs() {
           )}
         </div>
       )}
-      {query.isError && <p className="warn">无法刷新后台任务</p>}
-      {mutation.isError && <p className="warn">更改未完成。</p>}
+      {query.isError && <Notice kind="error">无法刷新后台任务</Notice>}
+      {mutation.isError && <Notice kind="error">更改未完成。</Notice>}
       {rows?.length === 0 && (
-        <p>
+        <EmptyState icon={Layers3}>
           {kind === "file"
             ? "暂无文件整理记录。确认执行后才会显示，预览不计入记录。"
             : `暂无${names[kind]}记录`}
-        </p>
+        </EmptyState>
       )}
       <JobGroups
         rows={rows}

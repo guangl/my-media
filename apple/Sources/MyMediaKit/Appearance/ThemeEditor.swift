@@ -34,16 +34,12 @@ struct ThemeEditor: View {
             Button("移除背景图", role: .destructive) { draft.wallpaper = nil }.buttonStyle(
               MediaButtonStyle(.inline))
           }
-          if !issue.isEmpty { Text(issue) }
+          if !issue.isEmpty { MediaNotice(issue, .error) }
         }
         typography
         syncSection
-        Button {
-          draft = AppearanceSettings()
-        } label: {
-          Text("恢复默认外观").foregroundStyle(.tint)
-            .frame(maxWidth: .infinity, minHeight: 36).contentShape(Rectangle())
-        }.buttonStyle(MediaCardButtonStyle())
+        Button("恢复默认外观") { draft = AppearanceSettings() }
+          .buttonStyle(MediaButtonStyle(.secondary))
       }.formStyle(.grouped).navigationTitle("外观与主题")
         .toggleStyle(MediaSwitchStyle())
         #if os(macOS)
@@ -130,15 +126,15 @@ struct ThemeEditor: View {
 
   @ViewBuilder private var typography: some View {
     Section("文字与海报") {
-      Picker("字体", selection: $draft.font) {
-        ForEach(["系统", "衬线", "圆体", "等宽"], id: \.self) { Text($0).tag($0) }
+      MediaSettingRow("字体") {
+        MediaChoiceGroup(
+          "字体", selection: $draft.font, options: ["系统", "衬线", "圆体", "等宽"].map { ($0, $0) })
       }
       SettingAmount("正文字号", $draft.size, 12...24, "pt", [12, 14, 16, 18, 20, 24])
-      Picker("默认海报大小", selection: $draft.posterWidth) {
-        Text("适应设备").tag(nil as Int?)
-        Text("小").tag(100 as Int?)
-        Text("中").tag(150 as Int?)
-        Text("大").tag(220 as Int?)
+      MediaSettingRow("默认海报大小") {
+        MediaChoiceGroup(
+          "默认海报大小", selection: $draft.posterWidth,
+          options: [(nil, "适应设备"), (100, "小"), (150, "中"), (220, "大")])
       }
       SettingAmount("海报圆角", $draft.radius, 0...32, "pt", [0, 6, 12, 16, 24, 32])
       SettingAmount("海报间距", $draft.spacing, 4...36, "pt", [4, 8, 12, 16, 24, 36])
@@ -164,7 +160,9 @@ struct ThemeEditor: View {
   private var syncSection: some View {
     Section {
       Toggle("通过 NAS 同步外观", isOn: $sync)
-      if !store.status.isEmpty { Text(store.status).foregroundStyle(.secondary) }
+      if !store.status.isEmpty {
+        MediaNotice(store.status, store.remote == nil ? .info : .warning)
+      }
       if sync, store.remote != nil {
         Button("采用 NAS 外观") {
           store.resolve(useLocal: false)

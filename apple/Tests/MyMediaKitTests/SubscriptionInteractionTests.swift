@@ -52,6 +52,34 @@
       #expect(fixture.requests("save").count == 1)
     }
 
+    @Test func seasonButtonsRespectLimitsAndRejectInvalidTypedValues() async throws {
+      let fixture = SubscriptionFixture()
+      let screen = SubscriptionWindow(
+        SubscriptionContent(service: fixture.service, page: .search(.series)), width: 320)
+      defer { screen.close() }
+      try await screen.wait("season controls") { screen.fields.count == 2 }
+      try screen.fill("海岸")
+      func adjust(_ increment: Bool, expected: String) async throws {
+        let field = try #require(screen.fields.last)
+        let rect = field.convert(field.bounds, to: nil)
+        try screen.click(CGPoint(x: increment ? rect.maxX + 35 : rect.minX - 35, y: rect.midY))
+        try await screen.wait("season \(expected)") { screen.fields.last?.stringValue == expected }
+      }
+      try await adjust(false, expected: "1")
+      try await adjust(true, expected: "2")
+      try screen.fill("999", field: 1)
+      try await screen.wait("last season") { screen.fields.last?.stringValue == "999" }
+      try await adjust(true, expected: "999")
+      try await adjust(false, expected: "998")
+      try screen.fill("1000", field: 1)
+      try await screen.search()
+      #expect(fixture.requests("discover").isEmpty)
+      try screen.fill("7", field: 1)
+      try await screen.search()
+      try await screen.wait("valid season") { fixture.requests("discover").count == 1 }
+      #expect(fixture.requests("discover").first?["season"] as? Int == 7)
+    }
+
     @Test func subscriptionCodeLookupRequiresExplicitSubmissionAndRecoversFromFailure() async throws
     {
       let fixture = SubscriptionFixture()
@@ -109,16 +137,17 @@
       let screen = SubscriptionWindow(
         SubscriptionContent(service: fixture.service, page: .downloads))
       defer { screen.close() }
-      try await screen.wait("three task controls") { screen.controls(NSButton.self).count == 3 }
+      try await screen.wait("download rows") { screen.rows >= 5 }
+      let table = try #require(screen.controls(NSTableView.self).first)
+      let active = screen.rows - 2
+      let finished = screen.rows - 1
+      #expect(table.rect(ofRow: active).height > table.rect(ofRow: finished).height)
       for (index, action) in ["stop", "startTask", "retry"].enumerated() {
-        let controls = screen.controls(NSButton.self).sorted {
-          $0.convert($0.bounds, to: nil).minX < $1.convert($1.bounds, to: nil).minX
-        }
-        try #require(controls.count == 3)
-        try screen.press(controls[index])
+        try screen.press(row: active, fromStart: 38 + CGFloat(index) * 62, fromBottom: 22)
         try await screen.wait("task action \(action)") {
           fixture.requests("state").count == index + 2
         }
+        try #require(fixture.requests(action).count == 1)
         #expect(fixture.requests(action).first?["tag"] as? String == "one")
       }
     }

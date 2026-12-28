@@ -3,6 +3,7 @@ import SwiftUI
 /// Bind to the original query and use SwiftUI's onSubmit for explicit searches.
 public struct MediaSearchField: View {
   private let prompt: String
+  private let icon: String
   @Binding private var text: String
   private let loading: Bool
   private let externalFocus: FocusState<Bool>.Binding?
@@ -13,9 +14,10 @@ public struct MediaSearchField: View {
 
   public init(
     _ prompt: String, text: Binding<String>, loading: Bool = false,
-    focus: FocusState<Bool>.Binding? = nil
+    focus: FocusState<Bool>.Binding? = nil, icon: String = "magnifyingglass"
   ) {
     self.prompt = prompt
+    self.icon = icon
     _text = text
     self.loading = loading
     externalFocus = focus
@@ -30,7 +32,7 @@ public struct MediaSearchField: View {
         if loading {
           MediaLoading().controlSize(.small)
         } else {
-          Image(systemName: "magnifyingglass")
+          Image(systemName: icon)
             .foregroundStyle(active ? accent : .secondary)
             .accessibilityHidden(true)
         }

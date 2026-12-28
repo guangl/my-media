@@ -1,3 +1,6 @@
+import { EmptyState } from "../ui/EmptyState";
+import type { ActionFeedback } from "../ui/Notice";
+import { ActionNotice, Notice } from "../ui/Notice";
 import { postJson, readJson } from "../../api/management";
 import { Badge, Button, Group, Stack, Text } from "@mantine/core";
 import { useQuery } from "@tanstack/react-query";
@@ -42,7 +45,12 @@ export function CaptionEvidence({ library, item }: { library: string; item: Cata
       ["running", "queued"].includes(q.state.data?.jobs[0]?.status ?? "") ? 4000 : false,
   });
   const job = query.data?.jobs[0];
-  if (query.isError) return <p className="warn">无法读取画面核查结果</p>;
+  if (query.isError)
+    return (
+      <Notice kind="error" action={{ label: "重试", onClick: () => void query.refetch() }}>
+        无法读取画面核查结果
+      </Notice>
+    );
   if (
     !job?.review ||
     job.status !== "done" ||
@@ -82,7 +90,7 @@ export function SubtitleJobs({
   selection: CatalogItem[];
 }) {
   const [busy, wait] = useState(false);
-  const [message, setMessage] = useState("");
+  const [message, setMessage] = useState<ActionFeedback>();
   const scope = work ? (season ? "本季" : "本作品") : "整库";
   const path =
     "/manage/subtitles/" +
@@ -100,6 +108,7 @@ export function SubtitleJobs({
   async function submit(items: Pick<Job, "id" | "revision">[], all = false, review = false) {
     if (busy) return;
     wait(true);
+    setMessage(undefined);
     try {
       const response = await postJson(path, {
         all,
@@ -107,18 +116,19 @@ export function SubtitleJobs({
         items: items.map(({ id, revision }) => ({ id, revision })),
       });
       if (!response.ok) {
-        setMessage(await response.text());
+        setMessage({ ok: false, text: (await response.text()) || "提交失败，请重试。" });
         return;
       }
       const result = (await response.json()) as { queued: number };
-      setMessage(
-        review
+      setMessage({
+        ok: true,
+        text: review
           ? `已加入 ${result.queued} 个画面核查任务。`
           : `已加入 ${result.queued} 个任务。已排队、版本变化或未确认缺中文的文件会跳过。`,
-      );
+      });
       await query.refetch();
     } catch {
-      setMessage("提交失败，请检查连接。");
+      setMessage({ ok: false, text: "提交失败，请检查连接。" });
     } finally {
       wait(false);
     }
@@ -137,7 +147,11 @@ export function SubtitleJobs({
           <p>
             只处理确认缺中文的影片，保留原字幕。已配置的镜像会收到文件名，翻译服务会收到字幕或转写文本。
           </p>
-          {query.isError && <Text role="alert">无法读取字幕任务</Text>}
+          {query.isError && (
+            <Notice kind="error" action={{ label: "重试", onClick: () => void query.refetch() }}>
+              无法读取字幕任务
+            </Notice>
+          )}
           {report && (
             <>
               <details>
@@ -198,12 +212,12 @@ export function SubtitleJobs({
                   </Group>
                 </div>
               </div>
-              <Text role="status">{message}</Text>
+              <ActionNotice result={message} />
               <h4>
                 {scope}近期记录 · {report.jobs.length}　{!work && <a href="/tasks">全部任务</a>}
               </h4>
               <div className="recentSubs">
-                {!report.jobs.length && <Text c="dimmed">暂无任务</Text>}
+                {!report.jobs.length && <EmptyState>暂无任务</EmptyState>}
                 {report.jobs.map((job) => (
                   <Stack key={job.id} gap={4} data-subtitle-item={job.id}>
                     <Text size="sm" fw={600} title={job.path} style={{ overflowWrap: "anywhere" }}>

@@ -44,7 +44,6 @@ struct SubscriptionContent: View {
   let service: SubscriptionService
   var page: SubscriptionPage = .subscriptions
   @State private var path: [SubscriptionPage] = []
-  @Environment(\.colorScheme) private var scheme
   @Environment(\.dynamicTypeSize) private var typeSize
   @State private var library: SubscriptionLibrary?
   @State private var kind = ""
@@ -84,8 +83,8 @@ struct SubscriptionContent: View {
       } else {
         List {
           if let library { content(page, library: library) }
-          if loading { ProgressView() }
-          if !message.isEmpty { Text(message).foregroundStyle(Color.subscriptionDetail) }
+          if loading { MediaLoading() }
+          if !message.isEmpty { MediaNotice(message, .error).subscriptionRow() }
         }
         .subscriptionList()
         .refreshable { await reload() }
@@ -125,16 +124,10 @@ struct SubscriptionContent: View {
     if data.preview || page == .subscriptions || page == .downloads
       || page == .search(.anime)
     {
-      Label(
+      MediaNotice(
         data.preview ? "验收副本 · 仅模拟匹配" : data.live ? "自动调度中" : "调度已暂停",
-        systemImage: data.preview
-          ? "testtube.2" : data.live ? "clock.arrow.circlepath" : "pause.circle"
-      )
-      .font(.subheadline.weight(.medium))
-      .foregroundStyle(
-        data.live && !data.preview ? MediaPalette.tint(scheme) : Color.subscriptionDetail
-      )
-      .subscriptionRow(vertical: 10)
+        data.preview ? .info : data.live ? .success : .warning
+      ).subscriptionRow(vertical: 10)
     }
     switch page {
     case .subscriptions:
@@ -162,25 +155,33 @@ struct SubscriptionContent: View {
           .font(
             .caption)
       } else {
-        Text(data.downloader == nil ? "未配置" : "连接失败")
+        MediaNotice(
+          data.downloader == nil ? "未配置" : "连接失败", data.downloader == nil ? .info : .error)
       }
       if data.preview {
-        Text("验收模式仅查看下载器状态，不会提交或更改任务。").font(.caption).foregroundStyle(
-          Color.subscriptionDetail)
+        MediaNotice("验收模式仅查看下载器状态，不会提交或更改任务。")
       }
     }
-    if data.jobs.isEmpty { Text("暂无片屿订阅任务") }
+    if data.jobs.isEmpty { MediaInlineState("暂无片屿订阅任务", icon: "arrow.down.circle") }
     ForEach(data.jobs.values.sorted { $0.timestamp > $1.timestamp }, id: \.tag) { job in
       VStack(alignment: .leading) {
         Text(job.title).privacySensitive()
-        ProgressView(value: job.progress)
-        Text(job.error ?? job.state).font(.caption).privacySensitive(job.error != nil)
+        MediaProgress(job.progress, label: "下载进度")
+        if let error = job.error, !error.isEmpty {
+          MediaNotice(error, .error).privacySensitive()
+        } else {
+          Text(job.state).font(.caption)
+        }
         if !["完成", "取消"].contains(job.state) {
-          HStack {
+          let layout =
+            typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
+            : AnyLayout(HStackLayout(spacing: 8))
+          layout {
             Button("暂停") { perform("stop", .init(tag: job.tag)) }
             Button("继续") { perform("startTask", .init(tag: job.tag)) }
             Button("重试整理") { perform("retry", .init(tag: job.tag)) }
-          }.buttonStyle(.borderless)
+          }.buttonStyle(MediaButtonStyle(.secondary))
         }
       }
     }
@@ -192,7 +193,7 @@ struct SubscriptionContent: View {
     SubscriptionHeading(title: "作品订阅", count: "共 \(visible.count) 项")
     SubscriptionQueryBar(placeholder: "搜索订阅作品", text: $filter).subscriptionRow()
     if visible.isEmpty {
-      Text("暂无匹配的订阅").foregroundStyle(Color.subscriptionDetail).subscriptionRow()
+      MediaInlineState("暂无匹配的订阅", icon: "magnifyingglass").subscriptionRow()
     }
     ForEach(visible) { item in
       Button {
@@ -292,14 +293,16 @@ private struct SubscriptionEditor: View {
         )
         .privacySensitive(show.kind == SubscriptionKind.avCode.rawValue)
       }
-      if !message.isEmpty { Text(message).foregroundStyle(Color.subscriptionDetail) }
+      if !message.isEmpty { MediaNotice(message, .error) }
       Button(show.enabled == true ? "暂停订阅" : "恢复订阅") { update(false) }
+        .buttonStyle(MediaButtonStyle(.primary))
       Button("取消订阅", role: .destructive) { removing = true }
+        .buttonStyle(MediaButtonStyle(.secondary))
         .confirmationDialog("确认取消此订阅？", isPresented: $removing, titleVisibility: .visible) {
           Button("取消订阅", role: .destructive) { update(true) }
           Button("保留订阅", role: .cancel) {}
         }
-      Button("关闭") { dismiss() }
+      Button("关闭") { dismiss() }.buttonStyle(MediaButtonStyle(.inline))
     }.padding(28).disabled(working)
       #if os(iOS)
         .presentationDetents([.medium, .large])
