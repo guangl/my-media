@@ -11,7 +11,7 @@ struct PlayerScreen: View {
   let client: PlaybackClient
   private let initialEpisodes: [Clip]
   let paged: Bool
-  @State private var nearby: [Clip]?
+  @State var nearby: [Clip]?
   var episodes: [Clip] { nearby ?? initialEpisodes }
   let mode: String
   let playlistID: String
@@ -42,7 +42,26 @@ struct PlayerScreen: View {
     return mode
   }
   @State var sleep: Date?
-  @State var settings = false
+  @State var timerMinutes: Int?
+  @State var remainingEpisodes: Int?
+  @State var autoNext: AutoNext?
+  @State var showingEnd = false
+  @State var resumeQueueID: UUID?
+  @State var showingKeys = false
+  @State var showingSpeed = false
+  @State var loading = false
+  @State var hoverTime: Double?
+  @State var timeFormat = 0
+  @State var compatibility = false
+  @State var resumedAt: Double?
+  @State var introTitle = false
+  @State var reconnectPrompt = false
+  @State var detachedID: UUID?
+  @State var interruptedID: UUID?
+  @AppStorage("queuePause") var queuePause = false
+  @AppStorage("stayAtEnd") var stayAtEnd = false
+  @AppStorage("skipSpecials") var skipSpecials = true
+  @AppStorage("autoPIP") var autoPIP = true
   @State var playbackMenuOpen = false
   @State var desktopClearance: CGFloat = 0
   #if os(macOS)
@@ -61,7 +80,6 @@ struct PlayerScreen: View {
       visible = true
     }
     @State var hoveringControls = false
-    @State var showingVolume = false
     @State var hoveringBack = false
 
     func toggleFullscreen() {
@@ -75,18 +93,21 @@ struct PlayerScreen: View {
     }
 
     var keepControls: Bool {
-      pointer.isOverControl || hoveringControls || hoveringBack || repositioning || showingVolume
-        || playbackMenuOpen
+      pointer.isOverControl || hoveringControls || hoveringBack || repositioning
+        || playbackMenuOpen || choosingEpisode || showingKeys || showingSpeed || phonePanel != nil
     }
     @State var repositioning = false
     var showDesktopControls: Bool {
-      (visible || dragging || repositioning) && player.scanDirection == 0 && !player.temporary
+      autoNext == nil && !showingEnd
+        && (visible || dragging || repositioning || desktopPanel != nil)
+        && player.scanDirection == 0 && !player.temporary
     }
   #else
     @State var choosingRoute = false
     @State private var pressingControl = false
     var keepControls: Bool {
-      settings || playbackMenuOpen || choosingEpisode || choosingRoute || pressingControl
+      choosingEpisode || choosingRoute || pressingControl || phonePanel != nil
+        || showingSpeed
     }
   #endif
   @State var revision = UUID()
@@ -103,6 +124,8 @@ struct PlayerScreen: View {
   @AppStorage("forwardKey") var forwardKey = "l"
   @Environment(\.scenePhase) var phase
   @State var choosingEpisode = false
+  @State var phonePanel: PhonePanel?
+  @State var restoredRate: Double?
   @AppStorage("rewindSeconds") var rewind: Int?
   @AppStorage("skipSeconds") var skip = 10
   @AppStorage("resumeBack") var back = 0
@@ -129,37 +152,40 @@ struct PlayerScreen: View {
     _clip = State(initialValue: local ?? clip)
     _session = State(initialValue: PlaybackSession(client: client, model: model))
   }
-
 }
 
 extension PlayerScreen {
   @ViewBuilder var skipAction: some View {
-    if !locked && !dragging {
-      if player.canUndoSkip {
-        Button {
-          player.undoSkip()
-        } label: {
-          skipLabel("撤销跳过")
-        }
+    if !locked && !dragging && !playerPanelPresented {
+      if let title = player.skipMarker?.title, player.jumpOrigin != nil {
+        PlayerActionButton(title, icon: "forward.end.fill") { player.skipCurrentMarker() }
+      } else if player.canUndoSkip {
+        PlayerActionButton(
+          player.jumpOrigin == nil ? "撤销跳过" : "撤销跳转", icon: "arrow.uturn.backward"
+        ) { player.undoSkip() }
       } else if let title = player.skipMarker?.title {
-        Button {
-          player.skipCurrentMarker()
-        } label: {
-          skipLabel(title)
+        PlayerActionButton(title, icon: "forward.end.fill") { player.skipCurrentMarker() }
+      } else if visible, clip.supportsEpisodeSkips, !player.ended, player.error.isEmpty,
+        player.reviewAt == nil, let info = player.info
+      {
+        let chapters = info.chapters.map(\.seconds)
+        if let end = player.skips.manualOpening(
+          at: player.current, duration: info.duration, chapters: chapters)
+        {
+          let seconds = Int(ceil(end - player.current))
+          PlayerActionButton("跳过片头 · \(seconds) 秒", icon: "forward.end.fill") {
+            player.skips.markOpeningSkipped()
+            player.seek(end, fromMarker: true)
+          }
+        } else if let end = player.skips.manualEnding(
+          at: player.current, duration: info.duration, chapters: chapters)
+        {
+          PlayerActionButton("跳过片尾", icon: "forward.end.fill") {
+            player.seek(end, fromMarker: true)
+          }
         }
       }
     }
-  }
-
-  @ViewBuilder private func skipLabel(_ title: String) -> some View {
-    let icon = player.canUndoSkip ? "arrow.uturn.backward" : "forward.end.fill"
-    #if os(macOS)
-      desktopActionLabel(title, icon: icon)
-    #else
-      Label(title, systemImage: icon)
-        .lineLimit(1).padding(.horizontal, 16).frame(minHeight: 44)
-        .playerGlass()
-    #endif
   }
 
   var body: some View {
@@ -169,32 +195,65 @@ extension PlayerScreen {
     return Group {
       #if os(iOS)
         PhonePlaybackCanvas { playbackSurface }
+          .allowsHitTesting(!playerPanelPresented)
           .onPreferenceChange(PhoneControlPressed.self) { pressed in
             pressingControl = pressed
             interaction = Date()
           }
           .onChange(of: player.paused) { _, paused in
-            if !paused && !locked { visible = true }
+            if paused && !locked { visible = true }
             interaction = Date()
           }
           .statusBarHidden().persistentSystemOverlays(.hidden)
       #else
         playbackSurface
+          .allowsHitTesting(autoNext == nil && !showingEnd)
           .environment(\.playerPointer, pointer)
           .onContinuousHover { phase in
-            if case .ended = phase { pointer.update(window: nil, point: .zero, down: false) }
+            if case .ended = phase {
+              pointer.update(window: nil, point: .zero, down: false)
+              if !player.paused && !dragging && !playbackMenuOpen && desktopPanel == nil {
+                visible = false
+              }
+            }
           }
-          .onChange(of: player.paused) { _, _ in interaction = Date() }
+          .onChange(of: player.paused) { _, paused in
+            if paused { visible = true }
+            interaction = Date()
+          }
+          .onChange(of: visible) { _, shown in
+            if !shown && !player.paused && playbackWindow?.isKeyWindow == true {
+              NSCursor.setHiddenUntilMouseMoves(true)
+            }
+          }
       #endif
     }
+    .overlay { playbackNotices }
+    .onChange(of: phonePanel) { _, _ in interaction = Date() }
+    #if os(iOS)
+      .overlay { phoneOptions }
+      .overlay(alignment: .trailing) { episodeDrawer }
+    #else
+      .onChange(of: desktopPanel) { _, _ in
+        visible = true
+        interaction = Date()
+      }
+    #endif
+    .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: choosingEpisode)
+    .modifier(PlaybackInterruptions(screen: self))
     .background(.black)
     .background {
-      if !locked && !settings && player.info != nil { playbackCommands }
+      if !locked && player.info != nil { playbackCommands }
     }
     #if os(iOS)
       .toolbar(.hidden, for: .tabBar)
       .toolbar(.hidden, for: .navigationBar)
     #else
+      .onReceive(center.publisher(for: NSWindow.didBecomeKeyNotification)) { note in
+        guard let window = note.object as? NSWindow, window === playbackWindow else { return }
+        interaction = Date()
+        visible = true
+      }
       .onReceive(center.publisher(for: NSMenu.didBeginTrackingNotification)) { _ in
         if showDesktopControls { playbackMenuOpen = true }
       }
@@ -203,13 +262,13 @@ extension PlayerScreen {
       }
       .focusedSceneValue(
         \.mediaTransport,
-        locked || settings
+        locked
           ? nil
           : MacTransport(
             toggle: { player.pause(!player.paused) },
-            skip: { player.seek(player.current + Double($0 * skip)) }, back: returnFromPlayer)
+            skip: { player.skipBy($0 * skip) }, back: returnFromPlayer)
       )
-      .background { if !locked && !settings { BackSwipe(back: returnFromPlayer) } }
+      .sheet(isPresented: $showingKeys) { keyGuide }
       .modifier(
         DisplayAdaptation(
           window: playbackWindow, fullscreen: fullscreen, model: player, sdr: $displaySDR)
@@ -227,50 +286,46 @@ extension PlayerScreen {
           immersive(false)
         }
       }
-      .onChange(of: volume) { _, value in player.setVolume(value) }
+      .onChange(of: volume) { _, value in
+        player.setVolume(value)
+        player.notify("音量 " + value.formatted(.percent.precision(.fractionLength(0))))
+      }
     #endif
+    .onReceive(
+      NotificationCenter.default.publisher(
+        for: AVPlayer.rateDidChangeNotification, object: player.native
+      )
+      .receive(on: DispatchQueue.main)
+    ) { event in
+      player.handleSystemRateChange(
+        event, inPictureInPicture: player.floating?.isPictureInPictureActive == true)
+    }
+    .onChange(of: player.ended) { _, ended in
+      if ended { hoverTime = nil }
+    }
     .onChange(of: playbackMenuOpen) { _, _ in interaction = Date() }
-    .onChange(of: choosingEpisode) { _, _ in interaction = Date() }
-    .onChange(of: settings) { _, _ in interaction = Date() }
-    .onChange(of: dragging) { _, _ in interaction = Date() }
-    .sheet(isPresented: $choosingEpisode) {
-      let source = paged ? clip : nil
-      PlaybackQueueView(client: client, rows: queue, current: clip.id, source: source) { row in
-        choosingEpisode = false
-        if row.id != clip.id { select(row) }
+    .onChange(of: choosingEpisode) { _, open in
+      interaction = Date()
+      if open {
+        autoNext = nil
+        if queuePause && !player.paused {
+          resumeQueueID = revision
+          player.pause(true)
+        }
+      } else {
+        if resumeQueueID == revision && !player.ended { player.pause(false) }
+        resumeQueueID = nil
       }
     }
-    .sheet(isPresented: $settings) { options }
+    .onChange(of: showingSpeed) { _, _ in interaction = Date() }
+    .onChange(of: dragging) { _, active in
+      if active { autoNext = nil }
+      interaction = Date()
+    }
     .sheet(isPresented: $showDownloads) {
       if let store = DownloadStore.shared { DownloadsView(client: client, store: store) }
     }
-    .task(id: clip.id) {
-      guard paged else { return }
-      let rows = queue
-      if let index = rows.firstIndex(where: { $0.id == clip.id }),
-        index >= 4 && rows.count - index > 4
-      {
-        return
-      }
-      let current = clip
-      do {
-        let page = try await EpisodeWindow.fetch(
-          client, library: current.libraryID, clip: current, anchor: current.id)
-        if !Task.isCancelled, !page.items.isEmpty { nearby = page.items }
-      } catch {
-        guard !Task.isCancelled, episodes.count <= 1, let mirror = LibraryMirror.shared else {
-          return
-        }
-        if let rows = try? await mirror.episodes(client.address, relativeTo: current),
-          !Task.isCancelled
-        {
-          nearby = rows.sorted {
-            (Int($0.season) ?? 0, Int($0.episode) ?? 0, $0.path)
-              < (Int($1.season) ?? 0, Int($1.episode) ?? 0, $1.path)
-          }
-        }
-      }
-    }
+    .task(id: clip.id) { await loadNeighbors() }
     .task(id: pendingEpisode?.id) {
       guard let row = pendingEpisode else { return }
       let status = try? await StatusClient.fetch(client.address)
@@ -286,6 +341,10 @@ extension PlayerScreen {
       if DownloadStore.shared != nil { Button("查看下载") { showDownloads = true } }
       Button("好", role: .cancel) {}
     }
+    .alert("耳机已连接，继续播放？", isPresented: $reconnectPrompt) {
+      Button("继续播放") { player.pause(false) }
+      Button("取消", role: .cancel) {}
+    }
     .task(id: revision) { await run(player) }
     .onDisappear {
       player.close()
@@ -297,15 +356,20 @@ extension PlayerScreen {
       ) { _ in
         player.endPreload()
       }
-      .onReceive(
-        NotificationCenter.default.publisher(for: AVAudioSession.didBecomeInactiveNotification)
-      ) { _ in player.pause(true) }
       .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.routeChangeNotification))
       { event in
-        if let reason = event.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt,
-          reason == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue
+        guard let reason = event.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt else {
+          return
+        }
+        if reason == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue {
+          headphonesChanged(false)
+        } else if reason == AVAudioSession.RouteChangeReason.newDeviceAvailable.rawValue,
+          detachedID == revision, player.paused,
+          AVAudioSession.sharedInstance().currentRoute.outputs.contains(where: {
+            [.bluetoothA2DP, .bluetoothHFP, .bluetoothLE, .headphones].contains($0.portType)
+          })
         {
-          player.pause(true)
+          headphonesChanged(true)
         }
       }
       .onChange(of: phase) { _, value in
@@ -318,12 +382,18 @@ extension PlayerScreen {
       .onReceive(
         DistributedNotificationCenter.default().publisher(
           for: Notification.Name("com.apple.screenIsLocked"))
-      ) { _ in player.pause(true) }
+      ) { _ in
+        autoNext = nil
+        player.pause(true)
+      }
     #else
       .onReceive(
         NotificationCenter.default.publisher(
           for: UIApplication.protectedDataWillBecomeUnavailableNotification)
-      ) { _ in player.pause(true) }
+      ) { _ in
+        autoNext = nil
+        player.pause(true)
+      }
     #endif
   }
 

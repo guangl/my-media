@@ -55,6 +55,11 @@ final class PlayerModel {
   var current = 0.0
   var speed = 1.0
   var temporary = false
+  var boostRate: Double?
+  var feedback = PlaybackFeedback()
+  var restoreCaptionAt: Double?
+  var previousCaption: String?
+  var jumpOrigin: Double?
   var paused = true
   var buffer = 0.0
   var hlsBuffer: HLSBuffer?
@@ -121,6 +126,7 @@ final class PlayerModel {
     undoExpiry?.cancel()
     undoPosition = nil
     skips = SkipState()
+    skips.scope = preferences.scope
     do {
       let start = ContinuousClock.now
       if !preload { await downloads?.refreshCopy(client.address, item: clip.id) }
@@ -185,19 +191,7 @@ extension PlayerModel {
       if !UIApplication.shared.isProtectedDataAvailable { paused = true }
       if !paused { try preparePlaybackAudio() }
     #endif
-    directBuffer?.stop()
-    directBuffer = nil
-    let source = MediaSource(url: url)
-    if source.delivery == .progressive, offline == nil, result.mode == "direct",
-      !native.isExternalPlaybackActive,
-      !bypassDirectBuffer, ["memory", "disk", "hybrid"].contains(result.playbackCacheMode),
-      (16...2048).contains(result.playbackCacheMib), ["http", "https"].contains(url.scheme)
-    {
-      directBuffer = DirectBuffer(
-        origin: url, duration: result.duration,
-        capacity: bufferCapacity, mode: cache)
-    }
-    let item = source.item(buffer: directBuffer, forwardSeconds: nativeBufferSeconds)
+    let item = makePlayerItem(url: url, result: result)
     native.replaceCurrentItem(with: item)
     watchEnd(of: item)
     if let target = pendingSeek.destination {
@@ -244,12 +238,14 @@ extension PlayerModel {
     recovery.motion()
     if value {
       temporary = false
+      boostRate = nil
       sample()
     }
     updatePauseOutput()
   }
 
   func seek(_ value: Double, fromMarker: Bool = false) {
+    jumpOrigin = nil
     recovery.resetBudget()
     undoExpiry?.cancel()
     undoPosition = nil
@@ -284,7 +280,7 @@ extension PlayerModel {
     req.speed = speed
     req.elapsed = elapsed
     req.audio = info.savedAudio(audio)
-    if importedCaptions == nil { req.subtitle = subtitle }
+    if importedCaptions == nil { req.subtitle = restoreCaptionAt == nil ? subtitle : "no" }
     let percent = UserDefaults.standard.integer(forKey: "completePercent")
     req.watched = ended || req.position / info.duration * 100 >= Double(percent == 0 ? 90 : percent)
     if req.watched, let candidate = smartCandidate {
@@ -304,6 +300,7 @@ extension PlayerModel {
   func close() {
     guard !finished else { return }
     finished = true
+    feedback.task?.cancel()
     endTask?.cancel()
     directBuffer?.stop()
     directBuffer = nil
@@ -341,6 +338,7 @@ extension PlayerModel {
       recovery.motion(at: now)
     }
     updatePosition(time, delta: delta, now: now)
+    restoreRewindCaption()
     if !paused, let target = playbackTarget(ready: ready, done: done) {
       seek(target, fromMarker: true)
       return

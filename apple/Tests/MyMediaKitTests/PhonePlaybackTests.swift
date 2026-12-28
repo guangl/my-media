@@ -128,6 +128,9 @@ import Testing
 
 @Test @MainActor func phoneCanvasKeepsPictureAlignedWithSystemOrientation() throws {
   for viewport in [CGSize(width: 390, height: 844), CGSize(width: 844, height: 390)] {
+    let lift = CaptionAppearance.phoneTransportLift(height: viewport.height, footer: 120)
+    let baseline = viewport.height - CaptionAppearance.phoneClearance(footer: 120)
+    #expect(viewport.height / 2 - lift + 64 <= baseline)
     let content = PhonePlaybackCanvas {
       HStack(spacing: 0) {
         Color.white
@@ -202,75 +205,6 @@ import Testing
   }
 #endif
 
-@Test @MainActor func timelineCommitsOnlyOncePerGesture() async throws {
-  var scrub = PlayerScrub()
-  let client = PlaybackClient(address: "http://127.0.0.1:1")
-  let info = try SessionInfo(jsonUTF8Bytes: Data(#"{"url":"/play/test/video"}"#.utf8))
-  let initial = scrub.edit(false, current: 34)
-  #expect(initial == nil)
-  for second in [82.5, 0, 120, 13] {
-    scrub.move(to: second)
-    let snapshot = scrub
-    let preview = Task { await snapshot.previewURL(client: client, info: info) }
-    preview.cancel()
-    #expect(await preview.value == nil)
-    let destination = scrub.edit(false, current: 34)
-    let repeated = scrub.edit(false, current: 35)
-    #expect(destination == second && repeated == nil)
-    #expect(!scrub.dragging && scrub.preview == nil)
-  }
-}
-
-@Test func timelineCommitsLiftPositionAfterFastForwardAndReverseDrags() {
-  var scrub = PlayerScrub()
-  for (last, lift, expected) in [
-    (200.0, 300.0, 710.0), (450, 150, 355), (10, -5, 0), (590, 610, 1420),
-  ] {
-    scrub.move(to: PlayerScrub.seconds(at: last, width: 600, duration: 1420))
-    let committed = scrub.release(at: lift, width: 600, duration: 1420)
-    #expect(committed == expected)
-    let duplicate = scrub.release(at: last, width: 600, duration: 1420)
-    #expect(duplicate == nil)
-    #expect(!scrub.dragging)
-  }
-}
-
-@Test @MainActor func doubleTapCenterTogglesPlaybackWithoutSeeking() throws {
-  let model = PlayerModel(client: PlaybackClient(address: "file:///invalid"), downloads: nil)
-  model.info = try SessionInfo(jsonUTF8Bytes: Data(#"{"duration":120}"#.utf8))
-  model.current = 42
-  model.paused = false
-  func tap(_ position: CGFloat, locked: Bool = false) {
-    PlaybackGestures(
-      model: model, locked: locked, seconds: 15, backward: 5, volume: .constant(1),
-      dimming: .constant(0), visible: .constant(false), interaction: .constant(.distantPast)
-    ).doubleTap(at: position, width: 900)
-  }
-  tap(450, locked: true)
-  #expect(!model.paused && model.current == 42)
-  tap(450)
-  #expect(model.paused && model.current == 42)
-  tap(520)
-  #if os(iOS)
-    // The unhosted Catalyst runner can report protected data unavailable.
-    // A resume gesture must honor the same lock as the transport button.
-    #expect(model.paused == !UIApplication.shared.isProtectedDataAvailable)
-  #else
-    #expect(!model.paused)
-  #endif
-  #expect(model.current == 42)
-  tap(120)
-  #expect(model.current == 37)
-  tap(780)
-  #expect(model.current == 52)
-  var button = PhoneTransportTap()
-  let now = ContinuousClock.now
-  let first = button.accept(at: now)
-  let second = button.accept(at: now + .milliseconds(140))
-  let third = button.accept(at: now + .milliseconds(500))
-  #expect(first && !second && third)
-}
-
 @Test @MainActor func playbackActivityRequiresSeparateOptIn() throws {
   let name = UUID().uuidString
   let defaults = try #require(UserDefaults(suiteName: name))
@@ -310,6 +244,43 @@ import Testing
   #expect(paused[MPMediaItemPropertyTitle] as? String == "正在观看")
   #expect(paused[MPNowPlayingInfoPropertyPlaybackRate] as? Double == 0)
   #expect(paused[MPNowPlayingInfoPropertyElapsedPlaybackTime] as? Double == 520)
+}
+
+@Test @MainActor func endCountdownUsesMonotonicTimeEvenForWatchedRows() throws {
+  let now = ContinuousClock.now
+  let row = try Clip(jsonUTF8Bytes: Data(#"{"progress":{"watched":true}}"#.utf8))
+  let next = AutoNext(row: row, now: now)
+  #expect(next.remaining(at: now) == 5)
+  #expect(next.remaining(at: now + .milliseconds(4999)) == 1)
+  #expect(!next.due(at: now + .milliseconds(4999)))
+  #expect(next.due(at: now + .seconds(5)))
+  #expect(next.remaining(at: now + .seconds(15)) == 0)
+}
+
+@Test @MainActor func jumpBurstsClampAtEndAndKeepPausedState() throws {
+  let model = PlayerModel(client: PlaybackClient(address: "file:///none"), downloads: nil)
+  model.info = try SessionInfo(jsonUTF8Bytes: Data(#"{"duration":120}"#.utf8))
+  model.current = 40
+  let now = ContinuousClock.now
+  model.skipBy(10, now: now)
+  model.skipBy(10, now: now + .milliseconds(250))
+  #expect(model.current == 60 && model.paused && model.feedback.amount == 20)
+  model.skipBy(-5, now: now + .milliseconds(400))
+  #expect(model.current == 55 && model.feedback.amount == -5)
+  model.undoSkip()
+  #expect(model.current == 60 && !model.canUndoSkip)
+  model.paused = false
+  model.jumpTo(130)
+  #expect(model.paused && model.current == 120 && !model.ended)
+  model.undoSkip()
+  #expect(model.current == 60 && model.paused)
+  model.close()
+}
+
+@Test func fineSeekingReducesHorizontalTravelOnlyAboveTheRail() {
+  #expect(PlayerScrub.adjusted(start: 40, position: 240, vertical: 0) == 240)
+  #expect(PlayerScrub.adjusted(start: 40, position: 240, vertical: -192) == 90)
+  #expect(PlayerScrub.adjusted(start: 240, position: 40, vertical: -192) == 190)
 }
 
 @Test @MainActor func resumeLeadInAndLateClockCannotEraseSavedEpisode() {

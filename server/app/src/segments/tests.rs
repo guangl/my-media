@@ -1,4 +1,4 @@
-use super::{Entry, community::Identity};
+use super::{Entry, community::Identity, fingerprint::caption_bounds};
 use serde_json::json;
 
 #[test]
@@ -71,4 +71,48 @@ fn protects_epilogue_and_offers_manual_recap() {
     let report = entry.report();
     assert_eq!(report["segments"][0]["action"], "manual");
     assert_eq!(report["segments"][1]["end"], 1278.);
+}
+
+#[test]
+fn caption_themes_require_parallel_cues_without_intervening_dialogue() {
+    let mut text = String::new();
+    for style in ["EDC1", "EDJ1"] {
+        for i in 0..11 {
+            let start = i * 6;
+            let end = start + 6;
+            text.push_str(&format!(
+                "Dialogue: 0,0:{}:{:02}.00,0:{}:{:02}.00,{style},\n",
+                start / 60,
+                start % 60,
+                end / 60,
+                end % 60
+            ));
+        }
+    }
+    assert!(caption_bounds(&text, "ed").is_none());
+    text.push_str("Dialogue: 0,0:01:08.00,0:01:11.00,Default,\n");
+    assert_eq!(caption_bounds(&text, "ed"), Some((0., 66.)));
+    assert!(caption_bounds(&text, "op").is_none());
+    assert!(caption_bounds(&text.replace("EDJ1", "EDC1"), "ed").is_none());
+    text.push_str("Dialogue: 0,0:00:12.00,0:00:15.00,Default,\n");
+    assert!(caption_bounds(&text, "ed").is_none());
+}
+
+#[test]
+fn exact_caption_markers_preserve_dialogue_and_series_policy() {
+    let mut entry:Entry=serde_json::from_value(json!({
+        "id":"test","version":"v","revision":1,"duration":1420,"episode":"10","series":"Example","season":"1","generation":0,
+        "opening":"auto","ending":"auto","detected":{},"edits":{},
+        "analysis":{"status":"done","candidates":[
+          {"kind":"ed","source":"subtitle","start":1269.6,"end":1338.38,"theme":true,"bounded":true}]}
+    })).unwrap();
+    let report = entry.report();
+    assert_eq!(report["segments"][0]["action"], "auto");
+    assert_eq!(report["segments"][0]["source"], "subtitle");
+    assert_eq!(report["segments"][0]["start"], 1269.6);
+    assert_eq!(report["segments"][0]["end"], 1338.38);
+    entry.ending = "off".into();
+    assert_eq!(entry.report()["segments"][0]["action"], "off");
+    entry.edits.insert("ed".into(), None);
+    assert_eq!(entry.report()["segments"], json!([]));
 }

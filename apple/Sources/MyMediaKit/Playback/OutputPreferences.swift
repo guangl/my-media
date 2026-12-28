@@ -7,6 +7,44 @@
     let name: String
     let channels: Int
 
+    static func bluetoothOutput() -> Bool {
+      var output = AudioDeviceID()
+      var address = AudioObjectPropertyAddress(
+        mSelector: kAudioHardwarePropertyDefaultOutputDevice,
+        mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+      var size = UInt32(MemoryLayout<AudioDeviceID>.size)
+      guard
+        AudioObjectGetPropertyData(
+          AudioObjectID(kAudioObjectSystemObject), &address,
+          0, nil, &size, &output) == noErr
+      else { return false }
+      var transport = UInt32()
+      address.mSelector = kAudioDevicePropertyTransportType
+      guard AudioObjectGetPropertyData(output, &address, 0, nil, &size, &transport) == noErr else {
+        return false
+      }
+      return transport == kAudioDeviceTransportTypeBluetooth
+        || transport == kAudioDeviceTransportTypeBluetoothLE
+    }
+
+    @MainActor static func watchOutput(_ screen: PlayerScreen) async {
+      let system = AudioObjectID(kAudioObjectSystemObject)
+      var address = AudioObjectPropertyAddress(
+        mSelector: kAudioHardwarePropertyDefaultOutputDevice,
+        mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+      let (events, sink) = AsyncStream<Bool>.makeStream()
+      let observer: AudioObjectPropertyListenerBlock = { _, _ in sink.yield(bluetoothOutput()) }
+      guard AudioObjectAddPropertyListenerBlock(system, &address, .main, observer) == noErr else {
+        return
+      }
+      defer { AudioObjectRemovePropertyListenerBlock(system, &address, .main, observer) }
+      var previous = bluetoothOutput()
+      for await connected in events where previous != connected {
+        previous = connected
+        screen.headphonesChanged(connected)
+      }
+    }
+
     static func current() -> AudioRoute? {
       var device = AudioObjectID(kAudioObjectUnknown)
       var property = AudioObjectPropertyAddress(

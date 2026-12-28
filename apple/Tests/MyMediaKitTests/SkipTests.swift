@@ -299,3 +299,48 @@ private func skipReport() throws -> EpisodeSkips {
   #expect(model.playbackTarget(ready: true, done: false) == nil)
   #expect(!model.canUndoSkip && model.skipMarker?.title == "跳过片尾")
 }
+
+@Test func skipPreferencesApplyOnlyToTheirOwnSeriesAndAllowFirstOpening() throws {
+  let name = UUID().uuidString
+  let defaults = try #require(UserDefaults(suiteName: name))
+  defer { defaults.removePersistentDomain(forName: name) }
+  var state = SkipState()
+  state.scope = "show"
+  let marker = try skipReport().segments[1]
+  defaults.set("afterFirst", forKey: "skip.op.show")
+  #expect(!state.shouldSkip(marker, defaults: defaults))
+  state.firstInSession = false
+  #expect(state.shouldSkip(marker, defaults: defaults))
+  defaults.set("manual", forKey: "skip.op.show")
+  #expect(!state.shouldSkip(marker, defaults: defaults))
+  state.scope = "other"
+  #expect(state.shouldSkip(marker, defaults: defaults))
+}
+
+@Test func unmarkedEndingRequiresManualActionAndStopsAtNextChapter() throws {
+  var state = SkipState()
+  #expect(state.manualEnding(at: 1200, duration: 1440, chapters: []) == nil)
+  #expect(state.manualEnding(at: 1320, duration: 1440, chapters: [1410, 1380]) == 1380)
+  #expect(state.manualEnding(at: 1320, duration: 1440, chapters: []) == 1440)
+  #expect(state.automaticTarget(at: 1320) == nil)
+  state.plan = EpisodeSkips(
+    revision: 1, duration: 1440,
+    segments: [
+      .init(kind: "ed", start: 1300, end: 1390, action: "off")
+    ])
+  #expect(state.manualEnding(at: 1320, duration: 1440, chapters: []) == nil)
+  #expect(state.manualEnding(at: 1410, duration: 1440, chapters: []) == nil)
+}
+
+@Test func unmarkedOpeningUsesOneManualJumpAndHonorsKnownMarkers() throws {
+  var state = SkipState()
+  #expect(state.manualOpening(at: 10, duration: 1440, chapters: []) == 100)
+  #expect(state.manualOpening(at: 10, duration: 1440, chapters: [0, 80, 120]) == 80)
+  #expect(state.manualOpening(at: 220, duration: 1440, chapters: []) == nil)
+  #expect(state.automaticTarget(at: 10) == nil)
+  state.markOpeningSkipped()
+  #expect(state.manualOpening(at: 100, duration: 1440, chapters: []) == nil)
+  var marked = SkipState()
+  marked.plan = try skipReport()
+  #expect(marked.manualOpening(at: 0, duration: 1440, chapters: []) == nil)
+}

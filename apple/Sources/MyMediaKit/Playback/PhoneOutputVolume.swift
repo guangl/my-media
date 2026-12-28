@@ -8,15 +8,9 @@ import SwiftUI
 struct PhoneHeaderLayout {
   static let margin: CGFloat = 16
   let width: CGFloat
-  // Leave room for the clock and a gap on each side.
-  var sideWidth: CGFloat { max(0, (width - 144) / 2) }
-  var showsClock: Bool { sideWidth >= 140 }
-  var showsPercent: Bool { sideWidth >= 164 }
-  var sliderWidth: CGFloat {
-    // Without the clock the volume controls can use the whole remaining row.
-    let available = showsClock ? sideWidth : width - 156
-    return min(108, max(0, available - 44 - (showsPercent ? 56 : 0)))
-  }
+  // Reserve two 44-point targets for mute and route selection.
+  var showsPercent: Bool { width >= 188 }
+  var sliderWidth: CGFloat { min(108, max(0, width - 88 - (showsPercent ? 56 : 0))) }
 
   static func centeredTrack(_ track: CGRect, in bounds: CGRect) -> CGRect {
     track.offsetBy(dx: 0, dy: bounds.midY - track.midY)

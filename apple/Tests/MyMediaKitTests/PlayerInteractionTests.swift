@@ -1,11 +1,58 @@
 #if os(macOS)
   import AVKit
+  import AppKit
   import Foundation
+  import MyMediaUI
   import SwiftUI
   import Testing
 
   @testable import MediaPlayerCore
   @testable import MyMediaKit
+
+  @Test @MainActor func doubleSpeedButtonOpensChoicesAndAcceptsNormalSpeed() async throws {
+    var opened = false
+    var selected = 2.0
+    let choices = PlaybackRateChoices(current: selected) { selected = $0 }
+    let button = PlaybackRateButton(
+      showingSpeed: Binding(get: { opened }, set: { opened = $0 }), choices: choices)
+
+    func press(_ view: some View, at point: CGPoint, hold: Bool = false) async throws {
+      let host = NSHostingView(rootView: view.frame(width: 320, height: 180))
+      let window = NSWindow(
+        contentRect: NSRect(x: 0, y: 0, width: 320, height: 180), styleMask: .borderless,
+        backing: .buffered, defer: false)
+      window.contentView = host
+      window.orderBack(nil)
+      defer { window.orderOut(nil) }
+      host.layoutSubtreeIfNeeded()
+      for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+        let event = try #require(
+          NSEvent.mouseEvent(
+            with: type, location: point, modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1,
+            pressure: 1))
+        window.sendEvent(event)
+        if hold && type == .leftMouseDown {
+          let deadline = ContinuousClock.now + .seconds(15)
+          while selected == 2 && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(25))
+          }
+        }
+      }
+    }
+
+    try await press(button, at: CGPoint(x: 160, y: 90))
+    #expect(opened)
+    let list = PlayerOptionsList(title: "播放速度") { choices }
+    // Normal speed is the third 34-point row below the 12-point inset.
+    try await press(list, at: CGPoint(x: 160, y: 180 - 12 - 2 * 34 - 17))
+    #expect(selected == 1)
+    opened = false
+    selected = 2
+    try await press(button, at: CGPoint(x: 160, y: 90), hold: true)
+    #expect(!opened && selected == 1)
+  }
 
   @Test(.enabled(if: ProcessInfo.processInfo.environment["MYMEDIA_BUFFER_ITEM"] != nil))
   @MainActor func livePlaybackDirectBufferVerifiesSamplesBeforeReportingTime() async throws {
@@ -156,9 +203,9 @@
     await controls(true).updateHold(true)
     #expect(model.current == 0 && !model.temporary)
     controls(false).doubleTap(at: 90, width: 100)
-    #expect(model.current == 15)
+    #expect(model.paused && model.current == 0)
     controls(false).doubleTap(at: 1, width: 100)
-    #expect(model.current == 0)
+    #expect(!model.paused && model.current == 0)
     await controls(false).updateHold(true)
     #expect(model.temporary)
     try await render(
@@ -205,7 +252,7 @@
     next.id = "second"
     let screen = PlayerScreen(
       client: client, clip: clip, episodes: [clip, next], mode: "auto", model: model)
-    try await render(screen.options)
+    try await render(screen.rateChoices)
     model.info = nil
     model.close()
   }

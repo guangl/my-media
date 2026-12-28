@@ -1,3 +1,4 @@
+import MyMediaUI
 import SwiftUI
 
 struct PlaybackQueueView: View {
@@ -9,7 +10,16 @@ struct PlaybackQueueView: View {
   @State private var window = EpisodeWindow()
   @State private var loaded: [Clip] = []
   @State private var pending = ""
-  @State private var failed = false
+  @State private var failedAnchor = ""
+
+  static func rowTitle(_ row: Clip) -> String {
+    guard !row.episode.isEmpty else { return row.episodeCaption }
+    return PlayerChoice.episodeTitle(number: row.episode, name: row.detail("episodeTitle"))
+  }
+
+  static func rowInk(current: Bool) -> Color {
+    current ? MediaPalette.accent : .white
+  }
 
   private var choices: [Clip] {
     guard !loaded.isEmpty else { return rows }
@@ -17,7 +27,6 @@ struct PlaybackQueueView: View {
       .filter(\.playable)
   }
   @State private var season: String?
-  @Environment(\.dismiss) private var dismiss
 
   var body: some View {
     let rows = choices
@@ -27,85 +36,91 @@ struct PlaybackQueueView: View {
         if !$0.contains($1.season) { $0.append($1.season) }
       } : window.seasons.map(\.season)
     let selected = season ?? rows.first { $0.id == current }?.season ?? ""
-    NavigationStack {
-      ScrollViewReader { scroll in
-        List {
-          if loaded.first?.season == selected && !window.previous.isEmpty {
-            Button("加载之前的集数") { pending = window.previous }
-          }
-          ForEach(rows.filter { $0.season == selected }, id: \.id) { row in
-            Button {
-              select(row)
-            } label: {
-              HStack {
-                if row.id == current {
-                  Image(systemName: "speaker.wave.2.fill").accessibilityLabel("正在播放")
-                }
-                Text(row.display).lineLimit(2)
-                Spacer()
-                if row.downloaded(on: client) {
-                  Image(systemName: "arrow.down.circle.fill").accessibilityLabel("已下载")
-                }
-                if row.progress.watched {
-                  Text("已看")
-                } else if row.progress.position > 0 {
-                  Text(clockText(row.progress.position))
-                }
-              }.foregroundStyle(row.id == current ? Color.accentColor : .primary)
-            }
-            .onScrollVisibilityChange { visible in
-              guard visible, pending.isEmpty, !failed else { return }
-              pending = window.prefetch(row.id, in: loaded)
-            }
-          }
-          if loaded.last?.season == selected && !window.following.isEmpty {
-            Button("加载后续集数") { pending = window.following }
-          }
-        }.onAppear { scroll.scrollTo(current, anchor: .center) }
-      }
-      .navigationTitle("播放队列")
-      .safeAreaInset(edge: .bottom) {
-        if failed { Button("重新加载") { pending = current } }
-      }
-      .toolbar {
+    ScrollViewReader { scroll in
+      let filtered = rows.filter { $0.season == selected }
+      PlayerOptionsList(title: "选集") {
         if seasons.count > 1 {
-          Menu(selected.isEmpty ? "其他" : "第 \(selected) 季") {
+          Menu {
             ForEach(seasons, id: \.self) { value in
               Button(value.isEmpty ? "其他" : "第 \(value) 季") {
                 guard value != selected else { return }
                 if let target = window.seasons.first(where: { $0.season == value }) {
-                  pending = target.firstID
-                } else {
-                  season = value
+                  pending = "start:" + target.firstID
+                  loaded = []
                 }
+                season = value
               }
             }
+          } label: {
+            HStack {
+              Text(selected.isEmpty ? "其他" : "第 \(selected) 季")
+              Spacer()
+              Image(systemName: "chevron.up.chevron.down")
+            }.padding(.horizontal, 12).frame(minHeight: 46)
+          }.buttonStyle(.plain)
+          PlayerMenuDivider()
+        }
+        LazyVStack(spacing: 0) {
+          ForEach(filtered, id: \.id) { row in
+            PlayerChoice(title: Self.rowTitle(row), selected: row.id == current, titleLines: 1) {
+              select(row)
+            }.foregroundStyle(Self.rowInk(current: row.id == current))
           }
         }
-        Button("完成") { dismiss() }
-      }
-    }
-    #if os(macOS)
-      .frame(minWidth: 340, minHeight: 420)
-    #endif
-    .onAppear { if source != nil { pending = current } }
-    .task(id: pending) {
-      let anchor = pending
-      guard let source, !anchor.isEmpty else { return }
-      defer { if pending == anchor { pending = "" } }
-      do {
-        let page = try await EpisodeWindow.fetch(
-          client, library: source.libraryID, clip: source, anchor: anchor, fillSeason: true)
-        guard !Task.isCancelled, pending == anchor else { return }
-        failed = false
-        if anchor.hasPrefix("start:") {
-          window.extend(page, at: anchor, rows: &loaded)
-        } else {
-          window.replace(page)
-          loaded = page.items
-          season = loaded.first(where: { $0.id == anchor })?.season
+        if !pending.isEmpty {
+          MediaLoading()
+        } else if !failedAnchor.isEmpty {
+          PlayerChoice(title: "重新加载") { pending = failedAnchor }
         }
-      } catch { if !Task.isCancelled { failed = true } }
+      }.onAppear { scroll.scrollTo(current, anchor: .center) }
+        .onChange(of: loaded.isEmpty) { _, empty in
+          if !empty { scroll.scrollTo(current, anchor: .center) }
+        }
+    }.foregroundStyle(.white).environment(\.colorScheme, .dark)
+      .onAppear { if source != nil { pending = current } }
+      .task(id: pending) {
+        let anchor = pending
+        guard let source, !anchor.isEmpty else { return }
+        defer { if pending == anchor { pending = "" } }
+        do {
+          let page = try await EpisodeWindow.fetch(
+            client, library: source.libraryID, clip: source, anchor: anchor, fillSeason: true)
+          guard !Task.isCancelled, pending == anchor else { return }
+          failedAnchor = ""
+          if anchor.hasPrefix("start:") && !loaded.isEmpty {
+            let count = loaded.count
+            window.extend(page, at: anchor, rows: &loaded)
+            guard loaded.count > count else {
+              failedAnchor = anchor
+              return
+            }
+          } else {
+            window.replace(page)
+            loaded = page.items
+            season = loaded.first(where: { $0.id == anchor || "start:" + $0.id == anchor })?.season
+          }
+          if let season {
+            pending = window.nextSeasonPage(for: season, rows: loaded)
+          }
+        } catch { if !Task.isCancelled { failedAnchor = anchor } }
+      }
+  }
+}
+
+extension EpisodeWindow {
+  // The last window can contain just the current episode and a few neighbors.
+  // Continue even when every row fits and no scroll visibility event will fire.
+  func nextSeasonPage(for season: String, rows: [Clip]) -> String {
+    guard let target = seasons.first(where: { $0.season == season }) else { return "" }
+    let items = rows.filter { $0.season == season }
+    let section = EpisodeSection(id: season, items: items)
+    guard !items.isEmpty, section.representatives(currentID: "").count < Int(target.count)
+    else { return "" }
+    if rows.first?.season == season, !previous.isEmpty,
+      !items.contains(where: { $0.id == target.firstID })
+    {
+      return previous
     }
+    return rows.last?.season == season ? following : ""
   }
 }
