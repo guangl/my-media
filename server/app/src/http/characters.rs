@@ -1,4 +1,4 @@
-use crate::{db::Database, metadata::characters};
+use crate::{infrastructure::db::Database, metadata::characters};
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::routing::get;
@@ -42,7 +42,7 @@ async fn profile(
     State(s): State<Arc<Database>>,
     Path(id): Path<String>,
 ) -> Result<Json<Value>, StatusCode> {
-    if !crate::providers::valid_person(&id) {
+    if !crate::library::providers::valid_person(&id) {
         return Err(StatusCode::BAD_REQUEST);
     }
     let pool = s
@@ -59,7 +59,7 @@ async fn cast(
     State(s): State<Arc<Database>>,
     Path(id): Path<String>,
 ) -> Result<Json<Value>, StatusCode> {
-    if !crate::providers::valid_person(&id) {
+    if !crate::library::providers::valid_person(&id) {
         return Err(StatusCode::BAD_REQUEST);
     }
     let pool = s

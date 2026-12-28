@@ -63,7 +63,11 @@ struct FeatureBanner: View {
   }
 
   private func move(to target: Int) {
-    let animated = style.motion && !reduced && abs(target - page) == 1
+    #if os(macOS)
+      let animated = !stopped && style.motion && !reduced && abs(target - page) == 1
+    #else
+      let animated = style.motion && !reduced && abs(target - page) == 1
+    #endif
     withAnimation(animated ? .smooth(duration: 0.42, extraBounce: 0) : nil) {
       page = target
     }
@@ -268,7 +272,7 @@ extension FeatureBanner {
 
   private func details(_ item: Clip) -> some View {
     NavigationLink {
-      BannerDetail(client: store.client, item: item)
+      BannerDetail(client: store.client, item: item).homeDetailReturn()
     } label: {
 
       CinemaCircle(title: "影片详情", icon: "info.circle")

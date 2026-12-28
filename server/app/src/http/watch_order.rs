@@ -1,4 +1,6 @@
-use crate::{catalog::watch_order, db::Database, db::uuid};
+use crate::{
+    infrastructure::db::Database, infrastructure::db::uuid, library::catalog::watch_order,
+};
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::routing::{get, post};

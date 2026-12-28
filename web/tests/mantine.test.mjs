@@ -9,7 +9,7 @@ const imports = [...styles.matchAll(/@mantine\/core\/styles\/(.+?)\.css/g)].map(
   (match) => match[1],
 );
 const file = (name) => join(core, "styles", name + ".css");
-const fixtures = ["tests/scenarios.jsx", "tests/ui.jsx", "component-test.html"];
+const fixtures = ["tests/scenarios.jsx", "tests/ui.jsx", "tests/component-test.html"];
 
 test("component styles follow Mantine's original cascade", () => {
   const full = readFileSync(join(core, "styles.css"), "utf8");

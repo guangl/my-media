@@ -83,15 +83,24 @@ def deliver(template, area, title, content, *, suffix=".en.srt", fresh=False):
 def jobs(db):
     with db.cursor(row_factory=dict_row) as cur:
         rows = cur.execute("""
-            SELECT c.id, c.path, f.id AS file_id, c.media_info->'generatedSubtitle' AS generated,
+            SELECT c.id, c.path, f.id AS file_id, c.receipt_tag AS tag,
+                   c.generated_subtitle_digest AS generated_digest,
+                   c.receipt_timing AS generated_timing,
+                   (SELECT array_agg(ARRAY[e.source,e.reason]) FROM mymedia.subtitle_rejected_source e
+                      WHERE e.item_id=c.id) AS rejected,
                    j.status, j.attempt, j.review, j.review_version, j.auto_fill, j.updated,
                    j.detail, j.digest, j.timing_source, j.retry_at, j.version=c.fingerprint AS current_version,
-                   c.media_info->>'subtitleTarget'=l.language AND j.language=l.language AS covered
+                   c.probe_subtitle_target=l.language AND j.language=l.language AS covered
             FROM mymedia.catalog c JOIN mymedia.library l ON l.id=c.library_id
             JOIN mymedia.edition e ON e.media_id=c.id
             JOIN mymedia.media_file f ON f.edition_id=e.id AND f.path=c.path
             LEFT JOIN mymedia.subtitle_job j ON j.item_id=c.id WHERE NOT c.removed
         """).fetchall()
+    for row in rows:
+        row["generated"] = dict(tag=row["tag"], digest=row["generated_digest"],
+                                timingSource=row["generated_timing"]) if row["tag"] else None
+        if rejected := row.pop("rejected"):
+            row["generated"]["rejectedSources"] = dict(rejected)
     items = {Path(row["path"]).stem: row for row in rows}
     assert len(items) == len(rows)
     return items
@@ -305,7 +314,7 @@ def main():
                 MYMEDIA_SUBTITLE_MIRROR=address,
                 MYMEDIA_TRANSLATION_URL=address,
                 MYMEDIA_TRANSLATION_TOKEN="fixture",
-                MYMEDIA_REDIS_URL="",
+                MYMEDIA_VALKEY_URL="",
                 MYMEDIA_SUBSCRIPTIONS_URL="",
             ) as api:
                 exercise(api, db, root, template, requests)

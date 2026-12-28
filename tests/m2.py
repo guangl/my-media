@@ -18,6 +18,8 @@ from urllib.request import Request, urlopen
 
 import psycopg
 from harness import SCHEMA, choose, collect_coverage, server, url, wait_for
+from metadata_service import metadata_service
+from render_query import render_query
 
 gate = Event()
 started = Event()
@@ -110,10 +112,7 @@ class Provider(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(payload)
             return
-        if path.path.endswith(("/health", "/listAni")):
-            assert self.headers["X-Api-Key"] == "dummy"
-            data = {"code": 200}
-        elif path.path.startswith("/api/v2"):
+        if path.path.startswith("/api/v2"):
             assert self.headers.get("Cookie") == "SID=test"
             data = downloads
         elif path.path == "/bangumi/search/subjects":
@@ -279,6 +278,7 @@ with (
     psycopg.connect(url, autocommit=True) as db,
     tempfile.TemporaryDirectory() as tmp,
     ThreadingHTTPServer(("127.0.0.1", 0), Provider) as http,
+    metadata_service(http.server_port) as metadata_env,
 ):
     if (
         not __debug__
@@ -329,18 +329,14 @@ with (
     original.with_suffix(".vtt").write_text("bad subtitles")
     for n in range(101):
         (media / f".notes-{n}.txt").touch()
-    with server(root, 1, MYMEDIA_FIXTURE_PORT=str(http.server_port)) as api:
+    metadata_env.update(
+        MYMEDIA_TMDB_API_KEY="" if metadata_env["MYMEDIA_METADATA_URL"] else "dummy",
+        MYMEDIA_QBITTORRENT_URL=f"http://127.0.0.1:{http.server_port}",
+        MYMEDIA_QBITTORRENT_USERNAME="tester", MYMEDIA_QBITTORRENT_PASSWORD="dummy",
+    )
+    with server(root, 1, MYMEDIA_FIXTURE_PORT=str(http.server_port), **metadata_env) as api:
         api("Configure", {"serverName": "M2", "cacheGib": 1, "apply": True})
-        api("Services", {"action": "save", "provider": "tmdb", "secret": "dummy"})
-        endpoint = f"http://127.0.0.1:{http.server_port}"
-        for provider in ("qbittorrent", "ani-rss", "sublarr"):
-            config = {
-                "provider": provider,
-                "endpoint": endpoint,
-                "secret": "dummy",
-                "username": "tester",
-            }
-            api("Services", dict(config, action="test"))
+        api("Services", dict(provider="qbittorrent", action="test"))
 
         def library(name, language, directory=media):
             return api(
@@ -440,12 +436,12 @@ with (
         print("Unchanged scan (s)", round(time.perf_counter() - start, 3))
         assert (
             probes(api) == 1
-            and len(calls) == previous
+            and all(p.startswith("/api/v2/torrents/info?") for p in calls[previous:])
             and items()[0]["revision"] == row["revision"]
         )
-        db.execute("UPDATE mymedia.catalog SET media_info=NULL WHERE id=%s", (row["id"],))
+        db.execute("UPDATE mymedia.catalog SET probe_present=false WHERE id=%s", (row["id"],))
         scan()
-        assert items()[0] == row and probes(api) == 2 and len(calls) == previous
+        assert items()[0] == row and probes(api) == 2 and all(p.startswith("/api/v2/torrents/info?") for p in calls[previous:])
         scan()
         assert probes(api) == 2
         rules = {
@@ -648,7 +644,6 @@ with (
             shutil.copyfile(original, film)
             if category == "anime":
                 downloads.append({"content_path": str(film)})
-                api("Services", dict(config, provider="qbittorrent", action="save"))
             key = api(
                 "CreateLibrary",
                 {
@@ -851,11 +846,9 @@ with (
         assert target_row()["playable"] and retry_state() == ("queued", 1, True)
         slow.clear()
     with server(root, 1, MYMEDIA_FIXTURE_PORT=str(http.server_port),
-                MYMEDIA_APPRISE_URL=f"http://127.0.0.1:{http.server_port}") as api:
-        settings = dict(action="save", key="local-test", tag="", enabled=True,
-                        success=False, failure=False, metadataFailure=True)
-        with urlopen(Request(api.base + "/manage/apprise", json.dumps(settings).encode(),
-                             {"Content-Type": "application/json"})) as response:
+                MYMEDIA_APPRISE_URL=f"http://127.0.0.1:{http.server_port}",
+                MYMEDIA_APPRISE_KEY="local-test", MYMEDIA_APPRISE_METADATA_FAILURE="1", **metadata_env) as api:
+        with urlopen(api.base + "/manage/apprise") as response:
             assert json.load(response)["metadataFailure"]
         until(lambda: target_row().get("reason") == "已采集")
         recovered = target_row()
@@ -927,11 +920,14 @@ with (
         ))["id"]
         def merged_fields():
             row = db.execute(
-                "SELECT provider,external_id,fields FROM mymedia.catalog WHERE library_id=%s AND episode='3' AND note='已采集'",
+                """SELECT c.provider,c.external_id,r.score,c.meta_voices,c.meta_episode_title,c.meta_bangumi_id
+                   FROM mymedia.catalog_item c LEFT JOIN mymedia.catalog_rating r ON r.item_id=c.id AND r.provider='tmdb'
+                   WHERE library_id=%s AND episode='3' AND note='已采集'""",
                 (automatic,),
             ).fetchone()
             return row
-        source_name, external_id, auto_fields = until(merged_fields)
+        source_name, external_id, score, voices, title, bangumi = until(merged_fields)
+        auto_fields = dict(tmdbScore=score, voices=voices, episodeTitle=title, bangumiId=bangumi)
         assert (source_name, external_id) == ("tmdb", "10")
         assert auto_fields["tmdbScore"] == "8.3" and auto_fields["voices"] == "叶", auto_fields
         assert auto_fields["episodeTitle"] == "重逢"
@@ -948,7 +944,7 @@ with (
         for n in range(3, 7):
             assert paths.count(f"/tmdb/tv/10/season/2/episode/{n}") == (0 if n == 4 else 1), paths
         assert db.execute(
-            "SELECT fields->>'episodeTitle',fields->>'episodeSummary' FROM mymedia.catalog WHERE library_id=%s AND episode='4'",
+            "SELECT meta_episode_title,meta_episode_summary FROM mymedia.catalog WHERE library_id=%s AND episode='4'",
             (automatic,),
         ).fetchone() == ("归途", "剧情")
         until(lambda: notices)
@@ -969,7 +965,7 @@ with (
         # Creation already queued the initial scan. Disable the watcher before
         # waiting for metadata, or a delayed directory event can queue a second scan.
         db.execute(
-            """UPDATE mymedia.library SET rules='{"watch":false}',dirty_at=NULL
+            """UPDATE mymedia.library SET watch=false,dirty_at=NULL
                WHERE id=%s""", (protected,)
         )
         until(lambda: items(protected) and items(protected)[0]["state"] == "ready")
@@ -984,10 +980,10 @@ with (
         before = items(protected)[0]
 
         def snapshot():
-            return db.execute(
-                """SELECT fingerprint,revision,fields,thumbnail,problem,refresh_at,refresh_failures
-                   FROM mymedia.catalog WHERE id=%s""", (ident,)
-            ).fetchone()
+            row = db.execute("SELECT * FROM mymedia.catalog_item WHERE id=%s", (ident,))
+            stable = {"fingerprint","revision","thumbnail","problem","refresh_at","refresh_failures"}
+            return {col.name: value for col, value in zip(row.description, row.fetchone(), strict=True)
+                    if col.name in stable or col.name.startswith("meta_")}
 
         def plan(payload, suffix=""):
             req = Request(api.base + "/manage/files/" + protected + suffix,
@@ -1022,7 +1018,7 @@ with (
         return next(l for l in api("ListLibraries")["libraries"] if l["id"] == protected).get("unavailable", [])
 
     sync_env = dict(MYMEDIA_FIXTURE_PORT=str(http.server_port), MYMEDIA_ANIME_SYNC="1",
-                    MYMEDIA_MAPPING_FIXTURE_PORT=str(http.server_port))
+                    MYMEDIA_MAPPING_FIXTURE_PORT=str(http.server_port), **metadata_env)
     with server(root, 1, **sync_env) as api:
         until(lambda: len(offline_roots()) == 2)
         assert until(lambda: db.execute("SELECT revision FROM mymedia.anime_mapping_release").fetchone()) == ("a"*40,)
@@ -1033,34 +1029,28 @@ with (
         # One local season, two consecutive Bangumi chapters. A conflicting air date vetoes the link.
         with db.transaction(force_rollback=True):
             db.execute("""INSERT INTO mymedia.catalog(library_id,root,path,fingerprint,series,season,episode,
-                year,technical,problem,provider,external_id,fields)
-                VALUES(%s,%s,%s,'test','Previous','1','2','','','','tmdb','4500','{"bangumiId":"42"}')""",
+                year,technical,problem,provider,external_id,meta_bangumi_id)
+                VALUES(%s,%s,%s,'test','Previous','1','2','','','','tmdb','4500','42')""",
                        (automatic,str(auto_dir),str(auto_dir / "previous.mp4")))
             entries = [dict(season=2,episode=i,air=f"2026-04-{i+2:02}") for i in range(1,5)]
-            db.execute("INSERT INTO mymedia.guide(provider,external_id,language,mapping,entries) VALUES('tmdb','4500','zh-CN','',%s)",(json.dumps(entries),))
-            sql = (Path(__file__).resolve().parents[1]/"server/app/src/metadata/refresh/chapters.sql").read_text()
+            db.execute("INSERT INTO mymedia.guide(provider,external_id,language,mapping) VALUES ('tmdb','4500','zh-CN','')")
+            with db.cursor() as cur:
+                cur.executemany("""INSERT INTO mymedia.guide_episode(provider,external_id,language,mapping,position,season,episode,air)
+                    VALUES ('tmdb','4500','zh-CN','',%s,%s,%s,%s)""",
+                    [(i, e["season"], e["episode"], e["air"]) for i, e in enumerate(entries, 1)])
+            sql = render_query(Path(__file__).resolve().parents[1]/"server/app/src/metadata/refresh/chapters.sql")
             db.execute("PREPARE chapters(integer,integer,integer,text,text) AS "+sql)
-            check = f"EXECUTE chapters(4500,2,3,'zh-CN','{automatic}')"
-            assert json.loads(db.execute(check).fetchone()[0]) == [44,441]
-            def chapter(rows):
-                db.execute("UPDATE mymedia.guide SET entries=%s WHERE external_id='4500'", (json.dumps(rows),))
-                return db.execute(check).fetchall()
-
-            # Reordered results and a one-day regional release offset are valid.
-            shifted = [dict(entries[0], air="2026-04-04"), *entries[1:]]
-            assert json.loads(chapter(shifted[::-1])[0][0]) == [44, 441]
-            for invalid in (
-                entries[:-1], entries[1:], entries + [entries[2]],
-                [dict(entries[0], air="2026-04-01"), *entries[1:]],
-                [dict(entries[0], air=None), *entries[1:]],
-                [dict(entries[0], season=0), *entries[1:]],
-                [dict(row, air="2026-04-04") for row in entries],
-            ):
-                assert chapter(invalid) == [], invalid
-            # A confirmed local chapter takes precedence over an inferred sequel.
+            # The host supplies facts in one snapshot. Matching and rejection cases
+            # run in metadata/tests/unit/providers/refresh/chapters.rs.
+            check = f"EXECUTE chapters(4500,2,6,'zh-CN','{automatic}')"
+            rows = db.execute(check).fetchall()
+            assert sorted(row[1] for row in rows if row[0] == "guide") == [1, 2, 3, 4]
+            assert [(r[3], r[4], r[1]) for r in rows if r[0] == "anchor"] == [(42, 1, 2)]
+            assert sorted((r[3], r[6]) for r in rows if r[0] == "subject") == [(42, [43]), (43, [44]), (44, [])]
+            assert [(r[3], r[7], r[9]) for r in rows if r[8] == 441] == [(44, 1, False)]
             db.execute("""UPDATE mymedia.catalog SET season='2',episode='1'
                           WHERE library_id=%s AND external_id='4500'""", (automatic,))
-            assert chapter(entries) == []
+            assert [(r[3], r[4], r[1]) for r in db.execute(check) if r[0] == "anchor"] == [(42, 2, 1)]
         login_start = len(logins)
         mapped_start = len(calls)
         tagged = auto_dir / "Mapped [tmdbid=10]"
@@ -1070,27 +1060,35 @@ with (
             shutil.copyfile(original, tagged / f"Mapped.S02E{number}.mp4")
         def mapped_row(number):
             return db.execute(
-                """SELECT fields->>'episodeTitle', fields->>'episodeSummary', note
+                """SELECT meta_episode_title, meta_episode_summary, note
                    FROM mymedia.catalog WHERE library_id=%s AND season='2' AND episode=%s
                    AND refreshed_at IS NOT NULL""", (automatic, str(number)),
             ).fetchone()
         assert until(lambda: mapped_row(13)) == ("第三集", "核实后的剧情", "已采集")
         assert until(lambda: mapped_row(14)) == ("第三集", "核实后的剧情", "已采集")
         assert db.execute("""SELECT count(*) FROM mymedia.catalog WHERE library_id=%s
-            AND season='2' AND episode IN ('13','14') AND mymedia.complete_episode(fields)
+            AND season='2' AND episode IN ('13','14') AND meta_episode_title<>'' AND meta_episode_summary<>'' AND meta_still<>''
             AND refresh_at=refreshed_at+interval '365 days'""", (automatic,)).fetchone() == (2,)
-        assert db.execute("""SELECT i.bangumi_episode, i.verified_target->>'season'
+        assert db.execute("""SELECT i.bangumi_episode, i.verified_season::text
             FROM mymedia.anime_identification i JOIN mymedia.catalog c
             ON c.id=i.item_id AND c.fingerprint=i.fingerprint
             WHERE library_id=%s AND episode='14'""", (automatic,)).fetchone() == (555, "0")
         missing = until(lambda: mapped_row(99))[2]
+        # Intake waits for a successful metadata refresh. Episode 99 has no
+        # title yet, so only the two verified episodes can move at this point.
+        def moved_episodes():
+            return db.execute("""SELECT count(*) FROM mymedia.catalog WHERE library_id=%s
+                AND season='2' AND episode IN ('13','14','99') AND path NOT LIKE %s""",
+                (automatic, str(tagged) + "/%")).fetchone()[0]
+        until(lambda: moved_episodes() == 2)
+        assert (tagged / "Mapped.S02E99.mp4").is_file()
         mapped_calls = calls[mapped_start:]
         mapped_paths = [urlparse(p).path for p in mapped_calls]
         for path in ("/tmdb/tv/10/season/0/episode/1", "/bangumi/episodes/555", "/bangumi/episodes/556"):
             assert mapped_paths.count(path) == 1, mapped_paths
-        # Three automatic moves, one live downloader check per execution.
+        # One live downloader check per move.
         checks = [p for p in mapped_calls if p.startswith("/api/v2/torrents/info")]
-        assert checks.count("/api/v2/torrents/info?filter=all") == 3, checks
+        assert checks.count("/api/v2/torrents/info?filter=all") == 2, checks
         assert len(logins) - login_start <= 1
         # The previous process fetched this work. Its response survives the restart.
         assert "/tmdb/tv/10" not in mapped_paths, mapped_paths
@@ -1103,6 +1101,8 @@ with (
             api("ChangeItems", dict(libraryId=automatic, ids=[str(item)], revisions=[str(rev)], action="refresh"))
         refresh_missing()
         until(lambda: mapped_row(99) == ("第三集", "核实后的剧情", "已采集"))
+        until(lambda: moved_episodes() == 3)
+        assert calls[mapped_start:].count("/api/v2/torrents/info?filter=all") == 3
         db.execute("UPDATE mymedia.anime_identification SET fingerprint='replaced'")
         refresh_missing()
         until(lambda: "HTTP 404" in mapped_row(99)[2])

@@ -10,7 +10,7 @@
 
   // Mouse tracking is shared across windows, even when each test owns its NSWindow.
   // Keep a complete press/drag/release sequence together across suspension points.
-  @Suite(.serialized) @MainActor
+  @Suite(.serialized, ExclusiveAppKitInput()) @MainActor
   struct PlayerWindowTests {
     @Test(.enabled(if: ProcessInfo.processInfo.environment["MYMEDIA_HOLD_VIDEO"] != nil))
     func mouseHoldChangesNativePlaybackAndReleases() async throws {

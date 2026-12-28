@@ -1,19 +1,7 @@
-WITH input AS (SELECT $1::jsonb v), submitted AS (
- INSERT INTO mymedia.harvest(library,batch,request)
- SELECT l.id,b.id,CASE WHEN r->>'external'='' AND r->>'kind'<>'av' AND r->>'provider' IS NULL
- THEN r||coalesce((SELECT jsonb_build_object('provider',h.request->>'provider','external',h.request->>'external')
- FROM mymedia.harvest h WHERE library=l.id AND h.status='done' AND h.request->>'confirmed'='true'
- AND h.request->>'query'=r->>'query' AND h.request->>'kind'=r->>'kind' AND h.request->'year'=r->'year'
- AND h.request->'source_files'=r->'source_files'
- AND jsonb_path_query_array(h.request,'$.targets[*].id')=jsonb_path_query_array(r,'$.targets[*].id')
- ORDER BY h.created DESC LIMIT 1),'{}') ELSE r END FROM input
- CROSS JOIN (SELECT gen_random_uuid() id) b
- CROSS JOIN LATERAL jsonb_array_elements(v->'items') r
- CROSS JOIN mymedia.library l WHERE l.id=(v->>'library')::uuid AND NOT l.retired
- AND NOT EXISTS (
-   SELECT FROM jsonb_array_elements(r->'targets') t
-   WHERE NOT EXISTS(SELECT FROM mymedia.catalog c WHERE c.id=(t->>'id')::uuid
-    AND c.library_id=l.id AND c.revision=(t->>'revision')::bigint AND NOT c.removed))
- RETURNING batch
-)
-SELECT json_build_object('batch',batch,'count',count(*))::text data FROM submitted GROUP BY batch
+INSERT INTO mymedia.harvest(id,library,batch,
+    search_query, media_kind, release_year, confirmed, source_files, request_provider, external, request_languages, ai, has_export, export_metadata, export_raw, export_nfo, export_poster, export_backdrop, export_stills, export_portraits, export_synopsis, export_ratings, export_credits, export_episodes, export_prefix, export_directory)
+SELECT r.id, l.id, $2::uuid,
+    r.search_query, r.media_kind, r.release_year, r.confirmed, r.source_files, r.request_provider, r.external, r.request_languages, r.ai, r.has_export, r.export_metadata, r.export_raw, r.export_nfo, r.export_poster, r.export_backdrop, r.export_stills, r.export_portraits, r.export_synopsis, r.export_ratings, r.export_credits, r.export_episodes, r.export_prefix, r.export_directory
+FROM (VALUES ($3::uuid, $4::text, $5::text, $6::integer, $7::boolean, $8::text[], $9::text, $10::text, $11::text[], $12::boolean, $13::boolean, $14::boolean, $15::boolean, $16::boolean, $17::boolean, $18::boolean, $19::boolean, $20::text[], $21::boolean, $22::boolean, $23::boolean, $24::boolean, $25::text, $26::text))
+ AS r(id,search_query,media_kind,release_year,confirmed,source_files,request_provider,external,request_languages,ai,has_export,export_metadata,export_raw,export_nfo,export_poster,export_backdrop,export_stills,export_portraits,export_synopsis,export_ratings,export_credits,export_episodes,export_prefix,export_directory)
+JOIN mymedia.library l ON l.id=$1::uuid AND NOT l.retired

@@ -15,7 +15,6 @@
     "@tanstack/react-query": "^5.108.7",
     "@tanstack/react-router": "^1.171.0",
     "@tanstack/react-table": "9",
-    "@tanstack/react-virtual": "^3.14.34",
     "lucide-react": "^1.91.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
@@ -40,7 +39,7 @@
     "build:coverage": "vite build --config coverage.config.mjs --outDir ../coverage/web --emptyOutDir",
     "dev": "vite",
     "test": "vitest run",
-    "lint": "oxlint --deny-warnings src tests *.mjs && oxfmt --check src tests *.mjs scenarios.html vite.config.ts",
+    "lint": "oxlint --deny-warnings src tests *.mjs && oxfmt --check src tests *.mjs vite.config.ts",
     "generate": "cd ../contracts && buf lint && buf build --as-file-descriptor-set -o system.bin && buf generate"
   }
 }

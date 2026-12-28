@@ -44,7 +44,25 @@ final class OfflineCopy {
     metadata = (try? clip.serializedData()) ?? Data()
     item = clip.id
     title = clip.display
+    if clip.hasProgress {
+      watched = clip.progress.watched
+      if clip.progress.position.isFinite { position = max(0, clip.progress.position) }
+    }
     suffix = URL(fileURLWithPath: clip.path).pathExtension.lowercased()
+  }
+
+  func restartTransfer(tag: String, size: Int64, info: SessionInfo) {
+    // A download session reports zero for completed movies. Only use it to
+    // seed an empty copy. A changed ETag invalidates bytes, not watch state.
+    if self.tag.isEmpty && !watched && position == 0 && clip?.hasProgress != true {
+      position = info.position
+    }
+    received = 0
+    self.tag = tag
+    skipSnapshot = nil
+    alternateVersions = nil
+    self.size = size
+    duration = info.duration
   }
 
   var needsConversion: Bool { !["mov", "m4v", "mp4"].contains(suffix) }

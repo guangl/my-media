@@ -12,7 +12,8 @@ from urllib.request import Request, urlopen
 
 import psycopg
 from coverage_suites import run_swift_tests
-from harness import collect_coverage, server, url, wait_for
+from harness import insert_guide
+from harness import collect_coverage, server, url, wait_for, wait_for_idle_library
 
 with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
     if not __debug__ or not db.info.dbname.startswith("mymedia_test") or db.execute(
@@ -115,7 +116,8 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
         watch(low, 4)
         assert resume(high) == 3 and resume(low) == 4
         assert len(api("WatchState",dict(action="history",itemId=high))["records"]) == 1
-    with server(root, 1) as api:
+    (area / ".media-subscriptions-root").touch()
+    with server(root, 1, MYMEDIA_AUTO_CAPTION_REVIEW="1") as api:
         assert read(high)["preferred"] == high and resume(low) == 4 and resume(high) == 3
         assert len(list(area.glob("*.mp4"))) == 2
         if os.getenv("MYMEDIA_TEST_BROWSER"):
@@ -144,7 +146,7 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
                         control.press("ArrowDown")
                         page.get_by_role("option", name=option, exact=True).click()
 
-                    components = api.base + "/component-test.html?library=" + lib
+                    components = api.base + "/tests/component-test.html?library=" + lib
                     page.goto(components + "&versions")
                     button("管理版本").click()
                     with page.expect_event("load"):
@@ -181,9 +183,48 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
                     page.get_by_text("已加入深检队列。").wait_for()
                     save()
                 browser.close()
+        # Same-path upgrades preserve both an unfinished session and a manual mark.
+        api("WatchState", dict(action="mark", scope="item", itemId=high, watched=True))
+        db.execute("""UPDATE mymedia.catalog SET meta_title='手工片名', locked='{title}',
+            thumbnail='custom-cover', note='已确认', refreshed_at=now(),
+            refresh_at=now()+interval '7 days' WHERE library_id=%s""", (lib,))
+        db.execute("""UPDATE mymedia.catalog SET refresh_hold='paused',
+            refresh_failures=2 WHERE id=%s""", (low,))
+
+        def continuity():
+            return db.execute("""SELECT c.id, c.path, f.id, c.manual_cut, c.meta_title, c.locked,
+                c.thumbnail, c.provider, c.external_id, c.note, c.refresh_at, c.refreshed_at,
+                c.refresh_hold, c.refresh_failures, c.added_at, r::text,
+                (SELECT array_agg(p::text ORDER BY p.id) FROM mymedia.play_session p
+                 WHERE p.item_id=c.id)
+                FROM mymedia.catalog c JOIN mymedia.edition e ON e.media_id=c.id
+                JOIN mymedia.media_file f ON f.edition_id=e.id
+                JOIN mymedia.resume r ON r.watch_key=mymedia.cut_key(c.library_id,c.path,c.manual_cut)
+                WHERE c.library_id=%s ORDER BY c.id""", (lib,)).fetchall()
+
+        before = continuity()
+        assert len(before) == 2
+        for index, name in enumerate(("Alpha", "Beta")):
+            target = area / (name + ".mp4")
+            backup = area / f".quality-upgrade-{index:032x}.bak"
+            backup.hardlink_to(target)
+            staged = area / ".delivery-swap.part"
+            staged.write_bytes((area / "Beta.mp4").read_bytes())
+            staged.replace(target)
+        wait_for(api, "completed", api("ManageTask", dict(action="scan", id=lib))["id"])
+        assert continuity() == before
+        assert db.execute("""SELECT count(*) FROM mymedia.subtitle_job j
+            JOIN mymedia.catalog c ON c.id=j.item_id AND c.fingerprint=j.version
+            WHERE c.library_id=%s AND j.auto_fill""", (lib,)).fetchone()[0] == 2
+        rows = api("Catalog", dict(libraryId=lib, includeProgress=True))["items"]
+        updated = {row["id"]: row for row in rows}
+        assert updated[low]["videoWidth"] == 640 and updated[low]["progress"]["position"] == 4
+        assert updated[high]["progress"]["watched"] and resume(low) == 4
         print("Versions OK")
 
         # A single page of poster badges and the editable cross-library order.
+        # Synthetic paths must not race the post-replacement reconciliation.
+        wait_for_idle_library(db, lib)
         anime = db.execute("""
             INSERT INTO mymedia.library(name,kind,language,roots)
             VALUES('番剧','anime','zh-CN',ARRAY[%s]) RETURNING id::text
@@ -192,22 +233,19 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
         def insert_episode(filename, season, episode, title="星河", library=anime, held=False):
             return db.execute("""
                 INSERT INTO mymedia.catalog(library_id,root,path,fingerprint,series,season,episode,
-                  year,technical,problem,provider,external_id,fields,held)
+                  year,technical,problem,provider,external_id,meta_title,held)
                 VALUES(%s,%s,%s,'source',%s,%s,%s,'2026','','','tmdb','777',%s,%s) RETURNING id::text
                 """, (library, str(area), str(area / filename), title if episode else "",
-                      season, episode, json.dumps({"title": title}), held)).fetchone()[0]
+                      season, episode, title, held)).fetchone()[0]
 
         first = insert_episode("星河.S01E01.1080p.mp4", "1", "1")
         insert_episode("星河.S01E01.720p.mp4", "1", "1")
         special = insert_episode("星河.OVA.mp4", "0", "1")
         film = insert_episode("星河.剧场版.mp4", "", "", "星河 剧场版", lib)
         insert_episode("星河.S01E02.mp4", "1", "2", held=True)
-        db.execute("""
-            INSERT INTO mymedia.guide(provider,external_id,language,mapping,entries)
-            VALUES('tmdb','777','zh-CN','',%s)
-            """, (json.dumps([{"season": 1, "episode": 2, "air": "2000-01-01"},
+        insert_guide(db,"tmdb","777",[{"season": 1, "episode": 2, "air": "2000-01-01"},
                               {"season": 0, "episode": 2, "air": "2098-01-01"},
-                              {"season": 1, "episode": 3, "air": "2099-01-01"}]),))
+                              {"season": 1, "episode": 3, "air": "2099-01-01"}])
         with urlopen(api.base + "/api/watch-order/" + first, timeout=5) as response:
             order = json.load(response)
             assert {item["id"] for item in order} == {first, special, film}, order
@@ -220,13 +258,13 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
         other = insert_episode("Distant.S01E01.mp4", "1", "1", "异名新篇")
         db.execute("UPDATE mymedia.catalog SET provider='bangumi',external_id='42' WHERE library_id=%s AND series='星河'",(anime,))
         db.execute("UPDATE mymedia.catalog SET provider='bangumi',external_id='43' WHERE id=%s",(other,))
-        db.execute("INSERT INTO mymedia.bangumi_relations(subject,entries) VALUES('42',%s)",
-                   (json.dumps([dict(id="43",relation="续作",title="异名新篇")]),))
+        db.execute("INSERT INTO mymedia.bangumi_relations(subject) VALUES ('42')")
+        db.execute("INSERT INTO mymedia.anime_relation(subject,position,id,title,relation) VALUES ('42',1,'43','异名新篇','续作')")
         with urlopen(api.base + "/api/watch-order/" + first) as response:
             assert other in {item["id"] for item in json.load(response)}
         with urlopen(api.base + "/manage/episodes/" + anime) as response:
             assert not any(w["related"] for w in json.load(response))
-        db.execute("UPDATE mymedia.catalog SET provider='tmdb',external_id='901',fields=fields||jsonb_build_object('bangumiId','43') WHERE id=%s",(other,))
+        db.execute("UPDATE mymedia.catalog SET provider='tmdb',external_id='901',meta_bangumi_id='43' WHERE id=%s",(other,))
         for anchor, target, rel in [(first,other,"续作"),(other,first,"前传")]:
             with urlopen(api.base + "/api/watch-order/" + anchor) as response:
                 linked = next(item for item in json.load(response) if item["id"] == target)
@@ -234,9 +272,8 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
                 assert linked["plan"]["relation"] == {"前传": "prequel", "续作": "sequel"}[rel]
         with urlopen(api.base + "/manage/episodes/" + anime) as response:
             assert not any(w["related"] for w in json.load(response))
-        db.execute("UPDATE mymedia.catalog SET fields=fields||jsonb_build_object('bangumiId','44') WHERE id=%s",(film,))
-        db.execute("UPDATE mymedia.bangumi_relations SET entries=entries||%s::jsonb WHERE subject='42'",
-                   (json.dumps([dict(id="44",relation="剧场版",title="星河 剧场版")]),))
+        db.execute("UPDATE mymedia.catalog SET meta_bangumi_id='44' WHERE id=%s",(film,))
+        db.execute("INSERT INTO mymedia.anime_relation VALUES('42',2,'44','星河 剧场版','剧场版')")
         request = Request(api.base + "/api/work-summary/" + anime, json.dumps([first]).encode(), {"Content-Type": "application/json"})
         with urlopen(request) as response:
             assert json.load(response)[first]["films"] == 1
@@ -256,10 +293,8 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
             except HTTPError as error:
                 assert body != [first, film] and error.code == 400, error.read()
         date = db.execute("SELECT (now() AT TIME ZONE 'Asia/Shanghai')::date").fetchone()[0]
-        db.execute("UPDATE mymedia.guide SET entries=entries||%s::jsonb WHERE external_id='777'",
-                   (json.dumps([{"season":1,"episode":1,"air":str(date)}]),))
-        db.execute("UPDATE mymedia.catalog SET fields=fields||%s::jsonb WHERE held",
-                   (json.dumps({"episodeAirDate":str(date)}),))
+        db.execute("INSERT INTO mymedia.guide_episode VALUES('tmdb','777','zh-CN','',100,1,1,%s,NULL,NULL)", (date,))
+        db.execute("UPDATE mymedia.catalog SET episode_air_date=%s WHERE held", (date,))
         home = api("Shelf", dict(action="home"))
         assert len(home["today"]) == 1 and first in {r["id"] for r in json.load(
             urlopen(api.base + route.replace(lib, anime) + "?" + urlencode(dict(item=home["today"][0]))))["versions"]}

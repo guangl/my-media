@@ -196,8 +196,8 @@ def connection_and_schedule(ui: Scenario):
     ui.check("读取媒体库失败")
     ui.mount("Libraries", rpc=dict(listLibraries=dict(libraries=[library])))
     ui.check("目录不可用")
-    ui.mount("Services", rpc=dict(services=None))
-    ui.check("读取服务配置失败", "检测失败")
+    ui.mount("Services")
+    ui.check("检测失败")
     page.get_by_label("PostgreSQL 连接设置").click()
     ui.click("测试数据库连接")
     ui.check("连接失败，请检查 PostgreSQL 服务和连接配置")
@@ -379,38 +379,14 @@ def preferences(ui: Scenario):
 
 def managed(ui: Scenario):
     page = ui.page
-    rows = [dict(provider="tmdb", endpoint="", hasSecret=True), dict(provider="redis", endpoint="")]
-    for enabled, label in [(True, "候选缓存已启用"), (False, "候选缓存未启用")]:
-        pg = dict(
-            redisManaged=True, redisEnabled=enabled, host="localhost", port=5432, user="demo", database="test"
-        )
-        result = "Redis · 读写正常" if enabled else "Redis · 不可用，已跳过"
-        rpc = dict(services=dict(services=rows, result=result))
-        ui.mount("Services", rpc=rpc, http={"/manage/connections": pg})
-        ui.check("由 MYMEDIA_REDIS_URL 管理", label, "由 Docker Compose 环境变量")
-        page.get_by_label("Redis 连接设置", exact=True).click()
-        ui.click("检查 Redis")
-        expect(page.get_by_role("status" if enabled else "alert").filter(has_text=result)).to_be_visible()
-        assert ui.calls("services")[-1]["action"] == "redis"
-    connection = dict(provider="tmdb", endpoint="https://api.themoviedb.org", hasSecret=True)
-    ui.mount("Services", rpc=dict(services=dict(services=[connection], result="已验证")))
-    page.get_by_label("TMDB 连接设置").click()
-    field = page.get_by_placeholder("已保存，留空沿用当前密钥")
-    assert field.input_value() == ""
-    ui.click("测试接口")
-    ui.check("已验证")
-    page.once("dialog", lambda dialog: dialog.dismiss())
-    ui.click("移除配置")
-    field.fill("fixture")
-    ui.click("验证并保存")
-    ui.check("已验证")
-    assert field.input_value() == "fixture"
-    page.once("dialog", lambda dialog: dialog.accept())
-    ui.click("移除配置")
-    assert field.input_value() == ""
-    actions = [args for args in ui.calls("services") if args["action"] != "list"]
-    assert [args["action"] for args in actions] == ["test", "verify_save", "remove"]
-    assert not actions[0]["secret"]
+    pg = dict(source="MYMEDIA_DATABASE_URL", host="localhost", port=5432, user="demo", database="test")
+    ui.mount("Services", http={"/manage/connections": pg})
+    page.get_by_label("PostgreSQL 连接设置").click()
+    ui.check("由服务端环境变量 MYMEDIA_DATABASE_URL 管理")
+    ui.click("测试数据库连接")
+    ui.check("PostgreSQL 查询成功")
+    expect(page.locator(".serviceCard")).to_have_count(1)
+    expect(page.locator("input[type=password]")).to_have_count(0)
 
 
 def validation(ui: Scenario):

@@ -32,14 +32,14 @@ postgres = (
     .with_env("POSTGRES_DB", "mymedia_test")
     .with_exposed_ports(5432)
 )
-redis = DockerContainer("redis:7-alpine").with_exposed_ports(6379)
+valkey = DockerContainer("valkey/valkey:9-alpine").with_exposed_ports(6379)
 postgres.ports["5432"] = ("127.0.0.1", None)
-redis.ports["6379"] = ("127.0.0.1", None)
-with postgres, redis:
+valkey.ports["6379"] = ("127.0.0.1", None)
+with postgres, valkey:
     base = (
         f"postgresql://postgres:{password}@127.0.0.1:{postgres.get_exposed_port(5432)}"
     )
-    cache = f"redis://127.0.0.1:{redis.get_exposed_port(6379)}"
+    cache = f"valkey://127.0.0.1:{valkey.get_exposed_port(6379)}"
     for _ in range(100):
         try:
             with psycopg.connect(
@@ -53,9 +53,9 @@ with postgres, redis:
             sleep(0.2)
     else:
         raise RuntimeError("PostgreSQL did not start")
-    result = redis.get_wrapped_container().exec_run(
+    result = valkey.get_wrapped_container().exec_run(
         [
-            "redis-cli",
+            "valkey-cli",
             "ACL",
             "SETUSER",
             "probe",
@@ -68,16 +68,16 @@ with postgres, redis:
         ]
     )
     assert result.output.strip() == b"OK"
-    readonly = cache.replace("redis://", f"redis://probe:{password}@")
+    readonly = cache.replace("valkey://", f"valkey://probe:{password}@")
     for name in selected:
         start = monotonic()
         print(f"Running {name}", flush=True)
         env = dict(
             os.environ,
             MYMEDIA_TEST_DATABASE_URL=f"{base}/{database(name)}",
-            MYMEDIA_TEST_READONLY_REDIS=readonly,
-            MYMEDIA_REDIS_URL=cache,
-            MYMEDIA_TEST_REDIS=cache,
+            MYMEDIA_TEST_READONLY_VALKEY=readonly,
+            MYMEDIA_VALKEY_URL=cache,
+            MYMEDIA_TEST_VALKEY=cache,
             PYTHONDONTWRITEBYTECODE="1",
         )
         if args.browser:

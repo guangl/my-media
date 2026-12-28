@@ -51,7 +51,7 @@ pub(super) async fn render(
     let width = (960f64.min(960. * ratio) / 2.).round() as u32 * 2;
     let height = (width as f64 / ratio / 2.).round() as u32 * 2;
     let mut render = process("ffmpeg");
-    render.env("XDG_CACHE_HOME", crate::db::data().join("cache")).current_dir(dir.path()).args([
+    render.env("XDG_CACHE_HOME", crate::infrastructure::db::data().join("cache")).current_dir(dir.path()).args([
         "-f",
         "lavfi",
         "-i",

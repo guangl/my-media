@@ -161,7 +161,9 @@ struct HomeCards: View {
           NavigationLink {
             ClipDetail(
               client: store.client, library: clip.libraryID, clip: clip,
-              entry: library == nil ? row.episodeEntry : .work)
+              entry: library == nil ? row.episodeEntry : .work
+            )
+            .homeDetailReturn()
           } label: {
             tile
           }

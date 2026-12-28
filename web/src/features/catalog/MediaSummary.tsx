@@ -3,7 +3,7 @@ import type { CatalogItem, Library } from "../../gen/mymedia/v1/system_pb";
 import { info } from "../libraries/fields";
 import { CaptionEvidence } from "../subtitles/SubtitleJobs";
 import { Notice } from "../ui/Notice";
-import { localArtwork } from "./artwork";
+import { localArtwork } from "../common/artwork";
 import { catalogImage, usesNumberedJacket, usesMoviePoster } from "./CatalogRows";
 import { Contents } from "./Contents";
 

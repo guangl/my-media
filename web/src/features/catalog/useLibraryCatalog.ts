@@ -94,6 +94,7 @@ export function useLibraryCatalog(
     missingOnly,
     setMissingOnly,
     setQuery,
+    query,
     key,
     sort,
     setOrder,

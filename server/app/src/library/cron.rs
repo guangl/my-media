@@ -1,4 +1,4 @@
-use crate::db::{Result, invalid};
+use crate::infrastructure::db::{Result, invalid};
 use chrono::{FixedOffset, Utc};
 use std::str::FromStr;
 pub(crate) fn next(expression: &str) -> Result<String> {

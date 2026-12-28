@@ -9,6 +9,8 @@ from tempfile import TemporaryDirectory
 
 import yaml
 
+from ci_scope import FULL_JOBS
+
 workflow = Path(__file__).resolve().parents[1] / ".github/workflows/ci.yml"
 restore = yaml.safe_load(workflow.with_name("restore-image.yml").read_text())
 assert restore["permissions"] == {"contents": "read", "packages": "write"}
@@ -23,7 +25,18 @@ assert "git merge-base --is-ancestor" in verify and "gh release download" in ver
 assert push.index("imagetools inspect") < push.index("docker push")
 assert "docker build " not in verify + push
 
-jobs = yaml.safe_load(workflow.read_text())["jobs"]
+config = yaml.safe_load(workflow.read_text())
+events = config[True]  # PyYAML reads the unquoted "on" key as a boolean.
+assert events["push"]["branches"] == ["main"]
+assert {"web/**", "apple/**"} <= set(events["push"]["paths-ignore"])
+assert not {"web/**", "apple/**"}.intersection(events["pull_request"]["paths-ignore"])
+assert events["workflow_dispatch"]["inputs"]["publish"]["default"] is False
+community = yaml.safe_load(workflow.with_name("community.yml").read_text())
+assert set(community[True]) == {"workflow_dispatch", "pull_request"}
+assert community["jobs"]["docs"]["if"] == (
+    "github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name != github.repository"
+)
+jobs = config["jobs"]
 publish = jobs["publish"]
 needs = publish["needs"]
 assert set(needs) == {"web", "rust", "image", "iphone", "server-web", "acceptance", "apple", "dmg", "coverage"}
@@ -49,15 +62,17 @@ assert dmg["if"] == publish["if"].removeprefix("success() && ")
 assert dmg["steps"][0]["with"]["fetch-depth"] == 0
 assert "deploy/package-macos.sh" in dmg["steps"][-2]["run"]
 assert dmg["steps"][-1]["with"]["name"] == "verified-dmg"
-assert jobs["coverage"]["if"] == "${{ !cancelled() }}"
-assert jobs["coverage"]["steps"][-1]["if"] == "github.event_name == 'push' && github.ref == 'refs/heads/main'"
+full = "needs.changes.outputs.scope == 'full'"
+assert set(jobs["coverage"]["needs"]) == FULL_JOBS | {"changes"}
+assert jobs["coverage"]["if"] == "${{ !cancelled() && needs.changes.outputs.scope == 'full' }}"
 assert any("python3 tests/ci_scope.py verify" in step.get("run", "") and "if" not in step
            for step in jobs["coverage"]["steps"])
-for name, condition in {
-    "server-web": "!= 'apple'", "rust": "== 'full'", "web": "!= 'apple'", "iphone": "!= 'web'", "apple": "!= 'web'",
-}.items():
+plan, = [step for step in jobs["changes"]["steps"] if step.get("id") == "plan"]
+assert plan["env"]["HEAD_REPO"] == "${{ github.event.pull_request.head.repo.full_name }}"
+assert plan["run"] == "python3 tests/ci_scope.py plan"
+for name in ("server-web", "rust", "web", "iphone", "apple"):
     assert jobs[name]["needs"] == "changes"
-    assert jobs[name]["if"] == f"needs.changes.outputs.scope {condition}"
+    assert jobs[name]["if"] == full
 phone_tests, = [step for step in jobs["iphone"]["steps"]
                 if "-scheme PhonePlaybackTests" in step.get("run", "")]
 assert "if" not in phone_tests and not phone_tests.get("continue-on-error")
@@ -65,7 +80,7 @@ phone_script = phone_tests["run"]
 subprocess.run(["bash", "-n"], input=phone_script, text=True, check=True)
 assert '-destination "id=$device" test' in phone_script
 assert "build-for-testing" in phone_script and "variant=Mac Catalyst" in phone_script
-# Both consumers must use the current run's tested UI, including on release.
+# Full runs must use the same tested UI for acceptance and the release image.
 assert [name for name, job in jobs.items() for step in job["steps"]
         if "bun run build" in step.get("run", "")] == ["web"]
 upload = jobs["web"]["steps"][-1]
@@ -73,14 +88,22 @@ assert upload["uses"].startswith("actions/upload-artifact@")
 assert upload["with"]["name"] == "web-dist"
 assert upload["with"]["path"] == "web/dist/"
 for consumer in ("image", "acceptance"):
-    assert jobs[consumer]["needs"] == "web"
     steps = jobs[consumer]["steps"]
     download, = [step for step in steps if step.get("uses", "").startswith("actions/download-artifact@")]
     assert download["with"] == {"name": "web-dist", "path": "web/dist"}
-    assert "if" not in download
+    if consumer == "image":
+        assert download["if"] == full
+    else:
+        assert "if" not in download
+assert jobs["image"]["needs"] == ["changes", "web"]
+assert " ".join(jobs["image"]["if"].split()) == (
+    "!cancelled() && needs.changes.result == 'success' && "
+    "((needs.changes.outputs.scope == 'linux' && needs.web.result == 'skipped') || "
+    "(needs.changes.outputs.scope == 'full' && needs.web.result == 'success'))"
+)
 
 acceptance = jobs["acceptance"]
-assert acceptance["if"] == "github.event_name == 'workflow_dispatch'"
+assert acceptance["needs"] == "web" and "if" not in acceptance
 groups = acceptance["strategy"]["matrix"]["include"]
 assert len(groups) == 2
 assert sorted(suite for group in groups for suite in group["suites"].split()) == sorted(
@@ -99,16 +122,22 @@ modules.read(workflow.parents[2] / ".gitmodules")
 translator = modules['submodule "server/translation"']
 assert translator["path"] == "server/translation"
 assert translator["url"] == "https://github.com/guangl/mymedia-translation.git"
-assert translator["branch"] == "latest"
-update, = [step for step in steps if step.get("run") == "git submodule update --init --remote -- server/translation"]
+update, = [step for step in steps if step.get("run", "").startswith("git submodule update --init -- ")]
+services = {"metadata", "subtitles", "organizer", "inspector", "subscriptions", "translation"}
+assert set(update["run"].split(" -- ")[1].split()) == {f"server/{service}" for service in services}
+assert all("--remote" not in step.get("run", "") for step in steps)
+install, = [step for step in steps if step.get("run") == "bun install --frozen-lockfile"]
+contracts, = [step for step in steps if step.get("run") == "python3 tests/service_contracts.py"]
 integration, = [step for step in steps if step.get("id") == "integration"]
-assert steps.index(checkout) < steps.index(update) < steps.index(integration)
+assert steps.index(checkout) < steps.index(update) < steps.index(install)
+assert steps.index(install) < steps.index(contracts) < steps.index(integration)
+assert all("if" not in step and not step.get("continue-on-error") for step in (update, install, contracts))
 setup, = [step for step in steps if "ci-deps.sh start postgres" in step.get("run", "")]
 browser, = [step for step in steps if "ci-deps.sh start browser" in step.get("run", "")]
 ready, = [step for step in steps if "ci-deps.sh wait packages" in step.get("run", "")]
 assert steps.index(setup) < steps.index(browser) < steps.index(ready) < steps.index(integration)
 assert "pg_isready -h 127.0.0.1" in ready["run"]
-assert "ci-deps.sh wait packages postgres pg-image redis-image browser" in ready["run"]
+assert "ci-deps.sh wait packages postgres pg-image valkey-image browser" in ready["run"]
 assert all("if" not in step for step in (setup, browser, ready, integration))
 assert "bash tests/server-coverage.sh" in integration["run"]
 coverage_script = (workflow.parents[2] / "tests/server-coverage.sh").read_text()
@@ -134,17 +163,38 @@ python3() { [[ "$FAILURE" != browser ]]; }
 
 build, = [step["with"] for step in jobs["image"]["steps"]
           if step.get("uses", "").startswith("docker/build-push-action@")]
-assert build["build-contexts"] == "web-assets=./web/dist"
+assert build["platforms"] == "linux/amd64"
+assert build["build-contexts"] == "${{ needs.changes.outputs.scope == 'full' && 'web-assets=./web/dist' || '' }}"
 assert build["load"] and not build.get("push")
 deploy = workflow.parents[2] / "deploy"
 dockerfile = (deploy / "Dockerfile").read_text()
+assert "COPY --from=ui /src/web/dist/ /" in dockerfile
 assert "COPY --from=web-assets / ./web/dist" in dockerfile
-assert "server/translation" not in dockerfile
-translation = yaml.safe_load((deploy / "compose.yaml").read_text())["services"]["translation"]
-assert "build" not in translation and "command" not in translation
-assert translation["image"] == "ghcr.io/guangl/mymedia-translation:latest"
-assert translation["pull_policy"] == "always"
+for service in ("translation", "subscriptions"):
+    assert [line for line in dockerfile.splitlines() if f"server/{service}" in line] == [
+        f"COPY server/{service}/core/ {service}/core/"
+    ]
+for config in deploy.glob("compose*.yaml"):
+    for service, settings in yaml.safe_load(config.read_text())["services"].items():
+        if service in services:
+            for key in settings.get("environment", {}):
+                assert not any(token in key.upper() for token in ("DATABASE", "POSTGRES", "VALKEY", "REDIS")), (config, service, key)
+base = yaml.safe_load((deploy / "compose.yaml").read_text())["services"]
+metadata = yaml.safe_load((deploy / "compose.metadata.yaml").read_text())["services"]
+for name in ("MYMEDIA_TMDB_API_KEY", "MYMEDIA_BANGUMI_TOKEN"):
+    assert metadata["metadata"]["environment"][name] == base["mymedia"]["environment"][name] == "${" + name + ":-}"
+    assert metadata["mymedia"]["environment"][name] == ""
+translation = base["translation"]
+assert translation["build"] == "../server/translation"
+assert "image" not in translation and "command" not in translation
 assert translation["profiles"] == ["translation"]
+tools = yaml.safe_load((deploy / "compose.tools.yaml").read_text())["services"]
+for service, port in (("inspector", 8793), ("organizer", 8792), ("subtitles", 8791)):
+    name = f"MYMEDIA_{service.upper()}_URL"
+    assert service not in base and base["mymedia"]["environment"][name] == "${" + name + ":-}"
+    assert tools["mymedia"]["environment"][name] == f"http://{service}:{port}"
+    assert tools[service]["build"] == f"../server/{service}"
+    assert tools[service]["read_only"] and "ports" not in tools[service] and "volumes" not in tools[service]
 
 # Manual acceptance probes reuse the instrumented test bundle after coverage export.
 # Save only the coverage products and always execute the measurement on cache hits.
@@ -162,7 +212,8 @@ assert "if" not in measure and "bash tests/apple-coverage.sh" in measure["run"]
 assert measure["run"].index("bash tests/apple-coverage.sh") < measure["run"].index(
     "python3 tests/coverage_suites.py --mac-acceptance --workers 3")
 assert "for suite in scan_load posters offline m7 segments subtitles mount_recovery; do" in measure["run"]
-assert "if" not in jobs["image"]
+runtime, = [step for step in jobs["image"]["steps"] if "tests/release.py" in step.get("run", "")]
+assert "if" not in runtime and "MYMEDIA_MONITOR_TEST=1" in runtime["run"]
 
 # A setup failure must survive the shell boundary even if the last install succeeds.
 helper = workflow.parents[2] / "tests/ci-deps.sh"

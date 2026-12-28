@@ -1,4 +1,4 @@
-use crate::{db::Database, subtitles};
+use crate::{infrastructure::db::Database, subtitles};
 use axum::{
     Json, Router,
     extract::{Path, Query, State},
@@ -34,7 +34,7 @@ async fn list(
     Query(filter): Query<Filter>,
 ) -> Response {
     subtitles::list(
-        &mut database.conn().await.map_err(error)?,
+        &mut *database.conn().await.map_err(error)?,
         &id,
         filter.item.as_deref(),
         &filter.work,
@@ -51,7 +51,7 @@ async fn queue(
     Json(r): Json<subtitles::Request>,
 ) -> Response {
     subtitles::queue(
-        &mut database.conn().await.map_err(error)?,
+        &mut *database.conn().await.map_err(error)?,
         &id,
         r,
         &filter.work,

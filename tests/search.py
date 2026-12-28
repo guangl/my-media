@@ -77,26 +77,23 @@ with psycopg.connect(url, autocommit=True) as db, tempfile.TemporaryDirectory() 
         )["id"]
         wait_for(api, "completed")
         # These catalog rows have no files. A startup rescan would mark them missing.
-        db.execute("""UPDATE mymedia.library SET rules='{"watch":false}', dirty_at=NULL WHERE id=%s""", (library,))
+        db.execute("""UPDATE mymedia.library SET watch=false, dirty_at=NULL WHERE id=%s""", (library,))
         size = 100000 if os.getenv("MYMEDIA_SEARCH_BENCH") else 1100
         db.execute(
             """INSERT INTO mymedia.catalog
             (id,library_id,root,path,fingerprint,series,season,episode,year,
-             technical,problem,provider,external_id,fields)
+             technical,problem,provider,external_id,meta_title,meta_voices,meta_aliases,meta_summary)
             SELECT lpad(i::text,32,'0')::uuid,%s,%s,'episode-'||lpad(i::text,6,'0'),'fixture',
               'Series '||i,'1',i::text,'2026','','','local','tt'||lpad(i::text,6,'0'),
-              CASE WHEN i=99 THEN '{"title":"我推的孩子","voices":"花泽香菜","aliases":"星野爱"}'::jsonb
-              WHEN i=71 THEN '{"title":"龙猫"}'::jsonb
-              WHEN i=72 THEN '{"title":"龍貓"}'::jsonb
-              WHEN i=73 THEN '{"title":"ドラえもん"}'::jsonb
-              WHEN i=74 THEN '{"title":"さくら"}'::jsonb
-              WHEN i=75 THEN '{"title":"魔法少女","summary":"ドラえもん"}'::jsonb
-              WHEN i<=60 THEN '{"summary":"我推的孩子"}'::jsonb
-              ELSE jsonb_build_object('title','天空之城'||i) END
+              CASE i WHEN 99 THEN '我推的孩子' WHEN 71 THEN '龙猫' WHEN 72 THEN '龍貓'
+                  WHEN 73 THEN 'ドラえもん' WHEN 74 THEN 'さくら' WHEN 75 THEN '魔法少女'
+                  ELSE CASE WHEN i>60 THEN '天空之城'||i END END,
+              CASE WHEN i=99 THEN '花泽香菜' END, CASE WHEN i=99 THEN '星野爱' END,
+              CASE WHEN i=75 THEN 'ドラえもん' WHEN i<=60 THEN '我推的孩子' END
             FROM generate_series(1,%s) i""",
             (library, str(media), size),
         )
-        db.execute("ANALYZE mymedia.catalog")
+        db.execute("ANALYZE mymedia.catalog_item")
         target = db.execute(
             "SELECT id::text FROM mymedia.catalog WHERE external_id='tt000099'"
         ).fetchone()[0]
@@ -205,7 +202,7 @@ with psycopg.connect(url, autocommit=True) as db, tempfile.TemporaryDirectory() 
             assert metric("search_rebuilds_total") == 0
             print("Old index serving during rebuild at", metric("search_rebuild_position"))
         db.execute(
-            """UPDATE mymedia.catalog SET fields='{"title":"流浪地球"}',revision=revision+1 WHERE id=%s""",
+            """UPDATE mymedia.catalog SET meta_title='流浪地球',revision=revision+1 WHERE id=%s""",
             (target,),
         )
         assert ids("流浪地球") == [target]

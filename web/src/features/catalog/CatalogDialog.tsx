@@ -1,3 +1,4 @@
+import { UpgradeButton } from "../quality/UpgradeButton";
 import { mediaFacts } from "./mediaFacts";
 import type { ChangeOptions } from "./catalogChanges";
 import type { ActionFeedback } from "../ui/Notice";
@@ -105,6 +106,9 @@ export function CatalogDialog({
               <Tabs.Panel value="overview" className="mediaOverview">
                 <MediaSummary item={item} lib={lib} local={local} standalone={standalone} />
                 <Group className="mediaActions" gap="xs">
+                  {["movie", "series", "anime", "documentary"].includes(lib.kind) &&
+                    ["tmdb", "tvmaze", "wikidata", "bangumi", "av"].includes(item.provider) &&
+                    item.playable && <UpgradeButton key={item.id} itemId={item.id} />}
                   {!local && (
                     <>
                       <Button onClick={() => act("refresh")}>

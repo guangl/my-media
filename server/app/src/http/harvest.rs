@@ -1,5 +1,5 @@
 use crate::{
-    db::{self, Database, TextRow},
+    infrastructure::db::{self, Database, TextRow},
     metadata::harvest,
 };
 use axum::{
@@ -60,7 +60,7 @@ async fn prepare(pool: &db::Db, v: Value) -> db::Result<Response> {
         return Ok(attachment(file).await);
     }
     let ticket = sql_query("SELECT gen_random_uuid()::text AS data")
-        .get_result::<TextRow>(&mut db::connection(pool).await?)
+        .get_result::<TextRow>(&mut *db::connection(pool).await?)
         .await
         .map_err(db::offline)?
         .data;

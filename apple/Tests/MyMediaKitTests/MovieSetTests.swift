@@ -104,7 +104,13 @@ private func movie(_ id: String) -> Clip {
     let library = try #require(response.libraries.first { $0.kind == "movie" })
     let sets = try await client.movieSets(library.id)
     let group = try #require(sets.visible.first)
-    try await render(NavigationStack { MovieSetView(client: client, group: group) })
+    #expect(group.libraryId == library.id)
+    let subscriptions = try await SubscriptionService(address: address).collection(group)
+    #expect(subscriptions.remaining(in: group) == ["tmdb:3"])
+    try await render(
+      NavigationStack { MovieSetView(client: client, group: group) }
+        .background(Color(nsColor: .windowBackgroundColor)),
+      snapshot: ProcessInfo.processInfo.environment["MYMEDIA_MOVIE_SET_LIVE_SNAPSHOT"])
     #expect(group.owned == 2 && group.missing == 1)
     #expect(group.summary == "海与天空")
     #expect(group.items.suffix(2).map(\.status) == ["未上映", "日期待定"])
@@ -154,4 +160,33 @@ private func movie(_ id: String) -> Clip {
     """
   let group = try JSONDecoder().decode(MovieSet.self, from: Data(json.utf8))
   #expect(group.releaseOrder([:]).map(\.key) == ["a", "b", "x"])
+}
+
+@Test func movieSetSubscribesOnlySelectedMissingMovies() async throws {
+  var group = try #require(try movieReport().visible.first)
+  group.libraryId = "test-library"
+  let transport = SubscriptionTransport { request in
+    let body = try #require(request.httpBody)
+    let payload = try #require(JSONSerialization.jsonObject(with: body) as? [String: Any])
+    #expect(request.url?.path == "/api/subscriptions/collection")
+    #expect(payload["libraryId"] as? String == "test-library")
+    #expect(payload["groupId"] as? String == "tmdb:9")
+    #expect(payload["keys"] as? [String] == ["b"])
+    #expect(payload["show"] == nil)
+    let data = Data(
+      #"{"states":{"b":"下载中"},"added":1,"failed":[],"live":true,"preview":false}"#.utf8)
+    let url = try #require(request.url)
+    let response = try #require(
+      HTTPURLResponse(
+        url: url, statusCode: 200, httpVersion: nil, headerFields: nil))
+    return (data, response)
+  }
+  let previous = MovieSetSubscriptions(
+    states: ["a": "缺失", "b": "缺失", "c": "已暂停"], added: 0, failed: ["b"], live: true, preview: false)
+  #expect(previous.remaining(in: group) == ["b"])
+  #expect(previous.feedback(in: group).contains("远航"))
+  let service = SubscriptionService(address: "http://127.0.0.1", transport: transport)
+  let result = try await service.collection(group, keys: previous.remaining(in: group))
+  #expect(result.remaining(in: group).isEmpty)
+  #expect(result.states["b"] == "下载中")
 }

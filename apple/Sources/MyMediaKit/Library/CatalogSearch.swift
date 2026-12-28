@@ -176,7 +176,7 @@ struct LibraryTiles: View {
               client: client, selected: library, libraries: [library],
               library: .constant(library.id), search: ""
             )
-            .navigationTitle(library.name)
+            .mediaDestination().navigationTitle(library.name)
           #endif
         } label: {
           tile(library)

@@ -2,23 +2,218 @@
   container-type: inline-size;
   overflow-wrap: anywhere;
 }
-.downloadFilters,
-.downloadRow {
+.downloadPanel .queueStatus {
+  background: none;
+  padding: 0;
+  font-weight: 500;
+}
+.downloadSchedule {
+  color: var(--muted);
+  margin-left: auto;
+  font-size: 13px;
+}
+.qualityScan {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 38%;
+  align-items: center;
+  gap: 24px;
+  padding: 16px 20px;
+  border-radius: 10px;
+  background: var(--bg);
+  color: var(--muted);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.scanSummary {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: baseline;
+  gap: 10px;
+}
+.scanSummary .mantine-Progress-root {
+  grid-column: 1 / -1;
+  background: var(--line);
+}
+.scanHeading,
+.scanCompletion,
+.scanTotals button span {
   display: flex;
   align-items: center;
-  gap: 14px;
-  border-top: 1px solid var(--line);
-  padding-top: 16px;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+}
+.scanHeading strong {
+  font-size: 15px;
+  color: var(--ink);
+}
+.scanCompletion strong {
+  color: var(--accent);
+  font-size: 14px;
+}
+.scanTotals {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  text-align: center;
+}
+.scanTotals button,
+.downloadStates button {
+  background: none;
+  border: 0;
+  border-radius: 7px;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  padding: 0;
+  min-height: 44px;
+}
+.scanTotals button span {
+  gap: 4px;
+  justify-content: center;
+}
+.scanTotals strong {
+  display: block;
+  font-size: 18px;
+  color: var(--ink);
+  font-weight: 600;
+}
+.scanTotals .scanWarning {
+  color: var(--amber);
+}
+.scanExplanation {
+  margin: 6px 0 0;
+  font-size: 14px;
+  color: var(--muted);
 }
 .downloadFilters {
+  display: flex;
+  align-items: center;
+  gap: 12px;
   justify-content: space-between;
+}
+.downloadStates {
+  display: flex;
   flex-wrap: wrap;
+  gap: 4px 8px;
+  color: var(--muted);
+  font-size: 14px;
+}
+.downloadStates button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 10px;
+  max-width: 100%;
+}
+.downloadStates button span {
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.scanTotals button:hover,
+.downloadStates button:hover {
+  background: var(--control-highlight);
+  color: var(--ink);
+}
+.downloadStates button[aria-pressed="true"] {
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
 }
 .downloadFilters .searchField {
-  flex: 1 1 210px;
-  max-width: 300px;
+  flex: 0 0 clamp(200px, 22cqi, 270px);
+}
+.downloadFilters .downloadStatePicker {
+  display: none;
+}
+@media (pointer: fine) {
+  .downloadPanel {
+    --control-height: 36px;
+  }
+  .downloadStates button {
+    min-height: 36px;
+  }
+}
+@container (max-width: 920px) {
+  .qualityScan {
+    grid-template-columns: 1fr;
+    gap: 16px;
+  }
+  .downloadFilters .downloadStates {
+    display: none;
+  }
+  .downloadFilters .downloadStatePicker {
+    display: block;
+    width: min(44%, 210px);
+  }
+  .downloadFilters .searchField {
+    flex: 1 1 0;
+    max-width: 320px;
+  }
+}
+@container (max-width: 540px) {
+  .downloadPanel .queueHeader {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 3px;
+  }
+  .downloadSchedule {
+    grid-column: 1;
+    margin-left: 0;
+  }
+  .downloadPanel .queueHeader button {
+    grid-column: 2;
+    grid-row: 1 / 3;
+    width: 44px;
+    padding: 0;
+  }
+  .downloadPanel .queueHeader .mantine-Button-section {
+    margin: 0;
+  }
+  .refreshLabel {
+    display: none;
+  }
+  .qualityScan {
+    padding: 12px;
+    font-size: 12px;
+  }
+  .scanSummary {
+    grid-template-columns: 1fr;
+    gap: 6px;
+  }
+  .scanStatus {
+    margin-left: auto;
+  }
+  .scanCompletion {
+    justify-content: space-between;
+  }
+  .scanTotals {
+    grid-template-columns: 1fr 1fr 1.4fr 1fr;
+  }
+  .downloadFilters {
+    gap: 8px;
+  }
+}
+@container (max-width: 292px) {
+  .downloadFilters {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .downloadFilters .downloadStatePicker {
+    width: 100%;
+  }
+}
+.downloadList {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) max(164px, 24%) fit-content(240px);
+  column-gap: 14px;
+}
+.downloadList > * {
+  grid-column: 1 / -1;
 }
 .downloadRow {
+  border-top: 1px solid var(--line);
+  align-items: center;
+  display: grid;
+  grid-template-columns: subgrid;
   padding-block: 16px;
   font-variant-numeric: tabular-nums;
 }
@@ -27,9 +222,19 @@
 }
 .downloadInfo {
   display: grid;
-  flex: 1;
   min-width: 0;
   gap: 4px;
+}
+.downloadActions {
+  grid-column: -2;
+}
+@container (width > 650px) {
+  .downloadInfo:only-child {
+    grid-column: 1 / -1;
+  }
+  .downloadInfo:has(+ .downloadActions) {
+    grid-column: 1 / -2;
+  }
 }
 .downloadRow small {
   font-size: 13px;
@@ -56,21 +261,16 @@
 .downloadProgress {
   display: grid;
   gap: 6px;
-  width: 24%;
-  min-width: 164px;
 }
 @container (max-width: 650px) {
-  .downloadFilters .searchField {
-    max-width: 100%;
+  .downloadList {
+    grid-template-columns: minmax(0, 1fr) fit-content(40%);
+    column-gap: 10px;
   }
   .downloadRow {
-    flex-wrap: wrap;
-    gap: 10px;
+    row-gap: 10px;
   }
   .downloadInfo {
-    flex-basis: 100%;
-  }
-  .downloadProgress {
-    flex: 1;
+    grid-column: 1 / -1;
   }
 }

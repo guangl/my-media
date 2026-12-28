@@ -13,6 +13,7 @@ from urllib.parse import parse_qs, urlparse
 from urllib.request import Request, urlopen
 from urllib.error import HTTPError
 import psycopg
+import subscriptions_rpc
 from coverage_suites import run_swift_tests
 from harness import choose, collect_coverage, server, url, wait_for
 
@@ -20,8 +21,33 @@ from harness import choose, collect_coverage, server, url, wait_for
 class Catalog(BaseHTTPRequestHandler):
     profile_requests = 0
     artwork_requests = {}
+    subscriptions = {}
+    reject = set()
 
     def do_POST(self):
+        if self.path == subscriptions_rpc.EXECUTE:
+            assert self.headers["Authorization"] == "Bearer movie-set-test-token"
+            action, body = subscriptions_rpc.request(self)
+            if action == "quality" and body["op"] == "plan":
+                return subscriptions_rpc.reply(self, {})
+            assert action == "collection", action
+            states = {}
+            added = 0
+            failed = []
+            for key, show in body["movies"].items():
+                assert key.startswith("tmdb:") and show["title"] and show["year"]
+                if key in body["keys"] and key not in self.subscriptions:
+                    if key in self.reject:
+                        failed.append(key)
+                    else:
+                        self.subscriptions[key] = show
+                        added += 1
+                states[key] = "已订阅" if key in self.subscriptions else "缺失"
+                if self.subscriptions.get(key, {}).get("enabled") is False:
+                    states[key] = "已暂停"
+            return subscriptions_rpc.reply(
+                self, dict(states=states, added=added, failed=failed, live=True, preview=False)
+            )
         assert urlparse(self.path).path == "/bangumi/search/characters"
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         assert body["keyword"] == "Pilot"
@@ -153,9 +179,12 @@ with (
     (area / "second").mkdir()
     shutil.copyfile(origin, area / "second" / "North.mp4")
     shutil.copyfile(origin, area / "South.mp4")
-    with server(root, 1, MYMEDIA_FIXTURE_PORT=str(mock.server_port)) as api:
+    options = dict(MYMEDIA_TMDB_API_KEY="dummy", MYMEDIA_FIXTURE_PORT=str(mock.server_port),
+                   MYMEDIA_SUBSCRIPTIONS_URL=f"http://127.0.0.1:{mock.server_port}",
+                   MYMEDIA_SUBSCRIPTIONS_TOKEN="movie-set-test-token",
+                   MYMEDIA_SUBSCRIPTION_PREFETCH="0")
+    with server(root, 1, **options) as api:
         api("Configure", dict(apply=True, serverName="合集", cacheGib=1))
-        api("Services", dict(action="save", provider="tmdb", secret="test"))
         lib = api(
             "CreateLibrary",
             dict(
@@ -211,6 +240,46 @@ with (
         assert g["items"][-2]["future"] and not g["items"][-1]["date"]
         keys = [i["key"] for i in g["items"]]
         assert keys == ["tmdb:1", "tmdb:3", "tmdb:2", "tmdb:4","tmdb:5"]
+        assert g["libraryId"] == lib
+        # The same provider ID can occupy two positions. Each gets its own versions.
+        db.execute("""INSERT INTO mymedia.collection_part(external_id,language,position,part,title,
+            original_title,released,poster)
+            SELECT external_id,language,987,part,title,original_title,released,poster
+            FROM mymedia.collection_part WHERE external_id='9' AND part='tmdb:1'""")
+        try:
+            repeated = [i for i in report()["groups"][0]["items"] if i["key"] == "tmdb:1"]
+            assert [i["versions"] for i in repeated] == [g["items"][0]["versions"]] * 2
+        finally:
+            db.execute("DELETE FROM mymedia.collection_part WHERE external_id='9' AND position=987")
+
+        def fill(selected):
+            req = Request(api.base + "/api/subscriptions/collection",
+                          json.dumps(dict(libraryId=lib, groupId=g["id"], keys=selected)).encode(),
+                          {"Content-Type": "application/json"})
+            return json.load(urlopen(req, timeout=8))
+
+        assert fill([])["states"] == {"tmdb:3": "缺失"} and not Catalog.subscriptions
+        assert fill(keys + ["tmdb:999"])["added"] == 1
+        assert list(Catalog.subscriptions) == ["tmdb:3"]
+        assert Catalog.subscriptions["tmdb:3"]["title"] == "Lost"
+        assert Catalog.subscriptions["tmdb:3"]["year"] == 2015
+        Catalog.subscriptions["tmdb:3"]["enabled"] = False
+        repeat = fill(["tmdb:3"])
+        assert repeat["added"] == 0 and repeat["states"]["tmdb:3"] == "已暂停"
+        Catalog.subscriptions.clear()
+        Catalog.reject.add("tmdb:3")
+        # A partial failure must not discard successful additions or re-add them on retry.
+        extra = [dict(key="tmdb:6", title="Ocean", originalTitle="海", date="2020-07-01", poster="")]
+        db.execute("INSERT INTO mymedia.collection_part SELECT s.external_id,s.language,1000,%s,%s,%s,%s,%s FROM mymedia.collection_source s WHERE s.external_id='9'",
+                   tuple(extra[0][k] for k in ("key", "title", "originalTitle", "date", "poster")))
+        partial = fill(["tmdb:3", "tmdb:6", "tmdb:6"])
+        assert partial["added"] == 1 and partial["failed"] == ["tmdb:3"]
+        assert Catalog.subscriptions["tmdb:6"]["originalTitle"] == "海"
+        Catalog.reject.clear()
+        assert fill(["tmdb:3", "tmdb:6"])["added"] == 1
+        assert set(Catalog.subscriptions) == {"tmdb:3", "tmdb:6"}
+        Catalog.subscriptions.clear()
+        db.execute("DELETE FROM mymedia.collection_part WHERE external_id='9' AND position=1000")
         characters = api.base + "/api/characters"
         assert [c["id"] for c in json.load(urlopen(characters + "?name=Pilot", timeout=5))] == ["81", "82"]
         role = json.load(urlopen(characters + "/81", timeout=8))
@@ -282,6 +351,7 @@ with (
         change("display", 400, collapsed=True, revision=0)
         change("remove", id=gid, key=keys[1])
         assert report()["groups"][0]["missing"] == 0
+        assert fill(keys)["added"] == 0 and not Catalog.subscriptions
         change("split", id=gid)
         assert report()["groups"][0]["hidden"] and not report()["groups"][0]["queue"]
         change("reset", id=gid)
@@ -300,7 +370,7 @@ with (
         assert manual()["owned"] == 1
         saved = report()
         assert not saved["collapsed"]
-    with server(root, 1, MYMEDIA_FIXTURE_PORT=str(mock.server_port)) as api:
+    with server(root, 1, **options) as api:
         assert report() == saved
         assert [api("WatchState", dict(action="resume", itemId=item))["records"][0]["position"]
                 for item in g["queue"]] == [0.5, 1.25]
@@ -316,7 +386,48 @@ with (
                 page.set_default_timeout(6000)
                 save = collect_coverage(page, "movie-sets")
                 page.route("https://image.tmdb.org/**", lambda route: route.abort())
+                change("display", collapsed=True)
+                db.execute("INSERT INTO mymedia.collection_part SELECT s.external_id,s.language,1000,%s,%s,%s,%s,%s FROM mymedia.collection_source s WHERE s.external_id='9'",
+                           tuple(extra[0][k] for k in ("key", "title", "originalTitle", "date", "poster")))
                 page.goto(api.base + "/catalog")
+                card = page.locator(".setCard")
+                card.get_by_text("已收录 2 部 · 缺失 2 部").wait_for()
+                assert not page.locator(".mediaGrid [data-item-id]").count()
+                page.get_by_role("button", name="显示单片").click()
+                assert page.locator(".mediaGrid [data-item-id]").count() == 3
+                page.get_by_role("button", name="合并显示系列").click()
+                card.get_by_text("航行", exact=True).click()
+                drawer = page.get_by_role("dialog")
+                drawer.get_by_role("button", name="一键补齐缺失作品（2）").wait_for()
+                assert not drawer.locator(".setFilms button").count()
+                tools = drawer.get_by_role("group", name="合集操作")
+                assert tools.get_by_role("button", name="按当前顺序保存播放列表").is_visible()
+                assert tools.evaluate("""bar => {
+                    const buttons = [...bar.querySelectorAll('button')];
+                    const boxes = buttons.map(button => button.getBoundingClientRect());
+                    return boxes.length === 4 && boxes.every(b =>
+                        Math.abs(b.top - boxes[0].top) < 1 && b.height === boxes[0].height);
+                }""")
+                drawer.get_by_role("button", name="选择单片订阅").click()
+                page.get_by_role("menuitem", name="订阅 Lost").wait_for()
+                assert page.locator(".setPicker").get_by_role("menuitem").count() == 2
+                page.get_by_role("menuitem", name="订阅 Lost").click()
+                drawer.get_by_text("已订阅", exact=True).wait_for()
+                assert list(Catalog.subscriptions) == ["tmdb:3"]
+                drawer.get_by_role("button", name="选择单片订阅").click()
+                page.get_by_role("menuitem", name="订阅 Ocean").wait_for()
+                assert not page.get_by_role("menuitem", name="订阅 Lost").count()
+                page.locator(".setPicker :focus").wait_for(state="attached")
+                page.keyboard.press("Escape")
+                page.locator(".setPicker").wait_for(state="hidden")
+                drawer.get_by_role("button", name="一键补齐缺失作品（1）").click()
+                drawer.get_by_text("暂无可新增的订阅").wait_for()
+                assert set(Catalog.subscriptions) == {"tmdb:3", "tmdb:6"}
+                db.execute("DELETE FROM mymedia.collection_part WHERE external_id='9' AND position=1000")
+                page.keyboard.press("Escape")
+                drawer.wait_for(state="hidden")
+                change("display", collapsed=False)
+                page.reload()
                 page.locator('[aria-label^="选择 "][type=checkbox]').first.check()
 
                 def click(label, index=0):
@@ -331,7 +442,7 @@ with (
                     page.get_by_role("menuitem", name=label, exact=True).click()
 
                 click("电影合集")
-                page.get_by_text("已收录 2 部 · 缺失 1 部").wait_for()
+                drawer.get_by_text("已收录 2 部 · 缺失 1 部").wait_for()
                 click("合并展示系列")
                 click("展开各部影片")
                 choose(page.get_by_role("combobox", name="North 播放版本"), index=1)
@@ -345,7 +456,7 @@ with (
                 page.get_by_text("已收录 2 部 · 缺失 0 部").wait_for()
                 page.on("dialog", lambda dialog: dialog.accept("改名") if dialog.type=="prompt" else dialog.accept())
                 manage_set("恢复自动合集")
-                page.get_by_text("已收录 2 部 · 缺失 1 部").wait_for()
+                drawer.get_by_text("已收录 2 部 · 缺失 1 部").wait_for()
                 manage_set("重命名")
                 page.get_by_text("改名", exact=True).wait_for()
                 manage_set("拆分合集")
@@ -368,11 +479,11 @@ with (
         )]
 
         def series(index, label, source=None):
-            fields = {"movieSeries": label}
+            db.execute("UPDATE mymedia.catalog SET provider='av',meta_movie_series=%s WHERE id=%s",(label,ids[index]))
+            db.execute("DELETE FROM mymedia.catalog_translation WHERE item_id=%s AND field='movieSeries'",(ids[index],))
             if source:
-                fields.update(_machine={"movieSeries": label}, _machineSource={"movieSeries": source})
-            db.execute("UPDATE mymedia.catalog SET provider='av',fields=%s::jsonb WHERE id=%s",
-                       (json.dumps(fields), ids[index]))
+                db.execute("""INSERT INTO mymedia.catalog_translation(item_id,field,source_text,translated)
+                    VALUES(%s,'movieSeries',%s,%s)""",(ids[index],source,label))
 
         series(0, "新人NO.1 STYLE")
         series(1, "新人ＮＯ．１　style")
@@ -380,8 +491,8 @@ with (
         group, = report()["groups"]
         assert group["owned"] == 3 and "legacy" not in group
         gid = group["id"]
-        db.execute("""UPDATE mymedia.collection_settings SET edits=jsonb_build_object(
-            'av:'||md5('新面孔'),jsonb_build_object('title','旧名称')) WHERE library_id=%s""", (lib,))
+        db.execute("""INSERT INTO mymedia.collection_edit(library_id,group_id,title,hidden,custom)
+            SELECT library_id,'av:'||md5('新面孔'),'旧名称',false,false FROM mymedia.collection_settings WHERE library_id=%s""", (lib,))
         assert report()["groups"][0]["title"] == "旧名称"
         change("rename", id=gid, title="自定")
         series(2, "另一个译名", "New Face NO.1 STYLE")

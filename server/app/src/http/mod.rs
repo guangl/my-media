@@ -1,4 +1,6 @@
-use crate::{db, metrics, playback, system::System, telemetry};
+use crate::{
+    infrastructure::db, infrastructure::telemetry, monitoring::metrics, playback, system::System,
+};
 use axum::body::Body;
 use axum::response::IntoResponse;
 use axum::{
@@ -88,7 +90,7 @@ pub async fn router(system: Arc<System>) -> std::io::Result<Router> {
             "/images/tmdb/{size}/{name}",
             get(crate::metadata::artwork::serve),
         )
-        .route("/images/posters/{name}", get(crate::poster::serve))
+        .route("/images/posters/{name}", get(crate::library::poster::serve))
         .route("/play/{token}/menu/{action}", post(playback::menu::command))
         .route("/play/{token}/{resource}", get(playback::deliver))
         .route("/metrics", get(metrics::render))

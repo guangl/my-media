@@ -16,6 +16,7 @@ from urllib.request import Request, urlopen
 import psycopg
 from harness import server, url
 from local_server import translation_binary
+from metadata_service import metadata_service
 
 discovery = []
 matches = []
@@ -169,6 +170,12 @@ with (
     psycopg.connect(url, autocommit=True) as db,
     tempfile.TemporaryDirectory() as tmp,
     ThreadingHTTPServer(("127.0.0.1", 0), Fixture) as http,
+    metadata_service(
+        http.server_port,
+        MYMEDIA_DEEPSEEK_API_KEY="dummy",
+        MYMEDIA_DEEPSEEK_TEST_PORT=str(http.server_port),
+        MYMEDIA_DEEPSEEK_MODEL="fixture-metadata",
+    ) as metadata,
 ):
     assert (
         db.info.dbname.startswith("mymedia_test")
@@ -238,8 +245,8 @@ with (
         "MYMEDIA_TRANSLATION_TOKEN": "test",
     }
     settings = {
-        **fixture,
-        "MYMEDIA_DEEPSEEK_MODEL": "fixture-metadata",
+        **metadata,
+        "MYMEDIA_TRANSLATION_TOKEN": "test",
         "MYMEDIA_TRANSLATION_URL": "http://" + bind,
         "MYMEDIA_METADATA_TRANSLATION_URL": "",
         "MYMEDIA_METADATA_TRANSLATION_TOKEN": "",
@@ -267,7 +274,6 @@ with (
         os.environ.pop("MYMEDIA_AUTO_TRANSLATE_LIBRARIES", None)
         with server(root, 1, **settings, MYMEDIA_FIXTURE_PORT=str(http.server_port)) as api:
             api("Configure", {"apply": True, "serverName": "DeepSeek", "cacheGib": 1})
-            api("Services", {"action": "save", "provider": "tmdb", "secret": "dummy"})
             lib = api(
                 "CreateLibrary",
                 {
@@ -287,9 +293,9 @@ with (
                 )
             )
             rows = {
-                Path(path).stem: (external, fields, note)
-                for path, external, fields, note in db.execute(
-                    "SELECT path,external_id,fields,note FROM mymedia.catalog WHERE library_id=%s", (lib,)
+                Path(path).stem: (external, dict(title=title,summary=summary,_aiMatch=matched), note)
+                for path, external, title, summary, matched, note in db.execute(
+                    "SELECT path,external_id,meta_title,meta_summary,EXISTS(SELECT FROM mymedia.catalog_property p WHERE p.item_id=catalog.id AND p.path[1]='_aiMatch' AND p.kind<>'null' AND p.boolean_value IS DISTINCT FROM false),note FROM mymedia.catalog WHERE library_id=%s", (lib,)
                 )
             }
             assert sorted(matches) == ["Ambiguous", "Broken", "Review", "Typo", "Unknown"], (rows, matches)
@@ -474,7 +480,7 @@ with (
             wait(
                 lambda: (
                     db.execute(
-                        "SELECT fields->>'title',fields->>'summary',fields->>'episodeTitle',fields->>'tags' FROM mymedia.catalog WHERE library_id=%s",
+                        "SELECT meta_title,meta_summary,meta_episode_title,meta_tags FROM mymedia.catalog WHERE library_id=%s",
                         (series,),
                     ).fetchone()
                     == ("蓝色星球", "Locked synopsis", "海浪", "自然")
@@ -493,13 +499,13 @@ with (
             alias_path = shows / "Blue Planet" / "Season 02" / alias_file
             wait(lambda: ready_at(alias_path, series))
             assert db.execute(
-                "SELECT series,external_id,fields->'_remember'->>'id' FROM mymedia.catalog WHERE path=%s",
+                "SELECT series,external_id,(SELECT string_value FROM mymedia.catalog_property p WHERE p.item_id=catalog.id AND path=ARRAY['_remember','id']) FROM mymedia.catalog WHERE path=%s",
                 (str(alias_path),),
             ).fetchone() == ("Blue Planet", "31", "31")
             assert not (shows / "蓝色星球").exists()
             # Sibling episodes share the work synopsis, including across a restart.
             wait(lambda: db.execute("""SELECT count(*) FROM mymedia.catalog
-                WHERE library_id=%s AND episode IN ('4','7') AND fields->>'summary'='故事'""",
+                WHERE library_id=%s AND episode IN ('4','7') AND meta_summary='故事'""",
                 (series,)).fetchone()[0] == 2)
             before = story_requests()
             assert before == initial + 1, translations
@@ -513,8 +519,8 @@ with (
                 shutil.copyfile(video, shows / alias_file.replace("2x04", f"2x0{number}"))
             db.execute("COMMIT")
             wait(lambda: db.execute("""SELECT count(*) FROM mymedia.catalog
-                WHERE library_id=%s AND episode IN ('5','6') AND fields->>'summary'='故事'
-                AND fields->'_machineSource'->>'summary'='Story'""", (series,)).fetchone()[0] == 2)
+                WHERE library_id=%s AND episode IN ('5','6') AND meta_summary='故事'
+                AND EXISTS(SELECT FROM mymedia.catalog_translation WHERE item_id=catalog.id AND field='summary' AND source_text='Story')""", (series,)).fetchone()[0] == 2)
             assert story_requests() == before, translations
             assert len(fills) == initial_fills + 1, fills
             assert requests_seen.count("/images/original/cover.jpg") == 1, requests_seen

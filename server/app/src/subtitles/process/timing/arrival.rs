@@ -1,13 +1,17 @@
 //! Recheck only the exact target-language SRT that accompanied this arrival.
 use super::Inspector;
 use crate::{
-    db,
-    media::{captions, sidecars, subtitle_text},
-    subtitles::{Task, process::local},
+    infrastructure::db,
+    media::{captions, sidecars},
+    subtitles::{
+        Task,
+        process::{local, render},
+    },
 };
 use media_format_core::Subtitle;
 use std::path::{Path, PathBuf};
-use subtitle_core::{Work, parse, render_text};
+use subtitle_core::subtitle_text;
+use subtitle_core::{Work, parse};
 use tokio::task::spawn_blocking;
 
 const CHANGED: &str = "随片字幕已变化或无法确认原件，未写入";
@@ -99,7 +103,7 @@ pub(in crate::subtitles::process) async fn inspect(
     if check.offset == 0 {
         return Ok(Outcome::Keep(check.detail));
     }
-    let content = render_text(&cues, t.duration, check.offset)?;
+    let content = render::subtitle(t, &cues, check.offset).await?;
     Ok(Outcome::Correct(
         captions::localized(&content, false, &t.language),
         format!("随片字幕 · {} · 偏移 {} 毫秒", check.detail, check.offset),

@@ -3,6 +3,20 @@ import SwiftData
 import SwiftProtobuf
 
 extension LibraryMirror {
+  func cachedItems(_ server: String, ids: [String]) throws -> [String: Clip] {
+    guard !ids.isEmpty else { return [:] }
+    try Task.checkCancellation()
+    let request = FetchDescriptor<MirroredItem>(
+      predicate: #Predicate { $0.server == server && ids.contains($0.item) })
+    var clips: [String: Clip] = [:]
+    for row in try context.fetch(request) {
+      if let clip = try? Clip(serializedBytes: row.payload), clip.id == row.item {
+        clips[row.item] = clip
+      }
+    }
+    return clips
+  }
+
   func cachedItem(_ server: String, id: String) throws -> Clip? {
     var request = FetchDescriptor<MirroredItem>(
       predicate: #Predicate {

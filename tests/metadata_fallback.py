@@ -12,6 +12,8 @@ from urllib.parse import parse_qs, urlparse
 from urllib.request import Request, urlopen
 
 import psycopg
+import translation_rpc
+import subscriptions_rpc
 from metadata_service import metadata_service
 from harness import server, url, wait_for, wait_for_idle_library
 
@@ -126,26 +128,26 @@ class Provider(BaseHTTPRequestHandler):
         self.send_error(404)
 
     def do_POST(self):
-        data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-        if self.path == "/api/discover":
-            return self.reply([{"kind": "movie", "ref": "wikidata:Q15", "title": "Moon", "year": 2010}])
-        if self.path == "/api/state":
+        if self.path == subscriptions_rpc.EXECUTE:
             assert self.headers["Authorization"] == "Bearer subscription-fixture"
-            return self.reply({"kinds": ["movie"], "shows": [], "jobs": []})
+            action, params = subscriptions_rpc.request(self)
+            if action == "quality" and params["op"] == "plan":
+                return subscriptions_rpc.reply(self, {})
+            if action == "discover":
+                return subscriptions_rpc.reply(self, [{"kind": "movie", "ref": "wikidata:Q15", "title": "Moon", "year": 2010}])
+            assert action == "state", action
+            return subscriptions_rpc.reply(self, {"kinds": ["movie"], "shows": [], "jobs": []})
+        data = translation_rpc.request(self)
         self.server.calls.append(("translator", self.path))
         assert data["target_language"] == "zh-TW" and not data.get("subtitle")
-        if self.path == "/translate":
+        if self.path == translation_rpc.TRANSLATE:
             assert self.headers["Authorization"] == "Bearer primary"
             return self.send_error(503)
-        assert self.path == "/standby/translate"
+        assert self.path == "/standby" + translation_rpc.TRANSLATE
         assert self.headers["Authorization"] == "Bearer secondary"
-        self.reply(
-            {
-                "translations": [
-                    "遠行的故事。" if text == "A long journey." else None for text in data["texts"]
-                ]
-            }
-        )
+        translation_rpc.reply(self, [
+            "遠行的故事。" if text == "A long journey." else text for text in data["texts"]
+        ])
 
     def reply(self, data):
         payload = json.dumps(data).encode()
@@ -160,10 +162,12 @@ def completed(db):
     deadline = time.monotonic() + 45
     while time.monotonic() < deadline:
         rows = {
-            title: (provider, external, fields, failures, note)
-            for title, provider, external, fields, failures, note in db.execute("""
-                SELECT series,provider,external_id,fields,refresh_failures,note
-                FROM mymedia.catalog WHERE claim IS NULL AND refreshed_at IS NOT NULL
+            title: (provider, external, dict(title=name, summary=summary, _machineSource={"summary": original},
+                                             _machineTarget={"summary": target}), failures, note)
+            for title, provider, external, name, summary, original, target, failures, note in db.execute("""
+                SELECT series,provider,external_id,meta_title,meta_summary,t.source_text,t.target_language,refresh_failures,note
+                FROM mymedia.catalog_item c LEFT JOIN mymedia.catalog_translation t ON t.item_id=c.id AND t.field='summary'
+                WHERE claim IS NULL AND refreshed_at IS NOT NULL
                 AND refresh_at > now()
             """)
         }
@@ -177,7 +181,6 @@ def completed(db):
 
 def exercise(db, api, folder, fixture):
     api("Configure", {"serverName": "Metadata fallback", "cacheGib": 1, "apply": True})
-    api("Services", {"action": "save", "provider": "tmdb", "secret": "dummy"})
     db.execute("UPDATE mymedia.work_limit SET slots=0,retries=2,delay=600 WHERE kind='metadata'")
     library = api(
         "CreateLibrary",
@@ -193,7 +196,7 @@ def exercise(db, api, folder, fixture):
     wait_for_idle_library(db, library)
     assert (
         db.execute("""
-        UPDATE mymedia.catalog SET locked=ARRAY['summary'],fields='{"summary":"手工簡介"}'
+        UPDATE mymedia.catalog SET locked=ARRAY['summary'],meta_summary='手工簡介'
         WHERE series IN ('Locked','Picked')
     """).rowcount
         == 2
@@ -218,8 +221,8 @@ def exercise(db, api, folder, fixture):
     assert rows["Travel"][2]["_machineSource"]["summary"] == "A long journey."
     assert rows["Travel"][2]["_machineTarget"]["summary"] == "zh-TW"
     assert [arg for kind, arg in fixture.calls if kind == "translator"][:2] == [
-        "/translate",
-        "/standby/translate",
+        translation_rpc.TRANSLATE,
+        "/standby" + translation_rpc.TRANSLATE,
     ]
     assert rows["Picked"][:2] == ("tmdb", "33")
     assert rows["Picked"][2]["summary"] == rows["Locked"][2]["summary"] == "手工簡介"
@@ -230,8 +233,8 @@ def exercise(db, api, folder, fixture):
     for title in MOVIES - {"Moon", "Shore", "Travel", "Picked", "Twin"}:
         assert not rows[title][1] and rows[title][3] == 1 and "稍后重试" in rows[title][4], rows[title]
     assert not db.execute("""
-        SELECT FROM mymedia.metadata_response WHERE payload::jsonb @> '{"id":99}'
-        OR payload::jsonb @> '{"success":false}'
+        SELECT FROM mymedia.metadata_response_property
+            WHERE (path=ARRAY['id'] AND number_value=99) OR (path=ARRAY['success'] AND NOT boolean_value)
     """).fetchall()
     # The shortest supported queue delay must allow a real new request even
     # though duplicate requests from the first batch share a 60-second cooldown.
@@ -328,6 +331,7 @@ if __name__ == "__main__":
                 root,
                 1,
                 **metadata,
+                MYMEDIA_TMDB_API_KEY="" if metadata["MYMEDIA_METADATA_URL"] else "dummy",
                 MYMEDIA_FIXTURE_PORT=str(fixture.server_port),
                 MYMEDIA_SUBSCRIPTION_PREFETCH="1",
                 MYMEDIA_SUBSCRIPTIONS_URL=base,

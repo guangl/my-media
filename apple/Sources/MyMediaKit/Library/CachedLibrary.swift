@@ -232,6 +232,7 @@ struct CachedLibrary: View {
       UserDefaults.standard.set(action == "清理缓存", forKey: "MyMedia.pauseMirror." + client.address)
       if action != "同步" { offset = 0 }
       if action == "清理缓存" {
+        ShelfStore.shared(client).clearHomeCards()
         try await mirror.clear(client.address)
         #if os(iOS)
           await mirror.updateSpotlight(client.address, enabled: false)
@@ -283,7 +284,7 @@ struct CachedEntry: View {
       OfflineMarkButton(client: client, clip: clip)
       ClipInfo(item: clip)
       ShelfActions(client: client, item: clip, episodes: [clip])
-    }.navigationTitle(clip.libraryName)
+    }.mediaDestination().navigationTitle(clip.libraryName)
   }
 
   var posterCard: some View {

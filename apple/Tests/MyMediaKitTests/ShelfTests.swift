@@ -313,6 +313,51 @@ import Testing
   #expect(local.merging(base: base, remote: remote) == nil)
 }
 
+@Test @MainActor func homeRestoresOnlyVisibleCardsWhileRefreshingAfterRestart() async throws {
+  let address = UUID().uuidString
+  let defaults = try #require(UserDefaults(suiteName: address))
+  let root = FileManager.default.temporaryDirectory.appending(path: address)
+  defer {
+    defaults.removePersistentDomain(forName: address)
+    try? FileManager.default.removeItem(at: root)
+  }
+  let mirror = try LibraryMirror(directory: root)
+  let batch = mirrorBatch(0..<6, cursor: "first", reset: true)
+  try await mirror.apply(batch, server: address, limit: 1 << 20)
+  try await mirror.apply(mirrorBatch(6..<7, cursor: "other"), server: "other", limit: 1 << 20)
+  let client = PlaybackClient(address: address)
+  let first = ShelfStore(client: client, storage: defaults) { _ in
+    .with {
+      $0.updated = ["item-1", "item-0"]
+      $0.continuing = ["item-1", "item-6"]
+      $0.recent = ["item-2", "item-3"]
+      $0.unwatched = ["item-4"]
+      $0.favorites = [.work(batch.items[5])]
+    }
+  }
+  await first.loadHome()
+  let restored = ShelfStore(client: client, storage: defaults) { _ in
+    Issue.record("Restoring the preview should not need a server request")
+    return ShelfData()
+  }
+  var recent = HomeRow(.recent)
+  recent.limit = 1
+  var hidden = HomeRow(.unwatched)
+  hidden.enabled = false
+  let rows = [HomeRow(.continuing), recent, hidden, HomeRow(.favorites)]
+  #expect(
+    HomeRow.clipIDs(rows, data: restored.data) == [
+      "item-1", "item-0", "item-6", "item-2", "item-5",
+    ])
+  let cached = await restored.mirroredHome(rows: rows, mirror: mirror)
+  let cards = try #require(cached)
+  #expect(Set(cards.keys) == ["item-0", "item-1", "item-2", "item-5"])
+  #expect(
+    HomeRow(.featured).visible(restored.data, clips: cards).map(\.id) == ["item-1", "item-0"])
+  ViewingChanges.shared.sourcesDeleted(address)
+  #expect(await restored.mirroredHome(rows: rows, mirror: mirror) == nil)
+}
+
 @Test @MainActor func homeRecoversAfterAnInitialConnectionFailure() async throws {
   let suite = UUID().uuidString
   let defaults = try #require(UserDefaults(suiteName: suite))
@@ -398,3 +443,63 @@ import Testing
   #expect(restarted.pending.isEmpty && remote.revision == 3)
   #expect(remote.currentID.isEmpty && remote.coverID.isEmpty)
 }
+
+@Test @MainActor func launchCardsAreBoundedAndIsolatedFromFreshPlaybackAndOtherServers() throws {
+  let address = UUID().uuidString
+  let defaults = try #require(UserDefaults(suiteName: address))
+  defer { defaults.removePersistentDomain(forName: address) }
+  let client = PlaybackClient(address: address)
+  let first = ShelfStore(client: client, storage: defaults)
+  let page = mirrorBatch(0..<30, cursor: "page").items
+  let revision = ViewingChanges.shared.revision(address)
+  first.rememberHome(page, revision: revision)
+  #expect(first.homeCards.count == 30)
+  let restored = ShelfStore(client: client, storage: defaults)
+  #expect(restored.preview == nil)
+  #expect(restored.homeCards.count == 24)
+  #expect(restored.homeCards[page[0].id] == page[0])
+  let other = ShelfStore(client: PlaybackClient(address: address + "-other"), storage: defaults)
+  #expect(other.homeCards.isEmpty)
+  restored.clearHomeCards()
+  #expect(ShelfStore(client: client, storage: defaults).homeCards.isEmpty)
+  defaults.set(true, forKey: "MyMedia.pauseMirror." + address)
+  restored.rememberHome(page, revision: revision)
+  #expect(ShelfStore(client: client, storage: defaults).homeCards.isEmpty)
+}
+
+@Test @MainActor func playbackRetainsHomeCardsButDeletionRejectsLateResults() {
+  let address = UUID().uuidString
+  let client = PlaybackClient(address: address)
+  let store = ShelfStore.shared(client)
+  defer { store.clearHomeCards() }
+  let page = mirrorBatch(0..<3, cursor: "page").items
+  let revision = ViewingChanges.shared.revision(address)
+  store.rememberHome(page, revision: revision)
+  store.preview = HomePreview(libraries: [], counts: nil, clips: store.homeCards)
+  ViewingChanges.shared.playbackSaved(address)
+  #expect(store.preview == nil)
+  #expect(store.homeCards[page[0].id] == page[0])
+  let beforeDeletion = ViewingChanges.shared.revision(address)
+  ViewingChanges.shared.sourcesDeleted(address)
+  store.rememberHome(page, revision: beforeDeletion)
+  #expect(store.homeCards.isEmpty)
+  #expect(ShelfStore(client: client).homeCards.isEmpty)
+}
+
+#if os(macOS)
+  @Test @MainActor func sidebarReusesVisibleRootsAndClearsPushedDestinations() {
+    let stack = MediaStack()
+    let first = UUID()
+    let second = UUID()
+    #expect(!stack.requiresReset(from: .downloads, to: .home))
+    #expect(!stack.requiresReset(from: .home, to: .home))
+    stack.destinations.insert(first)
+    stack.destinations.insert(second)
+    stack.destinations.remove(first)
+    #expect(stack.requiresReset(from: .home, to: .favorites))
+    #expect(stack.requiresReset(from: .collection("a"), to: .home))
+    stack.destinations.remove(second)
+    #expect(!stack.requiresReset(from: .favorites, to: .home))
+    #expect(stack.requiresReset(from: .downloads, to: .downloads))
+  }
+#endif

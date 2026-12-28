@@ -279,7 +279,7 @@ with ExitStack() as stack:
         assert code == 0, result
         return result.decode().strip()
 
-    baseline = Path(__file__).resolve().parents[1] / "server/migrations/0001_initial.sql"
+    baseline = Path(__file__).resolve().parent / "fixtures/schema_v1.sql"
     sql(baseline.read_text())
     sql("INSERT INTO mymedia.settings(server_name, cache_gib) VALUES ('Existing', 1);"
         "INSERT INTO mymedia.upgrade_log(previous,target,build) VALUES(0,1,'baseline');"
@@ -296,7 +296,9 @@ with ExitStack() as stack:
     eventually(lambda: call("GetStatus", {})["database"], "connected")
     assert sql("SELECT server_name FROM mymedia.settings") == "Existing"
     assert sql("SELECT identity FROM mymedia.favorite_clock") == "alex"
-    targets = [int(path.name.split("_", 1)[0]) for path in sorted(baseline.parent.glob("*.sql"))]
+    migrations = Path(__file__).resolve().parents[1] / "server/migrations"
+    latest = max(int(path.name.split("_", 1)[0]) for path in migrations.glob("*.sql"))
+    targets = list(range(1, latest + 1))
     assert int(sql("SELECT version FROM mymedia.schema_version")) == targets[-1]
     assert list(map(int, sql("SELECT target FROM mymedia.upgrade_log ORDER BY id").splitlines())) == targets
     app = original

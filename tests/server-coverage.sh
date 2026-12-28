@@ -20,7 +20,7 @@ cd server
 # Build the translation service outside the MyMedia coverage environment.
 if [[ -z "${MYMEDIA_TEST_TRANSLATION_BIN:-}" ]]; then
   if [[ ! -f translation/Cargo.toml ]]; then
-    echo 'Missing translation service. Run git submodule update --init --remote -- server/translation from the repository root or set MYMEDIA_TEST_TRANSLATION_BIN.' >&2
+    echo 'Missing translation service. Run git submodule update --init -- server/translation from the repository root or set MYMEDIA_TEST_TRANSLATION_BIN.' >&2
     exit 1
   fi
   cargo build --locked --manifest-path translation/Cargo.toml --target-dir translation/target
@@ -29,16 +29,16 @@ if [[ -z "${MYMEDIA_TEST_METADATA_BIN:-}" ]]; then
   cargo build --locked --manifest-path metadata/Cargo.toml --target-dir metadata/target
   export MYMEDIA_TEST_METADATA_BIN="$PWD/metadata/target/debug/mymedia-metadata"
 fi
-# The three embedded libraries now have independent test workspaces.
-for app in subtitles organizer inspector; do
-  (cd "$app/core" && cargo llvm-cov --locked --lib --lcov --output-path "../../../coverage/$app-core.info")
+# The embedded libraries have independent test workspaces.
+for app in metadata subtitles organizer inspector subscriptions translation; do
+  (cd "$app/core" && cargo llvm-cov --locked --all-features --lib --lcov --output-path "../../../coverage/$app-core.info")
 done
 cargo llvm-cov show-env --sh > ../coverage/cargo-env.sh
 source ../coverage/cargo-env.sh
 # Cargo may reuse a binary built before the coverage wrapper was enabled.
 cargo clean --profile dev -p mymedia -p mymedia-core \
   -p media-format-core -p media-probe-core -p media-organizer-core \
-  -p media-fingerprint-core -p subtitle-core -p metadata-core
+  -p media-fingerprint-core -p subtitle-core -p metadata-core -p subscription-core -p translation-core
 cargo llvm-cov clean --profraw-only
 cargo test --locked --workspace
 # Keep the cached binary outside target until the clean and unit tests finish.
@@ -91,7 +91,7 @@ else
 fi
 (cd server && cargo llvm-cov report --lcov --output-path ../coverage/server.info)
 llvm-profdata merge -sparse "$optical"/*.profraw -o "$optical/disc.profdata"
-for app in subtitles organizer inspector; do
+for app in metadata subtitles organizer inspector subscriptions translation; do
   printf '\n' >> coverage/server.info
   cat "coverage/$app-core.info" >> coverage/server.info
 done

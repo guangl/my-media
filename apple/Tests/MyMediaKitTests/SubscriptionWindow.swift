@@ -3,6 +3,45 @@
   import SwiftUI
   import Testing
 
+  /// AppKit shares text input and mouse tracking across windows. MainActor can
+  /// run another test while an editor, marked text or a mouse press is active.
+  /// Apply to a test or suite, acquiring once per case even for nested suites.
+  struct ExclusiveAppKitInput: SuiteTrait, TestTrait, TestScoping {
+    private static let queue = InputQueue()
+    var isRecursive: Bool { true }
+
+    func scopeProvider(for test: Test, testCase: Test.Case?) -> Self? {
+      testCase == nil ? nil : self
+    }
+
+    func provideScope(
+      for test: Test, testCase: Test.Case?, performing function: @Sendable () async throws -> Void
+    ) async throws {
+      try await Self.queue.run(function)
+    }
+
+    private actor InputQueue {
+      private var occupied = false
+      private var waiting: [CheckedContinuation<Void, Never>] = []
+
+      func run(_ body: @Sendable () async throws -> Void) async throws {
+        if occupied {
+          await withCheckedContinuation { waiting.append($0) }
+        }
+        occupied = true
+        defer {
+          if waiting.isEmpty {
+            occupied = false
+          } else {
+            waiting.removeFirst().resume()
+          }
+        }
+        try Task.checkCancellation()
+        try await body()
+      }
+    }
+  }
+
   /// Exercise the controls in their own window without sending global key or
   /// pointer events. Locate list content by AppKit row bounds, not screen pixels.
   @MainActor final class SubscriptionWindow {
@@ -37,7 +76,9 @@
     var rows: Int { controls(NSTableView.self).first?.numberOfRows ?? 0 }
     var fields: [NSTextField] { controls(NSTextField.self).filter(\.isEditable) }
 
-    func wait(_ reason: String, until ready: () -> Bool) async throws {
+    func wait(
+      _ reason: String, sourceLocation: SourceLocation = #_sourceLocation, until ready: () -> Bool
+    ) async throws {
       // Count layout passes so other tests using the main actor cannot exhaust
       // the five-second polling budget before the first view update.
       for _ in 0..<250 {
@@ -48,7 +89,7 @@
           if ready() { return }
         }
       }
-      try #require(ready(), "Timed out waiting for \(reason)")
+      try #require(ready(), "Timed out waiting for \(reason)", sourceLocation: sourceLocation)
     }
 
     func fill(_ text: String, field: Int = 0) throws {

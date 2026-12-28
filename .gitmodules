@@ -5,15 +5,20 @@
 [submodule "server/subscriptions"]
 	path = server/subscriptions
 	url = https://github.com/guangl/mymedia-subscriptions.git
+	branch = latest
 [submodule "server/metadata"]
 	path = server/metadata
 	url = https://github.com/guangl/mymedia-metadata.git
+	branch = latest
 [submodule "server/subtitles"]
 	path = server/subtitles
 	url = https://github.com/guangl/mymedia-subtitles.git
+	branch = latest
 [submodule "server/organizer"]
 	path = server/organizer
 	url = https://github.com/guangl/mymedia-organizer.git
+	branch = latest
 [submodule "server/inspector"]
 	path = server/inspector
 	url = https://github.com/guangl/mymedia-inspector.git
+	branch = latest

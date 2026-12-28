@@ -1,4 +1,3 @@
-use serde::{Deserialize, Serialize};
 use std::{collections::HashSet, ops::Range};
 const FPS: usize = 4;
 pub const RATE: usize = 8192;
@@ -316,34 +315,7 @@ pub fn montage(edge: &[u64], story: &[u64], recap: bool) -> Option<(f64, f64)> {
         range.end as f64 / FPS as f64,
     ))
 }
-#[derive(Serialize, Deserialize)]
-pub struct Region {
-    pub video: Vec<u64>,
-    pub audio: Vec<u64>,
-}
-
-fn similar(a: &[u64], b: &[u64], tolerance: u32) -> bool {
-    // Allow a single quarter-second frame of decoder lead-in.
-    [(0, 0), (1, 0), (0, 1)].into_iter().any(|(i, j)| {
-        let mut distinct = HashSet::new();
-        let mut count = 0;
-        for (&x, &y) in a.iter().skip(i).zip(b.iter().skip(j)) {
-            if x != 0 && y != 0 && (x ^ y).count_ones() <= tolerance {
-                distinct.insert(x);
-                count += 1;
-            }
-        }
-        distinct.len() >= 4 && count >= 16
-    })
-}
-
-pub fn matches(a: &[Region], b: &[Region]) -> bool {
-    a.len() == 3
-        && b.len() == 3
-        && a.iter()
-            .zip(b)
-            .all(|(x, y)| similar(&x.video, &y.video, 5) || similar(&x.audio, &y.audio, 1))
-}
 
 #[cfg(test)]
+#[path = "../../../tests/crates/media-fingerprint-core/tests.rs"]
 mod tests;

@@ -47,12 +47,11 @@ with psycopg.connect(url, autocommit=True) as db, tempfile.TemporaryDirectory() 
     endpoint = ThreadingHTTPServer(("127.0.0.1", 0), Endpoint)
     endpoint.messages = []
     Thread(target=endpoint.serve_forever, daemon=True).start()
-    settings = {"MYMEDIA_APPRISE_URL": f"http://127.0.0.1:{endpoint.server_port}"}
+    settings = {"MYMEDIA_APPRISE_URL": f"http://127.0.0.1:{endpoint.server_port}",
+                "MYMEDIA_APPRISE_KEY": "temporary", "MYMEDIA_APPRISE_SUCCESS": "1", "MYMEDIA_APPRISE_FAILURE": "1"}
     with server(root, 1, **settings) as api:
         api("Configure", dict(serverName="Maintenance", cacheGib=1, apply=True))
-        config = dict(action="save", key="temporary", tag="", enabled=True, success=True, failure=True)
-        with urlopen(Request(api.base + "/manage/apprise", json.dumps(config).encode(),
-                             {"Content-Type": "application/json"})) as response:
+        with urlopen(api.base + "/manage/apprise") as response:
             assert json.load(response)["enabled"]
         # The fixture supplies collected metadata. A concurrent refresh can overwrite it.
         db.execute("UPDATE mymedia.work_limit SET slots=0 WHERE kind='metadata'")
@@ -71,7 +70,7 @@ with psycopg.connect(url, autocommit=True) as db, tempfile.TemporaryDirectory() 
         # Simulate an already settled download without waiting for two minutes.
         db.execute("UPDATE mymedia.organize_rule SET since=now()-interval '4 minutes'")
         db.execute("""UPDATE mymedia.catalog SET added_at=now()-interval '3 minutes',
-                      fields='{"title":"Organized"}',note='已采集' WHERE path=%s""", (str(movie),))
+                      meta_title='Organized',note='已采集' WHERE path=%s""", (str(movie),))
         for _ in range(50):
             if list(target.rglob("*.mp4")):
                 break
@@ -132,22 +131,24 @@ with psycopg.connect(url, autocommit=True) as db, tempfile.TemporaryDirectory() 
         db.execute("UPDATE mymedia.work_limit SET slots=0 WHERE kind='metadata'")
         db.execute("UPDATE mymedia.library SET kind='anime' WHERE id=%s", (library,))
         item, revision = db.execute("""INSERT INTO mymedia.catalog
-            (library_id,root,path,fingerprint,series,season,episode,year,technical,problem,provider,fields)
+            (library_id,root,path,fingerprint,series,season,episode,year,technical,problem,provider,meta_automatic,meta_episode_title,meta_episode_summary,meta_still)
             VALUES(%s,%s,%s,'fixture','Example','1','2','','','','tmdb',
-                   '{"_automatic":true,"episodeTitle":"标题","episodeSummary":"简介","still":"image"}')
+                   true,'标题','简介','image')
             RETURNING id,revision""", (library, str(source), str(source / '[tmdbid=42] S01E02.mp4'))).fetchone()
         assert manage(api)["count"] == 0
-        db.execute("""INSERT INTO mymedia.anime_subject VALUES (10,'[{"id":42}]');
-            INSERT INTO mymedia.anime_episode VALUES(11,10,'[{"type":"tv","id":42,"season":1,"episode":2}]');
-            INSERT INTO mymedia.guide(provider,external_id,language,mapping,entries)
-              VALUES('tmdb','42','zh-CN','','[{"season":1,"episode":2,"air":"2025-01-01"}]')""")
+        db.execute("""INSERT INTO mymedia.anime_subject VALUES (10);
+            INSERT INTO mymedia.subject_target VALUES (10,1,NULL,42,NULL,NULL);
+            INSERT INTO mymedia.anime_episode VALUES(11,10);
+            INSERT INTO mymedia.episode_target VALUES(11,1,'tv',42,1,2);
+            INSERT INTO mymedia.guide(provider,external_id,language,mapping) VALUES ('tmdb','42','zh-CN','');
+            INSERT INTO mymedia.guide_episode(provider,external_id,language,mapping,position,season,episode,air) VALUES ('tmdb','42','zh-CN','',1,1,2,'2025-01-01')""")
         assert manage(api, action="identify", id=str(item), revision=revision, bid="11")
         assert db.execute("SELECT air::text FROM mymedia.anime_identification WHERE item_id=%s",
                           (item,)).fetchone()[0] == "2025-01-01"
-        db.execute("""UPDATE mymedia.catalog SET fields=fields || '{"episodeAirDate":"2025-01-03"}'
+        db.execute("""UPDATE mymedia.catalog SET episode_air_date='2025-01-03'
                       WHERE id=%s""", (item,))
         assert manage(api)["count"] == 0
-        db.execute("UPDATE mymedia.catalog SET fields=fields-'still' WHERE id=%s", (item,))
+        db.execute("UPDATE mymedia.catalog SET meta_still=NULL WHERE id=%s", (item,))
         assert manage(api)["quality"][0]["issues"] == "缺剧照"
     endpoint.shutdown()
     endpoint.server_close()

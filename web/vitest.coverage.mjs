@@ -6,6 +6,6 @@ export default defineConfig({
   plugins: [browser.plugins[0]],
   test: {
     fileParallelism: false,
-    setupFiles: ["./coverage-unit.mjs"],
+    setupFiles: ["./tests/coverage-unit.mjs"],
   },
 });

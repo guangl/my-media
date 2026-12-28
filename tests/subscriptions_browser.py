@@ -128,17 +128,32 @@ def check_subscriptions(page, address):
     button("运行记录").click()
     page.get_by_text("暂无订阅运行记录").wait_for()
     movie.update(hint="尚未找到符合条件的资源。")
-    state.update(events=[dict(at=1, text="本地检查完成")], downloader=dict(connected=True))
+    upgrade = dict(tag="upgrade-1", movieId="movie-1", title="暮色", state="待核验",
+                   at=2, progress=1, version=dict(title="BDRemux"))
+    state.update(events=[dict(at=1, text="本地检查完成")], downloader=dict(connected=True),
+                 upgrades=[upgrade])
     page.goto(address + "/tasks?page=downloads")
     expect(button("下载任务")).to_have_attribute("aria-pressed", "true")
     expect(button("下载种子")).to_have_count(0)
     expect(button("暂停")).to_be_disabled()
     expect(button("检查资源")).to_be_disabled()
     expect(page.get_by_text("50.0% · 2.00 MiB/s")).to_be_visible()
+    expect(page.get_by_text("100.0%", exact=True)).to_be_visible()
+    viewport = page.viewport_size
+    for width in (1280, 390):
+        page.set_viewport_size(dict(width=width, height=850))
+        bars = page.locator(".downloadProgress").evaluate_all(
+            "els => els.map(el => { const { x, width } = el.getBoundingClientRect(); return [x, width] })"
+        )
+        assert len(bars) == 2 and bars[0] == bars[1] and bars[0][1] > 0, bars
+    page.set_viewport_size(dict(width=1440, height=850))
     button("未提交 1").click()
     expect(page.get_by_text("尚未找到符合条件的资源。")).to_be_visible()
     expect(button("暂停")).to_have_count(0)
-    button("全部 2").click()
+    page.set_viewport_size(dict(width=390, height=850))
+    page.get_by_role("combobox", name="下载状态").click()
+    page.get_by_role("option", name="全部 3", exact=True).click()
+    page.set_viewport_size(viewport)
     search = page.get_by_label("搜索下载任务")
     search.fill("秋日")
     expect(button("检查资源")).to_have_count(0)

@@ -1,94 +1,77 @@
-"""Select Verify jobs and check both fresh and unchanged platform results."""
+"""Select Linux image checks for local work and enforce fresh coverage for full runs."""
 
 import json
 import os
 import re
 import subprocess
 import sys
-from pathlib import Path
 
 from check_coverage import check
 
-PLATFORMS = ("server", "web", "apple")
-WEB_JOBS = {"web", "server-web", "image"}
-APPLE_JOBS = {"apple", "iphone"}
-ALL_JOBS = WEB_JOBS | APPLE_JOBS | {"rust"}
+FULL_JOBS = {"web", "server-web", "image", "apple", "iphone", "rust", "acceptance"}
 
 
 def scope(paths):
-    # --no-renames reports both sides of a move. Unknown and shared inputs run everything.
-    if not paths or {"web/package.json", "apple/Phone/App.xcconfig"}.intersection(paths):
+    # Include both sides of moves. New or unknown build inputs default to Linux.
+    for path in paths:
+        if path.startswith(("apple/", "web/", "docs/", "site/", "server/tests/")) or path.endswith(".md"):
+            continue
+        if path.startswith("tests/") and path not in (
+            "tests/release.py", "tests/monitoring.py", "tests/fixtures/schema_v1.sql", "tests/ci_scope.py",
+        ):
+            continue
+        if path.startswith("deploy/") and not path.startswith(("deploy/Dockerfile", "deploy/compose", "deploy/monitoring/")):
+            continue
+        if path.startswith(".github/") and path != ".github/workflows/ci.yml":
+            continue
+        return "linux"
+    return "local"
+
+
+def plan(event, base, repository, head_repo):
+    if event == "pull_request" and (not head_repo or head_repo != repository):
         return "full"
-    for side in ("web", "apple"):
-        if all(path.startswith(side + "/") for path in paths):
-            return side
-    return "full"
-
-
-def plan(event, base, hit, record):
-    if event not in ("push", "pull_request") or not hit:
-        return "full", {}
-    if len(base) not in (40, 64) or not re.fullmatch(r"[0-9a-f]+", base):
-        return "full", {}
+    if event not in ("push", "pull_request"):
+        return "full"
+    if not re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", base) or not base.strip("0"):
+        return "linux"
     try:
-        saved = json.loads(record.read_text())
-        if saved["sha"] != base:
-            return "full", {}
-        counts = {name: saved[name] for name in PLATFORMS}
-        if not all(re.fullmatch(r"[0-9]+/[0-9]+", value) for value in counts.values()):
-            return "full", {}
-        check(**counts)
-        # A two-commit checkout covers normal pushes and the PR merge's first parent.
-        # Multi-commit pushes only need one additional tree, not the entire history.
+        # A multi-commit push may start beyond the two-commit checkout.
         if subprocess.run(["git", "cat-file", "-e", base + "^{commit}"], stderr=subprocess.DEVNULL).returncode:
             subprocess.run(["git", "fetch", "--no-tags", "--depth=1", "origin", base], check=True)
         diff = subprocess.check_output(
             ["git", "diff", "--no-renames", "--name-only", "-z", base, "HEAD", "--"]
         )
-    except (OSError, KeyError, TypeError, ValueError, SystemExit, subprocess.CalledProcessError):
-        print("No valid baseline or commit range. Running all checks.")
-        return "full", {}
-    selected = scope([os.fsdecode(path) for path in diff.split(b"\0") if path])
-    return selected, counts if selected != "full" else {}
+    except (OSError, subprocess.CalledProcessError):
+        print("Cannot read the commit range. Checking the Linux image.")
+        return "linux"
+    return scope(os.fsdecode(path) for path in diff.split(b"\0") if path)
 
 
-def verify(jobs, event):
+def verify(jobs):
     selection = jobs["changes"]
-    selected = selection["outputs"]["scope"]
-    if selection["result"] != "success" or (event == "workflow_dispatch" and selected != "full"):
-        raise SystemExit("Invalid Verify selection")
-    required = {"full": ALL_JOBS, "web": WEB_JOBS, "apple": APPLE_JOBS}[selected]
-    if event == "workflow_dispatch":
-        required = required | {"acceptance"}
-    for name in ALL_JOBS | {"acceptance"}:
-        expected = "success" if name in required else "skipped"
-        if jobs[name]["result"] != expected:
-            raise SystemExit(f"{name} must be {expected}, got {jobs[name]['result']}")
-    counts = {}
-    for name in PLATFORMS:
-        owner = "apple" if name == "apple" else "server-web"
-        source = owner if owner in required else "changes"
-        counts[name] = jobs[source]["outputs"].get(name)
-        print(f"{name} from {source}: {counts[name]}")
-    check(**counts)
-    return counts
+    if selection["result"] != "success" or selection["outputs"]["scope"] != "full":
+        raise SystemExit("Full verification required for coverage")
+    for name in FULL_JOBS:
+        if jobs[name]["result"] != "success":
+            raise SystemExit(f"{name} must succeed, got {jobs[name]['result']}")
+    integration = jobs["server-web"]["outputs"]
+    check(
+        server=integration.get("server"),
+        web=integration.get("web"),
+        apple=jobs["apple"]["outputs"].get("apple"),
+    )
 
 
 if __name__ == "__main__":
     env = os.environ
-    record = Path(env["RUNNER_TEMP"]) / "verify-counts.json"
     if sys.argv[1:] == ["plan"]:
-        selected, counts = plan(env["GITHUB_EVENT_NAME"], env.get("BASE", ""), env.get("HIT") == "true", record)
+        selected = plan(env["GITHUB_EVENT_NAME"], env.get("BASE", ""), env["GITHUB_REPOSITORY"], env.get("HEAD_REPO"))
         with open(env["GITHUB_OUTPUT"], "a") as output:
             print(f"scope={selected}", file=output)
-            for name, value in counts.items():
-                print(f"{name}={value}", file=output)
         with open(env["GITHUB_STEP_SUMMARY"], "a") as summary:
             print(f"Verify scope: **{selected}**", file=summary)
-            if counts:
-                print(f"Unchanged coverage from `{env['BASE']}`.", file=summary)
     elif sys.argv[1:] == ["verify"]:
-        counts = verify(json.loads(env["JOBS"]), env["GITHUB_EVENT_NAME"])
-        record.write_text(json.dumps(dict(sha=env["GITHUB_SHA"], **counts)))
+        verify(json.loads(env["JOBS"]))
     else:
         raise SystemExit("Expected plan or verify")

@@ -1,6 +1,6 @@
 //! Shared file identity and extension rules for ingestion and playback.
 use media_format_core as formats;
-use std::os::unix::fs::MetadataExt;
+pub(crate) use media_organizer_core::disk::version;
 use std::path::Path;
 
 pub(crate) mod bandwidth;
@@ -8,27 +8,15 @@ pub(crate) mod captions;
 pub(crate) mod discs;
 pub(crate) mod files;
 pub(crate) mod hls;
-pub(crate) mod language;
+pub(crate) mod inspector;
 pub(crate) mod probe;
 pub(crate) mod range;
+pub(crate) mod segments;
 pub(crate) mod sidecars;
-pub(crate) mod subtitle_text;
 
 #[cfg(test)]
+#[path = "../../../tests/app/media/tests.rs"]
 mod tests;
-
-pub(crate) fn version(m: &std::fs::Metadata) -> String {
-    format!(
-        "{}:{}:{}:{}:{}:{}:{}",
-        m.dev(),
-        m.ino(),
-        m.len(),
-        m.mtime(),
-        m.mtime_nsec(),
-        m.ctime(),
-        m.ctime_nsec()
-    )
-}
 
 pub(crate) fn video_extension(ext: &str) -> bool {
     formats::Container::extension(ext) != formats::Container::Unknown

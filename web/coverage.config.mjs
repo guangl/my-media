@@ -9,7 +9,7 @@ export default defineConfig({
   // Additional browser fixtures and the UI gallery stay out of the production build.
   build: {
     rolldownOptions: {
-      input: ["index.html", "component-test.html", "scenarios.html", "tests/ui.html"],
+      input: ["index.html", "tests/component-test.html", "tests/scenarios.html", "tests/ui.html"],
     },
   },
   plugins: [

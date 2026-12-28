@@ -77,6 +77,82 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
                 time.sleep(0.1)
             raise AssertionError(f"Library {library} did not finish reconciliation")
 
+        # An in-place rename uses only the filename part of each library's
+        # template. Each media file and companion keeps its own parent.
+        rename_roots = [area / "rename-a", area / "rename-b"]
+        original_paths = {}
+        expected_paths = {}
+        for index, parent in enumerate(rename_roots):
+            folder = parent / "incoming"
+            folder.mkdir(parents=True)
+            (folder / "Subs").mkdir()
+            for relative in ("Before.mp4", "Before.nfo", "Subs/Before.zh.srt"):
+                path = folder / relative
+                original_paths[path] = f"content-{index}-{relative}".encode()
+                path.write_bytes(original_paths[path])
+                expected_paths[path] = path.with_name(path.name.replace("Before", "New (2024)"))
+        rename_lib = api("CreateLibrary", dict(name="模板改名", roots=list(map(str,rename_roots)),
+                        kind="movie", provider="local", language="zh-CN"))["id"]
+        endpoint = api.base + "/manage/files/" + rename_lib
+        wait_for(api, "completed", api("ManageTask", dict(action="scan", id=rename_lib))["id"])
+        wait_for_idle_library(db, rename_lib)
+        db.execute("UPDATE mymedia.library SET watch=false WHERE id=%s", (rename_lib,))
+        db.execute("UPDATE mymedia.catalog SET meta_title='New',year='2024' WHERE library_id=%s", (rename_lib,))
+        def template(pattern):
+            api("UpdateLibrary", dict(id=rename_lib, naming=pattern, cron="", idleOnly=False))
+        template("Tools/{title} ({year}){clean}")
+        items = [dict(id=i, revision=r) for i, r in db.execute(
+            "SELECT id::text,revision FROM mymedia.catalog WHERE library_id=%s", (rename_lib,))]
+        assert len(items) == 2
+        intent = dict(action="move", scope="rename", items=items)
+        call(dict(intent, action="delete"), expected=400)
+        call(dict(intent, root=1), expected=400)
+        plan = call(intent)
+        assert {Path(f["path"]):Path(f["target"]) for f in plan["files"]} == expected_paths, plan
+        assert all(p.read_bytes()==data for p,data in original_paths.items())
+        template("{title}.{year}{clean}")
+        run(plan,400)
+        wait_for_reconciliation(rename_lib)
+        template("Tools/{title} ({year}){clean}")
+        occupied = next(iter(expected_paths.values()))
+        occupied.write_bytes(b"existing")
+        call(intent,expected=400)
+        assert occupied.read_bytes()==b"existing"
+        occupied.unlink()
+        plan = call(intent)
+        assert run(plan)["completed"] == 6
+        assert all(not p.exists() and expected_paths[p].read_bytes()==data for p,data in original_paths.items())
+        wait_for_reconciliation(rename_lib)
+        assert run(call({}, "/undo/" + plan["token"]))["completed"] == 6
+        assert all(p.read_bytes()==data and not expected_paths[p].exists() for p,data in original_paths.items())
+        print("Per-library rename, template recheck, conflict protection and undo OK", flush=True)
+
+        if os.getenv("MYMEDIA_TEST_BROWSER"):
+            from playwright.sync_api import sync_playwright
+            wait_for_reconciliation(rename_lib)
+            with sync_playwright() as pw:
+                browser = pw.chromium.launch(channel="chrome",headless=True)
+                page = browser.new_page(viewport={"width":1440,"height":1000})
+                page.set_default_timeout(10000)
+                page.goto(api.base+f"/catalog?library={rename_lib}&files=1")
+                boxes = page.locator("[data-item-id] input[type=checkbox]")
+                for index in (0,1):
+                    boxes.nth(index).check()
+                page.get_by_role("button",name="文件操作",exact=True).click()
+                drawer = page.get_by_role("dialog",name="文件操作")
+                choose(drawer.get_by_role("combobox",name="操作方式"),"rename")
+                drawer.get_by_role("button",name="预览实际改名").click()
+                execute = drawer.get_by_role("button",name="执行改名")
+                execute.wait_for()
+                assert execute.is_disabled()
+                for path in expected_paths.values():
+                    drawer.get_by_text(str(path),exact=False).first.wait_for()
+                drawer.get_by_label("请输入“确认执行”").fill("确认执行")
+                execute.click()
+                drawer.get_by_text("已处理 6 个文件",exact=False).wait_for()
+                assert all(p.read_bytes()==original_paths[path] for path,p in expected_paths.items())
+                browser.close()
+            print("Web template preview and rename OK",flush=True)
         # Work identity follows the catalog even when names disagree. Version
         # selections must also honor manual overrides on unselected siblings.
         scope_root = area / "scopes"
@@ -154,7 +230,7 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
                 PERFORM pg_advisory_xact_lock(918254);
                 RETURN NEW;
             END $$;
-            CREATE TRIGGER pause_delete BEFORE UPDATE OF completed ON mymedia.file_plan
+            CREATE TRIGGER pause_delete BEFORE UPDATE OF completed_count ON mymedia.file_plan
             FOR EACH ROW EXECUTE FUNCTION mymedia.pause_delete()
         """)
         with ThreadPoolExecutor(1) as worker:
@@ -203,7 +279,7 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
                 api, "completed", api("ManageTask", dict(action="scan", id=lib))["id"]
             )
             # Test deliberate file operations without watcher events from fixture edits.
-            db.execute("""UPDATE mymedia.library SET naming='{title}',rules='{"watch":false}' WHERE id=%s""", (lib,))
+            db.execute("""UPDATE mymedia.library SET naming='{title}',watch=false WHERE id=%s""", (lib,))
             endpoint = api.base + "/manage/files/" + lib
             entries = api("Catalog", dict(libraryId=lib))["items"]
             item = next(i for i in entries if i["path"] == str(src))
@@ -364,10 +440,9 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
                     modern = call({}, "/undo/" + plan["token"])
                     assert all(f["destination_dir"] for f in modern["files"])
                     db.execute(
-                        """UPDATE mymedia.file_plan
-                        SET completed=(SELECT jsonb_agg(f - 'destination_dir')
-                                       FROM jsonb_array_elements(completed) f)
-                        WHERE id=%s""",
+                        """UPDATE mymedia.plan_receipt
+                        SET destination_path=NULL,destination_device=NULL,destination_inode=NULL
+                        WHERE plan_id=%s""",
                         (plan["token"],),
                     )
                 undo = call({}, "/undo/" + plan["token"])
@@ -451,7 +526,7 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
         # Only scan completed fixtures. A watcher can otherwise start a scan
         # while FFmpeg is still writing and coalesce the explicit rescan.
         db.execute(
-            """UPDATE mymedia.library SET naming='{title}',rules='{"watch":false}', dirty_at=NULL
+            """UPDATE mymedia.library SET naming='{title}',watch=false, dirty_at=NULL
                WHERE id=%s""", (group,)
         )
 
@@ -809,7 +884,7 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
               RETURN NEW;
             END;
             $$ LANGUAGE plpgsql;
-            CREATE TRIGGER interrupt_batch BEFORE UPDATE OF completed
+            CREATE TRIGGER interrupt_batch BEFORE UPDATE OF completed_count
             ON mymedia.file_plan FOR EACH ROW EXECUTE FUNCTION mymedia.interrupt_batch();
         """)
         try:
@@ -818,7 +893,7 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
             db.execute("DROP TRIGGER interrupt_batch ON mymedia.file_plan; DROP FUNCTION mymedia.interrupt_batch()")
         assert not sidecar.exists() and clip.is_file()
         assert db.execute(
-            "SELECT status,message,jsonb_array_length(completed) FROM mymedia.file_plan WHERE id=%s",
+            "SELECT status,message,completed_count FROM mymedia.file_plan WHERE id=%s",
             (interrupted["token"],)
         ).fetchone() == ("interrupted", "verify manually", 1)
         run(interrupted, 400)
@@ -833,7 +908,7 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
             PERFORM pg_advisory_xact_lock(918253);
             RAISE EXCEPTION 'injected journal interruption';
         END $$;
-        CREATE TRIGGER block_journal BEFORE UPDATE OF completed ON mymedia.file_plan
+        CREATE TRIGGER block_journal BEFORE UPDATE OF completed_count ON mymedia.file_plan
         FOR EACH ROW EXECUTE FUNCTION mymedia.block_journal()
     """)
     for action, source in (("delete", clip), ("move", variant)):
@@ -942,7 +1017,7 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
             "CreateLibrary",
             dict(name="轨道", roots=[str(folder)], kind="series", provider="local", language="zh-CN"),
         )["id"]
-        db.execute("""UPDATE mymedia.library SET rules='{"watch":false}' WHERE id=%s""", (group,))
+        db.execute("""UPDATE mymedia.library SET watch=false WHERE id=%s""", (group,))
         rescan()
         endpoint = api.base + "/manage/duplicates/" + group
         for _ in range(4):

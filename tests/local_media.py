@@ -419,7 +419,7 @@ with (
                     browser.close()
             print(kind, "OK", moved["technical"], flush=True)
 
-        # ANI-RSS hands off finished files only. No external source is configured.
+        # The downloader hands off finished files only. No external source is configured.
         shows = media / "anime"
         shows.mkdir()
         episode = shows / "Harbor.S02E06.mkv"

@@ -1,5 +1,5 @@
 use super::{Entry, SESSIONS};
-use crate::{db, db::TextRow};
+use crate::{infrastructure::db, infrastructure::db::ValueRow};
 use axum::body::Body;
 use diesel::{sql_query, sql_types::Text};
 use serde_json::{Value, json};
@@ -186,14 +186,28 @@ pub(crate) async fn list(c: &mut db::Conn) -> db::Result<Value> {
          "diagnosis":e.health.active(Instant::now()),"drops":e.health.drops,
          "mediaBitrate":e.media_bitrate.filter(|(at,_)| at.elapsed().as_secs() < 10).map(|(_,bps)| bps)})
  }).collect();
-    let query=sql_query("SELECT coalesce(jsonb_agg(a||jsonb_build_object('title',coalesce(nullif(c.fields->>'title',''),c.series),'season',c.season,'episode',c.episode,
-    'device',p.device,'duration',p.duration,'position',p.position,'started',p.started_at) ORDER BY p.started_at DESC),'[]')::text AS data
-    FROM jsonb_array_elements($1::jsonb) a JOIN mymedia.play_session p ON p.id=(a->>'id')::uuid JOIN mymedia.catalog c ON c.id=p.item_id")
-    .bind::<Text,_>(Value::Array(active).to_string());
-    let result = diesel_async::RunQueryDsl::get_result::<TextRow>(query, c)
+    let query = sql_query(
+        "SELECT p.id,coalesce(nullif(c.meta_title,''),c.series) AS title,c.season,c.episode,
+    p.device,p.duration,p.position,p.started_at AS started
+    FROM mymedia.play_session p JOIN mymedia.catalog_item c ON c.id=p.item_id
+    WHERE p.id=ANY($1::text[]::uuid[]) ORDER BY p.started_at DESC",
+    )
+    .bind::<diesel::sql_types::Array<Text>, _>(
+        active
+            .iter()
+            .filter_map(|v| v["id"].as_str())
+            .collect::<Vec<_>>(),
+    );
+    let result = diesel_async::RunQueryDsl::load::<ValueRow>(query, c)
         .await
         .map_err(db::offline)?;
-    serde_json::from_str(&result.data).map_err(db::offline)
+    let mut rows: Vec<Value> = result.into_iter().map(|r| r.data).collect();
+    for row in &mut rows {
+        if let Some(Value::Object(session)) = active.iter().find(|a| a["id"] == row["id"]) {
+            row.as_object_mut().unwrap().extend(session.clone());
+        }
+    }
+    Ok(Value::Array(rows))
 }
 
 pub(crate) fn in_use(path: &std::path::Path) -> bool {

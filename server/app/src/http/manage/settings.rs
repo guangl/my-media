@@ -1,6 +1,6 @@
 use super::bad_request;
-use crate::background;
-use crate::{appearance, system::System};
+use crate::tasks::background;
+use crate::{system::System, user::appearance};
 use axum::{
     Json,
     extract::{Query, State},
@@ -43,7 +43,7 @@ pub(super) async fn background_tasks(
     State(s): State<Arc<System>>,
 ) -> Result<Json<Value>, (StatusCode, String)> {
     background::dashboard(
-        &mut s.database.conn().await.map_err(bad_request)?,
+        &mut *s.database.conn().await.map_err(bad_request)?,
         None,
         page,
     )
@@ -56,7 +56,7 @@ pub(super) async fn update_limit(
     Json(policy): Json<background::Policy>,
 ) -> Result<Json<Value>, (StatusCode, String)> {
     background::dashboard(
-        &mut s.database.conn().await.map_err(bad_request)?,
+        &mut *s.database.conn().await.map_err(bad_request)?,
         Some(policy),
         background::Page::default(),
     )
@@ -96,12 +96,9 @@ pub(super) async fn connections(
         .conn()
         .await
         .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
-    let mut info = crate::db::connection_info(&mut conn)
+    let info = crate::infrastructure::db::connection_info(&mut conn)
         .await
         .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
-    info["redisManaged"] = serde_json::Value::Bool(crate::services::managed_redis().is_some());
-    info["redisEnabled"] =
-        serde_json::Value::Bool(std::env::var("MYMEDIA_CACHE_CANDIDATES").as_deref() == Ok("1"));
     Ok(([(header::CACHE_CONTROL, "private, no-store")], Json(info)))
 }
 
@@ -112,18 +109,18 @@ pub(super) async fn read_apprise(
 }
 pub(super) async fn write_apprise(
     State(system): State<Arc<System>>,
-    Json(change): Json<crate::notifications::Change>,
+    Json(change): Json<crate::monitoring::notifications::Change>,
 ) -> Result<Json<Value>, (StatusCode, &'static str)> {
     apprise(system, Some(change)).await
 }
 pub(super) async fn apprise(
     system: Arc<System>,
-    change: Option<crate::notifications::Change>,
+    change: Option<crate::monitoring::notifications::Change>,
 ) -> Result<Json<Value>, (StatusCode, &'static str)> {
     if system.database.configured().is_none() {
         return Err((StatusCode::SERVICE_UNAVAILABLE, "服务未初始化"));
     }
-    crate::notifications::manage(change)
+    crate::monitoring::notifications::manage(change)
         .await
         .map(Json)
         .map_err(|msg| (StatusCode::BAD_REQUEST, msg))

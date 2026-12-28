@@ -1,5 +1,5 @@
 use super::probe;
-use crate::telemetry;
+use crate::infrastructure::telemetry;
 use cues::index;
 use rebuild::rebuild;
 use serde_json::Value;
@@ -136,7 +136,7 @@ pub(crate) fn lookup(
         return Some((p, None));
     }
     let key = blake3::hash(format!("cluster-v1:{path}:{version}:{duration}:{origin}").as_bytes());
-    let dir = crate::cache::path();
+    let dir = crate::infrastructure::cache::path();
     let dest = dir.join(format!("{key}.clusters"));
     if let Ok(f) = File::open(&dest)
         && let Ok(c) = serde_json::from_reader::<_, Clusters>(f.take(2 << 20))
@@ -162,4 +162,5 @@ pub(crate) fn lookup(
 }
 
 #[cfg(test)]
+#[path = "../../../../tests/app/playback/matroska/tests.rs"]
 mod tests;

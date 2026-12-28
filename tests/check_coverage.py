@@ -9,13 +9,14 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 REPORTS = ROOT / "coverage"
-MEDIA_APPS = ("inspector", "organizer", "subtitles")
+MEDIA_APPS = ("metadata", "inspector", "organizer", "subtitles", "subscriptions", "translation")
 
 
 def declaration_only(path):
     # LLVM emits no line records for modules containing only declarations.
     return path.name in {"mod.rs", "lib.rs"} and all(
         not line or line.startswith("//") or line == "#[cfg(test)]"
+        or re.fullmatch(r'#\[path = "[^"]*/tests/[^"]+\.rs"\]', line)
         or re.fullmatch(r"(?:pub(?:\(crate\))? )?(?:mod \w+|use [\w:]+);", line)
         for line in map(str.strip, path.read_text().splitlines())
     )
@@ -30,7 +31,7 @@ def test_lines(path):
         if indent is not None:
             yield number
             if line in (indent + "}", indent + "mod tests;") or re.fullmatch(
-                re.escape(indent) + r"(?:pub(?:\(\w+\))? )?use [\w:]+;", line
+                re.escape(indent) + r"(?:pub(?:\(\w+\))? )?use [\w:{}, ]+;", line
             ):
                 indent = None
     if indent is not None:
@@ -203,8 +204,8 @@ def server():
             path
             for base in (ROOT / "server", ROOT / "server/crates")
             for path in base.glob("*/src/**/*.rs")
-            if path.relative_to(ROOT / "server").parts[0] not in {"translation", "metadata", "subscriptions", *MEDIA_APPS}
-            and path.name != "tests.rs" and not declaration_only(path)
+            if path.relative_to(ROOT / "server").parts[0] not in MEDIA_APPS
+            and not declaration_only(path)
         } | {
             path for app in MEDIA_APPS
             for path in (ROOT / "server" / app / "core/src").rglob("*.rs")

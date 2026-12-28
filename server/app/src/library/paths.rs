@@ -1,4 +1,4 @@
-use crate::db::{self, Result, invalid};
+use crate::infrastructure::db::{self, Result, invalid};
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 

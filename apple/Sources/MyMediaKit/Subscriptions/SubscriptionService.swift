@@ -24,9 +24,12 @@ struct SubscriptionRequest: Encodable, Sendable {
   var includeFC2: Bool?
   var releaseDate: String?
   var bgm: Int?
+  var libraryId: String?
+  var groupId: String?
 
   enum CodingKeys: String, CodingKey {
     case kind, season, key, show, seasons, keys, enabled, tag, link, disconnect, minutes, compact
+    case libraryId, groupId
     case query = "q"
     case operation = "op"
     case role, ref, name, all, creditFilter, includeFC2, releaseDate, bgm

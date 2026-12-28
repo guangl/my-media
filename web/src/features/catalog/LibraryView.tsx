@@ -7,7 +7,10 @@ import { More } from "../common/More";
 import { ActionNotice, Notice } from "../ui/Notice";
 import { info, seasons } from "../libraries/fields";
 import { Works, catalogWorkKey } from "./Works";
-import { MovieSets } from "../collections/MovieSets";
+import { useMemo } from "react";
+import { movieWall } from "../collections/model";
+import { CollectionCards } from "../collections/CollectionCards";
+import { MovieSets, useMovieSets } from "../collections/MovieSets";
 import { FileActions } from "./FileActions";
 import { Duplicates } from "./Duplicates";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -70,7 +73,19 @@ export function LibraryView({
     queryKey: ["rules", lib.id],
     queryFn: () => api.scanRules({ libraryId: lib.id, action: "get" }),
   });
-  const table = useCatalogTable(items, selection, setSelection, setNotice);
+  const sets = useMovieSets(lib.id, lib.kind === "movie");
+
+  const canMerge =
+    lib.kind === "movie" &&
+    !catalog.query &&
+    !catalog.caption &&
+    !!sets.query.data?.groups.some((g) => !g.hidden && !g.id.startsWith("av:"));
+  const merged = !!(canMerge && (sets.mergeOverride ?? sets.query.data?.collapsed));
+  const wall = useMemo(
+    () => movieWall(items, sets.query.data, merged),
+    [items, sets.query.data, merged],
+  );
+  const table = useCatalogTable(wall.items, selection, setSelection, setNotice);
   const local = localOnly(lib.kind);
   return (
     <>
@@ -121,12 +136,25 @@ export function LibraryView({
             </Group>
           ) : (
             <h2>
-              {grouped ? "库内作品" : "库内文件"} · {first?.total ?? 0}
+              {merged
+                ? "电影 · " + (first?.total ?? 0) + " 个文件"
+                : (grouped ? "库内作品" : "库内文件") + " · " + (first?.total ?? 0)}
             </h2>
           )}
           <Group gap={6}>
-            {lib.kind === "movie" && <MovieSets library={lib.id} selection={selection} />}
-            {!local && !grouped && (
+            {canMerge && (
+              <Button
+                variant="subtle"
+                onClick={() => {
+                  reset();
+                  sets.setMerge(!merged);
+                }}
+              >
+                {merged ? "显示单片" : "合并显示系列"}
+              </Button>
+            )}
+            {lib.kind === "movie" && <MovieSets sets={sets} selection={selection} />}
+            {!grouped && (
               <FileActions
                 key={"files-" + lib.id}
                 lib={lib}
@@ -242,6 +270,7 @@ export function LibraryView({
         ) : (
           <CatalogRows
             more={more}
+            cards={<CollectionCards groups={wall.groups} open={sets.setTarget} />}
             key={JSON.stringify(key)}
             rows={table.getRowModel().rows}
             kind={lib.kind}

@@ -1,218 +1,196 @@
-//! Automatic public lookup. Keep the first verified translation fallback while
-//! giving each provider a chance to return a track in the library language.
+//! Bridge the task lease, local audio verifier and optional remote lookup.
 use super::{
     local::Track,
-    resolve::{skipped, validate},
-    timing::Inspector,
+    resolve::{Translation, skipped, validate},
+    timing::{self, Inspector},
 };
 use crate::{
-    db, library,
-    media::subtitle_text,
-    subtitles::{Task, archive, opensubtitles, setting, shooter},
+    infrastructure::{
+        db,
+        rpc::{
+            self,
+            mymedia::subtitles::v1::{LookupRequest, LookupResponse},
+        },
+        translation_client::translation_retries,
+    },
+    library,
+    subtitles::{Task, host::snapshot, setting},
 };
-use std::path::Path;
-use subtitle_core::{Cue, Work};
+use std::{path::Path, time::Duration};
+use subtitle_core::{
+    Cue, Work,
+    discovery::archive::Metadata,
+    parse,
+    providers::REJECTED,
+    search::{self, Candidate, Fingerprints, Host, Resolver},
+};
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum Provider {
-    OpenSubtitles,
-    Shooter,
-    Archive,
+struct Lookup<'a> {
+    pool: &'a db::Db,
+    task: &'a Task,
+    inspector: &'a mut Inspector,
+    endpoint: Option<String>,
+    allow_remote_translation: bool,
+    policy: &'a mut Translation,
 }
 
-// Without translation, a native subtitle can still be worth waiting for.
-// With a verified fallback, check for native tracks without delaying it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Scope {
-    TargetOnly,
-    IncludeForeign,
-    HaveFallback,
-}
-
-pub(super) fn enabled(setting: Option<&str>, subscribed: bool, intake: bool) -> bool {
-    match setting {
-        Some("1") => true,
-        None => subscribed && intake,
-        _ => false,
+impl Host for Lookup<'_> {
+    type Track = Track;
+    fn remote(&self) -> bool {
+        self.endpoint.is_some()
     }
-}
-
-pub(super) fn providers(t: &Task, auto: bool, key: bool) -> Vec<Provider> {
-    if t.private_media() || t.review {
-        return Vec::new();
+    fn skip(&mut self, reason: &'static str) {
+        skipped(self.inspector, reason)
     }
-    let mut out = Vec::new();
-    if key {
-        out.push(Provider::OpenSubtitles);
+    async fn stage(&mut self, stage: &'static str) -> Work<()> {
+        self.task.stage(self.pool, stage).await
     }
-    if auto
-        && matches!(
-            t.kind.as_str(),
-            "movie" | "series" | "anime" | "documentary"
+    async fn verify(&mut self, c: Candidate, by_title: bool) -> Work<Option<Track>> {
+        validate(
+            self.task,
+            &c.label,
+            c.matched,
+            c.cues,
+            self.inspector,
+            by_title,
         )
-    {
-        out.push(Provider::Shooter);
-        out.push(Provider::Archive);
+        .await
     }
-    out
+
+    async fn archive_metadata(&mut self, wait: bool) -> Work<Option<Metadata>> {
+        snapshot::identity(self.pool, self.task, wait).await
+    }
+
+    async fn lookup(&mut self, input: Fingerprints, foreign: bool) -> Work<Vec<Candidate>> {
+        let task = self.task;
+        if task.private_media() || task.review || !task.valid() {
+            return Ok(vec![]);
+        }
+        // An optional service-side copy is separate from the verified library
+        // publication. Never expose media paths or reuse a previous task's name.
+        let token = setting("MYMEDIA_SUBTITLES_OUTPUT_TOKEN").unwrap_or_default();
+        let export =
+            !token.is_empty() && setting("MYMEDIA_SUBTITLES_EXPORT").as_deref() == Some("1");
+        // A local translator is not required when the subtitle service
+        // has its own. An already verified fallback still wins over a new translation.
+        let translate = self.allow_remote_translation
+            && !token.is_empty()
+            && setting("MYMEDIA_SUBTITLES_TRANSLATE").as_deref() == Some("1");
+        let destination = if export {
+            let id = blake3::hash(
+                format!(
+                    "{}:{}:{}:{}",
+                    task.file_id, task.version, task.language, task.lease
+                )
+                .as_bytes(),
+            );
+            format!("{id}.srt")
+        } else {
+            String::new()
+        };
+        let request = LookupRequest {
+            destination,
+            translate,
+            retries: translate.then(translation_retries).flatten(),
+            opensubtitles_hash: input.open_hash,
+            shooter_hash: input.shooter_hash,
+            size: input.size,
+            language: task.language.clone(),
+            duration: task.duration,
+            allow_foreign: foreign,
+            ..Default::default()
+        };
+        let response: LookupResponse = rpc::call_with(
+            self.endpoint.as_deref().ok_or(REJECTED)?,
+            "/mymedia.subtitles.v1.SubtitlesService/Lookup",
+            &request,
+            if export || translate { &token } else { "" },
+            Duration::from_secs(if translate { 1800 } else { 75 }),
+        )
+        .await
+        .map_err(|_| subtitle_core::providers::UNAVAILABLE)?;
+        decode(response)
+    }
 }
 
-enum Search {
-    OpenSubtitles(opensubtitles::Search),
-    Shooter(shooter::Search),
-    Archive(archive::Search),
-}
-
-struct Candidate {
-    label: String,
-    matched: bool,
-    cues: Vec<Cue>,
-    source: String,
-}
-
-impl Provider {
-    fn stage(self) -> &'static str {
-        match self {
-            Self::OpenSubtitles => "查找 OpenSubtitles 指纹字幕",
-            Self::Shooter => "按影片指纹查找射手字幕",
-            Self::Archive => "按片名、年份与集号查找档案字幕",
+impl Resolver for Lookup<'_> {
+    type Check = timing::Check;
+    async fn can_verify_japanese(&mut self) -> bool {
+        timing::can_verify_japanese().await
+    }
+    async fn inspect_private(&mut self, original: bool, cues: &[Cue]) -> Work<Option<Self::Check>> {
+        if original {
+            self.inspector.japanese(self.task, cues).await
+        } else {
+            self.inspector
+                .by_title(self.task, cues, &self.task.language)
+                .await
         }
     }
+    fn accepts(&mut self, matched: bool) -> bool {
+        self.policy.accepts(matched)
+    }
+    fn track(cues: Vec<Cue>, check: Self::Check, matched: bool) -> Track {
+        Track {
+            cues,
+            check,
+            matched,
+        }
+    }
+}
 
-    async fn search(self, pool: &db::Db, t: &Task, scope: Scope) -> Work<Option<Search>> {
-        let foreign = scope == Scope::IncludeForeign;
-        Ok(match self {
-            Self::OpenSubtitles => {
-                opensubtitles::Search::new(Path::new(&t.path), &t.language, foreign)
-                    .await?
-                    .map(Search::OpenSubtitles)
+fn decode(response: LookupResponse) -> Work<Vec<Candidate>> {
+    if response.candidates.len() > 3 {
+        return Err(REJECTED);
+    }
+    response
+        .candidates
+        .into_iter()
+        .map(|track| {
+            if track.label.is_empty()
+                || track.label.len() > 64
+                || track.label.chars().any(char::is_control)
+                || track.source.len() > 120
+                || track.source.chars().any(char::is_control)
+                || track.srt.len() > 4 * 1024 * 1024
+            {
+                return Err(REJECTED);
             }
-            Self::Shooter => shooter::Search::new(t, foreign).await?.map(Search::Shooter),
-            Self::Archive => archive::Search::new(pool, t, foreign, scope != Scope::HaveFallback)
-                .await?
-                .map(Search::Archive),
+            Ok(Candidate {
+                label: track.label,
+                matched: track.matched,
+                cues: parse(track.srt.as_bytes())?,
+                source: track.source,
+            })
         })
-    }
-}
-
-impl Search {
-    async fn next(&mut self, t: &Task) -> Option<Work<Candidate>> {
-        Some(match self {
-            Self::OpenSubtitles(search) => search.next().await?.map(|(c, cues)| Candidate {
-                label: c.label,
-                matched: c.matched,
-                cues,
-                source: "OpenSubtitles 指纹匹配字幕".into(),
-            }),
-            Self::Shooter(search) => search.next(t).await?.map(|(c, cues)| Candidate {
-                label: c.label.into(),
-                matched: c.matched,
-                cues,
-                source: "射手指纹匹配字幕".into(),
-            }),
-            Self::Archive(search) => search.next(t).await?.map(|(c, cues)| Candidate {
-                label: c.label.into(),
-                matched: c.matched,
-                cues,
-                source: format!("档案字幕 {}", c.source),
-            }),
-        })
-    }
-}
-
-pub(super) fn dialogue(cues: &[Cue], label: &str) -> bool {
-    subtitle_text::dialogue(cues, label, true)
-}
-
-// A title-only match cannot use the leniency allowed for a local sidecar or
-// exact file hash. Skip trailers, sparse samples and single-scene transcripts.
-pub(super) fn distributed(cues: &[Cue], duration: f64) -> bool {
-    if !duration.is_finite() || !(90.0..=21_600.0).contains(&duration) {
-        return false;
-    }
-    let needed = (duration / 360.).ceil().clamp(2., 10.) as usize;
-    let mut thirds = [0usize; 3];
-    let mut previous = None;
-    for cue in cues {
-        if cue.start < 0 || cue.end <= cue.start || cue.end as f64 > duration * 1000. {
-            return false;
-        }
-        if previous.is_some_and(|last| cue.start < last + 500)
-            || !cue.text.chars().any(char::is_alphabetic)
-        {
-            continue;
-        }
-        let slot = (cue.start as f64 * 3. / (duration * 1000.)) as usize;
-        thirds[slot.min(2)] += 1;
-        previous = Some(cue.start);
-    }
-    thirds.into_iter().all(|count| count >= needed)
+        .collect()
 }
 
 pub(super) async fn find(
     pool: &db::Db,
     t: &Task,
-    mut scope: Scope,
+    local: Option<Track>,
     inspector: &mut Inspector,
+    policy: &mut Translation,
 ) -> Work<Option<(Track, String)>> {
-    let auto = enabled(
+    let auto = search::enabled(
         setting("MYMEDIA_AUTO_SUBTITLE_SOURCES").as_deref(),
         setting("MYMEDIA_SUBSCRIPTIONS_URL").is_some()
             && setting("MYMEDIA_SUBSCRIPTIONS_TOKEN").is_some(),
         t.auto_fill && !t.private_media() && library::subscription_root(Path::new(&t.root)),
     );
-    let mut fallback = None;
-    for provider in providers(t, auto, setting("MYMEDIA_OPENSUBTITLES_API_KEY").is_some()) {
-        t.stage(pool, provider.stage()).await?;
-        let mut search = match provider.search(pool, t, scope).await {
-            Ok(Some(search)) => search,
-            Ok(None) => continue,
-            Err(reason) => {
-                skipped(inspector, reason);
-                continue;
-            }
-        };
-        loop {
-            t.stage(pool, "下载字幕并核对语言和时间轴").await?;
-            let candidate = match search.next(t).await {
-                Some(Ok(c)) => c,
-                Some(Err(reason)) => {
-                    skipped(inspector, reason);
-                    continue;
-                }
-                None => break,
-            };
-            let by_title = matches!(provider, Provider::Archive);
-            if !candidate.matched && scope != Scope::IncludeForeign {
-                continue;
-            }
-            if by_title && !distributed(&candidate.cues, t.duration) {
-                inspector.reject_candidate();
-                continue;
-            }
-            let Some(track) = validate(
-                t,
-                &candidate.label,
-                candidate.matched,
-                candidate.cues,
-                inspector,
-                by_title,
-            )
-            .await?
-            else {
-                continue;
-            };
-            if let Search::Archive(archive) = &search {
-                archive.select(t);
-            }
-            if track.matched {
-                return Ok(Some((track, candidate.source)));
-            }
-            // Searches order target languages before foreign languages.
-            fallback = Some((track, format!("外语字幕下载翻译 · {}", candidate.source)));
-            scope = Scope::HaveFallback;
-            break;
-        }
-    }
-    Ok(fallback)
+    let scope = policy.scope(local.is_some());
+    let mut host = Lookup {
+        pool,
+        task: t,
+        inspector,
+        policy,
+        endpoint: setting("MYMEDIA_SUBTITLES_URL"),
+        allow_remote_translation: scope != search::Scope::HaveFallback,
+    };
+    search::resolve(t, auto, scope, local, &mut host).await
 }
+
+#[cfg(test)]
+#[path = "../../../../tests/app/subtitles/process/discover/tests.rs"]
+mod tests;

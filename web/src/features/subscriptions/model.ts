@@ -36,6 +36,7 @@ export type Show = {
   enabled: boolean;
 };
 export type Job = {
+  movieId?: string;
   n?: number;
   readiness?: { ready: boolean; reason: string };
   key?: string;
@@ -76,14 +77,20 @@ export type Item = {
   updated: number;
   enabled: boolean;
 };
+export function searchText(value: string) {
+  return value
+    .normalize("NFKC")
+    .toLowerCase()
+    .replace(/[\p{P}\p{S}\s]+/gu, "");
+}
 export function filterItems(items: Item[], text: string, type: string, status: string) {
-  const query = text.trim().toLowerCase();
+  const query = searchText(text);
   if (!type && !status && !query) return items;
   return items.filter(
     (r) =>
       (!type || type === r.typeName) &&
       (!status || status === r.status) &&
-      (!query || r.title.toLowerCase().includes(query)),
+      (!query || searchText(r.title).includes(query)),
   );
 }
 export type Role = "director" | "actor" | "actress";
@@ -102,6 +109,15 @@ export type PersonRule = Pick<Person, "ref" | "name"> & {
 
 export type Snapshot = {
   pendingMigration?: number;
+  qualityScan?: {
+    month: string;
+    checked: number;
+    total: number;
+    upgraded: number;
+    pending: number;
+    failed: number;
+  };
+  upgrades?: (Job & { version: { title: string } })[];
   downloader?: { connected: boolean } | null;
   anibt?: {
     connected: boolean;

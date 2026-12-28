@@ -32,6 +32,7 @@
     }
 
     @Test(
+      ExclusiveAppKitInput(),
       .enabled("Requires keyboard navigation") {
         await MainActor.run { NSApplication.shared.isFullKeyboardAccessEnabled }
       })
@@ -87,7 +88,8 @@
       #expect(narrow.frame.maxY == 228)
     }
 
-    @Test func previewOpensAtTheButtonAndSwitchesMenusWithoutAnExtraClick() async throws {
+    @Test(ExclusiveAppKitInput())
+    func previewOpensAtTheButtonAndSwitchesMenusWithoutAnExtraClick() async throws {
       let playback = GalleryPlayback()
       let host = SubscriptionWindow(PlayerPreview(playback: playback), width: 620)
       defer { host.close() }

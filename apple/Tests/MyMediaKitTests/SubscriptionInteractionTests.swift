@@ -5,7 +5,7 @@
 
   @testable import MyMediaKit
 
-  @Suite(.serialized) @MainActor struct SubscriptionInteractionTests {
+  @Suite(.serialized, ExclusiveAppKitInput()) @MainActor struct SubscriptionInteractionTests {
     @Test func seriesUsesTheConfirmedSeasonListInOneRequest() async throws {
       let fixture = SubscriptionFixture()
       let service = fixture.service

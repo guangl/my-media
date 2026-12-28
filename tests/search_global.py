@@ -11,15 +11,14 @@ def check_global(api, db, root, synced, first, target):
                                      roots=[str(movies)], provider="local"))["id"]
     wait_for(api, "completed")
     # These catalog rows have no files. A startup rescan would mark them missing.
-    db.execute("""UPDATE mymedia.library SET rules='{"watch":false}', dirty_at=NULL WHERE id=%s""", (other,))
+    db.execute("""UPDATE mymedia.library SET watch=false, dirty_at=NULL WHERE id=%s""", (other,))
     db.execute(
         """INSERT INTO mymedia.catalog
         (library_id,root,path,fingerprint,series,season,episode,year,technical,
-         problem,provider,external_id,fields)
+         problem,provider,external_id,meta_title,meta_actors,meta_characters,meta_summary)
         SELECT %s,%s,'film-'||i,'fixture','航海故事'||(i/2),'','','2025',
           '','','local','test'||i,
-          jsonb_build_object('title',CASE WHEN i=1 THEN '孩子' ELSE '航海故事'||(i/2) END,
-          'actors','花泽香菜','characters','星河','summary','孩子')
+          CASE WHEN i=1 THEN '孩子' ELSE '航海故事'||(i/2) END,'花泽香菜','星河','孩子'
         FROM generate_series(1,110) i""", (other, str(movies)))
     synced()
 
@@ -68,15 +67,16 @@ def check_global(api, db, root, synced, first, target):
     episode = db.execute(
         "SELECT id::text FROM mymedia.catalog WHERE library_id=%s AND external_id='tt000012'",
         (first,)).fetchone()[0]
-    db.execute("""INSERT INTO mymedia.guide(provider,external_id,language,mapping,entries)
-        SELECT 'local','tt000012','zh-CN','',jsonb_agg(jsonb_build_object('season',s,'episode',i))
+    db.execute("""INSERT INTO mymedia.guide(provider,external_id,language,mapping) VALUES ('local','tt000012','zh-CN','');
+        INSERT INTO mymedia.guide_episode(provider,external_id,language,mapping,position,season,episode)
+        SELECT 'local','tt000012','zh-CN','',row_number() over (order by s,i),s,i
         FROM generate_series(0,2) s, generate_series(1,15) i WHERE s<>1 OR i<=12""")
     seasons = api("Shelf", dict(action="home"))["recentSeasons"]
     assert next(s for s in seasons if s["itemId"] == episode) == dict(
         itemId=episode, available=1, total=12)
     db.execute("DELETE FROM mymedia.guide WHERE provider='local' AND external_id='tt000012'")
     # A metadata edit on a standalone film is not a new episode or version.
-    db.execute("UPDATE mymedia.catalog SET fields=fields || jsonb_build_object('status','released') WHERE library_id=%s AND path='film-1'", (other,))
+    db.execute("UPDATE mymedia.catalog SET meta_status='released' WHERE library_id=%s AND path='film-1'", (other,))
     home = api("Shelf", dict(action="home"))
     for section in ("recent", "updated"):
         works = db.execute("SELECT series FROM mymedia.catalog WHERE id=ANY(%s::uuid[]) AND library_id=%s", (home[section], other)).fetchall()
@@ -116,9 +116,8 @@ def check_global(api, db, root, synced, first, target):
 
 
 def check_rules(api, db, library, rows):
-    db.execute("""UPDATE mymedia.catalog SET fields=fields||jsonb_build_object(
-        'status','Ended','genres','动画,冒险','rating',CASE path
-        WHEN 'film-1' THEN 'N/A' ELSE '8.4' END) WHERE library_id=%s""", (library,))
+    db.execute("""UPDATE mymedia.catalog SET meta_status='Ended',meta_genres='动画,冒险',meta_rating=CASE path
+        WHEN 'film-1' THEN 'N/A' ELSE '8.4' END WHERE library_id=%s""", (library,))
     request = dict(decade="2020", year="2025", genres="动画", provider="local",
                    actors="香菜", minRating="8", maxRating="8.5", status="ended")
 
@@ -139,12 +138,15 @@ def check_rules(api, db, library, rows):
     for rules in [criteria(minRating="NaN"), criteria(year="abc"), criteria(watch="other"),
                   criteria(minRating="8", maxRating="3"), criteria(foo="1"), criteria(year="2025") * 2]:
         api("Catalog", dict(libraryId=library, criteria=rules), 400)
-    db.execute("""UPDATE mymedia.catalog SET fields=fields||CASE path
-        WHEN 'film-2' THEN '{"bangumiScore":"8.7","bangumiVotes":"34","imdbScore":"6.2"}'::jsonb
-        WHEN 'film-3' THEN '{"bangumiScore":"8.2","bangumiVotes":"300","imdbScore":"9.3"}'::jsonb
-        ELSE '{"bangumiScore":"N/A"}'::jsonb END,
-        media_info=CASE WHEN path='film-2' THEN '{"atmos":"yes","range":"Dolby Vision"}'::jsonb
-        ELSE '{}'::jsonb END WHERE library_id=%s""", (library,))
+    db.execute("""INSERT INTO mymedia.catalog_rating(item_id,provider,score,votes)
+        SELECT id,'bangumi',CASE path WHEN 'film-2' THEN '8.7' WHEN 'film-3' THEN '8.2' ELSE 'N/A' END,
+            CASE path WHEN 'film-2' THEN '34' WHEN 'film-3' THEN '300' END FROM mymedia.catalog WHERE library_id=%s""",(library,))
+    db.execute("""INSERT INTO mymedia.catalog_rating(item_id,provider,score)
+        SELECT id,'imdb',CASE path WHEN 'film-2' THEN '6.2' ELSE '9.3' END
+        FROM mymedia.catalog WHERE library_id=%s AND path IN ('film-2','film-3')""",(library,))
+    db.execute("""UPDATE mymedia.catalog SET
+        probe_atmos=CASE WHEN path='film-2' THEN 'yes' END,
+        probe_range=CASE WHEN path='film-2' THEN 'Dolby Vision' END WHERE library_id=%s""", (library,))
     def ordered(sort, **filters):
         return [i["path"] for i in api("Catalog", dict(libraryId=library, sort=sort,
                 criteria=criteria(**filters))).get("items", [])]
@@ -163,9 +165,9 @@ def check_featured(api, db, library, root):
     # The last import is episode 12. Episode zero and season zero are specials.
     rows = db.execute('''INSERT INTO mymedia.catalog
         (library_id,root,path,fingerprint,series,season,episode,year,technical,
-         problem,provider,external_id,fields,added_at)
+         problem,provider,external_id,added_at)
         SELECT %s,%s,'Banner.S0'||s||'E'||lpad(i::text,2,'0')||'.mp4','fixture',
-               'Banner',s::text,i::text,'2026','','','local','banner','{}',
+               'Banner',s::text,i::text,'2026','','','local','banner',
                now()-(12-i)*interval '1 minute'
         FROM generate_series(0,1) s, generate_series(0,12) i WHERE s=1 OR i=1
         RETURNING season,episode,id::text''', (library, str(root))).fetchall()
@@ -177,9 +179,22 @@ def check_featured(api, db, library, root):
         assert home["recent"][0] == episodes[12]
 
     check(1)
+    alternate = db.execute('''INSERT INTO mymedia.catalog
+        (library_id,root,path,fingerprint,series,season,episode,year,technical,
+         problem,provider,external_id,added_at)
+        SELECT library_id,root,'Banner.S01E04.720p.mp4','alternate',series,season,episode,year,
+               technical,problem,provider,external_id,added_at
+        FROM mymedia.catalog WHERE id=%s RETURNING id::text''', (episodes[4],)).fetchone()[0]
     db.execute('''INSERT INTO mymedia.resume(watch_key,item_id,started,position)
         SELECT mymedia.cut_key(library_id,path,manual_cut),id,now(),84
         FROM mymedia.catalog WHERE id=%s''', (episodes[4],))
     check(4)
+    home = api("Shelf", dict(action="home"))
+    assert episodes[4] in home["continuing"] and alternate not in home["continuing"]
+    assert not {episodes[4], alternate}.intersection(home["following"])
     db.execute("UPDATE mymedia.resume SET watched=true,position=0 WHERE item_id=%s", (episodes[4],))
     check(5)
+    home = api("Shelf", dict(action="home"))
+    assert episodes[5] in home["nextUp"] and episodes[5] in home["following"]
+    assert not {episodes[4], alternate}.intersection(home.get("continuing", []))
+    assert not {episodes[4], alternate}.intersection(home["following"])

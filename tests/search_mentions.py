@@ -1,6 +1,5 @@
 """Independent catalog fixtures with zero, three and six earlier synopsis hits."""
 
-from psycopg.types.json import Jsonb
 
 
 def check_quality(db, library, synced, query):
@@ -30,9 +29,9 @@ def check_quality(db, library, synced, query):
                 (71 + i, {"title": title}),
             ]:
                 db.execute(
-                    """UPDATE mymedia.catalog SET fields=%s,external_id=%s,
+                    """UPDATE mymedia.catalog SET meta_title=%s,meta_summary=%s,external_id=%s,
                        revision=revision+1 WHERE library_id=%s AND path=%s""",
-                    (Jsonb(fields), f"qa-{row + 10}", library, f"episode-{row:06}"),
+                    (fields.get("title"),fields.get("summary"), f"qa-{row + 10}", library, f"episode-{row:06}"),
                 )
     synced()
     for group, cases in groups.items():
@@ -47,9 +46,9 @@ def check_quality(db, library, synced, query):
             original = [row["path"] for row in sorted(rows, key=lambda r: r["id"])]
             assert target in paths, (term, paths)
             raw = db.execute(
-                """SELECT path FROM mymedia.catalog
+                """SELECT path FROM mymedia.catalog_item
                    WHERE library_id=%s AND NOT removed
-                   AND strpos(lower(path||' '||series||' '||fields::text||' '||external_id),
+                   AND strpos(lower(path||' '||series||' '||mymedia.search_terms(id)||' '||external_id),
                               lower(%s))>0 ORDER BY id LIMIT 5""",
                 (library, term),
             ).fetchall()

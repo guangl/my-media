@@ -1,5 +1,5 @@
 use crate::{
-    db,
+    infrastructure::db,
     media::{self, bandwidth::Input, discs},
 };
 use axum::http::StatusCode;
@@ -236,4 +236,5 @@ fn probe(path: &str) -> Command {
 type Http = std::result::Result<axum::response::Response, StatusCode>;
 
 #[cfg(test)]
+#[path = "../../../tests/app/playback/tests.rs"]
 mod tests;

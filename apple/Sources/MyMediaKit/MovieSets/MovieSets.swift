@@ -25,6 +25,7 @@ struct MovieSet: Identifiable, Decodable {
   let hidden, custom: Bool
   let owned, missing: Int
   let items: [Film]
+  var libraryId: String?
 
   var coverIDs: [String] { items.compactMap { $0.defaultVersion?.id } }
 
@@ -104,5 +105,33 @@ extension PlaybackClient {
       throw URLError(.badServerResponse)
     }
     return try JSONDecoder().decode(MovieSets.self, from: data)
+  }
+}
+
+struct MovieSetSubscriptions: Decodable, Sendable {
+  let states: [String: String]
+  let added: Int
+  let failed: [String]
+  let live, preview: Bool
+
+  func remaining(in group: MovieSet) -> [String] {
+    group.items.filter {
+      $0.versions.isEmpty && !$0.future && !$0.date.isEmpty && states[$0.key] == "缺失"
+    }.map(\.key)
+  }
+
+  func feedback(in group: MovieSet) -> String {
+    let names = group.items.filter { failed.contains($0.key) }.map(\.title).joined(separator: "、")
+    let result = "新增 \(added) 部订阅。"
+    return names.isEmpty ? result : result + "未能订阅「\(names)」，请重试或检查已有订阅。"
+  }
+}
+
+extension SubscriptionService {
+  func collection(_ group: MovieSet, keys: [String] = []) async throws -> MovieSetSubscriptions {
+    guard let library = group.libraryId else { throw URLError(.unsupportedURL) }
+    let request = SubscriptionRequest(keys: keys, libraryId: library, groupId: group.id)
+    let data = try await send("collection", request)
+    return try JSONDecoder().decode(MovieSetSubscriptions.self, from: data)
   }
 }

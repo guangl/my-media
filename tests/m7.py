@@ -288,13 +288,15 @@ def exercise(root, db, api, season, qb):
             segments = db.execute("SELECT status,updated FROM mymedia.segment_analysis").fetchall()
             raise AssertionError((state, detail, segments))
         time.sleep(0.2)
-    candidates = db.execute("""SELECT c.path,s.status,s.candidates FROM mymedia.segment_analysis s
+    candidates = db.execute("""SELECT c.path,s.status,
+        ARRAY(SELECT starts FROM mymedia.segment_candidate WHERE item_id=s.item_id ORDER BY position)
+        FROM mymedia.segment_analysis s
         JOIN mymedia.catalog c ON c.id=s.item_id ORDER BY c.path""").fetchall()
     for i, (path, status, marks) in enumerate(candidates, 1):
         assert (
             status == "done"
             and len(marks) == 1
-            and abs(marks[0]["start"] - 4 * i) <= 0.5
+            and abs(marks[0] - 4 * i) <= 0.5
         ), (path, status, marks)
     report = request(deep)[0]
     issues = {f["kind"]: f["at"] for f in report["findings"]}
@@ -333,13 +335,8 @@ def exercise(root, db, api, season, qb):
         )
 
         assert db.execute("SELECT count(*) FROM mymedia.resume").fetchone() == before
-    config = {
-        "provider": "qbittorrent",
-        "endpoint": f"http://127.0.0.1:{qb.server_port}",
-    }
-    api("Services", dict(config, action="save"))
     # The protection checks need a destination outside the source directory.
-    db.execute("""UPDATE mymedia.library SET naming='{title}',rules='{"watch":false}' WHERE id=%s""", (lib,))
+    db.execute("""UPDATE mymedia.library SET naming='{title}',watch=false WHERE id=%s""", (lib,))
     files = base + "files/" + lib
     sub = first.with_suffix(".zh.srt")
     sub.write_text("1\n00:00:00,000 --> 00:00:00,800\n字幕\n")
@@ -467,6 +464,7 @@ if __name__ == "__main__":
                     root,
                     1,
                     PATH=str(root) + os.pathsep + os.environ["PATH"],
+                    MYMEDIA_QBITTORRENT_URL=f"http://127.0.0.1:{qb.server_port}",
                     M7_SLOW=str(root / "slow"),
                     M7_FFMPEG=shutil.which("ffmpeg"),
                 ) as api:

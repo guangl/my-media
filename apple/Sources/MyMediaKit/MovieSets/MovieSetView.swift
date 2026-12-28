@@ -78,13 +78,27 @@ struct MovieSetView: View {
   @State private var clips: [String: Clip] = [:]
   @State private var failed = false
   @State private var retry = 0
+  @State private var refreshed: MovieSet?
 
   var body: some View {
-    MovieSetContent(client: client, group: group, clips: clips, failed: failed) { retry += 1 }
-      .task(id: retry) {
+    let current = refreshed ?? group
+    MovieSetContent(client: client, group: current, clips: clips, failed: failed) { retry += 1 }
+      .task(id: group.id) {
+        guard let library = group.libraryId, group.missing > 0 else { return }
+        while !Task.isCancelled {
+          if let report = try? await client.movieSets(library),
+            let next = report.visible.first(where: { $0.id == group.id })
+          {
+            refreshed = next
+            if next.missing == 0 { break }
+          }
+          do { try await Task.sleep(for: .seconds(20)) } catch { break }
+        }
+      }
+      .task(id: current.coverIDs + [String(retry)]) {
         failed = false
         do {
-          let ids = group.items.flatMap(\.versions).filter(\.playable).map(\.id)
+          let ids = current.items.flatMap(\.versions).filter(\.playable).map(\.id)
           let results = try await client.clips(ids)
           try Task.checkCancellation()
           clips = Dictionary(results.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
@@ -120,6 +134,7 @@ private struct MovieSetTile: View {
   let film: MovieSet.Film
   let clip: Clip?
   let number: Int
+  let subscription: String?
   @Environment(\.cinemaStyle) private var style
 
   @ViewBuilder private var cover: some View {
@@ -153,8 +168,10 @@ private struct MovieSetTile: View {
         .overlay(alignment: .topTrailing) {
           if let progress, progress.item.progress.watched {
             MediaBadge("已看", symbol: "checkmark")
-          } else if clip == nil {
-            MediaBadge(film.status)
+          } else if clip != nil {
+            MediaBadge("已入库")
+          } else {
+            MediaBadge(subscription ?? film.status)
           }
         }
         .overlay(alignment: .bottomLeading) {
@@ -193,8 +210,158 @@ struct MovieSetContent: View {
   let clips: [String: Clip]
   let failed: Bool
   let retry: () -> Void
+  @State private var subscriptions: MovieSetSubscriptions?
+  @State private var saving = false
+  @State private var feedback = ""
+  @State private var issue = ""
+  @State private var generation = 0
   @Environment(\.cinemaStyle) private var style
+  @Environment(\.colorScheme) private var scheme
+  @Environment(\.mediaTint) private var custom
   @Environment(\.dynamicTypeSize) private var typeSize
+
+  private func update(_ keys: [String] = []) async {
+    guard !saving else { return }
+    generation += 1
+    let request = generation
+    if !keys.isEmpty {
+      saving = true
+      feedback = ""
+    }
+    defer { if generation == request { saving = false } }
+    do {
+      let service = SubscriptionService(address: client.address)
+      let result = try await service.collection(group, keys: keys)
+      guard generation == request, !Task.isCancelled else { return }
+      subscriptions = result
+      issue = ""
+      if !keys.isEmpty { feedback = result.feedback(in: group) }
+    } catch {
+      if generation == request && !Task.isCancelled { issue = error.localizedDescription }
+    }
+  }
+
+  private func refillMenu(_ keys: [String]) -> some View {
+    let accent = MediaPalette.link(custom, scheme: scheme)
+    return HStack(spacing: 0) {
+      Button {
+        Task { await update(keys) }
+      } label: {
+        Text("补齐 \(keys.count) 部")
+          .padding(.horizontal, 14)
+          .frame(minHeight: MediaMetrics.height)
+          .contentShape(Rectangle())
+      }
+      .accessibilityLabel("一键补齐缺失作品，共 \(keys.count) 部")
+      .help("订阅全部 \(keys.count) 部缺失影片")
+      Rectangle().fill(.secondary.opacity(0.28)).frame(width: 1, height: 16)
+      Menu {
+        Section("选择一部订阅") {
+          ForEach(group.items.filter { keys.contains($0.key) }, id: \.key) { film in
+            Button {
+              Task { await update([film.key]) }
+            } label: {
+              Text(film.title)
+              Text(film.date)
+            }
+            .accessibilityLabel("订阅 " + film.title)
+          }
+        }
+      } label: {
+        HStack(spacing: 5) {
+          Text("选片")
+          Image(systemName: "chevron.down").font(.caption2.bold())
+        }
+        .padding(.horizontal, 12)
+        .frame(minHeight: MediaMetrics.height)
+        .contentShape(Rectangle())
+      }
+      #if os(macOS)
+        .menuStyle(.button)
+      #endif
+      .menuIndicator(.hidden)
+      .accessibilityLabel("选择单片订阅")
+      .help("选择一部订阅")
+    }
+    .font(.callout.weight(.semibold))
+    .buttonStyle(.plain)
+    .foregroundStyle(accent)
+    .background(accent.opacity(0.12), in: .rect(cornerRadius: 11, style: .continuous))
+    .disabled(saving)
+  }
+
+  private func actions(_ queue: [Clip]) -> some View {
+    let keys = subscriptions?.remaining(in: group) ?? []
+    return HStack(spacing: 10) {
+      if failed {
+        MediaRetry("读取版本失败，重试", action: retry)
+      } else if let first = queue.first {
+        PlaybackLink {
+          PlayerScreen(client: client, clip: first, episodes: queue, mode: "auto", movieSet: true)
+        } label: {
+          ViewThatFits(in: .horizontal) {
+            Label("按顺序播放 \(queue.count) 部", systemImage: "play.fill").fixedSize()
+            Label("播放", systemImage: "play.fill").fixedSize()
+            Image(systemName: "play.fill")
+          }
+        }
+        .accessibilityLabel("按顺序播放 \(queue.count) 部")
+        .buttonStyle(MediaButtonStyle(.primary))
+      } else if !group.coverIDs.isEmpty && clips.isEmpty {
+        MediaLoading("正在读取版本…")
+      }
+      if !keys.isEmpty && issue.isEmpty {
+        refillMenu(keys).layoutPriority(1)
+      }
+    }
+  }
+
+  private var description: some View {
+    VStack(alignment: .leading, spacing: 12) {
+      MediaHeading(group.title)
+      Text(group.counts).font(.subheadline).foregroundStyle(.secondary)
+      if !group.summary.isEmpty { Text(group.summary).lineLimit(4) }
+    }.frame(maxWidth: .infinity, alignment: .leading)
+  }
+
+  private func header(_ queue: [Clip]) -> some View {
+    ViewThatFits(in: .horizontal) {
+      HStack(spacing: 20) {
+        MovieSetPoster(group: group, client: client, width: 116)
+        VStack(alignment: .leading, spacing: 12) {
+          description
+          actions(queue).fixedSize()
+        }.frame(minWidth: 320)
+      }
+      VStack(alignment: .leading, spacing: 16) {
+        HStack(spacing: 14) {
+          MovieSetPoster(group: group, client: client, width: 80)
+          description
+        }
+        actions(queue)
+      }
+    }.mediaCard()
+  }
+
+  @ViewBuilder private var subscriptionStatus: some View {
+    if group.missing > 0 {
+      if group.libraryId == nil {
+        Text("更新片屿服务端后可补齐缺失作品。").foregroundStyle(.secondary)
+      } else if !issue.isEmpty {
+        MediaRetry(issue + "，重试") { Task { await update() } }
+      } else if let subscriptions {
+        if subscriptions.preview {
+          Text("当前为模拟模式，不会下载。").font(.caption)
+        } else if !subscriptions.live {
+          Text("自动调度已暂停，恢复后才会下载。").font(.caption)
+        }
+      } else {
+        MediaLoading("正在核对订阅…")
+      }
+      if saving { MediaLoading("正在添加订阅…") }
+      if !feedback.isEmpty { Text(feedback).font(.callout) }
+    }
+  }
 
   private var columns: [GridItem] {
     let width = typeSize.isAccessibilitySize ? 240 : max(136, style.posterWidth ?? 158)
@@ -205,31 +372,15 @@ struct MovieSetContent: View {
     let queue = group.queue(clips)
     ScrollView {
       VStack(alignment: .leading, spacing: 20) {
-        HStack(spacing: 20) {
-          MovieSetPoster(group: group, client: client, width: 116)
-          VStack(alignment: .leading, spacing: 12) {
-            MediaHeading(group.title)
-            Text(group.counts).font(.subheadline).foregroundStyle(.secondary)
-            if !group.summary.isEmpty { Text(group.summary).lineLimit(4) }
-            if failed {
-              MediaRetry("读取版本失败，重试", action: retry)
-            } else if let first = queue.first {
-              PlaybackLink {
-                PlayerScreen(
-                  client: client, clip: first, episodes: queue, mode: "auto", movieSet: true)
-              } label: {
-                Label("按顺序播放 \(queue.count) 部", systemImage: "play.fill")
-              }
-            } else if !group.coverIDs.isEmpty && clips.isEmpty {
-              MediaLoading("正在读取版本…")
-            }
-          }.frame(maxWidth: .infinity, alignment: .leading).buttonStyle(MediaButtonStyle(.primary))
-        }.mediaCard()
+        header(queue)
+        subscriptionStatus
         Text("上映顺序").font(.title3.bold())
         LazyVGrid(columns: columns, alignment: .leading, spacing: 24) {
           ForEach(Array(group.releaseOrder(clips).enumerated()), id: \.element.key) { index, film in
             let selected = film.defaultVersion.flatMap { clips[$0.id] }
-            let card = MovieSetTile(client: client, film: film, clip: selected, number: index + 1)
+            let status = film.versions.isEmpty ? subscriptions?.states[film.key] : nil
+            let card = MovieSetTile(
+              client: client, film: film, clip: selected, number: index + 1, subscription: status)
             if let selected {
               NavigationLink {
                 ClipDetail(client: client, library: selected.libraryID, clip: selected)
@@ -243,6 +394,13 @@ struct MovieSetContent: View {
         }
       }.padding(20).frame(maxWidth: .infinity)
     }.mediaPage().navigationTitle(group.title)
+      .task(id: group.missing) {
+        guard group.libraryId != nil, group.missing > 0 else { return }
+        while !Task.isCancelled {
+          await update()
+          do { try await Task.sleep(for: .seconds(20)) } catch { break }
+        }
+      }
   }
 }
 

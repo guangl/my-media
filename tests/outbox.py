@@ -7,7 +7,7 @@ from uuid import uuid4
 import psycopg
 
 url = os.environ["MYMEDIA_TEST_DATABASE_URL"]
-migration = Path(__file__).resolve().parents[1] / "server/migrations/0001_initial.sql"
+migrations = Path(__file__).resolve().parents[1] / "server/migrations"
 
 
 def insert(db, event):
@@ -24,7 +24,8 @@ def publish(db):
 with psycopg.connect(url) as a, psycopg.connect(url) as b:
     if not a.info.dbname.startswith("mymedia_test") or not __debug__:
         raise RuntimeError("Use an empty mymedia_test database and enable assertions")
-    a.execute(migration.read_text())
+    for migration in sorted(migrations.glob("[0-9]*_*.sql")):
+        a.execute(migration.read_text())
     a.commit()
     x, y, z = uuid4(), uuid4(), uuid4()
     insert(a, x)

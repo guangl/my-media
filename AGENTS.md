@@ -13,15 +13,22 @@ MyMedia is a single Rust service, a React administration UI and one Apple app. V
 - Reuse the existing ingestion path for new file sources. Keep provider credentials, requests and response mapping inside the owning integration. Expose a small interface for callers and avoid circular dependencies.
 - When adding or moving files, update callers, the README source map, affected build targets, CI path lists and coverage collection. Include tests with the change. Verify that the new paths are actually built, linted and measured.
 
+### PostgreSQL data modeling
+
+- Use typed columns for stable business attributes and state. Use child and junction tables with foreign keys, uniqueness constraints and indexes for repeated records and relationships. Preserve ordering and legitimate duplicates explicitly.
+- Model values used for filtering, joins, ordering, scheduling, aggregation and integrity checks in the schema. Keep one authoritative representation. Use typed records for snapshots and recovery data. Keep unknown provider keys lossless using typed extension fields. Do not persist JSON or JSONB in tables, arrays or composite types, or serialize documents into text or binary columns. Return named columns and one row per child. Group rows and build nested results in Rust. Prefer ordinary SQL over ROW constructors, unnest and custom composite types for query results. Keep API serialization and deserialization in Rust. Avoid JSON types, functions and operators in application SQL, views and database functions. Only historical migrations may read or convert legacy JSON.
+- Add versioned transactional migrations for existing databases. Backfill without changing user edits, playback state, leases, revisions or event history. Verify upgrades with populated fixtures, rollback and retry, and fresh installation. Preserve unknown keys and distinguish absent values, nulls and empty collections.
+- Install new databases from `server/migrations/0038_initial.sql`. Keep the pre-baseline upgrade steps in `server/migrations/legacy/` frozen. Add future numbered migrations after the baseline and register them in `server/app/src/infrastructure/db/mod.rs`. When consolidating, preserve installed versions and compare the fresh schema with the upgraded schema.
+
 ### Rust
 
 - Keep `server/app/src/main.rs` as the executable entry point. Put each top-level module in `server/app/src/<name>/mod.rs`. Declare it once in its parent. Use private sibling files for individual responsibilities and a nested directory with its own `mod.rs` when a submodule needs several files.
-- Follow `metadata/` for provider validation, source access and refresh work, and `scanner/` for traversal, identification, probing and monitoring. Place unit tests in the owning directory's `tests.rs` and register them with `#[cfg(test)] mod tests;`.
+- Follow `metadata/` for provider validation, source access and refresh work, and `scanner/` for traversal, identification, probing and monitoring. Mirror source directories under `server/tests/app/` or `server/tests/crates/<crate>/`. Register each `tests.rs` from its owner with `#[cfg(test)]`, a relative `#[path]` and `mod tests;`. Independent services keep their tests under their own `tests/` directory.
 - Keep HTTP routing in `http/`, ConnectRPC handlers in `rpc/` and shared runtime state in `system/`. Delegate business rules to feature modules. Use the narrowest visibility that callers need. Put reusable cross-crate logic in `server/crates/core/` and PostgreSQL migrations in `server/migrations/`.
 
 ### Web and Apple
 
-- Web routes in `web/src/routes/` register pages, validate URL parameters and connect navigation to components. Put pages, components, hooks, helpers and colocated tests under `web/src/features/<name>/`, following `catalog/`, `overview/`, `setup/` and `tasks/`. Use `web/src/api/client.ts` for the shared client and `web/src/style.css` for shared styles. The server serves `web/dist/`.
+- Web routes in `web/src/routes/` register pages, validate URL parameters and connect navigation to components. Put pages, components, hooks and helpers under `web/src/features/<name>/`, following `catalog/`, `overview/`, `setup/` and `tasks/`. Use `web/src/api/client.ts` for the shared client and `web/src/style.css` for shared styles. The server serves `web/dist/`.
 - Keep Apple app composition in `apple/Sources/MyMedia/MyMediaApp.swift`. Group views, models and service clients by feature in `apple/Sources/MyMediaKit/<Feature>/`, following `Library/`, `Playback/`, `Status/` and `Tasks/`. Keep native player bindings in `apple/Sources/PlayerBridge/`. Check SwiftPM and the iPhone target when changing source membership.
 - Shared Protobuf definitions live in `contracts/`. Deployment configuration lives in `deploy/` and architecture decisions in `docs/`.
 
@@ -53,10 +60,10 @@ After editing Protobuf definitions, run `(cd web && bun run generate)` and follo
 ## Testing Guidelines
 
 - In `server/`, run `cargo fmt --all --check`, `cargo clippy --locked --workspace --all-targets -- -D warnings`, and `cargo test --locked --workspace`. Give Rust tests descriptive names like `preserves_interactive_capacity`.
-- In `web/`, run `bun run lint` for Oxlint and Oxfmt, then `bun run test` for Vitest. Colocate tests as `*.test.ts`.
+- In `web/`, run `bun run lint` for Oxlint and Oxfmt, then `bun run test` for Vitest. Mirror `src/` under `web/tests/` for `*.test.ts` files. Keep browser fixtures there too.
 - In `apple/`, run `swift test --disable-automatic-resolution`. Add Swift Testing `@Test` cases under `Tests/MyMediaKitTests/`.
 
-For migration tests, install psycopg 3 and point `MYMEDIA_TEST_DATABASE_URL` at a fresh, disposable database named with the `mymedia_test` prefix. From the root, run `python3 tests/outbox.py` followed by `python3 tests/m1.py` against that same database.
+Keep cross-platform and deployment checks in the repository root’s `tests/` directory. For migration tests, install psycopg 3 and point `MYMEDIA_TEST_DATABASE_URL` at a fresh, disposable database named with the `mymedia_test` prefix. From the root, run `python3 tests/outbox.py` followed by `python3 tests/m1.py` against that same database.
 
 ## Commits and Pull Requests
 

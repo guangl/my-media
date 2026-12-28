@@ -17,6 +17,7 @@ from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 import psycopg
+import translation_rpc
 
 from coverage_suites import run_mac_probe
 from harness import collect_coverage, server, url, wait_for
@@ -37,6 +38,7 @@ def install_tool(directory, name, program):
 whisper_fixture = r"""
 import os
 import sys
+import time
 import wave
 from pathlib import Path
 
@@ -48,10 +50,29 @@ assert len(args) == 12 and args[10] == "-f"
 output, audio = Path(args[9]), Path(args[11])
 print("whisper_print_progress_callback: progress =  25%", file=sys.stderr)
 assert output == audio.parent / "transcript"
-assert audio.name == "audio.wav" and audio.parent.parent == Path(os.environ["MYMEDIA_DATA_DIR"])
+assert audio.name == "audio.wav" and audio.parents[2] == Path(os.environ["MYMEDIA_DATA_DIR"]).resolve() / "transcription"
 with wave.open(str(audio), "rb") as wav:
     assert (wav.getframerate(), wav.getnchannels(), wav.getsampwidth()) == (16000, 1, 2)
-    assert 13 * 16000 < wav.getnframes() < 15 * 16000
+    seconds = round(wav.getnframes() / 16000)
+    if seconds in (305, 25):
+        calls = model.with_name("segments")
+        with calls.open("a") as log:
+            print(seconds, file=log)
+        if seconds == 305:
+            cues = "1\n00:00:01,000 --> 00:00:03,000\nStart\n\n2\n00:04:59,000 --> 00:05:01,000\nCrossing\n"
+        else:
+            if calls.read_text().splitlines().count("25") == 1:
+                # The harness kills the worker here. Never complete this invocation.
+                parent = os.getppid()
+                for _ in range(100):
+                    if os.getppid() != parent:
+                        break
+                    time.sleep(.1)
+                sys.exit(1)
+            cues = "1\n00:00:04,000 --> 00:00:06,000\nCrossing\n\n2\n00:00:17,000 --> 00:00:18,000\nEnd\n"
+        output.with_suffix(".srt").write_text(cues)
+        sys.exit(0)
+    assert seconds == 14
     assert any(wav.readframes(16000))
 output.with_suffix(".srt").write_text(
     "1\n00:00:01,250 --> 00:00:02,500\nFixture audio\n\n"
@@ -117,15 +138,15 @@ class Fixture(BaseHTTPRequestHandler):
             self.send_error(404)
 
     def do_POST(self):
-        assert self.path == "/translate"
+        assert self.path == translation_rpc.TRANSLATE
         assert self.headers.get("Authorization") == "Bearer example-only"
-        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        body = translation_rpc.request(self)
         assert body["target_language"] == "zh" and len(body["texts"]) <= 12
         requests.append(body["texts"])
         if body["texts"] == ["fail"]:
             self.send_error(503)
             return
-        self.reply(json.dumps({"translations": ["翻译样例"] * len(body["texts"])}).encode())
+        translation_rpc.reply(self, ["翻译样例"] * len(body["texts"]))
 
 
 with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0), Fixture) as fixture:
@@ -295,7 +316,7 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp, T
                 page.goto(api.base + "/catalog")
                 assert not page.get_by_role("button", name="字幕补全", exact=True).count()
                 if save:
-                    page.goto(api.base + "/component-test.html?subtitles&library=" + lib)
+                    page.goto(api.base + "/tests/component-test.html?subtitles&library=" + lib)
                     page.get_by_text("翻译服务请求失败", exact=False).first.wait_for()
                     if shot := os.getenv("MYMEDIA_SUBTITLE_SCREENSHOT"):
                         page.get_by_role("button", name="补全整库缺失字幕").hover()
@@ -447,5 +468,41 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp, T
             assert "/mirror/Archived.mp4.ja.srt" not in requests
             assert not original.exists()
             assert not managed("Hard").exists()
+    if not speech:
+        subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=s=128x80:r=1:d=320",
+                        "-f", "lavfi", "-i", "sine=duration=320", "-c:v", "libx264", "-c:a", "aac",
+                        str(area / "Resume.mp4")], check=True)
+        calls = tools / "segments"
+        with server(root, 1, **env) as api:
+            wait_for(api, "completed", api("ManageTask", dict(action="scan", id=lib))["id"])
+            item = items()["Resume"]
+            api("ChangeItems", dict(libraryId=lib, ids=[item["id"]], revisions=[item["revision"]],
+                                    action="captionMissing"))
+            assert queue("Resume")["queued"] == 1
+            for _ in range(300):
+                if calls.exists() and calls.read_text().splitlines() == ["305", "25"]:
+                    break
+                time.sleep(.1)
+            else:
+                raise AssertionError(manage()["jobs"])
+            api.kill()
+        assert not managed("Resume").exists()
+        assert len(list((root / "1/transcription").glob("*/*.part"))) == 1
+        db.execute("UPDATE mymedia.subtitle_job SET updated=now()-interval '2 minutes' WHERE item_id=%s",
+                   (item["id"],))
+        with server(root, 1, **env) as api:
+            for _ in range(300):
+                if db.execute("SELECT status FROM mymedia.subtitle_job WHERE item_id=%s",
+                              (item["id"],)).fetchone() == ("done",):
+                    break
+                time.sleep(.1)
+            else:
+                raise AssertionError(manage()["jobs"])
+            assert calls.read_text().splitlines() == ["305", "25", "25"]
+            assert ["Start", "Crossing", "End"] in requests
+            output = managed("Resume").read_text()
+            assert "00:04:59,000 --> 00:05:01,000" in output and "00:05:12,000" in output
+            assert not list((root / "1/transcription").glob("*/*.part"))
+            print("Whisper resumed after process kill, first segment reused")
     fixture.shutdown()
     print("Subtitle jobs OK")

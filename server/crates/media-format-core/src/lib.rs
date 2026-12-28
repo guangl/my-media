@@ -7,4 +7,5 @@ mod subtitle;
 mod video;
 
 #[cfg(test)]
+#[path = "../../../tests/crates/media-format-core/tests.rs"]
 mod tests;

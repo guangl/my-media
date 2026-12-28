@@ -1,5 +1,5 @@
-use crate::metrics::events;
-use crate::{metrics, system::System, updates};
+use crate::monitoring::metrics::events;
+use crate::{monitoring::metrics, monitoring::updates, system::System};
 use axum::{
     Json,
     body::Body,
@@ -50,7 +50,7 @@ pub(super) async fn export(
 ) -> Result<Response, StatusCode> {
     search.before = 0;
     let mut page = events::read(
-        &mut system
+        &mut *system
             .database
             .conn()
             .await

@@ -1,20 +1,20 @@
 //! Resolve original sidecars by media-file ID, never by a global title search.
 use super::{existing, resolve::Translation, timing};
 use crate::{
-    db,
-    media::{self, captions, language, sidecars, subtitle_text},
-    subtitles::{Task, providers},
+    infrastructure::db,
+    media::{self, captions, sidecars},
+    subtitles::Task,
 };
 use media_format_core::Subtitle;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
-use subtitle_core::{Cue, Work, parse};
-
-pub(super) struct Track {
-    pub(super) cues: Vec<Cue>,
-    pub(super) check: timing::Check,
-    pub(super) matched: bool,
-}
+pub(super) use subtitle_core::timing::review::Track;
+use subtitle_core::{
+    Work,
+    captions::{sidecar_candidates, stream_candidates},
+    intake::{self, Decision},
+    parse, providers,
+};
 
 pub(super) async fn archived(id: &str) -> Vec<PathBuf> {
     let Some(root) = db::data()
@@ -53,50 +53,6 @@ pub(super) async fn archived(id: &str) -> Vec<PathBuf> {
     candidates
 }
 
-fn rank(label: &str, locale: &str) -> u8 {
-    if language::matches(label, locale) {
-        0
-    } else if language::matches(label, "en") {
-        1
-    } else if language::matches(label, "ja") {
-        2
-    } else {
-        3
-    }
-}
-
-// After an organizer rename the archive still carries the old stem. Only
-// consider trailing language/track qualifiers, never a word in the title.
-pub(super) fn label<'a>(name: &'a str, stem: &str, managed: bool) -> &'a str {
-    if managed {
-        return name;
-    }
-    if let Some(suffix) = name
-        .strip_prefix(stem)
-        .and_then(|rest| rest.strip_prefix('.'))
-    {
-        return suffix;
-    }
-    let Some((prefix, _)) = name.rsplit_once('.') else {
-        return "";
-    };
-    let mut rest = prefix;
-    while let Some((head, qualifier)) = rest.rsplit_once('.') {
-        let tag = qualifier.trim_matches(['[', ']', '(', ')']);
-        if !(captions::partial(tag)
-            || captions::hearing_impaired(tag)
-            || !language::tag(tag).is_empty()
-            || ["full", "default"]
-                .iter()
-                .any(|q| tag.eq_ignore_ascii_case(q)))
-        {
-            break;
-        }
-        rest = head;
-    }
-    &prefix[rest.len()..]
-}
-
 // Prefer a local target-language track, otherwise keep one verified translation
 // source. A tag from a video title must never decide the subtitle language.
 pub(super) async fn find(
@@ -114,33 +70,18 @@ pub(super) async fn find(
     let mut files = sidecars::discover(&t.path, &t.file_id).await;
     let visible = files.len();
     files.extend(archived(&t.file_id).await);
-    let mut candidates = Vec::new();
-    for (index, file) in files.into_iter().enumerate() {
-        let Some(name) = file.file_name().and_then(|s| s.to_str()) else {
-            continue;
-        };
-        // Re-select from original text on a language change. Chaining a new
-        // translation through a previous machine translation compounds errors.
-        if let Some(tag) = t.generated.as_ref().and_then(|v| v["tag"].as_str())
-            && name == format!("mymedia.{tag}.srt")
-            && tag != language::tag(&t.language)
-        {
-            continue;
-        }
-        let label = label(name, stem, file.parent() == managed.as_deref());
-        if !captions::partial(label) {
-            candidates.push((
-                rank(label, &t.language),
-                captions::hearing_impaired(label),
-                index < visible,
-                file,
-            ));
-        }
-    }
-    candidates.sort_by_key(|(priority, hearing, ..)| (*priority, *hearing));
+    let candidates = sidecar_candidates(
+        files,
+        visible,
+        stem,
+        managed.as_deref(),
+        t.generated.as_ref(),
+        &t.language,
+    );
     let mut fallback = None;
-    for (priority, _, visible, file) in candidates {
-        if fallback.is_some() && priority > 0 {
+    for candidate in candidates {
+        let (file, visible, target) = (candidate.path, candidate.visible, candidate.target);
+        if intake::stop(fallback.is_some(), target) {
             break;
         }
         if !t.valid() {
@@ -157,7 +98,7 @@ pub(super) async fn find(
                 continue;
             };
             let parsed = parse(&bytes);
-            if visible && priority == 0 {
+            if visible && target {
                 source = Some(bytes);
             }
             parsed
@@ -165,10 +106,11 @@ pub(super) async fn find(
             existing(&file, 0).await
         };
         if let Ok(cues) = cues {
-            let matched = subtitle_text::dialogue(&cues, &t.language, priority == 0);
-            if priority == 0 && !matched {
+            let decision = intake::decide(&cues, &t.language, target, translation);
+            if matches!(decision, Decision::Reject) {
                 inspector.reject_candidate();
-            } else if translation.accepts(matched)
+            }
+            if let Decision::Inspect(matched) = decision
                 && let Some(check) = inspector.inspect(t, &cues).await?
             {
                 let track = Track {
@@ -176,10 +118,9 @@ pub(super) async fn find(
                     check,
                     matched,
                 };
-                if matched {
+                if let Some(track) = intake::prefer(track, &mut fallback) {
                     return Ok(Some(track));
                 }
-                fallback.get_or_insert(track);
             }
         } else {
             inspector.reject_candidate();
@@ -189,6 +130,16 @@ pub(super) async fn find(
         }
     }
 
+    embedded(t, inspector, translation, fallback).await
+}
+
+async fn embedded(
+    t: &Task,
+    inspector: &mut timing::Inspector,
+    translation: &mut Translation,
+    mut fallback: Option<Track>,
+) -> Work<Option<Track>> {
+    let path = Path::new(&t.path);
     let Some(info) = media::probe::inspect(&t.path)
         .await
         .filter(|probe| probe.status.success())
@@ -196,36 +147,11 @@ pub(super) async fn find(
     else {
         return Ok(fallback);
     };
-    let Some(streams) = info["streams"].as_array() else {
-        return Ok(fallback);
-    };
-    let mut streams: Vec<_> = streams
-        .iter()
-        .filter(|s| s["codec_type"] == "subtitle")
-        .enumerate()
-        .take(32)
-        .filter(|(_, s)| {
-            s["codec_name"]
-                .as_str()
-                .and_then(Subtitle::codec)
-                .is_some_and(Subtitle::text)
-                && !s["tags"]["title"].as_str().is_some_and(captions::partial)
-                && s["disposition"]["forced"] != 1
-                && s["disposition"]["comment"] != 1
-        })
-        .map(|(idx, s)| {
-            let title = s["tags"]["title"].as_str().unwrap_or_default();
-            let tag = s["tags"]["language"].as_str().unwrap_or_default();
-            (
-                rank(&format!("{tag} {title}"), &t.language),
-                s["disposition"]["hearing_impaired"] == 1 || captions::hearing_impaired(title),
-                idx,
-            )
-        })
-        .collect();
-    streams.sort_unstable();
-    for (priority, _, index) in streams {
-        if fallback.is_some() && priority > 0 {
+    for stream in stream_candidates(&info, &t.language, |codec| {
+        Subtitle::codec(codec).is_some_and(Subtitle::text)
+    }) {
+        let (target, index) = (stream.target, stream.index);
+        if intake::stop(fallback.is_some(), target) {
             break;
         }
         if !t.valid() {
@@ -234,23 +160,22 @@ pub(super) async fn find(
         if let Ok(cues) = existing(path, index).await
             && let Some(check) = timing::native(&cues, t.duration)
         {
-            let matched = subtitle_text::dialogue(&cues, &t.language, priority == 0);
-            if priority == 0 && !matched {
-                inspector.reject_candidate();
-                continue;
-            }
-            if !translation.accepts(matched) {
-                continue;
-            }
+            let matched = match intake::decide(&cues, &t.language, target, translation) {
+                Decision::Reject => {
+                    inspector.reject_candidate();
+                    continue;
+                }
+                Decision::Skip => continue,
+                Decision::Inspect(matched) => matched,
+            };
             let track = Track {
                 cues,
                 check,
                 matched,
             };
-            if matched {
+            if let Some(track) = intake::prefer(track, &mut fallback) {
                 return Ok(Some(track));
             }
-            fallback.get_or_insert(track);
         }
     }
     Ok(fallback)

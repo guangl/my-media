@@ -1,4 +1,6 @@
-use crate::{db::Database, prefetch, subscription_prefetch, subscriptions};
+use crate::{
+    infrastructure::db::Database, library::prefetch, subscriptions, tasks::subscription_prefetch,
+};
 use axum::{
     Json, Router,
     extract::{Path, State},
@@ -6,30 +8,20 @@ use axum::{
     response::{IntoResponse, Response},
     routing::post,
 };
-use reqwest::{Client, redirect::Policy};
 use serde_json::{Value, json};
-use std::{
-    env,
-    sync::{Arc, LazyLock},
-    time::Duration,
-};
+use std::{env, sync::Arc, time::Duration};
 
 #[cfg(test)]
+#[path = "../../../../tests/app/http/subscriptions/tests.rs"]
 mod tests;
-
-const MAX_RESPONSE: usize = 16 * 1024 * 1024;
-static CLIENT: LazyLock<reqwest::Result<Client>> = LazyLock::new(|| {
-    Client::builder()
-        .redirect(Policy::none())
-        .timeout(Duration::from_secs(180))
-        .build()
-});
 
 fn allowed(action: &str) -> bool {
     matches!(
         action,
         "state"
+            | "quality"
             | "discover"
+            | "subscribe"
             | "people"
             | "anibt"
             | "torrent"
@@ -65,8 +57,19 @@ fn failure(message: &str) -> Response {
 
 pub(super) fn routes(database: Arc<Database>) -> Router {
     Router::new()
+        .route("/api/subscriptions/collection", post(collection))
         .route("/api/subscriptions/{action}", post(forward))
         .with_state(database)
+}
+
+async fn collection(
+    State(database): State<Arc<Database>>,
+    Json(input): Json<subscriptions::collections::Request>,
+) -> Response {
+    match subscriptions::collections::handle(&database, input).await {
+        Ok(result) => ([("cache-control", "no-store")], Json(result)).into_response(),
+        Err(reason) => failure(reason),
+    }
 }
 
 async fn forward(
@@ -74,15 +77,8 @@ async fn forward(
     Path(action): Path<String>,
     Json(payload): Json<Value>,
 ) -> Response {
-    if payload["kind"] == "av"
-        || payload["show"]["kind"] == "av"
-        || payload.get("avSource").is_some()
-    {
-        return (
-            StatusCode::BAD_REQUEST,
-            Json(json!({"detail":"旧订阅已保留待迁移，请按电影名称重新搜索"})),
-        )
-            .into_response();
+    if let Some(reason) = subscription_core::reject_legacy(&payload) {
+        return (StatusCode::BAD_REQUEST, Json(json!({"detail":reason}))).into_response();
     }
     if action == "details"
         && prefetch::enabled()
@@ -115,7 +111,7 @@ fn scrub(value: &mut Value) -> bool {
     let mut changed = false;
     match value {
         Value::Object(map) => {
-            for key in ["_readiness", "_deliveries", "_credits"] {
+            for key in ["_readiness", "_deliveries", "_credits", "_movie"] {
                 changed |= map.remove(key).is_some();
             }
             for child in map.values_mut() {
@@ -139,50 +135,62 @@ async fn relay(
     mut payload: Value,
     database: &Database,
 ) -> Response {
-    let Ok(client) = &*CLIENT else {
-        return failure("无法创建订阅连接");
-    };
     scrub(&mut payload);
+    let mut rescan = None;
+    if action == "quality" {
+        if !matches!(
+            payload["op"].as_str(),
+            Some("upgrade" | "restore" | "cancel" | "status")
+        ) {
+            return StatusCode::NOT_FOUND.into_response();
+        }
+        let Some(pool) = database.configured() else {
+            return failure("媒体库未连接");
+        };
+        match subscriptions::quality::bind(pool, &payload).await {
+            Ok((bound, path)) => {
+                if matches!(bound["op"].as_str(), Some("restore")) {
+                    rescan = Some(path);
+                }
+                payload = bound;
+            }
+            Err(reason) => return failure(reason),
+        }
+    }
     let pool = database
         .configured()
         .filter(|_| action == "state" && payload.is_object());
     if pool.is_some() {
         payload["_readiness"] = Value::Bool(true);
     }
-    let Ok(mut response) = client
-        .post(format!("{}/api/{action}", endpoint.trim_end_matches('/')))
-        .bearer_auth(token)
-        .json(&payload)
-        .send()
-        .await
-    else {
-        return failure("无法连接订阅服务");
-    };
-    let status = response.status();
-    let expected = response.content_length().unwrap_or_default();
-    if expected > MAX_RESPONSE as u64 {
-        return failure("订阅响应过大或不完整");
-    }
-    let mut bytes = Vec::with_capacity(expected as usize);
-    loop {
-        match response.chunk().await {
-            Ok(Some(chunk)) if bytes.len() + chunk.len() <= MAX_RESPONSE => {
-                bytes.extend_from_slice(&chunk)
+    let raw =
+        match subscriptions::execute(endpoint, token, action, &payload, Duration::from_secs(180))
+            .await
+        {
+            Ok(json) => json,
+            Err((status, detail)) => {
+                return (
+                    status,
+                    [("cache-control", "no-store")],
+                    Json(json!({"detail":detail})),
+                )
+                    .into_response();
             }
-            Ok(None) => break,
-            _ => return failure("订阅响应过大或不完整"),
-        }
-    }
-    let Ok(mut body) = serde_json::from_slice::<Value>(&bytes) else {
+        };
+    let Ok(mut body) = serde_json::from_str::<Value>(&raw) else {
         return failure("订阅服务返回了无效响应");
     };
+    if let Some(path) = rescan
+        && let Some(changes) = database.wake.file_changes.get()
+    {
+        let _ = changes.try_send(path);
+    }
     let deliveries = body
         .as_object_mut()
         .and_then(|map| map.remove("_deliveries"));
     let mut changed = scrub(&mut body) || deliveries.is_some();
-    if status.is_success()
-        && action == "discover"
-        && payload["kind"] == "movie"
+    if action == "discover"
+        && matches!(payload["kind"].as_str(), Some("movie" | "series"))
         && prefetch::enabled()
         && let Some(pool) = database.configured()
     {
@@ -197,32 +205,28 @@ async fn relay(
         && let Some(jobs) = body.get_mut("jobs").and_then(Value::as_object_mut)
     {
         for job in jobs.values_mut().filter_map(Value::as_object_mut) {
+            changed |= job.remove("movieId").is_some();
             changed |= job.remove("readiness").is_some();
         }
     }
-    if status.is_success()
-        && let (Some(pool), Some(proofs)) = (pool, deliveries)
-    {
+    if let (Some(pool), Some(proofs)) = (pool, deliveries) {
         subscription_prefetch::annotate(&mut body);
         subscriptions::annotate(pool, database.wake.file_changes.get(), &mut body, &proofs).await;
     }
     // Even a duplicate property hidden by JSON map decoding must not leak
     // receipts. Keep ordinary responses byte-for-byte when no key can match.
-    if changed
-        || std::str::from_utf8(&bytes).is_ok_and(|raw| {
-            raw.contains("_credits")
-                || raw.contains("_deliveries")
-                || raw.contains("_readiness")
-                || raw.contains("\\u")
-        })
+    let bytes = if changed
+        || raw.contains("_movie")
+        || raw.contains("_credits")
+        || raw.contains("_deliveries")
+        || raw.contains("_readiness")
+        || raw.contains("\\u")
     {
-        let Ok(encoded) = serde_json::to_vec(&body) else {
-            return failure("订阅服务返回了无效响应");
-        };
-        bytes = encoded;
-    }
+        body.to_string().into_bytes()
+    } else {
+        raw.into_bytes()
+    };
     (
-        status,
         [
             ("cache-control", "no-store"),
             ("content-type", "application/json"),

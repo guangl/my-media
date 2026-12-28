@@ -6,11 +6,12 @@ from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from threading import Thread
+from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 import psycopg
+import subscriptions_rpc
 from harness import server, url
-from psycopg.types.json import Jsonb
 
 
 def identity(video):
@@ -73,15 +74,26 @@ def seed(db, media):
             labels.update(episodeTitle="BBC", episodeSummary="旅行从这里开始。")
         else:
             season = episode = ""
-        return db.execute(
-            """INSERT INTO mymedia.catalog(library_id,root,path,fingerprint,series,season,episode,
-                   year,technical,problem,provider,external_id,fields,media_info,note,removed,
-                   refreshed_at,refresh_at)
-               VALUES (%s,%s,%s,%s,'Fixture',%s,%s,'2025','video','',%s,%s,%s,%s,%s,%s,
-                       now(),now()+interval '1 day') RETURNING id""",
+        labels.update(fields or {})
+        probe.update(info or {})
+        keys = ("title", "summary", "original", "actors", "genres", "language", "country", "episodeTitle", "episodeSummary")
+        item = db.execute(
+            """INSERT INTO mymedia.catalog_item(library_id,root,path,fingerprint,series,season,episode,
+                   year,technical,problem,provider,external_id,meta_title,meta_summary,meta_original,meta_actors,
+                   meta_genres,meta_language,meta_country,meta_episode_title,meta_episode_summary,
+                   probe_present,probe_video,probe_width,probe_height,probe_duration,probe_audio,probe_subtitle_target,
+                   probe_chinese,probe_sidecar,note,removed,refreshed_at,refresh_at)
+               VALUES (%s,%s,%s,%s,'Fixture',%s,%s,'2025','video','',%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,
+                       true,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,now(),now()+interval '1 day') RETURNING id""",
             (library, str(root), str(video), stamp, season, episode, provider, tag,
-             Jsonb(labels | (fields or {})), Jsonb(probe | (info or {})), note, removed),
+             *(labels[k] if isinstance(labels.get(k), str) else None for k in keys),
+             probe["video"], probe["width"], probe["height"], probe["duration"], probe["audio"],
+             probe["subtitleTarget"], probe.get("chinese"), probe.get("sidecar"), note, removed),
         ).fetchone()[0]
+        for key, text in labels.get("_machine", {}).items():
+            db.execute("""INSERT INTO mymedia.catalog_translation(item_id,field,translated,target_language)
+                       VALUES (%s,%s,%s,%s)""", (item, key, text, labels["_machineTarget"][key]))
+        return item
 
     for kind in libraries:
         add(kind, "ready", kind)
@@ -148,8 +160,17 @@ def seed(db, media):
 def service(cases):
     class Handler(BaseHTTPRequestHandler):
         def do_POST(self):
-            payload = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-            assert self.path == "/api/state" and self.headers["Authorization"] == "Bearer test-only"
+            action, payload = subscriptions_rpc.request(self)
+            assert self.headers["Authorization"] == "Bearer test-only"
+            if action == "quality" and payload["op"] == "plan":
+                return subscriptions_rpc.reply(self, {})
+            if action == "quality":
+                item = payload["_movie"]
+                assert payload["op"] == "upgrade" and "url" not in payload
+                assert item["relative"] == item["kind"] + ".mkv" and not item.get("path")
+                assert item["fingerprint"] and item["kind"] in ("movie", "series")
+                return subscriptions_rpc.reply(self, {"queued": True, "_movie": item})
+            assert action == "state", action
             assert payload.pop("_readiness") is True and payload in ({}, {"compact": True})
             body = {"shows": {}, "jobs": {}, "_deliveries": {}}
             for tag, (kind, proof, _) in cases.items():
@@ -161,10 +182,7 @@ def service(cases):
                     job.update(kind=kind, path="/other-mount/video.mkv")
                 body["jobs"][tag] = job
                 body["_deliveries"][tag] = proof
-            self.send_response(200)
-            self.send_header("Content-Type", "application/json")
-            self.end_headers()
-            self.wfile.write(json.dumps(body).encode())
+            subscriptions_rpc.reply(self, body)
 
     with HTTPServer(("127.0.0.1", 0), Handler) as site:
         thread = Thread(target=site.serve_forever)
@@ -197,6 +215,18 @@ def check(api, cases, compact=False, locked=False):
         assert set(result) == {"stage", "ready", "reason"}
         assert result["stage"] == stage and result["ready"] == (stage == "ready"), (tag, result)
         assert result["reason"]
+        if tag in ("movie", "series", "av") and not locked:
+            request = Request(api.base + "/api/subscriptions/quality", json.dumps({
+                "op": "upgrade", "itemId": job["movieId"], "_movie": {"relative": "../wrong"},
+                "url": "file:///wrong",
+            }).encode(), {"Content-Type": "application/json"})
+            try:
+                with urlopen(request, timeout=4) as response:
+                    assert tag != "av" and json.load(response) == {"queued": True}
+            except HTTPError as error:
+                if tag != "av" or error.code != 503:
+                    raise
+                assert json.load(error) == {"detail": "请先匹配作品资料，并确认文件已入库、可播放"}
         if tag == "seeking" and not locked:
             assert "自动重试" in result["reason"]
 
@@ -214,17 +244,17 @@ def main():
         with service(cases) as endpoint, server(
             root, 1, MYMEDIA_SUBSCRIPTIONS_URL=endpoint, MYMEDIA_SUBSCRIPTIONS_TOKEN="test-only",
             MYMEDIA_AUTO_IMPORT="0", MYMEDIA_AUTO_ORGANIZE="0", MYMEDIA_AUTO_CAPTION_REVIEW="0",
-            MYMEDIA_AUTO_TRANSLATE_LIBRARIES="", MYMEDIA_REDIS_URL="",
+            MYMEDIA_AUTO_TRANSLATE_LIBRARIES="", MYMEDIA_VALKEY_URL="",
         ) as api:
             api("Configure", {"apply": True, "serverName": "订阅状态测试", "cacheGib": 1})
             with db.transaction():
                 cases.update(seed(db, media))
-            versions = "SELECT id,xmin::text FROM mymedia.catalog ORDER BY id"
+            versions = "SELECT id,xmin::text FROM mymedia.catalog_item ORDER BY id"
             before = db.execute(versions).fetchall()
             check(api, cases)
             with db.transaction():
                 db.execute("SET LOCAL lock_timeout='2s'")
-                db.execute("LOCK TABLE mymedia.catalog IN ACCESS EXCLUSIVE MODE")
+                db.execute("LOCK TABLE mymedia.catalog_item IN ACCESS EXCLUSIVE MODE")
                 check(api, cases, compact=True, locked=True)
             check(api, cases, compact=True)
             assert db.execute(versions).fetchall() == before

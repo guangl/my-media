@@ -148,3 +148,35 @@ export function verifiedDeletion(
     (receipt.deletedSubscriptions ?? 0) === (plan.subscriptions?.length ?? 0)
   );
 }
+
+export function matchesRename(plan: Manifest, selection: Source[]) {
+  if (plan.action !== "move" || !validSelection(selection) || !plan.files.length || !plan.token)
+    return false;
+  const pending = new Map(selection.map((item) => [item.id, item.path]));
+  const seen = new Set<string>();
+  const targets = new Set<string>();
+  let changed = false;
+  for (const { path, target, item } of plan.files) {
+    const slash = path.lastIndexOf("/");
+    if (
+      !target ||
+      slash < 0 ||
+      path === target ||
+      target.lastIndexOf("/") !== slash ||
+      path.slice(0, slash) !== target.slice(0, slash) ||
+      target.slice(slash + 1).startsWith(".") ||
+      !target.slice(slash + 1) ||
+      seen.has(path) ||
+      targets.has(target)
+    )
+      return false;
+    if (item) {
+      if (pending.get(item) !== path) return false;
+      pending.delete(item);
+      changed = true;
+    }
+    seen.add(path);
+    targets.add(target);
+  }
+  return changed;
+}

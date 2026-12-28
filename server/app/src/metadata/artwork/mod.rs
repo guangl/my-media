@@ -1,16 +1,16 @@
 //! Persistent library artwork. Keep the provider URL in catalog records for refreshes.
-use super::source;
-use crate::db::TextRow;
-use crate::providers::valid_artwork;
-use crate::{db, db::Database};
+use super::endpoint;
+use crate::infrastructure::db::TextRow;
+use crate::{infrastructure::db, infrastructure::db::Database};
 use axum::{
     extract::Path,
     http::{StatusCode, header},
     response::{IntoResponse, Response},
 };
-use diesel::sql_query;
+use diesel::{sql_query, sql_types::Text};
 use diesel_async::RunQueryDsl;
 use futures_util::{StreamExt, stream};
+use metadata_providers::artwork::{self as images, BACKDROP_SIZES, TMDB_BASE};
 use serde_json::Value;
 use std::{
     collections::HashMap,
@@ -19,15 +19,12 @@ use std::{
 };
 use tokio::{fs, sync::Mutex, time::sleep};
 
-const BASE: &str = "https://image.tmdb.org/t/p/";
 type Failures = Mutex<HashMap<String, Instant>>;
 static LOCKS: LazyLock<[Failures; 64]> =
     LazyLock::new(|| std::array::from_fn(|_| Mutex::new(HashMap::new())));
 
 pub(super) async fn cached(size: &str, name: &str, background: bool) -> Option<Vec<u8>> {
-    if !valid_artwork(size, name) {
-        return None;
-    }
+    let url = images::tmdb_url(size, name)?;
     let dir = db::data().join("shared/metadata/tmdb").join(size);
     let path = dir.join(name);
     if background && fs::try_exists(&path).await.ok()? {
@@ -41,12 +38,11 @@ pub(super) async fn cached(size: &str, name: &str, background: bool) -> Option<V
     if let Ok(bytes) = fs::read(&path).await {
         return Some(bytes);
     }
-    let url = format!("{BASE}{size}/{name}");
     failures.retain(|_, at| at.elapsed() < Duration::from_secs(60));
     if failures.contains_key(&url) {
         return None;
     }
-    let result = download(&url).await;
+    let result = images::cover(endpoint().ok()?, &url).await;
     if result.is_none() && failures.len() < 64 {
         failures.insert(url, Instant::now());
     }
@@ -58,29 +54,16 @@ pub(super) async fn cached(size: &str, name: &str, background: bool) -> Option<V
     Some(bytes)
 }
 
-async fn download(url: &str) -> Option<Vec<u8>> {
-    let bytes = source::cover_bytes(url).await?;
-    let dim = imagesize::blob_size(&bytes).ok()?;
-    if !(bytes.starts_with(b"\xff\xd8\xff")
-        || bytes.starts_with(b"\x89PNG\r\n\x1a\n")
-        || bytes.get(8..12) == Some(b"WEBP"))
-        || dim.width.checked_mul(dim.height)? > 40_000_000
-    {
-        return None;
-    }
-    Some(bytes)
-}
-
 pub(crate) async fn serve(Path((size, name)): Path<(String, String)>) -> Response {
     let Some(bytes) = cached(&size, &name, false).await else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    let mime = if bytes.starts_with(b"\x89PNG") {
-        "image/png"
-    } else if bytes.starts_with(b"RIFF") {
-        "image/webp"
-    } else {
-        "image/jpeg"
+    let mime = match images::extension(&bytes) {
+        Some("jpg") => "image/jpeg",
+        Some("png") => "image/png",
+        Some("webp") => "image/webp",
+        Some("gif") => "image/gif",
+        _ => return StatusCode::NOT_FOUND.into_response(),
     };
     (
         [
@@ -136,10 +119,14 @@ pub(crate) async fn portraits(database: Arc<Database>) {
         let Ok(mut conn) = db::connection(pool).await else {
             continue;
         };
-        let rows=sql_query("SELECT p->>'id' AS data FROM mymedia.catalog c
-             CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(fields->'_credits')='array' THEN fields->'_credits' ELSE '[]' END) p
-             WHERE NOT c.removed AND c.provider='tmdb' AND p->>'id' ~ '^[1-9][0-9]{0,9}$'
-             GROUP BY 1 ORDER BY max(c.changed_at) DESC").load::<TextRow>(&mut conn).await;
+        let rows = sql_query(crate::infrastructure::db::projection::render(
+            "SELECT p.person_id AS data FROM mymedia.catalog_credit p
+             JOIN mymedia.catalog_item c ON c.id=p.item_id
+             WHERE NOT c.removed AND c.provider=@{guide} AND p.person_id ~ @{person_id}
+             GROUP BY 1 ORDER BY max(c.changed_at) DESC",
+        ))
+        .load::<TextRow>(&mut *conn)
+        .await;
         drop(conn);
         let mut failures = 0;
         for row in rows.unwrap_or_default() {
@@ -154,7 +141,7 @@ pub(crate) async fn portraits(database: Arc<Database>) {
             {
                 continue;
             }
-            crate::resources::yield_to_playback().await;
+            crate::infrastructure::resources::yield_to_playback().await;
             if super::people::record(pool, &row.data).await.is_err() {
                 failures += 1;
                 if failures >= 5 {
@@ -170,9 +157,12 @@ pub(crate) async fn portraits(database: Arc<Database>) {
 }
 
 async fn references(pool: &db::Db) -> db::Result<Vec<TextRow>> {
-    sql_query("SELECT data FROM (WITH media AS MATERIALIZED (SELECT DISTINCT fields->>'seasonPoster' season_poster,fields->>'landscape' landscape,fields->>'backdrop' backdrop,fields->>'logo' logo,fields->>'gallery' gallery,fields->>'poster' poster FROM mymedia.catalog WHERE NOT removed)
- SELECT replace(backdrop,'/w500/','/w1280/') data FROM media UNION SELECT backdrop FROM media UNION SELECT season_poster FROM media UNION SELECT landscape FROM media UNION SELECT logo FROM media UNION SELECT poster FROM media UNION SELECT regexp_split_to_table(gallery,chr(10)) FROM media UNION SELECT fields->>'still' FROM mymedia.catalog WHERE NOT removed UNION SELECT poster FROM mymedia.collection_source UNION SELECT backdrop FROM mymedia.collection_source UNION SELECT p->>'poster' FROM mymedia.collection_source CROSS JOIN LATERAL jsonb_array_elements(parts) p ) refs WHERE data LIKE 'https://image.tmdb.org/t/p/%' ORDER BY data")
-        .load(&mut db::connection(pool).await?).await.map_err(db::offline)
+    sql_query("SELECT data FROM (WITH media AS MATERIALIZED (SELECT DISTINCT meta_season_poster season_poster,meta_landscape landscape,meta_backdrop backdrop,meta_logo logo,meta_gallery gallery,meta_poster poster FROM mymedia.catalog_item WHERE NOT removed)
+ SELECT replace(backdrop,$2,$3) data FROM media UNION SELECT backdrop FROM media UNION SELECT season_poster FROM media UNION SELECT landscape FROM media UNION SELECT logo FROM media UNION SELECT poster FROM media UNION SELECT regexp_split_to_table(gallery,chr(10)) FROM media UNION SELECT meta_still FROM mymedia.catalog_item WHERE NOT removed UNION SELECT poster FROM mymedia.collection_source UNION SELECT backdrop FROM mymedia.collection_source UNION SELECT poster FROM mymedia.collection_part ) refs WHERE data LIKE $1 ORDER BY data")
+        .bind::<Text,_>(format!("{TMDB_BASE}%"))
+        .bind::<Text,_>(BACKDROP_SIZES.0)
+        .bind::<Text,_>(BACKDROP_SIZES.1)
+        .load(&mut *db::connection(pool).await?).await.map_err(db::offline)
 }
 
 // Warm the exact assets used by the portable work snapshot. The background
@@ -189,8 +179,7 @@ pub(super) async fn persist(fields: &Value) {
     ]
     .into_iter()
     .flat_map(|key| fields[key].as_str().unwrap_or_default().lines())
-    .filter_map(|url| url.strip_prefix(BASE)?.split_once('/'))
-    .filter(|(size, name)| valid_artwork(size, name))
+    .filter_map(images::tmdb_parts)
     .take(18)
     .map(|(size, name)| (size.to_owned(), name.to_owned()))
     .collect::<Vec<_>>();
@@ -214,7 +203,7 @@ pub(crate) async fn monitor(database: Arc<Database>) {
         };
         let mut failed = 0;
         for row in rows {
-            if let Some((size, name)) = row.data.strip_prefix(BASE).and_then(|s| s.split_once('/'))
+            if let Some((size, name)) = images::tmdb_parts(&row.data)
                 && cached(size, name, true).await.is_none()
             {
                 failed += 1;

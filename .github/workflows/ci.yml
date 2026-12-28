@@ -2,14 +2,21 @@ name: Verify
 on:
   push:
     branches: [main]
-    paths-ignore: &docs
+    paths-ignore:
+      - 'apple/**'
+      - 'web/**'
+      - 'docs/**'
       - '**/*.md'
       - 'site/**'
       - '.github/ISSUE_TEMPLATE/**'
       - '.github/workflows/community.yml'
       - '.github/workflows/pages.yml'
   pull_request:
-    paths-ignore: *docs
+    paths-ignore:
+      - '**/*.md'
+      - 'docs/**'
+      - 'site/**'
+      - '.github/ISSUE_TEMPLATE/**'
   workflow_dispatch:
     inputs:
       publish:
@@ -33,28 +40,21 @@ jobs:
       BASE: ${{ github.event.pull_request.base.sha || github.event.before || '' }}
     outputs:
       scope: ${{ steps.plan.outputs.scope }}
-      server: ${{ steps.plan.outputs.server }}
-      web: ${{ steps.plan.outputs.web }}
-      apple: ${{ steps.plan.outputs.apple }}
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 2
-      - run: git submodule update --init -- server/metadata server/subtitles server/organizer server/inspector
-      - uses: actions/cache/restore@v6
-        id: baseline
-        if: github.event_name != 'workflow_dispatch' && env.BASE != ''
-        with:
-          path: ${{ runner.temp }}/verify-counts.json
-          key: verify-counts-v1-${{ env.BASE }}
-      - run: python3 tests/test_module_boundaries.py
       - id: plan
         env:
-          HIT: ${{ steps.baseline.outputs.cache-hit }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
         run: python3 tests/ci_scope.py plan
+      - run: git submodule update --init -- server/metadata server/subtitles server/organizer server/inspector server/subscriptions server/translation
+        if: steps.plan.outputs.scope == 'full'
+      - run: python3 tests/test_module_boundaries.py
+        if: steps.plan.outputs.scope == 'full'
   web:
     needs: changes
-    if: needs.changes.outputs.scope != 'apple'
+    if: needs.changes.outputs.scope == 'full'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -93,8 +93,16 @@ jobs:
       - working-directory: server
         run: |
           cargo fmt --all --check
-          cargo check --locked --manifest-path metadata/Cargo.toml --workspace
+          cargo fmt --manifest-path metadata/Cargo.toml --all --check
+          cargo clippy --locked --manifest-path metadata/Cargo.toml --workspace --all-targets -- -D warnings
+          python3 metadata/tests/portable.py
           cargo clippy --locked --workspace --all-targets -- -D warnings
+      - name: Verify subtitle download and translation across both services
+        working-directory: server
+        run: |
+          cargo build --locked --manifest-path subtitles/Cargo.toml
+          cargo build --locked --manifest-path translation/Cargo.toml
+          python3 subtitles/tests/download.py subtitles/target/debug/mymedia-subtitles translation/target/debug/mymedia-translation
       - name: Require full coverage for the pinned service revisions
         run: |
           sudo apt-get update
@@ -111,7 +119,7 @@ jobs:
           (cd server/subscriptions && bash ci/coverage.sh)
   server-web:
     needs: changes
-    if: needs.changes.outputs.scope != 'apple'
+    if: needs.changes.outputs.scope == 'full'
     runs-on: ubuntu-latest
     env:
       PIP_CACHE_DIR: ${{ github.workspace }}/.pip-cache
@@ -120,16 +128,14 @@ jobs:
       web: ${{ steps.integration.outputs.web }}
     steps:
       - uses: actions/checkout@v7
-      - run: git submodule update --init -- server/metadata server/subtitles server/organizer server/inspector
-      - name: Check out the latest stable translation service for HTTP integration
-        run: git submodule update --init --remote -- server/translation
+      - run: git submodule update --init -- server/metadata server/subtitles server/organizer server/inspector server/subscriptions server/translation
       - name: Start PostgreSQL and system packages before restoring caches
         run: |
           bash tests/ci-deps.sh start postgres docker run --detach --rm --name mymedia-postgres \
             -e POSTGRES_DB=mymedia_test -e POSTGRES_PASSWORD=test-only \
             -p 127.0.0.1:5432:5432 postgres:19
           bash tests/ci-deps.sh start pg-image docker pull --quiet postgres:17-alpine
-          bash tests/ci-deps.sh start redis-image docker pull --quiet redis:7-alpine
+          bash tests/ci-deps.sh start valkey-image docker pull --quiet valkey/valkey:9-alpine
           bash tests/ci-deps.sh start packages bash -ec '
             sudo apt-get update
             sudo apt-get install -y ffmpeg webp libvips-tools libdvdread-dev libdvdnav-dev libbluray-dev libbluray-bdj libpng-dev dvdauthor genisoimage openjdk-17-jdk-headless clang llvm
@@ -142,6 +148,7 @@ jobs:
           bun-version: 1.4.5
       - working-directory: web
         run: bun install --frozen-lockfile
+      - run: python3 tests/service_contracts.py
       - &python-cache
         uses: actions/cache@v6
         with:
@@ -152,7 +159,7 @@ jobs:
           bash tests/ci-deps.sh start browser bash -ec '
             python3 -m venv "$RUNNER_TEMP/pg"
             source "$RUNNER_TEMP/pg/bin/activate"
-            pip install "psycopg[binary]>=3,<4" "testcontainers>=4,<5" redis playwright
+            pip install "psycopg[binary]>=3,<4" "testcontainers>=4,<5" valkey playwright
             python3 tests/test_coverage_suites.py
             python3 tests/test_playback_report.py
             python3 tests/test_playback_lan.py
@@ -170,8 +177,11 @@ jobs:
           path: ${{ runner.temp }}/mymedia
           key: >-
             test-server-${{ github.job }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.rustc }}-${{ hashFiles(
-              'server/Cargo.*', 'server/app/**', 'server/crates/**', 'server/inspector/core/**', 'server/organizer/core/**', 'server/subtitles/core/**',
-              'server/inspector/Cargo.toml', 'server/organizer/Cargo.toml', 'server/subtitles/Cargo.toml', 'server/metadata/Cargo.*', 'server/metadata/providers/**', 'server/migrations/**',
+              'server/Cargo.*', 'server/app/**', 'server/crates/**', 'server/tests/**',
+              'server/subscriptions/core/**', 'server/translation/core/**',
+              'server/inspector/core/**', 'server/organizer/core/**', 'server/subtitles/core/**',
+              'server/inspector/Cargo.toml', 'server/organizer/Cargo.toml', 'server/subtitles/Cargo.toml',
+              'server/metadata/Cargo.*', 'server/metadata/providers/**', 'server/metadata/core/**', 'server/metadata/src/rpc.bin', 'server/migrations/**',
               'contracts/**', '.cargo/**', 'server/.cargo/**', '.github/workflows/ci.yml',
               'tests/server-coverage.sh', 'tests/apple-coverage.sh') }}
       - uses: Swatinem/rust-cache@v2
@@ -188,7 +198,7 @@ jobs:
       - name: Check browser tests, system packages and PostgreSQL readiness
         timeout-minutes: 10
         run: |
-          bash tests/ci-deps.sh wait packages postgres pg-image redis-image browser
+          bash tests/ci-deps.sh wait packages postgres pg-image valkey-image browser
           # The initial database bootstrap listens only on a Unix socket.
           for attempt in {1..50}; do
             if docker exec mymedia-postgres pg_isready -h 127.0.0.1 -U postgres -d mymedia_test; then
@@ -221,7 +231,6 @@ jobs:
           fi
   acceptance:
     needs: web
-    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -249,7 +258,7 @@ jobs:
           --health-interval 2s --health-timeout 5s --health-retries 30
     steps:
       - uses: actions/checkout@v7
-      - run: git submodule update --init -- server/metadata server/subtitles server/organizer server/inspector
+      - run: git submodule update --init -- server/metadata server/subtitles server/organizer server/inspector server/subscriptions server/translation
       - run: |
           bash tests/ci-deps.sh start packages bash -ec '
             sudo apt-get update
@@ -282,12 +291,18 @@ jobs:
             python3 "tests/$suite.py"
           done
   image:
-    needs: web
+    needs: [changes, web]
+    # A Linux-only build uses the Dockerfile's UI stage. Full runs require the tested Web artifact.
+    if: >-
+      !cancelled() && needs.changes.result == 'success' &&
+      ((needs.changes.outputs.scope == 'linux' && needs.web.result == 'skipped') ||
+       (needs.changes.outputs.scope == 'full' && needs.web.result == 'success'))
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - run: git submodule update --init -- server/metadata server/subtitles server/organizer server/inspector
+      - run: git submodule update --init -- server/metadata server/subtitles server/organizer server/inspector server/subscriptions server/translation
       - uses: actions/download-artifact@v8
+        if: needs.changes.outputs.scope == 'full'
         with:
           name: web-dist
           path: web/dist
@@ -300,7 +315,8 @@ jobs:
         with:
           context: .
           file: deploy/Dockerfile
-          build-contexts: web-assets=./web/dist
+          platforms: linux/amd64
+          build-contexts: ${{ needs.changes.outputs.scope == 'full' && 'web-assets=./web/dist' || '' }}
           tags: my-media:m3
           load: true
           build-args: |
@@ -315,7 +331,7 @@ jobs:
           python="$RUNNER_TEMP/pg/bin/python"
           "$python" -m pip install docker
           docker compose -f deploy/compose.yaml --profile translation config --quiet
-          python3 tests/test_release_notes.py
+          docker compose -f deploy/compose.yaml -f deploy/compose.tools.yaml --profile translation config --quiet
           docker pull prom/prometheus:v3.5.0
           docker pull grafana/grafana:12.1.1
           MYMEDIA_MONITOR_TEST=1 "$python" tests/release.py
@@ -334,7 +350,7 @@ jobs:
           retention-days: 1
   iphone:
     needs: changes
-    if: needs.changes.outputs.scope != 'web'
+    if: needs.changes.outputs.scope == 'full'
     runs-on: xcode-27
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
@@ -395,7 +411,7 @@ jobs:
           retention-days: 1
   apple:
     needs: changes
-    if: needs.changes.outputs.scope != 'web'
+    if: needs.changes.outputs.scope == 'full'
     runs-on: xcode-27
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
@@ -405,7 +421,7 @@ jobs:
       apple: ${{ steps.measure.outputs.apple }}
     steps:
       - uses: actions/checkout@v7
-      - run: git submodule update --init -- server/metadata server/subtitles server/organizer server/inspector
+      - run: git submodule update --init -- server/metadata server/subtitles server/organizer server/inspector server/subscriptions server/translation
       - name: Start macOS dependencies before restoring build caches
         env:
           HOMEBREW_NO_INSTALL_CLEANUP: "1"
@@ -522,7 +538,7 @@ jobs:
           retention-days: 1
   coverage:
     needs: [changes, web, rust, image, iphone, server-web, acceptance, apple]
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && needs.changes.outputs.scope == 'full' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -533,14 +549,10 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/gate"
           "$RUNNER_TEMP/gate/bin/pip" install 'pyyaml>=6,<7'
           "$RUNNER_TEMP/gate/bin/python" tests/publish_gate.py
+          python3 tests/test_release_notes.py
           python3 tests/release_metadata.py
           python3 tests/test_coverage.py
           python3 tests/ci_scope.py verify
-      - uses: actions/cache/save@v6
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        with:
-          path: ${{ runner.temp }}/verify-counts.json
-          key: verify-counts-v1-${{ github.sha }}
 
   publish:
     needs: [web, rust, image, iphone, server-web, acceptance, apple, dmg, coverage]

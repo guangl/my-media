@@ -31,6 +31,34 @@ import Testing
   #expect(throws: URLError.self) { try SubtitleWindow.sidecar(Data([255]), name: "bad.vtt") }
 }
 
+@Test @MainActor func changingDownloadVersionPreservesViewingState() {
+  var clip = Clip()
+  clip.id = "film"
+  clip.title = "电影测试"
+  clip.path = "film.mkv"
+  var session = SessionInfo()
+  session.duration = 1800
+  let first = OfflineCopy(server: "home", clip: clip)
+  session.position = 30
+  first.restartTransfer(tag: "first", size: 100, info: session)
+  #expect(first.position == 30)
+  for completed in [true, false] {
+    clip.progress.watched = completed
+    clip.progress.position = completed ? 0 : 601
+    let row = OfflineCopy(server: "home", clip: clip)
+    session.position = 0
+    row.restartTransfer(tag: "1080p", size: 100, info: session)
+    #expect(row.watched == completed && row.position == clip.progress.position)
+    row.received = 100
+    if !completed { row.position = 800 }
+    row.restartTransfer(tag: "4k", size: 500, info: session)
+    #expect(row.received == 0 && row.size == 500 && row.tag == "4k")
+    #expect(row.playbackClip?.progress.watched == completed)
+    #expect(row.playbackClip?.progress.position == (completed ? 0 : 800))
+    #expect(row.clip?.title == clip.title)
+  }
+}
+
 @Test @MainActor func localDownloadIsolationAndPause() async throws {
   let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
   defer { try? FileManager.default.removeItem(at: root) }

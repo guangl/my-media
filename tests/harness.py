@@ -7,7 +7,7 @@ from pathlib import Path
 
 from local_server import repo, server as local_server
 
-SCHEMA = 27
+SCHEMA = 39
 url = os.environ["MYMEDIA_TEST_DATABASE_URL"]
 if not url.startswith(("postgresql://", "postgres://")):
     raise ValueError(
@@ -89,3 +89,15 @@ def choose(control, value=None, *, index=None):
         options.nth(index).click()
     else:
         control.page.locator(f'[role="listbox"]:visible .choice[data-value={json.dumps(value, ensure_ascii=False)}]').click()
+
+
+def insert_guide(db, provider, external, episodes, language="zh-CN", mapping=""):
+    key = provider, external, language, mapping
+    db.execute("""INSERT INTO mymedia.guide(provider,external_id,language,mapping)
+                  VALUES(%s,%s,%s,%s) ON CONFLICT DO NOTHING""",key)
+    db.execute("DELETE FROM mymedia.guide_episode WHERE provider=%s AND external_id=%s AND language=%s AND mapping=%s",key)
+    with db.cursor() as cur:
+        cur.executemany("""INSERT INTO mymedia.guide_episode(provider,external_id,language,mapping,
+            position,season,episode,air,title,summary) VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+            [(*key,i,e["season"],e["episode"],e.get("air"),e.get("title"),e.get("summary"))
+             for i,e in enumerate(episodes,1)])

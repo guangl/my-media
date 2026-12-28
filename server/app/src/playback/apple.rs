@@ -1,7 +1,7 @@
 //! Session-owned, seekable media for AVPlayer. Never replace the library original.
 use super::{external_audio::Track, inspection::probe_bytes, network, process};
 use crate::{
-    db::{Result, invalid},
+    infrastructure::db::{Result, invalid},
     media,
 };
 use media_format_core::Subtitle;

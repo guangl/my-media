@@ -1,15 +1,15 @@
-use super::{bandwidth::Input, discs, files::File, hls};
-use crate::resources;
-use crate::telemetry;
+use super::{bandwidth::Input, discs, files::File, hls, inspector};
+use crate::infrastructure::resources;
+use crate::infrastructure::telemetry;
 use media_format_core::{Container, Subtitle};
-use media_probe_core::{elementary_duration, has_plus, hdr_format, probe_error};
+use media_probe_core::report;
 use serde_json::Value;
 use std::io::Read;
 use std::path::Path;
 use std::sync::LazyLock;
 use std::time::Duration;
 
-pub(crate) const TRANSIENT: &str = "探测失败或超时";
+pub(crate) use media_probe_core::report::{TRANSIENT, below};
 pub(crate) static LANES: LazyLock<usize> = LazyLock::new(|| {
     std::thread::available_parallelism()
         .map_or(1, usize::from)
@@ -34,135 +34,66 @@ pub(crate) async fn missing_video_details(path: &str, fingerprint: &str) -> Opti
 }
 
 pub(crate) async fn probe(f: &File, music: bool) -> (String, String, f64, Value) {
-    let quick = f.path.to_ascii_lowercase().ends_with(".mp4");
+    let quick = report::quick_probe(&f.path);
     let first = attempt(f, music, quick).await;
-    if quick && !first.0.is_empty() {
-        return attempt(f, music, false).await;
-    }
-    if first.0 != TRANSIENT {
+    let Some(delay) = report::retry_probe(quick, &first.0) else {
         return first;
+    };
+    if !delay.is_zero() {
+        tokio::time::sleep(delay).await;
     }
-    tokio::time::sleep(Duration::from_millis(500)).await;
     attempt(f, music, false).await
 }
 
 async fn attempt(f: &File, music: bool, quick: bool) -> (String, String, f64, Value) {
-    if f.bytes == 0 {
-        return ("空文件".into(), String::new(), 0., serde_json::json!({}));
+    if let Some(problem) = report::file_problem(f.bytes) {
+        return (problem.into(), String::new(), 0., serde_json::json!({}));
     }
     let Some(out) = inspect_with_budget(&f.path, quick).await else {
-        let reason = if hls::manifest(&f.path) {
-            "无法读取本地 HLS 点播清单或分片"
-        } else if discs::image(&f.path) {
-            "无法识别原盘主视频，请使用 ISO 9660 或 UDF 镜像或原盘目录"
-        } else {
-            TRANSIENT
-        };
+        let reason = report::unreadable(hls::manifest(&f.path), discs::image(&f.path));
         return (reason.into(), String::new(), 0., serde_json::json!({}));
     };
-    let v: Value = serde_json::from_slice(&out.stdout).unwrap_or_default();
-    let tracks = v["streams"]
-        .as_array()
-        .map(Vec::as_slice)
-        .unwrap_or_default();
-    let codec = |kind: &str| {
-        tracks
-            .iter()
-            .find(|s| s["codec_type"] == kind && s["disposition"]["attached_pic"] != 1)
-            .and_then(|s| s["codec_name"].as_str())
-            .unwrap_or("")
-    };
-    let container = v["format"]["format_name"].as_str().unwrap_or("");
+    let data: Value = serde_json::from_slice(&out.stdout).unwrap_or_default();
     let hint = Container::path(&f.path);
-    let elementary = !music && hint.elementary() && hint.detected(Some(container)) == hint;
-    let duration = v["format"]["duration"]
-        .as_str()
-        .and_then(|n| n.parse::<f64>().ok())
-        .or_else(|| {
-            tracks
-                .first()
-                .filter(|_| elementary)
-                .and_then(elementary_duration)
-        })
-        .unwrap_or_default();
-    let issue = if !out.status.success()
-        || container.is_empty()
-        || probe_error(&out.stderr, codec("video"))
-    {
-        if discs::image(&f.path)
-            && discs::title(&f.path, 1)
-                .await
-                .is_some_and(|t| t.layout.native.is_some())
-        {
-            "原盘读取失败，请检查导航组件、解密库、授权材料和盘片完整性"
-        } else {
-            "容器损坏或文件不完整"
-        }
-    } else if !music && codec("video").is_empty() {
-        "缺少视频轨"
-    } else if codec("audio").is_empty() && !elementary && !hls::manifest(&f.path) {
-        "缺少音频轨"
-    } else if music
-        && !matches!(codec("audio"), "flac" | "alac" | "ape")
-        && !codec("audio").starts_with("pcm_")
-        && !codec("audio").starts_with("dsd_")
-    {
-        "仅接受无损音频"
-    } else if !duration.is_finite() || duration <= 0. {
-        "时长异常"
-    } else {
-        ""
+    let manifest = hls::manifest(&f.path);
+    let disc_image = discs::image(&f.path);
+    let options = report::Options {
+        failed: !out.status.success(),
+        elementary: !music
+            && hint.elementary()
+            && hint.detected(data["format"]["format_name"].as_str()) == hint,
+        music,
+        manifest,
+        disc_image,
+        file_bytes: f.bytes,
+        invalid_subtitles: !music && !subtitles_ok(Path::new(&f.path)),
+        hdr10_plus: report::sample_dynamic(&data, manifest) && dynamic_frames(&f.path).await,
     };
+    let mut result = match inspector::inspect(&data, &out.stderr, options).await {
+        Ok(report) => report,
+        Err(reason) => {
+            tracing::warn!(reason, "媒体检测服务暂不可用");
+            return (TRANSIENT.into(), String::new(), 0., serde_json::json!({}));
+        }
+    };
+    if result.check_disc(disc_image)
+        && discs::title(&f.path, 1)
+            .await
+            .is_some_and(|t| t.layout.native.is_some())
+    {
+        result.native_failure();
+    }
     // Playback builds missing cluster indexes on demand. Rebuilding them
     // here can require thousands of disk seeks per episode on a NAS.
-    let mut info = format!(
-        "{container} · {} / {} · {duration:.1} 秒",
-        codec("video"),
-        if elementary {
-            "无音轨"
-        } else {
-            codec("audio")
-        }
-    );
-    let mut dynamic = "";
-    if let Some(video) = tracks
-        .iter()
-        .find(|s| s["codec_type"] == "video" && s["disposition"]["attached_pic"] != 1)
-    {
-        dynamic = hdr_format(video);
-        if dynamic == "PQ" && !hls::manifest(&f.path) && dynamic_frames(&f.path).await {
-            dynamic = "HDR10+";
-        }
-        if !dynamic.is_empty() {
-            info.push_str(" · ");
-            info.push_str(dynamic);
-        }
-    }
-    if discs::image(&f.path) {
-        info = format!("ISO 主视频 · {info}");
-    }
-    if music {
-        info = format!("{} · {duration:.1} 秒", codec("audio"));
-    } else if !subtitles_ok(Path::new(&f.path)) {
-        info.push_str(" · 外挂字幕异常")
-    }
-    if issue.is_empty() && !music && !discs::image(&f.path) {
+    if result.issue.is_empty() && !music && !disc_image {
         persist_probe(&f.path, &f.version, &out.stdout).await;
     }
-    (issue.into(), info, duration, {
-        let mut info = media_probe_core::tracks::describe(tracks, duration);
-        if !music && issue.is_empty() {
-            media_probe_core::tracks::file_details(&mut info, &v["format"], f.bytes);
-        }
-        if !dynamic.is_empty() {
-            info["hdr"] = Value::from("yes");
-            info["range"] = Value::from(dynamic);
-        }
-        if !music && let Some(marks) = crate::segments::chapters(&v, duration) {
-            info["segments"] = marks;
-        }
-        info
-    })
+    (
+        result.issue,
+        result.summary,
+        result.duration,
+        result.details,
+    )
 }
 
 fn subtitles_ok(path: &Path) -> bool {
@@ -178,20 +109,11 @@ fn subtitles_ok(path: &Path) -> bool {
         if file.take(262144).read_to_end(&mut data).is_err() {
             return false;
         }
-        let s = String::from_utf8_lossy(&data);
-        if !s.contains(if Subtitle::path(&p) == Some(Subtitle::Styled) {
-            "[Events]"
-        } else {
-            "-->"
-        }) {
+        if !media_probe_core::subtitle_header(&data, Subtitle::path(&p) == Some(Subtitle::Styled)) {
             return false;
         }
     }
     true
-}
-
-pub(crate) fn below(seconds: f64, min: u32) -> bool {
-    seconds > 0. && seconds < f64::from(min)
 }
 
 // The rate-limited reader needs HTTP for seeking, but its input must remain
@@ -271,10 +193,8 @@ async fn inspect_with_budget(path: &str, quick: bool) -> Option<std::process::Ou
     if matches!(Container::path(path), Container::Avc | Container::Hevc) && output.status.success()
     {
         let mut info: Value = serde_json::from_slice(&output.stdout).ok()?;
-        if matches!(
-            info["format"]["format_name"].as_str(),
-            Some("h264" | "hevc")
-        ) && let Some(rate) = picture_rate(path).await
+        if media_probe_core::raw_picture_stream(&info)
+            && let Some(rate) = picture_rate(path).await
         {
             info["streams"][0]["r_frame_rate"] = Value::String(rate);
             output.stdout = serde_json::to_vec(&info).ok()?;
@@ -282,8 +202,7 @@ async fn inspect_with_budget(path: &str, quick: bool) -> Option<std::process::Ou
     }
     if let Some(list) = playlist {
         let mut info: Value = serde_json::from_slice(&output.stdout).ok()?;
-        info["format"] = serde_json::json!({"format_name":"hls","duration":list.duration.to_string(),
-            "bit_rate":((list.bytes as f64 * 8. / list.duration) as u64).to_string()});
+        info["format"] = media_probe_core::hls_format(list.duration, list.bytes);
         output.stdout = serde_json::to_vec(&info).ok()?;
     }
     Some(output)
@@ -314,12 +233,7 @@ async fn picture_rate(path: &str) -> Option<String> {
         .ok()?
         .ok()?;
     let sample: Value = serde_json::from_slice(&out.stdout).ok()?;
-    let ticks = sample["packets"][0]["duration"].as_u64()?;
-    let (num, den) = sample["streams"][0]["time_base"]
-        .as_str()?
-        .split_once('/')?;
-    let scale = ticks.checked_mul(num.parse().ok()?)?;
-    (scale > 0 && den.parse::<u64>().ok()? > 0).then(|| format!("{den}/{scale}"))
+    media_probe_core::picture_rate(&sample)
 }
 
 // HEVC may carry ST 2094-40 only in frame SEI. Sample a bounded prefix;
@@ -371,14 +285,12 @@ async fn dynamic_frames(path: &str) -> bool {
     let Ok(data) = serde_json::from_slice::<Value>(&out.stdout) else {
         return false;
     };
-    data["frames"]
-        .as_array()
-        .is_some_and(|frames| frames.iter().any(has_plus))
+    media_probe_core::has_dynamic_frames(&data)
 }
 
 pub(crate) fn probe_file(path: &str, version: &str) -> std::path::PathBuf {
     let key = blake3::hash(format!("v1\0{path}\0{version}").as_bytes());
-    crate::db::data()
+    crate::infrastructure::db::data()
         .join("cache/tracks")
         .join(key.to_hex().as_str())
 }

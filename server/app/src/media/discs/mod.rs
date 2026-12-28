@@ -1,11 +1,11 @@
 //! Read ISO 9660 and UDF disc images in place. Never mount an image or extract paths.
 pub(crate) use layout::Layout;
 use media_format_core::Container;
+use media_organizer_core::identify::dvd_number;
 use std::{
     collections::BTreeMap,
     fs::File,
     io::{Read, Seek, SeekFrom},
-    path::Path,
 };
 
 mod dvd;
@@ -243,46 +243,6 @@ pub(crate) async fn selected_title(path: &str, angle: u32, choice: &str) -> Opti
     .ok()?
 }
 
-fn bluray_number(name: &str) -> Option<u32> {
-    let number = name.strip_suffix(".M2TS")?;
-    (number.len() == 5 && number.bytes().all(|b| b.is_ascii_digit()))
-        .then(|| number.parse().ok())?
-}
-
-fn dvd_number(name: &str) -> Option<(u32, u32)> {
-    let (set, part) = name
-        .strip_prefix("VTS_")?
-        .strip_suffix(".VOB")?
-        .split_once('_')?;
-    if set.len() != 2 || part.len() != 1 {
-        return None;
-    }
-    let title = set.parse().ok()?;
-    let index = part.parse().ok()?;
-    (title > 0 && index > 0).then_some((title, index))
-}
-
-pub(crate) fn chapter(path: &Path) -> Option<(String, String, String, String)> {
-    let name = path.file_name()?.to_str()?.to_ascii_uppercase();
-    let parent = path.parent()?;
-    let folder = parent.file_name()?.to_str()?;
-    let (directory, season, episode) = if folder.eq_ignore_ascii_case("STREAM")
-        && parent.parent()?.file_name()?.eq_ignore_ascii_case("BDMV")
-    {
-        (parent.parent()?.parent()?, 1, bluray_number(&name)? + 1)
-    } else if folder.eq_ignore_ascii_case("VIDEO_TS") {
-        let (title, part) = dvd_number(&name)?;
-        (parent.parent()?, title, part)
-    } else {
-        return None;
-    };
-    Some((
-        directory.file_name()?.to_str()?.to_owned(),
-        season.to_string(),
-        episode.to_string(),
-        String::new(),
-    ))
-}
-
 #[cfg(test)]
+#[path = "../../../../tests/app/media/discs/tests.rs"]
 mod tests;

@@ -1,44 +1,46 @@
 use super::{endpoint, string};
-use crate::db::TextRow;
-use crate::providers::valid_id;
+use crate::infrastructure::db::ValueRow;
+use crate::library::providers::valid_id;
 use crate::{
-    db::uuid,
-    db::{self, Db, Result, invalid, offline},
-    resources,
+    infrastructure::db::uuid,
+    infrastructure::db::{self, Db, Result, invalid, offline},
+    infrastructure::resources,
 };
-use collect::{Collector, Identifier, localization::normalize_languages};
+use collect::Library;
 use diesel::{
     OptionalExtension, sql_query,
-    sql_types::{Bool, Text},
+    sql_types::{Array, Bool, Integer, Nullable, Text},
 };
 use diesel_async::{AsyncConnection, RunQueryDsl};
 pub(crate) use export::archive;
 use metadata_core::{CAST_FIELDS, OutputOptions};
-use metadata_providers::providers::media::{Candidate, MediaKind, MediaProvider, SearchResult};
-use metadata_providers::{Catalog, api::Backend};
-pub(crate) use private::private_code;
-pub(super) use private::private_movie;
-pub(crate) use private::{
-    private_flat_number, private_flat_stem, private_intake_stem, private_number_matches,
-    private_organized_stem,
+use metadata_providers::folder;
+use metadata_providers::harvest::manual::Request;
+use metadata_providers::providers::media::MediaProvider;
+use metadata_providers::{
+    Catalog,
+    api::{Backend, Validate},
 };
+pub(super) use private::private_movie;
+pub(crate) use private::{private_flat_number, private_number_matches, private_organized_stem};
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{sync::LazyLock, time::Duration};
 use tokio::sync::Mutex;
+use uuid::Uuid;
 
-mod ai;
 mod apply;
 pub(super) mod automatic;
 mod collect;
 mod export;
-mod folder;
+
 mod preview;
 mod private;
-mod providers;
 mod ratings;
+mod records;
 #[cfg(test)]
+#[path = "../../../../tests/app/metadata/harvest/tests.rs"]
 mod tests;
 
 static CLIENT: LazyLock<Client> = LazyLock::new(|| {
@@ -58,137 +60,119 @@ struct Target {
 }
 #[derive(Deserialize, Serialize)]
 struct Item {
-    kind: MediaKind,
-    query: String,
-    #[serde(default)]
-    year: Option<u16>,
-    #[serde(default)]
-    provider: Option<MediaProvider>,
-    #[serde(default)]
-    external: String,
-    #[serde(default)]
-    languages: Vec<String>,
+    #[serde(flatten)]
+    request: Request,
     #[serde(default)]
     targets: Vec<Target>,
-    #[serde(default)]
-    source_files: Vec<String>,
-    #[serde(default)]
-    ai: Option<bool>,
     #[serde(default)]
     export: Option<OutputOptions>,
 }
 impl Item {
-    fn check(&mut self) -> Result<()> {
-        self.languages =
-            normalize_languages(std::mem::take(&mut self.languages)).map_err(|e| invalid(&e))?;
-        self.query = self.query.trim().to_owned();
-        if self.query.is_empty()
-            || self.query.chars().count() > 160
-            || self.query.contains('\0')
-            || self.targets.len() > 500
+    fn validate_selection(&self) -> Result<()> {
+        if self.targets.len() > 500
             || self
                 .targets
                 .iter()
                 .any(|t| !uuid(&t.id) || t.revision.parse::<i64>().is_err())
-            || self.year.is_some_and(|y| !(1000..=9999).contains(&y))
         {
             return Err(invalid("请核对作品名称、年份和所选条目"));
         }
-        if self.source_files.len() > 30000
-            || self
-                .source_files
-                .iter()
-                .any(|path| path.contains('\0') || path.len() > 4096)
-        {
-            return Err(invalid("文件列表无效"));
-        }
         if let Some(options) = &self.export {
             options.validate().map_err(invalid)?;
-        }
-        if self.ai == Some(true) && ai::Ai::from_environment().is_none() {
-            return Err(invalid("请先配置 AI 地址和模型"));
-        }
-        if self.kind != MediaKind::Av && self.external.is_empty() {
-            let (title, year) = folder::split_search_year(&self.query);
-            self.year = self.year.or(year);
-            self.query = title.to_owned();
-            if let Some((name, id)) = self.query.split_once([':', '：'])
-                && let Ok(provider) =
-                    serde_json::from_value::<MediaProvider>(json!(name.trim().to_lowercase()))
-            {
-                self.external = id.trim().to_owned();
-                self.provider = Some(provider);
-            }
-        }
-        if self.kind == MediaKind::Av {
-            self.query = Identifier::parse(&self.query)
-                .map_err(|e| invalid(&e))?
-                .formatted;
-            if self.provider.is_some() || !self.external.is_empty() {
-                return Err(invalid("番号按来源优先级采集"));
-            }
-        } else if !self.external.is_empty()
-            && !self
-                .provider
-                .is_some_and(|p| valid_id(p.code(), &self.external))
-        {
-            return Err(invalid("来源和外部 ID 不匹配"));
         }
         Ok(())
     }
 }
 
 async fn query(pool: &Db, sql: &str, v: &Value) -> Result<Value> {
-    let row = sql_query(sql)
-        .bind::<Text, _>(v.to_string())
-        .get_result::<TextRow>(&mut db::connection(pool).await?)
+    let mut conn = db::connection(pool).await?;
+    let library = string(&v["library"]);
+    let action = v["action"].as_str().unwrap_or("detail");
+    if action == "list" {
+        let rows = sql_query(sql)
+            .bind::<Text, _>(library)
+            .bind::<Text, _>(string(&v["batch"]))
+            .bind::<Text, _>(string(&v["status"]))
+            .bind::<Text, _>(string(&v["kind"]))
+            .bind::<Text, _>(string(&v["language"]))
+            .bind::<Text, _>(string(&v["q"]))
+            .bind::<Integer, _>(
+                v["offset"]
+                    .as_i64()
+                    .unwrap_or_default()
+                    .clamp(0, i32::MAX as i64) as i32,
+            )
+            .load::<ValueRow>(&mut *conn)
+            .await
+            .map_err(offline)?;
+        return requests(&mut conn, rows)
+            .await
+            .map(ValueRow::list)
+            .map_err(offline);
+    }
+    let mut query = sql_query(sql)
+        .bind::<Text, _>(library)
+        .bind::<Nullable<Text>, _>(v["id"].as_str())
+        .into_boxed::<diesel::pg::Pg>();
+    match action {
+        "correct" => {
+            let ids = v["ids"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(string)
+                .collect::<Vec<_>>();
+            query = query
+                .bind::<Text, _>(string(&v["provider"]))
+                .bind::<Text, _>(string(&v["external"]))
+                .bind::<Array<Text>, _>(ids);
+        }
+        "detail" => {
+            let row = query
+                .get_result::<ValueRow>(&mut *conn)
+                .await
+                .optional()
+                .map_err(offline)?
+                .ok_or_else(|| invalid("未找到记录或条目已变化"))?;
+            return records::read(&mut conn, row.data).await.map_err(offline);
+        }
+        _ => {
+            let plan =
+                metadata_core::harvest::transition(action).ok_or_else(|| invalid("操作无效"))?;
+            query = query
+                .bind::<Text, _>(plan.target)
+                .bind::<Text, _>(string(&v["batch"]))
+                .bind::<Array<Text>, _>(plan.allowed)
+                .bind::<Array<Text>, _>(plan.remember)
+                .bind::<Bool, _>(plan.restore)
+                .bind::<Bool, _>(plan.reset)
+                .bind::<Nullable<Text>, _>(plan.retrying);
+        }
+    }
+    query
+        .get_result::<ValueRow>(&mut *conn)
         .await
         .optional()
         .map_err(offline)?
-        .ok_or_else(|| invalid("未找到记录或条目已变化"))?;
-    serde_json::from_str(&row.data).map_err(offline)
+        .map(|row| row.data)
+        .ok_or_else(|| invalid("未找到记录或条目已变化"))
 }
 
-async fn collector(pool: &Db, targets: Vec<String>) -> Result<Collector> {
-    if let Some(endpoint) = endpoint()? {
-        return Ok(Collector::new(
-            CLIENT.clone(),
-            Backend::Remote(endpoint.clone()),
-            targets,
-        ));
+async fn matching_configured() -> bool {
+    match endpoint() {
+        Ok(Some(service)) => service.matching_configured().await,
+        _ => false,
     }
-    let row = sql_query(
-        "SELECT coalesce(json_object_agg(provider,secret),'{}')::text data
-        FROM mymedia.services WHERE provider IN ('tmdb','bangumi')",
-    )
-    .get_result::<TextRow>(&mut db::connection(pool).await?)
-    .await
-    .map_err(offline)?;
-    let mut keys: Value = serde_json::from_str(&row.data).map_err(offline)?;
-    for provider in ["tmdb", "bangumi"] {
-        if let Some(key) = crate::services::managed_key(provider) {
-            keys[provider] = Value::String(key);
-        }
-    }
-    #[cfg(debug_assertions)]
-    let keys = if fixture_port().is_some() {
-        json!({"tmdb":"fixture","bangumi":"fixture"})
-    } else {
-        keys
-    };
-    Ok(Collector::new(
-        CLIENT.clone(),
-        Backend::Local(Box::new(Catalog::with_client(
-            CLIENT.clone(),
-            &string(&keys["tmdb"]),
-            &string(&keys["bangumi"]),
-        ))),
-        targets,
-    ))
 }
-#[cfg(debug_assertions)]
-fn fixture_port() -> Option<u16> {
-    std::env::var("MYMEDIA_FIXTURE_PORT").ok()?.parse().ok()
+
+fn backend() -> Result<Backend> {
+    if let Some(endpoint) = endpoint()? {
+        return Ok(Backend::Remote(endpoint.clone()));
+    }
+    let catalog = Catalog::with_credentials(CLIENT.clone(), |source| {
+        source.managed_key().unwrap_or_default()
+    });
+    Ok(Backend::Local(Box::new(catalog)))
 }
 
 pub(crate) async fn command(pool: &Db, mut v: Value) -> Result<Value> {
@@ -199,18 +183,20 @@ pub(crate) async fn command(pool: &Db, mut v: Value) -> Result<Value> {
     let action = string(&v["action"]);
     match action.as_str() {
         "previewLibrary" => preview::library(pool, &v).await,
-        "library" => query(pool, include_str!("library.sql"), &v).await,
+        "library" => preview::files(&mut *db::connection(pool).await?, &v).await,
         "preview" => {
             let paths = serde_json::from_value(v["paths"].take())
                 .map_err(|_| invalid("请提供相对文件路径"))?;
-            let preview = tokio::task::spawn_blocking(move || folder::preview_folder(paths))
-                .await
-                .map_err(offline)?
-                .map_err(|e| invalid(&e))?;
+            let preview = tokio::task::spawn_blocking(move || {
+                folder::preview_folder(paths, crate::media::video_extension)
+            })
+            .await
+            .map_err(offline)?
+            .map_err(|e| invalid(&e))?;
             Ok(json!(preview))
         }
         "settings" => Ok(json!({
-            "ai": ai::Ai::from_environment().is_some(),
+            "ai": matching_configured().await,
             "translation": collect::localization::configured()
         })),
         "submit" => submit(pool, library, v).await,
@@ -225,15 +211,19 @@ pub(crate) async fn command(pool: &Db, mut v: Value) -> Result<Value> {
             if !valid_id(provider.code(), &string(&v["external"])) {
                 return Err(invalid("外部 ID 无效"));
             }
-            query(pool, include_str!("correct.sql"), &v).await
+            query(
+                pool,
+                &db::projection::render(include_str!("correct.sql")),
+                &v,
+            )
+            .await
         }
         "apply" => apply::save(pool, &v).await,
         "validate" => {
             let provider =
                 serde_json::from_value(v["provider"].clone()).map_err(|_| invalid("请选择来源"))?;
-            collector(pool, vec!["zh-CN".into()])
-                .await?
-                .validate(provider)
+            backend()?
+                .validate(Validate { provider })
                 .await
                 .map_err(|e| invalid(&e))?;
             Ok(json!({"ok":true}))
@@ -241,180 +231,53 @@ pub(crate) async fn command(pool: &Db, mut v: Value) -> Result<Value> {
         "search" | "suggest" => {
             let mut item: Item =
                 serde_json::from_value(v["item"].take()).map_err(|_| invalid("检索条件无效"))?;
-            if action == "suggest" {
-                if item.kind == MediaKind::Av
-                    || item.provider.is_none()
-                    || item.query.contains(['/', '\\'])
-                {
-                    return Err(invalid("请选择影视来源并输入片名"));
-                }
-                item.ai = Some(true);
-            }
-            item.check()?;
-            let _permit = super::source::NETWORK
+            item.validate_selection()?;
+            let suggest = action == "suggest";
+            let ai = item
+                .request
+                .search_options(suggest)
+                .map_err(|e| invalid(&e))?;
+            item.request
+                .check(!ai || endpoint()?.is_some())
+                .map_err(|e| invalid(&e))?;
+            let _permit = metadata_providers::source::NETWORK
                 .try_acquire()
                 .map_err(|_| invalid("来源繁忙，请稍后重试"))?;
-            if action == "suggest" {
-                if !item.external.is_empty() {
-                    return Err(invalid("请直接应用来源 ID"));
-                }
-                let engine = collector(pool, item.languages.clone()).await?;
-                let (hits, choice) = resolve(&engine, &item, true)
-                    .await
-                    .map_err(|e| invalid(&e))?;
-                return Ok(
-                    json!({"match":choice.and_then(|i| hits.candidates.get(i)), "notes":hits.notes}),
-                );
-            }
-            let mut hits = collector(pool, item.languages)
-                .await?
-                .gather_candidates(item.kind, &item.query, item.provider)
+            item.request
+                .search(&backend()?, suggest)
                 .await
-                .map_err(|e| invalid(&e))?;
-            hits.candidates
-                .retain(|hit| item.year.is_none_or(|year| hit.year == Some(year)));
-            Ok(json!(hits))
+                .map_err(|e| invalid(&e))
         }
         _ => Err(invalid("采集操作无效")),
     }
 }
 
-const DETAIL: &str = "SELECT record::text data FROM mymedia.harvest
- WHERE id=($1::jsonb->>'id')::uuid AND library=($1::jsonb->>'library')::uuid AND status='done'";
+const DETAIL: &str =
+    "SELECT r.*,h.work_id FROM mymedia.harvest h JOIN mymedia.harvest_record r ON r.job_id=h.id
+ WHERE h.id=$2::uuid AND h.library=$1::uuid AND h.status='done'";
 
-fn unique(hits: &[Candidate], query: &str, year: Option<u16>) -> Option<usize> {
-    let q = query.to_lowercase();
-    let mut matches = hits.iter().enumerate().filter(|(_, h)| {
-        year.is_none_or(|y| h.year == Some(y))
-            && (h.title.to_lowercase() == q
-                || h.match_titles.iter().any(|t| t.to_lowercase() == q)
-                || (h.provider == MediaProvider::Wikidata && h.id.to_lowercase() == q))
-    });
-    let (i, _) = matches.next()?;
-    matches.next().is_none().then_some(i)
-}
-
-async fn resolve(
-    engine: &Collector,
-    item: &Item,
-    manual: bool,
-) -> std::result::Result<(SearchResult, Option<usize>), String> {
-    let mut hits = engine
-        .gather_candidates(item.kind, &item.query, item.provider)
-        .await?;
-    hits.candidates
-        .retain(|h| item.provider.is_none_or(|p| p == h.provider));
-    if hits.candidates.is_empty() && !hits.notes.is_empty() {
-        return Err(hits.notes.join(" "));
-    }
-    let mut choice = if manual {
-        None
-    } else {
-        unique(&hits.candidates, &item.query, item.year)
-    };
-    if choice.is_none()
-        && (manual || item.ai == Some(true))
-        && let Some(ai) = ai::Ai::from_environment()
-    {
-        match ai
-            .suggest(&CLIENT, item.kind, &item.query, item.year, &hits.candidates)
-            .await
-        {
-            Ok(suggestion) if suggestion.confident && suggestion.index.is_some() => {
-                choice = suggestion.index.filter(|i| {
-                    item.year
-                        .is_none_or(|year| hits.candidates[*i].year == Some(year))
-                });
-            }
-            Ok(suggestion) => {
-                if let Some(title) = suggestion.search_title
-                    && title != item.query
-                {
-                    let mut revised = engine
-                        .gather_candidates(item.kind, &title, item.provider)
-                        .await?;
-                    revised
-                        .candidates
-                        .retain(|h| item.provider.is_none_or(|p| p == h.provider));
-                    if !revised.candidates.is_empty() {
-                        choice = unique(&revised.candidates, &title, item.year);
-                        hits = revised;
-                    }
-                }
-            }
-            Err(error) => hits.notes.push(error),
-        }
-    }
-    Ok((hits, choice))
-}
-
-async fn run(pool: &Db, request: Value) -> std::result::Result<Value, String> {
+async fn run(request: Value) -> std::result::Result<Value, String> {
     let item: Item = serde_json::from_value(request).map_err(|_| "无效任务")?;
-    let mut identity = Value::Null;
-    let result = if item.kind == MediaKind::Av {
-        // Private lookups never require a working public service configuration.
-        collect::gather_av(&CLIENT, &item.query, item.languages.clone()).await?
-    } else {
-        let engine = collector(pool, item.languages.clone())
-            .await
-            .map_err(|_| "无法读取来源配置")?;
-        let (provider, id) = if let Some(p) = item.provider
-            && !item.external.is_empty()
-        {
-            (p, item.external)
-        } else {
-            let (hits, choice) = resolve(&engine, &item, false).await?;
-            let Some(hit) = choice.and_then(|i| hits.candidates.get(i)) else {
-                return Ok(
-                    json!({"status":"review","candidates":hits.candidates,"note":format!("请确认匹配。{}",hits.notes.join(" "))}),
-                );
-            };
-            (hit.provider, hit.id.clone())
-        };
-        identity = json!({"provider":provider,"id":id});
-        engine.gather_media(item.kind, provider, &id).await?
-    };
-    let note = result.record["sources"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|s| {
-            Some(format!(
-                "{}：{}",
-                s["provider"].as_str()?,
-                s["note"].as_str()?
-            ))
-        })
-        .collect::<Vec<_>>()
-        .join(" ");
-    if !result.has_fields() {
-        return Err(if note.is_empty() {
-            "未取得有效资料，请检查来源、凭据和作品编号".into()
-        } else {
-            note
-        });
-    }
-    let mut record = result.record;
-    ratings::add(&mut record).await;
-    record["identity"] = identity;
-    record["source_files"] = json!(item.source_files);
-    if record.to_string().len() > 24 * 1024 * 1024 {
-        return Err("单条资料超过 24 MiB".into());
-    }
-    Ok(json!({"status":"done","record":record,"note":note}))
+    item.request.run(&CLIENT, &Library).await
 }
 
 pub(in crate::metadata) async fn step(pool: &Db, gate: &Mutex<()>) -> Result<bool> {
     let guard = gate.lock().await;
+    let mut conn = db::connection(pool).await?;
     let row = sql_query(include_str!("claim.sql"))
         .bind::<Bool, _>(resources::playback_active())
-        .get_result::<TextRow>(&mut db::connection(pool).await?)
+        .get_result::<ValueRow>(&mut *conn)
         .await
         .optional()
         .map_err(offline)?;
     drop(guard);
     let Some(row) = row else { return Ok(false) };
-    let mut job: Value = serde_json::from_str(&row.data).map_err(offline)?;
+    let mut job = requests(&mut conn, vec![row])
+        .await
+        .map_err(offline)?
+        .remove(0)
+        .data;
+    drop(conn);
     if job["output"] == "pending" {
         let saved = tokio::time::timeout(Duration::from_secs(100), export::save(pool, &job)).await;
         let path = match saved {
@@ -432,21 +295,31 @@ pub(in crate::metadata) async fn step(pool: &Db, gate: &Mutex<()>) -> Result<boo
         .map_err(offline)?;
         return Ok(true);
     }
-    let mut output = match tokio::time::timeout(
-        Duration::from_secs(100),
-        run(pool, job["request"].take()),
-    )
-    .await
-    {
-        Ok(Ok(data)) => data,
-        Ok(Err(note)) => json!({"status":"failed","note":note}),
-        Err(_) => json!({"status":"failed","note":"采集超时"}),
-    };
-    output["id"] = job["id"].take();
-    output["claim"] = job["claim"].take();
-    sql_query(include_str!("finish.sql"))
-        .bind::<Text, _>(output.to_string())
-        .execute(&mut db::connection(pool).await?)
+    let output =
+        match tokio::time::timeout(Duration::from_secs(100), run(job["request"].take())).await {
+            Ok(Ok(data)) => data,
+            Ok(Err(note)) => json!({"status":"failed","note":note}),
+            Err(_) => json!({"status":"failed","note":"采集超时"}),
+        };
+    db::connection(pool)
+        .await?
+        .transaction::<_, diesel::result::Error, _>(async |c| {
+            let n = sql_query(include_str!("finish.sql"))
+                .bind::<Text, _>(string(&job["claim"]))
+                .bind::<Text, _>(string(&job["id"]))
+                .bind::<Text, _>(string(&output["status"]))
+                .bind::<Text, _>(string(&output["note"]))
+                .bind::<Nullable<Text>, _>(output["record"]["work_id"].as_str())
+                .bind::<Text, _>(metadata_core::harvest::export_status(&string(
+                    &output["status"],
+                )))
+                .execute(c)
+                .await?;
+            if n == 1 {
+                records::store(c, &job["id"], &output).await?;
+            }
+            Ok(())
+        })
         .await
         .map_err(offline)?;
     Ok(true)
@@ -458,25 +331,121 @@ async fn submit(pool: &Db, library: String, mut v: Value) -> Result<Value> {
     if items.is_empty() || items.len() > 2000 {
         return Err(invalid("每批提交 1 至 2000 部作品"));
     }
-    let configured = ai::Ai::from_environment().is_some();
+    let configured = matching_configured().await;
     for item in &mut items {
-        item.ai = Some(item.kind != MediaKind::Av && item.ai.unwrap_or(configured));
-        item.check()?;
+        item.validate_selection()?;
+        item.request.submit(configured).map_err(|e| invalid(&e))?;
     }
-    let input = json!({"library":library,"items":items});
-    let mut conn = db::connection(pool).await?;
-    conn.transaction::<_, diesel::result::Error, _>(async |c| {
-        let row = sql_query(include_str!("submit.sql"))
-            .bind::<Text, _>(input.to_string())
-            .get_result::<TextRow>(c)
-            .await?;
-        let result: Value = serde_json::from_str(&row.data)
-            .map_err(|_| diesel::result::Error::RollbackTransaction)?;
-        if result["count"] != items.len() {
-            return Err(diesel::result::Error::RollbackTransaction);
+    let batch = Uuid::new_v4().to_string();
+    let mut entries = Vec::with_capacity(items.len());
+    let mut lookups = Vec::new();
+    let mut selections = Vec::new();
+    for item in &items {
+        let id = Uuid::new_v4().to_string();
+        let v = json!(item);
+        let mut targets = Vec::new();
+        for (i, t) in item.targets.iter().enumerate() {
+            targets.push(&t.id);
+            selections.push(json!([id, i + 1, t.id, t.revision]));
         }
-        Ok(result)
+        if metadata_providers::harvest::reuse_confirmation(&v) {
+            lookups.push(json!([
+                entries.len(),
+                v["query"],
+                v["kind"],
+                v["year"],
+                v["source_files"],
+                targets
+            ]));
+        }
+        entries.push((id, v, item.export.is_some()));
+    }
+    let mut conn = db::connection(pool).await?;
+    (*conn).transaction::<_, diesel::result::Error, _>(async |c| {
+        for chunk in lookups.chunks(500){
+            let rows=db::batch(include_str!("confirmations.sql"),&[json!(library)],&["integer","text","text","integer","text[]","text[]"],chunk)?
+                .load::<ValueRow>(c).await?;
+            for row in rows{
+                let idx=row.data["idx"].as_u64().ok_or(diesel::result::Error::RollbackTransaction)? as usize;
+                let (_,entry,_)=entries.get_mut(idx).ok_or(diesel::result::Error::RollbackTransaction)?;
+                metadata_providers::harvest::apply_confirmation(entry,&row.data);
+            }
+        }
+        let jobs=entries.into_iter().map(|(id,v,export)|json!([
+            id,
+            v["query"],
+            v["kind"],
+            v["year"],
+            v["confirmed"],
+            v["source_files"],
+            v["provider"],
+            v["external"],
+            v["languages"],
+            v["ai"],
+            export,
+            v["export"]["metadata"],
+            v["export"]["raw"],
+            v["export"]["nfo"],
+            v["export"]["poster"],
+            v["export"]["backdrop"],
+            v["export"]["stills"],
+            v["export"]["portraits"],
+            v["export"]["synopsis"],
+            v["export"]["ratings"],
+            v["export"]["credits"],
+            v["export"]["episodes"],
+            v["export"]["prefix"],
+            v["export"]["directory"]
+        ])).collect::<Vec<_>>();
+        for part in jobs.chunks(500) {
+            let n=db::batch(include_str!("submit.sql"),&[json!(library),json!(batch)],&["uuid", "text", "text", "integer", "boolean", "text[]", "text", "text", "text[]", "boolean", "boolean", "boolean", "boolean", "boolean", "boolean", "boolean", "boolean", "text[]", "boolean", "boolean", "boolean", "boolean", "text", "text"],part)?.execute(c).await?;
+            if n!=part.len(){return Err(diesel::result::Error::RollbackTransaction);}
+        }
+        db::insert(c,"INSERT INTO mymedia.harvest_selection(job_id,position,item_id,revision)",&["uuid","integer","uuid","text"],&selections).await?;
+        let invalid=sql_query("SELECT s.item_id FROM mymedia.harvest_selection s JOIN mymedia.harvest h ON h.id=s.job_id
+            WHERE h.batch=$1::uuid AND NOT EXISTS (SELECT FROM mymedia.catalog_item c WHERE c.id=s.item_id
+            AND c.library_id=h.library AND c.revision=s.revision::bigint AND NOT c.removed) LIMIT 1")
+            .bind::<Text,_>(&batch).get_result::<ValueRow>(c).await.optional()?;
+        if invalid.is_some(){return Err(diesel::result::Error::RollbackTransaction);}
+        Ok(json!({"batch":batch,"count":items.len()}))
     })
-    .await
-    .map_err(|_| invalid("提交失败，请重新选择最新条目"))
+        .await
+        .map_err(|_| invalid("提交失败，请重新选择最新条目"))
+}
+
+async fn requests(c: &mut db::Conn, mut rows: Vec<ValueRow>) -> diesel::QueryResult<Vec<ValueRow>> {
+    let ids = rows
+        .iter()
+        .map(|row| string(&row.data["id"]))
+        .collect::<Vec<_>>();
+    let mut selections = std::collections::HashMap::<String, Vec<Value>>::new();
+    for mut row in sql_query("SELECT job_id,item_id AS id,revision FROM mymedia.harvest_selection WHERE job_id=ANY($1::uuid[]) ORDER BY position")
+        .bind::<Array<Text>,_>(&ids).load::<ValueRow>(c).await? {
+        let id=string(&row.data["job_id"]);
+        row.data.as_object_mut().unwrap().remove("job_id");
+        selections.entry(id).or_default().push(row.data);
+    }
+    for row in &mut rows {
+        let mut request =
+            json!({"targets":selections.remove(&string(&row.data["id"])).unwrap_or_default()});
+        if row.data["req_has_export"] == true {
+            request["export"] = json!({});
+        }
+        row.data.as_object_mut().unwrap().retain(|name, value| {
+            let Some(key) = name.strip_prefix("req_") else {
+                return true;
+            };
+            if !value.is_null() && key != "has_export" {
+                if let Some(option) = key.strip_prefix("export_") {
+                    request["export"][option] = value.take();
+                } else {
+                    request[key] = value.take();
+                }
+            }
+            false
+        });
+        row.data["request"] = request;
+    }
+    records::choices(c, &ids, &mut rows).await?;
+    Ok(rows)
 }

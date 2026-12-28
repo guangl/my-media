@@ -1,15 +1,17 @@
-import { Button, Group, Progress, Stack, Text } from "@mantine/core";
+import { Button, Group, Popover, Progress, Select, Stack } from "@mantine/core";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { RefreshCw } from "lucide-react";
+import { Info, RefreshCw } from "lucide-react";
 import { useMemo, useState } from "react";
 import { subscriptionRequest } from "../../../api/client";
+import type { Snapshot } from "../../subscriptions/model";
+import { searchText } from "../../subscriptions/model";
 import { subscriptionOptions } from "../../subscriptions/queries";
+import { UpgradeButton } from "../../quality/UpgradeButton";
 import { EmptyState } from "../../ui/EmptyState";
-import { FilterChips } from "../../ui/FilterChips";
 import { Notice } from "../../ui/Notice";
 import { Pager } from "../../ui/Pager";
 import { SearchField } from "../../ui/SearchField";
-import { actions, downloadFilters, downloadRows, transferProgress } from "./model";
+import { actions, downloadFilters, downloadRows, scanProgress, transferProgress } from "./model";
 import type { Download } from "./model";
 import "./downloads.css";
 
@@ -31,7 +33,11 @@ function DownloadRow({
   run: () => void;
 }) {
   const { job, title, group, status, detail, action } = row;
-  const progress = job && group !== "已结束" ? transferProgress(job) : undefined;
+  const upgradeId = row.type !== "画质升级" ? job?.movieId : undefined;
+  const progress =
+    job && group !== "已结束" && !job.tag?.startsWith("result-")
+      ? transferProgress(job)
+      : undefined;
   return (
     <article className="downloadRow" data-group={group} aria-label={title}>
       <div className="downloadInfo">
@@ -48,15 +54,93 @@ function DownloadRow({
       {progress && (
         <div className="downloadProgress">
           <small>{progress.label}</small>
-          <Progress value={progress.value} aria-label={title + " 下载进度"} />
+          <Progress
+            value={progress.value}
+            aria-label={title + (row.type === "画质升级" ? " 画质升级进度" : " 下载进度")}
+            animated={["待核验", "核验中", "正在替换"].includes(status)}
+          />
         </div>
       )}
-      {action && (
-        <Button variant="default" size="sm" disabled={disabled} onClick={run}>
-          {actions[action]}
-        </Button>
+      {(upgradeId || action) && (
+        <Group className="downloadActions" justify="flex-end" gap="xs">
+          {upgradeId && <UpgradeButton itemId={upgradeId} />}
+          {action && (
+            <Button variant="default" size="sm" disabled={disabled} onClick={run}>
+              {actions[action]}
+            </Button>
+          )}
+        </Group>
       )}
     </article>
+  );
+}
+
+function QualityScan({
+  scan,
+  live,
+}: {
+  scan: NonNullable<Snapshot["qualityScan"]>;
+  live: boolean;
+}) {
+  const progress = scanProgress(scan);
+  const status = !live
+    ? "已暂停"
+    : scan.checked < scan.total
+      ? "检查中"
+      : scan.pending
+        ? "等待升级完成"
+        : "本月检查完成";
+  return (
+    <div className="qualityScan">
+      <div className="scanSummary">
+        <div className="scanHeading">
+          <strong>画质升级月检</strong>
+          <span>{scan.month.replace(/^(\d{4})-0?(\d+)$/, "$1 年 $2 月")}</span>
+          <span className="scanStatus">{status}</span>
+        </div>
+        <div className="scanCompletion">
+          <span>
+            已检查 {scan.checked} / {scan.total}
+          </span>
+          <strong>{progress.label}</strong>
+        </div>
+        <Progress value={progress.value} size={6} aria-label="画质升级月检进度" />
+      </div>
+      <div className="scanTotals">
+        <div>
+          已升级<strong>{scan.upgraded}</strong>
+        </div>
+        <div>
+          待升级<strong>{scan.pending}</strong>
+        </div>
+        <div>
+          无更优版本<strong>{progress.unchanged}</strong>
+        </div>
+        <Popover
+          width="min(290px, 85vw)"
+          position="bottom-end"
+          shadow="md"
+          withArrow
+          trapFocus
+          returnFocus
+        >
+          <Popover.Target>
+            <button type="button" aria-label={`月检失败 ${scan.failed} 项，查看说明`}>
+              <span>
+                失败 <Info size={14} aria-hidden />
+              </span>
+              <strong className={scan.failed ? "scanWarning" : undefined}>{scan.failed}</strong>
+            </button>
+          </Popover.Target>
+          <Popover.Dropdown>
+            <strong>本月累计失败 {scan.failed} 项</strong>
+            <p className="scanExplanation">
+              资源查询失败、文件不可用、下载超时或新版核验未通过都会计入。未找到更优版本单独统计。下方任务列表只保留部分结果。
+            </p>
+          </Popover.Dropdown>
+        </Popover>
+      </div>
+    </div>
   );
 }
 
@@ -66,6 +150,7 @@ export function Downloads() {
   const [start, setStart] = useState(0);
   const query = useQuery({ ...subscriptionOptions, refetchInterval: 10000 });
   const data = query.data;
+  const scan = data?.qualityScan;
   const mutation = useMutation({
     gcTime: 0,
     mutationFn: async ({ action, job, id, title }: Download) => {
@@ -78,10 +163,15 @@ export function Downloads() {
     },
   });
   const rows = useMemo(() => (data ? downloadRows(data) : []), [data]);
-  const text = search.trim().toLowerCase();
-  const matches = rows.filter((row) => row.title.toLowerCase().includes(text));
+  const text = searchText(search);
+  const matches = rows.filter((row) => searchText(row.title).includes(text));
   const selected = filter === "全部" ? matches : matches.filter((row) => row.status === filter);
   const offset = Math.min(start, Math.max(0, Math.ceil(selected.length / pageSize) - 1) * pageSize);
+  const filters = downloadFilters(matches, filter);
+  function selectFilter(next: string) {
+    setFilter(next);
+    setStart(0);
+  }
   const online = data?.downloader?.connected;
   const live = data?.live && !data.preview;
   return (
@@ -96,27 +186,27 @@ export function Downloads() {
               </span>
             )}
           </Group>
-          <Group gap="sm">
-            {data && (
-              <Text size="sm" c="dimmed">
-                {data.preview
-                  ? "仅模拟"
-                  : live
-                    ? "每 " + data.interval + " 分钟检查订阅"
-                    : "调度已暂停"}
-              </Text>
-            )}
-            <Button
-              variant="default"
-              size="sm"
-              leftSection={<RefreshCw size={15} />}
-              disabled={query.isFetching}
-              onClick={() => void query.refetch()}
-            >
-              刷新状态
-            </Button>
-          </Group>
+          {data && (
+            <span className="downloadSchedule">
+              {data.preview
+                ? "仅模拟"
+                : live
+                  ? "每 " + data.interval + " 分钟检查订阅"
+                  : "调度已暂停"}
+            </span>
+          )}
+          <Button
+            variant="default"
+            aria-label="刷新状态"
+            size="sm"
+            leftSection={<RefreshCw size={15} aria-hidden />}
+            disabled={query.isFetching}
+            onClick={() => void query.refetch()}
+          >
+            <span className="refreshLabel">刷新状态</span>
+          </Button>
         </div>
+        {scan && scan.total > 0 && <QualityScan scan={scan} live={!!live} />}
         {query.isError ? (
           <Notice kind="error">
             {query.error.message}
@@ -130,18 +220,29 @@ export function Downloads() {
         {data && (
           <>
             <div className="downloadFilters">
-              <FilterChips
-                label="下载状态"
+              <div className="downloadStates" role="group" aria-label="下载状态">
+                {filters.map(({ value, count, label }) => (
+                  <button
+                    type="button"
+                    key={value}
+                    aria-label={label}
+                    aria-pressed={filter === value}
+                    onClick={() => selectFilter(value)}
+                  >
+                    {value} <span>{count}</span>
+                  </button>
+                ))}
+              </div>
+              <Select
+                className="downloadStatePicker"
+                aria-label="下载状态"
                 value={filter}
-                onChange={(next) => {
-                  setFilter(next);
-                  setStart(0);
-                }}
-                options={downloadFilters(matches, filter)}
+                data={filters}
+                onChange={(next) => next && selectFilter(next)}
               />
               <SearchField
                 aria-label="搜索下载任务"
-                placeholder="搜索作品名称"
+                placeholder="搜索作品"
                 value={search}
                 onChange={(next) => {
                   setSearch(next);
@@ -149,7 +250,7 @@ export function Downloads() {
                 }}
               />
             </div>
-            <div>
+            <div className="downloadList">
               {selected.slice(offset, offset + pageSize).map((row) => (
                 <DownloadRow
                   key={(row.job ? "job:" : "sub:") + row.id}

@@ -8,7 +8,7 @@ for required in initdb pg_ctl createdb psql ffprobe ffmpeg vips; do
   command -v "$required" >/dev/null || { echo "找不到 $required，请检查 PostgreSQL、FFmpeg 和 libvips。" >&2; exit 1; }
 done
 test -x ./mymedia && test -f web/dist/index.html || { echo "请在解压后的服务端目录内启动。" >&2; exit 1; }
-unset PGHOST PGPORT PGUSER PGPASSWORD PGDATABASE PGSERVICE PGOPTIONS MYMEDIA_REDIS_URL
+unset PGHOST PGPORT PGUSER PGPASSWORD PGDATABASE PGSERVICE PGOPTIONS
 if [[ -x ./mymedia-disc ]]; then export MYMEDIA_DISC_HELPER="${MYMEDIA_DISC_HELPER:-$PWD/mymedia-disc}"; fi
 if [[ -z "${LIBBLURAY_CP:-}" ]]; then
   for jar in "$PWD"/libbluray-j2se-*.jar; do

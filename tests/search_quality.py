@@ -294,9 +294,9 @@ def run(db, root, name, dataset):
             cur.executemany(
                 """INSERT INTO mymedia.catalog
                 (id,library_id,root,path,fingerprint,series,season,episode,year,
-                technical,problem,provider,external_id,fields)
+                technical,problem,provider,external_id,meta_title)
                 VALUES (%s,%s,%s,%s,'fixture','','1','1','2026','','','local',%s,
-                        jsonb_build_object('title',%s::text))""",
+                        %s::text)""",
                 [(uid, library, str(media), uid, external, title) for uid, title, external in records],
             )
         for _ in range(150):

@@ -104,7 +104,7 @@ def compare(api, db, media, reports):
                 },
             )["id"]
             db.execute(
-                """UPDATE mymedia.library SET rules='{"watch":false}'
+                """UPDATE mymedia.library SET watch=false
                           WHERE id=%s""",
                 (library,),
             )
@@ -359,7 +359,7 @@ def interrupted_scans(api, db, root):
         )
     )
     db.execute(
-        """UPDATE mymedia.library SET rules='{"watch":false}'
+        """UPDATE mymedia.library SET watch=false
                   WHERE id IN (%s,%s)""",
         (libraries["manual"], libraries["cron"]),
     )

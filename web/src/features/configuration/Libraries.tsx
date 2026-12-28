@@ -200,13 +200,12 @@ export function Review({ data, libraries }: { data: GetStatusResponse; libraries
     queryKey: ["services"],
     queryFn: () => api.services({ action: "list" }),
   });
-  const saved =
-    services.data?.services.filter((s) => !["sublarr", "ani-rss"].includes(s.provider)) ?? [];
+  const configured = services.data?.services ?? [];
   const review = useQuery({
     queryKey: [
       "setupCheck",
       libraries.map(({ id, name, roots }) => [id, name, roots]),
-      saved.map((s) => [s.provider, s.hasSecret]),
+      configured.map((s) => [s.provider, s.hasSecret]),
     ],
     enabled: false,
     retry: false,
@@ -227,8 +226,13 @@ export function Review({ data, libraries }: { data: GetStatusResponse; libraries
         const problems = [];
         if (paths.status === "rejected") problems.push("目录检查失败，请核对挂载和读取权限。");
         if (!provider) problems.push("无法读取采集来源，请重试。");
-        if (provider === "tmdb" && !saved.some((s) => s.provider === "tmdb" && s.hasSecret))
-          problems.push("缺少 TMDB 凭据，请在服务连接中填写。");
+        if (
+          provider === "tmdb" &&
+          !configured.some(
+            (s) => (s.provider === "tmdb" && s.hasSecret) || s.provider === "metadata",
+          )
+        )
+          problems.push("缺少 TMDB 凭据，请设置 MYMEDIA_TMDB_API_KEY。");
         if (task?.status === "failed") problems.push(task.reason || "请在概览页查看失败原因。");
         rows.push({
           library,
@@ -277,9 +281,9 @@ export function Review({ data, libraries }: { data: GetStatusResponse; libraries
             <p>
               {services.isPending
                 ? "正在读取服务配置…"
-                : saved.length
-                  ? "已保存服务 · " + saved.map((s) => s.provider).join("、")
-                  : "未保存外部服务凭据，公开资料仍可自动匹配。"}
+                : configured.length
+                  ? "已配置服务 · " + configured.map((s) => s.provider).join("、")
+                  : "未配置外部服务，公开资料仍可自动匹配。"}
             </p>
           )}
         </div>

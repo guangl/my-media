@@ -161,7 +161,7 @@ export function HarvestDraft({
             onClick={() =>
               run(async () => {
                 await call(lib.id, "validate", { provider: source });
-                setNotice("已验证保存的凭据", "success");
+                setNotice("来源验证通过", "success");
               })
             }
           >

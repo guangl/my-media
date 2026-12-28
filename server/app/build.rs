@@ -28,4 +28,18 @@ fn main() {
         .include_file("_connectrpc.rs")
         .compile()
         .expect("generate Rust Connect service");
+    println!("cargo:rerun-if-changed=services.bin");
+    connectrpc_build::Config::new()
+        .files(&[
+            "inspector.proto",
+            "organizer.proto",
+            "subscriptions.proto",
+            "subtitles.proto",
+            "translation.proto",
+        ])
+        .descriptor_set("services.bin")
+        .generate_json(true)
+        .include_file("_services.rs")
+        .compile()
+        .expect("generate service clients");
 }

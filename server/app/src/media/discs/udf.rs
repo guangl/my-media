@@ -1,6 +1,7 @@
 //! Read-only ECMA-167 subset. Follow only known video paths in one physical
 //! partition plus an optional UDF 2.50 metadata map.
-use super::{BLOCK, Extent, Image, Layout, Title, bluray_number, dvd_number, dvd_title, playlist};
+use super::{BLOCK, Extent, Image, Layout, Title, dvd_title, playlist};
+use media_organizer_core::identify::{bluray_number, dvd_number};
 use std::collections::BTreeMap;
 
 fn word(bytes: &[u8], offset: usize) -> Option<u16> {

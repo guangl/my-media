@@ -20,7 +20,7 @@ def translation_binary():
     if not path.is_file() or not os.access(path, os.X_OK):
         raise RuntimeError(
             f"Missing or non-executable translation service at {path}. "
-            "Run git submodule update --init --remote -- server/translation and "
+            "Run git submodule update --init -- server/translation and "
             "cargo build --locked --manifest-path server/translation/Cargo.toml "
             "from the repository root, or set MYMEDIA_TEST_TRANSLATION_BIN to an executable."
         )
@@ -50,9 +50,17 @@ def server(root, number, *, database_url, port=0, release=False, **overrides):
         MYMEDIA_SCAN_RETRY_SECONDS="2",
     )
     env.pop("MYMEDIA_CACHE_DIR", None)
+    # Never use a developer's live service credentials in a disposable instance.
+    for name in tuple(env):
+        if name.startswith(("MYMEDIA_QBITTORRENT_", "MYMEDIA_APPRISE_", "MYMEDIA_TMDB_", "MYMEDIA_BANGUMI_")):
+            del env[name]
     env.update(overrides)
+    for key in tuple(env):
+        if key.startswith(("MYMEDIA_METADATA_AI_", "MYMEDIA_DEEPSEEK_")):
+            del env[key]
     profile = "release" if release else "debug"
-    p = subprocess.Popen([repo / "server/target" / profile / "mymedia"], cwd=repo, env=env)
+    binary = os.getenv("MYMEDIA_TEST_SERVER_BIN") or repo / "server/target" / profile / "mymedia"
+    p = subprocess.Popen([binary], cwd=repo, env=env)
     try:
 
         def call(method, data=None, expected=200, origin=None, *, response_sizes=None):

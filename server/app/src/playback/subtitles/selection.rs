@@ -1,9 +1,10 @@
-use crate::media::{captions, language};
+use crate::media::captions;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use media_format_core::Subtitle;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
+use subtitle_core::language;
 
 fn rank(label: &str, locale: &str, prefer_traditional: Option<bool>, hearing: bool) -> Option<u8> {
     if !language::matches(label, locale) || captions::partial(label) {

@@ -1,0 +1,24 @@
+# Optional Connect services. Only mymedia mounts the media library.
+x-tool: &tool
+  read_only: true
+  cap_drop: [ALL]
+  restart: unless-stopped
+
+services:
+  inspector:
+    <<: *tool
+    build: ../server/inspector
+  organizer:
+    <<: *tool
+    build: ../server/organizer
+  subtitles:
+    <<: *tool
+    build: ../server/subtitles
+    environment:
+      MYMEDIA_OPENSUBTITLES_API_KEY: ${MYMEDIA_OPENSUBTITLES_API_KEY:-}
+  mymedia:
+    depends_on: [inspector, organizer, subtitles]
+    environment:
+      MYMEDIA_INSPECTOR_URL: http://inspector:8793
+      MYMEDIA_ORGANIZER_URL: http://organizer:8792
+      MYMEDIA_SUBTITLES_URL: http://subtitles:8791

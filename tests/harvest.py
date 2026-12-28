@@ -43,7 +43,9 @@ class Sources(BaseHTTPRequestHandler):
         body = json.loads(
             self.rfile.read(int(self.headers.get("content-length", 0))) or b"{}"
         )
-        if path == "/translate":
+        if path == "/custom/localization":
+            assert self.headers["Content-Type"] == "application/json"
+            assert "Connect-Protocol-Version" not in self.headers
             assert self.headers["Authorization"] == "Bearer local"
             assert "confidential" not in str(body) and ".private-video" not in str(body)
             data = {"translations": ["亚历克斯、李" if v == "Alex、Lee" and body["target_language"]=="zh-CN"
@@ -199,7 +201,11 @@ with (
     psycopg.connect(url, autocommit=True) as db,
     tempfile.TemporaryDirectory() as tmp,
     ThreadingHTTPServer(("127.0.0.1", 0), Sources) as src,
-    metadata_service(src.server_port) as metadata,
+    metadata_service(
+        src.server_port,
+        MYMEDIA_METADATA_AI_URL=f"http://127.0.0.1:{src.server_port}/match",
+        MYMEDIA_METADATA_AI_MODEL="test",
+    ) as metadata,
 ):
     if (
         not __debug__
@@ -222,11 +228,10 @@ with (
     env = dict(
         **metadata,
         MYMEDIA_FIXTURE_PORT=str(src.server_port),
-        MYMEDIA_METADATA_TRANSLATION_URL=base + "/translate",
+        MYMEDIA_TMDB_API_KEY="" if metadata["MYMEDIA_METADATA_URL"] else "fixture",
+        MYMEDIA_BANGUMI_TOKEN="" if metadata["MYMEDIA_METADATA_URL"] else "fixture",
+        MYMEDIA_METADATA_TRANSLATION_URL=base + "/custom/localization",
         MYMEDIA_METADATA_TRANSLATION_TOKEN="local",
-        MYMEDIA_METADATA_AI_URL=base + "/match",
-        MYMEDIA_METADATA_AI_MODEL="test",
-        MYMEDIA_METADATA_AI_API_KEY="",
     )
 
     def call(action, expected=200, library=None, **kwargs):
@@ -367,7 +372,7 @@ with (
         wait_for_idle_library(db, lib)
         target, revision = db.execute(
             """UPDATE mymedia.catalog SET series='Orbit', year='2020',
-               fields='{"title":"自定"}', locked='{title}'
+               meta_title='自定', locked='{title}'
                WHERE library_id=%s AND path=%s AND missing_since IS NULL AND problem=''
                RETURNING id, revision""",
             (lib, str(video)),
@@ -376,10 +381,10 @@ with (
         assert call("apply", id=movie, targets=targets, replace=True)["count"] == 1
         call("apply", id=movie, targets=targets, replace=True, expected=400)
         saved = db.execute(
-            "SELECT fields,external_id FROM mymedia.catalog WHERE id=%s", (target,)
+            "SELECT meta_title,meta_summary,external_id FROM mymedia.catalog WHERE id=%s", (target,)
         ).fetchone()
         assert (
-            saved[0]["title"] == "自定" and saved[0]["summary"] and saved[1] == "12"
+            saved[0] == "自定" and saved[1] and saved[2] == "12"
         ), saved
         assert (
             call("correct", ids=[movie], provider="tmdb", external="13")["count"] == 1
@@ -530,7 +535,7 @@ with (
                 assert source_id.input_value() == "13"
                 page.set_viewport_size({"width": 1280, "height": 820})
                 if save:
-                    page.goto(api.base + "/component-test.html?library=" + lib)
+                    page.goto(api.base + "/tests/component-test.html?library=" + lib)
 
                     def select(label, option):
                         page.get_by_role("combobox", name=label).click()
@@ -563,7 +568,7 @@ with (
                     page.get_by_text("已选 2 / 2 部").wait_for(timeout=5000)
                     select("影视来源", "TMDB")
                     click("验证来源凭据")
-                    page.get_by_text("已验证保存的凭据").wait_for(timeout=5000)
+                    page.get_by_text("来源验证通过").wait_for(timeout=5000)
                     select("从当前媒体库筛选", "缺少海报")
                     click("预览片库")
                     page.get_by_text("找到 1 部作品，共 1 个文件").wait_for(timeout=5000)
@@ -623,7 +628,7 @@ with (
             == 1
         )
         assert db.execute(
-            "SELECT fields->>'actors' FROM mymedia.catalog WHERE id=%s", (target,)
+            "SELECT meta_actors FROM mymedia.catalog WHERE id=%s", (target,)
         ).fetchone() == ("Alex、Lee",)
         # A private scan must use only the normalized identifier, even for folder matches.
         private = root / "media/.private-video"
@@ -649,7 +654,7 @@ with (
         assert call("suggest", library=private_id, item=query)["match"]["id"] == "12"
         assert "/match" in calls
         for _ in range(100):
-            row = db.execute("""SELECT provider,external_id,fields->>'actors',thumbnail,note
+            row = db.execute("""SELECT provider,external_id,meta_actors,thumbnail,note
                 FROM mymedia.catalog WHERE library_id=%s AND refreshed_at IS NOT NULL""",
                 (private_id,)).fetchone()
             if row:
@@ -658,7 +663,7 @@ with (
         assert row and row[:3] == ("av", "ABC-123", "亚历克斯、李"), (row, calls)
         assert call("previewLibrary", library=private_id, kind="movie")["works"][0]["kind"] == "av"
         assert row[3].endswith("-1440-q90-v1.webp"), row
-        assert db.execute("SELECT fields->>'backdrop' FROM mymedia.catalog WHERE library_id=%s",
+        assert db.execute("SELECT meta_backdrop FROM mymedia.catalog WHERE library_id=%s",
                           (private_id,)).fetchone()[0].endswith("-960-q82-v1.webp")
         assert "/images/digital/video/abc00123/abc00123pl.jpg" in calls
         assert not any("confidential" in path or ".private-video" in path for path in calls)
@@ -667,26 +672,28 @@ with (
         assert len(list((root / "1/shared/subtitles/original").glob("*/confidential.*.srt"))) == 2
         # Reproduce a legacy display name and a full jacket without separate fanart.
         (subdir / "fanart.jpg").unlink()
-        db.execute("""UPDATE mymedia.catalog SET series='@ABC-123', fields=fields-'backdrop',
-                      media_info=(media_info-'fileBytes'-'frameRate')||'{"captionReview":"hard"}'::jsonb,
+        db.execute("""UPDATE mymedia.catalog SET series='@ABC-123', meta_backdrop=NULL,
+                      probe_file_bytes=NULL,probe_frame_rate=NULL,probe_caption_review='hard',
                       force_refresh=true, refresh_at=now() WHERE library_id=%s""", (private_id,))
         for _ in range(150):
-            restored = db.execute("""SELECT series, fields->>'poster', fields->>'backdrop'
+            restored = db.execute("""SELECT series, meta_poster, meta_backdrop
                 FROM mymedia.catalog WHERE library_id=%s AND NOT force_refresh""",
                 (private_id,)).fetchone()
             if restored:
                 break
             time.sleep(0.1)
         assert restored and restored == ("ABC-123", row[3], row[3]), restored
-        details = db.execute("SELECT media_info FROM mymedia.catalog WHERE library_id=%s",
-                             (private_id,)).fetchone()[0]
+        keys = ("fileBytes", "frameRate", "pixelFormat", "bitrate", "container", "captionReview")
+        columns = "probe_file_bytes,probe_frame_rate,probe_pixel_format,probe_bitrate,probe_container,probe_caption_review"
+        details = dict(zip(keys, db.execute(f"SELECT {columns} FROM mymedia.catalog WHERE library_id=%s",
+                                            (private_id,)).fetchone(), strict=True))
         assert details["fileBytes"] == (subdir / "confidential.mp4").stat().st_size
         assert details["frameRate"] == "25/1" and details["pixelFormat"] == "yuv420p"
         assert details["bitrate"] > 0 and "mp4" in details["container"]
         assert details["captionReview"] == "hard"
         # Exercise legacy post-harvest organization via a manual scan. A watcher
         # scan can otherwise route the same file through new-file intake first.
-        db.execute("""UPDATE mymedia.library SET naming='{title}', rules='{"watch":false}'
+        db.execute("""UPDATE mymedia.library SET naming='{title}', watch=false
                       WHERE id=%s""", (private_id,))
         # ManageTask coalesces scans. Drain any work from subtitle import and
         # fanart removal before creating a file the earlier scan cannot see.

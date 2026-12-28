@@ -409,12 +409,13 @@ with (
         assert matching(chinese="no") == {video}
         # A legacy probe without profile data should be refreshed once. Keep the
         # manual subtitle decision and the existing metadata revision intact.
-        revision = db.execute("""UPDATE mymedia.catalog SET media_info=jsonb_set(media_info,
-            '{tracks}', '[{"kind":"audio","codec":"truehd"}]') WHERE id=%s RETURNING revision""",
-            (ids[video],)).fetchone()[0]
+        revision = db.execute("SELECT revision FROM mymedia.catalog WHERE id=%s", (ids[video],)).fetchone()[0]
+        db.execute("DELETE FROM mymedia.catalog_track WHERE item_id=%s", (ids[video],))
+        db.execute("""INSERT INTO mymedia.catalog_track(item_id,position,kind,codec)
+                   VALUES(%s,1,'audio','truehd')""", (ids[video],))
         rescan()
-        assert db.execute("""SELECT revision,media_info->>'captionReview',
-            media_info->'tracks' @? '$[*] ? (@.kind == "audio" && exists(@.profile))'
+        assert db.execute("""SELECT revision,probe_caption_review,
+            EXISTS(SELECT FROM mymedia.catalog_track WHERE item_id=catalog.id AND kind='audio' AND profile IS NOT NULL)
             FROM mymedia.catalog WHERE id=%s""", (ids[video],)).fetchone() == (revision, "missing", True)
         # Graphical sidecars must count even when the video did not change.
         index.write_bytes(b"# VobSub index file")
@@ -837,10 +838,10 @@ with (
             db.execute("UPDATE mymedia.catalog SET added_at=now() WHERE id=%s", (ids[video],))
             # Exercise the detail panel with completed and stale checks.
             db.execute(
-                """INSERT INTO mymedia.deep_check(item_id, fingerprint, due, status, findings)
-                   SELECT id, fingerprint, now(), 'done',
-                     '[{"kind":"冻结","at":3.5},{"kind":"音画不同步","at":2,"offsetMs":80}]'
-                   FROM mymedia.catalog WHERE id=%s""", (ids[alt],))
+                """INSERT INTO mymedia.deep_check(item_id, fingerprint, due, status)
+                   SELECT id, fingerprint, now(), 'done' FROM mymedia.catalog WHERE id=%s""", (ids[alt],))
+            db.execute("""INSERT INTO mymedia.deep_finding VALUES
+                (%s,1,'冻结',3.5,NULL,NULL),(%s,2,'音画不同步',2,80,NULL)""", (ids[alt], ids[alt]))
             db.execute(
                 """INSERT INTO mymedia.deep_check(item_id, fingerprint, due, status)
                    SELECT id, fingerprint || '-old', now(), 'done'
@@ -1151,7 +1152,7 @@ with (
         sample = area / "Lake.S01E01.mp4"
         shutil.copyfile(source,sample)
         tmp_id = api("CreateLibrary",dict(name="管理",roots=[str(area)],kind="series",language="zh-CN"))["id"]
-        db.execute("""UPDATE mymedia.library SET rules='{"watch":false}' WHERE id=%s""", (tmp_id,))
+        db.execute("""UPDATE mymedia.library SET watch=false WHERE id=%s""", (tmp_id,))
         address = api.base + "/manage/library/" + tmp_id
         def config():
             return json.load(urlopen(address))

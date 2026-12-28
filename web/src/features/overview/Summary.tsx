@@ -114,9 +114,7 @@ export function Summary({ showRelease }: { showRelease: boolean }) {
                 " GiB"
               : "暂时无法读取磁盘容量"}
           </p>
-          <p>
-            第三方服务　{data.data.providers.join("、") || "未配置"}　可在「连接与目录诊断」测试连接
-          </p>
+          <p>已配置服务　{data.data.providers.join("、") || "未配置"}</p>
           <p>
             后台任务　执行中 {data.data.background.running}　等待 {data.data.background.waiting}　近
             24 小时失败或中断 {data.data.background.failed}

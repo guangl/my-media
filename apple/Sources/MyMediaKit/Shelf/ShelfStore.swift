@@ -40,6 +40,9 @@ struct HomePreview {
 @MainActor @Observable
 final class ShelfStore {
   @ObservationIgnored var preview: HomePreview?
+  // Keep presentation separate from freshness. Saving playback invalidates the
+  // read, but existing cards can still open while that read is in flight.
+  @ObservationIgnored private(set) var homeCards: [String: Clip] = [:]
   @ObservationIgnored private var homeRead: Task<Void, Never>?
   @ObservationIgnored private var lastHome: (revision: Int, time: ContinuousClock.Instant)?
   private static var endpoints: [String: ShelfStore] = [:]
@@ -100,6 +103,47 @@ final class ShelfStore {
       try? ShelfCall(serializedBytes: $0)
     }
     restore()
+    if !mirrorPaused, let bytes = storage.data(forKey: key + ".cards"),
+      let page = try? CatalogClient.Page(serializedBytes: bytes)
+    {
+      homeCards = Dictionary(
+        page.items.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+    }
+  }
+
+  private var mirrorPaused: Bool {
+    storage.bool(forKey: "MyMedia.pauseMirror." + client.address)
+  }
+
+  private(set) var clearedCards = 0
+
+  func clearHomeCards() {
+    clearedCards += 1
+    discardCards()
+  }
+
+  private func discardCards() {
+    preview = nil
+    homeCards = [:]
+    storage.removeObject(forKey: key + ".cards")
+  }
+
+  func rememberHome(_ page: [Clip], revision: Int) {
+    guard revision == ViewingChanges.shared.revision(client.address) else { return }
+    guard !page.isEmpty else {
+      discardCards()
+      return
+    }
+    homeCards = Dictionary(page.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+    // Bound the launch cache independently of customized shelf sizes.
+    guard !mirrorPaused else { return }
+    var snapshot = CatalogClient.Page()
+    snapshot.items = Array(page.prefix(24))
+    guard let bytes = try? snapshot.serializedData(), bytes.count <= 256 * 1024 else {
+      storage.removeObject(forKey: key + ".cards")
+      return
+    }
+    if storage.data(forKey: key + ".cards") != bytes { storage.set(bytes, forKey: key + ".cards") }
   }
 
   private func persist() {
@@ -179,6 +223,19 @@ final class ShelfStore {
     }
     pending.removeFirst()
     persist()
+  }
+
+  // Rehydrate the last shelf while the network refresh runs. Never resurrect a
+  // preview invalidated by a playback change or a source deletion.
+  func mirroredHome(rows: [HomeRow], mirror: LibraryMirror) async -> [String: Clip]? {
+    let address = client.address
+    guard ViewingChanges.shared.revision(address) == 0 else { return nil }
+    let snapshot = data
+    let ids = HomeRow.clipIDs(rows, data: snapshot)
+    guard !ids.isEmpty, let cached = try? await mirror.cachedItems(address, ids: ids),
+      !cached.isEmpty, data == snapshot, ViewingChanges.shared.revision(address) == 0
+    else { return nil }
+    return cached
   }
 
   // A split view can mount the same home twice while settling its navigation state.

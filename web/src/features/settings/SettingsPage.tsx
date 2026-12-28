@@ -2,7 +2,6 @@ import { Button, Group, Select, TextInput } from "@mantine/core";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import {
-  Bell,
   CalendarDays,
   Database,
   FilePenLine,
@@ -10,7 +9,6 @@ import {
   Folder,
   ListChecks,
   Palette,
-  Plug,
   SkipForward,
   SlidersHorizontal,
 } from "lucide-react";
@@ -28,15 +26,12 @@ import { PresetGroup } from "../ui/ChoiceGroup";
 import { Panel } from "../ui/Panel";
 import { SectionLinks } from "../ui/SectionLinks";
 import { Appearance } from "./Appearance";
-import { Apprise } from "./Apprise";
 
 const sections = [
   { id: "appearance", title: "外观", icon: Palette },
   { id: "subscriptions", title: "订阅", icon: CalendarDays },
   { id: "runtime", title: "运行设置", icon: SlidersHorizontal },
-  { id: "database", title: "数据库与缓存", icon: Database },
-  { id: "services", title: "外部服务", icon: Plug },
-  { id: "notifications", title: "通知管理", icon: Bell },
+  { id: "database", title: "数据库", icon: Database },
   { id: "skipping", title: "片头片尾", icon: SkipForward },
   { id: "naming", title: "文件命名", icon: FilePenLine },
   { id: "review", title: "配置汇总", icon: ListChecks },
@@ -87,7 +82,6 @@ export function SettingsPage() {
           ) : (
             <>
               <Settings data={data} refresh={() => void status.refetch()} />
-              <Apprise />
               <Segments />
               {libs.isError ? (
                 <Notice kind="error">无法读取媒体库配置</Notice>
@@ -119,7 +113,7 @@ function Templates({ libraries, refresh }: { libraries: Library[]; refresh: () =
     <Panel
       id="naming"
       title="文件命名"
-      description="仅在整理文件时生效，扫描不会改名。"
+      description="各媒体库独立保存。自定义模板用于新文件自动整理和手动整理。已有文件可在媒体库中勾选，再从文件操作中选择按模板原地改名。"
       actions={
         <Select
           aria-label="命名媒体库"
@@ -208,7 +202,7 @@ function Template({ lib, refresh }: { lib: Library; refresh: () => void }) {
         onChange={(e) => set(e.currentTarget.value)}
       />
       <div className="namePreview" aria-live="polite">
-        <h3>整理预览</h3>
+        <h3>模板示例</h3>
         {value.trim() ? (
           <>
             <div>
@@ -217,7 +211,12 @@ function Template({ lib, refresh }: { lib: Library; refresh: () => void }) {
             </div>
             <div>
               <FileVideo size={17} aria-hidden />
-              <strong>{filename}.mkv</strong>
+              <strong>
+                {filename}.
+                {({ music: "flac", novel: "epub", comic: "cbz" } as Record<string, string>)[
+                  lib.kind
+                ] ?? "mkv"}
+              </strong>
             </div>
             <p>
               {flat &&
@@ -267,7 +266,7 @@ function Template({ lib, refresh }: { lib: Library; refresh: () => void }) {
                 naming: value,
               });
               refresh();
-              return "命名模板已保存";
+              return "命名模板已保存，已有文件保持原样";
             })
           }
         >

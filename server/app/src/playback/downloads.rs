@@ -1,6 +1,6 @@
 use super::{Http, Session};
+use crate::infrastructure::resources::{INTERACTIVE_WINDOW, SMOOTH_FOR, interactive_until};
 use crate::media::sidecars::{MAX_BYTES, pair};
-use crate::resources::{INTERACTIVE_WINDOW, SMOOTH_FOR, interactive_until};
 use axum::{
     body::{Body, BodyDataStream, Bytes},
     http::{StatusCode, header},

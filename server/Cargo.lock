@@ -1852,9 +1852,6 @@ dependencies = [
 [[package]]
 name = "media-fingerprint-core"
 version = "1.0.0-rc.30"
-dependencies = [
- "serde",
-]
 
 [[package]]
 name = "media-format-core"
@@ -1862,17 +1859,22 @@ version = "1.0.0-rc.30"
 
 [[package]]
 name = "media-organizer-core"
-version = "1.0.0-rc.30"
+version = "1.0.0"
 dependencies = [
  "regex",
+ "rustix",
+ "serde",
  "serde_json",
+ "tempfile",
+ "unicode-normalization",
 ]
 
 [[package]]
 name = "media-probe-core"
-version = "1.0.0-rc.30"
+version = "1.0.0"
 dependencies = [
  "regex",
+ "serde",
  "serde_json",
 ]
 
@@ -1893,8 +1895,9 @@ dependencies = [
 
 [[package]]
 name = "metadata-core"
-version = "1.0.0-rc.30"
+version = "1.0.0"
 dependencies = [
+ "chrono",
  "regex",
  "serde",
  "serde_json",
@@ -1903,16 +1906,32 @@ dependencies = [
 
 [[package]]
 name = "metadata-providers"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
+ "base64 0.23.1",
  "blake3",
+ "buffa",
+ "chrono",
+ "connectrpc",
+ "connectrpc-build",
+ "ferrous-opencc",
+ "flate2",
  "futures-util",
+ "imagesize",
+ "isolang",
+ "regex",
  "reqwest",
+ "roxmltree",
  "scraper",
  "serde",
  "serde_json",
+ "sha2",
+ "tempfile",
  "tokio",
  "tracing",
+ "unicode-normalization",
+ "whatlang",
+ "zip",
 ]
 
 [[package]]
@@ -2011,9 +2030,7 @@ dependencies = [
  "futures-util",
  "globset",
  "imagesize",
- "isolang",
  "libc",
- "md-5",
  "media-fingerprint-core",
  "media-format-core",
  "media-organizer-core",
@@ -2022,17 +2039,16 @@ dependencies = [
  "metadata-providers",
  "mymedia-core",
  "notify",
- "percent-encoding",
  "pinyin",
  "redis",
  "regex",
  "reqwest",
  "roxmltree",
  "rustix",
- "scraper",
  "serde",
  "serde_json",
  "sha2",
+ "subscription-core",
  "subtitle-core",
  "tantivy",
  "tempfile",
@@ -2042,10 +2058,11 @@ dependencies = [
  "tower-http 0.7.1",
  "tracing",
  "tracing-subscriber",
+ "translation-core",
  "unicode-normalization",
+ "uuid",
  "walkdir 3.1.1",
  "wana_kana",
- "whatlang",
  "zip",
 ]
 
@@ -2053,10 +2070,7 @@ dependencies = [
 name = "mymedia-core"
 version = "1.0.0-rc.30"
 dependencies = [
- "reqwest",
- "serde_json",
  "tokio",
- "tracing",
 ]
 
 [[package]]
@@ -3371,8 +3385,36 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7da8b5736845d9f2fcb837ea5d9e2628564b3b043a70948a3f0b778838c5fb4f"
 
 [[package]]
+name = "subscription-core"
+version = "1.0.0"
+dependencies = [
+ "chrono",
+ "regex",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "subtitle-core"
-version = "1.0.0-rc.30"
+version = "1.0.0"
+dependencies = [
+ "blake3",
+ "chrono",
+ "encoding_rs",
+ "ferrous-opencc",
+ "isolang",
+ "libc",
+ "md-5",
+ "percent-encoding",
+ "regex",
+ "reqwest",
+ "scraper",
+ "serde",
+ "serde_json",
+ "tokio",
+ "url",
+ "whatlang",
+]
 
 [[package]]
 name = "subtle"
@@ -3885,6 +3927,10 @@ dependencies = [
  "tracing-core",
  "tracing-log",
 ]
+
+[[package]]
+name = "translation-core"
+version = "1.0.0"
 
 [[package]]
 name = "try-lock"

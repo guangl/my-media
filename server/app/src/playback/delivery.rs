@@ -3,7 +3,10 @@ use super::{
     hls::{playlist, segment},
     now_valid, process, subtitles,
 };
-use crate::{media::range::original, resources::prioritize_playback, telemetry};
+use crate::{
+    infrastructure::resources::prioritize_playback, infrastructure::telemetry,
+    media::range::original,
+};
 use axum::{
     extract::{Path, Request},
     http::{Method, StatusCode, header},

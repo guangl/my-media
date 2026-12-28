@@ -13,6 +13,7 @@ from threading import Thread
 from urllib.request import Request, urlopen
 
 import psycopg
+import translation_rpc
 from harness import server, url, wait_for, wait_for_idle_library
 from subscriptions_readiness import check, identity, service
 
@@ -88,15 +89,21 @@ def check_session(api, item, video, subtitle):
 def exercise(project, db, root):
     media = root / "media"
     media.mkdir()
-    with server(root, 1, MYMEDIA_AUTO_IMPORT="0", MYMEDIA_AUTO_CAPTION_REVIEW="0",
-                MYMEDIA_REDIS_URL="", MYMEDIA_SUBSCRIPTIONS_URL="", MYMEDIA_SUBSCRIPTIONS_TOKEN="") as api:
+    # Leave automatic organization on. The watcher must consume each final path
+    # even when the subscription process has exited and RPC is unavailable.
+    with server(root, 1, MYMEDIA_AUTO_IMPORT="0", MYMEDIA_AUTO_ORGANIZE="1", MYMEDIA_AUTO_CAPTION_REVIEW="0",
+                MYMEDIA_VALKEY_URL="", MYMEDIA_SUBSCRIPTIONS_URL="", MYMEDIA_SUBSCRIPTIONS_TOKEN="") as api:
         libraries = prepare(api, db, media)
         targets = publish(project, root)
+        assert targets == {"movie": "movie/灯塔.mkv", "series": "series/试播剧/Season 02/试播剧 S02E01.mkv"}, targets
         items = wait_for_deliveries(api, libraries)
         for kind, item in items.items():
             video = media / targets[kind]
             assert video.resolve().is_relative_to(media / FOLDERS[kind])
             assert video == Path(item["path"]) and item["videoHeight"] == 1080, item
+            assert not db.execute(
+                "SELECT 1 FROM mymedia.file_plan WHERE plan_scope='intake'"
+            ).fetchone(), "a delivered file was queued for a second organization"
             if kind == "series":
                 assert (item.get("season"), item.get("episode")) == ("2", "1"), item
             folder = video.parent / "Subs"
@@ -201,7 +208,7 @@ def exercise_private_arrival(db, root, source):
                     MYMEDIA_FIXTURE_PORT=str(site.server_port), MYMEDIA_AUTO_TRANSLATE_LIBRARIES="",
                     MYMEDIA_SUBTITLE_MIRROR=base + "/forbidden", MYMEDIA_TRANSLATION_URL=base,
                     MYMEDIA_TRANSLATION_TOKEN="fixture", MYMEDIA_OPENSUBTITLES_API_KEY="",
-                    MYMEDIA_REDIS_URL="", MYMEDIA_SUBSCRIPTIONS_URL=endpoint,
+                    MYMEDIA_VALKEY_URL="", MYMEDIA_SUBSCRIPTIONS_URL=endpoint,
                     MYMEDIA_SUBSCRIPTIONS_TOKEN="test-only") as api:
             lib = api(
                 "CreateLibrary",
@@ -273,10 +280,10 @@ def exercise_managed_arrival(db, root, source):
                 self.reply(404)
 
         def do_POST(self):
-            assert self.path in ("/translate", "/standby/translate")
-            standby = self.path == "/standby/translate"
+            assert self.path in (translation_rpc.TRANSLATE, "/standby" + translation_rpc.TRANSLATE)
+            standby = self.path == "/standby" + translation_rpc.TRANSLATE
             assert self.headers["Authorization"] == ("Bearer backup" if standby else "Bearer fixture")
-            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            body = translation_rpc.request(self)
             count = len(body["texts"])
             assert body["subtitle"] and body["texts"] == ["こんにちは"] * count
             assert count in (1, 12)
@@ -300,14 +307,14 @@ def exercise_managed_arrival(db, root, source):
                     self.reply(502)
                     return
             translated.append((target, count))
-            self.reply(200, json.dumps({"translations": [text] * count, "proofread": True}).encode())
+            translation_rpc.reply(self, [text] * count, proofread=True)
 
     def completed(language):
         deadline = time.monotonic() + 100
         while time.monotonic() < deadline:
             row = db.execute(
                 """SELECT f.id, c.path, j.status, j.detail, j.version=c.fingerprint,
-                          j.language, c.media_info->>'subtitleTarget', j.auto_fill
+                          j.language, c.probe_subtitle_target, j.auto_fill
                    FROM mymedia.catalog c JOIN mymedia.subtitle_job j ON c.id=j.item_id
                    JOIN mymedia.edition e ON e.media_id=c.id
                    JOIN mymedia.media_file f ON f.edition_id=e.id AND f.path=c.path
@@ -327,7 +334,7 @@ def exercise_managed_arrival(db, root, source):
                     MYMEDIA_SUBTITLE_MIRROR=base + "/mirror", MYMEDIA_TRANSLATION_URL=base,
                     MYMEDIA_TRANSLATION_FALLBACK_URL=base + "/standby",
                     MYMEDIA_TRANSLATION_FALLBACK_TOKEN="backup",
-                    MYMEDIA_REDIS_URL="", MYMEDIA_SUBSCRIPTIONS_URL="") as api:
+                    MYMEDIA_VALKEY_URL="", MYMEDIA_SUBSCRIPTIONS_URL="") as api:
             config = {"name": "Autumn", "kind": "movie", "roots": [str(area)]}
             lib = api("CreateLibrary", dict(**config, provider="local", language="en-GB"))["id"]
             wait_for(api, "completed")
@@ -344,7 +351,7 @@ def exercise_managed_arrival(db, root, source):
             assert "/mirror/Autumn.mkv.en.srt" in requested
             assert "/mirror/Autumn.mkv.ja.srt" in requested
             assert db.execute(
-                "SELECT status FROM mymedia.file_plan WHERE library_id=%s AND intent->>'scope'='intake'",
+                "SELECT status FROM mymedia.file_plan WHERE library_id=%s AND plan_scope='intake'",
                 (lib,),
             ).fetchall() == [("done",)]
             wait_for_idle_library(db, lib)

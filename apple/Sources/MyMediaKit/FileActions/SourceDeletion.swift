@@ -244,7 +244,6 @@ extension PlaybackClient {
         }
         ViewingChanges.shared.sourcesDeleted(client.address)
         RecentEpisodes.shared.invalidate(client.address, library: clip.libraryID)
-        ShelfStore.shared(client).preview = nil
         plan = nil
         phrase = ""
         shown = false

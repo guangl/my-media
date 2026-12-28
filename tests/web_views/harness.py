@@ -20,7 +20,7 @@ class Scenario:
         page.set_default_timeout(10000)
         page.on("pageerror", lambda err: self.errors.append(str(err)))
         page.route("**/*", self._serve)
-        page.goto(self.origin + "/scenarios.html")
+        page.goto(self.origin + "/tests/scenarios.html")
         page.wait_for_function("() => !!window.mount")
 
     def _serve(self, route: Route):
@@ -29,7 +29,7 @@ class Scenario:
             return route.abort()
         url = urlsplit(request.url)
         path = url.path
-        if path in ("/scenarios.html", "/tests/ui.html", "/mark.svg") or path.startswith("/assets/"):
+        if path in ("/tests/scenarios.html", "/tests/ui.html", "/mark.svg") or path.startswith("/assets/"):
             target = (self.assets / path[1:]).resolve()
             assert target.is_relative_to(self.assets)
             return route.fulfill(path=target)

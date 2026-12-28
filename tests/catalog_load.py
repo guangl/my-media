@@ -175,7 +175,6 @@ def exercise(api, db, root, pw):
         return library
 
     api("Configure", {"serverName": "M4", "cacheGib": 1, "apply": True})
-    api("Services", {"action": "save", "provider": "tmdb", "secret": "dummy"})
     library = create("browse", "series", "local")
     db.execute("UPDATE mymedia.work_limit SET slots=0 WHERE kind='metadata'")
     batch = create("batch", "movie", "tmdb")
@@ -183,15 +182,15 @@ def exercise(api, db, root, pw):
         """
         INSERT INTO mymedia.catalog
           (id,library_id,root,path,fingerprint,series,season,episode,year,
-           technical,problem,provider,fields)
+           technical,problem,provider,meta_title,meta_summary)
         SELECT lpad(i::text,32,'0')::uuid,%s,%s,'episode-'||lpad(i::text,5,'0'),'fixture',
           '剧目'||((i-1)/100),'1',((i-1)%%100+1)::text,'2026','','','local',
-          jsonb_build_object('title','剧目'||((i-1)/100),'summary',repeat('简介',40))
+          '剧目'||((i-1)/100),repeat('简介',40)
         FROM generate_series(1,10000) i
     """,
         (library, str(root / "media/browse")),
     )
-    db.execute("ANALYZE mymedia.catalog")
+    db.execute("ANALYZE mymedia.catalog_item")
 
     def synced():
         watermark = db.execute("""
@@ -263,7 +262,7 @@ if __name__ == "__main__":
             (batch / f"Film{i} (2020).mp4").hardlink_to(seed)
         Thread(target=http.serve_forever, daemon=True).start()
         try:
-            with server(root, 1, MYMEDIA_FIXTURE_PORT=str(http.server_port)) as api:
+            with server(root, 1, MYMEDIA_TMDB_API_KEY="dummy", MYMEDIA_FIXTURE_PORT=str(http.server_port)) as api:
                 exercise(api, db, root, pw)
         finally:
             http.shutdown()

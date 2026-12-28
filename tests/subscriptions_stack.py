@@ -123,7 +123,7 @@ def main():
         (root / "media").mkdir()
         with (
             subscriptions(args.project.resolve(), root) as config,
-            server(root, 1, database_url="", MYMEDIA_REDIS_URL="", **config) as api,
+            server(root, 1, database_url="", MYMEDIA_VALKEY_URL="", **config) as api,
         ):
             initial = state(api.base)
             assert initial["preview"] and not initial["live"] and not initial["shows"]

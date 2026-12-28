@@ -60,7 +60,7 @@ struct SubscriptionContent: View {
   var body: some View {
     NavigationStack(path: $path) {
       screen(page)
-        .navigationDestination(for: SubscriptionPage.self) { screen($0) }
+        .navigationDestination(for: SubscriptionPage.self) { screen($0).mediaDestination() }
     }
     .task {
       await reload()

@@ -1,5 +1,5 @@
 use super::{Http, Session, process, recent};
-use crate::telemetry;
+use crate::infrastructure::telemetry;
 use axum::{
     body::Body,
     http::{StatusCode, header},

@@ -62,7 +62,7 @@ class CoverageSuites(unittest.TestCase):
 
     def test_partition_preserves_every_suite_and_orders_database_migrations(self):
         expected = """
-            redis_benchmark discs optical operations file_actions segments subtitles versions
+            valkey_benchmark discs optical operations file_actions segments subtitles versions
             movie_sets m2 deepseek metadata_fallback harvest m3 local_media search search_quality
             outbox m1 maintenance subscriptions_readiness subscription_timing subtitle_fallback
         """.split()

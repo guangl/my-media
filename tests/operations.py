@@ -12,6 +12,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Event, Thread
 from urllib.error import HTTPError
+from urllib.parse import parse_qs
 from urllib.request import Request, urlopen
 
 import psycopg
@@ -19,6 +20,18 @@ from harness import server, url, wait_for
 
 
 class Probe(BaseHTTPRequestHandler):
+    def do_POST(self):
+        assert self.path == "/api/v2/auth/login"
+        form = parse_qs(self.rfile.read(int(self.headers["Content-Length"])).decode())
+        ok = form == {"username": ["tester"], "password": ["secret-value"]}
+        self.send_response(200 if ok else 401)
+        if ok:
+            self.send_header("Content-Length", "3")
+            self.send_header("Set-Cookie", "SID=fixture; Path=/")
+        self.end_headers()
+        if ok:
+            self.wfile.write(b"Ok.")
+
     def do_GET(self):
         if self.path in ("/release", "/current", "/draft", "/redirect"):
             if self.path == "/redirect":
@@ -36,14 +49,21 @@ class Probe(BaseHTTPRequestHandler):
             }).encode())
             return
         ok = (
-            self.path == "/api/v1/health"
-            and self.headers.get("X-Api-Key") == "secret-value"
+            self.path.startswith("/api/v2/torrents/info?filter=")
+            and self.headers.get("Cookie") == "SID=fixture" and not getattr(self.server, "denied", False)
         )
         self.send_response(200 if ok else 401)
         self.end_headers()
+        if ok:
+            self.wfile.write(b"[]")
 
 
-def degraded_playback(api, offline, movie, path):
+def downloader(mock):
+    return dict(MYMEDIA_VALKEY_URL="", MYMEDIA_QBITTORRENT_URL=f"http://127.0.0.1:{mock.server_port}",
+                MYMEDIA_QBITTORRENT_USERNAME="tester", MYMEDIA_QBITTORRENT_PASSWORD="secret-value")
+
+
+def degraded_playback(root, offline, movie, path):
     started = Event()
     release = Event()
 
@@ -60,10 +80,8 @@ def degraded_playback(api, offline, movie, path):
                           {"Content-Type": "application/json"})
         return json.load(urlopen(request, timeout=12))
 
-    with ThreadingHTTPServer(("127.0.0.1", 0), SlowProbe) as mock:
+    with ThreadingHTTPServer(("127.0.0.1", 0), SlowProbe) as mock, server(root, 3, **downloader(mock)) as api:
         Thread(target=mock.serve_forever, daemon=True).start()
-        cfg = {"provider": "sublarr", "endpoint": f"http://127.0.0.1:{mock.server_port}"}
-        api("Services", dict(cfg, action="save", secret="secret-value"))
         try:
             with ThreadPoolExecutor(max_workers=1) as worker:
                 diagnostic = worker.submit(diagnose)
@@ -73,13 +91,13 @@ def degraded_playback(api, offline, movie, path):
                 failed = diagnostic.result()
             assert any(str(offline) in d and "不可读" in d for d in failed["directories"])
             check = failed["services"][0]
-            assert check["provider"] == "sublarr" and not check["ok"] and check["timedOut"] and check["ms"] >= 4500
-            assert any(e["category"] == "network" and e["warning"] and "sublarr 检测超时" in e["message"]
+            assert check["provider"] == "qbittorrent" and not check["ok"] and check["timedOut"] and check["ms"] >= 4500
+            assert any(e["category"] == "network" and e["warning"] and "qbittorrent 检测超时" in e["message"]
                        for e in failed["logs"]["events"])
             release.set()
             recovered = diagnose()["services"][0]
             assert recovered["ok"] and not recovered["timedOut"]
-            api("Services", dict(cfg, action="save", secret="wrong"))
+            mock.denied = True
             rejected = diagnose()["services"][0]
             assert not rejected["ok"] and not rejected["timedOut"]
             read_range(api, playing, path)
@@ -88,7 +106,6 @@ def degraded_playback(api, offline, movie, path):
         finally:
             release.set()
             mock.shutdown()
-            api("Services", dict(cfg, action="remove"))
 
 
 def read_range(api, playing, path):
@@ -257,7 +274,8 @@ with psycopg.connect(url, autocommit=True) as db, tempfile.TemporaryDirectory() 
                     "-f", "lavfi", "-i", "sine=duration=60", "-c:v", "libx264", "-c:a", "aac",
                     str(a / "film.mp4")], check=True)
     (b / "series.mkv").write_bytes((a / "film.mp4").read_bytes())
-    with server(root, 1) as api:
+    with ThreadingHTTPServer(("127.0.0.1", 0), Probe) as mock, server(root, 1, **downloader(mock)) as api:
+        Thread(target=mock.serve_forever, daemon=True).start()
         api("Configure", {"apply": True, "cacheGib": 1}, 400)
         api("Configure", {"apply": True, "serverName": "test", "cacheGib": 1})
         address = api.base + "/api/appearance"
@@ -278,6 +296,11 @@ with psycopg.connect(url, autocommit=True) as db, tempfile.TemporaryDirectory() 
             assert sorted(pool.map(update, [{"theme":"dark"},{"theme":"light"}])) == [200,409]
         assert json.load(urlopen(address))["revision"] == 1
         assert update({"theme":"auto","columns":6}, 1) == 200
+        odd = {"theme": None, "columns": "auto", "tint": [], "font": {"family": "自定义"},
+               "custom": {"quotes": 'a,"b"\\c', "nested": [None, {}, [], True, 1.25, "", ""]},
+               "_extensions": ["client"]}
+        assert update(odd, 2) == 200
+        assert json.load(urlopen(address)) == {"settings": odd, "revision": 3}
         assert "可读" in api("CheckPaths", {"roots": [str(a)]})["results"][0]
         api("CheckPaths", {"roots": [str(root)]}, 400)
         api("CheckPaths", {}, 400)
@@ -295,27 +318,23 @@ with psycopg.connect(url, autocommit=True) as db, tempfile.TemporaryDirectory() 
         api("UpdateSettings", {"clearCache": True})
         assert not (cache / "small").exists() and (cache / "link").exists()
         assert api("GetStatus")["scanLimit"] == 2
-        with ThreadingHTTPServer(("127.0.0.1", 0), Probe) as mock:
-            Thread(target=mock.serve_forever, daemon=True).start()
-            address = f"http://127.0.0.1:{mock.server_port}"
-            cfg = {"provider": "sublarr", "endpoint": address}
-            reply = api("Services", dict(cfg, action="save", secret="secret-value"))
-            assert (
-                "secret-value" not in json.dumps(reply)
-                and reply["services"][0]["hasSecret"]
-            )
-            api("Services", dict(cfg, action="test"))
-            diagnosis = Request(api.base + "/manage/diagnostics", b"null",
-                                {"Content-Type": "application/json"})
-            health = json.load(urlopen(diagnosis, timeout=10))
-            assert health["services"][0]["ok"] and health["services"][0]["provider"] == "sublarr"
-            assert "secret-value" not in json.dumps(health)
-            assert health["summary"]["providers"] == ["sublarr"]
-            assert any(e["category"] == "network" for e in health["logs"]["events"])
-            api("Services", dict(cfg, action="test", endpoint=address + "/other"), 400)
-            api("Services", dict(cfg, action="remove"))
-            assert not api("Services", {"action": "list"}).get("services")
-            mock.shutdown()
+        reply = api("Services", dict(action="list"))
+        assert reply["services"] == [{"provider": "qbittorrent", "hasSecret": True}]
+        cfg = dict(provider="qbittorrent", endpoint="http://127.0.0.1:1", username="another", secret="wrong")
+        api("Services", dict(cfg, action="test"))
+        for action in ("save", "verify_save", "remove"):
+            api("Services", dict(cfg, action=action), 400)
+        for retired in ("sublarr", "ani-rss", "redis", "valkey", "qbittorrent"):
+            db.execute("INSERT INTO mymedia.services VALUES (%s, %s, 'tester', 'obsolete')",
+                       (retired, cfg["endpoint"]))
+        assert api("Services", {"action": "list"}) == reply
+        diagnosis = Request(api.base + "/manage/diagnostics", b"null",
+                            {"Content-Type": "application/json"})
+        health = json.load(urlopen(diagnosis, timeout=10))
+        assert health["services"][0]["ok"] and health["services"][0]["provider"] == "qbittorrent"
+        assert "secret-value" not in json.dumps(health)
+        assert health["summary"]["providers"] == ["qbittorrent"]
+        assert any(e["category"] == "network" for e in health["logs"]["events"])
         lib = {"name": "电影", "kind": "movie", "language": "zh-CN", "roots": [str(a)]}
         api("CreateLibrary", dict(lib, language=""), 400)
         api("ManageTask", {"action": "scan", "priority": 11}, 400)
@@ -323,7 +342,7 @@ with psycopg.connect(url, autocommit=True) as db, tempfile.TemporaryDirectory() 
         for bad in [
             {"provider": "unknown"},
             {"provider": "tmdb", "secret": "a\nb"},
-            {"provider": "sublarr", "endpoint": "http://example.invalid/?query=1"},
+            {"provider": "qbittorrent", "endpoint": "http://example.invalid/?query=1"},
             {"provider": "bangumi", "action": "unknown"},
         ]:
             api("Services", {"action": "save", **bad}, 400)
@@ -379,6 +398,7 @@ with psycopg.connect(url, autocommit=True) as db, tempfile.TemporaryDirectory() 
         ]:
             assert name in metrics
         movie = api("Catalog", {"libraryId": first})["items"][0]["id"]
+        mock.shutdown()
     b.rename(root / "gone")
     with server(root, 1) as api, server(root, 2) as peer:
         assert peer("GetStatus")["serverName"] == "测试"
@@ -387,8 +407,8 @@ with psycopg.connect(url, autocommit=True) as db, tempfile.TemporaryDirectory() 
             "SELECT count(*) FROM mymedia.scan WHERE trigger_kind='cron'"
         ).fetchone() == (1,)
         assert api("ListLibraries")["libraries"][1]["unavailable"] == [str(b)]
-        degraded_playback(api, b, movie, a / "film.mp4")
         checkpoint_recovery(api, db, movie, a / "film.mp4")
+    degraded_playback(root, b, movie, a / "film.mp4")
     (root / "gone").rename(b)
     with server(root, 1) as api:
         task_for(db, "recovery")
@@ -415,22 +435,45 @@ with psycopg.connect(url, autocommit=True) as db, tempfile.TemporaryDirectory() 
             (active, blocked),
         ).fetchall()
         assert ordered == [(blocked,), (active,)], ordered
-        if os.getenv("MYMEDIA_TEST_REDIS"):
-            import redis
+        if os.getenv("MYMEDIA_TEST_VALKEY"):
+            import valkey
 
-            cache = redis.Redis.from_url(os.environ["MYMEDIA_TEST_REDIS"])
+            cache = valkey.Valkey.from_url(os.environ["MYMEDIA_TEST_VALKEY"])
             key = "immich:sample:" + secrets.token_hex(12)
             assert cache.set(key, "keep", ex=90, nx=True)
             api("UpdateSettings", {"clearCache": True})
-            assert "读写正常" in api("Services", {"action": "redis"})["result"]
+            assert "读写正常" in api("Services", {"action": "valkey"})["result"]
             assert cache.get(key) == b"keep" and cache.ttl(key) > 0
             assert not list(cache.scan_iter("mymedia:v1:probe:*"))
             cache.delete(key)
 
+    # Service inventory must not disclose credentials or probe arbitrary dependencies.
+    deps = ["metadata", "subscriptions", "translation", "translation-fallback",
+            "metadata-translation", "release", "inspector", "organizer", "subtitles", "apprise"]
+    keys = {name: name.upper().replace("-", "_") for name in deps}
+    managed = {f"MYMEDIA_{key}_URL": "http://127.0.0.1:1/private" for key in keys.values()}
+    managed.update({f"MYMEDIA_{keys[name]}_TOKEN": "private-fixture-token" for name in deps[:5]})
+    with server(root, 1, MYMEDIA_VALKEY_URL="valkey://user:private@127.0.0.1:1/0",
+                MYMEDIA_TMDB_API_KEY="  private  ", MYMEDIA_BANGUMI_TOKEN="private", **managed) as api:
+        rows = api("Services", {"action": "list"})["services"]
+        assert "private" not in json.dumps(rows)
+        assert len({r["provider"] for r in rows}) == len(rows)
+        services = {r["provider"]: r for r in rows}
+        for name in [*deps, "tmdb", "bangumi", "valkey"]:
+            row = services[name]
+            assert not row.get("endpoint") and not row.get("username")
+            assert bool(row.get("hasSecret")) == (name not in deps[5:])
+            api("Services", dict(action="save", provider=name, secret="override"), 400)
+        summary = json.load(urlopen(api.base + "/manage/summary", timeout=5))
+        assert sorted(summary["providers"]) == sorted(services)
+    with server(root, 1, MYMEDIA_VALKEY_URL="redis://127.0.0.1:1") as api:
+        api("Services", {"action": "valkey"}, 400)
+        assert not api("Services", {"action": "list"}).get("services")
+
     def degraded(address):
-        with server(root, 1, MYMEDIA_REDIS_URL=address) as api:
+        with server(root, 1, MYMEDIA_VALKEY_URL=address) as api:
             start = time.monotonic()
-            assert "已跳过" in api("Services", {"action": "redis"})["result"]
+            assert "已跳过" in api("Services", {"action": "valkey"})["result"]
             assert time.monotonic() - start < 2
             assert len(api("ListLibraries")["libraries"]) == 2
             job = api("ManageTask", {"action": "scan", "id": first})["id"]
@@ -438,12 +481,12 @@ with psycopg.connect(url, autocommit=True) as db, tempfile.TemporaryDirectory() 
 
     with socket.socket() as hung:
         hung.bind(("127.0.0.1", 0))
-        address = f"redis://127.0.0.1:{hung.getsockname()[1]}"
+        address = f"valkey://127.0.0.1:{hung.getsockname()[1]}"
         hung.listen()
         degraded(address)
     degraded(address)
-    if os.getenv("MYMEDIA_TEST_READONLY_REDIS"):
-        degraded(os.environ["MYMEDIA_TEST_READONLY_REDIS"])
+    if os.getenv("MYMEDIA_TEST_READONLY_VALKEY"):
+        degraded(os.environ["MYMEDIA_TEST_READONLY_VALKEY"])
     print("Operations OK: cache, services, cron, dependency, batch rollback, recovery")
     with ThreadingHTTPServer(("127.0.0.1", 0), Probe) as releases:
         Thread(target=releases.serve_forever, daemon=True).start()

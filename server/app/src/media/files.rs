@@ -1,5 +1,5 @@
 use super::{captions::Inventory, file_version, hls, matches_version, video_extension};
-use crate::db::{Result, invalid, offline};
+use crate::infrastructure::db::{Result, invalid, offline};
 use crate::library;
 use crate::mymedia::v1::ScanRulesRequest;
 use globset::{GlobBuilder, GlobSet, GlobSetBuilder};

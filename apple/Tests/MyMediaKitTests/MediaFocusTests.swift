@@ -30,6 +30,7 @@
     }
 
     @Test(
+      ExclusiveAppKitInput(),
       .enabled("Requires keyboard navigation") {
         await MainActor.run { NSApplication.shared.isFullKeyboardAccessEnabled }
       })
@@ -61,6 +62,7 @@
     }
 
     @Test(
+      ExclusiveAppKitInput(),
       .enabled("Requires keyboard navigation") {
         await MainActor.run { NSApplication.shared.isFullKeyboardAccessEnabled }
       })

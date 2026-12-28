@@ -78,7 +78,8 @@ struct MediaSliderTests {
       }
     }
 
-    @Test func continuousInteractionPreservesFractionalValuesAndHonorsDisabled() async throws {
+    @Test(ExclusiveAppKitInput())
+    func continuousInteractionPreservesFractionalValuesAndHonorsDisabled() async throws {
       var opacity = 0.12345
       let binding = Binding(get: { opacity }, set: { opacity = $0 })
       for disabled in [true, false] {
@@ -95,7 +96,8 @@ struct MediaSliderTests {
       #expect(opacity * 100 != (opacity * 100).rounded())
     }
 
-    @Test func steppedSliderRespondsToTheKeyboardInItsOwnWindow() async throws {
+    @Test(ExclusiveAppKitInput())
+    func steppedSliderRespondsToTheKeyboardInItsOwnWindow() async throws {
       var amount = 0.5
       let binding = Binding(get: { amount }, set: { amount = $0 })
       let slider = MediaSlider("比例", value: binding, step: 0.1)

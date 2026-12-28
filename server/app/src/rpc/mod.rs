@@ -10,8 +10,9 @@ use crate::mymedia::v1::{
     WatchStateRequest, WatchStateResponse, WatchTasksRequest, WatchTasksResponse,
 };
 use crate::{
-    cache, catalog, db, jobs, library, metadata, metrics, playback, scanner, schedule, search,
-    services, shelf, system::System, viewing,
+    infrastructure::cache, infrastructure::db, infrastructure::services, ingestion::scanner,
+    library, library::catalog, library::search, metadata, monitoring::metrics, playback,
+    system::System, tasks::jobs, tasks::schedule, user::shelf, user::viewing,
 };
 use connectrpc::{
     ConnectError, RequestContext, Response, ServiceRequest, ServiceResult, ServiceStream,
@@ -207,7 +208,8 @@ impl SystemService for System {
             .budget
             .try_acquire(false)
             .ok_or_else(|| ConnectError::resource_exhausted("服务繁忙"))?;
-        Response::ok(services::handle(self.database.ready().await?, r.to_owned_message()).await?)
+        self.database.ready().await?;
+        Response::ok(services::handle(r.to_owned_message()).await?)
     }
 
     async fn check_paths(

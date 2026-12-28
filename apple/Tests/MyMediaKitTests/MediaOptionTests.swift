@@ -76,7 +76,8 @@ struct MediaOptionTests {
   }
 
   #if os(macOS)
-    @Test func clickingAllPreservesLockedAndFilteredSelections() async throws {
+    @Test(ExclusiveAppKitInput())
+    func clickingAllPreservesLockedAndFilteredSelections() async throws {
       @Bindable var selection = OptionSelection()
       let group = MediaCheckboxGroup(
         "类型", selection: $selection.values, options: options, selectAll: true, vertical: true)

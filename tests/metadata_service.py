@@ -6,13 +6,16 @@ import signal
 import socket
 import subprocess
 import time
+from pathlib import Path
 from contextlib import contextmanager
 from urllib.request import urlopen
 
 
 @contextmanager
-def metadata_service(fixture_port):
+def metadata_service(fixture_port, **model):
     binary = os.getenv("MYMEDIA_TEST_METADATA_BIN")
+    if model and not binary:
+        binary = Path(__file__).resolve().parents[1] / "server/metadata/target/debug/mymedia-metadata"
     if not binary:
         yield {"MYMEDIA_METADATA_URL": "", "MYMEDIA_METADATA_TOKEN": ""}
         return
@@ -23,6 +26,7 @@ def metadata_service(fixture_port):
     token = secrets.token_hex(24)
     env = {k: v for k, v in os.environ.items() if not k.startswith("MYMEDIA_")}
     env.update(
+        **model,
         MYMEDIA_BIND=bind,
         MYMEDIA_FIXTURE_PORT=str(fixture_port),
         MYMEDIA_METADATA_TOKEN=token,

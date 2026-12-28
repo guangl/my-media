@@ -1,18 +1,26 @@
-use crate::db::{Conn, Result, invalid, offline};
+use crate::infrastructure::db;
+use crate::infrastructure::db::{PooledConn, Result, invalid, offline};
 use crate::mymedia::v1::{CreateLibraryRequest, Library};
-use crate::{db, providers};
 use connectrpc::ConnectError;
 use diesel::sql_types::{Array, Bool, Text};
 use diesel::{QueryableByName, sql_query};
 use diesel_async::RunQueryDsl;
+use media_organizer_core::naming::library_template;
 use paths::validate;
 pub use paths::{check_paths, check_root, directories};
 use std::path::Path;
 
+pub(crate) mod catalog;
 pub(crate) mod cron;
 pub(crate) mod manage;
 mod paths;
+pub(crate) mod poster;
+pub(crate) mod prefetch;
+pub(crate) mod providers;
+pub(crate) mod search;
+pub(crate) mod storage;
 #[cfg(test)]
+#[path = "../../../tests/app/library/tests.rs"]
 mod tests;
 
 #[derive(QueryableByName)]
@@ -46,7 +54,7 @@ struct LibraryRow {
 }
 
 pub fn local_only(kind: &str) -> bool {
-    matches!(kind, "music" | "novel" | "comic")
+    metadata_providers::refresh::scan::local_only(kind)
 }
 
 pub async fn create(db: &db::Db, r: CreateLibraryRequest) -> Result<String> {
@@ -65,19 +73,9 @@ pub async fn create(db: &db::Db, r: CreateLibraryRequest) -> Result<String> {
     if local_only(&r.kind) && std::env::var("MYMEDIA_NON_VIDEO").as_deref() != Ok("1") {
         return Err(invalid("当前仅开放电影、电视剧、番剧和纪录片建库"));
     }
-    let source = if r.provider.is_empty() && !local_only(&r.kind) {
-        "auto"
-    } else if r.provider.is_empty() {
-        "local"
-    } else {
-        &r.provider
-    };
-    if local_only(&r.kind) && source != "local" {
-        return Err(invalid("音乐、小说和漫画仅支持本地识别"));
-    }
-    if source != "auto" {
-        providers::provider(source)?;
-    }
+    let naming = library_template(&r.kind);
+    let source = metadata_providers::refresh::scan::library_source(&r.kind, &r.provider, true)
+        .map_err(invalid)?;
     let paths = tokio::task::spawn_blocking(move || validate(r.roots))
         .await
         .map_err(offline)??;
@@ -85,7 +83,7 @@ pub async fn create(db: &db::Db, r: CreateLibraryRequest) -> Result<String> {
     let row = sql_query(
         "WITH created AS (
             INSERT INTO mymedia.library(name,kind,language,roots,provider,naming)
-            VALUES($1,$2,$3,$4,$5,CASE WHEN $2 IN ('movie','series','anime','documentary') THEN '{flat}{title}' ELSE '{title}' END) RETURNING id
+            VALUES($1,$2,$3,$4,$5,$6) RETURNING id
         ), event AS (
             INSERT INTO mymedia.outbox(event_id,object_id,revision,operation)
             SELECT gen_random_uuid(),id,1,'upsert' FROM created
@@ -99,7 +97,8 @@ pub async fn create(db: &db::Db, r: CreateLibraryRequest) -> Result<String> {
     .bind::<Text, _>(r.language.trim())
     .bind::<Array<Text>, _>(paths)
     .bind::<Text, _>(source)
-    .get_result::<Id>(&mut c)
+    .bind::<Text, _>(naming)
+    .get_result::<Id>(&mut *c)
     .await
     .map_err(|e| match e {
         diesel::result::Error::DatabaseError(
@@ -111,11 +110,11 @@ pub async fn create(db: &db::Db, r: CreateLibraryRequest) -> Result<String> {
     Ok(row.id)
 }
 
-pub async fn list(mut c: Conn) -> Result<Vec<Library>> {
+pub async fn list(mut c: PooledConn) -> Result<Vec<Library>> {
     let rows = sql_query(
         "SELECT id::text,name,kind,language,roots,cron,naming,COALESCE(next_scan::text,'') AS next_scan,idle_only,unavailable FROM mymedia.library WHERE NOT retired ORDER BY created_at,id",
     )
-    .load::<LibraryRow>(&mut c)
+    .load::<LibraryRow>(&mut *c)
     .await
     .map_err(offline)?;
     Ok(rows

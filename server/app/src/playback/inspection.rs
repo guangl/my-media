@@ -1,12 +1,12 @@
 use super::{active, matroska, number, probe};
 use crate::{
-    db::TextRow,
-    db::{self, Database, Result, invalid},
+    infrastructure::db::TupleRow,
+    infrastructure::db::{self, Database, Result, invalid},
+    infrastructure::telemetry,
     media::{
         self, discs,
         probe::{persist_probe, probe_file},
     },
-    telemetry,
 };
 use axum::body::Bytes;
 use diesel::sql_query;
@@ -138,14 +138,14 @@ pub(crate) async fn warm_tracks(database: Arc<Database>) {
         let Ok(mut conn) = db::connection(pool).await else {
             continue;
         };
-        let rows=sql_query("SELECT json_build_array(c.path,c.fingerprint)::text data FROM mymedia.catalog c
+        let rows=sql_query("SELECT c.path, c.fingerprint FROM mymedia.catalog_item c
       JOIN mymedia.library l ON l.id=c.library_id WHERE NOT l.retired AND l.kind IN ('anime','series','movie','documentary')
       AND NOT c.root=ANY(l.unavailable) AND c.root=ANY(l.roots) AND NOT c.removed AND NOT c.held
-      AND c.problem='' AND c.missing_since IS NULL ORDER BY c.added_at DESC").load::<TextRow>(&mut conn).await;
+      AND c.problem='' AND c.missing_since IS NULL ORDER BY c.added_at DESC").load::<TupleRow>(&mut *conn).await;
         drop(conn);
         let Ok(rows) = rows else { continue };
         for row in rows {
-            let Ok((path, fp)) = serde_json::from_str::<(String, String)>(&row.data) else {
+            let Ok((path, fp)) = serde_json::from_value::<(String, String)>(row.data) else {
                 continue;
             };
             let Some((version, _)) = fp.rsplit_once(':') else {

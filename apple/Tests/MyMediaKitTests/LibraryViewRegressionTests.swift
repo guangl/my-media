@@ -73,7 +73,7 @@
   }
 
   @MainActor
-  @Suite(.serialized)
+  @Suite(.serialized, ExclusiveAppKitInput())
   struct LibraryViewRegressionTests {
     private let client = PlaybackClient(address: "file:///offline-" + UUID().uuidString)
 

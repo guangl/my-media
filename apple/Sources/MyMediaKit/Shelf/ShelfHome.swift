@@ -23,6 +23,9 @@ public struct ShelfHome: View {
   @State private var refresh = 0
   @Environment(\.scenePhase) private var phase
   @State private var loading = false
+  #if os(macOS)
+    @State private var initialLayout = true
+  #endif
   @State private var displayedData: ShelfData?
   @AppStorage("mirrorLimitMiB") private var capacity = 512
   @State private var local: [Clip] = []
@@ -32,7 +35,8 @@ public struct ShelfHome: View {
   public init(address: String) {
     let store = ShelfStore.shared(PlaybackClient(address: address))
     let preview = store.preview.flatMap { $0.valid() ? $0 : nil }
-    self.init(store: store, libraries: preview?.libraries ?? [], clips: preview?.clips ?? [:])
+    self.init(
+      store: store, libraries: preview?.libraries ?? [], clips: preview?.clips ?? store.homeCards)
     _libraryCounts = State(initialValue: preview?.counts)
   }
 
@@ -54,9 +58,9 @@ public struct ShelfHome: View {
 
   public var body: some View {
     NavigationStack {
-      shelves.mediaPage()
+      shelves
         .toolbar {
-          if showsEditor {
+          if showsEditor && phase.monitorsViewing {
             ToolbarItem(placement: .primaryAction) {
               Button("编辑首页", systemImage: "slider.horizontal.3") { settings = true }
                 .labelStyle(.iconOnly).help("编辑首页")
@@ -82,6 +86,18 @@ public struct ShelfHome: View {
           }
         }
         .onDisappear { commitDismissal() }
+        #if os(macOS)
+          .onChange(of: phase.monitorsViewing) {
+            if !phase.monitorsViewing { commitDismissal() }
+          }
+          .onChange(of: store.clearedCards) {
+            clips = [:]
+            local = []
+            displayedData = nil
+            source = .initial
+            refresh += 1
+          }
+        #endif
         .mediaSheet(isPresented: $styling) { if let theme { ThemeEditor(store: theme) } }
         .mediaSheet(
           isPresented: $settings, onDismiss: { refresh += 1 },
@@ -101,8 +117,17 @@ public struct ShelfHome: View {
             refresh += 1
           }
         }
+        #if os(macOS)
+          .task {
+            // Let the banner and first rail lay out before SwiftUI prefetches later grids.
+            if source == .online {
+              do { try await Task.sleep(for: .milliseconds(16)) } catch { return }
+            }
+            initialLayout = false
+          }
+        #endif
         .task(id: [
-          String(refresh), String(phase == .active),
+          String(refresh), String(phase.monitorsViewing),
           String(ViewingChanges.shared.revision(client.address)),
         ]) {
           while phase.monitorsViewing && !Task.isCancelled {
@@ -112,8 +137,20 @@ public struct ShelfHome: View {
             } catch { return }
           }
         }
-        .task {
+        .task(id: phase.monitorsViewing) {
+          guard phase.monitorsViewing else { return }
+          if source == .online {
+            // Let the first frame commit before opening the local database.
+            do { try await Task.sleep(for: .milliseconds(150)) } catch { return }
+          }
           guard let mirror = LibraryMirror.shared else { return }
+          if source == .initial, let cached = await store.mirroredHome(rows: rows, mirror: mirror),
+            source == .initial, !Task.isCancelled
+          {
+            displayedData = store.data
+            clips = cached
+            source = .online
+          }
           while !Task.isCancelled {
             local = Array(
               ((try? await mirror.page(client.address, query: "", offset: 0)) ?? []).prefix(12))
@@ -182,14 +219,16 @@ public struct ShelfHome: View {
               }
             }.buttonStyle(MediaButtonStyle(.inline))
           }
-          ForEach(HomeRow.displayed(rows)) { row in
-            if hasContent(row) {
-              section(row)
-            }
-          }
-          if !source.showsCache(hasLocal: !local.isEmpty)
-            && !HomeRow.displayed(rows).contains(where: { hasContent($0) })
-          {
+          // Give the lazy stack one child per visible section, so it can defer
+          // building offscreen card grids during navigation.
+          let visible = HomeRow.displayed(rows).filter { hasContent($0) }
+          #if os(macOS)
+            let limit = initialLayout && visible.first?.id == .featured ? 2 : visible.count
+            ForEach(visible.prefix(limit)) { row in section(row) }
+          #else
+            ForEach(visible) { row in section(row) }
+          #endif
+          if !source.showsCache(hasLocal: !local.isEmpty) && visible.isEmpty {
             if source == .online {
               MediaEmptyState(
                 "暂无首页内容", systemImage: "film.stack", description: Text("请检查媒体库和首页显示设置。")
@@ -308,7 +347,7 @@ extension ShelfHome {
   private func playlistLinks(_ row: HomeRow, featured: Bool) -> some View {
     ForEach(store.data.playlists.prefix(row.limit), id: \.id) { list in
       NavigationLink {
-        PlaylistView(store: store, id: list.id)
+        PlaylistView(store: store, id: list.id).mediaDestination()
       } label: {
         PlaylistRow(store: store, list: list, featured: featured)
       }.buttonStyle(MediaCardButtonStyle())
@@ -365,31 +404,46 @@ extension ShelfHome {
     // Keep the previous IDs paired with their posters until the new clips arrive.
     if displayedData == nil { displayedData = store.data }
     defer { loading = false }
+    let revision = ViewingChanges.shared.revision(client.address)
     let initial = refresh == 0
     async let listing = try? store.directory.load(reuseRecent: initial)
     await ProgressJournal.shared.flush(client)
     await store.loadHome(force: !initial)
     guard !Task.isCancelled else { return }
-    let enabled = HomeRow.displayed(rows)
-    var ids = Set(enabled.flatMap { $0.items(store.data) })
-    if let favorites = enabled.first(where: { $0.id == .favorites }) {
-      ids.formUnion(
-        store.data.visibleFavorites.prefix(favorites.limit).filter { $0.kind == "work" }.map(
-          \.itemID))
+    let ids = HomeRow.clipIDs(rows, data: store.data)
+    let remote = try? await client.clips(ids)
+    guard !Task.isCancelled, revision == ViewingChanges.shared.revision(client.address) else {
+      return
     }
-    let page = await store.available(Array(ids))
-    guard !Task.isCancelled else { return }
+    let page = remote ?? store.downloadedClips(ids)
+    if !store.syncFailed, let remote {
+      store.rememberHome(remote, revision: revision)
+    }
+    // Show cards without waiting for counts. Empty and offline states still need the directory.
+    let ready = !page.isEmpty && !store.syncFailed
+    if ready {
+      show(page)
+      source = .online
+      store.preview = HomePreview(libraries: libraries, counts: libraryCounts, clips: clips)
+    }
     let response = await listing
-    guard !Task.isCancelled else { return }
+    guard !Task.isCancelled, revision == ViewingChanges.shared.revision(client.address) else {
+      return
+    }
+    if !ready && (remote != nil || clips.isEmpty) { show(page) }
     if let response {
       libraryCounts = response.counts ?? libraryCounts
       libraries = libraryCounts?.visible(response.libraries) ?? response.libraries
     }
-    clips = Dictionary(uniqueKeysWithValues: page.map { ($0.id, $0) })
-    displayedData = nil
-    source = response == nil || (store.syncFailed && !store.conflict) ? .offline : .online
+    source =
+      response == nil || remote == nil || (store.syncFailed && !store.conflict) ? .offline : .online
     if source == .online {
       store.preview = HomePreview(libraries: libraries, counts: libraryCounts, clips: clips)
     }
+  }
+
+  private func show(_ page: [Clip]) {
+    clips = Dictionary(uniqueKeysWithValues: page.map { ($0.id, $0) })
+    displayedData = nil
   }
 }

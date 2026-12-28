@@ -8,22 +8,26 @@ use super::{
     },
 };
 use crate::{
-    db, files,
-    media::{captions, language, sidecars},
-    scanner,
-    subtitles::{Task, providers},
+    infrastructure::db,
+    ingestion::files,
+    ingestion::scanner,
+    media::{captions, sidecars},
+    subtitles::Task,
 };
 use diesel::{
     sql_query,
     sql_types::{Bool, Nullable, Text},
 };
-use diesel_async::RunQueryDsl;
+use diesel_async::{AsyncConnection, RunQueryDsl};
+use serde_json::json;
 use std::{
     fs,
     io::Write,
     path::{Path, PathBuf},
 };
 use subtitle_core::Work;
+use subtitle_core::language;
+use subtitle_core::providers;
 
 const BAD: &str = "无法写入独立外挂，请检查字幕目录的权限或文件冲突";
 const DATABASE: &str = "更新字幕索引失败";
@@ -79,17 +83,46 @@ async fn retire(path: &Path, hash: &str) -> bool {
     files::retire_caption(path, &meta).is_ok()
 }
 
-async fn reserve(pool: &db::Db, t: &Task, hash: &str, rejected: Option<String>) -> Work<()> {
-    let n = sql_query(include_str!("reserve.sql"))
-        .bind::<Text, _>(&t.lease)
-        .bind::<Text, _>(hash)
-        .bind::<Text, _>(&t.path)
-        .bind::<Text, _>(&t.language)
-        .bind::<Nullable<Text>, _>(t.timing_source.as_deref())
-        .bind::<Text, _>(&t.item_id)
-        .bind::<Nullable<Text>, _>(t.archive_guard())
-        .bind::<Nullable<Text>, _>(rejected)
-        .execute(&mut db::connection(pool).await.map_err(|_| DATABASE)?)
+async fn reserve(
+    pool: &db::Db,
+    t: &Task,
+    hash: &str,
+    rejected: &std::collections::BTreeMap<String, String>,
+) -> Work<()> {
+    let n = db::connection(pool)
+        .await
+        .map_err(|_| DATABASE)?
+        .transaction::<_, diesel::result::Error, _>(async |c| {
+            let n = sql_query(db::subtitle_filters::render(include_str!("reserve.sql")))
+                .bind::<Text, _>(&t.lease)
+                .bind::<Text, _>(hash)
+                .bind::<Text, _>(&t.path)
+                .bind::<Text, _>(&t.language)
+                .bind::<Nullable<Text>, _>(t.timing_source.as_deref())
+                .bind::<Text, _>(&t.item_id)
+                .bind::<Nullable<Text>, _>(t.archive_guard())
+                .execute(c)
+                .await?;
+            if n == 1 {
+                sql_query("DELETE FROM mymedia.reserved_rejection WHERE item_id=$1::uuid")
+                    .bind::<Text, _>(&t.item_id)
+                    .execute(c)
+                    .await?;
+                let rows = rejected
+                    .iter()
+                    .enumerate()
+                    .map(|(i, (source, reason))| json!([t.item_id, i + 1, source, reason]))
+                    .collect::<Vec<_>>();
+                db::insert(
+                    c,
+                    "INSERT INTO mymedia.reserved_rejection(item_id,position,source,reason)",
+                    &["uuid", "integer", "text", "text"],
+                    &rows,
+                )
+                .await?;
+            }
+            Ok(n)
+        })
         .await
         .map_err(|_| DATABASE)?;
     if n != 1 || !t.valid() {
@@ -102,7 +135,8 @@ async fn reserve(pool: &db::Db, t: &Task, hash: &str, rejected: Option<String>) 
 }
 
 async fn record(pool: &db::Db, t: &Task, hash: &str, tag: &str, only_sidecar: bool) -> Work<bool> {
-    let n = sql_query(include_str!("record.sql"))
+    let n=db::connection(pool).await.map_err(|_|DATABASE)?.transaction::<_,diesel::result::Error,_>(async |c|{
+    let n = sql_query(db::subtitle_filters::render(include_str!("record.sql")))
         .bind::<Text, _>(&t.lease)
         .bind::<Text, _>(&t.path)
         .bind::<Text, _>(&t.language)
@@ -113,9 +147,16 @@ async fn record(pool: &db::Db, t: &Task, hash: &str, tag: &str, only_sidecar: bo
         .bind::<Text, _>(&t.item_id)
         .bind::<Bool, _>(only_sidecar)
         .bind::<Nullable<Text>, _>(t.archive_guard())
-        .execute(&mut db::connection(pool).await.map_err(|_| DATABASE)?)
-        .await
-        .map_err(|_| DATABASE)?;
+        .execute(c).await?;
+        if n==1{
+            sql_query("DELETE FROM mymedia.subtitle_rejected_source WHERE item_id=$1::uuid")
+                .bind::<Text,_>(&t.item_id).execute(c).await?;
+            sql_query("INSERT INTO mymedia.subtitle_rejected_source(item_id,source,reason)
+                SELECT item_id,source,reason FROM mymedia.reserved_rejection WHERE item_id=$1::uuid")
+                .bind::<Text,_>(&t.item_id).execute(c).await?;
+        }
+        Ok(n)
+    }).await.map_err(|_|DATABASE)?;
     Ok(n == 1)
 }
 
@@ -123,14 +164,14 @@ async fn stale_reservation(pool: &db::Db, t: &Task, hash: &str) -> Work<bool> {
     let Some(identity) = t.archive_guard() else {
         return Ok(false);
     };
-    let rows = sql_query(include_str!("stale.sql"))
+    let rows = sql_query(db::subtitle_filters::render(include_str!("stale.sql")))
         .bind::<Text, _>(&t.item_id)
         .bind::<Text, _>(&t.lease)
         .bind::<Text, _>(hash)
         .bind::<Text, _>(identity)
         .bind::<Text, _>(&t.path)
         .bind::<Text, _>(&t.language)
-        .load::<db::TextRow>(&mut db::connection(pool).await.map_err(|_| DATABASE)?)
+        .load::<db::TextRow>(&mut *db::connection(pool).await.map_err(|_| DATABASE)?)
         .await
         .map_err(|_| DATABASE)?;
     Ok(!rows.is_empty())

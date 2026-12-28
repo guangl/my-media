@@ -39,7 +39,7 @@ struct LocalIndex: View {
         }
       }
     }
-    .navigationTitle(item.title)
+    .mediaDestination().navigationTitle(item.title)
     .task { if units.isEmpty { await load() } }
   }
 

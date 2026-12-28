@@ -2,7 +2,7 @@ use super::bad_request;
 use crate::library::manage;
 use crate::mymedia::v1::{CatalogRequest, FieldValue};
 use crate::{
-    catalog::{collections, inventory},
+    library::catalog::{collections, inventory},
     system::System,
 };
 use axum::{
@@ -43,7 +43,7 @@ pub(super) async fn catalog_filters(
         criteria,
         ..Default::default()
     };
-    crate::catalog::filters(
+    crate::library::catalog::filters(
         system.database.ready().await.map_err(bad_request)?,
         &system.search,
         request,
@@ -179,8 +179,8 @@ pub(super) async fn prioritize(
     Path(lib): Path<String>,
     Json(key): Json<String>,
 ) -> Result<Json<usize>, (StatusCode, String)> {
-    crate::catalog::prioritize(
-        &mut s.database.conn().await.map_err(bad_request)?,
+    crate::library::catalog::prioritize(
+        &mut *s.database.conn().await.map_err(bad_request)?,
         &lib,
         &key,
     )

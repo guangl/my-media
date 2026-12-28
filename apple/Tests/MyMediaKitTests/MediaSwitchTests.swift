@@ -41,7 +41,8 @@
       #expect(try sample(false, false, direction: .rightToLeft) == [255, 255, 255])
     }
 
-    @Test func draggingPastTheMidpointSwitchesOnce() async throws {
+    @Test(ExclusiveAppKitInput())
+    func draggingPastTheMidpointSwitchesOnce() async throws {
       @Bindable var value = SwitchSelection()
       let panel = SubscriptionWindow(
         Toggle("全屏启动", isOn: $value.enabled)
@@ -73,7 +74,8 @@
       try await panel.wait("drag switch off") { !value.enabled }
     }
 
-    @Test func clickingTheTrackChangesTheBindingOnceAndRespectsDisabled() async throws {
+    @Test(ExclusiveAppKitInput())
+    func clickingTheTrackChangesTheBindingOnceAndRespectsDisabled() async throws {
       @Bindable var value = SwitchSelection()
       for disabled in [false, true] {
         let panel = SubscriptionWindow(

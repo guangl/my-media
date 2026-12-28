@@ -149,7 +149,8 @@
     }
   }
 
-  @Test @MainActor func exitingFullscreenAndReplacingPlaybackLeaveSourceUntouched() async throws {
+  @Test(ExclusiveAppKitInput())
+  @MainActor func exitingFullscreenAndReplacingPlaybackLeaveSourceUntouched() async throws {
     let source = FixtureWindow(titled: false, simulate: true)
     source.simulatedFullscreen = true
     let initialFrame = source.frame
@@ -191,7 +192,8 @@
     #expect(presentation.request == nil)
   }
 
-  @Test @MainActor func fullscreenWaitsForVisiblePlayerAndDoesNotReenterAfterEscape() {
+  @Test(ExclusiveAppKitInput())
+  @MainActor func fullscreenWaitsForVisiblePlayerAndDoesNotReenterAfterEscape() {
     let player = FixtureWindow(titled: false, simulate: true)
     let source = FixtureWindow(titled: false, simulate: true)
     defer {

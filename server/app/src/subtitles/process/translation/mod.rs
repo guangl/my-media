@@ -1,29 +1,32 @@
 //! A batch includes only dialogue and a small amount of adjacent context.
 //! Its timestamps and order remain authoritative on this server.
 use crate::{
-    db, library,
-    subtitles::{STALE, Task, YIELD, providers},
-    translation_client::{Context, Endpoint, Failure, Reply, Request},
+    infrastructure::db,
+    infrastructure::translation_client::{
+        Context, Endpoint, Failure, Reply, Request, translation_retries,
+    },
+    library,
+    subtitles::{STALE, Task, YIELD, setting},
 };
-use regex::Regex;
 use reqwest::Client;
-use std::sync::{LazyLock, atomic::Ordering};
-use subtitle_core::{Cue, Work};
+use std::sync::atomic::Ordering;
+use subtitle_core::{
+    Cue, Work,
+    captions::{apply_translation, validate_translation},
+    providers,
+};
 use tokio::time::{Duration, sleep};
+use translation_core::{Batch, Batches, NEXT, Rejection, Transport};
 
 mod progress;
 #[cfg(test)]
+#[path = "../../../../../tests/app/subtitles/process/translation/tests.rs"]
 mod tests;
-
-const BATCH: usize = 12;
-// Four bisections isolate a single bad cue in a 12-line window. Limit the
-// whole run too, so a broken translator cannot multiply every batch.
-const WINDOW_SPLITS: usize = 4;
-const JOB_SPLITS: usize = 8;
 
 pub(super) async fn translate(pool: &db::Db, task: &Task, cues: &mut [Cue]) -> Work<bool> {
     let target = providers::target_language(&task.language);
-    let endpoint = Endpoint::try_shared()?.with_standby(task.auto_fill && !task.private);
+    let public_automatic = task.auto_fill && !task.private;
+    let endpoint = Endpoint::try_shared()?.with_standby(public_automatic);
     let client = providers::client()
         .map_err(|_| "无法初始化翻译连接。请检查系统证书和网络配置后重启片屿")?;
     let key = task.auto_fill.then(|| {
@@ -44,17 +47,10 @@ pub(super) async fn translate(pool: &db::Db, task: &Task, cues: &mut [Cue]) -> W
     task.translating.store(task.auto_fill, Ordering::Relaxed);
     // A task owns a single translation. After the last successful batch keep
     // its publication protected too, even on a slow storage volume.
-    batches(
-        cues,
-        target,
-        key,
-        task.auto_fill && !task.private,
-        &mut source,
-    )
-    .await
+    batches(cues, target, key, public_automatic, &mut source).await
 }
 
-trait Submit {
+trait Submit: Send {
     fn submit(
         &mut self,
         stage: &str,
@@ -115,77 +111,55 @@ async fn batches(
     source: &mut impl Submit,
 ) -> Work<bool> {
     let mut previous = Vec::new();
-    let (mut start, mut proofread) = key
+    let (start, mut proofread) = key
         .and_then(progress::take)
         .map(|saved| saved.restore(cues, &mut previous))
         .unwrap_or((0, true));
     let total = cues.len();
-    let mut budget = if adaptive { JOB_SPLITS } else { 0 };
-    let mut ends = Vec::with_capacity(WINDOW_SPLITS + 1);
-    while start < total {
-        // Resume at the exact unaccepted cue and realign at the original
-        // batch boundary, even when the previous job stopped partway through.
-        let boundary = ((start / BATCH + 1) * BATCH).min(total);
-        let mut splits = 0;
-        ends.push(boundary);
-        while let Some(end) = ends.pop() {
-            let (accepted, remaining) = cues.split_at_mut(start);
-            let (batch, following) = remaining.split_at_mut(end - start);
-            let mut request = Request {
-                target_language: target.to_owned(),
-                texts: batch.iter().map(|c| c.text.clone()).collect(),
-                subtitle: true,
-                context: Some(Context {
-                    previous,
-                    next: following.iter().take(2).map(|c| c.text.clone()).collect(),
-                }),
-                ..Request::default()
-            };
-            let stage = format!("翻译和校对字幕 {end}/{total}");
-            let can_split = batch.len() > 1 && splits < WINDOW_SPLITS && budget > 0;
-            let result = send(
-                &request,
-                key.is_some(),
-                can_split,
-                splits != 0,
-                &stage,
-                source,
-            )
-            .await;
-            previous = request.context.take().unwrap().previous;
-            let reply = match result {
-                Ok(Some(reply)) => reply,
-                Ok(None) => {
-                    budget -= 1;
-                    splits += 1;
-                    ends.push(end);
-                    ends.push(start + batch.len() / 2);
-                    tracing::info!(start, end, "字幕批次返回异常，按原顺序缩批");
-                    continue;
-                }
-                Err(error) => {
-                    if let Some(key) = key
-                        && (matches!(error, providers::BUSY | YIELD) || adaptive && error != STALE)
-                    {
-                        progress::suspend(key, accepted, proofread);
-                    }
-                    return Err(error);
-                }
-            };
-            // No cue, context pair or review flag changes until every line in
-            // this sub-batch has passed validation.
-            proofread &= reply.proofread;
-            let keep = 3usize.saturating_sub(batch.len());
-            previous.drain(..previous.len().saturating_sub(keep));
-            let skip = batch.len().saturating_sub(3);
-            for (i, (cue, text)) in batch.iter_mut().zip(reply.translations).enumerate() {
-                let original = std::mem::replace(&mut cue.text, text);
-                if i >= skip {
-                    previous.push((original, cue.text.clone()));
-                }
+    let mut plan = Batches::new(total, start, adaptive);
+    while let Some(window) = plan.current() {
+        let (start, end) = (window.start, window.end);
+        let (accepted, remaining) = cues.split_at_mut(start);
+        let (batch, following) = remaining.split_at_mut(end - start);
+        let mut request = Request {
+            retries: translation_retries(),
+            target_language: target.to_owned(),
+            texts: batch.iter().map(|c| c.text.clone()).collect(),
+            subtitle: true,
+            context: Some(Context {
+                previous,
+                next: following
+                    .iter()
+                    .take(NEXT)
+                    .map(|c| c.text.clone())
+                    .collect(),
+            }),
+            ..Request::default()
+        };
+        let stage = format!("翻译和校对字幕 {end}/{total}");
+        let result = send(&request, key.is_some(), window, &stage, source).await;
+        previous = request.context.take().unwrap().previous;
+        let reply = match result {
+            Ok(Some(reply)) => reply,
+            Ok(None) => {
+                plan.split();
+                tracing::info!(start, end, "字幕批次返回异常，按原顺序缩批");
+                continue;
             }
-            start = end;
-        }
+            Err(error) => {
+                if let Some(key) = key
+                    && (matches!(error, providers::BUSY | YIELD) || adaptive && error != STALE)
+                {
+                    progress::suspend(key, accepted, proofread);
+                }
+                return Err(error);
+            }
+        };
+        // No cue, context pair or review flag changes until every line in
+        // this sub-batch has passed validation.
+        proofread &= reply.proofread;
+        apply_translation(batch, reply.translations, &mut previous);
+        plan.accept();
     }
     Ok(proofread)
 }
@@ -195,65 +169,73 @@ async fn batches(
 async fn send(
     request: &Request,
     automatic: bool,
-    can_split: bool,
-    reduced: bool,
+    window: Batch,
     stage: &str,
     source: &mut impl Submit,
 ) -> Work<Option<Reply>> {
-    for wait in [0, 1, 3] {
-        if wait != 0 {
-            sleep(Duration::from_secs(wait)).await;
+    window
+        .submit(&mut Submission {
+            request,
+            automatic,
+            stage,
+            source,
+        })
+        .await
+}
+
+struct Submission<'a, S> {
+    request: &'a Request,
+    automatic: bool,
+    stage: &'a str,
+    source: &'a mut S,
+}
+
+impl<S: Submit> Transport for Submission<'_, S> {
+    type Value = Reply;
+    type Error = &'static str;
+    async fn attempt(&mut self, delay: Duration) -> Result<Reply, Rejection<&'static str>> {
+        if !delay.is_zero() {
+            sleep(delay).await;
         }
-        match source.submit(stage, request).await? {
+        let submitted = self
+            .source
+            .submit(self.stage, self.request)
+            .await
+            .map_err(|error| Rejection {
+                error,
+                retry: false,
+                split: false,
+            })?;
+        match submitted {
             Ok(reply) => {
-                if let Err(error) = validate(request, &reply) {
-                    if can_split && wait == 0 && reply.retryable != Some(false) {
-                        return Ok(None);
-                    }
-                    return Err(error);
-                }
-                return Ok(Some(reply));
+                validate_translation(&self.request.texts, &reply.translations).map_err(
+                    |error| Rejection {
+                        error,
+                        split: reply.retryable != Some(false),
+                        retry: false,
+                    },
+                )?;
+                Ok(reply)
             }
-            Err(failure) if can_split && wait == 0 && failure.can_split_batch() => return Ok(None),
-            Err(failure) if failure.retryable && !reduced && wait != 3 => continue,
             Err(failure) => {
-                tracing::warn!(?failure, "字幕翻译失败，保留原文件");
-                if automatic && failure.can_switch() {
-                    return Err(providers::BUSY);
+                let split = failure.can_split_batch();
+                let retry = failure.can_repeat();
+                if !split && !retry {
+                    tracing::warn!(?failure, "字幕翻译失败，保留原文件");
                 }
-                return Err(failure.message);
+                let error = if self.automatic && failure.can_switch() {
+                    providers::BUSY
+                } else {
+                    failure.message
+                };
+                Err(Rejection {
+                    error,
+                    split,
+                    retry,
+                })
             }
         }
     }
-    Err(providers::BUSY)
-}
-
-fn validate(request: &Request, reply: &Reply) -> Work<()> {
-    for (source, text) in request.texts.iter().zip(&reply.translations) {
-        if text.trim().is_empty()
-            || text.len() > 4000
-            || text.contains(['\0', '\r', '\n'])
-            || text.contains("-->")
-        {
-            return Err(
-                "字幕译文为空、过长或含换行和时间码。请让翻译服务逐条返回不超过 4000 字节的单行文本",
-            );
-        }
-        if !same_markup(source, text) {
-            return Err("字幕译文改动了样式标签。请检查翻译服务是否按原顺序保留 HTML 和 ASS 标记");
-        }
-    }
-    Ok(())
-}
-
-// External translation services may drop or reorder HTML and ASS controls.
-fn same_markup(source: &str, translated: &str) -> bool {
-    static MARKUP: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"(?i)</?(?:i|u|b|font|s|br)\b[^>]*>|\{\\[^}]*\}").unwrap());
-    MARKUP
-        .find_iter(source)
-        .map(|m| m.as_str())
-        .eq(MARKUP.find_iter(translated).map(|m| m.as_str()))
 }
 
 struct Early<'a> {
@@ -264,7 +246,7 @@ struct Early<'a> {
 impl Submit for Early<'_> {
     async fn submit(&mut self, _stage: &str, request: &Request) -> Work<Result<Reply, Failure>> {
         if !library::private_auto_captions(self.root)
-            || super::setting("MYMEDIA_PRIVATE_SUBTITLECAT").as_deref() != Some("1")
+            || setting("MYMEDIA_PRIVATE_SUBTITLECAT").as_deref() != Some("1")
         {
             return Err(STALE);
         }

@@ -13,6 +13,7 @@ from uuid import uuid4
 
 import psycopg
 from coverage_suites import run_mac_probe
+from harness import insert_guide
 from harness import repo, server, url, wait_for
 
 
@@ -111,16 +112,14 @@ def new_episode(media, first):
     item = second["id"]
     assert second["playable"]
     db.execute(
-        """UPDATE mymedia.catalog SET fields=fields||jsonb_build_object(
-        'episodeSummary','可按需加载的分集简介','episodeTitle','第二集',
-        '_episodeSummarySource',jsonb_build_object('url','https://en.wikipedia.org/w/index.php?oldid=123#ep2'),
-        '_machine',jsonb_build_object('episodeSummary','可按需加载的分集简介'),
-        '_machineSource',jsonb_build_object('episodeSummary','Original episode text','title','Show'),
-        '_machineTarget',jsonb_build_object('episodeSummary','zh-CN'),
-        '_verifiedTitle',true,'_verifiedOriginal',true,
-        'episodeAirDate',to_char(now() AT TIME ZONE 'Asia/Shanghai','YYYY-MM-DD')),revision=revision+1
-        WHERE id=%s""",
-        (item,),
+        """UPDATE mymedia.catalog SET meta_episode_summary='可按需加载的分集简介',meta_episode_title='第二集',
+            episode_air_date=(now() AT TIME ZONE 'Asia/Shanghai')::date,meta_verified_title=true,meta_verified_original=true,
+            revision=revision+1 WHERE id=%s""",(item,))
+    db.execute("""INSERT INTO mymedia.catalog_translation(item_id,field,source_text,translated,target_language)
+        VALUES (%s,'episodeSummary','Original episode text','可按需加载的分集简介','zh-CN'),(%s,'title','Show',NULL,NULL)
+        ON CONFLICT(item_id,field) DO UPDATE SET source_text=excluded.source_text,translated=excluded.translated,target_language=excluded.target_language""",(item,item))
+    db.execute("""INSERT INTO mymedia.catalog_property(item_id,ordinal,path,kind,string_value)
+        VALUES (%s,10001,ARRAY['_episodeSummarySource','url'],'string','https://en.wikipedia.org/w/index.php?oldid=123#ep2')""",(item,)
     )
     home = api("Shelf", {"action": "home"})
     index = api("Catalog", {"libraryId": library, "exactSeries": "Show", "sort": "last_watch_desc",
@@ -154,7 +153,7 @@ def new_episode(media, first):
         row = next(r for r in current["items"] if r["id"] == first)
         assert row.get("progress", {}).get("watched", False) == watched
     db.execute(
-        """UPDATE mymedia.catalog SET fields=fields||jsonb_build_object('episodeTitle','更新标题'),
+        """UPDATE mymedia.catalog SET meta_episode_title='更新标题',
         revision=revision+1 WHERE id=%s""", (item,),
     )
     updated = next(r for r in api("Catalog", nav_request)["items"] if r["id"] == item)
@@ -169,21 +168,17 @@ def new_episode(media, first):
     assert home["unwatched"] == [item], home
     assert home["following"] == home["nextUp"] == home["today"] == [item], home
     # An explicit date, even a malformed one, must take precedence over the guide.
-    db.execute(
-        """INSERT INTO mymedia.guide(provider,external_id,language,mapping,entries)
-        SELECT c.provider,c.external_id,l.language,coalesce(c.fields->>'groupId',''),
-          jsonb_build_array(jsonb_build_object('season',c.season,'episode',c.episode,
-            'air',(now() AT TIME ZONE 'Asia/Shanghai')::date))
-        FROM mymedia.catalog c JOIN mymedia.library l ON l.id=c.library_id WHERE c.id=%s""",
-        (item,),
-    )
-    db.execute(
-        """UPDATE mymedia.catalog SET fields=fields||jsonb_build_object(
-        'episodeAirDate',(fields->>'episodeAirDate')||'x') WHERE id=%s""",
-        (item,),
-    )
+    provider,external,lang,mapping,season,episode,air=db.execute("""
+        SELECT c.provider,c.external_id,l.language,coalesce(c.meta_group_id,''),c.season::int,c.episode::int,
+               (now() AT TIME ZONE 'Asia/Shanghai')::date
+        FROM mymedia.catalog c JOIN mymedia.library l ON l.id=c.library_id WHERE c.id=%s""",(item,)).fetchone()
+    insert_guide(db,provider,external,[dict(season=season,episode=episode,air=air)],lang,mapping)
+    db.execute("UPDATE mymedia.catalog SET episode_air_date=NULL WHERE id=%s",(item,))
+    db.execute("""INSERT INTO mymedia.catalog_property(item_id,ordinal,path,kind,string_value)
+        VALUES (%s,10002,ARRAY['episodeAirDate'],'string',%s)""",(item,str(air)+'x'))
     assert not api("Shelf", {"action": "home"}).get("today")
-    db.execute("UPDATE mymedia.catalog SET fields=fields-'episodeAirDate' WHERE id=%s", (item,))
+    db.execute("DELETE FROM mymedia.catalog_property WHERE item_id=%s AND path=ARRAY['episodeAirDate']",(item,))
+    db.execute("UPDATE mymedia.catalog SET revision=revision+1 WHERE id=%s",(item,))
     assert api("Shelf", {"action": "home"})["today"] == [item]
     saved = api(
         "Shelf",
@@ -217,15 +212,13 @@ def new_episode(media, first):
         == 12
     )
     # A manual rewrite no longer carries the provider attribution or the old translation.
-    db.execute(
-        """UPDATE mymedia.catalog SET fields=fields||jsonb_build_object(
-            'summary','原作品简介','_summarySource',jsonb_build_object('url','https://en.wikipedia.org/w/index.php?oldid=123#Plot'),
-            '_verifiedTitle',true,'_verifiedOriginal',true,
-            '_machine',fields->'_machine'||jsonb_build_object('summary','原作品简介'),
-            '_machineSource',fields->'_machineSource'||jsonb_build_object('summary','Original plot'),
-            '_machineTarget',fields->'_machineTarget'||jsonb_build_object('summary','zh-CN')),
-            revision=revision+1 WHERE id=%s""", (item,),
-    )
+    db.execute("""UPDATE mymedia.catalog SET meta_summary='原作品简介',meta_verified_title=true,meta_verified_original=true,
+                   revision=revision+1 WHERE id=%s""",(item,))
+    db.execute("""INSERT INTO mymedia.catalog_property(item_id,ordinal,path,kind,string_value)
+        VALUES (%s,10003,ARRAY['_summarySource','url'],'string','https://en.wikipedia.org/w/index.php?oldid=123#Plot')""",(item,))
+    db.execute("""INSERT INTO mymedia.catalog_translation(item_id,field,source_text,translated,target_language)
+        VALUES (%s,'summary','Original plot','原作品简介','zh-CN')
+        ON CONFLICT(item_id,field) DO UPDATE SET source_text=excluded.source_text,translated=excluded.translated,target_language=excluded.target_language""",(item,))
     detail = api("Catalog", {"itemIds": [item]})["items"][0]
     detail_keys = {field["key"] for field in detail["fields"]}
     assert {"_summarySource", "_episodeSummarySource"} <= detail_keys
@@ -233,12 +226,12 @@ def new_episode(media, first):
     api("ChangeItems", {"libraryId": library, "ids": [item], "revisions": [detail["revision"]],
                         "action": "edit", "fields": [{"key": "episodeSummary", "value": "人工分集简介"},
                                                      {"key": "summary", "value": "人工作品简介"}]})
-    fields = db.execute("SELECT fields FROM mymedia.catalog WHERE id=%s", (item,)).fetchone()[0]
-    assert fields["summary"] == "人工作品简介" and "_summarySource" not in fields
-    assert fields["episodeSummary"] == "人工分集简介" and "_episodeSummarySource" not in fields
-    assert fields["_machineSource"]["title"] == "Show"
-    assert all(not {"summary", "episodeSummary"} & fields[k].keys()
-               for k in ("_machine", "_machineSource", "_machineTarget"))
+    assert db.execute("""SELECT meta_summary,meta_episode_summary,meta_summary_source,meta_episode_summary_source
+        FROM mymedia.catalog WHERE id=%s""",(item,)).fetchone()==("人工作品简介","人工分集简介",None,None)
+    assert not db.execute("""SELECT FROM mymedia.catalog_property WHERE item_id=%s AND path[1] IN
+        ('_summarySource','_episodeSummarySource')""",(item,)).fetchall()
+    assert db.execute("""SELECT field,source_text FROM mymedia.catalog_translation WHERE item_id=%s AND
+        field IN ('title','summary','episodeSummary')""",(item,)).fetchall()==[("title","Show")]
     print("OK: handoff, today, follow, next, playlist resume")
 
 

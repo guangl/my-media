@@ -5,6 +5,7 @@ use std::{collections::HashSet, fs, io::Read, os::unix::fs::OpenOptionsExt, path
 
 mod parse;
 #[cfg(test)]
+#[path = "../../../../tests/app/media/hls/tests.rs"]
 mod tests;
 
 pub(crate) fn manifest(path: &str) -> bool {

@@ -1,18 +1,21 @@
 use super::super::harvest::automatic;
-use super::super::{chinese_field, chinese_text, string};
-use crate::db;
-use crate::db::TextRow;
-use crate::prefetch::cache;
+use crate::infrastructure::db;
+use crate::infrastructure::db::ValueRow;
+use crate::library::prefetch::cache;
 use diesel::sql_query;
 use diesel::sql_types::{Bool, Text};
 use diesel_async::RunQueryDsl;
-use serde_json::{Value, json};
-use std::collections::BTreeMap;
-
-use super::{
-    Job,
-    policy::{core_text, ordinal, plausible_translation},
+use futures_util::TryStreamExt;
+use metadata_providers::{
+    localization::Texts,
+    refresh::{
+        Job,
+        translation::{
+            acceptable, allow_standby, apply_translations, reusable, shareable, translation_inputs,
+        },
+    },
 };
+use serde_json::Value;
 use tokio::sync::{Mutex, MutexGuard};
 
 pub(super) fn enabled(var: &str, library: &str) -> bool {
@@ -30,211 +33,9 @@ pub(super) fn library_enabled(value: &str, library: &str) -> bool {
         .any(|id| id == "*" || id == library)
 }
 
-pub(super) fn translation_inputs(
-    fields: &Value,
-    source: &Value,
-    locks: &[String],
-    language: &str,
-) -> BTreeMap<String, String> {
-    // Original titles, technical identifiers, ratings and dates are evidence, not prose.
-    [
-        "title",
-        "aliases",
-        "summary",
-        "country",
-        "language",
-        "genres",
-        "tags",
-        "companies",
-        "movieSeries",
-        "distributors",
-        "actors",
-        "directors",
-        "voices",
-        "characters",
-        "seasonTitle",
-        "episodeTitle",
-        "episodeSummary",
-        "status",
-    ]
-    .into_iter()
-    .filter_map(|key| {
-        let current = string(&fields[key]);
-        if current.is_empty() || locks.iter().any(|k| k == key) {
-            return None;
-        }
-        let raw = string(&source[key]);
-        if key == "title"
-            && source["_titleLocale"] == language
-            && current == raw
-            && plausible_translation(language, &current)
-        {
-            return None;
-        }
-        let text = if fields["_machine"][key] == current {
-            let saved = string(&fields["_machineSource"][key]);
-            // Reuse an accepted translation only for the same original and target.
-            // Never send a previous translation as the original after a locale change.
-            if fields["_machineTarget"][key] == language
-                && plausible_translation(language, &current)
-                && (raw.is_empty() || saved == raw)
-            {
-                return None;
-            }
-            if raw.is_empty() { saved } else { raw }
-        } else if current == raw {
-            raw
-        } else {
-            // The active field was edited outside this collection pass.
-            return None;
-        };
-        let chinese = matches!(language, "zh" | "zh-CN" | "zh-Hans");
-        (!text.is_empty()
-            && !(chinese && (ordinal(&text) || chinese_text(&text) || chinese_field(source, key)))
-            && !(key == "language"
-                && text.len() <= 3
-                && text.bytes().all(|c| c.is_ascii_alphabetic()))
-            && text.chars().any(char::is_alphabetic))
-        .then(|| (key.to_owned(), text))
-    })
-    .collect()
-}
-
-// An episode title or series description cannot establish this episode's plot.
-pub(super) fn missing_fields(fields: &Value, locks: &[String], episode: bool) -> Vec<&'static str> {
-    ["title", "summary", "genres", "tags", "episodeTitle"]
-        .into_iter()
-        .filter(|key| {
-            (episode || !key.starts_with("episode"))
-                && !locks.iter().any(|k| k == key)
-                && string(&fields[key]).is_empty()
-        })
-        .collect()
-}
-
-pub(super) fn summary_sources(fields: &mut Value, source: &Value, locks: &[String]) {
-    for (key, tag) in [
-        ("summary", "_summarySource"),
-        ("episodeSummary", "_episodeSummarySource"),
-    ] {
-        if locks.iter().any(|lock| lock == key)
-            || (!source[tag].is_object() && !fields[tag].is_object())
-        {
-            continue;
-        }
-        let current = string(&fields[key]);
-        let translated = !current.is_empty() && fields["_machine"][key] == current;
-        let original = if translated {
-            string(&fields["_machineSource"][key])
-        } else {
-            current
-        };
-        // Only update attribution when this refresh's text actually won the merge.
-        if original.is_empty() || original != source[key] {
-            continue;
-        }
-        if let Some(mut origin) = source[tag].as_object().cloned() {
-            origin.insert("translated".into(), json!(translated));
-            fields[tag] = Value::Object(origin);
-        } else if let Some(fields) = fields.as_object_mut() {
-            fields.remove(tag);
-        }
-    }
-}
-
-pub(super) async fn complete(pool: &db::Db, job: &mut Job, source: &Value) {
-    if !enabled("MYMEDIA_AUTO_AI_LIBRARIES", &job.library_id) {
-        return;
-    }
-    let missing = missing_fields(&job.fields, &job.locked, !job.episode.is_empty());
-    if missing.is_empty() {
-        return;
-    }
-    let mut evidence = json!({});
-    for key in [
-        "title",
-        "original",
-        "summary",
-        "genres",
-        "tags",
-        "episodeTitle",
-        "episodeSummary",
-        "seasonTitle",
-        "date",
-        "country",
-        "language",
-    ] {
-        let text = string(&source[key]);
-        if !text.is_empty() && !job.locked.iter().any(|k| k == key) {
-            evidence[key] = json!(text.chars().take(2400).collect::<String>());
-        }
-    }
-    // Series-level tags and genres must not vary with the episode being scanned.
-    if !missing.iter().any(|key| key.starts_with("episode"))
-        && let Some(map) = evidence.as_object_mut()
-    {
-        map.remove("episodeTitle");
-        map.remove("episodeSummary");
-        map.remove("seasonTitle");
-    }
-    if evidence == json!({}) {
-        return;
-    }
-    if let Some(reply) =
-        automatic::complete_fields(pool, &job.library_id, evidence, &missing, &job.language).await
-    {
-        for key in missing {
-            let Some(text) = reply[key].as_str().map(str::trim) else {
-                continue;
-            };
-            let limit = if key.ends_with("Summary") || key == "summary" {
-                2400
-            } else {
-                160
-            };
-            if !plausible_translation(&job.language, text)
-                || text.chars().count() > limit
-                || ordinal(text)
-            {
-                continue;
-            }
-            job.fields[key] = json!(text);
-            job.fields["_machine"][key] = json!(text);
-            job.fields["_machineTarget"][key] = json!(job.language);
-        }
-    }
-}
-
 // Keep the first translator's permit until its catalogue write commits. A sibling
 // then reads the accepted translations, without holding a DB connection over HTTP.
 static TRANSLATORS: [Mutex<()>; 256] = [const { Mutex::const_new(()) }; 256];
-
-pub(super) fn apply_translations(
-    fields: &mut Value,
-    language: &str,
-    originals: &BTreeMap<String, String>,
-    translated: &BTreeMap<String, String>,
-) -> bool {
-    let mut pending = false;
-    for (key, original) in originals {
-        let Some(value) = translated
-            .get(key)
-            .filter(|v| plausible_translation(language, v) && !ordinal(v))
-        else {
-            // Names in credits can legitimately stay unchanged. Do not let a
-            // failed title or synopsis disappear behind a complete episode.
-            pending |= core_text(key);
-            continue;
-        };
-        if value != original || fields[key] != *value {
-            fields["_machineSource"][key] = json!(original);
-            fields["_machineTarget"][key] = json!(language);
-            fields["_machine"][key] = json!(value);
-            fields[key] = json!(value);
-        }
-    }
-    pending
-}
 
 pub(super) async fn translate(
     pool: &db::Db,
@@ -245,97 +46,239 @@ pub(super) async fn translate(
     if !enabled("MYMEDIA_AUTO_TRANSLATE_LIBRARIES", &job.library_id) {
         return (None, false);
     }
-    let texts = translation_inputs(&job.fields, source, &job.locked, &job.language);
-    if texts.is_empty() {
-        return (None, false);
-    }
-    let mut reused = BTreeMap::<String, String>::new();
-    let mut permit = None;
-    let shared = |key: &str| !matches!(key, "episodeTitle" | "episodeSummary" | "seasonTitle");
-    if !id.is_empty() && job.provider != "av" && texts.keys().any(|k| shared(k)) {
+    translate_fields(&Library(pool), job, id, source).await
+}
+
+struct Library<'a>(&'a db::Db);
+impl TranslationIo for Library<'_> {
+    type Permit = MutexGuard<'static, ()>;
+    async fn lock(&self, job: &Job, id: &str) -> Self::Permit {
         let digest = blake3::hash(format!("{}:{}:{id}", job.library_id, job.provider).as_bytes());
-        permit = Some(TRANSLATORS[digest.as_bytes()[0] as usize].lock().await);
-        if let Ok(mut conn) = db::connection(pool).await
-            && let Ok(row) = sql_query("SELECT coalesce(jsonb_object_agg(k,v),'{}')::text AS data FROM (
-                SELECT DISTINCT ON (t.key) t.key AS k,c.fields->'_machine'->>t.key AS v
-                FROM mymedia.catalog c CROSS JOIN jsonb_each_text($5::jsonb) t
-                WHERE c.library_id=$1::uuid AND c.provider=$2 AND c.external_id=$3
-                AND NOT c.removed AND (c.episode<>'')=$6 AND c.fields ? '_machineSource'
-                AND c.fields->'_machineSource'->>t.key=t.value AND c.fields->'_machineTarget'->>t.key=$4
-                AND c.fields->>t.key=c.fields->'_machine'->>t.key AND t.key<>ALL(c.locked)
-                ORDER BY t.key,c.refreshed_at DESC NULLS LAST,c.id) translations")
-                .bind::<Text,_>(&job.library_id).bind::<Text,_>(&job.provider).bind::<Text,_>(id)
-                .bind::<Text,_>(&job.language).bind::<Text,_>(json!(texts).to_string()).bind::<Bool,_>(!job.episode.is_empty())
-                .get_result::<TextRow>(&mut conn).await
-        {
-            reused = serde_json::from_str(&row.data).unwrap_or_default();
-            reused.retain(|k,v| shared(k) && plausible_translation(&job.language,v) && !ordinal(v));
-        }
+        TRANSLATORS[digest.as_bytes()[0] as usize].lock().await
     }
-    if job.automatic {
-        for (key, text) in &texts {
-            if !reused.contains_key(key)
-                && let Some(bytes) = cache::read(
-                    &translated_key(&job.library_id, &job.language, key, text),
-                    65536,
-                )
-                .await
-                && let Ok(value) = String::from_utf8(bytes)
-                && plausible_translation(&job.language, &value)
-            {
-                reused.insert(key.clone(), value);
+    async fn previous(&self, job: &Job, id: &str, texts: &Texts, candidates: &mut Candidates<'_>) {
+        let mut query = sql_query(db::values(
+                "WITH texts(key,value) AS (VALUES ($6::text, $7::text))
+                SELECT t.key,tr.translated AS value,t.key=ANY(c.locked) AS locked,
+                CASE t.key
+                    WHEN 'title' THEN c.meta_title WHEN 'aliases' THEN c.meta_aliases
+                    WHEN 'summary' THEN c.meta_summary WHEN 'country' THEN c.meta_country
+                    WHEN 'language' THEN c.meta_language WHEN 'genres' THEN c.meta_genres
+                    WHEN 'tags' THEN c.meta_tags WHEN 'companies' THEN c.meta_companies
+                    WHEN 'movieSeries' THEN c.meta_movie_series WHEN 'distributors' THEN c.meta_distributors
+                    WHEN 'actors' THEN c.meta_actors WHEN 'directors' THEN c.meta_directors
+                    WHEN 'voices' THEN c.meta_voices WHEN 'characters' THEN c.meta_characters
+                    WHEN 'status' THEN c.meta_status END AS current_text
+                FROM mymedia.catalog_item c CROSS JOIN texts t
+                JOIN mymedia.catalog_translation tr ON tr.item_id=c.id AND tr.field=t.key
+                WHERE c.library_id=$1::uuid AND c.provider=$2 AND c.external_id=$3
+                AND NOT c.removed AND (c.episode<>'')=$5
+                AND tr.source_text=t.value AND tr.target_language=$4
+                ORDER BY t.key,c.refreshed_at DESC NULLS LAST,c.id",5,&["text","text"],texts.len()))
+            .bind::<Text, _>(&job.library_id)
+            .bind::<Text, _>(&job.provider)
+            .bind::<Text, _>(id)
+            .bind::<Text, _>(&job.language)
+            .bind::<Bool, _>(!job.episode.is_empty())
+            .into_boxed::<diesel::pg::Pg>();
+        for (key, value) in texts {
+            query = query
+                .bind::<Text, _>(key.as_str())
+                .bind::<Text, _>(value.as_str());
+        }
+        if let Ok(mut conn) = db::connection(self.0).await
+            && let Ok(mut rows) = query.load_stream::<ValueRow>(&mut *conn).await
+        {
+            while let Ok(Some(row)) = rows.try_next().await {
+                if let (Some(k), Some(v)) = (row.data["key"].as_str(), row.data["value"].as_str()) {
+                    candidates.consider(
+                        k,
+                        v,
+                        row.data["current_text"].as_str(),
+                        row.data["locked"].as_bool().unwrap_or(true),
+                    );
+                }
             }
         }
     }
-    let mut missing = texts.clone();
-    missing.retain(|k, _| !reused.contains_key(k));
-    if !missing.keys().any(|k| shared(k)) {
-        permit = None;
+    async fn cached(&self, job: &Job, key: &str, text: &str) -> Option<String> {
+        let bytes = cache::read(
+            &translated_key(&job.library_id, &job.language, key, text),
+            65536,
+        )
+        .await?;
+        String::from_utf8(bytes).ok()
     }
-    let configured = if missing.is_empty() {
-        true
-    } else if let Some(values) = automatic::translate(
-        &job.library_id,
-        &job.language,
-        &missing,
-        job.public_translation && job.provider != "av",
-    )
-    .await
-    {
-        reused.extend(values);
-        true
-    } else {
-        false
-    };
-    let pending = apply_translations(&mut job.fields, &job.language, &texts, &reused);
-    (permit, configured && pending)
+    async fn translate(&self, job: &Job, texts: &Texts, standby: bool) -> Option<Texts> {
+        automatic::translate(&job.library_id, &job.language, texts, standby).await
+    }
 }
 
 fn translated_key(library: &str, language: &str, key: &str, text: &str) -> String {
     format!("translation:{library}:{language}:{key}:{text}")
 }
 
-pub(super) async fn localize(w: &crate::prefetch::Work, mut fields: Value) -> Value {
-    if !enabled("MYMEDIA_AUTO_TRANSLATE_LIBRARIES", &w.library) {
-        return fields;
+pub(super) async fn localize(w: &crate::library::prefetch::Work, fields: Value) -> (Value, bool) {
+    let plan = Preview::new(fields, &w.language);
+    let result =
+        if enabled("MYMEDIA_AUTO_TRANSLATE_LIBRARIES", &w.library) && !plan.texts.is_empty() {
+            automatic::translate(
+                &w.library,
+                &w.language,
+                &plan.texts,
+                allow_standby(true, &w.kind),
+            )
+            .await
+        } else {
+            None
+        };
+    let (fields, complete, accepted) = plan.finish(result);
+    for (key, raw, value) in accepted {
+        let _ = cache::store(
+            &translated_key(&w.library, &w.language, &key, &raw),
+            value.as_bytes(),
+        )
+        .await;
     }
-    let texts = translation_inputs(&fields, &fields, &[], &w.language);
-    if texts.is_empty() {
-        return fields;
+    (fields, complete)
+}
+
+/// Feed rows newest first. A rejected translation must not shadow older evidence.
+struct Candidates<'a> {
+    language: &'a str,
+    values: Texts,
+}
+
+impl Candidates<'_> {
+    fn consider(&mut self, key: &str, translated: &str, current: Option<&str>, locked: bool) {
+        if !locked
+            && current == Some(translated)
+            && !self.values.contains_key(key)
+            && reusable(self.language, key, translated)
+        {
+            self.values.insert(key.into(), translated.into());
+        }
     }
-    if let Some(values) =
-        automatic::translate(&w.library, &w.language, &texts, w.kind != "av").await
-    {
-        apply_translations(&mut fields, &w.language, &texts, &values);
-        for (key, raw) in texts {
-            if let Some(result) = fields["_machine"][&key].as_str() {
-                let _ = cache::store(
-                    &translated_key(&w.library, &w.language, &key, &raw),
-                    result.as_bytes(),
-                )
-                .await;
+}
+
+/// The caller holds the permit through publication. A previous translation must
+/// have the same work, original text and target language.
+trait TranslationIo: Sync {
+    type Permit: Send;
+    fn lock(&self, job: &Job, id: &str) -> impl Future<Output = Self::Permit> + Send;
+    fn previous(
+        &self,
+        job: &Job,
+        id: &str,
+        texts: &Texts,
+        candidates: &mut Candidates<'_>,
+    ) -> impl Future<Output = ()> + Send;
+    fn cached(
+        &self,
+        job: &Job,
+        key: &str,
+        text: &str,
+    ) -> impl Future<Output = Option<String>> + Send;
+    fn translate(
+        &self,
+        job: &Job,
+        texts: &Texts,
+        standby: bool,
+    ) -> impl Future<Output = Option<Texts>> + Send;
+}
+
+async fn translate_fields<T: TranslationIo>(
+    io: &T,
+    job: &mut Job,
+    id: &str,
+    source: &Value,
+) -> (Option<T::Permit>, bool) {
+    let mut missing = translation_inputs(&job.fields, source, &job.locked, &job.language);
+    let mut previous = Candidates {
+        language: &job.language,
+        values: Texts::new(),
+    };
+    let mut permit = None;
+    if job.share_translations(id, &missing) {
+        permit = Some(io.lock(job, id).await);
+        io.previous(job, id, &missing, &mut previous).await;
+    }
+    let mut values = previous.values;
+    if job.automatic {
+        for (key, text) in &missing {
+            if !values.contains_key(key)
+                && let Some(value) = io.cached(job, key, text).await
+                && acceptable(&job.language, &value)
+            {
+                values.insert(key.clone(), value);
             }
         }
     }
-    fields
+    let originals = missing.clone();
+    missing.retain(|k, _| !values.contains_key(k));
+    if !missing.keys().any(|k| shareable(k)) {
+        permit = None;
+    }
+    let configured = if missing.is_empty() {
+        true
+    } else if let Some(reply) = io
+        .translate(
+            job,
+            &missing,
+            allow_standby(job.public_translation, &job.provider),
+        )
+        .await
+    {
+        values.extend(
+            reply
+                .into_iter()
+                .filter(|(key, _)| missing.contains_key(key)),
+        );
+        true
+    } else {
+        false
+    };
+    let pending = apply_translations(&mut job.fields, &job.language, &originals, &values);
+    (permit, configured && pending)
 }
+
+struct Preview<'a> {
+    fields: Value,
+    language: &'a str,
+    texts: Texts,
+}
+
+impl<'a> Preview<'a> {
+    fn new(fields: Value, language: &'a str) -> Self {
+        let texts = translation_inputs(&fields, &fields, &[], language);
+        Self {
+            fields,
+            language,
+            texts,
+        }
+    }
+
+    /// Return only accepted results for the caller's per-field cache.
+    fn finish(mut self, result: Option<Texts>) -> (Value, bool, Vec<(String, String, String)>) {
+        let mut accepted = Vec::new();
+        if let Some(values) = result {
+            apply_translations(&mut self.fields, self.language, &self.texts, &values);
+            for (key, raw) in &self.texts {
+                if let Some(value) = self.fields["_machine"][key].as_str()
+                    && self.fields["_machineSource"][key] == *raw
+                    && self.fields["_machineTarget"][key] == self.language
+                    && self.fields[key] == value
+                    && values.get(key).is_some_and(|s| s == value)
+                {
+                    accepted.push((key.clone(), raw.clone(), value.to_owned()));
+                }
+            }
+        }
+        let complete = accepted.len() == self.texts.len();
+        (self.fields, complete, accepted)
+    }
+}
+
+#[cfg(test)]
+#[path = "../../../../tests/app/metadata/refresh/translation/tests.rs"]
+mod tests;

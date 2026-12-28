@@ -1,39 +1,21 @@
-use super::{CLIENT, DETAIL, query, string};
-use crate::db::{self, Db, Result, invalid, offline};
+use super::{DETAIL, query, string};
+use crate::{
+    infrastructure::db::{self, Db, Result, invalid, offline},
+    metadata::endpoint,
+};
 use futures_util::{StreamExt, stream};
-use metadata_core::{CAST_FIELDS, OutputFile, OutputOptions, media, nfo};
+use metadata_core::{
+    OutputFile, OutputOptions,
+    export::{Names, source_names},
+    media, nfo,
+};
+use metadata_providers::assets;
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use std::io::{Seek, Write};
 use tempfile::NamedTempFile;
 use tokio::sync::Semaphore;
 use zip::{ZipWriter, write::SimpleFileOptions};
-
-mod assets;
-
-fn name(template: &str, record: &Value, id: &str) -> String {
-    let title = ["title", "title_original", "title_ja", "title_en"]
-        .into_iter()
-        .find_map(|k| record["fields"][k].as_str())
-        .unwrap_or(id);
-    let year = string(&record["fields"]["release_date"])
-        .chars()
-        .take(4)
-        .collect::<String>();
-    let text = template
-        .replace("${", "{")
-        .replace("{title}", title)
-        .replace("{series}", title)
-        .replace("{id}", id)
-        .replace("{year}", &year)
-        .replace("{type}", &string(&record["media_type"]));
-    text.chars()
-        .filter(|c| c.is_alphanumeric() || " -_()（）".contains(*c))
-        .take(64)
-        .collect::<String>()
-        .trim()
-        .to_owned()
-}
 
 fn put(zip: &mut ZipWriter<NamedTempFile>, path: String, data: &[u8]) -> Result<()> {
     zip.start_file(
@@ -98,36 +80,25 @@ async fn build(pool: &Db, v: &Value, file: NamedTempFile) -> Result<NamedTempFil
         .as_array()
         .filter(|a| !a.is_empty() && a.len() <= 100)
         .ok_or_else(|| invalid("请选择 1 至 100 条记录"))?;
+    let endpoint = endpoint()?;
     let mut zip = ZipWriter::new(file);
     let mut bytes = 0usize;
     let mut scheduled = HashSet::new();
     let mut originals = HashMap::<_, (String, usize, &'static str)>::new();
     for (index, id) in ids.iter().enumerate() {
         let mut record = query(pool, DETAIL, &json!({"id":id,"library":v["library"]})).await?;
-        let key = string(record.get("work_id").unwrap_or(&record["query"]));
-        let template = |s: &str| name(&s.replace("{row}", &(index + 1).to_string()), &record, &key);
-        let dir = format!("{:03}-{}/", index + 1, template(&options.directory));
-        let episode_names =
-            options.prefix.contains("{episode") || options.prefix.contains("{season");
-        let prefix = if episode_names {
-            String::new()
-        } else {
-            template(&options.prefix)
-        };
-        let prefix = if prefix.is_empty() {
-            prefix
-        } else {
-            format!("{prefix}-")
-        };
+        let names = Names::new(&options, &record, index);
+        let dir = &names.directory;
+        let prefix = &names.prefix;
         let mut files = Vec::new();
         let mut missed = Vec::new();
-        let mut downloads = stream::iter(assets::selected_assets(&record, &options))
+        let mut downloads = stream::iter(assets::selected_assets(&record, &v["options"]))
             .map(|a| {
                 // buffered preserves order, so duplicates can copy the first ZIP entry.
                 let first = scheduled.insert(a.url.clone());
                 async move {
                     let result = if first {
-                        assets::download(&CLIENT, &a).await
+                        a.download(endpoint).await
                     } else {
                         None
                     };
@@ -170,106 +141,17 @@ async fn build(pool: &Db, v: &Value, file: NamedTempFile) -> Result<NamedTempFil
             json!({"files":files,"failed":missed,"links":media::links(&record),"snapshot":id,"source_files":record["source_files"]}),
         )];
 
-        if let Some(fields) = record["fields"].as_object_mut() {
-            for (enabled, keys) in [
-                (
-                    options.synopsis,
-                    &["description", "description_original", "tagline"][..],
-                ),
-                (options.credits, &CAST_FIELDS[..]),
-                (
-                    options.credits,
-                    &[
-                        "directors",
-                        "writers",
-                        "producers",
-                        "voices",
-                        "credits",
-                        "crew",
-                        "characters",
-                    ][..],
-                ),
-                (
-                    options.ratings,
-                    &["rating", "imdb_rating", "critic_rating"][..],
-                ),
-                (options.episodes, &["episodes", "seasons"][..]),
-            ] {
-                if !enabled {
-                    for k in keys {
-                        fields.remove(*k);
-                    }
-                }
+        options.select_fields(&mut record);
+        for (path, ep) in names.episodes(&options, &record) {
+            let data = serde_json::to_vec_pretty(ep).map_err(|_| invalid("无法序列化分集"))?;
+            bytes += data.len();
+            if bytes > 128 * 1024 * 1024 {
+                return Err(invalid("导出超过 128 MiB，请分批下载"));
             }
-        }
-        if let Some(episodes) = record["fields"]["episodes"].as_array_mut() {
-            for fields in episodes.iter_mut().filter_map(Value::as_object_mut) {
-                if !options.synopsis {
-                    fields.remove("description");
-                    fields.remove("description_original");
-                }
-                if !options.ratings {
-                    fields.remove("rating");
-                }
-                if !options.credits {
-                    for key in CAST_FIELDS.into_iter().chain([
-                        "crew",
-                        "directors",
-                        "writers",
-                        "guest_stars",
-                    ]) {
-                        fields.remove(key);
-                    }
-                }
-            }
-        }
-        if episode_names
-            && options.metadata
-            && let Some(episodes) = record["fields"]["episodes"].as_array()
-        {
-            for (i, ep) in episodes.iter().enumerate() {
-                let Some(n) = ep["number"].as_u64() else {
-                    continue;
-                };
-                let s = ep["season"].as_u64().unwrap_or(1);
-                let pattern = options
-                    .prefix
-                    .replace("${", "{")
-                    .replace("{seasonFormat}", &format!("{s:02}"))
-                    .replace("{episodeFormat}", &format!("{n:02}"))
-                    .replace("{season}", &s.to_string())
-                    .replace("{episode}", &n.to_string())
-                    .replace("{episodeTitle}", &string(&ep["title"]))
-                    .replace("{row}", &(index + 1).to_string());
-                let file = name(&pattern, &record, &key);
-                let data = serde_json::to_vec_pretty(ep).map_err(|_| invalid("无法序列化分集"))?;
-                bytes += data.len();
-                if bytes > 128 * 1024 * 1024 {
-                    return Err(invalid("导出超过 128 MiB，请分批下载"));
-                }
-                put(
-                    &mut zip,
-                    format!("{dir}episodes/{:03}/{file}-metadata.json", i + 1),
-                    &data,
-                )?;
-            }
+            put(&mut zip, format!("{dir}{path}"), &data)?;
         }
         if options.nfo {
-            let mut filenames = record["fields"]["episodes"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|e| {
-                    Some(format!(
-                        "S{:02}E{:02}.mkv",
-                        e["season"].as_u64().unwrap_or(1),
-                        e["number"].as_u64()?
-                    ))
-                })
-                .collect::<Vec<_>>();
-            if let Some(paths) = record["source_files"].as_array().filter(|p| !p.is_empty()) {
-                filenames = paths.iter().map(string).collect();
-            }
+            let filenames = source_names(&record);
             for (path, xml) in nfo::documents(&record, &options, &filenames, &files) {
                 bytes += xml.len();
                 put(&mut zip, format!("{dir}{path}"), xml.as_bytes())?;
@@ -278,18 +160,7 @@ async fn build(pool: &Db, v: &Value, file: NamedTempFile) -> Result<NamedTempFil
         if options.raw {
             docs.push(("sources.json", record["sources"].take()));
         }
-        record.as_object_mut().unwrap().remove("sources");
-        for key in ["localized_metadata", "localized_sources"] {
-            if let Some(locales) = record[key].as_object_mut() {
-                for fields in locales.values_mut().filter_map(Value::as_object_mut) {
-                    fields.retain(|key, _| {
-                        (options.episodes || !key.starts_with("episodes/"))
-                            && (options.synopsis
-                                || !(key.ends_with("description") || key == "tagline"))
-                    });
-                }
-            }
-        }
+        options.select_locales(&mut record);
         if options.metadata {
             docs.push(("metadata.json", record));
         }

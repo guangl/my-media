@@ -163,6 +163,7 @@ struct EpisodeSummary: View {
   }
 
   func sourcesDeleted(_ server: String) {
+    ShelfStore.shared(PlaybackClient(address: server)).clearHomeCards()
     CatalogPreviewStore.shared.invalidate(server)
     revisions[server, default: 0] += 1
   }

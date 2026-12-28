@@ -23,10 +23,66 @@ struct SavedFilters<Content: View>: View {
   }
 }
 
+#if os(macOS)
+  // macOS keeps pushed destinations above the split view's detail root.
+  @MainActor final class MediaStack {
+    var destinations = Set<UUID>()
+    var homeDetail: DismissAction?
+
+    func requiresReset(from route: MediaRoute, to target: MediaRoute) -> Bool {
+      !destinations.isEmpty || (route == target && target != .home)
+    }
+  }
+
+  extension EnvironmentValues {
+    @Entry var mediaStack: MediaStack?
+  }
+
+  private struct MediaDestination: ViewModifier {
+    @Environment(\.mediaStack) private var stack
+    @Environment(\.isPresented) private var presented
+    @State private var id = UUID()
+
+    func body(content: Content) -> some View {
+      content.onAppear {
+        if presented { stack?.destinations.insert(id) }
+      }.onDisappear {
+        stack?.destinations.remove(id)
+      }
+    }
+  }
+
+  private struct HomeDetailReturn: ViewModifier {
+    @Environment(\.mediaStack) private var stack
+    @Environment(\.dismiss) private var dismiss
+
+    func body(content: Content) -> some View {
+      content.onAppear { stack?.homeDetail = dismiss }
+        .onDisappear { stack?.homeDetail = nil }
+    }
+  }
+#endif
+
 extension View {
+  @ViewBuilder func homeDetailReturn() -> some View {
+    #if os(macOS)
+      modifier(HomeDetailReturn())
+    #else
+      self
+    #endif
+  }
+
+  @ViewBuilder func mediaDestination() -> some View {
+    #if os(macOS)
+      modifier(MediaDestination())
+    #else
+      self
+    #endif
+  }
+
   @ViewBuilder func mediaPage() -> some View {
     #if os(macOS)
-      modifier(MediaPageEntrance())
+      modifier(MediaPageEntrance()).mediaDestination()
     #else
       self
     #endif

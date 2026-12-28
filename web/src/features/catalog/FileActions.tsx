@@ -5,9 +5,11 @@ import {
   deletionSources,
   fileOutcome,
   matchesDeletion,
+  matchesRename,
   validSelection,
   verifiedDeletion,
 } from "./fileOutcome";
+import { localOnly } from "../libraries/options";
 import { DeepChecks } from "./DeepChecks";
 import { Notice } from "../ui/Notice";
 import { useRef, useState } from "react";
@@ -69,7 +71,9 @@ export function FileActions({
   const [opened, open] = useState(false);
   const inFlight = useRef(false);
   const [busy, lock] = useState(false);
+  const renameOnly = localOnly(lib.kind);
   const [action, choose] = useState("copy");
+  const rename = action === "rename";
   const [deleteSubscriptions, setDeleteSubscriptions] = useState(true);
   const [scope, limit] = useState("version");
   const [root, dest] = useState("0");
@@ -142,10 +146,11 @@ export function FileActions({
     try {
       if (body) {
         const deleting = path === "" && action === "delete";
+        const renaming = path === "" && rename;
         const undo = path.startsWith("/undo/")
           ? history.find((job) => path === "/undo/" + job.id)
           : undefined;
-        if (deleting && !ready) throw new Error("请重新选择 1 至 100 个有效文件。");
+        if ((deleting || renaming) && !ready) throw new Error("请重新选择 1 至 100 个有效文件。");
         const result = await request(path, body);
         if (executing && plan) {
           if (remove && !verifiedDeletion(plan, result)) {
@@ -162,7 +167,13 @@ export function FileActions({
           done();
           tell("已处理 " + result.completed + " 个文件，媒体库将重新扫描。");
         } else {
-          const expectedAction = undo ? (undo.action === "move" ? "move" : "delete") : action;
+          const expectedAction = undo
+            ? undo.action === "move"
+              ? "move"
+              : "delete"
+            : renaming
+              ? "move"
+              : action;
           if (result.action !== expectedAction)
             throw new Error("预览操作与请求不一致，请重新核对。");
           if (result.action === "delete") {
@@ -201,7 +212,9 @@ export function FileActions({
               throw new Error("删除清单与所选范围不一致，已停止。请刷新媒体库并核对完整路径。");
             }
           }
-          remember(deleting ? selectionKey : undefined);
+          if (renaming && !matchesRename(result, selection))
+            throw new Error("改名清单与所选文件或原目录不一致，请重新预览。");
+          remember(deleting || renaming ? selectionKey : undefined);
           show(result);
         }
       }
@@ -248,6 +261,7 @@ export function FileActions({
           onOpenChange?.(true);
           choose(stream !== undefined ? "extract" : cleanup ? "delete" : "copy");
           limit("version");
+          if (renameOnly) choose("rename");
           setDeleteSubscriptions(true);
           dest("0");
           void run("");
@@ -289,7 +303,8 @@ export function FileActions({
           {plan ? (
             <>
               <h3>
-                {labels[plan.action]} · {plan.files.length} 个文件
+                {rename && previewKey !== undefined ? "按模板原地改名" : labels[plan.action]} ·{" "}
+                {plan.files.length} 个文件
               </h3>
               <p>
                 {plan.action === "extract" ? "源文件大小" : "总计"} {plan.bytes.toLocaleString()}{" "}
@@ -351,7 +366,7 @@ export function FileActions({
                   disabled={busy || blocked || stale || phrase !== required}
                   onClick={() => void run("/execute", { token: plan.token, confirm: phrase })}
                 >
-                  执行{labels[plan.action]}
+                  {rename && previewKey !== undefined ? "执行改名" : "执行" + labels[plan.action]}
                 </Button>
               </Group>
             </>
@@ -375,21 +390,32 @@ export function FileActions({
                     label="操作方式"
                     value={action}
                     onChange={(next) => choose(next ?? "")}
-                    data={Object.entries(labels)
-                      .filter(([value]) => (value === "extract") === (stream !== undefined))
+                    data={Object.entries({ ...labels, rename: "按模板原地改名" })
+                      .filter(([value]) =>
+                        renameOnly
+                          ? value === "rename"
+                          : (value === "extract") === (stream !== undefined),
+                      )
                       .map(([value, label]) => ({ value, label }))}
                   />
-                  <Select
-                    disabled={busy || cleanup || stream !== undefined}
-                    label="操作范围"
-                    value={scope}
-                    onChange={(next) => limit(next ?? "")}
-                    data={[
-                      { value: "version", label: "仅所选版本" },
-                      { value: "episode", label: "本集所有版本" },
-                      { value: "work", label: "整部作品" },
-                    ]}
-                  />
+                  {rename ? (
+                    <Notice kind="info">
+                      使用「{lib.name}」的命名模板 <code>{lib.naming}</code>
+                      。仅使用最后一段改名，保留目录和扩展名，同名字幕等附件一起改名。可在设置的“文件命名”中修改模板。
+                    </Notice>
+                  ) : (
+                    <Select
+                      disabled={busy || cleanup || stream !== undefined}
+                      label="操作范围"
+                      value={scope}
+                      onChange={(next) => limit(next ?? "")}
+                      data={[
+                        { value: "version", label: "仅所选版本" },
+                        { value: "episode", label: "本集所有版本" },
+                        { value: "work", label: "整部作品" },
+                      ]}
+                    />
+                  )}
                   {action === "delete" && (
                     <Checkbox
                       label="同时删除关联订阅"
@@ -410,7 +436,7 @@ export function FileActions({
                       {selection[1].path}。请先确认两个版本的时间轴一致。
                     </p>
                   )}
-                  {action !== "delete" && stream === undefined && (
+                  {!rename && action !== "delete" && stream === undefined && (
                     <Select
                       disabled={busy}
                       label="目标目录"
@@ -421,29 +447,31 @@ export function FileActions({
                   )}
                   <Button
                     mt="md"
-                    disabled={busy || (action === "delete" && !ready)}
+                    disabled={busy || ((rename || action === "delete") && !ready)}
                     onClick={() =>
                       void run("", {
-                        action,
+                        action: rename ? "move" : action,
                         deleteSubscriptions:
                           (action === "delete" && deleteSubscriptions) || undefined,
                         track: stream,
-                        scope,
-                        root: Number(root),
+                        scope: rename ? "rename" : scope,
+                        root: rename ? 0 : Number(root),
                         items: selection.map((i) => ({ id: i.id, revision: Number(i.revision) })),
                       })
                     }
                   >
-                    预览文件清单
+                    {rename ? "预览实际改名" : "预览文件清单"}
                   </Button>
                 </>
               ) : (
                 <p>在库内勾选文件后可预览整理或删除清单。</p>
               )}
-              <DeepChecks
-                library={lib.id}
-                item={selection.length === 1 ? selection[0] : undefined}
-              />
+              {!renameOnly && (
+                <DeepChecks
+                  library={lib.id}
+                  item={selection.length === 1 ? selection[0] : undefined}
+                />
+              )}
               <Group justify="space-between">
                 <h3>近期操作</h3>
                 <Button variant="subtle" disabled={busy} onClick={() => void run("")}>

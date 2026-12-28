@@ -90,7 +90,7 @@ if not __debug__:
 
 with (
     Popen(
-        ["node", "profile.mjs"],
+        ["node", "tests/profile.mjs"],
         cwd=Path(__file__).resolve().parents[1] / "web",
         stdout=PIPE,
         text=True,

@@ -60,11 +60,51 @@ summary .setPoster {
   gap: 10px;
 }
 .setTools {
-  padding: 10px 12px 6px 16px;
+  --control-height: 34px;
+  container-type: inline-size;
+  padding: 14px 12px 12px 16px;
   font-size: 14px;
 }
-.setTools strong {
-  margin-right: auto;
+.setTools .setTool {
+  height: var(--control-height);
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-radius: 11px;
+  padding-inline: 13px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.setTools .setTool:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 24%, transparent);
+}
+.setTool .mantine-Button-label {
+  gap: 6px;
+}
+.setTools > .mantine-ActionIcon-root {
+  margin-left: auto;
+  width: var(--control-height);
+  height: var(--control-height);
+}
+@container (max-width: 500px) {
+  .setTools:has(.setRefill) .setTool {
+    width: var(--control-height);
+    padding-inline: 0;
+  }
+  .setTools:has(.setRefill) .setTool .mantine-Button-label > span {
+    display: none;
+  }
+}
+@container (max-width: 350px) {
+  .setTools .setTool {
+    width: var(--control-height);
+    padding-inline: 0;
+  }
+  .setTools .setTool .mantine-Button-label > span {
+    display: none;
+  }
+  .setTools .setRefill .mantine-Button-root {
+    padding-inline: 7px;
+  }
 }
 .setFilms {
   list-style: none;
@@ -121,5 +161,80 @@ summary .setPoster {
   }
   .setTools {
     gap: 4px;
+  }
+}
+.setCard small {
+  display: block;
+  margin-top: 4px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.setBadge {
+  position: absolute;
+  top: 9px;
+  right: 9px;
+  display: inline-flex;
+  gap: 5px;
+  align-items: center;
+  background: #0b101dcc;
+  color: white;
+  padding: 4px 8px;
+  border-radius: 7px;
+  font-size: 12px;
+  font-weight: 600;
+}
+.setFill {
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--line);
+}
+.setFill > * + * {
+  margin-top: 8px;
+}
+
+.setRefill {
+  --control-radius: 0;
+  display: inline-flex;
+  align-items: center;
+  background: var(--accent-soft);
+  border-radius: 11px;
+}
+.setRefill::before {
+  content: "";
+  order: 1;
+  height: 15px;
+  width: 1px;
+  background-color: color-mix(in srgb, var(--accent) 28%, transparent);
+}
+.setRefill .mantine-Button-root {
+  color: var(--accent);
+  padding-inline: 13px;
+  font-size: 13px;
+  font-weight: 600;
+  height: var(--control-height);
+  border-radius: 11px 0 0 11px;
+}
+.setRefill .mantine-Button-root[aria-haspopup] {
+  order: 2;
+  border-radius: 0 11px 11px 0;
+  padding-inline: 11px 12px;
+}
+.setRefill .mantine-Button-section {
+  margin-inline-start: 4px;
+}
+.setPicker {
+  max-height: min(420px, 60dvh);
+  overflow-y: auto;
+}
+.setPicker .setPoster {
+  width: 32px;
+}
+.setPicker strong {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  font-weight: 550;
+}
+@media (pointer: coarse) {
+  .setTools {
+    --control-height: 44px;
   }
 }

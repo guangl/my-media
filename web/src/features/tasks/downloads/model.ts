@@ -84,10 +84,30 @@ function releaseLabel(item: Item | undefined, job: Job) {
   return { title: job.n ? title + " · 第 " + job.n + " 集" : title, release };
 }
 
-export function downloadRows({ items, jobs }: Pick<Snapshot, "items" | "jobs">) {
+export function downloadRows({
+  items,
+  jobs,
+  upgrades = [],
+}: Pick<Snapshot, "items" | "jobs" | "upgrades">) {
   const byId = new Map(items.map((item) => [item.id, item]));
   const active = new Set<string>();
-  const rows: Download[] = [];
+  const rows: Download[] = upgrades.map((job) => {
+    const [status, ...reason] = job.state.split("，");
+    return {
+      id: job.tag,
+      job,
+      title: job.title,
+      type: "画质升级",
+      detail: [reason.join("，"), job.version.title].filter(Boolean).join(" · "),
+      group:
+        job.state === "异常" || /失败|未通过|不可用|超时/.test(job.state)
+          ? "异常"
+          : job.tag.startsWith("result-")
+            ? "已结束"
+            : "进行中",
+      status,
+    };
+  });
   for (const [id, job] of Object.entries(jobs)) {
     const item = job.key ? byId.get(job.key) : undefined;
     const phase = transfer(job);
@@ -116,13 +136,23 @@ export function downloadRows({ items, jobs }: Pick<Snapshot, "items" | "jobs">) 
   );
 }
 
+export function scanProgress(scan: NonNullable<Snapshot["qualityScan"]>) {
+  const value = scan.total > 0 ? Math.min(100, (scan.checked * 100) / scan.total) : 0;
+  return {
+    value,
+    // Checked includes pending upgrades. Only settled checks can have no better version.
+    unchanged: Math.max(0, scan.checked - scan.pending - scan.upgraded - scan.failed),
+    label: (value > 0 && value < 0.1 ? "<0.1" : (Math.floor(value * 10) / 10).toFixed(1)) + "%",
+  };
+}
+
 // Always use the badge text as the filter key. Lifecycle groups only set
 // ordering and color, so a cancellation never counts as a delivery.
 export function downloadFilters(rows: Download[], current: string) {
   const counts = new Map<string, number>([["全部", rows.length]]);
   for (const { status } of rows) counts.set(status, (counts.get(status) ?? 0) + 1);
   if (!counts.has(current)) counts.set(current, 0);
-  return Array.from(counts, ([value, count]) => ({ value, label: value + " " + count }));
+  return Array.from(counts, ([value, count]) => ({ value, count, label: value + " " + count }));
 }
 
 export function transferProgress(job: Job) {

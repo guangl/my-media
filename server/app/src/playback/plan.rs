@@ -1,7 +1,7 @@
 //! Choose audio and delivery mode without touching the filesystem or session store.
 use super::{external_audio::Track, number};
 use crate::{
-    db::{Result, invalid},
+    infrastructure::db::{Result, invalid},
     mymedia::v1::PlaybackRequest,
 };
 use media_format_core::{Container, audio};

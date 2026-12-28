@@ -24,3 +24,6 @@ server/disc/.cache/clangd/
 
 # Local DeepSeek credentials
 /deepseek-api.txt
+
+# Local, independently versioned exports of the media applications
+/standalone/

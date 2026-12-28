@@ -109,9 +109,9 @@ export function DiagnosticReport() {
                 report.directories.map((line) => <p key={line}>{line}</p>)
               )}
               {!report.services ? (
-                <Notice kind="warning">无法读取第三方配置</Notice>
+                <Notice kind="warning">无法获取外部服务检测结果</Notice>
               ) : report.services.length === 0 ? (
-                <p>未配置第三方服务</p>
+                <p>暂无可测试的外部服务</p>
               ) : (
                 report.services.map((item) => (
                   <p key={item.provider} className={item.ok ? "ok" : "warn"}>

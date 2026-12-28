@@ -1,5 +1,6 @@
 """Run against a dedicated, empty mymedia_test database."""
 
+import json
 import os
 import statistics
 import tempfile
@@ -10,6 +11,29 @@ from urllib.request import urlopen
 
 import psycopg
 from harness import repo, server, url, wait_for
+from render_query import render_query
+
+
+def check_literal_metadata(db, library):
+    # Query the fallback directly so the background index cannot mask a lost match.
+    sql = render_query(repo / "server/app/src/library/catalog/page.sql").replace("VALUES ($11::text, $12::text)", "SELECT NULL::text,NULL::text WHERE false")
+    with db.transaction(force_rollback=True):
+        item = db.execute(
+            "UPDATE mymedia.catalog_item SET note='仅限内部' WHERE path='episode-1' RETURNING id"
+        ).fetchone()[0]
+        db.execute("INSERT INTO mymedia.catalog_credit(item_id,position,name) VALUES(%s,1,'山川')", (item,))
+        db.execute("INSERT INTO mymedia.catalog_identifier VALUES(%s,'test','雨林')", (item,))
+        db.execute("INSERT INTO mymedia.catalog_rating(item_id,provider,score) VALUES(%s,'test','优秀')", (item,))
+        db.execute("INSERT INTO mymedia.catalog_translation(item_id,field,translated) VALUES(%s,'title','海港')", (item,))
+        db.execute("PREPARE literal(text,text,text,text,text,text,text[],text,text,boolean) AS " + sql)
+        for term in ("山川", "雨林", "优秀", "海港", "仅限内部"):
+            rows = db.execute(
+                "EXECUTE literal(%s,'',%s,'','','',NULL,'','',false)",
+                (library, term), prepare=False,
+            ).fetchall()
+            expected = [] if term == "仅限内部" else [str(item)]
+            assert [str(row[3]) for row in rows] == expected, term
+        db.execute("DEALLOCATE literal")
 
 
 def concurrent_snapshots(api, db):
@@ -57,16 +81,16 @@ def concurrent_snapshots(api, db):
         # Insert behind the first cursor, remove one cached item and edit another.
         db.execute("""
             INSERT INTO mymedia.catalog
-            (id,library_id,root,path,fingerprint,series,season,episode,year,technical,problem,provider,fields)
+            (id,library_id,root,path,fingerprint,series,season,episode,year,technical,problem,provider,meta_title)
             SELECT '00000000-0000-0000-0000-00000000000a',library_id,root,'added','fixture',
-              '新增','1','1','2026','','','local',jsonb_build_object('title','新增')
+              '新增','1','1','2026','','','local','新增'
             FROM mymedia.catalog WHERE path='episode-1'
         """)
         db.execute("UPDATE mymedia.catalog SET removed=true, revision=revision+1 WHERE path='episode-2'")
-        db.execute("""UPDATE mymedia.catalog SET fields=jsonb_build_object('title','修正'),
+        db.execute("""UPDATE mymedia.catalog SET meta_title='修正',
                    revision=revision+1 WHERE path='episode-4'""")
         publish()
-        expected = dict(db.execute("SELECT id::text,fields->>'title' FROM mymedia.catalog WHERE NOT removed"))
+        expected = dict(db.execute("SELECT id::text,meta_title FROM mymedia.catalog WHERE NOT removed"))
         assert len(expected) == 100000
         snapshots = [client.result() for client in clients]
         for result, _ in snapshots:
@@ -76,10 +100,10 @@ def concurrent_snapshots(api, db):
     # Interrupt at the 50-item boundary, then request the same page again.
     start = time.perf_counter()
     changed = dict(db.execute("""
-        UPDATE mymedia.catalog SET fields=fields||jsonb_build_object('title','改名'||path),
+        UPDATE mymedia.catalog SET meta_title='改名'||path,
             revision=revision+1 WHERE id IN (
             SELECT id FROM mymedia.catalog WHERE NOT removed ORDER BY id LIMIT 100)
-        RETURNING id::text,fields->>'title'
+        RETURNING id::text,meta_title
     """))
     assert len(changed) == 100
     publish()
@@ -138,19 +162,20 @@ with (
         fixture = """
             INSERT INTO mymedia.catalog
             (id,library_id,root,path,fingerprint,series,season,episode,year,
-             technical,problem,provider,fields)
+             technical,problem,provider,meta_title,meta_summary)
             SELECT lpad(i::text,32,'0')::uuid,%s,%s,'episode-'||i,'fixture',
               '天空'||((i-1)/100),'1',((i-1)%%100+1)::text,'2026','','','local',
-              jsonb_build_object('title','天空'||((i-1)/100),'summary',repeat('简介',40))
+              '天空'||((i-1)/100),repeat('简介',40)
             FROM generate_series(%s,%s) i
         """
         db.execute(fixture, (library, str(media), 1, 10000))
+        check_literal_metadata(db, library)
         if os.getenv("MYMEDIA_TEST_BROWSER"):
             from catalog_browser import check_table
 
             check_table(api, db, 10000)
         db.execute(fixture, (library, str(media), 10001, 100000))
-        db.execute("ANALYZE mymedia.catalog")
+        db.execute("ANALYZE mymedia.catalog_item")
         base = {"libraryId": library}
         browse = dict(base, skipStats=True)
         first = measure("with totals", base)
@@ -204,11 +229,11 @@ with (
             )
             assert not last.get("next")
         if os.getenv("MYMEDIA_EXPLAIN_PAGING") == "1":
-            sql = (repo / "server/app/src/catalog/page.sql").read_text()
-            db.execute("PREPARE cards(text,text,text,text,text,text,text[],text,text,text,boolean,boolean,boolean) AS " + sql)
+            sql = render_query(repo / "server/app/src/library/catalog/page.sql").replace("VALUES ($11::text, $12::text)", "SELECT NULL::text,NULL::text WHERE false")
+            db.execute("PREPARE cards(text,text,text,text,text,text,text[],text,text,boolean) AS " + sql)
             for cursor, title in [("", ""), (after, ""), ("", "天空9")]:
                 plan = db.execute(
-                    "EXPLAIN (ANALYZE,BUFFERS) EXECUTE cards(%s,%s,%s,'',%s,'',NULL,'','','{}',false,false,false)",
+                    "EXPLAIN (ANALYZE,BUFFERS) EXECUTE cards(%s,%s,%s,'',%s,'',NULL,'','',false)",
                     (library, cursor, title, title),
                     prepare=False,
                 )
@@ -221,12 +246,12 @@ with (
             check_table(api, db, 100000)
 
         db.execute("""UPDATE mymedia.catalog SET
-          fields=fields||'{"title":"阿尔法","filmingDate":"2021-04-23","date":"2030-08-21","votes":"100","country":"中国","language":"zh","rating":"8.1"}',
-          media_info='{"audio":["aac","flac"],"video":"hevc","hdr":"yes","resolution":"4k","chinese":"yes","mandarin":"no","duration":21}',
+          meta_title='阿尔法',meta_filming_date='2021-04-23',meta_date='2030-08-21',meta_votes='100',meta_country='中国',meta_language='zh',meta_rating='8.1',
+          probe_present=true,probe_audio=ARRAY['aac','flac'],probe_video='hevc',probe_hdr='yes',probe_resolution='4k',probe_chinese='yes',probe_mandarin='no',probe_duration=21,
           fingerprint='1:2:100:4' WHERE path='episode-999'""")
         db.execute("""UPDATE mymedia.catalog SET
-          fields=fields||'{"title":"北京","votes":"9","rating":"9.0"}',
-          media_info='{"duration":9}',fingerprint='1:2:9:4' WHERE path='episode-902'""")
+          meta_title='北京',meta_votes='9',meta_rating='9.0',
+          probe_present=true,probe_duration=9,fingerprint='1:2:9:4' WHERE path='episode-902'""")
         # An exact series forces the PostgreSQL fallback even after indexing.
         for literal, expected in [
             ("阿尔法", ["episode-999"]), ("北京", ["episode-902"]),

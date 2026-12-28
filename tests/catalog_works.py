@@ -8,6 +8,7 @@ from urllib.request import Request, urlopen
 
 import psycopg
 from playwright.sync_api import sync_playwright
+from harness import insert_guide
 from harness import collect_coverage, server, url, wait_for
 
 with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
@@ -25,10 +26,10 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
         wait_for(api, "completed")
         db.execute("""INSERT INTO mymedia.catalog
           (library_id,root,path,fingerprint,series,season,episode,year,technical,
-           problem,provider,external_id,fields)
+           problem,provider,external_id)
           SELECT %s,%s,'show-'||i||'-'||n,'fixture','系列'||i,
             CASE WHEN n=4 THEN '2' ELSE '1' END,
-            CASE WHEN n=1 THEN '10' ELSE '2' END,'2025','','','local','','{}'
+            CASE WHEN n=1 THEN '10' ELSE '2' END,'2025','','','local',''
           FROM generate_series(1,65) i,generate_series(1,4) n""", (lib, str(area)))
         query = dict(libraryId=lib, searchGroup="series")
         missing = dict(query, criteria=[dict(key="gaps", value="yes")])
@@ -55,11 +56,10 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
             if expected:
                 assert filtered["items"][0]["series"] == "系列2"
         db.execute("""UPDATE mymedia.catalog SET thumbnail='/art/anime.svg',
-                   fields=jsonb_build_object('still','/images/posters/'||id::text||'.webp')""")
-        db.execute("""UPDATE mymedia.catalog SET fields=jsonb_build_object('still','https://image.tmdb.org/t/p/w500/episode.jpg')
+                   meta_still='/images/posters/'||id::text||'.webp'""")
+        db.execute("""UPDATE mymedia.catalog SET meta_still='https://image.tmdb.org/t/p/w500/episode.jpg'
                    WHERE series='系列1' AND episode='10'""")
-        db.execute("""UPDATE mymedia.catalog SET fields=fields||'{"poster":"/images/posters/main.webp",
-                   "seasonPoster":"/images/posters/season.webp","backdrop":"/images/posters/bg.webp"}'::jsonb
+        db.execute("""UPDATE mymedia.catalog SET meta_poster='/images/posters/main.webp',meta_season_poster='/images/posters/season.webp',meta_backdrop='/images/posters/bg.webp'
                    WHERE series='系列1' AND episode='10'""")
         # Two translated names with the same explicit folder ID are a single work.
         db.execute("""UPDATE mymedia.catalog SET path='[tmdbid=123]/'||path,
@@ -67,7 +67,7 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
             provider='tvmaze',external_id='42' WHERE series='系列1'""")
         guide = [dict(season=season, episode=episode, air="2020-01-01")
                  for season, episode in [(0, 8), (1, 2), (1, 10), (2, 2), (2, 3)]]
-        db.execute("INSERT INTO mymedia.guide(provider,external_id,language,mapping,entries) VALUES('tvmaze','42','zh-CN','',%s)", (json.dumps(guide),))
+        insert_guide(db,"tvmaze","42",guide)
         with urlopen(api.base + "/manage/episodes/" + lib) as response:
             inventory = json.load(response)
             assert len(inventory) == 1 and inventory[0]["present"] == 3 and inventory[0]["missing"] == 1, inventory
@@ -240,7 +240,7 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
                 detail.get_by_role("button",name="刷新本集资料").click()
             assert len(submissions)==1
             db.execute("""UPDATE mymedia.catalog SET revision=revision+1,refresh_at=NULL,
-                 fields=fields||'{"episodeTitle":"最新分集标题"}'::jsonb WHERE id=%s""",(episode_id,))
+                 meta_episode_title='最新分集标题' WHERE id=%s""",(episode_id,))
             detail.get_by_text("最新分集标题",exact=False).first.wait_for(timeout=10000)
             page.mouse.click(10,10)
             detail.wait_for(state="detached")

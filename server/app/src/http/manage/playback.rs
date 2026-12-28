@@ -1,6 +1,6 @@
 use super::bad_request;
 use crate::playback::live;
-use crate::{segments, system::System};
+use crate::{media::segments, system::System};
 use axum::{
     Json,
     extract::{Path, State},
@@ -46,7 +46,7 @@ pub(super) async fn stop(Path(id): Path<String>, Json(_): Json<serde_json::Value
 pub(super) async fn skip_defaults(
     State(s): State<Arc<System>>,
 ) -> Result<Json<Value>, (StatusCode, String)> {
-    segments::defaults(&mut s.database.conn().await.map_err(bad_request)?, None)
+    segments::defaults(&mut *s.database.conn().await.map_err(bad_request)?, None)
         .await
         .map(Json)
         .map_err(bad_request)
@@ -56,7 +56,7 @@ pub(super) async fn save_skip_defaults(
     Json(policy): Json<segments::Defaults>,
 ) -> Result<Json<Value>, (StatusCode, String)> {
     segments::defaults(
-        &mut s.database.conn().await.map_err(bad_request)?,
+        &mut *s.database.conn().await.map_err(bad_request)?,
         Some(policy),
     )
     .await
@@ -78,7 +78,7 @@ pub(super) async fn edit_segment(
     Path(id): Path<String>,
     Json(r): Json<segments::Request>,
 ) -> Result<Json<Value>, (StatusCode, String)> {
-    segments::write(&mut s.database.conn().await.map_err(bad_request)?, &id, r)
+    segments::write(&mut *s.database.conn().await.map_err(bad_request)?, &id, r)
         .await
         .map(Json)
         .map_err(bad_request)

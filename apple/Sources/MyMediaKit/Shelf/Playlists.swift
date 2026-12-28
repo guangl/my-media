@@ -37,6 +37,10 @@ extension Playlist {
 extension ShelfStore {
   func available(_ ids: [String]) async -> [Clip] {
     if let clips = try? await client.clips(ids) { return clips }
+    return downloadedClips(ids)
+  }
+
+  func downloadedClips(_ ids: [String]) -> [Clip] {
     guard let store = DownloadStore.shared else { return [] }
     return ids.compactMap { id in
       guard let copy = try? store.lookup(client.address, item: id), store.localFile(copy) != nil

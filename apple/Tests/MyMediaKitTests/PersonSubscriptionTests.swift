@@ -145,7 +145,8 @@ private func personSnapshot(privateEnabled: Bool = false) throws -> Subscription
     }
   }
 
-  @Test @MainActor func subscriptionPersonSearchFollowsSelectedCreditsAndSavesAnExistingSeason()
+  @Test(ExclusiveAppKitInput())
+  @MainActor func subscriptionPersonSearchFollowsSelectedCreditsAndSavesAnExistingSeason()
     async throws
   {
     @Bindable var navigation = BrowserNavigation()
@@ -197,7 +198,8 @@ private func personSnapshot(privateEnabled: Bool = false) throws -> Subscription
     #expect(fixture.calls.count == 4)
   }
 
-  @Test @MainActor func subscriptionPersonModesRequireExplicitSubmission() async throws {
+  @Test(ExclusiveAppKitInput())
+  @MainActor func subscriptionPersonModesRequireExplicitSubmission() async throws {
     let snapshot = try personSnapshot(privateEnabled: true)
     let library = SubscriptionLibrary(snapshot)
     let fixture = PeopleFixture()

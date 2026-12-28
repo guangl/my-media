@@ -285,14 +285,7 @@ extension DownloadStore {
       || disk == nil
     {
       try Data().write(to: file, options: .atomic)
-      row.received = 0
-      row.tag = tag
-      row.skipSnapshot = nil
-      row.alternateVersions = nil
-      row.size = size
-      row.position = info.position
-      row.duration = info.duration
-      row.watched = false
+      row.restartTransfer(tag: tag, size: size, info: info)
       try context.save()
     }
     if let free = available, free < size - row.received { throw URLError(.cannotWriteToFile) }

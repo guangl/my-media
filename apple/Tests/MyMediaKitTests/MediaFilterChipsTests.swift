@@ -75,7 +75,7 @@ struct MediaFilterChipsTests {
   }
 
   #if os(macOS)
-    @Test(arguments: [true, false])
+    @Test(ExclusiveAppKitInput(), arguments: [true, false])
     func clickingAllClearsOnlyAnEnabledFilter(_ disabled: Bool) async throws {
       var value = "watched"
       let selection = Binding(get: { value }, set: { value = $0 })
@@ -93,6 +93,7 @@ struct MediaFilterChipsTests {
     }
 
     @Test(
+      ExclusiveAppKitInput(),
       .enabled("Requires keyboard navigation") {
         await MainActor.run { NSApplication.shared.isFullKeyboardAccessEnabled }
       }, arguments: [LayoutDirection.leftToRight, .rightToLeft])

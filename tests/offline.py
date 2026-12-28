@@ -72,9 +72,9 @@ def run():
                 api("Shelf", dict(action="save", playlist=remote))
                 db.execute("""INSERT INTO mymedia.catalog
                     (library_id,root,path,fingerprint,series,season,episode,year,
-                     technical,problem,provider,external_id,fields)
+                     technical,problem,provider,external_id)
                     SELECT %s,%s,'fixture-'||i,'stub','OfflineDelta','1',i::text,'2026',
-                     '','','local','','{}' FROM generate_series(1,64) i""", (library, str(films)))
+                     '','','local','' FROM generate_series(1,64) i""", (library, str(films)))
                 for _ in range(10):
                     if not db.execute("SELECT EXISTS(SELECT FROM mymedia.outbox WHERE published IS NULL)").fetchone()[0]:
                         break

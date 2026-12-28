@@ -6,12 +6,12 @@ use super::{
     register, subtitles,
 };
 use crate::{
-    db::TextRow,
-    db::{self, Result, invalid, offline},
+    infrastructure::db::{self, Result, invalid, offline},
+    infrastructure::db::{TupleRow, ValueRow},
+    infrastructure::resources::{prioritize_playback, yield_to_playback},
+    media::segments::analysis,
     media::{self, bandwidth::Input, discs},
     mymedia::v1::{Chapter, PlaybackRequest, PlaybackResponse},
-    resources::{prioritize_playback, yield_to_playback},
-    segments::analysis,
 };
 use diesel::{
     sql_query,
@@ -19,7 +19,6 @@ use diesel::{
 };
 use diesel_async::RunQueryDsl;
 use media_format_core::Container;
-use serde_json::Value;
 use std::{
     sync::{Arc, atomic::AtomicU64},
     time::Duration,
@@ -59,17 +58,29 @@ pub async fn start(
     } else {
         format!(":disc:{}", r.disc_title)
     };
-    let row=sql_query("SELECT json_build_object('analyze',c.series<>'' AND c.episode<>'' AND l.kind IN ('anime','series','documentary'),'revision',c.revision,'path',c.path,'fp',c.fingerprint,'file',f.id,'key',mymedia.cut_key(c.library_id,c.path,c.manual_cut),
-        'cacheMode',cfg.playback_cache_mode,'cacheMiB',cfg.playback_cache_mib,'position',CASE WHEN r.watched THEN 0 ELSE r.position END,'speed',r.speed,'audio',r.audio,
-        'subtitleMode',cfg.subtitle_mode,'language',l.language,'generatedSubtitle',c.media_info->'generatedSubtitle',
-        'completionMode',cfg.completion_mode)::text AS data
-        FROM mymedia.catalog c JOIN mymedia.library l ON l.id=c.library_id
+    let row=sql_query("SELECT c.series<>'' AND c.episode<>'' AND l.kind IN ('anime','series','documentary') AS analyze,
+        c.revision, c.path, c.fingerprint AS fp, f.id AS file,
+        mymedia.cut_key(c.library_id,c.path,c.manual_cut) AS key,
+        cfg.playback_cache_mode AS \"cacheMode\", cfg.playback_cache_mib AS \"cacheMiB\",
+        CASE WHEN r.watched THEN 0 ELSE r.position END AS position, r.speed, r.audio,
+        cfg.subtitle_mode AS \"subtitleMode\", l.language,
+        c.id AS receipt_id,c.receipt_tag,c.generated_subtitle_digest AS receipt_digest,c.receipt_timing,
+        cfg.completion_mode AS \"completionMode\"
+        FROM mymedia.catalog_item c JOIN mymedia.library l ON l.id=c.library_id
         CROSS JOIN mymedia.settings cfg JOIN mymedia.edition e ON e.media_id=c.id JOIN mymedia.media_file f ON f.edition_id=e.id
         LEFT JOIN mymedia.resume r ON r.watch_key=mymedia.cut_key(c.library_id,c.path,c.manual_cut)||$2
         WHERE c.id=$1::uuid AND l.kind NOT IN ('music','novel','comic') AND NOT removed AND problem='' AND missing_since IS NULL AND NOT root=ANY(l.unavailable)")
-        .bind::<Text,_>(&r.item_id).bind::<Text,_>(&suffix).load::<TextRow>(&mut db::connection(pool).await?).await.map_err(offline)?
+        .bind::<Text,_>(&r.item_id).bind::<Text,_>(&suffix).load::<ValueRow>(&mut *db::connection(pool).await?).await.map_err(offline)?
         .pop().ok_or_else(||invalid("条目不可播放"))?;
-    let v: Value = serde_json::from_str(&row.data).map_err(offline)?;
+    let mut row = row;
+    db::probe::receipts(
+        &mut *db::connection(pool).await?,
+        std::slice::from_mut(&mut row),
+    )
+    .await
+    .map_err(offline)?;
+    let mut v = row.data;
+    v["generatedSubtitle"] = v["generated"].take();
     let field = |name: &str| v[name].as_str().unwrap_or_default().to_owned();
     let path = field("path");
     let fp = field("fp");
@@ -228,10 +239,10 @@ pub async fn start(
     if let Some(raw) = pending {
         inspection::remember(&path, &fp, raw);
     }
-    let row=sql_query("INSERT INTO mymedia.play_session(file_id,item_id,device,duration,watch_key) SELECT $1::uuid,id,$3,$4,$5||$6 FROM mymedia.catalog WHERE id=$2::uuid AND NOT removed AND mymedia.cut_key(library_id,path,manual_cut)=$5 FOR SHARE RETURNING json_build_array(id,gen_random_uuid())::text AS data")
+    let row=sql_query("INSERT INTO mymedia.play_session(file_id,item_id,device,duration,watch_key) SELECT $1::uuid,id,$3,$4,$5||$6 FROM mymedia.catalog_item WHERE id=$2::uuid AND NOT removed AND mymedia.cut_key(library_id,path,manual_cut)=$5 FOR SHARE RETURNING id, gen_random_uuid() AS token")
         .bind::<Text,_>(field("file")).bind::<Text,_>(&r.item_id).bind::<Text,_>(&r.device)
-        .bind::<Double,_>(duration).bind::<Text,_>(field("key")).bind::<Text,_>(suffix).get_result::<TextRow>(&mut db::connection(pool).await?).await.map_err(offline)?;
-    let [id, token]: [String; 2] = serde_json::from_str(&row.data).map_err(offline)?;
+        .bind::<Double,_>(duration).bind::<Text,_>(field("key")).bind::<Text,_>(suffix).get_result::<TupleRow>(&mut *db::connection(pool).await?).await.map_err(offline)?;
+    let [id, token]: [String; 2] = serde_json::from_value(row.data).map_err(offline)?;
     let url = format!(
         "/play/{token}/{}",
         if playlist.is_some() {

@@ -49,6 +49,17 @@ struct HomeRow: Identifiable, Codable, Equatable {
     [HomeRow(.featured)] + rows.filter { $0.id != .featured && $0.enabled }
   }
 
+  static func clipIDs(_ rows: [HomeRow], data: ShelfData) -> [String] {
+    let enabled = displayed(rows)
+    var ids = enabled.flatMap { $0.items(data) }
+    if let favorites = enabled.first(where: { $0.id == .favorites }) {
+      ids += data.visibleFavorites.prefix(favorites.limit).filter { $0.kind == "work" }.map(
+        \.itemID)
+    }
+    var seen = Set<String>()
+    return ids.filter { seen.insert($0).inserted }
+  }
+
   static func restore(_ bytes: Data) -> [HomeRow] {
     guard let saved = try? JSONDecoder().decode([HomeRow].self, from: bytes),
       Set(saved.map(\.id)).count == saved.count

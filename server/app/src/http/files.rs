@@ -1,8 +1,8 @@
 use crate::{
-    catalog::versions,
-    db::Database,
-    files,
-    files::{deep, duplicates, periodic},
+    infrastructure::db::Database,
+    ingestion::files,
+    ingestion::files::{deep, duplicates, periodic},
+    library::catalog::versions,
 };
 use axum::{
     Json, Router,
@@ -74,7 +74,7 @@ async fn report(
     Path(id): Path<String>,
     axum::extract::Query(page): axum::extract::Query<duplicates::Page>,
 ) -> Reply {
-    duplicates::report(&mut s.conn().await.map_err(bad)?, &id, page)
+    duplicates::report(s.ready().await.map_err(bad)?, &id, page)
         .await
         .map(Json)
         .map_err(bad)
@@ -91,7 +91,7 @@ async fn hash_next(
 }
 
 async fn deep_list(State(s): State<Arc<Database>>, Path(id): Path<String>) -> Reply {
-    deep::list(&mut s.conn().await.map_err(bad)?, &id)
+    deep::list(&mut *s.conn().await.map_err(bad)?, &id)
         .await
         .map(Json)
         .map_err(bad)
@@ -101,14 +101,14 @@ async fn submit(
     Path(id): Path<String>,
     Json(request): Json<deep::Request>,
 ) -> Reply {
-    deep::submit(&mut s.conn().await.map_err(bad)?, &id, request)
+    deep::submit(&mut *s.conn().await.map_err(bad)?, &id, request)
         .await
         .map(Json)
         .map_err(bad)
 }
 
 async fn schedule(State(s): State<Arc<Database>>, Path(id): Path<String>) -> Reply {
-    periodic::get(&mut s.conn().await.map_err(bad)?, &id)
+    periodic::get(&mut *s.conn().await.map_err(bad)?, &id)
         .await
         .map(Json)
         .map_err(bad)
@@ -118,7 +118,7 @@ async fn save_schedule(
     Path(id): Path<String>,
     Json(r): Json<periodic::Schedule>,
 ) -> Reply {
-    periodic::save(&mut s.conn().await.map_err(bad)?, &id, r)
+    periodic::save(&mut *s.conn().await.map_err(bad)?, &id, r)
         .await
         .map(Json)
         .map_err(bad)
@@ -129,7 +129,7 @@ async fn version_list(
     Path(id): Path<String>,
     Query(q): Query<versions::Options>,
 ) -> Reply {
-    versions::read(&mut s.conn().await.map_err(bad)?, &id, q)
+    versions::read(&mut *s.conn().await.map_err(bad)?, &id, q)
         .await
         .map(Json)
         .map_err(bad)
@@ -139,7 +139,7 @@ async fn change_versions(
     Path(id): Path<String>,
     Json(r): Json<versions::Change>,
 ) -> Reply {
-    versions::change(&mut s.conn().await.map_err(bad)?, &id, r)
+    versions::change(&mut *s.conn().await.map_err(bad)?, &id, r)
         .await
         .map(Json)
         .map_err(bad)

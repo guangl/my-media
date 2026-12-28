@@ -24,6 +24,9 @@ public struct MediaShell: View {
   private var store: ShelfStore { ShelfStore.shared(client) }
   @State private var route: MediaRoute = .home
   @State private var navigationID = UUID()
+  #if os(macOS)
+    @State private var stack = MediaStack()
+  #endif
   @AppStorage("indexSpotlight") private var indexSpotlight = true
   @State private var narrowWindow = false
   @State private var narrowColumns: NavigationSplitViewVisibility = .detailOnly
@@ -59,26 +62,36 @@ public struct MediaShell: View {
         ) {
           sidebar.navigationSplitViewColumnWidth(min: 190, ideal: 218, max: 300)
         } detail: {
-          section(route)
-            .toolbar {
-              if !route.hasSearchField {
-                ToolbarItem(placement: .primaryAction) {
-                  Button {
-                    selectRoute(.search)
-                  } label: {
-                    HStack {
-                      Image(systemName: "magnifyingglass")
-                      Text("搜索媒体库")
-                      Spacer(minLength: 12)
-                      Text("⌘F").font(.caption)
-                    }.frame(idealWidth: 190, maxWidth: 230).foregroundStyle(.secondary)
-                  }.keyboardShortcut("f").help("搜索媒体库")
-                }
+          // Preserve the laid-out home between sidebar selections. A hidden home
+          // must not poll, rotate banners or receive mouse or accessibility events.
+          ZStack {
+            ShelfHome(address: client.address)
+              .environment(\.scenePhase, route == .home ? phase : .background)
+              .opacity(route == .home ? 1 : 0)
+              .allowsHitTesting(route == .home)
+              .accessibilityHidden(route != .home)
+            if route != .home {
+              section(route).id(route).transition(.identity)
+            }
+          }
+          .toolbar {
+            if !route.hasSearchField {
+              ToolbarItem(placement: .primaryAction) {
+                Button {
+                  selectRoute(.search)
+                } label: {
+                  HStack {
+                    Image(systemName: "magnifyingglass")
+                    Text("搜索媒体库")
+                    Spacer(minLength: 12)
+                    Text("⌘F").font(.caption)
+                  }.frame(idealWidth: 190, maxWidth: 230).foregroundStyle(.secondary)
+                }.keyboardShortcut("f").help("搜索媒体库")
               }
             }
-        }.navigationSplitViewStyle(.balanced)
-          // macOS retains pushed destinations in the split view, above the detail root.
-          .id(route).id(navigationID)
+          }
+        }.navigationSplitViewStyle(.balanced).id(navigationID)
+          .environment(\.mediaStack, stack)
           .environment(\.catalogLocations, locations)
           .environment(\.colorScheme, appearance.scheme ?? scheme)
           .frame(minWidth: 560, minHeight: 410)
@@ -298,7 +311,21 @@ extension MediaShell {
     private func selectRoute(_ target: MediaRoute) {
       if target == .search && route != .search { previousRoute = route }
       if narrowWindow { narrowColumns = .detailOnly }
-      if route == target { navigationID = UUID() } else { route = target }
+      var transaction = Transaction()
+      transaction.disablesAnimations = true
+      withTransaction(transaction) {
+        if route == .home, target == .home, stack.destinations.count == 1,
+          let dismiss = stack.homeDetail
+        {
+          dismiss()
+          return
+        }
+        if stack.requiresReset(from: route, to: target) {
+          stack = MediaStack()
+          navigationID = UUID()
+        }
+        route = target
+      }
     }
 
     private func entry(_ target: MediaRoute, _ title: String, _ icon: String) -> some View {

@@ -249,7 +249,8 @@
       #expect(model.paused && model.error.contains("播放中断"))
     }
 
-    @Test func sessionExitHandlesWindowNotifications() async throws {
+    @Test(ExclusiveAppKitInput())
+    func sessionExitHandlesWindowNotifications() async throws {
       let client = PlaybackClient(address: "http://127.0.0.1:1")
       let model = PlayerModel(client: client, downloads: nil)
       var info = SessionInfo()

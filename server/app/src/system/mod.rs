@@ -1,8 +1,8 @@
-use crate::cache::reads::Reads;
-use crate::db::Database;
-use crate::jobs::{ScanQueue, TaskFeed};
-use crate::resources::Diagnostics;
-use crate::search::Search;
+use crate::infrastructure::cache::reads::Reads;
+use crate::infrastructure::db::Database;
+use crate::infrastructure::resources::Diagnostics;
+use crate::library::search::Search;
+use crate::tasks::jobs::{ScanQueue, TaskFeed};
 use mymedia_core::Budget;
 use std::sync::Arc;
 
@@ -32,4 +32,5 @@ impl System {
 }
 
 #[cfg(test)]
+#[path = "../../../tests/app/system/tests.rs"]
 mod tests;

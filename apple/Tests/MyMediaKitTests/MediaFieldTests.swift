@@ -12,7 +12,8 @@
 
   @MainActor
   struct MediaFieldTests {
-    @Test func nativeEditingCommitsOnlyOnReturn() async throws {
+    @Test(ExclusiveAppKitInput())
+    func nativeEditingCommitsOnlyOnReturn() async throws {
       @Bindable var model = FieldModel()
       let field = TextField("播放列表名称", text: $model.name)
         .mediaField()

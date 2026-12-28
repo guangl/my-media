@@ -57,7 +57,7 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
 
     def record():
         return db.execute(
-            """SELECT id,fields,removed,missing_since FROM mymedia.catalog WHERE path=%s""",
+            """SELECT id,meta_title,removed,missing_since FROM mymedia.catalog WHERE path=%s""",
             (str(source / "Keep.mp4"),),
         ).fetchone()
 
@@ -79,7 +79,7 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
             wait(lambda: db.execute(
                 "SELECT count(*) FROM mymedia.catalog WHERE thumbnail<>'' AND claim IS NULL"
             ).fetchone()[0] == 2)
-            db.execute("""UPDATE mymedia.catalog SET fields=fields||'{"title":"Keep edited"}'::jsonb,
+            db.execute("""UPDATE mymedia.catalog SET meta_title='Keep edited',
                            locked=ARRAY['title'], revision=revision+1 WHERE path=%s""",
                        (str(source / "Keep.mp4"),))
             original = record()

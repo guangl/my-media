@@ -32,7 +32,8 @@
       try host.click(CGPoint(x: frame.maxX + 6 + MediaMetrics.inlineHeight / 2, y: frame.midY))
     }
 
-    @Test func loadingDoesNotInterruptChineseComposition() async throws {
+    @Test(ExclusiveAppKitInput())
+    func loadingDoesNotInterruptChineseComposition() async throws {
       let model = SearchModel()
       let host = SubscriptionWindow(SearchFixture(model: model), width: 200)
       defer { host.close() }
@@ -51,7 +52,8 @@
       #expect(model.submissions == 0)
     }
 
-    @Test func loadingKeepsTheEditorAndClearingRestoresFocusWithoutSubmitting() async throws {
+    @Test(ExclusiveAppKitInput())
+    func loadingKeepsTheEditorAndClearingRestoresFocusWithoutSubmitting() async throws {
       let model = SearchModel()
       let host = SubscriptionWindow(SearchFixture(model: model), width: 180)
       defer { host.close() }
@@ -70,7 +72,8 @@
       #expect(model.submissions == 0)
     }
 
-    @Test func disabledSearchCannotBeCleared() async throws {
+    @Test(ExclusiveAppKitInput())
+    func disabledSearchCannotBeCleared() async throws {
       let model = SearchModel()
       model.query = "保留"
       let host = SubscriptionWindow(SearchFixture(model: model).disabled(true), width: 180)

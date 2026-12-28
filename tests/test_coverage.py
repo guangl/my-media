@@ -11,63 +11,61 @@ import ci_scope
 
 
 class ScopeTests(unittest.TestCase):
-    def test_only_isolated_client_changes_are_eligible(self):
-        self.assertEqual(ci_scope.scope(["web/src/app.ts", "web/public/icon.svg"]), "web")
-        self.assertEqual(ci_scope.scope(["apple/Sources/App.swift", "apple/Phone/a"]), "apple")
-        for path in ("contracts/system.bin", "server/app/src/a.rs", "tests/m3.py", "deploy/Dockerfile",
-                     ".github/workflows/ci.yml", "web/package.json", "apple/Phone/App.xcconfig", "new/file"):
-            self.assertEqual(ci_scope.scope(["web/src/x", path]), "full")
-        self.assertEqual(ci_scope.scope(["apple/old", "web/new"]), "full")
-        self.assertEqual(ci_scope.scope([]), "full")
+    def test_only_linux_inputs_require_an_image(self):
+        local = ["apple/Sources/App.swift", "web/src/app.ts", "docs/style.html", "README.md",
+                 "server/tests/app/test.rs", "deploy/package-macos.sh",
+                 "tests/browser.py", "site/index.html", ".github/workflows/community.yml"]
+        self.assertEqual(ci_scope.scope(local), "local")
+        self.assertEqual(ci_scope.scope([]), "local")
+        for path in ("contracts/system.bin", "server/app/src/a.rs", "server/subscriptions", ".gitmodules",
+                     "tests/fixtures/schema_v1.sql", "deploy/monitoring/dashboard.json",
+                     "tests/release.py", "tests/monitoring.py", "deploy/Dockerfile", "deploy/compose.yaml",
+                     ".github/workflows/ci.yml", ".dockerignore", "new/file"):
+            self.assertEqual(ci_scope.scope([path, *local]), "linux", path)
 
-    def test_requires_exact_passing_baseline_and_never_skips_manual_checks(self):
-        sha = "a" * 40
-        with (
-            TemporaryDirectory() as directory,
-            patch("ci_scope.subprocess.check_output") as diff,
-            patch("ci_scope.subprocess.run") as git,
-        ):
+    def test_forks_and_manual_runs_always_use_full_verification(self):
+        with patch("ci_scope.subprocess.run") as git:
+            for head in ("external/fork", "", None):
+                self.assertEqual(ci_scope.plan("pull_request", "a" * 40, "org/repo", head), "full")
+            self.assertEqual(ci_scope.plan("workflow_dispatch", "", "org/repo", None), "full")
+            git.assert_not_called()
+
+    def test_push_and_internal_pr_use_diff_without_coverage_cache(self):
+        with patch("ci_scope.subprocess.run") as git, patch("ci_scope.subprocess.check_output") as diff:
             git.return_value.returncode = 0
-            diff.return_value = b"web/src/a.ts\0"
-            record = Path(directory) / "counts.json"
-            counts = dict(server="9/10", web="10/10", apple="91/100")
-            record.write_text(json.dumps(dict(sha=sha, **counts)))
             for event in ("push", "pull_request"):
-                self.assertEqual(ci_scope.plan(event, sha, True, record), ("web", counts))
-            self.assertEqual(ci_scope.plan("workflow_dispatch", sha, True, record), ("full", {}))
-            self.assertEqual(ci_scope.plan("push", sha, False, record), ("full", {}))
-            self.assertEqual(ci_scope.plan("push", "b" * 40, True, record), ("full", {}))
-            for invalid in ("{}", "bad json", json.dumps(dict(counts, sha=sha, apple="89/100"))):
-                record.write_text(invalid)
-                self.assertEqual(ci_scope.plan("push", sha, True, record), ("full", {}))
+                for size in (40, 64):
+                    args = (event, "a" * size, "org/repo", "org/repo")
+                    diff.return_value = b"web/src/a.ts\0apple/a\0"
+                    self.assertEqual(ci_scope.plan(*args), "local")
+                    diff.return_value += b"server/app/src/a.rs\0"
+                    self.assertEqual(ci_scope.plan(*args), "linux")
+            self.assertIn("--no-renames", diff.call_args.args[0])
+            git.return_value.returncode = 1
+            diff.side_effect = OSError
+            self.assertEqual(ci_scope.plan(*args), "linux")
+            git.assert_called_with(["git", "fetch", "--no-tags", "--depth=1", "origin", args[1]], check=True)
+            for base in ("", "0" * 40, "invalid"):
+                self.assertEqual(ci_scope.plan("push", base, "org/repo", None), "linux")
 
-    def test_partial_runs_cannot_mask_failed_jobs_or_missing_fresh_counts(self):
-        for selected, active in (("web", ci_scope.WEB_JOBS), ("apple", ci_scope.APPLE_JOBS),
-                                 ("full", ci_scope.ALL_JOBS)):
-            jobs = {name: dict(result="success" if name in active else "skipped", outputs={})
-                    for name in ci_scope.ALL_JOBS}
-            jobs["acceptance"] = dict(result="skipped")
-            jobs["changes"] = dict(result="success", outputs=dict(scope=selected))
-            for platform in ci_scope.PLATFORMS:
-                owner = "apple" if platform == "apple" else "server-web"
-                jobs[owner if owner in active else "changes"]["outputs"][platform] = "9/10"
-            self.assertEqual(ci_scope.verify(jobs, "push"), dict.fromkeys(ci_scope.PLATFORMS, "9/10"))
-            for result in ("skipped", "failure", "cancelled", "success"):
-                with patch.dict(jobs["acceptance"], result=result):
-                    if selected == "full" and result == "success":
-                        ci_scope.verify(jobs, "workflow_dispatch")
-                    else:
-                        with self.assertRaises(SystemExit):
-                            ci_scope.verify(jobs, "workflow_dispatch")
-            for job in ci_scope.ALL_JOBS:
-                with patch.dict(jobs[job], result="failure"), self.assertRaises(SystemExit):
-                    ci_scope.verify(jobs, "push")
-            for platform in ci_scope.PLATFORMS:
-                owner = "apple" if platform == "apple" else "server-web"
-                source = owner if owner in active else "changes"
-                for value in ("", "899/1000"):
-                    with patch.dict(jobs[source]["outputs"], {platform: value}), self.assertRaises(SystemExit):
-                        ci_scope.verify(jobs, "push")
+    def test_full_gate_requires_every_job_and_fresh_platform_counts(self):
+        jobs = {name: dict(result="success", outputs={}) for name in ci_scope.FULL_JOBS}
+        jobs["changes"] = dict(result="success", outputs=dict(scope="full"))
+        jobs["server-web"]["outputs"].update(server="9/10", web="10/10")
+        jobs["apple"]["outputs"]["apple"] = "91/100"
+        ci_scope.verify(jobs)
+        for selected in ("local", "linux"):
+            with patch.dict(jobs["changes"]["outputs"], scope=selected), self.assertRaises(SystemExit):
+                ci_scope.verify(jobs)
+        for name in jobs:
+            for result in ("skipped", "failure", "cancelled"):
+                with patch.dict(jobs[name], result=result), self.assertRaises(SystemExit):
+                    ci_scope.verify(jobs)
+        for platform in ("server", "web", "apple"):
+            owner = "apple" if platform == "apple" else "server-web"
+            for value in ("", "899/1000"):
+                with patch.dict(jobs[owner]["outputs"], {platform: value}), self.assertRaises(SystemExit):
+                    ci_scope.verify(jobs)
 
 
 class CoverageTests(unittest.TestCase):
@@ -77,9 +75,10 @@ class CoverageTests(unittest.TestCase):
             path.write_text("//! Formats\npub(crate) use video::Container;\nmod video;\n")
             self.assertTrue(check_coverage.declaration_only(path))
             path = path.with_name("lib.rs")
-            path.write_text("pub use video::Container;\npub mod audio;\n#[cfg(test)]\nmod tests;\n")
+            path.write_text("pub use video::Container;\npub mod audio;\n#[cfg(test)]\n#[path = \"../../tests/app/audio/tests.rs\"]\nmod tests;\n")
             self.assertTrue(check_coverage.declaration_only(path))
-            path.write_text("#[cfg(test)]\npub(super) use text::test_helper;\nfn play() {}\n")
+            self.assertEqual(list(check_coverage.test_lines(path)), [3, 4, 5])
+            path.write_text("#[cfg(test)]\npub(super) use text::{first, second};\nfn play() {}\n")
             self.assertFalse(check_coverage.declaration_only(path))
             self.assertEqual(list(check_coverage.test_lines(path)), [1, 2])
 
@@ -150,12 +149,15 @@ class CoverageTests(unittest.TestCase):
         with TemporaryDirectory() as directory, patch.object(check_coverage, "ROOT", Path(directory)):
             server = Path(directory) / "server"
             owned = {server / path for path in (
-                "app/src/translation_client/mod.rs", "crates/core/src/request.rs",
-                "another/src/main.rs", "disc/read.c",
+                "app/src/infrastructure/translation_client/mod.rs", "crates/core/src/request.rs",
+                "another/src/main.rs", "disc/read.c", "inspector/core/src/tracks.rs",
+                "translation/core/src/lib.rs", "subscriptions/core/src/lib.rs",
             )}
-            for path in owned | {server / name / "src/main.rs" for name in ("metadata", "translation", "subscriptions")}:
+            excluded = {server / "tests/app/audio/tests.rs", server / "tests/crates/core/tests.rs"}
+            excluded.update(server / name / "src/main.rs" for name in ("metadata", "translation", "subscriptions", "inspector", "organizer", "subtitles"))
+            for path in owned | excluded:
                 path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_text("fn send() {}" if path.name == "mod.rs" else "")
+                path.write_text("fn send() {}" if path.name in {"mod.rs", "lib.rs"} else "")
             with patch("check_coverage.lcov") as lcov:
                 check_coverage.server()
                 lcov.assert_called_once_with("server", owned)

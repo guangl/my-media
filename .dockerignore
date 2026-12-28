@@ -17,16 +17,18 @@
 server/disc/compile_commands.json
 server/disc/mymedia-disc
 server/disc/.cache/clangd/
-server/translation/
-server/subscriptions/
+server/translation/*
+!server/translation/core/
+!server/translation/core/**
+server/subscriptions/*
+!server/subscriptions/core/
+!server/subscriptions/core/**
 server/metadata/.git
 server/metadata/coverage/
 
-server/subtitles/.git
-server/subtitles/coverage/
-
-server/organizer/.git
 server/organizer/coverage/
-
-server/inspector/.git
 server/inspector/coverage/
+server/subtitles/coverage/
+server/subtitles/.git
+server/organizer/.git
+server/inspector/.git

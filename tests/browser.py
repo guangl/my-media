@@ -7,6 +7,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Thread
 from urllib.parse import parse_qs
+from urllib.request import urlopen
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -174,8 +175,10 @@ with TemporaryDirectory() as tmp, sync_playwright() as playwright:
     notifications = ThreadingHTTPServer(("127.0.0.1", 0), NotificationFixture)
     notifications.messages = []
     Thread(target=notifications.serve_forever, daemon=True).start()
-    # Exercise the editable Redis form even when CI supplies a managed cache.
-    with server(root, 1, MYMEDIA_REDIS_URL="", MYMEDIA_APPRISE_URL=f"http://127.0.0.1:{notifications.server_port}", MYMEDIA_DATABASE_URL="", MYMEDIA_SCAN_RETRIES="0") as api:
+    with server(root, 1, MYMEDIA_VALKEY_URL="", MYMEDIA_APPRISE_URL=f"http://127.0.0.1:{notifications.server_port}",
+                MYMEDIA_APPRISE_KEY="local-test", MYMEDIA_APPRISE_TAG="test", MYMEDIA_APPRISE_SUCCESS="1",
+                MYMEDIA_APPRISE_FAILURE="1", MYMEDIA_APPRISE_METADATA_FAILURE="1",
+                MYMEDIA_DATABASE_URL="", MYMEDIA_SCAN_RETRIES="0") as api:
         browser = playwright.chromium.launch(channel="chrome", headless=True)
         page = browser.new_page(viewport={"width": 390, "height": 850})
         page.set_default_timeout(8000)
@@ -307,44 +310,9 @@ with TemporaryDirectory() as tmp, sync_playwright() as playwright:
         assert page.get_by_label("数据库名称").input_value()==config["dbname"]
         page.get_by_text("测试数据库连接").click()
         page.get_by_text("PostgreSQL 查询成功").wait_for()
-        page.get_by_text("Redis · 搜索缓存").click()
-        redis_card=page.locator("details").filter(has_text="Redis · 搜索缓存")
-        redis_card.get_by_label("Redis 地址").fill("redis://127.0.0.1:1/0")
-        redis_card.get_by_text("验证并保存").click()
-        redis_card.get_by_text("本次未保存",exact=False).wait_for()
-        page.get_by_text("qBittorrent · 下载保护").click()
-        page.get_by_label("服务根地址").fill("http://127.0.0.1:1")
-        page.get_by_label("用户名", exact=True).fill("probe")
-        card=page.locator("details").filter(has_text="qBittorrent · 下载保护")
-        with page.expect_response("**/Services") as response:
-            card.get_by_text("测试接口").click()
-        assert not response.value.ok
-        card.locator(".serviceDescription").click()
-        assert not page.get_by_label("服务根地址").is_visible()
-        card.locator("summary").click()
-        assert page.get_by_label("用户名",exact=True).input_value()=="probe"
-        assert redis_card.get_by_label("Redis 地址").is_visible()
-        with ThreadingHTTPServer(("127.0.0.1",0),DownloadFixture) as qb:
-            qb.login_page=False
-            Thread(target=qb.serve_forever,daemon=True).start()
-            address=f"http://127.0.0.1:{qb.server_port}"
-            page.get_by_label("服务根地址").fill(address)
-            page.get_by_label("用户名",exact=True).fill("")
-            card.get_by_label("密码",exact=True).fill("test-only")
-            card.get_by_text("验证并保存").click()
-            card.get_by_text("可读取下载列表，配置已保存",exact=False).wait_for()
-            review.get_by_text("已保存服务 · qbittorrent").wait_for()
-            assert "test-only" not in review.inner_text()
-            qb.login_page=True
-            card.get_by_label("密码",exact=True).fill("replacement")
-            card.get_by_text("验证并保存").click()
-            card.get_by_text("未收到有效的下载列表",exact=False).wait_for()
-            with psycopg.connect(url) as check_db:
-                assert check_db.execute("SELECT secret FROM mymedia.services WHERE provider='qbittorrent'").fetchone()==("test-only",)
-            page.once("dialog", lambda dialog: dialog.accept())
-            card.get_by_text("移除配置").click()
-            card.get_by_text("配置已移除").wait_for()
-            qb.shutdown()
+        assert not page.locator("#services, #notifications").count()
+        assert page.locator("details.serviceCard").count() == 1
+        review.get_by_text("已配置服务 · apprise").wait_for()
         page.get_by_role("link",name="媒体库",exact=True).click()
         lang = page.get_by_role("combobox",name="元数据语言")
         assert lang.input_value()=="简体中文（中国大陆）"
@@ -381,31 +349,13 @@ with TemporaryDirectory() as tmp, sync_playwright() as playwright:
         assert api("Catalog", {"libraryId": library})["provider"] == "auto"
         assert api("ListLibraries")["libraries"][0]["language"]=="ja-JP"
         page.goto(api.base + "/settings")
-        notices=page.locator("#notifications")
-        notices.get_by_label("配置密钥").fill("local-test")
-        notices.get_by_label("通知标签（可选）").fill("test")
-        notices.get_by_role("switch",name="启用通知").check()
-        notices.get_by_text("扫描完成",exact=True).click()
-        notices.get_by_text("扫描失败",exact=True).click()
-        notices.get_by_text("元数据采集失败",exact=True).click()
-        notices.get_by_text("发送测试通知").click()
-        notices.get_by_text("Apprise 已接受测试通知").wait_for()
-        assert notifications.messages[-1]["tag"]=="test"
-        notices.get_by_text("保存通知设置").click()
-        notices.get_by_text("通知设置已保存").wait_for()
+        target = api.base + "/manage/apprise"
+        assert page.request.post(target, data={"action": "test"}).ok
+        assert notifications.messages[-1]["tag"] == "test"
+        assert page.request.post(target, data={"action": "save"}).status == 400
+        assert not page.request.post(target, data={"action": "test", "key": "other"}).ok
+        assert "local-test" not in page.request.get(target).text()
         page.emulate_media(color_scheme="light")
-        notices.get_by_text("移除通知配置").wait_for()
-        for width in (1440, 390):
-            page.set_viewport_size({"width": width, "height": 850})
-            assert notices.evaluate("el => el.scrollWidth <= el.clientWidth")
-            if width == 1440:
-                tops = notices.get_by_role("checkbox").evaluate_all(
-                    "boxes => boxes.map(box => box.getBoundingClientRect().top)"
-                )
-                assert len(tops) == 3 and max(tops) - min(tops) < 1, tops
-            if dest := os.getenv("MYMEDIA_SCREENSHOT_DIR"):
-                notices.screenshot(animations="disabled", path=Path(dest) / f"notifications-{width}.png")
-        assert "local-test" not in page.request.get(api.base+"/manage/apprise").text()
         review.get_by_role("heading", name="媒体中心", exact=True).wait_for()
         review.get_by_text("PostgreSQL 已连接").wait_for()
         review.get_by_text("缓存上限 12 GiB").wait_for()
@@ -480,8 +430,8 @@ with TemporaryDirectory() as tmp, sync_playwright() as playwright:
         # failure while we exercise the retry controls on its detail page.
         library = api("ListLibraries")["libraries"][0]["id"]
         with psycopg.connect(url) as db:
-            rules, = db.execute("SELECT rules::text FROM mymedia.library WHERE id=%s", (library,)).fetchone()
-            db.execute("""UPDATE mymedia.library SET rules=rules || '{"watch":false}'::jsonb,
+            rules, = db.execute("SELECT watch FROM mymedia.library WHERE id=%s", (library,)).fetchone()
+            db.execute("""UPDATE mymedia.library SET watch=false,
                           dirty_at=NULL WHERE id=%s""", (library,))
         a.rename(root / "gone")
         failed = api("ManageTask", {"action": "scan", "id": library})["id"]
@@ -501,7 +451,7 @@ with TemporaryDirectory() as tmp, sync_playwright() as playwright:
         page.get_by_text("电影样例 · 已完成").wait_for()
         tasks = api("ListTasks")["tasks"]
         with psycopg.connect(url) as db:
-            db.execute("UPDATE mymedia.library SET rules=%s::jsonb WHERE id=%s", (rules, library))
+            db.execute("UPDATE mymedia.library SET watch=%s WHERE id=%s", (rules, library))
         # Restoring the root may trigger mount recovery.
         # Retrying must update the original task, never add another manual scan.
         expected = {task["id"], manual_failure, failed}
@@ -655,7 +605,9 @@ with TemporaryDirectory() as tmp, sync_playwright() as playwright:
             "Browser OK: settings, permissions, schedules, stream sharing, filters, subscriptions, mobile width"
         )
 
-        api("Services", dict(action="save", provider="bangumi", secret="saved-token"))
+        api("Services", dict(action="save", provider="bangumi", secret="saved-token"), 400)
+        with psycopg.connect(url) as check_db:
+            check_db.execute("INSERT INTO mymedia.services VALUES ('bangumi', 'https://example.invalid', '', 'saved-token')")
 
     with ThreadingHTTPServer(("127.0.0.1", 0), DownloadFixture) as qb:
         qb.login_page = qb.logged_in = False
@@ -680,22 +632,25 @@ with TemporaryDirectory() as tmp, sync_playwright() as playwright:
             page.set_default_timeout(8000)
             page.goto(api.base + "/setup")
             page.get_by_role("link",name="设置",exact=True).click()
-            for title in ("Bangumi", "qBittorrent"):
-                card = page.locator("details.serviceCard").filter(has_text=title)
-                card.locator("summary").click()
-                card.get_by_text("环境变量", exact=True).wait_for()
-                assert not card.locator("input").count()
-                assert card.get_by_text("测试接口").is_visible()
-            card.get_by_text("测试接口").click()
-            card.get_by_text("可读取下载列表", exact=False).wait_for()
+            page.locator("#review").get_by_text("已配置服务 · tmdb、bangumi、qbittorrent", exact=False).wait_for()
+            assert not page.locator("#services, #notifications").count()
+            assert "fixture-" not in page.locator("#review").inner_text()
+            qb.login_page = True
+            api("Services", dict(action="test", provider="qbittorrent"), 400)
             assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
             browser.close()
         qb.shutdown()
+    legacy = root / "3/config/apprise.json"
+    legacy.parent.mkdir(parents=True, exist_ok=True)
+    legacy.write_text('{"key":"saved-token","enabled":true,"success":true}')
     with server(root, 3, MYMEDIA_TMDB_API_KEY=" ", MYMEDIA_BANGUMI_TOKEN=" ",
                 MYMEDIA_QBITTORRENT_URL=" ", MYMEDIA_QBITTORRENT_PASSWORD="unused") as api:
         services = api("Services", {"action":"list"}).get("services",[])
-        assert not any(s["provider"] in ("tmdb", "qbittorrent") for s in services)
-        assert any(s["provider"] == "bangumi" and s.get("endpoint") for s in services)
+        assert not any(s["provider"] in ("tmdb", "bangumi", "qbittorrent") for s in services)
         with psycopg.connect(url) as check_db:
             assert check_db.execute("SELECT secret FROM mymedia.services WHERE provider='bangumi'").fetchone() == ("saved-token",)
-        print("Service environment overrides and fallback OK")
+        with urlopen(api.base + "/manage/apprise") as response:
+            status = json.load(response)
+            assert not status["configured"] and not status["enabled"]
+        assert "saved-token" in legacy.read_text()
+        print("Environment-only services OK")

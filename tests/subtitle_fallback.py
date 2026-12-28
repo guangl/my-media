@@ -1,6 +1,5 @@
 """Exercise same-name subtitle fallback and recovery against isolated local providers."""
 
-import json
 import os
 import shutil
 import tempfile
@@ -11,6 +10,7 @@ from threading import Event, Thread
 from urllib.request import urlopen
 
 import psycopg
+import translation_rpc
 from harness import server, url, wait_for, wait_for_idle_library
 from subscription_timing import (
     CHINESE,
@@ -291,14 +291,14 @@ def main():
                 self.send(404)
 
         def do_POST(self):
-            request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            request = translation_rpc.request(self)
             texts = request["texts"]
-            if self.path == "/standby/translate":
+            if self.path == "/standby" + translation_rpc.TRANSLATE:
                 requested.append("private-standby" if PRIVATE_LINE in texts else "public-standby")
                 assert self.headers.get("Authorization") == "Bearer backup"
                 self.send(503)
                 return
-            assert self.path == "/translate"
+            assert self.path == translation_rpc.TRANSLATE
             assert self.headers.get("Authorization") == "Bearer fixture"
             if texts == [PRIVATE_LINE] * 12:
                 requested.append("private-primary")
@@ -306,14 +306,14 @@ def main():
                 return
             if texts == [KOREAN] * 12:
                 assert request["subtitle"] and request["target_language"] == "en-GB"
-                self.send(200, json.dumps({"translations": [ALTERNATE] * 12, "proofread": True}).encode())
+                translation_rpc.reply(self, [ALTERNATE] * 12, proofread=True)
                 return
             assert request["subtitle"] and texts == [JAPANESE] * len(texts)
             batches.append(len(texts))
             if len(texts) == 1 and not restored.is_set():
                 self.send(503)
                 return
-            self.send(200, json.dumps({"translations": [ALTERNATE] * len(texts)}).encode())
+            translation_rpc.reply(self, [ALTERNATE] * len(texts))
 
     with psycopg.connect(url, autocommit=True) as db, tempfile.TemporaryDirectory() as tmp:
         if (
@@ -354,7 +354,7 @@ def main():
                 MYMEDIA_TRANSLATION_TOKEN="fixture",
                 MYMEDIA_TRANSLATION_FALLBACK_URL=base + "/standby",
                 MYMEDIA_TRANSLATION_FALLBACK_TOKEN="backup",
-                MYMEDIA_REDIS_URL="",
+                MYMEDIA_VALKEY_URL="",
                 MYMEDIA_SUBSCRIPTIONS_URL="",
             ) as api:
                 exercise(api, db, root, template, inbox, requested, batches, restored)

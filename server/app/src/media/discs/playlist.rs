@@ -1,6 +1,7 @@
 //! Select the longest playable Blu-ray playlist. Map PlayItem timestamps
 //! through the selected angle’s own CLPI before constructing byte ranges.
-use super::{Image, Layout, Title, bluray_number};
+use super::{Image, Layout, Title};
+use media_organizer_core::identify::bluray_number;
 use std::collections::BTreeMap;
 
 fn integer(data: &[u8], offset: usize) -> Option<u32> {

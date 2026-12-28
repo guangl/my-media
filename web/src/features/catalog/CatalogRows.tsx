@@ -1,5 +1,5 @@
 import { codecs } from "./mediaFacts";
-import { localArtwork } from "./artwork";
+import { localArtwork } from "../common/artwork";
 import { info } from "../libraries/fields";
 import { Poster } from "../common/Poster";
 import { Checkbox, UnstyledButton } from "@mantine/core";
@@ -43,11 +43,13 @@ export function catalogImage(item: CatalogItem, kind: string) {
 
 export function CatalogRows({
   more,
+  cards,
   rows,
   kind,
   edit,
 }: {
   more: React.ReactNode;
+  cards?: React.ReactNode;
   rows: Row<typeof catalogFeatures, CatalogItem>[];
   kind: string;
   edit: (item: CatalogItem) => void;
@@ -127,6 +129,7 @@ export function CatalogRows({
             : "mediaGrid"
         }
       >
+        {cards}
         {rows.map((row) => render(row))}
       </div>
       {more}

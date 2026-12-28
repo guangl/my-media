@@ -21,26 +21,18 @@ class Provider(BaseHTTPRequestHandler):
     responsive = Event()
 
     def do_GET(self):
-        assert self.path.endswith("/health") and self.headers["X-Api-Key"] == "dummy"
+        assert self.path.startswith("/api/v2/torrents/info?filter=")
         if not self.responsive.is_set():
             self.responsive.wait(12)
             return
         self.send_response(200)
         self.end_headers()
-        self.wfile.write(b'{"code":200}')
+        self.wfile.write(b"[]")
 
 
-def playback(page, api, db, media, port):
+def playback(page, api, db, media):
+    Provider.responsive.set()
     api("Configure", {"apply": True, "serverName": "Overview", "cacheGib": 1})
-    api(
-        "Services",
-        {
-            "action": "save",
-            "provider": "sublarr",
-            "endpoint": f"http://127.0.0.1:{port}",
-            "secret": "dummy",
-        },
-    )
     lib = api(
         "CreateLibrary",
         {
@@ -64,11 +56,12 @@ def playback(page, api, db, media, port):
     page.get_by_role("link", name="概览", exact=True).click()
     page.get_by_text("连接与目录诊断", exact=True).click()
     diagnose = page.get_by_role("button", name="生成诊断报告")
+    Provider.responsive.clear()
     diagnose.click()
-    page.get_by_text("sublarr · 检测超时", exact=False).wait_for(timeout=15000)
+    page.get_by_text("qbittorrent · 检测超时", exact=False).wait_for(timeout=15000)
     Provider.responsive.set()
     diagnose.click()
-    page.get_by_text("sublarr · 连接成功", exact=False).wait_for()
+    page.get_by_text("qbittorrent · 连接成功", exact=False).wait_for()
 
     def read(session):
         with urlopen(
@@ -264,7 +257,7 @@ with (
     )
     Thread(target=http.serve_forever, daemon=True).start()
     try:
-        with server(root, 1) as api:
+        with server(root, 1, MYMEDIA_QBITTORRENT_URL=f"http://127.0.0.1:{http.server_port}") as api:
             browser = pw.chromium.launch(channel="chrome")
             page = browser.new_page()
             page.set_default_timeout(9000)
@@ -280,7 +273,7 @@ with (
                 return set.call(this,key,value)
               }
             """)
-            playback(page, api, db, media, http.server_port)
+            playback(page, api, db, media)
             logs(page, db)
             if save:
                 save()
