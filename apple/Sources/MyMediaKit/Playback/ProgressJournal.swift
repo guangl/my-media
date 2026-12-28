@@ -4,6 +4,28 @@ import MyMediaTransport
 import Observation
 import SwiftProtobuf
 
+// Replaying the lead-in or receiving a stale native clock sample must not
+// rewind the saved episode. An explicit seek starts a new timeline.
+struct ResumeCheckpoint {
+  private(set) var position = 0.0
+  private(set) var explicitlySought = false
+
+  @MainActor mutating func start(at saved: Double, back: Int, fromStart: Bool) -> Double {
+    explicitlySought = false
+    position = fromStart ? 0 : saved
+    return PlayerModel.startPosition(position, back: back, fromStart: fromStart)
+  }
+
+  mutating func seek(to target: Double) {
+    explicitlySought = true
+    position = target
+  }
+
+  mutating func advance(to time: Double) {
+    if time.isFinite { position = max(position, time) }
+  }
+}
+
 // Only the current progress update carries live measurements. Never persist them for replay.
 struct PlaybackSample {
   let session: String
@@ -37,15 +59,17 @@ final class ProgressJournal {
   static let shared = ProgressJournal()
   private let storage: UserDefaults
   @ObservationIgnored private var sending = [String: [CheckedContinuation<Void, Never>]]()
+  @ObservationIgnored private var closing = [String: [String: String]]()
   private(set) var rejected = [String: Set<String>]()
   init(storage: UserDefaults = .standard) { self.storage = storage }
   private func key(_ address: String) -> String { "MyMedia.pending." + address }
   func pending(_ address: String) -> [String: Data] {
     storage.dictionary(forKey: key(address)) as? [String: Data] ?? [:]
   }
-  func record(_ req: WatchRequest, for address: String) {
+  func record(_ req: WatchRequest, for address: String, closingLibrary: String? = nil) {
     guard let data = try? req.serializedData() else { return }
     var pending = pending(address)
+    if let closingLibrary { closing[address, default: [:]][req.session] = closingLibrary }
     pending[req.session] = data
     rejected[address]?.remove(req.session)
     storage.set(pending, forKey: key(address))
@@ -101,11 +125,17 @@ final class ProgressJournal {
         }
         continue
       }
-      var current = pending(address)
-      if current[session] == bytes {
-        current[session] = nil
-        storage.set(current, forKey: key(address))
-      }
+      acknowledge(address, session: session, matching: bytes)
+    }
+  }
+
+  private func acknowledge(_ address: String, session: String, matching bytes: Data) {
+    var current = pending(address)
+    guard current[session] == bytes else { return }
+    current[session] = nil
+    storage.set(current, forKey: key(address))
+    if let library = closing[address]?.removeValue(forKey: session) {
+      ViewingChanges.shared.playbackSaved(address, library: library)
     }
   }
 }

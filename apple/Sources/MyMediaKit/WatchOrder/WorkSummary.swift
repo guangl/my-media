@@ -155,6 +155,13 @@ struct EpisodeSummary: View {
     revisions[server, default: 0] += 1
   }
 
+  func playbackSaved(_ server: String, library: String? = nil) {
+    ShelfStore.shared(PlaybackClient(address: server)).preview = nil
+    RecentEpisodes.shared.invalidate(server, library: library)
+    CatalogPreviewStore.shared.invalidate(server)
+    revisions[server, default: 0] += 1
+  }
+
   func sourcesDeleted(_ server: String) {
     CatalogPreviewStore.shared.invalidate(server)
     revisions[server, default: 0] += 1

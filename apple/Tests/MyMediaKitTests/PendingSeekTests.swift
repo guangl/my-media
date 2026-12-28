@@ -62,3 +62,85 @@ import Testing
   for _ in 0..<100 where !model.ended { try await Task.sleep(for: .milliseconds(10)) }
   #expect(model.ended && model.paused && !model.waiting)
 }
+
+@Test @MainActor func endDuringScrubDoesNotReplaceTheRequestedCreditPosition() async throws {
+  let model = PlayerModel(client: PlaybackClient(address: "file:///invalid"), downloads: nil)
+  defer { model.close() }
+  let item = AVPlayerItem(asset: AVMutableComposition())
+  model.native.replaceCurrentItem(with: item)
+  model.paused = false
+  model.current = 1340.87
+  model.watchEnd(of: item)
+  let generation = model.pendingSeek.begin(model.current)
+  NotificationCenter.default.post(name: AVPlayerItem.didPlayToEndTimeNotification, object: item)
+  try await Task.sleep(for: .milliseconds(50))
+  #expect(!model.ended && !model.paused && model.pendingSeek.isCurrent(generation))
+  model.pendingSeek.complete(generation, succeeded: true)
+  let accepted = model.acceptSeek(at: model.current)
+  #expect(accepted)
+  NotificationCenter.default.post(name: AVPlayerItem.didPlayToEndTimeNotification, object: item)
+  for _ in 0..<100 where !model.ended { try await Task.sleep(for: .milliseconds(10)) }
+  #expect(model.ended && model.paused)
+}
+
+@Test @MainActor func closingAfterScrubSavesRequestedPositionDespiteOldClock() async throws {
+  for destination in [840.0, 120.0, 0.0] {
+    let address = "file:///resume-" + UUID().uuidString
+    let player = PlayerModel(client: PlaybackClient(address: address), downloads: nil)
+    let session = UUID().uuidString
+    player.info = .with {
+      $0.session = session
+      $0.duration = 1421
+    }
+    player.ready = true
+    player.seek(840)
+    if destination != 840 { player.seek(destination) }
+    player.current = min(destination, 6.68)
+    player.close()
+    let journal = ProgressJournal.shared
+    let data = try #require(journal.pending(address)[session])
+    let saved = try WatchRequest(serializedBytes: data)
+    #expect(saved.position == destination)
+    #expect(!saved.watched)
+    await journal.replay(address) { _ in }
+  }
+}
+
+@Test @MainActor func closingWhileLoadingOnlySavesAnExplicitJump() async throws {
+  for jump in [false, true] {
+    let address = "file:///loading-" + UUID().uuidString
+    let player = PlayerModel(client: PlaybackClient(address: address), downloads: nil)
+    let session = UUID().uuidString
+    player.info = .with {
+      $0.session = session
+      $0.duration = 1421
+    }
+    player.current = 836
+    if jump { player.seek(player.current + 80) }
+    player.close()
+    let journal = ProgressJournal.shared
+    if jump {
+      let bytes = try #require(journal.pending(address)[session])
+      let sample = try WatchRequest(serializedBytes: bytes)
+      #expect(sample.position == 916)
+      await journal.replay(address) { _ in }
+    } else {
+      #expect(journal.pending(address).isEmpty)
+    }
+  }
+}
+
+@Test func replacingTimelineDoesNotRecyclePendingSeekIDs() {
+  var seek = PendingSeek()
+  let old = seek.begin(60, prime: true, skipOrigin: 10)
+  seek.invalidate()
+  #expect(!seek.isCurrent(old) && !seek.priming && seek.skipOrigin == nil)
+  let latest = seek.begin(60, prime: true)
+  seek.complete(old, succeeded: true)
+  #expect(seek.isCurrent(latest) && seek.priming)
+  let early = seek.accept(60)
+  #expect(!early)
+  seek.complete(latest, succeeded: true)
+  let accepted = seek.accept(60)
+  #expect(accepted)
+}

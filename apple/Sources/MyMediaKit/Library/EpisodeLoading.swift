@@ -122,8 +122,10 @@ extension EpisodeSection {
     let saved: ContinuousClock.Instant
   }
   private var pages: [Key: Preview] = [:]
-  func invalidate(_ server: String, library: String) {
-    pages = pages.filter { $0.key.server != server || $0.key.library != library }
+  func invalidate(_ server: String, library: String? = nil) {
+    pages = pages.filter {
+      $0.key.server != server || (library != nil && $0.key.library != library)
+    }
   }
 
   func prepareFeatured(_ clip: Clip, client: PlaybackClient) async {

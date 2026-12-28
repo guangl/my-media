@@ -11,7 +11,8 @@ extension PlayerModel {
     endTask = Task { [weak self, weak item] in
       for await _ in events {
         guard !Task.isCancelled, let self, let item, item === native.currentItem else { return }
-        guard !finished, !paused, error.isEmpty else { continue }
+        // The old timeline can post an end notification during an in-flight scrub.
+        guard !finished, !paused, error.isEmpty, pendingSeek.destination == nil else { continue }
         let end = item.currentTime().seconds
         if end.isFinite && end > 0 { current = end }
         finishPlayback()
@@ -28,7 +29,7 @@ extension PlayerModel {
   }
 
   func finishPlayback() {
-    pendingSeek = PendingSeek()
+    pendingSeek.invalidate()
     ended = true
     waiting = false
     pause(true)
