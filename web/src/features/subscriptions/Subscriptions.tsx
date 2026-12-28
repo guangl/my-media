@@ -1,6 +1,7 @@
 import { useState, useEffect } from "react";
 import {
   Alert,
+  Badge,
   Menu,
   Modal,
   SegmentedControl,
@@ -174,6 +175,30 @@ export function Subscriptions() {
           ) : (
             <MediaTypes data={data} choose={setKind} />
           ))}
+        {tab === "下载任务" && (
+          <Paper p="md" withBorder>
+            <Stack gap="xs">
+              <Group gap="xs">
+                <Text fw={600}>
+                  qBittorrent{data.downloader?.connected && " " + data.downloader.version}
+                </Text>
+                <Badge variant="light" color={data.downloader?.connected ? "teal" : "gray"}>
+                  {data.downloader?.connected ? "已连接" : data.downloader ? "连接失败" : "未配置"}
+                </Badge>
+                {data.downloader?.connected && (
+                  <Text size="sm">
+                    共 {data.downloader.total} 个任务 · 下载中 {data.downloader.downloading} 个
+                  </Text>
+                )}
+              </Group>
+              <Text size="sm" c="var(--muted)">
+                {data.preview
+                  ? "验收模式仅查看下载器状态，不会提交或更改任务。"
+                  : "仅管理由片屿订阅提交的任务。"}
+              </Text>
+            </Stack>
+          </Paper>
+        )}
         {tab === "下载任务" && <TorrentDownload />}
         {tab === "下载任务" &&
           (jobs.length ? (
@@ -208,7 +233,7 @@ export function Subscriptions() {
               </Paper>
             ))
           ) : (
-            <Text>暂无服务器下载任务</Text>
+            <Text>暂无片屿订阅任务</Text>
           ))}
         {tab === "运行记录" &&
           data.events.map((e, i) => (
