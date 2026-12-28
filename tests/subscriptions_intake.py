@@ -2,9 +2,9 @@
 
 import argparse
 import json
+import os
 import shutil
 import subprocess
-import sys
 import tempfile
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -47,14 +47,14 @@ def prepare(api, db, media):
 
 
 def publish(project, root):
-    binary = project / "target/debug/mymedia-subscriptions"
-    subprocess.run(["cargo", "build", "--locked", "--target-dir", project / "target"],
-                   cwd=project, check=True)
-    output = subprocess.check_output(
-        [sys.executable, "tests/runtime.py", binary, "--media", root / "media"],
-        cwd=project, timeout=90,
+    output = root / "subscription-deliveries.json"
+    subprocess.run(
+        ["cargo", "test", "--locked", "--test", "runtime", "--", "--exact", "runtime"],
+        env=dict(os.environ, MYMEDIA_TEST_MEDIA=str(root / "media"),
+                 MYMEDIA_TEST_RESULT=str(output)),
+        cwd=project, check=True,
     )
-    targets = json.loads(output)
+    targets = json.loads(output.read_bytes())
     assert targets.keys() == FOLDERS.keys()
     return targets
 
