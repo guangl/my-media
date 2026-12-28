@@ -9,6 +9,7 @@ import { Notice } from "../ui/Notice";
 import { SearchField } from "../ui/SearchField";
 import { StepSelect } from "../common/StepSelect";
 import { AirProgress } from "./AirProgress";
+import { ConfirmWork } from "./WorkDetails";
 import { SearchResult } from "./SearchResult";
 import { labels, airSchedule, quarterTitle, indexSubscriptions, groupByWeekday } from "./model";
 import type { Kind, Show, Snapshot, VideoKind } from "./model";
@@ -22,6 +23,7 @@ export function WorkSearch({
   data: Snapshot;
   refresh: () => Promise<unknown>;
 }) {
+  const [checking, setChecking] = useState<Show>();
   const [day, setDay] = useState(0);
   const [now, setNow] = useState(Date.now);
   const [offset, setOffset] = useState(0);
@@ -74,9 +76,11 @@ export function WorkSearch({
   const { mutate } = subscribe;
   const toggle = useCallback(
     (show: Show) => {
-      mutate({ show, key: subscriptions.get(show.bgm)?.id });
+      const key = subscriptions.get(show.bgm)?.id;
+      if (!key && data.canPrepare && kind === "anime") setChecking(show);
+      else mutate({ show, key });
     },
-    [mutate, subscriptions],
+    [mutate, subscriptions, data.canPrepare, kind],
   );
   const rows = timed && results.data ? (weekdays.get(selected.weekday) ?? []) : results.data;
   const playing = rows ?? [];
@@ -245,6 +249,13 @@ export function WorkSearch({
           ))}
         </SimpleGrid>
       </Stack>
+      {checking && (
+        <ConfirmWork
+          show={checking}
+          close={() => setChecking(undefined)}
+          confirm={() => mutate({ show: checking })}
+        />
+      )}
     </Paper>
   );
 }

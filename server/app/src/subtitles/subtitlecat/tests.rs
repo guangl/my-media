@@ -1,5 +1,6 @@
 use super::{
-    ORIGIN, identifier, links, matches, opt_in, pages, paired, plausible, source_url, translation,
+    ORIGIN, candidates, identifier, links, matches, opt_in, pages, paired, plausible, source_url,
+    translation,
 };
 use crate::{media::version, subtitles::Task};
 use serde_json::json;
@@ -106,6 +107,17 @@ fn download_links_require_the_same_edition_even_when_language_folders_differ() {
     let page = source_url("/subs/100/site%40TST-001%28v1%20english%29.html").unwrap();
     let ja = r#"<a id="download_ja" href="/subs/300/site@TST-001(v1 english)-ja.srt"></a>"#;
     let zh = r#"<a id="download_zh-CN" href="/subs/500/site@TST-001(v1 english)-zh-CN.srt"></a>"#;
+    // A target-only edition may be cached but must not pass as a verified pair.
+    let (original, target) = candidates(zh.as_bytes(), &page, "zh-CN").unwrap();
+    assert!(original.is_none() && target.is_some());
+    assert!(links(zh.as_bytes(), &page, "zh-CN").is_err());
+    let other = zh.replace("v1", "v2");
+    assert!(
+        candidates(other.as_bytes(), &page, "zh-CN")
+            .unwrap()
+            .1
+            .is_none()
+    );
     let good = format!("{ja}{zh}");
     assert!(links(good.as_bytes(), &page, "zh-CN").unwrap().1.is_some());
     assert!(links(good.as_bytes(), &page, "zh-TW").unwrap().1.is_none());

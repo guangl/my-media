@@ -71,6 +71,13 @@ async fn forward(
     Path(action): Path<String>,
     Json(payload): Json<Value>,
 ) -> Response {
+    if action == "details"
+        && subscriptions::prepare::enabled()
+        && let Some(pool) = database.configured()
+    {
+        let result = subscriptions::prepare::details(pool, &payload).await;
+        return ([("cache-control", "no-store")], Json(result)).into_response();
+    }
     if !allowed(&action) {
         return StatusCode::NOT_FOUND.into_response();
     }

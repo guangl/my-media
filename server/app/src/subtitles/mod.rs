@@ -494,3 +494,29 @@ pub(crate) async fn worker(database: Arc<Database>) {
     });
     while workers.join_next().await.is_some() {}
 }
+
+pub(crate) async fn prepare(
+    w: &crate::subscriptions::prepare::Work,
+    fields: Option<&Value>,
+    episode: u64,
+) -> &'static str {
+    if setting("MYMEDIA_AUTO_CAPTION_REVIEW").as_deref() != Some("1")
+        || !library::auto_import_for(&w.root)
+    {
+        return "未开启自动字幕";
+    }
+    let result = if w.kind == "av" {
+        subtitlecat::prepare(w).await
+    } else if setting("MYMEDIA_AUTO_SUBTITLE_SOURCES").is_some_and(|s| s != "1") {
+        return "未开启在线字幕";
+    } else if let Some(fields) = fields {
+        archive::prepare(w, fields, episode).await
+    } else {
+        return "等待作品资料";
+    };
+    match result {
+        Ok(msg) => msg,
+        Err(providers::UNAVAILABLE) => "来源暂不可用，稍后重试",
+        Err(_) => "未获得可核实字幕，入库后复查",
+    }
+}

@@ -224,6 +224,17 @@ async fn collect_native<'a>(
         && (job.provider == "av"
             || (job.provider == "auto" && job.root.ends_with("/.private-video")))
     {
+        if job.automatic
+            && job.external_id.is_empty()
+            && job.locked.is_empty()
+            && let Some(id) = std::path::Path::new(&job.path)
+                .file_stem()
+                .and_then(|p| p.to_str())
+                .and_then(super::super::harvest::private_flat_number)
+            && let Some(data) = super::prepared(&job.library_id, &job.language, "av", &id).await
+        {
+            return Ok(Some(("av".into(), id, data)));
+        }
         return super::super::harvest::private_movie(
             &job.path,
             &job.claim,
@@ -498,15 +509,27 @@ async fn collect_one(
             return Err(context("搜索", error));
         }
     };
-    let mut fields = src
-        .detail(
+    let cached = if job.automatic
+        && job.episode.is_empty()
+        && job.locked.is_empty()
+        && job.kind == "movie"
+    {
+        super::prepared(&job.library_id, &job.language, provider, &id).await
+    } else {
+        None
+    };
+    let mut fields = if let Some(data) = cached {
+        data
+    } else {
+        src.detail(
             &id,
             &job.season,
             &job.episode,
             &string(&job.fields["groupId"]),
         )
         .await
-        .map_err(|e| context("读取详情", e))?;
+        .map_err(|e| context("读取详情", e))?
+    };
     if let Some(work) = localized {
         work.apply(&mut fields, &job.language)
             .map_err(|e| context("核对剧集身份", e))?;

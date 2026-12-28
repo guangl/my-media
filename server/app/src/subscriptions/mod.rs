@@ -17,6 +17,7 @@ use tokio::{
 };
 
 mod localization;
+pub(crate) mod prepare;
 mod readiness;
 #[cfg(test)]
 mod tests;
@@ -162,6 +163,7 @@ pub(crate) async fn annotate(
     state: &mut Value,
     receipts: &Value,
 ) {
+    prepare::annotate(state);
     let jobs = latest(state, receipts);
     if jobs.is_empty() {
         return;

@@ -16,7 +16,7 @@ mod review;
 #[cfg(test)]
 mod tests;
 mod timing;
-mod translation;
+pub(super) mod translation;
 
 fn tool(name: &str) -> Command {
     let mut cmd = Command::new(name);

@@ -58,6 +58,18 @@ export const RowContent = memo(function RowContent({
             <span style={{ width: fraction * 100 + "%" }} />
           </span>
         )}
+        {item.preparation && (
+          <span className="subMeta" style={{ display: "grid" }}>
+            <span>资料 · {item.preparation.metadata}</span>
+            <span>
+              字幕
+              {(item.kind === "anime" || item.kind === "series") && item.preparation.episode
+                ? " · 第 " + item.preparation.episode + " 集"
+                : ""}{" "}
+              · {item.preparation.subtitles}
+            </span>
+          </span>
+        )}
       </span>
     </>
   );

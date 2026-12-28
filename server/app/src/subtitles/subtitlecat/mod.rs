@@ -1,6 +1,7 @@
 //! Optional exact-number lookup for tagged private libraries. The switch is
 //! independent of local caption processing. Do not send paths or actor names.
 use super::{Task, providers, setting};
+use crate::subscriptions::prepare::cache;
 use crate::{
     media::{language, subtitle_text},
     metadata::harvest,
@@ -9,6 +10,7 @@ use percent_encoding::percent_decode_str;
 use regex::Regex;
 use reqwest::{Client, Url};
 use scraper::{Html, Selector};
+use serde_json::{Value, json};
 use std::{
     borrow::Cow,
     collections::VecDeque,
@@ -131,7 +133,7 @@ fn pages(bytes: &[u8], code: &str) -> Work<VecDeque<Url>> {
     Ok(out)
 }
 
-fn links(bytes: &[u8], page: &Url, lang: &str) -> Work<(Url, Option<Url>)> {
+fn candidates(bytes: &[u8], page: &Url, lang: &str) -> Work<(Option<Url>, Option<Url>)> {
     let doc = Html::parse_document(std::str::from_utf8(bytes).map_err(|_| INVALID)?);
     let anchors = Selector::parse("a[id][href]").unwrap();
     let pick = |label: &str| {
@@ -143,10 +145,12 @@ fn links(bytes: &[u8], page: &Url, lang: &str) -> Work<(Url, Option<Url>)> {
         let url = source_url(urls.next()?.attr("href")?)?;
         (urls.next().is_none() && filename(&url)? == file).then_some(url)
     };
-    Ok((
-        pick("ja").ok_or(INVALID)?,
-        if lang == "ja" { None } else { pick(lang) },
-    ))
+    Ok((pick("ja"), if lang == "ja" { None } else { pick(lang) }))
+}
+
+fn links(bytes: &[u8], page: &Url, lang: &str) -> Work<(Url, Option<Url>)> {
+    let (original, target) = candidates(bytes, page, lang)?;
+    Ok((original.ok_or(INVALID)?, target))
 }
 
 fn paired(source: &[Cue], target: &[Cue]) -> bool {
@@ -275,4 +279,137 @@ impl Search {
         let target = srt::parse(&raw).ok()?;
         translation(source, &target, &t.language).then_some(target)
     }
+}
+
+fn key(code: &str, locale: &str) -> String {
+    format!("subtitlecat:{code}:{locale}")
+}
+async fn download(client: &Client, url: Url) -> Work<Vec<u8>> {
+    let response = client
+        .get(url)
+        .timeout(Duration::from_secs(12))
+        .send()
+        .await
+        .map_err(|_| UNAVAILABLE)?;
+    providers::body(response).await
+}
+async fn track(client: &Client, url: Option<Url>, language: &str) -> Option<Vec<Cue>> {
+    let cues = srt::parse(&download(client, url?).await.ok()?).ok()?;
+    plausible(&cues, language).then_some(cues)
+}
+
+pub(super) async fn prepare(w: &crate::subscriptions::prepare::Work) -> Work<&'static str> {
+    let code = &w.id;
+    let locale = &w.language;
+    if setting("MYMEDIA_PRIVATE_SUBTITLECAT").as_deref() != Some("1")
+        || !crate::library::private_auto_captions(&w.root)
+        || identifier(Path::new(&format!("{code}.mp4"))).as_ref() != Some(code)
+    {
+        return Ok("未启用按番号查询或番号不受支持");
+    }
+    let label = match language::tag(locale) {
+        "zh" => "zh-CN",
+        "zh-Hant" => "zh-TW",
+        "" => return Err(INVALID),
+        tag => tag,
+    };
+    let client = providers::client()?;
+    let mut url = Url::parse(ORIGIN).unwrap();
+    url.set_path("/index.php");
+    url.query_pairs_mut().append_pair("search", code);
+    let urls = pages(&download(&client, url).await?, code)?;
+    if urls.is_empty() {
+        return Ok("未找到同番号字幕，入库后复查");
+    }
+    let mut pack = vec![];
+    let mut fallback = None;
+    for page in urls {
+        let Ok(html) = download(&client, page.clone()).await else {
+            continue;
+        };
+        let Ok((ja, other)) = candidates(&html, &page, label) else {
+            continue;
+        };
+        let (source, target) =
+            tokio::join!(track(&client, ja, "ja"), track(&client, other, locale));
+        let target = if label == "ja" {
+            source.clone()
+        } else {
+            target
+        };
+        if let Some(cues) = target
+            && source
+                .as_ref()
+                .is_none_or(|org| label == "ja" || translation(org, &cues, locale))
+        {
+            let raw = srt::render_text(&cues, 21600., 0)?;
+            let original = source
+                .as_ref()
+                .and_then(|s| srt::render_text(s, 21600., 0).ok());
+            pack.push(json!({"ja":original,"target":raw}));
+        } else if fallback.is_none() {
+            fallback = source;
+        }
+    }
+    if pack.is_empty()
+        && let Some(source) = fallback
+    {
+        let raw = srt::render_text(&source, 21600., 0)?;
+        cache::store(&format!("original:{}", key(code, locale)), raw.as_bytes())
+            .await
+            .map_err(|_| INVALID)?;
+        let mut target = source.clone();
+        if super::process::translation::early(&w.root, locale, &mut target)
+            .await
+            .is_err()
+            || !translation(&source, &target, locale)
+        {
+            return Ok("已缓存原文，翻译待重试");
+        }
+        pack.push(json!({"ja":raw,"target":srt::render_text(&target,21600.,0)?}));
+    }
+    if pack.is_empty() {
+        return Err(INVALID);
+    }
+    let bytes = serde_json::to_vec(&pack).map_err(|_| INVALID)?;
+    if bytes.len() > 16 * 1024 * 1024 {
+        return Err(INVALID);
+    }
+    cache::store(&key(code, locale), &bytes)
+        .await
+        .map_err(|_| "字幕缓存写入失败")?;
+    Ok("已缓存，待校时")
+}
+
+pub(super) async fn cached(t: &Task) -> Option<Vec<(Option<Vec<Cue>>, Vec<Cue>)>> {
+    if !opt_in(t) {
+        return None;
+    }
+    let code = identifier(Path::new(&t.path))?;
+    let raw = cache::read(&key(&code, &t.language), 16 * 1024 * 1024).await?;
+    let pack: Vec<Value> = serde_json::from_slice(&raw).ok()?;
+    Some(
+        pack.iter()
+            .take(MAX_EDITIONS)
+            .filter_map(|item| {
+                let cues = srt::parse(item["target"].as_str()?.as_bytes()).ok()?;
+                if !plausible(&cues, &t.language) || !within(&cues, t.duration, 0) {
+                    return None;
+                }
+                let original = if item["ja"].is_null() {
+                    None
+                } else {
+                    let ja = srt::parse(item["ja"].as_str()?.as_bytes()).ok()?;
+                    if !plausible(&ja, "ja")
+                        || (language::tag(&t.language) != "ja"
+                            && !translation(&ja, &cues, &t.language))
+                    {
+                        return None;
+                    }
+                    Some(ja)
+                };
+                Some((original, cues))
+            })
+            .collect(),
+    )
 }

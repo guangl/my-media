@@ -4,6 +4,7 @@ use crate::mymedia::v1::{CandidatesRequest, CandidatesResponse};
 use diesel::sql_query;
 use diesel::sql_types::Text;
 use diesel_async::RunQueryDsl;
+pub(crate) use refresh::prepare;
 pub use refresh::worker;
 pub(crate) use refresh::{plausible_translation, tmdb_hint};
 use regex::Regex;

@@ -4,6 +4,7 @@ import { subscriptionRequest } from "../../api/client";
 import { Notice } from "../ui/Notice";
 import { NumberStepper } from "../ui/NumberStepper";
 import { SearchField } from "../ui/SearchField";
+import { ConfirmWork } from "./WorkDetails";
 import { Cover } from "./Cover";
 import { indexSubscriptions, labels } from "./model";
 import type { Role, Show, Snapshot, VideoKind } from "./model";
@@ -129,7 +130,10 @@ function TitleSearch(props: Props) {
       )}
       {kind === "av" && (
         <Text size="sm" c="var(--muted)">
-          按完整番号精确匹配。能访问服务器的用户都可以查看订阅，请在可信网络中管理。
+          {data.canPrepare
+            ? "搜索后按番号向 R18.dev、JAVDatabase 和 JavDB 核对作品资料。"
+            : "按完整番号精确匹配。"}
+          能访问服务器的用户都可以查看订阅，请在可信网络中管理。
         </Text>
       )}
       {error && <Notice kind="error">{error}</Notice>}
@@ -149,9 +153,28 @@ function VideoResults({
   results,
 }: Props & { results: ReturnType<typeof videoMatches> }) {
   const [saving, setSaving] = useState<string | number>();
+  const [checking, setChecking] = useState<Show | undefined>(() =>
+    data.canPrepare && kind === "av" && results.length === 1 ? results[0].show : undefined,
+  );
   const subscriptions = useMemo(() => indexSubscriptions(data.shows, kind), [data.shows, kind]);
+  function save(show: Show, key: string | number) {
+    setSaving(key);
+    void send("save", { show }).finally(() => setSaving(undefined));
+  }
+  const checked = results.find((row) => row.show === checking);
   return (
     <div className="subVideoResults">
+      {checked && (
+        <ConfirmWork
+          show={checked.show}
+          close={() => setChecking(undefined)}
+          confirm={
+            subscriptions.has(checked.key) || busy
+              ? undefined
+              : () => save(checked.show, checked.key)
+          }
+        />
+      )}
       {results.map(({ key, show }) => {
         const saved = subscriptions.get(key);
         const action = saved ? "取消订阅" : "订阅";
@@ -165,6 +188,11 @@ function VideoResults({
                 {details && <small>{details}</small>}
               </span>
             </div>
+            {saved && data.canPrepare && (
+              <Button size="compact-sm" variant="subtle" onClick={() => setChecking(show)}>
+                查看资料
+              </Button>
+            )}
             <Button
               variant={saved ? "subtle" : "light"}
               aria-label={action + " " + show.title}
@@ -172,12 +200,16 @@ function VideoResults({
               disabled={busy}
               loading={busy && saving === key}
               onClick={() => {
+                if (!saved) {
+                  if (data.canPrepare) setChecking(show);
+                  else save(show, key);
+                  return;
+                }
                 setSaving(key);
-                const task = saved ? send("delete", { key: saved.id }) : send("save", { show });
-                void task.finally(() => setSaving(undefined));
+                void send("delete", { key: saved.id }).finally(() => setSaving(undefined));
               }}
             >
-              {action}
+              {!saved && data.canPrepare ? "核对并订阅" : action}
             </Button>
           </div>
         );

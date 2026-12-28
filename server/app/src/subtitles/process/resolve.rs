@@ -167,6 +167,23 @@ async fn private_release(
         return Ok(None);
     }
     t.stage(pool, "按番号查找并核对字幕").await?;
+    if let Some(candidates) = subtitlecat::cached(t).await {
+        for (original, cues) in candidates {
+            let check = if let Some(ja) = original {
+                inspector.japanese(t, &ja).await?
+            } else {
+                inspector.by_title(t, &cues, &t.language).await?
+            };
+            if let Some(check) = check {
+                tracing::info!("预取字幕已通过原声校验");
+                return Ok(Some(Track {
+                    check,
+                    cues,
+                    matched: true,
+                }));
+            }
+        }
+    }
     let mut search = match subtitlecat::Search::new(t).await {
         Ok(Some(search)) => search,
         Ok(None) => return Ok(None),

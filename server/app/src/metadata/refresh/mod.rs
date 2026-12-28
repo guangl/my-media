@@ -3,6 +3,10 @@ use crate::db::TextRow;
 use crate::db::{Result, offline};
 use crate::providers::valid_id;
 use crate::{db, db::Database, library, media, resources};
+use crate::{
+    poster,
+    subscriptions::prepare::{Work, cache},
+};
 use chrono::Utc;
 use collection::collect;
 use diesel::OptionalExtension;
@@ -515,3 +519,78 @@ pub async fn worker(database: Arc<Database>, shutdown: watch::Receiver<()>) {
 
 #[cfg(test)]
 mod tests;
+
+fn preparation_key(lib: &str, lang: &str, provider: &str, id: &str) -> String {
+    format!("work:{lib}:{lang}:{provider}:{id}")
+}
+async fn prepared(lib: &str, lang: &str, provider: &str, id: &str) -> Option<Value> {
+    let raw = cache::read(&preparation_key(lib, lang, provider, id), 2 * 1024 * 1024).await?;
+    let fields: Value = serde_json::from_slice(&raw).ok()?;
+    fields.is_object().then_some(fields)
+}
+pub(crate) async fn prepare(pool: &db::Db, w: &Work, translate: bool) -> Option<Value> {
+    let key = preparation_key(&w.library, &w.language, &w.provider, &w.id);
+    let localized = format!("localized:{key}");
+    if let Some(bytes) = cache::read(&localized, 2 * 1024 * 1024).await
+        && let Ok(data) = serde_json::from_slice(&bytes)
+    {
+        return Some(data);
+    }
+    let claim = format!("pre-{}", Utc::now().timestamp_micros());
+    let data = if let Some(data) = prepared(&w.library, &w.language, &w.provider, &w.id).await {
+        data
+    } else {
+        let mut data = if w.kind == "av" {
+            let (_, id, fields) = super::harvest::private_movie(
+                &format!("{}.mp4", w.id),
+                &claim,
+                &json!({}),
+                &w.language,
+            )
+            .await
+            .ok()??;
+            if id != w.id {
+                return None;
+            }
+            fields
+        } else {
+            let mut src =
+                Source::load(pool, &w.provider, &w.language, super::kind(&w.kind, "", ""))
+                    .await
+                    .ok()?;
+            src.batch = Some((w.library.clone(), Instant::now()));
+            src.detail(&w.id, "", "", "").await.ok()?
+        };
+        if string(&data["title"]).is_empty() && string(&data["original"]).is_empty() {
+            return None;
+        }
+        if let Some(url) = data["poster"].as_str()
+            && reqwest::Url::parse(url).is_ok_and(|u| {
+                u.scheme() == "https"
+                    && matches!(
+                        u.host_str(),
+                        Some("image.tmdb.org" | "lain.bgm.tv" | "static.tvmaze.com")
+                    )
+                    && u.username().is_empty()
+                    && u.password().is_none()
+                    && u.port().is_none()
+            })
+            && let Some(bytes) = super::source::cover_bytes(url).await
+            && let Some(poster) = poster::import_cover(bytes, &claim).await
+        {
+            data["poster"] = json!(poster);
+        }
+        cache::store(&key, &serde_json::to_vec(&data).ok()?)
+            .await
+            .ok()?;
+        data
+    };
+    if !translate {
+        return Some(data);
+    }
+    let translated = translation::localize(w, data).await;
+    cache::store(&localized, &serde_json::to_vec(&translated).ok()?)
+        .await
+        .ok()?;
+    Some(translated)
+}

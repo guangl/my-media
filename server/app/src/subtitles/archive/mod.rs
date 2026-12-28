@@ -3,7 +3,7 @@
 //! still checked by the common subtitle resolver before publication.
 use self::{files::Track, http::Access, identity::Release};
 use super::{Task, providers::UNAVAILABLE};
-use crate::{db, media::language};
+use crate::{db, media::language, subscriptions::prepare::cache};
 use std::collections::VecDeque;
 use subtitle_core::{Cue, Work};
 
@@ -124,4 +124,59 @@ impl Search {
         }
         Some(bytes.and_then(|bytes| track.parse(&bytes)))
     }
+}
+
+pub(super) async fn prepare(
+    w: &crate::subscriptions::prepare::Work,
+    fields: &serde_json::Value,
+    episode: u64,
+) -> Work<&'static str> {
+    let meta = snapshot::Metadata {
+        kind: w.kind.clone(),
+        provider: w.provider.clone(),
+        external_id: w.id.clone(),
+        series: fields["title"].as_str().unwrap_or_default().into(),
+        original: fields["original"].as_str().unwrap_or_default().into(),
+        year: fields["date"]
+            .as_str()
+            .and_then(|s| s.get(..4))
+            .and_then(|s| s.parse().ok())
+            .unwrap_or_default(),
+        season: w.season as i32,
+        episode: if w.kind == "movie" {
+            0
+        } else {
+            episode.try_into().unwrap_or_default()
+        },
+        guard: "candidate".into(),
+    };
+    let Some(release) = Release::new(&meta) else {
+        return Ok("等待确认年份或集号");
+    };
+    let access = Access::new()?;
+    let query = release.query();
+    let raw = access.early(query.clone(), 128 * 1024).await?;
+    let reply = serde_json::from_slice(&raw).map_err(|_| BAD)?;
+    for id in release.items(&reply) {
+        let url = http::url(&format!("/metadata/{id}"));
+        let info = access.early(url.clone(), 2 * 1024 * 1024).await?;
+        let item: serde_json::Value = serde_json::from_slice(&info).map_err(|_| BAD)?;
+        if !release.accepts(&item["metadata"], &id) {
+            continue;
+        }
+        for track in files::tracks(&item, &id, &w.language, true) {
+            let file = track.url.clone();
+            let bytes = access.early(file.clone(), track.size).await?;
+            if track.parse(&bytes).is_err() {
+                continue;
+            }
+            for (u, data) in [(&file, &bytes), (&url, &info), (&query, &raw)] {
+                cache::store(u.as_str(), data)
+                    .await
+                    .map_err(|_| "字幕缓存写入失败")?;
+            }
+            return Ok("已缓存，待校时");
+        }
+    }
+    Ok("暂无匹配，入库后查指纹")
 }

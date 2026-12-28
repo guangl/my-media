@@ -119,6 +119,7 @@ async fn run(workers: &Handle) -> std::io::Result<()> {
     workers.spawn(system.tasks.clone().broadcast(database.clone()));
     workers.spawn(files::duplicates::worker(database.clone()));
     workers.spawn(files::deep::worker(database.clone()));
+    workers.spawn(subscriptions::prepare::worker(database.clone()));
     workers.spawn(subtitles::worker(database.clone()));
     workers.spawn(schedule::monitor(database.clone(), system.scans.notifier()));
     workers.spawn(scanner::monitor(database.clone(), system.scans.notifier()));

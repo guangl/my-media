@@ -1,4 +1,5 @@
 use super::{BAD, public};
+use crate::subscriptions::prepare::cache;
 use crate::subtitles::{
     Task,
     providers::{self, UNAVAILABLE},
@@ -64,16 +65,28 @@ impl Access {
     }
 
     pub(super) async fn get(&mut self, task: &Task, url: Url, limit: usize) -> Work<Vec<u8>> {
+        if !public(task) || !task.valid() || (task.auto_fill && !task.auto_enabled()) {
+            return Err(UNAVAILABLE);
+        }
+        if let Some(bytes) = cache::read(url.as_str(), limit).await {
+            return Ok(bytes);
+        }
         let start = Instant::now();
-        let result = timeout(self.remaining, self.read(task, url, limit)).await;
+        let result = timeout(self.remaining, self.read(Some(task), url, limit)).await;
         self.remaining = self.remaining.saturating_sub(start.elapsed());
         result.unwrap_or(Err(UNAVAILABLE))
     }
 
-    async fn read(&self, task: &Task, mut url: Url, limit: usize) -> Work<Vec<u8>> {
+    pub(super) async fn early(&self, url: Url, limit: usize) -> Work<Vec<u8>> {
+        self.read(None, url, limit).await
+    }
+
+    async fn read(&self, task: Option<&Task>, mut url: Url, limit: usize) -> Work<Vec<u8>> {
         for step in 0..=1 {
             LIMIT.permit().await?;
-            if !public(task) || !task.valid() || (task.auto_fill && !task.auto_enabled()) {
+            if task.is_some_and(|task| {
+                !public(task) || !task.valid() || (task.auto_fill && !task.auto_enabled())
+            }) {
                 return Err(UNAVAILABLE);
             }
             let mut response = self

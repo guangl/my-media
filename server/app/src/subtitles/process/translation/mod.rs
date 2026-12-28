@@ -255,3 +255,35 @@ fn same_markup(source: &str, translated: &str) -> bool {
         .map(|m| m.as_str())
         .eq(MARKUP.find_iter(translated).map(|m| m.as_str()))
 }
+
+struct Early<'a> {
+    client: Client,
+    endpoint: Endpoint,
+    root: &'a str,
+}
+impl Submit for Early<'_> {
+    async fn submit(&mut self, _stage: &str, request: &Request) -> Work<Result<Reply, Failure>> {
+        if !library::private_auto_captions(self.root)
+            || super::setting("MYMEDIA_PRIVATE_SUBTITLECAT").as_deref() != Some("1")
+        {
+            return Err(STALE);
+        }
+        Ok(self.endpoint.send(&self.client, request).await)
+    }
+}
+pub(in crate::subtitles) async fn early(root: &str, locale: &str, cues: &mut [Cue]) -> Work<()> {
+    let mut provider = Early {
+        client: providers::client()?,
+        endpoint: Endpoint::try_shared()?,
+        root,
+    };
+    batches(
+        cues,
+        providers::target_language(locale),
+        None,
+        false,
+        &mut provider,
+    )
+    .await?;
+    Ok(())
+}

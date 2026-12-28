@@ -39,6 +39,9 @@ def check_video_subscriptions(page, address):
         if action == "state":
             assert payload == {"compact": True}
             return route.fulfill(json=dict(state, items=[item(k, v) for k, v in shows.items()]))
+        if action == "details":
+            assert payload["kind"] == "av" and payload["ref"] == private["ref"]
+            return route.fulfill(json={"title": "测试作品", "actors": "星岛"})
         if action == "discover":
             searches.append(payload)
             if payload["q"] == "错误":
@@ -230,5 +233,23 @@ def check_video_subscriptions(page, address):
     assert writes[-1] == ("people", dict(op="unfollow", key="rule"))
     assert set(shows) == {"movie0", "series2"}
     assert set(images) == {(tmdb, None), (tvmaze, None)}, images
+    state["canPrepare"] = True
+    before = len(writes)
+    page.reload()
+    button("添加订阅").click()
+    button("AV 番号").click()
+    number.fill("abc-123")
+    page.route("**/api/subscriptions/details", lambda route: route.fulfill(
+        status=503, json={"detail": "暂时不可用"}), times=1)
+    button("搜索").click()
+    expect(button("确认订阅")).to_be_disabled()
+    button("重新获取").click()
+    dialog = page.get_by_role("dialog")
+    expect(dialog).to_contain_text("测试作品")
+    expect(dialog).to_contain_text("星岛")
+    assert len(writes) == before
+    button("确认订阅").click()
+    expect(button("取消订阅 ABC-123")).to_be_visible()
+    assert len(writes) == before + 1 and writes[-1][0] == "save"
     page.unroute(https, artwork)
     page.unroute(pattern, fixture)

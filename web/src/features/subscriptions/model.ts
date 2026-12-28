@@ -43,7 +43,18 @@ type Job = {
   path?: string;
   speed?: number;
 };
+export type Details = {
+  title?: string;
+  original?: string;
+  date?: string;
+  actors?: string;
+  directors?: string;
+  summary?: string;
+  genres?: string;
+  poster?: string;
+};
 export type Item = {
+  preparation?: { metadata: string; subtitles: string; episode?: number; details?: Details };
   id: string;
   title: string;
   image: string;
@@ -94,6 +105,7 @@ export type Snapshot = {
   people?: PersonRule[];
   items: Item[];
   kinds: Kind[];
+  canPrepare?: boolean;
   avSource?: "multi" | "javdb-javbus" | "torrents-csv";
   sources?: Partial<Record<Kind, string>>;
   preview: boolean;

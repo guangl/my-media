@@ -2,6 +2,7 @@ use super::super::harvest::automatic;
 use super::super::{chinese_field, chinese_text, string};
 use crate::db;
 use crate::db::TextRow;
+use crate::subscriptions::prepare::cache;
 use diesel::sql_query;
 use diesel::sql_types::{Bool, Text};
 use diesel_async::RunQueryDsl;
@@ -271,6 +272,21 @@ pub(super) async fn translate(
             reused.retain(|k,v| shared(k) && plausible_translation(&job.language,v) && !ordinal(v));
         }
     }
+    if job.automatic {
+        for (key, text) in &texts {
+            if !reused.contains_key(key)
+                && let Some(bytes) = cache::read(
+                    &translated_key(&job.library_id, &job.language, key, text),
+                    65536,
+                )
+                .await
+                && let Ok(value) = String::from_utf8(bytes)
+                && plausible_translation(&job.language, &value)
+            {
+                reused.insert(key.clone(), value);
+            }
+        }
+    }
     let mut missing = texts.clone();
     missing.retain(|k, _| !reused.contains_key(k));
     if !missing.keys().any(|k| shared(k)) {
@@ -293,4 +309,33 @@ pub(super) async fn translate(
     };
     let pending = apply_translations(&mut job.fields, &job.language, &texts, &reused);
     (permit, configured && pending)
+}
+
+fn translated_key(library: &str, language: &str, key: &str, text: &str) -> String {
+    format!("translation:{library}:{language}:{key}:{text}")
+}
+
+pub(super) async fn localize(w: &crate::subscriptions::prepare::Work, mut fields: Value) -> Value {
+    if !enabled("MYMEDIA_AUTO_TRANSLATE_LIBRARIES", &w.library) {
+        return fields;
+    }
+    let texts = translation_inputs(&fields, &fields, &[], &w.language);
+    if texts.is_empty() {
+        return fields;
+    }
+    if let Some(values) =
+        automatic::translate(&w.library, &w.language, &texts, w.kind != "av").await
+    {
+        apply_translations(&mut fields, &w.language, &texts, &values);
+        for (key, raw) in texts {
+            if let Some(result) = fields["_machine"][&key].as_str() {
+                let _ = cache::store(
+                    &translated_key(&w.library, &w.language, &key, &raw),
+                    result.as_bytes(),
+                )
+                .await;
+            }
+        }
+    }
+    fields
 }

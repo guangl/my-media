@@ -31,7 +31,7 @@ export function Subscriptions() {
   });
   const data = query.data;
   const items = useMemo(() => (data ? withDownloadProgress(data.items, data.jobs) : []), [data]);
-  const editing = editorId && data?.items.find((item) => item.id === editorId);
+  const editing = editorId && items.find((item) => item.id === editorId);
   async function run(action: string, body: unknown = {}) {
     setBusy(true);
     setNotice("");

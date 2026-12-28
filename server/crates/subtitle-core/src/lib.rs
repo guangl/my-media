@@ -3,6 +3,7 @@ use std::fmt::Write;
 pub mod timing;
 
 pub type Work<T> = Result<T, &'static str>;
+#[derive(Clone)]
 pub struct Cue {
     pub start: i64,
     pub end: i64,

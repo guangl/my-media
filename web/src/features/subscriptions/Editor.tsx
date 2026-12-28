@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Button, Modal, Stack, Text } from "@mantine/core";
 import { Pause, Play, Trash2 } from "lucide-react";
+import { WorkDetails } from "./WorkDetails";
 import { RowContent } from "./List";
 import { Notice } from "../ui/Notice";
 import type { Item } from "./model";
@@ -54,6 +55,9 @@ export function Editor({
         >
           <RowContent item={item} selecting={false} />
         </div>
+        {!removing && item.preparation?.details && (
+          <WorkDetails details={item.preparation.details} />
+        )}
         {removing ? (
           <Text size="sm">停止追踪这部作品，已入库的文件会保留。</Text>
         ) : (
