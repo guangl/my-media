@@ -43,6 +43,26 @@ class DownloadFixture(BaseHTTPRequestHandler):
         self.wfile.write(b"<html>login</html>" if self.server.login_page else b"[]")
 
 
+def check_task_tabs(page):
+    tabs = page.get_by_role("main").get_by_role("group", name="任务页面")
+    for label, heading in (("信息补全", "信息补全"), ("任务进度", "后台任务")):
+        tabs.get_by_role("button", name=label).click()
+        tabs.get_by_role("button", name=label, pressed=True).wait_for()
+        panel = page.locator("section.panel").filter(has=page.get_by_role("heading", name=heading))
+        panel.wait_for()
+        for width in (1440, 390):
+            page.set_viewport_size({"width": width, "height": 850})
+            header = page.get_by_role("banner").bounding_box()
+            row = tabs.bounding_box()
+            content = panel.bounding_box()
+            assert row["y"] >= header["y"] + header["height"] + 12, (header, row)
+            assert content["y"] >= row["y"] + row["height"] + 12, (row, content)
+            assert row["x"] > 0 and abs(row["x"] - content["x"]) < 1, (row, content)
+            assert abs(row["width"] - content["width"]) < 1, (row, content)
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    assert "status=completed" in page.url
+
+
 def check_job_controls(page, address):
     # Freeze task progress while checking selection eligibility and mutation payloads.
     rows = [
@@ -441,12 +461,14 @@ with TemporaryDirectory() as tmp, sync_playwright() as playwright:
             page.screenshot(path=dest, full_page=True)
         page.get_by_role("link", name="电影样例").click()
         page.get_by_text("已统计 1 个视频文件").wait_for()
+        assert not page.get_by_role("group", name="任务页面").count()
         assert sum(r.endswith("/WatchTasks") for r in requests) == 1
         assert task["id"] in page.url
         page.reload()
         page.get_by_text("返回列表").click()
         assert "status=completed" in page.url
         assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
+        check_task_tabs(page)
         check_job_controls(page, api.base)
         page.get_by_role("link", name="电影样例").wait_for()
         assert page.get_by_role("combobox",name="任务状态").input_value() == "全部状态"

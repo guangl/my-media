@@ -81,7 +81,7 @@ button:active {
   top: 6px;
 }
 #root > header {
-  padding: 0 max(4%, (100% - 1296px) / 2);
+  padding: 0 calc((100% - var(--page-width)) / 2);
   min-height: 72px;
   display: flex;
   align-items: center;
@@ -585,13 +585,12 @@ body .mantine-Drawer-close {
   overflow-wrap: anywhere;
 }
 .taskTabs {
-  width: var(--page-width);
-  margin: 22px auto 0;
+  margin-bottom: 20px;
   border-bottom: 1px solid var(--line);
   padding-bottom: 12px;
 }
-.taskTabs + main {
-  padding-top: 20px;
+.taskTabs button[aria-pressed="false"]:not(:hover) {
+  color: var(--muted);
 }
 .tasks .line a {
   font-weight: 600;
@@ -617,7 +616,7 @@ body .mantine-Drawer-close {
     align-items: center;
     justify-content: space-between;
     width: 100%;
-    padding: 12px 5%;
+    padding-block: 12px;
     min-height: 62px;
   }
   nav {

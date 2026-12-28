@@ -17,9 +17,9 @@ function TasksRoute() {
   const { status, id, page } = Route.useSearch();
   const navigate = Route.useNavigate();
   return (
-    <>
+    <main className="tasks">
       {!id && (
-        <Group className="taskTabs" gap="xs" aria-label="任务页面">
+        <Group className="taskTabs" gap="xs" role="group" aria-label="任务页面">
           {["任务进度", "信息补全"].map((label, index) => (
             <Button
               key={label}
@@ -37,9 +37,7 @@ function TasksRoute() {
         </Group>
       )}
       {page && !id ? (
-        <main className="tasks">
-          <Completion />
-        </main>
+        <Completion />
       ) : (
         <Tasks
           status={status}
@@ -47,6 +45,6 @@ function TasksRoute() {
           onStatusChange={(status) => void navigate({ search: { status, id: "" } })}
         />
       )}
-    </>
+    </main>
   );
 }

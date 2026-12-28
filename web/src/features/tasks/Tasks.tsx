@@ -73,7 +73,7 @@ export function Tasks({
     }
   }
   return (
-    <main className="tasks">
+    <>
       {!id && <BackgroundJobs />}
       <div className="heading">
         <div>
@@ -188,6 +188,6 @@ export function Tasks({
         )}
       </section>
       <p>显示最近 100 条任务。状态通过局域网自动更新。</p>
-    </main>
+    </>
   );
 }
