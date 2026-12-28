@@ -69,6 +69,14 @@ async fn selection(c: &mut db::Conn, lib: &str, ids: Vec<String>) -> Result<BTre
     Ok(rows.into_iter().map(|r| r.data).collect())
 }
 pub(crate) async fn read(c: &mut db::Conn, lib: &str) -> Result<Value> {
+    let mut report = load(c, lib).await?;
+    for group in report["groups"].as_array_mut().ok_or_else(stale)? {
+        group.as_object_mut().ok_or_else(stale)?.remove("legacy");
+    }
+    Ok(report)
+}
+
+async fn load(c: &mut db::Conn, lib: &str) -> Result<Value> {
     if !crate::db::uuid(lib) {
         return Err(stale());
     }
@@ -131,7 +139,7 @@ pub(crate) async fn change(c: &mut db::Conn, lib: &str, r: Request) -> Result<()
                 | Action::Reset { id } => id.clone(),
                 _ => return Err(stale()),
             };
-            let report = read(c, lib).await?;
+            let report = load(c, lib).await?;
             let current = report["groups"]
                 .as_array()
                 .ok_or_else(stale)?
@@ -145,6 +153,12 @@ pub(crate) async fn change(c: &mut db::Conn, lib: &str, r: Request) -> Result<()
                 .filter_map(|i| i["key"].as_str())
                 .collect();
             let manual = id.starts_with("manual:");
+            // Move old display-name edits on first write so reset cannot revive them.
+            if let Some(old) = current["legacy"].as_str()
+                && let Some(edit) = state.edits.remove(old)
+            {
+                state.edits.entry(id.clone()).or_insert(edit);
+            }
             let edit = state.edits.entry(id.clone()).or_default();
             match action {
                 Action::Add { items, .. } => {

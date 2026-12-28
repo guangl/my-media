@@ -40,7 +40,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 2
-      - run: git submodule update --init -- server/subtitles server/organizer server/inspector
+      - run: git submodule update --init -- server/metadata server/subtitles server/organizer server/inspector
       - uses: actions/cache/restore@v6
         id: baseline
         if: github.event_name != 'workflow_dispatch' && env.BASE != ''
@@ -86,23 +86,29 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - run: git submodule update --init -- server/subtitles server/organizer server/inspector
+      - run: git submodule update --init -- server/metadata server/subtitles server/organizer server/inspector server/subscriptions server/translation
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: server
       - working-directory: server
         run: |
           cargo fmt --all --check
+          cargo check --locked --manifest-path metadata/Cargo.toml --workspace
           cargo clippy --locked --workspace --all-targets -- -D warnings
-      - name: Verify standalone media applications
+      - name: Require full coverage for the pinned service revisions
         run: |
           sudo apt-get update
-          sudo apt-get install -y ffmpeg
+          sudo apt-get install -y ffmpeg jq
           rustup toolchain install nightly-2026-12-20 --profile minimal --component llvm-tools-preview
           cargo install cargo-llvm-cov --locked --version 0.8.7
           for app in subtitles organizer inspector; do
             (cd "server/$app" && bash ci/verify.sh)
           done
+          (cd server/metadata && CARGO_TARGET_DIR="$RUNNER_TEMP/metadata-cov" bash ci/coverage.sh)
+          (cd server/translation && CARGO_TARGET_DIR="$RUNNER_TEMP/translation-cov" bash ci/coverage.sh)
+          cargo build --locked --manifest-path server/metadata/Cargo.toml
+          export MYMEDIA_TEST_METADATA_BIN="$PWD/server/metadata/target/debug/mymedia-metadata"
+          (cd server/subscriptions && bash ci/coverage.sh)
   server-web:
     needs: changes
     if: needs.changes.outputs.scope != 'apple'
@@ -114,7 +120,9 @@ jobs:
       web: ${{ steps.integration.outputs.web }}
     steps:
       - uses: actions/checkout@v7
-      - run: git submodule update --init -- server/subtitles server/organizer server/inspector
+      - run: git submodule update --init -- server/metadata server/subtitles server/organizer server/inspector
+      - name: Check out the latest stable translation service for HTTP integration
+        run: git submodule update --init --remote -- server/translation
       - name: Start PostgreSQL and system packages before restoring caches
         run: |
           bash tests/ci-deps.sh start postgres docker run --detach --rm --name mymedia-postgres \
@@ -162,7 +170,8 @@ jobs:
           path: ${{ runner.temp }}/mymedia
           key: >-
             test-server-${{ github.job }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.rustc }}-${{ hashFiles(
-              'server/Cargo.*', 'server/app/**', 'server/crates/**', 'server/inspector/core/**', 'server/organizer/core/**', 'server/subtitles/core/**', 'server/migrations/**',
+              'server/Cargo.*', 'server/app/**', 'server/crates/**', 'server/inspector/core/**', 'server/organizer/core/**', 'server/subtitles/core/**',
+              'server/inspector/Cargo.toml', 'server/organizer/Cargo.toml', 'server/subtitles/Cargo.toml', 'server/metadata/Cargo.*', 'server/metadata/providers/**', 'server/migrations/**',
               'contracts/**', '.cargo/**', 'server/.cargo/**', '.github/workflows/ci.yml',
               'tests/server-coverage.sh', 'tests/apple-coverage.sh') }}
       - uses: Swatinem/rust-cache@v2
@@ -240,7 +249,7 @@ jobs:
           --health-interval 2s --health-timeout 5s --health-retries 30
     steps:
       - uses: actions/checkout@v7
-      - run: git submodule update --init -- server/subtitles server/organizer server/inspector
+      - run: git submodule update --init -- server/metadata server/subtitles server/organizer server/inspector
       - run: |
           bash tests/ci-deps.sh start packages bash -ec '
             sudo apt-get update
@@ -277,7 +286,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - run: git submodule update --init -- server/subtitles server/organizer server/inspector
+      - run: git submodule update --init -- server/metadata server/subtitles server/organizer server/inspector
       - uses: actions/download-artifact@v8
         with:
           name: web-dist
@@ -305,7 +314,7 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/pg"
           python="$RUNNER_TEMP/pg/bin/python"
           "$python" -m pip install docker
-          docker compose -f deploy/compose.yaml config --quiet
+          docker compose -f deploy/compose.yaml --profile translation config --quiet
           python3 tests/test_release_notes.py
           docker pull prom/prometheus:v3.5.0
           docker pull grafana/grafana:12.1.1
@@ -339,12 +348,20 @@ jobs:
         run: |
           if ! command -v swiftlint >/dev/null; then brew install swiftlint; fi
           swiftlint lint --strict
-          xcrun swift-format lint --strict --recursive Sources/MyMedia Sources/MediaPlayerCore Sources/MediaTransferCore Sources/MediaArtworkCore Sources/MyMediaUI Sources/MyMediaTransport Sources/MyMediaAPI/SystemRPC.swift Sources/MyMediaKit/{Appearance,Downloads,FileActions,Library,MovieSets,Phone,Playback,Shelf,Status,Tasks,Versions,WatchOrder} Phone/Live Phone/PhoneIntents.swift Tests
+          xcrun swift-format lint --strict --recursive Sources/MyMedia Sources/MediaPlayerCore Sources/MediaTransferCore Sources/MediaArtworkCore Sources/MyMediaUI Sources/MyMediaTransport Sources/MyMediaAPI/SystemRPC.swift Sources/MyMediaKit/{Appearance,Downloads,FileActions,Library,MovieSets,Phone,Playback,Shelf,Status,Subscriptions,Tasks,Versions,WatchOrder} Phone/Live Phone/PhoneIntents.swift Tests
       - name: Verify shared macOS icon
         run: bash deploy/compile-macos-icon.sh "$RUNNER_TEMP/mymedia-icon"
       - name: Build iPhone client
         working-directory: apple
         run: xcodebuild -project Phone/MyMedia.xcodeproj -scheme MyMediaPhone -destination 'generic/platform=iOS' -disableAutomaticPackageResolution -configuration Release CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO CONFIGURATION_BUILD_DIR="$RUNNER_TEMP/phone-build" build
+      - name: Verify installed iPhone and WidgetKit names
+        run: |
+          app="$RUNNER_TEMP/phone-build/片屿.app"
+          test -x "$app/片屿"
+          for key in CFBundleDisplayName CFBundleName; do
+            test "$(plutil -extract "$key" raw "$app/Info.plist")" = "片屿"
+            test "$(plutil -extract "$key" raw "$app/PlugIns/MyMediaLive.appex/Info.plist")" = "片屿实时活动"
+          done
       - name: Test phone playback rendering and route picker gestures
         working-directory: apple
         run: |
@@ -364,8 +381,8 @@ jobs:
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/phone/Payload"
           cd "$RUNNER_TEMP/phone"
-          test -x ../phone-build/MyMedia.app/PlugIns/MyMediaLive.appex/MyMediaLive
-          ditto ../phone-build/MyMedia.app Payload/MyMedia.app
+          test -x ../phone-build/片屿.app/PlugIns/MyMediaLive.appex/MyMediaLive
+          ditto ../phone-build/片屿.app Payload/片屿.app
           asset="MyMedia-${GITHUB_REF_NAME#v}-${GITHUB_SHA:0:12}-unsigned.ipa"
           ditto -c -k --keepParent Payload "$asset"
           shasum -a 256 "$asset" > "$asset.sha256"
@@ -388,7 +405,7 @@ jobs:
       apple: ${{ steps.measure.outputs.apple }}
     steps:
       - uses: actions/checkout@v7
-      - run: git submodule update --init -- server/subtitles server/organizer server/inspector
+      - run: git submodule update --init -- server/metadata server/subtitles server/organizer server/inspector
       - name: Start macOS dependencies before restoring build caches
         env:
           HOMEBREW_NO_INSTALL_CLEANUP: "1"

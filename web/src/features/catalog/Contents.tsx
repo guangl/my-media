@@ -1,7 +1,8 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Button, Group } from "@mantine/core";
 import { api } from "../../api/client";
+import { Notice } from "../ui/Notice";
+import { Pager } from "../ui/Pager";
 import type { CatalogItem, Library } from "../../gen/mymedia/v1/system_pb";
 
 export function Contents({ lib, item }: { lib: Library; item: CatalogItem }) {
@@ -10,8 +11,8 @@ export function Contents({ lib, item }: { lib: Library; item: CatalogItem }) {
     queryKey: ["contents", lib.id, item.id, item.revision, offset],
     queryFn: () => api.catalog({ libraryId: lib.id, contentsId: item.id, offset }),
   });
-  if (page.isError) return <p className="warn">目录读取失败，请重新打开。</p>;
-  if (!page.data) return <p>正在读取目录…</p>;
+  if (page.isError) return <Notice kind="error">目录读取失败，请重新打开。</Notice>;
+  if (!page.data) return <Notice>正在读取目录…</Notice>;
   const { contents, total } = page.data;
   return (
     <section>
@@ -33,17 +34,16 @@ export function Contents({ lib, item }: { lib: Library; item: CatalogItem }) {
         ))}
       </ol>
       {total > 100 && (
-        <Group>
-          <Button disabled={!offset} onClick={() => setOffset(offset - 100)}>
-            上 100 项
-          </Button>
-          <Button
-            disabled={offset + contents.length >= total}
-            onClick={() => setOffset(offset + 100)}
-          >
-            下 100 项
-          </Button>
-        </Group>
+        <Pager
+          label="目录分页"
+          offset={offset}
+          pageSize={100}
+          total={total}
+          hasNext={offset + contents.length < total}
+          onChange={setOffset}
+          previousLabel="上 100 项"
+          nextLabel="下 100 项"
+        />
       )}
     </section>
   );

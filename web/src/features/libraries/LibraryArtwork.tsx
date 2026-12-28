@@ -1,12 +1,21 @@
 import { getResponse } from "../../api/management";
 import { useQuery } from "@tanstack/react-query";
-import { Film, LockKeyhole } from "lucide-react";
+import { Film } from "lucide-react";
 import { useEffect, useState } from "react";
 import { api } from "../../api/client";
 import type { Library } from "../../gen/mymedia/v1/system_pb";
 
+const illustrations = new Set([
+  "movie",
+  "series",
+  "anime",
+  "documentary",
+  "music",
+  "novel",
+  "comic",
+]);
+
 export function LibraryArtwork({ lib, preview }: { lib: Library; preview?: File | null }) {
-  const privateShelf = lib.roots.some((root) => root.split("/").includes(".private-video"));
   const cover = useQuery({
     queryKey: ["libraryCover", lib.id],
     enabled: preview === undefined,
@@ -27,8 +36,8 @@ export function LibraryArtwork({ lib, preview }: { lib: Library; preview?: File 
     return () => URL.revokeObjectURL(src);
   }, [blob]);
   const art = useQuery({
-    queryKey: ["libraryArt", lib.id, privateShelf],
-    enabled: !privateShelf && blob === null,
+    queryKey: ["libraryArt", lib.id],
+    enabled: blob === null,
     staleTime: 300000,
     queryFn: async ({ signal }) => {
       const { items } = await api.catalog(
@@ -36,25 +45,20 @@ export function LibraryArtwork({ lib, preview }: { lib: Library; preview?: File 
         { signal },
       );
       return [
-        ...new Set(
-          items
-            .filter(
-              (item) => item.provider !== "av" && !item.path.split("/").includes(".private-video"),
-            )
-            .map((item) => item.thumbnail)
-            .filter((src) => src.startsWith("/images/")),
-        ),
+        ...new Set(items.map((item) => item.thumbnail).filter((src) => src.startsWith("/images/"))),
       ].slice(0, 3);
     },
   });
-  const images = url ? [url] : privateShelf ? [] : (art.data ?? []);
-  const Icon = privateShelf ? LockKeyhole : Film;
+  const images = url ? [url] : (art.data ?? []);
+  const illustrated = illustrations.has(lib.kind);
   return (
-    <div className="shelfArt" data-private={privateShelf} aria-hidden>
+    <div className="shelfArt" aria-hidden>
       {images.length ? (
-        images.map((src) => <img key={src} alt="" src={src} />)
+        images.map((src) => <img key={src} alt="" src={src} decoding="async" />)
+      ) : illustrated ? (
+        <img alt="" src={"/art/" + lib.kind + ".svg"} decoding="async" />
       ) : (
-        <Icon size={38} strokeWidth={1.5} />
+        <Film size={38} strokeWidth={1.5} />
       )}
     </div>
   );

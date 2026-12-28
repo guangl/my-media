@@ -62,11 +62,7 @@ fn index(dir: &Path) -> Result<Vec<(String, PathBuf)>> {
     Ok(names)
 }
 
-pub(super) fn related(
-    item: &Item,
-    include_audio: bool,
-    cache: &mut Sidecars,
-) -> Result<Vec<PathBuf>> {
+pub(super) fn related(item: &Item, organizing: bool, cache: &mut Sidecars) -> Result<Vec<PathBuf>> {
     let path = &item.path;
     let dir = path.parent().ok_or_else(changed)?;
     let stem = path
@@ -120,7 +116,7 @@ pub(super) fn related(
                 | "-poster.png"
                 | "-fanart.jpg"
                 | "-thumb.jpg"
-        ) || (include_audio
+        ) || (organizing
             && matches!(
                 suffix.as_str(),
                 "-thumb.png"
@@ -137,6 +133,15 @@ pub(super) fn related(
         let subtitle = suffix.starts_with('.')
             && (media::captions::supported(p) || media::captions::bitmap(p))
             && suffix.rsplit_once('.').is_some_and(|(tags, _)| {
+                // Intake may move the video before the scanner archives a
+                // .full.eng.srt track. Keep deletion's narrower tag list.
+                if organizing
+                    && tags
+                        .strip_prefix('.')
+                        .is_some_and(media::captions::foreign_track)
+                {
+                    return true;
+                }
                 tags.split('.').skip(1).all(|t| {
                     matches!(
                         t,
@@ -167,7 +172,7 @@ pub(super) fn related(
                     )
                 })
             });
-        let audio = include_audio
+        let audio = organizing
             && same_folder
             && suffix.starts_with('.')
             && suffix.rsplit('.').next().is_some_and(audio::companion);
@@ -176,7 +181,7 @@ pub(super) fn related(
         }
     }
     if shared {
-        if include_audio && !files.is_empty() {
+        if organizing && !files.is_empty() {
             return Err(invalid("同名版本共享附件，请先核对归属"));
         }
         files.clear();

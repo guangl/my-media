@@ -4,6 +4,7 @@ import {
   LayoutDashboard,
   LibraryBig,
   Clapperboard,
+  CalendarDays,
   ListChecks,
   Server,
   Settings,
@@ -14,6 +15,7 @@ const links = [
   ["/", "概览", LayoutDashboard],
   ["/setup", "媒体库", LibraryBig],
   ["/catalog", "入库", Clapperboard],
+  ["/subscriptions", "订阅", CalendarDays],
   ["/tasks", "任务", ListChecks],
   ["/settings", "设置", Settings],
 ] as const;
@@ -27,7 +29,7 @@ function Shell() {
       <header>
         <Link className="brand" to="/">
           <img alt="" src="/mark.svg" width="38" height="38" />
-          MyMedia
+          片屿
         </Link>
         <nav aria-label="管理">
           {links.map(([to, label, Icon]) => (
@@ -40,7 +42,7 @@ function Shell() {
         <div className="host">
           <Server size={20} aria-hidden />
           <div>
-            {status.data?.serverName || "MyMedia"}
+            {status.data?.serverName || "片屿"}
             <small className={status.isError ? "warn" : "ok"}>
               {status.isError ? "服务离线" : status.data ? "服务在线" : "正在连接"}
             </small>

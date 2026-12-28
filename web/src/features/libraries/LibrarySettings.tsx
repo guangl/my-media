@@ -1,3 +1,4 @@
+import { Notice } from "../ui/Notice";
 import { postJson, readJson } from "../../api/management";
 import { LibraryArtwork } from "./LibraryArtwork";
 import { Link } from "@tanstack/react-router";
@@ -81,10 +82,10 @@ export function LibrarySettings({ lib }: { lib: Library }) {
   return (
     <>
       <section>
-        {!settings && <p>{error || "正在读取…"}</p>}
+        {error && <Notice kind="error">{error}</Notice>}
+        {!settings && !error && <Notice>正在读取…</Notice>}
         {settings && (
           <fieldset disabled={busy}>
-            {error && <p role="alert">{error}</p>}
             {settings.hidden.map((h) => (
               <Group key={h.identity} justify="space-between">
                 <span>{h.title}</span>
@@ -162,7 +163,6 @@ export function LibrarySettings({ lib }: { lib: Library }) {
               <Group justify="space-between" className="shelfActions">
                 <Button
                   type="button"
-                  className="removeLibrary"
                   color="red"
                   variant="subtle"
                   title="仅移除本库配置，保留磁盘文件"

@@ -13,7 +13,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::{path::Path, time::Duration};
-use tokio::time::{sleep, timeout};
+use tokio::time::{Instant, sleep, timeout, timeout_at};
 
 #[derive(Deserialize)]
 struct Task {
@@ -231,6 +231,50 @@ async fn protect_tail(current: &File, peer: &File, ed: &mut Value) {
     }
 }
 
+// Keep independently timed subtitle cues when slow video decoding runs out
+// of time. A user edit or a chapter still takes precedence in the report.
+async fn analyze_with_captions<'a>(
+    task: &'a Task,
+    completed: &AtomicU64,
+) -> Option<(&'a File, Vec<Value>)> {
+    let [current, next] = task.files.as_deref()? else {
+        return None;
+    };
+    if !current.valid() || !next.valid() {
+        return None;
+    }
+    let deadline = Instant::now() + Duration::from_secs(295);
+    let captions = timeout(
+        Duration::from_secs(35),
+        fingerprint::caption_themes(&current.path, current.duration),
+    )
+    .await
+    .unwrap_or_default();
+    if captions.is_empty() {
+        return analyze(task, completed).await;
+    }
+    let Some((peer, mut marks)) = timeout_at(deadline, analyze(task, completed))
+        .await
+        .ok()
+        .flatten()
+    else {
+        return (current.valid() && next.valid()).then_some((next, captions));
+    };
+    for caption in captions {
+        let same = |mark: &Value| mark["kind"] == caption["kind"];
+        if let Some(existing) = marks.iter_mut().find(|m| same(m)) {
+            if existing["protectedFrom"].is_null()
+                && (existing["theme"] != true || existing["manualOnly"] == true)
+            {
+                *existing = caption;
+            }
+        } else {
+            marks.push(caption);
+        }
+    }
+    Some((peer, marks))
+}
+
 // Called by the deep-check worker only when idle. Both queues share the
 // advisory lock and lease gate, including across multiple server instances.
 pub(crate) async fn tick(pool: &db::Db) -> Result<()> {
@@ -244,7 +288,10 @@ pub(crate) async fn tick(pool: &db::Db) -> Result<()> {
     };
     let task: Task = serde_json::from_str(&row.data).map_err(offline)?;
     let completed = AtomicU64::new(0);
-    let work = timeout(Duration::from_secs(300), analyze(&task, &completed));
+    let work = timeout(
+        Duration::from_secs(300),
+        analyze_with_captions(&task, &completed),
+    );
     tokio::pin!(work);
     let (status, peer, candidates) = loop {
         tokio::select! {

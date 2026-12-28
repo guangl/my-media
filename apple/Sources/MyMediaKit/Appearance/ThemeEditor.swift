@@ -1,3 +1,4 @@
+import MyMediaUI
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -23,39 +24,24 @@ struct ThemeEditor: View {
     NavigationStack {
       Form {
         Section("配色与背景") {
-          Picker("外观", selection: $draft.appearance) {
-            ForEach(CinemaAppearance.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-          }
-          ColorPicker(
-            "主题色",
-            selection: Binding(
-              get: {
-                draft.accent ?? Cinema.tint(draft.appearance.scheme ?? environment.colorScheme)
-              },
-              set: {
-                let color = $0.resolve(in: environment)
-                draft.tint = [Double(color.red), Double(color.green), Double(color.blue)].map {
-                  min(1, max(0, $0))
-                }
-              }), supportsOpacity: false)
+          MediaAppearancePicker("外观", selection: $draft.appearance)
+          tintPicker
           Toggle("详情页从海报提取主题色", isOn: $draft.posterTint)
-          Button("选取背景图") { picking = true }
+          Button("选取背景图") { picking = true }.buttonStyle(MediaButtonStyle(.inline))
           if draft.wallpaper != nil {
-            Wallpaper().environment(\.cinemaStyle, draft).frame(height: 110).clipped()
-            Slider(value: $draft.blur, in: 0...30) { Text("模糊程度") }
-            Button("移除背景图") { draft.wallpaper = nil }
+            Wallpaper().mediaAppearance(draft).frame(height: 110).clipped()
+            MediaSlider("模糊程度", value: $draft.blur, in: 0...30, unit: "pt", fractionDigits: 1)
+            Button("移除背景图", role: .destructive) { draft.wallpaper = nil }.buttonStyle(
+              MediaButtonStyle(.inline))
           }
-          if !issue.isEmpty { Text(issue) }
+          if !issue.isEmpty { MediaNotice(issue, .error) }
         }
         typography
         syncSection
-        Button {
-          draft = AppearanceSettings()
-        } label: {
-          Text("恢复默认外观").foregroundStyle(.tint)
-            .frame(maxWidth: .infinity, minHeight: 36).contentShape(Rectangle())
-        }.buttonStyle(.plain)
+        Button("恢复默认外观") { draft = AppearanceSettings() }
+          .buttonStyle(MediaButtonStyle(.secondary))
       }.formStyle(.grouped).navigationTitle("外观与主题")
+        .toggleStyle(MediaSwitchStyle())
         #if os(macOS)
           .onChange(of: draft) { applyChanges() }
           .onChange(of: sync) { applyChanges() }
@@ -77,7 +63,48 @@ struct ThemeEditor: View {
             issue = ""
           } catch { issue = "无法读取图片或压缩后超过 700 KB，请换一张图片。" }
         }
-    }.frame(minWidth: 320, minHeight: embedded ? nil : 440)
+    }
+    .environment(\.mediaTint, draft.tint)
+    .environment(\.colorScheme, previewScheme)
+    .tint(selectedTint)
+    .frame(minWidth: 320, minHeight: embedded ? nil : 440)
+  }
+
+  private var previewScheme: ColorScheme { draft.appearance.scheme ?? environment.colorScheme }
+
+  private var selectedTint: Color { MediaPalette.fill(draft.tint, scheme: previewScheme) }
+
+  private var tintPicker: some View {
+    MediaSettingRow("主题色") {
+      HStack(spacing: 10) {
+        if draft.tint == nil {
+          Text("默认蓝").foregroundStyle(.secondary)
+        } else {
+          Button("恢复默认蓝") { draft.tint = nil }.buttonStyle(MediaButtonStyle(.inline))
+        }
+        ColorPicker(
+          "主题色",
+          selection: Binding(
+            get: { selectedTint },
+            set: {
+              let color = $0.resolve(in: environment)
+              draft.tint = [Double(color.red), Double(color.green), Double(color.blue)].map {
+                min(1, max(0, $0))
+              }
+            }), supportsOpacity: false
+        )
+        .labelsHidden()
+        .frame(width: 28, height: 28)
+        .clipShape(Circle())
+        .overlay {
+          Circle().fill(selectedTint)
+            .overlay(Circle().strokeBorder(.primary.opacity(0.16)))
+            .allowsHitTesting(false)
+        }
+        .accessibilityLabel("选择主题色")
+        .help("选择主题色")
+      }
+    }
   }
 
   #if os(macOS)
@@ -99,15 +126,15 @@ struct ThemeEditor: View {
 
   @ViewBuilder private var typography: some View {
     Section("文字与海报") {
-      Picker("字体", selection: $draft.font) {
-        ForEach(["系统", "衬线", "圆体", "等宽"], id: \.self) { Text($0).tag($0) }
+      MediaSettingRow("字体") {
+        MediaChoiceGroup(
+          "字体", selection: $draft.font, options: ["系统", "衬线", "圆体", "等宽"].map { ($0, $0) })
       }
       SettingAmount("正文字号", $draft.size, 12...24, "pt", [12, 14, 16, 18, 20, 24])
-      Picker("默认海报大小", selection: $draft.posterWidth) {
-        Text("适应设备").tag(nil as Int?)
-        Text("小").tag(100 as Int?)
-        Text("中").tag(150 as Int?)
-        Text("大").tag(220 as Int?)
+      MediaSettingRow("默认海报大小") {
+        MediaChoiceGroup(
+          "默认海报大小", selection: $draft.posterWidth,
+          options: [(nil, "适应设备"), (100, "小"), (150, "中"), (220, "大")])
       }
       SettingAmount("海报圆角", $draft.radius, 0...32, "pt", [0, 6, 12, 16, 24, 32])
       SettingAmount("海报间距", $draft.spacing, 4...36, "pt", [4, 8, 12, 16, 24, 36])
@@ -133,13 +160,15 @@ struct ThemeEditor: View {
   private var syncSection: some View {
     Section {
       Toggle("通过 NAS 同步外观", isOn: $sync)
-      if !store.status.isEmpty { Text(store.status).foregroundStyle(.secondary) }
+      if !store.status.isEmpty {
+        MediaNotice(store.status, store.remote == nil ? .info : .warning)
+      }
       if sync, store.remote != nil {
         Button("采用 NAS 外观") {
           store.resolve(useLocal: false)
           draft = store.settings
-        }
-        Button("保留本机外观并上传") { store.resolve(useLocal: true) }
+        }.buttonStyle(MediaButtonStyle(.inline))
+        Button("保留本机外观并上传") { store.resolve(useLocal: true) }.buttonStyle(MediaButtonStyle(.inline))
       }
     } footer: {
       Text("启用后，背景图与外观设置会保存在此服务器，其他可访问服务器的设备也能读取。首页栏目仍由本机保存。")

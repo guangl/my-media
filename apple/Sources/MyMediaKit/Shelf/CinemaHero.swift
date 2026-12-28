@@ -1,50 +1,6 @@
 import MyMediaUI
 import SwiftUI
 
-struct PlayPill: View {
-  @Environment(\.colorScheme) private var scheme
-  @Environment(\.cinemaStyle) private var style
-  let title: String
-  var icon = "play.fill"
-
-  var body: some View {
-    Label(title, systemImage: icon).font(.headline)
-      .lineLimit(2).minimumScaleFactor(0.75).padding(.horizontal, 12)
-      .frame(maxWidth: .infinity, minHeight: 44)
-      .foregroundStyle(style.accentInk(scheme))
-      .background(style.accent ?? Cinema.tint(scheme), in: Capsule())
-  }
-}
-
-struct CinemaCircle: View {
-  let title: String
-  let icon: String
-  @State private var hovered = false
-  @Environment(\.accessibilityReduceMotion) private var reduced
-  var body: some View {
-    Label(title, systemImage: icon).labelStyle(.iconOnly).font(.title3.weight(.medium))
-      .frame(width: 44, height: 44).background(.thinMaterial, in: Circle())
-      .overlay(Circle().strokeBorder(.primary.opacity(hovered ? 0.32 : 0.08)))
-      .contentShape(Circle()).onHover { hovered = $0 }
-      .scaleEffect(hovered && !reduced ? 1.05 : 1)
-      .animation(reduced ? nil : .easeOut(duration: 0.14), value: hovered).help(title)
-  }
-}
-
-@MainActor @Observable final class BannerPlayback {
-  struct Selection: Identifiable {
-    let clip: Clip
-    var id: String { clip.id }
-  }
-
-  var selection: Selection?
-
-  func present(_ clip: Clip) {
-    guard selection == nil, clip.playable else { return }
-    selection = Selection(clip: clip)
-  }
-}
-
 struct FeatureBanner: View {
   @Environment(\.colorScheme) private var scheme
   private var ink: Color {
@@ -55,10 +11,10 @@ struct FeatureBanner: View {
   let items: [Clip]
   var leadingBanner = false
   #if os(iOS)
-    @Environment(\.verticalSizeClass) private var verticalSize
-    @Environment(BannerPlayback.self) private var playback
+    @GestureState private var drag: CGFloat = 0
+    @Environment(ShelfPlayback.self) private var playback: ShelfPlayback?
   #endif
-  @State private var page: Int? = 0
+  @State private var page = 0
   @State private var adding = false
   @State private var unavailable = Set<URL>()
   @State private var stopped = false
@@ -67,18 +23,18 @@ struct FeatureBanner: View {
   @Environment(\.scenePhase) private var phase
   private var rotating: Bool {
     #if os(iOS)
-      if playback.selection != nil { return false }
+      if playback?.selection != nil { return false }
     #endif
     return style.motion && items.count > 1 && !reduced && !voiceOver && !stopped && !adding
       && phase == .active
   }
   var body: some View {
     if !items.isEmpty {
-      let current = HomeArtwork.index(page ?? 0, count: items.count)
+      let current = HomeArtwork.index(page, count: items.count)
       let item = items[current]
       carousel(item)
         .foregroundStyle(ink)
-        .buttonStyle(.plain)
+        .buttonStyle(MediaCardButtonStyle())
         .overlay(alignment: .bottomTrailing) {
           #if os(macOS)
             controls(current).padding(.trailing, Cinema.inset + 16).padding(.bottom, 14)
@@ -92,7 +48,7 @@ struct FeatureBanner: View {
             Button(stopped ? "开始轮播" : "暂停轮播") { stopped.toggle() }
           }
         }
-        .sheet(isPresented: $adding) { PlaylistDestination(store: store, items: [item.id]) }
+        .mediaSheet(isPresented: $adding) { PlaylistDestination(store: store, items: [item.id]) }
         .task(id: item.id, priority: .utility) {
           await RecentEpisodes.shared.prepareFeatured(item, client: store.client)
         }
@@ -100,22 +56,17 @@ struct FeatureBanner: View {
           guard rotating else { return }
           while !Task.isCancelled {
             do { try await Task.sleep(for: .seconds(8)) } catch { return }
-            move(to: HomeArtwork.index(page ?? 0, count: items.count) + 1)
+            move(to: page + 1)
           }
         }
     }
   }
 
   private func move(to target: Int) {
-    #if os(iOS)
-      let target = verticalSize == .compact ? HomeArtwork.index(target, count: items.count) : target
-    #endif
-    let animated = style.motion && !reduced
-    if animated {
-      withAnimation(.smooth(duration: 0.42)) { page = target }
-      return
+    let animated = style.motion && !reduced && abs(target - page) == 1
+    withAnimation(animated ? .smooth(duration: 0.42, extraBounce: 0) : nil) {
+      page = target
     }
-    page = HomeArtwork.index(target, count: items.count)
   }
 
   @ViewBuilder private func carousel(_ item: Clip) -> some View {
@@ -123,45 +74,30 @@ struct FeatureBanner: View {
       spotlight(item).id(item.id).transition(.opacity)
         .homeBannerFrame(expanded: leadingBanner)
     #else
-      if items.count > 1 && verticalSize == .compact {
-        // Landscape safe-area margins can shift a paged scroll view after rotation.
-        banner(item).id(item.id).transition(.opacity)
-          .homeBannerFrame(expanded: leadingBanner)
-          .contentShape(Rectangle())
-          .simultaneousGesture(
-            DragGesture(minimumDistance: 20).onEnded { gesture in
-              let delta = gesture.translation
-              guard abs(delta.width) > abs(delta.height) else { return }
-              stopped = true
-              move(to: (page ?? 0) + (delta.width < 0 ? 1 : -1))
+      if items.count > 1 {
+        GeometryReader { proxy in
+          let width = proxy.size.width
+          // Keep both neighbors mounted. A slot keeps its identity across the wrap boundary.
+          ZStack(alignment: .leading) {
+            ForEach((page - 1)...(page + 1), id: \.self) { slot in
+              banner(items[HomeArtwork.index(slot, count: items.count)])
+                .frame(width: width, height: proxy.size.height)
+                .clipped()
+                .offset(
+                  x: HomeArtwork.slideOffset(slot: slot, page: page, width: width, drag: drag)
+                )
+                .transition(.identity)
+                .allowsHitTesting(slot == page)
+                .accessibilityHidden(slot != page)
             }
-          )
+          }
+          .clipped()
+          .contentShape(Rectangle())
+          .simultaneousGesture(pagingGesture(width: width))
           .accessibilityAdjustableAction { direction in
             stopped = true
-            move(to: (page ?? 0) + (direction == .increment ? 1 : -1))
+            move(to: page + (direction == .increment ? 1 : -1))
           }
-      } else if items.count > 1 {
-        ScrollView(.horizontal) {
-          LazyHStack(spacing: 0) {
-            // The two end pages allow paging across the last/first boundary in both directions.
-            ForEach(-1..<(items.count + 1), id: \.self) { pos in
-              banner(items[HomeArtwork.index(pos, count: items.count)])
-                .containerRelativeFrame(.horizontal).id(pos)
-                .accessibilityHidden(pos < 0 || pos == items.count)
-            }
-          }.scrollTargetLayout()
-        }
-        .scrollIndicators(.hidden)
-        .scrollTargetBehavior(.paging)
-        .scrollPosition(id: $page, anchor: .center)
-        .onScrollPhaseChange { _, phase in
-          if phase == .interacting { stopped = true }
-          if phase == .idle, let page, !items.indices.contains(page) {
-            self.page = HomeArtwork.index(page, count: items.count)
-          }
-        }
-        .onChange(of: items.count) {
-          page = HomeArtwork.index(page ?? 0, count: items.count)
         }
         .homeBannerFrame(expanded: leadingBanner)
       } else {
@@ -242,6 +178,25 @@ struct FeatureBanner: View {
 
 extension FeatureBanner {
   #if os(iOS)
+    private func pagingGesture(width: CGFloat) -> some Gesture {
+      DragGesture(minimumDistance: 16)
+        .updating($drag) { value, offset, _ in
+          let delta = value.translation
+          guard abs(delta.width) > abs(delta.height) else { return }
+          offset = delta.width
+        }
+        .onChanged { value in
+          if abs(value.translation.width) > abs(value.translation.height) { stopped = true }
+        }
+        .onEnded { value in
+          let delta = value.translation
+          guard abs(delta.width) > abs(delta.height),
+            abs(value.predictedEndTranslation.width) > width * 0.25
+          else { return }
+          move(to: page + (delta.width < 0 ? 1 : -1))
+        }
+    }
+
     private func banner(_ item: Clip) -> some View {
       VStack(alignment: .leading, spacing: 14) {
         headline(item)
@@ -293,7 +248,7 @@ extension FeatureBanner {
   #endif
 
   @ViewBuilder private func headline(_ item: Clip) -> some View {
-    Text(item.title.isEmpty ? item.display : item.title)
+    Text(item.workLabel.isEmpty ? item.display : item.workLabel)
       .font(.largeTitle.bold()).lineLimit(2).minimumScaleFactor(0.7)
     HStack {
       if !item.cinemaMetadata.isEmpty { Text(item.cinemaMetadata).lineLimit(1) }
@@ -305,23 +260,10 @@ extension FeatureBanner {
   }
 
   private func play(_ item: Clip) -> some View {
-    let pill = PlayPill(
-      title: item.shelfPlayTitle, icon: item.playable ? "play.fill" : "exclamationmark.circle")
-    return Group {
-      #if os(iOS)
-        Button {
-          playback.present(item)
-        } label: {
-          pill
-        }
-      #else
-        PlaybackLink {
-          DirectPlayback(client: store.client, clip: item)
-        } label: {
-          pill
-        }
-      #endif
-    }.disabled(!item.playable).opacity(item.playable ? 1 : 0.5)
+    let pill = MediaPlayLabel(
+      item.shelfPlayTitle, icon: item.playable ? "play.fill" : "exclamationmark.circle")
+    return ShelfPlayButton(client: store.client, clip: item) { pill }
+      .disabled(!item.playable)
   }
 
   private func details(_ item: Clip) -> some View {
@@ -340,7 +282,7 @@ extension FeatureBanner {
           ForEach(items.indices, id: \.self) { pos in
             Button {
               stopped = true
-              move(to: pos)
+              move(to: page + (pos - current))
             } label: {
               Capsule().fill(ink.opacity(current == pos ? 1 : 0.42))
                 .frame(width: current == pos ? 18 : 5, height: 5)
@@ -350,15 +292,15 @@ extension FeatureBanner {
         } else {
           Button("上一张", systemImage: "chevron.left") {
             stopped = true
-            move(to: current - 1)
+            move(to: page - 1)
           }.labelStyle(.iconOnly).frame(width: 32, height: 28)
           Text("\(current + 1) / \(items.count)").font(.caption.monospacedDigit())
           Button("下一张", systemImage: "chevron.right") {
             stopped = true
-            move(to: current + 1)
+            move(to: page + 1)
           }.labelStyle(.iconOnly).frame(width: 32, height: 28)
         }
-      }.foregroundStyle(ink).buttonStyle(.plain)
+      }.foregroundStyle(ink).buttonStyle(MediaCardButtonStyle())
 
         #if os(macOS)
           .padding(.horizontal, 6).background(Cinema.surface(scheme).opacity(0.93), in: Capsule())

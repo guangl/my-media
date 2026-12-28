@@ -48,7 +48,7 @@ extension CatalogBrowser {
               Label(
                 person.displayName,
                 systemImage: person.kind == "person" ? "person.crop.circle" : "theatermasks")
-            }.buttonStyle(.bordered)
+            }.buttonStyle(MediaButtonStyle())
           }
         }.padding(.horizontal)
       }
@@ -70,7 +70,7 @@ extension CatalogBrowser {
           MovieSetView(client: client, group: group)
         } label: {
           MovieSetCard(group: group, client: client, grid: true)
-        }.buttonStyle(.plain)
+        }.buttonStyle(MediaCardButtonStyle())
       }
       ForEach(wall.clips, id: \.id) { clip in
         NavigationLink {
@@ -80,7 +80,8 @@ extension CatalogBrowser {
             LocalIndex(client: client, library: source, item: clip, kind: type)
           } else {
             ClipDetail(
-              client: client, library: source, clip: clip, exactEpisode: query.group == "episode")
+              client: client, library: source, clip: clip,
+              entry: query.group == "episode" ? .exact : .work)
           }
         } label: {
           if phoneSearch
@@ -91,7 +92,7 @@ extension CatalogBrowser {
           } else {
             card(clip)
           }
-        }.buttonStyle(.plain)
+        }.buttonStyle(MediaCardButtonStyle())
       }
     }.padding(.horizontal, compact ? 16 : Cinema.inset).padding(
       .vertical, embedded ? 0 : 6)

@@ -1,3 +1,4 @@
+import MyMediaUI
 import SwiftUI
 
 struct MirrorResults: View {
@@ -19,24 +20,26 @@ struct MirrorResults: View {
         Label("本机片库", systemImage: "internaldrive").font(.headline)
         Spacer()
         if let reconnect {
-          Button("重新连接", action: reconnect)
+          MediaRetry("重新连接", action: reconnect)
         } else {
-          ProgressView().controlSize(.small).accessibilityLabel("正在连接服务器")
+          MediaLoading().controlSize(.small).accessibilityLabel("正在连接服务器")
         }
       }.padding(.horizontal)
       if items.isEmpty {
         if loading {
           HomePlaceholder(banner: false)
         } else if failed {
-          ContentUnavailableView("本机资料读取失败", systemImage: "exclamationmark.triangle")
+          MediaEmptyState("本机资料读取失败", systemImage: "exclamationmark.triangle")
         } else {
-          ContentUnavailableView("本机没有匹配的资料", systemImage: "magnifyingglass")
+          MediaEmptyState("本机没有匹配的资料", systemImage: "magnifyingglass")
         }
       } else {
         List {
           ForEach(items, id: \.id) { CachedEntry(client: client, clip: $0) }
-          if more { Button("加载更多") { page += 1 }.disabled(loading) }
-          if failed { Button("重试") { page = 0 } }
+          if more {
+            Button("加载更多") { page += 1 }.buttonStyle(MediaButtonStyle(.inline)).disabled(loading)
+          }
+          if failed { MediaRetry { page = 0 } }
         }.listStyle(.plain)
       }
     }.padding(.top)

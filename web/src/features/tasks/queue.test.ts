@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { mergeJobs, bucket } from "./queue";
+import { mergeJobs, bucket, jobDuration } from "./queue";
 import type { Row } from "./queue";
 
 test("merged queue pages prefer the first control and keep unaddressable records", () => {
@@ -28,4 +28,10 @@ test("completed and unfamiliar statuses remain visible in distinct groups", () =
   expect(bucket("completed")).toBe("done");
   expect(bucket("failed")).toBe("attention");
   expect(bucket("cancelled")).toBe("cancelled");
+});
+
+test("long job times show minutes and seconds", () => {
+  expect(jobDuration(20.1)).toBe("20 秒");
+  expect(jobDuration(120)).toBe("2 分钟");
+  expect(jobDuration(3047)).toBe("50 分 47 秒");
 });

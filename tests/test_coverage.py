@@ -103,6 +103,7 @@ class CoverageTests(unittest.TestCase):
             partial = json.loads((root / "duplicates.json").read_text())
             for suite in (
                 "browser", "overview-browser", "captions", "subtitles", "segments",
+                "journeys-edit", "journeys-library", "journeys-settings",
                 "versions", "movie-sets", "m2", "catalog-works", "catalog-10000", "catalog-100000",
             ):
                 (root / f"{suite}.json").write_text(json.dumps(partial))
@@ -144,6 +145,20 @@ class CoverageTests(unittest.TestCase):
                     with self.assertRaises(FileNotFoundError):
                         check_coverage.web()
                     report.write_text(data)
+
+    def test_server_leaves_submodule_coverage_to_service_suites(self):
+        with TemporaryDirectory() as directory, patch.object(check_coverage, "ROOT", Path(directory)):
+            server = Path(directory) / "server"
+            owned = {server / path for path in (
+                "app/src/translation_client/mod.rs", "crates/core/src/request.rs",
+                "another/src/main.rs", "disc/read.c",
+            )}
+            for path in owned | {server / name / "src/main.rs" for name in ("metadata", "translation", "subscriptions")}:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text("fn send() {}" if path.name == "mod.rs" else "")
+            with patch("check_coverage.lcov") as lcov:
+                check_coverage.server()
+                lcov.assert_called_once_with("server", owned)
 
     def test_other_modules_do_not_inflate_playback_coverage(self):
         for platform, folder in (("server", "server/app/src/playback"),

@@ -221,7 +221,7 @@ pub(crate) async fn imdb(database: Arc<Database>) {
         if let Ok(pool) = database.ready().await
             && let Ok(mut conn) = db::connection(pool).await
         {
-            let due=sql_query("UPDATE mymedia.maintenance SET ratings_due=now()+interval '1 hour' WHERE ratings_due<=now() AND EXISTS (SELECT FROM mymedia.catalog WHERE NOT removed AND root NOT LIKE '%/.private-video' AND fields->>'imdb' ~ '^tt[0-9]+$')").execute(&mut conn).await;
+            let due=sql_query("UPDATE mymedia.maintenance SET ratings_due=now()+interval '1 hour' WHERE ratings_due<=now() AND EXISTS (SELECT FROM mymedia.catalog WHERE NOT removed AND fields->>'imdb' ~ '^tt[0-9]+$')").execute(&mut conn).await;
             drop(conn);
             if matches!(due, Ok(1)) {
                 record(pool, "IMDb", ratings::refresh(pool).await).await;

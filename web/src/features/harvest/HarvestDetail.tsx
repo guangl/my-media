@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { Badge, Button, Checkbox, Group, TextInput } from "@mantine/core";
+import { Badge, Button, Checkbox, Group } from "@mantine/core";
+import { SearchField } from "../ui/SearchField";
 import type { CatalogItem, Library } from "../../gen/mymedia/v1/system_pb";
 import { call, states } from "./model";
 import { SnapshotView } from "./SnapshotView";
@@ -121,11 +122,7 @@ export function HarvestDetail({
         <>
           <b>纠正匹配</b>
           <Group align="end">
-            <TextInput
-              label="片名或来源编号"
-              value={term}
-              onChange={(e) => setTerm(e.target.value)}
-            />
+            <SearchField label="片名或来源编号" value={term} onChange={setTerm} />
             <Button
               disabled={busy || !term}
               onClick={() =>

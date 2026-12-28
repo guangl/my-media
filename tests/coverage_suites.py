@@ -17,17 +17,17 @@ if os.name == "posix":
 COVERAGE = Path(__file__).resolve().parents[1] / "coverage"
 GROUPS = {
     "paging": ("catalog_paging",),
-    "catalog": ("m2", "deepseek", "overview_browser"),
-    "media": ("file_actions", "segments"),
+    "catalog": ("m2", "deepseek", "metadata_fallback", "overview_browser"),
+    "media": ("file_actions", "segments", "subtitle_fallback", "journeys"),
     "library": ("m3", "local_media", "versions", "movie_sets", "discs", "optical", "catalog_works"),
-    "storage": ("outbox", "m1", "maintenance", "harvest", "search", "search_quality"),
+    "storage": ("outbox", "m1", "maintenance", "harvest", "search", "search_quality", "subscriptions_readiness", "subscription_timing"),
     "cache": ("redis_benchmark", "operations", "browser", "subtitles"),
 }
 
 # Start longer fixtures first. Each owns a database and a disposable media root.
 MAC_ACCEPTANCE = ("m7", "subtitles", "scan_load", "mount_recovery", "segments", "offline", "posters")
 
-BROWSER_ONLY = {"catalog_paging", "catalog_works", "browser", "overview_browser"}
+BROWSER_ONLY = {"journeys", "catalog_paging", "catalog_works", "browser", "overview_browser"}
 
 
 # Only the migration pair shares the default database.
@@ -42,7 +42,15 @@ def database(name):
     return f"mymedia_test_{suffix}"
 
 
-def suites(group, browser, optical):
+def suites(group, browser, optical, selected=None):
+    if selected:
+        if selected in BROWSER_ONLY and not browser:
+            raise ValueError(f"{selected} requires --browser")
+        if selected == "optical" and not optical:
+            raise ValueError("optical requires MYMEDIA_DISC_HELPER")
+        if selected == "m1":
+            return ["outbox", "m1"]
+        return [selected]
     groups = [GROUPS[group]] if group else GROUPS.values()
     return [
         name for names in groups for name in names

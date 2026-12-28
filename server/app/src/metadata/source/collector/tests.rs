@@ -1,9 +1,13 @@
-use super::{listed_episode, number, tmdb_episode, tmdb_work, unique_match, verified};
+use super::{
+    anibt_series, complete_subject, listed_episode, number, tmdb_episode, tmdb_work, unique_match,
+    verified,
+};
 use crate::metadata::chinese_field;
 use crate::metadata::source::Source;
 use crate::mymedia::v1::Candidate;
 use axum::{
     Json, Router,
+    http::{HeaderMap, StatusCode},
     routing::{get, post},
 };
 use serde_json::json;
@@ -46,6 +50,49 @@ fn preserves_numeric_movie_titles_and_deduplicates_aliases() {
 }
 
 #[test]
+fn a_chinese_locale_does_not_make_english_work_text_a_translation() {
+    let mut fields = json!({});
+    tmdb_work(
+        &json!({"translations":{"translations":[
+            {"iso_639_1":"zh","iso_3166_1":"CN","data":{"title":"Pioneer One","overview":"An unexpected arrival."}}
+        ]}}),
+        &mut fields,
+        "zh-CN",
+        true,
+    );
+    assert_eq!(fields["title"], "Pioneer One");
+    assert!(!chinese_field(&fields, "title"));
+    assert!(!chinese_field(&fields, "summary"));
+}
+
+#[tokio::test]
+async fn tvmaze_work_and_episode_descriptions_are_plain_text_before_translation() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let src = Source {
+        cache: None,
+        batch: None,
+        name: "tvmaze".into(),
+        base: format!("http://{}", listener.local_addr().unwrap()),
+        key: String::new(),
+        lang: "zh-CN".into(),
+        kind: "tv".into(),
+    };
+    let app = Router::new()
+        .route("/shows/4908", get(|| async {
+            Json(json!({"id":4908,"name":"Pioneer One","summary":"<p>A <b>space</b> drama.</p>"}))
+        }))
+        .route("/shows/4908/episodebynumber", get(|| async {
+            Json(json!({"name":"Arrival","summary":"<p>One &amp; two.</p>"}))
+        }));
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let fields = src.detail("4908", "1", "1", "").await.unwrap();
+    assert_eq!(fields["summary"], "A space drama.");
+    assert_eq!(fields["episodeTitle"], "Arrival");
+    assert_eq!(fields["episodeSummary"], "One & two.");
+    server.abort();
+}
+
+#[test]
 fn separates_specials_and_fractional_episodes_from_season_numbers() {
     let ep = json!({"ep":3.0,"sort":15});
     assert_eq!(number(&ep, false), Some(3));
@@ -69,6 +116,28 @@ fn conflicting_dates_veto_even_equal_titles_and_later_seasons_require_dates() {
         &json!({"name":"第3集"}),
         1
     ));
+}
+
+#[test]
+fn matches_scanner_width_without_discarding_significant_punctuation() {
+    let mut hits = vec![Candidate {
+        title: "超辉夜姬！".into(),
+        year: "2026".into(),
+        external_id: "1575337".into(),
+        ..Default::default()
+    }];
+    assert_eq!(
+        unique_match(&hits, "超辉夜姬!", "2026").as_deref(),
+        Some("1575337")
+    );
+    assert_eq!(unique_match(&hits, "超辉夜姬!", "2013"), None);
+    assert_eq!(unique_match(&hits, "超辉夜姬", "2026"), None);
+    hits.push(Candidate {
+        title: "超辉夜姬!".into(),
+        external_id: "2".into(),
+        ..hits[0].clone()
+    });
+    assert_eq!(unique_match(&hits, "超辉夜姬!", "2026"), None);
 }
 
 #[test]
@@ -239,4 +308,82 @@ fn latin_episode_text_under_chinese_locale_still_needs_localization() {
     assert_eq!(fields["episodeTitle"], "Open Your Heart");
     assert!(!chinese_field(&fields, "episodeTitle"));
     assert!(chinese_field(&fields, "episodeSummary"));
+}
+
+#[test]
+fn anibt_requires_unique_tv_subject_and_trusted_cover() {
+    let row = json!({"bgmId":42,"kind":"TV","title":{"chinese":"作品","japanese":"原名"},"cover":"https://example.org/poster.jpg"});
+    let mut data = json!({"ok":true,"data":{"byWeekday":[{"animes":[row]}]}});
+    let fields = anibt_series(&data, "42").unwrap();
+    assert_eq!(fields["original"], "原名");
+    assert_eq!(fields["poster"], "");
+    assert!(anibt_series(&data, "43").is_none());
+    data["data"]["byWeekday"][0]["animes"] = json!([row, row]);
+    assert!(anibt_series(&data, "42").is_none());
+}
+
+#[test]
+fn fallback_rejects_partial_or_ambiguous_episode_lists() {
+    let mut data = json!({"id":42,"type":2,"eps_count":2,"eps":[{"id":10,"sort":1,"type":0},{"id":11,"sort":2,"type":0}]});
+    assert_eq!(complete_subject(&data, "42").unwrap().len(), 2);
+    assert!(complete_subject(&data, "43").is_none());
+    data["eps_count"] = json!(3);
+    assert!(complete_subject(&data, "42").is_none());
+    data["eps_count"] = json!(2);
+    data["eps"][1]["sort"] = json!(1);
+    assert!(complete_subject(&data, "42").is_none());
+    data["eps"][1] = json!({"id":10,"sort":2,"type":0});
+    assert!(complete_subject(&data, "42").is_none());
+    data["eps"][1] = json!({"id":11,"sort":2,"type":0,"subject_id":43});
+    assert!(complete_subject(&data, "42").is_none());
+}
+
+#[tokio::test]
+async fn uses_a_complete_bangumi_subject_after_an_outage_only_for_regular_episodes() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let source = Source {
+        name: "bangumi".into(),
+        base: format!("http://{}/v0", listener.local_addr().unwrap()),
+        lang: "zh-CN".into(),
+        kind: "tv".into(),
+        key: "fixture".into(),
+        batch: None,
+        cache: None,
+    };
+    let app = Router::new()
+        .route(
+            "/v0/episodes",
+            get(|headers: HeaderMap| async move {
+                assert_eq!(headers["authorization"], "Bearer fixture");
+                StatusCode::BAD_GATEWAY
+            }),
+        )
+        .route(
+            "/subject/42",
+            get(|headers: HeaderMap| async move {
+                assert!(!headers.contains_key("authorization"));
+                Json(json!({"id":42,"type":2,"eps_count":2,"eps":[
+                    {"id":10,"sort":1,"type":0},{"id":11,"sort":2,"type":0,"subject_id":42}
+                ]}))
+            }),
+        );
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let mut entries = Vec::new();
+    source
+        .visit_episodes("42", false, |n, ep| {
+            entries.push((n, ep["id"].as_u64().unwrap()));
+            Ok(())
+        })
+        .await
+        .unwrap();
+    assert_eq!(entries, [(1, 10), (2, 11)]);
+    assert!(
+        source
+            .visit_episodes("42", true, |_, _| panic!(
+                "specials are not interchangeable"
+            ))
+            .await
+            .is_err()
+    );
+    server.abort();
 }

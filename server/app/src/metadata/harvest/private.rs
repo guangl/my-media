@@ -4,8 +4,9 @@ use crate::metadata::harvest::collect::Identifier;
 
 #[cfg(debug_assertions)]
 use super::fixture_port;
-use super::{CLIENT, apply, collect, folder, providers};
-use crate::metadata::harvest::providers::media::MediaKind;
+use super::{CLIENT, apply, folder, providers};
+use metadata_providers::collect::make_lookup;
+use metadata_providers::providers::media::MediaKind;
 use regex::Regex;
 use serde_json::{Value, json};
 use std::{collections::HashSet, path::Path, sync::LazyLock};
@@ -40,7 +41,22 @@ pub(crate) fn private_flat_stem(stem: &str) -> &str {
     }
 }
 
-pub(super) fn private_code(path: &Path) -> Option<String> {
+/// A lookup outside the library may use only a standalone catalogue number.
+/// Never fall back to the directory, a title or a partially parsed filename.
+pub(crate) fn private_flat_number(stem: &str) -> Option<String> {
+    if stem.starts_with('@') {
+        return None;
+    }
+    let plain = private_flat_stem(stem);
+    let code = folder::private_number(plain).ok()??;
+    plain.eq_ignore_ascii_case(&code).then_some(code)
+}
+
+pub(crate) fn private_number_matches(stem: &str, code: &str) -> bool {
+    matches!(folder::private_number(stem), Ok(Some(number)) if number == code)
+}
+
+pub(crate) fn private_code(path: &Path) -> Option<String> {
     folder::private_number(path.file_stem()?.to_str()?)
         .ok()?
         .or_else(|| folder::private_number(path.parent()?.file_name()?.to_str()?).ok()?)
@@ -158,10 +174,32 @@ pub(in crate::metadata) async fn private_movie(
             .filter(|t| !t.is_empty())
             .map(str::to_owned)
     });
-    let result = collect::make_lookup(MediaKind::Av, &code.formatted, None, sources)
+    let result = make_lookup(MediaKind::Av, &code.formatted, None, sources)
         .map_err(|_| invalid("番号资料解析失败"))?;
     let mut data = apply::patch(&result.record, "", "");
     let fields = &result.record["fields"];
+    // Compare counts per source. Joining names across languages would double-count
+    // aliases, and taking the first source can turn a partial cast into a solo.
+    if let Some(n) = result.record["sources"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|source| {
+            source["fields"]["actresses"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .collect::<HashSet<_>>()
+                .len()
+        })
+        .max()
+        .filter(|n| *n > 0)
+    {
+        data["performerCount"] = json!(n);
+    }
     if let Some(original) = [
         &fields["title_original"],
         &fields["title_ja"],
@@ -178,7 +216,10 @@ pub(in crate::metadata) async fn private_movie(
         data["title"] = json!(title);
     }
     if language.starts_with("zh") || language.starts_with("ja") {
-        let summary = private_summary(language, localized_summary.as_deref(), fields, old);
+        let mut summary = private_summary(language, localized_summary.as_deref(), fields, old);
+        if summary.is_none() {
+            summary = providers::av::s1::summary(&CLIENT, &code, &result.record).await;
+        }
         data["summary"] = json!(summary);
     }
     let previous = string(&old["poster"]);

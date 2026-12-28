@@ -1,4 +1,4 @@
-import { Button } from "@mantine/core";
+import { Notice } from "../ui/Notice";
 import { describe } from "../common/status";
 import { Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
@@ -22,21 +22,18 @@ export function Setup() {
       </div>
       {state.isError ||
       (data && ["busy", "unavailable", "incompatible"].includes(data.database)) ? (
-        <section className="panel">
-          <p className="warn" role="alert">
-            {state.isError ? "服务不可用，请检查连接" : `PostgreSQL ${status}。${hint}`}
-          </p>
-          <Button
-            mt="md"
-            variant="light"
-            loading={state.isFetching}
-            onClick={() => void state.refetch()}
-          >
-            重新检测
-          </Button>
-        </section>
+        <Notice
+          kind="error"
+          action={{
+            label: "重新检测",
+            onClick: () => void state.refetch(),
+            disabled: state.isFetching,
+          }}
+        >
+          {state.isError ? "服务不可用，请检查连接" : `PostgreSQL ${status}。${hint}`}
+        </Notice>
       ) : !data ? (
-        <p>正在检查服务…</p>
+        <Notice>正在检查服务…</Notice>
       ) : data.initialized ? (
         <Libraries />
       ) : (

@@ -1,7 +1,7 @@
 #if os(macOS)
   import AVKit
   import AppKit
-  import MyMediaUI
+  @testable import MyMediaUI
   import SwiftUI
   import Testing
 
@@ -29,90 +29,80 @@
     #expect(model.limit == 128 && model.cache == "memory")
   }
 
-  @Test(
-    .serialized, .enabled(if: ProcessInfo.processInfo.environment["MYMEDIA_PLAYER_FIXTURE"] != nil),
-    arguments: [false, true])
-  @MainActor func nativePlayerWindowControls(titled: Bool) async throws {
-    let path = try #require(ProcessInfo.processInfo.environment["MYMEDIA_PLAYER_FIXTURE"])
-    try await verifyWindow(titled: titled, path: path)
-  }
-
-  @Test(.enabled(if: ProcessInfo.processInfo.environment["MYMEDIA_KEYBOARD_VIDEO"] != nil))
-  @MainActor func livePlaybackWindowArrowTapHoldAndRelease() async throws {
-    let path = try #require(ProcessInfo.processInfo.environment["MYMEDIA_KEYBOARD_VIDEO"])
-    try await verifyWindow(titled: false, path: path)
-  }
-
-  @Test @MainActor func playerPointerFollowsResizedControlsAndIgnoresOtherWindows() {
-    let player = NSWindow(
-      contentRect: NSRect(x: 0, y: 0, width: 800, height: 500),
-      styleMask: [.titled], backing: .buffered, defer: false)
-    let library = NSWindow()
-    let pointer = PlayerPointer()
-    let region = PlayerPointer.Region(frame: NSRect(x: 20, y: 30, width: 34, height: 34))
-    player.contentView?.addSubview(region)
-    pointer.register(region)
-    defer { pointer.remove(region) }
-    var changes: [Bool] = []
-    var presses = 0
-    region.changed = { changes.append($0) }
-    region.clicked = { presses += 1 }
-    let point = CGPoint(x: 35, y: 45)
-    #expect(region.hitTest(point) == nil)
-    pointer.update(window: player, point: point, down: false)
-    #expect(pointer.isOverControl)
-    pointer.update(window: player, point: point, down: true)
-    region.setFrameOrigin(CGPoint(x: 220, y: 30))
-    pointer.update(window: player, point: point, down: true)
-    #expect(!pointer.isOverControl)
-    let moved = CGPoint(x: 235, y: 45)
-    pointer.update(window: player, point: moved, down: true)
-    pointer.update(window: library, point: moved, down: true)
-    #expect(changes == [true, false, true, false])
-    #expect(presses == 2)
-    #expect(!pointer.isOverControl)
-  }
-
-  @Test @MainActor func pressedPlayerButtonsRenderContrastingFeedback() throws {
-    func center(bright: Bool, pressed: Bool, enabled: Bool) throws -> CGFloat {
-      let renderer = ImageRenderer(
-        content: (bright ? Color.white : .black)
-          .frame(width: 34, height: 34)
-          .modifier(PlayerButtonFeedback(pressed: pressed, bright: bright))
-          .disabled(!enabled))
-      let image = NSBitmapImageRep(cgImage: try #require(renderer.cgImage))
-      return try #require(image.colorAt(x: 17, y: 17)?.usingColorSpace(.sRGB)).redComponent
+  extension PlayerWindowTests {
+    @Test(
+      .enabled(if: ProcessInfo.processInfo.environment["MYMEDIA_PLAYER_FIXTURE"] != nil),
+      arguments: [false, true])
+    func nativePlayerWindowControls(titled: Bool) async throws {
+      let path = try #require(ProcessInfo.processInfo.environment["MYMEDIA_PLAYER_FIXTURE"])
+      try await verifyWindow(titled: titled, path: path)
     }
-    for bright in [false, true] {
-      let normal = try center(bright: bright, pressed: false, enabled: true)
-      let pressed = try center(bright: bright, pressed: true, enabled: true)
-      let disabled = try center(bright: bright, pressed: true, enabled: false)
-      #expect(abs(pressed - normal) > 0.1)
-      #expect(disabled == normal)
+
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["MYMEDIA_KEYBOARD_VIDEO"] != nil))
+    func livePlaybackWindowArrowTapHoldAndRelease() async throws {
+      let path = try #require(ProcessInfo.processInfo.environment["MYMEDIA_KEYBOARD_VIDEO"])
+      try await verifyWindow(titled: false, path: path)
     }
-  }
 
-  @Test @MainActor func returnControlDrawsPressedFeedbackInsideItsCapsule() throws {
-    let control = MediaReturnButton.Control(frame: NSRect(x: 0, y: 0, width: 84, height: 40))
-    let bitmap = try #require(
-      NSBitmapImageRep(
-        bitmapDataPlanes: nil, pixelsWide: 84, pixelsHigh: 40, bitsPerSample: 8, samplesPerPixel: 4,
-        hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0
-      ))
-    NSGraphicsContext.saveGraphicsState()
-    defer { NSGraphicsContext.restoreGraphicsState() }
-    NSGraphicsContext.current = try #require(NSGraphicsContext(bitmapImageRep: bitmap))
-    control.draw(control.bounds)
-    #expect(bitmap.colorAt(x: 42, y: 20)?.alphaComponent == 0)
-    control.highlight(true)
-    control.draw(control.bounds)
-    let center = try #require(bitmap.colorAt(x: 42, y: 20))
-    #expect(center.alphaComponent > 0.2)
-    #expect(bitmap.colorAt(x: 0, y: 0)?.alphaComponent == 0)
-  }
+    @Test func fullscreenPlayerReturnHitTesting() async throws {
+      try await verifyWindow(titled: true, path: nil)
+    }
 
-  @Test @MainActor func fullscreenPlayerReturnHitTesting() async throws {
-    try await verifyWindow(titled: true, path: nil)
+    @Test func pipRestoresOnlyItsAttachedPlayerBeforeScrubbing() async throws {
+      guard AVPictureInPictureController.isPictureInPictureSupported() else { return }
+      let window = FixtureWindow(titled: false, simulate: true)
+      let model = PlayerModel(client: PlaybackClient(address: ""), downloads: nil)
+      defer {
+        model.close()
+        window.close()
+      }
+      window.contentView = NSHostingView(rootView: InlinePlayer(model: model, standardRange: false))
+      window.orderFront(nil)
+      for _ in 0..<100 where model.floating == nil {
+        try await Task.sleep(for: .milliseconds(10))
+      }
+      let controller = try #require(model.floating)
+      let surface = try #require(controller.delegate as? PlaybackSurface)
+      try #require(surface.window === window && window.isVisible)
+      let initial = window.frontRequests
+      var results: [Bool] = []
+      func restore() {
+        surface.pictureInPictureController(
+          controller,
+          restoreUserInterfaceForPictureInPictureStopWithCompletionHandler: { results.append($0) })
+      }
+      for fullscreen in [false, true] {
+        window.simulatedFullscreen = fullscreen
+        surface.pictureInPictureControllerDidStartPictureInPicture(controller)
+        #expect(!window.simulatedFullscreen)
+        restore()
+        surface.pictureInPictureControllerDidStopPictureInPicture(controller)
+        #expect(window.simulatedFullscreen == fullscreen)
+        #expect(model.native === surface.video.player && !model.finished)
+      }
+      #expect(window.frontRequests == initial + 4)
+      // Closing PiP without requesting restoration must not steal focus.
+      surface.pictureInPictureControllerDidStopPictureInPicture(controller)
+      #expect(window.frontRequests == initial + 4)
+      // A quick restore can beat AppKit's exit animation. Do not toggle
+      // fullscreen twice during the same transition.
+      window.deferExitNotification = true
+      surface.pictureInPictureControllerDidStartPictureInPicture(controller)
+      restore()
+      surface.pictureInPictureControllerDidStopPictureInPicture(controller)
+      #expect(!window.simulatedFullscreen)
+      NotificationCenter.default.post(name: NSWindow.didExitFullScreenNotification, object: window)
+      #expect(window.simulatedFullscreen)
+      restore()
+      model.floating = nil
+      surface.pictureInPictureControllerDidStopPictureInPicture(controller)
+      restore()
+      model.floating = controller
+      window.contentView = nil
+      restore()
+      #expect(results == [true, true, true, true, false, false])
+      #expect(window.frontRequests == initial + 7)
+    }
   }
 
   // Swift Testing has no foreground app to make this window key.
@@ -121,6 +111,13 @@
     // Without a display, entering a real fullscreen Space yields a zero-sized window.
     var simulate = false
     var simulatedFullscreen = false
+    var frontRequests = 0
+    var deferExitNotification = false
+
+    override func makeKeyAndOrderFront(_ sender: Any?) {
+      frontRequests += 1
+      super.makeKeyAndOrderFront(sender)
+    }
 
     convenience init(titled: Bool, simulate: Bool) {
       self.init(
@@ -144,6 +141,7 @@
         return
       }
       simulatedFullscreen.toggle()
+      if !simulatedFullscreen && deferExitNotification { return }
       NotificationCenter.default.post(
         name: simulatedFullscreen
           ? NSWindow.didEnterFullScreenNotification : NSWindow.didExitFullScreenNotification,
@@ -306,7 +304,9 @@
           timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
           context: nil, eventNumber: 0, clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0))
     }
-    if window.simulate {
+    // SwiftPM has no application event loop to finish native mouse tracking.
+    // The frame hit tests above still verify that the button receives the click.
+    if window.simulate || !NSApp.isRunning {
       button.performClick(nil)
     } else {
       let press = try clickEvent(.leftMouseDown)

@@ -101,6 +101,14 @@ class ModuleBoundaries(unittest.TestCase):
         self.assertLessEqual({owner for owner, deps in graph.items() if "viewing" in deps}, {"rpc"})
         playback_consumers = {owner for owner, deps in graph.items() if "playback" in deps}
         self.assertLessEqual(playback_consumers, {"http", "rpc"})
+        for owner in ("metadata", "subtitles"):
+            self.assertNotIn("subscriptions", graph[owner])
+        self.assertLessEqual(graph["prefetch"], {"db"})
+        self.assertNotIn("subtitles", graph["subscriptions"])
+        self.assertLessEqual(
+            {owner for owner, deps in graph.items() if "subscription_prefetch" in deps},
+            {"http"},
+        )
         self.assertNotIn("formats", graph)
         self.assertFalse(graph["media"] & {"playback", "scanner", "files"})
 
@@ -117,11 +125,23 @@ class ModuleBoundaries(unittest.TestCase):
             tests = core / "src" if core.parent.name == "crates" else core.parent / "tests/core"
             self.assertTrue((tests / "tests.rs").is_file(), str(tests))
 
+    def test_metadata_service_is_independent_of_library_state(self):
+        service = ROOT / "server/metadata"
+        manifest = (service / "Cargo.toml").read_text()
+        self.assertIn('path = "providers"', manifest)
+        self.assertNotRegex(manifest, r"diesel|connectrpc|mymedia-core|redis")
+        providers = service / "providers"
+        self.assertNotRegex((providers / "Cargo.toml").read_text(), r"mymedia|path\s*=|diesel|connectrpc")
+        self.assertTrue((providers / "src/tests.rs").is_file())
+        for path in (service / "src").glob("*.rs"):
+            self.assertNotRegex(path.read_text(), r"MYMEDIA_(DATABASE_URL|MEDIA_ROOT|DATA_DIR)")
+
     def test_web(self):
         graph = web_graph()
         self.check_graph(graph)
         self.assertFalse(graph["common"])
-        self.assertLessEqual(graph["libraries"], {"common"})
+        self.assertFalse(graph["ui"])
+        self.assertLessEqual(graph["libraries"], {"common", "ui"})
 
     def test_web_files(self):
         # Feature-level checks collapse edges between files in the same directory.

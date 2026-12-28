@@ -1,0 +1,99 @@
+.valueSlider {
+  --slider-color: var(--accent);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 16px;
+  align-items: center;
+  min-width: 0;
+}
+.valueSlider output {
+  min-width: 4ch;
+  text-align: end;
+  font-size: 0.875rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  color: var(--slider-color);
+}
+.valueSlider output span {
+  display: inline-block;
+}
+.valueSlider > input {
+  accent-color: var(--slider-color);
+  cursor: pointer;
+  width: 100%;
+  margin: 0;
+  height: var(--control-height);
+  border-radius: var(--control-radius);
+  touch-action: pan-y;
+}
+.valueSlider:has(> input:disabled) {
+  --slider-color: var(--disabled-ink);
+}
+.valueSlider > input:disabled {
+  cursor: not-allowed;
+}
+@media (forced-colors: none) {
+  /* The fill starts at the logical edge, matching the native thumb in both directions. */
+  .valueSlider::before,
+  .valueSlider::after {
+    content: "";
+    grid-area: 1 / 1;
+    height: 6px;
+    border-radius: 3px;
+    background: var(--control-line);
+    pointer-events: none;
+  }
+  .valueSlider::after {
+    width: var(--slider-fill);
+    justify-self: start;
+    background: var(--slider-color);
+  }
+  .valueSlider > input {
+    grid-area: 1 / 1;
+    z-index: 1;
+    appearance: none;
+    background: transparent;
+    padding: 0;
+  }
+  .valueSlider > input:enabled:is(:hover, :active) {
+    --slider-halo: 0 0 0 5px var(--focus);
+  }
+  .valueSlider > input:enabled:focus-visible {
+    outline: none !important;
+    --slider-halo: 0 0 0 3px var(--surface), 0 0 0 5px var(--slider-color);
+  }
+  .valueSlider > input::-webkit-slider-runnable-track {
+    height: 6px;
+    background: transparent;
+  }
+  .valueSlider > input::-moz-range-track {
+    height: 6px;
+    background: transparent;
+  }
+  .valueSlider > input::-webkit-slider-thumb {
+    appearance: none;
+    margin-top: -7px;
+    width: 20px;
+    height: 20px;
+    border-radius: 50%;
+    border: 3px solid var(--slider-color);
+    background: var(--surface);
+    box-shadow: var(--slider-halo, var(--shadow));
+  }
+  .valueSlider > input::-moz-range-thumb {
+    box-sizing: border-box;
+    width: 20px;
+    height: 20px;
+    border-radius: 50%;
+    border: 3px solid var(--slider-color);
+    background: var(--surface);
+    box-shadow: var(--slider-halo, var(--shadow));
+  }
+}
+@media (forced-colors: active) {
+  .valueSlider > input:focus-visible {
+    outline: revert !important;
+    outline-offset: revert;
+  }
+}

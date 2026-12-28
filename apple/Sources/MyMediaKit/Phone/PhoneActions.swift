@@ -25,20 +25,28 @@ public struct LivePoster: Equatable, Sendable {
   }
 
   public func thumbnail() async -> Data? {
-    if let local, let data = encode(local) { return data }
-    guard let url, let source = try? await ArtworkBytes.shared.load(url) else { return nil }
-    return encode(source)
+    guard let cover = await cover() else { return nil }
+    return encode(cover)
   }
 
-  // Leave room for base64 expansion and the activity's text fields.
-  private func encode(_ source: Data) -> Data? {
+  func cover() async -> CGImage? {
+    if let local, let image = crop(local) { return image }
+    guard let url, let source = try? await ArtworkBytes.shared.load(url) else { return nil }
+    return crop(source)
+  }
+
+  private func crop(_ source: Data) -> CGImage? {
     guard let image = try? ArtworkDecoder.decode(source, pixels: 240) else { return nil }
     let width = min(image.width, image.height * 2 / 3)
     let height = min(image.height, image.width * 3 / 2)
     let crop = CGRect(
       x: (image.width - width) / (jacket ? 1 : 2), y: (image.height - height) / 2,
       width: width, height: height)
-    guard let cover = image.cropping(to: crop) else { return nil }
+    return image.cropping(to: crop)
+  }
+
+  // Leave room for base64 expansion and the activity's text fields.
+  private func encode(_ cover: CGImage) -> Data? {
     for size in [80, 64, 48, 36] {
       let format = size == 36 ? "public.jpeg" : "public.heic"
       guard !Task.isCancelled,
@@ -62,6 +70,14 @@ public struct LivePoster: Equatable, Sendable {
 
 @MainActor @Observable public final class PhoneActions {
   public static let shared = PhoneActions()
+
+  public static func activityEnabled(downloading: Bool, defaults: UserDefaults = .standard) -> Bool
+  {
+    downloading
+      ? defaults.object(forKey: "liveActivities") as? Bool != false
+      : defaults.bool(forKey: "playbackLiveActivity")
+  }
+
   public enum Destination: Equatable, Identifiable {
     case downloads, resume
     case search(String)
@@ -122,7 +138,11 @@ public struct LivePoster: Equatable, Sendable {
   }
 
   func playback(_ player: PlayerModel, clip: Clip) {
-    guard let info = player.info, player.ready, !player.finished, player.reviewAt == nil else {
+    guard player.error.isEmpty, !player.finished, !player.ended else {
+      stop(player)
+      return
+    }
+    guard let info = player.info, player.ready, player.reviewAt == nil else {
       return
     }
     self.player = player
@@ -203,7 +223,7 @@ struct PhoneDestination: View {
       if let store = DownloadStore.shared {
         DownloadsView(client: client, store: store)
       } else {
-        ContentUnavailableView("下载目录不可用", systemImage: "internaldrive")
+        MediaEmptyState("下载目录不可用", systemImage: "internaldrive")
       }
     case .item(let id):
       NavigationStack {
@@ -214,7 +234,7 @@ struct PhoneDestination: View {
             ClipDetail(client: client, library: clip.libraryID, clip: clip)
           }
         } else if problem.isEmpty {
-          ProgressView().task(id: id) {
+          MediaLoading().task(id: id) {
             if let match = try? await client.clips([id]).first {
               clip = match
             } else if let cached = try? await LibraryMirror.shared?.cachedItem(
@@ -227,22 +247,22 @@ struct PhoneDestination: View {
             }
           }
         } else {
-          Text(problem)
+          MediaEmptyState(problem, systemImage: "film.stack")
         }
       }.id(id)
     case .resume:
       if let clip {
         DirectPlayback(client: client, clip: clip)
       } else if !problem.isEmpty {
-        VStack {
-          Text(problem)
+        MediaEmptyState(problem, systemImage: "play.circle") {
           Button("关闭") { dismiss() }
         }
       } else {
-        ProgressView().task {
+        MediaLoading().task {
           var request = ShelfCall()
           request.action = "home"
           do {
+            await ProgressJournal.shared.flush(client)
             let shelf = try await client.shelf(request)
             guard let item = shelf.continuing.first ?? shelf.nextUp.first,
               let result = try await client.clips([item]).first

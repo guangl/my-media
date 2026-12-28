@@ -1,9 +1,11 @@
 import type { CatalogItem } from "../../gen/mymedia/v1/system_pb";
 
 export function mergeCatalogPages(pages: { items: CatalogItem[] }[], grouped: boolean) {
-  return Array.from(
-    new Map(pages.flatMap((p) => p.items).map((i) => [grouped ? i.workKey : i.id, i])).values(),
-  );
+  const rows = new Map<string, CatalogItem>();
+  for (const page of pages) {
+    for (const item of page.items) rows.set(grouped ? item.workKey : item.id, item);
+  }
+  return Array.from(rows.values());
 }
 
 export function selectedRevisions(

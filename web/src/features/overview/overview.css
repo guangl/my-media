@@ -1,0 +1,449 @@
+/* Overview */
+.overview {
+  --space: clamp(16px, 1.6vw, 22px);
+  font-variant-numeric: tabular-nums;
+}
+.overview .heading {
+  margin-bottom: 24px;
+}
+.refresh,
+.pathAlert,
+.scanRow,
+.overview dl div {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.refresh {
+  font-size: 13px;
+  color: var(--muted);
+  gap: 18px;
+}
+.refresh button,
+.overview button {
+  min-height: 44px;
+}
+.overviewGrid,
+.inspection {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 20px;
+}
+.overviewGrid > *,
+.inspection > * {
+  min-width: 0;
+}
+.libraryFocus {
+  grid-column: span 2;
+  align-self: stretch;
+  display: flex;
+  flex-direction: column;
+}
+.libraryFocus > .panelHead {
+  margin-bottom: 14px;
+}
+.libraryFocus .shelves {
+  flex: 1;
+}
+.libraryFocus .cover:focus-visible {
+  outline-offset: -4px;
+  outline-color: white !important;
+}
+.libraryFocus .cover > svg {
+  box-sizing: content-box;
+  padding: 5px;
+  border-radius: 50%;
+  background: #080c254d;
+  opacity: 1;
+  width: 16px;
+  height: 16px;
+  top: 12px;
+  right: 12px;
+}
+.libraryFocus .cover:hover > svg {
+  background: #080c259c;
+}
+.overviewGrid section,
+.inspection > .inventory {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow);
+  border-radius: 16px;
+  padding: var(--space);
+}
+.overviewGrid .streams,
+.libraryFocus:has(.shelves) {
+  max-height: 400px;
+  overflow: auto;
+  scrollbar-width: thin;
+}
+.overviewGrid .scanRow,
+.overviewGrid .cover {
+  flex-shrink: 0;
+}
+.overviewGrid section {
+  min-height: 234px;
+  display: flex;
+  flex-direction: column;
+}
+.inspection summary > svg {
+  color: var(--accent);
+  width: 21px;
+  height: 21px;
+}
+.pathAlert {
+  min-height: 44px;
+  margin-block: -6px;
+  font-size: 14px;
+}
+.pathAlert.warn {
+  color: var(--amber);
+  gap: 8px;
+  margin: 0 0 10px;
+}
+.overview small,
+.overview dt {
+  color: var(--muted);
+  font-size: 14px;
+}
+.overview .welcome {
+  height: 100%;
+  min-height: 254px;
+  justify-content: center;
+  padding: clamp(22px, 3vw, 46px);
+  background:
+    radial-gradient(ellipse at 80% 115%, light-dark(#c2daff, #2b507c) 0%, transparent 58%),
+    linear-gradient(115deg, light-dark(#f1f6ff, #172233), light-dark(#e4efff, #1d3048));
+  border-color: light-dark(#d0def5, #314258);
+}
+.welcome h2 {
+  font-size: clamp(23px, 2vw, 30px);
+  letter-spacing: 0.01em;
+}
+.welcome p {
+  margin: 9px 0 24px;
+  color: light-dark(#45516c, #c6cee3);
+  font-size: 15px;
+  max-width: 52%;
+}
+.welcome a {
+  width: fit-content;
+  min-height: 46px;
+  background: var(--accent);
+  color: var(--on-accent);
+  padding: 0 20px;
+  border-radius: 10px;
+  gap: 7px;
+  font-weight: 650;
+  font-size: 15px;
+}
+.welcome a:hover {
+  background: var(--accent-hover);
+  color: var(--on-accent);
+}
+.posterStack {
+  position: absolute;
+  inset: 0 2% 0 auto;
+  width: 46%;
+  z-index: -1;
+  pointer-events: none;
+}
+.posterStack img {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  height: min(69%, 22vw);
+  aspect-ratio: 0.69;
+  object-fit: cover;
+  border-radius: 12px;
+  box-shadow:
+    0 12px 30px #07091d66,
+    inset 0 0 0 1px #fff3;
+  border: 1px solid #ffffff38;
+}
+.posterStack img:first-child {
+  transform: translate(-117%, -40%) rotate(-16deg);
+  object-position: 34%;
+}
+.posterStack img:nth-child(2) {
+  transform: translate(14%, -44%) rotate(16deg);
+  object-position: 70%;
+}
+.posterStack img:last-child {
+  transform: translate(-50%, -54%) rotate(-3deg);
+}
+.overview .shelves {
+  grid-template-columns: repeat(auto-fit, minmax(max(144px, 21%), 1fr));
+  gap: 14px;
+}
+.overview .cover {
+  aspect-ratio: auto;
+  min-height: 176px;
+  padding: 16px;
+}
+.overview .shelves:has(.cover:nth-child(5)) .cover {
+  min-height: 140px;
+}
+.overview .cover small {
+  color: #f1f3ff;
+  font-size: 13px;
+}
+.overview .volume {
+  min-height: 254px;
+  justify-content: space-between;
+}
+.usage {
+  display: flex;
+  align-items: center;
+  gap: clamp(16px, 2vw, 34px);
+}
+.dial {
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  width: min(39%, 120px);
+  aspect-ratio: 1;
+}
+.dial svg {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  transform: rotate(-90deg);
+  fill: none;
+  stroke-width: 8;
+  stroke-linecap: round;
+}
+.dial circle:first-child {
+  stroke: light-dark(#dfe6f2, #2c3446);
+}
+.dial strong {
+  font-size: clamp(19px, 1.7vw, 26px);
+  line-height: 1.2;
+}
+.dial small {
+  font-size: 12px;
+}
+.overview dl {
+  margin: 0;
+  flex: 1;
+  font-size: 14px;
+  display: grid;
+  gap: 9px;
+}
+.overview dl div {
+  justify-content: space-between;
+}
+.overview dd {
+  margin: 0;
+  text-align: right;
+}
+.overview dt {
+  flex: none;
+}
+.cache {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  font-size: 14px;
+  margin-top: 19px;
+}
+.cache progress {
+  grid-column: 1/-1;
+  appearance: none;
+  border: none;
+  border-radius: 6px;
+  height: 6px;
+  overflow: hidden;
+  background: var(--line);
+}
+.cache progress::-webkit-progress-bar {
+  background: var(--line);
+}
+.cache progress::-webkit-progress-value {
+  background: var(--accent);
+}
+.cache progress::-moz-progress-bar {
+  background: var(--accent);
+}
+.health dl div + div {
+  border-top: 1px solid var(--line);
+  padding-top: 10px;
+}
+.tally {
+  font-size: 14px;
+  padding: 2px 10px;
+  border-radius: 20px;
+  background: light-dark(#e8edf8, #252d40);
+  color: light-dark(#324362, #cbd4f1);
+}
+.streams article,
+.scanRow {
+  padding: 12px 0;
+  border-top: 1px solid var(--line);
+}
+.scanRow:first-of-type {
+  border-top: none;
+}
+.scanRow {
+  padding: 8px 0;
+  color: var(--ink);
+}
+.scanRow p {
+  margin: 0;
+  font-size: 13px;
+}
+.scanRow div {
+  flex: 1;
+}
+.scanRow:hover h3 {
+  color: var(--accent);
+}
+.scanRow svg {
+  color: var(--accent);
+}
+.streams .mantine-Progress-root {
+  margin: 12px 0;
+}
+.inspection {
+  margin-top: 20px;
+}
+.inspection > .inventory {
+  margin: 0;
+  padding-block: 8px;
+  border-radius: 14px;
+}
+.inspection > .inventory[open] {
+  grid-column: 1/-1;
+  padding-bottom: 24px;
+}
+.inspection > .inventory > summary {
+  min-height: 48px;
+  font-size: 15px;
+  gap: 10px;
+}
+.inspection > .inventory > summary:hover {
+  color: var(--accent);
+}
+.inspection > .inventory > summary:after {
+  content: "";
+  margin-left: auto;
+  width: 8px;
+  height: 8px;
+  border: solid var(--muted);
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(45deg);
+  flex: none;
+}
+.inspection > .inventory[open] > summary:after {
+  transform: rotate(225deg);
+}
+.inspection > .inventory[open] > summary {
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 16px;
+}
+.inspection > .inventory > h3 {
+  margin-top: 20px;
+}
+.overview footer {
+  align-items: flex-start;
+  border-top: 1px solid var(--line);
+  padding-top: 20px;
+  margin-top: 28px;
+  gap: 10px;
+  overflow-wrap: anywhere;
+}
+.overview footer p {
+  display: inline;
+  font-size: 13px;
+  margin-left: 12px;
+}
+@media (max-width: 1100px) {
+  .overviewGrid,
+  .inspection {
+    gap: 14px;
+  }
+  .overviewGrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .overview .libraryFocus {
+    grid-column: 1/-1;
+  }
+  .overview .volume {
+    min-height: 234px;
+  }
+  .overview .welcome {
+    min-height: 245px;
+  }
+  .inspection > .inventory {
+    grid-column: 1/-1;
+  }
+}
+@media (max-width: 800px) {
+  .overview .heading {
+    margin-bottom: 16px;
+  }
+  .overview .shelves {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .overview .cover {
+    min-height: 140px;
+  }
+  .overview .welcome {
+    min-height: 214px;
+  }
+  .refresh time {
+    display: none;
+  }
+}
+@media (max-width: 650px) {
+  .overviewGrid {
+    grid-template-columns: 1fr;
+  }
+
+  .overviewGrid .streams,
+  .libraryFocus:has(.shelves) {
+    max-height: none;
+    overflow: visible;
+  }
+  .overviewGrid section:not(.welcome) {
+    min-height: 0;
+  }
+  .overview .welcome {
+    min-height: 210px;
+    padding: 20px;
+  }
+  .posterStack {
+    width: 38%;
+    right: 0;
+  }
+  .posterStack img {
+    height: clamp(84px, 24vw, 132px);
+    border-radius: 7px;
+  }
+  .welcome h2 {
+    max-width: 60%;
+    font-size: 20px;
+    text-wrap: balance;
+  }
+  .welcome p {
+    font-size: 14px;
+    max-width: 57%;
+    margin: 8px 0 16px;
+  }
+  .overview .shelves {
+    gap: 10px;
+  }
+  .overview .cover {
+    padding: 12px;
+    min-height: 124px;
+  }
+  .overview .cover:only-child {
+    grid-column: span 2;
+  }
+  .overview footer p {
+    display: block;
+    margin: 5px 0;
+  }
+}

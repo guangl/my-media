@@ -26,35 +26,50 @@ extension PlayerScreen {
     .font(.system(size: 19, weight: .medium)).playerGlass()
   }
 
-  #if os(macOS)
-    func desktopActionLabel(_ title: String, icon: String) -> some View {
-      Label(title, systemImage: icon)
-        .font(.system(size: 14, weight: .semibold))
-        .labelStyle(.titleAndIcon).foregroundStyle(.white)
-        .lineLimit(1).padding(.horizontal, 14)
-        .frame(minWidth: 84, minHeight: 40).fixedSize()
-        .playerGlass()
-    }
-  #endif
-
   var playbackSurface: some View {
     ZStack {
       screen
-        .overlay(alignment: dragging ? .bottom : .top) {
-          overlay.padding(dragging ? .bottom : .top, dragging ? 96 : 20)
+        .overlay(alignment: .top) {
+          overlay.padding(.top, previewPosition == nil ? 20 : 64)
             .allowsHitTesting(false)
         }
         .contentShape(Rectangle())
         .modifier(
           PlaybackGestures(
             model: player, locked: locked, seconds: skip, backward: rewind, volume: $volume,
-            dimming: $dimming, visible: $visible, interaction: $interaction))
+            dimming: $dimming, visible: $visible, interaction: $interaction,
+            fullscreenAction: {
+              #if os(macOS)
+                toggleFullscreen()
+              #endif
+            },
+            muteAction: { SessionControls.toggleMute(volume: &volume, previous: &previousVolume) },
+            fillAction: { picture.fill = $0 }, closeAction: closePlayback)
+        )
+        #if os(iOS)
+          // The video extends under the horizontal safe areas. Its gesture
+          // surface must cover the same pixels, including pillarbox bars.
+          .ignoresSafeArea(.container, edges: .horizontal)
+          .onChange(of: player.temporary) { wasHolding, active in
+            restoredRate = wasHolding && !active && !player.paused ? player.speed : nil
+          }
+          .task(id: restoredRate) {
+            guard restoredRate != nil else { return }
+            do { try await Task.sleep(for: .milliseconds(650)) } catch { return }
+            restoredRate = nil
+          }
+        #endif
+        #if os(macOS)
+          .id(revision)
+          .contextMenu { desktopContextMenu }
+        #endif
       #if os(macOS)
         let showChrome =
-          !locked && (showDesktopControls || player.info == nil || !player.error.isEmpty)
+          !locked && !playerPanelPresented
+          && (showDesktopControls || player.info == nil || !player.error.isEmpty)
         HStack(spacing: 12) {
           if showChrome {
-            desktopActionLabel("返回", icon: "chevron.backward")
+            PlayerActionLabel("返回", icon: "chevron.backward")
               .accessibilityHidden(true)
               .overlay { MediaReturnButton { returnFromPlayer() } }
               .modifier(PlayerButtonFeedback())
@@ -63,13 +78,12 @@ extension PlayerScreen {
                 interaction = Date()
               }
               .onDisappear { hoveringBack = false }
-            Text(clip.display).font(.system(size: 15, weight: .semibold))
-              .lineLimit(1).truncationMode(.middle).shadow(color: .black.opacity(0.5), radius: 3)
+            Text(headerTitle).font(.system(size: 15, weight: .semibold))
+              .lineLimit(1).truncationMode(.tail).shadow(color: .black.opacity(0.5), radius: 3)
           }
           Spacer(minLength: 0)
-          skipAction.buttonStyle(PlayerButtonStyle()).layoutPriority(1)
         }
-        .buttonStyle(.plain).foregroundStyle(.white)
+        .foregroundStyle(.white)
         .padding([.top, .horizontal], 16).padding(.bottom, 34)
         .background {
           if showChrome {
@@ -82,18 +96,29 @@ extension PlayerScreen {
         .frame(maxHeight: .infinity, alignment: .top)
         .zIndex(2)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: showChrome)
+      #endif
+      #if os(iOS)
+        if !player.temporary && !showsPhoneControls && !choosingEpisode && phonePanel == nil
+          && !showingSpeed
+        {
+          skipAction.padding(.trailing, 20)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
+        }
       #else
-        skipAction.buttonStyle(PhonePlayerButtonStyle()).foregroundStyle(.white)
-          .padding(.trailing, PhoneHeaderLayout.margin)
-          .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
+        skipAction
+          .padding(.trailing, 20).padding(.bottom, visible ? 135 : 24)
+          .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing).zIndex(3)
       #endif
       #if os(macOS)
-        if let info = player.info, !locked && showDesktopControls {
-          desktopControls(info)
+        if desktopPanel != nil {
+          Color.clear.contentShape(Rectangle()).onTapGesture { setDesktopPanel(nil) }
         }
-        if locked
-          || (showDesktopControls && !dragging && player.info != nil && player.error.isEmpty)
-        {
+        Group {
+          if let info = player.info, !locked && showDesktopControls {
+            desktopControls(info).transition(.opacity)
+          }
+        }.animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: showDesktopControls)
+        if locked {
           screenLock
             .help(locked ? "解锁" : "锁定屏幕")
             .padding(.leading, 16)
@@ -135,8 +160,15 @@ extension PlayerScreen {
 
       if !player.error.isEmpty {
         VStack {
-          Text(player.error)
-          Button("重新连接") { select(clip) }
+          Text(player.error).multilineTextAlignment(.center)
+          Button("重新连接") {
+            compatibility = false
+            select(clip)
+          }
+          Button("兼容播放") {
+            compatibility = true
+            switchTo(clip)
+          }
           if let store = DownloadStore.shared {
             if let alternate = store.preferredLocal(client.address, for: clip),
               alternate.id != clip.id
@@ -146,16 +178,28 @@ extension PlayerScreen {
               Button("查看下载") { showDownloads = true }
             }
           }
-        }
-      } else if player.info == nil || player.waiting {
-        ProgressView(player.waiting ? "缓冲中，正在恢复播放" : "正在打开影片")
+        }.padding().playerGlass(in: .rect(cornerRadius: 18)).foregroundStyle(.white)
+          .buttonStyle(PlaybackActionStyle())
+      } else if loading && (player.info == nil || player.waiting) {
+        MediaLoading(player.waiting ? "缓冲中，正在恢复播放" : "正在打开影片")
       }
     }.frame(maxWidth: .infinity, maxHeight: .infinity)
   }
 
   @ViewBuilder var overlay: some View {
-    if dragging {
-      scrub.feedback
+    if let previewPosition {
+      GeometryReader { proxy in
+        let inset = max(
+          desktopClearance, CaptionAppearance.phoneClearance(footer: phoneFooterHeight))
+        let height = PlayerScrub.previewHeight(available: proxy.size.height, clearance: inset)
+        HStack(spacing: 8) {
+          previewScrub(previewPosition).feedback(height: height)
+          if let title = player.info?.chapters.last(where: { $0.seconds <= previewPosition })?.title
+          {
+            Text(title).lineLimit(1).playbackNotice()
+          }
+        }.frame(maxWidth: .infinity)
+      }
     } else if player.scanDirection != 0 {
       Label(
         player.scanDirection < 0 ? "2× 快退" : "2× 快进",
@@ -163,13 +207,17 @@ extension PlayerScreen {
       )
       .playbackNotice()
     } else if player.temporary {
-      PlaybackSpeedIndicator()
+      PlaybackSpeedIndicator(rate: player.actualSpeed, restore: player.speed)
+    } else if let restoredRate, !visible && !player.paused {
+      Text("已恢复 \(restoredRate.formatted())×").playbackNotice()
     }
   }
 }
 
 struct PlaybackSpeedIndicator: View {
   var animated = true
+  var rate = 2.0
+  var restore: Double?
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   var body: some View {
@@ -183,7 +231,12 @@ struct PlaybackSpeedIndicator: View {
           .easeInOut(duration: 0.32)
         }
       }
-      Text("倍速播放中")
+      if let restore {
+        Text("\(rate.formatted())× 加速中").bold()
+        Text("松手恢复 \(restore.formatted())×").foregroundStyle(.white.opacity(0.8))
+      } else {
+        Text(rate.formatted(.number.precision(.fractionLength(1...2))) + "×")
+      }
     }.playbackNotice()
   }
 
@@ -247,8 +300,11 @@ struct PlaybackSpeedIndicator: View {
       guard direction == sign else { return }
       if model.scanDirection == 0 && !model.finished {
         let held = timestamp - pressedAt
-        let distance = held < Self.threshold ? Double(seconds) : 2 * (held - Self.threshold)
-        model.seek(model.current + Double(sign) * distance)
+        if held < Self.threshold {
+          model.skipBy(sign * seconds)
+        } else {
+          model.jumpTo(model.current + Double(sign) * 2 * (held - Self.threshold))
+        }
       }
       cancel()
     }
@@ -266,12 +322,14 @@ struct PlaybackSpeedIndicator: View {
   struct PlaybackArrowKeys: NSViewRepresentable {
     let model: PlayerModel
     let seconds: Int
+    var command: ((NSEvent) -> Bool)?
     let onSeek: () -> Void
 
     final class Monitor: NSView {
       var token: Any?
       var scan: PlaybackScan?
       var seconds = 10
+      var command: ((NSEvent) -> Bool)?
       var onSeek: (() -> Void)?
       override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
@@ -283,8 +341,10 @@ struct PlaybackSpeedIndicator: View {
         let events: NSEvent.EventTypeMask = [.keyDown, .keyUp]
         token = NSEvent.addLocalMonitorForEvents(matching: events) { [weak self] event in
           guard let self, let window = self.window, event.window === window,
-            window.isKeyWindow, event.keyCode == 123 || event.keyCode == 124
+            window.isKeyWindow, !(window.firstResponder is NSTextView)
           else { return event }
+          if event.type == .keyDown && self.command?(event) == true { return nil }
+          guard event.keyCode == 123 || event.keyCode == 124 else { return event }
           let sign = event.keyCode == 123 ? -1 : 1
           if event.type == .keyUp {
             self.scan?.release(sign, seconds: self.seconds, at: event.timestamp)
@@ -316,6 +376,7 @@ struct PlaybackSpeedIndicator: View {
     }
     func updateNSView(_ view: Monitor, context: Context) {
       view.seconds = seconds
+      view.command = command
       view.onSeek = onSeek
     }
     static func dismantleNSView(_ view: Monitor, coordinator: ()) { view.stop() }

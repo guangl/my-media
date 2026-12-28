@@ -162,7 +162,9 @@ fn film(root: &Path, name: &str) -> Item {
     let path = root.join(name);
     let fingerprint = format!("{}:0", version(&path.metadata().unwrap()));
     Item {
+        subscription: Default::default(),
         preserve_stem: false,
+        scope_conflict: false,
         tracks: Default::default(),
         id: "first".into(),
         root: root.to_owned(),
@@ -181,6 +183,7 @@ fn film(root: &Path, name: &str) -> Item {
 
 fn preview(item: Item, action: Action) -> Plan {
     Plan {
+        subscriptions: vec![],
         roots: item.roots.clone(),
         action,
         files: plan(vec![item], action, 0).unwrap(),
@@ -274,6 +277,7 @@ fn undo_link_removes_only_the_new_name() {
         );
         assert!(check_plan(&old, &[]).is_err());
         let undo = Plan {
+            subscriptions: vec![],
             roots: link.roots,
             action: Action::Delete,
             files: vec![alias],
@@ -343,6 +347,7 @@ fn rejects_duplicate_inputs_invalid_names_and_noop_moves() {
         let name = result.path.strip_prefix(root).unwrap().to_str().unwrap();
         assert!(plan(vec![film(root, name)], Action::Move, 0).is_err());
         let undo = Plan {
+            subscriptions: vec![],
             roots: moved.roots,
             action: Action::Move,
             files: vec![result],
@@ -422,7 +427,9 @@ fn preserves_ebml_evidence_when_decoding_aborts() {
 #[test]
 fn templates_respect_metadata_boundaries_and_preserve_legacy_names() {
     let mut item = Item {
+        subscription: Default::default(),
         preserve_stem: false,
+        scope_conflict: false,
         tracks: Default::default(),
         id: String::new(),
         root: "/media".into(),
@@ -587,6 +594,112 @@ fn flat_preserves_specials_source_versions_and_audio() {
 }
 
 #[test]
+fn intake_moves_full_language_tracks_without_expanding_source_deletion() {
+    in_library(|root| {
+        let incoming = root.join("Lake (2025)");
+        let subs = incoming.join("Subs");
+        fs::create_dir_all(&subs).unwrap();
+        let video = "Lake (2025)/Lake (2025).mp4";
+        fs::write(root.join(video), "video").unwrap();
+        let movie = || {
+            let mut item = film(root, video);
+            item.episode.clear();
+            item.season.clear();
+            item.naming = "{flat}{title}".into();
+            item
+        };
+        let tracks = [
+            "full.eng", "full.fre", "full.ger", "full.ita", "full.spa", "it",
+        ];
+        for tag in tracks
+            .into_iter()
+            .chain(["full", "full.notes", "extra.ita", "full.ita.bak"])
+        {
+            fs::write(subs.join(format!("Lake (2025).{tag}.srt")), "text").unwrap();
+        }
+        let targets: HashSet<_> = intake(vec![movie()], 0)
+            .unwrap()
+            .into_iter()
+            .map(|f| f.target.unwrap())
+            .collect();
+        assert_eq!(targets.len(), tracks.len() + 1);
+        assert!(targets.contains(&root.join("Lake.mp4")));
+        for tag in tracks {
+            assert!(targets.contains(&root.join(format!("Lake.{tag}.srt"))));
+        }
+        let deleted = plan(vec![movie()], Action::Delete, 0).unwrap();
+        assert_eq!(deleted.len(), 1);
+        assert_eq!(deleted[0].path, root.join(video));
+        fs::write(incoming.join("Lake (2025).full.mkv"), "another cut").unwrap();
+        let moved = intake(vec![movie()], 0).unwrap();
+        assert_eq!(moved.len(), 2);
+        assert!(
+            moved
+                .iter()
+                .all(|f| !f.path.to_string_lossy().contains(".full."))
+        );
+    });
+}
+
+#[test]
+fn intake_keeps_romanian_subtitles_with_the_movie_for_archiving() {
+    in_library(|root| {
+        fs::write(root.join(".media-subscriptions-root"), "").unwrap();
+        let video = "片名 (2010)/片名 (2010).mp4";
+        let subs = root.join("片名 (2010)/Subs");
+        fs::create_dir_all(&subs).unwrap();
+        fs::write(root.join(video), "video").unwrap();
+        let original = "1\n00:00:01,000 --> 00:00:03,000\nBună dimineața!\n";
+        let source = subs.join("片名 (2010).rum.srt");
+        let unknown = subs.join("片名 (2010).notes.rum.srt");
+        fs::write(&source, original).unwrap();
+        fs::write(&unknown, "unrelated").unwrap();
+        let movie = || {
+            let mut item = film(root, video);
+            item.title = "片名".into();
+            item.year = "2010".into();
+            item.episode.clear();
+            item.season.clear();
+            item
+        };
+        let delete = preview(movie(), Action::Delete);
+        assert_eq!(delete.files.len(), 1);
+        assert_eq!(delete.files[0].path, root.join(video));
+        let batch = Plan {
+            subscriptions: vec![],
+            action: Action::Move,
+            roots: movie().roots,
+            files: intake(vec![movie()], 0).unwrap(),
+        };
+        check_plan(&batch, &[]).unwrap();
+        for file in &batch.files {
+            apply(&batch, file, &[], ".mymedia-move", None).unwrap();
+        }
+        assert_eq!(fs::read(root.join("片名.mp4")).unwrap(), b"video");
+        assert_eq!(fs::read_to_string(unknown).unwrap(), "unrelated");
+        assert!(!source.exists());
+        let sidecar = root.join("片名.rum.srt");
+        assert_eq!(fs::read_to_string(&sidecar).unwrap(), original);
+        let video = media::files::File {
+            path: root.join("片名.mp4").to_str().unwrap().into(),
+            bytes: 5,
+            version: String::new(),
+        };
+        let mut imports = vec![];
+        let inventory = media::captions::index(
+            std::slice::from_ref(&video),
+            vec![sidecar.clone()],
+            &mut imports,
+            "zh-CN",
+            true,
+        );
+        assert!(!inventory[&video.path].target);
+        assert!(inventory[&video.path].pending.is_empty());
+        assert_eq!(imports, [(video.path, sidecar, "rum.srt".into())]);
+    });
+}
+
+#[test]
 fn intake_keeps_database_hints_out_of_destinations() {
     in_library(|root| {
         fs::create_dir(root.join("Lake [tmdbid=73]")).unwrap();
@@ -595,7 +708,7 @@ fn intake_keeps_database_hints_out_of_destinations() {
         let files = intake(vec![film(root, name)], 0).unwrap();
         assert_eq!(
             files[0].target.as_ref().unwrap(),
-            &root.join("Lake (2025)/Season 01/[Group] Lake.1080p.mkv")
+            &root.join("Lake/Season 01/[Group] Lake.1080p.mkv")
         );
         let mut movie = film(root, name);
         movie.episode.clear();
@@ -628,5 +741,35 @@ fn reuse_unique_season_folder_and_reject_remakes_without_year() {
         let mut item = film(root, "Lake.1x02.mkv");
         item.year.clear();
         assert!(intake(vec![item], 0).is_err());
+    });
+}
+
+#[test]
+fn intake_preserves_delivered_season_with_provider_hint_and_fullwidth_title() {
+    in_library(|root| {
+        let folder = "湖！ (2025) [tmdbid=73]/Season 1";
+        fs::create_dir_all(root.join(folder)).unwrap();
+        let name = format!("{folder}/湖！ S01E02.mkv");
+        fs::write(root.join(&name), "video").unwrap();
+        for year in ["", "2025"] {
+            let mut item = film(root, &name);
+            item.title = "湖!".into();
+            item.year = year.into();
+            assert_eq!(
+                intake(vec![item], 0).err().unwrap().message.as_deref(),
+                Some("没有需要变更的文件")
+            );
+        }
+        let mut item = film(root, &name);
+        item.title = "湖!".into();
+        item.season = "02".into();
+        let files = intake(vec![item], 0).unwrap();
+        assert!(
+            files[0]
+                .target
+                .as_ref()
+                .unwrap()
+                .ends_with("Season 02/湖！ S01E02.mkv")
+        );
     });
 }

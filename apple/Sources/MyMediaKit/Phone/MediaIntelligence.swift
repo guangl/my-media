@@ -1,4 +1,5 @@
 import Foundation
+import MyMediaUI
 import SwiftUI
 
 #if os(iOS)
@@ -69,6 +70,7 @@ enum MediaIntelligence {
     @State private var question = ""
     @State private var request: String?
     @State private var result = ""
+    @State private var failed = false
     @State private var busy = false
     @State private var expanded = false
 
@@ -78,24 +80,27 @@ enum MediaIntelligence {
           expanded.toggle()
           if expanded && result.isEmpty && MediaIntelligence.limitation == nil { request = "" }
           if !expanded { request = nil }
-        }
+        }.buttonStyle(MediaButtonStyle(.inline))
+          .accessibilityValue(expanded ? "已展开" : "已收起")
         if expanded {
           if let reason = MediaIntelligence.limitation {
-            Text(reason).foregroundStyle(.secondary)
-            TextField("在简介中查找关键词", text: $question).textFieldStyle(.roundedBorder)
+            MediaNotice(reason)
+            MediaSearchField("在简介中查找关键词", text: $question)
             Text("原文摘录").font(.caption.bold())
             Text(MediaIntelligence.excerpt(synopsis, keyword: question)).textSelection(.enabled)
           } else {
             if busy {
-              ProgressView("正在本机生成…")
+              MediaLoading("正在本机生成…")
+            } else if failed {
+              MediaNotice(result, .error).textSelection(.enabled)
             } else if !result.isEmpty {
               Text(result).textSelection(.enabled)
             }
             HStack {
               TextField("根据简介提问", text: $question, axis: .vertical)
-                .lineLimit(1...3).textFieldStyle(.roundedBorder)
-              Button("提问", systemImage: "arrow.up.circle.fill") { request = question }
-                .labelStyle(.iconOnly).font(.title2).disabled(busy || question.isEmpty)
+                .lineLimit(1...3).mediaField()
+              Button("提问", systemImage: "arrow.up") { request = question }
+                .buttonStyle(MediaButtonStyle(.icon)).disabled(busy || question.isEmpty)
             }
             Text("仅在本机处理当前简介。生成内容可能有误。").font(.caption).foregroundStyle(.secondary)
           }
@@ -112,9 +117,11 @@ enum MediaIntelligence {
               title: title, synopsis: synopsis, question: query)
             try Task.checkCancellation()
             result = answer
+            failed = false
           } catch {
             guard !Task.isCancelled else { return }
             result = "暂时无法生成，请查看原简介或稍后重试。"
+            failed = true
           }
           busy = false
           request = nil

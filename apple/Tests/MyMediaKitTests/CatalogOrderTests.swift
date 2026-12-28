@@ -273,3 +273,49 @@ import Testing
     try await render(player)
   }
 #endif
+
+@Test func finaleLoadsBothPagesBeforeScrollingBackFromEpisode24() async throws {
+  let rows = (1...24).map { number in
+    Clip.with {
+      $0.id = UUID().uuidString
+      $0.season = "2"
+      $0.episode = String(number)
+    }
+  }
+  var page = EpisodeWindow.Page()
+  page.items = Array(rows.suffix(5))
+  page.episodeRecent = rows[23].id
+  page.episodePrevious = "start:" + rows[7].id
+  page.episodeSeasons = [
+    .with {
+      $0.season = rows[23].season
+      $0.firstID = rows[0].id
+      $0.count = 24
+    }
+  ]
+  var first = page
+  first.items = Array(rows.prefix(12))
+  first.episodePrevious = "start:previous-season"
+  first.episodeFollowing = "start:" + rows[12].id
+  var second = page
+  second.items = Array(rows.suffix(12))
+  second.episodeFollowing = "start:next-season"
+  var requests: [String] = []
+  let full = try await EpisodeWindow.filledSeason(page, anchor: "recent") { anchor in
+    requests.append(anchor)
+    return requests.count == 1 ? first : second
+  }
+  #expect(requests == ["start:" + rows[0].id, first.episodeFollowing])
+  #expect(full.items == rows)
+  #expect(full.episodeRecent == rows[23].id)
+  #expect(full.episodePrevious == first.episodePrevious)
+  #expect(full.episodeFollowing == second.episodeFollowing)
+  var window = EpisodeWindow()
+  window.replace(full)
+  #expect(window.prefetch(rows[19].id, in: full.items).isEmpty)
+  second.items.removeLast()
+  let incomplete = try await EpisodeWindow.filledSeason(page, anchor: rows[23].id) {
+    $0 == first.episodeFollowing ? second : first
+  }
+  #expect(incomplete == page)
+}

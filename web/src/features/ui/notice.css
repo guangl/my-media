@@ -1,0 +1,57 @@
+.inlineNotice {
+  --notice-color: var(--accent);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  align-items: center;
+  padding: 10px 14px;
+  background: color-mix(in srgb, var(--notice-color) 10%, transparent);
+  color: var(--ink);
+  font-size: 14px;
+  line-height: 1.55;
+  border-radius: 11px;
+  overflow-wrap: anywhere;
+}
+.inlineNotice[data-kind="warning"] {
+  --notice-color: var(--amber);
+}
+.inlineNotice[data-kind="error"] {
+  --notice-color: var(--danger);
+}
+.inlineNotice > div {
+  display: flex;
+  align-items: flex-start;
+  flex: 1 1 12rem;
+  min-width: 0;
+  gap: 9px;
+}
+.inlineNotice .lucide {
+  color: var(--notice-color);
+  margin-top: 2px;
+}
+.inlineNotice > button {
+  margin-inline-start: auto;
+  max-width: 100%;
+  min-height: 28px;
+  padding: 0 4px;
+  background: none;
+  border: none;
+  border-radius: 6px;
+  color: var(--accent);
+  font-weight: 600;
+  cursor: pointer;
+}
+.inlineNotice > button:disabled {
+  color: var(--disabled-ink);
+  cursor: default;
+}
+.inlineNotice > button:enabled:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+@media (pointer: coarse) {
+  .inlineNotice > button {
+    min-height: 44px;
+    min-width: 44px;
+  }
+}

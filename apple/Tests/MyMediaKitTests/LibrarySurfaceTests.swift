@@ -1,6 +1,7 @@
 #if os(macOS)
   import MyMediaAPI
   import Foundation
+  import MyMediaUI
   import SwiftUI
   import Testing
 
@@ -151,15 +152,15 @@
 
   @Test @MainActor func mediaActionsAdaptToThemeAndWidth() throws {
     var style = AppearanceSettings()
-    #expect(style.accentInk(.light) == .white)
-    #expect(style.accentInk(.dark) == .black)
+    #expect(MediaPalette.ink(for: style.tint, scheme: .light) == .white)
+    #expect(MediaPalette.ink(for: style.tint, scheme: .dark) == .black)
     style.tint = [0.04, 0.08, 0.18]
-    #expect(style.accentInk(.dark) == .white)
+    #expect(MediaPalette.ink(for: style.tint, scheme: .dark) == .white)
     style.tint = [0.95, 0.8, 0.24]
-    #expect(style.accentInk(.light) == .black)
+    #expect(MediaPalette.ink(for: style.tint, scheme: .light) == .black)
     for width: CGFloat in [132, 240, 420] {
-      let view = PlayPill(title: "继续播放 第 12 集 · 01:25:00")
-        .frame(width: width).environment(\.cinemaStyle, style)
+      let view = MediaPlayLabel("继续播放 第 12 集 · 01:25:00")
+        .frame(width: width).mediaAppearance(style)
       let image = try #require(ImageRenderer(content: view).cgImage)
       #expect(image.width == Int(width))
       #expect(image.height >= 44)
@@ -180,7 +181,7 @@
     try await render(
       VStack {
         art.extended(Image(systemName: "film"), size: CGSize(width: 320, height: 180))
-        PlayPill(title: "继续播放")
+        MediaPlayLabel("继续播放")
         DetailSynopsis(text: text).frame(width: 220)
         DetailSynopsis(text: text, expanded: true).frame(width: 320)
       })
@@ -226,5 +227,167 @@
           Issue.record("已有条目不应重复添加")
         }, term: term))
     try await render(PlaylistRow(store: store, list: Playlist.new([identifier]), featured: true))
+  }
+#endif
+
+#if os(macOS)
+  @Test @MainActor func sharedButtonsKeepThemeContrastAndHitArea() throws {
+    for scheme in [ColorScheme.light, .dark] {
+      for rgb in [[0.0, 0, 0], [1.0, 1, 1]] {
+        let white = rgb[0] == 1
+        #expect(MediaPalette.ink(for: rgb, scheme: scheme) == (white ? Color.black : .white))
+        let button = Button("保存") {}.buttonStyle(MediaButtonStyle(.primary))
+          .environment(\.mediaTint, rgb).environment(\.colorScheme, scheme)
+        let image = try #require(ImageRenderer(content: button).cgImage)
+        #expect(image.height >= 34)
+        let bitmap = NSBitmapImageRep(cgImage: image)
+        let sample = try #require(bitmap.colorAt(x: 8, y: image.height / 2)?.usingColorSpace(.sRGB))
+        #expect(white ? sample.redComponent > 0.9 : sample.redComponent < 0.1)
+      }
+    }
+    #expect(MediaPalette.link([1, 1, 1], scheme: .light) == MediaPalette.tint(.light))
+    #expect(MediaPalette.link([0, 0, 0], scheme: .dark) == MediaPalette.tint(.dark))
+    for kind in [MediaButtonStyle.Kind.secondary, .capsule, .icon, .inline] {
+      let button = Button("测试", systemImage: "heart") {}.buttonStyle(MediaButtonStyle(kind))
+      let enabled = try #require(ImageRenderer(content: button).cgImage)
+      let disabled = try #require(ImageRenderer(content: button.disabled(true)).cgImage)
+      #expect(enabled.height == disabled.height)
+      #expect(enabled.width == disabled.width)
+      #expect(enabled.height >= (kind == .inline ? 24 : 34))
+    }
+  }
+
+  @Test @MainActor func sharedProgressAndCardsRespectNarrowBounds() throws {
+    for (fraction, expected) in [(Double.nan, 0.0), (-0.1, 0), (1.01, 1), (0.25, 0.25)] {
+      let progress = MediaProgress(fraction, overlay: true)
+      let image = try #require(ImageRenderer(content: progress.frame(width: 200)).cgImage)
+      #expect(image.width == 200 && image.height == 4)
+      let bitmap = NSBitmapImageRep(cgImage: image)
+      let pixels = (0..<200).filter { (bitmap.colorAt(x: $0, y: 2)?.alphaComponent ?? 0) > 0.9 }
+      #expect(pixels.count == Int(expected * 200))
+    }
+    for width: CGFloat in [240, 320, 640] {
+      let view = VStack {
+        MediaLinkLabel(
+          "家庭媒体库", icon: "server.rack", value: String(repeating: "地址", count: 50), chevron: true
+        )
+        .mediaCard()
+        MediaPlayLabel("继续播放 第 12 集 · 01:25:00")
+      }.frame(width: width)
+      let image = try #require(ImageRenderer(content: view).cgImage)
+      #expect(image.width == Int(width))
+      #expect(image.height >= 78)
+    }
+  }
+#endif
+
+#if os(macOS)
+  @Test @MainActor func sharedMetersClampInvalidLiveProgress() throws {
+    for (fraction, expected) in [(Double.nan, 0), (-1, 0), (0.25, 50), (1.2, 200)] {
+      let meter = MediaMeter(fraction, accent: .white).frame(width: 200)
+      let bitmap = NSBitmapImageRep(cgImage: try #require(ImageRenderer(content: meter).cgImage))
+      let filled = (0..<200).filter { (bitmap.colorAt(x: $0, y: 2)?.alphaComponent ?? 0) > 0.5 }
+      #expect(abs(filled.count - expected) <= 2)
+      let ring = MediaMeter(fraction, accent: .white, ring: true).frame(width: 24, height: 24)
+      #expect(ImageRenderer(content: ring).cgImage != nil)
+    }
+  }
+
+  @Test @MainActor func emptyListsRenderContentInMiddleOfWindow() async throws {
+    let client = isolatedClient()
+    for page in [
+      AnyView(MovieSetDirectory(client: client, groups: [])),
+      AnyView(RejectedProgress(client: client)),
+    ] {
+      let bounds = CGRect(x: 0, y: 0, width: 620, height: 480)
+      let host = NSHostingView(rootView: page.environment(\.colorScheme, .light))
+      let window = NSWindow(
+        contentRect: bounds, styleMask: .borderless, backing: .buffered, defer: false)
+      window.isReleasedWhenClosed = false
+      window.contentView = host
+      defer { window.close() }
+      window.setContentSize(bounds.size)
+      host.layoutSubtreeIfNeeded()
+      try await Task.sleep(for: .milliseconds(180))
+      let bitmap = try #require(host.bitmapImageRepForCachingDisplay(in: bounds))
+      host.cacheDisplay(in: bounds, to: bitmap)
+      let midX = bitmap.pixelsWide / 2
+      let midY = bitmap.pixelsHigh / 2
+      var ink = 0
+      for row in stride(from: midY - 120, to: midY + 120, by: 2) {
+        for column in stride(from: midX - 120, to: midX + 120, by: 2) {
+          if let pixel = bitmap.colorAt(x: column, y: row),
+            pixel.alphaComponent > 0.5 && pixel.redComponent < 0.65
+          {
+            ink += 1
+          }
+        }
+      }
+      #expect(ink > 20)
+    }
+  }
+
+  @Test @MainActor func settingsSummaryMovesBelowTitleWhenSpaceRunsOut() throws {
+    let link = MediaLinkLabel("手势与控制", icon: "hand.tap", value: "快退 120 秒 · 快进 15 秒")
+    func height(_ width: CGFloat) throws -> Int {
+      let image = try #require(ImageRenderer(content: link.frame(width: width)).cgImage)
+      #expect(image.width == Int(width))
+      return image.height
+    }
+    let wide = try height(420)
+    let narrow = try height(180)
+    #expect(wide == 34)
+    #expect(narrow > wide)
+  }
+
+  @Test @MainActor func meterHasVisibleRemainderOnLightCards() throws {
+    let meter = MediaMeter(0.25, accent: MediaPalette.tint(.light))
+      .frame(width: 200).background(Color.white)
+    let bitmap = NSBitmapImageRep(cgImage: try #require(ImageRenderer(content: meter).cgImage))
+    let start = try #require(bitmap.colorAt(x: 20, y: 2))
+    let track = try #require(bitmap.colorAt(x: 180, y: 2))
+    #expect(track.redComponent < 0.95)
+    #expect(start.redComponent < track.redComponent - 0.2)
+  }
+
+  @Test @MainActor func panelContentMatchesBackgroundWhenWindowUsesOppositeScheme() throws {
+    for dark in [true, false] {
+      var style = AppearanceSettings()
+      style.appearance = dark ? .dark : .light
+      let panel = Color.primary.frame(width: 12, height: 12)
+        .padding(12).mediaPanelTheme().mediaAppearance(style)
+        .environment(\.colorScheme, dark ? .light : .dark)
+      let bitmap = NSBitmapImageRep(cgImage: try #require(ImageRenderer(content: panel).cgImage))
+      let ink = try #require(bitmap.colorAt(x: 18, y: 18))
+      let surface = try #require(bitmap.colorAt(x: 2, y: 2))
+      #expect(abs(ink.redComponent - surface.redComponent) > 0.7)
+    }
+  }
+
+  @Test @MainActor func favoritesCenterWithinLeadingCards() throws {
+    for width in [290, 640] {
+      let card = VStack(alignment: .leading) {
+        MediaFavoritesEmptyState()
+      }.frame(width: CGFloat(width), alignment: .leading)
+      let preview = card.environment(\.colorScheme, .light).background(Color.white)
+      let bitmap = NSBitmapImageRep(cgImage: try #require(ImageRenderer(content: preview).cgImage))
+      // Measure the heart above the text so punctuation and line breaks do not skew the bounds.
+      let columns = (0..<bitmap.pixelsWide).filter { column in
+        (0..<(bitmap.pixelsHigh / 2)).contains { row in
+          (bitmap.colorAt(x: column, y: row)?.redComponent ?? 1) < 0.95
+        }
+      }
+      let left = try #require(columns.first)
+      let right = bitmap.pixelsWide - 1 - (try #require(columns.last))
+      #expect(abs(left - right) <= 2)
+    }
+  }
+
+  @Test @MainActor func paginationHidesOnlyWhenNoOtherPagesExist() {
+    for (offset, more) in [(0, false), (0, true), (50, true), (100, false)] {
+      let pager = MediaPager(offset: .constant(offset), more: more, pageSize: 50)
+      let host = NSHostingView(rootView: pager.frame(width: 300))
+      #expect((host.fittingSize.height > 0) == (offset > 0 || more))
+    }
   }
 #endif

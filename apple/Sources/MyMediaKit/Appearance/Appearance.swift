@@ -219,7 +219,7 @@ extension EnvironmentValues {
 }
 
 extension AppearanceSettings {
-  static func posterColor(_ data: Data) -> Color? {
+  static func posterColor(_ data: Data) -> [Double]? {
     guard let source = CGImageSourceCreateWithData(data as CFData, nil),
       let image = CGImageSourceCreateThumbnailAtIndex(
         source, 0,
@@ -241,7 +241,6 @@ extension AppearanceSettings {
       return true
     }
     guard success, sample[3] > 0 else { return nil }
-    return Color(
-      red: Double(sample[0]) / 255, green: Double(sample[1]) / 255, blue: Double(sample[2]) / 255)
+    return sample.prefix(3).map { Double($0) / Double(sample[3]) }
   }
 }

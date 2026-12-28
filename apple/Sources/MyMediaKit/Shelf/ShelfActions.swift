@@ -1,3 +1,4 @@
+import MyMediaUI
 import SwiftUI
 
 extension Favorite {
@@ -72,11 +73,11 @@ struct ShelfActions: View {
         Text("加入播放列表")
       }
     }
-    .sheet(isPresented: $adding) {
+    .mediaSheet(isPresented: $adding) {
       PlaylistDestination(
         store: store, selection: PlaylistSelection(item: item, episodes: episodes), source: item)
     }
-    if !compact && !store.message.isEmpty { Text(store.message).foregroundStyle(.secondary) }
+    if !compact && !store.message.isEmpty { ShelfSyncNotice(store: store) }
   }
 
   static func playlistItems(_ rows: [Clip], preferred: Clip) -> [String] {
@@ -129,7 +130,7 @@ struct PlaylistDestination: View {
   let source: Clip?
   @State private var complete: PlaylistSelection?
   @State private var batchFailed = false
-  private enum Scope { case current, season, series }
+  enum Scope { case current, season, series }
   @Environment(\.dismiss) private var dismiss
   @State private var scope = Scope.current
   @State private var name = ""
@@ -156,23 +157,28 @@ struct PlaylistDestination: View {
 
   @State private var creating = false
 
+  var scopeOptions: [(Scope, String)] {
+    var options: [(Scope, String)] = [(.current, "本集")]
+    if selection.season.count > selection.current.count { options.append((.season, "本季")) }
+    options.append((.series, "整部作品"))
+    return options
+  }
+
   var body: some View {
     NavigationStack {
       ScrollView {
         VStack(alignment: .leading, spacing: 18) {
           if selection.series.count > selection.current.count {
-            Picker("加入范围", selection: $scope) {
-              Text("本集").tag(Scope.current)
-              if selection.season.count > selection.current.count {
-                Text("本季").tag(Scope.season)
-              }
-              Text("整部作品").tag(Scope.series)
-            }.pickerStyle(.segmented)
+            MediaChoiceGroup("加入范围", selection: $scope, options: scopeOptions)
           }
           if scope != .current && source?.supportsEpisodes == true && complete == nil {
-            if batchFailed { Text("读取失败，请重新选择范围") } else { ProgressView("正在读取完整集数") }
+            if batchFailed {
+              MediaNotice("读取失败，请重新选择范围", .error)
+            } else {
+              MediaLoading("正在读取完整集数")
+            }
           } else if items.isEmpty {
-            Text("当前条目不可播放，无法加入播放列表。")
+            MediaNotice("当前条目不可播放，无法加入播放列表。", .warning)
           } else {
             ForEach(store.data.playlists, id: \.id) { list in
               Button {
@@ -185,24 +191,23 @@ struct PlaylistDestination: View {
                     .font(.title2).foregroundStyle(.tint)
                     .accessibilityLabel(included ? "已加入" : "加入")
                 }
-              }.buttonStyle(.plain)
+              }.buttonStyle(MediaCardButtonStyle())
             }
             if creating || store.data.playlists.isEmpty {
               HStack {
-                TextField("播放列表名称", text: $name).textFieldStyle(.roundedBorder)
+                TextField("播放列表名称", text: $name).mediaField()
                 Button("创建并加入") {
                   var list = Playlist.new()
                   list.title = name.trimmingCharacters(in: .whitespacesAndNewlines)
                   submit(list)
-                }.buttonStyle(.borderedProminent)
+                }.buttonStyle(MediaButtonStyle(.primary))
                   .disabled(
                     name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                       || name.utf8.count > 300)
               }
             } else {
               Button("新建播放列表", systemImage: "plus") { creating = true }
-                .font(.headline).frame(maxWidth: .infinity, minHeight: 44)
-                .background(.secondary.opacity(0.1), in: Capsule())
+                .buttonStyle(MediaButtonStyle(.capsule))
             }
           }
         }.padding(Cinema.inset)
@@ -217,8 +222,8 @@ struct PlaylistDestination: View {
           Button("关闭", systemImage: "xmark") { dismiss() }.disabled(saving)
         }
       }
-      .interactiveDismissDisabled(saving)
-      .overlay { if saving { ProgressView() } }
+      .mediaDismissDisabled(saving)
+      .overlay { if saving { MediaLoading() } }
       .alert(result, isPresented: Binding(get: { !result.isEmpty }, set: { _ in result = "" })) {
         Button("好") { dismiss() }
       }

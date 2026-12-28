@@ -323,6 +323,12 @@ def stalled_reader(api, db, library):
     until(lambda: metrics(api)["task_streams"] == 0)
 
 
+def scan_ids(db, library):
+    return {row[0] for row in db.execute(
+        "SELECT id::text FROM mymedia.scan WHERE library_id=%s", (library,)
+    )}
+
+
 def interrupted_scans(api, db, root):
     source = root / "media/fixture.mp4"
     api("UpdateSettings", {"serverName": "Load", "cacheGib": 1, "scanLimit": 4})
@@ -363,7 +369,10 @@ def interrupted_scans(api, db, root):
     # stability window in the second directory before SIGKILL.
     db.execute("SELECT pg_advisory_lock(484917303)")
     try:
-        for kind in ["manual", "cron", "event"]:
+        # Watchers may already have reconciled the first file during setup.
+        # Count every new task from here, including unexpected trigger types.
+        baseline = {kind: scan_ids(db, libraries[kind]) for kind in ("manual", "cron", "event")}
+        for kind in baseline:
             shutil.copyfile(source, root / "media" / kind / "1/Second.mp4")
         api("ManageTask", {"action": "scan", "id": libraries["manual"]})
         db.execute(
@@ -400,10 +409,10 @@ def interrupted_scans(api, db, root):
         )
     )
     api.kill()
-    return libraries, jobs, controls
+    return libraries, jobs, controls, baseline
 
 
-def verify_restart(api, db, libraries, jobs, controls):
+def verify_restart(api, db, libraries, jobs, controls, baseline):
     for task, state in controls.items():
         assert wait_for(api, state, task).get("attempts", 0) == 0
     for kind, task in jobs.items():
@@ -418,10 +427,8 @@ def verify_restart(api, db, libraries, jobs, controls):
         ), row
         assert row["trigger"] == kind
         library = libraries[kind]
-        assert db.execute(
-            "SELECT count(*) FROM mymedia.scan WHERE library_id=%s AND trigger_kind<>'initial'",
-            (library,),
-        ).fetchone() == (1,)
+        new_tasks = scan_ids(db, library) - baseline[kind]
+        assert new_tasks == {task}, (kind, task, new_tasks)
         assert db.execute(
             "SELECT count(*),count(DISTINCT path) FROM mymedia.catalog WHERE library_id=%s",
             (library,),

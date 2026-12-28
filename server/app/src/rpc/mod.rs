@@ -242,7 +242,7 @@ impl SystemService for System {
             managed_connection: self.database.configured().is_some(),
             server_name: settings
                 .as_ref()
-                .map(|s| s.server_name.clone())
+                .map(|s| db::display_server_name(&s.server_name).to_owned())
                 .unwrap_or_default(),
             scan_limit: limit as u32,
             playback_cache_mode: settings

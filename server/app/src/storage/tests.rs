@@ -18,7 +18,7 @@ fn refuses_symlink_and_unknown_layout() {
     assert!(prepare(root).is_err());
 }
 #[test]
-fn groups_versions_preserves_allocation_and_isolates_private_assets() {
+fn groups_versions_and_preserves_allocation_under_libraries() {
     let tmp = tempdir().unwrap();
     let base = tmp.path().canonicalize().unwrap();
     prepare(&base).unwrap();
@@ -49,13 +49,13 @@ fn groups_versions_preserves_allocation_and_isolates_private_assets() {
         vec![row(first, "show"), row(second, "show")],
     )
     .unwrap();
-    let work = base.join(format!("private/{lib}/works/{first}"));
+    let work = base.join(format!("libraries/{lib}/works/{first}"));
     let episode = work.join("seasons/00/episodes/04.json");
     let read = || serde_json::from_slice::<Value>(&fs::read(&episode).unwrap()).unwrap();
     assert_eq!(read()["files"], json!([first, second]));
     library(&base, info, vec![row(second, "edited")]).unwrap();
     assert_eq!(read()["files"], json!([second]));
-    assert!(base.join("libraries").read_dir().unwrap().next().is_none());
+    assert!(!base.join("private").exists());
     assert_eq!(
         fs::read_to_string(work.join(format!("files/{second}/subtitles/original/a.srt"))).unwrap(),
         "caption"

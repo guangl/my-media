@@ -1,8 +1,12 @@
-import { isPrivateMovie } from "./CatalogRows";
 import { Button, Checkbox, Select, Tabs, Textarea, TextInput } from "@mantine/core";
 import { useState } from "react";
 import { api } from "../../api/client";
+import { call } from "../harvest/model";
+import type { Hit } from "../harvest/model";
 import { providers, fields, localOnly } from "../libraries/options";
+import { FilterChips } from "../ui/FilterChips";
+import { Notice } from "../ui/Notice";
+import { SearchField } from "../ui/SearchField";
 import type { Candidate, CatalogItem, Library } from "../../gen/mymedia/v1/system_pb";
 import { errorText } from "./errorText";
 
@@ -33,9 +37,9 @@ export function Editor({
   const [values, setValues] = useState(initial);
   const [unlock, setUnlock] = useState<string[]>([]);
   const [provider, setProvider] = useState(
-    ["local", "auto"].includes(item.provider) ? "tmdb" : item.provider,
+    ["local", "auto", "av"].includes(item.provider) ? "tmdb" : item.provider,
   );
-  const [externalId, setId] = useState(single ? item.externalId : "");
+  const [externalId, setId] = useState(single && item.provider === provider ? item.externalId : "");
   const [title, setTitle] = useState(item.series);
   const [year, setYear] = useState("");
   const [mediaType, setType] = useState(
@@ -43,24 +47,63 @@ export function Editor({
       (lib.kind === "movie" || (lib.kind === "documentary" && !item.season) ? "movie" : "tv"),
   );
   const [searching, setSearching] = useState(false);
+  const [suggesting, setSuggesting] = useState(false);
+  const [suggestion, setSuggestion] = useState<Hit>();
   const [matches, setMatches] = useState<Candidate[]>([]);
-  const [message, setMessage] = useState("");
+  const [message, setMessage] = useState<{ kind: "info" | "error"; text: string }>();
+  const selectedId = suggestion?.id ?? externalId.trim();
   const changes = Object.keys(fields)
     .filter((k) => values[k] !== initial[k] && !unlock.includes(k))
     .map((key) => ({ key, value: values[key] }));
   async function search() {
     setSearching(true);
-    setMessage("检索中…");
-    setMatches([]);
+    resetMatches();
     try {
       const reply = await api.candidates({ provider, title, year, mediaType, libraryId: lib.id });
       setMatches(reply.matches);
-      setMessage(reply.matches.length ? "" : "未找到候选，可直接填写来源 ID。");
+      if (!reply.matches.length)
+        setMessage({ kind: "info", text: "未找到候选，可直接填写来源 ID。" });
     } catch (e) {
-      setMessage(errorText(e));
+      setMessage({ kind: "error", text: errorText(e) });
     } finally {
       setSearching(false);
     }
+  }
+  async function suggest() {
+    resetMatches();
+    if (year.trim() && !/^[1-9]\d{3}$/.test(year.trim())) {
+      setMessage({ kind: "error", text: "请输入四位年份。" });
+      return;
+    }
+    setSuggesting(true);
+    try {
+      const result = await call<{ match: Hit | null; notes: string[] }>(lib.id, "suggest", {
+        item: {
+          provider,
+          query: title.trim(),
+          kind: mediaType === "movie" ? "movie" : "series",
+          year: year.trim() ? Number(year) : undefined,
+          languages: [lib.language || "zh-CN"],
+        },
+      });
+      if (result.match) {
+        setSuggestion(result.match);
+      } else {
+        setMessage({
+          kind: "info",
+          text: result.notes.join(" ") || "AI 无法确定匹配，请补充年份或搜索候选。",
+        });
+      }
+    } catch (e) {
+      setMessage({ kind: "error", text: e instanceof Error ? e.message : errorText(e) });
+    } finally {
+      setSuggesting(false);
+    }
+  }
+  function resetMatches() {
+    setSuggestion(undefined);
+    setMatches([]);
+    setMessage(undefined);
   }
   const match = (id: string) =>
     act("match", { provider, externalId: id, fields: [{ key: "mediaType", value: mediaType }] });
@@ -111,17 +154,17 @@ export function Editor({
       ["title", "original", "aliases", "series", "summary", "genres", "tags", "date"].includes(k));
   return (
     <>
-      {!localOnly(lib.kind) && !isPrivateMovie(item) && (
+      {!localOnly(lib.kind) && (
         <Tabs.Panel value="match" className="matchPanel">
-          <fieldset disabled={searching}>
-            <div className="matchSearch">
+          <fieldset disabled={searching || suggesting}>
+            <div className={single ? "matchSearch singleMatch" : "matchSearch"}>
               <Select
                 label="来源"
                 data={providers.slice(1)}
                 value={provider}
                 onChange={(next) => {
                   setProvider(next ?? "");
-                  setMatches([]);
+                  resetMatches();
                   setId("");
                 }}
               />
@@ -134,33 +177,56 @@ export function Editor({
                 ]}
                 onChange={(next) => {
                   setType(next ?? "");
-                  setMatches([]);
+                  resetMatches();
                 }}
               />
-              <TextInput
+              <SearchField
                 label="中文名或原名"
                 value={title}
-                onChange={(e) => {
-                  setTitle(e.target.value);
-                  setMatches([]);
+                disabled={searching || suggesting}
+                onChange={(value) => {
+                  setTitle(value);
+                  resetMatches();
                 }}
               />
               <TextInput
+                className="matchYear"
                 label="年份"
                 value={year}
                 onChange={(e) => {
                   setYear(e.target.value);
-                  setMatches([]);
+                  resetMatches();
                 }}
               />
 
               <Button variant="light" onClick={search}>
                 搜索候选
               </Button>
+              {single && (
+                <Button
+                  loading={suggesting}
+                  disabled={!title.trim() || !provider}
+                  onClick={suggest}
+                >
+                  AI 补全
+                </Button>
+              )}
             </div>
             <div className="matchResults">
-              {!matches.length && (
-                <p role="status">{message || "输入名称搜索，或在下方直接填写来源 ID"}</p>
+              {suggestion ? (
+                <Notice>
+                  AI 推荐《{suggestion.title}》
+                  {suggestion.year ? "（" + suggestion.year + "）" : ""} · {provider.toUpperCase()}{" "}
+                  {suggestion.id}。确认后点击「应用来源 ID」。
+                </Notice>
+              ) : suggesting ? (
+                <Notice>AI 正在匹配片名和年份…</Notice>
+              ) : message ? (
+                <Notice kind={message.kind}>{message.text}</Notice>
+              ) : (
+                !matches.length && (
+                  <Notice>{searching ? "检索中…" : "输入名称搜索，或在下方直接填写来源 ID"}</Notice>
+                )
               )}
               {matches.map((c) => (
                 <div className="matchResult" key={c.externalId}>
@@ -187,9 +253,7 @@ export function Editor({
                         .join(" · ")}
                     </p>
                     <p title={c.summary}>{c.summary}</p>
-                    <Button color="cyan" onClick={() => match(c.externalId)}>
-                      使用此匹配
-                    </Button>
+                    <Button onClick={() => match(c.externalId)}>使用此匹配</Button>
                   </div>
                 </div>
               ))}
@@ -197,10 +261,13 @@ export function Editor({
             <div className="matchDirect">
               <TextInput
                 label="直接指定来源 ID"
-                value={externalId}
-                onChange={(e) => setId(e.target.value)}
+                value={suggestion?.id ?? externalId}
+                onChange={(e) => {
+                  setSuggestion(undefined);
+                  setId(e.target.value);
+                }}
               />
-              <Button disabled={!externalId.trim()} onClick={() => match(externalId.trim())}>
+              <Button disabled={!selectedId} onClick={() => match(selectedId)}>
                 应用来源 ID
               </Button>
             </div>
@@ -210,26 +277,19 @@ export function Editor({
       {single && (
         <Tabs.Panel value="edit" className="metadataEditor">
           <div className="editorColumns">
-            <div className="editorSections" role="group" aria-label="资料分组">
-              {Object.entries(groups)
-                .filter(
-                  ([name, keys]) =>
-                    keys.some(visible) && !(name === "分集信息" && isPrivateMovie(item)),
-                )
-                .map(([name, keys]) => (
-                  <Button
-                    key={name}
-                    variant={section === name ? "light" : "subtle"}
-                    aria-pressed={section === name}
-                    onClick={() => setSection(name)}
-                  >
-                    {name}
-                    {keys.some((k) => changes.some((f) => f.key === k) || unlock.includes(k))
-                      ? " ·"
-                      : ""}
-                  </Button>
-                ))}
-            </div>
+            <FilterChips
+              label="资料分组"
+              value={section}
+              onChange={setSection}
+              options={Object.entries(groups)
+                .filter(([, keys]) => keys.some(visible))
+                .map(([name, keys]) => ({
+                  value: name,
+                  label: keys.some((k) => changes.some((f) => f.key === k) || unlock.includes(k))
+                    ? name + " ·"
+                    : name,
+                }))}
+            />
             <div className="editorFields" key={section}>
               {groups[section].filter(visible).map((k) => (
                 <div
@@ -279,7 +339,6 @@ export function Editor({
                 : "手动修改的字段会自动锁定，刷新资料时保留。"}
             </span>
             <Button
-              color="cyan"
               disabled={!changes.length && !unlock.length}
               onClick={() => act("edit", { fields: changes, unlock })}
             >

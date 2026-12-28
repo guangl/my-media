@@ -11,7 +11,6 @@ mod background;
 mod cache;
 mod catalog;
 mod db;
-mod deepseek;
 mod files;
 mod http;
 mod jobs;
@@ -22,6 +21,7 @@ mod metrics;
 mod notifications;
 mod playback;
 mod poster;
+mod prefetch;
 mod providers;
 mod resources;
 mod rpc;
@@ -32,9 +32,12 @@ mod segments;
 mod services;
 mod shelf;
 mod storage;
+mod subscription_prefetch;
+mod subscriptions;
 mod subtitles;
 mod system;
 mod telemetry;
+mod translation_client;
 mod updates;
 mod viewing;
 
@@ -68,16 +71,20 @@ async fn run(workers: &Handle) -> std::io::Result<()> {
         )
         .with(tracing_subscriber::fmt::layer())
         .init();
-    if env::args().nth(1).as_deref() == Some("--translation-server") {
-        return deepseek::serve().await;
-    }
-    if env::args().nth(1).as_deref() == Some("--check-images") {
-        return resources::check_images().await;
+    let command = env::args().nth(1);
+    match command.as_deref() {
+        Some("--check-images") => return resources::check_images().await,
+        Some("--translation-server") => {
+            return Err(std::io::Error::other(
+                "翻译服务已独立，请启动 mymedia-translation",
+            ));
+        }
+        _ => {}
     }
     std::sync::LazyLock::force(&telemetry::STARTED);
     prepare_storage().await?;
     let url = database_url().await?;
-    if env::args().nth(1).as_deref() == Some("--sync-layout") {
+    if command.as_deref() == Some("--sync-layout") {
         let pool = db::pool(url.ok_or_else(|| std::io::Error::other("未配置数据库"))?);
         return storage::sync(&pool)
             .await
@@ -114,6 +121,7 @@ async fn run(workers: &Handle) -> std::io::Result<()> {
     workers.spawn(system.tasks.clone().broadcast(database.clone()));
     workers.spawn(files::duplicates::worker(database.clone()));
     workers.spawn(files::deep::worker(database.clone()));
+    workers.spawn(subscription_prefetch::worker(database.clone()));
     workers.spawn(subtitles::worker(database.clone()));
     workers.spawn(schedule::monitor(database.clone(), system.scans.notifier()));
     workers.spawn(scanner::monitor(database.clone(), system.scans.notifier()));
@@ -127,7 +135,7 @@ async fn run(workers: &Handle) -> std::io::Result<()> {
     let app = http::router(system).await?;
     let address = env::var("MYMEDIA_BIND").unwrap_or_else(|_| "127.0.0.1:8787".into());
     let listener = tokio::net::TcpListener::bind(address).await?;
-    tracing::info!(address=%listener.local_addr()?,"MyMedia ready");
+    tracing::info!(address=%listener.local_addr()?,"片屿已就绪");
     let listener = listener.tap_io(|socket| {
         if let Err(error) = socket.set_nodelay(true) {
             tracing::debug!(%error, "TCP_NODELAY unavailable");

@@ -1,8 +1,50 @@
 import { postJson, readJson } from "../../api/management";
-import { useState } from "react";
+import { useId, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Button, Group, Select, NumberInput, TextInput } from "@mantine/core";
+import { Button, Group, Input, Select, SimpleGrid, TextInput } from "@mantine/core";
 import type { CatalogItem } from "../../gen/mymedia/v1/system_pb";
+import { ActionNotice, Notice } from "../ui/Notice";
+import { NumberStepper } from "../ui/NumberStepper";
+import { ValueSlider } from "../ui/ValueSlider";
+import type { ActionFeedback } from "../ui/Notice";
+
+function CpuLimit({ initial }: { initial: number }) {
+  const [value, setValue] = useState(String(initial));
+  const id = useId();
+  const label = "每项深检 CPU 上限（%）";
+  return (
+    <Input.Wrapper
+      id={id}
+      label={label}
+      description="按单核平均用量限速，100 表示不限。新任务生效。"
+      required
+    >
+      <ValueSlider
+        label="调节深检 CPU 上限"
+        unit="%"
+        min={1}
+        max={100}
+        value={value === "" ? initial : Number(value)}
+        onChange={(next) => setValue(String(next))}
+        readout={
+          <NumberStepper
+            id={id}
+            label={label}
+            hideLabel
+            name="cpuPercent"
+            min={1}
+            max={100}
+            required
+            w="9rem"
+            value={value}
+            onChange={setValue}
+          />
+        }
+      />
+    </Input.Wrapper>
+  );
+}
+
 const labels = {
   paused: "已暂停",
   cancelled: "已取消",
@@ -36,7 +78,7 @@ export function DeepChecks({
 }) {
   const [open, expand] = useState(false);
   const [delay, choose] = useState("0");
-  const [notice, notify] = useState("");
+  const [notice, notify] = useState<ActionFeedback>();
   const base = "/manage/deep/" + library;
   const plan = useQuery({
     queryKey: ["deep-plan", library],
@@ -60,10 +102,11 @@ export function DeepChecks({
   async function update(form: FormData) {
     if (!plan.data) return;
     if (form.get("days") === "cron" && !String(form.get("cron")).trim()) {
-      notify("请输入 Cron 表达式。");
+      notify({ ok: false, text: "请输入 Cron 表达式。" });
       return;
     }
     setSaving(true);
+    notify(undefined);
     try {
       const r = await postJson(base + "/schedule", {
         revision: plan.data.revision,
@@ -74,11 +117,11 @@ export function DeepChecks({
         rate: Number(form.get("rate")),
         delay: Number(form.get("delay")),
       });
-      notify(r.ok ? "已保存深检计划。" : "未保存，请核对最新计划。");
+      notify({ ok: r.ok, text: r.ok ? "已保存深检计划。" : "未保存，请核对最新计划。" });
       await plan.refetch();
       await checks.refetch();
     } catch {
-      notify("深检计划保存失败。");
+      notify({ ok: false, text: "深检计划保存失败。" });
     } finally {
       setSaving(false);
     }
@@ -93,6 +136,7 @@ export function DeepChecks({
   });
   async function schedule() {
     if (!item) return;
+    notify(undefined);
     try {
       const r = await postJson(base, {
         item: item.id,
@@ -100,10 +144,10 @@ export function DeepChecks({
         delay: Number(delay),
       });
       if (!r.ok) throw new Error(await r.text());
-      notify("已加入深检队列。");
+      notify({ ok: true, text: "已加入深检队列。" });
       void checks.refetch();
     } catch (e) {
-      notify(String(e));
+      notify({ ok: false, text: String(e) });
     }
   }
   return (
@@ -112,7 +156,7 @@ export function DeepChecks({
       <p>
         解码主视频和全部音轨，仅标记可疑片段。播放时让出资源，空闲后从头重检。最多显示近期 100 条。
       </p>
-      {plan.isError && <p role="alert">读取深检计划失败</p>}
+      {plan.isError && <Notice kind="error">读取深检计划失败</Notice>}
       {plan.data && (
         <form
           key={plan.data.revision}
@@ -123,7 +167,12 @@ export function DeepChecks({
         >
           <p>全库定时检查仅处理新增、变化和上次失败的影片。关闭计划会撤销尚未开始的自动任务。</p>
           {plan.data.due && <p>下次检查 {new Date(plan.data.due).toLocaleString()}</p>}
-          <Group align="end">
+          <SimpleGrid
+            type="container"
+            cols={{ base: 1, "32rem": 2 }}
+            my="md"
+            style={{ alignItems: "end" }}
+          >
             <Select
               label="全库深检周期"
               name="days"
@@ -158,30 +207,20 @@ export function DeepChecks({
               defaultValue={String(plan.data.rate)}
               data={[1, 2, 3].map((n) => ({ value: String(n), label: n + " 倍速" }))}
             />
-            <NumberInput
-              label="每项深检 CPU 上限（%）"
-              name="cpuPercent"
-              description="按单核平均用量限速，100 表示不限。新任务生效。"
-              min={1}
-              max={100}
-              allowDecimal={false}
-              required
-              defaultValue={plan.data.cpuPercent ?? 100}
-            />
-            <NumberInput
+            <CpuLimit initial={plan.data.cpuPercent ?? 100} />
+            <NumberStepper
               label="全库读取上限（MiB/s）"
               name="mibPerSecond"
               description="并发深检共享，0 不限。新任务生效。"
               min={0}
               max={1024}
-              allowDecimal={false}
               required
               defaultValue={plan.data.mibPerSecond}
             />
-            <Button type="submit" loading={saving}>
-              保存深检计划
-            </Button>
-          </Group>
+          </SimpleGrid>
+          <Button type="submit" loading={saving}>
+            保存深检计划
+          </Button>
         </form>
       )}
       {item ? (
@@ -206,8 +245,8 @@ export function DeepChecks({
       ) : (
         <p>请勾选一个版本提交检查。</p>
       )}
-      <p role="status">{notice}</p>
-      {checks.isError && <p role="alert">读取深检结果失败</p>}
+      <ActionNotice result={notice} />
+      {checks.isError && <Notice kind="error">读取深检结果失败</Notice>}
       {checks.data?.map((r) => (
         <article key={r.id}>
           <strong>{r.stale ? "文件已变化" : labels[r.status]}</strong> ·{" "}

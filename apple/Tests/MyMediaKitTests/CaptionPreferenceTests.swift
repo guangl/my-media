@@ -4,7 +4,9 @@ import Testing
 @testable import MyMediaKit
 
 #if os(macOS)
+  import AppKit
   import AVFoundation
+  import MediaPlayerCore
   import SwiftUI
 #endif
 
@@ -207,6 +209,11 @@ import Testing
 }
 
 @Test func defaultCaptionsHaveClearBackgroundAndScaleTheirOutline() {
+  #if os(macOS)
+    #expect(CaptionAppearance.size == 32)
+  #else
+    #expect(CaptionAppearance.size == 24)
+  #endif
   #expect(CaptionAppearance.backgroundOpacity == 0)
   #expect(!CaptionAppearance.shadow)
   #expect(CaptionAppearance.outlineWidth(for: 12) == 1)
@@ -249,3 +256,78 @@ import Testing
     #expect(defaults.double(forKey: "captionRate") == 1.25)
   }
 #endif
+
+#if os(macOS)
+  @Test func floatingMacBarReservesSpaceBeyondOldBottomThreshold() {
+    let bar = CGSize(width: 640, height: 87)
+    let layout = ControlBarPlacement(canvas: CGSize(width: 1434, height: 837), bar: bar)
+    for vertical in [0.84, 1.0] {
+      let point = layout.position(anchor: CGPoint(x: 0.5, y: vertical), translation: .zero)
+      let inset = layout.captionInset(at: point, barHeight: bar.height)
+      #expect(923 - inset == 68 + point.y - 12)
+    }
+    #expect(layout.captionInset(at: .zero, barHeight: bar.height) == 0)
+  }
+
+  @Test @MainActor func scriptCaptionPixelsClearBothPlayerFooters() throws {
+    func bottom(_ inset: CGFloat, tag: String = "", height: CGFloat = 360) throws -> Int {
+      let line = "[Events]\nDialogue: 0,0:00:01.00,0:00:04.00,Default,,0,0,0,,\(tag)本地字幕\n"
+      let window = try SubtitleWindow.sidecar(Data(line.utf8), name: "track-0.chi.ass")
+      let renderer = ImageRenderer(
+        content: ScriptCaptions(window: window, time: 2, video: CGSize(width: 640, height: 360))
+          .environment(\.captionClearance, inset).frame(width: 640, height: height))
+      let image = NSBitmapImageRep(cgImage: try #require(renderer.cgImage))
+      for row in (0..<Int(height)).reversed() {
+        for column in stride(from: 260, through: 380, by: 3) {
+          if let pixel = image.colorAt(x: column, y: row), pixel.alphaComponent > 0.1 { return row }
+        }
+      }
+      throw URLError(.cannotDecodeContentData)
+    }
+    #expect(try bottom(0) > 320)
+    #expect(try bottom(110) <= 250)
+    #expect(try bottom(CaptionAppearance.phoneClearance(footer: 120)) <= 228)
+    #expect(try bottom(132, tag: "{\\an8}") == bottom(0, tag: "{\\an8}"))
+    #expect(try bottom(132, height: 800) == bottom(0, height: 800))
+  }
+
+  @Test @MainActor func bitmapDialogueCanGrowWithoutScalingSigns() throws {
+    func frame(y center: CGFloat) throws -> CGImage {
+      try #require(
+        ImageRenderer(
+          content: Color.white.frame(width: 100, height: 14)
+            .position(x: 160, y: center).frame(width: 320, height: 180)
+        ).cgImage)
+    }
+    let strip = try #require(CaptionFrame.dialogueStrip(frame(y: 160)))
+    #expect((100...115).contains(strip.width))
+    #expect((14...24).contains(strip.height))
+    #expect(try CaptionFrame.dialogueStrip(frame(y: 25)) == nil)
+  }
+
+  @Test @MainActor func bitmapCaptionPixelsStayAboveControls() throws {
+    let source = try #require(
+      ImageRenderer(content: Color.white.frame(width: 160, height: 90)).cgImage)
+    let renderer = ImageRenderer(
+      content: CaptionFrame(image: source).environment(\.captionClearance, 80)
+        .frame(width: 320, height: 180))
+    let bitmap = NSBitmapImageRep(cgImage: try #require(renderer.cgImage))
+    #expect(bitmap.colorAt(x: 160, y: 90)?.alphaComponent == 1)
+    #expect(bitmap.colorAt(x: 160, y: 110)?.alphaComponent == 0)
+  }
+#endif
+
+@Test func landscapeTransportLeavesSpaceForCaptionsAboveFooter() {
+  for height: CGFloat in [320, 360, 414] {
+    let lift = CaptionAppearance.phoneTransportLift(height: height, footer: 116)
+    let bottom = height / 2 - lift + 32
+    #expect(bottom + 32 <= height - CaptionAppearance.phoneClearance(footer: 116))
+  }
+  #expect(CaptionAppearance.phoneTransportLift(height: 800, footer: 116) == 0)
+}
+
+@Test func scrubPreviewLeavesRoomForDialogueAndControls() {
+  #expect(PlayerScrub.previewHeight(available: 859, clearance: 237) == 135)
+  #expect(PlayerScrub.previewHeight(available: 296, clearance: 128) == 68)
+  #expect(PlayerScrub.previewHeight(available: 210, clearance: 128) == 0)
+}

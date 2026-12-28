@@ -2,6 +2,7 @@ import { memo } from "react";
 import { Link } from "@tanstack/react-router";
 import type { Task } from "../../gen/mymedia/v1/system_pb";
 import { labels } from "../common/taskLabels";
+import { Notice } from "../ui/Notice";
 import { triggers } from "./taskLabels";
 
 export const StackDetail = memo(function StackDetail({ task }: { task?: Task }) {
@@ -21,7 +22,7 @@ export const StackDetail = memo(function StackDetail({ task }: { task?: Task }) 
         </p>
       )}
       {task.dependsOn && (
-        <Link to="/tasks" search={{ status: "all", id: task.dependsOn }}>
+        <Link to="/tasks" search={{ id: task.dependsOn }}>
           查看前置任务
         </Link>
       )}
@@ -32,9 +33,9 @@ export const StackDetail = memo(function StackDetail({ task }: { task?: Task }) 
           "zh-CN",
         )}
       </p>
-      <p className="warn">{task.reason}</p>
+      {task.reason && <Notice kind="warning">{task.reason}</Notice>}
     </>
   ) : (
-    <p>最近任务中未找到此记录。</p>
+    <Notice kind="warning">最近任务中未找到此记录。</Notice>
   );
 });

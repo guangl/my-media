@@ -5,12 +5,12 @@ struct ClipDetail: View {
   @Environment(\.scenePhase) private var scenePhase
   @State private var sourceDeleted = false
   @Environment(\.cinemaStyle) private var style
-  @State private var posterAccent: Color?
+  @State private var posterAccent: [Double]?
   @Environment(\.colorScheme) private var scheme
   let client: PlaybackClient
   let library: String
   let clip: Clip
-  let exactEpisode: Bool
+  let entry: EpisodeEntry
   @State var manualVersion = ""
   @State var playback = DetailPlayback()
   @State var episodes: [Clip] = []
@@ -46,14 +46,14 @@ struct ClipDetail: View {
   @State var resumeID = ""
 
   init(
-    client: PlaybackClient, library: String, clip: Clip, exactEpisode: Bool = false,
+    client: PlaybackClient, library: String, clip: Clip, entry: EpisodeEntry = .work,
     episodes: [Clip] = []
   ) {
     self.client = client
     self.library = library
     self.clip = DetailFields.shared.read(clip, server: client.address) ?? clip
-    self.exactEpisode = exactEpisode
-    _resolvingEpisode = State(initialValue: !exactEpisode && clip.supportsEpisodes)
+    self.entry = entry
+    _resolvingEpisode = State(initialValue: entry != .exact && clip.supportsEpisodes)
     _episodes = State(
       initialValue: episodes.isEmpty
         ? RecentEpisodes.shared.read(client, library: library, clip: clip) : episodes)
@@ -70,7 +70,7 @@ struct ClipDetail: View {
       } label: {
         CinemaCircle(title: title, icon: watched ? "eye.fill" : "eye")
           .foregroundStyle(watched ? AnyShapeStyle(.tint) : AnyShapeStyle(.primary))
-      }.buttonStyle(.plain).disabled(marking).accessibilityValue(item.episodeLabel)
+      }.buttonStyle(MediaCardButtonStyle()).disabled(marking).accessibilityValue(item.episodeLabel)
     }
   #endif
 
@@ -82,7 +82,7 @@ struct ClipDetail: View {
         }.disabled(marking).accessibilityValue(item.episodeLabel)
         DownloadButton(client: client, clip: item, episodes: episodes)
         ShelfActions(client: client, item: item, episodes: episodes, compact: true, detailBar: true)
-      }.labelStyle(.iconOnly).buttonStyle(.glass).tint(.primary)
+      }.labelStyle(.iconOnly).buttonStyle(MediaButtonStyle(.icon)).tint(.primary)
         .font(.title3).frame(maxWidth: .infinity)
     }
   #endif
@@ -177,9 +177,9 @@ extension ClipDetail {
           }
         ).disabled(resolvingEpisode)
         VStack(alignment: .leading, spacing: 14) {
-          if !store.message.isEmpty { Text(store.message).foregroundStyle(.secondary) }
-          if !message.isEmpty { Text(message).foregroundStyle(.secondary) }
-          if let reason = item.episodeBlock { Text(reason).foregroundStyle(.secondary) }
+          if !store.message.isEmpty { ShelfSyncNotice(store: store) }
+          if !message.isEmpty { MediaNotice(message, .error) }
+          if let reason = item.episodeBlock { MediaNotice(reason, .warning) }
           #if os(macOS)
             desktopSections
           #else
@@ -254,7 +254,7 @@ extension ClipDetail {
       .toolbar { ToolbarItem(placement: .primaryAction) { moreActions } }
     #endif
     .navigationDestination(isPresented: $order) { WatchOrder(client: client, clip: item) }
-    .sheet(
+    .mediaSheet(
       isPresented: $deletion.shown, onDismiss: { deletionTarget = nil },
       content: {
         if let target = deletionTarget {
@@ -266,7 +266,8 @@ extension ClipDetail {
       }
     )
     .background { Wallpaper() }
-    .tint(posterAccent ?? style.accent ?? Cinema.tint(scheme))
+    .environment(\.mediaTint, posterAccent ?? style.tint)
+    .tint(MediaPalette.fill(posterAccent ?? style.tint, scheme: scheme))
     .task(id: style.posterTint ? item.thumbnail : "") {
       posterAccent = nil
       guard style.posterTint, item.thumbnail.hasPrefix("/images/"),
@@ -292,7 +293,11 @@ extension ClipDetail {
         state: $playback, client: client, item: item, episodes: episodes,
         exactVersion: manualVersion == item.id)
     )
-    .task(id: resolvingEpisode ? nil : item.id) {
+    .onChange(of: ViewingChanges.shared.revision(client.address)) {
+      guard !playback.showing, !resolvingEpisode, !marking else { return }
+      episodeRevision += 1
+    }
+    .task(id: resolvingEpisode ? [] : [item.id, String(episodeRevision)]) {
       guard !resolvingEpisode else { return }
       if resumeID != item.id { resume = WatchReply() }
       await refresh()
@@ -317,12 +322,7 @@ extension ClipDetail {
       acceptMetadata(latest)
     }
     .onChange(of: playback.showing) { _, visible in
-      if !visible {
-        Task {
-          await refresh()
-          episodeRevision += 1
-        }
-      }
+      if !visible { episodeRevision += 1 }
     }
     .task(id: episodeRevision) { await loadEpisodes() }
     .task(id: pendingPage) { await loadPage(pendingPage) }

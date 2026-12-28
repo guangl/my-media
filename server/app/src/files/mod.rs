@@ -4,10 +4,11 @@ use crate::{
     db::TextRow,
     db::{self, Result, invalid, offline},
     services,
+    subscriptions::removal,
 };
 use diesel::{
     sql_query,
-    sql_types::{Nullable, Text},
+    sql_types::{Bool, Nullable, Text},
 };
 use diesel_async::{AsyncConnection, AsyncPgConnection, RunQueryDsl};
 use serde::{Deserialize, Serialize};
@@ -48,6 +49,8 @@ pub(crate) struct Intent {
     scope: String,
     items: Vec<Selection>,
     track: Option<usize>,
+    #[serde(default, rename = "deleteSubscriptions")]
+    delete_subscriptions: bool,
     #[serde(default)]
     root: usize,
 }
@@ -61,6 +64,8 @@ pub(crate) struct Confirm {
 struct Item {
     #[serde(default)]
     preserve_stem: bool,
+    scope_conflict: bool,
+    subscription: removal::Metadata,
     id: String,
     root: PathBuf,
     roots: Vec<String>,
@@ -93,6 +98,8 @@ struct File {
 }
 #[derive(Serialize, Deserialize, PartialEq)]
 struct Plan {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    subscriptions: Vec<removal::Subscription>,
     roots: Vec<String>,
     action: Action,
     files: Vec<File>,
@@ -103,6 +110,7 @@ fn stale() -> connectrpc::ConnectError {
 }
 async fn prepare(pool: &db::Db, id: &str, r: &Intent) -> Result<Plan> {
     if !crate::db::uuid(id)
+        || (r.delete_subscriptions && r.action != Action::Delete)
         || r.items.is_empty()
         || r.items.len() > 100
         || !matches!(
@@ -117,6 +125,7 @@ async fn prepare(pool: &db::Db, id: &str, r: &Intent) -> Result<Plan> {
         .bind::<Text, _>(id)
         .bind::<Text, _>(json!(r.items).to_string())
         .bind::<Text, _>(&r.scope)
+        .bind::<Bool, _>(r.action == Action::Delete && r.scope == "work")
         .load::<TextRow>(&mut db::connection(pool).await?)
         .await
         .map_err(offline)?;
@@ -124,6 +133,11 @@ async fn prepare(pool: &db::Db, id: &str, r: &Intent) -> Result<Plan> {
         .iter()
         .map(|row| serde_json::from_str::<Item>(&row.data).map_err(offline))
         .collect::<Result<Vec<_>>>()?;
+    if items.iter().any(|item| item.scope_conflict) {
+        return Err(invalid(
+            "整部作品与详情页的分集范围不一致，请核对 TMDB 编号、剧名和年份，或仅删除所选版本",
+        ));
+    }
     if items.is_empty() || items.len() > 1000 {
         return Err(stale());
     }
@@ -150,7 +164,7 @@ async fn prepare(pool: &db::Db, id: &str, r: &Intent) -> Result<Plan> {
         };
         if !crate::library::auto_import()
             || action != Action::Move
-            || !item.root.ends_with(".private-video")
+            || !item.preserve_stem
             || item.path.parent() != Some(&item.root)
             || roots.get(root).map(PathBuf::from).as_ref() != Some(&item.root)
         {
@@ -170,6 +184,22 @@ async fn prepare(pool: &db::Db, id: &str, r: &Intent) -> Result<Plan> {
     if (action == Action::Extract) != track.is_some() || (track.is_some() && r.scope != "version") {
         return Err(stale());
     }
+    let subscriptions = if r.delete_subscriptions {
+        let sources = items
+            .iter()
+            .map(|item| removal::Source {
+                metadata: &item.subscription,
+                path: &item.path,
+                root: &item.root,
+                season: &item.season,
+                episode: &item.episode,
+                fingerprint: &item.fingerprint,
+            })
+            .collect::<Vec<_>>();
+        removal::preview(&sources).await?
+    } else {
+        Vec::new()
+    };
     let files = tokio::task::spawn_blocking(move || match track {
         Some(index) => Ok(vec![extraction::plan(&items, &source, index)?]),
         None if intake => disk::intake(items, root),
@@ -178,6 +208,7 @@ async fn prepare(pool: &db::Db, id: &str, r: &Intent) -> Result<Plan> {
     .await
     .map_err(offline)??;
     Ok(Plan {
+        subscriptions,
         action,
         roots,
         files,
@@ -234,7 +265,7 @@ async fn save(
     })?;
     Ok(
         json!({"token":row.data,"files":plan.files,"action":plan.action,"bytes":plan.files.iter().map(|f|f.bytes).sum::<u64>(),
-   "reclaimable":reclaimable,"exclusive":exclusive}),
+   "reclaimable":reclaimable,"exclusive":exclusive,"subscriptions":removal::labels(&plan.subscriptions)}),
     )
 }
 pub(crate) async fn preview(pool: &db::Db, id: &str, r: Intent) -> Result<Value> {
@@ -441,10 +472,20 @@ async fn run(
                let count=sql_query(include_str!("../scanner/relocate.sql"))
                   .bind::<Text,_>(id).bind::<Text,_>(&old).bind::<Text,_>(&new).bind::<Text,_>(&fp).execute(conn).await?;
                if count!=1{return Err(diesel::result::Error::RollbackTransaction)}
-               sql_query("UPDATE mymedia.catalog SET root=$3,revision=revision+1,claim=NULL,fingerprint=$4,
-                    fields=CASE WHEN $5='' THEN fields ELSE fields||jsonb_build_object('_tmdbHint',$5::text) END WHERE library_id=$1::uuid AND path=$2")
+               // The verified rename can change ctime. Move only tasks for that
+               // exact file version, preserving pauses, cancellations and digests.
+               sql_query("WITH moved AS (
+                  UPDATE mymedia.catalog SET root=$3,revision=revision+1,claim=NULL,fingerprint=$4,
+                    fields=CASE WHEN $5='' THEN fields ELSE fields||jsonb_build_object('_tmdbHint',$5::text) END
+                  WHERE library_id=$1::uuid AND path=$2 RETURNING id,fingerprint
+                )
+                UPDATE mymedia.subtitle_job j SET version=m.fingerprint,
+                  status=CASE WHEN j.status='running' THEN 'queued' ELSE j.status END,
+                  lease=NULL,updated=now()
+                FROM moved m WHERE j.item_id=m.id AND j.version=$6")
                 .bind::<Text,_>(id).bind::<Text,_>(&new).bind::<Text,_>(root)
-                .bind::<Text,_>(format!("{}:{}",result.stamp,fp.rsplit(':').next().unwrap_or("0"))).bind::<Text,_>(hint).execute(conn).await?;
+                .bind::<Text,_>(format!("{}:{}",result.stamp,fp.rsplit(':').next().unwrap_or("0")))
+                .bind::<Text,_>(hint).bind::<Text,_>(&fp).execute(conn).await?;
                Ok(())
             }).await.map_err(offline)?;
         }
@@ -455,10 +496,16 @@ async fn run(
     }
     let completed = plan.files.len();
     if plan.action == Action::Delete {
-        tokio::task::spawn_blocking(move || disk::verify_deleted(&plan))
+        let checked = plan.clone();
+        tokio::task::spawn_blocking(move || disk::verify_deleted(&checked))
             .await
             .map_err(offline)??;
-        return Ok(json!({"completed":completed, "verifiedDelete":token}));
+        let mut receipt = json!({"completed":completed, "verifiedDelete":token});
+        if undo.is_none() && !plan.subscriptions.is_empty() {
+            removal::execute(&plan.subscriptions).await?;
+            receipt["deletedSubscriptions"] = json!(plan.subscriptions.len());
+        }
+        return Ok(receipt);
     }
     Ok(json!({"completed":completed}))
 }

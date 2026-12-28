@@ -1,26 +1,36 @@
-use super::string;
+use super::{endpoint, string};
 use crate::cache::candidates::Cache;
 use crate::db::TextRow;
 use crate::db::{self, Result, invalid, offline};
 use crate::mymedia::v1::Candidate;
-use crate::providers::{tmdb_auth, valid_id};
+use crate::providers::valid_id;
 use connectrpc::ConnectError;
 use diesel::sql_query;
 use diesel::sql_types::Text;
 use diesel_async::RunQueryDsl;
-use reqwest::{Client, RequestBuilder};
-use serde_json::{Value, json};
-use std::sync::LazyLock;
+use metadata_providers::providers::media::tvmaze::plain_summary;
+use metadata_providers::providers::tmdb_auth;
+use metadata_providers::{
+    document::{Document, Operation},
+    providers::media::MediaProvider,
+};
+use reqwest::{Client, RequestBuilder, StatusCode};
+use serde_json::Value;
+use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
 
 mod characters;
 mod collection;
-mod collector;
+pub(super) mod collector;
 mod detail;
 mod guide;
 mod people;
 mod relations;
 mod shared;
+mod wikidata;
+mod wikipedia;
+
+const WIKIDATA: &str = "https://www.wikidata.org";
 
 static HTTP: LazyLock<Client> = LazyLock::new(|| {
     Client::builder()
@@ -31,6 +41,7 @@ static HTTP: LazyLock<Client> = LazyLock::new(|| {
         .unwrap()
 });
 pub(super) static NETWORK: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(3);
+#[derive(Clone)]
 pub(super) struct Source {
     pub(super) name: String,
     pub(super) cache: Option<(db::Db, bool)>,
@@ -80,7 +91,7 @@ async fn fetch(request: RequestBuilder) -> Result<Value> {
 }
 
 fn request_error(error: reqwest::Error) -> ConnectError {
-    if error.is_timeout() {
+    let result = if error.is_timeout() {
         ConnectError::deadline_exceeded("元数据来源响应超时")
     } else if let Some(status) = error.status() {
         let code = status.as_u16();
@@ -94,17 +105,26 @@ fn request_error(error: reqwest::Error) -> ConnectError {
         ConnectError::unavailable(format!("{reason}（HTTP {code}）"))
     } else {
         ConnectError::unavailable("无法连接来源或读取响应")
-    }
+    };
+    // Preserve a typed cause for retry decisions without changing the RPC
+    // status contract or retaining a URL containing credentials or search text.
+    result.with_source(error.without_url())
 }
 
 async fn fetch_bytes(request: RequestBuilder) -> Result<Vec<u8>> {
     let _permit = NETWORK.acquire().await.map_err(offline)?;
-    let mut res = request
-        .send()
-        .await
-        .map_err(request_error)?
-        .error_for_status()
-        .map_err(request_error)?;
+    let response = request.send().await.map_err(request_error)?;
+    if (response.status().is_server_error() || response.status() == StatusCode::UNAUTHORIZED)
+        && response
+            .headers()
+            .contains_key(reqwest::header::RETRY_AFTER)
+    {
+        return Err(ConnectError::unavailable(format!(
+            "来源要求稍后重试（HTTP {}）",
+            response.status().as_u16()
+        )));
+    }
+    let mut res = response.error_for_status().map_err(request_error)?;
     let mut buf = vec![];
     while let Some(part) = res.chunk().await.map_err(request_error)? {
         if buf.len() + part.len() > 8 * 1024 * 1024 {
@@ -116,6 +136,18 @@ async fn fetch_bytes(request: RequestBuilder) -> Result<Vec<u8>> {
 }
 
 impl Source {
+    pub(in crate::metadata) fn transient(error: &ConnectError) -> bool {
+        error.source_arc().is_some_and(|cause| {
+            cause.downcast_ref::<reqwest::Error>().is_some_and(|e| {
+                e.is_timeout()
+                    || e.is_connect()
+                    || e.is_body()
+                    || e.is_request() && e.status().is_none()
+                    || e.status().is_some_and(|status| status.is_server_error())
+            })
+        })
+    }
+
     pub(super) async fn find_episode(&self, tvdb: u32) -> Result<Value> {
         self.shared(
             self.get(&format!("/find/{tvdb}"))
@@ -123,6 +155,33 @@ impl Source {
         )
         .await
         .map(|v| (*v).clone())
+    }
+
+    // Bangumi accepts public episode reads without an account. A stale optional
+    // token can make the very same request fail. Give public reads their own
+    // cache key and never retry a permission denial or a rate limit this way.
+    async fn episode_document(&self, suffix: &str, timeout: Duration) -> Result<Arc<Value>> {
+        let path = format!("/episodes{suffix}");
+        let started = Instant::now();
+        let result = self.shared(self.get(&path).timeout(timeout)).await;
+        if self.name == "bangumi"
+            && !self.key.is_empty()
+            && let Err(error) = &result
+            && error.source_arc().is_some_and(|cause| {
+                cause
+                    .downcast_ref::<reqwest::Error>()
+                    .and_then(reqwest::Error::status)
+                    == Some(StatusCode::UNAUTHORIZED)
+            })
+            && let Some(remaining) = timeout.checked_sub(started.elapsed())
+        {
+            let public = Self {
+                key: String::new(),
+                ..self.clone()
+            };
+            return public.shared(public.get(&path).timeout(remaining)).await;
+        }
+        result
     }
 
     pub(super) async fn linked_episode(
@@ -137,11 +196,9 @@ impl Source {
             && verified_number.is_none_or(|n| n <= 100)
             && let Ok(Ok(page)) = tokio::time::timeout(
                 Duration::from_secs(13),
-                self.shared(
-                    self.get(&format!(
-                        "/episodes?subject_id={subject}&type=0&limit=100&offset=0"
-                    ))
-                    .timeout(Duration::from_secs(12)),
+                self.episode_document(
+                    &format!("?subject_id={subject}&type=0&limit=100&offset=0"),
+                    Duration::from_secs(12),
                 ),
             )
             .await
@@ -151,10 +208,7 @@ impl Source {
             return Ok(ep.clone());
         }
         let ep = self
-            .shared(
-                self.get(&format!("/episodes/{episode}"))
-                    .timeout(Duration::from_secs(15)),
-            )
+            .episode_document(&format!("/{episode}"), Duration::from_secs(15))
             .await?;
         if !matches_broadcast(&ep, subject, episode, air, verified_number) {
             return Err(ConnectError::failed_precondition(
@@ -169,7 +223,7 @@ impl Source {
             "tmdb" => "https://api.themoviedb.org/3",
             "bangumi" => "https://api.bgm.tv/v0",
             "tvmaze" => "https://api.tvmaze.com",
-            "wikidata" => "https://www.wikidata.org",
+            "wikidata" => WIKIDATA,
             _ => return Err(invalid("请选择在线来源")),
         };
         let key = sql_query(
@@ -184,22 +238,18 @@ impl Source {
         if name == "tmdb" && key.is_empty() {
             return Err(invalid("请先保存 TMDB API Key 或读取令牌"));
         }
-        // Only debug builds accept a loopback fixture, without production credentials.
-        #[cfg(debug_assertions)]
-        if let Ok(port) = std::env::var("MYMEDIA_FIXTURE_PORT")
-            && let Ok(p) = port.parse::<u16>()
-        {
-            return Ok(Self {
-                name: name.into(),
-                cache: Some((pool.clone(), false)),
-                batch: None,
-                base: format!("http://127.0.0.1:{p}/{name}"),
-                key: String::new(),
-                lang: lang.into(),
-                kind,
-            });
-        }
-        Ok(Self {
+        Ok(Self::configured(pool, name, lang, kind, base, key))
+    }
+
+    fn configured(
+        pool: &db::Db,
+        name: &str,
+        lang: &str,
+        kind: String,
+        base: &str,
+        key: String,
+    ) -> Self {
+        let source = Self {
             name: name.into(),
             cache: Some((pool.clone(), false)),
             batch: None,
@@ -207,7 +257,19 @@ impl Source {
             key,
             lang: lang.into(),
             kind,
-        })
+        };
+        // Only debug builds accept a loopback fixture, without production credentials.
+        #[cfg(debug_assertions)]
+        if let Ok(port) = std::env::var("MYMEDIA_FIXTURE_PORT")
+            && let Ok(p) = port.parse::<u16>()
+        {
+            return Self {
+                base: format!("http://127.0.0.1:{p}/{name}"),
+                key: String::new(),
+                ..source
+            };
+        }
+        source
     }
 
     fn get(&self, path: &str) -> RequestBuilder {
@@ -219,6 +281,26 @@ impl Source {
             req = req.bearer_auth(&self.key)
         }
         req
+    }
+
+    fn document(&self, operation: Operation) -> Result<RequestBuilder> {
+        let provider = match self.name.as_str() {
+            "tmdb" => MediaProvider::Tmdb,
+            "bangumi" => MediaProvider::Bangumi,
+            "tvmaze" => MediaProvider::Tvmaze,
+            "wikidata" => MediaProvider::Wikidata,
+            _ => return Err(fail()),
+        };
+        let query = Document {
+            provider,
+            operation,
+            movie: self.kind == "movie",
+            language: self.lang.clone(),
+        };
+        if let Some(remote) = endpoint()? {
+            return Ok(remote.document(&query));
+        }
+        query.request(&HTTP, &self.base, &self.key).ok_or_else(fail)
     }
 
     fn candidate(&self, v: &Value) -> Candidate {
@@ -245,7 +327,8 @@ impl Source {
             c.poster = first(&v["images"], &["common", "large"]);
         }
         if self.name == "tvmaze" {
-            c.poster = string(&v["image"]["medium"])
+            c.poster = string(&v["image"]["medium"]);
+            c.summary = plain_summary(&c.summary);
         }
         c
     }
@@ -255,22 +338,38 @@ impl Source {
         pool: &db::Db,
         title: &str,
         year: &str,
+        series: bool,
     ) -> Result<Vec<Candidate>> {
-        let Some(mut cache) = Cache::open(
+        let mut cache = Cache::open(
             pool,
             &[
-                &self.name, &self.base, &self.key, &self.lang, &self.kind, title, year,
+                &self.name,
+                &self.base,
+                &self.key,
+                &self.lang,
+                &self.kind,
+                title,
+                year,
+                if series { "series" } else { "" },
             ],
         )
-        .await
-        else {
-            return self.candidates(title, year, false).await;
-        };
-        if let Some(rows) = cache.read().await {
+        .await;
+        if let Some(cache) = cache.as_mut()
+            && let Some(rows) = cache.read().await
+        {
             return Ok(rows);
         }
-        let rows = self.candidates(title, year, false).await?;
-        cache.fill(&rows).await;
+        let mut rows = self.candidates(title, year, false).await?;
+        if series
+            && self.name == "tvmaze"
+            && rows.is_empty()
+            && let Some(work) = self.localized_series(pool, title, year).await?
+        {
+            rows.push(work.candidate);
+        }
+        if let Some(cache) = cache {
+            cache.fill(&rows).await;
+        }
         Ok(rows)
     }
 
@@ -280,43 +379,16 @@ impl Source {
         year: &str,
         anime: bool,
     ) -> Result<Vec<Candidate>> {
-        let (req, key) = match self.name.as_str() {
-            "tmdb" => {
-                let mut q = self
-                    .get(&format!("/search/{}", self.kind))
-                    .query(&[("query", title)]);
-                if !year.is_empty() {
-                    q = q.query(&[(
-                        if self.kind == "movie" {
-                            "year"
-                        } else {
-                            "first_air_date_year"
-                        },
-                        year,
-                    )])
-                }
-                (q, "results")
-            }
-            "bangumi" => {
-                let types = if anime { vec![2] } else { vec![2, 6] };
-                let mut q = HTTP
-                    .post(format!("{}/search/subjects?limit=12", self.base))
-                    .json(&json!({"keyword":title,"filter":{"type":types}}));
-                if !self.key.is_empty() {
-                    q = q.bearer_auth(&self.key)
-                }
-                (q, "data")
-            }
-            "tvmaze" => (self.get("/search/shows").query(&[("q", title)]), ""),
-            _ => (
-                self.get("/w/api.php").query(&[
-                    ("action", "wbsearchentities"),
-                    ("format", "json"),
-                    ("language", self.lang.split('-').next().unwrap_or("zh")),
-                    ("search", title),
-                ]),
-                "search",
-            ),
+        let req = self.document(Operation::Candidates {
+            title: title.into(),
+            year: year.into(),
+            anime,
+        })?;
+        let key = match self.name.as_str() {
+            "tmdb" => "results",
+            "bangumi" => "data",
+            "tvmaze" => "",
+            _ => "search",
         };
         let v = self.shared(req).await?;
         let list = if key.is_empty() { v.as_ref() } else { &v[key] };

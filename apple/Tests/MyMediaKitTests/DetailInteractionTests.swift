@@ -9,16 +9,16 @@ import Testing
   import AppKit
 #endif
 
-private func episodeRows() -> [Clip] {
+func episodeRows(count: Int = 5, season: String = "1") -> [Clip] {
   let library = UUID().uuidString
-  return (1...5).map { number in
+  return (1...count).map { number in
     var item = Clip()
     item.id = UUID().uuidString
     item.libraryID = library
     item.series = "蓝色海岸"
     item.title = item.series
     item.playable = true
-    item.season = "1"
+    item.season = season
     item.episode = String(number)
     item.fields = [
       ("genres", "剧情、奇幻"), ("rating", "8.3"), ("tmdbScore", "8"), ("tmdbVotes", "234"),
@@ -160,6 +160,37 @@ private func episodeRows() -> [Clip] {
 }
 
 #if os(macOS)
+  @Test @MainActor func desktopBackdropKeepsDetailsAlignedWithOrWithoutJacket() {
+    let client = PlaybackClient(address: "http://127.0.0.1:1")
+    func height(_ item: Clip) -> CGFloat {
+      let hero = DetailHero(
+        client: client, item: item, episodes: [], position: nil, artworkHeight: 560,
+        play: { _ in }, controls: { EmptyView() })
+      return NSHostingView(rootView: hero.frame(width: 1100)).fittingSize.height
+    }
+    var item = Clip()
+    item.provider = "av"
+    item.title = "TEST-001"
+    item.thumbnail = "/images/posters/sample.webp"
+    let posterHeight = height(item)
+    item.fields.append(
+      .with {
+        $0.key = "backdrop"
+        $0.value = "/images/backdrop.webp"
+      })
+    #expect(height(item) == posterHeight)
+
+    // Make the description taller than the poster so it determines the header height.
+    item.fields.append(
+      .with {
+        $0.key = "title"
+        $0.value = Array(repeating: "作品标题", count: 12).joined(separator: "\n")
+      })
+    let withPoster = height(item)
+    item.thumbnail = ""
+    #expect(withPoster == height(item))
+  }
+
   @Test @MainActor func detailSynopsisPreviewsThreeLinesOnlyWhenNeeded() {
     func height(_ lines: Int) -> CGFloat {
       let text = Array(repeating: "分集简介", count: lines).joined(separator: "\n")
@@ -305,63 +336,32 @@ private func episodeRows() -> [Clip] {
   #expect(item.technical == "4K")
 }
 
-#if os(macOS)
-  @MainActor private func scrollView(_ view: NSView) -> NSScrollView? {
-    if let scroll = view as? NSScrollView { return scroll }
-    for child in view.subviews {
-      if let scroll = scrollView(child) { return scroll }
+@Test(arguments: [HomeRow(.recent).episodeEntry, EpisodeEntry.work, .exact])
+@MainActor func reopeningSeriesRespectsEntryAndCompletion(entry: EpisodeEntry) async throws {
+  var rows = episodeRows()
+  for index in rows.indices { rows[index].progress.watched = true }
+  rows[4].episode = "24"
+  var page = EpisodeWindow.Page()
+  page.items = [rows[4]]
+  page.episodeRecent = rows[4].id
+  page.episodeSeasons = [
+    .with {
+      $0.season = "1"
+      $0.firstID = rows[0].id
+      $0.count = 24
+      $0.watched = 24
     }
-    return nil
+  ]
+  let (opening, preserve) = try await entry.load(clipID: rows[4].id) { anchor in
+    if anchor == (entry == .work ? "recent" : rows[4].id) { return page }
+    #expect(anchor == "start:" + rows[0].id)
+    return .with { $0.items = Array(rows.prefix(4)) }
   }
-
-  @Test @MainActor func lastEpisodeRemainsVisibleAfterCardWidthChanges() async throws {
-    var rows = episodeRows()
-    for number in 6...12 {
-      var row = rows[0]
-      row.id = UUID().uuidString
-      row.episode = String(number)
-      rows.append(row)
-    }
-    func picker(_ season: [Clip], _ index: Int) -> some View {
-      EpisodePicker(
-        client: PlaybackClient(address: "file:///isolated"), episodes: season,
-        current: season[index],
-        resume: nil, window: EpisodeWindow(), request: { _ in },
-        controls: { EmptyView() })
-    }
-    let host = NSHostingView(rootView: picker(rows, 11))
-    host.sizingOptions = []
-    let window = NSWindow(
-      contentRect: .zero, styleMask: .borderless, backing: .buffered, defer: false)
-    window.isReleasedWhenClosed = false
-    window.contentView = host
-    defer { window.close() }
-    for width in [760, 1180] {
-      window.setContentSize(CGSize(width: width, height: 330))
-      host.layoutSubtreeIfNeeded()
-      try await Task.sleep(for: .milliseconds(200))
-      let scroll = try #require(scrollView(host))
-      let document = try #require(scroll.documentView)
-      #expect(document.bounds.width > CGFloat(width))
-      #expect(document.bounds.maxX - scroll.documentVisibleRect.maxX <= 5)
-    }
-    var other = rows
-    for index in other.indices {
-      other[index].season = "2"
-      other[index].id = UUID().uuidString
-    }
-    for _ in 0..<2 {
-      host.rootView = picker(other, 0)
-      host.layoutSubtreeIfNeeded()
-      try await Task.sleep(for: .milliseconds(200))
-      let first = try #require(scrollView(host))
-      #expect(abs(first.documentVisibleRect.minX) <= 5)
-      host.rootView = picker(rows, 11)
-      host.layoutSubtreeIfNeeded()
-      try await Task.sleep(for: .milliseconds(200))
-      let last = try #require(scrollView(host))
-      let document = try #require(last.documentView)
-      #expect(document.bounds.maxX - last.documentVisibleRect.maxX <= 5)
-    }
-  }
-#endif
+  var state = DetailPlayback()
+  state.refresh(opening.items, recent: nil, preserveSelection: preserve)
+  #expect((state.selected ?? rows[4]) == (entry == .exact ? rows[4] : rows[0]))
+  page.episodeSeasons[0].watched = 23
+  let incomplete = try await entry.load(clipID: rows[4].id) { _ in page }
+  #expect(incomplete.page == page)
+  #expect(incomplete.preserveSelection == (entry != .work))
+}

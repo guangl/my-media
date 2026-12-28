@@ -17,6 +17,18 @@ export MYMEDIA_WEB_DIR="$PWD/coverage/web"
 ) &
 web_pid=$!
 cd server
+# Build the translation service outside the MyMedia coverage environment.
+if [[ -z "${MYMEDIA_TEST_TRANSLATION_BIN:-}" ]]; then
+  if [[ ! -f translation/Cargo.toml ]]; then
+    echo 'Missing translation service. Run git submodule update --init --remote -- server/translation from the repository root or set MYMEDIA_TEST_TRANSLATION_BIN.' >&2
+    exit 1
+  fi
+  cargo build --locked --manifest-path translation/Cargo.toml --target-dir translation/target
+fi
+if [[ -z "${MYMEDIA_TEST_METADATA_BIN:-}" ]]; then
+  cargo build --locked --manifest-path metadata/Cargo.toml --target-dir metadata/target
+  export MYMEDIA_TEST_METADATA_BIN="$PWD/metadata/target/debug/mymedia-metadata"
+fi
 # The three embedded libraries now have independent test workspaces.
 for app in subtitles organizer inspector; do
   (cd "$app/core" && cargo llvm-cov --locked --lib --lcov --output-path "../../../coverage/$app-core.info")

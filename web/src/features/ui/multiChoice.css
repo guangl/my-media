@@ -1,0 +1,101 @@
+.mantine-MultiSelect-root {
+  min-width: 0;
+}
+body .mantine-MultiSelect-input {
+  display: flex;
+  align-items: center;
+  padding-inline-start: 8px;
+}
+/* The pill list already reserves space for the clear button and chevron. */
+.mantine-MultiSelect-wrapper:has([data-combined-clear-section]) .mantine-MultiSelect-input {
+  padding-inline-end: 8px;
+}
+.mantine-MultiSelect-input .mantine-MultiSelect-pillsList {
+  width: 100%;
+  min-width: 0;
+  gap: 6px;
+}
+.mantine-MultiSelect-input .mantine-MultiSelect-inputField {
+  min-width: min(4ch, 100%);
+  padding-inline-start: 3px;
+}
+body .mantine-MultiSelect-inputField::placeholder {
+  color: var(--placeholder);
+}
+/* The input shell gives the entire field a focus ring. */
+@media (forced-colors: none) {
+  .mantine-MultiSelect-inputField:focus-visible {
+    outline: none !important;
+  }
+}
+.mantine-MultiSelect-input .mantine-Pill-root {
+  --pill-height-sm: 28px;
+  --pill-fz-sm: 0.8125rem;
+  --pill-radius: 6px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  flex: 0 1 auto;
+  min-width: 0;
+  font-weight: 500;
+}
+.mantine-MultiSelect-input .mantine-Pill-root[data-disabled] {
+  color: var(--disabled-ink);
+  background: var(--inset);
+}
+.mantine-MultiSelect-input .mantine-Pill-remove,
+.mantine-MultiSelect-section .mantine-InputClearButton-root {
+  cursor: pointer;
+  color: inherit;
+  outline-offset: -2px;
+}
+.mantine-MultiSelect-input .mantine-Pill-remove:hover,
+.mantine-MultiSelect-section .mantine-InputClearButton-root:hover {
+  color: var(--accent-hover);
+}
+.mantine-MultiSelect-wrapper .mantine-MultiSelect-section {
+  --input-bg: transparent;
+  color: var(--muted);
+}
+.mantine-MultiSelect-wrapper:has([aria-expanded="true"]) .lucide-chevron-down {
+  transform: rotate(180deg);
+  color: var(--accent);
+}
+.mantine-MultiSelect-wrapper[data-error] .lucide-chevron-down {
+  color: var(--danger);
+}
+body .mantine-MultiSelect-option {
+  overflow-wrap: anywhere;
+}
+.multiChoiceMark {
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+  border: 1px solid var(--control-hover);
+  border-radius: 5px;
+}
+[data-checked] > .multiChoiceMark {
+  color: var(--on-accent);
+  background: var(--accent);
+  border-color: var(--accent);
+}
+[data-combobox-disabled] > .multiChoiceMark {
+  background: var(--disabled-bg);
+  border-color: var(--control-line);
+  color: var(--disabled-ink);
+}
+body .mantine-MultiSelect-empty {
+  color: var(--muted);
+}
+@media (pointer: coarse) {
+  .mantine-MultiSelect-input .mantine-Pill-root {
+    --pill-height-sm: 34px;
+  }
+  .mantine-MultiSelect-input .mantine-Pill-remove {
+    min-width: 34px;
+  }
+  .mantine-MultiSelect-input .mantine-MultiSelect-inputField {
+    font-size: 1rem;
+  }
+}

@@ -114,7 +114,6 @@ pub(crate) fn prepare(base: &Path) -> io::Result<()> {
         "runtime",
         "migrations",
         "exports",
-        "private",
         "libraries",
     ] {
         directory(base, area)?;
@@ -211,12 +210,7 @@ fn assets(base: &Path, work: &Path, dir: &Path, item: &Value) -> io::Result<Vec<
 }
 
 fn library(base: &Path, mut lib: Value, rows: Vec<TextRow>) -> io::Result<()> {
-    let area = if lib["private"] == true {
-        "private"
-    } else {
-        "libraries"
-    };
-    let dir = directory(base, &format!("{area}/{}", id(&lib["id"])?))?;
+    let dir = directory(base, &format!("libraries/{}", id(&lib["id"])?))?;
     let manifest = dir.join("library.json");
     let old: Value = serde_json::from_slice(&read(&manifest)?.unwrap_or_else(|| b"{}".to_vec()))?;
     let mut groups = BTreeMap::<String, Vec<Value>>::new();

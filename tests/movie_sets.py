@@ -359,6 +359,42 @@ with (
                 if save:
                     save()
                 browser.close()
+            change("split", id=manual()["id"])
         assert origin.exists()
+
+        # Reuse the three fixture files with private-provider metadata.
+        ids = [row[0] for row in db.execute(
+            "SELECT id FROM mymedia.catalog WHERE library_id=%s AND NOT removed ORDER BY path", (lib,)
+        )]
+
+        def series(index, label, source=None):
+            fields = {"movieSeries": label}
+            if source:
+                fields.update(_machine={"movieSeries": label}, _machineSource={"movieSeries": source})
+            db.execute("UPDATE mymedia.catalog SET provider='av',fields=%s::jsonb WHERE id=%s",
+                       (json.dumps(fields), ids[index]))
+
+        series(0, "新人NO.1 STYLE")
+        series(1, "新人ＮＯ．１　style")
+        series(2, "新面孔", "New Face NO.1 STYLE")
+        group, = report()["groups"]
+        assert group["owned"] == 3 and "legacy" not in group
+        gid = group["id"]
+        db.execute("""UPDATE mymedia.collection_settings SET edits=jsonb_build_object(
+            'av:'||md5('新面孔'),jsonb_build_object('title','旧名称')) WHERE library_id=%s""", (lib,))
+        assert report()["groups"][0]["title"] == "旧名称"
+        change("rename", id=gid, title="自定")
+        series(2, "另一个译名", "New Face NO.1 STYLE")
+        group, = report()["groups"]
+        assert group["id"] == gid and group["title"] == "自定"
+        change("reset", id=gid)
+        series(2, "新面孔", "New Face NO.1 STYLE")
+        assert report()["groups"][0]["title"] not in ("旧名称", "自定")
+        series(0, "同名", "First Impression")
+        series(1, "同名", "FIRST　impression")
+        series(2, "同名", "Second Impression")
+        groups = report()["groups"]
+        assert sorted(g["owned"] for g in groups) == [1, 2]
+        assert all(g["title"] == "同名" for g in groups)
     mock.shutdown()
     print("Movie sets OK")

@@ -1,5 +1,6 @@
 import ActivityKit
 import ImageIO
+import MyMediaUI
 import SwiftUI
 import WidgetKit
 
@@ -19,7 +20,7 @@ private struct ResumeControl: ControlWidget {
       }
     }
     .displayName("继续观看")
-    .description("在 MyMedia 中继续上次播放。")
+    .description("在片屿中继续上次播放。")
   }
 }
 
@@ -34,16 +35,25 @@ private struct LibraryProvider: TimelineProvider {
   }
 }
 
+private struct ResumeLabel: View {
+  @Environment(\.widgetRenderingMode) private var renderingMode
+
+  var body: some View {
+    // A tinted Home Screen maps both opaque foreground and fill to the same color.
+    MediaPlayLabel("继续观看", outlined: renderingMode != .fullColor)
+      .environment(\.colorScheme, .dark)
+  }
+}
+
 private struct LibraryWidget: Widget {
   var body: some WidgetConfiguration {
     StaticConfiguration(kind: "MyMedia.Library", provider: LibraryProvider()) { _ in
       VStack(alignment: .leading, spacing: 12) {
-        Label("MyMedia", systemImage: "play.rectangle.fill").font(.headline).foregroundStyle(.mint)
+        Label("片屿", systemImage: "play.rectangle.fill").font(.headline).foregroundStyle(.mint)
         Spacer(minLength: 0)
         Button(intent: ResumeMediaIntent()) {
-          Label("继续观看", systemImage: "play.fill").font(.headline)
-            .frame(maxWidth: .infinity, minHeight: 36)
-        }.buttonStyle(.borderedProminent).tint(.mint).foregroundStyle(.black)
+          ResumeLabel()
+        }.buttonStyle(.plain)
         HStack {
           Link(destination: URL(string: "mymedia://search")!) {
             Label("搜索", systemImage: "magnifyingglass")
@@ -116,16 +126,7 @@ private struct LivePanel<Control: View>: View {
       }
       VStack(spacing: 7) {
         if let progress = state.progress {
-          GeometryReader { track in
-            Capsule().fill(.white.opacity(0.16))
-              .overlay(alignment: .leading) {
-                Capsule().fill(
-                  LinearGradient(
-                    colors: [accent.opacity(0.65), accent], startPoint: .leading,
-                    endPoint: .trailing)
-                ).frame(width: track.size.width * progress)
-              }
-          }.frame(height: 5).accessibilityHidden(true)
+          MediaMeter(progress, accent: accent).accessibilityHidden(true)
         }
         HStack {
           Text(state.detail)
@@ -179,10 +180,7 @@ struct MyMediaLive: Widget {
   private func badge(_ value: Context) -> some View {
     ZStack {
       if let progress = value.state.progress {
-        Circle().stroke(accent(value).opacity(0.25), lineWidth: 2)
-        Circle().trim(from: 0, to: progress)
-          .stroke(accent(value), style: StrokeStyle(lineWidth: 2, lineCap: .round))
-          .rotationEffect(.degrees(-90))
+        MediaMeter(progress, accent: accent(value), ring: true)
       }
       Image(systemName: symbol(value)).font(.caption2.bold())
     }

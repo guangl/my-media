@@ -1,6 +1,6 @@
 # Repository Guidelines
 
-Before building the server, run `git submodule update --init -- server/subtitles server/organizer server/inspector` to check out the pinned media libraries.
+Before building the server, run `git submodule update --init --recursive` to check out the pinned media libraries.
 
 ## Project Structure
 

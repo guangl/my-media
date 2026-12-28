@@ -3,6 +3,7 @@ import Foundation
 import MediaPlayerCore
 import MediaTransferCore
 import MyMediaAPI
+import MyMediaTransport
 import SwiftData
 import SwiftProtobuf
 import Testing
@@ -59,6 +60,50 @@ import Testing
 }
 
 #if os(macOS)
+  // Requires a disposable NAS library and a clip large enough for multiple ranges.
+  @Test(.enabled(if: ProcessInfo.processInfo.environment["MYMEDIA_TEST_PAUSED_COPY"] == "1"))
+  @MainActor func quickResumeKeepsPreparedDownload() async throws {
+    let env = ProcessInfo.processInfo.environment
+    let address = try #require(env["MYMEDIA_PROBE_URL"])
+    let id = try #require(env["MYMEDIA_PROBE_ITEM"])
+    let clip = try #require(try await PlaybackClient(address: address).clips([id]).first)
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let store = try DownloadStore(directory: directory)
+    let row = try store.entry(address, clip: clip)
+    defer { if store.running(row) { store.pause(row) } }
+    store.enqueue([clip], server: address)
+    let deadline = ContinuousClock.now + .seconds(240)
+    var lastProblem = ""
+    while row.received == 0 && row.queued && ContinuousClock.now < deadline {
+      if lastProblem != row.problem {
+        lastProblem = row.problem
+        print("Queue state", lastProblem)
+      }
+      try await Task.sleep(for: .milliseconds(20))
+    }
+    try #require(row.received > 0 && !row.ready, "Download did not start. \(row.problem)")
+    let session = try #require(row.info?.session)
+    store.pause(row)
+    while store.running(row) && ContinuousClock.now < deadline {
+      try await Task.sleep(for: .milliseconds(20))
+    }
+    let offset = row.received
+    try #require(!row.queued && !store.running(row) && !row.ready)
+    let expired = env["MYMEDIA_TEST_EXPIRE_SESSION"] == "1"
+    if expired { await PlaybackClient(address: address).close(session) }
+    let start = ContinuousClock.now
+    store.enqueue([clip], server: address)
+    while store.running(row) && ContinuousClock.now < deadline {
+      try await Task.sleep(for: .milliseconds(50))
+    }
+    print("Resumed at", offset, "of", row.size, "in", start.duration(to: .now))
+    let resumed = try #require(row.info?.session)
+    #expect((resumed != session) == expired)
+    #expect(row.problem.isEmpty && row.ready && !row.queued)
+    #expect(store.localFile(row) != nil)
+  }
+
   @Test(.enabled(if: ProcessInfo.processInfo.environment["MYMEDIA_PLAYBACK_URL"] != nil))
   @MainActor func downloadResumeAndOfflinePlayback() async throws {
     let env = ProcessInfo.processInfo.environment
@@ -231,6 +276,12 @@ import Testing
   #expect(!waiting.queued && !other.queued)
 }
 
+@Test @MainActor func conversionCapacityCanRecoverWithoutRetryingBadItems() {
+  let busy = ConnectError(code: .invalidArgument, message: "兼容转换繁忙，请稍后重试")
+  #expect(DownloadStore.transient(busy))
+  #expect(!DownloadStore.transient(ConnectError(code: .invalidArgument, message: "条目不可播放")))
+}
+
 @Test @MainActor func downloadRenewsInvalidatedSessionOnlyOnce() async throws {
   let url = URL(string: "http://localhost/media")!
   for code in [404, 410, 412, 408, 502, 503, 504, 416, 200] {
@@ -332,56 +383,4 @@ import Testing
   #expect(try Data(contentsOf: file) == bytes)
   #expect(reopened.localFile(truncated) == nil)
   #expect(!truncated.problem.isEmpty)
-}
-
-@Test @MainActor func downloadedBitmapPairAndCompanionsStayInTheCopy() throws {
-  let directory = URL.temporaryDirectory.appending(path: UUID().uuidString)
-  defer { try? FileManager.default.removeItem(at: directory) }
-  let store = try DownloadStore(directory: directory)
-  let client = PlaybackClient(address: "http://127.0.0.1:1")
-  var clip = Clip()
-  clip.id = "bitmap"
-  clip.path = "movie.mp4"
-  let row = try store.entry(client.address, clip: clip)
-  var info = SessionInfo()
-  info.duration = 120
-  info.session = "download"
-  info.sidecars = ["../../movie.idx", "movie.sup", "movie.mks"]
-  info.externalAudio = ["../movie.flac"]
-  row.playback = try info.serializedData()
-  row.size = 3
-  row.received = 3
-  let index = store.sidecar(row, index: 0)
-  let paired = index.appendingPathExtension("sub")
-  let audio = store.localAudio(row, index: 0)
-  let files = [
-    try row.file(in: directory), index, paired, audio, store.sidecar(row, index: 1),
-    store.sidecar(row, index: 2),
-  ]
-  for file in files { try Data([1, 2, 3]).write(to: file) }
-  let local = try #require(OfflinePlayback(store: store, client: client, clip: clip, native: false))
-  #expect(local.companionAudio == [audio])
-  #expect(try local.graphicFile(0, paired: true) == paired)
-  #expect(try local.graphicFile(2) == files.last)
-  try FileManager.default.removeItem(at: paired)
-  #expect(throws: URLError.self) { try local.graphicFile(0, paired: true) }
-  try FileManager.default.createSymbolicLink(at: paired, withDestinationURL: audio)
-  #expect(throws: URLError.self) { try local.graphicFile(0, paired: true) }
-  local.finish()
-  try store.remove(row)
-  #expect(files.allSatisfy { !FileManager.default.fileExists(atPath: $0.path) })
-}
-
-@Test @MainActor func downloadedPosterCaptionSeparatesEpisodeFromTitle() {
-  var episode = Clip()
-  episode.series = "长篇剧名"
-  episode.season = "1"
-  episode.episode = "11"
-  let copy = OfflineCopy(server: "home", clip: episode)
-  copy.received = 390_300_000
-  let size = ByteCountFormatter.string(fromByteCount: copy.received, countStyle: .file)
-  #expect(copy.downloadCaption == "S1 E11 · " + size)
-  let movie = OfflineCopy(server: "home", clip: Clip())
-  movie.received = copy.received
-  #expect(movie.downloadCaption == size)
 }

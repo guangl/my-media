@@ -1,0 +1,38 @@
+.numberStepper {
+  min-width: 0;
+}
+.numberStepper .mantine-Input-input {
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  appearance: textfield;
+}
+.numberStepper .mantine-Input-section {
+  inset-block: 0;
+}
+.numberStepper button {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: var(--control-radius);
+  background: transparent;
+  color: var(--accent);
+  cursor: pointer;
+  touch-action: manipulation;
+  outline-offset: -4px;
+}
+.numberStepper button:disabled {
+  color: var(--disabled-ink);
+  cursor: not-allowed;
+}
+.numberStepper button:enabled:is(:hover, :active) {
+  background: var(--accent-soft);
+  color: var(--accent-hover);
+}
+@media (pointer: coarse) {
+  .numberStepper .mantine-Input-input {
+    font-size: 1rem;
+  }
+}

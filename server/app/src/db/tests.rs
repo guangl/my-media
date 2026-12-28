@@ -1,4 +1,11 @@
-use super::limits::capacity;
+use super::{display_server_name, limits::capacity};
+
+#[test]
+fn rebrands_only_the_legacy_default_server_name() {
+    assert_eq!(display_server_name("MyMedia"), "片屿");
+    assert_eq!(display_server_name("家庭媒体库"), "家庭媒体库");
+    assert_eq!(display_server_name("MyMedia NAS"), "MyMedia NAS");
+}
 
 #[test]
 fn automatic_limits_reserve_cpu_for_playback() {

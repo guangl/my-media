@@ -43,3 +43,21 @@ final class ViewingClock {
     return wall + storage.double(forKey: key(address))
   }
 }
+
+// WatchState returns the latest update and count for the whole history, even
+// when the page cursor is at the end. Advance past old rows so idle checks
+// return only the aggregate, including changes to an existing session.
+struct ViewingSnapshot {
+  private(set) var cursor = ""
+  private var latest: Double?
+  private var count: UInt32 = 0
+
+  mutating func receive(_ reply: WatchReply) -> Bool {
+    let changed = latest != nil && (latest != reply.latestUnix || count != reply.count)
+    if let last = reply.records.last { cursor = last.session }
+    if reply.count == 0 { cursor = "" }
+    latest = reply.latestUnix
+    count = reply.count
+    return changed
+  }
+}

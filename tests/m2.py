@@ -17,7 +17,7 @@ from urllib.parse import parse_qs, urlparse
 from urllib.request import Request, urlopen
 
 import psycopg
-from harness import choose, collect_coverage, server, url, wait_for
+from harness import SCHEMA, choose, collect_coverage, server, url, wait_for
 
 gate = Event()
 started = Event()
@@ -408,7 +408,7 @@ with (
         assert probes(api) == 1
         endpoint = api.base + "/manage/episodes/" + lib
         summary = json.load(urlopen(api.base + "/manage/summary"))
-        assert summary["runtime"]["schema"] == 22 and summary["upgrades"][0]["target"] == 22
+        assert summary["runtime"]["schema"] == summary["upgrades"][0]["target"] == SCHEMA
         assert summary["libraries"][0]["episodes"] == 1 and summary["libraries"][0]["bytes"] > 0
 
         def report():
@@ -966,12 +966,13 @@ with (
             name="Offline", kind="series", language="zh-CN",
             roots=[str(primary), str(sibling)], provider="tmdb",
         ))["id"]
-        until(lambda: items(protected) and items(protected)[0]["state"] == "ready")
-        # Isolate recovery from filesystem notifications and periodic reconciliation.
+        # Creation already queued the initial scan. Disable the watcher before
+        # waiting for metadata, or a delayed directory event can queue a second scan.
         db.execute(
             """UPDATE mymedia.library SET rules='{"watch":false}',dirty_at=NULL
                WHERE id=%s""", (protected,)
         )
+        until(lambda: items(protected) and items(protected)[0]["state"] == "ready")
         gate.clear()
         started.clear()
         ident = items(protected)[0]["id"]

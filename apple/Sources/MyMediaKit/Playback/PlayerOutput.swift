@@ -1,4 +1,5 @@
 import AVFoundation
+import MediaPlayerCore
 
 extension PlayerModel {
   // Container metadata can outlast the playable tracks. A seek invalidates
@@ -11,7 +12,8 @@ extension PlayerModel {
     endTask = Task { [weak self, weak item] in
       for await _ in events {
         guard !Task.isCancelled, let self, let item, item === native.currentItem else { return }
-        guard !finished, !paused, error.isEmpty else { continue }
+        // The old timeline can post an end notification during an in-flight scrub.
+        guard !finished, !paused, error.isEmpty, pendingSeek.destination == nil else { continue }
         let end = item.currentTime().seconds
         if end.isFinite && end > 0 { current = end }
         finishPlayback()
@@ -28,8 +30,9 @@ extension PlayerModel {
   }
 
   func finishPlayback() {
-    pendingSeek = PendingSeek()
+    pendingSeek.invalidate()
     ended = true
+    restoreRewindCaption()
     waiting = false
     pause(true)
   }
@@ -48,7 +51,7 @@ extension PlayerModel {
     }
     if item.status == .failed {
       reportFault(.native)
-      error = item.error?.localizedDescription ?? "系统播放器无法播放此视频"
+      error = item.error.map(MediaIdentity.errorMessage) ?? "系统播放器无法播放此视频"
       return true
     }
     return false
@@ -76,6 +79,7 @@ extension PlayerModel {
   var actualSpeed: Double {
     if scanDirection > 0 { return 2 }
     guard temporary else { return speed }
+    if let boostRate { return boostRate }
     let rate = UserDefaults.standard.double(forKey: "holdRate")
     return (0.5...2).contains(rate) ? rate : 2
   }
@@ -95,7 +99,10 @@ extension PlayerModel {
 
   func setRate(_ value: Double, boost: Bool = false) {
     temporary = boost
-    if !boost { speed = min(2, max(0.5, value)) }
+    if !boost {
+      boostRate = nil
+      speed = min(2, max(0.5, value))
+    }
     native.rate = effectiveRate
   }
 
@@ -110,11 +117,6 @@ extension PlayerModel {
 }
 
 extension PlayerModel {
-  func negotiate(_ clip: Clip, mode: String, preferences: TrackPreferences) async throws
-    -> SessionInfo
-  {
-    try await client.startPreferred(clip.id, engine: "apple", mode: mode, preferences: preferences)
-  }
   func updateNative(_ item: AVPlayerItem, time: Double, now: ContinuousClock.Instant) {
     if let range = item.loadedTimeRanges.first(where: {
       $0.timeRangeValue.containsTime(item.currentTime())

@@ -4,6 +4,7 @@ import { useState } from "react";
 import { Button, Group } from "@mantine/core";
 import { compatibility, releaseOptions } from "./Release";
 import { describe } from "../common/status";
+import { Notice } from "../ui/Notice";
 
 type Report = {
   generated: string;
@@ -60,7 +61,7 @@ export function DiagnosticReport() {
       new Blob([JSON.stringify(report, null, 2)], { type: "application/json" }),
     );
     a.href = url;
-    a.download = "MyMedia-诊断.json";
+    a.download = "片屿-诊断.json";
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 30000);
   }
@@ -84,7 +85,7 @@ export function DiagnosticReport() {
           </Button>
         )}
       </Group>
-      {error && <p role="alert">{error}</p>}
+      {error && <Notice kind="error">{error}</Notice>}
       {report && (
         <article aria-live="polite">
           <strong>
@@ -101,14 +102,14 @@ export function DiagnosticReport() {
           {report.database === "connected" && (
             <>
               {!report.directories ? (
-                <p>目录检查失败</p>
+                <Notice kind="warning">目录检查失败</Notice>
               ) : report.directories.length === 0 ? (
                 <p>尚未添加媒体目录</p>
               ) : (
                 report.directories.map((line) => <p key={line}>{line}</p>)
               )}
               {!report.services ? (
-                <p>无法读取第三方配置</p>
+                <Notice kind="warning">无法读取第三方配置</Notice>
               ) : report.services.length === 0 ? (
                 <p>未配置第三方服务</p>
               ) : (
@@ -120,7 +121,7 @@ export function DiagnosticReport() {
                 ))
               )}
               {(!report.summary || !report.logs) && (
-                <p className="warn">部分运行统计或日志读取失败。</p>
+                <Notice kind="warning">部分运行统计或日志读取失败。</Notice>
               )}
             </>
           )}

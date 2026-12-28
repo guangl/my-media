@@ -54,6 +54,11 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/0020_work_memory.sql"),
     include_str!("../../../migrations/0021_annual_episodes.sql"),
     include_str!("../../../migrations/0022_worker_wakeups.sql"),
+    include_str!("../../../migrations/0023_caption_fill.sql"),
+    include_str!("../../../migrations/0024_subtitle_language.sql"),
+    include_str!("../../../migrations/0025_subtitle_timing.sql"),
+    include_str!("../../../migrations/0026_subtitle_identity.sql"),
+    include_str!("../../../migrations/0027_library_roots.sql"),
 ];
 pub const CURRENT: i32 = MIGRATIONS.len() as i32;
 pub type Db = Pool<AsyncPgConnection>;
@@ -121,6 +126,13 @@ pub struct Settings {
     pub completion_mode: String,
     #[diesel(sql_type=Text)]
     pub subtitle_mode: String,
+}
+
+pub(super) fn display_server_name(name: &str) -> &str {
+    match name {
+        "MyMedia" => "片屿",
+        custom => custom,
+    }
 }
 
 pub async fn settings(c: &mut AsyncPgConnection) -> Result<Settings> {

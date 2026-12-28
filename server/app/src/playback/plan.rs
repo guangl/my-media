@@ -81,8 +81,16 @@ pub(super) fn select<'a>(
                 None | Some("yuv420p" | "yuvj420p" | "nv12")
             ) | ("hevc", Some("yuv420p10le" | "p010le" | "yuv420p12le"))
         );
-    let compatible = audio::apple_copy(selected);
-    let direct = container.apple_direct();
+    // AVPlayer can advance the clock without exposing any video for hev1.
+    // The HLS muxer and offline MP4 writer both tag copied HEVC as hvc1.
+    let retag =
+        r.player == "apple" && codec(video) == "hevc" && video["codec_tag_string"] == "hev1";
+    let direct = container.apple_direct() && !retag;
+    // MP3 works in MPEG-TS, but not in the fragmented MP4 used for HEVC/AV1.
+    let fragmented = matches!(codec(video), "hevc" | "av1")
+        && (!direct || audio != 0 || companion.is_some() || codec(video) == "av1");
+    let compatible =
+        audio::apple_copy(selected) && !(r.player == "apple" && fragmented && selected == "mp3");
     // An entire AV1 feature can take longer than the session creation timeout.
     // Encode only the requested GOPs online. Downloads still need one complete MP4.
     let stream_av1 = r.player == "apple"
@@ -120,6 +128,7 @@ pub(super) fn select<'a>(
         "direct" => ("direct", "指定原文件直放"),
         _ if r.player == "mpv" => ("direct", "libmpv 在本机解码原文件"),
         _ if !compatible => ("audio", "音频编码不兼容，仅将音轨转换为 AAC"),
+        _ if retag => ("remux", "将 HEVC 标记为 hvc1，保留原始音视频流"),
         _ if !direct || (!r.download && audio != 0) => ("remux", "容器不兼容，保留原始音视频流"),
         _ => ("direct", "设备支持原容器和编码"),
     };

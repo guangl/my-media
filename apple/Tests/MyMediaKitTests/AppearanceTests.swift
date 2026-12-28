@@ -30,7 +30,9 @@ private func compressedWallpaper() throws -> Data {
   theme.wallpaper = try compressedWallpaper()
   let image = try #require(theme.wallpaper)
   #expect(image.starts(with: [0xff, 0xd8]))
-  #expect(AppearanceSettings.posterColor(image) != nil)
+  let accent = try #require(AppearanceSettings.posterColor(image))
+  #expect(accent.count == 3)
+  #expect(accent.allSatisfy { (0...1).contains($0) })
   theme.font = "等宽"
   theme.size = 21
   theme.tint = [0.2, 0.1, 0.7]

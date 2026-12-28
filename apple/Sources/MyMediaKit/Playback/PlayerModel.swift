@@ -25,6 +25,11 @@ final class PlayerModel {
   var current = 0.0
   var speed = 1.0
   var temporary = false
+  var boostRate: Double?
+  var feedback = PlaybackFeedback()
+  var restoreCaptionAt: Double?
+  var previousCaption: String?
+  var jumpOrigin: Double?
   var paused = true
   var buffer = 0.0
   var hlsBuffer: HLSBuffer?
@@ -49,6 +54,8 @@ final class PlayerModel {
   @ObservationIgnored var endTask: Task<Void, Never>?
   private(set) var clipID = ""
   private var smartCandidate: Clip?
+  @ObservationIgnored private var checkpoint = ResumeCheckpoint()
+  private var libraryID = ""
   var pendingSeek = PendingSeek()
   var primingSeek: Bool { pendingSeek.priming }
   var audioTask: Task<Void, Never>?
@@ -82,14 +89,18 @@ final class PlayerModel {
     paused = preload
     discAngle = 0
     clipID = clip.id
+    libraryID = clip.libraryID
     smartCandidate = clip
     let preferences = TrackPreferences(clip, server: client.address)
     trackPreferences = preferences
     undoExpiry?.cancel()
     undoPosition = nil
     skips = SkipState()
+    skips.scope = preferences.scope
     do {
       let start = ContinuousClock.now
+      if !preload { await downloads?.refreshCopy(client.address, item: clip.id) }
+      guard !Task.isCancelled, !finished else { return }
       if let local = OfflinePlayback(
         store: downloads, client: client, clip: clip, native: engine == "apple")
       {
@@ -104,6 +115,10 @@ final class PlayerModel {
         if engine == "apple", Int(audio) != nil { selectLocalAudio(audio) }
         return
       }
+      #if os(iOS)
+        let opening = PlaybackOpeningTask()
+        defer { opening.finish() }
+      #endif
       await ProgressJournal.shared.flush(client)
       let result = try await negotiate(clip, mode: mode, preferences: preferences)
       applyCachePolicy(result, preload: preload)
@@ -116,7 +131,7 @@ final class PlayerModel {
       latency = start.duration(to: .now) / .milliseconds(1)
       try begin(result, fromStart: fromStart)
       if reviewAt == nil { fetchSkips(clip, duration: result.duration) }
-    } catch { self.error = error.localizedDescription }
+    } catch { self.error = MediaIdentity.errorMessage(error) }
   }
 }
 
@@ -126,8 +141,8 @@ extension PlayerModel {
     speed = trackPreferences?.rate ?? result.speed
     audio = result.audio.isEmpty ? "auto" : result.audio
     subtitle = result.selectedSubtitle()
-    current = Self.startPosition(
-      result.position, back: UserDefaults.standard.integer(forKey: "resumeBack"),
+    current = checkpoint.start(
+      at: result.position, back: UserDefaults.standard.object(forKey: "resumeBack") as? Int ?? 5,
       fromStart: fromStart)
     if let reviewAt { current = min(result.duration, max(0, reviewAt)) }
     do { try load(result) } catch {
@@ -142,26 +157,9 @@ extension PlayerModel {
     recovery.motion()
     ready = false
     #if os(iOS)
-      native.audiovisualBackgroundPlaybackPolicy = .continuesIfPossible
-      if !UIApplication.shared.isProtectedDataAvailable { paused = true }
-      if !paused {
-        try AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
-        try? AVAudioSession.sharedInstance().setSupportsMultichannelContent(true)
-      }
+      try preparePhonePlayback()
     #endif
-    directBuffer?.stop()
-    directBuffer = nil
-    let source = MediaSource(url: url)
-    if source.delivery == .progressive, offline == nil, result.mode == "direct",
-      !native.isExternalPlaybackActive,
-      !bypassDirectBuffer, ["memory", "disk", "hybrid"].contains(result.playbackCacheMode),
-      (16...2048).contains(result.playbackCacheMib), ["http", "https"].contains(url.scheme)
-    {
-      directBuffer = DirectBuffer(
-        origin: url, duration: result.duration,
-        capacity: bufferCapacity, mode: cache)
-    }
-    let item = source.item(buffer: directBuffer, forwardSeconds: nativeBufferSeconds)
+    let item = makePlayerItem(url: url, result: result)
     native.replaceCurrentItem(with: item)
     watchEnd(of: item)
     if let target = pendingSeek.destination {
@@ -175,9 +173,7 @@ extension PlayerModel {
 
   func pause(_ value: Bool, remote: Bool = false) {
     #if os(iOS)
-      if !value && !UIApplication.shared.isProtectedDataAvailable {
-        guard remote, ready, !finished, !ended, reviewAt == nil else { return }
-      }
+      if !value && !canResumePhonePlayback(remote: remote) { return }
     #endif
     if !value && ended { seek(0) }
     if value {
@@ -188,18 +184,19 @@ extension PlayerModel {
     recovery.motion()
     if value {
       temporary = false
+      boostRate = nil
       sample()
     }
     updatePauseOutput()
   }
 
   func seek(_ value: Double, fromMarker: Bool = false) {
+    jumpOrigin = nil
     recovery.resetBudget()
     undoExpiry?.cancel()
     undoPosition = nil
-    if !fromMarker {
-      skips.userSeek(value)
-    }
+    if !fromMarker { skips.userSeek(value) }
+    if let info { checkpoint.seek(to: max(0, min(info.duration, value))) }
     move(to: value, interactive: !fromMarker, skipOrigin: fromMarker ? current : nil)
   }
 
@@ -216,25 +213,29 @@ extension PlayerModel {
   }
 
   private func sample() {
-    guard reviewAt == nil, let info, ready else { return }
+    guard reviewAt == nil, let info, ready || (finished && checkpoint.explicitlySought) else {
+      return
+    }
     sequence += 1
     var req = WatchRequest()
     req.action = "progress"
     req.session = info.session
-    req.position = current
+    checkpoint.advance(to: current)
+    req.position = min(info.duration, checkpoint.position)
     req.sequence = sequence
     req.speed = speed
     req.elapsed = elapsed
     req.audio = info.savedAudio(audio)
-    if importedCaptions == nil { req.subtitle = subtitle }
+    if importedCaptions == nil { req.subtitle = restoreCaptionAt == nil ? subtitle : "no" }
     let percent = UserDefaults.standard.integer(forKey: "completePercent")
-    req.watched = ended || current / info.duration * 100 >= Double(percent == 0 ? 90 : percent)
+    req.watched = ended || req.position / info.duration * 100 >= Double(percent == 0 ? 90 : percent)
     if req.watched, let candidate = smartCandidate {
       smartCandidate = nil
       downloads?.scheduleNext(candidate, server: client.address)
     }
     offline?.checkpoint(&req)
-    ProgressJournal.shared.record(req, for: client.address)
+    ProgressJournal.shared.record(
+      req, for: client.address, closingLibrary: finished ? libraryID : nil)
     lastSample = ContinuousClock.now
     Task { [sample = playbackSample(req)] in
       await ProgressJournal.shared.flush(client, sample: sample)
@@ -245,6 +246,7 @@ extension PlayerModel {
   func close() {
     guard !finished else { return }
     finished = true
+    feedback.task?.cancel()
     endTask?.cancel()
     directBuffer?.stop()
     directBuffer = nil
@@ -282,6 +284,7 @@ extension PlayerModel {
       recovery.motion(at: now)
     }
     updatePosition(time, delta: delta, now: now)
+    restoreRewindCaption()
     if !paused, let target = playbackTarget(ready: ready, done: done) {
       seek(target, fromMarker: true)
       return
@@ -300,6 +303,7 @@ extension PlayerModel {
         recovery.motion(at: now, position: paused ? nil : time)
       }
       if !paused || abs(current - time) > 0.005 { current = time }
+      checkpoint.advance(to: time)
       lastTime = time
     }
   }
@@ -326,7 +330,7 @@ extension PlayerModel {
       // A NAS restart invalidates session URLs. Retain position and selected tracks.
       switchOnlineAudio(audio)
     case .reload:
-      do { try load(info) } catch { self.error = error.localizedDescription }
+      do { try load(info) } catch { self.error = MediaIdentity.errorMessage(error) }
     }
   }
 
@@ -346,7 +350,7 @@ extension PlayerModel {
         let previous = (current, audio, subtitle)
         if title != nil {
           sample()
-          pendingSeek = PendingSeek()
+          pendingSeek.invalidate()
           current = next.position
           audio = "auto"
           subtitle = next.selectedSubtitle()
@@ -364,7 +368,10 @@ extension PlayerModel {
         }
         previousBuffer?.stop()
         if let angle { discAngle = angle }
-        if title != nil { resetTitle() }
+        if title != nil {
+          checkpoint.seek(to: current)
+          resetTitle()
+        }
         sequence = 0
         elapsed = 0
         info = next
@@ -373,7 +380,7 @@ extension PlayerModel {
         await client.close(old.session)
       } catch {
         guard !Task.isCancelled, !finished else { return }
-        trackError = "播放切换失败：" + error.localizedDescription
+        trackError = "播放切换失败：" + MediaIdentity.errorMessage(error)
       }
     }
   }
@@ -385,6 +392,6 @@ extension PlayerModel {
     mediaBitrate = 0
     recovery.resetBudget()
     error = ""
-    do { try load(info) } catch { self.error = error.localizedDescription }
+    do { try load(info) } catch { self.error = MediaIdentity.errorMessage(error) }
   }
 }

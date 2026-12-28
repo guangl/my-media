@@ -133,7 +133,7 @@ struct EpisodePicker<Controls: View>: View {
         if let resume, resume.id != current.id {
           Button("回到续播集", systemImage: "arrow.uturn.backward") {
             request(resume.id)
-          }
+          }.buttonStyle(MediaButtonStyle(.capsule))
         }
       }
     }
@@ -168,13 +168,16 @@ struct EpisodePicker<Controls: View>: View {
           Text(row.episodeCaption).font(.subheadline.weight(.medium))
             .multilineTextAlignment(.leading).lineLimit(2, reservesSpace: true)
         #else
-          Text(title.isEmpty ? number : title).bold().lineLimit(1)
+          DesktopEpisodeCaption(title: title.isEmpty ? number : title)
             .foregroundStyle(active ? AnyShapeStyle(.tint) : AnyShapeStyle(.primary))
           Text(title.isEmpty ? row.episodeDuration : number)
             .font(.caption).foregroundStyle(.secondary).lineLimit(1)
         #endif
       }.frame(width: width, alignment: .leading)
-    }.buttonStyle(.plain)
+    }.buttonStyle(MediaCardButtonStyle())
+      #if os(macOS)
+        .help(row.episodeCaption)
+      #endif
       .accessibilityAddTraits(active ? .isSelected : [])
       .accessibilityValue(ClipProgress(item: row).label)
       .accessibilityHint(row.episodeBlock ?? "选择后可在顶部播放")
@@ -209,7 +212,7 @@ struct EpisodePicker<Controls: View>: View {
     }.frame(width: width, height: width * 9 / 16)
       .overlay(alignment: .bottom) {
         if !row.progress.watched, let progress = ClipProgress(item: row).fraction {
-          ProgressView(value: progress).progressViewStyle(.linear)
+          MediaProgress(progress, overlay: true)
         }
       }
       .overlay(alignment: .topTrailing) {
@@ -243,3 +246,15 @@ private struct EpisodeStatus: View {
     }
   }
 }
+
+#if os(macOS)
+  struct DesktopEpisodeCaption: View {
+    let title: String
+
+    var body: some View {
+      Text(title).bold()
+        .multilineTextAlignment(.leading).lineLimit(2, reservesSpace: true)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+  }
+#endif

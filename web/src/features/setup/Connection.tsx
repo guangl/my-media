@@ -4,6 +4,8 @@ import { z } from "zod";
 import { useRef, useState } from "react";
 import { api } from "../../api/client";
 import { message } from "../common/message";
+import { Notice } from "../ui/Notice";
+import { NumberStepper } from "../ui/NumberStepper";
 
 const required = z.string().trim().min(1, "请填写此项");
 export function Connection({ managed, refresh }: { managed: boolean; refresh: () => void }) {
@@ -19,7 +21,7 @@ export function Connection({ managed, refresh }: { managed: boolean; refresh: ()
       user: "mymedia",
       password: "",
       database: "mymedia",
-      serverName: "MyMedia",
+      serverName: "片屿",
       cacheGib: "20",
     },
     onValuesChange: () => {
@@ -33,8 +35,7 @@ export function Connection({ managed, refresh }: { managed: boolean; refresh: ()
         serverName: required,
         cacheGib: z
           .string()
-          .regex(/^\d+$/)
-          .refine((x) => +x > 0 && +x <= 65536, "请输入 1 至 65536"),
+          .refine((x) => /^\d+$/.test(x) && +x > 0 && +x <= 65536, "请输入 1 至 65536"),
         ...(managed
           ? {}
           : {
@@ -78,7 +79,7 @@ export function Connection({ managed, refresh }: { managed: boolean; refresh: ()
   });
   return (
     <section className="panel">
-      <form onSubmit={submit}>
+      <form onSubmit={submit} noValidate>
         <Stack gap="md">
           <h2>01　连接 PostgreSQL</h2>
           <p>使用独立数据库。测试连接不会建表，确认初始化后才会写入。请在可信局域网内操作。</p>
@@ -86,7 +87,12 @@ export function Connection({ managed, refresh }: { managed: boolean; refresh: ()
             <Stack>
               <div className="pair">
                 <TextInput label="服务器名称" {...form.getInputProps("serverName")} />
-                <TextInput label="缓存上限（GiB）" {...form.getInputProps("cacheGib")} />
+                <NumberStepper
+                  label="缓存上限（GiB）"
+                  min={1}
+                  max={65536}
+                  {...form.getInputProps("cacheGib")}
+                />
               </div>
               {managed ? (
                 <p>使用服务端已保存的数据库连接。</p>
@@ -98,7 +104,12 @@ export function Connection({ managed, refresh }: { managed: boolean; refresh: ()
                       placeholder="Mac mini 的局域网地址"
                       {...form.getInputProps("host")}
                     />
-                    <TextInput label="端口" inputMode="numeric" {...form.getInputProps("port")} />
+                    <NumberStepper
+                      label="端口"
+                      min={1}
+                      max={65535}
+                      {...form.getInputProps("port")}
+                    />
                   </div>
                   <TextInput label="数据库名" {...form.getInputProps("database")} />
                   <div className="pair">
@@ -113,16 +124,12 @@ export function Connection({ managed, refresh }: { managed: boolean; refresh: ()
               )}
             </Stack>
           </fieldset>
-          {error && (
-            <p role="alert" className="warn">
-              {error}
-            </p>
-          )}
+          {error && <Notice kind="error">{error}</Notice>}
           <Group>
-            <Button color="cyan" type="submit" loading={busy}>
+            <Button type="submit" loading={busy}>
               {tested ? "初始化专用库" : "测试连接"}
             </Button>
-            {tested && <span className="ok">连接成功</span>}
+            {tested && <Notice kind="success">连接成功</Notice>}
           </Group>
         </Stack>
       </form>

@@ -2,7 +2,9 @@ import { Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { Select } from "@mantine/core";
 import { api } from "../../api/client";
+import { Notice } from "../ui/Notice";
 import { catalogWorkKey } from "./Works";
+import type { CatalogPosition } from "./useCatalogSelection";
 import { LibraryView } from "./LibraryView";
 
 export function Catalog({
@@ -16,7 +18,7 @@ export function Catalog({
 }: {
   work: string | undefined;
   season: string;
-  position: (library: string, work?: string, season?: string, item?: string) => void;
+  position: CatalogPosition;
   files: boolean;
   lib?: string;
   item?: string | undefined;
@@ -69,10 +71,10 @@ export function Catalog({
             onChange={(next) => onLibraryChange(next ?? "")}
           />
           {(item && target.isPending) || (work && series.isPending) ? (
-            <p>正在加载条目…</p>
+            <Notice>正在加载条目…</Notice>
           ) : (
             <>
-              {item && !initial && <p>当前条目已不可用。</p>}
+              {item && !initial && <Notice kind="warning">当前条目已不可用。</Notice>}
               <LibraryView
                 files={files}
                 key={String(files) + selected.id}
@@ -85,8 +87,10 @@ export function Catalog({
             </>
           )}
         </>
+      ) : libs.isError ? (
+        <Notice kind="error">无法读取媒体库</Notice>
       ) : (
-        <p>{libs.isError ? "无法读取媒体库" : libs.isPending ? "正在连接…" : "请先创建媒体库。"}</p>
+        <Notice>{libs.isPending ? "正在连接…" : "请先创建媒体库。"}</Notice>
       )}
     </main>
   );

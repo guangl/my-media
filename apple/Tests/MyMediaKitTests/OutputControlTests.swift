@@ -7,6 +7,18 @@
 
   @testable import MyMediaKit
 
+  @Test @MainActor func desktopEpisodeCardsReserveTwoLinesEvenForShortFirstEpisode() throws {
+    for width: CGFloat in [140, 200] {
+      let short = DesktopEpisodeCaption(title: "序章").frame(width: width)
+      let long = DesktopEpisodeCaption(title: String(repeating: "风越过长满雏菊的山坡", count: 5))
+        .frame(width: width)
+      let first = try #require(ImageRenderer(content: short).nsImage)
+      let next = try #require(ImageRenderer(content: long).nsImage)
+      #expect(first.size.height >= 28)
+      #expect(abs(first.size.height - next.size.height) <= 1)
+    }
+  }
+
   @Test func playbackMeasurementsOnlyAccompanyTheirOwnCheckpoint() {
     var request = WatchRequest()
     request.session = "current"
@@ -136,7 +148,8 @@
     #expect(model.error.isEmpty && model.current == 30)
   }
 
-  @Test @MainActor func outputControlsPreloadAndPlaybackModeTransitions() async throws {
+  @Test(arguments: ["one", "shuffle", "loop", "next", "replayDuringWait"])
+  @MainActor func outputControlsPreloadAndPlaybackModeTransitions(mode: String) async throws {
     let client = PlaybackClient(address: "http://127.0.0.1:1")
     var info = SessionInfo()
     info.duration = 200
@@ -147,26 +160,61 @@
     var next = clip
     next.id = "second"
     next.episode = "2"
-    for mode in ["one", "shuffle", "loop"] {
-      info.completionMode = mode
-      let current = PlayerModel(client: client, downloads: nil)
-      current.info = info
-      current.ended = true
-      let warm = PlayerModel(client: client, downloads: nil)
-      warm.info = info
-      current.warm = warm
-      current.nextID = next.id
-      let screen = PlayerScreen(
-        client: client, clip: clip, episodes: [clip, next], mode: "auto",
-        model: current)
-      try await render(screen)
-      if mode == "one" {
-        #expect(!current.ended && current.current == 0)
-      } else {
-        #expect(current.warm == nil && current.nextID.isEmpty)
-      }
+    clip.progress.watched = true
+    next.progress.watched = true
+    info.completionMode = mode == "replayDuringWait" ? "next" : mode
+    let current = PlayerModel(client: client, downloads: nil)
+    current.info = info
+    let warm = PlayerModel(client: client, downloads: nil)
+    warm.info = info
+    let screen = PlayerScreen(
+      client: client, clip: clip, episodes: [clip, next], mode: "auto",
+      model: current)
+    try await checkHandoff(screen, current, warm, mode, next.id)
+  }
+
+  @MainActor private func checkHandoff(
+    _ screen: PlayerScreen, _ current: PlayerModel,
+    _ warm: PlayerModel, _ mode: String, _ nextID: String
+  ) async throws {
+    let host = NSHostingView(rootView: screen)
+    let window = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 960, height: 540), styleMask: .borderless,
+      backing: .buffered, defer: false)
+    window.contentView = host
+    defer {
+      window.contentView = nil
       current.close()
       warm.close()
+    }
+    host.layoutSubtreeIfNeeded()
+    // Let the player mount before delivering the end event. Parallel window setup can
+    // occupy the main actor for longer than the entire countdown.
+    try await Task.sleep(for: .milliseconds(250))
+    current.warm = warm
+    current.nextID = nextID
+    current.current = 200
+    let start = ContinuousClock.now
+    current.finishPlayback()
+    try await Task.sleep(for: .milliseconds(250))
+    if mode == "one" {
+      #expect(!current.ended && current.current == 0)
+      return
+    }
+    #expect(current.ended && current.paused)
+    #expect(current.warm === warm)
+    #expect(warm.paused)
+    if mode == "replayDuringWait" {
+      current.pause(false)
+      try await Task.sleep(for: .milliseconds(5500))
+      #expect(!current.finished && !current.ended && !current.paused)
+    } else {
+      while !current.finished && start.duration(to: .now) < .seconds(15) {
+        try await Task.sleep(for: .milliseconds(30))
+      }
+      #expect(start.duration(to: .now) >= .seconds(5))
+      #expect(current.finished && current.warm == nil)
+      #expect(!warm.paused)
     }
   }
 #endif
@@ -200,7 +248,7 @@
     let screen = PlayerScreen(
       client: client, clip: clip, episodes: [clip], mode: "auto", model: model,
       initialMark: point)
-    try await render(screen.options)
+    try await render(screen.rateChoices)
     try await render(screen)
     #expect(model.current == 4 && model.paused)
     #expect(model.skipMarker?.title == "跳过前情回顾")
@@ -228,5 +276,59 @@
     #expect(sample.bytes == 0 && sample.seconds > 0)
     #expect(await client.measureNetwork(info).contains("Mbps"))
     await client.close(info.session)
+  }
+#endif
+
+#if os(macOS)
+  @Test(.enabled(if: ProcessInfo.processInfo.environment["MYMEDIA_HANDOFF_VIDEO"] != nil))
+  @MainActor func nativeEndWaitsFiveSecondsThenPlaysWatchedEpisode() async throws {
+    let path = try #require(ProcessInfo.processInfo.environment["MYMEDIA_HANDOFF_VIDEO"])
+    let client = PlaybackClient(address: "http://127.0.0.1:1")
+    var first = Clip()
+    first.id = "1"
+    first.episode = "1"
+    first.playable = true
+    first.progress.watched = true
+    var next = first
+    next.id = "2"
+    next.episode = "2"
+    let current = PlayerModel(client: client, downloads: nil)
+    let warm = PlayerModel(client: client, downloads: nil)
+    for model in [current, warm] {
+      model.reviewAt = 0
+      model.info = .with {
+        $0.duration = 2
+        $0.completionMode = "next"
+      }
+      let item = AVPlayerItem(url: URL(fileURLWithPath: path))
+      model.native.replaceCurrentItem(with: item)
+      model.watchEnd(of: item)
+    }
+    let screen = PlayerScreen(
+      client: client, clip: first, episodes: [first, next], mode: "auto", model: current)
+    let window = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 960, height: 540),
+      styleMask: .borderless, backing: .buffered, defer: false)
+    defer {
+      window.contentView = nil
+      current.close()
+      warm.close()
+    }
+    window.contentView = NSHostingView(rootView: screen)
+    window.contentView?.layoutSubtreeIfNeeded()
+    current.pause(false)
+    let limit = ContinuousClock.now + .seconds(15)
+    while !current.ended && .now < limit { try await Task.sleep(for: .milliseconds(10)) }
+    try #require(current.ended && current.paused && current.current > 1)
+    let start = ContinuousClock.now
+    current.endPreload()
+    current.warm = warm
+    current.nextID = next.id
+    while !current.finished && .now < limit { try await Task.sleep(for: .milliseconds(10)) }
+    let delay = start.duration(to: .now)
+    try #require(current.finished && delay >= .milliseconds(4980) && delay < .seconds(6))
+    try await Task.sleep(for: .milliseconds(500))
+    #expect(!warm.paused && warm.native.currentTime().seconds > 0)
+    print("AVPlayer handoff", delay, "second item", warm.native.currentTime().seconds)
   }
 #endif

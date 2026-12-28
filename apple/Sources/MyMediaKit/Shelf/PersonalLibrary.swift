@@ -1,3 +1,4 @@
+import MyMediaUI
 import SwiftData
 import SwiftUI
 
@@ -12,10 +13,6 @@ struct PersonalLibrary: View {
   enum Panel: String, Identifiable, CaseIterable {
     case favorites, downloads, playlists
     var id: String { rawValue }
-  }
-
-  private var card: Color {
-    scheme == .dark ? Color(red: 0.118, green: 0.141, blue: 0.176) : .white
   }
 
   var body: some View {
@@ -43,20 +40,20 @@ struct PersonalLibrary: View {
             panel = .playlists
           } label: {
             row("播放列表", "music.note.list", String(store.data.playlists.count))
-          }.buttonStyle(.plain)
-          Text("设备与连接").font(.title2.bold()).padding(.top, 12)
+          }.buttonStyle(MediaCardButtonStyle())
+          MediaHeading("设备与连接").padding(.top, 12)
           NavigationLink {
             ConnectionView().navigationTitle("家庭媒体库")
           } label: {
             row("家庭媒体库", "server.rack", connection)
-          }.buttonStyle(.plain)
+          }.buttonStyle(MediaCardButtonStyle())
         }.padding(Cinema.inset)
       }
       .background { Wallpaper() }
       #if os(iOS)
         .toolbar(.hidden, for: .navigationBar)
       #endif
-      .sheet(item: $panel) { destination($0) }
+      .mediaSheet(item: $panel) { destination($0) }
       .task(id: panel) { if panel == nil { await refresh() } }
       .refreshable { await refresh() }
       .task(id: DownloadStore.shared?.revision) {
@@ -78,7 +75,7 @@ struct PersonalLibrary: View {
       if let downloads = DownloadStore.shared {
         DownloadsView(client: client, store: downloads)
       } else {
-        ContentUnavailableView("无法打开下载目录", systemImage: "externaldrive.badge.xmark")
+        MediaEmptyState("无法打开下载目录", systemImage: "externaldrive.badge.xmark")
       }
     }
   }
@@ -96,18 +93,12 @@ struct PersonalLibrary: View {
           Text(value).monospacedDigit().foregroundStyle(.secondary)
         }
         Text(title).font(.headline)
-      }.padding(16).background(card, in: .rect(cornerRadius: 18))
-    }.buttonStyle(.plain)
+      }.mediaCard()
+    }.buttonStyle(MediaCardButtonStyle())
   }
 
   private func row(_ title: String, _ icon: String, _ value: String) -> some View {
-    HStack(spacing: 12) {
-      Image(systemName: icon).foregroundStyle(Cinema.tint(scheme))
-      Text(title).font(.headline)
-      Spacer()
-      Text(value).foregroundStyle(.secondary)
-      Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
-    }.padding(16).background(card, in: .rect(cornerRadius: 18))
+    MediaLinkLabel(title, icon: icon, value: value, chevron: true).mediaCard()
   }
 
   private func refresh() async {

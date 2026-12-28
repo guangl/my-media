@@ -113,7 +113,7 @@ struct CastStrip: View {
               CastCard(
                 client: store.client, person: person, role: credits.castRole(person),
                 liked: store.data.favorites.contains(where: person.matchesIdentity))
-            }.buttonStyle(.plain)
+            }.buttonStyle(MediaCardButtonStyle())
               .onAppear { if index >= limit - 2 && limit < people.count { limit += 12 } }
               #if os(macOS)
                 .onHover { inside in
@@ -141,7 +141,8 @@ struct CastCard: View {
   #if os(macOS)
     private let diameter: CGFloat = 102
   #else
-    private let diameter: CGFloat = 64
+    @ScaledMetric(relativeTo: .body) private var textWidth: CGFloat = 108
+    private let diameter: CGFloat = 80
   #endif
   private var portraitRadius: CGFloat {
     #if os(iOS)
@@ -177,20 +178,35 @@ struct CastCard: View {
         .frame(width: diameter, height: diameter).clipShape(.rect(cornerRadius: portraitRadius))
         .overlay(alignment: .bottomTrailing) {
           if liked {
-            Image(systemName: "heart.fill").foregroundStyle(Cinema.accent)
+            Image(systemName: "heart.fill").foregroundStyle(.tint)
               .padding(4).background(.regularMaterial, in: Circle())
               .accessibilityLabel("已收藏")
           }
         }
       #if os(iOS)
-        Text(person.name).font(.footnote.weight(.medium)).lineLimit(2)
-        Text(role).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+        VStack(spacing: 4) {
+          Text(person.name).font(.subheadline.weight(.medium)).lineLimit(2, reservesSpace: true)
+          if !role.isEmpty {
+            Text(role).font(.footnote).foregroundStyle(.secondary).lineLimit(3, reservesSpace: true)
+          }
+        }.fixedSize(horizontal: false, vertical: true)
       #else
-        Text(person.name).font(.headline).lineLimit(2)
-        Text(role).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
+        VStack(spacing: 4) {
+          Text(person.name).font(.headline).lineLimit(2, reservesSpace: true)
+          if !role.isEmpty {
+            Text(role).font(.subheadline).foregroundStyle(.secondary).lineLimit(
+              2, reservesSpace: true)
+          }
+        }.fixedSize(horizontal: false, vertical: true)
       #endif
     }
-    .frame(width: diameter + 16).multilineTextAlignment(.center)
+    #if os(iOS)
+      .frame(width: min(180, max(108, textWidth)))
+    #else
+      .frame(width: 148)
+      .help(role.isEmpty ? person.name : person.name + "\n" + role)
+    #endif
+    .multilineTextAlignment(.center)
     .contentShape(Rectangle()).accessibilityElement(children: .combine)
     .task(id: person) {
       let character = !person.bangumiCharacterID.isEmpty

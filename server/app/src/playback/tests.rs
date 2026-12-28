@@ -2,17 +2,18 @@ use super::downloads::Turn;
 use super::live::{Health, Reading, Transfer};
 use super::matroska::packet_end;
 use super::recent::{RECENT, Recent};
-use super::subtitles::{automatic, font_indices, text_window};
+use super::subtitles::{automatic, font_indices, preferences, text_window, timed};
 use super::{
     Entry, SESSIONS, Session, close, deliver,
     delivery::{PREVIEWS, preview},
     hls::{ENCODERS, read_init, segment},
-    inspection::{ProbeCache, acquire_probe, boundaries, inspect, probe_bytes},
+    inspection::{ProbeCache, acquire_probe, boundaries, inspect, probe_bytes, usable_probe},
     plan::{self, primary_audio},
 };
 use crate::media::discs::{Extent, Layout};
 use crate::media::version;
 use crate::media::{
+    captions::sidecar_key,
     probe::probe_file,
     range::{READ_BLOCK, original, range},
 };
@@ -28,7 +29,7 @@ use std::io::{Read, Write};
 use std::os::unix::fs::symlink;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use tempfile::NamedTempFile;
+use tempfile::{NamedTempFile, tempdir};
 use tokio::process::Command;
 use tokio::sync::Semaphore;
 
@@ -480,19 +481,256 @@ fn primary_audio_prefers_dialogue_over_commentary_and_breaks_ties_by_quality() {
 
 #[test]
 fn selects_chinese_subtitles_by_script_and_preserves_stream_ordinals() {
+    let video = "episode.mkv";
     let streams = [
         json!({"codec_type":"subtitle","codec_name":"ass","tags":{"language":"eng"}}),
         json!({"codec_type":"subtitle","codec_name":"ass","tags":{"language":"chs"}}),
     ];
     let bitmap=["繁日图形字幕","简日图形字幕"].map(|title|json!({"codec_type":"subtitle","codec_name":"hdmv_pgs_subtitle","tags":{"title":title}}));
-    assert_eq!(automatic("zh", &[], &bitmap), "2");
+    assert_eq!(automatic("zh", "zh-CN", video, &[], &bitmap), "2");
+    assert_eq!(automatic("zh", "zh-TW", video, &[], &bitmap), "1");
     let names = ["episode.cht.ass".into(), "episode.chs.sdh.srt".into()];
-    assert_eq!(automatic("zh", &names, &streams), "2");
-    assert_eq!(automatic("off", &names, &streams), "no");
-    assert_eq!(automatic("zh", &[], &streams[..1]), "no");
+    assert_eq!(automatic("zh", "zh", video, &names, &streams), "2");
+    assert_eq!(automatic("off", "zh", video, &names, &streams), "no");
+    assert_eq!(automatic("zh", "zh", video, &[], &streams[..1]), "no");
     assert_eq!(
-        automatic("zh", &["episode.zh-CN.ass".into()], &streams),
+        automatic(
+            "zh",
+            "zh-CN",
+            video,
+            &["episode.zh-CN.ass".into()],
+            &streams
+        ),
         "external-0-reVgSh4JvO1791D/wcSJIKjdRdSrlGVqnQ3VUANEP+U="
+    );
+    let scripts = [
+        json!({"codec_type":"subtitle","codec_name":"ass","tags":{"language":"zho"}}),
+        json!({"codec_type":"subtitle","codec_name":"ass","tags":{"language":"zh-HK"}}),
+    ];
+    assert_eq!(automatic("zh", "zh-HK", video, &[], &scripts), "2");
+    assert_eq!(automatic("zh", "zh-CN", video, &[], &scripts), "1");
+}
+
+#[test]
+fn selects_library_subtitles_without_renumbering_rejected_tracks() {
+    let streams = [
+        json!({"codec_type":"audio","tags":{"language":"jpn"}}),
+        json!({"codec_type":"subtitle","codec_name":"unknown","tags":{"language":"jpn"}}),
+        json!({"codec_type":"subtitle","codec_name":"ass","tags":{"language":"jpn"},"disposition":{"comment":1}}),
+        json!({"codec_type":"subtitle","codec_name":"ass","tags":{"language":"jpn"},"disposition":{"hearing_impaired":1}}),
+        json!({"codec_type":"subtitle","codec_name":"ass","tags":{"title":"Japanese"}}),
+        json!({"codec_type":"subtitle","codec_name":"ass","tags":{"language":"eng"}}),
+    ];
+    let sidecars = ["Film.zh.srt".into(), "Film.ja.commentary.srt".into()];
+    let select = |mode, locale| automatic(mode, locale, "Film.mkv", &sidecars, &streams);
+    assert_eq!(select("zh", "ja-JP"), "4");
+    assert_eq!(select("zh", "en-GB"), "5");
+    assert_eq!(select("off", "en-US"), "no");
+    assert_eq!(select("zh", "ko-KR"), "no");
+    assert_eq!(select("zh", ""), "no");
+    assert_eq!(select("zh", "und"), "no");
+}
+
+#[test]
+fn partial_subtitles_remain_selectable_but_never_override_full_dialogue() {
+    let files = [
+        "Film.en.forced.srt".into(),
+        "Film.ENG.Signs.ass".into(),
+        "Film.en.commentary.srt".into(),
+    ];
+    let streams = [
+        json!({"codec_type":"subtitle","codec_name":"ass","tags":{"language":"eng"},"disposition":{"forced":1}}),
+        json!({"codec_type":"subtitle","codec_name":"ass","tags":{"language":"en","title":"Signs & Songs"}}),
+        json!({"codec_type":"subtitle","codec_name":"ass","tags":{"language":"eng","title":"Full dialogue"}}),
+    ];
+    let select = |mode, streams| automatic(mode, "en-US", "Film.mkv", &files, streams);
+    assert_eq!(select("zh", &streams[..2]), "no");
+    assert_eq!(select("zh", &streams), "3");
+    assert_eq!(select("off", &streams), "no");
+    let full = ["Film.en.srt".into()];
+    assert_eq!(
+        automatic(
+            "zh",
+            "en-US",
+            "Film.mkv",
+            &[files.as_slice(), &full].concat(),
+            &streams
+        ),
+        automatic("zh", "en-US", "Film.mkv", &full, &[]),
+    );
+}
+
+#[test]
+fn selects_sdh_only_as_a_full_dialogue_fallback() {
+    let files = ["Film.en.sdh.srt".into()];
+    let sdh = json!({"codec_type":"subtitle","codec_name":"ass","tags":{"language":"eng"},"disposition":{"hearing_impaired":1}});
+    let standard = json!({"codec_type":"subtitle","codec_name":"ass","tags":{"language":"eng"}});
+    assert_eq!(
+        automatic("zh", "en-US", "Film.mkv", &[], std::slice::from_ref(&sdh)),
+        "1"
+    );
+    assert!(automatic("zh", "en-US", "Film.mkv", &files, &[]).starts_with("external-"));
+    assert_eq!(
+        automatic("zh", "en-US", "Film.mkv", &files, &[sdh, standard]),
+        "2"
+    );
+    assert_eq!(automatic("off", "en-US", "Film.mkv", &files, &[]), "no");
+}
+
+#[tokio::test]
+async fn prefers_verified_retimed_sidecars_without_changing_manual_choices() {
+    let dir = tempdir().unwrap();
+    let active = dir.path().canonicalize().unwrap();
+    let copy = active.join("mymedia.zh.srt");
+    let original = "1\n00:00:00,000 --> 00:00:01,000\n你好\n";
+    let shifted = original.replace(",000", ",500");
+    std::fs::write(&copy, &shifted).unwrap();
+    let record = json!({
+        "tag":"zh",
+        "digest":blake3::hash(shifted.as_bytes()).to_hex().as_str(),
+        "timingSource":blake3::hash(original.as_bytes()).to_hex().as_str()
+    });
+    let files = [
+        active.join("import-0123456789abcdef.zh-Hans.srt"),
+        "/movies/Film.zh-CN.srt".into(),
+        copy.clone(),
+    ];
+    let video = "/movies/Film.mkv";
+    let regular = automatic("zh", "zh-CN", video, &files, &[]);
+    let expected = automatic("zh", "zh-CN", video, &files[2..], &[]);
+    assert_ne!(regular, expected);
+    let check = |mode, locale, record, files| {
+        let root = active.clone();
+        timed(mode, locale, record, files, move || Some(root))
+    };
+    assert_eq!(check("zh", "zh-CN", &record, &files).await, Some(expected));
+    assert!(check("off", "zh-CN", &record, &files).await.is_none());
+    assert!(check("zh", "en-US", &record, &files).await.is_none());
+    assert!(check("zh", "zh-CN", &record, &files[..2]).await.is_none());
+    let ordinary = json!({"tag":"zh","digest":record["digest"]});
+    assert!(check("zh", "zh-CN", &ordinary, &files).await.is_none());
+    std::fs::write(&copy, original).unwrap();
+    assert!(check("zh", "zh-CN", &record, &files).await.is_none());
+    assert_eq!(regular, automatic("zh", "zh-CN", video, &files, &[]));
+}
+
+#[tokio::test]
+async fn restricts_fallback_to_the_exact_failed_source_and_verified_copy() {
+    let tmp = tempdir().unwrap();
+    let dir = tmp.path().canonicalize().unwrap();
+    let active = dir.join("active");
+    std::fs::create_dir(&active).unwrap();
+    let video = dir.join("Film.mkv");
+    let video = video.to_str().unwrap();
+    let source = dir.join("Film.zh-Hans.srt");
+    let copy = active.join("mymedia.zh.srt");
+    let files = [source.clone(), copy.clone()];
+    std::fs::write(&source, b"bad").unwrap();
+    std::fs::write(&copy, b"good").unwrap();
+    let record = json!({
+        "tag": "zh",
+        "digest": blake3::hash(b"good").to_hex().as_str(),
+        "rejectedSources": {
+            (sidecar_key(&source)): blake3::hash(b"bad").to_hex().as_str()
+        }
+    });
+    let decide = |mode, locale| {
+        let active = active.clone();
+        preferences(mode, locale, &record, &files, move || Some(active))
+    };
+    let auto = async || {
+        decide("zh", "zh-CN")
+            .await
+            .choose("zh", "zh-CN", video, &files, &[])
+    };
+    let first = automatic("zh", "zh-CN", video, &files[..1], &[]);
+    let second = automatic("zh", "zh-CN", video, &files[1..], &[]);
+    assert_ne!(first, second);
+    assert_eq!(auto().await, second);
+    assert_eq!(
+        decide("off", "zh-CN")
+            .await
+            .choose("off", "zh-CN", video, &files, &[]),
+        "no"
+    );
+    assert_eq!(
+        decide("zh", "zh-TW")
+            .await
+            .choose("zh", "zh-TW", video, &files, &[]),
+        "no"
+    );
+    let manual = dir.join("Film.zh.srt");
+    std::fs::write(&manual, b"new").unwrap();
+    let additional = [copy.clone(), source.clone(), manual];
+    let root = active.clone();
+    let choice = preferences("zh", "zh-CN", &record, &additional, move || Some(root)).await;
+    assert_eq!(
+        choice.choose("zh", "zh-CN", video, &additional, &[]),
+        automatic("zh", "zh-CN", video, &additional[2..], &[])
+    );
+    std::fs::write(&copy, b"edit").unwrap();
+    assert_eq!(auto().await, "no");
+    std::fs::write(&source, b"new").unwrap();
+    assert_eq!(auto().await, first);
+    std::fs::write(&copy, b"good").unwrap();
+    assert_eq!(auto().await, first);
+}
+
+#[test]
+fn refreshes_legacy_track_probes_only_when_subtitle_flags_are_missing() {
+    let mut info = json!({"format":{"format_name":"matroska"},"streams":[{"codec_type":"audio"}]});
+    assert!(usable_probe(&info));
+    info["streams"][0]["codec_type"] = json!("subtitle");
+    assert!(!usable_probe(&info));
+    info["streams"][0]["disposition"]["forced"] = json!(0);
+    assert!(usable_probe(&info));
+    info["streams"][0]["disposition"]["forced"] = json!(1);
+    assert!(usable_probe(&info));
+}
+
+#[test]
+fn selects_region_specific_libraries_from_iso_track_codes() {
+    let languages = [
+        ("en-US", "eng"),
+        ("ja-JP", "jpn"),
+        ("ko-KR", "kor"),
+        ("fr-FR", "fre"),
+        ("de-DE", "ger"),
+        ("es-ES", "spa"),
+        ("it-IT", "ita"),
+        ("pt-BR", "pob"),
+        ("ru-RU", "rus"),
+        ("th-TH", "tha"),
+        ("hi-IN", "hin"),
+    ];
+    let streams = languages.map(
+        |(_, code)| json!({"codec_type":"subtitle","codec_name":"subrip","tags":{"language":code}}),
+    );
+    for (index, (locale, _)) in languages.iter().enumerate() {
+        assert_eq!(
+            automatic("zh", locale, "Film.mkv", &[], &streams),
+            (index + 1).to_string(),
+            "{locale}"
+        );
+    }
+}
+
+#[test]
+fn selects_matching_sidecar_by_suffix_and_keeps_the_full_name_as_key() {
+    let video = "/movies/It.mkv";
+    let names = ["/movies/It.srt".into(), "/movies/Subs/It.en.srt".into()];
+    assert_eq!(automatic("zh", "it-IT", video, &names, &[]), "no");
+    let english = [json!({"codec_type":"subtitle","codec_name":"ass","tags":{"language":"eng"}})];
+    let external = automatic("zh", "en-US", video, &names, &english);
+    assert_eq!(
+        external,
+        "external-0-+mCZ1x3SDC/z5/GPv1FiLSw0Wdmh+Amvydxv2JHyUsk="
+    );
+    assert_eq!(external, automatic("zh", "en-US", video, &names[1..], &[]));
+    let managed = ["/data/sub/file-id/mymedia.en.srt".into()];
+    assert_eq!(
+        automatic("zh", "en-US", "/movies/mymedia.en.mkv", &managed, &[]),
+        "external-0-Tzup7hJUYpgqIVCW7Vpok+cdngcgwHIrQ2J6f6KDN3I="
     );
 }
 
@@ -882,6 +1120,38 @@ fn resource_monitor_observes_companion_files_until_session_closes() {
     close(id);
     for path in paths {
         assert!(!resources::in_use(path.as_ref()));
+    }
+}
+
+#[test]
+fn apple_uses_compatible_hevc_tags_and_fragmented_audio() {
+    for (container, codec, tag, audio, expected) in [
+        (Container::Matroska, "hevc", "", "mp3", "audio"),
+        (Container::Matroska, "h264", "", "mp3", "remux"),
+        (Container::Mp4, "hevc", "hev1", "aac", "remux"),
+        (Container::Mp4, "hevc", "hev1", "mp3", "audio"),
+        (Container::Mp4, "hevc", "hvc1", "aac", "direct"),
+        (Container::Mp4, "hevc", "hvc1", "mp3", "direct"),
+    ] {
+        let streams = [
+            json!({"codec_type":"video","codec_name":codec,"codec_tag_string":tag}),
+            json!({"codec_type":"audio","codec_name":audio}),
+        ];
+        let mut request = PlaybackRequest {
+            player: "apple".into(),
+            mode: "auto".into(),
+            ..Default::default()
+        };
+        let select =
+            |r: &PlaybackRequest| plan::select(r, container, &streams, &[], false).unwrap();
+        assert_eq!(select(&request).mode, expected);
+        if tag == "hev1" {
+            request.download = true;
+            assert!(select(&request).prepare);
+            request.download = false;
+        }
+        request.player = "mpv".into();
+        assert_eq!(select(&request).mode, "direct");
     }
 }
 

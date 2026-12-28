@@ -50,3 +50,12 @@ it("flags unshared tracks including extra copies", () => {
     extraTrack(b, 0, [{ ...a, info: { ...a.info, tracks: [{ ...track, title: "评论" }] } }]),
   ).toBe(true);
 });
+
+it("distinguishes a missing probe from an inspected file without matching tracks", () => {
+  const file: Candidate = { ...low, info: { tracks: [{ kind: "subtitle" }] } };
+  expect(extraTrack(file, 0, [high])).toBe(false);
+  expect(extraTrack(file, 0, [{ ...high, info: { tracks: [] } }])).toBe(true);
+  expect(
+    extraTrack(file, 0, [{ ...high, info: { tracks: [{ kind: "subtitle", language: "und" }] } }]),
+  ).toBe(false);
+});

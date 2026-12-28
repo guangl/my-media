@@ -43,9 +43,10 @@ from pathlib import Path
 args = sys.argv[1:]
 model = Path(os.environ["MYMEDIA_WHISPER_MODEL"])
 assert model.read_bytes() == b"fixture-model"
-assert args[:8] == ["-m", str(model), "-t", "2", "-l", "auto", "-osrt", "-of"]
-assert len(args) == 11 and args[9] == "-f"
-output, audio = Path(args[8]), Path(args[10])
+assert args[:9] == ["-m", str(model), "-t", "2", "-l", "auto", "-pp", "-osrt", "-of"]
+assert len(args) == 12 and args[10] == "-f"
+output, audio = Path(args[9]), Path(args[11])
+print("whisper_print_progress_callback: progress =  25%", file=sys.stderr)
 assert output == audio.parent / "transcript"
 assert audio.name == "audio.wav" and audio.parent.parent == Path(os.environ["MYMEDIA_DATA_DIR"])
 with wave.open(str(audio), "rb") as wav:
@@ -106,6 +107,12 @@ class Fixture(BaseHTTPRequestHandler):
         requests.append(self.path)
         if self.path == "/mirror/Mirror.mp4.zh.srt":
             self.reply(chinese.encode())
+        elif self.path == "/mirror/Arrival.mp4.ja.srt":
+            self.reply(foreign.replace("Hello", "おはよう").encode())
+        elif self.path == "/mirror/EnglishOnly.mp4.ja.srt":
+            self.send_error(503)
+        elif self.path == "/mirror/EnglishOnly.mp4.en.srt":
+            self.reply(foreign.replace("Hello", "Good day").encode())
         else:
             self.send_error(404)
 
@@ -287,19 +294,18 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp, T
                 save = collect_coverage(page, "subtitles")
                 page.goto(api.base + "/catalog")
                 assert not page.get_by_role("button", name="字幕补全", exact=True).count()
-                page.goto(api.base + "/tasks")
-                page.get_by_role("button", name="信息补全").click()
-                page.get_by_role("combobox", name="补全内容").click()
-                page.get_by_role("option", name="字幕补全").click()
-                page.get_by_text("翻译服务请求失败", exact=False).first.wait_for()
-                if shot := os.getenv("MYMEDIA_SUBTITLE_SCREENSHOT"):
-                    page.get_by_role("button", name="补全整库缺失字幕").hover()
-                    page.screenshot(path=shot, animations="disabled")
-                failed = page.locator(f'[data-subtitle-item="{jobs["Failure"]["id"]}"]')
-                failed.get_by_role("button", name="重试").click()
-                page.get_by_text("已加入 1 个任务", exact=False).wait_for()
                 if save:
+                    page.goto(api.base + "/component-test.html?subtitles&library=" + lib)
+                    page.get_by_text("翻译服务请求失败", exact=False).first.wait_for()
+                    if shot := os.getenv("MYMEDIA_SUBTITLE_SCREENSHOT"):
+                        page.get_by_role("button", name="补全整库缺失字幕").hover()
+                        page.screenshot(path=shot, animations="disabled")
+                    failed = page.locator(f'[data-subtitle-item="{jobs["Failure"]["id"]}"]')
+                    failed.get_by_role("button", name="重试").click()
+                    page.get_by_text("已加入 1 个任务", exact=False).wait_for()
                     save()
+                else:
+                    assert queue("Failure")["queued"] == 1
                 browser.close()
         else:
             assert queue("Failure")["queued"] == 1
@@ -414,5 +420,32 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp, T
         wait_track(False)
         src.with_name("zh-Hans.srt").write_text(chinese)
         wait_track(True)
+    if not image:
+        # A watched arrival should need neither a manual missing decision nor a queue request.
+        (tools / "dialogue").unlink()
+        with server(root, 1, MYMEDIA_AUTO_CAPTION_REVIEW="1", MYMEDIA_AUTO_IMPORT="1",
+                    MYMEDIA_AUTO_ORGANIZE="0", **env) as api:
+            time.sleep(3)
+            for name in ["Arrival", "EnglishOnly", "Archived"]:
+                shutil.copyfile(clip, area / (name + ".mp4"))
+            original = area / "Archived.ja.srt"
+            original.write_text(foreign.replace("Hello", "こんにちは"))
+            os.utime(original, (time.time() - 120,) * 2)
+            for _ in range(450):
+                jobs = {Path(i["path"]).stem: i for i in manage()["jobs"]}
+                if all(jobs.get(n, {}).get("status") == "done" and not jobs[n]["review"]
+                       for n in ("Arrival", "EnglishOnly", "Archived")):
+                    break
+                time.sleep(.2)
+            else:
+                raise AssertionError(jobs)
+            for name in ["Arrival", "EnglishOnly", "Archived"]:
+                assert "翻译样例" in managed(name).read_text()
+                assert items()[name]["chineseSubtitles"] == "track"
+            assert ["おはよう"] in requests and ["Good day"] in requests and ["こんにちは"] in requests
+            assert "/mirror/Arrival.mp4.en.srt" not in requests
+            assert "/mirror/Archived.mp4.ja.srt" not in requests
+            assert not original.exists()
+            assert not managed("Hard").exists()
     fixture.shutdown()
     print("Subtitle jobs OK")

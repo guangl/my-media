@@ -2,7 +2,7 @@ import { createRoot } from "react-dom/client";
 import { createRouter, RouterProvider } from "@tanstack/react-router";
 import { AppProviders, createQueryClient } from "./AppProviders";
 import { routeTree } from "./routeTree.gen";
-import "@mantine/core/styles.css";
+import "./mantine.css";
 import "./style.css";
 
 const router = createRouter({ routeTree });

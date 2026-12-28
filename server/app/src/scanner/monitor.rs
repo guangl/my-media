@@ -27,6 +27,9 @@ pub(super) fn managed_id<'a>(root: &Path, event: &'a Path) -> Option<&'a str> {
 
 pub async fn monitor(database: Arc<Database>, wake: Arc<tokio::sync::Notify>) {
     let (tx, mut rx) = tokio::sync::mpsc::channel::<PathBuf>(4096);
+    // A hard link created outside a watched root can change the catalogue
+    // file's ctime without raising a notification inside that root.
+    let _ = database.wake.file_changes.set(tx.clone());
     let overflow = Arc::new(AtomicBool::new(false));
     let flag = overflow.clone();
     let mut watcher = RecommendedWatcher::new(

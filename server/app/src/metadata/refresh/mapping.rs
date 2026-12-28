@@ -257,6 +257,9 @@ pub(super) fn clear_previous_episode(fields: &mut Value, locks: &[String]) {
     let Some(fields) = fields.as_object_mut() else {
         return;
     };
+    if !locks.iter().any(|key| key == "episodeSummary") {
+        fields.remove("_episodeSummarySource");
+    }
     for key in [
         "_episodeFallback",
         "episodeTitle",

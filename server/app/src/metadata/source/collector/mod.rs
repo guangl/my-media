@@ -1,14 +1,16 @@
-use super::{Source, fail, first, string};
+use super::{HTTP, Source, fail, first, string};
 use crate::db::Result;
-use crate::metadata::{chinese_field, chinese_text};
+use crate::metadata::{chinese_field, chinese_text, tagged_chinese};
 use crate::mymedia::v1::Candidate;
 use crate::providers::valid_id;
 use chrono::NaiveDate;
 use connectrpc::ConnectError;
 use serde_json::{Value, json};
+use std::collections::HashSet;
 use std::time::Duration;
+use unicode_normalization::UnicodeNormalization;
 
-fn usable(title: &str) -> bool {
+pub(super) fn usable(title: &str) -> bool {
     let compact: String = title.chars().filter(|c| !c.is_whitespace()).collect();
     let lower = compact.to_ascii_lowercase();
     let number = lower
@@ -51,7 +53,9 @@ fn localized(data: &Value, key: &str, lang: &str, original: &str, episode: bool)
     };
     if let Some(text) = translation(language, Some(region)).or_else(|| translation(language, None))
     {
-        return (text, language == "zh");
+        // A locale row can repeat the original English title or description.
+        let translated = language == "zh" && tagged_chinese(&text);
+        return (text, translated);
     }
     // Some locale responses contain English even when Japanese is available.
     // Check the untagged Chinese value before trying the original language.
@@ -109,12 +113,8 @@ pub(super) fn tmdb_episode(ep: &Value, fields: &mut Value, language: &str) {
     let original = string(&fields["language"]);
     for (key, field) in [("name", "episodeTitle"), ("overview", "episodeSummary")] {
         let (text, translated) = localized(ep, key, language, &original, true);
-        // A Chinese locale sometimes repeats the English episode title.
-        // Prefer a Chinese supplement or translation without discarding the source.
-        let latin_only = text.chars().any(|c| c.is_ascii_alphabetic())
-            && !text.chars().any(|c| matches!(c, '㐀'..='鿿'));
         fields[field] = json!(text);
-        fields["_zh"][field] = json!(translated && !latin_only);
+        fields["_zh"][field] = json!(translated);
     }
 }
 
@@ -140,20 +140,26 @@ fn verified(fields: &Value, ep: &Value, season: u32) -> bool {
             .any(|key| string(&ep[key]) == title)
 }
 
+pub(in crate::metadata) fn normalized_title(title: &str) -> String {
+    // The scanner already uses NFKC for filenames. Apply the same transform to
+    // provider labels while retaining punctuation, numbers and year checks.
+    title
+        .nfkc()
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase()
+}
+
 fn unique_match(hits: &[Candidate], title: &str, year: &str) -> Option<String> {
-    let normalize = |s: &str| {
-        s.split_whitespace()
-            .collect::<Vec<_>>()
-            .join(" ")
-            .to_lowercase()
-    };
-    let title = normalize(title);
+    let title = normalized_title(title);
     if title.is_empty() {
         return None;
     }
     let mut matches = hits.iter().filter(|hit| {
         (year.is_empty() || hit.year == year)
-            && (normalize(&hit.title) == title || normalize(&hit.original) == title)
+            && (normalized_title(&hit.title) == title || normalized_title(&hit.original) == title)
     });
     let first = matches.next()?;
     matches
@@ -198,7 +204,65 @@ fn listed_episode(data: &Value, tmdb: bool, id: &str, season: u32, episode: u32)
     Some(row.clone())
 }
 
+fn complete_subject<'a>(subject: &'a Value, id: &str) -> Option<Vec<&'a Value>> {
+    let count = subject["eps_count"].as_u64()?;
+    if string(&subject["id"]) != id || subject["type"] != 2 || count == 0 {
+        return None;
+    }
+    let rows: Vec<_> = subject["eps"]
+        .as_array()?
+        .iter()
+        .filter(|ep| ep["type"] == 0)
+        .collect();
+    let mut seen = HashSet::new();
+    (rows.len() as u64 == count
+        && rows.iter().enumerate().all(|(i, ep)| {
+            let episode = string(&ep["id"]);
+            number(ep, false) == Some(i as u64 + 1)
+                && ep.get("subject_id").is_none_or(|v| string(v) == id)
+                && valid_id("bangumi", &episode)
+                && seen.insert(episode)
+        }))
+    .then_some(rows)
+}
+
+fn anibt_series(data: &Value, id: &str) -> Option<Value> {
+    if data["ok"] != true {
+        return None;
+    }
+    let mut matches = data["data"]["byWeekday"]
+        .as_array()?
+        .iter()
+        .filter_map(|day| day["animes"].as_array())
+        .flatten()
+        .filter(|row| string(&row["bgmId"]) == id && row["kind"] == "TV");
+    let row = matches.next()?;
+    let title = first(&row["title"], &["chinese", "primary", "japanese"]);
+    if matches.next().is_some() || title.is_empty() {
+        return None;
+    }
+    let poster = row["cover"]
+        .as_str()
+        .filter(|s| s.starts_with("https://r2.anibt.net/anime_covers/"))
+        .unwrap_or_default();
+    Some(
+        json!({"title":title,"original":row["title"]["japanese"],"poster":poster,"date":row["premiereDate"],"bangumiId":id,"mediaType":"tv","_anibt":row["animeId"]}),
+    )
+}
+
 impl Source {
+    pub(in crate::metadata) async fn anibt(&self, id: &str) -> Option<Value> {
+        if self.base != "https://api.bgm.tv/v0" || !valid_id("bangumi", id) {
+            return None;
+        }
+        // Public endpoint. Never forward a provider token or personal RSS URL.
+        let data = self
+            .shared(HTTP.get(format!("https://anibt.net/api/seasons/anime?bgmId={id}")))
+            .await
+            .ok()?;
+        anibt_series(&data, id)
+    }
+
     pub(super) async fn batch_episode(&self, id: &str, season: u32, episode: u32) -> Option<Value> {
         if self.batch.is_none() || season == 0 || episode == 0 {
             return None;
@@ -244,11 +308,40 @@ impl Source {
     ) -> Result<()> {
         let kind = u8::from(special);
         for offset in (0..10000_u64).step_by(100) {
-            let page = self
-                .shared(self.get(&format!(
-                    "/episodes?subject_id={id}&type={kind}&limit=100&offset={offset}"
-                )))
-                .await?;
+            let page = match self
+                .episode_document(
+                    &format!("?subject_id={id}&type={kind}&limit=100&offset={offset}"),
+                    Duration::from_secs(8),
+                )
+                .await
+            {
+                Ok(page) => page,
+                Err(error)
+                    if Self::transient(&error)
+                        && offset == 0
+                        && !special
+                        && self.name == "bangumi"
+                        && valid_id("bangumi", id) =>
+                {
+                    // Stay on the configured origin, including loopback fixtures.
+                    // The public legacy endpoint takes no account credentials.
+                    let base = self.base.strip_suffix("/v0").unwrap_or(&self.base);
+                    let request = HTTP
+                        .get(format!("{base}/subject/{id}?responseGroup=large"))
+                        .timeout(Duration::from_secs(5));
+                    let subject = self
+                        .shared_checked(request, &|data| {
+                            string(&data["id"]) == id && data["type"] == 2
+                        })
+                        .await?;
+                    let rows = complete_subject(&subject, id).ok_or(error)?;
+                    for (i, ep) in rows.into_iter().enumerate() {
+                        visit(i as u64 + 1, ep)?;
+                    }
+                    return Ok(());
+                }
+                Err(error) => return Err(error),
+            };
             let data = page["data"].as_array().ok_or_else(fail)?;
             for ep in data {
                 if ep.get("type").is_none_or(|t| *t == kind)

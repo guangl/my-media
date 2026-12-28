@@ -311,7 +311,7 @@
     #expect(screen.transportLabel(info).contains("原画直放"))
     model.waiting = true
     model.paused = false
-    try await render(screen.options)
+    try await render(screen.rateChoices)
     model.waiting = false
     model.setRate(1.5)
     model.pause(true)

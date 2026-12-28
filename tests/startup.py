@@ -8,10 +8,10 @@ from tempfile import TemporaryDirectory
 binary = Path(__file__).resolve().parents[1] / "server/target/debug/mymedia"
 
 
-def rejected(message, **options):
+def rejected(message, *args, **options):
     env = {k: v for k, v in os.environ.items() if not k.startswith("MYMEDIA_")}
     result = subprocess.run(
-        [binary],
+        [binary, *args],
         check=False,
         cwd=root,
         timeout=5,
@@ -24,6 +24,9 @@ def rejected(message, **options):
 
 with TemporaryDirectory() as tmp:
     root = Path(tmp).resolve()
+    # An old translation command must never start a media server on the translation address.
+    rejected("mymedia-translation", "--translation-server")
+    assert not (root / "data").exists()
     media = root / "media"
     media.mkdir()
     for invalid in ("0", "86401"):

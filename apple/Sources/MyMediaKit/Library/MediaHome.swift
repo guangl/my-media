@@ -56,7 +56,7 @@ public struct MediaHome: View {
               client: client, clip: probeClip, episodes: [probeClip], mode: "auto",
               paged: probeClip.supportsEpisodes)
           } else {
-            ProgressView().task(id: clip.id) {
+            MediaLoading().task(id: clip.id) {
               let item = (try? await client.clips([clip.id]).first) ?? clip
               probeClip = item
             }
@@ -77,28 +77,16 @@ public struct MediaHome: View {
           VStack(spacing: 16) {
             HStack(spacing: 12) {
               Button("返回", systemImage: "chevron.backward", action: closeSearch)
-                .labelStyle(.iconOnly).buttonStyle(.borderless).help("返回")
-              HStack(spacing: 10) {
-                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                TextField("搜索媒体库", text: $search)
-                  .textFieldStyle(.plain).font(.title3).focused($focused)
-                  .onSubmit { recent = searches.remember(search) }
-                if !search.isEmpty {
-                  Button("清除", systemImage: "xmark.circle.fill") {
-                    search = ""
-                    focused = true
-                  }
-                  .labelStyle(.iconOnly).buttonStyle(.plain).foregroundStyle(.secondary)
-                }
-              }.padding(.horizontal, 14).frame(height: 42)
-                .background(.primary.opacity(0.07), in: .rect(cornerRadius: 12))
+                .labelStyle(.iconOnly).buttonStyle(MediaButtonStyle(.icon)).help("返回")
+              MediaSearchField("搜索媒体库", text: $search, focus: $focused)
+                .font(.title3).onSubmit { recent = searches.remember(search) }
             }.padding(.horizontal, 24).padding(.top, 20)
             if search.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
               if !recent.isEmpty {
                 HStack {
                   Text("最近搜索").font(.headline)
                   Spacer()
-                  Button("清空") { recent = searches.clear() }.buttonStyle(.borderless)
+                  Button("清空") { recent = searches.clear() }.buttonStyle(MediaButtonStyle(.inline))
                 }.padding(.horizontal, 24)
                 ScrollView {
                   LazyVStack(alignment: .leading, spacing: 16) {
@@ -110,7 +98,7 @@ public struct MediaHome: View {
                           maxWidth: .infinity, alignment: .leading
                         )
                         .contentShape(Rectangle())
-                      }.buttonStyle(.plain)
+                      }.buttonStyle(MediaCardButtonStyle())
                     }
                   }.padding(.horizontal, 24)
                 }
@@ -148,10 +136,11 @@ public struct MediaHome: View {
         )
         .id(showingAll ? "" : library)
       } else if connecting {
-        ProgressView()
+        MediaLoading()
       } else if !error.isEmpty {
-        Text(error).foregroundStyle(.secondary)
-        Button("重新连接", action: reconnect)
+        MediaNotice(error, .error) {
+          MediaRetry("重新连接", action: reconnect)
+        }.padding()
       } else if let selected = libraries.first(where: { $0.id == library }) {
         #if os(iOS)
           if !searching && search.isEmpty {
@@ -168,7 +157,7 @@ public struct MediaHome: View {
         #endif
       } else {
         if counts?.libraries.isEmpty == false {
-          ContentUnavailableView(
+          MediaEmptyState(
             "暂无作品", systemImage: "film.stack",
             description: Text("媒体库扫描到内容后会自动显示。"))
         } else {
@@ -182,34 +171,45 @@ public struct MediaHome: View {
     #endif
   }
 
+  #if os(iOS)
+    func phoneSearch(@ViewBuilder content: () -> some View) -> some View {
+      MediaSearchLayout(
+        "搜索媒体库", query: $search, autofocus: searching, recent: recent,
+        clear: { recent = searches.clear() }, submit: { recent = searches.remember($0) },
+        content: content)
+    }
+  #endif
+
   private var standardLibrary: some View {
-    libraryContent
+    Group {
       #if os(macOS)
-        .mediaPage()
-        .navigationTitle(searching ? "搜索" : (libraries.first { $0.id == library }?.name ?? "媒体库"))
+        libraryContent.mediaPage()
+          .navigationTitle(searching ? "搜索" : (libraries.first { $0.id == library }?.name ?? "媒体库"))
+          .searchable(text: $search, prompt: "搜索媒体库")
+          .searchFocused($focused)
+          .onAppear { if searching { focused = true } }
+          .searchSuggestions {
+            if search.isEmpty && !recent.isEmpty {
+              SearchSuggestions(terms: recent) { recent = searches.clear() }
+            }
+          }
+          .onSubmit(of: .search) { recent = searches.remember(search) }
       #else
-        .navigationTitle(searching ? "搜索" : "媒体库")
+        phoneSearch { libraryContent }
+          .navigationTitle(searching ? "搜索" : "媒体库").navigationBarTitleDisplayMode(.inline)
       #endif
-      .searchable(text: $search, prompt: "搜索媒体库")
-      .searchFocused($focused)
-      .onAppear { if searching { focused = true } }
-      .toolbar {
-        if search.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-          Menu("媒体库选项", systemImage: "ellipsis.circle") {
-            Button("刷新", systemImage: "arrow.clockwise", action: reconnect)
-            Button("本机下载", systemImage: "arrow.down.circle") { panel = .downloads(.shared) }
-          }.menuIndicator(.hidden).tint(.primary)
-        }
+    }
+    .toolbar {
+      if search.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        Menu("媒体库选项", systemImage: "ellipsis.circle") {
+          Button("刷新", systemImage: "arrow.clockwise", action: reconnect)
+          Button("本机下载", systemImage: "arrow.down.circle") { panel = .downloads(.shared) }
+        }.menuIndicator(.hidden).tint(.primary)
       }
-      .sheet(item: $panel) { $0.content(client) }
-      .searchSuggestions {
-        if search.isEmpty && !recent.isEmpty {
-          SearchSuggestions(terms: recent) { recent = searches.clear() }
-        }
-      }
-      .onSubmit(of: .search) { recent = searches.remember(search) }
-      .onAppear { recent = searches.values }
-      .task(id: refreshID) { await connect() }
+    }
+    .mediaSheet(item: $panel) { $0.content(client) }
+    .onAppear { recent = searches.values }
+    .task(id: refreshID) { await connect() }
   }
 
   private func reconnect() {
@@ -249,7 +249,7 @@ struct EmptyLibrary: View {
   let client: PlaybackClient
 
   var body: some View {
-    ContentUnavailableView(
+    MediaEmptyState(
       "暂无媒体库", systemImage: "film.stack",
       description: Text("请先在 Web 后台建库和扫描。"))
     #if os(macOS)
@@ -276,13 +276,13 @@ enum LibraryPanel: Identifiable {
       if let mirror {
         CachedLibrary(client: client, mirror: mirror)
       } else {
-        Text("无法打开媒体资料缓存")
+        MediaEmptyState("无法打开媒体资料缓存", systemImage: "externaldrive.badge.xmark")
       }
     case .downloads(let store):
       if let store {
         DownloadsView(client: client, store: store)
       } else {
-        Text("无法打开下载目录")
+        MediaEmptyState("无法打开下载目录", systemImage: "externaldrive.badge.xmark")
       }
     }
   }

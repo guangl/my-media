@@ -52,6 +52,8 @@ import Testing
   let local = try #require(
     OfflinePlayback(store: reopened, client: client, clip: clip, native: true))
   #expect(local.session.position == 3600)
+  #expect(local.copy.playbackClip?.progress.position == local.session.position)
+  #expect(local.copy.playbackClip?.progress.duration == local.session.duration)
   local.finish()
   try await reopened.refreshPositions(address, journal: journal, marks: marks) { _ in
     local.copy.position = 3900
@@ -59,6 +61,40 @@ import Testing
     return [clip]
   }
   #expect(local.copy.position == 3900)
+}
+
+@Test @MainActor func completedCopyChecksOnlyItsOwnLatestPositionBeforePlayback() async throws {
+  let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: root) }
+  let store = try DownloadStore(directory: root)
+  let server = "file:///offline-" + UUID().uuidString
+  var episode = Clip()
+  episode.id = "four"
+  episode.path = "four.mp4"
+  let copy = try store.entry(server, clip: episode)
+  try saveDownloadedEpisode(copy, in: store, position: 836)
+  var other = episode
+  other.id = "five"
+  other.path = "five.mp4"
+  let untouched = try store.entry(server, clip: other)
+  try saveDownloadedEpisode(untouched, in: store, position: 10)
+  episode.progress.position = 976
+  try await store.refreshPositions(server, item: episode.id) { ids in
+    #expect(ids == [episode.id])
+    return [episode]
+  }
+  #expect(copy.playbackClip?.progress.position == 976 && untouched.position == 10)
+  let local = try #require(
+    OfflinePlayback(
+      store: store, client: PlaybackClient(address: server), clip: episode, native: true))
+  #expect(local.session.position == 976)
+  try await store.refreshPositions(server, item: episode.id) { _ in
+    Issue.record("Active playback owns its clock")
+    return []
+  }
+  local.finish()
+  try? await store.refreshPositions(server, item: episode.id) { _ in throw URLError(.timedOut) }
+  #expect(copy.position == 976)
 }
 
 @MainActor private func saveDownloadedEpisode(

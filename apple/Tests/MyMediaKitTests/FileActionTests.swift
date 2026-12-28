@@ -16,6 +16,10 @@ import Testing
   let library = item.libraryID
   let intent = try DeletePlan.intent([item], library: library, scope: "episode")
   #expect(intent.items.first?.revision == 123)
+  #expect(intent.deleteSubscriptions == true)
+  let keep = try DeletePlan.intent(
+    [item], library: library, scope: "version", deleteSubscriptions: false)
+  #expect(keep.deleteSubscriptions == nil)
   #expect(throws: URLError.self) {
     try DeletePlan.intent([item, item], library: library, scope: "version")
   }
@@ -27,18 +31,91 @@ import Testing
     try DeletePlan.intent([item], library: library, scope: "version")
   }
   let plan = DeletePlan(
-    token: UUID().uuidString, files: [.init(path: "a.mp4", links: 1, bytes: 3)], action: "delete",
+    token: UUID().uuidString, files: [.init(path: "a.mp4", links: 1, bytes: 3, item: item.id)],
+    action: "delete",
     reclaimable: 3)
   #expect(throws: URLError.self) { try plan.confirmation("确认执行") }
   #expect(try plan.confirmation("确认永久删除").token == plan.token)
   item.path = "other.mp4"
-  #expect(!plan.includes([item]))
+  #expect(!plan.matches([item]))
   item.path = "a.mp4"
-  #expect(plan.includes([item]))
+  #expect(plan.matches([item]))
   #expect(!plan.verified(by: .init(completed: 1, verifiedDelete: nil)))
   #expect(!plan.verified(by: .init(completed: 1, verifiedDelete: UUID().uuidString)))
   #expect(!plan.verified(by: .init(completed: 0, verifiedDelete: plan.token)))
   #expect(plan.verified(by: .init(completed: 1, verifiedDelete: plan.token)))
+  var linked = plan
+  linked.subscriptions = ["番剧 · 测试 · 第 1 季"]
+  #expect(!linked.verified(by: .init(completed: 1, verifiedDelete: plan.token)))
+  #expect(
+    linked.verified(by: .init(completed: 1, verifiedDelete: plan.token, deletedSubscriptions: 1)))
+}
+
+@Test func deletionRequiresExactSourceIDsAndPaths() {
+  let first = Clip.with {
+    $0.id = UUID().uuidString
+    $0.path = "/A/01.mkv"
+  }
+  let second = Clip.with {
+    $0.id = UUID().uuidString
+    $0.path = "/B/01.mkv"
+  }
+  let video = DeletePlan.Entry(path: first.path, links: 1, bytes: 1, item: first.id)
+  let extra = DeletePlan.Entry(path: second.path, links: 1, bytes: 1, item: second.id)
+  let sub = DeletePlan.Entry(path: "/A/01.zh.srt", links: 1, bytes: 1)
+  func plan(_ files: [DeletePlan.Entry]) -> DeletePlan {
+    DeletePlan(token: UUID().uuidString, files: files, action: "delete", reclaimable: 0)
+  }
+  #expect(plan([sub, video]).matches([first]))
+  let nested = DeletePlan.Entry(path: "/A/Subs/01.zh.srt", links: 1, bytes: 1)
+  #expect(plan([nested, video]).matches([first]))
+  #expect(!plan([sub, extra]).matches([second]))
+  #expect(!plan([video, .init(path: "/A/010.srt", links: 1, bytes: 1)]).matches([first]))
+  #expect(plan([extra, sub, video]).matches([first, second]))
+  #expect(!plan([video, extra]).matches([first]))
+  #expect(!plan([video]).matches([first, second]))
+  #expect(!plan([video, video]).matches([first]))
+  #expect(!plan([video, .init(path: second.path, links: 1, bytes: 1)]).matches([first]))
+  #expect(!plan([.init(path: first.path, links: 1, bytes: 1, item: second.id)]).matches([first]))
+}
+
+@Test @MainActor func batchPreviewRequiresLoadedSelections() {
+  let flow = DeletionFlow()
+  let row = Clip.with { $0.id = UUID().uuidString }
+  flow.deleteSubscriptions = false
+  flow.begin(row)
+  #expect(flow.deleteSubscriptions)
+  #expect(flow.canPreview([]))
+  flow.scope = "batch"
+  #expect(!flow.canPreview([]))
+  #expect(flow.canPreview([row]))
+  flow.selected.insert(UUID().uuidString)
+  #expect(!flow.canPreview([row]))
+  flow.selected.removeAll()
+  #expect(!flow.canPreview([row]))
+}
+
+@Test @MainActor func liveDeletionScopeChecks() async throws {
+  let env = ProcessInfo.processInfo.environment
+  guard let address = env["MYMEDIA_PLAYBACK_URL"], URL(string: address)?.host == "127.0.0.1",
+    let itemID = env["MYMEDIA_DELETE_CONFLICT_ITEM"]
+  else { return }
+  let client = PlaybackClient(address: address)
+  let anchor = try await client.clips([itemID])
+  let clip = try #require(anchor.first)
+  let flow = DeletionFlow()
+  for scope in ["work", "version", "episode"] {
+    flow.begin(clip)
+    flow.scope = scope
+    await flow.perform(client: client, clip: clip, episodes: [clip]) {
+      Issue.record("Preview must never execute a deletion")
+    }
+    if scope == "work" {
+      #expect(flow.plan == nil && flow.message.contains("范围不一致"), "\(flow.message)")
+    } else {
+      #expect(flow.plan != nil, "\(flow.message)")
+    }
+  }
 }
 
 @Test @MainActor func livePlaybackDeletionPreview() async throws {

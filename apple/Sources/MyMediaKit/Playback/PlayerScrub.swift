@@ -1,10 +1,24 @@
 import AVFoundation
+import MyMediaUI
 import SwiftUI
 
 struct PlayerScrub {
   static func seconds(at position: CGFloat, width: CGFloat, duration: Double) -> Double {
     guard width > 0, duration > 0 else { return 0 }
     return min(1, max(0, position / width)) * duration
+  }
+
+  static func precise(
+    _ value: DragGesture.Value, width: CGFloat, duration: Double, inset: CGFloat = 0
+  ) -> Double {
+    let position = adjusted(
+      start: value.startLocation.x, position: value.location.x, vertical: value.translation.height)
+    return seconds(at: position - inset, width: width, duration: duration)
+  }
+
+  static func adjusted(start: CGFloat, position: CGFloat, vertical: CGFloat) -> CGFloat {
+    let scale = min(1, max(0.05, 48 / max(48, -vertical)))
+    return start + (position - start) * scale
   }
 
   private(set) var dragging = false
@@ -42,17 +56,24 @@ struct PlayerScrub {
     return url.deletingLastPathComponent().appending(path: "\(Int(target)).jpg")
   }
 
-  @MainActor var feedback: some View {
+  // The preview sits below the header. Reserve its clock, padding and a line of dialogue.
+  static func previewHeight(available: CGFloat, clearance: CGFloat) -> CGFloat {
+    min(135, max(0, available - clearance - 100))
+  }
+
+  @MainActor var feedback: some View { feedback(height: 135) }
+
+  @MainActor func feedback(height: CGFloat) -> some View {
     VStack {
-      if let localFrame {
+      if height > 0, let localFrame {
         Image(decorative: localFrame, scale: 1).resizable().scaledToFit()
-          .frame(width: 180, height: 102)
-      } else if let preview {
+          .frame(width: height * 16 / 9, height: height)
+      } else if height > 0, let preview {
         AsyncImage(url: preview) { image in
           image.resizable().scaledToFit()
         } placeholder: {
-          ProgressView()
-        }.frame(width: 180, height: 102)
+          MediaLoading()
+        }.frame(width: height * 16 / 9, height: height)
       }
       Text(clockText(target)).monospacedDigit()
     }.padding(8).playerGlass(in: .rect(cornerRadius: 12))
@@ -69,5 +90,57 @@ actor LocalPreview {
     generator.appliesPreferredTrackTransform = true
     generator.maximumSize = CGSize(width: 320, height: 320)
     return try? await generator.image(at: CMTime(seconds: time, preferredTimescale: 600)).image
+  }
+}
+
+struct TimelineMarks: View {
+  let model: PlayerModel
+
+  var body: some View {
+    let duration = max(1, model.info?.duration ?? 0)
+    let current = model.current
+    let buffered = max(0, model.buffer)
+    let chapters = model.info?.chapters.map(\.seconds) ?? []
+    let segments = model.skips.plan?.segments ?? []
+    Canvas { context, size in
+      let scale = size.width / duration
+      func mark(_ start: Double, _ width: Double, _ color: Color) {
+        guard start.isFinite, width.isFinite, start >= 0, width > 0 else { return }
+        let rect = CGRect(x: start * scale, y: 0, width: width, height: size.height)
+        context.fill(Path(rect), with: .color(color))
+      }
+      mark(current, buffered * scale, .white.opacity(0.4))
+      for segment in segments {
+        mark(segment.start, (segment.end - segment.start) * scale, .orange.opacity(0.78))
+      }
+      for chapter in chapters { mark(chapter, 2, .black.opacity(0.8)) }
+    }.clipShape(Capsule()).allowsHitTesting(false)
+  }
+}
+
+extension PlayerScreen {
+  var previewPosition: Double? { dragging ? scrub.target : hoverTime }
+
+  func previewScrub(_ time: Double) -> PlayerScrub {
+    var sample = scrub
+    sample.move(to: time)
+    return sample
+  }
+
+  func loadPreview(_ info: SessionInfo) async {
+    guard let target = previewPosition else {
+      scrub.localFrame = nil
+      scrub.preview = nil
+      return
+    }
+    if let file = player.offline?.file {
+      do { try await Task.sleep(for: .milliseconds(150)) } catch { return }
+      let frame = await LocalPreview.shared.frame(file, at: target)
+      if !Task.isCancelled { scrub.localFrame = frame }
+    } else if let url = await previewScrub(target).previewURL(client: client, info: info),
+      !Task.isCancelled
+    {
+      scrub.preview = url
+    }
   }
 }

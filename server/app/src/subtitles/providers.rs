@@ -1,11 +1,17 @@
 use super::setting;
+use crate::media::language;
 use reqwest::{Client, Response, StatusCode, Url, redirect::Policy};
-use serde::Deserialize;
-use serde_json::json;
-use std::{path::Path, time::Duration};
+use std::{
+    path::{Path, PathBuf},
+    time::{Duration, Instant},
+};
 use subtitle_core::{self as srt, Cue, Work};
 use tokio::{fs, io::AsyncReadExt};
 
+pub(super) const BUSY: &str = "翻译服务暂不可用，请检查服务健康状态和模型限流后重试";
+pub(super) const UNAVAILABLE: &str = "暂未找到可用字幕，请检查下载源或配置本地 Whisper 转写";
+pub(super) const TRANSCRIPTION_FAILED: &str = "本地转写未完成，请检查音轨、whisper-cli 和模型";
+pub(super) const REJECTED: &str = "字幕格式、语言或时间轴未通过验收，已保留原件，暂无合格替代字幕";
 const MAX: usize = 4 * 1024 * 1024;
 
 pub(super) async fn local(path: &Path) -> Work<Vec<u8>> {
@@ -33,18 +39,25 @@ pub(super) async fn local(path: &Path) -> Work<Vec<u8>> {
     Ok(bytes)
 }
 
-fn client() -> Work<Client> {
+pub(super) fn client() -> Work<Client> {
     Client::builder()
         .redirect(Policy::none())
+        .connect_timeout(Duration::from_secs(5))
         .timeout(Duration::from_secs(45))
         .no_proxy()
         .build()
         .map_err(|_| "无法初始化服务连接")
 }
 
-async fn body(mut response: Response) -> Work<Vec<u8>> {
+pub(super) async fn body(mut response: Response) -> Work<Vec<u8>> {
     if !response.status().is_success() {
         return Err("字幕或翻译服务请求失败，请核对地址、授权和额度");
+    }
+    if response
+        .content_length()
+        .is_some_and(|size| size > MAX as u64)
+    {
+        return Err("服务返回内容过大");
     }
     let mut bytes = Vec::new();
     while let Some(chunk) = response.chunk().await.map_err(|_| "服务返回不完整")? {
@@ -58,83 +71,188 @@ async fn body(mut response: Response) -> Work<Vec<u8>> {
 
 // Only request the exact media basename from a configured static SRT mirror.
 // Do not expose a media path or let a browser request choose a server URL.
-pub(super) async fn search(video: &Path) -> Work<Option<Vec<Cue>>> {
-    let name = format!(
-        "{}.zh.srt",
-        video
-            .file_name()
-            .and_then(|n| n.to_str())
-            .ok_or("文件名无效")?
-    );
-    if let Some(dir) = setting("MYMEDIA_SUBTITLE_INBOX") {
-        let path = Path::new(&dir).join(&name);
-        match fs::symlink_metadata(&path).await {
-            Ok(_) => return Ok(Some(srt::parse(&local(&path).await?)?)),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound && Path::new(&dir).is_dir() => {}
-            _ => return Err("字幕收件目录不可访问"),
-        }
-    }
-    let Some(base) = setting("MYMEDIA_SUBTITLE_MIRROR") else {
-        return Ok(None);
+pub(super) enum Source {
+    Inbox(Option<PathBuf>),
+    Mirror {
+        client: Client,
+        base: Url,
+        remaining: Duration,
+    },
+}
+
+pub(super) fn named_sources(remote: bool) -> Vec<Source> {
+    let inbox = setting("MYMEDIA_SUBTITLE_INBOX").map(PathBuf::from);
+    let (primary, others) = if remote {
+        (
+            setting("MYMEDIA_SUBTITLE_MIRROR"),
+            setting("MYMEDIA_SUBTITLE_FALLBACK_MIRRORS"),
+        )
+    } else {
+        (None, None)
     };
-    let bad = "字幕镜像不可用";
-    let mut url = Url::parse(&base).map_err(|_| bad)?;
-    url.path_segments_mut()
-        .map_err(|_| bad)?
-        .pop_if_empty()
-        .push(&name);
-    let response = client()?.get(url).send().await.map_err(|_| bad)?;
-    if response.status() == StatusCode::NOT_FOUND {
-        return Ok(None);
+    sources(
+        inbox,
+        primary.as_deref(),
+        others.as_deref(),
+        Duration::from_secs(20),
+    )
+}
+
+pub(super) fn sources(
+    inbox: Option<PathBuf>,
+    primary: Option<&str>,
+    others: Option<&str>,
+    budget: Duration,
+) -> Vec<Source> {
+    let mut sources = Vec::with_capacity(4);
+    if let Some(root) = inbox {
+        sources.push(Source::Inbox(Some(root)));
     }
-    Ok(Some(srt::parse(&body(response).await?)?))
-}
-
-#[derive(Deserialize)]
-struct Batch {
-    translations: Vec<String>,
-}
-
-// Only submit cue text. Timing and media stay local.
-pub(super) async fn translate(cues: &mut [Cue]) -> Work<()> {
-    let unset = "请配置翻译服务地址和令牌";
-    let base = setting("MYMEDIA_TRANSLATION_URL").ok_or(unset)?;
-    let token = setting("MYMEDIA_TRANSLATION_TOKEN").ok_or(unset)?;
-    let client = client()?;
-    let mut previous: Vec<(String, String)> = Vec::new();
-    for start in (0..cues.len()).step_by(12) {
-        let (_, remaining) = cues.split_at_mut(start);
-        let (batch, following) = remaining.split_at_mut(remaining.len().min(12));
-        let next: Vec<_> = following.iter().take(2).map(|c| c.text.as_str()).collect();
-        let texts: Vec<_> = batch.iter().map(|c| c.text.as_str()).collect();
-        let response = client
-            .post(format!("{}/translate", base.trim_end_matches('/')))
-            .bearer_auth(&token)
-            .json(&json!({"target_language":"zh","texts":texts,"subtitle":true,"context":{"previous":previous,"next":next}}))
-            .send()
-            .await
-            .map_err(|_| "翻译服务不可用")?;
-        let bad = "翻译结果缺行或格式无效";
-        let result: Batch = serde_json::from_slice(&body(response).await?).map_err(|_| bad)?;
-        if result.translations.len() != batch.len() {
-            return Err(bad);
+    let mut mirrors = Vec::new();
+    for base in primary
+        .into_iter()
+        .chain(others.unwrap_or_default().split_whitespace())
+    {
+        let Ok(mut url) = Url::parse(base) else {
+            continue;
+        };
+        if !matches!(url.scheme(), "http" | "https")
+            || url.host().is_none()
+            || !url.username().is_empty()
+            || url.password().is_some()
+            || url.fragment().is_some()
+        {
+            continue;
         }
-        previous = batch
-            .iter()
-            .zip(&result.translations)
-            .skip(batch.len().saturating_sub(3))
-            .map(|(cue, text)| (cue.text.clone(), text.clone()))
-            .collect();
-        for (cue, text) in batch.iter_mut().zip(result.translations) {
-            if text.trim().is_empty()
-                || text.len() > 4000
-                || text.contains(['\0', '\r', '\n'])
-                || text.contains("-->")
-            {
-                return Err(bad);
+        if let Ok(mut path) = url.path_segments_mut() {
+            path.pop_if_empty();
+        }
+        if !mirrors.contains(&url) {
+            mirrors.push(url);
+            if mirrors.len() == 3 {
+                break;
             }
-            cue.text = text;
         }
     }
-    Ok(())
+    // Reserve a share for each station. A hung primary cannot spend the entire budget.
+    if !mirrors.is_empty()
+        && let Ok(client) = client()
+    {
+        let remaining = budget / mirrors.len() as u32;
+        sources.extend(mirrors.into_iter().map(|base| Source::Mirror {
+            client: client.clone(),
+            base,
+            remaining,
+        }));
+    }
+    sources
+}
+
+impl Source {
+    pub(super) fn available(&self) -> bool {
+        match self {
+            Self::Inbox(dir) => dir.is_some(),
+            Self::Mirror { remaining, .. } => !remaining.is_zero(),
+        }
+    }
+
+    pub(super) fn remote(&self) -> bool {
+        matches!(self, Self::Mirror { .. })
+    }
+
+    pub(super) async fn read(&mut self, video: &Path, label: &str) -> Work<Option<Vec<Cue>>> {
+        let (client, base, remaining) = match self {
+            Self::Inbox(dir) => {
+                let Some(root) = dir else { return Ok(None) };
+                let path = root.join(name(video, label)?);
+                return match fs::symlink_metadata(&path).await {
+                    Ok(_) => Ok(Some(srt::parse(&local(&path).await?)?)),
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+                    _ => {
+                        *dir = None;
+                        Err(UNAVAILABLE)
+                    }
+                };
+            }
+            Self::Mirror {
+                client,
+                base,
+                remaining,
+            } => (client, base, remaining),
+        };
+        if remaining.is_zero() {
+            return Ok(None);
+        }
+        let bad = "字幕镜像不可用";
+        let mut url = base.clone();
+        url.path_segments_mut()
+            .map_err(|_| bad)?
+            .pop_if_empty()
+            .push(&name(video, label)?);
+        let start = Instant::now();
+        let response = client
+            .get(url)
+            .timeout((*remaining).min(Duration::from_secs(12)))
+            .send()
+            .await;
+        let result = match response {
+            Ok(response) if response.status() == StatusCode::NOT_FOUND => Ok(None),
+            Ok(response) if matches!(response.status().as_u16(), 401 | 403 | 429) => {
+                *remaining = Duration::ZERO;
+                Err(UNAVAILABLE)
+            }
+            // A mirror can proxy multiple upstreams. A failed language route
+            // must not suppress another language within the remaining budget.
+            Ok(response)
+                if response.status().is_server_error()
+                    || response.status() == StatusCode::REQUEST_TIMEOUT =>
+            {
+                Err(UNAVAILABLE)
+            }
+            Ok(response) => body(response)
+                .await
+                .and_then(|raw| srt::parse(&raw))
+                .map(Some),
+            Err(_) => {
+                *remaining = Duration::ZERO;
+                Err(UNAVAILABLE)
+            }
+        };
+        *remaining = remaining.saturating_sub(start.elapsed());
+        result
+    }
+}
+
+fn name(video: &Path, label: &str) -> Work<String> {
+    if label.is_empty()
+        || !label
+            .bytes()
+            .all(|ch| ch.is_ascii_alphanumeric() || ch == b'-')
+    {
+        return Err("字幕语言无效");
+    }
+    let name = video
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or("文件名无效")?;
+    Ok(format!("{name}.{label}.srt"))
+}
+
+// Preserve the legacy zh target accepted by existing bridges. Other locales
+// keep regional spelling when known, with no arbitrary library text in a prompt.
+pub(super) fn target_language(locale: &str) -> &str {
+    match language::tag(locale) {
+        "zh" => "zh",
+        "zh-Hant" if locale.eq_ignore_ascii_case("zh-HK") => "zh-HK",
+        "zh-Hant" => "zh-TW",
+        tag if locale.split_once('-').is_some_and(|(base, region)| {
+            base.eq_ignore_ascii_case(tag)
+                && region.len() == 2
+                && region.bytes().all(|c| c.is_ascii_alphabetic())
+        }) =>
+        {
+            locale
+        }
+        tag => tag,
+    }
 }

@@ -1,4 +1,4 @@
-use super::{file_version, hls, matches_version, video_extension};
+use super::{captions::Inventory, file_version, hls, matches_version, video_extension};
 use crate::db::{Result, invalid, offline};
 use crate::library;
 use crate::mymedia::v1::ScanRulesRequest;
@@ -151,7 +151,7 @@ pub(crate) fn current(file: &File) -> bool {
 pub(crate) struct Walk {
     pub(crate) files: Vec<File>,
     pub(crate) imports: Vec<(String, PathBuf, String)>,
-    pub(crate) captions: HashMap<String, &'static str>,
+    pub(crate) captions: HashMap<String, Inventory>,
     pub(crate) skip: Vec<(String, String)>,
 }
 
@@ -163,7 +163,13 @@ pub(crate) fn read_error(path: &Path, kind: ErrorKind) -> String {
     }
 }
 
-fn collect(root: &str, kind: &str, rules: &Rules, tx: &watch::Sender<(i32, i32)>) -> Result<Walk> {
+fn collect(
+    root: &str,
+    kind: &str,
+    locale: &str,
+    rules: &Rules,
+    tx: &watch::Sender<(i32, i32)>,
+) -> Result<Walk> {
     let incomplete = || invalid("目录无法完整读取");
     let base = library::check_root(root).ok_or_else(incomplete)?;
     let mut walk = Walk::default();
@@ -241,7 +247,13 @@ fn collect(root: &str, kind: &str, rules: &Rules, tx: &watch::Sender<(i32, i32)>
     }
     hls::group(&mut walk.files, rules.min);
     if !captions.is_empty() {
-        walk.captions = super::captions::index(&walk.files, captions, &mut walk.imports);
+        walk.captions = super::captions::index(
+            &walk.files,
+            captions,
+            &mut walk.imports,
+            locale,
+            library::auto_import_for(root),
+        );
     }
     Ok(walk)
 }
@@ -249,13 +261,15 @@ fn collect(root: &str, kind: &str, rules: &Rules, tx: &watch::Sender<(i32, i32)>
 pub(crate) async fn walk(
     root: &str,
     kind: &str,
+    locale: &str,
     r: &ScanRulesRequest,
     tx: watch::Sender<(i32, i32)>,
 ) -> Result<Walk> {
     let rules = Rules::parse(r)?;
     let path = root.to_owned();
     let kind = kind.to_owned();
-    tokio::task::spawn_blocking(move || collect(&path, &kind, &rules, &tx))
+    let locale = locale.to_owned();
+    tokio::task::spawn_blocking(move || collect(&path, &kind, &locale, &rules, &tx))
         .await
         .map_err(offline)?
 }
