@@ -91,6 +91,8 @@ assert "for suite in $SUITES" in load["run"] and 'python3 "tests/$suite.py"' in 
 assert "ci-deps.sh wait packages python" in load["run"]
 
 steps = jobs["server-web"]["steps"]
+checkout, = [step for step in steps if step.get("uses", "").startswith("actions/checkout@")]
+assert checkout["with"]["submodules"] is True
 integration, = [step for step in steps if step.get("id") == "integration"]
 setup, = [step for step in steps if "ci-deps.sh start postgres" in step.get("run", "")]
 browser, = [step for step in steps if "ci-deps.sh start browser" in step.get("run", "")]
@@ -101,6 +103,8 @@ assert "ci-deps.sh wait packages postgres pg-image redis-image browser" in ready
 assert all("if" not in step for step in (setup, browser, ready, integration))
 assert "bash tests/server-coverage.sh" in integration["run"]
 coverage_script = (workflow.parents[2] / "tests/server-coverage.sh").read_text()
+translator_build = "cargo build --locked --manifest-path translation/Cargo.toml"
+assert coverage_script.index(translator_build) < coverage_script.index("cargo llvm-cov show-env")
 for command in ("bun run vitest run --config vitest.coverage.mjs", "python3 tests/web_scenarios.py"):
     assert coverage_script.index(command) < coverage_script.index("python3 tests/check_coverage.py server-web")
 assert coverage_script.index("web_pid=$!") < coverage_script.index("cargo test --locked --workspace")
@@ -123,7 +127,13 @@ build, = [step["with"] for step in jobs["image"]["steps"]
           if step.get("uses", "").startswith("docker/build-push-action@")]
 assert build["build-contexts"] == "web-assets=./web/dist"
 assert build["load"] and not build.get("push")
-assert "COPY --from=web-assets / ./web/dist" in (workflow.parents[2] / "deploy/Dockerfile").read_text()
+deploy = workflow.parents[2] / "deploy"
+dockerfile = (deploy / "Dockerfile").read_text()
+assert "COPY --from=web-assets / ./web/dist" in dockerfile
+assert "server/translation" not in dockerfile
+translation = yaml.safe_load((deploy / "compose.yaml").read_text())["services"]["translation"]
+assert translation["build"] == {"context": "../server/translation"}
+assert translation["profiles"] == ["translation"]
 
 # Manual acceptance probes reuse the instrumented test bundle after coverage export.
 # Save only the coverage products and always execute the measurement on cache hits.

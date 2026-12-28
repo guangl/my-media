@@ -114,7 +114,8 @@ Rust 服务从 [main.rs](server/app/src/main.rs) 启动。每个业务模块以�
 | 资料来源、候选查询与后台刷新 | [来源校验](server/app/src/providers)、[metadata](server/app/src/metadata) 下的 `source/`、`refresh/` |
 | 内置元数据采集 | [候选匹配、语言回退与分集核验](server/app/src/metadata/source/collector)、[来源请求](server/app/src/metadata/source/mod.rs)、[自动采集请求合并](server/app/src/metadata/source/shared)、[手动批次去重与 PostgreSQL 缓存](server/app/src/metadata/reuse)、[刷新与字段锁](server/app/src/metadata/refresh)、[完整分集年度刷新](server/migrations/0021_annual_episodes.sql)、[番剧分集映射](server/app/src/metadata/refresh/mapping.rs)、[自动同步](server/app/src/metadata/mapping_sync)、[映射表](server/migrations/0010_anime_mapping.sql)、[入库回归](tests/m2.py) |
 | 作品身份与番剧自动识别 | [作品名索引与季度目录](server/migrations/0020_work_memory.sql)、[Bangumi 归档同步](server/app/src/metadata/mapping_sync/archive.rs)、[篇章核对](server/app/src/metadata/refresh/chapters.sql)、[图片展示](web/src/features/catalog/artwork.ts) |
-| DeepSeek 自动匹配与翻译 | [自动采集补充](server/app/src/metadata/harvest/automatic.rs)、[匹配提示词](server/app/src/metadata/harvest/ai.rs)、[独立翻译服务及提示词](server/app/src/deepseek/mod.rs)、[启用方法](docs/服务端管理.md#deepseek-自动匹配和翻译)、[隔离联测](tests/deepseek.py) |
+| AI 自动匹配与补全 | [自动采集补充](server/app/src/metadata/harvest/automatic.rs)、[匹配提示词](server/app/src/metadata/harvest/ai.rs)、[模型客户端](server/crates/core/src/ai)、[启用方法](docs/服务端管理.md#deepseek-自动匹配和翻译) |
+| 独立翻译服务 | [源码仓库](https://github.com/guangl/mymedia-translation)、[服务文档](https://guangl.github.io/mymedia-translation/)、[接口示例](https://guangl.github.io/mymedia-translation/#examples)、[OpenAPI 规范](https://guangl.github.io/mymedia-translation/openapi.json)、[请求和响应](server/crates/core/src/translation)、[片屿调用端](server/app/src/translation)、[子模块与联测](#翻译服务联测) |
 | 采集批次与历史 | [采集、翻译、纠错和导出](server/app/src/metadata/harvest)、[管理接口](server/app/src/http/harvest.rs)、[采集组件](web/src/features/harvest)、[独立测试页（仅覆盖率构建）](web/component-test.html)、[数据库升级](server/migrations/0006_harvest.sql)、[使用说明](docs/服务端管理.md#采集批次与历史)、[联调测试](tests/harvest.py) |
 | 服务维护 | [自动补全](server/migrations/0023_caption_fill.sql)、[字幕匹配下载](server/app/src/subtitles/opensubtitles.rs)、[字幕告警](server/migrations/0018_subtitle_notice.sql)、[管理接口](server/app/src/http/maintenance.rs)、[映射与评分](server/app/src/metadata/mapping_sync)、[通知](server/app/src/notifications)、[自动整理](server/app/src/files/auto.rs)、[字幕归档](server/app/src/scanner/imports.rs)、[数据库升级](server/migrations/0011_maintenance.sql)、[分集原文与复查](server/migrations/0012_original_episodes.sql)、[播放缓存策略](server/migrations/0013_playback_cache.sql)、[联测](tests/maintenance.py) |
 | 作品海报 | [服务端图片缓存](server/app/src/metadata/artwork)、[原图存储](server/app/src/poster/mod.rs)、[本地图片查找](server/app/src/poster/local.rs)、[派生图与交付](server/app/src/poster/delivery.rs)、[分辨率选择](server/app/src/metadata/refresh/thumbnail.rs)、[封套测试](server/app/src/metadata/harvest/tests.rs) |
@@ -327,7 +328,26 @@ docker-compose -f deploy/compose.yaml config --quiet
 (cd apple && DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer xcrun swift test --disable-automatic-resolution -c release -Xswiftc -enable-testing)
 ```
 
-使用 Docker、Chrome 和 uv 可复测并自动回收临时数据库。下列命令在仓库根目录执行，第一步需要已经构建的 Web 静态资源和 Rust 调试程序。镜像自检无需外部数据库。
+### 翻译服务联测
+
+片屿通过 HTTP 调用 [mymedia-translation](https://guangl.github.io/mymedia-translation/)。单独编译片屿、构建主镜像或接入已有服务均可跳过子模块。启用 Compose 的 `translation` 配置或按默认方式运行完整集成测试时，先检出片屿锁定的版本。
+
+在片屿仓库根目录完成上面的 Web 和 Rust 构建后，运行以下命令。联测使用 Docker 隔离数据库，需安装 uv 和 FFmpeg。脚本会启动两个调试进程，使用本地模拟模型验证元数据和字幕翻译、校对及两端模型配置，无需真实密钥。
+
+```sh
+git submodule update --init -- server/translation
+cargo build --locked --manifest-path server/translation/Cargo.toml --target-dir server/translation/target
+python3 tests/startup.py
+uv run --no-project --with 'psycopg[binary]' --with 'testcontainers>=4,<5' python tests/containers.py --suite deepseek
+```
+
+[启动检查](tests/startup.py)只运行片屿，验证旧的翻译启动参数会被拒绝。[翻译联测](tests/deepseek.py)默认使用 `server/translation/target/debug/mymedia-translation`。设置 `MYMEDIA_TEST_TRANSLATION_BIN` 可改用已有的调试版可执行文件。发布版不支持本地模拟模型。Linux CI 自动检出固定提交，[覆盖率脚本](tests/server-coverage.sh)在启用 LLVM 插桩前单独构建翻译服务，指定测试程序时跳过这一步。片屿统计 HTTP 调用端的覆盖率。翻译服务的[测试与覆盖率](https://guangl.github.io/mymedia-translation/#coverage)由独立仓库维护。
+
+切换片屿版本后重新执行上面的 `git submodule update` 命令。要升级固定版本，先确认子模块工作区干净，运行 `git -C server/translation fetch origin --tags`，再用 `git -C server/translation switch --detach <标签或提交号>` 选定目标版本。若设置了 `MYMEDIA_TEST_TRANSLATION_BIN`，先用 `unset MYMEDIA_TEST_TRANSLATION_BIN` 清除覆盖路径。从 `cargo build` 开始重跑联测，通过后在片屿仓库执行 `git add server/translation` 并提交新的引用。翻译服务[独立发版](https://guangl.github.io/mymedia-translation/#release)后，片屿仍使用已记录的提交。
+
+### 完整集成测试
+
+使用 Docker、Chrome 和 uv 可复测并自动回收临时数据库。下列命令在仓库根目录执行，第一步需要已构建的 Web 静态资源、片屿和翻译服务调试程序。镜像自检无需外部数据库。
 
 ```sh
 uv run --no-project --with 'psycopg[binary]' --with redis --with 'testcontainers>=4,<5' --with playwright python tests/containers.py --browser
@@ -436,6 +456,8 @@ python3 tests/check_coverage.py
 ## 容器
 
 将 MYMEDIA_MEDIA_PATH 设为已有媒体目录的绝对路径，默认使用 deploy/media。执行 `docker-compose -f deploy/compose.yaml up --build`。宿主机端口默认绑定回环地址，可用 MYMEDIA_HOST_IP 指定可信局域网地址。容器中使用 /media 下的路径。影片目录默认读写挂载，需允许 UID 65532 读取、写入和进入所选目录。仅用命名卷 mymedia-data 持久化 /var/lib/mymedia 下的应用配置、缓存、元数据和索引。容器根文件系统保持只读。数据库由外部提供。日常 CI 只验证。已发布版本缺少 GHCR 标签时，可从[正式归档恢复镜像](.github/workflows/restore-image.yml)。发布需手动指定已存在的正式版或候选版标签并勾选 publish，见[发布流程](docs/服务端管理.md#构建与发布)。
+
+可选的 `translation` 容器使用 `server/translation` 子模块自己的 Dockerfile。启用方法、服务地址和凭据见[翻译服务配置](docs/服务端管理.md#deepseek-自动匹配和翻译)。
 
 自托管部署需要手动更换镜像。移动和删除源文件依赖文件系统支持排他重命名，启用写权限前请阅读[操作限制](docs/M7进展.md)。
 

@@ -1,0 +1,196 @@
+use super::{Endpoint, Failure};
+use axum::{Json, Router, http::StatusCode, routing::post};
+use mymedia_core::translation::Request;
+use reqwest::{Client, Method, header::AUTHORIZATION};
+use serde_json::{Value, json};
+use std::time::Duration;
+use tokio::net::TcpListener;
+
+#[test]
+fn metadata_override_is_all_or_nothing() {
+    let shared = || Endpoint::from_base("http://translation:8788", "shared".into());
+    let fallback = Endpoint::metadata_override(None, None, shared).unwrap();
+    assert_eq!(fallback.url.as_str(), "http://translation:8788/translate");
+    assert_eq!(fallback.token, "shared");
+
+    let url = "https://example.org/custom?version=1";
+    let endpoint =
+        Endpoint::metadata_override(Some(url.into()), Some("legacy".into()), shared).unwrap();
+    assert_eq!(endpoint.url.as_str(), url);
+    assert_eq!(endpoint.token, "legacy");
+    assert!(Endpoint::metadata_override(Some(url.into()), None, shared).is_err());
+    assert!(Endpoint::metadata_override(None, Some("legacy".into()), shared).is_err());
+    assert!(
+        Endpoint::metadata_override(Some("bad".into()), Some("legacy".into()), shared).is_err()
+    );
+}
+
+#[test]
+fn rejects_invalid_addresses_and_tokens() {
+    for url in [
+        "bad",
+        "file:///tmp",
+        "ftp://example.org",
+        "https://user:password@example.org",
+        "https://example.org/#fragment",
+        "https://example.org/?query",
+    ] {
+        assert!(Endpoint::from_base(url, "token".into()).is_err(), "{url}");
+    }
+    for token in ["", "invalid space", "invalid\r\nheader", "非 ASCII"] {
+        assert!(Endpoint::from_base("https://example.org", token.into()).is_err());
+    }
+}
+
+#[test]
+fn limits_retries_to_transient_errors_and_honors_vetoes() {
+    for (code, status, retryable, hint) in [
+        ("unauthorized", 401, false, "令牌"),
+        ("not_found", 404, false, "/translate"),
+        ("method_not_allowed", 405, false, "POST"),
+        ("unsupported_media_type", 415, false, "Content-Type"),
+        ("body_too_large", 413, false, "100,000"),
+        ("invalid_json", 400, false, "截断"),
+        ("invalid_request", 422, false, "字段"),
+        ("invalid_language", 400, false, "语言代码"),
+        ("invalid_count", 400, false, "24"),
+        ("invalid_text", 400, false, "空字符"),
+        ("text_too_long", 400, false, "4000"),
+        ("batch_too_large", 400, false, "每批"),
+        ("invalid_fields", 400, false, "64"),
+        ("invalid_context", 400, false, "前文"),
+        ("provider_auth", 502, false, "API_KEY"),
+        ("provider_quota", 502, false, "额度"),
+        ("provider_model", 502, false, "MODEL"),
+        ("provider_timeout", 504, false, "超时"),
+        ("provider_read", 502, false, "用量"),
+        ("provider_invalid_json", 502, false, "格式"),
+        ("provider_truncated", 502, false, "截断"),
+        ("provider_empty", 502, false, "配置"),
+        ("provider_rejected", 502, false, "参数"),
+        ("provider_content_filtered", 502, false, "内容"),
+        ("provider_too_large", 502, false, "过大"),
+        ("provider_rate_limit", 502, true, "限流"),
+        ("provider_unavailable", 502, true, "网络"),
+        ("output_count", 502, true, "条目"),
+        ("output_markup", 502, true, "标记"),
+        ("output_invalid_json", 502, true, "JSON"),
+        ("output_invalid_text", 502, true, "分行"),
+        ("busy", 429, true, "并发"),
+    ] {
+        for flag in [true, false] {
+            let payload = json!({"error":{
+                "code":code, "retryable":flag, "stage":"proofread",
+                "message":"private dialogue", "action":"private token", "index":2
+            }});
+            let failure = Failure::http(status, payload.to_string().as_bytes());
+            assert_eq!(failure.retryable, retryable && flag, "{code}");
+            assert!(failure.message.contains(hint), "{code}");
+            let safe = json!(failure);
+            assert_eq!(safe["stage"], "proofread");
+            assert_eq!(safe["code"], code);
+            assert_eq!(safe["index"], 2);
+            assert!(!safe.to_string().contains("private"));
+        }
+    }
+}
+
+#[test]
+fn falls_back_to_status_for_legacy_and_unrecognized_errors() {
+    for status in [400, 401, 403, 404, 408, 413, 415, 429, 500, 502, 503, 504] {
+        let failure = Failure::http(status, b"<html>private</html>");
+        assert_eq!(failure.retryable, matches!(status, 429 | 502 | 503));
+        assert!(failure.message.contains("请"));
+        assert!(!failure.message.contains("private"));
+    }
+    assert!(Failure::http(503, &[]).message.contains("翻译服务请求失败"));
+    let unknown = Failure::http(
+        502,
+        br#"{"error":{"code":"private","stage":"private","retryable":false}}"#,
+    );
+    assert!(!unknown.retryable);
+    assert!(!format!("{unknown:?}").contains("private"));
+}
+
+#[tokio::test]
+async fn handles_bounded_responses_and_preserves_missing_metadata() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = Endpoint::from_base(
+        &format!("http://{}", listener.local_addr().unwrap()),
+        "fixture".into(),
+    )
+    .unwrap();
+    let app = Router::new().route(
+        "/translate",
+        post(|Json(body): Json<Value>| async move {
+            match body["texts"][0].as_str() {
+                Some("quota") => (
+                    StatusCode::BAD_GATEWAY,
+                    Json(json!({"error":{"code":"provider_quota","retryable":false}})),
+                ),
+                Some("large_error") => (
+                    StatusCode::BAD_GATEWAY,
+                    Json(json!({"error":{"message":"x".repeat(16 * 1024), "retryable":false}})),
+                ),
+                Some("large") => (
+                    StatusCode::OK,
+                    Json(json!({"translations":["x".repeat(160_000)]})),
+                ),
+                Some("count") => (StatusCode::OK, Json(json!({"translations":[]}))),
+                _ => (StatusCode::OK, Json(json!({"translations":[null]}))),
+            }
+        }),
+    );
+    let task = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let client = Client::builder().no_proxy().build().unwrap();
+    let request = |text: &str| Request {
+        target_language: "zh".to_owned(),
+        texts: vec![text.to_owned()],
+        ..Request::default()
+    };
+    let metadata = endpoint
+        .send::<Option<String>>(&client, &request("null"))
+        .await
+        .unwrap();
+    assert_eq!(metadata.translations, vec![None]);
+    for (text, code) in [
+        ("null", "invalid_json"),
+        ("count", "unexpected_translation_count"),
+        ("large", "response_too_large"),
+        ("large_error", "http"),
+        ("quota", "provider_quota"),
+    ] {
+        let failure = endpoint
+            .send::<String>(&client, &request(text))
+            .await
+            .unwrap_err();
+        assert_eq!(json!(failure)["code"], code);
+        assert!(!failure.retryable);
+    }
+    task.abort();
+}
+
+#[test]
+fn sends_authenticated_requests_under_the_configured_prefix() {
+    let endpoint = Endpoint::from_base("https://example.org/api//", "fixture".into()).unwrap();
+    let client = Client::builder().no_proxy().build().unwrap();
+    for (subtitle, seconds) in [(true, 85), (false, 35)] {
+        let request = Request {
+            target_language: "zh".into(),
+            texts: vec!["Hello".into()],
+            subtitle,
+            ..Request::default()
+        };
+        let post = endpoint.post(&client, &request).build().unwrap();
+        assert_eq!(post.method(), Method::POST);
+        assert_eq!(post.url().as_str(), "https://example.org/api/translate");
+        assert_eq!(post.headers()[AUTHORIZATION], "Bearer fixture");
+        assert_eq!(post.timeout(), Some(&Duration::from_secs(seconds)));
+        let payload: Value =
+            serde_json::from_slice(post.body().unwrap().as_bytes().unwrap()).unwrap();
+        assert_eq!(payload["texts"], json!(["Hello"]));
+        assert_eq!(payload["target_language"], "zh");
+        assert_eq!(payload["subtitle"].as_bool().unwrap_or_default(), subtitle);
+        assert!(!payload.to_string().contains("fixture"));
+    }
+}

@@ -11,7 +11,6 @@ mod background;
 mod cache;
 mod catalog;
 mod db;
-mod deepseek;
 mod files;
 mod http;
 mod jobs;
@@ -36,6 +35,7 @@ mod subscriptions;
 mod subtitles;
 mod system;
 mod telemetry;
+mod translation;
 mod updates;
 mod viewing;
 
@@ -69,16 +69,20 @@ async fn run(workers: &Handle) -> std::io::Result<()> {
         )
         .with(tracing_subscriber::fmt::layer())
         .init();
-    if env::args().nth(1).as_deref() == Some("--translation-server") {
-        return deepseek::serve().await;
-    }
-    if env::args().nth(1).as_deref() == Some("--check-images") {
-        return resources::check_images().await;
+    let command = env::args().nth(1);
+    match command.as_deref() {
+        Some("--check-images") => return resources::check_images().await,
+        Some("--translation-server") => {
+            return Err(std::io::Error::other(
+                "翻译服务已独立，请启动 mymedia-translation",
+            ));
+        }
+        _ => {}
     }
     std::sync::LazyLock::force(&telemetry::STARTED);
     prepare_storage().await?;
     let url = database_url().await?;
-    if env::args().nth(1).as_deref() == Some("--sync-layout") {
+    if command.as_deref() == Some("--sync-layout") {
         let pool = db::pool(url.ok_or_else(|| std::io::Error::other("未配置数据库"))?);
         return storage::sync(&pool)
             .await

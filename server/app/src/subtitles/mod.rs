@@ -5,6 +5,7 @@ use crate::{
     db::uuid,
     db::{self, Result, invalid, offline},
     library, media, resources,
+    translation::Endpoint,
 };
 use diesel::{
     sql_query,
@@ -111,7 +112,7 @@ pub(crate) async fn list(
     Ok(json!({"jobs":jobs,
         "inbox":setting("MYMEDIA_SUBTITLE_INBOX").is_some(),
         "mirror":setting("MYMEDIA_SUBTITLE_MIRROR").is_some(),
-        "translation":setting("MYMEDIA_TRANSLATION_URL").is_some() && setting("MYMEDIA_TRANSLATION_TOKEN").is_some(),
+        "translation":Endpoint::shared().is_some(),
         "whisper":setting("MYMEDIA_WHISPER_MODEL").is_some()}))
 }
 

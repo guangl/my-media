@@ -48,7 +48,8 @@ RUN mkdir -p app/src \
     && cargo clean --release -p mymedia \
     && rm app/src/main.rs app/build.rs
 COPY contracts/ /src/contracts/
-COPY server/ ./
+COPY server/app/ app/
+COPY server/migrations/ migrations/
 ARG MYMEDIA_REVISION
 RUN cargo build --locked --release -p mymedia
 

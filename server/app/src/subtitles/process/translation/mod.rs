@@ -1,13 +1,12 @@
-//! Preserve the original subtitle order and timeline across translation batches.
+//! A batch includes only dialogue and a small amount of adjacent context.
+//! Its timestamps and order remain authoritative on this server.
 use crate::{
-    db,
-    deepseek::same_markup,
-    library,
-    subtitles::{Task, providers, setting},
+    db, library,
+    subtitles::{Task, providers},
+    translation::Endpoint,
 };
+use mymedia_core::translation::{Context, Reply, Request, same_markup};
 use reqwest::Client;
-use serde::Deserialize;
-use serde_json::{Value, json};
 use subtitle_core::{Cue, Work};
 use tokio::time::{Duration, sleep};
 
@@ -19,9 +18,7 @@ const BATCH: usize = 12;
 
 pub(super) async fn translate(pool: &db::Db, task: &Task, cues: &mut [Cue]) -> Work<bool> {
     let target = providers::target_language(&task.language);
-    let unset = "请配置翻译服务地址和令牌";
-    let url = setting("MYMEDIA_TRANSLATION_URL").ok_or(unset)?;
-    let token = setting("MYMEDIA_TRANSLATION_TOKEN").ok_or(unset)?;
+    let endpoint = Endpoint::try_shared()?;
     let client = providers::client()
         .map_err(|_| "无法初始化翻译连接。请检查系统证书和网络配置后重启片屿")?;
     let key = task.auto_fill.then(|| {
@@ -29,7 +26,7 @@ pub(super) async fn translate(pool: &db::Db, task: &Task, cues: &mut [Cue]) -> W
             &task.file_id,
             &task.version,
             &task.language,
-            [url.as_bytes(), token.as_bytes()],
+            endpoint.cache_identity(),
             cues,
         )
     });
@@ -42,12 +39,18 @@ pub(super) async fn translate(pool: &db::Db, task: &Task, cues: &mut [Cue]) -> W
     for start in (first..total).step_by(BATCH) {
         let (accepted, remaining) = cues.split_at_mut(start);
         let (batch, following) = remaining.split_at_mut(remaining.len().min(BATCH));
-        let texts: Vec<_> = batch.iter().map(|c| c.text.as_str()).collect();
-        let next: Vec<_> = following.iter().take(2).map(|c| c.text.as_str()).collect();
-        let request = json!({"target_language":target,"texts":texts,"subtitle":true,
-                             "context":{"previous":previous,"next":next}});
+        let request = Request {
+            target_language: target.to_owned(),
+            texts: batch.iter().map(|c| c.text.clone()).collect(),
+            subtitle: true,
+            context: Some(Context {
+                previous,
+                next: following.iter().take(2).map(|c| c.text.clone()).collect(),
+            }),
+            ..Request::default()
+        };
         let stage = format!("翻译和校对字幕 {}/{}", start + batch.len(), total);
-        let result = match send(pool, task, &stage, &client, &url, &token, &request).await {
+        let result = match send(pool, task, &stage, &client, &endpoint, &request).await {
             Err(providers::BUSY) => {
                 if let Some(key) = key {
                     progress::suspend(key, accepted, proofread);
@@ -84,22 +87,14 @@ pub(super) async fn translate(pool: &db::Db, task: &Task, cues: &mut [Cue]) -> W
     Ok(proofread)
 }
 
-#[derive(Deserialize)]
-struct Reply {
-    translations: Vec<String>,
-    #[serde(default)]
-    proofread: bool,
-}
-
 // Only retry explicit transient refusals. A timed-out POST may have succeeded.
 async fn send(
     pool: &db::Db,
     task: &Task,
     stage: &str,
     client: &Client,
-    url: &str,
-    token: &str,
-    request: &Value,
+    endpoint: &Endpoint,
+    request: &Request,
 ) -> Work<Reply> {
     for wait in [0, 1, 3] {
         if wait != 0 {
@@ -111,29 +106,17 @@ async fn send(
         if task.private && !task.auto_fill && !library::private_auto_captions(&task.root) {
             return Err("私密库未启用台词翻译，已保留原文件");
         }
-        let response = client
-            .post(format!("{}/translate", url.trim_end_matches('/')))
-            .bearer_auth(token)
-            .timeout(Duration::from_secs(85))
-            .json(request)
-            .send()
-            .await
-            .map_err(|_| "翻译服务不可用")?;
-        if matches!(response.status().as_u16(), 429 | 502..=504) {
-            if wait != 3 {
-                continue;
-            }
-            if task.auto_fill {
-                return Err(providers::BUSY);
+        match endpoint.send(client, request).await {
+            Ok(result) => return Ok(result),
+            Err(failure) if failure.retryable && wait != 3 => continue,
+            Err(failure) => {
+                tracing::warn!(?failure, "字幕翻译失败，保留原文件");
+                if task.auto_fill && failure.retryable {
+                    return Err(providers::BUSY);
+                }
+                return Err(failure.message);
             }
         }
-        let bad = "翻译结果缺行或格式无效";
-        let reply: Reply =
-            serde_json::from_slice(&providers::body(response).await?).map_err(|_| bad)?;
-        if request["texts"].as_array().map(Vec::len) != Some(reply.translations.len()) {
-            return Err(bad);
-        }
-        return Ok(reply);
     }
     Err(providers::BUSY)
 }

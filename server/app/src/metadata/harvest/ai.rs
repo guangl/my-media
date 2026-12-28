@@ -1,7 +1,7 @@
 // Adapted for MyMedia from guangl/collect-metadata 4552833 (Apache-2.0).
 use std::{env, time::Duration};
 
-use crate::deepseek::Model;
+use mymedia_core::ai::Model;
 use reqwest::{Client, Url};
 use serde::{Deserialize, Serialize};
 use serde_json::json;

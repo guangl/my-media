@@ -14,6 +14,19 @@ from urllib.request import Request, urlopen
 repo = Path(__file__).resolve().parents[1]
 
 
+def translation_binary():
+    default = repo / "server/translation/target/debug/mymedia-translation"
+    path = Path(os.getenv("MYMEDIA_TEST_TRANSLATION_BIN") or default).resolve()
+    if not path.is_file() or not os.access(path, os.X_OK):
+        raise RuntimeError(
+            f"Missing or non-executable translation service at {path}. "
+            "Run git submodule update --init -- server/translation and "
+            "cargo build --locked --manifest-path server/translation/Cargo.toml "
+            "from the repository root, or set MYMEDIA_TEST_TRANSLATION_BIN to an executable."
+        )
+    return path
+
+
 @contextmanager
 def server(root, number, *, database_url, port=0, release=False, **overrides):
     if not port:

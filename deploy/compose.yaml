@@ -3,14 +3,13 @@ services:
   translation:
     profiles: ["translation"]
     build:
-      context: ..
-      dockerfile: deploy/Dockerfile
-    command: ["--translation-server"]
+      context: ../server/translation
     environment:
       MYMEDIA_BIND: 0.0.0.0:8788
-      MYMEDIA_DEEPSEEK_API_KEY: ${MYMEDIA_DEEPSEEK_API_KEY:-}
-      MYMEDIA_DEEPSEEK_MODEL: ${MYMEDIA_DEEPSEEK_MODEL:-deepseek-flash}
+      MYMEDIA_DEEPSEEK_API_KEY: ${MYMEDIA_TRANSLATION_DEEPSEEK_API_KEY:-${MYMEDIA_DEEPSEEK_API_KEY:-}}
+      MYMEDIA_DEEPSEEK_MODEL: ${MYMEDIA_TRANSLATION_DEEPSEEK_MODEL:-${MYMEDIA_DEEPSEEK_MODEL:-deepseek-flash}}
       MYMEDIA_TRANSLATION_TOKEN: ${MYMEDIA_TRANSLATION_TOKEN:-}
+    stop_grace_period: 90s
     read_only: true
     restart: unless-stopped
   mymedia:

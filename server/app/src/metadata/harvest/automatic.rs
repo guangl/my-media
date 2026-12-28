@@ -4,7 +4,8 @@ use super::{
     collect::localization::{LanguageSettings, Texts, Translations},
     providers::media::Candidate,
 };
-use crate::{db, deepseek::Model, metadata::reuse, mymedia::v1::Candidate as Hit};
+use crate::{db, metadata::reuse, mymedia::v1::Candidate as Hit};
+use mymedia_core::ai::Model;
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
