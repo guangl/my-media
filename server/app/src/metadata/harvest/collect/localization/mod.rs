@@ -2,13 +2,12 @@
 use std::{collections::BTreeMap, time::Duration};
 
 use futures_util::{StreamExt, stream};
-use mymedia_core::translation::{Reply, Request};
 use reqwest::Client;
 use serde_json::{Value, json};
 
 use crate::metadata::harvest::diagnostics;
 use crate::metadata::reuse;
-use crate::translation::{Endpoint, Failure};
+use crate::translation_client::{Endpoint, Failure, Reply, Request};
 
 pub(super) mod records;
 

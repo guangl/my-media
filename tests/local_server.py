@@ -20,7 +20,7 @@ def translation_binary():
     if not path.is_file() or not os.access(path, os.X_OK):
         raise RuntimeError(
             f"Missing or non-executable translation service at {path}. "
-            "Run git submodule update --init -- server/translation and "
+            "Run git submodule update --init --remote -- server/translation and "
             "cargo build --locked --manifest-path server/translation/Cargo.toml "
             "from the repository root, or set MYMEDIA_TEST_TRANSLATION_BIN to an executable."
         )

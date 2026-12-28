@@ -2,7 +2,6 @@
 use tokio::sync::{Semaphore, SemaphorePermit};
 
 pub mod ai;
-pub mod translation;
 
 pub struct Budget {
     total: Semaphore,

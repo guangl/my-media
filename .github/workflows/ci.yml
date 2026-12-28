@@ -103,8 +103,8 @@ jobs:
       web: ${{ steps.integration.outputs.web }}
     steps:
       - uses: actions/checkout@v7
-        with:
-          submodules: true
+      - name: Check out the latest stable translation service for HTTP integration
+        run: git submodule update --init --remote -- server/translation
       - name: Start PostgreSQL and system packages before restoring caches
         run: |
           bash tests/ci-deps.sh start postgres docker run --detach --rm --name mymedia-postgres \

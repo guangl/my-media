@@ -35,7 +35,7 @@ mod subscriptions;
 mod subtitles;
 mod system;
 mod telemetry;
-mod translation;
+mod translation_client;
 mod updates;
 mod viewing;
 

@@ -3,6 +3,7 @@
 import itertools
 import os
 import subprocess
+from configparser import ConfigParser
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -92,8 +93,16 @@ assert "ci-deps.sh wait packages python" in load["run"]
 
 steps = jobs["server-web"]["steps"]
 checkout, = [step for step in steps if step.get("uses", "").startswith("actions/checkout@")]
-assert checkout["with"]["submodules"] is True
+assert not checkout.get("with", {}).get("submodules")
+modules = ConfigParser()
+modules.read(workflow.parents[2] / ".gitmodules")
+translator = modules['submodule "server/translation"']
+assert translator["path"] == "server/translation"
+assert translator["url"] == "https://github.com/guangl/mymedia-translation.git"
+assert translator["branch"] == "latest"
+update, = [step for step in steps if step.get("run") == "git submodule update --init --remote -- server/translation"]
 integration, = [step for step in steps if step.get("id") == "integration"]
+assert steps.index(checkout) < steps.index(update) < steps.index(integration)
 setup, = [step for step in steps if "ci-deps.sh start postgres" in step.get("run", "")]
 browser, = [step for step in steps if "ci-deps.sh start browser" in step.get("run", "")]
 ready, = [step for step in steps if "ci-deps.sh wait packages" in step.get("run", "")]
@@ -132,7 +141,9 @@ dockerfile = (deploy / "Dockerfile").read_text()
 assert "COPY --from=web-assets / ./web/dist" in dockerfile
 assert "server/translation" not in dockerfile
 translation = yaml.safe_load((deploy / "compose.yaml").read_text())["services"]["translation"]
-assert translation["build"] == {"context": "../server/translation"}
+assert "build" not in translation and "command" not in translation
+assert translation["image"] == "ghcr.io/guangl/mymedia-translation:latest"
+assert translation["pull_policy"] == "always"
 assert translation["profiles"] == ["translation"]
 
 # Manual acceptance probes reuse the instrumented test bundle after coverage export.

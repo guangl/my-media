@@ -5,7 +5,7 @@ use crate::{
     db::uuid,
     db::{self, Result, invalid, offline},
     library, media, resources,
-    translation::Endpoint,
+    translation_client::Endpoint,
 };
 use diesel::{
     sql_query,

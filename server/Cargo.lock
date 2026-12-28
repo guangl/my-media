@@ -2036,9 +2036,7 @@ dependencies = [
 name = "mymedia-core"
 version = "1.0.0-rc.30"
 dependencies = [
- "regex",
  "reqwest",
- "serde",
  "serde_json",
  "tokio",
  "tracing",

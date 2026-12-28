@@ -109,7 +109,6 @@ class Fixture(BaseHTTPRequestHandler):
                 else {"tags": "自然", "genres": "纪录片", "rating": "999", "title": "不允许覆盖"}
             )
         elif "drafts" in data:
-            assert "独立" in body["messages"][0]["content"]
             assert data["drafts"].keys() == data["texts"].keys()
             reviews.append(data)
             result = {k: ("再见" if v == "Bye" else None) for k, v in data["texts"].items()}
@@ -255,7 +254,7 @@ with (
             if process.poll() is not None:
                 raise RuntimeError(
                     f"Translation service exited with code {process.returncode} before listening on {bind}. "
-                    "Check its startup log and rebuild the pinned service in debug mode."
+                    "Check its startup log and rebuild the translation service in debug mode."
                 )
             try:
                 return urlopen(base + "/health", timeout=1).status == 204

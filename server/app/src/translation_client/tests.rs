@@ -1,6 +1,5 @@
-use super::{Endpoint, Failure};
+use super::{Endpoint, Failure, Reply, Request};
 use axum::{Json, Router, http::StatusCode, routing::post};
-use mymedia_core::translation::Request;
 use reqwest::{Client, Method, header::AUTHORIZATION};
 use serde_json::{Value, json};
 use std::time::Duration;
@@ -193,4 +192,28 @@ fn sends_authenticated_requests_under_the_configured_prefix() {
         assert_eq!(payload["subtitle"].as_bool().unwrap_or_default(), subtitle);
         assert!(!payload.to_string().contains("fixture"));
     }
+}
+
+#[test]
+fn preserves_metadata_and_subtitle_wire_formats() {
+    for value in [
+        json!({"target_language":"zh-CN", "texts":["Home"], "fields":["title"]}),
+        json!({"target_language":"zh", "texts":["Yes"], "subtitle":true,
+            "context":{"previous":[["Ready?", "准备好了吗？"]],"next":["Go!"]}}),
+    ] {
+        let request: Request = serde_json::from_value(value.clone()).unwrap();
+        let reply = Reply::<String>::decode(
+            br#"{"translations":["translated"],"proofread":true}"#,
+            &request,
+        )
+        .unwrap();
+        assert!(reply.proofread);
+        assert_eq!(reply.translations, ["translated"]);
+        assert_eq!(serde_json::to_value(request).unwrap(), value);
+    }
+    let legacy: Reply<Option<String>> =
+        serde_json::from_value(json!({"translations":[null, "家"]})).unwrap();
+    assert_eq!(legacy.translations, [None, Some("家".into())]);
+    assert!(!legacy.proofread);
+    assert!(serde_json::from_value::<Reply>(json!({"translations":[null]})).is_err());
 }

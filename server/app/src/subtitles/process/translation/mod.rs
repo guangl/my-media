@@ -3,10 +3,11 @@
 use crate::{
     db, library,
     subtitles::{Task, providers},
-    translation::Endpoint,
+    translation_client::{Context, Endpoint, Reply, Request},
 };
-use mymedia_core::translation::{Context, Reply, Request, same_markup};
+use regex::Regex;
 use reqwest::Client;
+use std::sync::LazyLock;
 use subtitle_core::{Cue, Work};
 use tokio::time::{Duration, sleep};
 
@@ -119,4 +120,14 @@ async fn send(
         }
     }
     Err(providers::BUSY)
+}
+
+// External translation services may drop or reorder HTML and ASS controls.
+fn same_markup(source: &str, translated: &str) -> bool {
+    static MARKUP: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?i)</?(?:i|u|b|font|s|br)\b[^>]*>|\{\\[^}]*\}").unwrap());
+    MARKUP
+        .find_iter(source)
+        .map(|m| m.as_str())
+        .eq(MARKUP.find_iter(translated).map(|m| m.as_str()))
 }

@@ -150,12 +150,12 @@ class CoverageTests(unittest.TestCase):
         with TemporaryDirectory() as directory, patch.object(check_coverage, "ROOT", Path(directory)):
             server = Path(directory) / "server"
             owned = {server / path for path in (
-                "app/src/translation/client.rs", "crates/core/src/request.rs",
+                "app/src/translation_client/mod.rs", "crates/core/src/request.rs",
                 "another/src/main.rs", "disc/read.c",
             )}
             for path in owned | {server / "translation/src/main.rs"}:
                 path.parent.mkdir(parents=True, exist_ok=True)
-                path.touch()
+                path.write_text("fn send() {}" if path.name == "mod.rs" else "")
             with patch("check_coverage.lcov") as lcov:
                 check_coverage.server()
                 lcov.assert_called_once_with("server", owned)

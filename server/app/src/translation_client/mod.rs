@@ -1,13 +1,14 @@
 //! HTTP connection shared by metadata and subtitle translation jobs.
 pub(crate) use failure::Failure;
-use mymedia_core::translation::{Reply, Request};
 use reqwest::{Client, RequestBuilder, Url};
 use serde::de::DeserializeOwned;
 use std::{env, time::Duration};
+pub(crate) use wire::{Context, Reply, Request};
 
 mod failure;
 #[cfg(test)]
 mod tests;
+mod wire;
 
 pub(crate) struct Endpoint {
     url: Url,
@@ -149,18 +150,6 @@ impl Endpoint {
         if !status.is_success() {
             return Err(Failure::http(status.as_u16(), &bytes));
         }
-        let result: Reply<T> = serde_json::from_slice(&bytes).map_err(|_| {
-            Failure::local(
-                "invalid_json",
-                "翻译服务返回格式无效。请检查返回的 JSON 是否包含 translations 译文数组",
-            )
-        })?;
-        if result.translations.len() != request.texts.len() {
-            return Err(Failure::local(
-                "unexpected_translation_count",
-                "翻译服务返回的条数与原文不一致。请检查接口是否逐条返回译文，修正后重试",
-            ));
-        }
-        Ok(result)
+        Reply::decode(&bytes, request)
     }
 }
