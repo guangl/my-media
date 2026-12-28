@@ -9,9 +9,9 @@ use connectrpc::ConnectError;
 use diesel::sql_query;
 use diesel::sql_types::Text;
 use diesel_async::RunQueryDsl;
-use reqwest::{Client, RequestBuilder};
+use reqwest::{Client, RequestBuilder, StatusCode};
 use serde_json::{Value, json};
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
 
 mod characters;
@@ -36,6 +36,7 @@ static HTTP: LazyLock<Client> = LazyLock::new(|| {
         .unwrap()
 });
 pub(super) static NETWORK: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(3);
+#[derive(Clone)]
 pub(super) struct Source {
     pub(super) name: String,
     pub(super) cache: Option<(db::Db, bool)>,
@@ -108,7 +109,7 @@ fn request_error(error: reqwest::Error) -> ConnectError {
 async fn fetch_bytes(request: RequestBuilder) -> Result<Vec<u8>> {
     let _permit = NETWORK.acquire().await.map_err(offline)?;
     let response = request.send().await.map_err(request_error)?;
-    if response.status().is_server_error()
+    if (response.status().is_server_error() || response.status() == StatusCode::UNAUTHORIZED)
         && response
             .headers()
             .contains_key(reqwest::header::RETRY_AFTER)
@@ -151,6 +152,33 @@ impl Source {
         .map(|v| (*v).clone())
     }
 
+    // Bangumi accepts public episode reads without an account. A stale optional
+    // token can make the very same request fail. Give public reads their own
+    // cache key and never retry a permission denial or a rate limit this way.
+    async fn episode_document(&self, suffix: &str, timeout: Duration) -> Result<Arc<Value>> {
+        let path = format!("/episodes{suffix}");
+        let started = Instant::now();
+        let result = self.shared(self.get(&path).timeout(timeout)).await;
+        if self.name == "bangumi"
+            && !self.key.is_empty()
+            && let Err(error) = &result
+            && error.source_arc().is_some_and(|cause| {
+                cause
+                    .downcast_ref::<reqwest::Error>()
+                    .and_then(reqwest::Error::status)
+                    == Some(StatusCode::UNAUTHORIZED)
+            })
+            && let Some(remaining) = timeout.checked_sub(started.elapsed())
+        {
+            let public = Self {
+                key: String::new(),
+                ..self.clone()
+            };
+            return public.shared(public.get(&path).timeout(remaining)).await;
+        }
+        result
+    }
+
     pub(super) async fn linked_episode(
         &self,
         subject: u32,
@@ -163,11 +191,9 @@ impl Source {
             && verified_number.is_none_or(|n| n <= 100)
             && let Ok(Ok(page)) = tokio::time::timeout(
                 Duration::from_secs(13),
-                self.shared(
-                    self.get(&format!(
-                        "/episodes?subject_id={subject}&type=0&limit=100&offset=0"
-                    ))
-                    .timeout(Duration::from_secs(12)),
+                self.episode_document(
+                    &format!("?subject_id={subject}&type=0&limit=100&offset=0"),
+                    Duration::from_secs(12),
                 ),
             )
             .await
@@ -177,10 +203,7 @@ impl Source {
             return Ok(ep.clone());
         }
         let ep = self
-            .shared(
-                self.get(&format!("/episodes/{episode}"))
-                    .timeout(Duration::from_secs(15)),
-            )
+            .episode_document(&format!("/{episode}"), Duration::from_secs(15))
             .await?;
         if !matches_broadcast(&ep, subject, episode, air, verified_number) {
             return Err(ConnectError::failed_precondition(

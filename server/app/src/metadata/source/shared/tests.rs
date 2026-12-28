@@ -6,6 +6,7 @@ use axum::{
     response::IntoResponse,
     routing::get,
 };
+use chrono::NaiveDate;
 use connectrpc::{ConnectError, ErrorCode};
 use serde_json::json;
 use std::collections::HashMap;
@@ -13,6 +14,81 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
 use tokio::net::TcpListener;
+
+#[tokio::test]
+async fn reads_public_episodes_after_a_rejected_optional_token_and_still_checks_identity() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mut source = Source {
+        cache: None,
+        name: "bangumi".into(),
+        base: format!("http://{}", listener.local_addr().unwrap()),
+        lang: "zh-CN".into(),
+        kind: "tv".into(),
+        key: "expired".into(),
+        batch: Some(("episodes".into(), Instant::now())),
+    };
+    let calls = Arc::new(AtomicUsize::new(0));
+    let public = calls.clone();
+    let app = Router::new()
+        .route(
+            "/episodes",
+            get(|headers: HeaderMap| async move {
+                if headers.contains_key("authorization") {
+                    return StatusCode::UNAUTHORIZED.into_response();
+                }
+                Json(
+                    json!({"total":1,"data":[{"id":11,"subject_id":42,"sort":1,"type":0,
+                "airdate":"2026-01-01","name":"One","name_cn":"一","desc":"首集"}]}),
+                )
+                .into_response()
+            }),
+        )
+        .route(
+            "/episodes/{id}",
+            get(move |Path(id): Path<u32>, headers: HeaderMap| {
+                let public = public.clone();
+                async move {
+                    if headers.contains_key("authorization") {
+                        return match id {
+                            13 => StatusCode::FORBIDDEN.into_response(),
+                            14 => StatusCode::TOO_MANY_REQUESTS.into_response(),
+                            15 => {
+                                (StatusCode::UNAUTHORIZED, [("retry-after", "60")]).into_response()
+                            }
+                            _ => StatusCode::UNAUTHORIZED.into_response(),
+                        };
+                    }
+                    public.fetch_add(1, Ordering::Relaxed);
+                    Json(json!({"id":id,"subject_id":42,"airdate":"2026-01-01"})).into_response()
+                }
+            }),
+        );
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let day = NaiveDate::from_ymd_opt(2026, 1, 2).unwrap();
+    let row = source.linked_episode(42, 11, day, None).await.unwrap();
+    assert_eq!(row["name_cn"], "一");
+    assert_eq!(source.bangumi_episode("42", 1, 1).await.unwrap()["id"], 11);
+    assert_eq!(calls.load(Ordering::Relaxed), 0);
+    for _ in 0..2 {
+        let row = source.linked_episode(42, 12, day, None).await.unwrap();
+        assert_eq!(row["id"], 12);
+    }
+    assert!(source.linked_episode(43, 12, day, None).await.is_err());
+    assert!(
+        source
+            .linked_episode(42, 12, day.succ_opt().unwrap(), None)
+            .await
+            .is_err()
+    );
+    assert_eq!(source.key, "expired");
+    for id in 13..=15 {
+        assert!(source.linked_episode(42, id, day, None).await.is_err());
+    }
+    source.name = "tmdb".into();
+    assert!(source.linked_episode(42, 16, day, None).await.is_err());
+    assert_eq!(calls.load(Ordering::Relaxed), 1);
+    server.abort();
+}
 
 #[tokio::test]
 async fn only_transport_failures_allow_a_same_id_detail_fallback() {

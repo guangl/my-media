@@ -304,9 +304,10 @@ impl Source {
         let kind = u8::from(special);
         for offset in (0..10000_u64).step_by(100) {
             let page = match self
-                .shared(self.get(&format!(
-                    "/episodes?subject_id={id}&type={kind}&limit=100&offset={offset}"
-                )))
+                .episode_document(
+                    &format!("?subject_id={id}&type={kind}&limit=100&offset={offset}"),
+                    Duration::from_secs(8),
+                )
                 .await
             {
                 Ok(page) => page,
