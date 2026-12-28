@@ -46,8 +46,8 @@ class DownloadFixture(BaseHTTPRequestHandler):
 def check_task_tabs(page):
     tabs = page.get_by_role("main").get_by_role("group", name="任务页面")
     tabs.get_by_role("button", name="任务进度", pressed=True).wait_for()
-    assert tabs.get_by_role("button").all_text_contents() == ["任务进度", "运行记录"]
-    for label, heading in (("运行记录", "订阅运行记录"), ("任务进度", "后台任务")):
+    assert tabs.get_by_role("button").all_text_contents() == ["任务进度", "下载任务", "运行记录"]
+    for label, heading in (("下载任务", "下载任务"), ("运行记录", "订阅运行记录"), ("任务进度", "后台任务")):
         tabs.get_by_role("button", name=label).click()
         tabs.get_by_role("button", name=label, pressed=True).wait_for()
         page.get_by_role("heading", name=heading, exact=True).wait_for()
@@ -509,7 +509,7 @@ with TemporaryDirectory() as tmp, sync_playwright() as playwright:
         assert all(row["id"] in expected or row.get("trigger") in ("event", "recovery", "reconcile", "cron")
                    for row in tasks), tasks
         assert all(r.startswith(api.base + "/") for r in requests)
-        page.get_by_role("link", name="概览").click()
+        page.get_by_role("link", name="概览", exact=True).click()
         page.get_by_text("我的媒体库").wait_for()
         page.get_by_role("heading", name="存储空间").wait_for()
         page.get_by_role("heading", name="播放会话").wait_for()

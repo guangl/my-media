@@ -1,0 +1,116 @@
+import { downloadStatus } from "../../subscriptions/model";
+import type { Item, Job, Snapshot } from "../../subscriptions/model";
+
+export const groups = ["进行中", "异常", "未提交", "已结束"] as const;
+type Group = (typeof groups)[number];
+export const actions = {
+  refresh: "检查资源",
+  stop: "暂停",
+  startTask: "继续",
+  retry: "重试",
+};
+
+export type Download = {
+  id: string;
+  title: string;
+  type: string;
+  detail?: string;
+  group: Group;
+  status: string;
+  job?: Job;
+  action?: keyof typeof actions;
+};
+
+const labels = new Map([
+  ["downloading", "下载中"],
+  ["forcedDL", "强制下载中"],
+  ["metaDL", "获取种子信息"],
+  ["forcedMetaDL", "获取种子信息"],
+  ["queuedDL", "排队中"],
+  ["stalledDL", "下载停滞"],
+]);
+
+function transfer(job: Job): Pick<Download, "group" | "status" | "action"> {
+  const { state, progress } = job;
+  if (state === "完成" || state === "取消")
+    return { group: "已结束", status: state === "完成" ? "已交付" : "已取消" };
+  if (["异常", "error", "missingFiles"].includes(state))
+    return {
+      group: "异常",
+      status: state === "missingFiles" ? "文件缺失" : "下载异常",
+      action: "retry",
+    };
+  const stage = downloadStatus(job);
+  if (stage !== "确认中" || progress >= 1) return { group: "进行中", status: stage };
+  if (state === "pausedDL" || state === "stoppedDL")
+    return { group: "进行中", status: "已暂停", action: "startTask" };
+  const label = labels.get(state);
+  return label
+    ? { group: "进行中", status: label, action: "stop" }
+    : { group: "进行中", status: state };
+}
+
+function waiting(item: Item): Download {
+  const failed = item.status === "异常";
+  const pending = item.status === "订阅中" && (item.kind === "movie" || item.kind === "av");
+  return {
+    id: item.id,
+    title: item.kind === "av" ? "私密视频" : item.title,
+    type: item.typeName,
+    group: failed ? "异常" : "未提交",
+    status: pending ? "未提交" : item.status,
+    detail: item.status === "待发行" ? item.progress : item.hint || "尚未提交下载任务。",
+    action:
+      item.id && item.enabled && item.status !== "待发行" && item.status !== "补齐排队中"
+        ? "refresh"
+        : undefined,
+  };
+}
+
+export function downloadRows({ items, jobs }: Pick<Snapshot, "items" | "jobs">) {
+  const byId = new Map(items.map((item) => [item.id, item]));
+  const active = new Set<string>();
+  const rows: Download[] = [];
+  for (const [id, job] of Object.entries(jobs)) {
+    const item = job.key ? byId.get(job.key) : undefined;
+    const phase = transfer(job);
+    if (job.key && phase.group !== "已结束") active.add(job.key);
+    const episode = item?.kind === "series" && job.n ? " · 第 " + job.n + " 集" : "";
+    const title = item?.kind === "av" ? "私密视频" : item?.title || job.title;
+    const release = item?.kind !== "av" && title !== job.title ? job.title : undefined;
+    rows.push({
+      id,
+      job,
+      title: title + episode,
+      type: item?.typeName || "订阅",
+      detail: job.error || job.readiness?.reason || release,
+      ...phase,
+    });
+  }
+  // Finished episodes must not hide a new gap in the same subscription.
+  for (const item of items) {
+    if (active.has(item.id)) continue;
+    const checkingVideo = item.status === "订阅中" && ["movie", "av", "series"].includes(item.kind);
+    if (!checkingVideo && !["待发行", "待补齐", "补齐排队中", "异常"].includes(item.status))
+      continue;
+    rows.push(waiting(item));
+  }
+  return rows.sort(
+    (a, b) =>
+      groups.indexOf(a.group) - groups.indexOf(b.group) || (b.job?.at ?? 0) - (a.job?.at ?? 0),
+  );
+}
+
+export function transferProgress(job: Job) {
+  if (!Number.isFinite(job.progress)) return;
+  const value = job.progress >= 1 ? 100 : Math.min(99.9, Math.max(0, job.progress * 100));
+  const speed = job.speed ?? 0;
+  const rate =
+    speed >= 1048576
+      ? (speed / 1048576).toFixed(2) + " MiB/s"
+      : Math.round(speed / 1024) + " KiB/s";
+  return {
+    value,
+    label: value.toFixed(1) + "%" + (speed > 0 && value < 100 ? " · " + rate : ""),
+  };
+}

@@ -35,7 +35,9 @@ export type Show = {
   total?: number;
   enabled: boolean;
 };
-type Job = {
+export type Job = {
+  n?: number;
+  readiness?: { ready: boolean; reason: string };
   key?: string;
   title: string;
   state: string;
@@ -99,6 +101,7 @@ export type PersonRule = Pick<Person, "ref" | "name"> & {
 };
 
 export type Snapshot = {
+  downloader?: { connected: boolean } | null;
   anibt?: {
     connected: boolean;
     at?: number;
@@ -201,7 +204,7 @@ export function subscriptionFraction(progress: string) {
   if (Number.isSafeInteger(total) && total > 0 && current <= total) return current / total;
 }
 
-function downloadStatus(job: Job) {
+export function downloadStatus(job: Job) {
   if (["checkingUP", "checkingDL", "checkingResumeData"].includes(job.state)) return "校验中";
   return [
     "uploading",

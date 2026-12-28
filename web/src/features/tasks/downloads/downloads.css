@@ -1,0 +1,76 @@
+.downloadPanel {
+  container-type: inline-size;
+  overflow-wrap: anywhere;
+}
+.downloadFilters,
+.downloadRow {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  border-top: 1px solid var(--line);
+  padding-top: 16px;
+}
+.downloadFilters {
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.downloadFilters .searchField {
+  flex: 1 1 210px;
+  max-width: 300px;
+}
+.downloadRow {
+  padding-block: 16px;
+  font-variant-numeric: tabular-nums;
+}
+.downloadRow:last-child {
+  padding-bottom: 0;
+}
+.downloadInfo {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  gap: 4px;
+}
+.downloadRow small {
+  font-size: 13px;
+  color: var(--muted);
+}
+.downloadState {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--blue);
+  background: color-mix(in srgb, currentColor 9%, transparent);
+  border-radius: 6px;
+  padding: 2px 8px;
+}
+.downloadRow[data-group="异常"] .downloadState,
+.downloadRow[data-group="异常"] .downloadInfo > small {
+  color: var(--danger);
+}
+.downloadRow[data-group="已结束"] .downloadState {
+  color: var(--muted);
+}
+.downloadRow[data-group="未提交"] .downloadState {
+  color: var(--amber);
+}
+.downloadProgress {
+  display: grid;
+  gap: 6px;
+  width: 24%;
+  min-width: 164px;
+}
+@container (max-width: 650px) {
+  .downloadFilters .searchField {
+    max-width: 100%;
+  }
+  .downloadRow {
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+  .downloadInfo {
+    flex-basis: 100%;
+  }
+  .downloadProgress {
+    flex: 1;
+  }
+}

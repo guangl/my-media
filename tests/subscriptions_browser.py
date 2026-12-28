@@ -17,7 +17,8 @@ def check_subscriptions(page, address):
     movie = item("film", "夜航", "movie", "电影")
     anime = item("series", "秋日列车", "anime", "番剧")
     shows = {row["id"]: row for row in [movie, anime]}
-    jobs = dict(first=dict(tag="episode", title="秋日列车 第一集", at=1, progress=0.5, state="downloading"))
+    jobs = dict(first=dict(tag="episode", key="series", title="秋日列车 第一集", at=1,
+                           progress=0.5, speed=2097152, state="downloading"))
     state = dict(items=list(shows.values()), shows=shows, jobs=jobs, events=[],
                  live=False, preview=True, kinds=["anime", "movie"], interval=60)
     day = page.evaluate("new Date(Date.now() + 8 * 3600000).getUTCDay() || 7")
@@ -37,6 +38,10 @@ def check_subscriptions(page, address):
             route.fulfill(json=[upcoming] if payload["q"] else [upcoming, current, tomorrow])
         else:
             writes.append((action, payload))
+            if action in ("stop", "startTask", "retry"):
+                jobs["first"]["state"] = {
+                    "stop": "stoppedDL", "startTask": "异常", "retry": "downloading"
+                }[action]
             route.fulfill(json={})
 
     pattern = "**/api/subscriptions/*"
@@ -95,8 +100,10 @@ def check_subscriptions(page, address):
     assert writes[-1] == ("delete", {"key": "series"}), writes
     page.locator("label").filter(has_text="海报墙").click()
     page.get_by_text("季度新番", exact=True).wait_for()
-    button("下一季").click()
-    assert button("下一季").is_disabled()
+    # The narrow layout only exposes the season picker.
+    season = page.get_by_role("combobox", name="选择季度")
+    choose(season, "2")
+    assert "下一季" in season.input_value()
     page.get_by_label("作品名称").fill("候鸟")
     button("搜索").click()
     page.get_by_text("搜索结果", exact=True).wait_for()
@@ -120,15 +127,37 @@ def check_subscriptions(page, address):
     page.get_by_role("link", name="任务", exact=True).click()
     button("运行记录").click()
     page.get_by_text("暂无订阅运行记录").wait_for()
-    expect(button("下载任务")).to_have_count(0)
-    state.update(events=[dict(at=1, text="本地检查完成")])
+    movie.update(hint="尚未找到符合条件的资源。")
+    state.update(events=[dict(at=1, text="本地检查完成")], downloader=dict(connected=True))
     page.goto(address + "/tasks?page=downloads")
-    expect(button("任务进度")).to_have_attribute("aria-pressed", "true")
-    expect(button("下载任务")).to_have_count(0)
+    expect(button("下载任务")).to_have_attribute("aria-pressed", "true")
     expect(button("下载种子")).to_have_count(0)
+    expect(button("暂停")).to_be_disabled()
+    expect(button("检查资源")).to_be_disabled()
+    expect(page.get_by_text("50.0% · 2.00 MiB/s")).to_be_visible()
+    button("未提交 1").click()
+    expect(page.get_by_text("尚未找到符合条件的资源。")).to_be_visible()
+    expect(button("暂停")).to_have_count(0)
+    button("全部 2").click()
+    search = page.get_by_label("搜索下载任务")
+    search.fill("秋日")
+    expect(button("检查资源")).to_have_count(0)
+    search.press("Escape")
+    state.update(live=True, preview=False)
+    button("刷新状态").click()
+    expect(button("检查资源")).to_be_enabled()
+    for label, command, payload in [
+        ("检查资源", "refresh", {"key": "film"}),
+        ("暂停", "stop", {"tag": "episode"}),
+        ("继续", "startTask", {"tag": "episode"}),
+        ("重试", "retry", {"tag": "episode"}),
+    ]:
+        with page.expect_response("**/api/subscriptions/state"):
+            button(label).click()
+        assert writes[-1] == (command, payload), writes
     button("运行记录").click()
     page.get_by_text("本地检查完成", exact=False).wait_for()
-    assert len(writes) == 3
+    assert len(writes) == 7
     state.update(live=False, preview=True)
     anime.update(status="待补齐", hint="缺少第 2 集")
     page.goto(address + "/subscriptions")
