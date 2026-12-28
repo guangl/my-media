@@ -9,6 +9,7 @@ struct MovieSet: Identifiable, Decodable {
 
   struct Film: Decodable {
     let key, title, date: String
+    var poster: String?
     let future: Bool
     let versions: [Version]
 
@@ -36,8 +37,21 @@ struct MovieSet: Identifiable, Decodable {
     return url
   }
 
+  func releaseOrder(_ clips: [String: Clip]) -> [Film] {
+    func released(_ film: Film) -> String {
+      if !film.date.isEmpty { return film.date }
+      return film.defaultVersion.flatMap { clips[$0.id]?.detail("date") } ?? ""
+    }
+    return items.sorted { lhs, rhs in
+      let left = released(lhs)
+      let right = released(rhs)
+      if left.isEmpty != right.isEmpty { return !left.isEmpty }
+      return left == right ? lhs.key < rhs.key : left < right
+    }
+  }
+
   func queue(_ clips: [String: Clip]) -> [Clip] {
-    items.compactMap { item in
+    releaseOrder(clips).compactMap { item in
       guard let version = item.defaultVersion, let clip = clips[version.id], clip.playable
       else { return nil }
       return clip

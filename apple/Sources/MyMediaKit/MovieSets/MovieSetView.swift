@@ -96,12 +96,110 @@ struct MovieSetView: View {
   }
 }
 
+struct MovieSetCaption {
+  let code, name, date, people: String
+}
+
+extension MovieSet.Film {
+  func caption(_ clip: Clip?) -> MovieSetCaption {
+    let code = clip?.provider == "av" ? clip?.externalID ?? "" : ""
+    var name = title.isEmpty ? clip?.display ?? "" : title
+    if !code.isEmpty, name.hasPrefix(code + " ") {
+      name = String(name.dropFirst(code.count + 1))
+    }
+    let cast = clip?.detail("actors") ?? ""
+    let directors = clip?.detail("directors") ?? ""
+    let people = cast.isEmpty && !directors.isEmpty ? "导演 " + directors : cast
+    let released = date.isEmpty ? clip?.detail("date") ?? "" : date
+    return MovieSetCaption(code: code, name: name, date: released, people: people)
+  }
+}
+
+private struct MovieSetTile: View {
+  let client: PlaybackClient
+  let film: MovieSet.Film
+  let clip: Clip?
+  let number: Int
+  @Environment(\.cinemaStyle) private var style
+
+  @ViewBuilder private var cover: some View {
+    if let clip, !clip.thumbnail.isEmpty {
+      PosterCover(client: client, clip: clip)
+    } else {
+      ArtworkFrame(aspect: PosterLayout.aspect, radius: CGFloat(style.radius)) {
+        let url = Clip().detailImage(film.poster ?? "", client: client)
+        MediaArtwork(url: url, pixels: 480) { phase in
+          if let image = phase.image {
+            image.resizable().scaledToFill()
+          } else {
+            ZStack {
+              Color.secondary.opacity(0.09)
+              Image(systemName: "film").font(.title).foregroundStyle(.secondary)
+            }
+          }
+        }
+      }
+    }
+  }
+
+  var body: some View {
+    let info = film.caption(clip)
+    let progress = clip.map { ClipProgress(item: $0) }
+    let format = [clip?.detailResolution ?? "", clip?.durationLabel ?? ""]
+      .filter { !$0.isEmpty }.joined(separator: " · ")
+    VStack(alignment: .leading, spacing: 6) {
+      cover
+        .overlay(alignment: .topLeading) { MediaBadge(String(format: "%02d", number)) }
+        .overlay(alignment: .topTrailing) {
+          if let progress, progress.item.progress.watched {
+            MediaBadge("已看", symbol: "checkmark")
+          } else if clip == nil {
+            MediaBadge(film.status)
+          }
+        }
+        .overlay(alignment: .bottomLeading) {
+          VStack(alignment: .leading, spacing: 0) {
+            if !format.isEmpty { MediaBadge(format) }
+            if let fraction = progress?.fraction, fraction < 1 {
+              MediaProgress(fraction, overlay: true)
+            }
+          }.frame(maxWidth: .infinity, alignment: .leading)
+            .clipShape(.rect(cornerRadius: CGFloat(style.radius)))
+        }
+      if !info.code.isEmpty {
+        Text(info.code).font(.subheadline.bold().monospacedDigit()).lineLimit(1)
+      }
+      Text(info.name).font(.subheadline.weight(.semibold)).lineLimit(2, reservesSpace: true)
+      if !info.people.isEmpty {
+        Text(info.people).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+      }
+      if !info.date.isEmpty {
+        Text(info.date).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+      }
+      if let progress, !progress.item.progress.watched {
+        Text(progress.label).font(.caption).foregroundStyle(.secondary)
+      }
+    }.frame(maxWidth: .infinity, alignment: .leading)
+      .contentShape(Rectangle()).accessibilityElement(children: .combine)
+      .help(
+        [film.title, info.people, clip?.detail("directors") ?? "", clip?.summary ?? ""]
+          .filter { !$0.isEmpty }.joined(separator: "\n"))
+  }
+}
+
 struct MovieSetContent: View {
   let client: PlaybackClient
   let group: MovieSet
   let clips: [String: Clip]
   let failed: Bool
   let retry: () -> Void
+  @Environment(\.cinemaStyle) private var style
+  @Environment(\.dynamicTypeSize) private var typeSize
+
+  private var columns: [GridItem] {
+    let width = typeSize.isAccessibilitySize ? 240 : max(136, style.posterWidth ?? 158)
+    return PosterLayout().columns(grid: true, spacing: CGFloat(style.spacing), themeWidth: width)
+  }
 
   var body: some View {
     let queue = group.queue(clips)
@@ -127,49 +225,23 @@ struct MovieSetContent: View {
             }
           }.frame(maxWidth: .infinity, alignment: .leading).buttonStyle(MediaButtonStyle(.primary))
         }.mediaCard()
-        Text(group.custom ? "自定义顺序" : "上映顺序").font(.title3.bold())
-        ForEach(Array(group.items.enumerated()), id: \.element.key) { index, film in
-          let selected = film.defaultVersion.flatMap { clips[$0.id] }
-          let row = HStack(spacing: 16) {
-            Text(String(format: "%02d", index + 1)).monospacedDigit().foregroundStyle(.secondary)
-            if let clip = selected {
-              PosterCover(client: client, clip: clip).frame(width: 48)
-            } else {
-              Image(systemName: "film").foregroundStyle(.secondary).frame(width: 48, height: 72)
-                .background(.secondary.opacity(0.08), in: .rect(cornerRadius: 8))
-            }
-            let progress = selected.map { ClipProgress(item: $0) }
-            let details = [film.date, film.status, progress?.label ?? ""].filter { !$0.isEmpty }
-            VStack(alignment: .leading, spacing: 6) {
-              Text(film.title).font(.headline)
-              Text(details.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary)
-              #if os(iOS)
-                if let fraction = progress?.fraction { MediaProgress(fraction) }
-              #endif
-            }.frame(maxWidth: .infinity, alignment: .leading)
-            if let progress {
-              #if os(macOS)
-                if let fraction = progress.fraction {
-                  MediaProgress(fraction).frame(maxWidth: 152)
-                }
-              #endif
-              Image(systemName: "chevron.forward").foregroundStyle(.secondary)
-                .accessibilityHidden(true)
-            }
-          }.padding(12).contentShape(Rectangle())
-          Group {
+        Text("上映顺序").font(.title3.bold())
+        LazyVGrid(columns: columns, alignment: .leading, spacing: 24) {
+          ForEach(Array(group.releaseOrder(clips).enumerated()), id: \.element.key) { index, film in
+            let selected = film.defaultVersion.flatMap { clips[$0.id] }
+            let card = MovieSetTile(client: client, film: film, clip: selected, number: index + 1)
             if let selected {
               NavigationLink {
                 ClipDetail(client: client, library: selected.libraryID, clip: selected)
               } label: {
-                row
+                card
               }.buttonStyle(MediaCardButtonStyle())
             } else {
-              row
+              card
             }
-          }.background(.secondary.opacity(0.06), in: .rect(cornerRadius: 12))
+          }
         }
-      }.frame(maxWidth: 960).padding(20).frame(maxWidth: .infinity)
+      }.padding(20).frame(maxWidth: .infinity)
     }.mediaPage().navigationTitle(group.title)
   }
 }
