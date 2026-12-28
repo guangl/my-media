@@ -71,6 +71,7 @@ import Testing
   #expect(listings.on(6).map(\.bgm) == [3, 4, 2, 1])
   #expect(listings.on(1).isEmpty)
   let today = AirProgress(listings.on(6), today: true, clock: "08:00")
+  #expect(today.upcomingFirst(listings.on(6)).map(\.bgm) == [2, 1, 3, 4])
   #expect(today.played == 2 && today.timed == 3 && today.next?.bgm == 2)
   let tomorrow = AirProgress(listings.on(7), today: false, clock: "23:30")
   #expect(tomorrow.played == 0 && tomorrow.next?.bgm == 5)
@@ -109,7 +110,43 @@ import Testing
 @Test func subscriptionFractionRequiresKnownTotals() {
   #expect(subscriptionFraction("1 / 4") == 0.25)
   #expect(subscriptionFraction("0/12") == 0)
+  #expect(subscriptionFraction("12 / 25 集") == 0.48)
   for value in ["等待入库", "2/0", "13/12", "1/2/3", "-1/3"] {
     #expect(subscriptionFraction(value) == nil)
   }
+}
+
+@Test func subscriptionBoardShowsMissingEpisodesAndActiveTransfer() throws {
+  let json = """
+    {"items":[{"id":"show","title":"Test","kind":"anime","typeName":"番剧",
+      "status":"待补齐","progress":"11 / 12 集","hint":"缺少第 12 集","updated":0,
+      "preparation":{"episode":12,"subtitles":"查找中"}}],
+     "shows":{},"kinds":["anime"],"preview":false,"live":true,
+     "jobs":{"a":{"key":"show","title":"Test","state":"下载中","progress":0.5,"speed":123,"tag":"a","at":5},
+             "b":{"key":"show","title":"Test","state":"完成","progress":1,"tag":"b","at":6}}}
+    """
+  let data = try JSONDecoder().decode(SubscriptionSnapshot.self, from: Data(json.utf8))
+  let item = try #require(data.items.first)
+  #expect(item.progressLabel == "已入库 11 / 12 集 · 缺第 12 集")
+  #expect(item.subtitleLabel == "字幕 · 第 12 集 · 查找中")
+  #expect(SubscriptionLibrary(data).transfers["show"]?.speed == 123)
+  let payload = try JSONEncoder().encode(SubscriptionRequest(all: true))
+  #expect(try JSONDecoder().decode([String: Bool].self, from: payload) == ["all": true])
+}
+
+@Test func subscriptionTransferSeparatesDownloadFromImport() {
+  func job(_ state: String, _ progress: Double) -> SubscriptionJob {
+    SubscriptionJob(
+      title: "Test", state: state, progress: progress, tag: "test", error: nil,
+      timestamp: 1, key: "test", speed: 1_048_576)
+  }
+  let partial = job("downloading", 0.99999)
+  #expect(partial.progressText == "99.9% · 1.00 MiB/s")
+  #expect(partial.displayStatus("下载中") == "下载中")
+  let finished = job("stoppedUP", 1)
+  #expect(finished.progressText == "100.0%")
+  #expect(finished.displayStatus("下载中") == "等待入库")
+  #expect(finished.displayStatus("异常") == "异常")
+  #expect(job("checkingUP", 1).displayStatus("下载中") == "校验中")
+  #expect(job("downloading", 1).displayStatus("下载中") == "确认中")
 }

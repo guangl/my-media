@@ -30,25 +30,123 @@
       #expect(fixture.requests("delete").isEmpty)
     }
 
+    @Test func subscriptionBatchResumesSelectedWorks() async throws {
+      let fixture = SubscriptionFixture()
+      let screen = SubscriptionWindow(SubscriptionsView(service: fixture.service))
+      defer { screen.close() }
+      try await screen.wait("subscription board") { screen.rows == 4 }
+      try screen.press(row: 0, fromEnd: 165)
+      try await screen.wait("batch controls") { screen.rows == 5 }
+      try screen.press(row: 4, fromStart: 100)
+      try await Task.sleep(for: .milliseconds(120))
+      try screen.press(row: 3, fromEnd: 44)
+      try await screen.wait("resume selected") {
+        fixture.saved["current"]?["enabled"] as? Bool == true && screen.rows == 4
+      }
+      #expect(fixture.requests("toggle").count == 1)
+    }
+
+    @Test func subscriptionBoardAdaptsToWidthAndLargerText() {
+      #expect(subscriptionColumns(390, large: false) == 1)
+      #expect(subscriptionColumns(780, large: false) == 2)
+      #expect(subscriptionColumns(1296, large: false) == 3)
+      #expect(subscriptionColumns(1296, large: true) == 1)
+    }
+
     @Test func subscriptionListFiltersLocallyAndPreservesProviderHints() async throws {
       let fixture = SubscriptionFixture()
       fixture.saved["private"] = [
         "kind": "av", "title": "TEST-123", "ref": "av:TEST-123", "enabled": true,
         "bgm": 0, "day": 0, "total": 1, "season": 1,
       ]
+      for index in 1...5 {
+        var show = try #require(fixture.saved["current"])
+        show["title"] = "海岸线" + String(index)
+        show["bgm"] = index
+        fixture.saved[String(index)] = show
+      }
       let screen = SubscriptionWindow(SubscriptionsView(service: fixture.service))
       defer { screen.close() }
-      try await screen.wait("subscription rows") { screen.fields.count == 1 && screen.rows >= 4 }
-      let count = screen.rows
+      try await screen.wait("four card rows") { screen.fields.count == 1 && screen.rows == 7 }
       try screen.fill("test-123")
-      try await screen.wait("local filtering") { screen.rows == count - 1 }
+      try await screen.wait("single card row") { screen.rows == 4 }
       try screen.fill("")
-      try await screen.wait("reset filter") { screen.rows == count }
+      try await screen.wait("reset filter") { screen.rows == 7 }
       #expect(fixture.requests("discover").isEmpty)
       #expect(fixture.requests("state").count == 1)
       let library = try await fixture.service.library()
       #expect(library.hint(for: "private") == "已播 4 集，待补第 2、4 集")
       #expect(library.hint(for: "missing") == nil)
+    }
+
+    @Test func subscriptionMoviePosterOpensDetailsWithoutSaving() async throws {
+      for enabled in [true, false] {
+        let fixture = SubscriptionFixture()
+        fixture.canPrepare = enabled
+        let screen = SubscriptionWindow(
+          SubscriptionContent(service: fixture.service, page: .search(.movie)), width: 390)
+        defer { screen.close() }
+        try await screen.wait("movie field") { screen.fields.count == 1 }
+        let initial = screen.rows
+        try screen.fill("灯塔")
+        try await screen.search()
+        try await screen.wait("movie result") { screen.rows == initial + 2 }
+        #expect(fixture.requests("details").isEmpty)
+        try screen.press(row: screen.rows - 1, fromStart: 50)
+        try await screen.wait("details sheet") {
+          screen.window.attachedSheet != nil && (!enabled || !fixture.requests("details").isEmpty)
+        }
+        if enabled {
+          let request = try #require(fixture.requests("details").first)
+          #expect(request["ref"] as? String == "movie:123")
+          #expect(request["kind"] as? String == "movie")
+          #expect(request["q"] == nil && request["show"] == nil)
+        }
+        try clickBackground(screen.window)
+        try await screen.wait("close preview") { screen.window.attachedSheet == nil }
+        #expect(fixture.requests("details").count == (enabled ? 1 : 0))
+        #expect(fixture.requests("save").isEmpty)
+        #expect(fixture.requests("refresh").isEmpty)
+      }
+    }
+
+    @Test func subscriptionMovieResourceRetryOnlyRefreshesThisWork() async throws {
+      let fixture = SubscriptionFixture()
+      let show = SubscriptionShow(
+        kind: "movie", title: "灯塔", bgm: 0, day: 0, total: 1,
+        enabled: true, ref: "wikidata:Q123")
+      let work = SubscriptionSnapshot.Item(
+        id: "film", title: "灯塔", image: nil, kind: "movie", typeName: "电影",
+        status: "异常", progress: "", hint: "Torrents.csv 索引请求超时", updated: 0, preparation: nil)
+      var editor = SubscriptionEditor(
+        service: fixture.service, key: work.id, show: show,
+        work: work, saved: {})
+      #expect(!editor.canRetry)
+      editor.live = true
+      #expect(editor.canRetry)
+      let screen = SubscriptionWindow(
+        editor.frame(maxHeight: .infinity, alignment: .bottom), width: 448)
+      defer { screen.close() }
+      try await screen.wait("movie editor") { screen.window.contentView != nil }
+      try screen.click(CGPoint(x: 224, y: 87))
+      try await screen.wait("single refresh") { fixture.requests("refresh").count == 1 }
+      #expect(fixture.requests("refresh").first as? [String: String] == ["key": "film"])
+      #expect(fixture.requests("details").isEmpty)
+      #expect(fixture.requests("toggle").isEmpty)
+    }
+
+    @Test func subscriptionPreviewDecodesDetailsAndHandlesEmptyResults() async throws {
+      let fixture = SubscriptionFixture()
+      let show = SubscriptionShow(
+        kind: "series", title: "灯塔", bgm: 0, day: 0, total: 8,
+        ref: "tmdb:123", season: 2)
+      let details = try await fixture.service.details(for: show)
+      #expect(details?.summary == "海岸往事")
+      #expect(details?.date == "2026-01-22")
+      #expect(fixture.requests("details").first?["season"] as? Int == 2)
+      fixture.details = [:]
+      let empty = try await fixture.service.details(for: show)
+      #expect(empty == nil)
     }
 
     @Test func subscriptionSeriesSearchSubmitsTheChosenSeasonAndSavesItsResult() async throws {
@@ -131,7 +229,25 @@
 
 #if os(macOS)
   extension SubscriptionInteractionTests {
-    @Test func subscriptionAnimeCalendarSearchAndUnsubscribeUseTheCorrectServiceKey() async throws {
+    @Test func subscriptionCalendarScrollKeepsRowsAndDoesNotRepeatDiscovery() async throws {
+      let fixture = SubscriptionFixture()
+      fixture.calendarCount = 82
+      let screen = SubscriptionWindow(
+        SubscriptionContent(service: fixture.service, page: .search(.anime)), width: 1040)
+      defer { screen.close() }
+      // Paused notice, query, picker, heading, then 17 rows of five posters.
+      try await screen.wait("poster rows") { screen.rows == 21 }
+      let table = try #require(screen.controls(NSTableView.self).first)
+      for row in [20, 10, 0, 20, 0] {
+        table.scrollRowToVisible(row)
+        try await screen.wait("visible row") {
+          table.rows(in: table.visibleRect).contains(row) && screen.rows == 21
+        }
+      }
+      #expect(fixture.requests("discover").count == 1)
+    }
+
+    @Test func subscriptionAnimeCalendarSearchOpensEditorWithoutDeleting() async throws {
       let fixture = SubscriptionFixture()
       let screen = SubscriptionWindow(
         SubscriptionContent(service: fixture.service, page: .add))
@@ -151,29 +267,11 @@
       #expect(fixture.requests("discover").last?["q"] as? String == "群岛")
       try await screen.wait("anime rows") { screen.rows == 5 }
       try screen.press(row: 3, fromStart: 110)
-      try await screen.wait("anime cancellation") { fixture.requests("state").count == 2 }
-      #expect(fixture.requests("delete").first?["key"] as? String == "current")
-      #expect(fixture.saved.isEmpty)
-    }
-
-    @Test func subscriptionDownloadControlsSendOnlyTheActiveTaskTag() async throws {
-      let fixture = SubscriptionFixture()
-      let screen = SubscriptionWindow(
-        SubscriptionContent(service: fixture.service, page: .downloads))
-      defer { screen.close() }
-      try await screen.wait("download rows") { screen.rows >= 5 }
-      let table = try #require(screen.controls(NSTableView.self).first)
-      let active = screen.rows - 2
-      let finished = screen.rows - 1
-      #expect(table.rect(ofRow: active).height > table.rect(ofRow: finished).height)
-      for (index, action) in ["stop", "startTask", "retry"].enumerated() {
-        try screen.press(row: active, fromStart: 38 + CGFloat(index) * 62, fromBottom: 22)
-        try await screen.wait("task action \(action)") {
-          fixture.requests("state").count == index + 2
-        }
-        try #require(fixture.requests(action).count == 1)
-        #expect(fixture.requests(action).first?["tag"] as? String == "one")
-      }
+      try await screen.wait("anime editor") { screen.window.attachedSheet != nil }
+      try clickBackground(screen.window)
+      try await screen.wait("editor closed") { screen.window.attachedSheet == nil }
+      #expect(fixture.requests("delete").isEmpty)
+      #expect(fixture.saved["current"] != nil)
     }
 
     @Test func subscriptionSettingsLoadInTheGroupedFormWithoutEagerSync() async throws {
@@ -204,6 +302,61 @@
       }
       #expect(fixture.requests("anibt").last?["disconnect"] as? Bool == true)
       #expect(fixture.requests("anibt").last?["link"] == nil)
+    }
+  }
+#endif
+
+#if os(macOS)
+  private struct TestSheetHost: View {
+    @State private var showing = false
+    let blocked: Bool
+    var body: some View {
+      Color.clear.onAppear { showing = true }
+        .mediaSheet(isPresented: $showing) {
+          Text("管理订阅").frame(width: 280, height: 180).mediaDismissDisabled(blocked)
+        }
+    }
+  }
+
+  extension SubscriptionInteractionTests {
+    private func clickBackground(_ window: NSWindow) throws {
+      let event = try #require(
+        NSEvent.mouseEvent(
+          with: .leftMouseDown, location: NSPoint(x: 24, y: 24), modifierFlags: [],
+          timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+          context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
+      NSApp.sendEvent(event)
+    }
+
+    @Test func mediaSheetBackgroundClosesPosterEditorWithoutChangingSubscription() async throws {
+      let fixture = SubscriptionFixture()
+      let screen = SubscriptionWindow(SubscriptionsView(service: fixture.service))
+      defer { screen.close() }
+      try await screen.wait("poster wall") { screen.fields.count == 1 && screen.rows >= 4 }
+      try screen.press(row: screen.rows - 1, fromStart: 90)
+      try await screen.wait("manage subscription") { screen.window.attachedSheet != nil }
+      try clickBackground(screen.window)
+      try await screen.wait("editor dismissed") { screen.window.attachedSheet == nil }
+      #expect(fixture.requests("delete").isEmpty)
+      #expect(fixture.requests("toggle").isEmpty)
+    }
+
+    @Test func mediaSheetBackgroundClosesOnlyIdleSheet() async throws {
+      for blocked in [false, true] {
+        let screen = SubscriptionWindow(TestSheetHost(blocked: blocked))
+        defer { screen.close() }
+        let parent = screen.window
+        try await screen.wait("sheet attached") { parent.attachedSheet != nil }
+        let sheet = try #require(parent.attachedSheet)
+        try clickBackground(parent)
+        if blocked {
+          try await Task.sleep(for: .milliseconds(350))
+          #expect(parent.attachedSheet === sheet)
+          parent.endSheet(sheet)
+        } else {
+          try await screen.wait("outside click closes sheet") { parent.attachedSheet == nil }
+        }
+      }
     }
   }
 #endif

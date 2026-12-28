@@ -74,7 +74,7 @@ private struct PersonSubscriptionSearch: View {
       .onChange(of: text) { lookup.reset() }
       let source = library.data.sources?[scope.kind.rawValue]?.components(separatedBy: " · ").first
       if scope.kind == .avCode {
-        Label("搜索会将姓名发送给\(source ?? "私密来源")。能访问服务器的用户都能查看订阅。", systemImage: "lock.shield")
+        Label("搜索会将姓名发送给\(source ?? "私密来源")。能访问服务器的用户都能查看订阅。", systemImage: "info.circle")
           .font(.footnote).foregroundStyle(Color.subscriptionDetail)
       } else if let source, !source.isEmpty {
         Text("人物资料来自 " + source).font(.footnote).foregroundStyle(Color.subscriptionDetail)
@@ -82,7 +82,7 @@ private struct PersonSubscriptionSearch: View {
       if text.isEmpty && lookup.matches.isEmpty {
         MediaEmptyState(
           "按" + scope.role.label + "订阅",
-          systemImage: scope.kind == .avCode ? "lock.shield" : "person.crop.circle",
+          systemImage: "person.crop.circle",
           description: Text("搜索姓名后，可选择已有作品或订阅新作。"))
       }
     }.subscriptionRow()

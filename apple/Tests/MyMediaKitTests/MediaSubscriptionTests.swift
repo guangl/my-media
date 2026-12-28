@@ -181,7 +181,8 @@ private func mediaSnapshot() throws -> SubscriptionSnapshot {
         let pixels = NSBitmapImageRep(cgImage: try #require(ImageRenderer(content: poster).cgImage))
         let left = try #require(pixels.colorAt(x: 4, y: height / 2)?.usingColorSpace(.sRGB))
         #expect((left.blueComponent > left.redComponent) == jacket)
-        let right = try #require(pixels.colorAt(x: width - 4, y: height / 2)?.usingColorSpace(.sRGB))
+        let right = try #require(
+          pixels.colorAt(x: width - 4, y: height / 2)?.usingColorSpace(.sRGB))
         #expect(right.blueComponent > right.redComponent)
       }
     }

@@ -33,14 +33,40 @@ struct SubscriptionJob: Decodable, Sendable {
   let tag: String
   let error: String?
   let timestamp: Double
+  let key: String?
+  let speed: Double?
+
+  var progressText: String {
+    if progress >= 1 { return "100.0%" }
+    let percent = min(99.9, max(0, progress) * 100)
+    let rate = (speed ?? 0) / 1_048_576
+    return String(format: "%.1f%%", percent)
+      + (rate > 0 ? String(format: " · %.2f MiB/s", rate) : "")
+  }
+
+  func displayStatus(_ status: String) -> String {
+    guard status == "下载中", progress >= 1 else { return status }
+    switch state {
+    case "checkingUP", "checkingDL", "checkingResumeData": return "校验中"
+    case "uploading", "stalledUP", "pausedUP", "stoppedUP", "forcedUP", "queuedUP", "等待入库":
+      return "等待入库"
+    default: return "确认中"
+    }
+  }
 
   enum CodingKeys: String, CodingKey {
-    case title, state, progress, tag, error
+    case title, state, progress, tag, error, key, speed
     case timestamp = "at"
   }
 }
 
 struct SubscriptionSnapshot: Decodable, Sendable {
+  struct Preparation: Decodable, Sendable {
+    let episode: Int?
+    let subtitles: String?
+    let details: SubscriptionDetails?
+  }
+
   struct Item: Decodable, Identifiable {
     let id: String
     let title: String
@@ -51,12 +77,27 @@ struct SubscriptionSnapshot: Decodable, Sendable {
     let progress: String
     let hint: String?
     let updated: Double
-    struct Preparation: Decodable, Sendable {
-      let episode: Int?
-      let subtitles: String?
-      let details: SubscriptionDetails?
-    }
     let preparation: Preparation?
+
+    var progressLabel: String {
+      guard kind == "anime" || kind == "series" else { return progress }
+      var label = progress
+      if subscriptionFraction(progress) != nil {
+        label = "已入库 " + progress + (progress.hasSuffix("集") ? "" : " 集")
+      }
+      if ["待补齐", "补齐排队中"].contains(status), let hint, hint.hasPrefix("缺少第") {
+        label += " · 缺" + hint.dropFirst(2)
+      }
+      return label
+    }
+
+    var subtitleLabel: String? {
+      guard let text = preparation?.subtitles, !text.isEmpty else { return nil }
+      if kind == "anime" || kind == "series", let episode = preparation?.episode, episode > 0 {
+        return "字幕 · 第 \(episode) 集 · " + text
+      }
+      return "字幕 · " + text
+    }
   }
   let kinds: [String]
   let canPrepare: Bool?
@@ -114,7 +155,7 @@ extension SubscriptionKind {
     case .anime: "film.stack"
     case .movie: "film"
     case .series: "tv"
-    case .avCode: "lock.fill"
+    case .avCode: "film"
     case .novel: "book"
     case .comic: "books.vertical"
     case .music: "music.note"
@@ -128,11 +169,17 @@ struct SubscriptionLibrary: Sendable {
   let data: SubscriptionSnapshot
   let types: [String]
   let statuses: [String]
+  let transfers: [String: SubscriptionJob]
   private let keys: [SubscriptionID: String]
   private let hints: [String: String]
 
   init(_ data: SubscriptionSnapshot) {
     self.data = data
+    var active: [String: SubscriptionJob] = [:]
+    for job in data.jobs.values where !["完成", "取消"].contains(job.state) {
+      if let key = job.key, job.timestamp >= (active[key]?.timestamp ?? 0) { active[key] = job }
+    }
+    transfers = active
     types = Set(data.items.map(\.typeName)).sorted()
     statuses = Set(data.items.map(\.status)).sorted()
     var details = [String: String]()
@@ -166,7 +213,9 @@ struct SubscriptionLibrary: Sendable {
 }
 
 func subscriptionFraction(_ progress: String) -> Double? {
-  let parts = progress.split(separator: "/", omittingEmptySubsequences: false)
+  let value = progress.trimmingCharacters(in: .whitespaces)
+  let numeric = value.hasSuffix("集") ? value.dropLast() : value[...]
+  let parts = numeric.split(separator: "/", omittingEmptySubsequences: false)
     .map { $0.trimmingCharacters(in: .whitespaces) }
   guard parts.count == 2, parts.allSatisfy({ $0.allSatisfy { $0.isASCII && $0.isNumber } }),
     let current = Int(parts[0]), let total = Int(parts[1]), total > 0, current <= total

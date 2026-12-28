@@ -96,7 +96,8 @@ struct PersonScope: Hashable, Sendable {
   }
 
   func works(_ person: SubscriptionPerson, includeFC2: Bool = false) -> SubscriptionRequest {
-    .init(kind: kind.rawValue, operation: "works", role: role.rawValue, ref: person.ref,
+    .init(
+      kind: kind.rawValue, operation: "works", role: role.rawValue, ref: person.ref,
       includeFC2: kind == .avCode && includeFC2 ? true : nil)
   }
 

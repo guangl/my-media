@@ -32,7 +32,7 @@ struct MediaSubscriptionSearch: View {
           Text(source)
         }
         if kind == .avCode {
-          Label("按完整番号精确匹配。能访问服务器的用户都可以查看订阅，请在可信网络中管理。", systemImage: "lock.shield")
+          Label("按完整番号精确匹配。能访问服务器的用户都可以查看订阅，请在可信网络中管理。", systemImage: "info.circle")
         }
       }.font(.caption).foregroundStyle(Color.subscriptionDetail)
     }.subscriptionRow()
@@ -163,7 +163,7 @@ struct MediaSubscriptionResult: View {
       }.buttonStyle(MediaCardButtonStyle())
         .accessibilityHint("查看作品资料")
         .help("查看作品资料")
-        .sheet(isPresented: $presenting) {
+        .mediaSheet(isPresented: $presenting) {
           SubscriptionDetailsSheet(
             show: show, service: service, canPrepare: canPrepare,
             subscribe: existing == nil ? action : nil)

@@ -57,6 +57,11 @@ struct AirProgress {
   let played: Int
   let next: SubscriptionShow?
 
+  // Daily entries are sorted by time, with unknown slots last.
+  func upcomingFirst(_ entries: [SubscriptionShow]) -> [SubscriptionShow] {
+    Array(entries.dropFirst(played)) + entries.prefix(played)
+  }
+
   init(_ entries: [SubscriptionShow], today: Bool, clock: String) {
     var timed = 0
     var played = 0

@@ -25,7 +25,9 @@ struct SubscriptionPosterFill: View {
     GeometryReader { box in
       // Landscape jackets have the front on the right of the spine.
       image.resizable().scaledToFill()
-        .frame(width: box.size.width, height: box.size.height, alignment: jacket ? .trailing : .center)
+        .frame(
+          width: box.size.width, height: box.size.height, alignment: jacket ? .trailing : .center
+        )
         .clipped()
     }
     .environment(\.layoutDirection, .leftToRight)

@@ -12,8 +12,11 @@
     private(set) var interval = 20
     private(set) var connected = true
     var failNext: String?
+    var canPrepare = false
+    var details: Object = ["title": "灯塔", "summary": "海岸往事", "date": "2026-01-22"]
     var stateDelay: Duration?
     var downloader = true
+    var calendarCount: Int?
     var saved: [String: Object] = [:]
 
     lazy var service = SubscriptionService(
@@ -48,6 +51,9 @@
       let kind = body["kind"] as? String ?? ""
       if query == "空结果" { return [] }
       if kind == "anime" {
+        if let calendarCount, query.isEmpty {
+          return (0..<calendarCount).map { anime(100 + $0, title: "放送作品第\($0)季", enabled: true) }
+        }
         let first = anime(7, title: "群岛", enabled: false)
         let second = anime(8, title: "北斗", enabled: true)
         return query.isEmpty ? [second, first] : [first, second]
@@ -86,7 +92,7 @@
         ],
         "sources": ["av": "番号查询", "series": "剧集来源"], "interval": interval, "anibt": feed,
         "downloader": ["connected": downloader, "version": "v5", "total": 2, "downloading": 1],
-        "live": false, "preview": false,
+        "live": false, "preview": false, "canPrepare": canPrepare,
       ]
     }
 
@@ -102,7 +108,7 @@
         interval = body["minutes"] as? Int ?? interval
       case "anibt":
         connected = body["disconnect"] as? Bool != true
-      case "startTask", "stop", "retry": break
+      case "startTask", "stop", "retry", "refresh": break
       default: Issue.record("Unexpected subscription action \(action)")
       }
     }
@@ -129,6 +135,8 @@
         result = state
       } else if action == "discover" {
         result = discovery(body)
+      } else if action == "details" {
+        result = details
       } else {
         write(action, body: body)
         result = Object()

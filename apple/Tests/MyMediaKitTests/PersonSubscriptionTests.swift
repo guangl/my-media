@@ -253,7 +253,7 @@ private func personSnapshot(privateEnabled: Bool = false) throws -> Subscription
       let url = try #require(request.url)
       let response = try #require(
         HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil))
-      let body = String(decoding: request.httpBody ?? Data(), as: UTF8.self)
+      let body = String(data: request.httpBody ?? Data(), encoding: .utf8) ?? ""
       let result: String
       if url.lastPathComponent == "people" {
         result = """
@@ -263,7 +263,10 @@ private func personSnapshot(privateEnabled: Bool = false) throws -> Subscription
            {"title":"FC2-PPV-1234567","kind":"av","ref":"av:FC2-PPV-1234567","bgm":0,"day":0,"total":1}]
           """
       } else if body.contains("ABC-123") {
-        result = #"{"title":"测试片名","performerCount":1,"solo":true,"date":"2099-01-01","upcoming":true}"#
+        result = """
+          {"title":"测试片名","performerCount":1,"solo":true,
+           "date":"2099-01-01","upcoming":true}
+          """
       } else if body.contains("ABC-124") {
         result = #"{"performerCount":14,"solo":false,"poster":"https://invalid.test/unsafe.jpg"}"#
       } else {

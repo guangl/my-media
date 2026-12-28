@@ -26,7 +26,6 @@ enum SubscriptionPage: Hashable {
   case add
   case search(SubscriptionKind)
   case person(PersonScope, SubscriptionPerson)
-  case downloads
 
   var title: String {
     switch self {
@@ -34,10 +33,8 @@ enum SubscriptionPage: Hashable {
     case .add: "添加订阅"
     case .search(let kind): kind.label
     case .person: "人物作品"
-    case .downloads: "下载任务"
     }
   }
-
 }
 
 struct SubscriptionContent: View {
@@ -46,6 +43,8 @@ struct SubscriptionContent: View {
   @State private var path: [SubscriptionPage] = []
   @Environment(\.dynamicTypeSize) private var typeSize
   @State private var library: SubscriptionLibrary?
+  @State private var selecting = false
+  @State private var selected: Set<String> = []
   @State private var kind = ""
   @State private var status = ""
   @State private var filter = ""
@@ -63,9 +62,20 @@ struct SubscriptionContent: View {
       screen(page)
         .navigationDestination(for: SubscriptionPage.self) { screen($0) }
     }
-    .task { await reload() }
-    .sheet(item: $editor) { item in
-      SubscriptionEditor(service: service, key: item.id, show: item.show, work: item.work) {
+    .task {
+      await reload()
+      while !Task.isCancelled && page == .subscriptions {
+        let downloading = library?.data.items.contains { $0.status == "下载中" } == true
+        do { try await Task.sleep(for: .seconds(downloading ? 10 : 30)) } catch { return }
+        if path.isEmpty && !loading && editor == nil { await reload() }
+      }
+    }
+    .mediaSheet(item: $editor) { item in
+      SubscriptionEditor(
+        service: service, key: item.id, show: item.show, work: item.work,
+        canPrepare: library?.data.canPrepare == true,
+        live: library?.data.live == true && library?.data.preview == false
+      ) {
         editor = nil
         path.removeAll()
         perform("state")
@@ -80,28 +90,28 @@ struct SubscriptionContent: View {
           kind: kind, library: library, service: service, refresh: { await reload() },
           manage: { key in open(key, in: library) }, message: message,
           openPerson: { path.append(.person($0, $1)) })
+      } else if case .search(let kind) = page, let library {
+        SubscriptionSearch(
+          kind: kind, library: library, service: service, refresh: { await reload() },
+          manage: { open($0, in: library) }, serviceMessage: message)
       } else {
         List {
           if let library { content(page, library: library) }
           if loading { MediaLoading() }
           if !message.isEmpty { MediaNotice(message, .error).subscriptionRow() }
         }
-        .subscriptionList()
+        .subscriptionList(limit: page == .subscriptions ? 1296 : 960)
         .refreshable { await reload() }
       }
     }
-    .navigationTitle(page.title)
+    .navigationTitle(page == .subscriptions ? "" : page.title)
     #if os(iOS)
-      .navigationBarTitleDisplayMode(page == .subscriptions ? .large : .inline)
+      .navigationBarTitleDisplayMode(.inline)
     #endif
     .toolbar {
       if page == .subscriptions {
-        ToolbarItemGroup {
-          Button("添加订阅", systemImage: "plus") { path.append(.add) }
-          Menu("更多", systemImage: "ellipsis.circle") {
-            Button("下载任务") { path.append(.downloads) }
-            Button("刷新") { perform("state") }
-          }
+        ToolbarItem {
+          Button("刷新", systemImage: "arrow.clockwise") { perform("state") }.disabled(loading)
         }
       }
     }
@@ -111,23 +121,15 @@ struct SubscriptionContent: View {
     -> some View
   {
     let data = library.data
-    if data.preview {
+    if data.preview && page != .subscriptions {
       MediaNotice("验收副本 · 仅模拟匹配", .info).subscriptionRow(vertical: 10)
-    } else if !data.live
-      && (page == .subscriptions || page == .downloads || page == .search(.anime))
-    {
-      MediaNotice("调度已暂停", .warning).subscriptionRow(vertical: 10)
     }
     switch page {
     case .subscriptions:
       subscriptions(library)
     case .add:
       AddSubscription(data: data) { path.append(.search($0)) }
-    case .search(let kind):
-      SubscriptionSearch(
-        kind: kind, library: library, service: service, refresh: { await reload() })
-    case .downloads:
-      downloads(data)
+    case .search: EmptyView()
     case .person(let scope, let person):
       PersonWorks(
         scope: scope, person: person, library: library, service: service,
@@ -136,101 +138,161 @@ struct SubscriptionContent: View {
     }
   }
 
-  @ViewBuilder private func downloads(_ data: SubscriptionSnapshot) -> some View {
-    Section("qBittorrent") {
-      if let downloader = data.downloader, downloader.connected {
-        Text("已连接 " + (downloader.version ?? ""))
-        Text("共 \(downloader.total ?? 0) 个任务 · 下载中 \(downloader.downloading ?? 0) 个")
-          .font(
-            .caption)
-      } else {
-        MediaNotice(
-          data.downloader == nil ? "未配置" : "连接失败", data.downloader == nil ? .info : .error)
+  private func overview(_ data: SubscriptionSnapshot) -> some View {
+    let live = data.live && !data.preview
+    let enabled = data.items.filter { data.shows[$0.id]?.enabled == true }.count
+    return ViewThatFits(in: .horizontal) {
+      HStack {
+        title(live, preview: data.preview, enabled: enabled).fixedSize(
+          horizontal: true, vertical: false)
+        Spacer(minLength: 16)
+        controls.fixedSize()
       }
-      if data.preview {
-        MediaNotice("验收模式仅查看下载器状态，不会提交或更改任务。")
+      VStack(alignment: .leading, spacing: 14) {
+        title(live, preview: data.preview, enabled: enabled)
+        controls
       }
-    }
-    if data.jobs.isEmpty { MediaInlineState("暂无片屿订阅任务", icon: "arrow.down.circle") }
-    ForEach(data.jobs.values.sorted { $0.timestamp > $1.timestamp }, id: \.tag) { job in
-      VStack(alignment: .leading) {
-        Text(job.title).privacySensitive()
-        MediaProgress(job.progress, label: "下载进度")
-        if let error = job.error, !error.isEmpty {
-          MediaNotice(error, .error).privacySensitive()
-        } else {
-          Text(job.state).font(.caption)
-        }
-        if !["完成", "取消"].contains(job.state) {
-          let layout =
-            typeSize.isAccessibilitySize
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
-            : AnyLayout(HStackLayout(spacing: 8))
-          layout {
-            Button("暂停") { perform("stop", .init(tag: job.tag)) }
-            Button("继续") { perform("startTask", .init(tag: job.tag)) }
-            Button("重试整理") { perform("retry", .init(tag: job.tag)) }
-          }.buttonStyle(MediaButtonStyle(.secondary))
-        }
-      }
+    }.subscriptionRow(vertical: 16, limit: 1296)
+  }
+
+  private func title(_ live: Bool, preview: Bool, enabled: Int) -> some View {
+    VStack(alignment: .leading, spacing: 10) {
+      Text("订阅").font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
+      HStack(spacing: 10) {
+        HStack(spacing: 6) {
+          Circle().frame(width: 7, height: 7)
+          Text(preview ? "验收副本 · 仅模拟匹配" : live ? "自动调度中" : "调度已暂停")
+        }.foregroundStyle(live ? Color.mint : Color.orange)
+        Text("\(enabled) 部作品已启用").foregroundStyle(Color.subscriptionDetail)
+      }.font(.subheadline)
     }
   }
 
+  private var controls: some View {
+    let layout =
+      typeSize.isAccessibilitySize
+      ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout(spacing: 10))
+    return layout {
+      Button(selecting ? "取消" : "批量管理", systemImage: selecting ? "xmark" : "checklist") {
+        selected.removeAll()
+        selecting.toggle()
+      }.buttonStyle(MediaButtonStyle(.secondary))
+      if !selecting {
+        Button("添加订阅", systemImage: "plus") { path.append(.add) }
+          .buttonStyle(MediaButtonStyle(.primary))
+      }
+    }.labelStyle(.titleAndIcon)
+  }
+
+  private func batch(_ visible: [SubscriptionSnapshot.Item]) -> some View {
+    let keys = Set(visible.map(\.id))
+    let checked = keys.isSubset(of: selected)
+    let layout =
+      typeSize.isAccessibilitySize
+      ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout(spacing: 10))
+    return layout {
+      Button(checked ? "取消全选" : "全选") { selected = checked ? [] : keys }.disabled(keys.isEmpty)
+      Text("已选 \(selected.count) 项").font(.caption).foregroundStyle(.secondary)
+      Spacer(minLength: 0)
+      Button("暂停") { toggleSelection(false) }.disabled(selected.isEmpty)
+      Button("恢复") { toggleSelection(true) }.disabled(selected.isEmpty)
+    }.buttonStyle(MediaButtonStyle(.secondary)).disabled(loading).subscriptionRow(limit: 1296)
+  }
+
+  private func toggleSelection(_ enabled: Bool) {
+    guard !selected.isEmpty else { return }
+    perform("toggle", .init(keys: selected.sorted(), enabled: enabled))
+  }
+}
+
+extension SubscriptionContent {
   @ViewBuilder private func subscriptions(_ library: SubscriptionLibrary) -> some View {
+    overview(library.data)
     PersonRuleList(rules: library.data.visiblePeople, service: service, refresh: { await reload() })
     let visible = library.matching(type: kind, status: status, text: filter)
     let total = library.data.items.count
     let filtered = !kind.isEmpty || !status.isEmpty || !filter.isEmpty
-    SubscriptionHeading(
-      title: "作品订阅", count: filtered ? "\(visible.count) / \(total) 项" : "共 \(total) 项")
+    let missing = library.data.items.filter { $0.status == "待补齐" }.count
+    let heading =
+      typeSize.isAccessibilitySize
+      ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout(spacing: 10))
+    heading {
+      Text("作品订阅").font(.title3.bold()).accessibilityAddTraits(.isHeader)
+      Text(filtered ? "\(visible.count) / \(total) 项" : "\(total) 项")
+        .font(.subheadline).foregroundStyle(Color.subscriptionDetail)
+      Spacer(minLength: 0)
+      if !filtered && !selecting && missing > 0 {
+        Button("补齐全部（\(missing)）") { perform("backfill", .init(all: true)) }
+          .buttonStyle(MediaButtonStyle(.secondary))
+          .disabled(!library.data.live || library.data.preview || loading)
+      }
+    }.subscriptionRow(limit: 1296)
     if total > 0 || filtered {
       ViewThatFits(in: .horizontal) {
         HStack(spacing: 12) {
           SubscriptionQueryBar(placeholder: "搜索订阅作品", text: $filter).frame(minWidth: 240)
-          filters(library).fixedSize()
+          filters(library, width: 200).fixedSize()
         }
         VStack(alignment: .leading, spacing: 8) {
           SubscriptionQueryBar(placeholder: "搜索订阅作品", text: $filter)
           filters(library)
         }
-      }.subscriptionRow()
+      }.subscriptionRow(limit: 1296)
+        .onChange(of: visible.map(\.id)) { selected.formIntersection(visible.map(\.id)) }
     }
+    if selecting { batch(visible) }
+    posters(visible, in: library, filtered: filtered)
+  }
+
+  @ViewBuilder private func posters(
+    _ visible: [SubscriptionSnapshot.Item], in library: SubscriptionLibrary, filtered: Bool
+  ) -> some View {
     if visible.isEmpty {
       MediaInlineState(
-        filtered ? "没有符合条件的订阅" : "暂无作品订阅，点右上角加号添加作品",
+        filtered ? "没有符合条件的订阅" : "暂无作品订阅，点「添加订阅」选择作品",
         icon: filtered ? "magnifyingglass" : "plus.circle"
       ).subscriptionRow()
-    }
-    ForEach(visible) { item in
-      Button {
-        open(item.id, in: library)
-      } label: {
-        SubscriptionWorkCard(item: item, address: service.address, show: library.data.shows[item.id])
-          .mediaCard()
-      }.buttonStyle(MediaCardButtonStyle()).subscriptionRow()
+    } else {
+      SubscriptionPosterGrid(items: visible, id: \.id, horizontalCards: true) { item in
+        Button {
+          if selecting {
+            if !selected.insert(item.id).inserted { selected.remove(item.id) }
+          } else {
+            open(item.id, in: library)
+          }
+        } label: {
+          SubscriptionPoster(
+            item: item, address: service.address, show: library.data.shows[item.id],
+            transfer: library.transfers[item.id],
+            selected: selected.contains(item.id), selecting: selecting)
+        }.buttonStyle(MediaCardButtonStyle())
+      }
     }
   }
 
-  private func filters(_ library: SubscriptionLibrary) -> some View {
+  private func filters(_ library: SubscriptionLibrary, width: CGFloat = 94) -> some View {
     let layout =
       typeSize.isAccessibilitySize
       ? AnyLayout(VStackLayout(alignment: .leading))
       : AnyLayout(HStackLayout(spacing: 8))
     return layout {
-      filterMenu("类型", values: library.types, selection: $kind)
-      filterMenu("状态", values: library.statuses, selection: $status)
-      Button {
-        kind = ""
-        status = ""
-        filter = ""
-      } label: {
-        Image(systemName: "arrow.counterclockwise").frame(width: 44, height: 44)
-      }.buttonStyle(.plain).accessibilityLabel("清除筛选")
-        .disabled(kind.isEmpty && status.isEmpty && filter.isEmpty)
+      filterMenu("类型", values: library.types, selection: $kind, width: width)
+      filterMenu("状态", values: library.statuses, selection: $status, width: width)
+      if !kind.isEmpty || !status.isEmpty || !filter.isEmpty {
+        Button {
+          kind = ""
+          status = ""
+          filter = ""
+        } label: {
+          Image(systemName: "arrow.counterclockwise").frame(width: 44, height: 44)
+        }.buttonStyle(.plain).accessibilityLabel("清除筛选")
+      }
     }
   }
 
-  private func filterMenu(_ title: String, values: [String], selection: Binding<String>)
+  private func filterMenu(
+    _ title: String, values: [String], selection: Binding<String>, width: CGFloat
+  )
     -> some View
   {
     let all = "全部" + title
@@ -242,11 +304,11 @@ struct SubscriptionContent: View {
       }.pickerStyle(.inline).labelsHidden()
     } label: {
       HStack(spacing: 8) {
-        Text(current).foregroundStyle(.primary)
+        Text(current).foregroundStyle(.primary).frame(minWidth: width - 42, alignment: .leading)
         Image(systemName: "chevron.down").font(.caption2.bold()).foregroundStyle(.secondary)
       }
       .padding(.horizontal, 10).padding(.vertical, 6)
-      .frame(minWidth: 94, minHeight: MediaMetrics.height)
+      .frame(minWidth: width, minHeight: MediaMetrics.height)
       .contentShape(Rectangle())
     }
     #if os(macOS)
@@ -269,6 +331,10 @@ struct SubscriptionContent: View {
       defer { loading = false }
       do {
         if action != "state" { _ = try await service.send(action, request) }
+        if action == "toggle" {
+          selected.removeAll()
+          selecting = false
+        }
         await reload()
       } catch { message = error.localizedDescription }
     }
@@ -290,74 +356,5 @@ struct SubscriptionContent: View {
       }
       message = ""
     } catch { if !Task.isCancelled { message = error.localizedDescription } }
-  }
-}
-
-struct SubscriptionEditor: View {
-  let service: SubscriptionService
-  let key: String
-  let show: SubscriptionShow
-  let work: SubscriptionSnapshot.Item?
-  let saved: () -> Void
-  @Environment(\.dynamicTypeSize) private var typeSize
-  @State private var message = ""
-  @State private var working = false
-  @State private var removing = false
-
-  var body: some View {
-    #if os(macOS)
-      panel.frame(width: 448).mediaPanelTheme()
-    #else
-      ScrollView {
-        panel
-      }.scrollBounceBehavior(.basedOnSize)
-        .presentationDetents(typeSize.isAccessibilitySize ? [.large] : [.height(370), .large])
-        .presentationDragIndicator(.visible)
-    #endif
-  }
-
-  private var panel: some View {
-    VStack(alignment: .leading, spacing: 16) {
-      SubscriptionEditorHeader(removing: removing)
-      if let work {
-        SubscriptionWorkCard(item: work, address: service.address, show: show, expanded: true)
-      } else {
-        Text(show.displayTitle).font(.title2.bold())
-          .privacySensitive(show.kind == SubscriptionKind.avCode.rawValue)
-      }
-      if removing {
-        Text("停止追踪这部作品，已入库的文件会保留。").font(.callout)
-      } else {
-        if !show.detail.isEmpty {
-          Text(show.detail).font(.callout).foregroundStyle(Color.subscriptionDetail)
-        }
-        if let hint = work?.hint, !hint.isEmpty {
-          Label(hint, systemImage: "exclamationmark.circle")
-            .font(.callout.weight(.medium)).foregroundStyle(.orange)
-            .frame(maxWidth: .infinity, alignment: .leading).padding(12)
-            .background(.orange.opacity(0.09), in: .rect(cornerRadius: 10))
-            .privacySensitive(work?.privateItem == true)
-        }
-      }
-      if !message.isEmpty { MediaNotice(message, .error) }
-      SubscriptionEditorActions(enabled: show.enabled == true, removing: $removing, update: update)
-    }.padding([.horizontal, .bottom], 20).padding(.top, 10)
-      .onChange(of: removing) { message = "" }
-      .disabled(working).interactiveDismissDisabled(working)
-  }
-
-  private func update(_ remove: Bool) {
-    working = true
-    Task {
-      defer { working = false }
-      do {
-        if remove {
-          _ = try await service.send("delete", .init(key: key))
-        } else {
-          _ = try await service.send("toggle", .init(keys: [key], enabled: show.enabled != true))
-        }
-        saved()
-      } catch { message = error.localizedDescription }
-    }
   }
 }

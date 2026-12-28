@@ -138,3 +138,174 @@ struct SubscriptionDetailsSheet: View {
     }
   }
 }
+
+struct SubscriptionEditor: View {
+  let service: SubscriptionService
+  let key: String
+  let show: SubscriptionShow
+  let work: SubscriptionSnapshot.Item?
+  var canPrepare = false
+  var live = false
+  let saved: () -> Void
+  @State private var presenting = false
+  @State private var requested = false
+  @Environment(\.dynamicTypeSize) private var typeSize
+  @State private var message = ""
+  @State private var working = false
+  @State private var removing = false
+
+  var body: some View {
+    #if os(macOS)
+      panel.frame(width: 448).mediaPanelTheme()
+    #else
+      ScrollView {
+        panel
+      }.scrollBounceBehavior(.basedOnSize)
+        .presentationDetents(
+          typeSize.isAccessibilitySize ? [.large] : [.height(canRetry ? 475 : 410), .large]
+        )
+        .presentationDragIndicator(.visible)
+    #endif
+  }
+
+  var canRetry: Bool {
+    live && !key.isEmpty && show.enabled == true && work?.status == "异常"
+      && (show.kind == "movie" || show.kind == "series")
+  }
+
+  private var panel: some View {
+    VStack(alignment: .leading, spacing: 16) {
+      SubscriptionEditorHeader(removing: removing)
+      if let work {
+        SubscriptionWorkCard(item: work, address: service.address, show: show)
+      } else {
+        Text(show.displayTitle).font(.title2.bold())
+          .privacySensitive(show.kind == SubscriptionKind.avCode.rawValue)
+      }
+      if removing {
+        Text("停止追踪这部作品，已入库的文件会保留。").font(.callout)
+      } else {
+        HStack {
+          Text(show.detail).font(.callout).foregroundStyle(Color.subscriptionDetail)
+          Spacer(minLength: 4)
+          Button("作品资料", systemImage: "info.circle") { presenting = true }
+            .buttonStyle(MediaButtonStyle(.inline)).fixedSize()
+            .mediaSheet(isPresented: $presenting) {
+              SubscriptionDetailsSheet(
+                show: show, service: service, canPrepare: canPrepare, work: work)
+            }
+        }
+        if requested {
+          MediaNotice("已提交重新检索请求，请稍后在订阅列表查看结果。", .success)
+        } else if let hint = work?.hint, !hint.isEmpty {
+          MediaNotice(hint, work?.status == "异常" ? .warning : .info)
+            .privacySensitive(work?.privateItem == true)
+        }
+        if canRetry && !requested {
+          Button {
+            retry()
+          } label: {
+            Label("重新检索资源", systemImage: "arrow.clockwise").frame(maxWidth: .infinity)
+          }.buttonStyle(MediaButtonStyle(.secondary))
+        }
+      }
+      if !message.isEmpty { MediaNotice(message, .error) }
+      SubscriptionEditorActions(enabled: show.enabled == true, removing: $removing, update: update)
+    }.padding([.horizontal, .bottom], 20).padding(.top, 10)
+      .onChange(of: removing) { message = "" }
+      .disabled(working).mediaDismissDisabled(working)
+  }
+
+  private func retry() {
+    guard canRetry, !working, !requested else { return }
+    working = true
+    message = ""
+    Task {
+      defer { working = false }
+      do {
+        _ = try await service.send("refresh", .init(key: key))
+        requested = true
+      } catch { message = error.localizedDescription }
+    }
+  }
+
+  private func update(_ remove: Bool) {
+    working = true
+    Task {
+      defer { working = false }
+      do {
+        if remove {
+          _ = try await service.send("delete", .init(key: key))
+        } else {
+          _ = try await service.send("toggle", .init(keys: [key], enabled: show.enabled != true))
+        }
+        saved()
+      } catch { message = error.localizedDescription }
+    }
+  }
+}
+
+struct SubscriptionEditorHeader: View {
+  let removing: Bool
+  var title = "管理订阅"
+  @Environment(\.dismiss) private var dismiss
+  @State private var hovered = false
+
+  var body: some View {
+    HStack {
+      Text(removing ? "确认取消订阅？" : title)
+        .font(.system(size: 15, weight: .semibold)).accessibilityAddTraits(.isHeader)
+      Spacer()
+      Button {
+        dismiss()
+      } label: {
+        Image(systemName: "xmark").font(.system(size: 14, weight: .medium))
+          .foregroundStyle(hovered ? Color.primary : .secondary)
+          .frame(width: 44, height: 44)
+          .background(Color.primary.opacity(hovered ? 0.09 : 0), in: Circle())
+          .contentShape(Circle())
+      }.buttonStyle(.plain).onHover { hovered = $0 }
+        .accessibilityLabel("关闭").keyboardShortcut(.cancelAction)
+    }
+  }
+}
+
+struct SubscriptionEditorActions: View {
+  let enabled: Bool
+  @Binding var removing: Bool
+  let update: (Bool) -> Void
+  @Environment(\.dynamicTypeSize) private var typeSize
+
+  var body: some View {
+    let layout =
+      typeSize.isAccessibilitySize
+      ? AnyLayout(VStackLayout(spacing: 10))
+      : AnyLayout(HStackLayout(spacing: 10))
+    layout {
+      if removing {
+        Button {
+          removing = false
+        } label: {
+          Text("保留订阅").frame(maxWidth: .infinity)
+        }.buttonStyle(MediaButtonStyle(.secondary))
+        Button(role: .destructive) {
+          update(true)
+        } label: {
+          Text("确认取消").frame(maxWidth: .infinity)
+        }.buttonStyle(MediaButtonStyle(.primary))
+      } else {
+        Button(role: .destructive) {
+          removing = true
+        } label: {
+          Label("取消订阅", systemImage: "trash").frame(maxWidth: .infinity)
+        }.buttonStyle(MediaButtonStyle(.secondary))
+        Button {
+          update(false)
+        } label: {
+          Label(enabled ? "暂停订阅" : "恢复订阅", systemImage: enabled ? "pause.fill" : "play.fill")
+            .foregroundStyle(.tint).frame(maxWidth: .infinity)
+        }.buttonStyle(MediaButtonStyle(.secondary))
+      }
+    }
+  }
+}
