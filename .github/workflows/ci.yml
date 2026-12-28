@@ -103,6 +103,8 @@ jobs:
       web: ${{ steps.integration.outputs.web }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          submodules: true
       - name: Start PostgreSQL and system packages before restoring caches
         run: |
           bash tests/ci-deps.sh start postgres docker run --detach --rm --name mymedia-postgres \
@@ -291,7 +293,7 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/pg"
           python="$RUNNER_TEMP/pg/bin/python"
           "$python" -m pip install docker
-          docker compose -f deploy/compose.yaml config --quiet
+          docker compose -f deploy/compose.yaml --profile translation config --quiet
           python3 tests/test_release_notes.py
           docker pull prom/prometheus:v3.5.0
           docker pull grafana/grafana:12.1.1

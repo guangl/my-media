@@ -198,7 +198,8 @@ def server():
             path
             for base in (ROOT / "server", ROOT / "server/crates")
             for path in base.glob("*/src/**/*.rs")
-            if path.name != "tests.rs" and not declaration_only(path)
+            if not path.is_relative_to(ROOT / "server/translation")
+            and path.name != "tests.rs" and not declaration_only(path)
         } | set((ROOT / "server/disc").glob("*.c")),
     )
 

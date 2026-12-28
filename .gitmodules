@@ -1,0 +1,3 @@
+[submodule "server/translation"]
+	path = server/translation
+	url = https://github.com/guangl/mymedia-translation.git

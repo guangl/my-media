@@ -146,6 +146,20 @@ class CoverageTests(unittest.TestCase):
                         check_coverage.web()
                     report.write_text(data)
 
+    def test_server_excludes_only_the_translation_submodule(self):
+        with TemporaryDirectory() as directory, patch.object(check_coverage, "ROOT", Path(directory)):
+            server = Path(directory) / "server"
+            owned = {server / path for path in (
+                "app/src/translation/client.rs", "crates/core/src/request.rs",
+                "another/src/main.rs", "disc/read.c",
+            )}
+            for path in owned | {server / "translation/src/main.rs"}:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.touch()
+            with patch("check_coverage.lcov") as lcov:
+                check_coverage.server()
+                lcov.assert_called_once_with("server", owned)
+
     def test_other_modules_do_not_inflate_playback_coverage(self):
         for platform, folder in (("server", "server/app/src/playback"),
                                  ("apple", "apple/Sources/MyMediaKit/Playback")):

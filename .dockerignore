@@ -17,3 +17,4 @@
 server/disc/compile_commands.json
 server/disc/mymedia-disc
 server/disc/.cache/clangd/
+server/translation/

@@ -17,6 +17,14 @@ export MYMEDIA_WEB_DIR="$PWD/coverage/web"
 ) &
 web_pid=$!
 cd server
+# Build the pinned HTTP service outside the MyMedia coverage environment.
+if [[ -z "${MYMEDIA_TEST_TRANSLATION_BIN:-}" ]]; then
+  if [[ ! -f translation/Cargo.toml ]]; then
+    echo 'Missing translation service. Run git submodule update --init -- server/translation from the repository root or set MYMEDIA_TEST_TRANSLATION_BIN.' >&2
+    exit 1
+  fi
+  cargo build --locked --manifest-path translation/Cargo.toml --target-dir translation/target
+fi
 cargo llvm-cov show-env --sh > ../coverage/cargo-env.sh
 source ../coverage/cargo-env.sh
 # Cargo may reuse a binary built before the coverage wrapper was enabled.
