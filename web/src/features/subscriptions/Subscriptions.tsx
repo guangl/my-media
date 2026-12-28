@@ -37,7 +37,8 @@ export function Subscriptions() {
     setFeedback("");
     setNotice("");
     try {
-      const result = await subscriptionRequest<{ count?: number }>(action, body);
+      const result = await subscriptionRequest<{ count?: number; added?: number }>(action, body);
+      if (action === "saveSeasons") setFeedback("已新增 " + (result.added ?? 0) + " 季订阅。");
       if (action === "backfill") setFeedback(`已提交 ${result.count ?? 1} 部作品的补齐任务。`);
       await query.refetch();
       if (action === "toggle") setSelecting(false);

@@ -521,6 +521,7 @@ fn preparation_key(lib: &str, lang: &str, provider: &str, id: &str) -> String {
     // Earlier private candidates had only a merged, localized cast string.
     let namespace = match provider {
         "av" => "work-av3",
+        "series:tvmaze" => "work-series-v2",
         "wikidata" | "tmdb" => "work-linked-v1",
         _ => "work",
     };
@@ -572,6 +573,21 @@ pub(crate) async fn prepare(pool: &db::Db, w: &Work, translate: bool) -> Option<
         };
         if string(&data["title"]).is_empty() && string(&data["original"]).is_empty() {
             return None;
+        }
+        if w.provider == "tvmaze"
+            && w.kind == "series"
+            && media::language::chinese(&w.language)
+            && let Ok(Some(title)) = tokio::time::timeout(
+                Duration::from_secs(5),
+                Source::series_wikidata(pool, &w.language).series_title(&w.id, &data),
+            )
+            .await
+        {
+            if string(&data["original"]).is_empty() {
+                data["original"] = data["title"].clone();
+            }
+            data["title"] = json!(title);
+            data["_titleLocale"] = json!(w.language);
         }
         if w.kind == "movie" && w.automatic {
             movie::enrich(
@@ -625,7 +641,10 @@ pub(crate) async fn prepare(pool: &db::Db, w: &Work, translate: bool) -> Option<
     if !translate {
         return Some(data);
     }
+    let pending = translation::translation_inputs(&data, &data, &[], &w.language);
     let translated = translation::localize(w, data).await;
-    let _ = cache::store(&localized, &serde_json::to_vec(&translated).ok()?).await;
+    if pending.iter().all(|(field, raw)| translated[field] != *raw) {
+        let _ = cache::store(&localized, &serde_json::to_vec(&translated).ok()?).await;
+    }
     Some(translated)
 }

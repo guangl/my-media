@@ -97,7 +97,9 @@ struct SubscriptionQueryBar: View {
 
   private func search() {
     guard canSubmit, !searching else { return }
-    focused = false
+    #if os(iOS)
+      focused = false
+    #endif
     submit?()
   }
 }

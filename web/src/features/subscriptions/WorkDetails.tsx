@@ -38,12 +38,34 @@ export function WorkDetails({ details, heading }: { details: Details; heading?: 
 export function ConfirmWork({
   show,
   confirm,
+  subscribeAll,
+  savedSeasons = [],
   close,
 }: {
   show: Show;
   confirm?: () => void;
+  subscribeAll?: (seasons: number[]) => void;
+  savedSeasons?: (number | undefined)[];
   close: () => void;
 }) {
+  const [seasons, setSeasons] = useState<number[]>([]);
+  const complete = seasons.every((n) => savedSeasons.includes(n));
+  const loadSeasons = !!subscribeAll;
+  useEffect(() => {
+    if (!loadSeasons || !show.ref) return;
+    let current = true;
+    void subscriptionRequest<{ seasons: number[] }>("seasons", { ref: show.ref }).then(
+      (value) => {
+        if (current) setSeasons(value.seasons);
+      },
+      () => {
+        if (current) setSeasons([]);
+      },
+    );
+    return () => {
+      current = false;
+    };
+  }, [show.ref, loadSeasons]);
   const [details, setDetails] = useState<Details | null>();
   const [attempt, retry] = useState(0);
   useEffect(() => {
@@ -104,7 +126,19 @@ export function ConfirmWork({
                 confirm();
               }}
             >
-              确认订阅
+              {seasons.length > 1 ? "订阅第 " + show.season + " 季" : "确认订阅"}
+            </Button>
+          )}
+          {subscribeAll && seasons.length > 1 && (
+            <Button
+              disabled={!details || complete}
+              onClick={() => {
+                close();
+                subscribeAll(seasons);
+              }}
+            >
+              {complete ? "已订阅全部 " : "订阅全部 "}
+              {seasons.length} 季
             </Button>
           )}
         </Group>

@@ -36,6 +36,10 @@ struct MediaSubscriptionSearch: View {
         }
       }.font(.caption).foregroundStyle(Color.subscriptionDetail)
     }.subscriptionRow()
+    SubscriptionSearchResults { results }
+  }
+
+  @ViewBuilder private var results: some View {
     if !lookup.message.isEmpty {
       MediaNotice(lookup.message, lookup.noMatches ? .info : .error).subscriptionRow()
     }
@@ -46,7 +50,12 @@ struct MediaSubscriptionSearch: View {
         let existing = key.flatMap { library.data.shows[$0] }
         MediaSubscriptionResult(
           kind: kind, show: result.show, existing: existing, working: saving == result.id,
-          service: service, canPrepare: library.data.canPrepare == true
+          service: service, canPrepare: library.data.canPrepare == true,
+          savedSeasons: Set(
+            library.data.shows.values.compactMap {
+              $0.kind == "series" && $0.ref == result.show.ref ? $0.season : nil
+            }),
+          subscribeAll: kind == .series ? { save(result, seasons: $0) } : nil
         ) {
           if let key { manage(key) } else { save(result) }
         }.disabled(saving != nil)
@@ -59,14 +68,15 @@ struct MediaSubscriptionSearch: View {
     lookup.submit(query, find: service.find)
   }
 
-  private func save(_ result: SubscriptionCandidate) {
+  private func save(_ result: SubscriptionCandidate, seasons: [Int]? = nil) {
     guard saving == nil else { return }
     saving = result.id
     lookup.message = ""
     Task {
       defer { saving = nil }
       do {
-        _ = try await service.send("save", .init(show: result.show))
+        _ = try await service.send(
+          seasons == nil ? "save" : "saveSeasons", .init(show: result.show, seasons: seasons))
         await refresh()
       } catch { lookup.message = error.localizedDescription }
     }
@@ -123,6 +133,8 @@ struct MediaSubscriptionResult: View {
   let working: Bool
   let service: SubscriptionService
   let canPrepare: Bool
+  var savedSeasons: Set<Int> = []
+  var subscribeAll: (([Int]) -> Void)?
   var credit: PerformerCredit?
   @State private var presenting = false
   let action: () -> Void
@@ -166,7 +178,8 @@ struct MediaSubscriptionResult: View {
         .mediaSheet(isPresented: $presenting) {
           SubscriptionDetailsSheet(
             show: show, service: service, canPrepare: canPrepare,
-            subscribe: existing == nil ? action : nil)
+            subscribe: existing == nil ? action : nil, savedSeasons: savedSeasons,
+            subscribeAll: subscribeAll)
         }
       if working {
         MediaLoading().controlSize(.small).accessibilityLabel("保存中")

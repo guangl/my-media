@@ -18,28 +18,53 @@ struct VideoSubscriptionBrowser: View {
   }
 
   var body: some View {
-    List {
-      if library.data.preview {
-        MediaNotice("验收副本 · 仅模拟匹配").subscriptionRow()
-      }
-      if library.data.people != nil {
-        MediaChoiceGroup("搜索方式", selection: $role, options: searchOptions)
-          .onChange(of: role) { lookup.reset() }
-          .subscriptionRow(vertical: 10)
-      }
-      if library.data.people != nil, let role, let scope = PersonScope(kind: kind, role: role) {
-        PersonSubscriptionSearch(
-          scope: scope, library: library, service: service, lookup: lookup, openPerson: openPerson
-        ).id(role)
-      } else {
-        MediaSubscriptionSearch(
-          kind: kind, library: library, service: service, refresh: refresh, manage: manage)
-      }
-      if !message.isEmpty { MediaNotice(message, .error).subscriptionRow() }
+    Group {
+      #if os(macOS)
+        // An NSTextField inside an NSTableView cell can re-enter SwiftUI layout
+        // when AppKit asks for accessibility children during setStringValue.
+        VStack(spacing: 12) { content }
+          .padding(.top, 10).padding(.horizontal, 16)
+      #else
+        List { content }
+      #endif
     }
     .subscriptionList()
     .refreshable { await refresh() }
     .onDisappear { lookup.cancel() }
+  }
+
+  @ViewBuilder private var content: some View {
+    if library.data.preview {
+      MediaNotice("验收副本 · 仅模拟匹配").subscriptionRow()
+    }
+    if library.data.people != nil {
+      MediaChoiceGroup("搜索方式", selection: $role, options: searchOptions)
+        .onChange(of: role) { lookup.reset() }
+        .subscriptionRow(vertical: 10)
+    }
+    if library.data.people != nil, let role, let scope = PersonScope(kind: kind, role: role) {
+      PersonSubscriptionSearch(
+        scope: scope, library: library, service: service, lookup: lookup, openPerson: openPerson
+      ).id(role)
+    } else {
+      MediaSubscriptionSearch(
+        kind: kind, library: library, service: service, refresh: refresh, manage: manage)
+    }
+    if !message.isEmpty { MediaNotice(message, .error).subscriptionRow() }
+  }
+}
+
+/// On iOS the parent list scrolls the controls and results together.
+struct SubscriptionSearchResults<Rows: View>: View {
+  @ViewBuilder let rows: () -> Rows
+
+  var body: some View {
+    #if os(macOS)
+      List { rows() }.subscriptionList()
+        .padding(.horizontal, -16)
+    #else
+      rows()
+    #endif
   }
 }
 
@@ -55,10 +80,13 @@ private struct PersonSubscriptionSearch: View {
   var body: some View {
     Group {
       search
-      if lookup.noMatches {
-        MediaInlineState("没有找到匹配的人物", icon: "magnifyingglass").subscriptionRow()
-      } else if !lookup.message.isEmpty {
-        MediaNotice(lookup.message, .error).subscriptionRow()
+      SubscriptionSearchResults {
+        if lookup.noMatches {
+          MediaInlineState("没有找到匹配的人物", icon: "magnifyingglass").subscriptionRow()
+        } else if !lookup.message.isEmpty {
+          MediaNotice(lookup.message, .error).subscriptionRow()
+        }
+        matches
       }
     }
     .privacySensitive(scope.kind == .avCode)
@@ -86,6 +114,9 @@ private struct PersonSubscriptionSearch: View {
           description: Text("搜索姓名后，可选择已有作品或订阅新作。"))
       }
     }.subscriptionRow()
+  }
+
+  @ViewBuilder private var matches: some View {
     if !lookup.matches.isEmpty {
       SubscriptionHeading(title: "选择" + scope.role.label, count: "共 \(lookup.matches.count) 人")
       ForEach(lookup.matches) { person in

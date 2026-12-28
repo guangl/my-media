@@ -35,6 +35,8 @@ fn allowed(action: &str) -> bool {
             | "torrent"
             | "preview"
             | "save"
+            | "seasons"
+            | "saveSeasons"
             | "delete"
             | "toggle"
             | "refresh"
@@ -76,7 +78,13 @@ async fn forward(
         && prefetch::enabled()
         && let Some(pool) = database.configured()
     {
-        let result = subscriptions::prepare::details(pool, &payload).await;
+        let result = tokio::time::timeout(
+            Duration::from_secs(30),
+            subscriptions::prepare::details(pool, &payload),
+        )
+        .await
+        .ok()
+        .flatten();
         return ([("cache-control", "no-store")], Json(result)).into_response();
     }
     if !allowed(&action) {

@@ -7,6 +7,7 @@ struct SubscriptionRequest: Encodable, Sendable {
   var season: Int?
   var key: String?
   var show: SubscriptionShow?
+  var seasons: [Int]?
   var keys: [String]?
   var enabled: Bool?
   var tag: String?
@@ -25,7 +26,7 @@ struct SubscriptionRequest: Encodable, Sendable {
   var bgm: Int?
 
   enum CodingKeys: String, CodingKey {
-    case kind, season, key, show, keys, enabled, tag, link, disconnect, minutes, compact
+    case kind, season, key, show, seasons, keys, enabled, tag, link, disconnect, minutes, compact
     case query = "q"
     case operation = "op"
     case role, ref, name, all, creditFilter, includeFC2, releaseDate, bgm
@@ -83,6 +84,17 @@ struct SubscriptionService: Sendable {
     return try JSONDecoder().decode([SubscriptionShow].self, from: bytes)
   }
 
+  func seasons(for show: SubscriptionShow) async throws -> [Int] {
+    guard show.kind == "series", let ref = show.ref else { return [] }
+    struct Listing: Decodable { let seasons: [Int] }
+    let bytes = try await send("seasons", .init(ref: ref))
+    let numbers = try JSONDecoder().decode(Listing.self, from: bytes).seasons
+    guard numbers.allSatisfy({ (1...999).contains($0) }),
+      numbers == Set(numbers).sorted()
+    else { throw URLError(.cannotParseResponse) }
+    return numbers
+  }
+
   func details(for show: SubscriptionShow) async throws -> SubscriptionDetails? {
     let request = SubscriptionRequest(
       kind: show.kind, season: show.season, ref: show.ref, releaseDate: show.releaseDate,
@@ -113,7 +125,7 @@ struct SubscriptionService: Sendable {
   {
     let request = try makeRequest(action, body)
     let result: (Data, URLResponse)
-    if ["state", "discover", "preview", "details"].contains(action) {
+    if ["state", "discover", "preview", "details", "seasons"].contains(action) {
       result = try await transport.reads.data(for: request)
     } else {
       result = try await transport.send(request)

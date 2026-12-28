@@ -185,18 +185,19 @@ pub(crate) async fn discover(pool: &Db, body: &mut Value) {
     let Some(state) = snapshot(true).await else {
         return;
     };
-    if state["preview"] == true
-        || !state["kinds"]
-            .as_array()
-            .is_some_and(|k| k.iter().any(|v| v == "movie"))
-    {
+    if state["preview"] == true {
         return;
     }
     let libs = libraries(pool).await;
     let candidates: Vec<_> = rows
         .iter()
         .enumerate()
-        .filter(|(_, row)| row["kind"] == "movie")
+        .filter(|(_, row)| {
+            (row["kind"] == "movie" || row["kind"] == "series")
+                && state["kinds"]
+                    .as_array()
+                    .is_some_and(|k| k.contains(&row["kind"]))
+        })
         .filter_map(|(i, row)| Some((i, work(row, &libs)?)))
         .take(8)
         .collect();
@@ -222,9 +223,21 @@ fn apply_details(row: &mut Value, fields: &Value) {
         return;
     }
     let details = view(fields);
-    if let Some(poster) = details["poster"].as_str() {
+    if row["kind"] != "series"
+        && let Some(poster) = details["poster"].as_str()
+    {
         // Older Apple clients understand TMDB thumbnails but not server paths.
         row["image"] = json!(fields["_preview"].as_str().unwrap_or(poster));
+    }
+    if row["kind"] == "series"
+        && let Some(title) = details["title"].as_str()
+        && title.chars().count() <= 300
+        && fields["_titleLocale"].is_string()
+    {
+        if row["originalTitle"].as_str().is_none_or(str::is_empty) {
+            row["originalTitle"] = row["title"].clone();
+        }
+        row["title"] = json!(title);
     }
     row["details"] = details;
 }
@@ -239,7 +252,16 @@ pub(crate) async fn details(pool: &Db, show: &Value) -> Option<Value> {
         return None;
     }
     let w = work(show, &libraries(pool).await)?;
-    let fields = metadata::prepare(pool, &w, false).await?;
+    let raw = metadata::prepare(pool, &w, false).await?;
+    let fields = if w.kind == "av" {
+        raw
+    } else {
+        timeout(Duration::from_secs(15), metadata::prepare(pool, &w, true))
+            .await
+            .ok()
+            .flatten()
+            .unwrap_or(raw)
+    };
     let mut result = view(&fields);
     // A performer catalogue may list the DVD after the digital release.
     if w.kind == "av"

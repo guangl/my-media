@@ -159,12 +159,14 @@ function VideoResults({
       : undefined,
   );
   const subscriptions = useMemo(() => indexSubscriptions(data.shows, kind), [data.shows, kind]);
-  function save(show: Show, key: string | number) {
+  function save(show: Show, key: string | number, seasons?: number[]) {
     setSaving(key);
     const item = show.credit
       ? { kind: show.kind, ref: show.ref, title: show.title, releaseDate: show.releaseDate }
       : show;
-    void send("save", { show: item }).finally(() => setSaving(undefined));
+    void send(seasons ? "saveSeasons" : "save", { show: item, seasons }).finally(() =>
+      setSaving(undefined),
+    );
   }
   const checked = results.find((row) => row.show === checking);
   return (
@@ -172,6 +174,14 @@ function VideoResults({
       {checked && (
         <ConfirmWork
           show={checked.show}
+          savedSeasons={Object.values(data.shows)
+            .filter((s) => s.kind === "series" && s.ref === checked.show.ref)
+            .map((s) => s.season)}
+          subscribeAll={
+            !busy && kind === "series"
+              ? (seasons) => save(checked.show, checked.key, seasons)
+              : undefined
+          }
           close={() => setChecking(undefined)}
           confirm={
             subscriptions.has(checked.key) || busy

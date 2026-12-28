@@ -120,3 +120,21 @@ fn search_retains_identity_and_only_adds_compatible_public_details() {
     assert!(row["details"].get("_credits").is_none());
     assert!(row["details"].get("_movieLinks").is_none());
 }
+
+#[test]
+fn series_discovery_preserves_source_identity_for_downloads() {
+    let mut row = json!({"kind":"series","ref":"tvmaze:42","title":"99.9","year":2016,"image":"https://static.tvmaze.com/image.jpg"});
+    super::apply_details(
+        &mut row,
+        &json!({"title":"中文剧名","date":"2016-04-17","_titleLocale":"zh-CN","poster":format!("/images/posters/{}-1440-q90-v1.webp","a".repeat(64))}),
+    );
+    assert_eq!(row["title"], "中文剧名");
+    assert_eq!(row["image"], "https://static.tvmaze.com/image.jpg");
+    assert_eq!(row["originalTitle"], "99.9");
+    assert_eq!(row["ref"], "tvmaze:42");
+    super::apply_details(
+        &mut row,
+        &json!({"title":"另一部","date":"2019-04-17","_titleLocale":"zh-CN"}),
+    );
+    assert_eq!(row["title"], "中文剧名");
+}

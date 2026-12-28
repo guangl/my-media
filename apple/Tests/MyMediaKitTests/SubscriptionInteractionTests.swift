@@ -6,6 +6,21 @@
   @testable import MyMediaKit
 
   @Suite(.serialized) @MainActor struct SubscriptionInteractionTests {
+    @Test func seriesUsesTheConfirmedSeasonListInOneRequest() async throws {
+      let fixture = SubscriptionFixture()
+      let service = fixture.service
+      let show = SubscriptionShow(
+        kind: "series", title: "海岸", bgm: 0, day: 0, total: 0, ref: "tvmaze:42", season: 1)
+      let seasons = try await service.seasons(for: show)
+      #expect(seasons == [1, 3])
+      #expect(fixture.requests("seasons").first?["ref"] as? String == show.ref)
+      _ = try await service.send("saveSeasons", .init(show: show, seasons: seasons))
+      #expect(fixture.requests("saveSeasons").first?["seasons"] as? [Int] == [1, 3])
+      #expect(fixture.saved["season-1"]?["season"] as? Int == 1)
+      #expect(fixture.saved["season-3"]?["season"] as? Int == 3)
+      #expect(fixture.requests("save").isEmpty)
+    }
+
     @Test func subscriptionEditorKeepsCancellationSeparateFromToggle() async throws {
       let fixture = SubscriptionFixture()
       let data = try await fixture.service.library().data
@@ -147,6 +162,31 @@
       fixture.details = [:]
       let empty = try await fixture.service.details(for: show)
       #expect(empty == nil)
+    }
+
+    @Test func seriesSearchAcceptsNewInputAfterNoMatches() async throws {
+      let fixture = SubscriptionFixture()
+      let screen = SubscriptionWindow(
+        SubscriptionContent(service: fixture.service, page: .search(.series)))
+      defer { screen.close() }
+      try await screen.wait("series fields") { screen.fields.count == 2 }
+      let table = try #require(screen.controls(NSTableView.self).first)
+      let query = try #require(screen.fields.first)
+      #expect(screen.fields.allSatisfy { !$0.isDescendant(of: table) })
+      try screen.fill("空结果")
+      try await screen.search()
+      try await screen.wait("no matches") { screen.rows == 1 }
+      let frame = query.convert(query.bounds, to: nil)
+      try screen.click(CGPoint(x: frame.maxX + 20, y: frame.midY))
+      try await screen.wait("clear query") { query.stringValue.isEmpty && screen.rows == 0 }
+      #expect(screen.fields.first === query)
+      try screen.fill("99.9% 刑辩律师")
+      try screen.fill("2", field: 1)
+      try await screen.search()
+      try await screen.wait("second result") { screen.rows == 2 }
+      #expect(fixture.requests("discover").count == 2)
+      #expect(fixture.requests("discover").last?["q"] as? String == "99.9% 刑辩律师")
+      #expect(fixture.requests("discover").last?["season"] as? Int == 2)
     }
 
     @Test func subscriptionSeriesSearchSubmitsTheChosenSeasonAndSavesItsResult() async throws {

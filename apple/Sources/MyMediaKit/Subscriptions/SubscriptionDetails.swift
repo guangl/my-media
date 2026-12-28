@@ -25,6 +25,9 @@ struct SubscriptionDetailsSheet: View {
   let canPrepare: Bool
   var work: SubscriptionSnapshot.Item?
   var subscribe: (() -> Void)?
+  var savedSeasons: Set<Int> = []
+  var subscribeAll: (([Int]) -> Void)?
+  @State private var seasons: [Int] = []
   @Environment(\.dismiss) private var dismiss
   @Environment(\.dynamicTypeSize) private var typeSize
   @State private var loaded: SubscriptionDetails?
@@ -52,17 +55,32 @@ struct SubscriptionDetailsSheet: View {
           }
         }.frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
       }.scrollBounceBehavior(.basedOnSize)
+      if let subscribeAll, seasons.count > 1 {
+        let complete = savedSeasons.isSuperset(of: seasons)
+        Button {
+          dismiss()
+          subscribeAll(seasons)
+        } label: {
+          Text((complete ? "已订阅全部 " : "订阅全部 ") + String(seasons.count) + " 季")
+            .frame(maxWidth: .infinity)
+        }.buttonStyle(MediaButtonStyle(.primary)).disabled(complete)
+      }
       if let subscribe {
         Button {
           dismiss()
           subscribe()
         } label: {
-          Label("订阅", systemImage: "plus").frame(maxWidth: .infinity)
+          Label(seasons.count > 1 ? "订阅第 \(show.season ?? 1) 季" : "订阅", systemImage: "plus").frame(
+            maxWidth: .infinity)
         }.buttonStyle(MediaButtonStyle(.primary))
       }
     }
     .padding(.horizontal, 22).padding(.top, 10).padding(.bottom, 20)
     .privacySensitive(show.kind == "av")
+    .task(id: show.ref) {
+      guard subscribeAll != nil else { return }
+      seasons = (try? await service.seasons(for: show)) ?? []
+    }
     .task(id: attempt) {
       guard canPrepare, details?.hasContent != true else { return }
       failure = ""

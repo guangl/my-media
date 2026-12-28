@@ -68,11 +68,21 @@
       let frame = input.convert(input.bounds, to: nil)
       // The search field includes a clear button. Submit at the trailing end of its row.
       let table = try #require(controls(NSTableView.self).first)
+      if !input.isDescendant(of: table) {
+        try click(NSPoint(x: window.contentLayoutRect.maxX - 42, y: frame.midY))
+        return
+      }
       let row = table.row(at: table.convert(NSPoint(x: frame.midX, y: frame.midY), from: nil))
       try #require((0..<table.numberOfRows).contains(row))
       let bounds = table.rect(ofRow: row)
       let target = table.convert(NSPoint(x: bounds.maxX - 46, y: bounds.midY), to: nil)
       try click(NSPoint(x: target.x, y: frame.midY))
+    }
+
+    func selectLastSearchMode() throws {
+      let input = try #require(fields.first)
+      let frame = input.convert(input.bounds, to: nil)
+      try click(NSPoint(x: window.contentLayoutRect.maxX - 64, y: frame.midY + 54))
     }
 
     func press(_ button: NSButton) throws {

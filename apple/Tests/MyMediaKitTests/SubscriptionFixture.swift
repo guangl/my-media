@@ -98,6 +98,12 @@
 
     private func write(_ action: String, body: Object) {
       switch action {
+      case "saveSeasons":
+        if let show = body["show"] as? Object, let seasons = body["seasons"] as? [Int] {
+          for number in seasons {
+            saved["season-\(number)"] = show.merging(["season": number]) { _, value in value }
+          }
+        }
       case "save":
         if let show = body["show"] as? Object { saved["added"] = show }
       case "delete":
@@ -135,6 +141,8 @@
         result = state
       } else if action == "discover" {
         result = discovery(body)
+      } else if action == "seasons" {
+        result = ["seasons": [1, 3]]
       } else if action == "details" {
         result = details
       } else {

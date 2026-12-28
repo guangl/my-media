@@ -73,14 +73,9 @@ impl Source {
         Some(hit["title"].as_str()?.to_owned())
     }
 
-    pub(in crate::metadata::source) async fn chinese_season(
-        &self,
-        maze: &str,
-        fields: &Value,
-        season: u32,
-    ) -> Option<(String, String)> {
+    async fn verified_series(&self, maze: &str, fields: &Value) -> Option<(String, Value)> {
         let imdb = fields["imdb"].as_str()?.strip_prefix("tt")?;
-        if self.name != "wikidata" || !valid_id("tvmaze", maze) || season == 0 {
+        if self.name != "wikidata" || !valid_id("tvmaze", maze) {
             return None;
         }
         if !(7..=12).contains(&imdb.len()) || !imdb.bytes().all(|c| c.is_ascii_digit()) {
@@ -105,6 +100,32 @@ impl Source {
         {
             return None;
         }
+        let item = series.clone();
+        Some((id, item))
+    }
+
+    pub(in crate::metadata) async fn series_title(
+        &self,
+        maze: &str,
+        fields: &Value,
+    ) -> Option<String> {
+        let (id, item) = self.verified_series(maze, fields).await?;
+        let data = super::super::fields(&item, &id, &self.lang).ok()?;
+        let title = data["title"].as_str()?;
+        crate::metadata::chinese_text(title).then(|| title.to_owned())
+    }
+
+    pub(in crate::metadata::source) async fn chinese_season(
+        &self,
+        maze: &str,
+        fields: &Value,
+        season: u32,
+    ) -> Option<(String, String)> {
+        if season == 0 {
+            return None;
+        }
+        let (id, item) = self.verified_series(maze, fields).await?;
+        let series = &item;
         let linked = numbered_link(series, "P527", season)?;
         let data = self
             .shared_checked(
