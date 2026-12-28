@@ -38,7 +38,7 @@ struct DownloadButton: View {
         }
       }
       .disabled(!clip.playable)
-      .sheet(
+      .mediaSheet(
         isPresented: $flow.selecting,
         onDismiss: { flow.closeSelection() },
         content: {
@@ -47,7 +47,7 @@ struct DownloadButton: View {
           }
         }
       )
-      .sheet(isPresented: $flow.managing) { DownloadsView(client: client, store: store) }
+      .mediaSheet(isPresented: $flow.managing) { DownloadsView(client: client, store: store) }
     }
   }
 }

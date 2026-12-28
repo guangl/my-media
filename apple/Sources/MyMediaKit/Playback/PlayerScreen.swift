@@ -268,7 +268,7 @@ extension PlayerScreen {
             toggle: { player.pause(!player.paused) },
             skip: { player.skipBy($0 * skip) }, back: returnFromPlayer)
       )
-      .sheet(isPresented: $showingKeys) { keyGuide }
+      .mediaSheet(isPresented: $showingKeys) { keyGuide }
       .modifier(
         DisplayAdaptation(
           window: playbackWindow, fullscreen: fullscreen, model: player, sdr: $displaySDR)
@@ -322,7 +322,7 @@ extension PlayerScreen {
       if active { autoNext = nil }
       interaction = Date()
     }
-    .sheet(isPresented: $showDownloads) {
+    .mediaSheet(isPresented: $showDownloads) {
       if let store = DownloadStore.shared { DownloadsView(client: client, store: store) }
     }
     .task(id: clip.id) { await loadNeighbors() }

@@ -207,7 +207,7 @@ public struct MediaHome: View {
         }.menuIndicator(.hidden).tint(.primary)
       }
     }
-    .sheet(item: $panel) { $0.content(client) }
+    .mediaSheet(item: $panel) { $0.content(client) }
     .onAppear { recent = searches.values }
     .task(id: refreshID) { await connect() }
   }

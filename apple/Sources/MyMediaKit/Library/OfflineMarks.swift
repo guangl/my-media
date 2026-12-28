@@ -137,7 +137,7 @@ struct OfflineMarkButton: View {
         if let batchAction { batchAction() } else { batch = true }
       }
       .buttonStyle(MediaButtonStyle(.inline))
-      .sheet(isPresented: $batch) {
+      .mediaSheet(isPresented: $batch) {
         BatchMarks(client: client, clip: clip)
       }
     }

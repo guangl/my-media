@@ -116,7 +116,7 @@ struct PlaylistLibrary: View {
             }
           }
         #endif
-        .sheet(isPresented: $creating) { PlaylistEditor(store: store, list: .new()) }
+        .mediaSheet(isPresented: $creating) { PlaylistEditor(store: store, list: .new()) }
         .task { await store.sync() }
       }
       .frame(minWidth: 300, minHeight: 380)
@@ -228,7 +228,7 @@ struct PlaylistLibrary: View {
         compact = $0
       }
       .mediaPanelTheme()
-      .interactiveDismissDisabled(dirty)
+      .mediaDismissDisabled(dirty)
       .onAppear { if selection == nil { selection = initialID } }
       .task {
         await store.sync()

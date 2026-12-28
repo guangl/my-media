@@ -115,7 +115,7 @@ struct CatalogSearch: View {
     }
     .onChange(of: storageKey, initial: true) { lists = LibraryLists.read(storageKey) }
     .onChange(of: lists) { lists.write(storageKey) }
-    .sheet(
+    .mediaSheet(
       isPresented: $editing,
       content: {
         CatalogFilters(lists: $lists)
@@ -306,7 +306,7 @@ struct LibraryTiles: View {
         phoneRules: $lists.current, editFilters: { editing = true },
         sectionName: source.name, sectionCount: count, expanded: expanded
       ).id(query)
-        .sheet(isPresented: $editing) { CatalogFilters(lists: $lists) }
+        .mediaSheet(isPresented: $editing) { CatalogFilters(lists: $lists) }
         .onChange(of: lists) { lists.write(LibraryLists.key(client.address, source.id)) }
     }
   }

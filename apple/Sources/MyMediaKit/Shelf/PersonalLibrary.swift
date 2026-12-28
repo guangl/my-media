@@ -53,7 +53,7 @@ struct PersonalLibrary: View {
       #if os(iOS)
         .toolbar(.hidden, for: .navigationBar)
       #endif
-      .sheet(item: $panel) { destination($0) }
+      .mediaSheet(item: $panel) { destination($0) }
       .task(id: panel) { if panel == nil { await refresh() } }
       .refreshable { await refresh() }
       .task(id: DownloadStore.shared?.revision) {

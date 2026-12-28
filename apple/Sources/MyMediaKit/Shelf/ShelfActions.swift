@@ -73,7 +73,7 @@ struct ShelfActions: View {
         Text("加入播放列表")
       }
     }
-    .sheet(isPresented: $adding) {
+    .mediaSheet(isPresented: $adding) {
       PlaylistDestination(
         store: store, selection: PlaylistSelection(item: item, episodes: episodes), source: item)
     }
@@ -222,7 +222,7 @@ struct PlaylistDestination: View {
           Button("关闭", systemImage: "xmark") { dismiss() }.disabled(saving)
         }
       }
-      .interactiveDismissDisabled(saving)
+      .mediaDismissDisabled(saving)
       .overlay { if saving { MediaLoading() } }
       .alert(result, isPresented: Binding(get: { !result.isEmpty }, set: { _ in result = "" })) {
         Button("好") { dismiss() }

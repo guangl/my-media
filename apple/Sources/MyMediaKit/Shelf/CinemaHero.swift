@@ -48,7 +48,7 @@ struct FeatureBanner: View {
             Button(stopped ? "开始轮播" : "暂停轮播") { stopped.toggle() }
           }
         }
-        .sheet(isPresented: $adding) { PlaylistDestination(store: store, items: [item.id]) }
+        .mediaSheet(isPresented: $adding) { PlaylistDestination(store: store, items: [item.id]) }
         .task(id: item.id, priority: .utility) {
           await RecentEpisodes.shared.prepareFeatured(item, client: store.client)
         }

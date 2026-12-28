@@ -254,7 +254,7 @@ extension ClipDetail {
       .toolbar { ToolbarItem(placement: .primaryAction) { moreActions } }
     #endif
     .navigationDestination(isPresented: $order) { WatchOrder(client: client, clip: item) }
-    .sheet(
+    .mediaSheet(
       isPresented: $deletion.shown, onDismiss: { deletionTarget = nil },
       content: {
         if let target = deletionTarget {

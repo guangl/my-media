@@ -56,6 +56,7 @@ public struct ConnectionView: View {
                 .frame(height: min(240, CGFloat(rows.count) * 72))
             }
           }.padding(24).frame(minWidth: 360, idealWidth: 480, maxWidth: .infinity)
+            .mediaDismissDisabled(validation.busy || (editingAddress && input != address))
         } else {
           settings
         }
@@ -167,7 +168,7 @@ public struct ConnectionView: View {
       scans
     }.formStyle(.grouped)
       #if os(iOS)
-        .sheet(isPresented: $editingAddress) {
+        .mediaSheet(isPresented: $editingAddress) {
           NavigationStack {
             Form {
               Section("服务器地址") {
@@ -197,7 +198,7 @@ public struct ConnectionView: View {
                 Button("取消") { editingAddress = false }.disabled(validation.busy)
               }
             }
-          }.presentationDetents([.medium, .large]).interactiveDismissDisabled(validation.busy)
+          }.presentationDetents([.medium, .large]).mediaDismissDisabled(validation.busy)
         }
       #endif
   }

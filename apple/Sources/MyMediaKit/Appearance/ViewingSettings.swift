@@ -111,15 +111,15 @@ struct ViewingSettings: View {
       .toggleStyle(MediaSwitchStyle())
       #if os(macOS)
         .onAppear { rows = HomeRow.restore(UserDefaults.standard.data(forKey: key) ?? Data()) }
-        .sheet(isPresented: $editingHome) {
+        .mediaSheet(isPresented: $editingHome) {
           HomeLayout(rows: $rows)
           .onChange(of: rows) {
             UserDefaults.standard.set(try? JSONEncoder().encode(rows), forKey: key)
           }
         }
       #endif
-      .sheet(isPresented: $editingTheme) { if let theme { ThemeEditor(store: theme) } }
-      .sheet(isPresented: $cached) {
+      .mediaSheet(isPresented: $editingTheme) { if let theme { ThemeEditor(store: theme) } }
+      .mediaSheet(isPresented: $cached) {
         LibraryPanel.cached(.shared).content(client)
       }
   }

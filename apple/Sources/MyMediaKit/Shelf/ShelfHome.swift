@@ -82,12 +82,12 @@ public struct ShelfHome: View {
           }
         }
         .onDisappear { commitDismissal() }
-        .sheet(isPresented: $styling) { if let theme { ThemeEditor(store: theme) } }
-        .sheet(
+        .mediaSheet(isPresented: $styling) { if let theme { ThemeEditor(store: theme) } }
+        .mediaSheet(
           isPresented: $settings, onDismiss: { refresh += 1 },
           content: { HomeLayout(rows: $rows) }
         )
-        .sheet(
+        .mediaSheet(
           isPresented: $playlists, onDismiss: { refresh += 1 },
           content: { PlaylistLibrary(store: store) }
         )

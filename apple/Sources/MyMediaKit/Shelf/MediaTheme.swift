@@ -96,3 +96,97 @@ struct MediaBrand: View {
     }.font(.title2.bold()).foregroundStyle(.primary)
   }
 }
+
+extension View {
+  func mediaSheet<Panel: View>(
+    isPresented: Binding<Bool>, onDismiss: (() -> Void)? = nil,
+    @ViewBuilder content: @escaping () -> Panel
+  ) -> some View {
+    sheet(isPresented: isPresented, onDismiss: onDismiss) {
+      content().mediaSheetBackground()
+    }
+  }
+
+  func mediaSheet<Item: Identifiable, Panel: View>(
+    item: Binding<Item?>, onDismiss: (() -> Void)? = nil,
+    @ViewBuilder content: @escaping (Item) -> Panel
+  ) -> some View {
+    sheet(item: item, onDismiss: onDismiss) { value in
+      content(value).mediaSheetBackground()
+    }
+  }
+
+  func mediaDismissDisabled(_ blocked: Bool) -> some View {
+    interactiveDismissDisabled(blocked)
+      #if os(macOS)
+        .preference(key: SheetDismissBlocked.self, value: blocked)
+      #endif
+  }
+
+  private func mediaSheetBackground() -> some View {
+    #if os(macOS)
+      backgroundPreferenceValue(SheetDismissBlocked.self) { blocked in
+        SheetBackgroundClick(blocked: blocked)
+      }
+    #else
+      self
+    #endif
+  }
+}
+
+#if os(macOS)
+  private struct SheetDismissBlocked: PreferenceKey {
+    static let defaultValue = false
+    static func reduce(value: inout Bool, nextValue: () -> Bool) {
+      value = value || nextValue()
+    }
+  }
+
+  private struct SheetBackgroundClick: NSViewRepresentable {
+    @Environment(\.dismiss) private var dismiss
+    let blocked: Bool
+
+    func makeNSView(context: Context) -> Anchor { Anchor() }
+    func updateNSView(_ view: Anchor, context: Context) {
+      view.closeSheet = blocked ? nil : { dismiss() }
+    }
+    static func dismantleNSView(_ view: Anchor, coordinator: ()) { view.stop() }
+
+    final class Anchor: NSView {
+      var closeSheet: (() -> Void)?
+      private var monitor: Any?
+
+      override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+      func stop() {
+        if let monitor { NSEvent.removeMonitor(monitor) }
+        monitor = nil
+      }
+
+      override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        stop()
+        guard window != nil else { return }
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
+          guard let self, let sheet = self.window, let parent = sheet.sheetParent,
+            parent.attachedSheet === sheet, sheet.attachedSheet == nil,
+            let target = event.window
+          else { return event }
+          // A nested sheet can receive a click over any ancestor, including the main window.
+          var root = parent
+          var belongs = target === sheet || target === parent
+          while let ancestor = root.sheetParent {
+            root = ancestor
+            belongs = belongs || target === root
+          }
+          let point = target.convertPoint(toScreen: event.locationInWindow)
+          guard belongs, !sheet.frame.contains(point),
+            root.frame.contains(point) || parent.frame.contains(point)
+          else { return event }
+          self.closeSheet?()
+          return nil
+        }
+      }
+    }
+  }
+#endif

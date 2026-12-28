@@ -215,7 +215,7 @@ struct PlaylistManagement: View {
     }
     .fixedSize()
     .accessibilityLabel("管理播放列表“\(list.title)”")
-    .sheet(isPresented: $editing) {
+    .mediaSheet(isPresented: $editing) {
       #if os(macOS)
         PlaylistLibrary(store: store, initialID: list.id)
       #else

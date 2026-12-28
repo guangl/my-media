@@ -102,10 +102,10 @@ public struct MediaShell: View {
             }
           }
           .animation(.smooth(duration: 0.24), value: styling)
-          .sheet(isPresented: $connection) {
+          .mediaSheet(isPresented: $connection) {
             ConnectionView(compact: true).mediaPanelTheme()
           }
-          .sheet(isPresented: $editing) { PlaylistLibrary(store: store) }
+          .mediaSheet(isPresented: $editing) { PlaylistLibrary(store: store) }
           .onChange(of: store.data.playlists.map(\.id)) { old, new in
             if case .playlist(let id) = route, old.contains(id), !new.contains(id) { route = .home }
           }
@@ -133,7 +133,7 @@ public struct MediaShell: View {
     }
     #if os(macOS)
       .focusedSceneValue(\.mediaNavigation, navigation)
-      .sheet(isPresented: $updates) { UpdatePanel(server: client.address).mediaPanelTheme() }
+      .mediaSheet(isPresented: $updates) { UpdatePanel(server: client.address).mediaPanelTheme() }
       .background(
         WindowAppearance(selection: appearance)
           .task {
@@ -155,7 +155,7 @@ public struct MediaShell: View {
       .fullScreenCover(item: PhoneActions.shared.presentation(playback: true)) { target in
         PhoneDestination(client: client, target: target)
       }
-      .sheet(item: PhoneActions.shared.presentation(playback: false)) { target in
+      .mediaSheet(item: PhoneActions.shared.presentation(playback: false)) { target in
         PhoneDestination(client: client, target: target)
       }
     #endif
@@ -177,7 +177,7 @@ public struct MediaShell: View {
         }.font(.caption).mediaNotice()
       }
     }
-    .sheet(isPresented: $reviewingProgress) { RejectedProgress(client: client) }
+    .mediaSheet(isPresented: $reviewingProgress) { RejectedProgress(client: client) }
     .task {
       while !Task.isCancelled {
         await ViewingClock.shared.refresh(client)

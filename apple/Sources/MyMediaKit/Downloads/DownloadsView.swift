@@ -80,7 +80,9 @@ struct DownloadsView: View {
               Button("存储管理", systemImage: "internaldrive") { storage = true }
               if !embedded { Button("完成") { dismiss() } }
             }
-            .sheet(isPresented: $storage) { DownloadStorage(store: store, server: client.address) }
+            .mediaSheet(isPresented: $storage) {
+              DownloadStorage(store: store, server: client.address)
+            }
         #endif
       }
       .overlay {
@@ -264,7 +266,7 @@ extension DownloadsView {
           Label("更多操作", systemImage: "ellipsis.circle").labelStyle(.iconOnly)
         }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("更多操作")
       }.mediaCard()
-        .sheet(
+        .mediaSheet(
           isPresented: Binding(
             get: { batchCopy?.key == row.key }, set: { if !$0 { batchCopy = nil } })
         ) {

@@ -300,7 +300,7 @@ struct SourceDeletion: View {
             Button(model.needsReview ? "关闭" : "取消") { model.shown = false }.disabled(model.busy)
           }
         }
-    }.interactiveDismissDisabled(model.busy)
+    }.mediaDismissDisabled(model.busy)
       .task(id: model.scope) {
         guard model.scope == "batch", clip.supportsEpisodes, complete == nil else { return }
         batchFailed = false
