@@ -3,7 +3,11 @@ use crate::{db, media, resources};
 use media_format_core::Subtitle;
 use std::{path::Path, process::Stdio};
 use subtitle_core::{self as srt, Cue, Work};
-use tokio::{fs, io::AsyncReadExt, process::Command};
+use tokio::{
+    fs,
+    io::{AsyncBufReadExt, AsyncReadExt, BufReader},
+    process::Command,
+};
 
 #[cfg(test)]
 pub(super) use review::Dialogue;
@@ -72,7 +76,17 @@ pub(super) async fn existing(path: &Path, index: usize) -> Work<Vec<Cue>> {
     srt::parse(&output(cmd, 4 * 1024 * 1024).await?)
 }
 
-async fn transcribe(path: &Path) -> Work<Vec<Cue>> {
+fn whisper_percent(line: &[u8]) -> Option<u8> {
+    let (_, value) = std::str::from_utf8(line)
+        .ok()?
+        .trim()
+        .split_once(": progress =")?;
+    let percent = value.trim().strip_suffix('%')?.parse::<u8>().ok()?;
+    (1..=100).contains(&percent).then_some(percent)
+}
+
+async fn transcribe(pool: &db::Db, task: &Task) -> Work<Vec<Cue>> {
+    let path = Path::new(&task.path);
     let model = setting("MYMEDIA_WHISPER_MODEL").ok_or("没有文字字幕，请配置本地 Whisper 模型")?;
     // Avoid decoding up to six hours of audio when the model mount is missing.
     if !fs::metadata(&model)
@@ -104,16 +118,42 @@ async fn transcribe(path: &Path) -> Work<Vec<Cue>> {
     {
         return Err("无法提取转写音轨");
     }
-    if !tool("whisper-cli")
-        .args(["-m", &model, "-t", "2", "-l", "auto", "-osrt", "-of"])
+    let failed = "本地转写失败，请检查 whisper-cli 和模型";
+    let mut child = tool("whisper-cli")
+        .args(["-m", &model, "-t", "2", "-l", "auto", "-pp", "-osrt", "-of"])
         .arg(temp.path().join("transcript"))
         .arg("-f")
         .arg(wav)
-        .status()
-        .await
-        .is_ok_and(|s| s.success())
-    {
-        return Err("本地转写失败，请检查 whisper-cli 和模型");
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|_| failed)?;
+    // Consume diagnostics without retaining paths or speech. Keep the frame
+    // counter separate: this percentage only describes the transcription step.
+    let mut reader = BufReader::new(child.stderr.take().ok_or(failed)?);
+    let mut line = Vec::new();
+    let mut last = 0;
+    loop {
+        line.clear();
+        if (&mut reader)
+            .take(4096)
+            .read_until(b'\n', &mut line)
+            .await
+            .map_err(|_| failed)?
+            == 0
+        {
+            break;
+        }
+        if let Some(n) = whisper_percent(&line)
+            && (n >= last + 5 || (n == 100 && last < n))
+        {
+            if let Err(super::STALE) = task.stage(pool, &format!("本地音轨转写 {n}%")).await {
+                return Err(super::STALE);
+            }
+            last = n;
+        }
+    }
+    if !child.wait().await.is_ok_and(|s| s.success()) {
+        return Err(failed);
     }
     srt::parse(&providers::local(&temp.path().join("transcript.srt")).await?)
 }

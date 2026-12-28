@@ -43,9 +43,10 @@ from pathlib import Path
 args = sys.argv[1:]
 model = Path(os.environ["MYMEDIA_WHISPER_MODEL"])
 assert model.read_bytes() == b"fixture-model"
-assert args[:8] == ["-m", str(model), "-t", "2", "-l", "auto", "-osrt", "-of"]
-assert len(args) == 11 and args[9] == "-f"
-output, audio = Path(args[8]), Path(args[10])
+assert args[:9] == ["-m", str(model), "-t", "2", "-l", "auto", "-pp", "-osrt", "-of"]
+assert len(args) == 12 and args[10] == "-f"
+output, audio = Path(args[9]), Path(args[11])
+print("whisper_print_progress_callback: progress =  25%", file=sys.stderr)
 assert output == audio.parent / "transcript"
 assert audio.name == "audio.wav" and audio.parent.parent == Path(os.environ["MYMEDIA_DATA_DIR"])
 with wave.open(str(audio), "rb") as wav:

@@ -1,14 +1,17 @@
 import { More } from "../common/More";
 import { Checkbox, Progress, Text, Stack } from "@mantine/core";
 import type { Row } from "./queue";
-import { names, states, bucket, groups, remaining } from "./queue";
+import { names, states, bucket, groups, remaining, jobDuration } from "./queue";
 import type { useJobQueue } from "./useJobQueue";
 
 function WorkProgress({ row }: { row: Row }) {
   const frames = row.phase === "frame_review";
   const done = row.progress ?? 0;
   const total = row.total ?? 0;
-  const eta = remaining(row.elapsed ?? 0, done, total, row.typical);
+  const eta =
+    row.kind === "subtitle" && row.detail?.startsWith("本地音轨转写")
+      ? null
+      : remaining(row.elapsed ?? 0, done, total, row.typical);
   const percent = total > 0 ? Math.min(100, Math.floor((100 * done) / total)) : null;
   return (
     <span className="jobMetrics">
@@ -21,9 +24,9 @@ function WorkProgress({ row }: { row: Row }) {
       )}
       <span className="jobClock">
         {eta !== null
-          ? (done && total ? "预计剩余 " : "按历史估算剩余 ") + eta + " 秒"
+          ? (done && total ? "预计剩余 " : "按历史估算剩余 ") + jobDuration(eta)
           : row.elapsed != null
-            ? "已用 " + Math.floor(row.elapsed) + " 秒"
+            ? "已用 " + jobDuration(row.elapsed)
             : "刚开始"}
       </span>
     </span>

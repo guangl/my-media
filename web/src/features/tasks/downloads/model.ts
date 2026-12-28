@@ -116,6 +116,15 @@ export function downloadRows({ items, jobs }: Pick<Snapshot, "items" | "jobs">) 
   );
 }
 
+// Always use the badge text as the filter key. Lifecycle groups only set
+// ordering and color, so a cancellation never counts as a delivery.
+export function downloadFilters(rows: Download[], current: string) {
+  const counts = new Map<string, number>([["全部", rows.length]]);
+  for (const { status } of rows) counts.set(status, (counts.get(status) ?? 0) + 1);
+  if (!counts.has(current)) counts.set(current, 0);
+  return Array.from(counts, ([value, count]) => ({ value, label: value + " " + count }));
+}
+
 export function transferProgress(job: Job) {
   if (!Number.isFinite(job.progress)) return;
   const value = job.progress >= 1 ? 100 : Math.min(99.9, Math.max(0, job.progress * 100));

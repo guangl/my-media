@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import type { Item, Job } from "../../subscriptions/model";
-import { downloadRows, transferProgress } from "./model";
+import { downloadFilters, downloadRows, transferProgress } from "./model";
 
 const film: Item = {
   id: "movie",
@@ -112,4 +112,19 @@ it("私密订阅在等待和下载时都使用通用标题", () => {
   const [row] = downloadRows({ items, jobs: { job } });
   expect(row.title).toBe("私密视频");
   expect(row.detail).toBeUndefined();
+});
+
+it("筛选直接使用徽标，取消和交付分别计数，刷新保留当前筛选", () => {
+  const rows = downloadRows({
+    items: [{ ...film, kind: "series", status: "待补齐" }],
+    jobs: { a: { ...job, key: "a" }, b: { ...job, state: "取消" }, c: { ...job, state: "完成" } },
+  });
+  expect(downloadFilters(rows, "排队中").map((option) => option.label)).toEqual([
+    "全部 4",
+    "下载中 1",
+    "待补齐 1",
+    "已取消 1",
+    "已交付 1",
+    "排队中 0",
+  ]);
 });

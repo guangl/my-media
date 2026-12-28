@@ -9,7 +9,7 @@ import { FilterChips } from "../../ui/FilterChips";
 import { Notice } from "../../ui/Notice";
 import { Pager } from "../../ui/Pager";
 import { SearchField } from "../../ui/SearchField";
-import { actions, downloadRows, groups, transferProgress } from "./model";
+import { actions, downloadFilters, downloadRows, transferProgress } from "./model";
 import type { Download } from "./model";
 import "./downloads.css";
 
@@ -80,7 +80,7 @@ export function Downloads() {
   const rows = useMemo(() => (data ? downloadRows(data) : []), [data]);
   const text = search.trim().toLowerCase();
   const matches = rows.filter((row) => row.title.toLowerCase().includes(text));
-  const selected = filter === "全部" ? matches : matches.filter((row) => row.group === filter);
+  const selected = filter === "全部" ? matches : matches.filter((row) => row.status === filter);
   const offset = Math.min(start, Math.max(0, Math.ceil(selected.length / pageSize) - 1) * pageSize);
   const online = data?.downloader?.connected;
   const live = data?.live && !data.preview;
@@ -137,15 +137,7 @@ export function Downloads() {
                   setFilter(next);
                   setStart(0);
                 }}
-                options={["全部", ...groups].map((value) => ({
-                  value,
-                  label:
-                    value +
-                    " " +
-                    (value === "全部"
-                      ? matches.length
-                      : matches.filter((row) => row.group === value).length),
-                }))}
+                options={downloadFilters(matches, filter)}
               />
               <SearchField
                 aria-label="搜索下载任务"

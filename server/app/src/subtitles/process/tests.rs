@@ -5,6 +5,7 @@ use super::{
     resolve::Translation,
     review::{Dialogue, sample_time},
     timing::Inspector,
+    whisper_percent,
 };
 use crate::media::{captions, subtitle_text, version};
 use crate::subtitles::{
@@ -460,4 +461,21 @@ async fn automatic_foreign_tracks_do_not_block_native_speech_without_translation
         .unwrap();
     assert!(native.matched);
     assert_eq!(native.cues[0].text, "请在这里等我。");
+}
+
+#[test]
+fn transcribe_only_reports_whisper_progress() {
+    assert_eq!(
+        whisper_percent(b"whisper_print_progress_callback: progress =   5%\n"),
+        Some(5)
+    );
+    assert_eq!(whisper_percent(b"whisper: progress = 100%\r\n"), Some(100));
+    for line in [
+        "full: progress = 101%",
+        "model: 6%",
+        "progress = 23%",
+        "log: progress = 2% extra",
+    ] {
+        assert_eq!(whisper_percent(line.as_bytes()), None);
+    }
 }

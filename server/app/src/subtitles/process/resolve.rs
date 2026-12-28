@@ -299,7 +299,7 @@ async fn resolve(
         inspector.rejected(),
     )?;
     t.stage(pool, "本地音轨转写").await?;
-    let cues = match transcribe(Path::new(&t.path)).await {
+    let cues = match transcribe(pool, t).await {
         Err(reason) if t.auto_fill => {
             tracing::warn!(reason, "本地转写未完成，保留自动查找字幕的任务");
             return Err(if inspector.rejected() {
