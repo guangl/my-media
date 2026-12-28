@@ -187,9 +187,7 @@ export function Editor({
                         .join(" · ")}
                     </p>
                     <p title={c.summary}>{c.summary}</p>
-                    <Button color="cyan" onClick={() => match(c.externalId)}>
-                      使用此匹配
-                    </Button>
+                    <Button onClick={() => match(c.externalId)}>使用此匹配</Button>
                   </div>
                 </div>
               ))}
@@ -279,7 +277,6 @@ export function Editor({
                 : "手动修改的字段会自动锁定，刷新资料时保留。"}
             </span>
             <Button
-              color="cyan"
               disabled={!changes.length && !unlock.length}
               onClick={() => act("edit", { fields: changes, unlock })}
             >

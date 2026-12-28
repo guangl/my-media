@@ -39,19 +39,7 @@ import SwiftUI
   }
 #endif
 
-enum CinemaAppearance: String, CaseIterable, Codable {
-  case dark = "深色"
-  case light = "浅色"
-  case system = "跟随系统"
-  var scheme: ColorScheme? {
-    switch self {
-    case .dark: return .dark
-    case .light: return .light
-    case .system: return nil
-    }
-  }
-}
-
+typealias CinemaAppearance = MediaAppearance
 typealias Cinema = MediaPalette
 
 #if os(macOS)
@@ -100,7 +88,7 @@ struct MediaBrand: View {
     HStack(spacing: 7) {
       #if os(macOS)
         ZStack {
-          Image(systemName: "play.fill").foregroundStyle(Cinema.accent).offset(x: -4)
+          Image(systemName: "play.fill").foregroundStyle(.tint).offset(x: -4)
           Image(systemName: "play.fill").foregroundStyle(.white.opacity(0.55)).offset(x: 4)
         }.accessibilityHidden(true)
       #endif

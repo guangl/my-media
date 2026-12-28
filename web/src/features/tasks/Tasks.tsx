@@ -107,7 +107,6 @@ export function Tasks({
                     disabled={offline || busy}
                     key={action}
                     variant="light"
-                    color="cyan"
                     onClick={() => void act(action)}
                   >
                     {label}

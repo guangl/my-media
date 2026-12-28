@@ -3,7 +3,9 @@ import SwiftUI
 
 package struct ComponentGallery: View {
   @Environment(\.colorScheme) private var systemScheme
-  @State private var appearance: ColorScheme?
+  @State private var playback = GalleryPlayback()
+  @State private var appearance = MediaAppearance.system
+  @State private var amount = 10
   @State private var saved = false
   @State private var disabled = false
   @State private var liked = false
@@ -16,32 +18,30 @@ package struct ComponentGallery: View {
   package init() {}
 
   package var body: some View {
-    let scheme = appearance ?? systemScheme
+    let scheme = appearance.scheme ?? systemScheme
     let accent = MediaPalette.fill(custom, scheme: scheme)
     ScrollView {
       VStack(alignment: .leading, spacing: 22) {
-        MediaSettingRow("预览外观") {
-          Picker("预览外观", selection: $appearance) {
-            Text("跟随").tag(nil as ColorScheme?)
-            Text("浅色").tag(ColorScheme.light as ColorScheme?)
-            Text("深色").tag(ColorScheme.dark as ColorScheme?)
-          }.labelsHidden().pickerStyle(.segmented).frame(width: 186)
-        }
+        MediaAppearancePicker("预览外观", selection: $appearance)
+        section("单选与多选") { GalleryOptions() }
         VStack(alignment: .leading, spacing: 8) {
           MediaHeading("播放器")
-          GalleryPlayer()
+          GalleryPlayer(playback: playback)
           Text("轻点选集、倍速或定时按钮预览菜单。这里的操作只影响预览。")
             .font(.footnote).foregroundStyle(.secondary)
         }
-        section("按钮") { buttons }
+        section("按钮与设置") {
+          buttons
+          Divider()
+          MediaAmount("快进时长", $amount, 1...120, "秒", [5, 10, 15, 30, 60])
+            .disabled(disabled)
+        }
         section("媒体卡片") { artwork }
         section("页面状态") {
-          Picker("页面状态", selection: $pageState) {
-            Text("空列表").tag(GalleryState.empty)
-            Text("加载中").tag(GalleryState.loading)
-            Text("加载失败").tag(GalleryState.failed)
-          }.labelsHidden().pickerStyle(.segmented).frame(maxWidth: 300)
-            .frame(maxWidth: .infinity)
+          MediaChoiceGroup(
+            "页面状态", selection: $pageState,
+            options: [(.empty, "空列表"), (.loading, "加载中"), (.failed, "加载失败")]
+          ).frame(maxWidth: 320).frame(maxWidth: .infinity)
           Group {
             switch pageState {
             case .empty:
@@ -79,6 +79,11 @@ package struct ComponentGallery: View {
       }.padding(18).frame(maxWidth: 720)
         .frame(maxWidth: .infinity)
     }
+    .scrollDisabled(playback.panel != nil)
+    .playerMenus(
+      playback.panel, dismiss: { playback.panel = nil },
+      menu: { GalleryPlayerMenu(playback: playback, panel: $0) }
+    )
     .background(MediaPalette.surface(scheme))
     .foregroundStyle(.primary).tint(accent)
     .environment(\.colorScheme, scheme)
@@ -111,7 +116,7 @@ package struct ComponentGallery: View {
 
   private func previewToggle(_ title: String, isOn: Binding<Bool>) -> some View {
     MediaSettingRow(title) {
-      Toggle(title, isOn: isOn).labelsHidden().toggleStyle(.switch)
+      Toggle(title, isOn: isOn).labelsHidden().toggleStyle(MediaSwitchStyle())
     }
   }
 
@@ -162,9 +167,50 @@ package struct ComponentGallery: View {
   }
 }
 
+private struct GalleryOptions: View {
+  @State private var quality = "自动"
+  @State private var fields: Set<String> = ["片名", "年份", "海报"]
+  @State private var languages: Set<String> = ["普通话", "英语"]
+  @State private var disabled = false
+  private let choices = ["片名", "年份", "演职员", "海报", "简介", "评分"]
+
+  var body: some View {
+    Group {
+      MediaSettingRow("播放画质") {
+        MediaRadioGroup(
+          "播放画质", selection: $quality,
+          options: ["自动", "原画", "节省流量"].map { MediaOption($0, $0) })
+      }
+      Divider()
+      VStack(alignment: .leading, spacing: 6) {
+        HStack {
+          Text("导出内容")
+          Spacer()
+          Text("已选 \(fields.count) / \(choices.count)")
+            .font(.callout.monospacedDigit()).foregroundStyle(.secondary)
+        }
+        MediaCheckboxGroup(
+          "导出内容", selection: $fields,
+          options: choices.map { MediaOption($0, $0) }, selectAll: true)
+        if fields.isEmpty {
+          Text("请至少选择一项导出内容").font(.footnote).foregroundStyle(.red)
+        }
+      }
+      Divider()
+      MediaMultiChoice(
+        "音轨语言", selection: $languages,
+        options: ["普通话", "粤语", "英语", "日语", "韩语", "法语"].map {
+          MediaOption($0, $0, disabled: $0 == "法语")
+        })
+    }.disabled(disabled)
+    Divider()
+    Toggle("禁用选择", isOn: $disabled).toggleStyle(MediaSwitchStyle())
+  }
+}
+
 private enum GalleryState { case empty, loading, failed }
 
-private struct GalleryLandscape: View {
+struct GalleryLandscape: View {
   var body: some View {
     Canvas { context, size in
       let width = size.width
@@ -202,143 +248,5 @@ private struct GalleryLandscape: View {
               .opacity(0.36 + Double(layer) * 0.19)))
       }
     }.accessibilityHidden(true)
-  }
-}
-
-private struct GalleryPlayer: View {
-  @State private var playing = false
-  @State private var position = 42.0
-  @State private var previous: Double? = 12
-  @State private var dragging = false
-  private enum Panel: String {
-    case queue = "选集"
-    case speed = "播放速度"
-    case timer = "定时关闭"
-  }
-  @State private var panel: Panel?
-  @State private var episode = 2
-  @State private var speed = 1.0
-  @State private var minutes: Int?
-  @State private var episodes: Int?
-  private let duration = 120.0
-
-  var body: some View {
-    VStack(spacing: 10) {
-      HStack {
-        HStack(spacing: 0) {
-          Button("选集", systemImage: "list.bullet") { panel = .queue }
-          Button(speed.formatted() + "×") { panel = .speed }.accessibilityLabel("播放速度")
-          Button("定时关闭", systemImage: "timer") { panel = .timer }
-        }.labelStyle(.iconOnly).playerGlass()
-        Spacer()
-        Button("重置", systemImage: "arrow.counterclockwise") {
-          playing = false
-          position = 42
-          previous = 12
-        }.labelStyle(.iconOnly).frame(width: 44, height: 44).playerGlass()
-      }
-      Button(playing ? "暂停" : "播放", systemImage: playing ? "pause.fill" : "play.fill") {
-        if position >= duration { position = 0 }
-        playing.toggle()
-      }.font(.title).labelStyle(.iconOnly).shadow(radius: 3)
-      HStack {
-        Spacer()
-        if let previous {
-          PlayerActionButton("撤销跳转", icon: "arrow.uturn.backward") {
-            position = previous
-            self.previous = nil
-          }
-        } else {
-          PlayerActionButton("跳过片头", icon: "forward.end.fill") { seek(position + 20) }
-        }
-      }
-      timeline
-    }
-    .padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 4)
-    .background { GalleryLandscape() }.clipShape(.rect(cornerRadius: MediaMetrics.radius))
-    .foregroundStyle(.white).tint(.white)
-    #if os(macOS)
-      .buttonStyle(TransportStyle())
-    #else
-      .buttonStyle(PhonePlayerButtonStyle())
-    #endif
-    .allowsHitTesting(panel == nil)
-    .overlay { menu }
-    .task(id: playing) {
-      while playing && !Task.isCancelled {
-        do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
-        if !dragging { position = min(duration, position + 0.1 * speed) }
-        if position >= duration { playing = false }
-      }
-    }
-  }
-
-  @ViewBuilder private var menu: some View {
-    if let panel {
-      PlayerDrawer {
-        self.panel = nil
-      } content: {
-        PlayerOptionsList(title: panel.rawValue, initialAnchor: panel == .timer ? .bottom : .top) {
-          switch panel {
-          case .queue:
-            let names = [
-              "启程", "回信", "海雾散去后，远处的灯塔亮了", "旧照片", "潮汐", "渡口", "风向", "远山", "夜航", "重逢", "黎明", "返航",
-            ]
-            ForEach(1...names.count, id: \.self) { number in
-              let title = PlayerChoice.episodeTitle(number: String(number), name: names[number - 1])
-              PlayerChoice(title: title, selected: episode == number, titleLines: 1) {
-                episode = number
-                position = 0
-                previous = nil
-                self.panel = nil
-              }
-            }
-          case .speed:
-            ForEach([0.5, 0.75, 1, 1.25, 1.5, 1.75, 2], id: \.self) { rate in
-              PlayerChoice(title: rate.formatted() + "×", selected: speed == rate) {
-                speed = rate
-                self.panel = nil
-              }
-            }
-          case .timer:
-            PlayerTimerChoices(
-              minutes: minutes, episodes: episodes, active: minutes != nil || episodes != nil
-            ) {
-              minutes = $0
-              episodes = $1
-              self.panel = nil
-            }
-          }
-        }
-      }
-    }
-  }
-
-  private func seek(_ value: Double) {
-    previous = position
-    position = min(duration, max(0, value))
-  }
-
-  private var timeline: some View {
-    HStack(spacing: 10) {
-      Text(String(format: "%02d:%02d", Int(position) / 60, Int(position) % 60))
-      GeometryReader { proxy in
-        let width = max(1, proxy.size.width)
-        PhoneTimelineTrack(progress: width * position / duration, dragging: dragging)
-          .frame(height: 44).contentShape(Rectangle())
-          .gesture(
-            DragGesture(minimumDistance: 0).onChanged { value in
-              if !dragging { previous = position }
-              dragging = true
-              position = duration * min(1, max(0, value.location.x / width))
-            }.onEnded { _ in dragging = false })
-      }.frame(height: 44)
-      Text("02:00")
-    }.font(.caption.monospacedDigit())
-      .accessibilityElement(children: .ignore).accessibilityLabel("播放进度")
-      .accessibilityValue("\(Int(position)) 秒")
-      .accessibilityAdjustableAction { direction in
-        seek(position + (direction == .increment ? 10 : -10))
-      }
   }
 }

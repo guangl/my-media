@@ -1,8 +1,10 @@
-import { Button, Select, TextInput, Group, Stack } from "@mantine/core";
+import { Button, Group, Input, Select, Stack, TextInput } from "@mantine/core";
 import { useState } from "react";
 import { api } from "../../api/client";
 import type { GetStatusResponse } from "../../gen/mymedia/v1/system_pb";
 import { useAction } from "../common/useAction";
+import { RadioGroup } from "../ui/OptionGroup";
+import { Panel, SettingRow } from "../ui/Panel";
 import { Services } from "./Services";
 
 export function Settings({ data, refresh }: { data: GetStatusResponse; refresh: () => void }) {
@@ -18,9 +20,8 @@ export function Settings({ data, refresh }: { data: GetStatusResponse; refresh: 
   const { run, busy, feedback } = useAction();
   return (
     <>
-      <section id="runtime" className="panel">
+      <Panel id="runtime" title="运行设置">
         <Stack>
-          <h2>运行设置</h2>
           <div className="pair">
             <TextInput
               label="服务器名称"
@@ -37,12 +38,39 @@ export function Settings({ data, refresh }: { data: GetStatusResponse; refresh: 
               onChange={(e) => setCapacity(e.target.value)}
             />
           </div>
-          <div>
-            可重新生成的缓存 · {data.cacheMib.toFixed(1)} MiB
-            <p>清空缓存不会删除原视频。缓存目录为 {data.cacheDir}</p>
-          </div>
+          <SettingRow
+            title={`可重新生成的缓存 · ${data.cacheMib.toFixed(1)} MiB`}
+            description={`清空缓存不会删除原视频。缓存目录为 ${data.cacheDir}`}
+          >
+            <Button
+              variant="light"
+              disabled={busy}
+              onClick={() => {
+                if (confirm("清空可重新生成的派生缓存？"))
+                  void run(async () => {
+                    await api.updateSettings({ clearCache: true });
+                    refresh();
+                    return "缓存已清空";
+                  });
+              }}
+            >
+              清空缓存
+            </Button>
+          </SettingRow>
           {data.completionMode && (
             <div className="pair">
+              <div>
+                <Input.Label labelElement="div">播放字幕</Input.Label>
+                <RadioGroup
+                  label="播放字幕"
+                  value={subtitleMode}
+                  onChange={setSubtitleMode}
+                  options={[
+                    { value: "zh", label: "自动选择中文（简体优先）" },
+                    { value: "off", label: "关闭" },
+                  ]}
+                />
+              </div>
               <Select
                 label="片尾操作"
                 value={completionMode}
@@ -55,16 +83,6 @@ export function Settings({ data, refresh }: { data: GetStatusResponse; refresh: 
                   { value: "one", label: "单集循环" },
                   { value: "loop", label: "列表循环" },
                   { value: "shuffle", label: "随机播放" },
-                ]}
-              />
-              <Select
-                label="播放字幕"
-                value={subtitleMode}
-                allowDeselect={false}
-                onChange={(value) => value && setSubtitleMode(value)}
-                data={[
-                  { value: "zh", label: "自动选择中文（简体优先）" },
-                  { value: "off", label: "关闭" },
                 ]}
               />
             </div>
@@ -101,7 +119,6 @@ export function Settings({ data, refresh }: { data: GetStatusResponse; refresh: 
           <Group>
             <Button
               disabled={busy || !validBudget}
-              color="cyan"
               onClick={() =>
                 run(async () => {
                   await api.updateSettings({
@@ -121,24 +138,10 @@ export function Settings({ data, refresh }: { data: GetStatusResponse; refresh: 
             >
               保存系统设置
             </Button>
-            <Button
-              variant="light"
-              disabled={busy}
-              onClick={() => {
-                if (confirm("清空可重新生成的派生缓存？"))
-                  void run(async () => {
-                    await api.updateSettings({ clearCache: true });
-                    refresh();
-                    return "缓存已清空";
-                  });
-              }}
-            >
-              清空缓存
-            </Button>
           </Group>
           {feedback}
         </Stack>
-      </section>
+      </Panel>
       <Services />
     </>
   );

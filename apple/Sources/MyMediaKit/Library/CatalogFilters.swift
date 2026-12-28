@@ -141,11 +141,11 @@ struct CatalogFilters: View {
             }
           }
         }
-        Picker("条件分组", selection: $panel) {
-          Text(searching ? "观看" : "排序与观看").tag(FilterPanel.viewing)
-          Text("版本与音视频").tag(FilterPanel.tracks)
-          Text("作品资料").tag(FilterPanel.metadata)
-        }.pickerStyle(.segmented).labelsHidden()
+        MediaChoiceGroup(
+          "条件分组", selection: $panel,
+          options: [
+            (.viewing, searching ? "观看" : "排序与观看"), (.tracks, "版本与音视频"), (.metadata, "作品资料"),
+          ])
         switch panel {
         case .viewing: viewing
         case .tracks: tracks
@@ -196,10 +196,10 @@ struct CatalogFilters: View {
           Text("随机").tag("random")
         }
         if !draft.order.isEmpty && draft.order != "random" {
-          Picker("顺序", selection: $draft.ascending) {
-            Text("升序").tag(true)
-            Text("降序").tag(false)
-          }.pickerStyle(.segmented)
+          MediaSettingRow("顺序") {
+            MediaChoiceGroup(
+              "顺序", selection: $draft.ascending, options: [(true, "升序"), (false, "降序")])
+          }
         }
       }
       Picker("作品收藏", selection: $draft["favorite"]) {
@@ -253,11 +253,10 @@ struct CatalogFilters: View {
         [("versions", "多个画质版本"), ("hdr", "HDR"), ("sidecar", "外挂字幕"), ("mandarin", "普通话音轨")],
         id: \.0
       ) { option in
-        Picker(option.1, selection: $draft[option.0]) {
-          Text("不限").tag("")
-          Text("有").tag("yes")
-          Text("无").tag("no")
-        }.pickerStyle(.segmented)
+        MediaSettingRow(option.1) {
+          MediaChoiceGroup(
+            option.1, selection: $draft[option.0], options: [("", "不限"), ("yes", "有"), ("no", "无")])
+        }
       }
       TextField("视频编码，如 hevc", text: $draft["video"])
       TextField("音频编码，如 aac", text: $draft["audio"])

@@ -24,21 +24,8 @@ struct ThemeEditor: View {
     NavigationStack {
       Form {
         Section("配色与背景") {
-          Picker("外观", selection: $draft.appearance) {
-            ForEach(CinemaAppearance.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-          }
-          ColorPicker(
-            "主题色",
-            selection: Binding(
-              get: {
-                draft.accent ?? Cinema.tint(draft.appearance.scheme ?? environment.colorScheme)
-              },
-              set: {
-                let color = $0.resolve(in: environment)
-                draft.tint = [Double(color.red), Double(color.green), Double(color.blue)].map {
-                  min(1, max(0, $0))
-                }
-              }), supportsOpacity: false)
+          MediaAppearancePicker("外观", selection: $draft.appearance)
+          tintPicker
           Toggle("详情页从海报提取主题色", isOn: $draft.posterTint)
           Button("选取背景图") { picking = true }.buttonStyle(MediaButtonStyle(.inline))
           if draft.wallpaper != nil {
@@ -58,6 +45,7 @@ struct ThemeEditor: View {
             .frame(maxWidth: .infinity, minHeight: 36).contentShape(Rectangle())
         }.buttonStyle(MediaCardButtonStyle())
       }.formStyle(.grouped).navigationTitle("外观与主题")
+        .toggleStyle(MediaSwitchStyle())
         #if os(macOS)
           .onChange(of: draft) { applyChanges() }
           .onChange(of: sync) { applyChanges() }
@@ -79,7 +67,48 @@ struct ThemeEditor: View {
             issue = ""
           } catch { issue = "无法读取图片或压缩后超过 700 KB，请换一张图片。" }
         }
-    }.frame(minWidth: 320, minHeight: embedded ? nil : 440)
+    }
+    .environment(\.mediaTint, draft.tint)
+    .environment(\.colorScheme, previewScheme)
+    .tint(selectedTint)
+    .frame(minWidth: 320, minHeight: embedded ? nil : 440)
+  }
+
+  private var previewScheme: ColorScheme { draft.appearance.scheme ?? environment.colorScheme }
+
+  private var selectedTint: Color { MediaPalette.fill(draft.tint, scheme: previewScheme) }
+
+  private var tintPicker: some View {
+    MediaSettingRow("主题色") {
+      HStack(spacing: 10) {
+        if draft.tint == nil {
+          Text("默认蓝").foregroundStyle(.secondary)
+        } else {
+          Button("恢复默认蓝") { draft.tint = nil }.buttonStyle(MediaButtonStyle(.inline))
+        }
+        ColorPicker(
+          "主题色",
+          selection: Binding(
+            get: { selectedTint },
+            set: {
+              let color = $0.resolve(in: environment)
+              draft.tint = [Double(color.red), Double(color.green), Double(color.blue)].map {
+                min(1, max(0, $0))
+              }
+            }), supportsOpacity: false
+        )
+        .labelsHidden()
+        .frame(width: 28, height: 28)
+        .clipShape(Circle())
+        .overlay {
+          Circle().fill(selectedTint)
+            .overlay(Circle().strokeBorder(.primary.opacity(0.16)))
+            .allowsHitTesting(false)
+        }
+        .accessibilityLabel("选择主题色")
+        .help("选择主题色")
+      }
+    }
   }
 
   #if os(macOS)

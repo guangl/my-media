@@ -102,7 +102,8 @@ extension PlaylistEditor {
                 .lineLimit(1...2).textFieldStyle(.plain)
               Divider()
             }
-            Toggle("置顶播放列表", isOn: $draft.pinned).toggleStyle(.switch).controlSize(.small)
+            Toggle("置顶播放列表", isOn: $draft.pinned).toggleStyle(MediaSwitchStyle()).controlSize(
+              .small)
           }
         }.padding(.horizontal, 24).padding(.vertical, 18)
         if draft.title.utf8.count > 300 || draft.summary.utf8.count > 6000 {
@@ -222,12 +223,8 @@ extension PlaylistEditor {
     private func itemRow(_ id: String, clip: Clip?) -> some View {
       HStack(spacing: 12) {
         if selecting {
-          Button {
-            if !marked.insert(id).inserted { marked.remove(id) }
-          } label: {
-            Image(systemName: marked.contains(id) ? "checkmark.circle.fill" : "circle")
-          }.buttonStyle(MediaCardButtonStyle()).accessibilityLabel(
-            marked.contains(id) ? "取消选择" : "选择影片")
+          Toggle(clip?.display ?? "选择影片", isOn: $marked.mediaChecked([id]))
+            .labelsHidden().toggleStyle(MediaCheckboxStyle())
         } else {
           Image(systemName: "line.3.horizontal").foregroundStyle(.secondary).help("拖动排序")
         }
@@ -276,7 +273,7 @@ extension PlaylistEditor {
         Section {
           TextField("播放列表名称", text: $draft.title)
           TextField("简介", text: $draft.summary, axis: .vertical)
-          Toggle("置顶播放列表", isOn: $draft.pinned)
+          Toggle("置顶播放列表", isOn: $draft.pinned).toggleStyle(MediaSwitchStyle())
           Picker("封面", selection: $draft.coverID) {
             Text("第一项").tag("")
             ForEach(clips, id: \.id) { Text($0.display).tag($0.id) }

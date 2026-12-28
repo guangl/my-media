@@ -3,6 +3,7 @@ import SwiftUI
 import Testing
 
 @testable import MyMediaKit
+@testable import MyMediaUI
 
 #if os(iOS)
   import UIKit
@@ -25,6 +26,17 @@ import Testing
 }
 
 #if os(iOS)
+  @Test @MainActor func appearancePreviewsFitInsideTheInsetSettingsRow() throws {
+    let picker = MediaAppearancePicker("外观", selection: .constant(.dark)).frame(width: 312)
+    let standard = try #require(ImageRenderer(content: picker.dynamicTypeSize(.large)).cgImage)
+    let large = try #require(
+      ImageRenderer(content: picker.dynamicTypeSize(.accessibility1)).cgImage)
+    #expect(standard.width == 312 && large.width == 312)
+    // Leave room for the title, previews and labels. Standard text fits one row of cards.
+    #expect((95...145).contains(standard.height))
+    #expect(large.height >= 180)
+  }
+
   @Test @MainActor func landscapePlayerListsScrollToTheLastOption() async throws {
     func scrollView(_ view: UIView) -> UIScrollView? {
       if let scroll = view as? UIScrollView { return scroll }

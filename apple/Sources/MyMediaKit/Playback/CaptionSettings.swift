@@ -50,8 +50,8 @@ struct CaptionSettings: View {
       SettingAmount(
         "距底部", Binding(get: { Int(inset) }, set: { inset = Double($0) }), 0...180, "pt",
         [0, 12, 24, 36, 48, 72])
-      Toggle("描边", isOn: $stroke)
-      Toggle("阴影", isOn: $shadow)
+      Toggle("描边", isOn: $stroke).toggleStyle(MediaSwitchStyle())
+      Toggle("阴影", isOn: $shadow).toggleStyle(MediaSwitchStyle())
       LabeledContent("背景不透明度") { Slider(value: $opacity, in: 0...1) }
     }
     Section("字幕速度") {

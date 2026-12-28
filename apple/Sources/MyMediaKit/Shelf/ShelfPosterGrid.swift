@@ -212,19 +212,20 @@ struct ShelfPosterGrid: View {
 struct PosterIndexRail: View {
   let keys: [String]
   let jump: (String) -> Void
+  @Environment(\.colorScheme) private var scheme
+  @Environment(\.mediaTint) private var custom
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @GestureState private var pressing = false
   @State var selection: Int?
 
   var body: some View {
+    let accent = Cinema.link(custom, scheme: scheme)
     GeometryReader { proxy in
       let height = min(proxy.size.height, CGFloat(keys.count) * 15)
       VStack(spacing: 0) {
         ForEach(keys, id: \.self) { key in
           Text(key).font(.system(size: 11, weight: .semibold, design: .rounded))
-            .foregroundStyle(
-              selection == keys.firstIndex(of: key) ? Color.primary : Color.accentColor
-            )
+            .foregroundStyle(selection == keys.firstIndex(of: key) ? Color.primary : accent)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .accessibilityAddTraits(.isButton)
             .accessibilityAction { jump(key) }
@@ -279,9 +280,9 @@ struct PosterIndexRail: View {
       neighbor(index - 1)
       Text(keys[index])
         .font(.system(size: 32, weight: .bold, design: .rounded))
-        .foregroundStyle(.black)
+        .foregroundStyle(Cinema.ink(for: custom, scheme: scheme))
         .frame(width: 52, height: 52)
-        .background(Cinema.accent, in: .circle)
+        .background(Cinema.fill(custom, scheme: scheme), in: .circle)
       neighbor(index + 1)
     }
     .frame(width: 66, height: 116)

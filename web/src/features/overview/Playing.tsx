@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Button, Group, Progress } from "@mantine/core";
 import { mediaRate, playbackClient } from "../common/status";
+import { PanelHeader } from "../ui/Panel";
 
 type Stream = {
   id: string;
@@ -53,13 +54,11 @@ export function Playing() {
   }
   return (
     <section className="streams">
-      <div className="panelHead">
-        <h2>
-          <Radio aria-hidden />
-          播放会话
-        </h2>
-        {sessions.isSuccess && <span className="tally">{sessions.data.length}</span>}
-      </div>
+      <PanelHeader
+        icon={Radio}
+        title="播放会话"
+        actions={sessions.isSuccess && <span className="tally">{sessions.data.length}</span>}
+      />
       {error && <p role="alert">终止操作失败，请重试。</p>}
       {sessions.isError ? (
         <p>播放状态不可用</p>
@@ -90,7 +89,7 @@ export function Playing() {
             <Progress
               aria-label={s.title + " 播放进度"}
               value={s.duration > 0 ? (100 * s.position) / s.duration : 0}
-              color="cyan"
+              color="var(--accent)"
             />
             <p className="playbackStats">
               <span>

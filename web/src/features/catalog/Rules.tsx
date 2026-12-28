@@ -94,9 +94,7 @@ export function Rules({
               <Button variant="light" onClick={() => submit("preview")}>
                 预览规则
               </Button>
-              <Button color="cyan" onClick={() => submit("save")}>
-                保存并核对
-              </Button>
+              <Button onClick={() => submit("save")}>保存并核对</Button>
             </Group>
             {msg && <p role="status">{msg}</p>}
             {preview && (

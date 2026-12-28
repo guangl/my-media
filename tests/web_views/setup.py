@@ -1,5 +1,83 @@
+from playwright.sync_api import expect
+
 from .fixtures import library
 from .harness import Scenario
+
+
+def component_gallery(ui: Scenario):
+    ui.open_gallery()
+    page = ui.page
+    save = page.get_by_role("button", name="保存示例")
+    for theme, rgb in (("深色", "rgb(134, 181, 255)"), ("浅色", "rgb(36, 91, 212)")):
+        page.get_by_text(theme, exact=True).click()
+        expect(page.get_by_role("radio", name=theme)).to_be_checked()
+        expect(save).to_have_css("background-color", rgb)
+        expect(page.locator("#choices .mantine-Switch-track")).to_have_css("background-color", rgb)
+        expect(page.locator(".choiceCards .choiceLabel").filter(has_text=theme)).to_have_css("color", rgb)
+        expect(page.locator("#options input[type=radio]:checked")).to_have_css("background-color", rgb)
+        expect(page.get_by_role("checkbox", name="片名")).to_have_css("background-color", rgb)
+    gallery_options(ui)
+    page.get_by_role("link", name="选择与开关").click()
+    expect(page.get_by_role("link", name="选择与开关")).to_have_attribute("aria-current", "location")
+    page.get_by_role("radio", name="海报墙").press("ArrowRight")
+    expect(page.get_by_role("radio", name="列表")).to_be_checked()
+    ui.select("排序方式", "片名")
+    expect(page.get_by_role("combobox", name="排序方式")).to_have_value("片名")
+    page.get_by_label("显示已看作品", exact=True).press("Space")
+    ui.check("仅显示未看作品")
+    ui.click("清空")
+    ui.check("请输入文件名")
+    expect(save).to_be_disabled()
+    ui.click("还原")
+    ui.click("添加画质")
+    save.click()
+    expect(page.locator("#form").get_by_role("status")).to_contain_text("4K.mkv · 已保存")
+
+
+def gallery_options(ui: Scenario):
+    page = ui.page
+    page.get_by_role("link", name="单选与多选").click()
+    quality = page.get_by_role("radiogroup", name="播放画质")
+    original = quality.get_by_role("radio", name="原画")
+    auto = quality.get_by_role("radio", name="自动")
+    expect(auto).to_be_checked()
+    auto.press("ArrowRight")
+    expect(original).to_be_checked()
+    expect(auto).not_to_be_checked()
+    fields = page.get_by_role("group", name="导出内容", exact=True)
+    all_fields = fields.get_by_role("checkbox", name="全选")
+    expect(all_fields).to_have_js_property("indeterminate", True)
+    all_fields.press("Space")
+    expect(all_fields).to_be_checked()
+    ui.check("已选 6 / 6")
+    fields.get_by_text("演职员", exact=True).click()
+    ui.check("已选 5 / 6")
+    expect(all_fields).to_have_js_property("indeterminate", True)
+    all_fields.press("Space")
+    all_fields.press("Space")
+    expect(fields.get_by_role("alert")).to_have_text("请至少选择一项导出内容")
+    fields.get_by_text("片名", exact=True).click()
+    expect(fields.get_by_role("alert")).to_be_hidden()
+    language = page.get_by_role("combobox", name="音轨语言")
+    page.get_by_role("button", name="移除英语").click()
+    expect(language).to_be_focused()
+    language.fill("不存在")
+    ui.check("没有匹配的选项")
+    language.fill("日语")
+    language.press("ArrowDown")
+    language.press("Enter")
+    expect(page.get_by_role("button", name="移除日语")).to_be_visible()
+    language.press("Escape")
+    page.get_by_role("button", name="清空音轨语言").click()
+    expect(language).to_have_attribute("placeholder", "搜索或选择语言")
+    language.press("Escape")
+    lock = page.get_by_label("禁用选择", exact=True)
+    lock.press("Space")
+    for control in [original, all_fields, language]:
+        expect(control).to_be_disabled()
+    lock.press("Space")
+    expect(original).to_be_checked()
+    expect(language).to_be_enabled()
 
 
 def connection_and_schedule(ui: Scenario):
@@ -35,14 +113,23 @@ def connection_and_schedule(ui: Scenario):
     ]:
         ui.mount("Schedule", dict(library=dict(library, cron=cron)), rpc)
         ui.check(text)
-        page.locator(".scheduleToggle").click()
+        toggle = page.get_by_role("button", name="扫描计划")
+        toggle.click()
         if "MON" in cron:
+            period = page.get_by_role("radiogroup", name="扫描周期")
+            weekly = period.get_by_role("radio", name="每周")
+            expect(weekly).to_be_checked()
             ui.select("星期", "周五")
+            weekly.press("ArrowLeft")
+            expect(period.get_by_role("radio", name="每天")).to_be_checked()
+            expect(weekly).not_to_be_checked()
+            expect(page.get_by_role("combobox", name="星期")).to_be_hidden()
+            expect(page.get_by_label("北京时间", exact=True)).to_have_value("01:30")
             ui.select("手动扫描的前置任务", "电影")
             ui.click("按条件扫描")
             ui.check("任务已提交")
             assert any(request.get("dependsOn") == "p" for request in ui.calls("manageTask"))
-            page.locator(".scheduleToggle").click()
+            toggle.click()
             page.get_by_role("button", name="按条件扫描").wait_for(state="hidden")
         if cron.startswith("*"):
             ui.check("Cron（北京时间）")
@@ -67,6 +154,7 @@ def connection_and_schedule(ui: Scenario):
 
 
 def preferences(ui: Scenario):
+    page = ui.page
     rpc = dict(
         getStatus=dict(initialized=True, diagnostics="", cacheMib=0, cacheGib=1, serverName="demo"),
         listLibraries=None,
@@ -74,6 +162,50 @@ def preferences(ui: Scenario):
     )
     ui.mount("SettingsPage", rpc=rpc)
     ui.check("无法读取媒体库配置")
+    subtitles = page.get_by_role("radiogroup", name="播放字幕")
+    expect(subtitles).to_have_count(0)
+    viewport = page.viewport_size
+    appearance = page.locator("#appearance")
+    modes = appearance.get_by_role("radiogroup", name="外观模式")
+    auto = modes.get_by_role("radio", name="跟随系统")
+    light = modes.get_by_role("radio", name="浅色")
+    dark = modes.get_by_role("radio", name="深色")
+    root = page.locator("html")
+    try:
+        page.set_viewport_size(dict(width=375, height=812))
+        page.emulate_media(color_scheme="dark")
+        expect(modes.get_by_role("radio")).to_have_count(3)
+        expect(auto).to_be_checked()
+        expect(root).to_have_attribute("data-mantine-color-scheme", "dark")
+        for element in (appearance, modes):
+            assert element.evaluate(
+                "el => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().right <= innerWidth"
+            )
+        auto.press("ArrowRight")
+        expect(light).to_be_focused()
+        expect(light).to_be_checked()
+        expect(root).to_have_attribute("data-mantine-color-scheme", "light")
+        light.press("ArrowRight")
+        expect(dark).to_be_checked()
+        page.emulate_media(color_scheme="light")
+        ui.reload()
+        ui.mount("SettingsPage", rpc=rpc)
+        expect(dark).to_be_checked()
+        expect(root).to_have_attribute("data-mantine-color-scheme", "dark")
+        modes.get_by_text("跟随系统", exact=True).click()
+        expect(auto).to_be_checked()
+        expect(root).to_have_attribute("data-mantine-color-scheme", "light")
+        page.emulate_media(color_scheme="dark")
+        expect(root).to_have_attribute("data-mantine-color-scheme", "dark")
+        links = page.get_by_role("complementary", name="设置分类")
+        for title in ("片头片尾", "外观"):
+            link = links.get_by_role("link", name=title)
+            link.click()
+            expect(link).to_have_attribute("aria-current", "location")
+            expect(link).to_be_in_viewport(ratio=0.95)
+    finally:
+        page.emulate_media(color_scheme="null")
+        page.set_viewport_size(viewport)
     for lib, label in [
         (dict(library, naming="{flat}{title}", roots=["/media/.private-video"]), "保留原文件名"),
         (dict(library, naming="{title}{clean}{custom}", kind="movie"), "自动创建片名目录。"),
@@ -82,6 +214,26 @@ def preferences(ui: Scenario):
         rpc["listLibraries"] = dict(libraries=[lib])
         ui.mount("SettingsPage", rpc=rpc)
         ui.check(label)
+    flat = page.get_by_role("button", name="平铺到库根目录")
+    simple = page.get_by_role("button", name="简洁", exact=True)
+    expect(simple).to_have_attribute("aria-pressed", "true")
+    flat.click()
+    expect(flat).to_have_attribute("aria-pressed", "true")
+    expect(simple).to_have_attribute("aria-pressed", "false")
+    expect(page.get_by_label("命名模板", exact=True)).to_have_value("{flat}{title}")
+
+    data = dict(rpc["getStatus"], scanLimit=2, completionMode="stop", subtitleMode="zh")
+    ui.mount("Settings", dict(data=data), rpc=dict(updateSettings={}, services=None))
+    chinese = subtitles.get_by_role("radio", name="自动选择中文（简体优先）")
+    expect(chinese).to_be_checked()
+    chinese.press("ArrowRight")
+    expect(subtitles.get_by_role("radio", name="关闭")).to_be_checked()
+    expect(chinese).not_to_be_checked()
+    ui.click("保存系统设置")
+    ui.check("设置已保存")
+    assert ui.calls("updateSettings") == [
+        dict(serverName="demo", cacheGib=1, scanLimit=2, completionMode="stop", subtitleMode="off")
+    ]
 
 
 def managed(ui: Scenario):

@@ -48,8 +48,8 @@
               busy || input.isEmpty)
           }.frame(maxWidth: 390).padding(28).frame(maxWidth: .infinity)
         }.defaultScrollAnchor(.center, for: .alignment).scrollBounceBehavior(.basedOnSize)
-      }.frame(minWidth: 450, minHeight: 360).environment(\.colorScheme, .dark).preferredColorScheme(
-        .dark)
+      }.frame(minWidth: 450, minHeight: 360).tint(Cinema.accent)
+        .environment(\.colorScheme, .dark).preferredColorScheme(.dark)
     }
 
     private func connect() {

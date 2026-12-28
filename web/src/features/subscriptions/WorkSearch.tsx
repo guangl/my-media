@@ -4,7 +4,6 @@ import {
   Button,
   Group,
   Paper,
-  SegmentedControl,
   SimpleGrid,
   Stack,
   Text,
@@ -14,6 +13,7 @@ import {
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { LayoutGrid, List as ListIcon, Search } from "lucide-react";
 import { subscriptionRequest } from "../../api/client";
+import { ChoiceGroup } from "../ui/ChoiceGroup";
 import { StepSelect } from "../common/StepSelect";
 import { AirProgress } from "./AirProgress";
 import { SearchResult } from "./SearchResult";
@@ -147,30 +147,13 @@ export function WorkSearch({
                 )}
                 onChange={(index) => chooseSeason(index - 1)}
               />
-              <SegmentedControl
-                className="airView"
-                aria-label="日历视图"
+              <ChoiceGroup
+                label="日历视图"
                 value={wall ? "wall" : "schedule"}
                 onChange={(v) => setWall(v === "wall")}
-                data={[
-                  {
-                    value: "schedule",
-                    label: (
-                      <Group gap={6} wrap="nowrap" justify="center">
-                        <ListIcon size={16} />
-                        时间表
-                      </Group>
-                    ),
-                  },
-                  {
-                    value: "wall",
-                    label: (
-                      <Group gap={6} wrap="nowrap" justify="center">
-                        <LayoutGrid size={16} />
-                        海报墙
-                      </Group>
-                    ),
-                  },
+                options={[
+                  { value: "schedule", label: "时间表", icon: ListIcon },
+                  { value: "wall", label: "海报墙", icon: LayoutGrid },
                 ]}
               />
             </div>

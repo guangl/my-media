@@ -107,47 +107,6 @@ extension PlayerScreen {
   }
 }
 
-struct PlaybackRateButton: View {
-  @Binding var showingSpeed: Bool
-  let choices: PlaybackRateChoices
-  @State private var rateReset = false
-
-  var body: some View {
-    Button {
-      if !rateReset { showingSpeed = true }
-      rateReset = false
-    } label: {
-      Text(choices.current.formatted() + "×").font(.callout.bold()).monospacedDigit()
-        .frame(minWidth: 44, minHeight: 36).contentShape(Rectangle())
-    }
-    .buttonStyle(
-      PlayerRateButtonStyle(
-        began: { rateReset = false },
-        reset: {
-          rateReset = true
-          choices.select(1)
-        })
-    )
-    .accessibilityLabel("播放速度").accessibilityValue(choices.current.formatted() + "×")
-    .accessibilityAction(named: "恢复原速") { choices.select(1) }
-    .help("选择播放速度，长按恢复原速")
-  }
-}
-
-struct PlaybackRateChoices: View {
-  static let rates = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2]
-  let current: Double
-  let select: (Double) -> Void
-
-  var body: some View {
-    ForEach(Self.rates, id: \.self) { rate in
-      PlayerChoice(title: rate.formatted() + "×", selected: current == rate) {
-        select(rate)
-      }
-    }
-  }
-}
-
 extension PlayerModel {
   func notify(_ message: String, seconds: Double = 1) {
     feedback.task?.cancel()

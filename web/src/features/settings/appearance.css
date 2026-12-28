@@ -1,0 +1,14 @@
+.themePreview {
+  display: grid;
+  aspect-ratio: 1.9;
+  isolation: isolate;
+}
+.themePreview img {
+  grid-area: 1/1;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.themePreview[data-mode="auto"] img + img {
+  clip-path: polygon(58% 0, 100% 0, 100% 100%, 42% 100%);
+}

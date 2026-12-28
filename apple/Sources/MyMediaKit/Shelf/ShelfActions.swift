@@ -130,7 +130,7 @@ struct PlaylistDestination: View {
   let source: Clip?
   @State private var complete: PlaylistSelection?
   @State private var batchFailed = false
-  private enum Scope { case current, season, series }
+  enum Scope { case current, season, series }
   @Environment(\.dismiss) private var dismiss
   @State private var scope = Scope.current
   @State private var name = ""
@@ -157,18 +157,19 @@ struct PlaylistDestination: View {
 
   @State private var creating = false
 
+  var scopeOptions: [(Scope, String)] {
+    var options: [(Scope, String)] = [(.current, "本集")]
+    if selection.season.count > selection.current.count { options.append((.season, "本季")) }
+    options.append((.series, "整部作品"))
+    return options
+  }
+
   var body: some View {
     NavigationStack {
       ScrollView {
         VStack(alignment: .leading, spacing: 18) {
           if selection.series.count > selection.current.count {
-            Picker("加入范围", selection: $scope) {
-              Text("本集").tag(Scope.current)
-              if selection.season.count > selection.current.count {
-                Text("本季").tag(Scope.season)
-              }
-              Text("整部作品").tag(Scope.series)
-            }.pickerStyle(.segmented)
+            MediaChoiceGroup("加入范围", selection: $scope, options: scopeOptions)
           }
           if scope != .current && source?.supportsEpisodes == true && complete == nil {
             if batchFailed {

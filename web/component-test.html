@@ -10,8 +10,8 @@
     <script type="module">
       import { createElement } from "react";
       import { createRoot } from "react-dom/client";
-      import { MantineProvider } from "@mantine/core";
-      import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+      import { QueryClient } from "@tanstack/react-query";
+      import { AppProviders } from "./src/AppProviders";
       import { api } from "./src/api/client";
       import { Harvest } from "./src/features/harvest/Harvest";
       import { Versions } from "./src/features/versions/Versions";
@@ -33,15 +33,7 @@
           ? createElement(FileActions, { lib, selection, done })
           : createElement(Harvest, { lib, selection: [], done });
       createRoot(document.getElementById("root")).render(
-        createElement(
-          MantineProvider,
-          null,
-          createElement(
-            QueryClientProvider,
-            { client },
-            component,
-          ),
-        ),
+        createElement(AppProviders, { client }, component),
       );
     </script>
   </body>

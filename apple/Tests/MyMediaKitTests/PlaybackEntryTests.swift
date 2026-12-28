@@ -3,6 +3,7 @@ import SwiftUI
 import Testing
 
 @testable import MyMediaKit
+@testable import MyMediaUI
 
 @MainActor
 struct PlaybackEntryTests {

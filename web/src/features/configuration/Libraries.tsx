@@ -9,7 +9,6 @@ import {
   Plug,
   FolderCheck,
   CircleAlert,
-  ListChecks,
 } from "lucide-react";
 import { languageOptions } from "../libraries/languages";
 import { DirectoryPicker } from "../libraries/DirectoryPicker";
@@ -17,6 +16,7 @@ import type { GetStatusResponse, Library } from "../../gen/mymedia/v1/system_pb"
 import { labels } from "../common/taskLabels";
 import { LibrarySettings } from "../libraries/LibrarySettings";
 import { localOnly, providers } from "../libraries/options";
+import { Panel } from "../ui/Panel";
 import { Schedule } from "./Schedule";
 import { Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
@@ -191,7 +191,7 @@ export function Libraries() {
               </p>
             )}
             <Group>
-              <Button type="submit" disabled={!roots.length} color="cyan" loading={busy}>
+              <Button type="submit" disabled={!roots.length} loading={busy}>
                 创建并扫描
               </Button>
             </Group>
@@ -253,16 +253,15 @@ export function Review({ data, libraries }: { data: GetStatusResponse; libraries
   });
   const offline = libraries.filter((l) => l.unavailable.length).length;
   return (
-    <section className="panel" aria-label="配置汇总" id="review">
-      <div className="panelHead">
-        <h2>
-          <ListChecks aria-hidden />
-          配置汇总
-        </h2>
+    <Panel
+      id="review"
+      title="配置汇总"
+      actions={
         <Link to="/tasks" search={{ status: "all" }}>
           查看扫描进度 <ArrowUpRight size={16} aria-hidden />
         </Link>
-      </div>
+      }
+    >
       <div className="systemFacts">
         <div>
           <Server aria-hidden />
@@ -345,6 +344,6 @@ export function Review({ data, libraries }: { data: GetStatusResponse; libraries
           ))}
         </div>
       )}
-    </section>
+    </Panel>
   );
 }

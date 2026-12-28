@@ -1,3 +1,5 @@
+@import "./features/ui/controls.css";
+
 :root[data-mantine-color-scheme="light"] {
   color-scheme: light;
 }
@@ -14,10 +16,26 @@
   --blue: var(--accent);
   --green: light-dark(#087455, #62e2b7);
   --amber: light-dark(#914900, #ffc988);
-  --accent: light-dark(#454eb9, #aab5ff);
-  --accent-hover: light-dark(#343eaa, #c1caff);
-  --accent-soft: light-dark(#ebedff, #2c3354);
-  --on-accent: light-dark(#fff, #0e1535);
+  --accent: light-dark(#245bd4, #86b5ff);
+  --accent-hover: light-dark(#1749bc, #a5caff);
+  --accent-soft: light-dark(#ebf2ff, #203653);
+  --on-accent: light-dark(#fff, #081d3c);
+  --danger: light-dark(#b32438, #ff9ca7);
+  --danger-fill: light-dark(#bc233a, #ffa0ad);
+  --danger-hover: light-dark(#a01930, #ffbcc3);
+  --on-danger: light-dark(#fff, #420f1b);
+  --control-height: 44px;
+  --control-radius: 9px;
+  --control-bg: light-dark(#fff, #202633);
+  --control-line: light-dark(#cfd6e4, #3b4354);
+  --control-hover: light-dark(#8190a9, #738098);
+  --control-highlight: light-dark(#eef1f8, #2b3446);
+  --inset: light-dark(#edf0f7, #11151e);
+  --selected: light-dark(#fff, #263b58);
+  --focus: color-mix(in srgb, var(--accent) 18%, transparent);
+  --disabled-bg: light-dark(#ecf0f6, #2c3343);
+  --disabled-ink: light-dark(#6b778c, #9da9bd);
+  --placeholder: light-dark(#63718a, #9caac1);
   --shadow: 0 2px 5px light-dark(rgb(36 42 75 / 3%), rgb(0 0 0 / 12%));
   --page-width: min(92%, 1296px);
 }
@@ -66,7 +84,7 @@ a:active,
 button:active {
   opacity: 0.78;
 }
-:focus-visible {
+:focus-visible:where(:not(.mantine-Input-input, .mantine-PasswordInput-innerInput)) {
   outline: 3px solid var(--blue) !important;
   outline-offset: 3px;
 }
@@ -226,6 +244,7 @@ main section {
 .panel {
   padding: 22px;
   margin-bottom: 24px;
+  box-shadow: var(--shadow);
 }
 .panel:not(.jobPanel):has(> details:not([open])) {
   padding-block: 8px;
@@ -398,60 +417,6 @@ details[open] > summary:after {
   transform: rotate(225deg);
   margin-top: 5px;
 }
-body .mantine-Input-input,
-body .mantine-Button-root[data-variant="default"] {
-  background-color: light-dark(#f8fafc, #202736);
-  color: var(--ink);
-  border-color: light-dark(#c6d1e0, #364052);
-}
-body .mantine-Input-input {
-  min-height: 44px;
-}
-body .mantine-Input-input:focus {
-  border-color: var(--blue);
-}
-body .mantine-InputWrapper-label {
-  margin-bottom: 6px;
-  color: light-dark(#35435b, #c6d1e1);
-  font-weight: 500;
-}
-body .mantine-Input-input::placeholder {
-  color: light-dark(#617087, #9aaac2);
-}
-body .mantine-Button-root {
-  min-height: 44px;
-  padding-inline: 15px;
-}
-body .mantine-Button-root[data-variant="filled"]:not(:disabled) {
-  background: var(--accent);
-  color: var(--on-accent);
-}
-body .mantine-Button-root[data-variant="filled"]:not(:disabled):hover {
-  background: var(--accent-hover);
-}
-body .mantine-Button-root[data-variant="light"]:not(:disabled) {
-  background: var(--accent-soft);
-}
-body .mantine-Button-root[data-variant="light"]:not(:disabled):hover {
-  background: color-mix(in srgb, var(--accent) 18%, var(--surface));
-}
-body .mantine-Button-root[data-variant="light"],
-body .mantine-Button-root[data-variant="subtle"] {
-  color: var(--blue);
-}
-body .mantine-Button-root[data-variant="default"]:not(:disabled):hover {
-  background: light-dark(#e9eff7, #2d374b);
-}
-body .mantine-Button-root:disabled:not([data-loading]) {
-  background: var(--line);
-  color: var(--muted);
-  border-color: var(--line);
-  opacity: 0.8;
-}
-body .mantine-Checkbox-input {
-  cursor: pointer;
-  --checkbox-size: 21px;
-}
 body .mantine-Drawer-content,
 body .mantine-Drawer-header {
   background: var(--surface);
@@ -505,7 +470,7 @@ body .mantine-Drawer-close {
 }
 .media .mantine-Checkbox-root,
 .tasks .line .mantine-Checkbox-root {
-  padding: 11px;
+  padding: 12px;
   cursor: pointer;
 }
 .mediaGrid .mantine-Checkbox-input {
@@ -513,7 +478,10 @@ body .mantine-Drawer-close {
   border-color: #fff;
 }
 .mediaGrid .mantine-Checkbox-input:checked {
-  background: #0377a4;
+  background: var(--accent);
+}
+.mediaGrid .mantine-Checkbox-icon {
+  color: var(--on-accent);
 }
 .thumb,
 .still {
@@ -743,18 +711,6 @@ body .mantine-Drawer-close {
   }
 }
 
-body .mantine-InputWrapper-description {
-  color: var(--muted);
-  margin-bottom: 7px;
-  line-height: 1.5;
-}
-body .mantine-Button-root:not([data-variant]):not(:disabled) {
-  background-color: var(--blue);
-  color: var(--on-accent);
-}
-body .mantine-Button-root:not([data-variant]):not(:disabled):hover {
-  background-color: var(--accent-hover);
-}
 body .mantine-Drawer-body {
   padding: 0 22px 40px;
 }
@@ -802,10 +758,6 @@ body .mantine-Drawer-header {
 .edit .save button {
   width: 100%;
 }
-body .mantine-Checkbox-root:has(input:focus-visible) {
-  outline: 2px solid var(--blue);
-  outline-offset: 2px;
-}
 .media:has(input:checked) .thumb {
   outline: 2px solid var(--blue);
 }
@@ -813,10 +765,7 @@ body .mantine-Checkbox-root:has(input:focus-visible) {
 .tasks .line .mantine-Checkbox-input:after {
   content: "";
   position: absolute;
-  inset: -11px;
-}
-.mantine-Checkbox-input {
-  position: relative;
+  inset: calc((var(--checkbox-size) - var(--control-height)) / 2 - 1px);
 }
 
 .mediaList {
@@ -887,11 +836,19 @@ body .mantine-Checkbox-root:has(input:focus-visible) {
 }
 .panelHead {
   justify-content: space-between;
+  flex-wrap: wrap;
   min-height: 32px;
-  margin-bottom: 14px;
+  gap: 18px;
+}
+.panelHead:not(:last-child) {
+  margin-bottom: 18px;
 }
 .panelHead h2 {
   font-size: 18px;
+  font-weight: 650;
+}
+.panelHead p {
+  margin-top: 4px;
 }
 .panelHead h2 svg {
   color: var(--accent);
@@ -911,25 +868,6 @@ body .mantine-Checkbox-root:has(input:focus-visible) {
   }
 }
 
-body .mantine-Select-root {
-  min-width: 0;
-  max-width: 100%;
-}
-body .mantine-Select-input {
-  cursor: pointer;
-  transition:
-    border-color 120ms,
-    background 120ms;
-}
-body .mantine-Select-input:hover:not(:disabled) {
-  border-color: #637891;
-  background: light-dark(#eef5fd, #242e40);
-}
-body .mantine-Select-input:focus {
-  border-color: var(--blue);
-  outline: 2px solid color-mix(in srgb, var(--blue) 38%, transparent) !important;
-  outline-offset: 1px;
-}
 body .mantine-Paper-root[data-with-border] {
   background: var(--surface);
   border-color: var(--line);
@@ -940,43 +878,6 @@ body .mantine-Menu-divider,
 body .mantine-Divider-root {
   --divider-color: var(--line);
   border-color: var(--line);
-}
-body .mantine-SegmentedControl-root {
-  background: var(--bg);
-  min-height: 44px;
-  align-items: center;
-  border: 1px solid var(--line);
-}
-body .mantine-SegmentedControl-indicator {
-  background: var(--surface);
-}
-body .mantine-SegmentedControl-label {
-  color: var(--muted);
-}
-body .mantine-SegmentedControl-label[data-active] {
-  color: var(--blue);
-}
-body .mantine-Menu-dropdown,
-body .mantine-Select-dropdown {
-  padding: 5px;
-  background: light-dark(#ffffff, #181f2d);
-  border: 1px solid light-dark(#cfdae8, #37465c);
-  border-radius: 13px;
-  box-shadow: 0 14px 38px light-dark(#182b4726, #0007);
-}
-body .mantine-Menu-item:not([data-color]),
-body .mantine-Select-option {
-  padding: 10px 12px;
-  border-radius: 8px;
-  color: var(--ink);
-}
-body .mantine-Select-option[data-checked] {
-  color: var(--blue);
-  background: light-dark(#dbf3fc, #133746);
-}
-body .mantine-Menu-item:not([data-disabled]):is([data-hovered], :hover, :focus-visible),
-body .mantine-Select-option:is([data-combobox-selected], :hover) {
-  background: light-dark(#eaf0f8, #2c3a50);
 }
 .choice,
 .folderRow,
@@ -1040,29 +941,6 @@ body .mantine-Modal-header {
   background: var(--surface);
 }
 
-.settingsPage {
-  max-width: 980px;
-}
-.appearance {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  flex-wrap: wrap;
-}
-.appearance .mantine-SegmentedControl-root {
-  min-width: min(100%, 270px);
-}
-.appearance .mantine-SegmentedControl-label {
-  padding: 10px 8px;
-}
-body .mantine-Select-section {
-  color: var(--muted);
-}
-.mantine-Select-root:has([aria-expanded="true"]) .mantine-Select-section svg {
-  transform: rotate(180deg);
-  color: var(--blue);
-}
 @media (min-width: 801px) and (max-width: 1060px) {
   nav a {
     padding: 10px 8px;
@@ -1338,7 +1216,7 @@ body .mantine-Select-section {
 }
 .prefLinks {
   position: sticky;
-  top: 88px;
+  top: 20px;
   display: grid;
   gap: 4px;
   background: var(--bg);
@@ -1347,22 +1225,85 @@ body .mantine-Select-section {
 .prefLinks a {
   display: flex;
   align-items: center;
-  padding: 0 16px;
-  height: 44px;
+  gap: 12px;
+  padding: 0 14px;
+  min-height: var(--control-height);
+  font-size: 15px;
   color: var(--muted);
-  border-radius: 9px;
+  border-radius: var(--control-radius);
   white-space: nowrap;
-  font-weight: 550;
+  font-weight: 500;
 }
 .prefLinks a:hover,
-.prefLinks a:focus-visible,
-.prefLinks a.active {
+.prefLinks a:focus-visible {
   background: var(--surface);
-  color: var(--blue);
+  color: var(--ink);
+}
+.prefLinks a[aria-current] {
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 650;
+}
+.prefBody {
+  min-width: 0;
+}
+.panel:has(> .panelHead) {
+  container-type: inline-size;
+  --setting-width: clamp(320px, 46%, 29rem);
+}
+.panelHead .choiceCards {
+  width: var(--setting-width);
 }
 .prefBody > section {
-  scroll-margin-top: 110px;
+  scroll-margin-top: 20px;
   margin: 0 0 18px;
+  padding: 24px 28px;
+}
+.settingRow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) var(--setting-width);
+  gap: 12px 24px;
+  align-items: center;
+}
+.settingControls {
+  min-width: 0;
+  display: grid;
+}
+.settingControls > :is(button, .mantine-Switch-root) {
+  justify-self: end;
+}
+.settingRow h3 {
+  font-size: 15px;
+  font-weight: 600;
+}
+.settingRow p {
+  margin-top: 3px;
+}
+.settingRow + .settingRow {
+  margin-top: 20px;
+  padding-top: 20px;
+  border-top: 1px solid var(--line);
+}
+.panel > [role="alert"] {
+  margin-block: 12px;
+}
+@container (max-width: 670px) {
+  .settingRow {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .settingRow:has(.settingControls > .mantine-Switch-root) {
+    grid-template-columns: minmax(0, 1fr) auto;
+    column-gap: 12px;
+  }
+  .settingControls > :is(button, .mantine-Switch-root) {
+    justify-self: start;
+  }
+  .settingControls > .mantine-Group-root {
+    --group-justify: flex-start !important;
+  }
+  .panelHead .choiceCards {
+    width: 100%;
+  }
 }
 .nameOptions,
 .inlineTools form {
@@ -1451,13 +1392,21 @@ body .mantine-Select-section {
     display: flex;
     overflow-x: auto;
     max-width: 100%;
-    padding: 6px 0;
+    padding: 6px 18px 6px 0;
+    mask-image: linear-gradient(to right, black calc(100% - 18px), transparent);
+    scrollbar-width: none;
   }
   .prefLinks a {
     padding: 0 12px;
+    font-size: 14px;
+    gap: 7px;
+  }
+  .prefLinks a:focus-visible {
+    outline-offset: -3px;
   }
   .prefBody > section {
-    scroll-margin-top: 135px;
+    scroll-margin-top: 68px;
+    padding: 20px clamp(14px, 4vw, 24px);
   }
 }
 
@@ -1467,10 +1416,6 @@ body .mantine-Select-section {
 .shelfActions {
   border-top: 1px solid var(--line);
   padding-top: 16px;
-}
-body .shelfActions .removeLibrary[data-variant="subtle"],
-body #notifications .removeLibrary[data-variant="subtle"] {
-  color: light-dark(#aa2028, #ff989d);
 }
 .mediaGrid:has(.jacket) {
   grid-template-columns: repeat(auto-fill, minmax(min(160px, 100%), 1fr));
@@ -1512,8 +1457,6 @@ body #notifications .removeLibrary[data-variant="subtle"] {
   object-fit: contain;
 }
 
-#review .panelHead,
-#naming .panelHead,
 .reviewHead {
   display: flex;
   flex-wrap: wrap;
@@ -1523,9 +1466,6 @@ body #notifications .removeLibrary[data-variant="subtle"] {
 }
 #naming .mantine-Select-root {
   width: min(100%, 200px);
-}
-#naming .panelHead p {
-  margin-top: 3px;
 }
 .systemFacts {
   display: grid;
@@ -1608,15 +1548,6 @@ body #notifications .removeLibrary[data-variant="subtle"] {
 .namePreview svg {
   flex: none;
 }
-.presets {
-  display: flex;
-  background: var(--bg);
-  border-radius: 10px;
-  padding: 4px;
-  width: fit-content;
-  max-width: 100%;
-}
-.presets button,
 .templateFields button {
   min-height: 44px;
   background: none;
@@ -1628,20 +1559,6 @@ body #notifications .removeLibrary[data-variant="subtle"] {
   font: inherit;
   font-size: 14px;
 }
-.presets button {
-  font-weight: 600;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-  white-space: nowrap;
-}
-.presets button[aria-pressed="true"] {
-  background: var(--surface);
-  color: var(--blue);
-  box-shadow: 0 1px 5px #10264022;
-}
-.presets button:hover,
 .templateFields button:hover {
   color: var(--blue);
   background: var(--surface);
@@ -1694,10 +1611,6 @@ body #notifications .removeLibrary[data-variant="subtle"] {
   border-top: 1px solid var(--line);
   padding-top: 16px;
 }
-#naming,
-#review {
-  container-type: inline-size;
-}
 @container (min-width:700px) {
   .templateFields {
     grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -1743,17 +1656,8 @@ body #notifications .removeLibrary[data-variant="subtle"] {
     grid-area: 1/2;
     align-self: start;
   }
-  #naming .mantine-Select-root,
-  .presets {
+  #naming .mantine-Select-root {
     width: 100%;
-  }
-  .presets button {
-    padding: 0 4px;
-    flex: 1;
-    font-size: 13px;
-  }
-  .presets svg {
-    display: none;
   }
 }
 

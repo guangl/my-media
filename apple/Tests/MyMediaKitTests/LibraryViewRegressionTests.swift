@@ -6,6 +6,7 @@
   import Testing
 
   @testable import MyMediaKit
+  @testable import MyMediaUI
 
   // Host controls without presenting a window or sending events to the user's application.
   @MainActor final class LibraryRegressionWindow {
@@ -150,19 +151,27 @@
       var selection = PlaylistSelection(items: [item.id])
       selection.season = [item.id, UUID().uuidString]
       selection.series = selection.season + [UUID().uuidString]
-      let panel = LibraryRegressionWindow(
-        PlaylistDestination(store: store, selection: selection, source: item))
-      defer { panel.unmount() }
-      try await panel.wait { panel.field("播放列表名称") != nil && !requests.isEmpty }
-      let scope = try #require(panel.controls(NSSegmentedControl.self).first)
-      let choices = (0..<scope.segmentCount).map { scope.label(forSegment: $0) }
-      try #require(choices == ["本集", "本季", "整部作品"])
-      scope.selectedSegment = 1
-      try #require(scope.sendAction(scope.action, to: scope.target))
-      try await panel.wait { panel.field("播放列表名称") == nil }
-      scope.selectedSegment = 0
-      try #require(scope.sendAction(scope.action, to: scope.target))
-      try await panel.wait { panel.field("播放列表名称") != nil }
+      let destination = PlaylistDestination(store: store, selection: selection, source: item)
+      let options = destination.scopeOptions
+      try #require(options.map(\.1) == ["本集", "本季", "整部作品"])
+      try #require(options.map(\.0) == [.current, .season, .series])
+      let panel = SubscriptionWindow(destination)
+      defer { panel.close() }
+      func playlistField() -> NSTextField? {
+        panel.fields.first { $0.placeholderString == "播放列表名称" }
+      }
+      try await panel.wait("initial playlist field") { playlistField() != nil && !requests.isEmpty }
+      let input = try #require(playlistField())
+      let content = try #require(input.enclosingScrollView?.documentView)
+      // The choice group is the first row, inside the same insets as the playlist field.
+      let row = content.bounds.insetBy(dx: Cinema.inset, dy: Cinema.inset)
+      let centerY =
+        content.isFlipped ? row.minY + MediaMetrics.height / 2 : row.maxY - MediaMetrics.height / 2
+      for index in [1, 0, 2, 0] {
+        let centerX = row.minX + row.width * (CGFloat(index) + 0.5) / CGFloat(options.count)
+        try panel.click(content.convert(CGPoint(x: centerX, y: centerY), to: nil))
+        try await panel.wait(options[index].1) { (playlistField() != nil) == (index == 0) }
+      }
       #expect(requests == ["list"])
       #expect(store.pending.isEmpty && store.data.playlists.isEmpty)
     }

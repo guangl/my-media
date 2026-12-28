@@ -15,18 +15,30 @@ package enum MediaMetrics {
   static let gap: CGFloat = 12
 }
 
-package struct MediaButtonStyle: ButtonStyle {
+package struct MediaButtonStyle: PrimitiveButtonStyle {
   package enum Kind { case primary, secondary, icon, capsule, inline }
-  @Environment(\.isEnabled) private var enabled
-  @Environment(\.accessibilityReduceMotion) private var reduced
-  @State private var hovered = false
-  @Environment(\.colorScheme) private var scheme
-  @Environment(\.mediaTint) private var custom
   private let kind: Kind
 
   package init(_ kind: Kind = .secondary) { self.kind = kind }
 
   package func makeBody(configuration: Configuration) -> some View {
+    let radius: CGFloat = kind == .capsule || kind == .icon ? 100 : 11
+    Button(configuration)
+      .buttonStyle(MediaButtonSurface(kind: kind, radius: radius))
+      .mediaKeyboardFocus(kind == .inline ? .underline : .outline(radius: radius, inset: -3))
+  }
+}
+
+private struct MediaButtonSurface: ButtonStyle {
+  let kind: MediaButtonStyle.Kind
+  let radius: CGFloat
+  @Environment(\.isEnabled) private var enabled
+  @Environment(\.accessibilityReduceMotion) private var reduced
+  @State private var hovered = false
+  @Environment(\.colorScheme) private var scheme
+  @Environment(\.mediaTint) private var custom
+
+  func makeBody(configuration: Configuration) -> some View {
     let pressed = configuration.isPressed && enabled
     let destructive = configuration.role == .destructive
     let tint = destructive ? Color.red : MediaPalette.fill(custom, scheme: scheme)
@@ -39,7 +51,6 @@ package struct MediaButtonStyle: ButtonStyle {
       }
     let inline = kind == .inline
     let highlight = pressed ? 0.17 : hovered && enabled ? 0.09 : 0
-    let radius = kind == .capsule || kind == .icon ? CGFloat(100) : 11
     let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
     Group {
       if inline {
@@ -111,11 +122,21 @@ package struct PlayerActionButton: View {
   }
 }
 
-package struct PlaybackActionStyle: ButtonStyle {
+package struct PlaybackActionStyle: PrimitiveButtonStyle {
   let primary: Bool
   package init(primary: Bool = false) { self.primary = primary }
 
   package func makeBody(configuration: Configuration) -> some View {
+    Button(configuration)
+      .buttonStyle(PlaybackActionSurface(primary: primary))
+      .mediaKeyboardFocus(.player)
+  }
+}
+
+private struct PlaybackActionSurface: ButtonStyle {
+  let primary: Bool
+
+  func makeBody(configuration: Configuration) -> some View {
     configuration.label.font(.callout.weight(.medium)).lineLimit(1)
       .padding(.horizontal, 13).frame(minHeight: MediaMetrics.actionHeight)
       .foregroundStyle(primary ? Color.black : Color.white)
@@ -129,11 +150,20 @@ package struct PlaybackActionStyle: ButtonStyle {
   }
 }
 
-package struct MediaCardButtonStyle: ButtonStyle {
+package struct MediaCardButtonStyle: PrimitiveButtonStyle {
+  private let mark: MediaFocusMark
+  package init() { mark = .outline(radius: 10) }
+  init(focus: MediaFocusMark) { mark = focus }
+
+  package func makeBody(configuration: Configuration) -> some View {
+    Button(configuration).buttonStyle(MediaCardPress()).mediaKeyboardFocus(mark)
+  }
+}
+
+private struct MediaCardPress: ButtonStyle {
   @Environment(\.isEnabled) private var enabled
   @Environment(\.accessibilityReduceMotion) private var reduced
-  package init() {}
-  package func makeBody(configuration: Configuration) -> some View {
+  func makeBody(configuration: Configuration) -> some View {
     let down = enabled && configuration.isPressed
     configuration.label.contentShape(Rectangle())
       .opacity(!enabled ? 0.45 : down ? 0.78 : 1)
@@ -168,7 +198,7 @@ private struct MediaPlaySurface: ViewModifier {
   func body(content: Content) -> some View {
     if outlined {
       content.foregroundStyle(.primary)
-        .overlay(Capsule().strokeBorder(.primary.opacity(0.65)))
+        .overlay(Capsule(style: .circular).strokeBorder(.primary.opacity(0.65)))
         .contentShape(Capsule())
     } else {
       content.foregroundStyle(MediaPalette.ink(for: tint, scheme: scheme))
@@ -212,7 +242,8 @@ package struct CinemaCircle: View {
           .font(.system(size: 12, weight: .semibold))
           .frame(width: 28, height: 28).background(.primary.opacity(0.07), in: Circle())
           .contentShape(Circle())
-      }.buttonStyle(MediaCardButtonStyle()).keyboardShortcut(.cancelAction).help(title)
+      }.buttonStyle(MediaCardButtonStyle(focus: .outline(radius: 14, inset: -3)))
+        .keyboardShortcut(.cancelAction).help(title)
     }
   }
 

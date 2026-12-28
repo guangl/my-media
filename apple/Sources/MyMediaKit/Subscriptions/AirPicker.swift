@@ -1,6 +1,9 @@
+import MyMediaUI
 import SwiftUI
 
 struct AirPicker: View {
+  @Environment(\.colorScheme) private var scheme
+  @Environment(\.mediaTint) private var custom
   let schedule: AirSchedule
   let listings: AirListings
   @Binding var season: Int
@@ -37,41 +40,8 @@ struct AirPicker: View {
   }
 
   private var viewPicker: some View {
-    #if os(macOS)
-      // A native segmented control inside a changing List row can recursively
-      // rebuild the AppKit accessibility tree. Keep this selector in SwiftUI.
-      HStack(spacing: 2) {
-        viewOption("时间表", showWall: false)
-        viewOption("海报墙", showWall: true)
-      }
-      .padding(3)
-      .background(.quaternary.opacity(0.6), in: RoundedRectangle(cornerRadius: 9))
-      .accessibilityElement(children: .contain)
-      .accessibilityLabel("视图")
-    #else
-      Picker("视图", selection: $wall) {
-        Text("时间表").tag(false)
-        Text("海报墙").tag(true)
-      }.labelsHidden().pickerStyle(.segmented)
-    #endif
+    MediaChoiceGroup("视图", selection: $wall, options: [(false, "时间表"), (true, "海报墙")])
   }
-
-  #if os(macOS)
-    private func viewOption(_ label: String, showWall: Bool) -> some View {
-      Button {
-        wall = showWall
-      } label: {
-        Text(label).lineLimit(1)
-          .frame(maxWidth: .infinity, minHeight: 28)
-          .foregroundStyle(wall == showWall ? Color.accentColor : Color.secondary)
-          .background(
-            wall == showWall ? Color.accentColor.opacity(0.14) : .clear,
-            in: RoundedRectangle(cornerRadius: 6)
-          ).contentShape(Rectangle())
-      }.buttonStyle(.plain)
-        .accessibilityAddTraits(wall == showWall ? .isSelected : [])
-    }
-  #endif
 
   private func dayLabel(_ offset: Int, weekday: Int) -> String {
     let date = season == 0 ? schedule.number(offset) + "日，" : ""
@@ -94,6 +64,8 @@ struct AirPicker: View {
       .buttonStyle(.borderless)
       .font(.subheadline)
       if !wall {
+        let accent = MediaPalette.fill(custom, scheme: scheme)
+        let ink = MediaPalette.ink(for: custom, scheme: scheme)
         HStack(spacing: 4) {
           ForEach(0..<7, id: \.self) { offset in
             let day = schedule.weekday(offset)
@@ -106,10 +78,9 @@ struct AirPicker: View {
                 if season == 0 { Text(schedule.number(offset)).font(.headline.monospacedDigit()) }
                 Text("\(listings.on(day).count)部").font(.caption2)
               }.frame(maxWidth: .infinity).padding(.vertical, 8)
-                .foregroundStyle(offset == selected ? Color.accentColor : Color.secondary)
+                .foregroundStyle(offset == selected ? ink : Color.secondary)
                 .background(
-                  offset == selected
-                    ? Color.accentColor.opacity(0.14) : Color.secondary.opacity(0.06),
+                  offset == selected ? accent : Color.secondary.opacity(0.06),
                   in: RoundedRectangle(cornerRadius: 8))
             }.buttonStyle(.plain)
               .accessibilityAddTraits(offset == selected ? .isSelected : [])

@@ -1,5 +1,6 @@
 import Foundation
 import MediaPlayerCore
+import MyMediaUI
 import SwiftUI
 
 struct TrackPreferences {
@@ -165,7 +166,7 @@ struct LanguageOptions: View {
   var body: some View {
     Section {
 
-      Toggle("优先匹配对白语言", isOn: $followAudio)
+      Toggle("优先匹配对白语言", isOn: $followAudio).toggleStyle(MediaSwitchStyle())
       language("首选字幕", $subtitle)
       language("备选字幕", $fallbackSubtitle)
       TextField("优先字幕组（文件名关键词）", text: $group)

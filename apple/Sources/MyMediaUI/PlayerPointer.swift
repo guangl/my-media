@@ -101,7 +101,8 @@ import SwiftUI
           Capsule()
             .fill((bright ? Color.black : .white).opacity(down ? 0.32 : active ? 0.20 : 0))
             .overlay {
-              Capsule().strokeBorder(.white.opacity(active ? 0.58 : 0), lineWidth: 1.25)
+              Capsule(style: .circular).strokeBorder(
+                .white.opacity(active ? 0.58 : 0), lineWidth: 1.25)
             }
             .allowsHitTesting(false)
         }
@@ -130,19 +131,35 @@ import SwiftUI
     }
   }
 
-  package struct PlayerButtonStyle: ButtonStyle {
+  package struct PlayerButtonStyle: PrimitiveButtonStyle {
     package init() {}
     package func makeBody(configuration: Configuration) -> some View {
+      Button(configuration).buttonStyle(PlayerButtonSurface()).mediaKeyboardFocus(.player)
+    }
+  }
+
+  private struct PlayerButtonSurface: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
       configuration.label.modifier(
         PlayerButtonFeedback(pressed: configuration.isPressed))
     }
   }
-  package struct TransportStyle: ButtonStyle {
+
+  package struct TransportStyle: PrimitiveButtonStyle {
     package init(primary: Bool = false) { self.primary = primary }
-    @Environment(\.isEnabled) private var enabled
-    var primary = false
+    let primary: Bool
 
     package func makeBody(configuration: Configuration) -> some View {
+      Button(configuration)
+        .buttonStyle(TransportSurface(primary: primary)).mediaKeyboardFocus(.player)
+    }
+  }
+
+  private struct TransportSurface: ButtonStyle {
+    @Environment(\.isEnabled) private var enabled
+    let primary: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
       configuration.label
         .frame(width: primary ? 40 : 34, height: primary ? 40 : 34)
         .foregroundStyle(primary ? Color.black : Color.white)

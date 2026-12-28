@@ -1,3 +1,4 @@
+import MyMediaUI
 import SwiftUI
 
 /// A search runs once per explicit submission. Unlike the anime calendar,
@@ -89,7 +90,7 @@ struct MediaQueryFields: View {
           ProgressView().controlSize(.small).accessibilityLabel("搜索中")
         } else {
           Button("搜索", action: submit)
-            .buttonStyle(.borderedProminent)
+            .buttonStyle(MediaButtonStyle(.primary))
             .disabled(MediaSubscriptionQuery(kind: kind, text: text, season: season) == nil)
         }
       }
@@ -143,9 +144,9 @@ struct MediaSubscriptionResult: View {
         ProgressView().controlSize(.small).accessibilityLabel("保存中")
       } else if let existing {
         Button(existing.enabled == false ? "已暂停" : "已订阅", action: action)
-          .buttonStyle(.bordered).accessibilityHint("管理订阅").fixedSize()
+          .buttonStyle(MediaButtonStyle()).accessibilityHint("管理订阅").fixedSize()
       } else {
-        Button("订阅", action: action).buttonStyle(.borderedProminent).fixedSize()
+        Button("订阅", action: action).buttonStyle(MediaButtonStyle(.primary)).fixedSize()
       }
     }.accessibilityElement(children: .contain)
   }

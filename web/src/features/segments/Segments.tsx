@@ -2,6 +2,7 @@ import { getResponse, postJson } from "../../api/management";
 import { Button, Group, Select } from "@mantine/core";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
+import { Panel } from "../ui/Panel";
 
 const modes = [
   { value: "first", label: "首集保留" },
@@ -32,11 +33,13 @@ export function Segments() {
   });
   const policy = draft ?? query.data;
   return (
-    <section className="panel" id="skipping">
-      <h2>片头片尾</h2>
-      <p>自动识别剧集片段。首集保留会完整播放每季第 1 集，单独设置过的作品沿用原规则。</p>
+    <Panel
+      id="skipping"
+      title="片头片尾"
+      description="自动识别剧集片段。首集保留会完整播放每季第 1 集，单独设置过的作品沿用原规则。"
+    >
       {policy ? (
-        <Group align="end" mt="md">
+        <Group align="end">
           {(["opening", "ending"] as const).map((key) => (
             <Select
               key={key}
@@ -66,6 +69,6 @@ export function Segments() {
       ) : (
         <p>正在读取设置…</p>
       )}
-    </section>
+    </Panel>
   );
 }

@@ -1,5 +1,7 @@
 import json
 
+from playwright.sync_api import expect
+
 from .fixtures import item, library
 from .harness import Scenario
 
@@ -89,7 +91,34 @@ def harvest(ui: Scenario):
     props = dict(lib=dict(library, roots=["/media/.private-video"], language=""), selection=[item])
     ui.mount("HarvestDesk", props)
     ui.click("采集完成后自动保存到服务端数据目录")
-    ui.check("导出内容与命名")
+    ui.click("导出内容与命名")
+    parts = page.get_by_role("group", name="导出内容", exact=True)
+    all_parts = parts.get_by_role("checkbox", name="全选")
+    expect(all_parts).to_have_js_property("indeterminate", True)
+    expect(parts).to_contain_text("已选 7 / 10")
+    all_parts.click()
+    expect(all_parts).to_be_checked()
+    expect(parts).to_contain_text("已选 10 / 10")
+    all_parts.uncheck()
+    expect(parts).to_contain_text("已选 0 / 10")
+    for label in ("作品 JSON", "海报"):
+        parts.get_by_role("checkbox", name=label).check()
+    expect(all_parts).to_have_js_property("indeterminate", True)
+
+    portraits = page.get_by_role("combobox", name="人物头像")
+    for label in ("演员", "导演", "配音"):
+        portraits.fill(label[0])
+        page.get_by_role("option", name=label, exact=True).click()
+    portraits.press("Escape")
+    viewport = page.viewport_size
+    try:
+        page.set_viewport_size(dict(width=320, height=740))
+        for control in [parts, page.locator(".mantine-MultiSelect-input")]:
+            assert control.evaluate("el => el.scrollWidth <= el.clientWidth + 1 && el.getBoundingClientRect().right <= innerWidth + 1")
+    finally:
+        page.set_viewport_size(viewport)
+    page.get_by_role("button", name="移除演员").click()
+    expect(page.get_by_role("button", name="移除演员")).to_have_count(0)
     draft = "电影：星河\n电影：远山"
     page.get_by_label("每行一部作品").fill(draft)
     ui.click("预览清单")
@@ -104,6 +133,15 @@ def harvest(ui: Scenario):
     assert not page.get_by_role("checkbox", name="远山").is_checked()
     page.get_by_role("checkbox", name="远山").check()
     ui.check("已选 2 / 2 部")
+    ui.responses["/manage/harvest"] = dict(submit=dict(batch="batch", count=2), list=[])
+    ui.click("开始采集")
+    ui.check("已提交 2 部作品")
+    requests = [json.loads(body) for path, body in ui.posts if path == "/manage/harvest"]
+    submitted = next(body["items"] for body in requests if body["action"] == "submit")
+    options = dict(
+        metadata=True, poster=True, portraits=["director", "voice"], directory="{title} ({year})", prefix=""
+    )
+    assert [entry["export"] for entry in submitted] == [options, options]
     jobs = [
         dict(
             id=str(i),

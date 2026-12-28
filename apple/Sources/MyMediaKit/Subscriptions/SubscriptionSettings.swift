@@ -1,3 +1,4 @@
+import MyMediaUI
 import SwiftUI
 
 struct SubscriptionSettings: View {
@@ -29,7 +30,7 @@ private struct SubscriptionSettingsContent: View {
         }
         if let current = data.interval {
           Section("检查间隔") {
-            Stepper("每 \(minutes) 分钟检查一次", value: $minutes, in: 1...1440)
+            MediaAmount("检查周期", $minutes, 1...1440, "分钟", [5, 15, 30, 60, 120, 360, 1440])
             Button("保存") { perform("interval", .init(minutes: minutes)) }.disabled(
               minutes == current)
           }
@@ -62,7 +63,7 @@ private struct SubscriptionSettingsContent: View {
         Text(message).foregroundStyle(.secondary)
         Button("重新加载") { perform("state") }
       }
-    }.disabled(loading)
+    }.buttonStyle(MediaButtonStyle(.inline)).disabled(loading)
   }
   private func perform(_ action: String, _ request: SubscriptionRequest = .init()) {
     Task { await update(action, request) }

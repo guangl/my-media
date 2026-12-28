@@ -75,6 +75,8 @@ private func episode(_ id: String, season: String = "1", number: String = "1") -
   let episodes = [first, alternate, missing, third, next]
   let picker = DownloadSelection(clip: first, episodes: episodes) { _ in }
   #expect(picker.rows == [first, alternate, third, next])
+  #expect(picker.fileOptions.map(\.value) == ["first", "alternate", "third", "next"])
+  #expect(picker.fileOptions.last?.title == "第 2 季 · 第 1 集 · next.mp4")
   #expect(picker.selection(for: .current, preferred: alternate, custom: []) == [alternate])
   #expect(picker.selection(for: .season, preferred: alternate, custom: []) == [alternate, third])
   #expect(picker.selection(for: .series, preferred: first, custom: []) == [first, third, next])

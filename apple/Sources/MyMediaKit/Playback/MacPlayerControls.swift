@@ -4,26 +4,6 @@ import SwiftUI
 #if os(macOS)
   import AppKit
 
-  enum DesktopPanel: Hashable {
-    case episodes, speed, timer
-  }
-
-  private struct BarAnchors: PreferenceKey {
-    static let defaultValue: [DesktopPanel?: Anchor<CGRect>] = [:]
-    static func reduce(
-      value: inout [DesktopPanel?: Anchor<CGRect>],
-      nextValue: () -> [DesktopPanel?: Anchor<CGRect>]
-    ) {
-      value.merge(nextValue(), uniquingKeysWith: { _, latest in latest })
-    }
-  }
-
-  extension View {
-    fileprivate func barAnchor(_ panel: DesktopPanel?) -> some View {
-      transformAnchorPreference(key: BarAnchors.self, value: .bounds) { $0[panel] = $1 }
-    }
-  }
-
   struct PlayerRail: View {
     let value: Double
     let limit: Double
@@ -131,8 +111,7 @@ import SwiftUI
           }
           .background {
             // Drag the margins without intercepting the timeline.
-            Color.black.opacity(0.42)
-              .clipShape(.rect(cornerRadius: 20))
+            Color.clear
               .playerGlass(in: .rect(cornerRadius: 20))
               .contentShape(RoundedRectangle(cornerRadius: 20))
               .gesture(drag)
@@ -143,11 +122,6 @@ import SwiftUI
               .allowsWindowActivationEvents()
               .help("拖动播放栏，双击恢复默认位置")
           }
-          .overlay {
-            RoundedRectangle(cornerRadius: 20).strokeBorder(.white.opacity(0.13))
-              .allowsHitTesting(false)
-          }
-          .shadow(color: .black.opacity(0.28), radius: 16, y: 6)
           .offset(x: point.x, y: point.y)
           .onChange(of: bottomInset, initial: true) { _, inset in clearance = inset }
       }
@@ -158,23 +132,23 @@ import SwiftUI
   }
 
   extension PlayerScreen {
-    var desktopPanel: DesktopPanel? {
+    var desktopPanel: PlayerMenuPanel? {
       if choosingEpisode { return .episodes }
       if showingSpeed { return .speed }
       return phonePanel == .timer ? .timer : nil
     }
 
-    func setDesktopPanel(_ panel: DesktopPanel?) {
+    func setDesktopPanel(_ panel: PlayerMenuPanel?) {
       choosingEpisode = panel == .episodes
       showingSpeed = panel == .speed
       phonePanel = panel == .timer ? .timer : nil
     }
 
-    func toggleDesktopPanel(_ panel: DesktopPanel) {
+    func toggleDesktopPanel(_ panel: PlayerMenuPanel) {
       setDesktopPanel(desktopPanel == panel ? nil : panel)
     }
 
-    @ViewBuilder private func desktopMenu(_ panel: DesktopPanel) -> some View {
+    @ViewBuilder private func desktopMenu(_ panel: PlayerMenuPanel) -> some View {
       switch panel {
       case .episodes: episodeOptions(queue).menu
       case .speed: optionsDrawer(.speed).menu
@@ -262,20 +236,10 @@ import SwiftUI
 
     private var desktopTools: some View {
       HStack(spacing: 2) {
-        if episodes.count > 1 || paged {
-          Button("选集", systemImage: "list.bullet") { toggleDesktopPanel(.episodes) }
-            .help("选集").barAnchor(.episodes)
-        }
-        PlaybackRateButton(
-          showingSpeed: Binding(get: { showingSpeed }, set: { _ in toggleDesktopPanel(.speed) }),
-          choices: rateChoices
-        ).barAnchor(.speed)
-        Button(
-          "定时关闭",
-          systemImage: sleep == nil && remainingEpisodes == nil ? "timer" : "timer.circle.fill"
-        ) {
-          toggleDesktopPanel(.timer)
-        }.help("定时关闭").barAnchor(.timer)
+        PlayerMenuButtons(
+          panel: desktopPanel, hasEpisodes: episodes.count > 1 || paged,
+          timerActive: sleep != nil || remainingEpisodes != nil, choices: rateChoices,
+          toggle: toggleDesktopPanel)
         let label = fullscreen ? "退出全屏" : "进入全屏"
         Button(
           label,
@@ -328,31 +292,9 @@ import SwiftUI
         interaction = Date()
       }
       .onDisappear { hoveringControls = false }
-      .barAnchor(nil)
+      .playerBarAnchor()
       .modifier(MovablePlayerBar(moving: $repositioning, clearance: $desktopClearance))
-      .overlayPreferenceValue(BarAnchors.self) { anchoredMenu($0) }
-    }
-
-    @ViewBuilder private func anchoredMenu(_ anchors: [DesktopPanel?: Anchor<CGRect>]) -> some View
-    {
-      if let panel = desktopPanel, let bar = anchors[nil] {
-        GeometryReader { proxy in
-          let bounds = proxy[bar]
-          let button = proxy[anchors[panel] ?? bar]
-          let width = min(
-            panel == .episodes ? 320.0 : panel == .speed ? 156.0 : 264.0,
-            max(0, proxy.size.width - 24))
-          let above = bounds.minY - 22
-          let below = proxy.size.height - bounds.maxY - 22
-          let opensUp = above >= below
-          let height = max(0, max(above, below))
-          desktopMenu(panel)
-            .frame(width: width, height: height, alignment: opensUp ? .bottom : .top)
-            .offset(
-              x: max(12, min(button.midX - width / 2, proxy.size.width - width - 12)),
-              y: opensUp ? 12 : bounds.maxY + 10)
-        }
-      }
+      .playerMenus(desktopPanel, menu: desktopMenu)
     }
   }
 #endif

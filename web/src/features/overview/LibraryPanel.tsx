@@ -2,6 +2,7 @@ import { Link } from "@tanstack/react-router";
 import { ArrowUpRight, ChevronRight, LibraryBig, Plus, TriangleAlert } from "lucide-react";
 import type { Library } from "../../gen/mymedia/v1/system_pb";
 import { LibraryArtwork } from "../libraries/LibraryArtwork";
+import { PanelHeader } from "../ui/Panel";
 
 export function LibraryPanel({
   enabled,
@@ -27,16 +28,16 @@ export function LibraryPanel({
         </p>
       ) : enabled && libs.length ? (
         <>
-          <div className="panelHead">
-            <h2>
-              <LibraryBig aria-hidden />
-              我的媒体库
-            </h2>
-            <Link to="/setup">
-              管理媒体库
-              <ChevronRight aria-hidden size={16} />
-            </Link>
-          </div>
+          <PanelHeader
+            icon={LibraryBig}
+            title="我的媒体库"
+            actions={
+              <Link to="/setup">
+                管理媒体库
+                <ChevronRight aria-hidden size={16} />
+              </Link>
+            }
+          />
           {unavailable.length > 0 && (
             <Link className="warn pathAlert" to="/setup">
               <TriangleAlert size={18} aria-hidden />

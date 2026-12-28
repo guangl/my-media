@@ -20,9 +20,6 @@
   font-size: 14px;
   font-weight: 500;
 }
-.schedulePeriod .mantine-SegmentedControl-label {
-  padding-inline: 2px;
-}
 .scheduleEdit small {
   color: var(--muted);
   font-size: 13px;

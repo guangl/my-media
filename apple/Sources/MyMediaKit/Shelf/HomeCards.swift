@@ -233,7 +233,7 @@ struct HomeTile: View {
       }
       .overlay(alignment: .topLeading) {
         if saved && !resume {
-          Image(systemName: "heart.fill").foregroundStyle(Cinema.accent)
+          Image(systemName: "heart.fill").foregroundStyle(Cinema.link(style.tint, scheme: .dark))
             .accessibilityLabel("已收藏").font(.caption).padding(5)
             .background(.black.opacity(0.7), in: .rect(cornerRadius: 5)).padding(7)
         }

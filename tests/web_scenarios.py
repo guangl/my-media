@@ -35,6 +35,7 @@ CASES = (
     tasks.queue_paging,
     media.snapshots,
     overview.diagnostics,
+    setup.component_gallery,
 )
 
 

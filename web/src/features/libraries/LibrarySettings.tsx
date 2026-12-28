@@ -162,7 +162,6 @@ export function LibrarySettings({ lib }: { lib: Library }) {
               <Group justify="space-between" className="shelfActions">
                 <Button
                   type="button"
-                  className="removeLibrary"
                   color="red"
                   variant="subtle"
                   title="仅移除本库配置，保留磁盘文件"

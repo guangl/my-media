@@ -178,7 +178,7 @@ struct CastCard: View {
         .frame(width: diameter, height: diameter).clipShape(.rect(cornerRadius: portraitRadius))
         .overlay(alignment: .bottomTrailing) {
           if liked {
-            Image(systemName: "heart.fill").foregroundStyle(Cinema.accent)
+            Image(systemName: "heart.fill").foregroundStyle(.tint)
               .padding(4).background(.regularMaterial, in: Circle())
               .accessibilityLabel("已收藏")
           }

@@ -1,21 +1,47 @@
-import { SubscriptionSettings } from "../subscriptions/SubscriptionSettings";
-import { Apprise } from "./Apprise";
-import { Segments } from "../segments/Segments";
-import { FilePenLine, Folder, FileVideo, Check } from "lucide-react";
-import { useRef, useState } from "react";
-import { flushSync } from "react-dom";
-import { Select, TextInput, Group } from "@mantine/core";
-import type { Library } from "../../gen/mymedia/v1/system_pb";
-import { useAction } from "../common/useAction";
-import { SegmentedControl, useMantineColorScheme, Button } from "@mantine/core";
+import { Button, Group, Select, TextInput } from "@mantine/core";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { statusOptions, api } from "../../api/client";
-import { Settings } from "../configuration/Settings";
+import {
+  Bell,
+  CalendarDays,
+  Database,
+  FilePenLine,
+  FileVideo,
+  Folder,
+  ListChecks,
+  Palette,
+  Plug,
+  SkipForward,
+  SlidersHorizontal,
+} from "lucide-react";
+import { useRef, useState } from "react";
+import { flushSync } from "react-dom";
+import { api, statusOptions } from "../../api/client";
+import type { Library } from "../../gen/mymedia/v1/system_pb";
+import { useAction } from "../common/useAction";
 import { Review } from "../configuration/Libraries";
+import { Settings } from "../configuration/Settings";
+import { Segments } from "../segments/Segments";
+import { SubscriptionSettings } from "../subscriptions/SubscriptionSettings";
+import { PresetGroup } from "../ui/ChoiceGroup";
+import { Panel } from "../ui/Panel";
+import { SectionLinks } from "../ui/SectionLinks";
+import { Appearance } from "./Appearance";
+import { Apprise } from "./Apprise";
+
+const sections = [
+  { id: "appearance", title: "外观", icon: Palette },
+  { id: "subscriptions", title: "订阅", icon: CalendarDays },
+  { id: "runtime", title: "运行设置", icon: SlidersHorizontal },
+  { id: "database", title: "数据库与缓存", icon: Database },
+  { id: "services", title: "外部服务", icon: Plug },
+  { id: "notifications", title: "通知管理", icon: Bell },
+  { id: "skipping", title: "片头片尾", icon: SkipForward },
+  { id: "naming", title: "文件命名", icon: FilePenLine },
+  { id: "review", title: "配置汇总", icon: ListChecks },
+];
 
 export function SettingsPage() {
-  const { colorScheme, setColorScheme } = useMantineColorScheme();
   const status = useQuery(statusOptions);
   const data = status.data;
   const libs = useQuery({
@@ -30,49 +56,17 @@ export function SettingsPage() {
         <h1>设置</h1>
       </div>
       <div className="prefLayout">
-        <aside className="prefLinks">
-          {[
-            ["appearance", "外观"],
-            ["subscriptions", "订阅"],
-            ["runtime", "运行设置"],
-            ["database", "数据库与缓存"],
-            ["services", "外部服务"],
-            ["notifications", "通知管理"],
-            ["skipping", "片头片尾"],
-            ["naming", "文件命名"],
-            ["review", "配置汇总"],
-          ]
-            .filter(
-              ([id]) =>
-                id === "appearance" ||
-                id === "subscriptions" ||
-                (data?.initialized && (id !== "naming" || libs.data?.libraries.length)),
-            )
-            .map(([id, name]) => (
-              <a key={id} href={"#" + id}>
-                {name}
-              </a>
-            ))}
-        </aside>
+        <SectionLinks
+          label="设置分类"
+          items={sections.filter(
+            ({ id }) =>
+              id === "appearance" ||
+              id === "subscriptions" ||
+              (data?.initialized && (id !== "naming" || libs.data?.libraries.length)),
+          )}
+        />
         <div className="prefBody">
-          <section id="appearance" className="panel appearance">
-            <div>
-              <h2>外观</h2>
-              <p>仅在当前浏览器生效</p>
-            </div>
-            <SegmentedControl
-              aria-label="外观模式"
-              value={colorScheme}
-              onChange={(v) => {
-                if (v === "light" || v === "dark" || v === "auto") setColorScheme(v);
-              }}
-              data={[
-                { value: "auto", label: "跟随系统" },
-                { value: "light", label: "浅色" },
-                { value: "dark", label: "深色" },
-              ]}
-            />
-          </section>
+          <Appearance />
           <SubscriptionSettings />
           {status.isError ? (
             <Button onClick={() => void status.refetch()}>重新连接</Button>
@@ -112,24 +106,21 @@ function Templates({ libraries, refresh }: { libraries: Library[]; refresh: () =
   const [id, choose] = useState("");
   const lib = libraries.find((l) => l.id === id) ?? libraries[0];
   return (
-    <section className="panel" id="naming">
-      <div className="panelHead">
-        <div>
-          <h2>
-            <FilePenLine aria-hidden />
-            文件命名
-          </h2>
-          <p>仅在整理文件时生效，扫描不会改名。</p>
-        </div>
+    <Panel
+      id="naming"
+      title="文件命名"
+      description="仅在整理文件时生效，扫描不会改名。"
+      actions={
         <Select
           aria-label="命名媒体库"
           value={lib.id}
           data={libraries.map((l) => ({ label: l.name, value: l.id }))}
           onChange={(v) => choose(v ?? "")}
         />
-      </div>
+      }
+    >
       <Template key={lib.id} lib={lib} refresh={refresh} />
-    </section>
+    </Panel>
   );
 }
 function Template({ lib, refresh }: { lib: Library; refresh: () => void }) {
@@ -184,27 +175,20 @@ function Template({ lib, refresh }: { lib: Library; refresh: () => void }) {
   }
   return (
     <div className="nameOptions">
-      <div className="presets">
-        {[
-          ["平铺到库根目录", "{flat}{title}"],
-          [episodic ? "按季归档" : "片名与年份", base],
-          ["添加画质", base + " {quality}"],
-          ["简洁", "{title}"],
-        ].map(([label, pattern]) => (
-          <button
-            type="button"
-            key={label}
-            aria-pressed={value === pattern}
-            onClick={() => {
-              selection.current = null;
-              set(pattern);
-            }}
-          >
-            {value === pattern && <Check size={15} aria-hidden />}
-            {label}
-          </button>
-        ))}
-      </div>
+      <PresetGroup
+        label="命名预设"
+        value={value}
+        onChange={(pattern) => {
+          selection.current = null;
+          set(pattern);
+        }}
+        options={[
+          { label: "平铺到库根目录", value: "{flat}{title}" },
+          { label: episodic ? "按季归档" : "片名与年份", value: base },
+          { label: "添加画质", value: base + " {quality}" },
+          { label: "简洁", value: "{title}" },
+        ]}
+      />
       <TextInput
         ref={input}
         onBlur={(e) => {

@@ -112,9 +112,9 @@
   justify-content: center;
   padding: clamp(22px, 3vw, 46px);
   background:
-    radial-gradient(ellipse at 80% 115%, light-dark(#c4d5fa, #454577) 0%, transparent 58%),
-    linear-gradient(115deg, light-dark(#f2f5ff, #191f32), light-dark(#e4ebff, #222944));
-  border-color: light-dark(#d0daf5, #343b55);
+    radial-gradient(ellipse at 80% 115%, light-dark(#c2daff, #2b507c) 0%, transparent 58%),
+    linear-gradient(115deg, light-dark(#f1f6ff, #172233), light-dark(#e4efff, #1d3048));
+  border-color: light-dark(#d0def5, #314258);
 }
 .welcome h2 {
   font-size: clamp(23px, 2vw, 30px);
@@ -129,8 +129,8 @@
 .welcome a {
   width: fit-content;
   min-height: 46px;
-  background: light-dark(#3d4da6, #adbcff);
-  color: light-dark(#ffffff, #101731);
+  background: var(--accent);
+  color: var(--on-accent);
   padding: 0 20px;
   border-radius: 10px;
   gap: 7px;
@@ -138,8 +138,8 @@
   font-size: 15px;
 }
 .welcome a:hover {
-  background: light-dark(#30408d, #ced7ff);
-  color: light-dark(#ffffff, #101731);
+  background: var(--accent-hover);
+  color: var(--on-accent);
 }
 .posterStack {
   position: absolute;
@@ -262,10 +262,10 @@
   background: var(--line);
 }
 .cache progress::-webkit-progress-value {
-  background: var(--green);
+  background: var(--accent);
 }
 .cache progress::-moz-progress-bar {
-  background: var(--green);
+  background: var(--accent);
 }
 .health dl div + div {
   border-top: 1px solid var(--line);
@@ -342,7 +342,7 @@
   gap: 10px;
 }
 .inspection > .inventory > summary:hover {
-  color: light-dark(#4548ac, #bec9ff);
+  color: var(--accent);
 }
 .inspection > .inventory > summary:after {
   content: "";

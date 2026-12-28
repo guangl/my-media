@@ -1,4 +1,5 @@
 import Foundation
+import MyMediaUI
 import SwiftUI
 
 struct SubscriptionsView: View {
@@ -266,6 +267,8 @@ private struct SubscriptionEditor: View {
 }
 
 struct AddSubscription: View {
+  @Environment(\.colorScheme) private var scheme
+  @Environment(\.mediaTint) private var custom
   let data: SubscriptionSnapshot
   let choose: (SubscriptionKind) -> Void
   var body: some View {
@@ -294,7 +297,8 @@ struct AddSubscription: View {
         choose(option)
       } label: {
         VStack(spacing: 7) {
-          Image(systemName: option.symbol).font(.title).foregroundStyle(Color.accentColor)
+          Image(systemName: option.symbol).font(.title)
+            .foregroundStyle(MediaPalette.link(custom, scheme: scheme))
             .frame(height: 32)
           Text(option.label).font(.headline)
           Text(option.hint).font(.caption).foregroundStyle(.secondary)

@@ -45,8 +45,8 @@ struct CachedLibrary: View {
                       + "（全部服务器）"
                   ).font(.caption)
                 }
-                Stepper("图片上限 \(imageCapacity) MiB", value: $imageCapacity, in: 64...8192, step: 64)
-                Stepper("资料上限 \(capacity) MiB", value: $capacity, in: 64...4096, step: 64)
+                cacheLimit("图片上限", $imageCapacity, 8192)
+                cacheLimit("资料上限", $capacity, 4096)
                 if let status, status.size > capacity << 20 {
                   Text("现有资料已超出上限。请调高上限或清理缓存后重新同步。").foregroundStyle(.secondary)
                 }
@@ -120,10 +120,10 @@ struct CachedLibrary: View {
         }.padding(20)
         Divider()
         if compact {
-          Picker("缓存内容", selection: $showUsage) {
-            Text("缓存列表").tag(false)
-            Text("空间管理").tag(true)
-          }.labelsHidden().pickerStyle(.segmented).padding(.horizontal, 20).padding(.top, 8)
+          MediaChoiceGroup(
+            "缓存内容", selection: $showUsage, options: [(false, "缓存列表"), (true, "空间管理")]
+          )
+          .padding(.horizontal, 20).padding(.top, 8)
         }
         HStack(spacing: 0) {
           if !compact || showUsage {
@@ -190,18 +190,15 @@ struct CachedLibrary: View {
         MediaProgress(used / Double(max(1, limit.wrappedValue)), label: "缓存占用")
         Text("已用 " + ByteCountFormatter.string(fromByteCount: Int64(bytes ?? 0), countStyle: .file))
           .font(.callout).foregroundStyle(.secondary)
-        HStack {
-          Text("上限")
-          Spacer()
-          Button("减少", systemImage: "minus") { limit.wrappedValue -= 64 }.disabled(
-            limit.wrappedValue <= 64)
-          Text("\(limit.wrappedValue) MiB").monospacedDigit()
-          Button("增加", systemImage: "plus") { limit.wrappedValue += 64 }.disabled(
-            limit.wrappedValue >= maximum)
-        }.buttonStyle(MediaButtonStyle(.icon))
+        cacheLimit("上限", limit, maximum)
       }.mediaCard()
     }
   #endif
+
+  private func cacheLimit(_ title: String, _ limit: Binding<Int>, _ maximum: Int) -> some View {
+    MediaAmount(
+      title, limit, 64...maximum, "MiB", [64, 256, 512, 1024, 2048, 4096, 8192], step: 64)
+  }
 
   private func load() async {
     do {

@@ -29,7 +29,7 @@ class Scenario:
             return route.abort()
         url = urlsplit(request.url)
         path = url.path
-        if path == "/scenarios.html" or path.startswith("/assets/"):
+        if path in ("/scenarios.html", "/tests/ui.html", "/mark.svg") or path.startswith("/assets/"):
             target = (self.assets / path[1:]).resolve()
             assert target.is_relative_to(self.assets)
             return route.fulfill(path=target)
@@ -85,6 +85,11 @@ class Scenario:
         self._capture()
         self.page.reload()
         self.page.wait_for_function("() => !!window.mount")
+
+    def open_gallery(self):
+        self._capture()
+        self.page.goto(self.origin + "/tests/ui.html")
+        self.page.get_by_role("heading", name="片屿组件库").wait_for()
 
     def write_coverage(self, report: Path):
         self._capture()

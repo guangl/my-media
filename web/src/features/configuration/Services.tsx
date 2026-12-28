@@ -5,6 +5,7 @@ import { useState } from "react";
 import { api } from "../../api/client";
 import type { ServiceConfig } from "../../gen/mymedia/v1/system_pb";
 import { useAction } from "../common/useAction";
+import { Panel } from "../ui/Panel";
 import { message } from "../common/message";
 
 const environment: Record<string, string> = {
@@ -108,9 +109,8 @@ export function Services() {
   }
   return (
     <>
-      <section id="database" className="panel">
+      <Panel id="database" title="数据库与缓存">
         <Stack gap="sm">
-          <h2>数据库与缓存</h2>
           <details className="serviceCard">
             <summary aria-label="PostgreSQL 连接设置">
               <span>
@@ -165,20 +165,19 @@ export function Services() {
             )
           )}
         </Stack>
-      </section>
-      <section id="services" className="panel">
+      </Panel>
+      <Panel
+        id="services"
+        title="外部服务"
+        description="本地扫描和播放可以跳过全部连接。在线匹配会发送片名和年份，剧集还会查询 TVmaze 的公开资料。"
+      >
         <Stack gap="sm">
-          <h2>外部服务</h2>
-          <p>
-            本地扫描和播放可以跳过全部连接。在线匹配会发送片名和年份，剧集还会查询 TVmaze
-            的公开资料。
-          </p>
           {query.isError && <p role="alert">读取服务配置失败</p>}
           {services.map(([provider, title, feature, description]) =>
             service(provider, title, feature, description),
           )}
         </Stack>
-      </section>
+      </Panel>
     </>
   );
 }
@@ -277,11 +276,7 @@ function Service({
           />
         )}
         <Group>
-          {!managed && (
-            <Button color="cyan" onClick={() => submit("verify_save")}>
-              验证并保存
-            </Button>
-          )}
+          {!managed && <Button onClick={() => submit("verify_save")}>验证并保存</Button>}
           <Button variant="light" onClick={() => submit("test")}>
             测试接口
           </Button>

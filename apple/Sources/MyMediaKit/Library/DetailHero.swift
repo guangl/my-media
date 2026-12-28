@@ -27,6 +27,7 @@ struct DetailHero<Controls: View>: View {
   }
 
   #if os(macOS)
+    @Environment(\.mediaTint) private var custom
     @State private var stacked = false
 
     @State private var failedBackdrops = Set<URL>()
@@ -157,7 +158,8 @@ struct DetailHero<Controls: View>: View {
         .background(alignment: .top) {
           if backdrop == nil {
             LinearGradient(
-              colors: [Color.accentColor.opacity(0.09), .clear], startPoint: .topLeading,
+              colors: [Cinema.fill(custom, scheme: scheme).opacity(0.09), .clear],
+              startPoint: .topLeading,
               endPoint: .bottom)
           } else {
             artwork.frame(height: stacked ? 320 : artworkHeight - 12)

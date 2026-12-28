@@ -131,6 +131,7 @@ struct HomeLayout: View {
           Section {
             ForEach($rows) { $row in
               Toggle(row.title.isEmpty ? row.id.rawValue : row.title, isOn: $row.enabled)
+                .toggleStyle(MediaSwitchStyle())
             }.onMove { source, destination in rows.move(fromOffsets: source, toOffset: destination)
             }
           } header: {
@@ -173,7 +174,7 @@ struct HomeLayout: View {
                 Text(row.title.isEmpty ? HomeRow(row.id).title : row.title).lineLimit(1)
                 Spacer()
                 Toggle(row.id.rawValue, isOn: $row.enabled).labelsHidden()
-                  .toggleStyle(.switch).controlSize(.small)
+                  .toggleStyle(MediaSwitchStyle()).controlSize(.small)
               }.frame(minHeight: 34).contentShape(Rectangle()).tag(row.id)
             }.onMove { rows.move(fromOffsets: $0, toOffset: $1) }
           }.listStyle(.inset).scrollContentBackground(.hidden).frame(
@@ -193,10 +194,11 @@ struct HomeLayout: View {
                   SettingAmount("显示数量", $rows[index].limit, 1...50, "项", [6, 12, 18, 24, 36, 50])
                 }
                 if [.continuing, .next, .recent, .today].contains(row.id) {
-                  Picker("排列方式", selection: $rows[index].grid) {
-                    Text("横向滚动").tag(false)
-                    Text("网格").tag(true)
-                  }.pickerStyle(.segmented)
+                  MediaSettingRow("排列方式") {
+                    MediaChoiceGroup(
+                      "排列方式", selection: $rows[index].grid,
+                      options: [(false, "横向滚动"), (true, "网格")])
+                  }
                 }
                 Divider()
                 HStack {

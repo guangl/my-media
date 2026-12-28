@@ -25,7 +25,9 @@ package struct PhonePressFeedback: ViewModifier {
       .frame(minWidth: size, minHeight: size)
       .background {
         Capsule().fill(.white.opacity(down ? 0.32 : 0))
-          .overlay { Capsule().strokeBorder(.white.opacity(down ? 0.8 : 0), lineWidth: 1.5) }
+          .overlay {
+            Capsule(style: .circular).strokeBorder(.white.opacity(down ? 0.8 : 0), lineWidth: 1.5)
+          }
       }
       .opacity(enabled ? 1 : 0.36)
       .scaleEffect(down && !reduced ? 0.91 : 1)
@@ -71,9 +73,7 @@ extension View {
   package func playerGlass<S: Shape>(in shape: S = Capsule()) -> some View {
     glassEffect(.regular, in: shape).environment(\.colorScheme, .dark)
   }
-}
 
-extension View {
   package func playbackNotice() -> some View {
     font(.system(size: 14, weight: .semibold, design: .rounded))
       .foregroundStyle(.white).monospacedDigit().lineLimit(1).minimumScaleFactor(0.8)
@@ -126,26 +126,50 @@ package struct PlayerDrawer<Content: View>: View {
   package var body: some View {
     ZStack(alignment: .trailing) {
       Color.clear.ignoresSafeArea().contentShape(Rectangle()).onTapGesture(perform: close)
-      menu
+      menu.frame(maxWidth: Self.width)
+        .font(.body).foregroundStyle(.white).tint(.white)
         #if os(macOS)
+          .clipShape(.rect(cornerRadius: 20))
+          .playerGlass(in: .rect(cornerRadius: 20))
           .padding(24)
+        #else
+          .clipShape(.rect(cornerRadius: 30))
+          .playerGlass(in: .rect(cornerRadius: 30))
+          .padding(.vertical, 14).padding(.trailing, 8)
         #endif
     }
   }
 
   package var menu: some View {
-    content.frame(maxWidth: Self.width)
-      .font(.body).foregroundStyle(.white).tint(.white)
-      #if os(macOS)
-        .background(.black.opacity(0.32))
-        .clipShape(.rect(cornerRadius: 20))
-        .playerGlass(in: .rect(cornerRadius: 20))
-      #else
-        .clipShape(.rect(cornerRadius: 30))
-        .playerGlass(in: .rect(cornerRadius: 30))
-        .padding(.vertical, 14).padding(.trailing, 8)
-      #endif
-      .accessibilityAction(.escape, close)
+    content.accessibilityAction(.escape, close)
+  }
+}
+
+extension EnvironmentValues {
+  @Entry var playerMenuHeight: CGFloat = .infinity
+}
+
+enum PlayerOptionMetrics {
+  #if os(macOS)
+    static let rowHeight: CGFloat = 34
+  #else
+    static let rowHeight: CGFloat = 44
+  #endif
+  static let inset: CGFloat = 12
+
+  // Leave a whole number of rows offscreen, including when the timer list
+  // opens at its bottom and has dividers between options.
+  static func viewport(content: CGFloat?, available: CGFloat) -> CGFloat {
+    let room = max(0, available - 2 * inset)
+    #if os(macOS)
+      let limit = min(room, rowHeight * 10)
+    #else
+      let limit = room
+    #endif
+    guard let content else { return limit }
+    guard content > limit, limit >= rowHeight * 2 else { return min(limit, content) }
+    let hidden = ((content - limit) / rowHeight).rounded(.up)
+    return content - hidden * rowHeight
   }
 }
 
@@ -154,6 +178,7 @@ package struct PlayerOptionsList<Content: View>: View {
   private let initialAnchor: UnitPoint
   private let content: Content
   @State private var height: CGFloat?
+  @Environment(\.playerMenuHeight) private var available
 
   package init(title: String, initialAnchor: UnitPoint = .top, @ViewBuilder content: () -> Content)
   {
@@ -165,19 +190,17 @@ package struct PlayerOptionsList<Content: View>: View {
   package var body: some View {
     ScrollView(.vertical) {
       VStack(spacing: 0) { content }
-        .padding(.vertical, 12).padding(.horizontal, 8)
+        .padding(.horizontal, 8)
         .onGeometryChange(for: CGFloat.self) {
           $0.size.height
         } action: {
           height = $0
         }
     }
-    #if os(macOS)
-      .frame(maxHeight: min(height ?? .infinity, 364))
-    #else
-      .frame(maxHeight: height ?? .infinity)
-    #endif
-    .defaultScrollAnchor(initialAnchor, for: .initialOffset)
+    .frame(maxHeight: PlayerOptionMetrics.viewport(content: height, available: available))
+    .padding(.vertical, PlayerOptionMetrics.inset)
+    // Keep the timer aligned to its bottom as the measured list replaces the initial height.
+    .defaultScrollAnchor(initialAnchor)
     .scrollDisabled(false)
     .scrollBounceBehavior(.basedOnSize)
     .accessibilityLabel(title)
@@ -193,9 +216,22 @@ package struct PlayerMenuDivider: View {
 }
 
 private struct PlayerMenuButtonStyle: ButtonStyle {
+  let selected: Bool
+  @Environment(\.mediaTint) private var custom
+  @Environment(\.accessibilityReduceMotion) private var reduced
+  @State private var hovered = false
+
   func makeBody(configuration: Configuration) -> some View {
+    let accent = MediaPalette.link(custom, scheme: .dark)
+    let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
     configuration.label
-      .background(.white.opacity(configuration.isPressed ? 0.16 : 0), in: .rect(cornerRadius: 16))
+      .foregroundStyle(.white)
+      .tint(accent)
+      .fontWeight(selected ? .semibold : .regular)
+      .background(accent.opacity(selected ? 0.16 : 0), in: shape)
+      .background(.white.opacity(configuration.isPressed ? 0.2 : hovered ? 0.11 : 0), in: shape)
+      .onHover { hovered = $0 }
+      .animation(reduced ? nil : .easeOut(duration: 0.12), value: hovered)
   }
 }
 
@@ -228,15 +264,18 @@ package struct PlayerChoice: View {
         Text(title).lineLimit(titleLines).truncationMode(.tail).multilineTextAlignment(.leading)
         Spacer(minLength: 0)
         if !detail.isEmpty { Text(detail).font(.caption).foregroundStyle(.secondary) }
-        if selected { Image(systemName: "checkmark").font(.callout.bold()) }
+        if selected { Image(systemName: "checkmark").font(.callout.bold()).foregroundStyle(.tint) }
       }.font(.body)
         #if os(macOS)
-          .padding(.horizontal, 12).frame(maxWidth: .infinity, minHeight: 34)
+          .padding(.horizontal, 12)
         #else
-          .padding(.horizontal, 20).frame(maxWidth: .infinity, minHeight: 44)
+          .padding(.horizontal, 20)
         #endif
+        .frame(maxWidth: .infinity, minHeight: PlayerOptionMetrics.rowHeight)
         .contentShape(Rectangle())
-    }.buttonStyle(PlayerMenuButtonStyle()).accessibilityAddTraits(selected ? .isSelected : [])
+    }.buttonStyle(PlayerMenuButtonStyle(selected: selected))
+      .mediaKeyboardFocus(.outline(radius: 10))
+      .accessibilityAddTraits(selected ? .isSelected : [])
   }
 }
 

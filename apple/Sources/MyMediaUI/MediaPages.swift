@@ -2,7 +2,8 @@ import SwiftUI
 
 package enum MediaPalette {
   package static let background = Color(red: 0.043, green: 0.059, blue: 0.078)
-  package static let accent = Color(red: 0.56, green: 0.93, blue: 0.85)
+  // The Web controls use the same blue pair (#86B5FF on dark, #245BD4 on light).
+  package static let accent = Color(red: 134 / 255, green: 181 / 255, blue: 1)
   #if os(macOS)
     package static let inset: CGFloat = 36
   #else
@@ -11,8 +12,12 @@ package enum MediaPalette {
   package static func surface(_ scheme: ColorScheme) -> Color {
     scheme == .dark ? background : Color(red: 0.976, green: 0.976, blue: 0.985)
   }
+  static func card(_ scheme: ColorScheme) -> Color {
+    scheme == .dark ? Color(red: 0.118, green: 0.141, blue: 0.176) : .white
+  }
+
   package static func tint(_ scheme: ColorScheme) -> Color {
-    scheme == .dark ? accent : Color(red: 0, green: 0.4, blue: 0.34)
+    scheme == .dark ? accent : Color(red: 36 / 255, green: 91 / 255, blue: 212 / 255)
   }
 
   package static func fill(_ rgb: [Double]?, scheme: ColorScheme) -> Color {
@@ -62,9 +67,7 @@ private struct MediaCard: ViewModifier {
   @Environment(\.colorScheme) private var scheme
   func body(content: Content) -> some View {
     content.padding(MediaMetrics.inset)
-      .background(
-        scheme == .dark ? Color(red: 0.118, green: 0.141, blue: 0.176) : .white,
-        in: .rect(cornerRadius: MediaMetrics.radius))
+      .background(MediaPalette.card(scheme), in: .rect(cornerRadius: MediaMetrics.radius))
   }
 }
 

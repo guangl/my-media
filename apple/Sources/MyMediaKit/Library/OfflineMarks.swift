@@ -187,10 +187,9 @@ struct BatchMarks: View {
           Picker("范围", selection: $scope) {
             ForEach(OfflineScope.allCases, id: \.self) { Text($0.rawValue) }
           }
-          Picker("状态", selection: $watched) {
-            Text("已看").tag(true)
-            Text("未看").tag(false)
-          }.pickerStyle(.segmented)
+          MediaSettingRow("状态") {
+            MediaChoiceGroup("状态", selection: $watched, options: [(true, "已看"), (false, "未看")])
+          }
         } footer: {
           Text("仅更改下列已缓存或已下载的版本。标记会清除续播位置，不会删除文件。")
         }

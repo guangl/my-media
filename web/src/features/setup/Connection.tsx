@@ -119,7 +119,7 @@ export function Connection({ managed, refresh }: { managed: boolean; refresh: ()
             </p>
           )}
           <Group>
-            <Button color="cyan" type="submit" loading={busy}>
+            <Button type="submit" loading={busy}>
               {tested ? "初始化专用库" : "测试连接"}
             </Button>
             {tested && <span className="ok">连接成功</span>}

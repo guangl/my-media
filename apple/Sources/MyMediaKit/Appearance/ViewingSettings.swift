@@ -108,6 +108,7 @@ struct ViewingSettings: View {
 
   var body: some View {
     pages
+      .toggleStyle(MediaSwitchStyle())
       #if os(macOS)
         .onAppear { rows = HomeRow.restore(UserDefaults.standard.data(forKey: key) ?? Data()) }
         .sheet(isPresented: $editingHome) {
@@ -353,9 +354,10 @@ extension ViewingSettings {
     }
     Section("播放控制") {
       ratePicker("默认倍速", $rate)
-      Picker("画面比例", selection: $fill) {
-        Text("保持原比例").tag(false)
-        Text("填满屏幕").tag(true)
+      MediaSettingRow("画面比例") {
+        MediaRadioGroup(
+          "画面比例", selection: $fill,
+          options: [.init(false, "保持原比例"), .init(true, "填满屏幕")])
       }
       #if os(macOS)
         Toggle("全屏启动", isOn: $fullscreen)

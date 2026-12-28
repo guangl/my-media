@@ -1,6 +1,7 @@
 import { HardDrive, Server } from "lucide-react";
 import type { GetStatusResponse } from "../../gen/mymedia/v1/system_pb";
 import { capacity, diskUsage } from "../common/status";
+import { PanelHeader } from "../ui/Panel";
 import type { Report } from "./Summary";
 
 export function StoragePanel({
@@ -15,13 +16,7 @@ export function StoragePanel({
   const disk = diskUsage(volume);
   return (
     <section className="volume">
-      <div className="panelHead">
-        <h2>
-          <HardDrive aria-hidden />
-          存储空间
-        </h2>
-        <small>数据盘</small>
-      </div>
+      <PanelHeader icon={HardDrive} title="存储空间" actions={<small>数据盘</small>} />
       {disk ? (
         <div className="usage">
           <div className="dial">
@@ -80,13 +75,7 @@ export function HealthPanel({
 }) {
   return (
     <section className="health">
-      <div className="panelHead">
-        <h2>
-          <Server aria-hidden />
-          服务器状态
-        </h2>
-        <b className="ok">运行中</b>
-      </div>
+      <PanelHeader icon={Server} title="服务器状态" actions={<b className="ok">运行中</b>} />
       <dl>
         <div>
           <dt>服务地址</dt>

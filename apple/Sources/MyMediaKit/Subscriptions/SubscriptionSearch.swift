@@ -4,6 +4,8 @@ import SwiftUI
 
 struct SubscriptionSearch: View {
   @Environment(\.cinemaStyle) private var style
+  @Environment(\.colorScheme) private var scheme
+  @Environment(\.mediaTint) private var custom
   #if os(iOS)
     @Environment(\.horizontalSizeClass) private var sizeClass
     private var compact: Bool { sizeClass == .compact }
@@ -123,6 +125,7 @@ struct SubscriptionSearch: View {
 
   private func poster(_ show: SubscriptionShow) -> some View {
     let existing = subscriptionKey(show).flatMap { library.data.shows[$0] }
+    let ink = existing == nil ? Color.white : MediaPalette.ink(for: custom, scheme: scheme)
     return Button {
       subscribe(show)
     } label: {
@@ -146,7 +149,7 @@ struct SubscriptionSearch: View {
         .overlay(alignment: .topTrailing) {
           Group {
             if saving == show.bgm {
-              ProgressView().tint(.white)
+              ProgressView().tint(ink)
             } else {
               Image(
                 systemName: existing == nil
@@ -154,8 +157,8 @@ struct SubscriptionSearch: View {
                   : existing?.enabled == false ? "pause.fill" : "checkmark"
               ).font(.headline)
             }
-          }.frame(width: 34, height: 34).foregroundStyle(.white).background(
-            existing == nil ? Color.black.opacity(0.7) : Color.accentColor,
+          }.frame(width: 34, height: 34).foregroundStyle(ink).background(
+            existing == nil ? Color.black.opacity(0.7) : MediaPalette.fill(custom, scheme: scheme),
             in: Circle()
           ).padding(7)
         }

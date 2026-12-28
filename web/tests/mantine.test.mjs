@@ -9,6 +9,7 @@ const imports = [...styles.matchAll(/@mantine\/core\/styles\/(.+?)\.css/g)].map(
   (match) => match[1],
 );
 const file = (name) => join(core, "styles", name + ".css");
+const fixtures = ["tests/scenarios.jsx", "tests/ui.jsx", "component-test.html"];
 
 test("component styles follow Mantine's original cascade", () => {
   const full = readFileSync(join(core, "styles.css"), "utf8");
@@ -22,7 +23,7 @@ test("component styles follow Mantine's original cascade", () => {
 
 test("new Mantine components with standalone styles are included", () => {
   const used = new Set();
-  for (const path of globSync(["src/**/*.tsx", "tests/scenarios.jsx", "component-test.html"])) {
+  for (const path of globSync(["src/**/*.tsx", ...fixtures])) {
     const source = readFileSync(path, "utf8");
     for (const [, names] of source.matchAll(/import\s*\{([^}]+)\}\s*from\s*"@mantine\/core"/g)) {
       for (const entry of names.split(",")) {
@@ -35,7 +36,7 @@ test("new Mantine components with standalone styles are included", () => {
 });
 
 test("production and browser fixtures load the same Mantine styles before app overrides", () => {
-  for (const path of ["src/main.tsx", "tests/scenarios.jsx", "component-test.html"]) {
+  for (const path of ["src/main.tsx", ...fixtures]) {
     const source = readFileSync(path, "utf8");
     expect(source, path).not.toContain("@mantine/core/styles.css");
     expect(source, path).toMatch(/import "[^"]*\/mantine\.css";\s*import "[^"]*\/style\.css";/);

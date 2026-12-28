@@ -81,8 +81,7 @@ struct WatchOrder: View {
               Text("播放顺序").font(.title3.bold())
               sortActions
               Spacer()
-              Button(selection.allSelected ? "取消全选" : "全选") { selection.toggleAll() }
-                .buttonStyle(MediaButtonStyle(.inline))
+              selectAll
             }.padding(.top, 22).padding(.bottom, 12)
             if selection.ordering == .story {
               Text("根据前传、季集编号和续作标记估算，可拖动调整。").foregroundStyle(.secondary).padding(.bottom, 10)
@@ -94,7 +93,7 @@ struct WatchOrder: View {
               if selection.rows.contains(where: { $0.recap }) {
                 Toggle("跳过总集篇", isOn: $selection.skipRecaps)
               }
-            }.toggleStyle(.switch).controlSize(.small)
+            }.toggleStyle(MediaCheckboxStyle()).controlSize(.small)
             if selection.rows.count > 5000 { Text("最多选择 5000 项，仅显示前 5001 项。") }
             Divider()
             List {
@@ -113,24 +112,8 @@ struct WatchOrder: View {
     }
 
     private func desktopRow(_ row: WatchCandidate) -> some View {
-      let included = selection.includes(row)
-      return HStack(spacing: 14) {
-        Button {
-          selection.toggle(row.id)
-        } label: {
-          HStack(spacing: 14) {
-            Image(systemName: included ? "checkmark.circle.fill" : "circle")
-              .font(.title2).foregroundStyle(
-                included ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
-            VStack(alignment: .leading, spacing: 5) {
-              Text(row.rowTitle).font(.body.weight(.medium)).lineLimit(2)
-              Text([row.relation, row.air ?? ""].filter { !$0.isEmpty }.joined(separator: " · "))
-                .font(.subheadline).foregroundStyle(.secondary)
-            }
-            Spacer()
-          }.contentShape(Rectangle())
-        }.buttonStyle(MediaCardButtonStyle()).disabled(selection.skipped(row)).help(row.filename)
-          .accessibilityValue(included ? "已选择" : "未选择")
+      HStack(spacing: 14) {
+        rowToggle(row)
         Menu {
           Button("上移", systemImage: "arrow.up") { selection.shift(row.id, by: -1) }
             .disabled(selection.rows.first?.id == row.id)
@@ -143,6 +126,41 @@ struct WatchOrder: View {
       }.padding(.vertical, 10)
     }
   #endif
+
+  private var selectAll: some View {
+    let available = selection.rows.contains { !selection.skipped($0) }
+    let checked = available && selection.allSelected
+    let mixed = !checked && selection.rows.contains(where: selection.includes)
+    return Toggle(
+      "全选",
+      isOn: Binding(
+        get: { checked },
+        set: { if $0 != selection.allSelected { selection.toggleAll() } })
+    ).toggleStyle(MediaCheckboxStyle(isMixed: mixed)).disabled(!available)
+  }
+
+  private func rowToggle(_ row: WatchCandidate) -> some View {
+    Toggle(
+      isOn: Binding(
+        get: { selection.includes(row) },
+        set: {
+          if !selection.skipped(row) && $0 != selection.includes(row) { selection.toggle(row.id) }
+        })
+    ) {
+      HStack(spacing: 12) {
+        VStack(alignment: .leading, spacing: 4) {
+          Text(row.rowTitle).font(.body.weight(.medium)).lineLimit(2)
+          Text([row.relation, row.air ?? ""].filter { !$0.isEmpty }.joined(separator: " · "))
+            .font(.subheadline).foregroundStyle(.secondary)
+        }
+        Spacer()
+        #if os(iOS)
+          Image(systemName: "line.3.horizontal").foregroundStyle(.tertiary).accessibilityHidden(
+            true)
+        #endif
+      }
+    }.toggleStyle(MediaCheckboxStyle()).disabled(selection.skipped(row)).help(row.filename)
+  }
 
   #if os(iOS)
     private var phone: some View {
@@ -168,11 +186,13 @@ struct WatchOrder: View {
               Text("按前传、季集编号和续作标记估算，请核对后保存。").font(.caption).foregroundStyle(.secondary)
             }
             if selection.rows.contains(where: { $0.special }) {
-              Toggle("不加入特别篇、OVA 和 OAD", isOn: $selection.skipSpecials)
+              Toggle("不加入特别篇、OVA 和 OAD", isOn: $selection.skipSpecials).toggleStyle(
+                MediaCheckboxStyle())
             }
             if selection.rows.contains(where: { $0.recap }) {
-              Toggle("不加入总集篇", isOn: $selection.skipRecaps)
+              Toggle("不加入总集篇", isOn: $selection.skipRecaps).toggleStyle(MediaCheckboxStyle())
             }
+            selectAll
             if !savedID.isEmpty {
               NavigationLink("打开播放列表") { PlaylistView(store: store, id: savedID) }
             }
@@ -180,29 +200,7 @@ struct WatchOrder: View {
           }.padding(.vertical, 14).listRowSeparator(.hidden)
           if selection.rows.count > 5000 { Text("候选超过片单上限，请排除部分条目。仅显示前 5001 项。") }
           ForEach(selection.rows) { row in
-            let excluded = selection.skipped(row)
-            let included = selection.includes(row)
-            Button {
-              selection.toggle(row.id)
-            } label: {
-              HStack(spacing: 12) {
-                Image(systemName: included ? "checkmark.circle.fill" : "circle")
-                  .foregroundStyle(included ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
-                  .font(.title3)
-                VStack(alignment: .leading, spacing: 4) {
-                  Text(row.rowTitle).foregroundStyle(.primary).lineLimit(2)
-                  Text(
-                    [row.relation, row.air ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
-                  )
-                  .font(.caption).foregroundStyle(.secondary)
-                }
-                Spacer()
-                Image(systemName: "line.3.horizontal").foregroundStyle(.tertiary)
-                  .accessibilityHidden(
-                    true)
-              }.padding(.vertical, 8).contentShape(Rectangle())
-            }.buttonStyle(MediaCardButtonStyle()).disabled(excluded).help(row.filename)
-              .accessibilityValue(included ? "已选择" : "未选择")
+            rowToggle(row)
           }.onMove { source, destination in
             selection.move(source, to: destination)
           }
